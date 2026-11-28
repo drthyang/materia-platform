@@ -490,9 +490,10 @@ D = 18000·K·λ/(π·X)   [Å]        ε = π·Y/72000   [pure number]
 - Code: `core/diffraction/microstructure.ts` `extractSizeStrain`.
 - Units: X, Y in centidegrees; λ in Å; K the Scherrer constant (0.9 by
   default). (π/18000)·X radians is K·λ/D; (π/18000)·Y radians is 4·ε.
-- The two constants: the size constant 18000/π is GSAS's; ε = π·Y/72000 is the
-  Stokes–Wilson strain, β = 4·ε·tanθ; GSAS-II's Mustrain for the same Y is
-  10⁶·π·Y/18000, four times ε·10⁶.
+- The two constants: the size constant 18000/π is GSAS's; ε = π·Y/72000 is
+  from β = 4·ε·tanθ with β the Lorentzian FWHM Y·tanθ (not the integral
+  breadth, which is π/2 times the FWHM for a Lorentzian); GSAS-II's Mustrain
+  for the same Y is 10⁶·π·Y/18000, four times ε·10⁶.
 - Reference: Scherrer (1918); Stokes & Wilson, Proc. Phys. Soc. 56 (1944)
   174–181; Williamson & Hall, Acta Metall. 1 (1953) 22.
 - Test: `core/diffraction/microstructure.test.ts`.
@@ -805,8 +806,10 @@ text; no value changed):
   microstrain") attributed π/72000 to GSAS-II. GSAS-II's Mustrain for the same
   Y is 10⁶·π·Y/18000, four times the number shown
   (GSASIIstrMath.py `GetSampleSigGam`, constant wavelength:
-  `Mgam = 0.018*Mustrain*tand(2θ/2)/π` centidegrees). Both now name the
-  Stokes–Wilson ε and give GSAS-II's number (`app/microstructureText.ts`).
+  `Mgam = 0.018*Mustrain*tand(2θ/2)/π` centidegrees). Both now say that ε is
+  from β = 4·ε·tanθ with β the Lorentzian FWHM, and give GSAS-II's number
+  (`app/microstructureText.ts`). The owner chose on 2026-11-28 to keep the
+  number and say which breadth it uses.
 - Found in the same pass: on time of flight the report gave the zero shift in
   "° 2θ" and difC, difA, difB in "µs". They are µs, and µs/Å, µs/Å², µs·Å
   (`core/export/report.ts` `parameterUnit`). The zero's unit is inferred from

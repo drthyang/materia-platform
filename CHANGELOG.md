@@ -53,8 +53,8 @@ release fixes bugs.
   centidegrees² for U, V and W, centidegrees of 2θ for the Lorentzian X and Y
   and the uniaxial size X⊥ and X∥, degrees of 2θ for the transparency. The
   Microstructure readout's hover text called its number GSAS-II's microstrain.
-  It is the Stokes–Wilson strain ε = π·Y/72000 (× 10⁶); GSAS-II's Mustrain
-  for the same Y is 10⁶·π·Y/18000, four times it. The text and
+  It is ε = π·Y/72000 (× 10⁶), from β = 4·ε·tanθ with β the Lorentzian FWHM;
+  GSAS-II's Mustrain for the same Y is 10⁶·π·Y/18000, four times it. The text and
   docs/MICROSTRUCTURE.md now say so, and on time of flight the text describes
   the microstrain row the readout comes from, less that row's starting value
   in quadrature. The report text the Copilot

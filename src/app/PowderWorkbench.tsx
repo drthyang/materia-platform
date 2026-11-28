@@ -1341,10 +1341,11 @@ export function PowderWorkbench({
   const isSynthetic = powderSource === SYNTHETIC_SOURCE;
 
   // Microstructure readout: crystallite size + microstrain from the refined
-  // Lorentzian X (size) and Y (strain), deconvoluting the instrument seed (the
-  // initial X/Y from the calibration); needs a wavelength, so CW (2θ). The
-  // microstrain is the Stokes–Wilson ε = π·Y/72000, a quarter of GSAS-II's
-  // Mustrain for the same Y (core/diffraction/microstructure.ts). On TOF the
+  // Lorentzian X (size) and Y (strain), each less its row's starting value
+  // (the instrument file's X/Y when one was loaded); needs a wavelength, so CW
+  // (2θ). The microstrain is ε = π·Y/72000 (β = 4·ε·tanθ, β the Lorentzian
+  // FWHM), a quarter of GSAS-II's Mustrain for the same Y
+  // (core/diffraction/microstructure.ts). On TOF the
   // readout is the isotropic microstrain row instead (the first branch below).
   const mustrainFromTofRow = pattern.xUnit === "tof" || pattern.radiation.kind === "neutron-tof";
   const mustrainReadout = useMemo(() => {
