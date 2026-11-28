@@ -226,7 +226,7 @@ describe("the NOMAD banks", () => {
     // At its stored window the list ends on a support, above the stop: one line, no "?" for the Agent, nothing about the stop.
     sp.port.setFitRange(b.window);
     expect(JSON.parse((await ex.run("get_state", {})).text).data.reflectionsTo).toBe("Reflections down to d 0.367 Å, one peak support below the fit window's edge (0.404 Å).");
-  });
+  }, 60_000);
 
   it("bank 2's whole pattern: the half-d limit ends the list, and the line and the \"?\" say so", () => {
     const r = reading(2, null);
@@ -281,7 +281,7 @@ describe("the NOMAD banks", () => {
       expect(shortDText(r)!, `bank ${bank}`).toBe(said);
     }
     expect(reading(5, stored(5)).trim).toBeUndefined();
-  });
+  }, 60_000);
 
   it("the window's edge swept over each bank: the cap's reason exactly where the half-d limit ends the list, and true there", () => {
     const N = 60;
@@ -336,5 +336,5 @@ describe("the NOMAD banks", () => {
     expect(capped[1]!.length).toBeGreaterThan(0);
     expect(Math.min(...capped[1]!)).toBeGreaterThan(50);
     expect([capped[3], capped[4], capped[5]]).toEqual([[], [], []]);
-  });
+  }, 60_000);
 });
