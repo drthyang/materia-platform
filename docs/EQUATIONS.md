@@ -818,13 +818,14 @@ text; no value changed):
   X, Y and the uniaxial size X_⊥, X_∥ centidegrees of 2θ; the transparency
   degrees of 2θ (Δ2θ = t·sin2θ). `placePeaks` divides each width by 100.
 
+`core/export/reportMarkdownFrozen.ts`, the report text the number audit and
+the evals read, keeps its own copy of the unit table and is frozen for the
+agent validation. On 2026-11-28 the owner approved lifting the freeze for
+unit labels only, so its copy carries the same corrections (its header
+records the exception); no wording, layout or number of that text moved.
+
 Not changed, and still as it was:
 
-- `core/export/reportMarkdownFrozen.ts` keeps its own copy of the unit table
-  with the earlier labels ("×10⁻⁶", "µm", "° 2θ" and "µs" as above, and no
-  unit for the width rows). It is frozen for the agent validation (its
-  header): the number audit and the evals read that text. The labels go when
-  the frozen layout is retired.
 - Both layouts print "shift (frac.)" for every `positionShift` row. A
   distortion-mode amplitude (ids `mode_…`, `core/crystal/distortionModes.ts`,
   `parsers/modeCif.ts`) is in Å over the conventional child cell, not a

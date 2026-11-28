@@ -57,9 +57,10 @@ release fixes bugs.
   for the same Y is 10⁶·π·Y/18000, four times it. The text and
   docs/MICROSTRUCTURE.md now say so, and on time of flight the text describes
   the microstrain row the readout comes from, less that row's starting value
-  in quadrature. The report text the Copilot's
-  number audit reads keeps its earlier labels until the validation freeze
-  ends.
+  in quadrature. The report text the Copilot
+  reads (the frozen layout its number audit checks against) carries the same
+  unit labels: the validation freeze was lifted for these labels only, and
+  nothing else in that text moved.
 - **The GSAS-II bundle carries the preferred orientation.** A textured fit's
   March–Dollase ratio and axis were written to the FullProf `.pcr` but
   dropped from the GSAS-II bundle without a word. `build_gpx.py` now sets each

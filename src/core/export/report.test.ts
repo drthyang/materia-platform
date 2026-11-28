@@ -498,15 +498,54 @@ describe("report helpers", () => {
     expect(reportMarkdown(cw)).toContain("| zero shift | 0.0123 | ° 2θ | refined |");
   });
 
-  it("the frozen layout keeps the unit labels it had, while the validation freeze lasts", () => {
-    // reportMarkdownFrozen.ts must not move (its header); it still prints "×10⁻⁶" and "µm" for these rows.
-    // They are wrong there as they were here, and go when the frozen layout is retired.
-    const row = (id: string, label: string, kind: RefinementParameter["kind"], value: number): RefinementParameter =>
-      ({ id, label, kind, value, initialValue: value, fixed: false });
-    const input: ReportInput = { ...powderInput(), parameters: [...powderInput().parameters, row("mustrainPerp", "mustrain Y⊥", "mustrainPerp", 12.3), row("sampleDispl", "sample displ. (°·cosθ)", "sampleDisplacement", 0.0456)] };
-    const frozen = frozenReportMarkdown(input);
-    expect(frozen).toContain("| mustrain Y⊥ | 12.300 | ×10⁻⁶ | refined |");
-    expect(frozen).toContain("| sample displ. (°·cosθ) | 0.045600 | µm | refined |");
+  it("the frozen layout prints the same units (the freeze lifted for unit labels only, 2026-11-28)", () => {
+    // reportMarkdownFrozen.ts keeps its own copy of the unit table; this holds it to report.ts's for every row #213 corrected.
+    const row = (id: string, label: string, kind: RefinementParameter["kind"], value: number, fixed = false): RefinementParameter =>
+      ({ id, label, kind, value, initialValue: value, fixed });
+    const cwRows = [
+      row("stephens_0", "strain S400", "stephensStrain", 2.5e-7),
+      row("mustrainPerp", "mustrain Y⊥", "mustrainPerp", 12.3), row("mustrainPar", "mustrain Y∥", "mustrainPar", 23.4),
+      row("sampleDispl", "sample displ. (°·cosθ)", "sampleDisplacement", 0.0456), row("sampleTransp", "transparency (°·sin2θ)", "sampleTransparency", 0.0031),
+      row("zero", "zero shift", "zeroShift", 0.0123),
+      row("profU", "prof U", "profileU", 149.72), row("profV", "prof V", "profileV", -149.72), row("profW", "prof W", "profileW", 149.72),
+      row("profX", "size (Lorentzian X)", "profileX", 2.9), row("profY", "mustrain (Lorentzian Y)", "profileY", 17.05),
+      row("sizePerp", "size X⊥", "anisoSizePerp", 1.1), row("sizePar", "size X∥", "anisoSizePar", 2.2),
+    ];
+    const tofRows = [
+      row("tof_difC", "TOF difC", "tofCalibration", 5262.31, true), row("tof_difA", "TOF difA", "tofCalibration", -1.23, true), row("tof_difB", "TOF difB", "tofCalibration", 0.45, true),
+      row("zero", "zero shift", "zeroShift", -3.21), row("mustrainIso", "mustrain (×10⁻⁶)", "mustrainIso", 1234), row("stephens_0", "strain S400", "stephensStrain", 2.5e-7),
+    ];
+    const cw = frozenReportMarkdown({ ...powderInput(), parameters: [...powderInput().parameters, ...cwRows] });
+    for (const line of [
+      "| strain S400 | 2.5000e-7 | Å⁻⁴ | refined |",
+      "| mustrain Y⊥ | 12.300 | centidegrees 2θ | refined |", "| mustrain Y∥ | 23.400 | centidegrees 2θ | refined |",
+      "| sample displ. (°·cosθ) | 0.045600 | ° 2θ | refined |", "| transparency (°·sin2θ) | 0.0031000 | ° 2θ | refined |",
+      "| zero shift | 0.0123 | ° 2θ | refined |",
+      "| prof U | 149.72 | centidegrees² | refined |", "| prof V | -149.72 | centidegrees² | refined |", "| prof W | 149.72 | centidegrees² | refined |",
+      "| size (Lorentzian X) | 2.9000 | centidegrees 2θ | refined |", "| mustrain (Lorentzian Y) | 17.050 | centidegrees 2θ | refined |",
+      "| size X⊥ | 1.1000 | centidegrees 2θ | refined |", "| size X∥ | 2.2000 | centidegrees 2θ | refined |",
+    ]) expect(cw, line).toContain(line);
+    const tof = frozenReportMarkdown({ ...powderInput(), parameters: [...powderInput().parameters, ...tofRows] });
+    for (const line of [
+      "| TOF difC | 5262.310 | µs/Å | fixed |", "| TOF difA | -1.230 | µs/Å² | fixed |", "| TOF difB | 0.450 | µs·Å | fixed |",
+      "| zero shift | -3.2100 | µs | refined |", "| mustrain (×10⁻⁶) | 1234.0 | ×10⁻⁶ | refined |", "| strain S400 | 2.5000e-7 | Å⁻⁴ | refined |",
+    ]) expect(tof, line).toContain(line);
+    // (This layout writes a minus as "-", as it did.) The labels it had are gone from both tables.
+    for (const md of [cw, tof]) for (const old of ["| µm |", "| µs | fixed |", "| strain S400 | 2.5000e-7 | ×10⁻⁶", "| mustrain Y⊥ | 12.300 | ×10⁻⁶", "| zero shift | -3.2100 | ° 2θ"]) expect(md, old).not.toContain(old);
+    // Unit for unit, the frozen layout's table rows are the current layout's.
+    for (const rows of [cwRows, tofRows]) {
+      const input: ReportInput = { ...powderInput(), parameters: [...powderInput().parameters, ...rows] };
+      const frozen = frozenReportMarkdown(input);
+      for (const p of rows) {
+        const cellsOf = (md: string): string[] => md.split("\n").filter((l) => l.startsWith(`| ${p.label} | `)).map((l) => l.split(" | ")[2]!.replace(/ \|$/, ""));
+        expect(cellsOf(frozen).length, p.label).toBeGreaterThan(0);
+        expect(new Set(cellsOf(frozen)), p.label).toEqual(new Set([parameterUnit(p, input.parameters)]));
+        expect(new Set(cellsOf(reportMarkdown(input))), p.label).toEqual(new Set([parameterUnit(p, input.parameters)]));
+      }
+    }
+    // Not part of the approval: a distortion-mode amplitude still reads "shift (frac.)" in both layouts.
+    const mode: ReportInput = { ...powderInput(), parameters: [...powderInput().parameters, row("mode_1", "mode 1 @ Γ (Mn1)", "positionShift", 0.0321)] };
+    expect(frozenReportMarkdown(mode)).toContain("| mode 1 @ Γ (Mn1) | 0.03210 | shift (frac.) | refined |");
   });
 
   it("picks nice axis ticks", () => {
