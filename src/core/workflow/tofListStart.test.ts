@@ -344,13 +344,28 @@ describe("NOMAD banks 1–5: the list's end under a sweep of the window's edge",
     });
 
     it("under the sweep the rule holds at every edge; the list's end steps once, at the edge (d 0.331 Å) where the two bands merge", () => {
+      // A step is told by its size, not by a slope: the merge moves the list's end by 6.4 % in d at once (0.2664 →
+      // 0.2841 Å), whatever the sweep's spacing. Just above the merge the end is continuous but steep (a square root at
+      // the minimum of TOF + reach: slope 17 at 0.2 µs above it, under 3 from 10 µs on), and moves 2.6 % over the 25 µs
+      // of one sweep interval at most. So: a jump above 4 % is a step; the pair right after it may move by up to 4 %;
+      // every other pair keeps the slope bound of the other banks.
+      const STEP = 0.04;
       const edges = edgesOf(pattern, 300);
       const steps: { from: number; to: number; edge: number; windowD: number }[] = [];
       let previous: { dMin: number; edge: number } | null = null;
+      let afterStep = false;
       for (const e of edges) {
         const now = expectTheRule(pattern, applied, e, `bank 5, edge ${e.toFixed(1)} µs`, false);
-        if (previous && Math.abs(Math.log(now.dMin / previous.dMin)) >= 3 * Math.log(e / previous.edge) + 2 * SNAP) {
-          steps.push({ from: previous.dMin, to: now.dMin, edge: e, windowD: reflectionRange(pattern, applied, { min: e }).windowD });
+        if (previous) {
+          const jump = Math.abs(Math.log(now.dMin / previous.dMin));
+          if (jump > STEP) {
+            steps.push({ from: previous.dMin, to: now.dMin, edge: e, windowD: reflectionRange(pattern, applied, { min: e }).windowD });
+            afterStep = true;
+          } else {
+            const bound = afterStep ? STEP : 3 * Math.log(e / previous.edge) + 2 * SNAP;
+            expect(jump, `bank 5: the list's end from edge ${previous.edge.toFixed(1)} to ${e.toFixed(1)} µs`).toBeLessThan(bound);
+            afterStep = false;
+          }
         }
         previous = { dMin: now.dMin, edge: e };
       }
@@ -364,12 +379,33 @@ describe("NOMAD banks 1–5: the list's end under a sweep of the window's edge",
       expect(step.to).toBeLessThan(0.292);
       expect(step.windowD).toBeGreaterThan(0.328);
       expect(step.windowD).toBeLessThan(0.335);
-      // The step is 6 to 9 % in d, and the reflections it takes in or leaves out lie between the two ends.
+      // The step is 6 to 9 % in d (6.4 % at the merge itself, and the steep stretch above it within the same interval).
       expect(Math.log(step.to / step.from)).toBeLessThan(0.09);
     });
 
+    it("the same step on a sweep 20 times finer across the merge (3250 to 3330 µs, 1.3 µs apart): one jump of 6.4 %, nothing else above 1 %", () => {
+      let previous = NaN;
+      const jumps: number[] = [];
+      let largestOther = 0;
+      for (let k = 0; k <= 60; k++) {
+        const e = 3250 + (80 * k) / 60;
+        const dMin = reflectionRange(pattern, applied, { min: e }).dMin;
+        if (!Number.isNaN(previous)) {
+          const jump = Math.abs(Math.log(dMin / previous));
+          if (jump > 0.04) jumps.push(jump);
+          else largestOther = Math.max(largestOther, jump);
+        }
+        previous = dMin;
+      }
+      expect(jumps.length).toBe(1);
+      expect(jumps[0]!).toBeGreaterThan(0.063);
+      expect(jumps[0]!).toBeLessThan(0.070);
+      expect(largestOther).toBeLessThan(0.01);
+    });
+
     it("the limit is not binding on bank 5 where half the edge's d falls inside the lower band: the list ends at the upper band", () => {
-      // Edge d 0.534 Å: half of it, 0.267 Å, lies in the lower band, so the reflection there reaches the edge by its support.
+      // For window edges from d 0.53275 to 0.53535 Å half the edge's d lies in the lower band. At 0.534 Å it is 0.267 Å, and the
+      // reflection there reaches the edge by its support.
       // The band that ends at the window stops at 0.92 × the edge all the same, and the end is "support", not "limit".
       const c = applied.tof!;
       const d = 0.534;

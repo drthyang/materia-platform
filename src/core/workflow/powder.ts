@@ -606,8 +606,11 @@ export interface TofListStart {
  * (0.2664 Å): a step of 6 % in d. The reflections that come in at the step
  * reach the window, so it is the support rule's own, not the solver's (the
  * scan sees the gap between the bands once it is 0.27 % wide in d, 0.1 µs
- * above the merge). No other bundled profile (NOMAD banks 1–4, POWGEN, the
- * known-truth six over their data) has a step.
+ * above the merge). Just above the merge the start is continuous but steep,
+ * a square root at the minimum of TOF + reach: d ln(start)/d ln(edge) is 17
+ * at 0.2 µs above it and under 3 from 10 µs on, as on main. No other bundled
+ * profile (NOMAD banks 1–4, POWGEN, the known-truth six over their data)
+ * has a step, and their slope stays between 1.0 and 2.2.
  */
 export function tofListStart(pattern: PowderPattern, applied: AppliedModel, window?: FitRange): TofListStart {
   const xs = minMax(pattern.points.map((p) => p.x));

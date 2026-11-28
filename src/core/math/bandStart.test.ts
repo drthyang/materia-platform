@@ -116,6 +116,44 @@ describe("bandStart: the lower end of the band of f ≥ 0 that ends at hi", () =
     expect(r.x - 1.6).toBeLessThanOrEqual(1.6e-9);
   });
 
+  it("an undefined stretch narrower than a cell, right at the band's end: the first defined x above it, and \"undefined\" below", () => {
+    // Negative to 1.5, undefined on (1.5, 1.5005), then positive: a cell is 2.7×10⁻³ wide, the stretch 3×10⁻⁴.
+    const r = bandStart((x) => (x <= 1.5 ? -1 : x < 1.5005 ? null : 1), 1, 2)!;
+    expect(r.below).toBe("undefined");
+    expect(r.x).toBeGreaterThanOrEqual(1.5005);
+    expect(r.x - 1.5005).toBeLessThanOrEqual(1.6e-9);
+  });
+
+  it("a failing stretch narrower than a cell is passed over, and the band reads longer, never shorter", () => {
+    // f ≥ 0 from 1.3 up, but for a stretch 10⁻⁵ wide at 1.6. Wherever it falls against the scan's points (between two of
+    // them, or inside the cell the end is bracketed in), the x returned is at or below the stretch and f ≥ 0 there.
+    for (const at of [1.6, 1.61234, 1.3002, 1.3027]) {
+      const f = (x: number): number => (x > at && x < at + 1e-5 ? -1 : x - 1.3);
+      const r = bandStart(f, 1, 2)!;
+      expect(f(r.x)).toBeGreaterThanOrEqual(0);
+      expect(r.x).toBeLessThanOrEqual(at + 1e-5 + 2e-9);
+      expect(r.x).toBeGreaterThanOrEqual(1.3);
+    }
+    // A stretch wider than a cell is always seen: the band starts above it.
+    const wide = bandStart((x) => (x > 1.6 && x < 1.61 ? -1 : x - 1.3), 1, 2)!;
+    expect(wide.x).toBeGreaterThanOrEqual(1.61);
+    expect(wide.x - 1.61).toBeLessThanOrEqual(1.7e-9);
+  });
+
+  it("a value that is not a number counts as undefined; cells and tolerance that are not positive numbers fall back to the defaults", () => {
+    const r = bandStart((x) => (x < 1.4 ? NaN : 1), 1, 2)!;
+    expect(r.below).toBe("undefined");
+    expect(r.x).toBeGreaterThanOrEqual(1.4);
+    expect(r.x - 1.4).toBeLessThanOrEqual(1.4e-9);
+    expect(bandStart(() => NaN, 1, 2)).toBeNull();
+    for (const options of [{ cells: NaN }, { cells: 0 }, { cells: -3 }, { cells: Infinity }, { tolerance: NaN }, { tolerance: 0 }, { tolerance: -1 }, { tolerance: Infinity }]) {
+      const q = bandStart((x) => x - 1.5, 1, 2, options)!;
+      expect(q.below, JSON.stringify(options)).toBe("negative");
+      expect(q.x, JSON.stringify(options)).toBeGreaterThanOrEqual(1.5);
+      expect(q.x - 1.5, JSON.stringify(options)).toBeLessThanOrEqual(1.5e-9);
+    }
+  });
+
   it("is continuous in a parameter of f: the root follows it with no jump", () => {
     // f(x) = x + s(x)·x − e with a support fraction that changes with x: the root moves smoothly with e.
     const f = (e: number) => (x: number): number => x + (0.3 + 0.4 * x) * x - e;

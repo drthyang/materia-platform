@@ -20,7 +20,7 @@ export interface BandStart {
    * What ends the band below x:
    * - "lo": x is `lo` itself: the band runs down to the end of the search range (f ≥ 0 at every point scanned);
    * - "negative": f < 0 just below x (x is a root of f, to the tolerance);
-   * - "undefined": f is undefined just below x (x is the first x at which f is defined, to the tolerance).
+   * - "undefined": f is undefined (null, or not a number) just below x (x is the first x at which f is defined, to the tolerance).
    */
   readonly below: "lo" | "negative" | "undefined";
 }
@@ -55,12 +55,21 @@ export const BAND_START_TOLERANCE = 1e-9;
  * whatever its width (for the list: the reflections just above a d where β
  * falls to zero, whose support 1/β diverges; see tofListStart).
  *
- * What the scan does not see: a stretch of f < 0 (or undefined) that lies
- * wholly inside one cell, between two scan points with f ≥ 0 (narrower than
- * ln(hi/lo)/cells in ln x: 0.27 % for hi = 2·lo and 256 cells). The band is
- * then taken to run on below it, so the x returned is lower, never higher:
- * for the list, more reflections, none dropped. If f is monotonic there is
- * one root and it is the one returned.
+ * What it does not see: a stretch of f < 0 (or undefined) narrower than one
+ * cell (ln(hi/lo)/cells in ln x: 0.27 % for hi = 2·lo and 256 cells), in two
+ * cases.
+ * - Between two scan points with f ≥ 0: the scan passes over it, and the
+ *   band is taken to run on below it.
+ * - Inside the cell the end is bracketed in, above the band's real end (f
+ *   fails, holds again, and fails for good, all within that cell): the
+ *   bisection lands on one transition from failing to holding, not
+ *   necessarily the upper one.
+ * Either way the x returned is lower, never higher: for the list, more
+ * reflections, none dropped. f ≥ 0 at the x returned in both cases. If f is
+ * monotonic there is one root and it is the one returned.
+ *
+ * A value of f that is not a number counts as undefined. `cells` and
+ * `tolerance` that are not positive numbers fall back to the defaults.
  *
  * Cost: one evaluation per cell scanned (the scan stops at the band's end,
  * so fewer for a narrow band) and log₂(ln(hi/lo)/cells/tolerance) for the
@@ -73,9 +82,10 @@ export function bandStart(
   options: BandStartOptions = {},
 ): BandStart | null {
   if (!(lo > 0) || !(hi >= lo) || !Number.isFinite(hi)) return null;
-  const cells = Math.max(1, Math.floor(options.cells ?? BAND_START_CELLS));
-  const tolerance = options.tolerance ?? BAND_START_TOLERANCE;
+  const cells = options.cells !== undefined && options.cells >= 1 && Number.isFinite(options.cells) ? Math.floor(options.cells) : BAND_START_CELLS;
+  const tolerance = options.tolerance !== undefined && options.tolerance > 0 && Number.isFinite(options.tolerance) ? options.tolerance : BAND_START_TOLERANCE;
   const holds = (v: number | null): boolean => v !== null && v >= 0;
+  const undefinedAt = (v: number | null): boolean => v === null || Number.isNaN(v);
   if (!holds(f(hi))) return null;
   const step = Math.log(hi / lo) / cells;
   let above = hi;
@@ -91,7 +101,7 @@ export function bandStart(
         if (holds(f(mid))) b = mid;
         else a = mid;
       }
-      return { x: b, below: f(a) === null ? "undefined" : "negative" };
+      return { x: b, below: undefinedAt(f(a)) ? "undefined" : "negative" };
     }
     above = x;
   }
