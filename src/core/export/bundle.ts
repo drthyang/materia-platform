@@ -773,6 +773,8 @@ function gsas2Readme(r: {
     // 1.8·λ/(π·10·cosθ) centidegrees.
     const atTen = (1.8 * r.cwWavelength) / (Math.PI * 10);
     const none = +r.sample.size.toPrecision(8);
+    // What the script's own Size still adds: 1.8·λ/(π·Size·cosθ) centidegrees, 5.7·10⁻⁹·λ/cosθ degrees at 10⁶ µm.
+    const atNone = (1.8 * r.cwWavelength) / (Math.PI * r.sample.size);
     // A uniaxial size or microstrain model is the one Lorentzian width the fit has apart from X and Y.
     const apart = [KIND_NAMES.anisoSizePerp!, KIND_NAMES.mustrainPerp!].filter((n) => r.notExported.includes(n));
     lines.push(
@@ -784,7 +786,9 @@ function gsas2Readme(r: {
       `calculates the widths of the fit.`,
       `An import through the GUI (Option B) starts from GSAS-II's defaults instead: set Mustrain to 0 there. For`,
       `Size the window takes 10 um at most (never enter 0), which still adds ${+atTen.toPrecision(3)}/cos(theta) centidegrees`,
-      `at this wavelength; the script is exact.`,
+      `at this wavelength; the script's ${none} um adds ${+atNone.toPrecision(3)}/cos(theta) centidegrees.`,
+      `A phase added by hand to the project the script built (a magnetic phase re-added in GSAS-II, for one)`,
+      `starts at GSAS-II's defaults too (Size 1 um, Mustrain 1000): set its Mustrain to 0 and its Size as above.`,
       `Before refining Size in GSAS-II, enter a finite value (at ${none} um its derivative is zero).`,
     );
   } else if (r.sample) {

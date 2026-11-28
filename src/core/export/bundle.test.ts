@@ -277,6 +277,19 @@ describe("GSAS-II bundle: constant-wavelength sample terms are written off", () 
     // 1.8·λ/(π·10) centidegrees per 1/cosθ: 0.0859 at 1.5 Å, 0.0883 at 1.5406 Å.
     expect(file(gsas2Bundle(structure, powder), "README.txt")).toContain("which still adds 0.0859/cos(theta) centidegrees");
     expect(file(gsas2Bundle(structure, xray), "README.txt")).toContain("which still adds 0.0883/cos(theta) centidegrees");
+    // The script's own Size is not exactly none: 1.8·λ/(π·10⁶) centidegrees per 1/cosθ, 5.7·10⁻⁹·λ degrees.
+    expect(file(gsas2Bundle(structure, powder), "README.txt")).toContain(`the script's ${GSAS2_NO_SIZE} um adds 8.59e-7/cos(theta) centidegrees.`);
+    expect(file(gsas2Bundle(structure, xray), "README.txt")).toContain(`the script's ${GSAS2_NO_SIZE} um adds 8.83e-7/cos(theta) centidegrees.`);
+  });
+
+  it("the README says a phase added by hand starts at GSAS-II's defaults", () => {
+    // The script sets the phases it adds; one re-added in GSAS-II (a magnetic phase, say) is a new phase there.
+    for (const e of [gsas2Bundle(structure, powder), refinementBundle("gsas2", structure, powder, { params: xy, bindings: xyBindings, phases: [second] })]) {
+      expect(file(e, "README.txt")).toContain([
+        "A phase added by hand to the project the script built (a magnetic phase re-added in GSAS-II, for one)",
+        "starts at GSAS-II's defaults too (Size 1 um, Mustrain 1000): set its Mustrain to 0 and its Size as above.",
+      ].join("\n"));
+    }
   });
 
   it("time of flight and single crystal are untouched: no constant-wavelength lines", () => {

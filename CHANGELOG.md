@@ -55,9 +55,11 @@ release fixes bugs.
   of the exported bundle, one and two phases): every reflection's Lorentzian
   and total FWHM equal the fit's within 4·10⁻⁷. Only the bundle's script and
   README change; no MATERIA number moves, and time-of-flight, single-crystal
-  and FullProf bundles are byte for byte what they were. The script is no
-  longer written with a sample term GSAS-II cannot hold (a Size of 0 or one
-  that is not a finite number); the export stops with a message instead.
+  and FullProf bundles are byte for byte what they were. The GSAS-II script
+  is no longer written with a sample term GSAS-II cannot hold (a Size of 0
+  or one that is not a finite number): the script refuses it. The MCP
+  `export_bundle` tool reports the message; in the app the export does not
+  download.
 - **The GSAS-II bundle carries the preferred orientation.** A textured fit's
   March–Dollase ratio and axis were written to the FullProf `.pcr` but
   dropped from the GSAS-II bundle without a word. `build_gpx.py` now sets each
