@@ -41,6 +41,33 @@ release fixes bugs.
 
 ### Fixed
 
+- **A time-of-flight reflection list starts at the true one-support d, on
+  broad profiles too.** Going down in d from the fit window's short-d edge,
+  the list holds every reflection whose own peak support (20 peak widths)
+  still reaches the edge, and stops at the first that does not. That d was
+  found by a 20-step fixed-point iteration, which converges only while the
+  support is under about 0.35 of the flight time. On a broader profile (the
+  low-angle banks) it stopped early and the list started at the lowest d it
+  had tried, below the real one: a longer list than the rule asks for, and a
+  list end that jumped as the window's edge crossed the convergence threshold
+  (NOMAD bank 2: from 0.68 to 0.53 × the edge's d between two edges 0.7 %
+  apart). It is now solved by bracketing and bisection, to 10⁻⁹ in d
+  (`core/math/bandStart.ts`), and moves continuously with the edge. NOMAD
+  bank 1 at its stored window lists 190 families from d 0.579 Å where it
+  listed 397 from 0.441 Å (the profile's stop), and bank 3 lists 1233 from
+  0.291 Å where it listed 1534 from 0.269 Å; their lines under the plot now
+  read "Reflections down to d … Å, one peak support below the fit window's
+  edge". wR at fresh rows is the same to 10⁻⁴ %. Pages where the iteration
+  converged keep their list bit for bit: the NOMAD example (bank 4), banks 2
+  and 5 at their windows, every whole pattern, the POWGEN demo, the
+  known-truth cases.
+  Reflections just above a d where an instrument file's β falls to zero are
+  not counted, as before: their decay length 1/β runs away there (57 to
+  493 µs on NOMAD bank 5 at its window, against 4.7 µs at the window's edge),
+  so by the support alone they would reach any window, but those decay
+  constants are an extrapolation of the file, not a measured profile. One
+  step is left in a list's end, where that band and the window's meet (bank
+  5, a window edge of d 0.331 Å); docs/LIMITATIONS.md says so.
 - **A time-of-flight reflection list keeps its margin below the fit window
   when the peaks have a Lorentzian width.** The list reaches one peak support
   below the window's short-d edge (THY-90). With an instrument file's
@@ -74,26 +101,82 @@ release fixes bugs.
   would not. The test and its limits are unchanged; the generator
   (`scripts/tof-profile/simulate_known_truth.py`) records its date, command,
   d-ranges and program versions in the file.
-
 - **The line on where a time-of-flight reflection list stops says only what
-  applies.** Three wordings, on the page and where the Agent reads them
+  applies.** Four strings, on the page and where the Agent reads them
   (`get_state`, `check_fit_range`); no number changes. (1) Where the
   instrument file's profile ends the list but the fit window starts above
   that d, no point is left out, and the "?" no longer advises "To fit that
   part of the data, use an instrument file calibrated to shorter d; otherwise
-  set the fit window above … Å" (NOMAD banks 1 and 3 at their stored windows);
-  the advice stays where points are left out. (2) Where one peak support
-  would reach below half the window edge's d, the list stops at half, and the
-  line now says so: "Reflections down to d 0.125 Å, half the fit window's
-  edge (0.251 Å): a full peak support would reach further." (NOMAD bank 2's
-  whole pattern; it said "one peak support below the fit window's edge").
-  (3) The "?" reads "The fit window sets the shortest d: every reflection
-  down to one peak support (20 peak widths) below the window's short-d edge
-  is calculated, none below. A Lorentzian tail reaches further than that; it
-  is drawn only for the reflections in the list. A narrower window at short d
+  set the fit window above … Å" (e.g. NOMAD bank 5 with a window from
+  2950 µs, d 0.297 Å, above the stop at 0.266 Å); the advice stays where
+  points are left out. (2) Where the half-d limit ends the list (every
+  reflection from the window's edge down to half its d still reaches the
+  edge), the line says so: "Reflections down to d 0.125 Å, half the fit
+  window's edge (0.251 Å): a full peak support would reach further." (NOMAD
+  bank 2's whole pattern; it said "one peak support below the fit window's
+  edge"). (3) The "?" of a list that ends one peak support below the window
+  reads "The fit window sets the shortest d: every reflection down to one
+  peak support (20 peak widths) below the window's short-d edge is
+  calculated, none below. A Lorentzian tail reaches further than that; it is
+  drawn only for the reflections in the list. A narrower window at short d
   calculates fewer." (it said "every reflection whose peak reaches a point in
-  the window", which a Lorentzian's far tail does from further below).
+  the window", which a Lorentzian's far tail does from further below, and so
+  does the support of the reflections just above a d where β falls to zero,
+  which are not listed). (4) Where the limit ends the list, the "?" reads
+  "The fit window sets the shortest d: every reflection down to half the d of
+  the window's short-d edge is calculated, none below. One peak support (20
+  peak widths) would reach further; the list is capped at half the edge's d.
+  A Lorentzian tail reaches further than a peak support; it is drawn only for
+  the reflections in the list. A narrower window at short d calculates
+  fewer."
+- **The report's units for the broadening and displacement rows, and whose
+  microstrain the readout shows.** The report printed "×10⁻⁶" beside the
+  Stephens S_HKL and the uniaxial Y⊥, Y∥, and "µm" beside the sample
+  displacement, with the values as the fit holds them. The values are right
+  and unchanged; the labels are now their units: Å⁻⁴ for S_HKL, centidegrees
+  of 2θ for Y⊥ and Y∥, degrees of 2θ for the displacement (Δ2θ = s·cosθ). On
+  time of flight the report gave the zero in "° 2θ" and difC, difA and difB
+  in "µs"; they are now µs for the zero, and µs/Å, µs/Å² and µs·Å. The
+  constant-wavelength width rows, which had no unit, now have theirs:
+  centidegrees² for U, V and W, centidegrees of 2θ for the Lorentzian X and Y
+  and the uniaxial size X⊥ and X∥, degrees of 2θ for the transparency. The
+  Microstructure readout's hover text called its number GSAS-II's microstrain.
+  It is ε = π·Y/72000 (× 10⁶), from β = 4·ε·tanθ with β the Lorentzian FWHM;
+  GSAS-II's Mustrain for the same Y is 10⁶·π·Y/18000, four times it. The text and
+  docs/MICROSTRUCTURE.md now say so, and on time of flight the text describes
+  the microstrain row the readout comes from, less that row's starting value
+  in quadrature. The report text the Copilot
+  reads (the frozen layout its number audit checks against) carries the same
+  unit labels: the validation freeze was lifted for these labels only, and
+  nothing else in that text moved.
 
+- **The GSAS-II bundle of a constant-wavelength fit reproduces the fit's peak
+  widths.** MATERIA's X and Y hold the fit's whole Lorentzian width (instrument
+  and sample together) and go into the `.instprm`, but GSAS-II adds each
+  phase's Size and Mustrain on top, and a new phase starts at Size 1 µm and
+  Mustrain 1000: its peaks came out wider than the fit's (CeO₂ at Cu Kα₁, X,
+  Y = 3.5, 7.25: Lorentzian FWHM +0.024° at 28.5° to +0.17° at 138°, total
+  FWHM 1.4 to 1.6 times the fit's). `build_gpx.py` now sets every phase of
+  every constant-wavelength bundle to no sample broadening, written
+  explicitly: Mustrain 0, LGmix 1, Size 10⁶ µm. The README says what X and Y
+  hold, and what an import through GSAS-II's window needs (Mustrain 0; its
+  Size entry takes 10 µm at most). Checked against GSAS-II (a zero-cycle run
+  of the exported bundle, one and two phases): every reflection's Lorentzian
+  and total FWHM equal the fit's within 4·10⁻⁷. Only the bundle's script and
+  README change; no MATERIA number moves, and time-of-flight, single-crystal
+  and FullProf bundles are byte for byte what they were. The GSAS-II script
+  is no longer written with a sample term GSAS-II cannot hold (a Size of 0
+  or one that is not a finite number): the exporter refuses it, and says so.
+  The MCP `export_bundle` tool reports the message, and the app shows it in
+  the notice bar ("Export stopped: …") with nothing downloaded and the page
+  as it was.
+- **A cross-check bundle that cannot be written says why.** In the app, an
+  export the exporter refused did nothing on the click (the error went to the
+  browser console): the FullProf bundle of a structure whose symmetry
+  operations match no space-group symbol, and now the GSAS-II refusal above.
+  The GSAS-II and FullProf bundle exports, from the Export menu and from the
+  Validation view, now show "Export stopped: …" with the exporter's reason in
+  the notice bar.
 - **The GSAS-II bundle carries the preferred orientation.** A textured fit's
   March–Dollase ratio and axis were written to the FullProf `.pcr` but
   dropped from the GSAS-II bundle without a word. `build_gpx.py` now sets each

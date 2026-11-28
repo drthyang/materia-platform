@@ -2,13 +2,14 @@ import { describe, it, expect } from "vitest";
 import { bundledSession } from "@/app/powderSession";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
 import { observationsIn, powderPageCurves } from "@/app/powderPage";
-import { scoredWindow, shortDNote, shortDReading, shortDText, tickDRanges, type ShortDReading, type Window } from "@/app/shortD";
+import { appliedPhases, scoredWindow, shortDNote, shortDReading, shortDText, tickDRanges, type ShortDReading, type Window } from "@/app/shortD";
 import { sessionPort, executor, fakeHost } from "@/testSupport/agentHeadless";
 import { gata4se8NomadExample } from "@/examples/gata4se8Nomad";
 import { snapshotOf, withPattern, type PowderPage } from "@/app/powderPage";
 import { landData } from "@/app/bankKeep";
 import { parseGsasHistogramPattern } from "@/parsers/gsasHistogram";
 import { PEAK_WINDOW_FWHM } from "@/core/diffraction/profile";
+import { placePeaks, tofListStart, tofWidthInvalidAt } from "@/core/workflow/powder";
 
 /**
  * THY-90 on the page: the line that says where the reflections stop and why,
@@ -122,13 +123,16 @@ describe("the line's words", () => {
 });
 
 /**
- * The NOMAD example's banks (examples/gata4se8-nomad-300k), each at the window
- * its data file stores and on its whole pattern, as the Data card's chooser
- * lands them. Banks 1 and 3 at their windows: the file's profile ends the
- * list (σ² ≤ 0 below d 0.441 and 0.269 Å) above the reach of a support, and
- * the windows start higher still (0.875 and 0.357 Å), so no point is left
- * out. Bank 2's whole pattern: one peak support below its first point
- * (d 0.251 Å) would reach d 0.044 Å, so the half-d limit ends the list.
+ * The NOMAD example's banks (examples/gata4se8-nomad-300k), as the Data
+ * card's chooser lands them (the example's refinement values kept): each at
+ * the window its data file stores, on its whole pattern, trimmed where the
+ * page suggests, and with the window's short-d edge swept over the data.
+ *
+ * - A window whose edge lies just above the d where the file's profile stops
+ *   giving a peak: every reflection from the edge down to the stop reaches
+ *   the edge, so the profile ends the list, and no point is left out.
+ * - Bank 2's whole pattern (edge d 0.251 Å): every reflection down to half
+ *   the edge's d reaches the edge, so the half-d limit ends the list.
  */
 describe("the NOMAD banks", () => {
   const nomad = gata4se8NomadExample();
@@ -142,20 +146,43 @@ describe("the NOMAD banks", () => {
     return { page: l.page, window: l.window! };
   };
   const banks = new Map([1, 2, 3, 4, 5].map((b) => [b, onBank(b)]));
-  const reading = (bank: number, whole: boolean): ShortDReading => shortDReading(banks.get(bank)!.page.session, whole ? null : banks.get(bank)!.window)!;
+  const sessionOf = (bank: number) => banks.get(bank)!.page.session;
+  const stored = (bank: number): Window => banks.get(bank)!.window;
+  const reading = (bank: number, window: Window | null): ShortDReading => shortDReading(sessionOf(bank), window)!;
+  /** The time of flight (µs) of a d on a bank, with its calibration and zero. */
+  const tofOf = (bank: number, d: number): number => {
+    const a = appliedPhases(sessionOf(bank))[0]!;
+    return a.tof!.difC * d + a.tof!.difA * d * d + a.tof!.difB / d + a.zeroShift;
+  };
+  /** Does a reflection at d reach the window's short-d edge with one peak support (20 widths of 2.3548σ + γ + 1/α + 1/β)? Null: no peak there. Worked out here, apart from the list's own solver. */
+  const reaches = (bank: number, window: Window | null, d: number): boolean | null => {
+    const s = sessionOf(bank);
+    const a = appliedPhases(s)[0]!;
+    if (tofWidthInvalidAt(a, d) !== null) return null;
+    const xs = s.pattern.points.map((p) => p.x);
+    const xEdge = Math.max(window?.min ?? xs[0]!, xs[0]!);
+    const pk = placePeaks(s.pattern, a, [{ d, intensity: 1 }])[0];
+    if (!pk?.tof) return null;
+    const t = pk.tof;
+    return pk.center + PEAK_WINDOW_FWHM * (2.3548 * t.sigma + (t.gamma ?? 0) + 1 / t.alpha + 1 / t.beta) >= xEdge;
+  };
+  const CAP = "half the fit window's edge";
+  const SUPPORT = "one peak support below the fit window's edge";
+  /** Windows whose short-d edge lies just above the profile's stop: bank, the edge (µs), the stop's d, its width, the trim's d. */
+  const ABOVE_STOP = [[1, 670, "0.441", "σ²", "1.26"], [3, 1590, "0.269", "σ²", "0.824"], [4, 1930, "0.209", "σ²", "0.534"], [5, 2950, "0.266", "β", "0.383"]] as const;
 
-  it("banks 1 and 3 at their stored windows: the list stops where the profile does, no point is left out, and no advice is given", () => {
-    for (const [bank, stop, edge, trimD] of [[1, "0.441", 0.875, "1.24"], [3, "0.269", 0.357, "0.813"]] as const) {
-      const r = reading(bank, false);
+  it("a window that starts just above the profile's stop: the list stops there, no point is left out, and no advice is given", () => {
+    for (const [bank, min, stop, which, trimD] of ABOVE_STOP) {
+      const window = { min, max: stored(bank).max };
+      const r = reading(bank, window);
       expect(r.range.stop, `bank ${bank}`).toBe("profile");
-      expect(r.range.windowD, `bank ${bank}`).toBeCloseTo(edge, 3);
       // The window starts above the stop.
       expect(r.range.windowD).toBeGreaterThan(r.range.dMin);
       expect(r.leftOut, `bank ${bank}`).toBe(0);
       const n = shortDNote(r)!;
       expect(n.warn).toBe(false);
-      expect(n.line).toBe(`Reflections stop at d ${stop} Å: below it the profile gives σ² ≤ 0, no peak. Lines are resolved down to d ${trimD} Å: trimming the window there would fit faster.`);
-      expect(n.detail.startsWith(`Below d ${stop} Å the peak terms (the instrument file's, or the profile rows') give a non-positive σ²: no peak is defined there, so no reflection is calculated below it. An instrument file is fitted over the d-range of its standard; below that its terms are an extrapolation. Below d ${trimD} Å neighbouring lines lie less than one line width apart and merge:`), `bank ${bank}`).toBe(true);
+      expect(n.line, `bank ${bank}`).toBe(`Reflections stop at d ${stop} Å: below it the profile gives ${which} ≤ 0, no peak. Lines are resolved down to d ${trimD} Å: trimming the window there would fit faster.`);
+      expect(n.detail.startsWith(`Below d ${stop} Å the peak terms (the instrument file's, or the profile rows') give a non-positive ${which}: no peak is defined there, so no reflection is calculated below it. An instrument file is fitted over the d-range of its standard; below that its terms are an extrapolation. Below d ${trimD} Å neighbouring lines lie less than one line width apart and merge:`), `bank ${bank}`).toBe(true);
       // What the Agent reads (the line and the "?", a trim being suggested) has no advice on data that are not there.
       const told = shortDText(r)!;
       expect(told).not.toContain("To fit that part of the data");
@@ -164,9 +191,9 @@ describe("the NOMAD banks", () => {
     }
   });
 
-  it("the same banks on their whole patterns: points are left out, and the advice is given", () => {
+  it("the whole patterns reach below the stop: points are left out, and the advice is given", () => {
     for (const [bank, stop, leftOut] of [[1, "0.441", 264], [3, "0.269", 636], [4, "0.209", 545], [5, "0.266", 892]] as const) {
-      const r = reading(bank, true);
+      const r = reading(bank, null);
       expect(r.range.stop, `bank ${bank}`).toBe("profile");
       // The window reaches below the stop.
       expect(r.range.windowD).toBeLessThan(r.range.dMin);
@@ -179,58 +206,135 @@ describe("the NOMAD banks", () => {
     }
   });
 
-  it("get_state and check_fit_range on bank 1 at its window carry the stop without the advice; on its whole pattern, with it", async () => {
-    const b = banks.get(1)!;
+  it("get_state and check_fit_range on bank 5: the stop without the advice under a window that starts above it; with it on the whole pattern", async () => {
+    const b = banks.get(5)!;
     const sp = sessionPort(b.page.session, b.page.instrument, { instrumentOnPage: true });
     const { ex } = executor(fakeHost(sp.port).host);
-    sp.port.setFitRange(b.window);
+    const window = { min: 2950, max: b.window.max };
+    sp.port.setFitRange(window);
     const at = JSON.parse((await ex.run("get_state", {})).text).data.reflectionsTo as string;
-    expect(at).toBe(shortDText(reading(1, false)));
-    expect(at.startsWith("Reflections stop at d 0.441 Å: below it the profile gives σ² ≤ 0, no peak. Lines are resolved down to d 1.24 Å")).toBe(true);
+    expect(at).toBe(shortDText(reading(5, window)));
+    expect(at.startsWith("Reflections stop at d 0.266 Å: below it the profile gives β ≤ 0, no peak. Lines are resolved down to d 0.383 Å")).toBe(true);
     expect(at).not.toContain("To fit that part of the data");
+    expect(at).not.toContain("set the fit window above");
     expect(JSON.parse((await ex.run("check_fit_range", {})).text).reflectionsTo).toBe(at);
     sp.port.setFitRange(null);
     const whole = JSON.parse((await ex.run("get_state", {})).text).data.reflectionsTo as string;
-    expect(whole).toBe(shortDText(reading(1, true)));
-    expect(whole).toContain(`${ADVICE} 0.441 Å.`);
+    expect(whole).toBe(shortDText(reading(5, null)));
+    expect(whole).toContain(`${ADVICE} 0.266 Å.`);
     expect(JSON.parse((await ex.run("check_fit_range", {})).text).reflectionsTo).toBe(whole);
+    // At its stored window the list ends on a support, above the stop: one line, no "?" for the Agent, nothing about the stop.
+    sp.port.setFitRange(b.window);
+    expect(JSON.parse((await ex.run("get_state", {})).text).data.reflectionsTo).toBe("Reflections down to d 0.367 Å, one peak support below the fit window's edge (0.404 Å).");
   });
 
   it("bank 2's whole pattern: the half-d limit ends the list, and the line and the \"?\" say so", () => {
-    const r = reading(2, true);
+    const r = reading(2, null);
     expect(r.range.stop).toBe("window");
     expect(r.range.capped).toBe(true);
+    expect(tofListStart(sessionOf(2).pattern, appliedPhases(sessionOf(2))[0]!).end).toBe("limit");
     expect(r.leftOut).toBe(0);
     // Half the edge's d, rounded down on the list's 10⁻⁴ grid in ln d: what "half" in the line says.
     expect(r.range.windowD).toBeCloseTo(0.2507, 4);
     expect(r.range.dMin).toBeLessThanOrEqual(0.5 * r.range.windowD);
     expect(r.range.dMin).toBeGreaterThan(0.5 * r.range.windowD * (1 - 1e-4));
+    // The reason: the reflection at half the edge's d still reaches the edge, and so do those 1 % and 10 % below it.
+    for (const f of [0.5, 0.495, 0.45]) expect(reaches(2, null, f * r.range.windowD), `${f}`).toBe(true);
     const n = shortDNote(r)!;
     expect(n.line).toBe("Reflections down to d 0.125 Å, half the fit window's edge (0.251 Å): a full peak support would reach further. Lines are resolved down to d 1.08 Å: trimming the window there would fit faster.");
     expect(n.detail.startsWith(`${HELP_CAPPED} Below d 1.08 Å neighbouring lines lie less than one line width apart and merge:`)).toBe(true);
-    expect(shortDText(r)!).not.toContain("one peak support below");
+    expect(shortDText(r)!).not.toContain(SUPPORT);
   });
 
-  it("every other list that reaches its window says \"one peak support below\": the cap wording exactly where the limit applies", () => {
-    const seen: string[] = [];
+  it("the stored windows, the whole patterns and the trimmed pages: each line, and the cap's reason only on bank 2's whole pattern", () => {
+    const line = (bank: number, window: Window | null): string => shortDNote(reading(bank, window))!.line.replace(/ Lines are resolved down to .*$/, "");
+    // Stored windows: every list ends where a support just reaches the edge.
+    expect(line(1, stored(1))).toBe("Reflections down to d 0.576 Å, one peak support below the fit window's edge (0.875 Å).");
+    expect(line(2, stored(2))).toBe("Reflections down to d 0.307 Å, one peak support below the fit window's edge (0.489 Å).");
+    expect(line(3, stored(3))).toBe("Reflections down to d 0.291 Å, one peak support below the fit window's edge (0.357 Å).");
+    expect(line(4, stored(4))).toBe("Reflections down to d 0.292 Å, one peak support below the fit window's edge (0.331 Å).");
+    expect(line(5, stored(5))).toBe("Reflections down to d 0.367 Å, one peak support below the fit window's edge (0.404 Å).");
+    expect(shortDNote(reading(2, stored(2)))!.detail.startsWith(`${HELP} Below d 1.05 Å`)).toBe(true);
+    expect(shortDNote(reading(5, stored(5)))!.detail).toBe(HELP);
+    // Whole patterns: the profile's stop, but for bank 2.
+    expect(line(1, null)).toBe("Reflections stop at d 0.441 Å: below it the profile gives σ² ≤ 0, no peak. 264 points at shorter d are left out of the fit and wR.");
+    expect(line(2, null)).toBe("Reflections down to d 0.125 Å, half the fit window's edge (0.251 Å): a full peak support would reach further.");
+    expect(line(3, null)).toBe("Reflections stop at d 0.269 Å: below it the profile gives σ² ≤ 0, no peak. 636 points at shorter d are left out of the fit and wR.");
+    expect(line(4, null)).toBe("Reflections stop at d 0.209 Å: below it the profile gives σ² ≤ 0, no peak. 545 points at shorter d are left out of the fit and wR.");
+    expect(line(5, null)).toBe("Reflections stop at d 0.266 Å: below it the profile gives β ≤ 0, no peak. 892 points at shorter d are left out of the fit and wR.");
+    // Trimmed where the page suggests (the stored window's short-d edge moved to the trim's d): a support ends each list, and
+    // the reflection at half the edge's d does not reach the edge, so no page gives the cap's reason. Banks 1 and 2 are the
+    // pages where an earlier flag gave it wrongly.
+    for (const [bank, said] of [
+      [1, "Reflections down to d 0.752 Å, one peak support below the fit window's edge (1.24 Å)."],
+      [2, "Reflections down to d 0.707 Å, one peak support below the fit window's edge (1.05 Å)."],
+      [3, "Reflections down to d 0.614 Å, one peak support below the fit window's edge (0.813 Å)."],
+      [4, "Reflections down to d 0.440 Å, one peak support below the fit window's edge (0.506 Å)."],
+    ] as const) {
+      const trim = reading(bank, stored(bank)).trim!;
+      const window = { min: tofOf(bank, trim.d), max: stored(bank).max };
+      const r = reading(bank, window);
+      expect(r.range.capped, `bank ${bank}`).toBeUndefined();
+      expect(reaches(bank, window, 0.5 * r.range.windowD), `bank ${bank}`).toBe(false);
+      expect(shortDNote(r)!.line, `bank ${bank}`).toBe(said);
+      expect(shortDNote(r)!.detail, `bank ${bank}`).toBe(HELP);
+      expect(shortDText(r)!, `bank ${bank}`).toBe(said);
+    }
+    expect(reading(5, stored(5)).trim).toBeUndefined();
+  });
+
+  it("the window's edge swept over each bank: the cap's reason exactly where the half-d limit ends the list, and true there", () => {
+    const N = 60;
+    const capped: Record<number, number[]> = { 1: [], 2: [], 3: [], 4: [], 5: [] };
+    let pages = 0;
     for (const bank of [1, 2, 3, 4, 5]) {
-      for (const whole of [false, true]) {
-        const r = reading(bank, whole);
+      const s = sessionOf(bank);
+      const a = appliedPhases(s)[0]!;
+      const xs = s.pattern.points.map((p) => p.x);
+      const lo = xs[0]!;
+      const hi = xs[xs.length - 1]!;
+      for (let i = 0; i < N; i++) {
+        const window = { min: lo * Math.pow((0.6 * hi) / lo, i / (N - 1)), max: hi };
+        const r = reading(bank, window);
+        const at = `bank ${bank}, edge ${window.min.toFixed(1)} µs`;
         const told = shortDText(r)!;
-        const cap = told.includes("half the fit window's edge");
-        const support = told.includes("one peak support below the fit window's edge");
-        // The wording follows the list's own record of what ended it.
-        expect(cap, `bank ${bank} ${whole ? "whole" : "window"}`).toBe(r.range.stop === "window" && r.range.capped === true);
-        expect(support, `bank ${bank} ${whole ? "whole" : "window"}`).toBe(r.range.stop === "window" && r.range.capped !== true);
-        if (r.range.stop === "window" && !r.range.capped) expect(r.range.dMin).toBeGreaterThan(0.5 * r.range.windowD);
-        seen.push(`${bank}${whole ? "w" : ""}:${r.range.stop === "profile" ? "stop" : cap ? "cap" : "support"}`);
+        const note = shortDNote(r)!;
+        // What ended the list, by the list's own solver.
+        const end = tofListStart(s.pattern, a, window).end;
+        const limit = r.range.stop === "window" && end === "limit";
+        // The cap's line and its "?" exactly where the limit ends the list; "one peak support below" on every other list that reaches its window.
+        expect(told.includes(CAP), at).toBe(limit);
+        expect(told.includes("a full peak support would reach further"), at).toBe(limit);
+        expect(note.detail.startsWith(HELP_CAPPED), at).toBe(limit);
+        expect(told.includes(SUPPORT), at).toBe(r.range.stop === "window" && !limit);
+        expect(note.detail.startsWith(HELP), at).toBe(r.range.stop === "window" && !limit);
+        expect(r.range.capped === true, at).toBe(limit);
+        if (r.range.stop !== "window") expect(note.line.startsWith("Reflections stop at d "), at).toBe(true);
+        // The advice exactly where points are left out.
+        expect(note.detail.includes("To fit that part of the data"), at).toBe(r.range.stop === "profile" && r.leftOut > 0);
+        const half = 0.5 * r.range.windowD;
+        if (limit) {
+          // The reason is true: the list ends at half the edge's d, and the reflection there reaches the edge (worked out here, apart from the solver).
+          expect(r.range.dMin, at).toBeLessThanOrEqual(half);
+          expect(r.range.dMin, at).toBeGreaterThan(half * (1 - 1e-4));
+          expect(reaches(bank, window, half), at).toBe(true);
+          expect(reaches(bank, window, 0.75 * r.range.windowD), at).toBe(true);
+          capped[bank]!.push(i);
+        } else if (r.range.stop === "window") {
+          // A support ends the list above half the edge's d: the reflection 1 % below the list's start does not reach the edge.
+          expect(r.range.dMin, at).toBeGreaterThan(half);
+          expect(reaches(bank, window, 0.99 * r.range.dMin), at).not.toBe(true);
+          // Banks 1 to 4: nor does the one at half the edge's d. (Bank 5 has reflections just above its β stop whose support runs away; they are not listed.)
+          if (bank !== 5) expect(reaches(bank, window, half), at).not.toBe(true);
+        }
+        pages++;
       }
     }
-    expect(seen).toEqual(["1:stop", "1w:stop", "2:support", "2w:cap", "3:stop", "3w:stop", "4:support", "4w:stop", "5:support", "5w:stop"]);
-    // The windows that reach: their lines, to the digit.
-    expect(shortDNote(reading(2, false))!.line.startsWith("Reflections down to d 0.307 Å, one peak support below the fit window's edge (0.489 Å).")).toBe(true);
-    expect(shortDNote(reading(4, false))!.line.startsWith("Reflections down to d 0.292 Å, one peak support below the fit window's edge (0.331 Å).")).toBe(true);
-    expect(shortDNote(reading(5, false))!.line).toBe("Reflections down to d 0.367 Å, one peak support below the fit window's edge (0.404 Å).");
-    expect(shortDNote(reading(2, false))!.detail.startsWith(`${HELP} Below d 1.05 Å`)).toBe(true);
+    expect(pages).toBe(5 * N);
+    // The limit ends the list at bank 2's short-d edges (d 0.251 to 0.363 Å) and at bank 1's longest (d above 5.4 Å): nowhere on banks 3 to 5.
+    expect(capped[2]).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(capped[1]!.length).toBeGreaterThan(0);
+    expect(Math.min(...capped[1]!)).toBeGreaterThan(50);
+    expect([capped[3], capped[4], capped[5]]).toEqual([[], [], []]);
   });
 });

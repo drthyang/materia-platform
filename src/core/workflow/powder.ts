@@ -26,6 +26,7 @@ import { evaluateBackground, type BackgroundType } from "@/core/diffraction/back
 import { quarticStrainInvariants, stephensStrainFwhmDeg, stephensStrainSigmaTof, isotropicStrainSigmaTof, uniaxialStrainFwhmDeg, type QuarticInvariant } from "@/core/diffraction/anisoStrain";
 import { uniaxialSizeFwhmDeg } from "@/core/diffraction/anisoSize";
 import { minMax } from "@/core/math/extent";
+import { bandStart } from "@/core/math/bandStart";
 
 /** Inclusive abscissa window that restricts refinement to a sub-range of the
  * pattern. Either bound may be omitted to leave that side unrestricted. */
@@ -382,9 +383,10 @@ export interface ReflectionRange {
   readonly fittedFrom?: number;
   /**
    * With stop "window": SUPPORT_REACH_LIMIT ended the list, at that fraction
-   * of windowD (rounded down on the list's grid), because one peak support
-   * would reach further below the edge or has no d to end at. Absent when the
-   * list reaches one peak support below the edge.
+   * of windowD (rounded down on the list's grid): the reflection at the limit
+   * itself still reaches the edge with one peak support, so the support
+   * would reach further (TofListStart.end "limit"). Absent when the list
+   * ends where a support just reaches the edge.
    */
   readonly capped?: true;
 }
@@ -503,7 +505,11 @@ function profileValidFrom(applied: AppliedModel, dLo: number, dHi: number): { d:
  * The reflection list of a TOF pattern reaches no further below the window's
  * edge than this fraction of the edge's d, whatever the peak support says (a
  * decay rate that nears zero makes the support run away, and a support longer
- * than the edge's own time of flight has no d to end at).
+ * than the edge's own time of flight has no d to end at). Reflections below
+ * the limit whose support would still reach the edge are not listed; the
+ * limit is binding only when the run of reaching reflections that ends at
+ * the window goes down to it, so that the reflection at the limit itself
+ * still reaches the edge (TofListStart.end "limit").
  */
 const SUPPORT_REACH_LIMIT = 0.5;
 
@@ -542,54 +548,134 @@ const SNAP = 1e-4;
 const snapDown = (d: number): number => Math.exp(Math.floor(Math.log(d) / SNAP) * SNAP);
 const snapUp = (d: number): number => Math.exp(Math.ceil(Math.log(d) / SNAP) * SNAP);
 
-/** A TOF pattern's list: to the window's short-d edge less one peak support, stopped earlier where the peak terms give no peak. */
-function tofReflectionRange(pattern: PowderPattern, applied: AppliedModel, window?: FitRange): ReflectionRange {
-  const data = tofDataDRange(pattern, applied.tof!, applied.zeroShift);
+/** Where a TOF reflection list starts at short d by the support rule alone, before it is rounded onto the list's grid (tofListStart). */
+export interface TofListStart {
+  /** The shortest d (Å) of the list by the rule: the window edge's d when no reflection at the edge is defined. */
+  readonly d: number;
+  /** The d (Å) of the fit window's short-d edge. */
+  readonly windowD: number;
+  /**
+   * What ends the list there:
+   * - "support": the reflection at d just reaches the edge with one peak support, and the one just below does not;
+   * - "limit": d is SUPPORT_REACH_LIMIT × windowD: every reflection from the edge down to half its d reaches the edge,
+   *   the one at half its d included (the limit is binding);
+   * - "profile": the reflections from the edge down to d all reach it, and just below d the peak terms define no peak;
+   * - "edge": the peak terms define no peak at the edge itself, so nothing below it is listed.
+   */
+  readonly end: "support" | "limit" | "profile" | "edge";
+}
+
+/**
+ * The short-d start of a TOF reflection list.
+ *
+ * The rule, in plain words: start at the window's short-d edge and go down in
+ * d. Each reflection's own peak support (tofListReach: 20 peak widths) is
+ * asked whether it still reaches the edge. The list starts at the last d
+ * before the answer is first "no" (or before the peak terms stop defining a
+ * peak), and no lower than SUPPORT_REACH_LIMIT × the edge's d. So the list
+ * holds the one unbroken run of reaching reflections that ends at the window.
+ *
+ * With f(d) = TOF(d) + reach(d) − TOF(edge), that is the lower end of the
+ * band of f ≥ 0 that contains d_edge, within [0.5·d_edge, d_edge]. It is
+ * solved by bracketing and bisection (bandStart: a scan down from the edge on
+ * 256 cells in ln d, then bisection to 10⁻⁹ in d), never by an iteration
+ * that can stop short: the d returned reaches the edge itself, and the d
+ * 10⁻⁹ below it does not.
+ *
+ * Is f monotonic? TOF(d) + reach(d) rises with d wherever the widths are
+ * regular: checked on a 120 000-point grid from d 0.004 Å to the data's end
+ * for NOMAD banks 1–4, the POWGEN example and five of the six known-truth
+ * profiles. There f has one root and the reaching reflections are one band.
+ *
+ * It is NOT monotonic just above a d where β passes through zero: 1/β
+ * diverges there, so the support does, and by the support alone the
+ * reflections just above that d reach any window. They form a second band,
+ * below a stretch that does not reach. NOMAD bank 5 has it (β ≤ 0 below
+ * 0.2664 Å; TOF + reach falls from there to 0.2837 Å; at its stored window
+ * f ≥ 0 from the stop to about 0.269 Å, and again from 0.368 Å up), and so
+ * has the sixth known-truth profile, far below its data (β ≤ 0 below
+ * 0.0308 Å).
+ *
+ * That second band is NOT listed (the owner's decision of 2026-11-28). Its
+ * peaks are an artifact of the instrument file's β polynomial falling to
+ * zero past the range it was fitted on: decay lengths 1/β of 57 to 493 µs
+ * for the 47 families of bank 5 at its stored window, against 4.7 µs at the
+ * window's edge, an extrapolation and not a measured profile; GSAS-II does
+ * not draw them into the window either. The scan goes down from the edge and
+ * stops at the first d that does not reach, so it never arrives at that band.
+ *
+ * Continuity in the window's edge: the band's end moves continuously with
+ * the edge while the band that ends at the window stays apart from any
+ * other. One step is left, on a profile with the second band: where the two
+ * bands merge. On NOMAD bank 5 that is at a window edge of 3276.4 µs, d
+ * 0.331 Å. Above it the list starts at the upper band's end (0.284 Å there,
+ * the d where TOF + reach is lowest); at and below it every reflection from
+ * the β stop to the edge reaches, and the list starts at the stop
+ * (0.2664 Å): a step of 6 % in d. The reflections that come in at the step
+ * reach the window, so it is the support rule's own, not the solver's (the
+ * scan sees the gap between the bands once it is 0.27 % wide in d, 0.1 µs
+ * above the merge). Just above the merge the start is continuous but steep,
+ * a square root at the minimum of TOF + reach: d ln(start)/d ln(edge) is 17
+ * at 0.2 µs above it and under 3 from 10 µs on, as on main. No other bundled
+ * profile (NOMAD banks 1–4, POWGEN, the known-truth six over their data)
+ * has a step, and their slope stays between 1.0 and 2.2.
+ */
+export function tofListStart(pattern: PowderPattern, applied: AppliedModel, window?: FitRange): TofListStart {
   const xs = minMax(pattern.points.map((p) => p.x));
   const xEdge = Math.min(Math.max(window?.min ?? xs.min, xs.min), xs.max);
   const windowD = dAtTof(applied, xEdge);
-  // The shortest d whose support still reaches the edge: x(d) + reach above x(d) = xEdge, by fixed point.
-  // Converged: the reflection there just reaches the edge. Not converged in 20 steps: the shortest d tried.
-  let lowest = windowD;
-  let d = windowD;
-  let converged = false;
-  for (let i = 0; i < 20 && !converged; i++) {
+  if (tofWidthInvalidAt(applied, windowD) !== null) return { d: windowD, windowD, end: "edge" };
+  // f(d): how far past the edge one support of a reflection at d reaches (µs); null where no peak is defined. An
+  // instrument file's profile places no peak there (tofListReach is null); the page's own profile places one with
+  // floored widths, so its validity is asked first.
+  const f = (d: number): number | null => {
+    if (!applied.tofFile && tofWidthInvalidAt(applied, d) !== null) return null;
     const reach = tofListReach(pattern, applied, d);
-    if (reach === null) break;
-    const next = dAtTof(applied, xEdge - reach);
-    // A support longer than the edge's time of flight: no d ends it, and SUPPORT_REACH_LIMIT does. This holds for
-    // every TOF profile, with a Lorentzian width or without (20 widths above 5 % of the flight time, e.g. a very
-    // large σ²): such a list used to start at the edge itself, with no margin, and now reaches 0.5 × the edge's d.
-    if (!(next > 0) || !Number.isFinite(next)) {
-      lowest = 0;
-      break;
-    }
-    lowest = Math.min(lowest, next);
-    converged = Math.abs(next - d) <= 1e-9 * d;
-    d = next;
-  }
-  let dList = converged ? d : lowest;
-  // The limit ends the list (it is the larger of the two below): said on the page (app/shortD.ts), no number follows it.
-  const capped = dList < SUPPORT_REACH_LIMIT * windowD;
-  dList = snapDown(Math.max(dList, SUPPORT_REACH_LIMIT * windowD));
+    return reach === null ? null : tofAt(applied, d) + reach - xEdge;
+  };
+  const start = bandStart(f, SUPPORT_REACH_LIMIT * windowD, windowD);
+  // No band: the edge's own reflection does not reach the edge by round-off alone (its reach is positive). The list starts at the edge.
+  if (!start) return { d: windowD, windowD, end: "support" };
+  return { d: start.x, windowD, end: start.below === "lo" ? "limit" : start.below === "undefined" ? "profile" : "support" };
+}
+
+/**
+ * A TOF pattern's list: the unbroken run of reflections whose peak support
+ * reaches the window's short-d edge, down from the edge (tofListStart),
+ * stopped earlier where the peak terms give no peak. The start is rounded onto the list's grid (SNAP): down
+ * for a support's reach, up for a profile stop, so a reflection within 10⁻⁴
+ * in d above a profile stop is not listed, as it never was.
+ */
+function tofReflectionRange(pattern: PowderPattern, applied: AppliedModel, window?: FitRange): ReflectionRange {
+  const data = tofDataDRange(pattern, applied.tof!, applied.zeroShift);
+  const start = tofListStart(pattern, applied, window);
+  const windowD = start.windowD;
+  const dList = snapDown(start.d);
+  // Where the profile gives no peak at the list's start (the start is a limit of the profile's validity, or the edge
+  // itself lies below it): the list starts at the first d that has one, and the points below it are left out.
   const valid = profileValidFrom(applied, dList, data.dMax);
   if (valid) {
     const from = snapUp(valid.d);
     return { dMin: from, dMax: data.dMax, stop: "profile", which: valid.which, windowD, fittedFrom: from };
   }
-  return { dMin: dList, dMax: data.dMax, stop: "window", windowD, ...(capped ? { capped: true as const } : {}) };
+  // The limit ends the list (TofListStart.end "limit"): said on the page (app/shortD.ts), no number follows it.
+  return { dMin: dList, dMax: data.dMax, stop: "window", windowD, ...(start.end === "limit" ? { capped: true as const } : {}) };
 }
 
 /**
  * The reflection list's d-range (THY-90, the owner's rule of 2026-11-26).
  *
- * - Time of flight: from the fit window's short-d edge less one peak support
- *   (the lines just outside the window are drawn, so every point in it has
- *   all its lines; the support is 20 peak widths, tofListReach, and a
- *   Lorentzian's far tail does not lengthen it), stopped earlier only where the peak terms define no peak
- *   (a non-positive σ², α or β below some d: an instrument file's polynomials
- *   extrapolated past the range they were fitted on). No window: the whole
- *   pattern.
+ * - Time of flight: below the fit window's short-d edge, every reflection
+ *   whose own peak support still reaches the edge, in one unbroken run down
+ *   from it (tofListStart; the lines just outside the window are drawn, so
+ *   every point in it has all its lines; the support is 20 peak widths,
+ *   tofListReach, and a Lorentzian's far tail does not lengthen it; the
+ *   reflections just above a d where β falls to zero, whose support runs
+ *   away, are a separate band and are not counted), never lower than half
+ *   the edge's d (SUPPORT_REACH_LIMIT),
+ *   stopped earlier only where the peak terms define no peak (a non-positive
+ *   σ², α or β below some d: an instrument file's polynomials extrapolated
+ *   past the range they were fitted on). No window: the whole pattern.
  * - Constant wavelength: the data's range, to d = 0.25 Å at most for X-rays
  *   (XRAY_FORM_FACTOR_DMIN).
  *

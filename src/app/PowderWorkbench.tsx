@@ -93,6 +93,7 @@ import { observedOnlyCurves, pageReflectionLimit, reflectionLimitSentence } from
 import { ParameterPanel } from "@/app/ui/ParameterPanel";
 import { fileProfileCardNote, tofNegativeGammaNote, tofWidthCardNote } from "@/app/tofWidthNote";
 import { calNumber } from "@/app/calibrationText";
+import { MICROSTRAIN_TITLE_CW, MICROSTRAIN_TITLE_TOF } from "@/app/microstructureText";
 import { scoredWindow, shortDNote, shortDReading, tickDRanges } from "@/app/shortD";
 import { defaultInstrumentInUse, defaultInstrumentOffer, defaultOfferDetail, defaultOfferLabel, defaultUncovered, instrumentCardChip } from "@/app/defaultInstruments";
 import { bankAdvice, currentDataBank, currentInstrumentBank, dataBankOptions, dataBankRef, dataBanksOf, instrumentBankOptions, instrumentFileOf, unusedNote, type BankOption } from "@/app/bankChoice";
@@ -147,6 +148,8 @@ export interface PowderWorkbenchProps {
   step: number;
   onStep: (i: number) => void;
   setMessage: (text: string) => void;
+  /** Show a line in the shell's notice bar: something the person must see (an export that stopped). The page's own text, not the Agent's. */
+  onNotice?: (text: string) => void;
   /** Shell-owned ref this engine publishes its header exports into. */
   exportsRef: EngineExportsRef;
   onLoadData: (file: File) => void;
@@ -206,7 +209,7 @@ const NO_RESTRAINTS: readonly LinearRestraint[] = [];
 
 export function PowderWorkbench({
   page, setPage, ownStructure,
-  client, active, step, onStep, setMessage, exportsRef,
+  client, active, step, onStep, setMessage, onNotice, exportsRef,
   onLoadData, onLoadCif, onAddPhase, onAddStructure, onRemovePhase, onClearStructures, detection, onOverrideXUnit,
   onLoadInstrument, onDataBank, onInstrumentBank, onUseDefaultInstrument, onStartingPoint, bankFollow = null, bankKept = null, onInstrumentConstants, onLoadDemo, demos = [],
   onOpenProject, viewRestore, useGpu = true,
@@ -1141,9 +1144,22 @@ export function PowderWorkbench({
     };
   }
 
+  // The header's Export menu and the Validation view's actions both come here, for both programs. An exporter
+  // that refuses the model (a GSAS-II sample term that is not a finite number; a FullProf space group with no
+  // symbol) throws: the person is told in the notice bar, where the click would otherwise do nothing.
+  function exportBundle(target: "fullprof" | "gsas2"): void {
+    try {
+      writeBundle(target);
+    } catch (e) {
+      const text = `Export stopped: ${e instanceof Error ? e.message : String(e)}`;
+      setMessage(text);
+      onNotice?.(text);
+    }
+  }
+
   // A one-click cross-check bundle (.zip) for an established package: the refined
   // model + data (+ instrument + build script), assembled and zipped in-browser.
-  function exportBundle(target: "fullprof" | "gsas2"): void {
+  function writeBundle(target: "fullprof" | "gsas2"): void {
     const withEsd = powderParams.map((p) => {
       const e = powderResult?.esd[p.id];
       return e !== undefined ? { ...p, esd: e } : { ...p };
@@ -1339,14 +1355,20 @@ export function PowderWorkbench({
     : `a ${cell.a.toFixed(4)} · b ${cell.b.toFixed(4)} · c ${cell.c.toFixed(4)} Å`;
   const isSynthetic = powderSource === SYNTHETIC_SOURCE;
 
-  // Microstructure readout (GSAS-II-style): crystallite size + microstrain from the
-  // refined Lorentzian X (size) and Y (strain), deconvoluting the instrument seed
-  // (the initial X/Y from the calibration). CW (2θ) only — needs a wavelength.
+  // Microstructure readout: crystallite size + microstrain from the refined
+  // Lorentzian X (size) and Y (strain), each less its row's starting value
+  // (the instrument file's X/Y when one was loaded); needs a wavelength, so CW
+  // (2θ). The microstrain is ε = π·Y/72000 (β = 4·ε·tanθ, β the Lorentzian
+  // FWHM), a quarter of GSAS-II's Mustrain for the same Y
+  // (core/diffraction/microstructure.ts). On TOF the
+  // readout is the isotropic microstrain row instead (the first branch below).
+  const mustrainFromTofRow = pattern.xUnit === "tof" || pattern.radiation.kind === "neutron-tof";
   const mustrainReadout = useMemo(() => {
     // TOF isotropic Mustrain: the `mustrainIso` parameter is µstrain (×10⁻⁶)
-    // directly. Deconvolute the instrument seed in *quadrature* — the TOF strain
-    // is Gaussian (variances add), unlike the CW Lorentzian (breadths add).
-    if (pattern.xUnit === "tof" || pattern.radiation.kind === "neutron-tof") {
+    // directly. The row's starting value (buildPowderSpec's flat seed, or a
+    // saved fit's value) is taken off in *quadrature* — the TOF strain is
+    // Gaussian (variances add), unlike the CW Lorentzian (breadths add).
+    if (mustrainFromTofRow) {
       const pm = powderParams.find((p) => p.kind === "mustrainIso");
       if (!pm) return null;
       const muSample = Math.sqrt(Math.max(pm.value * pm.value - pm.initialValue * pm.initialValue, 0));
@@ -1375,7 +1397,7 @@ export function PowderWorkbench({
       ...(yEsd !== undefined ? { yEsd } : {}),
       instrument: { x: px?.initialValue ?? 0, y: py?.initialValue ?? 0 },
     });
-  }, [powderParams, pattern.xUnit, pattern.radiation, powderResult]);
+  }, [powderParams, mustrainFromTofRow, pattern.xUnit, pattern.radiation, powderResult]);
   // A lab tube's second line, as the model draws it (from the pattern's radiation).
   const kAlpha2 = secondLine(pattern) ? (pattern.radiation as { kAlpha2?: { wavelength: number; ratio: number } }).kAlpha2 : undefined;
   const instParamMeta =
@@ -1931,7 +1953,7 @@ export function PowderWorkbench({
                       </p>
                     )}
                     {!tofViewOnly && mustrainReadout && (mustrainReadout.strainPpm.value > 0 || mustrainReadout.sampleY !== 0) && (
-                      <div style={{ display: "flex", alignItems: "center", gap: 14, rowGap: 5, marginTop: 6, fontSize: 12, color: theme.secondary, fontFamily: themeMono, flexWrap: "wrap" }} title="Derived from the refined Lorentzian X (size) and Y (microstrain), with the instrument seed deconvoluted (GSAS-II microstrain = LY·π/72000·10⁶ ppm).">
+                      <div style={{ display: "flex", alignItems: "center", gap: 14, rowGap: 5, marginTop: 6, fontSize: 12, color: theme.secondary, fontFamily: themeMono, flexWrap: "wrap" }} title={mustrainFromTofRow ? MICROSTRAIN_TITLE_TOF : MICROSTRAIN_TITLE_CW}>
                         <span style={themeLabel}>Microstructure</span>
                         <span>microstrain ≈ <b style={{ color: theme.ink }}>{mustrainReadout.strainPpm.value.toFixed(0)}</b>×10⁻⁶ ({mustrainReadout.strainPercent.value.toFixed(3)}%)
                           {mustrainReadout.strainPpm.esd !== undefined ? ` ± ${mustrainReadout.strainPpm.esd.toFixed(0)}` : ""}</span>

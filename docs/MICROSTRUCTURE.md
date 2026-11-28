@@ -39,7 +39,7 @@ instrument deconvolution and esds
 | Quantity | Formula | Note |
 | --- | --- | --- |
 | Size (Scherrer) | D = 18000·K·λ / (π·X) [Å], shown in nm | K = 0.9 by default; cosθ cancels, so D is angle-independent; GSAS-II's p = 18000·K·λ/(π·LX) |
-| Microstrain (Williamson–Hall) | ε = π·Y / 72000, shown in % and ×10⁻⁶ | from β = 4·ε·tanθ; ε·10⁶ is GSAS-II's microstrain |
+| Microstrain (Williamson–Hall) | ε = π·Y / 72000, shown in % and ×10⁻⁶ | from β = 4·ε·tanθ with β the Lorentzian FWHM Y·tanθ; GSAS-II's Mustrain for the same Y is 10⁶·π·Y/18000, four times ε·10⁶ |
 
 - **Deconvolution.** Lorentzian breadths add, so the code subtracts a standard
   (LaB₆, Si, CeO₂) refined the same way: X_s = X − X_instr, Y_s = Y − Y_instr.
@@ -48,7 +48,8 @@ instrument deconvolution and esds
 - `williamsonHall`, the model-independent cross-check, fits
   β·cosθ = K·λ/D + 4·ε·sinθ to separately measured peak breadths and returns
   size, strain and R².
-- Checked against the GSAS-II constants and a synthetic Williamson–Hall recovery
+- Checked: the constants (ε = π·Y/72000, a quarter of GSAS-II's Mustrain; the
+  size constant 18000/π) and a synthetic Williamson–Hall recovery
   ([microstructure.test.ts](../src/core/diffraction/microstructure.test.ts)).
 
 ## 3. Generalized microstrain: Stephens (1999) ✅
@@ -164,6 +165,14 @@ three models.
   parameter.
 - Both subtract starting values, as breadths for CW and as variances in
   quadrature for TOF.
+- The GSAS-II bundle of a CW fit writes X and Y, the whole Lorentzian width,
+  into the `.instprm`, and its script sets every phase's GSAS-II Size and
+  Mustrain to none (Mustrain 0, LGmix 1, Size 10⁶ µm). GSAS-II adds those two
+  to X and Y and starts a new phase at 1 µm and 1000, which would widen every
+  peak by 1.8·λ/(π·cosθ) + (18/π)·tanθ centidegrees. Checked with a zero-cycle
+  GSAS-II run of the bundle: every reflection's Lorentzian and total FWHM
+  within 4·10⁻⁷ of the fit's
+  ([gsas2.ts](../src/core/export/gsas2.ts) `GSAS2_NO_SIZE`).
 
 **Approximate**
 - The starting values are not a refined standard: the instrument file's X and
