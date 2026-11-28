@@ -75,6 +75,25 @@ release fixes bugs.
   (`scripts/tof-profile/simulate_known_truth.py`) records its date, command,
   d-ranges and program versions in the file.
 
+- **The line on where a time-of-flight reflection list stops says only what
+  applies.** Three wordings, on the page and where the Agent reads them
+  (`get_state`, `check_fit_range`); no number changes. (1) Where the
+  instrument file's profile ends the list but the fit window starts above
+  that d, no point is left out, and the "?" no longer advises "To fit that
+  part of the data, use an instrument file calibrated to shorter d; otherwise
+  set the fit window above … Å" (NOMAD banks 1 and 3 at their stored windows);
+  the advice stays where points are left out. (2) Where one peak support
+  would reach below half the window edge's d, the list stops at half, and the
+  line now says so: "Reflections down to d 0.125 Å, half the fit window's
+  edge (0.251 Å): a full peak support would reach further." (NOMAD bank 2's
+  whole pattern; it said "one peak support below the fit window's edge").
+  (3) The "?" reads "The fit window sets the shortest d: every reflection
+  down to one peak support (20 peak widths) below the window's short-d edge
+  is calculated, none below. A Lorentzian tail reaches further than that; it
+  is drawn only for the reflections in the list. A narrower window at short d
+  calculates fewer." (it said "every reflection whose peak reaches a point in
+  the window", which a Lorentzian's far tail does from further below).
+
 - **The GSAS-II bundle carries the preferred orientation.** A textured fit's
   March–Dollase ratio and axis were written to the FullProf `.pcr` but
   dropped from the GSAS-II bundle without a word. `build_gpx.py` now sets each

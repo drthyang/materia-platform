@@ -354,7 +354,7 @@ function buildTofPeaks(
 
 /** What ends a reflection list at short d. */
 export type ShortDStop =
-  /** TOF: the fit window's short-d edge less one peak support (the data's end when the window is the whole pattern). */
+  /** TOF: the fit window's short-d edge less one peak support (the data's end when the window is the whole pattern); SUPPORT_REACH_LIMIT × the edge's d where the support would reach further (ReflectionRange.capped). */
   | "window"
   /** TOF: below this d the peak terms give a non-positive width, so no peak is defined. */
   | "profile"
@@ -380,6 +380,13 @@ export interface ReflectionRange {
    * tails of all its lines. Absent when the list reaches the window.
    */
   readonly fittedFrom?: number;
+  /**
+   * With stop "window": SUPPORT_REACH_LIMIT ended the list, at that fraction
+   * of windowD (rounded down on the list's grid), because one peak support
+   * would reach further below the edge or has no d to end at. Absent when the
+   * list reaches one peak support below the edge.
+   */
+  readonly capped?: true;
 }
 
 /** TOF at d with the applied calibration and zero. */
@@ -562,13 +569,15 @@ function tofReflectionRange(pattern: PowderPattern, applied: AppliedModel, windo
     d = next;
   }
   let dList = converged ? d : lowest;
+  // The limit ends the list (it is the larger of the two below): said on the page (app/shortD.ts), no number follows it.
+  const capped = dList < SUPPORT_REACH_LIMIT * windowD;
   dList = snapDown(Math.max(dList, SUPPORT_REACH_LIMIT * windowD));
   const valid = profileValidFrom(applied, dList, data.dMax);
   if (valid) {
     const from = snapUp(valid.d);
     return { dMin: from, dMax: data.dMax, stop: "profile", which: valid.which, windowD, fittedFrom: from };
   }
-  return { dMin: dList, dMax: data.dMax, stop: "window", windowD };
+  return { dMin: dList, dMax: data.dMax, stop: "window", windowD, ...(capped ? { capped: true as const } : {}) };
 }
 
 /**
