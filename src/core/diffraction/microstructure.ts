@@ -18,10 +18,13 @@
  *
  *   • Microstrain (Williamson–Hall, Lorentzian `Y`, broadening ∝ tanθ):
  *       ε = π·Y / 72000            (dimensionless, β = 4·ε·tanθ)
- *     Reported also as ε·100 (%) and ε·10⁶ (ppm). This ε is the
- *     Stokes–Wilson strain, β = 4·ε·tanθ. It is NOT GSAS-II's Mustrain:
- *     GSAS-II's Mustrain for the same Y is 10⁶·π·Y/18000, four times ε·10⁶
- *     (its constant-wavelength width is 0.018·Mustrain·tanθ/π centidegrees).
+ *     Reported also as ε·100 (%) and ε·10⁶ (ppm). This ε is from
+ *     β = 4·ε·tanθ (Stokes & Wilson's form) with β the Lorentzian FWHM
+ *     Y·tanθ, not the integral breadth (π/2 times the FWHM for a
+ *     Lorentzian, which would give π/2 times this ε). It is NOT GSAS-II's
+ *     Mustrain: GSAS-II's Mustrain for the same Y is 10⁶·π·Y/18000, four
+ *     times ε·10⁶ (its constant-wavelength width is 0.018·Mustrain·tanθ/π
+ *     centidegrees).
  *
  * Instrument deconvolution: a Lorentzian ⊗ Lorentzian adds *breadths*, so the
  * sample coefficients are `X_s = X_total − X_instr`, `Y_s = Y_total − Y_instr`
@@ -40,7 +43,7 @@
  *  - D. Balzar, in *Defect and Microstructure Analysis by Diffraction* (1999) —
  *    integral-breadth methods, Voigt deconvolution.
  *  - GSAS-II — the size constant 18000/π is GSAS's. π/72000 is not GSAS-II's:
- *    ε = π·Y/72000 is the Stokes–Wilson strain, β = 4·ε·tanθ; GSAS-II's
+ *    ε = π·Y/72000 is from β = 4·ε·tanθ with β the Lorentzian FWHM; GSAS-II's
  *    Mustrain for the same Y is 10⁶·π·Y/18000, four times ε·10⁶.
  */
 
@@ -107,15 +110,16 @@ function combineEsd(a: number | undefined, b: number | undefined): number | unde
  *
  * Where the constants come from: X/100 degrees = (π/18000)·X radians is the
  * Scherrer breadth K·λ/(D·cosθ) times cosθ; (π/18000)·Y radians is the
- * strain breadth 4·ε·tanθ over tanθ, so ε = π·Y/72000.
+ * strain breadth 4·ε·tanθ over tanθ, so ε = π·Y/72000. Both breadths are
+ * taken as the Lorentzian FWHM.
  * Symbols → code: X_s `sampleX`, Y_s `sampleY` (centidegrees of 2θ); K `K`;
  * λ `input.wavelength` (Å); D `sizeA` (Å), `sizeNm` (nm); ε `eps`
  * (dimensionless), also given ×10⁶ (`strainPpm`) and ×100 (`strainPercent`);
  * 18000/π `SIZE_CONST`, π/72000 `STRAIN_CONST`.
  * References: the module header (Scherrer 1918; Stokes & Wilson 1944;
  * Williamson & Hall 1953). The size constant 18000/π is GSAS's; ε = π·Y/72000
- * is the Stokes–Wilson strain, β = 4·ε·tanθ; GSAS-II's Mustrain for the same
- * Y is 10⁶·π·Y/18000, four times ε·10⁶.
+ * is from β = 4·ε·tanθ with β the Lorentzian FWHM; GSAS-II's Mustrain for the
+ * same Y is 10⁶·π·Y/18000, four times ε·10⁶.
  */
 export function extractSizeStrain(input: SizeStrainInput): SizeStrainResult {
   const K = input.scherrerK ?? 0.9;

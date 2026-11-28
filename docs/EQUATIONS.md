@@ -490,9 +490,10 @@ D = 18000·K·λ/(π·X)   [Å]        ε = π·Y/72000   [pure number]
 - Code: `core/diffraction/microstructure.ts` `extractSizeStrain`.
 - Units: X, Y in centidegrees; λ in Å; K the Scherrer constant (0.9 by
   default). (π/18000)·X radians is K·λ/D; (π/18000)·Y radians is 4·ε.
-- The two constants: the size constant 18000/π is GSAS's; ε = π·Y/72000 is the
-  Stokes–Wilson strain, β = 4·ε·tanθ; GSAS-II's Mustrain for the same Y is
-  10⁶·π·Y/18000, four times ε·10⁶.
+- The two constants: the size constant 18000/π is GSAS's; ε = π·Y/72000 is
+  from β = 4·ε·tanθ with β the Lorentzian FWHM Y·tanθ (not the integral
+  breadth, which is π/2 times the FWHM for a Lorentzian); GSAS-II's Mustrain
+  for the same Y is 10⁶·π·Y/18000, four times ε·10⁶.
 - Reference: Scherrer (1918); Stokes & Wilson, Proc. Phys. Soc. 56 (1944)
   174–181; Williamson & Hall, Acta Metall. 1 (1953) 22.
 - Test: `core/diffraction/microstructure.test.ts`.
@@ -790,18 +791,49 @@ Making the name say its unit (for example `strainEpsilon` on the applied model
 and `mustrainPpm` for the row) is a rename in `apply.ts`, `powder.ts` and
 `bundle.ts`. It was not done here: this change is comments only.
 
-Related, found while reading (not changed; they are user-visible text):
+Related, found while reading and fixed in
+[#213](https://github.com/drthyang/materia-platform/pull/213) (user-visible
+text; no value changed):
 
-- `core/export/report.ts` `KIND_UNIT` gives "×10⁻⁶" for `stephensStrain`,
+- `core/export/report.ts` `KIND_UNIT` gave "×10⁻⁶" for `stephensStrain`,
   `mustrainPar` and `mustrainPerp`. In the code the Stephens S_HKL are in Å⁻⁴
-  with no 10⁻⁶ factor, and the uniaxial Y_⊥, Y_∥ are in centidegrees
-  (ε = π·Y/72000).
-- The same table gives "µm" for `sampleDisplacement`. In the code the row is
-  in degrees of 2θ (the shift is s·cosθ).
-- The microstrain tooltip in `app/PowderWorkbench.tsx` ("GSAS-II microstrain =
+  with no 10⁻⁶ factor, and the uniaxial Y_⊥, Y_∥ are in centidegrees of 2θ
+  (ε = π·Y/72000). The report now prints "Å⁻⁴" and "centidegrees 2θ".
+- The same table gave "µm" for `sampleDisplacement`. In the code the row is
+  in degrees of 2θ (the shift is s·cosθ). The report now prints "° 2θ".
+- The microstrain tooltip of `app/PowderWorkbench.tsx` ("GSAS-II microstrain =
   LY·π/72000·10⁶ ppm") and `docs/MICROSTRUCTURE.md` ("ε·10⁶ is GSAS-II's
-  microstrain") attribute π/72000 to GSAS-II. GSAS-II's Mustrain for the same
-  Y is 10⁶·π·Y/18000, four times the number shown.
+  microstrain") attributed π/72000 to GSAS-II. GSAS-II's Mustrain for the same
+  Y is 10⁶·π·Y/18000, four times the number shown
+  (GSASIIstrMath.py `GetSampleSigGam`, constant wavelength:
+  `Mgam = 0.018*Mustrain*tand(2θ/2)/π` centidegrees). Both now say that ε is
+  from β = 4·ε·tanθ with β the Lorentzian FWHM, and give GSAS-II's number
+  (`app/microstructureText.ts`). The owner chose on 2026-11-28 to keep the
+  number and say which breadth it uses.
+- Found in the same pass: on time of flight the report gave the zero shift in
+  "° 2θ" and difC, difA, difB in "µs". They are µs, and µs/Å, µs/Å², µs·Å
+  (`core/export/report.ts` `parameterUnit`). The zero's unit is inferred from
+  the calibration rows, which a time-of-flight fit always carries; a zero on
+  a pattern in d or Q, or on a time-of-flight page with no calibration, still
+  reads "° 2θ".
+- The constant-wavelength width rows had no unit in the report. They now
+  have: U, V, W centidegrees² (FWHM² = U·tan²θ + V·tanθ + W); the Lorentzian
+  X, Y and the uniaxial size X_⊥, X_∥ centidegrees of 2θ; the transparency
+  degrees of 2θ (Δ2θ = t·sin2θ). `placePeaks` divides each width by 100.
+
+`core/export/reportMarkdownFrozen.ts`, the report text the number audit and
+the evals read, keeps its own copy of the unit table and is frozen for the
+agent validation. On 2026-11-28 the owner approved lifting the freeze for
+unit labels only, so its copy carries the same corrections (its header
+records the exception); no wording, layout or number of that text moved.
+
+Not changed, and still as it was:
+
+- Both layouts print "shift (frac.)" for every `positionShift` row. A
+  distortion-mode amplitude (ids `mode_…`, `core/crystal/distortionModes.ts`,
+  `parsers/modeCif.ts`) is in Å over the conventional child cell, not a
+  fractional shift. Its unit is to change after the validation freeze
+  ([ADR 0003](./adr/0003-isodistort-as-the-single-convention-system.md)).
 
 ## Deferred
 

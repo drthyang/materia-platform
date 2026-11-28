@@ -321,8 +321,9 @@ export function isotropicStrainSigmaTof(
  * cos²ψ (angle to the axis) uses the reciprocal metric, so it is correct for any
  * cell. Y_∥ = Y_⊥ recovers the isotropic Lorentzian microstrain. Each coefficient
  * converts to a microstrain through the same ε = π·Y/72000 relation as the
- * isotropic Y (the Stokes–Wilson strain, β = 4·ε·tanθ; GSAS-II's Mustrain for
- * the same Y is 10⁶·π·Y/18000, four times ε·10⁶: see microstructure.ts).
+ * isotropic Y (from β = 4·ε·tanθ with β the Lorentzian FWHM; GSAS-II's
+ * Mustrain for the same Y is 10⁶·π·Y/18000, four times ε·10⁶: see
+ * microstructure.ts).
  * In the fit this term REPLACES the isotropic Y·tanθ: workflow/powder.ts
  * `placePeaks` adds it and subtracts Y·tanθ/100.
  * Units: Y_⊥, Y_∥ `yPerp`, `yPar` in centidegrees of 2θ (the unit of the
