@@ -41,6 +41,33 @@ release fixes bugs.
 
 ### Fixed
 
+- **A time-of-flight reflection list starts at the true one-support d, on
+  broad profiles too.** Going down in d from the fit window's short-d edge,
+  the list holds every reflection whose own peak support (20 peak widths)
+  still reaches the edge, and stops at the first that does not. That d was
+  found by a 20-step fixed-point iteration, which converges only while the
+  support is under about 0.35 of the flight time. On a broader profile (the
+  low-angle banks) it stopped early and the list started at the lowest d it
+  had tried, below the real one: a longer list than the rule asks for, and a
+  list end that jumped as the window's edge crossed the convergence threshold
+  (NOMAD bank 2: from 0.68 to 0.53 × the edge's d between two edges 0.7 %
+  apart). It is now solved by bracketing and bisection, to 10⁻⁹ in d
+  (`core/math/bandStart.ts`), and moves continuously with the edge. NOMAD
+  bank 1 at its stored window lists 190 families from d 0.579 Å where it
+  listed 397 from 0.441 Å (the profile's stop), and bank 3 lists 1233 from
+  0.291 Å where it listed 1534 from 0.269 Å; their lines under the plot now
+  read "Reflections down to d … Å, one peak support below the fit window's
+  edge". wR at fresh rows is the same to 10⁻⁴ %. Pages where the iteration
+  converged keep their list bit for bit: the NOMAD example (bank 4), banks 2
+  and 5 at their windows, every whole pattern, the POWGEN demo, the
+  known-truth cases.
+  Reflections just above a d where an instrument file's β falls to zero are
+  not counted, as before: their decay length 1/β runs away there (57 to
+  493 µs on NOMAD bank 5 at its window, against 4.7 µs at the window's edge),
+  so by the support alone they would reach any window, but those decay
+  constants are an extrapolation of the file, not a measured profile. One
+  step is left in a list's end, where that band and the window's meet (bank
+  5, a window edge of d 0.331 Å); docs/LIMITATIONS.md says so.
 - **A time-of-flight reflection list keeps its margin below the fit window
   when the peaks have a Lorentzian width.** The list reaches one peak support
   below the window's short-d edge (THY-90). With an instrument file's
