@@ -41,6 +41,35 @@ release fixes bugs.
 
 ### Fixed
 
+- **A time-of-flight reflection list starts at the true one-support d, on
+  broad profiles too.** The list starts at the shortest d whose own peak
+  support (20 peak widths) still reaches the fit window's short-d edge. That d
+  was found by a 20-step fixed-point iteration, which converges only while
+  the support is under about 0.35 of the flight time. On a broader profile
+  (the low-angle banks) it stopped early and the list started at the lowest d
+  it had tried, below the real one: a longer list than the rule asks for, and
+  a list end that jumped as the window's edge crossed the convergence
+  threshold (NOMAD bank 2: from 0.68 to 0.53 × the edge's d between two edges
+  0.7 % apart). It is now solved by bracketing and bisection, to 10⁻⁹ in d
+  (`core/math/lowestCrossing.ts`), and moves continuously with the edge. NOMAD
+  bank 1 at its stored window lists 190 families from d 0.579 Å where it
+  listed 397 from 0.441 Å (the profile's stop), and bank 3 lists 1233 from
+  0.291 Å where it listed 1534 from 0.269 Å; their lines under the plot now
+  read "Reflections down to d … Å, one peak support below the fit window's
+  edge". wR at fresh rows is the same to 10⁻⁴ %. Pages where the iteration
+  converged keep their list bit for bit: the NOMAD example (bank 4), bank 2
+  at its window, the POWGEN demo, the known-truth cases.
+  The rule lists every reflection whose support reaches the window, down to
+  half the edge's d. Where β passes through zero the support 20·(… + 1/β)
+  diverges just above that d, so those reflections reach any window: a second
+  band of reaching reflections, below the one that ends at the window. NOMAD
+  bank 5 has it (β ≤ 0 below d 0.2664 Å): at its stored window 47 families
+  from 0.2667 to 0.2692 Å reach the window and were not listed. They are now,
+  with the reflections between the two bands (which draw nothing in the
+  window): 1567 families from the profile's stop where it listed 633 from
+  0.368 Å, at 1.8× the time per pattern, for a change of under 0.006 σ at any
+  point. Its line reads "Reflections stop at d 0.266 Å: below it the profile
+  gives β ≤ 0, no peak."
 - **A time-of-flight reflection list keeps its margin below the fit window
   when the peaks have a Lorentzian width.** The list reaches one peak support
   below the window's short-d edge (THY-90). With an instrument file's
