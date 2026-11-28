@@ -1477,6 +1477,7 @@ export function App(): JSX.Element {
         step={step}
         onStep={setStep}
         setMessage={setMessage}
+        onNotice={setNotice}
         exportsRef={powderExports}
         onLoadData={onLoadData}
         onLoadCif={onLoadCif}

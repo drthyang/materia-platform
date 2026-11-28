@@ -90,9 +90,17 @@ release fixes bugs.
   README change; no MATERIA number moves, and time-of-flight, single-crystal
   and FullProf bundles are byte for byte what they were. The GSAS-II script
   is no longer written with a sample term GSAS-II cannot hold (a Size of 0
-  or one that is not a finite number): the script refuses it. The MCP
-  `export_bundle` tool reports the message; in the app the export does not
-  download.
+  or one that is not a finite number): the exporter refuses it, and says so.
+  The MCP `export_bundle` tool reports the message, and the app shows it in
+  the notice bar ("Export stopped: …") with nothing downloaded and the page
+  as it was.
+- **A cross-check bundle that cannot be written says why.** In the app, an
+  export the exporter refused did nothing on the click (the error went to the
+  browser console): the FullProf bundle of a structure whose symmetry
+  operations match no space-group symbol, and now the GSAS-II refusal above.
+  The GSAS-II and FullProf bundle exports, from the Export menu and from the
+  Validation view, now show "Export stopped: …" with the exporter's reason in
+  the notice bar.
 - **The GSAS-II bundle carries the preferred orientation.** A textured fit's
   March–Dollase ratio and axis were written to the FullProf `.pcr` but
   dropped from the GSAS-II bundle without a word. `build_gpx.py` now sets each
