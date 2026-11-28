@@ -231,12 +231,21 @@ approximate, however plausible its output looks.
   range needing more than 300 000 reflection families (or 6×10⁷ index triples,
   or an index above 2047) is an error naming the cell, as a typo'd or diverged
   cell usually is.
-- Where d_min is: on time of flight, the shortest d whose own peak support
-  still reaches the fit window's short-d edge (the lines just outside the
-  window are drawn, so every point in it has all its lines; the support is 20
-  peak widths, and a Lorentzian's far tail, which is drawn further for the
-  lines in the list, does not lengthen it), never lower than half the edge's
-  d, stopped earlier only where the peak terms give no
+- Where d_min is: on time of flight, below the fit window's short-d edge the
+  list holds every reflection whose own peak support still reaches the edge,
+  in one unbroken run down from it (the lines just outside the window are
+  drawn, so every point in it has all its lines; the support is 20 peak
+  widths, and a Lorentzian's far tail, which is drawn further for the lines
+  in the list, does not lengthen it), never lower than half the edge's d.
+  Reflections just above a d where an instrument file's β polynomial falls to
+  zero are not counted in that run: their decay length 1/β runs away there,
+  so by the support alone they would reach any window, but those decay
+  constants are an extrapolation of the file, not a measured profile (NOMAD
+  bank 5 below d 0.269 Å). They are drawn only where the list reaches them
+  anyway (the whole pattern, or a window whose edge lies below d 0.331 Å on
+  that bank: there the two runs join, and the list's start steps from d
+  0.284 Å to the file's stop at 0.266 Å, the one step left in a list's end
+  as the window's edge moves). The list is stopped earlier only where the peak terms give no
   peak (σ², α or β not positive below some d: an instrument file's
   polynomials past the range its standard covered); at constant wavelength,
   the data's own range; for X-rays never below 0.25 Å (sin θ/λ = 2.0 Å⁻¹, the

@@ -15,17 +15,21 @@ import { PEAK_WINDOW_FWHM } from "@/core/diffraction/profile";
 import { placePeaks, reflectionRange, startValues, tofListStart, tofWidthInvalidAt } from "@/core/workflow/powder";
 
 /**
- * The short-d start of a time-of-flight reflection list is the shortest d
- * whose own peak support still reaches the fit window's edge, solved by
- * bracketing and bisection (tofListStart, core/math/lowestCrossing.ts).
+ * The short-d start of a time-of-flight reflection list: going down in d from
+ * the fit window's edge, the last d before a reflection's own peak support
+ * first fails to reach the edge. It is solved by bracketing and bisection
+ * (tofListStart, core/math/bandStart.ts).
  *
  * Before, a 20-step fixed-point iteration looked for it. On a broad profile
  * (a support above about 0.35 of the flight time) it did not converge, and
  * the list then started at the lowest d the iteration had tried, below the
  * real one: a longer list than the rule asks for, and a list end that jumped
- * as the window's edge moved across the convergence threshold. And where the
- * reaching reflections form two bands (NOMAD bank 5: 1/β diverges just above
- * the d where β ≤ 0), the lower band was not listed.
+ * as the window's edge moved across the convergence threshold.
+ *
+ * Where the reaching reflections form two bands (NOMAD bank 5: 1/β diverges
+ * just above the d where β ≤ 0), the list holds the band that ends at the
+ * window and not the lower one (the owner's decision of 2026-11-28: those
+ * peaks are an extrapolation of the file's β, not a measured profile).
  *
  * Everything here is checked against the rule written out independently:
  * reach(d) = centre + 20 × (2.3548σ + γ + 1/α + 1/β), from placePeaks.
@@ -45,10 +49,12 @@ const SNAP = 1e-4;
 /**
  * The rule, checked at one window edge with no reference to how the list was solved:
  * - the list's end reaches the edge (tight: no undershoot);
- * - nothing between the limit (0.5 × the edge's d) and the list's end reaches the edge (complete: no omission);
- * - a list that stops on the profile below the edge does so only where the first defined reflection reaches the edge.
+ * - every d from the list's end up to the edge reaches it (the list is one unbroken band that ends at the window);
+ * - a list that stops on the profile below the edge does so only where the first defined reflection reaches the edge;
+ * - `oneBand` (a profile whose reaching reflections form a single band): nothing between the limit (0.5 × the edge's d)
+ *   and the list's end reaches the edge, so no reaching reflection at all is left out.
  */
-function expectTheRule(pattern: PowderPattern, applied: AppliedModel, edge: number, label: string): { dMin: number; stop: string } {
+function expectTheRule(pattern: PowderPattern, applied: AppliedModel, edge: number, label: string, oneBand = true): { dMin: number; stop: string } {
   const r = reflectionRange(pattern, applied, { min: edge });
   const reaches = (d: number): boolean => {
     const end = reachEnd(pattern, applied, d);
@@ -66,12 +72,23 @@ function expectTheRule(pattern: PowderPattern, applied: AppliedModel, edge: numb
     expect(reaches(r.dMin), `${label}: the first defined reflection reaches the edge`).toBe(true);
     expect(tofWidthInvalidAt(applied, r.dMin * Math.exp(-2 * SNAP)), `${label}: no peak just below the stop`).not.toBeNull();
   }
-  // No reflection the list leaves out, from the limit up, reaches the edge.
-  const from = Math.max(limit, 1e-6);
-  for (let k = 0; k < 400; k++) {
-    const d = from * Math.pow(r.dMin / from, k / 400);
-    if (!(d < r.dMin * Math.exp(-SNAP))) break;
-    expect(reaches(d), `${label}: a reflection at d ${d.toFixed(5)} Å, below the list's end ${r.dMin.toFixed(5)} Å, reaches the edge`).toBe(false);
+  // One unbroken band: every d from the list's end (one grid step in) to the edge reaches it.
+  if (r.dMin < r.windowD) {
+    const lowest = r.dMin * Math.exp(SNAP);
+    for (let k = 0; k <= 400; k++) {
+      const d = lowest * Math.pow(r.windowD / lowest, k / 400);
+      if (d > r.windowD * (1 - 1e-12)) break;
+      expect(reaches(d), `${label}: a reflection at d ${d.toFixed(5)} Å, between the list's end ${r.dMin.toFixed(5)} Å and the edge, does not reach the edge`).toBe(true);
+    }
+  }
+  // One band in all: no reflection the list leaves out, from the limit up, reaches the edge.
+  if (oneBand) {
+    const from = Math.max(limit, 1e-6);
+    for (let k = 0; k < 400; k++) {
+      const d = from * Math.pow(r.dMin / from, k / 400);
+      if (!(d < r.dMin * Math.exp(-SNAP))) break;
+      expect(reaches(d), `${label}: a reflection at d ${d.toFixed(5)} Å, below the list's end ${r.dMin.toFixed(5)} Å, reaches the edge`).toBe(false);
+    }
   }
   return { dMin: r.dMin, stop: r.stop };
 }
@@ -273,7 +290,7 @@ describe("NOMAD banks 1–5: the list's end under a sweep of the window's edge",
       return end !== null && end >= edge;
     };
 
-    it("at its stored window the reaching reflections form two bands, and the list holds both", () => {
+    it("at its stored window the reaching reflections form two bands, and the list holds the one that ends at the window", () => {
       expect(edge).toBe(4000);
       // The bands: from the profile's stop to about 0.269 Å, and from 0.368 Å to the edge (0.404 Å). Between them nothing reaches.
       expect(reaches(0.26645)).toBe(true);
@@ -284,42 +301,54 @@ describe("NOMAD banks 1–5: the list's end under a sweep of the window's edge",
       expect(reaches(0.3685)).toBe(true);
       expect(tofWidthInvalidAt(applied, 0.2663)).toBe("β");
       const start = tofListStart(pattern, applied, window);
-      expect(start.end).toBe("profile");
+      expect(start.end).toBe("support");
+      expect(start.d).toBeGreaterThan(0.3675);
+      expect(start.d).toBeLessThan(0.3685);
+      // The upper band's own end, to the solver's tolerance.
+      expect(reaches(start.d)).toBe(true);
+      expect(reaches(start.d * (1 - 1e-8))).toBe(false);
       const r = reflectionRange(pattern, applied, window);
-      expect(r.stop).toBe("profile");
-      expect(r.which).toBe("β");
-      expect(r.dMin).toBeGreaterThan(0.2663);
-      expect(r.dMin).toBeLessThan(0.2665);
-      // The stop lies below the window: no point is left out for it.
-      expect(r.fittedFrom!).toBeLessThan(r.windowD);
-      // The same list as the whole pattern's, where the profile's stop has always ended it.
-      expect(r.dMin).toBe(reflectionRange(pattern, applied).dMin);
-      expectTheRule(pattern, applied, edge, "bank 5, its stored window");
+      expect(r.stop).toBe("window");
+      expect(r.dMin).toBeCloseTo(0.3678, 4);
+      expect(r.fittedFrom).toBeUndefined();
+      expect(generateReflections(applied.model.cell, applied.model.spaceGroup, r.dMin, r.dMax).length).toBe(633);
+      // The whole pattern's list still runs to the profile's stop, as it always did.
+      const whole = reflectionRange(pattern, applied);
+      expect(whole.stop).toBe("profile");
+      expect(whole.which).toBe("β");
+      expect(whole.dMin).toBeGreaterThan(0.2663);
+      expect(whole.dMin).toBeLessThan(0.2665);
+      expectTheRule(pattern, applied, edge, "bank 5, its stored window", false);
     });
 
-    it("the reflections of the lower band are in the list: every family between the stop and 0.2693 Å that reaches the window", () => {
+    it("every reflection of the band that ends at the window is listed; the lower band's are not (the owner's decision)", () => {
       const r = reflectionRange(pattern, applied, window);
       const list = generateReflections(applied.model.cell, applied.model.spaceGroup, r.dMin, r.dMax);
       const all = generateReflections(applied.model.cell, applied.model.spaceGroup, 0.2, r.dMax);
-      // Every reflection of the phase above the limit whose support reaches the window is in the list.
-      const reaching = all.filter((q) => q.d >= 0.5 * r.windowD && reaches(q.d));
+      // The reflections between half the edge's d and the edge whose support reaches the edge: 196.
+      const reaching = all.filter((q) => q.d >= 0.5 * r.windowD && q.d <= r.windowD && reaches(q.d));
+      expect(reaching.length).toBe(196);
       const listed = new Set(list.map((q) => `${q.h} ${q.k} ${q.l}`));
       const missing = reaching.filter((q) => !listed.has(`${q.h} ${q.k} ${q.l}`));
-      expect(missing.map((q) => `${q.h} ${q.k} ${q.l} (${q.d.toFixed(4)} Å)`)).toEqual([]);
-      // The lower band's own: the old list started at 0.368 Å and held none of them.
-      const lower = reaching.filter((q) => q.d < 0.30);
-      expect(lower.length).toBeGreaterThan(20);
-      expect(Math.min(...lower.map((q) => q.d))).toBeLessThan(0.2670);
-      expect(Math.max(...lower.map((q) => q.d))).toBeLessThan(0.2700);
-      expect(Math.max(...lower.map((q) => q.d))).toBeGreaterThan(0.2685);
+      // The upper band (0.368 Å up): none missing.
+      expect(missing.filter((q) => q.d > 0.30).map((q) => `${q.h} ${q.k} ${q.l} (${q.d.toFixed(4)} Å)`)).toEqual([]);
+      expect(reaching.filter((q) => q.d > 0.30).length).toBe(149);
+      // The lower band, just above the β stop: 47 families from 0.2667 to 0.2692 Å, by the support alone reaching the
+      // window with 1/β above 50 µs (4.7 µs at the window's edge). Not listed.
+      expect(missing.length).toBe(47);
+      expect(Math.min(...missing.map((q) => q.d))).toBeGreaterThan(0.2664);
+      expect(Math.max(...missing.map((q) => q.d))).toBeLessThan(0.2693);
+      const decay = (d: number): number => 1 / placePeaks(pattern, applied, [{ d, intensity: 1 }])[0]!.tof!.beta;
+      for (const q of missing) expect(decay(q.d)).toBeGreaterThan(50);
+      expect(decay(r.windowD)).toBeLessThan(5);
     });
 
-    it("under the sweep the rule holds at every edge; the list's end steps once, where the limit passes the top of the lower band, over d that do not reach", () => {
+    it("under the sweep the rule holds at every edge; the list's end steps once, at the edge (d 0.331 Å) where the two bands merge", () => {
       const edges = edgesOf(pattern, 300);
       const steps: { from: number; to: number; edge: number; windowD: number }[] = [];
       let previous: { dMin: number; edge: number } | null = null;
       for (const e of edges) {
-        const now = expectTheRule(pattern, applied, e, `bank 5, edge ${e.toFixed(1)} µs`);
+        const now = expectTheRule(pattern, applied, e, `bank 5, edge ${e.toFixed(1)} µs`, false);
         if (previous && Math.abs(Math.log(now.dMin / previous.dMin)) >= 3 * Math.log(e / previous.edge) + 2 * SNAP) {
           steps.push({ from: previous.dMin, to: now.dMin, edge: e, windowD: reflectionRange(pattern, applied, { min: e }).windowD });
         }
@@ -327,15 +356,29 @@ describe("NOMAD banks 1–5: the list's end under a sweep of the window's edge",
       }
       expect(steps.length).toBe(1);
       const step = steps[0]!;
-      // Below the step the limit (half the edge's d) ends the list inside the lower band; above it the limit has passed the band's top.
-      expect(step.from).toBeGreaterThan(0.2664);
-      expect(step.from).toBeLessThan(0.2700);
-      expect(0.5 * step.windowD).toBeGreaterThan(step.from);
-      expect(0.5 * step.windowD).toBeLessThan(0.2720);
-      expect(step.to).toBeGreaterThan(0.9 * step.windowD);
-      // Nothing between the limit and the new end reaches that edge (expectTheRule has checked it): the step drops no reaching reflection above the limit.
-      const end = reachEnd(pattern, applied, 0.5 * step.windowD);
-      expect(end !== null && end >= step.edge).toBe(false);
+      // Below that edge every reflection from the β stop to the edge reaches it: one band, and the list starts at the stop.
+      expect(step.from).toBeGreaterThan(0.2663);
+      expect(step.from).toBeLessThan(0.2665);
+      // Above it the bands are apart, and the list starts at the upper band's end: near the d where TOF + reach is lowest (0.2837 Å).
+      expect(step.to).toBeGreaterThan(0.280);
+      expect(step.to).toBeLessThan(0.292);
+      expect(step.windowD).toBeGreaterThan(0.328);
+      expect(step.windowD).toBeLessThan(0.335);
+      // The step is 6 to 9 % in d, and the reflections it takes in or leaves out lie between the two ends.
+      expect(Math.log(step.to / step.from)).toBeLessThan(0.09);
+    });
+
+    it("the limit is not binding on bank 5 where half the edge's d falls inside the lower band: the list ends at the upper band", () => {
+      // Edge d 0.534 Å: half of it, 0.267 Å, lies in the lower band, so the reflection there reaches the edge by its support.
+      // The band that ends at the window stops at 0.92 × the edge all the same, and the end is "support", not "limit".
+      const c = applied.tof!;
+      const d = 0.534;
+      const e = c.difC * d + c.difA * d * d + c.difB / d + applied.zeroShift;
+      const half = reachEnd(pattern, applied, 0.5 * d);
+      expect(half !== null && half >= e).toBe(true);
+      const start = tofListStart(pattern, applied, { min: e });
+      expect(start.end).toBe("support");
+      expect(start.d / start.windowD).toBeGreaterThan(0.9);
     });
   });
 });
