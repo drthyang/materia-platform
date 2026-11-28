@@ -148,6 +148,8 @@ export interface PowderWorkbenchProps {
   step: number;
   onStep: (i: number) => void;
   setMessage: (text: string) => void;
+  /** Show a line in the shell's notice bar: something the person must see (an export that stopped). The page's own text, not the Agent's. */
+  onNotice?: (text: string) => void;
   /** Shell-owned ref this engine publishes its header exports into. */
   exportsRef: EngineExportsRef;
   onLoadData: (file: File) => void;
@@ -207,7 +209,7 @@ const NO_RESTRAINTS: readonly LinearRestraint[] = [];
 
 export function PowderWorkbench({
   page, setPage, ownStructure,
-  client, active, step, onStep, setMessage, exportsRef,
+  client, active, step, onStep, setMessage, onNotice, exportsRef,
   onLoadData, onLoadCif, onAddPhase, onAddStructure, onRemovePhase, onClearStructures, detection, onOverrideXUnit,
   onLoadInstrument, onDataBank, onInstrumentBank, onUseDefaultInstrument, onStartingPoint, bankFollow = null, bankKept = null, onInstrumentConstants, onLoadDemo, demos = [],
   onOpenProject, viewRestore, useGpu = true,
@@ -1142,9 +1144,22 @@ export function PowderWorkbench({
     };
   }
 
+  // The header's Export menu and the Validation view's actions both come here, for both programs. An exporter
+  // that refuses the model (a GSAS-II sample term that is not a finite number; a FullProf space group with no
+  // symbol) throws: the person is told in the notice bar, where the click would otherwise do nothing.
+  function exportBundle(target: "fullprof" | "gsas2"): void {
+    try {
+      writeBundle(target);
+    } catch (e) {
+      const text = `Export stopped: ${e instanceof Error ? e.message : String(e)}`;
+      setMessage(text);
+      onNotice?.(text);
+    }
+  }
+
   // A one-click cross-check bundle (.zip) for an established package: the refined
   // model + data (+ instrument + build script), assembled and zipped in-browser.
-  function exportBundle(target: "fullprof" | "gsas2"): void {
+  function writeBundle(target: "fullprof" | "gsas2"): void {
     const withEsd = powderParams.map((p) => {
       const e = powderResult?.esd[p.id];
       return e !== undefined ? { ...p, esd: e } : { ...p };
