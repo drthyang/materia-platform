@@ -304,11 +304,15 @@ magnetic model are steps too. Loading a new dataset starts a new history.
 
 - Drag the blue handles on the plot to set the fit window. **Reset range**
   returns to the whole pattern, and **optimize view** zooms onto the window.
-- On time-of-flight data the window's short-d edge is also where the
-  reflections stop: every reflection whose peak reaches a point in the window
-  is calculated, none below. The line under the plot toolbar says where they
-  stop and why ("Reflections down to d … Å, one peak support below the fit
-  window's edge"). A narrower window at short d fits faster and changes
+- On time-of-flight data the fit window also sets where the reflections
+  stop: every reflection down to one peak support (20 peak widths) below the
+  window's short-d edge is calculated, none below. A Lorentzian tail reaches
+  further than that; it is drawn only for the reflections in the list. The
+  line under the plot toolbar says where they stop and why ("Reflections down
+  to d … Å, one peak support below the fit window's edge"). Where one peak
+  support would reach below half the edge's d, the list stops at half, and
+  the line says so ("…, half the fit window's edge (… Å): a full peak support
+  would reach further"). A narrower window at short d fits faster and changes
   nothing above it.
 - The list stops earlier where the model is not valid: below a d where the
   instrument file's peak terms give no peak (σ², α or β not positive), and,

@@ -68,6 +68,9 @@ describe("a TOF reflection list follows the fit window", () => {
       expect(reach(r.dMin * 0.99)).toBeLessThan(edge);
       expect(r.dMin).toBeLessThan(r.windowD);
       expect(r.fittedFrom).toBeUndefined();
+      // The support ends the list, not the half-d limit.
+      expect(r.capped).toBeUndefined();
+      expect(r.dMin).toBeGreaterThan(0.5 * r.windowD);
     }
     // Below 0.5 Å: the old floor is gone for nuclear reflections.
     expect(reflectionRange(pattern, applied).dMin).toBeLessThan(0.25);
@@ -88,6 +91,8 @@ describe("a TOF reflection list follows the fit window", () => {
     expect(r.dMin).toBeLessThanOrEqual(0.5 * r.windowD);
     expect(r.dMin).toBeGreaterThan(0.5 * r.windowD * (1 - 1e-4));
     expect(r.fittedFrom).toBeUndefined();
+    // The list records that the limit ended it (the page's line says so: app/shortD.ts).
+    expect(r.capped).toBe(true);
   });
 
   it("leaves no point of the window out when the list reaches it", () => {
