@@ -59,8 +59,11 @@ describe.skipIf(!hasData)("Mn3Ga 350K — Phase 1a magnetic instability diagnost
   it("characterizes terminal states from 24 random moment starts", { timeout: 300000 }, () => {
     const { structure } = parseMagneticCif(readData(`${DIR}/Mn3Ga-mag_53_350K_Final_ortho.cif`), "mn3ga350");
     const inst = parseInstrumentParameters(readData(`${DIR}/PG3_45598_Bank1.instprm`));
+    // The .fxye holds the GSAS-II project's own arrays ("extracted from Mn3Ga-mag_53_350K_Final.gpx"): its abscissae
+    // are GSAS-II's bin centres already (equal to the .gpx's to the file's 10⁻⁴ µs), read as written, not moved again.
     const full = parseGsasHistogramPattern(readData(`${DIR}/PG3_45598_Bank1.fxye`), "pg45598", "Mn3Ga 350K", {
       radiation: { kind: "neutron-tof" },
+      tofAbscissae: "asWritten",
     });
     const pattern = { ...full, points: full.points.filter((p) => p.x >= TOF_MIN && p.x <= TOF_MAX) };
 

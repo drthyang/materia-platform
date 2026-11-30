@@ -169,7 +169,7 @@ describe("the NOMAD banks", () => {
   const CAP = "half the fit window's edge";
   const SUPPORT = "one peak support below the fit window's edge";
   /** Windows whose short-d edge lies just above the profile's stop: bank, the edge (µs), the stop's d, its width, the trim's d. */
-  const ABOVE_STOP = [[1, 670, "0.441", "σ²", "1.26"], [3, 1590, "0.269", "σ²", "0.824"], [4, 1930, "0.209", "σ²", "0.534"], [5, 2950, "0.266", "β", "0.383"]] as const;
+  const ABOVE_STOP = [[1, 670, "0.441", "σ²", "1.26"], [3, 1590, "0.269", "σ²", "0.825"], [4, 1930, "0.209", "σ²", "0.534"], [5, 2950, "0.266", "β", "0.383"]] as const;
 
   it("a window that starts just above the profile's stop: the list stops there, no point is left out, and no advice is given", () => {
     for (const [bank, min, stop, which, trimD] of ABOVE_STOP) {
@@ -235,7 +235,7 @@ describe("the NOMAD banks", () => {
     expect(tofListStart(sessionOf(2).pattern, appliedPhases(sessionOf(2))[0]!).end).toBe("limit");
     expect(r.leftOut).toBe(0);
     // Half the edge's d, rounded down on the list's 10⁻⁴ grid in ln d: what "half" in the line says.
-    expect(r.range.windowD).toBeCloseTo(0.2507, 4);
+    expect(r.range.windowD).toBeCloseTo(0.25086, 5);
     expect(r.range.dMin).toBeLessThanOrEqual(0.5 * r.range.windowD);
     expect(r.range.dMin).toBeGreaterThan(0.5 * r.range.windowD * (1 - 1e-4));
     // The reason: the reflection at half the edge's d still reaches the edge, and so do those 1 % and 10 % below it.

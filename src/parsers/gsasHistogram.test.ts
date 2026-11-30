@@ -255,11 +255,15 @@ describe.skipIf(!hasReal)("real .gsa — a local POWGEN histogram (SLOG FXYE, ba
     expect(xs.every((x) => Number.isFinite(x))).toBe(true);
   });
 
-  it("GSAS-II's reading: nchan − 1 bins, each centred between two of the file's values", () => {
-    const file = parseGsasHistogram(text, { tofAbscissae: "asWritten" }).banks[0]!.points;
-    const bins = parseGsasHistogram(text).banks[0]!.points;
-    expect(bins).toHaveLength(file.length - 1);
-    bins.forEach((p, i) => expect(p.x).toBeCloseTo((file[i]!.x + file[i + 1]!.x) / 2, 6));
+  it("GSAS-II's reading: each point centred between two neighbouring values of the file, at most nchan − 1 of them", () => {
+    const bank = parseGsasHistogram(text).banks[0]!;
+    // Every row's value, counted or not (a channel without counts still bounds its neighbours' bins).
+    const lines = text.split(/\r?\n/);
+    const start = lines.findIndex((l) => /^BANK\s/.test(l));
+    const values = lines.slice(start + 1, start + 1 + bank.nchan).map((l) => Number(l.trim().split(/\s+/)[0]));
+    const centres = new Map(values.slice(0, -1).map((x, i) => [x + (values[i + 1]! - x) / 2, i]));
+    expect(bank.points.length).toBeLessThanOrEqual(bank.nchan - 1);
+    for (const p of bank.points) expect(centres.has(p.x), `${p.x}`).toBe(true);
   });
 
   it("SLOG recurrence reproduces the explicit FXYE abscissa (validates the model)", () => {

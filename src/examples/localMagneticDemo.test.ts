@@ -45,7 +45,8 @@ describe.skipIf(!has)("local magnetic demo (POWGEN, k ≠ 0)", () => {
 
   it("reads the bank-3 histogram and the TOF calibration", () => {
     const ex = example();
-    expect(ex.pattern.points.length).toBe(REF!.bank3Points);
+    // The reference counts the bank's channels as written; read as bin edges (parsers/tofBins.ts) the last one closes the last bin.
+    expect(ex.pattern.points.length).toBe(REF!.bank3Points - 1);
     expect(ex.pattern.xUnit).toBe("tof");
     expect(ex.pattern.points.every((p) => Number.isFinite(p.yObs) && (p.sigma ?? 0) > 0)).toBe(true);
     expect(ex.instrument.kind).toBe("tof");

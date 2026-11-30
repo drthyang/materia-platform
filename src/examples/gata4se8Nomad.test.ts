@@ -47,8 +47,13 @@ describe("the bundled GaTa₄Se₈ NOMAD example", () => {
     expect(dataBankOptions(banks)?.map((o) => o.bank)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(currentDataBank(banks, session.rawData)?.bankNumber).toBe(4);
     expect(session.rawData?.name).toBe("NOM_GaTa4Se8_at_300K.gsa");
-    // SHA-256 of the points MATERIA read from the bank-4-only file shipped before (NOM_GaTa4Se8_at_300K_bank4.gsa, #201).
-    expect(createHash("sha256").update(JSON.stringify(demo.pattern.points)).digest("hex")).toBe("b664896d78a50685c1c26522207d98f6dd565d12d4a70278980eb9f5373a2f2d");
+    // SHA-256 of the points MATERIA read from the bank-4-only file shipped before (NOM_GaTa4Se8_at_300K_bank4.gsa, #201),
+    // as it read files then (as written): the same rows.
+    const asWritten = parseGsasHistogramPattern(session.rawData!.text, "gata4se8-powder", "x", { radiation: { kind: "neutron-tof" }, bank: 4, tofAbscissae: "asWritten" });
+    expect(createHash("sha256").update(JSON.stringify(asWritten.points)).digest("hex")).toBe("b664896d78a50685c1c26522207d98f6dd565d12d4a70278980eb9f5373a2f2d");
+    // The page reads them as GSAS-II does (parsers/tofBins.ts): the 2998 bins between the 2999 values, 2906 of them counted.
+    expect(session.rawData?.tofAbscissae).toBe("binEdges");
+    expect(createHash("sha256").update(JSON.stringify(demo.pattern.points)).digest("hex")).toBe("00b10c1f7baa208cf4cec45aaab500b78ee9e8959fa667d8e10582bbbae483de");
   });
 
   it("switching to bank 3 by the chooser keeps every refinement value", () => {
@@ -119,8 +124,8 @@ describe("the bundled GaTa₄Se₈ NOMAD example", () => {
       const esd = r.esd[id]!;
       expect(Math.abs(r.parameters[id]! - demo.refinedParams[id]!), id).toBeLessThan(0.1 * esd);
     }
-    // a = 10.3760(1) Å; B = 8π²U for U Ga 0.0039(6), Ta 0.0043(2), Se1 0.0056(4), Se2 0.0050(4) Å².
-    expect(r.parameters.cell_a!.toFixed(4)).toBe("10.3760");
+    // a = 10.3808(1) Å (10.3760(1) Å on the file read as written, before 2026-11-30); GSAS-II reading the file gives 10.38081(14) Å.
+    expect(r.parameters.cell_a!.toFixed(4)).toBe("10.3808");
     expect(r.esd.cell_a!).toBeLessThan(0.00015);
   }, 120_000);
 

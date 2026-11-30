@@ -114,7 +114,8 @@ describe("a held calibration whose list passes the limit", () => {
     expect(l.label).toBe("Data bank 5 → 6, refinement values kept");
     const over = pageReflectionLimit(l.page.session, null)!;
     expect(over).toMatchObject({ limit: "scan", max: 6e7 });
-    expect(over.dMin).toBeCloseTo(350 / 10250.5, 4);
+    // The first bin's centre, 350·(1 + 0.004/2) µs: the file's values read as bin edges (parsers/tofBins.ts).
+    expect(over.dMin).toBeCloseTo((350 * 1.002) / 10250.5, 4);
     expect(() => powderPageCurves(l.page.session, null)).toThrow(ReflectionLimitError);
     const c = bankCoverage(l.page.session, l.page.instrument, l.page.instrumentLoaded)!;
     expect(reflectionLimitSentence(over, { dataBank: 6, uncovered: !!c })).toBe(SENTENCE);

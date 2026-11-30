@@ -762,10 +762,21 @@ Conventions are pinned in
 - GSAS histograms: banks in FXYE/FXY format with SLOG/RALF (TOF) or CONST (CW)
   binning are checked against real POWGEN files. STD/ESD fixed-column packing
   follows GSAS-II's reader and is covered by synthetic tests only.
+- Time-of-flight abscissae are read as GSAS-II reads them (bin edges to bin
+  centres, the last row dropped; a `.gsa` file's Y ÷ the bin's width), checked
+  against GSAS-II's own import of synthetic files and of the NOMAD example. A
+  TOF bank without explicit abscissae (STD/ESD) is read as before, with SLOG
+  channel centres: GSAS-II builds such a bank's abscissae as start + step·j,
+  which is not SLOG binning. GSAS-II gives a negative-width bin (values out of
+  order) a negative intensity; MATERIA drops it. A file written from a GSAS-II
+  project's own arrays holds bin centres already; read as GSAS-II reads it, it
+  moves half a bin again (as in GSAS-II).
 - A `CONST` bank is read as constant wavelength. A rare constant-step TOF
   `CONST` bank needs its unit set by hand.
 - Mantid `XYDATA` exports (`SaveFocusedXYE`, POWGEN `.dat`) are read as plain
-  x y σ columns, the TOF unit taken from their `#` header. Their abscissa is
+  x y σ columns, the TOF unit taken from their `#` header, the TOF values as
+  bin edges (as GSAS-II reads an xye file; Y is not divided). A row with
+  Y ≤ 0 keeps its esd here; GSAS-II gives it no weight. Their abscissa is
   the focused TOF (difC·d), and the file carries no calibration: load the
   frame's `.instprm` with it. Checked on one real POWGEN file (local data).
 

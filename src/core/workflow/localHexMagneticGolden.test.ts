@@ -166,7 +166,9 @@ describe.skipIf(!hasData)("local hexagonal golden — moment refinement against 
   it("refines the tied moment of the co-located site to the golden value ∥ c", { timeout: 120000 }, () => {
     const { structure } = loadGpxState();
     const inst = parseInstrumentParameters(readData(`${DIR}/PWDR_1p7K_Bank2.instprm`));
-    const full = parseGsasHistogramPattern(readData(`${DIR}/PWDR_1p7K_Bank2.fxye`), "pg-hex", "local hexagonal", { radiation: { kind: "neutron-tof" } });
+    // The .fxye holds the GSAS-II project's own arrays ("extracted from" its .gpx): its abscissae are GSAS-II's bin
+    // centres already (equal to the .gpx's to the file's 10⁻⁴ µs), read as written, not moved again.
+    const full = parseGsasHistogramPattern(readData(`${DIR}/PWDR_1p7K_Bank2.fxye`), "pg-hex", "local hexagonal", { radiation: { kind: "neutron-tof" }, tofAbscissae: "asWritten" });
     const pattern = { ...full, points: full.points.filter((p) => p.x >= TOF_MIN && p.x <= TOF_MAX) };
     expect(pattern.points.length).toBeGreaterThan(2000); // GSAS-II's fit has more
 
