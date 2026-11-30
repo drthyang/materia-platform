@@ -108,11 +108,11 @@ const BACKGROUND: { readonly type: BackgroundType; readonly terms: number } = { 
 // 2.205 %, a = 10.38084(10) Å): 24 rounds, the last structure stages moving
 // nothing by more than 0.001 esd. The profile stages put the size at
 // 0.0389(10) µm and the Lorentzian microstrain at 0, on its lower bound (esd
-// 74): with this window the fit wants less Lorentzian width than the
-// instrument file already gives. The file's profile does not describe the
-// long-TOF end of bank 4: the 4 4 0 line is broader than the file says (the
-// file's Si standard has no usable bank-4 line past 14785 µs), and the other
-// rows make up for it. GSAS-II v5.11.0, refining the same file with the same
+// 74): the sample adds no Lorentzian strain width beyond the other terms;
+// the size term takes up the Lorentzian width. The fit is worse with this
+// window because the file's profile does not describe the long-TOF end of
+// bank 4: the 4 4 0 line is broader than the file says (the file's Si
+// standard has no usable bank-4 line past 14785 µs). GSAS-II v5.11.0, refining the same file with the same
 // instrument file and no bound on the row, puts the strain at -74(108), wR
 // 2.48 %: the same. docs/LIMITATIONS.md ("NOMAD bank 4 at long time of flight").
 // The example opens with the rows the spec frees (scale, background, a) free

@@ -51,11 +51,13 @@ export function tofFilePassTerms(rows: TofFileRows): string {
 export function tofFileShapeAdvice(parameters: readonly RefinementParameter[]): { readonly action: string; readonly short: string } | null {
   const rows = tofFileRows(parameters);
   if (!rows) return null;
-  // A sample row on its lower bound already gives no width of its own: the fit wants less than the file's, which freeing it cannot give.
+  // A sample row on its lower bound adds no width of its own (normal for a strain-free sample): freeing it again cannot take up the misfit.
   const atBound = parameters.filter((p) => rows.lorentz.includes(p.id) && p.min !== undefined && p.value <= p.min);
   const bound = atBound.length === 0
     ? ""
-    : ` ${atBound.map((p) => `${p.id} is on its lower bound (${p.min})`).join(" and ")}: the fit wants less Lorentzian width than the instrument file already gives, so freeing ${atBound.length === 1 ? "it" : "them"} again takes up none of this misfit; that points to the calibration.`;
+    : atBound.length === 1
+      ? ` ${atBound[0]!.id} is on its lower bound (${atBound[0]!.min}): the sample adds no Lorentzian strain width beyond the other terms, so freeing it again cannot take up this misfit; check the instrument file's profile over this d-range.`
+      : ` ${atBound.map((p) => p.id).join(" and ")} are on their lower bounds (${atBound.map((p) => p.min).join(", ")}): the sample adds no Lorentzian strain width beyond the other terms, so freeing them again cannot take up this misfit; check the instrument file's profile over this d-range.`;
   return {
     action: `The instrument file gave the profile and its rows are held: free ${tofFilePassTerms(rows)}, with the scale and background. A peak-shape misfit that stays points to the calibration (the file may not describe this bank or run), not to those rows.${bound}`,
     short: `${rows.lorentz.length > 0 ? "Free the sample's Lorentzian rows and the zero" : "Free the zero"} (the file's profile stays held); if it stays, suspect the calibration`,

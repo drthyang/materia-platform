@@ -4,6 +4,7 @@ import { gata4se8NomadExample } from "@/examples/gata4se8Nomad";
 import { curvesGoodnessOfFit, observationsIn, powderPageCurves, snapshotHolds, snapshotOf, weightedR, withFixed, withPattern, type PowderPage } from "@/app/powderPage";
 import { executor, fakeHost, sessionPort } from "@/testSupport/agentHeadless";
 import { residualPeaksOf } from "@/app/powderPage";
+import { tofFileShapeAdvice } from "@/core/diagnostics/tofFileProfile";
 import { createHash } from "node:crypto";
 import { currentDataBank, dataBanksOf, dataBankOptions } from "@/app/bankChoice";
 import { followsInstrument, landData } from "@/app/bankKeep";
@@ -219,7 +220,12 @@ describe("the bundled GaTa₄Se₈ NOMAD example", () => {
     const { ex } = executor(fakeHost(sp.port).host);
     const dx = JSON.parse((await ex.run("diagnose_fit", {})).text);
     const shape = dx.causes.find((c: { cause: string }) => c.cause === "peak-shape");
-    expect(shape.action).toContain("tofSampleLorentz is on its lower bound (0): the fit wants less Lorentzian width than the instrument file already gives, so freeing it again takes up none of this misfit; that points to the calibration.");
-    expect(shape.action).not.toContain("tofSampleSize is on its lower bound");
+    expect(shape.action).toContain("tofSampleLorentz is on its lower bound (0): the sample adds no Lorentzian strain width beyond the other terms, so freeing it again cannot take up this misfit; check the instrument file's profile over this d-range.");
+    expect(shape.action).not.toContain("are on their lower bounds");
+    // Two rows on their bounds: the same words, in the plural.
+    const both = session.powderParams.map((p) => (p.id === "tofSampleSize" ? { ...p, value: p.min! } : p));
+    expect(tofFileShapeAdvice(both)!.action).toContain(`tofSampleLorentz and tofSampleSize are on their lower bounds (0, ${both.find((p) => p.id === "tofSampleSize")!.min}): the sample adds no Lorentzian strain width beyond the other terms, so freeing them again cannot take up this misfit; check the instrument file's profile over this d-range.`);
+    // None on its bound: the advice as before.
+    expect(tofFileShapeAdvice(session.powderParams.map((p) => (p.id === "tofSampleLorentz" ? { ...p, value: 100 } : p)))!.action).not.toContain("lower bound");
   }, 120_000);
 });

@@ -77,8 +77,10 @@ release fixes bugs.
 - **`diagnose_fit` says when a sample's Lorentzian row is on its lower
   bound.** Beside an instrument file's TOF profile, the advice on a
   peak-shape misfit was to free the sample's Lorentzian rows even when one
-  already sat at 0. Now it says the row is on its bound, that freeing it again
-  cannot take up the misfit, and that the misfit points to the calibration.
+  already sat at 0. Now it says the row is on its bound, that the sample adds
+  no Lorentzian strain width beyond the other terms, so freeing it again
+  cannot take up the misfit, and to check the instrument file's profile over
+  that d-range.
 
 - **The Gaussian microstrain on time of flight uses difC, as GSAS-II.** The
   sample's Gaussian strain (the "mustrain, Gaussian" row beside an instrument
