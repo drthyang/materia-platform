@@ -240,13 +240,27 @@ const hasReal = dataExists(REAL);
 describe.skipIf(!hasReal)("real .gsa — a local POWGEN histogram (SLOG FXYE, bank 2)", () => {
   const text = hasReal ? readData(REAL) : "";
 
+  /** The bank's nchan rows as written: abscissa, Y and esd. */
+  const fileRows = (nchan: number): { x: number; y: number; e: number }[] => {
+    const lines = text.split(/\r?\n/);
+    const start = lines.findIndex((l) => /^BANK\s/.test(l));
+    return lines.slice(start + 1, start + 1 + nchan).map((l) => {
+      const [x, y, e] = l.trim().split(/\s+/).map(Number);
+      return { x: x!, y: y!, e: e! };
+    });
+  };
+
   // The file's own column (asWritten); GSAS-II's reading of it is the same minus one channel (below).
-  it("parses the full histogram: nchan points, TOF µs, strictly increasing", () => {
+  it("parses the full histogram: every weighted row, at the file's own TOF (µs), strictly increasing", () => {
     const hist = parseGsasHistogram(text, { tofAbscissae: "asWritten" });
     const bank = hist.banks[0]!;
     expect(bank.binType).toBe("SLOG");
     expect(bank.dataType).toBe("FXYE");
-    expect(bank.points).toHaveLength(bank.nchan); // 3866
+    // A row with Y ≤ 0 or esd ≤ 0 has no weight and is left out (GSAS-II gives it none); every other row is read.
+    const rows = fileRows(bank.nchan);
+    expect(rows).toHaveLength(bank.nchan);
+    const weighted = rows.filter((r) => r.y > 0 && r.e > 0);
+    expect(bank.points.map((p) => p.x)).toEqual(weighted.map((r) => r.x));
     const xs = bank.points.map((p) => p.x);
     expect(xs[0]!).toBeGreaterThan(11000);
     expect(xs[0]!).toBeLessThan(12000); // µs, not centidegrees
@@ -270,7 +284,9 @@ describe.skipIf(!hasReal)("real .gsa — a local POWGEN histogram (SLOG FXYE, ba
     const bank = parseGsasHistogram(text, { tofAbscissae: "asWritten" }).banks[0]!;
     const [c1, , c3] = bank.coefficients;
     const centers = slogChannelCenters(c1!, c3!, bank.nchan);
-    const xs = bank.points.map((p) => p.x);
+    // Every row of the file's column, weighted or not: channel i is row i.
+    const xs = fileRows(bank.nchan).map((r) => r.x);
+    expect(bank.points.every((p) => xs.includes(p.x))).toBe(true);
     // The reconstructed centers track the file's explicit column to < 0.5%.
     let maxRel = 0;
     for (let i = 0; i < xs.length; i++) maxRel = Math.max(maxRel, Math.abs(centers[i]! - xs[i]!) / xs[i]!);

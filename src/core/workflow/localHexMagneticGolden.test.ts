@@ -11,6 +11,8 @@ import { buildPowderSpec } from "@/app/powderSpec";
 import { buildMagneticPowderProblem } from "@/core/workflow/magneticPowder";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { refine } from "@/core/refinement/engine";
+import { applyParameters } from "@/core/workflow/apply";
+import { dataDRange, tofWidthsAt } from "@/core/workflow/powder";
 import { dataExists, readData, LOCAL_DATA, LOCAL_REFERENCES } from "@/testSupport/data";
 import type { RefinementParameter } from "@/core/refinement/types";
 import type { StructureModel } from "@/core/crystal/types";
@@ -185,17 +187,39 @@ describe.skipIf(!hasData)("local hexagonal golden — moment refinement against 
     const momentId = modes[0]!.id;
 
     const bindingsAll = [...spec.bindings, ...build.bindings];
-    const freeKinds = new Set(["scale", "background", "tofProfile", "mustrainIso"]);
+    // The .instprm gives the profile (GSAS-II's function, its rows held as the
+    // instrument's); the sample's Lorentzian microstrain beside it is the
+    // profile row this fit frees, as a profile step does.
+    expect(spec.params.some((p) => p.kind === "tofFileProfile")).toBe(true);
+    const freeKinds = new Set(["scale", "background", "tofSampleLorentz"]);
+    const profileKinds = new Set(["tofProfile", "mustrainIso", "tofSampleLorentz", "tofSampleSize", "tofSampleGauss"]);
+    // The file was exported from a refined project: its X is what remained
+    // beside that project's own (large) microstrain, so with GSAS-II's new-phase
+    // sample rows the Lorentzian width γ (powder.ts: tofWidthsAt) is below zero
+    // over the pattern. A negative γ counts as none and has no derivative:
+    // started there, the row cannot move. γ is linear in the Lorentzian
+    // microstrain M (+10⁻⁶·difC·d per unit), so the row starts at the smallest M
+    // for which γ ≥ 0 over the fit window, the other rows at their starts,
+    // never below the new-phase value.
+    const lorentzRow = spec.params.find((p) => p.kind === "tofSampleLorentz")!;
+    const applied = applyParameters(structure, spec.bindings, Object.fromEntries(spec.params.map((p) => [p.id, p.value])));
+    const difC = applied.tof!.difC;
+    const { dMin, dMax } = dataDRange(pattern, applied);
+    const lorentzStart = Array.from({ length: 512 }, (_, i) => dMin * Math.pow(dMax / dMin, i / 511)).reduce(
+      (m, d) => Math.max(m, lorentzRow.value - tofWidthsAt(applied, d).gammaAsGiven / (1e-6 * difC * d)),
+      lorentzRow.value,
+    );
+    expect(lorentzStart).toBeGreaterThan(lorentzRow.value); // the case this start is for
     const wrOf = (params: RefinementParameter[]): { wr: number; values: Record<string, number>; esd?: Record<string, number> } => {
       // Staged internally: scale + background before profile (see the Mn3Ga
       // golden test — freeing the profile from raw seeds can diverge).
-      const pass1 = params.map((p) => (p.kind === "tofProfile" || p.kind === "mustrainIso" || (p.kind === "momentMode" && !p.fixed) ? { ...p, fixed: true } : { ...p }));
+      const pass1 = params.map((p) => (profileKinds.has(p.kind) || (p.kind === "momentMode" && !p.fixed) ? { ...p, fixed: true } : { ...p }));
       const r1 = refine(buildMagneticPowderProblem(structure, magnetic, pattern, pass1, bindingsAll, { shape: "tof" }), { maxIterations: 20 });
       const pass2 = params.map((p) => ({ ...p, value: r1.parameters[p.id] ?? p.value }));
       const r = refine(buildMagneticPowderProblem(structure, magnetic, pattern, pass2, bindingsAll, { shape: "tof" }), { maxIterations: 30 });
       return { wr: 100 * (r.agreement.rWeighted ?? 1), values: r.parameters, ...(r.esd ? { esd: r.esd } : {}) };
     };
-    const base = spec.params.map((p) => ({ ...p, fixed: !freeKinds.has(p.kind) }));
+    const base = spec.params.map((p) => ({ ...p, fixed: !freeKinds.has(p.kind), ...(p.kind === "tofSampleLorentz" ? { value: lorentzStart, initialValue: lorentzStart } : {}) }));
     const withMoment = (value: number, fixed: boolean, from?: Record<string, number>): RefinementParameter[] => [
       ...base.map((p) => ({ ...p, ...(from && from[p.id] !== undefined ? { value: from[p.id]! } : {}) })),
       ...modes.map((p) => ({ ...p, value: from?.[p.id] ?? value, initialValue: value, fixed })),
@@ -233,7 +257,7 @@ describe.skipIf(!hasData)("local hexagonal golden — moment refinement against 
     const chiGolden = windowResidual(calcWith(gpx.moment));
     const chiFit = windowResidual(calcWith(fit.values[momentId]!));
 
-    console.log(`wR fit=${fit.wr.toFixed(2)}% | moment=${fit.values[momentId]?.toFixed(4)} ± ${fit.esd?.[momentId]?.toFixed(4)} µB | satellite-window χ²: zero=${chiZero.toFixed(0)} golden=${chiGolden.toFixed(0)} fit=${chiFit.toFixed(0)}`);
+    console.log(`wR fit=${fit.wr.toFixed(2)}% | moment=${fit.values[momentId]?.toFixed(4)} ± ${fit.esd?.[momentId]?.toFixed(4)} µB | satellite-window χ²: zero=${chiZero.toFixed(0)} golden=${chiGolden.toFixed(0)} fit=${chiFit.toFixed(0)} | Lorentzian microstrain ${lorentzStart.toFixed(0)} → ${fit.values[lorentzRow.id]?.toFixed(0)} ± ${fit.esd?.[lorentzRow.id]?.toFixed(0)} | |moment − golden|/esd = ${(Math.abs(Math.abs(fit.values[momentId] ?? 0) - gpx.moment) / (fit.esd?.[momentId] ?? NaN)).toFixed(2)}`);
 
     expect(fit.wr).toBeLessThan(30);
     // The magnetic satellite is real and our |F_M|² explains it: the moment
@@ -249,6 +273,9 @@ describe.skipIf(!hasData)("local hexagonal golden — moment refinement against 
     const m = Math.abs(fit.values[momentId] ?? 0);
     expect(m).toBeGreaterThan(REF!.momentRange[0]);
     expect(m).toBeLessThan(REF!.momentRange[1]);
+    // And it agrees with GSAS-II's converged moment within two of its esds
+    // (a gate that tightens with the esd, beside the fixed range above).
+    expect(Math.abs(m - gpx.moment)).toBeLessThanOrEqual(2 * (fit.esd?.[momentId] ?? NaN));
 
     // Both co-located species carry the same tied moment ∥ c.
     const refined = applyMagneticMoments(magnetic, build.bindings, fit.values);
