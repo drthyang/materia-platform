@@ -769,14 +769,23 @@ Conventions are pinned in
   channel centres: GSAS-II builds such a bank's abscissae as start + step·j,
   which is not SLOG binning. GSAS-II gives a negative-width bin (values out of
   order) a negative intensity; MATERIA drops it. A file written from a GSAS-II
-  project's own arrays holds bin centres already; read as GSAS-II reads it, it
-  moves half a bin again (as in GSAS-II).
+  project's own arrays holds bin centres and divided intensities already; read
+  as GSAS-II reads it, it moves half a bin again and its Y and σ are divided by
+  the bin width a second time (as in GSAS-II). A `CONST` bank used as TOF (its
+  unit set by hand) is read as written; GSAS-II reads any histogram with a TOF
+  instrument as bin edges.
+- A TOF pattern exported to `.xye` is written as bin edges whose midpoints are
+  the points. Where the pattern has a gap (channels without counts left out),
+  the edges around it go up and down: GSAS-II and MATERIA still read every
+  point at its own abscissa, but another program reading the first column as
+  edges does not.
 - A `CONST` bank is read as constant wavelength. A rare constant-step TOF
   `CONST` bank needs its unit set by hand.
 - Mantid `XYDATA` exports (`SaveFocusedXYE`, POWGEN `.dat`) are read as plain
   x y σ columns, the TOF unit taken from their `#` header, the TOF values as
   bin edges (as GSAS-II reads an xye file; Y is not divided). A row with
-  Y ≤ 0 keeps its esd here; GSAS-II gives it no weight. Their abscissa is
+  Y ≤ 0 keeps its esd here, where GSAS-II gives it no weight; a row with esd 0
+  and Y > 0 gets weight 1 here, √Y as its esd in GSAS-II. Their abscissa is
   the focused TOF (difC·d), and the file carries no calibration: load the
   frame's `.instprm` with it. Checked on one real POWGEN file (local data).
 

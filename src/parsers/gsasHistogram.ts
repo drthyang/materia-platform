@@ -327,8 +327,10 @@ function parseBankData(
  *    "Y multiplied by the bin widths" line.
  *  - Weights: FXYE, esd sᵢ, a row with Y ≤ 0 or s ≤ 0 has no weight
  *    (`if f <= 0.0 or s <= 0.0: w = 0`); FXY, esd √Y (`w = 1/f`), a row with
- *    Y ≤ 0 has no weight. A row without weight is dropped (`counted`, then
- *    `finish`), as everywhere in this reader.
+ *    Y ≤ 0 has no weight. A row without weight is dropped: unlike the other
+ *    records of this reader (`finish`), a file whose rows mostly have no
+ *    weight (background-subtracted) does not keep them, as GSAS-II gives them
+ *    none. Only a bank in which no row has weight (no data) keeps its rows.
  *
  * Not reproduced, and why: a bin whose width is not positive (values out of
  * order) is dropped; GSAS-II gives a zero-width bin no weight, as here, but
@@ -349,16 +351,17 @@ function parseTofEdgeRecords(dataType: "FXYE" | "FXY", rawLines: readonly string
   }
   const { centre, width } = tofBinsFromEdges(rows.map((r) => r.x));
   const points: PowderPoint[] = [];
-  const dropped: PowderPoint[] = [];
+  const all: PowderPoint[] = [];
   for (let i = 0; i < centre.length; i++) {
     const { y, e } = rows[i]!;
     const w = width[i]!;
     const pt = pointFromYE(centre[i]!, y, e);
     const p = w > 0 ? { x: pt.x, yObs: pt.yObs / w, sigma: pt.sigma! / w } : pt;
+    all.push(p);
     if (counted(pt, e) && w > 0) points.push(p);
-    else dropped.push(p);
   }
-  return finish(points, dropped);
+  // A bank with no weighted row at all (no data: NOMAD's bank 6) is kept whole, as GSAS-II loads it (all weights 0).
+  return points.length > 0 ? points : all;
 }
 
 /**

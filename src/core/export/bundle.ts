@@ -817,7 +817,8 @@ function gsas2Readme(r: {
       ``,
       `Time of flight: the first column of ${dataName} holds bin edges, and the file has one row more than the`,
       `pattern has points. GSAS-II reads every time-of-flight value as a bin edge and puts the point at the`,
-      `bin's centre, which is where MATERIA has it. The last row only closes the last bin.`,
+      `bin's centre, which is where MATERIA has it. The last row only closes the last bin. Where the pattern`,
+      `has a gap (channels without counts), the edges around it go up and down; GSAS-II's centres are still right.`,
     );
   }
   if (!sc) {

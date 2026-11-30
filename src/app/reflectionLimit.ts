@@ -10,6 +10,7 @@
  * page call these.
  */
 
+import { tofAbscissaeOf, type TofAbscissae } from "@/parsers/tofBins";
 import { ReflectionLimitError, generateReflections, type ReflectionLimitOver } from "@/core/diffraction/reflections";
 import type { PowderPattern } from "@/core/diffraction/types";
 import { reflectionRange, type PowderCurves } from "@/core/workflow/powder";
@@ -113,13 +114,13 @@ export function observedOnlyCurves(pattern: PowderPattern): { nuclear: PowderCur
  * no bank for it (app/bankFollow.ts bankCoverage).
  */
 export function pageLimitLine(
-  p: ShortDPage & { readonly rawData?: { readonly name: string; readonly text: string; readonly bank?: number } },
+  p: ShortDPage & { readonly rawData?: { readonly name: string; readonly text: string; readonly bank?: number; readonly tofAbscissae?: TofAbscissae } },
   window: Window | null,
   uncovered: boolean,
 ): string | null {
   const over = pageReflectionLimit(p, window);
   if (!over) return null;
-  const banks = dataBanksOf(p.rawData?.text);
+  const banks = dataBanksOf(p.rawData?.text, tofAbscissaeOf(p.rawData));
   const bank = banks && banks.length > 1 ? currentDataBank(banks, p.rawData)?.bankNumber ?? null : null;
   return reflectionLimitSentence(over, { dataBank: bank, uncovered });
 }

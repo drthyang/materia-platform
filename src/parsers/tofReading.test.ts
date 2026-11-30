@@ -55,6 +55,16 @@ describe("GSAS-format TOF file: MATERIA reads what GSAS-II reads", () => {
   });
 });
 
+describe("GSAS-format TOF file whose rows mostly have no weight (background-subtracted)", () => {
+  it("drops every unweighted row, as GSAS-II gives them none", () => {
+    const rows = Array.from({ length: 30 }, (_, i) => `${5000 * 1.001 ** i} ${i % 3 === 0 ? 4 : -2} 1`);
+    const text = ["t", "BANK 1 30 30 SLOG 5000 6000 0.001 0 FXYE", ...rows].join("\n");
+    const pts = parseGsasHistogramPattern(text, "g", "g").points;
+    expect(pts).toHaveLength(10); // rows 0, 3, …, 27 have Y > 0; row 29 only closes the last bin
+    expect(pts.every((p) => p.yObs > 0)).toBe(true);
+  });
+});
+
 describe("TOF xye file: MATERIA's abscissae are GSAS-II's", () => {
   it("bin centres and the last row dropped; Y not divided", () => {
     const c = cases.xye!;
