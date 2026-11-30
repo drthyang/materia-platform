@@ -40,6 +40,20 @@ export interface KAlpha2 {
 /** Abscissa unit for a powder pattern point. */
 export type PowderXUnit = "twoTheta" | "dSpacing" | "q" | "tof";
 
+/**
+ * The reading of a time-of-flight data file's abscissae (parsers/tofBins.ts).
+ *
+ * - `"binEdges"`: GSAS-II's reading. Each value in the file is a bin edge; the
+ *   point sits at the bin's centre and the last channel is dropped. Every file
+ *   loaded now.
+ * - `"asWritten"`: each value is the point's abscissa, as MATERIA read every
+ *   file until 2026-11-30. Kept for the data of projects saved before that,
+ *   so that they reopen and re-read with the cell they were refined with, and
+ *   for a file whose values are known to be bin centres already (one written
+ *   from a GSAS-II project's own arrays, as the Mn₃Ga 350 K golden's is).
+ */
+export type TofAbscissae = "binEdges" | "asWritten";
+
 /** A single measured Bragg reflection (single-crystal). */
 export interface SingleCrystalReflection {
   readonly h: number;

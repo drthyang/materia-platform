@@ -51,7 +51,7 @@ import type { ZeroAdpFix } from "@/core/diagnostics/zeroAdp";
 import type { DistanceRestraint, RidingRule, StructureModel } from "@/core/crystal/types";
 import type { DistortionModeSet } from "@/core/crystal/distortionModes";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
-import type { ExtinctionModel, OmittedMeasurement, PdfPattern, PowderPattern, PowderXUnit, ResolutionRange, ShelxWeighting, SingleCrystalDataset, TwinLaw } from "@/core/diffraction/types";
+import type { ExtinctionModel, OmittedMeasurement, PdfPattern, PowderPattern, PowderXUnit, ResolutionRange, ShelxWeighting, SingleCrystalDataset, TofAbscissae, TwinLaw } from "@/core/diffraction/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { ParameterBinding, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import type { PowderProfile } from "@/core/workflow/powder";
@@ -133,6 +133,18 @@ export interface RawFile {
    * without one gets the whole data, as before. Absent in older projects.
    */
   readonly bankWindows?: Readonly<Record<string, FitWindow>>;
+  /**
+   * The reading version of the file's time-of-flight abscissae
+   * (parsers/tofBins.ts): how the workspace's `pattern` was read from `text`,
+   * and how the file is read again (another bank, another unit).
+   * `"binEdges"`: GSAS-II's reading, each value a bin edge and the point at the
+   * bin's centre; written by every save since 2026-11-30 whose file was loaded
+   * with it. Absent, or `"asWritten"`: the reading before, each value the
+   * point's abscissa; a project saved before has no field and opens with this
+   * reading. The stored `pattern` is never re-read on opening, so a project
+   * keeps its abscissae, and the cell refined on them, whichever it has.
+   */
+  readonly tofAbscissae?: TofAbscissae;
 }
 
 // ---------------------------------------------------------------------------

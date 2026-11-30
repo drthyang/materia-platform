@@ -6,7 +6,7 @@
  */
 
 import type { StructureModel } from "@/core/crystal/types";
-import type { PowderPattern } from "@/core/diffraction/types";
+import type { PowderPattern, TofAbscissae } from "@/core/diffraction/types";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import { isMagneticModelParameterKind, type ParameterBinding, type RefinementParameter } from "@/core/refinement/types";
 import type { PowderProfile } from "@/core/workflow/powder";
@@ -61,7 +61,14 @@ export interface Session {
   rawInstrument?: { name: string; text: string; bank?: number; bundledDefault?: string; startingPointFor?: number };
   /** The user's original data file, retained verbatim on load, shipped in bundles
    *  as the exact original alongside the portable re-serialized data. */
-  rawData?: { name: string; text: string; bank?: number; bankWindows?: Readonly<Record<string, { readonly min: number; readonly max: number }>> };
+  /**
+   * The data file as loaded. `tofAbscissae` is how the pattern's time-of-flight
+   * abscissae were read from `text` (parsers/tofBins.ts), and how the file is
+   * read again (another bank, another unit). Absent: GSAS-II's reading, that
+   * of every file loaded now. A project saved before 2026-11-30 opens with
+   * `"asWritten"` (app/projectIo.ts).
+   */
+  rawData?: { name: string; text: string; bank?: number; bankWindows?: Readonly<Record<string, { readonly min: number; readonly max: number }>>; tofAbscissae?: TofAbscissae };
   /** Optional magnetic model over `structure`, for magnetic reflection ticks. */
   magnetic?: MagneticModel;
   /** The B-at-0 proposals the user applied (core/diagnostics/zeroAdp.ts): the rows carry the tie or the held value; this says why. */

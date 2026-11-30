@@ -96,6 +96,7 @@ import { calNumber } from "@/app/calibrationText";
 import { MICROSTRAIN_TITLE_CW, MICROSTRAIN_TITLE_TOF } from "@/app/microstructureText";
 import { scoredWindow, shortDNote, shortDReading, tickDRanges } from "@/app/shortD";
 import { defaultInstrumentInUse, defaultInstrumentOffer, defaultOfferDetail, defaultOfferLabel, defaultUncovered, instrumentCardChip } from "@/app/defaultInstruments";
+import { tofAbscissaeOf } from "@/parsers/tofBins";
 import { bankAdvice, currentDataBank, currentInstrumentBank, dataBankOptions, dataBankRef, dataBanksOf, instrumentBankOptions, instrumentFileOf, unusedNote, type BankOption } from "@/app/bankChoice";
 import { agentInstrumentNotes, bankCoverage, bundleInstrumentNote, holdNote, overrideLabel, startingPointWarning } from "@/app/bankFollow";
 import type { InstrumentNote } from "@/app/ui/PowderValidation";
@@ -308,7 +309,9 @@ export function PowderWorkbench({
       : instHold.closest?.bank ?? null;
   const instStartingPoint = instCoverage?.startingPoint ? startingPointWarning(instCoverage.uncovered) : null;
   const rawDataText = session.rawData?.text;
-  const dataBanks = useMemo(() => dataBanksOf(rawDataText), [rawDataText]);
+  // The banks as the page reads the file (its reading of TOF abscissae), so the chooser's point counts and spans are the page's.
+  const rawDataReading = tofAbscissaeOf(session.rawData);
+  const dataBanks = useMemo(() => dataBanksOf(rawDataText, rawDataReading), [rawDataText, rawDataReading]);
   const dataBankChoices = useMemo(() => dataBankOptions(dataBanks), [dataBanks]);
   const dataBank = currentDataBank(dataBanks, session.rawData);
   // A reflection list past the engine's limit (app/reflectionLimit.ts: another bank's calibration on short-TOF

@@ -15,7 +15,8 @@
  *    step in **centidegrees** (÷100 → 2θ degrees).
  *  - `SLOG`  — constant Δt/t **time-of-flight** data. c1 = start TOF (µs), c2 = max
  *    TOF (µs), c3 = Δt/t. Channel *centers* follow Tᵢ = c1·(1+c3)^(i+½) — validated
- *    against the explicit FXYE abscissa of real POWGEN files (see the tests).
+ *    against the explicit FXYE abscissa of real POWGEN files (see the tests). Used
+ *    only where the file gives no abscissa (STD/ESD).
  *  - `RALF` — ISIS TOF (µs×32); explicit-abscissa data (FXYE/FXY) parse fine, but
  *    reconstructing implicit channels (STD/ESD) is not supported here.
  *
@@ -25,6 +26,18 @@
  *  - `STD`  — fixed 8-col fields, GSAS count-packed: 2-col repeat count n + 6-col
  *    intensity I; esd = √(I/n). Ten fields per 80-col record; X from BINTYP.
  *  - `ESD`  — fixed 16-col fields: 8-col intensity + 8-col esd; X from BINTYP.
+ *
+ * **Time-of-flight explicit-abscissa records (FXYE/FXY) are read as GSAS-II reads
+ * them** (./tofBins.ts, `parseTofEdgeRecords`): each value is a bin edge, the point
+ * sits at the bin's centre, the last channel is dropped, and Y and its esd are
+ * divided by the bin's own width x_{i+1} − xᵢ in every such file, as GSAS-II divides
+ * them, whatever the header says. The reading before 2026-11-30 (each value the
+ * point's abscissa, as written; Y divided by the central-difference width only
+ * when the header says "Y multiplied by the bin widths") is kept behind
+ * `tofAbscissae: "asWritten"`, for the data of projects saved with it. TOF banks
+ * without explicit abscissae (STD/ESD) are read as before under both readings:
+ * GSAS-II builds their abscissae as start + step·j from the BANK record, which is
+ * not SLOG binning, so there is no GSAS-II reading of them to follow.
  *
  * For CW the abscissa is centidegrees ÷ 100; for TOF it is µs. Only `FXYE`/`FXY`
  * (explicit X) plus `CONST`/`SLOG` implicit-X reconstruction are externally
@@ -38,6 +51,7 @@ import type {
   PowderXUnit,
   Radiation,
 } from "@/core/diffraction/types";
+import { TOF_ABSCISSAE, tofBinsFromEdges, type TofAbscissae } from "@/parsers/tofBins";
 
 const TOF_BINS = new Set(["SLOG", "RALF", "LOG2"]);
 const KNOWN_DATA_TYPES = new Set(["FXYE", "FXY", "STD", "ESD", "ALT"]);
@@ -294,6 +308,60 @@ function parseBankData(
 }
 
 /**
+ * The explicit-abscissa records (FXYE, FXY) of a time-of-flight bank, read as
+ * GSAS-II v5.11.0 reads them: its reader (imports/G2pwd_fxye.py `GetFXYEdata`,
+ * `GetFXYdata`), then its TOF block (GSASIIscriptable.py:650–662,
+ * GSASIIdataGUI.py:2156–2166; quoted in ./tofBins.ts).
+ *
+ *  - Rows: every row up to the next BANK record or the first line that starts
+ *    with `#` (`while S and S[:4] != 'BANK' and S[0] != '#'`); `nchan` is not
+ *    a cap. A row GSAS-II could not read (blank, not numbers) is skipped here;
+ *    GSAS-II stops with an error on it.
+ *  - Edges: the file's N values xᵢ; point i sits at xᵢ + (x_{i+1} − xᵢ)/2 and
+ *    the last row is dropped. The edges are taken over every row, counted or
+ *    not, before the rows without counts are dropped: a gap in the counts is
+ *    not a wider bin.
+ *  - Intensities: Y and its esd are divided by the bin's own width
+ *    wᵢ = x_{i+1} − xᵢ, for EVERY file of this format (`if reader.GSAS:
+ *    y/cw; w*cw**2`), whatever its header says: GSAS-II does not read the
+ *    "Y multiplied by the bin widths" line.
+ *  - Weights: FXYE, esd sᵢ, a row with Y ≤ 0 or s ≤ 0 has no weight
+ *    (`if f <= 0.0 or s <= 0.0: w = 0`); FXY, esd √Y (`w = 1/f`), a row with
+ *    Y ≤ 0 has no weight. A row without weight is dropped (`counted`, then
+ *    `finish`), as everywhere in this reader.
+ *
+ * Not reproduced, and why: a bin whose width is not positive (values out of
+ * order) is dropped; GSAS-II gives a zero-width bin no weight, as here, but
+ * keeps a negative one, with a negative intensity. GSAS-II's `x/100·100` round
+ * trip of the value (centidegrees put back) changes it in the last bit only.
+ */
+function parseTofEdgeRecords(dataType: "FXYE" | "FXY", rawLines: readonly string[]): PowderPoint[] {
+  const rows: { x: number; y: number; e: number }[] = [];
+  for (const raw of rawLines) {
+    if (raw.startsWith("#")) break;
+    const line = raw.trim();
+    if (line === "") continue;
+    const v = line.split(/\s+/).map(Number);
+    if (!Number.isFinite(v[0]!) || !Number.isFinite(v[1]!)) continue;
+    // FXYE without a finite esd: a channel without weight (GSAS-II cannot read the row).
+    const e = dataType === "FXYE" ? (Number.isFinite(v[2]!) ? v[2]! : 0) : Math.sqrt(Math.max(v[1]!, 0));
+    rows.push({ x: v[0]!, y: v[1]!, e });
+  }
+  const { centre, width } = tofBinsFromEdges(rows.map((r) => r.x));
+  const points: PowderPoint[] = [];
+  const dropped: PowderPoint[] = [];
+  for (let i = 0; i < centre.length; i++) {
+    const { y, e } = rows[i]!;
+    const w = width[i]!;
+    const pt = pointFromYE(centre[i]!, y, e);
+    const p = w > 0 ? { x: pt.x, yObs: pt.yObs / w, sigma: pt.sigma! / w } : pt;
+    if (counted(pt, e) && w > 0) points.push(p);
+    else dropped.push(p);
+  }
+  return finish(points, dropped);
+}
+
+/**
  * True when a Mantid GSAS header declares the intensities were "Y multiplied by
  * the bin widths" — i.e. stored as **counts-per-bin** (Y·Δx) rather than the
  * intensity density. For log-spaced (SLOG) TOF data the bin width grows ∝ TOF,
@@ -310,7 +378,11 @@ function binWidthsMultiplied(headerText: string): boolean {
  * Local bin widths (edge-to-edge) from channel centres: the width of channel i
  * is edge_{i+1} − edge_i ≈ (x_{i+1} − x_{i−1}) / 2 for interior channels, with
  * one-sided differences at the ends. General over any binning (SLOG/RALF/…), so
- * no bin-type-specific formula is needed.
+ * no bin-type-specific formula is needed. Used where the header says "Y
+ * multiplied by the bin widths", for abscissae that ARE centres: a TOF bank
+ * without explicit abscissae, and the `"asWritten"` reading. GSAS-II's reading
+ * of explicit TOF abscissae divides by the bin's own width, always
+ * (`parseTofEdgeRecords`).
  */
 function localBinWidths(points: readonly PowderPoint[]): number[] {
   const n = points.length;
@@ -371,8 +443,18 @@ export function gsasHistogramUnit(text: string): PowderXUnit | null {
   return null;
 }
 
+/** How a GSAS histogram file is read. */
+export interface GsasHistogramReadOptions {
+  /**
+   * The reading of time-of-flight abscissae (./tofBins.ts). Default: GSAS-II's,
+   * `"binEdges"`. `"asWritten"` reads as before 2026-11-30, to the last bit.
+   */
+  readonly tofAbscissae?: TofAbscissae;
+}
+
 /** Parse a complete GSAS histogram file (all banks). */
-export function parseGsasHistogram(text: string): GsasHistogram {
+export function parseGsasHistogram(text: string, options: GsasHistogramReadOptions = {}): GsasHistogram {
+  const tofAbscissae = options.tofAbscissae ?? TOF_ABSCISSAE;
   const lines = text.split(/\r?\n/);
   const bankLineIdx: number[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -398,8 +480,15 @@ export function parseGsasHistogram(text: string): GsasHistogram {
     const end = b + 1 < bankLineIdx.length ? bankLineIdx[b + 1]! : lines.length;
     const header = parseBankLine(lines[start]!);
     const dataLines = lines.slice(start + 1, end);
-    const rawPoints = parseBankData(header.binType, header.dataType, header.coefficients, header.nchan, dataLines);
-    const points = undoMul ? undoBinWidthMultiply(rawPoints) : rawPoints;
+    // A time-of-flight bank that gives its abscissae: GSAS-II's reading, unless the caller asks for the one before it.
+    const asEdges = tofAbscissae === "binEdges" && isTofBin(header.binType) && (header.dataType === "FXYE" || header.dataType === "FXY");
+    let points: PowderPoint[];
+    if (asEdges) {
+      points = parseTofEdgeRecords(header.dataType as "FXYE" | "FXY", dataLines);
+    } else {
+      const rawPoints = parseBankData(header.binType, header.dataType, header.coefficients, header.nchan, dataLines);
+      points = undoMul ? undoBinWidthMultiply(rawPoints) : rawPoints;
+    }
     const meta = bankMeta(lines, start);
     banks.push({
       bankNumber: header.bankNumber,
@@ -416,7 +505,7 @@ export function parseGsasHistogram(text: string): GsasHistogram {
   return { title, comments, ...(wavelength !== undefined ? { wavelength } : {}), banks };
 }
 
-export interface GsasHistogramPatternOptions {
+export interface GsasHistogramPatternOptions extends GsasHistogramReadOptions {
   /** Select a bank by its declared bank number; defaults to the first bank. */
   readonly bank?: number;
   /** Override the radiation (e.g. from a loaded instrument file). */
@@ -435,7 +524,7 @@ export function parseGsasHistogramPattern(
   name: string,
   options: GsasHistogramPatternOptions = {},
 ): PowderPattern {
-  const hist = parseGsasHistogram(text);
+  const hist = parseGsasHistogram(text, options.tofAbscissae !== undefined ? { tofAbscissae: options.tofAbscissae } : {});
   const bank =
     options.bank !== undefined
       ? hist.banks.find((bk) => bk.bankNumber === options.bank) ?? hist.banks[0]!

@@ -173,9 +173,10 @@ describe("per-bank TOF data: # header lines, then TOF, intensity, error", () => 
     expect(fmt.xUnit).toBe("tof");
     expect(fmt.radiation.kind).toBe("neutron-tof");
     const pattern = parsePowderData(text, { id: "d", name: "MADEUP_Si-1.dat", xUnit: "tof", radiation: fmt.radiation });
-    expect(pattern.points).toHaveLength(60);
+    // 60 rows read as bin edges (parsers/tofBins.ts): 59 points at the bins' centres.
+    expect(pattern.points).toHaveLength(59);
     expect(pattern.points.every((p) => p.sigma !== undefined && p.sigma > 0)).toBe(true);
-    expect(pattern.points[0]!.x).toBeCloseTo(650, 6);
+    expect(pattern.points[0]!.x).toBeCloseTo(650 * (1 + 1.0015) / 2, 6);
     expect(pattern.points[0]!.sigma).toBeCloseTo(0.02 + pattern.points[0]!.yObs / 50, 8);
   }, T);
 });

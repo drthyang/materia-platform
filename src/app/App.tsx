@@ -35,6 +35,7 @@ import { snapProjectStructures } from "@/app/snapOnOpen";
 import { looksLikeShelxIns, parseShelxIns, shelxNotes } from "@/parsers/shelxIns";
 import { SpaceGroupSettingError, type SpaceGroupSettingInfo } from "@/core/crystal/spaceGroups";
 import { parsePowderData } from "@/parsers/powderData";
+import { TOF_ABSCISSAE, tofAbscissaeOf, type TofAbscissae } from "@/parsers/tofBins";
 import { parseIllD1b, looksLikeIllD1b } from "@/parsers/illPowder";
 import { parseFullProfInstrm6, looksLikeInstrm6 } from "@/parsers/fullprofInstrm6";
 import { parseGsasCsvPattern } from "@/parsers/gsasPattern";
@@ -63,7 +64,7 @@ import { WorkbenchErrorBoundary } from "@/app/ui/WorkbenchErrorBoundary";
 import { color as theme, space } from "@/app/theme";
 import { newSession, loadedSession, bundledSession, emptySession, structureCarried, EMPTY_SOURCE, type BundledPowderExample, type Session } from "@/app/powderSession";
 import {
-  changed, emptyPage, snapshotOf, specInstrumentOf, withInstrumentConstants, withInstrumentFile, withPattern, withPhase, withPhases, withoutPhase, withStructure, type FitWindow, type PowderPage,
+  changed, emptyPage, snapshotOf, specInstrumentOf, withInstrumentConstants, withInstrumentFile, withPattern, withPhase, withPhases, withoutPhase, withStructure, type FitWindow, type LoadedFile, type PowderPage,
 } from "@/app/powderPage";
 import type { EngineExportsRef, WorkbenchExports } from "@/app/workbenchEngine";
 import { FOR_MOTIF_LABEL } from "@/app/forMotif";
@@ -1131,7 +1132,8 @@ export function App(): JSX.Element {
     setDemoActive(false);
     setScNuclearDataset(null);
     setPdfDataset(null);
-    applyPowder(raw.text, raw.name, fmt, `[${fmt.source}/${fmt.confidence}]`, raw.bank, null);
+    // The file is read again as it was read: a project saved before GSAS-II's reading of TOF abscissae keeps its own.
+    applyPowder(raw.text, raw.name, fmt, `[${fmt.source}/${fmt.confidence}]`, raw.bank, null, tofAbscissaeOf(raw));
     setDetection(fmt);
   }
 
@@ -1151,7 +1153,8 @@ export function App(): JSX.Element {
     const fmt = detectDataFormat({ text: raw.text, filename: raw.name, instrument: instrumentLoaded ? instrument : undefined });
     if (fmt.dataType !== "powder") return;
     setDemoActive(false);
-    applyPowder(raw.text, raw.name, fmt, `[${fmt.source}/${fmt.confidence}]`, bank, "chooser");
+    // Another bank of the file is read as the bank on the page was (parsers/tofBins.ts), so the kept cell fits it.
+    applyPowder(raw.text, raw.name, fmt, `[${fmt.source}/${fmt.confidence}]`, bank, "chooser", tofAbscissaeOf(raw));
   }
 
   /**
@@ -1198,14 +1201,14 @@ export function App(): JSX.Element {
    * on the page, by either way, keeps every refinement value and state
    * (app/bankKeep.ts: "Data bank N → M, refinement values kept").
    */
-  function applyPowder(text: string, filename: string, fmt: DetectedFormat, tag: string, askedBank?: number, follow: "chooser" | "load" | null = "load"): void {
+  function applyPowder(text: string, filename: string, fmt: DetectedFormat, tag: string, askedBank?: number, follow: "chooser" | "load" | null = "load", tofAbscissae: TofAbscissae = TOF_ABSCISSAE): void {
     const id = `${structure.id}-powder`;
     const isGsasCsv = /(^|,)\s*"?obs"?\s*,/i.test(text) && /calc/i.test(text);
     const isGsasHist = isGsasHistogram(text);
     // A GSAS histogram with several banks: one bank at a time. The bank asked
     // for (the Data card's chooser), else bank 1 (the file's first bank when it
     // has no bank 1); the bank read is kept with the file.
-    const banks = isGsasHist ? dataBanksOf(text) : null;
+    const banks = isGsasHist ? dataBanksOf(text, tofAbscissae) : null;
     const bank = banks && banks.length > 1 ? (banks.find((b) => b.bankNumber === askedBank) ?? defaultDataBank(banks)).bankNumber : undefined;
     const bankOpt = bank !== undefined ? { bank } : {};
     const dataLabel = bank !== undefined ? `Loaded data ${filename}, bank ${bank}` : `Loaded data ${filename}`;
@@ -1216,14 +1219,17 @@ export function App(): JSX.Element {
       setPage(out.page);
       return out;
     };
-    const file = { name: filename, text, ...bankOpt };
+    // Time-of-flight abscissae: GSAS-II's reading for a file loaded now, the record's own for a file read again (above);
+    // the record keeps it for the next re-read, whatever the unit now. (A GSAS-II CSV export holds GSAS-II's own bin
+    // centres and is taken as it is, whatever the record says.)
+    const file: LoadedFile = { name: filename, text, ...bankOpt, tofAbscissae };
     if (fmt.xUnit === "tof") {
       const overlay = isGsasCsv ? parseGsasCsvPattern(text, id, filename) : null;
       const parsed = overlay
         ? overlay.pattern
         : isGsasHist
-          ? parseGsasHistogramPattern(text, id, filename, { radiation: { kind: "neutron-tof" }, ...bankOpt })
-          : parsePowderData(text, { id, name: filename, xUnit: "tof", radiation: { kind: "neutron-tof" } });
+          ? parseGsasHistogramPattern(text, id, filename, { radiation: { kind: "neutron-tof" }, ...bankOpt, tofAbscissae })
+          : parsePowderData(text, { id, name: filename, xUnit: "tof", radiation: { kind: "neutron-tof" }, tofAbscissae });
       if (parsed.points.length < 3) throw new Error("fewer than 3 usable data rows");
       // A GSAS-II CSV carries its own calc/background (shown as a reference
       // overlay), and without a TOF calibration (difC) peaks cannot be placed:
@@ -1246,7 +1252,7 @@ export function App(): JSX.Element {
       return;
     }
     const parsed = isGsasHist
-      ? parseGsasHistogramPattern(text, id, filename, { radiation: fmt.radiation, ...bankOpt })
+      ? parseGsasHistogramPattern(text, id, filename, { radiation: fmt.radiation, ...bankOpt, tofAbscissae })
       : parsePowderData(text, { id, name: filename, xUnit: fmt.xUnit, radiation: fmt.radiation, ...(fmt.radiation.kind !== "neutron-tof" ? { wavelength: fmt.radiation.wavelength } : {}) });
     if (parsed.points.length < 3) throw new Error("fewer than 3 usable data rows");
     // Constant-wavelength data: a still-selected TOF instrument (e.g. the
@@ -1312,7 +1318,7 @@ export function App(): JSX.Element {
     d.load().then(
       (text) => {
         // A data bank the file leaves out gets no other bank's parameters (the card offers nothing for it; this is the same rule).
-        const uncovered = defaultUncovered(d, text, dataBankRef(currentDataBank(dataBanksOf(session.rawData?.text), session.rawData)));
+        const uncovered = defaultUncovered(d, text, dataBankRef(currentDataBank(dataBanksOf(session.rawData?.text, tofAbscissaeOf(session.rawData)), session.rawData)));
         if (uncovered) setMessage(uncovered.line);
         else applyInstrument(d.fileName, text, undefined, d.id);
       },

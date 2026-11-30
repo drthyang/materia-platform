@@ -10,6 +10,7 @@
  */
 
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
+import type { TofAbscissae } from "@/core/diffraction/types";
 import type { MustrainModel } from "@/core/workflow/powderModelOptions";
 import { minMax } from "@/core/math/extent";
 import { isGsasHistogram, parseGsasHistogram, type GsasBank } from "@/parsers/gsasHistogram";
@@ -31,11 +32,13 @@ export interface BankOption {
 // ── data ───────────────────────────────────────────────────────────────────
 
 /** The banks of a GSAS histogram file, one per bank number (the first of a repeated number, as the reader takes it); null for any other file. */
-export function dataBanksOf(text: string | undefined): readonly GsasBank[] | null {
+export function dataBanksOf(text: string | undefined, tofAbscissae?: TofAbscissae): readonly GsasBank[] | null {
   if (!text || !isGsasHistogram(text)) return null;
   try {
     const seen = new Set<number>();
-    return parseGsasHistogram(text).banks.filter((b) => b.points.length > 0 && !seen.has(b.bankNumber) && !!seen.add(b.bankNumber));
+    // The reading of time-of-flight abscissae (parsers/tofBins.ts) sets each bank's points, which the chooser's
+    // labels count and span: pass the page's own (tofAbscissaeOf(rawData)); the default is a file loaded now.
+    return parseGsasHistogram(text, tofAbscissae !== undefined ? { tofAbscissae } : {}).banks.filter((b) => b.points.length > 0 && !seen.has(b.bankNumber) && !!seen.add(b.bankNumber));
   } catch {
     return null;
   }

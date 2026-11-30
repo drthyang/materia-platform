@@ -17,6 +17,7 @@ import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { parseCif } from "@/parsers/cif";
 import { parseGsasHistogramPattern } from "@/parsers/gsasHistogram";
+import { TOF_ABSCISSAE, type TofAbscissae } from "@/parsers/tofBins";
 import { parseInstrumentFile } from "@/parsers/instrument";
 
 /** The data file's name, as the page shows it. */
@@ -64,7 +65,7 @@ export interface GaTa4Se8NomadExample {
   readonly backgroundType: BackgroundType;
   readonly backgroundTerms: number;
   /** The two files as loaded (the whole six-bank data file), kept in the session as a loaded file's are. */
-  readonly rawData: { readonly name: string; readonly text: string; readonly bank: number; readonly bankWindows: Readonly<Record<string, { readonly min: number; readonly max: number }>> };
+  readonly rawData: { readonly name: string; readonly text: string; readonly bank: number; readonly bankWindows: Readonly<Record<string, { readonly min: number; readonly max: number }>>; readonly tofAbscissae: TofAbscissae };
   readonly rawInstrument: { readonly name: string; readonly text: string; readonly bank: number; readonly bundledDefault: string };
 }
 
@@ -154,7 +155,7 @@ let cached: GaTa4Se8NomadExample | null = null;
 export function gata4se8NomadExample(): GaTa4Se8NomadExample {
   if (cached) return cached;
   const structure: StructureModel = { ...parseCif(GATA4SE8_NOMAD_CIF, "gata4se8"), id: "gata4se8", name: "GaTa₄Se₈" };
-  const pattern = parseGsasHistogramPattern(patternText, "gata4se8-powder", "GaTa₄Se₈ NOMAD 300 K (TOF, bank 4)", { radiation: { kind: "neutron-tof" }, bank: NOMAD_BANK });
+  const pattern = parseGsasHistogramPattern(patternText, "gata4se8-powder", "GaTa₄Se₈ NOMAD 300 K (TOF, bank 4)", { radiation: { kind: "neutron-tof" }, bank: NOMAD_BANK, tofAbscissae: TOF_ABSCISSAE });
   const bank = parseInstrumentFile(instrumentText).banks.find((b) => b.bank === NOMAD_BANK);
   if (!bank) throw new Error(`The NOMAD instrument file has no bank ${NOMAD_BANK}`);
   cached = {
@@ -165,7 +166,8 @@ export function gata4se8NomadExample(): GaTa4Se8NomadExample {
     fitRange: FIT_RANGE,
     backgroundType: BACKGROUND.type,
     backgroundTerms: BACKGROUND.terms,
-    rawData: { name: NOMAD_DATA_NAME, text: patternText, bank: NOMAD_BANK, bankWindows: BANK_WINDOWS },
+    // The file is read as GSAS-II reads it (parsers/tofBins.ts), and so is another bank chosen on the Data card.
+    rawData: { name: NOMAD_DATA_NAME, text: patternText, bank: NOMAD_BANK, bankWindows: BANK_WINDOWS, tofAbscissae: TOF_ABSCISSAE },
     rawInstrument: { name: "NOMAD_2023A_five_banks_Shifter_Si_640e_instrument_file.instprm", text: instrumentText, bank: NOMAD_BANK, bundledDefault: "nomad-2023A" },
   };
   return cached;

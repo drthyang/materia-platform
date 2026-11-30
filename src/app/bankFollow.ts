@@ -11,6 +11,7 @@
  * as it holds. Pure: the shell and the cards call these.
  */
 
+import { tofAbscissaeOf } from "@/parsers/tofBins";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import type { RefinementParameter } from "@/core/refinement/types";
 import type { Session } from "@/app/powderSession";
@@ -58,7 +59,7 @@ export function followDataBank(p: PowderPage): BankFollow | null {
   if (!p.instrumentLoaded || !raw) return null;
   const file = instrumentFileOf(raw.text);
   if (!hasBankChoice(file)) return null;
-  const data = dataBankRef(currentDataBank(dataBanksOf(p.session.rawData?.text), p.session.rawData));
+  const data = dataBankRef(currentDataBank(dataBanksOf(p.session.rawData?.text, tofAbscissaeOf(p.session.rawData)), p.session.rawData));
   const match = data ? matchingInstrumentBank(file, data) : null;
   if (!data || !match || match.bank === null) return null;
   if (currentInstrumentBank(file, raw, p.instrument)?.bank === match.bank) return null;
@@ -99,7 +100,7 @@ export function bankCoverage(session: Pick<Session, "rawData" | "rawInstrument">
   const raw = session.rawInstrument;
   if (!instrumentLoaded || !raw) return null;
   const file = instrumentFileOf(raw.text);
-  const data = dataBankRef(currentDataBank(dataBanksOf(session.rawData?.text), session.rawData));
+  const data = dataBankRef(currentDataBank(dataBanksOf(session.rawData?.text, tofAbscissaeOf(session.rawData)), session.rawData));
   return coverageOf(uncoveredDataBank(file, currentInstrumentBank(file, raw, instrument), data), raw);
 }
 

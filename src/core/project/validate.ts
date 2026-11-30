@@ -110,6 +110,7 @@ const X_UNITS = ["twoTheta", "dSpacing", "q", "tof"] as const;
 const PEAK_SHAPES = ["gaussian", "pseudoVoigt", "tof"] as const;
 const BACKGROUND_TYPES = ["chebyshev", "cosine", "powerSeries", "linInterpolate", "logInterpolate", "polynomial"] as const;
 const STATUSES = ["converged", "maxIterations", "stalled", "diverged", "failed"] as const;
+const TOF_ABSCISSAE_READINGS = ["binEdges", "asWritten"] as const;
 const PDF_SOURCE_KINDS = ["gr", "sq", "fq", "fgr", "fgr-diff"] as const;
 
 function checkSymmetryOperation(v: unknown, path: string): void {
@@ -190,6 +191,7 @@ function checkRawFile(v: unknown, path: string): void {
   opt(f.bank, `${path}.bank`, num);
   opt(f.bundledDefault, `${path}.bundledDefault`, str);
   opt(f.startingPointFor, `${path}.startingPointFor`, num);
+  opt(f.tofAbscissae, `${path}.tofAbscissae`, oneOf(TOF_ABSCISSAE_READINGS));
   if (f.bankWindows !== undefined) {
     const m = rec(f.bankWindows, `${path}.bankWindows`);
     for (const [k, w] of Object.entries(m)) {

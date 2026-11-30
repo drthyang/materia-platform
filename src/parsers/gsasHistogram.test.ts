@@ -24,17 +24,27 @@ describe("parseGsasHistogram — TOF SLOG FXYE (POWGEN-style)", () => {
     "       11324.524579470         427.197424390          14.239378974",
   ].join("\n");
 
-  it("keeps TOF abscissae in µs (does NOT divide by 100)", () => {
+  it("keeps TOF abscissae in µs (does NOT divide by 100), as bin edges: the points at the bins' centres, the last row dropped", () => {
     const pat = parseGsasHistogramPattern(text, "id", "f.gsa");
     expect(pat.xUnit).toBe("tof");
     expect(pat.radiation).toEqual({ kind: "neutron-tof" });
+    expect(pat.points).toHaveLength(3);
+    expect(pat.points[0]!.x).toBeCloseTo((11297.393716962 + 11306.430107977) / 2, 9);
+    expect(pat.points[2]!.x).toBeCloseTo((11315.473726886 + 11324.52457947) / 2, 9);
+  });
+
+  it("reads Y and the explicit esd from the third column, ÷ the bin's own width (GSAS-II's rule for every GSAS-format TOF file)", () => {
+    const pat = parseGsasHistogramPattern(text, "id", "f.gsa");
+    const w0 = 11306.430107977 - 11297.393716962;
+    expect(pat.points[0]!.yObs).toBeCloseTo(310.698407517 / w0, 10);
+    expect(pat.points[0]!.sigma).toBeCloseTo(12.960285395 / w0, 10);
+  });
+
+  it("the reading before 2026-11-30 (asWritten): the file's abscissae, Y and esd as written", () => {
+    const pat = parseGsasHistogramPattern(text, "id", "f.gsa", { tofAbscissae: "asWritten" });
     expect(pat.points).toHaveLength(4);
     expect(pat.points[0]!.x).toBeCloseTo(11297.39, 2);
     expect(pat.points[3]!.x).toBeCloseTo(11324.52, 2);
-  });
-
-  it("reads Y and the explicit esd from the third column", () => {
-    const pat = parseGsasHistogramPattern(text, "id", "f.gsa");
     expect(pat.points[0]!.yObs).toBeCloseTo(310.698, 2);
     expect(pat.points[0]!.sigma).toBeCloseTo(12.9603, 3);
   });
@@ -123,7 +133,11 @@ describe("parseGsasHistogram — multi-bank and edge cases", () => {
     expect(first.points[0]!.x).toBeCloseTo(10, 6);
     const third = parseGsasHistogramPattern(text, "id", "f", { bank: 3 });
     expect(third.xUnit).toBe("tof");
-    expect(third.points[0]!.x).toBeCloseTo(5002.5, 6);
+    // Two edges, one bin: its centre, Y ÷ its width.
+    expect(third.points).toHaveLength(1);
+    expect(third.points[0]!.x).toBeCloseTo(5005, 9);
+    expect(third.points[0]!.yObs).toBeCloseTo(111 / 5, 9);
+    expect(parseGsasHistogramPattern(text, "id", "f", { bank: 3, tofAbscissae: "asWritten" }).points[0]!.x).toBeCloseTo(5002.5, 6);
   });
 
   it("keeps non-positive intensities without producing a non-finite sigma", () => {
@@ -155,7 +169,7 @@ describe("parseGsasHistogram — multi-bank and edge cases", () => {
     const hist = parseGsasHistogram(text);
     expect(hist.banks).toHaveLength(1);
     expect(hist.banks[0]!.binType).toBe("SLOG");
-    expect(hist.banks[0]!.points).toHaveLength(3);
+    expect(hist.banks[0]!.points).toHaveLength(2); // three edges, two bins
   });
 
   it("ignores a trailing comment after the DATTYP token", () => {
@@ -163,7 +177,7 @@ describe("parseGsasHistogram — multi-bank and edge cases", () => {
     const bank = parseGsasHistogram(text).banks[0]!;
     expect(bank.dataType).toBe("FXYE");
     expect(bank.coefficients).toEqual([11293, 248344, 0.0007999, 0]);
-    expect(bank.points).toHaveLength(2);
+    expect(bank.points).toHaveLength(1); // two edges, one bin
   });
 
   it("drops channels without counts, as GSAS-II weights them zero — unless most have none", () => {
@@ -226,8 +240,9 @@ const hasReal = dataExists(REAL);
 describe.skipIf(!hasReal)("real .gsa — a local POWGEN histogram (SLOG FXYE, bank 2)", () => {
   const text = hasReal ? readData(REAL) : "";
 
+  // The file's own column (asWritten); GSAS-II's reading of it is the same minus one channel (below).
   it("parses the full histogram: nchan points, TOF µs, strictly increasing", () => {
-    const hist = parseGsasHistogram(text);
+    const hist = parseGsasHistogram(text, { tofAbscissae: "asWritten" });
     const bank = hist.banks[0]!;
     expect(bank.binType).toBe("SLOG");
     expect(bank.dataType).toBe("FXYE");
@@ -240,8 +255,15 @@ describe.skipIf(!hasReal)("real .gsa — a local POWGEN histogram (SLOG FXYE, ba
     expect(xs.every((x) => Number.isFinite(x))).toBe(true);
   });
 
+  it("GSAS-II's reading: nchan − 1 bins, each centred between two of the file's values", () => {
+    const file = parseGsasHistogram(text, { tofAbscissae: "asWritten" }).banks[0]!.points;
+    const bins = parseGsasHistogram(text).banks[0]!.points;
+    expect(bins).toHaveLength(file.length - 1);
+    bins.forEach((p, i) => expect(p.x).toBeCloseTo((file[i]!.x + file[i + 1]!.x) / 2, 6));
+  });
+
   it("SLOG recurrence reproduces the explicit FXYE abscissa (validates the model)", () => {
-    const bank = parseGsasHistogram(text).banks[0]!;
+    const bank = parseGsasHistogram(text, { tofAbscissae: "asWritten" }).banks[0]!;
     const [c1, , c3] = bank.coefficients;
     const centers = slogChannelCenters(c1!, c3!, bank.nchan);
     const xs = bank.points.map((p) => p.x);
@@ -257,13 +279,16 @@ describe.skipIf(!hasReal)("real .gsa — a local POWGEN histogram (SLOG FXYE, ba
 });
 
 /**
- * Mantid "Y multiplied by the bin widths" (counts-per-bin) must be undone on
- * load — for SLOG (log-spaced) TOF the bin width grows ∝ TOF, so leaving it
- * produces a spurious rising ("tilted") background. Dividing Y and σ by the
- * local bin width recovers the flat intensity density the refinement expects.
+ * Mantid "Y multiplied by the bin widths" (counts-per-bin): for SLOG (log-spaced)
+ * TOF the bin width grows ∝ TOF, so left as it is the background rises
+ * ("tilted"). GSAS-II divides Y and σ by the bin's own width x_{i+1} − xᵢ in
+ * EVERY GSAS-format TOF file, header line or not (parsers/tofBins.ts); the
+ * reading before 2026-11-30 (asWritten) divided by the central-difference width
+ * only when the header said so.
  */
-describe("GSAS SLOG: undo Mantid 'Y × bin width' (tilted-background fix)", () => {
-  // 4 SLOG channels; widths (central diff of centres): [100, 105, 115.5, 121].
+describe("GSAS SLOG: Y and σ ÷ the bin width", () => {
+  // 4 SLOG values; as bin edges, 3 bins of widths [100, 110, 121] centred at [1050, 1155, 1270.5].
+  // As centres (asWritten), central-difference widths [100, 105, 115.5, 121].
   const body = [
     "BANK 1 4 4 SLOG 1000 1400 0.1 0 FXYE",
     "1000 100 10",
@@ -274,8 +299,17 @@ describe("GSAS SLOG: undo Mantid 'Y × bin width' (tilted-background fix)", () =
   const marked = "Sample\n# with Y multiplied by the bin widths\n" + body;
   const plain = "Sample\n# raw counts\n" + body;
 
-  it("divides Y (and σ) by the local bin width when the header declares it", () => {
-    const p = parseGsasHistogramPattern(marked, "g", "g");
+  it("GSAS-II's reading: ÷ the bin's own width, with or without the header line", () => {
+    for (const text of [marked, plain]) {
+      const p = parseGsasHistogramPattern(text, "g", "g");
+      expect(p.points.map((q) => q.x)).toEqual([1050, 1155, 1270.5]);
+      expect(p.points[1]!.yObs).toBeCloseTo(110 / 110, 12);
+      expect(p.points[1]!.sigma).toBeCloseTo(10.5 / 110, 12);
+    }
+  });
+
+  it("asWritten: ÷ the local (central-difference) width when the header declares it", () => {
+    const p = parseGsasHistogramPattern(marked, "g", "g", { tofAbscissae: "asWritten" });
     // point 1: y = 110 / 105 ≈ 1.0476; σ = 10.5 / 105 = 0.1.
     expect(p.points[1]!.yObs).toBeCloseTo(110 / 105, 4);
     expect(p.points[1]!.sigma).toBeCloseTo(10.5 / 105, 4);
@@ -283,20 +317,22 @@ describe("GSAS SLOG: undo Mantid 'Y × bin width' (tilted-background fix)", () =
     expect(p.points[1]!.sigma! / p.points[1]!.yObs).toBeCloseTo(10.5 / 110, 6);
   });
 
-  it("leaves intensities untouched without the marker", () => {
-    const p = parseGsasHistogramPattern(plain, "g", "g");
+  it("asWritten: leaves intensities untouched without the marker", () => {
+    const p = parseGsasHistogramPattern(plain, "g", "g", { tofAbscissae: "asWritten" });
     expect(p.points[1]!.yObs).toBe(110);
     expect(p.points[1]!.sigma).toBe(10.5);
   });
 
   it("flattens a background that rises with the bin width", () => {
-    // Flat density 2.0 stored as counts-per-bin (2·Δx) should read back ≈ 2.0
-    // at every channel despite the growing bin width.
-    const widths = [100, 105, 115.5, 121];
-    const centres = [1000, 1100, 1210, 1331];
-    const lines = centres.map((x, i) => `${x} ${2 * widths[i]!} ${Math.sqrt(2 * widths[i]!).toFixed(4)}`);
-    const text = "Sample\n# with Y multiplied by the bin widths\nBANK 1 4 4 SLOG 1000 1400 0.1 0 FXYE\n" + lines.join("\n");
+    // Flat density 2.0 stored as counts-per-bin (2·Δx), Δx the bin's own width: GSAS-II's reading gives 2.0 at every bin.
+    const edges = [1000, 1100, 1210, 1331, 1464.1];
+    const lines = edges.map((x, i) => {
+      const w = (edges[i + 1] ?? x * 1.1) - x;
+      return `${x} ${2 * w} ${Math.sqrt(2 * w).toFixed(4)}`;
+    });
+    const text = "Sample\nBANK 1 5 5 SLOG 1000 1500 0.1 0 FXYE\n" + lines.join("\n");
     const p = parseGsasHistogramPattern(text, "g", "g");
-    for (const pt of p.points) expect(pt.yObs).toBeCloseTo(2.0, 3);
+    expect(p.points).toHaveLength(4);
+    for (const pt of p.points) expect(pt.yObs).toBeCloseTo(2.0, 12);
   });
 });
