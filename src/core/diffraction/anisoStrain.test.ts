@@ -134,6 +134,33 @@ describe("isotropicStrainSigmaTof (GSAS-II isotropic TOF Mustrain)", () => {
     expect(isotropicStrainSigmaTof(2, cal, 0)).toBe(0);
     expect(isotropicStrainSigmaTof(2, cal, -1e-3)).toBe(0);
   });
+
+  // GSAS-II's GetSampleSigGam (GSASIIstrMath.py, the TOF branch) turns a sample width in d into µs with difC alone:
+  // the Gaussian share of its Mustrain has the variance (10⁻⁶·difC·d·Mustrain·(1 − mx))²/(8 ln 2). The calibration's
+  // difA and difB do not enter, however large: the full derivative dT/dd = difC + 2·difA·d − difB/d² is not used.
+  it("goes from d to time of flight with difC alone, as GSAS-II: difA and difB change nothing", () => {
+    const eps = 8e-4;
+    const inv = quarticStrainInvariants(buildSpaceGroup(225).operations);
+    const A = reciprocalTensorA(cubic).a11;
+    const s = [4 * eps * eps * A * A, 2 * 4 * eps * eps * A * A];
+    // NOMAD 2023A bank 4 (difA −23.08, where |dT/dd| is 0.9 % below difC at d 1.77 Å), bank 2, and a difB.
+    for (const c of [{ difC: 9068.553459758095, difA: -23.07639352718455, difB: 0 }, { difC: 2851.105177267673, difA: 3.6332565804658845, difB: 0 }, cal]) {
+      for (const d of [0.4, 1.0, 1.7727, 6.1]) {
+        expect(isotropicStrainSigmaTof(d, c, eps)).toBe(isotropicStrainSigmaTof(d, { difC: c.difC }, eps));
+        expect(isotropicStrainSigmaTof(d, c, eps)).toBe(Math.abs(c.difC) * eps * d);
+        // GSAS-II's own expression for a Mustrain M (×10⁻⁶, a FWHM) that is all Gaussian (mx = 0): ε is M·10⁻⁶/√(8 ln 2).
+        const mustrain = 1e6 * eps * Math.sqrt(8 * Math.LN2);
+        const gsas2Variance = (1e-6 * c.difC * d * mustrain) ** 2 / (8 * Math.LN2);
+        expect(isotropicStrainSigmaTof(d, c, eps) ** 2 / gsas2Variance).toBeCloseTo(1, 12);
+        // …and it is not the full derivative of the calibration, where that differs.
+        const full = Math.abs(c.difC + 2 * c.difA * d - c.difB / (d * d)) * eps * d;
+        expect(Math.abs(full / isotropicStrainSigmaTof(d, c, eps) - 1)).toBeGreaterThan(1e-4);
+      }
+      for (const [h, k, l] of [[1, 0, 0], [2, 2, 0], [3, 2, 1]] as const) {
+        expect(stephensStrainSigmaTof(h, k, l, cubic, c, s, inv)).toBe(stephensStrainSigmaTof(h, k, l, cubic, { difC: c.difC }, s, inv));
+      }
+    }
+  });
 });
 
 describe("uniaxialStrainFwhmDeg (GSAS-II uniaxial Mustrain)", () => {

@@ -63,7 +63,7 @@ indices, with S_HKL restricted by Laue symmetry
 | Data | Broadening | Added to |
 | --- | --- | --- |
 | CW | Γ_G(2θ) = 2√(2 ln2) · d² · √σ²(M) · tanθ | the Caglioti width, in quadrature |
-| TOF | σ_T = \|dT/dd\| · ½·d³·√σ²(M) | the TOF Gaussian variance |
+| TOF | σ_T = difC · ½·d³·√σ²(M) | the TOF Gaussian variance |
 
 - The CW form follows from δ(2θ) = 2·tanθ·(δd/d) and δd/d = ½·δM/M. Isotropic
   strain, σ(M) = 2ε·M, gives exactly Γ = 4√(2 ln2)·ε·tanθ.
@@ -128,11 +128,14 @@ size (`uniaxialStrainFwhmDeg` in `anisoStrain.ts`):
 ### 5.1 Isotropic Mustrain for TOF ✅
 
 TOF has no Lorentzian Y, so strain enters the Gaussian variance. A constant
-ε = Δd/d spreads d by ε·d, mapped through T(d) = difC·d + difA·d² + difB/d
-(`isotropicStrainSigmaTof`):
+ε = Δd/d spreads d by ε·d, taken to time of flight with difC alone, as GSAS-II's
+sample terms are (`isotropicStrainSigmaTof`):
 
-    σ_T = |difC + 2·difA·d − difB/d²| · ε·d        [µs, added in quadrature]
+    σ_T = difC · ε·d        [µs, added in quadrature]
 
+- The calibration's difA and difB do not enter: GSAS-II's `GetSampleSigGam`
+  uses difC for every TOF sample term, and so does MATERIA
+  ([EQUATIONS.md §9](./EQUATIONS.md#9-time-of-flight-peak-profile)).
 - The broadening grows ∝ d, against ∝ d² for size.
 - It is exactly the isotropic limit of the Stephens TOF σ (§3), since
   σ²(M) = 4ε²/d⁴ gives σ_d = ε·d; tests agree to 8 digits.
@@ -187,7 +190,7 @@ evaluated with GSAS-II's own function, and its terms are the instrument's:
 rows of kind `tofFileProfile`, as read, which no stage frees. The sample is
 added to them (GSAS-II: `GetSampleSigGam`):
 
-    σ² = sig-0 + sig-1·d² + sig-2·d⁴ + sig-q·d  +  (|dT/dd|·ε·d)²
+    σ² = sig-0 + sig-1·d² + sig-2·d⁴ + sig-q·d  +  (difC·ε·d)²
     γ  = X·d + Y·d² + Z  +  10⁻⁶·difC·d·M  +  10⁻⁴·difC·d²/S
 
 | Row | Kind | Starts at | Freed by |
@@ -203,8 +206,9 @@ added to them (GSAS-II: `GetSampleSigGam`):
   them, 8.0 % with).
 - These numbers are GSAS-II's, not the readout of §2: M is a Lorentzian FWHM
   of 10⁻⁶·difC·d·M in TOF, S a size in µm.
-- ε and σ₁² widen every peak in proportion to d alike (exactly when
-  difA = difB = 0): the page never has both free; freeing one holds the other.
+- ε and σ₁² widen every peak in proportion to d exactly alike (the strain's
+  variance is (difC·ε)²·d²): the page never has both free; freeing one holds
+  the other.
 - GSAS-II writes its one Mustrain with a Lorentzian fraction. The bundle
   exports Mustrain = M + 2.3548·ε with fraction M/Mustrain, and Size = S.
 - No width is floored. Where σ², α or β is not positive inside the data's

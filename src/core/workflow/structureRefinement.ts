@@ -176,7 +176,7 @@ export interface StructureRefinementOptions {
   /**
    * Emit an isotropic microstrain (GSAS-II Mustrain) parameter for **TOF**, in
    * µstrain (×10⁻⁶), seeded at this value. It carries the ∝d² Gaussian strain
-   * term (σ_T = |dT/dd|·ε·d), so the redundant instrument `sig1` (σ₁²·d², the
+   * term (σ_T = difC·ε·d), so the redundant instrument `sig1` (σ₁²·d², the
    * same functional form) is **not** emitted when this is set — avoiding an exact
    * refinement degeneracy. TOF only; freed in the microstructure stage.
    */
@@ -441,9 +441,9 @@ export function buildStructureRefinement(
       ];
       for (const [id, kind, label, value, min, max] of sample) {
         if (value === undefined) continue;
-        // The Gaussian microstrain widens every peak in proportion to d, as σ₁² does (exactly, when
-        // difA = difB = 0): it is not a row to free with the rest, and the page never has the two free
-        // together (powderPage.withFixed).
+        // The Gaussian microstrain widens every peak in proportion to d, exactly as σ₁² does: its variance is
+        // (difC·ε)²·d². It is not a row to free with the rest, and the page never has the two free together
+        // (powderPage.withFixed).
         params.push({ id, label, kind, value, initialValue: value, min, max, fixed: kind === "tofSampleGauss" });
         bindings.push({ parameterId: id, kind, targetId: pattern.id, tofLorentzForm: file.lorentzForm });
       }
