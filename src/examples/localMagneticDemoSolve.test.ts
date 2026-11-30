@@ -100,6 +100,9 @@ describe.skipIf(!has)("local magnetic demo — solve the magnetic structure with
       "positionShift", "bIso", "uAniso", "poRatio", ...CORRECTION_KINDS,
       "peakWidth", "profileV", "profileW", "profileX", "profileY", "asymSL", "asymHL", "zeroShift", "tofProfile",
       "stephensStrain", "anisoSizePerp", "anisoSizePar", "mustrainIso",
+      // An instrument file's profile is held as the instrument's (its rows tofFileProfile); the sample's
+      // Lorentzian rows beside it are what the profile stage refines (DEFAULT_STAGE_KINDS).
+      "tofSampleLorentz", "tofSampleSize",
     ]);
     const heldAtCalibration = new Set(["tof_sigQ"]);
     const t0 = Date.now();
