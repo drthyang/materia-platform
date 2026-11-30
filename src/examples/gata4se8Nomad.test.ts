@@ -68,7 +68,7 @@ describe("the bundled GaTa₄Se₈ NOMAD example", () => {
 
   it("stores the owner's window for banks 1–5 and none for bank 6; 4 → 5 → 4 by the chooser gives them exactly, values kept", () => {
     expect(session.rawData?.bankWindows).toEqual({
-      "1": { min: 1250, max: 16400 }, "2": { min: 1400, max: 17600 }, "3": { min: 2000, max: 18500 }, "4": { min: 3000, max: 16000 }, "5": { min: 4000, max: 15300 },
+      "1": { min: 1250, max: 16400 }, "2": { min: 1400, max: 17600 }, "3": { min: 2000, max: 18500 }, "4": { min: 3000, max: 17067.65 }, "5": { min: 4000, max: 15300 },
     });
     const text = session.rawData!.text;
     // Every window lies inside its bank's data.
@@ -99,14 +99,14 @@ describe("the bundled GaTa₄Se₈ NOMAD example", () => {
     expect(session.powderParams.filter((p) => !p.fixed && !p.expression).map((p) => p.id)).toEqual(BASE);
   });
 
-  it("shows the recorded agreement on screen: wR 2.21 % over 1785 points in its window", () => {
+  it("shows the recorded agreement on screen: wR 2.48 % over 1854 points in its window", () => {
     const curves = powderPageCurves(session, demo.fitRange).curves;
-    // The owner's window, 3000–16000 µs (d 0.331–1.773 Å): above d 0.209 Å, where the file's profile stops giving a peak (THY-90), and below the two long-TOF peaks no phase explains.
-    expect(demo.fitRange).toEqual({ min: 3000, max: 16000 });
-    expect(observationsIn(curves, demo.fitRange, session)).toBe(1785);
-    expect((100 * weightedR(session, curves, demo.fitRange)).toFixed(2)).toBe("2.21");
-    // GoF over the nine rows the example opens with free (the refinement's own, with sixteen free, is 5.71: below).
-    expect(curvesGoodnessOfFit(session, curves, demo.fitRange).toFixed(2)).toBe("5.70");
+    // The owner's window, 3000–17067.65 µs (d 0.331–1.892 Å), with the 4 4 0 line: above d 0.209 Å, where the file's profile stops giving a peak (THY-90), and below the two long-TOF peaks no phase explains.
+    expect(demo.fitRange).toEqual({ min: 3000, max: 17067.65 });
+    expect(observationsIn(curves, demo.fitRange, session)).toBe(1854);
+    expect((100 * weightedR(session, curves, demo.fitRange)).toFixed(2)).toBe("2.48");
+    // GoF over the nine rows the example opens with free (the refinement's own, with sixteen free, is 6.39: below).
+    expect(curvesGoodnessOfFit(session, curves, demo.fitRange).toFixed(2)).toBe("6.38");
   });
 
   it("refined from where it opens, with the structure rows free, converges in place with no near-null direction", async () => {
@@ -117,15 +117,15 @@ describe("the bundled GaTa₄Se₈ NOMAD example", () => {
     const r = sp.port.state().result!;
     expect(r.status).toBe("converged");
     expect(r.diagnostics?.svdZeroCount ?? 0).toBe(0);
-    expect((100 * r.agreement.rWeighted!).toFixed(2)).toBe("2.21");
-    expect(r.agreement.goodnessOfFit!.toFixed(2)).toBe("5.71");
+    expect((100 * r.agreement.rWeighted!).toFixed(2)).toBe("2.48");
+    expect(r.agreement.goodnessOfFit!.toFixed(2)).toBe("6.39");
     // Nothing moves by more than a tenth of its esd.
     for (const id of [...BASE, ...STRUCTURE]) {
       const esd = r.esd[id]!;
       expect(Math.abs(r.parameters[id]! - demo.refinedParams[id]!), id).toBeLessThan(0.1 * esd);
     }
-    // a = 10.3808(1) Å (10.3760(1) Å on the file read as written, before 2026-11-30); GSAS-II reading the file gives 10.38081(14) Å.
-    expect(r.parameters.cell_a!.toFixed(4)).toBe("10.3808");
+    // a = 10.3806(1) Å on 3000–17067.65 µs (10.3808(1) Å on 3000–16000 µs, where GSAS-II reading the file gives 10.38081(14) Å).
+    expect(r.parameters.cell_a!.toFixed(4)).toBe("10.3806");
     expect(r.esd.cell_a!).toBeLessThan(0.00015);
   }, 120_000);
 

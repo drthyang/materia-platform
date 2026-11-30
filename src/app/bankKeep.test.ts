@@ -193,7 +193,7 @@ describe("refinement values kept across a data-bank switch", () => {
 });
 
 describe("fit windows stored per bank with the data file", () => {
-  const WINDOWS = { "4": { min: 3000, max: 16000 }, "5": { min: 4000, max: 15300 } };
+  const WINDOWS = { "4": { min: 3000, max: 17067.65 }, "5": { min: 4000, max: 15300 } };
   /** The refined bank-4 page with the file's windows (as the NOMAD example carries them). */
   const windowed = (): PowderPage => {
     const p = refinedOn(4);
@@ -210,14 +210,14 @@ describe("fit windows stored per bank with the data file", () => {
     expect(to5.page.session.rawData!.bankWindows).toEqual(WINDOWS);
     expectKept(at4, to5.page);
     const back = landData(to5.page, toDataBank(to5.page, 4), `Loaded data ${NAME}, bank 4`, "chooser");
-    expect(back.window).toEqual({ min: 3000, max: 16000 });
+    expect(back.window).toEqual({ min: 3000, max: 17067.65 });
     expect(back.page.session.rawData!.bank).toBe(4);
     expectKept(at4, back.page);
     // The steps as App records them: each with the window the page then shows.
     let history = recordStep(null, { kind: "load", label: "Refined bank 4", structures: [structure], workspace: workspaceAt(at4, WINDOWS["4"]) });
     history = recordStep(history, { kind: "load", label: to5.label, structures: [structure], workspace: workspaceAt(to5.page, to5.window) });
     const undone = sessionFromPowderWorkspace(restoreStep(history, undoTarget(history)!).workspace as PowderWorkspace, [structure]);
-    expect(undone.view.fitRange).toEqual({ min: 3000, max: 16000 });
+    expect(undone.view.fitRange).toEqual({ min: 3000, max: 17067.65 });
     expect(undone.session.rawData!.bank).toBe(4);
     expect(undone.session.powderParams).toEqual(at4.session.powderParams);
   }, T);

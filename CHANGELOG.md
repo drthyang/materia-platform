@@ -18,12 +18,22 @@ release fixes bugs.
   kept as before; the instrument follows the bank as before. Projects without
   the map open and switch unchanged. The NOMAD example stores the owner's
   windows: bank 1 1250–16400, bank 2 1400–17600, bank 3 2000–18500, bank 4
-  3000–16000, bank 5 4000–15300 µs.
+  3000–17067.65, bank 5 4000–15300 µs.
   A History step recorded as a window lands with new data now holds that
   window (it held the one the page had before, so Undo from the next step
   went to a mixed state).
 
 ### Changed
+
+- **The NOMAD example fits bank 4 over 3000–17067.65 µs** (d 0.331–1.892 Å,
+  1854 points), the owner's window, in place of 3000–16000 µs, so that the
+  4 4 0 line at 16560 µs is fitted. Re-made with the same staged recipe:
+  wR 2.48 % (was 2.21 %), GoF 6.39 (was 5.71), a = 10.38062(10) Å, size
+  0.0389(10) µm, converged, no near-null direction. The Lorentzian
+  microstrain rests on its lower bound of 0 (was 429(79)): the bundled 2023A
+  instrument file does not describe bank 4 at long time of flight, and
+  GSAS-II with the same file gives the same (`docs/LIMITATIONS.md`). The
+  start-page card reads wR 2.5 %.
 
 - **Time-of-flight data are read as GSAS-II reads them.** Each time of flight
   in a `.gsa` or xye file is a bin edge: the point sits at the bin's centre
