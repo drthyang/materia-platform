@@ -20,7 +20,8 @@ import { buildPowderProblem, powderCurves, powderMeasurement, reflectionRange, s
  * one place, so they agree by construction, not by convention.
  *
  * Known truth: silicon, alone and with rock-salt MnO as a second phase, on an
- * invented time-of-flight bank (difC 9000 µs/Å, d 0.25–3.3 Å). The pattern is
+ * invented time-of-flight bank (difC 9000 µs/Å, difA −3 µs/Å², difB 0.5 µs·Å,
+ * Zero −4 µs; d 0.25–3.3 Å). The pattern is
  * the model's own at known values, so a fit from a moved start has to return
  * those values. The first 40 points are a GSAS-style excluded plateau (a
  * constant −3), and the fit window is narrower than the pattern.
@@ -62,8 +63,14 @@ Mn1 Mn 0 0 0 0.006
 O1 O 0.5 0.5 0.5 0.006
 `;
 
-const DIFC = 9000;
-const INSTRUMENT: InstrumentParameters = { kind: "tof", difC: DIFC, alpha: 0.6, beta0: 0.04, beta1: 0.005, sig1: 30 };
+// The bank's calibration, every term of it present: T(d) = difC·d + difA·d² + difB/d + Zero.
+const DIFC = 9000; // µs/Å
+const DIFA = -3; // µs/Å²
+const DIFB = 0.5; // µs·Å
+const ZERO = -4; // µs
+const INSTRUMENT: InstrumentParameters = { kind: "tof", difC: DIFC, difA: DIFA, difB: DIFB, zero: ZERO, alpha: 0.6, beta0: 0.04, beta1: 0.005, sig1: 30 };
+/** The time of flight (µs) of a d-spacing (Å) on this bank, written out here: not the code under test. */
+const tofOf = (d: number): number => DIFC * d + DIFA * d * d + DIFB / d + ZERO;
 const PLATEAU = 40;
 const WINDOW = { min: 4000, max: 26000 };
 
@@ -216,15 +223,10 @@ describe("the points that count follow the values they are asked at", () => {
     expect(range.fittedFrom!).toBeGreaterThanOrEqual(stopAt(-0.002));
     const scored = measurement.scored(start);
     expect(scored.window).toEqual({ min: measurement.xAt(range.fittedFrom!, start) });
+    // The cut is the time of flight of that d, with every term of the calibration.
+    expect(scored.window!.min).toBeCloseTo(tofOf(range.fittedFrom!), 9);
     model.pattern.points.forEach((p, i) => expect(scored.weights[i]! > 0, `point ${i}`).toBe(i >= PLATEAU && p.x >= scored.window!.min!));
     same(measurement.problem.weights, scored.weights, "the problem's weights and the scored weights");
-  });
-
-  it("converts d to the axis and back: T(d) = difC·d + difA·d² + difB/d + Zero", () => {
-    for (const d of [0.5, 1.0, 1.9201, 3.1]) {
-      expect(measurement.xAt(d, start)).toBeCloseTo(DIFC * d + applied.zeroShift, 9);
-      expect(measurement.dAt(measurement.xAt(d, start), start)).toBeCloseTo(d, 9);
-    }
   });
 
   it("scores other points at other values, while the fit keeps those of its start", () => {
@@ -236,6 +238,50 @@ describe("the points that count follow the values they are asked at", () => {
     const count = (w: Float64Array): number => w.reduce((k, v) => k + (v > 0 ? 1 : 0), 0);
     expect(count(scoredLater.weights)).toBeLessThan(count(measurement.problem.weights));
     same(measurement.problem.weights, measurement.scored(start).weights, "the problem's weights and the scored weights at its start");
+  });
+});
+
+describe("a d-spacing and its position on the pattern's axis", () => {
+  it("time of flight: T(d) = difC·d + difA·d² + difB/d + Zero, every term, and back", () => {
+    const model = onePhase();
+    const measurement = powderMeasurement({ pattern: model.pattern, phases: model.phases, parameters: model.truth, profile: model.profile });
+    const start = startValues(model.truth);
+    // By hand, with difC 9000 µs/Å, difA −3 µs/Å², difB 0.5 µs·Å, Zero −4 µs:
+    //   d = 0.5 Å:   4500 − 0.75 + 1    − 4 =  4496.25 µs
+    //   d = 1 Å:     9000 − 3    + 0.5  − 4 =  8993.5  µs
+    //   d = 2 Å:    18000 − 12   + 0.25 − 4 = 17984.25 µs
+    for (const [d, t] of [[0.5, 4496.25], [1, 8993.5], [2, 17984.25]] as const) {
+      expect(tofOf(d)).toBe(t);
+      expect(measurement.xAt(d, start)).toBe(t);
+      expect(measurement.dAt(t, start)).toBeCloseTo(d, 9);
+    }
+    for (const d of [0.31, 1.9201, 3.1]) {
+      expect(measurement.xAt(d, start)).toBeCloseTo(tofOf(d), 9);
+      expect(measurement.dAt(measurement.xAt(d, start), start)).toBeCloseTo(d, 9);
+    }
+    // The calibration and the zero are the rows', at the values asked. At 1 Å, 8993.5 µs with the bank's own:
+    expect(measurement.xAt(1, { ...start, zero: ZERO + 1 })).toBe(8994.5); // one µs more on the zero row
+    expect(measurement.xAt(1, { ...start, tof_difA: 0 })).toBe(8996.5); // without difA
+    expect(measurement.xAt(1, { ...start, tof_difB: 0 })).toBe(8993); // without difB
+    expect(measurement.dAt(8994.5, { ...start, zero: ZERO + 1 })).toBeCloseTo(1, 9);
+  });
+
+  it("constant wavelength: 2θ(d) = 2·asin(λ/2d) + zero, and back", () => {
+    // λ = 1.5 Å, zero = 0.05°. d = 1.5 Å: sin θ = λ/2d = 0.5, so 2θ = 60° and the position 60.05°; d = λ/√2: 2θ = 90°, the position 90.05°.
+    const si = parseCif(SI, "si");
+    const points = [];
+    for (let twoTheta = 10; twoTheta <= 150; twoTheta += 0.05) points.push({ x: twoTheta, yObs: 100, sigma: 10 });
+    const pattern = { id: "cw", name: "cw", xUnit: "twoTheta", radiation: { kind: "neutron", wavelength: 1.5 }, points } as PowderPattern;
+    const spec = buildPowderSpec(si, pattern, { kind: "constantWavelength", wavelength: 1.5, zero: 0.05, u: 0.2, v: -0.04, w: 0.02 }, true, 2);
+    const measurement = powderMeasurement({ pattern, phases: [{ structure: si, bindings: spec.bindings }], parameters: spec.params, profile: spec.profile });
+    const values = startValues(spec.params);
+    expect(values.zero).toBe(0.05);
+    expect(measurement.xAt(1.5, values)).toBeCloseTo(60.05, 10);
+    expect(measurement.xAt(1.5 / Math.SQRT2, values)).toBeCloseTo(90.05, 10);
+    expect(measurement.dAt(60.05, values)).toBeCloseTo(1.5, 10);
+    expect(measurement.dAt(90.05, values)).toBeCloseTo(1.5 / Math.SQRT2, 10);
+    // The zero is the row's: with none, the same d sits at 60°.
+    expect(measurement.xAt(1.5, { ...values, zero: 0 })).toBeCloseTo(60, 10);
   });
 });
 

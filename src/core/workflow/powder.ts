@@ -1111,19 +1111,34 @@ export interface ScoredPoints {
   readonly weights: Float64Array;
 }
 
-/** One powder pattern of a measurement: what is fitted, what is drawn and which points count. */
+/**
+ * One powder pattern of a measurement: what is fitted, what is drawn and which points count.
+ *
+ * `values`, wherever it is an argument, is every row's value by its id, as
+ * `problem.calculate` takes them. A row left out is not filled in from the
+ * spec's rows (a tied row is the exception: its value is worked out from the
+ * rows its tie names). `startValues(parameters)`, with the changed values
+ * written over it, is the usual argument.
+ */
 export interface PowderMeasurement {
   /**
-   * The refinement problem. Its weights are `scored` at the starting values;
-   * its `calculate` is the pattern `curvesAt` draws, after the check on the
-   * TOF peak widths (`createTofWidthGuard`) and before the restraint rows.
-   * Built when first read.
+   * The refinement problem. Its weights are `scored` at the starting values.
+   * Its `calculate` is the pattern `curvesAt` draws, with two things of the
+   * fit's own: it first runs the check on the TOF peak widths
+   * (`createTofWidthGuard`), so it throws where a step leaves the model's
+   * domain; and it takes the GPU evaluator's |F|² when it is given them
+   * (`CalculateOptions.structureFactors`). The restraint rows follow the
+   * pattern's points. Built when first read.
    */
   readonly problem: RefinementProblem;
   /**
-   * The calculated pattern at `values` (the fitted one: the same synthesis as
-   * `problem.calculate`, bit for bit), with the observed points, the
-   * background alone and the difference y_obs − y_calc.
+   * The calculated pattern at `values`, with the observed points, the
+   * background alone and the difference y_obs − y_calc. It is the fitted
+   * pattern: the same synthesis as `problem.calculate(values)`, bit for bit,
+   * when both sum the structure factors on the CPU. They part in two cases,
+   * both `calculate`'s: given the GPU evaluator's |F|² (single precision) it
+   * returns the pattern of those, which this never takes; and where the
+   * width check rejects the values it throws, while this still draws.
    */
   curvesAt(values: Readonly<Record<string, number>>): PowderCurves;
   /**
@@ -1240,7 +1255,9 @@ function occupancyAndBIsoColumns(
  *
  * The same closure draws the curves and feeds the fit, so the pattern drawn
  * at a set of values is the pattern fitted there, and `problem.weights` are
- * the weights `scored` gives at the starting values.
+ * the weights `scored` gives at the starting values. (The fit adds two things
+ * of its own, the width check and the GPU evaluator's structure factors:
+ * `PowderMeasurement.problem`.)
  *
  * The weights and the width check are made with `problem`, when it is first
  * read: a reader that only draws does not pay for them.
