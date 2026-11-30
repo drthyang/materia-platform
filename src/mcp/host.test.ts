@@ -172,7 +172,8 @@ describe("MCP host — an LLM-sized powder loop over a real client", () => {
   it("runs parse → build → refine → assess → suggest → read_ref with small messages, matching the by-value fit", async () => {
     const s = await call("parse_structure", { path: join(dir, "mn3ga.cif") });
     const p = await call("parse_powder_data", { path: MN3GA_DAT }); // relative to a data folder
-    expect(p.pattern).toMatchObject({ ref: `${p.ref}/pattern`, points: 4613, xUnit: "tof" });
+    // The file's 4613 TOF values read as bin edges (parsers/tofBins.ts): 4612 bins.
+    expect(p.pattern).toMatchObject({ ref: `${p.ref}/pattern`, points: 4612, xUnit: "tof" });
     expect(p.summary.xUnit).toBe("tof");
 
     const b = await call("build_refinement", { structure: { ref: s.structure.ref }, pattern: { ref: p.pattern.ref }, instrument: TOF });
@@ -227,7 +228,7 @@ describe("MCP host — an LLM-sized powder loop over a real client", () => {
     writeFileSync(join(dir, "long-d", MN3GA_DAT), fromOneAngstrom.join("\n"));
     const s = await call("parse_structure", { path: join(dir, "mn3ga.cif") });
     const p = await call("parse_powder_data", { path: join("long-d", MN3GA_DAT) });
-    expect(p.pattern).toMatchObject({ points: 2240, xUnit: "tof" }); // of the file's 4613
+    expect(p.pattern).toMatchObject({ points: 2239, xUnit: "tof" }); // 2240 rows, as bin edges, of the file's 4613
     const b = await call("build_refinement", { structure: s.structure, pattern: p.pattern, instrument: TOF });
     const r = await call("refine_powder", {
       structure: s.structure, pattern: p.pattern, instrument: TOF, parameters: b.parameters, bindings: b.bindings, profile: b.profile,

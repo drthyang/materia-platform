@@ -118,7 +118,7 @@ describe("the powder Validation view", () => {
     expect([...out.matchAll(/data-cause="([^"]+)"/g)].map((m) => m[1])).toEqual(["peak-tails", "unexplained-peak"]);
     expect(t).toContain("Peak tails 76%");
     expect(t).toContain("Model's tails too short → Refine TOF σ and β (keep α), after the atom positions");
-    expect(t).toContain("An excess at d 2.149 Å → Try the k-search, then another phase — not background");
+    expect(t).toContain("An excess at d 2.150 Å → Try the k-search, then another phase — not background");
     expect(t).not.toContain("The observed peaks have longer tails");
     expect(t).toContain("Open Instrument / profile");
     expect(t).toContain("Show on pattern");

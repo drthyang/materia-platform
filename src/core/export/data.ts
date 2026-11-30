@@ -6,6 +6,7 @@
 
 import type { PowderPattern, SingleCrystalDataset, Radiation } from "@/core/diffraction/types";
 import { writeFullProfInt } from "@/core/export/fullprofInt";
+import { tofEdgesForCentres } from "@/parsers/tofBins";
 
 /** Wavelength for a radiation, or 0 for TOF (which has none). */
 export function radiationWavelength(radiation: Radiation): number {
@@ -16,9 +17,27 @@ function xyeRows(pattern: PowderPattern): string[] {
   return pattern.points.map((p) => `${p.x} ${p.yObs} ${p.sigma ?? Math.sqrt(Math.max(p.yObs, 1))}`);
 }
 
-/** Three-column X / Yobs / esd (GSAS-II XYE). */
+/**
+ * Three-column X / Yobs / esd (GSAS-II XYE).
+ *
+ * A time-of-flight pattern is written with BIN EDGES in the first column.
+ * GSAS-II reads every TOF value as a bin edge and puts the point at the bin's
+ * centre (parsers/tofBins.ts), so the pattern's own abscissae, written as they
+ * are, would come out half a bin late in GSAS-II. The N points go out as N + 1
+ * rows: row i holds the lower edge of point i with its intensity and esd, and
+ * one closing row holds the last upper edge, with the last point's values
+ * again (GSAS-II drops that row's intensity). GSAS-II then has the points at
+ * the pattern's abscissae, and MATERIA reading the file back has the pattern.
+ * A file of this kind is not divided by the bin width, in GSAS-II or here.
+ */
 export function powderDataXye(pattern: PowderPattern): string {
-  return xyeRows(pattern).join("\n") + "\n";
+  if (pattern.xUnit !== "tof" || pattern.points.length === 0) return xyeRows(pattern).join("\n") + "\n";
+  const edges = tofEdgesForCentres(pattern.points.map((p) => p.x));
+  const esd = (i: number): number => pattern.points[i]!.sigma ?? Math.sqrt(Math.max(pattern.points[i]!.yObs, 1));
+  const rows = pattern.points.map((p, i) => `${edges[i]} ${p.yObs} ${esd(i)}`);
+  const last = pattern.points.length - 1;
+  rows.push(`${edges[last + 1]} ${pattern.points[last]!.yObs} ${esd(last)}`);
+  return rows.join("\n") + "\n";
 }
 
 /**

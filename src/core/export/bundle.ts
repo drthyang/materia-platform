@@ -603,6 +603,7 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
       preferredOrientation: sc ? [] : textured,
       extraCifs: extraCifs.map((c) => c.cifFile), limits, background: background !== undefined, hklScale,
       ...(opts.instrumentNote ? { instrumentNote: opts.instrumentNote } : {}),
+      ...(!isSingleCrystal(dataset) && dataset.xUnit === "tof" && dataset.points.length > 0 ? { tofEdges: true } : {}),
       notExported, magnetic: opts.magneticLabel !== undefined,
       refinementNote: opts.refinement?.specialDetails,
     }),
@@ -743,6 +744,8 @@ function gsas2Readme(r: {
   magnetic: boolean;
   /** A statement about how the fit was run (the result's `methodNote`). */
   refinementNote?: string | undefined;
+  /** The data are a time-of-flight pattern, written with bin edges (export/data.ts `powderDataXye`). */
+  tofEdges?: boolean;
 }): string {
   const { name, sc, dataName } = r;
   const phases = [`${name}.cif`, ...r.extraCifs].join(", ");
@@ -809,6 +812,15 @@ function gsas2Readme(r: {
     );
   }
   if (r.instNotes.length) lines.push(``, `Profile terms GSAS-II cannot express:`, ...r.instNotes.map((n) => `  - ${n}`));
+  if (r.tofEdges) {
+    lines.push(
+      ``,
+      `Time of flight: the first column of ${dataName} holds bin edges, and the file has one row more than the`,
+      `pattern has points. GSAS-II reads every time-of-flight value as a bin edge and puts the point at the`,
+      `bin's centre, which is where MATERIA has it. The last row only closes the last bin. Where the pattern`,
+      `has a gap (channels without counts), the edges around it go up and down; GSAS-II's centres are still right.`,
+    );
+  }
   if (!sc) {
     if (r.limits) lines.push(``, `Fit limits ${+r.limits[0].toPrecision(8)} – ${+r.limits[1].toPrecision(8)} are set by build_gpx.py.`);
     if (r.background) lines.push(``, `Background: the refined curve, as GSAS-II 'lin interpolate' points (set by build_gpx.py, not refined).`);

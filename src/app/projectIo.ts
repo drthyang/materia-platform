@@ -26,6 +26,7 @@ import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import type { ExtinctionModel, OmittedMeasurement, PdfPattern, PowderXUnit, ResolutionRange, ShelxWeighting, SingleCrystalDataset, TwinLaw } from "@/core/diffraction/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { SiteTies } from "@/core/workflow/powderModelOptions";
+import { TOF_ABSCISSAE_SAVED_BEFORE, tofAbscissaeOf } from "@/parsers/tofBins";
 import {
   PROJECT_SCHEMA_VERSION,
   type AgentRecordFile,
@@ -133,6 +134,23 @@ export interface PowderViewState {
   readonly manualPeakD: readonly number[];
 }
 
+/**
+ * The data file's record as a project file holds it. The reading of its
+ * time-of-flight abscissae (parsers/tofBins.ts) is written when it is
+ * GSAS-II's, `"binEdges"`, and left out when it is the reading before
+ * 2026-11-30, as the projects saved before then have it: an old project saved
+ * again keeps its record, and its step history's copies of it, unchanged.
+ */
+function savedRawData(raw: NonNullable<Session["rawData"]>): NonNullable<Session["rawData"]> {
+  const { tofAbscissae: _reading, ...rest } = raw;
+  return tofAbscissaeOf(raw) === "binEdges" ? { ...rest, tofAbscissae: "binEdges" } : rest;
+}
+
+/** The data file's record from a project file: without a stated reading, the one before 2026-11-30 (`savedRawData`). */
+function openedRawData(raw: NonNullable<PowderWorkspace["rawData"]>): NonNullable<Session["rawData"]> {
+  return { ...raw, tofAbscissae: raw.tofAbscissae ?? TOF_ABSCISSAE_SAVED_BEFORE };
+}
+
 export function powderWorkspaceFrom(
   session: Session,
   result: RefinementResult | null,
@@ -154,7 +172,7 @@ export function powderWorkspaceFrom(
     ...(session.powderOverlay ? { overlay: session.powderOverlay } : {}),
     source: session.powderSource,
     ...(session.rawInstrument ? { rawInstrument: session.rawInstrument } : {}),
-    ...(session.rawData ? { rawData: session.rawData } : {}),
+    ...(session.rawData ? { rawData: savedRawData(session.rawData) } : {}),
     ...(session.magnetic ? { magnetic: session.magnetic } : {}),
     refinement: {
       parameters: session.powderParams.map(cloneParameter),
@@ -212,7 +230,7 @@ export function sessionFromPowderWorkspace(ws: PowderWorkspace, structures: read
     // data behind the empty state; fall back to the pattern's name.
     powderSource: ws.source === EMPTY_SOURCE ? ws.pattern.name || "project" : ws.source,
     ...(ws.rawInstrument ? { rawInstrument: ws.rawInstrument } : {}),
-    ...(ws.rawData ? { rawData: ws.rawData } : {}),
+    ...(ws.rawData ? { rawData: openedRawData(ws.rawData) } : {}),
     ...(ws.magnetic ? { magnetic: ws.magnetic } : {}),
     ...(ws.zeroAdpFixes && ws.zeroAdpFixes.length > 0 ? { zeroAdpFixes: ws.zeroAdpFixes.map((f) => ({ ...f })) } : {}),
   };

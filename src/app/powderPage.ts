@@ -10,6 +10,7 @@
  * Prefit was a plain refine (docs/AGENT_REVIEW.md).
  */
 
+import { tofAbscissaeOf } from "@/parsers/tofBins";
 import { withTieValues } from "@/core/refinement/constraints";
 import { siteSumConstraints } from "@/core/workflow/structureRefinement";
 import type { StructureModel } from "@/core/crystal/types";
@@ -44,7 +45,7 @@ import { currentDataBank, dataBankRef, dataBanksOf, hasBankChoice, openingInstru
 import { instrumentBank, parseInstrumentFile, type InstrumentBank } from "@/parsers/instrument";
 import { startingPowderParams } from "@/app/loadData";
 import { powderBindings } from "@/examples/synthetic";
-import type { PowderPattern } from "@/core/diffraction/types";
+import type { PowderPattern, TofAbscissae } from "@/core/diffraction/types";
 import type { MagneticFit, ResidualPeak } from "@/app/magneticStep";
 import { noiseOf } from "@/core/magnetic/momentRestarts";
 import { momentsOnlyEsdOptions, reRefinedRows, runMomentsFit } from "@/core/magnetic/momentsFit";
@@ -466,6 +467,8 @@ export interface LoadedFile {
    * app/bankFollow.ts). Refine is held on such a bank without it.
    */
   readonly startingPointFor?: number;
+  /** Time-of-flight data files only: how the pattern's abscissae were read from the text (parsers/tofBins.ts). */
+  readonly tofAbscissae?: TofAbscissae;
 }
 
 /** The file as the session keeps it. */
@@ -474,6 +477,7 @@ const kept = (file: LoadedFile): LoadedFile => ({
   ...(file.bank !== undefined ? { bank: file.bank } : {}),
   ...(file.bundledDefault !== undefined ? { bundledDefault: file.bundledDefault } : {}),
   ...(file.startingPointFor !== undefined ? { startingPointFor: file.startingPointFor } : {}),
+  ...(file.tofAbscissae !== undefined ? { tofAbscissae: file.tofAbscissae } : {}),
 });
 
 /** GSAS-II's own calc and background, shown with a view-only TOF pattern. */
@@ -721,7 +725,7 @@ export interface InstrumentFileLoad {
  */
 export function withInstrumentFile(p: PowderPage, name: string, text: string, opts: { readonly bank?: number; readonly bundledDefault?: string } = {}): InstrumentFileLoad {
   const file = parseInstrumentFile(text);
-  const data = dataBankRef(currentDataBank(dataBanksOf(p.session.rawData?.text), p.session.rawData));
+  const data = dataBankRef(currentDataBank(dataBanksOf(p.session.rawData?.text, tofAbscissaeOf(p.session.rawData)), p.session.rawData));
   const chosen = (opts.bank !== undefined ? instrumentBank(file, opts.bank) : undefined) ?? openingInstrumentBank(file, data);
   const multi = hasBankChoice(file);
   const page = withInstrument(p, chosen.parameters, {

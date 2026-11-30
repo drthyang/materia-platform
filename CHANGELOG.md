@@ -25,10 +25,27 @@ release fixes bugs.
 
 ### Changed
 
+- **Time-of-flight data are read as GSAS-II reads them.** Each time of flight
+  in a `.gsa` or xye file is a bin edge: the point sits at the bin's centre
+  and the last row closes the last bin (GSAS-II's `load_pwd_from_reader`). A
+  `.gsa` file's intensity and esd are divided by the bin's own width, whatever
+  its header says. Before, the values were read as the points' own, half a bin
+  early, so with an instrument file calibrated in GSAS-II the cell came out
+  short by half of Δt/t: the NOMAD example's a goes 10.37596(10) →
+  10.38084(10) Å, where GSAS-II puts it (10.38081(14) Å); wR is unchanged
+  (2.21 %). The POWGEN demo's Mn₃Ga a goes 5.41965 → 5.42182 Å, c 4.37365 →
+  4.37540 Å (wR 3.88 %). Both snapshots were re-made. A bank has one point
+  fewer than its rows. Projects saved before open unchanged, with the reading
+  they were made with, and read another bank of their file the same way; to
+  move one to GSAS-II's reading, load its data file again
+  (`docs/PROJECT_FORMAT.md`, "Reading versions"). A TOF pattern exported to
+  `.xye` is written with bin edges, so GSAS-II reads its points where MATERIA
+  has them (it read them half a bin late).
+
 - **The NOMAD example fits bank 4 over 3000–16000 µs** (d 0.331–1.773 Å, 1785
   points), the owner's window, in place of 1137–16905 µs. Refitted with the
-  same recipe: wR 2.21 %, GoF 5.71, a = 10.3760(1) Å, converged, no near-null
-  direction (`examples/gata4se8-nomad-300k/README.md`).
+  same recipe: wR 2.21 %, GoF 5.71, converged, no near-null direction
+  (`examples/gata4se8-nomad-300k/README.md`).
 
 - **The Instrument card says one short line per item.** The title names the
   instrument and its cycle ("TOF · NOMAD 2023A", beside the "default file"

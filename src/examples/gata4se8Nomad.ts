@@ -17,6 +17,7 @@ import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { parseCif } from "@/parsers/cif";
 import { parseGsasHistogramPattern } from "@/parsers/gsasHistogram";
+import { TOF_ABSCISSAE, type TofAbscissae } from "@/parsers/tofBins";
 import { parseInstrumentFile } from "@/parsers/instrument";
 
 /** The data file's name, as the page shows it. */
@@ -64,7 +65,7 @@ export interface GaTa4Se8NomadExample {
   readonly backgroundType: BackgroundType;
   readonly backgroundTerms: number;
   /** The two files as loaded (the whole six-bank data file), kept in the session as a loaded file's are. */
-  readonly rawData: { readonly name: string; readonly text: string; readonly bank: number; readonly bankWindows: Readonly<Record<string, { readonly min: number; readonly max: number }>> };
+  readonly rawData: { readonly name: string; readonly text: string; readonly bank: number; readonly bankWindows: Readonly<Record<string, { readonly min: number; readonly max: number }>>; readonly tofAbscissae: TofAbscissae };
   readonly rawInstrument: { readonly name: string; readonly text: string; readonly bank: number; readonly bundledDefault: string };
 }
 
@@ -92,31 +93,35 @@ const BANK_WINDOWS: Readonly<Record<string, { readonly min: number; readonly max
 
 const BACKGROUND: { readonly type: BackgroundType; readonly terms: number } = { type: "chebyshev", terms: 7 };
 
-// Snapshot of a converged refinement inside FIT_RANGE: Rw 2.207 %, GoF 5.714
+// Snapshot of a converged refinement inside FIT_RANGE: Rw 2.205 %, GoF 5.710
 // with sixteen free rows (scale, seven Chebyshev terms, a, the four B_iso and the
-// three position modes), a = 10.37596(10) Å; status "converged", no near-null
+// three position modes), a = 10.38084(10) Å; status "converged", no near-null
 // SVD direction (the high correlations are among the background terms only).
-// Made 2026-11-28 through the page's own refine (headless,
+// First made 2026-11-28 through the page's own refine (headless,
 // testSupport/agentHeadless.ts), from the model above with the instrument
 // file's bank-4 rows held: scale, background and a first; then alternately the
 // sample profile (Lorentzian microstrain and size; the Gaussian microstrain
 // held at 0, as it correlates with the background) and the structure (B_iso,
-// positions), each with scale, background and a, fifteen times each; the last
-// structure stage moved nothing by more than 0.001 esd. The profile stages put
-// the Lorentzian microstrain at 432(79) and the size at 0.0466(16) µm. The
-// example opens with the rows the spec frees (scale, background, a) free and
-// the rest held at these values. Keyed by parameter id, applied after the spec
-// is rebuilt from the model.
+// positions), each with scale, background and a. Re-made 2026-11-30 on the
+// file read as GSAS-II reads it (bin centres, parsers/tofBins.ts; before, a =
+// 10.37596(10) Å, Rw 2.207 %): the same alternation from the earlier values,
+// eight times each, until the last structure stage moved nothing by more than
+// 0.001 esd. The profile stages put the Lorentzian microstrain at 429(79) and
+// the size at 0.0466(15) µm. GSAS-II v5.11.0, reading the same file with the
+// same instrument file and refining the same eighteen rows (the sample profile
+// with the structure) from these values, gives a = 10.38081(14) Å. The example opens with the rows the spec frees (scale,
+// background, a) free and the rest held at these values. Keyed by parameter
+// id, applied after the spec is rebuilt from the model.
 const REFINED_PARAMS: Record<string, number> = {
-  scale: 0.00003698332236711194,
-  bkg0: 0.5474255511188837,
-  bkg1: 0.1518782981664627,
-  bkg2: 0.14982579122575737,
-  bkg3: 0.01258004649805557,
-  bkg4: 0.11066029453370675,
-  bkg5: 0.013085694235755103,
-  bkg6: 0.042908858264659185,
-  cell_a: 10.3759640319384,
+  scale: 3.6927097222437255e-05,
+  bkg0: 0.5487623255247509,
+  bkg1: 0.15313645460587957,
+  bkg2: 0.15245465097920022,
+  bkg3: 0.013509441361688352,
+  bkg4: 0.11214620811333,
+  bkg5: 0.01343416163678851,
+  bkg6: 0.04338860553356711,
+  cell_a: 10.38083656158519,
   tof_difC: 9068.553459758095,
   tof_difA: -23.07639352718455,
   tof_difB: 0,
@@ -132,16 +137,16 @@ const REFINED_PARAMS: Record<string, number> = {
   tof_gamY: 6.397888325532403,
   tof_gamZ: 0,
   tofSampleGauss: 0,
-  tofSampleLorentz: 431.615415613254,
-  tofSampleSize: 0.046589219778765505,
+  tofSampleLorentz: 428.79339361867505,
+  tofSampleSize: 0.04655235463584963,
   zero: -3.196819630450491,
-  B_Ga1: 0.3094859085384337,
-  B_Ta1: 0.3427311569546792,
-  B_Se1: 0.4436512597247989,
-  B_Se2: 0.393078018848096,
-  pos_Ta1_0: -0.00021740271337322402,
-  pos_Se1_0: -0.000424960700987852,
-  pos_Se2_0: 0.0005988141737488195,
+  B_Ga1: 0.3108436568033553,
+  B_Ta1: 0.3435098979345081,
+  B_Se1: 0.4445090312348349,
+  B_Se2: 0.39382657317867886,
+  pos_Ta1_0: -0.00021646104160266585,
+  pos_Se1_0: -0.00042711991977437337,
+  pos_Se2_0: 0.0005999803430602326,
   occ_Ga1: 1,
   occ_Ta1: 1,
   occ_Se1: 1,
@@ -154,7 +159,7 @@ let cached: GaTa4Se8NomadExample | null = null;
 export function gata4se8NomadExample(): GaTa4Se8NomadExample {
   if (cached) return cached;
   const structure: StructureModel = { ...parseCif(GATA4SE8_NOMAD_CIF, "gata4se8"), id: "gata4se8", name: "GaTa₄Se₈" };
-  const pattern = parseGsasHistogramPattern(patternText, "gata4se8-powder", "GaTa₄Se₈ NOMAD 300 K (TOF, bank 4)", { radiation: { kind: "neutron-tof" }, bank: NOMAD_BANK });
+  const pattern = parseGsasHistogramPattern(patternText, "gata4se8-powder", "GaTa₄Se₈ NOMAD 300 K (TOF, bank 4)", { radiation: { kind: "neutron-tof" }, bank: NOMAD_BANK, tofAbscissae: TOF_ABSCISSAE });
   const bank = parseInstrumentFile(instrumentText).banks.find((b) => b.bank === NOMAD_BANK);
   if (!bank) throw new Error(`The NOMAD instrument file has no bank ${NOMAD_BANK}`);
   cached = {
@@ -165,7 +170,8 @@ export function gata4se8NomadExample(): GaTa4Se8NomadExample {
     fitRange: FIT_RANGE,
     backgroundType: BACKGROUND.type,
     backgroundTerms: BACKGROUND.terms,
-    rawData: { name: NOMAD_DATA_NAME, text: patternText, bank: NOMAD_BANK, bankWindows: BANK_WINDOWS },
+    // The file is read as GSAS-II reads it (parsers/tofBins.ts), and so is another bank chosen on the Data card.
+    rawData: { name: NOMAD_DATA_NAME, text: patternText, bank: NOMAD_BANK, bankWindows: BANK_WINDOWS, tofAbscissae: TOF_ABSCISSAE },
     rawInstrument: { name: "NOMAD_2023A_five_banks_Shifter_Si_640e_instrument_file.instprm", text: instrumentText, bank: NOMAD_BANK, bundledDefault: "nomad-2023A" },
   };
   return cached;
