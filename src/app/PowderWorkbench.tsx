@@ -322,7 +322,7 @@ export function PowderWorkbench({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for fitRange
     [hasContent, session, fitRange?.min, fitRange?.max],
   );
-  // The residual peaks read the whole pattern, whatever the window (powderPage.ts residualPeaksOf): its own reading.
+  // The residual peaks are read off the whole pattern's curves, kept inside the window (powderPage.ts residualPeaksOf).
   const wholeOver = useMemo(
     () => (!hasContent ? null : fitRange ? pageReflectionLimit(session, null) : reflectionOver),
     [hasContent, session, fitRange, reflectionOver],
@@ -612,14 +612,16 @@ export function PowderWorkbench({
   // of any phase beside it (powderPage.ts): the k-panel flags those and leaves
   // them out of the search by default; manual picks are included regardless.
   const residualPeaks = useMemo(
-    () => (wholeOver ? [] : residualPeaksOf(session, instrumentLoaded ? instrument : undefined, manualPeakD)),
-    [wholeOver, session, instrument, instrumentLoaded, manualPeakD],
+    () => (wholeOver ? [] : residualPeaksOf(session, instrumentLoaded ? instrument : undefined, manualPeakD, { window: fitRange })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for fitRange
+    [wholeOver, session, instrument, instrumentLoaded, manualPeakD, fitRange?.min, fitRange?.max],
   );
   // With a magnetic model applied, the same peaks against the nuclear model
   // alone: the k-search can be re-run as if the model were removed (THY-45).
   const nuclearResidualPeaks = useMemo(
-    () => (magneticApplied && !wholeOver ? residualPeaksOf(session, instrumentLoaded ? instrument : undefined, manualPeakD, { nuclearOnly: true }) : undefined),
-    [magneticApplied, wholeOver, session, instrument, instrumentLoaded, manualPeakD],
+    () => (magneticApplied && !wholeOver ? residualPeaksOf(session, instrumentLoaded ? instrument : undefined, manualPeakD, { nuclearOnly: true, window: fitRange }) : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for fitRange
+    [magneticApplied, wholeOver, session, instrument, instrumentLoaded, manualPeakD, fitRange?.min, fitRange?.max],
   );
   // The applied model's k and group, for the Structure card's chip and the magnetic page.
   const magneticSummary = useMemo(() => magneticModelSummary(session, liveMagnetic), [session, liveMagnetic]);

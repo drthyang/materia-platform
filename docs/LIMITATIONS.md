@@ -347,6 +347,17 @@ approximate, however plausible its output looks.
   widths), not from the data's noise.
 - A constant-wavelength list is the data's range: a line just beyond the
   data's last point whose tail reaches into it is not drawn.
+- NOMAD bank 4 at long time of flight: the bundled NOMAD 2023A instrument
+  file's profile does not describe the bank past about 15000 µs. Its Si
+  standard has no usable bank-4 line beyond 14785 µs, so the widths there are
+  the file's extrapolation, and a line such as GaTa₄Se₈'s 4 4 0 at 16560 µs
+  (d 1.834 Å) is broader than the file says. A fit window that includes it
+  fits worse, and the sample's Lorentzian microstrain goes to its lower bound
+  of 0: the NOMAD example gives wR 2.48 % over 3000–17067.65 µs, against
+  2.21 % over 3000–16000 µs. GSAS-II v5.11.0 with the same file degrades the
+  same way (wR 2.48 %, microstrain −74(108) with no bound), so the cause is
+  the file, not the peak function. A sample-profile result there reads the
+  file's extrapolation as much as the sample.
 
 **Not yet**
 - Spherical-harmonic texture; powder extinction; microabsorption (Brindley);

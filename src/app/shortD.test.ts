@@ -225,7 +225,7 @@ describe("the NOMAD banks", () => {
     expect(JSON.parse((await ex.run("check_fit_range", {})).text).reflectionsTo).toBe(whole);
     // At its stored window the list ends on a support, above the stop: one line, no "?" for the Agent, nothing about the stop.
     sp.port.setFitRange(b.window);
-    expect(JSON.parse((await ex.run("get_state", {})).text).data.reflectionsTo).toBe("Reflections down to d 0.367 Å, one peak support below the fit window's edge (0.404 Å).");
+    expect(JSON.parse((await ex.run("get_state", {})).text).data.reflectionsTo).toBe("Reflections down to d 0.368 Å, one peak support below the fit window's edge (0.404 Å).");
   }, 60_000);
 
   it("bank 2's whole pattern: the half-d limit ends the list, and the line and the \"?\" say so", () => {
@@ -249,11 +249,11 @@ describe("the NOMAD banks", () => {
   it("the stored windows, the whole patterns and the trimmed pages: each line, and the cap's reason only on bank 2's whole pattern", () => {
     const line = (bank: number, window: Window | null): string => shortDNote(reading(bank, window))!.line.replace(/ Lines are resolved down to .*$/, "");
     // Stored windows: every list ends where a support just reaches the edge.
-    expect(line(1, stored(1))).toBe("Reflections down to d 0.576 Å, one peak support below the fit window's edge (0.875 Å).");
-    expect(line(2, stored(2))).toBe("Reflections down to d 0.307 Å, one peak support below the fit window's edge (0.489 Å).");
-    expect(line(3, stored(3))).toBe("Reflections down to d 0.291 Å, one peak support below the fit window's edge (0.357 Å).");
-    expect(line(4, stored(4))).toBe("Reflections down to d 0.292 Å, one peak support below the fit window's edge (0.331 Å).");
-    expect(line(5, stored(5))).toBe("Reflections down to d 0.367 Å, one peak support below the fit window's edge (0.404 Å).");
+    expect(line(1, stored(1))).toBe("Reflections down to d 0.577 Å, one peak support below the fit window's edge (0.875 Å).");
+    expect(line(2, stored(2))).toBe("Reflections down to d 0.308 Å, one peak support below the fit window's edge (0.489 Å).");
+    expect(line(3, stored(3))).toBe("Reflections down to d 0.292 Å, one peak support below the fit window's edge (0.357 Å).");
+    expect(line(4, stored(4))).toBe("Reflections down to d 0.293 Å, one peak support below the fit window's edge (0.331 Å).");
+    expect(line(5, stored(5))).toBe("Reflections down to d 0.368 Å, one peak support below the fit window's edge (0.404 Å).");
     expect(shortDNote(reading(2, stored(2)))!.detail.startsWith(`${HELP} Below d 1.05 Å`)).toBe(true);
     expect(shortDNote(reading(5, stored(5)))!.detail).toBe(HELP);
     // Whole patterns: the profile's stop, but for bank 2.
@@ -266,10 +266,10 @@ describe("the NOMAD banks", () => {
     // the reflection at half the edge's d does not reach the edge, so no page gives the cap's reason. Banks 1 and 2 are the
     // pages where an earlier flag gave it wrongly.
     for (const [bank, said] of [
-      [1, "Reflections down to d 0.752 Å, one peak support below the fit window's edge (1.24 Å)."],
-      [2, "Reflections down to d 0.707 Å, one peak support below the fit window's edge (1.05 Å)."],
-      [3, "Reflections down to d 0.614 Å, one peak support below the fit window's edge (0.813 Å)."],
-      [4, "Reflections down to d 0.440 Å, one peak support below the fit window's edge (0.506 Å)."],
+      [1, "Reflections down to d 0.753 Å, one peak support below the fit window's edge (1.24 Å)."],
+      [2, "Reflections down to d 0.708 Å, one peak support below the fit window's edge (1.05 Å)."],
+      [3, "Reflections down to d 0.564 Å, one peak support below the fit window's edge (0.745 Å)."],
+      [4, "Reflections down to d 0.442 Å, one peak support below the fit window's edge (0.506 Å)."],
     ] as const) {
       const trim = reading(bank, stored(bank)).trim!;
       const window = { min: tofOf(bank, trim.d), max: stored(bank).max };

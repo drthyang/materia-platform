@@ -45,6 +45,13 @@ The start page shows the **Structure**, **Data** and **Instrument** cards above
   data, Mn₃Ga with a MnO impurity. At 600 K the sample is paramagnetic. It
   opens at wR 3.88 % (GoF 2.96) on a three-point log-interpolate background,
   with the scale, background and cell of both phases free.
+- **Rietveld · NOMAD TOF, bank 4** (GaTa₄Se₈ neutron TOF): a one-phase fit
+  of NOMAD bank 4 at 300 K with the bundled 2023A instrument file, over
+  3000–17067.65 µs. It opens at wR 2.48 % (GoF 6.38) with the scale,
+  background and cell free. The sample's Lorentzian microstrain sits at 0, on
+  its bound: the instrument file does not describe the bank's long time of
+  flight ([LIMITATIONS](./LIMITATIONS.md)). The Data card's bank chooser
+  reads the file's other banks, each with its own fit window.
 - **PDF · GaTa₄Se₈ X-ray G(r)**: a real-space fit of synchrotron
   total-scattering data at 299 K, with the cubic average structure.
 - A third, magnetic demo (local data) appears only in a local development build that

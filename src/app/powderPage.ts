@@ -1082,9 +1082,12 @@ function nuclearReflections(s: Session, axis: AxisContext, x: readonly number[])
  * magnetic model explains a peak only through the intensity its moments put
  * in the calculation (zero moments explain nothing), never by its ticks. With
  * `nuclearOnly`, against the nuclear calculation alone: the residual a
- * k-search starts from when a loaded model is in question (THY-45).
+ * k-search starts from when a loaded model is in question (THY-45). With
+ * `window`, the detected peaks are those inside the fit window only: the
+ * residual is read over the whole pattern, but the model is fitted only in
+ * the window.
  */
-export function residualPeaksOf(s: Session, instrument: InstrumentParameters | undefined, manualD: readonly number[] = [], options: { readonly nuclearOnly?: boolean } = {}): ResidualPeak[] {
+export function residualPeaksOf(s: Session, instrument: InstrumentParameters | undefined, manualD: readonly number[] = [], options: { readonly nuclearOnly?: boolean; readonly window?: FitWindow | null } = {}): ResidualPeak[] {
   const axis = pageAxis(s, instrument);
   if (!availableDisplayUnits(axis).includes("dSpacing")) return [];
   const page = powderPageCurves(s);
@@ -1096,7 +1099,12 @@ export function residualPeaksOf(s: Session, instrument: InstrumentParameters | u
   // With the file's σ each peak is tested against its own noise, and no floor at a fraction of the
   // largest residual: one strong nuclear misfit (on a local POWGEN dataset) hid the magnetic lines
   // beside it, as residualPeaks already reads it.
-  const detected = detectExtraPeaks(d, curves.yObs, curves.yCalc, { ...(pointSigma ? { pointSigma, minSignificance: 5, minFraction: 0 } : {}), limit: 24 });
+  const detectedAll = detectExtraPeaks(d, curves.yObs, curves.yCalc, { ...(pointSigma ? { pointSigma, minSignificance: 5, minFraction: 0 } : {}), limit: 24 });
+  // Only peaks inside the fit window: outside it the model is not fitted (its background there is an
+  // extrapolation), so a residual there says nothing about the sample. The user's own picks stand wherever they are.
+  const w = options.window;
+  const dw = w ? [w.min, w.max].map((x) => (s.pattern.xUnit === "dSpacing" ? x : convertAxisValue(x, s.pattern.xUnit, "dSpacing", axis))) : null;
+  const detected = dw ? detectedAll.filter((p) => p.d >= Math.min(dw[0]!, dw[1]!) && p.d <= Math.max(dw[0]!, dw[1]!)) : detectedAll;
   // A pick carries the residual at the nearest point; one on a detected apex is that peak.
   const manual = manualD.map((at) => {
     let bi = 0;
