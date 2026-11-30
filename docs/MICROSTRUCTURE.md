@@ -63,7 +63,7 @@ indices, with S_HKL restricted by Laue symmetry
 | Data | Broadening | Added to |
 | --- | --- | --- |
 | CW | Γ_G(2θ) = 2√(2 ln2) · d² · √σ²(M) · tanθ | the Caglioti width, in quadrature |
-| TOF | σ_T = difC · ½·d³·√σ²(M) | the TOF Gaussian variance |
+| TOF | σ_T = \|difC\| · ½·d³·√σ²(M) | the TOF Gaussian variance |
 
 - The CW form follows from δ(2θ) = 2·tanθ·(δd/d) and δd/d = ½·δM/M. Isotropic
   strain, σ(M) = 2ε·M, gives exactly Γ = 4√(2 ln2)·ε·tanθ.
@@ -131,7 +131,7 @@ TOF has no Lorentzian Y, so strain enters the Gaussian variance. A constant
 ε = Δd/d spreads d by ε·d, taken to time of flight with difC alone, as GSAS-II's
 sample terms are (`isotropicStrainSigmaTof`):
 
-    σ_T = difC · ε·d        [µs, added in quadrature]
+    σ_T = |difC| · ε·d        [µs, added in quadrature]
 
 - The calibration's difA and difB do not enter: GSAS-II's `GetSampleSigGam`
   uses difC for every TOF sample term, and so does MATERIA

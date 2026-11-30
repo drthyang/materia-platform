@@ -161,6 +161,18 @@ describe("isotropicStrainSigmaTof (GSAS-II isotropic TOF Mustrain)", () => {
       }
     }
   });
+
+  it("is a width: the same for difC and −difC, and none at difC = 0", () => {
+    const eps = 8e-4;
+    const inv = quarticStrainInvariants(buildSpaceGroup(225).operations);
+    const A = reciprocalTensorA(cubic).a11;
+    const s = [4 * eps * eps * A * A, 2 * 4 * eps * eps * A * A];
+    expect(isotropicStrainSigmaTof(1.5, { difC: -9068.55 }, eps)).toBe(isotropicStrainSigmaTof(1.5, { difC: 9068.55 }, eps));
+    expect(isotropicStrainSigmaTof(1.5, { difC: -9068.55 }, eps)).toBeGreaterThan(0);
+    expect(stephensStrainSigmaTof(2, 2, 0, cubic, { difC: -9068.55 }, s, inv)).toBe(stephensStrainSigmaTof(2, 2, 0, cubic, { difC: 9068.55 }, s, inv));
+    expect(isotropicStrainSigmaTof(1.5, { difC: 0 }, eps)).toBe(0);
+    expect(stephensStrainSigmaTof(2, 2, 0, cubic, { difC: 0 }, s, inv)).toBe(0);
+  });
 });
 
 describe("uniaxialStrainFwhmDeg (GSAS-II uniaxial Mustrain)", () => {

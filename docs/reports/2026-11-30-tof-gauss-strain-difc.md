@@ -27,7 +27,8 @@ has to be turned into microseconds.
 
   The Gaussian share of the Mustrain has the variance
   (10⁻⁶·difC·d·M·(1 − mx))²/(8 ln 2). No difA, no difB.
-- **Now.** Both functions return |difC| times the width in d. Their `cal`
+- **Now.** Both functions return |difC| times the width in d (the absolute
+  value, as before: a width is not negative). Their `cal`
   argument is `{ difC }`; the calibration's difA and difB are not taken.
 
 | Term | Before | Now |
@@ -71,7 +72,9 @@ difference. It is now 10⁻⁹, as for the pure Lorentzian case. On the code
 before the change it fails with `expected 0.00042330786967703947 to be less
 than 1e-9`.
 
-**A new test** (`core/diffraction/anisoStrain.test.ts`): with NOMAD's bank 4
+**Two new tests** (`core/diffraction/anisoStrain.test.ts`). The second: the
+width is the same for difC and −difC and is 0 at difC = 0. The first: with
+NOMAD's bank 4
 and bank 2 calibrations and one with a difB, both functions give the same
 number with and without difA and difB, the isotropic one equals |difC|·ε·d,
 its square equals GSAS-II's expression for an all-Gaussian Mustrain to 12
@@ -81,13 +84,16 @@ fails with `expected 2.8960295503796316 to be 2.901937107122591`.
 **Size of the change**, NOMAD 2023A file, at the long-d end of each bank's
 stored window (difB = 0 in every bank):
 
-| Bank | difC | difA | longest d (Å) | (2·difA·d)/difC | change of the term's variance |
+| Bank | difC | difA | longest d (Å) | dT/dd against difC, (2·difA·d)/difC | the term's variance, now against before |
 | --- | --- | --- | --- | --- | --- |
-| 1 | 1439.6 | −1.006 | 11.49 | −1.6 % | −3.2 % |
-| 2 | 2851.1 | 3.633 | 6.12 | +1.6 % | +3.1 % |
-| 3 | 5612.4 | 1.684 | 3.29 | +0.2 % | +0.4 % |
-| 4 | 9068.6 | −23.076 | 1.77 | −0.9 % | −1.8 % |
-| 5 | 9912.1 | −5.111 | 1.54 | −0.2 % | −0.3 % |
+| 1 | 1439.6 | −1.006 | 11.49 | −1.6 % | +3.3 % |
+| 2 | 2851.1 | 3.633 | 6.12 | +1.6 % | −3.1 % |
+| 3 | 5612.4 | 1.684 | 3.29 | +0.2 % | −0.4 % |
+| 4 | 9068.6 | −23.076 | 1.77 | −0.9 % | +1.8 % |
+| 5 | 9912.1 | −5.111 | 1.54 | −0.2 % | +0.3 % |
+
+Where dT/dd was below difC (banks 1, 4, 5) the term is now wider, and a
+refined strain comes out smaller: on bank 4 it falls from 685 to 681 (below).
 
 **Fits where the term acts** (published NOMAD GaTa₄Se₈ 300 K, the bundled
 file; measured with the same two-line change before this branch was made):
@@ -105,7 +111,7 @@ and the Agent compute, each taken on main `f613bcf` and on this branch
 | Dump | main f613bcf | this branch |
 | --- | --- | --- |
 | Powder identity (27 pages, the NOMAD example through the page's fit, a PDF control; every number as its 64-bit pattern) | `bbf3abdc…e8d723` | `bbf3abdc…e8d723`, identical byte for byte |
-| Eval (every scripted eval run; 172 passed, 4 skipped on both) | `78630530…032671` | `78630530…032671`, identical byte for byte |
+| Eval (every scripted eval run, clock times removed; 172 passed, 4 skipped on both) | `78630530…032671` | `78630530…032671`, identical byte for byte |
 
 That is the expected result, not a test of the change: no page in either dump
 has a Gaussian time-of-flight strain on a calibration with difA or difB. The
@@ -122,7 +128,11 @@ two tests above.
 - No text the Agent or an MCP client reads changes. No row is renamed and no
   unit changes: the Gaussian strain row is still 10⁶ × the standard deviation
   of Δd/d.
-- A saved project opens as before. No migration.
+- A saved project opens without a migration, with the values it was saved
+  with. One with a Gaussian strain on a calibration with a difA or difB draws
+  its calculated pattern within the sizes above, so its wR on opening differs
+  slightly from the wR stored with its last refinement until it is refined
+  again. Every other project opens exactly as before.
 
 ## What it means for the validation
 
@@ -142,5 +152,7 @@ measure the same thing as before.
 ## Checks
 
 At the branch's head: `npm run build` passes, `npm run lint` is clean, and
-`npm test` gives 454 files passed and 42 skipped, 4105 tests passed and 401
-skipped (main `f613bcf`: 4104 passed; the one more is the new test).
+`npm test` gives 454 files passed and 42 skipped, 4106 tests passed and 401
+skipped (main `f613bcf`: 4104 passed; the two more are the new tests). The 42
+skipped files need local data that is not in the repository; they were not
+run here, on main or on the branch.

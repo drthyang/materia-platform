@@ -432,7 +432,7 @@ GSAS, GSAS-II:  p = −αΔ + iαΓ/2        FullProf:  p = +αΔ + iαΓ/2     
 ```
 α = α₀ + α₁/d
 β = β₀ + β₁/d⁴ + β_q/d²
-σ² = σ₀² + σ₁²·d² + σ₂²·d⁴ + σ_q²·d  +  (difC·ε·d)²
+σ² = σ₀² + σ₁²·d² + σ₂²·d⁴ + σ_q²·d  +  (|difC|·ε·d)²
 γ = X·d + Y·d² + Z  +  10⁻⁶·difC·d·M  +  10⁻⁴·difC·d²/S
 ```
 
@@ -460,8 +460,8 @@ GSAS, GSAS-II:  p = −αΔ + iαΓ/2        FullProf:  p = +αΔ + iαΓ/2     
   `isotropicStrainSigmaTof`, `stephensStrainSigmaTof`), the Lorentzian strain
   and the size. GSAS-II's `GetSampleSigGam` does the same for all three
   (`GSASIIstrMath.py`, the TOF branch: `Sgam = 1.e-4*difC*d**2/Size`,
-  `Mgam = 1.e-6*difC*d*Mustrain`, and for the Gaussian share
-  `sig = (Mgam*(1.-mx))**2/ateln2`). The full derivative of the calibration,
+  `Mgam = 1.e-6*difC*d*Mustrain`, and for the Gaussian shares
+  `sig = (Sgam*(1.-Size;mx))**2+(Mgam*(1.-Mustrain;mx))**2` over 8 ln 2). The full derivative of the calibration,
   dT/dd = difC + 2·difA·d − difB/d², is not used: it differs from difC by
   (2·difA·d − difB/d²)/difC, about 1 % on NOMAD (difB = 0 in the 2023A file;
   −0.9 % at 1.77 Å in bank 4, −1.6 % in bank 1 and +1.6 % in bank 2 at the
@@ -537,7 +537,7 @@ cos²ψ = (h·G*·t)² / [(h·G*·h)·(t·G*·t)]
 ```
 σ²(M) = Σ_{H+K+L=4} S_HKL·hᴴ·kᴷ·lᴸ,        M = 1/d²
 CW:   Γ_G(2θ) = 2√(2 ln 2)·d²·√(σ²(M))·tanθ        [radians; returned in degrees]
-TOF:  σ_T = difC·½·d³·√(σ²(M))                      [µs, a standard deviation]
+TOF:  σ_T = |difC|·½·d³·√(σ²(M))                    [µs, a standard deviation]
 ```
 
 - Code: `core/diffraction/anisoStrain.ts` `quarticStrainInvariants` (the
@@ -556,7 +556,7 @@ TOF:  σ_T = difC·½·d³·√(σ²(M))                      [µs, a standard d
 ### Isotropic microstrain (TOF)
 
 ```
-σ_T = difC·ε·d        [µs, a standard deviation]
+σ_T = |difC|·ε·d        [µs, a standard deviation]
 ```
 
 - Code: `core/diffraction/anisoStrain.ts` `isotropicStrainSigmaTof`.
