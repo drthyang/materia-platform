@@ -247,13 +247,12 @@ function powderExtras(
   bgType: BackgroundType,
 ): Pick<BundleOptions, "profile" | "backgroundCurve" | "backgroundAnchors"> {
   // An isotropic TOF Mustrain is the ∝d² Gaussian strain term: fold its
-  // σ_T² ≈ (difC·ε)²·d² into Sig-1, since neither file carries it separately
+  // σ_T² = (difC·ε)²·d² into Sig-1, since neither file carries it separately
   // here (ε is already dimensionless on the applied model).
   // Units: `a.mustrainIso` is ε (a pure number), so (difC·ε)² is in µs²/Å², the
   // unit of σ₁². The same fold from the ROW value (10⁶·ε) is in
-  // `tofShapeFromParams` below, hence its extra 10⁻⁶. The fold takes difC for
-  // dT/dd; the fit uses |dT/dd| (diffraction/anisoStrain.ts): equal when
-  // difA = difB = 0.
+  // `tofShapeFromParams` below, hence its extra 10⁻⁶. The fold is exact: the fit
+  // takes difC alone too (diffraction/anisoStrain.ts `isotropicStrainSigmaTof`).
   // An instrument file's profile goes back as it is used: its σ₁² untouched, its
   // Lorentzian X, Y, Z, and the sample's rows apart (tofSample).
   const tofProfile = a.tofProfile && a.tofFile
@@ -297,7 +296,7 @@ function powderExtras(
 
 /** Direct-call fallback (no derived `profile`): the refined TOF shape read off
  *  the parameter list by id (`tof_<key>`, see buildStructureRefinement), with an
- *  isotropic Mustrain folded into Sig-1 as σ_T² ≈ (difC·ε)²·d². */
+ *  isotropic Mustrain folded into Sig-1 as σ_T² = (difC·ε)²·d². */
 function tofShapeFromParams(
   params: readonly RefinementParameter[] | undefined,
   instrument: InstrumentParameters | undefined,

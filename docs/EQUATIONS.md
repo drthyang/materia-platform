@@ -432,7 +432,7 @@ GSAS, GSAS-II:  p = −αΔ + iαΓ/2        FullProf:  p = +αΔ + iαΓ/2     
 ```
 α = α₀ + α₁/d
 β = β₀ + β₁/d⁴ + β_q/d²
-σ² = σ₀² + σ₁²·d² + σ₂²·d⁴ + σ_q²·d  +  (|dT/dd|·ε·d)²
+σ² = σ₀² + σ₁²·d² + σ₂²·d⁴ + σ_q²·d  +  (|difC|·ε·d)²
 γ = X·d + Y·d² + Z  +  10⁻⁶·difC·d·M  +  10⁻⁴·difC·d²/S
 ```
 
@@ -455,14 +455,18 @@ GSAS, GSAS-II:  p = −αΔ + iαΓ/2        FullProf:  p = +αΔ + iαΓ/2     
   - The Gaussian term has no 10⁻⁶: `sampleGauss` on the applied model is
     already ε (the row × 10⁻⁶, converted in `core/workflow/apply.ts`). One
     function holds three sample rows in two conventions.
-- **|dT/dd| or difC.** The Gaussian strain term maps d to T with
-  |dT/dd| = |difC + 2·difA·d − difB/d²| (`core/diffraction/anisoStrain.ts`
-  `isotropicStrainSigmaTof`, `stephensStrainSigmaTof`). The Lorentzian strain
-  and size terms use difC, as GSAS-II's GetSampleSigGam does for all three.
-  Between |dT/dd| and difC, the relative difference is (2·difA·d − difB/d²)/difC: about 1 % on NOMAD
-  (difB = 0 in the 2023A file; 1 % at 2 Å in bank 4, up to 2 % at the longest
-  d of banks 1 and 2). The
-  planned change is under [Deferred](#deferred).
+- **difC alone, not dT/dd.** Every sample term goes from a width in d to µs
+  with difC: the Gaussian strain (`core/diffraction/anisoStrain.ts`
+  `isotropicStrainSigmaTof`, `stephensStrainSigmaTof`), the Lorentzian strain
+  and the size. GSAS-II's `GetSampleSigGam` does the same for all three
+  (`GSASIIstrMath.py`, the TOF branch: `Sgam = 1.e-4*difC*d**2/Size`,
+  `Mgam = 1.e-6*difC*d*Mustrain`, and for the Gaussian shares
+  `sig = (Sgam*(1.-Size;mx))**2+(Mgam*(1.-Mustrain;mx))**2` over 8 ln 2). The full derivative of the calibration,
+  dT/dd = difC + 2·difA·d − difB/d², is not used: it differs from difC by
+  (2·difA·d − difB/d²)/difC, about 1 % on NOMAD (difB = 0 in the 2023A file;
+  −0.9 % at 1.77 Å in bank 4, −1.6 % in bank 1 and +1.6 % in bank 2 at the
+  longest d of their windows), twice that in the variance. The Gaussian strain used |dT/dd| until 2026-11-30
+  ([report](./reports/2026-11-30-tof-gauss-strain-difc.md)).
 - Reference: GSAS-II `getTOFalpha`, `getTOFbeta`, `getTOFsig`, `getTOFgamma`,
   `GetSampleSigGam`; the FullProf manual.
 - Copies: `core/workflow/leBail.ts` `tofShapeAt` (α, β, σ² for the Le Bail
@@ -533,7 +537,7 @@ cos²ψ = (h·G*·t)² / [(h·G*·h)·(t·G*·t)]
 ```
 σ²(M) = Σ_{H+K+L=4} S_HKL·hᴴ·kᴷ·lᴸ,        M = 1/d²
 CW:   Γ_G(2θ) = 2√(2 ln 2)·d²·√(σ²(M))·tanθ        [radians; returned in degrees]
-TOF:  σ_T = |dT/dd|·½·d³·√(σ²(M))                   [µs, a standard deviation]
+TOF:  σ_T = |difC|·½·d³·√(σ²(M))                    [µs, a standard deviation]
 ```
 
 - Code: `core/diffraction/anisoStrain.ts` `quarticStrainInvariants` (the
@@ -542,24 +546,26 @@ TOF:  σ_T = |dT/dd|·½·d³·√(σ²(M))                   [µs, a standard d
 - Units: S_HKL in Å⁻⁴ as the rows hold them (no 10⁻⁶ factor in the code).
 - Reference: Stephens, J. Appl. Cryst. 32 (1999) 281; Popa, J. Appl. Cryst.
   31 (1998) 176.
-- The code uses |dT/dd| where GSAS-II uses difC; the relative difference is (2·difA·d − difB/d²)/difC: about 1 % on NOMAD
-  (difB = 0 in the 2023A file; 1 % at 2 Å in bank 4, up to 2 % at the longest
-  d of banks 1 and 2).
+- The factor from d to µs is difC alone, as for every TOF sample term
+  ([§9](#9-time-of-flight-peak-profile)). Only that factor is GSAS-II's:
+  GSAS-II's own generalized term is a FWHM, Lorentzian by default, with its
+  coefficients in another unit.
 - Test: `core/diffraction/anisoStrain.test.ts`,
   `core/workflow/tofMicrostrain.test.ts`.
 
 ### Isotropic microstrain (TOF)
 
 ```
-σ_T = |dT/dd|·ε·d = |difC + 2·difA·d − difB/d²|·ε·d        [µs, a standard deviation]
+σ_T = |difC|·ε·d        [µs, a standard deviation]
 ```
 
 - Code: `core/diffraction/anisoStrain.ts` `isotropicStrainSigmaTof`.
 - Units: ε a pure number, the standard deviation of Δd/d; see
   [§17](#17-one-name-two-units-mustrainiso).
-- The code uses |dT/dd| where GSAS-II uses difC; the relative difference is (2·difA·d − difB/d²)/difC: about 1 % on NOMAD
-  (difB = 0 in the 2023A file; 1 % at 2 Å in bank 4, up to 2 % at the longest
-  d of banks 1 and 2).
+- The factor from d to µs is difC alone, as GSAS-II's `GetSampleSigGam` has
+  it ([§9](#9-time-of-flight-peak-profile)). With ε the standard deviation of
+  the Gaussian share of GSAS-II's Mustrain M (ε = 10⁻⁶·M·(1 − mx)/2√(2 ln 2)),
+  σ_T² is GSAS-II's variance exactly.
 - Test: `core/workflow/tofMicrostrain.test.ts`.
 
 ## 11. Background
@@ -739,7 +745,6 @@ arithmetic order differs would change the last bit of a result.
 | --- | --- | --- |
 | Debye–Waller, isotropic and anisotropic (4 places) | `core/diffraction/structureFactor.ts` `debyeWaller`, `anisotropicDebyeWaller` | `core/diffraction/scKernel.ts` `scStructureFactors` (hot); `workers/gpuStructureFactor.ts` WGSL `debyeWaller` (hot); `workers/gpuMagneticStructureFactor.ts` WGSL `debyeWaller` (hot) |
 | TOF centre T(d) (6 places) | `core/diffraction/instrument.ts` `tofFromD` | same file `dFromTof` (Newton residual); `core/workflow/powder.ts` `buildTofFilePeaks`, `buildTofPeaks` (hot), `tofAt`; `core/workflow/leBail.ts` `dToX` |
-| dT/dd (3 places) | `core/diffraction/instrument.ts` `dFromTof` | `core/diffraction/anisoStrain.ts` `stephensStrainSigmaTof`, `isotropicStrainSigmaTof` |
 | Nuclear structure-factor sum (3 places) | `core/diffraction/structureFactor.ts` `nuclearStructureFactor` | `core/diffraction/scKernel.ts` (hot); `workers/gpuStructureFactor.ts` (hot) |
 | Cromer–Mann f0 (2 places) | `core/scattering/xray.ts` `xrayFormFactor` | `workers/gpuStructureFactor.ts` WGSL `scatter` (hot) |
 | ⟨j0⟩ (2 places) | `core/scattering/magnetic.ts` `magneticFormFactorJ0` | `workers/gpuMagneticStructureFactor.ts` (hot) |
@@ -844,11 +849,9 @@ Held until the TOF reflection-margin rule merges, because
   `tofAt`, `tofWidthInvalidAt` and `placePeaks`, with the explanation of the
   10⁻⁶ and 10⁻⁴ factors given in [§9](#9-time-of-flight-peak-profile);
 - the note on `mustrainIso` at its uses in `powder.ts`;
-- the Gaussian TOF strain. The owner decided on 2026-11-28 that
-  `isotropicStrainSigmaTof` and `stephensStrainSigmaTof` will use difC alone,
-  as GSAS-II does, in place of |dT/dd|. It is a code change in
-  `core/diffraction/anisoStrain.ts`, in a separate pull request; the size of
-  the change is given in [§9](#9-time-of-flight-peak-profile).
+- two comments in `powder.ts` (above `tofWidthsAt` and in `buildTofPeaks`)
+  that still write the Gaussian strain as |dT/dd|·ε·d. The functions they
+  point to use difC alone ([§9](#9-time-of-flight-peak-profile)).
 
 ## References not re-checked
 
@@ -862,6 +865,3 @@ were not checked against the source in this pass.
 - Abramowitz & Stegun item numbers 5.1.11, 5.1.22, 5.1.51 and Numerical
   Recipes §6.2, §6.3 (`core/diffraction/profile.ts`): as the code already
   cited them.
-- The statement that GSAS-II's `GetSampleSigGam` uses difC for all three TOF
-  sample terms: from the owner's note of 2026-11-28, not re-read in GSAS-II's
-  source here.

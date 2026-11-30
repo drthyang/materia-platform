@@ -438,7 +438,7 @@ const TOF_SAMPLE_GAUSS = "tofSampleGauss";
 export function withFixed(s: Session, changes: readonly { readonly id: string; readonly fixed: boolean }[]): Session {
   const fixed = new Map(changes.map((c) => [c.id, c.fixed]));
   // σ₁² of an instrument file and the sample's Gaussian microstrain widen every peak in proportion to d
-  // alike (exactly, when difA = difB = 0): never free together. Freeing one holds the other; freeing both
+  // exactly alike (the strain's variance is (difC·ε)²·d²): never free together. Freeing one holds the other; freeing both
   // in one call keeps the instrument's σ₁² held.
   const frees = (id: string): boolean => fixed.get(id) === false;
   const isFree = (id: string): boolean => s.powderParams.some((p) => p.id === id && !p.fixed && !p.expression);

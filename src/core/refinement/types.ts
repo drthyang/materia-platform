@@ -63,7 +63,7 @@ export type ParameterKind =
   | "mustrainPar"
   | "mustrainIso"
   // The sample's broadening beside an instrument file's TOF profile, each
-  // added to the instrument's term: a Gaussian microstrain (×10⁻⁶, σ = |dT/dd|·ε·d),
+  // added to the instrument's term: a Gaussian microstrain (×10⁻⁶, σ = difC·ε·d),
   // and GSAS-II's two Lorentzian sample terms, the microstrain (×10⁻⁶,
   // γ += 10⁻⁶·difC·d·M) and the size (µm, γ += 10⁻⁴·difC·d²/S).
   | "tofSampleGauss"

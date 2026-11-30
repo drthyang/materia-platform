@@ -41,6 +41,22 @@ release fixes bugs.
 
 ### Fixed
 
+- **The Gaussian microstrain on time of flight uses difC, as GSAS-II.** The
+  sample's Gaussian strain (the "mustrain, Gaussian" row beside an instrument
+  file, the isotropic Mustrain of the page's own TOF profile, and the
+  anisotropic Stephens terms) went from a width in d to microseconds with the
+  full derivative of the calibration, |difC + 2·difA·d − difB/d²|. GSAS-II's
+  sample terms use difC alone, and so do they now, like the Lorentzian strain
+  and the size already did. The term's variance changes by about
+  −2·(2·difA·d − difB/d²)/difC: with NOMAD's 2023A file, at the long-d end of
+  each bank's window, +3.3 % (bank 1), −3.1 % (bank 2), −0.4 % (bank 3),
+  +1.8 % (bank 4), +0.3 % (bank 5). Nothing changes where the Gaussian strain
+  is 0 (the NOMAD example) or the calibration is difC alone (the POWGEN
+  example). A saved project opens as before; one with a Gaussian strain on a
+  calibration with difA or difB recalculates within those sizes. The GSAS-II
+  export of the two strain rows as one Mustrain is now exact for any
+  calibration (`docs/reports/2026-11-30-tof-gauss-strain-difc.md`).
+
 - **A time-of-flight reflection list starts at the true one-support d, on
   broad profiles too.** Going down in d from the fit window's short-d edge,
   the list holds every reflection whose own peak support (20 peak widths)

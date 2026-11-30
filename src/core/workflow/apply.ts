@@ -70,7 +70,7 @@ export interface AppliedModel {
     readonly gamX: number; readonly gamY: number; readonly gamZ: number;
     /** Whose function evaluates the Lorentzian part. */
     readonly lorentzForm: "gsas" | "fullprof";
-    /** The sample's Gaussian microstrain ε (dimensionless): σ += |dT/dd|·ε·d in quadrature. */
+    /** The sample's Gaussian microstrain ε (dimensionless): σ += difC·ε·d in quadrature. */
     readonly sampleGauss: number;
     /** The sample's Lorentzian microstrain, GSAS-II's Mustrain (×10⁻⁶): γ += 10⁻⁶·difC·d·M. */
     readonly sampleLorentz: number;
@@ -112,7 +112,7 @@ export interface AppliedModel {
   readonly uniaxialStrain?: { readonly yPerp: number; readonly yPar: number; readonly axis: [number, number, number] };
   /**
    * Isotropic microstrain ε = Δd/d (dimensionless) for TOF, GSAS-II Mustrain.
-   * Adds σ_T = |dT/dd|·ε·d in quadrature to the TOF Gaussian variance. Present
+   * Adds σ_T = difC·ε·d in quadrature to the TOF Gaussian variance. Present
    * only when bound (a `mustrainIso` parameter, stored in µstrain, ×10⁻⁶).
    *
    * UNIT: this field is ε itself, a pure number (0.001 = 0.1 %), the quantity

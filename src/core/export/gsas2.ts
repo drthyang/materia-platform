@@ -200,7 +200,8 @@ export const GSAS2_CW_NO_SAMPLE_TERMS: Gsas2SampleTerms = { mustrain: 0, mustrai
  * fraction mx is a Lorentzian FWHM and (1 − mx) a Gaussian FWHM, so a
  * Lorentzian row M_L and a Gaussian row m_G (σ = 10⁻⁶·difC·d·m_G, FWHM
  * 2√(2 ln 2)·σ) are Mustrain = M_L + 2.3548·m_G with mx = M_L/Mustrain. Exact
- * when difA = difB = 0 (GSAS-II's sample terms use difC alone).
+ * for any calibration: the fit takes difC alone for both rows, as GSAS-II's
+ * sample terms do (diffraction/anisoStrain.ts `isotropicStrainSigmaTof`).
  */
 export function gsas2SampleTerms(sample: NonNullable<RefinedInstrumentProfile["tofSample"]>): Gsas2SampleTerms {
   const gaussianFwhm = 2 * Math.sqrt(2 * Math.LN2) * Math.max(sample.gauss, 0);
