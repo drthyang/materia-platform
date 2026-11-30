@@ -6,6 +6,10 @@
  * time-of-flight data with the back-to-back-exponential profile. `placePeaks`
  * factors out the abscissa placement + instrument profile so the magnetic path
  * (satellites at G±k) reuses the exact same positioning and resolution.
+ *
+ * The last section, `powderMeasurement`, is where a pattern is put together:
+ * the refinement problem, the drawn curves and the points that count all come
+ * from it. `buildPowderProblem` and `powderCurves` are thin callers of it.
  */
 
 import type { StructureModel } from "@/core/crystal/types";
@@ -421,6 +425,23 @@ export function dAtPosition(pattern: PowderPattern, applied: AppliedModel, x: nu
 }
 
 /**
+ * The position on the pattern's axis of a d-spacing (Å), with the applied
+ * calibration and zero; NaN where it has none. The inverse of `dAtPosition`.
+ *
+ *   time of flight:       T(d) = difC·d + difA·d² + difB/d + Zero        (µs; `tofAt`)
+ *   constant wavelength:  2θ(d) = 2·asin(λ/2d) + zero                    (degrees)
+ *   a d or Q axis:        d + zero,  2π/d + zero                         (Å, Å⁻¹)
+ *
+ * It is the axis position alone: the sample's position corrections
+ * (displacement, transparency), which `placePeaks` adds to a peak's centre,
+ * are not in it.
+ */
+function positionAtD(pattern: PowderPattern, applied: AppliedModel, d: number): number {
+  if (pattern.xUnit === "tof") return applied.tof ? tofAt(applied, d) : NaN;
+  return dToX(pattern, d) + applied.zeroShift;
+}
+
+/**
  * The two ends, on the pattern's axis, of the support of one reflection at d:
  * PEAK_WINDOW_FWHM widths each side of every peak placePeaks draws for it
  * (sub-peaks and a Kα₂ line included). Null where no peak is defined.
@@ -725,15 +746,11 @@ export function modelledFitRange(pattern: PowderPattern, applied: readonly Appli
     if (r.fittedFrom !== undefined && r.fittedFrom > from) from = r.fittedFrom;
   }
   if (!(from > 0) || applied.length === 0) return window;
-  const a = applied[0]!;
-  // The cut on the pattern's own axis: short d is low TOF and low d, high 2θ and high Q.
-  if (pattern.xUnit === "tof" || pattern.xUnit === "dSpacing") {
-    const cut = pattern.xUnit === "tof" ? (a.tof ? tofAt(a, from) : NaN) : from + a.zeroShift;
-    if (!Number.isFinite(cut)) return window;
-    return { ...(window ?? {}), min: Math.max(window?.min ?? -Infinity, cut) };
-  }
-  const cut = dToX(pattern, from) + a.zeroShift;
+  // The cut on the pattern's own axis (positionAtD, with the first phase's calibration and zero).
+  const cut = positionAtD(pattern, applied[0]!, from);
   if (!Number.isFinite(cut)) return window;
+  // Short d is low TOF and low d, high 2θ and high Q.
+  if (pattern.xUnit === "tof" || pattern.xUnit === "dSpacing") return { ...(window ?? {}), min: Math.max(window?.min ?? -Infinity, cut) };
   return { ...(window ?? {}), max: Math.min(window?.max ?? Infinity, cut) };
 }
 
@@ -1040,6 +1057,331 @@ export function startValues(parameters: readonly RefinementParameter[]): Record<
   return values;
 }
 
+// ── The powder pattern of a measurement ─────────────────────────────────────
+
+/** One crystal phase of a measurement: its structure, and the rows' bindings that act on it. */
+export interface MeasuredPhase {
+  readonly structure: StructureModel;
+  /**
+   * The bindings that act on this phase. The caller routes them, as before
+   * this module: a single phase takes every binding as given; each of several
+   * takes its own and the shared instrument rows (multiPhase.ts
+   * `phaseBindingsFor`).
+   */
+  readonly bindings: readonly ParameterBinding[];
+}
+
+/** What a powder measurement is made of. */
+export interface PowderMeasurementSpec {
+  /** The pattern: its points x_i, y_obs,i and σ_i, its axis and its radiation. */
+  readonly pattern: PowderPattern;
+  /** The phases that scatter into it, the primary first. Their peaks are summed in this order. */
+  readonly phases: readonly MeasuredPhase[];
+  /** The rows. Their values are the measurement's starting values. */
+  readonly parameters: readonly RefinementParameter[];
+  /** The peak shape, the Lorentz factor and the background basis. Default: Gaussian peaks. */
+  readonly profile?: PowderProfile;
+  /** Restraints: pseudo-observations after the pattern's points, each with its own weight 1/σ². */
+  readonly restraints?: readonly LinearRestraint[];
+  /** The fit window asked for, on the pattern's axis. Absent: the whole pattern. */
+  readonly window?: FitRange;
+  /**
+   * Offer the closed-form occupancy and B_iso Jacobian columns (one phase, no
+   * restraints). Only the single-phase builder asks for them: the multi-phase
+   * and the magnetic problems differentiate every row by finite differences,
+   * and the two Jacobians give a fit different last digits. Kept as it was.
+   */
+  readonly analyticColumns?: boolean;
+}
+
+/** The points of a pattern that count, at one set of values. */
+export interface ScoredPoints {
+  /**
+   * The window the points are weighted in: the fit window asked for, narrowed
+   * where a phase's reflection list stops short of it (`modelledFitRange`).
+   * Undefined: the whole pattern. A missing bound is the pattern's own end.
+   */
+  readonly window: FitRange | undefined;
+  /**
+   * w_i = 1/σ_i² for every point of the pattern (`powderPointWeights`): σ_i
+   * from the file, or √y_obs,i where the file gives none (1 at y_obs ≤ 0);
+   * zero on an excluded plateau and outside `window`. A point counts when its
+   * weight is positive.
+   */
+  readonly weights: Float64Array;
+}
+
+/**
+ * One powder pattern of a measurement: what is fitted, what is drawn and which points count.
+ *
+ * `values`, wherever it is an argument, is every row's value by its id, as
+ * `problem.calculate` takes them. A row left out is not filled in from the
+ * spec's rows (a tied row is the exception: its value is worked out from the
+ * rows its tie names). `startValues(parameters)`, with the changed values
+ * written over it, is the usual argument.
+ */
+export interface PowderMeasurement {
+  /**
+   * The refinement problem. Its weights are `scored` at the starting values.
+   * Its `calculate` is the pattern `curvesAt` draws, with two things of the
+   * fit's own: it first runs the check on the TOF peak widths
+   * (`createTofWidthGuard`), so it throws where a step leaves the model's
+   * domain; and it takes the GPU evaluator's |F|² when it is given them
+   * (`CalculateOptions.structureFactors`). The restraint rows follow the
+   * pattern's points. Built when first read.
+   */
+  readonly problem: RefinementProblem;
+  /**
+   * The calculated pattern at `values`, with the observed points, the
+   * background alone and the difference y_obs − y_calc. It is the fitted
+   * pattern: the same synthesis as `problem.calculate(values)`, bit for bit,
+   * when both sum the structure factors on the CPU. They part in two cases,
+   * both `calculate`'s: given the GPU evaluator's |F|² (single precision) it
+   * returns the pattern of those, which this never takes; and where the
+   * width check rejects the values it throws, while this still draws.
+   */
+  curvesAt(values: Readonly<Record<string, number>>): PowderCurves;
+  /**
+   * The points that count at `values`. The reflection list's validity limits
+   * can depend on the values (a TOF profile row), so the caller says which it
+   * means: the fit takes them at its starting values (`problem.weights`).
+   */
+  scored(values: Readonly<Record<string, number>>): ScoredPoints;
+  /** The d-spacing (Å) at a position on the pattern's axis, with the first phase's calibration and zero at `values` (`dAtPosition`). */
+  dAt(x: number, values: Readonly<Record<string, number>>): number;
+  /** The position on the pattern's axis of a d-spacing (Å), the inverse of `dAt` (`positionAtD`). */
+  xAt(d: number, values: Readonly<Record<string, number>>): number;
+  /**
+   * The background: its basis, and the interval [x_min, x_max] the basis is
+   * defined on (the Chebyshev t = −1 at x_min, +1 at x_max). The interval is
+   * the smallest and the largest x of all of the pattern's points, inside the
+   * fit window or not (core/diffraction/background.ts).
+   */
+  readonly background: { readonly basis: BackgroundType; readonly domain: { readonly min: number; readonly max: number } };
+}
+
+/**
+ * The closed-form Jacobian columns of one phase (roadmap F1.1), for the
+ * coupling-free nuclear structural kinds: site occupancy and isotropic B_iso,
+ * whose derivative flows purely through |F|² (peak centers and widths are
+ * unaffected). A column is the peaks-only synthesis of ∂I/∂p, as long as the
+ * pattern, so it is offered only without restraints, and only for a parameter
+ * driven by a single such binding: that makes the target site unambiguous and
+ * mirrors apply's last-write-wins site assignment exactly. Every other
+ * parameter returns null and stays on the finite-difference path.
+ */
+function occupancyAndBIsoColumns(
+  phase: MeasuredPhase,
+  pattern: PowderPattern,
+  parameters: readonly RefinementParameter[],
+  profile: PowderProfile,
+  applyLorentz: boolean,
+  xValues: readonly number[],
+  window: FitRange | undefined,
+): NonNullable<RefinementProblem["analyticColumns"]> {
+  const { structure, bindings } = phase;
+  return (freeParams, freeValues) => {
+    const values: Record<string, number> = {};
+    for (const p of parameters) values[p.id] = p.value;
+    for (let j = 0; j < freeParams.length; j++) values[freeParams[j]!.id] = freeValues[j]!;
+    const resolved = resolveTies(parameters, values);
+    const applied = applyParameters(structure, bindings, resolved);
+    const opts: ProfileOptions = {
+      shape: profile.shape,
+      ...(profile.eta !== undefined ? { eta: profile.eta } : {}),
+      ...(profile.backgroundType !== undefined ? { backgroundType: profile.backgroundType } : {}),
+      // Background is independent of occupancy/B_iso, so it is deliberately
+      // omitted here: the derivative is the peaks-only synthesis.
+    };
+    // Decide which columns are analytic before touching structure factors,
+    // so a request with no occupancy/B_iso free skips the whole pass.
+    // A parameter another one follows (a tie "= p") moves the follower's
+    // sites too, which its own bindings do not name: finite differences,
+    // which see the tie through calculate().
+    const followed = new Set(parameters.flatMap((q) => (q.expression ? tieReferences(q.expression) : [])));
+    const kindOf = (p: RefinementParameter): "occupancy" | "bIso" | null => {
+      if (followed.has(p.id)) return null;
+      const bs = bindings.filter((b) => b.parameterId === p.id);
+      if (bs.length === 0) return null;
+      // Analytic only when every binding is the same coupling-free kind on a
+      // named site (e.g. a shared-B ADP group); mixed/other kinds → FD.
+      const kind = bs[0]!.kind;
+      if (kind !== "occupancy" && kind !== "bIso") return null;
+      return bs.every((b) => b.kind === kind && b.targetKey) ? kind : null;
+    };
+    const kinds = freeParams.map(kindOf);
+    if (kinds.every((k) => k === null)) return kinds.map(() => null);
+    // One structure-factor pass shared by every analytic column.
+    const refl = derivativeReflections(applied, pattern, applyLorentz, window);
+    return freeParams.map((p, i) => {
+      const kind = kinds[i];
+      if (!kind) return null;
+      const labels = bindings.filter((b) => b.parameterId === p.id).map((b) => b.targetKey!);
+      const derivPeaks = nuclearDerivativeIntensities(refl, kind, labels);
+      return synthesizePattern(xValues, placePeaks(pattern, applied, derivPeaks), opts);
+    });
+  };
+}
+
+/**
+ * ONE POWDER PATTERN OF A MEASUREMENT: the pattern that is fitted, the curves
+ * that are drawn and the points that count, put together in one place.
+ *
+ * The calculated pattern, at every point x_i of the pattern:
+ *
+ *   y_calc(x_i) = b(x_i) + Σ_phases Σ_hkl I_hkl · Φ_hkl(x_i − x_hkl)
+ *
+ * - b(x): the background, in the basis `background.basis` on the interval
+ *   `background.domain` (core/diffraction/background.ts). Its coefficients
+ *   are shared rows: every phase's model carries the same ones.
+ * - I_hkl: the integrated intensity of a reflection, scale·m·Lp·P·|F|²
+ *   (core/diffraction/intensity.ts `powderPeakIntensities`).
+ * - Φ_hkl: the peak profile, of unit area, at the reflection's position x_hkl
+ *   on the pattern's axis (`placePeaks`; core/diffraction/profile.ts).
+ * - Each phase's list of hkl follows the fit window (`reflectionRange`).
+ * - It is one synthesis (`synthesizePattern`) of all the peaks on the
+ *   background, the phases in the order given. The order is part of the
+ *   result: a floating-point sum depends on it in the last bit.
+ *
+ * Units: x in the pattern's own unit (2θ in degrees, time of flight in µs, d
+ * in Å or Q in Å⁻¹); y_calc, b and I·Φ in the units of y_obs (counts).
+ *
+ * The points that count (`scored`): w_i = 1/σ_i², and w_i = 0 on an excluded
+ * plateau and outside the scored window, which is the fit window narrowed
+ * where a phase's reflection list stops short of it: no point is fitted where
+ * the model draws nothing. The agreement factors over those points are
+ * core/refinement/factors.ts's (R_wp = √[Σ w (y_obs − y_calc)² / Σ w·y_obs²];
+ * Toby, Powder Diffr. 21 (2006) 67).
+ *
+ * The same closure draws the curves and feeds the fit, so the pattern drawn
+ * at a set of values is the pattern fitted there, and `problem.weights` are
+ * the weights `scored` gives at the starting values. (The fit adds two things
+ * of its own, the width check and the GPU evaluator's structure factors:
+ * `PowderMeasurement.problem`.)
+ *
+ * The weights and the width check are made with `problem`, when it is first
+ * read: a reader that only draws does not pay for them.
+ */
+export function powderMeasurement(spec: PowderMeasurementSpec): PowderMeasurement {
+  const { pattern, phases, parameters } = spec;
+  const profile: PowderProfile = spec.profile ?? { shape: "gaussian" };
+  const restraints = spec.restraints ?? [];
+  const window = spec.window;
+  const applyLorentz = profile.lorentz ?? true;
+  const xValues = pattern.points.map((p) => p.x);
+  const background = { basis: profile.backgroundType ?? "chebyshev", domain: minMax(xValues) } as const;
+  // The instrument's rows are shared, so the first phase's model carries the calibration, the zero and the profile.
+  const first = phases[0];
+  // Per-phase cached peak builders (createPeakBuilder): a phase's structure factors are reused while none of ITS
+  // geometry rows moved, so a derivative column for one phase's cell leaves the other phases' peaks cached.
+  const builders = phases.map((phase) => ({ phase, peaksFor: createPeakBuilder(pattern, phase.bindings, applyLorentz, window) }));
+
+  const synthesisOptions = (coefficients: readonly number[]): ProfileOptions => ({
+    shape: profile.shape,
+    ...(profile.eta !== undefined ? { eta: profile.eta } : {}),
+    ...(profile.backgroundType !== undefined ? { backgroundType: profile.backgroundType } : {}),
+    ...(coefficients.length ? { background: coefficients } : {}),
+  });
+
+  /**
+   * The calculated pattern at resolved values, and the background coefficients it stands on (those of the last phase
+   * that carries any: the rows are shared, so every phase carries the same). `guard` is the fit's check on the TOF
+   * peak widths, run on the first phase's model; `injected` the GPU evaluator's |F|², which only a measurement of
+   * one phase takes (workers/gpuPowderEvaluator.ts batches one phase).
+   */
+  const patternAt = (
+    resolved: Readonly<Record<string, number>>,
+    guard?: (applied: AppliedModel) => void,
+    injected?: InjectedStructureFactors,
+  ): { yCalc: Float64Array; coefficients: readonly number[] } => {
+    let peaks: ProfilePeak[] = [];
+    let coefficients: readonly number[] = [];
+    for (let i = 0; i < builders.length; i++) {
+      const { phase, peaksFor } = builders[i]!;
+      const applied = applyParameters(phase.structure, phase.bindings, resolved);
+      if (i === 0 && guard) guard(applied);
+      if (builders.length === 1) peaks = peaksFor(applied, resolved, injected);
+      else for (const peak of peaksFor(applied, resolved)) peaks.push(peak);
+      if (applied.background.length) coefficients = applied.background;
+    }
+    return { yCalc: synthesizePattern(xValues, peaks, synthesisOptions(coefficients)), coefficients };
+  };
+
+  const scored = (values: Readonly<Record<string, number>>): ScoredPoints => {
+    const resolved = resolveTies(parameters, values);
+    const applied = phases.map((phase) => applyParameters(phase.structure, phase.bindings, resolved));
+    const scoredWindow = modelledFitRange(pattern, applied, window);
+    return { window: scoredWindow, weights: powderPointWeights(pattern, scoredWindow) };
+  };
+
+  const buildProblem = (): RefinementProblem => {
+    const dataLength = xValues.length;
+    const observations = Float64Array.from([...pattern.points.map((p) => p.yObs), ...restraints.map((r) => r.target)]);
+    const weights = new Float64Array(observations.length);
+    // The points are chosen once, at the starting values; the width guard keeps the list from shrinking under them.
+    weights.set(scored(startValues(parameters)).weights, 0);
+    for (let i = 0; i < restraints.length; i++) {
+      const sigma = Math.max(restraints[i]!.sigma, 1e-12);
+      weights[dataLength + i] = 1 / (sigma * sigma);
+    }
+    const widthGuard = first
+      ? createTofWidthGuard(pattern, parameters, first.bindings, (v) => applyParameters(first.structure, first.bindings, resolveTies(parameters, v)))
+      : undefined;
+
+    const calculate = (values: Readonly<Record<string, number>>, options?: CalculateOptions): Float64Array => {
+      const resolved = resolveTies(parameters, values);
+      const { yCalc } = patternAt(resolved, widthGuard, options?.structureFactors);
+      if (restraints.length === 0) return yCalc;
+      // A restraint's row: the value of its linear combination of the rows, Σ c_k·p_k, against its target.
+      const withRestraints = new Float64Array(yCalc.length + restraints.length);
+      withRestraints.set(yCalc, 0);
+      for (let i = 0; i < restraints.length; i++) {
+        const restraint = restraints[i]!;
+        let value = 0;
+        for (const term of restraint.terms) value += term.coefficient * (resolved[term.parameterId] ?? 0);
+        withRestraints[yCalc.length + i] = value;
+      }
+      return withRestraints;
+    };
+
+    const analyticColumns = spec.analyticColumns && first && phases.length === 1 && restraints.length === 0
+      ? occupancyAndBIsoColumns(first, pattern, parameters, profile, applyLorentz, xValues, window)
+      : undefined;
+
+    return { parameters, observations, weights, dataLength, calculate, ...(analyticColumns ? { analyticColumns } : {}) };
+  };
+
+  const curvesAt = (values: Readonly<Record<string, number>>): PowderCurves => {
+    const { yCalc, coefficients } = patternAt(resolveTies(parameters, values));
+    const yObs = pattern.points.map((p) => p.yObs);
+    const yBackground = xValues.map((x) => evaluateBackground(x, coefficients, background.basis, background.domain.min, background.domain.max));
+    const diff = yObs.map((o, i) => o - (yCalc[i] ?? 0));
+    return { x: [...xValues], yObs, yCalc: Array.from(yCalc), yBackground, diff };
+  };
+
+  const firstAt = (values: Readonly<Record<string, number>>): AppliedModel => {
+    if (!first) throw new Error("powderMeasurement: a measurement with no phase has no calibration to convert d with");
+    return applyParameters(first.structure, first.bindings, resolveTies(parameters, values));
+  };
+
+  let problem: RefinementProblem | null = null;
+  return {
+    get problem(): RefinementProblem {
+      return (problem ??= buildProblem());
+    },
+    curvesAt,
+    scored,
+    dAt: (x, values) => dAtPosition(pattern, firstAt(values), x),
+    xAt: (d, values) => positionAtD(pattern, firstAt(values), d),
+    background,
+  };
+}
+
+/**
+ * The refinement problem of one phase on one pattern: `powderMeasurement`'s,
+ * with every binding acting on the structure as given and the closed-form
+ * occupancy and B_iso columns offered.
+ */
 export function buildPowderProblem(
   structure: StructureModel,
   pattern: PowderPattern,
@@ -1049,98 +1391,7 @@ export function buildPowderProblem(
   restraints: readonly LinearRestraint[] = [],
   fitRange?: FitRange,
 ): RefinementProblem {
-  const xValues = pattern.points.map((p) => p.x);
-  const observations = Float64Array.from([...pattern.points.map((p) => p.yObs), ...restraints.map((r) => r.target)]);
-  const applyAt = (v: Readonly<Record<string, number>>): AppliedModel => applyParameters(structure, bindings, resolveTies(parameters, v));
-  const weights = new Float64Array(observations.length);
-  // No point is fitted where the reflection list stops short of it (a validity limit, reflectionRange).
-  weights.set(powderPointWeights(pattern, modelledFitRange(pattern, [applyAt(startValues(parameters))], fitRange)), 0);
-  for (let i = 0; i < restraints.length; i++) {
-    const sigma = Math.max(restraints[i]!.sigma, 1e-12);
-    weights[xValues.length + i] = 1 / (sigma * sigma);
-  }
-  const applyLorentz = profile.lorentz ?? true;
-  const peaksFor = createPeakBuilder(pattern, bindings, applyLorentz, fitRange);
-  const widthGuard = createTofWidthGuard(pattern, parameters, bindings, applyAt);
-
-  const calculate = (values: Readonly<Record<string, number>>, options?: CalculateOptions): Float64Array => {
-    const resolved = resolveTies(parameters, values);
-    const applied = applyParameters(structure, bindings, resolved);
-    widthGuard(applied);
-    const peaks = peaksFor(applied, resolved, options?.structureFactors);
-    const opts: ProfileOptions = {
-      shape: profile.shape,
-      ...(profile.eta !== undefined ? { eta: profile.eta } : {}),
-      ...(profile.backgroundType !== undefined ? { backgroundType: profile.backgroundType } : {}),
-      ...(applied.background.length ? { background: applied.background } : {}),
-    };
-    const yCalc = synthesizePattern(xValues, peaks, opts);
-    if (restraints.length === 0) return yCalc;
-    const withRestraints = new Float64Array(yCalc.length + restraints.length);
-    withRestraints.set(yCalc, 0);
-    for (let i = 0; i < restraints.length; i++) {
-      const restraint = restraints[i]!;
-      let value = 0;
-      for (const term of restraint.terms) value += term.coefficient * (resolved[term.parameterId] ?? 0);
-      withRestraints[yCalc.length + i] = value;
-    }
-    return withRestraints;
-  };
-
-  // Analytic Jacobian columns (roadmap F1.1) for the coupling-free nuclear
-  // structural kinds — site occupancy and isotropic B_iso — whose derivative
-  // flows purely through |F|² (peak centers and widths are unaffected). Offered
-  // only when there are no restraints (so a column's length is exactly the
-  // pattern) and only for a parameter driven by a single such binding — which
-  // makes the target site unambiguous and mirrors apply's last-write-wins site
-  // assignment exactly. Every other parameter returns null and stays on the
-  // finite-difference path.
-  const analyticColumns =
-    restraints.length === 0
-      ? (freeParams: readonly RefinementParameter[], freeValues: readonly number[]): (Float64Array | null)[] => {
-          const values: Record<string, number> = {};
-          for (const p of parameters) values[p.id] = p.value;
-          for (let j = 0; j < freeParams.length; j++) values[freeParams[j]!.id] = freeValues[j]!;
-          const resolved = resolveTies(parameters, values);
-          const applied = applyParameters(structure, bindings, resolved);
-          const opts: ProfileOptions = {
-            shape: profile.shape,
-            ...(profile.eta !== undefined ? { eta: profile.eta } : {}),
-            ...(profile.backgroundType !== undefined ? { backgroundType: profile.backgroundType } : {}),
-            // Background is independent of occupancy/B_iso, so it is deliberately
-            // omitted here: the derivative is the peaks-only synthesis.
-          };
-          // Decide which columns are analytic before touching structure factors,
-          // so a request with no occupancy/B_iso free skips the whole pass.
-          // A parameter another one follows (a tie "= p") moves the follower's
-          // sites too, which its own bindings do not name: finite differences,
-          // which see the tie through calculate().
-          const followed = new Set(parameters.flatMap((q) => (q.expression ? tieReferences(q.expression) : [])));
-          const kindOf = (p: RefinementParameter): "occupancy" | "bIso" | null => {
-            if (followed.has(p.id)) return null;
-            const bs = bindings.filter((b) => b.parameterId === p.id);
-            if (bs.length === 0) return null;
-            // Analytic only when every binding is the same coupling-free kind on a
-            // named site (e.g. a shared-B ADP group); mixed/other kinds → FD.
-            const kind = bs[0]!.kind;
-            if (kind !== "occupancy" && kind !== "bIso") return null;
-            return bs.every((b) => b.kind === kind && b.targetKey) ? kind : null;
-          };
-          const kinds = freeParams.map(kindOf);
-          if (kinds.every((k) => k === null)) return kinds.map(() => null);
-          // One structure-factor pass shared by every analytic column.
-          const refl = derivativeReflections(applied, pattern, applyLorentz, fitRange);
-          return freeParams.map((p, i) => {
-            const kind = kinds[i];
-            if (!kind) return null;
-            const labels = bindings.filter((b) => b.parameterId === p.id).map((b) => b.targetKey!);
-            const derivPeaks = nuclearDerivativeIntensities(refl, kind, labels);
-            return synthesizePattern(xValues, placePeaks(pattern, applied, derivPeaks), opts);
-          });
-        }
-      : undefined;
-
-  return { parameters, observations, weights, dataLength: xValues.length, calculate, ...(analyticColumns ? { analyticColumns } : {}) };
+  return powderMeasurement({ pattern, phases: [{ structure, bindings }], parameters, profile, restraints, ...(fitRange ? { window: fitRange } : {}), analyticColumns: true }).problem;
 }
 
 export interface PowderCurves {
@@ -1151,7 +1402,11 @@ export interface PowderCurves {
   readonly diff: number[];
 }
 
-/** Observed / calculated / difference curves for the current parameters. */
+/**
+ * Observed / calculated / difference curves for the current parameters: the
+ * measurement's pattern at the rows' own values (`powderMeasurement.curvesAt`).
+ * The list follows the window as the fit's does, so the curve drawn is the one fitted.
+ */
 export function powderCurves(
   structure: StructureModel,
   pattern: PowderPattern,
@@ -1160,18 +1415,5 @@ export function powderCurves(
   profile: PowderProfile = { shape: "gaussian" },
   fitRange?: FitRange,
 ): PowderCurves {
-  // The list follows the window as the fit's does, so the curve drawn is the one fitted.
-  const problem = buildPowderProblem(structure, pattern, parameters, bindings, profile, [], fitRange);
-  const values: Record<string, number> = {};
-  for (const p of parameters) values[p.id] = p.value;
-  const yCalc = problem.calculate(values);
-  const x = pattern.points.map((p) => p.x);
-  const yObs = pattern.points.map((p) => p.yObs);
-  const resolved = resolveTies(parameters, values);
-  const applied = applyParameters(structure, bindings, resolved);
-  const { min: xMin, max: xMax } = minMax(x);
-  const bgType = profile.backgroundType ?? "chebyshev";
-  const yBackground = x.map((xv) => evaluateBackground(xv, applied.background, bgType, xMin, xMax));
-  const diff = yObs.map((o, i) => o - (yCalc[i] ?? 0));
-  return { x, yObs, yCalc: Array.from(yCalc), yBackground, diff };
+  return powderMeasurement({ pattern, phases: [{ structure, bindings }], parameters, profile, ...(fitRange ? { window: fitRange } : {}) }).curvesAt(startValues(parameters));
 }
