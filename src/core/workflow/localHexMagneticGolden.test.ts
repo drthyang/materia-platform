@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import type { Vec3 } from "@/core/math/types";
 import { parseMagneticCif } from "@/parsers/cif";
 import { parseInstrumentParameters } from "@/parsers/instrument";
-import { dFromTof } from "@/core/diffraction/instrument";
 import { parseGsasHistogramPattern } from "@/parsers/gsasHistogram";
 import { allowedMomentDirections } from "@/core/magnetic/allowedMoments";
 import { buildMagneticModel } from "@/core/magnetic/momentModel";
@@ -12,6 +11,8 @@ import { buildPowderSpec } from "@/app/powderSpec";
 import { buildMagneticPowderProblem } from "@/core/workflow/magneticPowder";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { refine } from "@/core/refinement/engine";
+import { applyParameters } from "@/core/workflow/apply";
+import { dataDRange, tofWidthsAt } from "@/core/workflow/powder";
 import { dataExists, readData, LOCAL_DATA, LOCAL_REFERENCES } from "@/testSupport/data";
 import type { RefinementParameter } from "@/core/refinement/types";
 import type { StructureModel } from "@/core/crystal/types";
@@ -194,21 +195,20 @@ describe.skipIf(!hasData)("local hexagonal golden — moment refinement against 
     const profileKinds = new Set(["tofProfile", "mustrainIso", "tofSampleLorentz", "tofSampleSize", "tofSampleGauss"]);
     // The file was exported from a refined project: its X is what remained
     // beside that project's own (large) microstrain, so with GSAS-II's new-phase
-    // sample rows γ = X·d + Y·d² + Z + 10⁻⁶·difC·d·M + 10⁻⁴·difC·d²/S is below
-    // zero over the pattern. A negative γ counts as none and has no derivative:
-    // started there, the row cannot move. It starts at the smallest M for which
-    // γ ≥ 0 over the fit window (the size row held at its start), never below
-    // the new-phase value.
-    const row = (id: string): number => spec.params.find((p) => p.id === id)!.value;
-    const [gamX, gamY, gamZ, difC] = ["tof_gamX", "tof_gamY", "tof_gamZ", "tof_difC"].map(row) as [number, number, number, number];
-    const sizeRow = spec.params.find((p) => p.kind === "tofSampleSize");
+    // sample rows the Lorentzian width γ (powder.ts: tofWidthsAt) is below zero
+    // over the pattern. A negative γ counts as none and has no derivative:
+    // started there, the row cannot move. γ is linear in the Lorentzian
+    // microstrain M (+10⁻⁶·difC·d per unit), so the row starts at the smallest M
+    // for which γ ≥ 0 over the fit window, the other rows at their starts,
+    // never below the new-phase value.
     const lorentzRow = spec.params.find((p) => p.kind === "tofSampleLorentz")!;
-    if (inst.kind !== "tof") throw new Error("the .instprm should be TOF");
-    const lorentzStart = pattern.points.reduce((m, p) => {
-      const d = dFromTof(inst, p.x);
-      const rest = gamX * d + gamY * d * d + gamZ + (sizeRow && sizeRow.value > 0 ? (1e-4 * difC * d * d) / sizeRow.value : 0);
-      return Math.max(m, -rest / (1e-6 * difC * d));
-    }, lorentzRow.value);
+    const applied = applyParameters(structure, spec.bindings, Object.fromEntries(spec.params.map((p) => [p.id, p.value])));
+    const difC = applied.tof!.difC;
+    const { dMin, dMax } = dataDRange(pattern, applied);
+    const lorentzStart = Array.from({ length: 512 }, (_, i) => dMin * Math.pow(dMax / dMin, i / 511)).reduce(
+      (m, d) => Math.max(m, lorentzRow.value - tofWidthsAt(applied, d).gammaAsGiven / (1e-6 * difC * d)),
+      lorentzRow.value,
+    );
     expect(lorentzStart).toBeGreaterThan(lorentzRow.value); // the case this start is for
     const wrOf = (params: RefinementParameter[]): { wr: number; values: Record<string, number>; esd?: Record<string, number> } => {
       // Staged internally: scale + background before profile (see the Mn3Ga
@@ -273,7 +273,8 @@ describe.skipIf(!hasData)("local hexagonal golden — moment refinement against 
     const m = Math.abs(fit.values[momentId] ?? 0);
     expect(m).toBeGreaterThan(REF!.momentRange[0]);
     expect(m).toBeLessThan(REF!.momentRange[1]);
-    // And it agrees with GSAS-II's converged moment within two of its esds.
+    // And it agrees with GSAS-II's converged moment within two of its esds
+    // (a gate that tightens with the esd, beside the fixed range above).
     expect(Math.abs(m - gpx.moment)).toBeLessThanOrEqual(2 * (fit.esd?.[momentId] ?? NaN));
 
     // Both co-located species carry the same tied moment ∥ c.
