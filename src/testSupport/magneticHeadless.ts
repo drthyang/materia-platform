@@ -65,14 +65,14 @@ export function magneticStepOn(
     if (last && last.session === s && last.window?.min === window?.min && last.window?.max === window?.max) return last.inputs;
     const viewOnly = s.pattern.xUnit === "tof" && s.powderProfile.shape !== "tof";
     // A list past the engine's limit (app/reflectionLimit.ts): no calculated curve, so no residual and no baseline, as the workbench
-    // gives; the residual peaks read the whole pattern, whatever the window.
+    // gives; the residual peaks are read off the whole pattern's curves and kept inside the window.
     const over = pageReflectionLimit(s, window) !== null;
     const wholeOver = window ? pageReflectionLimit(s, null) !== null : over;
     const next: StepInputs = {
       // The panel works on the refined phase (the moments fit re-applies the rows onto the loaded one).
       structure: refinedPhasesOf(s)[0]!,
-      residualPeaks: wholeOver ? [] : residualPeaksOf(s, opts.instrument),
-      ...(magneticApplied(s) && !wholeOver ? { nuclearResidualPeaks: residualPeaksOf(s, opts.instrument, [], { nuclearOnly: true }) } : {}),
+      residualPeaks: wholeOver ? [] : residualPeaksOf(s, opts.instrument, [], { window }),
+      ...(magneticApplied(s) && !wholeOver ? { nuclearResidualPeaks: residualPeaksOf(s, opts.instrument, [], { nuclearOnly: true, window }) } : {}),
       applied: appliedView(s),
       // A view-only TOF page, which the compute client does not refine, fits in this thread.
       fit: powderMomentFit(viewOnly ? null : opts.client ?? null, s, window),

@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { bundledSession } from "@/app/powderSession";
 import { gata4se8NomadExample } from "@/examples/gata4se8Nomad";
 import { curvesGoodnessOfFit, observationsIn, powderPageCurves, snapshotHolds, snapshotOf, weightedR, withFixed, withPattern, type PowderPage } from "@/app/powderPage";
-import { sessionPort } from "@/testSupport/agentHeadless";
+import { executor, fakeHost, sessionPort } from "@/testSupport/agentHeadless";
+import { residualPeaksOf } from "@/app/powderPage";
 import { createHash } from "node:crypto";
 import { currentDataBank, dataBanksOf, dataBankOptions } from "@/app/bankChoice";
 import { followsInstrument, landData } from "@/app/bankKeep";
@@ -189,5 +190,36 @@ describe("the bundled GaTa₄Se₈ NOMAD example", () => {
       .sort((p, q) => Math.abs(p - a0) - Math.abs(q - a0))[0]!;
     expect(Math.abs(entering - a0)).toBeLessThan(0.02);
     expect(Math.abs(stepAt(entering))).toBeLessThan(0.1);
+  }, 120_000);
+
+  // The window ends at 17067.65 µs, below the long-TOF saw-tooth whose largest tooth (d 1.915 Å, about 17280 µs, 8.9σ over
+  // the background fitted to the window's end) is no Bragg line. Outside the window the model is not fitted: its residual
+  // there steers neither the magnetic step's k-search nor the method the Agent reads.
+  it("the residual outside the window starts no magnetic analysis: the peaks are the window's, the method stays Rietveld", async () => {
+    const whole = residualPeaksOf(session, demo.instrument);
+    expect(whole.some((p) => Math.abs(p.d - 1.915) < 0.002)).toBe(true);
+    const inWindow = residualPeaksOf(session, demo.instrument, [], { window: demo.fitRange });
+    expect(inWindow.some((p) => Math.abs(p.d - 1.915) < 0.002)).toBe(false);
+    expect(inWindow.every((p) => p.d > 0.331 && p.d < 1.892)).toBe(true);
+    // A pick of the user's stands outside the window.
+    expect(residualPeaksOf(session, demo.instrument, [1.9154], { window: demo.fitRange }).some((p) => p.manual && Math.abs(p.d - 1.9154) < 1e-9)).toBe(true);
+    const sp = sessionPort(session, demo.instrument, { instrumentOnPage: true });
+    sp.port.setFitRange(demo.fitRange);
+    const { ex } = executor(fakeHost(sp.port).host);
+    const state = JSON.parse((await ex.run("get_state", {})).text);
+    expect(state.method.skill).toBe("my-rietveld-workflow");
+    expect(state.magneticStep).toBeUndefined();
+  }, 60_000);
+
+  // The Lorentzian microstrain rests on its lower bound (the instrument file's long-TOF profile: docs/LIMITATIONS.md).
+  it("diagnose_fit says the Lorentzian microstrain is on its bound, and that freeing it again cannot take up the misfit", async () => {
+    const sp = sessionPort(session, demo.instrument, { instrumentOnPage: true });
+    sp.port.setFitRange(demo.fitRange);
+    await sp.port.refine();
+    const { ex } = executor(fakeHost(sp.port).host);
+    const dx = JSON.parse((await ex.run("diagnose_fit", {})).text);
+    const shape = dx.causes.find((c: { cause: string }) => c.cause === "peak-shape");
+    expect(shape.action).toContain("tofSampleLorentz is on its lower bound (0): the fit wants less Lorentzian width than the instrument file already gives, so freeing it again takes up none of this misfit; that points to the calibration.");
+    expect(shape.action).not.toContain("tofSampleSize is on its lower bound");
   }, 120_000);
 });

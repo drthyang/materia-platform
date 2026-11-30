@@ -68,6 +68,18 @@ release fixes bugs.
 
 ### Fixed
 
+- **The magnetic step's residual peaks are the fit window's.** They were read
+  over the whole pattern, where outside the window the calculated curve is an
+  extrapolation the fit never saw. On the NOMAD example a long-TOF tooth at
+  d 1.915 Å (17280 µs, outside the window) was taken as a magnetic peak, and
+  `get_state` sent the Agent to the magnetic-analysis skill. A peak the user
+  picks by hand still counts wherever it is.
+- **`diagnose_fit` says when a sample's Lorentzian row is on its lower
+  bound.** Beside an instrument file's TOF profile, the advice on a
+  peak-shape misfit was to free the sample's Lorentzian rows even when one
+  already sat at 0. Now it says the row is on its bound, that freeing it again
+  cannot take up the misfit, and that the misfit points to the calibration.
+
 - **The Gaussian microstrain on time of flight uses difC, as GSAS-II.** The
   sample's Gaussian strain (the "mustrain, Gaussian" row beside an instrument
   file, the isotropic Mustrain of the page's own TOF profile, and the
