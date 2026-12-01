@@ -81,6 +81,16 @@ release fixes bugs.
   (docs/VALIDATION.md, "GPU acceleration precision"); turn the chip off for
   numbers to quote.
 
+- **A fit run again at its minimum no longer tries steps that can only gain
+  round-off.** Each cycle tried up to 15 steps, every one a whole pattern, even
+  where the step was predicted to lower χ² by less than χ²'s own round-off. On
+  the NOMAD example that was 23 patterns (6 s on the page's own thread) for a
+  fit that moved nothing: 54 evaluations where 21 do. A step predicted to gain
+  less than 1e-12 of χ² is no longer evaluated, unless a shift limit, a bound or
+  a pending cap shortened it. On the fits compared, the values of a fit that
+  stops here differ by at most 1.2e-5 esd, and a fit that starts away from its
+  minimum takes the same steps to the same numbers.
+
 - **The magnetic step's residual peaks are the fit window's.** They were read
   over the whole pattern, where outside the window the calculated curve is an
   extrapolation the fit never saw. On the NOMAD example a long-TOF tooth at
