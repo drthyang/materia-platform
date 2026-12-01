@@ -1271,11 +1271,22 @@ function occupancyAndBIsoColumns(
  * whole pattern's on the NOMAD example). A profile is keyed by every number it
  * depends on, so a shared one is the one that would be computed, bit for bit.
  * Points are never changed in place; another list has its own array.
+ *
+ * Only the latest list's array is remembered, and only while the list lives:
+ * the profiles live as long as the array, up to 96 MB, and the step History
+ * keeps every earlier session with its own points. Remembering them all kept
+ * 40–80 MB for each pattern the History held (five: 239 MB).
  */
 const abscissae = new WeakMap<readonly PowderPoint[], readonly number[]>();
+let latestPoints: WeakRef<readonly PowderPoint[]> | null = null;
 function abscissaOf(pattern: PowderPattern): readonly number[] {
-  let x = abscissae.get(pattern.points);
-  if (!x) abscissae.set(pattern.points, (x = pattern.points.map((p) => p.x)));
+  const points = pattern.points;
+  let x = abscissae.get(points);
+  if (x) return x;
+  const earlier = latestPoints?.deref();
+  if (earlier) abscissae.delete(earlier);
+  abscissae.set(points, (x = points.map((p) => p.x)));
+  latestPoints = new WeakRef(points);
   return x;
 }
 

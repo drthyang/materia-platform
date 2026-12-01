@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { bundledSession } from "@/app/powderSession";
 import { powderPageCurves } from "@/app/powderPage";
 import { gata4se8NomadExample } from "@/examples/gata4se8Nomad";
@@ -24,9 +24,24 @@ describe("measurements of the same points share their unit profiles", () => {
   // Windows that list different reflections, in the order that shares most and least.
   const windows = [demo.fitRange, undefined, { min: 5000, max: 12000 }, demo.fitRange] as const;
 
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
+  /**
+   * The work of drawing a session's curves, as calls of Math.exp: millions, so
+   * they are counted and not recorded (a vitest spy keeps every call, gigabytes).
+   */
+  const work = (s: Session): number => {
+    const exp = Math.exp;
+    let n = 0;
+    Math.exp = (x) => {
+      n++;
+      return exp(x);
+    };
+    try {
+      powderPageCurves(s, demo.fitRange);
+    } finally {
+      Math.exp = exp;
+    }
+    return n;
+  };
 
   it("changes no value: each edit and each window is bit for bit the curve of unshared points", () => {
     const steps: [string, Session][] = [["as opened", session]];
@@ -45,20 +60,24 @@ describe("measurements of the same points share their unit profiles", () => {
 
   it("does share: an edit that moves no peak costs a small part of the first drawing's work", () => {
     const s = apart(session);
-    const exp = vi.spyOn(Math, "exp");
-    powderPageCurves(s, demo.fitRange);
-    const first = exp.mock.calls.length;
-    exp.mockClear();
-    powderPageCurves(set(s, "scale", (v) => v * 1.01), demo.fitRange);
-    const edited = exp.mock.calls.length;
+    const first = work(s);
+    const edited = work(set(s, "scale", (v) => v * 1.01));
     expect(first).toBeGreaterThan(1e6);
     expect(edited).toBeLessThan(first / 50);
   }, 120_000);
 
+  it("keeps the latest points' profiles only: the History's earlier patterns hold none", () => {
+    // Each kept 40–80 MB when all were remembered. Drawn again after another pattern, the first is computed anew.
+    const first = apart(session);
+    const second = apart(session);
+    const anew = work(first);
+    expect(work(first)).toBeLessThan(anew / 50);
+    expect(work(second)).toBe(anew);
+    expect(work(first)).toBe(anew);
+  }, 120_000);
+
   it("shares nothing between two lists of points, though their values are equal", () => {
     powderPageCurves(session, demo.fitRange);
-    const exp = vi.spyOn(Math, "exp");
-    powderPageCurves(apart(session), demo.fitRange);
-    expect(exp.mock.calls.length).toBeGreaterThan(1e6);
+    expect(work(apart(session))).toBeGreaterThan(1e6);
   }, 120_000);
 });

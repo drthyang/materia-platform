@@ -102,7 +102,8 @@ release fixes bugs.
   them. On the NOMAD example an edit that moves no peak (a scale, a background
   term, a B, a tick) takes about 0.04 s where it took 0.5 s; one that moves the
   cell still computes them. Every curve is the same, bit for bit. The page keeps
-  up to 96 MB of profiles while a pattern is open.
+  the profiles of the latest data points only, up to 96 MB (41 MB on the NOMAD
+  example); patterns the step History holds keep none.
 
 - **The magnetic step's residual peaks are the fit window's.** They were read
   over the whole pattern, where outside the window the calculated curve is an
