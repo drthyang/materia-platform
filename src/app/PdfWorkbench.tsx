@@ -59,6 +59,7 @@ import { structureCardText } from "@/app/ui/structureCard";
 import { WorkbenchPlot } from "@/app/ui/WorkbenchPlot";
 import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
 import { downloadBlob, downloadText } from "@/app/download";
+import { guardExport } from "@/app/exportGuard";
 import { zipStore } from "@/core/export/zip";
 import { structureToCif, magneticStructureToMcif } from "@/core/export/cif";
 import { motifChoice, type MotifChoice } from "@/app/forMotif";
@@ -87,7 +88,7 @@ function rwInk(rw: number): string {
   return color.warnInk;
 }
 
-export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructure = false, client, step = 0, onStep, onMagneticPresent, exportsRef, onLoadData, onLoadCif, onAddPhase, onRemovePhase, presetValues, presetFitRange, restore, stepHistory, agentLink }: {
+export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructure = false, client, step = 0, onStep, onMagneticPresent, onNotice, exportsRef, onLoadData, onLoadCif, onAddPhase, onRemovePhase, presetValues, presetFitRange, restore, stepHistory, agentLink }: {
   structure: StructureModel;
   pattern: PdfPattern;
   /** Active workflow step (0 = refinement, 1 = magnetic PDF analysis). */
@@ -96,6 +97,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   /** Report whether an mPDF spin model is part of the fit, so the shell's header
    *  can light the Magnetic chip from the nuclear page. */
   onMagneticPresent?: (present: boolean) => void;
+  /** Say a one-line notice in the shell's notice bar (an export the exporter refused). */
+  onNotice?: (text: string) => void;
   /** Additional crystallographic phases (multi-phase G(r) sum). */
   extraPhases?: readonly StructureModel[];
   /** True once the user replaced the bundled structure — the load button then
@@ -651,6 +654,11 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     }
   }
 
+  /** A refused export from a button on this page, said in the shell's notice bar (exportGuard.ts). */
+  function reportExportStopped(text: string): void {
+    onNotice?.(text);
+  }
+
   /** The modes in force as an ISODISTORT mode CIF (modeCifOf), downloaded. */
   function exportModeCif(): void {
     const out = modeCifOf(modelRef.current);
@@ -803,6 +811,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
       downloadBlob(`${base}_pdfgui.zip`, zipStore(entries), "application/zip");
     } catch (e) {
       console.error(`[status] PDFgui / diffpy-CMI bundle failed: ${e instanceof Error ? e.message : String(e)}`);
+      throw e; // the shell's Export menu says it in the notice bar
     }
   };
   // The project snapshot reads the live state through a ref (like the exports
@@ -1140,7 +1149,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
                       return {
                         label: kind,
                         title: `Download ${viewStructure.name || viewStructure.id} as ${kind} — refined cell and sites${kind === "mCIF" ? " and moments" : ""}, with esds`,
-                        run: () => exportPhaseCifRef.current(viewStructure, shown.id, mag),
+                        run: guardExport(() => exportPhaseCifRef.current(viewStructure, shown.id, mag), reportExportStopped),
                       };
                     })()]}
                   />
@@ -1160,7 +1169,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
                     arrows={arrows}
                     onArrows={setArrows}
                     onOpenSubgroups={() => setViewTab("subgroups")}
-                    {...(modeCifAvailable ? { onExportModeCif: exportModeCif } : {})}
+                    {...(modeCifAvailable ? { onExportModeCif: guardExport(exportModeCif, reportExportStopped) } : {})}
                     onLoadParentCif={(file) => void onLoadParentCif(file)}
                     onLoadModeCif={(file) => void onLoadModeCif(file)}
                     busy={busy}
@@ -1203,7 +1212,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
               onStartChange={(id, patch) => setModel((m) => withBoxcarStart(m, id, patch))}
               onStartReset={() => setModel((m) => withBoxcarStartReset(m))}
               labels={new Map(params.map((p) => [p.id, p.label]))}
-              onExportCsv={exportBoxcarCsv}
+              onExportCsv={guardExport(exportBoxcarCsv, reportExportStopped)}
               onAdoptStep={adoptBoxcarStep}
             />
           ) : viewTab === "posterior" ? (
@@ -1393,6 +1402,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
           </p>
         </div>
         <KSearchPanel
+          onNotice={reportExportStopped}
           structure={magneticStructure}
           magneticFit={magneticFit}
           // "Apply" is a PREVIEW: the model's own moment values drive the spin

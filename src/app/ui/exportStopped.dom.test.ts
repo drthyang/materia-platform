@@ -15,6 +15,7 @@ import { createRoot, type Root } from "react-dom/client";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PowderPattern } from "@/core/diffraction/types";
 import { buildSpaceGroup } from "@/core/crystal/spaceGroups";
+import { parseSymmetryOperation } from "@/core/crystal/symmetry";
 import { emptyPage, withPattern, withStructure } from "@/app/powderPage";
 import { PowderWorkbench } from "@/app/PowderWorkbench";
 import { WorkbenchErrorBoundary } from "@/app/ui/WorkbenchErrorBoundary";
@@ -35,7 +36,20 @@ vi.mock("@/core/export/bundle", async (original) => {
     },
   };
 });
-vi.mock("@/app/download", async (original) => ({ ...(await original<typeof import("@/app/download")>()), downloadBlob }));
+// The CIF writer, real but for a refusal on demand, for the header's other items (App.tsx guards every one).
+const cifRefusal = vi.hoisted(() => ({ message: null as string | null }));
+vi.mock("@/core/export/cif", async (original) => {
+  const real = await original<typeof import("@/core/export/cif")>();
+  return {
+    ...real,
+    structureToCif: (...args: Parameters<typeof real.structureToCif>) => {
+      if (cifRefusal.message !== null) throw new Error(cifRefusal.message);
+      return real.structureToCif(...args);
+    },
+  };
+});
+const downloadText = vi.hoisted(() => vi.fn());
+vi.mock("@/app/download", async (original) => ({ ...(await original<typeof import("@/app/download")>()), downloadBlob, downloadText }));
 
 vi.setConfig({ testTimeout: 120_000 });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -64,15 +78,17 @@ afterEach(() => {
   root = null;
   host = null;
   refusal.message = null;
+  cifRefusal.message = null;
   downloadBlob.mockClear();
+  downloadText.mockClear();
 });
 
 const exportsRef: EngineExportsRef = { current: null };
 const status: string[] = [];
 
 /** The shell's mount, with its notice bar (App.tsx: `notice` in a role="alert" line with a Dismiss button). */
-function Shell(): ReactElement {
-  const [page, setPage] = useState(() => withPattern(withStructure(emptyPage(), structure), pattern));
+function Shell({ model = structure }: { readonly model?: StructureModel }): ReactElement {
+  const [page, setPage] = useState(() => withPattern(withStructure(emptyPage(), model), pattern));
   const [client] = useState(() => new ComputeClient());
   const [notice, setNotice] = useState<string | null>(null);
   return createElement("div", null,
@@ -125,6 +141,58 @@ describe("an export the exporter refuses", () => {
       expect(downloadBlob.mock.calls[0]![0]).toBe(`MnO_${menu === "gsas2Bundle" ? "gsas2" : "fullprof"}.zip`);
     });
   }
+
+  it("FullProf, the exporter's own refusal: a phase whose operations no tabulated symbol reproduces", async () => {
+    // A CIF with only a symop loop reaches this (export/fullprof.ts pcrSpaceGroupSymbol); nothing mocked.
+    const shifted = ["x,y,z", "-x+1/2,-y,-z"].map(parseSymmetryOperation);
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => root!.render(createElement(Shell, { model: { ...structure, spaceGroup: { operations: shifted } } })));
+    expect(button("Refine")).toBeDefined();
+    status.length = 0;
+    await act(async () => { expect(() => exportsRef.current!.fullprofBundle!()).not.toThrow(); });
+    expect(notice()).toBe(
+      "Export stopped: FullProf export: phase \"MnO\" has 2 symmetry operations, no space-group symbol, and they are none of the tabulated settings, so no symbol reproduces them.",
+    );
+    expect(downloadBlob).not.toHaveBeenCalled();
+    expect(boundary()).toEqual([]);
+    expect(button("Refine")).toBeDefined();
+    // The same model is one GSAS-II takes (it writes the operations): that export still goes through.
+    await act(async () => { exportsRef.current!.gsas2Bundle!(); });
+    expect(downloadBlob).toHaveBeenCalledTimes(1);
+  });
+
+  it("the app itself: Export ▾ → CIF, refused, shows the notice; the next CIF downloads", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("no network in this test"))));
+    try {
+      host = document.createElement("div");
+      document.body.appendChild(host);
+      root = createRoot(host);
+      await act(async () => root!.render(createElement(App)));
+      const click = async (find: (b: HTMLButtonElement) => boolean): Promise<void> => {
+        const b = [...host!.querySelectorAll("button")].find(find);
+        expect(b).toBeDefined();
+        await act(async () => b!.click());
+      };
+      await click((b) => (b.textContent ?? "").includes("Mn₃Ga neutron TOF"));
+      expect(button("Refine")).toBeDefined();
+      cifRefusal.message = "CIF writer refused this model";
+      await click((b) => b.textContent?.trim() === "Export ▾");
+      await click((b) => b.textContent?.trim() === "CIF");
+      const alerts = [...host.querySelectorAll("[role=alert]")];
+      expect(alerts.map((a) => a.querySelector("span")?.textContent)).toEqual(["Export stopped: CIF writer refused this model"]);
+      expect(downloadText).not.toHaveBeenCalled();
+      expect(button("Refine")).toBeDefined();
+      cifRefusal.message = null;
+      await click((b) => b.textContent?.trim() === "Export ▾");
+      await click((b) => b.textContent?.trim() === "CIF");
+      expect(downloadText).toHaveBeenCalledTimes(1);
+      expect(downloadText.mock.calls[0]![0]).toMatch(/\.cif$/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("the app itself: Export ▾ → GSAS-II bundle on the bundled demo shows the notice, which Dismiss clears", async () => {
     // The shell offline: its Copilot panel looks for a local model server on mount.

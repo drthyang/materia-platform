@@ -19,6 +19,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { downloadText, downloadBlob } from "@/app/download";
+import { guardExport, runExport } from "@/app/exportGuard";
 import type { HistoryBinding } from "@/app/historyBinding";
 import { refinementBundle, type RefinementBundleOptions } from "@/core/export/bundle";
 import { zipStore } from "@/core/export/zip";
@@ -1145,7 +1146,7 @@ export function PowderWorkbench({
       title: magnetic
         ? `Download ${name} as mCIF — refined cell and sites (with esds) plus the magnetic moment loop`
         : `Download ${name} as CIF — refined cell and sites, with esds`,
-      run: () => exportPhaseCif(target, isPrimary),
+      run: guardExport(() => exportPhaseCif(target, isPrimary), reportExportStopped),
     };
   }
 
@@ -1153,13 +1154,12 @@ export function PowderWorkbench({
   // that refuses the model (a GSAS-II sample term that is not a finite number; a FullProf space group with no
   // symbol) throws: the person is told in the notice bar, where the click would otherwise do nothing.
   function exportBundle(target: "fullprof" | "gsas2"): void {
-    try {
-      writeBundle(target);
-    } catch (e) {
-      const text = `Export stopped: ${e instanceof Error ? e.message : String(e)}`;
-      setMessage(text);
-      onNotice?.(text);
-    }
+    runExport(() => writeBundle(target), reportExportStopped);
+  }
+  /** A refused export, said where the person looks: the page's status line and the shell's notice bar. */
+  function reportExportStopped(text: string): void {
+    setMessage(text);
+    onNotice?.(text);
   }
 
   // A one-click cross-check bundle (.zip) for an established package: the refined
@@ -2084,6 +2084,7 @@ export function PowderWorkbench({
             </div>
             <KSearchPanel
               key={structureGeneration}
+              onNotice={reportExportStopped}
               structure={refinedStructure}
               residualPeaks={residualPeaks}
               {...(nuclearResidualPeaks ? { nuclearResidualPeaks } : {})}

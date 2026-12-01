@@ -54,6 +54,7 @@ import { magneticIonCandidates } from "@/core/magnetic/magneticIons";
 import { expandStructureToSupercell, buildModulatedMomentModel, mergeToMagneticSupercell, type ModulatedIon } from "@/core/magnetic/magneticSupercell";
 import type { MomentDegeneracy } from "@/core/magnetic/canonicalize";
 import { downloadText } from "@/app/download";
+import { guardExport } from "@/app/exportGuard";
 import { reportHtml, type ReportInput } from "@/core/export/report";
 import { singleCrystalCifText, reportFileName, type MagneticExploration } from "@/app/reportInputs";
 import { card as themeCard, color, mono, fz, uppercaseLabel, secondaryButton, space } from "@/app/theme";
@@ -85,7 +86,7 @@ function r1Ink(r1: number): string {
  *  QualityPlots' FobsFcalc so a click there highlights the matching list row). */
 type Selection = { hkl: string; kind: ReflectionObsCalc["kind"]; phaseId?: string };
 
-export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, magneticDataset, client, step, onStep, onMagneticPresent, instrumentProbe, exportsRef, onLoadData, onLoadMagneticData, onLoadCif, restore, structureFileNotes, structureFileName, stepHistory, agentLink }: {
+export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, magneticDataset, client, step, onStep, onMagneticPresent, onNotice, instrumentProbe, exportsRef, onLoadData, onLoadMagneticData, onLoadCif, restore, structureFileNotes, structureFileName, stepHistory, agentLink }: {
   structure: StructureModel;
   /** A SHELX .ins/.res loaded as the structure: its refinement instructions in a few lines (TWIN, BASF, EXTI, WGHT, FVAR, the hydrogens' U), for the Agent to read. */
   structureFileNotes?: readonly string[];
@@ -105,6 +106,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   /** Report whether the model currently carries magnetic moments, so the shell's
    *  header can light the Magnetic chip from the F² page. */
   onMagneticPresent?: (present: boolean) => void;
+  /** Say a one-line notice in the shell's notice bar (an export the exporter refused). */
+  onNotice?: (text: string) => void;
   /** Radiation of the loaded instrument, if any — seeds the probe default so a
    *  loaded X-ray instrument selects X-ray scattering without the user asking. */
   instrumentProbe?: "xray" | "neutron";
@@ -734,7 +737,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
       </button>
       <button
         style={{ ...secondaryButton, padding: "7px 13px" }}
-        onClick={exportCif}
+        onClick={guardExport(exportCif, (text) => onNotice?.(text))}
         title="Export the current structure as CIF (with esds + agreement factors)"
       >
         Export CIF
@@ -1009,6 +1012,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
           </p>
         </div>
         <KSearchPanel
+          {...(onNotice ? { onNotice } : {})}
           structure={structure}
           magneticFit={magneticFit}
           onContinue={(m, mp, mb) => { applyMagneticModel(m, mp, mb); onStep?.(0); }}
