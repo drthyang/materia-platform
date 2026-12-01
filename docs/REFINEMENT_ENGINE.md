@@ -111,6 +111,13 @@ where `r_i = √w_i · (y_obs,i − y_calc,i)` and `J_ij = ∂r_i/∂p_j`.
   ([`diagnostics/zeroAdp.ts`](../src/core/diagnostics/zeroAdp.ts)) proposes a
   tie or a held value with a warning, which the user applies
   ([USER_GUIDE.md](./USER_GUIDE.md#when-a-b-refines-to-0)).
+- **A step that can only gain round-off.** When the damped step is predicted to
+  lower χ² by less than 1e-12 of it, no trial is evaluated, since its round-off
+  would decide whether it is accepted, and the cycle ends as when every trial is
+  rejected (`stepPredictsRoundOff`). It applies only to a step that is the
+  damped solution itself: not one cut by a shift limit or a bound, whose
+  prediction can be negative where a smaller step still descends, and not while
+  a parameter at zero has a cap due on the next trial.
 - **A trial point the model cannot evaluate.** A trial step whose χ² is not
   finite, or whose `calculate` throws a `ModelDomainError`, is rejected like an
   uphill one and λ grows. A cell length driven to 0 or below is such a point:

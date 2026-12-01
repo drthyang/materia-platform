@@ -32,6 +32,7 @@ import { refine, refineParallel, type BatchEvaluator } from "@/core/refinement/e
 import { analyticDriverPolicy, applyResultToParams, boxcarScan, momentMultiStart, poolSolver, type MomentSearchResult } from "@/workers/strategy";
 import { refineSingleCrystal, withFitWeights } from "@/core/workflow/singleCrystalRefinement";
 import { buildMagneticSingleCrystalProblem } from "@/core/workflow/magnetic";
+import { gpuServesPowderPattern } from "@/workers/gpuScope";
 import { runPowderRefinement, runPdfRefinement, runMpdfRefinement, buildProblemForSpec, type PowderProgress } from "@/workers/runPowder";
 import { refineStagedAsync } from "@/core/refinement/staged";
 import { stagesFromKindGroups } from "@/core/workflow/structureRefinement";
@@ -866,7 +867,9 @@ export class ComputeClient {
     // columns through the structure-factor kernel in ONE worker. Falls through to
     // the CPU pool when not requested, WebGPU is unavailable, or the worker could
     // not engage it — the baseline/trial evaluations stay on the driver either way.
-    if (useGpu && spec.kind === "powder" && hasWebGpu()) {
+    // A time-of-flight fit never takes it: its derivative columns would carry the kernel's
+    // single-precision round-off (gpuScope.ts).
+    if (useGpu && spec.kind === "powder" && gpuServesPowderPattern(spec.pattern) && hasWebGpu()) {
       const gpuEval = new GpuEvaluator();
       let engaged = false;
       try {
