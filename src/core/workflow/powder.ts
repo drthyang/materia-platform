@@ -13,7 +13,7 @@
  */
 
 import type { StructureModel } from "@/core/crystal/types";
-import type { PowderPattern } from "@/core/diffraction/types";
+import type { PowderPattern, PowderPoint } from "@/core/diffraction/types";
 import { ModelDomainError, type CalculateOptions, type LinearRestraint, type ParameterBinding, type ParameterKind, type RefinementParameter } from "@/core/refinement/types";
 import type { RefinementProblem } from "@/core/refinement/engine";
 import { weightsFromSigma, excludedPointMask, applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
@@ -1262,13 +1262,30 @@ function occupancyAndBIsoColumns(
  * The weights and the width check are made with `problem`, when it is first
  * read: a reader that only draws does not pay for them.
  */
+/**
+ * A pattern's abscissa, one array per list of points. The unit profiles of
+ * Lorentzian TOF peaks are kept per abscissa array (synthesizePattern), so two
+ * measurements of the same points must be given the same array to share them:
+ * the page draws its curves from a new measurement at every edit, and each one
+ * computed every profile again (0.3 s for the window's list and 0.5 s for the
+ * whole pattern's on the NOMAD example). A profile is keyed by every number it
+ * depends on, so a shared one is the one that would be computed, bit for bit.
+ * Points are never changed in place; another list has its own array.
+ */
+const abscissae = new WeakMap<readonly PowderPoint[], readonly number[]>();
+function abscissaOf(pattern: PowderPattern): readonly number[] {
+  let x = abscissae.get(pattern.points);
+  if (!x) abscissae.set(pattern.points, (x = pattern.points.map((p) => p.x)));
+  return x;
+}
+
 export function powderMeasurement(spec: PowderMeasurementSpec): PowderMeasurement {
   const { pattern, phases, parameters } = spec;
   const profile: PowderProfile = spec.profile ?? { shape: "gaussian" };
   const restraints = spec.restraints ?? [];
   const window = spec.window;
   const applyLorentz = profile.lorentz ?? true;
-  const xValues = pattern.points.map((p) => p.x);
+  const xValues = abscissaOf(pattern);
   const background = { basis: profile.backgroundType ?? "chebyshev", domain: minMax(xValues) } as const;
   // The instrument's rows are shared, so the first phase's model carries the calibration, the zero and the profile.
   const first = phases[0];

@@ -95,6 +95,15 @@ release fixes bugs.
   Γ, η and N were formed again at every point of every peak. The values are the
   same, bit for bit; a NOMAD pattern with the cell moved takes about 20 % less.
 
+- **The page's curves reuse the peak profiles they already computed.** Every
+  edit drew the pattern from a new calculation, and the magnetic step's residual
+  peaks the whole pattern's from another, and each computed every Lorentzian
+  time-of-flight profile again. Calculations over the same data points now share
+  them. On the NOMAD example an edit that moves no peak (a scale, a background
+  term, a B, a tick) takes about 0.04 s where it took 0.5 s; one that moves the
+  cell still computes them. Every curve is the same, bit for bit. The page keeps
+  up to 96 MB of profiles while a pattern is open.
+
 - **The magnetic step's residual peaks are the fit window's.** They were read
   over the whole pattern, where outside the window the calculated curve is an
   extrapolation the fit never saw. On the NOMAD example a long-TOF tooth at
