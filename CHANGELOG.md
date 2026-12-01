@@ -91,6 +91,10 @@ release fixes bugs.
   stops here differ by at most 1.2e-5 esd, and a fit that starts away from its
   minimum takes the same steps to the same numbers.
 
+- **A time-of-flight peak with a Lorentzian width forms its constants once.**
+  Γ, η and N were formed again at every point of every peak. The values are the
+  same, bit for bit; a NOMAD pattern with the cell moved takes about 20 % less.
+
 - **The magnetic step's residual peaks are the fit window's.** They were read
   over the whole pattern, where outside the window the calculated curve is an
   extrapolation the fit never saw. On the NOMAD example a long-TOF tooth at

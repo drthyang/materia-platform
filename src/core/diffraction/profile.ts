@@ -442,15 +442,36 @@ const FWHM_PER_SIGMA = 2 * Math.sqrt(2 * LN2);
  * − for "gsas", + for "fullprof") and q = −βΔ + iβΓ/2. Units as tofBackToBack.
  */
 function tofBackToBackPseudoVoigt(delta: number, shape: TofShape, gamma: number): number {
+  return tofPseudoVoigtAt(delta, tofPseudoVoigtConstants(shape, gamma));
+}
+
+/** What every point of one peak with a Lorentzian part shares: formed once, where a point formed it again each time. */
+interface TofPseudoVoigtConstants {
+  readonly alpha: number;
+  readonly beta: number;
+  readonly fwhm: number;
+  readonly eta: number;
+  /** The Gaussian part: the closed form at σ = Γ/2√(2 ln 2). */
+  readonly gaussian: TofShape;
+  /** −2N/π, N = αβ/2(α+β). */
+  readonly factor: number;
+  readonly fullprof: boolean;
+}
+
+function tofPseudoVoigtConstants(shape: TofShape, gamma: number): TofPseudoVoigtConstants {
   const alpha = Math.max(shape.alpha, 1e-9);
   const beta = Math.max(shape.beta, 1e-9);
   const { fwhm, eta } = tchPseudoVoigt(FWHM_PER_SIGMA * Math.max(shape.sigma, 1e-6), gamma);
-  const gaussianPart = tofBackToBack(delta, { alpha, beta, sigma: fwhm / FWHM_PER_SIGMA });
-  if (eta <= 0) return gaussianPart;
   const norm = (alpha * beta) / (2 * (alpha + beta));
-  const riseArgument = shape.lorentzForm === "fullprof" ? alpha * delta : -alpha * delta;
-  const lorentzianPart = ((-2 * norm) / Math.PI) * (imExpE1(riseArgument, (alpha * fwhm) / 2) + imExpE1(-beta * delta, (beta * fwhm) / 2));
-  return (1 - eta) * gaussianPart + eta * lorentzianPart;
+  return { alpha, beta, fwhm, eta, gaussian: { alpha, beta, sigma: fwhm / FWHM_PER_SIGMA }, factor: (-2 * norm) / Math.PI, fullprof: shape.lorentzForm === "fullprof" };
+}
+
+function tofPseudoVoigtAt(delta: number, c: TofPseudoVoigtConstants): number {
+  const gaussianPart = tofBackToBack(delta, c.gaussian);
+  if (c.eta <= 0) return gaussianPart;
+  const riseArgument = c.fullprof ? c.alpha * delta : -c.alpha * delta;
+  const lorentzianPart = c.factor * (imExpE1(riseArgument, (c.alpha * c.fwhm) / 2) + imExpE1(-c.beta * delta, (c.beta * c.fwhm) / 2));
+  return (1 - c.eta) * gaussianPart + c.eta * lorentzianPart;
 }
 
 /**
@@ -622,9 +643,10 @@ export function synthesizePattern(
           while (end < n && !(ascending ? xValues[end]! > peak.center + half : xValues[end]! < peak.center - half)) end++;
           const shape = new Float64Array(end - start);
           const taper = new Float64Array(end - start);
+          const constants = tofPseudoVoigtConstants(tof, tof.gamma);
           for (let i = start; i < end; i++) {
             const x = xValues[i]!;
-            shape[i - start] = shapeAt(x, peak, opts);
+            shape[i - start] = tofPseudoVoigtAt(x - peak.center, constants);
             taper[i - start] = supportTaper(Math.abs(x - peak.center), half);
           }
           unit = { start, shape, taper };
