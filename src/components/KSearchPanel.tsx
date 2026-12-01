@@ -44,6 +44,7 @@ import type { ReportGroup } from "@/core/export/report";
 import type { MagneticExploration } from "@/app/reportInputs";
 import { structureToCif, magneticStructureToMcif } from "@/core/export/cif";
 import { downloadText } from "@/app/download";
+import { guardExport } from "@/app/exportGuard";
 import { card as themeCard, color as theme, mono as themeMono, uppercaseLabel as themeLabel, resetRangeBtn, space, toolbarBtn } from "@/app/theme";
 import type { MagneticAgentHandle } from "@/agent/magneticPort";
 import { MagneticStep, NO_RANK, RANK_SINGLE_FIT_NOTE, handoff, momentFitReadout, peakKey, stepPeaks, type AppliedModelView, type MagneticFit, type ResidualPeak, type StepInputs } from "@/app/magneticStep";
@@ -162,7 +163,7 @@ export function KSearchPanel({
   baselineAgreement: pageBaselineAgreement = null,
   nuclearValues,
   onMomentFit,
-  preselect = null, onReportModel,
+  preselect = null, onReportModel, onNotice,
   agentHandleRef,
 }: {
   structure: StructureModel;
@@ -177,6 +178,8 @@ export function KSearchPanel({
   applied?: AppliedModelView | null;
   /** Add a manual residual peak at this d (from a click on the pattern). */
   onAddManualPeak?: (d: number) => void;
+  /** Say a one-line notice where the page shows them (an export the exporter refused). */
+  onNotice?: (text: string) => void;
   /** Remove a manually added peak (by its d). */
   onRemoveManualPeak?: (d: number) => void;
   /** The observed pattern: new data invalidate the fits shown. */
@@ -428,15 +431,15 @@ export function KSearchPanel({
       title: mag
         ? `Download ${structure.name || structure.id} as mCIF — refined cell and sites plus the magnetic moment loop at the current amplitudes`
         : "Download the refined nuclear structure as CIF — pick a magnetic group to include the moments",
-      run: () => {
+      run: guardExport(() => {
         if (mag) {
           downloadText(`${structure.id}.mcif`, magneticStructureToMcif(structure, mag), "chemical/x-cif");
         } else {
           downloadText(`${structure.id}.cif`, structureToCif(structure), "chemical/x-cif");
         }
-      },
+      }, (text) => onNotice?.(text)),
     };
-  }, [appliedMagnetic, structure]);
+  }, [appliedMagnetic, structure, onNotice]);
 
   // Tick rows for the pattern preview: every crystallographic phase (from the
   // refinement page, so impurity peaks index correctly), then where this k CAN
