@@ -65,7 +65,7 @@ describe("the whole POWGEN pattern", () => {
     expect(view.reflectionsTo).toMatch(/^Reflections down to d 0\.146 Å/);
     const state = JSON.parse((await ex.run("get_state", {})).text);
     expect(state.data.reflectionsTo).toBe(view.reflectionsTo);
-  });
+  }, 30_000); // Measured: 3.2 s at most on CI (median 2.3 s), 1.3 s locally (11-28 watch list; local on c5c2b0b2).
 });
 
 describe("the line's words", () => {

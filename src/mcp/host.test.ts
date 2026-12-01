@@ -213,7 +213,7 @@ describe("MCP host — an LLM-sized powder loop over a real client", () => {
       expect(m.response, `${m.name} response`).toBeLessThanOrEqual(RESPONSE_LIMIT);
       expect(m.request, `${m.name} request`).toBeLessThanOrEqual(REQUEST_LIMIT);
     }
-  });
+  }, 60_000); // Measured: 18.7 s at most on CI (median 10.5 s), 4.8 s locally (11-28 watch list; local on c5c2b0b2).
 
   it("export_bundle writes the refined model into outDir, safely", async () => {
     writeFileSync(join(dir, "powgen.prm"), "POWGEN instrument, verbatim\n");

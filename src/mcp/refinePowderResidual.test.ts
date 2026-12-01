@@ -32,7 +32,7 @@ describe("refine_powder's residual", () => {
     expect(out.residual.sigma).toHaveLength(out.residual.d.length);
     const assessment = assess_refinement({ result: out.result, parameters: out.parameters, observationCount: out.observationCount, residual: out.residual });
     expect(assessment.findings.filter((f) => f.category === "residual")).toEqual([]);
-  });
+  }, 120_000); // Measured: 23.0 s at most on CI (median 17.2 s), 7.0 s locally (11-28 watch list; local on c5c2b0b2).
 
   it("covers only the fit window, and counts only its points", async () => {
     const xs = selfPattern.points.map((p) => p.x);

@@ -183,7 +183,7 @@ describe("arm A: the app without the Agent (the bar; docs/VALIDATION.md's table)
     expect(port.state().result!.agreement.goodnessOfFit!).toBeLessThan(TOLERANCES.gofAcceptable);
     const score = scoreRun(caseById("rutile-cell-strained")!, { state: port.state(), text: "", reports: [] });
     expect(score.recovery.pass).toBe(true);
-  });
+  }, 30_000); // Measured: 5.5 s at most on CI (median 4.3 s), 2.1 s locally (11-28 watch list; local on c5c2b0b2).
 });
 
 describe("arms B and C, wired without a model", () => {
