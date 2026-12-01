@@ -1387,7 +1387,7 @@ export function App(): JSX.Element {
 
   // GPU acceleration preference, owned by the shell because the header chip is
   // its control and the powder engine is its consumer. On by default where a
-  // WebGPU adapter exists (the kernel is validated far below esd and falls back
+  // WebGPU adapter exists (constant-wavelength single-phase fits only; it falls back
   // to the CPU pool wherever it does not apply); the chip turns it off for
   // anyone who wants the exact f64 CPU path as the reference, and the choice is
   // remembered per browser.

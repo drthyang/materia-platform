@@ -150,9 +150,10 @@ export function WorkbenchHeader({ steps, active, onStep, version, exports, techn
  * may exist without a usable adapter, so support is confirmed by actually
  * requesting one; without one the chip is dimmed and inert. Where a GPU IS
  * available the chip is a button that turns the WebGPU |F|² kernel on or off —
- * on by default, since it is validated to ≤5e-7 relative (far below esd) and
- * falls back to the CPU pool wherever it does not apply, and off for anyone who
- * wants the exact f64 CPU path as the reference. The per-refinement status line
+ * on by default for single-phase constant-wavelength powder fits, and off for
+ * anyone who wants the exact f64 CPU path. The kernel's |F|² is single
+ * precision (≤5e-7 relative); a time-of-flight fit never takes it
+ * (workers/gpuScope.ts). The per-refinement status line
  * still reports whether a given fit actually used it ("· GPU |F|²").
  */
 function GpuBadge({ control }: { readonly control?: { readonly enabled: boolean; readonly onChange: (on: boolean) => void } }): JSX.Element {
@@ -187,7 +188,7 @@ function GpuBadge({ control }: { readonly control?: { readonly enabled: boolean;
         style={{ ...gpuBadgeBase, ...(on ? gpuBadgeOn : gpuBadgeOff) }}
         title={
           supported
-            ? "GPU acceleration available — single-phase powder refinement runs structure factors on the WebGPU kernel (validated f32, far below esd)."
+            ? "GPU acceleration available — single-phase constant-wavelength powder refinement runs structure factors on the WebGPU kernel (single precision); time-of-flight fits run on the CPU."
             : "GPU acceleration unavailable in this browser — refinement runs on the CPU."
         }
       >
@@ -205,7 +206,7 @@ function GpuBadge({ control }: { readonly control?: { readonly enabled: boolean;
       style={{ ...gpuBadgeBase, ...(on ? gpuBadgeOn : gpuBadgeOff), cursor: "pointer" }}
       title={
         on
-          ? "GPU acceleration ON — single-phase powder refinement takes its structure factors from the WebGPU kernel (validated f32, ≤5e-7 relative, far below esd). Click to refine on the exact f64 CPU path instead."
+          ? "GPU acceleration ON — single-phase constant-wavelength powder refinement takes its structure factors from the WebGPU kernel (single precision: its B and esds are less exact than the CPU path's). Time-of-flight fits run on the CPU. Click to refine everything on the exact f64 CPU path."
           : "GPU acceleration OFF — every refinement runs on the exact f64 CPU path. Click to use the WebGPU |F|² kernel where it applies."
       }
     >

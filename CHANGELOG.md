@@ -68,6 +68,19 @@ release fixes bugs.
 
 ### Fixed
 
+- **A time-of-flight fit no longer takes its derivatives from the GPU.** With
+  the header's GPU chip on (the default where the browser has WebGPU), a
+  single-phase nuclear powder fit took |F|² from the WebGPU kernel, in single
+  precision. Its finite-difference columns are differences of patterns a small
+  step apart, small enough for the kernel's round-off to show: on the NOMAD
+  example the B_iso columns checked were 14–22 % off the f64 ones, the esds up
+  to 24 % off, and the refined values up to 0.95 esd from the minimum (χ²
+  75055 against 74983). Those fits now run on the f64 CPU pool, which is also
+  faster there (6–8 s against 11–15 s for 16 rows). A constant-wavelength fit
+  still takes the kernel while the chip is on, with errors of the same kind
+  (docs/VALIDATION.md, "GPU acceleration precision"); turn the chip off for
+  numbers to quote.
+
 - **The magnetic step's residual peaks are the fit window's.** They were read
   over the whole pattern, where outside the window the calculated curve is an
   extrapolation the fit never saw. On the NOMAD example a long-TOF tooth at

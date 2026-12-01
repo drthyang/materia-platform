@@ -49,6 +49,7 @@ import { powderJudgment } from "@/app/reportJudgment";
 import { isMagneticModelParameterKind, isMomentParameterKind } from "@/core/refinement/types";
 import type { ComputeClient } from "@/workers/computeClient";
 import { CANCELLED } from "@/workers/computeClient";
+import { gpuServesPowderPattern } from "@/workers/gpuScope";
 import { runLock } from "@/app/ui/runLock";
 import type { PowderProgress } from "@/workers/runPowder";
 import { formatWt, fractionsOf } from "@/core/diagnostics/phaseFractions";
@@ -821,7 +822,7 @@ export function PowderWorkbench({
       // and falls back to the CPU pool otherwise, so requesting it here is safe.
       // `useGpu` is the header chip's preference: off means this fit never asks
       // for the kernel and stays on the exact f64 CPU path.
-      const gpuActive = useGpu && session.extraPhases.length === 0 && !session.magnetic
+      const gpuActive = useGpu && gpuServesPowderPattern(session.pattern) && session.extraPhases.length === 0 && !session.magnetic
         && typeof navigator !== "undefined" && !!(navigator as Navigator & { gpu?: unknown }).gpu;
       // Parallel-Jacobian path for the flat single-phase case; the client
       // falls back to the single-worker path for multi-phase requests.
