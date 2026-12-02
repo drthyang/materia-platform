@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { bundledSession } from "@/app/powderSession";
 import { gata4se8NomadExample } from "@/examples/gata4se8Nomad";
-import { curvesGoodnessOfFit, observationsIn, powderPageCurves, snapshotHolds, snapshotOf, weightedR, withFixed, withPattern, type PowderPage } from "@/app/powderPage";
+import { curvesGoodnessOfFit, emptyPage, observationsIn, powderPageCurves, snapshotHolds, snapshotOf, weightedR, withFixed, withInstrumentFile, withPattern, withStructure, type PowderPage } from "@/app/powderPage";
 import { executor, fakeHost, sessionPort } from "@/testSupport/agentHeadless";
 import { residualPeaksOf } from "@/app/powderPage";
 import { tofFileShapeAdvice } from "@/core/diagnostics/tofFileProfile";
@@ -58,7 +58,7 @@ describe("the bundled GaTa₄Se₈ NOMAD example", () => {
     expect(createHash("sha256").update(JSON.stringify(demo.pattern.points)).digest("hex")).toBe("00b10c1f7baa208cf4cec45aaab500b78ee9e8959fa667d8e10582bbbae483de");
   });
 
-  it("switching to bank 3 by the chooser keeps every refinement value but the scale and background, which start as a fresh load of bank 3's", () => {
+  it("switching to bank 3 by the chooser keeps every refinement value but the scale and background, which start as bank 3 loaded onto an empty page gives them", () => {
     const text = session.rawData!.text;
     const bank3 = parseGsasHistogramPattern(text, "gata4se8-powder", "bank 3", { radiation: { kind: "neutron-tof" }, bank: 3 });
     const next = withPattern(page, bank3, { name: session.rawData!.name, text, bank: 3 });
@@ -68,8 +68,9 @@ describe("the bundled GaTa₄Se₈ NOMAD example", () => {
     expect(l.window).toEqual({ min: 2000, max: 18500 });
     // Each bank has its own scale and background (2026-12-01): not kept from bank 4.
     for (const r of session.powderParams.filter((x) => !followsInstrument(x) && !ownPerBank(x))) expect(l.page.session.powderParams.find((x) => x.id === r.id)?.value, r.id).toBe(r.value);
-    const { rawData: _record, ...unrecorded } = session;
-    const fresh = landData({ ...page, session: unrecorded }, next, "Loaded data, bank 3", "load").page;
+    // Bank 3 loaded onto an empty page (hub decision 2026-12-01): Chebyshev with the default 4 terms, not bank 4's 7.
+    const fresh = withInstrumentFile(withPattern(withStructure(emptyPage(), demo.structure), bank3, { name: session.rawData!.name, text, bank: 3 }), session.rawInstrument!.name, session.rawInstrument!.text, { bundledDefault: session.rawInstrument!.bundledDefault!, bank: 3 }).page;
+    expect(fresh.session.backgroundTerms).toBe(4);
     expect(l.page.session.powderParams.filter(ownPerBank)).toEqual(fresh.session.powderParams.filter(ownPerBank));
     expect(l.page.session.backgroundTerms).toBe(fresh.session.backgroundTerms);
     expect(l.page.session.powderProfile.backgroundType).toBe(fresh.session.powderProfile.backgroundType);

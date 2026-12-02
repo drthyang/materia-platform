@@ -15,9 +15,12 @@ release fixes bugs.
   leave with the data file (`bankScaleBackground` in its record: the Scale and
   Background rows with their values and free, fixed or tied state, and the
   background's type and number of terms) and gives the bank you go to its own:
-  the ones stored for it, or, on a first visit, the start a fresh load of that
-  bank gives (the background's default and the scale estimated from its
-  counts). Every other refinement value is kept as before; the instrument
+  the ones stored for it, or, on a first visit, the start that bank gets
+  loaded onto an empty page (the instrument's default background type and
+  count, nothing from the bank you leave, and the scale estimated from its
+  counts). Stored values are used only on the phases they were stored on;
+  after a new structure or a phase added or taken out, the bank starts as on
+  a first visit. Every other refinement value is kept as before; the instrument
   follows the bank and the fit window is the bank's as before; the magnetic
   scale, a ratio to the nuclear scale, is kept. One History step, which Undo
   takes back. Saved with the data in a project; projects without the map open

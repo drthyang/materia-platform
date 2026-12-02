@@ -3,7 +3,7 @@
  * bank of the same data file, by the Data card's chooser or the same file
  * loaded again, keeps every refinement row's value (bit for bit) and its free,
  * fixed or tied state, but for the scale and background, which are each
- * bank's own (owner, 2026-12-01): the bank's stored ones, or a fresh load's on
+ * bank's own (owner, 2026-12-01): the bank's stored ones, or an empty page's load's on
  * a first visit; the instrument's rows take the new bank's file
  * values (app/bankFollow.ts); one History step, which undo takes back whole;
  * a data bank the instrument file has no bank for keeps the values and Refine
@@ -16,7 +16,7 @@ import { parseCif } from "@/parsers/cif";
 import { parseGsasHistogramPattern } from "@/parsers/gsasHistogram";
 import { parseInstrumentFile } from "@/parsers/instrument";
 import { DEFAULT_INSTRUMENTS } from "@/app/defaultInstruments";
-import { withBackgroundTerms, withBackgroundType, withInstrumentFile, withParameter, withParameterTies, withPattern, withPhase, withStructure, emptyPage, type PowderPage } from "@/app/powderPage";
+import { withBackgroundTerms, withBackgroundType, withInstrumentFile, withParameter, withParameterTies, withPattern, withPhase, withoutPhase, withStructure, emptyPage, type PowderPage } from "@/app/powderPage";
 import { bankCoverage, loadFollowStepLabel } from "@/app/bankFollow";
 import { dataBankSwitch, followsInstrument, keptNote, keptStepLabel, landData, ownPerBank, scaleBackgroundOf, storedBankWindow, storedScaleBackground, withRefinementKept } from "@/app/bankKeep";
 import { projectFileFor } from "@/app/projectIo";
@@ -107,13 +107,17 @@ function expectOwnScaleBackground(after: PowderPage, source: PowderPage): void {
   expect(after.session.backgroundTerms).toBe(source.session.backgroundTerms);
 }
 
-/** Bank `bank` of the file loaded onto the page as a new file is (no switch: the page's record of the file left out), the instrument following. */
-function freshLoad(p: PowderPage, bank: number): PowderPage {
-  const { rawData: _record, ...rest } = p.session;
-  const unrecorded: PowderPage = { ...p, session: rest };
-  const l = landData(unrecorded, toDataBank(p, bank), `Loaded data ${NAME}, bank ${bank}`, "load");
-  expect(l.kept).toBeNull();
-  return l.page;
+/**
+ * Bank `bank` of the file loaded onto an EMPTY page (the structure, the data,
+ * then the NOMAD default on instrument bank `instrumentBank`, the data's own
+ * by default): what a first visit to a bank starts its scale and background
+ * from (hub decision, 2026-12-01: nothing from the bank left, not even its
+ * term count).
+ */
+function emptyPageLoad(bank: number, opts: { readonly structure?: typeof structure; readonly instrumentBank?: number } = {}): PowderPage {
+  const st = opts.structure ?? structure;
+  const data = withPattern(withStructure(emptyPage(), st), patternOf(bank), { name: NAME, text: NOMAD_STYLE_GSA, bank });
+  return withInstrumentFile(data, NOMAD.fileName, TEXT, { bundledDefault: NOMAD.id, bank: opts.instrumentBank ?? bank }).page;
 }
 
 describe("refinement values kept across a data-bank switch", () => {
@@ -123,11 +127,11 @@ describe("refinement values kept across a data-bank switch", () => {
     expect(l.kept).toEqual({ from: 4, to: 3 });
     expect(l.follow!.bank).toBe(3);
     expect(l.label).toBe("Data bank 4 → 3, bank 3's own scale and background");
-    // Bank 3 was never on the page: its scale and background start as a fresh load of bank 3 gives them.
+    // Bank 3 was never on the page: its scale and background start as bank 3 loaded onto an empty page gives them.
     expect(l.restored).toBe(false);
     expect(l.note).toBe("Bank 3's scale and background start fresh; the rest kept from bank 4.");
     expectKept(before, l.page);
-    expectOwnScaleBackground(l.page, freshLoad(before, 3));
+    expectOwnScaleBackground(l.page, emptyPageLoad(3));
     expect(l.page.session.rawData!.bank).toBe(3);
     expect(l.page.session.pattern).toEqual(patternOf(3));
     // The instrument follows: bank 3 of the file, its rows at the file's values, as the default clicked on bank 3 gives them.
@@ -161,7 +165,7 @@ describe("refinement values kept across a data-bank switch", () => {
     expect(l.kept).toEqual({ from: 4, to: 1 });
     expect(l.label).toBe("Data bank 4 → 1, bank 1's own scale and background");
     expectKept(before, l.page);
-    expectOwnScaleBackground(l.page, freshLoad(before, 1));
+    expectOwnScaleBackground(l.page, emptyPageLoad(1));
     expect(l.page.session.rawInstrument!.bank).toBe(1);
     // Another file: a new dataset, its scale and background start afresh (the load's own step).
     const other = multiBankGsa([1, 2, 3, 4, 5].map((bank) => ({ bank, difC: [1450, 2860, 5600, 9050, 9900][bank - 1]! })), ["# Instrument: NOMAD"]);
@@ -202,7 +206,7 @@ describe("refinement values kept across a data-bank switch", () => {
     expect(l.kept).toEqual({ from: 4, to: 6 });
     expect(l.label).toBe("Data bank 4 → 6, bank 6's own scale and background");
     expectKept(before, l.page);
-    expectOwnScaleBackground(l.page, freshLoad(before, 6));
+    expectOwnScaleBackground(l.page, emptyPageLoad(6, { instrumentBank: 4 }));
     // The instrument held is bank 4's, its rows at bank 4's file values.
     expect(l.page.session.rawInstrument!.bank).toBe(4);
     expect(l.page.instrument).toEqual(before.instrument);
@@ -326,7 +330,7 @@ describe("each bank's own scale and background, stored with the data file", () =
     expect(row(at4, "bkg2")!.expression).toBe("= bkg1");
     const to3 = switchTo(at4, 3);
     expect(to3.restored).toBe(false);
-    expectOwnScaleBackground(to3.page, freshLoad(at4, 3));
+    expectOwnScaleBackground(to3.page, emptyPageLoad(3));
     expectKept(at4, to3.page);
     // Bank 4's own are stored with the file as the page left them.
     expect(storedScaleBackground(to3.page.session.rawData, 4)).toEqual(scaleBackgroundOf(at4.session));
@@ -357,16 +361,35 @@ describe("each bank's own scale and background, stored with the data file", () =
     expect(row(again.page, "bkg2")!.fixed).toBe(true);
   }, T);
 
-  it("a first visit to a bank gets a fresh load's start, the other banks' stored values left as they are", () => {
+  it("a first visit to a bank starts as it would on an empty page, the other banks' stored values left as they are", () => {
     const at4 = at4Tied();
     const to3 = switchTo(at4, 3);
     const to5 = switchTo(workedOn3(to3.page), 5);
     expect(to5.restored).toBe(false);
     expect(to5.note).toBe("Bank 5's scale and background start fresh; the rest kept from bank 3.");
-    // The fresh start is that of bank 5 loaded onto bank 3's page, the page it replaces.
-    expectOwnScaleBackground(to5.page, freshLoad(workedOn3(to3.page), 5));
+    // The first-visit start is bank 5 loaded onto an empty page (hub decision 2026-12-01; it was bank 5 loaded
+    // onto bank 3's page, which carried bank 3's term count): nothing from the bank left.
+    expectOwnScaleBackground(to5.page, emptyPageLoad(5));
     expect(Object.keys(to5.page.session.rawData!.bankScaleBackground!).sort()).toEqual(["3", "4"]);
     expect(storedScaleBackground(to5.page.session.rawData, 4)).toEqual(scaleBackgroundOf(at4.session));
+  }, T);
+
+  it("a first visit takes the instrument's default background type and count, not the bank left's (9 cosine terms on bank 4)", () => {
+    const p = refinedOn(4);
+    const at4: PowderPage = { ...p, session: withBackgroundTerms(p.session, 9, p.instrument) };
+    expect(at4.session.backgroundTerms).toBe(9);
+    expect(at4.session.powderProfile.backgroundType).toBe("cosine");
+    const to3 = switchTo(at4, 3);
+    const empty = emptyPageLoad(3);
+    expect(empty.session.backgroundTerms).toBe(4);
+    expect(empty.session.powderProfile.backgroundType).toBeUndefined();
+    expectOwnScaleBackground(to3.page, empty);
+    expect(own(to3.page).filter((r) => r.kind === "background").map((r) => r.id)).toEqual(["bkg0", "bkg1", "bkg2", "bkg3"]);
+    expectKept(at4, to3.page);
+    // Back on bank 4: its 9 cosine terms again.
+    const back = switchTo(to3.page, 4);
+    expectOwnScaleBackground(back.page, at4);
+    expect(back.page.session.backgroundTerms).toBe(9);
   }, T);
 
   it("an added phase: each phase's scale is the bank's own; on a first visit the added phase's is estimated on that bank", () => {
@@ -377,8 +400,8 @@ describe("each bank's own scale and background, stored with the data file", () =
     const to3 = switchTo(at4, 3);
     expect(to3.page.session.extraPhases.map((x) => x.id)).toEqual(["mn3ga"]);
     expect(carried(to3.page).map((r) => [r.id, r.value, r.fixed, r.expression])).toEqual(carried(at4).map((r) => [r.id, r.value, r.fixed, r.expression]));
-    // The primary phase's scale and the background are a fresh load's; the added phase's, its seed on bank 3 as adding it there gives.
-    const fresh = freshLoad(at4, 3);
+    // The primary phase's scale and the background are an empty page's load of bank 3; the added phase's, its seed on bank 3 as adding it there gives.
+    const fresh = emptyPageLoad(3);
     const added: PowderPage = { ...fresh, session: withPhase(fresh.session, extra, fresh.instrument) };
     expect(row(to3.page, "p0_scale")!.value).toBe(row(fresh, "scale")!.value);
     expect(row(to3.page, "p0_scale")!.fixed).toBe(row(fresh, "scale")!.fixed);
@@ -387,6 +410,34 @@ describe("each bank's own scale and background, stored with the data file", () =
     const back = switchTo(to3.page, 4);
     expectOwnScaleBackground(back.page, at4);
     expect(row(back.page, "p1_scale")!.value).toBe(0.0123);
+  }, T);
+
+  it("a CIF replaced between visits: bank 4's stored values are for another model, so bank 4 starts fresh, and the note says so", () => {
+    const to3 = switchTo(at4Tied(), 3);
+    const other = { ...parseCif(readFileSync("examples/mcp/mn3ga.cif", "utf8")), id: "mn3ga" };
+    expect(other.id).not.toBe(structure.id);
+    const replaced = withStructure(to3.page, other);
+    // The data file's record, with bank 4's entry for the old model, stays with the data.
+    expect(storedScaleBackground(replaced.session.rawData, 4)!.phases).toEqual([structure.id]);
+    const back = switchTo(replaced, 4);
+    expect(back.kept).toEqual({ from: 3, to: 4 });
+    expect(back.restored).toBe(false);
+    expect(back.note).toBe("Bank 4's scale and background start fresh; the rest kept from bank 3.");
+    expectOwnScaleBackground(back.page, emptyPageLoad(4, { structure: other }));
+    // The bank left is stored for the new model.
+    expect(storedScaleBackground(back.page.session.rawData, 3)!.phases).toEqual([other.id]);
+  }, T);
+
+  it("an added phase taken out between visits: bank 4 starts fresh, not a restored background beside an estimated scale", () => {
+    const p = refinedOn(4);
+    const extra = { ...parseCif(readFileSync("examples/mcp/mn3ga.cif", "utf8")), id: "mn3ga" };
+    const at4: PowderPage = { ...p, session: withPhase(p.session, extra, p.instrument) };
+    const to3 = switchTo(at4, 3);
+    const single: PowderPage = { ...to3.page, session: withoutPhase(to3.page.session, "mn3ga", to3.page.instrument) };
+    const back = switchTo(single, 4);
+    expect(back.restored).toBe(false);
+    expect(back.note).toBe("Bank 4's scale and background start fresh; the rest kept from bank 3.");
+    expectOwnScaleBackground(back.page, emptyPageLoad(4));
   }, T);
 
   it("Undo of the switch back gives bank 3's page again, its record of bank 4 with it", () => {
