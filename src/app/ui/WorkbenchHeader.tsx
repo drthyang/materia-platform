@@ -1,7 +1,7 @@
 /**
  * Top header: brand mark (concentric diffraction rings), title + kicker, version
- * chip, the workflow stepper, and the action buttons (History, Save, Open, Close,
- * Export). Per the design handoff, scaled up as the app's one fixed landmark: a
+ * chip, GPU and memory pills, the workflow stepper, and the action buttons
+ * (History, Save, Open, Close, Export). Per the design handoff, scaled up as the app's one fixed landmark: a
  * taller bar, a larger mark, a clearer type ramp, and step pills with numbered
  * badges.
  */
@@ -11,6 +11,7 @@ import { color, fz, mono, radius, shadow, space } from "@/app/theme";
 import type { HistoryBinding } from "@/app/historyBinding";
 import { HistoryIcon, HistoryPanel, StepArrow, StepText } from "@/app/ui/HistoryPanel";
 import { InfoBadge } from "@/app/ui/InfoBadge";
+import { canMeasureAll, formatBytes, memoryShare, memoryTooltip, readMemory, readPageHeap, type MemoryEnv, type MemoryReading } from "@/app/memoryUsage";
 
 /** Display face for the MATERIA wordmark — geometric, loaded in index.html. */
 const display = '"Space Grotesk", "IBM Plex Sans", system-ui, sans-serif';
@@ -105,15 +106,24 @@ export function WorkbenchHeader({ steps, active, onStep, version, exports, techn
               WORKBENCH
             </span>
           </div>
-          {/* One meta pill, not three: the release state and the version are
-              the same fact about this build, so they share a chip instead of
-              lining up two boxes in two colours beside the wordmark. The
-              version hides itself on a phone (wb-version-chip). */}
-          <span className="wb-beta-badge" style={betaBadge} title="MATERIA is in public beta — validate results against established tools before publication">
-            beta
-            <span className="wb-version-chip" style={betaVersion}>{version}</span>
-          </span>
-          <GpuBadge {...(gpu ? { control: gpu } : {})} />
+          {/* The meta pills on a two-by-two grid, as tall as the brand mark:
+              the build and the GPU on the first row, memory under the build,
+              so the memory pill adds no width to the row (from 1440px the
+              current step's label needs it), and the two stacked pills share
+              their column's width. Where the header has two rows (≤1100px)
+              the grid dissolves and the memory pill goes (workbench.css). */}
+          <div className="wb-header-pills" style={metaPills}>
+            {/* One meta pill, not three: the release state and the version are
+                the same fact about this build, so they share a chip instead of
+                lining up two boxes in two colours beside the wordmark. The
+                version hides itself on a phone (wb-version-chip). */}
+            <span className="wb-beta-badge" style={betaBadge} title="MATERIA is in public beta — validate results against established tools before publication">
+              beta
+              <span className="wb-version-chip" style={betaVersion}>{version}</span>
+            </span>
+            <GpuBadge {...(gpu ? { control: gpu } : {})} />
+            <MemoryBadge />
+          </div>
         </div>
       </div>
       <div className="wb-header-divider" style={{ width: 1, alignSelf: "stretch", margin: "4px 0", background: color.border }} />
@@ -213,6 +223,81 @@ function GpuBadge({ control }: { readonly control?: { readonly enabled: boolean;
       {bolt}
       {on ? "GPU" : "GPU off"}
     </button>
+  );
+}
+
+/** How long the memory pill waits after one reading before asking for the next. */
+const MEMORY_PERIOD_MS = 2000;
+
+/** The browser's own memory sources (memoryUsage.ts reads them). `globalThis`, so a server render finds none. */
+function browserMemoryEnv(): MemoryEnv {
+  return {
+    crossOriginIsolated: globalThis.crossOriginIsolated === true,
+    ...(typeof performance !== "undefined" ? { performance: performance as unknown as NonNullable<MemoryEnv["performance"]> } : {}),
+    ...(typeof navigator !== "undefined" ? { navigator: navigator as unknown as NonNullable<MemoryEnv["navigator"]> } : {}),
+  };
+}
+
+/**
+ * The latest memory reading, asked for again {@link MEMORY_PERIOD_MS} after each
+ * answer, and not while the tab is hidden. It opens on the page's heap, which is
+ * read at once; the page-and-workers measurement replaces it when it comes (it
+ * waits for a garbage collection) and is asked for until the browser refuses it.
+ */
+function useMemoryReading(): MemoryReading | null {
+  const [reading, setReading] = useState<MemoryReading | null>(() => {
+    const env = browserMemoryEnv();
+    return readPageHeap(env, canMeasureAll(env));
+  });
+  useEffect(() => {
+    const env = browserMemoryEnv();
+    let all = canMeasureAll(env);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async (): Promise<void> => {
+      if (!document.hidden) {
+        const r = await readMemory(env, all);
+        if (stopped) return;
+        if (r?.scope === "page") all = false;
+        if (r) setReading(r);
+      }
+      timer = setTimeout(() => void tick(), MEMORY_PERIOD_MS);
+    };
+    void tick();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, []);
+  return reading;
+}
+
+/** The memory pill, live; nothing in a browser that reports no memory (Safari, Firefox). */
+function MemoryBadge(): JSX.Element | null {
+  const reading = useMemoryReading();
+  return reading ? <MemoryPill reading={reading} /> : null;
+}
+
+/**
+ * The memory pill for one reading: a small bar (the share of the device's memory
+ * the browser reports) and the figure. The tooltip says what the figure counts;
+ * a reading of the page's heap alone says "page" after the figure. Past half the
+ * device's memory the bar turns orange, past three quarters the pill turns red.
+ */
+export function MemoryPill({ reading }: { readonly reading: MemoryReading }): JSX.Element {
+  const share = memoryShare(reading);
+  const critical = share?.level === "critical";
+  const fill = critical ? color.warnInk : share?.level === "high" ? color.flag : color.secondary;
+  return (
+    <span className="wb-memory-badge" style={{ ...memoryBadge, ...(critical ? memoryBadgeCritical : {}) }} title={memoryTooltip(reading)}>
+      {share && (
+        <span aria-hidden style={memoryTrack}>
+          <span style={{ ...memoryFill, width: `max(2px, ${(share.fraction * 100).toFixed(1)}%)`, background: fill }} />
+        </span>
+      )}
+      {formatBytes(reading.bytes)}
+      {reading.scope === "page" && <span style={betaVersion}>page</span>}
+    </span>
   );
 }
 
@@ -748,8 +833,24 @@ const metaPill: CSSProperties = {
   whiteSpace: "nowrap",
 };
 
+/**
+ * The meta pills' grid: two columns, filled row by row (build, GPU, then
+ * memory under the build). A grid column is as wide as its widest pill and
+ * stretches the others to it, so the build and memory pills match.
+ */
+const metaPills: CSSProperties = {
+  display: "grid",
+  gridTemplateColumns: "auto auto",
+  columnGap: 9,
+  rowGap: 4,
+  alignItems: "center",
+  justifyItems: "stretch",
+};
+
 const betaBadge: CSSProperties = {
   ...metaPill,
+  // Centred when the memory pill under it is the wider of the two.
+  justifyContent: "center",
   color: color.noteInk,
   background: color.noteBg,
   border: `1px solid ${color.noteBorder}`,
@@ -787,4 +888,41 @@ const gpuBadgeOff: CSSProperties = {
   background: color.chipBg,
   border: `1px solid ${color.border}`,
   opacity: 0.5,
+};
+
+/** The memory pill: the meta pills' geometry in the quiet indicator colours, so it reports without competing. */
+const memoryBadge: CSSProperties = {
+  ...metaPill,
+  gap: 6,
+  color: color.secondary,
+  background: color.chipBg,
+  border: `1px solid ${color.border}`,
+  cursor: "default",
+};
+
+const memoryBadgeCritical: CSSProperties = {
+  color: color.warnInk,
+  background: color.warnBg,
+  border: `1px solid ${color.warnBorder}`,
+};
+
+/** The bar takes whatever width the pill has past its figure (at least 24px), so it fills the build pill's width. */
+const memoryTrack: CSSProperties = {
+  position: "relative",
+  flex: "1 0 24px",
+  minWidth: 24,
+  height: 4,
+  borderRadius: 2,
+  background: color.control,
+  overflow: "hidden",
+  flexShrink: 0,
+};
+
+const memoryFill: CSSProperties = {
+  position: "absolute",
+  left: 0,
+  top: 0,
+  bottom: 0,
+  borderRadius: 2,
+  transition: "width 400ms ease, background 160ms",
 };
