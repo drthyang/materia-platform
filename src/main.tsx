@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "@/app/App";
+import { registerIsolationWorker } from "@/app/isolationWorker";
 import "@/app/workbench.css";
 
 const container = document.getElementById("root");
@@ -24,6 +25,10 @@ void ready.then(() =>
     </StrictMode>,
   ),
 );
+
+// The built site isolates itself with a service worker, so Chromium can count
+// the workers' memory in the header's memory pill (app/isolationWorker.ts).
+registerIsolationWorker(import.meta.env.BASE_URL, import.meta.env.PROD);
 
 // Dev-only: expose the WebGPU validation harness on window.__gpuValidate for the
 // structure-factor precision campaign. Tree-shaken out of production builds.

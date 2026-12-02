@@ -211,6 +211,20 @@ model's domain is rejected; anything else ends the fit).
   threads, and either runs it in-thread without one; the Jacobian rule (a PDF
   problem's analytic columns on the driver) is the same for all three.
 
+The page is cross-origin isolated (`COOP: same-origin`, `COEP: credentialless`;
+[`app/crossOriginIsolation.ts`](../src/app/crossOriginIsolation.ts)) so that
+Chromium's `performance.measureUserAgentSpecificMemory()` counts the workers'
+memory as well as the page's, for the header's memory pill
+([`app/memoryUsage.ts`](../src/app/memoryUsage.ts)). The dev and preview
+servers send the two headers. GitHub Pages cannot, so the built site registers a
+service worker ([`public/isolation-sw.js`](../public/isolation-sw.js)) that
+adds them to the site's documents and worker scripts. It caches nothing and
+never reloads the page, so isolation starts from the next load. `credentialless`
+keeps loading cross-origin resources without CORS (the Google Fonts stylesheet),
+fetched without cookies. Where the measurement is refused (other browsers, or a
+Chromium whose renderer is not locked to one site) the pill counts the page's
+heap alone.
+
 The protocol is a typed request/response message set
 ([`workers/protocol.ts`](../src/workers/protocol.ts)). Data types cross the
 boundary as plain JSON through structured clone. Components talk to workers only
