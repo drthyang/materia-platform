@@ -93,7 +93,7 @@ describe("the bundled GaTa₄Se₈ NOMAD example", () => {
     };
     const to5 = toBank(page, 5);
     expect(to5.window).toEqual({ min: 4000, max: 15300 });
-    expect(to5.label).toBe("Data bank 4 → 5, refinement values kept, bank 5's fit window");
+    expect(to5.label).toBe("Data bank 4 → 5, bank 5's own scale, background and fit window");
     const back = toBank(to5.page, 4);
     expect(back.window).toEqual(demo.fitRange);
     expect(back.page.session.rawData?.bank).toBe(4);

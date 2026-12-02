@@ -78,9 +78,9 @@ export function dataBankSwitch(before: Session["rawData"], after: Session["rawDa
   return { from: before.bank, to: after.bank };
 }
 
-/** The History step of a switch: "Data bank 4 → 3, refinement values kept" (", bank 3's fit window" when the file stores one for it). */
+/** The History step of a switch: "Data bank 4 → 3, bank 3's own scale and background" ("…, background and fit window" when the file stores one for it). */
 export function keptStepLabel(s: DataBankSwitch, windowed = false): string {
-  return `Data bank ${s.from} → ${s.to}, refinement values kept${windowed ? `, bank ${s.to}'s fit window` : ""}`;
+  return `Data bank ${s.from} → ${s.to}, bank ${s.to}'s own scale${windowed ? ", background and fit window" : " and background"}`;
 }
 
 /**

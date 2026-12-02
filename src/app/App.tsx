@@ -1142,7 +1142,7 @@ export function App(): JSX.Element {
    * Data card bank chooser: read another bank of the loaded GSAS histogram
    * file, every refinement value and state kept but for the scale and
    * background, the bank's own (app/bankKeep.ts), in one History step
-   * ("Data bank N → M, refinement values kept"). An instrument
+   * ("Data bank N → M, bank M's own scale and background"). An instrument
    * file with several banks follows (app/bankFollow.ts): when it has the new
    * data bank's bank, the instrument switches to it in the same step, its
    * rows taking that bank's values, and the cards and the switched rows say
@@ -1202,7 +1202,7 @@ export function App(): JSX.Element {
    * in another unit leaves the instrument as it is. Another bank of the file
    * on the page, by either way, keeps every refinement value and state but
    * the scale and background, which are the bank's own (app/bankKeep.ts:
-   * "Data bank N → M, refinement values kept").
+   * "Data bank N → M, bank M's own scale and background").
    */
   function applyPowder(text: string, filename: string, fmt: DetectedFormat, tag: string, askedBank?: number, follow: "chooser" | "load" | null = "load", tofAbscissae: TofAbscissae = TOF_ABSCISSAE): void {
     const id = `${structure.id}-powder`;

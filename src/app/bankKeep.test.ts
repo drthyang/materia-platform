@@ -122,7 +122,7 @@ describe("refinement values kept across a data-bank switch", () => {
     const l = landData(before, toDataBank(before, 3), `Loaded data ${NAME}, bank 3`, "chooser");
     expect(l.kept).toEqual({ from: 4, to: 3 });
     expect(l.follow!.bank).toBe(3);
-    expect(l.label).toBe("Data bank 4 → 3, refinement values kept");
+    expect(l.label).toBe("Data bank 4 → 3, bank 3's own scale and background");
     // Bank 3 was never on the page: its scale and background start as a fresh load of bank 3 gives them.
     expect(l.restored).toBe(false);
     expect(l.note).toBe("Bank 3's scale and background start fresh; the rest kept from bank 4.");
@@ -159,7 +159,7 @@ describe("refinement values kept across a data-bank switch", () => {
     const before = refinedOn(4);
     const l = landData(before, toDataBank(before, 1), `Loaded data ${NAME}, bank 1`, "load");
     expect(l.kept).toEqual({ from: 4, to: 1 });
-    expect(l.label).toBe("Data bank 4 → 1, refinement values kept");
+    expect(l.label).toBe("Data bank 4 → 1, bank 1's own scale and background");
     expectKept(before, l.page);
     expectOwnScaleBackground(l.page, freshLoad(before, 1));
     expect(l.page.session.rawInstrument!.bank).toBe(1);
@@ -179,7 +179,7 @@ describe("refinement values kept across a data-bank switch", () => {
     const l = landData(before, toDataBank(before, 3), `Loaded data ${NAME}, bank 3`, "chooser");
     let history = recordStep(null, { kind: "load", label: "Refined bank 4", structures: [structure], workspace: workspaceOf(before) });
     history = recordStep(history, { kind: "load", label: l.label, structures: [structure], workspace: workspaceOf(l.page) });
-    expect(lineage(history).map((s) => s.label)).toEqual(["Refined bank 4", "Data bank 4 → 3, refinement values kept"]);
+    expect(lineage(history).map((s) => s.label)).toEqual(["Refined bank 4", "Data bank 4 → 3, bank 3's own scale and background"]);
     // As App.goToStep restores a step: its structures read with the snap a project's open applies (snapOnOpen.ts).
     const step = restoreStep(history, undoTarget(history)!);
     const snapped = snapProjectStructures(step.structures, step.workspace);
@@ -200,7 +200,7 @@ describe("refinement values kept across a data-bank switch", () => {
     const l = landData(before, toDataBank(before, 6), `Loaded data ${NAME}, bank 6`, "chooser");
     expect(l.follow).toBeNull();
     expect(l.kept).toEqual({ from: 4, to: 6 });
-    expect(l.label).toBe("Data bank 4 → 6, refinement values kept");
+    expect(l.label).toBe("Data bank 4 → 6, bank 6's own scale and background");
     expectKept(before, l.page);
     expectOwnScaleBackground(l.page, freshLoad(before, 6));
     // The instrument held is bank 4's, its rows at bank 4's file values.
@@ -222,8 +222,8 @@ describe("refinement values kept across a data-bank switch", () => {
   });
 
   it("names the step and the card's line", () => {
-    expect(keptStepLabel({ from: 4, to: 3 })).toBe("Data bank 4 → 3, refinement values kept");
-    expect(keptStepLabel({ from: 4, to: 5 }, true)).toBe("Data bank 4 → 5, refinement values kept, bank 5's fit window");
+    expect(keptStepLabel({ from: 4, to: 3 })).toBe("Data bank 4 → 3, bank 3's own scale and background");
+    expect(keptStepLabel({ from: 4, to: 5 }, true)).toBe("Data bank 4 → 5, bank 5's own scale, background and fit window");
     // The card's line says first that the scale and background are the bank's own (2026-12-01).
     expect(keptNote({ from: 4, to: 3 })).toBe("Bank 3's scale and background start fresh; the rest kept from bank 4.");
     expect(keptNote({ from: 3, to: 4 }, false, true)).toBe("Bank 4's own scale and background restored; the rest kept from bank 3.");
@@ -246,7 +246,7 @@ describe("fit windows stored per bank with the data file", () => {
     const at4 = windowed();
     const to5 = landData(at4, toDataBank(at4, 5), `Loaded data ${NAME}, bank 5`, "chooser");
     expect(to5.window).toEqual({ min: 4000, max: 15300 });
-    expect(to5.label).toBe("Data bank 4 → 5, refinement values kept, bank 5's fit window");
+    expect(to5.label).toBe("Data bank 4 → 5, bank 5's own scale, background and fit window");
     expect(to5.page.session.rawData!.bankWindows).toEqual(WINDOWS);
     expectKept(at4, to5.page);
     const back = landData(to5.page, toDataBank(to5.page, 4), `Loaded data ${NAME}, bank 4`, "chooser");
@@ -267,7 +267,7 @@ describe("fit windows stored per bank with the data file", () => {
     const at4 = windowed();
     const to3 = landData(at4, toDataBank(at4, 3), `Loaded data ${NAME}, bank 3`, "chooser");
     expect(to3.window).toBeNull();
-    expect(to3.label).toBe("Data bank 4 → 3, refinement values kept");
+    expect(to3.label).toBe("Data bank 4 → 3, bank 3's own scale and background");
     expect(to3.page.session.rawData!.bankWindows).toEqual(WINDOWS);
     expect(storedBankWindow(to3.page.session.rawData, 5)).toEqual({ min: 4000, max: 15300 });
   }, T);
@@ -394,7 +394,7 @@ describe("each bank's own scale and background, stored with the data file", () =
     const back = switchTo(on3, 4);
     let history = recordStep(null, { kind: "load", label: "Worked on bank 3", structures: [structure], workspace: workspaceOf(on3) });
     history = recordStep(history, { kind: "load", label: back.label, structures: [structure], workspace: workspaceOf(back.page) });
-    expect(lineage(history).map((s) => s.label)).toEqual(["Worked on bank 3", "Data bank 3 → 4, refinement values kept"]);
+    expect(lineage(history).map((s) => s.label)).toEqual(["Worked on bank 3", "Data bank 3 → 4, bank 4's own scale and background"]);
     const step = restoreStep(history, undoTarget(history)!);
     const undone = sessionFromPowderWorkspace(step.workspace as PowderWorkspace, [...snapProjectStructures(step.structures, step.workspace).structures]);
     expect(undone.session.rawData!.bank).toBe(3);
