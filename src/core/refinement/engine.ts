@@ -143,6 +143,57 @@ function clamp(value: number, p: RefinementParameter): number {
  * step-rejection loop hands it a cap (`zeroCap` > 0).
  */
 const MAX_REL_SHIFT = 5;
+
+/**
+ * The round-off of χ², as a fraction of it: a trial step that the normal
+ * equations predict to lower χ² by less than this is not evaluated. χ² is a
+ * sum over the points of squares of differences of nearly equal numbers;
+ * re-evaluating it at a shift of 1e-7 esd on the NOMAD example moved it by
+ * 1e-13 of itself, up or down, where the predicted gain was 3e-14. Such a
+ * trial is accepted or rejected by its round-off. See `stepPredictsRoundOff`.
+ */
+const CHI_ROUND_OFF = 1e-12;
+
+/**
+ * Whether the damped step from here can only gain round-off, so that no trial
+ * of this cycle is worth an evaluation (each is a whole pattern: 0.3 s on the
+ * NOMAD example, where a fit run again at its minimum spent 23 of them).
+ *
+ * For the damped solution δ of (A + λD)δ = −g the predicted gain
+ * −2gᵀδ − δᵀAδ is the most the model offers at this λ, and it only falls as λ
+ * grows: if it is below the round-off now, it is for every later trial. That
+ * reasoning needs the step to BE that solution, and both guards are part of
+ * it:
+ *
+ *  - `limited`: a component was cut by a shift limit or a bound. A cut step is
+ *    no solution of anything; its prediction can be negative where a smaller
+ *    step (a larger λ, uncut) still descends. Stopping there ended fits that
+ *    converge: a supercell child's modes from the kick, k from a nearby start.
+ *  - a pending cap: a parameter numerically at zero is unlimited on a cycle's
+ *    first trial and capped from the second (`zeroShiftCaps`), so a later
+ *    trial is not this step with more damping.
+ *
+ * A negative prediction never counts: it says the step is wrong, not small.
+ */
+export function stepPredictsRoundOff(
+  delta: readonly number[],
+  jtj: Matrix,
+  jtr: readonly number[],
+  chi: number,
+  limited: boolean,
+  capPending: boolean,
+): boolean {
+  if (limited || capPending || !(chi > 0)) return false;
+  let linear = 0;
+  let quadratic = 0;
+  for (let i = 0; i < delta.length; i++) {
+    linear += jtr[i]! * delta[i]!;
+    for (let j = 0; j < delta.length; j++) quadratic += delta[i]! * jtj[i]![j]! * delta[j]!;
+  }
+  const gain = -2 * linear - quadratic;
+  return gain >= 0 && gain <= CHI_ROUND_OFF * chi;
+}
+
 function limitShift(delta: number, value: number, maxShift: number | undefined, atZero: boolean, zeroCap: number): number {
   let cap = atZero ? zeroCap : MAX_REL_SHIFT * Math.abs(value);
   // An explicit absolute cap (RefinementParameter.maxShift) applies on top,
@@ -786,6 +837,9 @@ function* refineCore(
       }
 
       const trial = freeValues.map((v, j) => clamp(v + delta[j]!, freeParams[j]!));
+      const limited = delta.some((d, j) => d !== y[j]! / sc[j]! || trial[j] !== freeValues[j]! + d);
+      // Nothing to gain but round-off: no trial, and the status below is decided as when every trial is rejected.
+      if (stepPredictsRoundOff(delta, jtj, jtr, current.chi, limited, zero.cap.some((c) => c > 0))) break;
       let trialEval: { yCalc: Float64Array; chi: number } | null = null;
       try {
         trialEval = withChi(((yield [valuesRecord(problem.parameters, freeIds, trial)]) as Float64Array[])[0]!);

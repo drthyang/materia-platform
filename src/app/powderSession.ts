@@ -12,6 +12,7 @@ import { isMagneticModelParameterKind, type ParameterBinding, type RefinementPar
 import type { PowderProfile } from "@/core/workflow/powder";
 import type { BackgroundType } from "@/core/diffraction/background";
 import type { MagneticModel } from "@/core/magnetic/types";
+import type { BankScaleBackground } from "@/core/project/types";
 import { buildPowderSpec, type SiteTies, type PowderSpec, type MustrainModel, type SampleCorrections } from "@/app/powderSpec";
 import { buildMultiPhaseSpec } from "@/app/multiPhaseSpec";
 import { buildSyntheticPowder } from "@/examples/synthetic";
@@ -68,7 +69,7 @@ export interface Session {
    * of every file loaded now. A project saved before 2026-11-30 opens with
    * `"asWritten"` (app/projectIo.ts).
    */
-  rawData?: { name: string; text: string; bank?: number; bankWindows?: Readonly<Record<string, { readonly min: number; readonly max: number }>>; tofAbscissae?: TofAbscissae };
+  rawData?: { name: string; text: string; bank?: number; bankWindows?: Readonly<Record<string, { readonly min: number; readonly max: number }>>; bankScaleBackground?: Readonly<Record<string, BankScaleBackground>>; tofAbscissae?: TofAbscissae };
   /** Optional magnetic model over `structure`, for magnetic reflection ticks. */
   magnetic?: MagneticModel;
   /** The B-at-0 proposals the user applied (core/diagnostics/zeroAdp.ts): the rows carry the tie or the held value; this says why. */

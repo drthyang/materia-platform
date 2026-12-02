@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { ModelDomainError, type RefinementParameter } from "@/core/refinement/types";
-import { refine, refineParallel, type RefinementProblem } from "@/core/refinement/engine";
+import { refine, refineParallel, stepPredictsRoundOff, type RefinementProblem } from "@/core/refinement/engine";
 import { invertMatrix } from "@/core/math/linalg";
 import { parseTie, resolveTies, applyEqualValueGroups } from "@/core/refinement/constraints";
 import { noisyPeakProblem } from "@/testSupport/noisyPeak";
@@ -755,5 +755,88 @@ describe("no downhill step", () => {
     const away = refine(problem(1), { maxIterations: 20, convergenceTolerance: 1e-12 });
     expect(away.status).toBe("stalled");
     expect(away.message).toBe("stalled after 1 iteration(s)");
+  });
+});
+
+describe("a step that can only gain round-off", () => {
+  /** y = a·exp(−b·x) with fixed noise, both rows by central differences. */
+  const xs = Array.from({ length: 60 }, (_, i) => i / 10);
+  const obs = Float64Array.from(xs, (x, i) => 5 * Math.exp(-0.7 * x) + 0.05 * Math.sin(37 * i));
+  function decay(a: number, b: number): { problem: RefinementProblem; calls: () => number } {
+    let calls = 0;
+    return {
+      problem: {
+        parameters: [
+          { id: "a", label: "a", kind: "atomX", value: a, initialValue: a, fixed: false },
+          { id: "b", label: "b", kind: "atomX", value: b, initialValue: b, fixed: false },
+        ],
+        observations: obs,
+        weights: new Float64Array(xs.length).fill(400),
+        calculate: (v) => {
+          calls++;
+          return Float64Array.from(xs, (x) => v.a! * Math.exp(-v.b! * x));
+        },
+      },
+      calls: () => calls,
+    };
+  }
+
+  it("is not evaluated: a fit run again at its minimum costs the pattern and its two Jacobians (it spent a trial per λ)", () => {
+    const first = refine(decay(3, 0.4).problem, { maxIterations: 60, convergenceTolerance: 1e-15 });
+    expect(first.status).toBe("converged");
+    const again = decay(first.parameters.a!, first.parameters.b!);
+    const r = refine(again.problem, { maxIterations: 20 });
+    // 1 pattern, 2 columns by 2 points at the start, and the same for the esds.
+    expect(again.calls()).toBe(1 + 4 + 4);
+    expect(r.status).toBe("converged");
+    expect(r.message).toBe("converged after 1 iteration(s), no change: already at the minimum");
+    expect(r.parameters.a).toBe(first.parameters.a);
+    expect(r.parameters.b).toBe(first.parameters.b);
+    for (const id of ["a", "b"]) expect(r.esd[id]! / first.esd[id]!, id).toBeCloseTo(1, 6);
+  });
+
+  it("is not a fit away from its minimum: that one takes its steps and reaches the same values", () => {
+    const tight = refine(decay(3, 0.4).problem, { maxIterations: 60, convergenceTolerance: 1e-15 });
+    const usual = refine(decay(3.2, 0.5).problem, { maxIterations: 20 });
+    expect(usual.status).toBe("converged");
+    for (const id of ["a", "b"]) expect(Math.abs(usual.parameters[id]! - tight.parameters[id]!) / tight.esd[id]!, id).toBeLessThan(0.05);
+  });
+
+  it("is never a step a shift limit cut, whose prediction may be negative: the fit goes on to its minimum", () => {
+    // Two nearly collinear columns. The full step is (+10, −10); a's limit of 0.5 a cycle cuts it to (+0.5, −10),
+    // predicted (and really) uphill. More damping gives a step that descends. Stopping at the cut one would end
+    // the fit where it starts, as a first version of this rule did to fits of the app (2026-12-01).
+    const u = Array.from({ length: 40 }, (_, i) => 1 + 0.01 * i);
+    const w = u.map((v, i) => v + 0.02 * Math.sin(i));
+    const truth = Float64Array.from(u, (v, i) => 12 * v - 8 * w[i]! + 0.001 * Math.cos(11 * i));
+    const r = refine({
+      parameters: [
+        { id: "a", label: "a", kind: "atomX", value: 2, initialValue: 2, fixed: false, maxShift: 0.5 },
+        { id: "b", label: "b", kind: "atomX", value: 2, initialValue: 2, fixed: false },
+      ],
+      observations: truth,
+      weights: new Float64Array(u.length).fill(1),
+      calculate: (v) => Float64Array.from(u, (x, i) => v.a! * x + v.b! * w[i]!),
+    }, { maxIterations: 400, convergenceTolerance: 1e-14 });
+    expect(r.history.length).toBeGreaterThan(5);
+    expect(r.parameters.a).toBeCloseTo(12, 1);
+    expect(r.parameters.b).toBeCloseTo(-8, 1);
+  });
+
+  it("needs a small, non-negative gain of the uncut step, with no cap still to come", () => {
+    const A = [[4, 0], [0, 4]];
+    // The minimum of 4δ² + 2gδ is at δ = −g/4, where the gain is g²/4.
+    const at = (g: number): [number[], number[]] => [[-g / 4, 0], [g, 0]];
+    const [small, gSmall] = at(1e-8); // gain 2.5e-17
+    expect(stepPredictsRoundOff(small, A, gSmall, 1, false, false)).toBe(true);
+    const [large, gLarge] = at(1e-2); // gain 2.5e-5
+    expect(stepPredictsRoundOff(large, A, gLarge, 1, false, false)).toBe(false);
+    // The same small step: cut by a limit, or with a cap pending on the next trial, or against a χ² of 0.
+    expect(stepPredictsRoundOff(small, A, gSmall, 1, true, false)).toBe(false);
+    expect(stepPredictsRoundOff(small, A, gSmall, 1, false, true)).toBe(false);
+    expect(stepPredictsRoundOff(small, A, gSmall, 0, false, false)).toBe(false);
+    // A step the model says goes uphill is wrong, not small.
+    expect(stepPredictsRoundOff([1, 0], A, [0, 0], 1, false, false)).toBe(false);
+    expect(stepPredictsRoundOff([1e-9, 0], A, [0, 0], 1, false, false)).toBe(false);
   });
 });

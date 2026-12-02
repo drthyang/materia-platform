@@ -111,7 +111,7 @@ describe("a held calibration whose list passes the limit", () => {
     const before = onFive();
     expect(pageReflectionLimit(before.session, null)).toBeNull();
     const l = landData(before, toDataBank(before, 6, GSA6), `Loaded data ${NAME}, bank 6`, "chooser");
-    expect(l.label).toBe("Data bank 5 → 6, refinement values kept");
+    expect(l.label).toBe("Data bank 5 → 6, bank 6's own scale and background");
     const over = pageReflectionLimit(l.page.session, null)!;
     expect(over).toMatchObject({ limit: "scan", max: 6e7 });
     // The first bin's centre, 350·(1 + 0.004/2) µs: the file's values read as bin edges (parsers/tofBins.ts).
@@ -161,7 +161,7 @@ describe("a held calibration whose list passes the limit", () => {
     expect(Math.max(...powderPageCurves(back.session, null).curves.yCalc)).toBeGreaterThan(0);
     // Undo: the step before the switch, restored as App.goToStep does.
     let history = recordStep(null, { kind: "load", label: "Bank 5", structures: [structure], workspace: workspaceOf(before) });
-    history = recordStep(history, { kind: "load", label: "Data bank 5 → 6, refinement values kept", structures: [structure], workspace: workspaceOf(six) });
+    history = recordStep(history, { kind: "load", label: "Data bank 5 → 6, bank 6's own scale and background", structures: [structure], workspace: workspaceOf(six) });
     const step = restoreStep(history, undoTarget(history)!);
     const undone = sessionFromPowderWorkspace(step.workspace as PowderWorkspace, [...snapProjectStructures(step.structures, step.workspace).structures]);
     expect(undone.session.rawData!.bank).toBe(5);

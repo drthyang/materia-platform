@@ -49,6 +49,7 @@ import { powderJudgment } from "@/app/reportJudgment";
 import { isMagneticModelParameterKind, isMomentParameterKind } from "@/core/refinement/types";
 import type { ComputeClient } from "@/workers/computeClient";
 import { CANCELLED } from "@/workers/computeClient";
+import { gpuServesPowderPattern } from "@/workers/gpuScope";
 import { runLock } from "@/app/ui/runLock";
 import type { PowderProgress } from "@/workers/runPowder";
 import { formatWt, fractionsOf } from "@/core/diagnostics/phaseFractions";
@@ -821,7 +822,7 @@ export function PowderWorkbench({
       // and falls back to the CPU pool otherwise, so requesting it here is safe.
       // `useGpu` is the header chip's preference: off means this fit never asks
       // for the kernel and stays on the exact f64 CPU path.
-      const gpuActive = useGpu && session.extraPhases.length === 0 && !session.magnetic
+      const gpuActive = useGpu && gpuServesPowderPattern(session.pattern) && session.extraPhases.length === 0 && !session.magnetic
         && typeof navigator !== "undefined" && !!(navigator as Navigator & { gpu?: unknown }).gpu;
       // Parallel-Jacobian path for the flat single-phase case; the client
       // falls back to the single-worker path for multi-phase requests.
@@ -1648,7 +1649,7 @@ export function PowderWorkbench({
                     options={dataBankChoices}
                     value={dataBank?.bankNumber ?? null}
                     {...(onDataBank ? { onChange: onDataBank } : {})}
-                    help="This data file holds several banks, and the page reads one at a time (a joint fit of several banks is not available). It opens on the file's first bank, or the bank a project or example saved. Choosing another bank reads that bank in one History step: every refinement value and free, fixed or tied choice is kept, the scale and background included; the instrument follows the bank when its file has it, and its rows take that bank's values. The fit window becomes the bank's own when the file stores one (an example or a project can), else the whole data. Nothing is refined until you click Refine."
+                    help="This data file holds several banks, and the page reads one at a time (a joint fit of several banks is not available). It opens on the file's first bank, or the bank a project or example saved. Choosing another bank reads that bank in one History step: each bank has its own scale and background (the bank's own when you have been on it, else a fresh start, as that bank loaded onto an empty page gets), and every other refinement value and free, fixed or tied choice is kept; the instrument follows the bank when its file has it, and its rows take that bank's values. The fit window becomes the bank's own when the file stores one (an example or a project can), else the whole data. Nothing is refined until you click Refine."
                   />
                 )}
                 {bankKept && (

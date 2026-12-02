@@ -48,7 +48,7 @@ import { looksLikeFgr, parseFgr, fgrToPattern } from "@/parsers/fgrData";
 import { currentDataBank, dataBankRef, dataBanksOf, defaultDataBank } from "@/app/bankChoice";
 import { defaultInstrumentById, defaultStepLabel, defaultUncovered } from "@/app/defaultInstruments";
 import { bankCoverage, followNote, startingPointStepLabel, startingPointWarning, switchedRows, withStartingPoint } from "@/app/bankFollow";
-import { keptNote, landData, type DataBankSwitch, type DataLanding } from "@/app/bankKeep";
+import { landData, type DataBankSwitch, type DataLanding } from "@/app/bankKeep";
 import { loadReflectionDataset, describeDrops } from "@/app/loadData";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
 import { loadLocalDemoModule, localDemoAvailable } from "@/app/localDemoGate";
@@ -1140,8 +1140,9 @@ export function App(): JSX.Element {
 
   /**
    * Data card bank chooser: read another bank of the loaded GSAS histogram
-   * file, every refinement value and state kept (app/bankKeep.ts), in one
-   * History step ("Data bank N → M, refinement values kept"). An instrument
+   * file, every refinement value and state kept but for the scale and
+   * background, the bank's own (app/bankKeep.ts), in one History step
+   * ("Data bank N → M, bank M's own scale and background"). An instrument
    * file with several banks follows (app/bankFollow.ts): when it has the new
    * data bank's bank, the instrument switches to it in the same step, its
    * rows taking that bank's values, and the cards and the switched rows say
@@ -1185,7 +1186,7 @@ export function App(): JSX.Element {
   function followed(before: PowderPage, next: PowderPage, dataLabel: string, how: "chooser" | "load"): DataLanding {
     const l = landData(before, next, dataLabel, how);
     if (l.follow) setBankFollowMark({ session: l.page.session, note: followNote(l.follow.bank), rows: new Set(switchedRows(before.session.powderParams, l.page.session.powderParams)) });
-    if (l.kept) setBankKeptMark({ session: l.page.session, note: keptNote(l.kept, l.window !== null) });
+    if (l.kept && l.note) setBankKeptMark({ session: l.page.session, note: l.note });
     // The data file's window for the new bank (app/bankKeep.ts), set in the same commit as the new
     // pattern, so the workbench's pattern-change reset gives way to it and the step records it.
     const window = l.window;
@@ -1199,8 +1200,9 @@ export function App(): JSX.Element {
    * "… · instrument bank N") and for the Data card's chooser ("chooser":
    * "Instrument bank N, following data bank N"); a re-read of the same bank
    * in another unit leaves the instrument as it is. Another bank of the file
-   * on the page, by either way, keeps every refinement value and state
-   * (app/bankKeep.ts: "Data bank N → M, refinement values kept").
+   * on the page, by either way, keeps every refinement value and state but
+   * the scale and background, which are the bank's own (app/bankKeep.ts:
+   * "Data bank N → M, bank M's own scale and background").
    */
   function applyPowder(text: string, filename: string, fmt: DetectedFormat, tag: string, askedBank?: number, follow: "chooser" | "load" | null = "load", tofAbscissae: TofAbscissae = TOF_ABSCISSAE): void {
     const id = `${structure.id}-powder`;
@@ -1214,8 +1216,8 @@ export function App(): JSX.Element {
     const bankOpt = bank !== undefined ? { bank } : {};
     const dataLabel = bank !== undefined ? `Loaded data ${filename}, bank ${bank}` : `Loaded data ${filename}`;
     // The instrument follows the data's bank, and another bank of the file on the page keeps the refinement values (one step, its label says so).
-    const land = (next: PowderPage): { page: PowderPage; kept: DataBankSwitch | null } => {
-      const out = follow ? followed(page, next, dataLabel, follow) : { page: next, label: dataLabel, kept: null };
+    const land = (next: PowderPage): { page: PowderPage; kept: DataBankSwitch | null; note: string | null } => {
+      const out = follow ? followed(page, next, dataLabel, follow) : { page: next, label: dataLabel, kept: null, note: null };
       requestStep("load", out.label);
       setPage(out.page);
       return out;
@@ -1236,7 +1238,7 @@ export function App(): JSX.Element {
       // overlay), and without a TOF calibration (difC) peaks cannot be placed:
       // both stay view-only. A plain TOF pattern with a loaded TOF instrument is
       // refined with the back-to-back-exponential profile (withPattern).
-      const { page: next, kept } = land(withPattern(page, parsed, file, overlay ? { calc: overlay.calc, background: overlay.background } : undefined));
+      const { page: next, kept, note } = land(withPattern(page, parsed, file, overlay ? { calc: overlay.calc, background: overlay.background } : undefined));
       if (next.session.powderProfile.shape !== "tof") {
         setMessage(
           overlay
@@ -1246,7 +1248,7 @@ export function App(): JSX.Element {
         return;
       }
       if (kept) {
-        setMessage(`Loaded powder “${filename}”, bank ${kept.to} · ${parsed.points.length} pts · TOF ${tag}. ${keptNote(kept, next.session.rawData?.bankWindows?.[String(kept.to)] !== undefined)} ${fmt.note}`);
+        setMessage(`Loaded powder “${filename}”, bank ${kept.to} · ${parsed.points.length} pts · TOF ${tag}. ${note ?? ""} ${fmt.note}`);
         return;
       }
       setMessage(`Loaded powder “${filename}” · ${parsed.points.length} pts · TOF ${tag}. ${next.session.powderParams.length} parameters, back-to-back-exponential profile${carriedNote(structureCarried(next.session))} — click “Refine”. ${fmt.note}`);
@@ -1260,9 +1262,9 @@ export function App(): JSX.Element {
     // bundled demo's) doesn't apply, so the page goes back to the default
     // instrument (withPattern): loading a different dataset type switches the
     // workbench into the matching mode instead of staying view-only.
-    const { page: next, kept } = land(withPattern(page, parsed, file));
+    const { page: next, kept, note } = land(withPattern(page, parsed, file));
     if (kept) {
-      setMessage(`Loaded powder “${filename}”, bank ${kept.to} · ${parsed.points.length} pts · unit=${fmt.xUnit} ${tag}. ${keptNote(kept, next.session.rawData?.bankWindows?.[String(kept.to)] !== undefined)} ${fmt.note}`);
+      setMessage(`Loaded powder “${filename}”, bank ${kept.to} · ${parsed.points.length} pts · unit=${fmt.xUnit} ${tag}. ${note ?? ""} ${fmt.note}`);
       return;
     }
     setMessage(`Loaded powder “${filename}” · ${parsed.points.length} pts · unit=${fmt.xUnit} ${tag}. ${next.session.powderParams.length} symmetry-allowed parameters${carriedNote(structureCarried(next.session))}. Scale auto-estimated — click “Refine”. ${fmt.note}`);
@@ -1387,7 +1389,7 @@ export function App(): JSX.Element {
 
   // GPU acceleration preference, owned by the shell because the header chip is
   // its control and the powder engine is its consumer. On by default where a
-  // WebGPU adapter exists (the kernel is validated far below esd and falls back
+  // WebGPU adapter exists (constant-wavelength single-phase fits only; it falls back
   // to the CPU pool wherever it does not apply); the chip turns it off for
   // anyone who wants the exact f64 CPU path as the reference, and the choice is
   // remembered per browser.

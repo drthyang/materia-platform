@@ -199,6 +199,47 @@ function checkRawFile(v: unknown, path: string): void {
       checkWindow(w, `${path}.bankWindows.${k}`);
     }
   }
+  if (f.bankScaleBackground !== undefined) {
+    const m = rec(f.bankScaleBackground, `${path}.bankScaleBackground`);
+    for (const [k, v] of Object.entries(m)) {
+      if (!/^\d+$/.test(k)) fail(`${path}.bankScaleBackground`, `key "${k}" must be a bank number`);
+      checkBankScaleBackground(v, `${path}.bankScaleBackground.${k}`);
+    }
+  }
+}
+
+/** One bank's own scale and background: its basis, its term count, the phases its rows were stored on, and the rows (each a Scale or Background row, ids unique). */
+function checkBankScaleBackground(v: unknown, path: string): void {
+  const b = rec(v, path);
+  opt(b.backgroundType, `${path}.backgroundType`, oneOf(BACKGROUND_TYPES));
+  if (int(b.backgroundTerms, `${path}.backgroundTerms`) < 1) fail(`${path}.backgroundTerms`, "needs at least one background term");
+  if (each(b.phases, `${path}.phases`, (x, p) => str(x, p)).length < 1) fail(`${path}.phases`, "needs at least the primary phase");
+  const ids = new Set<string>();
+  each(b.rows, `${path}.rows`, (item, p) => {
+    const id = checkParameter(item, p);
+    if (ids.has(id)) fail(`${p}.id`, `duplicate parameter id ${JSON.stringify(id)}`);
+    ids.add(id);
+    const kind = (item as Rec).kind;
+    if (kind !== "scale" && kind !== "background") fail(`${p}.kind`, `must be "scale" or "background", got ${JSON.stringify(kind)}`);
+  });
+}
+
+/** A refinement parameter row; returns its id. */
+function checkParameter(item: unknown, p: string): string {
+  const pp = rec(item, p);
+  const id = str(pp.id, `${p}.id`);
+  str(pp.label, `${p}.label`);
+  str(pp.kind, `${p}.kind`);
+  num(pp.value, `${p}.value`);
+  num(pp.initialValue, `${p}.initialValue`);
+  bool(pp.fixed, `${p}.fixed`);
+  opt(pp.min, `${p}.min`, num);
+  opt(pp.max, `${p}.max`, num);
+  opt(pp.esd, `${p}.esd`, num);
+  opt(pp.linear, `${p}.linear`, bool);
+  opt(pp.group, `${p}.group`, str);
+  opt(pp.expression, `${p}.expression`, str);
+  return id;
 }
 
 function checkResult(v: unknown, path: string): void {
@@ -220,21 +261,9 @@ function checkRefinement(v: unknown, path: string): Set<string> {
   const r = rec(v, path);
   const ids = new Set<string>();
   each(r.parameters, `${path}.parameters`, (item, p) => {
-    const pp = rec(item, p);
-    const id = str(pp.id, `${p}.id`);
+    const id = checkParameter(item, p);
     if (ids.has(id)) fail(`${p}.id`, `duplicate parameter id ${JSON.stringify(id)}`);
     ids.add(id);
-    str(pp.label, `${p}.label`);
-    str(pp.kind, `${p}.kind`);
-    num(pp.value, `${p}.value`);
-    num(pp.initialValue, `${p}.initialValue`);
-    bool(pp.fixed, `${p}.fixed`);
-    opt(pp.min, `${p}.min`, num);
-    opt(pp.max, `${p}.max`, num);
-    opt(pp.esd, `${p}.esd`, num);
-    opt(pp.linear, `${p}.linear`, bool);
-    opt(pp.group, `${p}.group`, str);
-    opt(pp.expression, `${p}.expression`, str);
   });
   each(r.bindings, `${path}.bindings`, (item, p) => {
     const b = rec(item, p);

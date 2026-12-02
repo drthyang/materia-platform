@@ -129,14 +129,17 @@ approximate, however plausible its output looks.
 - WebGPU kernels for the nuclear and the magnetic structure-factor sums.
   Profile synthesis runs on the CPU.
 - The powder page uses the nuclear kernel automatically when the browser
-  supports WebGPU, for single-phase fits without a magnetic model. Otherwise the
-  fit runs on the CPU.
+  supports WebGPU, for single-phase constant-wavelength fits without a magnetic
+  model. A time-of-flight fit, and every other fit, runs on the CPU.
 
 **Approximate**
 - The kernels compute in f32, so they agree closely with the f64 CPU path but
-  not bit for bit: within 5e-7 relative for structure factors, far below esd
-  scales. A GPU-accelerated refinement converges to the same minimum as the CPU
-  one. The f64 CPU path stays the reference
+  not bit for bit: within 5e-7 relative for structure factors. That does not
+  bound the error of a fit. Its derivative columns are differences of two
+  patterns a step of about 1e-5·|p| apart, small enough for the f32 round-off
+  to show, so B_iso columns can be tens of per cent off, and with them the esds
+  and, to a fraction of an esd or more, the values. The f64 CPU path stays the
+  reference, and is what to quote from: turn the header's GPU chip off
   ([VALIDATION.md](./VALIDATION.md#gpu-acceleration-precision)).
 
 **Not yet**

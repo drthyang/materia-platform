@@ -31,6 +31,23 @@ release fixes bugs.
   page, so the full measurement starts from the second visit
   (`docs/ARCHITECTURE.md`, "Worker / compute layer").
 
+- **Each bank of a multi-bank data file has its own scale and background.**
+  Choosing another bank in the Data card's chooser (or loading the same file
+  again on another bank) now stores the scale and background of the bank you
+  leave with the data file (`bankScaleBackground` in its record: the Scale and
+  Background rows with their values and free, fixed or tied state, and the
+  background's type and number of terms) and gives the bank you go to its own:
+  the ones stored for it, or, on a first visit, the start that bank gets
+  loaded onto an empty page (the instrument's default background type and
+  count, nothing from the bank you leave, and the scale estimated from its
+  counts). Stored values are used only on the phases they were stored on;
+  after a new structure or a phase added or taken out, the bank starts as on
+  a first visit. Every other refinement value is kept as before; the instrument
+  follows the bank and the fit window is the bank's as before; the magnetic
+  scale, a ratio to the nuclear scale, is kept. One History step, which Undo
+  takes back. Saved with the data in a project; projects without the map open
+  unchanged, and a bank's values are first stored when you switch away from it.
+
 - **A data file can store a fit window per bank.** A multi-bank data file's
   record in a project may carry `bankWindows` (bank number → window, in the
   data's unit). Choosing a bank in the Data card's chooser then sets the fit
@@ -89,6 +106,43 @@ release fixes bugs.
   wording.
 
 ### Fixed
+
+- **A time-of-flight fit no longer takes its derivatives from the GPU.** With
+  the header's GPU chip on (the default where the browser has WebGPU), a
+  single-phase nuclear powder fit took |F|² from the WebGPU kernel, in single
+  precision. Its finite-difference columns are differences of patterns a small
+  step apart, small enough for the kernel's round-off to show: on the NOMAD
+  example the B_iso columns checked were 14–22 % off the f64 ones, the esds up
+  to 24 % off, and the refined values up to 0.95 esd from the minimum (χ²
+  75055 against 74983). Those fits now run on the f64 CPU pool, which is also
+  faster there (6–8 s against 11–15 s for 16 rows). A constant-wavelength fit
+  still takes the kernel while the chip is on, with errors of the same kind
+  (docs/VALIDATION.md, "GPU acceleration precision"); turn the chip off for
+  numbers to quote.
+
+- **A fit run again at its minimum no longer tries steps that can only gain
+  round-off.** Each cycle tried up to 15 steps, every one a whole pattern, even
+  where the step was predicted to lower χ² by less than χ²'s own round-off. On
+  the NOMAD example that was 23 patterns (6 s on the page's own thread) for a
+  fit that moved nothing: 54 evaluations where 21 do. A step predicted to gain
+  less than 1e-12 of χ² is no longer evaluated, unless a shift limit, a bound or
+  a pending cap shortened it. On the fits compared, the values of a fit that
+  stops here differ by at most 1.2e-5 esd, and a fit that starts away from its
+  minimum takes the same steps to the same numbers.
+
+- **A time-of-flight peak with a Lorentzian width forms its constants once.**
+  Γ, η and N were formed again at every point of every peak. The values are the
+  same, bit for bit; a NOMAD pattern with the cell moved takes about 20 % less.
+
+- **The page's curves reuse the peak profiles they already computed.** Every
+  edit drew the pattern from a new calculation, and the magnetic step's residual
+  peaks the whole pattern's from another, and each computed every Lorentzian
+  time-of-flight profile again. Calculations over the same data points now share
+  them. On the NOMAD example an edit that moves no peak (a scale, a background
+  term, a B, a tick) takes about 0.04 s where it took 0.5 s; one that moves the
+  cell still computes them. Every curve is the same, bit for bit. The page keeps
+  the profiles of the latest data points only, up to 96 MB (41 MB on the NOMAD
+  example); patterns the step History holds keep none.
 
 - **The magnetic step's residual peaks are the fit window's.** They were read
   over the whole pattern, where outside the window the calculated curve is an

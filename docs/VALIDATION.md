@@ -331,10 +331,25 @@ enforce the precision contract before a refinement trusts a GPU value:
 | Nuclear \|F_N\|² | 8-model perturbed batch | 4.7e-7 |
 | Magnetic \|F_M\|² | Mn₃Ga AFM k=(½,0,0), 175 satellites | 4.5e-7 |
 
-All are far below counting statistics and esd scales (≥ 1e-3 relative). End to
-end, a GPU-accelerated powder refinement converges to the *same minimum* as the
-CPU pool: both reach wR 5.00% on a Mn₃Ga occupancy + ADP fit. The f32 |F|²
-nudges the LM path but not the answer.
+All are far below counting statistics. They do not bound the error of a fit,
+which takes differences of patterns a small step apart: the step used for a
+finite-difference column is h = max(1e-6, 1e-5·|p|), and for B_iso that moves
+|F|² by little more than the f32 round-off. Measured in the browser
+(2026-12-01), columns against the f64 ones at the same h and, for the fits, the
+converged values and esds against the f64 fit:
+
+| Case | B_iso columns off by | Largest esd error | Largest value error |
+| --- | --- | --- | --- |
+| NOMAD GaTa₄Se₈, TOF, two starts | 14 % (Ga1) and 22 % (Se2) at the minimum | 14 %, 24 % | 0.95, 0.43 esd |
+| GaTa₄Se₈, CW neutron 1.54 Å, synthetic | 10–21 % | 22 % | 0.26 esd |
+| GaTa₄Se₈, CW X-ray 1.5406 Å, synthetic | 11–82 % | 54 % | 1.14 esd |
+| Mn₃Ga, CW neutron 1.54 Å, synthetic | 3 % | 2 % | 0.08 esd |
+
+On the NOMAD columns the error falls as 1/h (22 %, 1.8 %, 0.12 % at h, 10h,
+100h), the signature of round-off, while the f64 column does not move. So a
+time-of-flight fit no longer takes the kernel (`workers/gpuScope.ts`). A
+constant-wavelength fit still does by default, with these errors; the header's
+GPU chip turns it off.
 
 ## Researcher rounds
 

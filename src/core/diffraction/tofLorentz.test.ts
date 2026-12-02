@@ -207,6 +207,22 @@ describe("a pattern of Lorentzian TOF peaks, with their unit profiles kept betwe
     }));
   const same = (a: Float64Array, b: Float64Array): boolean => a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
 
+  it("each peak is bit for bit its formula written out at every point (the constants of a peak are formed once)", () => {
+    const FWHM_PER_SIGMA = 2 * Math.sqrt(2 * Math.LN2);
+    /** The pseudo-Voigt peak with Γ, η and N formed at the point itself. */
+    const written = (delta: number, t: TofShape): number => {
+      const { fwhm, eta } = tchPseudoVoigt(FWHM_PER_SIGMA * t.sigma, t.gamma!);
+      const gaussianPart = tofBackToBack(delta, { alpha: t.alpha, beta: t.beta, sigma: fwhm / FWHM_PER_SIGMA });
+      const norm = (t.alpha * t.beta) / (2 * (t.alpha + t.beta));
+      const rise = t.lorentzForm === "fullprof" ? t.alpha * delta : -t.alpha * delta;
+      const lorentzianPart = ((-2 * norm) / Math.PI) * (imExpE1(rise, (t.alpha * fwhm) / 2) + imExpE1(-t.beta * delta, (t.beta * fwhm) / 2));
+      return (1 - eta) * gaussianPart + eta * lorentzianPart;
+    };
+    for (const peak of peaksAt(1, 4)) {
+      for (const x of xs) expect(Object.is(tofBackToBack(x - peak.center, peak.tof!), written(x - peak.center, peak.tof!))).toBe(true);
+    }
+  });
+
   it("is bit for bit the pattern summed directly: on the first evaluation, on a repeat, and with other intensities", () => {
     const first = synthesizePattern(xs, peaksAt(1, 4), { shape: "tof" });
     expect(same(first, direct(xs, peaksAt(1, 4)))).toBe(true);

@@ -290,8 +290,10 @@ evaluations.
 
 The `useGpu` request flag is off by default in the `ComputeClient` API — a
 caller opts in per request. The powder workbench sets it for every single-phase
-nuclear refinement that is not staged, so a browser with WebGPU runs that
-refinement on the kernel; without WebGPU it falls back to the CPU pool. In the
+nuclear refinement that is not staged. The client honours it on
+constant-wavelength data (`workers/gpuScope.ts`; a time-of-flight fit's columns
+come from the f64 CPU pool), so a browser with WebGPU runs that refinement on
+the kernel; without WebGPU it falls back to the CPU pool. In the
 app that choice is the user's: the header's GPU chip is the control, lit by
 default where an adapter exists, and turning it off holds every fit on the exact
 f64 CPU path. The post-fit status line reports whether a given refinement
