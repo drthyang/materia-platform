@@ -50,6 +50,7 @@
 import type { ZeroAdpFix } from "@/core/diagnostics/zeroAdp";
 import type { DistanceRestraint, RidingRule, StructureModel } from "@/core/crystal/types";
 import type { DistortionModeSet } from "@/core/crystal/distortionModes";
+import type { BackgroundType } from "@/core/diffraction/background";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import type { ExtinctionModel, OmittedMeasurement, PdfPattern, PowderPattern, PowderXUnit, ResolutionRange, ShelxWeighting, SingleCrystalDataset, TofAbscissae, TwinLaw } from "@/core/diffraction/types";
 import type { MagneticModel } from "@/core/magnetic/types";
@@ -134,6 +135,14 @@ export interface RawFile {
    */
   readonly bankWindows?: Readonly<Record<string, FitWindow>>;
   /**
+   * Data files of several banks only: each bank's own scale and background,
+   * keyed by the bank number ("4"), stored when the page switches away from
+   * that bank (app/bankKeep.ts). A switch back to a bank stored here gives it
+   * its own values again; a bank not stored starts them as a fresh load of
+   * it would. Absent in older projects and before the first switch.
+   */
+  readonly bankScaleBackground?: Readonly<Record<string, BankScaleBackground>>;
+  /**
    * The reading version of the file's time-of-flight abscissae
    * (parsers/tofBins.ts): how the workspace's `pattern` was read from `text`,
    * and how the file is read again (another bank, another unit).
@@ -145,6 +154,21 @@ export interface RawFile {
    * keeps its abscissae, and the cell refined on them, whichever it has.
    */
   readonly tofAbscissae?: TofAbscissae;
+}
+
+/**
+ * One data bank's own scale and background (RawFile.bankScaleBackground): the
+ * background's basis and number of terms, and the rows of the Scale and
+ * Background groups at their values and free, fixed or tied state, under
+ * the ids they had on the phases `phases` (structure ids, the primary first;
+ * a multi-phase page prefixes each phase's scale `p{i}_`).
+ */
+export interface BankScaleBackground {
+  /** Absent: Chebyshev, as `PowderProfile.backgroundType`. */
+  readonly backgroundType?: BackgroundType;
+  readonly backgroundTerms: number;
+  readonly phases: readonly string[];
+  readonly rows: readonly RefinementParameter[];
 }
 
 // ---------------------------------------------------------------------------

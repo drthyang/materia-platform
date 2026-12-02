@@ -7,7 +7,7 @@ import { residualPeaksOf } from "@/app/powderPage";
 import { tofFileShapeAdvice } from "@/core/diagnostics/tofFileProfile";
 import { createHash } from "node:crypto";
 import { currentDataBank, dataBanksOf, dataBankOptions } from "@/app/bankChoice";
-import { followsInstrument, landData } from "@/app/bankKeep";
+import { followsInstrument, landData, ownPerBank } from "@/app/bankKeep";
 import { parseGsasHistogramPattern } from "@/parsers/gsasHistogram";
 import { appliedPhases } from "@/app/shortD";
 import { placePeaks, reflectionRange } from "@/core/workflow/powder";
@@ -58,17 +58,25 @@ describe("the bundled GaTa₄Se₈ NOMAD example", () => {
     expect(createHash("sha256").update(JSON.stringify(demo.pattern.points)).digest("hex")).toBe("00b10c1f7baa208cf4cec45aaab500b78ee9e8959fa667d8e10582bbbae483de");
   });
 
-  it("switching to bank 3 by the chooser keeps every refinement value", () => {
+  it("switching to bank 3 by the chooser keeps every refinement value but the scale and background, which start as a fresh load of bank 3's", () => {
     const text = session.rawData!.text;
     const bank3 = parseGsasHistogramPattern(text, "gata4se8-powder", "bank 3", { radiation: { kind: "neutron-tof" }, bank: 3 });
-    const l = landData(page, withPattern(page, bank3, { name: session.rawData!.name, text, bank: 3 }), "Loaded data, bank 3", "chooser");
+    const next = withPattern(page, bank3, { name: session.rawData!.name, text, bank: 3 });
+    const l = landData(page, next, "Loaded data, bank 3", "chooser");
     expect(l.kept).toEqual({ from: 4, to: 3 });
     expect(l.page.session.rawData?.bank).toBe(3);
     expect(l.window).toEqual({ min: 2000, max: 18500 });
-    for (const r of session.powderParams.filter((x) => !followsInstrument(x))) expect(l.page.session.powderParams.find((x) => x.id === r.id)?.value, r.id).toBe(r.value);
+    // Each bank has its own scale and background (2026-12-01): not kept from bank 4.
+    for (const r of session.powderParams.filter((x) => !followsInstrument(x) && !ownPerBank(x))) expect(l.page.session.powderParams.find((x) => x.id === r.id)?.value, r.id).toBe(r.value);
+    const { rawData: _record, ...unrecorded } = session;
+    const fresh = landData({ ...page, session: unrecorded }, next, "Loaded data, bank 3", "load").page;
+    expect(l.page.session.powderParams.filter(ownPerBank)).toEqual(fresh.session.powderParams.filter(ownPerBank));
+    expect(l.page.session.backgroundTerms).toBe(fresh.session.backgroundTerms);
+    expect(l.page.session.powderProfile.backgroundType).toBe(fresh.session.powderProfile.backgroundType);
+    expect(l.page.session.powderParams.find((x) => x.id === "scale")!.value).not.toBe(session.powderParams.find((x) => x.id === "scale")!.value);
   });
 
-  it("stores the owner's window for banks 1–5 and none for bank 6; 4 → 5 → 4 by the chooser gives them exactly, values kept", () => {
+  it("stores the owner's window for banks 1–5 and none for bank 6; 4 → 5 → 4 by the chooser gives them exactly, values kept, bank 4's own scale and background back", () => {
     expect(session.rawData?.bankWindows).toEqual({
       "1": { min: 1250, max: 16400 }, "2": { min: 1400, max: 17600 }, "3": { min: 2000, max: 18500 }, "4": { min: 3000, max: 17067.65 }, "5": { min: 4000, max: 15300 },
     });
@@ -89,7 +97,9 @@ describe("the bundled GaTa₄Se₈ NOMAD example", () => {
     const back = toBank(to5.page, 4);
     expect(back.window).toEqual(demo.fitRange);
     expect(back.page.session.rawData?.bank).toBe(4);
+    // Bank 4's own scale and background come back with it (2026-12-01), so every row but the instrument's is the example's again.
     for (const r of session.powderParams.filter((x) => !followsInstrument(x))) expect(back.page.session.powderParams.find((x) => x.id === r.id)?.value, r.id).toBe(r.value);
+    expect(back.restored).toBe(true);
     expect(toBank(page, 6).window).toBeNull();
   });
 

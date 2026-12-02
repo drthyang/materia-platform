@@ -2,8 +2,9 @@
  * Refinement values kept across a data-bank switch (app/bankKeep.ts): another
  * bank of the same data file, by the Data card's chooser or the same file
  * loaded again, keeps every refinement row's value (bit for bit) and its free,
- * fixed or tied state, the scale and the background's type, terms and
- * coefficients included; the instrument's rows take the new bank's file
+ * fixed or tied state, but for the scale and background, which are each
+ * bank's own (owner, 2026-12-01): the bank's stored ones, or a fresh load's on
+ * a first visit; the instrument's rows take the new bank's file
  * values (app/bankFollow.ts); one History step, which undo takes back whole;
  * a data bank the instrument file has no bank for keeps the values and Refine
  * stays held. Nothing is refined. Synthetic data; the instrument file is the
@@ -15,9 +16,9 @@ import { parseCif } from "@/parsers/cif";
 import { parseGsasHistogramPattern } from "@/parsers/gsasHistogram";
 import { parseInstrumentFile } from "@/parsers/instrument";
 import { DEFAULT_INSTRUMENTS } from "@/app/defaultInstruments";
-import { withBackgroundTerms, withBackgroundType, withInstrumentFile, withParameterTies, withPattern, withStructure, emptyPage, type PowderPage } from "@/app/powderPage";
+import { withBackgroundTerms, withBackgroundType, withInstrumentFile, withParameter, withParameterTies, withPattern, withPhase, withStructure, emptyPage, type PowderPage } from "@/app/powderPage";
 import { bankCoverage, loadFollowStepLabel } from "@/app/bankFollow";
-import { dataBankSwitch, followsInstrument, keptNote, keptStepLabel, landData, storedBankWindow, withRefinementKept } from "@/app/bankKeep";
+import { dataBankSwitch, followsInstrument, keptNote, keptStepLabel, landData, ownPerBank, scaleBackgroundOf, storedBankWindow, storedScaleBackground, withRefinementKept } from "@/app/bankKeep";
 import { projectFileFor } from "@/app/projectIo";
 import { parseProject, serializeProject } from "@/core/project/io";
 import { powderWorkspaceFrom, sessionFromPowderWorkspace } from "@/app/projectIo";
@@ -40,7 +41,10 @@ const withDefault = (bank: number): PowderPage => withInstrumentFile(dataPage(ba
 const toDataBank = (p: PowderPage, bank: number, text = NOMAD_STYLE_GSA): PowderPage => withPattern(p, patternOf(bank, text), { name: NAME, text, bank });
 const workspaceOf = (p: PowderPage): PowderWorkspace => powderWorkspaceFrom(p.session, p.result, p.instrument, p.instrumentLoaded, { fitRange: null, displayUnit: null, manualPeakD: [] });
 const row = (p: PowderPage, id: string) => p.session.powderParams.find((r) => r.id === id);
-const carried = (p: PowderPage): readonly RefinementParameter[] => p.session.powderParams.filter((r) => !followsInstrument(r));
+/** The rows a switch keeps: neither the instrument's nor the bank's own scale and background. */
+const carried = (p: PowderPage): readonly RefinementParameter[] => p.session.powderParams.filter((r) => !followsInstrument(r) && !ownPerBank(r));
+/** The bank's own rows: the Scale and Background groups. */
+const own = (p: PowderPage): readonly RefinementParameter[] => p.session.powderParams.filter(ownPerBank);
 const instrumentRows = (p: PowderPage): readonly RefinementParameter[] => p.session.powderParams.filter(followsInstrument);
 
 /**
@@ -65,7 +69,12 @@ function refinedOn(bank: number): PowderPage {
   return { ...p, session: s };
 }
 
-/** Every carried row of `after` is `before`'s, bit for bit, in value, free state and tie. */
+/**
+ * Every carried row of `after` is `before`'s, bit for bit, in value, free
+ * state and tie. Since 2026-12-01 the scale and background are each bank's
+ * own, so they (and the background's type and terms) are not among the kept
+ * rows: expectOwnScaleBackground checks them.
+ */
 function expectKept(before: PowderPage, after: PowderPage): void {
   const was = carried(before);
   const now = carried(after);
@@ -77,11 +86,34 @@ function expectKept(before: PowderPage, after: PowderPage): void {
     expect(n.expression, r.id).toBe(r.expression);
     expect(n.group, r.id).toBe(r.group);
   }
-  expect(after.session.powderProfile.backgroundType).toBe("cosine");
-  expect(after.session.backgroundTerms).toBe(6);
   expect(row(after, "B_O1")!.expression).toBe("= B_Mn1");
   // Never refined: no fit result on the page.
   expect(after.result).toBeNull();
+}
+
+/** `after`'s own scale and background are `source`'s, bit for bit: each row's value, starting value, free state and tie, and the background's type and terms. */
+function expectOwnScaleBackground(after: PowderPage, source: PowderPage): void {
+  const want = own(source);
+  expect(own(after).map((r) => r.id)).toEqual(want.map((r) => r.id));
+  for (const r of want) {
+    const n = row(after, r.id)!;
+    expect(n.value, r.id).toBe(r.value);
+    expect(n.initialValue, r.id).toBe(r.initialValue);
+    expect(n.fixed, r.id).toBe(r.fixed);
+    expect(n.expression, r.id).toBe(r.expression);
+    expect(n.group, r.id).toBe(r.group);
+  }
+  expect(after.session.powderProfile.backgroundType).toBe(source.session.powderProfile.backgroundType);
+  expect(after.session.backgroundTerms).toBe(source.session.backgroundTerms);
+}
+
+/** Bank `bank` of the file loaded onto the page as a new file is (no switch: the page's record of the file left out), the instrument following. */
+function freshLoad(p: PowderPage, bank: number): PowderPage {
+  const { rawData: _record, ...rest } = p.session;
+  const unrecorded: PowderPage = { ...p, session: rest };
+  const l = landData(unrecorded, toDataBank(p, bank), `Loaded data ${NAME}, bank ${bank}`, "load");
+  expect(l.kept).toBeNull();
+  return l.page;
 }
 
 describe("refinement values kept across a data-bank switch", () => {
@@ -91,8 +123,11 @@ describe("refinement values kept across a data-bank switch", () => {
     expect(l.kept).toEqual({ from: 4, to: 3 });
     expect(l.follow!.bank).toBe(3);
     expect(l.label).toBe("Data bank 4 → 3, refinement values kept");
-    expect(keptNote(l.kept!)).toBe("Refinement values kept from bank 4.");
+    // Bank 3 was never on the page: its scale and background start as a fresh load of bank 3 gives them.
+    expect(l.restored).toBe(false);
+    expect(l.note).toBe("Bank 3's scale and background start fresh; the rest kept from bank 4.");
     expectKept(before, l.page);
+    expectOwnScaleBackground(l.page, freshLoad(before, 3));
     expect(l.page.session.rawData!.bank).toBe(3);
     expect(l.page.session.pattern).toEqual(patternOf(3));
     // The instrument follows: bank 3 of the file, its rows at the file's values, as the default clicked on bank 3 gives them.
@@ -126,6 +161,7 @@ describe("refinement values kept across a data-bank switch", () => {
     expect(l.kept).toEqual({ from: 4, to: 1 });
     expect(l.label).toBe("Data bank 4 → 1, refinement values kept");
     expectKept(before, l.page);
+    expectOwnScaleBackground(l.page, freshLoad(before, 1));
     expect(l.page.session.rawInstrument!.bank).toBe(1);
     // Another file: a new dataset, its scale and background start afresh (the load's own step).
     const other = multiBankGsa([1, 2, 3, 4, 5].map((bank) => ({ bank, difC: [1450, 2860, 5600, 9050, 9900][bank - 1]! })), ["# Instrument: NOMAD"]);
@@ -166,6 +202,7 @@ describe("refinement values kept across a data-bank switch", () => {
     expect(l.kept).toEqual({ from: 4, to: 6 });
     expect(l.label).toBe("Data bank 4 → 6, refinement values kept");
     expectKept(before, l.page);
+    expectOwnScaleBackground(l.page, freshLoad(before, 6));
     // The instrument held is bank 4's, its rows at bank 4's file values.
     expect(l.page.session.rawInstrument!.bank).toBe(4);
     expect(l.page.instrument).toEqual(before.instrument);
@@ -186,9 +223,12 @@ describe("refinement values kept across a data-bank switch", () => {
 
   it("names the step and the card's line", () => {
     expect(keptStepLabel({ from: 4, to: 3 })).toBe("Data bank 4 → 3, refinement values kept");
-    expect(keptNote({ from: 4, to: 3 })).toBe("Refinement values kept from bank 4.");
     expect(keptStepLabel({ from: 4, to: 5 }, true)).toBe("Data bank 4 → 5, refinement values kept, bank 5's fit window");
-    expect(keptNote({ from: 4, to: 5 }, true)).toBe("Refinement values kept from bank 4; fit window set to bank 5's.");
+    // The card's line says first that the scale and background are the bank's own (2026-12-01).
+    expect(keptNote({ from: 4, to: 3 })).toBe("Bank 3's scale and background start fresh; the rest kept from bank 4.");
+    expect(keptNote({ from: 3, to: 4 }, false, true)).toBe("Bank 4's own scale and background restored; the rest kept from bank 3.");
+    expect(keptNote({ from: 4, to: 5 }, true)).toBe("Bank 5's scale and background start fresh, its fit window set; the rest kept from bank 4.");
+    expect(keptNote({ from: 5, to: 4 }, true, true)).toBe("Bank 4's own scale and background restored, its fit window set; the rest kept from bank 5.");
   });
 });
 
@@ -213,6 +253,7 @@ describe("fit windows stored per bank with the data file", () => {
     expect(back.window).toEqual({ min: 3000, max: 17067.65 });
     expect(back.page.session.rawData!.bank).toBe(4);
     expectKept(at4, back.page);
+    expectOwnScaleBackground(back.page, at4);
     // The steps as App records them: each with the window the page then shows.
     let history = recordStep(null, { kind: "load", label: "Refined bank 4", structures: [structure], workspace: workspaceAt(at4, WINDOWS["4"]) });
     history = recordStep(history, { kind: "load", label: to5.label, structures: [structure], workspace: workspaceAt(to5.page, to5.window) });
@@ -261,6 +302,143 @@ describe("fit windows stored per bank with the data file", () => {
     const bad = text.replace(`"bank": 4`, `"bank": 4, "bankWindows": { "x": { "min": 1, "max": 2 } }`);
     expect(bad).not.toBe(text);
     expect(() => parseProject(bad)).toThrow(/bankWindows/);
+  }, T);
+});
+
+describe("each bank's own scale and background, stored with the data file", () => {
+  /** The refined bank-4 page with a user tie on two background rows. */
+  const at4Tied = (): PowderPage => {
+    const p = refinedOn(4);
+    return { ...p, session: withParameterTies(p.session, { equal: ["bkg1", "bkg2"] }) };
+  };
+  const switchTo = (p: PowderPage, bank: number) => landData(p, toDataBank(p, bank), `Loaded data ${NAME}, bank ${bank}`, "chooser");
+  /** Bank 3's page as a user leaves it: its own background (Chebyshev, 4 terms), its scale freed and moved, a coefficient fixed. */
+  const workedOn3 = (p: PowderPage): PowderPage => {
+    let s = withBackgroundType(p.session, "chebyshev");
+    s = withBackgroundTerms(s, 4, p.instrument);
+    s = withParameter(s, "scale", { value: row(p, "scale")!.value * 1.618033, fixed: false });
+    s = withParameter(s, "bkg2", { value: 0.271828, fixed: true });
+    return { ...p, session: s };
+  };
+
+  it("4 → 3 → 4 gives bank 4 its own scale and background bit for bit; 3 → 4 → 3 gives bank 3 its own", () => {
+    const at4 = at4Tied();
+    expect(row(at4, "bkg2")!.expression).toBe("= bkg1");
+    const to3 = switchTo(at4, 3);
+    expect(to3.restored).toBe(false);
+    expectOwnScaleBackground(to3.page, freshLoad(at4, 3));
+    expectKept(at4, to3.page);
+    // Bank 4's own are stored with the file as the page left them.
+    expect(storedScaleBackground(to3.page.session.rawData, 4)).toEqual(scaleBackgroundOf(at4.session));
+    expect(storedScaleBackground(to3.page.session.rawData, 4)!.backgroundType).toBe("cosine");
+    expect(storedScaleBackground(to3.page.session.rawData, 3)).toBeNull();
+
+    const on3 = workedOn3(to3.page);
+    const back = switchTo(on3, 4);
+    expect(back.kept).toEqual({ from: 3, to: 4 });
+    expect(back.restored).toBe(true);
+    expect(back.note).toBe("Bank 4's own scale and background restored; the rest kept from bank 3.");
+    expectOwnScaleBackground(back.page, at4);
+    expect(row(back.page, "bkg2")!.expression).toBe("= bkg1");
+    expect(back.page.session.powderProfile.backgroundType).toBe("cosine");
+    expect(back.page.session.backgroundTerms).toBe(6);
+    // Every other row as bank 3 left it (bank 3 kept bank 4's): the switch back keeps them too.
+    expectKept(at4, back.page);
+    for (const r of carried(on3)) expect(row(back.page, r.id)!.value, r.id).toBe(r.value);
+    // The instrument rows are bank 4's file values again.
+    for (const r of instrumentRows(withDefault(4))) expect(row(back.page, r.id)!.value, r.id).toBe(r.value);
+    expect(storedScaleBackground(back.page.session.rawData, 3)).toEqual(scaleBackgroundOf(on3.session));
+
+    const again = switchTo(back.page, 3);
+    expect(again.restored).toBe(true);
+    expectOwnScaleBackground(again.page, on3);
+    expect(again.page.session.backgroundTerms).toBe(4);
+    expect(row(again.page, "bkg2")!.value).toBe(0.271828);
+    expect(row(again.page, "bkg2")!.fixed).toBe(true);
+  }, T);
+
+  it("a first visit to a bank gets a fresh load's start, the other banks' stored values left as they are", () => {
+    const at4 = at4Tied();
+    const to3 = switchTo(at4, 3);
+    const to5 = switchTo(workedOn3(to3.page), 5);
+    expect(to5.restored).toBe(false);
+    expect(to5.note).toBe("Bank 5's scale and background start fresh; the rest kept from bank 3.");
+    // The fresh start is that of bank 5 loaded onto bank 3's page, the page it replaces.
+    expectOwnScaleBackground(to5.page, freshLoad(workedOn3(to3.page), 5));
+    expect(Object.keys(to5.page.session.rawData!.bankScaleBackground!).sort()).toEqual(["3", "4"]);
+    expect(storedScaleBackground(to5.page.session.rawData, 4)).toEqual(scaleBackgroundOf(at4.session));
+  }, T);
+
+  it("an added phase: each phase's scale is the bank's own; on a first visit the added phase's is estimated on that bank", () => {
+    const p = refinedOn(4);
+    const extra = { ...parseCif(readFileSync("examples/mcp/mn3ga.cif", "utf8")), id: "mn3ga" };
+    const at4: PowderPage = { ...p, session: withParameter(withPhase(p.session, extra, p.instrument), "p1_scale", { value: 0.0123, fixed: false }) };
+    expect(own(at4).map((r) => r.id)).toContain("p0_scale");
+    const to3 = switchTo(at4, 3);
+    expect(to3.page.session.extraPhases.map((x) => x.id)).toEqual(["mn3ga"]);
+    expect(carried(to3.page).map((r) => [r.id, r.value, r.fixed, r.expression])).toEqual(carried(at4).map((r) => [r.id, r.value, r.fixed, r.expression]));
+    // The primary phase's scale and the background are a fresh load's; the added phase's, its seed on bank 3 as adding it there gives.
+    const fresh = freshLoad(at4, 3);
+    const added: PowderPage = { ...fresh, session: withPhase(fresh.session, extra, fresh.instrument) };
+    expect(row(to3.page, "p0_scale")!.value).toBe(row(fresh, "scale")!.value);
+    expect(row(to3.page, "p0_scale")!.fixed).toBe(row(fresh, "scale")!.fixed);
+    expect(row(to3.page, "p1_scale")!.value).toBe(row(added, "p1_scale")!.value);
+    expect(own(to3.page).filter((r) => r.kind === "background")).toEqual(own(fresh).filter((r) => r.kind === "background"));
+    const back = switchTo(to3.page, 4);
+    expectOwnScaleBackground(back.page, at4);
+    expect(row(back.page, "p1_scale")!.value).toBe(0.0123);
+  }, T);
+
+  it("Undo of the switch back gives bank 3's page again, its record of bank 4 with it", () => {
+    const on3 = workedOn3(switchTo(at4Tied(), 3).page);
+    const back = switchTo(on3, 4);
+    let history = recordStep(null, { kind: "load", label: "Worked on bank 3", structures: [structure], workspace: workspaceOf(on3) });
+    history = recordStep(history, { kind: "load", label: back.label, structures: [structure], workspace: workspaceOf(back.page) });
+    expect(lineage(history).map((s) => s.label)).toEqual(["Worked on bank 3", "Data bank 3 → 4, refinement values kept"]);
+    const step = restoreStep(history, undoTarget(history)!);
+    const undone = sessionFromPowderWorkspace(step.workspace as PowderWorkspace, [...snapProjectStructures(step.structures, step.workspace).structures]);
+    expect(undone.session.rawData!.bank).toBe(3);
+    expect(undone.session.powderParams).toEqual(on3.session.powderParams);
+    expect(undone.session.backgroundTerms).toBe(4);
+    expect(undone.session.powderProfile.backgroundType).toBe("chebyshev");
+    expect(undone.session.rawData!.bankScaleBackground).toEqual(on3.session.rawData!.bankScaleBackground);
+  }, T);
+
+  it("is saved inside the data file's record and read back; a project without it opens unchanged; a malformed one is refused", () => {
+    const back = switchTo(workedOn3(switchTo(at4Tied(), 3).page), 4);
+    const save = (p: PowderPage) => serializeProject(projectFileFor({ structures: [structure], workspace: workspaceOf(p), title: "t", step: 0 }));
+    const text = save(back.page);
+    const reread = parseProject(text);
+    const map = back.page.session.rawData!.bankScaleBackground!;
+    expect(Object.keys(map).sort()).toEqual(["3", "4"]);
+    expect((reread.workspace as PowderWorkspace).rawData!.bankScaleBackground).toEqual(map);
+    const opened = sessionFromPowderWorkspace(reread.workspace as PowderWorkspace, reread.structures);
+    expect(opened.session.rawData!.bankScaleBackground).toEqual(map);
+    expect(opened.session.powderParams).toEqual(back.page.session.powderParams);
+    // Opened and switched: bank 3 gets its own again, as on the page it was saved from.
+    const reopened: PowderPage = { ...back.page, session: opened.session };
+    expectOwnScaleBackground(switchTo(reopened, 3).page, switchTo(back.page, 3).page);
+
+    // A project saved before (no switch made): no such key, and it reads back as written.
+    const plain = refinedOn(4);
+    const old = save(plain);
+    expect(old).not.toContain("bankScaleBackground");
+    const oldRead = parseProject(old);
+    expect((oldRead.workspace as PowderWorkspace).rawData).toEqual({ ...plain.session.rawData, tofAbscissae: "binEdges" });
+    expect(sessionFromPowderWorkspace(oldRead.workspace as PowderWorkspace, oldRead.structures).session.powderParams).toEqual(plain.session.powderParams);
+
+    // Malformed maps are refused with their path.
+    const parsed = JSON.parse(text) as { workspace: { rawData: { bankScaleBackground: Record<string, Record<string, unknown>> } } };
+    const broken = (f: (m: Record<string, Record<string, unknown>>) => void): string => {
+      const copy = structuredClone(parsed);
+      f(copy.workspace.rawData.bankScaleBackground);
+      return JSON.stringify(copy);
+    };
+    expect(() => parseProject(broken((m) => { m.x = m["4"]!; }))).toThrow(/bankScaleBackground/);
+    expect(() => parseProject(broken((m) => { m["4"]!.backgroundTerms = 0; }))).toThrow(/bankScaleBackground\.4\.backgroundTerms/);
+    expect(() => parseProject(broken((m) => { m["4"]!.backgroundType = "spline"; }))).toThrow(/bankScaleBackground\.4\.backgroundType/);
+    expect(() => parseProject(broken((m) => { (m["4"]!.rows as { kind: string }[])[0]!.kind = "cellLength"; }))).toThrow(/bankScaleBackground\.4\.rows/);
+    expect(() => parseProject(broken((m) => { m["4"]!.phases = []; }))).toThrow(/bankScaleBackground\.4\.phases/);
   }, T);
 });
 

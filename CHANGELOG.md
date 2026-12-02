@@ -9,6 +9,20 @@ release fixes bugs.
 
 ### Added
 
+- **Each bank of a multi-bank data file has its own scale and background.**
+  Choosing another bank in the Data card's chooser (or loading the same file
+  again on another bank) now stores the scale and background of the bank you
+  leave with the data file (`bankScaleBackground` in its record: the Scale and
+  Background rows with their values and free, fixed or tied state, and the
+  background's type and number of terms) and gives the bank you go to its own:
+  the ones stored for it, or, on a first visit, the start a fresh load of that
+  bank gives (the background's default and the scale estimated from its
+  counts). Every other refinement value is kept as before; the instrument
+  follows the bank and the fit window is the bank's as before; the magnetic
+  scale, a ratio to the nuclear scale, is kept. One History step, which Undo
+  takes back. Saved with the data in a project; projects without the map open
+  unchanged, and a bank's values are first stored when you switch away from it.
+
 - **A data file can store a fit window per bank.** A multi-bank data file's
   record in a project may carry `bankWindows` (bank number → window, in the
   data's unit). Choosing a bank in the Data card's chooser then sets the fit
