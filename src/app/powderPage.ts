@@ -515,6 +515,17 @@ function rowsOn(
 }
 
 /**
+ * The background a data bank starts on when the page switches to it for the
+ * first time (app/bankKeep.ts; owner, 2026-12-01): as that bank loaded onto
+ * an empty page would, the instrument's default (POWGEN: log interpolate,
+ * three points) or else Chebyshev with the default count, never the count or
+ * type of the bank left.
+ */
+export function firstVisitBackground(pattern: PowderPattern, p: PowderPage): { readonly type?: BackgroundType; readonly terms: number } {
+  return instrumentBackgroundDefault(pattern, p.instrumentLoaded ? p.instrument : null) ?? { terms: DEFAULT_BACKGROUND_TERMS };
+}
+
+/**
  * The background new data, a new instrument or a new model start on: the
  * instrument's default where it has one (backgroundDefaults.ts: POWGEN TOF,
  * log interpolate with three points), else the general one, Chebyshev with the
