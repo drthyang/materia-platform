@@ -47,7 +47,8 @@ import { applyParameters } from "@/core/workflow/apply";
 import { boxcarPlanIssue, boxcarRangeIssue, boxcarStepIndex, boxcarTable, boxcarWindows, type BoxcarDirection, type BoxcarPlan, type BoxcarRun, type BoxcarSeries, type BoxcarStart } from "@/core/workflow/pdfBoxcar";
 import type { SequentialResult, SequentialStep } from "@/core/refinement/sequential";
 import type { SampleOptions, SampleResult } from "@/core/refinement/bayes/sampler";
-import type { ReportInput, ReportModes } from "@/core/export/report";
+import type { ReportCorrelationLength, ReportInput, ReportModes } from "@/core/export/report";
+import { correlationLengthOfFit, type XiView } from "@/core/workflow/pdfCorrelationLength";
 import { groupOfOperations, pdfReportInput, withEsds, type MagneticExploration } from "@/app/reportInputs";
 import { pdfguiBundle } from "@/core/export/pdfBundle";
 import { APP_VERSION } from "@/app/constants";
@@ -1064,11 +1065,11 @@ function rebuilt(m: PdfPageModel, newDefault = true): PdfPageModel {
   return { ...next, params: freshRows(next) };
 }
 
-/** The boxcar plan without the tab's range and starting point: both belong to
- *  the data and rows they were set on, so new data or a new structure drops
- *  them (the tab then follows the fit window and the fit again). */
+/** The boxcar plan without the tab's range, starting point and ξ estimate: all
+ *  belong to the data and rows they were set on, so new data or a new structure
+ *  drops them (the tab then follows the fit window and the fit again). */
 function boxcarSettingsOnly(plan: BoxcarPlan): BoxcarPlan {
-  const { range: _range, start: _start, ...rest } = plan;
+  const { range: _range, start: _start, xi: _xi, ...rest } = plan;
   return rest;
 }
 
@@ -1193,6 +1194,53 @@ export function boxcarTabScanPlan(m: PdfPageModel): BoxcarScanPlan {
     range: { min: range.min, max: range.max },
     free: rows.filter((r) => r.free).map((r) => r.id),
     startValues: Object.fromEntries(rows.filter((r) => r.value !== r.fitValue).map((r) => [r.id, r.value])),
+  };
+}
+
+// ── the correlation length (the Boxcar tab's ξ view) ─────────────────────────
+// No refinement: the misfit the current fit leaves, integrated box by box on
+// the tab's plan, and the exponential decay fitted to it (pdfCorrelationLength.ts).
+
+/** The plan an estimate is made on: the tab's range, width and step unless given. */
+export interface XiPlan {
+  readonly range?: FitWindow;
+  readonly width?: number;
+  readonly step?: number;
+}
+
+/** ξ from the misfit of the fit on screen, on the tab's plan (or the one given). */
+export function correlationLengthOf(m: PdfPageModel, plan: XiPlan = {}): XiView {
+  const range = plan.range ?? boxcarRangeOf(m);
+  return correlationLengthOfFit(
+    { curves: pageView(m).curves, fitRange: m.fitRange, refined: m.result !== null, edited: m.result !== null && parametersChangedSince(m.result, m.params) },
+    { range: { min: range.min, max: range.max }, width: plan.width ?? m.boxcarPlan.width, step: plan.step ?? m.boxcarPlan.step },
+  );
+}
+
+/** Make the estimate the tab's: its plan takes this range, width and step, and the report carries ξ. */
+export function withCorrelationLength(m: PdfPageModel, plan: XiPlan = {}): PdfPageModel {
+  return withBoxcarPlan(m, {
+    ...(plan.width !== undefined ? { width: plan.width } : {}),
+    ...(plan.step !== undefined ? { step: plan.step } : {}),
+    ...(plan.range ? { range: { min: plan.range.min, max: plan.range.max } } : {}),
+    xi: true,
+  });
+}
+
+/** ξ as the report carries it, when it was estimated on the tab. */
+function reportXiOf(m: PdfPageModel): ReportCorrelationLength | null {
+  if (!m.boxcarPlan.xi) return null;
+  const view = correlationLengthOf(m);
+  const e = view.estimate;
+  const range = boxcarRangeOf(m);
+  return {
+    width: m.boxcarPlan.width,
+    step: m.boxcarPlan.step,
+    range: [range.min, range.max],
+    boxes: e?.boxes.length ?? 0,
+    fit: e?.fit ? { xi: e.fit.xi, amplitude: e.fit.amplitude, floor: e.fit.floor, esd: { ...e.fit.esd } } : null,
+    issue: view.blocked ?? e?.issue ?? null,
+    warnings: [...view.notes, ...(e?.warnings ?? [])],
   };
 }
 
@@ -1524,7 +1572,7 @@ export function liveStateOf(m: PdfPageModel, extra: { readonly busy: boolean; re
   };
 }
 
-/** The page's report (Export ▾ → Report): every phase as refined, the agreement, the spin model, the last boxcar scan. */
+/** The page's report (Export ▾ → Report): every phase as refined, the agreement, the spin model, the last boxcar scan, ξ once estimated. */
 export function reportInputOf(m: PdfPageModel, extra: { readonly explored?: MagneticExploration | null; readonly rw?: number } = {}): ReportInput {
   const v = pageView(m);
   return pdfReportInput({
@@ -1541,6 +1589,7 @@ export function reportInputOf(m: PdfPageModel, extra: { readonly explored?: Magn
     explored: extra.explored ?? null,
     ...(v.motionConflict || v.radiationWarning || siteSumRangeWarnings(m.params).length > 0 ? { warnings: [v.motionConflict, v.radiationWarning, ...siteSumRangeWarnings(m.params)].filter((w): w is string => w !== null) } : {}),
     boxcar: m.boxcarRun ? boxcarTable(m.boxcarRun, v.fitStructure, v.primaryBindings, m.params) : null,
+    correlationLength: reportXiOf(m),
     modes: reportModesOf(m, v),
     // assess_refinement in real space, as the Agent reads it (pdfTools.ts): only off a result that describes the values.
     ...findingsOf(m, v),

@@ -281,6 +281,15 @@ const CONTRACTS: Record<string, { args: object; keys: string[] }> = {
     },
     keys: ["boxes", "evolution", "warnings", "windows"],
   },
+  estimate_correlation_length: {
+    // A misfit that decays as exp(−r/8) over 2–40 Å, on a model that is nowhere exactly zero.
+    args: (() => {
+      const r = Array.from({ length: 3801 }, (_, i) => +(2 + i * 0.01).toFixed(2));
+      const gCalc = r.map((x) => 1 + Math.sin(x));
+      return { residual: { r, gCalc, gObs: r.map((x, i) => gCalc[i]! + 0.3 * Math.exp(-x / 8) + 0.02) } };
+    })(),
+    keys: ["boxes", "fit", "issue", "range", "step", "warnings", "width"],
+  },
   sample_posterior: {
     // A deliberately tiny chain: the contract pins the output SHAPE, not
     // convergence (a 5-step chain reports not-converged with a resume token —

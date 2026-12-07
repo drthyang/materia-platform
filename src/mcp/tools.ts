@@ -87,6 +87,7 @@ import {
   boxcarWindows,
   type BoxcarDirection,
 } from "@/core/workflow/pdfBoxcar";
+import { correlationLengthEstimate } from "@/core/workflow/pdfCorrelationLength";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
 import { looksLikeSnsTofHkl, parseSnsTofHkl } from "@/parsers/snsTofHkl";
@@ -1783,6 +1784,54 @@ export async function refine_pdf_boxcar(args: {
         ? [`Boxes cover ${fmtR(clamped.min)}-${fmtR(scannedMax)} A; the last ${fmtR(clamped.max - scannedMax)} A of the range has no room for a full-width box.`]
         : []),
     ],
+  };
+}
+
+/**
+ * The correlation length ξ of a local distortion from an average-model fit's
+ * residual (refine_pdf's `residual`): |G_obs − G_calc| integrated in a
+ * fixed-width box slid across r, and y = a·exp(−r_b/ξ) + bk fitted to the box
+ * integrals (core/workflow/pdfCorrelationLength.ts). No refinement.
+ */
+export function estimate_correlation_length(args: {
+  residual: { r: number[]; gObs: number[]; gCalc: number[] };
+  range?: { min: number; max: number };
+  width?: number;
+  step?: number;
+}): {
+  range: { min: number; max: number };
+  width: number;
+  step: number;
+  boxes: { center: number; min: number; max: number; points: number; integral: number }[];
+  fit: { xi: number; amplitude: number; floor: number; esd: { xi: number; amplitude: number; floor: number }; rss: number; dof: number } | null;
+  issue: string | null;
+  warnings: string[];
+} {
+  const { r, gObs, gCalc } = args.residual;
+  if (r.length !== gObs.length || r.length !== gCalc.length) throw new Error("residual: r, gObs and gCalc must have the same length");
+  // refine_pdf calculates the model only inside its fit window (zeros elsewhere): by default, box that window.
+  const first = gCalc.findIndex((g) => g !== 0);
+  let last = -1;
+  for (let i = gCalc.length - 1; i >= 0; i--) {
+    if (gCalc[i] !== 0) {
+      last = i;
+      break;
+    }
+  }
+  if (first < 0) throw new Error("residual: gCalc is zero everywhere — pass the residual of a refine_pdf fit");
+  const range = args.range ?? { min: r[first]!, max: r[last]! };
+  const width = args.width ?? 5;
+  const step = args.step ?? 2.5;
+  const e = correlationLengthEstimate({ x: r, yObs: gObs, yCalc: gCalc }, { range, width, step });
+  if (e.boxes.length === 0) throw new Error(`correlation-length plan: ${e.issue ?? "no boxes"}`);
+  return {
+    range: { min: range.min, max: range.max },
+    width,
+    step,
+    boxes: e.boxes.map((b) => ({ center: b.center, min: b.min, max: b.max, points: b.points, integral: b.integral })),
+    fit: e.fit ? { xi: e.fit.xi, amplitude: e.fit.amplitude, floor: e.fit.floor, esd: { ...e.fit.esd }, rss: e.fit.rss, dof: e.fit.dof } : null,
+    issue: e.issue,
+    warnings: [...e.warnings],
   };
 }
 

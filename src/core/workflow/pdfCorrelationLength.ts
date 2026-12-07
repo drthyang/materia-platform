@@ -1,0 +1,330 @@
+/**
+ * The correlation length ξ of a local distortion, read from the misfit of an
+ * average-structure fit to G(r).
+ *
+ * Fit the AVERAGE model over the whole window, then slide a fixed-width box
+ * across r (the boxcar plan of `pdfBoxcar.ts`) and integrate |G_obs − G_calc|
+ * inside each box. Where the local structure departs from the average one the
+ * average model misfits, so the box integral is large at low r and falls to a
+ * floor (noise and the model's own limits) once r passes the distortion's
+ * correlation length. The box integrals are fitted with
+ *
+ *     y(r_b) = a·exp(−r_b/ξ) + bk
+ *
+ * against the box centre r_b. Unweighted least squares, a ≥ 0 and bk ≥ 0 —
+ * the method of the owner's CoFeSn study (JACS, Supporting Information; its
+ * script `corr_length.py`), which gives ξ = 26.27 Å on the 100 K fit; the test
+ * reproduces that number.
+ *
+ * Nothing here refines the structure: the residual is the page's current fit.
+ *
+ * Box integral: Σ|ΔG|·Δr over the box's grid points (Å⁻¹ for G in Å⁻²), so
+ * it does not depend on the grid spacing. The JACS script summed the points
+ * without Δr; on a uniform grid that only rescales a and bk, and ξ is the same.
+ *
+ * Box centre: the mean r of the points in the box, as the script took it. On a
+ * uniform grid it is the window's centre.
+ */
+
+import { invertMatrix } from "@/core/math/linalg";
+import { boxcarPlanIssue, boxcarWindows, type BoxcarWindow } from "@/core/workflow/pdfBoxcar";
+
+/** The fewest boxes an estimate is made from: three fitted numbers and one degree of freedom. */
+export const XI_MIN_BOXES = 4;
+
+/** One box's integrated misfit. */
+export interface DiffBox {
+  /** The window (Å), inclusive. */
+  readonly min: number;
+  readonly max: number;
+  /** r_b: the mean r of the grid points inside the window (Å). */
+  readonly center: number;
+  /** Grid points inside the window. */
+  readonly points: number;
+  /** ∫|G_obs − G_calc| dr over the window (Å⁻¹ for G in Å⁻²). */
+  readonly integral: number;
+  /** No calculated G(r) anywhere in the box: the model was not computed there (outside the fit window). */
+  readonly noModel: boolean;
+}
+
+/** y = a·exp(−r/ξ) + bk, fitted to the box integrals. */
+export interface ExpDecayFit {
+  /** a: the decaying part's value at r = 0 (the paper's form). */
+  readonly amplitude: number;
+  /** ξ (Å). */
+  readonly xi: number;
+  /** bk: the floor the misfit falls to. */
+  readonly floor: number;
+  /** Esds from the curvature, scaled by the residual variance (scipy's
+   *  curve_fit with absolute_sigma=False — what the JACS script reported). */
+  readonly esd: { readonly amplitude: number; readonly xi: number; readonly floor: number };
+  /** Σ (y − fit)² over the boxes, and the degrees of freedom (boxes − 3). */
+  readonly rss: number;
+  readonly dof: number;
+}
+
+export interface CorrelationLengthEstimate {
+  /** The boxes, ascending in r. */
+  readonly boxes: readonly DiffBox[];
+  /** The fit, or null when no ξ can be read (then `issue` says why). */
+  readonly fit: ExpDecayFit | null;
+  readonly issue: string | null;
+  /** How far to trust the ξ the fit gives, one plain line each. */
+  readonly warnings: readonly string[];
+  /** The plan the boxes came from. */
+  readonly width: number;
+  readonly step: number;
+  readonly range: { readonly min: number; readonly max: number };
+}
+
+/** A fitted curve: the observed and calculated G(r) on one grid. */
+export interface ResidualCurve {
+  readonly x: ArrayLike<number>;
+  readonly yObs: ArrayLike<number>;
+  readonly yCalc: ArrayLike<number>;
+}
+
+const EDGE = 1e-6;
+
+/**
+ * Each window's ∫|G_obs − G_calc| dr. Δr is the grid's median spacing inside
+ * the range (a PDF grid is uniform; the median ignores a stray duplicate).
+ */
+export function diffBoxes(curve: ResidualCurve, windows: readonly BoxcarWindow[]): DiffBox[] {
+  const n = curve.x.length;
+  const dr = medianSpacing(curve.x);
+  return windows.map((w) => {
+    let sum = 0;
+    let rSum = 0;
+    let count = 0;
+    let modelled = false;
+    for (let i = 0; i < n; i++) {
+      const r = curve.x[i]!;
+      if (r < w.min - EDGE || r > w.max + EDGE) continue;
+      sum += Math.abs(curve.yObs[i]! - curve.yCalc[i]!);
+      rSum += r;
+      count++;
+      if (curve.yCalc[i] !== 0) modelled = true;
+    }
+    return { min: w.min, max: w.max, center: count ? rSum / count : w.center, points: count, integral: sum * dr, noModel: count > 0 && !modelled };
+  });
+}
+
+function medianSpacing(x: ArrayLike<number>): number {
+  const d: number[] = [];
+  for (let i = 1; i < x.length; i++) {
+    const s = x[i]! - x[i - 1]!;
+    if (s > 0) d.push(s);
+  }
+  if (d.length === 0) return 1;
+  d.sort((a, b) => a - b);
+  return d[Math.floor(d.length / 2)]!;
+}
+
+/**
+ * The best (a', bk) ≥ 0 for y ≈ a'·e + bk at one ξ, where e is the decay
+ * measured from the first box (a = a'·exp(x0/ξ)): the unconstrained solution
+ * when it is feasible, else the best one with a' or bk on its bound.
+ */
+function linearPart(y: readonly number[], e: readonly number[]): { a: number; c: number; rss: number } {
+  const n = y.length;
+  let see = 0, se = 0, sy = 0, sey = 0;
+  for (let i = 0; i < n; i++) {
+    see += e[i]! * e[i]!;
+    se += e[i]!;
+    sy += y[i]!;
+    sey += e[i]! * y[i]!;
+  }
+  const rssOf = (a: number, c: number): number => {
+    let s = 0;
+    for (let i = 0; i < n; i++) {
+      const d = y[i]! - a * e[i]! - c;
+      s += d * d;
+    }
+    return s;
+  };
+  const det = see * n - se * se;
+  const candidates: { a: number; c: number }[] = [];
+  if (Math.abs(det) > 1e-300 * Math.max(1, see * n)) {
+    const a = (sey * n - se * sy) / det;
+    const c = (see * sy - se * sey) / det;
+    if (a >= 0 && c >= 0) return { a, c, rss: rssOf(a, c) };
+  }
+  candidates.push({ a: 0, c: Math.max(0, sy / n) });
+  candidates.push({ a: see > 0 ? Math.max(0, sey / see) : 0, c: 0 });
+  let best = { a: 0, c: 0, rss: Infinity };
+  for (const k of candidates) {
+    const rss = rssOf(k.a, k.c);
+    if (rss < best.rss) best = { ...k, rss };
+  }
+  return best;
+}
+
+/**
+ * Least-squares y = a·exp(−x/ξ) + bk with a, bk ≥ 0. For a fixed ξ the model
+ * is linear in (a, bk), so ξ is found by a one-dimensional search of the
+ * profiled residual (a log grid, then golden section) — no starting values to
+ * pick, no local minimum of a three-parameter search to land in.
+ *
+ * Returns null with a reason when no ξ can be read: too few boxes, a misfit
+ * that does not fall with r, or a decay too short or too long for the boxes.
+ */
+export function fitExpDecay(x: readonly number[], y: readonly number[]): { fit: ExpDecayFit; edge: null } | { fit: null; edge: "few" | "flat" | "short" | "long" } {
+  const n = x.length;
+  if (n < XI_MIN_BOXES) return { fit: null, edge: "few" };
+  const x0 = Math.min(...x);
+  const span = Math.max(...x) - x0;
+  const gaps = x.slice(1).map((v, i) => Math.abs(v - x[i]!)).filter((d) => d > 0);
+  const minGap = gaps.length ? Math.min(...gaps) : span;
+  if (!(span > 0)) return { fit: null, edge: "few" };
+  // ξ well below a box step decays inside the first box; far above the span it
+  // is a straight line. Both ends are searched, and a minimum on either is refused.
+  const lo = Math.log(minGap / 50);
+  const hi = Math.log(span * 100);
+  const profile = (t: number): { a: number; c: number; rss: number } => {
+    const xi = Math.exp(t);
+    return linearPart(y, x.map((v) => Math.exp(-(v - x0) / xi)));
+  };
+  const N = 400;
+  let bestK = 0;
+  let bestRss = Infinity;
+  for (let k = 0; k <= N; k++) {
+    const r = profile(lo + ((hi - lo) * k) / N).rss;
+    if (r < bestRss) {
+      bestRss = r;
+      bestK = k;
+    }
+  }
+  // No decaying part at the best ξ means none at any: a misfit that is level or
+  // rises with r (the profile is then flat in ξ, and its first node "wins").
+  if (!(profile(lo + ((hi - lo) * bestK) / N).a > 0)) return { fit: null, edge: "flat" };
+  if (bestK === 0) return { fit: null, edge: "short" };
+  if (bestK === N) return { fit: null, edge: "long" };
+  // Golden section between the grid neighbours of the best node.
+  let a = lo + ((hi - lo) * (bestK - 1)) / N;
+  let b = lo + ((hi - lo) * (bestK + 1)) / N;
+  const g = (Math.sqrt(5) - 1) / 2;
+  let c1 = b - g * (b - a);
+  let c2 = a + g * (b - a);
+  let f1 = profile(c1).rss;
+  let f2 = profile(c2).rss;
+  for (let it = 0; it < 200 && b - a > 1e-12; it++) {
+    if (f1 < f2) {
+      b = c2; c2 = c1; f2 = f1; c1 = b - g * (b - a); f1 = profile(c1).rss;
+    } else {
+      a = c1; c1 = c2; f1 = f2; c2 = a + g * (b - a); f2 = profile(c2).rss;
+    }
+  }
+  const t = (a + b) / 2;
+  const xi = Math.exp(t);
+  const lin = profile(t);
+  if (!(lin.a > 0)) return { fit: null, edge: "flat" };
+  const amplitude = lin.a * Math.exp(x0 / xi);
+  // a at r = 0 is an extrapolation from the first box: a ξ far below r0 overflows it.
+  if (!Number.isFinite(amplitude)) return { fit: null, edge: "short" };
+  const floor = lin.c;
+  // Covariance from the Jacobian of (a, ξ, bk), scaled by the residual variance.
+  // a·exp(−r/ξ) is formed from the first box (a'·exp(−(r − r0)/ξ)) so it never under- or overflows.
+  const J = x.map((v) => {
+    const decay = lin.a * Math.exp(-(v - x0) / xi);
+    return [Math.exp(-v / xi), (decay * v) / (xi * xi), 1];
+  });
+  const JtJ = [0, 1, 2].map((i) => [0, 1, 2].map((j) => J.reduce((s, row) => s + row[i]! * row[j]!, 0)));
+  const dof = n - 3;
+  const s2 = dof > 0 ? lin.rss / dof : NaN;
+  let esd = { amplitude: NaN, xi: NaN, floor: NaN };
+  try {
+    const cov = invertMatrix(JtJ);
+    const sd = (i: number): number => Math.sqrt(Math.max(0, cov[i]![i]! * s2));
+    esd = { amplitude: sd(0), xi: sd(1), floor: sd(2) };
+  } catch {
+    // A singular curvature leaves the esds unknown; the value still stands.
+  }
+  return { fit: { amplitude, xi, floor, esd, rss: lin.rss, dof }, edge: null };
+}
+
+/**
+ * ξ from a fitted curve's residual: the boxes of the plan over `range` (which
+ * must lie where the model was calculated — the fit window), their integrals,
+ * and the decay fitted to them, with the caveats that bear on reading ξ.
+ */
+export function correlationLengthEstimate(
+  curve: ResidualCurve,
+  plan: { readonly range: { readonly min: number; readonly max: number }; readonly width: number; readonly step: number },
+): CorrelationLengthEstimate {
+  const base = { width: plan.width, step: plan.step, range: { min: plan.range.min, max: plan.range.max } };
+  const planIssue = boxcarPlanIssue(plan, "range");
+  if (planIssue) return { ...base, boxes: [], fit: null, issue: planIssue, warnings: [] };
+  const boxes = diffBoxes(curve, boxcarWindows(plan));
+  const empty = boxes.filter((b) => b.points === 0).length;
+  if (empty) return { ...base, boxes, fit: null, issue: `${empty} box${empty === 1 ? " holds" : "es hold"} no data points — the range runs past the data.`, warnings: [] };
+  const unmodelled = boxes.filter((b) => b.noModel).length;
+  if (unmodelled) {
+    return { ...base, boxes, fit: null, issue: `${unmodelled} box${unmodelled === 1 ? " has" : "es have"} no calculated G(r) — the range runs outside the fit window, where the model was not computed. ξ reads the fit's misfit: keep the range inside the window it was refined over.`, warnings: [] };
+  }
+  const res = fitExpDecay(boxes.map((b) => b.center), boxes.map((b) => b.integral));
+  if (!res.fit) {
+    const issue = {
+      few: `ξ needs at least ${XI_MIN_BOXES} boxes (a, ξ and the floor are fitted); the plan gives ${boxes.length} — shrink the step or widen the range.`,
+      flat: "The misfit does not fall with r across the range: the average model fits the low-r boxes as well as the high-r ones, so there is no correlation length to read.",
+      short: `The misfit drops to its floor within the first box step: ξ is shorter than a ${fmt(plan.step)} Å step resolves — shrink the step.`,
+      long: "The misfit falls in a straight line across the whole range, with no floor: ξ is longer than this range can measure — widen the fit window if the data reach further.",
+    }[res.edge];
+    return { ...base, boxes, fit: null, issue, warnings: [] };
+  }
+  const f = res.fit;
+  const span = boxes[boxes.length - 1]!.center - boxes[0]!.center;
+  const warnings: string[] = [];
+  if (f.xi > span / 3) {
+    warnings.push(`ξ is more than a third of the ${fmt(span)} Å the box centres span: the misfit has not levelled off inside the range, so ξ trades off against the floor — widen the fit window if the data reach further.`);
+  }
+  if (f.xi < 2 * plan.step) {
+    warnings.push(`ξ is shorter than two ${fmt(plan.step)} Å box steps: the decay rests on the first box or two — shrink the step.`);
+  }
+  if (Number.isFinite(f.esd.xi) && f.esd.xi > f.xi / 2) {
+    warnings.push("ξ's esd is more than half its value: the decay is poorly determined.");
+  }
+  if (plan.step < plan.width - EDGE) {
+    warnings.push(`The boxes overlap (a ${fmt(plan.step)} Å step under a ${fmt(plan.width)} Å box), so neighbouring integrals share points: the esd treats them as independent and understates the uncertainty.`);
+  }
+  return { ...base, boxes, fit: f, issue: null, warnings };
+}
+
+/** An estimate on a page: the boxes and ξ, or why none can be made; `notes` qualify one that was. */
+export interface XiView {
+  readonly estimate: CorrelationLengthEstimate | null;
+  /** Why no estimate can be made on the fit as it stands (none yet, a range outside its window). */
+  readonly blocked: string | null;
+  readonly notes: readonly string[];
+}
+
+/**
+ * ξ from a page's fit: its curves (the model is calculated only inside the fit
+ * window, so the range must lie there), once a refinement has been made.
+ * `edited`: the rows changed since that refinement, so the misfit is of the
+ * values on screen rather than of a converged fit.
+ */
+export function correlationLengthOfFit(
+  fit: { readonly curves: ResidualCurve; readonly fitRange: { readonly min: number; readonly max: number }; readonly refined: boolean; readonly edited: boolean },
+  plan: { readonly range: { readonly min: number; readonly max: number }; readonly width: number; readonly step: number },
+): XiView {
+  if (!fit.refined) return { estimate: null, blocked: "Refine the average model first: ξ is read from the misfit its fit leaves.", notes: [] };
+  const w = fit.fitRange;
+  if (plan.range.min < w.min - EDGE || plan.range.max > w.max + EDGE) {
+    return { estimate: null, blocked: `ξ reads the fit's misfit, and the model is calculated only inside the fit window (${fmt(w.min)}–${fmt(w.max)} Å): set the range inside it.`, notes: [] };
+  }
+  return {
+    estimate: correlationLengthEstimate(fit.curves, plan),
+    blocked: null,
+    notes: fit.edited ? ["The rows have changed since the last refinement: this is the misfit of the values on screen, not of a converged fit."] : [],
+  };
+}
+
+/** The fitted decay at r (for drawing the curve). */
+export function expDecayAt(fit: ExpDecayFit, r: number): number {
+  return fit.amplitude * Math.exp(-r / fit.xi) + fit.floor;
+}
+
+function fmt(x: number): string {
+  return String(+x.toFixed(3));
+}

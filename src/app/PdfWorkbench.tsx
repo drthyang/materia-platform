@@ -30,8 +30,8 @@ import { structuralSubgroupLattice } from "@/core/crystal/subgroupTree";
 import { parseCif } from "@/parsers/cif";
 import { parseModeCif } from "@/parsers/modeCif";
 import {
-  SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, reportInputOf, rwOf, specKeyOf,
-  withAdpModel, withBoxcarPlan, withBoxcarRange, withBoxcarRangeFromFit, withBoxcarRun, withBoxcarStart, withBoxcarStartReset, withBoxcarStep, withExtraPhases, withFit, withFitRange, withFixed, withLoadedStructure, withoutModes,
+  SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, reportInputOf, rwOf, specKeyOf,
+  withAdpModel, withBoxcarPlan, withBoxcarRange, withBoxcarRangeFromFit, withBoxcarRun, withBoxcarStart, withBoxcarStartReset, withBoxcarStep, withCorrelationLength, withExtraPhases, withFit, withFitRange, withFixed, withLoadedStructure, withoutModes,
   withParameter, withParentModes, withModeCif, modeCifOf, withPattern, withPositionMode, withPosterior, withReset, withSiteTotal, withSpinModel, workspaceOf, type AgentBoxcarPlan,
 } from "@/app/pdfPage";
 import { SiteTotals } from "@/app/ui/SiteTotals";
@@ -51,7 +51,8 @@ import { ParameterPanel } from "@/app/ui/ParameterPanel";
 import { PosteriorPanel } from "@/app/ui/PosteriorPanel";
 import { runLock } from "@/app/ui/runLock";
 import { ReciprocalPanel } from "@/app/ui/ReciprocalPanel";
-import { BoxcarPanel, stepIndexFor, type BoxcarRun } from "@/app/ui/BoxcarPanel";
+import { BoxcarPanel, stepIndexFor, type BoxcarRun, type BoxcarView } from "@/app/ui/BoxcarPanel";
+import { expDecayAt } from "@/core/workflow/pdfCorrelationLength";
 import { boxcarPlanIssue, boxcarScannedMax, boxcarWindows, type BoxcarDirection } from "@/core/workflow/pdfBoxcar";
 import type { SampleResult } from "@/core/refinement/bayes/sampler";
 import { SummaryCards, type SummaryCardData } from "@/app/ui/SummaryCards";
@@ -347,6 +348,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   // minimum hands it to every box after it — restarts re-search each box
   // around its seed and keep the best, at (restarts + 1)× the cost.
   const [boxcarBusy, setBoxcarBusy] = useState(false);
+  // The Boxcar tab's view: the per-box scan, or ξ from the fit's misfit.
+  const [boxcarView, setBoxcarView] = useState<BoxcarView>("scan");
   // Refinement (or a boxcar scan) and sampling never run together (runLock.ts).
   const lock = runLock({ refining: busy || boxcarBusy, sampling: sampleBusy });
   const [boxcarProgress, setBoxcarProgress] = useState<{ done: number; total: number } | null>(null);
@@ -363,6 +366,13 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   // evenly, and silently ignoring the tail would misreport what was scanned.
   const boxcarScanned = useMemo(() => (boxcarIssue ? null : boxcarScannedMax(boxcarPlan)), [boxcarPlan, boxcarIssue]);
   const boxcarStart = useMemo(() => ({ rows: boxcarStartRows(model), current: boxcarStartIsCurrent(model) }), [model]);
+  // ξ follows the fit on screen: computed while its view is open (correlationLengthOf).
+  const xiView = useMemo(() => (viewTab === "boxcar" && boxcarView === "xi" ? correlationLengthOf(model) : null), [model, viewTab, boxcarView]);
+  /** Open the ξ view; from then on the report carries ξ. */
+  function showXi(): void {
+    setBoxcarView("xi");
+    setModel((m) => (m.boxcarPlan.xi ? m : withCorrelationLength(m)));
+  }
   const boxcarBlocked =
     boxcarIssue ??
     (boxcarStart.rows.every((r) => !r.free)
@@ -473,6 +483,20 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
       return cells.join(",");
     });
     downloadText(`${pattern.id}_boxcar.csv`, `${header.join(",")}\n${rows.join("\n")}\n`, "text/csv");
+  }
+
+  /** The ξ view's boxes, one row each, with the fitted decay at the box center; the fit in the header comments. */
+  function exportXiCsv(): void {
+    const e = xiView?.estimate;
+    if (!e || e.boxes.length === 0) return;
+    const f = e.fit;
+    const head = [
+      `# integrated |Gobs - Gcalc| in ${e.width} A boxes every ${e.step} A across ${e.range.min}-${e.range.max} A`,
+      f ? `# fit y = a*exp(-rb/xi) + bk: xi ${f.xi} (esd ${f.esd.xi}) A, a ${f.amplitude} (esd ${f.esd.amplitude}), bk ${f.floor} (esd ${f.esd.floor})` : `# no fit: ${e.issue ?? ""}`,
+      "rCenter,rMin,rMax,points,integral,fitted",
+    ];
+    const rows = e.boxes.map((b) => [b.center.toFixed(4), b.min.toFixed(4), b.max.toFixed(4), b.points, b.integral, f ? expDecayAt(f, b.center) : ""].join(","));
+    downloadText(`${pattern.id}_correlation_length.csv`, `${[...head, ...rows].join("\n")}\n`, "text/csv");
   }
 
   /**
@@ -701,6 +725,12 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
       refine: runRefine,
       thorough: runMultiStart,
       boxcar: (plan) => runBoxcar(plan),
+      // The Agent's ξ: its plan becomes the tab's, and the ξ view opens on it.
+      showCorrelationLength: (plan) => {
+        setModel((m) => withCorrelationLength(m, plan));
+        setBoxcarView("xi");
+        setViewTab("boxcar");
+      },
       samplePosterior: async ({ continue: continueRun, steps }) => {
         if (sampleBusy) return "a posterior run is already going";
         if (continueRun && !sample) return "there is no posterior run to continue: sample first";
@@ -1214,6 +1244,10 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
               labels={new Map(params.map((p) => [p.id, p.label]))}
               onExportCsv={guardExport(exportBoxcarCsv, reportExportStopped)}
               onAdoptStep={adoptBoxcarStep}
+              view={boxcarView}
+              onViewChange={(v) => (v === "xi" ? showXi() : setBoxcarView("scan"))}
+              xi={xiView}
+              onExportXiCsv={guardExport(exportXiCsv, reportExportStopped)}
             />
           ) : viewTab === "posterior" ? (
             <PosteriorPanel

@@ -142,6 +142,7 @@ reads when it picks a tool.
 | `build_pdf_model` | Build PDF parameter set |
 | `refine_pdf` | Refine against G(r) (real space) |
 | `refine_pdf_boxcar` | Boxcar scan over r (PDF) |
+| `estimate_correlation_length` | Correlation length from the misfit (PDF) |
 | `sample_posterior` | Sample Bayesian posterior (MCMC) |
 | `compute_partial_pdf` | Partial PDF decomposition |
 | `calibrate_qdamp` | Calibrate Qdamp/Qbroad from a standard |
@@ -235,6 +236,8 @@ reads when it picks a tool.
 **`refine_pdf`** — Run the deterministic least-squares PDF refinement of the FREED parameters against an observed G(r) — real-space Rietveld with uniform weights (G(r) errors are correlated; Rw is a relative indicator). Flat co-refinement or the staged sequence (scale → cell → ADP → δ1 → positions); single- or multi-phase; restrict with `fitRange` (low r below r_poly is reduction artifact). Returns refined values, esds, agreement, diagnostics, the refined `parameters` (ready for the next call), the r-space residual, and — in `warnings` — any correlated-motion model conflict or missing-ADP defect that makes the reported convergence meaningless.
 
 **`refine_pdf_boxcar`** — Run a BOXCAR (sliding-window) PDF refinement: refit the freed parameters inside a fixed-width r-window slid across the data, each box seeded from the previous one, and report how every parameter drifts with the box center. This is the r-resolved read of a structure — a value that changes with the box center means the LOCAL structure (low r) differs from the AVERAGE one (high r), which a single whole-range fit averages away. Every box has exactly `width`; a trailing span too short for a full box is not fitted (reported in `warnings`). Each box is seeded from the previous one, which makes the series PATH-DEPENDENT — set `restarts` to re-search each box from randomly perturbed starts and keep the best, so a drift is not one box's local minimum inherited by the rest. Read a value only where its box fitted well (`boxes[].rWeighted`, `boxes[].status`) and where the esd is small compared with the drift — narrow boxes hold few points, so esds grow as the box shrinks. Hold Qdamp/Qbroad fixed: they are instrument constants, not functions of r.
+
+**`estimate_correlation_length`** — How far a local distortion reaches, from the residual of an AVERAGE-model fit to G(r) (refine_pdf's `residual`, the whole window fitted in the average group). No refinement: |G_obs − G_calc| is integrated in a fixed-width box slid across r, and y = a·exp(−r_b/ξ) + bk is fitted to the box integrals against the box center r_b (unweighted least squares, a, bk ≥ 0). Where the local structure departs from the average one the misfit is large at low r and falls to the floor bk beyond the distance over which the departure is correlated: ξ is that length. `integral` is ∫|ΔG| dr in Å⁻¹. Returns the boxes, `fit` (ξ, a, bk with esds from the residual variance, as scipy's curve_fit gives them), or `issue` when no ξ can be read (a misfit that does not fall with r), and `warnings` on how far to trust ξ: a misfit that has not levelled off inside the range (ξ over a third of the box centers' span), ξ shorter than two steps, and overlapping boxes, whose shared points make the esd an understatement. The range must lie where the model was calculated (refine_pdf's fit window, the default).
 
 **`build_mpdf_model`** — Build the magnetic-PDF (mPDF) parameter set: the nuclear PDF rows (scale seeded from the nuclear curve) plus the four mPDF rows — ordered scale, paramagnetic scale, magnetic peak σ, and the short-range-order correlation length ξ — and the symmetry-allowed moment modes from build_magnetic_model. The mPDF rows start FIXED because `mpdfOrdScale` is degenerate with the moment magnitude; free the moments OR the ordered scale, not both. Feed `parameters`/`bindings`/`magnetic` to refine_mpdf. COMMENSURATE k ONLY (every component a rational with denominator ≤ 12): an incommensurate k has no periodic spin box and is REJECTED, not approximated. CHECK `warnings`: non-neutron data, an empty spin field, and any site with no displacement parameter (B_iso = 0) all make the result meaningless.
 
@@ -567,6 +570,7 @@ is an MCP tool, and an MCP client asks its user in its own UI.
 | Tool | Runs | What it does |
 |---|---|---|
 | `boxcar_scan` | asks first | Boxcar scan |
+| `correlation_length` | at once | Correlation length |
 | `list_subgroups` | at once | List the subgroups |
 | `lower_symmetry` | asks first | Lower the symmetry |
 | `clear_subgroup` | asks first | Back to the parent's symmetry |
@@ -754,6 +758,13 @@ current.
   perturbed starts as well, the seeded one kept (none unless asked). With
   `bonds`, each box's coordination shell in the structure it refined. The last
   scan goes into the report.
+- **`correlation_length`** refines nothing: it integrates |G_obs − G_calc| of
+  the fit on screen in fixed-width boxes across the fit window (5 Å every
+  2.5 Å by default) and fits a·exp(−r_b/ξ) + bk to the box integrals
+  ([`pdfCorrelationLength.ts`](../src/core/workflow/pdfCorrelationLength.ts)).
+  It returns the boxes, ξ, a and bk with esds and the cautions, opens the
+  Boxcar view's Correlation length on the same plan, and from then on the
+  report carries ξ.
 - **Lowering the symmetry on the PDF page** is the Subgroups view's own work
   ([`subgroupTools.ts`](../src/agent/subgroupTools.ts) over
   [`pdfSubgroups.ts`](../src/app/pdfSubgroups.ts)). `list_subgroups` gives the

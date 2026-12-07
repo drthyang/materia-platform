@@ -231,6 +231,10 @@ export interface PdfAgentPort {
    *  box across the fit window. The parameter rows are left as they are. Null
    *  when it was cancelled or failed. */
   readonly boxcar: (plan: { readonly width: number; readonly step: number; readonly direction: BoxcarDirectionChoice; readonly bonds?: readonly string[]; readonly free?: readonly string[]; readonly restarts?: number }) => Promise<BoxcarRun | null>;
+  /** The Boxcar view's Correlation length: this range, width and step become
+   *  the tab's plan and the view opens on the estimate (no refinement); the
+   *  report then carries ξ. */
+  readonly showCorrelationLength?: (plan: { readonly range: { readonly min: number; readonly max: number }; readonly width: number; readonly step: number }) => void;
   /** Sample the Bayesian posterior of the free parameters (the Posterior tab's Sample / Continue). */
   readonly samplePosterior?: PosteriorSampler;
   /** The page's report of what is on screen (Export ▾ → Report): the engine's numbers, ready to render. */

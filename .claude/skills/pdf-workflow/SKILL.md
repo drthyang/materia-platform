@@ -117,6 +117,14 @@ length (a Jahn–Teller or off-centre distortion), name the site in `bonds`: eac
 gives that site's bond lengths in its own refined structure, so you compare lengths, not
 coordinate shifts.
 
+**How far the local structure reaches — the correlation length** (the user's method, from
+their CoFeSn study). Fit the average model over the whole window first, then
+`correlation_length` (over MCP, `estimate_correlation_length` on `refine_pdf`'s residual):
+|G_obs − G_calc| integrated in 5 Å boxes every 2.5 Å, and a·exp(−r_b/ξ) + bk fitted to the
+box integrals. Nothing refines per box. ξ is how far the departure from the average is
+correlated. Report it with the box plan and the window, and heed its warnings: a misfit
+that has not levelled off inside the range gives no ξ to quote.
+
 ## The symmetry, last
 
 Only once the local fit is done: when its extra peaks or positions cannot be fitted within
