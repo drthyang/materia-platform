@@ -9,6 +9,28 @@ release fixes bugs.
 
 ### Added
 
+- **The header shows the memory the app holds.** A pill under the build and
+  GPU pills gives the figure (`184 MB`) and a bar for its share of the
+  device's memory, as the browser reports it. The bar turns orange past half
+  and the pill red past three quarters. In desktop Chrome it counts the page
+  and the workers the fits run in, through
+  `performance.measureUserAgentSpecificMemory()`. Chrome answers at its next
+  garbage collection, so the figure can be up to about 20 s old and may miss a
+  fit that ends sooner. Where Chromium refuses that measurement, the pill
+  counts the page's JavaScript heap alone and says "page". Safari and Firefox
+  report no memory, and the pill does not appear. It adds no width to the
+  header, so the current step's label keeps its room at 1440 and 1600 px. It
+  is hidden where the header takes two rows (1100 px and narrower), on a phone
+  held sideways, and on touch screens.
+  The measurement needs a cross-origin-isolated page, so the app now sends
+  `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: credentialless`. The dev and preview servers
+  send them as headers. On GitHub Pages, a service worker
+  (`public/isolation-sw.js`) adds them to the site's pages and worker scripts.
+  It is registered only in Chromium, caches nothing and never reloads the
+  page, so the full measurement starts from the second visit
+  (`docs/ARCHITECTURE.md`, "Worker / compute layer").
+
 - **The Correlation length view checks ξ against the signal's own decay
   (PDF).** The misfit falls with r partly because all of G(r) does: the
   Q_damp envelope and the peak broadening damp the signal, the misfit with it.

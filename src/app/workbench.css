@@ -947,8 +947,14 @@ html:has(.wb-run-bar) .wb-shell::after {
     gap: 12px 10px !important;
   }
   .wb-header-brand,
-  .wb-header-meta {
+  .wb-header-meta,
+  .wb-header-pills {
     display: contents !important;
+  }
+  /* The meta pills' grid dissolves here, and neither of this band's rows has
+     room for the memory pill. */
+  .wb-memory-badge {
+    display: none !important;
   }
   .wb-header-mark,
   .wb-header-wordmark,
@@ -1124,6 +1130,7 @@ html:has(.wb-run-bar) .wb-shell::after {
   }
   .wb-header-divider,
   .wb-beta-badge,
+  .wb-memory-badge,
   .wb-chips-form {
     display: none !important;
   }
@@ -1231,6 +1238,11 @@ html:has(.wb-run-bar) .wb-shell::after {
  * area is its label, so the label grows rather than the box. Links inside a
  * sentence stay text. */
 @media (pointer: coarse) {
+  /* The GPU chip grows to 44px below (a touch target): the memory pill's row
+     under it would make the header taller, so on a touch screen it goes. */
+  .wb-header .wb-memory-badge {
+    display: none !important;
+  }
   /* A chip's ×: a 44px hit area that overhangs the chip instead of growing it. */
   .wb-chip-x {
     min-width: 44px;

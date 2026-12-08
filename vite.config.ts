@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { normalize, resolve, sep } from "node:path";
 import { anthropicProxy } from "./src/agent/proxy";
+import { crossOriginIsolationHeaders } from "./src/app/crossOriginIsolation";
 import { runRecorder, type RunRecorder } from "./src/agent/replay/recorder";
 
 /** The recorder, saying where each turn went. */
@@ -117,6 +118,11 @@ export default defineConfig(({ mode }) => ({
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
+  // Cross-origin isolation, so the header's memory pill can count the workers'
+  // memory too (src/app/crossOriginIsolation.ts). The built site gets the same
+  // headers from its service worker (public/isolation-sw.js).
+  server: { headers: { ...crossOriginIsolationHeaders } },
+  preview: { headers: { ...crossOriginIsolationHeaders } },
   worker: {
     format: "es",
   },

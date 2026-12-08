@@ -65,6 +65,7 @@ The start page shows the **Structure**, **Data** and **Instrument** cards above
 | **Nuclear** · **Magnetic** | Switch between the refinement page and the magnetic page |
 | **Save** · **Open** · **Close** | Save the session as a project file, open a saved one, or close the project and return to the start page. **Close** asks first when there are changes since the last **Save** or **Open** (or since a demo was loaded), and always for a project built from your own files that you have not saved: **Save** downloads the file and closes, **Discard** closes without saving, **Cancel** keeps working. A refinement that is still running is cancelled |
 | **Export ▾** | The report and the files for the active technique |
+| Memory pill (under **GPU**, e.g. `184 MB`) | The memory the app holds, and a bar for its share of the device's memory (orange past half, red past three quarters). In desktop Chrome it counts the page and the workers the fits run in, measured at the browser's next garbage collection, so it can be up to about 20 s old and may miss a short fit. Elsewhere in Chromium it counts the page alone and says **page**. Safari and Firefox report no memory, so the pill does not appear there. It is hidden where the header takes two rows (1100 px and narrower) and on touch screens. On the live site the full measurement starts from the second visit, once the page's service worker is installed |
 
 The data you load pick the page. A reflection list opens the single-crystal
 page, a G(r) file the PDF page, and any other pattern the powder page.
