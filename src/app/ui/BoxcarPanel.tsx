@@ -858,10 +858,20 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
           </b>
           <span>
             a = {fit.amplitude.toPrecision(4)} · bk = {fit.floor.toPrecision(3)} Å⁻¹ · {e.boxes.length} boxes
+            {e.signal ? (
+              <span title="The same decay fitted to each box's ∫|G_obs| dr: how fast the data's own amplitude falls (the Q_damp envelope and the peak broadening)">
+                {" "}· signal falls over {e.signal.xi.toPrecision(3)}
+                {Number.isFinite(e.signal.esd) ? ` ± ${e.signal.esd.toPrecision(2)}` : ""} Å
+              </span>
+            ) : null}
           </span>
         </div>
       ) : problem ? (
         <div role="alert" style={{ fontSize: fz.small, color: color.warnInk }}>⚠ {problem}</div>
+      ) : null}
+      {/* What the plot's bars are, or why it has none: under the reading, before the cautions. */}
+      {e && e.boxes.length > 0 && !xi?.blocked && planInfo.issue === null ? (
+        <div style={{ fontSize: fz.micro, color: color.secondary, lineHeight: 1.45 }}>{e.errorBars}</div>
       ) : null}
       {cautions.length > 0 && !xi?.blocked && (
         <ul style={{ margin: 0, paddingLeft: 18, fontSize: fz.small, color: color.noteInk, lineHeight: 1.45 }}>
@@ -877,7 +887,7 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
   );
 }
 
-/** The box integrals against r_b, with the fitted decay and its floor. */
+/** The box integrals against r_b, with their error bars (the data's σ) when known, the fitted decay and its floor. */
 function DecayPlot({ xi }: { xi: NonNullable<XiView["estimate"]> }): JSX.Element {
   const [boxRef, { width: W, height: H }] = useElementSize<HTMLElement>();
   const { boxes, fit } = xi;
@@ -887,7 +897,7 @@ function DecayPlot({ xi }: { xi: NonNullable<XiView["estimate"]> }): JSX.Element
   const bottom = H - 34;
   const xMin = Math.min(...boxes.map((b) => b.center));
   const xMax = Math.max(...boxes.map((b) => b.center));
-  const yHi = Math.max(...boxes.map((b) => b.integral), fit ? expDecayAt(fit, xMin) : 0) * 1.08 || 1;
+  const yHi = Math.max(...boxes.map((b) => b.integral + (b.esd ?? 0)), fit ? expDecayAt(fit, xMin) : 0) * 1.08 || 1;
   const sx = linearScale(xMin, xMax, plotL + TRACK_X_INSET, plotR - TRACK_X_INSET);
   const sy = linearScale(0, yHi, bottom, top);
   const xTicks = tickValues(xMin, xMax, Math.max(3, Math.min(10, Math.floor((plotR - plotL) / 80))));
@@ -919,9 +929,19 @@ function DecayPlot({ xi }: { xi: NonNullable<XiView["estimate"]> }): JSX.Element
           </line>
         )}
         {curve && <polyline points={curve} fill="none" stroke={color.obs} strokeWidth={1.6} strokeDasharray="6 3" />}
+        {/* Error bars as the scan's track draws them: a stem and two caps, under the point. */}
+        {boxes.map((b) =>
+          b.esd !== undefined && b.esd > 0 ? (
+            <g key={`e${b.min}`} stroke={color.calc} strokeWidth={1} opacity={0.55}>
+              <line x1={sx(b.center)} x2={sx(b.center)} y1={sy(Math.max(0, b.integral - b.esd))} y2={sy(b.integral + b.esd)} />
+              <line x1={sx(b.center) - 3} x2={sx(b.center) + 3} y1={sy(b.integral + b.esd)} y2={sy(b.integral + b.esd)} />
+              <line x1={sx(b.center) - 3} x2={sx(b.center) + 3} y1={sy(Math.max(0, b.integral - b.esd))} y2={sy(Math.max(0, b.integral - b.esd))} />
+            </g>
+          ) : null,
+        )}
         {boxes.map((b) => (
           <circle key={b.min} cx={sx(b.center)} cy={sy(b.integral)} r={3.5} fill="#fff" stroke={color.calc} strokeWidth={1.4}>
-            <title>{`r_b = ${b.center.toFixed(2)} Å (box ${b.min.toFixed(2)}–${b.max.toFixed(2)} Å) · ∫|ΔG| dr = ${b.integral.toPrecision(4)} Å⁻¹`}</title>
+            <title>{`r_b = ${b.center.toFixed(2)} Å (box ${b.min.toFixed(2)}–${b.max.toFixed(2)} Å) · ∫|ΔG| dr = ${b.integral.toPrecision(4)}${b.esd !== undefined ? ` ± ${b.esd.toPrecision(2)}` : ""} Å⁻¹`}</title>
           </circle>
         ))}
         <text x={14} y={yMid} fontSize={10.5} fontFamily={mono} fill={color.secondary} transform={`rotate(-90 14 ${yMid})`} textAnchor="middle">

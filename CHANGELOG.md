@@ -9,6 +9,34 @@ release fixes bugs.
 
 ### Added
 
+- **The Correlation length view checks ξ against the signal's own decay
+  (PDF).** The misfit falls with r partly because all of G(r) does: the
+  Q_damp envelope and the peak broadening damp the signal, the misfit with it.
+  Each box now also integrates |G_obs| over the same points, the same
+  a·exp(−r_b/ξ) + bk is fitted to those (ξ_signal, in the reading as "signal
+  falls over …"), and a warning says when the misfit's ξ is not clearly
+  shorter, (ξ_signal − ξ)/σ < 2 with σ the two esds in quadrature: ξ may then
+  measure the fading signal, not a local structure. The warning reaches the
+  report, the Agent and MCP like the others; the CSV gains a `signal` column,
+  and the Agent's and MCP's answers each box's `signal` and the fit's
+  `signal`. On the CoFeSn 100 K fit that set the method, the signal falls over
+  25.1 ± 2.3 Å against the misfit's 27.5 ± 4.5 Å (26.3 Å on the script's
+  boxes), and the warning shows.
+
+- **Error bars on the Correlation length view's boxes (PDF).** Each box's
+  integrated |G_obs − G_calc| gets an error bar from the data's own σ(G) (a dG
+  column, or σ propagated from S(Q)): σ_box = Δr·√(Σσ²)·√(N/N_ind), the sum
+  over the box's N points enlarged for points correlated over π/Qmax
+  (N_ind = min(N, width·Qmax/π) independent points per box). A caption under
+  the reading says what the bars are, or why there are none: data without σ
+  on every point of the range get none, and data with σ but no Qmax get bars
+  that count every point as independent, which the caption says understate
+  the noise. The bars carry the data's noise only, not the model's misfit, and
+  the fit stays unweighted, so ξ does not change. The CSV gains an `esd`
+  column and the caption as a comment; the Agent's `correlation_length`
+  returns each box's `esd` and the caption (`errorBars`); MCP's
+  `estimate_correlation_length` does so when given the data's `pattern`.
+
 - **The correlation length of a local distortion, from the misfit of the
   average model (PDF).** The Boxcar view has a second view, **Correlation
   length**, that refines nothing: it integrates |G_obs − G_calc| of the fit on

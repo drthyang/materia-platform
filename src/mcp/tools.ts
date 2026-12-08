@@ -87,7 +87,7 @@ import {
   boxcarWindows,
   type BoxcarDirection,
 } from "@/core/workflow/pdfBoxcar";
-import { XI_DEFAULT_STEP, correlationLengthEstimate } from "@/core/workflow/pdfCorrelationLength";
+import { XI_DEFAULT_STEP, correlationLengthEstimate, withDataSigma } from "@/core/workflow/pdfCorrelationLength";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
 import { looksLikeSnsTofHkl, parseSnsTofHkl } from "@/parsers/snsTofHkl";
@@ -1791,10 +1791,12 @@ export async function refine_pdf_boxcar(args: {
  * The correlation length ξ of a local distortion from an average-model fit's
  * residual (refine_pdf's `residual`): |G_obs − G_calc| integrated in a
  * fixed-width box slid across r, and y = a·exp(−r_b/ξ) + bk fitted to the box
- * integrals (core/workflow/pdfCorrelationLength.ts). No refinement.
+ * integrals (core/workflow/pdfCorrelationLength.ts). No refinement. With the
+ * data's `pattern`, each box also gets an esd from its σ(G) (and Qmax).
  */
 export function estimate_correlation_length(args: {
   residual: { r: number[]; gObs: number[]; gCalc: number[] };
+  pattern?: PdfPattern;
   range?: { min: number; max: number };
   width?: number;
   step?: number;
@@ -1802,10 +1804,12 @@ export function estimate_correlation_length(args: {
   range: { min: number; max: number };
   width: number;
   step: number;
-  boxes: { center: number; min: number; max: number; points: number; integral: number }[];
+  boxes: { center: number; min: number; max: number; points: number; integral: number; esd?: number; signal: number }[];
   fit: { xi: number; amplitude: number; floor: number; esd: { xi: number; amplitude: number; floor: number }; rss: number; dof: number } | null;
   issue: string | null;
   warnings: string[];
+  errorBars: string;
+  signal: { xi: number; esd: number } | null;
 } {
   const { r, gObs, gCalc } = args.residual;
   if (r.length !== gObs.length || r.length !== gCalc.length) throw new Error("residual: r, gObs and gCalc must have the same length");
@@ -1822,16 +1826,21 @@ export function estimate_correlation_length(args: {
   const range = args.range ?? { min: r[first]!, max: r[last]! };
   const width = args.width ?? 5;
   const step = args.step ?? XI_DEFAULT_STEP;
-  const e = correlationLengthEstimate({ x: r, yObs: gObs, yCalc: gCalc }, { range, width, step });
+  // σ and Qmax from the data, when its points are the residual's (refine_pdf's residual is on the pattern's grid).
+  const curve = { x: r, yObs: gObs, yCalc: gCalc };
+  const qmax = args.pattern?.qmax;
+  const e = correlationLengthEstimate(args.pattern ? withDataSigma(curve, args.pattern) : curve, { range, width, step, ...(qmax !== undefined ? { qmax } : {}) });
   if (e.boxes.length === 0) throw new Error(`correlation-length plan: ${e.issue ?? "no boxes"}`);
   return {
     range: { min: range.min, max: range.max },
     width,
     step,
-    boxes: e.boxes.map((b) => ({ center: b.center, min: b.min, max: b.max, points: b.points, integral: b.integral })),
+    boxes: e.boxes.map((b) => ({ center: b.center, min: b.min, max: b.max, points: b.points, integral: b.integral, ...(b.esd !== undefined ? { esd: b.esd } : {}), signal: b.signal })),
     fit: e.fit ? { xi: e.fit.xi, amplitude: e.fit.amplitude, floor: e.fit.floor, esd: { ...e.fit.esd }, rss: e.fit.rss, dof: e.fit.dof } : null,
     issue: e.issue,
     warnings: [...e.warnings],
+    errorBars: e.errorBars,
+    signal: e.signal ? { ...e.signal } : null,
   };
 }
 

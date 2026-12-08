@@ -24,8 +24,31 @@
  *
  * Box centre: the mean r of the points in the box, as the script took it. On a
  * uniform grid it is the window's centre.
+ *
+ * Error bars: the data's own σ(G) (a dG column, or σ propagated from S(Q)),
+ * summed over the box and enlarged for the points' correlation —
+ *
+ *     σ_box = Δr·√(Σσ_i²)·√(N/N_ind),  N_ind = min(N, w·Qmax/π)
+ *
+ * with N points in a box of width w and N_ind its independent points (the
+ * Nyquist count: G(r) points are correlated over about π/Qmax). It treats the
+ * N points as N_ind independent blocks over which the misfit keeps its sign,
+ * so |ΔG| moves with the noise one for one. The bars carry the data's noise
+ * only, not the model's misfit, and the fit stays unweighted (the paper's
+ * method): they show which boxes the noise could move, not the fit's weights.
+ *
+ * The signal check: the misfit's size also falls with r because the signal
+ * does — the Q_damp envelope exp(−(Q_damp·r)²/2) and the peak broadening damp
+ * all of G(r), the misfit with it. So each box also integrates |G_obs| over the
+ * same points, the same decay is fitted to those (ξ_signal), and the estimate
+ * warns when the misfit's ξ is not clearly shorter, (ξ_signal − ξ)/σ < 2 with
+ * σ the two esds in quadrature: ξ may then measure the fading signal rather
+ * than a local structure. (On the owner's CoFeSn 100 K fit, ξ_signal ≈ 30 Å
+ * against the misfit's 26 Å, and the misfit relative to the signal does not
+ * fall with r.)
  */
 
+import type { PdfPattern } from "@/core/diffraction/types";
 import { invertMatrix } from "@/core/math/linalg";
 import { boxcarPlanIssue, boxcarWindows, type BoxcarWindow } from "@/core/workflow/pdfBoxcar";
 
@@ -53,6 +76,10 @@ export interface DiffBox {
   readonly integral: number;
   /** No calculated G(r) anywhere in the box: the model was not computed there (outside the fit window). */
   readonly noModel: boolean;
+  /** The integral's standard uncertainty from the data's σ(G) (the module's formula); absent without σ. */
+  readonly esd?: number;
+  /** ∫|G_obs| dr over the same points (Å⁻¹): the data's own amplitude, for the signal check. */
+  readonly signal: number;
 }
 
 /** y = a·exp(−r/ξ) + bk, fitted to the box integrals. */
@@ -83,13 +110,27 @@ export interface CorrelationLengthEstimate {
   readonly width: number;
   readonly step: number;
   readonly range: { readonly min: number; readonly max: number };
+  /** What the boxes' error bars are, or why there are none: one line for a caption. */
+  readonly errorBars: string;
+  /** The same decay fitted to each box's ∫|G_obs| dr: how fast the data's own amplitude falls. Null when it gives no fit. */
+  readonly signal: { readonly xi: number; readonly esd: number } | null;
 }
 
-/** A fitted curve: the observed and calculated G(r) on one grid. */
+/** A fitted curve: the observed and calculated G(r) on one grid, and the data's σ(G) when known. */
 export interface ResidualCurve {
   readonly x: ArrayLike<number>;
   readonly yObs: ArrayLike<number>;
   readonly yCalc: ArrayLike<number>;
+  /** σ of each G_obs, aligned with `x`; a point without one is undefined or NaN. */
+  readonly sigma?: ArrayLike<number | undefined>;
+}
+
+/** The plan an estimate is made on: the boxes, and the data's Qmax (Å⁻¹) for the error bars. */
+export interface XiEstimatePlan {
+  readonly range: { readonly min: number; readonly max: number };
+  readonly width: number;
+  readonly step: number;
+  readonly qmax?: number;
 }
 
 const EDGE = 1e-6;
@@ -97,25 +138,55 @@ const EDGE = 1e-6;
 /**
  * Each window's ∫|G_obs − G_calc| dr. Δr is the grid's median spacing inside
  * the range (a PDF grid is uniform; the median ignores a stray duplicate).
+ * With σ on every point of every box, each box also gets its `esd` (the
+ * module's formula; `qmax` sets the independent points, and without it the
+ * points count as independent). A box with any point lacking σ leaves every
+ * box without one: bars on some boxes only would read as a pattern in r.
  */
-export function diffBoxes(curve: ResidualCurve, windows: readonly BoxcarWindow[]): DiffBox[] {
+export function diffBoxes(curve: ResidualCurve, windows: readonly BoxcarWindow[], qmax?: number): DiffBox[] {
   const n = curve.x.length;
   const dr = medianSpacing(curve.x);
-  return windows.map((w) => {
+  const sigma = curve.sigma && curve.sigma.length === n ? curve.sigma : null;
+  const boxes = windows.map((w) => {
     let sum = 0;
+    let signal = 0;
     let rSum = 0;
     let count = 0;
     let modelled = false;
+    let var2 = 0;
+    let allSigma = sigma !== null;
     for (let i = 0; i < n; i++) {
       const r = curve.x[i]!;
       if (r < w.min - EDGE || r > w.max + EDGE) continue;
       sum += Math.abs(curve.yObs[i]! - curve.yCalc[i]!);
+      signal += Math.abs(curve.yObs[i]!);
       rSum += r;
       count++;
       if (curve.yCalc[i] !== 0) modelled = true;
+      if (allSigma) {
+        const s = sigma![i];
+        if (s !== undefined && Number.isFinite(s) && s > 0) var2 += s * s;
+        else allSigma = false;
+      }
     }
-    return { min: w.min, max: w.max, center: count ? rSum / count : w.center, points: count, integral: sum * dr, noModel: count > 0 && !modelled };
+    const independent = qmax !== undefined && Number.isFinite(qmax) && qmax > 0 ? Math.max(1, Math.min(count, ((w.max - w.min) * qmax) / Math.PI)) : count;
+    const esd = allSigma && count > 0 ? dr * Math.sqrt(var2) * Math.sqrt(count / independent) : undefined;
+    return { min: w.min, max: w.max, center: count ? rSum / count : w.center, points: count, integral: sum * dr, signal: signal * dr, noModel: count > 0 && !modelled, ...(esd !== undefined ? { esd } : {}) };
   });
+  return boxes.every((b) => b.esd !== undefined) ? boxes : boxes.map(({ esd: _esd, ...b }) => b);
+}
+
+/** The caption for the boxes' error bars: what they are, or why there are none. */
+function errorBarsLine(boxes: readonly DiffBox[], plan: XiEstimatePlan): string {
+  if (boxes.length === 0 || boxes.some((b) => b.esd === undefined)) {
+    return "No error bars: the G(r) carries no σ for every point of the range (a dG column, or S(Q) errors to propagate).";
+  }
+  const q = plan.qmax;
+  if (q === undefined || !Number.isFinite(q) || !(q > 0)) {
+    return "Error bars: the data's σ(G) summed over each box as if its points were independent — no Qmax is known to say how correlated they are, so the bars understate the noise. They carry the data's noise only, not the model's misfit; the fit is unweighted.";
+  }
+  const nInd = (plan.width * q) / Math.PI;
+  return `Error bars: the data's σ(G) summed over each box and enlarged for correlated points (about ${Math.round(nInd)} independent points per ${fmt(plan.width)} Å box at Qmax ${fmt(q)} Å⁻¹). They carry the data's noise only, not the model's misfit; the fit is unweighted.`;
 }
 
 function medianSpacing(x: ArrayLike<number>): number {
@@ -256,14 +327,11 @@ export function fitExpDecay(x: readonly number[], y: readonly number[]): { fit: 
  * must lie where the model was calculated — the fit window), their integrals,
  * and the decay fitted to them, with the caveats that bear on reading ξ.
  */
-export function correlationLengthEstimate(
-  curve: ResidualCurve,
-  plan: { readonly range: { readonly min: number; readonly max: number }; readonly width: number; readonly step: number },
-): CorrelationLengthEstimate {
-  const base = { width: plan.width, step: plan.step, range: { min: plan.range.min, max: plan.range.max } };
+export function correlationLengthEstimate(curve: ResidualCurve, plan: XiEstimatePlan): CorrelationLengthEstimate {
   const planIssue = boxcarPlanIssue(plan, "range");
-  if (planIssue) return { ...base, boxes: [], fit: null, issue: planIssue, warnings: [] };
-  const boxes = diffBoxes(curve, boxcarWindows(plan));
+  if (planIssue) return { width: plan.width, step: plan.step, range: { min: plan.range.min, max: plan.range.max }, boxes: [], fit: null, issue: planIssue, warnings: [], errorBars: errorBarsLine([], plan), signal: null };
+  const boxes = diffBoxes(curve, boxcarWindows(plan), plan.qmax);
+  const base = { width: plan.width, step: plan.step, range: { min: plan.range.min, max: plan.range.max }, errorBars: errorBarsLine(boxes, plan), signal: null };
   const empty = boxes.filter((b) => b.points === 0).length;
   if (empty) return { ...base, boxes, fit: null, issue: `${empty} box${empty === 1 ? " holds" : "es hold"} no data points — the range runs past the data.`, warnings: [] };
   const unmodelled = boxes.filter((b) => b.noModel).length;
@@ -283,6 +351,12 @@ export function correlationLengthEstimate(
   const f = res.fit;
   const span = boxes[boxes.length - 1]!.center - boxes[0]!.center;
   const warnings: string[] = [];
+  // The signal check: the same decay on each box's ∫|G_obs| dr.
+  const sig = fitExpDecay(boxes.map((b) => b.center), boxes.map((b) => b.signal)).fit;
+  const signal = sig ? { xi: sig.xi, esd: sig.esd.xi } : null;
+  if (signal && !clearlyShorter(f.xi, f.esd.xi, signal.xi, signal.esd)) {
+    warnings.push(`The data's own amplitude falls over ξ_signal = ${fmtLen(signal.xi, signal.esd)} Å (the Q_damp envelope and the peak broadening), and the misfit's ξ is not clearly shorter: it may measure the fading signal, not a local structure. Compare the models box by box (Refine per box), or read each box's misfit relative to its signal.`);
+  }
   if (f.xi > span / 3) {
     warnings.push(`ξ is more than a third of the ${fmt(span)} Å the box centres span: the misfit has not levelled off inside the range, so ξ trades off against the floor — widen the fit window if the data reach further.`);
   }
@@ -295,7 +369,18 @@ export function correlationLengthEstimate(
   if (plan.step < plan.width - EDGE) {
     warnings.push(`The boxes overlap (a ${fmt(plan.step)} Å step under a ${fmt(plan.width)} Å box), so neighbouring integrals share points: the esd treats them as independent and understates the uncertainty.`);
   }
-  return { ...base, boxes, fit: f, issue: null, warnings };
+  return { ...base, boxes, fit: f, issue: null, warnings, signal };
+}
+
+/** Whether ξ is shorter than ξ_signal by at least two of their combined esds. Without esds, shorter at all. */
+function clearlyShorter(xi: number, esd: number, xiSignal: number, esdSignal: number): boolean {
+  const sd = Math.hypot(Number.isFinite(esd) ? esd : 0, Number.isFinite(esdSignal) ? esdSignal : 0);
+  return sd > 0 ? (xiSignal - xi) / sd >= 2 : xiSignal > xi;
+}
+
+/** A length with its esd, to the esd's two significant figures: "30.2 ± 2.9". */
+function fmtLen(v: number, esd: number): string {
+  return Number.isFinite(esd) && esd > 0 ? `${v.toPrecision(Math.max(2, Math.floor(Math.log10(Math.abs(v))) - Math.floor(Math.log10(esd)) + 2))} ± ${esd.toPrecision(2)}` : v.toPrecision(3);
 }
 
 /** An estimate on a page: the boxes and ξ, or why none can be made; `notes` qualify one that was. */
@@ -314,7 +399,7 @@ export interface XiView {
  */
 export function correlationLengthOfFit(
   fit: { readonly curves: ResidualCurve; readonly fitRange: { readonly min: number; readonly max: number }; readonly refined: boolean; readonly edited: boolean },
-  plan: { readonly range: { readonly min: number; readonly max: number }; readonly width: number; readonly step: number },
+  plan: XiEstimatePlan,
 ): XiView {
   if (!fit.refined) return { estimate: null, blocked: "Refine the average model first: ξ is read from the misfit its fit leaves.", notes: [] };
   const w = fit.fitRange;
@@ -326,6 +411,18 @@ export function correlationLengthOfFit(
     blocked: null,
     notes: fit.edited ? ["The rows have changed since the last refinement: this is the misfit of the values on screen, not of a converged fit."] : [],
   };
+}
+
+/**
+ * A fitted curve with the data's σ(G) beside it, when the curve is on the
+ * data's own grid (same points, same r): what the error bars are read from.
+ * Otherwise, or with no σ in the data, the curve as it is.
+ */
+export function withDataSigma<C extends { readonly x: ArrayLike<number> }>(curves: C, pattern: PdfPattern): C & { readonly sigma?: readonly (number | undefined)[] } {
+  const pts = pattern.points;
+  if (pts.length !== curves.x.length || !pts.some((p) => p.sigma !== undefined)) return curves;
+  if (pts.some((p, i) => Math.abs(p.r - curves.x[i]!) > 1e-9)) return curves;
+  return { ...curves, sigma: pts.map((p) => p.sigma) };
 }
 
 /** The fitted decay at r (for drawing the curve). */
