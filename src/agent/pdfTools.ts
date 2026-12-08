@@ -18,6 +18,8 @@ import { structureTable } from "@/agent/structureTable";
 import { bondsOf, cellOf, historyView, matchIds, occupancyConstraintsView, parameterSummary, pct, sig, siteSumNotes, type LiveToolHost } from "@/agent/liveCommon";
 import { change, freePlan, goToPlan, nothing, refinePlan, resetPlan, type Plans } from "@/agent/pages/plans";
 import { boxShell, boxcarStepIndex, boxcarWindows, followBond, type BoxcarRun } from "@/core/workflow/pdfBoxcar";
+import { XI_DEFAULT_STEP, correlationLengthOfFit } from "@/core/workflow/pdfCorrelationLength";
+import { parametersChangedSince } from "@/core/diagnostics/validationChecks";
 import type { RefinementResult } from "@/core/refinement/types";
 import type { ReportCheck } from "@/core/export/report";
 import { coordinationShells, type ShellBond } from "@/core/crystal/geometry";
@@ -58,6 +60,8 @@ export function readPdfTool(name: string, input: Input, port: PdfAgentPort, host
       });
     case "list_subgroups":
       return listSubgroupsView(input, s, port);
+    case "correlation_length":
+      return correlationLengthView(input, s, port);
     default:
       throw new Error(`${name} is not a PDF read tool`);
   }
@@ -221,6 +225,39 @@ export function pdfReportChecks(s: PdfLiveState, probe: RefinementResult | null 
   for (const w of s.warnings) checks.push({ name: "Page warning", status: "warn", detail: w });
   checks.push(...findingChecks(assessment(s)));
   return checks;
+}
+
+/**
+ * ξ from the misfit of the fit on screen (core/workflow/pdfCorrelationLength):
+ * the boxes, the decay fitted to them and how far to trust it. The range and
+ * width become the Boxcar tab's, the step its Correlation length view's, and
+ * the view opens on them, so the user sees what the model read; the report
+ * then carries ξ.
+ */
+function correlationLengthView(input: Input, s: PdfLiveState, port: PdfAgentPort): Record<string, unknown> {
+  const plan = {
+    range: { min: input.min ?? s.fitRange.min, max: input.max ?? s.fitRange.max },
+    width: input.width ?? 5,
+    step: input.step ?? XI_DEFAULT_STEP,
+  };
+  const edited = s.result !== null && parametersChangedSince(s.result, s.parameters);
+  const view = correlationLengthOfFit({ curves: s.curves, fitRange: s.fitRange, refined: s.result !== null, edited }, plan);
+  if (view.blocked) throw new Error(view.blocked);
+  const e = view.estimate!;
+  // A plan that gives no boxes is the call's to fix, not a reading of the data.
+  if (e.boxes.length === 0) throw new Error(e.issue ?? "the plan gives no boxes");
+  port.showCorrelationLength?.(plan);
+  const f = e.fit;
+  return {
+    plan: { width: plan.width, step: plan.step, range: [sig(plan.range.min, 4), sig(plan.range.max, 4)], boxes: e.boxes.length },
+    boxes: e.boxes.map((b) => ({ r: [sig(b.min, 4), sig(b.max, 4)], rb: sig(b.center, 4), integral: sig(b.integral, 4) })),
+    ...(f
+      ? { xi: { value: sig(f.xi, 4), esd: sig(f.esd.xi, 2), unit: "Å" }, a: { value: sig(f.amplitude, 4), esd: sig(f.esd.amplitude, 2) }, bk: { value: sig(f.floor, 4), esd: sig(f.esd.floor, 2) } }
+      : { issue: e.issue }),
+    ...(view.notes.length || e.warnings.length ? { warnings: [...view.notes, ...e.warnings] } : {}),
+    reading:
+      "Each box's `integral` is ∫|G_obs − G_calc| dr (Å⁻¹) of the fit on screen over that box; y = a·exp(−r_b/ξ) + bk is fitted to them against the box center r_b. Where the local structure departs from the average model, the misfit is large at low r and falls to the floor bk as r passes the distance over which the departure is correlated: ξ is that length. It is the decay length of the average model's misfit, not a refined parameter of a model of the distortion — say so when you quote it, with the box plan. Read ξ only where no warning says the misfit had not levelled off inside the range. The esd is that of an unweighted fit to box integrals that share points when step < width, so it understates the uncertainty. The report now carries ξ, read from the fit as it stands when the report is written.",
+  };
 }
 
 /** One box of a scan, in the run's ascending window order. */

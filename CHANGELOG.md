@@ -31,6 +31,30 @@ release fixes bugs.
   page, so the full measurement starts from the second visit
   (`docs/ARCHITECTURE.md`, "Worker / compute layer").
 
+- **The correlation length of a local distortion, from the misfit of the
+  average model (PDF).** The Boxcar view has a second view, **Correlation
+  length**, that refines nothing: it integrates |G_obs − G_calc| of the fit on
+  screen in the tab's boxes (∫|ΔG| dr, Å⁻¹) and fits y = a·exp(−r_b/ξ) + bk to
+  the box integrals against the box centre r_b, unweighted, with a and bk ≥ 0.
+  It shares the tab's range and box width with the scan and steps on its own,
+  2.5 Å by default (half the default box); the scan keeps its 1 Å.
+  It shows ξ ± esd, a and bk, the boxes with the fitted curve, and cautions:
+  a misfit that has not levelled off inside the range (ξ over a third of the
+  box centres' span), ξ shorter than two steps, and overlapping boxes, whose
+  shared points make the esd an understatement. It refuses before a
+  refinement, outside the fit window (the model is calculated only there),
+  and when the misfit does not fall with r. **Export CSV** saves the boxes
+  and the fit. Once the view is opened the report carries ξ (HTML and
+  Markdown; the frozen validation layout is unchanged), and the project file
+  keeps that in the Boxcar plan (`xi`, and the view's step as `xiStep`);
+  older projects open unchanged. The
+  Agent's `correlation_length` and the MCP tool `estimate_correlation_length`
+  (on `refine_pdf`'s residual) give the same estimate. The method and its
+  check: the CoFeSn study's script (5 Å boxes every 2.5 Å on a P6/mmm fit
+  over 2.41–100 Å) gives ξ = 26.27 Å, and MATERIA gives 26.27 Å on the same
+  37 boxes; its own plan adds the box that ends at 100 Å (38 boxes,
+  ξ = 27.5 ± 4.5 Å). The fit matches scipy's `curve_fit`, values and esds.
+
 - **Each bank of a multi-bank data file has its own scale and background.**
   Choosing another bank in the Data card's chooser (or loading the same file
   again on another bank) now stores the scale and background of the bank you
@@ -63,6 +87,15 @@ release fixes bugs.
   went to a mixed state).
 
 ### Changed
+
+- **An X-ray powder pattern at a laboratory line is calculated with anomalous
+  scattering.** The form factor is f0(s) + f′ + i·f″ (Cromer & Liberman) when
+  the wavelength is within 0.5 % of a tabulated Kα line, as the single-crystal
+  fit already had it; it was f0 alone. Every calculated X-ray powder intensity
+  at such a wavelength changes, most near an absorption edge: Co at Cu Kα
+  carries f′ = −2.4 e and f″ = 3.6 e, more than 10 % of |F|² on CoO's lines, so
+  a refit moves the scale, occupancies and B_iso. A synchrotron wavelength has
+  no tabulated values and is unchanged. The WebGPU kernel takes the same terms.
 
 - **The NOMAD example fits bank 4 over 3000–17067.65 µs** (d 0.331–1.892 Å,
   1854 points), the owner's window, in place of 3000–16000 µs, so that the
@@ -106,6 +139,55 @@ release fixes bugs.
   wording.
 
 ### Fixed
+
+- **Physics audit: fourteen findings checked, the real ones fixed.** Each has
+  a regression test built from the number that showed it.
+  - *Powder lines of a phase without inversion that holds an absorbing
+    nucleus.* A line holds its whole Laue family, Friedel mates included, and
+    with a complex scattering length (natural B, Cd, Sm, Eu, Gd) the mates
+    scatter differently. The line was the multiplicity times one member's
+    |F|²: 14 % low on CdTe's neutron (111). It is now the pair's mean, in the
+    intensities, the analytic occupancy and B_iso columns, and the GPU path.
+  - *Magnetic satellites.* They took no preferred orientation (the March
+    coefficient was in their cache key and never applied), no hkl-dependent
+    width (Stephens strain, uniaxial size and strain), and a Lorentz factor
+    even on a pattern marked as already corrected. They now take what the
+    nuclear peaks of the same crystallites take, the texture per family member.
+  - *G(r) at the end of a long or broad fit.* Pairs were listed to 1 Å past
+    the grid. Once a peak's ±5σ window passed that (large ADPs, or Qbroad at
+    large r) the pairs beyond were missing while −4πρ₀r was still subtracted:
+    fcc Ni at 80 Å with B = 1.5 Å² and Qbroad = 0.04 Å⁻¹ gave −6.5 for
+    +0.47 Å⁻². The list now reaches as far as the widths do, and is rebuilt
+    when they grow. Fits whose windows stay inside 1 Å are unchanged.
+  - *Magnetic PDF of a partly occupied magnetic site.* Every site counted as a
+    full spin: the ordered term 1/o² too large and the paramagnetic one 1/o.
+    Pairs now carry o_i·o_j and the spins number Σ o_i. The separated
+    "nuclear" curve of a two-arm k no longer keeps the sine half of the
+    moments, and the ⟨j0⟩ ion is read from the site when the moment names none.
+  - *A tied row passed as free.* The engine and both samplers counted a row
+    with a tie as free unless it was also flagged fixed: a column of zeros and
+    one degree of freedom too few. The MCP `free` globs could do that
+    (`occ_*` on a shared site). A tied row now never refines, whatever its flag.
+  - *A uniaxial width on a cubic phase.* The line was drawn whole at the width
+    of the list's representative, (1 0 0) for {100}, so X∥ and Y∥ had no
+    effect on {100}, {110}, {200}. It is now the sum of the family's
+    sub-families, each at its own angle to the axis. Other systems with the
+    axis along c are unchanged.
+  - *Smaller or dormant:* the reflection cache told two unnamed groups of
+    equal order apart only by their count (Pm got P2₁'s absences); the logit
+    log-Jacobian of the samplers fell to −690 within 10⁻¹³ of an upper bound;
+    the neutron μ gave ²H written as "H, isotope 2" hydrogen's cross-sections
+    (8.65 times too large for D₂O) and now refuses an isotope it has no
+    values for; a moment given in Cartesian components was rotated by the
+    fractional matrix (2.83 μ_B for 2 under a hexagonal 3-fold); anisotropic
+    ADPs and crystal-axis moments in a setting whose symmetry mixes axes of
+    unequal length (a primitive body-centred cell read from a CIF) were
+    rotated without the axis lengths; the GPU magnetic kernel now refuses a
+    model with a sine part instead of summing it without.
+  - *The GPU's B_iso columns.* A fit on the WebGPU kernel differences its
+    B_iso, U and occupancy columns over a step 500 times wider, where the
+    kernel's single-precision round-off is a few parts in 10⁴ of a column by
+    the error estimate (it was 11–82 %). Not yet measured again in the browser.
 
 - **A time-of-flight fit no longer takes its derivatives from the GPU.** With
   the header's GPU chip on (the default where the browser has WebGPU), a

@@ -26,6 +26,7 @@
 
 import type { RefinementParameter } from "@/core/refinement/types";
 import type { BatchEvaluator, RefinementProblem } from "@/core/refinement/engine";
+import { refines } from "@/core/refinement/constraints";
 import {
   DEFAULT_STUDENT_NU,
   logLikelihoodCurve,
@@ -196,7 +197,8 @@ interface Prep {
 }
 
 function prepare(problem: RefinementProblem, options: SampleOptions): Prep {
-  const freeParams = problem.parameters.filter((p) => !p.fixed);
+  // A tied row is not sampled, whatever its `fixed` flag (constraints.ts `refines`).
+  const freeParams = problem.parameters.filter(refines);
   if (freeParams.length === 0) throw new Error("samplePosterior: no free parameters to sample");
   return {
     freeParams,

@@ -21,6 +21,11 @@
  * the per-box table stays closed until asked for: a box is read, and adopted,
  * by picking it on the plot. On a laptop-sized card the track used to get
  * ~50 px of height under all of that.
+ *
+ * Its second view, Correlation length, refines nothing: it integrates the
+ * misfit of the fit on screen in the same boxes and fits an exponential decay
+ * to it (core/workflow/pdfCorrelationLength.ts), so the length over which the
+ * local structure departs from the average one is read as ξ.
  */
 
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -50,6 +55,7 @@ import {
   trackLayout,
 } from "@/app/ui/boxcarLayout";
 import { InfoBadge } from "@/app/ui/InfoBadge";
+import { expDecayAt, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
 import type { BoxcarStartRow } from "@/app/pdfPage";
 import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
 import { clientToSvgUser, nearestPointIndex } from "@/visualization/hitTest";
@@ -104,7 +110,24 @@ export interface BoxcarPanelProps {
   /** Adopt one box's refined values into the parameter panel (by series and
    *  ascending window index — a compared run has two candidates per box). */
   readonly onAdoptStep: (seriesIndex: number, windowIndex: number) => void;
+  /** Which view the tab shows: the per-box refinement, or ξ from the fit's misfit. */
+  readonly view: BoxcarView;
+  readonly onViewChange: (view: BoxcarView) => void;
+  /** ξ from the fit on screen on this tab's plan (null while the view is not shown). */
+  readonly xi: XiView | null;
+  /** The ξ view's plan against the tab's range: the boxes on the view's own step. */
+  readonly xiPlanInfo: BoxcarPlanInfo;
+  /** Download the ξ boxes and the fit as CSV. */
+  readonly onExportXiCsv: () => void;
 }
+
+/** The tab's two views. */
+export type BoxcarView = "scan" | "xi";
+
+const VIEW_OPTIONS = [
+  { id: "scan", label: "Refine per box", title: "Refine the free parameters inside each box and plot how they drift with r" },
+  { id: "xi", label: "Correlation length", title: "No refinement: integrate the misfit of the fit on screen in each box and fit an exponential decay — the correlation length ξ of the local structure" },
+] as const;
 
 type RRange = { readonly min: number; readonly max: number };
 
@@ -178,6 +201,7 @@ function fmtStart(x: number): string {
 export function BoxcarPanel({
   run, busy, progress, onRun, onCancel, blockedReason, plan, planInfo, onPlanChange, labels, onExportCsv, onAdoptStep,
   dataRange, fitRange, onRangeChange, onRangeFromFit, start, fitRw, onStartChange, onStartReset,
+  view, onViewChange, xi, xiPlanInfo, onExportXiCsv,
 }: BoxcarPanelProps): JSX.Element {
   // Parameters worth a chip: free during the run (fixed rows are flat lines by
   // construction) and carrying a value in at least one box of some pass.
@@ -300,10 +324,31 @@ export function BoxcarPanel({
   }, [aligned]);
 
   const shownLabel = shownId !== null ? labels.get(shownId) ?? shownId : "";
+  // A scan in flight keeps the tab on its view.
+  const viewToggle = <SegmentedToggle options={VIEW_OPTIONS} value={view} onChange={(v) => { if (!busy) onViewChange(v); }} />;
+
+  if (view === "xi") {
+    return (
+      <CorrelationLengthView
+        toggle={viewToggle}
+        xi={xi}
+        plan={plan}
+        planInfo={xiPlanInfo}
+        dataRange={dataRange}
+        fitRange={fitRange}
+        onRangeChange={onRangeChange}
+        onRangeFromFit={onRangeFromFit}
+        onPlanChange={onPlanChange}
+        onExportCsv={onExportXiCsv}
+        busy={busy}
+      />
+    );
+  }
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10, height: "100%", minHeight: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, rowGap: 6, flexWrap: "wrap" }}>
+        {viewToggle}
         <button
           style={{ ...primaryButton, opacity: busy || blockedReason !== null ? 0.55 : 1 }}
           disabled={busy || blockedReason !== null}
@@ -676,6 +721,217 @@ export function BoxcarPanel({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * The Correlation length view: the misfit of the fit on screen integrated in
+ * each box of the plan, and y = a·exp(−r_b/ξ) + bk fitted to the integrals.
+ * Nothing is refined, so it follows the fit as it changes. The range and width
+ * are the tab's, shared with the scan; the step is the view's own (2.5 Å, half
+ * the default box, until edited), so the scan keeps its finer default.
+ */
+function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange, onRangeChange, onRangeFromFit, onPlanChange, onExportCsv, busy }: {
+  toggle: JSX.Element;
+  xi: XiView | null;
+  plan: BoxcarPlan;
+  planInfo: BoxcarPlanInfo;
+  dataRange: RRange;
+  fitRange: RRange;
+  onRangeChange: (patch: Partial<RRange>) => void;
+  onRangeFromFit: () => void;
+  onPlanChange: (patch: Partial<BoxcarPlan>) => void;
+  onExportCsv: () => void;
+  busy: boolean;
+}): JSX.Element {
+  const e = xi?.estimate ?? null;
+  const fit = e?.fit ?? null;
+  // The plan's own issue is on the plan line; the rest is said once, here.
+  const problem = xi?.blocked ?? (planInfo.issue === null ? e?.issue ?? null : null);
+  const cautions = [...(xi?.notes ?? []), ...(e?.warnings ?? [])];
+  const onFit = Math.abs(planInfo.range.min - fitRange.min) < 1e-9 && Math.abs(planInfo.range.max - fitRange.max) < 1e-9;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10, height: "100%", minHeight: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, rowGap: 6, flexWrap: "wrap" }}>
+        {toggle}
+        {e && e.boxes.length > 0 && !xi?.blocked ? (
+          <button style={secondaryButton} onClick={onExportCsv} title="Download each box's integrated misfit and the fitted decay as CSV">
+            Export CSV
+          </button>
+        ) : null}
+        <span style={{ flex: 1 }} />
+        <InfoBadge
+          width={360}
+          align="right"
+          text={
+            <span>
+              Where the local structure departs from the average one, the average model
+              misfits G(r) at short range, and the misfit dies away with r as far as the
+              local distortion is correlated. This view refines nothing: it takes the
+              <b> fit on screen</b>, integrates |G<sub>obs</sub> − G<sub>calc</sub>| in each box,
+              and fits <b>a·exp(−r<sub>b</sub>/ξ) + bk</b> to the box integrals against the box
+              center r<sub>b</sub> (unweighted). <b>ξ</b> is the correlation length; <b>bk</b> the
+              floor the misfit falls to (noise and the model's own limits).
+              <br />
+              <br />
+              Fit the average model over the whole window first: the boxes must lie inside
+              it, since the model is calculated nowhere else. Read ξ only when the misfit
+              levels off well inside the range, and remember that overlapping boxes share
+              points, so the esd treats correlated integrals as independent.
+            </span>
+          }
+        />
+      </div>
+
+      <div style={settingsCard}>
+        <div style={settingsGrid}>
+          <section style={group} aria-label="Range">
+            <GroupHead
+              label="Range"
+              help={
+                <span>
+                  The r span the boxes slide across — the tab's own, shared with the scan. It
+                  must lie inside the Refinement tab's fit window: the misfit exists only where
+                  the model was calculated. <b>Use fit range</b> boxes the whole window.
+                </span>
+              }
+            />
+            <div style={fieldRow}>
+              <label style={fieldLabel}>
+                r
+                <NumberField value={planInfo.range.min} min={0} disabled={busy} ariaLabel="Lower r bound (Å)" onCommit={(min) => onRangeChange({ min })} />
+              </label>
+              <label style={fieldLabel}>
+                to
+                <NumberField value={planInfo.range.max} min={0} disabled={busy} ariaLabel="Upper r bound (Å)" onCommit={(max) => onRangeChange({ max })} />
+                Å
+              </label>
+            </div>
+            <div style={hintRow}>
+              <span>data {fmtR(dataRange.min)}–{fmtR(dataRange.max)} Å</span>
+              {!onFit && (
+                <button style={linkBtn} disabled={busy} onClick={onRangeFromFit} title="Set this tab's range to the Refinement tab's fit window">
+                  Use fit range ({fmtR(fitRange.min)}–{fmtR(fitRange.max)} Å)
+                </button>
+              )}
+            </div>
+          </section>
+          <section style={group} aria-label="Boxes">
+            <GroupHead
+              label="Boxes"
+              help={
+                <span>
+                  <b>Width</b>: every box has exactly this width, shared with the scan.
+                  <b> Step</b>: how far the box advances — this view's own, 2.5 Å (half the
+                  default box) until you change it; the scan keeps its own. ξ should be
+                  several steps long to be read at all.
+                </span>
+              }
+            />
+            <div style={fieldRow}>
+              <label style={fieldLabel} title="Width of the box in Å">
+                width
+                <NumberField value={plan.width} min={0.1} disabled={busy} ariaLabel="Box width (Å)" onCommit={(width) => onPlanChange({ width })} />
+                Å
+              </label>
+              <label style={fieldLabel} title="How far the box advances, in Å — this view's own step">
+                step
+                <NumberField value={xiStepOf(plan)} min={0.05} disabled={busy} ariaLabel="Box step (Å)" onCommit={(xiStep) => onPlanChange({ xiStep })} />
+                Å
+              </label>
+            </div>
+          </section>
+        </div>
+        <div style={{ ...planLine, color: planInfo.issue ? color.warnInk : color.secondary }} role={planInfo.issue ? "alert" : undefined}>
+          {planInfo.issue
+            ? `⚠ ${planInfo.issue}`
+            : `${planInfo.count} box${planInfo.count === 1 ? "" : "es"} · ${planInfo.range.min.toFixed(2)}–${(planInfo.scannedMax ?? planInfo.range.max).toFixed(2)} Å` +
+              (planInfo.scannedMax !== null && planInfo.scannedMax < planInfo.range.max - 1e-6 ? ` (last ${(planInfo.range.max - planInfo.scannedMax).toFixed(2)} Å has no room for a full box)` : "")}
+        </div>
+      </div>
+
+      {fit && e ? (
+        <div style={xiReadout} aria-live="polite">
+          <b style={{ fontSize: fz.body, color: color.ink }}>
+            ξ = {fit.xi.toPrecision(4)}
+            {Number.isFinite(fit.esd.xi) ? ` ± ${fit.esd.xi.toPrecision(2)}` : ""} Å
+          </b>
+          <span>
+            a = {fit.amplitude.toPrecision(4)} · bk = {fit.floor.toPrecision(3)} Å⁻¹ · {e.boxes.length} boxes
+          </span>
+        </div>
+      ) : problem ? (
+        <div role="alert" style={{ fontSize: fz.small, color: color.warnInk }}>⚠ {problem}</div>
+      ) : null}
+      {cautions.length > 0 && !xi?.blocked && (
+        <ul style={{ margin: 0, paddingLeft: 18, fontSize: fz.small, color: color.noteInk, lineHeight: 1.45 }}>
+          {cautions.map((c) => <li key={c}>{c}</li>)}
+        </ul>
+      )}
+      {e && e.boxes.length > 0 && !xi?.blocked && planInfo.issue === null ? (
+        <div className="wb-boxcar-plot" style={{ flex: "1 1 0", minHeight: 160 }}>
+          <DecayPlot xi={e} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** The box integrals against r_b, with the fitted decay and its floor. */
+function DecayPlot({ xi }: { xi: NonNullable<XiView["estimate"]> }): JSX.Element {
+  const [boxRef, { width: W, height: H }] = useElementSize<HTMLElement>();
+  const { boxes, fit } = xi;
+  const plotL = TRACK_PAD.left;
+  const plotR = W - TRACK_PAD.right;
+  const top = TRACK_PAD.top;
+  const bottom = H - 34;
+  const xMin = Math.min(...boxes.map((b) => b.center));
+  const xMax = Math.max(...boxes.map((b) => b.center));
+  const yHi = Math.max(...boxes.map((b) => b.integral), fit ? expDecayAt(fit, xMin) : 0) * 1.08 || 1;
+  const sx = linearScale(xMin, xMax, plotL + TRACK_X_INSET, plotR - TRACK_X_INSET);
+  const sy = linearScale(0, yHi, bottom, top);
+  const xTicks = tickValues(xMin, xMax, Math.max(3, Math.min(10, Math.floor((plotR - plotL) / 80))));
+  const yTicks = tickValues(0, yHi, Math.max(3, Math.min(8, Math.floor((bottom - top) / 45))));
+  const curve = fit
+    ? Array.from({ length: 121 }, (_, i) => xMin + ((xMax - xMin) * i) / 120).map((r) => `${sx(r).toFixed(2)},${sy(expDecayAt(fit, r)).toFixed(2)}`).join(" ")
+    : null;
+  const yMid = (top + bottom) / 2;
+  return (
+    <figure ref={boxRef} style={{ margin: 0, height: "100%", minHeight: 0, position: "relative" }} aria-label="Integrated misfit against box center r, with the fitted decay">
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style={{ display: "block" }} role="img" aria-label="Integrated misfit against box center r">
+        {yTicks.map((t) => (
+          <g key={`y${t}`}>
+            <line x1={plotL} x2={plotR} y1={sy(t)} y2={sy(t)} stroke={color.subtle2} strokeWidth={1} />
+            <text x={plotL - 6} y={sy(t) + 3.5} textAnchor="end" fontSize={10} fontFamily={mono} fill={color.faint}>{fmtTick(t)}</text>
+          </g>
+        ))}
+        {xTicks.map((t) => (
+          <g key={`x${t}`}>
+            <line x1={sx(t)} x2={sx(t)} y1={top} y2={bottom} stroke={color.subtle2} strokeWidth={1} />
+            <text x={sx(t)} y={bottom + 15} textAnchor="middle" fontSize={10} fontFamily={mono} fill={color.faint}>{fmtTick(t)}</text>
+          </g>
+        ))}
+        <line x1={plotL} x2={plotR} y1={bottom} y2={bottom} stroke={color.border} />
+        <line x1={plotL} x2={plotL} y1={top} y2={bottom} stroke={color.border} />
+        {fit && (
+          <line x1={plotL} x2={plotR} y1={sy(fit.floor)} y2={sy(fit.floor)} stroke={color.faintest} strokeWidth={1} strokeDasharray="2 4">
+            <title>{`floor bk = ${fit.floor.toPrecision(3)} Å⁻¹`}</title>
+          </line>
+        )}
+        {curve && <polyline points={curve} fill="none" stroke={color.obs} strokeWidth={1.6} strokeDasharray="6 3" />}
+        {boxes.map((b) => (
+          <circle key={b.min} cx={sx(b.center)} cy={sy(b.integral)} r={3.5} fill="#fff" stroke={color.calc} strokeWidth={1.4}>
+            <title>{`r_b = ${b.center.toFixed(2)} Å (box ${b.min.toFixed(2)}–${b.max.toFixed(2)} Å) · ∫|ΔG| dr = ${b.integral.toPrecision(4)} Å⁻¹`}</title>
+          </circle>
+        ))}
+        <text x={14} y={yMid} fontSize={10.5} fontFamily={mono} fill={color.secondary} transform={`rotate(-90 14 ${yMid})`} textAnchor="middle">
+          ∫|ΔG| dr (Å⁻¹)
+        </text>
+        <text x={(plotL + plotR) / 2} y={H - 3} textAnchor="middle" fontSize={10.5} fontFamily={mono} fill={color.secondary}>
+          box center r_b (Å)
+        </text>
+      </svg>
+    </figure>
   );
 }
 
@@ -1480,6 +1736,17 @@ const clearBtn: CSSProperties = {
   fontSize: fz.micro,
   color: color.faint,
   cursor: "pointer",
+};
+/** The ξ view's reading: ξ first, then the rest of the fit. */
+const xiReadout: CSSProperties = {
+  display: "flex",
+  alignItems: "baseline",
+  gap: 12,
+  rowGap: 4,
+  flexWrap: "wrap",
+  fontFamily: mono,
+  fontSize: fz.small,
+  color: color.secondary,
 };
 const readout: CSSProperties = {
   display: "inline-flex",

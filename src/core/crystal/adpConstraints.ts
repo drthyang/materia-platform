@@ -2,12 +2,18 @@
  * Site-symmetry constraints for anisotropic displacement parameters.
  *
  * A symmetric displacement tensor U on a special position must be invariant
- * under every operation in the site's stabilizer: U = R U Rᵀ. Vectorizing the
+ * under every operation in the site's stabilizer: U = R̃ U R̃ᵀ. Vectorizing the
  * six independent tensor components [U11,U22,U33,U12,U13,U23] gives a linear
  * system whose null space is the set of allowed ADP modes.
+ *
+ * R̃ is the operation's rotation as it acts on the CIF components
+ * (R̃_ij = R_ij·a*_j/a*_i, unitCell.ts `rotationOnUnitAxes`): the fractional R
+ * itself in every conventional setting. With the cell given the modes are
+ * right in any setting; without it the plain R is used.
  */
 
-import type { SymmetryOperation } from "@/core/crystal/types";
+import type { SymmetryOperation, UnitCell } from "@/core/crystal/types";
+import { rotationOnUnitAxes } from "@/core/crystal/unitCell";
 import { applyOperation } from "@/core/crystal/symmetry";
 import { solveLinearSystem } from "@/core/math/linalg";
 import type { Vec3 } from "@/core/math/types";
@@ -46,8 +52,8 @@ function tensorToVec(t: readonly (readonly number[])[]): [number, number, number
   return [t[0]![0]!, t[1]![1]!, t[2]![2]!, t[0]![1]!, t[0]![2]!, t[1]![2]!];
 }
 
-function transformU(op: SymmetryOperation, u: UAniso): [number, number, number, number, number, number] {
-  const r = op.rotation;
+function transformU(op: SymmetryOperation, u: UAniso, cell?: UnitCell): [number, number, number, number, number, number] {
+  const r = cell ? rotationOnUnitAxes(cell, op.rotation, "reciprocal") : op.rotation;
   const t = vecToTensor(u);
   const out = Array.from({ length: 3 }, () => [0, 0, 0]);
   for (let i = 0; i < 3; i++) {
@@ -161,6 +167,7 @@ export function allowedAnisotropicAdpModes(
   operations: readonly SymmetryOperation[],
   position: Vec3,
   initial: UAniso,
+  cell?: UnitCell,
 ): AllowedAnisotropicAdp {
   const rows: number[][] = [];
   for (const op of operations) {
@@ -174,7 +181,7 @@ export function allowedAnisotropicAdpModes(
     for (let c = 0; c < 6; c++) {
       const unit = [0, 0, 0, 0, 0, 0] as [number, number, number, number, number, number];
       unit[c] = 1;
-      const transformed = transformU(op, unit);
+      const transformed = transformU(op, unit, cell);
       for (let j = 0; j < 6; j++) opRows[j]![c] = transformed[j]! - unit[j]!;
     }
     rows.push(...opRows);

@@ -38,7 +38,7 @@ import {
   type ExpandedAtom,
 } from "@/core/diffraction/structureFactor";
 import { cartesianAdpTensor, colocatedGroups, pairSourceFor, type ColocatedGroups } from "@/core/pdf/pairEnumerator";
-import { computeGofR, PAIR_REACH_MARGIN, type GridBlock, type PdfModelParams } from "@/core/pdf/forwardModel";
+import { computeGofR, largestAdpNorm, pairReach, pairReachToBuild, PAIR_REACH_MARGIN, type GridBlock, type PdfModelParams } from "@/core/pdf/forwardModel";
 import { computeGofRWithColumns, DUISO_DBISO, requestsUniformOver, type PdfColumnRequest } from "@/core/pdf/gradients";
 import { rotateUAniso, toIsotropic } from "@/core/crystal/adp";
 import { orthogonalizationMatrix } from "@/core/crystal/unitCell";
@@ -159,23 +159,8 @@ const SHARD_SHORT_PAIRS = 4;
  * pair only beyond this reach of its block.
  */
 export function pairReachBound(cell: UnitCell, atoms: readonly ExpandedAtom[], params: PdfModelParams, rTop: number, step: number): number {
-  let uMax = 0;
-  for (const a of atoms) {
-    const U = cartesianAdpTensor(cell, a.adp);
-    let frobenius = 0;
-    let gershgorin = 0;
-    for (let r = 0; r < 3; r++) {
-      let row = 0;
-      for (let c = 0; c < 3; c++) {
-        frobenius += U[r]![c]! * U[r]![c]!;
-        row += Math.abs(U[r]![c]!);
-      }
-      gershgorin = Math.max(gershgorin, row);
-    }
-    // Both bound the spectral norm; the rounding of either is far inside the (1 + 1e-9) and two-step slack below.
-    uMax = Math.max(uMax, Math.min(Math.sqrt(frobenius), gershgorin) * (1 + 1e-12));
-  }
-  const msdBound = 2 * uMax;
+  // The rounding of the norm bound is far inside the (1 + 1e-9) and two-step slack below.
+  const msdBound = 2 * largestAdpNorm(cell, atoms);
   const rLow = SHARD_SHORT_PAIRS;
   const broadBound = 1 + Math.abs(params.delta1) / rLow + Math.abs(params.delta2) / (rLow * rLow) + params.qbroad * params.qbroad * rTop * rTop;
   let sigma = Math.sqrt(Math.max(msdBound * broadBound, msdBound, 1e-8));
@@ -226,7 +211,6 @@ export function buildPdfProblem(
   // the data grid. Otherwise the model grid IS the (windowed) data grid.
   const { modelGrid, sliceOffset, terminate, step, qmax } = terminationPlanFor(pattern, rWindow);
   const rMaxModel = modelGrid.length ? modelGrid[modelGrid.length - 1]! : 0;
-  const rReach = rMaxModel + PAIR_REACH_MARGIN;
   const gridStep = modelGrid.length > 1 ? modelGrid[1]! - modelGrid[0]! : 1;
 
   const blockOf = (index: number, count: number): GridBlock => {
@@ -246,7 +230,7 @@ export function buildPdfProblem(
   };
   // A shard's own block, and the r range of the pairs that can reach it.
   const ownBlock: GridBlock | undefined = shard && shard.count > 1 ? blockOf(shard.index, shard.count) : undefined;
-  const shellFor = (margin: number): PairShell | undefined => {
+  const shellFor = (margin: number, rReach: number): PairShell | undefined => {
     if (!ownBlock) return undefined;
     const n = modelGrid.length;
     // The block's edges on the lattice the pair windows are cut on (r0 + k·step, computeGofR's).
@@ -256,9 +240,12 @@ export function buildPdfProblem(
   };
 
   // The pairs: a compact list (pdf/pairEnumerator), or a stream beyond its
-  // storage budget. A shard keeps only those its block can see, with a margin
-  // checked against every evaluation's widths (`pairReachBound`).
-  interface CachedPairs { readonly key: string; readonly margin: number; readonly pairs: PairSource }
+  // storage budget, out to the grid's end plus the reach the widths need
+  // (`pairReach`): checked at every evaluation, as the list is kept while only
+  // the widths move (Qbroad, δ1, δ2, sratio are not in its key). A shard keeps
+  // only the pairs its block can see, with a margin checked the same way
+  // (`pairReachBound`).
+  interface CachedPairs { readonly key: string; readonly margin: number; readonly reach: number; readonly pairs: PairSource }
   let cached: CachedPairs | null = null;
   // A mixed site's species (same position, same ADP) pair once, through one
   // representative carrying their summed weight: about a third of the pairs
@@ -273,26 +260,34 @@ export function buildPdfProblem(
     for (const id of geomIds) key += `|${resolved[id]}`;
     return key;
   };
-  const marginNeeded = (cell: UnitCell, atoms: readonly ExpandedAtom[], params: PdfModelParams): number =>
+  const marginNeeded = (cell: UnitCell, atoms: readonly ExpandedAtom[], params: PdfModelParams, rReach: number): number =>
     ownBlock ? pairReachBound(cell, atoms, params, rReach, gridStep) : 0;
+  /** What a kept list must cover at this evaluation, and whether `kept` does: the reach beyond the grid, and a shard's margin out to that reach. */
+  const pairNeeds = (kept: CachedPairs | null, key: string, cell: UnitCell, atoms: readonly ExpandedAtom[], params: PdfModelParams): { reuse: boolean; reach: number; margin: number } => {
+    const needReach = pairReach(cell, atoms, params, rMaxModel);
+    const keepReach = kept !== null && kept.key === key && kept.reach >= needReach;
+    const reach = keepReach ? kept.reach : pairReachToBuild(needReach);
+    const need = marginNeeded(cell, atoms, params, rMaxModel + reach);
+    return { reuse: keepReach && kept.margin >= need, reach, margin: 1.5 * need };
+  };
   const pairsFor = (cell: UnitCell, atoms: readonly ExpandedAtom[], resolved: Readonly<Record<string, number>>, params: PdfModelParams): { pairs: PairSource; groups: ColocatedGroups | null } => {
     const key = geometryKey(resolved);
-    const need = marginNeeded(cell, atoms, params);
-    if (!cached || cached.key !== key || cached.margin < need) {
+    const { reuse, reach, margin } = pairNeeds(cached, key, cell, atoms, params);
+    if (!cached || !reuse) {
       cachedGroups = colocatedGroups(atoms);
-      const margin = 1.5 * need;
+      const rReach = rMaxModel + reach;
       cached = null; // let the old list go before the new one is built
-      cached = { key, margin, pairs: pairSourceFor(cell, atoms, rReach, cachedGroups, shellFor(margin)) };
+      cached = { key, margin, reach, pairs: pairSourceFor(cell, atoms, rReach, cachedGroups, shellFor(margin, rReach)) };
     }
     return { pairs: cached.pairs, groups: cachedGroups };
   };
   const perAtomPairsFor = (cell: UnitCell, atoms: readonly ExpandedAtom[], resolved: Readonly<Record<string, number>>, params: PdfModelParams): PairSource => {
     const key = geometryKey(resolved);
-    const need = marginNeeded(cell, atoms, params);
-    if (!atomPairs || atomPairs.key !== key || atomPairs.margin < need) {
-      const margin = 1.5 * need;
+    const { reuse, reach, margin } = pairNeeds(atomPairs, key, cell, atoms, params);
+    if (!atomPairs || !reuse) {
+      const rReach = rMaxModel + reach;
       atomPairs = null;
-      atomPairs = { key, margin, pairs: pairSourceFor(cell, atoms, rReach, null, shellFor(margin)) };
+      atomPairs = { key, margin, reach, pairs: pairSourceFor(cell, atoms, rReach, null, shellFor(margin, rReach)) };
     }
     return atomPairs.pairs;
   };
@@ -435,7 +430,7 @@ export function buildPdfProblem(
             for (const a of orbit[si]!) {
               // The orbit image sees the mode basis through its operation:
               // dU_image = R·uBasis·Rᵀ, then to Cartesian (linear in U).
-              const rotated = rotateUAniso(b.uBasis, provenance[a]!.rotation);
+              const rotated = rotateUAniso(b.uBasis, provenance[a]!.rotation, cell);
               const dU = cartesianAdpTensor(cell, { kind: "anisotropic", uAniso: rotated });
               const prev = tensors[a];
               tensors[a] = prev
@@ -666,11 +661,12 @@ export function buildMultiPhasePdfProblem(
 
   // One geometry-keyed pair cache per phase (same exactness argument as the
   // single-phase cache: amplitudes rebuild per evaluation, scale applies last).
-  const caches = new Map<string, { geomIds: string[]; lastKey: string | null; pairs: PairSource }>();
+  // A list is also rebuilt when the phase's widths come to reach further than it was built for (`pairReach`).
+  const caches = new Map<string, { geomIds: string[]; lastKey: string | null; reach: number; pairs: PairSource }>();
   for (const phase of phases) {
     const phaseBindings = pdfPhaseBindingsFor(bindings, phase.id);
     const geomIds = [...new Set(phaseBindings.filter((b) => PAIR_GEOMETRY_KINDS.has(b.kind)).map((b) => b.parameterId))];
-    caches.set(phase.id, { geomIds, lastKey: null, pairs: { forEachChunk: () => {} } });
+    caches.set(phase.id, { geomIds, lastKey: null, reach: 0, pairs: { forEachChunk: () => {} } });
   }
 
   const calculate = (values: Readonly<Record<string, number>>): Float64Array => {
@@ -683,11 +679,13 @@ export function buildMultiPhasePdfProblem(
       const cache = caches.get(phase.id)!;
       let key = "";
       for (const id of cache.geomIds) key += `|${resolved[id]}`;
-      if (key !== cache.lastKey) {
-        cache.pairs = pairSourceFor(applied.model.cell, atoms, rMaxModel + PAIR_REACH_MARGIN);
+      const params: PdfModelParams = { scatteringType: pattern.scatteringType, ...(applied.pdf ?? PDF_DEFAULTS) };
+      const needReach = pairReach(applied.model.cell, atoms, params, rMaxModel);
+      if (key !== cache.lastKey || cache.reach < needReach) {
+        cache.reach = pairReachToBuild(needReach);
+        cache.pairs = pairSourceFor(applied.model.cell, atoms, rMaxModel + cache.reach);
         cache.lastKey = key;
       }
-      const params: PdfModelParams = { scatteringType: pattern.scatteringType, ...(applied.pdf ?? PDF_DEFAULTS) };
       const g = computeGofR(applied.model.cell, atoms, modelGrid, params, cache.pairs);
       for (let k = 0; k < gSum.length; k++) gSum[k] = gSum[k]! + g[k]!;
     }
@@ -859,21 +857,31 @@ export function buildMultiDatasetPdfProblem(
   const rMaxAll = Math.max(0, ...plans.map((d) => (d.plan.modelGrid.length ? d.plan.modelGrid[d.plan.modelGrid.length - 1]! : 0)));
   let lastKey: string | null = null;
   let cachedPairs: PairSource = { forEachChunk: () => {} };
+  // How far (Å, from r = 0) the kept list goes: every dataset's grid end plus
+  // the reach its own widths need (`pairReach`: each dataset has its own
+  // Qbroad), worked out for all of them before the list is built.
+  let cachedReach = 0;
 
   const calculate = (values: Readonly<Record<string, number>>): Float64Array => {
     const resolved = resolveTies(parameters, values);
     const out = new Float64Array(nData + restraints.length);
     let cursor = 0;
-    for (const d of plans) {
+    const evaluations = plans.map((d) => {
       const applied = applyParameters(structure, pdfDatasetBindingsFor(bindings, d.pattern.id), resolved);
       const atoms = expandStructureAtoms(applied.model);
-      let key = "";
-      for (const id of geomIds) key += `|${resolved[id]}`;
-      if (key !== lastKey) {
-        cachedPairs = pairSourceFor(applied.model.cell, atoms, rMaxAll + PAIR_REACH_MARGIN);
-        lastKey = key;
-      }
       const params: PdfModelParams = { scatteringType: d.pattern.scatteringType, ...(applied.pdf ?? PDF_DEFAULTS) };
+      const rMaxGrid = d.plan.modelGrid.length ? d.plan.modelGrid[d.plan.modelGrid.length - 1]! : 0;
+      return { d, applied, atoms, params, rMaxGrid, reach: pairReach(applied.model.cell, atoms, params, rMaxGrid) };
+    });
+    let key = "";
+    for (const id of geomIds) key += `|${resolved[id]}`;
+    const needed = Math.max(0, ...evaluations.map((e) => e.rMaxGrid + e.reach));
+    if (evaluations.length > 0 && (key !== lastKey || cachedReach < needed)) {
+      cachedReach = Math.max(rMaxAll + PAIR_REACH_MARGIN, ...evaluations.map((e) => e.rMaxGrid + pairReachToBuild(e.reach)));
+      cachedPairs = pairSourceFor(evaluations[0]!.applied.model.cell, evaluations[0]!.atoms, cachedReach);
+      lastKey = key;
+    }
+    for (const { d, applied, atoms, params } of evaluations) {
       const g = computeGofR(applied.model.cell, atoms, d.plan.modelGrid, params, cachedPairs);
       const gWindow = d.plan.terminate
         ? bandLimit(g, d.plan.modelGrid[0]!, d.plan.step, d.plan.qmax).subarray(d.plan.sliceOffset, d.plan.sliceOffset + d.rWindow.length)

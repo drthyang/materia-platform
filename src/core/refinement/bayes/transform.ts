@@ -88,9 +88,11 @@ export function logJacobian(q: number, t: TransformSpec): number {
     case "identity":
       return 0;
     case "logit": {
-      // dx/dq = (max−min)·σ(q)·(1−σ(q))
-      const s = sigmoid(q);
-      return Math.log(t.max! - t.min!) + Math.log(Math.max(s, 1e-300)) + Math.log(Math.max(1 - s, 1e-300));
+      // dx/dq = (max−min)·σ(q)·(1−σ(q)), and ln[σ(q)·(1−σ(q))] = −|q| − 2·ln(1 + e^{−|q|}).
+      // Written so, it has no 1 − σ(q): that difference loses digits from
+      // q ≈ 25 and is exactly 0 from q ≈ 36.8, where the log fell to −690.
+      const aq = Math.abs(q);
+      return Math.log(t.max! - t.min!) - aq - 2 * Math.log1p(Math.exp(-aq));
     }
     case "logLower":
     case "logUpper":

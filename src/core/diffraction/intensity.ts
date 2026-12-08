@@ -24,7 +24,7 @@ import type { Vec3 } from "@/core/math/types";
 import { lauEquivalents, type Reflection } from "@/core/diffraction/reflections";
 import { braggTheta, reciprocalMetricTensor } from "@/core/crystal/unitCell";
 import { mulVec } from "@/core/math/mat3";
-import { nuclearStructureFactorSquared } from "@/core/diffraction/structureFactor";
+import { friedelPairsDiffer, nuclearStructureFactorSquared, powderStructureFactorSquared } from "@/core/diffraction/structureFactor";
 
 /**
  * March–Dollase preferred-orientation correction for a reflection (hkl) given a
@@ -65,6 +65,11 @@ export function marchDollase(
 
 /** Each space group's Laue orbits, memoized: the refinement asks for them on every evaluation. */
 const orbits = new WeakMap<SpaceGroup, Map<string, Vec3[]>>();
+
+/** The members of a powder line's family: the Laue equivalents of (hkl), Friedel mates included, each once (integer indices). */
+export function familyMembers(sg: SpaceGroup, h: number, k: number, l: number): readonly Vec3[] {
+  return orbitOf(sg, h, k, l);
+}
 
 function orbitOf(sg: SpaceGroup, h: number, k: number, l: number): Vec3[] {
   let byHkl = orbits.get(sg);
@@ -222,13 +227,18 @@ export interface PowderPeak {
  * evaluator uses to inject its batched |F|² while reusing this exact intensity
  * assembly (multiplicity·Lp·PO·scale). Ignored unless its length matches
  * `reflections`, so a stale/mismatched cache silently falls back to the CPU sum.
+ * It holds the line's |F_N|² as this function forms it: the Friedel pair's
+ * mean where the pair differs.
  *
- *   I(hkl) = m · Lp · P_MD · |F_N|² · scale
+ *   I(hkl) = m · Lp · P_MD · ⟨|F_N|²⟩ · scale
  *
  * Symbols → code: m `r.multiplicity`; Lp `lp` ({@link lorentzPolarization});
- * P_MD `poFactor` ({@link marchDollaseFamily}); |F_N|² `f2` (fm² or
- * electrons²); `scale` last, so that the product is bit-identical to scaling
- * a unit-scale intensity. 2θ = 2·asin(λ/2d) `twoTheta` (degrees; NaN on TOF).
+ * P_MD `poFactor` ({@link marchDollaseFamily}); ⟨|F_N|²⟩ `f2` (fm² or
+ * electrons²), |F_N(hkl)|² or, in a group without inversion holding a complex
+ * amplitude, its mean with |F_N(−h −k −l)|² (structureFactor.ts
+ * `powderStructureFactorSquared`); `scale` last, so that the product is
+ * bit-identical to scaling a unit-scale intensity. 2θ = 2·asin(λ/2d)
+ * `twoTheta` (degrees; NaN on TOF).
  */
 export function powderPeakIntensities(
   model: StructureModel,
@@ -240,10 +250,14 @@ export function powderPeakIntensities(
   f2Override?: ArrayLike<number>,
 ): PowderPeak[] {
   const useOverride = f2Override !== undefined && f2Override.length === reflections.length;
+  // Whether a line's Friedel mates scatter differently (no inversion, a complex amplitude).
+  const friedelDiffer = !useOverride && friedelPairsDiffer(model, radiation);
   const peaks: PowderPeak[] = [];
   for (let i = 0; i < reflections.length; i++) {
     const r = reflections[i]!;
-    const f2 = useOverride ? f2Override![i]! : nuclearStructureFactorSquared(model, radiation, r.h, r.k, r.l);
+    const f2 = useOverride ? f2Override![i]!
+      : friedelDiffer ? powderStructureFactorSquared(model, radiation, r.h, r.k, r.l, true)
+      : nuclearStructureFactorSquared(model, radiation, r.h, r.k, r.l);
     // Pre-reduced synchrotron I(Q) (e.g. area-detector PDF beamlines) is already
     // Lorentz-corrected; re-applying the 2θ factor double-corrects and wildly
     // over-weights low Q. `applyLorentz=false` skips it for such data.

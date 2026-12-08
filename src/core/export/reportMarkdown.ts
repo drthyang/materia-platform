@@ -34,6 +34,8 @@ import {
   TECHNIQUE_TITLE,
   anchorCoordinate,
   boxcarNote,
+  correlationLengthLine,
+  correlationLengthNote,
   modesNote,
   fixed,
   formatParameterValue,
@@ -57,6 +59,7 @@ import {
   summaryParameters,
   type ReportAgent,
   type ReportBoxcar,
+  type ReportCorrelationLength,
   type ReportModes,
   type ReportCheck,
   type ReportFigure,
@@ -221,6 +224,10 @@ function boxcarMarkdown(b: ReportBoxcar): string {
   return `**Local versus average: boxcar scan**\n\n${table(["r (Å)", "Rw (%)", ...b.columns], rows, ["r", "r", ...b.columns.map(() => "r" as const)])}\n\n*${boxcarNote(b)}*`;
 }
 
+function correlationLengthMarkdown(x: ReportCorrelationLength): string {
+  return `**Correlation length of the local misfit**\n\n${correlationLengthLine(x)}\n\n*${correlationLengthNote(x)}${x.warnings.length ? ` ${x.warnings.join(" ")}` : ""}*`;
+}
+
 function fitMarkdown(input: ReportInput): string {
   const other = summaryParameters(input.parameters, input.technique);
   return [
@@ -231,6 +238,7 @@ function fitMarkdown(input: ReportInput): string {
       : "",
     input.modes ? modesMarkdown(input.modes) : "",
     input.boxcar ? boxcarMarkdown(input.boxcar) : "",
+    input.correlationLength ? correlationLengthMarkdown(input.correlationLength) : "",
   ].filter(Boolean).join("\n\n");
 }
 

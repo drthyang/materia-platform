@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  MATOM_STRIDE, ION_STRIDE, REFL_STRIDE, MAGNETIC_STRUCTURE_FACTOR_WGSL, magneticStructureFactorInputs,
+  MATOM_STRIDE, ION_STRIDE, REFL_STRIDE, MAGNETIC_STRUCTURE_FACTOR_WGSL, magneticStructureFactorInputs, assertRealCoefficients,
 } from "@/workers/gpuMagneticStructureFactor";
 import { expandMagneticAtoms, magneticStructureFactor, MAGNETIC_PREFACTOR } from "@/core/magnetic/structureFactor";
 import { magneticTable } from "@/core/scattering/magnetic";
@@ -112,5 +112,23 @@ describe("GPU magnetic structure-factor kernel — CI-checkable contract", () =>
       maxRel = Math.max(maxRel, Math.abs(ref - cpu) / scale);
     }
     expect(maxRel).toBeLessThan(1e-9);
+  });
+});
+
+describe("the kernel refuses a model it cannot sum", () => {
+  const structure = exampleStructure();
+  const mn = structure.sites.find((site) => site.element === "Mn")!;
+  const helix = (k: Vec3, sinComponents?: Vec3): MagneticModel => ({
+    id: "m", structureId: structure.id, propagation: [k],
+    moments: [{ siteLabel: mn.label, frame: "crystallographic", components: [2, 0, 0], formFactorId: "Mn2", ...(sinComponents ? { sinComponents } : {}) }],
+  });
+
+  it("real coefficients (k = 0) pass; a sine part (a two-arm k) throws, naming the CPU path", () => {
+    const real = expandMagneticAtoms(structure, helix([0, 0, 0]));
+    expect(real.every((atom) => atom.sinMomentCart === undefined)).toBe(true);
+    expect(() => assertRealCoefficients([real])).not.toThrow();
+    const twoArm = expandMagneticAtoms(structure, helix([0, 0, 0.2], [0, 2, 0]));
+    expect(twoArm.some((atom) => atom.sinMomentCart !== undefined)).toBe(true);
+    expect(() => assertRealCoefficients([real, twoArm])).toThrow(/sine \(quadrature\) part.*CPU magnetic structure factor/);
   });
 });

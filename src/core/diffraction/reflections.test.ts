@@ -101,3 +101,17 @@ describe("reflection generation is complete (never truncated)", () => {
     expect(total).toBe(bruteForceCount(tri, 0.7, 10, 16));
   });
 });
+
+describe("the reflection cache tells two groups apart by their operations", () => {
+  it("Pm after P2₁ on the same cell, neither with a symbol: (0 1 0) is absent in P2₁ and present in Pm", () => {
+    const cell: UnitCell = { a: 5.1, b: 6.2, c: 7.3, alpha: 90, beta: 101, gamma: 90 };
+    const p21: SpaceGroup = { operations: ["x,y,z", "-x,y+1/2,-z"].map(parseSymmetryOperation) };
+    const pm: SpaceGroup = { operations: ["x,y,z", "x,-y,z"].map(parseSymmetryOperation) };
+    const has010 = (sg: SpaceGroup): boolean => generateReflections(cell, sg, 2.5, 8).some((r) => r.h === 0 && Math.abs(r.k) === 1 && r.l === 0);
+    expect(has010(p21)).toBe(false); // the 2₁ screw: 0k0 with k odd
+    expect(has010(pm)).toBe(true); // the count of operations and the (absent) symbol are the same
+    // The same operations in another array are the same list (one cache entry).
+    const again: SpaceGroup = { operations: ["x,y,z", "x,-y,z"].map(parseSymmetryOperation) };
+    expect(generateReflections(cell, again, 2.5, 8)).toBe(generateReflections(cell, pm, 2.5, 8));
+  });
+});

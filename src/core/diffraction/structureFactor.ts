@@ -4,11 +4,12 @@
  *   F_N(hkl) = Σ_j occ_j · a_j(s) · T_j · exp[2πi(h·x_j + k·y_j + l·z_j)]
  *
  * where the sum runs over all symmetry-equivalent atoms in the unit cell, a_j
- * is the complex scattering amplitude (X-ray form factor, or the neutron
- * conj(b) — see ScatteringTable for the sign), and T_j is the isotropic or
- * anisotropic Debye-Waller factor. A real amplitude takes exactly the real
- * arithmetic it always did; only an absorbing nucleus (imaginary part ≠ 0)
- * takes the complex product.
+ * is the complex scattering amplitude (the X-ray form factor, f0(s) + f′ + i·f″
+ * at a laboratory line, or the neutron conj(b) — see ScatteringTable for the
+ * sign), and T_j is the isotropic or anisotropic Debye-Waller factor. A real
+ * amplitude takes exactly the real arithmetic it always did; only an
+ * imaginary part ≠ 0 (an absorbing nucleus, an X-ray f″) takes the complex
+ * product.
  *
  * Symbols → code: occ_j `site.occupancy` (0–1); a_j `amp`, from
  * `table.amplitude(element, s, isotope)`; s = sinθ/λ = 1/(2d) `s` (Å⁻¹);
@@ -33,7 +34,7 @@ import { adpForOperation, rotateUAniso } from "@/core/crystal/adp";
 import { wrapFractional } from "@/core/math/vec3";
 import { dSpacing, reciprocalMetricTensor } from "@/core/crystal/unitCell";
 import { neutronTable } from "@/core/scattering/neutron";
-import { xrayTable } from "@/core/scattering/xray";
+import { xrayTableAt } from "@/core/scattering/xray";
 import type { UnitCell } from "@/core/crystal/types";
 
 /** The 6-component CIF anisotropic tensor [U11,U22,U33,U12,U13,U23]. */
@@ -41,8 +42,13 @@ type UAniso6 = readonly [number, number, number, number, number, number];
 
 const TWO_PI = 2 * Math.PI;
 
-function scatteringTableFor(radiation: Radiation): ScatteringTable {
-  return radiation.kind === "xray" ? xrayTable : neutronTable;
+/**
+ * The scattering table of a radiation: the neutron conj(b), or the X-ray form
+ * factor at the radiation's wavelength — with f′ + i·f″ at a laboratory line
+ * (xray.ts `xrayTableAt`), f0 alone at any other wavelength.
+ */
+export function scatteringTableFor(radiation: Radiation): ScatteringTable {
+  return radiation.kind === "xray" ? xrayTableAt(radiation.wavelength) : neutronTable;
 }
 
 function almostEqualMod1(a: Vec3, b: Vec3, tol = 1e-3): boolean {
@@ -176,7 +182,7 @@ export function nuclearStructureFactor(
     // different site symmetries (e.g. 3m vs -43m sites in an F-43m structure),
     // that corrupts the *relative* structure factors, not just an overall scale.
     for (const op of distinctSiteOps(model.spaceGroup.operations, site.position)) {
-      const dw = isoDw ?? anisotropicDebyeWaller(model.cell, rotateUAniso((site.adp as { uAniso: UAniso6 }).uAniso, op.rotation), h, k, l);
+      const dw = isoDw ?? anisotropicDebyeWaller(model.cell, rotateUAniso((site.adp as { uAniso: UAniso6 }).uAniso, op.rotation, model.cell), h, k, l);
       const p = applyOperation(op, site.position);
       const phase = TWO_PI * (h * p[0] + k * p[1] + l * p[2]);
       f = complexAmp
@@ -233,7 +239,7 @@ export function expandStructureAtomsWithProvenance(
         occupancy: site.occupancy,
         element: site.element,
         ...(site.isotope !== undefined ? { isotope: site.isotope } : {}),
-        adp: adpForOperation(site.adp, op.rotation),
+        adp: adpForOperation(site.adp, op.rotation, model.cell),
       });
       provenance.push({ siteIndex: s, rotation: op.rotation });
     }
@@ -284,13 +290,62 @@ export function nuclearStructureFactorPartials(
       // anisotropic multiplies inside, per image.
       sum = isoDw !== null
         ? add(sum, expι(phase))
-        : add(sum, scale(expι(phase), anisotropicDebyeWaller(model.cell, rotateUAniso((site.adp as { uAniso: UAniso6 }).uAniso, op.rotation), h, k, l)));
+        : add(sum, scale(expι(phase), anisotropicDebyeWaller(model.cell, rotateUAniso((site.adp as { uAniso: UAniso6 }).uAniso, op.rotation, model.cell), h, k, l)));
     }
     const unitSite = amp.im !== 0 ? scale(mul(sum, amp), isoDw ?? 1) : scale(sum, amp.re * (isoDw ?? 1));
     perSite.push({ label: site.label, unitSite, occupancy: site.occupancy, isotropic: site.adp.kind === "isotropic" });
     f = add(f, scale(unitSite, site.occupancy));
   }
   return { f, s, perSite };
+}
+
+/**
+ * Whether |F_N(hkl)|² and |F_N(−h −k −l)|² can differ in this model (Friedel's
+ * law fails): the group holds no inversion and some site's amplitude is
+ * complex — an absorbing nucleus (natural B, Cd, Sm, Eu, Gd, …), or an X-ray
+ * f″. With real amplitudes F(−h) = conj F(h); with an inversion the pair is
+ * symmetry-equivalent. Either way the moduli are equal and one member stands
+ * for both.
+ */
+export function friedelPairsDiffer(
+  model: StructureModel,
+  radiation: Radiation,
+  table: ScatteringTable = scatteringTableFor(radiation),
+): boolean {
+  // The amplitude's imaginary part does not depend on s in either table.
+  if (!model.sites.some((site) => table.amplitude(site.element, 0, site.isotope).im !== 0)) return false;
+  const inversion = model.spaceGroup.operations.some((op) => op.rotation.every((row, i) => row.every((v, j) => Math.round(v) === (i === j ? -1 : 0))));
+  return !inversion;
+}
+
+/**
+ * |F_N|² of a powder line, per member of its family. A powder line holds the
+ * whole Laue family of (hkl), Friedel mates included (reflections.ts), all at
+ * one d. The point group makes |F_N|² equal within the orbit of (hkl) and
+ * within that of (−h −k −l), each half the family, so the family sum is
+ *
+ *   Σ_family |F_N|² = m · ½·(|F_N(hkl)|² + |F_N(−h −k −l)|²)
+ *
+ * and this returns the mean in the brackets. Where the pair cannot differ
+ * (`friedelDiffer` false: {@link friedelPairsDiffer}) it is |F_N(hkl)|² alone,
+ * computed as before. Taking one member for the family under-counted CdTe's
+ * neutron (111) line by 14 % (natural Cd, F-43m).
+ * Symbols → code: m `Reflection.multiplicity` (the caller's); the pair's two
+ * |F_N|² `direct`, `mate` (fm² or electrons²).
+ */
+export function powderStructureFactorSquared(
+  model: StructureModel,
+  radiation: Radiation,
+  h: number,
+  k: number,
+  l: number,
+  friedelDiffer: boolean,
+  table?: ScatteringTable,
+): number {
+  const direct = modulusSquared(nuclearStructureFactor(model, radiation, h, k, l, table));
+  if (!friedelDiffer) return direct;
+  const mate = modulusSquared(nuclearStructureFactor(model, radiation, -h, -k, -l, table));
+  return 0.5 * (direct + mate);
 }
 
 /** |F_N|² = Re(F_N)² + Im(F_N)², in fm² (neutron) or electrons² (X-ray). */

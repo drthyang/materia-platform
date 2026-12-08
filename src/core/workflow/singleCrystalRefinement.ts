@@ -220,7 +220,7 @@ export function buildSingleCrystalSpec(
         params.push({ id, label: `${groupLabel(g)} B`, kind: "bIso", value: b0, initialValue: b0, min: 0, max: 10, fixed: true });
         for (const m of g.members) if (m.adp.kind === "isotropic") bindings.push({ parameterId: id, kind: "bIso", targetId: structure.id, targetKey: m.label });
       } else {
-        const allowed = allowedAnisotropicAdpModes(structure.spaceGroup.operations, g.rep.position, g.rep.adp.uAniso);
+        const allowed = allowedAnisotropicAdpModes(structure.spaceGroup.operations, g.rep.position, g.rep.adp.uAniso, structure.cell);
         allowed.modes.forEach((mode, i) => {
           const id = `U_${g.key}_${i}`;
           const abs = Math.abs(mode.coefficient);

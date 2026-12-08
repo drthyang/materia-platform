@@ -23,7 +23,7 @@
  */
 
 import type { DisplacementParameters, StructureModel, AtomSite, UnitCell } from "@/core/crystal/types";
-import { metricTensor, reciprocalMetricTensor } from "@/core/crystal/unitCell";
+import { metricTensor, reciprocalMetricTensor, rotationOnUnitAxes } from "@/core/crystal/unitCell";
 
 /** 8π², the B_iso ↔ U_iso conversion constant. */
 export const EIGHT_PI_SQUARED = 8 * Math.PI * Math.PI;
@@ -106,17 +106,25 @@ export function withAdpModel(structure: StructureModel, kind: "isotropic" | "ani
 
 /**
  * Rotate an anisotropic U tensor by a space-group operation's (fractional)
- * rotation matrix: U′ = R·U·Rᵀ, with U^{jk} the CIF contravariant components.
+ * rotation matrix: U′ = R̃·U·R̃ᵀ, with U^{jk} the CIF components.
  * This is how a site's displacement ellipsoid carries to the other members of
  * its orbit — an image related by a 4-fold has U11 and U22 swapped, etc.
  * Skipping this (using the asymmetric-unit tensor verbatim on every image)
  * corrupts anisotropic Debye–Waller factors and real-space bond-projected
  * displacement widths for every site whose orbit involves a rotation.
+ *
+ * The CIF U^ij sit on the NORMALIZED reciprocal axes (β^ij ∝ U^ij·a*_i·a*_j),
+ * so the matrix is R̃_ij = R_ij·a*_j/a*_i (unitCell.ts `rotationOnUnitAxes`):
+ * R itself in every conventional setting, where an operation mixes only axes
+ * of equal length. Pass `cell` wherever there is one; without it the plain R
+ * is used, which is right only in such a setting.
  */
 export function rotateUAniso(
   u: readonly [number, number, number, number, number, number],
-  r: readonly (readonly number[])[],
+  rotation: readonly (readonly number[])[],
+  cell?: UnitCell,
 ): [number, number, number, number, number, number] {
+  const r = cell ? rotationOnUnitAxes(cell, rotation, "reciprocal") : rotation;
   const U = [
     [u[0], u[3], u[4]],
     [u[3], u[1], u[5]],
@@ -129,10 +137,11 @@ export function rotateUAniso(
 }
 
 /** A site's ADP as seen by one orbit image: isotropic passes through, an
- *  anisotropic tensor is rotated by the operation (see rotateUAniso). */
-export function adpForOperation(adp: DisplacementParameters, rotation: readonly (readonly number[])[]): DisplacementParameters {
+ *  anisotropic tensor is rotated by the operation (see rotateUAniso, and its
+ *  note on `cell`). */
+export function adpForOperation(adp: DisplacementParameters, rotation: readonly (readonly number[])[], cell?: UnitCell): DisplacementParameters {
   if (adp.kind === "isotropic") return adp;
-  return { kind: "anisotropic", uAniso: rotateUAniso(adp.uAniso, rotation) };
+  return { kind: "anisotropic", uAniso: rotateUAniso(adp.uAniso, rotation, cell) };
 }
 
 /**

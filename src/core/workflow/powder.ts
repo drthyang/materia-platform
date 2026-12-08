@@ -20,15 +20,15 @@ import { weightsFromSigma, excludedPointMask, applyExclusionMask, fitRangeMask }
 import { resolveTies, tieReferences } from "@/core/refinement/constraints";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { generateReflections } from "@/core/diffraction/reflections";
-import { powderPeakIntensities, lorentzPolarization, marchDollaseFamily } from "@/core/diffraction/intensity";
+import { familyMembers, powderPeakIntensities, lorentzPolarization, marchDollaseFamily } from "@/core/diffraction/intensity";
 import { correctionsForPattern } from "@/core/diffraction/corrections";
-import { nuclearStructureFactorPartials } from "@/core/diffraction/structureFactor";
+import { friedelPairsDiffer, nuclearStructureFactorPartials } from "@/core/diffraction/structureFactor";
 import { braggTheta } from "@/core/crystal/unitCell";
 import { dFromTof, secondLine, secondLineTwoTheta } from "@/core/diffraction/instrument";
 import { synthesizePattern, cagliotiFwhm, lorentzianFwhm, tchPseudoVoigt, fcjSubPeaks, tofLorentzSupport, PEAK_WINDOW_FWHM, type ProfilePeak, type ProfileOptions, type PeakShape } from "@/core/diffraction/profile";
 import { evaluateBackground, type BackgroundType } from "@/core/diffraction/background";
 import { quarticStrainInvariants, stephensStrainFwhmDeg, stephensStrainSigmaTof, isotropicStrainSigmaTof, uniaxialStrainFwhmDeg, type QuarticInvariant } from "@/core/diffraction/anisoStrain";
-import { uniaxialSizeFwhmDeg } from "@/core/diffraction/anisoSize";
+import { cos2Psi, uniaxialSizeFwhmDeg } from "@/core/diffraction/anisoSize";
 import { minMax } from "@/core/math/extent";
 import { bandStart } from "@/core/math/bandStart";
 
@@ -927,40 +927,99 @@ export function placePeaks(
       const gStrain = stephensStrainFwhmDeg(p.h!, p.k!, p.l!, applied.model.cell, wavelength, applied.stephensStrain!, invariants);
       if (gStrain > 0) gaussianFwhm = Math.sqrt(gaussianFwhm * gaussianFwhm + gStrain * gStrain);
     }
-    // Uniaxial anisotropic size → extra Lorentzian breadth (added to isotropic X,Y).
-    let gammaL = useTch ? lorentzianFwhm(center, applied.lorentzian!) / 100 : 0;
-    if (useUniaxial && hasHkl) {
-      gammaL += uniaxialSizeFwhmDeg(p.h!, p.k!, p.l!, applied.model.cell, wavelength, applied.uniaxialSize!);
-    }
-    // Uniaxial anisotropic microstrain → replaces the isotropic Y·tanθ Lorentzian
-    // strain with a direction-dependent one (net-zero at the isotropic seed).
-    if (useUniaxialStrain && hasHkl) {
-      const isoStrain = (applied.lorentzian!.y * Math.tan((center / 2) * (Math.PI / 180))) / 100;
-      gammaL += uniaxialStrainFwhmDeg(p.h!, p.k!, p.l!, applied.model.cell, wavelength, applied.uniaxialStrain!) - isoStrain;
-    }
-    let fwhm: number;
-    let eta: number | undefined;
-    if (useLorentzModel || gammaL > 0) {
-      const tch = tchPseudoVoigt(gaussianFwhm, gammaL);
-      fwhm = Math.max(tch.fwhm, 1e-4);
-      eta = tch.eta;
-    } else {
-      fwhm = Math.max(gaussianFwhm, 1e-4);
-    }
+    const isotropicGammaL = useTch ? lorentzianFwhm(center, applied.lorentzian!) / 100 : 0;
     // Intensity corrections that scale a peak (registry order: absorption then
     // roughness); each returns 1 at identity, so multiplying is a no-op when off.
     let intensity = p.intensity;
     for (const c of corr.intensity) intensity *= c.intensityFactor!(applied.corrections, center);
-    emit(center, intensity, fwhm, eta, false);
-    // Kα₂ with Kα₁'s width, shape and corrections, as GSAS-II draws it: over
-    // the ≤ 0.5° that separates the lines, the widths differ by far less than
-    // they are known.
-    if (line2) {
-      const bragg2 = secondLineTwoTheta(bragg, line2.lambdaRatio);
-      if (!Number.isNaN(bragg2)) emit(shifted(bragg2), intensity * line2.ratio, fwhm, eta, true);
-    }
+    // One peak of the line: the members of its family that make the angle of
+    // (h, k, l) with the uniaxial axis, `share` of the family (1 = all of it).
+    const place = (h: number | undefined, k: number | undefined, l: number | undefined, share: number): void => {
+      // Uniaxial anisotropic size → extra Lorentzian breadth (added to isotropic X,Y).
+      let gammaL = isotropicGammaL;
+      if (useUniaxial && hasHkl) {
+        gammaL += uniaxialSizeFwhmDeg(h!, k!, l!, applied.model.cell, wavelength, applied.uniaxialSize!);
+      }
+      // Uniaxial anisotropic microstrain → replaces the isotropic Y·tanθ Lorentzian
+      // strain with a direction-dependent one (net-zero at the isotropic seed).
+      if (useUniaxialStrain && hasHkl) {
+        const isoStrain = (applied.lorentzian!.y * Math.tan((center / 2) * (Math.PI / 180))) / 100;
+        gammaL += uniaxialStrainFwhmDeg(h!, k!, l!, applied.model.cell, wavelength, applied.uniaxialStrain!) - isoStrain;
+      }
+      let fwhm: number;
+      let eta: number | undefined;
+      if (useLorentzModel || gammaL > 0) {
+        const tch = tchPseudoVoigt(gaussianFwhm, gammaL);
+        fwhm = Math.max(tch.fwhm, 1e-4);
+        eta = tch.eta;
+      } else {
+        fwhm = Math.max(gaussianFwhm, 1e-4);
+      }
+      const part = share === 1 ? intensity : intensity * share;
+      emit(center, part, fwhm, eta, false);
+      // Kα₂ with Kα₁'s width, shape and corrections, as GSAS-II draws it: over
+      // the ≤ 0.5° that separates the lines, the widths differ by far less than
+      // they are known.
+      if (line2) {
+        const bragg2 = secondLineTwoTheta(bragg, line2.lambdaRatio);
+        if (!Number.isNaN(bragg2)) emit(shifted(bragg2), part * line2.ratio, fwhm, eta, true);
+      }
+    };
+    const subFamilies = hasHkl && (useUniaxial || useUniaxialStrain)
+      ? uniaxialSubFamilies(applied, p.h!, p.k!, p.l!, useUniaxial, useUniaxialStrain)
+      : null;
+    if (subFamilies) for (const sub of subFamilies) place(sub.h, sub.k, sub.l, sub.share);
+    else place(p.h, p.k, p.l, 1);
   }
   return peaks;
+}
+
+/**
+ * A powder line's family split by its members' angle ψ to the uniaxial axis,
+ * or null when they all make the same one (then the line is one peak, at its
+ * representative, as it always was).
+ *
+ * A uniaxial width depends on cos²ψ between the reflection and the axis
+ * (anisoSize.ts, anisoStrain.ts). The members of a family share |cosψ| only
+ * when the Laue group leaves the axis on itself: c in a tetragonal, hexagonal
+ * or trigonal (hexagonal axes) cell, any axis of an orthorhombic one. A cubic
+ * family does not: of {100}'s six members two lie along [001] and four across
+ * it. The line is then the superposition of its sub-families, each with its
+ * own width and its share of the intensity — not six members at the width of
+ * the list's representative (1 0 0), across the axis, which left X_∥ with no
+ * effect on {100}, {110}, {200}, {210}, ….
+ *
+ *   I(line) → Σ_sub (n_sub/m) · I(line) · profile(Γ(cos²ψ_sub))
+ *
+ * Symbols → code: m `members.length`; n_sub `count`; n_sub/m `share`; cos²ψ
+ * to the size and the strain axis, to 10⁻⁶, the sub-family's key. Integer
+ * indices only: a magnetic satellite keeps the width of its own index.
+ */
+function uniaxialSubFamilies(
+  applied: AppliedModel,
+  h: number,
+  k: number,
+  l: number,
+  size: boolean,
+  strain: boolean,
+): { h: number; k: number; l: number; share: number }[] | null {
+  if (!Number.isInteger(h) || !Number.isInteger(k) || !Number.isInteger(l)) return null;
+  const members = familyMembers(applied.model.spaceGroup, h, k, l);
+  if (members.length <= 1) return null;
+  const cell = applied.model.cell;
+  // A width with equal coefficients along and across its axis does not depend on the angle: nothing to split by.
+  const sizeAxis = size && applied.uniaxialSize!.xPar !== applied.uniaxialSize!.xPerp ? applied.uniaxialSize!.axis : null;
+  const strainAxis = strain && applied.uniaxialStrain!.yPar !== applied.uniaxialStrain!.yPerp ? applied.uniaxialStrain!.axis : null;
+  if (!sizeAxis && !strainAxis) return null;
+  const subs = new Map<string, { h: number; k: number; l: number; count: number }>();
+  for (const [mh, mk, ml] of members) {
+    const key = `${sizeAxis ? Math.round(cos2Psi(cell, mh, mk, ml, sizeAxis) * 1e6) : ""}|${strainAxis ? Math.round(cos2Psi(cell, mh, mk, ml, strainAxis) * 1e6) : ""}`;
+    const sub = subs.get(key);
+    if (sub) sub.count++;
+    else subs.set(key, { h: mh, k: mk, l: ml, count: 1 });
+  }
+  if (subs.size <= 1) return null;
+  return [...subs.values()].map((sub) => ({ h: sub.h, k: sub.k, l: sub.l, share: sub.count / members.length }));
 }
 
 function profilePeak(center: number, intensity: number, fwhm: number, eta: number | undefined, second: boolean): ProfilePeak {
@@ -984,12 +1043,15 @@ interface DerivativeReflection {
   readonly l: number;
   readonly prefactor: number;
   readonly partials: ReturnType<typeof nuclearStructureFactorPartials>;
+  /** The same at (−h −k −l), where the Friedel pair differs: the line's |F|² is then the pair's mean (structureFactor.ts `powderStructureFactorSquared`), and so is its derivative. */
+  readonly mate?: ReturnType<typeof nuclearStructureFactorPartials>;
 }
 
 function derivativeReflections(applied: AppliedModel, pattern: PowderPattern, applyLorentz: boolean, window?: FitRange): DerivativeReflection[] {
   const { dMin, dMax } = reflectionDRange(pattern, applied, window);
   const reflections = generateReflections(applied.model.cell, applied.model.spaceGroup, dMin, dMax);
   const radiation = pattern.radiation;
+  const friedelDiffer = friedelPairsDiffer(applied.model, radiation);
   return reflections.map((r) => {
     const lp = applyLorentz ? lorentzPolarization(radiation, r.d) : 1;
     const poFactor = applied.po ? marchDollaseFamily(applied.model.cell, applied.model.spaceGroup, applied.po.axis, r.h, r.k, r.l, applied.po.ratio) : 1;
@@ -997,6 +1059,7 @@ function derivativeReflections(applied: AppliedModel, pattern: PowderPattern, ap
       d: r.d, h: r.h, k: r.k, l: r.l,
       prefactor: r.multiplicity * lp * poFactor * applied.scale,
       partials: nuclearStructureFactorPartials(applied.model, radiation, r.h, r.k, r.l),
+      ...(friedelDiffer ? { mate: nuclearStructureFactorPartials(applied.model, radiation, -r.h, -r.k, -r.l) } : {}),
     };
   });
 }
@@ -1014,8 +1077,7 @@ function nuclearDerivativeIntensities(
   siteLabels: readonly string[],
 ): { d: number; intensity: number; h: number; k: number; l: number }[] {
   const labels = new Set(siteLabels);
-  return reflections.map((r) => {
-    const { f, s, perSite } = r.partials;
+  const dF2Of = ({ f, s, perSite }: ReturnType<typeof nuclearStructureFactorPartials>): number => {
     // A parameter bound to several symmetry-equivalent sites (a shared-B ADP
     // group) moves them together, so ∂|F|²/∂p sums the per-site contributions.
     let dF2 = 0;
@@ -1028,6 +1090,11 @@ function nuclearDerivativeIntensities(
       // (apply.ts leaves them untouched), so they contribute zero — matching FD.
       dF2 += kind === "occupancy" ? 2 * reDot : site.isotropic ? -2 * s * s * site.occupancy * reDot : 0;
     }
+    return dF2;
+  };
+  return reflections.map((r) => {
+    // Where the Friedel pair differs the line's |F|² is the pair's mean, and its derivative the mean of the two.
+    const dF2 = r.mate ? 0.5 * (dF2Of(r.partials) + dF2Of(r.mate)) : dF2Of(r.partials);
     return { d: r.d, intensity: r.prefactor * dF2, h: r.h, k: r.k, l: r.l };
   });
 }
