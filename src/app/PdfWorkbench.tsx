@@ -30,7 +30,7 @@ import { structuralSubgroupLattice } from "@/core/crystal/subgroupTree";
 import { parseCif } from "@/parsers/cif";
 import { parseModeCif } from "@/parsers/modeCif";
 import {
-  SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, reportInputOf, rwOf, specKeyOf,
+  SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, xiTabIssue, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, reportInputOf, rwOf, specKeyOf,
   withAdpModel, withBoxcarPlan, withBoxcarRange, withBoxcarRangeFromFit, withBoxcarRun, withBoxcarStart, withBoxcarStartReset, withBoxcarStep, withCorrelationLength, withExtraPhases, withFit, withFitRange, withFixed, withLoadedStructure, withoutModes,
   withParameter, withParentModes, withModeCif, modeCifOf, withPattern, withPositionMode, withPosterior, withReset, withSiteTotal, withSpinModel, workspaceOf, type AgentBoxcarPlan,
 } from "@/app/pdfPage";
@@ -52,7 +52,7 @@ import { PosteriorPanel } from "@/app/ui/PosteriorPanel";
 import { runLock } from "@/app/ui/runLock";
 import { ReciprocalPanel } from "@/app/ui/ReciprocalPanel";
 import { BoxcarPanel, stepIndexFor, type BoxcarRun, type BoxcarView } from "@/app/ui/BoxcarPanel";
-import { expDecayAt } from "@/core/workflow/pdfCorrelationLength";
+import { expDecayAt, xiStepOf } from "@/core/workflow/pdfCorrelationLength";
 import { boxcarPlanIssue, boxcarScannedMax, boxcarWindows, type BoxcarDirection } from "@/core/workflow/pdfBoxcar";
 import type { SampleResult } from "@/core/refinement/bayes/sampler";
 import { SummaryCards, type SummaryCardData } from "@/app/ui/SummaryCards";
@@ -368,6 +368,13 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   const boxcarStart = useMemo(() => ({ rows: boxcarStartRows(model), current: boxcarStartIsCurrent(model) }), [model]);
   // ξ follows the fit on screen: computed while its view is open (correlationLengthOf).
   const xiView = useMemo(() => (viewTab === "boxcar" && boxcarView === "xi" ? correlationLengthOf(model) : null), [model, viewTab, boxcarView]);
+  // The ξ view's boxes: the tab's range and width on the view's own step.
+  const xiStep = xiStepOf(boxcarPlanState);
+  const xiIssue = useMemo(() => xiTabIssue(model), [model]);
+  const xiPlanInfo = useMemo(() => {
+    const plan = { ...boxcarPlan, step: xiStep };
+    return { count: xiIssue ? 0 : boxcarWindows(plan).length, issue: xiIssue, range: plan.range, scannedMax: xiIssue ? null : boxcarScannedMax(plan) };
+  }, [boxcarPlan, xiStep, xiIssue]);
   /** Open the ξ view; from then on the report carries ξ. */
   function showXi(): void {
     setBoxcarView("xi");
@@ -1247,6 +1254,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
               view={boxcarView}
               onViewChange={(v) => (v === "xi" ? showXi() : setBoxcarView("scan"))}
               xi={xiView}
+              xiPlanInfo={xiPlanInfo}
               onExportXiCsv={guardExport(exportXiCsv, reportExportStopped)}
             />
           ) : viewTab === "posterior" ? (

@@ -55,7 +55,7 @@ import {
   trackLayout,
 } from "@/app/ui/boxcarLayout";
 import { InfoBadge } from "@/app/ui/InfoBadge";
-import { expDecayAt, type XiView } from "@/core/workflow/pdfCorrelationLength";
+import { expDecayAt, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
 import type { BoxcarStartRow } from "@/app/pdfPage";
 import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
 import { clientToSvgUser, nearestPointIndex } from "@/visualization/hitTest";
@@ -115,6 +115,8 @@ export interface BoxcarPanelProps {
   readonly onViewChange: (view: BoxcarView) => void;
   /** ξ from the fit on screen on this tab's plan (null while the view is not shown). */
   readonly xi: XiView | null;
+  /** The ξ view's plan against the tab's range: the boxes on the view's own step. */
+  readonly xiPlanInfo: BoxcarPlanInfo;
   /** Download the ξ boxes and the fit as CSV. */
   readonly onExportXiCsv: () => void;
 }
@@ -199,7 +201,7 @@ function fmtStart(x: number): string {
 export function BoxcarPanel({
   run, busy, progress, onRun, onCancel, blockedReason, plan, planInfo, onPlanChange, labels, onExportCsv, onAdoptStep,
   dataRange, fitRange, onRangeChange, onRangeFromFit, start, fitRw, onStartChange, onStartReset,
-  view, onViewChange, xi, onExportXiCsv,
+  view, onViewChange, xi, xiPlanInfo, onExportXiCsv,
 }: BoxcarPanelProps): JSX.Element {
   // Parameters worth a chip: free during the run (fixed rows are flat lines by
   // construction) and carrying a value in at least one box of some pass.
@@ -331,7 +333,7 @@ export function BoxcarPanel({
         toggle={viewToggle}
         xi={xi}
         plan={plan}
-        planInfo={planInfo}
+        planInfo={xiPlanInfo}
         dataRange={dataRange}
         fitRange={fitRange}
         onRangeChange={onRangeChange}
@@ -725,8 +727,9 @@ export function BoxcarPanel({
 /**
  * The Correlation length view: the misfit of the fit on screen integrated in
  * each box of the plan, and y = a·exp(−r_b/ξ) + bk fitted to the integrals.
- * Nothing is refined, so it follows the fit as it changes; the plan is the
- * tab's range, width and step, shared with the scan.
+ * Nothing is refined, so it follows the fit as it changes. The range and width
+ * are the tab's, shared with the scan; the step is the view's own (2.5 Å, half
+ * the default box, until edited), so the scan keeps its finer default.
  */
 function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange, onRangeChange, onRangeFromFit, onPlanChange, onExportCsv, busy }: {
   toggle: JSX.Element;
@@ -818,9 +821,10 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
               label="Boxes"
               help={
                 <span>
-                  <b>Width</b>: every box has exactly this width. <b>Step</b>: how far the box
-                  advances. A step of half the width (5 Å every 2.5 Å) samples the decay
-                  smoothly; ξ should be several steps long to be read at all.
+                  <b>Width</b>: every box has exactly this width, shared with the scan.
+                  <b> Step</b>: how far the box advances — this view's own, 2.5 Å (half the
+                  default box) until you change it; the scan keeps its own. ξ should be
+                  several steps long to be read at all.
                 </span>
               }
             />
@@ -830,9 +834,9 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
                 <NumberField value={plan.width} min={0.1} disabled={busy} ariaLabel="Box width (Å)" onCommit={(width) => onPlanChange({ width })} />
                 Å
               </label>
-              <label style={fieldLabel} title="How far the box advances, in Å">
+              <label style={fieldLabel} title="How far the box advances, in Å — this view's own step">
                 step
-                <NumberField value={plan.step} min={0.05} disabled={busy} ariaLabel="Box step (Å)" onCommit={(step) => onPlanChange({ step })} />
+                <NumberField value={xiStepOf(plan)} min={0.05} disabled={busy} ariaLabel="Box step (Å)" onCommit={(xiStep) => onPlanChange({ xiStep })} />
                 Å
               </label>
             </div>

@@ -182,8 +182,11 @@ export interface BoxcarPlan {
   readonly start?: BoxcarStart;
   /** The correlation length ξ was estimated on this tab (its view, or the
    *  Agent): the report then carries ξ, read from the current fit's misfit
-   *  with this plan's range, width and step (pdfCorrelationLength.ts). */
+   *  with this plan's range and width and the ξ view's step (pdfCorrelationLength.ts). */
   readonly xi?: boolean;
+  /** The ξ view's own box step (Å); absent: 2.5 Å, half the default box
+   *  (XI_DEFAULT_STEP). The view shares the range and width with the scan. */
+  readonly xiStep?: number;
 }
 
 /**

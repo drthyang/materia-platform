@@ -18,7 +18,7 @@ import { structureTable } from "@/agent/structureTable";
 import { bondsOf, cellOf, historyView, matchIds, occupancyConstraintsView, parameterSummary, pct, sig, siteSumNotes, type LiveToolHost } from "@/agent/liveCommon";
 import { change, freePlan, goToPlan, nothing, refinePlan, resetPlan, type Plans } from "@/agent/pages/plans";
 import { boxShell, boxcarStepIndex, boxcarWindows, followBond, type BoxcarRun } from "@/core/workflow/pdfBoxcar";
-import { correlationLengthOfFit } from "@/core/workflow/pdfCorrelationLength";
+import { XI_DEFAULT_STEP, correlationLengthOfFit } from "@/core/workflow/pdfCorrelationLength";
 import { parametersChangedSince } from "@/core/diagnostics/validationChecks";
 import type { RefinementResult } from "@/core/refinement/types";
 import type { ReportCheck } from "@/core/export/report";
@@ -229,15 +229,16 @@ export function pdfReportChecks(s: PdfLiveState, probe: RefinementResult | null 
 
 /**
  * ξ from the misfit of the fit on screen (core/workflow/pdfCorrelationLength):
- * the boxes, the decay fitted to them and how far to trust it. The plan becomes
- * the Boxcar tab's and its Correlation length view opens on it, so the user
- * sees what the model read; the report then carries ξ.
+ * the boxes, the decay fitted to them and how far to trust it. The range and
+ * width become the Boxcar tab's, the step its Correlation length view's, and
+ * the view opens on them, so the user sees what the model read; the report
+ * then carries ξ.
  */
 function correlationLengthView(input: Input, s: PdfLiveState, port: PdfAgentPort): Record<string, unknown> {
   const plan = {
     range: { min: input.min ?? s.fitRange.min, max: input.max ?? s.fitRange.max },
     width: input.width ?? 5,
-    step: input.step ?? 2.5,
+    step: input.step ?? XI_DEFAULT_STEP,
   };
   const edited = s.result !== null && parametersChangedSince(s.result, s.parameters);
   const view = correlationLengthOfFit({ curves: s.curves, fitRange: s.fitRange, refined: s.result !== null, edited }, plan);

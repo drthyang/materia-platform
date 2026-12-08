@@ -919,8 +919,9 @@ refined.
 
 1. Refine the average model over the whole window (for example 2–100 Å).
 2. In the **Boxcar** view, click **Correlation length**. Set the **Range**
-   inside the fit window, and the box **width** and **step** (5 Å every 2.5 Å,
-   for example).
+   inside the fit window, and the box **width** and **step**. The range and
+   width are shared with the scan. The step is this view's own: 2.5 Å, half
+   the default 5 Å box, until you change it; the scan keeps its own.
 3. Each box's |G_obs − G_calc| is integrated (∫|ΔG| dr, Å⁻¹), and
    y = a·exp(−r_b/ξ) + bk is fitted to the integrals against the box centre
    r_b. The view shows ξ ± esd, a and bk, the boxes with the fitted curve, and

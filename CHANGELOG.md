@@ -14,6 +14,8 @@ release fixes bugs.
   length**, that refines nothing: it integrates |G_obs − G_calc| of the fit on
   screen in the tab's boxes (∫|ΔG| dr, Å⁻¹) and fits y = a·exp(−r_b/ξ) + bk to
   the box integrals against the box centre r_b, unweighted, with a and bk ≥ 0.
+  It shares the tab's range and box width with the scan and steps on its own,
+  2.5 Å by default (half the default box); the scan keeps its 1 Å.
   It shows ξ ± esd, a and bk, the boxes with the fitted curve, and cautions:
   a misfit that has not levelled off inside the range (ξ over a third of the
   box centres' span), ξ shorter than two steps, and overlapping boxes, whose
@@ -22,7 +24,8 @@ release fixes bugs.
   and when the misfit does not fall with r. **Export CSV** saves the boxes
   and the fit. Once the view is opened the report carries ξ (HTML and
   Markdown; the frozen validation layout is unchanged), and the project file
-  keeps that in the Boxcar plan (`xi`); older projects open unchanged. The
+  keeps that in the Boxcar plan (`xi`, and the view's step as `xiStep`);
+  older projects open unchanged. The
   Agent's `correlation_length` and the MCP tool `estimate_correlation_length`
   (on `refine_pdf`'s residual) give the same estimate. The method and its
   check: the CoFeSn study's script (5 Å boxes every 2.5 Å on a P6/mmm fit

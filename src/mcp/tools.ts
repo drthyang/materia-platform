@@ -87,7 +87,7 @@ import {
   boxcarWindows,
   type BoxcarDirection,
 } from "@/core/workflow/pdfBoxcar";
-import { correlationLengthEstimate } from "@/core/workflow/pdfCorrelationLength";
+import { XI_DEFAULT_STEP, correlationLengthEstimate } from "@/core/workflow/pdfCorrelationLength";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
 import { looksLikeSnsTofHkl, parseSnsTofHkl } from "@/parsers/snsTofHkl";
@@ -1821,7 +1821,7 @@ export function estimate_correlation_length(args: {
   if (first < 0) throw new Error("residual: gCalc is zero everywhere — pass the residual of a refine_pdf fit");
   const range = args.range ?? { min: r[first]!, max: r[last]! };
   const width = args.width ?? 5;
-  const step = args.step ?? 2.5;
+  const step = args.step ?? XI_DEFAULT_STEP;
   const e = correlationLengthEstimate({ x: r, yObs: gObs, yCalc: gCalc }, { range, width, step });
   if (e.boxes.length === 0) throw new Error(`correlation-length plan: ${e.issue ?? "no boxes"}`);
   return {

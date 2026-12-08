@@ -48,7 +48,7 @@ import { boxcarPlanIssue, boxcarRangeIssue, boxcarStepIndex, boxcarTable, boxcar
 import type { SequentialResult, SequentialStep } from "@/core/refinement/sequential";
 import type { SampleOptions, SampleResult } from "@/core/refinement/bayes/sampler";
 import type { ReportCorrelationLength, ReportInput, ReportModes } from "@/core/export/report";
-import { correlationLengthOfFit, type XiView } from "@/core/workflow/pdfCorrelationLength";
+import { correlationLengthOfFit, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
 import { groupOfOperations, pdfReportInput, withEsds, type MagneticExploration } from "@/app/reportInputs";
 import { pdfguiBundle } from "@/core/export/pdfBundle";
 import { APP_VERSION } from "@/app/constants";
@@ -1201,7 +1201,7 @@ export function boxcarTabScanPlan(m: PdfPageModel): BoxcarScanPlan {
 // No refinement: the misfit the current fit leaves, integrated box by box on
 // the tab's plan, and the exponential decay fitted to it (pdfCorrelationLength.ts).
 
-/** The plan an estimate is made on: the tab's range, width and step unless given. */
+/** The plan an estimate is made on: the tab's range and width and the ξ view's step, unless given. */
 export interface XiPlan {
   readonly range?: FitWindow;
   readonly width?: number;
@@ -1213,15 +1213,21 @@ export function correlationLengthOf(m: PdfPageModel, plan: XiPlan = {}): XiView 
   const range = plan.range ?? boxcarRangeOf(m);
   return correlationLengthOfFit(
     { curves: pageView(m).curves, fitRange: m.fitRange, refined: m.result !== null, edited: m.result !== null && parametersChangedSince(m.result, m.params) },
-    { range: { min: range.min, max: range.max }, width: plan.width ?? m.boxcarPlan.width, step: plan.step ?? m.boxcarPlan.step },
+    { range: { min: range.min, max: range.max }, width: plan.width ?? m.boxcarPlan.width, step: plan.step ?? xiStepOf(m.boxcarPlan) },
   );
 }
 
-/** Make the estimate the tab's: its plan takes this range, width and step, and the report carries ξ. */
+/** Why the ξ view's boxes cannot be laid out, as one plain line: the tab's bounds, then the boxes on the view's step — or null. */
+export function xiTabIssue(m: PdfPageModel): string | null {
+  const range = boxcarRangeOf(m);
+  return boxcarRangeIssue(range, boxcarDataRange(m)) ?? boxcarPlanIssue({ range, width: m.boxcarPlan.width, step: xiStepOf(m.boxcarPlan) }, "range");
+}
+
+/** Make the estimate the tab's: this range and width become the tab's, this step the ξ view's, and the report carries ξ. */
 export function withCorrelationLength(m: PdfPageModel, plan: XiPlan = {}): PdfPageModel {
   return withBoxcarPlan(m, {
     ...(plan.width !== undefined ? { width: plan.width } : {}),
-    ...(plan.step !== undefined ? { step: plan.step } : {}),
+    ...(plan.step !== undefined ? { xiStep: plan.step } : {}),
     ...(plan.range ? { range: { min: plan.range.min, max: plan.range.max } } : {}),
     xi: true,
   });
@@ -1235,7 +1241,7 @@ function reportXiOf(m: PdfPageModel): ReportCorrelationLength | null {
   const range = boxcarRangeOf(m);
   return {
     width: m.boxcarPlan.width,
-    step: m.boxcarPlan.step,
+    step: xiStepOf(m.boxcarPlan),
     range: [range.min, range.max],
     boxes: e?.boxes.length ?? 0,
     fit: e?.fit ? { xi: e.fit.xi, amplitude: e.fit.amplitude, floor: e.fit.floor, esd: { ...e.fit.esd } } : null,

@@ -32,6 +32,14 @@ import { boxcarPlanIssue, boxcarWindows, type BoxcarWindow } from "@/core/workfl
 /** The fewest boxes an estimate is made from: three fitted numbers and one degree of freedom. */
 export const XI_MIN_BOXES = 4;
 
+/** The ξ estimate's default box step (Å): half the default 5 Å box, as the CoFeSn study used. */
+export const XI_DEFAULT_STEP = 2.5;
+
+/** The ξ view's step on a boxcar plan: its own, else the default. */
+export function xiStepOf(plan: { readonly xiStep?: number }): number {
+  return plan.xiStep ?? XI_DEFAULT_STEP;
+}
+
 /** One box's integrated misfit. */
 export interface DiffBox {
   /** The window (Å), inclusive. */
