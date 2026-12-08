@@ -351,14 +351,47 @@ time-of-flight fit no longer takes the kernel (`workers/gpuScope.ts`). A
 constant-wavelength fit still does by default; the header's GPU chip turns it
 off.
 
-Since 2026-12-08 a fit on the kernel differences its B_iso, U and occupancy
-columns over a step of 5e-3·|p| in place of 1e-5·|p|
-(`workers/gpuScope.ts` `GPU_DIFFERENCE_STEPS`). By the 1/h law above that
-takes the B_iso column errors of the table to a few parts in 10⁴; the table's
-cases have not been measured again in the browser with the wider step, so its
-numbers stand as the record of the narrow one. In node,
+Since 2026-12-08 a fit on the kernel differences the columns of the rows that
+move a pattern only through |F|² over a wider step
+(`workers/gpuScope.ts` `GPU_DIFFERENCE_STEPS`): B_iso, U and occupancy over
+5e-3·|p|, a position shift over 1e-4 of the cell (the engine's are 1e-5·|p|
+and 1e-6). Measured in the browser the same day (Apple GPU, metal-3) with
+`workers/gpuColumnProbe.ts`, at both steps: a synthetic constant-wavelength
+pattern (10–120° in 0.02° steps, the tallest peak at 20 000 counts on 200,
+counting noise from a fixed seed), with the scale, three background terms, the
+cell, every B_iso and free position, the zero and W refined (14, 14 and 11
+rows), B_iso started a quarter high. A column's error is the weighted norm of
+its difference from the f64 column at the same step, over that column's norm,
+at the f64 fit's minimum; a fit's errors are against the f64 fit from the same
+start.
+
+| Case | Step | B_iso columns | Position columns | Occupancy columns | Largest esd error | Largest value error |
+| --- | --- | --- | --- | --- | --- | --- |
+| GaTa₄Se₈, CW neutron 1.54 Å | engine | 12–39 % | 1.3–2.8 % | 0.9–1.7 % | 19.9 % | 0.54 esd |
+| | wide | 0.022–0.051 % | 0.014–0.024 % | 0.0014–0.0029 % | 0.03 % | 0.001 esd |
+| GaTa₄Se₈, CW X-ray 1.5406 Å | engine | 9.5–55 % | 1.5–1.8 % | 0.4–5.0 % | 18.5 % | 1.65 esd |
+| | wide | 0.029–0.24 % | 0.016–0.025 % | 0.0013–0.012 % | 0.11 % | 0.013 esd |
+| Mn₃Ga, CW neutron 1.54 Å | engine | 2.3–4.0 % | 1.5 % | 0.45–0.53 % | 1.7 % | 0.08 esd |
+| | wide | 0.006–0.008 % | 0.012 % | 0.0009–0.0010 % | 0.004 % | 0.0002 esd |
+
+The engine-step rows repeat the table above on these patterns; the wide step
+takes every error down by the ratio of the steps or more. The closed-form f64
+B_iso column agrees with the f64 difference column to 2e-6 or better at the
+wide step, so what is left is the kernel's round-off, not the step. With only
+B_iso, U and occupancy widened the position columns led: an esd 1.1–1.7 % off
+and a value 0.02–0.03 esd off on the GaTa₄Se₈ cases. The occupancies were
+held in these fits; their columns were differenced for the table. In node,
 `core/refinement/engine.test.ts` rounds a model's |F|² to f32 and checks the
-esd against the f64 fit with both steps.
+esd against the f64 fit with both steps, and `workers/gpuScope.test.ts` that
+a kernel fit asks for the wide step and the f64 pool for the engine's.
+
+The same session measured the kernels themselves again, with the X-ray form
+factor now carrying f′ and f″ at a laboratory line: `window.__gpuValidate`
+gave 4.5e-7 (neutron), 1.8e-7 (X-ray, Cu Kα), 3.7e-7 (anisotropic), 6.3e-7
+(the 8-model batch) and 9.0e-7 (magnetic), and on GaTa₄Se₈ (F-43m) with
+X-rays at Cu Kα the kernel gave each of 64 reflections and its Friedel mate,
+which differ there by up to a factor of 3.7, to 4.9e-7
+(`gpuColumnProbe.ts` `measureKernelFriedel`).
 
 ## Researcher rounds
 

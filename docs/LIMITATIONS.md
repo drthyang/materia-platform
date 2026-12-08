@@ -134,16 +134,17 @@ approximate, however plausible its output looks.
 
 **Approximate**
 - The kernels compute in f32, so they agree closely with the f64 CPU path but
-  not bit for bit: within 5e-7 relative for structure factors. That does not
+  not bit for bit: within 1e-6 relative for structure factors. That does not
   bound the error of a fit. Its derivative columns are differences of two
   patterns a step apart, and at the engine's step of about 1e-5·|p| the f32
   round-off showed: B_iso columns tens of per cent off, and with them the esds
   and, to a fraction of an esd or more, the values. A fit on the kernel now
-  differences its B_iso, U and occupancy columns over a step 500 times wider
-  (5e-3·|p|), where the same round-off is a few parts in 10⁴ of a column by
-  the error estimate; this has not been measured again in the browser. The
-  f64 CPU path stays the reference, and is what to quote from: turn the
-  header's GPU chip off
+  differences its B_iso, U, occupancy and position columns over a step 100 to
+  500 times wider. Measured on three synthetic constant-wavelength patterns,
+  the columns are then 0.001–0.24 % from the f64 ones, the esds within 0.11 %
+  and the values within 0.013 esd of the f64 fit (they were up to 20 % and
+  1.65 esd). The f64 CPU path stays the reference, and is what to quote from:
+  turn the header's GPU chip off
   ([VALIDATION.md](./VALIDATION.md#gpu-acceleration-precision)).
 
 **Not yet**

@@ -138,10 +138,14 @@ release fixes bugs.
     unequal length (a primitive body-centred cell read from a CIF) were
     rotated without the axis lengths; the GPU magnetic kernel now refuses a
     model with a sine part instead of summing it without.
-  - *The GPU's B_iso columns.* A fit on the WebGPU kernel differences its
-    B_iso, U and occupancy columns over a step 500 times wider, where the
-    kernel's single-precision round-off is a few parts in 10⁴ of a column by
-    the error estimate (it was 11–82 %). Not yet measured again in the browser.
+  - *The GPU's derivative columns.* A fit on the WebGPU kernel differences
+    its B_iso, U, occupancy and position columns over a step 100 to 500 times
+    wider, where the kernel's single-precision round-off no longer shows.
+    Measured in the browser on three synthetic constant-wavelength patterns:
+    the B_iso columns 0.006–0.24 % from the f64 ones (they were 2–55 %), the
+    esds within 0.11 % and the values within 0.013 esd of the f64 fit (they
+    were up to 20 % and 1.65 esd). `workers/gpuColumnProbe.ts` repeats the
+    measurement from the browser console of a dev build.
 
 - **A time-of-flight fit no longer takes its derivatives from the GPU.** With
   the header's GPU chip on (the default where the browser has WebGPU), a
