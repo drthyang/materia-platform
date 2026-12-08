@@ -238,7 +238,19 @@ Practical rules:
   uncertainty. Part of the decay is not structural: the Q_damp envelope and
   the peak broadening damp the whole signal with r, the misfit with it. So ξ
   is the decay length of the misfit, best compared between fits of the same
-  data on the same instrument.
+  data on the same instrument. Check it against the signal's own decay: the
+  same fit to each box's ∫|G_obs| dr gives ξ_signal, and a misfit ξ not
+  clearly shorter (by two combined esds) may be the fading signal, not a local
+  structure. MATERIA warns then. On the CoFeSn 100 K fit the signal falls over
+  25 Å and the misfit over 26–27 Å; the misfit relative to the signal (a
+  per-box Rw) does not fall with r there.
+  Error bars on a box integral: the data's σ(G) summed over the box's N
+  points, enlarged √(N/N_ind) for correlation (N_ind = width·Qmax/π, the
+  Nyquist count): σ_box = Δr·√(Σσ²)·√(N/N_ind). It treats the box as N_ind
+  independent blocks over which ΔG keeps its sign. It is the data's noise
+  only — the model's misfit, which is what decays, has no σ of its own — so it
+  says which boxes the noise could move, not how far to trust ξ. A dG column
+  without Qmax gives bars that count every point as independent: too small.
   MATERIA: the Boxcar view's Correlation length, the Agent's
   correlation_length, MCP estimate_correlation_length.
 ```

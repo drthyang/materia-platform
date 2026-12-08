@@ -48,7 +48,7 @@ import { boxcarPlanIssue, boxcarRangeIssue, boxcarStepIndex, boxcarTable, boxcar
 import type { SequentialResult, SequentialStep } from "@/core/refinement/sequential";
 import type { SampleOptions, SampleResult } from "@/core/refinement/bayes/sampler";
 import type { ReportCorrelationLength, ReportInput, ReportModes } from "@/core/export/report";
-import { correlationLengthOfFit, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
+import { correlationLengthOfFit, withDataSigma, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
 import { groupOfOperations, pdfReportInput, withEsds, type MagneticExploration } from "@/app/reportInputs";
 import { pdfguiBundle } from "@/core/export/pdfBundle";
 import { APP_VERSION } from "@/app/constants";
@@ -1212,8 +1212,8 @@ export interface XiPlan {
 export function correlationLengthOf(m: PdfPageModel, plan: XiPlan = {}): XiView {
   const range = plan.range ?? boxcarRangeOf(m);
   return correlationLengthOfFit(
-    { curves: pageView(m).curves, fitRange: m.fitRange, refined: m.result !== null, edited: m.result !== null && parametersChangedSince(m.result, m.params) },
-    { range: { min: range.min, max: range.max }, width: plan.width ?? m.boxcarPlan.width, step: plan.step ?? xiStepOf(m.boxcarPlan) },
+    { curves: withDataSigma(pageView(m).curves, m.pattern), fitRange: m.fitRange, refined: m.result !== null, edited: m.result !== null && parametersChangedSince(m.result, m.params) },
+    { range: { min: range.min, max: range.max }, width: plan.width ?? m.boxcarPlan.width, step: plan.step ?? xiStepOf(m.boxcarPlan), ...(m.pattern.qmax !== undefined ? { qmax: m.pattern.qmax } : {}) },
   );
 }
 

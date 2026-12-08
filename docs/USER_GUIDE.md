@@ -929,6 +929,18 @@ refined.
    any caution: a misfit that has not levelled off inside the range, ξ shorter
    than two steps, and overlapping boxes, whose shared points make the esd an
    understatement. **Export CSV** saves the boxes and the fit.
+4. When the G(r) carries σ (a dG column, or σ propagated from S(Q)), each box
+   has an error bar: the data's σ summed over the box and enlarged for points
+   correlated over π/Qmax. A caption under the reading says what the bars
+   are, or why there are none. They show the data's noise only, not the
+   model's misfit, and ξ is fitted without them, as before.
+5. The reading also gives how fast the data's own amplitude falls: the same
+   decay fitted to each box's ∫|G_obs| dr ("signal falls over …"). The misfit
+   shrinks with r partly because the whole G(r) does (the Q_damp envelope, the
+   peak broadening). When the misfit's ξ is not clearly shorter than the
+   signal's, a caution says ξ may measure the fading signal rather than a
+   local structure: compare the models box by box (**Refine per box**), or
+   read each box's misfit relative to its signal.
 
 ξ follows the fit on screen. Once you open the view, the report carries ξ.
 

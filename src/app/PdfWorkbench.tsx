@@ -492,7 +492,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     downloadText(`${pattern.id}_boxcar.csv`, `${header.join(",")}\n${rows.join("\n")}\n`, "text/csv");
   }
 
-  /** The ξ view's boxes, one row each, with the fitted decay at the box center; the fit in the header comments. */
+  /** The ξ view's boxes, one row each, with their esd (the data's σ, when known) and the fitted decay at the box center; the fit and what the esds are in the header comments. */
   function exportXiCsv(): void {
     const e = xiView?.estimate;
     if (!e || e.boxes.length === 0) return;
@@ -500,9 +500,11 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     const head = [
       `# integrated |Gobs - Gcalc| in ${e.width} A boxes every ${e.step} A across ${e.range.min}-${e.range.max} A`,
       f ? `# fit y = a*exp(-rb/xi) + bk: xi ${f.xi} (esd ${f.esd.xi}) A, a ${f.amplitude} (esd ${f.esd.amplitude}), bk ${f.floor} (esd ${f.esd.floor})` : `# no fit: ${e.issue ?? ""}`,
-      "rCenter,rMin,rMax,points,integral,fitted",
+      `# ${e.errorBars}`,
+      e.signal ? `# the same decay on each box's integrated |Gobs| (column signal): xi_signal ${e.signal.xi} (esd ${e.signal.esd}) A` : "# the same decay on each box's integrated |Gobs| (column signal) gives no fit",
+      "rCenter,rMin,rMax,points,integral,esd,fitted,signal",
     ];
-    const rows = e.boxes.map((b) => [b.center.toFixed(4), b.min.toFixed(4), b.max.toFixed(4), b.points, b.integral, f ? expDecayAt(f, b.center) : ""].join(","));
+    const rows = e.boxes.map((b) => [b.center.toFixed(4), b.min.toFixed(4), b.max.toFixed(4), b.points, b.integral, b.esd ?? "", f ? expDecayAt(f, b.center) : "", b.signal].join(","));
     downloadText(`${pattern.id}_correlation_length.csv`, `${[...head, ...rows].join("\n")}\n`, "text/csv");
   }
 
