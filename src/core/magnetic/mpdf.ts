@@ -54,6 +54,21 @@ export const MPDF_GRID_EXTENSION = 4;
 export interface MpdfSpin {
   readonly position: Vec3;
   readonly moment: Vec3;
+  /**
+   * The site's occupancy by the magnetic atom, 0–1 (absent ⇒ 1): the
+   * probability that the spin is there. A pair of sites then holds a pair of
+   * spins with probability o_i·o_j (a random dilution), so the pair terms
+   * carry o_i·o_j and the number of spins is Σ o_i — as the magnetic structure
+   * factor carries the occupancy of each atom (magnetic/structureFactor.ts).
+   */
+  readonly occupancy?: number;
+}
+
+/** The number of spins in the box, Σ o_i: the sites weighted by their occupancy (each 1 when none is given). */
+export function spinCount(spins: readonly MpdfSpin[]): number {
+  let n = 0;
+  for (const spin of spins) n += spin.occupancy ?? 1;
+  return n;
 }
 
 /** One ordered spin pair within reach: distance, bond direction, spin indices. */
@@ -139,24 +154,27 @@ function dotv(a: Vec3, b: Vec3): number {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
-/** Occupancy-free average |m|² over the spins (μ_B²) — the para-term weight. */
+/** ⟨m²⟩ = Σ o_i·|m_i|² / Σ o_i, the mean |m|² per spin (μ_B²) — the para-term weight. */
 export function averageMomentSq(spins: readonly MpdfSpin[]): number {
-  if (spins.length === 0) return 0;
+  const n = spinCount(spins);
+  if (!(n > 0)) return 0;
   let s = 0;
-  for (const spin of spins) s += dotv(spin.moment, spin.moment);
-  return s / spins.length;
+  for (const spin of spins) s += (spin.occupancy ?? 1) * dotv(spin.moment, spin.moment);
+  return s / n;
 }
 
-/** |Σ m_i|/N — the net ordered moment per spin (μ_B); 0 for a compensated AFM. */
+/** |Σ o_i·m_i| / Σ o_i — the net ordered moment per spin (μ_B); 0 for a compensated AFM. */
 export function netMomentPerSpin(spins: readonly MpdfSpin[]): number {
-  if (spins.length === 0) return 0;
+  const n = spinCount(spins);
+  if (!(n > 0)) return 0;
   const sum: [number, number, number] = [0, 0, 0];
   for (const spin of spins) {
-    sum[0] += spin.moment[0];
-    sum[1] += spin.moment[1];
-    sum[2] += spin.moment[2];
+    const o = spin.occupancy ?? 1;
+    sum[0] += o * spin.moment[0];
+    sum[1] += o * spin.moment[1];
+    sum[2] += o * spin.moment[2];
   }
-  return Math.hypot(sum[0], sum[1], sum[2]) / spins.length;
+  return Math.hypot(sum[0], sum[1], sum[2]) / n;
 }
 
 /** Gaussian kernel matching the reference: x ∈ [−3, 3) step `rStep`, unit-area
@@ -238,9 +256,11 @@ function convolveFull(a: ArrayLike<number>, b: ArrayLike<number>): Float64Array 
  * the same cell/positions reaching `rGrid[last] + step/2`; passing the list a
  * fresh enumeration would produce is bit-identical to omitting it.
  *
- *   f(r) = (3/2N) Σ_{i≠j} [ A_ij·δ(r − r_ij)/r + B_ij·(r/r_ij³)·Θ(r_ij − r) ] − 4π r ρ₀ m̄_net²
+ *   f(r) = (3/2N) Σ_{i≠j} o_i·o_j·[ A_ij·δ(r − r_ij)/r + B_ij·(r/r_ij³)·Θ(r_ij − r) ] − 4π r ρ₀ m̄_net²
  *
- * (the module header's equation). Symbols → code: N `N` = `spins.length`;
+ * (the module header's equation, with the sites' occupancies o_i: 1 unless a
+ * spin gives one). Symbols → code: N `N` = Σ o_i ({@link spinCount}; the
+ * number of sites when every o_i = 1); o_i·o_j `oo`;
  * m_i, m_j `mi`, `mj` (μ_B, Cartesian); x̂ `x` = `pair.nHat`; ŷ `yHat`
  * (not normalized: |ŷ|² `yd`); A_ij `a`, B_ij `b` (μ_B²); r_ij `pair.rij`
  * (Å); Σ A_ij at each bin `s1`, Σ B_ij/r_ij³ `s2` and its running sum `ss2`
@@ -259,7 +279,9 @@ export function computeNormalizedMpdf(
 ): Float64Array {
   const n = rGrid.length;
   const f = new Float64Array(n);
-  if (n < 2 || spins.length === 0) return f;
+  // The number of spins, Σ o_i: none (no site, or every site empty) gives no magnetic PDF.
+  const N = spinCount(spins);
+  if (n < 2 || spins.length === 0 || !(N > 0)) return f;
   const r0 = rGrid[0]!;
   const step = rGrid[1]! - rGrid[0]!;
 
@@ -280,8 +302,10 @@ export function computeNormalizedMpdf(
     const yd = dotv(yHat, yHat);
     const a = yd < 1e-10 ? 0 : (dotv(mi, yHat) * dotv(mj, yHat)) / yd;
     const b = 2 * miDotX * dotv(mj, x) - a;
-    s1[idx] = s1[idx]! + a;
-    s2[idx] = s2[idx]! + b / (pair.rij * pair.rij * pair.rij);
+    // Both spins present: o_i·o_j (exactly 1, and the sums unchanged, on full sites).
+    const oo = (spins[pair.i]!.occupancy ?? 1) * (spins[pair.j]!.occupancy ?? 1);
+    s1[idx] = s1[idx]! + oo * a;
+    s2[idx] = s2[idx]! + (oo * b) / (pair.rij * pair.rij * pair.rij);
   }
 
   // Thermal (Gaussian) broadening. s1 becomes a per-Å density (no ×step — the
@@ -304,7 +328,6 @@ export function computeNormalizedMpdf(
   }
   const total2 = cum;
 
-  const N = spins.length;
   const norm = 3 / (2 * N);
   const xi = profile.corrLength ?? 0;
   const netMag = netMomentPerSpin(spins);
@@ -326,12 +349,14 @@ export function computeNormalizedMpdf(
   return f;
 }
 
-/** The ⟨j0⟩ form factor of `ionIds` (occupancy-equal average) on a uniform Q
- *  grid — the input to {@link formFactorEnvelope}. */
+/** The ⟨j0⟩ form factor of `ionIds` on a uniform Q grid — the input to
+ *  {@link formFactorEnvelope}: their mean, each ion counted once, or weighted
+ *  by `weights` (the number of spins of each ion, aligned with `ionIds`). */
 export function j0Profile(
   ionIds: readonly string[],
   qMax = 25,
   qStep = 0.01,
+  weights?: readonly number[],
 ): { q: Float64Array; f: Float64Array } {
   const n = Math.round(qMax / qStep) + 1;
   const q = new Float64Array(n);
@@ -340,12 +365,20 @@ export function j0Profile(
   // ion id is supplied — a graceful fallback, not a physics claim.
   const avg3d = (s2: number): number =>
     0.2394 * Math.exp(-26.038 * s2) + 0.4727 * Math.exp(-12.1375 * s2) + 0.3065 * Math.exp(-3.0939 * s2) - 0.01906;
+  // Each ion's share of the spins (1 exactly for a single ion, whatever its count).
+  const total = weights ? weights.reduce((t, w) => t + w, 0) : 0;
+  const shares = weights !== undefined && weights.length === ionIds.length && total > 0 ? weights.map((w) => w / total) : null;
   for (let k = 0; k < n; k++) {
     q[k] = k * qStep;
     const s = q[k]! / (4 * Math.PI);
     let sum = 0;
-    for (const id of ionIds) sum += magneticFormFactorJ0(id, s);
-    f[k] = ionIds.length > 0 ? sum / ionIds.length : avg3d(s * s);
+    if (shares) {
+      for (let i = 0; i < ionIds.length; i++) sum += shares[i]! * magneticFormFactorJ0(ionIds[i]!, s);
+      f[k] = ionIds.length > 0 ? sum : avg3d(s * s);
+    } else {
+      for (const id of ionIds) sum += magneticFormFactorJ0(id, s);
+      f[k] = ionIds.length > 0 ? sum / ionIds.length : avg3d(s * s);
+    }
   }
   return { q, f };
 }

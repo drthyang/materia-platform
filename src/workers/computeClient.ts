@@ -32,7 +32,7 @@ import { refine, refineParallel, type BatchEvaluator } from "@/core/refinement/e
 import { analyticDriverPolicy, applyResultToParams, boxcarScan, momentMultiStart, poolSolver, type MomentSearchResult } from "@/workers/strategy";
 import { refineSingleCrystal, withFitWeights } from "@/core/workflow/singleCrystalRefinement";
 import { buildMagneticSingleCrystalProblem } from "@/core/workflow/magnetic";
-import { gpuServesPowderPattern } from "@/workers/gpuScope";
+import { GPU_DIFFERENCE_STEPS, gpuServesPowderPattern } from "@/workers/gpuScope";
 import { runPowderRefinement, runPdfRefinement, runMpdfRefinement, buildProblemForSpec, type PowderProgress } from "@/workers/runPowder";
 import { refineStagedAsync } from "@/core/refinement/staged";
 import { stagesFromKindGroups } from "@/core/workflow/structureRefinement";
@@ -880,7 +880,9 @@ export class ComputeClient {
       if (engaged) {
         this.activeGpu = gpuEval;
         try {
-          return await refineParallel(buildProblemForSpec(spec), opts, gpuEval);
+          // The kernel's |F|² are single precision: the B_iso, U and occupancy
+          // columns are differenced over a wider step (gpuScope.ts).
+          return await refineParallel(buildProblemForSpec(spec), { differenceSteps: GPU_DIFFERENCE_STEPS, ...opts }, gpuEval);
         } finally {
           gpuEval.dispose();
           if (this.activeGpu === gpuEval) this.activeGpu = null;

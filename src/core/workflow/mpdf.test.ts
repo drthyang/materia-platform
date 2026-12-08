@@ -300,3 +300,76 @@ describe("mPDF refuses a k it cannot represent", () => {
     expect(() => buildMpdfProblem(s, noMoments, pattern, params, bindings)).not.toThrow();
   });
 });
+
+/**
+ * The magnetic term counts spins as the magnetic structure factor counts
+ * atoms: with their occupancy. Mn at half occupancy with a non-magnetic copy of
+ * itself on the same site keeps the nuclear model of the full site (the same
+ * element, occupancies summing to 1), so only the magnetic term can change:
+ * a quarter of the ordered pair correlations, half of the self term.
+ */
+describe("a partly occupied magnetic site", () => {
+  const shell: PdfPattern = {
+    id: "toy", name: "toy", scatteringType: "neutron",
+    points: Array.from({ length: 726 }, (_, k) => ({ r: 0.5 + k * 0.02, gObs: 0 })),
+    qdamp: 0.02,
+  };
+  const fullSite = structure();
+  const halfSite: StructureModel = {
+    ...fullSite,
+    sites: [{ ...fullSite.sites[0]!, occupancy: 0.5 }, { ...fullSite.sites[0]!, label: "Mn1x", occupancy: 0.5 }],
+  };
+  const magneticCurve = (s: StructureModel, ordScale: number, paraScale: number): number[] => {
+    const spec = buildMpdfSpec(s, shell, { magnetic: magnetic(s.id), params: [MOMENT_PARAM], bindings: [MOMENT_BINDING] });
+    const params = spec.params.map((p) => (p.kind === "mpdfOrdScale" ? { ...p, value: ordScale } : p.kind === "mpdfParaScale" ? { ...p, value: paraScale } : p));
+    return mpdfComponents(s, spec.magnetic, shell, params, spec.bindings).yMagnetic;
+  };
+  const expectRatio = (part: number[], whole: number[], ratio: number): void => {
+    const top = Math.max(...whole.map(Math.abs));
+    expect(top).toBeGreaterThan(0);
+    for (let i = 0; i < whole.length; i++) expect(Math.abs(part[i]! - ratio * whole[i]!)).toBeLessThanOrEqual(1e-9 * top);
+  };
+
+  it("the ordered term carries o² (it was the full site's)", () => {
+    expectRatio(magneticCurve(halfSite, 1, 0), magneticCurve(fullSite, 1, 0), 0.25);
+  });
+
+  it("the paramagnetic self term carries o", () => {
+    expectRatio(magneticCurve(halfSite, 0, 1), magneticCurve(fullSite, 0, 1), 0.5);
+  });
+
+  it("a refined occupancy moves the magnetic term (the spin field is keyed on it)", () => {
+    const spec = buildMpdfSpec(fullSite, shell, { magnetic: magnetic(fullSite.id), params: [MOMENT_PARAM], bindings: [MOMENT_BINDING] });
+    const occ = spec.params.find((p) => p.kind === "occupancy");
+    expect(occ).toBeDefined();
+    const values = Object.fromEntries(spec.params.map((p) => [p.id, p.value]));
+    const kept = buildMpdfProblem(fullSite, spec.magnetic, shell, spec.params, spec.bindings);
+    kept.calculate(values); // primes the spin field at occupancy 1
+    const lowered = kept.calculate({ ...values, [occ!.id]: 0.6 });
+    const fresh = buildMpdfProblem(fullSite, spec.magnetic, shell, spec.params, spec.bindings).calculate({ ...values, [occ!.id]: 0.6 });
+    expect(lowered).toEqual(fresh);
+  });
+});
+
+describe("mpdfComponents with a two-arm k: the sine amplitude is magnetic too", () => {
+  it("a helix's sine half does not stay in the nuclear curve", () => {
+    const s = structure();
+    const helix: MagneticModel = {
+      id: `${s.id}-mag`, structureId: s.id, propagation: [[0, 0, 0.25]],
+      moments: [{ siteLabel: "Mn1", frame: "crystallographic", components: [MOMENT, 0, 0], sinComponents: [0, MOMENT, 0], formFactorId: "Mn2" }],
+    };
+    const shell: PdfPattern = {
+      id: "toy", name: "toy", scatteringType: "neutron",
+      points: Array.from({ length: 726 }, (_, k) => ({ r: 0.5 + k * 0.02, gObs: 0 })),
+      qdamp: 0.02,
+    };
+    const spec = buildMpdfSpec(s, shell, { magnetic: helix, params: [MOMENT_PARAM], bindings: [MOMENT_BINDING] });
+    const comps = mpdfComponents(s, spec.magnetic, shell, spec.params, spec.bindings);
+    // The nuclear curve alone: the same rows on a model that holds no moment.
+    const values = Object.fromEntries(spec.params.map((p) => [p.id, p.value]));
+    const nuclearOnly = buildMpdfProblem(s, { ...helix, moments: [] }, shell, spec.params, spec.bindings.filter((b) => b.kind !== "momentMode")).calculate(values);
+    const top = Math.max(...Array.from(nuclearOnly, Math.abs));
+    comps.yNuclear.forEach((v, i) => expect(Math.abs(v - nuclearOnly[i]!)).toBeLessThanOrEqual(1e-10 * top));
+    expect(Math.max(...comps.yMagnetic.map(Math.abs))).toBeGreaterThan(0);
+  });
+});

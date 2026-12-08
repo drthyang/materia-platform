@@ -35,6 +35,7 @@ import { DEFAULT_SUPERCELL } from "@/core/crystal/irreps/supercell";
 import { realiseChild, type RealisedChild } from "@/core/crystal/irreps/realisation";
 import { neutronAmplitude } from "@/core/scattering/neutron";
 import { xrayFormFactor } from "@/core/scattering/xray";
+import { anomalousScattering, dispersionLine } from "@/core/scattering/dispersion";
 import { dSpacing } from "@/core/crystal/unitCell";
 import { AXIS_ORDERS, GLAZER, inverse3, srtio3, tiltedBlock, tiltedChild, tiltIsInvariant, type Glazer } from "@/testSupport/perovskiteTilts";
 
@@ -63,6 +64,10 @@ function childFor(g0: Glazer): { r: RealisedChild; order: readonly [number, numb
 
 const cart2a = (cellA: number, y: Vec3): Vec3 => [cellA * y[0], cellA * y[1], cellA * y[2]];
 
+/** f′ and f″ at Mo Kα, the wavelength of the X-ray case. */
+const MO_KA = 0.7107;
+const anomalous = (element: string): { fp: number; fpp: number } => anomalousScattering(element, dispersionLine(MO_KA)!);
+
 /** F at the 2a cubic cell's (h′k′l′), every atom written out: Σ o·b·T·exp(2πi h′·y). */
 function bruteF(cell: UnitCell, atoms: readonly ExpandedAtom[], h: Vec3, radiation: "neutron" | "xray"): { re: number; im: number } {
   const q: Vec3 = [h[0] / cell.a, h[1] / cell.b, h[2] / cell.c];
@@ -71,7 +76,8 @@ function bruteF(cell: UnitCell, atoms: readonly ExpandedAtom[], h: Vec3, radiati
   let re = 0;
   let im = 0;
   for (const a of atoms) {
-    const amp = radiation === "neutron" ? neutronAmplitude(a.element) : { re: xrayFormFactor(a.element, s), im: 0 };
+    // X-rays at Mo Kα (the pattern below): f0(s) + f′ + i·f″, written out from the tables.
+    const amp = radiation === "neutron" ? neutronAmplitude(a.element) : { re: xrayFormFactor(a.element, s) + anomalous(a.element).fp, im: anomalous(a.element).fpp };
     const t = a.adp.kind === "isotropic"
       ? Math.exp(-a.adp.bIso * s * s)
       : Math.exp(-2 * Math.PI * Math.PI * (a.adp.uAniso[0] * q[0] * q[0] + a.adp.uAniso[1] * q[1] * q[1] + a.adp.uAniso[2] * q[2] * q[2]));

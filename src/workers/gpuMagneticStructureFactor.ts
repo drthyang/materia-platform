@@ -137,6 +137,19 @@ export const ION_STRIDE = 8;
 export const REFL_STRIDE = 8;
 export const MAGNETIC_STRUCTURE_FACTOR_WGSL = WGSL;
 
+/**
+ * Throws when a model holds an atom with a sine (quadrature) moment: the
+ * kernel sums real moments only (see `computeIntensities`).
+ */
+export function assertRealCoefficients(models: readonly (readonly ExpandedMagneticAtom[])[]): void {
+  if (models.some((atoms) => atoms.some((atom) => atom.sinMomentCart !== undefined))) {
+    throw new Error(
+      "The GPU magnetic kernel sums real moments only: this model has a sine (quadrature) part " +
+        "(a two-arm k, or a centring phase that is not real). Use the CPU magnetic structure factor.",
+    );
+  }
+}
+
 export class GpuMagneticStructureFactor {
   private constructor(
     private readonly device: GPUDevice,
@@ -162,6 +175,17 @@ export class GpuMagneticStructureFactor {
    * |F_M|² for every (model, reflection). `models` are pre-expanded magnetic atom
    * lists (one per Jacobian column, from `expandMagneticAtoms`); `reflections`
    * (with q̂) and the reciprocal edges are shared across the batch.
+   *
+   * The kernel sums REAL moments: Σ m·e^{2πi h·r}. That is the whole structure
+   * factor only for a model whose Fourier coefficients are real — k = 0 or a
+   * self-conjugate k on a lattice whose centring phases are ±1. An atom with a
+   * sine (quadrature) part — a two-arm k (helix, cycloid, elliptical
+   * modulation), or a centring phase e^{−2πi k·c} that is not real — carries
+   * `sinMomentCart`, which this kernel has no slot for, and its −k satellites
+   * need the conjugate coefficient: such a batch is refused (it throws), as
+   * `ExpandedMagneticAtom` requires, never summed without the sine part. The
+   * reflections must be the model's satellites: the kernel does not know k and
+   * cannot zero a nuclear index as the CPU structure factor does.
    */
   async computeIntensities(
     models: readonly (readonly ExpandedMagneticAtom[])[],
@@ -170,6 +194,7 @@ export class GpuMagneticStructureFactor {
   ): Promise<Float32Array[]> {
     const nRefl = reflections.length;
     const nModels = models.length;
+    assertRealCoefficients(models);
 
     // Ion table: one row per distinct form-factor id; ⟨j0⟩ coefficients or, when
     // the ion has none, the constant 1 the CPU falls back to (a0=b0=c0=0, d=1).

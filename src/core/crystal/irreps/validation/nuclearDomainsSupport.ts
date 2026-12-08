@@ -57,7 +57,7 @@ import { irrepModeSet } from "@/core/crystal/irreps/modeSet";
 import { positionShiftValuesFor } from "@/core/crystal/distortionModes";
 import { applyParameters } from "@/core/workflow/apply";
 import { generateReflections } from "@/core/diffraction/reflections";
-import { expandStructureAtoms, nuclearStructureFactorSquared } from "@/core/diffraction/structureFactor";
+import { expandStructureAtoms, friedelPairsDiffer, powderStructureFactorSquared } from "@/core/diffraction/structureFactor";
 import { buildStructureRefinement } from "@/core/workflow/structureRefinement";
 import { powderCurves } from "@/core/workflow/powder";
 import { computeGofR, makeRGrid } from "@/core/pdf/forwardModel";
@@ -295,7 +295,8 @@ const D_TOL = 1e-9;
 /** The powder lines, multiplicity × |F|², summed by d. */
 export function powderLines(s: StructureModel, radiation: Radiation, dMin: number): Line[] {
   const refl = generateReflections(s.cell, s.spaceGroup, dMin, 50);
-  const lines = refl.map((x) => ({ d: x.d, squared: x.multiplicity * nuclearStructureFactorSquared(s, radiation, x.h, x.k, x.l) }));
+  const friedelDiffer = friedelPairsDiffer(s, radiation);
+  const lines = refl.map((x) => ({ d: x.d, squared: x.multiplicity * powderStructureFactorSquared(s, radiation, x.h, x.k, x.l, friedelDiffer) }));
   lines.sort((a, b) => a.d - b.d);
   const out: { d: number; squared: number }[] = [];
   for (const l of lines) {

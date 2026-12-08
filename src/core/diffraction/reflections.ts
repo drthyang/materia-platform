@@ -4,7 +4,7 @@
  * reflections into families with a multiplicity.
  */
 
-import type { UnitCell, SpaceGroup } from "@/core/crystal/types";
+import type { UnitCell, SpaceGroup, SymmetryOperation } from "@/core/crystal/types";
 import type { Mat3, Vec3 } from "@/core/math/types";
 import { reciprocalTensorA } from "@/core/crystal/unitCell";
 import { isReflectionAbsent } from "@/core/crystal/symmetry";
@@ -81,10 +81,35 @@ function canonicalPacked(indices: Set<number>): { h: number; k: number; l: numbe
 const reflCache = new Map<string, Reflection[]>();
 const REFL_CACHE_MAX = 24;
 
+/**
+ * A number naming an operation list by its content (rotations and
+ * translations): two lists get the same number only when they are the same
+ * operations in the same order. The list's families and absences depend on
+ * nothing else of the space group, so this is what the cache keys on. The
+ * symbol and the count are not enough: two groups without a symbol and with
+ * as many operations (P2₁ and Pm read from symop loops) shared one entry, and
+ * the second got the first's absences. Worked out once per array.
+ */
+const operationsIdByArray = new WeakMap<readonly SymmetryOperation[], number>();
+const operationsIdBySignature = new Map<string, number>();
+function operationsId(operations: readonly SymmetryOperation[]): number {
+  let id = operationsIdByArray.get(operations);
+  if (id === undefined) {
+    const signature = operations.map((op) => `${op.rotation.map((row) => row.join(",")).join(",")}/${op.translation.join(",")}`).join(";");
+    id = operationsIdBySignature.get(signature);
+    if (id === undefined) {
+      id = operationsIdBySignature.size;
+      operationsIdBySignature.set(signature, id);
+    }
+    operationsIdByArray.set(operations, id);
+  }
+  return id;
+}
+
 function reflectionCacheKey(cell: UnitCell, sg: SpaceGroup, dMin: number, dMax: number, absences: boolean): string {
   // Full-precision cell values so cell-derivative Jacobian columns don't collide
   // with the base cell; other (non-cell) parameters reuse the same key → hits.
-  return `${cell.a},${cell.b},${cell.c},${cell.alpha},${cell.beta},${cell.gamma}|${dMin},${dMax}|${sg.operations.length}|${sg.hermannMauguin ?? ""}|${absences ? "" : "noabs"}`;
+  return `${cell.a},${cell.b},${cell.c},${cell.alpha},${cell.beta},${cell.gamma}|${dMin},${dMax}|${operationsId(sg.operations)}|${absences ? "" : "noabs"}`;
 }
 
 /** Upper limit on the Miller-index box the enumeration scans (cells). */

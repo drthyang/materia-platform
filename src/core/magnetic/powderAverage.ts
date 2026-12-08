@@ -24,12 +24,23 @@
  *
  * The moment expansion is done once per model (`magneticStructureFactorEvaluator`)
  * and every member evaluated from it.
+ *
+ * With preferred orientation each member also carries its own March–Dollase
+ * factor, as its own q̂ makes its own angle with the texture axis:
+ *
+ *   I(line) = Σ_{Q ∈ family} P_MD(α_Q) · |F_M⊥(Q)|²
+ *
+ * The nuclear line takes the family's mean P_MD times m·|F_N|² (its members'
+ * |F_N|² are equal); here the members' |F_M⊥|² differ, so the factor goes
+ * inside the sum. The magnetic and the nuclear peaks come from the same
+ * crystallites: a texture on one and not the other biases the moments.
  */
 
 import type { StructureModel } from "@/core/crystal/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import { magneticSatellites, type SatellitePosition } from "@/core/magnetic/satellites";
 import { magneticStructureFactorEvaluator } from "@/core/magnetic/structureFactor";
+import { marchDollase, type PreferredOrientation } from "@/core/diffraction/intensity";
 
 /** A magnetic line with its powder intensity before Lorentz–polarization and scale. */
 export interface SatelliteIntensity extends SatellitePosition {
@@ -42,13 +53,19 @@ export interface SatelliteIntensity extends SatellitePosition {
  *   I(line) = Σ_{Q ∈ family} |F_M⊥(Q)|²
  * Symbols → code: the family `members` (each an index h, k, l); |F_M⊥(Q)|²
  * `evaluate(h, k, l).squared` (fm²). Returns fm²; the multiplicity is in the
- * sum, so no factor m is applied afterwards.
+ * sum, so no factor m is applied afterwards. `weight`, when given, multiplies
+ * each member's term (the member's March–Dollase factor P_MD(α_Q)).
  */
 export function familySquared(
   evaluate: (h: number, k: number, l: number) => { readonly squared: number },
   members: SatellitePosition["members"],
+  weight?: (h: number, k: number, l: number) => number,
 ): number {
   let sum = 0;
+  if (weight) {
+    for (const m of members) sum += weight(m[0], m[1], m[2]) * evaluate(m[0], m[1], m[2]).squared;
+    return sum;
+  }
   for (const m of members) sum += evaluate(m[0], m[1], m[2]).squared;
   return sum;
 }
@@ -56,17 +73,24 @@ export function familySquared(
 /**
  * Every magnetic line of the model in an inclusive d-window, each with its
  * powder intensity (the family sum), on the positions of `magneticSatellites`.
+ * `po` is the sample's preferred orientation (the nuclear peaks' axis and
+ * March coefficient): each member's term then carries P_MD at its own angle to
+ * the axis. Absent, or at r = 1, the sum is the untextured one, unchanged.
  */
 export function satelliteIntensities(
   structure: StructureModel,
   magnetic: MagneticModel,
   dMin: number,
   dMax: number,
+  po?: PreferredOrientation,
 ): SatelliteIntensity[] {
   const k = magnetic.propagation[0] ?? [0, 0, 0];
   const evaluate = magneticStructureFactorEvaluator(structure, magnetic);
+  const weight = po && po.ratio !== 1
+    ? (h: number, kk: number, l: number): number => marchDollase(structure.cell, po.axis, h, kk, l, po.ratio)
+    : undefined;
   return magneticSatellites(structure.cell, structure.spaceGroup, k, dMin, dMax).map((s) => ({
     ...s,
-    squared: familySquared(evaluate, s.members),
+    squared: familySquared(evaluate, s.members, weight),
   }));
 }

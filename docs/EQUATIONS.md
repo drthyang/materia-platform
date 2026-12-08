@@ -163,14 +163,18 @@ f0(s) = Σ_{i=1..4} a_i·exp(−b_i·s²) + c        f = f0(s) + f′ + i·f″
 
 - Code: `core/scattering/xray.ts` `xrayFormFactor`;
   `core/scattering/dispersion.ts` `anomalousScattering` (f′, f″ at a
-  laboratory line), added in `core/diffraction/scKernel.ts` `scPlan`
-  (single crystal only).
+  laboratory line), added in `core/scattering/xray.ts` `xrayTableAt` (the
+  powder structure factor's table) and in `core/diffraction/scKernel.ts`
+  `scPlan` (single crystal). At any other wavelength f = f0.
 - Units: a_i, c, f0, f′, f″ in electrons; b_i in Å²; s in Å⁻¹.
 - Reference: Cromer & Mann, Acta Cryst. A24 (1968) 321; International Tables
   Vol. C, Table 6.1.1.4. f′, f″: Cromer & Liberman, Acta Cryst. A37 (1981) 267.
-- Copies: `workers/gpuStructureFactor.ts` (WGSL `scatter`).
+- Copies: `workers/gpuStructureFactor.ts` (WGSL `scatter`; f′ in the row's
+  constant, f″ its imaginary part).
 - Test: `core/scattering/scattering.test.ts` (f0(0) = Z),
-  `core/scattering/dispersion.test.ts`.
+  `core/scattering/dispersion.test.ts`,
+  `core/diffraction/xrayDispersionPowder.test.ts` (the powder sum against the
+  single-crystal kernel).
 
 ### Magnetic form factor
 
@@ -197,20 +201,24 @@ f(s) = ⟨j0⟩ + (2/g − 1)·⟨j2⟩                                      (di
 isotropic:    T = exp(−B_iso·s²)                       B_iso = 8π²·U_iso
 anisotropic:  T = exp(−2π²·Σ_ij U^ij·h_i·h_j·a*_i·a*_j)
               = exp(−2π²(U11 h²a*² + U22 k²b*² + U33 l²c*² + 2U12 hk a*b* + 2U13 hl a*c* + 2U23 kl b*c*))
-orbit image:  U′ = R·U·Rᵀ
+orbit image:  U′ = R̃·U·R̃ᵀ,   R̃_ij = R_ij·a*_j/a*_i   (R̃ = R where R mixes only axes of equal length)
 U_eq = ⅓ Σ_ij U^ij·a*_i·a*_j·(a_i·a_j)
 ```
 
 - Code: `core/diffraction/structureFactor.ts` `debyeWaller`,
   `anisotropicDebyeWaller`; `core/crystal/adp.ts` `rotateUAniso`,
-  `uEquivalent`, `uIsoFromBIso`.
+  `uEquivalent`, `uIsoFromBIso`; `core/crystal/unitCell.ts`
+  `rotationOnUnitAxes` (R̃, and its direct-axis form R_ij·a_i/a_j for a
+  moment's crystal-axis components).
 - Units: B, U in Å²; a*, b*, c* in Å⁻¹; T dimensionless. T multiplies the
   amplitude, so the intensity carries T².
 - Reference: Trueblood et al., Acta Cryst. A52 (1996) 770; U_eq: Fischer &
   Tillmanns, Acta Cryst. C44 (1988) 775.
 - Copies: four places in all, see [§16](#16-equations-written-more-than-once).
 - Test: `core/diffraction/structureFactor.test.ts`,
-  `core/crystal/adpRotation.test.ts`, `core/crystal/adp.test.ts`.
+  `core/crystal/adpRotation.test.ts`, `core/crystal/adp.test.ts`,
+  `core/crystal/nonConventionalSetting.test.ts` (a setting whose symmetry
+  mixes axes of unequal length).
 
 ## 5. Nuclear structure factor
 
@@ -218,19 +226,26 @@ U_eq = ⅓ Σ_ij U^ij·a*_i·a*_j·(a_i·a_j)
 F_N(hkl) = Σ_sites occ·a(s)·Σ_orbit T·exp[2πi(h·x + k·y + l·z)]
 ∂F/∂occ_j = F_site,j / occ_j        ∂F/∂B_j = −s²·F_site,j
 ∂F/∂Δ (shift along v) = occ·a·T_iso·2πi·Σ e·(h′·v),   h′ = Rᵀh
+powder line:  ⟨|F_N|²⟩ = ½·(|F_N(hkl)|² + |F_N(−h −k −l)|²)   (no inversion and a complex amplitude; else |F_N(hkl)|²)
 ```
 
 - Code: `core/diffraction/structureFactor.ts` `nuclearStructureFactor`,
-  `nuclearStructureFactorPartials`, `nuclearStructureFactorSquared`.
+  `nuclearStructureFactorPartials`, `nuclearStructureFactorSquared`,
+  `friedelPairsDiffer`, `powderStructureFactorSquared`.
 - Units: F_N in fm (neutron) or electrons (X-ray); |F_N|² in fm² or
-  electrons². The orbit is each site's distinct positions, each once.
+  electrons². The orbit is each site's distinct positions, each once. A
+  powder line holds the Laue family, Friedel mates included: where they
+  scatter differently (an absorbing nucleus or an X-ray f″, in a group
+  without inversion) the line takes the pair's mean.
 - Reference: International Tables for Crystallography Vol. B, ch. 1.2.
 - Copies: `core/diffraction/scKernel.ts` `scStructureFactors` (with every
   derivative; hot loop); `workers/gpuStructureFactor.ts` (WGSL, f32).
 - Test: `core/diffraction/structureFactor.test.ts` (closed form),
   `core/diffraction/neutronSfValidation.test.ts` and
   `core/diffraction/sfDiagnostic.test.ts` (independent: GSAS-II Fc²),
-  `core/diffraction/scKernel.test.ts` (kernel against the named function).
+  `core/diffraction/scKernel.test.ts` (kernel against the named function),
+  `core/diffraction/intensity.test.ts` (a line against the sum over its
+  family), `core/workflow/friedelPowder.test.ts` (the analytic columns).
 
 ## 6. Magnetic structure factor
 
@@ -273,12 +288,17 @@ moment in cell n: m(n) = A′·(S^Re·cos φ + S^Im·sin φ),   φ = 2π k·n
 ### Integrated intensity
 
 ```
-I(hkl) = m·Lp·P_MD·|F_N|²·scale        then × A(μR, 2θ) × C(θ) at the peak's place
+I(hkl) = m·Lp·P_MD·⟨|F_N|²⟩·scale        then × A(μR, 2θ) × C(θ) at the peak's place
+I_mag(line) = Lp·Σ_{Q ∈ family} P_MD(α_Q)·|F_M⊥(Q)|²·scale
 ```
 
 - Code: `core/diffraction/intensity.ts` `powderPeakIntensities`; the last two
   factors in `core/workflow/powder.ts` `placePeaks` through
-  `core/diffraction/corrections.ts`.
+  `core/diffraction/corrections.ts`. The magnetic line:
+  `core/magnetic/powderAverage.ts` `satelliteIntensities` and
+  `core/workflow/magneticPowder.ts` `unitMagneticIntensities` (the same Lp or
+  none, the same texture, per family member, and the satellite's index kept
+  for the hkl-dependent widths).
 - Units: m the multiplicity; |F_N|² in fm² or electrons²; the scale is free,
   so I is in the units of the data.
 
@@ -527,10 +547,15 @@ cos²ψ = (h·G*·t)² / [(h·G*·h)·(t·G*·t)]
   uniaxial size is ADDED to the isotropic Lorentzian width X/cosθ + Y·tanθ;
   the uniaxial strain REPLACES the isotropic Y·tanθ (it is added and Y·tanθ
   subtracted).
+- A family whose members lie at different angles ψ to the axis (any cubic
+  family but {hhh} on [001]) is drawn as its sub-families, each with the
+  share n_sub/m of the intensity and its own width (`uniaxialSubFamilies`);
+  where the Laue group keeps the axis the line is one peak.
 - Reference: Langford & Louër, Rep. Prog. Phys. 59 (1996) 131; GSAS-II's
   uniaxial models.
 - Test: `core/diffraction/anisoSize.test.ts`,
-  `core/diffraction/anisoStrain.test.ts`.
+  `core/diffraction/anisoStrain.test.ts`,
+  `core/workflow/uniaxialFamily.test.ts`.
 
 ### Anisotropic microstrain (Stephens)
 
@@ -628,9 +653,12 @@ wR2 = √[Σ w(Fo² − Fc²)² / Σ w(Fo²)²]    R1 = Σ||Fo| − |Fc|| / Σ|F
 G(r) = scale·E(r)·{ (1/(N⟨b⟩²)) Σ_pairs w_ij·𝒩(r; r_ij, σ_ij)/r_ij − 4π·r·ρ₀ }
 σ_ij² = n̂ᵀ(U_i + U_j)n̂ · (1 − δ1/r_ij − δ2/r_ij² + Qbroad²·r_ij²)
 E(r) = γ₀(r/d)·exp(−(r·Qdamp)²/2),   γ₀(x) = 1 − 3x/2 + x³/2 (x < 1)
+pairs to r_max + R,   R = 5·σ(r_max + R)  (at least 1 Å, at most r_max)
 ```
 
-- Code: `core/pdf/forwardModel.ts` `computeGofR`, `sphereEnvelope`;
+- Code: `core/pdf/forwardModel.ts` `computeGofR`, `sphereEnvelope`,
+  `pairReach` (R, from the bound σ² ≤ 2·max‖U‖·(1 + |δ1|/r_max + |δ2|/r_max² +
+  Qbroad²·r²));
   `core/pdf/pairEnumerator.ts` (pairs and n̂ᵀUn̂);
   `core/totalscattering/weights.ts` `compositionWeights`, `pairWeight`,
   `numberDensity`.
@@ -641,7 +669,8 @@ E(r) = γ₀(r/d)·exp(−(r·Qdamp)²/2),   γ₀(x) = 1 − 3x/2 + x³/2 (x < 
 - Copies: `core/pdf/partials.ts` `computePartialsGofR` and
   `core/pdf/gradients.ts` repeat the pair term in the same order.
 - Test: `core/pdf/pdf.test.ts`, `core/pdf/pdffit2Golden.test.ts`
-  (independent: PDFfit2), `core/pdf/partials.test.ts`.
+  (independent: PDFfit2), `core/pdf/partials.test.ts`,
+  `core/pdf/pairReach.test.ts` (the grid's end against a longer grid).
 
 ### Termination at Qmax
 
@@ -673,7 +702,8 @@ Cov[G(r), G(r′)] = Σ_k σ_F,k²·φ_k(r)·φ_k(r′),   φ_k(r) = c_k·sin(Q_
 ### mPDF
 
 ```
-f(r) = (3/2N) Σ_{i≠j} [A_ij·δ(r − r_ij)/r + B_ij·(r/r_ij³)·Θ(r_ij − r)] − 4π·r·ρ₀·m̄_net²
+f(r) = (3/2N) Σ_{i≠j} o_i·o_j·[A_ij·δ(r − r_ij)/r + B_ij·(r/r_ij³)·Θ(r_ij − r)] − 4π·r·ρ₀·m̄_net²
+N = Σ o_i        ρ₀ = N/V        m̄_net = |Σ o_i·m_i|/N        ⟨m²⟩ = Σ o_i·|m_i|²/N
 A_ij = (m_i·ŷ)(m_j·ŷ)/|ŷ|²        B_ij = 2(m_i·x̂)(m_j·x̂) − A_ij
 d(r) = (K₁/2π)·[f ⊛ S](r) + paraScale·(−K₂/π)·S′(r)
 K₁ = (2/3)·(γr₀/2)²        K₂ = (2/3)·(γr₀/2)²·⟨m²⟩
@@ -682,7 +712,8 @@ K₁ = (2/3)·(γr₀/2)²        K₂ = (2/3)·(γr₀/2)²·⟨m²⟩
 - Code: `core/magnetic/mpdf.ts` `computeNormalizedMpdf`,
   `computeUnnormalizedMpdf`, `formFactorEnvelope`, `enumerateSpinPairs`.
 - Units: moments in μ_B; r in Å; f in μ_B²·Å⁻²; (γr₀/2)² in barn, so d(r) is
-  in barn·μ_B²·Å⁻² (× 100 for fm²·μ_B²·Å⁻²).
+  in barn·μ_B²·Å⁻² (× 100 for fm²·μ_B²·Å⁻²). o_i is a site's occupancy by the
+  magnetic atom (1 on a full site): the probability that its spin is there.
 - Reference: Frandsen, Yang & Billinge, Acta Cryst. A70 (2014) 3; Frandsen &
   Billinge, Acta Cryst. A71 (2015) 325; the code follows `diffpy.mpdf`.
 - Test: `core/magnetic/mpdfGolden.test.ts` and `mnoGolden.test.ts`
@@ -724,6 +755,10 @@ A = (1/V) ∫_V exp(−μ·(L_in + L_out)) dV
 σ_a(λ) = σ_a(2200 m/s)·λ/1.7982 Å
 μ [cm⁻¹] = Σ_j N_j·[σ_a,j(λ) + σ_coh,j + σ_incoh,j] [barn] / V [Å³]
 ```
+
+j runs over the natural elements and deuterium (²H, written D or H with
+isotope 2); a site naming any other isotope is refused, not given its
+element's natural cross-sections (`crossSectionSpecies`).
 
 - Code: `core/absorption/transmission.ts` `transmissionFactor`;
   `core/scattering/neutronAbsorption.ts` `absorptionCrossSection`,

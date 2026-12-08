@@ -457,6 +457,15 @@ export interface RefinementOptions {
    */
   readonly analyticDerivatives?: boolean;
   /**
+   * Central-difference steps by parameter kind, in place of the engine's own
+   * h = max(1e-6, 1e-5·|p|): h = max(floor, relative·|p|). For an evaluator
+   * whose values carry more round-off than f64 — a column is the difference
+   * of two evaluations a step apart, so its error is the round-off divided by
+   * what the step moves. A kind not named keeps the engine's step. Linear
+   * parameters (one forward point, exact at any step) are not affected.
+   */
+  readonly differenceSteps?: Readonly<Partial<Record<ParameterKind, { readonly relative: number; readonly floor: number }>>>;
+  /**
    * Held (fixed, untied) parameters, by id, whose uncertainty the reported
    * esds should include: the covariance is formed over the refined parameters
    * and these at the final point, and the refined parameters' esds are read

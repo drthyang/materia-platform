@@ -22,7 +22,7 @@ import {
   type RefinementStatus,
 } from "@/core/refinement/types";
 import { chiSquared, computeAgreementFactors } from "@/core/refinement/factors";
-import { parseTie, resolveTies } from "@/core/refinement/constraints";
+import { parseTie, refines, resolveTies } from "@/core/refinement/constraints";
 import { CORRELATION_REPORTED } from "@/core/diagnostics/thresholds";
 import {
   pseudoInverseSymmetric,
@@ -351,6 +351,7 @@ function jacobianPlan(
   freeParams: readonly RefinementParameter[],
   freeValues: readonly number[],
   analytic: readonly (Float64Array | null)[] | undefined,
+  steps?: RefinementOptions["differenceSteps"],
 ): { sets: Record<string, number>[]; plan: JacobianColumnPlan[] } {
   const freeIds = freeParams.map((p) => p.id);
   const sets: Record<string, number>[] = [];
@@ -375,7 +376,9 @@ function jacobianPlan(
       plan.push({ j, linear: true, h, forward: sets.length, backward: -1 });
       sets.push(valuesRecord(problem.parameters, freeIds, forward));
     } else {
-      const h = Math.max(1e-6, Math.abs(base) * 1e-5);
+      // The caller's step for this kind (an evaluator in single precision), or the engine's own.
+      const step = steps?.[freeParams[j]!.kind];
+      const h = step ? Math.max(step.floor, Math.abs(base) * step.relative) : Math.max(1e-6, Math.abs(base) * 1e-5);
       const forward = [...freeValues];
       forward[j] = base + h;
       const backward = [...freeValues];
@@ -719,7 +722,8 @@ function* refineCore(
     if (allowAnalytic === "remote") return (yield { analytic: { freeParams, freeValues: freeValuesNow } }) as readonly (Float64Array | null)[];
     return problem.analyticColumns(freeParams, freeValuesNow);
   }
-  const freeParams = problem.parameters.filter((p) => !p.fixed);
+  // A tied row is not free, whatever its `fixed` flag (constraints.ts `refines`).
+  const freeParams = problem.parameters.filter(refines);
   const freeIds = freeParams.map((p) => p.id);
   const n = freeParams.length;
 
@@ -777,7 +781,7 @@ function* refineCore(
 
   for (let iter = 0; iter < opts.maxIterations; iter++) {
     const r = weightedResiduals(problem.observations, current.yCalc, problem.weights);
-    const { sets, plan } = jacobianPlan(problem, freeParams, freeValues, yield* analyticAt(freeValues));
+    const { sets, plan } = jacobianPlan(problem, freeParams, freeValues, yield* analyticAt(freeValues), opts.differenceSteps);
     const jac = assembleJacobian(problem, plan, n, current.yCalc, (yield sets) as Float64Array[]);
     const { jtj, jtr } = normalEquations(jac, r);
 
@@ -925,7 +929,7 @@ function* refineCore(
   const esd: Record<string, number> = {};
   const reducedChi = current.chi / dof;
   const finalResiduals = weightedResiduals(problem.observations, current.yCalc, problem.weights);
-  const { sets: finalSets, plan: finalPlan } = jacobianPlan(problem, freeParams, freeValues, yield* analyticAt(freeValues));
+  const { sets: finalSets, plan: finalPlan } = jacobianPlan(problem, freeParams, freeValues, yield* analyticAt(freeValues), opts.differenceSteps);
   const finalJacobian = assembleJacobian(problem, finalPlan, n, current.yCalc, (yield finalSets) as Float64Array[]);
   const { jtj: finalJtj } = normalEquations(finalJacobian, finalResiduals);
   const finalFloors = deadColumnFloors(finalPlan, n, current.yCalc, problem.weights);
@@ -945,7 +949,7 @@ function* refineCore(
   if (heldWith.length > 0) {
     const withParams = [...freeParams, ...heldWith];
     const withValues = [...freeValues, ...heldWith.map((p) => p.value)];
-    const { sets: withSets, plan: withPlan } = jacobianPlan(problem, withParams, withValues, undefined);
+    const { sets: withSets, plan: withPlan } = jacobianPlan(problem, withParams, withValues, undefined, opts.differenceSteps);
     const withJacobian = assembleJacobian(problem, withPlan, withParams.length, current.yCalc, (yield withSets) as Float64Array[]);
     const { jtj: withJtj } = normalEquations(withJacobian, finalResiduals);
     const withCovariance = normalizedPseudoInverse(withJtj, opts.svdTolerance ?? 1e-6, deadColumnFloors(withPlan, withParams.length, current.yCalc, problem.weights));
@@ -972,7 +976,7 @@ function* refineCore(
   // last occupancy, one minus the others'): its esd from the full covariance,
   // as a named combination's, by the row's id. A fixed reference adds nothing.
   for (const p of problem.parameters) {
-    if (!p.fixed || !p.expression) continue;
+    if (!p.expression) continue;
     let tie: ReturnType<typeof parseTie>;
     try {
       tie = parseTie(p.expression);

@@ -20,6 +20,13 @@
  * atoms of element j in the cell, Σ over sites of (site multiplicity ×
  * occupancy). See neutronCrossSectionData.ts for the σ table.
  *
+ * The table holds the natural elements and deuterium. A site that names an
+ * isotope is counted as that isotope: ²H is deuterium (as its scattering
+ * length is, neutron.ts), ¹H is hydrogen, and any other isotope is refused by
+ * name — isotopes are chosen to change exactly these numbers (¹¹B absorbs
+ * 10⁵ times less than natural B), so the natural element's value would be a
+ * wrong μ given without a word.
+ *
  * Wavelength must be supplied by the caller. For constant-wavelength data that
  * is the single instrument λ; for time-of-flight each point has its own λ (μ is
  * larger at long λ), so a TOF caller evaluates μ per point rather than once.
@@ -56,13 +63,34 @@ export function totalCrossSection(element: string, wavelength: number): number {
   return absorptionCrossSection(element, wavelength) + scatteringCrossSection(element);
 }
 
-/** Atoms of each element in the unit cell: Σ over sites of (multiplicity × occupancy). */
+/**
+ * The cross-section table's row for a site: its element, or "D" for hydrogen
+ * of mass 2 (written "D", or "H" with isotope 2, as neutron.ts reads it).
+ * Throws, naming it, for any other isotope: the table has no isotopic rows,
+ * and the natural element's cross-sections are not the isotope's.
+ */
+export function crossSectionSpecies(element: string, isotope?: number): string {
+  if (isotope === undefined) return element;
+  if ((element === "H" || element === "D") && isotope === 2) return "D";
+  if (element === "H" && isotope === 1) return "H"; // natural hydrogen is 99.99 % ¹H
+  throw new Error(
+    `No neutron cross-sections tabulated for isotope ${isotope}${element}: the table holds the natural elements and deuterium, ` +
+      `and the natural ${element} value is not the isotope's`,
+  );
+}
+
+/**
+ * Atoms of each species in the unit cell: Σ over sites of (multiplicity ×
+ * occupancy), keyed by the cross-section table's row ({@link crossSectionSpecies}:
+ * the element, or "D" for ²H).
+ */
 export function cellContents(structure: StructureModel): Map<string, number> {
   const counts = new Map<string, number>();
   for (const site of structure.sites) {
     const mult = site.multiplicity ?? siteMultiplicity(structure.spaceGroup.operations, site.position);
     const n = mult * site.occupancy;
-    counts.set(site.element, (counts.get(site.element) ?? 0) + n);
+    const species = crossSectionSpecies(site.element, site.isotope);
+    counts.set(species, (counts.get(species) ?? 0) + n);
   }
   return counts;
 }
@@ -101,7 +129,8 @@ export interface AbsorptionBreakdown {
  * Full breakdown of the neutron linear absorption coefficient for a structure
  * at a given wavelength: μ, per-element contributions, and any resonance-
  * absorber warnings. Throws if an element is missing from the cross-section
- * table (naming it).
+ * table (naming it), or if a site names an isotope the table does not hold
+ * (anything but ¹H and ²H: {@link crossSectionSpecies}).
  *
  *   μ [cm⁻¹] = Σ_j N_j·[σ_a,j(λ) + σ_coh,j + σ_incoh,j] [barn] / V [Å³]
  *

@@ -24,11 +24,9 @@
 import type { AtomSite, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 import type { MagneticModel, MagneticMoment } from "@/core/magnetic/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
-import { orthogonalizationMatrix } from "@/core/crystal/unitCell";
 import { adpForOperation, uEquivalent } from "@/core/crystal/adp";
-import { inverse, transpose } from "@/core/math/mat3";
-import { normalize } from "@/core/math/vec3";
-import type { Mat3, Vec3 } from "@/core/math/types";
+import { cartesianToCrystalComponents } from "@/core/magnetic/moment";
+import type { Vec3 } from "@/core/math/types";
 import { expandMagneticSupercell, magneticOrbitRepresentatives, momentAnchorPosition, type SupercellAtom } from "@/core/crystal/cellExpansion";
 import { magneticCellGroup, type MagneticCellGroup } from "@/core/magnetic/supercellGroup";
 import { identifyMagneticGroupAnySetting, type TransformedIdentification } from "@/core/magnetic/bnsOg";
@@ -303,20 +301,6 @@ export function structureToCif(structure: StructureModel, opts: CifExportOptions
   return parts.join("\n\n") + "\n";
 }
 
-/** Inverse of the (â, b̂, ĉ) direction matrix: Cartesian μ_B → crystal-axis μ_B. */
-function cartesianToCrystalComponents(cell: UnitCell, comps: Vec3): Vec3 {
-  const cols = transpose(orthogonalizationMatrix(cell));
-  const dirs: Mat3 = [normalize(cols[0]), normalize(cols[1]), normalize(cols[2])];
-  // dirs rows are â,b̂,ĉ; the matrix mapping crystal→cartesian has these as columns.
-  const m: Mat3 = transpose(dirs);
-  const inv = inverse(m);
-  return [
-    inv[0][0] * comps[0] + inv[0][1] * comps[1] + inv[0][2] * comps[2],
-    inv[1][0] * comps[0] + inv[1][1] * comps[1] + inv[1][2] * comps[2],
-    inv[2][0] * comps[0] + inv[2][1] * comps[1] + inv[2][2] * comps[2],
-  ];
-}
-
 /** Crystal-axis moment components (μ_B), converting from Cartesian if needed. */
 function momentCrystalComponents(cell: UnitCell, m: MagneticMoment): Vec3 {
   return m.frame === "cartesian" ? cartesianToCrystalComponents(cell, m.components) : m.components;
@@ -412,12 +396,12 @@ function magneticSymopBlock(structure: StructureModel, magnetic: MagneticModel, 
  * A position no parent operation reaches (a moment anchor stored off the orbit)
  * keeps the site's tensor as it is.
  */
-function orbitRow(base: AtomSite, label: string, position: Vec3, nuclearOps: readonly SymmetryOperation[]): AtomSite {
+function orbitRow(base: AtomSite, label: string, position: Vec3, nuclearOps: readonly SymmetryOperation[], cell: UnitCell): AtomSite {
   const op = nuclearOps.find((o) => applyOperation(o, base.position).every((x, i) => {
     const d = x - position[i]!;
     return Math.abs(d - Math.round(d)) < 1e-6;
   }));
-  return { ...base, label, position, ...(op ? { adp: adpForOperation(base.adp, op.rotation) } : {}) };
+  return { ...base, label, position, ...(op ? { adp: adpForOperation(base.adp, op.rotation, cell) } : {}) };
 }
 
 /**
@@ -453,7 +437,7 @@ function withOrbitSites(
     // Re-derived from the site as refined, so the exported orbit row sits where
     // the viewer draws it rather than where the model was first built.
     const position = momentAnchorPosition(nuclearOps, magneticOps, base.position, m.orbitIndex, m.position);
-    if (!extra.some((s) => s.label === label)) extra.push(orbitRow(base, label, position, nuclearOps));
+    if (!extra.some((s) => s.label === label)) extra.push(orbitRow(base, label, position, nuclearOps, structure.cell));
     return { ...m, siteLabel: label };
   });
   // Then the split orbits with no moment entry, site by site, after the rows
@@ -462,7 +446,7 @@ function withOrbitSites(
     magneticOrbitRepresentatives(nuclearOps, magneticOps, base.position).forEach((position, i) => {
       if (i === 0) return; // orbit 1 is the asymmetric-unit row itself
       const label = `${base.label}_o${i + 1}`;
-      if (!extra.some((s) => s.label === label)) extra.push(orbitRow(base, label, position, nuclearOps));
+      if (!extra.some((s) => s.label === label)) extra.push(orbitRow(base, label, position, nuclearOps, structure.cell));
     });
   }
   if (extra.length === 0) return { structure, magnetic };
