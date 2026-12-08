@@ -491,6 +491,18 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     handler: tools.refine_pdf_boxcar,
   },
   {
+    name: "estimate_correlation_length",
+    title: "Correlation length from the misfit (PDF)",
+    description: "How far a local distortion reaches, from the residual of an AVERAGE-model fit to G(r) (refine_pdf's `residual`, the whole window fitted in the average group). No refinement: |G_obs − G_calc| is integrated in a fixed-width box slid across r, and y = a·exp(−r_b/ξ) + bk is fitted to the box integrals against the box center r_b (unweighted least squares, a, bk ≥ 0). Where the local structure departs from the average one the misfit is large at low r and falls to the floor bk beyond the distance over which the departure is correlated: ξ is that length. `integral` is ∫|ΔG| dr in Å⁻¹. Returns the boxes, `fit` (ξ, a, bk with esds from the residual variance, as scipy's curve_fit gives them), or `issue` when no ξ can be read (a misfit that does not fall with r), and `warnings` on how far to trust ξ: a misfit that has not levelled off inside the range (ξ over a third of the box centers' span), ξ shorter than two steps, and overlapping boxes, whose shared points make the esd an understatement. The range must lie where the model was calculated (refine_pdf's fit window, the default).",
+    inputSchema: {
+      residual: z.object({ r: z.array(z.number()), gObs: z.array(z.number()), gCalc: z.array(z.number()) }).describe("From refine_pdf: its residual, of the average model fitted over the whole window"),
+      range: z.object({ min: z.number(), max: z.number() }).optional().describe("r span to box (A); default: where the residual has a calculated G(r) — the window refine_pdf fitted"),
+      width: z.number().positive().optional().describe("Box width (A), default 5"),
+      step: z.number().positive().optional().describe("Advance between boxes (A), default 2.5 (half the width)"),
+    },
+    handler: tools.estimate_correlation_length,
+  },
+  {
     name: "build_mpdf_model",
     title: "Build magnetic-PDF parameter set",
     description: "Build the magnetic-PDF (mPDF) parameter set: the nuclear PDF rows (scale seeded from the nuclear curve) plus the four mPDF rows — ordered scale, paramagnetic scale, magnetic peak σ, and the short-range-order correlation length ξ — and the symmetry-allowed moment modes from build_magnetic_model. The mPDF rows start FIXED because `mpdfOrdScale` is degenerate with the moment magnitude; free the moments OR the ordered scale, not both. Feed `parameters`/`bindings`/`magnetic` to refine_mpdf. COMMENSURATE k ONLY (every component a rational with denominator ≤ 12): an incommensurate k has no periodic spin box and is REJECTED, not approximated. CHECK `warnings`: non-neutron data, an empty spin field, and any site with no displacement parameter (B_iso = 0) all make the result meaningless.",

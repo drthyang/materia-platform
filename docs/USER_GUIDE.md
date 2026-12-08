@@ -911,6 +911,26 @@ The scan itself changes neither the fit window nor the parameters, whatever
 the tab's range and starting point. With
 **both**, **The two directions agree** means the drift is in the data.
 
+#### Correlation length
+
+The Boxcar view's **Correlation length** toggle reads how far a local
+distortion reaches from the misfit the average model leaves. Nothing is
+refined.
+
+1. Refine the average model over the whole window (for example 2–100 Å).
+2. In the **Boxcar** view, click **Correlation length**. Set the **Range**
+   inside the fit window, and the box **width** and **step**. The range and
+   width are shared with the scan. The step is this view's own: 2.5 Å, half
+   the default 5 Å box, until you change it; the scan keeps its own.
+3. Each box's |G_obs − G_calc| is integrated (∫|ΔG| dr, Å⁻¹), and
+   y = a·exp(−r_b/ξ) + bk is fitted to the integrals against the box centre
+   r_b. The view shows ξ ± esd, a and bk, the boxes with the fitted curve, and
+   any caution: a misfit that has not levelled off inside the range, ξ shorter
+   than two steps, and overlapping boxes, whose shared points make the esd an
+   understatement. **Export CSV** saves the boxes and the fit.
+
+ξ follows the fit on screen. Once you open the view, the report carries ξ.
+
 ### Magnetic PDF
 
 1. Refine the nuclear PDF; a magnetic PDF needs neutron data and one phase.

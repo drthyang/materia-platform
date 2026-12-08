@@ -301,6 +301,29 @@ export interface ReportBoxcar {
   readonly decimals: number;
 }
 
+/**
+ * The correlation length ξ of the misfit (PDF): |G_obs − G_calc| of the fit
+ * integrated in a box slid across r, and y = a·exp(−r_b/ξ) + bk fitted to it
+ * (core/workflow/pdfCorrelationLength.ts). Read from the fit in the report.
+ */
+export interface ReportCorrelationLength {
+  /** Box width and step (Å), and the r range the boxes span. */
+  readonly width: number;
+  readonly step: number;
+  readonly range: readonly [number, number];
+  readonly boxes: number;
+  /** The fit, or null when no ξ could be read (then `issue` says why). */
+  readonly fit: {
+    readonly xi: number;
+    readonly amplitude: number;
+    readonly floor: number;
+    readonly esd: { readonly xi: number; readonly amplitude: number; readonly floor: number };
+  } | null;
+  readonly issue: string | null;
+  /** How far to trust ξ, one line each. */
+  readonly warnings: readonly string[];
+}
+
 export interface ReportInput {
   readonly technique: ReportTechnique;
   /** The material / structure name. */
@@ -322,6 +345,8 @@ export interface ReportInput {
   readonly figure?: ReportFigure | null;
   /** The last boxcar scan of this model (PDF), when one was run. */
   readonly boxcar?: ReportBoxcar | null;
+  /** The correlation length of the fit's misfit (PDF), once estimated. */
+  readonly correlationLength?: ReportCorrelationLength | null;
   /** The distortion-mode amplitudes, when positions refine as modes (PDF). */
   readonly modes?: ReportModes | null;
   /** Every parameter of the model, with esds merged in where the fit gave one. */
@@ -557,6 +582,18 @@ export function covalentBondRows(bonds: readonly ReportBond[]): { site: string; 
 /** How the scan was run, under its table. */
 export function boxcarNote(b: ReportBoxcar): string {
   return `${b.rows.length} boxes of ${fixed(b.width, 2)} Å, each refining ${b.free.join(", ")} from the previous box's values. A value that drifts with r, or an Rw that rises at low r, is a local structure the average model lacks. No esds per box.`;
+}
+
+/** How ξ was read, under its line. */
+export function correlationLengthNote(x: ReportCorrelationLength): string {
+  return `|G_obs − G_calc| of this fit, integrated in ${x.boxes} boxes of ${fixed(x.width, 2)} Å every ${fixed(x.step, 2)} Å across ${fixed(x.range[0], 2)}–${fixed(x.range[1], 2)} Å, then y = a·exp(−r_b/ξ) + bk fitted to the box integrals against the box centre r_b (unweighted). The misfit of the average model falls with r as far as the local distortion is correlated; ξ is that length. The esds treat the box integrals as independent.`;
+}
+
+/** ξ in one line: "ξ = 27(4) Å · a = 0.87(5) Å⁻¹ · bk = 0.12(3) Å⁻¹" (IUCr esds), or why there is none. */
+export function correlationLengthLine(x: ReportCorrelationLength): string {
+  if (!x.fit) return `No correlation length: ${x.issue ?? "the misfit gave none."}`;
+  const f = x.fit;
+  return `ξ = ${formatWithEsd(f.xi, f.esd.xi, 2)} Å · a = ${formatWithEsd(f.amplitude, f.esd.amplitude, 4)} Å⁻¹ · bk = ${formatWithEsd(f.floor, f.esd.floor, 4)} Å⁻¹`;
 }
 
 /** How the convergence of a posterior run reads. */
@@ -903,6 +940,12 @@ ${table([{ head: "Mode", cls: "lbl" }, { head: "A (Å)", num: true }, { head: "A
 <p class="note">${esc(modesNote(m))}</p>`;
 }
 
+function correlationLengthHtml(x: ReportCorrelationLength): string {
+  return `<h3 id="xi">Correlation length of the local misfit</h3>
+<p>${esc(correlationLengthLine(x))}</p>
+<p class="note">${esc(correlationLengthNote(x))}${x.warnings.length ? ` ${esc(x.warnings.join(" "))}` : ""}</p>`;
+}
+
 function boxcarHtml(b: ReportBoxcar): string {
   const rows = b.rows.map((row) => [`${fixed(row.r[0], 2)}–${fixed(row.r[1], 2)}`, fixed(100 * row.rw, 2), ...row.values.map((v) => (Number.isFinite(v) ? fixed(v, b.decimals) : "—"))]);
   return `<h3 id="local">Local versus average: boxcar scan</h3>
@@ -1244,6 +1287,7 @@ export function reportHtml(input: ReportInput): string {
     otherValuesHtml(input.parameters, input.technique),
     input.modes ? modesHtml(input.modes) : "",
     input.boxcar ? boxcarHtml(input.boxcar) : "",
+    input.correlationLength ? correlationLengthHtml(input.correlationLength) : "",
   ].filter(Boolean).join("\n");
   const free = input.parameters.filter((p) => !p.fixed && !p.expression).length;
   const appendix = [

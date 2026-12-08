@@ -225,6 +225,22 @@ Practical rules:
   those are the boxes furthest from their pass's starting point.
 - Cost is not flat in r: pair enumeration reaches the box's UPPER edge, so a
   5 Å box at r = 45 Å still enumerates every pair out to ~51 Å.
+- Correlation length from the misfit (no refinement per box): fit the AVERAGE
+  model over the whole window, integrate |G_obs − G_calc| in each box, and fit
+  y(r_b) = a·exp(−r_b/ξ) + bk to the box integrals against the box centre r_b.
+  The average model misfits where the local structure departs from it, so the
+  integral falls with r to a floor bk (noise, the model's own limits); ξ is
+  how far the departure is correlated. A box only rescales an exponential
+  (∫ over a box of e^(−r/ξ) is e^(−r_b/ξ)·2ξ·sinh(w/2ξ)), so the box width does
+  not bias ξ. Read ξ only when the misfit levels off well inside the range
+  (ξ under about a third of the box centres' span) and ξ spans several steps.
+  Overlapping boxes share points, so the unweighted fit's esd understates the
+  uncertainty. Part of the decay is not structural: the Q_damp envelope and
+  the peak broadening damp the whole signal with r, the misfit with it. So ξ
+  is the decay length of the misfit, best compared between fits of the same
+  data on the same instrument.
+  MATERIA: the Boxcar view's Correlation length, the Agent's
+  correlation_length, MCP estimate_correlation_length.
 ```
 
 ## 7. References

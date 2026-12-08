@@ -711,6 +711,9 @@ function checkPdfWorkspace(ws: Rec, path: string, ctx: PhaseContext): void {
       });
       return x;
     });
+    // ξ estimated on the tab, and the ξ view's own step (absent in older files).
+    opt(plan.xi, `${path}.boxcar.plan.xi`, bool);
+    opt(plan.xiStep, `${path}.boxcar.plan.xiStep`, num);
     opt(b.lastRun, `${path}.boxcar.lastRun`, checkBoxcarRun);
   }
 }

@@ -1729,6 +1729,37 @@ PDF page only. The way to answer whether the local structure differs from the av
 }
 ```
 
+### correlation_length
+
+PDF page only. How far a local distortion reaches: ξ from the misfit of the fit on screen (the Boxcar view's Correlation length). No refinement: |G_obs − G_calc| is integrated in a box slid across the fit window and y = a·exp(−r_b/ξ) + bk fitted to it. Fit the average model over the whole window first. Returns the boxes, ξ, a and bk with esds, and `warnings` — or `issue` when the misfit does not fall with r.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "width": {
+      "description": "Box width in Å (default 5)",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "step": {
+      "description": "Advance between boxes in Å (default 2.5)",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "min": {
+      "description": "Lower r in Å (default: the fit window's)",
+      "type": "number"
+    },
+    "max": {
+      "description": "Upper r in Å (default: the fit window's)",
+      "type": "number"
+    }
+  },
+  "additionalProperties": false
+}
+```
+
 ### list_subgroups
 
 PDF page only. The Subgroups view's list: the subgroups of the loaded structure's group whose cell fits the supercell `bound`, high to low symmetry, one row per name, cell and domains. Each row: `id` (for lower_symmetry), name, cell, domains, the irreps that reach it with their directions (`coupled`: no single irrep does), mode count, and `variants` when several classes share it (`id` is the default's). `strainOnly` rows move no atom. With `listing` the result is partial: call again.
