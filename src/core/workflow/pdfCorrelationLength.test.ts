@@ -4,7 +4,7 @@ import { boxcarWindows } from "@/core/workflow/pdfBoxcar";
 import { correlationLengthEstimate, diffBoxes, expDecayAt, fitExpDecay, type ResidualCurve } from "@/core/workflow/pdfCorrelationLength";
 
 /** A residual curve on a uniform grid whose |G_obs − G_calc| is `diff(r)`, on a model that is not zero. */
-function curveWith(diff: (r: number) => number, rMin: number, rMax: number, dr = 0.01): ResidualCurve {
+function curveWith(diff: (r: number) => number, rMin: number, rMax: number, dr = 0.01): ResidualCurve & { x: number[]; yObs: number[]; yCalc: number[] } {
   const n = Math.round((rMax - rMin) / dr) + 1;
   const x = Array.from({ length: n }, (_, i) => +(rMin + i * dr).toFixed(6));
   const yCalc = x.map((r) => 2 + Math.sin(3 * r));
@@ -110,6 +110,114 @@ describe("correlationLengthEstimate", () => {
   });
 });
 
+/** A seeded standard normal (mulberry32 and Box–Muller): the Monte Carlo below repeats exactly. */
+function gaussian(seed: number): () => number {
+  let a = seed >>> 0;
+  const uniform = (): number => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return () => Math.sqrt(-2 * Math.log(1 - uniform())) * Math.cos(2 * Math.PI * uniform());
+}
+
+describe("error bars from the data's σ(G)", () => {
+  const decay = (r: number): number => 0.3 * Math.exp(-r / 12) + 0.05;
+  const plan = { range: { min: 2, max: 40 }, width: 5, step: 2.5 };
+
+  it("is σ_box = Δr·√(Σσ²)·√(N/N_ind), N_ind = min(N, w·Qmax/π)", () => {
+    const base = curveWith(decay, 2, 40);
+    const curve = { ...base, sigma: base.x.map(() => 0.004) };
+    // 501 points of 0.01 Å per 5 Å box; at Qmax 25 Å⁻¹, 5·25/π = 39.79 independent points.
+    const withQ = correlationLengthEstimate(curve, { ...plan, qmax: 25 });
+    for (const b of withQ.boxes) {
+      expect(b.points).toBe(501);
+      expect(b.esd).toBeCloseTo(0.01 * Math.sqrt(501 * 0.004 ** 2) * Math.sqrt(501 / ((5 * 25) / Math.PI)), 12);
+    }
+    expect(withQ.errorBars).toMatch(/about 40 independent points per 5 Å box at Qmax 25 Å⁻¹/);
+    // No Qmax: the points count as independent, and the caption says the bars understate.
+    const noQ = correlationLengthEstimate(curve, plan);
+    for (const b of noQ.boxes) expect(b.esd).toBeCloseTo(0.01 * Math.sqrt(501) * 0.004, 12);
+    expect(noQ.errorBars).toMatch(/as if its points were independent .* understate/);
+    // A grid coarser than π/Qmax: every point is independent already (N_ind = N).
+    const coarse = curveWith(decay, 2, 40, 0.5);
+    const coarseQ = correlationLengthEstimate({ ...coarse, sigma: coarse.x.map(() => 0.004) }, { ...plan, qmax: 25 });
+    expect(coarseQ.boxes[0]!.points).toBe(11);
+    expect(coarseQ.boxes[0]!.esd).toBeCloseTo(0.5 * Math.sqrt(11) * 0.004, 12);
+  });
+
+  it("is the spread of the box integral under the data's noise (Monte Carlo)", () => {
+    // A misfit that keeps its sign (ΔG = 1 ≫ σ), noise σ = 0.01 on G_obs, one 5 Å box of 501 points.
+    const n = 501;
+    const x = Array.from({ length: n }, (_, i) => +(10 + i * 0.01).toFixed(6));
+    const window = [{ min: 10, max: 15, center: 12.5 }];
+    const spread = (noiseOf: (next: () => number) => number[]): number => {
+      const next = gaussian(7);
+      const draws = Array.from({ length: 2000 }, () => {
+        const noise = noiseOf(next);
+        return diffBoxes({ x, yCalc: x.map(() => 1), yObs: x.map((_, i) => 2 + noise[i]!) }, window)[0]!.integral;
+      });
+      const mean = draws.reduce((s, v) => s + v, 0) / draws.length;
+      return Math.sqrt(draws.reduce((s, v) => s + (v - mean) ** 2, 0) / (draws.length - 1));
+    };
+    const sigma = x.map(() => 0.01);
+    // Independent points: no Qmax.
+    const independent = diffBoxes({ x, yCalc: x.map(() => 1), yObs: x.map(() => 2), sigma }, window)[0]!.esd!;
+    expect(spread((next) => x.map(() => 0.01 * next())) / independent).toBeCloseTo(1, 1);
+    // Points correlated in blocks of 10 (one noise value per block): N_ind = 50.1, set through Qmax.
+    const correlated = diffBoxes({ x, yCalc: x.map(() => 1), yObs: x.map(() => 2), sigma }, window, (50.1 * Math.PI) / 5)[0]!.esd!;
+    expect(correlated / independent).toBeCloseTo(Math.sqrt(10), 2);
+    const blocked = (next: () => number): number[] => {
+      const blocks = Array.from({ length: Math.ceil(n / 10) }, () => 0.01 * next());
+      return x.map((_, i) => blocks[Math.floor(i / 10)]!);
+    };
+    expect(spread(blocked) / correlated).toBeCloseTo(1, 1);
+  });
+
+  it("draws none without σ on every point, and leaves the fit as it was", () => {
+    const base = curveWith(decay, 2, 40);
+    const none = correlationLengthEstimate(base, { ...plan, qmax: 25 });
+    expect(none.boxes.every((b) => b.esd === undefined)).toBe(true);
+    expect(none.errorBars).toMatch(/^No error bars: the G\(r\) carries no σ/);
+    // One point without σ: no box gets a bar (bars on some boxes only would read as a pattern in r).
+    const holed = correlationLengthEstimate({ ...base, sigma: base.x.map((r) => (Math.abs(r - 30) < 1e-9 ? Number.NaN : 0.004)) }, { ...plan, qmax: 25 });
+    expect(holed.boxes.every((b) => b.esd === undefined)).toBe(true);
+    // The fit is unweighted: σ changes the bars, never ξ.
+    const barred = correlationLengthEstimate({ ...base, sigma: base.x.map((r) => 0.001 + 0.01 * r) }, { ...plan, qmax: 25 });
+    expect(barred.boxes.every((b) => b.esd !== undefined)).toBe(true);
+    expect(barred.fit).toEqual(none.fit);
+  });
+});
+
+describe("the signal check: does the misfit decay faster than the data's own amplitude?", () => {
+  /** G_calc with an envelope env(r) on an oscillation, and G_obs off it by `misfit(r, gCalc)` with alternating sign. */
+  function enveloped(env: (r: number) => number, misfit: (r: number, gCalc: number) => number): ResidualCurve {
+    const x = Array.from({ length: 7801 }, (_, i) => +(2 + i * 0.01).toFixed(6));
+    const yCalc = x.map((r) => 2 * env(r) * Math.sin(3 * r));
+    return { x, yCalc, yObs: x.map((r, i) => yCalc[i]! + (i % 2 ? 1 : -1) * misfit(r, yCalc[i]!)) };
+  }
+  const plan = { range: { min: 2, max: 80 }, width: 5, step: 2.5 };
+
+  it("passes a misfit that dies away well inside a slowly falling signal", () => {
+    const e = correlationLengthEstimate(enveloped((r) => Math.exp(-r / 60), (r) => 0.3 * Math.exp(-r / 8) + 0.01), plan);
+    expect(e.fit!.xi).toBeCloseTo(8, 1);
+    expect(e.signal!.xi).toBeGreaterThan(40);
+    expect(e.warnings.join(" ")).not.toMatch(/not clearly shorter/);
+    // Each box's signal is ∫|G_obs| dr over the same points.
+    const b = e.boxes[3]!;
+    expect(b.signal).toBeGreaterThan(b.integral);
+  });
+
+  it("warns when the misfit is a fixed share of the signal: its decay is the signal's", () => {
+    // |ΔG| = 10 % of |G_calc| at every r: no local structure, the envelope alone.
+    const e = correlationLengthEstimate(enveloped((r) => Math.exp(-r / 15), (_r, g) => 0.1 * Math.abs(g)), plan);
+    expect(e.fit!.xi).toBeCloseTo(e.signal!.xi, 0);
+    expect(e.warnings.join(" ")).toMatch(/The data's own amplitude falls over ξ_signal = 1\d\.\d+ ± [\d.]+ Å .* not clearly shorter: it may measure the fading signal/);
+  });
+});
+
 /**
  * The published value: the owner's CoFeSn 100 K X-ray PDF (JACS), the P6/mmm fit
  * over 2.41–100 Å exported by PDFgui (r, Gtrunc, Gdiff, Gcalc), 5 Å boxes every
@@ -130,8 +238,15 @@ describe.skipIf(!JACS_FIT || !existsSync(JACS_FIT))("correlation length: the pub
     const f = fitExpDecay(boxes.map((b) => b.center), boxes.map((b) => b.integral)).fit!;
     expect(boxes).toHaveLength(37);
     expect(f.xi).toBeCloseTo(26.27, 2);
+    // The signal check on the same boxes: ∫|G_obs| dr falls over 25.10 ± 2.45 Å (scipy's curve_fit with the
+    // script's bounds gives the same; unbounded, it reaches 30.2 Å only with a floor of −76, an impossible
+    // negative integral of |G|). The misfit's 26.3 Å is not shorter: the published decay is the signal's own.
+    const signal = fitExpDecay(boxes.map((b) => b.center), boxes.map((b) => b.signal)).fit!;
+    expect(signal.xi).toBeCloseTo(25.1, 1);
+    expect(signal.floor).toBe(0);
     const plan = correlationLengthEstimate(curve, { range: { min: rMin, max: rMax }, width: 5, step: 2.5 });
     expect(plan.boxes).toHaveLength(38);
     expect(Math.abs(plan.fit!.xi - 26.27)).toBeLessThan(plan.fit!.esd.xi);
+    expect(plan.warnings.join(" ")).toMatch(/ξ_signal = 25\.1 ± 2\.3 Å .* not clearly shorter/);
   });
 });

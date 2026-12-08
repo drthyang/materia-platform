@@ -6,11 +6,14 @@ import { validateSnapshot } from "@/core/project/validate";
 import { reportHtml } from "@/core/export/report";
 import { reportMarkdown } from "@/core/export/reportMarkdown";
 import type { RefinementResult } from "@/core/refinement/types";
+import type { PdfPattern } from "@/core/diffraction/types";
+import { estimate_correlation_length } from "@/mcp/tools";
+import { pageView } from "@/app/pdfPage";
 
 /** The GaTa₄Se₈ demo at its refined values over 1.5–28 Å, with a converged result that describes them. */
-function fittedDemo(): PdfPageModel {
+function fittedDemo(pattern?: PdfPattern): PdfPageModel {
   const demo = gata4se8PdfExample();
-  const m = pdfPage(demo.structure, demo.pattern, { preset: { values: demo.refinedParams, fitRange: demo.fitRange } });
+  const m = pdfPage(demo.structure, pattern ?? demo.pattern, { preset: { values: demo.refinedParams, fitRange: demo.fitRange } });
   const result: RefinementResult = {
     status: "converged",
     parameters: Object.fromEntries(m.params.map((p) => [p.id, p.value])),
@@ -96,5 +99,48 @@ describe("the Agent's correlation_length", () => {
     // A range past the window is the call's to fix.
     const past = await ex.run("correlation_length", { max: 40 });
     expect(past.text).toMatch(/inside the fit window/);
+  });
+});
+
+describe("the ξ view's error bars on the page and in the tools", () => {
+  const demo = gata4se8PdfExample();
+  // The demo's G(r) has no dG column; give every point σ = 0.002 Å⁻² (its Qmax, 27 Å⁻¹, is in the file).
+  const withSigma: PdfPattern = { ...demo.pattern, points: demo.pattern.points.map((p) => ({ ...p, sigma: 0.002 })) };
+
+  it("has none on the demo, which carries no σ, and says so", () => {
+    const e = correlationLengthOf(fittedDemo()).estimate!;
+    expect(e.boxes.every((b) => b.esd === undefined)).toBe(true);
+    expect(e.errorBars).toMatch(/^No error bars/);
+  });
+
+  it("has them from the data's σ and Qmax, and the same ξ as without", () => {
+    expect(demo.pattern.qmax).toBe(27);
+    const barred = correlationLengthOf(fittedDemo(withSigma)).estimate!;
+    // 5 Å · 27 Å⁻¹ / π = 43 independent points per box.
+    expect(barred.errorBars).toMatch(/about 43 independent points per 5 Å box at Qmax 27 Å⁻¹/);
+    for (const b of barred.boxes) expect(b.esd).toBeCloseTo(0.01 * Math.sqrt(b.points * 0.002 ** 2) * Math.sqrt(b.points / ((5 * 27) / Math.PI)), 12);
+    expect(barred.fit).toEqual(correlationLengthOf(fittedDemo()).estimate!.fit);
+  });
+
+  it("are in the Agent's answer, box by box, with the caption", async () => {
+    const { port } = pdfPort({ page: fittedDemo(withSigma) });
+    const { ex } = executor(fakeHost(port).host, true);
+    const data = JSON.parse((await ex.run("correlation_length", {})).text) as { boxes: { esd?: number }[]; errorBars: string };
+    expect(data.boxes.every((b) => typeof b.esd === "number" && b.esd > 0)).toBe(true);
+    expect(data.errorBars).toMatch(/^Error bars: the data's σ\(G\)/);
+  });
+
+  it("are in MCP's answer when the pattern is passed, and not without it", () => {
+    const m = fittedDemo(withSigma);
+    const curves = pageView(m).curves;
+    const residual = { r: [...curves.x], gObs: [...curves.yObs], gCalc: [...curves.yCalc] };
+    const barred = estimate_correlation_length({ residual, pattern: withSigma });
+    expect(barred.boxes.every((b) => b.esd !== undefined)).toBe(true);
+    expect(barred.boxes[0]!.esd).toBeCloseTo(correlationLengthOf(m).estimate!.boxes[0]!.esd!, 12);
+    // Each box also carries the data's own amplitude, ∫|G_obs| dr, for the signal check.
+    expect(barred.boxes.every((b) => b.signal > b.integral)).toBe(true);
+    const bare = estimate_correlation_length({ residual });
+    expect(bare.boxes.every((b) => b.esd === undefined)).toBe(true);
+    expect(bare.errorBars).toMatch(/^No error bars/);
   });
 });

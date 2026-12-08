@@ -123,7 +123,9 @@ their CoFeSn study). Fit the average model over the whole window first, then
 |G_obs − G_calc| integrated in 5 Å boxes every 2.5 Å, and a·exp(−r_b/ξ) + bk fitted to the
 box integrals. Nothing refines per box. ξ is how far the departure from the average is
 correlated. Report it with the box plan and the window, and heed its warnings: a misfit
-that has not levelled off inside the range gives no ξ to quote.
+that has not levelled off inside the range gives no ξ to quote. Check ξ against the
+signal's own decay (`signal`, the same fit to each box's ∫|G_obs| dr): a ξ not clearly
+shorter may be the fading signal (Q_damp, peak broadening), not a local structure.
 
 ## The symmetry, last
 
