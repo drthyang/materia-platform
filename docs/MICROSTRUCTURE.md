@@ -93,6 +93,13 @@ the angle between the reflection and t
   isotropic Scherrer term.
 - `uniaxialSizeDimensions` converts X⊥ and X∥ into two sizes with the Scherrer
   relation (§2).
+- A powder line is a whole Laue family. Its members share |cosψ| only when the
+  Laue group keeps the axis (c of a tetragonal, hexagonal or trigonal cell, any
+  axis of an orthorhombic one). Where they do not — a cubic phase: of {100}'s
+  six members two lie along [001] and four across it — the line is drawn as
+  its sub-families, each with its share of the intensity and its own width
+  (`placePeaks`, for this size and for the uniaxial strain of §5;
+  [uniaxialFamily.test.ts](../src/core/workflow/uniaxialFamily.test.ts)).
 - Checked: the cos²ψ limits, the isotropic reduction, and needle versus platelet
   broadening ([anisoSize.test.ts](../src/core/diffraction/anisoSize.test.ts)).
   The pipeline test (§6) checks only emission and a finite pattern.

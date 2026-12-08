@@ -67,6 +67,16 @@ export function isUserTie(p: RefinementParameter): boolean {
   return p.group === USER_TIE_GROUP && !!p.expression;
 }
 
+/**
+ * Whether a row refines: free, and not tied. A tied row takes its value from
+ * its tie on every evaluation (`resolveTies`), whatever its `fixed` flag says:
+ * counted as free it would be a column of zeros in the Jacobian and one degree
+ * of freedom too few in χ²/dof and every esd.
+ */
+export function refines(p: Pick<RefinementParameter, "fixed" | "expression">): boolean {
+  return !p.fixed && !p.expression;
+}
+
 /** The parameter ids a tie expression reads. */
 export function tieReferences(expression: string): string[] {
   const tie = parseTie(expression);
@@ -159,7 +169,8 @@ export function esdsWithTies(params: readonly RefinementParameter[], result: Ref
  * Grouped (equal-value) refinement (Phase 8): within each named group the first
  * member is the free "leader" and the rest are tied equal to it. Returns a new
  * parameter list with tie expressions applied, so only one value per group is
- * refined (e.g. equal occupancies or equal displacement parameters).
+ * refined (e.g. equal occupancies or equal displacement parameters). A follower
+ * is held fixed, as every tied row is ({@link refines}).
  */
 export function applyEqualValueGroups(
   params: readonly RefinementParameter[],
@@ -172,7 +183,7 @@ export function applyEqualValueGroups(
     if (!p.group) return { ...p };
     const leader = leaders.get(p.group)!;
     if (p.id === leader) return { ...p };
-    return { ...p, expression: `= ${leader}` };
+    return { ...p, fixed: true, expression: `= ${leader}` };
   });
 }
 

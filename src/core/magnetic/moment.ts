@@ -51,6 +51,23 @@ export function crystalComponentsToCartesian(cell: UnitCell, comps: Vec3): Vec3 
 }
 
 /**
+ * Inverse of {@link crystalComponentsToCartesian}: Cartesian μ_B → crystal-axis
+ * components (μ_B along â, b̂, ĉ).
+ */
+export function cartesianToCrystalComponents(cell: UnitCell, comps: Vec3): Vec3 {
+  const cols = transpose(orthogonalizationMatrix(cell));
+  const dirs: Mat3 = [normalize(cols[0]), normalize(cols[1]), normalize(cols[2])];
+  // dirs rows are â,b̂,ĉ; the matrix mapping crystal→cartesian has these as columns.
+  const m: Mat3 = transpose(dirs);
+  const inv = inverse(m);
+  return [
+    inv[0][0] * comps[0] + inv[0][1] * comps[1] + inv[0][2] * comps[2],
+    inv[1][0] * comps[0] + inv[1][1] * comps[1] + inv[1][2] * comps[2],
+    inv[2][0] * comps[0] + inv[2][1] * comps[1] + inv[2][2] * comps[2],
+  ];
+}
+
+/**
  * Moment vector in the Cartesian frame (μ_B).
  *  - "cartesian": components are already Cartesian.
  *  - "crystallographic": components are along the normalized direct lattice

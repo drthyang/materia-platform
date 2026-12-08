@@ -220,16 +220,17 @@ export function powderReflectionObsCalc(
     const mags: Component[] = [];
     // Each line's |F_M⊥|² summed over its family's members, as the powder pattern has it.
     const mag = magneticDRange(pattern, appliedPrimary);
-    for (const s of satelliteIntensities(appliedPrimary.model, appliedMag, mag.dMin, mag.dMax)) {
-      const lp = lorentzPolarization(pattern.radiation, s.d);
+    // As `unitMagneticIntensities` (magneticPowder.ts) forms them: the sample's
+    // texture per family member, the Lorentz factor or none.
+    for (const s of satelliteIntensities(appliedPrimary.model, appliedMag, mag.dMin, mag.dMax, appliedPrimary.po)) {
+      const lp = applyLorentz ? lorentzPolarization(pattern.radiation, s.d) : 1;
       mags.push({
         kind: "magnetic", h: s.h, k: s.k, l: s.l, d: s.d,
         iCalc: magScale * lp * s.squared,
-        // No hkl here on purpose: the real magnetic satellites in
-        // `buildCombinedPeaks` are also placed without hkl (no anisotropic
-        // strain on satellites), so the decomposition must match that to stay
-        // on the F_obs = F_calc line.
-        sub: placePeaks(pattern, appliedPrimary, [{ d: s.d, intensity: 1 }]),
+        // With its index, as `buildCombinedPeaks` places the real satellite:
+        // the sub-peak then carries the same hkl-dependent broadening, and
+        // the decomposition stays on the F_obs = F_calc line.
+        sub: placePeaks(pattern, appliedPrimary, [{ d: s.d, intensity: 1, h: s.h, k: s.k, l: s.l }]),
         phaseIndex: 0, phaseId: "magnetic", phaseLabel: "magnetic",
       });
     }

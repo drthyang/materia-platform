@@ -348,8 +348,17 @@ converged values and esds against the f64 fit:
 On the NOMAD columns the error falls as 1/h (22 %, 1.8 %, 0.12 % at h, 10h,
 100h), the signature of round-off, while the f64 column does not move. So a
 time-of-flight fit no longer takes the kernel (`workers/gpuScope.ts`). A
-constant-wavelength fit still does by default, with these errors; the header's
-GPU chip turns it off.
+constant-wavelength fit still does by default; the header's GPU chip turns it
+off.
+
+Since 2026-12-08 a fit on the kernel differences its B_iso, U and occupancy
+columns over a step of 5e-3·|p| in place of 1e-5·|p|
+(`workers/gpuScope.ts` `GPU_DIFFERENCE_STEPS`). By the 1/h law above that
+takes the B_iso column errors of the table to a few parts in 10⁴; the table's
+cases have not been measured again in the browser with the wider step, so its
+numbers stand as the record of the narrow one. In node,
+`core/refinement/engine.test.ts` rounds a model's |F|² to f32 and checks the
+esd against the f64 fit with both steps.
 
 ## Researcher rounds
 

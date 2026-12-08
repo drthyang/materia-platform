@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { TOOL_REGISTRY } from "@/mcp/registry";
-import { createMateriaServer, defaultRoots } from "@/mcp/host";
+import { createMateriaServer, defaultRoots, withFree } from "@/mcp/host";
 import { RefStore, buildView, isRef, resolveRefs } from "@/mcp/refs";
 import { build_refinement, parse_powder_data, parse_structure, refine_powder } from "@/mcp/tools";
 import { MN3GA_CIF } from "@/examples/mn3ga";
@@ -274,5 +274,19 @@ describe("MCP host — an LLM-sized powder loop over a real client", () => {
     await expect(call("refine_powder", {
       structure: s.structure, pattern: p.pattern, instrument: TOF, parameters: b.parameters, bindings: b.bindings, profile: b.profile, free: ["scael"],
     })).rejects.toThrow(/free: nothing matches "scael"\. Parameter ids: scale/);
+  });
+});
+
+describe("`free` and tied rows", () => {
+  it("a tied row stays held when a glob catches it: its value follows its tie", () => {
+    const out = withFree({
+      parameters: [
+        { id: "occ_A", fixed: true },
+        { id: "occ_B", fixed: true, expression: "= -1*occ_A+1" },
+        { id: "scale", fixed: false },
+      ],
+      free: ["occ_*"],
+    }) as { parameters: { id: string; fixed: boolean }[] };
+    expect(out.parameters.map((p) => [p.id, p.fixed])).toEqual([["occ_A", false], ["occ_B", true], ["scale", true]]);
   });
 });

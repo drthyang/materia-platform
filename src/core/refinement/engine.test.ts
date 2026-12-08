@@ -563,6 +563,36 @@ describe("constraints", () => {
     const resolved = resolveTies(grouped, { b1: 0.7, b2: 0.9, b3: 0.2, scale: 1 });
     expect(resolved.b2).toBe(0.7);
     expect(resolved.b3).toBe(0.7);
+    // A follower is held, as every tied row is; the leader refines.
+    expect(grouped.map((p) => p.fixed)).toEqual([false, true, true, false]);
+  });
+
+  it("a tied row never refines, whatever its `fixed` flag: the same fit and esds, no dead column, no lost degree of freedom", () => {
+    const xs = [1, 2, 3, 4, 5, 6];
+    const noise = [0.02, -0.03, 0.01, 0.04, -0.02, 0.01];
+    const observations = Float64Array.from(xs.map((x, i) => 2 * x + 0.1 * x * x + noise[i]!));
+    const make = (fixed: boolean): RefinementProblem => {
+      const parameters: RefinementParameter[] = [
+        { id: "a", label: "a", kind: "twinFraction", value: 1.5, initialValue: 1.5, fixed: false },
+        { id: "b", label: "b", kind: "twinFraction", value: 9, initialValue: 9, fixed, expression: "= 0.05*a" },
+      ];
+      return {
+        parameters, observations, weights: Float64Array.from(xs.map(() => 1)),
+        calculate: (values) => {
+          const r = resolveTies(parameters, values);
+          return Float64Array.from(xs.map((x) => r.a! * x + r.b! * x * x));
+        },
+      };
+    };
+    const held = refine(make(true), { maxIterations: 50 });
+    const loose = refine(make(false), { maxIterations: 50 });
+    expect(held.status).toBe("converged");
+    expect(loose.parameters).toEqual(held.parameters);
+    expect(loose.parameters.b).toBe(0.05 * loose.parameters.a!);
+    expect(loose.esd).toEqual(held.esd);
+    expect(Object.keys(loose.esd)).toEqual(["a"]); // one refined parameter: dof = 6 − 1
+    expect(loose.agreement).toEqual(held.agreement);
+    expect(loose.diagnostics?.singularParameterIds ?? []).toEqual([]);
   });
 });
 
@@ -838,5 +868,46 @@ describe("a step that can only gain round-off", () => {
     // A step the model says goes uphill is wrong, not small.
     expect(stepPredictsRoundOff([1, 0], A, [0, 0], 1, false, false)).toBe(false);
     expect(stepPredictsRoundOff([1e-9, 0], A, [0, 0], 1, false, false)).toBe(false);
+  });
+});
+
+/**
+ * A column is the difference of two evaluations a step apart, so its error is
+ * the evaluator's round-off divided by what the step moves. An evaluator in
+ * single precision (the WebGPU |F|² kernel) needs a wider step than the
+ * engine's 1e-5·|p| for the rows that move a pattern only through |F|².
+ */
+describe("difference steps for an evaluator in single precision", () => {
+  const s2 = Array.from({ length: 40 }, (_, i) => 0.02 + i * 0.008);
+  const truth = { scale: 1000, b: 0.8 };
+  const noise = s2.map((_, i) => 0.4 * Math.sin(7.3 * i + 1.1));
+  const observations = Float64Array.from(s2.map((x, i) => truth.scale * Math.exp(-2 * truth.b * x) + noise[i]!));
+  const weights = Float64Array.from(s2.map(() => 1));
+  const parameters: RefinementParameter[] = [
+    { id: "scale", label: "s", kind: "scale", value: 990, initialValue: 990, fixed: false },
+    { id: "b", label: "B", kind: "bIso", value: 0.7, initialValue: 0.7, fixed: false },
+  ];
+  // |F|² ∝ exp(−2·B·s²), in f64 and rounded to f32 as the kernel returns it.
+  const problem = (single: boolean): RefinementProblem => ({
+    parameters, observations, weights,
+    calculate: (p) => Float64Array.from(s2.map((x) => p.scale! * (single ? Math.fround(Math.exp(-2 * p.b! * x)) : Math.exp(-2 * p.b! * x)))),
+  });
+  const steps = { bIso: { relative: 5e-3, floor: 1e-3 } } as const;
+
+  it("the engine's step gives a noisy B column in single precision; a 500 times wider one gives the f64 esd", () => {
+    const exact = refine(problem(false), { maxIterations: 60 });
+    const narrow = refine(problem(true), { maxIterations: 60 });
+    const wide = refine(problem(true), { maxIterations: 60, differenceSteps: steps });
+    const off = (r: ReturnType<typeof refine>): number => Math.abs(r.esd.b! / exact.esd.b! - 1);
+    expect(off(narrow)).toBeGreaterThan(5 * off(wide));
+    expect(off(wide)).toBeLessThan(2e-3);
+    expect(Math.abs(wide.parameters.b! - exact.parameters.b!)).toBeLessThan(0.05 * exact.esd.b!);
+  });
+
+  it("a kind not named keeps the engine's step: the f64 fit is unchanged, bit for bit", () => {
+    const plain = refine(problem(false), { maxIterations: 60 });
+    const other = refine(problem(false), { maxIterations: 60, differenceSteps: { occupancy: { relative: 5e-3, floor: 1e-3 } } });
+    expect(other.parameters).toEqual(plain.parameters);
+    expect(other.esd).toEqual(plain.esd);
   });
 });

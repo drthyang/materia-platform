@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { cylinderAbsorption, marchDollase, marchDollaseFamily, powderPeakIntensities, surfaceRoughness } from "@/core/diffraction/intensity";
 import type { StructureModel, UnitCell } from "@/core/crystal/types";
 import { buildSpaceGroup } from "@/core/crystal/spaceGroups";
-import { generateReflections } from "@/core/diffraction/reflections";
+import { generateReflections, lauEquivalents, type Reflection } from "@/core/diffraction/reflections";
+import { nuclearStructureFactorSquared } from "@/core/diffraction/structureFactor";
 
 describe("cylinderAbsorption (GSAS-II Debye–Scherrer)", () => {
   it("is unity with no absorber and decreases as μR grows", () => {
@@ -90,5 +91,68 @@ describe("March–Dollase on a powder family", () => {
     const [plain] = powderPeakIntensities(model, radiation, refl, 1, undefined);
     const [textured] = powderPeakIntensities(model, radiation, refl, 1, { axis: [0, 0, 1], ratio: r });
     expect(textured!.intensity / plain!.intensity).toBeCloseTo((2 * r ** -3 + 4 * r ** 1.5) / 6, 10);
+  });
+});
+
+describe("a powder line whose Friedel mates scatter differently (no inversion, an absorbing nucleus)", () => {
+  const radiation = { kind: "neutron", wavelength: 1.54 } as const;
+  const iso = (bIso: number) => ({ kind: "isotropic" as const, bIso });
+  const cubic: UnitCell = { a: 6.48, b: 6.48, c: 6.48, alpha: 90, beta: 90, gamma: 90 };
+  const zincBlende = (cation: string, anion: string): StructureModel => ({
+    id: "zb", name: "zb", cell: cubic, spaceGroup: buildSpaceGroup("F -4 3 m", cubic),
+    sites: [
+      { label: "M", element: cation, position: [0, 0, 0], occupancy: 1, adp: iso(0.5) },
+      { label: "X", element: anion, position: [0.25, 0.25, 0.25], occupancy: 1, adp: iso(0.5) },
+    ],
+  } as StructureModel);
+  const hex: UnitCell = { a: 4.136, b: 4.136, c: 6.714, alpha: 90, beta: 90, gamma: 120 };
+  const wurtziteCdS: StructureModel = {
+    id: "cds", name: "CdS", cell: hex, spaceGroup: buildSpaceGroup("P 63 m c", hex),
+    sites: [
+      { label: "Cd", element: "Cd", position: [1 / 3, 2 / 3, 0], occupancy: 1, adp: iso(0.6) },
+      { label: "S", element: "S", position: [1 / 3, 2 / 3, 0.377], occupancy: 1, adp: iso(0.7) },
+    ],
+  } as StructureModel;
+  /** The definition: |F|² summed over every member of the line's Laue family. */
+  const familySum = (model: StructureModel, r: Reflection): number =>
+    lauEquivalents(model.spaceGroup, r.h, r.k, r.l).reduce((sum, [h, k, l]) => sum + nuclearStructureFactorSquared(model, radiation, h, k, l), 0);
+  const unitIntensities = (model: StructureModel, refl: readonly Reflection[]): number[] =>
+    powderPeakIntensities(model, radiation, refl, 1, undefined, false).map((p) => p.intensity);
+
+  it("CdTe, natural Cd: the (111) line is 4·|F(111)|² + 4·|F(−1−1−1)|², 14 % above 8·|F(111)|²", () => {
+    const cdte = zincBlende("Cd", "Te");
+    const refl = generateReflections(cubic, cdte.spaceGroup, 3.5, 4.0);
+    expect(refl.map((r) => [r.h, r.k, r.l, r.multiplicity])).toEqual([[1, 1, 1, 8]]);
+    const direct = nuclearStructureFactorSquared(cdte, radiation, 1, 1, 1);
+    const mate = nuclearStructureFactorSquared(cdte, radiation, -1, -1, -1);
+    expect(mate / direct).toBeGreaterThan(1.3); // the pair differs: b(Cd) = 4.87 − 0.70i fm
+    const [line] = unitIntensities(cdte, refl);
+    expect(line).toBeCloseTo(4 * direct + 4 * mate, 9);
+    expect(line! / (8 * direct)).toBeCloseTo(1.1633, 3);
+  });
+
+  it("every line is |F|² summed over its family (CdTe, wurtzite CdS)", () => {
+    for (const model of [zincBlende("Cd", "Te"), wurtziteCdS]) {
+      const refl = generateReflections(model.cell, model.spaceGroup, 0.9, 10);
+      expect(refl.length).toBeGreaterThan(20);
+      const lines = unitIntensities(model, refl);
+      let differing = 0;
+      refl.forEach((r, i) => {
+        const sum = familySum(model, r);
+        expect(Math.abs(lines[i]! - sum)).toBeLessThanOrEqual(1e-10 * Math.max(sum, 1));
+        if (Math.abs(sum - r.multiplicity * nuclearStructureFactorSquared(model, radiation, r.h, r.k, r.l)) > 1e-6 * sum) differing++;
+      });
+      expect(differing).toBeGreaterThan(0); // one member times the multiplicity is wrong on these
+    }
+  });
+
+  it("with real amplitudes, or with an inversion, a line stays m·|F|² of its representative, bit for bit", () => {
+    const zns = zincBlende("Zn", "S"); // no inversion, real scattering lengths
+    const cdo: StructureModel = { ...zincBlende("Cd", "O"), spaceGroup: buildSpaceGroup("F m -3 m", cubic), sites: [zincBlende("Cd", "O").sites[0]!, { ...zincBlende("Cd", "O").sites[1]!, position: [0.5, 0.5, 0.5] }] };
+    for (const model of [zns, cdo]) {
+      const refl = generateReflections(model.cell, model.spaceGroup, 0.9, 10);
+      const lines = unitIntensities(model, refl);
+      refl.forEach((r, i) => expect(lines[i]).toBe(r.multiplicity * 1 * 1 * nuclearStructureFactorSquared(model, radiation, r.h, r.k, r.l) * 1));
+    }
   });
 });

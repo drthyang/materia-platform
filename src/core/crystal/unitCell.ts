@@ -147,3 +147,55 @@ export function braggTheta(d: number, wavelength: number): number {
   if (s > 1) return NaN;
   return Math.asin(s);
 }
+
+/** The cell's direct (a, b, c; Å) and reciprocal (a*, b*, c*; Å⁻¹) axis lengths, worked out once per cell object. */
+const axisLengthsByCell = new WeakMap<UnitCell, { readonly direct: Vec3; readonly reciprocal: Vec3 }>();
+function axisLengths(cell: UnitCell): { readonly direct: Vec3; readonly reciprocal: Vec3 } {
+  let lengths = axisLengthsByCell.get(cell);
+  if (!lengths) {
+    const gs = reciprocalMetricTensor(cell);
+    lengths = { direct: [cell.a, cell.b, cell.c], reciprocal: [Math.sqrt(gs[0][0]), Math.sqrt(gs[1][1]), Math.sqrt(gs[2][2])] };
+    axisLengthsByCell.set(cell, lengths);
+  }
+  return lengths;
+}
+
+/**
+ * A space-group rotation R (fractional: x′ = R·x) as it acts on components
+ * taken along NORMALIZED axes, where the axis lengths do not cancel:
+ *
+ *  - "direct": a vector's components along â, b̂, ĉ (a moment in crystal-axis
+ *    μ_B). Its fractional components are m_i/a_i, so
+ *      m′_i = Σ_j R_ij·(a_i/a_j)·m_j.
+ *  - "reciprocal": a contravariant tensor's components on the normalized
+ *    reciprocal axes (the CIF U^ij, with β^ij ∝ U^ij·a*_i·a*_j), so
+ *      U′ = R̃·U·R̃ᵀ,  R̃_ij = R_ij·(a*_j/a*_i).
+ *
+ * In every conventional setting an operation mixes only axes of equal length
+ * (R_ij ≠ 0 ⇒ a_i = a_j, a*_i = a*_j), every factor is 1, and R ITSELF is
+ * returned — the same object, so the caller's arithmetic is unchanged. The
+ * factors matter in a setting whose symmetry mixes axes of unequal length: a
+ * primitive cell of a body-centred tetragonal or orthorhombic lattice, read
+ * from a CIF with its own symmetry operations. There the plain R sent a
+ * spherical U to an ellipsoid on each image.
+ * Symbols → code: a, b, c `direct`; a*, b*, c* `reciprocal`; the factor
+ * `ratio` (taken as 1 within 10⁻⁹, the lengths' round-off).
+ */
+export function rotationOnUnitAxes(
+  cell: UnitCell,
+  r: readonly (readonly number[])[],
+  axes: "direct" | "reciprocal",
+): readonly (readonly number[])[] {
+  const { direct, reciprocal } = axisLengths(cell);
+  let scaled: number[][] | null = null;
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) {
+      if (i === j || r[i]![j] === 0) continue;
+      const ratio = axes === "direct" ? direct[i]! / direct[j]! : reciprocal[j]! / reciprocal[i]!;
+      if (Math.abs(ratio - 1) <= 1e-9) continue;
+      scaled ??= r.map((row) => [...row]);
+      scaled[i]![j] = r[i]![j]! * ratio;
+    }
+  }
+  return scaled ?? r;
+}

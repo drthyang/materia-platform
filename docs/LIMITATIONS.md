@@ -136,10 +136,14 @@ approximate, however plausible its output looks.
 - The kernels compute in f32, so they agree closely with the f64 CPU path but
   not bit for bit: within 5e-7 relative for structure factors. That does not
   bound the error of a fit. Its derivative columns are differences of two
-  patterns a step of about 1e-5·|p| apart, small enough for the f32 round-off
-  to show, so B_iso columns can be tens of per cent off, and with them the esds
-  and, to a fraction of an esd or more, the values. The f64 CPU path stays the
-  reference, and is what to quote from: turn the header's GPU chip off
+  patterns a step apart, and at the engine's step of about 1e-5·|p| the f32
+  round-off showed: B_iso columns tens of per cent off, and with them the esds
+  and, to a fraction of an esd or more, the values. A fit on the kernel now
+  differences its B_iso, U and occupancy columns over a step 500 times wider
+  (5e-3·|p|), where the same round-off is a few parts in 10⁴ of a column by
+  the error estimate; this has not been measured again in the browser. The
+  f64 CPU path stays the reference, and is what to quote from: turn the
+  header's GPU chip off
   ([VALIDATION.md](./VALIDATION.md#gpu-acceleration-precision)).
 
 **Not yet**
@@ -215,6 +219,10 @@ approximate, however plausible its output looks.
   (likewise `2H`, `57Fe3+` for any tabulated isotope).
 - X-ray form factors: Cromer–Mann coefficients for 98 neutral atoms H–Cf
   (Vol. C), each checked to give f(0) = Z.
+- Anomalous X-ray scattering: f′ and f″ at the laboratory Kα lines (Cr to In,
+  96 elements; Cromer & Liberman), added to the form factor in the powder and
+  the single-crystal structure factor when the wavelength is within 0.5 % of
+  a tabulated line. With a tube's Kα₁ + Kα₂ both lines take Kα₁'s values.
 - Magnetic form factors: ⟨j0⟩ for 97 ions and ⟨j2⟩ for 95 (Vol. C). The
   tables support the dipole form for g ≠ 2, but calculations use ⟨j0⟩ only
   (see [Magnetic structures](#magnetic-structures)).
@@ -224,7 +232,11 @@ approximate, however plausible its output looks.
 **Not yet**
 - Ionic X-ray form factors (neutral atoms only).
 - Magnetic form factors for the 5d ions W–Ir (Kobayashi 2011).
-- Anomalous dispersion (f′, f″).
+- Anomalous scattering at any other wavelength (a synchrotron): the form
+  factor is then f0 alone.
+- Neutron cross-sections for an isotope other than ²H: the linear absorption
+  coefficient μ is computed from the natural elements and deuterium, and a
+  site that names another isotope (¹¹B, ¹⁶⁰Gd) is refused by name.
 
 ## Powder diffraction
 
@@ -307,11 +319,19 @@ approximate, however plausible its output looks.
   (a short-d stretch of overlapping TOF lines) say nothing of it. The
   Background group's own terms box does not warn.
 - Corrections: March–Dollase preferred orientation (averaged over each
-  family's Laue equivalents, as GSAS-II); sample displacement and
+  family's Laue equivalents, as GSAS-II; on a magnetic line, each member of
+  the family with its own factor); sample displacement and
   transparency, Debye–Scherrer absorption, and Suortti surface roughness
   (opt-in); crystallite size (isotropic, with uniaxial in the core only) and
   microstrain (isotropic,
   uniaxial, or generalized Stephens) — see [MICROSTRUCTURE.md](./MICROSTRUCTURE.md).
+  A uniaxial width on a family whose members lie at different angles to the
+  axis (a cubic phase) is drawn as the family's sub-families, each with its
+  own width. Magnetic satellites take the texture, the hkl-dependent widths
+  and the Lorentz setting of the nuclear peaks.
+- A line of a phase without inversion that holds an absorbing nucleus
+  (natural B, Cd, Sm, Eu, Gd) or, with X-rays at a laboratory line, any f″,
+  is the mean of its Friedel pair: the two scatter differently.
 - Multi-phase refinement and Le Bail extraction.
 - A cell and space-group gate before refinement (agent tool
   `check_cell_symmetry`): a Le Bail fit refines the cell, then every leftover
@@ -596,7 +616,8 @@ approximate, however plausible its output looks.
   the page, so check the loaded reflections, or use `.int`.
 
 **Not yet**
-- Twinning (BASF); anomalous dispersion and absolute structure; iterative WGHT
+- A non-merohedral twin (HKLF 5) and more than one merohedral law at a time
+  ([SINGLE_CRYSTAL.md](./SINGLE_CRYSTAL.md)); iterative WGHT
   reweighting; completeness against the theoretical unique set.
 - An absorption-correction UI. The correction core (neutron μ, crystal shape,
   transmission, face indexing) is validated against WinGX but has no UI.

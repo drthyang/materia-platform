@@ -509,7 +509,7 @@ export function buildStructureRefinement(
   if (refineAnisotropicAdp) {
     for (const g of siteGroups(structure.sites, tieSharedAdp)) {
       if (g.rep.adp.kind !== "anisotropic") continue;
-      const allowed = allowedAnisotropicAdpModes(structure.spaceGroup.operations, g.rep.position, g.rep.adp.uAniso);
+      const allowed = allowedAnisotropicAdpModes(structure.spaceGroup.operations, g.rep.position, g.rep.adp.uAniso, structure.cell);
       allowed.modes.forEach((mode, i) => {
         const id = `U_${g.key}_${i}`;
         const abs = Math.abs(mode.coefficient);
