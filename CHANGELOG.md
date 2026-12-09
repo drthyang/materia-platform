@@ -128,6 +128,19 @@ release fixes bugs.
 
 ### Changed
 
+- **A PDF fit's termination is summed by the pool's workers, not on the
+  page's thread.** In the split pool (a single-phase PDF fit in the app) the
+  workers computed the model curve and the page's thread then convolved every
+  curve and every analytic column with the termination kernel: 0.1 s a curve
+  on a 100 Å window of the GaTa₄Se₈ model, 1.2 s for a Jacobian of 11 analytic
+  columns, with the page frozen meanwhile. Each row of that sum is independent
+  of the others, so the workers now share the rows of every curve and the
+  page's thread only joins them. The sum is the same products in the same
+  order (`bandLimitWindow`), so every result is bit-identical. It also skips
+  the rows of the two margins, which the fit never reads (2–10 % of the rows).
+  A termination too small to be worth the trip (a single curve on a short
+  window) stays on the driver. The sampled kernel is kept between calls.
+
 - **A fit that ends without a step no longer evaluates its Jacobian twice,
   and a fitted PDF is drawn without another model evaluation.** When the last
   cycle accepts no step (a fit run again at its minimum, or one that stalls),

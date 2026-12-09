@@ -251,8 +251,27 @@ export interface AnalyticRequest {
   readonly freeValues: number[];
 }
 
+/**
+ * One worker's share of a split pool's termination: rows
+ * [offset, offset + length) of the band-limited sum of every curve
+ * (pdf/termination `bandLimitWindow`; workers/pdfSplitPool `BandLimitJob`).
+ * It needs no problem replica, so any worker answers it.
+ */
+export interface BandLimitBatchRequest {
+  readonly type: "bandLimitBatch";
+  readonly requestId: number;
+  /** The whole model curves (each row sums over all of its curve). */
+  readonly curves: Float64Array[];
+  readonly r0: number;
+  readonly step: number;
+  readonly qmax: number;
+  readonly offset: number;
+  readonly length: number;
+}
+
 export type ComputeRequest =
   | AnalyticRequest
+  | BandLimitBatchRequest
   | RefinePowderRequest
   | RefinePdfRequest
   | RefineMpdfRequest
@@ -306,6 +325,13 @@ export interface AnalyticSuccess {
   readonly columns: (Float64Array | null)[];
 }
 
+/** A worker's rows of each curve's termination, in the request's order. */
+export interface BandLimitSuccess {
+  readonly requestId: number;
+  readonly ok: true;
+  readonly curves: Float64Array[];
+}
+
 /** Result of a Le Bail cell pre-fit. */
 export interface LeBailPrefitSuccess {
   readonly requestId: number;
@@ -313,7 +339,7 @@ export interface LeBailPrefitSuccess {
   readonly leBail: LeBailPrefitResult;
 }
 
-export type ComputeResponse = ComputeSuccess | EvaluatorReady | EvaluateSuccess | AnalyticSuccess | LeBailPrefitSuccess | ComputeFailure;
+export type ComputeResponse = ComputeSuccess | EvaluatorReady | EvaluateSuccess | AnalyticSuccess | BandLimitSuccess | LeBailPrefitSuccess | ComputeFailure;
 
 /** Per-cycle progress emitted during a powder refinement (before the final
  *  response), so the UI can animate the calculated curve as it converges. */

@@ -19,6 +19,7 @@ import type { PdfRefinementProblem } from "@/core/workflow/pdf";
 import { refineSingleCrystal } from "@/core/workflow/singleCrystalRefinement";
 import { buildMagneticSingleCrystalProblem } from "@/core/workflow/magnetic";
 import { runPowderRefinement, runPdfRefinement, runMpdfRefinement, buildProblemForSpec } from "@/workers/runPowder";
+import { runBandLimitJob } from "@/workers/pdfSplitPool";
 import { leBailCellPrefit } from "@/core/workflow/leBailPrefit";
 import { GpuStructureFactor } from "@/workers/gpuStructureFactor";
 import { evaluatePowderBatchOnGpu } from "@/workers/gpuPowderEvaluator";
@@ -72,6 +73,10 @@ async function handle(req: ComputeRequest): Promise<ComputeResponse> {
       const freeParams = req.freeIds.map((id) => byId.get(id)!);
       return { requestId: req.requestId, ok: true, columns: shardProblem.split.analyticBlock(freeParams, req.freeValues) };
     }
+    if (req.type === "bandLimitBatch") {
+      // A split pool's termination, shared among its workers by rows: no replica is read.
+      return { requestId: req.requestId, ok: true, curves: runBandLimitJob(req) };
+    }
     if (req.type === "refinePowder") {
       // Emit each accepted cycle's calculated curve as a progress message so the
       // UI can animate convergence; the final result is returned below.
@@ -118,14 +123,16 @@ async function handle(req: ComputeRequest): Promise<ComputeResponse> {
 
 self.addEventListener("message", (event: MessageEvent<ComputeRequest>) => {
   void handle(event.data).then((response) => {
-    // Zero-copy the evaluation curves (or a shard's column blocks, or a fit's final curve) back to the driver.
+    // Zero-copy the evaluation curves (or a shard's column blocks, a termination's rows, a fit's final curve) back to the driver.
     const transfer = "results" in response && response.ok
       ? response.results.map((r) => r.buffer as ArrayBuffer)
       : "columns" in response && response.ok
         ? response.columns.flatMap((c) => (c ? [c.buffer as ArrayBuffer] : []))
-        : "result" in response && response.ok && response.yCalc
-          ? [response.yCalc.buffer as ArrayBuffer]
-          : [];
+        : "curves" in response && response.ok
+          ? response.curves.map((c) => c.buffer as ArrayBuffer)
+          : "result" in response && response.ok && response.yCalc
+            ? [response.yCalc.buffer as ArrayBuffer]
+            : [];
     post(response, transfer);
   });
 });

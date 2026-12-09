@@ -44,7 +44,7 @@ import { rotateUAniso, toIsotropic } from "@/core/crystal/adp";
 import { orthogonalizationMatrix } from "@/core/crystal/unitCell";
 import { mulVec } from "@/core/math/mat3";
 import { computePartialsGofR } from "@/core/pdf/partials";
-import { bandLimit, extendGridForTermination, terminationActive, uniformStep } from "@/core/pdf/termination";
+import { bandLimit, bandLimitWindow, extendGridForTermination, terminationActive, uniformStep } from "@/core/pdf/termination";
 
 /**
  * Parameter kinds whose value changes the pair list (positions/distances via
@@ -127,6 +127,15 @@ export interface PdfShard {
 export interface PdfSplit {
   /** The model grid's length (the sum of the blocks'). */
   readonly gridLength: number;
+  /** The model grid's rows that are the fit window's points: [offset, offset + length). */
+  readonly window: { readonly offset: number; readonly length: number };
+  /**
+   * The termination a model curve takes before its window is cut
+   * (pdf/termination `bandLimitWindow`, on the model grid from `r0`); null
+   * when the problem does not terminate, and the window is cut from the model
+   * curve as it is.
+   */
+  readonly termination: { readonly r0: number; readonly step: number; readonly qmax: number } | null;
   /** Block `index` of `count`: contiguous, balanced by r³ (the pairs a block draws on grow as r²). */
   blockOf(index: number, count: number): GridBlock;
   /** This shard's block of the model curve at `values` (enveloped and scaled, not terminated). Only on a problem built with a shard. */
@@ -137,6 +146,14 @@ export interface PdfSplit {
   finish(values: Readonly<Record<string, number>>, model: Float64Array): Float64Array;
   /** The columns' model curves → the Jacobian columns (null stays null). */
   finishColumns(freeParams: readonly RefinementParameter[], model: readonly (Float64Array | null)[]): (Float64Array | null)[];
+  /**
+   * A model curve's window, already terminated (its rows `window`) → the
+   * calculated vector: `finish` without the termination, for a driver whose
+   * workers have summed it (workers/pdfSplitPool).
+   */
+  place(values: Readonly<Record<string, number>>, window: Float64Array): Float64Array;
+  /** The columns' windows, already terminated → the Jacobian columns (null stays null). */
+  placeColumns(freeParams: readonly RefinementParameter[], windows: readonly (Float64Array | null)[]): (Float64Array | null)[];
 }
 
 /** The shards' blocks of one model curve (shard w's at index w), joined into the whole grid. */
@@ -352,11 +369,19 @@ export function buildPdfProblem(
     return scaleGofR(curve, params.scale, block);
   };
 
-  const finish = (values: Readonly<Record<string, number>>, gModel: Float64Array): Float64Array => {
+  /**
+   * The fit window's rows of a model curve, terminated when the problem
+   * terminates. Only those rows are summed: the margins' rows, which the
+   * termination needs as input and the fit never reads, are not.
+   */
+  const windowOf = (model: Float64Array): Float64Array =>
+    terminate
+      ? bandLimitWindow(model, modelGrid[0]!, step, qmax, sliceOffset, rWindow.length)
+      : model.subarray(sliceOffset, sliceOffset + rWindow.length);
+
+  /** A model curve's window → the calculated vector: the window at its place on the data grid, then the restraint rows. */
+  const place = (values: Readonly<Record<string, number>>, gWindow: Float64Array): Float64Array => {
     const resolved = resolveTies(parameters, values);
-    const gWindow = terminate
-      ? bandLimit(gModel, modelGrid[0]!, step, qmax).subarray(sliceOffset, sliceOffset + rWindow.length)
-      : gModel;
     const out = new Float64Array(rValues.length + restraints.length);
     out.set(gWindow.subarray(0, rWindow.length), i0);
     for (let i = 0; i < restraints.length; i++) {
@@ -367,6 +392,8 @@ export function buildPdfProblem(
     }
     return out;
   };
+
+  const finish = (values: Readonly<Record<string, number>>, gModel: Float64Array): Float64Array => place(values, windowOf(gModel));
 
   const calculate = (values: Readonly<Record<string, number>>): Float64Array => {
     if (ownBlock) throw new Error("a PDF shard computes its block only (split.evaluateBlock)");
@@ -547,12 +574,9 @@ export function buildPdfProblem(
    *  splice as the value path; restraint rows are affine in the parameters, so
    *  their entries are the term coefficients — restraints are supported, not
    *  refused (unlike the powder template). */
-  const finishColumns = (freeParams: readonly RefinementParameter[], model: readonly (Float64Array | null)[]): (Float64Array | null)[] =>
-    model.map((col, j) => {
-      if (!col) return null;
-      const colWindow = terminate
-        ? bandLimit(col, modelGrid[0]!, step, qmax).subarray(sliceOffset, sliceOffset + rWindow.length)
-        : col;
+  const placeColumns = (freeParams: readonly RefinementParameter[], windows: readonly (Float64Array | null)[]): (Float64Array | null)[] =>
+    windows.map((colWindow, j) => {
+      if (!colWindow) return null;
       const full = new Float64Array(rValues.length + restraints.length);
       full.set(colWindow.subarray(0, rWindow.length), i0);
       const pid = freeParams[j]!.id;
@@ -563,6 +587,9 @@ export function buildPdfProblem(
       }
       return full;
     });
+
+  const finishColumns = (freeParams: readonly RefinementParameter[], model: readonly (Float64Array | null)[]): (Float64Array | null)[] =>
+    placeColumns(freeParams, model.map((col) => (col ? windowOf(col) : null)));
 
   /** Analytic ∂calc/∂p for every free parameter the fused gradient pass can
    *  differentiate, null (→ engine FD) elsewhere. */
@@ -576,6 +603,8 @@ export function buildPdfProblem(
 
   const split: PdfSplit = {
     gridLength: modelGrid.length,
+    window: { offset: sliceOffset, length: rWindow.length },
+    termination: terminate ? { r0: modelGrid[0]!, step, qmax } : null,
     blockOf,
     evaluateBlock: (values) => {
       const b = ownBlock ?? { k0: 0, k1: modelGrid.length };
@@ -587,6 +616,8 @@ export function buildPdfProblem(
     },
     finish,
     finishColumns,
+    place,
+    placeColumns,
   };
 
   const gradChi2 = (

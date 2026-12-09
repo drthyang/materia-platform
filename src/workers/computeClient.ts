@@ -27,7 +27,8 @@ import type {
 import type { MagneticModel } from "@/core/magnetic/types";
 import { leBailCellPrefit, type LeBailPrefitResult } from "@/core/workflow/leBailPrefit";
 import { ModelDomainError, type RefinementResult, type RefinementOptions, type AgreementFactors, type RefinementParameter } from "@/core/refinement/types";
-import { joinBlocks, type PdfRefinementProblem } from "@/core/workflow/pdf";
+import type { PdfRefinementProblem } from "@/core/workflow/pdf";
+import { splitEvaluator, splitsByBlock, type SplitWorkers } from "@/workers/pdfSplitPool";
 import { recordResultYCalc, refine, refineParallel, type BatchEvaluator } from "@/core/refinement/engine";
 import { analyticDriverPolicy, applyResultToParams, boxcarScan, momentMultiStart, poolSolver, type MomentSearchResult } from "@/workers/strategy";
 import { refineSingleCrystal, withFitWeights } from "@/core/workflow/singleCrystalRefinement";
@@ -142,16 +143,19 @@ function evaluationError(r: ComputeResponse, what: string): Error {
  * A single-phase PDF spec is split instead of replicated: worker w holds only
  * the pairs its block of the model grid can see (core/workflow/pdf
  * `PdfSplit`), every evaluation goes to every worker, and the blocks are
- * joined and finished here. The result is bit-identical to `calculate`, and no
- * isolate holds the whole pair list — not even the driver's, which takes the
- * single evaluations and analytic columns off its own thread as well.
+ * joined here. The joined curves' termination goes back to the workers, each
+ * summing a run of its rows (`bandLimitBatch`), so this thread only joins and
+ * places (workers/pdfSplitPool, which MCP's pool shares). The result is
+ * bit-identical to `calculate`, and no isolate holds the whole pair list —
+ * not even the driver's, which takes the single evaluations and analytic
+ * columns off its own thread as well.
  */
 class EvaluatorPool implements BatchEvaluator {
   private readonly workers: Worker[] = [];
   private nextId = 1;
   private readonly pending = new Map<number, { resolve: (r: ComputeResponse) => void }>();
-  /** The driver's copy of a split problem: it joins and finishes the blocks (and never evaluates). */
-  private splitProblem: PdfRefinementProblem | null = null;
+  /** The split evaluator while the pool is split by grid block: it joins the workers' blocks and shares the termination among them. */
+  private split: ReturnType<typeof splitEvaluator> | null = null;
 
   constructor(size: number) {
     for (let i = 0; i < size; i++) {
@@ -191,57 +195,63 @@ class EvaluatorPool implements BatchEvaluator {
 
   /** True while the pool is split by grid block (refineParallel then sends it the single evaluations and the analytic columns). */
   get splitsEvaluations(): boolean {
-    return this.splitProblem !== null;
+    return this.split !== null;
   }
 
   async init(spec: EvaluatorSpec): Promise<void> {
     const count = this.workers.length;
-    const split = spec.kind === "pdf" && !(spec.extraPhases && spec.extraPhases.length > 0) && count > 1;
-    this.splitProblem = null;
+    const split = splitsByBlock(spec) && count > 1;
+    this.split = null;
     const acks = await Promise.all(
       this.workers.map((w, index) => this.send(w, { type: "initEvaluator", requestId: this.nextId++, spec, ...(split ? { shard: { index, count } } : {}) })),
     );
     for (const ack of acks) {
       if (!ack.ok) throw new Error(`evaluator init failed: ${(ack as { error?: string }).error ?? "unknown"}`);
     }
-    if (split) this.splitProblem = buildProblemForSpec(spec) as PdfRefinementProblem;
+    // The driver's copy of the problem joins and places; it never evaluates.
+    if (split) this.split = splitEvaluator(buildProblemForSpec(spec) as PdfRefinementProblem, this.splitWorkers());
   }
 
-  /** Every worker's block of each set's model curve, joined into the whole grid. */
-  private async splitBlocks(problem: PdfRefinementProblem, request: (id: number) => ComputeRequest, pick: (r: ComputeResponse) => (Float64Array | null)[] | undefined, what: string): Promise<(Float64Array | null)[]> {
-    const responses = await Promise.all(this.workers.map((w) => this.send(w, request(this.nextId++))));
-    const blocks = responses.map((r) => {
-      const b = r.ok ? pick(r) : undefined;
-      if (!b) throw evaluationError(r, what);
-      return b;
-    });
-    return blocks[0]!.map((first, s) => (first ? joinBlocks(problem.split, blocks.map((b) => b[s]!)) : null));
-  }
-
-  async analyticColumns(freeParams: readonly RefinementParameter[], freeValues: readonly number[]): Promise<(Float64Array | null)[]> {
-    const problem = this.splitProblem;
-    if (!problem) throw new Error("analytic columns are computed by a split pool only");
-    const freeIds = freeParams.map((p) => p.id);
-    const models = await this.splitBlocks(
-      problem,
-      (requestId) => ({ type: "analytic", requestId, freeIds, freeValues: [...freeValues] }),
-      (r) => ("columns" in r ? r.columns : undefined),
-      "analytic columns failed",
-    );
-    return problem.split.finishColumns(freeParams, models);
-  }
-
-  async evaluate(sets: readonly Record<string, number>[]): Promise<Float64Array[]> {
-    const problem = this.splitProblem;
-    if (problem) {
-      const models = await this.splitBlocks(
-        problem,
+  /** How the split evaluator reaches this pool's workers (worker w holds shard w). */
+  private splitWorkers(): SplitWorkers {
+    const fromAll = async <T>(request: (id: number) => ComputeRequest, pick: (r: ComputeResponse) => T | undefined, what: string): Promise<T[]> => {
+      const responses = await Promise.all(this.workers.map((w) => this.send(w, request(this.nextId++))));
+      return responses.map((r) => {
+        const answer = r.ok ? pick(r) : undefined;
+        if (!answer) throw evaluationError(r, what);
+        return answer;
+      });
+    };
+    return {
+      count: this.workers.length,
+      evaluateBlocks: (sets) => fromAll(
         (requestId) => ({ type: "evaluate", requestId, sets: sets as Record<string, number>[] }),
         (r) => ("results" in r ? r.results : undefined),
         "evaluation failed",
-      );
-      return sets.map((values, s) => problem.split.finish(values, models[s]!));
-    }
+      ),
+      analyticBlocks: (freeIds, freeValues) => fromAll(
+        (requestId) => ({ type: "analytic", requestId, freeIds, freeValues }),
+        (r) => ("columns" in r ? r.columns : undefined),
+        "analytic columns failed",
+      ),
+      bandLimit: async (w, job) => {
+        const worker = this.workers[w];
+        // A pool disposed mid-evaluation (cancel) has no workers left.
+        if (!worker) throw new Error(`termination failed: ${CANCELLED}`);
+        const r = await this.send(worker, { type: "bandLimitBatch", requestId: this.nextId++, ...job });
+        if (!r.ok || !("curves" in r)) throw evaluationError(r, "termination failed");
+        return r.curves;
+      },
+    };
+  }
+
+  async analyticColumns(freeParams: readonly RefinementParameter[], freeValues: readonly number[]): Promise<(Float64Array | null)[]> {
+    if (!this.split) throw new Error("analytic columns are computed by a split pool only");
+    return this.split.analyticColumns(freeParams, freeValues);
+  }
+
+  async evaluate(sets: readonly Record<string, number>[]): Promise<Float64Array[]> {
+    if (this.split) return this.split.evaluate(sets);
     const n = this.workers.length;
     const chunkSize = Math.ceil(sets.length / n);
     const jobs: Promise<ComputeResponse>[] = [];

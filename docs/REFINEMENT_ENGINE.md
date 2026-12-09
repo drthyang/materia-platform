@@ -189,13 +189,20 @@ The real-space PDF model supplies a much larger set through a fused pass
   (contiguous, balanced by r³) from only the pairs whose ±5σ window can reach
   it (`pairReachBound`: msd ≤ ‖U_i‖_F + ‖U_j‖_F and the width factor bounded
   over the range; pairs under 4 Å are kept by every shard), and the driver
-  joins the blocks and finishes them (termination, the window, the restraint
-  rows). Every grid point receives the same terms in the same order as in the
-  whole sum, so a split evaluation and its analytic columns are bit-identical
-  to the unsplit ones (`pdfSplit.test.ts`, 1–6 shards, with a mutation check
-  of the margin). Single evaluations and analytic columns go to the pool too,
-  so the UI thread holds no pairs and computes only the LM step and the
-  per-set termination.
+  joins the blocks. Every grid point receives the same terms in the same order
+  as in the whole sum, so a split evaluation and its analytic columns are
+  bit-identical to the unsplit ones (`pdfSplit.test.ts`, 1–6 shards, with a
+  mutation check of the margin). The joined curves' termination goes back to
+  the workers: each row of the exact sum is independent of the others
+  (`bandLimitWindow` sums the rows of a window and no others, the same
+  products in the same order), so each worker sums a run of the data window's
+  rows of every curve, and the driver joins the runs and places the window
+  and the restraint rows. A termination of under 5·10⁶ kernel products (a
+  single short curve) is summed by the driver, where a trip to the workers
+  would cost more. Single evaluations and analytic columns go to the pool
+  too, so the UI thread holds no pairs and computes only the LM step. The
+  driver's side is one module for both runtimes
+  ([`workers/pdfSplitPool.ts`](../src/workers/pdfSplitPool.ts)).
 - **Geometry-aware pairs.** Each `PdfPair` carries the bond unit vector n̂.
   Atoms are expanded with provenance: the site index and the generating
   rotation `R` (`expandStructureAtomsWithProvenance`). A symmetry-mode
