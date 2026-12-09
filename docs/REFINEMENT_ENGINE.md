@@ -73,7 +73,13 @@ where `r_i = √w_i · (y_obs,i − y_calc,i)` and `J_ij = ∂r_i/∂p_j`.
 - **Jacobian.** Linear parameters get an exact column from one extra
   evaluation: scale, magnetic scale, background, and the PDF and mPDF scales.
   Other parameters use central finite differences (FD) unless the problem
-  supplies an [analytic column](#analytic-derivatives).
+  supplies an [analytic column](#analytic-derivatives). The linear columns'
+  evaluations lead each batch, whatever the order of the parameters, so each
+  follows an evaluation of the point itself. The PDF problems use that: they
+  keep the curve before its scale at the last point evaluated, and a point
+  that differs by `pdfScale` alone is that curve times the new scale, the
+  product the model forms, with no pair sum (`scaleGofR`). The evaluations are
+  independent, so the Jacobian is the same in any order.
 - **Scaling.** Before each solve, column j is divided by `s_j = √(JᵀJ)_jj`, so
   the scaled normal matrix has a unit diagonal. Scale factors, cell lengths,
   ADPs and background coefficients then coexist without one unit system

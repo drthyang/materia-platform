@@ -38,7 +38,7 @@ import {
   type ExpandedAtom,
 } from "@/core/diffraction/structureFactor";
 import { cartesianAdpTensor, colocatedGroups, pairSourceFor, type ColocatedGroups } from "@/core/pdf/pairEnumerator";
-import { computeGofR, largestAdpNorm, pairReach, pairReachToBuild, PAIR_REACH_MARGIN, type GridBlock, type PdfModelParams } from "@/core/pdf/forwardModel";
+import { computeGofR, computeUnscaledGofR, largestAdpNorm, pairReach, pairReachToBuild, scaleGofR, PAIR_REACH_MARGIN, type GridBlock, type PdfModelParams } from "@/core/pdf/forwardModel";
 import { computeGofRWithColumns, DUISO_DBISO, requestsUniformOver, type PdfColumnRequest } from "@/core/pdf/gradients";
 import { rotateUAniso, toIsotropic } from "@/core/crystal/adp";
 import { orthogonalizationMatrix } from "@/core/crystal/unitCell";
@@ -169,6 +169,37 @@ export function pairReachBound(cell: UnitCell, atoms: readonly ExpandedAtom[], p
   return 5 * sigma * (1 + 1e-9) + 2 * step;
 }
 
+/**
+ * The ids whose values the model curve BEFORE its scale depends on, by
+ * exclusion: every parameter, and every id a binding reads, except those
+ * bound to `pdfScale` and to nothing else. `applyParameters` reads the values
+ * through the bindings only, so two points equal on these ids differ by the
+ * scale alone, and G at the second is the first's unscaled curve times its
+ * scale (forwardModel `scaleGofR`). A scale that another kind also binds, or
+ * a row tied to the scale and bound elsewhere, stays in the key: that point
+ * is computed afresh.
+ */
+export function unscaledCurveIds(parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[]): string[] {
+  const scaleOnly = new Map<string, boolean>();
+  for (const b of bindings) scaleOnly.set(b.parameterId, (scaleOnly.get(b.parameterId) ?? true) && b.kind === "pdfScale");
+  const ids = new Set<string>([...parameters.map((p) => p.id), ...bindings.map((b) => b.parameterId)]);
+  return [...ids].filter((id) => scaleOnly.get(id) !== true);
+}
+
+/** Whether two points are the same on a key's ids, value for value (`Object.is`: −0 is not 0). */
+function sameValues(a: readonly (number | undefined)[], b: readonly (number | undefined)[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false;
+  return true;
+}
+
+/** A model curve before its scale, and the point (on `unscaledCurveIds`) it was computed at. */
+interface KeptUnscaled {
+  readonly key: readonly (number | undefined)[];
+  readonly blockKey: string;
+  readonly curve: Float64Array;
+}
+
 export function buildPdfProblem(
   structure: StructureModel,
   pattern: PdfPattern,
@@ -201,8 +232,8 @@ export function buildPdfProblem(
   // Single-entry pair-list cache keyed on the exact values of every
   // geometry-bound parameter (the `createPeakBuilder` pattern). Amplitudes are
   // assembled per evaluation from the atoms (occupancy lives there), and the
-  // scale multiplies last inside `computeGofR`, so a cache hit is bit-identical
-  // to a fresh enumeration.
+  // scale multiplies last (forwardModel `scaleGofR`), so a cache hit is
+  // bit-identical to a fresh enumeration.
   const geomIds = [...new Set(bindings.filter((b) => PAIR_GEOMETRY_KINDS.has(b.kind)).map((b) => b.parameterId))];
 
   // Finite-Qmax termination (pdf/termination.ts): when the data carries a Qmax
@@ -292,14 +323,33 @@ export function buildPdfProblem(
     return atomPairs.pairs;
   };
 
+  // The curve before its scale at the last point evaluated (one entry). A
+  // point that differs from it by `pdfScale` alone (the scale's column of
+  // every Jacobian: the engine evaluates scale + h straight after the point
+  // itself, refinement/engine `jacobianPlan`) is that curve times the new
+  // scale: the product `computeGofR` forms, on the same values, with no pair
+  // sum.
+  const unscaledIds = unscaledCurveIds(parameters, bindings);
+  let keptUnscaled: KeptUnscaled | null = null;
+
   /** The model curve (model grid, enveloped and scaled, not terminated), on `block` or the whole grid. */
   const modelCurve = (values: Readonly<Record<string, number>>, block?: GridBlock): Float64Array => {
     const resolved = resolveTies(parameters, values);
     const applied = applyParameters(structure, bindings, resolved);
-    const atoms = expandStructureAtoms(applied.model);
     const params: PdfModelParams = { scatteringType: pattern.scatteringType, ...(applied.pdf ?? PDF_DEFAULTS) };
+    const key = unscaledIds.map((id) => resolved[id]);
+    const blockKey = block ? `${block.k0}:${block.k1}` : "all";
+    if (keptUnscaled && keptUnscaled.blockKey === blockKey && sameValues(keptUnscaled.key, key)) {
+      return scaleGofR(keptUnscaled.curve, params.scale, block);
+    }
+    const atoms = expandStructureAtoms(applied.model);
     const { pairs, groups } = pairsFor(applied.model.cell, atoms, resolved, params);
-    return computeGofR(applied.model.cell, atoms, modelGrid, params, pairs, groups, block);
+    // No atoms or no grid: zeros at any scale, and nothing worth keeping.
+    if (atoms.length === 0 || modelGrid.length === 0) return computeGofR(applied.model.cell, atoms, modelGrid, params, pairs, groups, block);
+    keptUnscaled = null; // let the old curve go before the new one is computed
+    const curve = computeUnscaledGofR(applied.model.cell, atoms, modelGrid, params, pairs, groups, block);
+    keptUnscaled = { key, blockKey, curve };
+    return scaleGofR(curve, params.scale, block);
   };
 
   const finish = (values: Readonly<Record<string, number>>, gModel: Float64Array): Float64Array => {
@@ -662,11 +712,16 @@ export function buildMultiPhasePdfProblem(
   // One geometry-keyed pair cache per phase (same exactness argument as the
   // single-phase cache: amplitudes rebuild per evaluation, scale applies last).
   // A list is also rebuilt when the phase's widths come to reach further than it was built for (`pairReach`).
-  const caches = new Map<string, { geomIds: string[]; lastKey: string | null; reach: number; pairs: PairSource }>();
+  // Each phase also keeps its curve before its scale at the last point
+  // evaluated, keyed on the values its own bindings read except a scale-only
+  // one (`unscaledCurveIds`, on the phase's bindings: the phase's model reads
+  // nothing else). A set that moves this phase's scale, or another phase
+  // only, takes this phase's curve from it with no pair sum.
+  const caches = new Map<string, { geomIds: string[]; lastKey: string | null; reach: number; pairs: PairSource; unscaledIds: string[]; kept: KeptUnscaled | null }>();
   for (const phase of phases) {
     const phaseBindings = pdfPhaseBindingsFor(bindings, phase.id);
     const geomIds = [...new Set(phaseBindings.filter((b) => PAIR_GEOMETRY_KINDS.has(b.kind)).map((b) => b.parameterId))];
-    caches.set(phase.id, { geomIds, lastKey: null, reach: 0, pairs: { forEachChunk: () => {} } });
+    caches.set(phase.id, { geomIds, lastKey: null, reach: 0, pairs: { forEachChunk: () => {} }, unscaledIds: unscaledCurveIds([], phaseBindings), kept: null });
   }
 
   const calculate = (values: Readonly<Record<string, number>>): Float64Array => {
@@ -675,18 +730,32 @@ export function buildMultiPhasePdfProblem(
     for (const phase of phases) {
       const phaseBindings = pdfPhaseBindingsFor(bindings, phase.id);
       const applied = applyParameters(phase.structure, phaseBindings, resolved);
-      const atoms = expandStructureAtoms(applied.model);
       const cache = caches.get(phase.id)!;
-      let key = "";
-      for (const id of cache.geomIds) key += `|${resolved[id]}`;
       const params: PdfModelParams = { scatteringType: pattern.scatteringType, ...(applied.pdf ?? PDF_DEFAULTS) };
-      const needReach = pairReach(applied.model.cell, atoms, params, rMaxModel);
-      if (key !== cache.lastKey || cache.reach < needReach) {
-        cache.reach = pairReachToBuild(needReach);
-        cache.pairs = pairSourceFor(applied.model.cell, atoms, rMaxModel + cache.reach);
-        cache.lastKey = key;
+      const unscaledKey = cache.unscaledIds.map((id) => resolved[id]);
+      let g: Float64Array;
+      if (cache.kept && sameValues(cache.kept.key, unscaledKey)) {
+        g = scaleGofR(cache.kept.curve, params.scale);
+      } else {
+        const atoms = expandStructureAtoms(applied.model);
+        let key = "";
+        for (const id of cache.geomIds) key += `|${resolved[id]}`;
+        const needReach = pairReach(applied.model.cell, atoms, params, rMaxModel);
+        if (key !== cache.lastKey || cache.reach < needReach) {
+          cache.reach = pairReachToBuild(needReach);
+          cache.pairs = pairSourceFor(applied.model.cell, atoms, rMaxModel + cache.reach);
+          cache.lastKey = key;
+        }
+        if (atoms.length === 0 || modelGrid.length === 0) {
+          // No atoms or no grid: zeros at any scale, and nothing worth keeping.
+          g = computeGofR(applied.model.cell, atoms, modelGrid, params, cache.pairs);
+        } else {
+          cache.kept = null;
+          const curve = computeUnscaledGofR(applied.model.cell, atoms, modelGrid, params, cache.pairs);
+          cache.kept = { key: unscaledKey, blockKey: "all", curve };
+          g = scaleGofR(curve, params.scale);
+        }
       }
-      const g = computeGofR(applied.model.cell, atoms, modelGrid, params, cache.pairs);
       for (let k = 0; k < gSum.length; k++) gSum[k] = gSum[k]! + g[k]!;
     }
     const gWindow = terminate

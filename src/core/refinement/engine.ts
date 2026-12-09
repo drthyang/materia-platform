@@ -362,31 +362,42 @@ function jacobianPlan(
   // problem leaves `analyticColumns` undefined and every column stays FD. The
   // parallel driver disables them unless its caller allows them, so column
   // work stays on the worker pool rather than the UI thread — see refineCore.
+  //
+  // The linear columns' sets come first in the batch, whatever the order of
+  // the parameters: each is the point itself with one linear parameter moved,
+  // so a problem that keeps its last evaluation's linear factorization (the
+  // PDF problem's curve before its scale, workflow/pdf) answers it from the
+  // point evaluated just before the batch, with no model sum. A central
+  // difference evaluated first would have replaced that point. The sets are
+  // independent evaluations, so the Jacobian is the same in any order.
+  const linearAt = freeParams.map((p, j) => !analytic?.[j] && isLinear(p));
   for (let j = 0; j < freeValues.length; j++) {
+    if (!linearAt[j]) continue;
+    const base = freeValues[j]!;
+    const h = Math.max(1, Math.abs(base));
+    const forward = [...freeValues];
+    forward[j] = base + h;
+    plan.push({ j, linear: true, h, forward: sets.length, backward: -1 });
+    sets.push(valuesRecord(problem.parameters, freeIds, forward));
+  }
+  for (let j = 0; j < freeValues.length; j++) {
+    if (linearAt[j]) continue;
     const base = freeValues[j]!;
     const analyticCol = analytic?.[j];
     if (analyticCol) {
       plan.push({ j, linear: false, h: 0, forward: -1, backward: -1, analytic: analyticCol });
       continue;
     }
-    if (isLinear(freeParams[j]!)) {
-      const h = Math.max(1, Math.abs(base));
-      const forward = [...freeValues];
-      forward[j] = base + h;
-      plan.push({ j, linear: true, h, forward: sets.length, backward: -1 });
-      sets.push(valuesRecord(problem.parameters, freeIds, forward));
-    } else {
-      // The caller's step for this kind (an evaluator in single precision), or the engine's own.
-      const step = steps?.[freeParams[j]!.kind];
-      const h = step ? Math.max(step.floor, Math.abs(base) * step.relative) : Math.max(1e-6, Math.abs(base) * 1e-5);
-      const forward = [...freeValues];
-      forward[j] = base + h;
-      const backward = [...freeValues];
-      backward[j] = base - h;
-      plan.push({ j, linear: false, h, forward: sets.length, backward: sets.length + 1 });
-      sets.push(valuesRecord(problem.parameters, freeIds, forward));
-      sets.push(valuesRecord(problem.parameters, freeIds, backward));
-    }
+    // The caller's step for this kind (an evaluator in single precision), or the engine's own.
+    const step = steps?.[freeParams[j]!.kind];
+    const h = step ? Math.max(step.floor, Math.abs(base) * step.relative) : Math.max(1e-6, Math.abs(base) * 1e-5);
+    const forward = [...freeValues];
+    forward[j] = base + h;
+    const backward = [...freeValues];
+    backward[j] = base - h;
+    plan.push({ j, linear: false, h, forward: sets.length, backward: sets.length + 1 });
+    sets.push(valuesRecord(problem.parameters, freeIds, forward));
+    sets.push(valuesRecord(problem.parameters, freeIds, backward));
   }
   return { sets, plan };
 }

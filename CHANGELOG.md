@@ -128,6 +128,19 @@ release fixes bugs.
 
 ### Changed
 
+- **The PDF scale's column of the Jacobian costs no pair sum.** G(r) is the
+  scale times a curve the scale does not enter, and every cycle evaluated the
+  whole pair sum again at scale + h only to multiply it. The PDF problem now
+  keeps that curve from the last point it evaluated; a point that differs by
+  `pdfScale` alone is the kept curve times the new scale, the same product on
+  the same numbers, so every result is bit-identical. A multi-phase problem
+  keeps one curve per phase, so a step that moves one phase no longer sums
+  the others. The engine evaluates the linear parameters' points first in each
+  Jacobian, so this holds wherever `pdfScale` stands in the parameter list
+  (an MCP caller's own order). With the scale and the cell free, a cycle on
+  the GaTa₄Se₈ model is 3 evaluations where it was 4
+  (`docs/reports/2026-12-09-pdf-large-r-performance.md`).
+
 - **The correlation length is read past the instrument's damping (PDF).** The
   data and the model both carry the instrument's envelope
   E(r) = exp(−(Q_damp·r)²/2), so a structural misfit falls with r by E alone.

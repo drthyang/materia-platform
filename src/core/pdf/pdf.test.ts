@@ -1,9 +1,13 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import type { StructureModel, AtomSite, UnitCell } from "@/core/crystal/types";
 import { IDENTITY3 } from "@/core/math/mat3";
 import { expandStructureAtoms } from "@/core/diffraction/structureFactor";
-import { enumeratePairs, cartesianAdpTensor } from "@/core/pdf/pairEnumerator";
-import { computeGofR, makeRGrid, type PdfModelParams } from "@/core/pdf/forwardModel";
+import { enumeratePairs, cartesianAdpTensor, CompactPairs } from "@/core/pdf/pairEnumerator";
+import { computeGofR, computeUnscaledGofR, scaleGofR, makeRGrid, type PdfModelParams } from "@/core/pdf/forwardModel";
+import { buildMultiPhasePdfProblem, buildMultiPhasePdfSpec, buildPdfProblem, buildPdfSpec, unscaledCurveIds } from "@/core/workflow/pdf";
+import { refine, type RefinementProblem } from "@/core/refinement/engine";
+import type { RefinementParameter } from "@/core/refinement/types";
+import { gata4se8PdfExample } from "@/examples/gata4se8Pdf";
 import { uIsoFromBIso } from "@/core/crystal/adp";
 import { dataExists, readData, LOCAL_DATA, LOCAL_REFERENCES } from "@/testSupport/data";
 
@@ -193,5 +197,174 @@ describe.skipIf(!dataExists(GOLD) || !GOLDEN || !LOCAL_REFERENCES?.hexPdf)("gold
       return bestR;
     };
     expect(argmaxIn(mine, 2.3, 3.0)).toBeCloseTo(argmaxIn(goldG, 2.3, 3.0), 1);
+  });
+});
+
+/**
+ * The curve before its scale, kept from the last point evaluated
+ * (workflow/pdf): a point that differs by `pdfScale` alone is that curve times
+ * the new scale, with no pair sum. The reference throughout is a problem built
+ * afresh for the one evaluation, which has nothing kept.
+ */
+describe("the curve before its scale: a pdfScale column without a pair sum", () => {
+  const ex = gata4se8PdfExample();
+  const fitRange = { min: 1.5, max: 8 };
+  const spec = buildPdfSpec(ex.structure, ex.pattern);
+  const demo: RefinementParameter[] = spec.params.map((p) => ({ ...p, value: ex.refinedParams[p.id] ?? p.value, fixed: true }));
+  const valuesOf = (ps: readonly RefinementParameter[]): Record<string, number> => Object.fromEntries(ps.map((p) => [p.id, p.value]));
+  const build = (ps: readonly RefinementParameter[]) => buildPdfProblem(ex.structure, ex.pattern, ps, spec.bindings, spec.restraints, fitRange);
+  /** `calculate` on a problem built for this one evaluation. */
+  const fresh = (ps: readonly RefinementParameter[], values: Record<string, number>): Float64Array => build(ps).calculate(values);
+  const bitIdentical = (got: ArrayLike<number>, ref: ArrayLike<number>, what: string): void => {
+    expect(got.length, what).toBe(ref.length);
+    for (let k = 0; k < ref.length; k++) if (!Object.is(got[k], ref[k])) throw new Error(`${what}: index ${k}: ${got[k]} vs ${ref[k]}`);
+  };
+  const pairPasses = () => vi.spyOn(CompactPairs.prototype, "forEachChunk");
+  afterEach(() => vi.restoreAllMocks());
+
+  it("computeGofR is the unscaled curve times the scale, point by point", () => {
+    const grid = makeRGrid(0.5, 9, 0.01);
+    const params: PdfModelParams = { scatteringType: "xray", scale: 0.37, qdamp: 0.04, qbroad: 0.02, delta1: 0.9, delta2: 1.6 };
+    const atoms = expandStructureAtoms(ex.structure);
+    const unscaled = computeUnscaledGofR(ex.structure.cell, atoms, grid, { ...params, scale: 123 });
+    bitIdentical(computeGofR(ex.structure.cell, atoms, grid, params), scaleGofR(unscaled, 0.37), "the whole grid");
+    const block = { k0: 200, k1: 600 };
+    const part = computeGofR(ex.structure.cell, atoms, grid, params, undefined, null, block);
+    bitIdentical(part, scaleGofR(computeUnscaledGofR(ex.structure.cell, atoms, grid, params, undefined, null, block), 0.37, block), "a block");
+    expect(part[199]).toBe(0);
+    expect(part[600]).toBe(0);
+    // No atoms: zeros whatever the scale, as before (never −0).
+    expect(Object.is(computeGofR(ex.structure.cell, [], grid, { ...params, scale: -2 })[10], 0)).toBe(true);
+  });
+
+  it("a point that differs by the scale alone is bit-identical and costs no pair pass", () => {
+    const base = valuesOf(demo);
+    const scales = [base.pdfScale! + 1, 0.5, 0, 3.25e-7, base.pdfScale!];
+    const widened = { ...base, qdamp: base.qdamp! + 1e-9 };
+    const refBase = fresh(demo, base);
+    const refs = scales.map((scale) => fresh(demo, { ...base, pdfScale: scale }));
+    const refWidened = fresh(demo, widened);
+
+    const problem = build(demo);
+    const passes = pairPasses();
+    bitIdentical(problem.calculate(base), refBase, "the point itself");
+    expect(passes).toHaveBeenCalledTimes(1);
+    scales.forEach((scale, i) => bitIdentical(problem.calculate({ ...base, pdfScale: scale }), refs[i]!, `scale ${scale}`));
+    expect(passes).toHaveBeenCalledTimes(1);
+    // Any other parameter is computed afresh.
+    bitIdentical(problem.calculate(widened), refWidened, "Qdamp moved");
+    expect(passes).toHaveBeenCalledTimes(2);
+    expect(refs[1]!.some((v) => v !== 0)).toBe(true);
+  });
+
+  it("follows the ties: a scale tied to another row, and a row tied to the scale", () => {
+    // pdfScale = 2·k, k bound to nothing: moving k moves the scale alone.
+    const k: RefinementParameter = { id: "k", label: "k", kind: "pdfScale", value: 0.04, initialValue: 0.04, fixed: false };
+    const scaleTied = [...demo.map((p) => (p.id === "pdfScale" ? { ...p, expression: "= 2*k" } : p)), k];
+    const a = build(scaleTied);
+    const at = valuesOf(scaleTied);
+    a.calculate(at);
+    for (const kv of [0.05, 0.3]) {
+      const moved = { ...at, k: kv };
+      const ref = fresh(scaleTied, moved);
+      bitIdentical(a.calculate(moved), ref, `k = ${kv}`);
+      expect(ref.some((v) => v !== 0)).toBe(true);
+    }
+    // δ1 = 10·pdfScale: moving the scale moves a width, and the curve is computed afresh.
+    const widthTied = demo.map((p) => (p.id === "delta1" ? { ...p, expression: "= 10*pdfScale" } : p));
+    const b = build(widthTied);
+    const bt = valuesOf(widthTied);
+    b.calculate(bt);
+    const passes = pairPasses();
+    const moved = { ...bt, pdfScale: bt.pdfScale! * 1.5 };
+    const got = b.calculate(moved);
+    expect(passes).toHaveBeenCalledTimes(1);
+    passes.mockRestore();
+    bitIdentical(got, fresh(widthTied, moved), "δ1 tied to the scale");
+    expect(unscaledCurveIds(widthTied, spec.bindings)).toContain("delta1");
+    expect(unscaledCurveIds(widthTied, spec.bindings)).not.toContain("pdfScale");
+  });
+
+  it("refines to the same result, bit for bit, as a problem with nothing kept", () => {
+    const start = demo.map((p) => (p.id === "pdfScale" ? { ...p, value: p.value * 1.2, fixed: false } : p.id === "cell_a" ? { ...p, value: p.value + 0.003, fixed: false } : p.id === "delta1" ? { ...p, fixed: false } : p));
+    const kept = build(start);
+    const nothingKept: RefinementProblem = { ...kept, calculate: (values) => build(start).calculate(values), analyticColumns: (fp, fv) => build(start).analyticColumns!(fp, fv) };
+    for (const analyticDerivatives of [false, true]) {
+      const got = refine(build(start), { maxIterations: 6, analyticDerivatives });
+      const ref = refine(nothingKept, { maxIterations: 6, analyticDerivatives });
+      expect(got.history.length).toBeGreaterThan(1);
+      expect(got).toStrictEqual(ref);
+    }
+  });
+
+  it("the scale's column costs no pair pass wherever pdfScale stands in the list, a cell length free", () => {
+    for (const scaleLast of [false, true]) {
+      const free = demo.map((p) => (p.id === "pdfScale" ? { ...p, value: p.value * 1.1, fixed: false } : p.id === "cell_a" ? { ...p, value: p.value + 0.002, fixed: false } : p));
+      const ordered = scaleLast ? [...free.filter((p) => p.id !== "pdfScale"), free.find((p) => p.id === "pdfScale")!] : free;
+      expect(ordered.filter((p) => !p.fixed).map((p) => p.id)).toEqual(scaleLast ? ["cell_a", "pdfScale"] : ["pdfScale", "cell_a"]);
+      const other = refine(build(scaleLast ? free : ordered), { maxIterations: 1 });
+
+      const problem = build(ordered);
+      const passes = pairPasses();
+      const calls: { values: Record<string, number>; passes: number }[] = [];
+      const watched: RefinementProblem = {
+        ...problem,
+        calculate: (values) => {
+          const before = passes.mock.calls.length;
+          const y = problem.calculate(values);
+          calls.push({ values: { ...values }, passes: passes.mock.calls.length - before });
+          return y;
+        },
+      };
+      const result = refine(watched, { maxIterations: 1 });
+      passes.mockRestore();
+      const base = calls[0]!.values;
+      // The start, then the Jacobian's batch: the scale's set first, at the start's own cell.
+      expect(calls[0]!.passes).toBe(1);
+      expect(calls[1]!.values.cell_a).toBe(base.cell_a);
+      expect(calls[1]!.values.pdfScale).not.toBe(base.pdfScale);
+      expect(calls[1]!.passes, `pdfScale ${scaleLast ? "last" : "first"}: the scale's set`).toBe(0);
+      // A step was taken, so both Jacobians (the cycle's and the covariance's) follow an
+      // evaluation of their own point: one scale set each, with no pair pass; every other evaluation has one.
+      expect(result.parameters.cell_a).not.toBe(base.cell_a);
+      expect(calls.filter((c) => c.passes === 0).length).toBe(2);
+      expect(calls.filter((c) => c.passes === 1).length).toBe(calls.length - 2);
+      // And the result is that of the other order of the list, value for value.
+      expect(result.parameters).toStrictEqual(other.parameters);
+      expect(result.esd).toStrictEqual(other.esd);
+      expect(result.agreement).toStrictEqual(other.agreement);
+    }
+  });
+
+  it("multi-phase: each phase keeps its own curve, and a set that moves one phase leaves the other's", () => {
+    const second = { ...ex.structure, id: "second", name: "second", cell: { ...ex.structure.cell, a: 10.31, b: 10.31, c: 10.31 } };
+    const mp = buildMultiPhasePdfSpec([ex.structure, second], ex.pattern);
+    const ps: RefinementParameter[] = mp.params.map((p) => ({ ...p, value: p.kind === "pdfScale" ? 0.04 : ex.refinedParams[p.id.replace(/^p\d+_/, "")] ?? p.value, fixed: true }));
+    const buildMp = () => buildMultiPhasePdfProblem(mp.phases, ex.pattern, ps, mp.bindings, mp.restraints, fitRange);
+    const base = valuesOf(ps);
+    expect(base.p0_pdfScale).toBe(0.04);
+    expect(base.p1_cell_a).toBeGreaterThan(10);
+    // What moved, the values, and the pair passes it may cost from the base point (one per phase recomputed).
+    const sets: [string, Record<string, number>, number][] = [
+      ["one phase's scale", { ...base, p0_pdfScale: 0.07 }, 0],
+      ["both scales", { ...base, p0_pdfScale: 0.01, p1_pdfScale: 0.09 }, 0],
+      ["the second phase's cell", { ...base, p1_cell_a: base.p1_cell_a! + 1e-4 }, 1],
+      ["the shared Qdamp", { ...base, qdamp: base.qdamp! + 1e-6 }, 2],
+      ["the first phase's δ1 and the second's scale", { ...base, p0_delta1: 0.5, p1_pdfScale: 0.02 }, 1],
+    ];
+    const refs = sets.map(([, values]) => buildMp().calculate(values));
+    const refBase = buildMp().calculate(base);
+
+    const problem = buildMp();
+    const passes = pairPasses();
+    bitIdentical(problem.calculate(base), refBase, "the base point");
+    expect(passes).toHaveBeenCalledTimes(2);
+    sets.forEach(([what, values, expected], i) => {
+      // From the base point each time: the kept curves are the base's.
+      problem.calculate(base);
+      passes.mockClear();
+      bitIdentical(problem.calculate(values), refs[i]!, what);
+      expect(passes, what).toHaveBeenCalledTimes(expected);
+    });
   });
 });

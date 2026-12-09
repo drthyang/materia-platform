@@ -217,6 +217,27 @@ export function computeGofR(
   groups?: ColocatedGroups | null,
   block?: GridBlock,
 ): Float64Array {
+  // No grid or no atoms: zeros, whatever the scale (never scale·0, which is −0 for a negative scale).
+  if (rGrid.length === 0 || atoms.length === 0) return new Float64Array(rGrid.length);
+  return scaleGofR(computeUnscaledGofR(cell, atoms, rGrid, params, pairs, groups, block), params.scale, block);
+}
+
+/**
+ * {@link computeGofR} without its last factor: the curve before `scale`
+ * multiplies it, G(r)/scale = E(r)·{pair sum − 4π r ρ₀}. `params.scale` is not
+ * read. A caller that keeps this curve gets G at any scale from
+ * {@link scaleGofR} with no pair sum (workflow/pdf: the `pdfScale` column of a
+ * Jacobian).
+ */
+export function computeUnscaledGofR(
+  cell: UnitCell,
+  atoms: readonly ExpandedAtom[],
+  rGrid: ArrayLike<number>,
+  params: PdfModelParams,
+  pairs?: PairsInput,
+  groups?: ColocatedGroups | null,
+  block?: GridBlock,
+): Float64Array {
   const n = rGrid.length;
   const g = new Float64Array(n);
   if (n === 0 || atoms.length === 0) return g;
@@ -266,7 +287,7 @@ export function computeGofR(
     }
   });
 
-  // Average-density baseline, particle/Q-resolution envelopes, overall scale.
+  // Average-density baseline, particle/Q-resolution envelopes (the overall scale is scaleGofR's).
   const fourPiRho0 = 4 * Math.PI * rho0;
   const spd = params.spdiameter ?? 0;
   for (let k = kFirst; k <= kLast; k++) {
@@ -274,9 +295,24 @@ export function computeGofR(
     let val = g[k]! - fourPiRho0 * r;
     if (spd > 0) val *= sphereEnvelope(r, spd);
     if (params.qdamp > 0) val *= Math.exp(-0.5 * (r * params.qdamp) * (r * params.qdamp));
-    g[k] = params.scale * val;
+    g[k] = val;
   }
   return g;
+}
+
+/**
+ * G(r) = scale · (the unscaled curve of {@link computeUnscaledGofR}), on
+ * `block` or the whole grid; the other points stay 0. Each point is the one
+ * product `scale * unscaled[k]` that `computeGofR` forms, on the same two
+ * float64 values: the same bits.
+ */
+export function scaleGofR(unscaled: Float64Array, scale: number, block?: GridBlock): Float64Array {
+  const n = unscaled.length;
+  const out = new Float64Array(n);
+  const kFirst = block ? Math.max(0, block.k0) : 0;
+  const kLast = block ? Math.min(n, block.k1) - 1 : n - 1;
+  for (let k = kFirst; k <= kLast; k++) out[k] = scale * unscaled[k]!;
+  return out;
 }
 
 /** Build a uniform r-grid [rMin, rMax] with step Δr (inclusive of rMax). */
