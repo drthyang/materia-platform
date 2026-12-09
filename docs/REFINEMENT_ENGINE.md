@@ -153,8 +153,8 @@ driver always may (it runs in a worker in the browser, in-process under the MCP
 server); `refineParallel` may only when the caller declares its driver thread can
 afford the work (`analyticOnDriver`), since in the browser that thread is the UI
 thread — cheap for the fused PDF pass, ruinous for the powder template. An
-evaluator that splits every evaluation across its workers (the browser pool on a
-single-phase PDF problem, below) computes them itself: the core then yields an
+evaluator that splits every evaluation across its workers (the browser pool and
+MCP's, on a single-phase PDF problem, below) computes them itself: the core then yields an
 analytic request instead (`refineCore`'s remote mode) and receives the same
 columns. All of these remain gated behind `analyticDerivatives`, which the worker
 runners and the MCP server now set. An analytic-vs-FD
@@ -184,8 +184,9 @@ The real-space PDF model supplies a much larger set through a fused pass
   list projected beyond `PAIR_STORE_BUDGET_BYTES` (64 MiB) is generated chunk by
   chunk on every read instead (`streamPairs`): the same arithmetic, memory one
   chunk.
-- **The split pool.** For a single-phase PDF problem the browser pool does not
-  replicate the problem: worker w of W computes block w of the model grid
+- **The split pool.** For a single-phase PDF problem a pool (the browser's Web
+  Workers, MCP's worker threads) does not replicate the problem: worker w of W
+  computes block w of the model grid
   (contiguous, balanced by r³) from only the pairs whose ±5σ window can reach
   it (`pairReachBound`: msd ≤ ‖U_i‖_F + ‖U_j‖_F and the width factor bounded
   over the range; pairs under 4 Å are kept by every shard), and the driver
@@ -202,7 +203,9 @@ The real-space PDF model supplies a much larger set through a fused pass
   would cost more. Single evaluations and analytic columns go to the pool
   too, so the UI thread holds no pairs and computes only the LM step. The
   driver's side is one module for both runtimes
-  ([`workers/pdfSplitPool.ts`](../src/workers/pdfSplitPool.ts)).
+  ([`workers/pdfSplitPool.ts`](../src/workers/pdfSplitPool.ts)). A split pool
+  takes up to 16 workers (the cores less one); a pool of whole replicas stays
+  at 6, since each replica of a long-window problem holds a whole pair list.
 - **Geometry-aware pairs.** Each `PdfPair` carries the bond unit vector n̂.
   Atoms are expanded with provenance: the site index and the generating
   rotation `R` (`expandStructureAtomsWithProvenance`). A symmetry-mode

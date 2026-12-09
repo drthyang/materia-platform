@@ -128,6 +128,20 @@ release fixes bugs.
 
 ### Changed
 
+- **MCP's `refine_pdf` splits a single-phase fit across its worker threads, as
+  the app does, and a split pool may take up to 16 workers.** MCP's pool held a
+  whole copy of the problem per worker, so only the finite-difference points
+  of a Jacobian ran on workers: the start, every trial step and the analytic
+  columns ran on the main thread. A single-phase PDF problem is now split by
+  model-grid block there too, each worker holding only the pairs its block
+  sees, with every evaluation, the analytic pass and the termination on all
+  the workers; the staged sequence (`staged: true`) runs on the same pool
+  where it ran on one thread. `refine_pdf_boxcar` and `sample_posterior` on a
+  single-phase PDF take the same pool. In the app and in MCP a pool that
+  splits this way uses up to 16 workers (the cores less one) where 6 was the
+  limit; multi-phase, magnetic and powder fits keep whole copies and stay at
+  6. Every result is bit-identical to the serial fit's.
+
 - **A PDF fit's termination is summed by the pool's workers, not on the
   page's thread.** In the split pool (a single-phase PDF fit in the app) the
   workers computed the model curve and the page's thread then convolved every

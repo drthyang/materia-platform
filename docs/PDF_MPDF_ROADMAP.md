@@ -389,9 +389,18 @@ The pair sum costs O(N_cell · N_images) per phase and grows as rmax³.
 | Rung | Status | Notes |
 | --- | --- | --- |
 | 1. f64 CPU in a Web Worker | ✅ caching · ✅ mixed sites · ✅ compact pairs · ⬜ binning | The reference path. The pair list is cached on cell, positions and ADPs, so other steps skip enumeration. It holds a translation per run and a small atom-pair code per pair (about 1–2 bytes), with r, n̂ and the msd recomputed bit-identically; beyond a 64 MiB budget the pairs are generated chunk by chunk. The species of a mixed site (same position, same ADP) pair once, through one representative with their summed weight, in the single-phase problem: the same sum up to rounding, from about a third of the pairs for a six-species A site (`colocatedGroups`). A gradient that moves one species alone falls back to the per-atom pairs. Neighbour binning of the images is not built. |
-| 2. Evaluator pool for the Jacobian | ✅ · ✅ split | `pdf` and `mpdf` specs. Multi-start, staged and boxcar runs each reuse one pool. On a single-phase `pdf` spec the browser pool splits every evaluation by model-grid block, each worker holding only the pairs its block sees, bit-identically ([REFINEMENT_ENGINE.md](./REFINEMENT_ENGINE.md#analytic-derivatives)). |
+| 2. Evaluator pool for the Jacobian | ✅ · ✅ split | `pdf` and `mpdf` specs. Multi-start, staged and boxcar runs each reuse one pool. On a single-phase `pdf` spec the pool, in the browser and in MCP, splits every evaluation by model-grid block, each worker holding only the pairs its block sees, and shares the termination's rows among the workers, bit-identically ([REFINEMENT_ENGINE.md](./REFINEMENT_ENGINE.md#analytic-derivatives)). A split pool takes up to 16 workers, a pool of replicas 6. |
 | 3. Opt-in WebGPU pair-sum kernel | ⬜ | f32, gated like the structure-factor kernels: WGSL field count equals the JS stride, and an f64 twin matches CPU G(r) to 1e-6. Many small Gaussians may be more f32-sensitive than a reflection sum. |
 | 4. Analytic gradients | ✅ PDF · ⬜ mPDF | Cell, sratio/rcut, ties and multi-phase or multi-dataset problems fall back to finite differences ([REFINEMENT_ENGINE.md](./REFINEMENT_ENGINE.md)). Every mPDF column is a finite difference. |
+
+Long fit windows (to 75–100 Å) have a plan of their own,
+[`plans/PDF_LARGE_R_PERFORMANCE.md`](./plans/PDF_LARGE_R_PERFORMANCE.md). Its
+Track 1 has landed, every result bit-identical
+([report](./reports/2026-12-09-pdf-large-r-performance.md)): the scale's
+Jacobian column takes no pair sum, a fit's last Jacobian and curve are reused,
+the termination runs on the pool's workers, and MCP's pool splits as the
+browser's does. Track 2 (analytic cell columns, orbit-reduced pairs, a Gaussian
+recurrence) is not started.
 
 For mPDF, a moment-only step recomputes only d_mag(r); the spin pairs, the
 form-factor envelope and the nuclear curve are cached. Each convolution picks

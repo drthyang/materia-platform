@@ -8,6 +8,13 @@
  * `buildProblemForSpec` (the same construction path as the driver — the
  * bit-identity invariant), and evaluates value-set batches.
  *
+ * A single-phase PDF spec is split instead of replicated, as in the browser
+ * (workers/pdfSplitPool, the one driver both pools share): worker w holds
+ * shard w, the pairs its block of the model grid can see, and answers with
+ * that block of every evaluation and analytic column; the termination's rows
+ * are shared among the workers too. Every evaluation then runs on all the
+ * workers, the single ones included, and the main thread only joins.
+ *
  * Availability is probed once: spawning workers requires a plain-JS entry
  * (the esbuild bundle, `dist/mcp-server.mjs`). Under vitest/vite-node the
  * entry is TypeScript, the probe fails, and callers fall back to the serial
@@ -16,7 +23,10 @@
 
 import type { EvaluatorSpec } from "@/workers/protocol";
 import type { BatchEvaluator } from "@/core/refinement/engine";
+import { ModelDomainError, type RefinementParameter } from "@/core/refinement/types";
+import type { PdfRefinementProblem, PdfShard } from "@/core/workflow/pdf";
 import { buildProblemForSpec } from "@/workers/runPowder";
+import { runBandLimitJob, splitEvaluator, splitsByBlock, type BandLimitJob } from "@/workers/pdfSplitPool";
 
 export interface NodeWorkerLike {
   postMessage(msg: unknown): void;
@@ -24,16 +34,33 @@ export interface NodeWorkerLike {
   terminate(): Promise<number>;
 }
 
-type Reply = { id: number; ok: boolean; results?: Float64Array[]; error?: string };
+/** What the pool asks of a worker: a new replica, evaluations, a shard's analytic columns, or a termination's rows. */
+export type EvaluatorMessage =
+  | { readonly spec: EvaluatorSpec; readonly shard?: PdfShard }
+  | { readonly sets: Record<string, number>[] }
+  | { readonly analytic: { readonly freeIds: string[]; readonly freeValues: number[] } }
+  | { readonly bandLimit: BandLimitJob };
+
+/** A worker's answer (`id` is added by the transport). `domain`: the error was a ModelDomainError. */
+export interface EvaluatorReply {
+  readonly ok: boolean;
+  readonly results?: (Float64Array | null)[];
+  readonly error?: string;
+  readonly domain?: boolean;
+}
+
+type Reply = EvaluatorReply & { id: number };
 
 /**
  * The requests in flight to a set of workers, each answered by its reply, or
  * rejected when its worker dies (an error, or an exit before replying): a dead
- * worker's requests would otherwise wait forever, and so would the solve.
+ * worker's requests would otherwise wait forever, and so would the solve. A
+ * reply that carries a ModelDomainError is rejected as one: the engine treats
+ * a trial step outside the model's domain as a rejected step, not a fault.
  */
 export function workerRequests(): {
   attach(worker: NodeWorkerLike): void;
-  post(worker: NodeWorkerLike, payload: Record<string, unknown>): Promise<Float64Array[]>;
+  post<T extends (Float64Array | null)[] = Float64Array[]>(worker: NodeWorkerLike, payload: Record<string, unknown>): Promise<T>;
   clear(): void;
 } {
   const pending = new Map<number, { worker: NodeWorkerLike; resolve: (r: Reply) => void; reject: (e: Error) => void }>();
@@ -59,18 +86,60 @@ export function workerRequests(): {
       worker.on("error", (e: Error) => fail(worker, e instanceof Error ? e.message : String(e)));
       worker.on("exit", (code: number) => fail(worker, `exited with code ${code}`));
     },
-    post(worker, payload) {
-      return new Promise((resolve, reject) => {
+    post<T extends (Float64Array | null)[] = Float64Array[]>(worker: NodeWorkerLike, payload: Record<string, unknown>): Promise<T> {
+      return new Promise<T>((resolve, reject) => {
         const why = dead.get(worker);
         if (why !== undefined) return reject(new Error(`an evaluator worker stopped: ${why}`));
         const id = nextId++;
-        pending.set(id, { worker, reject, resolve: (r) => (r.ok && r.results ? resolve(r.results) : reject(new Error(r.error ?? "evaluator failed"))) });
+        pending.set(id, {
+          worker,
+          reject,
+          resolve: (r) => {
+            if (r.ok && r.results) return resolve(r.results as T);
+            const message = r.error ?? "evaluator failed";
+            reject(r.domain ? new ModelDomainError(message) : new Error(message));
+          },
+        });
         worker.postMessage({ id, ...payload });
       });
     },
     clear() {
       pending.clear();
     },
+  };
+}
+
+/**
+ * What one evaluator worker answers, as a function of its messages: its
+ * replica's `calculate` of each set, or, as one shard of a split pool, its
+ * block of each set's model curve and of the analytic columns; and a
+ * termination's rows, which need no replica. Rebuildable, not fixed: a `spec`
+ * message re-derives the replica in place so one pool can serve a series of
+ * related problems (the boxcar's per-window fit ranges) instead of respawning
+ * a worker per problem.
+ */
+export function evaluatorService(spec: EvaluatorSpec, shard?: PdfShard): (msg: EvaluatorMessage) => EvaluatorReply {
+  let problem = buildProblemForSpec(spec, shard);
+  let shardProblem = shard ? (problem as PdfRefinementProblem) : null;
+  return (msg) => {
+    try {
+      if ("spec" in msg) {
+        problem = buildProblemForSpec(msg.spec, msg.shard);
+        shardProblem = msg.shard ? (problem as PdfRefinementProblem) : null;
+        return { ok: true, results: [] };
+      }
+      if ("bandLimit" in msg) return { ok: true, results: runBandLimitJob(msg.bandLimit) };
+      if ("analytic" in msg) {
+        if (!shardProblem) throw new Error("analytic columns are asked of a split pool's shards only");
+        const byId = new Map(shardProblem.parameters.map((p) => [p.id, p] as const));
+        const freeParams = msg.analytic.freeIds.map((id) => byId.get(id)!);
+        return { ok: true, results: shardProblem.split.analyticBlock(freeParams, msg.analytic.freeValues) };
+      }
+      const shardNow = shardProblem;
+      return { ok: true, results: msg.sets.map((values) => (shardNow ? shardNow.split.evaluateBlock(values) : problem.calculate(values))) };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e), ...(e instanceof ModelDomainError ? { domain: true } : {}) };
+    }
   };
 }
 
@@ -92,24 +161,11 @@ const EVALUATOR_FLAG = "__materiaEvaluator";
 export async function maybeRunAsEvaluator(): Promise<boolean> {
   const wt = await workerThreads();
   if (!wt || wt.isMainThread || !wt.parentPort) return false;
-  const data = wt.workerData as { [EVALUATOR_FLAG]?: boolean; spec?: EvaluatorSpec } | null;
+  const data = wt.workerData as { [EVALUATOR_FLAG]?: boolean; spec?: EvaluatorSpec; shard?: PdfShard } | null;
   if (!data || !data[EVALUATOR_FLAG] || !data.spec) return false;
-  // Rebuildable, not fixed: a `spec` message re-derives the replica in place so
-  // one pool can serve a series of related problems (the boxcar's per-window
-  // fit ranges) instead of respawning a worker per problem.
-  let problem = buildProblemForSpec(data.spec);
-  wt.parentPort.on("message", (msg: { id: number; sets?: Record<string, number>[]; spec?: EvaluatorSpec }) => {
-    try {
-      if (msg.spec) {
-        problem = buildProblemForSpec(msg.spec);
-        wt.parentPort!.postMessage({ id: msg.id, ok: true, results: [] });
-        return;
-      }
-      const results = (msg.sets ?? []).map((values) => problem.calculate(values));
-      wt.parentPort!.postMessage({ id: msg.id, ok: true, results });
-    } catch (e) {
-      wt.parentPort!.postMessage({ id: msg.id, ok: false, error: e instanceof Error ? e.message : String(e) });
-    }
+  const answer = evaluatorService(data.spec, data.shard);
+  wt.parentPort.on("message", (msg: EvaluatorMessage & { id: number }) => {
+    wt.parentPort!.postMessage({ id: msg.id, ...answer(msg) });
   });
   return true;
 }
@@ -143,12 +199,73 @@ export interface NodeEvaluatorPool extends BatchEvaluator {
   dispose(): Promise<void>;
 }
 
+/** The most workers of a pool on this spec: 16 where the pool splits by grid block, 6 where every worker holds a whole replica. */
+export function nodePoolLimit(spec: EvaluatorSpec): number {
+  // A replica of a long-window PDF problem holds a whole pair list (up to 64 MiB); a shard holds its block's share.
+  return splitsByBlock(spec) ? 16 : 6;
+}
+
+/**
+ * The pool over workers already started on `spec` (worker w as shard w of the
+ * workers' count when `spec` splits by grid block): the evaluator
+ * `refineParallel` drives. Apart from spawning the threads this is the whole
+ * pool, so a test runs it over workers of its own.
+ */
+export function poolOver(workers: readonly NodeWorkerLike[], spec: EvaluatorSpec): NodeEvaluatorPool {
+  const requests = workerRequests();
+  for (const w of workers) requests.attach(w);
+  const count = workers.length;
+  const shardOf = (next: EvaluatorSpec, index: number): PdfShard | undefined => (splitsByBlock(next) && count > 1 ? { index, count } : undefined);
+  const splitFor = (next: EvaluatorSpec): ReturnType<typeof splitEvaluator> | null =>
+    shardOf(next, 0)
+      ? splitEvaluator(buildProblemForSpec(next) as PdfRefinementProblem, {
+          count,
+          evaluateBlocks: (sets) => Promise.all(workers.map((w) => requests.post(w, { sets: sets as Record<string, number>[] }))),
+          analyticBlocks: (freeIds, freeValues) => Promise.all(workers.map((w) => requests.post<(Float64Array | null)[]>(w, { analytic: { freeIds, freeValues } }))),
+          bandLimit: (w, job) => requests.post(workers[w]!, { bandLimit: job }),
+        })
+      : null;
+  // The driver's side of a split pool (it joins and places); null while the workers hold whole replicas.
+  let split = splitFor(spec);
+
+  return {
+    size: count,
+    get splitsEvaluations(): boolean {
+      return split !== null;
+    },
+    async init(next: EvaluatorSpec): Promise<void> {
+      await Promise.all(workers.map((w, index) => {
+        const shard = shardOf(next, index);
+        return requests.post(w, { spec: next, ...(shard ? { shard } : {}) });
+      }));
+      split = splitFor(next);
+    },
+    analyticColumns(freeParams: readonly RefinementParameter[], freeValues: readonly number[]): Promise<(Float64Array | null)[]> {
+      if (!split) return Promise.reject(new Error("analytic columns are computed by a split pool only"));
+      return split.analyticColumns(freeParams, freeValues);
+    },
+    async evaluate(sets: readonly Record<string, number>[]): Promise<Float64Array[]> {
+      if (split) return split.evaluate(sets);
+      const chunkSize = Math.ceil(sets.length / count);
+      const jobs: Promise<Float64Array[]>[] = [];
+      for (let w = 0, start = 0; w < count && start < sets.length; w++, start += chunkSize) {
+        jobs.push(requests.post(workers[w]!, { sets: sets.slice(start, start + chunkSize) as Record<string, number>[] }));
+      }
+      return (await Promise.all(jobs)).flat();
+    },
+    async dispose(): Promise<void> {
+      requests.clear();
+      await Promise.all(workers.map((w) => w.terminate()));
+    },
+  };
+}
+
 /**
  * Create a worker-thread evaluator pool for `spec`, or null when pooling is
  * unavailable (non-node runtime, TS entry, single-core). Callers fall back to
  * the serial driver on null.
  */
-export async function createNodeEvaluatorPool(spec: EvaluatorSpec, maxWorkers = 6): Promise<NodeEvaluatorPool | null> {
+export async function createNodeEvaluatorPool(spec: EvaluatorSpec, maxWorkers = nodePoolLimit(spec)): Promise<NodeEvaluatorPool | null> {
   const wt = await workerThreads();
   const entry = runnableEntry();
   if (!wt || !entry) return null;
@@ -158,40 +275,14 @@ export async function createNodeEvaluatorPool(spec: EvaluatorSpec, maxWorkers = 
   if (size < 2) return null;
 
   const workers: NodeWorkerLike[] = [];
-  const requests = workerRequests();
   try {
-    for (let i = 0; i < size; i++) {
-      const w = new wt.Worker(new URL(entry), { workerData: { [EVALUATOR_FLAG]: true, spec } });
-      requests.attach(w);
-      workers.push(w);
+    for (let index = 0; index < size; index++) {
+      const shard = splitsByBlock(spec) ? { index, count: size } : undefined;
+      workers.push(new wt.Worker(new URL(entry), { workerData: { [EVALUATOR_FLAG]: true, spec, ...(shard ? { shard } : {}) } }));
     }
   } catch {
     await Promise.all(workers.map((w) => w.terminate()));
     return null;
   }
-
-  const post = (worker: NodeWorkerLike, payload: { sets: Record<string, number>[] } | { spec: EvaluatorSpec }): Promise<Float64Array[]> =>
-    requests.post(worker, payload);
-
-  const send = (worker: NodeWorkerLike, sets: Record<string, number>[]): Promise<Float64Array[]> =>
-    post(worker, { sets });
-
-  return {
-    size,
-    async init(next: EvaluatorSpec): Promise<void> {
-      await Promise.all(workers.map((w) => post(w, { spec: next })));
-    },
-    async evaluate(sets: readonly Record<string, number>[]): Promise<Float64Array[]> {
-      const chunkSize = Math.ceil(sets.length / workers.length);
-      const jobs: Promise<Float64Array[]>[] = [];
-      for (let w = 0, start = 0; w < workers.length && start < sets.length; w++, start += chunkSize) {
-        jobs.push(send(workers[w]!, sets.slice(start, start + chunkSize) as Record<string, number>[]));
-      }
-      return (await Promise.all(jobs)).flat();
-    },
-    async dispose(): Promise<void> {
-      requests.clear();
-      await Promise.all(workers.map((w) => w.terminate()));
-    },
-  };
+  return poolOver(workers, spec);
 }

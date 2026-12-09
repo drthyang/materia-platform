@@ -28,7 +28,7 @@ import type { MagneticModel } from "@/core/magnetic/types";
 import { leBailCellPrefit, type LeBailPrefitResult } from "@/core/workflow/leBailPrefit";
 import { ModelDomainError, type RefinementResult, type RefinementOptions, type AgreementFactors, type RefinementParameter } from "@/core/refinement/types";
 import type { PdfRefinementProblem } from "@/core/workflow/pdf";
-import { splitEvaluator, splitsByBlock, type SplitWorkers } from "@/workers/pdfSplitPool";
+import { poolLimit, splitEvaluator, splitsByBlock, REPLICA_POOL_LIMIT, type SplitWorkers } from "@/workers/pdfSplitPool";
 import { recordResultYCalc, refine, refineParallel, type BatchEvaluator } from "@/core/refinement/engine";
 import { analyticDriverPolicy, applyResultToParams, boxcarScan, momentMultiStart, poolSolver, type MomentSearchResult } from "@/workers/strategy";
 import { refineSingleCrystal, withFitWeights } from "@/core/workflow/singleCrystalRefinement";
@@ -388,11 +388,17 @@ export class ComputeClient {
     });
   }
 
-  /** Pool size: leave one core for the UI/driver; 0 or 1 means "don't pool". */
-  private poolSize(): number {
+  /**
+   * Pool size: leave one core for the UI/driver; 0 or 1 means "don't pool".
+   * At most 6 workers, or 16 for a pool on a spec that splits by grid block
+   * (workers/pdfSplitPool `poolLimit`: a single-phase PDF problem, whose
+   * workers each hold a share of the pairs and not a replica). Without a spec
+   * the answer only says whether to pool at all.
+   */
+  private poolSize(spec?: EvaluatorSpec): number {
     if (typeof Worker === "undefined") return 0;
     const cores = typeof navigator !== "undefined" ? navigator.hardwareConcurrency ?? 2 : 2;
-    return Math.max(0, Math.min(6, cores - 1));
+    return Math.max(0, Math.min(spec ? poolLimit(spec) : REPLICA_POOL_LIMIT, cores - 1));
   }
 
   /** The evaluator spec for a powder request (single-phase or multi-phase). */
@@ -543,7 +549,7 @@ export class ComputeClient {
       return refineMultiStart(spec.parameters, runOnce, multiStart);
     }
 
-    const pool = new EvaluatorPool(this.poolSize());
+    const pool = new EvaluatorPool(this.poolSize(spec));
     this.activePool = pool;
     try {
       await pool.init(spec);
@@ -607,7 +613,7 @@ export class ComputeClient {
           ...(req.restraints ? { restraints: req.restraints } : {}),
         })
       : this.pdfSpec(req);
-    return this.withPool((pool) => boxcarScan(base, windows, poolSolver(pool), {
+    return this.withPool(base, (pool) => boxcarScan(base, windows, poolSolver(pool), {
       refineOptions: req.options ?? {},
       ...(boxcar.seedFromPrevious !== undefined ? { seedFromPrevious: boxcar.seedFromPrevious } : {}),
       ...(boxcar.rejectDiverged !== undefined ? { rejectDiverged: boxcar.rejectDiverged } : {}),
@@ -640,7 +646,7 @@ export class ComputeClient {
       };
       return samplePosteriorParallel(problem, options, inThread);
     }
-    const pool = new EvaluatorPool(this.poolSize());
+    const pool = new EvaluatorPool(this.poolSize(spec));
     this.activePool = pool;
     try {
       await pool.init(spec);
@@ -725,7 +731,7 @@ export class ComputeClient {
       return refineMultiStart(spec.parameters, runOnce, multiStart);
     }
 
-    const pool = new EvaluatorPool(this.poolSize());
+    const pool = new EvaluatorPool(this.poolSize(spec));
     this.activePool = pool;
     try {
       await pool.init(spec);
@@ -752,7 +758,7 @@ export class ComputeClient {
     patternLen: number,
     onProgress?: PowderProgress,
   ): Promise<RefinementResult> {
-    const pool = new EvaluatorPool(this.poolSize());
+    const pool = new EvaluatorPool(this.poolSize(spec));
     this.activePool = pool;
     try {
       await pool.init(spec);
@@ -844,12 +850,12 @@ export class ComputeClient {
     const jointOptions = onProgress
       ? { ...options, onIteration: (yCalc: Float64Array, agreement: AgreementFactors): void => onProgress(Array.from(yCalc.subarray(0, patternLen)), agreement.rWeighted ?? 0) }
       : options;
-    return this.withPool((pool) => momentMultiStart(spec, poolSolver(pool), multiStart, options, jointOptions));
+    return this.withPool(spec, (pool) => momentMultiStart(spec, poolSolver(pool), multiStart, options, jointOptions));
   }
 
-  /** A strategy on one evaluator pool when workers exist (cancel disposes it), or in this thread. */
-  private async withPool<T>(run: (pool: EvaluatorPool | null) => Promise<T>): Promise<T> {
-    const pool = this.poolSize() >= 2 ? new EvaluatorPool(this.poolSize()) : null;
+  /** A strategy on one evaluator pool, sized for the spec it solves, when workers exist (cancel disposes it), or in this thread. */
+  private async withPool<T>(spec: EvaluatorSpec, run: (pool: EvaluatorPool | null) => Promise<T>): Promise<T> {
+    const pool = this.poolSize() >= 2 ? new EvaluatorPool(this.poolSize(spec)) : null;
     if (pool) this.activePool = pool;
     try {
       return await run(pool);
@@ -902,7 +908,7 @@ export class ComputeClient {
       gpuEval.dispose();
     }
 
-    const pool = new EvaluatorPool(this.poolSize());
+    const pool = new EvaluatorPool(this.poolSize(spec));
     this.activePool = pool;
     try {
       await pool.init(spec);
@@ -964,7 +970,7 @@ export class ComputeClient {
       return refineMultiStart(spec.parameters, runOnce, multiStart);
     }
 
-    const pool = new EvaluatorPool(this.poolSize());
+    const pool = new EvaluatorPool(this.poolSize(spec));
     this.activePool = pool;
     try {
       await pool.init(spec);
@@ -1008,7 +1014,8 @@ export class ComputeClient {
     options: Partial<RefinementOptions> = {},
   ): Promise<MagneticMultiStartResult> {
     // The powder search's own strategy (workers/strategy.ts), on the pool when workers exist.
-    return this.withPool((pool) => momentMultiStart({ kind: "magneticSingleCrystal", ...spec }, poolSolver(pool), multiStart, options));
+    const full = { kind: "magneticSingleCrystal" as const, ...spec };
+    return this.withPool(full, (pool) => momentMultiStart(full, poolSolver(pool), multiStart, options));
   }
 
   /** Abort any in-flight refinement: terminate the worker(s) (fresh ones are

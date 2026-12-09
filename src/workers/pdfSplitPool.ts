@@ -29,6 +29,22 @@ export function splitsByBlock(spec: EvaluatorSpec): boolean {
   return spec.kind === "pdf" && !(spec.extraPhases && spec.extraPhases.length > 0);
 }
 
+/** The most workers of a pool whose workers each hold a whole replica of the problem. */
+export const REPLICA_POOL_LIMIT = 6;
+/** The most workers of a pool split by grid block. */
+export const SPLIT_POOL_LIMIT = 16;
+
+/**
+ * The most workers of a pool on this spec. A replica of a long-window PDF or
+ * mPDF problem holds a whole pair list (up to the 64 MiB storage budget), so
+ * sixteen of them would be a gigabyte in one process; a shard of a split pool
+ * holds only its block's share, and the blocks are balanced, so a split pool
+ * may use every core it is given.
+ */
+export function poolLimit(spec: EvaluatorSpec): number {
+  return splitsByBlock(spec) ? SPLIT_POOL_LIMIT : REPLICA_POOL_LIMIT;
+}
+
 /** One worker's share of a termination: rows [offset, offset + length) of every curve's band-limited sum. */
 export interface BandLimitJob {
   /** The whole model curves (each row sums over all of its curve). */
