@@ -116,6 +116,28 @@ release fixes bugs.
 
 ### Changed
 
+- **The correlation length is read past the instrument's damping (PDF).** The
+  data and the model both carry the instrument's envelope
+  E(r) = exp(−(Q_damp·r)²/2), so a structural misfit falls with r by E alone.
+  The plain fit a·exp(−r_b/ξ) + bk read that fall as ξ: a misfit that is a
+  fixed share of the damped signal at every r, with no local structure, gave
+  a ξ close to the envelope's own. The Boxcar view's Correlation length, the
+  Agent's `correlation_length` and MCP `estimate_correlation_length` now fit
+  ⟨E(r)·(a·exp(−r/ξ) + c)⟩ + bk to the box integrals, ⟨·⟩ the mean over each
+  box. a·exp(−r/ξ) is the local departure, c the average model's own misfit
+  (both damped by E) and bk the noise floor, which E does not damp. Such a
+  misfit now gives no ξ. Dividing the misfit by E instead would multiply the
+  noise by 1/E at high r. Q_damp is the fit's Q_damp row; over MCP, `qdamp`,
+  else the pattern's header. A caution says when the fit refines Q_damp
+  against the sample, where it can take up the decay ξ measures. The estimate
+  also gives the plain ξ on the same boxes, and the ξ the envelope alone reads
+  as on them. The signal check fits the same envelope, so its warning now
+  points at the peak broadening. With the envelope, ξ needs five boxes (four
+  without); without a Q_damp above 0 the fit is the plain one, as before. A ξ
+  quoted before this change includes the instrument's damping: estimate it
+  again. The report, the CSV export (now the model's value per box) and the
+  plot (the floor E(r)·c + bk) carry the envelope.
+
 - **An X-ray powder pattern at a laboratory line is calculated with anomalous
   scattering.** The form factor is f0(s) + f′ + i·f″ (Cromer & Liberman) when
   the wavelength is within 0.5 % of a tabulated Kα line, as the single-crystal
