@@ -240,7 +240,9 @@ the weights only to skip masked points. Reference: Toby (2006), *Powder Diffr.*
 ## Uncertainty estimation
 
 After convergence, the engine computes the parameter covariance from the final
-Jacobian, with the same scaled pseudo-inverse:
+Jacobian, with the same scaled pseudo-inverse. When the last cycle accepted no
+step, that Jacobian is the cycle's own: the fit has not moved since it was
+evaluated, and evaluating it again would return the same matrix.
 
 ```
 C = pinv(JᵀJ) * reduced_χ²        # reduced_χ² = χ² / (N − P)

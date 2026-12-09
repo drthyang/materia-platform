@@ -77,7 +77,7 @@ import { multiPhaseCurves, phaseBindingsFor } from "@/core/workflow/multiPhase";
 import { applyParameters } from "@/core/workflow/apply";
 import { resolveTies } from "@/core/refinement/constraints";
 import { buildDistortionModes, buildSymmetryModes } from "@/core/crystal/distortionModes";
-import { refine, refineParallel } from "@/core/refinement/engine";
+import { refine, refineParallel, yCalcOfResult } from "@/core/refinement/engine";
 import { boxcarScan, momentMultiStart, poolSolver } from "@/workers/strategy";
 import { momentKickFloor, type MomentDegeneracy } from "@/core/magnetic/canonicalize";
 import { ALTERNATION_MAX_ROUNDS, runMomentsFit, zeroStartSentences, type MomentsFitOutcome, type ZeroStartTest } from "@/core/magnetic/momentsFit";
@@ -1640,9 +1640,16 @@ export async function refine_pdf(args: {
   const phases = multi
     ? [{ structure: args.structure, id: args.structure.id }, ...args.extraPhases!.map((s) => ({ structure: s, id: s.id }))]
     : null;
-  const curves = phases
-    ? multiPhasePdfCurves(phases, args.pattern, refined, args.bindings, args.fitRange)
-    : pdfCurves(args.structure, args.pattern, refined, args.bindings, args.fitRange);
+  // The curve the fit ended on is the one `pdfCurves` would compute at the
+  // refined values, bit for bit (the engine records it beside the result), so
+  // the model is not evaluated once more to report it. A result with no
+  // record (none of the drivers above returns one) is computed as before.
+  const ended = yCalcOfResult(result);
+  const curves = ended && ended.length === args.pattern.points.length
+    ? { x: args.pattern.points.map((p) => p.r), yObs: args.pattern.points.map((p) => p.gObs), yCalc: Array.from(ended) }
+    : phases
+      ? multiPhasePdfCurves(phases, args.pattern, refined, args.bindings, args.fitRange)
+      : pdfCurves(args.structure, args.pattern, refined, args.bindings, args.fitRange);
   const inRange = (r: number): boolean =>
     (args.fitRange?.min === undefined || r >= args.fitRange.min) &&
     (args.fitRange?.max === undefined || r <= args.fitRange.max);

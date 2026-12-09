@@ -1,5 +1,8 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { ComputeClient } from "@/workers/computeClient";
+import { CompactPairs } from "@/core/pdf/pairEnumerator";
+import { pdfCurves } from "@/core/workflow/pdf";
+import { recordResultYCalc, yCalcOfResult } from "@/core/refinement/engine";
 import { headlessHistory, pdfPort } from "@/testSupport/agentHeadless";
 import { gata4se8PdfExample } from "@/examples/gata4se8Pdf";
 import type { StructureModel, SymmetryOperation } from "@/core/crystal/types";
@@ -298,5 +301,61 @@ describe("the PDF page saved and reopened", () => {
     expect(pageView(back).rw).toBeCloseTo(pageView(model).rw, 9);
     // The page's own tree still names the irrep by today's number.
     expect(decomposeDisplacementRepresentation(pageView(back).fitStructure).terms.some((t) => t.irrep.label === term.irrep.label)).toBe(true);
+  });
+});
+
+describe("the curve after a fit", () => {
+  const bitIdentical = (got: ArrayLike<number>, ref: ArrayLike<number>, what: string): void => {
+    expect(got.length, what).toBe(ref.length);
+    for (let k = 0; k < ref.length; k++) if (!Object.is(got[k], ref[k])) throw new Error(`${what}: index ${k}: ${got[k]} vs ${ref[k]}`);
+  };
+  /** `pdfCurves` on the page as it stands: what the page computed before it kept the fit's curve. */
+  const computed = (m: PdfPageModel) => {
+    const v = pageView(m);
+    return pdfCurves(v.fitStructure, m.pattern, m.params, v.bindings, m.fitRange);
+  };
+
+  it("is the fit's own, bit for bit and with no pair sum; a page changed since computes its curve", async () => {
+    const m = demoPage();
+    const fit = await pdfFit(new ComputeClient(), m);
+    const landed = withFit(m, fit);
+    const reference = computed(landed);
+
+    const passes = vi.spyOn(CompactPairs.prototype, "forEachChunk");
+    const drawn = pageView(landed).curves;
+    expect(passes).not.toHaveBeenCalled();
+    passes.mockRestore();
+    bitIdentical(drawn.yCalc, reference.yCalc, "yCalc");
+    bitIdentical(drawn.diff, reference.diff, "diff");
+    expect(drawn.x).toEqual(reference.x);
+    expect(drawn.yObs).toEqual(reference.yObs);
+    expect(reference.yCalc[300]).not.toBe(0);
+
+    // It is read from the fit's record: a marked record shows through (r = 3 Å is inside the window).
+    const marked = Float64Array.from(yCalcOfResult(fit.result)!);
+    marked[300] = 123.5;
+    recordResultYCalc(fit.result, marked);
+    const again = withFit(m, fit);
+    expect(pageView(again).curves.yCalc[300]).toBe(123.5);
+
+    // Another window, a row edited (held or free), a row typed back to within rounding: computed.
+    const narrowed = withFitRange(again, { min: 1.5, max: 5 });
+    bitIdentical(pageView(narrowed).curves.yCalc, computed(narrowed).yCalc, "another window");
+    const qdamp = again.params.find((p) => p.id === "qdamp")!;
+    const edited = withParameter(again, "qdamp", { value: qdamp.value + 1e-4 });
+    bitIdentical(pageView(edited).curves.yCalc, computed(edited).yCalc, "a row edited");
+    const scale = again.params.find((p) => p.id === "pdfScale")!;
+    const nudged = withParameter(again, "pdfScale", { value: scale.value * (1 + 2 ** -50) });
+    expect(nudged.params.find((p) => p.id === "pdfScale")!.value).not.toBe(scale.value);
+    expect(pageView(nudged).curves.yCalc[300]).not.toBe(123.5);
+    bitIdentical(pageView(nudged).curves.yCalc, computed(nudged).yCalc, "a value within rounding of the fit's");
+
+    // A saved project holds no curve, and the reopened page computes its own: the same one.
+    const saved = workspaceOf(again);
+    expect(JSON.stringify(saved)).not.toMatch(/yCalc/);
+    const demo = gata4se8PdfExample();
+    const reopened = pdfPage(demo.structure, demo.pattern, { restore: JSON.parse(JSON.stringify(saved)) as typeof saved });
+    expect(reopened.result).not.toBeNull();
+    bitIdentical(pageView(reopened).curves.yCalc, reference.yCalc, "reopened");
   });
 });

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { ModelDomainError, type RefinementParameter } from "@/core/refinement/types";
-import { refine, refineParallel, stepPredictsRoundOff, type RefinementProblem } from "@/core/refinement/engine";
+import { recordResultYCalc, refine, refineParallel, stepPredictsRoundOff, yCalcOfResult, type RefinementProblem } from "@/core/refinement/engine";
 import { invertMatrix } from "@/core/math/linalg";
 import { parseTie, resolveTies, applyEqualValueGroups } from "@/core/refinement/constraints";
 import { noisyPeakProblem } from "@/testSupport/noisyPeak";
@@ -811,13 +811,13 @@ describe("a step that can only gain round-off", () => {
     };
   }
 
-  it("is not evaluated: a fit run again at its minimum costs the pattern and its two Jacobians (it spent a trial per λ)", () => {
+  it("is not evaluated: a fit run again at its minimum costs the pattern and one Jacobian (it spent a trial per λ, then a second Jacobian for the esds)", () => {
     const first = refine(decay(3, 0.4).problem, { maxIterations: 60, convergenceTolerance: 1e-15 });
     expect(first.status).toBe("converged");
     const again = decay(first.parameters.a!, first.parameters.b!);
     const r = refine(again.problem, { maxIterations: 20 });
-    // 1 pattern, 2 columns by 2 points at the start, and the same for the esds.
-    expect(again.calls()).toBe(1 + 4 + 4);
+    // 1 pattern, and 2 columns by 2 points at the start: the esds come from that Jacobian, the fit not having moved.
+    expect(again.calls()).toBe(1 + 4);
     expect(r.status).toBe("converged");
     expect(r.message).toBe("converged after 1 iteration(s), no change: already at the minimum");
     expect(r.parameters.a).toBe(first.parameters.a);
@@ -909,5 +909,130 @@ describe("difference steps for an evaluator in single precision", () => {
     const other = refine(problem(false), { maxIterations: 60, differenceSteps: { occupancy: { relative: 5e-3, floor: 1e-3 } } });
     expect(other.parameters).toEqual(plain.parameters);
     expect(other.esd).toEqual(plain.esd);
+  });
+});
+
+describe("a fit that ends where its last Jacobian was evaluated", () => {
+  // y = a·exp(−b·x) + c: a and b by central differences, c (a background) by its one linear set.
+  const x = Array.from({ length: 40 }, (_, i) => 0.1 * i);
+  const observations = Float64Array.from(x.map((xi, i) => 2 * Math.exp(-0.7 * xi) + 0.3 + 0.01 * Math.sin(12.9898 * (i + 1))));
+  const weights = Float64Array.from(x.map(() => 1));
+  const problemAt = (start: Readonly<Record<string, number>>, seen?: (p: Readonly<Record<string, number>>) => void): RefinementProblem => ({
+    parameters: [
+      { id: "a", label: "a", kind: "twinFraction", value: start.a!, initialValue: start.a!, fixed: false },
+      { id: "b", label: "b", kind: "twinFraction", value: start.b!, initialValue: start.b!, fixed: false },
+      { id: "c", label: "c", kind: "background", value: start.c!, initialValue: start.c!, fixed: false },
+    ],
+    observations,
+    weights,
+    calculate: (p) => {
+      seen?.(p);
+      return Float64Array.from(x.map((xi) => p.a! * Math.exp(-p.b! * xi) + p.c!));
+    },
+  });
+
+  it("takes its covariance from that Jacobian: one Jacobian's evaluations, and the esds of one evaluated afresh there", () => {
+    // A fit that ends on an accepted step evaluates its covariance Jacobian afresh at the final point P.
+    const first = refine(problemAt({ a: 1.5, b: 1, c: 0 }), { maxIterations: 50 });
+    expect(first.status).toBe("converged");
+    expect(first.history.length).toBeGreaterThan(1);
+
+    // From P, with a damping so large that the step is nothing: no step is accepted, and the fit ends at P.
+    const calls: Readonly<Record<string, number>>[] = [];
+    const second = refine(problemAt(first.parameters, (p) => calls.push({ ...p })), { maxIterations: 50, lambda: 1e30 });
+    expect(second.history.length).toBe(1);
+    expect(second.parameters).toStrictEqual(first.parameters);
+    // The start, and one Jacobian: c's forward set, a ± h, b ± h. (Evaluated twice before: 11.)
+    const atP = calls.filter((p) => p.a === first.parameters.a && p.b === first.parameters.b && p.c === first.parameters.c);
+    expect(atP.length).toBe(1);
+    expect(calls.length).toBe(6);
+    // Its covariance is the one the first fit computed at P from a Jacobian of its own, bit for bit.
+    expect(second.esd).toStrictEqual(first.esd);
+    expect(second.agreement).toStrictEqual(first.agreement);
+    expect(second.diagnostics!.highCorrelations).toStrictEqual(first.diagnostics!.highCorrelations);
+    expect(second.diagnostics!.moderateCorrelations).toStrictEqual(first.diagnostics!.moderateCorrelations);
+    expect(second.diagnostics!.singularParameterIds).toStrictEqual(first.diagnostics!.singularParameterIds);
+    expect(second.diagnostics!.svdZeroCount).toBe(first.diagnostics!.svdZeroCount);
+    expect(Object.values(second.esd).every((e) => e > 0)).toBe(true);
+  });
+
+  it("the parallel driver does the same: the same result as the serial one, with one Jacobian", async () => {
+    const first = refine(problemAt({ a: 1.5, b: 1, c: 0 }), { maxIterations: 50 });
+    const serial = refine(problemAt(first.parameters), { maxIterations: 50, lambda: 1e30 });
+    let batches = 0;
+    const problem = problemAt(first.parameters);
+    const parallel = await refineParallel(problem, { maxIterations: 50, lambda: 1e30 }, {
+      evaluate: (sets) => {
+        batches++;
+        return Promise.resolve(sets.map((values) => problem.calculate(values)));
+      },
+    });
+    expect(batches).toBe(1);
+    expect(parallel).toStrictEqual(serial);
+  });
+
+  it("still evaluates the final Jacobian after an accepted step, and with no cycle at all", () => {
+    const calls: Readonly<Record<string, number>>[] = [];
+    const stepped = refine(problemAt({ a: 1.5, b: 1, c: 0 }, (p) => calls.push({ ...p })), { maxIterations: 1 });
+    expect(stepped.history.length).toBe(1);
+    expect(stepped.parameters.a).not.toBe(1.5);
+    // The start, a Jacobian (5), the accepted trial (and any rejected before it), the covariance's Jacobian (5).
+    expect(calls.length).toBeGreaterThanOrEqual(12);
+    const h = Math.max(1e-6, Math.abs(stepped.parameters.a!) * 1e-5);
+    expect(calls.some((p) => p.a === stepped.parameters.a! + h && p.b === stepped.parameters.b)).toBe(true);
+
+    const none: Readonly<Record<string, number>>[] = [];
+    const untouched = refine(problemAt({ a: 1.5, b: 1, c: 0 }, (p) => none.push({ ...p })), { maxIterations: 0 });
+    expect(none.length).toBe(6);
+    expect(Object.values(untouched.esd).every((e) => e > 0)).toBe(true);
+  });
+});
+
+describe("the calculated curve a refinement ended on (yCalcOfResult)", () => {
+  const x = Array.from({ length: 12 }, (_, i) => i + 1);
+  const model = (p: Readonly<Record<string, number>>): number[] => x.map((xi) => p.s! * xi + p.o!);
+  const problemOf = (fixed: boolean, restraint = false): RefinementProblem => ({
+    parameters: [
+      { id: "s", label: "s", kind: "twinFraction", value: 1, initialValue: 1, fixed },
+      { id: "o", label: "o", kind: "twinFraction", value: 0, initialValue: 0, fixed },
+    ],
+    observations: Float64Array.from([...x.map((xi, i) => 2.5 * xi - 1 + 0.01 * ((i % 3) - 1)), ...(restraint ? [2.4] : [])]),
+    weights: Float64Array.from([...x.map(() => 1), ...(restraint ? [4] : [])]),
+    calculate: (p) => Float64Array.from([...model(p), ...(restraint ? [p.s!] : [])]),
+    ...(restraint ? { dataLength: x.length } : {}),
+  });
+
+  it("is calculate at the result's parameters, the data points only, bit for bit", () => {
+    for (const restraint of [false, true]) {
+      const problem = problemOf(false, restraint);
+      const result = refine(problem, { maxIterations: 30 });
+      const kept = yCalcOfResult(result)!;
+      expect(kept).toBeInstanceOf(Float64Array);
+      expect(kept.length).toBe(x.length);
+      const again = problem.calculate(result.parameters);
+      for (let i = 0; i < x.length; i++) expect(Object.is(kept[i], again[i])).toBe(true);
+      // Its own array, not a view of a longer buffer.
+      expect(kept.byteLength).toBe(8 * x.length);
+    }
+  });
+
+  it("is recorded for a problem with nothing free too", () => {
+    const problem = problemOf(true);
+    const result = refine(problem);
+    expect(result.message).toMatch(/No free parameters/);
+    expect(Array.from(yCalcOfResult(result)!)).toEqual(model({ s: 1, o: 0 }));
+  });
+
+  it("is not on the result: not a key, not in its JSON, not on a copy until recorded for it", () => {
+    const result = refine(problemOf(false), { maxIterations: 30 });
+    expect(Object.keys(result)).not.toContain("yCalc");
+    expect(JSON.stringify(result)).not.toMatch(/yCalc/);
+    const copy = structuredClone(result);
+    expect(copy).toStrictEqual(result);
+    expect(yCalcOfResult(copy)).toBeUndefined();
+    const curve = Float64Array.from(yCalcOfResult(result)!);
+    expect(recordResultYCalc(copy, curve)).toBe(copy);
+    expect(yCalcOfResult(copy)).toBe(curve);
+    expect(copy).toStrictEqual(result);
   });
 });

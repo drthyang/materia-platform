@@ -28,7 +28,7 @@ import type { MagneticModel } from "@/core/magnetic/types";
 import { leBailCellPrefit, type LeBailPrefitResult } from "@/core/workflow/leBailPrefit";
 import { ModelDomainError, type RefinementResult, type RefinementOptions, type AgreementFactors, type RefinementParameter } from "@/core/refinement/types";
 import { joinBlocks, type PdfRefinementProblem } from "@/core/workflow/pdf";
-import { refine, refineParallel, type BatchEvaluator } from "@/core/refinement/engine";
+import { recordResultYCalc, refine, refineParallel, type BatchEvaluator } from "@/core/refinement/engine";
 import { analyticDriverPolicy, applyResultToParams, boxcarScan, momentMultiStart, poolSolver, type MomentSearchResult } from "@/workers/strategy";
 import { refineSingleCrystal, withFitWeights } from "@/core/workflow/singleCrystalRefinement";
 import { buildMagneticSingleCrystalProblem } from "@/core/workflow/magnetic";
@@ -329,7 +329,8 @@ export class ComputeClient {
     return new Promise<RefinementResult>((resolve, reject) => {
       if (onProgress) this.progress.set(req.requestId, onProgress);
       this.pending.set(req.requestId, (response) => {
-        if (response.ok && "result" in response) resolve(response.result);
+        // The result arrives as a copy, so the worker's record of the curve it ended on is made again for it.
+        if (response.ok && "result" in response) resolve(response.yCalc ? recordResultYCalc(response.result, response.yCalc) : response.result);
         else reject(new Error(response.ok ? "unexpected response" : response.error));
       });
       worker.postMessage(req);

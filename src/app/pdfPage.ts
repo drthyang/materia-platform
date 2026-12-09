@@ -18,6 +18,7 @@ import type { AtomSite, StructureModel, SymmetryOperation } from "@/core/crystal
 import { withAdpModel as structureWithAdpModel } from "@/core/crystal/adp";
 import type { PdfPattern } from "@/core/diffraction/types";
 import { isMagneticModelParameterKind, type ParameterBinding, type RefinementOptions, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
+import { yCalcOfResult } from "@/core/refinement/engine";
 import { CANCELLED, type ComputeClient } from "@/workers/computeClient";
 import { withTieValues } from "@/core/refinement/constraints";
 import { siteSumConstraints, siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
@@ -459,7 +460,13 @@ class View implements PdfPageView {
       return this.memo("curves", [null, phases, pattern, params, bindings, fitRange], () => multiPhasePdfCurves(phases, pattern, params, bindings, fitRange));
     }
     const fit = this.fitStructure;
-    return this.memo("curves", [null, fit, pattern, params, bindings, fitRange], () => pdfCurves(fit, pattern, params, bindings, fitRange));
+    // The page still stands where its fit ended: the curve is the fit's own, not computed again.
+    const fitted = fittedCurve(this.m);
+    return this.memo("curves", [null, fit, pattern, params, bindings, fitRange, fitted], () => {
+      if (!fitted) return pdfCurves(fit, pattern, params, bindings, fitRange);
+      const yObs = pattern.points.map((p) => p.gObs);
+      return { x: pattern.points.map((p) => p.r), yObs, yCalc: Array.from(fitted), diff: yObs.map((o, i) => o - fitted[i]!) };
+    });
   }
 
   get rw(): number {
@@ -1289,6 +1296,28 @@ function refineRequest(m: PdfPageModel, start: readonly RefinementParameter[], o
   return { structure: v.fitStructure, pattern: m.pattern, parameters: [...start], bindings: [...v.bindings], restraints: v.spec.restraints, fitRange: m.fitRange, options };
 }
 
+/** The page a single-phase nuclear fit ran on: its spec and window, by the result it returned. */
+const fitRanOn = new WeakMap<RefinementResult, { readonly key: SpecKey; readonly min: number; readonly max: number }>();
+
+/**
+ * The calculated curve the page's fit ended on (engine `yCalcOfResult`), when
+ * the page still stands exactly there: the spec and window the fit ran on,
+ * and every row at the value the fit returned (`Object.is`: a fixed row
+ * edited since, or a value typed back to within rounding, is another point).
+ * `pdfCurves` there is that curve bit for bit, so it is not evaluated again
+ * (a whole pair sum, on the page's own thread). Null in every other case — a
+ * result read from a project, a multi-start's, a page edited since — and the
+ * curve is computed.
+ */
+function fittedCurve(m: PdfPageModel): Float64Array | null {
+  const result = m.result;
+  const ran = result ? fitRanOn.get(result) : undefined;
+  const yCalc = result ? yCalcOfResult(result) : undefined;
+  if (!result || !ran || !yCalc || yCalc.length !== m.pattern.points.length) return null;
+  if (!landsOn(m, ran.key) || ran.min !== m.fitRange.min || ran.max !== m.fitRange.max) return null;
+  return m.params.every((p) => Object.is(result.parameters[p.id], p.value)) ? yCalc : null;
+}
+
 /** What a fit found, to land on the page it ran on (`withFit`). */
 export interface PdfFit {
   readonly values: Readonly<Record<string, number>>;
@@ -1305,6 +1334,7 @@ export async function pdfFit(client: PdfCompute, m: PdfPageModel, onLive?: OnLiv
   const res = v.spinFit
     ? await client.refineMpdfParallel({ ...req, magnetic: v.spinFit.magnetic }, onLive)
     : await client.refinePdfParallel({ ...req, ...(v.multiPhase ? { extraPhases: [...m.extraPhases] } : {}) }, onLive);
+  if (!v.spinFit && !v.multiPhase) fitRanOn.set(res, { key: specKeyOf(m), min: m.fitRange.min, max: m.fitRange.max });
   return { values: res.parameters, result: res, label: v.spinFit ? "Refine nuclear + magnetic G(r)" : "Refine", key: specKeyOf(m) };
 }
 

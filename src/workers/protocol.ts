@@ -266,6 +266,13 @@ export interface ComputeSuccess {
   readonly requestId: number;
   readonly ok: true;
   readonly result: RefinementResult;
+  /**
+   * The calculated data points the refinement ended on (engine
+   * `yCalcOfResult`), beside the result and not in it: the client records it
+   * for the result object it hands on, so the caller draws the fit without
+   * evaluating the model again. Transferred, not copied.
+   */
+  readonly yCalc?: Float64Array;
 }
 
 /** Acknowledgement that an evaluator worker built its problem replica. */

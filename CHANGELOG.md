@@ -128,6 +128,23 @@ release fixes bugs.
 
 ### Changed
 
+- **A fit that ends without a step no longer evaluates its Jacobian twice,
+  and a fitted PDF is drawn without another model evaluation.** When the last
+  cycle accepts no step (a fit run again at its minimum, or one that stalls),
+  the fit still stands where that cycle's Jacobian was evaluated; the
+  covariance now comes from it. Evaluating it again returned the same matrix,
+  at the cost of every column's evaluations. The esds, correlations and every
+  other number are bit-identical. The engine also keeps the calculated curve
+  a refinement ended on, beside its result and never in it (`yCalcOfResult`):
+  a result is saved in project files, which hold no curve. The PDF page draws
+  a single-phase fit from that curve while it stands exactly where the fit
+  ended (same structure, data, window and every row's value), and MCP's
+  `refine_pdf` reports it as its residual; before, each evaluated the whole
+  model once more after the fit, the page on its own thread. On the GaTa₄Se₈
+  model to 75 Å that evaluation is 5 s. A page edited since the fit, a
+  multi-phase or magnetic page, a multi-start's result and a reopened project
+  compute the curve as before.
+
 - **The PDF scale's column of the Jacobian costs no pair sum.** G(r) is the
   scale times a curve the scale does not enter, and every cycle evaluated the
   whole pair sum again at scale + h only to multiply it. The PDF problem now
