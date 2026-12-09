@@ -9,6 +9,18 @@ release fixes bugs.
 
 ### Added
 
+- **A benchmark of the PDF model on long fit windows.**
+  `node scripts/pdf-large-r-bench.mjs` times, on one thread, the GaTa₄Se₈
+  demo's model with Q_broad = 0.015 Å⁻¹ on fit windows to 25, 50, 75 and
+  100 Å: the pair list, one G(r), one termination, one analytic pass (11
+  columns), and refinements of the scale and the cell length. `--pool` adds
+  MCP's `refine_pdf` on the worker threads. The demo's data stop at 30 Å, so
+  the observations are the model's own curve with a fixed ripple added. Every
+  result is hashed, so two builds that print the same hashes computed the same
+  numbers bit for bit. It measures the plan in
+  `docs/plans/PDF_LARGE_R_PERFORMANCE.md`; the numbers are in
+  `docs/reports/2026-12-09-pdf-large-r-performance.md`.
+
 - **The header shows the memory the app holds.** A pill under the build and
   GPU pills gives the figure (`184 MB`) and a bar for its share of the
   device's memory, as the browser reports it. The bar turns orange past half
