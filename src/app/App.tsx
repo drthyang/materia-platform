@@ -1375,6 +1375,7 @@ export function App(): JSX.Element {
           ? [{ label: "mCIF", hint: "Magnetic structure in its magnetic space group — the magnetic cell for k ≠ 0, with centering / anti-translations — plus the moment loop", onClick: () => powderExports.current?.mcif?.() }]
           : []),
         { label: "CSV", onClick: () => powderExports.current?.csv?.() },
+        { label: "Plot data (.json)", hint: "The fit for a plotting program, in one file: the curves, the fit range, the agreement factors, and each phase's reflections with their indices", onClick: () => powderExports.current?.plotData?.() },
         forMotifAction(powderExports),
         { label: "GSAS-II bundle (.zip)", onClick: () => powderExports.current?.gsas2Bundle?.() },
         { label: "FullProf bundle (.zip)", onClick: () => powderExports.current?.fullprofBundle?.() },
