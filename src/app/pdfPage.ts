@@ -48,7 +48,7 @@ import { boxcarPlanIssue, boxcarRangeIssue, boxcarStepIndex, boxcarTable, boxcar
 import type { SequentialResult, SequentialStep } from "@/core/refinement/sequential";
 import type { SampleOptions, SampleResult } from "@/core/refinement/bayes/sampler";
 import type { ReportCorrelationLength, ReportInput, ReportModes } from "@/core/export/report";
-import { correlationLengthOfFit, withDataSigma, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
+import { correlationLengthOfFit, qdampRowOf, withDataSigma, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
 import { groupOfOperations, pdfReportInput, withEsds, type MagneticExploration } from "@/app/reportInputs";
 import { pdfguiBundle } from "@/core/export/pdfBundle";
 import { APP_VERSION } from "@/app/constants";
@@ -1208,11 +1208,12 @@ export interface XiPlan {
   readonly step?: number;
 }
 
-/** ξ from the misfit of the fit on screen, on the tab's plan (or the one given). */
+/** ξ from the misfit of the fit on screen, on the tab's plan (or the one given), with the fit's Q_damp envelope inside the model. */
 export function correlationLengthOf(m: PdfPageModel, plan: XiPlan = {}): XiView {
   const range = plan.range ?? boxcarRangeOf(m);
+  const qdamp = qdampRowOf(m.params);
   return correlationLengthOfFit(
-    { curves: withDataSigma(pageView(m).curves, m.pattern), fitRange: m.fitRange, refined: m.result !== null, edited: m.result !== null && parametersChangedSince(m.result, m.params) },
+    { curves: withDataSigma(pageView(m).curves, m.pattern), fitRange: m.fitRange, refined: m.result !== null, edited: m.result !== null && parametersChangedSince(m.result, m.params), ...(qdamp ? { qdamp } : {}) },
     { range: { min: range.min, max: range.max }, width: plan.width ?? m.boxcarPlan.width, step: plan.step ?? xiStepOf(m.boxcarPlan), ...(m.pattern.qmax !== undefined ? { qmax: m.pattern.qmax } : {}) },
   );
 }
@@ -1244,9 +1245,19 @@ function reportXiOf(m: PdfPageModel): ReportCorrelationLength | null {
     step: xiStepOf(m.boxcarPlan),
     range: [range.min, range.max],
     boxes: e?.boxes.length ?? 0,
-    fit: e?.fit ? { xi: e.fit.xi, amplitude: e.fit.amplitude, floor: e.fit.floor, esd: { ...e.fit.esd } } : null,
+    fit: e?.fit
+      ? {
+          xi: e.fit.xi,
+          amplitude: e.fit.amplitude,
+          floor: e.fit.floor,
+          ...(e.fit.envelope ? { damped: e.fit.envelope.damped } : {}),
+          esd: { ...e.fit.esd, ...(e.fit.envelope ? { damped: e.fit.envelope.dampedEsd } : {}) },
+        }
+      : null,
     issue: view.blocked ?? e?.issue ?? null,
     warnings: [...view.notes, ...(e?.warnings ?? [])],
+    qdamp: e?.envelope.qdamp ?? null,
+    plain: e?.plain ?? null,
   };
 }
 

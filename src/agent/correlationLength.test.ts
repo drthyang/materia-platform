@@ -144,3 +144,49 @@ describe("the ξ view's error bars on the page and in the tools", () => {
     expect(bare.errorBars).toMatch(/^No error bars/);
   });
 });
+
+describe("the instrument's envelope on the page and in the tools", () => {
+  /** The fit's Q_damp row: the demo's refined 0.0414 Å⁻¹, held. */
+  const qdampOf = (m: PdfPageModel): number => m.params.find((p) => p.kind === "qdamp")!.value;
+
+  it("puts the fit's Q_damp inside the model, in the view and the report", () => {
+    const m = fittedDemo();
+    expect(qdampOf(m)).toBeCloseTo(0.0414, 4);
+    const e = correlationLengthOf(m).estimate!;
+    expect(e.envelope.qdamp).toBe(qdampOf(m));
+    expect(e.envelope.line).toMatch(/Q_damp = 0\.041 Å⁻¹, is inside the fitted model/);
+    if (e.fit) expect(e.fit.envelope?.qdamp).toBe(qdampOf(m));
+    const report = reportInputOf(withCorrelationLength(m)).correlationLength!;
+    expect(report.qdamp).toBe(qdampOf(m));
+    expect(reportMarkdown(reportInputOf(withCorrelationLength(m)))).toMatch(/the fit's Q_damp = 0\.0414\d* Å⁻¹/);
+  });
+
+  it("says so when the fit refines Q_damp against the sample", () => {
+    const m = fittedDemo();
+    const free = { ...m, params: m.params.map((p) => (p.kind === "qdamp" ? { ...p, fixed: false } : p)) };
+    expect(correlationLengthOf(m).notes.join(" ")).not.toMatch(/Q_damp is free/);
+    expect(correlationLengthOf(free).notes.join(" ")).toMatch(/Q_damp is free in this fit, refined against this sample/);
+  });
+
+  it("is in the Agent's answer, with the plain ξ to compare", async () => {
+    const m = fittedDemo();
+    const { port } = pdfPort({ page: m });
+    const { ex } = executor(fakeHost(port).host, true);
+    const data = JSON.parse((await ex.run("correlation_length", {})).text) as { envelope: { qdamp: number; line: string }; reading: string };
+    expect(data.envelope.qdamp).toBe(qdampOf(m));
+    expect(data.reading).toMatch(/the instrument's envelope E\(r\) = exp\(−\(Q_damp·r\)²\/2\) is inside the model/);
+  });
+
+  it("is MCP's from `qdamp`, else from the pattern's header, and 0 turns it off", () => {
+    const m = fittedDemo();
+    const curves = pageView(m).curves;
+    const residual = { r: [...curves.x], gObs: [...curves.yObs], gCalc: [...curves.yCalc] };
+    expect(estimate_correlation_length({ residual, qdamp: 0.03 }).envelope.qdamp).toBe(0.03);
+    expect(estimate_correlation_length({ residual, pattern: { ...m.pattern, qdamp: 0.05 } }).envelope.qdamp).toBe(0.05);
+    expect(estimate_correlation_length({ residual, pattern: { ...m.pattern, qdamp: 0.05 }, qdamp: 0 }).envelope.qdamp).toBeNull();
+    const { qdamp: _q, ...noHeader } = m.pattern;
+    const bare = estimate_correlation_length({ residual, pattern: noHeader });
+    expect(bare.envelope).toMatchObject({ qdamp: null, line: expect.stringMatching(/^No instrument envelope/) });
+    expect(bare.plain).toBeNull();
+  });
+});

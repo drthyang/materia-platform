@@ -288,7 +288,7 @@ const CONTRACTS: Record<string, { args: object; keys: string[] }> = {
       const gCalc = r.map((x) => 1 + Math.sin(x));
       return { residual: { r, gCalc, gObs: r.map((x, i) => gCalc[i]! + 0.3 * Math.exp(-x / 8) + 0.02) } };
     })(),
-    keys: ["boxes", "errorBars", "fit", "issue", "range", "signal", "step", "warnings", "width"],
+    keys: ["boxes", "envelope", "errorBars", "fit", "fitted", "issue", "plain", "range", "signal", "step", "warnings", "width"],
   },
   sample_posterior: {
     // A deliberately tiny chain: the contract pins the output SHAPE, not

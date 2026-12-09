@@ -923,24 +923,38 @@ refined.
    inside the fit window, and the box **width** and **step**. The range and
    width are shared with the scan. The step is this view's own: 2.5 Å, half
    the default 5 Å box, until you change it; the scan keeps its own.
-3. Each box's |G_obs − G_calc| is integrated (∫|ΔG| dr, Å⁻¹), and
-   y = a·exp(−r_b/ξ) + bk is fitted to the integrals against the box centre
-   r_b. The view shows ξ ± esd, a and bk, the boxes with the fitted curve, and
-   any caution: a misfit that has not levelled off inside the range, ξ shorter
-   than two steps, and overlapping boxes, whose shared points make the esd an
-   understatement. **Export CSV** saves the boxes and the fit.
-4. When the G(r) carries σ (a dG column, or σ propagated from S(Q)), each box
+3. Each box's |G_obs − G_calc| is integrated (∫|ΔG| dr, Å⁻¹), and a decay is
+   fitted to the integrals. The instrument damps all of G(r) by
+   E(r) = exp(−(Q_damp·r)²/2), the misfit with it, so the fit's Q_damp goes
+   inside the model: y = ⟨E(r)·(a·exp(−r/ξ) + c)⟩ + bk, ⟨·⟩ the mean over each
+   box. ξ is then the correlation length past the instrument's damping, c the
+   average model's own misfit (damped too), and bk the noise floor, which is
+   not. The view shows ξ ± esd, a, c and bk, the boxes with the fitted curve
+   and the floor E(r)·c + bk, and any caution: a misfit that has not levelled
+   off inside the range, ξ shorter than two steps, and overlapping boxes,
+   whose shared points make the esd an understatement. **Export CSV** saves
+   the boxes, the model's value for each, and the fit.
+4. The caption under the reading gives Q_damp and two numbers to compare: the
+   ξ of the plain decay a·exp(−r_b/ξ) + bk on the same boxes, which includes
+   the instrument's damping, and the ξ the envelope alone would read as on
+   them. A plain ξ near the envelope's is the instrument, not a local
+   structure. When the misfit falls no faster than the envelope, there is no
+   ξ to read, and the view says so. Q_damp must be the instrument's,
+   calibrated on a standard (Ni, Si) and held in the fit. A caution says when
+   the fit refines it: refined against the sample, it can take up the very
+   decay ξ measures. With Q_damp at 0 the view fits the plain decay.
+5. When the G(r) carries σ (a dG column, or σ propagated from S(Q)), each box
    has an error bar: the data's σ summed over the box and enlarged for points
    correlated over π/Qmax. A caption under the reading says what the bars
    are, or why there are none. They show the data's noise only, not the
    model's misfit, and ξ is fitted without them, as before.
-5. The reading also gives how fast the data's own amplitude falls: the same
-   decay fitted to each box's ∫|G_obs| dr ("signal falls over …"). The misfit
-   shrinks with r partly because the whole G(r) does (the Q_damp envelope, the
-   peak broadening). When the misfit's ξ is not clearly shorter than the
-   signal's, a caution says ξ may measure the fading signal rather than a
-   local structure: compare the models box by box (**Refine per box**), or
-   read each box's misfit relative to its signal.
+6. The reading also gives how fast the data's own amplitude falls: the same
+   decay, under the same envelope, fitted to each box's ∫|G_obs| dr ("signal
+   falls over …"). Past the instrument's envelope, the whole G(r) still
+   shrinks with r through the peak broadening, which the envelope does not
+   hold. When the misfit's ξ is not clearly shorter than the signal's, a
+   caution says ξ may measure the fading signal rather than a local
+   structure: compare the models box by box (**Refine per box**).
 
 ξ follows the fit on screen. Once you open the view, the report carries ξ.
 
