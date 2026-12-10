@@ -39,6 +39,7 @@ import { PEAK_CORRECTION_IDS, type CorrectionsUpdate, type SiteTies, type Mustra
 import { sharedSites, siteGroups, siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
 import { SiteTotals } from "@/app/ui/SiteTotals";
 import { powderPatternCsv } from "@/core/export/exporters";
+import { powderPlotFile } from "@/app/plotDataPage";
 import { powderWorkspaceFrom, type PowderViewState } from "@/app/projectIo";
 import { structureToCif, magneticStructureToMcif, type CifRefinementMeta } from "@/core/export/cif";
 import { motifChoice } from "@/app/forMotif";
@@ -1077,6 +1078,23 @@ export function PowderWorkbench({
     downloadText(`${pattern.id}.csv`, powderPatternCsv(curves), "text/csv");
   }
 
+  // Export ▾ → Plot data: the fit as it stands on the page, for an outside
+  // plotting program (app/plotDataPage.ts). The data's own unit, whatever the
+  // display is switched to; the tick rows are the page's, moved to that unit.
+  function exportPlotData(): void {
+    const file = powderPlotFile({
+      session,
+      refinedPhases,
+      curves,
+      rows: phaseTicks,
+      inFit: validationInclude,
+      axis: axisCtx,
+      window: activeWindow,
+      agreement: { wR: reflectionOver ? null : weightedR(curves), rExp: rExp ?? null, gof: shownGof },
+    });
+    downloadText(file.name, file.text, "application/json");
+  }
+
   // Refined CIF / mCIF (M5): esds merged from the last result and agreement
   // recorded. mCIF when a magnetic model with moments is present, plain CIF
   // otherwise.
@@ -1295,6 +1313,7 @@ export function PowderWorkbench({
       cif: exportCif,
       ...(session.magnetic && session.magnetic.moments.length > 0 ? { mcif: exportMcif } : {}),
       csv: exportCsv,
+      plotData: exportPlotData,
       forMotif: { write: exportForMotif, choice: motifState },
       projectWorkspace: () => powderWorkspaceFrom(session, powderResult, instrument, instrumentLoaded, stepView.current),
       fullprofBundle: () => exportBundle("fullprof"),
