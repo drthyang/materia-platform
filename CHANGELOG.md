@@ -17,7 +17,8 @@ release fixes bugs.
   MCP's `refine_pdf` on the worker threads. The demo's data stop at 30 Å, so
   the observations are the model's own curve with a fixed ripple added. Every
   result is hashed, so two builds that print the same hashes computed the same
-  numbers bit for bit. It measures the plan in
+  numbers bit for bit, and `--src <dir>` bundles it against another
+  checkout's code, so one harness times every commit. It measures the plan in
   `docs/plans/PDF_LARGE_R_PERFORMANCE.md`; the numbers are in
   `docs/reports/2026-12-09-pdf-large-r-performance.md`.
 
