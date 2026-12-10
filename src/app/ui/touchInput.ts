@@ -68,7 +68,9 @@ export function gestureHint(view: GestureView, { coarse, mac, fitHandles = false
         more: [
           "Shift + drag a box to zoom to it.",
           "A trackpad pinch also zooms; a sideways swipe or Shift + scroll pans.",
-          "Keys, once the plot has focus: + and − zoom, ← and → pan, 0 resets.",
+          `On the y axis, ${mac ? "⌘" : "Ctrl"} + scroll zooms y, a drag moves it and a double-click makes it automatic again.`,
+          `${mac ? "⌥" : "Alt"} + scroll zooms y anywhere on the plot.`,
+          "Keys, once the plot has focus: + and − zoom, ← and → pan, Shift + ↑ and ↓ zoom y, 0 resets.",
           ...shared,
         ],
       };
@@ -79,7 +81,7 @@ export function gestureHint(view: GestureView, { coarse, mac, fitHandles = false
  * pointer (a screen reader user may have any of them).
  */
 export function plotGestureDescription(mac: boolean): string {
-  return `Drag to pan, Shift + drag to box-zoom, ${mac ? "⌘" : "Ctrl"} + scroll or pinch to zoom, double-click to reset. Keys: plus and minus zoom, left and right arrows pan, Shift + arrows step the cursor one point, 0 resets.`;
+  return `Drag to pan, Shift + drag to box-zoom, ${mac ? "⌘" : "Ctrl"} + scroll or pinch to zoom, double-click to reset. On the y axis the same scroll zooms y and a drag moves it; ${mac ? "Option" : "Alt"} + scroll zooms y anywhere. Keys: plus and minus zoom, left and right arrows pan, Shift + left and right arrows step the cursor one point, Shift + up and down arrows zoom y, 0 resets.`;
 }
 
 /**

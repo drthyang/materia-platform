@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MemoryPill, WorkbenchHeader } from "@/app/ui/WorkbenchHeader";
+import { MemoryBadge, MemoryPill, WorkbenchHeader } from "@/app/ui/WorkbenchHeader";
 
 /** The header as the shell renders it, with only the props a case names. */
 function header(props: Partial<Parameters<typeof WorkbenchHeader>[0]> = {}): string {
@@ -103,7 +103,7 @@ describe("the header's Save, Open and Close buttons", () => {
   });
 });
 
-describe("the header's memory pill", () => {
+describe("the memory pill", () => {
   const MB = 2 ** 20;
   const GB = 2 ** 30;
   const pill = (reading: Parameters<typeof MemoryPill>[0]["reading"]): string => renderToStaticMarkup(createElement(MemoryPill, { reading }));
@@ -129,8 +129,12 @@ describe("the header's memory pill", () => {
     expect(pill({ scope: "all", bytes: 13 * GB, device: 16 * GB })).toContain("background:#fdf0ea");
   });
 
-  it("is absent where the browser reports no memory, and the build and GPU pills keep their row", () => {
-    // Node has no performance.memory: the header renders as Safari and Firefox see it.
+  it("is absent where the browser reports no memory", () => {
+    // Node has no performance.memory: the pill renders as Safari and Firefox see it.
+    expect(renderToStaticMarkup(createElement(MemoryBadge))).toBe("");
+  });
+
+  it("is not in the header, whose build and GPU pills keep their row (it is in the footer's corner)", () => {
     const html = header();
     expect(html).not.toContain("wb-memory-badge");
     const grid = html.slice(html.indexOf("wb-header-pills"));

@@ -62,7 +62,8 @@ const TOF_BACKGROUND_TERMS = 4;
  *  up the background (fluorapatite, Cu tube). */
 function cwBackgroundTerms(x: readonly number[], twoTheta: boolean): number {
   if (!twoTheta || x.length === 0) return 3;
-  const span = Math.max(...x) - Math.min(...x);
+  const { min, max } = minMax(x);
+  const span = max - min;
   return Math.min(8, Math.max(3, 3 + Math.floor((span - 60) / 20)));
 }
 
@@ -340,7 +341,8 @@ function leBailCellFit(
   const extras = options.extraPhases ?? [];
   const tof = options.tof;
   const useTof = shape === "tof" && pattern.xUnit === "tof" && tof !== undefined;
-  const dSpan = useTof ? [(Math.min(...x) - tof.zero) / tof.difC, (Math.max(...x) - tof.zero) / tof.difC] : [];
+  const xExtent = minMax(x);
+  const dSpan = useTof ? [(xExtent.min - tof.zero) / tof.difC, (xExtent.max - tof.zero) / tof.difC] : [];
   const dMid = useTof ? Math.sqrt(Math.max(dSpan[0]!, 0.1) * dSpan[1]!) : 0;
   const tof0: LeBailTofProfile | undefined = useTof ? (options.tofProfile ?? tofSeed(x, yObs, bkg0, tof, dMid)) : undefined;
 
@@ -401,8 +403,7 @@ function leBailCellFit(
   // u = 2(x − x_lo)/(x_hi − x_lo) − 1 ∈ [−1, 1]; T₀ = 1, T₁ = u, T_j = 2u·T_{j−1} − T_{j−2}.
   // A copy of diffraction/background.ts `chebyshevBackground` (its own recurrence;
   // the domain is this x array's extent, as there). See docs/EQUATIONS.md.
-  const xLo = Math.min(...x);
-  const xHi = Math.max(...x);
+  const { min: xLo, max: xHi } = xExtent;
   const cheb = x.map((xi) => {
     const u = xHi > xLo ? (2 * (xi - xLo)) / (xHi - xLo) - 1 : 0;
     const t = [1, u];

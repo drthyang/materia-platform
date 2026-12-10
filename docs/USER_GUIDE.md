@@ -361,19 +361,35 @@ to check), and everything else works as usual.
   scrolls the page, and the plot shows "Use Ctrl + scroll to zoom". Where the
   plot fills a view that does not scroll, a plain scroll zooms. **+** and
   **−** under the plot zoom about the centre.
-- **y.** y follows the data in view. **Shift + drag** a box to zoom to it: a
-  flat box (under 20 px tall) zooms x only, a taller box also fixes y to the
-  box. **y auto** fixes the y range shown, and **y fixed** releases it.
+- **y.** y follows the data in view. An intensity axis starts at 0 as long as
+  the data then fill at least half its height. Data on an offset larger than
+  their own spread (a signal between 100.0 and 101.2, say) would be a flat
+  line at the top of such an axis, so the axis follows the data instead, from
+  just under the lowest point to just over the highest.
+- **y zoom.** Put the pointer on the y axis, left of the frame (it turns into
+  an up-down arrow). Ctrl + scroll (⌘ + scroll on a Mac), a pinch, or a plain
+  scroll where the page does not scroll, zooms y about the value under the
+  pointer. A drag there moves y up and down. Alt + scroll (⌥ + scroll on a
+  Mac) zooms y from anywhere on the plot. **Shift + drag** a box to zoom to
+  it: a flat box (under 20 px tall) zooms x only, a taller box also sets y to
+  the box. Each of these fixes y, and the button under the plot then reads
+  **y fixed**: the curves are cut at the ends of the range instead of
+  following the data. Click **y fixed**, or double-click the y axis, to let y
+  follow the data again; the x zoom stays. **y auto** fixes the range shown.
+  A y zoom stops at four times the data's range beyond either end.
 - **Pan.** Drag the plot, or scroll sideways on a trackpad (Shift + scroll
   with a mouse). Panning stops at the ends of the data.
-- **Reset.** **Reset**, a double-click, or the **0** key shows the whole
-  range with y automatic.
+- **Reset.** **Reset**, a double-click in the plot, or the **0** key shows
+  the whole range with y automatic.
 - **Keyboard.** Tab to the plot (it shows a blue focus ring). **+** and **−**
   zoom, **←** and **→** pan a tenth of the view, **Shift + ←/→** step the
-  cursor one data point, **0** resets and **Esc** hides the cursor. A screen
+  cursor one data point, **Shift + ↑/↓** zoom y about the baseline (zero, or
+  the bottom of the axis for data on an offset), **0** resets and **Esc**
+  hides the cursor. Plain **↑** and **↓** still scroll the page. A screen
   reader announces the readout.
 - **Touch.** One finger scrolls the page up and down and pans the plot
-  sideways. Two fingers pinch-zoom. A tap shows the readout there.
+  sideways. Two fingers pinch-zoom x. A tap shows the readout there. y
+  follows the data; **y auto** fixes it.
 - The zoom is kept through refinements and recalculations. It resets when
   you load other data or change the x unit. It is not saved in the project.
 
@@ -1115,6 +1131,7 @@ posterior samples, the single-crystal supercell result or view choices. See
 | **CIF** | yes | yes | yes | The refined structure with esds and agreement factors |
 | **mCIF** | with moments | — | — | The magnetic structure in its magnetic space group |
 | **CSV** | yes | — | yes | The observed, calculated and difference curves |
+| **Plot data (.json)** | yes | — | — | The fit for a plotting program: the curves with background and σ, the fit range, the agreement factors, and each phase's reflections with h k l, d, position and intensity ([PLOT_DATA_FORMAT.md](./PLOT_DATA_FORMAT.md)) |
 | **For a MOTIF figure…** | yes | yes | yes | One standard file for a figure in MOTIF: the mode CIF with a subgroup child active, else the mCIF with moments on, else the CIF (first phase; the **?** says which and what is left out) |
 | **.int** | — | yes | — | The reflections in FullProf format, as a `_nuc` and `_mag` pair when both are loaded |
 | **GSAS-II bundle (.zip)** | yes | — | — | CIF, `.instprm`, data, a script that builds the GSAS-II project, and a README |
