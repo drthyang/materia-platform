@@ -52,7 +52,7 @@ const TOOL_GROUPS = [
   ["Judging a refinement", ["assess_refinement", "suggest_next_steps", "interpret_structure"]],
   ["Magnetic structures", ["find_unexplained_peaks", "search_propagation_vector", "list_magnetic_subgroups", "allowed_moments", "build_magnetic_model", "refine_magnetic_powder", "refine_moments"]],
   ["Single crystal", ["parse_single_crystal_data", "write_single_crystal_data", "merge_magnetic_supercell", "expand_structure_supercell", "build_modulated_moment_model"]],
-  ["Pair distribution function (PDF)", ["parse_pdf_data", "build_pdf_model", "refine_pdf", "refine_pdf_boxcar", "estimate_correlation_length", "compute_partial_pdf", "calibrate_qdamp", "sample_posterior"]],
+  ["Pair distribution function (PDF)", ["parse_pdf_data", "build_pdf_model", "refine_pdf", "refine_pdf_boxcar", "fit_two_phase_correlation_length", "estimate_correlation_length", "compute_partial_pdf", "calibrate_qdamp", "sample_posterior"]],
   ["Magnetic PDF", ["build_mpdf_model", "refine_mpdf", "compute_mpdf_components"]],
   ["Symmetry modes", ["build_distortion_modes", "build_symmetry_modes"]],
   ["Export", ["export_bundle"]],

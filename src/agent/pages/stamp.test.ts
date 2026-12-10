@@ -119,6 +119,7 @@ const PDF: Table<PdfAgentPort> = {
   ...RUNS,
   boxcar: "a scan of the free set box by box: the rows are left as they are",
   showCorrelationLength: "the Boxcar tab's plan and view: no row, window or fit changes",
+  twoPhaseXi: "reads the page: the two-phase ξ, no change",
   setFixed: { act: (p) => p.setFixed([{ id: firstFixed(p), fixed: false }]) },
   // The demo opens with the U tensor.
   setAdpModel: { act: (p) => p.setAdpModel(p.state().adpModel !== "anisotropic") },

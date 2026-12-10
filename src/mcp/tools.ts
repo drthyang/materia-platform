@@ -88,6 +88,7 @@ import {
   type BoxcarDirection,
 } from "@/core/workflow/pdfBoxcar";
 import { XI_DEFAULT_STEP, correlationLengthEstimate, withDataSigma } from "@/core/workflow/pdfCorrelationLength";
+import { localModelParameters, twoPhaseCorrelationLength, type CrossoverFit } from "@/core/workflow/pdfTwoPhaseXi";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
 import { looksLikeSnsTofHkl, parseSnsTofHkl } from "@/parsers/snsTofHkl";
@@ -1841,6 +1842,67 @@ export function estimate_correlation_length(args: {
     warnings: [...e.warnings],
     errorBars: e.errorBars,
     signal: e.signal ? { ...e.signal } : null,
+  };
+}
+
+/**
+ * The correlation length ξ from the two-phase crossover fit
+ * (core/workflow/pdfTwoPhaseXi.ts): G(r) ≈ c·[G_avg + a·γ(r)·(G_loc − G_avg)],
+ * G_avg the average model at `parameters` (refine_pdf's, fitted over the whole
+ * window), G_loc the same model with one boxcar box's structural values
+ * (`local.values`: refine_pdf_boxcar's evolution at that box), the scale,
+ * instrument and correlated-motion rows the average's. Both are calculated
+ * here over `range`. No refinement of the structure.
+ */
+export function fit_two_phase_correlation_length(args: {
+  structure: StructureModel;
+  pattern: PdfPattern;
+  parameters: RefinementParameter[];
+  bindings: ParameterBinding[];
+  local: { values: Record<string, number>; window: { min: number; max: number } };
+  range?: { min: number; max: number };
+  width?: number;
+  step?: number;
+}): {
+  range: { min: number; max: number };
+  local: { min: number; max: number };
+  exp: CrossoverFit | null;
+  sphere: CrossoverFit | null;
+  rwAverage: number;
+  gate: { fraction: number; beta: number } | null;
+  support: { noLocal: number; persistent: number } | null;
+  boxes: { center: number; min: number; max: number; gamma: number | null; esd: number | null }[];
+  issue: string | null;
+  warnings: string[];
+  interval: string;
+} {
+  const pts = args.pattern.points;
+  if (pts.length < 2) throw new Error("pattern: no G(r) points");
+  const rFirst = pts[0]!.r;
+  const rLast = pts[pts.length - 1]!.r;
+  const range = { min: Math.max(args.range?.min ?? rFirst, rFirst), max: Math.min(args.range?.max ?? rLast, rLast) };
+  if (!(range.max > range.min)) throw new Error(`range: ${range.min}–${range.max} Å holds no data (${rFirst}–${rLast} Å)`);
+  const ids = new Set(args.parameters.map((p) => p.id));
+  const unknown = Object.keys(args.local.values).filter((id) => !ids.has(id));
+  if (unknown.length) throw new Error(`local.values: ${unknown.slice(0, 5).join(", ")} ${unknown.length === 1 ? "is not a row" : "are not rows"} of \`parameters\``);
+  const avg = pdfCurves(args.structure, args.pattern, args.parameters, args.bindings, range);
+  const loc = pdfCurves(args.structure, args.pattern, localModelParameters(args.parameters, args.local.values), args.bindings, range);
+  const e = twoPhaseCorrelationLength(
+    { x: avg.x, yObs: avg.yObs, yAvg: avg.yCalc, yLoc: loc.yCalc },
+    { range, local: args.local.window, width: args.width ?? 5, step: args.step ?? XI_DEFAULT_STEP, ...(args.pattern.qmax !== undefined ? { qmax: args.pattern.qmax } : {}) },
+  );
+  return {
+    range,
+    local: { min: args.local.window.min, max: args.local.window.max },
+    exp: e.fits?.exp ?? null,
+    sphere: e.fits?.sphere ?? null,
+    rwAverage: e.rwAverage,
+    gate: e.gate ? { fraction: e.gate.fraction, beta: e.gate.beta } : null,
+    support: e.support,
+    boxes: e.boxes.map((b) => ({ center: b.center, min: b.min, max: b.max, gamma: b.gamma, esd: b.esd })),
+    issue: e.issue,
+    warnings: [...e.warnings],
+    interval: e.intervalNote,
   };
 }
 

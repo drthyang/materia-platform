@@ -225,6 +225,33 @@ Practical rules:
   those are the boxes furthest from their pass's starting point.
 - Cost is not flat in r: pair enumeration reaches the box's UPPER edge, so a
   5 Å box at r = 45 Å still enumerates every pair out to ~51 Å.
+- Correlation length by a two-phase crossover fit (MATERIA's default): with
+  G_avg the average model's G(r) and G_loc the local model's (one boxcar box's
+  structural values, the scale, Q_damp, Q_broad and correlated motion the
+  average's), fit G(r) ≈ c·[G_avg + a·γ(r)·(G_loc − G_avg)], γ(r) the chance
+  that two atoms r apart share a locally ordered region: exp(−r/ξ) (boundaries
+  placed at random, the mPDF form) or the spherical-domain overlap
+  1 − 3r/2d + r³/2d³ (PDFgui's particle envelope). The domain picture: pairs
+  inside one region see the local structure, pairs across regions the average
+  with its larger ADPs. D = G_loc − G_avg carries the Q_damp envelope, the peak
+  broadening and the distortion's own growth with r (a strain splits peaks in
+  proportion to r), so none of them leaks into ξ — a generic envelope does
+  not do this: for the CoFeSn Cmmm distortion ⟨|D|⟩/⟨E_inst⟩ rises 2× from
+  5 to 45 Å, and a Q_damp-only normalization overestimates ξ (25 → 87 Å on
+  synthetic data). For a fixed length the model is linear in (c, c·a), so the
+  length comes from a 1-D profile; its interval (Δχ² = 1 on N_ind = span·Qmax/π
+  points) covered the truth about half the time on synthetic G(r), so read it
+  as ~1.5× too narrow, and the local box, the form and Q_damp move ξ more.
+  The gate f = (Σ ΔG·D)²/(ΣD²·ΣΔG²) in the local box says how much of the
+  average model's misfit the local model explains; a crossover falling inside
+  that box keeps f below 1 even for a perfect model. A local model refined
+  over a window where the distortion fades gives a > 1: read ξ from the shape.
+  If a distortion enters G(r) at second order (a symmetric split below the
+  resolution), a box-refined amplitude should fall as √γ (decay length 2ξ) —
+  a derivation, not yet tested.
+  CoFeSn 100 K x-ray, local Cmmm refit at 2.4–10 Å on the same data: ξ ≈ 10 Å
+  (two-step) to 14 Å (average model refined jointly), d ≈ 39–49 Å; the gate
+  is 0.28.
 - Correlation length from the misfit (no refinement per box): fit the AVERAGE
   model over the whole window, integrate |G_obs − G_calc| in each box, and fit
   y(r_b) = a·exp(−r_b/ξ) + bk to the box integrals against the box centre r_b.

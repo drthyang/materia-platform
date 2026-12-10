@@ -1770,12 +1770,19 @@ PDF page only. The way to answer whether the local structure differs from the av
 
 ### correlation_length
 
-PDF page only. How far a local distortion reaches: ξ from the misfit of the fit on screen (the Boxcar view's Correlation length). No refinement: |G_obs − G_calc| is integrated in a box slid across the fit window and y = a·exp(−r_b/ξ) + bk fitted to it. Fit the average model over the whole window first. Returns the boxes, ξ, a and bk with esds, and `warnings` — or `issue` when the misfit does not fall with r.
+PDF page only. How far a local distortion reaches, no refinement (the Boxcar view's Correlation length). Default: G(r) fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)], G_avg the fit on screen, G_loc the lowest-r box of the last boxcar scan, γ = exp(−r/ξ) or spheres of diameter d. `kind` misfit: a·exp(−r_b/ξ) + bk fitted to ∫|G_obs − G_calc| per box. Returns ξ, `warnings`, or `issue`.
 
 ```json
 {
   "type": "object",
   "properties": {
+    "kind": {
+      "type": "string",
+      "enum": [
+        "twoPhase",
+        "misfit"
+      ]
+    },
     "width": {
       "description": "Box width in Å (default 5)",
       "type": "number",

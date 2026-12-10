@@ -36,6 +36,8 @@ import {
   boxcarNote,
   correlationLengthLine,
   correlationLengthNote,
+  twoPhaseXiLine,
+  twoPhaseXiNote,
   modesNote,
   fixed,
   formatParameterValue,
@@ -60,6 +62,7 @@ import {
   type ReportAgent,
   type ReportBoxcar,
   type ReportCorrelationLength,
+  type ReportTwoPhaseXi,
   type ReportModes,
   type ReportCheck,
   type ReportFigure,
@@ -228,6 +231,10 @@ function correlationLengthMarkdown(x: ReportCorrelationLength): string {
   return `**Correlation length of the local misfit**\n\n${correlationLengthLine(x)}\n\n*${correlationLengthNote(x)}${x.warnings.length ? ` ${x.warnings.join(" ")}` : ""}*`;
 }
 
+function twoPhaseXiMarkdown(x: ReportTwoPhaseXi): string {
+  return `**Correlation length of the local structure**\n\n${twoPhaseXiLine(x)}\n\n*${twoPhaseXiNote(x)}${x.warnings.length ? ` ${x.warnings.join(" ")}` : ""}*`;
+}
+
 function fitMarkdown(input: ReportInput): string {
   const other = summaryParameters(input.parameters, input.technique);
   return [
@@ -239,6 +246,7 @@ function fitMarkdown(input: ReportInput): string {
     input.modes ? modesMarkdown(input.modes) : "",
     input.boxcar ? boxcarMarkdown(input.boxcar) : "",
     input.correlationLength ? correlationLengthMarkdown(input.correlationLength) : "",
+    input.twoPhaseXi ? twoPhaseXiMarkdown(input.twoPhaseXi) : "",
   ].filter(Boolean).join("\n\n");
 }
 

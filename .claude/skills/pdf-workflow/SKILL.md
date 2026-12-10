@@ -117,15 +117,17 @@ length (a Jahn–Teller or off-centre distortion), name the site in `bonds`: eac
 gives that site's bond lengths in its own refined structure, so you compare lengths, not
 coordinate shifts.
 
-**How far the local structure reaches — the correlation length** (the user's method, from
-their CoFeSn study). Fit the average model over the whole window first, then
-`correlation_length` (over MCP, `estimate_correlation_length` on `refine_pdf`'s residual):
-|G_obs − G_calc| integrated in 5 Å boxes every 2.5 Å, and a·exp(−r_b/ξ) + bk fitted to the
-box integrals. Nothing refines per box. ξ is how far the departure from the average is
-correlated. Report it with the box plan and the window, and heed its warnings: a misfit
-that has not levelled off inside the range gives no ξ to quote. Check ξ against the
-signal's own decay (`signal`, the same fit to each box's ∫|G_obs| dr): a ξ not clearly
-shorter may be the fading signal (Q_damp, peak broadening), not a local structure.
+**How far the local structure reaches — the correlation length.** Fit the average model
+over the whole window first, then run the boxcar scan with the local model's parameters
+free (a 5–10 Å box), then `correlation_length` (over MCP, `fit_two_phase_correlation_length`
+with the average's `parameters` and one box's values from `refine_pdf_boxcar`). It fits
+G(r) as c·[G_avg + a·γ(r)·(G_loc − G_avg)], G_loc the lowest-r box's structural values,
+γ = exp(−r/ξ) or spheres of diameter d: both models carry the same Q_damp and broadening,
+so ξ is not the fading of G(r). Report ξ with its interval, the form, the local box and
+the window; quote both forms when they disagree. Heed the gate: when the local model
+explains little of the average model's misfit in its box, ξ describes only that part —
+refine a better local model first. The misfit's decay (`kind: "misfit"`, the user's
+earlier CoFeSn method) counts the Q_damp envelope into ξ: use it only for comparison.
 
 ## The symmetry, last
 

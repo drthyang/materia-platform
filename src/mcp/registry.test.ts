@@ -290,6 +290,17 @@ const CONTRACTS: Record<string, { args: object; keys: string[] }> = {
     })(),
     keys: ["boxes", "errorBars", "fit", "issue", "range", "signal", "step", "warnings", "width"],
   },
+  fit_two_phase_correlation_length: {
+    // The fixture's average model against itself with the first position row moved: the shape, not a ξ.
+    args: (() => {
+      const moved = pdfBuilt.parameters.find((p) => p.kind === "positionShift" || p.kind === "atomX" || p.kind === "atomY" || p.kind === "atomZ") ?? pdfBuilt.parameters[0]!;
+      return {
+        structure, pattern: pdfPattern, parameters: pdfBuilt.parameters, bindings: pdfBuilt.bindings,
+        local: { values: { [moved.id]: moved.value + 0.01 }, window: { min: 0.5, max: 3 } },
+      };
+    })(),
+    keys: ["boxes", "exp", "gate", "interval", "issue", "local", "range", "rwAverage", "sphere", "support", "warnings"],
+  },
   sample_posterior: {
     // A deliberately tiny chain: the contract pins the output SHAPE, not
     // convergence (a 5-step chain reports not-converged with a resume token —

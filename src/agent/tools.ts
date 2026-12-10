@@ -984,8 +984,9 @@ const TOOLS = [
     name: "correlation_length",
     title: "Correlation length",
     description:
-      "PDF page only. How far a local distortion reaches: ξ from the misfit of the fit on screen (the Boxcar view's Correlation length). No refinement: |G_obs − G_calc| is integrated in a box slid across the fit window and y = a·exp(−r_b/ξ) + bk fitted to it. Fit the average model over the whole window first. Returns the boxes, ξ, a and bk with esds, and `warnings` — or `issue` when the misfit does not fall with r.",
+      "PDF page only. How far a local distortion reaches, no refinement (the Boxcar view's Correlation length). Default: G(r) fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)], G_avg the fit on screen, G_loc the lowest-r box of the last boxcar scan, γ = exp(−r/ξ) or spheres of diameter d. `kind` misfit: a·exp(−r_b/ξ) + bk fitted to ∫|G_obs − G_calc| per box. Returns ξ, `warnings`, or `issue`.",
     inputSchema: {
+      kind: z.enum(["twoPhase", "misfit"]).optional(),
       width: z.number().positive().optional().describe("Box width in Å (default 5)"),
       step: z.number().positive().optional().describe("Advance between boxes in Å (default 2.5)"),
       min: z.number().optional().describe("Lower r in Å (default: the fit window's)"),

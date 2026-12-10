@@ -714,6 +714,13 @@ function checkPdfWorkspace(ws: Rec, path: string, ctx: PhaseContext): void {
     // ξ estimated on the tab, and the ξ view's own step (absent in older files).
     opt(plan.xi, `${path}.boxcar.plan.xi`, bool);
     opt(plan.xiStep, `${path}.boxcar.plan.xiStep`, num);
+    opt(plan.xiMethod, `${path}.boxcar.plan.xiMethod`, oneOf(["twoPhase", "misfit"] as const));
+    opt(plan.xiLocal, `${path}.boxcar.plan.xiLocal`, (v, vp) => {
+      const x = rec(v, vp);
+      oneOf(["up", "down"] as const)(x.direction, `${vp}.direction`);
+      int(x.window, `${vp}.window`);
+      return x;
+    });
     opt(b.lastRun, `${path}.boxcar.lastRun`, checkBoxcarRun);
   }
 }

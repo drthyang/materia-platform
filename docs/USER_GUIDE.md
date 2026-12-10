@@ -914,8 +914,40 @@ the tab's range and starting point. With
 #### Correlation length
 
 The Boxcar view's **Correlation length** toggle reads how far a local
-distortion reaches from the misfit the average model leaves. Nothing is
-refined.
+distortion reaches. It has two readings; nothing is refined in either.
+
+**Two-phase fit** (the default). Inside a locally ordered region the atoms
+follow the local model; a pair whose atoms sit in different regions sees the
+average one. So G(r) is fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)], γ(r)
+the chance that two atoms r apart share a region.
+
+1. Refine the average model over the whole window (for example 2–100 Å).
+2. Run **Refine per box** with a box wide enough to hold the local structure
+   (5–10 Å), with the local model's parameters free — for a symmetry-lowering
+   distortion, its subgroup's modes. Each box's refined values are a local
+   model.
+3. Click **Correlation length**; **Two-phase fit** is selected. Under **Local
+   model**, pick the box whose values are the local model: the lowest-r box
+   unless you pick another. Its positions or modes, cell, ADPs and
+   occupancies are used; the scale, Q_damp, Q_broad and correlated motion stay
+   the fit's, so G_loc and G_avg carry the same damping and broadening.
+4. The reading gives **ξ** for γ = exp(−r/ξ) (region boundaries at random)
+   and **d** for spherical regions of diameter d, each with the interval where
+   χ² rises by 1, the local fraction a, Rw against the average model's, and
+   how much of the average model's misfit the local model explains inside its
+   box. When that share is low, ξ describes only that part of the misfit:
+   refine a better local model first. The caption says what the interval
+   carries; it is narrower than the real uncertainty, and the local box and
+   the form usually move ξ more — try another box and quote both forms.
+5. The plot projects the residual on G_loc − G_avg in each box of the
+   **Boxes** plan (γ_b with its error bar) under both fitted curves a·γ(r):
+   where the model holds, the points follow the curves. **Export CSV** saves
+   them with the fits.
+
+**Misfit decay**: the decay of the average model's misfit, as the CoFeSn
+study measured it. Its misfit also fades with the Q_damp envelope and the
+peak broadening, so prefer the two-phase fit; this reading stays for
+comparison.
 
 1. Refine the average model over the whole window (for example 2–100 Å).
 2. In the **Boxcar** view, click **Correlation length**. Set the **Range**
@@ -938,8 +970,7 @@ refined.
    shrinks with r partly because the whole G(r) does (the Q_damp envelope, the
    peak broadening). When the misfit's ξ is not clearly shorter than the
    signal's, a caution says ξ may measure the fading signal rather than a
-   local structure: compare the models box by box (**Refine per box**), or
-   read each box's misfit relative to its signal.
+   local structure: the two-phase fit puts that fading in the model.
 
 ξ follows the fit on screen. Once you open the view, the report carries ξ.
 

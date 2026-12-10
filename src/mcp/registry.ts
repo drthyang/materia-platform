@@ -504,6 +504,24 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     handler: tools.estimate_correlation_length,
   },
   {
+    name: "fit_two_phase_correlation_length",
+    title: "Correlation length from a two-phase fit (PDF)",
+    description: "How far a local distortion reaches, by a two-phase crossover fit of G(r): G(r) ≈ c·[G_avg + a·γ(r)·(G_loc − G_avg)]. G_avg is the AVERAGE model at `parameters` (refine_pdf's, fitted over the whole window); G_loc the same model with one boxcar box's structural values (`local.values`, e.g. refine_pdf_boxcar's `evolution` at its lowest-r box, and `local.window` that box), its scale, Qdamp, Qbroad and correlated-motion rows the average's — so both carry the same instrument damping and broadening, and the fading of G(r) is in the model, not in ξ. γ(r), the chance that two atoms r apart share a locally ordered region, is exp(−r/ξ) (`exp`) or the overlap of spherical regions of diameter d (`sphere`). No refinement of the structure: for each length the model is linear in (c, c·a), and the length is found by a one-dimensional search. Returns each form's `length`, its `interval` (Δχ² ≤ 1, the points counted as (range)·Qmax/π independent ones; `hi` null = no upper end in the range) and `interval95`, `amplitude` a and `scale` c; `gate` (the share of the average model's misfit G_loc − G_avg explains inside the local box: low means ξ describes only that part); `support` (Δχ² of dropping the local term, and of a local structure that never fades); `boxes` (the residual projected on G_loc − G_avg box by box, ≈ a·γ(r_b)); `issue` when no crossover can be read; and `warnings`. The interval carries the noise and the misfit within this model only — on synthetic G(r) it covered the true ξ about half the time; the choice of local box and form usually moves ξ more.",
+    inputSchema: {
+      structure: anyObj, pattern: anyObj,
+      parameters: anyArr.describe("RefinementParameter[] of the average fit (refine_pdf's `parameters`)"),
+      bindings: anyArr,
+      local: z.object({
+        values: z.record(z.string(), z.number()).describe("Parameter id → value: one boxcar box's refined values (its structural rows are used; scale, Qdamp, Qbroad, δ1, δ2, sratio, rcut and spdiameter stay the average's)"),
+        window: z.object({ min: z.number(), max: z.number() }).describe("The box those values were refined over (A): the gate is read there"),
+      }),
+      range: z.object({ min: z.number(), max: z.number() }).optional().describe("r span to fit (A); default the whole pattern"),
+      width: z.number().positive().optional().describe("Projection box width (A), default 5"),
+      step: z.number().positive().optional().describe("Projection box step (A), default 2.5"),
+    },
+    handler: tools.fit_two_phase_correlation_length,
+  },
+  {
     name: "build_mpdf_model",
     title: "Build magnetic-PDF parameter set",
     description: "Build the magnetic-PDF (mPDF) parameter set: the nuclear PDF rows (scale seeded from the nuclear curve) plus the four mPDF rows — ordered scale, paramagnetic scale, magnetic peak σ, and the short-range-order correlation length ξ — and the symmetry-allowed moment modes from build_magnetic_model. The mPDF rows start FIXED because `mpdfOrdScale` is degenerate with the moment magnitude; free the moments OR the ordered scale, not both. Feed `parameters`/`bindings`/`magnetic` to refine_mpdf. COMMENSURATE k ONLY (every component a rational with denominator ≤ 12): an incommensurate k has no periodic spin box and is REJECTED, not approximated. CHECK `warnings`: non-neutron data, an empty spin field, and any site with no displacement parameter (B_iso = 0) all make the result meaningless.",

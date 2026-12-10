@@ -13,6 +13,8 @@
  */
 
 import type { MagneticAgentHandle } from "@/agent/magneticPort";
+import type { TwoPhaseXiView } from "@/app/pdfPage";
+import type { XiMethod } from "@/core/workflow/pdfBoxcar";
 import type { MutableRefObject } from "react";
 import type { DistanceRestraint, RidingRule, StructureModel } from "@/core/crystal/types";
 import type { RidingOptions } from "@/core/crystal/riding";
@@ -234,7 +236,11 @@ export interface PdfAgentPort {
   /** The Boxcar view's Correlation length: this range and width become the
    *  tab's, this step the view's own, and the view opens on the estimate (no
    *  refinement); the report then carries ξ. */
-  readonly showCorrelationLength?: (plan: { readonly range: { readonly min: number; readonly max: number }; readonly width: number; readonly step: number }) => void;
+  readonly showCorrelationLength?: (plan: { readonly range: { readonly min: number; readonly max: number }; readonly width: number; readonly step: number; readonly method?: XiMethod }) => void;
+  /** The two-phase ξ on this plan, read without changing the page: the fit on
+   *  screen as the average model, the tab's local box of the last scan as the
+   *  local one (pdfPage.twoPhaseXiOf). */
+  readonly twoPhaseXi?: (plan: { readonly range: { readonly min: number; readonly max: number }; readonly width: number; readonly step: number }) => TwoPhaseXiView;
   /** Sample the Bayesian posterior of the free parameters (the Posterior tab's Sample / Continue). */
   readonly samplePosterior?: PosteriorSampler;
   /** The page's report of what is on screen (Export ▾ → Report): the engine's numbers, ready to render. */

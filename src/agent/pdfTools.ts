@@ -228,11 +228,12 @@ export function pdfReportChecks(s: PdfLiveState, probe: RefinementResult | null 
 }
 
 /**
- * ξ from the misfit of the fit on screen (core/workflow/pdfCorrelationLength):
- * the boxes, the decay fitted to them and how far to trust it. The range and
- * width become the Boxcar tab's, the step its Correlation length view's, and
- * the view opens on them, so the user sees what the model read; the report
- * then carries ξ.
+ * ξ, by the two-phase crossover fit (core/workflow/pdfTwoPhaseXi, the default)
+ * or from the misfit of the fit on screen (core/workflow/pdfCorrelationLength):
+ * the numbers and how far to trust them. The range and width become the
+ * Boxcar tab's, the step and reading its Correlation length view's, and the
+ * view opens on them, so the user sees what the model read; the report then
+ * carries ξ.
  */
 function correlationLengthView(input: Input, s: PdfLiveState, port: PdfAgentPort): Record<string, unknown> {
   const plan = {
@@ -240,6 +241,7 @@ function correlationLengthView(input: Input, s: PdfLiveState, port: PdfAgentPort
     width: input.width ?? 5,
     step: input.step ?? XI_DEFAULT_STEP,
   };
+  if ((input.kind ?? "twoPhase") === "twoPhase") return twoPhaseView(plan, port);
   const edited = s.result !== null && parametersChangedSince(s.result, s.parameters);
   const view = correlationLengthOfFit(
     { curves: withDataSigma(s.curves, s.pattern), fitRange: s.fitRange, refined: s.result !== null, edited },
@@ -249,7 +251,7 @@ function correlationLengthView(input: Input, s: PdfLiveState, port: PdfAgentPort
   const e = view.estimate!;
   // A plan that gives no boxes is the call's to fix, not a reading of the data.
   if (e.boxes.length === 0) throw new Error(e.issue ?? "the plan gives no boxes");
-  port.showCorrelationLength?.(plan);
+  port.showCorrelationLength?.({ ...plan, method: "misfit" });
   const f = e.fit;
   return {
     plan: { width: plan.width, step: plan.step, range: [sig(plan.range.min, 4), sig(plan.range.max, 4)], boxes: e.boxes.length },
@@ -262,6 +264,37 @@ function correlationLengthView(input: Input, s: PdfLiveState, port: PdfAgentPort
     ...(view.notes.length || e.warnings.length ? { warnings: [...view.notes, ...e.warnings] } : {}),
     reading:
       "Each box's `integral` is ∫|G_obs − G_calc| dr (Å⁻¹) of the fit on screen over that box; y = a·exp(−r_b/ξ) + bk is fitted to them against the box center r_b. Where the local structure departs from the average model, the misfit is large at low r and falls to the floor bk as r passes the distance over which the departure is correlated: ξ is that length. It is the decay length of the average model's misfit, not a refined parameter of a model of the distortion — say so when you quote it, with the box plan. Read ξ only where no warning says the misfit had not levelled off inside the range. The esd is that of an unweighted fit to box integrals that share points when step < width, so it understates the uncertainty. Each box's `signal` is ∫|G_obs| dr, and `signal.xi` the same decay fitted to those: the data's own amplitude falls with r too (the Q_damp envelope, the peak broadening), so a misfit ξ not clearly shorter than it may be the fading signal, not a local structure — a warning says so. The report now carries ξ, read from the fit as it stands when the report is written.",
+  };
+}
+
+/** The two-phase reading of correlation_length: the fit on screen as the average model, the tab's box of the last scan as the local one. */
+function twoPhaseView(plan: { readonly range: { readonly min: number; readonly max: number }; readonly width: number; readonly step: number }, port: PdfAgentPort): Record<string, unknown> {
+  if (!port.twoPhaseXi) throw new Error("this page cannot read the two-phase fit; ask with kind \"misfit\"");
+  const view = port.twoPhaseXi(plan);
+  if (view.blocked) throw new Error(view.blocked);
+  const e = view.estimate!;
+  port.showCorrelationLength?.({ ...plan, method: "twoPhase" });
+  const crossing = (f: NonNullable<typeof e.fits>["exp"]) => ({
+    value: sig(f.length, 4),
+    interval: [sig(f.interval.lo, 3), f.interval.hi === null ? "unbounded" : sig(f.interval.hi, 3)],
+    interval95: [sig(f.interval95.lo, 3), f.interval95.hi === null ? "unbounded" : sig(f.interval95.hi, 3)],
+    a: sig(f.amplitude, 3),
+    Rw: pct(f.rw),
+    unit: "Å",
+  });
+  return {
+    kind: "twoPhase",
+    plan: { range: [sig(plan.range.min, 4), sig(plan.range.max, 4)], width: plan.width, step: plan.step },
+    local: view.local ? { box: [sig(view.local.min, 4), sig(view.local.max, 4)], pass: view.local.direction, Rw: view.local.rw !== null ? pct(view.local.rw) : null } : null,
+    ...(e.fits ? { xi: crossing(e.fits.exp), d: crossing(e.fits.sphere) } : { issue: e.issue }),
+    RwAverage: pct(e.rwAverage),
+    ...(e.gate ? { gate: { explained: pct(e.gate.fraction), box: [sig(e.gate.window.min, 4), sig(e.gate.window.max, 4)] } } : {}),
+    ...(e.support ? { dchi2: { noLocalTerm: sig(e.support.noLocal, 3), neverFades: sig(e.support.persistent, 3) } } : {}),
+    boxes: e.boxes.filter((b) => b.gamma !== null).map((b) => ({ rb: sig(b.center, 4), gamma: sig(b.gamma!, 3), esd: sig(b.esd!, 2) })),
+    interval: e.intervalNote,
+    ...(view.notes.length || e.warnings.length ? { warnings: [...view.notes, ...e.warnings] } : {}),
+    reading:
+      "G(r) is fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)]: G_avg the fit on screen, G_loc the structural values the `local` box of the last boxcar scan refined (scale, Qdamp, Qbroad and δ the fit's), γ(r) the chance two atoms r apart share a locally ordered region — exp(−r/ξ) (`xi`) or spherical regions of diameter d (`d`). Both models carry the same instrument damping and broadening, so ξ is not the fading of G(r). Quote ξ with its interval, the form and the local box; when the two forms disagree, say both. `gate.explained` is the share of the average model's misfit G_loc − G_avg explains inside the local box: when it is low, ξ describes only that part of the misfit, and a better local model is the next step. `boxes` project the residual on G_loc − G_avg box by box (γ_b, ≈ a·γ(r_b) when the model holds). `dchi2` is what dropping the local term, or letting it never fade, costs. A different local box: the user picks it in the view, or run the scan with another width.",
   };
 }
 

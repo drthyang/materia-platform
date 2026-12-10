@@ -50,7 +50,7 @@
 
 import type { PdfPattern } from "@/core/diffraction/types";
 import { invertMatrix } from "@/core/math/linalg";
-import { boxcarPlanIssue, boxcarWindows, type BoxcarWindow } from "@/core/workflow/pdfBoxcar";
+import { boxcarPlanIssue, boxcarWindows, type BoxcarWindow, type XiMethod } from "@/core/workflow/pdfBoxcar";
 
 /** The fewest boxes an estimate is made from: three fitted numbers and one degree of freedom. */
 export const XI_MIN_BOXES = 4;
@@ -61,6 +61,11 @@ export const XI_DEFAULT_STEP = 2.5;
 /** The ξ view's step on a boxcar plan: its own, else the default. */
 export function xiStepOf(plan: { readonly xiStep?: number }): number {
   return plan.xiStep ?? XI_DEFAULT_STEP;
+}
+
+/** How the ξ view reads ξ on a boxcar plan: its own choice, else the two-phase fit (pdfTwoPhaseXi.ts). */
+export function xiMethodOf(plan: { readonly xiMethod?: XiMethod }): XiMethod {
+  return plan.xiMethod ?? "twoPhase";
 }
 
 /** One box's integrated misfit. */
@@ -355,7 +360,7 @@ export function correlationLengthEstimate(curve: ResidualCurve, plan: XiEstimate
   const sig = fitExpDecay(boxes.map((b) => b.center), boxes.map((b) => b.signal)).fit;
   const signal = sig ? { xi: sig.xi, esd: sig.esd.xi } : null;
   if (signal && !clearlyShorter(f.xi, f.esd.xi, signal.xi, signal.esd)) {
-    warnings.push(`The data's own amplitude falls over ξ_signal = ${fmtLen(signal.xi, signal.esd)} Å (the Q_damp envelope and the peak broadening), and the misfit's ξ is not clearly shorter: it may measure the fading signal, not a local structure. Compare the models box by box (Refine per box), or read each box's misfit relative to its signal.`);
+    warnings.push(`The data's own amplitude falls over ξ_signal = ${fmtLen(signal.xi, signal.esd)} Å (the Q_damp envelope and the peak broadening), and the misfit's ξ is not clearly shorter: it may measure the fading signal, not a local structure. The two-phase fit (this view's other reading) puts the fading in the model instead of fitting it.`);
   }
   if (f.xi > span / 3) {
     warnings.push(`ξ is more than a third of the ${fmt(span)} Å the box centres span: the misfit has not levelled off inside the range, so ξ trades off against the floor — widen the fit window if the data reach further.`);

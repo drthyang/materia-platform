@@ -32,7 +32,7 @@ import { powderReportInput } from "@/app/reportInputs";
 import { powderJudgment } from "@/app/reportJudgment";
 import {
   agentBoxcarPlan, liveStateOf as liveStateOfPdf, pdfBoxcar, pdfFit, pdfPage, pdfPosterior, pdfProbe, pdfThorough, reportInputOf as reportInputOfPdf, withAdpModel as withPdfAdpModel,
-  withBoxcarPlan, withBoxcarRun, withCorrelationLength, withFit as withPdfFit, withFitRange, withFixed as withPdfFixed, withoutModes, withPosterior, withReset as withPdfReset, type PdfCompute, type PdfPageModel,
+  twoPhaseXiOf, withBoxcarPlan, withBoxcarRun, withCorrelationLength, withFit as withPdfFit, withFitRange, withFixed as withPdfFixed, withoutModes, withPosterior, withReset as withPdfReset, type PdfCompute, type PdfPageModel,
 } from "@/app/pdfPage";
 import { activationOf, listSubgroups } from "@/app/pdfSubgroups";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
@@ -435,9 +435,10 @@ export function pdfPort(opts: { readonly client?: PdfCompute; readonly page?: Pd
     },
     // The Boxcar view's ξ: the Agent's plan becomes the tab's, and the report carries ξ.
     showCorrelationLength: (plan) => {
-      calls.push(`xi ${plan.width}/${plan.step} ${plan.range.min}-${plan.range.max}`);
+      calls.push(`xi ${plan.method ?? "twoPhase"} ${plan.width}/${plan.step} ${plan.range.min}-${plan.range.max}`);
       m = withCorrelationLength(m, plan);
     },
+    twoPhaseXi: (plan) => twoPhaseXiOf(m, plan),
     samplePosterior: async ({ continue: more, steps }) => {
       calls.push(`sample ${more ? "continue" : "start"} ${steps}`);
       if (more && !m.sample) return "there is no posterior run to continue: sample first";
