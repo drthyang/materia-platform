@@ -115,6 +115,22 @@ release fixes bugs.
   went to a mixed state).
 
 ### Changed
+- **The loaded files are one compact strip (Rietveld, PDF, single crystal).**
+  Once the files are loaded, the Structure, Data and Instrument cards become
+  one row of 40px segments: each shows the card's label, a status dot, its
+  title and its meta line. The plot and the parameter list get the height. At
+  1440 × 900 the powder plot grows from 476 to 567 px, and the parameter list
+  shows all its groups without scrolling. Clicking a segment opens its card
+  over the plot, with every control the card had (load and clear, the phase
+  and magnetic chips, the bank chooser, the unit detection). One card
+  opens at a time; Escape, a click outside or the segment again closes it. A
+  file still missing keeps its load button in the strip. A card the page marks
+  for attention (the Instrument after it followed the data to another bank)
+  keeps its highlight and opens as it is marked, unless another card is open.
+  The Agent's focus outline lands on the segment. The start page keeps the full
+  cards, and so do phones, in their sideways-scrolling row; between 560 and
+  900 px the strip takes two rows.
+
 
 - **The Correlation length view folds its notes under one line (PDF).** The
   instrument's envelope, the plain-decay ξ, the error-bar line and the
