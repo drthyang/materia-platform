@@ -9,6 +9,17 @@ release fixes bugs.
 
 ### Added
 
+- **Apply all on the ⚠ B at its lower bound notice.** With two or more B's
+  on their bound, one button in the notice's head applies each one's first
+  option: the one marked preferred, otherwise option 1 (on GaTa₄Se₈, B(Ga1)
+  held at its starting 0.667 Å² and B(Se2) tied to B(Se1)). Each row ends as
+  its own **Apply** leaves it, and the whole batch is one History step, so one
+  **Back** undoes all of it. The tooltip lists the option it takes for each
+  B. With one B to apply, the button is not shown. A single **Apply** still
+  drops the fit, and the other B's options with it, until the next Refine;
+  Apply all takes them all from one fit (`docs/USER_GUIDE.md`, "When a B
+  refines to 0").
+
 - **The correlation length by a two-phase crossover fit (PDF).** The
   Correlation length view, the Agent's `correlation_length` and the report now
   read ξ, by default, from G(r) fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)]:

@@ -19,7 +19,7 @@
 
 import type { RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { formatWithEsd } from "@/core/export/cif";
-import { formatB, zeroAdpFixText, ZERO_ADP_BAYES, type ZeroAdpFacts, type ZeroAdpFix, type ZeroAdpOption, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
+import { formatB, zeroAdpFirstOption, zeroAdpFixText, ZERO_ADP_BAYES, type ZeroAdpFacts, type ZeroAdpFix, type ZeroAdpOption, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
 
 /** One short line, with what it leaves to a tooltip. */
 export interface ShortLine {
@@ -171,4 +171,22 @@ export function zeroAdpOpenLimitation(p: ZeroAdpProposal): ShortLine {
     text: `${prefix(p.phase)}${p.atom} refined to ${formatB(p.reached)} with no option applied: its esd means nothing`,
     detail: [`${p.warning.replace(` ${ZERO_ADP_BAYES}`, "")} Not applied: the B is reported on its bound, where its esd means nothing.`],
   };
+}
+
+/**
+ * The notice's Apply all, as its tooltip says it: the option it takes for each
+ * B, numbered and ranked as the list beside it shows them (zeroAdpFirstOption).
+ *
+ *   Apply each B's preferred option, or its option 1 where none is preferred — one History step: Back undoes all of it.
+ *   B(Ga1): 1 · alternative — Hold at 0.667 Å² (starting value)
+ *   B(Se2): 1 · preferred — Tie to B(Se1) = 1.05(5) Å² (same element)
+ */
+export function zeroAdpApplyAllTitle(proposals: readonly ZeroAdpProposal[]): string {
+  const lines = proposals.map((p) => {
+    const i = zeroAdpFirstOption(p);
+    const o = p.options[i];
+    const atom = `${prefix(p.phase)}${p.atom}`;
+    return o ? `${atom}: ${i + 1} · ${o.rank} — ${zeroAdpOptionLine(o).text}` : `${atom}: no option, nothing applied`;
+  });
+  return ["Apply each B's preferred option, or its option 1 where none is preferred — one History step: Back undoes all of it.", ...lines].join("\n");
 }
