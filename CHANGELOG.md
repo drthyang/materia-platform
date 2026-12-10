@@ -116,6 +116,12 @@ release fixes bugs.
 
 ### Changed
 
+- **The Correlation length view folds its notes under one line (PDF).** The
+  instrument's envelope, the plain-decay ξ, the error-bar line and the
+  cautions sit under "▸ notes · N cautions", closed by default, so the plot
+  keeps its room. The line takes the caution colour when there are cautions;
+  the text is unchanged.
+
 - **The correlation length is read past the instrument's damping (PDF).** The
   data and the model both carry the instrument's envelope
   E(r) = exp(−(Q_damp·r)²/2), so a structural misfit falls with r by E alone.
