@@ -9,6 +9,17 @@ release fixes bugs.
 
 ### Added
 
+- **The y axis of every plot zooms and pans on its own.** With the pointer on
+  the y axis (left of the frame, where it becomes an up-down arrow), Ctrl / ⌘ +
+  scroll or a pinch zooms y about the value under the pointer, a drag moves
+  y, and a double-click returns it to automatic without touching the x zoom.
+  Alt / ⌥ + scroll zooms y from anywhere on the plot, and Shift + ↑ / ↓ zoom
+  it from the keyboard, about the baseline. Each fixes y, as the **y fixed**
+  button shows; a fixed range now cuts the curves at its ends, where they used
+  to run flat along the frame's edge. On the powder pattern, G(r), the
+  magnetic page's pattern and S(Q) (`docs/USER_GUIDE.md`, "Zoom, pan and the
+  cursor readout").
+
 - **Export ▾ → Plot data (.json) on the powder page: the fit for a plotting
   program, in one file.** It holds the observed, calculated, background and
   difference curves with σ and each point's d-spacing, the fit range (in the
@@ -22,6 +33,24 @@ release fixes bugs.
   [docs/PLOT_DATA_FORMAT.md](docs/PLOT_DATA_FORMAT.md). MATERIA draws no
   publication figure itself: the file is for a separate plotter. The CSV
   export is unchanged.
+
+### Changed
+
+- **The intensity axis follows data that sit on an offset.** The powder
+  plot's y axis always started at 0, so a pattern whose offset is much larger
+  than its peaks (a signal between 100.0 and 101.2 on a background of 100) was
+  a flat line at the top of the frame, at any x zoom. The axis now keeps 0
+  only while the data in view fill at least half its height (lowest point
+  under half the highest); otherwise it runs from just under the lowest point
+  to just over the highest, with 6 % of that range at each end. A pattern on
+  a low background looks as before at full range, and a zoom onto a weak peak
+  on a high background now fills the frame. The difference band's floor is 2 %
+  of that range instead of 2 % of the tallest point, so a misfit as large as
+  the peaks is not flattened by the offset. The y tick labels stay distinct
+  on such a range (`50020`, not `50k` three times; `100.45`), and an
+  intensity axis scales to data smaller than 1. A signed axis (G(r)) does the
+  same for data far from zero on either side. Display only: no value, weight
+  or R factor changes.
 
 ## [0.6.0] — 2026-12-10
 
