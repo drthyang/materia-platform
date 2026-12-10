@@ -669,6 +669,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
       chip: "",
       title: "",
       meta: "",
+      // Shut in the compact strip, the segment says what the controls are set to.
+      compactMeta: `${probeLabel}${wl} · ${EXTINCTION_MODEL_LABELS[extinctionModel]} · WGHT ${String(weighting?.a ?? 0)} ${String(weighting?.b ?? 0)}`,
       control: (
         <div style={{ display: "flex", alignItems: "center", gap: "6px 12px", flexWrap: "wrap" }}>
           <ProbeToggle probe={probe} onChange={(p) => changeRadiation({ probe: p })} />
@@ -752,7 +754,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
 
   return (
     <>
-      <SummaryCards cards={summaryCards} />
+      <SummaryCards cards={summaryCards} compact />
       {/* Step 0 (F² refinement) and step 1 (magnetic symmetry) stay mounted; the
           step toggles visibility so each page's state survives switching. */}
       <div className="wb-sc" style={{ display: step === 1 ? "none" : undefined }}>
