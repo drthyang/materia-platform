@@ -995,10 +995,28 @@ Never judge a fit by its R value alone. The definitions are in
 
 | Page | Readout | How to read it |
 | --- | --- | --- |
-| Powder | wR and GoF | GoF = wR / R_exp: the last refinement's while it describes the values on screen, else that of the curves on screen. Near 1 matches the uncertainties; below 1 is also a warning. |
+| Powder | wR, Rwp′ and GoF | GoF = wR / R_exp: the last refinement's while it describes the values on screen, else that of the curves on screen. Near 1 matches the uncertainties; below 1 is also a warning. Rwp′ is wR with the background subtracted from the observed intensity it is divided by (see below). |
 | Single crystal | R1, wR2, GooF | SHELX-style agreement factors on F² |
 | PDF | Rw | A relative measure: a PDF Rw runs higher than a Bragg wR for an equally good fit |
 
+- **wR on a high background.** wR divides the misfit by all the measured
+  intensity, Σw·y_obs². Where the background or a constant offset is far above
+  the peaks (peaks of 1 on a level of 100, say), that sum is nearly all
+  background and wR is small whatever the peaks do: a calculated pattern with
+  no peaks at all can read wR below 1 %. **Rwp′**, beside wR in the powder
+  plot's header, divides the same misfit by the intensity above the
+  background, Σw(y_obs − y_bkg)², so it does not move with the background
+  level, and neither does the GoF. Before a refinement the background is the
+  estimate made from the data when they were loaded (the figure's tooltip
+  says so); while a refinement runs the figure shows "…". When wR is under a
+  tenth of Rwp′, a line under the header says that wR is low because of the
+  background and that Rwp′ and GoF are the figures to read; its **?** gives
+  the share of Σw·y_obs² that stands above the background and the wR a
+  pattern with no peaks would have. The fit, wR itself and the refined values
+  are unchanged by any of this. The report gives Rwp′ beside wR in its
+  indices and its Result paragraph and, when the line shows, says the same in
+  the Result paragraph and under **Quality and caveats**. The Copilot reads
+  the same figure and the same line.
 - **Validation** is a view of the powder plot card and of the single-crystal
   quality card. On single crystal it opens with a **Verdict**: what needs a
   look or a fix comes first, one line each; passing checks follow as green
@@ -1170,7 +1188,7 @@ nuclear part only.
 **Report** writes one HTML page that reads like a paper's results section:
 
 - **Result**: a short paragraph. It says what was refined against which data,
-  the outcome with its key numbers (Rwp and GoF; R1, wR2 and GooF; Rw), the
+  the outcome with its key numbers (Rwp, Rwp′ and GoF; R1, wR2 and GooF; Rw), the
   verdict against the acceptance bar and the main limitation. It is composed
   from the app's own checks (on a powder, the Validation tab's verdict and its
   causes of misfit), never by a model. A report the Copilot writes puts its

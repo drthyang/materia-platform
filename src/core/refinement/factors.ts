@@ -74,7 +74,9 @@ export function fitRangeMask(
  * `sumWObs2`. All four results are fractions (× 100 for %), GoF a ratio.
  * Reference: Toby, Powder Diffr. 21 (2006) 67.
  * Also in: app/powderPage.ts `weightedR` and `curvesGoodnessOfFit` (the page
- * forms R_wp and GoF again over its own window; docs/EQUATIONS.md).
+ * forms R_wp and GoF again over its own window); core/diagnostics/
+ * powderValidation.ts `powderAgreement` (these again, and the one place their
+ * background-subtracted forms are written; docs/EQUATIONS.md).
  */
 export function computeAgreementFactors(
   yObs: Float64Array,
