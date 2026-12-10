@@ -255,6 +255,13 @@ reasoning.
 - **No value**, when there is none of these. The app has no documented table
   of typical B values, so it proposes none, and never an arbitrary floor.
 
+With two or more B's on their bound, **Apply all** in the notice's head
+applies each one's first option: the one marked preferred, otherwise option 1.
+Its tooltip lists the option it takes for each B. It is one History step, so
+one **Back** (⌘Z) undoes all of it. A single **Apply** changes the model, which
+drops the fit, so the other B's options go until you refine again: to take the
+first option for every B from one fit, use **Apply all**.
+
 Nothing changes until you choose. The Agent's `apply_adp_proposal` picks an
 option of this list: asking first, its card shows every option with its pick
 preselected, and you may pick another or decline. In auto mode its pick
