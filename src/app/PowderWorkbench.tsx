@@ -159,6 +159,8 @@ export interface PowderWorkbenchProps {
   exportsRef: EngineExportsRef;
   onLoadData: (file: File) => void;
   onLoadCif: (file: File) => void;
+  /** Another structure file in place of the loaded one, as one History step (the Structure card's "Replace CIF…"). */
+  onReplaceCif?: (file: File) => void;
   onAddPhase: (file: File) => void;
   /** Add a further phase from a structure in hand (the Agent's add_known_phase). */
   onAddStructure?: (structure: StructureModel) => void;
@@ -215,7 +217,7 @@ const NO_RESTRAINTS: readonly LinearRestraint[] = [];
 export function PowderWorkbench({
   page, setPage, ownStructure,
   client, active, step, onStep, setMessage, onNotice, exportsRef,
-  onLoadData, onLoadCif, onAddPhase, onAddStructure, onRemovePhase, onClearStructures, detection, onOverrideXUnit,
+  onLoadData, onLoadCif, onReplaceCif, onAddPhase, onAddStructure, onRemovePhase, onClearStructures, detection, onOverrideXUnit,
   onLoadInstrument, onDataBank, onInstrumentBank, onUseDefaultInstrument, onStartingPoint, bankFollow = null, bankKept = null, onInstrumentConstants, onLoadDemo, demos = [],
   onOpenProject, viewRestore, useGpu = true,
   stepHistory, agentLink,
@@ -1619,10 +1621,13 @@ export function PowderWorkbench({
   const summaryCards: SummaryCardData[] = [
     {
       label: "Structure",
-      help: "Load a crystal structure from a CIF. Up to two phases are supported — load a second CIF to add an impurity or secondary phase.",
+      help: "Load a crystal structure from a CIF. Up to two phases are supported — load a second CIF to add an impurity or secondary phase. Replace CIF… swaps the loaded structure for another file's and keeps the data and instrument.",
       loadLabel: ownStructure ? "Add CIF…" : "Load CIF…",
       accept: ".cif,.mcif,.ins,.res,text/plain",
       onFile: ownStructure ? onAddPhase : onLoadCif,
+      ...(ownStructure && onReplaceCif
+        ? { secondaryLoad: { label: "Replace CIF…", title: "Replace the loaded structure with another file's (every phase goes; the new file's model starts from its own values). The data and instrument stay, and Back in History returns to the previous structure.", onFile: onReplaceCif } }
+        : {}),
       muted: !hasContent || noStructure,
       // Data loaded before any CIF: the placeholder model has no atoms and
       // places no reflection — say so, rather than show it as a parsed phase.

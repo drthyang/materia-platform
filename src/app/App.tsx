@@ -596,7 +596,18 @@ export function App(): JSX.Element {
     return withStructure(demo ? { ...page, session: emptySession() } : page, structure, magnetic);
   }
 
-  function onLoadCif(file: File, spaceGroupSetting?: string): void {
+  /**
+   * A structure file as the page's model, on the data and instrument already
+   * loaded. A load starts a fresh History; a replace (the Structure card's
+   * "Replace CIF…", once a structure is loaded) is one more step on it, so
+   * Back returns to the model it replaced. Either way the new model's rows
+   * start from the file's values, and its phases are the file's alone.
+   */
+  function onLoadCif(file: File, spaceGroupSetting?: string, replace = false): void {
+    const recordLoad = (label: string): void => {
+      requestStep("load", replace ? `Replaced the structure with ${label}` : `Loaded ${label}`, !replace);
+    };
+    const replaced = replace ? " The data and instrument are kept; Back in History returns to the previous structure." : "";
     file.text().then((text) => {
       try {
         // A SHELX instruction file (.ins, or the .res SHELXL writes): the model, its λ and its refinement instructions.
@@ -604,16 +615,18 @@ export function App(): JSX.Element {
           const { structure: parsed, instructions, snapped, leftAsRead } = parseShelxIns(text, "loaded");
           clearCifNotice();
           showSnapNote(snapped, file.name, leftAsRead);
+          if (replace) recordNow("edit"); // unrecorded changes become a step first
           setStructureFile({ name: file.name, wavelength: instructions.wavelength, ...(instructions.hklf !== undefined ? { hklf: instructions.hklf } : {}), notes: shelxNotes(instructions) });
           setPage(structurePage({ ...parsed, id: "loaded" }));
           setOwnStructure(true);
           setDemoActive(false);
-          setMessage(`Loaded SHELX ${file.name}: ${parsed.name} (${parsed.sites.length} sites, ${parsed.spaceGroup.hermannMauguin ?? "the file's symmetry"}) · λ ${instructions.wavelength} Å${instructions.twin ? " · TWIN" : ""}. A reflection file without a radiation of its own is read as X-ray at this λ.`);
-          requestStep("load", `Loaded ${parsed.name}`, true);
+          setMessage(`Loaded SHELX ${file.name}: ${parsed.name} (${parsed.sites.length} sites, ${parsed.spaceGroup.hermannMauguin ?? "the file's symmetry"}) · λ ${instructions.wavelength} Å${instructions.twin ? " · TWIN" : ""}. A reflection file without a radiation of its own is read as X-ray at this λ.${replaced}`);
+          recordLoad(parsed.name);
           return;
         }
-        setStructureFile(null);
         const { structure: parsed, magnetic, snapped } = parseMagneticCif(text, "loaded", spaceGroupSetting ? { spaceGroupSetting } : {});
+        if (replace) recordNow("edit");
+        setStructureFile(null);
         clearCifNotice();
         showSnapNote(snapped, file.name);
         if (magnetic) {
@@ -623,19 +636,26 @@ export function App(): JSX.Element {
           setPage(structurePage(magStructure, { ...magnetic, structureId: "loaded" } as MagneticModel));
           setOwnStructure(true);
           setDemoActive(false);
-          setMessage(`Loaded magnetic CIF: ${parsed.name} · ${magnetic.moments.length} moments · ${parsed.spaceGroup.hermannMauguin ?? "BNS"}. Nuclear + magnetic pattern shown.`);
-          requestStep("load", `Loaded ${parsed.name} (magnetic CIF)`, true);
+          setMessage(`Loaded magnetic CIF: ${parsed.name} · ${magnetic.moments.length} moments · ${parsed.spaceGroup.hermannMauguin ?? "BNS"}. Nuclear + magnetic pattern shown.${replaced}`);
+          recordLoad(`${parsed.name} (magnetic CIF)`);
           return;
         }
         setPage(structurePage({ ...parsed, id: "loaded" }));
         setOwnStructure(true);
         setDemoActive(false);
-        setMessage(`Loaded CIF: ${parsed.name} (${parsed.sites.length} sites, ${parsed.spaceGroup.operations.length} symmetry ops). Load button is now "Add CIF…" to add impurity/secondary phases.`);
-        requestStep("load", `Loaded ${parsed.name}`, true);
+        setMessage(replace
+          ? `Replaced the structure with ${parsed.name} (${parsed.sites.length} sites, ${parsed.spaceGroup.operations.length} symmetry ops).${replaced}`
+          : `Loaded CIF: ${parsed.name} (${parsed.sites.length} sites, ${parsed.spaceGroup.operations.length} symmetry ops). Load button is now "Add CIF…" to add impurity/secondary phases.`);
+        recordLoad(parsed.name);
       } catch (e) {
-        reportCifError("CIF parse failed", e, (setting) => onLoadCif(file, setting));
+        reportCifError("CIF parse failed", e, (setting) => onLoadCif(file, setting, replace));
       }
     });
+  }
+
+  /** The Structure card's "Replace CIF…": another file's structure in place of the loaded one. */
+  function onReplaceCif(file: File): void {
+    onLoadCif(file, undefined, true);
   }
 
   /** Reset the workbench to the clean, data-less landing (drops the demo or any
@@ -1493,6 +1513,7 @@ export function App(): JSX.Element {
         exportsRef={powderExports}
         onLoadData={onLoadData}
         onLoadCif={onLoadCif}
+        onReplaceCif={onReplaceCif}
         onAddPhase={onAddPhase}
         onAddStructure={addPhaseStructure}
         onRemovePhase={onRemovePhase}
@@ -1522,7 +1543,7 @@ export function App(): JSX.Element {
         // id so a new file remounts with a fresh parameter set.
         <WorkbenchErrorBoundary resetKeys={[pdfDataset, structure, session.extraPhases, restore.token]} onClear={clearWorkbench}>
         <main className="wb-main" style={{ flex: 1 }}>
-          <PdfWorkbench onMagneticPresent={setPdfMagnetic} onNotice={setNotice} key={`${pdfDataset.id}#${restore.token}`} structure={structure} pattern={pdfDataset} extraPhases={session.extraPhases} ownStructure={ownStructure} client={client.current} step={step} onStep={setStep} exportsRef={pdfExports} onLoadData={onLoadData} onLoadCif={onLoadCif} onAddPhase={onAddPhase} onRemovePhase={onRemovePhase} {...(demo === "pdf" ? { presetValues: gata4se8PdfExample().refinedParams, presetFitRange: gata4se8PdfExample().fitRange } : {})} {...(restore.pdf ? { restore: restore.pdf } : {})} stepHistory={stepHistory} agentLink={agentLink} />
+          <PdfWorkbench onMagneticPresent={setPdfMagnetic} onNotice={setNotice} key={`${pdfDataset.id}#${restore.token}`} structure={structure} pattern={pdfDataset} extraPhases={session.extraPhases} ownStructure={ownStructure} client={client.current} step={step} onStep={setStep} exportsRef={pdfExports} onLoadData={onLoadData} onLoadCif={onLoadCif} onReplaceCif={onReplaceCif} onAddPhase={onAddPhase} onRemovePhase={onRemovePhase} {...(demo === "pdf" ? { presetValues: gata4se8PdfExample().refinedParams, presetFitRange: gata4se8PdfExample().fitRange } : {})} {...(restore.pdf ? { restore: restore.pdf } : {})} stepHistory={stepHistory} agentLink={agentLink} />
         </main>
         </WorkbenchErrorBoundary>
       )}

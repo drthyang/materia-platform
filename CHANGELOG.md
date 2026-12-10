@@ -37,6 +37,17 @@ release fixes bugs.
   `wRBelowBackground`, and the Agent's report checks a line "wR and the
   background".
 
+- **Replace CIF… swaps the loaded structure for another file's.** Once a
+  structure is loaded, the Structure card of the powder and PDF pages has
+  **Replace CIF…** beside **Add CIF…**. Before, the only way to change the model
+  was **Clear**, which also dropped the data and the instrument. The new file's
+  model replaces every phase and its rows start from the file's values. The
+  data, the instrument and the fit window stay. The swap is one History step,
+  so Back returns to the previous structure and its refined values. On the PDF
+  demo the new model also starts from its own values, not the demo's converged
+  ones. Matched by id, those would put the GaTa₄Se₈ `cell_a` of 10.37 Å on a
+  hexagonal cell.
+
 - **The y axis of every plot zooms and pans on its own.** With the pointer on
   the y axis (left of the frame, where it becomes an up-down arrow), Ctrl / ⌘ +
   scroll or a pinch zooms y about the value under the pointer, a drag moves
