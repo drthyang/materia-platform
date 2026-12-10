@@ -117,10 +117,20 @@ length (a Jahn–Teller or off-centre distortion), name the site in `bonds`: eac
 gives that site's bond lengths in its own refined structure, so you compare lengths, not
 coordinate shifts.
 
-**How far the local structure reaches — the correlation length** (the user's method, from
-their CoFeSn study). Fit the average model over the whole window first, then
-`correlation_length` (over MCP, `estimate_correlation_length` on `refine_pdf`'s residual):
-|G_obs − G_calc| integrated in 5 Å boxes every 2.5 Å, and ⟨E(r)·(a·exp(−r/ξ) + c)⟩ + bk
+**How far the local structure reaches — the correlation length.** Fit the average model
+over the whole window first, then run the boxcar scan with the local model's parameters
+free (a 5–10 Å box), then `correlation_length` (over MCP, `fit_two_phase_correlation_length`
+with the average's `parameters` and one box's values from `refine_pdf_boxcar`). It fits
+G(r) as c·[G_avg + a·γ(r)·(G_loc − G_avg)], G_loc the lowest-r box's structural values,
+γ = exp(−r/ξ) or spheres of diameter d: both models carry the same Q_damp and broadening,
+so ξ is not the fading of G(r). Report ξ with its interval, the form, the local box and
+the window; quote both forms when they disagree. Heed the gate: when the local model
+explains little of the average model's misfit in its box, ξ describes only that part —
+refine a better local model first.
+
+The misfit's decay (`kind: "misfit"`, the user's earlier method, from their CoFeSn study)
+stays for comparison. Over MCP it is `estimate_correlation_length` on `refine_pdf`'s
+residual: |G_obs − G_calc| integrated in 5 Å boxes every 2.5 Å, and ⟨E(r)·(a·exp(−r/ξ) + c)⟩ + bk
 fitted to the box integrals, E(r) = exp(−(Q_damp·r)²/2) the instrument's envelope at the
 fit's Q_damp (over MCP pass `qdamp`). Nothing refines per box. ξ is how far the departure
 from the average is correlated, past the instrument's damping. Hold Q_damp at a standard's

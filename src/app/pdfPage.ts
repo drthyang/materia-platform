@@ -44,11 +44,12 @@ import type { ModeCif } from "@/parsers/modeCif";
 import { latticeCentring } from "@/core/crystal/standardSetting";
 import type { SubgroupNode } from "@/core/crystal/subgroupTree";
 import { applyParameters } from "@/core/workflow/apply";
-import { boxcarPlanIssue, boxcarRangeIssue, boxcarStepIndex, boxcarTable, boxcarWindows, type BoxcarDirection, type BoxcarPlan, type BoxcarRun, type BoxcarSeries, type BoxcarStart } from "@/core/workflow/pdfBoxcar";
+import { boxcarPlanIssue, boxcarRangeIssue, boxcarStepIndex, boxcarTable, boxcarWindows, type BoxcarDirection, type BoxcarPlan, type BoxcarRun, type BoxcarSeries, type BoxcarStart, type XiMethod } from "@/core/workflow/pdfBoxcar";
 import type { SequentialResult, SequentialStep } from "@/core/refinement/sequential";
 import type { SampleOptions, SampleResult } from "@/core/refinement/bayes/sampler";
-import type { ReportCorrelationLength, ReportInput, ReportModes } from "@/core/export/report";
-import { correlationLengthOfFit, qdampRowOf, withDataSigma, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
+import type { ReportCorrelationLength, ReportInput, ReportModes, ReportTwoPhaseXi } from "@/core/export/report";
+import { correlationLengthOfFit, qdampRowOf, withDataSigma, xiMethodOf, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
+import { localModelParameters, twoPhaseCorrelationLength, type TwoPhaseEstimate } from "@/core/workflow/pdfTwoPhaseXi";
 import { groupOfOperations, pdfReportInput, withEsds, type MagneticExploration } from "@/app/reportInputs";
 import { pdfguiBundle } from "@/core/export/pdfBundle";
 import { APP_VERSION } from "@/app/constants";
@@ -1038,11 +1039,14 @@ export function withSpinModel(m: PdfPageModel, spin: SpinModel | null): { readon
  * Another structure loaded on the same data: the rows built afresh, and the
  * mode set, the ADP switch, the spin model, the last fit, the posterior and
  * the scan go with the old structure. A reopened project's window gives way
- * to the page's own default.
+ * to the page's own default. A demo's converged values go too: they are the
+ * demo structure's, and by id they would land on the new model's rows (its
+ * cubic cell_a on a hexagonal cell). The demo's window is the data's and stays.
  */
 export function withLoadedStructure(m: PdfPageModel, loaded: StructureModel): PdfPageModel {
   if (loaded === m.loaded) return m;
-  return rebuilt({ ...m, loaded, modes: null, adp: null, spinModel: null });
+  const { values: _demoValues, ...preset } = m.preset;
+  return rebuilt({ ...m, loaded, preset, modes: null, adp: null, spinModel: null });
 }
 
 /** Phases added or removed (a multi-phase G(r) sum): the rows built afresh, the scale split across the phases. */
@@ -1069,7 +1073,7 @@ function rebuilt(m: PdfPageModel, newDefault = true): PdfPageModel {
  *  belong to the data and rows they were set on, so new data or a new structure
  *  drops them (the tab then follows the fit window and the fit again). */
 function boxcarSettingsOnly(plan: BoxcarPlan): BoxcarPlan {
-  const { range: _range, start: _start, xi: _xi, ...rest } = plan;
+  const { range: _range, start: _start, xi: _xi, xiLocal: _xiLocal, ...rest } = plan;
   return rest;
 }
 
@@ -1206,6 +1210,10 @@ export interface XiPlan {
   readonly range?: FitWindow;
   readonly width?: number;
   readonly step?: number;
+  /** The reading: the two-phase fit or the misfit's decay (absent: the tab's). */
+  readonly method?: XiMethod;
+  /** The two-phase fit's local box (absent: the tab's, else the lowest-r box of the first pass). */
+  readonly local?: BoxcarPlan["xiLocal"];
 }
 
 /** ξ from the misfit of the fit on screen, on the tab's plan (or the one given), with the fit's Q_damp envelope inside the model. */
@@ -1230,13 +1238,15 @@ export function withCorrelationLength(m: PdfPageModel, plan: XiPlan = {}): PdfPa
     ...(plan.width !== undefined ? { width: plan.width } : {}),
     ...(plan.step !== undefined ? { xiStep: plan.step } : {}),
     ...(plan.range ? { range: { min: plan.range.min, max: plan.range.max } } : {}),
+    ...(plan.method ? { xiMethod: plan.method } : {}),
+    ...(plan.local ? { xiLocal: { direction: plan.local.direction, window: plan.local.window } } : {}),
     xi: true,
   });
 }
 
-/** ξ as the report carries it, when it was estimated on the tab. */
+/** ξ as the report carries it, when it was estimated on the tab by the misfit's decay. */
 function reportXiOf(m: PdfPageModel): ReportCorrelationLength | null {
-  if (!m.boxcarPlan.xi) return null;
+  if (!m.boxcarPlan.xi || xiMethodOf(m.boxcarPlan) !== "misfit") return null;
   const view = correlationLengthOf(m);
   const e = view.estimate;
   const range = boxcarRangeOf(m);
@@ -1258,6 +1268,113 @@ function reportXiOf(m: PdfPageModel): ReportCorrelationLength | null {
     warnings: [...view.notes, ...(e?.warnings ?? [])],
     qdamp: e?.envelope.qdamp ?? null,
     plain: e?.plain ?? null,
+  };
+}
+
+// ── the two-phase crossover fit (the ξ view's default reading) ───────────────
+// No refinement either: the average model is the fit on screen, the local model
+// the structural values one box of the last scan refined, and ξ the length
+// over which G(r) crosses from the one to the other (pdfTwoPhaseXi.ts).
+
+/** One box of the last scan, as a local model the two-phase fit can take. */
+export interface LocalBox {
+  readonly seriesIndex: number;
+  readonly direction: BoxcarDirection;
+  /** The box's index in the run's ascending window list. */
+  readonly window: number;
+  readonly min: number;
+  readonly max: number;
+  /** The box's own Rw (fraction), when its fit gave one. */
+  readonly rw: number | null;
+}
+
+/** Every box of the last scan holding a usable fit, pass by pass, ascending in r. */
+export function localBoxesOf(m: PdfPageModel): LocalBox[] {
+  const run = m.boxcarRun;
+  if (!run) return [];
+  const out: LocalBox[] = [];
+  run.series.forEach((s, si) => {
+    run.windows.forEach((w, wi) => {
+      const k = boxcarStepIndex(s.direction, wi, run.windows.length, s.result.steps.length);
+      const step = k >= 0 ? s.result.steps[k] : undefined;
+      if (!step || step.result.status === "failed" || step.result.status === "diverged") return;
+      out.push({ seriesIndex: si, direction: s.direction, window: wi, min: w.min, max: w.max, rw: step.result.agreement.rWeighted ?? null });
+    });
+  });
+  return out;
+}
+
+/** The local box asked for, else the tab's, else the lowest-r box of the first pass. */
+function localBoxOf(m: PdfPageModel, boxes: readonly LocalBox[], pick?: BoxcarPlan["xiLocal"]): LocalBox | null {
+  const want = pick ?? m.boxcarPlan.xiLocal;
+  return (want ? boxes.find((b) => b.direction === want.direction && b.window === want.window) : undefined) ?? boxes[0] ?? null;
+}
+
+/** The two-phase estimate on a page, or why none can be made; with the box the local model came from and the boxes it could. */
+export interface TwoPhaseXiView {
+  readonly estimate: TwoPhaseEstimate | null;
+  readonly blocked: string | null;
+  readonly notes: readonly string[];
+  readonly local: LocalBox | null;
+  readonly boxes: readonly LocalBox[];
+}
+
+/**
+ * ξ from the two-phase crossover fit on the tab's plan: the fit on screen is
+ * the average model, a box of the last scan the local one — its structural
+ * values (positions or modes, cell, ADPs, occupancies) with the fit's scale,
+ * instrument and correlated-motion terms — and both are calculated over the
+ * fit window.
+ */
+export function twoPhaseXiOf(m: PdfPageModel, plan: XiPlan = {}): TwoPhaseXiView {
+  const boxes = localBoxesOf(m);
+  const local = localBoxOf(m, boxes, plan.local);
+  const none = (blocked: string): TwoPhaseXiView => ({ estimate: null, blocked, notes: [], local, boxes });
+  if (m.result === null) return none("Refine the average model over the whole window first: the two-phase fit takes G_avg from that fit.");
+  const v = pageView(m);
+  if (v.multiPhase || v.spinFit) return none("The two-phase fit reads a single-phase nuclear G(r): this page sums phases or fits a spin model.");
+  const run = m.boxcarRun;
+  if (!run) return none("Refine per box first: the local model is one box's refined values — the lowest-r box unless you pick another. A box wide enough to hold the local structure, 5–10 Å, works best.");
+  if (!local) return none("The last scan holds no box with a usable fit to take the local model from: run Refine per box again.");
+  const range = plan.range ?? boxcarRangeOf(m);
+  const w = m.fitRange;
+  if (range.min < w.min - 1e-6 || range.max > w.max + 1e-6) {
+    return none(`The two-phase fit compares the models' G(r), calculated only inside the fit window (${String(+w.min.toFixed(3))}–${String(+w.max.toFixed(3))} Å): set the range inside it.`);
+  }
+  const series = run.series[local.seriesIndex]!;
+  const step = series.result.steps[boxcarStepIndex(series.direction, local.window, run.windows.length, series.result.steps.length)]!;
+  const loc = pdfCurves(v.fitStructure, m.pattern, localModelParameters(m.params, step.result.parameters), v.bindings, m.fitRange);
+  const cur = v.curves;
+  const estimate = twoPhaseCorrelationLength(
+    { x: cur.x, yObs: cur.yObs, yAvg: cur.yCalc, yLoc: loc.yCalc },
+    {
+      range: { min: range.min, max: range.max },
+      local: { min: local.min, max: local.max },
+      width: plan.width ?? m.boxcarPlan.width,
+      step: plan.step ?? xiStepOf(m.boxcarPlan),
+      ...(m.pattern.qmax !== undefined ? { qmax: m.pattern.qmax } : {}),
+    },
+  );
+  const notes = parametersChangedSince(m.result, m.params) ? ["The rows have changed since the last refinement: G_avg is the values on screen, not a converged fit."] : [];
+  return { estimate, blocked: null, notes, local, boxes };
+}
+
+/** The two-phase ξ as the report carries it, when it was estimated on the tab. */
+function reportTwoPhaseOf(m: PdfPageModel): ReportTwoPhaseXi | null {
+  if (!m.boxcarPlan.xi || xiMethodOf(m.boxcarPlan) !== "twoPhase") return null;
+  const view = twoPhaseXiOf(m);
+  const e = view.estimate;
+  const range = boxcarRangeOf(m);
+  const crossing = (f: NonNullable<TwoPhaseEstimate["fits"]>["exp"]) => ({ length: f.length, lo: f.interval.lo, hi: f.interval.hi, amplitude: f.amplitude, unbounded: f.unbounded });
+  return {
+    range: [range.min, range.max],
+    local: view.local ? [view.local.min, view.local.max] : null,
+    exp: e?.fits ? crossing(e.fits.exp) : null,
+    sphere: e?.fits ? crossing(e.fits.sphere) : null,
+    gate: e?.gate?.fraction ?? null,
+    issue: view.blocked ?? e?.issue ?? null,
+    warnings: [...view.notes, ...(e?.warnings ?? [])],
+    intervalNote: e?.intervalNote ?? "",
   };
 }
 
@@ -1607,6 +1724,7 @@ export function reportInputOf(m: PdfPageModel, extra: { readonly explored?: Magn
     ...(v.motionConflict || v.radiationWarning || siteSumRangeWarnings(m.params).length > 0 ? { warnings: [v.motionConflict, v.radiationWarning, ...siteSumRangeWarnings(m.params)].filter((w): w is string => w !== null) } : {}),
     boxcar: m.boxcarRun ? boxcarTable(m.boxcarRun, v.fitStructure, v.primaryBindings, m.params) : null,
     correlationLength: reportXiOf(m),
+    twoPhaseXi: reportTwoPhaseOf(m),
     modes: reportModesOf(m, v),
     // assess_refinement in real space, as the Agent reads it (pdfTools.ts): only off a result that describes the values.
     ...findingsOf(m, v),

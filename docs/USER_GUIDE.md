@@ -938,8 +938,40 @@ the tab's range and starting point. With
 #### Correlation length
 
 The Boxcar view's **Correlation length** toggle reads how far a local
-distortion reaches from the misfit the average model leaves. Nothing is
-refined.
+distortion reaches. It has two readings; nothing is refined in either.
+
+**Two-phase fit** (the default). Inside a locally ordered region the atoms
+follow the local model; a pair whose atoms sit in different regions sees the
+average one. So G(r) is fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)], γ(r)
+the chance that two atoms r apart share a region.
+
+1. Refine the average model over the whole window (for example 2–100 Å).
+2. Run **Refine per box** with a box wide enough to hold the local structure
+   (5–10 Å), with the local model's parameters free — for a symmetry-lowering
+   distortion, its subgroup's modes. Each box's refined values are a local
+   model.
+3. Click **Correlation length**; **Two-phase fit** is selected. Under **Local
+   model**, pick the box whose values are the local model: the lowest-r box
+   unless you pick another. Its positions or modes, cell, ADPs and
+   occupancies are used; the scale, Q_damp, Q_broad and correlated motion stay
+   the fit's, so G_loc and G_avg carry the same damping and broadening.
+4. The reading gives **ξ** for γ = exp(−r/ξ) (region boundaries at random)
+   and **d** for spherical regions of diameter d, each with the interval where
+   χ² rises by 1, the local fraction a, Rw against the average model's, and
+   how much of the average model's misfit the local model explains inside its
+   box. When that share is low, ξ describes only that part of the misfit:
+   refine a better local model first. The caption says what the interval
+   carries; it is narrower than the real uncertainty, and the local box and
+   the form usually move ξ more — try another box and quote both forms.
+5. The plot projects the residual on G_loc − G_avg in each box of the
+   **Boxes** plan (γ_b with its error bar) under both fitted curves a·γ(r):
+   where the model holds, the points follow the curves. **Export CSV** saves
+   them with the fits.
+
+**Misfit decay**: the decay of the average model's misfit, as the CoFeSn
+study measured it. It fits the Q_damp envelope, but its misfit also fades
+with the peak broadening, which the envelope does not hold, so prefer the
+two-phase fit; this reading stays for comparison.
 
 1. Refine the average model over the whole window (for example 2–100 Å).
 2. In the **Boxcar** view, click **Correlation length**. Set the **Range**
@@ -977,7 +1009,8 @@ refined.
    shrinks with r through the peak broadening, which the envelope does not
    hold. When the misfit's ξ is not clearly shorter than the signal's, a
    caution says ξ may measure the fading signal rather than a local
-   structure: compare the models box by box (**Refine per box**).
+   structure: compare the models box by box (**Refine per box**); the
+   two-phase fit puts that fading in the model.
 
 ξ follows the fit on screen. Once you open the view, the report carries ξ.
 
@@ -1002,10 +1035,28 @@ Never judge a fit by its R value alone. The definitions are in
 
 | Page | Readout | How to read it |
 | --- | --- | --- |
-| Powder | wR and GoF | GoF = wR / R_exp: the last refinement's while it describes the values on screen, else that of the curves on screen. Near 1 matches the uncertainties; below 1 is also a warning. |
+| Powder | wR, Rwp′ and GoF | GoF = wR / R_exp: the last refinement's while it describes the values on screen, else that of the curves on screen. Near 1 matches the uncertainties; below 1 is also a warning. Rwp′ is wR with the background subtracted from the observed intensity it is divided by (see below). |
 | Single crystal | R1, wR2, GooF | SHELX-style agreement factors on F² |
 | PDF | Rw | A relative measure: a PDF Rw runs higher than a Bragg wR for an equally good fit |
 
+- **wR on a high background.** wR divides the misfit by all the measured
+  intensity, Σw·y_obs². Where the background or a constant offset is far above
+  the peaks (peaks of 1 on a level of 100, say), that sum is nearly all
+  background and wR is small whatever the peaks do: a calculated pattern with
+  no peaks at all can read wR below 1 %. **Rwp′**, beside wR in the powder
+  plot's header, divides the same misfit by the intensity above the
+  background, Σw(y_obs − y_bkg)², so it does not move with the background
+  level, and neither does the GoF. Before a refinement the background is the
+  estimate made from the data when they were loaded (the figure's tooltip
+  says so); while a refinement runs the figure shows "…". When wR is under a
+  tenth of Rwp′, a line under the header says that wR is low because of the
+  background and that Rwp′ and GoF are the figures to read; its **?** gives
+  the share of Σw·y_obs² that stands above the background and the wR a
+  pattern with no peaks would have. The fit, wR itself and the refined values
+  are unchanged by any of this. The report gives Rwp′ beside wR in its
+  indices and its Result paragraph and, when the line shows, says the same in
+  the Result paragraph and under **Quality and caveats**. The Copilot reads
+  the same figure and the same line.
 - **Validation** is a view of the powder plot card and of the single-crystal
   quality card. On single crystal it opens with a **Verdict**: what needs a
   look or a fix comes first, one line each; passing checks follow as green
@@ -1177,7 +1228,7 @@ nuclear part only.
 **Report** writes one HTML page that reads like a paper's results section:
 
 - **Result**: a short paragraph. It says what was refined against which data,
-  the outcome with its key numbers (Rwp and GoF; R1, wR2 and GooF; Rw), the
+  the outcome with its key numbers (Rwp, Rwp′ and GoF; R1, wR2 and GooF; Rw), the
   verdict against the acceptance bar and the main limitation. It is composed
   from the app's own checks (on a powder, the Validation tab's verdict and its
   causes of misfit), never by a model. A report the Copilot writes puts its

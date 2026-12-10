@@ -20,6 +20,65 @@ release fixes bugs.
   Apply all takes them all from one fit (`docs/USER_GUIDE.md`, "When a B
   refines to 0").
 
+- **The correlation length by a two-phase crossover fit (PDF).** The
+  Correlation length view, the Agent's `correlation_length` and the report now
+  read ξ, by default, from G(r) fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)]:
+  G_avg the fit on screen, G_loc the structural values one box of the last
+  Refine-per-box scan refined (the lowest-r box unless you pick another; the
+  scale, Q_damp, Q_broad and correlated motion stay the fit's), and γ(r) the
+  chance that two atoms r apart share a locally ordered region, exp(−r/ξ) or
+  the overlap of spherical regions of diameter d. Both models carry the same
+  instrument damping and broadening, so the fading of G(r) is in the model,
+  not in ξ — the misfit's decay counted it in. The view gives ξ and d with
+  their Δχ² intervals, the local fraction a, how much of the average model's
+  misfit the local model explains in its own box (the gate), and a plot of
+  the residual projected on G_loc − G_avg box by box; **Export CSV** saves it.
+  The misfit's decay stays one click away (**Misfit decay**), as `kind:
+  "misfit"` for the Agent. MCP gains `fit_two_phase_correlation_length`. On
+  the CoFeSn 100 K x-ray G(r), with the local Cmmm model refit on the same
+  data, it gives ξ ≈ 10 Å (95 %: 8.1–12.4) and d ≈ 39 Å, against 26.3 Å from
+  the misfit's decay; on synthetic G(r) it recovers a known ξ where the
+  misfit's decay gives 47 Å for 25 Å.
+
+- **Rwp′ beside wR on the powder page.** wR divides the misfit by all the
+  measured intensity, so a background or offset far above the peaks makes it
+  small whatever the fit: a pattern of peaks of 1 on a level of 100, loaded
+  and not yet refined, read wR 0.08 % at GoF 4.3. The plot card's header (and
+  the magnetic page's pattern card) now shows the background-subtracted
+  **Rwp′** = √[Σw(y_o − y_c)² / Σw(y_o − y_b)²] between wR and GoF, over wR's
+  points and weights and against the background on screen; that pattern reads
+  Rwp′ 80 %. When wR is under a tenth of Rwp′ (Σw(y_o − y_b)² below 1 % of
+  Σw·y_o²), a line under the header and in the Validation view's Agreement
+  section says wR is low because of the background and to read Rwp′ and GoF,
+  with the wR a pattern with no peaks would have. The shipped demos stand at
+  4 % and 9 % and show no line (Mn₃Ga POWGEN: wR 3.88 %, Rwp′ 18.5 %). wR, the
+  weights, what the refinement minimises and the GoF are unchanged. The primed
+  forms are written once, in `powderAgreement`
+  (`core/diagnostics/powderValidation.ts`), which the header and the
+  Validation view both read; an analytic case (a peak on a constant
+  background, the calculated peak short by a known fraction) checks them
+  (`docs/EQUATIONS.md` §14).
+  The report and the Copilot read the same figures. The report gives Rwp′ in
+  its indices, its statistics and its Result paragraph ("Rwp = 0.07 % (Rwp′ =
+  71.21 % with the background subtracted, …)"); when the background carries
+  wR's denominator, the Result paragraph says why Rwp is low and what a
+  pattern with no peaks would give, and a caveat repeats it. The Copilot's
+  `get_state` adds `rwpBackgroundSubtracted` (and `{{RwpBkg}}` for replies);
+  on such a pattern `get_state` and `assess_refinement` add
+  `wRBelowBackground`, and the Agent's report checks a line "wR and the
+  background".
+
+- **Replace CIF… swaps the loaded structure for another file's.** Once a
+  structure is loaded, the Structure card of the powder and PDF pages has
+  **Replace CIF…** beside **Add CIF…**. Before, the only way to change the model
+  was **Clear**, which also dropped the data and the instrument. The new file's
+  model replaces every phase and its rows start from the file's values. The
+  data, the instrument and the fit window stay. The swap is one History step,
+  so Back returns to the previous structure and its refined values. On the PDF
+  demo the new model also starts from its own values, not the demo's converged
+  ones. Matched by id, those would put the GaTa₄Se₈ `cell_a` of 10.37 Å on a
+  hexagonal cell.
+
 - **The y axis of every plot zooms and pans on its own.** With the pointer on
   the y axis (left of the frame, where it becomes an up-down arrow), Ctrl / ⌘ +
   scroll or a pinch zooms y about the value under the pointer, a drag moves

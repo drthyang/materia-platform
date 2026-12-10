@@ -51,13 +51,13 @@ describe("the correlation length on the PDF page", () => {
     expect(own.boxcarPlan.xiStep).toBe(2);
     expect(own.boxcarPlan.step).toBe(1);
     expect(correlationLengthOf(own).estimate!.step).toBe(2);
-    expect(reportInputOf(withCorrelationLength(m)).correlationLength?.step).toBe(2.5);
+    expect(reportInputOf(withCorrelationLength(m, { method: "misfit" })).correlationLength?.step).toBe(2.5);
   });
 
   it("goes into the report once estimated, and into the project file", () => {
     const m = fittedDemo();
     expect(reportInputOf(m).correlationLength ?? null).toBeNull();
-    const shown = withCorrelationLength(m, { width: 5, step: 2.5, range: { min: 1.5, max: 28 } });
+    const shown = withCorrelationLength(m, { width: 5, step: 2.5, range: { min: 1.5, max: 28 }, method: "misfit" });
     const report = reportInputOf(shown);
     expect(report.correlationLength).toMatchObject({ width: 5, step: 2.5, range: [1.5, 28], boxes: 9 });
     const text = reportMarkdown(report);
@@ -70,7 +70,7 @@ describe("the correlation length on the PDF page", () => {
     const saved = JSON.parse(JSON.stringify(workspaceOf(shown)));
     expect(() => validateSnapshot([shown.loaded], saved, "snapshot")).not.toThrow();
     const back = pdfPage(shown.loaded, shown.pattern, { restore: saved });
-    expect(back.boxcarPlan).toMatchObject({ xi: true, xiStep: 2.5, step: 1 });
+    expect(back.boxcarPlan).toMatchObject({ xi: true, xiStep: 2.5, step: 1, xiMethod: "misfit" });
     expect(() => validateSnapshot([shown.loaded], { ...saved, boxcar: { ...saved.boxcar, plan: { ...saved.boxcar.plan, xiStep: "2.5" } } }, "snapshot")).toThrow(/boxcar\.plan\.xiStep/);
   });
 });
@@ -80,24 +80,24 @@ describe("the Agent's correlation_length", () => {
     const { port } = pdfPort();
     const { ex, asked } = executor(fakeHost(port).host, true);
     const out = await ex.run("correlation_length", {});
-    expect(out.text).toMatch(/Refine the average model first/);
+    expect(out.text).toMatch(/Refine the average model/);
     expect(asked).toEqual([]);
   });
 
   it("reads ξ from the fit on screen, shows it on the Boxcar tab and puts it in the report", async () => {
     const { port, calls } = pdfPort({ page: fittedDemo() });
     const { ex, asked } = executor(fakeHost(port).host, true);
-    const out = await ex.run("correlation_length", {});
+    const out = await ex.run("correlation_length", { kind: "misfit" });
     expect(asked).toEqual([]);
     const data = JSON.parse(out.text) as { plan: { width: number; step: number; boxes: number }; boxes: unknown[]; xi?: { value: number }; issue?: string; reading: string };
     expect(data.plan).toMatchObject({ width: 5, step: 2.5, boxes: 9 });
     expect(data.boxes).toHaveLength(9);
     expect(data.xi !== undefined || data.issue !== undefined).toBe(true);
     expect(data.reading).toMatch(/decay length of the average model's misfit/);
-    expect(calls).toContain("xi 5/2.5 1.5-28");
+    expect(calls).toContain("xi misfit 5/2.5 1.5-28");
     expect(port.reportInput!().correlationLength).toMatchObject({ width: 5, step: 2.5 });
     // A range past the window is the call's to fix.
-    const past = await ex.run("correlation_length", { max: 40 });
+    const past = await ex.run("correlation_length", { max: 40, kind: "misfit" });
     expect(past.text).toMatch(/inside the fit window/);
   });
 });
@@ -125,7 +125,7 @@ describe("the ξ view's error bars on the page and in the tools", () => {
   it("are in the Agent's answer, box by box, with the caption", async () => {
     const { port } = pdfPort({ page: fittedDemo(withSigma) });
     const { ex } = executor(fakeHost(port).host, true);
-    const data = JSON.parse((await ex.run("correlation_length", {})).text) as { boxes: { esd?: number }[]; errorBars: string };
+    const data = JSON.parse((await ex.run("correlation_length", { kind: "misfit" })).text) as { boxes: { esd?: number }[]; errorBars: string };
     expect(data.boxes.every((b) => typeof b.esd === "number" && b.esd > 0)).toBe(true);
     expect(data.errorBars).toMatch(/^Error bars: the data's σ\(G\)/);
   });
@@ -156,9 +156,9 @@ describe("the instrument's envelope on the page and in the tools", () => {
     expect(e.envelope.qdamp).toBe(qdampOf(m));
     expect(e.envelope.line).toMatch(/Q_damp = 0\.041 Å⁻¹, is inside the fitted model/);
     if (e.fit) expect(e.fit.envelope?.qdamp).toBe(qdampOf(m));
-    const report = reportInputOf(withCorrelationLength(m)).correlationLength!;
+    const report = reportInputOf(withCorrelationLength(m, { method: "misfit" })).correlationLength!;
     expect(report.qdamp).toBe(qdampOf(m));
-    expect(reportMarkdown(reportInputOf(withCorrelationLength(m)))).toMatch(/the fit's Q_damp = 0\.0414\d* Å⁻¹/);
+    expect(reportMarkdown(reportInputOf(withCorrelationLength(m, { method: "misfit" })))).toMatch(/the fit's Q_damp = 0\.0414\d* Å⁻¹/);
   });
 
   it("says so when the fit refines Q_damp against the sample", () => {
@@ -172,7 +172,7 @@ describe("the instrument's envelope on the page and in the tools", () => {
     const m = fittedDemo();
     const { port } = pdfPort({ page: m });
     const { ex } = executor(fakeHost(port).host, true);
-    const data = JSON.parse((await ex.run("correlation_length", {})).text) as { envelope: { qdamp: number; line: string }; reading: string };
+    const data = JSON.parse((await ex.run("correlation_length", { kind: "misfit" })).text) as { envelope: { qdamp: number; line: string }; reading: string };
     expect(data.envelope.qdamp).toBe(qdampOf(m));
     expect(data.reading).toMatch(/the instrument's envelope E\(r\) = exp\(−\(Q_damp·r\)²\/2\) is inside the model/);
   });
