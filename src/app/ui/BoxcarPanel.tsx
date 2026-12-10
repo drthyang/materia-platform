@@ -55,7 +55,7 @@ import {
   trackLayout,
 } from "@/app/ui/boxcarLayout";
 import { InfoBadge } from "@/app/ui/InfoBadge";
-import { expDecayAt, xiMethodOf, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
+import { decayFloorAt, expDecayAt, xiMethodOf, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
 import { crossover } from "@/core/workflow/pdfTwoPhaseXi";
 import type { BoxcarStartRow, LocalBox, TwoPhaseXiView } from "@/app/pdfPage";
 import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
@@ -768,6 +768,8 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
   // The plan's own issue is on the plan line; the rest is said once, here.
   const problem = xi?.blocked ?? (planInfo.issue === null ? e?.issue ?? null : null);
   const cautions = [...(xi?.notes ?? []), ...(e?.warnings ?? [])];
+  // How ξ was read and its cautions fold under one line, so the plot keeps the room.
+  const [notesOpen, setNotesOpen] = useState(false);
   const onFit = Math.abs(planInfo.range.min - fitRange.min) < 1e-9 && Math.abs(planInfo.range.max - fitRange.max) < 1e-9;
   const method = xiMethodOf(plan);
   const two = method === "twoPhase";
@@ -820,9 +822,17 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
               misfits G(r) at short range, and the misfit dies away with r as far as the
               local distortion is correlated. This view refines nothing: it takes the
               <b> fit on screen</b>, integrates |G<sub>obs</sub> − G<sub>calc</sub>| in each box,
-              and fits <b>a·exp(−r<sub>b</sub>/ξ) + bk</b> to the box integrals against the box
-              center r<sub>b</sub> (unweighted). <b>ξ</b> is the correlation length; <b>bk</b> the
-              floor the misfit falls to (noise and the model's own limits).
+              and fits a decay to the box integrals against the box center r<sub>b</sub>
+              (unweighted).
+              <br />
+              <br />
+              The instrument damps all of G(r) by E(r) = exp(−(Q<sub>damp</sub>·r)²/2), the misfit
+              with it, so the fit's Q<sub>damp</sub> goes inside the model:
+              <b> ⟨E(r)·(a·exp(−r/ξ) + c)⟩ + bk</b> over each box. <b>ξ</b> is the correlation
+              length past the instrument's damping; <b>c</b> the average model's own misfit, damped
+              too; <b>bk</b> the noise floor, which is not. Q<sub>damp</sub> must be a standard's
+              calibration, held in the fit. Without it, the plain a·exp(−r<sub>b</sub>/ξ) + bk reads
+              the instrument's fall as part of ξ; the caption gives that ξ to compare.
               <br />
               <br />
               Fit the average model over the whole window first: the boxes must lie inside
@@ -915,9 +925,10 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
             {Number.isFinite(fit.esd.xi) ? ` ± ${fit.esd.xi.toPrecision(2)}` : ""} Å
           </b>
           <span>
-            a = {fit.amplitude.toPrecision(4)} · bk = {fit.floor.toPrecision(3)} Å⁻¹ · {e.boxes.length} boxes
+            a = {fit.amplitude.toPrecision(4)}
+            {fit.envelope ? ` · c = ${fit.envelope.damped.toPrecision(3)}` : ""} · bk = {fit.floor.toPrecision(3)} Å⁻¹ · {e.boxes.length} boxes
             {e.signal ? (
-              <span title="The same decay fitted to each box's ∫|G_obs| dr: how fast the data's own amplitude falls (the Q_damp envelope and the peak broadening)">
+              <span title={fit.envelope ? "The same decay, under the same envelope, fitted to each box's ∫|G_obs| dr: how fast the data's own amplitude falls past the instrument's damping (the peak broadening)" : "The same decay fitted to each box's ∫|G_obs| dr: how fast the data's own amplitude falls (the Q_damp envelope and the peak broadening)"}>
                 {" "}· signal falls over {e.signal.xi.toPrecision(3)}
                 {Number.isFinite(e.signal.esd) ? ` ± ${e.signal.esd.toPrecision(2)}` : ""} Å
               </span>
@@ -927,15 +938,38 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
       ) : !two && problem ? (
         <div role="alert" style={{ fontSize: fz.small, color: color.warnInk }}>⚠ {problem}</div>
       ) : null}
-      {/* What the plot's bars are, or why it has none: under the reading, before the cautions. */}
-      {!two && e && e.boxes.length > 0 && !xi?.blocked && planInfo.issue === null ? (
-        <div style={{ fontSize: fz.micro, color: color.secondary, lineHeight: 1.45 }}>{e.errorBars}</div>
-      ) : null}
-      {!two && cautions.length > 0 && !xi?.blocked && (
-        <ul style={{ margin: 0, paddingLeft: 18, fontSize: fz.small, color: color.noteInk, lineHeight: 1.45 }}>
-          {cautions.map((c) => <li key={c}>{c}</li>)}
-        </ul>
-      )}
+      {/* What the model holds of the instrument, what the plot's bars are, and the cautions: folded under one line, closed by default. The misfit-decay reading only. */}
+      {!two && (() => {
+        const showNotes = e !== null && e.boxes.length > 0 && !xi?.blocked && planInfo.issue === null;
+        const showCautions = cautions.length > 0 && !xi?.blocked;
+        if (!showNotes && !showCautions) return null;
+        const count = showCautions ? ` · ${cautions.length} caution${cautions.length === 1 ? "" : "s"}` : "";
+        return (
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: "0 0 auto" }}>
+            <button
+              style={{ ...disclosureBtn, alignSelf: "flex-start", color: showCautions ? color.noteInk : color.secondary }}
+              onClick={() => setNotesOpen((o) => !o)}
+              aria-expanded={notesOpen}
+              title={notesOpen ? "Fold the notes away" : "How ξ was read: the instrument's envelope, the error bars, and the cautions"}
+            >
+              {notesOpen ? "▾" : "▸"} notes{count}
+            </button>
+            {notesOpen && showNotes && e ? (
+              <div style={{ fontSize: fz.micro, color: color.secondary, lineHeight: 1.45 }}>
+                {e.envelope.line}
+                {e.plain ? ` Without the envelope, the plain decay gives ξ = ${e.plain.xi.toPrecision(3)}${Number.isFinite(e.plain.esd) ? ` ± ${e.plain.esd.toPrecision(2)}` : ""} Å.` : ""}
+                <br />
+                {e.errorBars}
+              </div>
+            ) : null}
+            {notesOpen && showCautions ? (
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: fz.small, color: color.noteInk, lineHeight: 1.45 }}>
+                {cautions.map((c) => <li key={c}>{c}</li>)}
+              </ul>
+            ) : null}
+          </div>
+        );
+      })()}
       {!two && e && e.boxes.length > 0 && !xi?.blocked && planInfo.issue === null ? (
         <div className="wb-boxcar-plot" style={{ flex: "1 1 0", minHeight: 160 }}>
           <DecayPlot xi={e} />
@@ -960,9 +994,10 @@ function DecayPlot({ xi }: { xi: NonNullable<XiView["estimate"]> }): JSX.Element
   const sy = linearScale(0, yHi, bottom, top);
   const xTicks = tickValues(xMin, xMax, Math.max(3, Math.min(10, Math.floor((plotR - plotL) / 80))));
   const yTicks = tickValues(0, yHi, Math.max(3, Math.min(8, Math.floor((bottom - top) / 45))));
-  const curve = fit
-    ? Array.from({ length: 121 }, (_, i) => xMin + ((xMax - xMin) * i) / 120).map((r) => `${sx(r).toFixed(2)},${sy(expDecayAt(fit, r)).toFixed(2)}`).join(" ")
-    : null;
+  const rs = Array.from({ length: 121 }, (_, i) => xMin + ((xMax - xMin) * i) / 120);
+  const curve = fit ? rs.map((r) => `${sx(r).toFixed(2)},${sy(expDecayAt(fit, r)).toFixed(2)}`).join(" ") : null;
+  // With the envelope the floor is E(r)·c + bk: the average model's own misfit, damped, over the noise.
+  const floorCurve = fit?.envelope ? rs.map((r) => `${sx(r).toFixed(2)},${sy(decayFloorAt(fit, r)).toFixed(2)}`).join(" ") : null;
   const yMid = (top + bottom) / 2;
   return (
     <figure ref={boxRef} style={{ margin: 0, height: "100%", minHeight: 0, position: "relative" }} aria-label="Integrated misfit against box center r, with the fitted decay">
@@ -981,11 +1016,15 @@ function DecayPlot({ xi }: { xi: NonNullable<XiView["estimate"]> }): JSX.Element
         ))}
         <line x1={plotL} x2={plotR} y1={bottom} y2={bottom} stroke={color.border} />
         <line x1={plotL} x2={plotL} y1={top} y2={bottom} stroke={color.border} />
-        {fit && (
+        {fit && floorCurve ? (
+          <polyline points={floorCurve} fill="none" stroke={color.faintest} strokeWidth={1} strokeDasharray="2 4">
+            <title>{`floor E(r)·c + bk: c = ${fit.envelope!.damped.toPrecision(3)}, bk = ${fit.floor.toPrecision(3)} Å⁻¹`}</title>
+          </polyline>
+        ) : fit ? (
           <line x1={plotL} x2={plotR} y1={sy(fit.floor)} y2={sy(fit.floor)} stroke={color.faintest} strokeWidth={1} strokeDasharray="2 4">
             <title>{`floor bk = ${fit.floor.toPrecision(3)} Å⁻¹`}</title>
           </line>
-        )}
+        ) : null}
         {curve && <polyline points={curve} fill="none" stroke={color.obs} strokeWidth={1.6} strokeDasharray="6 3" />}
         {/* Error bars as the scan's track draws them: a stem and two caps, under the point. */}
         {boxes.map((b) =>

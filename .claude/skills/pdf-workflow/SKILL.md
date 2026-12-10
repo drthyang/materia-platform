@@ -126,8 +126,21 @@ G(r) as c·[G_avg + a·γ(r)·(G_loc − G_avg)], G_loc the lowest-r box's struc
 so ξ is not the fading of G(r). Report ξ with its interval, the form, the local box and
 the window; quote both forms when they disagree. Heed the gate: when the local model
 explains little of the average model's misfit in its box, ξ describes only that part —
-refine a better local model first. The misfit's decay (`kind: "misfit"`, the user's
-earlier CoFeSn method) counts the Q_damp envelope into ξ: use it only for comparison.
+refine a better local model first.
+
+The misfit's decay (`kind: "misfit"`, the user's earlier method, from their CoFeSn study)
+stays for comparison. Over MCP it is `estimate_correlation_length` on `refine_pdf`'s
+residual: |G_obs − G_calc| integrated in 5 Å boxes every 2.5 Å, and ⟨E(r)·(a·exp(−r/ξ) + c)⟩ + bk
+fitted to the box integrals, E(r) = exp(−(Q_damp·r)²/2) the instrument's envelope at the
+fit's Q_damp (over MCP pass `qdamp`). Nothing refines per box. ξ is how far the departure
+from the average is correlated, past the instrument's damping. Hold Q_damp at a standard's
+calibration: refined against this sample it can take up the decay ξ measures. Report ξ
+with the box plan, the window and Q_damp, and heed its warnings: a misfit that has not
+levelled off inside the range, or falls no faster than the envelope, gives no ξ to quote.
+`plain` (ξ without the envelope) near `envelope.alone` (the envelope's own ξ) is the
+instrument, not a local structure. Check ξ against the signal's own decay (`signal`, the
+same fit to each box's ∫|G_obs| dr): a ξ not clearly shorter may be the fading signal
+(peak broadening), not a local structure.
 
 ## The symmetry, last
 

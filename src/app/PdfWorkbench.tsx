@@ -52,7 +52,7 @@ import { PosteriorPanel } from "@/app/ui/PosteriorPanel";
 import { runLock } from "@/app/ui/runLock";
 import { ReciprocalPanel } from "@/app/ui/ReciprocalPanel";
 import { BoxcarPanel, stepIndexFor, type BoxcarRun, type BoxcarView } from "@/app/ui/BoxcarPanel";
-import { expDecayAt, xiMethodOf, xiStepOf } from "@/core/workflow/pdfCorrelationLength";
+import { xiMethodOf, xiStepOf } from "@/core/workflow/pdfCorrelationLength";
 import { crossover } from "@/core/workflow/pdfTwoPhaseXi";
 import { boxcarPlanIssue, boxcarScannedMax, boxcarWindows, type BoxcarDirection } from "@/core/workflow/pdfBoxcar";
 import type { SampleResult } from "@/core/refinement/bayes/sampler";
@@ -496,19 +496,26 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     downloadText(`${pattern.id}_boxcar.csv`, `${header.join(",")}\n${rows.join("\n")}\n`, "text/csv");
   }
 
-  /** The ξ view's boxes, one row each, with their esd (the data's σ, when known) and the fitted decay at the box center; the fit and what the esds are in the header comments. */
+  /** The ξ view's boxes, one row each, with their esd (the data's σ, when known) and the model's value for the box as fitted; the model, the fit and what the esds are in the header comments. */
   function exportXiCsv(): void {
     const e = xiView?.estimate;
     if (!e || e.boxes.length === 0) return;
     const f = e.fit;
+    const q = e.envelope.qdamp;
     const head = [
       `# integrated |Gobs - Gcalc| in ${e.width} A boxes every ${e.step} A across ${e.range.min}-${e.range.max} A`,
-      f ? `# fit y = a*exp(-rb/xi) + bk: xi ${f.xi} (esd ${f.esd.xi}) A, a ${f.amplitude} (esd ${f.esd.amplitude}), bk ${f.floor} (esd ${f.esd.floor})` : `# no fit: ${e.issue ?? ""}`,
+      q !== null
+        ? `# model y = mean over the box of E(r)*(a*exp(-r/xi) + c) + bk, E(r) = exp(-(Qdamp*r)^2/2), Qdamp ${q} 1/A${e.envelope.alone !== null ? `; the envelope alone reads as xi ${e.envelope.alone} A` : ""}`
+        : "# model y = a*exp(-rb/xi) + bk (no Qdamp envelope)",
+      f
+        ? `# fit: xi ${f.xi} (esd ${f.esd.xi}) A, a ${f.amplitude} (esd ${f.esd.amplitude})${f.envelope ? `, c ${f.envelope.damped} (esd ${f.envelope.dampedEsd})` : ""}, bk ${f.floor} (esd ${f.esd.floor})`
+        : `# no fit: ${e.issue ?? ""}`,
+      ...(e.plain ? [`# without the envelope, y = a*exp(-rb/xi) + bk gives xi ${e.plain.xi} (esd ${e.plain.esd}) A`] : []),
       `# ${e.errorBars}`,
       e.signal ? `# the same decay on each box's integrated |Gobs| (column signal): xi_signal ${e.signal.xi} (esd ${e.signal.esd}) A` : "# the same decay on each box's integrated |Gobs| (column signal) gives no fit",
       "rCenter,rMin,rMax,points,integral,esd,fitted,signal",
     ];
-    const rows = e.boxes.map((b) => [b.center.toFixed(4), b.min.toFixed(4), b.max.toFixed(4), b.points, b.integral, b.esd ?? "", f ? expDecayAt(f, b.center) : "", b.signal].join(","));
+    const rows = e.boxes.map((b, i) => [b.center.toFixed(4), b.min.toFixed(4), b.max.toFixed(4), b.points, b.integral, b.esd ?? "", e.fitted?.[i] ?? "", b.signal].join(","));
     downloadText(`${pattern.id}_correlation_length.csv`, `${[...head, ...rows].join("\n")}\n`, "text/csv");
   }
 
@@ -1061,7 +1068,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
       {/* `auto 1fr` hands the leftover height to the working row, the way the
           powder page's rows get it directly from `.wb-main`. */}
       <div style={{ display: step === 1 ? "none" : "grid", gap: space.gap, gridTemplateRows: "auto 1fr", gridTemplateColumns: "minmax(0, 1fr)", flex: 1, minHeight: 0 }}>
-      <SummaryCards cards={summaryCards} />
+      <SummaryCards cards={summaryCards} compact />
       <div className="wb-work2">
         <div data-agent-card="pattern" style={{ ...themeCard, padding: space.inset, display: "flex", flexDirection: "column", height: "100%" }}>
           {/* The title row: label, Rw, view tabs — the tabs sit here on every tab. */}

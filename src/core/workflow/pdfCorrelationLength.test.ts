@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { boxcarWindows } from "@/core/workflow/pdfBoxcar";
-import { correlationLengthEstimate, diffBoxes, expDecayAt, fitExpDecay, type ResidualCurve } from "@/core/workflow/pdfCorrelationLength";
+import { correlationLengthEstimate, correlationLengthOfFit, diffBoxes, expDecayAt, fitExpDecay, type ResidualCurve } from "@/core/workflow/pdfCorrelationLength";
 
 /** A residual curve on a uniform grid whose |G_obs − G_calc| is `diff(r)`, on a model that is not zero. */
 function curveWith(diff: (r: number) => number, rMin: number, rMax: number, dr = 0.01): ResidualCurve & { x: number[]; yObs: number[]; yCalc: number[] } {
@@ -215,6 +215,95 @@ describe("the signal check: does the misfit decay faster than the data's own amp
     const e = correlationLengthEstimate(enveloped((r) => Math.exp(-r / 15), (_r, g) => 0.1 * Math.abs(g)), plan);
     expect(e.fit!.xi).toBeCloseTo(e.signal!.xi, 0);
     expect(e.warnings.join(" ")).toMatch(/The data's own amplitude falls over ξ_signal = 1\d\.\d+ ± [\d.]+ Å .* not clearly shorter: it may measure the fading signal/);
+  });
+});
+
+describe("the instrument's envelope inside the model", () => {
+  const qd = 0.04;
+  const env = (r: number): number => Math.exp(-0.5 * (qd * r) ** 2);
+  const plan = { range: { min: 2, max: 80 }, width: 5, step: 2.5, qdamp: qd };
+  // A box integral is Δr·Σ over its points: 501 points of 0.01 Å in a 5 Å box. The fitted numbers come out in those units.
+  const perBox = 501 * 0.01;
+
+  it("recovers an exact local decay under the envelope, with the average model's own misfit and the noise floor", () => {
+    // |ΔG| = E(r)·(0.3·e^(−r/8) + 0.05) + 0.01: each box's mean is the model's, exactly.
+    const e = correlationLengthEstimate(curveWith((r) => env(r) * (0.3 * Math.exp(-r / 8) + 0.05) + 0.01, 2, 80), plan);
+    const f = e.fit!;
+    expect(e.issue).toBeNull();
+    expect(f.xi).toBeCloseTo(8, 6);
+    expect(f.amplitude).toBeCloseTo(0.3 * perBox, 6);
+    expect(f.envelope!.qdamp).toBe(qd);
+    expect(f.envelope!.damped).toBeCloseTo(0.05 * perBox, 6);
+    expect(f.floor).toBeCloseTo(0.01 * perBox, 6);
+    expect(f.dof).toBe(e.boxes.length - 4);
+    e.boxes.forEach((b, i) => expect(e.fitted![i]).toBeCloseTo(b.integral, 8));
+    // The plain decay on the same boxes reads the envelope's fall into ξ, and is kept to compare.
+    expect(e.plain!.xi).toBeGreaterThan(8.5);
+    expect(e.envelope.line).toMatch(/Q_damp = 0\.04 Å⁻¹, is inside the fitted model/);
+  });
+
+  it("finds no correlation length in a misfit that is a fixed share of the damped signal, which the plain decay reads as one", () => {
+    // |ΔG| = 10 % of the envelope at every r: the average model is as wrong at 70 Å as at 5 Å.
+    const e = correlationLengthEstimate(curveWith((r) => 0.1 * env(r), 2, 80), plan);
+    expect(e.fit).toBeNull();
+    expect(e.issue).toMatch(/no faster than the instrument's envelope \(Q_damp = 0\.04 Å⁻¹\).*no correlation length to read/);
+    // The plain decay of a scaled envelope is the envelope's own: the ξ the instrument alone reads as.
+    expect(e.envelope.alone).toBeGreaterThan(15);
+    expect(e.plain!.xi).toBeCloseTo(e.envelope.alone!, 4);
+    expect(e.envelope.line).toMatch(new RegExp(`the envelope alone would read as ξ = ${e.envelope.alone!.toPrecision(3).replace(".", "\\.")} Å`));
+    // A noise floor on top changes nothing: it is not damped, and bk takes it.
+    expect(correlationLengthEstimate(curveWith((r) => 0.1 * env(r) + 0.005, 2, 80), plan).issue).toMatch(/no faster than the instrument's envelope/);
+  });
+
+  it("reads ξ through noise, within its esd", () => {
+    // A fixed pseudo-random noise in [0, 0.02) on |ΔG|: its integral is a floor, with scatter.
+    const noise = (r: number): number => 0.02 * (((Math.sin(r * 12.9898) * 43758.5453) % 1) + 1) % 1;
+    const e = correlationLengthEstimate(curveWith((r) => env(r) * (0.3 * Math.exp(-r / 8) + 0.05) + noise(r), 2, 80), plan);
+    const f = e.fit!;
+    expect(Number.isFinite(f.esd.xi) && f.esd.xi > 0).toBe(true);
+    expect(Math.abs(f.xi - 8)).toBeLessThan(3 * f.esd.xi);
+    expect(f.floor).toBeGreaterThan(0);
+  });
+
+  it("checks the misfit against the signal's own decay past the envelope", () => {
+    /** G_calc under the envelope and a slower decay of its own, G_obs off it by `misfit(r, gCalc)` with alternating sign. */
+    function damped(decay: number, misfit: (r: number, gCalc: number) => number): ResidualCurve {
+      const x = Array.from({ length: 7801 }, (_, i) => +(2 + i * 0.01).toFixed(6));
+      const yCalc = x.map((r) => 2 * env(r) * Math.exp(-r / decay) * Math.sin(3 * r));
+      return { x, yCalc, yObs: x.map((r, i) => yCalc[i]! + (i % 2 ? 1 : -1) * misfit(r, yCalc[i]!)) };
+    }
+    const quick = correlationLengthEstimate(damped(60, (r) => env(r) * 0.3 * Math.exp(-r / 6) + 0.005), plan);
+    expect(quick.fit!.xi).toBeCloseTo(6, 1);
+    expect(quick.warnings.join(" ")).not.toMatch(/not clearly shorter/);
+    // |ΔG| = 10 % of |G_calc|: past the envelope it falls only as the signal does.
+    const share = correlationLengthEstimate(damped(15, (_r, g) => 0.1 * Math.abs(g)), plan);
+    expect(share.fit!.xi).toBeCloseTo(share.signal!.xi, 0);
+    expect(share.warnings.join(" ")).toMatch(/Past the instrument's envelope, the data's own amplitude still falls over ξ_signal = 1\d\.?\d* ± [\d.]+ Å \(the peak broadening\)/);
+  });
+
+  it("needs a fifth box, and leaves the plain decay as it was without Q_damp", () => {
+    const curve = curveWith((r) => env(r) * (0.3 * Math.exp(-r / 4) + 0.05) + 0.01, 2, 80);
+    expect(correlationLengthEstimate(curve, { ...plan, range: { min: 2, max: 14.5 } }).issue).toMatch(/envelope needs at least 5 boxes .* gives 4/);
+    const { qdamp: _qdamp, ...noQdamp } = plan;
+    const bare = correlationLengthEstimate(curve, noQdamp);
+    expect(bare.envelope).toEqual({ qdamp: null, alone: null, line: expect.stringMatching(/^No instrument envelope/) });
+    expect(bare.plain).toBeNull();
+    expect(bare.fit!.envelope).toBeUndefined();
+    expect(bare.fit!.dof).toBe(bare.boxes.length - 3);
+    bare.boxes.forEach((b, i) => expect(bare.fitted![i]).toBe(expDecayAt(bare.fit!, b.center)));
+    // Q_damp 0 is no envelope at all.
+    expect(correlationLengthEstimate(curve, { ...plan, qdamp: 0 }).envelope.qdamp).toBeNull();
+  });
+
+  it("flags a Q_damp refined against the sample", () => {
+    const curves = curveWith((r) => env(r) * (0.3 * Math.exp(-r / 8) + 0.05) + 0.01, 2, 80);
+    const fit = { curves, fitRange: { min: 2, max: 80 }, refined: true, edited: false };
+    const held = correlationLengthOfFit({ ...fit, qdamp: { value: qd, free: false } }, plan);
+    expect(held.estimate!.envelope.qdamp).toBe(qd);
+    expect(held.notes).toEqual([]);
+    const free = correlationLengthOfFit({ ...fit, qdamp: { value: qd, free: true } }, plan);
+    expect(free.notes.join(" ")).toMatch(/Q_damp is free in this fit, refined against this sample/);
+    expect(correlationLengthOfFit({ ...fit, qdamp: { value: 0, free: false } }, plan).estimate!.envelope.qdamp).toBeNull();
   });
 });
 

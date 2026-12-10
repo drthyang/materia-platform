@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ComputeClient } from "@/workers/computeClient";
-import { gpuServesPowderPattern } from "@/workers/gpuScope";
+import { GPU_DIFFERENCE_STEPS, gpuServesPowderPattern } from "@/workers/gpuScope";
 import { buildProblemForSpec } from "@/workers/runPowder";
 import { buildPowderSpec } from "@/app/powderSpec";
 import { exampleStructure } from "@/examples/mn3ga";
@@ -19,6 +19,8 @@ import type { ComputeRequest } from "@/workers/protocol";
 describe("which powder fits take the WebGPU |F|² kernel", () => {
   /** Every evaluator the client set up, by whether it asked for the kernel. */
   let asked: boolean[] = [];
+  /** Every batch of value-sets an evaluator was asked for, in order. */
+  let batches: Record<string, number>[][] = [];
 
   class StandInWorker {
     private problem: RefinementProblem | null = null;
@@ -34,6 +36,7 @@ describe("which powder fits take the WebGPU |F|² kernel", () => {
           this.problem = buildProblemForSpec(req.spec);
           data = { requestId: req.requestId, ok: true, ready: true, gpu: req.useGpu === true };
         } else if (req.type === "evaluate") {
+          batches.push(req.sets);
           data = { requestId: req.requestId, ok: true, results: req.sets.map((v) => this.problem!.calculate(v)) };
         }
         for (const f of this.listeners) f({ data });
@@ -44,6 +47,7 @@ describe("which powder fits take the WebGPU |F|² kernel", () => {
 
   beforeEach(() => {
     asked = [];
+    batches = [];
     vi.stubGlobal("Worker", StandInWorker);
     vi.stubGlobal("navigator", { hardwareConcurrency: 4, gpu: {} });
   });
@@ -76,6 +80,29 @@ describe("which powder fits take the WebGPU |F|² kernel", () => {
     await fit({ kind: "tof", difC: 9000, difA: 0, zero: 0 }, "tof", 6000, 30000);
     expect(asked.length).toBeGreaterThan(1);
     expect(asked).not.toContain(true);
+  });
+
+  /** The half-spread of a row's values over the first Jacobian's sets, as a fraction of its value: the relative difference step. */
+  const relativeStep = (id: string): number => {
+    const seen = [...new Set(batches.slice(0, asked.length).flat().map((set) => set[id]!))].sort((a, b) => a - b);
+    expect(seen.length).toBe(3); // p − h, p, p + h
+    return (seen[2]! - seen[0]!) / 2 / seen[1]!;
+  };
+
+  it("the kernel's B_iso columns are differenced over the wide step, the f64 pool's over the engine's", async () => {
+    await fit({ kind: "constantWavelength", wavelength: 1.54, radiationKind: "neutron", u: 60, v: -12, w: 230, x: 8, y: 2 }, "twoTheta", 20, 120);
+    const bRow = Object.keys(batches[0]![0]!).find((id) => id.startsWith("B_"))!;
+    expect(relativeStep(bRow)).toBeCloseTo(GPU_DIFFERENCE_STEPS.bIso!.relative, 9);
+    asked = [];
+    batches = [];
+    await fit({ kind: "tof", difC: 9000, difA: 0, zero: 0 }, "tof", 6000, 30000);
+    expect(relativeStep(bRow)).toBeCloseTo(1e-5, 9);
+  });
+
+  it("the wide step covers the rows that move a pattern only through |F|², and not the cell", () => {
+    expect(Object.keys(GPU_DIFFERENCE_STEPS).sort()).toEqual(["bIso", "occupancy", "positionShift", "uAniso"]);
+    // A position shift of 1e-4 of the cell: its truncation error (2π·|H|·h)²/6 stays below 3e-5 to |H| = 20.
+    expect((2 * Math.PI * 20 * GPU_DIFFERENCE_STEPS.positionShift!.floor) ** 2 / 6).toBeLessThan(3e-5);
   });
 
   it("goes by the pattern's axis alone", () => {

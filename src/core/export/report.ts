@@ -312,16 +312,21 @@ export interface ReportCorrelationLength {
   readonly step: number;
   readonly range: readonly [number, number];
   readonly boxes: number;
-  /** The fit, or null when no ξ could be read (then `issue` says why). */
+  /** The fit, or null when no ξ could be read (then `issue` says why). `damped`: c, the average model's own misfit, with the envelope in the model. */
   readonly fit: {
     readonly xi: number;
     readonly amplitude: number;
     readonly floor: number;
-    readonly esd: { readonly xi: number; readonly amplitude: number; readonly floor: number };
+    readonly damped?: number;
+    readonly esd: { readonly xi: number; readonly amplitude: number; readonly floor: number; readonly damped?: number };
   } | null;
   readonly issue: string | null;
   /** How far to trust ξ, one line each. */
   readonly warnings: readonly string[];
+  /** The Q_damp (Å⁻¹) whose envelope is inside the model, or null for the plain decay; absent in a report made before the envelope. */
+  readonly qdamp?: number | null;
+  /** With the envelope: ξ of the plain decay on the same boxes, to compare. */
+  readonly plain?: { readonly xi: number; readonly esd: number } | null;
 }
 
 /** One form of the two-phase crossover: its length (Å) with the Δχ² ≤ 1 interval, and the local fraction a. */
@@ -619,14 +624,21 @@ export function boxcarNote(b: ReportBoxcar): string {
 
 /** How ξ was read, under its line. */
 export function correlationLengthNote(x: ReportCorrelationLength): string {
-  return `|G_obs − G_calc| of this fit, integrated in ${x.boxes} boxes of ${fixed(x.width, 2)} Å every ${fixed(x.step, 2)} Å across ${fixed(x.range[0], 2)}–${fixed(x.range[1], 2)} Å, then y = a·exp(−r_b/ξ) + bk fitted to the box integrals against the box centre r_b (unweighted). The misfit of the average model falls with r as far as the local distortion is correlated; ξ is that length. The esds treat the box integrals as independent.`;
+  const boxes = `|G_obs − G_calc| of this fit, integrated in ${x.boxes} boxes of ${fixed(x.width, 2)} Å every ${fixed(x.step, 2)} Å across ${fixed(x.range[0], 2)}–${fixed(x.range[1], 2)} Å`;
+  const tail = "The misfit of the average model falls with r as far as the local distortion is correlated; ξ is that length. The esds treat the box integrals as independent.";
+  if (x.qdamp) {
+    const plain = x.plain ? ` Without the envelope, y = a·exp(−r_b/ξ) + bk gives ξ = ${formatWithEsd(x.plain.xi, x.plain.esd, 2)} Å, the instrument's damping included.` : "";
+    return `${boxes}, then y = ⟨E(r)·(a·exp(−r/ξ) + c)⟩ + bk fitted to the box integrals (unweighted), with E(r) = exp(−(Q_damp·r)²/2) the instrument's envelope at the fit's Q_damp = ${x.qdamp} Å⁻¹ and ⟨·⟩ the mean over each box: c is the average model's own misfit, damped with the data, and bk the noise floor, which is not. ${tail}${plain}`;
+  }
+  return `${boxes}, then y = a·exp(−r_b/ξ) + bk fitted to the box integrals against the box centre r_b (unweighted). ${tail}`;
 }
 
 /** ξ in one line: "ξ = 27(4) Å · a = 0.87(5) Å⁻¹ · bk = 0.12(3) Å⁻¹" (IUCr esds), or why there is none. */
 export function correlationLengthLine(x: ReportCorrelationLength): string {
   if (!x.fit) return `No correlation length: ${x.issue ?? "the misfit gave none."}`;
   const f = x.fit;
-  return `ξ = ${formatWithEsd(f.xi, f.esd.xi, 2)} Å · a = ${formatWithEsd(f.amplitude, f.esd.amplitude, 4)} Å⁻¹ · bk = ${formatWithEsd(f.floor, f.esd.floor, 4)} Å⁻¹`;
+  const c = f.damped !== undefined ? ` · c = ${formatWithEsd(f.damped, f.esd.damped, 4)} Å⁻¹` : "";
+  return `ξ = ${formatWithEsd(f.xi, f.esd.xi, 2)} Å · a = ${formatWithEsd(f.amplitude, f.esd.amplitude, 4)} Å⁻¹${c} · bk = ${formatWithEsd(f.floor, f.esd.floor, 4)} Å⁻¹`;
 }
 
 /** A crossover length as the report reads it: "ξ = 10.1 Å (9.0–11.2)", or a lower bound. */

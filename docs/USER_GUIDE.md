@@ -65,6 +65,7 @@ The start page shows the **Structure**, **Data** and **Instrument** cards above
 | **Nuclear** · **Magnetic** | Switch between the refinement page and the magnetic page |
 | **Save** · **Open** · **Close** | Save the session as a project file, open a saved one, or close the project and return to the start page. **Close** asks first when there are changes since the last **Save** or **Open** (or since a demo was loaded), and always for a project built from your own files that you have not saved: **Save** downloads the file and closes, **Discard** closes without saving, **Cancel** keeps working. A refinement that is still running is cancelled |
 | **Export ▾** | The report and the files for the active technique |
+| Memory pill (under **GPU**, e.g. `184 MB`) | The memory the app holds, and a bar for its share of the device's memory (orange past half, red past three quarters). In desktop Chrome it counts the page and the workers the fits run in, measured at the browser's next garbage collection, so it can be up to about 20 s old and may miss a short fit. Elsewhere in Chromium it counts the page alone and says **page**. Safari and Firefox report no memory, so the pill does not appear there. It is hidden where the header takes two rows (1100 px and narrower) and on touch screens. On the live site the full measurement starts from the second visit, once the page's service worker is installed |
 
 The data you load pick the page. A reflection list opens the single-crystal
 page, a G(r) file the PDF page, and any other pattern the powder page.
@@ -360,19 +361,35 @@ to check), and everything else works as usual.
   scrolls the page, and the plot shows "Use Ctrl + scroll to zoom". Where the
   plot fills a view that does not scroll, a plain scroll zooms. **+** and
   **−** under the plot zoom about the centre.
-- **y.** y follows the data in view. **Shift + drag** a box to zoom to it: a
-  flat box (under 20 px tall) zooms x only, a taller box also fixes y to the
-  box. **y auto** fixes the y range shown, and **y fixed** releases it.
+- **y.** y follows the data in view. An intensity axis starts at 0 as long as
+  the data then fill at least half its height. Data on an offset larger than
+  their own spread (a signal between 100.0 and 101.2, say) would be a flat
+  line at the top of such an axis, so the axis follows the data instead, from
+  just under the lowest point to just over the highest.
+- **y zoom.** Put the pointer on the y axis, left of the frame (it turns into
+  an up-down arrow). Ctrl + scroll (⌘ + scroll on a Mac), a pinch, or a plain
+  scroll where the page does not scroll, zooms y about the value under the
+  pointer. A drag there moves y up and down. Alt + scroll (⌥ + scroll on a
+  Mac) zooms y from anywhere on the plot. **Shift + drag** a box to zoom to
+  it: a flat box (under 20 px tall) zooms x only, a taller box also sets y to
+  the box. Each of these fixes y, and the button under the plot then reads
+  **y fixed**: the curves are cut at the ends of the range instead of
+  following the data. Click **y fixed**, or double-click the y axis, to let y
+  follow the data again; the x zoom stays. **y auto** fixes the range shown.
+  A y zoom stops at four times the data's range beyond either end.
 - **Pan.** Drag the plot, or scroll sideways on a trackpad (Shift + scroll
   with a mouse). Panning stops at the ends of the data.
-- **Reset.** **Reset**, a double-click, or the **0** key shows the whole
-  range with y automatic.
+- **Reset.** **Reset**, a double-click in the plot, or the **0** key shows
+  the whole range with y automatic.
 - **Keyboard.** Tab to the plot (it shows a blue focus ring). **+** and **−**
   zoom, **←** and **→** pan a tenth of the view, **Shift + ←/→** step the
-  cursor one data point, **0** resets and **Esc** hides the cursor. A screen
+  cursor one data point, **Shift + ↑/↓** zoom y about the baseline (zero, or
+  the bottom of the axis for data on an offset), **0** resets and **Esc**
+  hides the cursor. Plain **↑** and **↓** still scroll the page. A screen
   reader announces the readout.
 - **Touch.** One finger scrolls the page up and down and pans the plot
-  sideways. Two fingers pinch-zoom. A tap shows the readout there.
+  sideways. Two fingers pinch-zoom x. A tap shows the readout there. y
+  follows the data; **y auto** fixes it.
 - The zoom is kept through refinements and recalculations. It resets when
   you load other data or change the x unit. It is not saved in the project.
 
@@ -945,32 +962,48 @@ the chance that two atoms r apart share a region.
    them with the fits.
 
 **Misfit decay**: the decay of the average model's misfit, as the CoFeSn
-study measured it. Its misfit also fades with the Q_damp envelope and the
-peak broadening, so prefer the two-phase fit; this reading stays for
-comparison.
+study measured it. It fits the Q_damp envelope, but its misfit also fades
+with the peak broadening, which the envelope does not hold, so prefer the
+two-phase fit; this reading stays for comparison.
 
 1. Refine the average model over the whole window (for example 2–100 Å).
 2. In the **Boxcar** view, click **Correlation length**. Set the **Range**
    inside the fit window, and the box **width** and **step**. The range and
    width are shared with the scan. The step is this view's own: 2.5 Å, half
    the default 5 Å box, until you change it; the scan keeps its own.
-3. Each box's |G_obs − G_calc| is integrated (∫|ΔG| dr, Å⁻¹), and
-   y = a·exp(−r_b/ξ) + bk is fitted to the integrals against the box centre
-   r_b. The view shows ξ ± esd, a and bk, the boxes with the fitted curve, and
-   any caution: a misfit that has not levelled off inside the range, ξ shorter
-   than two steps, and overlapping boxes, whose shared points make the esd an
-   understatement. **Export CSV** saves the boxes and the fit.
-4. When the G(r) carries σ (a dG column, or σ propagated from S(Q)), each box
+3. Each box's |G_obs − G_calc| is integrated (∫|ΔG| dr, Å⁻¹), and a decay is
+   fitted to the integrals. The instrument damps all of G(r) by
+   E(r) = exp(−(Q_damp·r)²/2), the misfit with it, so the fit's Q_damp goes
+   inside the model: y = ⟨E(r)·(a·exp(−r/ξ) + c)⟩ + bk, ⟨·⟩ the mean over each
+   box. ξ is then the correlation length past the instrument's damping, c the
+   average model's own misfit (damped too), and bk the noise floor, which is
+   not. The view shows ξ ± esd, a, c and bk, the boxes with the fitted curve
+   and the floor E(r)·c + bk, and any caution: a misfit that has not levelled
+   off inside the range, ξ shorter than two steps, and overlapping boxes,
+   whose shared points make the esd an understatement. **Export CSV** saves
+   the boxes, the model's value for each, and the fit.
+4. The caption under the reading gives Q_damp and two numbers to compare: the
+   ξ of the plain decay a·exp(−r_b/ξ) + bk on the same boxes, which includes
+   the instrument's damping, and the ξ the envelope alone would read as on
+   them. A plain ξ near the envelope's is the instrument, not a local
+   structure. When the misfit falls no faster than the envelope, there is no
+   ξ to read, and the view says so. Q_damp must be the instrument's,
+   calibrated on a standard (Ni, Si) and held in the fit. A caution says when
+   the fit refines it: refined against the sample, it can take up the very
+   decay ξ measures. With Q_damp at 0 the view fits the plain decay.
+5. When the G(r) carries σ (a dG column, or σ propagated from S(Q)), each box
    has an error bar: the data's σ summed over the box and enlarged for points
    correlated over π/Qmax. A caption under the reading says what the bars
    are, or why there are none. They show the data's noise only, not the
    model's misfit, and ξ is fitted without them, as before.
-5. The reading also gives how fast the data's own amplitude falls: the same
-   decay fitted to each box's ∫|G_obs| dr ("signal falls over …"). The misfit
-   shrinks with r partly because the whole G(r) does (the Q_damp envelope, the
-   peak broadening). When the misfit's ξ is not clearly shorter than the
-   signal's, a caution says ξ may measure the fading signal rather than a
-   local structure: the two-phase fit puts that fading in the model.
+6. The reading also gives how fast the data's own amplitude falls: the same
+   decay, under the same envelope, fitted to each box's ∫|G_obs| dr ("signal
+   falls over …"). Past the instrument's envelope, the whole G(r) still
+   shrinks with r through the peak broadening, which the envelope does not
+   hold. When the misfit's ξ is not clearly shorter than the signal's, a
+   caution says ξ may measure the fading signal rather than a local
+   structure: compare the models box by box (**Refine per box**); the
+   two-phase fit puts that fading in the model.
 
 ξ follows the fit on screen. Once you open the view, the report carries ξ.
 

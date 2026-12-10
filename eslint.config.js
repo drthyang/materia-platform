@@ -88,6 +88,12 @@ export default tseslint.config(
     },
   },
   {
+    // The built site's service worker (public/isolation-sw.js) runs in a
+    // ServiceWorkerGlobalScope, not a page.
+    files: ["public/**/*.js"],
+    languageOptions: { globals: { ...globals.serviceworker } },
+  },
+  {
     // Tests and the GPU validation scripts print measured numbers on purpose —
     // agreement factors, timings, golden comparisons. That output is the record.
     files: ["src/**/*.test.ts", "src/**/*.test.tsx", "scripts/**/*.mjs"],

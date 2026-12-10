@@ -1791,9 +1791,11 @@ export async function refine_pdf_boxcar(args: {
 /**
  * The correlation length ξ of a local distortion from an average-model fit's
  * residual (refine_pdf's `residual`): |G_obs − G_calc| integrated in a
- * fixed-width box slid across r, and y = a·exp(−r_b/ξ) + bk fitted to the box
- * integrals (core/workflow/pdfCorrelationLength.ts). No refinement. With the
- * data's `pattern`, each box also gets an esd from its σ(G) (and Qmax).
+ * fixed-width box slid across r, and a decay fitted to the box integrals —
+ * under the instrument's Q_damp envelope when Q_damp is known (`qdamp`, else
+ * the pattern's header value) — (core/workflow/pdfCorrelationLength.ts). No
+ * refinement. With the data's `pattern`, each box also gets an esd from its
+ * σ(G) (and Qmax).
  */
 export function estimate_correlation_length(args: {
   residual: { r: number[]; gObs: number[]; gCalc: number[] };
@@ -1801,16 +1803,20 @@ export function estimate_correlation_length(args: {
   range?: { min: number; max: number };
   width?: number;
   step?: number;
+  qdamp?: number;
 }): {
   range: { min: number; max: number };
   width: number;
   step: number;
   boxes: { center: number; min: number; max: number; points: number; integral: number; esd?: number; signal: number }[];
-  fit: { xi: number; amplitude: number; floor: number; esd: { xi: number; amplitude: number; floor: number }; rss: number; dof: number } | null;
+  fit: { xi: number; amplitude: number; floor: number; damped?: number; esd: { xi: number; amplitude: number; floor: number; damped?: number }; rss: number; dof: number } | null;
   issue: string | null;
   warnings: string[];
   errorBars: string;
   signal: { xi: number; esd: number } | null;
+  fitted: number[] | null;
+  envelope: { qdamp: number | null; alone: number | null; line: string };
+  plain: { xi: number; esd: number } | null;
 } {
   const { r, gObs, gCalc } = args.residual;
   if (r.length !== gObs.length || r.length !== gCalc.length) throw new Error("residual: r, gObs and gCalc must have the same length");
@@ -1830,18 +1836,34 @@ export function estimate_correlation_length(args: {
   // σ and Qmax from the data, when its points are the residual's (refine_pdf's residual is on the pattern's grid).
   const curve = { x: r, yObs: gObs, yCalc: gCalc };
   const qmax = args.pattern?.qmax;
-  const e = correlationLengthEstimate(args.pattern ? withDataSigma(curve, args.pattern) : curve, { range, width, step, ...(qmax !== undefined ? { qmax } : {}) });
+  // The instrument's envelope: the caller's Q_damp, else the one the data's reduction wrote.
+  const qdamp = args.qdamp ?? args.pattern?.qdamp;
+  const e = correlationLengthEstimate(args.pattern ? withDataSigma(curve, args.pattern) : curve, { range, width, step, ...(qmax !== undefined ? { qmax } : {}), ...(qdamp !== undefined ? { qdamp } : {}) });
   if (e.boxes.length === 0) throw new Error(`correlation-length plan: ${e.issue ?? "no boxes"}`);
+  const f = e.fit;
   return {
     range: { min: range.min, max: range.max },
     width,
     step,
     boxes: e.boxes.map((b) => ({ center: b.center, min: b.min, max: b.max, points: b.points, integral: b.integral, ...(b.esd !== undefined ? { esd: b.esd } : {}), signal: b.signal })),
-    fit: e.fit ? { xi: e.fit.xi, amplitude: e.fit.amplitude, floor: e.fit.floor, esd: { ...e.fit.esd }, rss: e.fit.rss, dof: e.fit.dof } : null,
+    fit: f
+      ? {
+          xi: f.xi,
+          amplitude: f.amplitude,
+          floor: f.floor,
+          ...(f.envelope ? { damped: f.envelope.damped } : {}),
+          esd: { ...f.esd, ...(f.envelope ? { damped: f.envelope.dampedEsd } : {}) },
+          rss: f.rss,
+          dof: f.dof,
+        }
+      : null,
     issue: e.issue,
     warnings: [...e.warnings],
     errorBars: e.errorBars,
     signal: e.signal ? { ...e.signal } : null,
+    fitted: e.fitted ? [...e.fitted] : null,
+    envelope: { ...e.envelope },
+    plain: e.plain ? { ...e.plain } : null,
   };
 }
 

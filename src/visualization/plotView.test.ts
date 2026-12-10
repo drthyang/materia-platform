@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  clampView, decimalsForStep, decimateByColumn, formatReadoutValue, isFullView, localStep, minimumSpan, nearestIndex, panBy, revealX,
-  splitAxisLabel, ticksNear, visibleIndexRange, wheelZoomFactor, zoomAt,
+  autoYRange, clampView, decimalsForStep, decimateByColumn, formatReadoutValue, isFullView, localStep, minimumSpan, nearestIndex, panBy, panYBy, revealX,
+  splitAxisLabel, ticksNear, visibleIndexRange, wheelZoomFactor, yLimits, yZoomAnchor, zoomAt, zoomYAt,
 } from "@/visualization/plotView";
 import type { PhaseTicks } from "@/visualization/reflectionTicks";
 
@@ -87,6 +87,95 @@ describe("the x window", () => {
 
   it("keeps a few data steps as the narrowest window", () => {
     expect(minimumSpan([0, 1, 2, 3, 4])).toBeCloseTo(4, 12);
+  });
+});
+
+describe("the y range", () => {
+  it("keeps an intensity axis on zero, with 6 % headroom, while the data fill half of it", () => {
+    // A pattern on a low background: 0 to the tallest point, as before.
+    expect(autoYRange(40, 1000, false)).toEqual({ lo: 0, hi: 1060 });
+    // The lowest point just under half the tallest: zero still holds.
+    expect(autoYRange(499, 1000, false)).toEqual({ lo: 0, hi: 1060 });
+    // Negative points do not move an intensity axis below zero.
+    expect(autoYRange(-5, 200, false)).toEqual({ lo: 0, hi: 212 });
+  });
+
+  it("follows data that sit on an offset larger than their own spread", () => {
+    // A signal of 1.2 on an offset of 100: on an axis from zero it is the top 1 %.
+    const r = autoYRange(100, 101.2, false);
+    expect(r.lo).toBeCloseTo(100 - 0.06 * 1.2, 12);
+    expect(r.hi).toBeCloseTo(101.2 + 0.06 * 1.2, 12);
+    // The data now span 1 / 1.12 of the axis instead of 1.2 / (101.2 · 1.06).
+    expect(1.2 / (r.hi - r.lo)).toBeCloseTo(1 / 1.12, 12);
+    // The switch is at min = max / 2 exactly.
+    expect(autoYRange(500, 1000, false).lo).toBeCloseTo(470, 12);
+    // A large amplitude changes nothing: only the ratio counts.
+    const big = autoYRange(1e7, 1.012e7, false);
+    expect(big.lo).toBeCloseTo(1e7 - 0.06 * 1.2e5, 3);
+    expect(big.hi).toBeCloseTo(1.012e7 + 0.06 * 1.2e5, 3);
+    // Flat data on an offset still get a range.
+    const flat = autoYRange(100, 100, false);
+    expect(flat.lo).toBeLessThan(100);
+    expect(flat.hi).toBeGreaterThan(100);
+  });
+
+  it("scales an intensity axis to data smaller than 1", () => {
+    expect(autoYRange(0.001, 0.02, false)).toEqual({ lo: 0, hi: 0.02 * 1.06 });
+    // Nothing above zero, or no data: the unit axis.
+    expect(autoYRange(-3, 0, false)).toEqual({ lo: 0, hi: 1.06 });
+    expect(autoYRange(Infinity, -Infinity, false)).toEqual({ lo: 0, hi: 1.06 });
+  });
+
+  it("keeps a signed axis about zero, and follows an offset on either side of it", () => {
+    // A G(r): from the lowest lobe to the tallest peak, 6 % of that at each end.
+    const g = autoYRange(-2, 6, true);
+    expect(g.lo).toBeCloseTo(-2.48, 12);
+    expect(g.hi).toBeCloseTo(6.48, 12);
+    // All positive and near zero: zero stays in view.
+    const p = autoYRange(1, 6, true);
+    expect(p.lo).toBeCloseTo(-0.36, 12);
+    expect(p.hi).toBeCloseTo(6.36, 12);
+    // On an offset, above or below zero: the range follows the data.
+    expect(autoYRange(100, 101.2, true).lo).toBeCloseTo(100 - 0.072, 12);
+    const n = autoYRange(-101.2, -100, true);
+    expect(n.lo).toBeCloseTo(-101.272, 12);
+    expect(n.hi).toBeCloseTo(-99.928, 12);
+    expect(autoYRange(Infinity, -Infinity, true)).toEqual({ lo: -0.06, hi: 1.06 });
+  });
+
+  it("zooms y about a value, which keeps its place on the axis", () => {
+    const full = { lo: 0, hi: 100 };
+    const r = zoomYAt({ lo: 0, hi: 100 }, 25, 0.5, full);
+    expect(r.lo).toBeCloseTo(12.5, 12);
+    expect(r.hi).toBeCloseTo(62.5, 12);
+    expect((25 - r.lo) / (r.hi - r.lo)).toBeCloseTo(0.25, 12);
+    // About the floor, the floor holds and the top comes down.
+    expect(zoomYAt({ lo: 0, hi: 100 }, 0, 0.1, full)).toEqual({ lo: 0, hi: 10 });
+    // In and back out returns the range.
+    const back = zoomYAt(r, 25, 2, full);
+    expect(back.lo).toBeCloseTo(0, 12);
+    expect(back.hi).toBeCloseTo(100, 12);
+  });
+
+  it("holds a y zoom and pan within four spans of the data, and above a millionth of it", () => {
+    const full = { lo: 100, hi: 102 };
+    expect(yLimits(full)).toEqual({ domain: { min: 92, max: 110 }, minSpan: 2e-6 });
+    const out = zoomYAt(full, 101, 1e6, full);
+    expect(out).toEqual({ lo: 92, hi: 110 });
+    const tiny = zoomYAt(full, 101, 1e-12, full);
+    expect(tiny.hi - tiny.lo).toBeCloseTo(2e-6, 12);
+    expect((tiny.lo + tiny.hi) / 2).toBeCloseTo(101, 9);
+    // A pan keeps the span and stops at the limit.
+    expect(panYBy(full, 3, full)).toEqual({ lo: 103, hi: 105 });
+    expect(panYBy(full, 50, full)).toEqual({ lo: 108, hi: 110 });
+    expect(panYBy(full, -50, full)).toEqual({ lo: 92, hi: 94 });
+  });
+
+  it("anchors a keyboard y zoom on zero where the axis shows it, else on the end nearest zero", () => {
+    expect(yZoomAnchor({ lo: 0, hi: 1060 })).toBe(0);
+    expect(yZoomAnchor({ lo: -2.48, hi: 6.48 })).toBe(0);
+    expect(yZoomAnchor({ lo: 99.9, hi: 101.3 })).toBe(99.9);
+    expect(yZoomAnchor({ lo: -101.3, hi: -99.9 })).toBe(-99.9);
   });
 });
 
