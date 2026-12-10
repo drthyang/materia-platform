@@ -16,7 +16,7 @@
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfPattern, PdfScatteringType, PowderPattern, SineTransformRecord } from "@/core/diffraction/types";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
-import { isMagneticModelParameterKind, isMomentParameterKind, type LinearRestraint, type ParameterBinding, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
+import { isMagneticModelParameterKind, isMomentParameterKind, type LinearRestraint, type ParameterBinding, type RefinementOptions, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
 import type { FitRange, PowderProfile } from "@/core/workflow/powder";
 import type { MagneticModel } from "@/core/magnetic/types";
 import { parseMagneticCif } from "@/parsers/cif";
@@ -77,7 +77,9 @@ import { multiPhaseCurves, phaseBindingsFor } from "@/core/workflow/multiPhase";
 import { applyParameters } from "@/core/workflow/apply";
 import { resolveTies } from "@/core/refinement/constraints";
 import { buildDistortionModes, buildSymmetryModes } from "@/core/crystal/distortionModes";
-import { refine, refineParallel } from "@/core/refinement/engine";
+import { refine, refineParallel, yCalcOfResult, type RefinementProblem } from "@/core/refinement/engine";
+import { refineStagedAsync } from "@/core/refinement/staged";
+import { stagesFromKindGroups } from "@/core/workflow/structureRefinement";
 import { boxcarScan, momentMultiStart, poolSolver } from "@/workers/strategy";
 import { momentKickFloor, type MomentDegeneracy } from "@/core/magnetic/canonicalize";
 import { ALTERNATION_MAX_ROUNDS, runMomentsFit, zeroStartSentences, type MomentsFitOutcome, type ZeroStartTest } from "@/core/magnetic/momentsFit";
@@ -1595,13 +1597,18 @@ export async function refine_pdf(args: {
   const options = { maxIterations: args.maxIterations ?? 30, analyticDerivatives: true };
   const multi = args.extraPhases && args.extraPhases.length > 0;
 
-  // Parallel fast path (flat fits): the Jacobian fans out over the node
-  // worker-thread pool when the runtime supports it; the analytic columns are
-  // computed on the driver and the finite-difference ones on the pool.
+  // Parallel fast path, flat or staged: on the node worker-thread pool when
+  // the runtime supports it. A single-phase problem is split by grid block
+  // (workers/pdfSplitPool): every evaluation and the analytic pass run on all
+  // the workers, and this thread only joins. A multi-phase one keeps a replica
+  // per worker: the finite-difference sets go to the pool, and the analytic
+  // columns and single evaluations stay here. The staged sequence is the
+  // serial one's generator over the same pool, so either way the result is
+  // the serial driver's, bit for bit.
   let parallel: { workers: number } | null = null;
   let result: RefinementResult | null = null;
-  if (!args.staged) {
-    const spec: EvaluatorSpec = {
+  {
+    const spec: Extract<EvaluatorSpec, { kind: "pdf" }> = {
       kind: "pdf",
       structure: args.structure,
       ...(multi ? { extraPhases: args.extraPhases } : {}),
@@ -1614,7 +1621,13 @@ export async function refine_pdf(args: {
     const pool = await createNodeEvaluatorPool(spec);
     if (pool) {
       try {
-        result = await refineParallel(buildProblemForSpec(spec), options, pool, { analyticOnDriver: true });
+        const onPool = (problem: RefinementProblem, o: Partial<RefinementOptions>): Promise<RefinementResult> => refineParallel(problem, o, pool, { analyticOnDriver: true });
+        if (args.staged) {
+          const staged = await refineStagedAsync(spec.parameters, (params) => buildProblemForSpec({ ...spec, parameters: [...params] }), stagesFromKindGroups(PDF_STAGE_KINDS), options, onPool);
+          result = staged.final ?? null;
+        }
+        // Flat, or a staged sequence that unlocked nothing (the serial runner's fallback too).
+        result ??= await onPool(buildProblemForSpec(spec), options);
         parallel = { workers: pool.size };
       } finally {
         await pool.dispose();
@@ -1641,9 +1654,16 @@ export async function refine_pdf(args: {
   const phases = multi
     ? [{ structure: args.structure, id: args.structure.id }, ...args.extraPhases!.map((s) => ({ structure: s, id: s.id }))]
     : null;
-  const curves = phases
-    ? multiPhasePdfCurves(phases, args.pattern, refined, args.bindings, args.fitRange)
-    : pdfCurves(args.structure, args.pattern, refined, args.bindings, args.fitRange);
+  // The curve the fit ended on is the one `pdfCurves` would compute at the
+  // refined values, bit for bit (the engine records it beside the result), so
+  // the model is not evaluated once more to report it. A result with no
+  // record (none of the drivers above returns one) is computed as before.
+  const ended = yCalcOfResult(result);
+  const curves = ended && ended.length === args.pattern.points.length
+    ? { x: args.pattern.points.map((p) => p.r), yObs: args.pattern.points.map((p) => p.gObs), yCalc: Array.from(ended) }
+    : phases
+      ? multiPhasePdfCurves(phases, args.pattern, refined, args.bindings, args.fitRange)
+      : pdfCurves(args.structure, args.pattern, refined, args.bindings, args.fitRange);
   const inRange = (r: number): boolean =>
     (args.fitRange?.min === undefined || r >= args.fitRange.min) &&
     (args.fitRange?.max === undefined || r <= args.fitRange.max);

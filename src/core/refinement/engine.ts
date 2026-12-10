@@ -362,31 +362,42 @@ function jacobianPlan(
   // problem leaves `analyticColumns` undefined and every column stays FD. The
   // parallel driver disables them unless its caller allows them, so column
   // work stays on the worker pool rather than the UI thread — see refineCore.
+  //
+  // The linear columns' sets come first in the batch, whatever the order of
+  // the parameters: each is the point itself with one linear parameter moved,
+  // so a problem that keeps its last evaluation's linear factorization (the
+  // PDF problem's curve before its scale, workflow/pdf) answers it from the
+  // point evaluated just before the batch, with no model sum. A central
+  // difference evaluated first would have replaced that point. The sets are
+  // independent evaluations, so the Jacobian is the same in any order.
+  const linearAt = freeParams.map((p, j) => !analytic?.[j] && isLinear(p));
   for (let j = 0; j < freeValues.length; j++) {
+    if (!linearAt[j]) continue;
+    const base = freeValues[j]!;
+    const h = Math.max(1, Math.abs(base));
+    const forward = [...freeValues];
+    forward[j] = base + h;
+    plan.push({ j, linear: true, h, forward: sets.length, backward: -1 });
+    sets.push(valuesRecord(problem.parameters, freeIds, forward));
+  }
+  for (let j = 0; j < freeValues.length; j++) {
+    if (linearAt[j]) continue;
     const base = freeValues[j]!;
     const analyticCol = analytic?.[j];
     if (analyticCol) {
       plan.push({ j, linear: false, h: 0, forward: -1, backward: -1, analytic: analyticCol });
       continue;
     }
-    if (isLinear(freeParams[j]!)) {
-      const h = Math.max(1, Math.abs(base));
-      const forward = [...freeValues];
-      forward[j] = base + h;
-      plan.push({ j, linear: true, h, forward: sets.length, backward: -1 });
-      sets.push(valuesRecord(problem.parameters, freeIds, forward));
-    } else {
-      // The caller's step for this kind (an evaluator in single precision), or the engine's own.
-      const step = steps?.[freeParams[j]!.kind];
-      const h = step ? Math.max(step.floor, Math.abs(base) * step.relative) : Math.max(1e-6, Math.abs(base) * 1e-5);
-      const forward = [...freeValues];
-      forward[j] = base + h;
-      const backward = [...freeValues];
-      backward[j] = base - h;
-      plan.push({ j, linear: false, h, forward: sets.length, backward: sets.length + 1 });
-      sets.push(valuesRecord(problem.parameters, freeIds, forward));
-      sets.push(valuesRecord(problem.parameters, freeIds, backward));
-    }
+    // The caller's step for this kind (an evaluator in single precision), or the engine's own.
+    const step = steps?.[freeParams[j]!.kind];
+    const h = step ? Math.max(step.floor, Math.abs(base) * step.relative) : Math.max(1e-6, Math.abs(base) * 1e-5);
+    const forward = [...freeValues];
+    forward[j] = base + h;
+    const backward = [...freeValues];
+    backward[j] = base - h;
+    plan.push({ j, linear: false, h, forward: sets.length, backward: sets.length + 1 });
+    sets.push(valuesRecord(problem.parameters, freeIds, forward));
+    sets.push(valuesRecord(problem.parameters, freeIds, backward));
   }
   return { sets, plan };
 }
@@ -674,6 +685,36 @@ function highCorrelations(
   return pairs.sort((a, b) => Math.abs(b.coefficient) - Math.abs(a.coefficient)).slice(0, maxPairs);
 }
 
+/**
+ * The calculated data points at a result's parameters, by result object. Kept
+ * beside the result and never on it: a result is saved in project files,
+ * validated against a schema and compared whole in tests, and the curve is
+ * neither a part of the fit's record nor small.
+ */
+const resultYCalc = new WeakMap<RefinementResult, Float64Array>();
+
+/**
+ * Record `yCalc` as the calculated data points at `result`'s parameters, and
+ * return `result`. `refineCore` records every result it returns; a caller
+ * that hands on a COPY of a result for the same point (across a worker
+ * boundary, or rebuilt by a driver) carries the curve over with this.
+ */
+export function recordResultYCalc(result: RefinementResult, yCalc: Float64Array): RefinementResult {
+  resultYCalc.set(result, yCalc);
+  return result;
+}
+
+/**
+ * The calculated data points (restraint rows left out) the refinement that
+ * returned `result` ended on: `problem.calculate(result.parameters)`, bit for
+ * bit, without evaluating it. Undefined for a result this module did not
+ * return and nobody recorded (one read from a project file, a copy): the
+ * caller then evaluates the model.
+ */
+export function yCalcOfResult(result: RefinementResult): Float64Array | undefined {
+  return resultYCalc.get(result);
+}
+
 /** The analytic columns at the free values, asked of the driver (refineCore's "remote" mode). */
 export interface AnalyticRequest {
   readonly analytic: { readonly freeParams: readonly RefinementParameter[]; readonly freeValues: readonly number[] };
@@ -758,14 +799,14 @@ function* refineCore(
   if (n === 0) {
     const { yCalc, chi } = withChi(((yield [valuesRecord(problem.parameters, freeIds, freeValues)]) as Float64Array[])[0]!);
     const agreement = dataAgreement(yCalc, 0);
-    return {
+    return recordResultYCalc({
       status: "converged",
       parameters: valuesRecord(problem.parameters, [], []),
       esd: {},
       agreement,
       history: [{ iteration: 0, chiSquared: chi, agreement }],
       message: "No free parameters; evaluated current model.",
-    };
+    }, yCalc.slice(0, dataLength));
   }
 
   let current = withChi(((yield [valuesRecord(problem.parameters, freeIds, freeValues)]) as Float64Array[])[0]!);
@@ -778,6 +819,11 @@ function* refineCore(
   let outsideDomainReason = "";
   // No step was ever accepted, and the fit stood at its minimum: the values are those it started from.
   let atMinimumUnchanged = false;
+  // The normal matrix and dead-column floors of the last cycle's Jacobian,
+  // while the fit still stands at the point they were computed at (null once a
+  // step is accepted). A fit that ends with no step accepted takes its
+  // covariance from them: the Jacobian there is the one the cycle evaluated.
+  let currentPointJacobian: { readonly jtj: Matrix; readonly floors: number[] } | null = null;
 
   for (let iter = 0; iter < opts.maxIterations; iter++) {
     const r = weightedResiduals(problem.observations, current.yCalc, problem.weights);
@@ -798,6 +844,7 @@ function* refineCore(
     // garbage shift, even when EVERY free column is dead) — and reported via
     // `singularParameterIds`.
     const floors = deadColumnFloors(plan, n, current.yCalc, problem.weights);
+    currentPointJacobian = { jtj, floors };
     const { scales: sc, dead } = preconditionScales(jtj, floors);
     const A: Matrix = jtj.map((row, i) =>
       row.map((v, j) => (dead[i]! || dead[j]! ? 0 : v / (sc[i]! * sc[j]!))),
@@ -862,6 +909,7 @@ function* refineCore(
         lastStep = trial.map((v, j) => v - freeValues[j]!);
         freeValues = trial;
         current = trialEval;
+        currentPointJacobian = null;
         lambda = Math.max(lambda / 3, 1e-12);
         stepAccepted = true;
       } else {
@@ -929,10 +977,23 @@ function* refineCore(
   const esd: Record<string, number> = {};
   const reducedChi = current.chi / dof;
   const finalResiduals = weightedResiduals(problem.observations, current.yCalc, problem.weights);
-  const { sets: finalSets, plan: finalPlan } = jacobianPlan(problem, freeParams, freeValues, yield* analyticAt(freeValues), opts.differenceSteps);
-  const finalJacobian = assembleJacobian(problem, finalPlan, n, current.yCalc, (yield finalSets) as Float64Array[]);
-  const { jtj: finalJtj } = normalEquations(finalJacobian, finalResiduals);
-  const finalFloors = deadColumnFloors(finalPlan, n, current.yCalc, problem.weights);
+  // The Jacobian at the final point. When the last cycle accepted no step the
+  // fit still stands where that cycle's Jacobian was evaluated: the same
+  // values, the same baseline, the same evaluations. Evaluating it again
+  // would return the same normal matrix and floors, at the cost of a whole
+  // Jacobian (a fit run again at its minimum is little else).
+  let finalJtj: Matrix;
+  let finalFloors: number[];
+  const standing: { readonly jtj: Matrix; readonly floors: number[] } | null = currentPointJacobian;
+  if (standing) {
+    finalJtj = standing.jtj;
+    finalFloors = standing.floors;
+  } else {
+    const { sets: finalSets, plan: finalPlan } = jacobianPlan(problem, freeParams, freeValues, yield* analyticAt(freeValues), opts.differenceSteps);
+    const finalJacobian = assembleJacobian(problem, finalPlan, n, current.yCalc, (yield finalSets) as Float64Array[]);
+    finalJtj = normalEquations(finalJacobian, finalResiduals).jtj;
+    finalFloors = deadColumnFloors(finalPlan, n, current.yCalc, problem.weights);
+  }
   const { covarianceBase, diagnostics: covDiagnostics } = normalizedPseudoInverse(
     finalJtj,
     opts.svdTolerance ?? 1e-6,
@@ -1025,7 +1086,7 @@ function* refineCore(
 
   const finalValues = valuesRecord(problem.parameters, freeIds, freeValues);
 
-  return {
+  return recordResultYCalc({
     status,
     parameters: finalValues,
     esd,
@@ -1036,7 +1097,7 @@ function* refineCore(
     message: `${status} after ${history.length} iteration(s)${atMinimumUnchanged ? ", no change: already at the minimum" : ""}${
       diagnostics.svdZeroCount > 0 ? `; SVD dropped ${diagnostics.svdZeroCount} near-null direction(s)` : ""
     }${outsideDomain > 0 ? `; ${outsideDomain} trial step(s) rejected outside the model's domain (${outsideDomainReason})` : ""}`,
-  };
+  }, current.yCalc.slice(0, dataLength));
 }
 
 /** Synchronous driver: every yielded batch is evaluated serially in-process. */

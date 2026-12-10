@@ -104,6 +104,19 @@ release fixes bugs.
   publication figure itself: the file is for a separate plotter. The CSV
   export is unchanged.
 
+- **A benchmark of the PDF model on long fit windows.**
+  `node scripts/pdf-large-r-bench.mjs` times, on one thread, the GaTa₄Se₈
+  demo's model with Q_broad = 0.015 Å⁻¹ on fit windows to 25, 50, 75 and
+  100 Å: the pair list, one G(r), one termination, one analytic pass (11
+  columns), and refinements of the scale and the cell length. `--pool` adds
+  MCP's `refine_pdf` on the worker threads. The demo's data stop at 30 Å, so
+  the observations are the model's own curve with a fixed ripple added. Every
+  result is hashed, so two builds that print the same hashes computed the same
+  numbers bit for bit, and `--src <dir>` bundles it against another
+  checkout's code, so one harness times every commit. It measures the plan in
+  `docs/plans/PDF_LARGE_R_PERFORMANCE.md`; the numbers are in
+  `docs/reports/2026-12-09-pdf-large-r-performance.md`.
+
 ### Changed
 
 - **The intensity axis follows data that sit on an offset.** The powder
@@ -121,6 +134,63 @@ release fixes bugs.
   intensity axis scales to data smaller than 1. A signed axis (G(r)) does the
   same for data far from zero on either side. Display only: no value, weight
   or R factor changes.
+
+- **MCP's `refine_pdf` splits a single-phase fit across its worker threads, as
+  the app does, and a split pool may take up to 16 workers.** MCP's pool held a
+  whole copy of the problem per worker, so only the finite-difference points
+  of a Jacobian ran on workers: the start, every trial step and the analytic
+  columns ran on the main thread. A single-phase PDF problem is now split by
+  model-grid block there too, each worker holding only the pairs its block
+  sees, with every evaluation, the analytic pass and the termination on all
+  the workers; the staged sequence (`staged: true`) runs on the same pool
+  where it ran on one thread. `refine_pdf_boxcar` and `sample_posterior` on a
+  single-phase PDF take the same pool. In the app and in MCP a pool that
+  splits this way uses up to 16 workers (the cores less one) where 6 was the
+  limit; multi-phase, magnetic and powder fits keep whole copies and stay at
+  6. Every result is bit-identical to the serial fit's.
+
+- **A PDF fit's termination is summed by the pool's workers, not on the
+  page's thread.** In the split pool (a single-phase PDF fit in the app) the
+  workers computed the model curve and the page's thread then convolved every
+  curve and every analytic column with the termination kernel: 0.1 s a curve
+  on a 100 Å window of the GaTa₄Se₈ model, 1.2 s for a Jacobian of 11 analytic
+  columns, with the page frozen meanwhile. Each row of that sum is independent
+  of the others, so the workers now share the rows of every curve and the
+  page's thread only joins them. The sum is the same products in the same
+  order (`bandLimitWindow`), so every result is bit-identical. It also skips
+  the rows of the two margins, which the fit never reads (2–10 % of the rows).
+  A termination too small to be worth the trip (a single curve on a short
+  window) stays on the driver. The sampled kernel is kept between calls.
+
+- **A fit that ends without a step no longer evaluates its Jacobian twice,
+  and a fitted PDF is drawn without another model evaluation.** When the last
+  cycle accepts no step (a fit run again at its minimum, or one that stalls),
+  the fit still stands where that cycle's Jacobian was evaluated; the
+  covariance now comes from it. Evaluating it again returned the same matrix,
+  at the cost of every column's evaluations. The esds, correlations and every
+  other number are bit-identical. The engine also keeps the calculated curve
+  a refinement ended on, beside its result and never in it (`yCalcOfResult`):
+  a result is saved in project files, which hold no curve. The PDF page draws
+  a single-phase fit from that curve while it stands exactly where the fit
+  ended (same structure, data, window and every row's value), and MCP's
+  `refine_pdf` reports it as its residual; before, each evaluated the whole
+  model once more after the fit, the page on its own thread. On the GaTa₄Se₈
+  model to 75 Å that evaluation is 5 s. A page edited since the fit, a
+  multi-phase or magnetic page, a multi-start's result and a reopened project
+  compute the curve as before.
+
+- **The PDF scale's column of the Jacobian costs no pair sum.** G(r) is the
+  scale times a curve the scale does not enter, and every cycle evaluated the
+  whole pair sum again at scale + h only to multiply it. The PDF problem now
+  keeps that curve from the last point it evaluated; a point that differs by
+  `pdfScale` alone is the kept curve times the new scale, the same product on
+  the same numbers, so every result is bit-identical. A multi-phase problem
+  keeps one curve per phase, so a step that moves one phase no longer sums
+  the others. The engine evaluates the linear parameters' points first in each
+  Jacobian, so this holds wherever `pdfScale` stands in the parameter list
+  (an MCP caller's own order). With the scale and the cell free, a cycle on
+  the GaTa₄Se₈ model is 3 evaluations where it was 4
+  (`docs/reports/2026-12-09-pdf-large-r-performance.md`).
 
 ## [0.6.0] — 2026-12-10
 
