@@ -18,7 +18,7 @@ import { structureTable } from "@/agent/structureTable";
 import { bondsOf, cellOf, historyView, matchIds, occupancyConstraintsView, parameterSummary, pct, sig, siteSumNotes, type LiveToolHost } from "@/agent/liveCommon";
 import { change, freePlan, goToPlan, nothing, refinePlan, resetPlan, type Plans } from "@/agent/pages/plans";
 import { boxShell, boxcarStepIndex, boxcarWindows, followBond, type BoxcarRun } from "@/core/workflow/pdfBoxcar";
-import { XI_DEFAULT_STEP, correlationLengthOfFit, withDataSigma } from "@/core/workflow/pdfCorrelationLength";
+import { XI_DEFAULT_STEP, correlationLengthOfFit, qdampRowOf, withDataSigma } from "@/core/workflow/pdfCorrelationLength";
 import { parametersChangedSince } from "@/core/diagnostics/validationChecks";
 import type { RefinementResult } from "@/core/refinement/types";
 import type { ReportCheck } from "@/core/export/report";
@@ -241,8 +241,9 @@ function correlationLengthView(input: Input, s: PdfLiveState, port: PdfAgentPort
     step: input.step ?? XI_DEFAULT_STEP,
   };
   const edited = s.result !== null && parametersChangedSince(s.result, s.parameters);
+  const qdamp = qdampRowOf(s.parameters);
   const view = correlationLengthOfFit(
-    { curves: withDataSigma(s.curves, s.pattern), fitRange: s.fitRange, refined: s.result !== null, edited },
+    { curves: withDataSigma(s.curves, s.pattern), fitRange: s.fitRange, refined: s.result !== null, edited, ...(qdamp ? { qdamp } : {}) },
     { ...plan, ...(s.pattern.qmax !== undefined ? { qmax: s.pattern.qmax } : {}) },
   );
   if (view.blocked) throw new Error(view.blocked);
@@ -255,13 +256,20 @@ function correlationLengthView(input: Input, s: PdfLiveState, port: PdfAgentPort
     plan: { width: plan.width, step: plan.step, range: [sig(plan.range.min, 4), sig(plan.range.max, 4)], boxes: e.boxes.length },
     boxes: e.boxes.map((b) => ({ r: [sig(b.min, 4), sig(b.max, 4)], rb: sig(b.center, 4), integral: sig(b.integral, 4), ...(b.esd !== undefined ? { esd: sig(b.esd, 2) } : {}), signal: sig(b.signal, 4) })),
     errorBars: e.errorBars,
+    envelope: { qdamp: e.envelope.qdamp, ...(e.envelope.alone !== null ? { alone: sig(e.envelope.alone, 3) } : {}), line: e.envelope.line },
+    ...(e.plain ? { plain: { xi: sig(e.plain.xi, 4), esd: sig(e.plain.esd, 2), unit: "Å" } } : {}),
     ...(e.signal ? { signal: { xi: sig(e.signal.xi, 4), esd: sig(e.signal.esd, 2), unit: "Å" } } : {}),
     ...(f
-      ? { xi: { value: sig(f.xi, 4), esd: sig(f.esd.xi, 2), unit: "Å" }, a: { value: sig(f.amplitude, 4), esd: sig(f.esd.amplitude, 2) }, bk: { value: sig(f.floor, 4), esd: sig(f.esd.floor, 2) } }
+      ? {
+          xi: { value: sig(f.xi, 4), esd: sig(f.esd.xi, 2), unit: "Å" },
+          a: { value: sig(f.amplitude, 4), esd: sig(f.esd.amplitude, 2) },
+          ...(f.envelope ? { c: { value: sig(f.envelope.damped, 4), esd: sig(f.envelope.dampedEsd, 2) } } : {}),
+          bk: { value: sig(f.floor, 4), esd: sig(f.esd.floor, 2) },
+        }
       : { issue: e.issue }),
     ...(view.notes.length || e.warnings.length ? { warnings: [...view.notes, ...e.warnings] } : {}),
     reading:
-      "Each box's `integral` is ∫|G_obs − G_calc| dr (Å⁻¹) of the fit on screen over that box; y = a·exp(−r_b/ξ) + bk is fitted to them against the box center r_b. Where the local structure departs from the average model, the misfit is large at low r and falls to the floor bk as r passes the distance over which the departure is correlated: ξ is that length. It is the decay length of the average model's misfit, not a refined parameter of a model of the distortion — say so when you quote it, with the box plan. Read ξ only where no warning says the misfit had not levelled off inside the range. The esd is that of an unweighted fit to box integrals that share points when step < width, so it understates the uncertainty. Each box's `signal` is ∫|G_obs| dr, and `signal.xi` the same decay fitted to those: the data's own amplitude falls with r too (the Q_damp envelope, the peak broadening), so a misfit ξ not clearly shorter than it may be the fading signal, not a local structure — a warning says so. The report now carries ξ, read from the fit as it stands when the report is written.",
+      "Each box's `integral` is ∫|G_obs − G_calc| dr (Å⁻¹) of the fit on screen over that box. With the fit's Q_damp (`envelope.qdamp`), the instrument's envelope E(r) = exp(−(Q_damp·r)²/2) is inside the model: y = ⟨E(r)·(a·exp(−r/ξ) + c)⟩_box + bk, where a·exp(−r/ξ) is the local departure, c the average model's own misfit (both damped by E, as the data and the model are) and bk the noise floor (not damped). Without Q_damp it is y = a·exp(−r_b/ξ) + bk, which reads the instrument's own damping as part of ξ. Where the local structure departs from the average model, the misfit is large at low r and falls as r passes the distance over which the departure is correlated: ξ is that length, past the instrument. `plain` is the decay without the envelope on the same boxes, and `envelope.alone` the ξ the envelope by itself reads as: a plain ξ near it is the instrument, not a local structure. ξ is the decay length of the average model's misfit, not a refined parameter of a model of the distortion — say so when you quote it, with the box plan and Q_damp. Q_damp must be a standard's calibration, held: a warning says when the fit refines it. Read ξ only where no warning says the misfit had not levelled off inside the range. The esd is that of an unweighted fit to box integrals that share points when step < width, so it understates the uncertainty. Each box's `signal` is ∫|G_obs| dr, and `signal.xi` the same decay (with the same envelope) fitted to those: past the envelope the signal still falls with the peak broadening, so a misfit ξ not clearly shorter than it may be the fading signal — a warning says so. The report carries ξ, read from the fit as it stands when the report is written.",
   };
 }
 

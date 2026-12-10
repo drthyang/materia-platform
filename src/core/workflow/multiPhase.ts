@@ -106,7 +106,7 @@ export function buildMultiPhasePowderProblem(
     for (const b of phaseBuilders) {
       const applied = applyParameters(b.phase.structure, b.phaseBindings, resolved);
       if (b === first) widthGuard(applied);
-      allPeaks.push(...b.peaksFor(applied, resolved));
+      for (const p of b.peaksFor(applied, resolved)) allPeaks.push(p);
       if (applied.background.length) background = applied.background;
     }
     const yCalc = synthesizePattern(xValues, allPeaks, synthesisOptions(profile, background));

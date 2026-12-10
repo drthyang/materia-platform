@@ -235,15 +235,28 @@ Practical rules:
   not bias ξ. Read ξ only when the misfit levels off well inside the range
   (ξ under about a third of the box centres' span) and ξ spans several steps.
   Overlapping boxes share points, so the unweighted fit's esd understates the
-  uncertainty. Part of the decay is not structural: the Q_damp envelope and
-  the peak broadening damp the whole signal with r, the misfit with it. So ξ
-  is the decay length of the misfit, best compared between fits of the same
-  data on the same instrument. Check it against the signal's own decay: the
-  same fit to each box's ∫|G_obs| dr gives ξ_signal, and a misfit ξ not
-  clearly shorter (by two combined esds) may be the fading signal, not a local
-  structure. MATERIA warns then. On the CoFeSn 100 K fit the signal falls over
-  25 Å and the misfit over 26–27 Å; the misfit relative to the signal (a
-  per-box Rw) does not fall with r there.
+  uncertainty. Part of the decay is not structural: the Q_damp envelope
+  E(r) = exp(−(Q_damp·r)²/2) and the peak broadening damp the whole signal
+  with r, the misfit with it. The envelope belongs inside the fitted model,
+  y(r_b) = ⟨E(r)·(a·exp(−r/ξ) + c)⟩_box + bk: a·exp(−r/ξ) the local
+  departure, c the average model's own misfit (both carry E, as the data and
+  the model do), bk the noise floor (E does not damp noise). Dividing ΔG by E
+  instead multiplies the noise by 1/E, which reaches ~10³ by r = 3.7/Q_damp.
+  A misfit that is a fixed share of the damped signal then gives a = 0, no
+  ξ, where the plain a·exp(−r_b/ξ) + bk reads E's fall as a ξ (its value
+  depends on Q_damp and the range; MATERIA reports it for the boxes at
+  hand). Q_damp must be the instrument's, from a
+  standard and held: refined against the sample it can take up the very
+  decay ξ measures. MATERIA fits the envelope with the fit's Q_damp, and
+  reports the plain ξ and the envelope's own ξ on the same boxes beside it.
+  The peak broadening (Qbroad, δ1, δ2) is not in E, so ξ is still the decay
+  length of the misfit, best compared between fits of the same data on the
+  same instrument. Check it against the signal's own decay: the same fit
+  (with the same envelope) to each box's ∫|G_obs| dr gives ξ_signal, and a
+  misfit ξ not clearly shorter (by two combined esds) may be the fading
+  signal, not a local structure. MATERIA warns then. On the CoFeSn 100 K
+  fit the signal falls over 25 Å and the misfit over 26–27 Å; the misfit
+  relative to the signal (a per-box Rw) does not fall with r there.
   Error bars on a box integral: the data's σ(G) summed over the box's N
   points, enlarged √(N/N_ind) for correlation (N_ind = width·Qmax/π, the
   Nyquist count): σ_box = Δr·√(Σσ²)·√(N/N_ind). It treats the box as N_ind

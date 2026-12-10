@@ -53,6 +53,8 @@ export interface WorkbenchExports {
   scInt?: () => void;
   /** Observed/calculated curves as CSV (powder, PDF). */
   csv?: () => void;
+  /** The fit for an outside plotting program, as one JSON file (powder; `core/export/plotData.ts`, docs/PLOT_DATA_FORMAT.md). */
+  plotData?: () => void;
   /** Self-contained HTML report of the study (every technique; `core/export/report.ts`). */
   report?: () => void;
   /** Model + data + build script as a FullProf bundle (.zip). */
