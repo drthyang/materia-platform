@@ -47,6 +47,7 @@ import { formulaText, spaceGroupText } from "@/core/export/reportTypeset";
 import { parametersChangedSince, type ValidationVerdict } from "@/core/diagnostics/validationChecks";
 import type { RefinementAssessment } from "@/core/diagnostics/assessment";
 import type { PowderJudgment } from "@/app/reportJudgment";
+import type { PowderAgreementSet } from "@/core/diagnostics/powderValidation";
 import type { FigureCurves, FigureTickRow, FobsFcalcPoint } from "@/core/export/reportFigures";
 import type { Session } from "@/app/powderSession";
 import { APP_VERSION } from "@/app/constants";
@@ -394,6 +395,8 @@ export function powderReportInput(o: {
   readonly instrumentLoaded: boolean;
   /** Agreement over the plotted pattern (fractions). */
   readonly wR: number;
+  /** R_wp′ and the share above the background, over wR's points (app/powderPage.ts pageAgreement). */
+  readonly agreement?: Pick<PowderAgreementSet, "rwpBkg" | "netToTotal">;
   readonly rExp: number | null;
   readonly gof: number | null;
   /** The figure, in the display unit the user is looking at. */
@@ -448,8 +451,12 @@ export function powderReportInput(o: {
     ? [{ label: "Instrument bank", value: coverage.startingPoint ? startingPointWarning(coverage.uncovered).report : holdNote(coverage.uncovered).line }]
     : [];
 
+  // wR with the background subtracted, over the same points: a background far above the peaks lowers wR, not this.
+  const rwpBkg = o.agreement?.rwpBkg;
+  const rwpBkgHint = "wR's misfit over Σ w (y_obs − y_bkg)², the intensity above the background";
   const stats: ReportStat[] = [
     { label: "wR", value: pct(o.wR), hint: "Weighted profile R over the fit window, w = 1/σ²" },
+    ...(rwpBkg !== undefined ? [{ label: "Rwp′", value: pct(rwpBkg), hint: rwpBkgHint }] : []),
     ...(o.rExp !== null ? [{ label: "R exp", value: pct(o.rExp), hint: "Expected R: the statistical floor √((N − P) / Σ w y²)" }] : []),
     ...(o.gof !== null ? [{ label: "GoF (S)", value: num(o.gof, 2), hint: "S = wR / R_exp; reduced χ² = S²" }] : []),
     { label: "Points", value: String(o.pointsInWindow), hint: "Data points inside the fit window" },
@@ -487,6 +494,7 @@ export function powderReportInput(o: {
   const curvesHint = fromCurves ? " (of the curves shown: no refinement in this session)" : "";
   const indices: ReportIndex[] = [
     { symbol: "R_wp", value: pct(o.wR), hint: "Weighted profile R over the fit window, w = 1/σ²" },
+    ...(rwpBkg !== undefined ? [{ symbol: "R_wp^′", value: pct(rwpBkg), hint: rwpBkgHint }] : []),
     ...(rExp !== null ? [{ symbol: "R_exp", value: pct(rExp), hint: `Expected R: the statistical floor √((N − P) / Σ w y²)${curvesHint}` }] : []),
     ...(gof !== null ? [{ symbol: "χ^2", value: num(gof * gof, 2), hint: `Reduced χ² = GoF²${curvesHint}` }, { symbol: "GoF", value: num(gof, 2), hint: `GoF = R_wp / R_exp (GSAS-II's GoF)${curvesHint}` }] : []),
     countIndex(o.pointsInWindow, "point"),
@@ -497,7 +505,7 @@ export function powderReportInput(o: {
         const facts = {
           subject: subjectOf(o.refinedPhases),
           against: `${dataPhrase(pattern.radiation)}${inst && o.instrumentLoaded ? ` from ${inst}` : ""}`,
-          free, points: o.pointsInWindow, rwp: o.wR, rexp: rExp, gof, result, parameters: params,
+          free, points: o.pointsInWindow, rwp: o.wR, rwpBkg, netToTotal: o.agreement?.netToTotal, rexp: rExp, gof, result, parameters: params,
           acceptance: o.judgment.acceptance, headlineCause: o.judgment.headlineCause, causes: o.judgment.causes, restraints: o.judgment.restraints,
           magnetic: magnetic.section ? primes(magnetic.sentence, magnetic.section.group.symbol) : undefined,
         };
@@ -508,11 +516,15 @@ export function powderReportInput(o: {
     `Rietveld refinement of ${structure.name || structure.id}${structure.spaceGroup.hermannMauguin ? ` (${structure.spaceGroup.hermannMauguin})` : ""}` +
     `${multi ? ` with ${session.extraPhases.length} additional phase${session.extraPhases.length === 1 ? "" : "s"}` : ""}` +
     ` against ${probeInSentence(pattern.radiation)} data${inst && o.instrumentLoaded ? ` from ${inst}` : ""}: ` +
-    `wR = ${pct(o.wR)}${o.gof !== null ? ` (S = ${num(o.gof, 2)})` : ""} with ${free} free parameter${free === 1 ? "" : "s"} over ${o.pointsInWindow} points. ` +
+    `wR = ${pct(o.wR)}${(() => {
+      const beside = [rwpBkg !== undefined ? `Rwp′ = ${pct(rwpBkg)}` : "", o.gof !== null ? `S = ${num(o.gof, 2)}` : ""].filter(Boolean);
+      return beside.length ? ` (${beside.join(", ")})` : "";
+    })()} with ${free} free parameter${free === 1 ? "" : "s"} over ${o.pointsInWindow} points. ` +
     magnetic.summary;
 
   const notes = [
     "wR = √(Σ w (y_obs − y_calc)² / Σ w y_obs²) with w = 1/σ² over the fit window; R_exp = √((N − P) / Σ w y_obs²); S = wR / R_exp (GSAS-II's GoF; reduced χ² = S²).",
+    ...(rwpBkg !== undefined ? ["Rwp′ = √(Σ w (y_obs − y_calc)² / Σ w (y_obs − y_bkg)²) over the same points, y_bkg the background shown: a background or offset far above the peaks lowers wR, and leaves Rwp′ and S alone."] : []),
     `Background: ${backgroundLabel(session.powderProfile.backgroundType, session.backgroundTerms)}, refined with the model.`,
     `Peak shape: ${peakShapeLabel(session.powderProfile, params, o.bindings)}${pattern.xUnit === "tof" ? "; d = (TOF − zero) / difC." : "."}`,
     ...(magnetic.section

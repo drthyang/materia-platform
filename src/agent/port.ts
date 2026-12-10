@@ -24,6 +24,7 @@ import type { InstrumentConstants, InstrumentParameters } from "@/core/diffracti
 import type { LinearRestraint, ParameterBinding, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import type { EqualTieUpdate } from "@/core/refinement/constraints";
 import type { ZeroAdpChoice, ZeroAdpFix, ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
+import type { PowderAgreementSet } from "@/core/diagnostics/powderValidation";
 import type { SampleResult } from "@/core/refinement/bayes/sampler";
 import type { PowderProfile } from "@/core/workflow/powder";
 import type { MagneticModel } from "@/core/magnetic/types";
@@ -62,6 +63,13 @@ export interface PowderLiveState {
   readonly viewOnly: boolean;
   /** Weighted profile R of the curves on screen (fraction), live. */
   readonly wR: number;
+  /**
+   * The same misfit over the intensity above the background on screen (R_wp′)
+   * and the share of wR's denominator above it, over wR's points and weights
+   * (app/powderPage.ts pageAgreement): what the header shows beside wR.
+   * Absent without a background curve or a calculated pattern.
+   */
+  readonly agreement?: Pick<PowderAgreementSet, "rwpBkg" | "netToTotal">;
   readonly settings: {
     readonly backgroundTerms: number;
     readonly backgroundType: BackgroundType;

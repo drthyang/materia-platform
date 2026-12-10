@@ -794,6 +794,14 @@ current.
   prefix (`pos_*`) matches every phase's rows of a multi-phase model.
 - **Multi-phase:** after a refinement, `get_state` gives `phaseFractions`, each
   phase's weight fraction (Hill–Howard) with its esd and the basis it rests on.
+- **wR on a high background.** Beside `wR`, the powder page's `get_state`
+  gives `rwpBackgroundSubtracted`: Rwp′, the same misfit over the intensity
+  above the background on screen, as the plot's header shows it (`{{RwpBkg}}`
+  in a reply). Where the background carries wR's denominator (Rwp′ more than
+  ten times wR), `get_state` and `assess_refinement` add `wRBelowBackground`,
+  which says wR is low because of the background and to read Rwp′ and the GoF,
+  and the report's checks carry the same line. The verdict is the GoF's
+  either way.
 - **On the PDF page** `assess_refinement` judges convergence, correlations,
   bounds and physical values, without the GoF verdict or the Bragg-peak
   residual scan.

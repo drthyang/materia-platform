@@ -22,7 +22,7 @@ import type { SampleOptions, SampleResult } from "@/core/refinement/bayes/sample
 import { magneticHandle } from "@/testSupport/magneticHeadless";
 import { ComputeClient } from "@/workers/computeClient";
 import {
-  extentOf, hasTensorAdp, observationsIn, pageAxis, posteriorRun, powderFit, powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR,
+  extentOf, hasTensorAdp, observationsIn, pageAgreement, pageAxis, posteriorRun, powderFit, powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR,
   withAnisotropicAdp, withAntisitePair, withBackgroundTerms, withBackgroundType, withCorrections, withFit as withPowderFit, withFixed, withInstrumentConstants,
   withMustrain, withParameterTies, withPhase, withReset, withSiteTies, withZeroAdpApplied, zeroAdpOf, changed, specInstrumentOf, type FitWindow, type PowderCompute, type PowderPage, type PowderPageModel,
 } from "@/app/powderPage";
@@ -106,6 +106,8 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
       busy: false,
       viewOnly: s.pattern.xUnit === "tof" && s.powderProfile.shape !== "tof",
       wR: weightedR(s, curves, window),
+      // R_wp′ and the background's share, as the app's page gives them beside wR.
+      ...(limit ? {} : { agreement: pageAgreement(s, curves, window) }),
       settings: {
         backgroundTerms: s.backgroundTerms,
         backgroundType: s.powderProfile.backgroundType ?? "chebyshev",
@@ -229,6 +231,7 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
         instrument: held.instrument,
         instrumentLoaded: true,
         wR: st.wR,
+        ...(st.agreement ? { agreement: st.agreement } : {}),
         rExp: result?.agreement.rExpected ?? null,
         gof: result?.agreement.goodnessOfFit ?? null,
         curves: { x: st.curves.x, yObs: st.curves.yObs, yCalc: st.curves.yCalc, diff: st.curves.yObs.map((o, i) => o - st.curves.yCalc[i]!) },

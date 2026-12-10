@@ -727,12 +727,47 @@ R_exp = √[(N − P) / Σ w·y_o²]    GoF = R_wp/R_exp        χ²_red = GoF²
 χ² = Σ w(y_o − y_c)²             esd_j = √(C_jj·χ²_red)
 ```
 
+With the background y_b subtracted in the denominators (the numerators are
+those above):
+
+```
+R_p′ = Σ|y_o − y_c| / Σ|y_o − y_b|      R_wp′ = √[Σ w(y_o − y_c)² / Σ w(y_o − y_b)²]
+R_exp′ = √[(N − P) / Σ w(y_o − y_b)²]   R_wp′/R_exp′ = GoF
+(R_wp/R_wp′)² = Σ w(y_o − y_b)² / Σ w·y_o²
+```
+
+- A constant offset B under the pattern grows Σ w·y_o² as B² and leaves
+  Σ w(y_o − y_b)² alone: for the same misfit R_wp falls as 1/B, and R_wp′ and
+  the GoF do not move. A calculated pattern with no peaks at all (y_c = y_b)
+  has R_wp′ = 1 and R_wp = √[Σ w(y_o − y_b)² / Σ w·y_o²].
+- The page shows R_wp′ beside wR. Where (R_wp/R_wp′)² is below 0.01
+  (`OFFSET_DOMINATED`: wR under a tenth of R_wp′) it says that wR is low
+  because of the background, and to read R_wp′ and the GoF.
+- Code: `core/diagnostics/powderValidation.ts` `powderAgreement` (the one
+  place the primed forms are written), `offsetDominated`, `offsetNote`;
+  `app/powderPage.ts` `pageAgreement` (the page's points and weights, handed
+  to `powderAgreement`). The Copilot (`agent/powderTools.ts`) and the report
+  (`app/reportInputs.ts`, `core/export/reportResult.ts`) read the page's
+  figures; the report's "a pattern with no peaks would give R_wp = …" is
+  √[Σ w(y_o − y_b)² / Σ w·y_o²].
+- y_b is the background curve on screen: the refined background, or before a
+  refinement the estimate the page seeds from the data's lower envelope.
+- Reference: Young, The Rietveld Method (1993), Ch. 1; Toby, Powder Diffr. 21
+  (2006) 67.
+- Test: `core/diagnostics/powderValidation.test.ts` ("an offset under the
+  peaks": a peak on a constant background with the calculated peak short by a
+  known fraction e, where R_wp′ = e and R_wp has a closed form);
+  `app/pageAgreement.test.ts`; `agent/offsetBackground.test.ts` (the Copilot
+  and the report on peaks of 1 on 100; with the scale at 0 the page's wR is
+  the √share the report quotes).
+
 - Code: `core/refinement/factors.ts` `computeAgreementFactors`, `chiSquared`;
   `core/refinement/engine.ts` `esdsFrom`.
 - N counts the points with a positive weight.
 - Reference: Toby, Powder Diffr. 21 (2006) 67.
 - Copies: `app/powderPage.ts` `weightedR` and `curvesGoodnessOfFit` (the page,
-  over its own window); `core/diagnostics/powderValidation.ts`;
+  over its own window); `core/diagnostics/powderValidation.ts`
+  `powderAgreement`;
   `core/workflow/nextParameters.ts`. See
   [§16](#16-equations-written-more-than-once).
 - Test: `core/refinement/factors.test.ts`.
@@ -793,7 +828,7 @@ arithmetic order differs would change the last bit of a result.
 | Interpolation points X_j (2 places) | `core/diffraction/background.ts` `interpAnchors` | `core/export/bundle.ts` `powderExtras` (in log mode not an exact copy: the end points are computed, not set to x_min and x_max) |
 | Caglioti curve (2 places) | `core/diffraction/profile.ts` `cagliotiFwhm` | `core/workflow/leBail.ts` `cwWidth` |
 | PDF pair term (3 places) | `core/pdf/forwardModel.ts` `computeGofR` (hot) | `core/pdf/partials.ts` `computePartialsGofR`; `core/pdf/gradients.ts` |
-| R_wp, R_exp, GoF (4 places) | `core/refinement/factors.ts` `computeAgreementFactors` | `app/powderPage.ts` `weightedR`, `curvesGoodnessOfFit`; `core/diagnostics/powderValidation.ts` `powderValidation` (R, R_wp, R_exp again, and their background-subtracted forms); `core/workflow/nextParameters.ts` `rankNextParameterGroups` (R_wp from χ²) |
+| R_wp, R_exp, GoF (4 places) | `core/refinement/factors.ts` `computeAgreementFactors` | `app/powderPage.ts` `weightedR`, `curvesGoodnessOfFit`; `core/diagnostics/powderValidation.ts` `powderAgreement` (R, R_wp, R_exp again; their background-subtracted forms are written here alone, and `app/powderPage.ts` `pageAgreement` and `powderValidation` call it); `core/workflow/nextParameters.ts` `rankNextParameterGroups` (R_wp from χ²) |
 | D = 18000·K·λ/(π·X) (2 places) | `core/diffraction/microstructure.ts` `extractSizeStrain` | `core/diffraction/anisoSize.ts` `uniaxialSizeDimensions` |
 | 2√(2 ln 2) (several) | `core/diffraction/profile.ts` `FWHM_PER_SIGMA` | `core/diffraction/anisoStrain.ts` `SQRT_8LN2`; the rounded 2.3548 in `core/workflow/powder.ts` (support widths only) and `core/export/gsas2.ts` |
 
