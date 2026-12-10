@@ -20,6 +20,20 @@ release fixes bugs.
   magnetic page's pattern and S(Q) (`docs/USER_GUIDE.md`, "Zoom, pan and the
   cursor readout").
 
+- **Export ▾ → Plot data (.json) on the powder page: the fit for a plotting
+  program, in one file.** It holds the observed, calculated, background and
+  difference curves with σ and each point's d-spacing, the fit range (in the
+  data's unit and in d) with a flag on every point the fit counts, wR, R_exp
+  and the goodness of fit, and for each phase its space group, refined cell
+  and reflections: h k l, d, the position on the data's axis, and the
+  calculated and observed intensities, to pick which lines to label. The
+  magnetic reflections are a row of their own. Positions are in the data's
+  own unit, whatever the plot's axis is switched to. The format is
+  `materia-plot-data` version 1, written down in
+  [docs/PLOT_DATA_FORMAT.md](docs/PLOT_DATA_FORMAT.md). MATERIA draws no
+  publication figure itself: the file is for a separate plotter. The CSV
+  export is unchanged.
+
 ### Changed
 
 - **The intensity axis follows data that sit on an offset.** The powder
