@@ -106,12 +106,9 @@ export function WorkbenchHeader({ steps, active, onStep, version, exports, techn
               WORKBENCH
             </span>
           </div>
-          {/* The meta pills on a two-by-two grid, as tall as the brand mark:
-              the build and the GPU on the first row, memory under the build,
-              so the memory pill adds no width to the row (from 1440px the
-              current step's label needs it), and the two stacked pills share
-              their column's width. Where the header has two rows (≤1100px)
-              the grid dissolves and the memory pill goes (workbench.css). */}
+          {/* The meta pills, the build and the GPU, side by side. Where the
+              header has two rows (≤1100px) the grid dissolves (workbench.css).
+              The memory pill is in the footer's left corner (App.tsx). */}
           <div className="wb-header-pills" style={metaPills}>
             {/* One meta pill, not three: the release state and the version are
                 the same fact about this build, so they share a chip instead of
@@ -122,7 +119,6 @@ export function WorkbenchHeader({ steps, active, onStep, version, exports, techn
               <span className="wb-version-chip" style={betaVersion}>{version}</span>
             </span>
             <GpuBadge {...(gpu ? { control: gpu } : {})} />
-            <MemoryBadge />
           </div>
         </div>
       </div>
@@ -272,8 +268,8 @@ function useMemoryReading(): MemoryReading | null {
   return reading;
 }
 
-/** The memory pill, live; nothing in a browser that reports no memory (Safari, Firefox). */
-function MemoryBadge(): JSX.Element | null {
+/** The memory pill, live, for the footer's left corner; nothing in a browser that reports no memory (Safari, Firefox). */
+export function MemoryBadge(): JSX.Element | null {
   const reading = useMemoryReading();
   return reading ? <MemoryPill reading={reading} /> : null;
 }
@@ -833,11 +829,7 @@ const metaPill: CSSProperties = {
   whiteSpace: "nowrap",
 };
 
-/**
- * The meta pills' grid: two columns, filled row by row (build, GPU, then
- * memory under the build). A grid column is as wide as its widest pill and
- * stretches the others to it, so the build and memory pills match.
- */
+/** The meta pills' row: the build, then the GPU. */
 const metaPills: CSSProperties = {
   display: "grid",
   gridTemplateColumns: "auto auto",
@@ -849,7 +841,6 @@ const metaPills: CSSProperties = {
 
 const betaBadge: CSSProperties = {
   ...metaPill,
-  // Centred when the memory pill under it is the wider of the two.
   justifyContent: "center",
   color: color.noteInk,
   background: color.noteBg,

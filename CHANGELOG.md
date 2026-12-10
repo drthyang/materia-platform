@@ -9,8 +9,8 @@ release fixes bugs.
 
 ### Added
 
-- **The header shows the memory the app holds.** A pill under the build and
-  GPU pills gives the figure (`184 MB`) and a bar for its share of the
+- **The page shows the memory the app holds.** A pill in the footer's left
+  corner gives the figure (`184 MB`) and a bar for its share of the
   device's memory, as the browser reports it. The bar turns orange past half
   and the pill red past three quarters. In desktop Chrome it counts the page
   and the workers the fits run in, through
@@ -18,10 +18,9 @@ release fixes bugs.
   garbage collection, so the figure can be up to about 20 s old and may miss a
   fit that ends sooner. Where Chromium refuses that measurement, the pill
   counts the page's JavaScript heap alone and says "page". Safari and Firefox
-  report no memory, and the pill does not appear. It adds no width to the
-  header, so the current step's label keeps its room at 1440 and 1600 px. It
-  is hidden where the header takes two rows (1100 px and narrower), on a phone
-  held sideways, and on touch screens.
+  report no memory, and the pill does not appear. It takes nothing from the
+  header, and the footer stays 35 px tall. It shows at every width but a
+  phone's (under 560 px), where the footer holds the credits alone.
   The measurement needs a cross-origin-isolated page, so the app now sends
   `Cross-Origin-Opener-Policy: same-origin` and
   `Cross-Origin-Embedder-Policy: credentialless`. The dev and preview servers
@@ -115,6 +114,7 @@ release fixes bugs.
   went to a mixed state).
 
 ### Changed
+
 - **The loaded files are one compact strip (Rietveld, PDF, single crystal).**
   Once the files are loaded, the Structure, Data and Instrument cards become
   one row of 40px segments: each shows the card's label, a status dot, its
@@ -130,7 +130,6 @@ release fixes bugs.
   The Agent's focus outline lands on the segment. The start page keeps the full
   cards, and so do phones, in their sideways-scrolling row; between 560 and
   900 px the strip takes two rows.
-
 
 - **The Correlation length view folds its notes under one line (PDF).** The
   instrument's envelope, the plain-decay ξ, the error-bar line and the
