@@ -286,7 +286,7 @@ export function buildMagneticPowderProblem(
     const allPeaks: ProfilePeak[] = [...nuclear, ...magPeaks];
     for (const b of extraBuilders) {
       const appliedExtra = applyParameters(b.phase.structure, b.phaseBindings, resolved);
-      allPeaks.push(...b.peaksFor(appliedExtra, resolved));
+      for (const p of b.peaksFor(appliedExtra, resolved)) allPeaks.push(p);
     }
     const opts: ProfileOptions = {
       shape: profile.shape,
@@ -322,7 +322,7 @@ export function magneticPowderComponents(
   const nuclearPeaks: ProfilePeak[] = [...nuclear];
   for (const phase of extraPhases) {
     const appliedExtra = applyParameters(phase.structure, phaseBindingsFor(bindings, phase.id), resolved);
-    nuclearPeaks.push(...buildPeaks(pattern, appliedExtra, applyLorentz));
+    for (const p of buildPeaks(pattern, appliedExtra, applyLorentz)) nuclearPeaks.push(p);
   }
   const peakOpts: ProfileOptions = {
     shape: profile.shape,

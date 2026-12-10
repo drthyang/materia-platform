@@ -112,7 +112,7 @@ export function powderResidual(input: PowderResidualInput): { residual: PowderRe
   if (extent) {
     const [dMin, dMax] = [extent[0] * 0.99, extent[1] * 1.01];
     for (const ph of input.phases) {
-      reflections.push(...generateReflections(ph.cell, ph.spaceGroup, dMin, dMax, { absences: true }).map((r) => ({ d: r.d, hkl: `${r.h} ${r.k} ${r.l}`, phaseLabel: ph.name || ph.id })));
+      for (const r of generateReflections(ph.cell, ph.spaceGroup, dMin, dMax, { absences: true })) reflections.push({ d: r.d, hkl: `${r.h} ${r.k} ${r.l}`, phaseLabel: ph.name || ph.id });
     }
     // An applied magnetic model's lines are lines of the model too, where the
     // calculated pattern has its intensity: a residual on one is its misfit,
@@ -123,7 +123,7 @@ export function powderResidual(input: PowderResidualInput): { residual: PowderRe
     if (magnetic) {
       const parent = input.phases.find((ph) => ph.id === magnetic.structureId) ?? input.phases[0];
       if (parent) {
-        reflections.push(...magneticLines(parent, magnetic, dMin, dMax).map((r) => ({ d: r.d, hkl: satelliteLabel([r.h, r.k, r.l], magnetic.propagation[0] ?? [0, 0, 0]), phaseLabel: `${parent.name || parent.id} magnetic` })));
+        for (const r of magneticLines(parent, magnetic, dMin, dMax)) reflections.push({ d: r.d, hkl: satelliteLabel([r.h, r.k, r.l], magnetic.propagation[0] ?? [0, 0, 0]), phaseLabel: `${parent.name || parent.id} magnetic` });
       }
     }
   }

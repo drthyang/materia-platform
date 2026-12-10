@@ -357,7 +357,7 @@ export async function gpuMagneticValidation(
     const t1 = performance.now();
     const cpu = hkls.map(({ h, k, l }) => cpuIntensity(h, k, l));
     const cpuMs = performance.now() - t1;
-    const scale = Math.max(...cpu.map(Math.abs), 1e-30);
+    const scale = cpu.reduce((m, v) => Math.max(m, Math.abs(v)), 1e-30);
     let maxRel = 0;
     for (let i = 0; i < hkls.length; i++) maxRel = Math.max(maxRel, Math.abs(gpuOut![i]! - cpu[i]!) / scale);
     return { maxRelError: maxRel, nRefl: hkls.length, gpuMs, cpuMs };

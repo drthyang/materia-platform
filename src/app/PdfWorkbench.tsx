@@ -1044,7 +1044,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
       {/* `auto 1fr` hands the leftover height to the working row, the way the
           powder page's rows get it directly from `.wb-main`. */}
       <div style={{ display: step === 1 ? "none" : "grid", gap: space.gap, gridTemplateRows: "auto 1fr", gridTemplateColumns: "minmax(0, 1fr)", flex: 1, minHeight: 0 }}>
-      <SummaryCards cards={summaryCards} />
+      <SummaryCards cards={summaryCards} compact />
       <div className="wb-work2">
         <div data-agent-card="pattern" style={{ ...themeCard, padding: space.inset, display: "flex", flexDirection: "column", height: "100%" }}>
           {/* The title row: label, Rw, view tabs — the tabs sit here on every tab. */}

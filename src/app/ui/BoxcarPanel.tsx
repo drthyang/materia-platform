@@ -749,6 +749,8 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
   // The plan's own issue is on the plan line; the rest is said once, here.
   const problem = xi?.blocked ?? (planInfo.issue === null ? e?.issue ?? null : null);
   const cautions = [...(xi?.notes ?? []), ...(e?.warnings ?? [])];
+  // How ξ was read and its cautions fold under one line, so the plot keeps the room.
+  const [notesOpen, setNotesOpen] = useState(false);
   const onFit = Math.abs(planInfo.range.min - fitRange.min) < 1e-9 && Math.abs(planInfo.range.max - fitRange.max) < 1e-9;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10, height: "100%", minHeight: 0 }}>
@@ -878,20 +880,38 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
       ) : problem ? (
         <div role="alert" style={{ fontSize: fz.small, color: color.warnInk }}>⚠ {problem}</div>
       ) : null}
-      {/* What the model holds of the instrument, and what the plot's bars are: under the reading, before the cautions. */}
-      {e && e.boxes.length > 0 && !xi?.blocked && planInfo.issue === null ? (
-        <div style={{ fontSize: fz.micro, color: color.secondary, lineHeight: 1.45 }}>
-          {e.envelope.line}
-          {e.plain ? ` Without the envelope, the plain decay gives ξ = ${e.plain.xi.toPrecision(3)}${Number.isFinite(e.plain.esd) ? ` ± ${e.plain.esd.toPrecision(2)}` : ""} Å.` : ""}
-          <br />
-          {e.errorBars}
-        </div>
-      ) : null}
-      {cautions.length > 0 && !xi?.blocked && (
-        <ul style={{ margin: 0, paddingLeft: 18, fontSize: fz.small, color: color.noteInk, lineHeight: 1.45 }}>
-          {cautions.map((c) => <li key={c}>{c}</li>)}
-        </ul>
-      )}
+      {/* What the model holds of the instrument, what the plot's bars are, and the cautions: folded under one line, closed by default. */}
+      {(() => {
+        const showNotes = e !== null && e.boxes.length > 0 && !xi?.blocked && planInfo.issue === null;
+        const showCautions = cautions.length > 0 && !xi?.blocked;
+        if (!showNotes && !showCautions) return null;
+        const count = showCautions ? ` · ${cautions.length} caution${cautions.length === 1 ? "" : "s"}` : "";
+        return (
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: "0 0 auto" }}>
+            <button
+              style={{ ...disclosureBtn, alignSelf: "flex-start", color: showCautions ? color.noteInk : color.secondary }}
+              onClick={() => setNotesOpen((o) => !o)}
+              aria-expanded={notesOpen}
+              title={notesOpen ? "Fold the notes away" : "How ξ was read: the instrument's envelope, the error bars, and the cautions"}
+            >
+              {notesOpen ? "▾" : "▸"} notes{count}
+            </button>
+            {notesOpen && showNotes && e ? (
+              <div style={{ fontSize: fz.micro, color: color.secondary, lineHeight: 1.45 }}>
+                {e.envelope.line}
+                {e.plain ? ` Without the envelope, the plain decay gives ξ = ${e.plain.xi.toPrecision(3)}${Number.isFinite(e.plain.esd) ? ` ± ${e.plain.esd.toPrecision(2)}` : ""} Å.` : ""}
+                <br />
+                {e.errorBars}
+              </div>
+            ) : null}
+            {notesOpen && showCautions ? (
+              <ul style={{ margin: 0, paddingLeft: 18, fontSize: fz.small, color: color.noteInk, lineHeight: 1.45 }}>
+                {cautions.map((c) => <li key={c}>{c}</li>)}
+              </ul>
+            ) : null}
+          </div>
+        );
+      })()}
       {e && e.boxes.length > 0 && !xi?.blocked && planInfo.issue === null ? (
         <div className="wb-boxcar-plot" style={{ flex: "1 1 0", minHeight: 160 }}>
           <DecayPlot xi={e} />
