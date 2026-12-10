@@ -22,8 +22,25 @@ release fixes bugs.
   [docs/PLOT_DATA_FORMAT.md](docs/PLOT_DATA_FORMAT.md). MATERIA draws no
   publication figure itself: the file is for a separate plotter. The CSV
   export is unchanged.
-- **The header shows the memory the app holds.** A pill under the build and
-  GPU pills gives the figure (`184 MB`) and a bar for its share of the
+
+## [0.6.0] — 2026-12-10
+
+A minor release: the correlation length of a local distortion (PDF);
+multi-bank time-of-flight files, one bank at a time with its own scale,
+background and fit window; the NOMAD GaTa₄Se₈ example; instrument files'
+time-of-flight profiles as GSAS-II and FullProf calculate them; and a
+workbench that gives the plot more room, the loaded files in one compact
+strip and the memory the app holds in the footer's corner. Refinement results
+change: time-of-flight data are read as GSAS-II reads them (a cell calibrated
+in GSAS-II no longer comes out short by half a bin), a laboratory X-ray
+pattern includes anomalous scattering, and the bundled Mn₃Ga demo goes from
+wR 4.24 % to 3.88 %. MCP callers: the moments fit is `refine_moments`, a
+breaking change.
+
+### Added
+
+- **The page shows the memory the app holds.** A pill in the footer's left
+  corner gives the figure (`184 MB`) and a bar for its share of the
   device's memory, as the browser reports it. The bar turns orange past half
   and the pill red past three quarters. In desktop Chrome it counts the page
   and the workers the fits run in, through
@@ -31,10 +48,9 @@ release fixes bugs.
   garbage collection, so the figure can be up to about 20 s old and may miss a
   fit that ends sooner. Where Chromium refuses that measurement, the pill
   counts the page's JavaScript heap alone and says "page". Safari and Firefox
-  report no memory, and the pill does not appear. It adds no width to the
-  header, so the current step's label keeps its room at 1440 and 1600 px. It
-  is hidden where the header takes two rows (1100 px and narrower), on a phone
-  held sideways, and on touch screens.
+  report no memory, and the pill does not appear. It takes nothing from the
+  header, and the footer stays 35 px tall. It shows at every width but a
+  phone's (under 560 px), where the footer holds the credits alone.
   The measurement needs a cross-origin-isolated page, so the app now sends
   `Cross-Origin-Opener-Policy: same-origin` and
   `Cross-Origin-Embedder-Policy: credentialless`. The dev and preview servers
@@ -127,7 +143,137 @@ release fixes bugs.
   window (it held the one the page had before, so Undo from the next step
   went to a mixed state).
 
+- **A NOMAD example: GaTa₄Se₈ at 300 K, bank 4.** The landing page offers a
+  fourth example, "GaTa₄Se₈ neutron TOF": published NOMAD time-of-flight data
+  (bank 4 only) with bank 4 of the bundled NOMAD 2023A instrument file, opening
+  on a converged one-phase Rietveld fit (Chebyshev background of 7 terms,
+  isotropic B per site, the three position modes, the sample profile refined,
+  the window ending at d 1.873 Å, below two peaks at the long-TOF end that no
+  phase explains): wR 2.50 %, GoF 5.90, a = 10.3757(1) Å. Data, origin and
+  result: `examples/gata4se8-nomad-300k/README.md`.
+- **The NOMAD example ships all six banks.** "GaTa₄Se₈ neutron TOF" now
+  carries the whole published six-bank file, `NOM_GaTa4Se8_at_300K.gsa`, as
+  written, in place of the bank-4-only file. It still opens on bank 4 and the
+  same converged fit (wR 2.50 %); the Data card's bank chooser lists banks 1–6,
+  and a switch keeps the refinement values, as for any multi-bank file.
+- **The instrument follows the data's bank.** With an instrument file of
+  several banks loaded (any file, the NOMAD default included), choosing
+  another data bank switches the instrument to the file's bank for it (by
+  bank number, checked against the data's DIFC within 3 %) in the same History
+  step, "Instrument bank N, following data bank N"; the old bank's refined
+  instrument rows are replaced by the new bank's file values, and the
+  Instrument card and the changed rows say "Instrument switched to bank N with
+  the data bank" until your next action. Undo takes the whole step back. For
+  a data bank the file has no bank for, the instrument stays and every fit
+  (Refine, Prefit, Rank and Refine moments, Sample) is off with the reason, a
+  button to load that bank's instrument file, and one override, "Use bank M's
+  parameters as a starting point", offered on the bank whose difC is closest
+  to the data's DIFC (any other on a chooser), which the Instrument card, the
+  Validation view, the report and a bundle's README then state (refine DIFC
+  and Zero, check the peak positions). A new data file follows too, in its
+  load step ("Loaded data …, bank N · instrument bank N"). The Copilot's
+  `get_state` names a default in use, a held Refine and a starting point, and
+  its fits are refused while Refine is held; on a TOF page without an
+  instrument it says peak positions need an instrument file. The Validation
+  view repeats the default's statement; a TOF page without an instrument says
+  "No instrument loaded"
+  ([report](docs/reports/2026-11-26-nomad-bank-follow.md)).
+- **Default NOMAD instrument parameters (run cycle 2023A).** When the loaded
+  time-of-flight data name NOMAD in their own header (`# Instrument: NOMAD`)
+  and no instrument is loaded, the Instrument card offers **Use default NOMAD
+  parameters (2023A)**: the facility's GSAS-II calibration file for that run
+  cycle, shipped with the app (`examples/instruments/nomad/`) and loaded only
+  on the click, as a file you load yourself (the bank chooser, the bank of
+  the data, the check against the data's DIFC, one History step, the text
+  saved in the project). While it is in use the card, the report and an
+  exported bundle's README say "Default NOMAD parameters (2023A calibration):
+  load the instrument file for your own run cycle."; loading your own
+  instrument file ends it. The file has five banks: no default is offered for
+  a data bank it does not cover
+  ([report](docs/reports/2026-11-21-nomad-default-instrument.md)).
+- **One bank at a time.** A GSAS histogram with several banks and an
+  instrument file with several banks each show a bank chooser on their card.
+  The instrument opens on the data's bank; when the two do not belong
+  together (by bank number, checked against the DIFC the data file states)
+  the Instrument card says so in one line and offers the right bank. The bank
+  is one History step and is saved with the project (an optional field; older
+  projects open unchanged). A joint fit of several banks is not available
+  ([report](docs/reports/2026-11-20-instprm-banks.md)).
+- **What an instrument file has that the fit does not use**: one line on the
+  Instrument card (a time-of-flight file's Lorentzian X, Y, Z or GAMMA; sig-1
+  while the microstrain model is isotropic), with each term's treatment
+  behind "?".
+- **FullProf `.irf` profile lines** for time of flight: `SIGMA` and `ALFBE`
+  start the width and decay rows, `GAMMA`, `TWOTH` and `TOFRG` are read and
+  kept, and several banks separated by `END` are offered.
+
+- **A GSAS-II time-of-flight instrument file's profile, as GSAS-II calculates
+  it.** A `.instprm` that carries the profile is evaluated with GSAS-II's own
+  function, back-to-back exponentials convolved with a pseudo-Voigt: sig-1 is
+  used as the file gives it, and the Lorentzian X, Y, Z have rows. The file's
+  rows are held, and no stage frees them. The sample has its own rows: the
+  Lorentzian microstrain and size in GSAS-II's definitions, starting at
+  GSAS-II's new-phase values (1000 and 1 µm, which a GSAS-II calibration
+  assumes), and a Gaussian microstrain at 0. A profile stage refines the
+  sample's rows. Where a file gives no positive peak width inside the data's
+  range, the Instrument card names the d-range and the reflections left out.
+  The GSAS-II bundle writes back the session's bank, sig-1, X, Y, Z and the
+  sample's terms. A session opened from such a file starts from a different
+  profile than before, and a fit with it takes longer; a saved project keeps
+  its rows; an instrument that is a calibration alone (the bundled demo) is
+  unchanged ([report](docs/reports/2026-11-21-tof-profile-assignment.md)).
+- **A FullProf `.irf`'s time-of-flight profile, by FullProf's function.** A
+  resolution file (NPROF 9) that carries the profile is evaluated with
+  FullProf's function as its documentation gives it: Sig-1 is used, `GAMMA`
+  and alph0 have rows, all held, and the sample starts with a Gaussian
+  microstrain row at 0. This reading is not yet checked against a FullProf
+  run, and the Instrument card says so; a file written for Jana is read the
+  same way and is not verified for Jana. The FullProf bundle's `.pcr` holds
+  the widths the fit used.
+- **The Copilot on an instrument file's time-of-flight profile.** What the
+  Copilot reads describes such a session as it is. `set_free` does not free
+  the file's rows: it answers with the reason and with what to free instead
+  (the zero and the sample's Lorentzian rows). `get_state` names the
+  profile's source, the held rows and the rule that σ₁² and the Gaussian
+  microstrain are never free together; where the file gives no positive
+  width inside the data's range, `get_state` and `check_fit_range` name the
+  range. The final instrument pass, the fit-cause advice and the report
+  follow, and the two skills say it. A session whose instrument is a
+  calibration alone reads as before. New eval scenario `file-profile-held`.
+- **Eval scenarios `pdf-line-k-subgroup` and `pdf-coupled-k-subgroup`**: the
+  Agent names the k-points and irreps that reach a subgroup as the engine
+  labels them (Δ (0, 0, 1/2) irrep 2 for P-4c2 in 1×1×2 on the GaTa₄Se₈ demo;
+  the coupled pair X irrep 5 + W irrep 1 for P-42₁m in 1×1×2), lowers to it
+  and refines; a question after a lowering now gets the stand-in user's
+  answer too. Developer tooling only
+  ([report](docs/reports/2026-11-25-eval-line-k-names.md)).
+- **MCP: `bank`.** `parse_instrument` and `parse_powder_data` take an
+  optional `bank` and name the bank read and the banks in the file; the
+  default is unchanged.
+
 ### Changed
+
+- **The loaded files are one compact strip (Rietveld, PDF, single crystal).**
+  Once the files are loaded, the Structure, Data and Instrument cards become
+  one row of 40px segments: each shows the card's label, a status dot, its
+  title and its meta line. The plot and the parameter list get the height. At
+  1440 × 900 the powder plot grows from 476 to 567 px, and the parameter list
+  shows all its groups without scrolling. Clicking a segment opens its card
+  over the plot, with every control the card had (load and clear, the phase
+  and magnetic chips, the bank chooser, the unit detection). One card
+  opens at a time; Escape, a click outside or the segment again closes it. A
+  file still missing keeps its load button in the strip. A card the page marks
+  for attention (the Instrument after it followed the data to another bank)
+  keeps its highlight and opens as it is marked, unless another card is open.
+  The Agent's focus outline lands on the segment. The start page keeps the full
+  cards, and so do phones, in their sideways-scrolling row; between 560 and
+  900 px the strip takes two rows.
+
+- **The Correlation length view folds its notes under one line (PDF).** The
+  instrument's envelope, the plain-decay ξ, the error-bar line and the
+  cautions sit under "▸ notes · N cautions", closed by default, so the plot
+  keeps its room. The line takes the caution colour when there are cautions;
+  the text is unchanged.
 
 - **The correlation length is read past the instrument's damping (PDF).** The
   data and the model both carry the instrument's envelope
@@ -201,7 +347,101 @@ release fixes bugs.
   The Agent's `get_state`, the report and the exported bundles keep their
   wording.
 
+- **Switching data banks keeps the refinement values.** Choosing another bank
+  of a multi-bank data file (the Data card's chooser, or the same file loaded
+  again) keeps every refinement row's value and its free, fixed or tied state:
+  the scale, the background's type, terms and coefficients, the cell, atoms,
+  ADPs, occupancies, microstructure, corrections, added phases and magnetic
+  rows. The instrument still follows the bank, so the Instrument / profile
+  rows (TOF calibration, Zero, the file's peak-shape terms) take the new
+  bank's values. One History step, "Data bank N → M, refinement values kept",
+  and a line on the Data card; nothing is refined. On a bank the instrument
+  file does not cover, the values are kept and Refine stays held.
+
+- **Reflections at short d on time of flight follow the fit window (THY-90).**
+  The fixed floor at d = 0.5 Å is gone: a TOF reflection list reaches the fit
+  window's short-d edge less one peak support, and stops earlier only where
+  the peak terms define no peak (σ², α or β not positive, an instrument file
+  extrapolated past its standard's range). X-ray lists stop at d = 0.25 Å
+  (sin θ/λ = 2.0 Å⁻¹, the form-factor table's range). Points a list does not
+  reach are left out of the fit and of wR, GoF and the point count; before,
+  they were fitted with the background alone, which biased the background and
+  the ADPs. A line under the plot toolbar says where the reflections stop and
+  why, how many points are left out, and, when the window reaches well below
+  the last resolved lines, the d to trim it at; `check_fit_range` proposes
+  that trim ("unresolved-lines") and `get_state` and `check_fit_range` carry
+  the line (`reflectionsTo`). The Prefit's Le Bail list and the tick rows take
+  the same range. Magnetic satellites keep d ≥ 0.5 Å. A refinement step that
+  makes the page's own TOF widths invalid inside the data is rejected, as one
+  on an instrument file's already was.
+- **The bundled Mn₃Ga demo moves: wR 4.24 % → 3.88 %, GoF 3.23 → 2.96.** Its
+  window starts at d = 0.414 Å, and 160 of its reflection families were not
+  calculated. The snapshot is re-made with the same steps: B(Mn)
+  1.096 → 1.008(25) Å², B(Ga) 0.961 → 0.922(14) Å², MnO 3.33(7) → 3.31(6) wt %.
+- A fresh time-of-flight page still fits the whole pattern, so data that
+  reach far below their last resolved lines refine more slowly than before
+  (the bundled POWGEN pattern to 0.150 Å: about 15 ms per pattern against
+  2 ms with the demo's window); trimming the window as suggested restores it.
+
+
+- **Refine moments runs as rounds** (powder page). The moments with every
+  nuclear row held, then the scale and the background with the moments held,
+  then the moments again, until no moment moves by 0.1 of its esd; at most
+  ten rounds, ending on a moments step. A moment and a nuclear row never
+  refine together. The page's scale and background rows take the re-refined
+  values (one History step), a model shown or continued on the refinement
+  page follows the fitted moments, the button shows the round, and Cancel
+  leaves everything as it was. The readout is one line (`wR = 5.0% · settled
+  in 4 rounds`) with the details behind it; a fit at the cap says it did not
+  settle. The ranking still fits each group once.
+- **The Copilot's magnetic method ends on the moments.** After the final
+  instrument pass the moments are refined alone once more, and the report
+  waits for both. `refine_moments` reports its rounds and each amplitude's
+  esd; `refine` of the moments alone reports how far they moved
+  (`momentShiftOverEsd`). The `magnetic-analysis` skill, the report gate and
+  the scripted replay follow. Over MCP the rounds are `refine_moments`
+  (below).
+- **MCP: the moments fit is `refine_moments`, and `refine_magnetic_powder`
+  no longer refines moments and nuclear rows together unless asked. A
+  breaking change for MCP callers.** `refine_moments` is new: it runs the
+  page's Refine moments (the same module) and returns the moments, their
+  esds with the scale and the background included, the rounds, whether the
+  fit settled, wR and the re-refined rows. It takes no free set and no
+  iteration limit, holds k (a k row passed free is held, and the result says
+  so), and starts from the values in the rows it is given. It frees the
+  moment amplitudes itself, as the page does, so it runs on the rows
+  `build_magnetic_model` returns: the `fixed` flags on moment rows are not
+  read (a tie holds a component), and every flag comes back as passed. For a
+  two-arm k it needs `phaseGaugeParameterId` from `build_magnetic_model`.
+  `refine_magnetic_powder` now refuses a call that frees moment rows or a k
+  component together with any nuclear row, the scale and the background
+  included, and says what to call instead. A caller that freed both before
+  must either use `refine_moments`, or pass the new `joint: true`: the fit
+  then runs as before, and its result is labelled a joint fit (`note`,
+  `result.methodNote`), which `assess_refinement` repeats and
+  `export_bundle` writes into the CIF and the README. With only moment rows
+  free the tool runs as before (with `restarts`, the moment search), and its
+  result says it is a single moments step. With only nuclear rows free
+  nothing changes. Worked Example 3 follows the method
+  ([report](docs/reports/2026-11-22-moments-fit-mcp.md),
+  [decision](docs/adr/0006-moments-refine-with-the-nuclear-model-held.md)).
+- **An incommensurate mCIF states k in the standard tag.** The parent-cell
+  file now carries the parent space group and k in the
+  `_parent_propagation_vector` loop the supercell files use, with decimal
+  components that read back as the same number; before, k was only in a
+  comment. It is still not a (3+1)D superspace description; the k = 0 and
+  supercell files are unchanged
+  ([report](docs/reports/2026-11-24-mcif-incommensurate-k.md)).
+
 ### Fixed
+
+- **Very long patterns no longer stop the Prefit with "Maximum call stack
+  size exceeded".** The Le Bail prefit took a pattern's x range by passing
+  every point to `Math.min`/`Math.max`, and a call takes a limited number of
+  arguments (Node about 125 000, Safari 65 536), so a pattern of 300 000
+  points failed. The reflection lists of extra phases and of the powder
+  residual were joined the same way. Both now use a loop; every number on a
+  pattern of normal length is unchanged.
 
 - **Physics audit: fourteen findings checked, the real ones fixed.** Each has
   a regression test built from the number that showed it.
@@ -516,206 +756,6 @@ release fixes bugs.
   esd for those rows; an esd of exactly 0 is never given. MCP `refine_moments` adds `zeroStart` and
   `directionNotDetermined`. The ranking is unchanged.
 
-### Added
-
-- **A NOMAD example: GaTa₄Se₈ at 300 K, bank 4.** The landing page offers a
-  fourth example, "GaTa₄Se₈ neutron TOF": published NOMAD time-of-flight data
-  (bank 4 only) with bank 4 of the bundled NOMAD 2023A instrument file, opening
-  on a converged one-phase Rietveld fit (Chebyshev background of 7 terms,
-  isotropic B per site, the three position modes, the sample profile refined,
-  the window ending at d 1.873 Å, below two peaks at the long-TOF end that no
-  phase explains): wR 2.50 %, GoF 5.90, a = 10.3757(1) Å. Data, origin and
-  result: `examples/gata4se8-nomad-300k/README.md`.
-- **The NOMAD example ships all six banks.** "GaTa₄Se₈ neutron TOF" now
-  carries the whole published six-bank file, `NOM_GaTa4Se8_at_300K.gsa`, as
-  written, in place of the bank-4-only file. It still opens on bank 4 and the
-  same converged fit (wR 2.50 %); the Data card's bank chooser lists banks 1–6,
-  and a switch keeps the refinement values, as for any multi-bank file.
-- **The instrument follows the data's bank.** With an instrument file of
-  several banks loaded (any file, the NOMAD default included), choosing
-  another data bank switches the instrument to the file's bank for it (by
-  bank number, checked against the data's DIFC within 3 %) in the same History
-  step, "Instrument bank N, following data bank N"; the old bank's refined
-  instrument rows are replaced by the new bank's file values, and the
-  Instrument card and the changed rows say "Instrument switched to bank N with
-  the data bank" until your next action. Undo takes the whole step back. For
-  a data bank the file has no bank for, the instrument stays and every fit
-  (Refine, Prefit, Rank and Refine moments, Sample) is off with the reason, a
-  button to load that bank's instrument file, and one override, "Use bank M's
-  parameters as a starting point", offered on the bank whose difC is closest
-  to the data's DIFC (any other on a chooser), which the Instrument card, the
-  Validation view, the report and a bundle's README then state (refine DIFC
-  and Zero, check the peak positions). A new data file follows too, in its
-  load step ("Loaded data …, bank N · instrument bank N"). The Copilot's
-  `get_state` names a default in use, a held Refine and a starting point, and
-  its fits are refused while Refine is held; on a TOF page without an
-  instrument it says peak positions need an instrument file. The Validation
-  view repeats the default's statement; a TOF page without an instrument says
-  "No instrument loaded"
-  ([report](docs/reports/2026-11-26-nomad-bank-follow.md)).
-- **Default NOMAD instrument parameters (run cycle 2023A).** When the loaded
-  time-of-flight data name NOMAD in their own header (`# Instrument: NOMAD`)
-  and no instrument is loaded, the Instrument card offers **Use default NOMAD
-  parameters (2023A)**: the facility's GSAS-II calibration file for that run
-  cycle, shipped with the app (`examples/instruments/nomad/`) and loaded only
-  on the click, as a file you load yourself (the bank chooser, the bank of
-  the data, the check against the data's DIFC, one History step, the text
-  saved in the project). While it is in use the card, the report and an
-  exported bundle's README say "Default NOMAD parameters (2023A calibration):
-  load the instrument file for your own run cycle."; loading your own
-  instrument file ends it. The file has five banks: no default is offered for
-  a data bank it does not cover
-  ([report](docs/reports/2026-11-21-nomad-default-instrument.md)).
-- **One bank at a time.** A GSAS histogram with several banks and an
-  instrument file with several banks each show a bank chooser on their card.
-  The instrument opens on the data's bank; when the two do not belong
-  together (by bank number, checked against the DIFC the data file states)
-  the Instrument card says so in one line and offers the right bank. The bank
-  is one History step and is saved with the project (an optional field; older
-  projects open unchanged). A joint fit of several banks is not available
-  ([report](docs/reports/2026-11-20-instprm-banks.md)).
-- **What an instrument file has that the fit does not use**: one line on the
-  Instrument card (a time-of-flight file's Lorentzian X, Y, Z or GAMMA; sig-1
-  while the microstrain model is isotropic), with each term's treatment
-  behind "?".
-- **FullProf `.irf` profile lines** for time of flight: `SIGMA` and `ALFBE`
-  start the width and decay rows, `GAMMA`, `TWOTH` and `TOFRG` are read and
-  kept, and several banks separated by `END` are offered.
-
-- **A GSAS-II time-of-flight instrument file's profile, as GSAS-II calculates
-  it.** A `.instprm` that carries the profile is evaluated with GSAS-II's own
-  function, back-to-back exponentials convolved with a pseudo-Voigt: sig-1 is
-  used as the file gives it, and the Lorentzian X, Y, Z have rows. The file's
-  rows are held, and no stage frees them. The sample has its own rows: the
-  Lorentzian microstrain and size in GSAS-II's definitions, starting at
-  GSAS-II's new-phase values (1000 and 1 µm, which a GSAS-II calibration
-  assumes), and a Gaussian microstrain at 0. A profile stage refines the
-  sample's rows. Where a file gives no positive peak width inside the data's
-  range, the Instrument card names the d-range and the reflections left out.
-  The GSAS-II bundle writes back the session's bank, sig-1, X, Y, Z and the
-  sample's terms. A session opened from such a file starts from a different
-  profile than before, and a fit with it takes longer; a saved project keeps
-  its rows; an instrument that is a calibration alone (the bundled demo) is
-  unchanged ([report](docs/reports/2026-11-21-tof-profile-assignment.md)).
-- **A FullProf `.irf`'s time-of-flight profile, by FullProf's function.** A
-  resolution file (NPROF 9) that carries the profile is evaluated with
-  FullProf's function as its documentation gives it: Sig-1 is used, `GAMMA`
-  and alph0 have rows, all held, and the sample starts with a Gaussian
-  microstrain row at 0. This reading is not yet checked against a FullProf
-  run, and the Instrument card says so; a file written for Jana is read the
-  same way and is not verified for Jana. The FullProf bundle's `.pcr` holds
-  the widths the fit used.
-- **The Copilot on an instrument file's time-of-flight profile.** What the
-  Copilot reads describes such a session as it is. `set_free` does not free
-  the file's rows: it answers with the reason and with what to free instead
-  (the zero and the sample's Lorentzian rows). `get_state` names the
-  profile's source, the held rows and the rule that σ₁² and the Gaussian
-  microstrain are never free together; where the file gives no positive
-  width inside the data's range, `get_state` and `check_fit_range` name the
-  range. The final instrument pass, the fit-cause advice and the report
-  follow, and the two skills say it. A session whose instrument is a
-  calibration alone reads as before. New eval scenario `file-profile-held`.
-- **Eval scenarios `pdf-line-k-subgroup` and `pdf-coupled-k-subgroup`**: the
-  Agent names the k-points and irreps that reach a subgroup as the engine
-  labels them (Δ (0, 0, 1/2) irrep 2 for P-4c2 in 1×1×2 on the GaTa₄Se₈ demo;
-  the coupled pair X irrep 5 + W irrep 1 for P-42₁m in 1×1×2), lowers to it
-  and refines; a question after a lowering now gets the stand-in user's
-  answer too. Developer tooling only
-  ([report](docs/reports/2026-11-25-eval-line-k-names.md)).
-- **MCP: `bank`.** `parse_instrument` and `parse_powder_data` take an
-  optional `bank` and name the bank read and the banks in the file; the
-  default is unchanged.
-
-### Changed
-
-- **Switching data banks keeps the refinement values.** Choosing another bank
-  of a multi-bank data file (the Data card's chooser, or the same file loaded
-  again) keeps every refinement row's value and its free, fixed or tied state:
-  the scale, the background's type, terms and coefficients, the cell, atoms,
-  ADPs, occupancies, microstructure, corrections, added phases and magnetic
-  rows. The instrument still follows the bank, so the Instrument / profile
-  rows (TOF calibration, Zero, the file's peak-shape terms) take the new
-  bank's values. One History step, "Data bank N → M, refinement values kept",
-  and a line on the Data card; nothing is refined. On a bank the instrument
-  file does not cover, the values are kept and Refine stays held.
-
-- **Reflections at short d on time of flight follow the fit window (THY-90).**
-  The fixed floor at d = 0.5 Å is gone: a TOF reflection list reaches the fit
-  window's short-d edge less one peak support, and stops earlier only where
-  the peak terms define no peak (σ², α or β not positive, an instrument file
-  extrapolated past its standard's range). X-ray lists stop at d = 0.25 Å
-  (sin θ/λ = 2.0 Å⁻¹, the form-factor table's range). Points a list does not
-  reach are left out of the fit and of wR, GoF and the point count; before,
-  they were fitted with the background alone, which biased the background and
-  the ADPs. A line under the plot toolbar says where the reflections stop and
-  why, how many points are left out, and, when the window reaches well below
-  the last resolved lines, the d to trim it at; `check_fit_range` proposes
-  that trim ("unresolved-lines") and `get_state` and `check_fit_range` carry
-  the line (`reflectionsTo`). The Prefit's Le Bail list and the tick rows take
-  the same range. Magnetic satellites keep d ≥ 0.5 Å. A refinement step that
-  makes the page's own TOF widths invalid inside the data is rejected, as one
-  on an instrument file's already was.
-- **The bundled Mn₃Ga demo moves: wR 4.24 % → 3.88 %, GoF 3.23 → 2.96.** Its
-  window starts at d = 0.414 Å, and 160 of its reflection families were not
-  calculated. The snapshot is re-made with the same steps: B(Mn)
-  1.096 → 1.008(25) Å², B(Ga) 0.961 → 0.922(14) Å², MnO 3.33(7) → 3.31(6) wt %.
-- A fresh time-of-flight page still fits the whole pattern, so data that
-  reach far below their last resolved lines refine more slowly than before
-  (the bundled POWGEN pattern to 0.150 Å: about 15 ms per pattern against
-  2 ms with the demo's window); trimming the window as suggested restores it.
-
-
-- **Refine moments runs as rounds** (powder page). The moments with every
-  nuclear row held, then the scale and the background with the moments held,
-  then the moments again, until no moment moves by 0.1 of its esd; at most
-  ten rounds, ending on a moments step. A moment and a nuclear row never
-  refine together. The page's scale and background rows take the re-refined
-  values (one History step), a model shown or continued on the refinement
-  page follows the fitted moments, the button shows the round, and Cancel
-  leaves everything as it was. The readout is one line (`wR = 5.0% · settled
-  in 4 rounds`) with the details behind it; a fit at the cap says it did not
-  settle. The ranking still fits each group once.
-- **The Copilot's magnetic method ends on the moments.** After the final
-  instrument pass the moments are refined alone once more, and the report
-  waits for both. `refine_moments` reports its rounds and each amplitude's
-  esd; `refine` of the moments alone reports how far they moved
-  (`momentShiftOverEsd`). The `magnetic-analysis` skill, the report gate and
-  the scripted replay follow. Over MCP the rounds are `refine_moments`
-  (below).
-- **MCP: the moments fit is `refine_moments`, and `refine_magnetic_powder`
-  no longer refines moments and nuclear rows together unless asked. A
-  breaking change for MCP callers.** `refine_moments` is new: it runs the
-  page's Refine moments (the same module) and returns the moments, their
-  esds with the scale and the background included, the rounds, whether the
-  fit settled, wR and the re-refined rows. It takes no free set and no
-  iteration limit, holds k (a k row passed free is held, and the result says
-  so), and starts from the values in the rows it is given. It frees the
-  moment amplitudes itself, as the page does, so it runs on the rows
-  `build_magnetic_model` returns: the `fixed` flags on moment rows are not
-  read (a tie holds a component), and every flag comes back as passed. For a
-  two-arm k it needs `phaseGaugeParameterId` from `build_magnetic_model`.
-  `refine_magnetic_powder` now refuses a call that frees moment rows or a k
-  component together with any nuclear row, the scale and the background
-  included, and says what to call instead. A caller that freed both before
-  must either use `refine_moments`, or pass the new `joint: true`: the fit
-  then runs as before, and its result is labelled a joint fit (`note`,
-  `result.methodNote`), which `assess_refinement` repeats and
-  `export_bundle` writes into the CIF and the README. With only moment rows
-  free the tool runs as before (with `restarts`, the moment search), and its
-  result says it is a single moments step. With only nuclear rows free
-  nothing changes. Worked Example 3 follows the method
-  ([report](docs/reports/2026-11-22-moments-fit-mcp.md),
-  [decision](docs/adr/0006-moments-refine-with-the-nuclear-model-held.md)).
-- **An incommensurate mCIF states k in the standard tag.** The parent-cell
-  file now carries the parent space group and k in the
-  `_parent_propagation_vector` loop the supercell files use, with decimal
-  components that read back as the same number; before, k was only in a
-  comment. It is still not a (3+1)D superspace description; the k = 0 and
-  supercell files are unchanged
-  ([report](docs/reports/2026-11-24-mcif-incommensurate-k.md)).
-
-### Fixed
-
 - **A failed Activate on the Subgroups view says why** and leaves the row
   inactive; before, the reason went to the console and the row showed
   "Active ✓" ([report](docs/reports/2026-11-26-activate-failure-visible.md)).
@@ -829,7 +869,6 @@ release fixes bugs.
   pattern: 10 to 29 % below the scatter over repeated noise. A refinement of
   the magnetic parameters alone now quotes esds that include them (scatter /
   esd 0.98 over 1000 seeds), and the report says so.
-
 
 ## [0.5.1] - 2026-11-20
 

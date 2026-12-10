@@ -364,7 +364,17 @@ html {
 
 /* The copyright footer clears the home indicator when the page runs full-bleed. */
 .wb-footer {
-  padding-bottom: calc(10px + var(--wb-safe-b)) !important;
+  padding-bottom: calc(7px + var(--wb-safe-b)) !important;
+}
+/* Phones: the credits alone, across the bar; the corner has no room for the
+ * memory pill beside them. */
+@container shell (max-width: 559px) {
+  .wb-footer {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .wb-footer-memory {
+    display: none !important;
+  }
 }
 
 /* ---- The phone's run bar ----------------------------------------------------
@@ -540,6 +550,169 @@ html:has(.wb-run-bar) .wb-shell::after {
   }
   .wb-sources > * {
     scroll-snap-align: start;
+  }
+}
+
+/* The loaded files as one compact strip (SummaryCards compact): a 40px
+ * segment per card that opens the card over the page below. The first two
+ * tracks add up to two thirds, so the last gutter sits over the working row's
+ * (plot | parameters) gutter; Data gets the larger share for its file name.
+ * Above the working row, so an open card floats over the plot. */
+.wb-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: var(--wb-gap);
+  position: relative;
+  z-index: 6;
+}
+.wb-strip-seg {
+  position: relative;
+  min-width: 0;
+  min-height: 40px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  border: 1px solid #e8e2d8;
+  border-radius: 10px;
+  background: #fff;
+}
+.wb-strip-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  font: inherit;
+  color: #191714;
+  text-align: left;
+  cursor: pointer;
+}
+.wb-strip-toggle:hover {
+  background: #fffdf9;
+}
+.wb-strip-toggle:focus-visible {
+  outline: 2px solid #1f4fd8;
+  outline-offset: -2px;
+}
+.wb-strip-label {
+  flex: none;
+  font-size: calc(var(--fz-micro) - 1px);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #94897a;
+  white-space: nowrap;
+}
+.wb-strip-dot {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #eff5ea;
+  border: 1px solid #d3e2c4;
+  color: #3f6b25;
+}
+.wb-strip-dot[data-tone="warn"] {
+  background: #fdf0ea;
+  border-color: #f2cdbb;
+  color: #a03415;
+}
+/* The title gives way to the meta: the meta shrinks first, to nothing. */
+.wb-strip-title,
+.wb-strip-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-strip-title {
+  flex: 0 1 auto;
+  font-size: var(--fz-small);
+  font-weight: 640;
+  letter-spacing: -0.005em;
+}
+.wb-strip-meta {
+  flex: 0 1000 auto;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: calc(var(--fz-micro) - 0.5px);
+  color: #5f594f;
+}
+.wb-strip-chevron {
+  flex: none;
+  margin-left: auto;
+  color: #94897a;
+  transition: transform 0.15s ease;
+}
+.wb-strip-seg[data-open] {
+  border-color: #b9c6f4;
+  background: #eaf0fe;
+}
+.wb-strip-seg[data-open] .wb-strip-toggle:hover {
+  background: transparent;
+}
+.wb-strip-seg[data-open] .wb-strip-chevron {
+  transform: rotate(180deg);
+}
+/* A file still missing: a dashed outline, calm text, and its load button. */
+.wb-strip-seg[data-muted] {
+  border-style: dashed;
+  background: #fffdf9;
+  padding-right: 8px;
+}
+.wb-strip-seg[data-muted] .wb-strip-title {
+  font-weight: 500;
+  color: #5f594f;
+}
+.wb-strip-seg[data-muted] .wb-strip-meta {
+  color: #94897a;
+}
+/* Marked for attention: the note palette, as the full card. */
+.wb-strip-seg[data-highlight] {
+  background: #faf3e3;
+  border-color: #e8d9ae;
+  box-shadow: 0 0 0 2px #e8d9ae;
+}
+.wb-strip-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: max(100%, 440px);
+  max-width: calc(100vw - 2 * var(--wb-edge));
+}
+/* The last card opens from its right edge, so it stays on the page. */
+.wb-strip > :last-child .wb-strip-pop {
+  left: auto;
+  right: 0;
+}
+/* Tablet band: two columns, the third segment across the row (as .wb-autofit). */
+@container shell (min-width: 560px) and (max-width: 899px) {
+  .wb-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wb-strip > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .wb-strip > :nth-child(2) .wb-strip-pop {
+    left: auto;
+    right: 0;
+  }
+  .wb-strip > :last-child:nth-child(odd) .wb-strip-pop {
+    left: 0;
+    right: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-strip-chevron {
+    transition: none;
   }
 }
 
@@ -951,11 +1124,6 @@ html:has(.wb-run-bar) .wb-shell::after {
   .wb-header-pills {
     display: contents !important;
   }
-  /* The meta pills' grid dissolves here, and neither of this band's rows has
-     room for the memory pill. */
-  .wb-memory-badge {
-    display: none !important;
-  }
   .wb-header-mark,
   .wb-header-wordmark,
   .wb-beta-badge {
@@ -1130,7 +1298,6 @@ html:has(.wb-run-bar) .wb-shell::after {
   }
   .wb-header-divider,
   .wb-beta-badge,
-  .wb-memory-badge,
   .wb-chips-form {
     display: none !important;
   }
@@ -1238,11 +1405,6 @@ html:has(.wb-run-bar) .wb-shell::after {
  * area is its label, so the label grows rather than the box. Links inside a
  * sentence stay text. */
 @media (pointer: coarse) {
-  /* The GPU chip grows to 44px below (a touch target): the memory pill's row
-     under it would make the header taller, so on a touch screen it goes. */
-  .wb-header .wb-memory-badge {
-    display: none !important;
-  }
   /* A chip's ×: a 44px hit area that overhangs the chip instead of growing it. */
   .wb-chip-x {
     min-width: 44px;

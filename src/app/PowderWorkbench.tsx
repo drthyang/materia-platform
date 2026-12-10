@@ -1735,7 +1735,8 @@ export function PowderWorkbench({
         const cardTitle = plotMode === "structure" ? "Crystal structure — unit cell" : plotMode === "validation" ? "Validation" : plotMode === "posterior" ? "Bayesian posterior — free parameters" : "Powder pattern";
         return (
           <>
-            <SummaryCards cards={summaryCards} />
+            {/* Loaded: the cards are the compact strip, so the plot and the parameters get the height. */}
+            <SummaryCards cards={summaryCards} compact />
             <div className="wb-work2">
               <div data-agent-card="pattern" style={{ ...themeCard, padding: space.inset, display: "flex", flexDirection: "column", height: "100%" }}>
                 {/* The title row: label, figures, view tabs — the tabs sit here on every tab. */}
