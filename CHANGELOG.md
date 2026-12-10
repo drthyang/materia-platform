@@ -190,6 +190,14 @@ release fixes bugs.
 
 ### Fixed
 
+- **Very long patterns no longer stop the Prefit with "Maximum call stack
+  size exceeded".** The Le Bail prefit took a pattern's x range by passing
+  every point to `Math.min`/`Math.max`, and a call takes a limited number of
+  arguments (Node about 125 000, Safari 65 536), so a pattern of 300 000
+  points failed. The reflection lists of extra phases and of the powder
+  residual were joined the same way. Both now use a loop; every number on a
+  pattern of normal length is unchanged.
+
 - **Physics audit: fourteen findings checked, the real ones fixed.** Each has
   a regression test built from the number that showed it.
   - *Powder lines of a phase without inversion that holds an absorbing
