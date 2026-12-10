@@ -9,6 +9,26 @@ release fixes bugs.
 
 ### Added
 
+- **The correlation length by a two-phase crossover fit (PDF).** The
+  Correlation length view, the Agent's `correlation_length` and the report now
+  read ξ, by default, from G(r) fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)]:
+  G_avg the fit on screen, G_loc the structural values one box of the last
+  Refine-per-box scan refined (the lowest-r box unless you pick another; the
+  scale, Q_damp, Q_broad and correlated motion stay the fit's), and γ(r) the
+  chance that two atoms r apart share a locally ordered region, exp(−r/ξ) or
+  the overlap of spherical regions of diameter d. Both models carry the same
+  instrument damping and broadening, so the fading of G(r) is in the model,
+  not in ξ — the misfit's decay counted it in. The view gives ξ and d with
+  their Δχ² intervals, the local fraction a, how much of the average model's
+  misfit the local model explains in its own box (the gate), and a plot of
+  the residual projected on G_loc − G_avg box by box; **Export CSV** saves it.
+  The misfit's decay stays one click away (**Misfit decay**), as `kind:
+  "misfit"` for the Agent. MCP gains `fit_two_phase_correlation_length`. On
+  the CoFeSn 100 K x-ray G(r), with the local Cmmm model refit on the same
+  data, it gives ξ ≈ 10 Å (95 %: 8.1–12.4) and d ≈ 39 Å, against 26.3 Å from
+  the misfit's decay; on synthetic G(r) it recovers a known ξ where the
+  misfit's decay gives 47 Å for 25 Å.
+
 - **Rwp′ beside wR on the powder page.** wR divides the misfit by all the
   measured intensity, so a background or offset far above the peaks makes it
   small whatever the fit: a pattern of peaks of 1 on a level of 100, loaded

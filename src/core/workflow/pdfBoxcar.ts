@@ -187,7 +187,17 @@ export interface BoxcarPlan {
   /** The ξ view's own box step (Å); absent: 2.5 Å, half the default box
    *  (XI_DEFAULT_STEP). The view shares the range and width with the scan. */
   readonly xiStep?: number;
+  /** How the ξ view reads ξ: the two-phase crossover fit (pdfTwoPhaseXi.ts), or
+   *  the decay of the fit's misfit (pdfCorrelationLength.ts). Absent: two-phase. */
+  readonly xiMethod?: XiMethod;
+  /** The box of the last scan whose refined values are the two-phase fit's
+   *  local model: its pass and ascending window index. Absent: the lowest-r box
+   *  of the first pass. */
+  readonly xiLocal?: { readonly direction: BoxcarDirection; readonly window: number };
 }
+
+/** The ξ view's two readings. */
+export type XiMethod = "twoPhase" | "misfit";
 
 /**
  * Where a boxcar scan starts, as edits on top of the current fit: per row,

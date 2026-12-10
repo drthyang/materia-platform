@@ -30,7 +30,7 @@ import { structuralSubgroupLattice } from "@/core/crystal/subgroupTree";
 import { parseCif } from "@/parsers/cif";
 import { parseModeCif } from "@/parsers/modeCif";
 import {
-  SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, xiTabIssue, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, reportInputOf, rwOf, specKeyOf,
+  SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, twoPhaseXiOf, xiTabIssue, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, reportInputOf, rwOf, specKeyOf,
   withAdpModel, withBoxcarPlan, withBoxcarRange, withBoxcarRangeFromFit, withBoxcarRun, withBoxcarStart, withBoxcarStartReset, withBoxcarStep, withCorrelationLength, withExtraPhases, withFit, withFitRange, withFixed, withLoadedStructure, withoutModes,
   withParameter, withParentModes, withModeCif, modeCifOf, withPattern, withPositionMode, withPosterior, withReset, withSiteTotal, withSpinModel, workspaceOf, type AgentBoxcarPlan,
 } from "@/app/pdfPage";
@@ -52,7 +52,8 @@ import { PosteriorPanel } from "@/app/ui/PosteriorPanel";
 import { runLock } from "@/app/ui/runLock";
 import { ReciprocalPanel } from "@/app/ui/ReciprocalPanel";
 import { BoxcarPanel, stepIndexFor, type BoxcarRun, type BoxcarView } from "@/app/ui/BoxcarPanel";
-import { xiStepOf } from "@/core/workflow/pdfCorrelationLength";
+import { xiMethodOf, xiStepOf } from "@/core/workflow/pdfCorrelationLength";
+import { crossover } from "@/core/workflow/pdfTwoPhaseXi";
 import { boxcarPlanIssue, boxcarScannedMax, boxcarWindows, type BoxcarDirection } from "@/core/workflow/pdfBoxcar";
 import type { SampleResult } from "@/core/refinement/bayes/sampler";
 import { SummaryCards, type SummaryCardData } from "@/app/ui/SummaryCards";
@@ -369,7 +370,10 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   const boxcarScanned = useMemo(() => (boxcarIssue ? null : boxcarScannedMax(boxcarPlan)), [boxcarPlan, boxcarIssue]);
   const boxcarStart = useMemo(() => ({ rows: boxcarStartRows(model), current: boxcarStartIsCurrent(model) }), [model]);
   // ξ follows the fit on screen: computed while its view is open (correlationLengthOf).
-  const xiView = useMemo(() => (viewTab === "boxcar" && boxcarView === "xi" ? correlationLengthOf(model) : null), [model, viewTab, boxcarView]);
+  const xiMethod = xiMethodOf(boxcarPlanState);
+  const xiView = useMemo(() => (viewTab === "boxcar" && boxcarView === "xi" && xiMethod === "misfit" ? correlationLengthOf(model) : null), [model, viewTab, boxcarView, xiMethod]);
+  // The two-phase reading: the fit on screen as the average model, a box of the last scan as the local one (twoPhaseXiOf).
+  const twoPhaseView = useMemo(() => (viewTab === "boxcar" && boxcarView === "xi" && xiMethod === "twoPhase" ? twoPhaseXiOf(model) : null), [model, viewTab, boxcarView, xiMethod]);
   // The ξ view's boxes: the tab's range and width on the view's own step.
   const xiStep = xiStepOf(boxcarPlanState);
   const xiIssue = useMemo(() => xiTabIssue(model), [model]);
@@ -515,6 +519,25 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     ];
     const rows = e.boxes.map((b, i) => [b.center.toFixed(4), b.min.toFixed(4), b.max.toFixed(4), b.points, b.integral, b.esd ?? "", e.fitted?.[i] ?? "", b.signal].join(","));
     downloadText(`${pattern.id}_correlation_length.csv`, `${[...head, ...rows].join("\n")}\n`, "text/csv");
+  }
+
+  /** The two-phase reading's boxes, one row each: the projection γ_b and its esd, and both fitted crossovers at the box center; the fits, the local box and the gate in the header comments. */
+  function exportTwoPhaseCsv(): void {
+    const v = twoPhaseView;
+    const e = v?.estimate;
+    if (!v || !e || !e.fits) return;
+    const { exp, sphere } = e.fits;
+    const iv = (f: typeof exp): string => `${f.interval.lo}-${f.interval.hi ?? "unbounded"}`;
+    const head = [
+      `# G(r) fitted as c*[G_avg + a*gamma(r)*(G_loc - G_avg)]; G_avg the fit, G_loc the structural values of the ${v.local ? `${v.local.min}-${v.local.max} A` : ""} boxcar box`,
+      `# exp(-r/xi): xi ${exp.length} A (1-sigma ${iv(exp)}), a ${exp.amplitude}, c ${exp.scale}, Rw ${exp.rw}`,
+      `# spheres of diameter d: d ${sphere.length} A (1-sigma ${iv(sphere)}), a ${sphere.amplitude}, c ${sphere.scale}, Rw ${sphere.rw}`,
+      e.gate ? `# the local model explains ${e.gate.fraction} of the average model's misfit in its box (beta ${e.gate.beta})` : "# no gate: the local box lies outside the range",
+      `# ${e.intervalNote}`,
+      "rCenter,rMin,rMax,gamma,esd,fittedExp,fittedSphere",
+    ];
+    const rows = e.boxes.map((b) => [b.center.toFixed(4), b.min.toFixed(4), b.max.toFixed(4), b.gamma ?? "", b.esd ?? "", exp.amplitude * crossover("exp", exp.length, b.center), sphere.amplitude * crossover("sphere", sphere.length, b.center)].join(","));
+    downloadText(`${pattern.id}_two_phase_xi.csv`, `${[...head, ...rows].join("\n")}\n`, "text/csv");
   }
 
   /**
@@ -749,6 +772,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
         setBoxcarView("xi");
         setViewTab("boxcar");
       },
+      twoPhaseXi: (plan) => twoPhaseXiOf(modelRef.current, plan),
       samplePosterior: async ({ continue: continueRun, steps }) => {
         if (sampleBusy) return "a posterior run is already going";
         if (continueRun && !sample) return "there is no posterior run to continue: sample first";
@@ -1270,6 +1294,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
               xi={xiView}
               xiPlanInfo={xiPlanInfo}
               onExportXiCsv={guardExport(exportXiCsv, reportExportStopped)}
+              twoPhase={twoPhaseView}
+              onExportTwoPhaseCsv={guardExport(exportTwoPhaseCsv, reportExportStopped)}
             />
           ) : viewTab === "posterior" ? (
             <PosteriorPanel

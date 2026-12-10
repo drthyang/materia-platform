@@ -69,7 +69,7 @@
 import type { PdfPattern } from "@/core/diffraction/types";
 import { invertMatrix } from "@/core/math/linalg";
 import type { RefinementParameter } from "@/core/refinement/types";
-import { boxcarPlanIssue, boxcarWindows, type BoxcarWindow } from "@/core/workflow/pdfBoxcar";
+import { boxcarPlanIssue, boxcarWindows, type BoxcarWindow, type XiMethod } from "@/core/workflow/pdfBoxcar";
 
 /** The fewest boxes an estimate is made from: three fitted numbers and one degree of freedom. */
 export const XI_MIN_BOXES = 4;
@@ -83,6 +83,11 @@ export const XI_DEFAULT_STEP = 2.5;
 /** The ξ view's step on a boxcar plan: its own, else the default. */
 export function xiStepOf(plan: { readonly xiStep?: number }): number {
   return plan.xiStep ?? XI_DEFAULT_STEP;
+}
+
+/** How the ξ view reads ξ on a boxcar plan: its own choice, else the two-phase fit (pdfTwoPhaseXi.ts). */
+export function xiMethodOf(plan: { readonly xiMethod?: XiMethod }): XiMethod {
+  return plan.xiMethod ?? "twoPhase";
 }
 
 /** One box's integrated misfit. */
@@ -593,8 +598,8 @@ export function correlationLengthEstimate(curve: ResidualCurve, plan: XiEstimate
   if (signal && !clearlyShorter(f.xi, f.esd.xi, signal.xi, signal.esd)) {
     warnings.push(
       qdamp !== null
-        ? `Past the instrument's envelope, the data's own amplitude still falls over ξ_signal = ${fmtLen(signal.xi, signal.esd)} Å (the peak broadening), and the misfit's ξ is not clearly shorter: it may measure the fading signal, not a local structure. Compare the models box by box (Refine per box).`
-        : `The data's own amplitude falls over ξ_signal = ${fmtLen(signal.xi, signal.esd)} Å (the Q_damp envelope and the peak broadening), and the misfit's ξ is not clearly shorter: it may measure the fading signal, not a local structure. Compare the models box by box (Refine per box), or read each box's misfit relative to its signal.`,
+        ? `Past the instrument's envelope, the data's own amplitude still falls over ξ_signal = ${fmtLen(signal.xi, signal.esd)} Å (the peak broadening), and the misfit's ξ is not clearly shorter: it may measure the fading signal, not a local structure. Compare the models box by box (Refine per box). The two-phase fit (this view's other reading) puts the fading in the model instead of fitting it.`
+        : `The data's own amplitude falls over ξ_signal = ${fmtLen(signal.xi, signal.esd)} Å (the Q_damp envelope and the peak broadening), and the misfit's ξ is not clearly shorter: it may measure the fading signal, not a local structure. Compare the models box by box (Refine per box), or read each box's misfit relative to its signal. The two-phase fit (this view's other reading) puts the fading in the model instead of fitting it.`,
     );
   }
   if (f.xi > span / 3) {

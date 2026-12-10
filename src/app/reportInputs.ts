@@ -41,7 +41,7 @@ import { magneticOperationSignature } from "@/core/magnetic/operationSignature";
 import { latticeCandidateLabel, latticeRepresentatives, magneticSubgroupLattice } from "@/core/magnetic/subgroupLattice";
 import { crystalComponentsToCartesian } from "@/core/magnetic/moment";
 import { kLabel } from "@/core/magnetic/kSearch";
-import type { ReportBond, ReportBoxcar, ReportCorrelationLength, ReportGroup, ReportIndex, ReportInput, ReportLimitation, ReportMagnetic, ReportModes, ReportPhase, ReportRow, ReportStat } from "@/core/export/report";
+import type { ReportBond, ReportBoxcar, ReportCorrelationLength, ReportTwoPhaseXi, ReportGroup, ReportIndex, ReportInput, ReportLimitation, ReportMagnetic, ReportModes, ReportPhase, ReportRow, ReportStat } from "@/core/export/report";
 import { pdfCaveats, pdfResultParagraph, powderCaveats, powderResultParagraph, singleCrystalCaveats, singleCrystalResultParagraph, type ReportAssessment } from "@/core/export/reportResult";
 import { formulaText, spaceGroupText } from "@/core/export/reportTypeset";
 import { parametersChangedSince, type ValidationVerdict } from "@/core/diagnostics/validationChecks";
@@ -930,6 +930,8 @@ export function pdfReportInput(o: {
   readonly boxcar?: ReportBoxcar | null;
   /** The correlation length ξ of the misfit, once estimated on the Boxcar tab. */
   readonly correlationLength?: ReportCorrelationLength | null;
+  /** The two-phase ξ, once estimated on the Boxcar tab. */
+  readonly twoPhaseXi?: ReportTwoPhaseXi | null;
   /** The distortion-mode amplitudes, when positions refine as modes. */
   readonly modes?: ReportModes | null;
   /** assess_refinement's reading of the fit on screen (mode "pdf"), for the Result paragraph and the caveats. */
@@ -1024,6 +1026,7 @@ export function pdfReportInput(o: {
     magnetic: magnetic.section,
     ...(o.boxcar ? { boxcar: o.boxcar } : {}),
     ...(o.correlationLength ? { correlationLength: o.correlationLength } : {}),
+    ...(o.twoPhaseXi ? { twoPhaseXi: o.twoPhaseXi } : {}),
     ...(o.modes ? { modes: o.modes } : {}),
     figure: o.curves.x.length > 0
       ? {
