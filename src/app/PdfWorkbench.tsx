@@ -89,7 +89,7 @@ function rwInk(rw: number): string {
   return color.warnInk;
 }
 
-export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructure = false, client, step = 0, onStep, onMagneticPresent, onNotice, exportsRef, onLoadData, onLoadCif, onAddPhase, onRemovePhase, presetValues, presetFitRange, restore, stepHistory, agentLink }: {
+export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructure = false, client, step = 0, onStep, onMagneticPresent, onNotice, exportsRef, onLoadData, onLoadCif, onReplaceCif, onAddPhase, onRemovePhase, presetValues, presetFitRange, restore, stepHistory, agentLink }: {
   structure: StructureModel;
   pattern: PdfPattern;
   /** Active workflow step (0 = refinement, 1 = magnetic PDF analysis). */
@@ -110,6 +110,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   exportsRef?: EngineExportsRef;
   onLoadData?: (file: File) => void;
   onLoadCif?: (file: File) => void;
+  /** Another structure file in place of the loaded one, as one History step (the Structure card's "Replace CIF…"). */
+  onReplaceCif?: (file: File) => void;
   onAddPhase?: (file: File) => void;
   onRemovePhase?: (id: string) => void;
   /** Converged parameter values to open with (bundled demo snapshots). Applied
@@ -892,6 +894,9 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
       loadLabel: ownStructure && onAddPhase ? "Add CIF…" : "Load CIF…",
       accept: ".cif,.mcif,.ins,.res,text/plain",
       onFile: (ownStructure && onAddPhase ? onAddPhase : onLoadCif) ?? noop,
+      ...(ownStructure && onAddPhase && onReplaceCif
+        ? { secondaryLoad: { label: "Replace CIF…", title: "Replace the loaded structure with another file's (every phase goes; the new file's model starts from its own values). The data and instrument stay, and Back in History returns to the previous structure.", onFile: onReplaceCif } }
+        : {}),
       chip: multiPhase ? `✓ ${phases.length} phases` : "✓ parsed",
       title: multiPhase ? phases.map((p) => p.structure.name || p.id).join(" + ") : structureCard.title,
       meta: structureCard.meta,

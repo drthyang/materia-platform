@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { parseCif } from "@/parsers/cif";
 import { ComputeClient } from "@/workers/computeClient";
 import { headlessHistory, pdfPort } from "@/testSupport/agentHeadless";
 import { gata4se8PdfExample } from "@/examples/gata4se8Pdf";
@@ -10,7 +12,7 @@ import { IDENTITY3 } from "@/core/math/mat3";
 import { decomposeDisplacementRepresentation } from "@/core/crystal/displaciveModes";
 import { irrepIsotropySubgroups } from "@/core/crystal/isotropySubgroups";
 import {
-  ACTIVATION_KICK, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, withActivatedMode, withAdpModel, withBoxcarRun, withExtraPhases, withFit, withFitRange, withParameter,
+  ACTIVATION_KICK, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, withActivatedMode, withAdpModel, withBoxcarRun, withExtraPhases, withFit, withFitRange, withLoadedStructure, withParameter,
   withPositionMode, withSpinModel, workspaceOf, type PdfCompute, type PdfPageModel,
 } from "@/app/pdfPage";
 
@@ -107,6 +109,19 @@ describe("the Agent's headless PDF page", () => {
 });
 
 describe("the PDF page's changes", () => {
+  it("takes another structure (Replace CIF… on the demo) at its own values, not the demo's converged ones", () => {
+    const demo = demoPage();
+    expect(demo.params.find((p) => p.id === "cell_a")!.value).toBeGreaterThan(10); // the demo's cubic a, ~10.36 Å
+    const other = parseCif(readFileSync("examples/mcp/mn3ga.cif", "utf8"));
+    const m = withLoadedStructure(demo, other);
+    expect(rowIds(m)).toEqual(specIds(m));
+    expect(m.params.find((p) => p.id === "cell_a")!.value).toBeCloseTo(other.cell.a, 9);
+    expect(m.params.find((p) => p.id === "cell_c")!.value).toBeCloseTo(other.cell.c, 9);
+    // The demo's values go with its structure; its window belongs to the data and stays.
+    expect(m.preset.values).toBeUndefined();
+    expect(m.preset.fitRange).toEqual(demo.preset.fitRange);
+  });
+
   it("switches positions between coordinates and mode amplitudes without moving the curve, the rows always the spec's", () => {
     const m = withParameter(demoPage(), "pos_Se1_0", { value: 0.004 });
     const rw = pageView(m).rw;

@@ -17,6 +17,9 @@ export interface SummaryCardData {
   readonly loadLabel?: string;
   readonly accept?: string;
   readonly onFile?: (file: File) => void;
+  /** A second file button left of the load button, reading the same file types
+   *  (the Structure card's "Replace CIF…" beside "Add CIF…"). */
+  readonly secondaryLoad?: { readonly label: string; readonly title: string; readonly onFile: (file: File) => void };
   readonly chip: string;
   /** Status chip tone: "ok" (green, default) or "warn" (red, e.g. synthetic data). */
   readonly chipTone?: "ok" | "warn";
@@ -67,8 +70,12 @@ function SummaryCard({ data }: { data: SummaryCardData }): JSX.Element {
       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
         <span style={uppercaseLabel}>{data.label}</span>
         {data.help && <InfoBadge text={data.help} />}
-        <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }}>
+        {/* A narrow card puts its buttons on two rows rather than break a label. */}
+        <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap", gap: 6 }}>
           {data.headerControl}
+          {data.secondaryLoad && (
+            <LoadButton label={data.secondaryLoad.label} title={data.secondaryLoad.title} accept={data.accept ?? ""} onFile={data.secondaryLoad.onFile} />
+          )}
           {data.onFile && data.loadLabel
             ? <LoadButton label={data.loadLabel} accept={data.accept ?? ""} onFile={data.onFile} />
             // Nothing to load: an empty box of the button's height, so this
@@ -139,13 +146,15 @@ const loadButtonBox: CSSProperties = {
   padding: "2px 10px",
   fontSize: fz.micro,
   color: color.ink,
+  whiteSpace: "nowrap",
 };
 
-function LoadButton({ label, accept, onFile }: { label: string; accept: string; onFile: (f: File) => void }): JSX.Element {
+function LoadButton({ label, title, accept, onFile }: { label: string; title?: string; accept: string; onFile: (f: File) => void }): JSX.Element {
   const [hover, setHover] = useState(false);
   return (
     <label
       className="wb-load"
+      {...(title ? { title } : {})}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       style={{ ...loadButtonBox, cursor: "pointer", background: hover ? "#f5f0e7" : "transparent" }}

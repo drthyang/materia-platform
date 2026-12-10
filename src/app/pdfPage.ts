@@ -1038,11 +1038,14 @@ export function withSpinModel(m: PdfPageModel, spin: SpinModel | null): { readon
  * Another structure loaded on the same data: the rows built afresh, and the
  * mode set, the ADP switch, the spin model, the last fit, the posterior and
  * the scan go with the old structure. A reopened project's window gives way
- * to the page's own default.
+ * to the page's own default. A demo's converged values go too: they are the
+ * demo structure's, and by id they would land on the new model's rows (its
+ * cubic cell_a on a hexagonal cell). The demo's window is the data's and stays.
  */
 export function withLoadedStructure(m: PdfPageModel, loaded: StructureModel): PdfPageModel {
   if (loaded === m.loaded) return m;
-  return rebuilt({ ...m, loaded, modes: null, adp: null, spinModel: null });
+  const { values: _demoValues, ...preset } = m.preset;
+  return rebuilt({ ...m, loaded, preset, modes: null, adp: null, spinModel: null });
 }
 
 /** Phases added or removed (a multi-phase G(r) sum): the rows built afresh, the scale split across the phases. */
