@@ -128,7 +128,7 @@ export function spaceGroupText(hm: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Quantity symbols: "R_wp", "χ^2", "wR_2", "B_iso", "GoF"
+// Quantity symbols: "R_wp", "χ^2", "wR_2", "B_iso", "GoF", "R_wp^′" (R_wp′)
 
 /** Single-letter bases (and wR) are italic; an abbreviation (GoF, GooF) is upright. */
 const italicBase = (base: string): boolean => /^(?:[A-Za-zα-ωΑ-Ω]|wR)$/.test(base);
@@ -145,7 +145,7 @@ export function symbolHtml(markup: string): string {
   return `${italicBase(base) ? `<i>${esc(base)}</i>` : esc(base)}${sub ? `<sub>${esc(sub)}</sub>` : ""}${sup ? `<sup>${esc(sup)}</sup>` : ""}`;
 }
 
-const SUP: Record<string, string> = { "2": "²", "3": "³" };
+const SUP: Record<string, string> = { "2": "²", "3": "³", "′": "′" };
 
 /** A quantity symbol in plain text, as papers write it in running text: "Rwp", "χ²", "wR2", "B_iso" (a subscript word kept apart). */
 export function symbolText(markup: string): string {

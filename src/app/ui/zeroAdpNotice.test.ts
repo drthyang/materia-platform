@@ -3,7 +3,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ZeroAdpNotice } from "@/app/ui/ZeroAdpNotice";
 import type { RefinementResult } from "@/core/refinement/types";
-import type { ZeroAdpFix, ZeroAdpOption, ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
+import { zeroAdpFirstOption, type ZeroAdpFix, type ZeroAdpOption, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
+import { zeroAdpApplyAllTitle } from "@/core/diagnostics/zeroAdpLines";
 
 /** The B-at-0 notice as the powder page renders it over the parameter list. */
 const sameElement = (leader: string, rank: "preferred" | "alternative"): ZeroAdpOption => ({
@@ -30,7 +31,7 @@ const text = (markup: string): string => markup.replace(/<[^>]+>/g, "");
 const between = (s: string, a: string, b: string): string => s.slice(s.indexOf(a), s.indexOf(b));
 
 describe("the B-at-0 notice", () => {
-  it("lists every option ranked, the preferred first, each in one short line with its own Apply; nothing is applied for the user and there is no Apply all", () => {
+  it("lists every option ranked, the preferred first, each in one short line with its own Apply, and one Apply all; nothing is applied for the user", () => {
     const out = html([proposal("B_O2", [sameElement("B_O1", "preferred"), start]), proposal("B_W1", [otherCation, start]), proposal("B_Cr1", [])]);
     const t = text(out);
     expect(t).toContain("⚠ B at its lower bound — choose an option, or none");
@@ -49,7 +50,9 @@ describe("the B-at-0 notice", () => {
     // Cr1: nothing to apply, and why, in a line.
     expect(t).toContain("B(Cr1) is at its 0 bound: no value to propose — find the cause first");
     expect(out.match(/>Apply</g)).toHaveLength(4);
-    expect(out).not.toContain("Apply all");
+    // Apply all, once, in the head: two B's have an option to apply.
+    expect(out.match(/>Apply all</g)).toHaveLength(1);
+    expect(out).toContain('data-testid="zero-adp-apply-all"');
     // The rule's own sentences are behind the "?": the option's account, the warning, the advice.
     expect(out).toContain('aria-label="Tie it to B(O1), same element (O²⁻), which refined to 0.62(5) Å² (a constraint: the common B still refines)."');
     expect(out).toContain('aria-label="B(O2) refined to 0 Å² (its lower bound). The long warning."');
@@ -59,6 +62,25 @@ describe("the B-at-0 notice", () => {
     // The page's own wording for the Bayesian check: the Posterior view, not an Agent tool.
     expect(t).toContain("Quoting a B? Sample its posterior first (the Posterior view).");
     expect(out).not.toContain("sample_posterior");
+  });
+
+  it("Apply all takes each B's first option, the preferred else option 1, and its tooltip says which; hidden for fewer than two B's to apply", () => {
+    const o2 = proposal("B_O2", [sameElement("B_O1", "preferred"), start]);
+    const w1 = proposal("B_W1", [otherCation, start]);
+    const cr1 = proposal("B_Cr1", []);
+    expect([o2, w1, cr1].map(zeroAdpFirstOption)).toEqual([0, 0, -1]);
+    // A preferred option ranked after an alternative is still the one taken.
+    expect(zeroAdpFirstOption(proposal("B_O3", [start, sameElement("B_O1", "preferred")]))).toBe(1);
+    expect(zeroAdpApplyAllTitle([o2, w1, cr1]).split("\n")).toEqual([
+      "Apply each B's preferred option, or its option 1 where none is preferred — one History step: Back undoes all of it.",
+      "B(O2): 1 · preferred — Tie to B(O1) = 0.62(5) Å² (same element)",
+      "B(W1): 1 · alternative — Tie to B(Co1) = 0.6(2) Å² (same 6-O coordination, different cation)",
+      "B(Cr1): no option, nothing applied",
+    ]);
+    // One B, or one with an option beside one with none: its own Apply is the whole of it.
+    expect(html([o2])).not.toContain("Apply all");
+    expect(html([o2, cr1])).not.toContain("Apply all");
+    expect(html([cr1, proposal("B_Cr2", [])])).not.toContain("Apply all");
   });
 
   it("shows a fix in force in one line with Release: the tie's value as it stands, its caution a ⚠, the options not taken and the whole account behind the \"?\"", () => {

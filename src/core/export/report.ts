@@ -329,6 +329,37 @@ export interface ReportCorrelationLength {
   readonly plain?: { readonly xi: number; readonly esd: number } | null;
 }
 
+/** One form of the two-phase crossover: its length (Å) with the Δχ² ≤ 1 interval, and the local fraction a. */
+export interface ReportCrossover {
+  readonly length: number;
+  readonly lo: number;
+  /** Null: no upper end inside the range. */
+  readonly hi: number | null;
+  readonly amplitude: number;
+  /** The best length is beyond the range: read `lo` as a lower bound. */
+  readonly unbounded: boolean;
+}
+
+/**
+ * ξ from the two-phase crossover fit (PDF): G(r) ≈ c·[G_avg + a·γ(r)·(G_loc −
+ * G_avg)], G_avg the fit, G_loc one boxcar box's structural values, γ =
+ * exp(−r/ξ) or the overlap of spherical regions of diameter d
+ * (core/workflow/pdfTwoPhaseXi.ts).
+ */
+export interface ReportTwoPhaseXi {
+  readonly range: readonly [number, number];
+  /** The box whose refined values are the local model (Å). */
+  readonly local: readonly [number, number] | null;
+  readonly exp: ReportCrossover | null;
+  readonly sphere: ReportCrossover | null;
+  /** The share of the average model's misfit the local model explains inside its own box. */
+  readonly gate: number | null;
+  readonly issue: string | null;
+  readonly warnings: readonly string[];
+  /** What the interval is. */
+  readonly intervalNote: string;
+}
+
 export interface ReportInput {
   readonly technique: ReportTechnique;
   /** The material / structure name. */
@@ -352,6 +383,8 @@ export interface ReportInput {
   readonly boxcar?: ReportBoxcar | null;
   /** The correlation length of the fit's misfit (PDF), once estimated. */
   readonly correlationLength?: ReportCorrelationLength | null;
+  /** The correlation length from the two-phase crossover fit (PDF), once estimated. */
+  readonly twoPhaseXi?: ReportTwoPhaseXi | null;
   /** The distortion-mode amplitudes, when positions refine as modes (PDF). */
   readonly modes?: ReportModes | null;
   /** Every parameter of the model, with esds merged in where the fit gave one. */
@@ -606,6 +639,25 @@ export function correlationLengthLine(x: ReportCorrelationLength): string {
   const f = x.fit;
   const c = f.damped !== undefined ? ` · c = ${formatWithEsd(f.damped, f.esd.damped, 4)} Å⁻¹` : "";
   return `ξ = ${formatWithEsd(f.xi, f.esd.xi, 2)} Å · a = ${formatWithEsd(f.amplitude, f.esd.amplitude, 4)} Å⁻¹${c} · bk = ${formatWithEsd(f.floor, f.esd.floor, 4)} Å⁻¹`;
+}
+
+/** A crossover length as the report reads it: "ξ = 10.1 Å (9.0–11.2)", or a lower bound. */
+function crossoverText(sym: string, c: ReportCrossover): string {
+  const v = (x: number): string => String(+x.toPrecision(3));
+  return c.unbounded || c.hi === null ? `${sym} ≥ ${v(c.lo)} Å` : `${sym} = ${v(c.length)} Å (${v(c.lo)}–${v(c.hi)})`;
+}
+
+/** The two-phase ξ in one line, or why there is none. */
+export function twoPhaseXiLine(x: ReportTwoPhaseXi): string {
+  if (!x.exp || !x.sphere) return `No correlation length: ${x.issue ?? "the two-phase fit gave none."}`;
+  const gate = x.gate !== null ? ` · the local model explains ${Math.round(100 * x.gate)} % of the misfit in its box` : "";
+  return `${crossoverText("ξ", x.exp)} for exp(−r/ξ) · ${crossoverText("d", x.sphere)} for spherical regions · a = ${String(+x.exp.amplitude.toPrecision(3))}${gate}`;
+}
+
+/** How the two-phase ξ was read, under its line. */
+export function twoPhaseXiNote(x: ReportTwoPhaseXi): string {
+  const local = x.local ? `the structural values refined in the ${fixed(x.local[0], 2)}–${fixed(x.local[1], 2)} Å boxcar box` : "one boxcar box's structural values";
+  return `G(r) across ${fixed(x.range[0], 2)}–${fixed(x.range[1], 2)} Å fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)]: G_avg the average model's fit, G_loc ${local}, with the fit's scale, instrument and correlated-motion terms. γ(r), the chance that two atoms r apart share a locally ordered region, is exp(−r/ξ) or the overlap of spherical regions of diameter d. ${x.intervalNote}`.trim();
 }
 
 /** How the convergence of a posterior run reads. */
@@ -958,6 +1010,12 @@ function correlationLengthHtml(x: ReportCorrelationLength): string {
 <p class="note">${esc(correlationLengthNote(x))}${x.warnings.length ? ` ${esc(x.warnings.join(" "))}` : ""}</p>`;
 }
 
+function twoPhaseXiHtml(x: ReportTwoPhaseXi): string {
+  return `<h3 id="xi">Correlation length of the local structure</h3>
+<p>${esc(twoPhaseXiLine(x))}</p>
+<p class="note">${esc(twoPhaseXiNote(x))}${x.warnings.length ? ` ${esc(x.warnings.join(" "))}` : ""}</p>`;
+}
+
 function boxcarHtml(b: ReportBoxcar): string {
   const rows = b.rows.map((row) => [`${fixed(row.r[0], 2)}–${fixed(row.r[1], 2)}`, fixed(100 * row.rw, 2), ...row.values.map((v) => (Number.isFinite(v) ? fixed(v, b.decimals) : "—"))]);
   return `<h3 id="local">Local versus average: boxcar scan</h3>
@@ -1300,6 +1358,7 @@ export function reportHtml(input: ReportInput): string {
     input.modes ? modesHtml(input.modes) : "",
     input.boxcar ? boxcarHtml(input.boxcar) : "",
     input.correlationLength ? correlationLengthHtml(input.correlationLength) : "",
+    input.twoPhaseXi ? twoPhaseXiHtml(input.twoPhaseXi) : "",
   ].filter(Boolean).join("\n");
   const free = input.parameters.filter((p) => !p.fixed && !p.expression).length;
   const appendix = [

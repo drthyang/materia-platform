@@ -55,8 +55,9 @@ import {
   trackLayout,
 } from "@/app/ui/boxcarLayout";
 import { InfoBadge } from "@/app/ui/InfoBadge";
-import { decayFloorAt, expDecayAt, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
-import type { BoxcarStartRow } from "@/app/pdfPage";
+import { decayFloorAt, expDecayAt, xiMethodOf, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
+import { crossover } from "@/core/workflow/pdfTwoPhaseXi";
+import type { BoxcarStartRow, LocalBox, TwoPhaseXiView } from "@/app/pdfPage";
 import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
 import { clientToSvgUser, nearestPointIndex } from "@/visualization/hitTest";
 import { linearScale } from "@/visualization/scale";
@@ -119,6 +120,10 @@ export interface BoxcarPanelProps {
   readonly xiPlanInfo: BoxcarPlanInfo;
   /** Download the ξ boxes and the fit as CSV. */
   readonly onExportXiCsv: () => void;
+  /** The two-phase ξ on this tab's plan (null while the view is not shown or reads the misfit's decay). */
+  readonly twoPhase: TwoPhaseXiView | null;
+  /** Download the two-phase projection and fit as CSV. */
+  readonly onExportTwoPhaseCsv: () => void;
 }
 
 /** The tab's two views. */
@@ -126,7 +131,13 @@ export type BoxcarView = "scan" | "xi";
 
 const VIEW_OPTIONS = [
   { id: "scan", label: "Refine per box", title: "Refine the free parameters inside each box and plot how they drift with r" },
-  { id: "xi", label: "Correlation length", title: "No refinement: integrate the misfit of the fit on screen in each box and fit an exponential decay — the correlation length ξ of the local structure" },
+  { id: "xi", label: "Correlation length", title: "The correlation length ξ of the local structure: the crossover from a box's local model to the average fit, or the decay of the fit's misfit" },
+] as const;
+
+/** The ξ view's two readings. */
+const METHOD_OPTIONS = [
+  { id: "twoPhase", label: "Two-phase fit", title: "Fit G(r) as the average model plus a·γ(r)·(local − average): the local model from one box of the scan, γ = exp(−r/ξ) or spherical regions of diameter d" },
+  { id: "misfit", label: "Misfit decay", title: "Integrate |G_obs − G_calc| of the fit on screen in each box and fit a·exp(−r_b/ξ) + bk — the decay of the whole misfit, the Q_damp envelope included" },
 ] as const;
 
 type RRange = { readonly min: number; readonly max: number };
@@ -201,7 +212,7 @@ function fmtStart(x: number): string {
 export function BoxcarPanel({
   run, busy, progress, onRun, onCancel, blockedReason, plan, planInfo, onPlanChange, labels, onExportCsv, onAdoptStep,
   dataRange, fitRange, onRangeChange, onRangeFromFit, start, fitRw, onStartChange, onStartReset,
-  view, onViewChange, xi, xiPlanInfo, onExportXiCsv,
+  view, onViewChange, xi, xiPlanInfo, onExportXiCsv, twoPhase, onExportTwoPhaseCsv,
 }: BoxcarPanelProps): JSX.Element {
   // Parameters worth a chip: free during the run (fixed rows are flat lines by
   // construction) and carrying a value in at least one box of some pass.
@@ -340,6 +351,8 @@ export function BoxcarPanel({
         onRangeFromFit={onRangeFromFit}
         onPlanChange={onPlanChange}
         onExportCsv={onExportXiCsv}
+        twoPhase={twoPhase}
+        onExportTwoPhaseCsv={onExportTwoPhaseCsv}
         busy={busy}
       />
     );
@@ -725,15 +738,21 @@ export function BoxcarPanel({
 }
 
 /**
- * The Correlation length view: the misfit of the fit on screen integrated in
- * each box of the plan, and y = a·exp(−r_b/ξ) + bk fitted to the integrals.
- * Nothing is refined, so it follows the fit as it changes. The range and width
- * are the tab's, shared with the scan; the step is the view's own (2.5 Å, half
- * the default box, until edited), so the scan keeps its finer default.
+ * The Correlation length view, in two readings (the plan's `xiMethod`). The
+ * two-phase fit, the default: G(r) as the fit on screen plus a·γ(r) times the
+ * difference a box of the last scan's local model makes (pdfTwoPhaseXi.ts),
+ * with the box picked under Local model. The misfit's decay: the fit's misfit
+ * integrated in each box of the plan, and y = a·exp(−r_b/ξ) + bk fitted to
+ * the integrals. Nothing is refined, so either follows the fit as it changes.
+ * The range and width are the tab's, shared with the scan; the step is the
+ * view's own (2.5 Å, half the default box, until edited), so the scan keeps
+ * its finer default.
  */
-function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange, onRangeChange, onRangeFromFit, onPlanChange, onExportCsv, busy }: {
+function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange, onRangeChange, onRangeFromFit, onPlanChange, onExportCsv, twoPhase, onExportTwoPhaseCsv, busy }: {
   toggle: JSX.Element;
   xi: XiView | null;
+  twoPhase: TwoPhaseXiView | null;
+  onExportTwoPhaseCsv: () => void;
   plan: BoxcarPlan;
   planInfo: BoxcarPlanInfo;
   dataRange: RRange;
@@ -752,16 +771,48 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
   // How ξ was read and its cautions fold under one line, so the plot keeps the room.
   const [notesOpen, setNotesOpen] = useState(false);
   const onFit = Math.abs(planInfo.range.min - fitRange.min) < 1e-9 && Math.abs(planInfo.range.max - fitRange.max) < 1e-9;
+  const method = xiMethodOf(plan);
+  const two = method === "twoPhase";
+  const t = twoPhase?.estimate ?? null;
+  const methodToggle = <SegmentedToggle options={METHOD_OPTIONS} value={method} onChange={(v) => { if (!busy) onPlanChange({ xiMethod: v }); }} />;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10, height: "100%", minHeight: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, rowGap: 6, flexWrap: "wrap" }}>
         {toggle}
-        {e && e.boxes.length > 0 && !xi?.blocked ? (
+        {methodToggle}
+        {two && t?.fits && !twoPhase?.blocked ? (
+          <button style={secondaryButton} onClick={onExportTwoPhaseCsv} title="Download each box's projection γ_b and the fitted crossovers as CSV">
+            Export CSV
+          </button>
+        ) : null}
+        {!two && e && e.boxes.length > 0 && !xi?.blocked ? (
           <button style={secondaryButton} onClick={onExportCsv} title="Download each box's integrated misfit and the fitted decay as CSV">
             Export CSV
           </button>
         ) : null}
         <span style={{ flex: 1 }} />
+        {two ? (
+          <InfoBadge
+            width={380}
+            align="right"
+            text={
+              <span>
+                Inside a locally ordered region the atoms follow the <b>local</b> model; a pair
+                whose atoms sit in different regions sees the <b>average</b> one. So G(r) is fitted as
+                <b> c·[G<sub>avg</sub> + a·γ(r)·(G<sub>loc</sub> − G<sub>avg</sub>)]</b>, with γ(r) the chance
+                that two atoms r apart share a region: <b>exp(−r/ξ)</b>, or the overlap of spherical
+                regions of diameter <b>d</b>.
+                <br />
+                <br />
+                G<sub>avg</sub> is the fit on screen (refine it over the whole window first);
+                G<sub>loc</sub> the structural values one box of the last <b>Refine per box</b> scan
+                refined, with the fit's scale, instrument and correlated-motion terms. Both carry the
+                same Q<sub>damp</sub> and peak broadening, so the fading of G(r) is in the model, not
+                in ξ. The plot projects the residual on G<sub>loc</sub> − G<sub>avg</sub> box by box.
+              </span>
+            }
+          />
+        ) : (
         <InfoBadge
           width={360}
           align="right"
@@ -787,10 +838,12 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
               Fit the average model over the whole window first: the boxes must lie inside
               it, since the model is calculated nowhere else. Read ξ only when the misfit
               levels off well inside the range, and remember that overlapping boxes share
-              points, so the esd treats correlated integrals as independent.
+              points, so the esd treats correlated integrals as independent. The misfit
+              fades with the Q<sub>damp</sub> envelope too: the two-phase fit models that.
             </span>
           }
         />
+        )}
       </div>
 
       <div style={settingsCard}>
@@ -826,11 +879,13 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
               )}
             </div>
           </section>
+          {two ? <LocalModelGroup view={twoPhase} busy={busy} onPick={(b) => onPlanChange({ xiLocal: { direction: b.direction, window: b.window } })} /> : null}
           <section style={group} aria-label="Boxes">
             <GroupHead
               label="Boxes"
               help={
                 <span>
+                  {two ? <>The boxes the plot projects the residual in — the fit itself uses every point. </> : null}
                   <b>Width</b>: every box has exactly this width, shared with the scan.
                   <b> Step</b>: how far the box advances — this view's own, 2.5 Å (half the
                   default box) until you change it; the scan keeps its own. ξ should be
@@ -860,7 +915,10 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
         </div>
       </div>
 
-      {fit && e ? (
+      {two ? (
+        <TwoPhaseBody view={twoPhase} planIssue={planInfo.issue} />
+      ) : null}
+      {!two && fit && e ? (
         <div style={xiReadout} aria-live="polite">
           <b style={{ fontSize: fz.body, color: color.ink }}>
             ξ = {fit.xi.toPrecision(4)}
@@ -877,11 +935,11 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
             ) : null}
           </span>
         </div>
-      ) : problem ? (
+      ) : !two && problem ? (
         <div role="alert" style={{ fontSize: fz.small, color: color.warnInk }}>⚠ {problem}</div>
       ) : null}
-      {/* What the model holds of the instrument, what the plot's bars are, and the cautions: folded under one line, closed by default. */}
-      {(() => {
+      {/* What the model holds of the instrument, what the plot's bars are, and the cautions: folded under one line, closed by default. The misfit-decay reading only. */}
+      {!two && (() => {
         const showNotes = e !== null && e.boxes.length > 0 && !xi?.blocked && planInfo.issue === null;
         const showCautions = cautions.length > 0 && !xi?.blocked;
         if (!showNotes && !showCautions) return null;
@@ -912,7 +970,7 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
           </div>
         );
       })()}
-      {e && e.boxes.length > 0 && !xi?.blocked && planInfo.issue === null ? (
+      {!two && e && e.boxes.length > 0 && !xi?.blocked && planInfo.issue === null ? (
         <div className="wb-boxcar-plot" style={{ flex: "1 1 0", minHeight: 160 }}>
           <DecayPlot xi={e} />
         </div>
@@ -985,6 +1043,192 @@ function DecayPlot({ xi }: { xi: NonNullable<XiView["estimate"]> }): JSX.Element
         ))}
         <text x={14} y={yMid} fontSize={10.5} fontFamily={mono} fill={color.secondary} transform={`rotate(-90 14 ${yMid})`} textAnchor="middle">
           ∫|ΔG| dr (Å⁻¹)
+        </text>
+        <text x={(plotL + plotR) / 2} y={H - 3} textAnchor="middle" fontSize={10.5} fontFamily={mono} fill={color.secondary}>
+          box center r_b (Å)
+        </text>
+      </svg>
+    </figure>
+  );
+}
+
+/** A box of the scan as the local-model picker names it. */
+function localBoxLabel(b: LocalBox, passes: number): string {
+  return `${b.min.toFixed(2)}–${b.max.toFixed(2)} Å${passes > 1 ? ` · ${DIRECTION_LABEL[b.direction]}` : ""}${b.rw !== null ? ` · Rw ${(100 * b.rw).toFixed(1)} %` : ""}`;
+}
+
+/** The two-phase fit's local model: which box of the last scan gives its values. */
+function LocalModelGroup({ view, busy, onPick }: { view: TwoPhaseXiView | null; busy: boolean; onPick: (b: LocalBox) => void }): JSX.Element {
+  const boxes = view?.boxes ?? [];
+  const local = view?.local ?? null;
+  const passes = new Set(boxes.map((b) => b.direction)).size;
+  return (
+    <section style={group} aria-label="Local model">
+      <GroupHead
+        label="Local model"
+        help={
+          <span>
+            The structural values one box of the last <b>Refine per box</b> scan refined: positions
+            or mode amplitudes, cell, ADPs, occupancies. The scale, Q<sub>damp</sub>, Q<sub>broad</sub>
+            and the correlated motion stay the fit's. The lowest-r box unless you pick another; a box
+            of 5–10 Å holds enough of the local structure to fit it.
+          </span>
+        }
+      />
+      <div style={fieldRow}>
+        {boxes.length > 0 && local ? (
+          <select
+            aria-label="Local model's box"
+            disabled={busy}
+            value={boxes.indexOf(local)}
+            onChange={(ev) => {
+              const b = boxes[Number(ev.target.value)];
+              if (b) onPick(b);
+            }}
+            style={{ fontFamily: mono, fontSize: fz.micro, maxWidth: "100%" }}
+          >
+            {boxes.map((b, i) => (
+              <option key={`${b.direction}${b.window}`} value={i}>{localBoxLabel(b, passes)}</option>
+            ))}
+          </select>
+        ) : (
+          <span style={{ fontSize: fz.micro, color: color.faint }}>No scan yet — run Refine per box.</span>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** A crossover length with its interval: "10.1 Å (9.04–11.2)", or a lower bound. */
+function crossingText(f: { readonly length: number; readonly unbounded: boolean; readonly interval: { readonly lo: number; readonly hi: number | null } }): string {
+  const v = (x: number): string => String(+x.toPrecision(3));
+  return f.unbounded || f.interval.hi === null ? `≥ ${v(f.interval.lo)} Å` : `${v(f.length)} Å (${v(f.interval.lo)}–${v(f.interval.hi)})`;
+}
+
+/** The two-phase reading: ξ and d with their intervals, the gate, the cautions, and the projection plot. */
+function TwoPhaseBody({ view, planIssue }: { view: TwoPhaseXiView | null; planIssue: string | null }): JSX.Element | null {
+  if (!view) return null;
+  const e = view.estimate;
+  const problem = view.blocked ?? (planIssue === null ? e?.issue ?? null : null);
+  const f = e?.fits ?? null;
+  const cautions = [...view.notes, ...(e?.warnings ?? [])];
+  return (
+    <>
+      {f && e ? (
+        <div style={xiReadout} aria-live="polite">
+          <b style={{ fontSize: fz.body, color: color.ink }} title="exp(−r/ξ): region boundaries placed at random. The interval is where χ² rises by 1.">
+            ξ = {crossingText(f.exp)}
+          </b>
+          <span title="The overlap of spherical regions of diameter d">d = {crossingText(f.sphere)} · spheres</span>
+          <span>
+            a = {f.exp.amplitude.toPrecision(3)} · Rw {(100 * f.exp.rw).toFixed(2)} % (average alone {(100 * e.rwAverage).toFixed(2)} %)
+            {e.gate ? (
+              <span title={`The share of the average model's misfit G_loc − G_avg explains inside the local box (${e.gate.window.min.toFixed(2)}–${e.gate.window.max.toFixed(2)} Å)`}>
+                {" "}· local model explains {Math.round(100 * e.gate.fraction)} % of the misfit in its box
+              </span>
+            ) : null}
+            {e.support ? <span title="χ² gained by the local term, counted on the independent points"> · Δχ² {e.support.noLocal.toPrecision(3)} for the local term</span> : null}
+          </span>
+        </div>
+      ) : problem ? (
+        <div role="alert" style={{ fontSize: fz.small, color: color.warnInk }}>⚠ {problem}</div>
+      ) : null}
+      {f && e && !view.blocked ? <div style={{ fontSize: fz.micro, color: color.secondary, lineHeight: 1.45 }}>{e.intervalNote}</div> : null}
+      {cautions.length > 0 && !view.blocked && (
+        <ul style={{ margin: 0, paddingLeft: 18, fontSize: fz.small, color: color.noteInk, lineHeight: 1.45 }}>
+          {cautions.map((c) => <li key={c}>{c}</li>)}
+        </ul>
+      )}
+      {e && !view.blocked && planIssue === null && e.boxes.some((b) => b.gamma !== null) ? (
+        <div className="wb-boxcar-plot" style={{ flex: "1 1 0", minHeight: 160 }}>
+          <ProjectionPlot estimate={e} />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/** γ_b against r_b with its error bars, and both fitted crossovers a·γ(r); points beyond the frame are pinned to its edge. */
+function ProjectionPlot({ estimate }: { estimate: NonNullable<TwoPhaseXiView["estimate"]> }): JSX.Element {
+  const [boxRef, { width: W, height: H }] = useElementSize<HTMLElement>();
+  const boxes = estimate.boxes.filter((b) => b.gamma !== null);
+  const fits = estimate.fits;
+  const plotL = TRACK_PAD.left;
+  const plotR = W - TRACK_PAD.right;
+  const top = TRACK_PAD.top;
+  const bottom = H - 34;
+  const xMin = Math.min(...boxes.map((b) => b.center));
+  const xMax = Math.max(...boxes.map((b) => b.center));
+  // The frame holds the crossover and the boxes it is read from, not a far tail whose error bar spans the plot.
+  const aMax = fits ? Math.max(fits.exp.amplitude, fits.sphere.amplitude) : 1;
+  const yHi = Math.max(1.15, aMax * 1.1);
+  const yLo = -0.5;
+  const clamp = (v: number): number => Math.min(yHi, Math.max(yLo, v));
+  const sx = linearScale(xMin, xMax, plotL + TRACK_X_INSET, plotR - TRACK_X_INSET);
+  const sy = linearScale(yLo, yHi, bottom, top);
+  const xTicks = tickValues(xMin, xMax, Math.max(3, Math.min(10, Math.floor((plotR - plotL) / 80))));
+  const yTicks = tickValues(yLo, yHi, Math.max(3, Math.min(8, Math.floor((bottom - top) / 45))));
+  const line = (form: "exp" | "sphere"): string | null => {
+    if (!fits) return null;
+    const fit = fits[form];
+    return Array.from({ length: 161 }, (_, i) => xMin + ((xMax - xMin) * i) / 160)
+      .map((r) => `${sx(r).toFixed(2)},${sy(clamp(fit.amplitude * crossover(form, fit.length, r))).toFixed(2)}`)
+      .join(" ");
+  };
+  const expLine = line("exp");
+  const sphereLine = line("sphere");
+  const yMid = (top + bottom) / 2;
+  return (
+    <figure ref={boxRef} style={{ margin: 0, height: "100%", minHeight: 0, position: "relative" }} aria-label="The residual's share of G_loc − G_avg in each box, with the fitted crossovers">
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style={{ display: "block" }} role="img" aria-label="Projection γ_b against box center r">
+        {yTicks.map((t) => (
+          <g key={`y${t}`}>
+            <line x1={plotL} x2={plotR} y1={sy(t)} y2={sy(t)} stroke={Math.abs(t) < 1e-9 ? color.faintest : color.subtle2} strokeWidth={1} />
+            <text x={plotL - 6} y={sy(t) + 3.5} textAnchor="end" fontSize={10} fontFamily={mono} fill={color.faint}>{fmtTick(t)}</text>
+          </g>
+        ))}
+        {xTicks.map((t) => (
+          <g key={`x${t}`}>
+            <line x1={sx(t)} x2={sx(t)} y1={top} y2={bottom} stroke={color.subtle2} strokeWidth={1} />
+            <text x={sx(t)} y={bottom + 15} textAnchor="middle" fontSize={10} fontFamily={mono} fill={color.faint}>{fmtTick(t)}</text>
+          </g>
+        ))}
+        <line x1={plotL} x2={plotR} y1={bottom} y2={bottom} stroke={color.border} />
+        <line x1={plotL} x2={plotL} y1={top} y2={bottom} stroke={color.border} />
+        {sphereLine && (
+          <polyline points={sphereLine} fill="none" stroke={color.obs} strokeWidth={1.4} strokeDasharray="2 3">
+            <title>{`spheres: a·γ(r), d = ${fits!.sphere.length.toPrecision(3)} Å`}</title>
+          </polyline>
+        )}
+        {expLine && (
+          <polyline points={expLine} fill="none" stroke={color.obs} strokeWidth={1.6} strokeDasharray="6 3">
+            <title>{`exponential: a·exp(−r/ξ), ξ = ${fits!.exp.length.toPrecision(3)} Å`}</title>
+          </polyline>
+        )}
+        {boxes.map((b) =>
+          b.esd !== null && b.esd > 0 ? (
+            <g key={`e${b.min}`} stroke={color.calc} strokeWidth={1} opacity={0.55}>
+              <line x1={sx(b.center)} x2={sx(b.center)} y1={sy(clamp(b.gamma! - b.esd))} y2={sy(clamp(b.gamma! + b.esd))} />
+              <line x1={sx(b.center) - 3} x2={sx(b.center) + 3} y1={sy(clamp(b.gamma! + b.esd))} y2={sy(clamp(b.gamma! + b.esd))} />
+              <line x1={sx(b.center) - 3} x2={sx(b.center) + 3} y1={sy(clamp(b.gamma! - b.esd))} y2={sy(clamp(b.gamma! - b.esd))} />
+            </g>
+          ) : null,
+        )}
+        {boxes.map((b) => {
+          const out = b.gamma! > yHi || b.gamma! < yLo;
+          const label = `r_b = ${b.center.toFixed(2)} Å (box ${b.min.toFixed(2)}–${b.max.toFixed(2)} Å) · γ_b = ${b.gamma!.toPrecision(3)}${b.esd !== null ? ` ± ${b.esd.toPrecision(2)}` : ""}${out ? " (beyond the frame)" : ""}`;
+          return out ? (
+            <path key={b.min} d={`M ${sx(b.center) - 4} ${sy(clamp(b.gamma!))} l 4 ${b.gamma! < yLo ? 6 : -6} l 4 ${b.gamma! < yLo ? -6 : 6} z`} fill="#fff" stroke={color.calc} strokeWidth={1.3}>
+              <title>{label}</title>
+            </path>
+          ) : (
+            <circle key={b.min} cx={sx(b.center)} cy={sy(b.gamma!)} r={3.5} fill="#fff" stroke={color.calc} strokeWidth={1.4}>
+              <title>{label}</title>
+            </circle>
+          );
+        })}
+        <text x={14} y={yMid} fontSize={10.5} fontFamily={mono} fill={color.secondary} transform={`rotate(-90 14 ${yMid})`} textAnchor="middle">
+          local share γ_b
         </text>
         <text x={(plotL + plotR) / 2} y={H - 3} textAnchor="middle" fontSize={10.5} fontFamily={mono} fill={color.secondary}>
           box center r_b (Å)

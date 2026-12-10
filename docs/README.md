@@ -14,6 +14,7 @@ workbench? Start with the [user guide](./USER_GUIDE.md), and read
 | [LIMITATIONS.md](./LIMITATIONS.md) | What is supported, what is approximate, what is missing, and the known issues |
 | [COMPARISON.md](./COMPARISON.md) | How the workbench compares with GSAS-II, Jana2020 and FullProf |
 | [PROJECT_FORMAT.md](./PROJECT_FORMAT.md) | How a session is saved and reopened (`.materia.json`) |
+| [PLOT_DATA_FORMAT.md](./PLOT_DATA_FORMAT.md) | The file a plotting program reads to redraw a powder fit: curves, fit range, reflections with indices |
 
 ## The science and methods
 

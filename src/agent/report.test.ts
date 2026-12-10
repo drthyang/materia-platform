@@ -391,7 +391,8 @@ describe("the bundled demos' reports: the summary first, the record in the appen
       await step("set_free", { free: ["p0_B_Mn1", "p0_B_Ga1"] });
       await step("refine");
     });
-    checklist(r, "powder", ["| wR | R exp | GoF (S) |", "**Final χ² (Σ w Δ²)**", "**Phase fractions**", "### MnO"]);
+    // Rwp′, beside wR: the demo's background is on screen (app/powderPage.ts pageAgreement).
+    checklist(r, "powder", ["| wR | Rwp′ | R exp | GoF (S) |", "**Final χ² (Σ w Δ²)**", "**Phase fractions**", "### MnO"]);
     expect(r.summary).toMatch(/Mn3Ga [\d.]+\(\d+\) wt% · MnO [\d.]+\(\d+\) wt%/);
   }, 120_000);
 

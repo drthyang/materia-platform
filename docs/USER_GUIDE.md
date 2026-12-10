@@ -255,6 +255,13 @@ reasoning.
 - **No value**, when there is none of these. The app has no documented table
   of typical B values, so it proposes none, and never an arbitrary floor.
 
+With two or more B's on their bound, **Apply all** in the notice's head
+applies each one's first option: the one marked preferred, otherwise option 1.
+Its tooltip lists the option it takes for each B. It is one History step, so
+one **Back** (⌘Z) undoes all of it. A single **Apply** changes the model, which
+drops the fit, so the other B's options go until you refine again: to take the
+first option for every B from one fit, use **Apply all**.
+
 Nothing changes until you choose. The Agent's `apply_adp_proposal` picks an
 option of this list: asking first, its card shows every option with its pick
 preselected, and you may pick another or decline. In auto mode its pick
@@ -361,19 +368,35 @@ to check), and everything else works as usual.
   scrolls the page, and the plot shows "Use Ctrl + scroll to zoom". Where the
   plot fills a view that does not scroll, a plain scroll zooms. **+** and
   **−** under the plot zoom about the centre.
-- **y.** y follows the data in view. **Shift + drag** a box to zoom to it: a
-  flat box (under 20 px tall) zooms x only, a taller box also fixes y to the
-  box. **y auto** fixes the y range shown, and **y fixed** releases it.
+- **y.** y follows the data in view. An intensity axis starts at 0 as long as
+  the data then fill at least half its height. Data on an offset larger than
+  their own spread (a signal between 100.0 and 101.2, say) would be a flat
+  line at the top of such an axis, so the axis follows the data instead, from
+  just under the lowest point to just over the highest.
+- **y zoom.** Put the pointer on the y axis, left of the frame (it turns into
+  an up-down arrow). Ctrl + scroll (⌘ + scroll on a Mac), a pinch, or a plain
+  scroll where the page does not scroll, zooms y about the value under the
+  pointer. A drag there moves y up and down. Alt + scroll (⌥ + scroll on a
+  Mac) zooms y from anywhere on the plot. **Shift + drag** a box to zoom to
+  it: a flat box (under 20 px tall) zooms x only, a taller box also sets y to
+  the box. Each of these fixes y, and the button under the plot then reads
+  **y fixed**: the curves are cut at the ends of the range instead of
+  following the data. Click **y fixed**, or double-click the y axis, to let y
+  follow the data again; the x zoom stays. **y auto** fixes the range shown.
+  A y zoom stops at four times the data's range beyond either end.
 - **Pan.** Drag the plot, or scroll sideways on a trackpad (Shift + scroll
   with a mouse). Panning stops at the ends of the data.
-- **Reset.** **Reset**, a double-click, or the **0** key shows the whole
-  range with y automatic.
+- **Reset.** **Reset**, a double-click in the plot, or the **0** key shows
+  the whole range with y automatic.
 - **Keyboard.** Tab to the plot (it shows a blue focus ring). **+** and **−**
   zoom, **←** and **→** pan a tenth of the view, **Shift + ←/→** step the
-  cursor one data point, **0** resets and **Esc** hides the cursor. A screen
+  cursor one data point, **Shift + ↑/↓** zoom y about the baseline (zero, or
+  the bottom of the axis for data on an offset), **0** resets and **Esc**
+  hides the cursor. Plain **↑** and **↓** still scroll the page. A screen
   reader announces the readout.
 - **Touch.** One finger scrolls the page up and down and pans the plot
-  sideways. Two fingers pinch-zoom. A tap shows the readout there.
+  sideways. Two fingers pinch-zoom x. A tap shows the readout there. y
+  follows the data; **y auto** fixes it.
 - The zoom is kept through refinements and recalculations. It resets when
   you load other data or change the x unit. It is not saved in the project.
 
@@ -915,8 +938,40 @@ the tab's range and starting point. With
 #### Correlation length
 
 The Boxcar view's **Correlation length** toggle reads how far a local
-distortion reaches from the misfit the average model leaves. Nothing is
-refined.
+distortion reaches. It has two readings; nothing is refined in either.
+
+**Two-phase fit** (the default). Inside a locally ordered region the atoms
+follow the local model; a pair whose atoms sit in different regions sees the
+average one. So G(r) is fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)], γ(r)
+the chance that two atoms r apart share a region.
+
+1. Refine the average model over the whole window (for example 2–100 Å).
+2. Run **Refine per box** with a box wide enough to hold the local structure
+   (5–10 Å), with the local model's parameters free — for a symmetry-lowering
+   distortion, its subgroup's modes. Each box's refined values are a local
+   model.
+3. Click **Correlation length**; **Two-phase fit** is selected. Under **Local
+   model**, pick the box whose values are the local model: the lowest-r box
+   unless you pick another. Its positions or modes, cell, ADPs and
+   occupancies are used; the scale, Q_damp, Q_broad and correlated motion stay
+   the fit's, so G_loc and G_avg carry the same damping and broadening.
+4. The reading gives **ξ** for γ = exp(−r/ξ) (region boundaries at random)
+   and **d** for spherical regions of diameter d, each with the interval where
+   χ² rises by 1, the local fraction a, Rw against the average model's, and
+   how much of the average model's misfit the local model explains inside its
+   box. When that share is low, ξ describes only that part of the misfit:
+   refine a better local model first. The caption says what the interval
+   carries; it is narrower than the real uncertainty, and the local box and
+   the form usually move ξ more — try another box and quote both forms.
+5. The plot projects the residual on G_loc − G_avg in each box of the
+   **Boxes** plan (γ_b with its error bar) under both fitted curves a·γ(r):
+   where the model holds, the points follow the curves. **Export CSV** saves
+   them with the fits.
+
+**Misfit decay**: the decay of the average model's misfit, as the CoFeSn
+study measured it. It fits the Q_damp envelope, but its misfit also fades
+with the peak broadening, which the envelope does not hold, so prefer the
+two-phase fit; this reading stays for comparison.
 
 1. Refine the average model over the whole window (for example 2–100 Å).
 2. In the **Boxcar** view, click **Correlation length**. Set the **Range**
@@ -954,7 +1009,8 @@ refined.
    shrinks with r through the peak broadening, which the envelope does not
    hold. When the misfit's ξ is not clearly shorter than the signal's, a
    caution says ξ may measure the fading signal rather than a local
-   structure: compare the models box by box (**Refine per box**).
+   structure: compare the models box by box (**Refine per box**); the
+   two-phase fit puts that fading in the model.
 
 ξ follows the fit on screen. Once you open the view, the report carries ξ.
 
@@ -979,10 +1035,28 @@ Never judge a fit by its R value alone. The definitions are in
 
 | Page | Readout | How to read it |
 | --- | --- | --- |
-| Powder | wR and GoF | GoF = wR / R_exp: the last refinement's while it describes the values on screen, else that of the curves on screen. Near 1 matches the uncertainties; below 1 is also a warning. |
+| Powder | wR, Rwp′ and GoF | GoF = wR / R_exp: the last refinement's while it describes the values on screen, else that of the curves on screen. Near 1 matches the uncertainties; below 1 is also a warning. Rwp′ is wR with the background subtracted from the observed intensity it is divided by (see below). |
 | Single crystal | R1, wR2, GooF | SHELX-style agreement factors on F² |
 | PDF | Rw | A relative measure: a PDF Rw runs higher than a Bragg wR for an equally good fit |
 
+- **wR on a high background.** wR divides the misfit by all the measured
+  intensity, Σw·y_obs². Where the background or a constant offset is far above
+  the peaks (peaks of 1 on a level of 100, say), that sum is nearly all
+  background and wR is small whatever the peaks do: a calculated pattern with
+  no peaks at all can read wR below 1 %. **Rwp′**, beside wR in the powder
+  plot's header, divides the same misfit by the intensity above the
+  background, Σw(y_obs − y_bkg)², so it does not move with the background
+  level, and neither does the GoF. Before a refinement the background is the
+  estimate made from the data when they were loaded (the figure's tooltip
+  says so); while a refinement runs the figure shows "…". When wR is under a
+  tenth of Rwp′, a line under the header says that wR is low because of the
+  background and that Rwp′ and GoF are the figures to read; its **?** gives
+  the share of Σw·y_obs² that stands above the background and the wR a
+  pattern with no peaks would have. The fit, wR itself and the refined values
+  are unchanged by any of this. The report gives Rwp′ beside wR in its
+  indices and its Result paragraph and, when the line shows, says the same in
+  the Result paragraph and under **Quality and caveats**. The Copilot reads
+  the same figure and the same line.
 - **Validation** is a view of the powder plot card and of the single-crystal
   quality card. On single crystal it opens with a **Verdict**: what needs a
   look or a fix comes first, one line each; passing checks follow as green
@@ -1097,6 +1171,7 @@ posterior samples, the single-crystal supercell result or view choices. See
 | **CIF** | yes | yes | yes | The refined structure with esds and agreement factors |
 | **mCIF** | with moments | — | — | The magnetic structure in its magnetic space group |
 | **CSV** | yes | — | yes | The observed, calculated and difference curves |
+| **Plot data (.json)** | yes | — | — | The fit for a plotting program: the curves with background and σ, the fit range, the agreement factors, and each phase's reflections with h k l, d, position and intensity ([PLOT_DATA_FORMAT.md](./PLOT_DATA_FORMAT.md)) |
 | **For a MOTIF figure…** | yes | yes | yes | One standard file for a figure in MOTIF: the mode CIF with a subgroup child active, else the mCIF with moments on, else the CIF (first phase; the **?** says which and what is left out) |
 | **.int** | — | yes | — | The reflections in FullProf format, as a `_nuc` and `_mag` pair when both are loaded |
 | **GSAS-II bundle (.zip)** | yes | — | — | CIF, `.instprm`, data, a script that builds the GSAS-II project, and a README |
@@ -1153,7 +1228,7 @@ nuclear part only.
 **Report** writes one HTML page that reads like a paper's results section:
 
 - **Result**: a short paragraph. It says what was refined against which data,
-  the outcome with its key numbers (Rwp and GoF; R1, wR2 and GooF; Rw), the
+  the outcome with its key numbers (Rwp, Rwp′ and GoF; R1, wR2 and GooF; Rw), the
   verdict against the acceptance bar and the main limitation. It is composed
   from the app's own checks (on a powder, the Validation tab's verdict and its
   causes of misfit), never by a model. A report the Copilot writes puts its

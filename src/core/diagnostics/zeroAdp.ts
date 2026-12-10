@@ -351,6 +351,17 @@ export function zeroAdpFix(proposal: ZeroAdpProposal, index = 0, how: { readonly
   };
 }
 
+/**
+ * The option the notice's Apply all takes for a proposal: the one ranked
+ * preferred when there is one, otherwise the first (option 1). −1 for rule C,
+ * which has nothing to apply.
+ */
+export function zeroAdpFirstOption(proposal: ZeroAdpProposal): number {
+  if (proposal.options.length === 0) return -1;
+  const preferred = proposal.options.findIndex((o) => o.rank === "preferred");
+  return preferred >= 0 ? preferred : 0;
+}
+
 /** The index of the option with this id in a proposal, or −1. */
 export function zeroAdpOptionIndex(proposal: ZeroAdpProposal, id: string): number {
   return proposal.options.findIndex((o) => o.id === id);

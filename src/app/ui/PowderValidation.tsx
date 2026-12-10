@@ -36,6 +36,7 @@ import type { PhaseTicks } from "@/visualization/reflectionTicks";
 import { tickCountFor } from "@/visualization/axisTicks";
 import { clientToSvgUser } from "@/visualization/hitTest";
 import {
+  offsetNote,
   phaseAgreement,
   powderValidation,
   worstReflections,
@@ -222,6 +223,8 @@ export function PowderValidationView(props: PowderValidationProps): JSX.Element 
   const where = useMemo(() => whereSummary(validation), [validation]);
 
   const ag = validation.agreement;
+  // The background carries Rwp's denominator: the section says which figures to read.
+  const wrNote = offsetNote(ag);
   const dw = validation.durbinWatson;
   const refCount = phases.reduce((a, p) => a + p.reflections, 0);
   const meanChi2 = ag.n > 0 ? validation.chi2 / ag.n : 0;
@@ -323,6 +326,7 @@ export function PowderValidationView(props: PowderValidationProps): JSX.Element 
             {ag.rexpBkg !== undefined ? <Metric value={pct(ag.rexpBkg)} label="Rexp′ bkg-sub" /> : null}
             {dw ? <Metric value={dw.d.toFixed(2)} label={`DW · Q_D ${dw.qd.toFixed(2)}`} tone={dw.correlated ? "warn" : "ok"} title={dw.correlated ? "Durbin–Watson d below Hill & Flack's critical value: neighbouring points miss together" : "Durbin–Watson d against Hill & Flack's critical value"} /> : null}
           </MetricGrid>
+          {wrNote ? <div data-testid="validation-offset-note" role="note" style={{ ...caption, color: color.noteInk, marginTop: 6 }}>{wrNote.line} {wrNote.detail}</div> : null}
           {phases.length > 0 ? (
             <table style={{ ...tableStyle, marginTop: 8 }}>
               <thead>

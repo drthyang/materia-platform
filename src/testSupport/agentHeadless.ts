@@ -22,7 +22,7 @@ import type { SampleOptions, SampleResult } from "@/core/refinement/bayes/sample
 import { magneticHandle } from "@/testSupport/magneticHeadless";
 import { ComputeClient } from "@/workers/computeClient";
 import {
-  extentOf, hasTensorAdp, observationsIn, pageAxis, posteriorRun, powderFit, powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR,
+  extentOf, hasTensorAdp, observationsIn, pageAgreement, pageAxis, posteriorRun, powderFit, powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR,
   withAnisotropicAdp, withAntisitePair, withBackgroundTerms, withBackgroundType, withCorrections, withFit as withPowderFit, withFixed, withInstrumentConstants,
   withMustrain, withParameterTies, withPhase, withReset, withSiteTies, withZeroAdpApplied, zeroAdpOf, changed, specInstrumentOf, type FitWindow, type PowderCompute, type PowderPage, type PowderPageModel,
 } from "@/app/powderPage";
@@ -32,7 +32,7 @@ import { powderReportInput } from "@/app/reportInputs";
 import { powderJudgment } from "@/app/reportJudgment";
 import {
   agentBoxcarPlan, liveStateOf as liveStateOfPdf, pdfBoxcar, pdfFit, pdfPage, pdfPosterior, pdfProbe, pdfThorough, reportInputOf as reportInputOfPdf, withAdpModel as withPdfAdpModel,
-  withBoxcarPlan, withBoxcarRun, withCorrelationLength, withFit as withPdfFit, withFitRange, withFixed as withPdfFixed, withoutModes, withPosterior, withReset as withPdfReset, type PdfCompute, type PdfPageModel,
+  twoPhaseXiOf, withBoxcarPlan, withBoxcarRun, withCorrelationLength, withFit as withPdfFit, withFitRange, withFixed as withPdfFixed, withoutModes, withPosterior, withReset as withPdfReset, type PdfCompute, type PdfPageModel,
 } from "@/app/pdfPage";
 import { activationOf, listSubgroups } from "@/app/pdfSubgroups";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
@@ -106,6 +106,8 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
       busy: false,
       viewOnly: s.pattern.xUnit === "tof" && s.powderProfile.shape !== "tof",
       wR: weightedR(s, curves, window),
+      // R_wp′ and the background's share, as the app's page gives them beside wR.
+      ...(limit ? {} : { agreement: pageAgreement(s, curves, window) }),
       settings: {
         backgroundTerms: s.backgroundTerms,
         backgroundType: s.powderProfile.backgroundType ?? "chebyshev",
@@ -229,6 +231,7 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
         instrument: held.instrument,
         instrumentLoaded: true,
         wR: st.wR,
+        ...(st.agreement ? { agreement: st.agreement } : {}),
         rExp: result?.agreement.rExpected ?? null,
         gof: result?.agreement.goodnessOfFit ?? null,
         curves: { x: st.curves.x, yObs: st.curves.yObs, yCalc: st.curves.yCalc, diff: st.curves.yObs.map((o, i) => o - st.curves.yCalc[i]!) },
@@ -435,9 +438,10 @@ export function pdfPort(opts: { readonly client?: PdfCompute; readonly page?: Pd
     },
     // The Boxcar view's ξ: the Agent's plan becomes the tab's, and the report carries ξ.
     showCorrelationLength: (plan) => {
-      calls.push(`xi ${plan.width}/${plan.step} ${plan.range.min}-${plan.range.max}`);
+      calls.push(`xi ${plan.method ?? "twoPhase"} ${plan.width}/${plan.step} ${plan.range.min}-${plan.range.max}`);
       m = withCorrelationLength(m, plan);
     },
+    twoPhaseXi: (plan) => twoPhaseXiOf(m, plan),
     samplePosterior: async ({ continue: more, steps }) => {
       calls.push(`sample ${more ? "continue" : "start"} ${steps}`);
       if (more && !m.sample) return "there is no posterior run to continue: sample first";

@@ -2,7 +2,9 @@
  * The B-at-0 notice (core/diagnostics/zeroAdp.ts) over the parameter list:
  * each B the last fit left on its lower bound, with its options ranked, each
  * with its Apply; and each fix in force, with Release. The proposal is never
- * applied without this click (or the Agent's approved card).
+ * applied without this click (or the Agent's approved card). With two or more
+ * B's to apply, Apply all takes each one's first option (the preferred, else
+ * option 1) in one onApply call: the page's one History step.
  *
  * Every line is short, the result or the action first (zeroAdpLines.ts): the
  * rule's own sentences — the warning, each option's account, the fix's — are
@@ -13,15 +15,15 @@
 import type { CSSProperties } from "react";
 import type { RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { color, secondaryButton, space } from "@/app/theme";
-import { ZERO_ADP_BAYES, type ZeroAdpFix, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
-import { zeroAdpFixLine, zeroAdpHead, zeroAdpOptionLine, zeroAdpProposalLine } from "@/core/diagnostics/zeroAdpLines";
+import { ZERO_ADP_BAYES, zeroAdpFirstOption, type ZeroAdpFix, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
+import { zeroAdpApplyAllTitle, zeroAdpFixLine, zeroAdpHead, zeroAdpOptionLine, zeroAdpProposalLine } from "@/core/diagnostics/zeroAdpLines";
 import { LineMarks, ShortLineText } from "@/app/ui/lineInfo";
 
 interface Props {
   readonly proposals: readonly ZeroAdpProposal[];
   readonly applied: readonly ZeroAdpFix[];
   readonly busy: boolean;
-  /** Apply the option the user picked (its index in the proposal's ranked options). */
+  /** Apply the options the user picked (each its index in its proposal's ranked options): one pick, or Apply all's, in one call. */
   readonly onApply: (choices: readonly { readonly parameterId: string; readonly option: number }[]) => void;
   readonly onRelease: (parameterId: string) => void;
   /** The last fit and the rows: a tied B shows its leader's value as it stands, with its esd. */
@@ -34,11 +36,24 @@ const POSTERIOR = "If a B carries physical meaning (a conclusion rests on it), s
 
 export function ZeroAdpNotice({ proposals, applied, busy, onApply, onRelease, result, parameters }: Props): JSX.Element | null {
   if (proposals.length === 0 && applied.length === 0) return null;
+  // Apply all: each B's first option, in the list's order, through the per-option path (onApply), in one call: each row ends
+  // as its own Apply leaves it. Shown for two or more (one Apply drops the fit, and the other B's options with it).
+  const all = proposals.flatMap((p) => {
+    const option = zeroAdpFirstOption(p);
+    return option < 0 ? [] : [{ parameterId: p.parameterId, option }];
+  });
   return (
     <div data-agent-card="parameters" role="status" style={wrap}>
       {proposals.length > 0 && (
         <div style={{ ...box, ...warnTone }}>
-          <div style={head}>⚠ B at its lower bound — choose an option, or none</div>
+          <div style={head}>
+            <span style={{ flex: 1, minWidth: 0 }}>⚠ B at its lower bound — choose an option, or none</span>
+            {all.length > 1 && (
+              <button data-testid="zero-adp-apply-all" style={button} disabled={busy} onClick={() => onApply(all)} title={zeroAdpApplyAllTitle(proposals)}>
+                Apply all
+              </button>
+            )}
+          </div>
           {proposals.map((p) => (
             <div key={p.parameterId} data-proposal={p.parameterId} style={{ display: "flex", flexDirection: "column", gap: 3 }}>
               {p.options.length === 0 ? (
