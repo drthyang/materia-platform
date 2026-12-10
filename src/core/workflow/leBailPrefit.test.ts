@@ -148,4 +148,50 @@ Cl1 Cl 0.5 0.5 0.5 1 0.01
     expect(res.tofProfile!.beta0).toBeCloseTo(truth.beta0, 3);
     expect(res.tofProfile!.sig2! / truth.sig2).toBeCloseTo(1, 1);
   });
+  // A pattern longer than a function call takes arguments (Node throws a
+  // RangeError at about 125 000, Safari's JavaScriptCore at 65 536): the x
+  // extent used to be taken with Math.min(...x) / Math.max(...x).
+  const LONG = 300_000;
+  it("a 2θ pattern of 300 000 points: the background terms and the Chebyshev domain read without a stack overflow", () => {
+    // A cubic 5 Å cell over 20–30° 2θ: a few reflections, so the fit is quick.
+    const cubic: StructureModel = { ...structureWith(5.0), cell: { a: 5, b: 5, c: 5, alpha: 90, beta: 90, gamma: 90 } };
+    const cubicBindings: ParameterBinding[] = (["a", "b", "c"] as const).map((k) => ({ parameterId: "cell_a", kind: "cellLength", targetId: "s", targetKey: k }));
+    const cubicCenters = generateReflections(cubic.cell, spaceGroup, 2.9, 4.5).map((r) => twoTheta(r.d));
+    const longPattern: PowderPattern = {
+      ...pattern,
+      points: Array.from({ length: LONG }, (_, i) => {
+        const x = 20 + (i * 10) / LONG;
+        return { x, yObs: 1000 * cubicCenters.reduce((s, c) => s + gaussian(x, c, FWHM), 0) + 5 };
+      }),
+    };
+    const cellParam: RefinementParameter = {
+      id: "cell_a", label: "a", kind: "cellLength", value: 5.0, initialValue: 5.0, min: 4.8, max: 5.2, fixed: false,
+    };
+    const res = leBailCellPrefit(cubic, longPattern, [cellParam], cubicBindings, { shape: "gaussian", fwhm0: FWHM, maxIterations: 1, cycles: 1 });
+    expect(Number.isFinite(res.rWeighted)).toBe(true);
+  }, 60_000);
+
+  it("a TOF pattern of 300 000 points: the d span and the Chebyshev domain read without a stack overflow", () => {
+    const difC = 3000;
+    const tof = { difC, difA: 0, difB: 0, zero: 0 };
+    const structureTof: StructureModel = {
+      id: "s", name: "tof", cell: { a: 5, b: 5, c: 5, alpha: 90, beta: 90, gamma: 90 }, spaceGroup,
+      sites: [{ label: "A", element: "Fe", position: [0, 0, 0], occupancy: 1, adp: { kind: "isotropic", bIso: 0.5 } }],
+    };
+    const cubicBindings: ParameterBinding[] = (["a", "b", "c"] as const).map((k) => ({ parameterId: "cell_a", kind: "cellLength", targetId: "s", targetKey: k }));
+    const tofCenters = generateReflections(structureTof.cell, spaceGroup, 2, 6).map((r) => difC * r.d);
+    const longTof: PowderPattern = {
+      id: "ptof", name: "tof", xUnit: "tof", radiation: { kind: "neutron-tof" },
+      points: Array.from({ length: LONG }, (_, i) => {
+        const x = 5500 + (i * 13000) / LONG;
+        const y = 1000 * tofCenters.reduce((s, c) => s + gaussian(x, c, 30), 0) + 5;
+        return { x, yObs: y, sigma: Math.sqrt(y) };
+      }),
+    };
+    const cellParam: RefinementParameter = {
+      id: "cell_a", label: "a", kind: "cellLength", value: 5.0, initialValue: 5.0, min: 4.8, max: 5.2, fixed: false,
+    };
+    const res = leBailCellPrefit(structureTof, longTof, [cellParam], cubicBindings, { fwhm0: 30, maxIterations: 1, cycles: 1, tof });
+    expect(Number.isFinite(res.rWeighted)).toBe(true);
+  }, 60_000);
 });
