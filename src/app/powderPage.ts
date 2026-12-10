@@ -27,6 +27,7 @@ import type { PeakShape } from "@/core/diffraction/profile";
 import { evaluateBackground, interpAnchors, type BackgroundType } from "@/core/diffraction/background";
 import { instrumentBackgroundDefault } from "@/core/workflow/backgroundDefaults";
 import { excludedPointMask } from "@/core/refinement/factors";
+import { powderAgreement, type PowderAgreementSet } from "@/core/diagnostics/powderValidation";
 import { radiationOf, withConstants, type InstrumentConstants, type InstrumentParameters } from "@/core/diffraction/instrument";
 import { withAntisite } from "@/core/crystal/antisite";
 import { withAdpModel } from "@/core/crystal/adp";
@@ -887,6 +888,40 @@ export function curvesGoodnessOfFit(s: Session, c: { readonly x: readonly number
   }
   const free = s.powderParams.filter((p) => !p.fixed && !p.expression).length;
   return n > 0 ? Math.sqrt(chi2 / Math.max(n - free, 1)) : 0;
+}
+
+/**
+ * The agreement set of the curves on screen over `weightedR`'s points and
+ * weights, with the background-subtracted forms against the background on
+ * screen (core/diagnostics/powderValidation.ts `powderAgreement`, where the
+ * formulas are): the header's R_wp′ beside its wR, and whether the background
+ * carries wR's denominator (`offsetDominated`). Its `rwp` is `weightedR`.
+ */
+export function pageAgreement(
+  s: Session,
+  c: { readonly x: readonly number[]; readonly yObs: readonly number[]; readonly yCalc: readonly number[]; readonly yBackground?: readonly number[] },
+  fitWindow: FitWindow | null,
+): PowderAgreementSet {
+  const tof = s.pattern.xUnit === "tof";
+  const window = scoredWindow(s, fitWindow);
+  const excluded = excludedPointMask(c.yObs);
+  const include = c.yObs.map((_, i) =>
+    !excluded[i] &&
+    !(tof && (c.yCalc[i] ?? 0) <= 0) &&
+    !(window && (c.x[i]! < window.min || c.x[i]! > window.max)));
+  // weightedR's weights: the file's σ, counting statistics without one, unit weight for a σ that is not positive.
+  const sigma = c.yObs.map((o, i) => {
+    const given = s.pattern.points[i]?.sigma ?? (o > 0 ? Math.sqrt(o) : 1);
+    return given > 0 ? given : 1;
+  });
+  return powderAgreement({
+    yObs: c.yObs,
+    yCalc: c.yObs.map((_, i) => c.yCalc[i] ?? 0),
+    ...(c.yBackground && c.yBackground.length === c.yObs.length ? { yBackground: c.yBackground } : {}),
+    sigma,
+    include,
+    nParams: s.powderParams.filter((p) => !p.fixed && !p.expression).length,
+  });
 }
 
 /** The points a fit uses: not excluded, inside the window (with the session: the window the list reaches, scoredWindow). */

@@ -9,6 +9,34 @@ release fixes bugs.
 
 ### Added
 
+- **Rwp′ beside wR on the powder page.** wR divides the misfit by all the
+  measured intensity, so a background or offset far above the peaks makes it
+  small whatever the fit: a pattern of peaks of 1 on a level of 100, loaded
+  and not yet refined, read wR 0.08 % at GoF 4.3. The plot card's header (and
+  the magnetic page's pattern card) now shows the background-subtracted
+  **Rwp′** = √[Σw(y_o − y_c)² / Σw(y_o − y_b)²] between wR and GoF, over wR's
+  points and weights and against the background on screen; that pattern reads
+  Rwp′ 80 %. When wR is under a tenth of Rwp′ (Σw(y_o − y_b)² below 1 % of
+  Σw·y_o²), a line under the header and in the Validation view's Agreement
+  section says wR is low because of the background and to read Rwp′ and GoF,
+  with the wR a pattern with no peaks would have. The shipped demos stand at
+  4 % and 9 % and show no line (Mn₃Ga POWGEN: wR 3.88 %, Rwp′ 18.5 %). wR, the
+  weights, what the refinement minimises and the GoF are unchanged. The primed
+  forms are written once, in `powderAgreement`
+  (`core/diagnostics/powderValidation.ts`), which the header and the
+  Validation view both read; an analytic case (a peak on a constant
+  background, the calculated peak short by a known fraction) checks them
+  (`docs/EQUATIONS.md` §14).
+  The report and the Copilot read the same figures. The report gives Rwp′ in
+  its indices, its statistics and its Result paragraph ("Rwp = 0.07 % (Rwp′ =
+  71.21 % with the background subtracted, …)"); when the background carries
+  wR's denominator, the Result paragraph says why Rwp is low and what a
+  pattern with no peaks would give, and a caveat repeats it. The Copilot's
+  `get_state` adds `rwpBackgroundSubtracted` (and `{{RwpBkg}}` for replies);
+  on such a pattern `get_state` and `assess_refinement` add
+  `wRBelowBackground`, and the Agent's report checks a line "wR and the
+  background".
+
 - **The header shows the memory the app holds.** A pill under the build and
   GPU pills gives the figure (`184 MB`) and a bar for its share of the
   device's memory, as the browser reports it. The bar turns orange past half

@@ -43,7 +43,7 @@ import { bondsOf, cellOf, historyView, labelOf, matchIds, occupancyConstraintsVi
 import { sharedSites } from "@/core/workflow/structureRefinement";
 import { isSiteTotal } from "@/core/workflow/powderModelOptions";
 import { change, freePlan, goToPlan, nothing, refinePlan, resetPlan, type Plans } from "@/agent/pages/plans";
-import { powderValidation } from "@/core/diagnostics/powderValidation";
+import { offsetNote, powderValidation } from "@/core/diagnostics/powderValidation";
 import type { ReportCheck } from "@/core/export/report";
 import { CORRELATION_LISTED, bondValenceCheck, boundsCheck, convergenceCheck, correlationsCheck, findingChecks, noResultCheck, siteSumChecks, verdictCheck } from "@/agent/reportChecks";
 import { groupOf, POSITION_KINDS, THERMAL_KINDS } from "@/agent/method";
@@ -80,8 +80,11 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
       const active = magnetic && (magnetic.peaks.some((p) => p.included) || magnetic.kSearch !== null || magnetic.selected !== null);
       return active ? { magneticStep: { next: magneticNext(magnetic), note: "For the magnetic structure, follow the magnetic step's sequence (magnetic_state reads it): the method's powder stages below are the refinement step's, not the next step of a magnetic analysis." }, ...view } : view;
     }
-    case "assess_refinement":
-      return assessment(s);
+    case "assess_refinement": {
+      // wR read against a background that carries its denominator: said beside the verdict, which judges by the GoF.
+      const note = s.agreement ? offsetNote(s.agreement) : null;
+      return note ? { ...assessment(s), wRBelowBackground: `${note.line} ${note.detail}` } : assessment(s);
+    }
     case "suggest_next_steps":
       return { steps: suggest_next_steps({ assessment: assessment(s) }) };
     case "rank_next_parameters": {
@@ -610,6 +613,7 @@ function stateView(s: PowderLiveState, history: ProjectHistory | null, select: r
       ? { propagation: s.magnetic.propagation, moments: s.magnetic.moments.length, refined: s.parameters.some((p) => p.kind === "momentMode") }
       : null,
     wR: s.reflectionLimit ? null : pct(s.wR),
+    ...(s.reflectionLimit ? {} : backgroundSubtractedView(s)),
     ...phaseFractionView(s),
     lastRefinement: s.result
       ? {
@@ -630,6 +634,19 @@ function stateView(s: PowderLiveState, history: ProjectHistory | null, select: r
 }
 
 // ── analysis helpers ────────────────────────────────────────────────────────
+
+/**
+ * R_wp′ beside wR, as the page's header shows it: the misfit over the intensity
+ * above the background on screen (app/powderPage.ts pageAgreement), and, where
+ * the background carries wR's denominator, what to read instead
+ * (core/diagnostics/powderValidation.ts offsetNote).
+ */
+function backgroundSubtractedView(s: PowderLiveState): Record<string, unknown> {
+  const a = s.agreement;
+  if (a?.rwpBkg === undefined) return {};
+  const note = offsetNote(a);
+  return { rwpBackgroundSubtracted: pct(a.rwpBkg), ...(note ? { wRBelowBackground: `${note.line} ${note.detail}` } : {}) };
+}
 
 /** The Instrument card's statements on the instrument's standing (app/bankFollow.ts), each one line; nothing when there are none. */
 function instrumentNotesView(s: PowderLiveState): Record<string, unknown> {
@@ -784,6 +801,7 @@ export function powderReferences(s: PowderLiveState): ReferenceEntry[] {
   return [
     { key: "Rwp", what: "Rwp (%) of the curves on screen", value: () => `${pct(s.wR)} %` },
     { key: "wR", what: "the same Rwp (%)", value: () => `${pct(s.wR)} %` },
+    { key: "RwpBkg", what: "Rwp′ (%): the same misfit over the intensity above the background on screen", value: () => (s.agreement?.rwpBkg !== undefined ? `${pct(s.agreement.rwpBkg)} %` : null) },
     { key: "Rp", what: "Rp (%), the last refinement", value: () => percent(r()?.rFactor) },
     { key: "Rexp", what: "the expected Rwp (%), the last refinement", value: () => percent(r()?.rExpected) },
     { key: "GoF", what: "the goodness of fit Rwp/Rexp, the last refinement", value: () => (r()?.goodnessOfFit !== undefined ? String(sig(r()!.goodnessOfFit!, 3)) : null) },
@@ -966,6 +984,9 @@ export function powderReportChecks(s: PowderLiveState, probe: RefinementResult |
     const dw = v.durbinWatson;
     checks.push({ name: "Serial correlation", status: dw.correlated ? "note" : "pass", detail: durbinWatsonSentence(dw) });
   }
+  // wR against a background that carries its denominator: the figures to read instead.
+  const offset = s.agreement ? offsetNote(s.agreement) : null;
+  if (offset) checks.push({ name: "wR and the background", status: "note", detail: `${offset.line} ${offset.detail}` });
   const bv = bondValenceCheck(s.refinedPhases);
   if (bv) checks.push(bv);
   // The fit's diagnosis, as diagnose_fit gives it on the fit on screen: an

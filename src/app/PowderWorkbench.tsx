@@ -105,10 +105,11 @@ import type { InstrumentNote } from "@/app/ui/PowderValidation";
 import { color as theme, card as themeCard, uppercaseLabel as themeLabel, mono as themeMono, fz, toolbarBtn, resetRangeBtn, space, cardHeadRow, cardHeadLead, cardHeadLabel, plotToolbar } from "@/app/theme";
 import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
 import { excludedPointMask } from "@/core/refinement/factors";
+import { offsetNote } from "@/core/diagnostics/powderValidation";
 import { secondLine, type InstrumentConstants, type InstrumentParameters } from "@/core/diffraction/instrument";
 import { type Session, SYNTHETIC_SOURCE, EMPTY_SOURCE } from "@/app/powderSession";
 import {
-  BACKGROUND_TERMS, backgroundTermsEntry, curvesGoodnessOfFit, extentOf, hasTensorAdp, magneticApplied as magneticAppliedOn, magneticProfileOf, momentRowsFree as momentRowsFreeOn, observationsIn, posteriorRun, powderFit as powderFitOn,
+  BACKGROUND_TERMS, backgroundTermsEntry, curvesGoodnessOfFit, extentOf, pageAgreement, hasTensorAdp, magneticApplied as magneticAppliedOn, magneticProfileOf, momentRowsFree as momentRowsFreeOn, observationsIn, posteriorRun, powderFit as powderFitOn,
   powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR as weightedROf, withAnisotropicAdp, withAntisitePair, withBackgroundTerms,
   withBackgroundType, withCorrections, withMagneticModelRows, withMagneticPreview, withMomentRoundRows, withMustrain, withParameterTies, withReset, withSiteTies, withSiteTotal, withParameter, pageAxis, powderMomentFit, residualPeaksOf, magneticModelSummary,
   changed, snapshotHolds, specInstrumentOf, withFit, withFixed, withZeroAdpApplied, withZeroAdpPruned, withZeroAdpReleased, zeroAdpOf, type FittedMoments, type PowderPage, type PowderPageModel,
@@ -983,6 +984,27 @@ export function PowderWorkbench({
     [resultDescribesRows, reflectionOver, session, curves, activeWindow?.min, activeWindow?.max],
   );
   const shownGof = (resultDescribesRows ? refinedGof : null) ?? curvesGof;
+  // R_wp′ beside wR: the same misfit over the intensity above the background on screen, over wR's points and
+  // weights (powderPage.ts pageAgreement). A background or an offset far above the peaks makes wR small whatever
+  // the fit; this figure and the GoF do not move with it. The curves wait for a running fit's result, so it does too.
+  const agreement = useMemo(
+    () => (reflectionOver || pattern.points.length === 0 ? null : pageAgreement(session, curves, activeWindow)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for activeWindow
+    [reflectionOver, pattern.points.length, session, curves, activeWindow?.min, activeWindow?.max],
+  );
+  const rwpPrime = busy ? "…" : agreement?.rwpBkg !== undefined ? `${(100 * agreement.rwpBkg).toFixed(2)}%` : "—";
+  const backgroundFitted = powderResult !== null || snapshotHolds(page);
+  const rwpPrimeFigure = (
+    <span
+      data-testid="rwp-bkg-sub"
+      style={{ color: theme.secondary }}
+      title={`Background-subtracted weighted R: wR's misfit over Σw(y_obs − y_bkg)², the intensity above the background on screen${backgroundFitted ? "" : " (the background as estimated from the data: not refined yet)"}. A background far above the peaks lowers wR and leaves this figure and the GoF alone.`}
+    >
+      Rwp′ <b style={{ color: qualityInk(liveGof ?? curvesGof) }}>{rwpPrime}</b>
+    </span>
+  );
+  // The background carries wR's denominator (core/diagnostics/powderValidation.ts offsetNote): said under the header.
+  const wrOffsetNote = !busy && agreement ? offsetNote(agreement) : null;
   const gofTitle = resultDescribesRows && refinedGof !== null
     ? "Goodness of fit = wR/R_exp at the last refinement; ≈1 = consistent with the data uncertainties"
     : "Goodness of fit = wR/R_exp of the curves on screen (no refinement describes these values yet); ≈1 = consistent with the data uncertainties";
@@ -1061,6 +1083,7 @@ export function PowderWorkbench({
       <span style={{ color: theme.secondary }} title="Weighted profile R for the current parameters, colored by wR/R_exp (Toby 2006)">
         wR <b style={{ color: qualityInk(liveGof ?? curvesGof) }}>{reflectionOver ? "—" : `${liveWr}%`}</b>
       </span>
+      {rwpPrimeFigure}
       <span style={{ color: theme.secondary }} title={gofTitle}>
         GoF <b style={{ color: qualityInk(shownGof) }}>{shownGof !== null ? shownGof.toFixed(2) : "—"}</b>
       </span>
@@ -1230,6 +1253,7 @@ export function PowderWorkbench({
       busy,
       viewOnly: tofViewOnly,
       wR: weightedR(curves),
+      ...(agreement ? { agreement } : {}),
       settings: {
         backgroundTerms: session.backgroundTerms,
         backgroundType: session.powderProfile.backgroundType ?? "chebyshev",
@@ -1270,6 +1294,7 @@ export function PowderWorkbench({
       instrument,
       instrumentLoaded,
       wR: weightedR(curves),
+      ...(agreement ? { agreement } : {}),
       rExp: rExp ?? null,
       gof: refinedGof,
       curves: displayCurves,
@@ -1728,6 +1753,7 @@ export function PowderWorkbench({
                         <span style={{ color: theme.secondary }} title="Weighted profile R for the current parameters, colored by wR/R_exp (Toby 2006)">
                           wR <b style={{ color: qualityInk(liveGof ?? curvesGof) }}>{reflectionOver ? "—" : `${liveWr}%`}</b>
                         </span>
+                        {rwpPrimeFigure}
                         <span style={{ color: theme.secondary }} title={gofTitle}>
                           GoF <b style={{ color: qualityInk(shownGof) }}>{shownGof !== null ? shownGof.toFixed(2) : "—"}</b>
                         </span>
@@ -1762,6 +1788,12 @@ export function PowderWorkbench({
                         <button style={resetRangeBtn} onClick={() => setFitRange(null)} title="Refine over the full pattern again">Reset range</button>
                       </span>
                     )}
+                  </div>
+                )}
+                {(plotMode === "curves" || plotMode === "validation") && wrOffsetNote && (
+                  <div data-testid="wr-offset-note" role="note" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.noteInk, marginBottom: 4 }}>
+                    <span>{wrOffsetNote.line}</span>
+                    <InfoBadge width={340} text={wrOffsetNote.detail} />
                   </div>
                 )}
                 {plotMode === "curves" && shortD && (

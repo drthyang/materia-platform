@@ -31,6 +31,7 @@ import { findingLine } from "@/core/diagnostics/findingLines";
 import { CAUTION_SHORT } from "@/core/diagnostics/zeroAdpLines";
 import { CORRELATION_LIMIT, GOF_BANDS } from "@/core/diagnostics/thresholds";
 import { CROSS_CHECK } from "@/core/export/crossCheck";
+import { offsetDominated } from "@/core/diagnostics/powderValidation";
 
 /** How a caveat reads: met, worth a note, needing attention, a blocker, or context. */
 export type ReportTone = "ok" | "note" | "warn" | "bad" | "info";
@@ -168,6 +169,10 @@ export interface PowderResultInput {
   readonly free: number;
   readonly points: number;
   readonly rwp: number;
+  /** R_wp with the background subtracted (powderValidation.ts powderAgreement), over R_wp's points; absent without a background. */
+  readonly rwpBkg?: number | undefined;
+  /** Σ w (y_o − y_b)² / Σ w y_o²: the share of R_wp's denominator above the background. */
+  readonly netToTotal?: number | undefined;
   readonly rexp: number | null;
   readonly gof: number | null;
   readonly result: RefinementResult | null;
@@ -256,8 +261,23 @@ function esdClause(e: { readonly text: string; readonly detail?: string }): stri
 
 /** The agreement as the outcome sentence gives it. */
 function powderAgreement(i: PowderResultInput): string {
-  const extra = [i.rexp !== null ? `{{R_exp}} = ${pct(i.rexp)}` : "", i.gof !== null ? `GoF = ${i.gof.toFixed(2)}` : ""].filter(Boolean);
+  const extra = [
+    i.rwpBkg !== undefined ? `{{R_wp^′}} = ${pct(i.rwpBkg)} with the background subtracted` : "",
+    i.rexp !== null ? `{{R_exp}} = ${pct(i.rexp)}` : "",
+    i.gof !== null ? `GoF = ${i.gof.toFixed(2)}` : "",
+  ].filter(Boolean);
   return `{{R_wp}} = ${pct(i.rwp)}${extra.length ? ` (${extra.join(", ")})` : ""}`;
+}
+
+/**
+ * Why R_wp reads low, when the background carries its denominator
+ * (powderValidation.ts offsetDominated): the share above the background, and
+ * the R_wp a calculated pattern with no peaks would have, √share.
+ */
+function offsetSentence(i: PowderResultInput): string {
+  if (i.netToTotal === undefined || i.rwpBkg === undefined || !offsetDominated({ netToTotal: i.netToTotal })) return "";
+  const share = 100 * i.netToTotal;
+  return `{{R_wp}} is low because of the background, not the fit: the intensity above the background is ${share >= 0.1 ? share.toFixed(2) : share.toPrecision(2)} % of Σw·y_obs², so a calculated pattern with no peaks would give {{R_wp}} = ${pct(Math.sqrt(i.netToTotal))}; {{R_wp^′}} and the GoF are the figures that judge it.`;
 }
 
 /** The Result paragraph of a powder fit: what, the outcome, the verdict, the limitations, the magnetic model. */
@@ -275,6 +295,7 @@ export function powderResultParagraph(i: PowderResultInput): string {
   return [
     `Rietveld refinement of ${i.subject} against ${i.against}: ${plural(i.free, "free parameter")} over ${i.points} points.`,
     outcome,
+    offsetSentence(i),
     powderVerdict(i),
     powderLimitations(i),
     i.magnetic ?? "",
@@ -288,6 +309,7 @@ export function powderCaveats(i: PowderResultInput): ReportCaveat[] {
   const out: ReportCaveat[] = [];
   if (a.state.kind !== "converged") out.push({ tone: TONE[a.state.tone], label: "Fit", text: lowerFirst(a.state.detail ?? a.state.text) });
   out.push({ tone: TONE[gof.tone], label: "Goodness of fit", text: `${gof.value.replace(" · ", ", ")}${gof.sentence ? `: ${lowerFirst(reportVoice(gof.sentence))}` : ""}` });
+  if (offsetSentence(i)) out.push({ tone: "warn", label: "Agreement", text: `{{R_wp}} = ${pct(i.rwp)} is low because of the background; {{R_wp^′}} = ${pct(i.rwpBkg!)} and the GoF judge the fit` });
   const misfit: ReportTone = a.band === "poor" ? "bad" : a.band === "fair" ? "warn" : "note";
   for (const c of i.causes.filter((x) => x.share >= 0.05).slice(0, 3)) {
     out.push({ tone: misfit, label: c.title, text: `about ${Math.round(100 * c.share)} % of χ² — ${lowerFirst((c.summary ?? c.evidence).replace(/\.$/, ""))}${c.statistic ? ` (${c.statistic})` : ""}` });
