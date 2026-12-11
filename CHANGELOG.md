@@ -119,6 +119,15 @@ release fixes bugs.
 
 ### Changed
 
+- **The correlation length cautions on Q_broad, and on Q_damp in the two-phase
+  fit (PDF).** Either reading now says when the fit refines Q_broad against
+  the sample: it can take up a microstrain, and with it part of the local
+  distortion ξ reads. The two-phase fit also says so for Q_damp, which can take
+  up a crystallite size or part of the fading the crossover reads; the misfit
+  decay already did. The cautions reach the view, the report, the Agent's
+  `correlation_length` and MCP's `fit_two_phase_correlation_length`. ξ itself
+  does not change (`docs/USER_GUIDE.md`, "Correlation length").
+
 - **The Correlation length view is marked Beta (PDF).** Its method is under
   review against the literature, so the Boxcar tab's "Correlation length"
   button carries a Beta pill, and its tooltip asks for ξ to be checked

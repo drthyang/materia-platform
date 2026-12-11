@@ -40,6 +40,22 @@ describe("the two-phase ξ on the PDF page", () => {
     expect(view.estimate!.issue).toMatch(/same G\(r\) as the average fit/);
   });
 
+  it("cautions when the fit refines Q_damp or Q_broad against the sample, in the view and the report", () => {
+    const { page } = crossoverPage();
+    expect(twoPhaseXiOf(page).notes.join(" ")).not.toMatch(/is free in this fit/);
+    const freeing = (kinds: readonly string[]) => ({ ...page, params: page.params.map((p) => (kinds.includes(p.kind) ? { ...p, fixed: false } : p)) });
+    const qdamp = twoPhaseXiOf(freeing(["qdamp"])).notes;
+    expect(qdamp).toHaveLength(1);
+    expect(qdamp[0]).toMatch(/^Q_damp is free in this fit, refined against this sample: it can take up a crystallite size, or part of the fading the crossover reads\./);
+    const both = twoPhaseXiOf(freeing(["qdamp", "qbroad"])).notes;
+    expect(both).toHaveLength(2);
+    expect(both[1]).toMatch(/^Q_broad is free in this fit, refined against this sample: it can take up a microstrain, and with it part of a local strain distortion, which then drops out of G_loc − G_avg\./);
+    // The estimate itself does not change: the caution is a note beside it.
+    expect(twoPhaseXiOf(freeing(["qdamp", "qbroad"])).estimate!.fits!.exp.length).toBe(twoPhaseXiOf(page).estimate!.fits!.exp.length);
+    const report = reportInputOf(withCorrelationLength(freeing(["qbroad"]), { local: { direction: "up", window: 0 } }));
+    expect(report.twoPhaseXi!.warnings.join(" ")).toMatch(/Q_broad is free in this fit/);
+  });
+
   it("goes into the report once estimated, and its reading and local box into the project file", () => {
     const { page } = crossoverPage();
     expect(reportInputOf(page).twoPhaseXi ?? null).toBeNull();
@@ -69,6 +85,16 @@ describe("the Agent's correlation_length, two-phase by default", () => {
     const out = await ex.run("correlation_length", {});
     expect(out.text).toMatch(/Refine per box first/);
     expect(asked).toEqual([]);
+  });
+
+  it("passes on the caution for a Q_damp refined against the sample", async () => {
+    const { page } = crossoverPage();
+    const free = { ...page, params: page.params.map((p) => (p.kind === "qdamp" ? { ...p, fixed: false } : p)) };
+    const { port } = pdfPort({ page: free });
+    const { ex } = executor(fakeHost(port).host, true);
+    const data = JSON.parse((await ex.run("correlation_length", {})).text) as { kind: string; warnings?: string[] };
+    expect(data.kind).toBe("twoPhase");
+    expect((data.warnings ?? []).join(" ")).toMatch(/Q_damp is free in this fit, refined against this sample: it can take up a crystallite size/);
   });
 
   it("reads ξ from the crossover, opens the view on it and puts it in the report", async () => {
@@ -101,5 +127,15 @@ describe("MCP's fit_two_phase_correlation_length", () => {
     expect(out.sphere!.length).toBeCloseTo(onPage.sphere.length, 6);
     expect(out.gate!.fraction).toBeCloseTo(twoPhaseXiOf(page).estimate!.gate!.fraction, 9);
     expect(() => fit_two_phase_correlation_length({ structure: v.fitStructure, pattern, parameters: [...page.params], bindings: [...v.bindings], local: { values: { nope: 1 }, window: LOCAL_BOX } })).toThrow(/nope is not a row/);
+  });
+
+  it("warns, as the page does, when `parameters` frees Q_damp or Q_broad", () => {
+    const { page, local, pattern } = crossoverPage();
+    const v = pageView(page);
+    const call = (params: typeof page.params) => fit_two_phase_correlation_length({ structure: v.fitStructure, pattern, parameters: [...params], bindings: [...v.bindings], local: { values: local, window: LOCAL_BOX }, range: page.fitRange });
+    expect(call(page.params).warnings.join(" ")).not.toMatch(/is free in this fit/);
+    const free = page.params.map((p) => (p.kind === "qdamp" || p.kind === "qbroad" ? { ...p, fixed: false } : p));
+    const free2 = { ...page, params: free };
+    expect(call(free).warnings.slice(0, 2)).toEqual(twoPhaseXiOf(free2).notes);
   });
 });

@@ -89,7 +89,7 @@ import {
   boxcarWindows,
   type BoxcarDirection,
 } from "@/core/workflow/pdfBoxcar";
-import { XI_DEFAULT_STEP, correlationLengthEstimate, withDataSigma } from "@/core/workflow/pdfCorrelationLength";
+import { XI_DEFAULT_STEP, correlationLengthEstimate, freeInstrumentCautions, qbroadRowOf, qdampRowOf, withDataSigma } from "@/core/workflow/pdfCorrelationLength";
 import { localModelParameters, twoPhaseCorrelationLength, type CrossoverFit } from "@/core/workflow/pdfTwoPhaseXi";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
@@ -1943,7 +1943,14 @@ export function fit_two_phase_correlation_length(args: {
     support: e.support,
     boxes: e.boxes.map((b) => ({ center: b.center, min: b.min, max: b.max, gamma: b.gamma, esd: b.esd })),
     issue: e.issue,
-    warnings: [...e.warnings],
+    // A Q_damp or Q_broad that `parameters` frees was refined against this sample: say so, as the page does.
+    warnings: [
+      ...freeInstrumentCautions("twoPhase", {
+        ...(qdampRowOf(args.parameters) ? { qdamp: qdampRowOf(args.parameters)! } : {}),
+        ...(qbroadRowOf(args.parameters) ? { qbroad: qbroadRowOf(args.parameters)! } : {}),
+      }),
+      ...e.warnings,
+    ],
     interval: e.intervalNote,
   };
 }
