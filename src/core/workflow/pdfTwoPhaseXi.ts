@@ -173,7 +173,8 @@ interface Profile {
 
 /**
  * The profiled residual over a log grid of lengths, refined by golden section
- * between the best node's neighbours; the interval from the same grid.
+ * between the best node's neighbours; the interval where Δχ² crosses its
+ * limit, bracketed on the same grid and found on the profile by bisection.
  */
 function profileFit(s: Sums, form: CrossoverForm, lo: number, hi: number, nEff: number, n: number): Profile {
   const N = 480;
@@ -205,23 +206,35 @@ function profileFit(s: Sums, form: CrossoverForm, lo: number, hi: number, nEff: 
   // Δχ² on N_ind points: the residual variance from the best fit, the sum's curvature cut by N_ind/N.
   const s2 = sol.rss / Math.max(1, n - 3);
   const dchi = (rss: number): number => (s2 > 0 ? ((rss - sol.rss) / s2) * (nEff / n) : Infinity);
-  const bound = (limit: number): { lo: number; hi: number | null } => {
-    let kl = k0;
-    while (kl > 0 && dchi(grid[kl - 1]!) <= limit) kl--;
-    let kh = k0;
-    while (kh < N && dchi(grid[kh + 1]!) <= limit) kh++;
-    // Interpolate the crossing in log length between the last node inside and the first outside.
-    const edge = (kIn: number, kOut: number): number => {
-      const din = Math.max(0, dchi(grid[kIn]!));
-      const dout = dchi(grid[kOut]!);
-      const f = dout > din ? (limit - din) / (dout - din) : 0;
-      return Math.exp(tOf(kIn) + (tOf(kOut) - tOf(kIn)) * Math.min(1, Math.max(0, f)));
-    };
-    return {
-      lo: kl > 0 ? Math.min(best, edge(kl, kl - 1)) : Math.exp(tOf(0)),
-      hi: kh < N ? Math.max(best, edge(kh, kh + 1)) : null,
-    };
+  // The crossing of Δχ² = limit on one side of the best length: walk the grid
+  // out from it to the first node outside, then bisect the profile itself
+  // between that node and the last point inside (a node, or the best length).
+  // Read off the grid instead, a crossing narrower than its 2.3 % step comes
+  // out too narrow (by up to 3× on clean data: docs/reports/2026-12-11-xi-benchmark.md).
+  const dt = (Math.log(hi) - Math.log(lo)) / N;
+  const crossing = (limit: number, dir: -1 | 1): number | null => {
+    const kf = (t - tOf(0)) / dt;
+    let k = dir < 0 ? Math.ceil(kf) - 1 : Math.floor(kf) + 1;
+    let tIn = t;
+    for (; dir < 0 ? k >= 0 : k <= N; k += dir) {
+      if (dchi(grid[k]!) > limit) {
+        let a = tIn;
+        let b = tOf(k);
+        for (let it = 0; it < 60 && Math.abs(b - a) > 1e-12; it++) {
+          const m = (a + b) / 2;
+          if (dchi(rssAt(m)) <= limit) a = m;
+          else b = m;
+        }
+        return Math.exp((a + b) / 2);
+      }
+      tIn = tOf(k);
+    }
+    return null;
   };
+  const bound = (limit: number): { lo: number; hi: number | null } => ({
+    lo: crossing(limit, -1) ?? Math.exp(tOf(0)),
+    hi: crossing(limit, 1),
+  });
   return { best, sol, unbounded: k0 === N, atShort: k0 === 0, interval: bound(1), interval95: bound(3.84) };
 }
 
@@ -246,7 +259,7 @@ export function twoPhaseCorrelationLength(curves: TwoPhaseCurves, plan: TwoPhase
   const hasQ = q !== undefined && Number.isFinite(q) && q > 0;
   const nEff = hasQ ? Math.max(1, Math.min(n, (span * q) / Math.PI)) : n;
   const intervalNote = hasQ
-    ? `Interval: where χ² rises by 1 (95 %: 3.84), the ${n} points counted as about ${Math.round(nEff)} independent ones (Qmax ${fmt(q)} Å⁻¹). It carries the noise and the misfit within this model only; on synthetic G(r) it covered the true ξ about half the time, so read it as roughly 1.5× too narrow. The choice of local box and form, and Q_damp, usually move ξ more.`
+    ? `Interval: where χ² rises by 1 (95 %: 3.84), the ${n} points counted as about ${Math.round(nEff)} independent ones (Qmax ${fmt(q)} Å⁻¹). It carries the noise only: on G(r) of known ξ it held the truth as often as it should when both models were right, but an average model refined without the local term pulled ξ well outside it. The local box, the form and Q_damp move ξ too.`
     : `Interval: where χ² rises by 1 (95 %: 3.84), the ${n} points counted as independent — no Qmax is known to say how correlated they are, so the interval is too narrow.`;
   const empty = { fits: null, gate: null, support: null, rwAverage: NaN, boxes: [], points: n, independent: nEff, warnings: [], intervalNote };
   if (n < 20) return { ...empty, issue: `The range holds ${n} data points: too few to fit a crossover.` };

@@ -52,6 +52,59 @@ describe("crossover", () => {
   });
 });
 
+/**
+ * The Δχ² interval worked out here, independently of the module: χ²(L) of the
+ * two-column least squares y ≈ c·G_avg + e·γ(r; L)·D at each length, scaled as
+ * the module scales it (residual variance rss/(n − 3); N_ind = span·Qmax/π of the
+ * n points), and the crossing of `limit` found by bisection on either side of
+ * the best length.
+ */
+function exactInterval(c: TwoPhaseCurves, form: CrossoverForm, best: number, limit: number, plan = PLAN): { lo: number; hi: number } {
+  const idx = Array.from(c.x, (r, i) => (r >= plan.range.min - 1e-6 && r <= plan.range.max + 1e-6 ? i : -1)).filter((i) => i >= 0);
+  const n = idx.length;
+  const rss = (L: number): number => {
+    let aa = 0, ax = 0, xx = 0, ay = 0, xy = 0, yy = 0;
+    for (const i of idx) {
+      const A = c.yAvg[i]!, X = crossover(form, L, c.x[i]!) * (c.yLoc[i]! - c.yAvg[i]!), y = c.yObs[i]!;
+      aa += A * A; ax += A * X; xx += X * X; ay += A * y; xy += X * y; yy += y * y;
+    }
+    const det = aa * xx - ax * ax;
+    return yy - ((ay * xx - xy * ax) / det) * ay - ((xy * aa - ay * ax) / det) * xy;
+  };
+  const r0 = rss(best);
+  const nEff = Math.min(n, ((c.x[idx[n - 1]!]! - c.x[idx[0]!]!) * plan.qmax) / Math.PI);
+  const dchi = (L: number): number => ((rss(L) - r0) / (r0 / (n - 3))) * (nEff / n);
+  const cross = (up: boolean): number => {
+    let inside = best;
+    let outside = up ? best * 1.5 : best / 1.5;
+    while (dchi(outside) < limit) outside = up ? outside * 1.5 : outside / 1.5;
+    for (let k = 0; k < 80; k++) {
+      const m = Math.sqrt(inside * outside);
+      if (dchi(m) < limit) inside = m;
+      else outside = m;
+    }
+    return Math.sqrt(inside * outside);
+  };
+  return { lo: cross(false), hi: cross(true) };
+}
+
+describe("the Δχ² interval", () => {
+  // Noise from 0.02 down to 0.0005: the 1σ half-width from several grid nodes (2.3 % apart in length) to well under one.
+  it.each([
+    ["exp", 10, 0.02], ["exp", 10, 0.002], ["exp", 20, 0.0005], ["sphere", 30, 0.002],
+  ] as const)("is where Δχ² crosses 1 and 3.84, found on the profile itself: %s, length %s, noise %s", (form, length, rms) => {
+    const c = curves(form, length, { rms, seed: 7 });
+    const f = twoPhaseCorrelationLength(c, PLAN).fits![form];
+    const one = exactInterval(c, form, f.length, 1);
+    const two = exactInterval(c, form, f.length, 3.84);
+    const width = one.hi - one.lo;
+    expect(Math.abs(f.interval.lo - one.lo)).toBeLessThan(1e-3 * width);
+    expect(Math.abs(f.interval.hi! - one.hi)).toBeLessThan(1e-3 * width);
+    expect(Math.abs(f.interval95.lo - two.lo)).toBeLessThan(1e-3 * (two.hi - two.lo));
+    expect(Math.abs(f.interval95.hi! - two.hi)).toBeLessThan(1e-3 * (two.hi - two.lo));
+  });
+});
+
 describe("twoPhaseCorrelationLength", () => {
   it.each([8, 20])("recovers ξ = %s Å of an exponential crossover, with a ≈ 1, the scale, and an interval that holds it", (xi) => {
     const e = twoPhaseCorrelationLength(curves("exp", xi), PLAN);
