@@ -943,7 +943,8 @@ distortion reaches. It has two readings; nothing is refined in either.
 **Two-phase fit** (the default). Inside a locally ordered region the atoms
 follow the local model; a pair whose atoms sit in different regions sees the
 average one. So G(r) is fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)], γ(r)
-the chance that two atoms r apart share a region.
+the chance that two atoms r apart share a region. This crossover model is
+MATERIA's own, not a published PDF method.
 
 1. Refine the average model over the whole window (for example 2–100 Å).
 2. Run **Refine per box** with a box wide enough to hold the local structure
@@ -960,8 +961,12 @@ the chance that two atoms r apart share a region.
    a crystallite size or part of the fading the crossover reads, and Q_broad a
    microstrain, and with it part of a local strain distortion, which then
    drops out of G_loc − G_avg.
-4. The reading gives **ξ** for γ = exp(−r/ξ) (region boundaries at random)
-   and **d** for spherical regions of diameter d, each with the interval where
+4. The reading gives **ξ**, the 1/e length of γ = exp(−r/ξ) (region
+   boundaries at random), and **d**, the diameter of spherical regions. One γ
+   gives different numbers in the two forms (a sphere of d = 8ξ/3 has the same
+   ∫γ dr), and neither is the threshold length many papers quote, the r where
+   a refined distortion first reaches zero within its error: compare like with
+   like. Each comes with the interval where
    χ² rises by 1, the local fraction a, Rw against the average model's, and
    how much of the average model's misfit the local model explains inside its
    box. When that share is low, ξ describes only that part of the misfit:
@@ -987,7 +992,8 @@ two-phase fit; this reading stays for comparison.
    fitted to the integrals. The instrument damps all of G(r) by
    E(r) = exp(−(Q_damp·r)²/2), the misfit with it, so the fit's Q_damp goes
    inside the model: y = ⟨E(r)·(a·exp(−r/ξ) + c)⟩ + bk, ⟨·⟩ the mean over each
-   box. ξ is then the correlation length past the instrument's damping, c the
+   box. ξ is then the misfit's 1/e decay length past the instrument's
+   damping (not the two-phase fit's ξ, nor a threshold length), c the
    average model's own misfit (damped too), and bk the noise floor, which is
    not. The view shows ξ ± esd, a, c and bk, the boxes with the fitted curve
    and the floor E(r)·c + bk, and any caution: a misfit that has not levelled

@@ -230,8 +230,15 @@ Practical rules:
   structural values, the scale, Q_damp, Q_broad and correlated motion the
   average's), fit G(r) ≈ c·[G_avg + a·γ(r)·(G_loc − G_avg)], γ(r) the chance
   that two atoms r apart share a locally ordered region: exp(−r/ξ) (boundaries
-  placed at random, the mPDF form) or the spherical-domain overlap
-  1 − 3r/2d + r³/2d³ (PDFgui's particle envelope). The domain picture: pairs
+  placed at random: the "exponential correlation function" Debye, Anderson &
+  Brumberger derived for holes of random shape and size in a solid, J. Appl.
+  Phys. 28, 679 (1957), abstract; mPDF's exp(−r/ξ) acts on moment magnitudes,
+  a different quantity) or the spherical-domain overlap
+  1 − 3r/2d + r³/2d³ (PDFgui's particle envelope). ξ is γ's 1/e length and d
+  the regions' diameter (a sphere of d = 8ξ/3 has the same ∫γ dr); neither is
+  the threshold length many PDF papers quote (the r where a refined distortion
+  reaches zero within its error). The complementary crossover model is
+  MATERIA's own, not a published PDF method. The domain picture: pairs
   inside one region see the local structure, pairs across regions the average
   with its larger ADPs. D = G_loc − G_avg carries the Q_damp envelope, the peak
   broadening and the distortion's own growth with r (a strain splits peaks in

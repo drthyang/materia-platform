@@ -119,6 +119,24 @@ release fixes bugs.
 
 ### Changed
 
+- **What each correlation length is, said where it is shown (PDF).** The
+  Correlation length view's hover text, the report, the Agent's
+  `correlation_length` and MCP's two ξ tools now define each length:
+  - the two-phase fit's ξ is the 1/e length of γ(r) = exp(−r/ξ), and d the
+    diameter of spherical regions (a sphere of d = 8ξ/3 has the same ∫γ dr);
+  - the misfit decay's ξ is the misfit's 1/e decay length.
+  None of them is the threshold length many papers quote (where a refined
+  distortion reaches zero within its error). The two-phase model is now said
+  to be MATERIA's own. Its exponential form is cited to Debye, Anderson &
+  Brumberger (1957), from the abstract only, in place of mPDF, whose
+  exp(−r/ξ) acts on moments.
+  - The Misfit decay toggle's tooltip no longer says "the Q_damp envelope
+    included": the envelope has been inside its model since 0.6.0.
+  - The caution on a local fraction a above 1 no longer says ξ is read from
+    the crossover's shape. On G(r) of known ξ, an a above 1 came with a ξ read
+    short, so it asks for a check against an independent analysis.
+  ξ does not change (`docs/reports/2026-12-11-xi-text-fixes.md`).
+
 - **The correlation length cautions on Q_broad, and on Q_damp in the two-phase
   fit (PDF).** Either reading now says when the fit refines Q_broad against
   the sample: it can take up a microstrain, and with it part of the local
