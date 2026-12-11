@@ -18,7 +18,7 @@ import { structureTable } from "@/agent/structureTable";
 import { bondsOf, cellOf, historyView, matchIds, occupancyConstraintsView, parameterSummary, pct, sig, siteSumNotes, type LiveToolHost } from "@/agent/liveCommon";
 import { change, freePlan, goToPlan, nothing, refinePlan, resetPlan, type Plans } from "@/agent/pages/plans";
 import { boxShell, boxcarStepIndex, boxcarWindows, followBond, type BoxcarRun } from "@/core/workflow/pdfBoxcar";
-import { XI_DEFAULT_STEP, correlationLengthOfFit, qdampRowOf, withDataSigma } from "@/core/workflow/pdfCorrelationLength";
+import { XI_DEFAULT_STEP, correlationLengthOfFit, qbroadRowOf, qdampRowOf, withDataSigma } from "@/core/workflow/pdfCorrelationLength";
 import { parametersChangedSince } from "@/core/diagnostics/validationChecks";
 import type { RefinementResult } from "@/core/refinement/types";
 import type { ReportCheck } from "@/core/export/report";
@@ -244,8 +244,9 @@ function correlationLengthView(input: Input, s: PdfLiveState, port: PdfAgentPort
   if ((input.kind ?? "twoPhase") === "twoPhase") return twoPhaseView(plan, port);
   const edited = s.result !== null && parametersChangedSince(s.result, s.parameters);
   const qdamp = qdampRowOf(s.parameters);
+  const qbroad = qbroadRowOf(s.parameters);
   const view = correlationLengthOfFit(
-    { curves: withDataSigma(s.curves, s.pattern), fitRange: s.fitRange, refined: s.result !== null, edited, ...(qdamp ? { qdamp } : {}) },
+    { curves: withDataSigma(s.curves, s.pattern), fitRange: s.fitRange, refined: s.result !== null, edited, ...(qdamp ? { qdamp } : {}), ...(qbroad ? { qbroad } : {}) },
     { ...plan, ...(s.pattern.qmax !== undefined ? { qmax: s.pattern.qmax } : {}) },
   );
   if (view.blocked) throw new Error(view.blocked);

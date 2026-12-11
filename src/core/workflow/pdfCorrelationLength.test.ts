@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
 import { boxcarWindows } from "@/core/workflow/pdfBoxcar";
-import { correlationLengthEstimate, correlationLengthOfFit, diffBoxes, expDecayAt, fitExpDecay, type ResidualCurve } from "@/core/workflow/pdfCorrelationLength";
+import { correlationLengthEstimate, correlationLengthOfFit, diffBoxes, expDecayAt, fitExpDecay, freeInstrumentCautions, type ResidualCurve } from "@/core/workflow/pdfCorrelationLength";
 
 /** A residual curve on a uniform grid whose |G_obs − G_calc| is `diff(r)`, on a model that is not zero. */
 function curveWith(diff: (r: number) => number, rMin: number, rMax: number, dr = 0.01): ResidualCurve & { x: number[]; yObs: number[]; yCalc: number[] } {
@@ -304,6 +304,42 @@ describe("the instrument's envelope inside the model", () => {
     const free = correlationLengthOfFit({ ...fit, qdamp: { value: qd, free: true } }, plan);
     expect(free.notes.join(" ")).toMatch(/Q_damp is free in this fit, refined against this sample/);
     expect(correlationLengthOfFit({ ...fit, qdamp: { value: 0, free: false } }, plan).estimate!.envelope.qdamp).toBeNull();
+  });
+
+  it("flags a Q_broad refined against the sample, held or free apart from Q_damp", () => {
+    const curves = curveWith((r) => env(r) * (0.3 * Math.exp(-r / 8) + 0.05) + 0.01, 2, 80);
+    const fit = { curves, fitRange: { min: 2, max: 80 }, refined: true, edited: false, qdamp: { value: qd, free: false } };
+    expect(correlationLengthOfFit({ ...fit, qbroad: { value: 0.01, free: false } }, plan).notes).toEqual([]);
+    const free = correlationLengthOfFit({ ...fit, qbroad: { value: 0.01, free: true } }, plan).notes;
+    expect(free).toHaveLength(1);
+    expect(free[0]).toMatch(/^Q_broad is free in this fit, refined against this sample: it can take up a microstrain, and with it part of the local distortion whose misfit ξ reads\./);
+    expect(free[0]).toMatch(/Hold it at a standard's calibration \(Ni, Si\)/);
+    // Both free: Q_damp's line, then Q_broad's.
+    const both = correlationLengthOfFit({ ...fit, qdamp: { value: qd, free: true }, qbroad: { value: 0, free: true } }, plan).notes;
+    expect(both.map((n) => n.slice(0, 7))).toEqual(["Q_damp ", "Q_broad"]);
+  });
+});
+
+describe("the cautions for an instrument term refined on the sample", () => {
+  const free = { value: 0.03, free: true };
+  const held = { value: 0.03, free: false };
+  it("say nothing when both are held, or absent", () => {
+    expect(freeInstrumentCautions("twoPhase", { qdamp: held, qbroad: held })).toEqual([]);
+    expect(freeInstrumentCautions("misfit", {})).toEqual([]);
+  });
+
+  it("word each term for the reading", () => {
+    const misfit = freeInstrumentCautions("misfit", { qdamp: free, qbroad: free });
+    const two = freeInstrumentCautions("twoPhase", { qdamp: free, qbroad: free });
+    // The misfit's Q_damp line is the one it gave before Q_broad had one.
+    expect(misfit[0]).toBe("Q_damp is free in this fit, refined against this sample: it can take up the very decay ξ measures. Hold it at a standard's calibration (Ni, Si) and refine again before reading ξ.");
+    expect(two[0]).toMatch(/^Q_damp is free in this fit, refined against this sample: it can take up a crystallite size, or part of the fading the crossover reads\./);
+    expect(two[1]).toMatch(/^Q_broad is free in this fit, refined against this sample: .* which then drops out of G_loc − G_avg\./);
+  });
+
+  it("take a Q_damp of 0 as no envelope, and a free Q_broad of 0 as refined", () => {
+    expect(freeInstrumentCautions("twoPhase", { qdamp: { value: 0, free: true } })).toEqual([]);
+    expect(freeInstrumentCautions("twoPhase", { qbroad: { value: 0, free: true } })).toHaveLength(1);
   });
 });
 

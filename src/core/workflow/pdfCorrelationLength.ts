@@ -185,6 +185,47 @@ export function qdampRowOf(params: readonly RefinementParameter[]): { readonly v
   return p ? { value: p.value, free: !p.fixed } : undefined;
 }
 
+/** A fit's Q_broad row, as {@link correlationLengthOfFit} takes it: its value, and whether the fit refines it. Absent without one. */
+export function qbroadRowOf(params: readonly RefinementParameter[]): { readonly value: number; readonly free: boolean } | undefined {
+  const p = params.find((q) => q.kind === "qbroad");
+  return p ? { value: p.value, free: !p.fixed } : undefined;
+}
+
+/**
+ * The cautions for an instrument term the fit refines against the sample,
+ * one line each, for the reading that reads ξ. A Q_damp refined on the sample
+ * can take up a crystallite size, and a Q_broad a microstrain (both stand in
+ * for the instrument's resolution only when a standard calibrates them), and
+ * with them part of what ξ is meant to read:
+ * - the misfit decay: Q_damp the decay itself; Q_broad part of the distortion
+ *   whose misfit it reads;
+ * - the two-phase fit: Q_damp part of the fading the crossover reads; Q_broad
+ *   part of a strain distortion, which then drops out of G_loc − G_avg, since
+ *   both models take the average fit's Q_broad.
+ * `qdamp` counts only above 0 (Q_damp 0 is no envelope); `qbroad` whenever it
+ * is free.
+ */
+export function freeInstrumentCautions(
+  reading: XiMethod,
+  rows: { readonly qdamp?: { readonly value: number; readonly free: boolean }; readonly qbroad?: { readonly value: number; readonly free: boolean } },
+): string[] {
+  const hold = "Hold it at a standard's calibration (Ni, Si) and refine again before reading ξ.";
+  const qdampFree = rows.qdamp !== undefined && rows.qdamp.free && Number.isFinite(rows.qdamp.value) && rows.qdamp.value > 0;
+  const qbroadFree = rows.qbroad !== undefined && rows.qbroad.free;
+  return [
+    ...(qdampFree
+      ? [reading === "misfit"
+          ? `Q_damp is free in this fit, refined against this sample: it can take up the very decay ξ measures. ${hold}`
+          : `Q_damp is free in this fit, refined against this sample: it can take up a crystallite size, or part of the fading the crossover reads. ${hold}`]
+      : []),
+    ...(qbroadFree
+      ? [reading === "misfit"
+          ? `Q_broad is free in this fit, refined against this sample: it can take up a microstrain, and with it part of the local distortion whose misfit ξ reads. ${hold}`
+          : `Q_broad is free in this fit, refined against this sample: it can take up a microstrain, and with it part of a local strain distortion, which then drops out of G_loc − G_avg. ${hold}`]
+      : []),
+  ];
+}
+
 /** The instrument's Q-resolution envelope at r, exp(−(Q_damp·r)²/2), as the forward model applies it; 1 without Q_damp. */
 export function qdampEnvelope(qdamp: number, r: number): number {
   return qdamp > 0 ? Math.exp(-0.5 * (r * qdamp) * (r * qdamp)) : 1;
@@ -657,7 +698,8 @@ export interface XiView {
  * `edited`: the rows changed since that refinement, so the misfit is of the
  * values on screen rather than of a converged fit. `qdamp`: the fit's Q_damp
  * row — above 0, its envelope goes inside the fitted model; `free`, refined
- * against this sample, which the notes flag.
+ * against this sample, which the notes flag. `qbroad`: the fit's Q_broad row,
+ * flagged in the notes when free ({@link freeInstrumentCautions}).
  */
 export function correlationLengthOfFit(
   fit: {
@@ -666,6 +708,7 @@ export function correlationLengthOfFit(
     readonly refined: boolean;
     readonly edited: boolean;
     readonly qdamp?: { readonly value: number; readonly free: boolean };
+    readonly qbroad?: { readonly value: number; readonly free: boolean };
   },
   plan: XiEstimatePlan,
 ): XiView {
@@ -682,7 +725,7 @@ export function correlationLengthOfFit(
     blocked: null,
     notes: [
       ...(fit.edited ? ["The rows have changed since the last refinement: this is the misfit of the values on screen, not of a converged fit."] : []),
-      ...(q?.free ? ["Q_damp is free in this fit, refined against this sample: it can take up the very decay ξ measures. Hold it at a standard's calibration (Ni, Si) and refine again before reading ξ."] : []),
+      ...freeInstrumentCautions("misfit", { ...(q ? { qdamp: q } : {}), ...(fit.qbroad ? { qbroad: fit.qbroad } : {}) }),
     ],
   };
 }

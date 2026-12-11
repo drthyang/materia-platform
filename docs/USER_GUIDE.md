@@ -954,7 +954,12 @@ the chance that two atoms r apart share a region.
    model**, pick the box whose values are the local model: the lowest-r box
    unless you pick another. Its positions or modes, cell, ADPs and
    occupancies are used; the scale, Q_damp, Q_broad and correlated motion stay
-   the fit's, so G_loc and G_avg carry the same damping and broadening.
+   the fit's, so G_loc and G_avg carry the same damping and broadening. Hold
+   Q_damp and Q_broad at a standard's calibration (Ni, Si): a caution says
+   when the fit refines either. Refined against the sample, Q_damp can take up
+   a crystallite size or part of the fading the crossover reads, and Q_broad a
+   microstrain, and with it part of a local strain distortion, which then
+   drops out of G_loc − G_avg.
 4. The reading gives **ξ** for γ = exp(−r/ξ) (region boundaries at random)
    and **d** for spherical regions of diameter d, each with the interval where
    χ² rises by 1, the local fraction a, Rw against the average model's, and
@@ -997,7 +1002,9 @@ two-phase fit; this reading stays for comparison.
    ξ to read, and the view says so. Q_damp must be the instrument's,
    calibrated on a standard (Ni, Si) and held in the fit. A caution says when
    the fit refines it: refined against the sample, it can take up the very
-   decay ξ measures. With Q_damp at 0 the view fits the plain decay.
+   decay ξ measures. Another says when the fit refines Q_broad, which can
+   take up a microstrain, and with it part of the local distortion whose
+   misfit ξ reads. With Q_damp at 0 the view fits the plain decay.
 5. When the G(r) carries σ (a dG column, or σ propagated from S(Q)), each box
    has an error bar: the data's σ summed over the box and enlarged for points
    correlated over π/Qmax. A caption under the reading says what the bars

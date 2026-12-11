@@ -49,7 +49,7 @@ import { boxcarPlanIssue, boxcarRangeIssue, boxcarStepIndex, boxcarTable, boxcar
 import type { SequentialResult, SequentialStep } from "@/core/refinement/sequential";
 import type { SampleOptions, SampleResult } from "@/core/refinement/bayes/sampler";
 import type { ReportCorrelationLength, ReportInput, ReportModes, ReportTwoPhaseXi } from "@/core/export/report";
-import { correlationLengthOfFit, qdampRowOf, withDataSigma, xiMethodOf, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
+import { correlationLengthOfFit, freeInstrumentCautions, qbroadRowOf, qdampRowOf, withDataSigma, xiMethodOf, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
 import { localModelParameters, twoPhaseCorrelationLength, type TwoPhaseEstimate } from "@/core/workflow/pdfTwoPhaseXi";
 import { groupOfOperations, pdfReportInput, withEsds, type MagneticExploration } from "@/app/reportInputs";
 import { pdfguiBundle } from "@/core/export/pdfBundle";
@@ -1227,8 +1227,9 @@ export interface XiPlan {
 export function correlationLengthOf(m: PdfPageModel, plan: XiPlan = {}): XiView {
   const range = plan.range ?? boxcarRangeOf(m);
   const qdamp = qdampRowOf(m.params);
+  const qbroad = qbroadRowOf(m.params);
   return correlationLengthOfFit(
-    { curves: withDataSigma(pageView(m).curves, m.pattern), fitRange: m.fitRange, refined: m.result !== null, edited: m.result !== null && parametersChangedSince(m.result, m.params), ...(qdamp ? { qdamp } : {}) },
+    { curves: withDataSigma(pageView(m).curves, m.pattern), fitRange: m.fitRange, refined: m.result !== null, edited: m.result !== null && parametersChangedSince(m.result, m.params), ...(qdamp ? { qdamp } : {}), ...(qbroad ? { qbroad } : {}) },
     { range: { min: range.min, max: range.max }, width: plan.width ?? m.boxcarPlan.width, step: plan.step ?? xiStepOf(m.boxcarPlan), ...(m.pattern.qmax !== undefined ? { qmax: m.pattern.qmax } : {}) },
   );
 }
@@ -1362,7 +1363,12 @@ export function twoPhaseXiOf(m: PdfPageModel, plan: XiPlan = {}): TwoPhaseXiView
       ...(m.pattern.qmax !== undefined ? { qmax: m.pattern.qmax } : {}),
     },
   );
-  const notes = parametersChangedSince(m.result, m.params) ? ["The rows have changed since the last refinement: G_avg is the values on screen, not a converged fit."] : [];
+  const qdamp = qdampRowOf(m.params);
+  const qbroad = qbroadRowOf(m.params);
+  const notes = [
+    ...(parametersChangedSince(m.result, m.params) ? ["The rows have changed since the last refinement: G_avg is the values on screen, not a converged fit."] : []),
+    ...freeInstrumentCautions("twoPhase", { ...(qdamp ? { qdamp } : {}), ...(qbroad ? { qbroad } : {}) }),
+  ];
   return { estimate, blocked: null, notes, local, boxes };
 }
 

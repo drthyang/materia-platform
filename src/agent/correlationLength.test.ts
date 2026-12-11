@@ -168,6 +168,17 @@ describe("the instrument's envelope on the page and in the tools", () => {
     expect(correlationLengthOf(free).notes.join(" ")).toMatch(/Q_damp is free in this fit, refined against this sample/);
   });
 
+  it("says so when the fit refines Q_broad against the sample, on the page and in the Agent's answer", async () => {
+    const m = fittedDemo();
+    const free = { ...m, params: m.params.map((p) => (p.kind === "qbroad" ? { ...p, fixed: false } : p)) };
+    expect(correlationLengthOf(m).notes.join(" ")).not.toMatch(/Q_broad is free/);
+    expect(correlationLengthOf(free).notes.join(" ")).toMatch(/Q_broad is free in this fit, refined against this sample: it can take up a microstrain/);
+    const { port } = pdfPort({ page: free });
+    const { ex } = executor(fakeHost(port).host, true);
+    const data = JSON.parse((await ex.run("correlation_length", { kind: "misfit" })).text) as { warnings?: string[] };
+    expect((data.warnings ?? []).join(" ")).toMatch(/Q_broad is free in this fit/);
+  });
+
   it("is in the Agent's answer, with the plain ξ to compare", async () => {
     const m = fittedDemo();
     const { port } = pdfPort({ page: m });
