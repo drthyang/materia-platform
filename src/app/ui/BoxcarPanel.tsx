@@ -131,7 +131,12 @@ export type BoxcarView = "scan" | "xi";
 
 const VIEW_OPTIONS = [
   { id: "scan", label: "Refine per box", title: "Refine the free parameters inside each box and plot how they drift with r" },
-  { id: "xi", label: "Correlation length", title: "The correlation length ξ of the local structure: the crossover from a box's local model to the average fit, or the decay of the fit's misfit" },
+  {
+    id: "xi",
+    label: "Correlation length",
+    title: "The correlation length ξ of the local structure: the crossover from a box's local model to the average fit, or the decay of the fit's misfit. Beta: the method is under review, so check ξ against an independent analysis before you rely on it",
+    beta: true,
+  },
 ] as const;
 
 /** The ξ view's two readings. */

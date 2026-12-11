@@ -119,6 +119,13 @@ release fixes bugs.
 
 ### Changed
 
+- **The Correlation length view is marked Beta (PDF).** Its method is under
+  review against the literature, so the Boxcar tab's "Correlation length"
+  button carries a Beta pill, and its tooltip asks for ξ to be checked
+  against an independent analysis before it is relied on. Nothing else
+  changes: the view, the report section and the Agent and MCP tools work as
+  before.
+
 - **The intensity axis follows data that sit on an offset.** The powder
   plot's y axis always started at 0, so a pattern whose offset is much larger
   than its peaks (a signal between 100.0 and 101.2 on a background of 100) was
