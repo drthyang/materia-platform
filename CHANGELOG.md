@@ -228,6 +228,17 @@ release fixes bugs.
 
 ### Fixed
 
+- **The PDF pair search finds every pair in a cell that is long along one
+  axis (THY-126).** The search tiled ⌈|a*|·(rMax + body diagonal)⌉ cells
+  along each axis. That falls short when a structure's atoms spread over more
+  than about two cells along an axis whose |a*|·body diagonal is close to 1,
+  as in a layered hexagonal compound long along c: one with a = 3 Å and
+  c = 20 Å lost up to 2 % of its pairs within rMax, in G(r) and the magnetic
+  f(r). The search now also tiles ⌊|a*|·rMax + spread⌋ cells where that is
+  more, which every pair within rMax needs. Every structure the old count
+  already covered, the GaTa₄Se₈ and Mn₃Ga demos among them, is computed
+  exactly as before.
+
 - **MCP's evaluator pool never starts inside a worker thread.** Each of the
   pool's workers re-runs the script that started it. A script that skipped
   `maybeRunAsEvaluator()` made every worker start a pool of its own, until
