@@ -118,13 +118,124 @@ export function colocatedGroups(atoms: readonly ExpandedAtom[]): ColocatedGroups
 }
 
 /**
+ * Where the pair search places each atom (THY-70).
+ *
+ * A crystal is unchanged when one atom's fractional coordinates are shifted by
+ * whole cells: x and x + 1 name the same atom of the infinite crystal, so every
+ * distance r_ij to every image, and with them G(r) and the magnetic f(r), are
+ * the same. The pair search must honour that.
+ *
+ * It tiles the cell over the translations T = t₁a + t₂b + t₃c that can bring a
+ * listed atom j within rMax of a listed atom i: |c_j + T − c_i| ≤ rMax needs
+ * |T| ≤ rMax + |c_j − c_i|, and |t_k| ≤ |a*_k|·|T|. Its reach, rMax plus the
+ * cell's body diagonal, is made for atoms listed within about one cell of each
+ * other, which is where the symmetry images of in-cell sites lie (R·x + t with
+ * x and t in [0, 1) fills [−1, 2) on each axis). An atom listed many cells out
+ * (a distortion-mode amplitude of thousands of Å puts it there) was paired
+ * with too few images: G(r) lost its pairs, and a refinement "improved" χ² by
+ * losing them (THY-70: mode amplitudes of 72 000 Å, called converged).
+ *
+ * So a coordinate outside that box, [−1, 2), is brought back into [0, 1) by
+ * whole cells before the search, and the caller then sizes the reach by the
+ * listed atoms' actual largest separation (`pairSearchReach`). Every
+ * coordinate inside the box is used exactly as listed: a structure with no
+ * atom outside it is searched exactly as before, by the same expressions. A
+ * non-finite coordinate is left as it is.
+ */
+export function pairSearchPositions(positions: readonly Vec3[]): { readonly positions: readonly Vec3[]; readonly moved: boolean } {
+  let out: Vec3[] | null = null;
+  for (let k = 0; k < positions.length; k++) {
+    const p = positions[k]!;
+    if (!outsideListedBox(p[0]) && !outsideListedBox(p[1]) && !outsideListedBox(p[2])) continue;
+    out ??= positions.slice();
+    out[k] = [intoCell(p[0]), intoCell(p[1]), intoCell(p[2])];
+  }
+  return out ? { positions: out, moved: true } : { positions, moved: false };
+}
+
+/** Whether a fractional coordinate lies outside [−1, 2), the box the symmetry images of in-cell sites fill. */
+function outsideListedBox(x: number): boolean {
+  return Number.isFinite(x) && (x < -1 || x >= 2);
+}
+
+/** A coordinate outside the box, moved by whole cells into [0, 1); one inside it, unchanged. */
+function intoCell(x: number): number {
+  return outsideListedBox(x) ? x - Math.floor(x) : x;
+}
+
+/**
+ * The search reach once `pairSearchPositions` has moved an atom: rMax plus the
+ * largest separation |c_j − c_i| of the listed atoms (Cartesian, Å, over
+ * `members` when given), and never less than rMax plus the body diagonal, the
+ * reach used when no atom is moved.
+ */
+export function pairSearchReach(rMax: number, bodyDiag: number, cart: readonly Vec3[], members?: readonly number[]): number {
+  const idx = members ?? cart.map((_, k) => k);
+  let separation = 0;
+  for (const i of idx) {
+    const ci = cart[i]!;
+    for (const j of idx) {
+      const cj = cart[j]!;
+      const dx = cj[0] - ci[0];
+      const dy = cj[1] - ci[1];
+      const dz = cj[2] - ci[2];
+      separation = Math.max(separation, Math.sqrt(dx * dx + dy * dy + dz * dz));
+    }
+  }
+  return rMax + Math.max(bodyDiag, separation);
+}
+
+/**
+ * How many cells the pair search tiles along each axis (THY-126): translations
+ * t_k = −n_k … n_k.
+ *
+ * A pair (i, j, T) within rMax has |c_j + T − c_i| ≤ rMax, and its index along
+ * axis k is t_k = a*_k·T = a*_k·(c_j + T − c_i) − (x_j,k − x_i,k), so
+ *   |t_k| ≤ |a*_k|·rMax + |x_j,k − x_i,k| ≤ |a*_k|·rMax + spread_k,
+ * spread_k the largest difference of the listed atoms' fractional coordinates
+ * along k. Since t_k is a whole number, n_k = ⌊|a*_k|·rMax + spread_k⌋ holds
+ * every pair.
+ *
+ * The usual count, ⌈|a*_k|·reach⌉ with reach = rMax + the body diagonal D, is
+ * kept, and the bound above is taken only where it is larger. Because
+ * a*_k·(a + b + c) = 1, |a*_k|·D ≥ 1, and the bound can only be larger when
+ * spread_k ≥ |a*_k|·D + 1. Every other structure is tiled exactly as before,
+ * pair for pair. Atoms of an orbit, R·x + t, can spread over nearly three cells
+ * along an axis, and |c*|·D comes close to 1 in a cell long along c: a layered
+ * hexagonal compound (a = 3, c = 20 Å) lost up to 2 % of its pairs to the
+ * usual count alone.
+ */
+export function pairImageCounts(gStar: Mat3, rMax: number, reach: number, positions: readonly Vec3[], members?: readonly number[]): [number, number, number] {
+  const idx = members ?? positions.map((_, k) => k);
+  const out: [number, number, number] = [0, 0, 0];
+  for (let k = 0; k < 3; k++) {
+    const aStar = Math.sqrt(Math.max(gStar[k]![k]!, 0));
+    const usual = Math.ceil(reach * aStar);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const i of idx) {
+      const x = positions[i]![k]!;
+      if (x < lo) lo = x;
+      if (x > hi) hi = x;
+    }
+    const spread = hi >= lo ? hi - lo : 0;
+    // A hair above the bound, so a pair at exactly rMax is not lost to rounding.
+    const needed = Math.floor(aStar * rMax + spread + 1e-9);
+    out[k] = Number.isFinite(needed) ? Math.max(usual, needed) : usual;
+  }
+  return out;
+}
+
+/**
  * Enumerate all ordered atom pairs within `rMax` (Å) over periodic images.
  * With `groups`, only the representatives pair (indices stay those of `atoms`),
- * for a sum weighted by `groupedWeights`.
+ * for a sum weighted by `groupedWeights`. An atom listed far outside the cell
+ * pairs as its image in the cell does (`pairSearchPositions`).
  */
 export function enumeratePairs(cell: UnitCell, atoms: readonly ExpandedAtom[], rMax: number, groups?: ColocatedGroups | null): PdfPair[] {
   const M = orthogonalizationMatrix(cell);
-  const cart: Vec3[] = atoms.map((a) => fractionalToCartesian(cell, a.position));
+  const placed = pairSearchPositions(atoms.map((a) => a.position));
+  const cart: Vec3[] = placed.positions.map((p) => fractionalToCartesian(cell, p));
   const uCart: Mat3[] = atoms.map((a) => cartesianAdpTensor(cell, a.adp));
 
   // Lattice vectors (columns of M) and a generous per-axis image range.
@@ -132,7 +243,9 @@ export function enumeratePairs(cell: UnitCell, atoms: readonly ExpandedAtom[], r
   const bVec: Vec3 = [M[0][1], M[1][1], M[2][1]];
   const cVec: Vec3 = [M[0][2], M[1][2], M[2][2]];
   const bodyDiag = len([aVec[0] + bVec[0] + cVec[0], aVec[1] + bVec[1] + cVec[1], aVec[2] + bVec[2] + cVec[2]]);
-  const reach = rMax + bodyDiag;
+  const members: number[] = [];
+  for (let a = 0; a < atoms.length; a++) if (!groups || groups.rep[a] === a) members.push(a);
+  const reach = placed.moved ? pairSearchReach(rMax, bodyDiag, cart, members) : rMax + bodyDiag;
   // Per-axis image counts from the reciprocal basis: t1 = a*·T, so any image
   // with |T| ≤ reach has |t1| ≤ |a*|·reach. Bounding with the axis LENGTH
   // (reach/|a|) instead would under-enumerate oblique cells — |a| ≥ 1/|a*|
@@ -141,14 +254,10 @@ export function enumeratePairs(cell: UnitCell, atoms: readonly ExpandedAtom[], r
   // at unlucky window sizes. The extra shells this admits for orthogonal
   // cells hold no pairs within rMax, so results are unchanged there.
   const gStar = reciprocalMetricTensor(cell);
-  const n1 = Math.ceil(reach * Math.sqrt(Math.max(gStar[0][0], 0)));
-  const n2 = Math.ceil(reach * Math.sqrt(Math.max(gStar[1][1], 0)));
-  const n3 = Math.ceil(reach * Math.sqrt(Math.max(gStar[2][2], 0)));
+  const [n1, n2, n3] = pairImageCounts(gStar, rMax, reach, placed.positions, members);
 
   const pairs: PdfPair[] = [];
   const rMaxSq = rMax * rMax;
-  const members: number[] = [];
-  for (let a = 0; a < atoms.length; a++) if (!groups || groups.rep[a] === a) members.push(a);
   for (let t1 = -n1; t1 <= n1; t1++) {
     for (let t2 = -n2; t2 <= n2; t2++) {
       for (let t3 = -n3; t3 <= n3; t3++) {
@@ -281,19 +390,19 @@ interface PairGeometry {
 function pairGeometry(cell: UnitCell, atoms: readonly ExpandedAtom[], rMax: number, groups?: ColocatedGroups | null): PairGeometry {
   // The same quantities, by the same calls, as enumeratePairs.
   const M = orthogonalizationMatrix(cell);
-  const cartV: Vec3[] = atoms.map((a) => fractionalToCartesian(cell, a.position));
+  const placed = pairSearchPositions(atoms.map((a) => a.position));
+  const cartV: Vec3[] = placed.positions.map((p) => fractionalToCartesian(cell, p));
   const uCart: Mat3[] = atoms.map((a) => cartesianAdpTensor(cell, a.adp));
   const aVec: Vec3 = [M[0][0], M[1][0], M[2][0]];
   const bVec: Vec3 = [M[0][1], M[1][1], M[2][1]];
   const cVec: Vec3 = [M[0][2], M[1][2], M[2][2]];
   const bodyDiag = len([aVec[0] + bVec[0] + cVec[0], aVec[1] + bVec[1] + cVec[1], aVec[2] + bVec[2] + cVec[2]]);
-  const reach = rMax + bodyDiag;
-  const gStar = reciprocalMetricTensor(cell);
-  const n1 = Math.ceil(reach * Math.sqrt(Math.max(gStar[0][0], 0)));
-  const n2 = Math.ceil(reach * Math.sqrt(Math.max(gStar[1][1], 0)));
-  const n3 = Math.ceil(reach * Math.sqrt(Math.max(gStar[2][2], 0)));
   const memberList: number[] = [];
   for (let a = 0; a < atoms.length; a++) if (!groups || groups.rep[a] === a) memberList.push(a);
+  // As in enumeratePairs: the reach of an atom brought back into the cell is the atoms' own separation.
+  const reach = placed.moved ? pairSearchReach(rMax, bodyDiag, cartV, memberList) : rMax + bodyDiag;
+  const gStar = reciprocalMetricTensor(cell);
+  const [n1, n2, n3] = pairImageCounts(gStar, rMax, reach, placed.positions, memberList);
   const cart = new Float64Array(3 * atoms.length);
   const u = new Float64Array(9 * atoms.length);
   for (let a = 0; a < atoms.length; a++) {

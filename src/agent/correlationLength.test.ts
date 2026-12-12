@@ -159,6 +159,7 @@ describe("the instrument's envelope on the page and in the tools", () => {
     const report = reportInputOf(withCorrelationLength(m, { method: "misfit" })).correlationLength!;
     expect(report.qdamp).toBe(qdampOf(m));
     expect(reportMarkdown(reportInputOf(withCorrelationLength(m, { method: "misfit" })))).toMatch(/the fit's Q_damp = 0\.0414\d* Å⁻¹/);
+    expect(reportMarkdown(reportInputOf(withCorrelationLength(m, { method: "misfit" })))).toMatch(/ξ is the misfit's 1\/e decay length, not a refined region size, and not the same length as a threshold read off a refined parameter\./);
   });
 
   it("says so when the fit refines Q_damp against the sample", () => {

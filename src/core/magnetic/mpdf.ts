@@ -37,6 +37,7 @@ import type { UnitCell } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
 import { orthogonalizationMatrix, reciprocalMetricTensor, fractionalToCartesian, cellVolume } from "@/core/crystal/unitCell";
 import { mulVec } from "@/core/math/mat3";
+import { pairImageCounts, pairSearchPositions, pairSearchReach } from "@/core/pdf/pairEnumerator";
 import { convolveFullFft, nextPowerOfTwo } from "@/core/math/fft";
 import { magneticFormFactorJ0 } from "@/core/scattering/magnetic";
 
@@ -105,10 +106,20 @@ export function mpdfExtendedGrid(rMax: number, rStep: number): Float64Array {
  * additionally carrying the bond unit vector the transverse projection needs.
  * Geometry only (no moments), so a caller may cache the list across every
  * moment/scale/envelope evaluation of a Jacobian.
+ *
+ * A spin's fractional coordinates are defined up to whole cells: the crystal,
+ * every r_ij and f(r) are the same whichever image is listed. The search tiles
+ * the cell far enough for spins listed within about one cell of each other
+ * (rMax plus the body diagonal); a spin listed further out, as the nuclear
+ * positions it follows are under a mode amplitude of thousands of Å, is first
+ * brought back into the cell and the reach sized by the spins' own separation
+ * (`pdf/pairEnumerator.pairSearchPositions`, THY-70). Spins within that box
+ * are searched exactly as before.
  */
 export function enumerateSpinPairs(cell: UnitCell, positions: readonly Vec3[], rMax: number): SpinPair[] {
   const M = orthogonalizationMatrix(cell);
-  const cart: Vec3[] = positions.map((p) => fractionalToCartesian(cell, p));
+  const placed = pairSearchPositions(positions);
+  const cart: Vec3[] = placed.positions.map((p) => fractionalToCartesian(cell, p));
   const aVec: Vec3 = [M[0][0], M[1][0], M[2][0]];
   const bVec: Vec3 = [M[0][1], M[1][1], M[2][1]];
   const cVec: Vec3 = [M[0][2], M[1][2], M[2][2]];
@@ -119,11 +130,9 @@ export function enumerateSpinPairs(cell: UnitCell, positions: readonly Vec3[], r
   );
   // Reciprocal-basis image bound — see enumeratePairs for why the axis-length
   // bound under-enumerates oblique cells.
-  const reach = rMax + bodyDiag;
+  const reach = placed.moved ? pairSearchReach(rMax, bodyDiag, cart) : rMax + bodyDiag;
   const gStar = reciprocalMetricTensor(cell);
-  const n1 = Math.ceil(reach * Math.sqrt(Math.max(gStar[0][0], 0)));
-  const n2 = Math.ceil(reach * Math.sqrt(Math.max(gStar[1][1], 0)));
-  const n3 = Math.ceil(reach * Math.sqrt(Math.max(gStar[2][2], 0)));
+  const [n1, n2, n3] = pairImageCounts(gStar, rMax, reach, placed.positions);
 
   const pairs: SpinPair[] = [];
   const rMaxSq = rMax * rMax;

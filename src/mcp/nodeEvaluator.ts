@@ -178,6 +178,18 @@ async function workerThreads(): Promise<WorkerThreadsModule | null> {
   }
 }
 
+/**
+ * The entry a pool's workers re-run, or null when no pool may start: no
+ * worker threads, an entry a worker cannot re-run, or a call from inside a
+ * worker thread. Each worker re-runs the entry, and an entry that skipped
+ * `maybeRunAsEvaluator()` would start a pool in every worker, each starting
+ * its own, until memory runs out. Refused, a missing guard costs a serial fit.
+ */
+export function poolEntry(wt: Pick<WorkerThreadsModule, "isMainThread"> | null, entry: string | null): string | null {
+  if (!wt || !wt.isMainThread) return null;
+  return entry;
+}
+
 /** True when the current entry file can be re-executed by a worker thread. */
 function runnableEntry(): string | null {
   const url = typeof import.meta !== "undefined" ? import.meta.url : "";
@@ -262,12 +274,12 @@ export function poolOver(workers: readonly NodeWorkerLike[], spec: EvaluatorSpec
 
 /**
  * Create a worker-thread evaluator pool for `spec`, or null when pooling is
- * unavailable (non-node runtime, TS entry, single-core). Callers fall back to
- * the serial driver on null.
+ * unavailable (non-node runtime, TS entry, single-core, or a call from inside
+ * a worker thread: `poolEntry`). Callers fall back to the serial driver on null.
  */
 export async function createNodeEvaluatorPool(spec: EvaluatorSpec, maxWorkers = nodePoolLimit(spec)): Promise<NodeEvaluatorPool | null> {
   const wt = await workerThreads();
-  const entry = runnableEntry();
+  const entry = poolEntry(wt, runnableEntry());
   if (!wt || !entry) return null;
   const os = await import("node:os").catch(() => null);
   const cores = os ? os.availableParallelism() : 2;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EventEmitter } from "node:events";
-import { evaluatorService, nodePoolLimit, poolOver, workerRequests, type EvaluatorMessage, type NodeWorkerLike } from "@/mcp/nodeEvaluator";
+import { evaluatorService, nodePoolLimit, poolEntry, poolOver, workerRequests, type EvaluatorMessage, type NodeWorkerLike } from "@/mcp/nodeEvaluator";
 import type { EvaluatorSpec } from "@/workers/protocol";
 import { buildProblemForSpec } from "@/workers/runPowder";
 import type { PdfShard } from "@/core/workflow/pdf";
@@ -136,5 +136,22 @@ describe("MCP's evaluator pool over worker threads", () => {
     expect(bad.ok).toBe(false);
     expect(bad.domain).toBeUndefined();
     expect(bad.error).toMatch(/split pool's shards only/);
+  });
+});
+
+describe("where an evaluator pool may start (THY-125)", () => {
+  const entry = "file:///opt/materia/mcp-server.mjs";
+
+  it("never inside a worker thread: an entry that skipped maybeRunAsEvaluator gets a serial fit, not a pool per worker", () => {
+    expect(poolEntry({ isMainThread: false }, entry)).toBeNull();
+  });
+
+  it("on the main thread, from a runnable entry, as before", () => {
+    expect(poolEntry({ isMainThread: true }, entry)).toBe(entry);
+  });
+
+  it("nowhere without worker threads or a runnable entry, as before", () => {
+    expect(poolEntry(null, entry)).toBeNull();
+    expect(poolEntry({ isMainThread: true }, null)).toBeNull();
   });
 });

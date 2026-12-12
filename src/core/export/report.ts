@@ -625,7 +625,7 @@ export function boxcarNote(b: ReportBoxcar): string {
 /** How ξ was read, under its line. */
 export function correlationLengthNote(x: ReportCorrelationLength): string {
   const boxes = `|G_obs − G_calc| of this fit, integrated in ${x.boxes} boxes of ${fixed(x.width, 2)} Å every ${fixed(x.step, 2)} Å across ${fixed(x.range[0], 2)}–${fixed(x.range[1], 2)} Å`;
-  const tail = "The misfit of the average model falls with r as far as the local distortion is correlated; ξ is that length. The esds treat the box integrals as independent.";
+  const tail = "The misfit of the average model falls with r as far as the local distortion is correlated; ξ is the misfit's 1/e decay length, not a refined region size, and not the same length as a threshold read off a refined parameter. The esds treat the box integrals as independent.";
   if (x.qdamp) {
     const plain = x.plain ? ` Without the envelope, y = a·exp(−r_b/ξ) + bk gives ξ = ${formatWithEsd(x.plain.xi, x.plain.esd, 2)} Å, the instrument's damping included.` : "";
     return `${boxes}, then y = ⟨E(r)·(a·exp(−r/ξ) + c)⟩ + bk fitted to the box integrals (unweighted), with E(r) = exp(−(Q_damp·r)²/2) the instrument's envelope at the fit's Q_damp = ${x.qdamp} Å⁻¹ and ⟨·⟩ the mean over each box: c is the average model's own misfit, damped with the data, and bk the noise floor, which is not. ${tail}${plain}`;
@@ -657,7 +657,7 @@ export function twoPhaseXiLine(x: ReportTwoPhaseXi): string {
 /** How the two-phase ξ was read, under its line. */
 export function twoPhaseXiNote(x: ReportTwoPhaseXi): string {
   const local = x.local ? `the structural values refined in the ${fixed(x.local[0], 2)}–${fixed(x.local[1], 2)} Å boxcar box` : "one boxcar box's structural values";
-  return `G(r) across ${fixed(x.range[0], 2)}–${fixed(x.range[1], 2)} Å fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)]: G_avg the average model's fit, G_loc ${local}, with the fit's scale, instrument and correlated-motion terms. γ(r), the chance that two atoms r apart share a locally ordered region, is exp(−r/ξ) or the overlap of spherical regions of diameter d. ${x.intervalNote}`.trim();
+  return `G(r) across ${fixed(x.range[0], 2)}–${fixed(x.range[1], 2)} Å fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)]: G_avg the average model's fit, G_loc ${local}, with the fit's scale, instrument and correlated-motion terms. γ(r), the chance that two atoms r apart share a locally ordered region, is exp(−r/ξ) or the overlap of spherical regions of diameter d: ξ is γ's 1/e length and d the regions' diameter (a sphere of d = 8ξ/3 has the same ∫γ dr), and neither is a threshold read off a refined parameter. The crossover model is MATERIA's own construction; the closest published precedent we found fits a spherical-domain form factor to refined bond lengths (Qiu et al., PRL 94, 177203 (2005)). ${x.intervalNote}`.trim();
 }
 
 /** How the convergence of a posterior run reads. */
