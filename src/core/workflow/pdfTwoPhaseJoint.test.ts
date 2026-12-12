@@ -94,3 +94,29 @@ describe("the density hook", () => {
     expect(worst).toBeLessThan(1e-10);
   });
 });
+
+describe("the local structure's shared rows", () => {
+  it("are taken at the average's values, so the columns match finite differences when the local's Q_damp and δ differ", () => {
+    const avg = averageRows(false);
+    // A local with its own Q_damp and δ2, held: the joint fit must evaluate it at the average's.
+    const local = localRows(avg).map((p) => (p.kind === "qdamp" ? { ...p, value: 0.05 } : p.kind === "delta2" ? { ...p, value: 2 } : p));
+    const b = buildJointTwoPhaseProblem({ structure, pattern, parameters: avg, bindings: built.bindings }, { structure, parameters: local, bindings: built.bindings }, RANGE, { form: "exp", start: { length: 6, amplitude: 1.4 }, localRows: "free" });
+    const free = b.problem.parameters.filter((p) => !p.fixed);
+    const values: Record<string, number> = Object.fromEntries(b.problem.parameters.map((p) => [p.id, p.value]));
+    const columns = b.problem.analyticColumns!(free, free.map((p) => values[p.id]!));
+    free.forEach((p, j) => {
+      const col = columns[j];
+      if (!col || !p.id.startsWith(b.localPrefix)) return;
+      const h = 1e-5 * Math.max(Math.abs(values[p.id]!), 1e-2);
+      const up = b.problem.calculate({ ...values, [p.id]: values[p.id]! + h });
+      const down = b.problem.calculate({ ...values, [p.id]: values[p.id]! - h });
+      let num = 0, den = 0;
+      for (let i = 0; i < b.problem.dataLength!; i++) {
+        const fd = (up[i]! - down[i]!) / (2 * h);
+        num += (col[i]! - fd) ** 2;
+        den += fd * fd;
+      }
+      expect(Math.sqrt(num / den), p.id).toBeLessThan(1e-4);
+    });
+  });
+});

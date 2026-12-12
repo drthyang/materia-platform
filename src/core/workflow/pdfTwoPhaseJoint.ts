@@ -171,8 +171,16 @@ export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoP
   const sharedOf = new Map<string, RefinementParameter>();
   for (const p of avg.parameters) if (SHARED_KINDS.has(p.kind) && !sharedOf.has(p.kind)) sharedOf.set(p.kind, p);
   const localFreeIds = localRows === "free" ? local.parameters.filter((p) => !p.fixed && !p.expression && !SHARED_KINDS.has(p.kind)).map((p) => p.id) : [];
-  const locProblem = buildPdfProblem(local.structure, pattern, local.parameters.map((p) => ({ ...p, fixed: !(localFreeIds.includes(p.id) || (SHARED_KINDS.has(p.kind) && sharedOf.has(p.kind) && !sharedOf.get(p.kind)!.fixed)) })), local.bindings, [], range);
-  const localBase: Record<string, number> = Object.fromEntries(local.parameters.map((p) => [p.id, p.value]));
+  // The local's shared rows start at the average's values (by kind): the local problem's analytic columns are
+  // evaluated at its own stored values for every row they do not vary, so a local Q_damp or δ left at another
+  // value would put the columns off even though calculate() is handed the average's.
+  const localRowsNorm = local.parameters.map((p) => {
+    const shared = SHARED_KINDS.has(p.kind) ? sharedOf.get(p.kind) : undefined;
+    return shared ? { ...p, value: shared.value } : p;
+  });
+  // The local structure's restraints are not applied: G_loc is held at (or refined from) its box fit, and the joint fit's restraints are the average's.
+  const locProblem = buildPdfProblem(local.structure, pattern, localRowsNorm.map((p) => ({ ...p, fixed: !(localFreeIds.includes(p.id) || (SHARED_KINDS.has(p.kind) && sharedOf.has(p.kind) && !sharedOf.get(p.kind)!.fixed)) })), local.bindings, [], range);
+  const localBase: Record<string, number> = Object.fromEntries(localRowsNorm.map((p) => [p.id, p.value]));
   const localValuesOf = (values: Readonly<Record<string, number>>): Record<string, number> => {
     const v: Record<string, number> = { ...localBase };
     for (const p of local.parameters) {
