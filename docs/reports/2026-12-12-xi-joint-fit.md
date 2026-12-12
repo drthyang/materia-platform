@@ -86,21 +86,93 @@ gains:
   ξ = 10 Å file):
   - same rows: 4.84 Å two-step → 7.21 Å joint;
   - separate structures, local rows held: 6.17 → 9.42 Å, within 6 % of 10 Å.
-  - Its 95 % interval (9.05–9.79 Å) does not reach 10 Å: noise-free, the esd
+  - Its 95 % interval (9.04–9.80 Å) does not reach 10 Å: noise-free, the esd
     carries no model error.
 
-JOINT_TABLES
+**The benchmark, "separate" workflow.**
+- The page's model is the split-site Pm-3m average; the local structure is
+  P4mm, refined over 1.5–6.5 Å.
+- Draws 00–09 of each noise level, plus the noise-free files: 93 files.
+- Two-step is today's reading with that local structure; joint is the new
+  fit, with the local rows held or freed.
+- ξ read / ξ true, median (16–84 %), and how often each interval holds ξ true:
+
+**separate** (93 files)
+
+| ξ true | noise | two-phase, two-step | 1σ / 95 % hold | joint, local rows hold | ±esd / ±1.96 esd hold | joint, local rows free | ±esd / ±1.96 esd hold |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 5 Å | noise-free | 0.83 | n/a | 1.05 | n/a | 1.00 | n/a |
+| 5 Å | SNR 30 | 0.83 (0.82–0.84) | 0 % / 0 % | 1.05 (1.05–1.07) | 10 % / 100 % | 1.02 (1.00–1.03) | 50 % / 90 % |
+| 5 Å | SNR 10 | 0.85 (0.83–0.89) | 0 % / 20 % | 1.08 (1.02–1.13) | 30 % / 90 % | 1.05 (1.02–1.07) | 70 % / 90 % |
+| 5 Å | SNR 3 | 0.85 (0.64–0.94) | 50 % / 70 % | 1.01 (0.75–1.13) | 70 % / 80 % | 0.94 (0.74–1.07) | 70 % / 90 % |
+| 10 Å | noise-free | 0.62 | n/a | 0.94 | n/a | 1.00 | n/a |
+| 10 Å | SNR 30 | 0.62 (0.61–0.62) | 0 % / 0 % | 0.95 (0.93–0.97) | 10 % / 40 % | 1.01 (0.99–1.02) | 60 % / 90 % |
+| 10 Å | SNR 10 | 0.62 (0.60–0.64) | 0 % / 0 % | 0.91 (0.89–0.97) | 30 % / 50 % | 0.99 (0.96–1.02) | 70 % / 90 % |
+| 10 Å | SNR 3 | 0.58 (0.54–0.61) | 0 % / 0 % | 0.86 (0.74–0.96) | 50 % / 60 % | 0.98 (0.86–1.08) | 80 % / 100 % |
+| 20 Å | noise-free | 0.52 | n/a | 0.95 | n/a | 1.00 | n/a |
+| 20 Å | SNR 30 | 0.52 (0.51–0.52) | 0 % / 0 % | 0.96 (0.92–0.96) | 0 % / 20 % | 1.00 (0.99–1.02) | 70 % / 100 % |
+| 20 Å | SNR 10 | 0.51 (0.46–0.53) | 0 % / 0 % | 0.91 (0.86–1.01) | 30 % / 40 % | 1.01 (0.97–1.06) | 50 % / 90 % |
+| 20 Å | SNR 3 | 0.46 (0.40–0.51) | 0 % / 0 % | 0.62 (0.54–0.82) | 0 % / 20 % | 0.89 (0.80–0.96) | 50 % / 80 % |
+| all | pooled, noisy | | 6 % / 10 % |  | 26 % / 56 % |  | 63 % / 91 % |
+
+- **Two-step reads short with any local model:** 0.44–0.85 × ξ, its
+  intervals holding the truth 6 % and 11 % of the time.
+- **Joint, local rows held:** 0.86–1.08 × ξ, short where the local box fit
+  left part of the distortion out. Its intervals hold the truth 27 % and 58 %
+  of the time: the remaining bias is larger than the noise.
+- **Joint, local rows freed: 0.93–1.05 × ξ at every ξ and noise level**, with
+  ±esd and ±1.96 esd holding the truth 66 % and 92 % of the time (nominal 68 %
+  and 95 %).
+  - The local fraction comes out at a median of 1.001, the domain picture's
+    value, against 1.60 with the rows held.
+  - All 93 fits converged in both modes.
+  - It takes a median of 91 s against 56 s.
+
+**S1: the covariance esd against the profile likelihood.**
+- A subset, with local rows held: ξ = 10 Å, the noise-free file and SNR 10
+  draws 00–04.
+- The profile refits the average's rows and a at fixed ξ, stepped out from the
+  best ξ by half an esd at a time, until Δχ² on N_ind passes 3.84. Δχ² is
+  counted as the two-step interval counts it. It is benchmark code
+  (`jointProfile`, src/testSupport/xiBenchmark.ts), not in the product.
+
+| file | joint ξ (Å) | ±esd 1σ | profile 1σ | ±1.96 esd | profile 95 % | holds 10 Å: esd 1σ / 95 % | profile 1σ / 95 % |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| xi10_clean | 9.42 | 9.23–9.62 | 9.23–9.61 | 9.04–9.80 | 9.06–9.80 | no / no | no / no |
+| xi10_snr10_00 | 9.33 | 8.90–9.76 | 8.92–9.76 | 8.48–10.17 | 8.55–10.20 | no / yes | no / yes |
+| xi10_snr10_01 | 8.08 | 7.68–8.47 | 7.71–8.47 | 7.31–8.85 | 7.37–8.87 | no / no | no / no |
+| xi10_snr10_02 | 9.61 | 9.17–10.05 | 9.18–10.06 | 8.74–10.48 | 8.80–10.51 | yes / yes | yes / yes |
+| xi10_snr10_03 | 9.85 | 9.41–10.29 | 9.43–10.29 | 8.99–10.72 | 9.05–10.74 | yes / yes | yes / yes |
+| xi10_snr10_04 | 8.87 | 8.45–9.29 | 8.49–9.27 | 8.05–9.68 | 8.15–9.67 | no / no | no / no |
+
+Each profile took 249–301 s (about 9 refits at fixed ξ); the esd comes with the fit.
+
+On these data the profile is quadratic. Its intervals match ±esd and
+±1.96 esd to within about 0.05 Å, and both give the same verdict on every file.
+Coverage here is set by the joint fit's remaining bias, not by how the
+interval is drawn.
 
 ## Questions for the user
 
 - **S1. The joint interval.**
   - Today it is the curvature esd × √(N/N_ind), quoted as ±1σ and ±1.96σ.
-  - Its coverage on the benchmark is in the tables above.
-  - A profile likelihood (re-refining p at each length) is not built: about
-    20× the cost.
-  - Keep the esd interval, or build the profile?
-- **S2. The local structure's rows in the joint fit.** Hold them at their box
-  fit, or refine them too? Both are in the tables above.
+  - **Measured:** it matches a profile likelihood to within about 0.05 Å on
+    the subset, at none of the profile's cost (about 9 refits, 250–300 s per
+    fit).
+  - With the local rows freed it holds the truth 66 % and 92 % of the time
+    (nominal 68 % and 95 %).
+  - The literature follow-up recommends the profile, with the esd as a check
+    only.
+  - **Recommendation from the data:** keep the esd interval, and keep the
+    profile as a benchmark check. Your call.
+- **S2. The local structure's rows in the joint fit.**
+  - **Measured:** freed recovers ξ to 0.93–1.05 × at every level, with
+    near-nominal coverage and a median a of 1.00. Held reads 0.86–1.08 × with
+    27 % and 58 % coverage.
+  - The literature follow-up leans to hold, because a and the local amplitude
+    correlate. Here freeing converged in all 93 fits, and a came out at the
+    domain picture's value.
+  - **Recommendation from the data:** free, as the default. Your call.
 - **S3. G_loc's baseline density.** The hook is built. Its default follows Q4.
 
 ## What changes for users
@@ -121,12 +193,15 @@ JOINT_TABLES
 
 - **Q3-2**: the page and UI, the worker request and the project file.
 - **Q3-3**: the in-app Agent.
-- **Speed.** A joint fit with the split-site average takes about 50 s, and
-  about 70 s with the local rows free. It runs serially, since the average's
+- **Speed.** A joint fit with the split-site average takes a median of 56 s,
+  and 91 s with the local rows free. It runs serially, since the average's
   six partly occupied Fe sites hold about 12× the pairs and its geometry
   changes every iteration. Q3-2 has to run it on the evaluator pool to be
   usable on the page.
-- **The profile likelihood (S1)** and **Q4's default (S3)**.
+- **The profile likelihood in the product (S1)** and **Q4's default (S3)**.
+- **The joint fit on the twin laminate** (#251) and **the same-rows joint
+  fit across the noise levels**. The known-answer test pins its noise-free
+  value, 7.21 Å for 10 Å; the prototype gave about 0.7 × ξ at SNR 10.
 
 ## Checks
 

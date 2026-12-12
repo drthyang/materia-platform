@@ -16,7 +16,8 @@ release fixes bugs.
   model's free rows together with ξ and a: G = G_avg(p) + a·γ(r)·(G_loc −
   G_avg(p)). Today's two-step reading is unchanged and comes first; the joint
   fit starts from it. On G(r) of known ξ = 10 Å, two-step reads 6.17 Å and the
-  joint fit 9.42 Å with a split-site average beside a P4mm local structure;
+  joint fit 9.42 Å with a split-site average beside a P4mm local structure
+  (10.00 Å with the local structure's rows refined too, `localRows: "free"`);
   with one set of rows for both, 4.84 → 7.21 Å
   (`docs/reports/2026-12-12-xi-joint-fit.md`). The page and the in-app Agent
   follow.
