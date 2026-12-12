@@ -33,7 +33,7 @@ import {
   SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, twoPhaseXiOf, xiTabIssue, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, reportInputOf, rwOf, specKeyOf,
   withAdpModel, withBoxcarPlan, withBoxcarRange, withBoxcarRangeFromFit, withBoxcarRun, withBoxcarStart, withBoxcarStartReset, withBoxcarStep, withCorrelationLength, withExtraPhases, withFit, withFitRange, withFixed, withLoadedStructure, withoutModes,
   withParameter, withParentModes, withModeCif, modeCifOf, withPattern, withPositionMode, withPosterior, withReset, withSiteTotal, withSpinModel, workspaceOf, type AgentBoxcarPlan,
-  jointCsvComments, jointXiOf, pdfJointXi, pdfLocalStructureFit, withJointXi, withLocalStructure, withLocalStructureFit,
+  csvCommentText, jointCsvComments, jointXiOf, pdfJointXi, pdfLocalStructureFit, withJointXi, withLocalStructure, withLocalStructureFit,
 } from "@/app/pdfPage";
 import { SiteTotals } from "@/app/ui/SiteTotals";
 import { DistortionModesPanel } from "@/app/ui/DistortionModesPanel";
@@ -592,7 +592,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     const j = jointView?.run && jointView.current ? jointView.run : null;
     const head = [
       ls
-        ? `# G(r) fitted as c*[G_avg + a*gamma(r)*(G_loc - G_avg)]; G_avg the fit, G_loc the local structure ${ls.name}${ls.window ? ` refined over ${ls.window.min}-${ls.window.max} A` : " as loaded"}`
+        ? `# G(r) fitted as c*[G_avg + a*gamma(r)*(G_loc - G_avg)]; G_avg the fit, G_loc the local structure ${csvCommentText(ls.name)}${ls.window ? ` refined over ${ls.window.min}-${ls.window.max} A` : " as loaded"}`
         : `# G(r) fitted as c*[G_avg + a*gamma(r)*(G_loc - G_avg)]; G_avg the fit, G_loc the structural values of the ${v.local ? `${v.local.min}-${v.local.max} A` : ""} boxcar box`,
       `# exp(-r/xi): xi ${exp.length} A (1-sigma ${iv(exp)}), a ${exp.amplitude}, c ${exp.scale}, Rw ${exp.rw}`,
       `# spheres of diameter d: d ${sphere.length} A (1-sigma ${iv(sphere)}), a ${sphere.amplitude}, c ${sphere.scale}, Rw ${sphere.rw}`,

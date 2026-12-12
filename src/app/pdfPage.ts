@@ -1618,9 +1618,9 @@ export function jointXiOf(m: PdfPageModel, two: TwoPhaseXiView = twoPhaseXiOf(m)
   return { run, current, blocked, localRows: jointRowsOf(m) };
 }
 
-/** Text for one CSV comment line (stub). */
+/** Text for one CSV comment line: line breaks (and the blanks around them) become one space, so no stored string can start a record of its own. */
 export function csvCommentText(s: string): string {
-  return s;
+  return s.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ");
 }
 
 /** The joint fit as the two-phase CSV's header comments carry it: each form's length with its esd and intervals, or "not determined" with none, and each warning. */
@@ -1633,9 +1633,9 @@ export function jointCsvComments(run: PdfJointXi): string[] {
       : u.esd === null
         ? `${sym} ${f.length} A (no esd)`
         : `${sym} ${f.length} A (esd ${u.esd}${u.interval ? `; 1-sigma ${u.interval.lo}-${u.interval.hi}` : ""}${u.interval95 ? `; 95% ${u.interval95.lo}-${u.interval95.hi}` : ""})`;
-    return `# joint (the fit's free rows refined with ${sym} and a; local rows ${run.localRows === "free" ? "refined" : "held"}): ${value}, a ${f.amplitude}, Rw ${num(f.rw) ?? "none"}, ${f.status}`;
+    return `# joint (the fit's free rows refined with ${sym} and a; local rows ${run.localRows === "free" ? "refined" : "held"}): ${value}, a ${f.amplitude}, Rw ${num(f.rw) ?? "none"}, ${csvCommentText(f.status)}`;
   };
-  const warn = (sym: string, f: PdfJointXi["exp"]): string[] => (f?.warnings ?? []).map((w) => `# joint warning (${sym}): ${w}`);
+  const warn = (sym: string, f: PdfJointXi["exp"]): string[] => (f?.warnings ?? []).map((w) => `# joint warning (${sym}): ${csvCommentText(w)}`);
   return [...(run.exp ? [line("xi", run.exp)] : []), ...(run.sphere ? [line("d", run.sphere)] : []), ...warn("xi", run.exp), ...warn("d", run.sphere)];
 }
 
