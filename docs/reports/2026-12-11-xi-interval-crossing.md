@@ -111,15 +111,17 @@ With the true curves, the module's intervals now agree with the exact-profile on
   changes its second sentence. It was: "It carries the noise and the misfit
   within this model only; on synthetic G(r) it covered the true ξ about half
   the time, so read it as roughly 1.5× too narrow. The choice of local box and
-  form, and Q_damp, usually move ξ more." It is now: "It carries the noise
-  only: on G(r) of known ξ it held the truth as often as it should when both
+  form, and Q_damp, usually move ξ more." It is now: "It treats the residual,
+  misfit included, as noise; it does not carry the models' bias. On G(r) of
+  known ξ it held the truth as often as it should when both
   models were right, but an average model refined without the local term
   pulled ξ well outside it. The local box, the form and Q_damp move ξ too."
 - **MCP's `fit_two_phase_correlation_length` description** changes its last
   sentence. It was: "The interval carries the noise and the misfit within this
   model only — on synthetic G(r) it covered the true ξ about half the time;
   the choice of local box and form usually moves ξ more." It is now: "The
-  interval carries the noise only — on G(r) of known ξ it held the truth as
+  interval treats the residual, misfit included, as noise; it does not carry
+  the models' bias. On G(r) of known ξ it held the truth as
   often as it should when both models were right, but an average model
   refined without the local term pulled ξ well outside it; the choice of local
   box and form moves ξ too." `docs/AGENT_TOOLS.md` is regenerated from it.

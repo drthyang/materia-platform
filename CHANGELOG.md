@@ -218,7 +218,9 @@ release fixes bugs.
   grid now only brackets each crossing, and the crossing is found on the
   profile itself. ξ and d do not change. The interval's caption, MCP's
   `fit_two_phase_correlation_length` description and the knowledge note now
-  say what the ξ benchmark measured: with both models right the interval held
+  say that the interval treats the residual, misfit included, as noise and
+  does not carry the models' bias, and what the ξ benchmark measured: with
+  both models right the interval held
   the truth as often as it should, but an average model refined without the
   local term pulled ξ well outside it
   (`docs/reports/2026-12-11-xi-interval-crossing.md`).

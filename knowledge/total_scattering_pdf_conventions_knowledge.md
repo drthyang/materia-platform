@@ -240,7 +240,8 @@ Practical rules:
   5 to 45 Å, and a Q_damp-only normalization overestimates ξ (25 → 87 Å on
   synthetic data). For a fixed length the model is linear in (c, c·a), so the
   length comes from a 1-D profile; its interval (Δχ² = 1 on N_ind = span·Qmax/π
-  points, the crossing found on the profile) carries the noise only: on
+  points, the crossing found on the profile) treats the residual, misfit
+  included, as noise; it does not carry the models' bias. On
   atomistic G(r) of known ξ it held the truth as often as it should when both
   models were right, but an average model refined without the local term
   pulled ξ to 0.3–0.6 of the truth, well outside it (docs/reports/

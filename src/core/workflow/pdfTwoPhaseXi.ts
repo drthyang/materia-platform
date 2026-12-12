@@ -259,7 +259,7 @@ export function twoPhaseCorrelationLength(curves: TwoPhaseCurves, plan: TwoPhase
   const hasQ = q !== undefined && Number.isFinite(q) && q > 0;
   const nEff = hasQ ? Math.max(1, Math.min(n, (span * q) / Math.PI)) : n;
   const intervalNote = hasQ
-    ? `Interval: where χ² rises by 1 (95 %: 3.84), the ${n} points counted as about ${Math.round(nEff)} independent ones (Qmax ${fmt(q)} Å⁻¹). It carries the noise only: on G(r) of known ξ it held the truth as often as it should when both models were right, but an average model refined without the local term pulled ξ well outside it. The local box, the form and Q_damp move ξ too.`
+    ? `Interval: where χ² rises by 1 (95 %: 3.84), the ${n} points counted as about ${Math.round(nEff)} independent ones (Qmax ${fmt(q)} Å⁻¹). It treats the residual, misfit included, as noise; it does not carry the models' bias. On G(r) of known ξ it held the truth as often as it should when both models were right, but an average model refined without the local term pulled ξ well outside it. The local box, the form and Q_damp move ξ too.`
     : `Interval: where χ² rises by 1 (95 %: 3.84), the ${n} points counted as independent — no Qmax is known to say how correlated they are, so the interval is too narrow.`;
   const empty = { fits: null, gate: null, support: null, rwAverage: NaN, boxes: [], points: n, independent: nEff, warnings: [], intervalNote };
   if (n < 20) return { ...empty, issue: `The range holds ${n} data points: too few to fit a crossover.` };
