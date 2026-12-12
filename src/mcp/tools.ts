@@ -90,7 +90,7 @@ import {
   type BoxcarDirection,
 } from "@/core/workflow/pdfBoxcar";
 import { XI_DEFAULT_STEP, correlationLengthEstimate, freeInstrumentCautions, qbroadRowOf, qdampRowOf, withDataSigma } from "@/core/workflow/pdfCorrelationLength";
-import { jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
+import { jointFromTwoStarts, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
 import { SHARED_KINDS, localModelParameters, twoPhaseCorrelationLength, type CrossoverFit } from "@/core/workflow/pdfTwoPhaseXi";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
@@ -1965,27 +1965,19 @@ export function fit_two_phase_correlation_length(args: {
     { x: avg.x, yObs: avg.yObs, yAvg: avg.yCalc, yLoc: loc.yCalc },
     { range, local: args.local.window, width: args.width ?? 5, step: args.step ?? XI_DEFAULT_STEP, ...(args.pattern.qmax !== undefined ? { qmax: args.pattern.qmax } : {}) },
   );
-  // The joint fit: the average's free rows, the length and a refined together, from the two-step's crossover.
-  // The joint fit from the two-step's crossover and from twice its length: the lower Rw wins, and ends that
-  // disagree (by more than two combined esds or 5 %) say the fit has more than one minimum near the start.
+  // The joint fit: the average's free rows, the length and a refined together, from the two-step's crossover
+  // and from twice its length (jointFromTwoStarts: the lower finite Rw wins, a start that fails leaves the
+  // other's result, and ends that disagree say the fit has more than one minimum near the start).
   const jointOf = (form: "exp" | "sphere"): JointTwoPhaseFit | null => {
     const start = e.fits?.[form];
     if (!start) return null;
     const length0 = start.unbounded || start.interval.hi === null ? start.interval.lo : start.length;
-    const fits = [length0, 2 * length0].map((length) => jointTwoPhaseFit(
+    return jointFromTwoStarts((length) => jointTwoPhaseFit(
       { structure: args.structure, pattern: args.pattern, parameters: args.parameters, bindings: args.bindings },
       local,
       range,
       { form, start: { length, amplitude: start.amplitude }, ...(args.localRows ? { localRows: args.localRows } : {}), ...(args.rho0 ? { rho0: args.rho0 } : {}) },
-    ));
-    const [a, b] = fits as [JointTwoPhaseFit, JointTwoPhaseFit];
-    const best = (Number.isFinite(b.rw) && b.rw < a.rw) ? b : a;
-    const spread = Math.abs(a.length - b.length);
-    const tolerance = Math.max(2 * Math.hypot(Number.isFinite(a.esd) ? a.esd : 0, Number.isFinite(b.esd) ? b.esd : 0), 0.05 * best.length);
-    if (!(spread <= tolerance)) {
-      return { ...best, warnings: [...best.warnings, `The joint fit depends on its start: from ${fmtR(length0)} and ${fmtR(2 * length0)} Å it ended at ${fmtR(a.length)} and ${fmtR(b.length)} Å (the lower Rw is kept). The local model may match the data poorly; read ξ with care.`] };
-    }
-    return best;
+    ), length0);
   };
   const joint = args.joint ? { exp: jointOf("exp"), sphere: jointOf("sphere") } : null;
   const ignored = !args.joint && (args.localRows !== undefined || args.rho0 !== undefined) ? ["`localRows` and `rho0` apply to the joint fit only (`joint: true`): they were ignored."] : [];
