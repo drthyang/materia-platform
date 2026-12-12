@@ -9,7 +9,7 @@ import type { PowderPattern } from "@/core/diffraction/types";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { GSAS_PRM_INSTRUMENT_NAMES, gsasPrmTermsTaken, type InstrumentBank, type InstrumentFileExtras } from "@/parsers/instrument";
-import { PRM_GEOMETRY_SENTENCE, PRM_OTHER_SETS_SENTENCE, prmIncidentSentence } from "@/app/bankChoice";
+import { PRM_GEOMETRY_SENTENCE, PRM_OTHER_SETS_SENTENCE, prmIncidentSentence, prmNotReadSentence } from "@/app/bankChoice";
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
 import { phaseBindingsFor } from "@/core/workflow/multiPhase";
@@ -104,10 +104,11 @@ function prmProfileNote(fn: number, e: InstrumentFileExtras): CardNote {
     ...(e.pdabc ? ["the tabulated profile"] : []),
     ...(e.incidentSpectrum !== undefined ? ["the incident spectrum"] : []),
   ];
+  const notRead = e.gsasNotRead ?? [];
   const n = Math.abs(fn);
   const sigma = taken.some((t) => t.key === "sig-2") ? "σ² = sig-1·d² + sig-2·d⁴" : "σ² = sig-1·d²";
   return {
-    line: `Profile as GSAS-II reads this GSAS file (function ${n}), held. Sample rows start at GSAS-II's defaults for a new phase (Lorentzian microstrain ${GSAS2_NEW_PHASE_MUSTRAIN}, size ${GSAS2_NEW_PHASE_SIZE} µm), as GSAS-II starts them.${notUsed.length ? ` Not used: ${notUsed.join("; ")}.` : ""}`,
+    line: `Profile as GSAS-II reads this GSAS file (function ${n}), held. Sample rows start at GSAS-II's defaults for a new phase (Lorentzian microstrain ${GSAS2_NEW_PHASE_MUSTRAIN}, size ${GSAS2_NEW_PHASE_SIZE} µm), as GSAS-II starts them.${notUsed.length ? ` Not used: ${notUsed.join("; ")}.` : ""}${notRead.length ? ` Not read: ${notRead.join("; ")}.` : ""}`,
     detail: [
       `The file is a classic GSAS instrument file; its TOF profile is GSAS profile function ${n}${fn < 0 ? " with a tabulated profile" : ""}. It is read as GSAS-II reads it: ${listed(taken.map((t) => `${t.key} is the file's ${t.name}`))}, each the same function of d in both programs, used as read, negative values included: α = alpha/d, β = beta-0 + beta-1/d⁴, ${sigma}.`,
       ...(instrument.length > 0 ? [`The file's ${listed(instrument.map((c) => `${c.name} = ${c.value}`))} ${instrument.length === 1 ? "is" : "are"} read and not used, as GSAS-II reads this file.`] : []),
@@ -120,6 +121,7 @@ function prmProfileNote(fn: number, e: InstrumentFileExtras): CardNote {
       ...(e.pdabc ? ["The tabulated profile (the PAB records) is not read."] : []),
       ...(e.incidentSpectrum !== undefined ? [prmIncidentSentence(e.incidentSpectrum)] : []),
       ...(e.otherProfileSets ? [PRM_OTHER_SETS_SENTENCE] : []),
+      ...(notRead.length > 0 ? [prmNotReadSentence(notRead)] : []),
     ].join(" "),
   };
 }

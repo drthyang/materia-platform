@@ -13,7 +13,14 @@ release fixes bugs.
   Every bank, chosen as an `.instprm`'s; the profile of functions 1, 3, 4 and 5
   held and evaluated with GSAS-II's function; the bank's 2θ and flight path;
   the coefficients GSAS-II does not take, function 2 (Ikeda–Carpenter) among
-  them, named as read and not used.
+  them, named as read and not used. A record that is incomplete or holds a
+  value that is not a plain number (a Fortran D exponent such as `1D+0` among
+  them) is named with its bank and never completed with zeros: a bank whose
+  ICONS record gives no difC, difA and Zero is not read ("Bank 2 not read: …"
+  on the Instrument card; the file's other banks are), and a profile set that
+  stops short of a term leaves the bank its calibration alone, with the page's
+  own profile ("Bank 1 profile not read: …"). `parse_instrument` and
+  `get_state` say the same.
 
 - **Apply all on the ⚠ B at its lower bound notice.** With two or more B's
   on their bound, one button in the notice's head applies each one's first
@@ -233,6 +240,15 @@ release fixes bugs.
   (`docs/reports/2026-12-09-pdf-large-r-performance.md`).
 
 ### Fixed
+
+- **A time-of-flight peak width too large to evaluate is no width.** An
+  instrument file whose profile terms overflow somewhere in the data's d-range
+  (σ² = Infinity), or stay finite and leave the peak function without a finite
+  value, made the whole calculated pattern NaN: the width check tested σ², α
+  and β for being positive only. Such a stretch is now treated as one with a
+  width ≤ 0: its reflections are left out, the Instrument card and `get_state`
+  name the width ("σ² out of range"), and a refinement step into it is
+  rejected. No drawn peak changes.
 
 - **The PDF pair search finds every pair in a cell that is long along one
   axis (THY-126).** The search tiled ⌈|a*|·(rMax + body diagonal)⌉ cells

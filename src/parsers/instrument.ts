@@ -295,20 +295,28 @@ function looksLikeGsasPrm(text: string): boolean {
  * wavelength file is one bank, read by parseGsasPrmCw as before. A time-of-
  * flight file has one bank per `INS bb ICONS` record, each read as GSAS-II
  * reads it (parseGsasPrmTofBank).
+ *
+ * A bank whose ICONS record cannot be read gives no calibration, so it is not
+ * a bank of the result: it is listed in `unread` with the reason, and the
+ * file's other banks are read (GSAS-II reads each bank from its own records,
+ * so its reading of them is the same). A file with no bank that can be read
+ * is refused, with every bank's reason.
  */
-function parseGsasPrmBanks(text: string): InstrumentBank[] {
+function parseGsasPrmBanks(text: string): { banks: InstrumentBank[]; unread: UnreadInstrumentBank[] } {
   const cw = parseGsasPrmCw(text);
-  if (cw) return [{ bank: null, parameters: cw, format: "prm", extras: {}, texts: new Map() }];
+  if (cw) return { banks: [{ bank: null, parameters: cw, format: "prm", extras: {}, texts: new Map() }], unread: [] };
   const records = prmRecords(text);
   const numbers = [...records.keys()].filter((k) => k.slice(6, 12) === " ICONS" && /^\s*\d+$/.test(k.slice(4, 6))).map((k) => parseInt(k.slice(4, 6), 10));
-  const banks = [...new Set(numbers)].map((n) => parseGsasPrmTofBank(records, n)).filter((b): b is InstrumentBank => b !== null);
-  if (banks.length > 0) return banks;
-  // No ICONS record in GSAS's columns (a hand-edited file): its first ICONS line's difC, difA, Zero, as before.
+  const read = [...new Set(numbers)].map((n) => parseGsasPrmTofBank(records, n));
+  const banks = read.filter((b): b is InstrumentBank => "parameters" in b);
+  const unread = read.filter((b): b is UnreadInstrumentBank => !("parameters" in b));
+  if (banks.length > 0) return { banks, unread };
+  if (unread.length > 0) throw new Error(`GSAS .prm: ${unread.map((u) => `bank ${u.bank} not read: ${u.reason}`).join("; ")}`);
+  // No ICONS record in GSAS's columns (a hand-edited file): its first ICONS line's difC, difA, Zero, as before; no bank number.
   const line = text.split(/\r\n|\r|\n/).find((l) => /^INS\b/.test(l) && l.includes("ICONS"));
-  const [difC, difA, zero] = line ? prmNumbers(line.slice(line.indexOf("ICONS") + 5)) : [];
-  if (difC === undefined || !Number.isFinite(difC)) throw new Error("GSAS .prm: TOF ICONS record has no difC");
-  const parameters: InstrumentParameters = { kind: "tof", difC, ...(difA !== undefined ? { difA } : {}), ...(zero !== undefined ? { zero } : {}) };
-  return [{ bank: null, parameters, format: "prm", extras: {}, texts: new Map() }];
+  const icons = prmCalibration(line ? line.slice(line.indexOf("ICONS") + 5) : undefined);
+  if ("fault" in icons) throw new Error(`GSAS .prm: ${icons.fault}`);
+  return { banks: [{ bank: null, parameters: { kind: "tof", ...icons.calibration }, format: "prm", extras: {}, texts: new Map() }], unread: [] };
 }
 
 /**
@@ -327,7 +335,52 @@ function prmRecords(text: string): Map<string, string> {
   return records;
 }
 
-const prmNumbers = (s: string | undefined): number[] => (s ? s.trim().split(/\s+/).filter((t) => t !== "").map(Number) : []);
+/** The blank-separated values of a record, as text (GSAS-II: `split()`). */
+const prmTokens = (s: string | undefined): string[] => (s ? s.trim().split(/\s+/).filter((t) => t !== "") : []);
+
+/** A number as this reader takes one from a classic GSAS TOF record: plain decimal digits, with an E exponent or none. */
+const PRM_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+/** The same with Fortran's D for the exponent (`1D+0`, `2.5d-3`). */
+const PRM_D_EXPONENT = /^[+-]?(?:\d+\.?\d*|\.\d+)[dD][+-]?\d+$/;
+
+/**
+ * Why a value of a classic GSAS TOF record is not a number this reader takes,
+ * or null when it is one. A value is refused, never replaced: one with a
+ * Fortran D exponent (a number to the program that wrote it, and not one to
+ * every program that reads the file), any other text, and a number too large
+ * to hold (`1e309`).
+ */
+function prmTokenFault(token: string): string | null {
+  if (PRM_D_EXPONENT.test(token)) return `has a Fortran D exponent, which is not read (write ${token.replace(/[dD]/, "E")})`;
+  if (!PRM_NUMBER.test(token)) return "is not a number";
+  return Number.isFinite(Number(token)) ? null : "is not a finite number";
+}
+
+/** A record's value: the number, or why it is none, as a phrase that starts with the record (`ICONS Zero "1D+0" has a Fortran D exponent, …`). */
+function prmValue(record: string, name: string, token: string): { readonly value: number } | { readonly fault: string } {
+  const fault = prmTokenFault(token);
+  return fault === null ? { value: Number(token) } : { fault: `${record}${name ? ` ${name}` : ""} "${token}" ${fault}` };
+}
+
+const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
+const ordinal = (n: number): string => `${n}${n === 1 ? "st" : n === 2 ? "nd" : n === 3 ? "rd" : "th"}`;
+
+/**
+ * difC, difA and Zero of an ICONS record's text (GSAS-II: its first three
+ * blank-separated values), or why the record gives no calibration. All three
+ * must be there and be numbers: a missing or unreadable one is not taken as 0.
+ */
+function prmCalibration(icons: string | undefined): { readonly calibration: { readonly difC: number; readonly difA: number; readonly zero: number } } | { readonly fault: string } {
+  const tokens = prmTokens(icons);
+  if (tokens.length < 3) return { fault: `ICONS has ${plural(tokens.length, "value")} where difC, difA and Zero are expected` };
+  const values: number[] = [];
+  for (const [i, name] of ["difC", "difA", "Zero"].entries()) {
+    const v = prmValue("ICONS", name, tokens[i]!);
+    if ("fault" in v) return v;
+    values.push(v.value);
+  }
+  return { calibration: { difC: values[0]!, difA: values[1]!, zero: values[2]! } };
+}
 
 /**
  * The coefficients of each GSAS time-of-flight profile function, in the order
@@ -407,49 +460,102 @@ const GSAS2_DEFAULT_PRIMARY_PATH = 20;
  * are kept, by name, as read and not used; so are the other profile sets, the
  * table and an incident-spectrum function. GSAS-II reads no bank that lacks
  * BNKPAR; this reader reads it without the angle and the flight path.
+ *
+ * Every value is read as a plain number or refused (prmTokenFault); none is
+ * taken as 0, and nothing that is not a finite number is passed on.
+ *  - ICONS that does not give difC, difA and Zero: the bank is not read
+ *    (UnreadInstrumentBank), since nothing places its peaks.
+ *  - A profile set GSAS-II could not take its terms from (a row that is
+ *    missing or stops short of a term, a term or the function number that is
+ *    not a number, rows without their header): no profile is assembled from
+ *    part of one. The bank is its calibration alone, the page's own profile
+ *    applies, and `gsasProfileNotRead` says which record and why.
+ *  - Any other value that is not a number (a coefficient GSAS-II does not
+ *    take, BNKPAR, FPATH1, DETAZM, ITYP): left out, and named in `gsasNotRead`.
  */
-function parseGsasPrmTofBank(records: ReadonlyMap<string, string>, n: number): InstrumentBank | null {
+function parseGsasPrmTofBank(records: ReadonlyMap<string, string>, n: number): InstrumentBank | UnreadInstrumentBank {
   const get = (name: string): string | undefined => records.get(`INS ${String(n).padStart(2)}${name}`);
-  const icons = prmNumbers(get(" ICONS"));
-  const [difC, difA, zero] = icons;
-  if (difC === undefined || !Number.isFinite(difC)) return null;
+  const icons = prmCalibration(get(" ICONS"));
+  if ("fault" in icons) return { bank: n, record: "ICONS", reason: icons.fault };
+  const notRead: string[] = [];
+  /** A value that is not part of the calibration or the profile: the number, or undefined with the reason noted. */
+  const optional = (record: string, name: string, token: string | undefined, missing: string): number | undefined => {
+    if (token === undefined) {
+      notRead.push(`${record} ${missing}`);
+      return undefined;
+    }
+    const v = prmValue(record, name, token);
+    if ("fault" in v) notRead.push(v.fault);
+    return "fault" in v ? undefined : v.value;
+  };
+
   // The first profile set: GSAS-II looks for the older header first.
   const older = get("PRCF  ") !== undefined;
-  const head = prmNumbers(older ? get("PRCF  ") : get("PRCF1 "));
-  const fn = head.length > 0 && Number.isInteger(head[0]) ? head[0]! : undefined;
-  const rows: number[][] = [];
+  const headName = older ? "PRCF" : "PRCF1";
+  const rowName = (c: number): string => (older ? `PRCF ${c}` : `PRCF1${c}`);
+  const headText = older ? get("PRCF  ") : get("PRCF1 ");
+  const rows: string[][] = [];
   for (let c = 1; c <= 9; c++) {
-    const row = get(older ? `PRCF ${c}` : `PRCF1${c}`);
+    const row = get(rowName(c));
     if (row === undefined) break;
-    rows.push(prmNumbers(row));
+    rows.push(prmTokens(row));
+  }
+  let profileFault: string | undefined;
+  let fn: number | undefined;
+  if (headText !== undefined) {
+    const token = prmTokens(headText)[0];
+    if (token === undefined) profileFault = `${headName} has no function number`;
+    else if (!/^[+-]?\d+$/.test(token)) profileFault = `${headName} function number "${token}" is not a whole number`;
+    else fn = parseInt(token, 10);
+  } else if (rows.length > 0) {
+    profileFault = `${rowName(1)} has no header record ${headName} before it, which gives the profile function`;
   }
   const map = fn !== undefined ? GSAS2_PRM_TOF_TERMS[Math.abs(fn)] : undefined;
+  const count = rows.reduce((sum, r) => sum + r.length, 0);
+  /** The GSAS name of the coefficient at a place of a row: four to a row. */
+  const nameAt = (row: number, place: number): string => gsasCoefficientName(Math.abs(fn ?? 0), (row - 1) * 4 + place, count);
   const terms: Partial<Record<PrmTofTerm, number>> = {};
-  const taken = new Set<number>();
-  const offset = (row: number): number => rows.slice(0, row - 1).reduce((s, r) => s + r.length, 0);
-  if (map) {
+  const taken = new Set<string>();
+  if (map && fn !== undefined) {
     for (const [term, [row, place]] of Object.entries(map) as [PrmTofTerm, readonly [1 | 2, number]][]) {
-      const v = rows[row - 1]?.[place];
-      if (v === undefined || !Number.isFinite(v)) continue;
-      terms[term] = v;
-      taken.add(offset(row) + place);
+      const tokens = rows[row - 1];
+      if (tokens === undefined) profileFault = `${rowName(row)} is missing: GSAS function ${Math.abs(fn)} takes ${nameAt(row, place)} from it`;
+      else if (tokens[place] === undefined) profileFault = `${rowName(row)} has ${plural(tokens.length, "value")}, and GSAS function ${Math.abs(fn)} takes ${nameAt(row, place)} from the ${ordinal(place + 1)}`;
+      else {
+        const v = prmValue(rowName(row), nameAt(row, place), tokens[place]!);
+        if ("fault" in v) profileFault = v.fault;
+        else terms[term] = v.value;
+      }
+      if (profileFault !== undefined) break;
+      taken.add(`${row}:${place}`);
     }
   }
-  const profile = map !== undefined && terms.alpha !== undefined && terms.beta0 !== undefined && terms.sig1 !== undefined;
-  const coefficients = rows.flat();
-  const unused = fn === undefined ? [] : coefficients.flatMap((value, i) => (profile && taken.has(i) ? [] : [{ name: gsasCoefficientName(Math.abs(fn), i, coefficients.length), value }]));
-  const bnkpar = prmNumbers(get("BNKPAR"));
+  const profile = map !== undefined && profileFault === undefined;
+  // What the profile does not take, by name; a value that is not a number is named in notRead instead.
+  const unused: { name: string; value: number }[] = [];
+  if (fn !== undefined) {
+    rows.forEach((tokens, r) => tokens.forEach((token, place) => {
+      if (profile && taken.has(`${r + 1}:${place}`)) return;
+      const v = prmValue(rowName(r + 1), nameAt(r + 1, place), token);
+      // The value that stopped the profile is already its reason.
+      if ("fault" in v) { if (v.fault !== profileFault) notRead.push(v.fault); } else unused.push({ name: nameAt(r + 1, place), value: v.value });
+    }));
+  }
+
+  // The geometry: read, kept, not used in the calculation.
+  const bnkpar = get("BNKPAR") !== undefined ? prmTokens(get("BNKPAR")) : undefined;
+  if (bnkpar !== undefined && bnkpar.length < 2) notRead.push(`BNKPAR has ${plural(bnkpar.length, "value")} where the bank's distance and 2θ are expected`);
+  const distance = bnkpar !== undefined && bnkpar.length >= 2 ? optional("BNKPAR", "distance", bnkpar[0], "") : undefined;
+  const twoTheta = bnkpar !== undefined && bnkpar.length >= 2 ? optional("BNKPAR", "2θ", bnkpar[1], "") : undefined;
   const fpath = records.get("INS   FPATH1");
-  const primary = fpath !== undefined ? prmNumbers(fpath)[0] ?? 0 : GSAS2_DEFAULT_PRIMARY_PATH;
-  const azimuth = get("DETAZM") !== undefined ? prmNumbers(get("DETAZM"))[0] : undefined;
-  const ityp = prmNumbers(get("I ITYP"))[0];
+  const primary = fpath !== undefined ? optional("FPATH1", "", prmTokens(fpath)[0], "has no value") : GSAS2_DEFAULT_PRIMARY_PATH;
+  const azimuth = get("DETAZM") !== undefined ? optional("DETAZM", "", prmTokens(get("DETAZM"))[0], "has no value") : undefined;
+  const ityp = get("I ITYP") !== undefined ? optional("I ITYP", "", prmTokens(get("I ITYP"))[0], "has no value") : undefined;
   let otherSets = 0;
   for (let s = 2; s <= 9; s++) if (get(`PRCF${s} `) !== undefined) otherSets++;
   const parameters: Extract<InstrumentParameters, { kind: "tof" }> = {
     kind: "tof",
-    difC,
-    ...(difA !== undefined ? { difA } : {}),
-    ...(zero !== undefined ? { zero } : {}),
+    ...icons.calibration,
     ...(profile ? { ...terms, profileProgram: "gsas" as const } : {}),
   };
   const htype = records.get("INS   HTYPE ")?.trim().slice(0, 3).toUpperCase();
@@ -464,13 +570,16 @@ function parseGsasPrmTofBank(records: ReadonlyMap<string, string>, n: number): I
     ...(htype ? { type: htype } : {}),
     format: "prm",
     extras: {
-      ...(bnkpar.length >= 2 ? { twoTheta: bnkpar[1]!, flightPath: primary + bnkpar[0]! } : {}),
-      ...(azimuth !== undefined && Number.isFinite(azimuth) ? { azimuth } : {}),
+      ...(twoTheta !== undefined ? { twoTheta } : {}),
+      ...(distance !== undefined && primary !== undefined ? { flightPath: primary + distance } : {}),
+      ...(azimuth !== undefined ? { azimuth } : {}),
       ...(fn !== undefined ? { gsasFunction: fn } : {}),
       ...(unused.length > 0 ? { gsasUnused: unused } : {}),
       ...(fn !== undefined && fn < 0 ? { pdabc: true as const } : {}),
       ...(ityp === 1 || ityp === 2 || ityp === 4 ? { incidentSpectrum: ityp } : {}),
       ...(otherSets > 0 ? { otherProfileSets: otherSets } : {}),
+      ...(profileFault !== undefined ? { gsasProfileNotRead: profileFault } : {}),
+      ...(notRead.length > 0 ? { gsasNotRead: notRead } : {}),
     },
     texts,
   };
@@ -707,6 +816,29 @@ export interface InstrumentFileExtras {
   readonly incidentSpectrum?: number;
   /** A classic GSAS `.prm` (TOF): how many profile sets follow the first (PRCF2 …); not read. */
   readonly otherProfileSets?: number;
+  /**
+   * A classic GSAS `.prm` (TOF): why the bank's first profile set gave no
+   * profile, as a phrase that starts with the record (`PRCF11 has 2 values,
+   * and GSAS function 3 takes bet-1 from the 3rd`). The bank is its calibration
+   * alone; no profile is assembled from part of a set.
+   */
+  readonly gsasProfileNotRead?: string;
+  /**
+   * A classic GSAS `.prm` (TOF): the bank's other values that are not numbers
+   * and are left out (a coefficient the profile does not take, BNKPAR, FPATH1,
+   * DETAZM, ITYP), each as a phrase that starts with its record.
+   */
+  readonly gsasNotRead?: readonly string[];
+}
+
+/** A bank of a classic GSAS TOF `.prm` that could not be read: its ICONS record gives no calibration. */
+export interface UnreadInstrumentBank {
+  /** The bank's number, from its `INS bb` records. */
+  readonly bank: number;
+  /** The record that could not be read. */
+  readonly record: string;
+  /** Why, as a phrase that starts with the record (`ICONS difC "2D+4" has a Fortran D exponent, which is not read (write 2E+4)`). */
+  readonly reason: string;
 }
 
 /** One bank of an instrument file. */
@@ -733,6 +865,13 @@ export interface InstrumentBank {
 /** An instrument file as read: every bank it holds, in file order. */
 export interface InstrumentFile {
   readonly banks: readonly InstrumentBank[];
+  /**
+   * The banks the file has that could not be read (a classic GSAS TOF `.prm`
+   * with an ICONS record that gives no calibration), each with the reason;
+   * absent when every bank was read. They are not among `banks`: nothing
+   * offers or applies them.
+   */
+  readonly unread?: readonly UnreadInstrumentBank[];
 }
 
 /**
@@ -746,7 +885,10 @@ export function parseInstrumentFile(text: string): InstrumentFile {
     if (tof.length > 0) return { banks: tof.map((b) => ({ ...b, parameters: named(b.parameters) })) };
     return { banks: [{ bank: null, parameters: named(parseFullProfIrf(text)), format: "irf", extras: {}, texts: new Map() }] };
   }
-  if (looksLikeGsasPrm(text)) return { banks: parseGsasPrmBanks(text).map((b) => ({ ...b, parameters: named(b.parameters) })) };
+  if (looksLikeGsasPrm(text)) {
+    const { banks, unread } = parseGsasPrmBanks(text);
+    return { banks: banks.map((b) => ({ ...b, parameters: named(b.parameters) })), ...(unread.length > 0 ? { unread } : {}) };
+  }
   const banks: InstrumentBank[] = [];
   for (const block of readBlocks(text)) {
     const parameters = blockParameters(block);
@@ -781,6 +923,11 @@ export function defaultInstrumentBank(file: InstrumentFile, dataBank?: number | 
   return numbered[0] ?? file.banks[0]!;
 }
 
+/** "Bank 2 of the instrument file was not read: ICONS …": one bank that could not be read, as a sentence without its full stop. */
+export function unreadBankSentence(u: UnreadInstrumentBank): string {
+  return `Bank ${u.bank} of the instrument file was not read: ${u.reason}`;
+}
+
 /** The bank with this number, or undefined. */
 export function instrumentBank(file: InstrumentFile, bank: number | null): InstrumentBank | undefined {
   return file.banks.find((b) => b.bank === bank);
@@ -795,6 +942,8 @@ export function parseInstrumentParameters(text: string, bank?: number): Instrume
   const file = parseInstrumentFile(text);
   if (bank === undefined) return defaultInstrumentBank(file).parameters;
   const chosen = instrumentBank(file, bank);
+  const unread = file.unread?.find((u) => u.bank === bank);
+  if (!chosen && unread) throw new Error(unreadBankSentence(unread));
   if (!chosen) throw new Error(`Bank ${bank} not found in the instrument file (it has ${file.banks.map((b) => (b.bank === null ? "one unnumbered bank" : `bank ${b.bank}`)).join(", ")})`);
   return chosen.parameters;
 }

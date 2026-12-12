@@ -104,13 +104,15 @@ export interface PowderLiveState {
   /**
    * The instrument's standing as the Instrument card states it (app/bankFollow.ts):
    * a default shipped with the app, Refine held on a data bank the instrument
-   * file has no bank for, another bank's parameters taken as a starting point.
+   * file has no bank for, another bank's parameters taken as a starting point,
+   * banks of the file that could not be read.
    * Absent when there is nothing to say.
    */
   readonly instrumentNotes?: {
     readonly defaultParameters?: string;
     readonly refineHeld?: string;
     readonly startingPoint?: string;
+    readonly banksNotRead?: string;
   };
   /**
    * The page's reflection list is past the engine's limit (app/reflectionLimit.ts):

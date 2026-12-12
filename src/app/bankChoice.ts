@@ -14,7 +14,7 @@ import type { TofAbscissae } from "@/core/diffraction/types";
 import type { MustrainModel } from "@/core/workflow/powderModelOptions";
 import { minMax } from "@/core/math/extent";
 import { isGsasHistogram, parseGsasHistogram, type GsasBank } from "@/parsers/gsasHistogram";
-import { defaultInstrumentBank, parseInstrumentFile, type InstrumentBank, type InstrumentFile } from "@/parsers/instrument";
+import { defaultInstrumentBank, parseInstrumentFile, unreadBankSentence, type InstrumentBank, type InstrumentFile } from "@/parsers/instrument";
 
 /** A file as the session keeps it, with the bank read from it when it has several. */
 export interface BankedFile {
@@ -105,6 +105,33 @@ export function instrumentBankLabel(b: InstrumentBank): string {
 export function instrumentBankOptions(file: InstrumentFile | null): readonly BankOption[] | null {
   if (!hasBankChoice(file)) return null;
   return file.banks.map((b) => ({ bank: b.bank!, label: instrumentBankLabel(b) }));
+}
+
+/**
+ * The Instrument card's line on the banks an instrument file has that could
+ * not be read (a classic GSAS TOF `.prm` whose ICONS record gives no
+ * calibration), or null when every bank was read. Such a bank is in no
+ * chooser and is never applied; the line is why.
+ */
+export function unreadBanksNote(file: InstrumentFile | null): { readonly line: string; readonly detail: string } | null {
+  const unread = file?.unread ?? [];
+  if (unread.length === 0) return null;
+  const one = unread.length === 1 ? unread[0]! : null;
+  return {
+    line: one ? `Bank ${one.bank} not read: ${one.reason}.` : `Banks ${unread.map((u) => u.bank).join(", ")} not read.`,
+    detail: [
+      ...unread.map((u) => `${unreadBankSentence(u)}.`),
+      "A bank's ICONS record gives its difC, difA and Zero. A value that is missing or is not a plain number is not taken as 0, so such a bank has no calibration: it is not offered and cannot be applied.",
+      "The file's other banks are read as they stand. Correct the record in the file and load it again.",
+    ].join(" "),
+  };
+}
+
+/** get_state's sentence on the same banks (agent/powderTools.ts), or null. */
+export function unreadBanksAgentNote(file: InstrumentFile | null): string | null {
+  const unread = file?.unread ?? [];
+  if (unread.length === 0) return null;
+  return `${unread.map((u) => `${unreadBankSentence(u)}.`).join(" ")} ${unread.length === 1 ? "It has" : "They have"} no calibration here and cannot be applied; the file's other banks are read. The user can correct the record in the file and load it again.`;
 }
 
 const sameCalibration = (a: InstrumentParameters, b: InstrumentParameters): boolean =>
@@ -210,14 +237,16 @@ export interface UncoveredBank {
  * The data's bank when the instrument file has none for it (bankAdvice's
  * "No instrument bank for data bank N"): no bank pairs with it by number and
  * DIFC, and a one-bank file is caught only when the data's own DIFC says it
- * is another bank's. Null when the file has the bank, or the data name none.
+ * is another bank's. A file with a bank that could not be read is not a
+ * one-bank file: its one readable bank is not taken for the data's. Null when
+ * the file has the bank, or the data name none.
  */
 export function uncoveredDataBank(file: InstrumentFile | null, current: InstrumentBank | null, data: DataBankRef | null): UncoveredBank | null {
   if (!file || !current || !data) return null;
   if (matchingInstrumentBank(file, data)) return null;
   const curDifC = difCOf(current);
   const off = data.difC !== undefined && curDifC !== undefined ? relDiff(curDifC, data.difC) : undefined;
-  if (file.banks.length === 1 && (off === undefined || off <= DIFC_TOLERANCE)) return null;
+  if (file.banks.length === 1 && !file.unread?.length && (off === undefined || off <= DIFC_TOLERANCE)) return null;
   return {
     dataBank: data.bank,
     instrumentBank: current.bank,
@@ -274,6 +303,15 @@ export function prmIncidentSentence(ityp: number): string {
   return `The incident-spectrum function (ITYP ${ityp}) is not applied: GSAS-II divides the data by it when it imports them with this file.`;
 }
 
+/** A classic GSAS `.prm` bank whose first profile set could not be read: why, and what the page does instead. */
+export function prmProfileNotReadSentence(bank: number | null, fault: string): string {
+  return `The profile of ${bank !== null ? `bank ${bank}` : "the file"} is not read: ${fault}. No profile is assembled from part of a set, and a value that is missing or is not a plain number is not taken as 0: the peak shape is the page's own refinable profile, starting from its generic values (α₁ = 1.5, β₀ = 0.02). Correct the record in the file and load it again to use the file's profile.`;
+}
+/** A classic GSAS `.prm` bank's other values that are not numbers. */
+export function prmNotReadSentence(notRead: readonly string[]): string {
+  return `Not read, and not taken as 0: ${notRead.join("; ")}.`;
+}
+
 export interface UnusedNote {
   /** One plain line: what the file has that the calculation leaves out. */
   readonly line: string;
@@ -297,7 +335,10 @@ export function unusedNote(bank: InstrumentBank | null, mustrain: MustrainModel 
     const irf = bank.format === "irf";
     // A classic GSAS .prm whose profile function the page has none for (function 2, Ikeda–Carpenter): read, not used.
     const prm = bank.format === "prm";
-    const prmFn = prm && e.gsasFunction !== undefined && p.profileProgram === undefined ? Math.abs(e.gsasFunction) : undefined;
+    // Or whose first profile set could not be read (an incomplete row, a value that is not a number): not read, the calibration alone.
+    const prmFault = prm ? e.gsasProfileNotRead : undefined;
+    const prmNotRead = prm ? e.gsasNotRead ?? [] : [];
+    const prmFn = prm && prmFault === undefined && e.gsasFunction !== undefined && p.profileProgram === undefined ? Math.abs(e.gsasFunction) : undefined;
     const lorentzNames = irf ? { X: "Gam-1", Y: "Gam-2", Z: "Gam-0" } : { X: "X", Y: "Y", Z: "Z" };
     const sig1Name = irf ? "Sig-1" : "sig-1";
     // sig-1 has a row only under the generalized (Stephens) microstrain model; otherwise an isotropic microstrain stands in for the d² term.
@@ -312,12 +353,14 @@ export function unusedNote(bank: InstrumentBank | null, mustrain: MustrainModel 
       ...(e.zeroDecay ? ["ALFBE (all zero)"] : []),
       ...(e.incidentSpectrum !== undefined ? ["the incident spectrum"] : []),
     ];
-    if (items.length === 0) return null;
+    if (items.length === 0 && prmFault === undefined && prmNotRead.length === 0) return null;
     const used = irf
       ? "Used as read, negative values included, and held fixed until you free them: Zero, Dtt1 (as difC), Dtt2 (difA), Dtt_1overD (difB), alph0, alph1, beta0, beta1, Sig-0, Sig-2: the same functions of d as in FullProf's NPROF 9, in µs and Å, no conversion."
       : prm ? "Used as read, negative values included, and held fixed until you free them: difC, difA and Zero (ICONS)."
         : "Used as read, negative values included, and held fixed until you free them: difC, difA, difB, Zero, alpha, beta-0, beta-1, beta-q, sig-0, sig-2, sig-q.";
     const detail = [
+      ...(prmFault !== undefined ? [prmProfileNotReadSentence(bank.bank, prmFault)] : []),
+      ...(prmNotRead.length > 0 ? [prmNotReadSentence(prmNotRead)] : []),
       ...(prmFn !== undefined ? [`The file's TOF profile is GSAS profile function ${prmFn}${prmFn === 2 ? " (the Ikeda–Carpenter moderator function with a pseudo-Voigt)" : ""}, which the page has no function for: its ${e.gsasUnused?.length ?? 0} coefficients are read and not used, and the peak shape is the page's own refinable profile, starting from its generic values (α₁ = 1.5, β₀ = 0.02).`] : []),
       ...(lorentz.length > 0 ? [`The time-of-flight peak here is two exponentials convolved with a Gaussian, with no Lorentzian part, so the file's ${lorentz.map(([k, v]) => `${lorentzNames[k]} = ${v}`).join(", ")} are read and left out (${irf ? "FullProf adds a Lorentzian of width Gam-2·d² + Gam-1·d + Gam-0" : "GSAS-II adds a Lorentzian of width X·d + Y·d² + Z"}).`] : []),
       ...(sig1Dropped ? [`${sig1Name} = ${p.sig1} is left out while the microstrain model is isotropic: a Gaussian microstrain of ${TOF_MICROSTRAIN_SEED} × 10⁻⁶, held fixed, takes the place of the d² width term. The generalized microstrain model brings the ${sig1Name} row back with the file's value.`] : []),
@@ -332,7 +375,12 @@ export function unusedNote(bank: InstrumentBank | null, mustrain: MustrainModel 
       ...(e.otherProfileSets ? [PRM_OTHER_SETS_SENTENCE] : []),
       ...(e.reading ? [`Calibration line: ${e.reading}.`] : []),
     ];
-    return { line: `Not used: ${items.join("; ")}.`, detail: detail.join(" ") };
+    const line = [
+      ...(prmFault !== undefined ? [`${bank.bank !== null ? `Bank ${bank.bank} profile` : "Profile"} not read: ${prmFault}.`] : []),
+      ...(prmNotRead.length > 0 ? [`Not read: ${prmNotRead.join("; ")}.`] : []),
+      ...(items.length > 0 ? [`Not used: ${items.join("; ")}.`] : []),
+    ];
+    return { line: line.join(" "), detail: detail.join(" ") };
   }
   if (lorentz.length === 0 || e.lorentzZ === undefined || e.lorentzZ === 0) return null;
   return {

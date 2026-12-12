@@ -88,7 +88,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "parse_instrument",
     title: "Parse instrument file",
-    description: "Parse an instrument-parameter file (GSAS-II .instprm, classic GSAS .prm, FullProf .irf) into a CW or TOF calibration. Pass the result to build_refinement/refine_powder so the wavelength and profile are right. Of a file with several banks it reads the lowest-numbered one (as GSAS-II opens it) unless `bank` names another; `fileBanks` gives the bank read and the banks in the file. Take the bank of the data.",
+    description: "Parse an instrument-parameter file (GSAS-II .instprm, classic GSAS .prm, FullProf .irf) into a CW or TOF calibration. Pass the result to build_refinement/refine_powder so the wavelength and profile are right. Of a file with several banks it reads the lowest-numbered one (as GSAS-II opens it) unless `bank` names another; `fileBanks` gives the bank read and the banks in the file. Take the bank of the data. A classic GSAS .prm: `fileBanks.notRead` lists banks whose calibration record could not be read, with the reason (asking for one is an error); `notRead` says what could not be read of the bank returned, such as a profile set that is incomplete, in which case the calibration alone is returned.",
     inputSchema: {
       text: z.string().describe("Instrument-parameter file text"),
       bank: z.number().int().optional().describe("Bank number of a multi-bank file (default: its lowest-numbered bank)"),

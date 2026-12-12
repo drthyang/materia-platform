@@ -100,7 +100,7 @@ import { MICROSTRAIN_TITLE_CW, MICROSTRAIN_TITLE_TOF } from "@/app/microstructur
 import { scoredWindow, shortDNote, shortDReading, tickDRanges } from "@/app/shortD";
 import { defaultInstrumentInUse, defaultInstrumentOffer, defaultOfferDetail, defaultOfferLabel, defaultUncovered, instrumentCardChip } from "@/app/defaultInstruments";
 import { tofAbscissaeOf } from "@/parsers/tofBins";
-import { bankAdvice, currentDataBank, currentInstrumentBank, dataBankOptions, dataBankRef, dataBanksOf, instrumentBankOptions, instrumentFileOf, prmInstrumentBank, unusedNote, type BankOption } from "@/app/bankChoice";
+import { bankAdvice, currentDataBank, currentInstrumentBank, dataBankOptions, dataBankRef, dataBanksOf, instrumentBankOptions, instrumentFileOf, prmInstrumentBank, unreadBanksNote, unusedNote, type BankOption } from "@/app/bankChoice";
 import { agentInstrumentNotes, bankCoverage, bundleInstrumentNote, holdNote, overrideLabel, startingPointWarning } from "@/app/bankFollow";
 import type { InstrumentNote } from "@/app/ui/PowderValidation";
 import { color as theme, card as themeCard, uppercaseLabel as themeLabel, mono as themeMono, fz, toolbarBtn, resetRangeBtn, space, cardHeadRow, cardHeadLead, cardHeadLabel, plotToolbar } from "@/app/theme";
@@ -1484,6 +1484,8 @@ export function PowderWorkbench({
   const rawInstrumentText = instrumentLoaded ? session.rawInstrument?.text : undefined;
   const instFile = useMemo(() => instrumentFileOf(rawInstrumentText), [rawInstrumentText]);
   const instBankChoices = useMemo(() => instrumentBankOptions(instFile), [instFile]);
+  // Banks the file has that could not be read (a classic GSAS .prm): in no chooser, and said why.
+  const instUnread = useMemo(() => unreadBanksNote(instFile), [instFile]);
   const instBank = currentInstrumentBank(instFile, session.rawInstrument, instrument);
   const instAdvice = hasContent ? bankAdvice(instFile, instBank, dataBankRef(dataBank)) : null;
   const instDefaultInUse = defaultInstrumentInUse(session.rawInstrument, instrumentLoaded);
@@ -1533,7 +1535,7 @@ export function PowderWorkbench({
     </div>
   );
   const noteBox = { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.warnInk, padding: "4px 8px", borderRadius: 7, background: theme.noteBg, border: `1px solid ${theme.noteBorder}` } as const;
-  const instControl = bankFollow || instHold || instStartingPoint || instDefault || instBankChoices || instAdvice || instUnused || instProfile || instWidths || instGamma ? (
+  const instControl = bankFollow || instHold || instStartingPoint || instDefault || instBankChoices || instUnread || instAdvice || instUnused || instProfile || instWidths || instGamma ? (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
       {bankFollow && (
         <div data-testid="instrument-bank-followed" role="status" style={{ ...noteBox, color: theme.noteInk }}>
@@ -1582,6 +1584,12 @@ export function PowderWorkbench({
           {...(onInstrumentBank ? { onChange: onInstrumentBank } : {})}
           help="This instrument file holds several banks, and the page uses one at a time. It opens on the bank of the loaded data when the file has it, else on its first bank. Choosing another bank builds the profile rows again from that bank's values (one History step)."
         />
+      )}
+      {instUnread && (
+        <div data-testid="instrument-bank-unread" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.warnInk }}>
+          <span>{instUnread.line}</span>
+          <InfoBadge width={340} text={instUnread.detail} />
+        </div>
       )}
       {instAdvice && !instCoverage && (
         <div data-testid="instrument-bank-advice" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.warnInk }}>

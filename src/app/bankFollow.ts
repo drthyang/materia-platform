@@ -18,7 +18,7 @@ import type { Session } from "@/app/powderSession";
 import { withInstrumentFile, type PowderPage } from "@/app/powderPage";
 import { parameterGroupOf } from "@/app/ui/parameterGroups";
 import {
-  DIFC_TOLERANCE, currentDataBank, currentInstrumentBank, dataBankRef, dataBanksOf, hasBankChoice, instrumentFileOf, matchingInstrumentBank,
+  DIFC_TOLERANCE, currentDataBank, currentInstrumentBank, dataBankRef, dataBanksOf, hasBankChoice, instrumentFileOf, matchingInstrumentBank, unreadBanksAgentNote,
   uncoveredDataBank, type UncoveredBank,
 } from "@/app/bankChoice";
 import { defaultInstrumentInUse } from "@/app/defaultInstruments";
@@ -246,11 +246,15 @@ export interface AgentInstrumentNotes {
   readonly refineHeld?: string;
   /** The user took another bank's parameters as a starting point. */
   readonly startingPoint?: string;
+  /** The instrument file has banks that could not be read (a classic GSAS `.prm`): which, and why. */
+  readonly banksNotRead?: string;
 }
 
 export function agentInstrumentNotes(rawInstrument: Session["rawInstrument"], instrumentLoaded: boolean, coverage: BankCoverage | null): AgentInstrumentNotes | undefined {
   const d = defaultInstrumentInUse(rawInstrument, instrumentLoaded);
   const u = coverage?.uncovered;
+  // Only a classic GSAS .prm has banks that are not read (parsers/instrument.ts): no other file is parsed again here.
+  const unread = instrumentLoaded && rawInstrument && /^INS\b/m.test(rawInstrument.text) ? unreadBanksAgentNote(instrumentFileOf(rawInstrument.text)) : null;
   const notes: AgentInstrumentNotes = {
     ...(d ? { defaultParameters: d.agent } : {}),
     ...(u && !coverage.startingPoint
@@ -259,6 +263,7 @@ export function agentInstrumentNotes(rawInstrument: Session["rawInstrument"], in
     ...(u && coverage.startingPoint
       ? { startingPoint: `${heldNameCap(u)}'s parameters are the starting point for data bank ${u.dataBank}, which the instrument file does not cover (the user's choice${heldOffText(u)}): ${calibRows(u)} must be refined and the calculated peak positions checked against the observed ones; the peak-shape terms are ${heldName(u)}'s and may not match this bank's peak widths.` }
       : {}),
+    ...(unread ? { banksNotRead: unread } : {}),
   };
   return Object.keys(notes).length > 0 ? notes : undefined;
 }

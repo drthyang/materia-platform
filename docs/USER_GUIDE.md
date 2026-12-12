@@ -158,7 +158,13 @@ records) is read one bank at a time: pick the
 bank on the **Data** and **Instrument** cards. The instrument opens on the
 data's bank, and the card says when the two do not belong together and offers
 the right one. A line "Not used: …" names what the file has that the fit
-leaves out; its "?" gives the details. Time-of-flight data need a TOF instrument file with difC;
+leaves out; its "?" gives the details. A classic GSAS `.prm` record that is
+incomplete, or holds a value that is not a plain number (`1D+0`, with
+Fortran's D exponent, is one: write `1E+0`), is never completed with zeros.
+When it is a bank's ICONS record, the card says "Bank N not read: …", the bank
+is not offered, and the file's other banks are read; when it is the bank's
+profile set, the card says "Bank N profile not read: …" and the bank is its
+calibration alone, with the page's own profile. Time-of-flight data need a TOF instrument file with difC;
 without one, the pattern is view-only. On load, only the scale, the background
 and the cell are free, so the first **Refine** is safe.
 
