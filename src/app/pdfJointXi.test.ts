@@ -329,5 +329,18 @@ describe("review findings (Codex, 573868bf)", () => {
       expect(lines).toMatch(/# joint warning \(xi\): The data do not determine the length ξ or the amplitude a\./);
     }
   });
+
+  it("8: the Markdown report shows a local structure's name and stored warnings as text, not markup", async () => {
+    const { page } = withMatchingStructure();
+    const named = { ...page, localStructure: { ...page.localStructure!, name: "<b>LOCAL</b> *x*" } };
+    const out = await pdfJointXi(fakeClient().client, named);
+    const exp = { ...out.joint.exp!, warnings: ["<img src=x> [link](y)"] };
+    const m = withJointXi(withCorrelationLength(named), { ...out, joint: { ...out.joint, exp } });
+    const md = reportMarkdown(reportInputOf(m));
+    expect(md).not.toMatch(/<b>LOCAL<\/b>/);
+    expect(md).not.toMatch(/<img src=x>/);
+    expect(md).toMatch(/&lt;b&gt;LOCAL&lt;\/b&gt; \\\*x\\\*/);
+    expect(md).toMatch(/&lt;img src=x&gt; \\\[link\\\]\(y\)/);
+  });
 });
 

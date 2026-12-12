@@ -233,7 +233,19 @@ function correlationLengthMarkdown(x: ReportCorrelationLength): string {
   return `**Correlation length of the local misfit**\n\n${correlationLengthLine(x)}\n\n*${correlationLengthNote(x)}${x.warnings.length ? ` ${x.warnings.join(" ")}` : ""}*`;
 }
 
-function twoPhaseXiMarkdown(x: ReportTwoPhaseXi): string {
+/**
+ * Text from a project file (a local structure's name, a stored warning) as Markdown shows it literally: the
+ * HTML characters as entities and Markdown's own marks escaped, as the HTML report escapes them.
+ */
+const mdText = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\\`*_[\]#|])/g, "\\$1");
+
+function twoPhaseXiMarkdown(input: ReportTwoPhaseXi): string {
+  // The local structure's name and the joint fit's warnings come from the project file.
+  const x: ReportTwoPhaseXi = {
+    ...input,
+    ...(input.localStructure !== undefined ? { localStructure: mdText(input.localStructure) } : {}),
+    ...(input.joint ? { joint: { ...input.joint, warnings: input.joint.warnings.map(mdText) } } : {}),
+  };
   const joint = twoPhaseJointLine(x);
   const jointNote = joint ? ` ${twoPhaseJointNote()}${x.joint?.warnings.length ? ` ${x.joint.warnings.join(" ")}` : ""}` : "";
   return `**Correlation length of the local structure**\n\n${joint ? "Two-step: " : ""}${twoPhaseXiLine(x)}${joint ? `\n\n${joint}` : ""}\n\n*${twoPhaseXiNote(x)}${x.warnings.length ? ` ${x.warnings.join(" ")}` : ""}${jointNote}*`;
