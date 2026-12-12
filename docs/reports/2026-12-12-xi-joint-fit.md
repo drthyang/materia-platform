@@ -33,9 +33,9 @@ takes up part of the local structure. A prototype then showed two things:
 - G_loc comes from a separate local structure, or from the average's own rows
   with one box's values (the fallback). Its scale, Q_damp, Q_broad, δ and
   spdiameter follow the average's at every evaluation.
-- **The local structure's structural rows are held** at their box fit
-  (`localRows: "hold"`) **or refined too** (`"free"`). Which is the default is
-  the user's question S2.
+- **The local structure's structural rows are refined too** (`localRows:
+  "free"`, the default by the user's decision S2) **or held** at their box
+  fit (`"hold"`).
 - **The Jacobian is analytic, and since 42d1b1b3 the fit uses it.** The
   average's columns are scaled by (1 − aγ), with aγ·∂G_loc added for a shared
   row. A free local row has aγ·∂G_loc, a has γ·(G_loc − G_avg), and L has
@@ -52,10 +52,10 @@ takes up part of the local structure. A prototype then showed two things:
     observations.
 - **The length's esd** is the engine's (the curvature times the reduced χ²),
   scaled by √(N/N_ind) for the points' correlation. The intervals are ±esd and
-  ±1.96 esd. Its calibration is the user's question S1.
+  ±1.96 esd. This is the quoted interval (the user's decision S1).
 - **G_loc's baseline density**: the local structure's own (`rho0: "local"`,
-  as two-step does today) or the average's (`"average"`). This is the hook for
-  Q4, which sets the default.
+  as two-step does today, and the default accepted by the user) or the
+  average's (`"average"`).
 
 **`localStructureParameters`** gives a separate local structure's rows as
 G_loc takes them: its structural rows at given values, its shared rows the
@@ -230,6 +230,33 @@ the interval is drawn.
   √(N/N_ind), quoted as ±esd and ±1.96 esd.
   - An optional profile "check interval" beside it is a planned follow-up. It
     is not built here: `jointProfile` is benchmark code, not in the product.
+- **S2: the local structure's rows refine by default; hold is the option.**
+  `localRows` defaults to "free" in the core and in the MCP tool.
+  - **What moves.** A joint fit called without `localRows` now refines the
+    local rows that are not fixed. On the benchmark that reads 0.89–1.05 × ξ
+    where hold reads 0.62–1.08 ×.
+  - With a `localStructure`, those are its rows that are not `fixed`.
+  - In the same-rows fallback they are the rows `local.free` names. With none
+    named nothing is freed, and the warning that says so now also comes on
+    the default.
+  - The pinned benchmark fits name their mode and do not move: 7.21 and
+    9.42 Å are the hold readings.
+  - Three `determined` tests ran on the old default. They now name
+    `localRows: "hold"`, with the same assertions: with the same rows free in
+    both models and a start at a = 0, the fit ends on a = 0 or undetermined.
+  - **Not re-measured:** the same-rows fallback with rows freed across the
+    noise levels. The prototype read 1.97 × ξ at 20 Å there. On the
+    noise-free 10 Å file it reads 8.85 Å, against 7.21 Å held.
+- **Accepted as built:**
+  - the explicit `local.free` for the same-rows fallback;
+  - the lowest Rw of the two starts as the choice between them;
+  - the warning on a floating origin in a polar local model (reported, not
+    prevented);
+  - S3: G_loc's baseline on the local structure's own density (`rho0:
+    "local"`), with `"average"` as the option.
+- **Restraints through the MCP are a separate issue, THY-135.** The joint fit
+  run through the tool applies none; the core applies the average's when it
+  is given them.
 - **The γ form: a caution, and Δχ² between the forms fitted. No laminate
   form.**
   - Wherever the tool reports ξ it now says: "ξ assumes a crossover form; it
@@ -268,14 +295,22 @@ the interval is drawn.
   - The literature follow-up leans to hold, because a and the local amplitude
     correlate. Here freeing converged in all 93 fits, and a came out at the
     domain picture's value.
-  - **Recommendation from the data:** free, as the default. Your call.
-- **S3. G_loc's baseline density.** The hook is built. Its default follows Q4.
+  - **Recommendation from the data:** free, as the default.
+  - **Decided:** free (above).
+- **S3. G_loc's baseline density.** The hook is built. **Decided:** the
+  local structure's own density stays the default.
+
+## Still open
+
+- **The "a above 1.5" warning.** On the 93 stored rows it fires on 64 fits
+  with the local rows held and on 1 with them freed. Whether 1.5 is the right
+  line is not decided.
 
 ## What changes for users
 
 - The page, the report and the in-app Agent are unchanged.
 - MCP's `fit_two_phase_correlation_length` takes the new optional inputs and
-  returns `joint`.
+  returns `joint` and `forms`.
 - `docs/AGENT_TOOLS.md` is regenerated from its description. The in-app
   Agent's model-text snapshots do not move.
 
@@ -298,7 +333,8 @@ the interval is drawn.
   six partly occupied Fe sites hold about 12× the pairs and its geometry
   changes every iteration. Q3-2 has to run it on the evaluator pool to be
   usable on the page.
-- **The profile likelihood in the product (S1)** and **Q4's default (S3)**.
+- **The profile "check interval" in the product (S1's follow-up).**
+- **Restraints through the MCP tool (THY-135).**
 - **The joint fit on the twin laminate** (#251) and **the same-rows joint
   fit across the noise levels**. The known-answer test pins its noise-free
   value, 7.21 Å for 10 Å; the prototype gave about 0.7 × ξ at SNR 10.
