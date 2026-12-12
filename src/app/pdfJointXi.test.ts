@@ -445,8 +445,10 @@ describe("review re-check (Codex, 70b9723d)", () => {
     const m = await structureJoint();
     expect(jointXiOf(m).current).toBe(true);
     const free = m.params.find((p) => !p.fixed && !p.expression && p.kind !== "pdfScale")!;
-    // A tie that keeps the value: the problem has one free row fewer.
-    expect(jointXiOf({ ...m, params: m.params.map((p) => (p.id === free.id ? { ...p, expression: String(p.value) } : p)) }).current).toBe(false);
+    // Two ADP rows of one kind (the demo frees only the scale and the cell): tie the second to the first.
+    const adps = m.params.filter((p) => (p.kind === "bIso" || p.kind === "uAniso") && !p.expression);
+    const [tieTo, tied] = [adps[0]!, adps.find((p) => p.kind === adps[0]!.kind && p.id !== adps[0]!.id)!];
+    expect(jointXiOf({ ...m, params: m.params.map((p) => (p.id === tied.id ? { ...p, expression: `= ${tieTo.id}` } : p)) }).current).toBe(false);
     // A bound.
     expect(jointXiOf({ ...m, params: m.params.map((p) => (p.id === free.id ? { ...p, min: p.value - 1 } : p)) }).current).toBe(false);
     // The same rows on another local structure (one atom's element changed).
@@ -454,6 +456,9 @@ describe("review re-check (Codex, 70b9723d)", () => {
     const other = { ...ls.structure, sites: ls.structure.sites.map((st, i) => (i === 0 ? { ...st, element: st.element === "Ga" ? "Al" : "Ga" } : st)) };
     expect(jointXiOf({ ...m, localStructure: { ...ls, structure: other } }).current).toBe(false);
     expect(jointBasisOf(m)!.averageModel).toBe(m.jointXi!.basis.averageModel);
+    // A reopened project matches its own fingerprints: the result stays current.
+    const back = pdfPage(m.loaded, m.pattern, { restore: validateProjectFile(fileOf(m, JSON.parse(JSON.stringify(workspaceOf(m))))).workspace as ReturnType<typeof workspaceOf> });
+    expect(jointXiOf(back).current).toBe(true);
   });
 });
 

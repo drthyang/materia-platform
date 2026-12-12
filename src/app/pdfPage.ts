@@ -1552,15 +1552,44 @@ export function jointRowsOf(m: PdfPageModel): "hold" | "free" {
   return m.boxcarPlan.xiJointRows ?? "hold";
 }
 
-/** What a joint fit runs on: every row's value of the average and of the local model as the core takes it, which are free, and the local model's window. */
+/** JSON with every object's keys sorted, so equal data give one string however it was built or reopened. */
+function canonicalJson(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) =>
+    x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x as object).sort().map((k) => [k, (x as Record<string, unknown>)[k]])) : x);
+}
+
+/** A 53-bit FNV-1a-style fingerprint of a string, as hex (two 32-bit lanes). */
+function fingerprint(s: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ c, 0x5bd1e995) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, "0")}${(h2 & 0x1fffff).toString(16).padStart(6, "0")}`;
+}
+
+/** A model's rows as the fit reads them besides their values: fixed, tie, bounds, linear. */
+const rowShape = (rows: readonly RefinementParameter[]) => rows.map((p) => [p.id, p.fixed, p.expression ?? null, p.min ?? null, p.max ?? null, p.linear ?? false]);
+
+/**
+ * What a joint fit runs on: every row's value of the average and of the local
+ * model as the core takes it, which are free, the local model's window, and
+ * fingerprints of the rest the fit reads that the app can change without
+ * clearing the result (structures, ties, bounds, bindings, restraints).
+ */
 function jointBasis(m: PdfPageModel, lm: NonNullable<ReturnType<typeof localModelOf>>): PdfJointXi["basis"] {
   const freeOf = (rows: readonly RefinementParameter[]): string[] => rows.filter((p) => !p.fixed && !p.expression).map((p) => p.id);
+  const v = pageView(m);
   return {
     average: Object.fromEntries(m.params.map((p) => [p.id, p.value])),
     local: Object.fromEntries(lm.model.parameters.map((p) => [p.id, p.value])),
     averageFree: freeOf(m.params),
     localFree: freeOf(lm.model.parameters),
     localWindow: { min: lm.window.min, max: lm.window.max },
+    averageModel: fingerprint(canonicalJson({ structure: v.fitStructure, rows: rowShape(m.params), bindings: v.bindings, restraints: v.spec.restraints })),
+    localModel: fingerprint(canonicalJson({ structure: lm.model.structure, rows: rowShape(lm.model.parameters), bindings: lm.model.bindings })),
   };
 }
 
@@ -1592,7 +1621,8 @@ function sameBasis(a: PdfJointXi["basis"], b: PdfJointXi["basis"]): boolean {
   const wb = b.localWindow;
   return a.average != null && sameValues(a.average, b.average) && a.local != null && sameValues(a.local, b.local)
     && sameIds(a.averageFree, b.averageFree) && sameIds(a.localFree, b.localFree)
-    && wa != null && wb != null && wa.min === wb.min && wa.max === wb.max;
+    && wa != null && wb != null && wa.min === wb.min && wa.max === wb.max
+    && a.averageModel != null && a.averageModel === b.averageModel && a.localModel != null && a.localModel === b.localModel;
 }
 
 const sameChoice = (a: XiLocalChoice, b: XiLocalChoice): boolean =>

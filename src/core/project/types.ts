@@ -389,6 +389,14 @@ export interface PdfJointXi {
     readonly averageFree?: readonly string[];
     readonly localFree?: readonly string[];
     readonly localWindow?: { readonly min: number; readonly max: number };
+    /**
+     * Fingerprints of what else the fit read that the app can change without
+     * clearing the result: the average's fit structure, its rows' fixed flags,
+     * ties and bounds, its bindings and restraints; the local model's
+     * structure, rows (the same) and bindings.
+     */
+    readonly averageModel?: string;
+    readonly localModel?: string;
   };
   readonly exp: JointTwoPhaseFit | null;
   readonly sphere: JointTwoPhaseFit | null;

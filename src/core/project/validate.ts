@@ -761,6 +761,7 @@ function checkJointXi(v: unknown, path: string): void {
   opt(basis.local, `${path}.basis.local`, checkValues);
   for (const k of ["averageFree", "localFree"]) opt(basis[k], `${path}.basis.${k}`, (v, vp) => each(v, vp, (x, xp) => str(x, xp)));
   opt(basis.localWindow, `${path}.basis.localWindow`, checkWindow);
+  for (const k of ["averageModel", "localModel"]) opt(basis[k], `${path}.basis.${k}`, str);
   for (const form of ["exp", "sphere"] as const) {
     const f = j[form];
     if (f === null || f === undefined) continue;
