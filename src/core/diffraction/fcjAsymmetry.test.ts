@@ -6,7 +6,7 @@
  * and R/Γ up to 1.3 only). Equations: docs/EQUATIONS.md.
  */
 import { describe, it, expect } from "vitest";
-import { FCJ_MAX_PANELS, FCJ_NODES_PER_PANEL, FCJ_TOLERANCE, fcjSubPeaks, pseudoVoigt, tchPseudoVoigt } from "@/core/diffraction/profile";
+import { FCJ_MAX_PANELS, FCJ_NODES_PER_PANEL, FCJ_TOLERANCE, fcjInAccurateDomain, fcjSubPeaks, pseudoVoigt, tchPseudoVoigt } from "@/core/diffraction/profile";
 
 const RAD = Math.PI / 180;
 type Sub = { center: number; weight: number };
@@ -204,6 +204,41 @@ describe("FCJ asymmetry: accuracy against an independent integration of eq (6)",
     expect(fcjSubPeaks(20, { sl: 0.01, hl: 0.01 }, 0.1)).toHaveLength(FCJ_NODES_PER_PANEL);
     // S/L = H/L = 0.2 at 2θ = 20° with Γ = 0.001°: R = 20° = 20 000 Γ.
     expect(fcjSubPeaks(20, { sl: 0.2, hl: 0.2 }, 0.001).length).toBeLessThanOrEqual((FCJ_MAX_PANELS + 1) * FCJ_NODES_PER_PANEL);
+  });
+});
+
+describe("FCJ asymmetry: the domain the accuracy is stated for (fcjInAccurateDomain)", () => {
+  it("2θ < 90°: a peak at 90° or above, where no tail is drawn, is outside", () => {
+    expect(fcjInAccurateDomain(89.99, { sl: 0.001, hl: 0.001 }, 0.1)).toBe(true);
+    expect(fcjInAccurateDomain(90, { sl: 0.001, hl: 0.001 }, 0.1)).toBe(false);
+    expect(fcjInAccurateDomain(120, { sl: 0.001, hl: 0.001 }, 0.1)).toBe(false);
+  });
+
+  it("S/L and H/L ≤ 0.2", () => {
+    expect(fcjInAccurateDomain(60, { sl: 0.2, hl: 0.2 }, 0.5)).toBe(true);
+    expect(fcjInAccurateDomain(60, { sl: 0.2001, hl: 0.01 }, 0.5)).toBe(false);
+    expect(fcjInAccurateDomain(60, { sl: 0.01, hl: 0.2001 }, 0.5)).toBe(false);
+  });
+
+  it("tan 2θ ≥ S/L + H/L: below it eq (4) has no solution for 2φ_min", () => {
+    // tan 5° = 0.08749.
+    expect(fcjInAccurateDomain(5, { sl: 0.04, hl: 0.047 }, 1)).toBe(true);
+    expect(fcjInAccurateDomain(5, { sl: 0.04, hl: 0.048 }, 1)).toBe(false);
+  });
+
+  it("R ≤ 256 Γ: beyond it the panels widen and the error grows", () => {
+    const tth = 3;
+    const axial = { sl: 0.01, hl: 0.01 };
+    const R = tth - Math.acos(Math.cos(tth * RAD) * Math.hypot(1, axial.sl + axial.hl)) / RAD;
+    expect(fcjInAccurateDomain(tth, axial, (R / FCJ_MAX_PANELS) * (1 + 1e-9))).toBe(true);
+    expect(fcjInAccurateDomain(tth, axial, (R / FCJ_MAX_PANELS) * (1 - 1e-9))).toBe(false);
+    // S/L = 0 with H/L given (the continuous limit) has the same range as its limit from above.
+    expect(fcjInAccurateDomain(10, { sl: 0, hl: 0.02 }, 0.05)).toBe(true);
+    expect(fcjInAccurateDomain(10, { sl: 0, hl: 0.02 }, 1e-5)).toBe(false);
+  });
+
+  it("S/L = H/L = 0: no divergence, the symmetric peak is exact at every angle", () => {
+    for (const tth of [5, 60, 90, 150]) expect(fcjInAccurateDomain(tth, { sl: 0, hl: 0 }, 0.1)).toBe(true);
   });
 });
 

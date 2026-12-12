@@ -367,7 +367,17 @@ approximate, however plausible its output looks.
   most 256 FWHM long, S/L and H/L ≤ 0.2 and tan 2θ ≥ S/L + H/L (`docs/EQUATIONS.md`, axial
   divergence). With S/L or H/L exactly 0 (the other positive) the peak is
   the limit that small values approach, with its full tail and no jump; with
-  both 0 it is symmetric.
+  both 0 it is symmetric. The fit report and the Agent's `refine` and
+  `diagnose_fit` say in one line how many peaks drawn with the asymmetry on
+  lie outside that domain, inside the fit window ("N peaks lie outside the
+  accurate asymmetry domain"); a peak at 2θ ≥ 90° counts as outside. No peak
+  is named.
+- The asymmetry is on from the load when the instrument file gives S/L and
+  H/L, at the file's values (GSAS-II's SH/L split evenly, with no floor: a
+  file's 0.002 is used as 0.002). H/L follows S/L by a tie, so a GSAS `.prm`
+  whose S/L and H/L differ starts at S/L = H/L = the file's S/L. The MCP
+  server's `build_refinement` has no corrections and builds its rows without
+  the asymmetry.
 - The cell and space-group gate fits a simplified profile. At constant
   wavelength it is one pseudo-Voigt width with a refined Lorentzian fraction.
   On time-of-flight data it is a back-to-back exponential with four refined

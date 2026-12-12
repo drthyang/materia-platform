@@ -479,9 +479,23 @@ height, moving the centroid by 0.43 Γ. It is reachable in a fit, because S/L
 and H/L are separate rows with a lower bound of 0. S/L and H/L both 0 is no
 divergence: the symmetric peak.
 
-- Code: `core/diffraction/profile.ts` `fcjSubPeaks` (constants
-  `FCJ_NODES_PER_PANEL`, `FCJ_PANEL_FWHM`, `FCJ_MAX_PANELS`, `FCJ_TOLERANCE`),
-  called from `core/workflow/powder.ts` `placePeaks`. The cell check's Le Bail
+Outside the domain. The peaks drawn with the asymmetry on that lie outside
+the domain above are counted, inside the fit window: a reflection once, by
+its Kα₁ line, each phase's reflections and the magnetic satellites; a peak at
+2θ ≥ 90° is outside. The fit report (a limitation) and the Agent's `refine`
+and `diagnose_fit` (`asymmetryDomain`) give the count in one line, "N peaks
+lie outside the accurate asymmetry domain", and only when N > 0. With S/L and
+H/L both 0 no peak is outside.
+
+When it is on. From the load, when the instrument file gives S/L and H/L (a
+GSAS type-3 or type-4 profile's terms, or GSAS-II's SH/L split evenly), at
+the file's values with no floor; a saved project opens with the setting it
+was saved with (`app/powderSpec.ts` `loadedCorrections`).
+
+- Code: `core/diffraction/profile.ts` `fcjSubPeaks`, `fcjInAccurateDomain` (constants
+  `FCJ_NODES_PER_PANEL`, `FCJ_PANEL_FWHM`, `FCJ_MAX_PANELS`, `FCJ_TOLERANCE`, `FCJ_MAX_AXIAL`),
+  called from `core/workflow/powder.ts` `placePeaks` and `asymmetryOutsideDomain`;
+  `core/workflow/asymmetryDomain.ts` `asymmetryDomainNote`. The cell check's Le Bail
   fit (`core/workflow/leBail.ts`), which refines the asymmetry as a nuisance
   and reports no value of it, keeps the earlier rule, `fcjSubPeaksFixedNodes`:
   8 Gauss–Legendre nodes over [2φ_min, 2θ], no stated accuracy. It refines
@@ -492,7 +506,8 @@ divergence: the symmetric peak.
 - Test: `core/diffraction/fcjAsymmetry.test.ts` (against an independent
   integration, and against peaks calculated by GSAS-II v5.11.0,
   `GSASIIpwd.getFCJVoigt3`, for Gaussian peaks with S/L = H/L and R/Γ up to
-  1.3 only), `core/diffraction/profile.test.ts`.
+  1.3 only), `core/diffraction/profile.test.ts`; the count and its line,
+  `app/asymmetryDomainNote.test.ts`; the default, `app/asymmetryDefault.test.ts`.
 
 ## 9. Time-of-flight peak profile
 

@@ -372,6 +372,34 @@ export function fcjSubPeaks(
   return subs;
 }
 
+/** The largest S/L and H/L of the accurate domain ({@link fcjInAccurateDomain}): their refinement bound. */
+export const FCJ_MAX_AXIAL = 0.2;
+
+/**
+ * Whether a peak drawn by {@link fcjSubPeaks} lies inside the domain its
+ * stated accuracy (FCJ_TOLERANCE) holds in:
+ *
+ *   2θ < 90°,   R ≤ FCJ_MAX_PANELS·Γ,   S/L ≤ 0.2 and H/L ≤ 0.2,   tan 2θ ≥ S/L + H/L
+ *
+ * with R = 2θ − 2φ_min of eq (4), in degrees like Γ (`fwhm`). At 2θ ≥ 90° no
+ * tail is drawn at all (docs/LIMITATIONS.md), so a peak there is outside.
+ * With S/L and H/L both 0 there is no divergence and the symmetric peak is
+ * exact at every angle: inside. The fit report and the Agent count the
+ * peaks outside (core/workflow/asymmetryDomain.ts).
+ */
+export function fcjInAccurateDomain(center2Theta: number, axial: AxialDivergence, fwhm: number): boolean {
+  const { sl, hl } = axial;
+  const sum = sl + hl;
+  if (!(sum > 0)) return true;
+  if (!(center2Theta > 0 && center2Theta < 90)) return false;
+  if (!(sl <= FCJ_MAX_AXIAL && hl <= FCJ_MAX_AXIAL)) return false;
+  const rad = Math.PI / 180;
+  const t2 = center2Theta * rad;
+  if (!(Math.tan(t2) >= sum)) return false;
+  const range = center2Theta - Math.acos(Math.min(1, Math.cos(t2) * Math.sqrt(sum * sum + 1))) / rad; // R, as in fcjSubPeaks
+  return range <= FCJ_MAX_PANELS * fwhm;
+}
+
 /**
  * The Le Bail cell check's axial-divergence tail (core/workflow/leBail.ts),
  * kept as it was: `nQuad` Gauss–Legendre nodes over [2φ_min, 2θ], each a

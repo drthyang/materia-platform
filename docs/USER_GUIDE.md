@@ -226,6 +226,13 @@ Open a group for its model controls:
   converges.
 - **Microstructure**: set **model** to **isotropic**, **uniaxial** (2θ data
   only) or **generalized** ([MICROSTRUCTURE.md](./MICROSTRUCTURE.md)).
+- **Instrument / profile ▸ corrections ▸ asymmetry** (axial divergence, 2θ
+  data): on from the load when the instrument file gives S/L and H/L
+  (GSAS-II's SH/L), at the file's values, its rows held. Untick it to switch
+  it off. A file without them leaves it off, and a saved project keeps the
+  setting it was saved with. With it on, the report says in one line how many
+  peaks lie outside the range the asymmetric peak is accurate in
+  ([LIMITATIONS.md](./LIMITATIONS.md)).
 - **Shared site**, under the plot when atoms share a site: **tie position**,
   **tie ADP** and **hold composition**. The site's occupancies always sum to
   its total: the last one follows the others ("= tied"). Set a total below 1
