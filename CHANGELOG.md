@@ -645,6 +645,12 @@ breaking change.
 
 ### Fixed
 
+- **MCP's evaluator pool never starts inside a worker thread.** Each of the
+  pool's workers re-runs the script that started it. A script that skipped
+  `maybeRunAsEvaluator()` made every worker start a pool of its own, until
+  memory ran out. Called from a worker thread, the pool now refuses, and the
+  fit runs serially instead (THY-125).
+
 - **Very long patterns no longer stop the Prefit with "Maximum call stack
   size exceeded".** The Le Bail prefit took a pattern's x range by passing
   every point to `Math.min`/`Math.max`, and a call takes a limited number of
