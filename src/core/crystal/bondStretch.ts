@@ -23,6 +23,7 @@ import type { Mat3, Vec3 } from "@/core/math/types";
 import type { StructureModel } from "@/core/crystal/types";
 import { equivalentPositions } from "@/core/crystal/symmetry";
 import { orthogonalizationMatrix } from "@/core/crystal/unitCell";
+import { roundedImageCounts } from "@/core/crystal/geometry";
 import { symmetricEigenDecomposition } from "@/core/math/linalg";
 import type { FactorGroup } from "@/core/crystal/irreps/factorGroup";
 import { atomAction, coreCell } from "@/core/crystal/irreps/supercellModes";
@@ -39,7 +40,7 @@ const SAME_ATOM = 0.5;
  */
 export type BondStretch = (characters: readonly number[], H: readonly number[]) => number | null;
 
-interface Frame {
+export interface Frame {
   readonly N: number;
   readonly perm: Int32Array;
   /** Each element's rotation in Cartesian axes, row-major. */
@@ -82,7 +83,8 @@ const cart = (M: Mat3, x: Vec3): Vec3 => [
   M[2][0] * x[0] + M[2][1] * x[1] + M[2][2] * x[2],
 ];
 
-function frameOf(parent: StructureModel, group: FactorGroup): Frame {
+/** The bonds of the bound's cell and the actions on them (exported for the neighbour-search test). */
+export function frameOf(parent: StructureModel, group: FactorGroup): Frame {
   const cell = coreCell(parent, group);
   const N = cell.positions.length;
   const perm = atomAction(group, cell);
@@ -105,23 +107,33 @@ function frameOf(parent: StructureModel, group: FactorGroup): Frame {
       conv.push({ x: y, site });
     }
   });
-  // Each atom's neighbours: the conventional cell's atoms brought next to it, over the 27 nearest images.
+  // Each atom's neighbours: the conventional cell's atoms brought next to it, over the 27 images about the nearest.
   const near: { a: number; to: Vec3; site: number; d: number; v: Vec3 }[] = [];
   let dmin = Infinity;
-  for (let a = 0; a < N; a++) {
-    const p = cell.positions[a]!;
-    for (const q of conv) {
-      const d0 = [0, 1, 2].map((i) => q.x[i]! - p[i]! - Math.round(q.x[i]! - p[i]!));
-      for (let n0 = -1; n0 <= 1; n0++) for (let n1 = -1; n1 <= 1; n1++) for (let n2 = -1; n2 <= 1; n2++) {
-        const x: Vec3 = [d0[0]! + n0, d0[1]! + n1, d0[2]! + n2];
-        const v = cart(M, x);
-        const d = Math.hypot(v[0], v[1], v[2]);
-        if (d < SAME_ATOM) continue;
-        if (d < dmin) dmin = d;
-        near.push({ a, to: [p[0]! + x[0], p[1]! + x[1], p[2]! + x[2]], site: q.site, d, v });
+  // Offsets −n … n about each atom's nearest image; `skip` leaves out the ±1 block already searched.
+  const search = (n: readonly [number, number, number], skip: boolean): void => {
+    for (let a = 0; a < N; a++) {
+      const p = cell.positions[a]!;
+      for (const q of conv) {
+        const d0 = [0, 1, 2].map((i) => q.x[i]! - p[i]! - Math.round(q.x[i]! - p[i]!));
+        for (let n0 = -n[0]; n0 <= n[0]; n0++) for (let n1 = -n[1]; n1 <= n[1]; n1++) for (let n2 = -n[2]; n2 <= n[2]; n2++) {
+          if (skip && Math.abs(n0) <= 1 && Math.abs(n1) <= 1 && Math.abs(n2) <= 1) continue;
+          const x: Vec3 = [d0[0]! + n0, d0[1]! + n1, d0[2]! + n2];
+          const v = cart(M, x);
+          const d = Math.hypot(v[0], v[1], v[2]);
+          if (d < SAME_ATOM) continue;
+          if (d < dmin) dmin = d;
+          near.push({ a, to: [p[0]! + x[0], p[1]! + x[1], p[2]! + x[2]], site: q.site, d, v });
+        }
       }
     }
-  }
+  };
+  search([1, 1, 1], false);
+  // Every bond is within the tolerance of the shortest found so far: a reduced cell holds them all within ±1, a
+  // non-reduced one (its shortest lattice vector not among the 26 around the origin) may need more
+  // (geometry.roundedImageCounts); the search then goes on, and the shortest it finds sets the cutoff.
+  const wider = roundedImageCounts(parent, dmin * (1 + BOND_TOLERANCE));
+  if (Number.isFinite(dmin) && wider.some((v) => v > 1)) search(wider, true);
   const cutoff = dmin * (1 + BOND_TOLERANCE);
   const from: number[] = [];
   const to: number[] = [];

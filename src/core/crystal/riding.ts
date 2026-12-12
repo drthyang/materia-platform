@@ -31,7 +31,7 @@ import type { Mat3, Vec3 } from "@/core/math/types";
 import { orthogonalizationMatrix } from "@/core/crystal/unitCell";
 import { inverse, mulMat, mulVec } from "@/core/math/mat3";
 import { EIGHT_PI_SQUARED, isHydrogen, uEquivalent } from "@/core/crystal/adp";
-import { alternatives, covalentlyBonded } from "@/core/crystal/geometry";
+import { alternatives, covalentlyBonded, roundedImageCounts } from "@/core/crystal/geometry";
 
 const bonded = (a: AtomSite, b: AtomSite, distance: number): boolean => !alternatives(a, b) && covalentlyBonded(a.element, b.element, distance);
 
@@ -88,10 +88,12 @@ export function methyleneAngle(xcy: number): number {
 function imagesNear(model: StructureModel, from: Vec3, site: AtomSite, reach: number): { op: number; cell: [number, number, number]; distance: number }[] {
   const m = orthogonalizationMatrix(model.cell);
   const out: { op: number; cell: [number, number, number]; distance: number }[] = [];
+  // About the image nearest `from`: ±1 cell, or more in a non-reduced cell (geometry.roundedImageCounts).
+  const [ni, nj, nk] = roundedImageCounts(model, reach);
   model.spaceGroup.operations.forEach((op, o) => {
     const p = mulVec(op.rotation, site.position);
     const base: Vec3 = [p[0] + op.translation[0], p[1] + op.translation[1], p[2] + op.translation[2]];
-    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
+    for (let i = -ni; i <= ni; i++) for (let j = -nj; j <= nj; j++) for (let k = -nk; k <= nk; k++) {
       const shift: [number, number, number] = [Math.round(from[0] - base[0]) + i, Math.round(from[1] - base[1]) + j, Math.round(from[2] - base[2]) + k];
       const d = mulVec(m, [base[0] + shift[0] - from[0], base[1] + shift[1] - from[1], base[2] + shift[2] - from[2]]);
       const distance = Math.hypot(d[0], d[1], d[2]);
