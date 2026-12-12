@@ -219,7 +219,9 @@ export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoP
   const step = span.count > 1 ? (span.hi - span.lo) / (span.count - 1) : 1;
   // The sphere's γ is 0 from d on: below the window's start it is 0 over the whole window, the length and a
   // drop out of the model, and the fit "converges" on nothing. So d starts 1 Å inside the window.
-  const lengthMin = form === "sphere" ? range.min + 1 : Math.max(step, 0.1);
+  // For exp, ξ starts at a third of the window's start (γ ≥ e⁻³ there): far below it γ is all but 0 on the
+  // window, and a can run off to compensate.
+  const lengthMin = form === "sphere" ? range.min + 1 : Math.max(step, range.min / 3);
   const lengthMax = Math.max(span.hi - span.lo, range.max) * 100;
 
   const parameters: RefinementParameter[] = [
@@ -229,7 +231,8 @@ export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoP
       return { ...p, id: LOCAL_PREFIX + id, label: `local ${p.label}`, fixed: false };
     }),
     { id: LENGTH_ID, label: form === "exp" ? "ξ" : "d", kind: "corrLength", value: opts.fixedLength ?? opts.start.length, initialValue: opts.fixedLength ?? opts.start.length, min: lengthMin, max: lengthMax, fixed: opts.fixedLength !== undefined },
-    { id: FRACTION_ID, label: "a", kind: "scale", value: opts.start.amplitude, initialValue: opts.start.amplitude, fixed: false, linear: true },
+    // a ≥ 0: a negative local fraction is no crossover (two-step refuses it too).
+    { id: FRACTION_ID, label: "a", kind: "scale", value: Math.max(0, opts.start.amplitude), initialValue: Math.max(0, opts.start.amplitude), min: 0, fixed: false, linear: true },
   ];
 
   // The engine asks for the curve and then the columns at the same values: keep the last pair of curves.
@@ -330,6 +333,9 @@ export function jointTwoPhaseFit(avg: TwoPhaseAverageModel, local: TwoPhaseLocal
   if (res.status !== "converged") warnings.push(`The joint fit stopped ${res.status === "maxIterations" ? "at its iteration limit" : `with status "${res.status}"`}: its ξ is not a converged value.`);
   if (length <= lengthMin * 1.0001 || length >= lengthMax * 0.9999) warnings.push("The length ran to the end of its range: the data do not hold a crossover inside it.");
   if (Number.isFinite(esd) && esd > length / 2) warnings.push("The length's esd is more than half its value: the crossover is poorly determined.");
+  const amplitude = res.parameters[FRACTION_ID] ?? opts.start.amplitude;
+  if (amplitude <= 1e-9) warnings.push("a ran to 0: the fit takes no local term, so there is no crossover to read.");
+  else if (amplitude > 1.5) warnings.push(`a = ${amplitude.toPrecision(3)}, above 1.5: the local model holds much less of the local structure than the data, or the length is at its floor. Read ξ with care.`);
   return {
     form,
     length,
@@ -338,7 +344,7 @@ export function jointTwoPhaseFit(avg: TwoPhaseAverageModel, local: TwoPhaseLocal
     esdUnscaled,
     interval: bound(1),
     interval95: bound(1.96),
-    amplitude: res.parameters[FRACTION_ID] ?? opts.start.amplitude,
+    amplitude,
     amplitudeEsd: res.esd[FRACTION_ID] ?? NaN,
     scale: scaleRow ? (res.parameters[scaleRow.id] ?? scaleRow.value) : 1,
     rw: res.agreement.rWeighted ?? NaN,
