@@ -90,7 +90,8 @@ import {
   type BoxcarDirection,
 } from "@/core/workflow/pdfBoxcar";
 import { XI_DEFAULT_STEP, correlationLengthEstimate, freeInstrumentCautions, qbroadRowOf, qdampRowOf, withDataSigma } from "@/core/workflow/pdfCorrelationLength";
-import { localModelParameters, twoPhaseCorrelationLength, type CrossoverFit } from "@/core/workflow/pdfTwoPhaseXi";
+import { jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
+import { SHARED_KINDS, localModelParameters, twoPhaseCorrelationLength, type CrossoverFit } from "@/core/workflow/pdfTwoPhaseXi";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
 import { looksLikeSnsTofHkl, parseSnsTofHkl } from "@/parsers/snsTofHkl";
@@ -1901,7 +1902,11 @@ export function fit_two_phase_correlation_length(args: {
   pattern: PdfPattern;
   parameters: RefinementParameter[];
   bindings: ParameterBinding[];
-  local: { values: Record<string, number>; window: { min: number; max: number } };
+  local: { values?: Record<string, number>; free?: string[]; window: { min: number; max: number } };
+  localStructure?: { structure: StructureModel; parameters: RefinementParameter[]; bindings: ParameterBinding[] };
+  joint?: boolean;
+  localRows?: "hold" | "free";
+  rho0?: "local" | "average";
   range?: { min: number; max: number };
   width?: number;
   step?: number;
@@ -1910,6 +1915,7 @@ export function fit_two_phase_correlation_length(args: {
   local: { min: number; max: number };
   exp: CrossoverFit | null;
   sphere: CrossoverFit | null;
+  joint: { exp: JointTwoPhaseFit | null; sphere: JointTwoPhaseFit | null } | null;
   rwAverage: number;
   gate: { fraction: number; beta: number } | null;
   support: { noLocal: number; persistent: number } | null;
@@ -1924,20 +1930,71 @@ export function fit_two_phase_correlation_length(args: {
   const rLast = pts[pts.length - 1]!.r;
   const range = { min: Math.max(args.range?.min ?? rFirst, rFirst), max: Math.min(args.range?.max ?? rLast, rLast) };
   if (!(range.max > range.min)) throw new Error(`range: ${range.min}–${range.max} Å holds no data (${rFirst}–${rLast} Å)`);
-  const ids = new Set(args.parameters.map((p) => p.id));
-  const unknown = Object.keys(args.local.values).filter((id) => !ids.has(id));
-  if (unknown.length) throw new Error(`local.values: ${unknown.slice(0, 5).join(", ")} ${unknown.length === 1 ? "is not a row" : "are not rows"} of \`parameters\``);
+  const ls = args.localStructure;
+  const rows = ls ? ls.parameters : args.parameters;
+  const ids = new Set(rows.map((p) => p.id));
+  const given = args.local.values ?? {};
+  if (!ls && !args.local.values) throw new Error("local.values: one box's values are needed without a `localStructure`");
+  const unknown = Object.keys(given).filter((id) => !ids.has(id));
+  if (unknown.length) throw new Error(`local.values: ${unknown.slice(0, 5).join(", ")} ${unknown.length === 1 ? "is not a row" : "are not rows"} of \`${ls ? "localStructure.parameters" : "parameters"}\``);
+  // Same rows: the rows the box refined are the local model's free ones, and only `local.free` says which they
+  // are. `local.values` cannot: refine_pdf_boxcar's evolution holds every row, the held ones too, and the
+  // average's `fixed` flags are the average fit's, not the box's. Without `local.free` no local row is freed.
+  const boxFree = args.local.free ?? [];
+  const unknownFree = ls ? [] : boxFree.filter((id) => !ids.has(id));
+  if (unknownFree.length) throw new Error(`local.free: ${unknownFree.slice(0, 5).join(", ")} ${unknownFree.length === 1 ? "is not a row" : "are not rows"} of \`parameters\``);
+  const boxFreeIds = new Set(boxFree);
+  // G_loc: the separate local structure (its shared rows the average's), or the average's rows with the box's values.
+  const local: TwoPhaseLocalModel = ls
+    ? { structure: ls.structure, parameters: localStructureParameters(args.parameters, ls.parameters, given), bindings: ls.bindings }
+    : { structure: args.structure, parameters: localModelParameters(args.parameters, given).map((p) => ({ ...p, fixed: SHARED_KINDS.has(p.kind) || !boxFreeIds.has(p.id) })), bindings: args.bindings };
+  const freesLocalRows = args.joint === true && args.localRows === "free";
+  const localFreeNotes = [
+    ...(freesLocalRows && !ls && !local.parameters.some((p) => !p.fixed && !p.expression)
+      ? [boxFree.length
+        // Named, but none can be freed: shared kinds follow the average's rows, a tied row its tie.
+        ? `\`local.free\` names only rows that are never freed (${boxFree.slice(0, 5).join(", ")}): the scale, instrument and correlated-motion rows stay the average's, and a tied row follows its tie. The joint fit held every local row.`
+        : "`localRows: \"free\"` without a `localStructure` frees the rows `local.free` names (the rows the box refined). None is named, so the joint fit held every local row."]
+      : []),
+    ...(args.local.free !== undefined && ls ? ["`local.free` applies without a `localStructure` (its rows' own `fixed` flags say which refine): it was ignored."] : []),
+    ...(args.local.free !== undefined && !ls && !freesLocalRows ? ["`local.free` applies to the joint fit with `localRows: \"free\"` only: it was ignored."] : []),
+  ];
   const avg = pdfCurves(args.structure, args.pattern, args.parameters, args.bindings, range);
-  const loc = pdfCurves(args.structure, args.pattern, localModelParameters(args.parameters, args.local.values), args.bindings, range);
+  const loc = pdfCurves(local.structure, args.pattern, local.parameters, local.bindings, range);
   const e = twoPhaseCorrelationLength(
     { x: avg.x, yObs: avg.yObs, yAvg: avg.yCalc, yLoc: loc.yCalc },
     { range, local: args.local.window, width: args.width ?? 5, step: args.step ?? XI_DEFAULT_STEP, ...(args.pattern.qmax !== undefined ? { qmax: args.pattern.qmax } : {}) },
   );
+  // The joint fit: the average's free rows, the length and a refined together, from the two-step's crossover.
+  // The joint fit from the two-step's crossover and from twice its length: the lower Rw wins, and ends that
+  // disagree (by more than two combined esds or 5 %) say the fit has more than one minimum near the start.
+  const jointOf = (form: "exp" | "sphere"): JointTwoPhaseFit | null => {
+    const start = e.fits?.[form];
+    if (!start) return null;
+    const length0 = start.unbounded || start.interval.hi === null ? start.interval.lo : start.length;
+    const fits = [length0, 2 * length0].map((length) => jointTwoPhaseFit(
+      { structure: args.structure, pattern: args.pattern, parameters: args.parameters, bindings: args.bindings },
+      local,
+      range,
+      { form, start: { length, amplitude: start.amplitude }, ...(args.localRows ? { localRows: args.localRows } : {}), ...(args.rho0 ? { rho0: args.rho0 } : {}) },
+    ));
+    const [a, b] = fits as [JointTwoPhaseFit, JointTwoPhaseFit];
+    const best = (Number.isFinite(b.rw) && b.rw < a.rw) ? b : a;
+    const spread = Math.abs(a.length - b.length);
+    const tolerance = Math.max(2 * Math.hypot(Number.isFinite(a.esd) ? a.esd : 0, Number.isFinite(b.esd) ? b.esd : 0), 0.05 * best.length);
+    if (!(spread <= tolerance)) {
+      return { ...best, warnings: [...best.warnings, `The joint fit depends on its start: from ${fmtR(length0)} and ${fmtR(2 * length0)} Å it ended at ${fmtR(a.length)} and ${fmtR(b.length)} Å (the lower Rw is kept). The local model may match the data poorly; read ξ with care.`] };
+    }
+    return best;
+  };
+  const joint = args.joint ? { exp: jointOf("exp"), sphere: jointOf("sphere") } : null;
+  const ignored = !args.joint && (args.localRows !== undefined || args.rho0 !== undefined) ? ["`localRows` and `rho0` apply to the joint fit only (`joint: true`): they were ignored."] : [];
   return {
     range,
     local: { min: args.local.window.min, max: args.local.window.max },
     exp: e.fits?.exp ?? null,
     sphere: e.fits?.sphere ?? null,
+    joint,
     rwAverage: e.rwAverage,
     gate: e.gate ? { fraction: e.gate.fraction, beta: e.gate.beta } : null,
     support: e.support,
@@ -1950,6 +2007,8 @@ export function fit_two_phase_correlation_length(args: {
         ...(qbroadRowOf(args.parameters) ? { qbroad: qbroadRowOf(args.parameters)! } : {}),
       }),
       ...e.warnings,
+      ...ignored,
+      ...localFreeNotes,
     ],
     interval: e.intervalNote,
   };

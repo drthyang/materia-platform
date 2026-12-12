@@ -1,0 +1,363 @@
+/**
+ * The joint two-phase fit (pdfTwoPhaseJoint.ts): its analytic Jacobian against
+ * finite differences of its own model, and the density hook. The known-answer
+ * checks are in xiBenchmark.test.ts.
+ */
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { build_pdf_model, fit_two_phase_correlation_length, parse_pdf_data, parse_structure } from "@/mcp/tools";
+import type { RefinementParameter } from "@/core/refinement/types";
+import { buildJointTwoPhaseProblem, droppedDirectionWarnings, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type JointTwoPhaseOptions } from "./pdfTwoPhaseJoint";
+import { B2_P4MM_CIF } from "@/testSupport/xiBenchmark";
+
+const text = readFileSync(new URL("./fixtures/xi-benchmark/xi10_clean.gr", import.meta.url), "utf8");
+const { pattern } = parse_pdf_data({ text, filename: "xi10_clean.gr" });
+const { structure } = parse_structure({ cif: B2_P4MM_CIF });
+const built = build_pdf_model({ structure, pattern });
+const RANGE = { min: 1.5, max: 12 };
+
+/** The average's rows: the benchmark's free set, Q_broad free too when asked (a shared row with a column through G_loc). */
+function averageRows(freeQbroad: boolean): RefinementParameter[] {
+  const free = new Set(["pdfScale", "cell_a", "cell_c", "B_Ni1", "B_Fe1", "pos_Fe1_0", ...(freeQbroad ? ["qbroad"] : [])]);
+  const value: Record<string, number> = { qdamp: 0.03, qbroad: 0.01, pos_Fe1_0: 0.02 };
+  return built.parameters.map((p) => ({ ...p, value: value[p.id] ?? p.value, initialValue: value[p.id] ?? p.value, fixed: !free.has(p.id) }));
+}
+
+/** A local model that differs from the average in its shift, an ADP and c (a separate structure as the problem sees it). */
+function localRows(avg: readonly RefinementParameter[]): RefinementParameter[] {
+  return localStructureParameters(avg, avg.map((p) => ({ ...p })), { pos_Fe1_0: 0.04, B_Fe1: 0.3, cell_c: 2.92 });
+}
+
+function check(form: "exp" | "sphere", opts: Partial<JointTwoPhaseOptions>, freeQbroad = false): void {
+  const avg = averageRows(freeQbroad);
+  const built2 = buildJointTwoPhaseProblem(
+    { structure, pattern, parameters: avg, bindings: built.bindings },
+    { structure, parameters: localRows(avg), bindings: built.bindings },
+    RANGE,
+    { form, start: { length: form === "exp" ? 6 : 20, amplitude: 1.4 }, ...opts },
+  );
+  const { problem } = built2;
+  const free = problem.parameters.filter((p) => !p.fixed);
+  const values: Record<string, number> = Object.fromEntries(problem.parameters.map((p) => [p.id, p.value]));
+  const columns = problem.analyticColumns!(free, free.map((p) => values[p.id]!));
+  // The length and a always have their own columns.
+  expect(columns[free.findIndex((p) => p.id === built2.lengthId)]).not.toBeNull();
+  expect(columns[free.findIndex((p) => p.id === built2.fractionId)]).not.toBeNull();
+  let checked = 0;
+  free.forEach((p, j) => {
+    const col = columns[j];
+    if (!col) return;
+    const h = 1e-5 * Math.max(Math.abs(values[p.id]!), 1e-2);
+    const up = problem.calculate({ ...values, [p.id]: values[p.id]! + h });
+    const down = problem.calculate({ ...values, [p.id]: values[p.id]! - h });
+    let num = 0, den = 0;
+    for (let i = 0; i < built2.problem.dataLength!; i++) {
+      const fd = (up[i]! - down[i]!) / (2 * h);
+      num += (col[i]! - fd) ** 2;
+      den += fd * fd;
+    }
+    expect(Math.sqrt(num / den), `${form} ${p.id}`).toBeLessThan(1e-4);
+    checked++;
+  });
+  expect(checked).toBeGreaterThanOrEqual(4);
+}
+
+describe("the joint fit's analytic Jacobian against finite differences", () => {
+  it.each(["exp", "sphere"] as const)("%s: the average's rows, the length and a; the local rows held", (form) => check(form, {}));
+  it.each(["exp", "sphere"] as const)("%s: with the local structure's rows free", (form) => check(form, { localRows: "free" }));
+  it("with a shared row free (Q_broad), whose column runs through G_loc too", () => check("exp", { localRows: "free" }, true));
+  it("with G_loc on the average's density (rows that move a density fall back to finite differences)", () => check("exp", { rho0: "average", localRows: "free" }));
+});
+
+describe("the density hook", () => {
+  it("moves G_loc's baseline onto the average's density, and nothing else", () => {
+    const avg = averageRows(false);
+    const a = avg.find((p) => p.id === "cell_a")!.value;
+    const c = avg.find((p) => p.id === "cell_c")!.value;
+    // The local cell 1 % longer in a: its own density is the average's over 1.01².
+    const local = localStructureParameters(avg, avg.map((p) => ({ ...p })), { cell_a: a * 1.01 });
+    const at = (rho0: "local" | "average"): Float64Array => {
+      const b = buildJointTwoPhaseProblem({ structure, pattern, parameters: avg, bindings: built.bindings }, { structure, parameters: local, bindings: built.bindings }, RANGE, { form: "exp", start: { length: 1e6, amplitude: 1 }, rho0 });
+      return b.problem.calculate(Object.fromEntries(b.problem.parameters.map((p) => [p.id, p.value])));
+    };
+    const own = at("local");
+    const shared = at("average");
+    const s = avg.find((p) => p.kind === "pdfScale")!.value;
+    const rhoAvg = 2 / (a * a * c);
+    const rhoLoc = rhoAvg / (1.01 * 1.01);
+    let worst = 0;
+    pattern.points.forEach((pt, i) => {
+      if (pt.r < RANGE.min || pt.r > RANGE.max) return;
+      const expected = Math.exp(-pt.r / 1e6) * -s * Math.exp(-0.5 * (0.03 * pt.r) ** 2) * 4 * Math.PI * pt.r * (rhoAvg - rhoLoc);
+      worst = Math.max(worst, Math.abs(shared[i]! - own[i]! - expected));
+    });
+    expect(worst).toBeLessThan(1e-10);
+  });
+});
+
+describe("the local structure's shared rows", () => {
+  it("are taken at the average's values, so the columns match finite differences when the local's Q_damp and δ differ", () => {
+    const avg = averageRows(false);
+    // A local with its own Q_damp and δ2, held: the joint fit must evaluate it at the average's.
+    const local = localRows(avg).map((p) => (p.kind === "qdamp" ? { ...p, value: 0.05 } : p.kind === "delta2" ? { ...p, value: 2 } : p));
+    const b = buildJointTwoPhaseProblem({ structure, pattern, parameters: avg, bindings: built.bindings }, { structure, parameters: local, bindings: built.bindings }, RANGE, { form: "exp", start: { length: 6, amplitude: 1.4 }, localRows: "free" });
+    const free = b.problem.parameters.filter((p) => !p.fixed);
+    const values: Record<string, number> = Object.fromEntries(b.problem.parameters.map((p) => [p.id, p.value]));
+    const columns = b.problem.analyticColumns!(free, free.map((p) => values[p.id]!));
+    free.forEach((p, j) => {
+      const col = columns[j];
+      if (!col || !p.id.startsWith(b.localPrefix)) return;
+      const h = 1e-5 * Math.max(Math.abs(values[p.id]!), 1e-2);
+      const up = b.problem.calculate({ ...values, [p.id]: values[p.id]! + h });
+      const down = b.problem.calculate({ ...values, [p.id]: values[p.id]! - h });
+      let num = 0, den = 0;
+      for (let i = 0; i < b.problem.dataLength!; i++) {
+        const fd = (up[i]! - down[i]!) / (2 * h);
+        num += (col[i]! - fd) ** 2;
+        den += fd * fd;
+      }
+      expect(Math.sqrt(num / den), p.id).toBeLessThan(1e-4);
+    });
+  });
+});
+
+describe("the joint fit's guards", () => {
+  const avg = averageRows(false);
+  const local = { structure, parameters: localRows(avg), bindings: built.bindings };
+  const model = { structure, pattern, parameters: avg, bindings: built.bindings };
+
+  it("starts the sphere's d inside the window, so γ cannot vanish over it", () => {
+    const f = jointTwoPhaseFit(model, local, RANGE, { form: "sphere", start: { length: 0.5, amplitude: 1 } });
+    expect(f.length).toBeGreaterThanOrEqual(RANGE.min + 1);
+    expect(typeof f.determined).toBe("boolean");
+    if (!f.determined) expect(f.warnings.join(" ")).toMatch(/do not determine/);
+  });
+
+  it("starts the length at or above its floor: a start below it is moved onto it, a held length is taken as given", () => {
+    const lengthAt = (form: "exp" | "sphere", opts: Partial<JointTwoPhaseOptions>) => {
+      const b = buildJointTwoPhaseProblem(model, local, RANGE, { form, start: { length: 1.2, amplitude: 1 }, ...opts });
+      return { row: b.problem.parameters.find((p) => p.id === b.lengthId)!, min: b.lengthMin };
+    };
+    const sphere = lengthAt("sphere", {});
+    expect(sphere.min).toBe(RANGE.min + 1);
+    expect(sphere.row.value).toBe(sphere.min);
+    expect(sphere.row.initialValue).toBe(sphere.min);
+    const exp = lengthAt("exp", { start: { length: 0.01, amplitude: 1 } });
+    expect(exp.row.value).toBe(exp.min);
+    expect(exp.min).toBeCloseTo(RANGE.min / 3, 12);
+    // A start inside the range is not moved, and a held length (a profile's point) is not either.
+    expect(lengthAt("sphere", { start: { length: 20, amplitude: 1 } }).row.value).toBe(20);
+    const held = lengthAt("sphere", { fixedLength: 1.2 }).row;
+    expect(held.value).toBe(1.2);
+    expect(held.fixed).toBe(true);
+  });
+
+  it("keeps a at 0 or above, and says so when it ends there", () => {
+    const f = jointTwoPhaseFit(model, local, RANGE, { form: "exp", start: { length: 6, amplitude: -5 } });
+    expect(f.amplitude).toBeGreaterThanOrEqual(0);
+    if (f.amplitude <= 1e-9) expect(f.warnings.join(" ")).toMatch(/a ran to 0/);
+  });
+});
+
+describe("`determined` is read where the fit ended, not along its path", () => {
+  const avg = averageRows(false);
+  const local = { structure, parameters: localRows(avg), bindings: built.bindings };
+  const model = { structure, pattern, parameters: avg, bindings: built.bindings };
+  /** The same fit started at its own end point: no earlier iteration can mark its length or a. */
+  const restarted = (f: JointTwoPhaseFit, form: "exp" | "sphere"): JointTwoPhaseFit => jointTwoPhaseFit(
+    { ...model, parameters: avg.map((p) => (f.average[p.id] !== undefined ? { ...p, value: f.average[p.id]!, initialValue: f.average[p.id]! } : p)) },
+    local,
+    RANGE,
+    { form, start: { length: f.length, amplitude: f.amplitude } },
+  );
+  /** A fit gives the verdict, esd and interval of a restart from its end point, which stays there (within a tenth of the esd). */
+  const sameVerdict = (f: JointTwoPhaseFit, form: "exp" | "sphere"): void => {
+    const again = restarted(f, form);
+    expect(Math.abs(again.length - f.length)).toBeLessThan(0.1 * again.esd);
+    expect(again.determined).toBe(true);
+    expect(f.determined).toBe(true);
+    expect(Number.isFinite(f.esd) && f.esd > 0).toBe(true);
+    expect(f.esd / again.esd).toBeCloseTo(1, 1);
+    expect(Number.isFinite(f.interval.lo) && Number.isFinite(f.interval.hi)).toBe(true);
+    expect(f.warnings.join(" ")).not.toMatch(/do not determine/);
+  };
+
+  it("from a = 0, where the length's column is 0 on the first iteration only", () => {
+    const f = jointTwoPhaseFit(model, local, RANGE, { form: "exp", start: { length: 6, amplitude: 0 } });
+    expect(f.amplitude).toBeGreaterThan(1e-3);
+    sameVerdict(f, "exp");
+  });
+
+  it("the sphere from a = 0", () => {
+    const f = jointTwoPhaseFit(model, local, RANGE, { form: "sphere", start: { length: 20, amplitude: 0 } });
+    expect(f.amplitude).toBeGreaterThan(1e-3);
+    sameVerdict(f, "sphere");
+  });
+
+  it("from a d below the window (the start is moved inside it; before that, γ was 0 over the window on the first iteration)", () => {
+    const f = jointTwoPhaseFit(model, local, RANGE, { form: "sphere", start: { length: 1.2, amplitude: 1 } });
+    expect(f.amplitude).toBeGreaterThan(1e-3);
+    sameVerdict(f, "sphere");
+  });
+
+  it("still says so when the end point does not hold them: a local model that is the average's", () => {
+    // Only the scale free, and the local model the average's own rows: G_loc − G_avg is 0 at every step, so
+    // neither the length nor a is in the model where the fit ends.
+    const scaleOnly = avg.map((p) => ({ ...p, fixed: p.kind !== "pdfScale" }));
+    const same = { structure, parameters: localStructureParameters(scaleOnly, scaleOnly.map((p) => ({ ...p }))), bindings: built.bindings };
+    const f = jointTwoPhaseFit({ ...model, parameters: scaleOnly }, same, RANGE, { form: "exp", start: { length: 6, amplitude: 1 } });
+    expect(f.determined).toBe(false);
+    expect(Number.isNaN(f.esd)).toBe(true);
+    expect(f.warnings.join(" ")).toMatch(/do not determine/);
+  });
+});
+
+describe("local rows the data cannot tell apart", () => {
+  it("names both z positions freed in the polar local model, and keeps the length's esd: a translation is not in ξ", () => {
+    const avg = averageRows(false);
+    // P4mm is polar along z: Ni and Fe shifted together along z is the same structure, an exact null direction.
+    const boxFree = new Set(["pos_Ni1_0", "pos_Fe1_0", "B_Fe1", "cell_c"]);
+    const local = { structure, parameters: localRows(avg).map((p) => ({ ...p, fixed: !boxFree.has(p.id) })), bindings: built.bindings };
+    const f = jointTwoPhaseFit({ structure, pattern, parameters: avg, bindings: built.bindings }, local, RANGE, { form: "exp", start: { length: 6, amplitude: 1.4 }, localRows: "free" });
+    expect(Object.keys(f.local!).sort()).toEqual([...boxFree].sort());
+    const label = (id: string): string => `local ${avg.find((p) => p.id === id)!.label}`;
+    const note = f.warnings.find((w) => /do not determine these rows/.test(w));
+    expect(note).toBeDefined();
+    expect(note).toContain(label("pos_Ni1_0"));
+    expect(note).toContain(label("pos_Fe1_0"));
+    expect(note).not.toContain(label("B_Fe1"));
+    expect(note).not.toContain(label("cell_c"));
+    // The length and a are not in that direction: determined, with an esd.
+    expect(f.determined).toBe(true);
+    expect(Number.isFinite(f.esd) && f.esd > 0).toBe(true);
+    expect(f.warnings.join(" ")).not.toMatch(/do not determine the length/);
+  });
+
+  it("says nothing of the kind when one position holds the origin", () => {
+    const avg = averageRows(false);
+    const boxFree = new Set(["pos_Fe1_0", "B_Fe1", "cell_c"]);
+    const local = { structure, parameters: localRows(avg).map((p) => ({ ...p, fixed: !boxFree.has(p.id) })), bindings: built.bindings };
+    const f = jointTwoPhaseFit({ structure, pattern, parameters: avg, bindings: built.bindings }, local, RANGE, { form: "exp", start: { length: 6, amplitude: 1.4 }, localRows: "free" });
+    expect(f.warnings.join(" ")).not.toMatch(/do not determine these rows/);
+  });
+});
+
+describe("the warnings on the directions the final covariance dropped", () => {
+  const avg = averageRows(false);
+  const b = buildJointTwoPhaseProblem({ structure, pattern, parameters: avg, bindings: built.bindings }, { structure, parameters: localRows(avg), bindings: built.bindings }, RANGE, { form: "exp", start: { length: 6, amplitude: 1 } });
+  const L = b.lengthId, A = b.fractionId;
+  const label = (id: string): string => `<${id}>`;
+
+  it("names the rows that make up the direction when the length and a have only a small part in it, and does not say the crossover vanishes", () => {
+    // The average's two cell lengths of a nearly cubic cell trading off, the length and a far below a tenth: the
+    // length is undetermined all the same, and the cause is the cell.
+    const w = droppedDirectionWarnings("exp", [{ cell_a: 0.7, cell_c: -0.7, B_Fe1: 0.05, [L]: -0.004, [A]: -0.009 }], label);
+    expect(w).toHaveLength(1);
+    expect(w[0]).toMatch(/do not determine the length ξ or the amplitude a:/);
+    expect(w[0]).toContain("<cell_a>, <cell_c>");
+    expect(w[0]).toMatch(/the length and the amplitude a have a small part in it/);
+    expect(w[0]).toMatch(/ξ is not determined/);
+    expect(w[0]).not.toContain("<B_Fe1>");
+    expect(w[0]).not.toMatch(/crossover vanishes/);
+    // Only a in it, the sphere's name.
+    const onlyA = droppedDirectionWarnings("sphere", [{ cell_a: 0.7, cell_c: -0.7, [A]: 0.02 }], label);
+    expect(onlyA[0]).toMatch(/do not determine the diameter d or the amplitude a:/);
+    expect(onlyA[0]).toMatch(/, and the amplitude a has a small part in it/);
+  });
+
+  it("says the crossover vanishes when the direction is the length's or a's own", () => {
+    for (const d of [{ [L]: 1 }, { [A]: 1 }, { [L]: 0.6, [A]: -0.8 }, { [L]: 0.11, cell_a: 0.99 }]) {
+      const w = droppedDirectionWarnings("exp", [d], label);
+      expect(w).toHaveLength(1);
+      expect(w[0]).toMatch(/do not determine the length ξ or the amplitude a: the fit holds them in a direction it cannot resolve \(the crossover vanishes over the window\)/);
+    }
+  });
+
+  it("names the rows of a direction that holds neither, and gives each kind of direction its own line", () => {
+    const apart = { "local:pos_Ni1_0": -0.707, "local:pos_Fe1_0": -0.707 };
+    const w = droppedDirectionWarnings("exp", [apart], label);
+    expect(w).toHaveLength(1);
+    expect(w[0]).toMatch(/do not determine these rows where the fit ended: <local:pos_Ni1_0>, <local:pos_Fe1_0>\./);
+    expect(w[0]).toMatch(/The length and the amplitude a are not in that direction/);
+    expect(droppedDirectionWarnings("exp", [apart, { [L]: 1 }, { cell_a: 0.7, cell_c: -0.7, [L]: 0.01 }], label)).toHaveLength(3);
+    expect(droppedDirectionWarnings("exp", [], label)).toEqual([]);
+  });
+});
+
+describe("MCP's fit_two_phase_correlation_length with the joint fit", () => {
+  // The B2 fixture, its P4mm rows as the average, a separate P4mm local structure with the box's values.
+  const avg = averageRows(false);
+  const args = {
+    structure, pattern, parameters: avg, bindings: built.bindings,
+    local: { values: { pos_Fe1_0: 0.04, B_Fe1: 0.3, cell_c: 2.92 }, window: { min: 1.5, max: 6.5 } },
+    localStructure: { structure, parameters: avg.map((p) => ({ ...p })), bindings: built.bindings },
+    range: RANGE,
+  };
+
+  it("refines both forms jointly, each from two starts, with its interval, a ≥ 0 and the average's joint rows", () => {
+    const out = fit_two_phase_correlation_length({ ...args, joint: true });
+    expect(out.joint).not.toBeNull();
+    for (const form of ["exp", "sphere"] as const) {
+      const j = out.joint![form];
+      expect(j, form).not.toBeNull();
+      expect(j!.form).toBe(form);
+      expect(j!.amplitude).toBeGreaterThanOrEqual(0);
+      expect(Object.keys(j!.average).sort()).toEqual(avg.filter((p) => !p.fixed).map((p) => p.id).sort());
+      if (j!.determined) {
+        expect(j!.interval.lo).toBeLessThanOrEqual(j!.length);
+        expect(j!.interval.hi).toBeGreaterThanOrEqual(j!.length);
+      }
+    }
+    expect(out.joint!.sphere!.length).toBeGreaterThanOrEqual(RANGE.min + 1);
+  });
+
+  it("refines the local structure's rows too with localRows \"free\"", () => {
+    const out = fit_two_phase_correlation_length({ ...args, joint: true, localRows: "free" });
+    const local = out.joint!.exp!.local!;
+    expect(Object.keys(local).sort()).toEqual(avg.filter((p) => !p.fixed && p.kind !== "pdfScale").map((p) => p.id).sort());
+  });
+
+  it("warns that localRows and rho0 need the joint fit, and returns joint: null without it", () => {
+    const out = fit_two_phase_correlation_length({ ...args, localRows: "free", rho0: "average" });
+    expect(out.joint).toBeNull();
+    expect(out.warnings.join(" ")).toMatch(/apply to the joint fit only/);
+  });
+});
+
+describe("MCP's joint fit with the same rows: the local rows `localRows: \"free\"` frees", () => {
+  const avg = averageRows(false);
+  // refine_pdf_boxcar's evolution at one box names EVERY row, the held ones too (occupancies, the instrument's):
+  // here the average's values, with the three the box moved.
+  const evolution: Record<string, number> = { ...Object.fromEntries(avg.map((p) => [p.id, p.value])), pos_Fe1_0: 0.04, B_Fe1: 0.3, cell_c: 2.92 };
+  const window = { min: 1.5, max: 6.5 };
+  const args = { structure, pattern, parameters: avg, bindings: built.bindings, range: RANGE, joint: true, localRows: "free" as const };
+
+  it("frees the rows `local.free` names and no other, with the full evolution map as `local.values`", () => {
+    expect(Object.keys(evolution).length).toBeGreaterThan(avg.filter((p) => !p.fixed).length);
+    // The box's free rows as a client has them: its scale among them, which stays the average's.
+    const out = fit_two_phase_correlation_length({ ...args, local: { values: evolution, free: ["pdfScale", "cell_c", "B_Fe1", "pos_Fe1_0"], window } });
+    for (const form of ["exp", "sphere"] as const) expect(Object.keys(out.joint![form]!.local!).sort(), form).toEqual(["B_Fe1", "cell_c", "pos_Fe1_0"]);
+    expect(out.warnings.join(" ")).not.toMatch(/local\.free|held every local row/);
+  });
+
+  it("frees none without `local.free`, and says so: the map does not say which rows the box refined", () => {
+    const out = fit_two_phase_correlation_length({ ...args, local: { values: evolution, window } });
+    for (const form of ["exp", "sphere"] as const) expect(out.joint![form]!.local, form).toBeUndefined();
+    expect(out.warnings.join(" ")).toMatch(/None is named, so the joint fit held every local row/);
+  });
+
+  it("frees none when `local.free` names only shared rows, and says they are never freed (not that none is named)", () => {
+    const out = fit_two_phase_correlation_length({ ...args, local: { values: evolution, free: ["qdamp", "pdfScale"], window } });
+    for (const form of ["exp", "sphere"] as const) expect(out.joint![form]!.local, form).toBeUndefined();
+    const text = out.warnings.join(" ");
+    expect(text).toMatch(/`local\.free` names only rows that are never freed \(qdamp, pdfScale\)/);
+    expect(text).toMatch(/held every local row/);
+    expect(text).not.toMatch(/None is named/);
+  });
+
+  it("refuses a `local.free` id that is not a row, and says when `local.free` is not used", () => {
+    expect(() => fit_two_phase_correlation_length({ ...args, local: { values: evolution, free: ["nope"], window } })).toThrow(/local\.free: nope is not a row/);
+    const twoStep = fit_two_phase_correlation_length({ structure, pattern, parameters: avg, bindings: built.bindings, range: RANGE, local: { values: evolution, free: ["cell_c"], window } });
+    expect(twoStep.warnings.join(" ")).toMatch(/`local\.free` applies to the joint fit/);
+  });
+});
