@@ -153,8 +153,14 @@ Each profile took 249–301 s (about 9 refits at fixed ξ); the esd comes with t
 
 On these data the profile is quadratic. Its intervals match ±esd and
 ±1.96 esd to within about 0.05 Å, and both give the same verdict on every file.
-Coverage here is set by the joint fit's remaining bias, not by how the
-interval is drawn.
+
+That agreement is not a calibration. Both scale Δχ² the same way, by the best
+fit's residual variance and N_ind/N, so they can agree and still be too narrow
+or too wide together. It shows only that a quadratic esd is enough here, so
+the profile's cost buys nothing. Whether either interval is right is what the
+coverage in the tables measures: 63 % / 91 % with the local rows freed. Where
+coverage falls short, it is set by the joint fit's remaining bias, not by how
+the interval is drawn.
 
 ## Questions for the user
 
@@ -162,9 +168,9 @@ interval is drawn.
   - Today it is the curvature esd × √(N/N_ind), quoted as ±1σ and ±1.96σ.
   - **Measured:** it matches a profile likelihood to within about 0.05 Å on
     the subset, at none of the profile's cost (about 9 refits, 250–300 s per
-    fit).
-  - With the local rows freed it holds the truth 63 % and 91 % of the time
-    (nominal 68 % and 95 %).
+    fit). The two share one normalization, so the match shows only that the
+    profile is quadratic. The evidence for the interval is its coverage:
+    63 % and 91 % with the local rows freed (nominal 68 % and 95 %).
   - The literature follow-up recommends the profile, with the esd as a check
     only.
   - **Recommendation from the data:** keep the esd interval, and keep the
