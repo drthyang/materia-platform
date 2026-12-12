@@ -228,6 +228,34 @@ release fixes bugs.
 
 ### Fixed
 
+- **An image more than four cells away has a site-symmetry code its readers
+  can use (THY-129).** A CIF's code "k_lmn" holds a translation of −5 … +4
+  cells as one digit each. An atom listed cells away from its neighbour
+  overflowed it ("1_1155"):
+  - a metal's centroid angles and the hydrogen bonds threw;
+  - covalentBonds took such a bond for one within the asymmetric unit, and
+    found rings that are not there (five in a benzene listed three cells up
+    in P-1).
+
+  Beyond −5 … +4, the code now writes each translation + 5 in full
+  ("1_11_5_5"). Every reader takes both forms, and refuses anything else
+  rather than read it as the atom as listed. Codes within −5 … +4 are
+  unchanged.
+
+- **The geometry tools find every neighbour in a short or skewed cell.** Bond
+  lengths, coordination shells and bond-valence sums searched ±1 cell around
+  positions wrapped into the cell. That is enough only while the cutoff spans
+  less than a cell along every axis. A 3.5 Å shell in a cell 3 Å across, such
+  as the layered hexagonal a = 3 Å cell or a short monoclinic or triclinic
+  axis, lost neighbours: about one general site in ten got a wrong count and a
+  low sum. Metal–ring centroid contacts searched ±1 cell about the cell, so a
+  metal listed cells away from its ring lost the contact. The nearest pair a
+  restraint names, the riding hydrogens' neighbours and the bond-stretch
+  ranking's bonds searched ±1 cell about the nearest image, which misses in a
+  non-reduced cell. Each search now tiles as far as the exact bound
+  |a*|·cutoff needs, never less than ±1. Every structure where ±1 was already
+  enough is searched exactly as before.
+
 - **The PDF pair search finds every pair in a cell that is long along one
   axis (THY-126).** The search tiled ⌈|a*|·(rMax + body diagonal)⌉ cells
   along each axis. That falls short when a structure's atoms spread over more

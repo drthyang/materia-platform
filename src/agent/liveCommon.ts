@@ -126,10 +126,14 @@ export function uniqueBonds(structure: StructureModel, input: Input, bondGeometr
   return { shortest: geo.shortest, bonds };
 }
 
-/** A bond read from its far end: `to` first, its image code (the CIF's site symmetry of the far atom) inverted. */
+/**
+ * A bond read from its far end: `to` first, its image code (the CIF's site symmetry of the far atom) inverted. A code
+ * that cannot be inverted leaves the bond as it is, rather than read it as the atom as listed.
+ */
 function reversed<B extends { from?: string; to?: string; distance: number; image?: string }>(phase: StructureModel, b: B): B {
   const { image, ...rest } = b;
   const back = image ? inverseImage(phase, image) : undefined;
+  if (image && back === undefined) return b;
   return { ...rest, from: b.to, to: b.from, ...(back && back !== "1_555" ? { image: back } : {}) } as B;
 }
 

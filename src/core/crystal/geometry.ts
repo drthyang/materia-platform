@@ -5,7 +5,7 @@
 
 import type { AtomSite, StructureModel } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
-import { fractionalToCartesian } from "@/core/crystal/unitCell";
+import { fractionalReach, fractionalToCartesian } from "@/core/crystal/unitCell";
 import { almostEqualFractional, applyOperation } from "@/core/crystal/symmetry";
 import { wrapFractional, sub, norm } from "@/core/math/vec3";
 import { symmetricEigenDecomposition } from "@/core/math/linalg";
@@ -22,6 +22,39 @@ export interface BondLength {
    */
   readonly image?: string;
 }
+
+/**
+ * The site-symmetry code of an image: operation `op` (0-based in the space
+ * group's list) then the lattice translation n (THY-129). Within −5 … +4
+ * cells it is the CIF's code, each translation + 5 as one digit ("3_564" for
+ * operation 3 moved by (0, +1, −1)). Beyond, a digit cannot hold it, and each
+ * translation + 5 is written in full, underscore-separated ("1_11_5_5" for
+ * (+6, 0, 0)), so that every image can be named and read back.
+ */
+export function imageCode(op: number, n: readonly number[]): string {
+  const digits = [0, 1, 2].map((i) => 5 + Math.round(n[i]!));
+  return digits.every((v) => v >= 0 && v <= 9) ? `${op + 1}_${digits.join("")}` : `${op + 1}_${digits.join("_")}`;
+}
+
+/**
+ * An image code read back: the operation (0-based) and the translation. Null
+ * for anything that is not a code in either form, so that a reader refuses
+ * it rather than takes it for the atom as listed.
+ */
+export function parseImageCode(code: string): { op: number; n: [number, number, number] } | null {
+  const m = /^([1-9]\d*)_(?:(\d)(\d)(\d)|(-?\d+)_(-?\d+)_(-?\d+))$/.exec(code);
+  if (!m) return null;
+  const digits = m[2] !== undefined ? [m[2], m[3], m[4]] : [m[5], m[6], m[7]];
+  return { op: Number(m[1]) - 1, n: digits.map((d) => Number(d) - 5) as [number, number, number] };
+}
+
+/**
+ * x moved by a translation read from a code, added as the code's digit and
+ * then − 5 (x + (n + 5) − 5, not x + n). Every reader placed an image so before
+ * the codes reached past ±4, and floating-point addition is not associative,
+ * so every image is placed bit for bit as before.
+ */
+const shifted = (x: number, n: number): number => x + (n + 5) - 5;
 
 /**
  * Nearest-neighbour bond lengths (Å) up to `cutoff`, between each asymmetric
@@ -45,6 +78,7 @@ export function bondLengths(model: StructureModel, cutoff = 3.2): BondLength[] {
   }
 
   const bonds: BondLength[] = [];
+  const [na, nb, nc] = wrappedImageCounts(model, cutoff);
   for (const site of model.sites) {
     const originFrac = wrapFractional(site.position);
     const originCart = fractionalToCartesian(model.cell, originFrac);
@@ -53,15 +87,15 @@ export function bondLengths(model: StructureModel, cutoff = 3.2): BondLength[] {
     for (const atom of atoms) {
       // Two alternatives of one disorder are never present together: no distance between them is a bond.
       if (alternatives(site, atom.site)) continue;
-      for (let da = -1; da <= 1; da++) {
-        for (let db = -1; db <= 1; db++) {
-          for (let dc = -1; dc <= 1; dc++) {
+      for (let da = -na; da <= na; da++) {
+        for (let db = -nb; db <= nb; db++) {
+          for (let dc = -nc; dc <= nc; dc++) {
             const frac: Vec3 = [atom.frac[0] + da, atom.frac[1] + db, atom.frac[2] + dc];
             const cart = fractionalToCartesian(model.cell, frac);
             const dist = norm(sub(cart, originCart));
             if (dist > 1e-3 && dist <= cutoff) {
               const n = [0, 1, 2].map((i) => Math.round(atom.wrap[i]! + [da, db, dc][i]! - fromWrap[i]!));
-              const code = `${atom.op + 1}_${n.map((v) => 5 + v).join("")}`;
+              const code = imageCode(atom.op, n);
               bonds.push({ from: site.label, to: atom.label, distance: dist, ...(code !== "1_555" ? { image: code } : {}) });
             }
           }
@@ -79,6 +113,37 @@ export function bondLengths(model: StructureModel, cutoff = 3.2): BondLength[] {
     }
   }
   return unique;
+}
+
+/**
+ * How many cells a search around wrapped positions tiles along each axis:
+ * translations −n_k … n_k.
+ *
+ * With the origin o and the atom x both wrapped into [0, 1), an image x + n
+ * within `cutoff` has |x_k + n_k − o_k| ≤ r_k = |a*_k|·cutoff, so
+ * |n_k| < 1 + r_k and |n_k| ≤ ⌈r_k⌉ holds every one. The searches tiled ±1,
+ * which is enough only while r_k ≤ 1: a 3.5 Å shell in a cell 3 Å across
+ * (r = 1.35 in the layered hexagonal a = 3 Å) lost neighbours. ±1 is kept
+ * wherever it is enough, so those structures are searched exactly as before.
+ */
+export function wrappedImageCounts(model: StructureModel, cutoff: number): [number, number, number] {
+  return fractionalReach(model.cell, cutoff).map((r) => Math.max(1, Math.ceil(r))) as [number, number, number];
+}
+
+/**
+ * How many cells a search tiles along each axis around the lattice image
+ * nearest to a point, its coordinates' difference rounded away: translations
+ * −n_k … n_k about it.
+ *
+ * The rounded difference is at most ½ along each axis, so an image within
+ * `reach` lies within r_k + ½ cells of it, r_k = |a*_k|·reach. ±1 is enough
+ * in a reduced cell; a cell whose shortest lattice vector is not among the
+ * 26 around the origin (a non-reduced cell, a = 6, b = 3.23 Å, γ = 158°)
+ * needs more. ±1 is kept wherever it is enough, so those structures are
+ * searched exactly as before.
+ */
+export function roundedImageCounts(model: StructureModel, reach: number): [number, number, number] {
+  return fractionalReach(model.cell, reach).map((r) => Math.max(1, Math.floor(r + 0.5 + 1e-9))) as [number, number, number];
 }
 
 /**
@@ -132,8 +197,10 @@ export function covalentBonds(model: StructureModel): BondLength[] {
     const [from, to] = flipped ? [b.to, b.from] : [b.from, b.to];
     const key = `${from}–${to}@${b.distance.toFixed(4)}`;
     if (seen.has(key)) continue;
-    seen.add(key);
     const image = flipped ? (b.image ? inverseImage(model, b.image) : undefined) : b.image;
+    // An image that cannot be inverted is not taken for the atom as listed: the bond is left to its own end's search.
+    if (flipped && b.image && image === undefined) continue;
+    seen.add(key);
     out.push({ from, to, distance: b.distance, ...(image && image !== "1_555" ? { image } : {}) });
   }
   return out.sort((x, y) => order.get(x.from)! - order.get(y.from)! || x.distance - y.distance);
@@ -145,12 +212,12 @@ export function covalentBonds(model: StructureModel): BondLength[] {
  * sits at d from B. The inverse operation is looked up in the group's list.
  */
 export function inverseImage(model: StructureModel, code: string): string | undefined {
-  const m = /^(\d+)_(\d)(\d)(\d)$/.exec(code);
-  if (!m) return undefined;
+  const parsed = parseImageCode(code);
+  if (!parsed) return undefined;
   const ops = model.spaceGroup.operations;
-  const op = ops[Number(m[1]) - 1];
+  const op = ops[parsed.op];
   if (!op) return undefined;
-  const t = [0, 1, 2].map((i) => op.translation[i]! + Number(m[i + 2]) - 5);
+  const t = [0, 1, 2].map((i) => shifted(op.translation[i]!, parsed.n[i]!));
   const R = op.rotation;
   // R⁻¹ of an integer rotation: an operation whose rotation times R is the identity, with the translation
   // −R⁻¹(t + n) up to a whole lattice vector (in a centred group, one of the centred copies).
@@ -160,7 +227,7 @@ export function inverseImage(model: StructureModel, code: string): string | unde
     if (!isInverse(inv)) continue;
     const target = [0, 1, 2].map((i) => -inv.rotation[i]!.reduce((s, r, j) => s + r * t[j]!, 0));
     const n = target.map((v, i) => Math.round(v - inv.translation[i]!));
-    if (target.every((v, i) => Math.abs(v - inv.translation[i]! - n[i]!) < 1e-6)) return `${k + 1}_${n.map((v) => 5 + v).join("")}`;
+    if (target.every((v, i) => Math.abs(v - inv.translation[i]! - n[i]!) < 1e-6)) return imageCode(k, n);
   }
   return undefined;
 }
@@ -219,11 +286,12 @@ export function hydrogenBonds(model: StructureModel): HydrogenBond[] {
       if (!acceptor || !ACCEPTORS.has(plain(acceptor.element))) continue;
       if (b.to === donor.label && !b.image) continue;
       if (b.distance >= (VDW.H ?? 1.2) + (VDW[plain(acceptor.element)] ?? 1.6)) continue;
-      // The acceptor's image, from its code: operation k applied, then the lattice translation.
-      const code = /^(\d+)_(\d)(\d)(\d)$/.exec(b.image ?? "1_555")!;
-      const op = model.spaceGroup.operations[Number(code[1]) - 1]!;
+      // The acceptor's image, from its code: operation k applied, then the lattice translation. A code that cannot be read names no acceptor.
+      const code = parseImageCode(b.image ?? "1_555");
+      const op = code ? model.spaceGroup.operations[code.op] : undefined;
+      if (!code || !op) continue;
       const raw = applyOperation(op, acceptor.position);
-      const ap = m([raw[0] + Number(code[2]) - 5, raw[1] + Number(code[3]) - 5, raw[2] + Number(code[4]) - 5]);
+      const ap = m([shifted(raw[0], code.n[0]), shifted(raw[1], code.n[1]), shifted(raw[2], code.n[2])]);
       const u = sub(dp, hp);
       const v = sub(ap, hp);
       const angle = (Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (norm(u) * norm(v))))) * 180) / Math.PI;
@@ -259,7 +327,8 @@ export interface CentroidContact {
  * The planar five- and six-membered rings of a molecular structure: cycles of
  * non-hydrogen atoms bonded within the asymmetric unit as listed, kept when
  * no atom lies more than 0.1 Å from their least-squares plane (an aromatic
- * ring, a Cp; not a cyclohexane chair or a cage).
+ * ring, a Cp; not a cyclohexane chair or a cage). A ring whose atoms are
+ * listed in different cells, closed only through an image, is not found.
  */
 export function planarRings(model: StructureModel): Ring[] {
   const index = new Map(model.sites.map((site, i) => [site.label, i]));
@@ -317,17 +386,22 @@ export function centroidContacts(model: StructureModel, rings: readonly Ring[]):
   const site = new Map(model.sites.map((x) => [x.label, x]));
   const out: CentroidContact[] = [];
   for (const ring of rings) {
-    // Every image of the centroid around the cell, with its code.
-    const images: { frac: Vec3; code: string }[] = [];
-    model.spaceGroup.operations.forEach((op, k) => {
-      const raw = applyOperation(op, ring.centroid);
-      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
-        images.push({ frac: [raw[0] + a, raw[1] + b, raw[2] + c], code: `${k + 1}_${5 + a}${5 + b}${5 + c}` });
-      }
-    });
-    const reach = (x: AtomSite, limit: number): { image: (typeof images)[number]; distance: number }[] => {
+    // Every image of the centroid within `limit` of an atom as it is listed, with its code: each operation's image is
+    // tiled about the lattice image nearest the atom, so an atom listed cells away from the ring still finds it.
+    const reach = (x: AtomSite, limit: number): { image: { frac: Vec3; code: string }; distance: number }[] => {
       const p = fractionalToCartesian(model.cell, x.position);
-      return images.map((image) => ({ image, distance: norm(sub(fractionalToCartesian(model.cell, image.frac), p)) })).filter((x2) => x2.distance <= limit);
+      const [na, nb, nc] = roundedImageCounts(model, limit);
+      const found: { image: { frac: Vec3; code: string }; distance: number }[] = [];
+      model.spaceGroup.operations.forEach((op, k) => {
+        const raw = applyOperation(op, ring.centroid);
+        const [ba, bb, bc] = [0, 1, 2].map((i) => Math.round(x.position[i]! - raw[i]!));
+        for (let a = ba! - na; a <= ba! + na; a++) for (let b = bb! - nb; b <= bb! + nb; b++) for (let c = bc! - nc; c <= bc! + nc; c++) {
+          const image = { frac: [raw[0] + a, raw[1] + b, raw[2] + c] as Vec3, code: imageCode(k, [a, b, c]) };
+          const distance = norm(sub(fractionalToCartesian(model.cell, image.frac), p));
+          if (distance <= limit) found.push({ image, distance });
+        }
+      });
+      return found;
     };
     for (const m of metals) {
       for (const { image, distance } of reach(m, 3.6)) out.push({ atom: m.label, ring: ring.label, ...(image.code !== "1_555" ? { image: image.code } : {}), distance });
@@ -350,11 +424,13 @@ export function centroidContacts(model: StructureModel, rings: readonly Ring[]):
   return out.sort((a, b) => a.distance - b.distance);
 }
 
-/** The centroid image a contact names, fractional. */
-function centroidImage(model: StructureModel, ring: Ring, code: string | undefined): Vec3 {
-  const m = /^(\d+)_(\d)(\d)(\d)$/.exec(code ?? "1_555")!;
-  const raw = applyOperation(model.spaceGroup.operations[Number(m[1]) - 1]!, ring.centroid);
-  return [raw[0] + Number(m[2]) - 5, raw[1] + Number(m[3]) - 5, raw[2] + Number(m[4]) - 5];
+/** The centroid image a contact names, fractional; null when its code cannot be read. */
+function centroidImage(model: StructureModel, ring: Ring, code: string | undefined): Vec3 | null {
+  const parsed = parseImageCode(code ?? "1_555");
+  const op = parsed ? model.spaceGroup.operations[parsed.op] : undefined;
+  if (!parsed || !op) return null;
+  const raw = applyOperation(op, ring.centroid);
+  return [shifted(raw[0], parsed.n[0]), shifted(raw[1], parsed.n[1]), shifted(raw[2], parsed.n[2])];
 }
 
 /** The angle Cg–M–Cg′ at a metal between its two nearest centroids (a sandwich's bend, 180° when linear), each with its image code. */
@@ -366,7 +442,10 @@ export function metalCentroidAngles(model: StructureModel, rings: readonly Ring[
     const two = contacts.filter((c) => c.atom === atom && c.donor === undefined).slice(0, 2);
     if (two.length < 2) continue;
     const p = fractionalToCartesian(model.cell, site.get(atom)!.position);
-    const [u, v] = two.map((c) => sub(fractionalToCartesian(model.cell, centroidImage(model, byRing.get(c.ring)!, c.image)), p)) as [Vec3, Vec3];
+    // A contact whose centroid cannot be placed gives no angle.
+    const at = two.map((c) => centroidImage(model, byRing.get(c.ring)!, c.image));
+    if (at.some((x) => x === null)) continue;
+    const [u, v] = at.map((x) => sub(fractionalToCartesian(model.cell, x!), p)) as [Vec3, Vec3];
     const angle = (Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (norm(u) * norm(v))))) * 180) / Math.PI;
     out.push({ atom, a: two[0]!, b: two[1]!, angle });
   }
@@ -452,15 +531,16 @@ export function coordinationShells(model: StructureModel, cutoff = 3.5): Coordin
   }
   const anions = atoms.some((a) => ANION_ELEMENTS.has(a.element));
   const out: CoordinationShell[] = [];
+  const [na, nb, nc] = wrappedImageCounts(model, cutoff);
   for (const site of model.sites) {
     if (anions && ANION_ELEMENTS.has(site.element)) continue;
     const origin = fractionalToCartesian(model.cell, wrapFractional(site.position));
     const found: { to: string; distance: number; image: string }[] = [];
     for (const atom of atoms) {
       if (anions && !ANION_ELEMENTS.has(atom.element)) continue;
-      for (let da = -1; da <= 1; da++) {
-        for (let db = -1; db <= 1; db++) {
-          for (let dc = -1; dc <= 1; dc++) {
+      for (let da = -na; da <= na; da++) {
+        for (let db = -nb; db <= nb; db++) {
+          for (let dc = -nc; dc <= nc; dc++) {
             const d = norm(sub(fractionalToCartesian(model.cell, [atom.frac[0] + da, atom.frac[1] + db, atom.frac[2] + dc]), origin));
             if (d > 0.5 && d <= cutoff) found.push({ to: atom.label, distance: d, image: `${atom.label}#${atom.op + 1}:${[da + atom.wrap[0], db + atom.wrap[1], dc + atom.wrap[2]].map(Math.round).join(",")}` });
           }
