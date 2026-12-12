@@ -20,7 +20,7 @@ import type { PdfPattern } from "@/core/diffraction/types";
 import { isMagneticModelParameterKind, type ParameterBinding, type RefinementOptions, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
 import { yCalcOfResult } from "@/core/refinement/engine";
 import { CANCELLED, type ComputeClient } from "@/workers/computeClient";
-import { withTieValues } from "@/core/refinement/constraints";
+import { resolveTies, withTieValues } from "@/core/refinement/constraints";
 import { siteSumConstraints, siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
 import {
   buildMultiPhasePdfSpec, buildPdfSpec, correlatedMotionConflict, multiPhasePdfCurves, optimalPdfScale, pdfCurves, pdfPhaseBindingsFor, zeroAdpWarning,
@@ -1574,10 +1574,22 @@ function fingerprint(s: string): string {
 const rowShape = (rows: readonly RefinementParameter[]) => rows.map((p) => [p.id, p.fixed, p.expression ?? null, p.min ?? null, p.max ?? null, p.linear ?? false]);
 
 /**
+ * A structure as a fit computes it: its rows (ties resolved) applied over it.
+ * What the rows set replaces whatever the structure held there (an ADP switch
+ * seeds the structure from the refined ADPs, a reopened project does not), so
+ * this, not the raw structure, is what a fingerprint must see.
+ */
+function effectiveStructure(structure: StructureModel, rows: readonly RefinementParameter[], bindings: readonly ParameterBinding[]): StructureModel {
+  return applyParameters(structure, bindings, resolveTies(rows, valuesOf(rows))).model;
+}
+
+/**
  * What a joint fit runs on: every row's value of the average and of the local
  * model as the core takes it, which are free, the local model's window, and
  * fingerprints of the rest the fit reads that the app can change without
- * clearing the result (structures, ties, bounds, bindings, restraints).
+ * clearing the result (the effective structures, ties, bounds, bindings,
+ * restraints). Bounds come from the spec on every route (the panel and the
+ * Agent set none), so a reopened page has the same ones.
  */
 function jointBasis(m: PdfPageModel, lm: NonNullable<ReturnType<typeof localModelOf>>): PdfJointXi["basis"] {
   const freeOf = (rows: readonly RefinementParameter[]): string[] => rows.filter((p) => !p.fixed && !p.expression).map((p) => p.id);
@@ -1588,8 +1600,8 @@ function jointBasis(m: PdfPageModel, lm: NonNullable<ReturnType<typeof localMode
     averageFree: freeOf(m.params),
     localFree: freeOf(lm.model.parameters),
     localWindow: { min: lm.window.min, max: lm.window.max },
-    averageModel: fingerprint(canonicalJson({ structure: v.fitStructure, rows: rowShape(m.params), bindings: v.bindings, restraints: v.spec.restraints })),
-    localModel: fingerprint(canonicalJson({ structure: lm.model.structure, rows: rowShape(lm.model.parameters), bindings: lm.model.bindings })),
+    averageModel: fingerprint(canonicalJson({ structure: effectiveStructure(v.fitStructure, m.params, v.bindings), rows: rowShape(m.params), bindings: v.bindings, restraints: v.spec.restraints })),
+    localModel: fingerprint(canonicalJson({ structure: effectiveStructure(lm.model.structure, lm.model.parameters, lm.model.bindings), rows: rowShape(lm.model.parameters), bindings: lm.model.bindings })),
   };
 }
 

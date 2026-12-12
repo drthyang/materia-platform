@@ -10,7 +10,7 @@
 import { describe, expect, it } from "vitest";
 import {
   jointXiOf, localStructureWindow, pdfJointXi, pdfLocalStructureFit, reportInputOf, twoPhaseXiOf, withBoxcarPlan, withCorrelationLength, withJointXi,
-  withFixed, withLocalStructure, withLocalStructureFit, withParameter, workspaceOf, pdfPage, type PdfCompute, type PdfPageModel,
+  withAdpModel, withFixed, withLocalStructure, withLocalStructureFit, withParameter, workspaceOf, pdfPage, type PdfCompute, type PdfPageModel,
 } from "@/app/pdfPage";
 import { crossoverPage, LOCAL_BOX, XI } from "@/testSupport/twoPhaseXiPage";
 import type { JointTwoPhaseFit } from "@/core/workflow/pdfTwoPhaseJoint";
@@ -458,6 +458,25 @@ describe("review re-check (Codex, 70b9723d)", () => {
     expect(jointBasisOf(m)!.averageModel).toBe(m.jointXi!.basis.averageModel);
     // A reopened project matches its own fingerprints: the result stays current.
     const back = pdfPage(m.loaded, m.pattern, { restore: validateProjectFile(fileOf(m, JSON.parse(JSON.stringify(workspaceOf(m))))).workspace as ReturnType<typeof workspaceOf> });
+    expect(jointXiOf(back).current).toBe(true);
+  });
+});
+
+describe("final pass (Codex, 4bfe2ce6)", () => {
+  it("F1: an ADP-model switch, then save and reopen, keeps an unchanged joint result current", async () => {
+    const { page } = withMatchingStructure();
+    // The refined anisotropic model switched to isotropic: the switch seeds the structure from the refined ADPs.
+    const iso = withAdpModel(page, false);
+    expect(iso.params.some((p) => p.kind === "bIso")).toBe(true);
+    // The average refined there (a result that describes the rows as they are).
+    const result: RefinementResult = { status: "converged", parameters: Object.fromEntries(iso.params.map((p) => [p.id, p.value])), esd: {}, agreement: { rFactor: 0.1, rWeighted: 0.1 }, history: [] };
+    const fitted = { ...iso, result };
+    const m = withJointXi(fitted, await pdfJointXi(fakeClient().client, fitted));
+    expect(jointXiOf(m).current).toBe(true);
+    // Saved and reopened through the serializer, the validator and restore: the seeds are not saved, the rows are.
+    const file = validateProjectFile(JSON.parse(JSON.stringify(projectFileFor({ structures: [m.loaded], workspace: workspaceOf(m), title: "adp" }))));
+    const back = pdfPage(m.loaded, m.pattern, { restore: file.workspace as ReturnType<typeof workspaceOf> });
+    expect(back.params.map((p) => [p.id, p.value])).toEqual(m.params.map((p) => [p.id, p.value]));
     expect(jointXiOf(back).current).toBe(true);
   });
 });
