@@ -226,6 +226,19 @@ release fixes bugs.
   the GaTa₄Se₈ model is 3 evaluations where it was 4
   (`docs/reports/2026-12-09-pdf-large-r-performance.md`).
 
+### Fixed
+
+- **MCP's evaluator pool never starts inside a worker thread.** Each of the
+  pool's workers re-runs the script that started it. A script that skipped
+  `maybeRunAsEvaluator()` made every worker start a pool of its own, until
+  memory ran out. Called from a worker thread, the pool now refuses, and the
+  fit runs serially instead (THY-125).
+
+- **A PDF refine no longer returns distortion-mode amplitudes of thousands of
+  Å (THY-70).** An atom listed many cells outside the unit cell lost its pairs
+  in G(r) and the magnetic f(r); it now pairs as its image in the cell does.
+  Every structure with its atoms near the cell is computed exactly as before.
+
 ## [0.6.0] — 2026-12-10
 
 A minor release: the correlation length of a local distortion (PDF);
@@ -637,12 +650,6 @@ breaking change.
   ([report](docs/reports/2026-11-24-mcif-incommensurate-k.md)).
 
 ### Fixed
-
-- **MCP's evaluator pool never starts inside a worker thread.** Each of the
-  pool's workers re-runs the script that started it. A script that skipped
-  `maybeRunAsEvaluator()` made every worker start a pool of its own, until
-  memory ran out. Called from a worker thread, the pool now refuses, and the
-  fit runs serially instead (THY-125).
 
 - **Very long patterns no longer stop the Prefit with "Maximum call stack
   size exceeded".** The Le Bail prefit took a pattern's x range by passing
