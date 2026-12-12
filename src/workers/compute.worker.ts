@@ -23,6 +23,7 @@ import { runBandLimitJob } from "@/workers/pdfSplitPool";
 import { leBailCellPrefit } from "@/core/workflow/leBailPrefit";
 import { GpuStructureFactor } from "@/workers/gpuStructureFactor";
 import { evaluatePowderBatchOnGpu } from "@/workers/gpuPowderEvaluator";
+import { runTwoPhaseJoint } from "@/workers/runTwoPhase";
 
 const post = (msg: unknown, transfer?: Transferable[]): void =>
   (self as DedicatedWorkerGlobalScope).postMessage(msg, transfer ?? []);
@@ -96,6 +97,9 @@ async function handle(req: ComputeRequest): Promise<ComputeResponse> {
         post({ requestId: req.requestId, progress: { yCalc, rWeighted } }),
       );
       return refined(req.requestId, result);
+    }
+    if (req.type === "refinePdfTwoPhase") {
+      return { requestId: req.requestId, ok: true, twoPhase: runTwoPhaseJoint(req) };
     }
     if (req.type === "leBailPrefit") {
       const leBail = leBailCellPrefit(req.structure, req.pattern, req.cellParameters, req.cellBindings, {

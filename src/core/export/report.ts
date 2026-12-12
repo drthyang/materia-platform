@@ -358,6 +358,32 @@ export interface ReportTwoPhaseXi {
   readonly warnings: readonly string[];
   /** What the interval is. */
   readonly intervalNote: string;
+  /** The separate local structure's name, when it is the local model (absent: a box of the scan). */
+  readonly localStructure?: string;
+  /** The joint fit ("Refine jointly"), when its result describes the page: the average's free rows refined with ξ (d) and a. */
+  readonly joint?: ReportJointXi;
+}
+
+/** One form of the joint two-phase fit: the length, its esd and the ±esd / ±1.96 esd intervals, a, Rw and how the fit ended. */
+export interface ReportJointCrossover {
+  readonly length: number;
+  readonly esd: number;
+  readonly lo: number;
+  readonly hi: number;
+  readonly lo95: number;
+  readonly hi95: number;
+  readonly amplitude: number;
+  readonly rw: number;
+  readonly status: string;
+}
+
+/** The joint two-phase fit as the report carries it. */
+export interface ReportJointXi {
+  /** The local structure's rows held at their values or refined too. */
+  readonly localRows: "hold" | "free";
+  readonly exp: ReportJointCrossover | null;
+  readonly sphere: ReportJointCrossover | null;
+  readonly warnings: readonly string[];
 }
 
 export interface ReportInput {

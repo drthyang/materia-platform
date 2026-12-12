@@ -57,7 +57,8 @@ import type { MagneticModel } from "@/core/magnetic/types";
 import type { ParameterBinding, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import type { PowderProfile } from "@/core/workflow/powder";
 import type { MustrainModel, SampleCorrections, SiteTies } from "@/core/workflow/powderModelOptions";
-import type { BoxcarPlan, BoxcarRun } from "@/core/workflow/pdfBoxcar";
+import type { BoxcarPlan, BoxcarRun, XiLocalChoice } from "@/core/workflow/pdfBoxcar";
+import type { JointTwoPhaseFit } from "@/core/workflow/pdfTwoPhaseJoint";
 import type { ProjectHistory } from "@/core/project/history";
 
 /** Current schema version. Bump on any breaking change and add a migration. */
@@ -341,7 +342,45 @@ export interface PdfWorkspace {
   readonly boxcar?: {
     readonly plan: BoxcarPlan;
     readonly lastRun?: BoxcarRun;
+    /** The last joint two-phase ξ fit ("Refine jointly"), when one was run. */
+    readonly joint?: PdfJointXi;
   };
+  /**
+   * A separate local structure for the two-phase ξ (e.g. a subgroup CIF): its
+   * structure, rows and bindings, and the box its rows were refined over
+   * ("Fit local structure"); absent `window`: the rows as loaded.
+   */
+  readonly localStructure?: PdfLocalStructure;
+}
+
+/** The two-phase ξ's separate local structure, as a project saves it. */
+export interface PdfLocalStructure {
+  /** The name it was loaded under (the CIF's, else the file's). */
+  readonly name: string;
+  readonly structure: StructureModel;
+  readonly parameters: readonly RefinementParameter[];
+  readonly bindings: readonly ParameterBinding[];
+  /** The box (Å) its rows were refined over, and that fit's Rw (fraction); absent: not fitted. */
+  readonly window?: { readonly min: number; readonly max: number };
+  readonly rw?: number;
+}
+
+/**
+ * The joint two-phase ξ fit (pdfTwoPhaseJoint.ts): both forms' results, the
+ * plan it ran on, and the rows it started from. It never writes to the page's
+ * rows; `basis` says whether it still describes the page.
+ */
+export interface PdfJointXi {
+  /** The local structure's rows held at their values or refined too. */
+  readonly localRows: "hold" | "free";
+  /** The r span fitted (Å). */
+  readonly range: { readonly min: number; readonly max: number };
+  /** The local model it ran with. */
+  readonly local: XiLocalChoice;
+  /** Every row's value when it started: the average model's, and the local structure's (with a separate one). */
+  readonly basis: { readonly average: Readonly<Record<string, number>>; readonly local?: Readonly<Record<string, number>> };
+  readonly exp: JointTwoPhaseFit | null;
+  readonly sphere: JointTwoPhaseFit | null;
 }
 
 // ---------------------------------------------------------------------------
