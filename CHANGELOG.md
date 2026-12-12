@@ -140,8 +140,17 @@ release fixes bugs.
     type-4 `.prm`), each is its own row at its file value, and H/L no longer
     follows S/L: before, H/L was drawn at the file's S/L. Equal values (every
     GSAS-II `.instprm`) keep H/L following S/L, as before. A project saved
-    with H/L following S/L keeps that tie
-    (`docs/USER_GUIDE.md`, `docs/LIMITATIONS.md`).
+    with H/L following S/L keeps that tie.
+  - The MCP server follows the same rule. `build_refinement`,
+    `check_fit_range` and `simulate_pattern` switch the asymmetry on when the
+    instrument passed in gives S/L and H/L, and take a new optional
+    `asymmetry` (true or false) to set it explicitly. An MCP run with such an
+    instrument therefore gives slightly different numbers than before: on
+    Example 3, `build_refinement` returns 33 parameters instead of 31, the
+    nuclear fit's wR goes from 12.423 to 12.424 %, and the final wR stays
+    4.61 %. `check_cell_symmetry` is unchanged: its Le Bail fit refines its
+    own asymmetry (`docs/USER_GUIDE.md`, `docs/LIMITATIONS.md`,
+    `docs/AGENT_TOOLS.md`).
 
 - **The asymmetric peak at S/L = 0 or H/L = 0 keeps its tail (THY-88).**
   With one of the two at exactly 0 and the other above 0, the peak was drawn

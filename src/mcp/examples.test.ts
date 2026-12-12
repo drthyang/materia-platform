@@ -99,7 +99,9 @@ ${sites.join("\n")}
 function mn3ga30kPattern(): string {
   const truth = exampleMagnetic();
   const instrument = parse_instrument({ text: MN3GA_30K_INSTPRM });
-  const sim = simulate_pattern({ structure: truth.structure, magnetic: truth.magnetic, instrument, xMin: 5, xMax: 130, points: 6251 });
+  // Symmetric peaks: the file in examples/mcp was simulated before simulate_pattern drew the instrument's
+  // asymmetry by default (its SH/L 0.002 is a tail of about 10⁻³ of a peak width here), and stays as published.
+  const sim = simulate_pattern({ structure: truth.structure, magnetic: truth.magnetic, instrument, xMin: 5, xMax: 130, points: 6251, asymmetry: false });
   const top = Math.max(...sim.curves.yCalc);
   let seed = 4242;
   const rnd = (): number => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;

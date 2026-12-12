@@ -377,7 +377,10 @@ approximate, however plausible its output looks.
   file's 0.002 is used as 0.002). H/L follows S/L by a tie while the two
   start equal; a GSAS `.prm` whose S/L and H/L differ gives two rows, each at
   its file value. The data determine mostly their sum, so freeing both
-  together correlates them strongly.
+  together correlates them strongly. The MCP server's `build_refinement`,
+  `check_fit_range` and `simulate_pattern` follow the same rule from the
+  instrument passed in, with `asymmetry` to switch it; `check_cell_symmetry`
+  refines its own asymmetry in its Le Bail fit, whatever the file gives.
 - The cell and space-group gate fits a simplified profile. At constant
   wavelength it is one pseudo-Voigt width with a refined Lorentzian fraction.
   On time-of-flight data it is a back-to-back exponential with four refined

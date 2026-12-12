@@ -58,6 +58,8 @@ export interface ToolDefinition {
 // as Zod would duplicate the source of truth. Primitives are typed precisely.
 const anyObj = z.record(z.string(), z.any());
 const anyArr = z.array(z.any());
+/** `asymmetry` on the tools that build their own rows (tools.ts asymmetryCorrections): the app's rule on a load (app/powderSpec.ts loadedCorrections). */
+const ASYMMETRY = "Axial-divergence asymmetry (Finger–Cox–Jephcoat S/L, H/L) on constant-wavelength 2θ data. Left out: on when the instrument gives S/L and H/L (GSAS-II's SH/L, or a GSAS type-3 or type-4 profile), at the file's values, as the app's page loads the same files; off otherwise. true: on, at the file's values, or at S/L = H/L = 0.01 without them (it needs the instrument's U, V, W). false: off.";
 
 export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
@@ -99,7 +101,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "build_refinement",
     title: "Build refinement parameter set",
-    description: "Build the SYMMETRY-ALLOWED parameter set, bindings, and profile for a structure + pattern. Only symmetry-allowed parameters are created, so an agent cannot free a forbidden one. Feed `parameters`/`bindings`/`profile` to refine_powder. The background is Chebyshev with 4 terms, except on POWGEN time-of-flight data (an instrument file that names POWGEN or PG3, or a data file named PG3_… with an instrument file naming no instrument): log interpolation with 3 points; `profile.backgroundType` says which, so pass it on to export_bundle.",
+    description: "Build the SYMMETRY-ALLOWED parameter set, bindings, and profile for a structure + pattern. Only symmetry-allowed parameters are created, so an agent cannot free a forbidden one. Feed `parameters`/`bindings`/`profile` to refine_powder. The background is Chebyshev with 4 terms, except on POWGEN time-of-flight data (an instrument file that names POWGEN or PG3, or a data file named PG3_… with an instrument file naming no instrument): log interpolation with 3 points; `profile.backgroundType` says which, so pass it on to export_bundle. With an instrument that gives S/L and H/L the axial asymmetry is on, at the file's values, as on the app's page (`asymmetry: false` switches it off).",
     inputSchema: {
       structure: anyObj.describe("StructureModel from parse_structure"),
       pattern: anyObj.describe("PowderPattern from parse_powder_data"),
@@ -107,6 +109,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
       backgroundTerms: z.number().int().min(1).max(24).optional().describe("Number of background coefficients (default 4; 3 on POWGEN's log interpolation)"),
       backgroundType: z.enum(["chebyshev", "cosine", "powerSeries", "linInterpolate", "logInterpolate"]).optional().describe("Background basis (default chebyshev; logInterpolate on POWGEN TOF data)"),
       mustrain: z.enum(["isotropic", "uniaxial", "generalized"]).optional(),
+      asymmetry: z.boolean().optional().describe(ASYMMETRY),
     },
     handler: tools.build_refinement,
   },
@@ -124,6 +127,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
       profile: anyObj.optional(),
       result: anyObj.optional().describe("A converged RefinementResult for these parameters: its residual is read too"),
       fitRange: z.object({ min: z.number(), max: z.number() }).optional().describe("The current window on the pattern's own axis"),
+      asymmetry: z.boolean().optional().describe(`${ASYMMETRY} Read only when \`parameters\` are left out.`),
     },
     handler: tools.check_fit_range,
   },
@@ -210,7 +214,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "simulate_pattern",
     title: "Simulate pattern (structure only)",
-    description: "Simulate the powder pattern of a structure on an instrument before any data exists — planning, phase identification by eye, generating a reference. Grid defaults: CW 5–120° 2θ; TOF the d = 0.6–6 Å band of the calibration. A TOF instrument file that gives the profile (a GSAS-II .instprm, a FullProf NPROF 9 .irf) is drawn as the page draws it: every term by its own program's function, Lorentzian part included, with the sample's rows at their starting values (a GSAS-II file: Lorentzian microstrain 1000, size 1 µm; a FullProf file: none, and that path is not yet checked against a FullProf run). Pass a magnetic model to include (and separate out) the magnetic contribution.",
+    description: "Simulate the powder pattern of a structure on an instrument before any data exists — planning, phase identification by eye, generating a reference. Grid defaults: CW 5–120° 2θ; TOF the d = 0.6–6 Å band of the calibration. A TOF instrument file that gives the profile (a GSAS-II .instprm, a FullProf NPROF 9 .irf) is drawn as the page draws it: every term by its own program's function, Lorentzian part included, with the sample's rows at their starting values (a GSAS-II file: Lorentzian microstrain 1000, size 1 µm; a FullProf file: none, and that path is not yet checked against a FullProf run). Pass a magnetic model to include (and separate out) the magnetic contribution. With an instrument that gives S/L and H/L the peaks are drawn with the axial asymmetry, at the file's values (`asymmetry: false` draws them symmetric).",
     inputSchema: {
       structure: anyObj,
       instrument: anyObj.optional().describe("CW or TOF calibration; defaults to CW λ=1.54 Å"),
@@ -218,6 +222,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
       points: z.number().int().min(100).max(20000).optional(),
       scale: z.number().positive().optional(),
       magnetic: anyObj.nullable().optional(),
+      asymmetry: z.boolean().optional().describe(ASYMMETRY),
     },
     handler: tools.simulate_pattern,
   },
