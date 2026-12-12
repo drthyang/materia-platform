@@ -265,4 +265,18 @@ describe("review findings (Codex, 573868bf)", () => {
     // And the report drops it.
     expect(reportInputOf(withCorrelationLength(withBoxcarPlan(m, { xiJointRows: "free" }))).twoPhaseXi!.joint).toBeUndefined();
   });
+
+  it("3: a finite Rw beats a non-finite one, and one start's failure does not lose the other", () => {
+    const at = (length: number, rw: number): JointTwoPhaseFit => ({ ...jointFit("exp", length, {}), rw, esd: 0.1 });
+    expect(jointFromTwoStarts((l) => (l === 3 ? at(4, NaN) : at(4.05, 0.05)), 3).length).toBe(4.05);
+    expect(jointFromTwoStarts((l) => (l === 3 ? at(4, 0.05) : at(4.05, NaN)), 3).length).toBe(4);
+    const firstThrows = jointFromTwoStarts((l) => { if (l === 3) throw new Error("engine failed"); return at(4.05, 0.05); }, 3);
+    expect(firstThrows.length).toBe(4.05);
+    expect(firstThrows.warnings.at(-1)).toBe("The joint fit from 3 Å failed (engine failed); the fit from 6 Å is kept.");
+    const secondThrows = jointFromTwoStarts((l) => { if (l === 6) throw new Error("engine failed"); return at(4, 0.05); }, 3);
+    expect(secondThrows.length).toBe(4);
+    expect(secondThrows.warnings.at(-1)).toBe("The joint fit from 6 Å failed (engine failed); the fit from 3 Å is kept.");
+    expect(() => jointFromTwoStarts(() => { throw new Error("engine failed"); }, 3)).toThrow("engine failed");
+  });
 });
+
