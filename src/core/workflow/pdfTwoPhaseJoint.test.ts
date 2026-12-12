@@ -133,6 +133,25 @@ describe("the joint fit's guards", () => {
     if (!f.determined) expect(f.warnings.join(" ")).toMatch(/do not determine/);
   });
 
+  it("starts the length at or above its floor: a start below it is moved onto it, a held length is taken as given", () => {
+    const lengthAt = (form: "exp" | "sphere", opts: Partial<JointTwoPhaseOptions>) => {
+      const b = buildJointTwoPhaseProblem(model, local, RANGE, { form, start: { length: 1.2, amplitude: 1 }, ...opts });
+      return { row: b.problem.parameters.find((p) => p.id === b.lengthId)!, min: b.lengthMin };
+    };
+    const sphere = lengthAt("sphere", {});
+    expect(sphere.min).toBe(RANGE.min + 1);
+    expect(sphere.row.value).toBe(sphere.min);
+    expect(sphere.row.initialValue).toBe(sphere.min);
+    const exp = lengthAt("exp", { start: { length: 0.01, amplitude: 1 } });
+    expect(exp.row.value).toBe(exp.min);
+    expect(exp.min).toBeCloseTo(RANGE.min / 3, 12);
+    // A start inside the range is not moved, and a held length (a profile's point) is not either.
+    expect(lengthAt("sphere", { start: { length: 20, amplitude: 1 } }).row.value).toBe(20);
+    const held = lengthAt("sphere", { fixedLength: 1.2 }).row;
+    expect(held.value).toBe(1.2);
+    expect(held.fixed).toBe(true);
+  });
+
   it("keeps a at 0 or above, and says so when it ends there", () => {
     const f = jointTwoPhaseFit(model, local, RANGE, { form: "exp", start: { length: 6, amplitude: -5 } });
     expect(f.amplitude).toBeGreaterThanOrEqual(0);
@@ -175,7 +194,7 @@ describe("`determined` is read where the fit ended, not along its path", () => {
     sameVerdict(f, "sphere");
   });
 
-  it("from a d below the window, where γ is 0 over it until the first step", () => {
+  it("from a d below the window (the start is moved inside it; before that, γ was 0 over the window on the first iteration)", () => {
     const f = jointTwoPhaseFit(model, local, RANGE, { form: "sphere", start: { length: 1.2, amplitude: 1 } });
     expect(f.amplitude).toBeGreaterThan(1e-3);
     sameVerdict(f, "sphere");

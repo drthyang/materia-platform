@@ -234,6 +234,10 @@ export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoP
   // window, and a can run off to compensate.
   const lengthMin = form === "sphere" ? range.min + 1 : Math.max(step, range.min / 3);
   const lengthMax = Math.max(span.hi - span.lo, range.max) * 100;
+  // The search starts at or above that floor. The engine clamps a step, not the start: a d given below the floor
+  // would be evaluated as given on the first iteration, where its γ is 0 over the window. A held length (a
+  // profile's point) is taken as given.
+  const lengthStart = opts.fixedLength ?? Math.max(lengthMin, opts.start.length);
 
   const parameters: RefinementParameter[] = [
     ...avg.parameters.map((p) => ({ ...p })),
@@ -241,7 +245,7 @@ export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoP
       const p = local.parameters.find((q) => q.id === id)!;
       return { ...p, id: LOCAL_PREFIX + id, label: `local ${p.label}`, fixed: false };
     }),
-    { id: LENGTH_ID, label: form === "exp" ? "ξ" : "d", kind: "corrLength", value: opts.fixedLength ?? opts.start.length, initialValue: opts.fixedLength ?? opts.start.length, min: lengthMin, max: lengthMax, fixed: opts.fixedLength !== undefined },
+    { id: LENGTH_ID, label: form === "exp" ? "ξ" : "d", kind: "corrLength", value: lengthStart, initialValue: lengthStart, min: lengthMin, max: lengthMax, fixed: opts.fixedLength !== undefined },
     // a ≥ 0: a negative local fraction is no crossover (two-step refuses it too).
     { id: FRACTION_ID, label: "a", kind: "scale", value: Math.max(0, opts.start.amplitude), initialValue: Math.max(0, opts.start.amplitude), min: 0, fixed: false, linear: true },
   ];
