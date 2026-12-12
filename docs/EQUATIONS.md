@@ -447,9 +447,11 @@ tolerance. S/L or H/L equal to 0 gives W = 0 over the range, and the peak is
 drawn without asymmetry. Not modelled above 90° (`docs/LIMITATIONS.md`).
 
 - Code: `core/diffraction/profile.ts` `fcjSubPeaks` (constants
-  `FCJ_NODES_PER_PANEL`, `FCJ_PANEL_FWHM`, `FCJ_MAX_PANELS`, `FCJ_TOLERANCE`);
-  called from `core/workflow/powder.ts` `placePeaks` and
-  `core/workflow/leBail.ts`.
+  `FCJ_NODES_PER_PANEL`, `FCJ_PANEL_FWHM`, `FCJ_MAX_PANELS`, `FCJ_TOLERANCE`),
+  called from `core/workflow/powder.ts` `placePeaks`. The cell check's Le Bail
+  fit (`core/workflow/leBail.ts`), which refines the asymmetry as a nuisance
+  and reports no value of it, keeps the earlier rule, `fcjSubPeaksFixedNodes`:
+  8 Gauss–Legendre nodes over [2φ_min, 2θ], no stated accuracy.
 - Units: S/L, H/L dimensionless; 2θ, 2φ, Δ, R and Γ in degrees.
 - Reference: Finger, Cox & Jephcoat, J. Appl. Cryst. 27 (1994) 892.
 - Test: `core/diffraction/fcjAsymmetry.test.ts` (against an independent

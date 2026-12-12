@@ -328,6 +328,61 @@ export function fcjSubPeaks(
   return subs;
 }
 
+/**
+ * The Le Bail cell check's axial-divergence tail (core/workflow/leBail.ts),
+ * kept as it was: `nQuad` Gauss–Legendre nodes over [2φ_min, 2θ], each a
+ * sub-peak weighted by W/(h·cos 2φ) (eqs (1), (4)–(7) of Finger, Cox &
+ * Jephcoat, as in {@link fcjSubPeaks}), normalized to 1. It neither treats
+ * the 1/√Δ singularity at 2φ = 2θ nor follows the peak width, so it has no
+ * stated accuracy: about 1 % of the peak height while the tail is shorter
+ * than the FWHM, and more beyond (docs/EQUATIONS.md). The cell check refines
+ * the asymmetry as a nuisance and reports no value of it; this rule leaves
+ * that check exactly as it was. The Rietveld peaks use {@link fcjSubPeaks}.
+ * Single unit-weight peak under the same conditions as there.
+ */
+export function fcjSubPeaksFixedNodes(
+  center2Theta: number,
+  axial: AxialDivergence,
+  nQuad: number,
+): { center: number; weight: number }[] {
+  const single = [{ center: center2Theta, weight: 1 }];
+  const { sl, hl } = axial;
+  const sum = sl + hl;
+  if (sum <= 1e-7 || center2Theta <= 0 || center2Theta >= 90) return single;
+
+  const rad = Math.PI / 180;
+  const cos2T = Math.cos(center2Theta * rad);
+  const dif = Math.abs(hl - sl);
+  const clamp = (v: number) => Math.min(1, Math.max(-1, v));
+  // Eq (4)/(5): the ramp foot (2θ_min) and the inflection (2θ_infl), in degrees.
+  const twoThetaMin = Math.acos(clamp(cos2T * Math.sqrt(sum * sum + 1))) / rad;
+  const twoThetaInfl = Math.acos(clamp(cos2T * Math.sqrt(dif * dif + 1))) / rad;
+  if (!(twoThetaMin < center2Theta - 1e-9)) return single;
+
+  const { nodes, weights } = gaussLegendre(nQuad);
+  const mid = 0.5 * (center2Theta + twoThetaMin);
+  const half = 0.5 * (center2Theta - twoThetaMin);
+  const minSH = Math.min(sl, hl);
+  const cos2T2 = cos2T * cos2T;
+  const subs: { center: number; weight: number }[] = [];
+  let norm = 0;
+  for (let k = 0; k < nQuad; k++) {
+    const phi = mid + half * nodes[k]!; // 2φ node (degrees)
+    const cphi = Math.cos(phi * rad);
+    const hL2 = (cphi * cphi) / cos2T2 - 1; // (h/L)² from eq (1)
+    if (hL2 <= 1e-12) continue; // at/above the singularity 2φ = 2θ
+    const hL = Math.sqrt(hL2);
+    const w = phi < twoThetaInfl ? sum - hL : 2 * minSH; // eq (7a)/(7b)
+    if (w <= 0) continue;
+    const g = (weights[k]! * w) / (hL * cphi); // eq (6) weight, L/2H cancels in norm
+    subs.push({ center: phi, weight: g });
+    norm += g;
+  }
+  if (norm <= 0 || subs.length === 0) return single;
+  for (const s of subs) s.weight /= norm;
+  return subs;
+}
+
 // --- Error functions (Numerical Recipes 6.2 rational form, |err| ≲ 1.2e-7) ---
 // The polynomial in t = 1/(1+|x|/2) shared by erfc and its scaled variant.
 function erfcPoly(t: number): number {
