@@ -1575,14 +1575,18 @@ const sameValues = (a: Readonly<Record<string, number>> | undefined, b: Readonly
   return ka.length === Object.keys(b).length && ka.every((k) => Object.is(a[k], b[k]));
 };
 
-const sameIds = (a: readonly string[] | undefined, b: readonly string[] | undefined): boolean =>
-  a !== undefined && b !== undefined && a.length === b.length && a.every((id, i) => id === b[i]);
+// A field a project file holds as null (the validator accepts null for an optional field) counts as absent, and
+// an absent field as not matching: the result is taken as from before.
+const sameIds = (a: readonly string[] | null | undefined, b: readonly string[] | null | undefined): boolean =>
+  a != null && b != null && a.length === b.length && a.every((id, i) => id === b[i]);
 
-/** Whether a joint fit ran on exactly this basis (a result saved without a field is taken as from before). */
+/** Whether a joint fit ran on exactly this basis (a result saved without a field, or with it null, is taken as from before). */
 function sameBasis(a: PdfJointXi["basis"], b: PdfJointXi["basis"]): boolean {
-  return sameValues(a.average, b.average) && sameValues(a.local, b.local)
+  const wa = a.localWindow;
+  const wb = b.localWindow;
+  return a.average != null && sameValues(a.average, b.average) && a.local != null && sameValues(a.local, b.local)
     && sameIds(a.averageFree, b.averageFree) && sameIds(a.localFree, b.localFree)
-    && a.localWindow !== undefined && b.localWindow !== undefined && a.localWindow.min === b.localWindow.min && a.localWindow.max === b.localWindow.max;
+    && wa != null && wb != null && wa.min === wb.min && wa.max === wb.max;
 }
 
 const sameChoice = (a: XiLocalChoice, b: XiLocalChoice): boolean =>
@@ -1611,6 +1615,11 @@ export function jointXiOf(m: PdfPageModel, two: TwoPhaseXiView = twoPhaseXiOf(m)
     && sameBasis(run.basis, jointBasis(m, lm));
   const blocked = two.blocked ?? two.estimate?.issue ?? (two.estimate?.fits ? null : "The two-step fit gives no crossover to start from.");
   return { run, current, blocked, localRows: jointRowsOf(m) };
+}
+
+/** Text for one CSV comment line (stub). */
+export function csvCommentText(s: string): string {
+  return s;
 }
 
 /** The joint fit as the two-phase CSV's header comments carry it: each form's length with its esd and intervals, or "not determined" with none, and each warning. */

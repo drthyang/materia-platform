@@ -22,7 +22,8 @@ import { SHARED_KINDS } from "@/core/workflow/pdfTwoPhaseXi";
 import { reportHtml } from "@/core/export/report";
 import { reportMarkdown } from "@/core/export/reportMarkdown";
 import { jointFromTwoStarts } from "@/core/workflow/pdfTwoPhaseJoint";
-import { jointCsvComments } from "@/app/pdfPage";
+import { csvCommentText, jointCsvComments, jointBasisOf } from "@/app/pdfPage";
+import { jointUncertainty } from "@/core/workflow/pdfTwoPhaseJointReading";
 
 /** A joint fit as the worker returns it, of the form and length given. */
 function jointFit(form: "exp" | "sphere", length: number, average: Record<string, number>): JointTwoPhaseFit {
@@ -354,6 +355,104 @@ describe("review findings (Codex, 573868bf)", () => {
       expect(text).not.toMatch(/ξ = 6\.1 Å \(not determined\) \(5\.9/);
     }
     expect(jointCsvComments(m.jointXi!).join("\n")).toMatch(/xi 6\.1 A not determined \(no esd or interval\)/);
+  });
+});
+
+describe("review re-check (Codex, 70b9723d)", () => {
+  async function structureJoint(): Promise<PdfPageModel> {
+    const { page } = withMatchingStructure();
+    return withJointXi(withCorrelationLength(page), await pdfJointXi(fakeClient().client, page));
+  }
+  const fileOf = (m: PdfPageModel, ws: unknown) => JSON.parse(JSON.stringify(projectFileFor({ structures: [m.loaded], workspace: ws as ReturnType<typeof workspaceOf>, title: "t" })));
+  /** Every reader of the page's joint state: the view, the two-phase reading, the report (both renderings) and the CSV. */
+  const readAll = (m: PdfPageModel): void => {
+    twoPhaseXiOf(m);
+    const j = jointXiOf(m);
+    reportHtml(reportInputOf(m));
+    reportMarkdown(reportInputOf(m));
+    if (j.run) jointCsvComments(j.run);
+  };
+
+  it("R1: every new optional stored field may be null: it validates as absent (or is refused), and nothing that reads it throws", async () => {
+    const m = await structureJoint();
+    const paths: (readonly string[])[] = [
+      ["boxcar", "joint", "basis", "averageFree"], ["boxcar", "joint", "basis", "localFree"], ["boxcar", "joint", "basis", "localWindow"], ["boxcar", "joint", "basis", "local"],
+      ["boxcar", "joint", "exp", "determined"], ["boxcar", "joint", "exp", "local"], ["boxcar", "joint", "exp", "esd"], ["boxcar", "joint", "exp", "amplitudeEsd"], ["boxcar", "joint", "exp", "rw"],
+      ["boxcar", "joint", "exp"], ["boxcar", "joint"], ["boxcar", "plan", "xiJointRows"], ["boxcar", "plan", "xiLocal"],
+      ["localStructure", "window"], ["localStructure", "rw"], ["localStructure"],
+    ];
+    for (const path of paths) {
+      const ws = JSON.parse(JSON.stringify(workspaceOf(m)));
+      let at = ws;
+      for (const k of path.slice(0, -1)) at = at[k];
+      at[path.at(-1)!] = null;
+      let file;
+      try {
+        file = validateProjectFile(fileOf(m, ws));
+      } catch {
+        continue; // refused cleanly
+      }
+      const back = withCorrelationLength(pdfPage(m.loaded, m.pattern, { restore: file.workspace as ReturnType<typeof workspaceOf> }));
+      expect(() => readAll(back), path.join(".")).not.toThrow();
+      if (path[2] === "basis") expect(jointXiOf(back).current, path.join(".")).toBe(false);
+    }
+  });
+
+  it("R3: a stored status outside the engine's set is refused", async () => {
+    const m = await structureJoint();
+    const ws = JSON.parse(JSON.stringify(workspaceOf(m)));
+    ws.boxcar.joint.exp.status = "<img src=x onerror=alert(1)>";
+    expect(() => validateProjectFile(fileOf(m, ws))).toThrow(/boxcar\.joint\.exp\.status/);
+  });
+
+  it("R4: a reversed interval or a negative esd is refused; one reading decides determined and the interval for the page, the report and the CSV", async () => {
+    const m = await structureJoint();
+    for (const edit of [(x: Record<string, unknown>) => (x.interval = { lo: 9, hi: -2 }), (x: Record<string, unknown>) => (x.interval95 = { lo: 9, hi: 2 }), (x: Record<string, unknown>) => (x.esd = -0.1)]) {
+      const ws = JSON.parse(JSON.stringify(workspaceOf(m)));
+      edit(ws.boxcar.joint.exp);
+      expect(() => validateProjectFile(fileOf(m, ws))).toThrow(/boxcar\.joint\.exp/);
+    }
+    // determined unset, no esd, finite ends: not determined, everywhere.
+    const f = { ...m.jointXi!.exp!, determined: null as unknown as boolean, esd: null as unknown as number };
+    expect(jointUncertainty(f)).toEqual({ determined: false, esd: null, interval: null, interval95: null });
+    const odd = { ...m, jointXi: { ...m.jointXi!, exp: f } };
+    expect(jointCsvComments(odd.jointXi).join("\n")).toMatch(/xi 6\.1 A not determined/);
+    const r = reportInputOf(odd).twoPhaseXi!.joint!.exp!;
+    expect(r.determined).toBe(false);
+    for (const text of [reportHtml(reportInputOf(odd)), reportMarkdown(reportInputOf(odd))]) expect(text).toMatch(/Joint: ξ = 6\.1 Å \(not determined\) for exp/);
+    // A determined one keeps its interval in all three.
+    expect(jointUncertainty(m.jointXi!.exp!)).toEqual({ determined: true, esd: 0.2, interval: { lo: 5.9, hi: 6.3 }, interval95: { lo: 6.1 - 0.392, hi: 6.1 + 0.392 } });
+  });
+
+  it("R5: no stored string can start a CSV record: every comment line is one physical line", async () => {
+    const m = await structureJoint();
+    const exp = { ...m.jointXi!.exp!, warnings: ["check\n1,2,3,4,5,6,7", "a\r\nb"] };
+    const lines = jointCsvComments({ ...m.jointXi!, exp }).flatMap((l) => l.split(/\r?\n|\r/));
+    expect(lines.every((l) => l.startsWith("# "))).toBe(true);
+    expect(csvCommentText("name\n1,2,3")).toBe("name 1,2,3");
+  });
+
+  it("R6: free sets are compared as sets", async () => {
+    const m = await structureJoint();
+    const basis = m.jointXi!.basis;
+    const reordered = { ...m, jointXi: { ...m.jointXi!, basis: { ...basis, averageFree: [...(basis.averageFree ?? [])].reverse(), localFree: [...(basis.localFree ?? [])].reverse() } } };
+    expect((basis.averageFree ?? []).length).toBeGreaterThan(1);
+    expect(jointXiOf(reordered).current).toBe(true);
+  });
+
+  it("R2: a tie, a bound, or another local structure with the same rows makes the joint result earlier", async () => {
+    const m = await structureJoint();
+    expect(jointXiOf(m).current).toBe(true);
+    const free = m.params.find((p) => !p.fixed && !p.expression && p.kind !== "pdfScale")!;
+    // A tie that keeps the value: the problem has one free row fewer.
+    expect(jointXiOf({ ...m, params: m.params.map((p) => (p.id === free.id ? { ...p, expression: String(p.value) } : p)) }).current).toBe(false);
+    // A bound.
+    expect(jointXiOf({ ...m, params: m.params.map((p) => (p.id === free.id ? { ...p, min: p.value - 1 } : p)) }).current).toBe(false);
+    // The same rows on another local structure (one atom's element changed).
+    const ls = m.localStructure!;
+    const other = { ...ls.structure, sites: ls.structure.sites.map((st, i) => (i === 0 ? { ...st, element: st.element === "Ga" ? "Al" : "Ga" } : st)) };
+    expect(jointXiOf({ ...m, localStructure: { ...ls, structure: other } }).current).toBe(false);
+    expect(jointBasisOf(m)!.averageModel).toBe(m.jointXi!.basis.averageModel);
   });
 });
 
