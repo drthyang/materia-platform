@@ -87,7 +87,7 @@ export interface JointTwoPhaseFit {
   readonly esd: number;
   /** The engine's esd before that scaling. */
   readonly esdUnscaled: number;
-  /** False when the data do not determine the length or a (a singular direction of the fit holds them): then esd and the intervals are NaN. */
+  /** False when the data do not determine the length or a where the fit ended (its final covariance drops a direction that holds them): then esd and the intervals are NaN. */
   readonly determined: boolean;
   /** length ± esd and length ± 1.96·esd (the lower end at least the search's floor). */
   readonly interval: { readonly lo: number; readonly hi: number };
@@ -332,9 +332,13 @@ export function jointTwoPhaseFit(avg: TwoPhaseAverageModel, local: TwoPhaseLocal
   const qmax = avg.pattern.qmax;
   const count = built.points;
   const independent = qmax !== undefined && qmax > 0 ? Math.max(1, Math.min(count, (built.span * qmax) / Math.PI)) : count;
-  // A length or a in a direction the fit's SVD dropped is not determined by the data, whatever the status says.
-  const singular = res.diagnostics?.singularParameterIds ?? [];
-  const determined = !singular.includes(LENGTH_ID) && !singular.includes(FRACTION_ID);
+  // A length or a in a direction the FINAL covariance dropped is not determined by the data, whatever the status
+  // says. Only the end point counts: the diagnostics' `singularParameterIds` also gathers what any earlier
+  // iteration dropped (the length's column is 0 while a sits at 0, at a start or on a step onto its bound), and
+  // that says nothing about where the fit ended. `nullDirections` holds the final covariance's dropped directions
+  // alone, a dead column among them.
+  const finalNull = res.diagnostics?.nullDirections ?? [];
+  const determined = !finalNull.some((d) => LENGTH_ID in d || FRACTION_ID in d);
   const esdUnscaled = determined ? (res.esd[LENGTH_ID] ?? NaN) : NaN;
   const esd = esdUnscaled * Math.sqrt(count / independent);
   const bound = (k: number) => ({ lo: Math.max(lengthMin, length - k * esd), hi: length + k * esd });

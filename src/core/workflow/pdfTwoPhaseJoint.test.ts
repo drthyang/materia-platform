@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { build_pdf_model, fit_two_phase_correlation_length, parse_pdf_data, parse_structure } from "@/mcp/tools";
 import type { RefinementParameter } from "@/core/refinement/types";
-import { buildJointTwoPhaseProblem, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseOptions } from "./pdfTwoPhaseJoint";
+import { buildJointTwoPhaseProblem, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type JointTwoPhaseOptions } from "./pdfTwoPhaseJoint";
 import { B2_P4MM_CIF } from "@/testSupport/xiBenchmark";
 
 const text = readFileSync(new URL("./fixtures/xi-benchmark/xi10_clean.gr", import.meta.url), "utf8");
@@ -137,6 +137,59 @@ describe("the joint fit's guards", () => {
     const f = jointTwoPhaseFit(model, local, RANGE, { form: "exp", start: { length: 6, amplitude: -5 } });
     expect(f.amplitude).toBeGreaterThanOrEqual(0);
     if (f.amplitude <= 1e-9) expect(f.warnings.join(" ")).toMatch(/a ran to 0/);
+  });
+});
+
+describe("`determined` is read where the fit ended, not along its path", () => {
+  const avg = averageRows(false);
+  const local = { structure, parameters: localRows(avg), bindings: built.bindings };
+  const model = { structure, pattern, parameters: avg, bindings: built.bindings };
+  /** The same fit started at its own end point: no earlier iteration can mark its length or a. */
+  const restarted = (f: JointTwoPhaseFit, form: "exp" | "sphere"): JointTwoPhaseFit => jointTwoPhaseFit(
+    { ...model, parameters: avg.map((p) => (f.average[p.id] !== undefined ? { ...p, value: f.average[p.id]!, initialValue: f.average[p.id]! } : p)) },
+    local,
+    RANGE,
+    { form, start: { length: f.length, amplitude: f.amplitude } },
+  );
+  /** A fit gives the verdict, esd and interval of a restart from its end point, which stays there (within a tenth of the esd). */
+  const sameVerdict = (f: JointTwoPhaseFit, form: "exp" | "sphere"): void => {
+    const again = restarted(f, form);
+    expect(Math.abs(again.length - f.length)).toBeLessThan(0.1 * again.esd);
+    expect(again.determined).toBe(true);
+    expect(f.determined).toBe(true);
+    expect(Number.isFinite(f.esd) && f.esd > 0).toBe(true);
+    expect(f.esd / again.esd).toBeCloseTo(1, 1);
+    expect(Number.isFinite(f.interval.lo) && Number.isFinite(f.interval.hi)).toBe(true);
+    expect(f.warnings.join(" ")).not.toMatch(/do not determine/);
+  };
+
+  it("from a = 0, where the length's column is 0 on the first iteration only", () => {
+    const f = jointTwoPhaseFit(model, local, RANGE, { form: "exp", start: { length: 6, amplitude: 0 } });
+    expect(f.amplitude).toBeGreaterThan(1e-3);
+    sameVerdict(f, "exp");
+  });
+
+  it("the sphere from a = 0", () => {
+    const f = jointTwoPhaseFit(model, local, RANGE, { form: "sphere", start: { length: 20, amplitude: 0 } });
+    expect(f.amplitude).toBeGreaterThan(1e-3);
+    sameVerdict(f, "sphere");
+  });
+
+  it("from a d below the window, where γ is 0 over it until the first step", () => {
+    const f = jointTwoPhaseFit(model, local, RANGE, { form: "sphere", start: { length: 1.2, amplitude: 1 } });
+    expect(f.amplitude).toBeGreaterThan(1e-3);
+    sameVerdict(f, "sphere");
+  });
+
+  it("still says so when the end point does not hold them: a local model that is the average's", () => {
+    // Only the scale free, and the local model the average's own rows: G_loc − G_avg is 0 at every step, so
+    // neither the length nor a is in the model where the fit ends.
+    const scaleOnly = avg.map((p) => ({ ...p, fixed: p.kind !== "pdfScale" }));
+    const same = { structure, parameters: localStructureParameters(scaleOnly, scaleOnly.map((p) => ({ ...p }))), bindings: built.bindings };
+    const f = jointTwoPhaseFit({ ...model, parameters: scaleOnly }, same, RANGE, { form: "exp", start: { length: 6, amplitude: 1 } });
+    expect(f.determined).toBe(false);
+    expect(Number.isNaN(f.esd)).toBe(true);
+    expect(f.warnings.join(" ")).toMatch(/do not determine/);
   });
 });
 
