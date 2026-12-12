@@ -327,6 +327,43 @@ describe("a Fortran D exponent is refused wherever this reader takes a number (t
   }, T);
 });
 
+describe("a value the reader forms from the file's values is checked like one it reads", () => {
+  it("FPATH1 and the BNKPAR distance each finite, their sum not: no flight path, and said so; the angle and the bank are read", () => {
+    const b = only(prm({ bnkpar: "1.7976931348623157e308 150", extra: ["INS   FPATH1  1.7976931348623157e308"] }));
+    expect(b.extras.flightPath).toBeUndefined();
+    expect(b.extras.twoTheta).toBe(150);
+    expect(b.extras.gsasNotRead).toEqual(["BNKPAR distance 1.7976931348623157e308 and FPATH1 1.7976931348623157e308 add up to a flight path that is not a finite number"]);
+    expect(b.parameters).toMatchObject({ difC: 20000, profileProgram: "gsas" });
+    expect(numbersOf({ banks: [b] }).every(Number.isFinite)).toBe(true);
+    expect(fileProfileNote(b.parameters, b)!.line).toContain("Not read: BNKPAR distance 1.7976931348623157e308 and FPATH1 1.7976931348623157e308 add up to a flight path that is not a finite number.");
+    // The largest numbers that still add up are read.
+    expect(only(prm({ bnkpar: "8e307 150", extra: ["INS   FPATH1  8e307"] })).extras.flightPath).toBe(1.6e308);
+  }, T);
+});
+
+describe("a bank number written with a leading zero is the same bank", () => {
+  it("\"INS 01 ICONS\": bank 1, read whole, as GSAS-II picks a bank's records by the number", () => {
+    const padded = prm().replace(/^INS  1/gm, "INS 01");
+    expect(padded).toContain("INS 01 ICONS  20000 0 0");
+    const file = parseInstrumentFile(padded);
+    expect(file.unread).toBeUndefined();
+    expect(file.banks.map((b) => b.bank)).toEqual([1]);
+    expect(file.banks[0]!.parameters).toEqual(only(prm()).parameters);
+    expect(file.banks[0]!.extras).toEqual(only(prm()).extras);
+    expect(file.banks[0]!.texts.get("ICONS")).toBe("20000 0 0");
+    // The calibration alone, as the reader before this one took it.
+    expect(only(["INS   HTYPE   PNTR", "INS 01 ICONS  20000 0 0"].join("\n")).parameters).toEqual({ kind: "tof", difC: 20000, difA: 0, zero: 0 });
+  }, T);
+
+  it("both spellings in one file are one bank (the last of a record given twice stands), beside a second bank", () => {
+    const mixed = ["INS   HTYPE   PNTR", "INS 01 ICONS  20000 0 0", "INS  1BNKPAR  3 150", "INS  1 ICONS  20500 0 0", "INS 02 ICONS  6000 1 -2"].join("\n");
+    const file = parseInstrumentFile(mixed);
+    expect(file.unread).toBeUndefined();
+    expect(file.banks.map((b) => [b.bank, b.parameters.kind === "tof" && b.parameters.difC, b.extras.twoTheta])).toEqual([[1, 20500, 150], [2, 6000, undefined]]);
+    expect(parseInstrumentParameters(mixed, 2)).toMatchObject({ difC: 6000, difA: 1, zero: -2 });
+  }, T);
+});
+
 describe("the other readers are as they were", () => {
   it("a constant-wavelength .prm, a GSAS-II .instprm and a FullProf .irf have no unread bank", () => {
     const cw = ["INS   BANK      1", "INS   HTYPE   PXCR", "INS  1 ICONS  1.540500  1.544300       0.0         0       0.7    0       0.5   ", "INS  1PRCF1     3    8      0.01", "INS  1PRCF11   2.0   -2.0   5.0   0.1", "INS  1PRCF12   2.0   3.0   0.01   0.01"].join("\n");

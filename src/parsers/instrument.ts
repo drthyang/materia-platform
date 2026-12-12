@@ -306,7 +306,7 @@ function parseGsasPrmBanks(text: string): { banks: InstrumentBank[]; unread: Unr
   const cw = parseGsasPrmCw(text);
   if (cw) return { banks: [{ bank: null, parameters: cw, format: "prm", extras: {}, texts: new Map() }], unread: [] };
   const records = prmRecords(text);
-  const numbers = [...records.keys()].filter((k) => k.slice(6, 12) === " ICONS" && /^\s*\d+$/.test(k.slice(4, 6))).map((k) => parseInt(k.slice(4, 6), 10));
+  const numbers = [...records.keys()].filter((k) => k.slice(6, 12) === " ICONS" && prmBankOf(k) !== null).map((k) => prmBankOf(k)!);
   const read = [...new Set(numbers)].map((n) => parseGsasPrmTofBank(records, n));
   const banks = read.filter((b): b is InstrumentBank => "parameters" in b);
   const unread = read.filter((b): b is UnreadInstrumentBank => !("parameters" in b));
@@ -314,9 +314,8 @@ function parseGsasPrmBanks(text: string): { banks: InstrumentBank[]; unread: Unr
   if (numbers.length > 0) {
     const others = new Map<number, string[]>();
     for (const key of records.keys()) {
-      if (!/^\s*\d+$/.test(key.slice(4, 6))) continue;
-      const n = parseInt(key.slice(4, 6), 10);
-      if (!numbers.includes(n)) others.set(n, [...(others.get(n) ?? []), key.slice(6).trim()]);
+      const n = prmBankOf(key);
+      if (n !== null && !numbers.includes(n)) others.set(n, [...(others.get(n) ?? []), key.slice(6).trim()]);
     }
     for (const [n, names] of others) unread.push({ bank: n, record: "ICONS", reason: `ICONS is missing (the bank has ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""})` });
   }
@@ -343,6 +342,18 @@ function prmRecords(text: string): Map<string, string> {
     records.set(line.slice(0, 12), line.slice(12));
   }
   return records;
+}
+
+/**
+ * The bank a record belongs to: the number in columns 5 and 6 of its key, read
+ * as a number, so ` 1` and `01` are the same bank (GSAS-II picks a bank's
+ * records by `int(key[4:6].strip()) == bank`: GSASIIscriptable.load_iprms,
+ * GSASIIdataGUI.ReadPowderIparm). Null for a record of the whole file (blank
+ * there) and for any other text.
+ */
+function prmBankOf(key: string): number | null {
+  const field = key.slice(4, 6);
+  return /^\s*\d+$/.test(field) ? parseInt(field, 10) : null;
 }
 
 /** The blank-separated values of a record, as text (GSAS-II: `split()`). */
@@ -484,7 +495,11 @@ const GSAS2_DEFAULT_PRIMARY_PATH = 20;
  *    take, BNKPAR, FPATH1, DETAZM, ITYP): left out, and named in `gsasNotRead`.
  */
 function parseGsasPrmTofBank(records: ReadonlyMap<string, string>, n: number): InstrumentBank | UnreadInstrumentBank {
-  const get = (name: string): string | undefined => records.get(`INS ${String(n).padStart(2)}${name}`);
+  // The bank's records by name (the six characters after the bank number), whichever way the number is written;
+  // of a record given twice the last stands, as in GSAS-II's dict.
+  const own = new Map<string, string>();
+  for (const [key, value] of records) if (prmBankOf(key) === n) own.set(key.slice(6, 12), value);
+  const get = (name: string): string | undefined => own.get(name);
   const icons = prmCalibration(get(" ICONS"));
   if ("fault" in icons) return { bank: n, record: "ICONS", reason: icons.fault };
   const notRead: string[] = [];
@@ -559,6 +574,12 @@ function parseGsasPrmTofBank(records: ReadonlyMap<string, string>, n: number): I
   const twoTheta = bnkpar !== undefined && bnkpar.length >= 2 ? optional("BNKPAR", "2θ", bnkpar[1], "") : undefined;
   const fpath = records.get("INS   FPATH1");
   const primary = fpath !== undefined ? optional("FPATH1", "", prmTokens(fpath)[0], "has no value") : GSAS2_DEFAULT_PRIMARY_PATH;
+  // A value this reader forms from the file's is checked like one it reads: two finite numbers can add up to one that is not.
+  let flightPath = distance !== undefined && primary !== undefined ? primary + distance : undefined;
+  if (flightPath !== undefined && !Number.isFinite(flightPath)) {
+    notRead.push(`BNKPAR distance ${bnkpar![0]} and ${fpath !== undefined ? `FPATH1 ${prmTokens(fpath)[0]}` : `the ${GSAS2_DEFAULT_PRIMARY_PATH} m taken without FPATH1`} add up to a flight path that is not a finite number`);
+    flightPath = undefined;
+  }
   const azimuth = get("DETAZM") !== undefined ? optional("DETAZM", "", prmTokens(get("DETAZM"))[0], "has no value") : undefined;
   const ityp = get("I ITYP") !== undefined ? optional("I ITYP", "", prmTokens(get("I ITYP"))[0], "has no value") : undefined;
   let otherSets = 0;
@@ -572,7 +593,7 @@ function parseGsasPrmTofBank(records: ReadonlyMap<string, string>, n: number): I
   const texts = new Map<string, string>();
   for (const [key, value] of records) {
     const global = key.slice(4, 6) === "  ";
-    if (global || key.slice(4, 6).trim() === String(n)) texts.set(key.slice(6).trim(), value.trim());
+    if (global || prmBankOf(key) === n) texts.set(key.slice(6).trim(), value.trim());
   }
   return {
     bank: n,
@@ -581,7 +602,7 @@ function parseGsasPrmTofBank(records: ReadonlyMap<string, string>, n: number): I
     format: "prm",
     extras: {
       ...(twoTheta !== undefined ? { twoTheta } : {}),
-      ...(distance !== undefined && primary !== undefined ? { flightPath: primary + distance } : {}),
+      ...(flightPath !== undefined ? { flightPath } : {}),
       ...(azimuth !== undefined ? { azimuth } : {}),
       ...(fn !== undefined ? { gsasFunction: fn } : {}),
       ...(unused.length > 0 ? { gsasUnused: unused } : {}),
