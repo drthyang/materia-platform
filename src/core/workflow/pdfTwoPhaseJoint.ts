@@ -300,7 +300,13 @@ export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoP
           if (densityMoves(p)) return null;
           const k = locFreeRows.findIndex((q) => q.id === p.id.slice(LOCAL_PREFIX.length));
           const col = k >= 0 ? locCols[k] : null;
-          return col ? Float64Array.from(col, (v, i) => (i < n && inWindow[i] ? a * g[i]! * v : 0)) : null;
+          if (!col) return null;
+          // As long as the observations: the local problem has no restraint rows, the joint problem has the
+          // average's after the data, and a local row has no part in them (0). A column left short reads as
+          // NaN there, and the engine takes the row for a dead one.
+          const out = new Float64Array(base.observations.length);
+          for (let i = 0; i < n; i++) if (inWindow[i]) out[i] = a * g[i]! * col[i]!;
+          return out;
         }
         if (densityMoves(p)) return null;
         const col = avgCols[avgFree.indexOf(p)];
@@ -363,7 +369,7 @@ export function jointTwoPhaseFit(avg: TwoPhaseAverageModel, local: TwoPhaseLocal
   const { lengthMin, lengthMax, localFreeIds } = built;
   const form = opts.form;
   const scaleRow = avg.parameters.find((p) => p.kind === "pdfScale");
-  const res = refine(built.problem, { maxIterations: opts.maxIterations ?? 60 });
+  const res = refine(built.problem, { maxIterations: opts.maxIterations ?? 60, analyticDerivatives: true });
   const length = res.parameters[LENGTH_ID] ?? opts.start.length;
   const qmax = avg.pattern.qmax;
   const count = built.points;

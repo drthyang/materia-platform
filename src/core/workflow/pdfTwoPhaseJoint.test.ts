@@ -4,11 +4,20 @@
  * checks are in xiBenchmark.test.ts.
  */
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { build_pdf_model, fit_two_phase_correlation_length, parse_pdf_data, parse_structure } from "@/mcp/tools";
-import type { RefinementParameter } from "@/core/refinement/types";
+import type { LinearRestraint, RefinementParameter } from "@/core/refinement/types";
+import type { PdfPattern } from "@/core/diffraction/types";
+import { refine } from "@/core/refinement/engine";
+import { pdfCurves } from "@/core/workflow/pdf";
 import { buildJointTwoPhaseProblem, droppedDirectionWarnings, jointFromTwoStarts, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type JointTwoPhaseOptions } from "./pdfTwoPhaseJoint";
-import { B2_P4MM_CIF } from "@/testSupport/xiBenchmark";
+import { B2_P4MM_CIF, B2_SPLIT_PM3M_CIF } from "@/testSupport/xiBenchmark";
+
+// The engine's refine, watched (it runs as it is): the joint fit must ask it for the analytic columns.
+vi.mock("@/core/refinement/engine", async (original) => {
+  const engine = await original<typeof import("@/core/refinement/engine")>();
+  return { ...engine, refine: vi.fn(engine.refine) };
+});
 
 const text = readFileSync(new URL("./fixtures/xi-benchmark/xi10_clean.gr", import.meta.url), "utf8");
 const { pattern } = parse_pdf_data({ text, filename: "xi10_clean.gr" });
@@ -119,6 +128,81 @@ describe("the local structure's shared rows", () => {
       expect(Math.sqrt(num / den), p.id).toBeLessThan(1e-4);
     });
   });
+});
+
+describe("the joint fit runs on its analytic columns, with an average restraint and the local rows free", () => {
+  // A G(r) of known ξ = 6 Å, built here from the PDF calculator's two curves and γ = exp(−r/ξ), a = 0.8, with
+  // white noise (σ = 0.02): a split-site Pm-3m average and a P4mm local structure, over 1.5–20 Å.
+  const sA = parse_structure({ cif: B2_SPLIT_PM3M_CIF }).structure;
+  const bA = build_pdf_model({ structure: sA, pattern });
+  const WINDOW = { min: 1.5, max: 20 };
+  const set = (rows: readonly RefinementParameter[], v: Record<string, number>, free: string[]): RefinementParameter[] =>
+    rows.map((p) => ({ ...p, value: v[p.id] ?? p.value, initialValue: v[p.id] ?? p.value, fixed: !free.includes(p.id) }));
+  const AT = { pdfScale: 0.93, qdamp: 0.03, qbroad: 0.01, cell_a: 2.9, B_Ni1: 0.39, B_Fe1: 0.39, pos_Fe1_0: 0.02 };
+  const LT = { ...AT, cell_c: 2.9, pos_Fe1_0: 0.04, pos_Ni1_0: 0 };
+  const AS = { ...AT, pdfScale: 0.9, cell_a: 2.902, B_Ni1: 0.45, B_Fe1: 0.33, pos_Fe1_0: 0.025 };
+  const LS = { ...LT, B_Fe1: 0.45, pos_Fe1_0: 0.035, cell_c: 2.905 };
+  const AFREE = ["pdfScale", "cell_a", "B_Ni1", "B_Fe1", "pos_Fe1_0"];
+  const LFREE = ["B_Fe1", "pos_Fe1_0", "cell_c"];
+  const noise = (seed: number): (() => number) => {
+    let s = seed >>> 0;
+    const u = (): number => { s += 0x6d2b79f5; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    return () => Math.sqrt(-2 * Math.log(u() + 1e-300)) * Math.cos(2 * Math.PI * u());
+  };
+  const synthetic = ((): PdfPattern => {
+    const gA = pdfCurves(sA, pattern, set(bA.parameters, AT, []), bA.bindings, WINDOW).yCalc;
+    const gL = pdfCurves(structure, pattern, set(built.parameters, LT, []), built.bindings, WINDOW).yCalc;
+    const next = noise(5);
+    return { ...pattern, points: pattern.points.map((p, i) => ({ ...p, gObs: gA[i]! + 0.8 * Math.exp(-p.r / 6) * (gL[i]! - gA[i]!) + 0.02 * next() })) };
+  })();
+  const restraint: LinearRestraint = { id: "r_B", label: "B equal", target: 0, sigma: 0.05, terms: [{ parameterId: "B_Ni1", coefficient: 1 }, { parameterId: "B_Fe1", coefficient: -1 }] };
+  const avg = { structure: sA, pattern: synthetic, parameters: set(bA.parameters, AS, AFREE), bindings: bA.bindings, restraints: [restraint] };
+  const local = { structure, parameters: set(built.parameters, LS, LFREE), bindings: built.bindings };
+  const opts: JointTwoPhaseOptions = { form: "exp", start: { length: 3, amplitude: 0.5 }, localRows: "free" };
+
+  it("every analytic column is as long as the observations, restraint rows included, and matches finite differences there", () => {
+    const b = buildJointTwoPhaseProblem(avg, local, WINDOW, opts);
+    const { problem } = b;
+    const m = problem.observations.length;
+    expect(m).toBe(problem.dataLength! + 1);
+    const free = problem.parameters.filter((p) => !p.fixed);
+    const values: Record<string, number> = Object.fromEntries(problem.parameters.map((p) => [p.id, p.value]));
+    const columns = problem.analyticColumns!(free, free.map((p) => values[p.id]!));
+    let localColumns = 0;
+    free.forEach((p, j) => {
+      const col = columns[j];
+      if (!col) return;
+      expect(col.length, p.id).toBe(m);
+      const h = 1e-5 * Math.max(Math.abs(values[p.id]!), 1e-2);
+      const up = problem.calculate({ ...values, [p.id]: values[p.id]! + h });
+      const down = problem.calculate({ ...values, [p.id]: values[p.id]! - h });
+      // The restraint row: B_Ni1 − B_Fe1, so ±1 for the average's two ADPs and 0 for every other row, the local ones too.
+      expect(col[m - 1]!, p.id).toBeCloseTo((up[m - 1]! - down[m - 1]!) / (2 * h), 8);
+      if (p.id.startsWith(b.localPrefix)) localColumns++;
+    });
+    // The local ADP and position have columns of their own (the local cell length goes to finite differences).
+    expect(localColumns).toBeGreaterThanOrEqual(2);
+  });
+
+  it("reads the finite-difference fit's ξ (6.02 Å for the 6 Å put in), the local rows refined", () => {
+    vi.mocked(refine).mockClear();
+    const f = jointTwoPhaseFit(avg, local, WINDOW, opts);
+    // The fit asked the engine for its analytic columns.
+    expect(vi.mocked(refine).mock.calls.at(-1)![1]).toMatchObject({ analyticDerivatives: true });
+    // The same problem by central differences (the engine's default).
+    const b = buildJointTwoPhaseProblem(avg, local, WINDOW, opts);
+    const fd = refine(b.problem, { maxIterations: 60 });
+    expect(fd.parameters[b.lengthId]!).toBeCloseTo(6.02, 2);
+    expect(f.status).toBe("converged");
+    expect(f.determined).toBe(true);
+    expect(Math.abs(f.length - fd.parameters[b.lengthId]!)).toBeLessThan(1e-4);
+    expect(Math.abs(f.amplitude - fd.parameters[b.fractionId]!)).toBeLessThan(1e-4);
+    // The local rows moved off their starts, onto the finite-difference fit's values.
+    for (const id of LFREE) {
+      expect(Math.abs(f.local![id]! - fd.parameters[b.localPrefix + id]!), id).toBeLessThan(1e-4);
+      expect(Math.abs(f.local![id]! - LS[id as keyof typeof LS]), id).toBeGreaterThan(1e-3);
+    }
+  }, 120_000);
 });
 
 describe("the joint fit's guards", () => {
