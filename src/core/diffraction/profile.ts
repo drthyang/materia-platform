@@ -409,11 +409,6 @@ export function fcjSubPeaksFixedNodes(
   const mid = 0.5 * (center2Theta + twoThetaMin);
   const half = 0.5 * (center2Theta - twoThetaMin);
   const minSH = Math.min(sl, hl);
-  // Eq (7b), W between 2φ_infl and 2θ: 2·min(S/L, H/L). With min = 0 (or so far below the other
-  // that S/L + H/L and |H/L − S/L| are one number) 2φ_infl is 2φ_min, and W is that one constant
-  // over the whole range. It cancels in the normalization, so 1 stands for it: the limit as
-  // min → 0⁺, at 0 too, and no weight underflows however small min is.
-  const flatW = minSH >= 0 && !(sum > dif) ? 1 : 2 * minSH;
   const cos2T2 = cos2T * cos2T;
   const subs: { center: number; weight: number }[] = [];
   let norm = 0;
