@@ -57,7 +57,7 @@ describe("the Correlation length view's two-phase reading", () => {
     expect(text).toMatch(/d = \d+(\.\d+)? Å \(/);
     expect(text).toMatch(/local model explains \d+ % of the misfit in its box/);
     expect(text).toMatch(/Interval: where χ² rises by 1/);
-    const select = el.querySelector("select[aria-label=\"Local model\"]") as HTMLSelectElement;
+    const select = el.querySelector("select[aria-label=\"Local model choice\"]") as HTMLSelectElement;
     expect([...select.options].map((o) => o.textContent)).toEqual(["1.50–6.50 Å · Rw 8.0 %", "2.50–7.50 Å · Rw 8.0 %", "Local structure…"]);
     expect(select.value).toBe("0");
     expect(el.querySelector("[aria-label^=\"The residual's share of G_loc − G_avg\"]")).not.toBeNull();
@@ -78,7 +78,7 @@ describe("the Correlation length view's two-phase reading", () => {
   it("puts a picked box and a switch of reading on the plan", () => {
     const onPlanChange = vi.fn();
     const el = render(crossoverPage().page, { onPlanChange });
-    const select = el.querySelector("select[aria-label=\"Local model\"]") as HTMLSelectElement;
+    const select = el.querySelector("select[aria-label=\"Local model choice\"]") as HTMLSelectElement;
     act(() => {
       select.value = "1";
       select.dispatchEvent(new Event("change", { bubbles: true }));
@@ -105,7 +105,7 @@ describe("the Correlation length view's two-phase reading", () => {
     const onPlanChange = vi.fn();
     const onRefineJointly = vi.fn();
     const el = render(m, { onPlanChange, onRefineJointly });
-    const select = el.querySelector("select[aria-label=\"Local model\"]") as HTMLSelectElement;
+    const select = el.querySelector("select[aria-label=\"Local model choice\"]") as HTMLSelectElement;
     expect([...select.options].map((o) => o.textContent)).toEqual(["1.50–6.50 Å · Rw 8.0 %", "2.50–7.50 Å · Rw 8.0 %", "GaTa4Se8 local", "Local structure…"]);
     expect(select.value).toBe("structure");
     expect(el.textContent).toMatch(/fitted 1\.50–6\.50 Å · Rw 12\.3 %/);

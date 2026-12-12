@@ -1171,7 +1171,7 @@ function LocalModelGroup({ view, joint, busy, xiRun, runBlocked, onPick, onLoad,
       />
       <div style={fieldRow}>
         <select
-          aria-label="Local model"
+          aria-label="Local model choice"
           disabled={busy}
           value={value}
           onChange={(ev) => {
