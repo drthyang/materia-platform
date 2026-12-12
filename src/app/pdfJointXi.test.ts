@@ -21,7 +21,7 @@ import { validateProjectFile } from "@/core/project/validate";
 import { SHARED_KINDS } from "@/core/workflow/pdfTwoPhaseXi";
 import { reportHtml } from "@/core/export/report";
 import { reportMarkdown } from "@/core/export/reportMarkdown";
-import { jointFromTwoStarts } from "@/workers/runTwoPhase";
+import { jointFromTwoStarts } from "@/core/workflow/pdfTwoPhaseJoint";
 import { jointCsvComments } from "@/app/pdfPage";
 
 /** A joint fit as the worker returns it, of the form and length given. */

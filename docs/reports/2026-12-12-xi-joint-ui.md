@@ -34,7 +34,7 @@ Q3-1 and waits for the user's review with it.
 
 **After #252's review rounds** (merged at d05060b5):
 - Each form now runs from two starts, as the MCP tool does
-  (`runTwoPhase.jointFromTwoStarts`): the two-step length and twice it. The
+  (the core's `jointFromTwoStarts`, since #252 at 9ef18c0b): the two-step length and twice it. The
   lower Rw is kept, with the tool's warning when the two end apart.
 - With a box of the scan as the local model, "free" frees only the scan's free
   rows (`run.freeIds`), never the shared ones, as the tool's `local.free`
