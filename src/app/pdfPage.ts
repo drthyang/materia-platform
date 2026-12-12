@@ -1578,8 +1578,13 @@ const sameValues = (a: Readonly<Record<string, number>> | undefined, b: Readonly
 
 // A field a project file holds as null (the validator accepts null for an optional field) counts as absent, and
 // an absent field as not matching: the result is taken as from before.
-const sameIds = (a: readonly string[] | null | undefined, b: readonly string[] | null | undefined): boolean =>
-  a != null && b != null && a.length === b.length && a.every((id, i) => id === b[i]);
+// Free sets as sets: their order says nothing about the fit.
+const sameIds = (a: readonly string[] | null | undefined, b: readonly string[] | null | undefined): boolean => {
+  if (a == null || b == null) return false;
+  const sa = new Set(a);
+  const sb = new Set(b);
+  return sa.size === sb.size && [...sa].every((id) => sb.has(id));
+};
 
 /** Whether a joint fit ran on exactly this basis (a result saved without a field, or with it null, is taken as from before). */
 function sameBasis(a: PdfJointXi["basis"], b: PdfJointXi["basis"]): boolean {
