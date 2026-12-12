@@ -253,23 +253,23 @@ describe("the warnings on the directions the final covariance dropped", () => {
     // length is undetermined all the same, and the cause is the cell.
     const w = droppedDirectionWarnings("exp", [{ cell_a: 0.7, cell_c: -0.7, B_Fe1: 0.05, [L]: -0.004, [A]: -0.009 }], label);
     expect(w).toHaveLength(1);
-    expect(w[0]).toMatch(/do not determine the length ξ or a/);
+    expect(w[0]).toMatch(/do not determine the length ξ or the amplitude a:/);
     expect(w[0]).toContain("<cell_a>, <cell_c>");
-    expect(w[0]).toMatch(/the length and a have a small part in it/);
+    expect(w[0]).toMatch(/the length and the amplitude a have a small part in it/);
     expect(w[0]).toMatch(/ξ is not determined/);
     expect(w[0]).not.toContain("<B_Fe1>");
     expect(w[0]).not.toMatch(/crossover vanishes/);
     // Only a in it, the sphere's name.
     const onlyA = droppedDirectionWarnings("sphere", [{ cell_a: 0.7, cell_c: -0.7, [A]: 0.02 }], label);
-    expect(onlyA[0]).toMatch(/do not determine the diameter d or a/);
-    expect(onlyA[0]).toMatch(/and a has a small part in it/);
+    expect(onlyA[0]).toMatch(/do not determine the diameter d or the amplitude a:/);
+    expect(onlyA[0]).toMatch(/, and the amplitude a has a small part in it/);
   });
 
   it("says the crossover vanishes when the direction is the length's or a's own", () => {
     for (const d of [{ [L]: 1 }, { [A]: 1 }, { [L]: 0.6, [A]: -0.8 }, { [L]: 0.11, cell_a: 0.99 }]) {
       const w = droppedDirectionWarnings("exp", [d], label);
       expect(w).toHaveLength(1);
-      expect(w[0]).toMatch(/do not determine the length ξ or a: the fit holds them in a direction it cannot resolve \(the crossover vanishes over the window\)/);
+      expect(w[0]).toMatch(/do not determine the length ξ or the amplitude a: the fit holds them in a direction it cannot resolve \(the crossover vanishes over the window\)/);
     }
   });
 
@@ -278,7 +278,7 @@ describe("the warnings on the directions the final covariance dropped", () => {
     const w = droppedDirectionWarnings("exp", [apart], label);
     expect(w).toHaveLength(1);
     expect(w[0]).toMatch(/do not determine these rows where the fit ended: <local:pos_Ni1_0>, <local:pos_Fe1_0>\./);
-    expect(w[0]).toMatch(/The length and a are not in that direction/);
+    expect(w[0]).toMatch(/The length and the amplitude a are not in that direction/);
     expect(droppedDirectionWarnings("exp", [apart, { [L]: 1 }, { cell_a: 0.7, cell_c: -0.7, [L]: 0.01 }], label)).toHaveLength(3);
     expect(droppedDirectionWarnings("exp", [], label)).toEqual([]);
   });

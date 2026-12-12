@@ -341,15 +341,15 @@ export function droppedDirectionWarnings(form: CrossoverForm, directions: readon
     [...new Set(ds.flatMap((d) => Object.keys(d).filter((id) => id !== LENGTH_ID && id !== FRACTION_ID && part(d, id) >= NULL_COMPONENT)))].map(labelOf);
   const name = form === "exp" ? "length ξ" : "diameter d";
   const out: string[] = [];
-  if (directions.some((d) => holds(d) && own(d))) out.push(`The data do not determine the ${name} or a: the fit holds them in a direction it cannot resolve (the crossover vanishes over the window). ξ is not determined.`);
+  if (directions.some((d) => holds(d) && own(d))) out.push(`The data do not determine the ${name} or the amplitude a: the fit holds them in a direction it cannot resolve (the crossover vanishes over the window). ξ is not determined.`);
   const others = directions.filter((d) => holds(d) && !own(d));
   if (others.length) {
     const rows = rowsOf(others);
-    const small = [...(others.some((d) => LENGTH_ID in d) ? ["the length"] : []), ...(others.some((d) => FRACTION_ID in d) ? ["a"] : [])];
-    out.push(`The data do not determine the ${name} or a: the fit cannot resolve a direction made mostly of ${rows.length ? rows.join(", ") : "several other rows"} (rows that trade off against each other where the fit ended), and ${small.join(" and ")} ${small.length > 1 ? "have" : "has"} a small part in it, so no esd can be given. ξ is not determined.`);
+    const small = [...(others.some((d) => LENGTH_ID in d) ? ["the length"] : []), ...(others.some((d) => FRACTION_ID in d) ? ["the amplitude a"] : [])];
+    out.push(`The data do not determine the ${name} or the amplitude a: the fit cannot resolve a direction made mostly of ${rows.length ? rows.join(", ") : "several other rows"} (rows that trade off against each other where the fit ended), and ${small.join(" and ")} ${small.length > 1 ? "have" : "has"} a small part in it, so no esd can be given. ξ is not determined.`);
   }
   const apart = rowsOf(directions.filter((d) => !holds(d)));
-  if (apart.length) out.push(`The data do not determine these rows where the fit ended: ${apart.join(", ")}. They move in a direction the fit cannot resolve (as positions freed together along a polar axis do), so their values are not determined. The length and a are not in that direction.`);
+  if (apart.length) out.push(`The data do not determine these rows where the fit ended: ${apart.join(", ")}. They move in a direction the fit cannot resolve (as positions freed together along a polar axis do), so their values are not determined. The length and the amplitude a are not in that direction.`);
   return out;
 }
 
