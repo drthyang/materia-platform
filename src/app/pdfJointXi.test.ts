@@ -10,7 +10,7 @@
 import { describe, expect, it } from "vitest";
 import {
   jointXiOf, localStructureWindow, pdfJointXi, pdfLocalStructureFit, reportInputOf, twoPhaseXiOf, withBoxcarPlan, withCorrelationLength, withJointXi,
-  withLocalStructure, withLocalStructureFit, withParameter, workspaceOf, pdfPage, type PdfCompute, type PdfPageModel,
+  withFixed, withLocalStructure, withLocalStructureFit, withParameter, workspaceOf, pdfPage, type PdfCompute, type PdfPageModel,
 } from "@/app/pdfPage";
 import { crossoverPage, LOCAL_BOX, XI } from "@/testSupport/twoPhaseXiPage";
 import type { JointTwoPhaseFit } from "@/core/workflow/pdfTwoPhaseJoint";
@@ -233,3 +233,36 @@ describe("the joint fit's local rows and starts, as #252 settled them", () => {
   });
 });
 
+
+describe("review findings (Codex, 573868bf)", () => {
+  /** The crossover page (box up/0 as the local model) with a joint fit made on it. */
+  async function boxJoint(): Promise<PdfPageModel> {
+    const { page } = crossoverPage();
+    return withJointXi(page, await pdfJointXi(fakeClient().client, page));
+  }
+
+  it("1: a new scan, a changed free flag or hold/free makes the joint result earlier", async () => {
+    const m = await boxJoint();
+    expect(jointXiOf(m).current).toBe(true);
+    const run = m.boxcarRun!;
+    // The same box (up/0) refined to other values by a second scan.
+    const s0 = run.series[0]!;
+    const step0 = s0.result.steps[0]!;
+    const moved = Object.fromEntries(Object.entries(step0.result.parameters).map(([k, v]) => [k, v * 1.001]));
+    const rescanned = { ...run, series: [{ ...s0, result: { ...s0.result, steps: [{ ...step0, result: { ...step0.result, parameters: moved } }, ...s0.result.steps.slice(1)] } }] };
+    expect(jointXiOf({ ...m, boxcarRun: rescanned }).current).toBe(false);
+    // The same index, another window.
+    expect(jointXiOf({ ...m, boxcarRun: { ...run, windows: [{ min: 1.6, max: 6.6, center: 4.1 }, ...run.windows.slice(1)] } }).current).toBe(false);
+    // Another free set for the scan: a structural row (a shared one, the scale, is never freed in the local model, so it changes nothing).
+    const pos = m.params.find((p) => p.kind === "atomX" || p.kind === "positionShift" || p.kind === "atomZ")!;
+    expect(jointXiOf({ ...m, boxcarRun: { ...run, freeIds: [pos.id] } }).current).toBe(false);
+    expect(jointXiOf({ ...m, boxcarRun: { ...run, freeIds: [m.params.find((p) => p.kind === "pdfScale")!.id] } }).current).toBe(true);
+    // A row of the average freed or fixed.
+    const held = m.params.find((p) => p.fixed && !p.expression)!;
+    expect(jointXiOf(withFixed(m, [{ id: held.id, fixed: false }])).current).toBe(false);
+    // hold → free.
+    expect(jointXiOf(withBoxcarPlan(m, { xiJointRows: "free" })).current).toBe(false);
+    // And the report drops it.
+    expect(reportInputOf(withCorrelationLength(withBoxcarPlan(m, { xiJointRows: "free" }))).twoPhaseXi!.joint).toBeUndefined();
+  });
+});

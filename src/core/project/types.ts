@@ -377,8 +377,19 @@ export interface PdfJointXi {
   readonly range: { readonly min: number; readonly max: number };
   /** The local model it ran with. */
   readonly local: XiLocalChoice;
-  /** Every row's value when it started: the average model's, and the local structure's (with a separate one). */
-  readonly basis: { readonly average: Readonly<Record<string, number>>; readonly local?: Readonly<Record<string, number>> };
+  /**
+   * What it ran on, so the page can tell when it no longer describes it: every
+   * row's value of the average model and of the local model (the local
+   * structure's, or the fit's rows with the box's values), which of them were
+   * free, and the local model's window.
+   */
+  readonly basis: {
+    readonly average: Readonly<Record<string, number>>;
+    readonly local?: Readonly<Record<string, number>>;
+    readonly averageFree?: readonly string[];
+    readonly localFree?: readonly string[];
+    readonly localWindow?: { readonly min: number; readonly max: number };
+  };
   readonly exp: JointTwoPhaseFit | null;
   readonly sphere: JointTwoPhaseFit | null;
 }

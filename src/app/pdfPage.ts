@@ -1543,11 +1543,22 @@ export function jointRowsOf(m: PdfPageModel): "hold" | "free" {
   return m.boxcarPlan.xiJointRows ?? "hold";
 }
 
-/** The rows a joint fit starts from, by id: the average's, and the local structure's when it is the local model. */
-function jointBasis(m: PdfPageModel, local: XiLocalChoice): PdfJointXi["basis"] {
-  const average = Object.fromEntries(m.params.map((p) => [p.id, p.value]));
-  const ls = isLocalStructureChoice(local) ? m.localStructure : null;
-  return ls ? { average, local: Object.fromEntries(ls.parameters.map((p) => [p.id, p.value])) } : { average };
+/** What a joint fit runs on: every row's value of the average and of the local model as the core takes it, which are free, and the local model's window. */
+function jointBasis(m: PdfPageModel, lm: NonNullable<ReturnType<typeof localModelOf>>): PdfJointXi["basis"] {
+  const freeOf = (rows: readonly RefinementParameter[]): string[] => rows.filter((p) => !p.fixed && !p.expression).map((p) => p.id);
+  return {
+    average: Object.fromEntries(m.params.map((p) => [p.id, p.value])),
+    local: Object.fromEntries(lm.model.parameters.map((p) => [p.id, p.value])),
+    averageFree: freeOf(m.params),
+    localFree: freeOf(lm.model.parameters),
+    localWindow: { min: lm.window.min, max: lm.window.max },
+  };
+}
+
+/** The basis a joint fit on this page would run on now, or null without a local model. */
+export function jointBasisOf(m: PdfPageModel): PdfJointXi["basis"] | null {
+  const lm = localModelOf(m);
+  return lm ? jointBasis(m, lm) : null;
 }
 
 const sameValues = (a: Readonly<Record<string, number>> | undefined, b: Readonly<Record<string, number>> | undefined): boolean => {
@@ -1556,13 +1567,23 @@ const sameValues = (a: Readonly<Record<string, number>> | undefined, b: Readonly
   return ka.length === Object.keys(b).length && ka.every((k) => Object.is(a[k], b[k]));
 };
 
+const sameIds = (a: readonly string[] | undefined, b: readonly string[] | undefined): boolean =>
+  a !== undefined && b !== undefined && a.length === b.length && a.every((id, i) => id === b[i]);
+
+/** Whether a joint fit ran on exactly this basis (a result saved without a field is taken as from before). */
+function sameBasis(a: PdfJointXi["basis"], b: PdfJointXi["basis"]): boolean {
+  return sameValues(a.average, b.average) && sameValues(a.local, b.local)
+    && sameIds(a.averageFree, b.averageFree) && sameIds(a.localFree, b.localFree)
+    && a.localWindow !== undefined && b.localWindow !== undefined && a.localWindow.min === b.localWindow.min && a.localWindow.max === b.localWindow.max;
+}
+
 const sameChoice = (a: XiLocalChoice, b: XiLocalChoice): boolean =>
   isLocalStructureChoice(a) || isLocalStructureChoice(b) ? isLocalStructureChoice(a) && isLocalStructureChoice(b) : a.direction === b.direction && a.window === b.window;
 
 /** The joint fit as the ξ view shows it: the last result, whether it still describes the page, and why a new one cannot run. */
 export interface JointXiView {
   readonly run: PdfJointXi | null;
-  /** The last result was made on the page as it is: the same local model, range and rows. */
+  /** The last result was made on the page as it is: the same local model (its values, free rows and window), range, rows, free flags and hold/free. */
   readonly current: boolean;
   /** Why "Refine jointly" cannot run now, or null. */
   readonly blocked: string | null;
@@ -1577,9 +1598,9 @@ export function jointXiOf(m: PdfPageModel, two: TwoPhaseXiView = twoPhaseXiOf(m)
   const range = boxcarRangeOf(m);
   const current = run !== null && lm !== null
     && sameChoice(run.local, lm.choice)
+    && run.localRows === jointRowsOf(m)
     && run.range.min === range.min && run.range.max === range.max
-    && sameValues(run.basis.average, jointBasis(m, lm.choice).average)
-    && sameValues(run.basis.local, jointBasis(m, lm.choice).local);
+    && sameBasis(run.basis, jointBasis(m, lm));
   const blocked = two.blocked ?? two.estimate?.issue ?? (two.estimate?.fits ? null : "The two-step fit gives no crossover to start from.");
   return { run, current, blocked, localRows: jointRowsOf(m) };
 }
@@ -1613,7 +1634,7 @@ export async function pdfJointXi(client: PdfCompute, m: PdfPageModel): Promise<J
     localRows,
   });
   return {
-    joint: { localRows, range: { min: range.min, max: range.max }, local: lm.choice, basis: jointBasis(m, lm.choice), exp: exp ?? null, sphere: sphere ?? null },
+    joint: { localRows, range: { min: range.min, max: range.max }, local: lm.choice, basis: jointBasis(m, lm), exp: exp ?? null, sphere: sphere ?? null },
     key: specKeyOf(m),
   };
 }

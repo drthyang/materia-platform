@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { BoxcarPanel, type BoxcarPanelProps } from "@/app/ui/BoxcarPanel";
-import { jointXiOf, twoPhaseXiOf, withLocalStructure, withParameter, type PdfPageModel } from "@/app/pdfPage";
+import { jointBasisOf, jointXiOf, twoPhaseXiOf, withLocalStructure, withParameter, type PdfPageModel } from "@/app/pdfPage";
 import { crossoverPage, fittedDemo, LOCAL_BOX } from "@/testSupport/twoPhaseXiPage";
 import type { PdfJointXi } from "@/core/project/types";
 import type { JointTwoPhaseFit } from "@/core/workflow/pdfTwoPhaseJoint";
@@ -129,7 +129,7 @@ describe("the Correlation length view's two-phase reading", () => {
     });
     const jointXi: PdfJointXi = {
       localRows: "hold", range: { min: page.fitRange.min, max: page.fitRange.max }, local: { direction: "up", window: 0 },
-      basis: { average: Object.fromEntries(page.params.map((p) => [p.id, p.value])) }, exp: fit("exp", 6.1), sphere: fit("sphere", 16.2),
+      basis: jointBasisOf(page)!, exp: fit("exp", 6.1), sphere: fit("sphere", 16.2),
     };
     const m: PdfPageModel = { ...page, jointXi };
     const text = render(m).textContent ?? "";
@@ -154,7 +154,7 @@ describe("the Correlation length view's two-phase reading", () => {
     };
     const sphere: JointTwoPhaseFit = { ...undetermined, form: "sphere", length: 7, determined: true, esd: 0.3, interval: { lo: 6.7, hi: 7.3 }, interval95: { lo: 6.4, hi: 7.6 }, warnings: ["The joint fit depends on its start: from 6 and 12 Å it ended at 7 and 9 Å (the lower Rw is kept). The local model may match the data poorly; read ξ with care."] };
     // JSON turns NaN into null: a reopened project's result reads the same.
-    const jointXi = JSON.parse(JSON.stringify({ localRows: "hold", range: { min: page.fitRange.min, max: page.fitRange.max }, local: { direction: "up", window: 0 }, basis: { average: Object.fromEntries(page.params.map((p) => [p.id, p.value])) }, exp: undefined, sphere })) as PdfJointXi;
+    const jointXi = JSON.parse(JSON.stringify({ localRows: "hold", range: { min: page.fitRange.min, max: page.fitRange.max }, local: { direction: "up", window: 0 }, basis: jointBasisOf(page)!, exp: undefined, sphere })) as PdfJointXi;
     const m: PdfPageModel = { ...page, jointXi: { ...jointXi, exp: undetermined } };
     const el = render(m);
     const text = el.textContent ?? "";
