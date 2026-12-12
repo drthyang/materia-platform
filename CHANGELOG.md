@@ -226,6 +226,13 @@ release fixes bugs.
   the GaTa₄Se₈ model is 3 evaluations where it was 4
   (`docs/reports/2026-12-09-pdf-large-r-performance.md`).
 
+### Fixed
+
+- **A PDF refine no longer returns distortion-mode amplitudes of thousands of
+  Å (THY-70).** An atom listed many cells outside the unit cell lost its pairs
+  in G(r) and the magnetic f(r); it now pairs as its image in the cell does.
+  Every structure with its atoms near the cell is computed exactly as before.
+
 ## [0.6.0] — 2026-12-10
 
 A minor release: the correlation length of a local distortion (PDF);

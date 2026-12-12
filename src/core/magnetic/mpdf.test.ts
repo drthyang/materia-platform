@@ -197,3 +197,27 @@ describe("partly occupied magnetic sites", () => {
     expect(j0Profile(["Mn2"], 25, 0.01, [0.5]).f[k]!).toBeCloseTo(mn.f[k]!, 14);
   });
 });
+
+describe("a crystal's spin pairs do not depend on which lattice image of a spin is listed (THY-70)", () => {
+  // The image range of enumerateSpinPairs, ceil((rMax + body diagonal)·|a*|),
+  // as in pdf/pairEnumerator.ts: a spin listed far outside the cell (the
+  // nuclear positions it follows, moved by a large distortion-mode amplitude)
+  // must pair as the same spin in the cell does, since the crystal is the same.
+  const rMax = GRID[GRID.length - 1]! + 0.01;
+  const moved = (k: number): MpdfSpin[] => [AFM[0]!, { ...AFM[1]!, position: [AFM[1]!.position[0], AFM[1]!.position[1], AFM[1]!.position[2] + k] }];
+
+  for (const k of [10, -10]) {
+    it(`lists the same pairs, and gives the same f(r), with one spin ${k > 0 ? "+" : "−"}10 cells along c`, () => {
+      const far = moved(k);
+      expect(enumerateSpinPairs(CELL, far.map((s) => s.position), rMax).length).toBe(enumerateSpinPairs(CELL, AFM.map((s) => s.position), rMax).length);
+      const profile = { psigma: 0.1 };
+      const f0 = computeNormalizedMpdf(CELL, AFM, GRID, profile);
+      const f1 = computeNormalizedMpdf(CELL, far, GRID, profile);
+      const peak = Math.max(...Array.from(f0, Math.abs));
+      let worst = 0;
+      for (let i = 0; i < f0.length; i++) worst = Math.max(worst, Math.abs(f1[i]! - f0[i]!));
+      // Round-off only: the distances are the same up to the last bits of a coordinate ten cells out.
+      expect(worst).toBeLessThan(1e-9 * peak);
+    });
+  }
+});
