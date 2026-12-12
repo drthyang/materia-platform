@@ -92,7 +92,7 @@ export interface JointTwoPhaseFit {
   readonly esd: number;
   /** The engine's esd before that scaling. */
   readonly esdUnscaled: number;
-  /** False when the data do not determine the length or a where the fit ended (its final covariance drops a direction that holds them): then esd and the intervals are NaN. */
+  /** False when the data do not determine the length or a where the fit ended (its final covariance drops a direction that holds them): then esd and the intervals are NaN (null in the MCP tool's JSON). */
   readonly determined: boolean;
   /** length ± esd and length ± 1.96·esd (the lower end at least the search's floor). */
   readonly interval: { readonly lo: number; readonly hi: number };
