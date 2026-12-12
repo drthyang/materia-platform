@@ -50,6 +50,16 @@ const ZERO_ID = "__leBail_zero";
 const ASYM_ID = "__leBail_asym";
 /** Where the asymmetry starts: S/L = H/L = 0.01, a lab or CW-neutron value. */
 const ASYM_START = 0.01;
+/**
+ * Each Le Bail stage's iteration cap. A stage stops when χ² changes by less
+ * than the engine's relative tolerance (1e-4) or when no step lowers it; the
+ * cap only stops a fit that never settles. The earlier cap of 12 stopped stages
+ * with χ² still falling several per cent a step (Mn₃Ga loaded at a wrong
+ * wavelength: the cell check's first stage); the slowest stage on the examples
+ * and tests converges in 33 (THY-127). A shift/esd stop (0.05) is not used:
+ * it ended a stage at a weighted R of 6.62 that the χ² rule takes to 4.20.
+ */
+const MAX_ITERATIONS = 50;
 /** Chebyshev background terms past the constant (`BKG_ID`). */
 const bkgTermId = (j: number): string => `__leBail_bkg${j}`;
 /** A TOF background follows the incident spectrum: four Chebyshev terms. */
@@ -112,6 +122,7 @@ export interface LeBailPrefitOptions {
   /** Le Bail intensity-extraction cycles per evaluation. Default 6. */
   readonly cycles?: number;
   readonly fitRange?: FitRange;
+  /** Iteration cap of each stage. Default `MAX_ITERATIONS` (50); stages stop on convergence first. */
   readonly maxIterations?: number;
   /** TOF diffractometer calibration — REQUIRED for a TOF pattern (else every
    *  reflection maps to a NaN position and the fit is degenerate). */
@@ -473,7 +484,7 @@ function leBailCellFit(
     },
   };
 
-  const maxIterations = options.maxIterations ?? 12;
+  const maxIterations = options.maxIterations ?? MAX_ITERATIONS;
   // The zero shift and the asymmetry are freed only once the cell has
   // converged without them: from a cell a few per cent off, a free zero lines
   // up some of the misplaced peaks and holds the cell in a false minimum.
