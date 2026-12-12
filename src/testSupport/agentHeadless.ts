@@ -130,7 +130,7 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
       zeroAdp: zeroAdpOf(held),
       // The Instrument card's statements, as the app's page gives them (app/bankFollow.ts).
       ...(() => {
-        const notes = agentInstrumentNotes(s.rawInstrument, held.instrumentLoaded, coverage);
+        const notes = agentInstrumentNotes(s.rawInstrument, held.instrumentLoaded, coverage, held.instrument);
         return notes ? { instrumentNotes: notes } : {};
       })(),
       ...(limit ? { reflectionLimit: limit } : {}),

@@ -249,7 +249,30 @@ export function refinementBundle(
     ...(notExported.length ? { notExported } : {}),
   };
   const refined = primaryApplied.model;
-  return target === "fullprof" ? fullprofBundle(refined, dataset, bundleOpts) : gsas2Bundle(refined, dataset, bundleOpts);
+  const entries = target === "fullprof" ? fullprofBundle(refined, dataset, bundleOpts) : gsas2Bundle(refined, dataset, bundleOpts);
+  return finiteOrRefused(target, entries, [opts.rawInstrument?.text, opts.rawData?.text]);
+}
+
+/** A number that is not finite as JavaScript prints one, standing alone (not part of a word or a formula such as NaN3). */
+const NOT_FINITE = /(?<![A-Za-z0-9_.])-?(?:NaN|Infinity)(?![A-Za-z0-9_])/;
+
+/**
+ * The bundle's entries, or a refusal when a file the bundle writes for the
+ * other program (its control file, instrument file, script or data) would
+ * hold NaN or Infinity where a number goes: whatever the model or the
+ * instrument held, and however a value was derived on the way (a sum, a
+ * product, a unit conversion), no such number reaches a file. The user's own
+ * files where they go out as they are (`verbatim`: their text), the phases'
+ * CIFs and the README are not read here; an instrument file of the user's
+ * with the refined values patched in is.
+ */
+function finiteOrRefused(target: BundleTarget, entries: ZipEntry[], verbatim: readonly (string | undefined)[]): ZipEntry[] {
+  for (const e of entries) {
+    if (typeof e.data !== "string" || verbatim.includes(e.data) || /^README/i.test(e.name) || /\.cif$/i.test(e.name)) continue;
+    const line = e.data.split(/\r?\n/).find((l) => NOT_FINITE.test(l));
+    if (line !== undefined) throw new Error(`${target === "fullprof" ? "FullProf" : "GSAS-II"} bundle: ${e.name} would hold a value that is not a finite number ("${line.trim().slice(0, 80)}"); the bundle is not written.`);
+  }
+  return entries;
 }
 
 /** Scale + preferred orientation of one phase (only when actually bound). */

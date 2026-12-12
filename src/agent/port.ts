@@ -113,6 +113,8 @@ export interface PowderLiveState {
     readonly refineHeld?: string;
     readonly startingPoint?: string;
     readonly banksNotRead?: string;
+    /** `refineHeld` is a reopened project's hold on saved instrument values its file does not give today (app/savedInstrument.ts). */
+    readonly savedValuesRejected?: true;
   };
   /**
    * The page's reflection list is past the engine's limit (app/reflectionLimit.ts):

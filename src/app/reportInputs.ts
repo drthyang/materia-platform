@@ -53,6 +53,7 @@ import type { Session } from "@/app/powderSession";
 import { APP_VERSION } from "@/app/constants";
 import { defaultInstrumentInUse } from "@/app/defaultInstruments";
 import { bankCoverage, holdNote, startingPointWarning } from "@/app/bankFollow";
+import { savedInstrumentRejected } from "@/app/savedInstrument";
 import { prmInstrumentBank } from "@/app/bankChoice";
 import type { InstrumentBank } from "@/parsers/instrument";
 import { minMax } from "@/core/math/extent";
@@ -452,9 +453,13 @@ export function powderReportInput(o: {
   const defaultInstrument = defaultInstrumentInUse(session.rawInstrument, o.instrumentLoaded);
   // A data bank the instrument file has no bank for (app/bankFollow.ts): held, or another bank's parameters as a starting point.
   const coverage = bankCoverage(session, o.instrument, o.instrumentLoaded);
-  const bankRow = coverage
-    ? [{ label: "Instrument bank", value: coverage.startingPoint ? startingPointWarning(coverage.uncovered).report : holdNote(coverage.uncovered).line }]
-    : [];
+  // A reopened project whose saved instrument values its file does not give today (app/savedInstrument.ts): said in their place.
+  const rejected = savedInstrumentRejected(session.rawInstrument, o.instrument, o.instrumentLoaded);
+  const bankRow = rejected
+    ? [{ label: "Instrument file", value: rejected.report }]
+    : coverage
+      ? [{ label: "Instrument bank", value: coverage.startingPoint ? startingPointWarning(coverage.uncovered).report : holdNote(coverage.uncovered).line }]
+      : [];
 
   // wR with the background subtracted, over the same points: a background far above the peaks lowers wR, not this.
   const rwpBkg = o.agreement?.rwpBkg;
@@ -478,7 +483,8 @@ export function powderReportInput(o: {
     { label: "Instrument", value: instrumentLabel(o.instrument, o.instrumentLoaded) + (session.rawInstrument ? ` · file ${session.rawInstrument.name}` : "") },
     ...(defaultInstrument ? [{ label: "Instrument parameters", value: defaultInstrument.report }] : []),
     ...bankRow,
-    ...instrumentProfileRow(o.instrument, o.instrumentLoaded, prmInstrumentBank(session.rawInstrument, o.instrument)),
+    // No line on what the file's profile is while the saved values are not the file's.
+    ...(rejected ? [] : instrumentProfileRow(o.instrument, o.instrumentLoaded, prmInstrumentBank(session.rawInstrument, o.instrument))),
     { label: "Range", value: `${num(xmin, pattern.xUnit === "tof" ? 0 : 3)} – ${num(xmax, pattern.xUnit === "tof" ? 0 : 3)} ${unit} · ${pattern.points.length} points` },
     ...(o.fitRange ? [{ label: "Fit window", value: `${num(o.fitRange.min, 3)} – ${num(o.fitRange.max, 3)} (${o.xLabel}) · ${o.pointsInWindow} points` }] : []),
     { label: "Background", value: capitalized(backgroundLabel(session.powderProfile.backgroundType, session.backgroundTerms)) },

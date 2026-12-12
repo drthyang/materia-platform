@@ -290,6 +290,11 @@ function looksLikeGsasPrm(text: string): boolean {
   return /^INS\b/m.test(text) && /\bICONS\b/.test(text);
 }
 
+/** True for a classic GSAS instrument file (looksLikeGsasPrm), as parseInstrumentFile takes it: not a FullProf `.irf`. */
+export function isGsasPrm(text: string): boolean {
+  return !looksLikeFullProfIrf(text) && looksLikeGsasPrm(text);
+}
+
 /**
  * The banks of a classic GSAS `.prm`/`.inst` instrument file. A constant-
  * wavelength file is one bank, read by parseGsasPrmCw as before. A time-of-

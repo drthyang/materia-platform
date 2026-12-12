@@ -192,9 +192,14 @@ const relDiff = (a: number, b: number): number => Math.abs(a - b) / Math.abs(b);
  * DIFC_TOLERANCE off is not the data's, and the bank with the closest difC
  * within the tolerance is. (The bank angle is not used: files number and
  * describe their banks differently.)
+ *
+ * When the file has the data's bank and could not read it (`unread`), no bank
+ * is the data's: another bank does not stand in for it because its difC is
+ * close. The page then holds Refine until the user chooses (bankFollow.ts).
  */
 export function matchingInstrumentBank(file: InstrumentFile, data: DataBankRef | null): InstrumentBank | null {
   if (!data) return null;
+  if (file.unread?.some((u) => u.bank === data.bank)) return null;
   const sameNumber = file.banks.find((b) => b.bank === data.bank) ?? null;
   if (data.difC === undefined) return sameNumber;
   const within = (b: InstrumentBank): boolean => difCOf(b) !== undefined && relDiff(difCOf(b)!, data.difC!) <= DIFC_TOLERANCE;
@@ -231,6 +236,8 @@ export interface UncoveredBank {
   readonly dataDifC?: number;
   /** The held bank's difC, when it has one. */
   readonly instrumentDifC?: number;
+  /** The file has the data's bank and could not read it: why (InstrumentFile.unread). */
+  readonly dataBankUnread?: string;
 }
 
 /**
@@ -247,6 +254,7 @@ export function uncoveredDataBank(file: InstrumentFile | null, current: Instrume
   const curDifC = difCOf(current);
   const off = data.difC !== undefined && curDifC !== undefined ? relDiff(curDifC, data.difC) : undefined;
   if (file.banks.length === 1 && !file.unread?.length && (off === undefined || off <= DIFC_TOLERANCE)) return null;
+  const unread = file.unread?.find((u) => u.bank === data.bank);
   return {
     dataBank: data.bank,
     instrumentBank: current.bank,
@@ -254,6 +262,7 @@ export function uncoveredDataBank(file: InstrumentFile | null, current: Instrume
     fileDifC: file.banks.filter((b) => b.bank !== null).map((b) => ({ bank: b.bank!, ...(difCOf(b) !== undefined ? { difC: difCOf(b)! } : {}) })),
     ...(data.difC !== undefined ? { dataDifC: data.difC } : {}),
     ...(curDifC !== undefined ? { instrumentDifC: curDifC } : {}),
+    ...(unread ? { dataBankUnread: unread.reason } : {}),
   };
 }
 

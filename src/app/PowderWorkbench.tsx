@@ -102,6 +102,7 @@ import { defaultInstrumentInUse, defaultInstrumentOffer, defaultOfferDetail, def
 import { tofAbscissaeOf } from "@/parsers/tofBins";
 import { bankAdvice, currentDataBank, currentInstrumentBank, dataBankOptions, dataBankRef, dataBanksOf, instrumentBankOptions, instrumentFileOf, prmInstrumentBank, unreadBanksNote, unusedNote, type BankOption } from "@/app/bankChoice";
 import { agentInstrumentNotes, bankCoverage, bundleInstrumentNote, holdNote, overrideLabel, startingPointWarning } from "@/app/bankFollow";
+import { savedInstrumentRejected } from "@/app/savedInstrument";
 import type { InstrumentNote } from "@/app/ui/PowderValidation";
 import { color as theme, card as themeCard, uppercaseLabel as themeLabel, mono as themeMono, fz, toolbarBtn, resetRangeBtn, space, cardHeadRow, cardHeadLead, cardHeadLabel, plotToolbar } from "@/app/theme";
 import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
@@ -307,7 +308,13 @@ export function PowderWorkbench({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the two files are what it reads of the session
     [hasContent, session.rawData, session.rawInstrument, instrument, instrumentLoaded],
   );
-  const instHold = instCoverage && !instCoverage.startingPoint ? holdNote(instCoverage.uncovered) : null;
+  // A reopened project whose saved instrument values its file does not give today (app/savedInstrument.ts): every fit is
+  // held with the reason until the user loads the instrument file again. Nothing is read again or changed for them.
+  const instRejected = useMemo(
+    () => (hasContent ? savedInstrumentRejected(session.rawInstrument, instrument, instrumentLoaded) : null),
+    [hasContent, session.rawInstrument, instrument, instrumentLoaded],
+  );
+  const instHold = instCoverage && !instCoverage.startingPoint && !instRejected ? holdNote(instCoverage.uncovered) : null;
   // The override's chooser: the bank the user picked for this data bank, else the closest by difC.
   const [startPick, setStartPick] = useState<{ readonly dataBank: number; readonly bank: number } | null>(null);
   const startBank = !instHold || !instCoverage ? null
@@ -337,7 +344,7 @@ export function PowderWorkbench({
     ? reflectionLimitSentence(reflectionOver, { dataBank: dataBankChoices && dataBank ? dataBank.bankNumber : null, uncovered: !!instCoverage })
     : null;
   /** Why Refine (and the posterior, the moments fit) cannot run now, or null. */
-  const heldLine = limitLine ?? instHold?.line ?? null;
+  const heldLine = limitLine ?? instRejected?.line ?? instHold?.line ?? null;
   // Data loaded before a structure: the placeholder model (no atoms).
   const noStructure = session.structure.sites.length === 0;
   // The view state a History step records (projectWorkspace, below). The
@@ -1209,6 +1216,8 @@ export function PowderWorkbench({
   // A one-click cross-check bundle (.zip) for an established package: the refined
   // model + data (+ instrument + build script), assembled and zipped in-browser.
   function writeBundle(target: "fullprof" | "gsas2"): void {
+    // A reopened project's saved instrument values that its file does not give today are not written out as a calibration.
+    if (instRejected) throw new Error(`${target === "gsas2" ? "GSAS-II" : "FullProf"} bundle: ${instRejected.exportStopped}`);
     const withEsd = powderParams.map((p) => {
       const e = powderResult?.esd[p.id];
       return e !== undefined ? { ...p, esd: e } : { ...p };
@@ -1297,7 +1306,7 @@ export function PowderWorkbench({
       restraints: restraintReq.restraints ?? [],
       zeroAdp,
       ...(() => {
-        const notes = agentInstrumentNotes(session.rawInstrument, instrumentLoaded, instCoverage);
+        const notes = agentInstrumentNotes(session.rawInstrument, instrumentLoaded, instCoverage, instrument);
         return notes ? { instrumentNotes: notes } : {};
       })(),
       ...(limitLine ? { reflectionLimit: limitLine } : {}),
@@ -1491,13 +1500,15 @@ export function PowderWorkbench({
   const instDefaultInUse = defaultInstrumentInUse(session.rawInstrument, instrumentLoaded);
   const validationInstrumentNotes: readonly InstrumentNote[] = [
     ...(instDefaultInUse ? [{ id: "default", line: instDefaultInUse.line, detail: instDefaultInUse.detail }] : []),
+    ...(instRejected ? [{ id: "saved-rejected", line: instRejected.line, detail: instRejected.detail }] : []),
     ...(instHold ? [{ id: "hold", line: instHold.line, detail: instHold.detail }] : []),
     ...(instStartingPoint ? [{ id: "starting-point", line: instStartingPoint.line, detail: instStartingPoint.detail, highlight: true }] : []),
   ];
   // An instrument file whose profile is evaluated with its own program's function (app/tofWidthNote.ts):
   // one line on how, and a warning only where the file gives no peak width inside the data's range.
-  const instProfile = instrumentLoaded ? fileProfileCardNote(instrument, instBank) : null;
-  const instUnused = instProfile ? null : unusedNote(instBank, session.mustrain);
+  // Not while the page's values are a reopened project's that the file does not give today: no line then says what the file's profile is.
+  const instProfile = instrumentLoaded && !instRejected ? fileProfileCardNote(instrument, instBank) : null;
+  const instUnused = instProfile || instRejected ? null : unusedNote(instBank, session.mustrain);
   const instWidths = useMemo(
     () => tofWidthCardNote({ structure: session.structure, extraPhases: session.extraPhases, pattern, powderParams, powderBindings: session.powderBindings }),
     [session.structure, session.extraPhases, pattern, powderParams, session.powderBindings],
@@ -1535,11 +1546,25 @@ export function PowderWorkbench({
     </div>
   );
   const noteBox = { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.warnInk, padding: "4px 8px", borderRadius: 7, background: theme.noteBg, border: `1px solid ${theme.noteBorder}` } as const;
-  const instControl = bankFollow || instHold || instStartingPoint || instDefault || instBankChoices || instUnread || instAdvice || instUnused || instProfile || instWidths || instGamma ? (
+  const instControl = bankFollow || instRejected || instHold || instStartingPoint || instDefault || instBankChoices || instUnread || instAdvice || instUnused || instProfile || instWidths || instGamma ? (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
       {bankFollow && (
         <div data-testid="instrument-bank-followed" role="status" style={{ ...noteBox, color: theme.noteInk }}>
           <span>{bankFollow.note}</span>
+        </div>
+      )}
+      {instRejected && (
+        <div data-testid="instrument-saved-rejected" style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: fz.small, color: theme.warnInk }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <span>{instRejected.line}</span>
+            <InfoBadge width={340} text={instRejected.detail} />
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <label style={{ ...toolbarBtn, cursor: "pointer" }}>
+              Load instrument…
+              <input type="file" accept=".instprm,.prm,.irf,text/plain" style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onLoadInstrument(f); }} />
+            </label>
+          </div>
         </div>
       )}
       {instHold && (
@@ -2170,7 +2195,7 @@ export function PowderWorkbench({
               {...(tofViewOnly ? {} : { onFocusFit: () => setFocusFitToken((t) => t + 1) })}
               focusFitToken={focusFitToken}
               // Held on a data bank the instrument file has no bank for, as Refine is (app/bankFollow.ts), or past the reflection limit.
-              {...(limitLine ? { fitHeld: { line: limitLine, detail: limitLine } } : instHold ? { fitHeld: { line: instHold.line, detail: instHold.detail } } : { magneticFit: powderMagneticFit })}
+              {...(limitLine ? { fitHeld: { line: limitLine, detail: limitLine } } : instRejected ? { fitHeld: { line: instRejected.line, detail: instRejected.detail } } : instHold ? { fitHeld: { line: instHold.line, detail: instHold.detail } } : { magneticFit: powderMagneticFit })}
               baselineAgreement={nuclearWr}
               nuclearValues={momentRoundRows}
               onMomentFit={takeMomentRoundRows}

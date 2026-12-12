@@ -670,7 +670,7 @@ function instrumentNotesView(s: PowderLiveState): Record<string, unknown> {
 function prmNotReadView(s: PowderLiveState): Record<string, unknown> {
   const bank = s.instrumentPrmBank;
   const e = bank?.extras;
-  if (!bank || !e || tofFileRows(s.parameters)) return {};
+  if (!bank || !e || tofFileRows(s.parameters) || s.instrumentNotes?.savedValuesRejected) return {};
   const said = [
     ...(e.gsasProfileNotRead !== undefined ? [prmProfileNotReadSentence(bank.bank, e.gsasProfileNotRead)] : []),
     ...(e.gsasNotRead?.length ? [prmNotReadSentence(e.gsasNotRead)] : []),
@@ -700,7 +700,8 @@ function fileProfileView(s: PowderLiveState): Record<string, unknown> {
   if (!rows) return {};
   return {
     profile: {
-      from: note?.line ?? "Profile as the instrument file gives it, held.",
+      // A reopened project whose file does not give these rows today (app/savedInstrument.ts): they are the saved ones, and no line says the file gives them.
+      from: s.instrumentNotes?.savedValuesRejected ? "Profile as saved with the project, held: the instrument file is not read this way now (refineHeld says why)." : note?.line ?? "Profile as the instrument file gives it, held.",
       held: rows.file,
       refine: `A profile step and the final instrument pass free ${tofFilePassTerms(rows)}, with the scale and background: set_free does not free the file's rows. A peak-shape misfit that stays points to the calibration.`,
       ...(rows.gauss.length > 0 && rows.sig1 ? { rule: `${SIG1_OR_GAUSS} (${rows.sig1}, ${rows.gauss.join(", ")}): freeing one holds the other.` } : {}),

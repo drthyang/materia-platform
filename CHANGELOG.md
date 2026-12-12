@@ -20,7 +20,13 @@ release fixes bugs.
   on the Instrument card; the file's other banks are), and a profile set that
   stops short of a term leaves the bank its calibration alone, with the page's
   own profile ("Bank 1 profile not read: …"). `parse_instrument` and
-  `get_state` say the same.
+  `get_state` say the same. Data on a bank the file has and could not read
+  hold every fit until you load a corrected file or start from another bank's
+  parameters; no bank is taken for it by its difC. A project whose saved
+  instrument values came from a record that is now refused reopens unchanged,
+  says so ("Refine is off: <file> is not read as this project saved it."), and
+  holds every fit and the GSAS-II and FullProf bundles until the instrument
+  file is loaded again.
 
 - **Apply all on the ⚠ B at its lower bound notice.** With two or more B's
   on their bound, one button in the notice's head applies each one's first
@@ -240,6 +246,12 @@ release fixes bugs.
   (`docs/reports/2026-12-09-pdf-large-r-performance.md`).
 
 ### Fixed
+
+- **A GSAS-II or FullProf bundle is not written with NaN or Infinity in it.**
+  A value that was not a finite number went into the `.instprm` or the `.pcr`
+  as the text "NaN" or "Infinity", and into `build_gpx.py` as 0.0 (a background
+  point, a preferred-orientation ratio). The export now stops and names the
+  file and the line.
 
 - **A time-of-flight peak width too large to evaluate is no width.** An
   instrument file whose profile terms overflow somewhere in the data's d-range

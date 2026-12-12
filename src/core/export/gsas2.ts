@@ -352,17 +352,22 @@ export interface Gsas2MarchDollase {
   readonly ratio: number;
 }
 
-/** Python float literal (finite, compact). */
+/**
+ * Python float literal (compact). A number that is not finite stops the
+ * export: written as 0.0 it would be a fit limit, a background point or a
+ * preferred-orientation ratio that nobody set.
+ */
 function py(x: number): string {
-  return Number.isFinite(x) ? String(Number(x.toPrecision(10))) : "0.0";
+  if (!Number.isFinite(x)) throw new Error(`GSAS-II bundle: a value for the script is ${x}, which is not a finite number; the script is not written.`);
+  return String(Number(x.toPrecision(10)));
 }
 
 /**
- * The sample terms, checked before they are written. {@link py} prints a
- * number that is not finite as 0.0, and GSAS-II divides by Size: a Size of 0
- * is an infinite width (a division by zero), and a Mustrain of 0 in place of a
- * lost value is a silently narrower peak. So a value GSAS-II cannot hold stops
- * the export with a message instead.
+ * The sample terms, checked before they are written, so that the message
+ * names the term. GSAS-II divides by Size: a Size of 0 is an infinite width (a
+ * division by zero), and a Mustrain of 0 in place of a lost value is a
+ * silently narrower peak. So a value GSAS-II cannot hold stops the export
+ * with a message instead.
  */
 function checkedSampleTerms(s: Gsas2SampleTerms): Gsas2SampleTerms {
   const bad = (what: string, value: number): never => {

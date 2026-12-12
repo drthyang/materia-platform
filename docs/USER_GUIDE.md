@@ -164,7 +164,18 @@ Fortran's D exponent, is one: write `1E+0`), is never completed with zeros.
 When it is a bank's ICONS record, the card says "Bank N not read: …", the bank
 is not offered, and the file's other banks are read; when it is the bank's
 profile set, the card says "Bank N profile not read: …" and the bank is its
-calibration alone, with the page's own profile. Time-of-flight data need a TOF instrument file with difC;
+calibration alone, with the page's own profile. When the bank that was not
+read is the bank of the data, no other bank is taken for it, however close its
+difC: every fit is off until you load a corrected file or start from another
+bank's parameters, as below.
+
+A project keeps the instrument values as they were read and the file's text.
+When a project made with an earlier version holds values from a `.prm` record
+that is now refused, reopening it changes nothing on the page, and the card
+says "Refine is off: <file> is not read as this project saved it." with the
+reason behind "?". Every fit is off and the GSAS-II and FullProf bundles are
+not written until you load the instrument file again (**Load instrument…**),
+corrected where it is refused: the page then takes what the file gives. Time-of-flight data need a TOF instrument file with difC;
 without one, the pattern is view-only. On load, only the scale, the background
 and the cell are free, so the first **Refine** is safe.
 
