@@ -18,6 +18,8 @@ import type { RefinementResult } from "@/core/refinement/types";
 import { projectFileFor } from "@/app/projectIo";
 import { validateProjectFile } from "@/core/project/validate";
 import { SHARED_KINDS } from "@/core/workflow/pdfTwoPhaseXi";
+import { reportHtml } from "@/core/export/report";
+import { reportMarkdown } from "@/core/export/reportMarkdown";
 
 /** A joint fit as the worker returns it, of the form and length given. */
 function jointFit(form: "exp" | "sphere", length: number, average: Record<string, number>): JointTwoPhaseFit {
@@ -178,5 +180,12 @@ describe("Refine jointly", () => {
     expect(r.joint?.localRows).toBe("hold");
     const scale = m.params.find((p) => p.kind === "pdfScale")!;
     expect(reportInputOf(withParameter(m, scale.id, { value: scale.value * 1.1 })).twoPhaseXi!.joint).toBeUndefined();
+    // Both renderings: the two-step and joint lines, the local structure named in the note.
+    for (const text of [reportHtml(reportInputOf(m)), reportMarkdown(reportInputOf(m))]) {
+      expect(text).toMatch(/Two-step: ξ = /);
+      expect(text).toMatch(/Joint: ξ = 6\.1 Å \(5\.9–6\.3; 95 % 5\.71–6\.49\) for exp\(−r\/ξ\) · d = 16\.2 Å \(16–16\.4; 95 % 15\.8–16\.6\) for spherical regions · a = 0\.9 · Rw 5\.00 % · local rows held/);
+      expect(text).toMatch(/the local structure GaTa4Se8 local, refined over the 1\.50–6\.50 Å box/);
+      expect(text).toMatch(/The joint fit refines the average model's free rows/);
+    }
   });
 });

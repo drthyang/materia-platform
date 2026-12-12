@@ -36,6 +36,8 @@ import {
   boxcarNote,
   correlationLengthLine,
   correlationLengthNote,
+  twoPhaseJointLine,
+  twoPhaseJointNote,
   twoPhaseXiLine,
   twoPhaseXiNote,
   modesNote,
@@ -232,7 +234,9 @@ function correlationLengthMarkdown(x: ReportCorrelationLength): string {
 }
 
 function twoPhaseXiMarkdown(x: ReportTwoPhaseXi): string {
-  return `**Correlation length of the local structure**\n\n${twoPhaseXiLine(x)}\n\n*${twoPhaseXiNote(x)}${x.warnings.length ? ` ${x.warnings.join(" ")}` : ""}*`;
+  const joint = twoPhaseJointLine(x);
+  const jointNote = joint ? ` ${twoPhaseJointNote()}${x.joint?.warnings.length ? ` ${x.joint.warnings.join(" ")}` : ""}` : "";
+  return `**Correlation length of the local structure**\n\n${joint ? "Two-step: " : ""}${twoPhaseXiLine(x)}${joint ? `\n\n${joint}` : ""}\n\n*${twoPhaseXiNote(x)}${x.warnings.length ? ` ${x.warnings.join(" ")}` : ""}${jointNote}*`;
 }
 
 function fitMarkdown(input: ReportInput): string {
