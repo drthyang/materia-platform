@@ -19,6 +19,7 @@
  * files is in instrumentPrm.test.ts.
  */
 import { describe, it, expect } from "vitest";
+import { readFileSync, readdirSync } from "node:fs";
 import { parseInstrumentFile, parseInstrumentParameters, type InstrumentBank, type InstrumentFile } from "@/parsers/instrument";
 import { tofFromD } from "@/core/diffraction/instrument";
 import { tofFileProfileOf } from "@/app/powderSpec";
@@ -69,6 +70,20 @@ describe("the well-formed file of these tests", () => {
     expect(b.parameters).toEqual({ kind: "tof", difC: 20000, difA: 0, zero: 0, alpha: 1, beta0: 0.02, beta1: 0.003, sig1: 100, sig2: 2, profileProgram: "gsas" });
     expect(b.extras).toEqual({ twoTheta: 150, flightPath: 23, gsasFunction: 3, gsasUnused: [{ name: "sig-0", value: 0 }, { name: "gam-0", value: 0 }, { name: "gam-1", value: 0 }] });
     expect(fileProfileNote(b.parameters, b)!.line).toContain("Profile as GSAS-II reads this GSAS file (function 3), held.");
+  }, T);
+});
+
+describe("the well-formed fixtures GSAS-II's reading is checked on", () => {
+  it("are read whole: no bank unread, no profile or value not read", () => {
+    const dir = "scripts/tof-profile/fixtures/gsas-prm";
+    const names = readdirSync(dir).filter((n) => n.endsWith(".prm"));
+    expect(names.length).toBe(13);
+    for (const name of names) {
+      const file = parseInstrumentFile(readFileSync(`${dir}/${name}`, "utf8"));
+      expect(file.unread, name).toBeUndefined();
+      for (const b of file.banks) expect([b.extras.gsasProfileNotRead, b.extras.gsasNotRead], `${name}, bank ${b.bank}`).toEqual([undefined, undefined]);
+      expect(numbersOf(file).every(Number.isFinite), name).toBe(true);
+    }
   }, T);
 });
 
@@ -248,6 +263,14 @@ describe("finding 3: a bank that cannot be read is named, never dropped in silen
     expect(instrumentBankOptions(file)!.map((o) => o.bank)).toEqual([1, 3]);
     expect(file.unread).toEqual([{ bank: 2, record: "ICONS", reason: "ICONS has 2 values where difC, difA and Zero are expected" }]);
     expect(parse_instrument({ text: three, bank: 3 }).fileBanks).toEqual({ read: 3, inFile: [1, 3], notRead: [{ bank: 2, reason: "ICONS has 2 values where difC, difA and Zero are expected" }] });
+  }, T);
+
+  it("a bank with records and no ICONS among them is not read, and said so", () => {
+    const noIcons = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS  2BNKPAR  3 150", "INS  2PRCF1   3 8", "INS  2PRCF11  1 .02 .003 0", "INS  2PRCF12  100 2 0 0"].join("\n");
+    const file = parseInstrumentFile(noIcons);
+    expect(file.banks.map((b) => b.bank)).toEqual([1]);
+    expect(file.unread).toEqual([{ bank: 2, record: "ICONS", reason: "ICONS is missing (the bank has BNKPAR, PRCF1, PRCF11, PRCF12)" }]);
+    expect(() => parseInstrumentParameters(noIcons, 2)).toThrow("Bank 2 of the instrument file was not read: ICONS is missing (the bank has BNKPAR, PRCF1, PRCF11, PRCF12)");
   }, T);
 
   it("no bank that can be read: the file is refused, with every bank's reason", () => {

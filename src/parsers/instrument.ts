@@ -296,8 +296,8 @@ function looksLikeGsasPrm(text: string): boolean {
  * flight file has one bank per `INS bb ICONS` record, each read as GSAS-II
  * reads it (parseGsasPrmTofBank).
  *
- * A bank whose ICONS record cannot be read gives no calibration, so it is not
- * a bank of the result: it is listed in `unread` with the reason, and the
+ * A bank whose ICONS record cannot be read, or that has records and no ICONS
+ * among them, gives no calibration, so it is not a bank of the result: it is listed in `unread` with the reason, and the
  * file's other banks are read (GSAS-II reads each bank from its own records,
  * so its reading of them is the same). A file with no bank that can be read
  * is refused, with every bank's reason.
@@ -310,6 +310,16 @@ function parseGsasPrmBanks(text: string): { banks: InstrumentBank[]; unread: Unr
   const read = [...new Set(numbers)].map((n) => parseGsasPrmTofBank(records, n));
   const banks = read.filter((b): b is InstrumentBank => "parameters" in b);
   const unread = read.filter((b): b is UnreadInstrumentBank => !("parameters" in b));
+  // A bank with records and no ICONS among them (only where the file has ICONS records in GSAS's columns at all).
+  if (numbers.length > 0) {
+    const others = new Map<number, string[]>();
+    for (const key of records.keys()) {
+      if (!/^\s*\d+$/.test(key.slice(4, 6))) continue;
+      const n = parseInt(key.slice(4, 6), 10);
+      if (!numbers.includes(n)) others.set(n, [...(others.get(n) ?? []), key.slice(6).trim()]);
+    }
+    for (const [n, names] of others) unread.push({ bank: n, record: "ICONS", reason: `ICONS is missing (the bank has ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""})` });
+  }
   if (banks.length > 0) return { banks, unread };
   if (unread.length > 0) throw new Error(`GSAS .prm: ${unread.map((u) => `bank ${u.bank} not read: ${u.reason}`).join("; ")}`);
   // No ICONS record in GSAS's columns (a hand-edited file): its first ICONS line's difC, difA, Zero, as before; no bank number.
