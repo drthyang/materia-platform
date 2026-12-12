@@ -1280,8 +1280,9 @@ function TwoPhaseBody({ view, joint, planIssue }: { view: TwoPhaseXiView | null;
       ) : problem ? (
         <div role="alert" style={{ fontSize: fz.small, color: color.warnInk }}>⚠ {problem}</div>
       ) : null}
-      {joint?.run ? <JointReadout run={joint.run} current={joint.current} /> : null}
       {f && e && !view.blocked ? <div style={{ fontSize: fz.micro, color: color.secondary, lineHeight: 1.45 }}>{e.intervalNote}</div> : null}
+      {/* After the two-step caption, which is about the two-step interval; the joint's is in its tooltip. */}
+      {joint?.run ? <JointReadout run={joint.run} current={joint.current} /> : null}
       {cautions.length > 0 && !view.blocked && (
         <ul style={{ margin: 0, paddingLeft: 18, fontSize: fz.small, color: color.noteInk, lineHeight: 1.45 }}>
           {cautions.map((c) => <li key={c}>{c}</li>)}
