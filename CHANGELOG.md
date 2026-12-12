@@ -247,12 +247,14 @@ release fixes bugs.
 
 ### Fixed
 
-- **A GSAS-II or FullProf bundle is not written with NaN or Infinity in it.**
-  A value that was not a finite number went into the `.instprm` or the `.pcr`
-  as the text "NaN" or "Infinity", and into `build_gpx.py` as 0.0 (a background
-  point, a preferred-orientation ratio). The export now stops and names the
-  value. The numbers are checked where they are written, so a phase or a
-  project called "NaN" exports as before. MCP's `export_bundle` and the page's
+- **A GSAS-II or FullProf bundle's instrument file, control file, script and
+  data are not written with NaN or Infinity in them.** A value that was not a
+  finite number went into the `.instprm` or the `.pcr` as the text "NaN" or
+  "Infinity", and into `build_gpx.py` as 0.0 (a background point, a
+  preferred-orientation ratio). The export now stops and names the value. The
+  numbers are checked where they are written, so a phase or a project called
+  "NaN" exports as before. The phase CIFs and the sample-size line are not
+  checked; no normal fit gives them a non-finite value. MCP's `export_bundle` and the page's
   Export menu also refuse, alike, instrument values that the `.prm` beside
   them does not give as it is read now.
 
