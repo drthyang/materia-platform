@@ -84,6 +84,8 @@ export interface JointTwoPhaseFit {
   readonly esd: number;
   /** The engine's esd before that scaling. */
   readonly esdUnscaled: number;
+  /** False when the data do not determine the length or a (a singular direction of the fit holds them): then esd and the intervals are NaN. */
+  readonly determined: boolean;
   /** length ± esd and length ± 1.96·esd (the lower end at least the search's floor). */
   readonly interval: { readonly lo: number; readonly hi: number };
   readonly interval95: { readonly lo: number; readonly hi: number };
@@ -215,7 +217,9 @@ export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoP
     return { lo, hi, count };
   })();
   const step = span.count > 1 ? (span.hi - span.lo) / (span.count - 1) : 1;
-  const lengthMin = Math.max(step, 0.1);
+  // The sphere's γ is 0 from d on: below the window's start it is 0 over the whole window, the length and a
+  // drop out of the model, and the fit "converges" on nothing. So d starts 1 Å inside the window.
+  const lengthMin = form === "sphere" ? range.min + 1 : Math.max(step, 0.1);
   const lengthMax = Math.max(span.hi - span.lo, range.max) * 100;
 
   const parameters: RefinementParameter[] = [
@@ -314,17 +318,22 @@ export function jointTwoPhaseFit(avg: TwoPhaseAverageModel, local: TwoPhaseLocal
   const qmax = avg.pattern.qmax;
   const count = built.points;
   const independent = qmax !== undefined && qmax > 0 ? Math.max(1, Math.min(count, (built.span * qmax) / Math.PI)) : count;
-  const esdUnscaled = res.esd[LENGTH_ID] ?? NaN;
+  // A length or a in a direction the fit's SVD dropped is not determined by the data, whatever the status says.
+  const singular = res.diagnostics?.singularParameterIds ?? [];
+  const determined = !singular.includes(LENGTH_ID) && !singular.includes(FRACTION_ID);
+  const esdUnscaled = determined ? (res.esd[LENGTH_ID] ?? NaN) : NaN;
   const esd = esdUnscaled * Math.sqrt(count / independent);
   const bound = (k: number) => ({ lo: Math.max(lengthMin, length - k * esd), hi: length + k * esd });
   const avgFreeIds = avg.parameters.filter((p) => !p.fixed && !p.expression).map((p) => p.id);
   const warnings: string[] = [];
+  if (!determined) warnings.push(`The data do not determine the ${form === "exp" ? "length ξ" : "diameter d"} or a: the fit holds them in a direction it cannot resolve (the crossover vanishes over the window). ξ is not determined.`);
   if (res.status !== "converged") warnings.push(`The joint fit stopped ${res.status === "maxIterations" ? "at its iteration limit" : `with status "${res.status}"`}: its ξ is not a converged value.`);
   if (length <= lengthMin * 1.0001 || length >= lengthMax * 0.9999) warnings.push("The length ran to the end of its range: the data do not hold a crossover inside it.");
   if (Number.isFinite(esd) && esd > length / 2) warnings.push("The length's esd is more than half its value: the crossover is poorly determined.");
   return {
     form,
     length,
+    determined,
     esd,
     esdUnscaled,
     interval: bound(1),
