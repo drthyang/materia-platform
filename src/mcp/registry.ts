@@ -518,7 +518,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
         window: z.object({ min: z.number(), max: z.number() }).describe("The box those values were refined over (A): the gate is read there"),
       }),
       localStructure: z.object({ structure: anyObj, parameters: anyArr, bindings: anyArr }).optional().describe("A separate local structure (e.g. a subgroup CIF's, build_pdf_model's rows refined by refine_pdf over `local.window`): G_loc is computed from it, its scale, Qdamp, Qbroad and correlated-motion rows the average's. Absent: G_loc is the average's rows with `local.values`"),
-      joint: z.boolean().optional().describe("Also refine the average model's free rows together with the length and a (from this call's two-step fit): `joint`. Takes seconds to a minute; default false"),
+      joint: z.boolean().optional().describe("Also refine the average model's free rows together with the length and a (from this call's two-step fit, each form from two starts): `joint`. Takes about 1–3 min per form on a 60 Å window; default false"),
       localRows: z.enum(["hold", "free"]).optional().describe("In the joint fit, hold the local structure's structural rows at their values (default) or refine them too: with `localStructure`, its rows that are not `fixed`; without it, the rows `local.free` names"),
       rho0: z.enum(["local", "average"]).optional().describe("G_loc's baseline density in the joint fit: the local structure's own (default) or the average's"),
       range: z.object({ min: z.number(), max: z.number() }).optional().describe("r span to fit (A); default the whole pattern"),
