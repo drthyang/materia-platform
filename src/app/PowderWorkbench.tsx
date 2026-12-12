@@ -1762,11 +1762,12 @@ export function PowderWorkbench({
       loadLabel: "Load instrument…", accept: ".instprm,.prm,.irf,text/plain", onFile: onLoadInstrument,
       muted: !hasContent && !instrumentLoaded,
       chip: instrumentCardChip({ defaultInUse: !!instDefault, instrumentLoaded, tof: powderIsTof }),
-      ...(instDefault ? { chipTone: "warn" as const } : {}),
+      // A reopened project's saved values that the file does not give today: the card is marked and opens on the reason.
+      ...(instDefault || instRejected ? { chipTone: "warn" as const } : {}),
       // A TOF page without an instrument has none: never the constant-wavelength placeholder's title and λ.
       title: !instrumentLoaded && (!hasContent || powderIsTof) ? "No instrument loaded" : instDefault ? instDefault.title : instTitle,
       meta: !instrumentLoaded && (!hasContent || powderIsTof) ? "Load .instprm / .prm / .irf" : instMeta,
-      ...(bankFollow || instStartingPoint ? { highlight: true } : {}),
+      ...(bankFollow || instStartingPoint || instRejected ? { highlight: true } : {}),
       ...(instrumentLoaded && instControl ? { control: instControl } : instOfferControl ? { control: instOfferControl } : {}),
     },
   ];
