@@ -302,8 +302,13 @@ function parseGsasPrmBanks(text: string): InstrumentBank[] {
   const records = prmRecords(text);
   const numbers = [...records.keys()].filter((k) => k.slice(6, 12) === " ICONS" && /^\s*\d+$/.test(k.slice(4, 6))).map((k) => parseInt(k.slice(4, 6), 10));
   const banks = [...new Set(numbers)].map((n) => parseGsasPrmTofBank(records, n)).filter((b): b is InstrumentBank => b !== null);
-  if (banks.length === 0) throw new Error("GSAS .prm: TOF ICONS record has no difC");
-  return banks;
+  if (banks.length > 0) return banks;
+  // No ICONS record in GSAS's columns (a hand-edited file): its first ICONS line's difC, difA, Zero, as before.
+  const line = text.split(/\r\n|\r|\n/).find((l) => /^INS\b/.test(l) && l.includes("ICONS"));
+  const [difC, difA, zero] = line ? prmNumbers(line.slice(line.indexOf("ICONS") + 5)) : [];
+  if (difC === undefined || !Number.isFinite(difC)) throw new Error("GSAS .prm: TOF ICONS record has no difC");
+  const parameters: InstrumentParameters = { kind: "tof", difC, ...(difA !== undefined ? { difA } : {}), ...(zero !== undefined ? { zero } : {}) };
+  return [{ bank: null, parameters, format: "prm", extras: {}, texts: new Map() }];
 }
 
 /**

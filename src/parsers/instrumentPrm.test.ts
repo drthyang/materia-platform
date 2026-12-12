@@ -229,6 +229,9 @@ describe("classic GSAS .prm: records GSAS-II needs and the file lacks", () => {
   it("a calibration alone (no PRCF): difC, difA, Zero, and no profile, as before", () => {
     const p = parseInstrumentParameters(["INS   BANK      1", "INS   HTYPE   PNTR", "INS  1 ICONS   22585.74      3.915      -1.200"].join("\n"));
     expect(p).toEqual({ kind: "tof", difC: 22585.74, difA: 3.915, zero: -1.2 });
+    // An ICONS record out of GSAS's columns (hand-edited): its calibration still, as before; no bank number.
+    const off = parseInstrumentFile(["INS   BANK      1", "INS   HTYPE   PNTR", "INS  1  ICONS   22585.74      3.915      -1.200"].join("\n")).banks;
+    expect(off.map((b) => [b.bank, b.parameters])).toEqual([[null, { kind: "tof", difC: 22585.74, difA: 3.915, zero: -1.2 }]]);
   }, T);
 });
 
