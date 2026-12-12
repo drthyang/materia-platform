@@ -50,7 +50,10 @@ runs the forms one after the other in one worker. Cancel stops it. It is not
 on the evaluator pool yet.
 
 **The project file.** These fields are optional and validated in
-`validate.ts`, with no schema bump (PROJECT_FORMAT.md):
+`validate.ts`, with no schema bump. **That is wrong as it stands** (Codex
+review, item 2): `xiLocal: { source: "structure" }` changes an existing
+field's shape, and main's validator refuses such a file. The owner chooses
+the remedy; see "Not done".
 - `workspace.localStructure`;
 - `boxcar.joint`;
 - `boxcar.plan.xiLocal`, which now also takes `{ source: "structure" }`;
@@ -146,7 +149,48 @@ script and screenshots in
 
 Arm A's pinned results do not move: no default reading changed.
 
+## Review (Codex, at 573868bf): BLOCKER, nine findings
+
+Items 1 and 3–9 are fixed, one commit each, each with a test that failed
+first:
+1. Stale result: the joint fit now records every row's value of the average
+   and of the local model, the free sets and the local window. A new scan, a
+   free flag or hold/free makes it earlier.
+3. Two starts: each start is isolated, and a finite Rw beats a non-finite one.
+4. `xiLocal: null` reads as absent.
+5. Each joint result's form must match its slot.
+6. A local CIF left as loaded is reported as loaded.
+7. The CSV says "not determined", gives no NaN interval, and carries the
+   warnings.
+8. The Markdown report escapes the name and the stored warnings.
+9. The report gives no interval for an undetermined length.
+
+Item 2 is for the owner (below). In the browser on the GaTa₄Se₈ demo:
+- Item 6: the report reads "as loaded, its rows not refined against these
+  data", and "refined over" only after Fit local structure.
+- Item 7: the CSV's joint lines carry the warnings, with no NaN or null.
+- Item 1: hold → free faded the row, and the report dropped it.
+
+The evidence is in `~/.local/share/materia-review/2026-12-12/xi-joint-ui/review-fixes/`.
+
 ## Not done
+
+- **For the owner: the project file (review item 2).** A file saved with a
+  local CIF chosen writes `boxcar.plan.xiLocal = {source: "structure"}`.
+  main's validator (30899b68) refuses it with "workspace.boxcar.plan.xiLocal.direction:
+  expected one of "up", "down", got nothing". After a box is picked again, the
+  file opens. The options:
+  - **(a)** Keep `xiLocal` in its old shape, and put the structure choice in a
+    new optional field that old readers ignore (e.g. `xiLocalSource`). It is
+    cheap, with no migration. An old build opening the file falls back to the
+    box, silently.
+  - **(b)** Bump the schema version, with a migration. Old builds refuse
+    every new file, with a clear version message; the migration code and its
+    tests have to be kept.
+  - **(c)** Accept that older builds refuse such files. Nothing to build, but
+    the refusal names a field rather than a version.
+
+  Nothing is built for it until the owner chooses.
 
 - **S1** (the interval: ±esd against a profile likelihood) and **S2** (hold
   or free by default): the page shows ±esd and defaults to hold, as the core

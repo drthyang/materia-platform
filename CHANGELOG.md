@@ -31,7 +31,8 @@ release fixes bugs.
   two-step values with their ±esd interval, and fade once the page moves on.
   The joint fit never changes the page's rows. The report adds the joint row
   and names the local structure; projects save the local structure and the
-  joint result (optional fields, no format change).
+  joint result (optional fields; the local choice is not yet readable by
+  earlier builds, which waits on a decision).
 
 - **Apply all on the ⚠ B at its lower bound notice.** With two or more B's
   on their bound, one button in the notice's head applies each one's first
