@@ -211,8 +211,10 @@ gains:
 Each profile took 249–301 s (about 9 refits at fixed ξ, on central
 differences, which `jointProfile` still uses); the esd comes with the fit.
 
-On these data the profile is quadratic. Its intervals match ±esd and
-±1.96 esd to within about 0.05 Å, and both give the same verdict on every file.
+On these data the profile is close to quadratic. Its 1σ ends match ±esd to
+within 0.04 Å. Its 95 % ends match ±1.96 esd less closely: the upper ends to
+within 0.03 Å, the lower ends by up to 0.10 Å (8.05 against 8.15 Å on
+xi10_snr10_04). Both give the same verdict on every file.
 
 That agreement is not a calibration. Both scale Δχ² the same way, by the best
 fit's residual variance and N_ind/N, so they can agree and still be too narrow
@@ -245,8 +247,8 @@ the interval is drawn.
 
 - **S1. The joint interval.**
   - Today it is the curvature esd × √(N/N_ind), quoted as ±1σ and ±1.96σ.
-  - **Measured:** it matches a profile likelihood to within about 0.05 Å on
-    the subset, at none of the profile's cost (about 9 refits, 250–300 s per
+  - **Measured:** its 1σ ends match a profile likelihood's to within 0.04 Å
+    on the subset, and its 95 % lower ends to within 0.10 Å, at none of the profile's cost (about 9 refits, 250–300 s per
     fit). The two share one normalization, so the match shows only that the
     profile is quadratic. The evidence for the interval is its coverage:
     63 % and 91 % with the local rows freed (nominal 68 % and 95 %).
