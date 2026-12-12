@@ -142,7 +142,7 @@ const VIEW_OPTIONS = [
 /** The ξ view's two readings. */
 const METHOD_OPTIONS = [
   { id: "twoPhase", label: "Two-phase fit", title: "Fit G(r) as the average model plus a·γ(r)·(local − average): the local model from one box of the scan, γ = exp(−r/ξ) or spherical regions of diameter d" },
-  { id: "misfit", label: "Misfit decay", title: "Integrate |G_obs − G_calc| of the fit on screen in each box and fit a·exp(−r_b/ξ) + bk — the decay of the whole misfit, the Q_damp envelope included" },
+  { id: "misfit", label: "Misfit decay", title: "Integrate |G_obs − G_calc| of the fit on screen in each box and fit its decay: ⟨E(r)·(a·exp(−r/ξ) + c)⟩ + bk, the fit's Q_damp envelope E(r) inside the model (a·exp(−r_b/ξ) + bk without Q_damp). ξ is the misfit's 1/e decay length" },
 ] as const;
 
 type RRange = { readonly min: number; readonly max: number };
@@ -925,7 +925,7 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
       ) : null}
       {!two && fit && e ? (
         <div style={xiReadout} aria-live="polite">
-          <b style={{ fontSize: fz.body, color: color.ink }}>
+          <b style={{ fontSize: fz.body, color: color.ink }} title="ξ: the 1/e decay length of the average model's misfit across the boxes. Not a refined region size, and not the same length as the two-phase fit's ξ or a threshold read off a refined parameter (where a distortion fades to zero within its esd).">
             ξ = {fit.xi.toPrecision(4)}
             {Number.isFinite(fit.esd.xi) ? ` ± ${fit.esd.xi.toPrecision(2)}` : ""} Å
           </b>
@@ -1121,10 +1121,10 @@ function TwoPhaseBody({ view, planIssue }: { view: TwoPhaseXiView | null; planIs
     <>
       {f && e ? (
         <div style={xiReadout} aria-live="polite">
-          <b style={{ fontSize: fz.body, color: color.ink }} title="exp(−r/ξ): region boundaries placed at random. The interval is where χ² rises by 1.">
+          <b style={{ fontSize: fz.body, color: color.ink }} title="ξ: the 1/e length of γ(r) = exp(−r/ξ), the chance that two atoms r apart share a locally ordered region (boundaries placed at random). The interval is where χ² rises by 1. Not the same length as the misfit decay's ξ or a threshold read off a refined parameter.">
             ξ = {crossingText(f.exp)}
           </b>
-          <span title="The overlap of spherical regions of diameter d">d = {crossingText(f.sphere)} · spheres</span>
+          <span title="d: the diameter of spherical regions, γ(r) = 1 − 3r/2d + r³/2d³ for r < d. One γ gives different numbers in the two forms: a sphere of d = 8ξ/3 has the same ∫γ dr as exp(−r/ξ).">d = {crossingText(f.sphere)} · spheres</span>
           <span>
             a = {f.exp.amplitude.toPrecision(3)} · Rw {(100 * f.exp.rw).toFixed(2)} % (average alone {(100 * e.rwAverage).toFixed(2)} %)
             {e.gate ? (

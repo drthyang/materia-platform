@@ -52,6 +52,17 @@ describe("crossover", () => {
   });
 });
 
+describe("the caution on a local fraction above 1", () => {
+  it("says a ξ read with it came out short on G(r) of known ξ, and points to the Beta note", () => {
+    const e = twoPhaseCorrelationLength(curves("exp", 10, { a: 1.6 }), PLAN);
+    expect(e.fits!.exp.amplitude).toBeGreaterThan(1.3);
+    const w = e.warnings.find((x) => x.startsWith("a = "))!;
+    expect(w).toMatch(/^a = 1\.\d+, above 1: the local model, refined over 2–7 Å, holds less of the local structure than the shortest pairs show\./);
+    expect(w).toMatch(/On G\(r\) of known ξ, an a above 1 came with a ξ read short where the average model had taken up part of the local structure: check ξ against an independent analysis before relying on it \(the view's Beta note\)\./);
+    expect(w).not.toMatch(/shape of the crossover/);
+  });
+});
+
 describe("twoPhaseCorrelationLength", () => {
   it.each([8, 20])("recovers ξ = %s Å of an exponential crossover, with a ≈ 1, the scale, and an interval that holds it", (xi) => {
     const e = twoPhaseCorrelationLength(curves("exp", xi), PLAN);

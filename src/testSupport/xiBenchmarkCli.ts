@@ -1,0 +1,38 @@
+/**
+ * The ξ benchmark's pipeline (`runOne`, xiBenchmark.ts) as a command, for
+ * `runOneInChild` (xiBenchmarkChild.ts): one JSON argument in, the row as JSON
+ * on the last line of stdout. Run from its esbuild bundle, so MCP's evaluator
+ * pool can re-execute the bundle as its worker threads.
+ *
+ * Argument: { dir, file, xi, average, truth }: the fixture directory, the
+ * G(r) file in it, the known ξ, the way to make the average model, and
+ * whether to read the two limits (limit_local.gr, limit_average.gr) for the
+ * decomposition.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { maybeRunAsEvaluator } from "@/mcp/nodeEvaluator";
+import { readGr, runOne, type AverageModel } from "@/testSupport/xiBenchmark";
+
+interface Args {
+  readonly dir: string;
+  readonly file: string;
+  readonly xi: number;
+  readonly average: AverageModel;
+  readonly truth: boolean;
+}
+
+async function main(): Promise<void> {
+  const args = JSON.parse(process.argv[2] ?? "{}") as Args;
+  const read = (name: string): string => readFileSync(join(args.dir, name), "utf8");
+  const truth = args.truth ? { gLoc: readGr(read("limit_local.gr")).g, gAvg: readGr(read("limit_average.gr")).g } : undefined;
+  const row = await runOne(read(args.file), args.file, { xi: args.xi, snr: null, draw: null }, args.average, truth);
+  process.stdout.write(`\n${JSON.stringify(row)}\n`);
+}
+
+maybeRunAsEvaluator()
+  .then((isEvaluator) => (isEvaluator ? undefined : main()))
+  .catch((e: unknown) => {
+    console.error(e);
+    process.exit(1);
+  });
