@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { build_pdf_model, fit_two_phase_correlation_length, parse_pdf_data, parse_structure } from "@/mcp/tools";
 import type { RefinementParameter } from "@/core/refinement/types";
-import { buildJointTwoPhaseProblem, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type JointTwoPhaseOptions } from "./pdfTwoPhaseJoint";
+import { buildJointTwoPhaseProblem, droppedDirectionWarnings, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type JointTwoPhaseOptions } from "./pdfTwoPhaseJoint";
 import { B2_P4MM_CIF } from "@/testSupport/xiBenchmark";
 
 const text = readFileSync(new URL("./fixtures/xi-benchmark/xi10_clean.gr", import.meta.url), "utf8");
@@ -239,6 +239,48 @@ describe("local rows the data cannot tell apart", () => {
     const local = { structure, parameters: localRows(avg).map((p) => ({ ...p, fixed: !boxFree.has(p.id) })), bindings: built.bindings };
     const f = jointTwoPhaseFit({ structure, pattern, parameters: avg, bindings: built.bindings }, local, RANGE, { form: "exp", start: { length: 6, amplitude: 1.4 }, localRows: "free" });
     expect(f.warnings.join(" ")).not.toMatch(/do not determine these rows/);
+  });
+});
+
+describe("the warnings on the directions the final covariance dropped", () => {
+  const avg = averageRows(false);
+  const b = buildJointTwoPhaseProblem({ structure, pattern, parameters: avg, bindings: built.bindings }, { structure, parameters: localRows(avg), bindings: built.bindings }, RANGE, { form: "exp", start: { length: 6, amplitude: 1 } });
+  const L = b.lengthId, A = b.fractionId;
+  const label = (id: string): string => `<${id}>`;
+
+  it("names the rows that make up the direction when the length and a have only a small part in it, and does not say the crossover vanishes", () => {
+    // The average's two cell lengths of a nearly cubic cell trading off, the length and a far below a tenth: the
+    // length is undetermined all the same, and the cause is the cell.
+    const w = droppedDirectionWarnings("exp", [{ cell_a: 0.7, cell_c: -0.7, B_Fe1: 0.05, [L]: -0.004, [A]: -0.009 }], label);
+    expect(w).toHaveLength(1);
+    expect(w[0]).toMatch(/do not determine the length ξ or a/);
+    expect(w[0]).toContain("<cell_a>, <cell_c>");
+    expect(w[0]).toMatch(/the length and a have a small part in it/);
+    expect(w[0]).toMatch(/ξ is not determined/);
+    expect(w[0]).not.toContain("<B_Fe1>");
+    expect(w[0]).not.toMatch(/crossover vanishes/);
+    // Only a in it, the sphere's name.
+    const onlyA = droppedDirectionWarnings("sphere", [{ cell_a: 0.7, cell_c: -0.7, [A]: 0.02 }], label);
+    expect(onlyA[0]).toMatch(/do not determine the diameter d or a/);
+    expect(onlyA[0]).toMatch(/and a has a small part in it/);
+  });
+
+  it("says the crossover vanishes when the direction is the length's or a's own", () => {
+    for (const d of [{ [L]: 1 }, { [A]: 1 }, { [L]: 0.6, [A]: -0.8 }, { [L]: 0.11, cell_a: 0.99 }]) {
+      const w = droppedDirectionWarnings("exp", [d], label);
+      expect(w).toHaveLength(1);
+      expect(w[0]).toMatch(/do not determine the length ξ or a: the fit holds them in a direction it cannot resolve \(the crossover vanishes over the window\)/);
+    }
+  });
+
+  it("names the rows of a direction that holds neither, and gives each kind of direction its own line", () => {
+    const apart = { "local:pos_Ni1_0": -0.707, "local:pos_Fe1_0": -0.707 };
+    const w = droppedDirectionWarnings("exp", [apart], label);
+    expect(w).toHaveLength(1);
+    expect(w[0]).toMatch(/do not determine these rows where the fit ended: <local:pos_Ni1_0>, <local:pos_Fe1_0>\./);
+    expect(w[0]).toMatch(/The length and a are not in that direction/);
+    expect(droppedDirectionWarnings("exp", [apart, { [L]: 1 }, { cell_a: 0.7, cell_c: -0.7, [L]: 0.01 }], label)).toHaveLength(3);
+    expect(droppedDirectionWarnings("exp", [], label)).toEqual([]);
   });
 });
 

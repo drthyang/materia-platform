@@ -324,6 +324,36 @@ export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoP
 }
 
 /**
+ * The warnings on the directions the fit's final covariance dropped (the engine's `nullDirections`: unit vectors,
+ * row id → component). Any component of the length or a in one leaves them undetermined (`determined`); what the
+ * warning names as the cause depends on whose direction it is:
+ *   - the length's or a's own (a component of NULL_COMPONENT or more): the crossover is not in the model there;
+ *   - other rows', with only a small part of the length or a: those rows are what the fit cannot resolve (two cell
+ *     lengths of a nearly cubic cell trading off), so they are named, and the crossover is not said to vanish;
+ *   - a direction that holds neither (positions freed together along a polar axis): its rows are named, and the
+ *     length's esd stands.
+ */
+export function droppedDirectionWarnings(form: CrossoverForm, directions: readonly Readonly<Record<string, number>>[], labelOf: (id: string) => string): string[] {
+  const part = (d: Readonly<Record<string, number>>, id: string): number => Math.abs(d[id] ?? 0);
+  const holds = (d: Readonly<Record<string, number>>): boolean => LENGTH_ID in d || FRACTION_ID in d;
+  const own = (d: Readonly<Record<string, number>>): boolean => part(d, LENGTH_ID) >= NULL_COMPONENT || part(d, FRACTION_ID) >= NULL_COMPONENT;
+  const rowsOf = (ds: readonly Readonly<Record<string, number>>[]): string[] =>
+    [...new Set(ds.flatMap((d) => Object.keys(d).filter((id) => id !== LENGTH_ID && id !== FRACTION_ID && part(d, id) >= NULL_COMPONENT)))].map(labelOf);
+  const name = form === "exp" ? "length ξ" : "diameter d";
+  const out: string[] = [];
+  if (directions.some((d) => holds(d) && own(d))) out.push(`The data do not determine the ${name} or a: the fit holds them in a direction it cannot resolve (the crossover vanishes over the window). ξ is not determined.`);
+  const others = directions.filter((d) => holds(d) && !own(d));
+  if (others.length) {
+    const rows = rowsOf(others);
+    const small = [...(others.some((d) => LENGTH_ID in d) ? ["the length"] : []), ...(others.some((d) => FRACTION_ID in d) ? ["a"] : [])];
+    out.push(`The data do not determine the ${name} or a: the fit cannot resolve a direction made mostly of ${rows.length ? rows.join(", ") : "several other rows"} (rows that trade off against each other where the fit ended), and ${small.join(" and ")} ${small.length > 1 ? "have" : "has"} a small part in it, so no esd can be given. ξ is not determined.`);
+  }
+  const apart = rowsOf(directions.filter((d) => !holds(d)));
+  if (apart.length) out.push(`The data do not determine these rows where the fit ended: ${apart.join(", ")}. They move in a direction the fit cannot resolve (as positions freed together along a polar axis do), so their values are not determined. The length and a are not in that direction.`);
+  return out;
+}
+
+/**
  * The joint fit of one crossover form over `range` (inside the window the
  * average was fitted over): the average's free rows, the length and a refined
  * together, G_loc from `local`.
@@ -351,15 +381,8 @@ export function jointTwoPhaseFit(avg: TwoPhaseAverageModel, local: TwoPhaseLocal
   const avgFreeIds = avg.parameters.filter((p) => !p.fixed && !p.expression).map((p) => p.id);
   const warnings: string[] = [];
   if (!(qmax !== undefined && qmax > 0)) warnings.push("No Qmax is known for these data: the esd counts every point as independent, so the interval is too narrow.");
-  if (!determined) warnings.push(`The data do not determine the ${form === "exp" ? "length ξ" : "diameter d"} or a: the fit holds them in a direction it cannot resolve (the crossover vanishes over the window). ξ is not determined.`);
-  // Other rows in a dropped direction that holds neither the length nor a (two positions freed along a polar
-  // axis move together as a translation): the length's esd stands, and the rows are named, since their values
-  // do not.
-  const otherNull = [...new Set(finalNull.filter((d) => !(LENGTH_ID in d || FRACTION_ID in d)).flatMap((d) => Object.keys(d).filter((id) => Math.abs(d[id]!) >= NULL_COMPONENT)))];
-  if (otherNull.length) {
-    const labelOf = new Map(built.problem.parameters.map((p) => [p.id, p.label]));
-    warnings.push(`The data do not determine these rows where the fit ended: ${otherNull.map((id) => labelOf.get(id) ?? id).join(", ")}. They move in a direction the fit cannot resolve (as positions freed together along a polar axis do), so their values are not determined. The length and a are not in that direction.`);
-  }
+  const labelOf = new Map(built.problem.parameters.map((p) => [p.id, p.label]));
+  warnings.push(...droppedDirectionWarnings(form, finalNull, (id) => labelOf.get(id) ?? id));
   if (res.status !== "converged") warnings.push(`The joint fit stopped ${res.status === "maxIterations" ? "at its iteration limit" : `with status "${res.status}"`}: its ξ is not a converged value.`);
   if (length <= lengthMin * 1.0001 || length >= lengthMax * 0.9999) warnings.push("The length ran to the end of its range: the data do not hold a crossover inside it.");
   if (Number.isFinite(esd) && esd > length / 2) warnings.push("The length's esd is more than half its value: the crossover is poorly determined.");
