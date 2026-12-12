@@ -22,6 +22,7 @@ import { SHARED_KINDS } from "@/core/workflow/pdfTwoPhaseXi";
 import { reportHtml } from "@/core/export/report";
 import { reportMarkdown } from "@/core/export/reportMarkdown";
 import { jointFromTwoStarts } from "@/workers/runTwoPhase";
+import { jointCsvComments } from "@/app/pdfPage";
 
 /** A joint fit as the worker returns it, of the form and length given. */
 function jointFit(form: "exp" | "sphere", length: number, average: Record<string, number>): JointTwoPhaseFit {
@@ -313,6 +314,19 @@ describe("review findings (Codex, 573868bf)", () => {
     for (const text of [reportHtml(reportInputOf(m)), reportMarkdown(reportInputOf(m))]) {
       expect(text).not.toMatch(/refined over/);
       expect(text).toMatch(/the local structure GaTa4Se8 local as loaded, its rows not refined against these data/);
+    }
+  });
+
+  it("7: the CSV says when a joint length is not determined, gives no interval for it, and carries the warnings", () => {
+    const base = jointFit("exp", 2.4, {});
+    const undetermined = { ...base, determined: false, esd: NaN, interval: { lo: NaN, hi: NaN }, interval95: { lo: NaN, hi: NaN }, warnings: ["The data do not determine the length ξ or the amplitude a."] };
+    const run = { localRows: "hold" as const, range: { min: 1.5, max: 12 }, local: { source: "structure" as const }, basis: { average: {} }, exp: undetermined, sphere: jointFit("sphere", 7, {}) };
+    for (const r of [run, JSON.parse(JSON.stringify(run))]) {
+      const lines = jointCsvComments(r).join("\n");
+      expect(lines).toMatch(/xi 2\.4 A not determined \(no esd or interval\)/);
+      expect(lines).not.toMatch(/NaN|null/);
+      expect(lines).toMatch(/d 7 A \(esd 0\.2; 1-sigma 6\.8-7\.2; 95% 6\.608-7\.392\)/);
+      expect(lines).toMatch(/# joint warning \(xi\): The data do not determine the length ξ or the amplitude a\./);
     }
   });
 });

@@ -1613,6 +1613,21 @@ export function jointXiOf(m: PdfPageModel, two: TwoPhaseXiView = twoPhaseXiOf(m)
   return { run, current, blocked, localRows: jointRowsOf(m) };
 }
 
+/** The joint fit as the two-phase CSV's header comments carry it: each form's length with its esd and intervals, or "not determined" with none, and each warning. */
+export function jointCsvComments(run: PdfJointXi): string[] {
+  const num = (x: number | null): string | null => (x !== null && Number.isFinite(x) ? String(x) : null);
+  const line = (sym: string, f: NonNullable<PdfJointXi["exp"]>): string => {
+    const esd = num(f.esd);
+    const [lo, hi, lo95, hi95] = [num(f.interval.lo), num(f.interval.hi), num(f.interval95.lo), num(f.interval95.hi)];
+    const value = f.determined === false || esd === null
+      ? `${sym} ${f.length} A not determined (no esd or interval)`
+      : `${sym} ${f.length} A (esd ${esd}${lo !== null && hi !== null ? `; 1-sigma ${lo}-${hi}` : ""}${lo95 !== null && hi95 !== null ? `; 95% ${lo95}-${hi95}` : ""})`;
+    return `# joint (the fit's free rows refined with ${sym} and a; local rows ${run.localRows === "free" ? "refined" : "held"}): ${value}, a ${f.amplitude}, Rw ${num(f.rw) ?? "none"}, ${f.status}`;
+  };
+  const warn = (sym: string, f: PdfJointXi["exp"]): string[] => (f?.warnings ?? []).map((w) => `# joint warning (${sym}): ${w}`);
+  return [...(run.exp ? [line("xi", run.exp)] : []), ...(run.sphere ? [line("d", run.sphere)] : []), ...warn("xi", run.exp), ...warn("d", run.sphere)];
+}
+
 /** What "Refine jointly" found, to land on the page it ran on (`withJointXi`). */
 export interface JointXiOutcome {
   readonly joint: PdfJointXi;

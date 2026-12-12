@@ -33,7 +33,7 @@ import {
   SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, twoPhaseXiOf, xiTabIssue, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, reportInputOf, rwOf, specKeyOf,
   withAdpModel, withBoxcarPlan, withBoxcarRange, withBoxcarRangeFromFit, withBoxcarRun, withBoxcarStart, withBoxcarStartReset, withBoxcarStep, withCorrelationLength, withExtraPhases, withFit, withFitRange, withFixed, withLoadedStructure, withoutModes,
   withParameter, withParentModes, withModeCif, modeCifOf, withPattern, withPositionMode, withPosterior, withReset, withSiteTotal, withSpinModel, workspaceOf, type AgentBoxcarPlan,
-  jointXiOf, pdfJointXi, pdfLocalStructureFit, withJointXi, withLocalStructure, withLocalStructureFit,
+  jointCsvComments, jointXiOf, pdfJointXi, pdfLocalStructureFit, withJointXi, withLocalStructure, withLocalStructureFit,
 } from "@/app/pdfPage";
 import { SiteTotals } from "@/app/ui/SiteTotals";
 import { DistortionModesPanel } from "@/app/ui/DistortionModesPanel";
@@ -590,8 +590,6 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     const iv = (f: typeof exp): string => `${f.interval.lo}-${f.interval.hi ?? "unbounded"}`;
     const ls = v.source === "structure" ? v.localStructure : null;
     const j = jointView?.run && jointView.current ? jointView.run : null;
-    const jointLine = (sym: string, f: NonNullable<NonNullable<typeof j>["exp"]>): string =>
-      `# joint (the fit's free rows refined with ${sym} and a; local rows ${j!.localRows === "free" ? "refined" : "held"}): ${sym} ${f.length} A (esd ${f.esd ?? "none"}; 1-sigma ${f.interval.lo}-${f.interval.hi}; 95% ${f.interval95.lo}-${f.interval95.hi}), a ${f.amplitude}, Rw ${f.rw}, ${f.status}`;
     const head = [
       ls
         ? `# G(r) fitted as c*[G_avg + a*gamma(r)*(G_loc - G_avg)]; G_avg the fit, G_loc the local structure ${ls.name}${ls.window ? ` refined over ${ls.window.min}-${ls.window.max} A` : " as loaded"}`
@@ -600,8 +598,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
       `# spheres of diameter d: d ${sphere.length} A (1-sigma ${iv(sphere)}), a ${sphere.amplitude}, c ${sphere.scale}, Rw ${sphere.rw}`,
       e.gate ? `# the local model explains ${e.gate.fraction} of the average model's misfit in its box (beta ${e.gate.beta})` : "# no gate: the local box lies outside the range",
       `# ${e.intervalNote}`,
-      ...(j?.exp ? [jointLine("xi", j.exp)] : []),
-      ...(j?.sphere ? [jointLine("d", j.sphere)] : []),
+      ...(j ? jointCsvComments(j) : []),
       "rCenter,rMin,rMax,gamma,esd,fittedExp,fittedSphere",
     ];
     const rows = e.boxes.map((b) => [b.center.toFixed(4), b.min.toFixed(4), b.max.toFixed(4), b.gamma ?? "", b.esd ?? "", exp.amplitude * crossover("exp", exp.length, b.center), sphere.amplitude * crossover("sphere", sphere.length, b.center)].join(","));
