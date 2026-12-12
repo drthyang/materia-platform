@@ -5,7 +5,7 @@
 
 import type { AtomSite, StructureModel } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
-import { fractionalToCartesian } from "@/core/crystal/unitCell";
+import { fractionalReach, fractionalToCartesian } from "@/core/crystal/unitCell";
 import { almostEqualFractional, applyOperation } from "@/core/crystal/symmetry";
 import { wrapFractional, sub, norm } from "@/core/math/vec3";
 import { symmetricEigenDecomposition } from "@/core/math/linalg";
@@ -45,6 +45,7 @@ export function bondLengths(model: StructureModel, cutoff = 3.2): BondLength[] {
   }
 
   const bonds: BondLength[] = [];
+  const [na, nb, nc] = wrappedImageCounts(model, cutoff);
   for (const site of model.sites) {
     const originFrac = wrapFractional(site.position);
     const originCart = fractionalToCartesian(model.cell, originFrac);
@@ -53,9 +54,9 @@ export function bondLengths(model: StructureModel, cutoff = 3.2): BondLength[] {
     for (const atom of atoms) {
       // Two alternatives of one disorder are never present together: no distance between them is a bond.
       if (alternatives(site, atom.site)) continue;
-      for (let da = -1; da <= 1; da++) {
-        for (let db = -1; db <= 1; db++) {
-          for (let dc = -1; dc <= 1; dc++) {
+      for (let da = -na; da <= na; da++) {
+        for (let db = -nb; db <= nb; db++) {
+          for (let dc = -nc; dc <= nc; dc++) {
             const frac: Vec3 = [atom.frac[0] + da, atom.frac[1] + db, atom.frac[2] + dc];
             const cart = fractionalToCartesian(model.cell, frac);
             const dist = norm(sub(cart, originCart));
@@ -79,6 +80,37 @@ export function bondLengths(model: StructureModel, cutoff = 3.2): BondLength[] {
     }
   }
   return unique;
+}
+
+/**
+ * How many cells a search around wrapped positions tiles along each axis:
+ * translations −n_k … n_k.
+ *
+ * With the origin o and the atom x both wrapped into [0, 1), an image x + n
+ * within `cutoff` has |x_k + n_k − o_k| ≤ r_k = |a*_k|·cutoff, so
+ * |n_k| < 1 + r_k and |n_k| ≤ ⌈r_k⌉ holds every one. The searches tiled ±1,
+ * which is enough only while r_k ≤ 1: a 3.5 Å shell in a cell 3 Å across
+ * (r = 1.35 in the layered hexagonal a = 3 Å) lost neighbours. ±1 is kept
+ * wherever it is enough, so those structures are searched exactly as before.
+ */
+export function wrappedImageCounts(model: StructureModel, cutoff: number): [number, number, number] {
+  return fractionalReach(model.cell, cutoff).map((r) => Math.max(1, Math.ceil(r))) as [number, number, number];
+}
+
+/**
+ * How many cells a search tiles along each axis around the lattice image
+ * nearest to a point, its coordinates' difference rounded away: translations
+ * −n_k … n_k about it.
+ *
+ * The rounded difference is at most ½ along each axis, so an image within
+ * `reach` lies within r_k + ½ cells of it, r_k = |a*_k|·reach. ±1 is enough
+ * in a reduced cell; a cell whose shortest lattice vector is not among the
+ * 26 around the origin (a non-reduced cell, a = 6, b = 3.23 Å, γ = 158°)
+ * needs more. ±1 is kept wherever it is enough, so those structures are
+ * searched exactly as before.
+ */
+export function roundedImageCounts(model: StructureModel, reach: number): [number, number, number] {
+  return fractionalReach(model.cell, reach).map((r) => Math.max(1, Math.floor(r + 0.5 + 1e-9))) as [number, number, number];
 }
 
 /**
@@ -317,17 +349,22 @@ export function centroidContacts(model: StructureModel, rings: readonly Ring[]):
   const site = new Map(model.sites.map((x) => [x.label, x]));
   const out: CentroidContact[] = [];
   for (const ring of rings) {
-    // Every image of the centroid around the cell, with its code.
-    const images: { frac: Vec3; code: string }[] = [];
-    model.spaceGroup.operations.forEach((op, k) => {
-      const raw = applyOperation(op, ring.centroid);
-      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
-        images.push({ frac: [raw[0] + a, raw[1] + b, raw[2] + c], code: `${k + 1}_${5 + a}${5 + b}${5 + c}` });
-      }
-    });
-    const reach = (x: AtomSite, limit: number): { image: (typeof images)[number]; distance: number }[] => {
+    // Every image of the centroid within `limit` of an atom as it is listed, with its code: each operation's image is
+    // tiled about the lattice image nearest the atom, so an atom listed cells away from the ring still finds it.
+    const reach = (x: AtomSite, limit: number): { image: { frac: Vec3; code: string }; distance: number }[] => {
       const p = fractionalToCartesian(model.cell, x.position);
-      return images.map((image) => ({ image, distance: norm(sub(fractionalToCartesian(model.cell, image.frac), p)) })).filter((x2) => x2.distance <= limit);
+      const [na, nb, nc] = roundedImageCounts(model, limit);
+      const found: { image: { frac: Vec3; code: string }; distance: number }[] = [];
+      model.spaceGroup.operations.forEach((op, k) => {
+        const raw = applyOperation(op, ring.centroid);
+        const [ba, bb, bc] = [0, 1, 2].map((i) => Math.round(x.position[i]! - raw[i]!));
+        for (let a = ba! - na; a <= ba! + na; a++) for (let b = bb! - nb; b <= bb! + nb; b++) for (let c = bc! - nc; c <= bc! + nc; c++) {
+          const image = { frac: [raw[0] + a, raw[1] + b, raw[2] + c] as Vec3, code: `${k + 1}_${5 + a}${5 + b}${5 + c}` };
+          const distance = norm(sub(fractionalToCartesian(model.cell, image.frac), p));
+          if (distance <= limit) found.push({ image, distance });
+        }
+      });
+      return found;
     };
     for (const m of metals) {
       for (const { image, distance } of reach(m, 3.6)) out.push({ atom: m.label, ring: ring.label, ...(image.code !== "1_555" ? { image: image.code } : {}), distance });
@@ -452,15 +489,16 @@ export function coordinationShells(model: StructureModel, cutoff = 3.5): Coordin
   }
   const anions = atoms.some((a) => ANION_ELEMENTS.has(a.element));
   const out: CoordinationShell[] = [];
+  const [na, nb, nc] = wrappedImageCounts(model, cutoff);
   for (const site of model.sites) {
     if (anions && ANION_ELEMENTS.has(site.element)) continue;
     const origin = fractionalToCartesian(model.cell, wrapFractional(site.position));
     const found: { to: string; distance: number; image: string }[] = [];
     for (const atom of atoms) {
       if (anions && !ANION_ELEMENTS.has(atom.element)) continue;
-      for (let da = -1; da <= 1; da++) {
-        for (let db = -1; db <= 1; db++) {
-          for (let dc = -1; dc <= 1; dc++) {
+      for (let da = -na; da <= na; da++) {
+        for (let db = -nb; db <= nb; db++) {
+          for (let dc = -nc; dc <= nc; dc++) {
             const d = norm(sub(fractionalToCartesian(model.cell, [atom.frac[0] + da, atom.frac[1] + db, atom.frac[2] + dc]), origin));
             if (d > 0.5 && d <= cutoff) found.push({ to: atom.label, distance: d, image: `${atom.label}#${atom.op + 1}:${[da + atom.wrap[0], db + atom.wrap[1], dc + atom.wrap[2]].map(Math.round).join(",")}` });
           }
