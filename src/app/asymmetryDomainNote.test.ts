@@ -20,6 +20,7 @@ import type { PowderPattern } from "@/core/diffraction/types";
 import type { Session } from "@/app/powderSession";
 import { openedPage, withCorrections, type PowderPage } from "@/app/powderPage";
 import { executor, fakeHost, sessionPort } from "@/testSupport/agentHeadless";
+import { exampleMagnetic } from "@/examples/mn3gaMagnetic";
 
 const DIR = resolve(__dirname, "../../examples/mcp");
 const read = (name: string): string => readFileSync(resolve(DIR, name), "utf8");
@@ -87,6 +88,20 @@ describe("peaks outside the accurate asymmetry domain: the count", () => {
     expect(asymmetryDomainCount(pageOf(sharp, window))).toBe(long);
     // Both 0: no asymmetry is drawn, and nothing is outside, above 90° included.
     expect(asymmetryDomainCount(pageOf(withAsym(0)))).toBe(0);
+  });
+
+  it("counts a magnetic line on a nuclear reflection once (k = 0), and one on no nuclear reflection as a peak of its own", () => {
+    const p = opened();
+    const nuclear = asymmetryDomainCount(pageOf(p.session));
+    const { magnetic } = exampleMagnetic();
+    // k = 0: every magnetic line is at a lattice point G; those on an allowed nuclear reflection are that peak.
+    const k0 = asymmetryDomainCount({ ...pageOf(p.session), magnetic });
+    // P2₁/m: 0 k 0 with k odd is absent for the nuclei, and a magnetic line may stand there.
+    expect(k0).toBeGreaterThanOrEqual(nuclear);
+    expect(k0).toBeLessThan(nuclear + 10);
+    // k = (½, 0, 0): no satellite is on a nuclear reflection, so each with intensity is a peak.
+    const half = asymmetryDomainCount({ ...pageOf(p.session), magnetic: { ...magnetic, propagation: [[0.5, 0, 0]] } });
+    expect(half).toBeGreaterThan(nuclear + 10);
   });
 
   it("says one peak in the singular, and nothing for none", () => {

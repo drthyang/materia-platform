@@ -45,7 +45,9 @@ export interface AsymmetryDomainPage {
  * The number of peaks drawn with the asymmetry on that lie outside its
  * accurate domain, inside the fit window: every phase's reflections over the
  * range the fit lists them (reflectionDRange), and the magnetic satellites a
- * model on the page draws (those with |F_M⊥|² above 10⁻⁴ of the strongest). 0 with the
+ * model on the page draws (those with |F_M⊥|² above 10⁻⁴ of the strongest)
+ * that fall on no nuclear reflection of their phase: at k = 0 a magnetic line
+ * on a nuclear one is the same peak, counted once. 0 with the
  * asymmetry off or on another axis than 2θ, and where the reflection list
  * passes the engine's limit (the page then draws no curve, and says so).
  */
@@ -61,10 +63,13 @@ export function asymmetryDomainCount(page: AsymmetryDomainPage): number {
   try {
     let count = 0;
     const primary = applyParameters(structure, multi ? phaseBindingsFor(bindings, structure.id) : bindings, resolved);
+    let primaryD: readonly number[] = [];
     for (const phase of [structure, ...extra]) {
       const applied = phase === structure ? primary : applyParameters(phase, phaseBindingsFor(bindings, phase.id), resolved);
       const { dMin, dMax } = reflectionDRange(pattern, applied, window);
-      count += asymmetryOutsideDomain(pattern, applied, generateReflections(applied.model.cell, applied.model.spaceGroup, dMin, dMax), window);
+      const reflections = generateReflections(applied.model.cell, applied.model.spaceGroup, dMin, dMax);
+      if (phase === structure) primaryD = reflections.map((r) => r.d);
+      count += asymmetryOutsideDomain(pattern, applied, reflections, window);
     }
     const magnetic = page.magnetic;
     if (magnetic && magnetic.moments.length > 0) {
@@ -73,7 +78,8 @@ export function asymmetryDomainCount(page: AsymmetryDomainPage): number {
       const range = magneticDRange(pattern, primary);
       const lines = satelliteIntensities(primary.model, appliedMag, range.dMin, range.dMax, primary.po);
       const strongest = lines.reduce((m, s) => (s.squared > m ? s.squared : m), 0);
-      if (strongest > 0) count += asymmetryOutsideDomain(pattern, primary, lines.filter((s) => s.squared > strongest * 1e-4), window);
+      const onNuclear = (d: number): boolean => primaryD.some((n) => Math.abs(n - d) <= 1e-9 * d);
+      if (strongest > 0) count += asymmetryOutsideDomain(pattern, primary, lines.filter((s) => s.squared > strongest * 1e-4 && !onNuclear(s.d)), window);
     }
     return count;
   } catch (e) {
