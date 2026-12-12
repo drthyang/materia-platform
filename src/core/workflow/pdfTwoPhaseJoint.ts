@@ -33,6 +33,9 @@
  * structure's own density by default (`rho0: "local"`, as today's two-step
  * reading does) or the average's (`"average"`): the hook for Q4 of the ξ
  * review, which decides the default after its measurement.
+ *
+ * Restraints: the average's are applied (they enter its rows' χ²); the local
+ * structure's are not, since G_loc is held at its box fit or refined from it.
  */
 
 import type { PdfPattern } from "@/core/diffraction/types";
@@ -89,7 +92,7 @@ export interface JointTwoPhaseFit {
   /** length ± esd and length ± 1.96·esd (the lower end at least the search's floor). */
   readonly interval: { readonly lo: number; readonly hi: number };
   readonly interval95: { readonly lo: number; readonly hi: number };
-  /** a, the local fraction at r → 0, and its esd (unscaled, the engine's). */
+  /** a, the local fraction at r → 0, and its esd, scaled by √(N/N_ind) as the length's is. */
   readonly amplitude: number;
   readonly amplitudeEsd: number;
   /** The average model's scale at the joint fit (c in the two-step form). */
@@ -337,6 +340,7 @@ export function jointTwoPhaseFit(avg: TwoPhaseAverageModel, local: TwoPhaseLocal
   const bound = (k: number) => ({ lo: Math.max(lengthMin, length - k * esd), hi: length + k * esd });
   const avgFreeIds = avg.parameters.filter((p) => !p.fixed && !p.expression).map((p) => p.id);
   const warnings: string[] = [];
+  if (!(qmax !== undefined && qmax > 0)) warnings.push("No Qmax is known for these data: the esd counts every point as independent, so the interval is too narrow.");
   if (!determined) warnings.push(`The data do not determine the ${form === "exp" ? "length ξ" : "diameter d"} or a: the fit holds them in a direction it cannot resolve (the crossover vanishes over the window). ξ is not determined.`);
   if (res.status !== "converged") warnings.push(`The joint fit stopped ${res.status === "maxIterations" ? "at its iteration limit" : `with status "${res.status}"`}: its ξ is not a converged value.`);
   if (length <= lengthMin * 1.0001 || length >= lengthMax * 0.9999) warnings.push("The length ran to the end of its range: the data do not hold a crossover inside it.");
@@ -353,7 +357,7 @@ export function jointTwoPhaseFit(avg: TwoPhaseAverageModel, local: TwoPhaseLocal
     interval: bound(1),
     interval95: bound(1.96),
     amplitude,
-    amplitudeEsd: res.esd[FRACTION_ID] ?? NaN,
+    amplitudeEsd: determined ? (res.esd[FRACTION_ID] ?? NaN) * Math.sqrt(count / independent) : NaN,
     scale: scaleRow ? (res.parameters[scaleRow.id] ?? scaleRow.value) : 1,
     rw: res.agreement.rWeighted ?? NaN,
     status: res.status,
