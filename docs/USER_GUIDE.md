@@ -228,7 +228,8 @@ Open a group for its model controls:
   only) or **generalized** ([MICROSTRUCTURE.md](./MICROSTRUCTURE.md)).
 - **Instrument / profile ▸ corrections ▸ asymmetry** (axial divergence, 2θ
   data): on from the load when the instrument file gives S/L and H/L
-  (GSAS-II's SH/L), at the file's values, its rows held. Untick it to switch
+  (GSAS-II's SH/L), at the file's values, its rows held (H/L follows S/L
+  unless the file gives them different values). Untick it to switch
   it off. A file without them leaves it off, and a saved project keeps the
   setting it was saved with. With it on, the report says in one line how many
   peaks lie outside the range the asymmetric peak is accurate in

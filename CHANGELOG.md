@@ -136,9 +136,11 @@ release fixes bugs.
     from what the instrument file gives.
   - A saved project opens exactly as it was saved, with the asymmetry on or
     off as it was.
-  - H/L follows S/L, as before, so a GSAS `.prm` whose S/L and H/L differ
-    starts at S/L = H/L = the file's S/L. The MCP server's
-    `build_refinement` has no corrections and is unchanged
+  - Where the file gives S/L and H/L different values (a GSAS type-3 or
+    type-4 `.prm`), each is its own row at its file value, and H/L no longer
+    follows S/L: before, H/L was drawn at the file's S/L. Equal values (every
+    GSAS-II `.instprm`) keep H/L following S/L, as before. A project saved
+    with H/L following S/L keeps that tie
     (`docs/USER_GUIDE.md`, `docs/LIMITATIONS.md`).
 
 - **The asymmetric peak at S/L = 0 or H/L = 0 keeps its tail (THY-88).**

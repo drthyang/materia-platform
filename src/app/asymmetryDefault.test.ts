@@ -16,6 +16,7 @@ import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import type { PowderPattern } from "@/core/diffraction/types";
 import type { StructureModel } from "@/core/crystal/types";
 import { loadedSession, newSession, type Session } from "@/app/powderSession";
+import { resolveTies } from "@/core/refinement/constraints";
 import {
   emptyPage, openedPage, powderPageCurves, withBackgroundTerms, withCorrections, withInstrumentFile, withPattern, withStructure, type PowderPage,
 } from "@/app/powderPage";
@@ -193,5 +194,63 @@ describe("axial asymmetry: the Agent", () => {
     await ex.run("set_corrections", { asymmetry: false });
     expect(asymRows(session())).toEqual([]);
     expect((parse((await ex.run("get_state", {})).text).instrument as { asymmetry: string }).asymmetry).toMatch(/in the file — off until set_corrections switches it on/);
+  });
+});
+
+describe("axial asymmetry: S/L and H/L that differ in the file (a GSAS type-3 or type-4 .prm)", () => {
+  type Cw = Extract<InstrumentParameters, { kind: "constantWavelength" }>;
+  const withFile = (sl: number, hl: number): InstrumentParameters => ({ ...(parseInstrumentParameters(instprm(null).text) as Cw), asymmetry: { sl, hl } });
+  /** The S/L and H/L the pattern is drawn with: the rows through their ties. */
+  const drawn = (s: Session): [number, number] => {
+    const values: Record<string, number> = {};
+    for (const p of s.powderParams) values[p.id] = p.value;
+    const r = resolveTies(s.powderParams, values);
+    return [r.asymSL!, r.asymHL!];
+  };
+
+  it("each starts at its own file value, H/L not tied to S/L", () => {
+    const p = openedPage(structure(), withFile(0.002, 0.0005), pattern());
+    const [sl, hl] = asymRows(p.session);
+    expect(sl).toMatchObject({ value: 0.002, initialValue: 0.002, fixed: true });
+    expect(hl).toMatchObject({ value: 0.0005, initialValue: 0.0005, fixed: true });
+    expect(hl?.expression).toBeUndefined();
+    // Before, H/L followed S/L by the tie, so the pattern was drawn at 0.002 and 0.002.
+    expect(drawn(p.session)).toEqual([0.002, 0.0005]);
+    // One of them 0 in the file: 0 it stays (the peak is then the continuous limit).
+    expect(drawn(openedPage(structure(), withFile(0.004, 0), pattern()).session)).toEqual([0.004, 0]);
+    // Two phases: the shared rows are the same.
+    const two = loadedSession(structure(), pattern(), withFile(0.002, 0.0005), [{ ...structure(), id: "second" }]);
+    expect(drawn(two)).toEqual([0.002, 0.0005]);
+    expect(asymRows(two)[1]?.expression).toBeUndefined();
+  });
+
+  it("equal values keep the tie and the rows exactly as they were: H/L follows S/L", () => {
+    for (const p of [opened("0.002"), openedPage(structure(), withFile(0.0011, 0.0011), pattern())]) {
+      const [sl, hl] = asymRows(p.session);
+      expect(hl?.expression).toBe("= asymSL");
+      expect(hl?.value).toBe(sl?.value);
+    }
+    // No values in the file, switched on by hand: 0.01 each, tied.
+    const bare = openedPage(structure(), parseInstrumentParameters(instprm(null).text), pattern());
+    const on = withCorrections(bare.session, { asymmetry: true }, bare.instrument);
+    expect(asymRows(on).map((r) => [r.value, r.expression])).toEqual([[0.01, undefined], [0.01, "= asymSL"]]);
+  });
+
+  it("a project saved while H/L always followed S/L reopens as saved, and keeps its tie when the rows are rebuilt", () => {
+    const inst = withFile(0.002, 0.0005);
+    const p = openedPage(structure(), inst, pattern());
+    // As saved before: the H/L row at the file's value, tied to S/L (drawn at 0.002 and 0.002).
+    const saved = { ...p, session: { ...p.session, powderParams: p.session.powderParams.map((r) => (r.kind === "asymHL" ? { ...r, expression: "= asymSL" } : r)) } };
+    expect(drawn(saved.session)).toEqual([0.002, 0.002]);
+    const back = reopened(saved);
+    expect(back.session.powderParams).toEqual(saved.session.powderParams);
+    expect(yCalc(back.session)).toEqual(yCalc(saved.session));
+    const rebuilt = withBackgroundTerms(back.session, 6, back.instrument);
+    expect(asymRows(rebuilt)[1]?.expression).toBe("= asymSL");
+    expect(drawn(rebuilt)).toEqual([0.002, 0.002]);
+    // Saved under the new rule (untied): the same after a rebuild.
+    const untied = reopened(p);
+    expect(untied.session.powderParams).toEqual(p.session.powderParams);
+    expect(drawn(withBackgroundTerms(untied.session, 6, untied.instrument))).toEqual([0.002, 0.0005]);
   });
 });

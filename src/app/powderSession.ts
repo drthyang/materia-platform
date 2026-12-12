@@ -155,11 +155,16 @@ export function structureCarried(s: Session): number {
 /**
  * A rebuilt row keeping the previous row's value and free state. A tie the
  * user made rides along (the spec only regenerates its own ties); rows the
- * spec ties itself take the spec's tie.
+ * spec ties itself take the spec's tie. An H/L row that followed S/L keeps
+ * that tie where the spec no longer makes it (the file's S/L and H/L differ):
+ * a project saved while H/L always followed S/L draws the same pattern after
+ * a rebuild.
  */
 export function keptRow(p: RefinementParameter, old: RefinementParameter | undefined): RefinementParameter {
   if (!old) return p;
-  const tie = isUserTie(old) && !p.expression ? { expression: old.expression!, group: old.group! } : {};
+  const tie = isUserTie(old) && !p.expression ? { expression: old.expression!, group: old.group! }
+    : p.kind === "asymHL" && !p.expression && old.expression ? { expression: old.expression }
+    : {};
   return { ...p, value: old.value, initialValue: old.initialValue, fixed: old.fixed, ...tie };
 }
 

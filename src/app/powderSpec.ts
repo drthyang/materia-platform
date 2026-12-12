@@ -358,8 +358,13 @@ export function buildPowderSpec(
   const corr = correctionOptions(corrections, pattern, !!caglioti, cw?.asymmetry);
   const spec = buildStructureRefinement(structure, pattern, { scale: s, backgroundTerms, zero, ...profOpt, ...microOpt, ...corr, refineOccupancy: true, ...tieOpts });
   // S/L and H/L enter the FCJ profile symmetrically: the data determine their
-  // sum, not each (GSAS-II refines one SH/L). H/L follows S/L.
-  const params = applySeeds(spec.params, seeds).map((p) => (p.kind === "asymHL" ? { ...p, expression: "= asymSL" } : p))
+  // sum, not each (GSAS-II refines one SH/L). H/L follows S/L while the two
+  // start equal (GSAS-II's SH/L split evenly, or no file values). Where the
+  // instrument file gives them different values (a GSAS type-3 or type-4
+  // profile), each is its own row at its file value (the owner's decision,
+  // 2026-12-12): a tie would draw H/L at the file's S/L.
+  const startSl = spec.params.find((p) => p.kind === "asymSL")?.value;
+  const params = applySeeds(spec.params, seeds).map((p) => (p.kind === "asymHL" && p.value === startSl ? { ...p, expression: "= asymSL" } : p))
     .map((p) => (FIXED_ON_LOAD_KINDS.has(p.kind) ? { ...p, fixed: true } : p));
   return { params, bindings: spec.bindings, profile };
 }
