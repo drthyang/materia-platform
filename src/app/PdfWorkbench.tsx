@@ -588,12 +588,20 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     if (!v || !e || !e.fits) return;
     const { exp, sphere } = e.fits;
     const iv = (f: typeof exp): string => `${f.interval.lo}-${f.interval.hi ?? "unbounded"}`;
+    const ls = v.source === "structure" ? v.localStructure : null;
+    const j = jointView?.run && jointView.current ? jointView.run : null;
+    const jointLine = (sym: string, f: NonNullable<NonNullable<typeof j>["exp"]>): string =>
+      `# joint (the fit's free rows refined with ${sym} and a; local rows ${j!.localRows === "free" ? "refined" : "held"}): ${sym} ${f.length} A (esd ${f.esd ?? "none"}; 1-sigma ${f.interval.lo}-${f.interval.hi}; 95% ${f.interval95.lo}-${f.interval95.hi}), a ${f.amplitude}, Rw ${f.rw}, ${f.status}`;
     const head = [
-      `# G(r) fitted as c*[G_avg + a*gamma(r)*(G_loc - G_avg)]; G_avg the fit, G_loc the structural values of the ${v.local ? `${v.local.min}-${v.local.max} A` : ""} boxcar box`,
+      ls
+        ? `# G(r) fitted as c*[G_avg + a*gamma(r)*(G_loc - G_avg)]; G_avg the fit, G_loc the local structure ${ls.name}${ls.window ? ` refined over ${ls.window.min}-${ls.window.max} A` : " as loaded"}`
+        : `# G(r) fitted as c*[G_avg + a*gamma(r)*(G_loc - G_avg)]; G_avg the fit, G_loc the structural values of the ${v.local ? `${v.local.min}-${v.local.max} A` : ""} boxcar box`,
       `# exp(-r/xi): xi ${exp.length} A (1-sigma ${iv(exp)}), a ${exp.amplitude}, c ${exp.scale}, Rw ${exp.rw}`,
       `# spheres of diameter d: d ${sphere.length} A (1-sigma ${iv(sphere)}), a ${sphere.amplitude}, c ${sphere.scale}, Rw ${sphere.rw}`,
       e.gate ? `# the local model explains ${e.gate.fraction} of the average model's misfit in its box (beta ${e.gate.beta})` : "# no gate: the local box lies outside the range",
       `# ${e.intervalNote}`,
+      ...(j?.exp ? [jointLine("xi", j.exp)] : []),
+      ...(j?.sphere ? [jointLine("d", j.sphere)] : []),
       "rCenter,rMin,rMax,gamma,esd,fittedExp,fittedSphere",
     ];
     const rows = e.boxes.map((b) => [b.center.toFixed(4), b.min.toFixed(4), b.max.toFixed(4), b.gamma ?? "", b.esd ?? "", exp.amplitude * crossover("exp", exp.length, b.center), sphere.amplitude * crossover("sphere", sphere.length, b.center)].join(","));
