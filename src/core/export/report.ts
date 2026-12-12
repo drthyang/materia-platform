@@ -688,7 +688,8 @@ export function twoPhaseXiLine(x: ReportTwoPhaseXi): string {
 function jointCrossoverText(sym: string, c: ReportJointCrossover): string {
   const v = (x: number): string => String(+x.toPrecision(3));
   const ok = (x: number | null): x is number => x !== null && Number.isFinite(x);
-  const iv = ok(c.lo) && ok(c.hi) ? ` (${v(c.lo)}–${v(c.hi)}${ok(c.lo95) && ok(c.hi95) ? `; 95 % ${v(c.lo95)}–${v(c.hi95)}` : ""})` : "";
+  // An undetermined length has no interval, whatever ends a stored result carries.
+  const iv = c.determined && ok(c.lo) && ok(c.hi) ? ` (${v(c.lo)}–${v(c.hi)}${ok(c.lo95) && ok(c.hi95) ? `; 95 % ${v(c.lo95)}–${v(c.hi95)}` : ""})` : "";
   const undetermined = c.determined ? "" : " (not determined)";
   return `${sym} = ${v(c.length)} Å${undetermined}${iv}${c.status !== "converged" ? ` (${c.status === "maxIterations" ? "stopped at its iteration limit" : c.status})` : ""}`;
 }

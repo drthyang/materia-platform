@@ -342,5 +342,18 @@ describe("review findings (Codex, 573868bf)", () => {
     expect(md).toMatch(/&lt;b&gt;LOCAL&lt;\/b&gt; \\\*x\\\*/);
     expect(md).toMatch(/&lt;img src=x&gt; \\\[link\\\]\(y\)/);
   });
+
+  it("9: a stored undetermined result with finite interval ends is reported with no interval", async () => {
+    const { page } = withMatchingStructure();
+    const out = await pdfJointXi(fakeClient().client, page);
+    // determined: false, but the interval ends left finite (a hand-edited or foreign file).
+    const exp = { ...out.joint.exp!, determined: false };
+    const m = withJointXi(withCorrelationLength(page), { ...out, joint: { ...out.joint, exp } });
+    for (const text of [reportHtml(reportInputOf(m)), reportMarkdown(reportInputOf(m))]) {
+      expect(text).toMatch(/Joint: ξ = 6\.1 Å \(not determined\) for exp/);
+      expect(text).not.toMatch(/ξ = 6\.1 Å \(not determined\) \(5\.9/);
+    }
+    expect(jointCsvComments(m.jointXi!).join("\n")).toMatch(/xi 6\.1 A not determined \(no esd or interval\)/);
+  });
 });
 
