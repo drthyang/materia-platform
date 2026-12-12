@@ -17,8 +17,9 @@
  * same-rows local of today's two-step reading). Its scale and its instrument
  * and correlated-motion rows (pdfTwoPhaseXi's SHARED_KINDS) follow the
  * average's at every evaluation, so both models carry the same damping and
- * broadening. Its structural rows are held at their values (`localRows:
- * "hold"`), or refined too (`"free"`).
+ * broadening. Its structural rows that are not `fixed` refine too (`localRows:
+ * "free"`, the default: the user's decision S2 of 2026-12-12), or all are held
+ * at their values (`"hold"`).
  *
  * The Jacobian is analytic where the PDF problems' are: (1 − aγ)·∂G_avg/∂p for
  * the average's rows, with aγ·∂G_loc/∂p added for a shared row; aγ·∂G_loc/∂q
@@ -70,7 +71,7 @@ export interface JointTwoPhaseOptions {
   readonly form: CrossoverForm;
   /** Where the search starts: the two-step fit's length and local fraction. */
   readonly start: { readonly length: number; readonly amplitude: number };
-  /** The local structure's structural rows: held at their values (default) or refined too. */
+  /** The local structure's structural rows: those not `fixed` refined too (default), or all held at their values. */
   readonly localRows?: "hold" | "free";
   /** G_loc's baseline density: the local structure's own (default) or the average's. */
   readonly rho0?: "local" | "average";
@@ -167,7 +168,7 @@ export interface JointTwoPhaseProblem {
 export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoPhaseLocalModel, range: { readonly min: number; readonly max: number }, opts: JointTwoPhaseOptions): JointTwoPhaseProblem {
   const { pattern } = avg;
   const form = opts.form;
-  const localRows = opts.localRows ?? "hold";
+  const localRows = opts.localRows ?? "free";
   const rho0Mode = opts.rho0 ?? "local";
   const r = pattern.points.map((p) => p.r);
   const n = r.length;

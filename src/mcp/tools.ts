@@ -1948,16 +1948,17 @@ export function fit_two_phase_correlation_length(args: {
   const local: TwoPhaseLocalModel = ls
     ? { structure: ls.structure, parameters: localStructureParameters(args.parameters, ls.parameters, given), bindings: ls.bindings }
     : { structure: args.structure, parameters: localModelParameters(args.parameters, given).map((p) => ({ ...p, fixed: SHARED_KINDS.has(p.kind) || !boxFreeIds.has(p.id) })), bindings: args.bindings };
-  const freesLocalRows = args.joint === true && args.localRows === "free";
+  // The local rows refine in the joint fit unless the caller holds them (free is the default).
+  const freesLocalRows = args.joint === true && args.localRows !== "hold";
   const localFreeNotes = [
     ...(freesLocalRows && !ls && !local.parameters.some((p) => !p.fixed && !p.expression)
       ? [boxFree.length
         // Named, but none can be freed: shared kinds follow the average's rows, a tied row its tie.
         ? `\`local.free\` names only rows that are never freed (${boxFree.slice(0, 5).join(", ")}): the scale, instrument and correlated-motion rows stay the average's, and a tied row follows its tie. The joint fit held every local row.`
-        : "`localRows: \"free\"` without a `localStructure` frees the rows `local.free` names (the rows the box refined). None is named, so the joint fit held every local row."]
+        : "Without a `localStructure` the joint fit frees the local rows `local.free` names (the rows the box refined; `localRows: \"free\"`, the default). None is named, so the joint fit held every local row."]
       : []),
     ...(args.local.free !== undefined && ls ? ["`local.free` applies without a `localStructure` (its rows' own `fixed` flags say which refine): it was ignored."] : []),
-    ...(args.local.free !== undefined && !ls && !freesLocalRows ? ["`local.free` applies to the joint fit with `localRows: \"free\"` only: it was ignored."] : []),
+    ...(args.local.free !== undefined && !ls && !freesLocalRows ? ["`local.free` applies to the joint fit (`joint: true`) with the local rows free (`localRows: \"free\"`, the default) only: it was ignored."] : []),
   ];
   const avg = pdfCurves(args.structure, args.pattern, args.parameters, args.bindings, range);
   const loc = pdfCurves(local.structure, args.pattern, local.parameters, local.bindings, range);
@@ -1976,7 +1977,7 @@ export function fit_two_phase_correlation_length(args: {
       { structure: args.structure, pattern: args.pattern, parameters: args.parameters, bindings: args.bindings },
       local,
       range,
-      { form, start: { length, amplitude: start.amplitude }, ...(args.localRows ? { localRows: args.localRows } : {}), ...(args.rho0 ? { rho0: args.rho0 } : {}) },
+      { form, start: { length, amplitude: start.amplitude }, localRows: args.localRows ?? "free", ...(args.rho0 ? { rho0: args.rho0 } : {}) },
     ), length0);
   };
   const joint = args.joint ? { exp: jointOf("exp"), sphere: jointOf("sphere") } : null;

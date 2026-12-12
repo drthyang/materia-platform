@@ -205,6 +205,18 @@ describe("the joint fit runs on its analytic columns, with an average restraint 
   }, 120_000);
 });
 
+describe("the local structure's rows refine by default", () => {
+  it("frees the local rows that are not fixed unless `localRows` is \"hold\"", () => {
+    const avg = averageRows(false);
+    const model = { structure, pattern, parameters: avg, bindings: built.bindings };
+    const local = { structure, parameters: localRows(avg), bindings: built.bindings };
+    const ids = (o: Partial<JointTwoPhaseOptions>): readonly string[] => buildJointTwoPhaseProblem(model, local, RANGE, { form: "exp", start: { length: 6, amplitude: 1 }, ...o }).localFreeIds;
+    expect(ids({}).length).toBeGreaterThan(0);
+    expect(ids({})).toEqual(ids({ localRows: "free" }));
+    expect(ids({ localRows: "hold" })).toEqual([]);
+  });
+});
+
 describe("the joint fit's guards", () => {
   const avg = averageRows(false);
   const local = { structure, parameters: localRows(avg), bindings: built.bindings };
@@ -244,6 +256,8 @@ describe("the joint fit's guards", () => {
 });
 
 describe("`determined` is read where the fit ended, not along its path", () => {
+  // The local rows held (the default when these were written): with the same rows free in both models, these
+  // starts (a = 0, a d below the window) leave the fit on a = 0 or undetermined, which is not what is tested here.
   const avg = averageRows(false);
   const local = { structure, parameters: localRows(avg), bindings: built.bindings };
   const model = { structure, pattern, parameters: avg, bindings: built.bindings };
@@ -252,7 +266,7 @@ describe("`determined` is read where the fit ended, not along its path", () => {
     { ...model, parameters: avg.map((p) => (f.average[p.id] !== undefined ? { ...p, value: f.average[p.id]!, initialValue: f.average[p.id]! } : p)) },
     local,
     RANGE,
-    { form, start: { length: f.length, amplitude: f.amplitude } },
+    { form, start: { length: f.length, amplitude: f.amplitude }, localRows: "hold" },
   );
   /** A fit gives the verdict, esd and interval of a restart from its end point, which stays there (within a tenth of the esd). */
   const sameVerdict = (f: JointTwoPhaseFit, form: "exp" | "sphere"): void => {
@@ -267,19 +281,19 @@ describe("`determined` is read where the fit ended, not along its path", () => {
   };
 
   it("from a = 0, where the length's column is 0 on the first iteration only", () => {
-    const f = jointTwoPhaseFit(model, local, RANGE, { form: "exp", start: { length: 6, amplitude: 0 } });
+    const f = jointTwoPhaseFit(model, local, RANGE, { form: "exp", start: { length: 6, amplitude: 0 }, localRows: "hold" });
     expect(f.amplitude).toBeGreaterThan(1e-3);
     sameVerdict(f, "exp");
   });
 
   it("the sphere from a = 0", () => {
-    const f = jointTwoPhaseFit(model, local, RANGE, { form: "sphere", start: { length: 20, amplitude: 0 } });
+    const f = jointTwoPhaseFit(model, local, RANGE, { form: "sphere", start: { length: 20, amplitude: 0 }, localRows: "hold" });
     expect(f.amplitude).toBeGreaterThan(1e-3);
     sameVerdict(f, "sphere");
   });
 
   it("from a d below the window (the start is moved inside it; before that, γ was 0 over the window on the first iteration)", () => {
-    const f = jointTwoPhaseFit(model, local, RANGE, { form: "sphere", start: { length: 1.2, amplitude: 1 } });
+    const f = jointTwoPhaseFit(model, local, RANGE, { form: "sphere", start: { length: 1.2, amplitude: 1 }, localRows: "hold" });
     expect(f.amplitude).toBeGreaterThan(1e-3);
     sameVerdict(f, "sphere");
   });
@@ -412,8 +426,8 @@ describe("MCP's fit_two_phase_correlation_length with the joint fit", () => {
     range: RANGE,
   };
 
-  it("refines both forms jointly, each from two starts, with its interval, a ≥ 0 and the average's joint rows", () => {
-    const out = fit_two_phase_correlation_length({ ...args, joint: true });
+  it("refines both forms jointly, each from two starts, with its interval, a ≥ 0 and the average's joint rows (local rows held)", () => {
+    const out = fit_two_phase_correlation_length({ ...args, joint: true, localRows: "hold" });
     expect(out.joint).not.toBeNull();
     for (const form of ["exp", "sphere"] as const) {
       const j = out.joint![form];
@@ -421,6 +435,7 @@ describe("MCP's fit_two_phase_correlation_length with the joint fit", () => {
       expect(j!.form).toBe(form);
       expect(j!.amplitude).toBeGreaterThanOrEqual(0);
       expect(Object.keys(j!.average).sort()).toEqual(avg.filter((p) => !p.fixed).map((p) => p.id).sort());
+      expect(j!.local).toBeUndefined();
       if (j!.determined) {
         expect(j!.interval.lo).toBeLessThanOrEqual(j!.length);
         expect(j!.interval.hi).toBeGreaterThanOrEqual(j!.length);
@@ -429,8 +444,8 @@ describe("MCP's fit_two_phase_correlation_length with the joint fit", () => {
     expect(out.joint!.sphere!.length).toBeGreaterThanOrEqual(RANGE.min + 1);
   });
 
-  it("refines the local structure's rows too with localRows \"free\"", () => {
-    const out = fit_two_phase_correlation_length({ ...args, joint: true, localRows: "free" });
+  it("refines the local structure's rows too by default (`localRows: \"free\"`)", () => {
+    const out = fit_two_phase_correlation_length({ ...args, joint: true });
     const local = out.joint!.exp!.local!;
     expect(Object.keys(local).sort()).toEqual(avg.filter((p) => !p.fixed && p.kind !== "pdfScale").map((p) => p.id).sort());
   });
