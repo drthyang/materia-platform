@@ -438,13 +438,25 @@ intensity is unchanged. The rule changes continuously with S/L, H/L, 2θ and
 step.
 
 Stated accuracy: y(x) within 10⁻⁴ of the peak height of the exact
-convolution, for 2θ < 90° and R ≤ 256 Γ. The evidence, against an
+convolution, inside this domain only: 2θ < 90°, R ≤ 256 Γ, and
+tan 2θ ≥ S/L + H/L. Below the last bound, eq (4) has no solution for 2φ_min,
+and cos 2φ_min is clamped to 1, as before this rule. With S/L and H/L up to
+their refinement bound of 0.2, that applies below 2θ ≈ 22°, so both edges of
+the domain are reachable in a fit. The evidence, against an
 independent integration converged to 10⁻⁸: at most 2.5·10⁻⁵ over
 2θ = 2–89°, S/L and H/L 0.001–0.05 (equal and unequal), Γ = 0.005–0.3°,
 pseudo-Voigt η = 0, ½, 1 and R/Γ up to 256 (worst for a pure Lorentzian;
 10⁻⁵ at η = ½, 10⁻⁷ for a Gaussian). Beyond R = 256 Γ the panels widen to
-R/256, a cap on the cost, and the error grows (8.6·10⁻⁵ at R = 300 Γ). S/L or H/L equal to 0 gives W = 0 over the range, and the peak is
-drawn without asymmetry. Not modelled above 90° (`docs/LIMITATIONS.md`).
+R/256, a cap on the cost, and the error grows (8.6·10⁻⁵ at R = 300 Γ,
+1.1·10⁻³ at 500 Γ, 4·10⁻² at 1000 Γ for a pure Lorentzian). Not modelled above
+90° (`docs/LIMITATIONS.md`).
+
+S/L or H/L exactly 0: the peak is drawn without asymmetry, as before this
+rule. That is not the limit as S/L or H/L tends to 0, where the normalized
+profile keeps a finite tail (at 2θ = 10°, H/L = 0.02, the step is 42 % of the
+peak height and moves the centroid by 0.43 Γ). It is reachable in a fit,
+because S/L and H/L are separate rows with a lower bound of 0. Which is right
+at 0 is an open question for the owner.
 
 - Code: `core/diffraction/profile.ts` `fcjSubPeaks` (constants
   `FCJ_NODES_PER_PANEL`, `FCJ_PANEL_FWHM`, `FCJ_MAX_PANELS`, `FCJ_TOLERANCE`),
@@ -455,8 +467,9 @@ drawn without asymmetry. Not modelled above 90° (`docs/LIMITATIONS.md`).
 - Units: S/L, H/L dimensionless; 2θ, 2φ, Δ, R and Γ in degrees.
 - Reference: Finger, Cox & Jephcoat, J. Appl. Cryst. 27 (1994) 892.
 - Test: `core/diffraction/fcjAsymmetry.test.ts` (against an independent
-  integration and against peaks calculated by GSAS-II v5.11.0,
-  `GSASIIpwd.getFCJVoigt3`), `core/diffraction/profile.test.ts`.
+  integration, and against peaks calculated by GSAS-II v5.11.0,
+  `GSASIIpwd.getFCJVoigt3`, for Gaussian peaks with S/L = H/L and R/Γ up to
+  1.3 only), `core/diffraction/profile.test.ts`.
 
 ## 9. Time-of-flight peak profile
 

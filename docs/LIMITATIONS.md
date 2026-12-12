@@ -360,7 +360,9 @@ approximate, however plausible its output looks.
 **Approximate**
 - Axial asymmetry is modelled on the low-angle side (2θ < 90°) only. Its
   integration is accurate to 10⁻⁴ of the peak height while the tail is at
-  most 256 FWHM long (`docs/EQUATIONS.md`, axial divergence).
+  most 256 FWHM long and tan 2θ ≥ S/L + H/L (`docs/EQUATIONS.md`, axial
+  divergence). With S/L or H/L exactly 0 the peak is drawn without
+  asymmetry, which is not the limit of the profile as either tends to 0.
 - The cell and space-group gate fits a simplified profile. At constant
   wavelength it is one pseudo-Voigt width with a refined Lorentzian fraction.
   On time-of-flight data it is a back-to-back exponential with four refined

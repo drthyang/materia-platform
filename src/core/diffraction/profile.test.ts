@@ -52,7 +52,7 @@ describe("Caglioti Gaussian width (sanity, unchanged)", () => {
 });
 
 describe("Finger–Cox–Jephcoat axial-divergence asymmetry", () => {
-  it("returns a single unit-weight peak when S/L or H/L is 0 (W = 2·min(S/L, H/L) = 0, eq 7)", () => {
+  it("keeps the earlier behaviour at S/L or H/L = 0, a single unit-weight peak (not the limit as either tends to 0; an open question)", () => {
     expect(fcjSubPeaks(10, { sl: 0, hl: 0.02 }, 0.05)).toEqual([{ center: 10, weight: 1 }]);
   });
 

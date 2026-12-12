@@ -2,7 +2,8 @@
  * Finger–Cox–Jephcoat axial asymmetry (`fcjSubPeaks`): the stated accuracy,
  * FCJ_TOLERANCE (10⁻⁴ of the peak height), against an independent
  * integration of eq (6) of Finger, Cox & Jephcoat, J. Appl. Cryst. 27 (1994)
- * 892, and against peaks GSAS-II calculates. Equations: docs/EQUATIONS.md.
+ * 892, and against peaks GSAS-II calculates (Gaussian peaks with S/L = H/L
+ * and R/Γ up to 1.3 only). Equations: docs/EQUATIONS.md.
  */
 import { describe, it, expect } from "vitest";
 import { FCJ_MAX_PANELS, FCJ_NODES_PER_PANEL, FCJ_TOLERANCE, fcjSubPeaks, pseudoVoigt, tchPseudoVoigt } from "@/core/diffraction/profile";
