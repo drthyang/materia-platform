@@ -294,5 +294,15 @@ describe("review findings (Codex, 573868bf)", () => {
     const raw = { ...back, boxcarPlan: { ...back.boxcarPlan, xiLocal: null as unknown as XiLocalChoice } };
     expect(twoPhaseXiOf(raw).source).toBe("box");
   });
+
+  it("5: a project with a sphere result in joint.exp (or the reverse) is refused", async () => {
+    const { page } = withMatchingStructure();
+    const m = withJointXi(page, await pdfJointXi(fakeClient().client, page));
+    const ws = JSON.parse(JSON.stringify(workspaceOf(m)));
+    const swapped = { ...ws, boxcar: { ...ws.boxcar, joint: { ...ws.boxcar.joint, exp: ws.boxcar.joint.sphere, sphere: ws.boxcar.joint.exp } } };
+    const file = (w: unknown) => JSON.parse(JSON.stringify(projectFileFor({ structures: [m.loaded], workspace: w as ReturnType<typeof workspaceOf>, title: "swap" })));
+    expect(() => validateProjectFile(file(swapped))).toThrow(/boxcar\.joint\.exp\.form/);
+    expect(() => validateProjectFile(file(ws))).not.toThrow();
+  });
 });
 

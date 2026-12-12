@@ -766,7 +766,8 @@ function checkJointXi(v: unknown, path: string): void {
     if (f === null || f === undefined) continue;
     const fp = `${path}.${form}`;
     const x = rec(f, fp);
-    oneOf(["exp", "sphere"] as const)(x.form, `${fp}.form`);
+    // Labelled by its slot on the page and in the report: a diameter in `exp` would read as ξ.
+    oneOf([form] as const)(x.form, `${fp}.form`);
     // Absent in results saved before #252 added it.
     opt(x.determined, `${fp}.determined`, bool);
     // NaN (no curvature) is saved as null by JSON: the esds may be either.
