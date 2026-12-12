@@ -19,8 +19,19 @@ release fixes bugs.
   joint fit 9.42 Å with a split-site average beside a P4mm local structure
   (10.00 Å with the local structure's rows refined too, `localRows: "free"`);
   with one set of rows for both, 4.84 → 7.21 Å
-  (`docs/reports/2026-12-12-xi-joint-fit.md`). The page and the in-app Agent
-  follow.
+  (`docs/reports/2026-12-12-xi-joint-fit.md`). The in-app Agent follows.
+
+- **The joint ξ fit and a separate local structure on the PDF page.** In the
+  Boxcar view's **Correlation length**, **Local model** offers **Local
+  structure…** beside the scan's boxes: load a CIF (one History step), then
+  **Fit local structure** refines its scale and structural rows over the
+  lowest box, with the fit's instrument rows held. **Refine jointly** runs the
+  joint fit for both forms in the worker, with a visible **hold / free**
+  choice for the local rows (default hold). The joint ξ and d show beside the
+  two-step values with their ±esd interval, and fade once the page moves on.
+  The joint fit never changes the page's rows. The report adds the joint row
+  and names the local structure; projects save the local structure and the
+  joint result (optional fields, no format change).
 
 - **Apply all on the ⚠ B at its lower bound notice.** With two or more B's
   on their bound, one button in the notice's head applies each one's first
