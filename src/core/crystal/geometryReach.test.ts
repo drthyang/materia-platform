@@ -83,7 +83,7 @@ function exhaustiveVectors(model: StructureModel, from: Vec3, site: AtomSite, re
   const out: Vec3[] = [];
   for (const op of model.spaceGroup.operations) {
     const raw = applyOperation(op, site.position);
-    const w = raw.map((x) => x - Math.floor(x)) as Vec3;
+    const w: Vec3 = [raw[0] - Math.floor(raw[0]), raw[1] - Math.floor(raw[1]), raw[2] - Math.floor(raw[2])];
     if (seen.some((q) => [0, 1, 2].every((i) => Math.abs(q[i]! - w[i]! - Math.round(q[i]! - w[i]!)) < 1e-3))) continue;
     seen.push(w);
     const base = [0, 1, 2].map((i) => Math.round(from[i]! - raw[i]!));
@@ -136,7 +136,8 @@ function displaced(along: number, across = 0, up = 0): Vec3 {
   const a = unit([m[0]![0]!, m[1]![0]!, m[2]![0]!]);
   const c = unit([m[0]![2]!, m[1]![2]!, m[2]![2]!]);
   const p = fractionalToCartesian(cell, ACUTE_FROM);
-  return mulVec(mi, [0, 1, 2].map((i) => p[i]! + n[i]! * along + a[i]! * across + c[i]! * up) as Vec3);
+  const at = (i: number): number => p[i]! + n[i]! * along + a[i]! * across + c[i]! * up;
+  return mulVec(mi, [at(0), at(1), at(2)]);
 }
 const acute = (): StructureModel => {
   const o = displaced(1.55);
@@ -291,7 +292,8 @@ describe("ridingRules: a parent's neighbours in a non-reduced cell", () => {
     // The axis: C2's image 1.55 Å from C1.
     const n = rules[0]!.neighbours![0]!;
     expect(n.label).toBe("C2");
-    const image = model.sites[1]!.position.map((x, i) => x + n.cell[i]!) as Vec3;
+    const q = model.sites[1]!.position;
+    const image: Vec3 = [q[0] + n.cell[0], q[1] + n.cell[1], q[2] + n.cell[2]];
     expect(norm(sub(fractionalToCartesian(model.cell, image), fractionalToCartesian(model.cell, c1.position)))).toBeCloseTo(1.55, 9);
   });
 });
