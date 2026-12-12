@@ -343,7 +343,7 @@ describe("a value the reader forms from the file's values is checked like one it
 
 describe("a bank number written with a leading zero is the same bank", () => {
   it("\"INS 01 ICONS\": bank 1, read whole, as GSAS-II picks a bank's records by the number", () => {
-    const padded = prm().replace(/^INS  1/gm, "INS 01");
+    const padded = prm().replace(/^INS {2}1/gm, "INS 01");
     expect(padded).toContain("INS 01 ICONS  20000 0 0");
     const file = parseInstrumentFile(padded);
     expect(file.unread).toBeUndefined();
