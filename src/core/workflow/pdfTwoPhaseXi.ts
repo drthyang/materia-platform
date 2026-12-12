@@ -16,16 +16,15 @@
  * if it reached every r, so the Q_damp envelope, the peak broadening and the
  * distortion's own growth with r are inside the model, not divided out.
  *
- * Two forms of γ: exp(−r/ξ) (region boundaries placed at random: the
- * "exponential correlation function" of Debye, Anderson & Brumberger, J. Appl.
- * Phys. 28, 679 (1957), derived there for holes of random shape and size in a
- * solid; only the abstract was read), and the overlap of spherical regions of
- * diameter d, 1 − 3r/2d + r³/2d³ for r < d (PDFgui's particle envelope). ξ is
- * γ's 1/e length and d the regions' diameter: one γ gives different numbers in
- * the two forms (a sphere of d = 8ξ/3 has the same ∫γ dr), and neither is a
- * threshold length read off a refined parameter. The model itself, the
- * complementary c·[(1 − aγ)·G_avg + aγ·G_loc], is MATERIA's own, not a
- * published PDF method.
+ * Two forms of γ: exp(−r/ξ) (region boundaries placed at random), and the
+ * overlap of spherical regions of diameter d, 1 − 3r/2d + r³/2d³ for r < d
+ * (PDFgui's particle envelope). ξ is γ's 1/e length and d the regions'
+ * diameter: one γ gives different numbers in the two forms (a sphere of
+ * d = 8ξ/3 has the same ∫γ dr), and neither is a threshold length read off a
+ * refined parameter. The model itself, the complementary
+ * c·[(1 − aγ)·G_avg + aγ·G_loc], is MATERIA's own construction; the closest
+ * published precedent we found fits a spherical-domain form factor to refined
+ * bond lengths (Qiu et al., PRL 94, 177203 (2005)).
  *
  * For a fixed length the model is linear in (c, c·a), so the length is found
  * by a one-dimensional search of the profiled residual: no starting values,

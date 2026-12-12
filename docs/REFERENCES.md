@@ -338,16 +338,6 @@ and the build plan in [`PDF_MPDF_ROADMAP.md`](./PDF_MPDF_ROADMAP.md).
   doi:[10.1175/1520-0442(1999)012<1990:TENOSD>2.0.CO;2](https://doi.org/10.1175/1520-0442(1999)012%3C1990:TENOSD%3E2.0.CO;2)
   (Eq. 3, the participation ratio N*_ef = (Σλ)²/Σλ², applied to the G(r)
   correlation matrix). → [`totalscattering/grErrors.ts`](../src/core/totalscattering/grErrors.ts).
-- **The two-phase ξ's exponential form** — Debye, P., Anderson, H. R. Jr. &
-  Brumberger, H. (1957). "Scattering by an inhomogeneous solid. II. The
-  correlation function and its application." *J. Appl. Phys.* **28**, 679–683.
-  doi:[10.1063/1.1722830](https://doi.org/10.1063/1.1722830). Cited for γ(r) =
-  exp(−r/ξ), boundaries placed at random: its abstract states that the
-  scattering "can be characterized by an exponential correlation function in
-  the case of a distribution of holes of random shape and size in solid", with
-  a derivation. Only the abstract was read (2026-12-11; the body is PDF-only);
-  the formula exp(−r/a) itself was not seen in it. The crossover model built on
-  γ is MATERIA's own. → [`workflow/pdfTwoPhaseXi.ts`](../src/core/workflow/pdfTwoPhaseXi.ts).
 - **External goldens for the transform** — **pystog** (M. McDonnell, ORNL;
   https://github.com/neutrons/pystog, https://pystog.readthedocs.io), the Python
   port of StoG: committed fixture of G(r) AND propagated dG(r) for four option

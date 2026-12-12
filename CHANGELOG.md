@@ -127,9 +127,9 @@ release fixes bugs.
   - the misfit decay's ξ is the misfit's 1/e decay length.
   None of them is the threshold length many papers quote (where a refined
   distortion reaches zero within its error). The two-phase model is now said
-  to be MATERIA's own. Its exponential form is cited to Debye, Anderson &
-  Brumberger (1957), from the abstract only, in place of mPDF, whose
-  exp(−r/ξ) acts on moments.
+  to be MATERIA's own construction, with the closest published precedent
+  found (Qiu et al., PRL 94, 177203 (2005)). Its exponential form is no longer
+  credited to mPDF, whose exp(−r/ξ) acts on moments.
   - The Misfit decay toggle's tooltip no longer says "the Q_damp envelope
     included": the envelope has been inside its model since 0.6.0.
   - The caution on a local fraction a above 1 no longer says ξ is read from

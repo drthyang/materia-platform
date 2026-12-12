@@ -1,4 +1,4 @@
-# The correlation length's text: what each length is, the misfit tooltip, the a > 1 caution, the citation
+# The correlation length's text: what each length is, the misfit tooltip, the a > 1 caution, the attribution
 
 These are the text-only fixes of the ξ literature review (2026-12-11, "Text-only
 fixes"), plus the a > 1 caution, which the ξ benchmark
@@ -29,17 +29,17 @@ changes. Nothing here depends on how Q3 (the joint fit) is built.
    the benchmark showed and points to the view's Beta note. It holds whichever
    way Q3 is built: it describes what was observed, and does not depend on
    the fit being two-step.
-4. **The citation.** The code header and the knowledge note credited
+4. **The attribution.** The code header and the knowledge note credited
    exp(−r/ξ) to "the mPDF form". mPDF puts exp(−r/ξ) on moment magnitudes, a
-   different quantity.
-   - The form is now cited to Debye, Anderson & Brumberger (1957), for what I
-     could read of it. Its abstract says the scattering "can be characterized
-     by an exponential correlation function in the case of a distribution of
-     holes of random shape and size in solid", with a derivation.
-   - Only the abstract was read: the body is PDF-only. The formula exp(−r/a)
-     itself was not seen. `docs/REFERENCES.md` says so.
-   - The complementary crossover model is now said plainly to be MATERIA's
-     own, not a published PDF method.
+   different quantity, so that credit is gone.
+   - The form stays "region boundaries placed at random", with no source
+     cited. Debye, Anderson & Brumberger (1957) was considered, but only its
+     abstract could be read, so the user chose to leave it out.
+   - The complementary crossover model is now said to be MATERIA's own
+     construction, with the closest published precedent the review found:
+     "MATERIA's own construction; the closest published precedent we found
+     fits a spherical-domain form factor to refined bond lengths (Qiu et al.,
+     PRL 94, 177203 (2005))". This is the user's wording choice (2026-12-11).
 
 ## Every changed string, old → new
 
@@ -75,7 +75,9 @@ Agent's `warnings` and MCP's `warnings`.
   - New: "… is exp(−r/ξ) or the overlap of spherical regions of diameter d: ξ
     is γ's 1/e length and d the regions' diameter (a sphere of d = 8ξ/3 has
     the same ∫γ dr), and neither is a threshold read off a refined parameter.
-    The crossover model is MATERIA's own."
+    The crossover model is MATERIA's own construction; the closest published
+    precedent we found fits a spherical-domain form factor to refined bond
+    lengths (Qiu et al., PRL 94, 177203 (2005))."
 
 **The Agent's `correlation_length` output, `reading`** (pdfTools.ts). The
 changed sentence only.
@@ -91,8 +93,10 @@ changed sentence only.
 - Two-phase. Before "Quote ξ with its interval, the form and the local box;
   …" this sentence is added: "ξ is γ's 1/e length and d the regions' diameter
   (a sphere of d = 8ξ/3 has the same ∫γ dr); neither is a threshold length
-  read off a refined parameter, and the crossover model is MATERIA's own, not
-  a published PDF method."
+  read off a refined parameter, and the crossover model is MATERIA's own
+  construction; the closest published precedent we found fits a
+  spherical-domain form factor to refined bond lengths (Qiu et al., PRL 94,
+  177203 (2005))."
 
 **MCP descriptions** (registry.ts; `docs/AGENT_TOOLS.md` regenerated).
 
@@ -105,15 +109,16 @@ changed sentence only.
   regions of diameter d (`sphere`)" this is added: ": ξ is γ's 1/e length and
   d the regions' diameter (a sphere of d = 8ξ/3 has the same ∫γ dr), neither a
   threshold read off a refined parameter, and the crossover model is
-  MATERIA's own."
+  MATERIA's own construction; the closest published precedent we found fits
+  a spherical-domain form factor to refined bond lengths (Qiu et al., PRL 94,
+  177203 (2005))."
 
 **Docs.**
 - The user guide's Correlation length: the two-phase introduction, step 4 and
   the misfit decay's step 3.
-- The knowledge note's two-phase paragraph: the citation, the definitions and
-  MATERIA's own model.
-- `docs/REFERENCES.md`: the DAB entry, saying only the abstract was read.
-- The code header of `pdfTwoPhaseXi.ts`.
+- The knowledge note's two-phase paragraph: "the mPDF form" gone, the
+  definitions, and the attribution.
+- The code header of `pdfTwoPhaseXi.ts`: the same.
 
 ## What it means for the validation
 

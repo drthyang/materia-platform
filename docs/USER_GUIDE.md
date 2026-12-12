@@ -944,7 +944,9 @@ distortion reaches. It has two readings; nothing is refined in either.
 follow the local model; a pair whose atoms sit in different regions sees the
 average one. So G(r) is fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)], γ(r)
 the chance that two atoms r apart share a region. This crossover model is
-MATERIA's own, not a published PDF method.
+MATERIA's own construction; the closest published precedent we found fits a
+spherical-domain form factor to refined bond lengths (Qiu et al., PRL 94,
+177203 (2005)).
 
 1. Refine the average model over the whole window (for example 2–100 Å).
 2. Run **Refine per box** with a box wide enough to hold the local structure
