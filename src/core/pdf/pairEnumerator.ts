@@ -186,6 +186,47 @@ export function pairSearchReach(rMax: number, bodyDiag: number, cart: readonly V
 }
 
 /**
+ * How many cells the pair search tiles along each axis (THY-126): translations
+ * t_k = −n_k … n_k.
+ *
+ * A pair (i, j, T) within rMax has |c_j + T − c_i| ≤ rMax, and its index along
+ * axis k is t_k = a*_k·T = a*_k·(c_j + T − c_i) − (x_j,k − x_i,k), so
+ *   |t_k| ≤ |a*_k|·rMax + |x_j,k − x_i,k| ≤ |a*_k|·rMax + spread_k,
+ * spread_k the largest difference of the listed atoms' fractional coordinates
+ * along k. Since t_k is a whole number, n_k = ⌊|a*_k|·rMax + spread_k⌋ holds
+ * every pair.
+ *
+ * The usual count, ⌈|a*_k|·reach⌉ with reach = rMax + the body diagonal D, is
+ * kept, and the bound above is taken only where it is larger. Because
+ * a*_k·(a + b + c) = 1, |a*_k|·D ≥ 1, and the bound can only be larger when
+ * spread_k ≥ |a*_k|·D + 1. Every other structure is tiled exactly as before,
+ * pair for pair. Atoms of an orbit, R·x + t, can spread over nearly three cells
+ * along an axis, and |c*|·D comes close to 1 in a cell long along c: a layered
+ * hexagonal compound (a = 3, c = 20 Å) lost up to 2 % of its pairs to the
+ * usual count alone.
+ */
+export function pairImageCounts(gStar: Mat3, rMax: number, reach: number, positions: readonly Vec3[], members?: readonly number[]): [number, number, number] {
+  const idx = members ?? positions.map((_, k) => k);
+  const out: [number, number, number] = [0, 0, 0];
+  for (let k = 0; k < 3; k++) {
+    const aStar = Math.sqrt(Math.max(gStar[k]![k]!, 0));
+    const usual = Math.ceil(reach * aStar);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const i of idx) {
+      const x = positions[i]![k]!;
+      if (x < lo) lo = x;
+      if (x > hi) hi = x;
+    }
+    const spread = hi >= lo ? hi - lo : 0;
+    // A hair above the bound, so a pair at exactly rMax is not lost to rounding.
+    const needed = Math.floor(aStar * rMax + spread + 1e-9);
+    out[k] = Number.isFinite(needed) ? Math.max(usual, needed) : usual;
+  }
+  return out;
+}
+
+/**
  * Enumerate all ordered atom pairs within `rMax` (Å) over periodic images.
  * With `groups`, only the representatives pair (indices stay those of `atoms`),
  * for a sum weighted by `groupedWeights`. An atom listed far outside the cell
@@ -213,9 +254,7 @@ export function enumeratePairs(cell: UnitCell, atoms: readonly ExpandedAtom[], r
   // at unlucky window sizes. The extra shells this admits for orthogonal
   // cells hold no pairs within rMax, so results are unchanged there.
   const gStar = reciprocalMetricTensor(cell);
-  const n1 = Math.ceil(reach * Math.sqrt(Math.max(gStar[0][0], 0)));
-  const n2 = Math.ceil(reach * Math.sqrt(Math.max(gStar[1][1], 0)));
-  const n3 = Math.ceil(reach * Math.sqrt(Math.max(gStar[2][2], 0)));
+  const [n1, n2, n3] = pairImageCounts(gStar, rMax, reach, placed.positions, members);
 
   const pairs: PdfPair[] = [];
   const rMaxSq = rMax * rMax;
@@ -363,9 +402,7 @@ function pairGeometry(cell: UnitCell, atoms: readonly ExpandedAtom[], rMax: numb
   // As in enumeratePairs: the reach of an atom brought back into the cell is the atoms' own separation.
   const reach = placed.moved ? pairSearchReach(rMax, bodyDiag, cartV, memberList) : rMax + bodyDiag;
   const gStar = reciprocalMetricTensor(cell);
-  const n1 = Math.ceil(reach * Math.sqrt(Math.max(gStar[0][0], 0)));
-  const n2 = Math.ceil(reach * Math.sqrt(Math.max(gStar[1][1], 0)));
-  const n3 = Math.ceil(reach * Math.sqrt(Math.max(gStar[2][2], 0)));
+  const [n1, n2, n3] = pairImageCounts(gStar, rMax, reach, placed.positions, memberList);
   const cart = new Float64Array(3 * atoms.length);
   const u = new Float64Array(9 * atoms.length);
   for (let a = 0; a < atoms.length; a++) {

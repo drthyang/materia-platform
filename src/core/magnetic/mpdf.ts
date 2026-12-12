@@ -37,7 +37,7 @@ import type { UnitCell } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
 import { orthogonalizationMatrix, reciprocalMetricTensor, fractionalToCartesian, cellVolume } from "@/core/crystal/unitCell";
 import { mulVec } from "@/core/math/mat3";
-import { pairSearchPositions, pairSearchReach } from "@/core/pdf/pairEnumerator";
+import { pairImageCounts, pairSearchPositions, pairSearchReach } from "@/core/pdf/pairEnumerator";
 import { convolveFullFft, nextPowerOfTwo } from "@/core/math/fft";
 import { magneticFormFactorJ0 } from "@/core/scattering/magnetic";
 
@@ -132,9 +132,7 @@ export function enumerateSpinPairs(cell: UnitCell, positions: readonly Vec3[], r
   // bound under-enumerates oblique cells.
   const reach = placed.moved ? pairSearchReach(rMax, bodyDiag, cart) : rMax + bodyDiag;
   const gStar = reciprocalMetricTensor(cell);
-  const n1 = Math.ceil(reach * Math.sqrt(Math.max(gStar[0][0], 0)));
-  const n2 = Math.ceil(reach * Math.sqrt(Math.max(gStar[1][1], 0)));
-  const n3 = Math.ceil(reach * Math.sqrt(Math.max(gStar[2][2], 0)));
+  const [n1, n2, n3] = pairImageCounts(gStar, rMax, reach, placed.positions);
 
   const pairs: SpinPair[] = [];
   const rMaxSq = rMax * rMax;
