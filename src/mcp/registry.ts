@@ -514,11 +514,12 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
       bindings: anyArr,
       local: z.object({
         values: z.record(z.string(), z.number()).optional().describe("Parameter id → value: one boxcar box's refined values (its structural rows are used; scale, Qdamp, Qbroad, δ1, δ2, sratio, rcut and spdiameter stay the average's). Required without `localStructure`; with it, optional values for its rows"),
+        free: z.array(z.string()).optional().describe("Without `localStructure`, for the joint fit with `localRows: \"free\"`: the ids of the rows that box refined (the rows free in the `parameters` given to refine_pdf_boxcar). Only these are freed, never the scale, instrument or correlated-motion rows. `values` cannot say which they are (the boxcar's `evolution` holds every row), so without `free` no local row is freed"),
         window: z.object({ min: z.number(), max: z.number() }).describe("The box those values were refined over (A): the gate is read there"),
       }),
       localStructure: z.object({ structure: anyObj, parameters: anyArr, bindings: anyArr }).optional().describe("A separate local structure (e.g. a subgroup CIF's, build_pdf_model's rows refined by refine_pdf over `local.window`): G_loc is computed from it, its scale, Qdamp, Qbroad and correlated-motion rows the average's. Absent: G_loc is the average's rows with `local.values`"),
       joint: z.boolean().optional().describe("Also refine the average model's free rows together with the length and a (from this call's two-step fit): `joint`. Takes seconds to a minute; default false"),
-      localRows: z.enum(["hold", "free"]).optional().describe("In the joint fit, hold the local structure's structural rows at their values (default) or refine them too"),
+      localRows: z.enum(["hold", "free"]).optional().describe("In the joint fit, hold the local structure's structural rows at their values (default) or refine them too: with `localStructure`, its rows that are not `fixed`; without it, the rows `local.free` names"),
       rho0: z.enum(["local", "average"]).optional().describe("G_loc's baseline density in the joint fit: the local structure's own (default) or the average's"),
       range: z.object({ min: z.number(), max: z.number() }).optional().describe("r span to fit (A); default the whole pattern"),
       width: z.number().positive().optional().describe("Projection box width (A), default 5"),

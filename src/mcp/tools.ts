@@ -1902,7 +1902,7 @@ export function fit_two_phase_correlation_length(args: {
   pattern: PdfPattern;
   parameters: RefinementParameter[];
   bindings: ParameterBinding[];
-  local: { values?: Record<string, number>; window: { min: number; max: number } };
+  local: { values?: Record<string, number>; free?: string[]; window: { min: number; max: number } };
   localStructure?: { structure: StructureModel; parameters: RefinementParameter[]; bindings: ParameterBinding[] };
   joint?: boolean;
   localRows?: "hold" | "free";
@@ -1937,11 +1937,25 @@ export function fit_two_phase_correlation_length(args: {
   if (!ls && !args.local.values) throw new Error("local.values: one box's values are needed without a `localStructure`");
   const unknown = Object.keys(given).filter((id) => !ids.has(id));
   if (unknown.length) throw new Error(`local.values: ${unknown.slice(0, 5).join(", ")} ${unknown.length === 1 ? "is not a row" : "are not rows"} of \`${ls ? "localStructure.parameters" : "parameters"}\``);
+  // Same rows: the rows the box refined are the local model's free ones, and only `local.free` says which they
+  // are. `local.values` cannot: refine_pdf_boxcar's evolution holds every row, the held ones too, and the
+  // average's `fixed` flags are the average fit's, not the box's. Without `local.free` no local row is freed.
+  const boxFree = args.local.free ?? [];
+  const unknownFree = ls ? [] : boxFree.filter((id) => !ids.has(id));
+  if (unknownFree.length) throw new Error(`local.free: ${unknownFree.slice(0, 5).join(", ")} ${unknownFree.length === 1 ? "is not a row" : "are not rows"} of \`parameters\``);
+  const boxFreeIds = new Set(boxFree);
   // G_loc: the separate local structure (its shared rows the average's), or the average's rows with the box's values.
   const local: TwoPhaseLocalModel = ls
     ? { structure: ls.structure, parameters: localStructureParameters(args.parameters, ls.parameters, given), bindings: ls.bindings }
-    // Same rows: the rows the box refined (those `local.values` names) are the local model's free ones, not the average's.
-    : { structure: args.structure, parameters: localModelParameters(args.parameters, given).map((p) => ({ ...p, fixed: SHARED_KINDS.has(p.kind) || !(p.id in given) })), bindings: args.bindings };
+    : { structure: args.structure, parameters: localModelParameters(args.parameters, given).map((p) => ({ ...p, fixed: SHARED_KINDS.has(p.kind) || !boxFreeIds.has(p.id) })), bindings: args.bindings };
+  const freesLocalRows = args.joint === true && args.localRows === "free";
+  const localFreeNotes = [
+    ...(freesLocalRows && !ls && !local.parameters.some((p) => !p.fixed && !p.expression)
+      ? ["`localRows: \"free\"` without a `localStructure` frees the rows `local.free` names (the rows the box refined). None is named, so the joint fit held every local row."]
+      : []),
+    ...(args.local.free !== undefined && ls ? ["`local.free` applies without a `localStructure` (its rows' own `fixed` flags say which refine): it was ignored."] : []),
+    ...(args.local.free !== undefined && !ls && !freesLocalRows ? ["`local.free` applies to the joint fit with `localRows: \"free\"` only: it was ignored."] : []),
+  ];
   const avg = pdfCurves(args.structure, args.pattern, args.parameters, args.bindings, range);
   const loc = pdfCurves(local.structure, args.pattern, local.parameters, local.bindings, range);
   const e = twoPhaseCorrelationLength(
@@ -1991,6 +2005,7 @@ export function fit_two_phase_correlation_length(args: {
       }),
       ...e.warnings,
       ...ignored,
+      ...localFreeNotes,
     ],
     interval: e.intervalNote,
   };

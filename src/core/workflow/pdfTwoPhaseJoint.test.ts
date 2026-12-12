@@ -232,3 +232,32 @@ describe("MCP's fit_two_phase_correlation_length with the joint fit", () => {
     expect(out.warnings.join(" ")).toMatch(/apply to the joint fit only/);
   });
 });
+
+describe("MCP's joint fit with the same rows: the local rows `localRows: \"free\"` frees", () => {
+  const avg = averageRows(false);
+  // refine_pdf_boxcar's evolution at one box names EVERY row, the held ones too (occupancies, the instrument's):
+  // here the average's values, with the three the box moved.
+  const evolution: Record<string, number> = { ...Object.fromEntries(avg.map((p) => [p.id, p.value])), pos_Fe1_0: 0.04, B_Fe1: 0.3, cell_c: 2.92 };
+  const window = { min: 1.5, max: 6.5 };
+  const args = { structure, pattern, parameters: avg, bindings: built.bindings, range: RANGE, joint: true, localRows: "free" as const };
+
+  it("frees the rows `local.free` names and no other, with the full evolution map as `local.values`", () => {
+    expect(Object.keys(evolution).length).toBeGreaterThan(avg.filter((p) => !p.fixed).length);
+    // The box's free rows as a client has them: its scale among them, which stays the average's.
+    const out = fit_two_phase_correlation_length({ ...args, local: { values: evolution, free: ["pdfScale", "cell_c", "B_Fe1", "pos_Fe1_0"], window } });
+    for (const form of ["exp", "sphere"] as const) expect(Object.keys(out.joint![form]!.local!).sort(), form).toEqual(["B_Fe1", "cell_c", "pos_Fe1_0"]);
+    expect(out.warnings.join(" ")).not.toMatch(/local\.free|held every local row/);
+  });
+
+  it("frees none without `local.free`, and says so: the map does not say which rows the box refined", () => {
+    const out = fit_two_phase_correlation_length({ ...args, local: { values: evolution, window } });
+    for (const form of ["exp", "sphere"] as const) expect(out.joint![form]!.local, form).toBeUndefined();
+    expect(out.warnings.join(" ")).toMatch(/held every local row/);
+  });
+
+  it("refuses a `local.free` id that is not a row, and says when `local.free` is not used", () => {
+    expect(() => fit_two_phase_correlation_length({ ...args, local: { values: evolution, free: ["nope"], window } })).toThrow(/local\.free: nope is not a row/);
+    const twoStep = fit_two_phase_correlation_length({ structure, pattern, parameters: avg, bindings: built.bindings, range: RANGE, local: { values: evolution, free: ["cell_c"], window } });
+    expect(twoStep.warnings.join(" ")).toMatch(/`local\.free` applies to the joint fit/);
+  });
+});

@@ -51,13 +51,18 @@ takes up part of the local structure. A prototype then showed two things:
 G_loc takes them: its structural rows at given values, its shared rows the
 average's.
 
-**MCP `fit_two_phase_correlation_length`** gains four optional inputs:
+**MCP `fit_two_phase_correlation_length`** gains five optional inputs:
 - `localStructure: { structure, parameters, bindings }`: G_loc from a separate
   structure, refined by the client with `refine_pdf` over `local.window`.
   `local.values` becomes optional with it.
 - `joint: boolean`: runs the joint fit for both forms, starting from the call's
   two-step fit.
 - `localRows` and `rho0`, as above.
+- `local.free`: with the same-rows fallback and `localRows: "free"`, the ids
+  of the rows the box refined. Only these are freed. `local.values` cannot say
+  which they are (the boxcar's `evolution` names every row, the held ones
+  too), so without `local.free` no local row is freed and a warning says so.
+  With a `localStructure`, its rows' own `fixed` flags say which refine.
 
 The output gains `joint: { exp, sphere }`, each with the length, esd,
 intervals, a, the scale, Rw, the status, the average's joint values and
