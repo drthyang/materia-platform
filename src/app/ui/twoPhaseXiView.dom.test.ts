@@ -10,8 +10,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { BoxcarPanel, type BoxcarPanelProps } from "@/app/ui/BoxcarPanel";
-import { twoPhaseXiOf, type PdfPageModel } from "@/app/pdfPage";
-import { crossoverPage, fittedDemo } from "@/testSupport/twoPhaseXiPage";
+import { jointXiOf, twoPhaseXiOf, withLocalStructure, withParameter, type PdfPageModel } from "@/app/pdfPage";
+import { crossoverPage, fittedDemo, LOCAL_BOX } from "@/testSupport/twoPhaseXiPage";
+import type { PdfJointXi } from "@/core/project/types";
+import type { JointTwoPhaseFit } from "@/core/workflow/pdfTwoPhaseJoint";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -37,6 +39,7 @@ function render(page: PdfPageModel, props: Partial<BoxcarPanelProps> = {}): HTML
     labels: new Map(), onExportCsv: () => {}, onAdoptStep: () => {},
     view: "xi", onViewChange: () => {}, xi: null, xiPlanInfo: { count: 9, issue: null, range, scannedMax: 26.5 }, onExportXiCsv: () => {},
     twoPhase: twoPhaseXiOf(page), onExportTwoPhaseCsv: () => {},
+    joint: jointXiOf(page), xiRun: null, xiRunBlocked: null, onLoadLocalStructure: () => {}, onFitLocalStructure: () => {}, onRefineJointly: () => {},
     ...props,
   };
   act(() => root!.render(createElement(BoxcarPanel, full)));
@@ -54,8 +57,8 @@ describe("the Correlation length view's two-phase reading", () => {
     expect(text).toMatch(/d = \d+(\.\d+)? Å \(/);
     expect(text).toMatch(/local model explains \d+ % of the misfit in its box/);
     expect(text).toMatch(/Interval: where χ² rises by 1/);
-    const select = el.querySelector("select[aria-label=\"Local model's box\"]") as HTMLSelectElement;
-    expect([...select.options].map((o) => o.textContent)).toEqual(["1.50–6.50 Å · Rw 8.0 %", "2.50–7.50 Å · Rw 8.0 %"]);
+    const select = el.querySelector("select[aria-label=\"Local model\"]") as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual(["1.50–6.50 Å · Rw 8.0 %", "2.50–7.50 Å · Rw 8.0 %", "Local structure…"]);
     expect(select.value).toBe("0");
     expect(el.querySelector("[aria-label^=\"The residual's share of G_loc − G_avg\"]")).not.toBeNull();
     expect(el.querySelectorAll("circle").length).toBeGreaterThan(3);
@@ -75,7 +78,7 @@ describe("the Correlation length view's two-phase reading", () => {
   it("puts a picked box and a switch of reading on the plan", () => {
     const onPlanChange = vi.fn();
     const el = render(crossoverPage().page, { onPlanChange });
-    const select = el.querySelector("select[aria-label=\"Local model's box\"]") as HTMLSelectElement;
+    const select = el.querySelector("select[aria-label=\"Local model\"]") as HTMLSelectElement;
     act(() => {
       select.value = "1";
       select.dispatchEvent(new Event("change", { bubbles: true }));
@@ -93,4 +96,53 @@ describe("the Correlation length view's two-phase reading", () => {
     expect(text).not.toMatch(/ξ = /);
     expect(el.querySelector("[aria-label^=\"The residual's share\"]")).toBeNull();
   });
+
+  it("offers a loaded local structure beside the boxes, with Fit local structure, Refine jointly and the hold/free choice", () => {
+    const { page, local } = crossoverPage();
+    const loaded = withLocalStructure(page, page.loaded, "GaTa4Se8 local");
+    const ls = loaded.localStructure!;
+    const m: PdfPageModel = { ...loaded, localStructure: { ...ls, parameters: ls.parameters.map((p) => ({ ...p, value: local[p.id] ?? p.value })), window: LOCAL_BOX, rw: 0.123 } };
+    const onPlanChange = vi.fn();
+    const onRefineJointly = vi.fn();
+    const el = render(m, { onPlanChange, onRefineJointly });
+    const select = el.querySelector("select[aria-label=\"Local model\"]") as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual(["1.50–6.50 Å · Rw 8.0 %", "2.50–7.50 Å · Rw 8.0 %", "GaTa4Se8 local", "Local structure…"]);
+    expect(select.value).toBe("structure");
+    expect(el.textContent).toMatch(/fitted 1\.50–6\.50 Å · Rw 12\.3 %/);
+    expect(button(el, "Fit local structure")).toBeDefined();
+    act(() => button(el, "Refine jointly")!.click());
+    expect(onRefineJointly).toHaveBeenCalledTimes(1);
+    act(() => button(el, "free")!.click());
+    expect(onPlanChange).toHaveBeenCalledWith({ xiJointRows: "free" });
+    act(() => {
+      select.value = "0";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onPlanChange).toHaveBeenCalledWith({ xiLocal: { direction: "up", window: 0 } });
+  });
+
+  it("shows the joint ξ and d beside the two-step ones, and says when they are from an earlier fit", () => {
+    const { page } = crossoverPage();
+    const fit = (form: "exp" | "sphere", length: number): JointTwoPhaseFit => ({
+      form, length, esd: 0.2, esdUnscaled: 0.1, interval: { lo: length - 0.2, hi: length + 0.2 }, interval95: { lo: length - 0.392, hi: length + 0.392 },
+      amplitude: 0.9, amplitudeEsd: 0.01, scale: 1, rw: 0.05, status: "converged", iterations: 7, average: {}, points: 100, independent: 40, warnings: [],
+    });
+    const jointXi: PdfJointXi = {
+      localRows: "hold", range: { min: page.fitRange.min, max: page.fitRange.max }, local: { direction: "up", window: 0 },
+      basis: { average: Object.fromEntries(page.params.map((p) => [p.id, p.value])) }, exp: fit("exp", 6.1), sphere: fit("sphere", 16.2),
+    };
+    const m: PdfPageModel = { ...page, jointXi };
+    const text = render(m).textContent ?? "";
+    expect(text).toMatch(/two-step ξ = 6(\.\d+)? Å \(/);
+    expect(text).toMatch(/joint ξ = 6\.1 Å \(5\.9–6\.3\)/);
+    expect(text).toMatch(/d = 16\.2 Å \(16–16\.4\) · spheres/);
+    expect(text).toMatch(/local rows held/);
+    expect(text).not.toMatch(/from an earlier fit/);
+    act(() => root?.unmount());
+    host?.remove();
+    const scale = page.params.find((p) => p.kind === "pdfScale")!;
+    const moved = withParameter(m, scale.id, { value: scale.value * 1.1 });
+    expect(render(moved, { joint: jointXiOf(moved) }).textContent).toMatch(/from an earlier fit/);
+  });
 });
+

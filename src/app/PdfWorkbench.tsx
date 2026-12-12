@@ -33,6 +33,7 @@ import {
   SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, twoPhaseXiOf, xiTabIssue, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, reportInputOf, rwOf, specKeyOf,
   withAdpModel, withBoxcarPlan, withBoxcarRange, withBoxcarRangeFromFit, withBoxcarRun, withBoxcarStart, withBoxcarStartReset, withBoxcarStep, withCorrelationLength, withExtraPhases, withFit, withFitRange, withFixed, withLoadedStructure, withoutModes,
   withParameter, withParentModes, withModeCif, modeCifOf, withPattern, withPositionMode, withPosterior, withReset, withSiteTotal, withSpinModel, workspaceOf, type AgentBoxcarPlan,
+  jointXiOf, pdfJointXi, pdfLocalStructureFit, withJointXi, withLocalStructure, withLocalStructureFit,
 } from "@/app/pdfPage";
 import { SiteTotals } from "@/app/ui/SiteTotals";
 import { DistortionModesPanel } from "@/app/ui/DistortionModesPanel";
@@ -351,10 +352,12 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   // minimum hands it to every box after it — restarts re-search each box
   // around its seed and keep the best, at (restarts + 1)× the cost.
   const [boxcarBusy, setBoxcarBusy] = useState(false);
+  // The ξ view's own runs: "Fit local structure" and "Refine jointly".
+  const [xiRun, setXiRun] = useState<"localFit" | "joint" | null>(null);
   // The Boxcar tab's view: the per-box scan, or ξ from the fit's misfit.
   const [boxcarView, setBoxcarView] = useState<BoxcarView>("scan");
-  // Refinement (or a boxcar scan) and sampling never run together (runLock.ts).
-  const lock = runLock({ refining: busy || boxcarBusy, sampling: sampleBusy });
+  // Refinement (or a boxcar scan, or a ξ run) and sampling never run together (runLock.ts).
+  const lock = runLock({ refining: busy || boxcarBusy || xiRun !== null, sampling: sampleBusy });
   const [boxcarProgress, setBoxcarProgress] = useState<{ done: number; total: number } | null>(null);
   // The tab scans its OWN r bounds (the fit window until it is edited or a
   // scan runs) and starts from the current fit with any edits made on the tab.
@@ -374,6 +377,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   const xiView = useMemo(() => (viewTab === "boxcar" && boxcarView === "xi" && xiMethod === "misfit" ? correlationLengthOf(model) : null), [model, viewTab, boxcarView, xiMethod]);
   // The two-phase reading: the fit on screen as the average model, a box of the last scan as the local one (twoPhaseXiOf).
   const twoPhaseView = useMemo(() => (viewTab === "boxcar" && boxcarView === "xi" && xiMethod === "twoPhase" ? twoPhaseXiOf(model) : null), [model, viewTab, boxcarView, xiMethod]);
+  // The joint fit beside it: its last result, and whether Refine jointly can run (jointXiOf).
+  const jointView = useMemo(() => (twoPhaseView ? jointXiOf(model, twoPhaseView) : null), [model, twoPhaseView]);
   // The ξ view's boxes: the tab's range and width on the view's own step.
   const xiStep = xiStepOf(boxcarPlanState);
   const xiIssue = useMemo(() => xiTabIssue(model), [model]);
@@ -454,6 +459,61 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
 
   function cancelBoxcar(): void {
     client.cancel();
+  }
+
+  /** A CIF loaded as the two-phase fit's local structure (withLocalStructure): one History step. */
+  async function loadLocalStructure(file: File): Promise<void> {
+    try {
+      const parsed = parseCif(await file.text(), `local-${Date.now().toString(36)}`);
+      const name = parsed.name || file.name.replace(/\.[^.]+$/, "");
+      setModel(withLocalStructure(modelRef.current, parsed, name));
+      stepHistory?.requestStep("settings", `Local structure: ${name}`);
+      console.info(`[status] local structure: ${name} loaded — Fit local structure refines it over the lowest box`);
+    } catch (e) {
+      console.error(`[status] local structure CIF failed to load: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  /** "Fit local structure" (pdfLocalStructureFit): its rows refined over the lowest box; the page's rows untouched. */
+  async function fitLocalStructure(): Promise<void> {
+    stepHistory?.recordNow("edit");
+    setXiRun("localFit");
+    try {
+      const out = await pdfLocalStructureFit(client, modelRef.current);
+      setModel((m) => withLocalStructureFit(m, out));
+      stepHistory?.requestStep("refine", "Fit local structure");
+      const stuck = out.unmoved.length > 0 ? ` — ${out.unmoved.join(", ")} stayed at the CIF's value: a symmetric start can be a stationary point` : "";
+      console.info(`[status] local structure fitted over ${out.window.min.toFixed(2)}–${out.window.max.toFixed(2)} Å${out.rw !== null ? ` · Rw ${(100 * out.rw).toFixed(2)}%` : ""}${stuck}`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg === CANCELLED) console.info("[status] local structure fit cancelled");
+      else console.error(`[status] local structure fit failed: ${msg}`);
+    } finally {
+      setXiRun(null);
+    }
+  }
+
+  /** "Refine jointly" (pdfJointXi): both forms, serially in the worker; the result is kept beside the two-step reading, never on the rows. */
+  async function refineJointly(): Promise<void> {
+    stepHistory?.recordNow("edit");
+    setXiRun("joint");
+    try {
+      const out = await pdfJointXi(client, modelRef.current);
+      if (!landsOn(modelRef.current, out.key)) {
+        console.info("[status] joint fit discarded — the parameter spec changed while it ran");
+        return;
+      }
+      setModel((m) => withJointXi(m, out));
+      stepHistory?.requestStep("refine", "Refine jointly");
+      const f = out.joint.exp;
+      console.info(`[status] joint fit: ${f ? `ξ ${f.length.toPrecision(3)} Å` : "no ξ"}${out.joint.sphere ? ` · d ${out.joint.sphere.length.toPrecision(3)} Å` : ""} — the page's rows are unchanged`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg === CANCELLED) console.info("[status] joint fit cancelled");
+      else console.error(`[status] joint fit failed: ${msg}`);
+    } finally {
+      setXiRun(null);
+    }
   }
 
   /** Load one box's refined values onto the parameter rows (withBoxcarStep): the last fit is cleared, its esds being the whole window's. */
@@ -1296,6 +1356,12 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
               onExportXiCsv={guardExport(exportXiCsv, reportExportStopped)}
               twoPhase={twoPhaseView}
               onExportTwoPhaseCsv={guardExport(exportTwoPhaseCsv, reportExportStopped)}
+              joint={jointView}
+              xiRun={xiRun}
+              xiRunBlocked={busy ? "A refinement is running — wait for it to finish." : boxcarBusy ? "A boxcar scan is running." : xiRun !== null ? null : lock.refine}
+              onLoadLocalStructure={(file) => void loadLocalStructure(file)}
+              onFitLocalStructure={() => void fitLocalStructure()}
+              onRefineJointly={() => void refineJointly()}
             />
           ) : viewTab === "posterior" ? (
             <PosteriorPanel
