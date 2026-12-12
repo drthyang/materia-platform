@@ -95,7 +95,10 @@ gains:
 - Draws 00–09 of each noise level, plus the noise-free files: 93 files.
 - Two-step is today's reading with that local structure; joint is the new
   fit, with the local rows held or freed.
-- ξ read / ξ true, median (16–84 %), and how often each interval holds ξ true:
+- ξ read / ξ true, median (16–84 %), and how often each interval holds ξ true.
+  The 93 rows, and the profile subset's 6, are in
+  `~/.local/share/materia-review/2026-12-11/xi-benchmark/joint-runs/`;
+  `scripts/xi-benchmark/joint_table.py` on them gives these tables:
 
 **separate** (93 files)
 
@@ -115,13 +118,14 @@ gains:
 | 20 Å | SNR 3 | 0.46 (0.40–0.51) | 0 % / 0 % | 0.62 (0.54–0.82) | 0 % / 20 % | 0.89 (0.80–0.96) | 50 % / 80 % |
 | all | pooled, noisy | | 6 % / 10 % |  | 26 % / 56 % |  | 63 % / 91 % |
 
-- **Two-step reads short with any local model:** 0.44–0.85 × ξ, its
-  intervals holding the truth 6 % and 11 % of the time.
-- **Joint, local rows held:** 0.86–1.08 × ξ, short where the local box fit
-  left part of the distortion out. Its intervals hold the truth 27 % and 58 %
+- **Two-step reads short with any local model:** 0.46–0.85 × ξ, its
+  intervals holding the truth 6 % and 10 % of the time.
+- **Joint, local rows held:** 0.62–1.08 × ξ, short where the local box fit
+  left part of the distortion out. Its intervals hold the truth 26 % and 56 %
   of the time: the remaining bias is larger than the noise.
-- **Joint, local rows freed: 0.93–1.05 × ξ at every ξ and noise level**, with
-  ±esd and ±1.96 esd holding the truth 66 % and 92 % of the time (nominal 68 %
+- **Joint, local rows freed: 0.89–1.05 × ξ at every ξ and noise level** (the
+  lowest, 0.89 (0.80–0.96), at 20 Å and SNR 3), with
+  ±esd and ±1.96 esd holding the truth 63 % and 91 % of the time (nominal 68 %
   and 95 %).
   - The local fraction comes out at a median of 1.001, the domain picture's
     value, against 1.60 with the rows held.
@@ -159,16 +163,16 @@ interval is drawn.
   - **Measured:** it matches a profile likelihood to within about 0.05 Å on
     the subset, at none of the profile's cost (about 9 refits, 250–300 s per
     fit).
-  - With the local rows freed it holds the truth 66 % and 92 % of the time
+  - With the local rows freed it holds the truth 63 % and 91 % of the time
     (nominal 68 % and 95 %).
   - The literature follow-up recommends the profile, with the esd as a check
     only.
   - **Recommendation from the data:** keep the esd interval, and keep the
     profile as a benchmark check. Your call.
 - **S2. The local structure's rows in the joint fit.**
-  - **Measured:** freed recovers ξ to 0.93–1.05 × at every level, with
-    near-nominal coverage and a median a of 1.00. Held reads 0.86–1.08 × with
-    27 % and 58 % coverage.
+  - **Measured:** freed recovers ξ to 0.89–1.05 × at every level, with
+    near-nominal coverage (63 % / 91 %) and a median a of 1.00. Held reads
+    0.62–1.08 × with 26 % and 56 % coverage.
   - The literature follow-up leans to hold, because a and the local amplitude
     correlate. Here freeing converged in all 93 fits, and a came out at the
     domain picture's value.
