@@ -1971,6 +1971,7 @@ export function fit_two_phase_correlation_length(args: {
     return best;
   };
   const joint = args.joint ? { exp: jointOf("exp"), sphere: jointOf("sphere") } : null;
+  const ignored = !args.joint && (args.localRows !== undefined || args.rho0 !== undefined) ? ["`localRows` and `rho0` apply to the joint fit only (`joint: true`): they were ignored."] : [];
   return {
     range,
     local: { min: args.local.window.min, max: args.local.window.max },
@@ -1989,6 +1990,7 @@ export function fit_two_phase_correlation_length(args: {
         ...(qbroadRowOf(args.parameters) ? { qbroad: qbroadRowOf(args.parameters)! } : {}),
       }),
       ...e.warnings,
+      ...ignored,
     ],
     interval: e.intervalNote,
   };
