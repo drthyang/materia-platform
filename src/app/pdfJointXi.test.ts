@@ -20,11 +20,12 @@ import { validateProjectFile } from "@/core/project/validate";
 import { SHARED_KINDS } from "@/core/workflow/pdfTwoPhaseXi";
 import { reportHtml } from "@/core/export/report";
 import { reportMarkdown } from "@/core/export/reportMarkdown";
+import { jointFromTwoStarts } from "@/workers/runTwoPhase";
 
 /** A joint fit as the worker returns it, of the form and length given. */
 function jointFit(form: "exp" | "sphere", length: number, average: Record<string, number>): JointTwoPhaseFit {
   return {
-    form, length, esd: 0.2, esdUnscaled: 0.1, interval: { lo: length - 0.2, hi: length + 0.2 }, interval95: { lo: length - 0.392, hi: length + 0.392 },
+    form, length, determined: true, esd: 0.2, esdUnscaled: 0.1, interval: { lo: length - 0.2, hi: length + 0.2 }, interval95: { lo: length - 0.392, hi: length + 0.392 },
     amplitude: 0.9, amplitudeEsd: 0.01, scale: 1, rw: 0.05, status: "converged", iterations: 7, average, points: 100, independent: 40, warnings: [],
   };
 }
@@ -195,3 +196,40 @@ describe("Refine jointly", () => {
     }
   });
 });
+
+describe("the joint fit's local rows and starts, as #252 settled them", () => {
+  it("with a box of the scan, frees only the rows that box refined (never the shared ones)", async () => {
+    const { page } = crossoverPage();
+    const { client, asked } = fakeClient();
+    await pdfJointXi(client, withBoxcarPlan(page, { xiJointRows: "free" }));
+    // The fixture's scan refined nothing: every local row is held, whatever the average frees.
+    const rows = (asked[0]!.req as { local: { parameters: { id: string; kind: string; fixed: boolean }[] } }).local.parameters;
+    expect(rows.every((p) => p.fixed)).toBe(true);
+    const pos = page.params.find((p) => p.kind === "atomX" || p.kind === "positionShift" || p.kind === "atomZ")!;
+    const scale = page.params.find((p) => p.kind === "pdfScale")!;
+    const scanned = { ...page, boxcarRun: { ...page.boxcarRun!, freeIds: [pos.id, scale.id] } };
+    const again = fakeClient();
+    await pdfJointXi(again.client, withBoxcarPlan(scanned, { xiJointRows: "free" }));
+    const freed = (again.asked[0]!.req as { local: { parameters: { id: string; fixed: boolean }[] } }).local.parameters.filter((p) => !p.fixed).map((p) => p.id);
+    expect(freed).toEqual([pos.id]);
+  });
+
+  it("keeps the lower Rw of two starts, and says so when they end apart", () => {
+    const at = (length: number, rw: number): JointTwoPhaseFit => ({ ...jointFit("exp", length, {}), rw, esd: 0.1 });
+    const close = jointFromTwoStarts((l) => (l === 3 ? at(4, 0.08) : at(4.05, 0.07)), 3);
+    expect(close.length).toBe(4.05);
+    expect(close.warnings).toEqual([]);
+    const apart = jointFromTwoStarts((l) => (l === 3 ? at(4, 0.06) : at(9, 0.07)), 3);
+    expect(apart.length).toBe(4);
+    expect(apart.warnings.at(-1)).toBe("The joint fit depends on its start: from 3 and 6 Å it ended at 4 and 9 Å (the lower Rw is kept). The local model may match the data poorly; read ξ with care.");
+  });
+
+  it("reports an undetermined length as such, with no interval", async () => {
+    const { page } = withMatchingStructure();
+    const out = await pdfJointXi(fakeClient().client, page);
+    const exp = { ...out.joint.exp!, determined: false, esd: NaN, interval: { lo: NaN, hi: NaN }, interval95: { lo: NaN, hi: NaN } };
+    const m = withJointXi(withCorrelationLength(page), { ...out, joint: { ...out.joint, exp } });
+    for (const text of [reportHtml(reportInputOf(m)), reportMarkdown(reportInputOf(m))]) expect(text).toMatch(/Joint: ξ = 6\.1 Å \(not determined\) for exp\(−r\/ξ\)/);
+  });
+});
+

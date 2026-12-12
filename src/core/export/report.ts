@@ -375,6 +375,8 @@ export interface ReportJointCrossover {
   readonly amplitude: number;
   readonly rw: number;
   readonly status: string;
+  /** False when the data do not determine the length or a (no esd, no interval). */
+  readonly determined: boolean;
 }
 
 /** The joint two-phase fit as the report carries it. */
@@ -685,7 +687,8 @@ function jointCrossoverText(sym: string, c: ReportJointCrossover): string {
   const v = (x: number): string => String(+x.toPrecision(3));
   const ok = (x: number | null): x is number => x !== null && Number.isFinite(x);
   const iv = ok(c.lo) && ok(c.hi) ? ` (${v(c.lo)}–${v(c.hi)}${ok(c.lo95) && ok(c.hi95) ? `; 95 % ${v(c.lo95)}–${v(c.hi95)}` : ""})` : "";
-  return `${sym} = ${v(c.length)} Å${iv}${c.status !== "converged" ? ` (${c.status === "maxIterations" ? "stopped at its iteration limit" : c.status})` : ""}`;
+  const undetermined = c.determined ? "" : " (not determined)";
+  return `${sym} = ${v(c.length)} Å${undetermined}${iv}${c.status !== "converged" ? ` (${c.status === "maxIterations" ? "stopped at its iteration limit" : c.status})` : ""}`;
 }
 
 /** The joint two-phase fit in one line, or null without one. */

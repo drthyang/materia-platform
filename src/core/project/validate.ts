@@ -765,6 +765,8 @@ function checkJointXi(v: unknown, path: string): void {
     const fp = `${path}.${form}`;
     const x = rec(f, fp);
     oneOf(["exp", "sphere"] as const)(x.form, `${fp}.form`);
+    // Absent in results saved before #252 added it.
+    opt(x.determined, `${fp}.determined`, bool);
     // NaN (no curvature) is saved as null by JSON: the esds may be either.
     for (const k of ["length", "amplitude", "scale", "points", "independent", "iterations"]) num(x[k], `${fp}.${k}`);
     for (const k of ["esd", "esdUnscaled", "amplitudeEsd", "rw"]) if (x[k] !== null) num(x[k], `${fp}.${k}`);

@@ -1388,8 +1388,11 @@ function localModelOf(m: PdfPageModel, pick?: BoxcarPlan["xiLocal"]): { readonly
   const series = run.series[local.seriesIndex]!;
   const step = series.result.steps[boxcarStepIndex(series.direction, local.window, run.windows.length, series.result.steps.length)]!;
   const v = pageView(m);
+  // The rows the joint fit may free with "free" are the ones the box refined (the scan's free set), never the
+  // shared ones; the average's own flags say what the average fit refined, not the box (as the MCP tool's `local.free`).
+  const boxFree = new Set(run.freeIds);
   return {
-    model: { structure: v.fitStructure, parameters: localModelParameters(m.params, step.result.parameters), bindings: v.bindings },
+    model: { structure: v.fitStructure, parameters: localModelParameters(m.params, step.result.parameters).map((p) => ({ ...p, fixed: SHARED_KINDS.has(p.kind) || !boxFree.has(p.id) })), bindings: v.bindings },
     window: { min: local.min, max: local.max },
     choice: { direction: local.direction, window: local.window },
   };
@@ -1630,7 +1633,7 @@ function reportTwoPhaseOf(m: PdfPageModel): ReportTwoPhaseXi | null {
   const crossing = (f: NonNullable<TwoPhaseEstimate["fits"]>["exp"]) => ({ length: f.length, lo: f.interval.lo, hi: f.interval.hi, amplitude: f.amplitude, unbounded: f.unbounded });
   const joint = jointXiOf(m, view);
   const jointRow = (f: PdfJointXi["exp"]) =>
-    f ? { length: f.length, esd: f.esd ?? NaN, lo: f.interval.lo, hi: f.interval.hi, lo95: f.interval95.lo, hi95: f.interval95.hi, amplitude: f.amplitude, rw: f.rw ?? NaN, status: f.status } : null;
+    f ? { length: f.length, esd: f.esd ?? NaN, lo: f.interval.lo ?? NaN, hi: f.interval.hi ?? NaN, lo95: f.interval95.lo ?? NaN, hi95: f.interval95.hi ?? NaN, amplitude: f.amplitude, rw: f.rw ?? NaN, status: f.status, determined: f.determined !== false } : null;
   const localWindow = view.source === "structure" ? (view.localStructure?.window ?? view.localStructure?.fitWindow ?? null) : view.local;
   return {
     range: [range.min, range.max],

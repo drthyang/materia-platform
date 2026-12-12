@@ -124,7 +124,7 @@ describe("the Correlation length view's two-phase reading", () => {
   it("shows the joint ξ and d beside the two-step ones, and says when they are from an earlier fit", () => {
     const { page } = crossoverPage();
     const fit = (form: "exp" | "sphere", length: number): JointTwoPhaseFit => ({
-      form, length, esd: 0.2, esdUnscaled: 0.1, interval: { lo: length - 0.2, hi: length + 0.2 }, interval95: { lo: length - 0.392, hi: length + 0.392 },
+      form, length, determined: true, esd: 0.2, esdUnscaled: 0.1, interval: { lo: length - 0.2, hi: length + 0.2 }, interval95: { lo: length - 0.392, hi: length + 0.392 },
       amplitude: 0.9, amplitudeEsd: 0.01, scale: 1, rw: 0.05, status: "converged", iterations: 7, average: {}, points: 100, independent: 40, warnings: [],
     });
     const jointXi: PdfJointXi = {
@@ -143,6 +143,30 @@ describe("the Correlation length view's two-phase reading", () => {
     const scale = page.params.find((p) => p.kind === "pdfScale")!;
     const moved = withParameter(m, scale.id, { value: scale.value * 1.1 });
     expect(render(moved, { joint: jointXiOf(moved) }).textContent).toMatch(/from an earlier fit/);
+  });
+
+  it("says when the joint length is not determined, with no stale interval, and lists the fit's warnings", () => {
+    const { page } = crossoverPage();
+    const undetermined: JointTwoPhaseFit = {
+      form: "exp", length: 2.4, determined: false, esd: NaN, esdUnscaled: NaN, interval: { lo: NaN, hi: NaN }, interval95: { lo: NaN, hi: NaN },
+      amplitude: 1.8, amplitudeEsd: NaN, scale: 1, rw: 0.07, status: "converged", iterations: 9, average: {}, points: 100, independent: 40,
+      warnings: ["The data do not determine the length ξ or a: the fit holds them in a direction it cannot resolve (the crossover vanishes over the window). ξ is not determined."],
+    };
+    const sphere: JointTwoPhaseFit = { ...undetermined, form: "sphere", length: 7, determined: true, esd: 0.3, interval: { lo: 6.7, hi: 7.3 }, interval95: { lo: 6.4, hi: 7.6 }, warnings: ["The joint fit depends on its start: from 6 and 12 Å it ended at 7 and 9 Å (the lower Rw is kept). The local model may match the data poorly; read ξ with care."] };
+    // JSON turns NaN into null: a reopened project's result reads the same.
+    const jointXi = JSON.parse(JSON.stringify({ localRows: "hold", range: { min: page.fitRange.min, max: page.fitRange.max }, local: { direction: "up", window: 0 }, basis: { average: Object.fromEntries(page.params.map((p) => [p.id, p.value])) }, exp: undefined, sphere })) as PdfJointXi;
+    const m: PdfPageModel = { ...page, jointXi: { ...jointXi, exp: undetermined } };
+    const el = render(m);
+    const text = el.textContent ?? "";
+    expect(text).toMatch(/joint ξ = 2\.4 Å, not determined/);
+    expect(text).not.toMatch(/joint ξ = 2\.4 Å \(/);
+    expect(text).toMatch(/d = 7 Å \(6\.7–7\.3\) · spheres/);
+    const items = [...el.querySelectorAll("ul[aria-label=\"Joint fit warnings\"] li")].map((li) => li.textContent);
+    expect(items).toEqual([`ξ: ${undetermined.warnings[0]}`, `d: ${sphere.warnings[0]}`]);
+    const reopened = { ...m, jointXi: JSON.parse(JSON.stringify(m.jointXi)) as PdfJointXi };
+    act(() => root?.unmount());
+    host?.remove();
+    expect(render(reopened).textContent).toMatch(/joint ξ = 2\.4 Å, not determined/);
   });
 });
 

@@ -32,6 +32,18 @@ Q3-1 and waits for the user's review with it.
 - `boxcarPlan.xiJointRows`: the hold/free choice. Absent means hold, the
   default of `jointTwoPhaseFit`, which waits on S2.
 
+**After #252's review rounds** (merged at d05060b5):
+- Each form now runs from two starts, as the MCP tool does
+  (`runTwoPhase.jointFromTwoStarts`): the two-step length and twice it. The
+  lower Rw is kept, with the tool's warning when the two end apart.
+- With a box of the scan as the local model, "free" frees only the scan's free
+  rows (`run.freeIds`), never the shared ones, as the tool's `local.free`
+  does. Before, it took the average's flags.
+- The page shows `determined: false` as "ξ = … Å, not determined", with no
+  interval. The joint warnings are listed under the row rather than counted
+  in a tooltip. The report reads "(not determined)".
+- The project file accepts `determined` (absent in older results).
+
 **The worker.** A new request `refinePdfTwoPhase` (`protocol.ts`,
 `compute.worker.ts`, `runTwoPhase.ts`, `computeClient.refinePdfTwoPhase`)
 runs the forms one after the other in one worker. Cancel stops it. It is not

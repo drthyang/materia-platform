@@ -1000,8 +1000,11 @@ takes up part of the local structure and reads ξ short. **Refine jointly**
 refines the fit's free rows together with ξ (or d) and a, starting from the
 two-step values:
 
-- Both forms run, one after the other. It takes about a minute on a small
-  cell; **Cancel** stops it.
+- Both forms run, one after the other, each from two starts (the two-step
+  length and twice it); the lower Rw is kept, and a warning says when the two
+  end apart. It takes about a minute on a small cell; **Cancel** stops it.
+- With a box of the scan as the local model, **free** refines only the rows
+  that box refined.
 - **local rows**: **hold** keeps the local model's structural rows at their
   values; **free** refines them too. The default is **hold**, as in the core
   fit; which should be the default is still open.
@@ -1010,6 +1013,9 @@ two-step values:
   95 %. How the interval should be read is still open.
 - The page's rows, fit window and last fit are not changed. The joint values
   are kept with the result, in the report and in the saved project.
+- When the data do not determine ξ (or d) where the fit ended, it reads
+  "not determined", with no interval, and the warning under it says why. The
+  joint fit's warnings are listed under its row.
 - Once a row, the local model or the range changes, the joint row fades and
   says it is from an earlier fit: **Refine jointly** again. The report carries
   the joint row only while it describes the page.

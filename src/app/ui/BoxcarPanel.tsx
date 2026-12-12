@@ -1297,34 +1297,52 @@ function TwoPhaseBody({ view, joint, planIssue }: { view: TwoPhaseXiView | null;
   );
 }
 
-/** A joint length with its ±esd interval: "9.42 Å (9.23–9.62)", the 95 % interval in the title. */
+/** A joint length with its ±esd interval: "9.42 Å (9.23–9.62)", the 95 % interval in the title; "9.42 Å, not determined" when the data do not determine it. */
 function jointText(f: NonNullable<PdfJointXi["exp"]>): string {
   const v = (x: number): string => String(+x.toPrecision(3));
   const ok = (x: number | null): x is number => x !== null && Number.isFinite(x);
+  if (f.determined === false) return `${v(f.length)} Å, not determined`;
   return ok(f.interval.lo) && ok(f.interval.hi) ? `${v(f.length)} Å (${v(f.interval.lo)}–${v(f.interval.hi)})` : `${v(f.length)} Å`;
 }
 
-/** The joint fit's ξ and d beside the two-step reading: faded, and said so, once the page has moved on from the rows it started from. */
+/**
+ * The joint fit's ξ and d beside the two-step reading, and its warnings listed
+ * under them (each once, with the form it came from when only one form gave it):
+ * faded, and said so, once the page has moved on from the rows it started from.
+ */
 function JointReadout({ run, current }: { run: PdfJointXi; current: boolean }): JSX.Element {
   const { exp, sphere } = run;
   const v = (x: number | null): string => (x !== null && Number.isFinite(x) ? String(+x.toPrecision(3)) : "–");
   const notConverged = [exp, sphere].some((f) => f && f.status !== "converged");
-  const warnings = [...(exp?.warnings ?? []), ...(sphere?.warnings ?? [])];
+  const of = (f: PdfJointXi["exp"]): readonly string[] => f?.warnings ?? [];
+  const warnings = [...new Set([...of(exp), ...of(sphere)])].map((w) => {
+    const inExp = of(exp).includes(w);
+    const inSphere = of(sphere).includes(w);
+    return inExp && inSphere ? w : `${inExp ? "ξ" : "d"}: ${w}`;
+  });
+  const esdTitle = (sym: string, f: NonNullable<PdfJointXi["exp"]>): string =>
+    f.determined === false
+      ? `${sym} = ${v(f.length)} Å: the data do not determine it where the fit ended, so it has no esd or interval (see the warnings).`
+      : `${sym} ± esd ${v(f.length)} ± ${v(f.esd)} Å; the esd is the curvature's × √(N/N_ind). 95 % (±1.96 esd): ${v(f.interval95.lo)}–${v(f.interval95.hi)} Å. The interval method waits on a decision.`;
   return (
-    <div style={{ ...xiReadout, opacity: current ? 1 : 0.6 }} aria-live="polite">
-      <b
-        style={{ fontSize: fz.body, color: color.ink }}
-        title={exp ? `Joint: the fit's free rows refined with ξ and a. ξ ± esd ${v(exp.length)} ± ${v(exp.esd)} Å; the esd is the curvature's × √(N/N_ind). 95 % (±1.96 esd): ${v(exp.interval95.lo)}–${v(exp.interval95.hi)} Å. The interval method waits on a decision.` : "The joint fit gave no ξ"}
-      >
-        <span style={jointTag}>joint </span>ξ = {exp ? jointText(exp) : "–"}
-      </b>
-      {sphere ? <span title={`d ± esd ${v(sphere.length)} ± ${v(sphere.esd)} Å; 95 %: ${v(sphere.interval95.lo)}–${v(sphere.interval95.hi)} Å`}>d = {jointText(sphere)} · spheres</span> : null}
-      <span>
-        {exp ? `a = ${exp.amplitude.toPrecision(3)} · Rw ${v(100 * (exp.rw ?? NaN))} %` : ""} · local rows {run.localRows === "free" ? "free" : "held"}
-        {!current ? <span title="The rows, the local model or the range have changed since this joint fit: Refine jointly again"> · from an earlier fit</span> : null}
-        {notConverged ? <span style={{ color: color.warnInk }} title={warnings.join(" ")}> · ⚠ not converged</span> : warnings.length > 0 ? <span style={{ color: color.noteInk }} title={warnings.join(" ")}> · ⚠ {warnings.length} caution{warnings.length === 1 ? "" : "s"}</span> : null}
-      </span>
-    </div>
+    <>
+      <div style={{ ...xiReadout, opacity: current ? 1 : 0.6 }} aria-live="polite">
+        <b style={{ fontSize: fz.body, color: color.ink }} title={exp ? `Joint: the fit's free rows refined with ξ and a. ${esdTitle("ξ", exp)}` : "The joint fit gave no ξ"}>
+          <span style={jointTag}>joint </span>ξ = {exp ? jointText(exp) : "–"}
+        </b>
+        {sphere ? <span title={esdTitle("d", sphere)}>d = {jointText(sphere)} · spheres</span> : null}
+        <span>
+          {exp ? `a = ${exp.amplitude.toPrecision(3)} · Rw ${v(100 * (exp.rw ?? NaN))} %` : ""} · local rows {run.localRows === "free" ? "free" : "held"}
+          {!current ? <span title="The rows, the local model or the range have changed since this joint fit: Refine jointly again"> · from an earlier fit</span> : null}
+          {notConverged ? <span style={{ color: color.warnInk }}> · ⚠ not converged</span> : null}
+        </span>
+      </div>
+      {warnings.length > 0 ? (
+        <ul aria-label="Joint fit warnings" style={{ margin: 0, paddingLeft: 18, fontSize: fz.small, color: color.noteInk, lineHeight: 1.45, opacity: current ? 1 : 0.6 }}>
+          {warnings.map((w) => <li key={w}>{w}</li>)}
+        </ul>
+      ) : null}
+    </>
   );
 }
 
