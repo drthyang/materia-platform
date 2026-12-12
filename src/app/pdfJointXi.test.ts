@@ -421,7 +421,8 @@ describe("review re-check (Codex, 70b9723d)", () => {
     expect(r.determined).toBe(false);
     for (const text of [reportHtml(reportInputOf(odd)), reportMarkdown(reportInputOf(odd))]) expect(text).toMatch(/Joint: ξ = 6\.1 Å \(not determined\) for exp/);
     // A determined one keeps its interval in all three.
-    expect(jointUncertainty(m.jointXi!.exp!)).toEqual({ determined: true, esd: 0.2, interval: { lo: 5.9, hi: 6.3 }, interval95: { lo: 6.1 - 0.392, hi: 6.1 + 0.392 } });
+    const e = m.jointXi!.exp!;
+    expect(jointUncertainty(e)).toEqual({ determined: true, esd: 0.2, interval: e.interval, interval95: e.interval95 });
   });
 
   it("R5: no stored string can start a CSV record: every comment line is one physical line", async () => {

@@ -52,6 +52,7 @@ import type { ReportCorrelationLength, ReportInput, ReportModes, ReportTwoPhaseX
 import { correlationLengthOfFit, freeInstrumentCautions, qbroadRowOf, qdampRowOf, withDataSigma, xiMethodOf, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
 import { SHARED_KINDS, localModelParameters, twoPhaseCorrelationLength, type TwoPhaseEstimate } from "@/core/workflow/pdfTwoPhaseXi";
 import { localStructureParameters, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
+import { jointUncertainty } from "@/core/workflow/pdfTwoPhaseJointReading";
 import { groupOfOperations, pdfReportInput, withEsds, type MagneticExploration } from "@/app/reportInputs";
 import { pdfguiBundle } from "@/core/export/pdfBundle";
 import { APP_VERSION } from "@/app/constants";
@@ -1626,11 +1627,12 @@ export function csvCommentText(s: string): string {
 export function jointCsvComments(run: PdfJointXi): string[] {
   const num = (x: number | null): string | null => (x !== null && Number.isFinite(x) ? String(x) : null);
   const line = (sym: string, f: NonNullable<PdfJointXi["exp"]>): string => {
-    const esd = num(f.esd);
-    const [lo, hi, lo95, hi95] = [num(f.interval.lo), num(f.interval.hi), num(f.interval95.lo), num(f.interval95.hi)];
-    const value = f.determined === false || esd === null
+    const u = jointUncertainty(f);
+    const value = !u.determined
       ? `${sym} ${f.length} A not determined (no esd or interval)`
-      : `${sym} ${f.length} A (esd ${esd}${lo !== null && hi !== null ? `; 1-sigma ${lo}-${hi}` : ""}${lo95 !== null && hi95 !== null ? `; 95% ${lo95}-${hi95}` : ""})`;
+      : u.esd === null
+        ? `${sym} ${f.length} A (no esd)`
+        : `${sym} ${f.length} A (esd ${u.esd}${u.interval ? `; 1-sigma ${u.interval.lo}-${u.interval.hi}` : ""}${u.interval95 ? `; 95% ${u.interval95.lo}-${u.interval95.hi}` : ""})`;
     return `# joint (the fit's free rows refined with ${sym} and a; local rows ${run.localRows === "free" ? "refined" : "held"}): ${value}, a ${f.amplitude}, Rw ${num(f.rw) ?? "none"}, ${f.status}`;
   };
   const warn = (sym: string, f: PdfJointXi["exp"]): string[] => (f?.warnings ?? []).map((w) => `# joint warning (${sym}): ${w}`);
@@ -1685,8 +1687,11 @@ function reportTwoPhaseOf(m: PdfPageModel): ReportTwoPhaseXi | null {
   const range = boxcarRangeOf(m);
   const crossing = (f: NonNullable<TwoPhaseEstimate["fits"]>["exp"]) => ({ length: f.length, lo: f.interval.lo, hi: f.interval.hi, amplitude: f.amplitude, unbounded: f.unbounded });
   const joint = jointXiOf(m, view);
-  const jointRow = (f: PdfJointXi["exp"]) =>
-    f ? { length: f.length, esd: f.esd ?? NaN, lo: f.interval.lo ?? NaN, hi: f.interval.hi ?? NaN, lo95: f.interval95.lo ?? NaN, hi95: f.interval95.hi ?? NaN, amplitude: f.amplitude, rw: f.rw ?? NaN, status: f.status, determined: f.determined !== false } : null;
+  const jointRow = (f: PdfJointXi["exp"]) => {
+    if (!f) return null;
+    const u = jointUncertainty(f);
+    return { length: f.length, esd: u.esd ?? NaN, lo: u.interval?.lo ?? NaN, hi: u.interval?.hi ?? NaN, lo95: u.interval95?.lo ?? NaN, hi95: u.interval95?.hi ?? NaN, amplitude: f.amplitude, rw: f.rw ?? NaN, status: f.status, determined: u.determined };
+  };
   const localWindow = view.source === "structure" ? (view.localStructure?.window ?? view.localStructure?.fitWindow ?? null) : view.local;
   return {
     range: [range.min, range.max],

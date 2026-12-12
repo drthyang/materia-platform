@@ -773,9 +773,11 @@ function checkJointXi(v: unknown, path: string): void {
     // NaN (no curvature) is saved as null by JSON: the esds may be either.
     for (const k of ["length", "amplitude", "scale", "points", "independent", "iterations"]) num(x[k], `${fp}.${k}`);
     for (const k of ["esd", "esdUnscaled", "amplitudeEsd", "rw"]) if (x[k] !== null) num(x[k], `${fp}.${k}`);
+    for (const k of ["esd", "esdUnscaled", "amplitudeEsd"]) if (typeof x[k] === "number" && (x[k] as number) < 0) fail(`${fp}.${k}`, `an esd cannot be negative, got ${x[k] as number}`);
     for (const k of ["interval", "interval95"]) {
       const iv = rec(x[k], `${fp}.${k}`);
       for (const e of ["lo", "hi"]) if (iv[e] !== null) num(iv[e], `${fp}.${k}.${e}`);
+      if (typeof iv.lo === "number" && typeof iv.hi === "number" && iv.lo > iv.hi) fail(`${fp}.${k}`, `lo (${iv.lo}) must not be above hi (${iv.hi})`);
     }
     // The engine's closed set: anything else is not a status it gives (and would reach the reports as text).
     oneOf(STATUSES)(x.status, `${fp}.status`);

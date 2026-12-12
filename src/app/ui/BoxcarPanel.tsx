@@ -59,6 +59,7 @@ import { decayFloorAt, expDecayAt, xiMethodOf, xiStepOf, type XiView } from "@/c
 import { crossover } from "@/core/workflow/pdfTwoPhaseXi";
 import type { BoxcarStartRow, JointXiView, LocalBox, TwoPhaseXiView } from "@/app/pdfPage";
 import type { PdfJointXi } from "@/core/project/types";
+import { jointUncertainty } from "@/core/workflow/pdfTwoPhaseJointReading";
 import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
 import { clientToSvgUser, nearestPointIndex } from "@/visualization/hitTest";
 import { linearScale } from "@/visualization/scale";
@@ -1300,9 +1301,9 @@ function TwoPhaseBody({ view, joint, planIssue }: { view: TwoPhaseXiView | null;
 /** A joint length with its ±esd interval: "9.42 Å (9.23–9.62)", the 95 % interval in the title; "9.42 Å, not determined" when the data do not determine it. */
 function jointText(f: NonNullable<PdfJointXi["exp"]>): string {
   const v = (x: number): string => String(+x.toPrecision(3));
-  const ok = (x: number | null): x is number => x !== null && Number.isFinite(x);
-  if (f.determined === false) return `${v(f.length)} Å, not determined`;
-  return ok(f.interval.lo) && ok(f.interval.hi) ? `${v(f.length)} Å (${v(f.interval.lo)}–${v(f.interval.hi)})` : `${v(f.length)} Å`;
+  const u = jointUncertainty(f);
+  if (!u.determined) return `${v(f.length)} Å, not determined`;
+  return u.interval ? `${v(f.length)} Å (${v(u.interval.lo)}–${v(u.interval.hi)})` : `${v(f.length)} Å`;
 }
 
 /**
@@ -1320,10 +1321,12 @@ function JointReadout({ run, current }: { run: PdfJointXi; current: boolean }): 
     const inSphere = of(sphere).includes(w);
     return inExp && inSphere ? w : `${inExp ? "ξ" : "d"}: ${w}`;
   });
-  const esdTitle = (sym: string, f: NonNullable<PdfJointXi["exp"]>): string =>
-    f.determined === false
-      ? `${sym} = ${v(f.length)} Å: the data do not determine it where the fit ended, so it has no esd or interval (see the warnings).`
-      : `${sym} ± esd ${v(f.length)} ± ${v(f.esd)} Å; the esd is the curvature's × √(N/N_ind). 95 % (±1.96 esd): ${v(f.interval95.lo)}–${v(f.interval95.hi)} Å. The interval method waits on a decision.`;
+  const esdTitle = (sym: string, f: NonNullable<PdfJointXi["exp"]>): string => {
+    const u = jointUncertainty(f);
+    if (!u.determined) return `${sym} = ${v(f.length)} Å: the data do not determine it where the fit ended, so it has no esd or interval (see the warnings).`;
+    if (u.esd === null) return `${sym} = ${v(f.length)} Å: the fit gave no esd.`;
+    return `${sym} ± esd ${v(f.length)} ± ${v(u.esd)} Å; the esd is the curvature's × √(N/N_ind).${u.interval95 ? ` 95 % (±1.96 esd): ${v(u.interval95.lo)}–${v(u.interval95.hi)} Å.` : ""} The interval method waits on a decision.`;
+  };
   return (
     <>
       <div style={{ ...xiReadout, opacity: current ? 1 : 0.6 }} aria-live="polite">
