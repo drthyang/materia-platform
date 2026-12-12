@@ -271,15 +271,24 @@ export const FCJ_TOLERANCE = 1e-4;
  * at R = 300 Γ, 1.1·10⁻³ at 500 Γ, 4·10⁻² at 1000 Γ for a pure Lorentzian).
  * Test: fcjAsymmetry.test.ts.
  *
- * Returns a single unit-weight peak when the asymmetry is negligible, or for
- * 2θ ≥ 90° (high-angle asymmetry is not modelled: docs/LIMITATIONS.md;
- * GSAS-II mirrors the tail there, so the two differ just above 90°). It
- * also returns one when S/L or H/L is exactly 0. That is unchanged from the
- * earlier rule, and it is not the limit of the profile as S/L or H/L tends
- * to 0: the normalized profile keeps a finite tail there (at 2θ = 10°,
- * H/L = 0.02, the step is 42 % of the peak height and moves the centroid by
- * 0.43 Γ). Which is right at 0 is an open question for the owner. Sub-peaks
- * are in ascending 2φ, the lowest first.
+ * S/L = 0 or H/L = 0, the other positive: the continuous limit (the owner's
+ * decision, 2026-12-12). As min(S/L, H/L) → 0⁺, 2φ_infl tends to 2φ_min, so
+ * W = 2·min(S/L, H/L) is one constant over the whole range [0, R] and
+ * cancels in the normalization:
+ *
+ *   y(x) = ∫₀ᴿ P(x − 2θ + Δ)/(h·cos 2φ) dΔ / ∫₀ᴿ dΔ/(h·cos 2φ),
+ *   cos 2φ_min = cos 2θ·√(1 + max(S/L, H/L)²)
+ *
+ * the full tail, not a symmetric peak. It is drawn so at 0 exactly, with the
+ * same panels and nodes, so the peak has no jump there: min = 0, 10⁻¹² and
+ * 10⁻⁹ agree to 10⁻⁷ of the peak height (tested). Before, the peak at 0 was
+ * symmetric, a step of 42 % of the peak height at 2θ = 10°, H/L = 0.02,
+ * Γ = 0.05°. S/L and H/L both 0 is no divergence: the symmetric peak.
+ *
+ * Returns a single unit-weight peak when S/L and H/L are both 0, when the
+ * range is negligible, or for 2θ ≥ 90° (high-angle asymmetry is not
+ * modelled: docs/LIMITATIONS.md; GSAS-II mirrors the tail there, so the two
+ * differ just above 90°). Sub-peaks are in ascending 2φ, the lowest first.
  */
 export function fcjSubPeaks(
   center2Theta: number,
@@ -305,6 +314,11 @@ export function fcjSubPeaks(
   // Δ_infl: where W changes form; 0 when S/L = H/L (W = S/L + H/L − h throughout).
   const dInfl = dif > 0 ? center2Theta - Math.acos(clamp(cos2T * Math.sqrt(dif * dif + 1))) / rad : 0;
   const minSH = Math.min(sl, hl);
+  // Eq (7b), W between 2φ_infl and 2θ: 2·min(S/L, H/L). With min = 0 (or so far below the other
+  // that S/L + H/L and |H/L − S/L| are one number) 2φ_infl is 2φ_min, and W is that one constant
+  // over the whole range. It cancels in the normalization, so 1 stands for it: the limit as
+  // min → 0⁺, at 0 too, and no weight underflows however small min is.
+  const flatW = minSH >= 0 && !(sum > dif) ? 1 : 2 * minSH;
   const cos2T2 = cos2T * cos2T;
   // Panel width: Γ, or R/FCJ_MAX_PANELS where that is wider (a cap on the cost: at
   // most FCJ_MAX_PANELS panels, one of them split at 2φ_infl, so FCJ_MAX_PANELS + 1 node sets).
@@ -320,7 +334,7 @@ export function fcjSubPeaks(
     const h2 = (Math.sin(dr) * Math.sin(2 * t2 - dr)) / cos2T2;
     if (!(h2 > 0)) return;
     const h = Math.sqrt(h2);
-    const w = delta > dInfl ? sum - h : 2 * minSH; // eq (7a)/(7b)
+    const w = delta > dInfl ? sum - h : flatW; // eq (7a)/(7b)
     if (!(w > 0)) return;
     const v = (q * w) / (h * Math.cos(t2 - dr)); // L/2H cancels in the normalization
     centers.push(center2Theta - delta);
@@ -368,7 +382,9 @@ export function fcjSubPeaks(
  * than the FWHM, and more beyond (docs/EQUATIONS.md). The cell check refines
  * the asymmetry as a nuisance and reports no value of it; this rule leaves
  * that check exactly as it was. The Rietveld peaks use {@link fcjSubPeaks}.
- * Single unit-weight peak under the same conditions as there.
+ * Single unit-weight peak when S/L + H/L ≤ 10⁻⁷, when the range is under
+ * 10⁻⁹°, for 2θ ≥ 90°, and, unlike fcjSubPeaks, when S/L or H/L is 0 (the
+ * cell check refines one S/L = H/L, so it never has only one of them at 0).
  */
 export function fcjSubPeaksFixedNodes(
   center2Theta: number,
@@ -393,6 +409,11 @@ export function fcjSubPeaksFixedNodes(
   const mid = 0.5 * (center2Theta + twoThetaMin);
   const half = 0.5 * (center2Theta - twoThetaMin);
   const minSH = Math.min(sl, hl);
+  // Eq (7b), W between 2φ_infl and 2θ: 2·min(S/L, H/L). With min = 0 (or so far below the other
+  // that S/L + H/L and |H/L − S/L| are one number) 2φ_infl is 2φ_min, and W is that one constant
+  // over the whole range. It cancels in the normalization, so 1 stands for it: the limit as
+  // min → 0⁺, at 0 too, and no weight underflows however small min is.
+  const flatW = minSH >= 0 && !(sum > dif) ? 1 : 2 * minSH;
   const cos2T2 = cos2T * cos2T;
   const subs: { center: number; weight: number }[] = [];
   let norm = 0;

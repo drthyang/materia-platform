@@ -461,19 +461,32 @@ R/256, a cap on the cost, and the error grows (8.6·10⁻⁵ at R = 300 Γ,
 high-angle side; at 89° (S/L 0.05, H/L 0.03, Γ 0.01°) the tail is 7.4 % of
 the peak height, so just above 90° the two programs differ by about that much.
 
-S/L or H/L exactly 0: the peak is drawn without asymmetry, as before this
-rule. That is not the limit as S/L or H/L tends to 0, where the normalized
-profile keeps a finite tail (at 2θ = 10°, H/L = 0.02, the step is 42 % of the
-peak height and moves the centroid by 0.43 Γ). It is reachable in a fit,
-because S/L and H/L are separate rows with a lower bound of 0. Which is right
-at 0 is an open question for the owner.
+S/L = 0 or H/L = 0, the other positive: the continuous limit (the owner's
+decision, 2026-12-12).
+
+```
+y(x)  = ∫₀ᴿ P(x − 2θ + Δ) / (h·cos 2φ) dΔ / ∫₀ᴿ dΔ / (h·cos 2φ),     cos 2φ_min = cos 2θ·√(1 + max(S/L, H/L)²)
+```
+
+As min(S/L, H/L) → 0⁺, 2φ_infl tends to 2φ_min, so W = 2·min(S/L, H/L) is
+one constant over the whole range and cancels in the normalization: the
+profile keeps its full tail. The same is drawn at 0 exactly, with the same
+panels and nodes, so the peak has no jump there: min = 0, 10⁻¹² and 10⁻⁹
+agree to 10⁻⁷ of the peak height, and each is within the stated accuracy of
+an independent integration (tested). Before this decision the peak at 0 was
+symmetric: at 2θ = 10°, H/L = 0.02, Γ = 0.05°, a step of 42 % of the peak
+height, moving the centroid by 0.43 Γ. It is reachable in a fit, because S/L
+and H/L are separate rows with a lower bound of 0. S/L and H/L both 0 is no
+divergence: the symmetric peak.
 
 - Code: `core/diffraction/profile.ts` `fcjSubPeaks` (constants
   `FCJ_NODES_PER_PANEL`, `FCJ_PANEL_FWHM`, `FCJ_MAX_PANELS`, `FCJ_TOLERANCE`),
   called from `core/workflow/powder.ts` `placePeaks`. The cell check's Le Bail
   fit (`core/workflow/leBail.ts`), which refines the asymmetry as a nuisance
   and reports no value of it, keeps the earlier rule, `fcjSubPeaksFixedNodes`:
-  8 Gauss–Legendre nodes over [2φ_min, 2θ], no stated accuracy.
+  8 Gauss–Legendre nodes over [2φ_min, 2θ], no stated accuracy. It refines
+  one S/L = H/L, so it never has only one of them at 0; that rule still
+  draws a symmetric peak there.
 - Units: S/L, H/L dimensionless; 2θ, 2φ, Δ, R and Γ in degrees.
 - Reference: Finger, Cox & Jephcoat, J. Appl. Cryst. 27 (1994) 892.
 - Test: `core/diffraction/fcjAsymmetry.test.ts` (against an independent

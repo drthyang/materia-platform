@@ -57,6 +57,31 @@ function referenceDistribution(tth: number, sl: number, hl: number, fwhm: number
   return out.map((p) => ({ center: p.center, weight: p.weight / norm }));
 }
 
+/**
+ * The reference at S/L = 0 or H/L = 0, the limit of eq (6) as the smaller of
+ * the two tends to 0: 2φ_infl meets 2φ_min, so W = 2·min(S/L, H/L) is one
+ * constant over the whole range and cancels in the normalization. What is
+ * left is ρ ∝ 1/(h·cos 2φ) on [2φ_min, 2θ], with 2φ_min from eq (4) with
+ * the other one alone (`big`). Written from that statement, with eq (1) as
+ * printed and the midpoint rule in s (Δ = R·s²), as referenceDistribution.
+ */
+function limitReference(tth: number, big: number, fwhm: number): Sub[] {
+  const c = Math.cos(tth * RAD);
+  const R = tth - Math.acos(Math.min(1, c * Math.hypot(1, big))) / RAD;
+  const m = Math.ceil((400 * R) / fwhm) + 2000;
+  const out: Sub[] = [];
+  let norm = 0;
+  for (let i = 0; i < m; i++) {
+    const s = (i + 0.5) / m;
+    const twoPhi = tth - R * s * s;
+    const h = Math.sqrt(Math.cos(twoPhi * RAD) ** 2 / (c * c) - 1);
+    const g = (2 * R * s) / (m * h * Math.cos(twoPhi * RAD));
+    out.push({ center: twoPhi, weight: g });
+    norm += g;
+  }
+  return out.map((p) => ({ center: p.center, weight: p.weight / norm }));
+}
+
 /** The largest |a − b| as a fraction of max b. */
 function maxRel(a: readonly number[], b: readonly number[]): number {
   const peak = Math.max(...b);
@@ -109,6 +134,47 @@ describe("FCJ asymmetry: accuracy against an independent integration of eq (6)",
     const a = fcjSubPeaks(tth, { sl: 1.2404601390431095e-6, hl: 1.2404601390431095e-6 }, fwhm);
     const b = fcjSubPeaks(tth, { sl: 1.24046013904311e-6, hl: 1.24046013904311e-6 }, fwhm);
     expect(maxRel(peakFrom(xs, a, fwhm, 0.5), peakFrom(xs, b, fwhm, 0.5))).toBeLessThan(1e-6);
+  });
+
+  // S/L or H/L exactly 0 (owner, 2026-12-12): the continuous limit, with no jump from small values.
+  // 2θ (deg), the one that is not 0, FWHM Γ (deg); R/Γ from 0.02 to 35.
+  const zeroCases: [number, number, number][] = [
+    [10, 0.02, 0.05], // the case of the review round: a symmetric peak there was a step of 42 % of the peak height
+    [5, 0.01, 0.01],
+    [3, 0.02, 0.005], // synchrotron width at low angle: R/Γ = 35
+    [30, 0.05, 0.02],
+    [60, 0.2, 0.3],
+    [85, 0.03, 0.01],
+    [20, 0.001, 0.1], // R/Γ = 8·10⁻⁴
+  ];
+  for (const [tth, big, fwhm] of zeroCases) {
+    for (const which of ["S/L", "H/L"] as const) {
+      it(`${which} = 0 at 2θ ${tth}°, the other ${big}, Γ ${fwhm}°: the limit of small values (10⁻¹², 10⁻⁹) to 10⁻⁷ of the peak height, each within ${FCJ_TOLERANCE} of its reference`, () => {
+        const axial = (min: number) => (which === "S/L" ? { sl: min, hl: big } : { sl: big, hl: min });
+        const R = tth - Math.acos(Math.min(1, Math.cos(tth * RAD) * Math.hypot(1, big))) / RAD;
+        const xs: number[] = [];
+        for (let x = tth - R - 5 * fwhm; x <= tth + 5 * fwhm; x += fwhm / 10) xs.push(x);
+        const atZero = fcjSubPeaks(tth, axial(0), fwhm);
+        expect(atZero.length).toBeGreaterThan(1);
+        expect(atZero.reduce((a, s) => a + s.weight, 0)).toBeCloseTo(1, 12);
+        const limit = limitReference(tth, big, fwhm);
+        for (const eta of [0, 0.5, 1]) {
+          const y0 = peakFrom(xs, atZero, fwhm, eta);
+          // No jump: min = 0 against min = 10⁻¹² and 10⁻⁹.
+          for (const min of [1e-12, 1e-9]) {
+            expect(maxRel(peakFrom(xs, fcjSubPeaks(tth, axial(min), fwhm), fwhm, eta), y0)).toBeLessThan(1e-7);
+          }
+          // Both against the independent reference: the limit's at 0, eq (6) as the paper writes it at 10⁻¹².
+          expect(maxRel(y0, peakFrom(xs, limit, fwhm, eta))).toBeLessThan(FCJ_TOLERANCE);
+          const { sl, hl } = axial(1e-12);
+          expect(maxRel(peakFrom(xs, fcjSubPeaks(tth, { sl, hl }, fwhm), fwhm, eta), peakFrom(xs, referenceDistribution(tth, sl, hl, fwhm), fwhm, eta))).toBeLessThan(FCJ_TOLERANCE);
+        }
+      });
+    }
+  }
+
+  it("S/L = H/L = 0 stays a single unit-weight peak: no asymmetry", () => {
+    expect(fcjSubPeaks(10, { sl: 0, hl: 0 }, 0.05)).toEqual([{ center: 10, weight: 1 }]);
   });
 
   it("gives finite weights summing to 1 when S/L and H/L overflow, instead of NaN", () => {

@@ -365,8 +365,9 @@ approximate, however plausible its output looks.
   that much. Its
   integration is accurate to 10⁻⁴ of the peak height while the tail is at
   most 256 FWHM long, S/L and H/L ≤ 0.2 and tan 2θ ≥ S/L + H/L (`docs/EQUATIONS.md`, axial
-  divergence). With S/L or H/L exactly 0 the peak is drawn without
-  asymmetry, which is not the limit of the profile as either tends to 0.
+  divergence). With S/L or H/L exactly 0 (the other positive) the peak is
+  the limit that small values approach, with its full tail and no jump; with
+  both 0 it is symmetric.
 - The cell and space-group gate fits a simplified profile. At constant
   wavelength it is one pseudo-Voigt width with a refined Lorentzian fraction.
   On time-of-flight data it is a back-to-back exponential with four refined
