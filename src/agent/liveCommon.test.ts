@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { buildSpaceGroup } from "@/core/crystal/spaceGroups";
 import type { StructureModel } from "@/core/crystal/types";
-import { bondEsds, freePlan, matchIds, parameterSummary } from "@/agent/liveCommon";
+import { bondEsds, freePlan, matchIds, parameterSummary, reversed } from "@/agent/liveCommon";
 import type { RefinementParameter } from "@/core/refinement/types";
+import { parseCif } from "@/parsers/cif";
 
 const row = (id: string): RefinementParameter => ({ id, label: id, kind: "scale", value: 1, initialValue: 1, fixed: true });
 
@@ -45,5 +46,26 @@ describe("bondEsds", () => {
         : [{ from: "B", to: "A", distance: 1.8551 }, { from: "A", to: "B", distance: 1.9716 }];
     const esds = bondEsds(structure, [{ parameterId: "x_B", kind: "atomX", targetId: "s", targetKey: "B" }], parameters, { x_B: 1e-4 }, measure);
     expect([...esds.values()].map((e) => Number(e.toFixed(4)))).toEqual([0.0002, 0.0001]);
+  });
+});
+
+describe("reversed: a bond read from its far end", () => {
+  // P2₁ (b unique), so the inverse of operation 2 carries its own translation: A at the origin, B 2 Å along a.
+  const model = parseCif(
+    [
+      "data_rev", "_cell_length_a 10", "_cell_length_b 10", "_cell_length_c 10", "_cell_angle_alpha 90", "_cell_angle_beta 90", "_cell_angle_gamma 90",
+      "loop_", "_symmetry_equiv_pos_as_xyz", "'x,y,z'", "'-x,y+1/2,-z'",
+      "loop_", "_atom_site_label", "_atom_site_type_symbol", "_atom_site_fract_x", "_atom_site_fract_y", "_atom_site_fract_z", "_atom_site_occupancy", "_atom_site_U_iso_or_equiv",
+      "A Fe 0 0 0 1 0.01", "B O 0.2 0 0 1 0.01",
+    ].join("\n"),
+  );
+  it("inverts the far atom's code, and drops it when the inverse is the atom as listed", () => {
+    expect(reversed(model, { from: "A", to: "B", distance: 2, image: "2_565" })).toEqual({ from: "B", to: "A", distance: 2, image: "2_535" });
+    expect(reversed(model, { from: "A", to: "B", distance: 2 })).toEqual({ from: "B", to: "A", distance: 2 });
+  });
+  it("leaves a bond whose code cannot be read as it is, never as the atom as listed", () => {
+    for (const image of ["", "1_5x5", "0_555", `1_${"9".repeat(310)}_5_5`]) {
+      expect(reversed(model, { from: "A", to: "B", distance: 2, image }), JSON.stringify(image).slice(0, 12)).toEqual({ from: "A", to: "B", distance: 2, image });
+    }
   });
 });

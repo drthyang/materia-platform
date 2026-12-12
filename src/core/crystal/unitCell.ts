@@ -40,6 +40,17 @@ export function reciprocalMetricTensor(cell: UnitCell): Mat3 {
 }
 
 /**
+ * How far each fractional coordinate can change over `distance` (Å):
+ * |a*_k|·distance along axis k. Two points within `distance` of each other
+ * differ by at most this much in coordinate k, since x_k = a*_k·r (the
+ * neighbour searches size their lattice-image windows by it).
+ */
+export function fractionalReach(cell: UnitCell, distance: number): [number, number, number] {
+  const g = reciprocalMetricTensor(cell);
+  return [0, 1, 2].map((k) => Math.sqrt(Math.max(g[k]![k]!, 0)) * distance) as [number, number, number];
+}
+
+/**
  * GSAS-II-style reciprocal tensor coefficients A such that
  * 1/d² = A11·h² + A22·k² + A33·l² + A12·h·k + A13·h·l + A23·k·l.
  * Note A12 = 2·G*12 etc. (the off-diagonal factor of 2 is folded in).

@@ -68,3 +68,29 @@ describe("the ξ benchmark: a known ξ of 10 Å, noise-free", () => {
     expect(row.misfit.xi!).toBeCloseTo(7.94, 1);
   }, 120_000);
 });
+
+describe("the ξ benchmark's twin laminate: a mean layer thickness ℓ = 10 Å, noise-free", () => {
+  const TWIN = fileURLToPath(new URL("./fixtures/xi-benchmark-twin/", import.meta.url));
+  let twinRun: Promise<Row> | null = null;
+  const twin = (): Promise<Row> => (twinRun ??= runOneInChild({ dir: TWIN, file: "ell10_clean.gr", xi: 10, average: "shared", truth: true, toy: "twin" }));
+
+  it("reads short of the crossover's 1/e length (24.9 Å for γ_lam): the average fit takes up part of the strain", async () => {
+    const row = await twin();
+    // Main's readings, beside the crossover's 1/e length 2.494·ℓ = 24.9 Å.
+    expect(row.twoPhase.issue).toBeNull();
+    expect(row.twoPhase.xi!).toBeCloseTo(9.13, 1);
+    expect(row.twoPhase.amplitude!).toBeCloseTo(1.64, 1);
+    expect(row.misfit.xi!).toBeCloseTo(9.85, 1);
+    // The average model splits a and b (the average has a = b); the box finds most of the local split (1.005/0.995 − 1 = 0.0101).
+    expect(row.avg.values["cell_a"]! / row.avg.values["cell_b"]! - 1).toBeGreaterThan(0.004);
+    const split = row.local.values["cell_a"]! / row.local.values["cell_b"]! - 1;
+    expect(split).toBeGreaterThan(0.006);
+    expect(split).toBeLessThan(0.0101);
+  }, 120_000);
+
+  it("misreads it on the true curves too: γ_lam is not an exponential, and pairs across coherent walls are partly strained", async () => {
+    const row = await twin();
+    expect(row.decomposition!.bothTrue!).toBeCloseTo(67.8, 0);
+  }, 120_000);
+});
+
