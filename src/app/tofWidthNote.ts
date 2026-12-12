@@ -8,7 +8,8 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { PowderPattern } from "@/core/diffraction/types";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
-import type { InstrumentBank } from "@/parsers/instrument";
+import { GSAS_PRM_INSTRUMENT_NAMES, gsasPrmTermsTaken, type InstrumentBank, type InstrumentFileExtras } from "@/parsers/instrument";
+import { PRM_GEOMETRY_SENTENCE, PRM_OTHER_SETS_SENTENCE, prmIncidentSentence } from "@/app/bankChoice";
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
 import { phaseBindingsFor } from "@/core/workflow/multiPhase";
@@ -66,6 +67,7 @@ export function fileProfileNote(instrument: InstrumentParameters, bank: Instrume
       ].join(" "),
     };
   }
+  if (bank?.format === "prm" && e?.gsasFunction !== undefined) return prmProfileNote(e.gsasFunction, e);
   const unread = e?.pdabc ? " Not used: the pdabc table." : "";
   return {
     line: `${GSAS2_HELD} ${GSAS2_SAMPLE_ROWS}${unread}`,
@@ -77,6 +79,47 @@ export function fileProfileNote(instrument: InstrumentParameters, bank: Instrume
       "The Gaussian microstrain row starts at 0. It and σ₁² widen every peak in proportion to d alike, so the two are never free together: freeing one holds the other.",
       "2-theta, fltPath and Azimuth are read and not used in the calculation.",
       ...(e?.pdabc ? ["The tabulated profile (pdabc) is not read."] : []),
+    ].join(" "),
+  };
+}
+
+/** "a, b and c". */
+function listed(items: readonly string[]): string {
+  return items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/**
+ * fileProfileNote for a classic GSAS `.prm` bank: the profile is GSAS-II's
+ * reading of the file (parsers/instrument.ts: parseGsasPrmTofBank), and what
+ * the file has beyond it is named, read and not used.
+ */
+function prmProfileNote(fn: number, e: InstrumentFileExtras): CardNote {
+  const taken = gsasPrmTermsTaken(fn);
+  const unused = (e.gsasUnused ?? []).filter((c) => c.value !== 0);
+  const instrument = unused.filter((c) => GSAS_PRM_INSTRUMENT_NAMES.has(c.name));
+  const sample = unused.filter((c) => !GSAS_PRM_INSTRUMENT_NAMES.has(c.name));
+  const notUsed = [
+    ...(instrument.length > 0 ? [instrument.map((c) => c.name).join(", ")] : []),
+    ...(sample.length > 0 ? [`${sample.length} sample term${sample.length === 1 ? "" : "s"}`] : []),
+    ...(e.pdabc ? ["the tabulated profile"] : []),
+    ...(e.incidentSpectrum !== undefined ? ["the incident spectrum"] : []),
+  ];
+  const n = Math.abs(fn);
+  const sigma = taken.some((t) => t.key === "sig-2") ? "σ² = sig-1·d² + sig-2·d⁴" : "σ² = sig-1·d²";
+  return {
+    line: `Profile as GSAS-II reads this GSAS file (function ${n}), held. Sample rows start at GSAS-II's defaults for a new phase (Lorentzian microstrain ${GSAS2_NEW_PHASE_MUSTRAIN}, size ${GSAS2_NEW_PHASE_SIZE} µm), as GSAS-II starts them.${notUsed.length ? ` Not used: ${notUsed.join("; ")}.` : ""}`,
+    detail: [
+      `The file is a classic GSAS instrument file; its TOF profile is GSAS profile function ${n}${fn < 0 ? " with a tabulated profile" : ""}. It is read as GSAS-II reads it: ${listed(taken.map((t) => `${t.key} is the file's ${t.name}`))}, each the same function of d in both programs, used as read, negative values included: α = alpha/d, β = beta-0 + beta-1/d⁴, ${sigma}.`,
+      ...(instrument.length > 0 ? [`The file's ${listed(instrument.map((c) => `${c.name} = ${c.value}`))} ${instrument.length === 1 ? "is" : "are"} read and not used, as GSAS-II reads this file.`] : []),
+      ...(sample.length > 0 ? [`Its sample term${sample.length === 1 ? "" : "s"} (${sample.map((c) => c.name).join(", ")}) ${sample.length === 1 ? "is" : "are"} read and not used: the sample's rows here are GSAS-II's microstrain and size.`] : []),
+      "The peak is GSAS-II's time-of-flight function: two back-to-back exponentials convolved with a pseudo-Voigt.",
+      "These rows are the instrument's and stay held unless you free them; a profile step refines the sample's rows.",
+      `GSAS-II adds the sample's broadening to the instrument's, and a new phase in GSAS-II has Lorentzian microstrain ${GSAS2_NEW_PHASE_MUSTRAIN} (× 10⁻⁶) and size ${GSAS2_NEW_PHASE_SIZE} µm: the two sample rows start there, the peak GSAS-II calculates from this file for a new phase. Edit them if the calibration used other values.`,
+      "The Gaussian microstrain row starts at 0. It and σ₁² widen every peak in proportion to d alike, so the two are never free together: freeing one holds the other.",
+      PRM_GEOMETRY_SENTENCE,
+      ...(e.pdabc ? ["The tabulated profile (the PAB records) is not read."] : []),
+      ...(e.incidentSpectrum !== undefined ? [prmIncidentSentence(e.incidentSpectrum)] : []),
+      ...(e.otherProfileSets ? [PRM_OTHER_SETS_SENTENCE] : []),
     ].join(" "),
   };
 }

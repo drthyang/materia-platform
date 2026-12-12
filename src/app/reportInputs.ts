@@ -53,6 +53,8 @@ import type { Session } from "@/app/powderSession";
 import { APP_VERSION } from "@/app/constants";
 import { defaultInstrumentInUse } from "@/app/defaultInstruments";
 import { bankCoverage, holdNote, startingPointWarning } from "@/app/bankFollow";
+import { prmInstrumentBank } from "@/app/bankChoice";
+import type { InstrumentBank } from "@/parsers/instrument";
 import { minMax } from "@/core/math/extent";
 import { activeZeroAdpFixes, zeroAdpFixText, zeroAdpProposals, ZERO_ADP_BAYES } from "@/core/diagnostics/zeroAdp";
 import { zeroAdpFixLine, zeroAdpOpenLimitation } from "@/core/diagnostics/zeroAdpLines";
@@ -113,9 +115,9 @@ const capitalized = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1
  * in the parameter table: what a profile standard is measured against (round
  * 10, NAC against 11-BM's 2009 LaB₆ profile).
  */
-function instrumentProfileRow(instrument: InstrumentParameters, loaded: boolean): ReportRow[] {
-  // A TOF file that gives the profile: the Instrument card's own line on it (app/tofWidthNote.ts).
-  const file = loaded ? fileProfileNote(instrument, null) : null;
+function instrumentProfileRow(instrument: InstrumentParameters, loaded: boolean, prmBank: InstrumentBank | null = null): ReportRow[] {
+  // A TOF file that gives the profile: the Instrument card's own line on it (app/tofWidthNote.ts); of a classic GSAS .prm, with its bank.
+  const file = loaded ? fileProfileNote(instrument, prmBank) : null;
   if (file) return [{ label: "Instrument profile (file)", value: file.line }];
   if (!loaded || instrument.kind !== "constantWavelength" || instrument.u === undefined) return [];
   const g = `U ${instrument.u.toFixed(3)}, V ${(instrument.v ?? 0).toFixed(3)}, W ${(instrument.w ?? 0).toFixed(3)} (Gaussian FWHM², centideg²)`;
@@ -473,7 +475,7 @@ export function powderReportInput(o: {
     { label: "Instrument", value: instrumentLabel(o.instrument, o.instrumentLoaded) + (session.rawInstrument ? ` · file ${session.rawInstrument.name}` : "") },
     ...(defaultInstrument ? [{ label: "Instrument parameters", value: defaultInstrument.report }] : []),
     ...bankRow,
-    ...instrumentProfileRow(o.instrument, o.instrumentLoaded),
+    ...instrumentProfileRow(o.instrument, o.instrumentLoaded, prmInstrumentBank(session.rawInstrument, o.instrument)),
     { label: "Range", value: `${num(xmin, pattern.xUnit === "tof" ? 0 : 3)} – ${num(xmax, pattern.xUnit === "tof" ? 0 : 3)} ${unit} · ${pattern.points.length} points` },
     ...(o.fitRange ? [{ label: "Fit window", value: `${num(o.fitRange.min, 3)} – ${num(o.fitRange.max, 3)} (${o.xLabel}) · ${o.pointsInWindow} points` }] : []),
     { label: "Background", value: capitalized(backgroundLabel(session.powderProfile.backgroundType, session.backgroundTerms)) },

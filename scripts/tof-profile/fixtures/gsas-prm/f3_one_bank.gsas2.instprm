@@ -1,0 +1,22 @@
+#GSAS-II instrument parameter file; do not add/delete items!
+Type:PNT
+fltPath:63.183
+2-theta:90.0
+difC:22585.8
+difA:-2.5
+difB:0.0
+Zero:-1.2
+alpha:1.21
+beta-0:0.0418
+beta-1:0.00573
+beta-q:0.0
+sig-0:0.0
+sig-1:162.3
+sig-2:-3.9
+sig-q:0.0
+X:0.0
+Y:0.0
+Z:0.0
+Azimuth:12.5
+Bank:1
+InstrName:Synthetic TOF diffractometer (invented numbers)

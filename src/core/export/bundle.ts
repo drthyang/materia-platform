@@ -25,8 +25,9 @@ import { structureToCif, type CifRefinementMeta } from "@/core/export/cif";
 import { structureToPcr, type PcrExportOptions, type PcrPhase } from "@/core/export/fullprof";
 import {
   instrumentToInstprm, buildGpxScript, gsas2InstrumentValues, gsas2SampleTerms, patchInstprm, GSAS2_CW_NO_SAMPLE_TERMS,
-  type RefinedInstrumentProfile,
+  type RefinedInstrumentProfile, type TofBankGeometry,
 } from "@/core/export/gsas2";
+import { parseInstrumentFile, type InstrumentBank } from "@/parsers/instrument";
 import {
   powderDataXye, powderDataFullProf, singleCrystalHkl, singleCrystalInt, radiationWavelength, hklf4ScaleFactor,
 } from "@/core/export/data";
@@ -60,7 +61,7 @@ export interface BundleOptions {
    *  GSAS-II `.instprm`, the refined profile is patched into a copy of it
    *  (every other line kept) instead of regenerating from the lossy instrument
    *  model; the untouched original always ships alongside. */
-  readonly rawInstrument?: { readonly name: string; readonly text: string };
+  readonly rawInstrument?: { readonly name: string; readonly text: string; readonly bank?: number };
   /** A statement on the instrument file's origin for the README, when it is not the user's own (a default shipped with the app). */
   readonly instrumentNote?: string;
   /** The user's original data file (verbatim), shipped alongside the portable
@@ -128,6 +129,31 @@ function sessionBankOfInstprm(text: string, instrument: InstrumentParameters | u
     return { text: ["#GSAS-II instrument parameter file; do not add/delete items!", ...body].join("\n") + "\n", bank };
   }
   return undefined;
+}
+
+/**
+ * The geometry of the bank a classic GSAS TOF `.prm` gave the session: its
+ * 2θ, flight path and azimuth as GSAS-II reads them (parsers/instrument.ts).
+ * The bank is the one recorded with the file, else its only bank, else the
+ * one whose difC is the instrument's. Undefined for any other file.
+ */
+function prmBankGeometry(raw: BundleOptions["rawInstrument"], instrument: InstrumentParameters | undefined): TofBankGeometry | undefined {
+  if (!raw || instrument?.kind !== "tof" || !/^INS\b/m.test(raw.text)) return undefined;
+  let banks: readonly InstrumentBank[];
+  try {
+    banks = parseInstrumentFile(raw.text).banks.filter((b) => b.format === "prm" && b.parameters.kind === "tof");
+  } catch {
+    return undefined;
+  }
+  const sameDifC = (b: InstrumentBank): boolean => b.parameters.kind === "tof" && Math.abs(b.parameters.difC - instrument.difC) <= 1e-9 * Math.abs(instrument.difC);
+  const bank = (raw.bank !== undefined ? banks.find((b) => b.bank === raw.bank) : undefined) ?? (banks.length === 1 ? banks[0] : banks.find(sameDifC));
+  if (!bank) return undefined;
+  const e = bank.extras;
+  return {
+    ...(e.twoTheta !== undefined ? { twoTheta: e.twoTheta } : {}),
+    ...(e.flightPath !== undefined ? { flightPath: e.flightPath } : {}),
+    ...(e.azimuth !== undefined ? { azimuth: e.azimuth } : {}),
+  };
 }
 
 /** The detector-bank 2θ a GSAS-II `.instprm` declares (TOF), if any. */
@@ -387,7 +413,7 @@ export function fullprofBundle(structure: StructureModel, dataset: DiffractionDa
     const prof = opts.profile;
     let instrument = opts.instrument;
     if (instrument?.kind === "tof" && prof?.tof) instrument = { ...instrument, ...prof.tof };
-    const bank = instprmTwoTheta(opts.rawInstrument?.text);
+    const bank = instprmTwoTheta(opts.rawInstrument?.text) ?? prmBankGeometry(opts.rawInstrument, opts.instrument)?.twoTheta;
     const tofShape = pcrTofShape(prof, instrument) ?? tofShapeFromParams(opts.params, opts.instrument);
     const caglioti = prof?.caglioti
       ?? (prof?.peakWidth !== undefined ? { u: 0, v: 0, w: (prof.peakWidth * 100) ** 2 } : undefined);
@@ -545,7 +571,8 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
       }
     } else {
       instprmFile = `${name}.instprm`;
-      entries.push({ name: instprmFile, data: instrumentToInstprm(inst, mapped.values) });
+      // A classic GSAS .prm: the bank's angle, flight path and azimuth as the file gives them.
+      entries.push({ name: instprmFile, data: instrumentToInstprm(inst, mapped.values, prmBankGeometry(raw, opts.instrument)) });
       instprmMode = "generated";
       rawInstrName = addVerbatim(entries, raw, reserved);
     }

@@ -291,14 +291,201 @@ function looksLikeGsasPrm(text: string): boolean {
 }
 
 /**
- * Parse a classic GSAS `.prm`/`.inst` instrument file. `HTYPE`'s 2nd/3rd letters
+ * The banks of a classic GSAS `.prm`/`.inst` instrument file. A constant-
+ * wavelength file is one bank, read by parseGsasPrmCw as before. A time-of-
+ * flight file has one bank per `INS bb ICONS` record, each read as GSAS-II
+ * reads it (parseGsasPrmTofBank).
+ */
+function parseGsasPrmBanks(text: string): InstrumentBank[] {
+  const cw = parseGsasPrmCw(text);
+  if (cw) return [{ bank: null, parameters: cw, format: "prm", extras: {}, texts: new Map() }];
+  const records = prmRecords(text);
+  const numbers = [...records.keys()].filter((k) => k.slice(6, 12) === " ICONS" && /^\s*\d+$/.test(k.slice(4, 6))).map((k) => parseInt(k.slice(4, 6), 10));
+  const banks = [...new Set(numbers)].map((n) => parseGsasPrmTofBank(records, n)).filter((b): b is InstrumentBank => b !== null);
+  if (banks.length > 0) return banks;
+  // No ICONS record in GSAS's columns (a hand-edited file): its first ICONS line's difC, difA, Zero, as before.
+  const line = text.split(/\r\n|\r|\n/).find((l) => /^INS\b/.test(l) && l.includes("ICONS"));
+  const [difC, difA, zero] = line ? prmNumbers(line.slice(line.indexOf("ICONS") + 5)) : [];
+  if (difC === undefined || !Number.isFinite(difC)) throw new Error("GSAS .prm: TOF ICONS record has no difC");
+  const parameters: InstrumentParameters = { kind: "tof", difC, ...(difA !== undefined ? { difA } : {}), ...(zero !== undefined ? { zero } : {}) };
+  return [{ bank: null, parameters, format: "prm", extras: {}, texts: new Map() }];
+}
+
+/**
+ * The records of a classic GSAS file as GSAS-II reads them
+ * (`GSASIIscriptable.load_iprms`, `GSASIIdataGUI.ReadPowderIparm`): the first
+ * twelve characters of a line are its key, the rest its value; a key that
+ * comes twice keeps its last value; lines starting with `#` and lines that are
+ * not `INS` records are skipped.
+ */
+function prmRecords(text: string): Map<string, string> {
+  const records = new Map<string, string>();
+  for (const line of text.split(/\r\n|\r|\n/)) {
+    if (!line.startsWith("INS")) continue;
+    records.set(line.slice(0, 12), line.slice(12));
+  }
+  return records;
+}
+
+const prmNumbers = (s: string | undefined): number[] => (s ? s.trim().split(/\s+/).filter((t) => t !== "").map(Number) : []);
+
+/**
+ * The coefficients of each GSAS time-of-flight profile function, in the order
+ * the `PRCF` rows hold them, by the names the GSAS manual gives them (GSAS
+ * Technical Manual, 26 Sept 2004, "TOF profile functions" 1 to 5). Function 4
+ * goes on with the Stephens S_HKL terms of the phase's Laue class, and
+ * function 5 with the strain terms D11 … D23 when all six are there; those are
+ * named by their place.
+ */
+const GSAS_TOF_COEFFICIENTS: Readonly<Record<number, readonly string[]>> = {
+  1: ["alp-0", "alp-1", "bet-0", "bet-1", "sig-0", "sig-1", "sig-2", "s1ec", "s2ec", "rstr", "rsta", "rsca"],
+  2: ["alp-0", "alp-1", "beta", "switch", "sig-0", "sig-1", "sig-2", "gam-0", "gam-1", "gam-2", "stec", "ptec", "difc", "difa", "zero"],
+  3: ["alp", "bet-0", "bet-1", "sig-0", "sig-1", "sig-2", "gam-0", "gam-1", "gam-2", "g1ec", "g2ec", "gsf", "rstr", "rsta", "rsca", "L11", "L22", "L33", "L12", "L13", "L23"],
+  4: ["alp", "bet-0", "bet-1", "sig-1", "sig-2", "gam-2", "g2ec", "gsf", "rstr", "rsta", "rsca", "eta"],
+  5: ["alp", "bet-0", "bet-1", "sig-0", "sig-1", "sig-2", "gam-0", "gam-1", "gam-2", "g1ec", "g2ec", "gsf", "rstr", "rsta", "rsca"],
+};
+const GSAS_F5_STRAIN = ["D11", "D22", "D33", "D12", "D13", "D23"];
+
+/** The name of a function's coefficient (0-based place), or "coefficient N" past the named ones. */
+function gsasCoefficientName(fn: number, place: number, count: number): string {
+  const names = fn === 5 && count === 21 ? [...GSAS_TOF_COEFFICIENTS[5]!, ...GSAS_F5_STRAIN] : GSAS_TOF_COEFFICIENTS[fn] ?? [];
+  return names[place] ?? `coefficient ${place + 1}`;
+}
+
+type PrmTofTerm = "alpha" | "beta0" | "beta1" | "sig1" | "sig2";
+
+/**
+ * Where GSAS-II takes each profile term of a TOF bank from, by function:
+ * [PRCF row (1 or 2), place in the row (0-based)]
+ * (`GSASIIfiles.SetPowderInstParms`). Each term keeps its GSAS definition,
+ * which is GSAS-II's: alpha is the 1/d rise term (function 1's alp-1, the
+ * others' alp), beta-0 and beta-1 the decay, sig-1 and sig-2 the d² and d⁴
+ * Gaussian variance terms. Every other term of the bank is 0 in GSAS-II's
+ * reading: difB, beta-q, sig-0, sig-q, X, Y and Z. A function not here
+ * (2, the Ikeda–Carpenter function, and any number GSAS has none for) gives
+ * no profile term.
+ */
+const GSAS2_PRM_TOF_TERMS: Readonly<Record<number, Readonly<Partial<Record<PrmTofTerm, readonly [1 | 2, number]>>>>> = {
+  1: { alpha: [1, 1], beta0: [1, 2], beta1: [1, 3], sig1: [2, 1], sig2: [2, 2] },
+  3: { alpha: [1, 0], beta0: [1, 1], beta1: [1, 2], sig1: [2, 0], sig2: [2, 1] },
+  4: { alpha: [1, 0], beta0: [1, 1], beta1: [1, 2], sig1: [1, 3] },
+  5: { alpha: [1, 0], beta0: [1, 1], beta1: [1, 2], sig1: [2, 0], sig2: [2, 1] },
+};
+
+const PRM_TERM_KEY: Readonly<Record<PrmTofTerm, string>> = { alpha: "alpha", beta0: "beta-0", beta1: "beta-1", sig1: "sig-1", sig2: "sig-2" };
+
+/**
+ * The terms GSAS-II takes from a classic GSAS TOF `.prm` of this function
+ * (sign ignored): GSAS-II's key, and the GSAS name of the coefficient it is,
+ * in GSAS-II's order. Empty for a function it takes none from.
+ */
+export function gsasPrmTermsTaken(fn: number): readonly { readonly key: string; readonly name: string }[] {
+  const map = GSAS2_PRM_TOF_TERMS[Math.abs(fn)];
+  if (!map) return [];
+  return (Object.entries(map) as [PrmTofTerm, readonly [1 | 2, number]][]).map(([term, [row, place]]) => ({ key: PRM_TERM_KEY[term], name: gsasCoefficientName(Math.abs(fn), (row - 1) * 4 + place, 0) }));
+}
+
+/** The GSAS coefficient names that are instrument terms of the peak's width or shape (the others are the sample's). */
+export const GSAS_PRM_INSTRUMENT_NAMES: ReadonlySet<string> = new Set(["alp-0", "alp-1", "alp", "bet-0", "bet-1", "beta", "switch", "sig-0", "sig-1", "sig-2", "gam-0", "gam-1", "gam-2", "difc", "difa", "zero"]);
+
+/** GSAS-II's flight path from the source to the sample when a file has no FPATH1 record. */
+const GSAS2_DEFAULT_PRIMARY_PATH = 20;
+
+/**
+ * One bank of a classic GSAS time-of-flight `.prm`, read as GSAS-II reads it
+ * (`GSASIIfiles.SetPowderInstParms`):
+ *   ICONS   difC difA Zero (µs, Å; no difB in this record)
+ *   BNKPAR  the bank's distance and 2θ: fltPath = FPATH1 + distance (FPATH1
+ *           absent: 20 m, GSAS-II's), 2-theta
+ *   DETAZM  the azimuth
+ *   PRCF1 / PRCF11, PRCF12 (or the older PRCF / PRCF 1, PRCF 2): the first
+ *           profile set, its function number and coefficients, mapped by
+ *           GSAS2_PRM_TOF_TERMS; a negative number is the same function with
+ *           a tabulated profile (PAB records)
+ * The profile's terms are evaluated with GSAS-II's function (profileProgram
+ * "gsas"), as for a GSAS-II `.instprm`. The coefficients GSAS-II does not take
+ * are kept, by name, as read and not used; so are the other profile sets, the
+ * table and an incident-spectrum function. GSAS-II reads no bank that lacks
+ * BNKPAR; this reader reads it without the angle and the flight path.
+ */
+function parseGsasPrmTofBank(records: ReadonlyMap<string, string>, n: number): InstrumentBank | null {
+  const get = (name: string): string | undefined => records.get(`INS ${String(n).padStart(2)}${name}`);
+  const icons = prmNumbers(get(" ICONS"));
+  const [difC, difA, zero] = icons;
+  if (difC === undefined || !Number.isFinite(difC)) return null;
+  // The first profile set: GSAS-II looks for the older header first.
+  const older = get("PRCF  ") !== undefined;
+  const head = prmNumbers(older ? get("PRCF  ") : get("PRCF1 "));
+  const fn = head.length > 0 && Number.isInteger(head[0]) ? head[0]! : undefined;
+  const rows: number[][] = [];
+  for (let c = 1; c <= 9; c++) {
+    const row = get(older ? `PRCF ${c}` : `PRCF1${c}`);
+    if (row === undefined) break;
+    rows.push(prmNumbers(row));
+  }
+  const map = fn !== undefined ? GSAS2_PRM_TOF_TERMS[Math.abs(fn)] : undefined;
+  const terms: Partial<Record<PrmTofTerm, number>> = {};
+  const taken = new Set<number>();
+  const offset = (row: number): number => rows.slice(0, row - 1).reduce((s, r) => s + r.length, 0);
+  if (map) {
+    for (const [term, [row, place]] of Object.entries(map) as [PrmTofTerm, readonly [1 | 2, number]][]) {
+      const v = rows[row - 1]?.[place];
+      if (v === undefined || !Number.isFinite(v)) continue;
+      terms[term] = v;
+      taken.add(offset(row) + place);
+    }
+  }
+  const profile = map !== undefined && terms.alpha !== undefined && terms.beta0 !== undefined && terms.sig1 !== undefined;
+  const coefficients = rows.flat();
+  const unused = fn === undefined ? [] : coefficients.flatMap((value, i) => (profile && taken.has(i) ? [] : [{ name: gsasCoefficientName(Math.abs(fn), i, coefficients.length), value }]));
+  const bnkpar = prmNumbers(get("BNKPAR"));
+  const fpath = records.get("INS   FPATH1");
+  const primary = fpath !== undefined ? prmNumbers(fpath)[0] ?? 0 : GSAS2_DEFAULT_PRIMARY_PATH;
+  const azimuth = get("DETAZM") !== undefined ? prmNumbers(get("DETAZM"))[0] : undefined;
+  const ityp = prmNumbers(get("I ITYP"))[0];
+  let otherSets = 0;
+  for (let s = 2; s <= 9; s++) if (get(`PRCF${s} `) !== undefined) otherSets++;
+  const parameters: Extract<InstrumentParameters, { kind: "tof" }> = {
+    kind: "tof",
+    difC,
+    ...(difA !== undefined ? { difA } : {}),
+    ...(zero !== undefined ? { zero } : {}),
+    ...(profile ? { ...terms, profileProgram: "gsas" as const } : {}),
+  };
+  const htype = records.get("INS   HTYPE ")?.trim().slice(0, 3).toUpperCase();
+  const texts = new Map<string, string>();
+  for (const [key, value] of records) {
+    const global = key.slice(4, 6) === "  ";
+    if (global || key.slice(4, 6).trim() === String(n)) texts.set(key.slice(6).trim(), value.trim());
+  }
+  return {
+    bank: n,
+    parameters,
+    ...(htype ? { type: htype } : {}),
+    format: "prm",
+    extras: {
+      ...(bnkpar.length >= 2 ? { twoTheta: bnkpar[1]!, flightPath: primary + bnkpar[0]! } : {}),
+      ...(azimuth !== undefined && Number.isFinite(azimuth) ? { azimuth } : {}),
+      ...(fn !== undefined ? { gsasFunction: fn } : {}),
+      ...(unused.length > 0 ? { gsasUnused: unused } : {}),
+      ...(fn !== undefined && fn < 0 ? { pdabc: true as const } : {}),
+      ...(ityp === 1 || ityp === 2 || ityp === 4 ? { incidentSpectrum: ityp } : {}),
+      ...(otherSets > 0 ? { otherProfileSets: otherSets } : {}),
+    },
+    texts,
+  };
+}
+
+/**
+ * A classic GSAS `.prm`/`.inst` constant-wavelength file, or null for a
+ * time-of-flight one. `HTYPE`'s 2nd/3rd letters
  * give the radiation (N/X) and CW-vs-TOF (C/T); `ICONS` carries the wavelength +
  * zero (CW) or difC/difA/Zero (TOF). For CW the Gaussian profile terms GU,GV,GW —
  * the first three coefficients of the first `PRCF` row, already in GSAS
  * centidegrees² (this app's convention, so no scaling) — seed the Caglioti U,V,W.
  * GSAS's CW zero is in centidegrees; this app's CW zero is in degrees (÷100).
  */
-function parseGsasPrm(text: string): InstrumentParameters {
+function parseGsasPrmCw(text: string): InstrumentParameters | null {
   const lines = text.split(/\r?\n/);
   // Text after a named field on its `INS …` record (fixed columns, so slice by
   // the keyword rather than tokenising the bank/flag columns before it).
@@ -332,16 +519,7 @@ function parseGsasPrm(text: string): InstrumentParameters {
   // in the hundreds–thousands, a wavelength is < ~10 Å).
   const isTof = htype ? htype[2] === "T" : icons.length > 0 && (icons[0] ?? 0) > 50;
 
-  if (isTof) {
-    const [difC, difA, zero] = icons;
-    if (difC === undefined) throw new Error("GSAS .prm: TOF ICONS record has no difC");
-    return {
-      kind: "tof",
-      difC,
-      ...(difA ? { difA } : {}),
-      ...(zero !== undefined ? { zero } : {}),
-    };
-  }
+  if (isTof) return null;
 
   const lam1 = icons[0];
   if (lam1 === undefined || lam1 <= 0) throw new Error("GSAS .prm: CW ICONS record has no wavelength");
@@ -521,13 +699,23 @@ export interface InstrumentFileExtras {
   readonly thermal?: string;
   /** A FullProf `.irf`: how its calibration line was read (keyword, order, why). */
   readonly reading?: string;
+  /** A classic GSAS `.prm` (TOF): the number of the bank's first profile set's function (PRCF1); negative: tabulated. */
+  readonly gsasFunction?: number;
+  /** A classic GSAS `.prm` (TOF): that set's coefficients the profile does not take, by the GSAS manual's names, in file order. */
+  readonly gsasUnused?: readonly { readonly name: string; readonly value: number }[];
+  /** A classic GSAS `.prm` (TOF): the incident-spectrum function (ITYP 1, 2 or 4), which GSAS-II divides the data by on import; not applied here. */
+  readonly incidentSpectrum?: number;
+  /** A classic GSAS `.prm` (TOF): how many profile sets follow the first (PRCF2 …); not read. */
+  readonly otherProfileSets?: number;
 }
 
 /** One bank of an instrument file. */
 export interface InstrumentBank {
   /**
    * The bank number: the `#Bank N:` header's, else the file's own `Bank`
-   * value, else null (a file that names none; also a `.prm` or an `.irf`).
+   * value; a classic GSAS TOF `.prm`'s, from its `INS bb` records; else null
+   * (a file that names none; also a constant-wavelength `.prm`, and an `.irf`
+   * unless its comments number every bank).
    */
   readonly bank: number | null;
   /** The instrument as the app uses it. */
@@ -538,7 +726,7 @@ export interface InstrumentBank {
   readonly type?: string;
   /** Values read and kept, not used in the calculation. */
   readonly extras: InstrumentFileExtras;
-  /** Every `key:value` of the bank as the file writes it (a GSAS-II `.instprm` only). */
+  /** Every `key:value` of the bank as the file writes it (a GSAS-II `.instprm`); a classic GSAS TOF `.prm`'s records of the bank and of the whole file, by record name (`ICONS`, `PRCF11`, `HTYPE`, …). */
   readonly texts: ReadonlyMap<string, string>;
 }
 
@@ -558,7 +746,7 @@ export function parseInstrumentFile(text: string): InstrumentFile {
     if (tof.length > 0) return { banks: tof.map((b) => ({ ...b, parameters: named(b.parameters) })) };
     return { banks: [{ bank: null, parameters: named(parseFullProfIrf(text)), format: "irf", extras: {}, texts: new Map() }] };
   }
-  if (looksLikeGsasPrm(text)) return { banks: [{ bank: null, parameters: named(parseGsasPrm(text)), format: "prm", extras: {}, texts: new Map() }] };
+  if (looksLikeGsasPrm(text)) return { banks: parseGsasPrmBanks(text).map((b) => ({ ...b, parameters: named(b.parameters) })) };
   const banks: InstrumentBank[] = [];
   for (const block of readBlocks(text)) {
     const parameters = blockParameters(block);

@@ -21,6 +21,7 @@ import type { RidingOptions } from "@/core/crystal/riding";
 import type { ExtinctionModel, OmittedMeasurement, PdfPattern, PowderPattern, ResolutionRange, ShelxWeighting, SingleCrystalDataset, SingleCrystalReflection, TwinLaw } from "@/core/diffraction/types";
 import type { MergeStatistics } from "@/core/diffraction/merge";
 import type { InstrumentConstants, InstrumentParameters } from "@/core/diffraction/instrument";
+import type { InstrumentBank } from "@/parsers/instrument";
 import type { LinearRestraint, ParameterBinding, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import type { EqualTieUpdate } from "@/core/refinement/constraints";
 import type { ZeroAdpChoice, ZeroAdpFix, ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
@@ -53,6 +54,12 @@ export interface PowderLiveState {
   readonly result: RefinementResult | null;
   /** The loaded instrument, or null when the page runs on the default one. */
   readonly instrument: InstrumentParameters | null;
+  /**
+   * The bank of the classic GSAS `.prm` the instrument was read from
+   * (app/bankChoice.ts: prmInstrumentBank), so that get_state's profile line
+   * says what the Instrument card says of it; absent for any other file.
+   */
+  readonly instrumentPrmBank?: InstrumentBank;
   /** The fit window on the pattern's own axis; null = the whole pattern. */
   readonly fitRange: { readonly min: number; readonly max: number } | null;
   /** The pattern's full extent on its own axis. */

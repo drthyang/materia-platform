@@ -677,7 +677,7 @@ function fileWidthView(s: PowderLiveState): Record<string, unknown> {
  */
 function fileProfileView(s: PowderLiveState): Record<string, unknown> {
   const rows = tofFileRows(s.parameters);
-  const note = s.instrument ? fileProfileNote(s.instrument, null) : null;
+  const note = s.instrument ? fileProfileNote(s.instrument, s.instrumentPrmBank ?? null) : null;
   if (!rows) return {};
   return {
     profile: {

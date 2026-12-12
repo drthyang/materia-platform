@@ -9,6 +9,12 @@ release fixes bugs.
 
 ### Added
 
+- **Classic GSAS `.prm` time-of-flight files read as GSAS-II reads them.**
+  Every bank, chosen as an `.instprm`'s; the profile of functions 1, 3, 4 and 5
+  held and evaluated with GSAS-II's function; the bank's 2θ and flight path;
+  the coefficients GSAS-II does not take, function 2 (Ikeda–Carpenter) among
+  them, named as read and not used.
+
 - **Apply all on the ⚠ B at its lower bound notice.** With two or more B's
   on their bound, one button in the notice's head applies each one's first
   option: the one marked preferred, otherwise option 1 (on GaTa₄Se₈, B(Ga1)

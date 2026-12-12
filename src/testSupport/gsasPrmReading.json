@@ -1,0 +1,420 @@
+{
+ "provenance": {
+  "what": "GSAS-II's own reading of each synthetic classic GSAS .prm in scripts/tof-profile/fixtures/gsas-prm (invented numbers)",
+  "gsas2": "GSAS-II v5.11.0 (tag 5849; checkout 46b3d7b 2026-11-14)",
+  "call": "GSASIIscriptable.load_iprms(path, reader, bank) -> GSASIIfiles.SetPowderInstParms; bank=None for a one-bank file, else 1..N; the reader's powderentry[2] = 1, instdict = {}",
+  "command": "PYTHONDONTWRITEBYTECODE=1 <GSAS-II env>/bin/python -I g2_reading_json.py scripts/tof-profile/fixtures/gsas-prm src/testSupport/gsasPrmReading.json (a scratch script kept outside the repository)",
+  "date": "2026-12-12"
+ },
+ "files": {
+  "f1_old_layout.prm": {
+   "1": {
+    "read": true,
+    "inst": {
+     "Type": "PNT",
+     "fltPath": 62.615,
+     "2-theta": 150.0,
+     "difC": 6106.25,
+     "difA": 1.75,
+     "difB": 0.0,
+     "Zero": -3.4,
+     "alpha": 1.05,
+     "beta-0": 0.0352,
+     "beta-1": 0.00811,
+     "beta-q": 0.0,
+     "sig-0": 0.0,
+     "sig-1": 141.7,
+     "sig-2": 2.3,
+     "sig-q": 0.0,
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0,
+     "Azimuth": 7.5,
+     "Bank": 1.0
+    },
+    "sampleAzimuth": 7.5
+   }
+  },
+  "f1_one_bank.prm": {
+   "1": {
+    "read": true,
+    "inst": {
+     "Type": "PNT",
+     "fltPath": 62.615,
+     "2-theta": 150.0,
+     "difC": 6106.25,
+     "difA": 1.75,
+     "difB": 0.0,
+     "Zero": -3.4,
+     "alpha": 1.05,
+     "beta-0": 0.0352,
+     "beta-1": 0.00811,
+     "beta-q": 0.0,
+     "sig-0": 0.0,
+     "sig-1": 141.7,
+     "sig-2": 2.3,
+     "sig-q": 0.0,
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0,
+     "Azimuth": 0.0,
+     "Bank": 1.0
+    },
+    "sampleAzimuth": 7.5
+   }
+  },
+  "f2_old_layout.prm": {
+   "1": {
+    "read": true,
+    "inst": {
+     "Type": "PNT",
+     "fltPath": 63.183,
+     "2-theta": 90.0,
+     "difC": 22585.8,
+     "difA": -2.5,
+     "difB": 0.0,
+     "Zero": -1.2,
+     "alpha": 0.05,
+     "beta-0": 0.0,
+     "beta-1": 1.1111111111111112,
+     "beta-q": 0.0,
+     "sig-0": 0.0,
+     "sig-1": 0.05,
+     "sig-2": 0.0,
+     "sig-q": 0.0,
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0,
+     "Azimuth": 0.0,
+     "Bank": 1.0
+    },
+    "sampleAzimuth": 0.0,
+    "warning": "***WARNING gsas profile function #2 does not give valid GSAS-II diffractometer/profile coefficients *** you should request GSAS-II instparm file from Instrument responsible"
+   }
+  },
+  "f2_one_bank.prm": {
+   "1": {
+    "read": true,
+    "inst": {
+     "Type": "PNT",
+     "fltPath": 63.183,
+     "2-theta": 90.0,
+     "difC": 22585.8,
+     "difA": -2.5,
+     "difB": 0.0,
+     "Zero": -1.2,
+     "Bank": 1.0
+    },
+    "sampleAzimuth": 0.0
+   }
+  },
+  "f3_incident.prm": {
+   "1": {
+    "read": true,
+    "inst": {
+     "Type": "PNT",
+     "fltPath": 63.183,
+     "2-theta": 90.0,
+     "difC": 22585.8,
+     "difA": -2.5,
+     "difB": 0.0,
+     "Zero": -1.2,
+     "alpha": 1.21,
+     "beta-0": 0.0418,
+     "beta-1": 0.00573,
+     "beta-q": 0.0,
+     "sig-0": 0.0,
+     "sig-1": 162.3,
+     "sig-2": -3.9,
+     "sig-q": 0.0,
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0,
+     "Azimuth": 0.0,
+     "Bank": 1.0
+    },
+    "itype": "Exponential",
+    "sampleAzimuth": 0.0
+   }
+  },
+  "f3_no_bnkpar.prm": {
+   "1": {
+    "read": false
+   }
+  },
+  "f3_no_fpath.prm": {
+   "1": {
+    "read": true,
+    "inst": {
+     "Type": "PNT",
+     "fltPath": 23.183,
+     "2-theta": 90.0,
+     "difC": 22585.8,
+     "difA": -2.5,
+     "difB": 0.0,
+     "Zero": -1.2,
+     "alpha": 1.21,
+     "beta-0": 0.0418,
+     "beta-1": 0.00573,
+     "beta-q": 0.0,
+     "sig-0": 0.0,
+     "sig-1": 162.3,
+     "sig-2": -3.9,
+     "sig-q": 0.0,
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0,
+     "Azimuth": 0.0,
+     "Bank": 1.0
+    },
+    "sampleAzimuth": 0.0
+   }
+  },
+  "f3_old_layout.prm": {
+   "1": {
+    "read": true,
+    "inst": {
+     "Type": "PNT",
+     "fltPath": 63.183,
+     "2-theta": 90.0,
+     "difC": 22585.8,
+     "difA": -2.5,
+     "difB": 0.0,
+     "Zero": -1.2,
+     "alpha": 1.21,
+     "beta-0": 0.0418,
+     "beta-1": 0.00573,
+     "beta-q": 0.0,
+     "sig-0": 0.0,
+     "sig-1": 162.3,
+     "sig-2": -3.9,
+     "sig-q": 0.0,
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0,
+     "Azimuth": 0.0,
+     "Bank": 1.0
+    },
+    "sampleAzimuth": 0.0
+   }
+  },
+  "f3_one_bank.prm": {
+   "1": {
+    "read": true,
+    "inst": {
+     "Type": "PNT",
+     "fltPath": 63.183,
+     "2-theta": 90.0,
+     "difC": 22585.8,
+     "difA": -2.5,
+     "difB": 0.0,
+     "Zero": -1.2,
+     "alpha": 1.21,
+     "beta-0": 0.0418,
+     "beta-1": 0.00573,
+     "beta-q": 0.0,
+     "sig-0": 0.0,
+     "sig-1": 162.3,
+     "sig-2": -3.9,
+     "sig-q": 0.0,
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0,
+     "Azimuth": 12.5,
+     "Bank": 1.0
+    },
+    "sampleAzimuth": 12.5
+   }
+  },
+  "f4_one_bank.prm": {
+   "1": {
+    "read": true,
+    "inst": {
+     "Type": "PNT",
+     "fltPath": 61.051,
+     "2-theta": 63.0,
+     "difC": 9132.41,
+     "difA": -0.85,
+     "difB": 0.0,
+     "Zero": 4.1,
+     "alpha": 0.98,
+     "beta-0": 0.0391,
+     "beta-1": 0.00402,
+     "beta-q": 0.0,
+     "sig-0": 0.0,
+     "sig-1": 155.2,
+     "sig-2": 0.0,
+     "sig-q": 0.0,
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0,
+     "Azimuth": 0.0,
+     "Bank": 1.0
+    },
+    "sampleAzimuth": 0.0
+   }
+  },
+  "f5_one_bank.prm": {
+   "1": {
+    "read": true,
+    "inst": {
+     "Type": "PNT",
+     "fltPath": 62.44,
+     "2-theta": 122.0,
+     "difC": 18911.03,
+     "difA": 0.42,
+     "difB": 0.0,
+     "Zero": 2.2,
+     "alpha": 1.13,
+     "beta-0": 0.0444,
+     "beta-1": 0.00611,
+     "beta-q": 0.0,
+     "sig-0": 0.0,
+     "sig-1": 171.9,
+     "sig-2": 1.8,
+     "sig-q": 0.0,
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0,
+     "Azimuth": 0.0,
+     "Bank": 1.0
+    },
+    "sampleAzimuth": 0.0
+   }
+  },
+  "fm3_table.prm": {
+   "1": {
+    "read": true,
+    "inst": {
+     "Type": "PNT",
+     "fltPath": 63.183,
+     "2-theta": 90.0,
+     "difC": 22585.8,
+     "difA": -2.5,
+     "difB": 0.0,
+     "Zero": -1.2,
+     "alpha": 1.21,
+     "beta-0": 0.0418,
+     "beta-1": 0.00573,
+     "beta-q": 0.0,
+     "sig-0": 0.0,
+     "sig-1": 162.3,
+     "sig-2": -3.9,
+     "sig-q": 0.0,
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0,
+     "Azimuth": 0.0,
+     "Bank": 1.0
+    },
+    "pdabc": [
+     [
+      0.5,
+      0.0,
+      2.1,
+      11292.96
+     ],
+     [
+      1.0,
+      0.0,
+      1.2,
+      22585.844999999998
+     ],
+     [
+      2.0,
+      0.0,
+      0.7,
+      45171.64
+     ],
+     [
+      4.0,
+      0.0,
+      0.4,
+      90343.239
+     ]
+    ],
+    "sampleAzimuth": 0.0
+   }
+  },
+  "three_banks.prm": {
+   "1": {
+    "read": true,
+    "inst": {
+     "Type": "PNT",
+     "fltPath": 63.183,
+     "2-theta": 90.0,
+     "difC": 22585.8,
+     "difA": -2.5,
+     "difB": 0.0,
+     "Zero": -1.2,
+     "alpha": 1.21,
+     "beta-0": 0.0418,
+     "beta-1": 0.00573,
+     "beta-q": 0.0,
+     "sig-0": 0.0,
+     "sig-1": 162.3,
+     "sig-2": -3.9,
+     "sig-q": 0.0,
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0,
+     "Azimuth": 0.0,
+     "Bank": 1.0
+    },
+    "sampleAzimuth": 0.0
+   },
+   "2": {
+    "read": true,
+    "inst": {
+     "Type": "PNT",
+     "fltPath": 62.615,
+     "2-theta": 150.0,
+     "difC": 6106.25,
+     "difA": 1.75,
+     "difB": 0.0,
+     "Zero": -3.4,
+     "alpha": 1.05,
+     "beta-0": 0.0352,
+     "beta-1": 0.00811,
+     "beta-q": 0.0,
+     "sig-0": 0.0,
+     "sig-1": 141.7,
+     "sig-2": 2.3,
+     "sig-q": 0.0,
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0,
+     "Azimuth": 0.0,
+     "Bank": 1.0
+    },
+    "sampleAzimuth": 0.0
+   },
+   "3": {
+    "read": true,
+    "inst": {
+     "Type": "PNT",
+     "fltPath": 61.051,
+     "2-theta": 63.0,
+     "difC": 9132.41,
+     "difA": -0.85,
+     "difB": 0.0,
+     "Zero": 4.1,
+     "alpha": 0.98,
+     "beta-0": 0.0391,
+     "beta-1": 0.00402,
+     "beta-q": 0.0,
+     "sig-0": 0.0,
+     "sig-1": 155.2,
+     "sig-2": 0.0,
+     "sig-q": 0.0,
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0,
+     "Azimuth": 0.0,
+     "Bank": 1.0
+    },
+    "sampleAzimuth": 0.0
+   }
+  }
+ }
+}
