@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { build_pdf_model, fit_two_phase_correlation_length, parse_pdf_data, parse_structure } from "@/mcp/tools";
 import type { RefinementParameter } from "@/core/refinement/types";
-import { buildJointTwoPhaseProblem, droppedDirectionWarnings, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type JointTwoPhaseOptions } from "./pdfTwoPhaseJoint";
+import { buildJointTwoPhaseProblem, droppedDirectionWarnings, jointFromTwoStarts, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type JointTwoPhaseOptions } from "./pdfTwoPhaseJoint";
 import { B2_P4MM_CIF } from "@/testSupport/xiBenchmark";
 
 const text = readFileSync(new URL("./fixtures/xi-benchmark/xi10_clean.gr", import.meta.url), "utf8");
@@ -281,6 +281,40 @@ describe("the warnings on the directions the final covariance dropped", () => {
     expect(w[0]).toMatch(/The length and the amplitude a are not in that direction/);
     expect(droppedDirectionWarnings("exp", [apart, { [L]: 1 }, { cell_a: 0.7, cell_c: -0.7, [L]: 0.01 }], label)).toHaveLength(3);
     expect(droppedDirectionWarnings("exp", [], label)).toEqual([]);
+  });
+});
+
+describe("one form's joint fit from two starts (the length given and twice it)", () => {
+  /** A fit as a start returns it: only the fields the choice reads matter here. */
+  const at = (length: number, rw: number, esd = 0.1): JointTwoPhaseFit => ({
+    form: "exp", length, esd, esdUnscaled: esd, determined: true, interval: { lo: length - esd, hi: length + esd }, interval95: { lo: length - 1.96 * esd, hi: length + 1.96 * esd },
+    amplitude: 1, amplitudeEsd: 0.01, scale: 1, rw, status: "converged", iterations: 5, average: {}, points: 100, independent: 50, warnings: [],
+  });
+
+  it("keeps the lower Rw, and says when the two ends disagree", () => {
+    expect(jointFromTwoStarts((l) => (l === 3 ? at(4, 0.06) : at(4.05, 0.05)), 3).length).toBe(4.05);
+    expect(jointFromTwoStarts((l) => (l === 3 ? at(4, 0.05) : at(4.05, 0.06)), 3).warnings).toEqual([]);
+    const apart = jointFromTwoStarts((l) => (l === 3 ? at(4, 0.05) : at(9, 0.06)), 3);
+    expect(apart.length).toBe(4);
+    expect(apart.warnings.at(-1)).toMatch(/depends on its start: from 3 and 6 Å it ended at 4 and 9 Å \(the lower Rw is kept\)/);
+  });
+
+  it("a finite Rw beats a non-finite one, whichever start gave it", () => {
+    expect(jointFromTwoStarts((l) => (l === 3 ? at(4, NaN) : at(4.05, 0.05)), 3).length).toBe(4.05);
+    expect(jointFromTwoStarts((l) => (l === 3 ? at(4, 0.05) : at(4.05, NaN)), 3).length).toBe(4);
+    expect(jointFromTwoStarts((l) => (l === 3 ? at(4, Infinity) : at(4.05, 0.05)), 3).length).toBe(4.05);
+  });
+
+  it("one start's failure leaves the other's result, with a warning that names the failed start; both failing throws", () => {
+    const calls: number[] = [];
+    const firstThrows = jointFromTwoStarts((l) => { calls.push(l); if (l === 3) throw new Error("engine failed"); return at(4.05, 0.05); }, 3);
+    expect(calls).toEqual([3, 6]);
+    expect(firstThrows.length).toBe(4.05);
+    expect(firstThrows.warnings.at(-1)).toBe("The joint fit from 3 Å failed (engine failed); the fit from 6 Å is kept.");
+    const secondThrows = jointFromTwoStarts((l) => { if (l === 6) throw new Error("engine failed"); return at(4, 0.05); }, 3);
+    expect(secondThrows.length).toBe(4);
+    expect(secondThrows.warnings.at(-1)).toBe("The joint fit from 6 Å failed (engine failed); the fit from 3 Å is kept.");
+    expect(() => jointFromTwoStarts((l) => { throw new Error(`engine failed at ${l}`); }, 3)).toThrow("engine failed at 3");
   });
 });
 

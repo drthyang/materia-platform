@@ -410,3 +410,40 @@ export function jointTwoPhaseFit(avg: TwoPhaseAverageModel, local: TwoPhaseLocal
     warnings,
   };
 }
+
+/** A length as the two-start warnings write it (three decimals, trailing zeros dropped). */
+const fmtR = (x: number): string => String(+x.toFixed(3));
+
+/**
+ * One form's joint fit from two starts: the length given and twice it (the two-step's length and twice it, as
+ * the MCP tool and the page run it). Each start is run on its own: one that throws leaves the other's result,
+ * with a warning that names the failed start (both throwing rethrows the first's error). Of two results the
+ * lower Rw is kept, a finite Rw before a non-finite one; ends that disagree by more than two combined esds or
+ * 5 % add a warning (the fit has more than one minimum near its start).
+ */
+export function jointFromTwoStarts(fit: (length: number) => JointTwoPhaseFit, length0: number): JointTwoPhaseFit {
+  const lengths = [length0, 2 * length0] as const;
+  const tried = lengths.map((length) => {
+    try {
+      return { length, fit: fit(length) };
+    } catch (e) {
+      return { length, error: e };
+    }
+  });
+  const ok = tried.filter((t): t is { length: number; fit: JointTwoPhaseFit } => "fit" in t);
+  if (ok.length === 0) throw tried[0]!.error;
+  if (ok.length === 1) {
+    const failed = tried.find((t) => !("fit" in t))! as { length: number; error: unknown };
+    const why = failed.error instanceof Error ? failed.error.message : String(failed.error);
+    const kept = ok[0]!;
+    return { ...kept.fit, warnings: [...kept.fit.warnings, `The joint fit from ${fmtR(failed.length)} Å failed (${why}); the fit from ${fmtR(kept.length)} Å is kept.`] };
+  }
+  const [a, b] = [ok[0]!.fit, ok[1]!.fit];
+  const best = Number.isFinite(b.rw) && (!Number.isFinite(a.rw) || b.rw < a.rw) ? b : a;
+  const spread = Math.abs(a.length - b.length);
+  const tolerance = Math.max(2 * Math.hypot(Number.isFinite(a.esd) ? a.esd : 0, Number.isFinite(b.esd) ? b.esd : 0), 0.05 * best.length);
+  if (!(spread <= tolerance)) {
+    return { ...best, warnings: [...best.warnings, `The joint fit depends on its start: from ${fmtR(length0)} and ${fmtR(2 * length0)} Å it ended at ${fmtR(a.length)} and ${fmtR(b.length)} Å (the lower Rw is kept). The local model may match the data poorly; read ξ with care.`] };
+  }
+  return best;
+}
