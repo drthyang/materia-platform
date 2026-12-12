@@ -39,7 +39,7 @@ const SAME_ATOM = 0.5;
  */
 export type BondStretch = (characters: readonly number[], H: readonly number[]) => number | null;
 
-interface Frame {
+export interface Frame {
   readonly N: number;
   readonly perm: Int32Array;
   /** Each element's rotation in Cartesian axes, row-major. */
@@ -82,7 +82,8 @@ const cart = (M: Mat3, x: Vec3): Vec3 => [
   M[2][0] * x[0] + M[2][1] * x[1] + M[2][2] * x[2],
 ];
 
-function frameOf(parent: StructureModel, group: FactorGroup): Frame {
+/** The bonds of the bound's cell and the actions on them (exported for the neighbour-search test). */
+export function frameOf(parent: StructureModel, group: FactorGroup): Frame {
   const cell = coreCell(parent, group);
   const N = cell.positions.length;
   const perm = atomAction(group, cell);
