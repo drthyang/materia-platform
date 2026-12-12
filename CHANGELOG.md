@@ -228,6 +228,20 @@ release fixes bugs.
 
 ### Fixed
 
+- **An image more than four cells away has a site-symmetry code its readers
+  can use (THY-129).** A CIF's code "k_lmn" holds a translation of −5 … +4
+  cells as one digit each. An atom listed cells away from its neighbour
+  overflowed it ("1_1155"):
+  - a metal's centroid angles and the hydrogen bonds threw;
+  - covalentBonds took such a bond for one within the asymmetric unit, and
+    found rings that are not there (five in a benzene listed three cells up
+    in P-1).
+
+  Beyond −5 … +4, the code now writes each translation + 5 in full
+  ("1_11_5_5"). Every reader takes both forms, and refuses anything else
+  rather than read it as the atom as listed. Codes within −5 … +4 are
+  unchanged.
+
 - **The geometry tools find every neighbour in a short or skewed cell.** Bond
   lengths, coordination shells and bond-valence sums searched ±1 cell around
   positions wrapped into the cell. That is enough only while the cutoff spans

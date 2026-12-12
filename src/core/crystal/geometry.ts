@@ -319,7 +319,8 @@ export interface CentroidContact {
  * The planar five- and six-membered rings of a molecular structure: cycles of
  * non-hydrogen atoms bonded within the asymmetric unit as listed, kept when
  * no atom lies more than 0.1 Å from their least-squares plane (an aromatic
- * ring, a Cp; not a cyclohexane chair or a cage).
+ * ring, a Cp; not a cyclohexane chair or a cage). A ring whose atoms are
+ * listed in different cells, closed only through an image, is not found.
  */
 export function planarRings(model: StructureModel): Ring[] {
   const index = new Map(model.sites.map((site, i) => [site.label, i]));
