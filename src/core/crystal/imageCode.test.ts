@@ -75,6 +75,18 @@ describe("imageCode and parseImageCode: any translation round-trips", () => {
       expect(inverseImage(structure([5, 5, 5, 90, 90, 90], P1, [["A", "Fe", 0, 0, 0]]), bad), bad).toBeUndefined();
     }
   });
+  it("refuses a translation past the safe integers, rather than read Infinity or a rounded number", () => {
+    // 310 nines overflow to Infinity; 2^53 + 1 cannot be held exactly.
+    expect(parseImageCode!(`1_${"9".repeat(310)}_5_5`)).toBeNull();
+    expect(parseImageCode!(`1_5_5_-${"9".repeat(310)}`)).toBeNull();
+    expect(parseImageCode!("1_9007199254740998_5_5")).toBeNull();
+    expect(parseImageCode!(`${"9".repeat(20)}_555`)).toBeNull();
+    // The largest translations a code can hold still round-trip exactly.
+    const big = Number.MAX_SAFE_INTEGER - 5;
+    expect(parseImageCode!(imageCode!(0, [big, -big, 0]))).toEqual({ op: 0, n: [big, -big, 0] });
+    // Past them, a code is written but not read back as some other translation.
+    expect(parseImageCode!(imageCode!(0, [9007199254740990, 0, 0]))).toBeNull();
+  });
   it("inverseImage inverts a code with any translation", () => {
     const model = structure([5, 6, 7, 90, 100, 90], ["x,y,z", "-x,y+1/2,-z+1/2", "-x,-y,-z", "x,-y+1/2,z+1/2"], [["A", "Fe", 0.1, 0.2, 0.3]]);
     for (let op = 0; op < 4; op++) {
@@ -114,8 +126,10 @@ describe("centroid contacts and their angles with a metal cells from its rings (
     expect(() => ringGeometryLines(model)).not.toThrow();
   });
   it("a contact whose code cannot be read gives no angle rather than a wrong one or a throw", () => {
-    const contacts = centroidContacts(model, rings).map((c, i) => (i === 0 ? { ...c, image: "1_5x5" } : c));
-    expect(metalCentroidAngles(model, rings, contacts)).toEqual([]);
+    for (const bad of ["1_5x5", `1_${"9".repeat(310)}_5_5`]) {
+      const contacts = centroidContacts(model, rings).map((c, i) => (i === 0 ? { ...c, image: bad } : c));
+      expect(metalCentroidAngles(model, rings, contacts), bad.slice(0, 12)).toEqual([]);
+    }
   });
 });
 
