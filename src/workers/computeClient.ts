@@ -20,6 +20,7 @@ import type {
   RefineMagneticRequest,
   RefineMpdfRequest,
   RefinePdfRequest,
+  RefinePdfTwoPhaseRequest,
   RefinePowderRequest,
   RefineSingleCrystalRequest,
   WorkerMessage,
@@ -40,6 +41,8 @@ import { stagesFromKindGroups } from "@/core/workflow/structureRefinement";
 import { refineMultiStart, type MultiStartOptions, type MultiStartResult } from "@/core/refinement/multiStart";
 import type { SequentialOptions, SequentialResult } from "@/core/refinement/sequential";
 import type { BoxcarWindow } from "@/core/workflow/pdfBoxcar";
+import type { JointTwoPhaseFit } from "@/core/workflow/pdfTwoPhaseJoint";
+import { runTwoPhaseJoint } from "@/workers/runTwoPhase";
 import {
   samplePosterior,
   samplePosteriorParallel,
@@ -382,6 +385,26 @@ export class ComputeClient {
     return new Promise<LeBailPrefitResult>((resolve, reject) => {
       this.pending.set(full.requestId, (response) => {
         if (response.ok && "leBail" in response) resolve(response.leBail);
+        else reject(new Error(response.ok ? "unexpected response" : response.error));
+      });
+      worker.postMessage(full);
+    });
+  }
+
+  /**
+   * The joint two-phase ξ fit (core/workflow/pdfTwoPhaseJoint) off the main
+   * thread: the forms asked, one after the other, in one worker. Not on the
+   * evaluator pool yet: a fit takes about a minute on a small cell. Cancel
+   * rejects it with CANCELLED. Runs in this thread only when no worker exists
+   * (node/tests).
+   */
+  refinePdfTwoPhase(req: Omit<RefinePdfTwoPhaseRequest, "requestId" | "type">): Promise<JointTwoPhaseFit[]> {
+    const worker = this.ensureWorker();
+    const full: RefinePdfTwoPhaseRequest = { ...req, type: "refinePdfTwoPhase", requestId: this.nextId++ };
+    if (!worker) return Promise.resolve(runTwoPhaseJoint(req));
+    return new Promise<JointTwoPhaseFit[]>((resolve, reject) => {
+      this.pending.set(full.requestId, (response) => {
+        if (response.ok && "twoPhase" in response) resolve(response.twoPhase);
         else reject(new Error(response.ok ? "unexpected response" : response.error));
       });
       worker.postMessage(full);

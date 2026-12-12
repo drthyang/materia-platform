@@ -1,0 +1,197 @@
+/**
+ * The two-phase ξ's local structure and joint fit on the PDF page (Q3-2):
+ * a CIF loaded as the local model reads the same ξ as the box it matches;
+ * "Fit local structure" refines its scale and structural rows over the lowest
+ * box with the fit's instrument rows held; "Refine jointly" asks the worker
+ * for both forms from the two-step values, keeps the result beside the rows
+ * (never on them), says when it no longer describes the page, and travels in
+ * the project file and the report.
+ */
+import { describe, expect, it } from "vitest";
+import {
+  jointXiOf, localStructureWindow, pdfJointXi, pdfLocalStructureFit, reportInputOf, twoPhaseXiOf, withBoxcarPlan, withCorrelationLength, withJointXi,
+  withLocalStructure, withLocalStructureFit, withParameter, workspaceOf, pdfPage, type PdfCompute, type PdfPageModel,
+} from "@/app/pdfPage";
+import { crossoverPage, LOCAL_BOX, XI } from "@/testSupport/twoPhaseXiPage";
+import type { JointTwoPhaseFit } from "@/core/workflow/pdfTwoPhaseJoint";
+import type { RefinementResult } from "@/core/refinement/types";
+import { projectFileFor } from "@/app/projectIo";
+import { validateProjectFile } from "@/core/project/validate";
+import { SHARED_KINDS } from "@/core/workflow/pdfTwoPhaseXi";
+import { reportHtml } from "@/core/export/report";
+import { reportMarkdown } from "@/core/export/reportMarkdown";
+
+/** A joint fit as the worker returns it, of the form and length given. */
+function jointFit(form: "exp" | "sphere", length: number, average: Record<string, number>): JointTwoPhaseFit {
+  return {
+    form, length, esd: 0.2, esdUnscaled: 0.1, interval: { lo: length - 0.2, hi: length + 0.2 }, interval95: { lo: length - 0.392, hi: length + 0.392 },
+    amplitude: 0.9, amplitudeEsd: 0.01, scale: 1, rw: 0.05, status: "converged", iterations: 7, average, points: 100, independent: 40, warnings: [],
+  };
+}
+
+/** A client that records the requests and answers them without refining. */
+function fakeClient(): { client: PdfCompute; asked: { call: string; req: Record<string, unknown> }[] } {
+  const asked: { call: string; req: Record<string, unknown> }[] = [];
+  const client = {
+    refinePdfTwoPhase: async (req: Record<string, unknown>) => {
+      asked.push({ call: "refinePdfTwoPhase", req });
+      const avg = Object.fromEntries((req.average as { parameters: { id: string; value: number; fixed: boolean }[] }).parameters.filter((p) => !p.fixed).map((p) => [p.id, p.value + 1]));
+      return [jointFit("exp", 6.1, avg), jointFit("sphere", 16.2, avg)];
+    },
+    refinePdfParallel: async (req: Record<string, unknown>): Promise<RefinementResult> => {
+      asked.push({ call: "refinePdfParallel", req });
+      const params = req.parameters as { id: string; value: number; fixed: boolean }[];
+      return { status: "converged", parameters: Object.fromEntries(params.map((p) => [p.id, p.fixed ? p.value : p.value * 1.01])), esd: {}, agreement: { rFactor: 0.05, rWeighted: 0.06 }, history: [] };
+    },
+  } as unknown as PdfCompute;
+  return { client, asked };
+}
+
+/** The crossover page with the demo's structure loaded again as the local structure, its rows at the box's local values. */
+function withMatchingStructure(): { page: PdfPageModel; box: PdfPageModel } {
+  const { page, local } = crossoverPage();
+  const loaded = withLocalStructure(page, page.loaded, "GaTa4Se8 local");
+  const ls = loaded.localStructure!;
+  return { page: { ...loaded, localStructure: { ...ls, parameters: ls.parameters.map((p) => ({ ...p, value: local[p.id] ?? p.value })), window: LOCAL_BOX } }, box: page };
+}
+
+describe("the two-phase ξ with a separate local structure", () => {
+  it("loading a CIF makes it the local model: one structure, its rows built as the page's, the plan's choice the structure", () => {
+    const { page } = crossoverPage();
+    const m = withLocalStructure(page, page.loaded, "GaTa4Se8 local");
+    expect(m.localStructure?.name).toBe("GaTa4Se8 local");
+    expect(m.localStructure?.parameters.length).toBe(page.params.length);
+    expect(m.boxcarPlan.xiLocal).toEqual({ source: "structure" });
+    expect(m.params).toBe(page.params);
+    const v = twoPhaseXiOf(m);
+    expect(v.source).toBe("structure");
+    expect(v.local).toBeNull();
+    expect(v.localStructure).toMatchObject({ name: "GaTa4Se8 local", window: null });
+    // Not fitted yet: said so.
+    expect(v.notes.join(" ")).toMatch(/The local structure's rows are the CIF's/);
+  });
+
+  it("reads the same ξ as the box when its structural rows are the box's values (known answer: ξ = 6 Å)", () => {
+    const { page, box } = withMatchingStructure();
+    const fromBox = twoPhaseXiOf(box).estimate!.fits!.exp.length;
+    const fromStructure = twoPhaseXiOf(page).estimate!.fits!.exp.length;
+    expect(fromStructure).toBeCloseTo(fromBox, 9);
+    expect(fromStructure).toBeCloseTo(XI, 1);
+    // Picking a box again goes back to the box's local model; the structure stays loaded.
+    const back = twoPhaseXiOf(withBoxcarPlan(page, { xiLocal: { direction: "up", window: 0 } }));
+    expect(back.source).toBe("box");
+    expect(back.localStructure?.name).toBe("GaTa4Se8 local");
+  });
+
+  it("Fit local structure refines its scale and structural rows over the lowest box, the fit's instrument rows held", async () => {
+    const { page } = crossoverPage();
+    const m = withLocalStructure(page, page.loaded, "GaTa4Se8 local");
+    const { client, asked } = fakeClient();
+    const out = await pdfLocalStructureFit(client, m);
+    expect(asked).toHaveLength(1);
+    const req = asked[0]!.req as { fitRange: { min: number; max: number }; parameters: { id: string; kind: string; value: number; fixed: boolean }[] };
+    expect(req.fitRange).toEqual(localStructureWindow(m));
+    expect(req.fitRange.max - req.fitRange.min).toBeCloseTo(m.boxcarPlan.width, 9);
+    for (const p of req.parameters.filter((q) => SHARED_KINDS.has(q.kind) && q.kind !== "pdfScale")) {
+      expect(p.fixed).toBe(true);
+      expect(p.value).toBe(page.params.find((q) => q.kind === p.kind)!.value);
+    }
+    expect(req.parameters.find((p) => p.kind === "pdfScale")!.fixed).toBe(false);
+    // The cell, positions and ADPs are freed whatever the CIF's rows said; occupancies are held.
+    for (const p of req.parameters.filter((q) => !(q as { expression?: string }).expression)) {
+      if (["cellLength", "atomX", "atomY", "atomZ", "positionShift", "bIso", "uAniso"].includes(p.kind)) expect(p.fixed, p.id).toBe(false);
+      if (p.kind === "occupancy") expect(p.fixed, p.id).toBe(true);
+    }
+    expect(req.parameters.some((p) => p.kind === "uAniso" || p.kind === "bIso")).toBe(true);
+    const fitted = withLocalStructureFit(m, out);
+    expect(fitted.localStructure!.window).toEqual(localStructureWindow(m));
+    expect(fitted.localStructure!.rw).toBe(0.06);
+    expect(fitted.params).toBe(m.params);
+    // A fit that lands after another structure was loaded is dropped.
+    const other = withLocalStructure(m, { ...page.loaded }, "another");
+    expect(withLocalStructureFit(other, out)).toBe(other);
+  });
+});
+
+describe("Refine jointly", () => {
+  it("asks for both forms from the two-step values, held by default, and never writes to the rows", async () => {
+    const { page } = withMatchingStructure();
+    const { client, asked } = fakeClient();
+    const two = twoPhaseXiOf(page).estimate!.fits!;
+    const out = await pdfJointXi(client, page);
+    const req = asked[0]!.req as { fits: { form: string; start: { length: number; amplitude: number } }[]; localRows: string; average: { parameters: unknown[] }; local: { structure: unknown } };
+    expect(req.fits.map((f) => f.form)).toEqual(["exp", "sphere"]);
+    expect(req.fits[0]!.start.amplitude).toBe(two.exp.amplitude);
+    expect(req.fits[0]!.start.length).toBe(two.exp.unbounded || two.exp.interval.hi === null ? two.exp.interval.lo : two.exp.length);
+    expect(req.localRows).toBe("hold");
+    expect(req.average.parameters).toHaveLength(page.params.length);
+    expect(req.local.structure).toBe(page.localStructure!.structure);
+    const m = withJointXi(page, out);
+    expect(m.params).toBe(page.params);
+    expect(m.result).toBe(page.result);
+    const j = jointXiOf(m);
+    expect(j.current).toBe(true);
+    expect(j.run?.exp?.length).toBe(6.1);
+    expect(j.run?.local).toEqual({ source: "structure" });
+  });
+
+  it("refines the local rows too when the plan says free", async () => {
+    const { page } = withMatchingStructure();
+    const { client, asked } = fakeClient();
+    const out = await pdfJointXi(client, withBoxcarPlan(page, { xiJointRows: "free" }));
+    expect((asked[0]!.req as { localRows: string }).localRows).toBe("free");
+    expect(out.joint.localRows).toBe("free");
+  });
+
+  it("is marked as from an earlier fit once a row, the local model or the range moves", async () => {
+    const { page } = withMatchingStructure();
+    const m = withJointXi(page, await pdfJointXi(fakeClient().client, page));
+    const scale = m.params.find((p) => p.kind === "pdfScale")!;
+    expect(jointXiOf(withParameter(m, scale.id, { value: scale.value * 1.1 })).current).toBe(false);
+    expect(jointXiOf(withBoxcarPlan(m, { xiLocal: { direction: "up", window: 0 } })).current).toBe(false);
+    expect(jointXiOf(withBoxcarPlan(m, { range: { min: 2, max: 20 } })).current).toBe(false);
+    const ls = m.localStructure!;
+    expect(jointXiOf({ ...m, localStructure: { ...ls, parameters: ls.parameters.map((p) => (p.kind === "pdfScale" ? p : { ...p, value: p.value + 1e-3 })) } }).current).toBe(false);
+  });
+
+  it("cannot run before the two-step reading can", () => {
+    const { page } = crossoverPage();
+    const blocked = jointXiOf({ ...page, result: null });
+    expect(blocked.blocked).toMatch(/Refine the average model over the whole window first/);
+    expect(jointXiOf(page).blocked).toBeNull();
+  });
+
+  it("travels in the project file, validated, and back onto the page", async () => {
+    const { page } = withMatchingStructure();
+    const m = withJointXi(withBoxcarPlan(page, { xiJointRows: "free" }), await pdfJointXi(fakeClient().client, page));
+    const file = validateProjectFile(JSON.parse(JSON.stringify(projectFileFor({ structures: [m.loaded], workspace: workspaceOf(m), title: "joint" }))));
+    const ws = file.workspace as ReturnType<typeof workspaceOf>;
+    expect(ws.localStructure?.name).toBe("GaTa4Se8 local");
+    expect(ws.boxcar?.joint?.exp?.length).toBe(6.1);
+    expect(ws.boxcar?.plan.xiLocal).toEqual({ source: "structure" });
+    expect(ws.boxcar?.plan.xiJointRows).toBe("free");
+    const back = pdfPage(m.loaded, m.pattern, { restore: ws });
+    expect(back.localStructure?.name).toBe("GaTa4Se8 local");
+    expect(back.jointXi?.sphere?.length).toBe(16.2);
+    expect(twoPhaseXiOf(back).source).toBe("structure");
+  });
+
+  it("puts the joint row and the local structure's name in the report while it describes the page", async () => {
+    const { page } = withMatchingStructure();
+    const m = withJointXi(withCorrelationLength(page), await pdfJointXi(fakeClient().client, page));
+    const r = reportInputOf(m).twoPhaseXi!;
+    expect(r.localStructure).toBe("GaTa4Se8 local");
+    expect(r.local).toEqual([LOCAL_BOX.min, LOCAL_BOX.max]);
+    expect(r.joint?.exp?.length).toBe(6.1);
+    expect(r.joint?.localRows).toBe("hold");
+    const scale = m.params.find((p) => p.kind === "pdfScale")!;
+    expect(reportInputOf(withParameter(m, scale.id, { value: scale.value * 1.1 })).twoPhaseXi!.joint).toBeUndefined();
+    // Both renderings: the two-step and joint lines, the local structure named in the note.
+    for (const text of [reportHtml(reportInputOf(m)), reportMarkdown(reportInputOf(m))]) {
+      expect(text).toMatch(/Two-step: ξ = /);
+      expect(text).toMatch(/Joint: ξ = 6\.1 Å \(5\.9–6\.3; 95 % 5\.71–6\.49\) for exp\(−r\/ξ\) · d = 16\.2 Å \(16–16\.4; 95 % 15\.8–16\.6\) for spherical regions · a = 0\.9 · Rw 5\.00 % · local rows held/);
+      expect(text).toMatch(/the local structure GaTa4Se8 local, refined over the 1\.50–6\.50 Å box/);
+      expect(text).toMatch(/The joint fit refines the average model's free rows/);
+    }
+  });
+});

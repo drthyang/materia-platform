@@ -715,13 +715,67 @@ function checkPdfWorkspace(ws: Rec, path: string, ctx: PhaseContext): void {
     opt(plan.xi, `${path}.boxcar.plan.xi`, bool);
     opt(plan.xiStep, `${path}.boxcar.plan.xiStep`, num);
     opt(plan.xiMethod, `${path}.boxcar.plan.xiMethod`, oneOf(["twoPhase", "misfit"] as const));
-    opt(plan.xiLocal, `${path}.boxcar.plan.xiLocal`, (v, vp) => {
-      const x = rec(v, vp);
-      oneOf(["up", "down"] as const)(x.direction, `${vp}.direction`);
-      int(x.window, `${vp}.window`);
-      return x;
-    });
+    opt(plan.xiLocal, `${path}.boxcar.plan.xiLocal`, checkXiLocal);
+    opt(plan.xiJointRows, `${path}.boxcar.plan.xiJointRows`, oneOf(["hold", "free"] as const));
     opt(b.lastRun, `${path}.boxcar.lastRun`, checkBoxcarRun);
+    opt(b.joint, `${path}.boxcar.joint`, checkJointXi);
+  }
+  opt(ws.localStructure, `${path}.localStructure`, (v, vp) => {
+    const l = rec(v, vp);
+    str(l.name, `${vp}.name`);
+    checkStructure(l.structure, `${vp}.structure`);
+    checkRefinement({ parameters: l.parameters, bindings: l.bindings }, vp);
+    opt(l.window, `${vp}.window`, checkWindow);
+    opt(l.rw, `${vp}.rw`, num);
+    return l;
+  });
+}
+
+/** The two-phase fit's local model: a box of the scan (pass and window index) or the local structure. */
+function checkXiLocal(v: unknown, path: string): Rec {
+  const x = rec(v, path);
+  if (x.source !== undefined) {
+    oneOf(["structure"] as const)(x.source, `${path}.source`);
+    return x;
+  }
+  oneOf(["up", "down"] as const)(x.direction, `${path}.direction`);
+  int(x.window, `${path}.window`);
+  return x;
+}
+
+/** A value-by-id record. */
+function checkValues(v: unknown, path: string): Rec {
+  const values = rec(v, path);
+  for (const [k, n] of Object.entries(values)) num(n, `${path}.${k}`);
+  return values;
+}
+
+/** The joint two-phase ξ fit's stored result: each form's length, esd, intervals, a, c, Rw and the joint values. */
+function checkJointXi(v: unknown, path: string): void {
+  const j = rec(v, path);
+  oneOf(["hold", "free"] as const)(j.localRows, `${path}.localRows`);
+  checkWindow(j.range, `${path}.range`);
+  checkXiLocal(j.local, `${path}.local`);
+  const basis = rec(j.basis, `${path}.basis`);
+  checkValues(basis.average, `${path}.basis.average`);
+  opt(basis.local, `${path}.basis.local`, checkValues);
+  for (const form of ["exp", "sphere"] as const) {
+    const f = j[form];
+    if (f === null || f === undefined) continue;
+    const fp = `${path}.${form}`;
+    const x = rec(f, fp);
+    oneOf(["exp", "sphere"] as const)(x.form, `${fp}.form`);
+    // NaN (no curvature) is saved as null by JSON: the esds may be either.
+    for (const k of ["length", "amplitude", "scale", "points", "independent", "iterations"]) num(x[k], `${fp}.${k}`);
+    for (const k of ["esd", "esdUnscaled", "amplitudeEsd", "rw"]) if (x[k] !== null) num(x[k], `${fp}.${k}`);
+    for (const k of ["interval", "interval95"]) {
+      const iv = rec(x[k], `${fp}.${k}`);
+      for (const e of ["lo", "hi"]) if (iv[e] !== null) num(iv[e], `${fp}.${k}.${e}`);
+    }
+    str(x.status, `${fp}.status`);
+    checkValues(x.average, `${fp}.average`);
+    opt(x.local, `${fp}.local`, checkValues);
+    each(x.warnings, `${fp}.warnings`, (w, wp) => str(w, wp));
   }
 }
 

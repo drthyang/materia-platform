@@ -938,7 +938,7 @@ the tab's range and starting point. With
 #### Correlation length
 
 The Boxcar view's **Correlation length** toggle reads how far a local
-distortion reaches. It has two readings; nothing is refined in either.
+distortion reaches. It has two readings; neither changes the page's rows.
 
 **Two-phase fit** (the default). Inside a locally ordered region the atoms
 follow the local model; a pair whose atoms sit in different regions sees the
@@ -979,6 +979,42 @@ spherical-domain form factor to refined bond lengths (Qiu et al., PRL 94,
    **Boxes** plan (γ_b with its error bar) under both fitted curves a·γ(r):
    where the model holds, the points follow the curves. **Export CSV** saves
    them with the fits.
+
+**A separate local structure.** In place of a box of the scan, the local
+model can be a structure of its own, such as a subgroup CIF of the average.
+
+1. Under **Local model**, choose **Local structure…** and pick the CIF. It
+   becomes the local model; loading it is one History step. Choosing a box
+   again goes back to the scan's boxes, and the structure stays in the list.
+2. Click **Fit local structure**. Its scale, cell, positions and ADPs are
+   refined over the lowest box of the plan (the range's start, one box
+   width); its occupancies stay as loaded. Its Q_damp, Q_broad, δ and
+   spdiameter are held at the fit's values.
+   A free position that ends where the CIF put it is named in the status
+   line: a symmetric start can be a stationary point.
+3. ξ and d are read as above, with the local structure's G(r) as G_loc.
+
+**Refine jointly.** The reading above, the **two-step** one, holds the fit on
+screen as the average model. That fit was made without the local term, so it
+takes up part of the local structure and reads ξ short. **Refine jointly**
+refines the fit's free rows together with ξ (or d) and a, starting from the
+two-step values:
+
+- Both forms run, one after the other. It takes about a minute on a small
+  cell; **Cancel** stops it.
+- **local rows**: **hold** keeps the local model's structural rows at their
+  values; **free** refines them too. The default is **hold**, as in the core
+  fit; which should be the default is still open.
+- The joint ξ and d show under the two-step ones, each with its ±esd
+  interval (the curvature's, × √(N/N_ind)); the tooltip gives ±1.96 esd for
+  95 %. How the interval should be read is still open.
+- The page's rows, fit window and last fit are not changed. The joint values
+  are kept with the result, in the report and in the saved project.
+- Once a row, the local model or the range changes, the joint row fades and
+  says it is from an earlier fit: **Refine jointly** again. The report carries
+  the joint row only while it describes the page.
+
+ξ assumes a crossover form. In a twinned sample it is not a twin size.
 
 **Misfit decay**: the decay of the average model's misfit, as the CoFeSn
 study measured it. It fits the Q_damp envelope, but its misfit also fades

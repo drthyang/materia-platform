@@ -190,10 +190,21 @@ export interface BoxcarPlan {
   /** How the ξ view reads ξ: the two-phase crossover fit (pdfTwoPhaseXi.ts), or
    *  the decay of the fit's misfit (pdfCorrelationLength.ts). Absent: two-phase. */
   readonly xiMethod?: XiMethod;
-  /** The box of the last scan whose refined values are the two-phase fit's
-   *  local model: its pass and ascending window index. Absent: the lowest-r box
-   *  of the first pass. */
-  readonly xiLocal?: { readonly direction: BoxcarDirection; readonly window: number };
+  /** The two-phase fit's local model: a box of the last scan whose refined
+   *  values it takes (its pass and ascending window index), or the page's
+   *  separate local structure (`{ source: "structure" }`). Absent: the lowest-r
+   *  box of the first pass. */
+  readonly xiLocal?: XiLocalChoice;
+  /** The joint two-phase fit's local rows: held at their values or refined too. Absent: held (pdfTwoPhaseJoint's default). */
+  readonly xiJointRows?: "hold" | "free";
+}
+
+/** Where the two-phase fit's local model comes from: one box of the last scan, or the page's local structure. */
+export type XiLocalChoice = { readonly direction: BoxcarDirection; readonly window: number } | { readonly source: "structure" };
+
+/** Whether the local model is the page's separate local structure. */
+export function isLocalStructureChoice(c: XiLocalChoice | undefined): c is { readonly source: "structure" } {
+  return c !== undefined && "source" in c && c.source === "structure";
 }
 
 /** The ξ view's two readings. */

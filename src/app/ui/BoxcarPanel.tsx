@@ -57,7 +57,8 @@ import {
 import { InfoBadge } from "@/app/ui/InfoBadge";
 import { decayFloorAt, expDecayAt, xiMethodOf, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
 import { crossover } from "@/core/workflow/pdfTwoPhaseXi";
-import type { BoxcarStartRow, LocalBox, TwoPhaseXiView } from "@/app/pdfPage";
+import type { BoxcarStartRow, JointXiView, LocalBox, TwoPhaseXiView } from "@/app/pdfPage";
+import type { PdfJointXi } from "@/core/project/types";
 import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
 import { clientToSvgUser, nearestPointIndex } from "@/visualization/hitTest";
 import { linearScale } from "@/visualization/scale";
@@ -124,6 +125,18 @@ export interface BoxcarPanelProps {
   readonly twoPhase: TwoPhaseXiView | null;
   /** Download the two-phase projection and fit as CSV. */
   readonly onExportTwoPhaseCsv: () => void;
+  /** The joint two-phase fit: its last result and whether it can run (null while the two-phase view is not shown). */
+  readonly joint: JointXiView | null;
+  /** The ξ view's own run in flight: "Fit local structure" or "Refine jointly". */
+  readonly xiRun: "localFit" | "joint" | null;
+  /** Why neither of the ξ view's runs can start now (another run holds the engine), or null. */
+  readonly xiRunBlocked: string | null;
+  /** Load a CIF as the two-phase fit's local structure. */
+  readonly onLoadLocalStructure: (file: File) => void;
+  /** Refine the local structure over the lowest box. */
+  readonly onFitLocalStructure: () => void;
+  /** Refine the average model's free rows with ξ and a (never written to the rows). */
+  readonly onRefineJointly: () => void;
 }
 
 /** The tab's two views. */
@@ -134,14 +147,14 @@ const VIEW_OPTIONS = [
   {
     id: "xi",
     label: "Correlation length",
-    title: "The correlation length ξ of the local structure: the crossover from a box's local model to the average fit, or the decay of the fit's misfit. Beta: the method is under review, so check ξ against an independent analysis before you rely on it",
+    title: "The correlation length ξ of the local structure: the crossover from a local model to the average fit, or the decay of the fit's misfit. Beta: the method is under review, so check ξ against an independent analysis before you rely on it. ξ assumes a crossover form; not a twin size",
     beta: true,
   },
 ] as const;
 
 /** The ξ view's two readings. */
 const METHOD_OPTIONS = [
-  { id: "twoPhase", label: "Two-phase fit", title: "Fit G(r) as the average model plus a·γ(r)·(local − average): the local model from one box of the scan, γ = exp(−r/ξ) or spherical regions of diameter d" },
+  { id: "twoPhase", label: "Two-phase fit", title: "Fit G(r) as the average model plus a·γ(r)·(local − average): the local model from one box of the scan or a local structure, γ = exp(−r/ξ) or spherical regions of diameter d" },
   { id: "misfit", label: "Misfit decay", title: "Integrate |G_obs − G_calc| of the fit on screen in each box and fit its decay: ⟨E(r)·(a·exp(−r/ξ) + c)⟩ + bk, the fit's Q_damp envelope E(r) inside the model (a·exp(−r_b/ξ) + bk without Q_damp). ξ is the misfit's 1/e decay length" },
 ] as const;
 
@@ -218,6 +231,7 @@ export function BoxcarPanel({
   run, busy, progress, onRun, onCancel, blockedReason, plan, planInfo, onPlanChange, labels, onExportCsv, onAdoptStep,
   dataRange, fitRange, onRangeChange, onRangeFromFit, start, fitRw, onStartChange, onStartReset,
   view, onViewChange, xi, xiPlanInfo, onExportXiCsv, twoPhase, onExportTwoPhaseCsv,
+  joint, xiRun, xiRunBlocked, onLoadLocalStructure, onFitLocalStructure, onRefineJointly,
 }: BoxcarPanelProps): JSX.Element {
   // Parameters worth a chip: free during the run (fixed rows are flat lines by
   // construction) and carrying a value in at least one box of some pass.
@@ -358,7 +372,14 @@ export function BoxcarPanel({
         onExportCsv={onExportXiCsv}
         twoPhase={twoPhase}
         onExportTwoPhaseCsv={onExportTwoPhaseCsv}
-        busy={busy}
+        busy={busy || xiRun !== null}
+        joint={joint}
+        xiRun={xiRun}
+        xiRunBlocked={xiRunBlocked}
+        onLoadLocalStructure={onLoadLocalStructure}
+        onFitLocalStructure={onFitLocalStructure}
+        onRefineJointly={onRefineJointly}
+        onCancel={onCancel}
       />
     );
   }
@@ -753,8 +774,15 @@ export function BoxcarPanel({
  * view's own (2.5 Å, half the default box, until edited), so the scan keeps
  * its finer default.
  */
-function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange, onRangeChange, onRangeFromFit, onPlanChange, onExportCsv, twoPhase, onExportTwoPhaseCsv, busy }: {
+function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange, onRangeChange, onRangeFromFit, onPlanChange, onExportCsv, twoPhase, onExportTwoPhaseCsv, busy, joint, xiRun, xiRunBlocked, onLoadLocalStructure, onFitLocalStructure, onRefineJointly, onCancel }: {
   toggle: JSX.Element;
+  joint: JointXiView | null;
+  xiRun: "localFit" | "joint" | null;
+  xiRunBlocked: string | null;
+  onLoadLocalStructure: (file: File) => void;
+  onFitLocalStructure: () => void;
+  onRefineJointly: () => void;
+  onCancel: () => void;
   xi: XiView | null;
   twoPhase: TwoPhaseXiView | null;
   onExportTwoPhaseCsv: () => void;
@@ -811,9 +839,17 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
                 <br />
                 G<sub>avg</sub> is the fit on screen (refine it over the whole window first);
                 G<sub>loc</sub> the structural values one box of the last <b>Refine per box</b> scan
-                refined, with the fit's scale, instrument and correlated-motion terms. Both carry the
+                refined, or a <b>local structure</b> you load (a subgroup CIF, refined over the lowest
+                box), with the fit's scale, instrument and correlated-motion terms. Both carry the
                 same Q<sub>damp</sub> and peak broadening, so the fading of G(r) is in the model, not
                 in ξ. The plot projects the residual on G<sub>loc</sub> − G<sub>avg</sub> box by box.
+                <br />
+                <br />
+                <b>two-step</b> keeps the fit as it is. <b>Refine jointly</b> refines the fit's free
+                rows with ξ (or d) and a, from the two-step values; the page's rows stay as they are.
+                <br />
+                <br />
+                <b>Beta.</b> ξ assumes a crossover form; not a twin size.
               </span>
             }
           />
@@ -884,7 +920,21 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
               )}
             </div>
           </section>
-          {two ? <LocalModelGroup view={twoPhase} busy={busy} onPick={(b) => onPlanChange({ xiLocal: { direction: b.direction, window: b.window } })} /> : null}
+          {two ? (
+            <LocalModelGroup
+              view={twoPhase}
+              joint={joint}
+              busy={busy}
+              xiRun={xiRun}
+              runBlocked={xiRunBlocked}
+              onPick={(choice) => onPlanChange({ xiLocal: choice })}
+              onLoad={onLoadLocalStructure}
+              onFit={onFitLocalStructure}
+              onRefineJointly={onRefineJointly}
+              onRowsChange={(xiJointRows) => onPlanChange({ xiJointRows })}
+              onCancel={onCancel}
+            />
+          ) : null}
           <section style={group} aria-label="Boxes">
             <GroupHead
               label="Boxes"
@@ -921,7 +971,7 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
       </div>
 
       {two ? (
-        <TwoPhaseBody view={twoPhase} planIssue={planInfo.issue} />
+        <TwoPhaseBody view={twoPhase} joint={joint} planIssue={planInfo.issue} />
       ) : null}
       {!two && fit && e ? (
         <div style={xiReadout} aria-live="polite">
@@ -1062,42 +1112,134 @@ function localBoxLabel(b: LocalBox, passes: number): string {
   return `${b.min.toFixed(2)}–${b.max.toFixed(2)} Å${passes > 1 ? ` · ${DIRECTION_LABEL[b.direction]}` : ""}${b.rw !== null ? ` · Rw ${(100 * b.rw).toFixed(1)} %` : ""}`;
 }
 
-/** The two-phase fit's local model: which box of the last scan gives its values. */
-function LocalModelGroup({ view, busy, onPick }: { view: TwoPhaseXiView | null; busy: boolean; onPick: (b: LocalBox) => void }): JSX.Element {
+/** The hold/free choice for the joint fit's local rows. */
+const JOINT_ROWS_OPTIONS = [
+  { id: "hold", label: "hold", title: "The joint fit holds the local model's structural rows at their values" },
+  { id: "free", label: "free", title: "The joint fit refines the local model's structural rows too" },
+] as const;
+
+/** The select's value for the local structure, and for loading another. */
+const STRUCTURE_OPTION = "structure";
+const LOAD_OPTION = "load";
+
+/**
+ * The two-phase fit's local model: a box of the last scan, or a local
+ * structure loaded from a CIF (refined over the lowest box by "Fit local
+ * structure"); and "Refine jointly" with its hold/free choice.
+ */
+function LocalModelGroup({ view, joint, busy, xiRun, runBlocked, onPick, onLoad, onFit, onRefineJointly, onRowsChange, onCancel }: {
+  view: TwoPhaseXiView | null;
+  joint: JointXiView | null;
+  busy: boolean;
+  xiRun: "localFit" | "joint" | null;
+  runBlocked: string | null;
+  onPick: (choice: { readonly direction: LocalBox["direction"]; readonly window: number } | { readonly source: "structure" }) => void;
+  onLoad: (file: File) => void;
+  onFit: () => void;
+  onRefineJointly: () => void;
+  onRowsChange: (rows: "hold" | "free") => void;
+  onCancel: () => void;
+}): JSX.Element {
   const boxes = view?.boxes ?? [];
   const local = view?.local ?? null;
+  const ls = view?.localStructure ?? null;
+  const structure = view?.source === "structure";
   const passes = new Set(boxes.map((b) => b.direction)).size;
+  const fileRef = useRef<HTMLInputElement>(null);
+  const value = structure ? STRUCTURE_OPTION : local ? String(boxes.indexOf(local)) : "";
+  const fitBlocked = runBlocked ?? (busy ? "A run is in flight." : null);
+  const jointBlocked = runBlocked ?? (busy ? "A run is in flight." : null) ?? joint?.blocked ?? null;
+  const fmt = (x: number): string => x.toFixed(2);
   return (
     <section style={group} aria-label="Local model">
       <GroupHead
         label="Local model"
         help={
           <span>
-            The structural values one box of the last <b>Refine per box</b> scan refined: positions
-            or mode amplitudes, cell, ADPs, occupancies. The scale, Q<sub>damp</sub>, Q<sub>broad</sub>
-            and the correlated motion stay the fit's. The lowest-r box unless you pick another; a box
-            of 5–10 Å holds enough of the local structure to fit it.
+            A box of the last <b>Refine per box</b> scan: its structural values (positions or mode
+            amplitudes, cell, ADPs, occupancies). Or a <b>local structure</b> from a CIF (a subgroup of
+            the average, say): <b>Fit local structure</b> refines its scale, cell, positions and ADPs over the
+            lowest box. Either way the scale, Q<sub>damp</sub>, Q<sub>broad</sub> and the correlated
+            motion are the fit's.
+            <br />
+            <br />
+            <b>Refine jointly</b> refines the fit's free rows with ξ and a; <b>hold</b> keeps the local
+            rows at their values, <b>free</b> refines them too. It takes about a minute and never changes
+            the page's rows.
           </span>
         }
       />
       <div style={fieldRow}>
-        {boxes.length > 0 && local ? (
-          <select
-            aria-label="Local model's box"
-            disabled={busy}
-            value={boxes.indexOf(local)}
-            onChange={(ev) => {
-              const b = boxes[Number(ev.target.value)];
-              if (b) onPick(b);
-            }}
-            style={{ fontFamily: mono, fontSize: fz.micro, maxWidth: "100%" }}
+        <select
+          aria-label="Local model choice"
+          disabled={busy}
+          value={value}
+          onChange={(ev) => {
+            const v = ev.target.value;
+            if (v === LOAD_OPTION) {
+              fileRef.current?.click();
+              return;
+            }
+            if (v === STRUCTURE_OPTION) {
+              onPick({ source: "structure" });
+              return;
+            }
+            const b = boxes[Number(v)];
+            if (b) onPick({ direction: b.direction, window: b.window });
+          }}
+          style={{ fontFamily: mono, fontSize: fz.micro, maxWidth: "100%" }}
+        >
+          {value === "" ? <option value="" disabled>No scan yet — run Refine per box</option> : null}
+          {boxes.map((b, i) => (
+            <option key={`${b.direction}${b.window}`} value={i}>{localBoxLabel(b, passes)}</option>
+          ))}
+          {ls ? <option value={STRUCTURE_OPTION}>{ls.name}</option> : null}
+          <option value={LOAD_OPTION}>Local structure…</option>
+        </select>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".cif,.mcif,text/plain"
+          aria-label="Load a local structure (CIF)"
+          style={{ display: "none" }}
+          onChange={(ev) => {
+            const f = ev.target.files?.[0];
+            ev.target.value = "";
+            if (f) onLoad(f);
+          }}
+        />
+      </div>
+      {structure && ls ? (
+        <div style={hintRow}>
+          <span>{ls.window ? `fitted ${fmt(ls.window.min)}–${fmt(ls.window.max)} Å${ls.rw !== null ? ` · Rw ${(100 * ls.rw).toFixed(1)} %` : ""}` : "as loaded"}</span>
+          <button
+            style={linkBtn}
+            disabled={fitBlocked !== null}
+            onClick={onFit}
+            title={fitBlocked ?? `Refine the local structure's scale, cell, positions and ADPs over ${fmt(ls.fitWindow.min)}–${fmt(ls.fitWindow.max)} Å; its instrument rows stay the fit's`}
           >
-            {boxes.map((b, i) => (
-              <option key={`${b.direction}${b.window}`} value={i}>{localBoxLabel(b, passes)}</option>
-            ))}
-          </select>
+            {xiRun === "localFit" ? <span className="wb-shimmer-text">Fitting…</span> : "Fit local structure"}
+          </button>
+        </div>
+      ) : null}
+      <div style={fieldRow}>
+        <button
+          style={{ ...secondaryButton, opacity: jointBlocked !== null ? 0.55 : 1 }}
+          disabled={jointBlocked !== null}
+          onClick={onRefineJointly}
+          title={jointBlocked ?? "Refine the fit's free rows with ξ (or d) and a, both forms, from the two-step values. About a minute; the page's rows stay as they are"}
+        >
+          {xiRun === "joint" ? <span className="wb-shimmer-text">Refining jointly…</span> : "Refine jointly"}
+        </button>
+        {xiRun !== null ? (
+          <button style={secondaryButton} onClick={onCancel} title="Stop the run; nothing changes on the page">
+            Cancel
+          </button>
         ) : (
-          <span style={{ fontSize: fz.micro, color: color.faint }}>No scan yet — run Refine per box.</span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: fz.micro, color: color.secondary }} title="The joint fit's local rows: held at their values, or refined too. The default waits on a decision">
+            local rows
+            <SegmentedToggle options={JOINT_ROWS_OPTIONS} value={joint?.localRows ?? "hold"} onChange={(v) => { if (!busy) onRowsChange(v); }} />
+          </span>
         )}
       </div>
     </section>
@@ -1111,7 +1253,7 @@ function crossingText(f: { readonly length: number; readonly unbounded: boolean;
 }
 
 /** The two-phase reading: ξ and d with their intervals, the gate, the cautions, and the projection plot. */
-function TwoPhaseBody({ view, planIssue }: { view: TwoPhaseXiView | null; planIssue: string | null }): JSX.Element | null {
+function TwoPhaseBody({ view, joint, planIssue }: { view: TwoPhaseXiView | null; joint: JointXiView | null; planIssue: string | null }): JSX.Element | null {
   if (!view) return null;
   const e = view.estimate;
   const problem = view.blocked ?? (planIssue === null ? e?.issue ?? null : null);
@@ -1121,8 +1263,8 @@ function TwoPhaseBody({ view, planIssue }: { view: TwoPhaseXiView | null; planIs
     <>
       {f && e ? (
         <div style={xiReadout} aria-live="polite">
-          <b style={{ fontSize: fz.body, color: color.ink }} title="ξ: the 1/e length of γ(r) = exp(−r/ξ), the chance that two atoms r apart share a locally ordered region (boundaries placed at random). The interval is where χ² rises by 1. Not the same length as the misfit decay's ξ or a threshold read off a refined parameter.">
-            ξ = {crossingText(f.exp)}
+          <b style={{ fontSize: fz.body, color: color.ink }} title="ξ: the 1/e length of γ(r) = exp(−r/ξ), the chance that two atoms r apart share a locally ordered region (boundaries placed at random). Two-step: the fit on screen held as the average model; the interval is where χ² rises by 1. Not the same length as the misfit decay's ξ or a threshold read off a refined parameter.">
+            {joint?.run ? <span style={jointTag}>two-step </span> : null}ξ = {crossingText(f.exp)}
           </b>
           <span title="d: the diameter of spherical regions, γ(r) = 1 − 3r/2d + r³/2d³ for r < d. One γ gives different numbers in the two forms: a sphere of d = 8ξ/3 has the same ∫γ dr as exp(−r/ξ).">d = {crossingText(f.sphere)} · spheres</span>
           <span>
@@ -1139,6 +1281,8 @@ function TwoPhaseBody({ view, planIssue }: { view: TwoPhaseXiView | null; planIs
         <div role="alert" style={{ fontSize: fz.small, color: color.warnInk }}>⚠ {problem}</div>
       ) : null}
       {f && e && !view.blocked ? <div style={{ fontSize: fz.micro, color: color.secondary, lineHeight: 1.45 }}>{e.intervalNote}</div> : null}
+      {/* After the two-step caption, which is about the two-step interval; the joint's is in its tooltip. */}
+      {joint?.run ? <JointReadout run={joint.run} current={joint.current} /> : null}
       {cautions.length > 0 && !view.blocked && (
         <ul style={{ margin: 0, paddingLeft: 18, fontSize: fz.small, color: color.noteInk, lineHeight: 1.45 }}>
           {cautions.map((c) => <li key={c}>{c}</li>)}
@@ -1150,6 +1294,37 @@ function TwoPhaseBody({ view, planIssue }: { view: TwoPhaseXiView | null; planIs
         </div>
       ) : null}
     </>
+  );
+}
+
+/** A joint length with its ±esd interval: "9.42 Å (9.23–9.62)", the 95 % interval in the title. */
+function jointText(f: NonNullable<PdfJointXi["exp"]>): string {
+  const v = (x: number): string => String(+x.toPrecision(3));
+  const ok = (x: number | null): x is number => x !== null && Number.isFinite(x);
+  return ok(f.interval.lo) && ok(f.interval.hi) ? `${v(f.length)} Å (${v(f.interval.lo)}–${v(f.interval.hi)})` : `${v(f.length)} Å`;
+}
+
+/** The joint fit's ξ and d beside the two-step reading: faded, and said so, once the page has moved on from the rows it started from. */
+function JointReadout({ run, current }: { run: PdfJointXi; current: boolean }): JSX.Element {
+  const { exp, sphere } = run;
+  const v = (x: number | null): string => (x !== null && Number.isFinite(x) ? String(+x.toPrecision(3)) : "–");
+  const notConverged = [exp, sphere].some((f) => f && f.status !== "converged");
+  const warnings = [...(exp?.warnings ?? []), ...(sphere?.warnings ?? [])];
+  return (
+    <div style={{ ...xiReadout, opacity: current ? 1 : 0.6 }} aria-live="polite">
+      <b
+        style={{ fontSize: fz.body, color: color.ink }}
+        title={exp ? `Joint: the fit's free rows refined with ξ and a. ξ ± esd ${v(exp.length)} ± ${v(exp.esd)} Å; the esd is the curvature's × √(N/N_ind). 95 % (±1.96 esd): ${v(exp.interval95.lo)}–${v(exp.interval95.hi)} Å. The interval method waits on a decision.` : "The joint fit gave no ξ"}
+      >
+        <span style={jointTag}>joint </span>ξ = {exp ? jointText(exp) : "–"}
+      </b>
+      {sphere ? <span title={`d ± esd ${v(sphere.length)} ± ${v(sphere.esd)} Å; 95 %: ${v(sphere.interval95.lo)}–${v(sphere.interval95.hi)} Å`}>d = {jointText(sphere)} · spheres</span> : null}
+      <span>
+        {exp ? `a = ${exp.amplitude.toPrecision(3)} · Rw ${v(100 * (exp.rw ?? NaN))} %` : ""} · local rows {run.localRows === "free" ? "free" : "held"}
+        {!current ? <span title="The rows, the local model or the range have changed since this joint fit: Refine jointly again"> · from an earlier fit</span> : null}
+        {notConverged ? <span style={{ color: color.warnInk }} title={warnings.join(" ")}> · ⚠ not converged</span> : warnings.length > 0 ? <span style={{ color: color.noteInk }} title={warnings.join(" ")}> · ⚠ {warnings.length} caution{warnings.length === 1 ? "" : "s"}</span> : null}
+      </span>
+    </div>
   );
 }
 
@@ -2046,6 +2221,8 @@ const clearBtn: CSSProperties = {
   cursor: "pointer",
 };
 /** The ξ view's reading: ξ first, then the rest of the fit. */
+/** The "two-step" / "joint" tag before ξ when both readings are on screen. */
+const jointTag: CSSProperties = { fontWeight: 500, color: color.secondary, fontSize: fz.small };
 const xiReadout: CSSProperties = {
   display: "flex",
   alignItems: "baseline",
