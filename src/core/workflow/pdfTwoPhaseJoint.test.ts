@@ -212,6 +212,36 @@ describe("`determined` is read where the fit ended, not along its path", () => {
   });
 });
 
+describe("local rows the data cannot tell apart", () => {
+  it("names both z positions freed in the polar local model, and keeps the length's esd: a translation is not in ξ", () => {
+    const avg = averageRows(false);
+    // P4mm is polar along z: Ni and Fe shifted together along z is the same structure, an exact null direction.
+    const boxFree = new Set(["pos_Ni1_0", "pos_Fe1_0", "B_Fe1", "cell_c"]);
+    const local = { structure, parameters: localRows(avg).map((p) => ({ ...p, fixed: !boxFree.has(p.id) })), bindings: built.bindings };
+    const f = jointTwoPhaseFit({ structure, pattern, parameters: avg, bindings: built.bindings }, local, RANGE, { form: "exp", start: { length: 6, amplitude: 1.4 }, localRows: "free" });
+    expect(Object.keys(f.local!).sort()).toEqual([...boxFree].sort());
+    const label = (id: string): string => `local ${avg.find((p) => p.id === id)!.label}`;
+    const note = f.warnings.find((w) => /do not determine these rows/.test(w));
+    expect(note).toBeDefined();
+    expect(note).toContain(label("pos_Ni1_0"));
+    expect(note).toContain(label("pos_Fe1_0"));
+    expect(note).not.toContain(label("B_Fe1"));
+    expect(note).not.toContain(label("cell_c"));
+    // The length and a are not in that direction: determined, with an esd.
+    expect(f.determined).toBe(true);
+    expect(Number.isFinite(f.esd) && f.esd > 0).toBe(true);
+    expect(f.warnings.join(" ")).not.toMatch(/do not determine the length/);
+  });
+
+  it("says nothing of the kind when one position holds the origin", () => {
+    const avg = averageRows(false);
+    const boxFree = new Set(["pos_Fe1_0", "B_Fe1", "cell_c"]);
+    const local = { structure, parameters: localRows(avg).map((p) => ({ ...p, fixed: !boxFree.has(p.id) })), bindings: built.bindings };
+    const f = jointTwoPhaseFit({ structure, pattern, parameters: avg, bindings: built.bindings }, local, RANGE, { form: "exp", start: { length: 6, amplitude: 1.4 }, localRows: "free" });
+    expect(f.warnings.join(" ")).not.toMatch(/do not determine these rows/);
+  });
+});
+
 describe("MCP's fit_two_phase_correlation_length with the joint fit", () => {
   // The B2 fixture, its P4mm rows as the average, a separate P4mm local structure with the box's values.
   const avg = averageRows(false);

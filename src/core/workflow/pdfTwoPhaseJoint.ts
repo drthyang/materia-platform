@@ -113,6 +113,8 @@ export interface JointTwoPhaseFit {
 const LENGTH_ID = "twoPhase:length";
 const FRACTION_ID = "twoPhase:fraction";
 const LOCAL_PREFIX = "local:";
+/** A row is named as part of a direction the final covariance dropped when its component there (unit vector, the engine's normalized coordinates) is at least this, as the moments fit counts it. */
+const NULL_COMPONENT = 0.1;
 
 /** A structure's number density ρ₀ (Å⁻³) at a set of row values, as the forward model takes it (core/pdf/forwardModel). */
 function densityAt(structure: StructureModel, parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[], values: Readonly<Record<string, number>>, scatteringType: PdfPattern["scatteringType"]): number {
@@ -350,6 +352,14 @@ export function jointTwoPhaseFit(avg: TwoPhaseAverageModel, local: TwoPhaseLocal
   const warnings: string[] = [];
   if (!(qmax !== undefined && qmax > 0)) warnings.push("No Qmax is known for these data: the esd counts every point as independent, so the interval is too narrow.");
   if (!determined) warnings.push(`The data do not determine the ${form === "exp" ? "length ξ" : "diameter d"} or a: the fit holds them in a direction it cannot resolve (the crossover vanishes over the window). ξ is not determined.`);
+  // Other rows in a dropped direction that holds neither the length nor a (two positions freed along a polar
+  // axis move together as a translation): the length's esd stands, and the rows are named, since their values
+  // do not.
+  const otherNull = [...new Set(finalNull.filter((d) => !(LENGTH_ID in d || FRACTION_ID in d)).flatMap((d) => Object.keys(d).filter((id) => Math.abs(d[id]!) >= NULL_COMPONENT)))];
+  if (otherNull.length) {
+    const labelOf = new Map(built.problem.parameters.map((p) => [p.id, p.label]));
+    warnings.push(`The data do not determine these rows where the fit ended: ${otherNull.map((id) => labelOf.get(id) ?? id).join(", ")}. They move in a direction the fit cannot resolve (as positions freed together along a polar axis do), so their values are not determined. The length and a are not in that direction.`);
+  }
   if (res.status !== "converged") warnings.push(`The joint fit stopped ${res.status === "maxIterations" ? "at its iteration limit" : `with status "${res.status}"`}: its ξ is not a converged value.`);
   if (length <= lengthMin * 1.0001 || length >= lengthMax * 0.9999) warnings.push("The length ran to the end of its range: the data do not hold a crossover inside it.");
   if (Number.isFinite(esd) && esd > length / 2) warnings.push("The length's esd is more than half its value: the crossover is poorly determined.");
