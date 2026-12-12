@@ -143,8 +143,10 @@ export function withRefinementKept(before: PowderPage, after: PowderPage, own: B
   const previous = [...b.powderParams.filter((p) => !followsInstrument(p) && !ownPerBank(p)), ...bankRows];
   const rows = keptRows(spec.params, previous)
     .map((p) => (starting.has(p.id) && !followsInstrument(p) && !ownPerBank(p) ? { ...p, initialValue: starting.get(p.id)! } : p));
+  // The corrections are `before`'s, off included: a's own (the asymmetry its instrument load starts with) go.
+  const { corrections: _loaded, ...aRest } = a;
   return changed(after, {
-    ...a,
+    ...aRest,
     extraPhases: b.extraPhases,
     backgroundTerms: bank.backgroundTerms,
     siteTies: b.siteTies,

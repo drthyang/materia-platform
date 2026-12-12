@@ -36,7 +36,7 @@ import type { SampleOptions, SampleResult } from "@/core/refinement/bayes/sample
 import type { ComputeClient, MagneticMultiStartResult } from "@/workers/computeClient";
 import type { PowderProgress } from "@/workers/runPowder";
 import type { MultiStartResult } from "@/core/refinement/multiStart";
-import { buildPowderSpec, powderRestraints, type CorrectionsUpdate, type MustrainModel, type SampleCorrections, type SiteTies } from "@/app/powderSpec";
+import { buildPowderSpec, correctionsOnInstrument, loadedCorrections, powderRestraints, type CorrectionsUpdate, type MustrainModel, type SampleCorrections, type SiteTies } from "@/app/powderSpec";
 import {
   buildSpecFor, carryRefinedStructure, DEFAULT_BACKGROUND_TERMS, DEFAULT_INSTRUMENT, EMPTY_SOURCE, emptySession, keptBindings, keptRow, keptRows, newSession, SYNTHETIC_SOURCE,
   withMagneticRows, withValidUserTies, type Session,
@@ -493,7 +493,9 @@ function hasData(s: Session): boolean {
  * The rows of a structure on a pattern: the spec the page refines, or, for
  * TOF data the page cannot refine (no TOF calibration loaded, or GSAS-II's
  * own calc shown with it), the view-only rows. Constant-wavelength data take
- * a constant-wavelength instrument when one is loaded, else the default.
+ * a constant-wavelength instrument when one is loaded, else the default,
+ * with the corrections that instrument starts with (`corrections`: the
+ * asymmetry of a file that gives S/L and H/L, powderSpec.ts loadedCorrections).
  */
 function rowsOn(
   p: PowderPage,
@@ -501,7 +503,7 @@ function rowsOn(
   pattern: PowderPattern,
   settings: { readonly lorentz: boolean; readonly backgroundTerms: number; readonly backgroundType?: BackgroundType; readonly siteTies: SiteTies },
   overlay: boolean,
-): { params: RefinementParameter[]; bindings: ParameterBinding[]; profile: Session["powderProfile"]; viewOnly: boolean } {
+): { params: RefinementParameter[]; bindings: ParameterBinding[]; profile: Session["powderProfile"]; viewOnly: boolean; corrections?: SampleCorrections } {
   const { lorentz, backgroundTerms, backgroundType, siteTies } = settings;
   if (pattern.xUnit === "tof") {
     const tof = p.instrumentLoaded && p.instrument.kind === "tof" ? p.instrument : null;
@@ -512,7 +514,8 @@ function rowsOn(
     return { ...buildPowderSpec(structure, pattern, tof, lorentz, backgroundTerms, siteTies, undefined, undefined, backgroundType), viewOnly: false };
   }
   const cw = p.instrumentLoaded && p.instrument.kind === "constantWavelength" ? p.instrument : DEFAULT_INSTRUMENT;
-  return { ...buildPowderSpec(structure, pattern, cw, lorentz, backgroundTerms, siteTies, undefined, undefined, backgroundType), viewOnly: false };
+  const corrections = loadedCorrections(cw, pattern);
+  return { ...buildPowderSpec(structure, pattern, cw, lorentz, backgroundTerms, siteTies, undefined, corrections, backgroundType), viewOnly: false, ...(corrections ? { corrections } : {}) };
 }
 
 /**
@@ -545,8 +548,9 @@ function startingBackground(pattern: PowderPattern, p: PowderPage, previous: { r
  * A structure file (a CIF, a magnetic CIF, a SHELX .ins) as the page's model.
  * On data, its rows are built on those data with the page's instrument;
  * without, on a synthetic pattern of it. Either way the model starts afresh:
- * one phase, the default settings, its own magnetic model or none. The
- * instrument file stays with the instrument.
+ * one phase, the default settings (the asymmetry on when the instrument
+ * file gives S/L and H/L), its own magnetic model or none. The instrument
+ * file stays with the instrument.
  */
 export function withStructure(p: PowderPage, structure: StructureModel, magnetic?: MagneticModel): PowderPage {
   const s = p.session;
@@ -561,8 +565,11 @@ export function withStructure(p: PowderPage, structure: StructureModel, magnetic
   if (!hasData(s)) return changed(p, magneticPart(fresh));
   const background = startingBackground(s.pattern, p, { pattern: s.pattern, page: p, terms: fresh.backgroundTerms });
   const rows = rowsOn(p, structure, s.pattern, { lorentz: s.powderProfile.lorentz ?? true, backgroundTerms: background.terms, ...(background.type ? { backgroundType: background.type } : {}), siteTies: fresh.siteTies }, !!s.powderOverlay);
+  // The corrections are the data's with the page's instrument, not the synthetic pattern's.
+  const { corrections: _synthetic, ...freshRest } = fresh;
   return changed(p, magneticPart({
-    ...fresh,
+    ...freshRest,
+    ...(rows.corrections ? { corrections: rows.corrections } : {}),
     backgroundTerms: background.terms,
     pattern: s.pattern,
     powderParams: rows.params,
@@ -664,7 +671,9 @@ function primaryOnly(s: Session): Session {
  * New data on the page. The structure starts where the last fit left it (a
  * temperature series: carryRefinedStructure); the data's own scale,
  * background and profile start afresh, with Lorentz on. The added phases, the
- * corrections and the microstrain model go; a magnetic model stays, its rows
+ * corrections and the microstrain model go, and the asymmetry starts as the
+ * page's instrument file gives it (on with S/L and H/L in the file, off
+ * without: powderSpec.ts loadedCorrections); a magnetic model stays, its rows
  * (moments, k) held at their values (THY-45: the moments in the calculated
  * pattern are always rows on the page); a TOF instrument goes for
  * constant-wavelength data, which it cannot place.
@@ -677,6 +686,7 @@ export function withPattern(p: PowderPage, pattern: PowderPattern, file?: Loaded
   const { corrections: _corrections, mustrain: _mustrain, rawData: _rawData, ...rest } = s;
   return changed(page, {
     ...rest,
+    ...(rows.corrections ? { corrections: rows.corrections } : {}),
     backgroundTerms: background.terms,
     extraPhases: [],
     pattern,
@@ -695,7 +705,10 @@ export function withPattern(p: PowderPage, pattern: PowderPattern, file?: Loaded
  * seeded afresh), the structure where the last fit left it, as with new
  * data, and the magnetic model's rows as they were. A constant-wavelength
  * instrument sets the radiation and λ of non-TOF data, whichever came first.
- * On a page with nothing loaded, it waits for the next load.
+ * The asymmetry follows the file (the owner's decision, 2026-12-12): on, at
+ * the file's values, when it gives S/L and H/L, off when it does not; the
+ * other corrections stay as they were. On a page with nothing loaded, it
+ * waits for the next load.
  */
 export function withInstrument(p: PowderPage, instrument: InstrumentParameters, file?: LoadedFile): PowderPage {
   const s = p.session;
@@ -706,9 +719,12 @@ export function withInstrument(p: PowderPage, instrument: InstrumentParameters, 
     ? { ...s.pattern, radiation: radiationOf(instrument), wavelength: instrument.wavelength }
     : s.pattern;
   const background = startingBackground(pattern, page, { pattern: s.pattern, page: p, terms: s.backgroundTerms });
-  const spec = buildSpecFor(s.structure, s.extraPhases, pattern, instrument, s.powderProfile.lorentz ?? true, background.terms, s.siteTies, s.mustrain ?? "isotropic", s.corrections, background.type);
+  const corrections = correctionsOnInstrument(s.corrections, instrument, pattern);
+  const spec = buildSpecFor(s.structure, s.extraPhases, pattern, instrument, s.powderProfile.lorentz ?? true, background.terms, s.siteTies, s.mustrain ?? "isotropic", corrections, background.type);
+  const { corrections: _was, ...sRest } = s;
   return changed(page, {
-    ...s,
+    ...sRest,
+    ...(corrections !== undefined ? { corrections } : {}),
     ...raw,
     backgroundTerms: background.terms,
     pattern,
