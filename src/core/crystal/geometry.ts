@@ -32,8 +32,8 @@ export interface BondLength {
  * (+6, 0, 0)), so that every image can be named and read back.
  */
 export function imageCode(op: number, n: readonly number[]): string {
-  const shifted = [0, 1, 2].map((i) => 5 + Math.round(n[i]!));
-  return shifted.every((v) => v >= 0 && v <= 9) ? `${op + 1}_${shifted.join("")}` : `${op + 1}_${shifted.join("_")}`;
+  const digits = [0, 1, 2].map((i) => 5 + Math.round(n[i]!));
+  return digits.every((v) => v >= 0 && v <= 9) ? `${op + 1}_${digits.join("")}` : `${op + 1}_${digits.join("_")}`;
 }
 
 /**
@@ -47,6 +47,14 @@ export function parseImageCode(code: string): { op: number; n: [number, number, 
   const digits = m[2] !== undefined ? [m[2], m[3], m[4]] : [m[5], m[6], m[7]];
   return { op: Number(m[1]) - 1, n: digits.map((d) => Number(d) - 5) as [number, number, number] };
 }
+
+/**
+ * x moved by a translation read from a code, added as the code's digit and
+ * then − 5 (x + (n + 5) − 5, not x + n). Every reader placed an image so before
+ * the codes reached past ±4, and floating-point addition is not associative,
+ * so every image is placed bit for bit as before.
+ */
+const shifted = (x: number, n: number): number => x + (n + 5) - 5;
 
 /**
  * Nearest-neighbour bond lengths (Å) up to `cutoff`, between each asymmetric
@@ -209,7 +217,7 @@ export function inverseImage(model: StructureModel, code: string): string | unde
   const ops = model.spaceGroup.operations;
   const op = ops[parsed.op];
   if (!op) return undefined;
-  const t = [0, 1, 2].map((i) => op.translation[i]! + parsed.n[i]!);
+  const t = [0, 1, 2].map((i) => shifted(op.translation[i]!, parsed.n[i]!));
   const R = op.rotation;
   // R⁻¹ of an integer rotation: an operation whose rotation times R is the identity, with the translation
   // −R⁻¹(t + n) up to a whole lattice vector (in a centred group, one of the centred copies).
@@ -283,7 +291,7 @@ export function hydrogenBonds(model: StructureModel): HydrogenBond[] {
       const op = code ? model.spaceGroup.operations[code.op] : undefined;
       if (!code || !op) continue;
       const raw = applyOperation(op, acceptor.position);
-      const ap = m([raw[0] + code.n[0], raw[1] + code.n[1], raw[2] + code.n[2]]);
+      const ap = m([shifted(raw[0], code.n[0]), shifted(raw[1], code.n[1]), shifted(raw[2], code.n[2])]);
       const u = sub(dp, hp);
       const v = sub(ap, hp);
       const angle = (Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (norm(u) * norm(v))))) * 180) / Math.PI;
@@ -422,7 +430,7 @@ function centroidImage(model: StructureModel, ring: Ring, code: string | undefin
   const op = parsed ? model.spaceGroup.operations[parsed.op] : undefined;
   if (!parsed || !op) return null;
   const raw = applyOperation(op, ring.centroid);
-  return [raw[0] + parsed.n[0], raw[1] + parsed.n[1], raw[2] + parsed.n[2]];
+  return [shifted(raw[0], parsed.n[0]), shifted(raw[1], parsed.n[1]), shifted(raw[2], parsed.n[2])];
 }
 
 /** The angle Cg–M–Cg′ at a metal between its two nearest centroids (a sandwich's bend, 180° when linear), each with its image code. */
