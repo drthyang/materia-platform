@@ -90,7 +90,7 @@ import {
   type BoxcarDirection,
 } from "@/core/workflow/pdfBoxcar";
 import { XI_DEFAULT_STEP, correlationLengthEstimate, freeInstrumentCautions, qbroadRowOf, qdampRowOf, withDataSigma } from "@/core/workflow/pdfCorrelationLength";
-import { jointFromTwoStarts, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
+import { formDeltaChi2, formsNote, jointFromTwoStarts, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
 import { SHARED_KINDS, localModelParameters, twoPhaseCorrelationLength, type CrossoverFit } from "@/core/workflow/pdfTwoPhaseXi";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
@@ -1916,6 +1916,7 @@ export function fit_two_phase_correlation_length(args: {
   exp: CrossoverFit | null;
   sphere: CrossoverFit | null;
   joint: { exp: JointTwoPhaseFit | null; sphere: JointTwoPhaseFit | null } | null;
+  forms: { twoStep: number | null; joint: number | null; note: string };
   rwAverage: number;
   gate: { fraction: number; beta: number } | null;
   support: { noLocal: number; persistent: number } | null;
@@ -1981,6 +1982,11 @@ export function fit_two_phase_correlation_length(args: {
     ), length0);
   };
   const joint = args.joint ? { exp: jointOf("exp"), sphere: jointOf("sphere") } : null;
+  // Δχ² between the forms, sphere − exp: the two-step fits (c, a and the length free), and the joint fits.
+  const formsTwoStep = e.fits ? formDeltaChi2(e.fits.exp, e.fits.sphere, { points: e.points, independent: e.independent, free: 3 }) : null;
+  const formsJoint = joint?.exp && joint.sphere
+    ? formDeltaChi2(joint.exp, joint.sphere, { points: joint.exp.points, independent: joint.exp.independent, free: Object.keys(joint.exp.average).length + Object.keys(joint.exp.local ?? {}).length + 2 })
+    : null;
   const ignored = !args.joint && (args.localRows !== undefined || args.rho0 !== undefined) ? ["`localRows` and `rho0` apply to the joint fit only (`joint: true`): they were ignored."] : [];
   return {
     range,
@@ -1988,6 +1994,7 @@ export function fit_two_phase_correlation_length(args: {
     exp: e.fits?.exp ?? null,
     sphere: e.fits?.sphere ?? null,
     joint,
+    forms: { twoStep: formsTwoStep, joint: formsJoint, note: formsNote(formsTwoStep, formsJoint, e.independent) },
     rwAverage: e.rwAverage,
     gate: e.gate ? { fraction: e.gate.fraction, beta: e.gate.beta } : null,
     support: e.support,

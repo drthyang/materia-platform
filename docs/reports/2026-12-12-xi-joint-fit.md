@@ -170,6 +170,25 @@ coverage in the tables measures: 63 % / 91 % with the local rows freed. Where
 coverage falls short, it is set by the joint fit's remaining bias, not by how
 the interval is drawn.
 
+## The user's decisions (2026-12-12)
+
+- **The γ form: a caution, and Δχ² between the forms fitted. No laminate
+  form.**
+  - Wherever the tool reports ξ it now says: "ξ assumes a crossover form; it
+    is not a domain or twin size." This is in the MCP description and in the
+    result's new `forms.note`.
+  - The result's new `forms` gives Δχ² between the two forms already fitted,
+    sphere − exp: `twoStep` for the two-step fits and `joint` for the joint
+    fits. It is counted as `support` is: on the better fit's residual
+    variance, cut by N_ind/N. Positive means exp(−r/ξ) fits better, negative
+    the spherical regions.
+  - **Checked** on a G(r) made with γ = exp(−r/6 Å) (white noise σ = 0.02,
+    1.5–20 Å, local rows free): the joint fits give ξ = 6.00 Å (Rw 0.41 %)
+    and d = 16.2 Å (Rw 0.48 %), Δχ² = +54.7 on 147 independent points.
+  - **Not measured:** how reliably Δχ² tells exp from sphere across the
+    benchmark's noise levels. The γ-form study measured exp against the
+    laminate form, which is not built.
+
 ## Questions for the user
 
 - **S1. The joint interval.**

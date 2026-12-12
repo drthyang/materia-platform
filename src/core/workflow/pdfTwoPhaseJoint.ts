@@ -418,6 +418,29 @@ export function jointTwoPhaseFit(avg: TwoPhaseAverageModel, local: TwoPhaseLocal
   };
 }
 
+/** The caution wherever a two-phase length is reported (the user's decision on the γ form, 2026-12-12). */
+export const CROSSOVER_FORM_CAUTION = "ξ assumes a crossover form; it is not a domain or twin size.";
+
+/**
+ * Δχ² between the two forms fitted to the same data: χ²(sphere) − χ²(exp), counted as the two-step reading counts
+ * its `support`: on the better fit's residual variance (its rss over N − the free rows), the difference cut by
+ * N_ind/N for the points' correlation. Both Rw are over the same points and weights, so rss ∝ Rw². Positive:
+ * exp(−r/ξ) fits better; negative: the spherical regions. Null when either Rw is not a positive finite number.
+ */
+export function formDeltaChi2(exp: { readonly rw: number }, sphere: { readonly rw: number }, count: { readonly points: number; readonly independent: number; readonly free: number }): number | null {
+  const best = Math.min(exp.rw, sphere.rw) ** 2;
+  if (!Number.isFinite(exp.rw) || !Number.isFinite(sphere.rw) || !(best > 0) || !(count.points > 0)) return null;
+  return ((sphere.rw ** 2 - exp.rw ** 2) / best) * Math.max(1, count.points - count.free) * (count.independent / count.points);
+}
+
+/** The forms' note of a result: the caution, and Δχ² between the forms where both were fitted. */
+export function formsNote(twoStep: number | null, joint: number | null, independent: number): string {
+  const signed = (x: number): string => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(1)}`;
+  const parts = [...(twoStep !== null ? [`two-step ${signed(twoStep)}`] : []), ...(joint !== null ? [`joint ${signed(joint)}`] : [])];
+  if (!parts.length) return `${CROSSOVER_FORM_CAUTION} No Δχ² between the forms: both were not fitted.`;
+  return `${CROSSOVER_FORM_CAUTION} Δχ² between the forms fitted, sphere − exp, on about ${Math.round(independent)} independent points: ${parts.join(", ")}. Positive: exp(−r/ξ) fits better; negative: the spherical regions do.`;
+}
+
 /** A length as the two-start warnings write it (three decimals, trailing zeros dropped). */
 const fmtR = (x: number): string => String(+x.toFixed(3));
 

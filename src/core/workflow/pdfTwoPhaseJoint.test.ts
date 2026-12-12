@@ -10,7 +10,7 @@ import type { LinearRestraint, RefinementParameter } from "@/core/refinement/typ
 import type { PdfPattern } from "@/core/diffraction/types";
 import { refine } from "@/core/refinement/engine";
 import { pdfCurves } from "@/core/workflow/pdf";
-import { buildJointTwoPhaseProblem, droppedDirectionWarnings, jointFromTwoStarts, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type JointTwoPhaseOptions } from "./pdfTwoPhaseJoint";
+import { buildJointTwoPhaseProblem, CROSSOVER_FORM_CAUTION, droppedDirectionWarnings, formDeltaChi2, formsNote, jointFromTwoStarts, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type JointTwoPhaseOptions } from "./pdfTwoPhaseJoint";
 import { B2_P4MM_CIF, B2_SPLIT_PM3M_CIF } from "@/testSupport/xiBenchmark";
 
 // The engine's refine, watched (it runs as it is): the joint fit must ask it for the analytic columns.
@@ -202,6 +202,17 @@ describe("the joint fit runs on its analytic columns, with an average restraint 
       expect(Math.abs(f.local![id]! - fd.parameters[b.localPrefix + id]!), id).toBeLessThan(1e-4);
       expect(Math.abs(f.local![id]! - LS[id as keyof typeof LS]), id).toBeGreaterThan(1e-3);
     }
+  }, 120_000);
+
+  it("Δχ² between the forms says the data were made with exp(−r/ξ): positive, sphere − exp", () => {
+    const free = AFREE.length + LFREE.length + 2;
+    const fit = (form: "exp" | "sphere"): JointTwoPhaseFit => jointTwoPhaseFit({ ...avg, restraints: [] }, local, WINDOW, { form, start: { length: form === "exp" ? 3 : 8, amplitude: 0.5 } });
+    const exp = fit("exp");
+    const sphere = fit("sphere");
+    expect(exp.status).toBe("converged");
+    expect(sphere.status).toBe("converged");
+    const d = formDeltaChi2(exp, sphere, { points: exp.points, independent: exp.independent, free })!;
+    expect(d).toBeGreaterThan(4);
   }, 120_000);
 });
 
@@ -416,6 +427,25 @@ describe("one form's joint fit from two starts (the length given and twice it)",
   });
 });
 
+describe("Δχ² between the two forms (sphere − exp)", () => {
+  it("is the rss difference over the better fit's residual variance, cut by N_ind/N", () => {
+    // rss ∝ Rw²: exp 0.03² = 9, sphere 0.05² = 25 (× 1e-4). On the better fit's variance 9/(1000 − 8), cut by 200/1000:
+    // (25 − 9)/9 × 992 × 0.2 = 352.71.
+    expect(formDeltaChi2({ rw: 0.03 }, { rw: 0.05 }, { points: 1000, independent: 200, free: 8 })!).toBeCloseTo(352.7111, 3);
+    // The sphere better: negative, on the sphere's variance. (9 − 25)/9 × 992 × 0.2.
+    expect(formDeltaChi2({ rw: 0.05 }, { rw: 0.03 }, { points: 1000, independent: 200, free: 8 })!).toBeCloseTo(-352.7111, 3);
+    expect(formDeltaChi2({ rw: 0.04 }, { rw: 0.04 }, { points: 1000, independent: 200, free: 8 })).toBe(0);
+    expect(formDeltaChi2({ rw: NaN }, { rw: 0.04 }, { points: 1000, independent: 200, free: 8 })).toBeNull();
+    expect(formDeltaChi2({ rw: 0 }, { rw: 0.04 }, { points: 1000, independent: 200, free: 8 })).toBeNull();
+  });
+
+  it("is written under the caution, with its sign's meaning", () => {
+    expect(formsNote(12.34, -3.21, 83.6)).toBe(`${CROSSOVER_FORM_CAUTION} Δχ² between the forms fitted, sphere − exp, on about 84 independent points: two-step +12.3, joint −3.2. Positive: exp(−r/ξ) fits better; negative: the spherical regions do.`);
+    expect(formsNote(null, null, 84)).toBe(`${CROSSOVER_FORM_CAUTION} No Δχ² between the forms: both were not fitted.`);
+    expect(CROSSOVER_FORM_CAUTION).toBe("ξ assumes a crossover form; it is not a domain or twin size.");
+  });
+});
+
 describe("MCP's fit_two_phase_correlation_length with the joint fit", () => {
   // The B2 fixture, its P4mm rows as the average, a separate P4mm local structure with the box's values.
   const avg = averageRows(false);
@@ -442,6 +472,13 @@ describe("MCP's fit_two_phase_correlation_length with the joint fit", () => {
       }
     }
     expect(out.joint!.sphere!.length).toBeGreaterThanOrEqual(RANGE.min + 1);
+    // The caution, and Δχ² between the forms (sphere − exp) of the two-step fits and of the joint fits.
+    expect(out.forms.note.startsWith(CROSSOVER_FORM_CAUTION)).toBe(true);
+    const jx = out.joint!.exp!;
+    expect(out.forms.twoStep).toBe(formDeltaChi2(out.exp!, out.sphere!, { points: jx.points, independent: jx.independent, free: 3 }));
+    expect(out.forms.joint).toBe(formDeltaChi2(jx, out.joint!.sphere!, { points: jx.points, independent: jx.independent, free: Object.keys(jx.average).length + 2 }));
+    expect(Number.isFinite(out.forms.twoStep!) && Number.isFinite(out.forms.joint!)).toBe(true);
+    expect(out.forms.note).toMatch(/two-step [+−]\d+\.\d, joint [+−]\d+\.\d\./);
   });
 
   it("refines the local structure's rows too by default (`localRows: \"free\"`)", () => {
@@ -453,6 +490,8 @@ describe("MCP's fit_two_phase_correlation_length with the joint fit", () => {
   it("warns that localRows and rho0 need the joint fit, and returns joint: null without it", () => {
     const out = fit_two_phase_correlation_length({ ...args, localRows: "free", rho0: "average" });
     expect(out.joint).toBeNull();
+    expect(out.forms.joint).toBeNull();
+    expect(out.forms.note).toMatch(/two-step [+−]\d+\.\d\. Positive/);
     expect(out.warnings.join(" ")).toMatch(/apply to the joint fit only/);
   });
 });
