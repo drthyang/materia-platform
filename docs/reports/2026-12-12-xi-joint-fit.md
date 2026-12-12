@@ -93,8 +93,18 @@ gains:
 ## Evidence
 
 - **The Jacobian against finite differences** (`pdfTwoPhaseJoint.test.ts`).
-  - Every analytic column matches central differences of the joint model to
-    better than 1 × 10⁻⁸ relative (the test asks for 10⁻⁴).
+  - The test asks every analytic column to match central differences of the
+    joint model to 10⁻⁴ relative, at its own point (δ1 and δ2 held there).
+  - **Measured by the second review** against Richardson-extrapolated
+    differences at a generic point (δ1, δ2, Q_broad, spdiameter and an
+    occupancy free): the length, a, Q_damp, spdiameter and occupancy columns
+    agree to 10⁻¹¹ or better; the B_iso, δ1, δ2, Q_broad and position columns
+    differ by 5 × 10⁻⁶ to 7 × 10⁻⁴; the sphere's length by 2 × 10⁻⁵ (the
+    differences' own error at r = d).
+  - Those larger differences are the PDF problem's own columns', which show
+    the same against differences outside the joint fit. An earlier version of
+    this line said "better than 1 × 10⁻⁸" for every column, which was
+    overstated (F3).
   - Covered: both forms, local rows held and free, a shared row (Q_broad)
     free, and G_loc on the average's density.
 - **The analytic fit against the finite-difference fit, with a restraint.**
