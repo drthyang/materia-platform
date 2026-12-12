@@ -360,6 +360,8 @@ export interface ReportTwoPhaseXi {
   readonly intervalNote: string;
   /** The separate local structure's name, when it is the local model (absent: a box of the scan). */
   readonly localStructure?: string;
+  /** Whether its rows were refined over the local box ("Fit local structure"); false: as loaded. */
+  readonly localStructureFitted?: boolean;
   /** The joint fit ("Refine jointly"), when its result describes the page: the average's free rows refined with ξ (d) and a. */
   readonly joint?: ReportJointXi;
 }
@@ -713,7 +715,9 @@ export function twoPhaseJointNote(): string {
 export function twoPhaseXiNote(x: ReportTwoPhaseXi): string {
   const box = x.local ? ` ${fixed(x.local[0], 2)}–${fixed(x.local[1], 2)} Å` : "";
   const local = x.localStructure !== undefined
-    ? `the local structure ${x.localStructure}, refined over the${box} box`
+    ? x.localStructureFitted === false
+      ? `the local structure ${x.localStructure} as loaded, its rows not refined against these data`
+      : `the local structure ${x.localStructure}, refined over the${box} box`
     : x.local ? `the structural values refined in the ${fixed(x.local[0], 2)}–${fixed(x.local[1], 2)} Å boxcar box` : "one boxcar box's structural values";
   return `G(r) across ${fixed(x.range[0], 2)}–${fixed(x.range[1], 2)} Å fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)]: G_avg the average model's fit, G_loc ${local}, with the fit's scale, instrument and correlated-motion terms. γ(r), the chance that two atoms r apart share a locally ordered region, is exp(−r/ξ) or the overlap of spherical regions of diameter d: ξ is γ's 1/e length and d the regions' diameter (a sphere of d = 8ξ/3 has the same ∫γ dr), and neither is a threshold read off a refined parameter. The crossover model is MATERIA's own construction; the closest published precedent we found fits a spherical-domain form factor to refined bond lengths (Qiu et al., PRL 94, 177203 (2005)). ${x.intervalNote}`.trim();
 }

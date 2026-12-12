@@ -1673,7 +1673,7 @@ function reportTwoPhaseOf(m: PdfPageModel): ReportTwoPhaseXi | null {
     issue: view.blocked ?? e?.issue ?? null,
     warnings: [...view.notes, ...(e?.warnings ?? [])],
     intervalNote: e?.intervalNote ?? "",
-    ...(view.source === "structure" && view.localStructure ? { localStructure: view.localStructure.name } : {}),
+    ...(view.source === "structure" && view.localStructure ? { localStructure: view.localStructure.name, localStructureFitted: view.localStructure.window !== null } : {}),
     ...(joint.run && joint.current
       ? { joint: { localRows: joint.run.localRows, exp: jointRow(joint.run.exp), sphere: jointRow(joint.run.sphere), warnings: [...(joint.run.exp?.warnings ?? []), ...(joint.run.sphere?.warnings ?? [])] } }
       : {}),

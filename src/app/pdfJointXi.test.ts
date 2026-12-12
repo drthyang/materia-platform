@@ -304,5 +304,16 @@ describe("review findings (Codex, 573868bf)", () => {
     expect(() => validateProjectFile(file(swapped))).toThrow(/boxcar\.joint\.exp\.form/);
     expect(() => validateProjectFile(file(ws))).not.toThrow();
   });
+
+  it("6: a local structure left as loaded is reported as loaded, not refined", () => {
+    const { page } = crossoverPage();
+    const m = withCorrelationLength(withLocalStructure(page, page.loaded, "GaTa4Se8 local"));
+    const r = reportInputOf(m).twoPhaseXi!;
+    expect(r.localStructure).toBe("GaTa4Se8 local");
+    for (const text of [reportHtml(reportInputOf(m)), reportMarkdown(reportInputOf(m))]) {
+      expect(text).not.toMatch(/refined over/);
+      expect(text).toMatch(/the local structure GaTa4Se8 local as loaded, its rows not refined against these data/);
+    }
+  });
 });
 
