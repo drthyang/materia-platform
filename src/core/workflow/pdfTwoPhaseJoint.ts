@@ -33,6 +33,9 @@
  * structure's own density by default (`rho0: "local"`, as today's two-step
  * reading does) or the average's (`"average"`): the hook for Q4 of the ξ
  * review, which decides the default after its measurement.
+ *
+ * Restraints: the average's are applied (they enter its rows' χ²); the local
+ * structure's are not, since G_loc is held at its box fit or refined from it.
  */
 
 import type { PdfPattern } from "@/core/diffraction/types";
@@ -84,10 +87,12 @@ export interface JointTwoPhaseFit {
   readonly esd: number;
   /** The engine's esd before that scaling. */
   readonly esdUnscaled: number;
+  /** False when the data do not determine the length or a where the fit ended (its final covariance drops a direction that holds them): then esd and the intervals are NaN. */
+  readonly determined: boolean;
   /** length ± esd and length ± 1.96·esd (the lower end at least the search's floor). */
   readonly interval: { readonly lo: number; readonly hi: number };
   readonly interval95: { readonly lo: number; readonly hi: number };
-  /** a, the local fraction at r → 0, and its esd (unscaled, the engine's). */
+  /** a, the local fraction at r → 0, and its esd, scaled by √(N/N_ind) as the length's is. */
   readonly amplitude: number;
   readonly amplitudeEsd: number;
   /** The average model's scale at the joint fit (c in the two-step form). */
@@ -108,6 +113,8 @@ export interface JointTwoPhaseFit {
 const LENGTH_ID = "twoPhase:length";
 const FRACTION_ID = "twoPhase:fraction";
 const LOCAL_PREFIX = "local:";
+/** A row is named as part of a direction the final covariance dropped when its component there (unit vector, the engine's normalized coordinates) is at least this, as the moments fit counts it. */
+const NULL_COMPONENT = 0.1;
 
 /** A structure's number density ρ₀ (Å⁻³) at a set of row values, as the forward model takes it (core/pdf/forwardModel). */
 function densityAt(structure: StructureModel, parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[], values: Readonly<Record<string, number>>, scatteringType: PdfPattern["scatteringType"]): number {
@@ -169,8 +176,16 @@ export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoP
   const sharedOf = new Map<string, RefinementParameter>();
   for (const p of avg.parameters) if (SHARED_KINDS.has(p.kind) && !sharedOf.has(p.kind)) sharedOf.set(p.kind, p);
   const localFreeIds = localRows === "free" ? local.parameters.filter((p) => !p.fixed && !p.expression && !SHARED_KINDS.has(p.kind)).map((p) => p.id) : [];
-  const locProblem = buildPdfProblem(local.structure, pattern, local.parameters.map((p) => ({ ...p, fixed: !(localFreeIds.includes(p.id) || (SHARED_KINDS.has(p.kind) && sharedOf.has(p.kind) && !sharedOf.get(p.kind)!.fixed)) })), local.bindings, [], range);
-  const localBase: Record<string, number> = Object.fromEntries(local.parameters.map((p) => [p.id, p.value]));
+  // The local's shared rows start at the average's values (by kind): the local problem's analytic columns are
+  // evaluated at its own stored values for every row they do not vary, so a local Q_damp or δ left at another
+  // value would put the columns off even though calculate() is handed the average's.
+  const localRowsNorm = local.parameters.map((p) => {
+    const shared = SHARED_KINDS.has(p.kind) ? sharedOf.get(p.kind) : undefined;
+    return shared ? { ...p, value: shared.value } : p;
+  });
+  // The local structure's restraints are not applied: G_loc is held at (or refined from) its box fit, and the joint fit's restraints are the average's.
+  const locProblem = buildPdfProblem(local.structure, pattern, localRowsNorm.map((p) => ({ ...p, fixed: !(localFreeIds.includes(p.id) || (SHARED_KINDS.has(p.kind) && sharedOf.has(p.kind) && !sharedOf.get(p.kind)!.fixed)) })), local.bindings, [], range);
+  const localBase: Record<string, number> = Object.fromEntries(localRowsNorm.map((p) => [p.id, p.value]));
   const localValuesOf = (values: Readonly<Record<string, number>>): Record<string, number> => {
     const v: Record<string, number> = { ...localBase };
     for (const p of local.parameters) {
@@ -215,8 +230,16 @@ export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoP
     return { lo, hi, count };
   })();
   const step = span.count > 1 ? (span.hi - span.lo) / (span.count - 1) : 1;
-  const lengthMin = Math.max(step, 0.1);
+  // The sphere's γ is 0 from d on: below the window's start it is 0 over the whole window, the length and a
+  // drop out of the model, and the fit "converges" on nothing. So d starts 1 Å inside the window.
+  // For exp, ξ starts at a third of the window's start (γ ≥ e⁻³ there): far below it γ is all but 0 on the
+  // window, and a can run off to compensate.
+  const lengthMin = form === "sphere" ? range.min + 1 : Math.max(step, range.min / 3);
   const lengthMax = Math.max(span.hi - span.lo, range.max) * 100;
+  // The search starts at or above that floor. The engine clamps a step, not the start: a d given below the floor
+  // would be evaluated as given on the first iteration, where its γ is 0 over the window. A held length (a
+  // profile's point) is taken as given.
+  const lengthStart = opts.fixedLength ?? Math.max(lengthMin, opts.start.length);
 
   const parameters: RefinementParameter[] = [
     ...avg.parameters.map((p) => ({ ...p })),
@@ -224,8 +247,9 @@ export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoP
       const p = local.parameters.find((q) => q.id === id)!;
       return { ...p, id: LOCAL_PREFIX + id, label: `local ${p.label}`, fixed: false };
     }),
-    { id: LENGTH_ID, label: form === "exp" ? "ξ" : "d", kind: "corrLength", value: opts.fixedLength ?? opts.start.length, initialValue: opts.fixedLength ?? opts.start.length, min: lengthMin, max: lengthMax, fixed: opts.fixedLength !== undefined },
-    { id: FRACTION_ID, label: "a", kind: "scale", value: opts.start.amplitude, initialValue: opts.start.amplitude, fixed: false, linear: true },
+    { id: LENGTH_ID, label: form === "exp" ? "ξ" : "d", kind: "corrLength", value: lengthStart, initialValue: lengthStart, min: lengthMin, max: lengthMax, fixed: opts.fixedLength !== undefined },
+    // a ≥ 0: a negative local fraction is no crossover (two-step refuses it too).
+    { id: FRACTION_ID, label: "a", kind: "scale", value: Math.max(0, opts.start.amplitude), initialValue: Math.max(0, opts.start.amplitude), min: 0, fixed: false, linear: true },
   ];
 
   // The engine asks for the curve and then the columns at the same values: keep the last pair of curves.
@@ -300,6 +324,36 @@ export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoP
 }
 
 /**
+ * The warnings on the directions the fit's final covariance dropped (the engine's `nullDirections`: unit vectors,
+ * row id → component). Any component of the length or a in one leaves them undetermined (`determined`); what the
+ * warning names as the cause depends on whose direction it is:
+ *   - the length's or a's own (a component of NULL_COMPONENT or more): the crossover is not in the model there;
+ *   - other rows', with only a small part of the length or a: those rows are what the fit cannot resolve (two cell
+ *     lengths of a nearly cubic cell trading off), so they are named, and the crossover is not said to vanish;
+ *   - a direction that holds neither (positions freed together along a polar axis): its rows are named, and the
+ *     length's esd stands.
+ */
+export function droppedDirectionWarnings(form: CrossoverForm, directions: readonly Readonly<Record<string, number>>[], labelOf: (id: string) => string): string[] {
+  const part = (d: Readonly<Record<string, number>>, id: string): number => Math.abs(d[id] ?? 0);
+  const holds = (d: Readonly<Record<string, number>>): boolean => LENGTH_ID in d || FRACTION_ID in d;
+  const own = (d: Readonly<Record<string, number>>): boolean => part(d, LENGTH_ID) >= NULL_COMPONENT || part(d, FRACTION_ID) >= NULL_COMPONENT;
+  const rowsOf = (ds: readonly Readonly<Record<string, number>>[]): string[] =>
+    [...new Set(ds.flatMap((d) => Object.keys(d).filter((id) => id !== LENGTH_ID && id !== FRACTION_ID && part(d, id) >= NULL_COMPONENT)))].map(labelOf);
+  const name = form === "exp" ? "length ξ" : "diameter d";
+  const out: string[] = [];
+  if (directions.some((d) => holds(d) && own(d))) out.push(`The data do not determine the ${name} or a: the fit holds them in a direction it cannot resolve (the crossover vanishes over the window). ξ is not determined.`);
+  const others = directions.filter((d) => holds(d) && !own(d));
+  if (others.length) {
+    const rows = rowsOf(others);
+    const small = [...(others.some((d) => LENGTH_ID in d) ? ["the length"] : []), ...(others.some((d) => FRACTION_ID in d) ? ["a"] : [])];
+    out.push(`The data do not determine the ${name} or a: the fit cannot resolve a direction made mostly of ${rows.length ? rows.join(", ") : "several other rows"} (rows that trade off against each other where the fit ended), and ${small.join(" and ")} ${small.length > 1 ? "have" : "has"} a small part in it, so no esd can be given. ξ is not determined.`);
+  }
+  const apart = rowsOf(directions.filter((d) => !holds(d)));
+  if (apart.length) out.push(`The data do not determine these rows where the fit ended: ${apart.join(", ")}. They move in a direction the fit cannot resolve (as positions freed together along a polar axis do), so their values are not determined. The length and a are not in that direction.`);
+  return out;
+}
+
+/**
  * The joint fit of one crossover form over `range` (inside the window the
  * average was fitted over): the average's free rows, the length and a refined
  * together, G_loc from `local`.
@@ -314,23 +368,37 @@ export function jointTwoPhaseFit(avg: TwoPhaseAverageModel, local: TwoPhaseLocal
   const qmax = avg.pattern.qmax;
   const count = built.points;
   const independent = qmax !== undefined && qmax > 0 ? Math.max(1, Math.min(count, (built.span * qmax) / Math.PI)) : count;
-  const esdUnscaled = res.esd[LENGTH_ID] ?? NaN;
+  // A length or a in a direction the FINAL covariance dropped is not determined by the data, whatever the status
+  // says. Only the end point counts: the diagnostics' `singularParameterIds` also gathers what any earlier
+  // iteration dropped (the length's column is 0 while a sits at 0, at a start or on a step onto its bound), and
+  // that says nothing about where the fit ended. `nullDirections` holds the final covariance's dropped directions
+  // alone, a dead column among them.
+  const finalNull = res.diagnostics?.nullDirections ?? [];
+  const determined = !finalNull.some((d) => LENGTH_ID in d || FRACTION_ID in d);
+  const esdUnscaled = determined ? (res.esd[LENGTH_ID] ?? NaN) : NaN;
   const esd = esdUnscaled * Math.sqrt(count / independent);
   const bound = (k: number) => ({ lo: Math.max(lengthMin, length - k * esd), hi: length + k * esd });
   const avgFreeIds = avg.parameters.filter((p) => !p.fixed && !p.expression).map((p) => p.id);
   const warnings: string[] = [];
+  if (!(qmax !== undefined && qmax > 0)) warnings.push("No Qmax is known for these data: the esd counts every point as independent, so the interval is too narrow.");
+  const labelOf = new Map(built.problem.parameters.map((p) => [p.id, p.label]));
+  warnings.push(...droppedDirectionWarnings(form, finalNull, (id) => labelOf.get(id) ?? id));
   if (res.status !== "converged") warnings.push(`The joint fit stopped ${res.status === "maxIterations" ? "at its iteration limit" : `with status "${res.status}"`}: its ξ is not a converged value.`);
   if (length <= lengthMin * 1.0001 || length >= lengthMax * 0.9999) warnings.push("The length ran to the end of its range: the data do not hold a crossover inside it.");
   if (Number.isFinite(esd) && esd > length / 2) warnings.push("The length's esd is more than half its value: the crossover is poorly determined.");
+  const amplitude = res.parameters[FRACTION_ID] ?? opts.start.amplitude;
+  if (amplitude <= 1e-9) warnings.push("a ran to 0: the fit takes no local term, so there is no crossover to read.");
+  else if (amplitude > 1.5) warnings.push(`a = ${amplitude.toPrecision(3)}, above 1.5: the local model holds much less of the local structure than the data, or the length is at its floor. Read ξ with care.`);
   return {
     form,
     length,
+    determined,
     esd,
     esdUnscaled,
     interval: bound(1),
     interval95: bound(1.96),
-    amplitude: res.parameters[FRACTION_ID] ?? opts.start.amplitude,
-    amplitudeEsd: res.esd[FRACTION_ID] ?? NaN,
+    amplitude,
+    amplitudeEsd: determined ? (res.esd[FRACTION_ID] ?? NaN) * Math.sqrt(count / independent) : NaN,
     scale: scaleRow ? (res.parameters[scaleRow.id] ?? scaleRow.value) : 1,
     rw: res.agreement.rWeighted ?? NaN,
     status: res.status,
