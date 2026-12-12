@@ -16,9 +16,15 @@
  * if it reached every r, so the Q_damp envelope, the peak broadening and the
  * distortion's own growth with r are inside the model, not divided out.
  *
- * Two forms of γ: exp(−r/ξ) (region boundaries placed at random; the form
- * mPDF uses for a correlation length), and the overlap of spherical regions of
- * diameter d, 1 − 3r/2d + r³/2d³ for r < d (PDFgui's particle envelope).
+ * Two forms of γ: exp(−r/ξ) (region boundaries placed at random), and the
+ * overlap of spherical regions of diameter d, 1 − 3r/2d + r³/2d³ for r < d
+ * (PDFgui's particle envelope). ξ is γ's 1/e length and d the regions'
+ * diameter: one γ gives different numbers in the two forms (a sphere of
+ * d = 8ξ/3 has the same ∫γ dr), and neither is a threshold length read off a
+ * refined parameter. The model itself, the complementary
+ * c·[(1 − aγ)·G_avg + aγ·G_loc], is MATERIA's own construction; the closest
+ * published precedent we found fits a spherical-domain form factor to refined
+ * bond lengths (Qiu et al., PRL 94, 177203 (2005)).
  *
  * For a fixed length the model is linear in (c, c·a), so the length is found
  * by a one-dimensional search of the profiled residual: no starting values,
@@ -341,7 +347,7 @@ export function twoPhaseCorrelationLength(curves: TwoPhaseCurves, plan: TwoPhase
     warnings.push(`A local structure that never fades fits nearly as well (Δχ² = ${fmt(support.persistent, 2)}): ξ may be longer than the range shows.`);
   }
   if (fits.exp.amplitude > 1.3 && gate) {
-    warnings.push(`a = ${fmt(fits.exp.amplitude, 2)}, above 1: the local model, refined over ${fmt(gate.window.min)}–${fmt(gate.window.max)} Å, averages a distortion that fades inside that window, so the shortest pairs hold more of it than the model. ξ is read from the shape of the crossover, not from a.`);
+    warnings.push(`a = ${fmt(fits.exp.amplitude, 2)}, above 1: the local model, refined over ${fmt(gate.window.min)}–${fmt(gate.window.max)} Å, holds less of the local structure than the shortest pairs show. On G(r) of known ξ, an a above 1 came with a ξ read short where the average model had taken up part of the local structure: check ξ against an independent analysis before relying on it (the view's Beta note).`);
   }
   const box = plan.local.max - plan.local.min;
   if (!fits.exp.unbounded && fits.exp.length < box / 2) {

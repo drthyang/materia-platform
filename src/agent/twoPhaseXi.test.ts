@@ -66,6 +66,8 @@ describe("the two-phase ξ on the PDF page", () => {
     expect(report.twoPhaseXi).toMatchObject({ range: [1.5, 28], local: [1.5, 6.5] });
     expect(report.twoPhaseXi!.exp!.length).toBeCloseTo(XI, 0);
     const text = reportMarkdown(report);
+    // What each length is, and whose model this is.
+    expect(text).toMatch(/ξ is γ's 1\/e length and d the regions' diameter \(a sphere of d = 8ξ\/3 has the same ∫γ dr\), and neither is a threshold read off a refined parameter\. The crossover model is MATERIA's own construction; the closest published precedent we found fits a spherical-domain form factor to refined bond lengths \(Qiu et al\., PRL 94, 177203 \(2005\)\)\./);
     expect(text).toMatch(/Correlation length of the local structure/);
     expect(text).toMatch(/ξ = 6(\.\d+)? Å \(/);
     expect(text).toMatch(/1\.50–6\.50 Å boxcar box/);
