@@ -1,0 +1,96 @@
+/**
+ * The joint two-phase fit (pdfTwoPhaseJoint.ts): its analytic Jacobian against
+ * finite differences of its own model, and the density hook. The known-answer
+ * checks are in xiBenchmark.test.ts.
+ */
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { build_pdf_model, parse_pdf_data, parse_structure } from "@/mcp/tools";
+import type { RefinementParameter } from "@/core/refinement/types";
+import { buildJointTwoPhaseProblem, localStructureParameters, type JointTwoPhaseOptions } from "./pdfTwoPhaseJoint";
+import { B2_P4MM_CIF } from "@/testSupport/xiBenchmark";
+
+const text = readFileSync(new URL("./fixtures/xi-benchmark/xi10_clean.gr", import.meta.url), "utf8");
+const { pattern } = parse_pdf_data({ text, filename: "xi10_clean.gr" });
+const { structure } = parse_structure({ cif: B2_P4MM_CIF });
+const built = build_pdf_model({ structure, pattern });
+const RANGE = { min: 1.5, max: 12 };
+
+/** The average's rows: the benchmark's free set, Q_broad free too when asked (a shared row with a column through G_loc). */
+function averageRows(freeQbroad: boolean): RefinementParameter[] {
+  const free = new Set(["pdfScale", "cell_a", "cell_c", "B_Ni1", "B_Fe1", "pos_Fe1_0", ...(freeQbroad ? ["qbroad"] : [])]);
+  const value: Record<string, number> = { qdamp: 0.03, qbroad: 0.01, pos_Fe1_0: 0.02 };
+  return built.parameters.map((p) => ({ ...p, value: value[p.id] ?? p.value, initialValue: value[p.id] ?? p.value, fixed: !free.has(p.id) }));
+}
+
+/** A local model that differs from the average in its shift, an ADP and c (a separate structure as the problem sees it). */
+function localRows(avg: readonly RefinementParameter[]): RefinementParameter[] {
+  return localStructureParameters(avg, avg.map((p) => ({ ...p })), { pos_Fe1_0: 0.04, B_Fe1: 0.3, cell_c: 2.92 });
+}
+
+function check(form: "exp" | "sphere", opts: Partial<JointTwoPhaseOptions>, freeQbroad = false): void {
+  const avg = averageRows(freeQbroad);
+  const built2 = buildJointTwoPhaseProblem(
+    { structure, pattern, parameters: avg, bindings: built.bindings },
+    { structure, parameters: localRows(avg), bindings: built.bindings },
+    RANGE,
+    { form, start: { length: form === "exp" ? 6 : 20, amplitude: 1.4 }, ...opts },
+  );
+  const { problem } = built2;
+  const free = problem.parameters.filter((p) => !p.fixed);
+  const values: Record<string, number> = Object.fromEntries(problem.parameters.map((p) => [p.id, p.value]));
+  const columns = problem.analyticColumns!(free, free.map((p) => values[p.id]!));
+  // The length and a always have their own columns.
+  expect(columns[free.findIndex((p) => p.id === built2.lengthId)]).not.toBeNull();
+  expect(columns[free.findIndex((p) => p.id === built2.fractionId)]).not.toBeNull();
+  let checked = 0;
+  free.forEach((p, j) => {
+    const col = columns[j];
+    if (!col) return;
+    const h = 1e-5 * Math.max(Math.abs(values[p.id]!), 1e-2);
+    const up = problem.calculate({ ...values, [p.id]: values[p.id]! + h });
+    const down = problem.calculate({ ...values, [p.id]: values[p.id]! - h });
+    let num = 0, den = 0;
+    for (let i = 0; i < built2.problem.dataLength!; i++) {
+      const fd = (up[i]! - down[i]!) / (2 * h);
+      num += (col[i]! - fd) ** 2;
+      den += fd * fd;
+    }
+    expect(Math.sqrt(num / den), `${form} ${p.id}`).toBeLessThan(1e-4);
+    checked++;
+  });
+  expect(checked).toBeGreaterThanOrEqual(4);
+}
+
+describe("the joint fit's analytic Jacobian against finite differences", () => {
+  it.each(["exp", "sphere"] as const)("%s: the average's rows, the length and a; the local rows held", (form) => check(form, {}));
+  it.each(["exp", "sphere"] as const)("%s: with the local structure's rows free", (form) => check(form, { localRows: "free" }));
+  it("with a shared row free (Q_broad), whose column runs through G_loc too", () => check("exp", { localRows: "free" }, true));
+  it("with G_loc on the average's density (rows that move a density fall back to finite differences)", () => check("exp", { rho0: "average", localRows: "free" }));
+});
+
+describe("the density hook", () => {
+  it("moves G_loc's baseline onto the average's density, and nothing else", () => {
+    const avg = averageRows(false);
+    const a = avg.find((p) => p.id === "cell_a")!.value;
+    const c = avg.find((p) => p.id === "cell_c")!.value;
+    // The local cell 1 % longer in a: its own density is the average's over 1.01².
+    const local = localStructureParameters(avg, avg.map((p) => ({ ...p })), { cell_a: a * 1.01 });
+    const at = (rho0: "local" | "average"): Float64Array => {
+      const b = buildJointTwoPhaseProblem({ structure, pattern, parameters: avg, bindings: built.bindings }, { structure, parameters: local, bindings: built.bindings }, RANGE, { form: "exp", start: { length: 1e6, amplitude: 1 }, rho0 });
+      return b.problem.calculate(Object.fromEntries(b.problem.parameters.map((p) => [p.id, p.value])));
+    };
+    const own = at("local");
+    const shared = at("average");
+    const s = avg.find((p) => p.kind === "pdfScale")!.value;
+    const rhoAvg = 2 / (a * a * c);
+    const rhoLoc = rhoAvg / (1.01 * 1.01);
+    let worst = 0;
+    pattern.points.forEach((pt, i) => {
+      if (pt.r < RANGE.min || pt.r > RANGE.max) return;
+      const expected = Math.exp(-pt.r / 1e6) * -s * Math.exp(-0.5 * (0.03 * pt.r) ** 2) * 4 * Math.PI * pt.r * (rhoAvg - rhoLoc);
+      worst = Math.max(worst, Math.abs(shared[i]! - own[i]! - expected));
+    });
+    expect(worst).toBeLessThan(1e-10);
+  });
+});

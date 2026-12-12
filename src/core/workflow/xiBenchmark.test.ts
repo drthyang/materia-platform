@@ -24,9 +24,9 @@ const XI_TRUE = 10;
 const fixture = (name: string): string => readFileSync(new URL(`./fixtures/xi-benchmark/${name}`, import.meta.url), "utf8");
 const truth = { gLoc: readGr(fixture("limit_local.gr")).g, gAvg: readGr(fixture("limit_average.gr")).g };
 const runs = new Map<string, Promise<Row>>();
-/** One run per way of making the average model, shared by the tests that read it. */
-const run = (average: "shared" | "parent"): Promise<Row> => {
-  if (!runs.has(average)) runs.set(average, runOne(fixture("xi10_clean.gr"), "xi10_clean.gr", { xi: XI_TRUE, snr: null, draw: null }, average, truth));
+/** One run per way of making the average model, shared by the tests that read it; the joint fit (local rows held) beside the readings. */
+const run = (average: "shared" | "parent" | "separate"): Promise<Row> => {
+  if (!runs.has(average)) runs.set(average, runOne(fixture("xi10_clean.gr"), "xi10_clean.gr", { xi: XI_TRUE, snr: null, draw: null }, average, truth, { joint: average === "parent" ? [] : ["hold"] }));
   return runs.get(average)!;
 };
 
@@ -63,4 +63,25 @@ describe("the ξ benchmark: a known ξ of 10 Å, noise-free", () => {
     expect(row.twoPhase.xi!).toBeCloseTo(5.85, 1);
     expect(row.misfit.xi!).toBeCloseTo(7.94, 1);
   }, 120_000);
+});
+
+describe("the ξ benchmark: the joint fit (pdfTwoPhaseJoint), ξ = 10 Å, noise-free", () => {
+  it("with the same rows for both models, refining the average jointly lifts ξ from 4.84 to 7.21 Å: closer, still short", async () => {
+    const row = await run("shared");
+    expect(row.joint!.hold!.status).toBe("converged");
+    expect(row.joint!.hold!.xi).toBeCloseTo(7.21, 1);
+  }, 300_000);
+
+  it("with an average model of its own (Fe split over 6f) and a P4mm local structure, the joint fit reads 9.42 Å where two-step reads 6.17 Å", async () => {
+    const row = await run("separate");
+    // The split-site average describes the average structure: its fit is close.
+    expect(row.avg.rw!).toBeLessThan(0.05);
+    expect(row.twoPhase.xi!).toBeCloseTo(6.17, 1);
+    expect(row.joint!.hold!.status).toBe("converged");
+    expect(row.joint!.hold!.xi).toBeCloseTo(9.42, 1);
+    // Within 6 % of the truth. Its esd (0.19 Å, scaled for the points' correlation) does not reach the
+    // 0.58 Å left: noise-free, the interval carries no model error.
+    expect(Math.abs(row.joint!.hold!.xi - XI_TRUE) / XI_TRUE).toBeLessThan(0.06);
+    expect(row.joint!.hold!.hi95).toBeLessThan(XI_TRUE);
+  }, 600_000);
 });

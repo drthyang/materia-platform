@@ -90,6 +90,7 @@ import {
   type BoxcarDirection,
 } from "@/core/workflow/pdfBoxcar";
 import { XI_DEFAULT_STEP, correlationLengthEstimate, freeInstrumentCautions, qbroadRowOf, qdampRowOf, withDataSigma } from "@/core/workflow/pdfCorrelationLength";
+import { jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
 import { localModelParameters, twoPhaseCorrelationLength, type CrossoverFit } from "@/core/workflow/pdfTwoPhaseXi";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
@@ -1901,7 +1902,11 @@ export function fit_two_phase_correlation_length(args: {
   pattern: PdfPattern;
   parameters: RefinementParameter[];
   bindings: ParameterBinding[];
-  local: { values: Record<string, number>; window: { min: number; max: number } };
+  local: { values?: Record<string, number>; window: { min: number; max: number } };
+  localStructure?: { structure: StructureModel; parameters: RefinementParameter[]; bindings: ParameterBinding[] };
+  joint?: boolean;
+  localRows?: "hold" | "free";
+  rho0?: "local" | "average";
   range?: { min: number; max: number };
   width?: number;
   step?: number;
@@ -1910,6 +1915,7 @@ export function fit_two_phase_correlation_length(args: {
   local: { min: number; max: number };
   exp: CrossoverFit | null;
   sphere: CrossoverFit | null;
+  joint: { exp: JointTwoPhaseFit | null; sphere: JointTwoPhaseFit | null } | null;
   rwAverage: number;
   gate: { fraction: number; beta: number } | null;
   support: { noLocal: number; persistent: number } | null;
@@ -1924,20 +1930,41 @@ export function fit_two_phase_correlation_length(args: {
   const rLast = pts[pts.length - 1]!.r;
   const range = { min: Math.max(args.range?.min ?? rFirst, rFirst), max: Math.min(args.range?.max ?? rLast, rLast) };
   if (!(range.max > range.min)) throw new Error(`range: ${range.min}–${range.max} Å holds no data (${rFirst}–${rLast} Å)`);
-  const ids = new Set(args.parameters.map((p) => p.id));
-  const unknown = Object.keys(args.local.values).filter((id) => !ids.has(id));
-  if (unknown.length) throw new Error(`local.values: ${unknown.slice(0, 5).join(", ")} ${unknown.length === 1 ? "is not a row" : "are not rows"} of \`parameters\``);
+  const ls = args.localStructure;
+  const rows = ls ? ls.parameters : args.parameters;
+  const ids = new Set(rows.map((p) => p.id));
+  const given = args.local.values ?? {};
+  if (!ls && !args.local.values) throw new Error("local.values: one box's values are needed without a `localStructure`");
+  const unknown = Object.keys(given).filter((id) => !ids.has(id));
+  if (unknown.length) throw new Error(`local.values: ${unknown.slice(0, 5).join(", ")} ${unknown.length === 1 ? "is not a row" : "are not rows"} of \`${ls ? "localStructure.parameters" : "parameters"}\``);
+  // G_loc: the separate local structure (its shared rows the average's), or the average's rows with the box's values.
+  const local: TwoPhaseLocalModel = ls
+    ? { structure: ls.structure, parameters: localStructureParameters(args.parameters, ls.parameters, given), bindings: ls.bindings }
+    : { structure: args.structure, parameters: localModelParameters(args.parameters, given), bindings: args.bindings };
   const avg = pdfCurves(args.structure, args.pattern, args.parameters, args.bindings, range);
-  const loc = pdfCurves(args.structure, args.pattern, localModelParameters(args.parameters, args.local.values), args.bindings, range);
+  const loc = pdfCurves(local.structure, args.pattern, local.parameters, local.bindings, range);
   const e = twoPhaseCorrelationLength(
     { x: avg.x, yObs: avg.yObs, yAvg: avg.yCalc, yLoc: loc.yCalc },
     { range, local: args.local.window, width: args.width ?? 5, step: args.step ?? XI_DEFAULT_STEP, ...(args.pattern.qmax !== undefined ? { qmax: args.pattern.qmax } : {}) },
   );
+  // The joint fit: the average's free rows, the length and a refined together, from the two-step's crossover.
+  const jointOf = (form: "exp" | "sphere"): JointTwoPhaseFit | null => {
+    const start = e.fits?.[form];
+    if (!start) return null;
+    return jointTwoPhaseFit(
+      { structure: args.structure, pattern: args.pattern, parameters: args.parameters, bindings: args.bindings },
+      local,
+      range,
+      { form, start: { length: start.unbounded || start.interval.hi === null ? start.interval.lo : start.length, amplitude: start.amplitude }, ...(args.localRows ? { localRows: args.localRows } : {}), ...(args.rho0 ? { rho0: args.rho0 } : {}) },
+    );
+  };
+  const joint = args.joint ? { exp: jointOf("exp"), sphere: jointOf("sphere") } : null;
   return {
     range,
     local: { min: args.local.window.min, max: args.local.window.max },
     exp: e.fits?.exp ?? null,
     sphere: e.fits?.sphere ?? null,
+    joint,
     rwAverage: e.rwAverage,
     gate: e.gate ? { fraction: e.gate.fraction, beta: e.gate.beta } : null,
     support: e.support,
