@@ -241,14 +241,14 @@ export const FCJ_TOLERANCE = 1e-4;
  * at zero width when R passes a multiple of Γ, so a finite-difference
  * derivative never sees a step.
  *
- * Accuracy, stated as FCJ_TOLERANCE: the peak y(x) is within 1·10⁻⁴ of its
- * peak height of the exact convolution, for 2θ below 90°, for any S/L, H/L,
- * Γ and pseudo-Voigt mixing η, while R ≤ FCJ_MAX_PANELS·Γ. Measured against
- * an independent integration converged to 10⁻⁸: at most 2.5·10⁻⁵ over 2θ =
- * 2–89°, S/L and H/L 0.001–0.05 (equal and unequal), Γ = 0.005–0.3°,
- * η = 0, ½, 1, R/Γ up to 300 (the worst a pure Lorentzian; a Gaussian is
- * well inside). Beyond R = 256 Γ the panels widen to R/256 (a cap on the
- * cost) and the error grows past the tolerance. Test: profile.test.ts.
+ * Stated accuracy, FCJ_TOLERANCE: the peak y(x) within 1·10⁻⁴ of its peak
+ * height of the exact convolution, for 2θ below 90° and R ≤ FCJ_MAX_PANELS·Γ.
+ * The evidence, against an independent integration converged to 10⁻⁸: at
+ * most 2.5·10⁻⁵ over 2θ = 2–89°, S/L and H/L 0.001–0.05 (equal and unequal),
+ * Γ = 0.005–0.3°, pseudo-Voigt η = 0, ½, 1 and R/Γ up to 256 (worst for a
+ * pure Lorentzian; 1·10⁻⁵ at η = ½, 1·10⁻⁷ for a Gaussian). Beyond R = 256 Γ
+ * the panels widen to R/256, a cap on the cost, and the error grows (8.6·10⁻⁵
+ * at R = 300 Γ). Test: fcjAsymmetry.test.ts.
  *
  * Returns a single unit-weight peak when the asymmetry is negligible, when
  * S/L or H/L is 0 (W = 2·min = 0 over the whole range), or for 2θ ≥ 90°

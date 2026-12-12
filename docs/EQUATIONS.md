@@ -438,12 +438,12 @@ intensity is unchanged. The rule changes continuously with S/L, H/L, 2θ and
 step.
 
 Stated accuracy: y(x) within 10⁻⁴ of the peak height of the exact
-convolution, for 2θ < 90°, any S/L, H/L, Γ and pseudo-Voigt η, while
-R ≤ 256 Γ. Measured against an independent integration converged to 10⁻⁸:
-at most 2.5·10⁻⁵ over 2θ = 2–89°, S/L and H/L 0.001–0.05 (equal and
-unequal), Γ = 0.005–0.3°, η = 0, ½, 1 and R/Γ up to 300. Beyond R = 256 Γ
-the panels widen to R/256, a cap on the cost, and the error can exceed the
-tolerance. S/L or H/L equal to 0 gives W = 0 over the range, and the peak is
+convolution, for 2θ < 90° and R ≤ 256 Γ. The evidence, against an
+independent integration converged to 10⁻⁸: at most 2.5·10⁻⁵ over
+2θ = 2–89°, S/L and H/L 0.001–0.05 (equal and unequal), Γ = 0.005–0.3°,
+pseudo-Voigt η = 0, ½, 1 and R/Γ up to 256 (worst for a pure Lorentzian;
+10⁻⁵ at η = ½, 10⁻⁷ for a Gaussian). Beyond R = 256 Γ the panels widen to
+R/256, a cap on the cost, and the error grows (8.6·10⁻⁵ at R = 300 Γ). S/L or H/L equal to 0 gives W = 0 over the range, and the peak is
 drawn without asymmetry. Not modelled above 90° (`docs/LIMITATIONS.md`).
 
 - Code: `core/diffraction/profile.ts` `fcjSubPeaks` (constants
