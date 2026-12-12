@@ -198,19 +198,181 @@ function gaussLegendre(n: number): { nodes: number[]; weights: number[] } {
   return result;
 }
 
+/** Gauss–Legendre nodes in each panel of the FCJ integration ({@link fcjSubPeaks}). */
+export const FCJ_NODES_PER_PANEL = 8;
+/** Width of one panel of the FCJ integration, in FWHM of the symmetric peak. */
+export const FCJ_PANEL_FWHM = 1;
+/**
+ * The cap on the panel count: the panels are max(Γ, R/FCJ_MAX_PANELS) wide,
+ * so beyond R = 256 FWHM they widen (see {@link fcjSubPeaks}). The panel that
+ * holds 2φ_infl is integrated as two, so a peak has at most
+ * FCJ_MAX_PANELS + 1 sets of FCJ_NODES_PER_PANEL nodes.
+ */
+export const FCJ_MAX_PANELS = 256;
+/**
+ * A range R this small next to the peak width Γ draws the symmetric peak: the
+ * tail then moves the peak by about R/Γ of its height, 10⁻⁶ here, far under
+ * FCJ_TOLERANCE. The cutoff is never above 10⁻⁹°, the absolute one it
+ * replaces, so a peak with Γ ≥ 10⁻³° is cut where it always was.
+ */
+export const FCJ_NEGLIGIBLE_RANGE = 1e-6;
+/** The stated accuracy of {@link fcjSubPeaks}: max |Δy| as a fraction of the peak height. */
+export const FCJ_TOLERANCE = 1e-4;
+
 /**
  * Expand a Bragg peak at `center2Theta` (degrees) into Finger–Cox–Jephcoat
- * sub-peaks that reproduce axial-divergence asymmetry — a long low-angle tail for
- * 2θ < 90° (Finger, Cox & Jephcoat, J. Appl. Cryst. 27, 892, 1994). Each returned
- * sub-peak is the symmetric profile shifted to a quadrature node between 2θ_min
- * and 2θ, weighted by W/(h·cos2φ); weights are normalized to sum to 1 (intensity
- * preserved). Returns a single unit-weight peak when the asymmetry is negligible
- * or 2θ ≥ 90° (not modelled; irrelevant for the low-angle regime this targets).
+ * sub-peaks that reproduce axial-divergence asymmetry, a low-angle tail for
+ * 2θ < 90° (Finger, Cox & Jephcoat, J. Appl. Cryst. 27, 892, 1994). The peak
+ * is the symmetric profile P of FWHM Γ (`fwhm`, degrees) convolved with the
+ * distribution of 2φ that axial divergence gives, eq (6) of the paper:
+ *
+ *   y(x) = ∫ ρ(Δ)·P(x − 2θ + Δ) dΔ / ∫ ρ(Δ) dΔ,   Δ = 2θ − 2φ ∈ [0, R]
+ *   ρ(Δ) = W(Δ) / (h(Δ)·cos 2φ)
+ *   h²   = cos²2φ/cos²2θ − 1 = sin Δ · sin(2·2θ − Δ) / cos²2θ          eq (1)
+ *   W    = S/L + H/L − h  for 2φ < 2φ_infl,   2·min(S/L, H/L) above   eq (7)
+ *   R    = 2θ − 2φ_min,  cos 2φ_min  = cos 2θ·√(1 + (S/L + H/L)²)     eq (4)
+ *                        cos 2φ_infl = cos 2θ·√(1 + (H/L − S/L)²)    eq (5)
+ *
+ * Symbols → code: 2θ `center2Theta`; S/L, H/L `axial.sl`, `axial.hl` (the
+ * sample and detector-slit half-heights over the diffractometer radius,
+ * dimensionless); h is the height on the detector over L; Δ, R, Γ in degrees.
+ * Each returned sub-peak is P centred at a node 2φ = 2θ − Δ with weight ∝ ρ·dΔ;
+ * the weights sum to 1, so the integrated intensity is unchanged.
+ *
+ * The integral, and its accuracy. h vanishes like √Δ at Δ = 0, so ρ has an
+ * integrable 1/√Δ singularity at 2φ = 2θ, where the peak top is. And once the
+ * range R is wider than Γ, the integrand P(x − 2θ + Δ) varies on the scale Γ
+ * along Δ, so the nodes must be at most a fraction of Γ apart. The rule:
+ *  - panels in Δ of width Γ (FCJ_PANEL_FWHM), as many as R needs, so the node
+ *    count grows with R/Γ (at least 8 nodes, 8 per Γ of range);
+ *  - in the first panel, Δ = Δ₁·s²: ρ dΔ = 2Δ₁·s·ρ ds is smooth in s, which
+ *    removes the singularity;
+ *  - FCJ_NODES_PER_PANEL = 8 Gauss–Legendre nodes per panel, and a panel edge
+ *    at 2φ_infl, where W has a kink (only when S/L ≠ H/L).
+ * The rule changes continuously with S/L, H/L, 2θ and Γ: a new panel starts
+ * at zero width when R passes a multiple of Γ, so a finite-difference
+ * derivative never sees a step.
+ *
+ * Stated accuracy, FCJ_TOLERANCE: the peak y(x) within 1·10⁻⁴ of its peak
+ * height of the exact convolution, inside this domain only: 2θ below 90°,
+ * R ≤ FCJ_MAX_PANELS·Γ, S/L and H/L ≤ 0.2 (their refinement bounds), and
+ * tan 2θ ≥ S/L + H/L. Far past those bounds the geometry factor 1/(h·cos 2φ)
+ * can vary inside one panel, and 8 nodes miss the tolerance (2.1·10⁻⁴ at
+ * 2θ = 89.9°, S/L = H/L = 143, R ≈ Γ ≈ 30°). Below the last bound, eq (4)
+ * has no solution for 2φ_min, and cos 2φ_min is clamped to 1, as before this
+ * rule. With S/L and H/L up to their refinement bound of 0.2, that applies
+ * below 2θ ≈ 22°, so both edges of the domain are reachable in a fit.
+ * The evidence, against an independent integration converged to 10⁻⁸: at
+ * most 2.5·10⁻⁵ over 2θ = 2–89°, S/L and H/L 0.001–0.05 (equal and unequal),
+ * Γ = 0.005–0.3°, pseudo-Voigt η = 0, ½, 1 and R/Γ up to 256, and at most
+ * 2.5·10⁻⁵ again over 2θ = 60–89.99° with S/L and H/L up to 0.2 (worst for a
+ * pure Lorentzian; 1·10⁻⁵ at η = ½, 1·10⁻⁷ for a Gaussian). Beyond R = 256 Γ
+ * the panels widen to R/256, a cap on the cost, and the error grows (8.6·10⁻⁵
+ * at R = 300 Γ, 1.1·10⁻³ at 500 Γ, 4·10⁻² at 1000 Γ for a pure Lorentzian).
+ * Test: fcjAsymmetry.test.ts.
+ *
+ * Returns a single unit-weight peak when the asymmetry is negligible, or for
+ * 2θ ≥ 90° (high-angle asymmetry is not modelled: docs/LIMITATIONS.md). It
+ * also returns one when S/L or H/L is exactly 0. That is unchanged from the
+ * earlier rule, and it is not the limit of the profile as S/L or H/L tends
+ * to 0: the normalized profile keeps a finite tail there (at 2θ = 10°,
+ * H/L = 0.02, the step is 42 % of the peak height and moves the centroid by
+ * 0.43 Γ). Which is right at 0 is an open question for the owner. Sub-peaks
+ * are in ascending 2φ, the lowest first.
  */
 export function fcjSubPeaks(
   center2Theta: number,
   axial: AxialDivergence,
-  nQuad = 16,
+  fwhm: number,
+): { center: number; weight: number }[] {
+  const single = [{ center: center2Theta, weight: 1 }];
+  const { sl, hl } = axial;
+  const sum = sl + hl;
+  if (!(sum > 0) || center2Theta <= 0 || center2Theta >= 90) return single;
+
+  const rad = Math.PI / 180;
+  const t2 = center2Theta * rad;
+  const cos2T = Math.cos(t2);
+  const dif = Math.abs(hl - sl);
+  const clamp = (v: number) => Math.min(1, Math.max(-1, v));
+  // Eq (4)/(5): the ramp foot (2θ_min) and the inflection (2θ_infl), in degrees.
+  const twoThetaMin = Math.acos(clamp(cos2T * Math.sqrt(sum * sum + 1))) / rad;
+  // Negligible range: R ≤ min(10⁻⁹°, FCJ_NEGLIGIBLE_RANGE·Γ) draws the symmetric peak.
+  const negligible = fwhm > 0 && Number.isFinite(fwhm) ? Math.min(1e-9, FCJ_NEGLIGIBLE_RANGE * fwhm) : 1e-9;
+  if (!(twoThetaMin < center2Theta - negligible)) return single;
+  const range = center2Theta - twoThetaMin; // R
+  // Δ_infl: where W changes form; 0 when S/L = H/L (W = S/L + H/L − h throughout).
+  const dInfl = dif > 0 ? center2Theta - Math.acos(clamp(cos2T * Math.sqrt(dif * dif + 1))) / rad : 0;
+  const minSH = Math.min(sl, hl);
+  const cos2T2 = cos2T * cos2T;
+  // Panel width: Γ, or R/FCJ_MAX_PANELS where that is wider (a cap on the cost: at
+  // most FCJ_MAX_PANELS panels, one of them split at 2φ_infl, so FCJ_MAX_PANELS + 1 node sets).
+  const width = Math.max(fwhm > 0 ? FCJ_PANEL_FWHM * fwhm : 0, range / FCJ_MAX_PANELS);
+  const { nodes, weights } = gaussLegendre(FCJ_NODES_PER_PANEL);
+
+  const centers: number[] = [];
+  const g: number[] = [];
+  let norm = 0;
+  // One node at Δ (degrees) with quadrature weight q·(dΔ/ds); ρ(Δ) from eqs (1), (6), (7).
+  const node = (delta: number, q: number): void => {
+    const dr = delta * rad;
+    const h2 = (Math.sin(dr) * Math.sin(2 * t2 - dr)) / cos2T2;
+    if (!(h2 > 0)) return;
+    const h = Math.sqrt(h2);
+    const w = delta > dInfl ? sum - h : 2 * minSH; // eq (7a)/(7b)
+    if (!(w > 0)) return;
+    const v = (q * w) / (h * Math.cos(t2 - dr)); // L/2H cancels in the normalization
+    centers.push(center2Theta - delta);
+    g.push(v);
+    norm += v;
+  };
+  // First panel [0, Δ₁], Δ = Δ₁·s², s ∈ [0, 1]; split at s_infl when 2φ_infl falls inside.
+  const first = Math.min(width, range);
+  const sInfl = dInfl > 0 && dInfl < first ? Math.sqrt(dInfl / first) : 0;
+  const firstEdges = sInfl > 0 ? [0, sInfl, 1] : [0, 1];
+  for (let e = 0; e + 1 < firstEdges.length; e++) {
+    const a = firstEdges[e]!;
+    const half = 0.5 * (firstEdges[e + 1]! - a);
+    for (let k = 0; k < FCJ_NODES_PER_PANEL; k++) {
+      const s = a + half * (1 + nodes[k]!);
+      node(first * s * s, half * weights[k]! * 2 * first * s);
+    }
+  }
+  // Further panels [Δ₁ + jΓ, Δ₁ + (j+1)Γ] up to R, plain Gauss–Legendre in Δ.
+  for (let j = 0; first + j * width < range; j++) {
+    const lo = first + j * width;
+    const hi = Math.min(lo + width, range);
+    const edges = dInfl > lo && dInfl < hi ? [lo, dInfl, hi] : [lo, hi];
+    for (let e = 0; e + 1 < edges.length; e++) {
+      const a = edges[e]!;
+      const half = 0.5 * (edges[e + 1]! - a);
+      for (let k = 0; k < FCJ_NODES_PER_PANEL; k++) node(a + half * (1 + nodes[k]!), half * weights[k]!);
+    }
+  }
+  // A sum that overflows (S/L, H/L far past any physical value) gives ∞/∞ weights: draw the symmetric peak.
+  if (!(norm > 0) || !Number.isFinite(norm)) return single;
+  // Ascending 2φ: the nodes were made from 2θ down.
+  const subs: { center: number; weight: number }[] = new Array(centers.length);
+  for (let i = 0; i < centers.length; i++) subs[centers.length - 1 - i] = { center: centers[i]!, weight: g[i]! / norm };
+  return subs;
+}
+
+/**
+ * The Le Bail cell check's axial-divergence tail (core/workflow/leBail.ts),
+ * kept as it was: `nQuad` Gauss–Legendre nodes over [2φ_min, 2θ], each a
+ * sub-peak weighted by W/(h·cos 2φ) (eqs (1), (4)–(7) of Finger, Cox &
+ * Jephcoat, as in {@link fcjSubPeaks}), normalized to 1. It neither treats
+ * the 1/√Δ singularity at 2φ = 2θ nor follows the peak width, so it has no
+ * stated accuracy: about 1 % of the peak height while the tail is shorter
+ * than the FWHM, and more beyond (docs/EQUATIONS.md). The cell check refines
+ * the asymmetry as a nuisance and reports no value of it; this rule leaves
+ * that check exactly as it was. The Rietveld peaks use {@link fcjSubPeaks}.
+ * Single unit-weight peak under the same conditions as there.
+ */
+export function fcjSubPeaksFixedNodes(
+  center2Theta: number,
+  axial: AxialDivergence,
+  nQuad: number,
 ): { center: number; weight: number }[] {
   const single = [{ center: center2Theta, weight: 1 }];
   const { sl, hl } = axial;
