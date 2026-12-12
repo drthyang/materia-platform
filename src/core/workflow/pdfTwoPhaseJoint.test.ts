@@ -5,9 +5,9 @@
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { build_pdf_model, parse_pdf_data, parse_structure } from "@/mcp/tools";
+import { build_pdf_model, fit_two_phase_correlation_length, parse_pdf_data, parse_structure } from "@/mcp/tools";
 import type { RefinementParameter } from "@/core/refinement/types";
-import { buildJointTwoPhaseProblem, localStructureParameters, type JointTwoPhaseOptions } from "./pdfTwoPhaseJoint";
+import { buildJointTwoPhaseProblem, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseOptions } from "./pdfTwoPhaseJoint";
 import { B2_P4MM_CIF } from "@/testSupport/xiBenchmark";
 
 const text = readFileSync(new URL("./fixtures/xi-benchmark/xi10_clean.gr", import.meta.url), "utf8");
@@ -118,5 +118,64 @@ describe("the local structure's shared rows", () => {
       }
       expect(Math.sqrt(num / den), p.id).toBeLessThan(1e-4);
     });
+  });
+});
+
+describe("the joint fit's guards", () => {
+  const avg = averageRows(false);
+  const local = { structure, parameters: localRows(avg), bindings: built.bindings };
+  const model = { structure, pattern, parameters: avg, bindings: built.bindings };
+
+  it("starts the sphere's d inside the window, so γ cannot vanish over it", () => {
+    const f = jointTwoPhaseFit(model, local, RANGE, { form: "sphere", start: { length: 0.5, amplitude: 1 } });
+    expect(f.length).toBeGreaterThanOrEqual(RANGE.min + 1);
+    expect(typeof f.determined).toBe("boolean");
+    if (!f.determined) expect(f.warnings.join(" ")).toMatch(/do not determine/);
+  });
+
+  it("keeps a at 0 or above, and says so when it ends there", () => {
+    const f = jointTwoPhaseFit(model, local, RANGE, { form: "exp", start: { length: 6, amplitude: -5 } });
+    expect(f.amplitude).toBeGreaterThanOrEqual(0);
+    if (f.amplitude <= 1e-9) expect(f.warnings.join(" ")).toMatch(/a ran to 0/);
+  });
+});
+
+describe("MCP's fit_two_phase_correlation_length with the joint fit", () => {
+  // The B2 fixture, its P4mm rows as the average, a separate P4mm local structure with the box's values.
+  const avg = averageRows(false);
+  const args = {
+    structure, pattern, parameters: avg, bindings: built.bindings,
+    local: { values: { pos_Fe1_0: 0.04, B_Fe1: 0.3, cell_c: 2.92 }, window: { min: 1.5, max: 6.5 } },
+    localStructure: { structure, parameters: avg.map((p) => ({ ...p })), bindings: built.bindings },
+    range: RANGE,
+  };
+
+  it("refines both forms jointly, each from two starts, with its interval, a ≥ 0 and the average's joint rows", () => {
+    const out = fit_two_phase_correlation_length({ ...args, joint: true });
+    expect(out.joint).not.toBeNull();
+    for (const form of ["exp", "sphere"] as const) {
+      const j = out.joint![form];
+      expect(j, form).not.toBeNull();
+      expect(j!.form).toBe(form);
+      expect(j!.amplitude).toBeGreaterThanOrEqual(0);
+      expect(Object.keys(j!.average).sort()).toEqual(avg.filter((p) => !p.fixed).map((p) => p.id).sort());
+      if (j!.determined) {
+        expect(j!.interval.lo).toBeLessThanOrEqual(j!.length);
+        expect(j!.interval.hi).toBeGreaterThanOrEqual(j!.length);
+      }
+    }
+    expect(out.joint!.sphere!.length).toBeGreaterThanOrEqual(RANGE.min + 1);
+  });
+
+  it("refines the local structure's rows too with localRows \"free\"", () => {
+    const out = fit_two_phase_correlation_length({ ...args, joint: true, localRows: "free" });
+    const local = out.joint!.exp!.local!;
+    expect(Object.keys(local).sort()).toEqual(avg.filter((p) => !p.fixed && p.kind !== "pdfScale").map((p) => p.id).sort());
+  });
+
+  it("warns that localRows and rho0 need the joint fit, and returns joint: null without it", () => {
+    const out = fit_two_phase_correlation_length({ ...args, localRows: "free", rho0: "average" });
+    expect(out.joint).toBeNull();
+    expect(out.warnings.join(" ")).toMatch(/apply to the joint fit only/);
   });
 });
