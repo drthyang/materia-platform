@@ -343,7 +343,16 @@ describe("MCP's joint fit with the same rows: the local rows `localRows: \"free\
   it("frees none without `local.free`, and says so: the map does not say which rows the box refined", () => {
     const out = fit_two_phase_correlation_length({ ...args, local: { values: evolution, window } });
     for (const form of ["exp", "sphere"] as const) expect(out.joint![form]!.local, form).toBeUndefined();
-    expect(out.warnings.join(" ")).toMatch(/held every local row/);
+    expect(out.warnings.join(" ")).toMatch(/None is named, so the joint fit held every local row/);
+  });
+
+  it("frees none when `local.free` names only shared rows, and says they are never freed (not that none is named)", () => {
+    const out = fit_two_phase_correlation_length({ ...args, local: { values: evolution, free: ["qdamp", "pdfScale"], window } });
+    for (const form of ["exp", "sphere"] as const) expect(out.joint![form]!.local, form).toBeUndefined();
+    const text = out.warnings.join(" ");
+    expect(text).toMatch(/`local\.free` names only rows that are never freed \(qdamp, pdfScale\)/);
+    expect(text).toMatch(/held every local row/);
+    expect(text).not.toMatch(/None is named/);
   });
 
   it("refuses a `local.free` id that is not a row, and says when `local.free` is not used", () => {

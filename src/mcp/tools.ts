@@ -1951,7 +1951,10 @@ export function fit_two_phase_correlation_length(args: {
   const freesLocalRows = args.joint === true && args.localRows === "free";
   const localFreeNotes = [
     ...(freesLocalRows && !ls && !local.parameters.some((p) => !p.fixed && !p.expression)
-      ? ["`localRows: \"free\"` without a `localStructure` frees the rows `local.free` names (the rows the box refined). None is named, so the joint fit held every local row."]
+      ? [boxFree.length
+        // Named, but none can be freed: shared kinds follow the average's rows, a tied row its tie.
+        ? `\`local.free\` names only rows that are never freed (${boxFree.slice(0, 5).join(", ")}): the scale, instrument and correlated-motion rows stay the average's, and a tied row follows its tie. The joint fit held every local row.`
+        : "`localRows: \"free\"` without a `localStructure` frees the rows `local.free` names (the rows the box refined). None is named, so the joint fit held every local row."]
       : []),
     ...(args.local.free !== undefined && ls ? ["`local.free` applies without a `localStructure` (its rows' own `fixed` flags say which refine): it was ignored."] : []),
     ...(args.local.free !== undefined && !ls && !freesLocalRows ? ["`local.free` applies to the joint fit with `localRows: \"free\"` only: it was ignored."] : []),
