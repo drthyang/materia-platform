@@ -777,7 +777,8 @@ function checkJointXi(v: unknown, path: string): void {
       const iv = rec(x[k], `${fp}.${k}`);
       for (const e of ["lo", "hi"]) if (iv[e] !== null) num(iv[e], `${fp}.${k}.${e}`);
     }
-    str(x.status, `${fp}.status`);
+    // The engine's closed set: anything else is not a status it gives (and would reach the reports as text).
+    oneOf(STATUSES)(x.status, `${fp}.status`);
     checkValues(x.average, `${fp}.average`);
     opt(x.local, `${fp}.local`, checkValues);
     each(x.warnings, `${fp}.warnings`, (w, wp) => str(w, wp));
