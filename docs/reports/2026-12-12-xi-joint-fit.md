@@ -63,6 +63,9 @@ average's.
   which they are (the boxcar's `evolution` names every row, the held ones
   too), so without `local.free` no local row is freed and a warning says so.
   With a `localStructure`, its rows' own `fixed` flags say which refine.
+- The joint fit run through this tool applies no restraints. The tool takes
+  none, so the average fit's are not carried into it (the core applies the
+  average's when it is given them). The description says so.
 
 The output gains `joint: { exp, sphere }`, each with the length, esd,
 intervals, a, the scale, Rw, the status, the average's joint values and
