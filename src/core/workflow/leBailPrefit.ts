@@ -51,13 +51,14 @@ const ASYM_ID = "__leBail_asym";
 /** Where the asymmetry starts: S/L = H/L = 0.01, a lab or CW-neutron value. */
 const ASYM_START = 0.01;
 /**
- * Each Le Bail stage's iteration cap. A stage stops when χ² changes by less
- * than the engine's relative tolerance (1e-4) or when no step lowers it; the
- * cap only stops a fit that never settles. The earlier cap of 12 stopped stages
- * with χ² still falling several per cent a step (Mn₃Ga loaded at a wrong
- * wavelength: the cell check's first stage); the slowest stage on the examples
- * and tests converges in 33 (THY-127). A shift/esd stop (0.05) is not used:
- * it ended a stage at a weighted R of 6.62 that the χ² rule takes to 4.20.
+ * Each Le Bail stage's iteration cap. The engine's own stopping rule is
+ * unchanged: a stage stops when χ² changes by less than its relative tolerance
+ * (1e-4) or when no step lowers χ². The cap only has to leave that rule room:
+ * at 12 it stopped stages with χ² still falling several per cent a step
+ * (Mn₃Ga loaded at a wrong wavelength: the cell check's first stage needs 27);
+ * the slowest stage on the examples and tests needs 34 (THY-127). A shift/esd
+ * stop (0.05) is not added: it ended a stage at a weighted R of 6.62 that the
+ * χ² rule takes to 4.20.
  */
 const MAX_ITERATIONS = 50;
 /** Chebyshev background terms past the constant (`BKG_ID`). */
@@ -122,7 +123,7 @@ export interface LeBailPrefitOptions {
   /** Le Bail intensity-extraction cycles per evaluation. Default 6. */
   readonly cycles?: number;
   readonly fitRange?: FitRange;
-  /** Iteration cap of each stage. Default `MAX_ITERATIONS` (50); stages stop on convergence first. */
+  /** Iteration cap of each stage. Default `MAX_ITERATIONS` (50); the engine's stopping rule ends a stage first. */
   readonly maxIterations?: number;
   /** TOF diffractometer calibration — REQUIRED for a TOF pattern (else every
    *  reflection maps to a NaN position and the fit is degenerate). */
