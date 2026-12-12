@@ -33,19 +33,29 @@ takes up part of the local structure. A prototype then showed two things:
 - G_loc comes from a separate local structure, or from the average's own rows
   with one box's values (the fallback). Its scale, Q_damp, Q_broad, δ and
   spdiameter follow the average's at every evaluation.
-- **The local structure's structural rows are held** at their box fit
-  (`localRows: "hold"`) **or refined too** (`"free"`). Which is the default is
-  the user's question S2.
-- **The Jacobian is analytic.** The average's columns are scaled by (1 − aγ),
-  with aγ·∂G_loc added for a shared row. A free local row has aγ·∂G_loc, a has
-  γ·(G_loc − G_avg), and L has a·∂γ/∂L·(G_loc − G_avg). A column the PDF
-  problems cannot give falls back to finite differences.
+- **The local structure's structural rows are refined too** (`localRows:
+  "free"`, the default by the user's decision S2) **or held** at their box
+  fit (`"hold"`).
+- **The Jacobian is analytic, and since 42d1b1b3 the fit uses it.** The
+  average's columns are scaled by (1 − aγ), with aγ·∂G_loc added for a shared
+  row. A free local row has aγ·∂G_loc, a has γ·(G_loc − G_avg), and L has
+  a·∂γ/∂L·(G_loc − G_avg). A column the PDF problems cannot give falls back
+  to finite differences.
+  - **Correction (second review, F1).** Until 42d1b1b3 the fit never asked
+    the engine for these columns, so it ran on central differences
+    throughout. This report said "the Jacobian is analytic" of code the fit
+    did not run. **Every table and timing below was made on central
+    differences**, and is marked so where it matters.
+  - **F2, fixed with it.** With an average restraint and the local rows free,
+    a local row's column was one entry short per restraint. The engine read
+    NaN there and never moved the row. The columns are now as long as the
+    observations.
 - **The length's esd** is the engine's (the curvature times the reduced χ²),
   scaled by √(N/N_ind) for the points' correlation. The intervals are ±esd and
-  ±1.96 esd. Its calibration is the user's question S1.
+  ±1.96 esd. This is the quoted interval (the user's decision S1).
 - **G_loc's baseline density**: the local structure's own (`rho0: "local"`,
-  as two-step does today) or the average's (`"average"`). This is the hook for
-  Q4, which sets the default.
+  as two-step does today, and the default accepted by the user) or the
+  average's (`"average"`).
 
 **`localStructureParameters`** gives a separate local structure's rows as
 G_loc takes them: its structural rows at given values, its shared rows the
@@ -83,10 +93,50 @@ gains:
 ## Evidence
 
 - **The Jacobian against finite differences** (`pdfTwoPhaseJoint.test.ts`).
-  - Every analytic column matches central differences of the joint model to
-    better than 1 × 10⁻⁸ relative (the test asks for 10⁻⁴).
+  - The test asks every analytic column to match central differences of the
+    joint model to 10⁻⁴ relative, at its own point (δ1 and δ2 held there).
+  - **Measured by the second review** against Richardson-extrapolated
+    differences at a generic point (δ1, δ2, Q_broad, spdiameter and an
+    occupancy free): the length, a, Q_damp, spdiameter and occupancy columns
+    agree to 10⁻¹¹ or better; the B_iso, δ1, δ2, Q_broad and position columns
+    differ by 5 × 10⁻⁶ to 7 × 10⁻⁴; the sphere's length by 2 × 10⁻⁵ (the
+    differences' own error at r = d).
+  - Those larger differences are the PDF problem's own columns', which show
+    the same against differences outside the joint fit. An earlier version of
+    this line said "better than 1 × 10⁻⁸" for every column, which was
+    overstated (F3).
   - Covered: both forms, local rows held and free, a shared row (Q_broad)
     free, and G_loc on the average's density.
+- **The analytic fit against the finite-difference fit, with a restraint.**
+  - A G(r) made with ξ = 6 Å (a = 0.8, white noise σ = 0.02, 1.5–20 Å), the
+    average restraint B_Ni1 = B_Fe1 (σ 0.05), three local rows free.
+  - Central differences read 6.02 Å. With the analytic option alone (before
+    the columns were padded) the fit read 6.83 Å, the local rows left at
+    their starts. It now reads 6.02 Å, with ξ, a and the local rows within
+    10⁻⁴ of the finite-difference fit.
+- **The pinned readings moved in the fourth and fifth decimal**, more than
+  the seventh digit expected. No pin or tolerance is changed (the tests ask
+  for 7.21 and 9.42 Å to one decimal).
+
+  | fit (ξ = 10 Å, noise-free, local rows held) | central differences | analytic | move | esd |
+  | --- | --- | --- | --- | --- |
+  | same rows | 7.211225 Å | 7.211544 Å | +3.2 × 10⁻⁴ Å | 0.467 Å |
+  | separate structures | 9.421409 Å | 9.421357 Å | −5.2 × 10⁻⁵ Å | 0.194 Å |
+  | separate, local rows free | 10.003342 Å | 10.003338 Å | −3.9 × 10⁻⁶ Å | 0.023 Å |
+  | same rows, local rows free | 8.854654 Å | 8.854414 Å | −2.4 × 10⁻⁴ Å | 0.577 Å |
+
+  - Iteration counts are the same (4, 4, 8, 6), and every move is under
+    0.001 esd.
+  - **The cause is where the fit stops, not a different minimum.** At the
+    default tolerance each fit stops a little short of its minimum, and the
+    two Jacobians stop at slightly different points. Run to a tolerance of
+    10⁻¹⁴, the separate fit ends at 9.421175 Å on central differences and
+    9.421165 Å on the analytic columns (10⁻⁵ Å apart), 2 × 10⁻⁴ Å from where
+    the default stops.
+  - The same-rows fit lies in a flat valley: run on, it creeps from 7.2112 to
+    7.2217 Å (central differences, stalled after 247 iterations) and 7.2210 Å
+    (analytic, still moving at 300). The default stops 0.01 Å, 0.02 esd,
+    short of that.
 - **The density hook.** With the local cell 1 % longer in a, G_loc on the
   average's density differs from G_loc on its own by exactly
   −s·E(r)·4πr·(ρ_avg − ρ_loc), to 10⁻¹⁰.
@@ -138,7 +188,8 @@ gains:
   - The local fraction comes out at a median of 1.001, the domain picture's
     value, against 1.60 with the rows held.
   - All 93 fits converged in both modes.
-  - It takes a median of 91 s against 56 s.
+  - It takes a median of 91 s against 56 s, on central differences (see
+    Speed, below, for the analytic timings).
 
 **S1: the covariance esd against the profile likelihood.**
 - A subset, with local rows held: ξ = 10 Å, the noise-free file and SNR 10
@@ -157,10 +208,13 @@ gains:
 | xi10_snr10_03 | 9.85 | 9.41–10.29 | 9.43–10.29 | 8.99–10.72 | 9.05–10.74 | yes / yes | yes / yes |
 | xi10_snr10_04 | 8.87 | 8.45–9.29 | 8.49–9.27 | 8.05–9.68 | 8.15–9.67 | no / no | no / no |
 
-Each profile took 249–301 s (about 9 refits at fixed ξ); the esd comes with the fit.
+Each profile took 249–301 s (about 9 refits at fixed ξ, on central
+differences, which `jointProfile` still uses); the esd comes with the fit.
 
-On these data the profile is quadratic. Its intervals match ±esd and
-±1.96 esd to within about 0.05 Å, and both give the same verdict on every file.
+On these data the profile is close to quadratic. Its 1σ ends match ±esd to
+within 0.04 Å. Its 95 % ends match ±1.96 esd less closely: the upper ends to
+within 0.03 Å, the lower ends by up to 0.10 Å (8.05 against 8.15 Å on
+xi10_snr10_04). Both give the same verdict on every file.
 
 That agreement is not a calibration. Both scale Δχ² the same way, by the best
 fit's residual variance and N_ind/N, so they can agree and still be too narrow
@@ -170,19 +224,70 @@ coverage in the tables measures: 63 % / 91 % with the local rows freed. Where
 coverage falls short, it is set by the joint fit's remaining bias, not by how
 the interval is drawn.
 
-## Questions for the user
+## The user's decisions (2026-12-12)
+
+- **S1: the quoted interval stays the scaled esd.** It is the curvature esd ×
+  √(N/N_ind), quoted as ±esd and ±1.96 esd.
+  - An optional profile "check interval" beside it is a planned follow-up. It
+    is not built here: `jointProfile` is benchmark code, not in the product.
+- **S2: the local structure's rows refine by default; hold is the option.**
+  `localRows` defaults to "free" in the core and in the MCP tool.
+  - **What moves.** A joint fit called without `localRows` now refines the
+    local rows that are not fixed. On the benchmark that reads 0.89–1.05 × ξ
+    where hold reads 0.62–1.08 ×.
+  - With a `localStructure`, those are its rows that are not `fixed`.
+  - In the same-rows fallback they are the rows `local.free` names. With none
+    named nothing is freed, and the warning that says so now also comes on
+    the default.
+  - The pinned benchmark fits name their mode and do not move: 7.21 and
+    9.42 Å are the hold readings.
+  - Three `determined` tests ran on the old default. They now name
+    `localRows: "hold"`, with the same assertions: with the same rows free in
+    both models and a start at a = 0, the fit ends on a = 0 or undetermined.
+  - **Not re-measured:** the same-rows fallback with rows freed across the
+    noise levels. The prototype read 1.97 × ξ at 20 Å there. On the
+    noise-free 10 Å file it reads 8.85 Å, against 7.21 Å held.
+- **Accepted as built:**
+  - the explicit `local.free` for the same-rows fallback;
+  - the lowest Rw of the two starts as the choice between them;
+  - the warning on a floating origin in a polar local model (reported, not
+    prevented);
+  - S3: G_loc's baseline on the local structure's own density (`rho0:
+    "local"`), with `"average"` as the option.
+- **Restraints through the MCP are a separate issue, THY-135.** The joint fit
+  run through the tool applies none; the core applies the average's when it
+  is given them.
+- **The γ form: a caution, and Δχ² between the forms fitted. No laminate
+  form.**
+  - Wherever the tool reports ξ it now says: "ξ assumes a crossover form; it
+    is not a domain or twin size." This is in the MCP description and in the
+    result's new `forms.note`.
+  - The result's new `forms` gives Δχ² between the two forms already fitted,
+    sphere − exp: `twoStep` for the two-step fits and `joint` for the joint
+    fits. It is counted as `support` is: on the better fit's residual
+    variance, cut by N_ind/N. Positive means exp(−r/ξ) fits better, negative
+    the spherical regions.
+  - **Checked** on a G(r) made with γ = exp(−r/6 Å) (white noise σ = 0.02,
+    1.5–20 Å, local rows free): the joint fits give ξ = 6.00 Å (Rw 0.41 %)
+    and d = 16.2 Å (Rw 0.48 %), Δχ² = +54.7 on 147 independent points.
+  - **Not measured:** how reliably Δχ² tells exp from sphere across the
+    benchmark's noise levels. The γ-form study measured exp against the
+    laminate form, which is not built.
+
+## Measured for the user's questions
 
 - **S1. The joint interval.**
   - Today it is the curvature esd × √(N/N_ind), quoted as ±1σ and ±1.96σ.
-  - **Measured:** it matches a profile likelihood to within about 0.05 Å on
-    the subset, at none of the profile's cost (about 9 refits, 250–300 s per
+  - **Measured:** its 1σ ends match a profile likelihood's to within 0.04 Å
+    on the subset, and its 95 % lower ends to within 0.10 Å, at none of the profile's cost (about 9 refits, 250–300 s per
     fit). The two share one normalization, so the match shows only that the
     profile is quadratic. The evidence for the interval is its coverage:
     63 % and 91 % with the local rows freed (nominal 68 % and 95 %).
   - The literature follow-up recommends the profile, with the esd as a check
     only.
   - **Recommendation from the data:** keep the esd interval, and keep the
-    profile as a benchmark check. Your call.
+    profile as a benchmark check.
+  - **Decided:** the esd interval (above).
 - **S2. The local structure's rows in the joint fit.**
   - **Measured:** freed recovers ξ to 0.89–1.05 × at every level, with
     near-nominal coverage (63 % / 91 %) and a median a of 1.00. Held reads
@@ -190,14 +295,22 @@ the interval is drawn.
   - The literature follow-up leans to hold, because a and the local amplitude
     correlate. Here freeing converged in all 93 fits, and a came out at the
     domain picture's value.
-  - **Recommendation from the data:** free, as the default. Your call.
-- **S3. G_loc's baseline density.** The hook is built. Its default follows Q4.
+  - **Recommendation from the data:** free, as the default.
+  - **Decided:** free (above).
+- **S3. G_loc's baseline density.** The hook is built. **Decided:** the
+  local structure's own density stays the default.
+
+## Still open
+
+- **The "a above 1.5" warning.** On the 93 stored rows it fires on 64 fits
+  with the local rows held and on 1 with them freed. Whether 1.5 is the right
+  line is not decided.
 
 ## What changes for users
 
 - The page, the report and the in-app Agent are unchanged.
 - MCP's `fit_two_phase_correlation_length` takes the new optional inputs and
-  returns `joint`.
+  returns `joint` and `forms`.
 - `docs/AGENT_TOOLS.md` is regenerated from its description. The in-app
   Agent's model-text snapshots do not move.
 
@@ -211,12 +324,17 @@ the interval is drawn.
 
 - **Q3-2**: the page and UI, the worker request and the project file.
 - **Q3-3**: the in-app Agent.
-- **Speed.** A joint fit with the split-site average takes a median of 56 s,
-  and 91 s with the local rows free. It runs serially, since the average's
+- **Speed.** On central differences (the 93 files), a joint fit with the
+  split-site average took a median of 56 s, and 91 s with the local rows free.
+  On the analytic columns the noise-free ξ = 10 Å file takes 21 s for 48 s,
+  and 55 s for 99 s with the local rows free (one file, one start; the 93
+  files were not rerun). The MCP tool runs two starts per form. It runs
+  serially, since the average's
   six partly occupied Fe sites hold about 12× the pairs and its geometry
   changes every iteration. Q3-2 has to run it on the evaluator pool to be
   usable on the page.
-- **The profile likelihood in the product (S1)** and **Q4's default (S3)**.
+- **The profile "check interval" in the product (S1's follow-up).**
+- **Restraints through the MCP tool (THY-135).**
 - **The joint fit on the twin laminate** (#251) and **the same-rows joint
   fit across the noise levels**. The known-answer test pins its noise-free
   value, 7.21 Å for 10 Å; the prototype gave about 0.7 × ξ at SNR 10.

@@ -4,11 +4,20 @@
  * checks are in xiBenchmark.test.ts.
  */
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { build_pdf_model, fit_two_phase_correlation_length, parse_pdf_data, parse_structure } from "@/mcp/tools";
-import type { RefinementParameter } from "@/core/refinement/types";
-import { buildJointTwoPhaseProblem, droppedDirectionWarnings, jointFromTwoStarts, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type JointTwoPhaseOptions } from "./pdfTwoPhaseJoint";
-import { B2_P4MM_CIF } from "@/testSupport/xiBenchmark";
+import type { LinearRestraint, RefinementParameter } from "@/core/refinement/types";
+import type { PdfPattern } from "@/core/diffraction/types";
+import { refine } from "@/core/refinement/engine";
+import { pdfCurves } from "@/core/workflow/pdf";
+import { buildJointTwoPhaseProblem, CROSSOVER_FORM_CAUTION, droppedDirectionWarnings, formDeltaChi2, formsNote, jointFromTwoStarts, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type JointTwoPhaseOptions } from "./pdfTwoPhaseJoint";
+import { B2_P4MM_CIF, B2_SPLIT_PM3M_CIF } from "@/testSupport/xiBenchmark";
+
+// The engine's refine, watched (it runs as it is): the joint fit must ask it for the analytic columns.
+vi.mock("@/core/refinement/engine", async (original) => {
+  const engine = await original<typeof import("@/core/refinement/engine")>();
+  return { ...engine, refine: vi.fn(engine.refine) };
+});
 
 const text = readFileSync(new URL("./fixtures/xi-benchmark/xi10_clean.gr", import.meta.url), "utf8");
 const { pattern } = parse_pdf_data({ text, filename: "xi10_clean.gr" });
@@ -121,6 +130,104 @@ describe("the local structure's shared rows", () => {
   });
 });
 
+describe("the joint fit runs on its analytic columns, with an average restraint and the local rows free", () => {
+  // A G(r) of known ξ = 6 Å, built here from the PDF calculator's two curves and γ = exp(−r/ξ), a = 0.8, with
+  // white noise (σ = 0.02): a split-site Pm-3m average and a P4mm local structure, over 1.5–20 Å.
+  const sA = parse_structure({ cif: B2_SPLIT_PM3M_CIF }).structure;
+  const bA = build_pdf_model({ structure: sA, pattern });
+  const WINDOW = { min: 1.5, max: 20 };
+  const set = (rows: readonly RefinementParameter[], v: Record<string, number>, free: string[]): RefinementParameter[] =>
+    rows.map((p) => ({ ...p, value: v[p.id] ?? p.value, initialValue: v[p.id] ?? p.value, fixed: !free.includes(p.id) }));
+  const AT = { pdfScale: 0.93, qdamp: 0.03, qbroad: 0.01, cell_a: 2.9, B_Ni1: 0.39, B_Fe1: 0.39, pos_Fe1_0: 0.02 };
+  const LT = { ...AT, cell_c: 2.9, pos_Fe1_0: 0.04, pos_Ni1_0: 0 };
+  const AS = { ...AT, pdfScale: 0.9, cell_a: 2.902, B_Ni1: 0.45, B_Fe1: 0.33, pos_Fe1_0: 0.025 };
+  const LS = { ...LT, B_Fe1: 0.45, pos_Fe1_0: 0.035, cell_c: 2.905 };
+  const AFREE = ["pdfScale", "cell_a", "B_Ni1", "B_Fe1", "pos_Fe1_0"];
+  const LFREE = ["B_Fe1", "pos_Fe1_0", "cell_c"];
+  const noise = (seed: number): (() => number) => {
+    let s = seed >>> 0;
+    const u = (): number => { s += 0x6d2b79f5; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    return () => Math.sqrt(-2 * Math.log(u() + 1e-300)) * Math.cos(2 * Math.PI * u());
+  };
+  const synthetic = ((): PdfPattern => {
+    const gA = pdfCurves(sA, pattern, set(bA.parameters, AT, []), bA.bindings, WINDOW).yCalc;
+    const gL = pdfCurves(structure, pattern, set(built.parameters, LT, []), built.bindings, WINDOW).yCalc;
+    const next = noise(5);
+    return { ...pattern, points: pattern.points.map((p, i) => ({ ...p, gObs: gA[i]! + 0.8 * Math.exp(-p.r / 6) * (gL[i]! - gA[i]!) + 0.02 * next() })) };
+  })();
+  const restraint: LinearRestraint = { id: "r_B", label: "B equal", target: 0, sigma: 0.05, terms: [{ parameterId: "B_Ni1", coefficient: 1 }, { parameterId: "B_Fe1", coefficient: -1 }] };
+  const avg = { structure: sA, pattern: synthetic, parameters: set(bA.parameters, AS, AFREE), bindings: bA.bindings, restraints: [restraint] };
+  const local = { structure, parameters: set(built.parameters, LS, LFREE), bindings: built.bindings };
+  const opts: JointTwoPhaseOptions = { form: "exp", start: { length: 3, amplitude: 0.5 }, localRows: "free" };
+
+  it("every analytic column is as long as the observations, restraint rows included, and matches finite differences there", () => {
+    const b = buildJointTwoPhaseProblem(avg, local, WINDOW, opts);
+    const { problem } = b;
+    const m = problem.observations.length;
+    expect(m).toBe(problem.dataLength! + 1);
+    const free = problem.parameters.filter((p) => !p.fixed);
+    const values: Record<string, number> = Object.fromEntries(problem.parameters.map((p) => [p.id, p.value]));
+    const columns = problem.analyticColumns!(free, free.map((p) => values[p.id]!));
+    let localColumns = 0;
+    free.forEach((p, j) => {
+      const col = columns[j];
+      if (!col) return;
+      expect(col.length, p.id).toBe(m);
+      const h = 1e-5 * Math.max(Math.abs(values[p.id]!), 1e-2);
+      const up = problem.calculate({ ...values, [p.id]: values[p.id]! + h });
+      const down = problem.calculate({ ...values, [p.id]: values[p.id]! - h });
+      // The restraint row: B_Ni1 − B_Fe1, so ±1 for the average's two ADPs and 0 for every other row, the local ones too.
+      expect(col[m - 1]!, p.id).toBeCloseTo((up[m - 1]! - down[m - 1]!) / (2 * h), 8);
+      if (p.id.startsWith(b.localPrefix)) localColumns++;
+    });
+    // The local ADP and position have columns of their own (the local cell length goes to finite differences).
+    expect(localColumns).toBeGreaterThanOrEqual(2);
+  });
+
+  it("reads the finite-difference fit's ξ (6.02 Å for the 6 Å put in), the local rows refined", () => {
+    vi.mocked(refine).mockClear();
+    const f = jointTwoPhaseFit(avg, local, WINDOW, opts);
+    // The fit asked the engine for its analytic columns.
+    expect(vi.mocked(refine).mock.calls.at(-1)![1]).toMatchObject({ analyticDerivatives: true });
+    // The same problem by central differences (the engine's default).
+    const b = buildJointTwoPhaseProblem(avg, local, WINDOW, opts);
+    const fd = refine(b.problem, { maxIterations: 60 });
+    expect(fd.parameters[b.lengthId]!).toBeCloseTo(6.02, 2);
+    expect(f.status).toBe("converged");
+    expect(f.determined).toBe(true);
+    expect(Math.abs(f.length - fd.parameters[b.lengthId]!)).toBeLessThan(1e-4);
+    expect(Math.abs(f.amplitude - fd.parameters[b.fractionId]!)).toBeLessThan(1e-4);
+    // The local rows moved off their starts, onto the finite-difference fit's values.
+    for (const id of LFREE) {
+      expect(Math.abs(f.local![id]! - fd.parameters[b.localPrefix + id]!), id).toBeLessThan(1e-4);
+      expect(Math.abs(f.local![id]! - LS[id as keyof typeof LS]), id).toBeGreaterThan(1e-3);
+    }
+  }, 120_000);
+
+  it("Δχ² between the forms says the data were made with exp(−r/ξ): positive, sphere − exp", () => {
+    const free = AFREE.length + LFREE.length + 2;
+    const fit = (form: "exp" | "sphere"): JointTwoPhaseFit => jointTwoPhaseFit({ ...avg, restraints: [] }, local, WINDOW, { form, start: { length: form === "exp" ? 3 : 8, amplitude: 0.5 } });
+    const exp = fit("exp");
+    const sphere = fit("sphere");
+    expect(exp.status).toBe("converged");
+    expect(sphere.status).toBe("converged");
+    const d = formDeltaChi2(exp, sphere, { points: exp.points, independent: exp.independent, free })!;
+    expect(d).toBeGreaterThan(4);
+  }, 120_000);
+});
+
+describe("the local structure's rows refine by default", () => {
+  it("frees the local rows that are not fixed unless `localRows` is \"hold\"", () => {
+    const avg = averageRows(false);
+    const model = { structure, pattern, parameters: avg, bindings: built.bindings };
+    const local = { structure, parameters: localRows(avg), bindings: built.bindings };
+    const ids = (o: Partial<JointTwoPhaseOptions>): readonly string[] => buildJointTwoPhaseProblem(model, local, RANGE, { form: "exp", start: { length: 6, amplitude: 1 }, ...o }).localFreeIds;
+    expect(ids({}).length).toBeGreaterThan(0);
+    expect(ids({})).toEqual(ids({ localRows: "free" }));
+    expect(ids({ localRows: "hold" })).toEqual([]);
+  });
+});
+
 describe("the joint fit's guards", () => {
   const avg = averageRows(false);
   const local = { structure, parameters: localRows(avg), bindings: built.bindings };
@@ -160,6 +267,8 @@ describe("the joint fit's guards", () => {
 });
 
 describe("`determined` is read where the fit ended, not along its path", () => {
+  // The local rows held (the default when these were written): with the same rows free in both models, these
+  // starts (a = 0, a d below the window) leave the fit on a = 0 or undetermined, which is not what is tested here.
   const avg = averageRows(false);
   const local = { structure, parameters: localRows(avg), bindings: built.bindings };
   const model = { structure, pattern, parameters: avg, bindings: built.bindings };
@@ -168,7 +277,7 @@ describe("`determined` is read where the fit ended, not along its path", () => {
     { ...model, parameters: avg.map((p) => (f.average[p.id] !== undefined ? { ...p, value: f.average[p.id]!, initialValue: f.average[p.id]! } : p)) },
     local,
     RANGE,
-    { form, start: { length: f.length, amplitude: f.amplitude } },
+    { form, start: { length: f.length, amplitude: f.amplitude }, localRows: "hold" },
   );
   /** A fit gives the verdict, esd and interval of a restart from its end point, which stays there (within a tenth of the esd). */
   const sameVerdict = (f: JointTwoPhaseFit, form: "exp" | "sphere"): void => {
@@ -183,19 +292,19 @@ describe("`determined` is read where the fit ended, not along its path", () => {
   };
 
   it("from a = 0, where the length's column is 0 on the first iteration only", () => {
-    const f = jointTwoPhaseFit(model, local, RANGE, { form: "exp", start: { length: 6, amplitude: 0 } });
+    const f = jointTwoPhaseFit(model, local, RANGE, { form: "exp", start: { length: 6, amplitude: 0 }, localRows: "hold" });
     expect(f.amplitude).toBeGreaterThan(1e-3);
     sameVerdict(f, "exp");
   });
 
   it("the sphere from a = 0", () => {
-    const f = jointTwoPhaseFit(model, local, RANGE, { form: "sphere", start: { length: 20, amplitude: 0 } });
+    const f = jointTwoPhaseFit(model, local, RANGE, { form: "sphere", start: { length: 20, amplitude: 0 }, localRows: "hold" });
     expect(f.amplitude).toBeGreaterThan(1e-3);
     sameVerdict(f, "sphere");
   });
 
   it("from a d below the window (the start is moved inside it; before that, γ was 0 over the window on the first iteration)", () => {
-    const f = jointTwoPhaseFit(model, local, RANGE, { form: "sphere", start: { length: 1.2, amplitude: 1 } });
+    const f = jointTwoPhaseFit(model, local, RANGE, { form: "sphere", start: { length: 1.2, amplitude: 1 }, localRows: "hold" });
     expect(f.amplitude).toBeGreaterThan(1e-3);
     sameVerdict(f, "sphere");
   });
@@ -318,6 +427,25 @@ describe("one form's joint fit from two starts (the length given and twice it)",
   });
 });
 
+describe("Δχ² between the two forms (sphere − exp)", () => {
+  it("is the rss difference over the better fit's residual variance, cut by N_ind/N", () => {
+    // rss ∝ Rw²: exp 0.03² = 9, sphere 0.05² = 25 (× 1e-4). On the better fit's variance 9/(1000 − 8), cut by 200/1000:
+    // (25 − 9)/9 × 992 × 0.2 = 352.71.
+    expect(formDeltaChi2({ rw: 0.03 }, { rw: 0.05 }, { points: 1000, independent: 200, free: 8 })!).toBeCloseTo(352.7111, 3);
+    // The sphere better: negative, on the sphere's variance. (9 − 25)/9 × 992 × 0.2.
+    expect(formDeltaChi2({ rw: 0.05 }, { rw: 0.03 }, { points: 1000, independent: 200, free: 8 })!).toBeCloseTo(-352.7111, 3);
+    expect(formDeltaChi2({ rw: 0.04 }, { rw: 0.04 }, { points: 1000, independent: 200, free: 8 })).toBe(0);
+    expect(formDeltaChi2({ rw: NaN }, { rw: 0.04 }, { points: 1000, independent: 200, free: 8 })).toBeNull();
+    expect(formDeltaChi2({ rw: 0 }, { rw: 0.04 }, { points: 1000, independent: 200, free: 8 })).toBeNull();
+  });
+
+  it("is written under the caution, with its sign's meaning", () => {
+    expect(formsNote(12.34, -3.21, 83.6)).toBe(`${CROSSOVER_FORM_CAUTION} Δχ² between the forms fitted, sphere − exp, on about 84 independent points: two-step +12.3, joint −3.2. Positive: exp(−r/ξ) fits better; negative: the spherical regions do.`);
+    expect(formsNote(null, null, 84)).toBe(`${CROSSOVER_FORM_CAUTION} No Δχ² between the forms: both were not fitted.`);
+    expect(CROSSOVER_FORM_CAUTION).toBe("ξ assumes a crossover form; it is not a domain or twin size.");
+  });
+});
+
 describe("MCP's fit_two_phase_correlation_length with the joint fit", () => {
   // The B2 fixture, its P4mm rows as the average, a separate P4mm local structure with the box's values.
   const avg = averageRows(false);
@@ -328,8 +456,8 @@ describe("MCP's fit_two_phase_correlation_length with the joint fit", () => {
     range: RANGE,
   };
 
-  it("refines both forms jointly, each from two starts, with its interval, a ≥ 0 and the average's joint rows", () => {
-    const out = fit_two_phase_correlation_length({ ...args, joint: true });
+  it("refines both forms jointly, each from two starts, with its interval, a ≥ 0 and the average's joint rows (local rows held)", () => {
+    const out = fit_two_phase_correlation_length({ ...args, joint: true, localRows: "hold" });
     expect(out.joint).not.toBeNull();
     for (const form of ["exp", "sphere"] as const) {
       const j = out.joint![form];
@@ -337,16 +465,24 @@ describe("MCP's fit_two_phase_correlation_length with the joint fit", () => {
       expect(j!.form).toBe(form);
       expect(j!.amplitude).toBeGreaterThanOrEqual(0);
       expect(Object.keys(j!.average).sort()).toEqual(avg.filter((p) => !p.fixed).map((p) => p.id).sort());
+      expect(j!.local).toBeUndefined();
       if (j!.determined) {
         expect(j!.interval.lo).toBeLessThanOrEqual(j!.length);
         expect(j!.interval.hi).toBeGreaterThanOrEqual(j!.length);
       }
     }
     expect(out.joint!.sphere!.length).toBeGreaterThanOrEqual(RANGE.min + 1);
+    // The caution, and Δχ² between the forms (sphere − exp) of the two-step fits and of the joint fits.
+    expect(out.forms.note.startsWith(CROSSOVER_FORM_CAUTION)).toBe(true);
+    const jx = out.joint!.exp!;
+    expect(out.forms.twoStep).toBe(formDeltaChi2(out.exp!, out.sphere!, { points: jx.points, independent: jx.independent, free: 3 }));
+    expect(out.forms.joint).toBe(formDeltaChi2(jx, out.joint!.sphere!, { points: jx.points, independent: jx.independent, free: Object.keys(jx.average).length + 2 }));
+    expect(Number.isFinite(out.forms.twoStep!) && Number.isFinite(out.forms.joint!)).toBe(true);
+    expect(out.forms.note).toMatch(/two-step [+−]\d+\.\d, joint [+−]\d+\.\d\./);
   });
 
-  it("refines the local structure's rows too with localRows \"free\"", () => {
-    const out = fit_two_phase_correlation_length({ ...args, joint: true, localRows: "free" });
+  it("refines the local structure's rows too by default (`localRows: \"free\"`)", () => {
+    const out = fit_two_phase_correlation_length({ ...args, joint: true });
     const local = out.joint!.exp!.local!;
     expect(Object.keys(local).sort()).toEqual(avg.filter((p) => !p.fixed && p.kind !== "pdfScale").map((p) => p.id).sort());
   });
@@ -354,6 +490,8 @@ describe("MCP's fit_two_phase_correlation_length with the joint fit", () => {
   it("warns that localRows and rho0 need the joint fit, and returns joint: null without it", () => {
     const out = fit_two_phase_correlation_length({ ...args, localRows: "free", rho0: "average" });
     expect(out.joint).toBeNull();
+    expect(out.forms.joint).toBeNull();
+    expect(out.forms.note).toMatch(/two-step [+−]\d+\.\d\. Positive/);
     expect(out.warnings.join(" ")).toMatch(/apply to the joint fit only/);
   });
 });

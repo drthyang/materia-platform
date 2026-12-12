@@ -90,7 +90,7 @@ import {
   type BoxcarDirection,
 } from "@/core/workflow/pdfBoxcar";
 import { XI_DEFAULT_STEP, correlationLengthEstimate, freeInstrumentCautions, qbroadRowOf, qdampRowOf, withDataSigma } from "@/core/workflow/pdfCorrelationLength";
-import { jointFromTwoStarts, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
+import { formDeltaChi2, formsNote, jointFromTwoStarts, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
 import { SHARED_KINDS, localModelParameters, twoPhaseCorrelationLength, type CrossoverFit } from "@/core/workflow/pdfTwoPhaseXi";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
@@ -1916,6 +1916,7 @@ export function fit_two_phase_correlation_length(args: {
   exp: CrossoverFit | null;
   sphere: CrossoverFit | null;
   joint: { exp: JointTwoPhaseFit | null; sphere: JointTwoPhaseFit | null } | null;
+  forms: { twoStep: number | null; joint: number | null; note: string };
   rwAverage: number;
   gate: { fraction: number; beta: number } | null;
   support: { noLocal: number; persistent: number } | null;
@@ -1948,16 +1949,17 @@ export function fit_two_phase_correlation_length(args: {
   const local: TwoPhaseLocalModel = ls
     ? { structure: ls.structure, parameters: localStructureParameters(args.parameters, ls.parameters, given), bindings: ls.bindings }
     : { structure: args.structure, parameters: localModelParameters(args.parameters, given).map((p) => ({ ...p, fixed: SHARED_KINDS.has(p.kind) || !boxFreeIds.has(p.id) })), bindings: args.bindings };
-  const freesLocalRows = args.joint === true && args.localRows === "free";
+  // The local rows refine in the joint fit unless the caller holds them (free is the default).
+  const freesLocalRows = args.joint === true && args.localRows !== "hold";
   const localFreeNotes = [
     ...(freesLocalRows && !ls && !local.parameters.some((p) => !p.fixed && !p.expression)
       ? [boxFree.length
         // Named, but none can be freed: shared kinds follow the average's rows, a tied row its tie.
         ? `\`local.free\` names only rows that are never freed (${boxFree.slice(0, 5).join(", ")}): the scale, instrument and correlated-motion rows stay the average's, and a tied row follows its tie. The joint fit held every local row.`
-        : "`localRows: \"free\"` without a `localStructure` frees the rows `local.free` names (the rows the box refined). None is named, so the joint fit held every local row."]
+        : "Without a `localStructure` the joint fit frees the local rows `local.free` names (the rows the box refined; `localRows: \"free\"`, the default). None is named, so the joint fit held every local row."]
       : []),
     ...(args.local.free !== undefined && ls ? ["`local.free` applies without a `localStructure` (its rows' own `fixed` flags say which refine): it was ignored."] : []),
-    ...(args.local.free !== undefined && !ls && !freesLocalRows ? ["`local.free` applies to the joint fit with `localRows: \"free\"` only: it was ignored."] : []),
+    ...(args.local.free !== undefined && !ls && !freesLocalRows ? ["`local.free` applies to the joint fit (`joint: true`) with the local rows free (`localRows: \"free\"`, the default) only: it was ignored."] : []),
   ];
   const avg = pdfCurves(args.structure, args.pattern, args.parameters, args.bindings, range);
   const loc = pdfCurves(local.structure, args.pattern, local.parameters, local.bindings, range);
@@ -1976,10 +1978,15 @@ export function fit_two_phase_correlation_length(args: {
       { structure: args.structure, pattern: args.pattern, parameters: args.parameters, bindings: args.bindings },
       local,
       range,
-      { form, start: { length, amplitude: start.amplitude }, ...(args.localRows ? { localRows: args.localRows } : {}), ...(args.rho0 ? { rho0: args.rho0 } : {}) },
+      { form, start: { length, amplitude: start.amplitude }, localRows: args.localRows ?? "free", ...(args.rho0 ? { rho0: args.rho0 } : {}) },
     ), length0);
   };
   const joint = args.joint ? { exp: jointOf("exp"), sphere: jointOf("sphere") } : null;
+  // Δχ² between the forms, sphere − exp: the two-step fits (c, a and the length free), and the joint fits.
+  const formsTwoStep = e.fits ? formDeltaChi2(e.fits.exp, e.fits.sphere, { points: e.points, independent: e.independent, free: 3 }) : null;
+  const formsJoint = joint?.exp && joint.sphere
+    ? formDeltaChi2(joint.exp, joint.sphere, { points: joint.exp.points, independent: joint.exp.independent, free: Object.keys(joint.exp.average).length + Object.keys(joint.exp.local ?? {}).length + 2 })
+    : null;
   const ignored = !args.joint && (args.localRows !== undefined || args.rho0 !== undefined) ? ["`localRows` and `rho0` apply to the joint fit only (`joint: true`): they were ignored."] : [];
   return {
     range,
@@ -1987,6 +1994,7 @@ export function fit_two_phase_correlation_length(args: {
     exp: e.fits?.exp ?? null,
     sphere: e.fits?.sphere ?? null,
     joint,
+    forms: { twoStep: formsTwoStep, joint: formsJoint, note: formsNote(formsTwoStep, formsJoint, e.independent) },
     rwAverage: e.rwAverage,
     gate: e.gate ? { fraction: e.gate.fraction, beta: e.gate.beta } : null,
     support: e.support,

@@ -17,19 +17,26 @@
  * same-rows local of today's two-step reading). Its scale and its instrument
  * and correlated-motion rows (pdfTwoPhaseXi's SHARED_KINDS) follow the
  * average's at every evaluation, so both models carry the same damping and
- * broadening. Its structural rows are held at their values (`localRows:
- * "hold"`), or refined too (`"free"`).
+ * broadening. Its structural rows that are not `fixed` refine too (`localRows:
+ * "free"`, the default: the user's decision S2 of 2026-12-12), or all are held
+ * at their values (`"hold"`).
  *
  * The Jacobian is analytic where the PDF problems' are: (1 − aγ)·∂G_avg/∂p for
  * the average's rows, with aγ·∂G_loc/∂p added for a shared row; aγ·∂G_loc/∂q
  * for a free local row q; γ·(G_loc − G_avg) for a; a·∂γ/∂L·(G_loc − G_avg) for
  * the length. A column the problems cannot give falls back to the engine's
- * finite difference.
+ * finite difference. jointTwoPhaseFit asks the engine for these columns
+ * (`analyticDerivatives`); a caller that refines the problem itself without
+ * the option runs on central differences throughout. Every column is as long
+ * as the observations: the average's restraint rows follow the data, and a
+ * local row's column is 0 there.
  *
  * The length's esd is the engine's (curvature × reduced χ², so the misfit
  * counts), scaled by √(N/N_ind) for the N points' correlation over π/Qmax
  * (N_ind = span·Qmax/π, as the two-step interval counts them); the intervals
- * are L ± esd and L ± 1.96·esd. G_loc's baseline −4πrρ₀ uses the local
+ * are L ± esd and L ± 1.96·esd (the user's decision S1 of 2026-12-12: this is
+ * the quoted interval; an optional profile-likelihood "check interval" is a
+ * planned follow-up, not built here). G_loc's baseline −4πrρ₀ uses the local
  * structure's own density by default (`rho0: "local"`, as today's two-step
  * reading does) or the average's (`"average"`): the hook for Q4 of the ξ
  * review, which decides the default after its measurement.
@@ -70,7 +77,7 @@ export interface JointTwoPhaseOptions {
   readonly form: CrossoverForm;
   /** Where the search starts: the two-step fit's length and local fraction. */
   readonly start: { readonly length: number; readonly amplitude: number };
-  /** The local structure's structural rows: held at their values (default) or refined too. */
+  /** The local structure's structural rows: those not `fixed` refined too (default), or all held at their values. */
   readonly localRows?: "hold" | "free";
   /** G_loc's baseline density: the local structure's own (default) or the average's. */
   readonly rho0?: "local" | "average";
@@ -87,7 +94,7 @@ export interface JointTwoPhaseFit {
   readonly esd: number;
   /** The engine's esd before that scaling. */
   readonly esdUnscaled: number;
-  /** False when the data do not determine the length or a where the fit ended (its final covariance drops a direction that holds them): then esd and the intervals are NaN. */
+  /** False when the data do not determine the length or a where the fit ended (its final covariance drops a direction that holds them): then esd and the intervals are NaN (null in the MCP tool's JSON). */
   readonly determined: boolean;
   /** length ± esd and length ± 1.96·esd (the lower end at least the search's floor). */
   readonly interval: { readonly lo: number; readonly hi: number };
@@ -167,7 +174,7 @@ export interface JointTwoPhaseProblem {
 export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoPhaseLocalModel, range: { readonly min: number; readonly max: number }, opts: JointTwoPhaseOptions): JointTwoPhaseProblem {
   const { pattern } = avg;
   const form = opts.form;
-  const localRows = opts.localRows ?? "hold";
+  const localRows = opts.localRows ?? "free";
   const rho0Mode = opts.rho0 ?? "local";
   const r = pattern.points.map((p) => p.r);
   const n = r.length;
@@ -300,7 +307,13 @@ export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoP
           if (densityMoves(p)) return null;
           const k = locFreeRows.findIndex((q) => q.id === p.id.slice(LOCAL_PREFIX.length));
           const col = k >= 0 ? locCols[k] : null;
-          return col ? Float64Array.from(col, (v, i) => (i < n && inWindow[i] ? a * g[i]! * v : 0)) : null;
+          if (!col) return null;
+          // As long as the observations: the local problem has no restraint rows, the joint problem has the
+          // average's after the data, and a local row has no part in them (0). A column left short reads as
+          // NaN there, and the engine takes the row for a dead one.
+          const out = new Float64Array(base.observations.length);
+          for (let i = 0; i < n; i++) if (inWindow[i]) out[i] = a * g[i]! * col[i]!;
+          return out;
         }
         if (densityMoves(p)) return null;
         const col = avgCols[avgFree.indexOf(p)];
@@ -363,7 +376,7 @@ export function jointTwoPhaseFit(avg: TwoPhaseAverageModel, local: TwoPhaseLocal
   const { lengthMin, lengthMax, localFreeIds } = built;
   const form = opts.form;
   const scaleRow = avg.parameters.find((p) => p.kind === "pdfScale");
-  const res = refine(built.problem, { maxIterations: opts.maxIterations ?? 60 });
+  const res = refine(built.problem, { maxIterations: opts.maxIterations ?? 60, analyticDerivatives: true });
   const length = res.parameters[LENGTH_ID] ?? opts.start.length;
   const qmax = avg.pattern.qmax;
   const count = built.points;
@@ -409,6 +422,29 @@ export function jointTwoPhaseFit(avg: TwoPhaseAverageModel, local: TwoPhaseLocal
     independent,
     warnings,
   };
+}
+
+/** The caution wherever a two-phase length is reported (the user's decision on the γ form, 2026-12-12). */
+export const CROSSOVER_FORM_CAUTION = "ξ assumes a crossover form; it is not a domain or twin size.";
+
+/**
+ * Δχ² between the two forms fitted to the same data: χ²(sphere) − χ²(exp), counted as the two-step reading counts
+ * its `support`: on the better fit's residual variance (its rss over N − the free rows), the difference cut by
+ * N_ind/N for the points' correlation. Both Rw are over the same points and weights, so rss ∝ Rw². Positive:
+ * exp(−r/ξ) fits better; negative: the spherical regions. Null when either Rw is not a positive finite number.
+ */
+export function formDeltaChi2(exp: { readonly rw: number }, sphere: { readonly rw: number }, count: { readonly points: number; readonly independent: number; readonly free: number }): number | null {
+  const best = Math.min(exp.rw, sphere.rw) ** 2;
+  if (!Number.isFinite(exp.rw) || !Number.isFinite(sphere.rw) || !(best > 0) || !(count.points > 0)) return null;
+  return ((sphere.rw ** 2 - exp.rw ** 2) / best) * Math.max(1, count.points - count.free) * (count.independent / count.points);
+}
+
+/** The forms' note of a result: the caution, and Δχ² between the forms where both were fitted. */
+export function formsNote(twoStep: number | null, joint: number | null, independent: number): string {
+  const signed = (x: number): string => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(1)}`;
+  const parts = [...(twoStep !== null ? [`two-step ${signed(twoStep)}`] : []), ...(joint !== null ? [`joint ${signed(joint)}`] : [])];
+  if (!parts.length) return `${CROSSOVER_FORM_CAUTION} No Δχ² between the forms: both were not fitted.`;
+  return `${CROSSOVER_FORM_CAUTION} Δχ² between the forms fitted, sphere − exp, on about ${Math.round(independent)} independent points: ${parts.join(", ")}. Positive: exp(−r/ξ) fits better; negative: the spherical regions do.`;
 }
 
 /** A length as the two-start warnings write it (three decimals, trailing zeros dropped). */
