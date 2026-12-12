@@ -189,7 +189,7 @@ export function pdfPage(
     result: r?.refinement.lastResult ?? null,
     fitRange: defaultRange,
     defaultRange,
-    boxcarPlan: r?.boxcar?.plan ?? DEFAULT_BOXCAR_PLAN,
+    boxcarPlan: planFromFile(r?.boxcar?.plan) ?? DEFAULT_BOXCAR_PLAN,
     boxcarRun: r?.boxcar?.lastRun ?? null,
     sample: null,
     siteTotals: r?.siteTotals ?? {},
@@ -197,6 +197,14 @@ export function pdfPage(
     jointXi: r?.boxcar?.joint ?? null,
   };
   return { ...seed, params: freshRows(seed, r) };
+}
+
+/** A saved boxcar plan with its optional fields that a file may hold as null (accepted by the validator) dropped, so they read as absent. */
+function planFromFile(plan: BoxcarPlan | undefined): BoxcarPlan | undefined {
+  if (!plan) return plan;
+  const out: Record<string, unknown> = { ...plan };
+  for (const k of Object.keys(out)) if (out[k] === null) delete out[k];
+  return out as unknown as BoxcarPlan;
 }
 
 /** The page as a project saves it. */

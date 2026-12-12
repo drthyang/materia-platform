@@ -15,6 +15,7 @@ import {
 import { crossoverPage, LOCAL_BOX, XI } from "@/testSupport/twoPhaseXiPage";
 import type { JointTwoPhaseFit } from "@/core/workflow/pdfTwoPhaseJoint";
 import type { RefinementResult } from "@/core/refinement/types";
+import type { XiLocalChoice } from "@/core/workflow/pdfBoxcar";
 import { projectFileFor } from "@/app/projectIo";
 import { validateProjectFile } from "@/core/project/validate";
 import { SHARED_KINDS } from "@/core/workflow/pdfTwoPhaseXi";
@@ -277,6 +278,21 @@ describe("review findings (Codex, 573868bf)", () => {
     expect(secondThrows.length).toBe(4);
     expect(secondThrows.warnings.at(-1)).toBe("The joint fit from 6 Å failed (engine failed); the fit from 3 Å is kept.");
     expect(() => jointFromTwoStarts(() => { throw new Error("engine failed"); }, 3)).toThrow("engine failed");
+  });
+
+  it("4: a project whose xiLocal is null opens and reads it as absent", async () => {
+    const { page } = withMatchingStructure();
+    const m = withJointXi(page, await pdfJointXi(fakeClient().client, page));
+    const ws = JSON.parse(JSON.stringify(workspaceOf(m)));
+    ws.boxcar.plan.xiLocal = null;
+    const file = validateProjectFile(JSON.parse(JSON.stringify(projectFileFor({ structures: [m.loaded], workspace: ws, title: "null" }))));
+    const back = pdfPage(m.loaded, m.pattern, { restore: file.workspace as ReturnType<typeof workspaceOf> });
+    expect(back.boxcarPlan.xiLocal).toBeUndefined();
+    expect(twoPhaseXiOf(back).source).toBe("box");
+    expect(() => jointXiOf(back)).not.toThrow();
+    // Consumers take null as absent too, whatever built the plan.
+    const raw = { ...back, boxcarPlan: { ...back.boxcarPlan, xiLocal: null as unknown as XiLocalChoice } };
+    expect(twoPhaseXiOf(raw).source).toBe("box");
   });
 });
 

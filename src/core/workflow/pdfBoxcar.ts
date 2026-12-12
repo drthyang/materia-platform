@@ -202,9 +202,9 @@ export interface BoxcarPlan {
 /** Where the two-phase fit's local model comes from: one box of the last scan, or the page's local structure. */
 export type XiLocalChoice = { readonly direction: BoxcarDirection; readonly window: number } | { readonly source: "structure" };
 
-/** Whether the local model is the page's separate local structure. */
-export function isLocalStructureChoice(c: XiLocalChoice | undefined): c is { readonly source: "structure" } {
-  return c !== undefined && "source" in c && c.source === "structure";
+/** Whether the local model is the page's separate local structure (null, as a project file may hold it, is absent). */
+export function isLocalStructureChoice(c: XiLocalChoice | undefined | null): c is { readonly source: "structure" } {
+  return c !== undefined && c !== null && typeof c === "object" && "source" in c && c.source === "structure";
 }
 
 /** The ξ view's two readings. */
