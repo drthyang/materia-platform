@@ -38,14 +38,18 @@ export function imageCode(op: number, n: readonly number[]): string {
 
 /**
  * An image code read back: the operation (0-based) and the translation. Null
- * for anything that is not a code in either form, so that a reader refuses
- * it rather than takes it for the atom as listed.
+ * for anything that is not a code in either form, or whose numbers are past
+ * the safe integers, so that a reader refuses it rather than takes it for
+ * the atom as listed or for another image.
  */
 export function parseImageCode(code: string): { op: number; n: [number, number, number] } | null {
   const m = /^([1-9]\d*)_(?:(\d)(\d)(\d)|(-?\d+)_(-?\d+)_(-?\d+))$/.exec(code);
   if (!m) return null;
-  const digits = m[2] !== undefined ? [m[2], m[3], m[4]] : [m[5], m[6], m[7]];
-  return { op: Number(m[1]) - 1, n: digits.map((d) => Number(d) - 5) as [number, number, number] };
+  const digits = (m[2] !== undefined ? [m[2], m[3], m[4]] : [m[5], m[6], m[7]]).map(Number);
+  const op = Number(m[1]);
+  // A number past 2^53 is not held exactly (or overflows to Infinity): such a code names no image.
+  if (!Number.isSafeInteger(op) || !digits.every((d) => Number.isSafeInteger(d) && Number.isSafeInteger(d - 5))) return null;
+  return { op: op - 1, n: digits.map((d) => d - 5) as [number, number, number] };
 }
 
 /**
