@@ -91,7 +91,7 @@ import {
 } from "@/core/workflow/pdfBoxcar";
 import { XI_DEFAULT_STEP, correlationLengthEstimate, freeInstrumentCautions, qbroadRowOf, qdampRowOf, withDataSigma } from "@/core/workflow/pdfCorrelationLength";
 import { jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
-import { localModelParameters, twoPhaseCorrelationLength, type CrossoverFit } from "@/core/workflow/pdfTwoPhaseXi";
+import { SHARED_KINDS, localModelParameters, twoPhaseCorrelationLength, type CrossoverFit } from "@/core/workflow/pdfTwoPhaseXi";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
 import { looksLikeSnsTofHkl, parseSnsTofHkl } from "@/parsers/snsTofHkl";
@@ -1940,7 +1940,8 @@ export function fit_two_phase_correlation_length(args: {
   // G_loc: the separate local structure (its shared rows the average's), or the average's rows with the box's values.
   const local: TwoPhaseLocalModel = ls
     ? { structure: ls.structure, parameters: localStructureParameters(args.parameters, ls.parameters, given), bindings: ls.bindings }
-    : { structure: args.structure, parameters: localModelParameters(args.parameters, given), bindings: args.bindings };
+    // Same rows: the rows the box refined (those `local.values` names) are the local model's free ones, not the average's.
+    : { structure: args.structure, parameters: localModelParameters(args.parameters, given).map((p) => ({ ...p, fixed: SHARED_KINDS.has(p.kind) || !(p.id in given) })), bindings: args.bindings };
   const avg = pdfCurves(args.structure, args.pattern, args.parameters, args.bindings, range);
   const loc = pdfCurves(local.structure, args.pattern, local.parameters, local.bindings, range);
   const e = twoPhaseCorrelationLength(
