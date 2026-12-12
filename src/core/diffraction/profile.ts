@@ -272,7 +272,8 @@ export const FCJ_TOLERANCE = 1e-4;
  * Test: fcjAsymmetry.test.ts.
  *
  * Returns a single unit-weight peak when the asymmetry is negligible, or for
- * 2θ ≥ 90° (high-angle asymmetry is not modelled: docs/LIMITATIONS.md). It
+ * 2θ ≥ 90° (high-angle asymmetry is not modelled: docs/LIMITATIONS.md;
+ * GSAS-II mirrors the tail there, so the two differ just above 90°). It
  * also returns one when S/L or H/L is exactly 0. That is unchanged from the
  * earlier rule, and it is not the limit of the profile as S/L or H/L tends
  * to 0: the normalized profile keeps a finite tail there (at 2θ = 10°,

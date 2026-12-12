@@ -457,7 +457,9 @@ pseudo-Voigt η = 0, ½, 1 and R/Γ up to 256, and at most 2.5·10⁻⁵ again o
 10⁻⁵ at η = ½, 10⁻⁷ for a Gaussian). Beyond R = 256 Γ the panels widen to
 R/256, a cap on the cost, and the error grows (8.6·10⁻⁵ at R = 300 Γ,
 1.1·10⁻³ at 500 Γ, 4·10⁻² at 1000 Γ for a pure Lorentzian). Not modelled above
-90° (`docs/LIMITATIONS.md`).
+90° (`docs/LIMITATIONS.md`). GSAS-II draws the tail there too, mirrored to the
+high-angle side; at 89° (S/L 0.05, H/L 0.03, Γ 0.01°) the tail is 7.4 % of
+the peak height, so just above 90° the two programs differ by about that much.
 
 S/L or H/L exactly 0: the peak is drawn without asymmetry, as before this
 rule. That is not the limit as S/L or H/L tends to 0, where the normalized

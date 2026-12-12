@@ -358,7 +358,11 @@ approximate, however plausible its output looks.
   flags the correlation (Durbin–Watson) but does not rescale the esds.
 
 **Approximate**
-- Axial asymmetry is modelled on the low-angle side (2θ < 90°) only. Its
+- Axial asymmetry is modelled on the low-angle side (2θ < 90°) only.
+  GSAS-II draws the tail above 90° too, mirrored to the high-angle side; near
+  90° the tail is not small (at 89°, S/L 0.05, H/L 0.03, Γ 0.01°, it is 7.4 %
+  of the peak height), so just above 90° the two programs differ by about
+  that much. Its
   integration is accurate to 10⁻⁴ of the peak height while the tail is at
   most 256 FWHM long, S/L and H/L ≤ 0.2 and tan 2θ ≥ S/L + H/L (`docs/EQUATIONS.md`, axial
   divergence). With S/L or H/L exactly 0 the peak is drawn without
