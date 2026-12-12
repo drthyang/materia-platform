@@ -36,10 +36,20 @@ takes up part of the local structure. A prototype then showed two things:
 - **The local structure's structural rows are held** at their box fit
   (`localRows: "hold"`) **or refined too** (`"free"`). Which is the default is
   the user's question S2.
-- **The Jacobian is analytic.** The average's columns are scaled by (1 − aγ),
-  with aγ·∂G_loc added for a shared row. A free local row has aγ·∂G_loc, a has
-  γ·(G_loc − G_avg), and L has a·∂γ/∂L·(G_loc − G_avg). A column the PDF
-  problems cannot give falls back to finite differences.
+- **The Jacobian is analytic, and since 42d1b1b3 the fit uses it.** The
+  average's columns are scaled by (1 − aγ), with aγ·∂G_loc added for a shared
+  row. A free local row has aγ·∂G_loc, a has γ·(G_loc − G_avg), and L has
+  a·∂γ/∂L·(G_loc − G_avg). A column the PDF problems cannot give falls back
+  to finite differences.
+  - **Correction (second review, F1).** Until 42d1b1b3 the fit never asked
+    the engine for these columns, so it ran on central differences
+    throughout. This report said "the Jacobian is analytic" of code the fit
+    did not run. **Every table and timing below was made on central
+    differences**, and is marked so where it matters.
+  - **F2, fixed with it.** With an average restraint and the local rows free,
+    a local row's column was one entry short per restraint. The engine read
+    NaN there and never moved the row. The columns are now as long as the
+    observations.
 - **The length's esd** is the engine's (the curvature times the reduced χ²),
   scaled by √(N/N_ind) for the points' correlation. The intervals are ±esd and
   ±1.96 esd. Its calibration is the user's question S1.
@@ -87,6 +97,36 @@ gains:
     better than 1 × 10⁻⁸ relative (the test asks for 10⁻⁴).
   - Covered: both forms, local rows held and free, a shared row (Q_broad)
     free, and G_loc on the average's density.
+- **The analytic fit against the finite-difference fit, with a restraint.**
+  - A G(r) made with ξ = 6 Å (a = 0.8, white noise σ = 0.02, 1.5–20 Å), the
+    average restraint B_Ni1 = B_Fe1 (σ 0.05), three local rows free.
+  - Central differences read 6.02 Å. With the analytic option alone (before
+    the columns were padded) the fit read 6.83 Å, the local rows left at
+    their starts. It now reads 6.02 Å, with ξ, a and the local rows within
+    10⁻⁴ of the finite-difference fit.
+- **The pinned readings moved in the fourth and fifth decimal**, more than
+  the seventh digit expected. No pin or tolerance is changed (the tests ask
+  for 7.21 and 9.42 Å to one decimal).
+
+  | fit (ξ = 10 Å, noise-free, local rows held) | central differences | analytic | move | esd |
+  | --- | --- | --- | --- | --- |
+  | same rows | 7.211225 Å | 7.211544 Å | +3.2 × 10⁻⁴ Å | 0.467 Å |
+  | separate structures | 9.421409 Å | 9.421357 Å | −5.2 × 10⁻⁵ Å | 0.194 Å |
+  | separate, local rows free | 10.003342 Å | 10.003338 Å | −3.9 × 10⁻⁶ Å | 0.023 Å |
+  | same rows, local rows free | 8.854654 Å | 8.854414 Å | −2.4 × 10⁻⁴ Å | 0.577 Å |
+
+  - Iteration counts are the same (4, 4, 8, 6), and every move is under
+    0.001 esd.
+  - **The cause is where the fit stops, not a different minimum.** At the
+    default tolerance each fit stops a little short of its minimum, and the
+    two Jacobians stop at slightly different points. Run to a tolerance of
+    10⁻¹⁴, the separate fit ends at 9.421175 Å on central differences and
+    9.421165 Å on the analytic columns (10⁻⁵ Å apart), 2 × 10⁻⁴ Å from where
+    the default stops.
+  - The same-rows fit lies in a flat valley: run on, it creeps from 7.2112 to
+    7.2217 Å (central differences, stalled after 247 iterations) and 7.2210 Å
+    (analytic, still moving at 300). The default stops 0.01 Å, 0.02 esd,
+    short of that.
 - **The density hook.** With the local cell 1 % longer in a, G_loc on the
   average's density differs from G_loc on its own by exactly
   −s·E(r)·4πr·(ρ_avg − ρ_loc), to 10⁻¹⁰.
@@ -138,7 +178,8 @@ gains:
   - The local fraction comes out at a median of 1.001, the domain picture's
     value, against 1.60 with the rows held.
   - All 93 fits converged in both modes.
-  - It takes a median of 91 s against 56 s.
+  - It takes a median of 91 s against 56 s, on central differences (see
+    Speed, below, for the analytic timings).
 
 **S1: the covariance esd against the profile likelihood.**
 - A subset, with local rows held: ξ = 10 Å, the noise-free file and SNR 10
@@ -157,7 +198,8 @@ gains:
 | xi10_snr10_03 | 9.85 | 9.41–10.29 | 9.43–10.29 | 8.99–10.72 | 9.05–10.74 | yes / yes | yes / yes |
 | xi10_snr10_04 | 8.87 | 8.45–9.29 | 8.49–9.27 | 8.05–9.68 | 8.15–9.67 | no / no | no / no |
 
-Each profile took 249–301 s (about 9 refits at fixed ξ); the esd comes with the fit.
+Each profile took 249–301 s (about 9 refits at fixed ξ, on central
+differences, which `jointProfile` still uses); the esd comes with the fit.
 
 On these data the profile is quadratic. Its intervals match ±esd and
 ±1.96 esd to within about 0.05 Å, and both give the same verdict on every file.
@@ -230,8 +272,12 @@ the interval is drawn.
 
 - **Q3-2**: the page and UI, the worker request and the project file.
 - **Q3-3**: the in-app Agent.
-- **Speed.** A joint fit with the split-site average takes a median of 56 s,
-  and 91 s with the local rows free. It runs serially, since the average's
+- **Speed.** On central differences (the 93 files), a joint fit with the
+  split-site average took a median of 56 s, and 91 s with the local rows free.
+  On the analytic columns the noise-free ξ = 10 Å file takes 21 s for 48 s,
+  and 55 s for 99 s with the local rows free (one file, one start; the 93
+  files were not rerun). The MCP tool runs two starts per form. It runs
+  serially, since the average's
   six partly occupied Fe sites hold about 12× the pairs and its geometry
   changes every iteration. Q3-2 has to run it on the evaluator pool to be
   usable on the page.

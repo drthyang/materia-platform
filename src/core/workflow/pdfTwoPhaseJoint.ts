@@ -25,7 +25,11 @@
  * the average's rows, with aγ·∂G_loc/∂p added for a shared row; aγ·∂G_loc/∂q
  * for a free local row q; γ·(G_loc − G_avg) for a; a·∂γ/∂L·(G_loc − G_avg) for
  * the length. A column the problems cannot give falls back to the engine's
- * finite difference.
+ * finite difference. jointTwoPhaseFit asks the engine for these columns
+ * (`analyticDerivatives`); a caller that refines the problem itself without
+ * the option runs on central differences throughout. Every column is as long
+ * as the observations: the average's restraint rows follow the data, and a
+ * local row's column is 0 there.
  *
  * The length's esd is the engine's (curvature × reduced χ², so the misfit
  * counts), scaled by √(N/N_ind) for the N points' correlation over π/Qmax
