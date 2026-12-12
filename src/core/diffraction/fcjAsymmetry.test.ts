@@ -23,9 +23,12 @@ function peakFrom(xs: readonly number[], subs: readonly Sub[], fwhm: number, eta
  * rule in s on [0, s_infl] and [s_infl, 1] (W has a kink at 2φ_infl), with
  * h² = cos²2φ/cos²2θ − 1 as eq (1) prints it. At least 200 points per
  * FWHM of the range: its error is below 10⁻⁶ of the peak height, a hundred
- * times under the tolerance tested.
+ * times under the tolerance tested. `stableH` writes h² in the identical form
+ * sin Δ·sin(2·2θ − Δ)/cos²2θ (cos²a − cos²b = sin(b − a)·sin(b + a)), which
+ * keeps its digits when R is a tiny fraction of a degree, where eq (1) as
+ * printed cancels to nothing.
  */
-function referenceDistribution(tth: number, sl: number, hl: number, fwhm: number): Sub[] {
+function referenceDistribution(tth: number, sl: number, hl: number, fwhm: number, stableH = false): Sub[] {
   const c = Math.cos(tth * RAD);
   const twoPhiMin = Math.acos(Math.min(1, c * Math.hypot(1, sl + hl))) / RAD;
   const twoPhiInfl = sl === hl ? tth : Math.acos(Math.min(1, c * Math.hypot(1, hl - sl))) / RAD;
@@ -39,7 +42,10 @@ function referenceDistribution(tth: number, sl: number, hl: number, fwhm: number
     for (let i = 0; i < m; i++) {
       const s = a + ((i + 0.5) * (b - a)) / m;
       const twoPhi = tth - R * s * s;
-      const h = Math.sqrt(Math.cos(twoPhi * RAD) ** 2 / (c * c) - 1);
+      const d = R * s * s * RAD;
+      const h = stableH
+        ? Math.sqrt((Math.sin(d) * Math.sin(2 * tth * RAD - d)) / (c * c))
+        : Math.sqrt(Math.cos(twoPhi * RAD) ** 2 / (c * c) - 1);
       const W = twoPhi < twoPhiInfl ? sl + hl - h : 2 * Math.min(sl, hl);
       const g = ((b - a) / m) * 2 * R * s * Math.max(W, 0) / (h * Math.cos(twoPhi * RAD));
       if (g > 0) {
@@ -90,7 +96,7 @@ describe("FCJ asymmetry: accuracy against an independent integration of eq (6)",
     // Γ = 10⁻⁹° with R ≈ 0.65 Γ: a fixed 10⁻⁹° cutoff drew the symmetric peak, 7.6 % off.
     const tth = 10;
     const fwhm = 1e-9;
-    const ref = referenceDistribution(tth, 1e-6, 1e-6, fwhm);
+    const ref = referenceDistribution(tth, 1e-6, 1e-6, fwhm, true);
     const subs = fcjSubPeaks(tth, { sl: 1e-6, hl: 1e-6 }, fwhm);
     expect(subs.length).toBeGreaterThan(1);
     let lo = Infinity;
