@@ -97,6 +97,12 @@ describe("the two-phase ξ with a separate local structure", () => {
       expect(p.value).toBe(page.params.find((q) => q.kind === p.kind)!.value);
     }
     expect(req.parameters.find((p) => p.kind === "pdfScale")!.fixed).toBe(false);
+    // The cell, positions and ADPs are freed whatever the CIF's rows said; occupancies are held.
+    for (const p of req.parameters.filter((q) => !(q as { expression?: string }).expression)) {
+      if (["cellLength", "atomX", "atomY", "atomZ", "positionShift", "bIso", "uAniso"].includes(p.kind)) expect(p.fixed, p.id).toBe(false);
+      if (p.kind === "occupancy") expect(p.fixed, p.id).toBe(true);
+    }
+    expect(req.parameters.some((p) => p.kind === "uAniso" || p.kind === "bIso")).toBe(true);
     const fitted = withLocalStructureFit(m, out);
     expect(fitted.localStructure!.window).toEqual(localStructureWindow(m));
     expect(fitted.localStructure!.rw).toBe(0.06);

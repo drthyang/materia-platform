@@ -986,9 +986,10 @@ model can be a structure of its own, such as a subgroup CIF of the average.
 1. Under **Local model**, choose **Local structure…** and pick the CIF. It
    becomes the local model; loading it is one History step. Choosing a box
    again goes back to the scan's boxes, and the structure stays in the list.
-2. Click **Fit local structure**. Its scale and its free structural rows are
+2. Click **Fit local structure**. Its scale, cell, positions and ADPs are
    refined over the lowest box of the plan (the range's start, one box
-   width). Its Q_damp, Q_broad, δ and spdiameter are held at the fit's values.
+   width); its occupancies stay as loaded. Its Q_damp, Q_broad, δ and
+   spdiameter are held at the fit's values.
    A free position that ends where the CIF put it is named in the status
    line: a symmetric start can be a stationary point.
 3. ξ and d are read as above, with the local structure's G(r) as G_loc.

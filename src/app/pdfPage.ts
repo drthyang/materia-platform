@@ -1473,13 +1473,22 @@ export function withLocalStructure(m: PdfPageModel, structure: StructureModel, n
   };
 }
 
-/** The local structure's rows as "Fit local structure" starts them: its scale and structural rows as they are, its instrument and correlated-motion rows the fit's, held. */
+/** The rows "Fit local structure" frees besides the scale: the cell, the positions and the ADPs (occupancies stay as loaded). */
+const LOCAL_FIT_KINDS: ReadonlySet<string> = new Set(["pdfScale", "cellLength", "cellAngle", "atomX", "atomY", "atomZ", "positionShift", "bIso", "uAniso"]);
+
+/**
+ * The local structure's rows as "Fit local structure" starts them: its scale,
+ * cell, positions and ADPs free (rows tied by symmetry follow their
+ * expression), every other row held; its instrument and correlated-motion rows
+ * at the fit's values.
+ */
 function localFitRows(m: PdfPageModel, ls: PdfLocalStructure): RefinementParameter[] {
   const sharedOf = new Map<string, RefinementParameter>();
   for (const p of m.params) if (SHARED_KINDS.has(p.kind) && p.kind !== "pdfScale" && p.kind !== "scale" && !sharedOf.has(p.kind)) sharedOf.set(p.kind, p);
   return ls.parameters.map((p) => {
     const shared = sharedOf.get(p.kind);
-    return shared ? { ...p, value: shared.value, fixed: true } : { ...p };
+    if (shared) return { ...p, value: shared.value, fixed: true };
+    return p.expression ? { ...p } : { ...p, fixed: !LOCAL_FIT_KINDS.has(p.kind) };
   });
 }
 
@@ -1501,7 +1510,7 @@ export function localStructureFitIssue(m: PdfPageModel): string | null {
 }
 
 /**
- * "Fit local structure": the local structure's scale and free structural rows
+ * "Fit local structure": the local structure's scale, cell, positions and ADPs
  * refined over the lowest box of the tab's plan, its instrument and
  * correlated-motion rows held at the fit's values. Throws CANCELLED or the
  * engine's error.

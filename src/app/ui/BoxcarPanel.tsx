@@ -1158,7 +1158,7 @@ function LocalModelGroup({ view, joint, busy, xiRun, runBlocked, onPick, onLoad,
           <span>
             A box of the last <b>Refine per box</b> scan: its structural values (positions or mode
             amplitudes, cell, ADPs, occupancies). Or a <b>local structure</b> from a CIF (a subgroup of
-            the average, say): <b>Fit local structure</b> refines its scale and structural rows over the
+            the average, say): <b>Fit local structure</b> refines its scale, cell, positions and ADPs over the
             lowest box. Either way the scale, Q<sub>damp</sub>, Q<sub>broad</sub> and the correlated
             motion are the fit's.
             <br />
@@ -1216,7 +1216,7 @@ function LocalModelGroup({ view, joint, busy, xiRun, runBlocked, onPick, onLoad,
             style={linkBtn}
             disabled={fitBlocked !== null}
             onClick={onFit}
-            title={fitBlocked ?? `Refine the local structure's scale and structural rows over ${fmt(ls.fitWindow.min)}–${fmt(ls.fitWindow.max)} Å; its instrument rows stay the fit's`}
+            title={fitBlocked ?? `Refine the local structure's scale, cell, positions and ADPs over ${fmt(ls.fitWindow.min)}–${fmt(ls.fitWindow.max)} Å; its instrument rows stay the fit's`}
           >
             {xiRun === "localFit" ? <span className="wb-shimmer-text">Fitting…</span> : "Fit local structure"}
           </button>

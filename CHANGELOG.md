@@ -24,7 +24,7 @@ release fixes bugs.
 - **The joint ξ fit and a separate local structure on the PDF page.** In the
   Boxcar view's **Correlation length**, **Local model** offers **Local
   structure…** beside the scan's boxes: load a CIF (one History step), then
-  **Fit local structure** refines its scale and structural rows over the
+  **Fit local structure** refines its scale, cell, positions and ADPs over the
   lowest box, with the fit's instrument rows held. **Refine jointly** runs the
   joint fit for both forms in the worker, with a visible **hold / free**
   choice for the local rows (default hold). The joint ξ and d show beside the
