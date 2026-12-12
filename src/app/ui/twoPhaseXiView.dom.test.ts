@@ -150,7 +150,7 @@ describe("the Correlation length view's two-phase reading", () => {
     const undetermined: JointTwoPhaseFit = {
       form: "exp", length: 2.4, determined: false, esd: NaN, esdUnscaled: NaN, interval: { lo: NaN, hi: NaN }, interval95: { lo: NaN, hi: NaN },
       amplitude: 1.8, amplitudeEsd: NaN, scale: 1, rw: 0.07, status: "converged", iterations: 9, average: {}, points: 100, independent: 40,
-      warnings: ["The data do not determine the length ξ or a: the fit holds them in a direction it cannot resolve (the crossover vanishes over the window). ξ is not determined."],
+      warnings: ["The data do not determine the length ξ or the amplitude a: the fit holds them in a direction it cannot resolve (the crossover vanishes over the window). ξ is not determined."],
     };
     const sphere: JointTwoPhaseFit = { ...undetermined, form: "sphere", length: 7, determined: true, esd: 0.3, interval: { lo: 6.7, hi: 7.3 }, interval95: { lo: 6.4, hi: 7.6 }, warnings: ["The joint fit depends on its start: from 6 and 12 Å it ended at 7 and 9 Å (the lower Rw is kept). The local model may match the data poorly; read ξ with care."] };
     // JSON turns NaN into null: a reopened project's result reads the same.
