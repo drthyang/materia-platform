@@ -131,6 +131,24 @@ release fixes bugs.
 
 ### Changed
 
+- **What each correlation length is, said where it is shown (PDF).** The
+  Correlation length view's hover text, the report, the Agent's
+  `correlation_length` and MCP's two ξ tools now define each length:
+  - the two-phase fit's ξ is the 1/e length of γ(r) = exp(−r/ξ), and d the
+    diameter of spherical regions (a sphere of d = 8ξ/3 has the same ∫γ dr);
+  - the misfit decay's ξ is the misfit's 1/e decay length.
+  None of them is the threshold length many papers quote (where a refined
+  distortion reaches zero within its error). The two-phase model is now said
+  to be MATERIA's own construction, with the closest published precedent
+  found (Qiu et al., PRL 94, 177203 (2005)). Its exponential form is no longer
+  credited to mPDF, whose exp(−r/ξ) acts on moments.
+  - The Misfit decay toggle's tooltip no longer says "the Q_damp envelope
+    included": the envelope has been inside its model since 0.6.0.
+  - The caution on a local fraction a above 1 no longer says ξ is read from
+    the crossover's shape. On G(r) of known ξ, an a above 1 came with a ξ read
+    short, so it asks for a check against an independent analysis.
+  ξ does not change (`docs/reports/2026-12-11-xi-text-fixes.md`).
+
 - **The correlation length cautions on Q_broad, and on Q_damp in the two-phase
   fit (PDF).** Either reading now says when the fit refines Q_broad against
   the sample: it can take up a microstrain, and with it part of the local
@@ -219,6 +237,30 @@ release fixes bugs.
   (an MCP caller's own order). With the scale and the cell free, a cycle on
   the GaTa₄Se₈ model is 3 evaluations where it was 4
   (`docs/reports/2026-12-09-pdf-large-r-performance.md`).
+
+### Fixed
+
+- **The PDF pair search finds every pair in a cell that is long along one
+  axis (THY-126).** The search tiled ⌈|a*|·(rMax + body diagonal)⌉ cells
+  along each axis. That falls short when a structure's atoms spread over more
+  than about two cells along an axis whose |a*|·body diagonal is close to 1,
+  as in a layered hexagonal compound long along c: one with a = 3 Å and
+  c = 20 Å lost up to 2 % of its pairs within rMax, in G(r) and the magnetic
+  f(r). The search now also tiles ⌊|a*|·rMax + spread⌋ cells where that is
+  more, which every pair within rMax needs. Every structure the old count
+  already covered, the GaTa₄Se₈ and Mn₃Ga demos among them, is computed
+  exactly as before.
+
+- **MCP's evaluator pool never starts inside a worker thread.** Each of the
+  pool's workers re-runs the script that started it. A script that skipped
+  `maybeRunAsEvaluator()` made every worker start a pool of its own, until
+  memory ran out. Called from a worker thread, the pool now refuses, and the
+  fit runs serially instead (THY-125).
+
+- **A PDF refine no longer returns distortion-mode amplitudes of thousands of
+  Å (THY-70).** An atom listed many cells outside the unit cell lost its pairs
+  in G(r) and the magnetic f(r); it now pairs as its image in the cell does.
+  Every structure with its atoms near the cell is computed exactly as before.
 
 ## [0.6.0] — 2026-12-10
 

@@ -62,6 +62,16 @@ describe("the Correlation length view's two-phase reading", () => {
     expect(button(el, "Export CSV")).toBeDefined();
   });
 
+  it("defines each length behind its number, and the misfit toggle says the envelope is in its model", () => {
+    const el = render(crossoverPage().page);
+    const titled = [...el.querySelectorAll("[title]")].map((n) => n.getAttribute("title") ?? "");
+    expect(titled.find((t) => t.startsWith("ξ: the 1/e length of γ(r) = exp(−r/ξ)"))).toMatch(/Not the same length as the misfit decay's ξ or a threshold read off a refined parameter/);
+    expect(titled.find((t) => t.startsWith("d: the diameter of spherical regions"))).toMatch(/a sphere of d = 8ξ\/3 has the same ∫γ dr as exp\(−r\/ξ\)/);
+    const misfit = button(el, "Misfit decay")!.getAttribute("title")!;
+    expect(misfit).not.toMatch(/envelope included/);
+    expect(misfit).toMatch(/the fit's Q_damp envelope E\(r\) inside the model .* ξ is the misfit's 1\/e decay length/);
+  });
+
   it("puts a picked box and a switch of reading on the plan", () => {
     const onPlanChange = vi.fn();
     const el = render(crossoverPage().page, { onPlanChange });

@@ -299,7 +299,7 @@ const CONTRACTS: Record<string, { args: object; keys: string[] }> = {
         local: { values: { [moved.id]: moved.value + 0.01 }, window: { min: 0.5, max: 3 } },
       };
     })(),
-    keys: ["boxes", "exp", "gate", "interval", "issue", "local", "range", "rwAverage", "sphere", "support", "warnings"],
+    keys: ["boxes", "exp", "gate", "interval", "issue", "joint", "local", "range", "rwAverage", "sphere", "support", "warnings"],
   },
   sample_posterior: {
     // A deliberately tiny chain: the contract pins the output SHAPE, not
