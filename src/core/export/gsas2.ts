@@ -26,6 +26,7 @@
  */
 
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
+import { finiteOrStop } from "@/core/export/finite";
 
 const INSTPRM_HEADER = "#GSAS-II instrument parameter file; do not add/delete items!";
 
@@ -46,6 +47,11 @@ export interface TofBankGeometry {
   readonly azimuth?: number;
 }
 
+/** A value of an `.instprm` as it is written: a number that is not finite stops the file (core/export/finite.ts). */
+function instprmValue(key: string, v: number | string): number | string {
+  return typeof v === "number" ? finiteOrStop(v, `GSAS-II instrument file (.instprm): ${key}`) : v;
+}
+
 /** Serialize an instrument to a GSAS-II `.instprm`. `values` (GSAS-II keys,
  *  GSAS-II units — see {@link gsas2InstrumentValues}) override the defaults,
  *  e.g. with the refined profile. `geometry`: a TOF bank's angle, flight path
@@ -55,7 +61,7 @@ export function instrumentToInstprm(inst: InstrumentParameters, values: InstprmV
   const rows: Array<[string, number | string]> =
     inst.kind === "tof" ? tofRows(inst, geometry) : cwRows(inst);
   const out = rows.map(([k, v]): [string, number | string] => [k, values[k] ?? v]);
-  return [INSTPRM_HEADER, ...out.map(([k, v]) => `${k}:${v}`)].join("\n") + "\n";
+  return [INSTPRM_HEADER, ...out.map(([k, v]) => `${k}:${instprmValue(k, v)}`)].join("\n") + "\n";
 }
 
 function cwRows(inst: Extract<InstrumentParameters, { kind: "constantWavelength" }>): Array<[string, number | string]> {
@@ -298,7 +304,7 @@ export function patchInstprm(text: string, values: InstprmValues): string | unde
     const key = m[2]!;
     const v = values[key];
     if (v === undefined) return line;
-    return `${m[1]}${key}${m[3]}${v}`;
+    return `${m[1]}${key}${m[3]}${instprmValue(key, v)}`;
   });
   return out.join("\n");
 }
@@ -358,8 +364,7 @@ export interface Gsas2MarchDollase {
  * preferred-orientation ratio that nobody set.
  */
 function py(x: number): string {
-  if (!Number.isFinite(x)) throw new Error(`GSAS-II bundle: a value for the script is ${x}, which is not a finite number; the script is not written.`);
-  return String(Number(x.toPrecision(10)));
+  return String(Number(finiteOrStop(x, "GSAS-II script (build_gpx.py): a value").toPrecision(10)));
 }
 
 /**

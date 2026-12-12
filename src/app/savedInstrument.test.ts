@@ -94,6 +94,21 @@ describe("re-check finding 1: a project saved from a file today's reader refuses
     expect(asked).toEqual([]);
   }, T);
 
+  it("every fit the Copilot can start is refused with the same reason: refine, the prefit, the magnetic step's ranking and moments fit, the posterior", async () => {
+    const p = old();
+    const { port } = sessionPort(p.session, p.instrument, { instrumentOnPage: true });
+    const reason = port.state().instrumentNotes!.refineHeld!;
+    expect(reason).toContain("the instrument values on the page were read from old.prm");
+    const { ex, asked } = executor(fakeHost(port).host, "auto");
+    await ex.run("read_skill", { name: "magnetic-analysis" });
+    expect((await ex.run("refine", {})).text).toContain(reason);
+    expect((await ex.run("refine", { mode: "thorough" })).text).toContain(reason);
+    expect((await ex.run("rank_magnetic_groups", {})).text).toContain(reason);
+    expect((await ex.run("refine_moments", {})).text).toContain(reason);
+    expect((await ex.run("sample_posterior", {})).text).toContain(reason);
+    expect(asked).toEqual([]);
+  }, T);
+
   it("the report says so in place of the file's profile line", () => {
     const rows = reportOf(old());
     expect(rows).toContain(`The instrument values are the ones saved with the project, read from old.prm when it was made; read today, ${REASON}. No fit runs on them until the instrument file is loaded again.`);
@@ -112,14 +127,14 @@ describe("re-check finding 1: a project saved from a file today's reader refuses
     // The reader before this one made a profile without beta-1 from the cut row.
     const savedCut: InstrumentParameters = { kind: "tof", difC: 20000, difA: 0, zero: 0, alpha: 1, beta0: 0.02, sig1: 100, sig2: 2, profileProgram: "gsas" };
     expect(savedInstrumentRejected({ name: "cut.prm", text: cut }, savedCut, true)!.reason)
-      .toBe("the profile of bank 1 is not read (PRCF11 has 2 values, and GSAS function 3 takes bet-1 from the 3rd), and the page holds a profile read from it");
+      .toBe("the profile of bank 1 is not read (PRCF11 has 2 values, and GSAS function 3 takes bet-1 from the 3rd), and the values held include a profile read from it");
     // The calibration alone, saved from the same file (a version that read no profile from a .prm): nothing it holds is refused.
     expect(savedInstrumentRejected({ name: "cut.prm", text: cut }, { kind: "tof", difC: 20000, difA: 0, zero: 0 }, true)).toBeNull();
     const two = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS  2 ICONS  21000 NaN 0"].join("\n");
     expect(savedInstrumentRejected({ name: "two.prm", text: two, bank: 2 }, { kind: "tof", difC: 21000, zero: 0 }, true)!.reason).toBe('its bank 2 is not read (ICONS difA "NaN" is not a number)');
     expect(savedInstrumentRejected({ name: "two.prm", text: two }, { kind: "tof", difC: 21000, zero: 0 }, true)!.reason)
-      .toBe('no bank of it gives the calibration the page holds (difC 21000, difA 0, Zero 0); not read: bank 2 (ICONS difA "NaN" is not a number)');
-    expect(savedInstrumentRejected({ name: "two.prm", text: two, bank: 1 }, { kind: "tof", difC: 20000, difA: 5, zero: 0 }, true)!.reason).toBe("its bank 1 gives difC 20000, difA 0, Zero 0, and the page holds difC 20000, difA 5, Zero 0");
+      .toBe('no bank of it gives the calibration held (difC 21000, difA 0, Zero 0); not read: bank 2 (ICONS difA "NaN" is not a number)');
+    expect(savedInstrumentRejected({ name: "two.prm", text: two, bank: 1 }, { kind: "tof", difC: 20000, difA: 5, zero: 0 }, true)!.reason).toBe("its bank 1 gives difC 20000, difA 0, Zero 0, and the values held are difC 20000, difA 5, Zero 0");
     expect(savedInstrumentRejected({ name: "two.prm", text: two, bank: 1 }, { kind: "tof", difC: 20000, difA: 0, zero: 0 }, true)).toBeNull();
   }, T);
 });
@@ -239,23 +254,11 @@ describe("re-check finding 3: no number that is not finite reaches a bundle's fi
     expect(String(bundle("gsas2", inst, { name: "far.prm", text }).find((e) => e.name === "si.instprm")!.data)).toMatch(/^2-theta:150$/m);
   }, T);
 
-  it("whatever the instrument holds, a bundle with NaN or Infinity where a number goes is not written", () => {
-    // The .instprm written from the model (no file of the user's), and the .pcr.
-    expect(() => bundle("gsas2", { kind: "tof", difC: 20000, difA: Infinity }, null)).toThrow('GSAS-II bundle: si.instprm would hold a value that is not a finite number ("difA:Infinity"); the bundle is not written.');
-    expect(() => bundle("gsas2", { kind: "tof", difC: 20000, zero: NaN }, null)).toThrow(/GSAS-II bundle: si\.instprm would hold a value that is not a finite number \("Zero:NaN"\)/);
-    expect(() => bundle("fullprof", { kind: "tof", difC: 20000, zero: NaN }, null)).toThrow(/FullProf bundle: si\.pcr would hold a value that is not a finite number/);
-    expect(() => bundle("fullprof", { kind: "tof", difC: 20000, difA: -Infinity }, null)).toThrow(/FullProf bundle: si\.pcr would hold a value that is not a finite number/);
-    // The user's own .instprm with the refined values patched in is a written file too.
-    const raw = { name: "x.instprm", text: "#GSAS-II instrument parameter file\nType:PNT\ndifC:20000\ndifA:0\nZero:0\n" };
-    expect(() => bundle("gsas2", { kind: "tof", difC: 20000, difA: Infinity }, raw)).toThrow(/GSAS-II bundle: si\.instprm would hold a value that is not a finite number \("difA:\s*Infinity"\)/);
-    // The script's own numbers: a background point that is not finite was written as 0.0.
-    const s = spec({ kind: "tof", difC: 20000 });
-    const params = s.params.map((p) => (p.kind === "background" ? { ...p, value: Infinity } : p));
-    expect(() => refinementBundle("gsas2", structure, pattern, { name: "si", params, bindings: s.bindings, instrument: { kind: "tof", difC: 20000 } }))
-      .toThrow(/GSAS-II bundle: a value for the script is (Infinity|NaN), which is not a finite number; the script is not written\./);
-    // The same instrument with finite values is written, and the user's own file goes out as it is, whatever it holds.
-    const odd = { name: "odd.instprm", text: "Type:PNT\ndifC:20000\nnote: NaN Infinity\n" };
-    const entries = bundle("gsas2", { kind: "tof", difC: 20000, difA: 1.5, zero: -3 }, odd);
-    expect(String(entries.find((e) => e.name === "odd.instprm")!.data)).toBe(odd.text);
+  it("a reopened project's held values are not written out either: the bundle itself refuses them (core/export/bundleGate.test.ts)", () => {
+    const text = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0", "INS  1PRCF1   3 8", "INS  1PRCF11  1 .02 .003 0", "INS  1PRCF12  100 2 0 0"].join("\n");
+    const saved: InstrumentParameters = { kind: "tof", difC: 20000, difA: 0, alpha: 1, beta0: 0.02, beta1: 0.003, sig1: 100, sig2: 2, profileProgram: "gsas" };
+    for (const program of ["gsas2", "fullprof"] as const) {
+      expect(() => bundle(program, saved, { name: "old.prm", text }), program).toThrow(/bundle: the instrument values are not what old\.prm gives as it is read now \(the file is not read \(bank 1 not read: ICONS has 2 values/);
+    }
   }, T);
 });

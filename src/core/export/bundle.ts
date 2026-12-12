@@ -28,6 +28,8 @@ import {
   type RefinedInstrumentProfile, type TofBankGeometry,
 } from "@/core/export/gsas2";
 import { parseInstrumentFile, type InstrumentBank } from "@/parsers/instrument";
+import { instrumentNotFromFile } from "@/parsers/instrumentAgainstFile";
+import { finiteOrStop } from "@/core/export/finite";
 import {
   powderDataXye, powderDataFullProf, singleCrystalHkl, singleCrystalInt, radiationWavelength, hklf4ScaleFactor,
 } from "@/core/export/data";
@@ -232,6 +234,7 @@ export function refinementBundle(
   dataset: DiffractionDataset,
   opts: RefinementBundleOptions,
 ): ZipEntry[] {
+  refuseBeforeWriting(target, dataset, opts);
   const others = new Set([...(opts.otherPhaseIds ?? []), ...(opts.phases ?? []).map((p) => p.id)]);
   const values = resolveTies(opts.params, Object.fromEntries(opts.params.map((p) => [p.id, p.value])));
   const primaryApplied = applyParameters(structure, opts.bindings.filter((b) => !others.has(b.targetId)), values);
@@ -249,30 +252,35 @@ export function refinementBundle(
     ...(notExported.length ? { notExported } : {}),
   };
   const refined = primaryApplied.model;
-  const entries = target === "fullprof" ? fullprofBundle(refined, dataset, bundleOpts) : gsas2Bundle(refined, dataset, bundleOpts);
-  return finiteOrRefused(target, entries, [opts.rawInstrument?.text, opts.rawData?.text]);
+  return target === "fullprof" ? fullprofBundle(refined, dataset, bundleOpts) : gsas2Bundle(refined, dataset, bundleOpts);
 }
 
-/** A number that is not finite as JavaScript prints one, standing alone (not part of a word or a formula such as NaN3). */
-const NOT_FINITE = /(?<![A-Za-z0-9_.])-?(?:NaN|Infinity)(?![A-Za-z0-9_])/;
-
 /**
- * The bundle's entries, or a refusal when a file the bundle writes for the
- * other program (its control file, instrument file, script or data) would
- * hold NaN or Infinity where a number goes: whatever the model or the
- * instrument held, and however a value was derived on the way (a sum, a
- * product, a unit conversion), no such number reaches a file. The user's own
- * files where they go out as they are (`verbatim`: their text), the phases'
- * CIFs and the README are not read here; an instrument file of the user's
- * with the refined values patched in is.
+ * What stops a bundle before any of it is written, whoever asks for it (the
+ * page's Export menu, the Copilot's export action, MCP's export_bundle):
+ *
+ * - instrument values that are not what the instrument file beside them gives
+ *   as it is read today (a reopened project's, read from a record the classic
+ *   GSAS `.prm` reader now refuses: parsers/instrumentAgainstFile.ts). They
+ *   would go out as a calibration, with the file as their source;
+ * - a data point or a reflection that is not a finite number.
+ *
+ * The numbers the writers form themselves are checked where each is written
+ * (core/export/finite.ts).
  */
-function finiteOrRefused(target: BundleTarget, entries: ZipEntry[], verbatim: readonly (string | undefined)[]): ZipEntry[] {
-  for (const e of entries) {
-    if (typeof e.data !== "string" || verbatim.includes(e.data) || /^README/i.test(e.name) || /\.cif$/i.test(e.name)) continue;
-    const line = e.data.split(/\r?\n/).find((l) => NOT_FINITE.test(l));
-    if (line !== undefined) throw new Error(`${target === "fullprof" ? "FullProf" : "GSAS-II"} bundle: ${e.name} would hold a value that is not a finite number ("${line.trim().slice(0, 80)}"); the bundle is not written.`);
+function refuseBeforeWriting(target: BundleTarget, dataset: DiffractionDataset, opts: RefinementBundleOptions): void {
+  const program = target === "fullprof" ? "FullProf" : "GSAS-II";
+  const reason = instrumentNotFromFile(opts.rawInstrument, opts.instrument);
+  if (reason !== null) throw new Error(`${program} bundle: the instrument values are not what ${opts.rawInstrument!.name} gives as it is read now (${reason}); the bundle is not written. Read the instrument file again and use what it gives.`);
+  if (isSingleCrystal(dataset)) {
+    dataset.reflections.forEach((r, i) => {
+      for (const [what, v] of [["h", r.h], ["k", r.k], ["l", r.l], ["intensity", r.iObs], ["esd", r.sigma ?? 0]] as const) finiteOrStop(v, `${program} bundle: the ${what} of reflection ${i + 1} of the data`);
+    });
+  } else {
+    dataset.points.forEach((p, i) => {
+      for (const [what, v] of [["x", p.x], ["intensity", p.yObs], ["esd", p.sigma ?? 0]] as const) finiteOrStop(v, `${program} bundle: the ${what} of point ${i + 1} of the data`);
+    });
   }
-  return entries;
 }
 
 /** Scale + preferred orientation of one phase (only when actually bound). */
