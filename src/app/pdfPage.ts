@@ -348,6 +348,25 @@ export function pageView(m: PdfPageModel): PdfPageView {
 
 const same = (a: readonly unknown[], b: readonly unknown[]): boolean => a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
 
+/** The page's spec on a fit structure: the rows and bindings of its phases, spin model, site totals and mode set. */
+function specFor(m: PdfPageModel, fit: StructureModel, set: DistortionModeSet | null, spin: SpinModel | null, multi: boolean): ReturnType<typeof buildPdfSpec> {
+  const { extraPhases, pattern, siteTotals: totals } = m;
+  const ties = Object.keys(totals).length > 0 ? { totals } : {};
+  const base = multi
+    ? buildMultiPhasePdfSpec([fit, ...extraPhases], pattern, ties)
+    : spin
+      // The magnetic build's rows join the nuclear ones.
+      ? buildMpdfSpec(fit, pattern, { magnetic: spin.magnetic, params: [...spin.params], bindings: [...spin.bindings] }, ties)
+      : buildPdfSpec(fit, pattern, ties);
+  // Mode amplitudes in place of the per-coordinate position rows.
+  return set ? { ...base, ...withDistortionModes({ params: base.params, bindings: base.bindings }, set) } : base;
+}
+
+/** The fit structure of a page: the loaded one (parentized under a mode set), in the ADP model switched to, over the seeds given. */
+function fitStructureFor(base: StructureModel, adp: PdfPageModel["adp"], seeds: Readonly<Record<string, AtomSite["adp"]>>): StructureModel {
+  return adp ? structureWithAdpModel({ ...base, sites: base.sites.map((site) => ({ ...site, adp: seeds[site.label] ?? site.adp })) }, adp.model) : base;
+}
+
 class View implements PdfPageView {
   private readonly slots = new Map<string, { readonly deps: readonly unknown[]; readonly value: unknown }>();
 
@@ -397,7 +416,7 @@ class View implements PdfPageView {
     const set = this.modeSet;
     // The mode parameters are anchored on the parentized structure.
     const base = set ? set.parentized : loaded;
-    return this.memo("fitStructure", [base, adp], () => (adp ? structureWithAdpModel({ ...base, sites: base.sites.map((site) => ({ ...site, adp: adp.seeds[site.label] ?? site.adp })) }, adp.model) : base));
+    return this.memo("fitStructure", [base, adp], () => fitStructureFor(base, adp, adp?.seeds ?? {}));
   }
 
   get adpModel(): "isotropic" | "anisotropic" | "mixed" {
@@ -418,17 +437,7 @@ class View implements PdfPageView {
     const spin = this.spinFit;
     const multi = this.multiPhase;
     const totals = this.m.siteTotals;
-    return this.memo("spec", [fit, set, extraPhases, pattern, spin, totals], () => {
-      const ties = Object.keys(totals).length > 0 ? { totals } : {};
-      const base = multi
-        ? buildMultiPhasePdfSpec([fit, ...extraPhases], pattern, ties)
-        : spin
-          // The magnetic build's rows join the nuclear ones.
-          ? buildMpdfSpec(fit, pattern, { magnetic: spin.magnetic, params: [...spin.params], bindings: [...spin.bindings] }, ties)
-          : buildPdfSpec(fit, pattern, ties);
-      // Mode amplitudes in place of the per-coordinate position rows.
-      return set ? { ...base, ...withDistortionModes({ params: base.params, bindings: base.bindings }, set) } : base;
-    });
+    return this.memo("spec", [fit, set, extraPhases, pattern, spin, totals], () => specFor(this.m, fit, set, spin, multi));
   }
 
   get bindings(): readonly ParameterBinding[] {
@@ -1570,8 +1579,48 @@ function fingerprint(s: string): string {
   return `${h1.toString(16).padStart(8, "0")}${(h2 & 0x1fffff).toString(16).padStart(6, "0")}`;
 }
 
-/** A model's rows as the fit reads them besides their values: fixed, tie, bounds, linear. */
-const rowShape = (rows: readonly RefinementParameter[]) => rows.map((p) => [p.id, p.fixed, p.expression ?? null, p.min ?? null, p.max ?? null, p.linear ?? false]);
+type Bounds = readonly [number | null, number | null];
+const boundsOfRow = (p: RefinementParameter): Bounds => [p.min ?? null, p.max ?? null];
+
+/** Per spec (a page's, by identity): each row's bounds as that spec gives them, and as the spec of the same page reopened does. */
+const specBounds = new WeakMap<object, ReadonlyMap<string, { readonly own: Bounds; readonly reopened: Bounds }>>();
+
+/**
+ * A row's bounds as a reopened page holds them. The spec builds a tensor
+ * row's bounds around the fit structure's own U, and an ADP-model switch seeds
+ * that structure from the ADPs refined then; the seeds are not saved, so the
+ * reopened page builds the same row's bounds around the loaded structure's U
+ * (restore takes bounds from the spec, never from the file). A row still on
+ * its spec's bounds is therefore read at the bounds the unseeded spec gives,
+ * the same before and after a reopen; a row whose bounds were set otherwise
+ * (the Agent's route) keeps its own.
+ */
+function reopenedBounds(m: PdfPageModel): (p: RefinementParameter) => Bounds {
+  const v = pageView(m);
+  const adp = m.adp;
+  if (!adp || Object.keys(adp.seeds).length === 0) return boundsOfRow;
+  let map = specBounds.get(v.spec);
+  if (!map) {
+    const set = v.modeSet;
+    const unseeded = new Map(specFor(m, fitStructureFor(set ? set.parentized : m.loaded, adp, {}), set, v.spinFit, v.multiPhase).params.map((p) => [p.id, boundsOfRow(p)]));
+    map = new Map(v.spec.params.map((p) => [p.id, { own: boundsOfRow(p), reopened: unseeded.get(p.id) ?? boundsOfRow(p) }]));
+    specBounds.set(v.spec, map);
+  }
+  const known = map;
+  return (p) => {
+    const b = boundsOfRow(p);
+    const s = known.get(p.id);
+    return s && Object.is(b[0], s.own[0]) && Object.is(b[1], s.own[1]) ? s.reopened : b;
+  };
+}
+
+/**
+ * A model's rows as the fit reads them besides their values: fixed, tie,
+ * linear, and the bounds of the rows it can move (a fixed or tied row's bounds
+ * are not read), as `bounds` gives them.
+ */
+const rowShape = (rows: readonly RefinementParameter[], bounds: (p: RefinementParameter) => Bounds = boundsOfRow) =>
+  rows.map((p) => [p.id, p.fixed, p.expression ?? null, ...(p.fixed || p.expression ? [null, null] : bounds(p)), p.linear ?? false]);
 
 /**
  * A structure as a fit computes it: its rows (ties resolved) applied over it.
@@ -1588,20 +1637,22 @@ function effectiveStructure(structure: StructureModel, rows: readonly Refinement
  * model as the core takes it, which are free, the local model's window, and
  * fingerprints of the rest the fit reads that the app can change without
  * clearing the result (the effective structures, ties, bounds, bindings,
- * restraints). Bounds come from the spec on every route (the panel and the
- * Agent set none), so a reopened page has the same ones.
+ * restraints). Of the bounds, those of the rows the fit can move, each as a
+ * reopened page holds it (`reopenedBounds`): the page's own rows, and a box's
+ * local model, which is those rows with the box's values.
  */
 function jointBasis(m: PdfPageModel, lm: NonNullable<ReturnType<typeof localModelOf>>): PdfJointXi["basis"] {
   const freeOf = (rows: readonly RefinementParameter[]): string[] => rows.filter((p) => !p.fixed && !p.expression).map((p) => p.id);
   const v = pageView(m);
+  const bounds = reopenedBounds(m);
   return {
     average: Object.fromEntries(m.params.map((p) => [p.id, p.value])),
     local: Object.fromEntries(lm.model.parameters.map((p) => [p.id, p.value])),
     averageFree: freeOf(m.params),
     localFree: freeOf(lm.model.parameters),
     localWindow: { min: lm.window.min, max: lm.window.max },
-    averageModel: fingerprint(canonicalJson({ structure: effectiveStructure(v.fitStructure, m.params, v.bindings), rows: rowShape(m.params), bindings: v.bindings, restraints: v.spec.restraints })),
-    localModel: fingerprint(canonicalJson({ structure: effectiveStructure(lm.model.structure, lm.model.parameters, lm.model.bindings), rows: rowShape(lm.model.parameters), bindings: lm.model.bindings })),
+    averageModel: fingerprint(canonicalJson({ structure: effectiveStructure(v.fitStructure, m.params, v.bindings), rows: rowShape(m.params, bounds), bindings: v.bindings, restraints: v.spec.restraints })),
+    localModel: fingerprint(canonicalJson({ structure: effectiveStructure(lm.model.structure, lm.model.parameters, lm.model.bindings), rows: rowShape(lm.model.parameters, isLocalStructureChoice(lm.choice) ? boundsOfRow : bounds), bindings: lm.model.bindings })),
   };
 }
 

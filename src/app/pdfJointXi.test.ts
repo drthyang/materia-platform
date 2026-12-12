@@ -481,3 +481,36 @@ describe("final pass (Codex, 4bfe2ce6)", () => {
   });
 });
 
+
+describe("second review (Claude, 5f996ba2)", () => {
+  /** A result that describes the rows as they are (the average refined there). */
+  const refined = (m: PdfPageModel): PdfPageModel =>
+    ({ ...m, result: { status: "converged", parameters: Object.fromEntries(m.params.map((p) => [p.id, p.value])), esd: {}, agreement: { rFactor: 0.1, rWeighted: 0.1 }, history: [] } });
+  const jointOn = async (m: PdfPageModel): Promise<PdfPageModel> => withJointXi(m, await pdfJointXi(fakeClient().client, m));
+  /** Saved and reopened through the serializer, the validator and restore. */
+  const reopened = (m: PdfPageModel): PdfPageModel => {
+    const file = validateProjectFile(JSON.parse(JSON.stringify(projectFileFor({ structures: [m.loaded], workspace: workspaceOf(m), title: "t" }))));
+    return pdfPage(m.loaded, m.pattern, { restore: file.workspace as ReturnType<typeof workspaceOf> });
+  };
+
+  it("1: the ADP model switched away and back, then save and reopen, keeps an unchanged joint result current", async () => {
+    const { page } = withMatchingStructure();
+    // Anisotropic → isotropic → anisotropic: the tensor rows are built again around the refined ADPs (the seeds),
+    // so a row's bounds are not the ones a reopened page builds around the loaded structure's.
+    const back = refined(withAdpModel(refined(withAdpModel(page, false)), true));
+    const boundsOf = (m: PdfPageModel) => m.params.filter((p) => p.kind === "uAniso").map((p) => [p.id, p.min, p.max]);
+    const m = await jointOn(back);
+    expect(jointXiOf(m).current).toBe(true);
+    const again = reopened(m);
+    expect(again.params.map((p) => [p.id, p.value, p.fixed])).toEqual(m.params.map((p) => [p.id, p.value, p.fixed]));
+    expect(boundsOf(again)).not.toEqual(boundsOf(m));
+    expect(jointXiOf(again).current).toBe(true);
+    // The same with the tensor rows freed, which the joint fit then refines.
+    const freed = await jointOn(refined(withFixed(back, back.params.filter((p) => p.kind === "uAniso").map((p) => ({ id: p.id, fixed: false })))));
+    expect(jointXiOf(freed).current).toBe(true);
+    expect(jointXiOf(reopened(freed)).current).toBe(true);
+    // A bound set on a free row (the Agent's route) still makes the result earlier.
+    const free = freed.params.find((p) => p.kind === "uAniso" && !p.fixed && !p.expression)!;
+    expect(jointXiOf(withParameter(freed, free.id, { min: (free.min ?? 0) - 1 })).current).toBe(false);
+  });
+});
