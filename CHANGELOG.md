@@ -228,6 +228,13 @@ release fixes bugs.
 
 ### Fixed
 
+- **Axial asymmetry within 10⁻⁴ of the peak height (THY-88).** The
+  Finger–Cox–Jephcoat tail's 16 fixed sub-peaks were off by about 1 % of the
+  peak height on broad peaks and by tens of percent on sharp low-angle ones.
+  It is now integrated in panels one peak width wide, accurate to 10⁻⁴ of the
+  peak height (`docs/EQUATIONS.md`); the cell check's Le Bail fit uses it
+  too. Asymmetry stays off until it is switched on.
+
 - **The PDF pair search finds every pair in a cell that is long along one
   axis (THY-126).** The search tiled ⌈|a*|·(rMax + body diagonal)⌉ cells
   along each axis. That falls short when a structure's atoms spread over more

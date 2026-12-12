@@ -358,7 +358,9 @@ approximate, however plausible its output looks.
   flags the correlation (Durbin–Watson) but does not rescale the esds.
 
 **Approximate**
-- Axial asymmetry is modelled on the low-angle side (2θ < 90°) only.
+- Axial asymmetry is modelled on the low-angle side (2θ < 90°) only. Its
+  integration is accurate to 10⁻⁴ of the peak height while the tail is at
+  most 256 FWHM long (`docs/EQUATIONS.md`, axial divergence).
 - The cell and space-group gate fits a simplified profile. At constant
   wavelength it is one pseudo-Voigt width with a refined Lorentzian fraction.
   On time-of-flight data it is a back-to-back exponential with four refined

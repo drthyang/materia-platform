@@ -115,9 +115,6 @@ export interface LeBailOptions {
 }
 
 const FWHM_PER_SIGMA = 2 * Math.sqrt(2 * Math.LN2);
-/** Quadrature nodes for the FCJ tail: the Le Bail shape is a nuisance, and
- *  half the Rietveld count keeps the cell check's fit quick. */
-const FCJ_NODES = 8;
 
 /**
  * The constant-wavelength FWHM at position x: `fwhm` at the middle angle,
@@ -327,7 +324,7 @@ export function leBailExtract(
     }
     const w = widthAt(center) * scale;
     const line = (xi: number, c: number): number => (shape === "gaussian" ? gaussian(xi, c, w) : pseudoVoigt(xi, c, w, eta));
-    const subs = axial ? fcjSubPeaks(center, axial, FCJ_NODES) : null;
+    const subs = axial ? fcjSubPeaks(center, axial, w) : null;
     if (subs && subs.length > 1) {
       // The low-angle tail reaches to the lowest sub-peak.
       const tail = center - Math.min(...subs.map((sp) => sp.center));

@@ -911,7 +911,7 @@ export function placePeaks(
   const peaks: ProfilePeak[] = [];
   const emit = (center: number, intensity: number, fwhm: number, eta: number | undefined, second: boolean): void => {
     if (useFcj) {
-      for (const sub of fcjSubPeaks(center, applied.axial!)) peaks.push(profilePeak(sub.center, intensity * sub.weight, fwhm, eta, second));
+      for (const sub of fcjSubPeaks(center, applied.axial!, fwhm)) peaks.push(profilePeak(sub.center, intensity * sub.weight, fwhm, eta, second));
     } else {
       peaks.push(profilePeak(center, intensity, fwhm, eta, second));
     }

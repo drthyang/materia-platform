@@ -409,12 +409,52 @@ Lorentzian:  Γ_L = X/cosθ + Y·tanθ
 
 ### Axial divergence (Finger–Cox–Jephcoat)
 
-- Code: `core/diffraction/profile.ts` `fcjSubPeaks`: each peak becomes
-  sub-peaks at Gauss–Legendre nodes between 2θ_min and 2θ, weighted by
-  W/(h·cos2φ), eqs (1), (4)–(7) of the paper.
-- Units: S/L, H/L dimensionless; angles in degrees.
+```
+y(x)  = ∫₀ᴿ ρ(Δ)·P(x − 2θ + Δ) dΔ / ∫₀ᴿ ρ(Δ) dΔ,     Δ = 2θ − 2φ
+ρ(Δ)  = W / (h·cos 2φ)
+h²    = cos²2φ / cos²2θ − 1 = sin Δ · sin(2·2θ − Δ) / cos²2θ
+W     = S/L + H/L − h        for 2φ < 2φ_infl
+W     = 2·min(S/L, H/L)      for 2φ_infl ≤ 2φ ≤ 2θ
+R     = 2θ − 2φ_min,    cos 2φ_min = cos 2θ·√(1 + (S/L + H/L)²),    cos 2φ_infl = cos 2θ·√(1 + (H/L − S/L)²)
+```
+
+The low-angle tail that axial divergence gives a constant-wavelength peak
+below 2θ = 90°: P, the symmetric peak (Gaussian or pseudo-Voigt) of FWHM Γ,
+spread over the angles 2φ at which the Debye–Scherrer cone crosses the
+detector slit. S/L and H/L are the half-heights of the sample and of the
+detector slit over the diffractometer radius, h the height on the detector at
+2φ over the same radius; W counts the sample–slit pairs that see 2φ. Eqs (1),
+(4)–(7) of the paper.
+
+How it is integrated. h grows like √Δ from 2φ = 2θ, so ρ has an integrable
+1/√Δ singularity at the peak top; and once R is wider than Γ, P changes
+along Δ on the scale Γ. The range is cut into panels of width Γ (as many as
+R needs; at least one); the first panel is mapped by Δ = Δ₁·s², which makes
+ρ dΔ = 2Δ₁·s·ρ ds smooth in s; each panel has 8 Gauss–Legendre nodes, and a
+panel edge is put at 2φ_infl, where W has a kink. Each node is a sub-peak P
+at 2φ with weight ρ·dΔ; the weights are normalized to 1, so the integrated
+intensity is unchanged. The rule changes continuously with S/L, H/L, 2θ and
+Γ (a panel is added at zero width), so a finite-difference derivative sees no
+step.
+
+Stated accuracy: y(x) within 10⁻⁴ of the peak height of the exact
+convolution, for 2θ < 90°, any S/L, H/L, Γ and pseudo-Voigt η, while
+R ≤ 256 Γ. Measured against an independent integration converged to 10⁻⁸:
+at most 2.5·10⁻⁵ over 2θ = 2–89°, S/L and H/L 0.001–0.05 (equal and
+unequal), Γ = 0.005–0.3°, η = 0, ½, 1 and R/Γ up to 300. Beyond R = 256 Γ
+the panels widen to R/256, a cap on the cost, and the error can exceed the
+tolerance. S/L or H/L equal to 0 gives W = 0 over the range, and the peak is
+drawn without asymmetry. Not modelled above 90° (`docs/LIMITATIONS.md`).
+
+- Code: `core/diffraction/profile.ts` `fcjSubPeaks` (constants
+  `FCJ_NODES_PER_PANEL`, `FCJ_PANEL_FWHM`, `FCJ_MAX_PANELS`, `FCJ_TOLERANCE`);
+  called from `core/workflow/powder.ts` `placePeaks` and
+  `core/workflow/leBail.ts`.
+- Units: S/L, H/L dimensionless; 2θ, 2φ, Δ, R and Γ in degrees.
 - Reference: Finger, Cox & Jephcoat, J. Appl. Cryst. 27 (1994) 892.
-- Test: `core/diffraction/profile.test.ts`.
+- Test: `core/diffraction/fcjAsymmetry.test.ts` (against an independent
+  integration and against peaks calculated by GSAS-II v5.11.0,
+  `GSASIIpwd.getFCJVoigt3`), `core/diffraction/profile.test.ts`.
 
 ## 9. Time-of-flight peak profile
 
