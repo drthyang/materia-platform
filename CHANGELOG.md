@@ -232,7 +232,8 @@ release fixes bugs.
   Finger–Cox–Jephcoat tail's 16 fixed sub-peaks were off by about 1 % of the
   peak height on broad peaks and by tens of percent on sharp low-angle ones.
   It is now integrated in panels one peak width wide, accurate to 10⁻⁴ of the
-  peak height for tails up to 256 peak widths long and tan 2θ ≥ S/L + H/L
+  peak height for tails up to 256 peak widths long, S/L and H/L ≤ 0.2 and
+  tan 2θ ≥ S/L + H/L
   (`docs/EQUATIONS.md`). Asymmetry stays off until it is switched on; the cell
   check's Le Bail fit keeps its own rule, unchanged.
 

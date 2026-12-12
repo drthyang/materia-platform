@@ -86,6 +86,31 @@ describe("FCJ asymmetry: accuracy against an independent integration of eq (6)",
     });
   }
 
+  it("integrates a very narrow peak too: the negligible-range cutoff follows Γ, not a fixed 10⁻⁹°", () => {
+    // Γ = 10⁻⁹° with R ≈ 0.65 Γ: a fixed 10⁻⁹° cutoff drew the symmetric peak, 7.6 % off.
+    const tth = 10;
+    const fwhm = 1e-9;
+    const ref = referenceDistribution(tth, 1e-6, 1e-6, fwhm);
+    const subs = fcjSubPeaks(tth, { sl: 1e-6, hl: 1e-6 }, fwhm);
+    expect(subs.length).toBeGreaterThan(1);
+    let lo = Infinity;
+    for (const p of ref) if (p.center < lo) lo = p.center;
+    const xs = Array.from({ length: 400 }, (_, i) => lo - 5 * fwhm + (i * (tth - lo + 10 * fwhm)) / 399);
+    for (const eta of [0, 0.5, 1]) {
+      expect(maxRel(peakFrom(xs, subs, fwhm, eta), peakFrom(xs, ref, fwhm, eta))).toBeLessThan(FCJ_TOLERANCE);
+    }
+    // Two S/L a rounding apart give the same peak (the fixed cutoff fell between them).
+    const a = fcjSubPeaks(tth, { sl: 1.2404601390431095e-6, hl: 1.2404601390431095e-6 }, fwhm);
+    const b = fcjSubPeaks(tth, { sl: 1.24046013904311e-6, hl: 1.24046013904311e-6 }, fwhm);
+    expect(maxRel(peakFrom(xs, a, fwhm, 0.5), peakFrom(xs, b, fwhm, 0.5))).toBeLessThan(1e-6);
+  });
+
+  it("gives finite weights summing to 1 when S/L and H/L overflow, instead of NaN", () => {
+    const subs = fcjSubPeaks(10, { sl: 1e308, hl: 1e308 }, 0.1);
+    expect(subs.every((p) => Number.isFinite(p.weight) && Number.isFinite(p.center))).toBe(true);
+    expect(subs.reduce((a, p) => a + p.weight, 0)).toBeCloseTo(1, 12);
+  });
+
   it("is continuous where a panel is added (R crossing a multiple of Γ) and where S/L passes H/L", () => {
     const tth = 10;
     const axial = { sl: 0.02, hl: 0.02 };

@@ -429,23 +429,31 @@ detector slit over the diffractometer radius, h the height on the detector at
 How it is integrated. h grows like √Δ from 2φ = 2θ, so ρ has an integrable
 1/√Δ singularity at the peak top; and once R is wider than Γ, P changes
 along Δ on the scale Γ. The range is cut into panels of width Γ (as many as
-R needs; at least one); the first panel is mapped by Δ = Δ₁·s², which makes
-ρ dΔ = 2Δ₁·s·ρ ds smooth in s; each panel has 8 Gauss–Legendre nodes, and a
-panel edge is put at 2φ_infl, where W has a kink. Each node is a sub-peak P
+R needs; at least one), or of width R/256 where that is wider, so there are
+at most 256 (a cap on the cost); the first panel is mapped by Δ = Δ₁·s²,
+which makes ρ dΔ = 2Δ₁·s·ρ ds smooth in s; each panel has 8 Gauss–Legendre
+nodes, and the panel that holds 2φ_infl, where W has a kink, is integrated as
+two, so a peak has at most 257 sets of 8 nodes. A range R no wider than
+min(10⁻⁹°, 10⁻⁶·Γ) draws the symmetric peak: the tail would move it by about
+R/Γ of its height. Where S/L and H/L are so large that the weights overflow,
+the symmetric peak is drawn too. Each node is a sub-peak P
 at 2φ with weight ρ·dΔ; the weights are normalized to 1, so the integrated
 intensity is unchanged. The rule changes continuously with S/L, H/L, 2θ and
 Γ (a panel is added at zero width), so a finite-difference derivative sees no
 step.
 
 Stated accuracy: y(x) within 10⁻⁴ of the peak height of the exact
-convolution, inside this domain only: 2θ < 90°, R ≤ 256 Γ, and
-tan 2θ ≥ S/L + H/L. Below the last bound, eq (4) has no solution for 2φ_min,
+convolution, inside this domain only: 2θ < 90°, R ≤ 256 Γ, S/L and
+H/L ≤ 0.2 (their refinement bounds), and tan 2θ ≥ S/L + H/L. Far past those
+bounds the geometry factor 1/(h·cos 2φ) can vary inside one panel, and 8 nodes
+miss the tolerance (2.1·10⁻⁴ at 2θ = 89.9°, S/L = H/L = 143, R ≈ Γ ≈ 30°). Below the last bound, eq (4) has no solution for 2φ_min,
 and cos 2φ_min is clamped to 1, as before this rule. With S/L and H/L up to
 their refinement bound of 0.2, that applies below 2θ ≈ 22°, so both edges of
 the domain are reachable in a fit. The evidence, against an
 independent integration converged to 10⁻⁸: at most 2.5·10⁻⁵ over
 2θ = 2–89°, S/L and H/L 0.001–0.05 (equal and unequal), Γ = 0.005–0.3°,
-pseudo-Voigt η = 0, ½, 1 and R/Γ up to 256 (worst for a pure Lorentzian;
+pseudo-Voigt η = 0, ½, 1 and R/Γ up to 256, and at most 2.5·10⁻⁵ again over
+2θ = 60–89.99° with S/L and H/L up to 0.2 (worst for a pure Lorentzian;
 10⁻⁵ at η = ½, 10⁻⁷ for a Gaussian). Beyond R = 256 Γ the panels widen to
 R/256, a cap on the cost, and the error grows (8.6·10⁻⁵ at R = 300 Γ,
 1.1·10⁻³ at 500 Γ, 4·10⁻² at 1000 Γ for a pure Lorentzian). Not modelled above

@@ -202,8 +202,20 @@ function gaussLegendre(n: number): { nodes: number[]; weights: number[] } {
 export const FCJ_NODES_PER_PANEL = 8;
 /** Width of one panel of the FCJ integration, in FWHM of the symmetric peak. */
 export const FCJ_PANEL_FWHM = 1;
-/** At most this many panels: beyond R = 256 FWHM the panels widen (see {@link fcjSubPeaks}). */
+/**
+ * The cap on the panel count: the panels are max(Γ, R/FCJ_MAX_PANELS) wide,
+ * so beyond R = 256 FWHM they widen (see {@link fcjSubPeaks}). The panel that
+ * holds 2φ_infl is integrated as two, so a peak has at most
+ * FCJ_MAX_PANELS + 1 sets of FCJ_NODES_PER_PANEL nodes.
+ */
 export const FCJ_MAX_PANELS = 256;
+/**
+ * A range R this small next to the peak width Γ draws the symmetric peak: the
+ * tail then moves the peak by about R/Γ of its height, 10⁻⁶ here, far under
+ * FCJ_TOLERANCE. The cutoff is never above 10⁻⁹°, the absolute one it
+ * replaces, so a peak with Γ ≥ 10⁻³° is cut where it always was.
+ */
+export const FCJ_NEGLIGIBLE_RANGE = 1e-6;
 /** The stated accuracy of {@link fcjSubPeaks}: max |Δy| as a fraction of the peak height. */
 export const FCJ_TOLERANCE = 1e-4;
 
@@ -243,13 +255,17 @@ export const FCJ_TOLERANCE = 1e-4;
  *
  * Stated accuracy, FCJ_TOLERANCE: the peak y(x) within 1·10⁻⁴ of its peak
  * height of the exact convolution, inside this domain only: 2θ below 90°,
- * R ≤ FCJ_MAX_PANELS·Γ, and tan 2θ ≥ S/L + H/L. Below that last bound, eq (4)
+ * R ≤ FCJ_MAX_PANELS·Γ, S/L and H/L ≤ 0.2 (their refinement bounds), and
+ * tan 2θ ≥ S/L + H/L. Far past those bounds the geometry factor 1/(h·cos 2φ)
+ * can vary inside one panel, and 8 nodes miss the tolerance (2.1·10⁻⁴ at
+ * 2θ = 89.9°, S/L = H/L = 143, R ≈ Γ ≈ 30°). Below the last bound, eq (4)
  * has no solution for 2φ_min, and cos 2φ_min is clamped to 1, as before this
  * rule. With S/L and H/L up to their refinement bound of 0.2, that applies
  * below 2θ ≈ 22°, so both edges of the domain are reachable in a fit.
  * The evidence, against an independent integration converged to 10⁻⁸: at
  * most 2.5·10⁻⁵ over 2θ = 2–89°, S/L and H/L 0.001–0.05 (equal and unequal),
- * Γ = 0.005–0.3°, pseudo-Voigt η = 0, ½, 1 and R/Γ up to 256 (worst for a
+ * Γ = 0.005–0.3°, pseudo-Voigt η = 0, ½, 1 and R/Γ up to 256, and at most
+ * 2.5·10⁻⁵ again over 2θ = 60–89.99° with S/L and H/L up to 0.2 (worst for a
  * pure Lorentzian; 1·10⁻⁵ at η = ½, 1·10⁻⁷ for a Gaussian). Beyond R = 256 Γ
  * the panels widen to R/256, a cap on the cost, and the error grows (8.6·10⁻⁵
  * at R = 300 Γ, 1.1·10⁻³ at 500 Γ, 4·10⁻² at 1000 Γ for a pure Lorentzian).
@@ -272,7 +288,7 @@ export function fcjSubPeaks(
   const single = [{ center: center2Theta, weight: 1 }];
   const { sl, hl } = axial;
   const sum = sl + hl;
-  if (sum <= 1e-7 || center2Theta <= 0 || center2Theta >= 90) return single;
+  if (!(sum > 0) || center2Theta <= 0 || center2Theta >= 90) return single;
 
   const rad = Math.PI / 180;
   const t2 = center2Theta * rad;
@@ -281,13 +297,16 @@ export function fcjSubPeaks(
   const clamp = (v: number) => Math.min(1, Math.max(-1, v));
   // Eq (4)/(5): the ramp foot (2θ_min) and the inflection (2θ_infl), in degrees.
   const twoThetaMin = Math.acos(clamp(cos2T * Math.sqrt(sum * sum + 1))) / rad;
-  if (!(twoThetaMin < center2Theta - 1e-9)) return single;
+  // Negligible range: R ≤ min(10⁻⁹°, FCJ_NEGLIGIBLE_RANGE·Γ) draws the symmetric peak.
+  const negligible = fwhm > 0 && Number.isFinite(fwhm) ? Math.min(1e-9, FCJ_NEGLIGIBLE_RANGE * fwhm) : 1e-9;
+  if (!(twoThetaMin < center2Theta - negligible)) return single;
   const range = center2Theta - twoThetaMin; // R
   // Δ_infl: where W changes form; 0 when S/L = H/L (W = S/L + H/L − h throughout).
   const dInfl = dif > 0 ? center2Theta - Math.acos(clamp(cos2T * Math.sqrt(dif * dif + 1))) / rad : 0;
   const minSH = Math.min(sl, hl);
   const cos2T2 = cos2T * cos2T;
-  // Panel width: Γ, or R/FCJ_MAX_PANELS where that is wider (a cap on the cost).
+  // Panel width: Γ, or R/FCJ_MAX_PANELS where that is wider (a cap on the cost: at
+  // most FCJ_MAX_PANELS panels, one of them split at 2φ_infl, so FCJ_MAX_PANELS + 1 node sets).
   const width = Math.max(fwhm > 0 ? FCJ_PANEL_FWHM * fwhm : 0, range / FCJ_MAX_PANELS);
   const { nodes, weights } = gaussLegendre(FCJ_NODES_PER_PANEL);
 
@@ -330,7 +349,8 @@ export function fcjSubPeaks(
       for (let k = 0; k < FCJ_NODES_PER_PANEL; k++) node(a + half * (1 + nodes[k]!), half * weights[k]!);
     }
   }
-  if (!(norm > 0)) return single;
+  // A sum that overflows (S/L, H/L far past any physical value) gives ∞/∞ weights: draw the symmetric peak.
+  if (!(norm > 0) || !Number.isFinite(norm)) return single;
   // Ascending 2φ: the nodes were made from 2θ down.
   const subs: { center: number; weight: number }[] = new Array(centers.length);
   for (let i = 0; i < centers.length; i++) subs[centers.length - 1 - i] = { center: centers[i]!, weight: g[i]! / norm };
