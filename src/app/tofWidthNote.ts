@@ -127,7 +127,8 @@ function prmProfileNote(fn: number, e: InstrumentFileExtras): CardNote {
 const fmtD = (d: number): string => d.toFixed(d < 1 ? 3 : 2);
 
 /**
- * The warning when the instrument file's profile gives σ² ≤ 0, α ≤ 0 or β ≤ 0
+ * The warning when the instrument file's profile gives σ² ≤ 0, α ≤ 0 or β ≤ 0,
+ * or a width out of the peak function's range,
  * somewhere in the d-range of the loaded data, or null when the widths are
  * valid everywhere there (then the page says nothing).
  */
@@ -173,7 +174,8 @@ function tofWidthReading(s: Parameters<typeof tofWidthNote>[0]): { note: CardNot
   const appliedOf = (phase: StructureModel) => applyParameters(phase, multi ? phaseBindingsFor(s.powderBindings, phase.id) : s.powderBindings, resolved);
   const problems = tofWidthProblems(s.pattern, appliedOf(s.structure));
   if (problems.length === 0) return null;
-  const ranges = problems.map((p) => `d ${fmtD(p.dMin)}–${fmtD(p.dMax)} Å (${p.which} ≤ 0)`).join(", ");
+  const ranges = problems.map((p) => `d ${fmtD(p.dMin)}–${fmtD(p.dMax)} Å (${p.notFinite ? `${p.which} out of range` : `${p.which} ≤ 0`})`).join(", ");
+  const notFinite = [...new Set(problems.filter((p) => p.notFinite).map((p) => p.which))];
   // The list over the data's whole d-range: past the engine's limit (another bank's calibration on short-TOF
   // data, a large cell) the reflections cannot be listed, only said to be left out.
   const read = readWithinLimit(() => phases.flatMap((phase) => tofReflectionsLeftOut(s.pattern, appliedOf(phase))));
@@ -187,6 +189,7 @@ function tofWidthReading(s: Parameters<typeof tofWidthNote>[0]): { note: CardNot
       : `The instrument file gives no peak width for ${ranges}: ${left.length} reflection${left.length === 1 ? "" : "s"} not drawn.`,
     detail: [
       "Checked over the d-range of the loaded data only. Where the file's σ², α or β is not positive no peak is defined, so the reflections there are left out of the calculated pattern and no width is invented for them.",
+      ...(notFinite.length > 0 ? [`A width the peak function has no finite value for (${notFinite.join(", ")} here: not a finite number, or too large to evaluate) defines no peak either.`] : []),
       over
         ? `They are too many to list: ${reachText(over)}, over the limit.`
         : left.length > 0 ? `Not drawn: ${names}${left.length > 12 ? `, and ${left.length - 12} more` : ""}.` : "No reflection of the model falls there.",

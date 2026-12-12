@@ -135,9 +135,9 @@ export function shortDNote(r: ShortDReading | null): { line: string; detail: str
     : "";
   if (range.stop === "profile") {
     return {
-      line: `Reflections stop at d ${fmtD(range.dMin)} Å: below it the profile gives ${range.which} ≤ 0, no peak.${left}${trim}`,
+      line: `Reflections stop at d ${fmtD(range.dMin)} Å: below it the profile gives ${range.notFinite ? `${range.which} out of range` : `${range.which} ≤ 0`}, no peak.${left}${trim}`,
       detail: [
-        `Below d ${fmtD(range.dMin)} Å the peak terms (the instrument file's, or the profile rows') give a non-positive ${range.which}: no peak is defined there, so no reflection is calculated below it.${leftDetail}`,
+        `Below d ${fmtD(range.dMin)} Å the peak terms (the instrument file's, or the profile rows') give ${range.notFinite ? `a ${range.which} the peak function has no finite value for` : `a non-positive ${range.which}`}: no peak is defined there, so no reflection is calculated below it.${leftDetail}`,
         "An instrument file is fitted over the d-range of its standard; below that its terms are an extrapolation.",
         // The advice only where points are left out: a window that starts above the stop has no such part of the data.
         ...(r.leftOut > 0 ? [`To fit that part of the data, use an instrument file calibrated to shorter d; otherwise set the fit window above ${fmtD(range.dMin)} Å.`] : []),
