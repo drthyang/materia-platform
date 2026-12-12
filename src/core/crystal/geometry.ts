@@ -24,6 +24,31 @@ export interface BondLength {
 }
 
 /**
+ * The site-symmetry code of an image: operation `op` (0-based in the space
+ * group's list) then the lattice translation n (THY-129). Within −5 … +4
+ * cells it is the CIF's code, each translation + 5 as one digit ("3_564" for
+ * operation 3 moved by (0, +1, −1)). Beyond, a digit cannot hold it, and each
+ * translation + 5 is written in full, underscore-separated ("1_11_5_5" for
+ * (+6, 0, 0)), so that every image can be named and read back.
+ */
+export function imageCode(op: number, n: readonly number[]): string {
+  const shifted = [0, 1, 2].map((i) => 5 + Math.round(n[i]!));
+  return shifted.every((v) => v >= 0 && v <= 9) ? `${op + 1}_${shifted.join("")}` : `${op + 1}_${shifted.join("_")}`;
+}
+
+/**
+ * An image code read back: the operation (0-based) and the translation. Null
+ * for anything that is not a code in either form, so that a reader refuses
+ * it rather than takes it for the atom as listed.
+ */
+export function parseImageCode(code: string): { op: number; n: [number, number, number] } | null {
+  const m = /^([1-9]\d*)_(?:(\d)(\d)(\d)|(-?\d+)_(-?\d+)_(-?\d+))$/.exec(code);
+  if (!m) return null;
+  const digits = m[2] !== undefined ? [m[2], m[3], m[4]] : [m[5], m[6], m[7]];
+  return { op: Number(m[1]) - 1, n: digits.map((d) => Number(d) - 5) as [number, number, number] };
+}
+
+/**
  * Nearest-neighbour bond lengths (Å) up to `cutoff`, between each asymmetric
  * site and all symmetry-generated atoms in the surrounding cells. Deduplicated
  * and sorted by distance.
@@ -62,7 +87,7 @@ export function bondLengths(model: StructureModel, cutoff = 3.2): BondLength[] {
             const dist = norm(sub(cart, originCart));
             if (dist > 1e-3 && dist <= cutoff) {
               const n = [0, 1, 2].map((i) => Math.round(atom.wrap[i]! + [da, db, dc][i]! - fromWrap[i]!));
-              const code = `${atom.op + 1}_${n.map((v) => 5 + v).join("")}`;
+              const code = imageCode(atom.op, n);
               bonds.push({ from: site.label, to: atom.label, distance: dist, ...(code !== "1_555" ? { image: code } : {}) });
             }
           }
@@ -164,8 +189,10 @@ export function covalentBonds(model: StructureModel): BondLength[] {
     const [from, to] = flipped ? [b.to, b.from] : [b.from, b.to];
     const key = `${from}–${to}@${b.distance.toFixed(4)}`;
     if (seen.has(key)) continue;
-    seen.add(key);
     const image = flipped ? (b.image ? inverseImage(model, b.image) : undefined) : b.image;
+    // An image that cannot be inverted is not taken for the atom as listed: the bond is left to its own end's search.
+    if (flipped && b.image && image === undefined) continue;
+    seen.add(key);
     out.push({ from, to, distance: b.distance, ...(image && image !== "1_555" ? { image } : {}) });
   }
   return out.sort((x, y) => order.get(x.from)! - order.get(y.from)! || x.distance - y.distance);
@@ -177,12 +204,12 @@ export function covalentBonds(model: StructureModel): BondLength[] {
  * sits at d from B. The inverse operation is looked up in the group's list.
  */
 export function inverseImage(model: StructureModel, code: string): string | undefined {
-  const m = /^(\d+)_(\d)(\d)(\d)$/.exec(code);
-  if (!m) return undefined;
+  const parsed = parseImageCode(code);
+  if (!parsed) return undefined;
   const ops = model.spaceGroup.operations;
-  const op = ops[Number(m[1]) - 1];
+  const op = ops[parsed.op];
   if (!op) return undefined;
-  const t = [0, 1, 2].map((i) => op.translation[i]! + Number(m[i + 2]) - 5);
+  const t = [0, 1, 2].map((i) => op.translation[i]! + parsed.n[i]!);
   const R = op.rotation;
   // R⁻¹ of an integer rotation: an operation whose rotation times R is the identity, with the translation
   // −R⁻¹(t + n) up to a whole lattice vector (in a centred group, one of the centred copies).
@@ -192,7 +219,7 @@ export function inverseImage(model: StructureModel, code: string): string | unde
     if (!isInverse(inv)) continue;
     const target = [0, 1, 2].map((i) => -inv.rotation[i]!.reduce((s, r, j) => s + r * t[j]!, 0));
     const n = target.map((v, i) => Math.round(v - inv.translation[i]!));
-    if (target.every((v, i) => Math.abs(v - inv.translation[i]! - n[i]!) < 1e-6)) return `${k + 1}_${n.map((v) => 5 + v).join("")}`;
+    if (target.every((v, i) => Math.abs(v - inv.translation[i]! - n[i]!) < 1e-6)) return imageCode(k, n);
   }
   return undefined;
 }
@@ -251,11 +278,12 @@ export function hydrogenBonds(model: StructureModel): HydrogenBond[] {
       if (!acceptor || !ACCEPTORS.has(plain(acceptor.element))) continue;
       if (b.to === donor.label && !b.image) continue;
       if (b.distance >= (VDW.H ?? 1.2) + (VDW[plain(acceptor.element)] ?? 1.6)) continue;
-      // The acceptor's image, from its code: operation k applied, then the lattice translation.
-      const code = /^(\d+)_(\d)(\d)(\d)$/.exec(b.image ?? "1_555")!;
-      const op = model.spaceGroup.operations[Number(code[1]) - 1]!;
+      // The acceptor's image, from its code: operation k applied, then the lattice translation. A code that cannot be read names no acceptor.
+      const code = parseImageCode(b.image ?? "1_555");
+      const op = code ? model.spaceGroup.operations[code.op] : undefined;
+      if (!code || !op) continue;
       const raw = applyOperation(op, acceptor.position);
-      const ap = m([raw[0] + Number(code[2]) - 5, raw[1] + Number(code[3]) - 5, raw[2] + Number(code[4]) - 5]);
+      const ap = m([raw[0] + code.n[0], raw[1] + code.n[1], raw[2] + code.n[2]]);
       const u = sub(dp, hp);
       const v = sub(ap, hp);
       const angle = (Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (norm(u) * norm(v))))) * 180) / Math.PI;
@@ -359,7 +387,7 @@ export function centroidContacts(model: StructureModel, rings: readonly Ring[]):
         const raw = applyOperation(op, ring.centroid);
         const [ba, bb, bc] = [0, 1, 2].map((i) => Math.round(x.position[i]! - raw[i]!));
         for (let a = ba! - na; a <= ba! + na; a++) for (let b = bb! - nb; b <= bb! + nb; b++) for (let c = bc! - nc; c <= bc! + nc; c++) {
-          const image = { frac: [raw[0] + a, raw[1] + b, raw[2] + c] as Vec3, code: `${k + 1}_${5 + a}${5 + b}${5 + c}` };
+          const image = { frac: [raw[0] + a, raw[1] + b, raw[2] + c] as Vec3, code: imageCode(k, [a, b, c]) };
           const distance = norm(sub(fractionalToCartesian(model.cell, image.frac), p));
           if (distance <= limit) found.push({ image, distance });
         }
@@ -387,11 +415,13 @@ export function centroidContacts(model: StructureModel, rings: readonly Ring[]):
   return out.sort((a, b) => a.distance - b.distance);
 }
 
-/** The centroid image a contact names, fractional. */
-function centroidImage(model: StructureModel, ring: Ring, code: string | undefined): Vec3 {
-  const m = /^(\d+)_(\d)(\d)(\d)$/.exec(code ?? "1_555")!;
-  const raw = applyOperation(model.spaceGroup.operations[Number(m[1]) - 1]!, ring.centroid);
-  return [raw[0] + Number(m[2]) - 5, raw[1] + Number(m[3]) - 5, raw[2] + Number(m[4]) - 5];
+/** The centroid image a contact names, fractional; null when its code cannot be read. */
+function centroidImage(model: StructureModel, ring: Ring, code: string | undefined): Vec3 | null {
+  const parsed = parseImageCode(code ?? "1_555");
+  const op = parsed ? model.spaceGroup.operations[parsed.op] : undefined;
+  if (!parsed || !op) return null;
+  const raw = applyOperation(op, ring.centroid);
+  return [raw[0] + parsed.n[0], raw[1] + parsed.n[1], raw[2] + parsed.n[2]];
 }
 
 /** The angle Cg–M–Cg′ at a metal between its two nearest centroids (a sandwich's bend, 180° when linear), each with its image code. */
@@ -403,7 +433,10 @@ export function metalCentroidAngles(model: StructureModel, rings: readonly Ring[
     const two = contacts.filter((c) => c.atom === atom && c.donor === undefined).slice(0, 2);
     if (two.length < 2) continue;
     const p = fractionalToCartesian(model.cell, site.get(atom)!.position);
-    const [u, v] = two.map((c) => sub(fractionalToCartesian(model.cell, centroidImage(model, byRing.get(c.ring)!, c.image)), p)) as [Vec3, Vec3];
+    // A contact whose centroid cannot be placed gives no angle.
+    const at = two.map((c) => centroidImage(model, byRing.get(c.ring)!, c.image));
+    if (at.some((x) => x === null)) continue;
+    const [u, v] = at.map((x) => sub(fractionalToCartesian(model.cell, x!), p)) as [Vec3, Vec3];
     const angle = (Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (norm(u) * norm(v))))) * 180) / Math.PI;
     out.push({ atom, a: two[0]!, b: two[1]!, angle });
   }
