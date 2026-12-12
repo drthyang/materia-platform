@@ -34,7 +34,9 @@
  * The length's esd is the engine's (curvature × reduced χ², so the misfit
  * counts), scaled by √(N/N_ind) for the N points' correlation over π/Qmax
  * (N_ind = span·Qmax/π, as the two-step interval counts them); the intervals
- * are L ± esd and L ± 1.96·esd. G_loc's baseline −4πrρ₀ uses the local
+ * are L ± esd and L ± 1.96·esd (the user's decision S1 of 2026-12-12: this is
+ * the quoted interval; an optional profile-likelihood "check interval" is a
+ * planned follow-up, not built here). G_loc's baseline −4πrρ₀ uses the local
  * structure's own density by default (`rho0: "local"`, as today's two-step
  * reading does) or the average's (`"average"`): the hook for Q4 of the ξ
  * review, which decides the default after its measurement.

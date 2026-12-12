@@ -226,6 +226,10 @@ the interval is drawn.
 
 ## The user's decisions (2026-12-12)
 
+- **S1: the quoted interval stays the scaled esd.** It is the curvature esd ×
+  √(N/N_ind), quoted as ±esd and ±1.96 esd.
+  - An optional profile "check interval" beside it is a planned follow-up. It
+    is not built here: `jointProfile` is benchmark code, not in the product.
 - **The γ form: a caution, and Δχ² between the forms fitted. No laminate
   form.**
   - Wherever the tool reports ξ it now says: "ξ assumes a crossover form; it
@@ -243,7 +247,7 @@ the interval is drawn.
     benchmark's noise levels. The γ-form study measured exp against the
     laminate form, which is not built.
 
-## Questions for the user
+## Measured for the user's questions
 
 - **S1. The joint interval.**
   - Today it is the curvature esd × √(N/N_ind), quoted as ±1σ and ±1.96σ.
@@ -255,7 +259,8 @@ the interval is drawn.
   - The literature follow-up recommends the profile, with the esd as a check
     only.
   - **Recommendation from the data:** keep the esd interval, and keep the
-    profile as a benchmark check. Your call.
+    profile as a benchmark check.
+  - **Decided:** the esd interval (above).
 - **S2. The local structure's rows in the joint fit.**
   - **Measured:** freed recovers ξ to 0.89–1.05 × at every level, with
     near-nominal coverage (63 % / 91 %) and a median a of 1.00. Held reads
