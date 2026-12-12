@@ -132,8 +132,9 @@ export function uniqueBonds(structure: StructureModel, input: Input, bondGeometr
  */
 export function reversed<B extends { from?: string; to?: string; distance: number; image?: string }>(phase: StructureModel, b: B): B {
   const { image, ...rest } = b;
-  const back = image ? inverseImage(phase, image) : undefined;
-  if (image && back === undefined) return b;
+  // Any code given, the empty one included, must be read; only a bond without one is to the atom as listed.
+  const back = image !== undefined ? inverseImage(phase, image) : undefined;
+  if (image !== undefined && back === undefined) return b;
   return { ...rest, from: b.to, to: b.from, ...(back && back !== "1_555" ? { image: back } : {}) } as B;
 }
 
