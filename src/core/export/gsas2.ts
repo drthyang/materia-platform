@@ -35,12 +35,25 @@ export const GSAS_SIG2_TO_FWHM2 = 8 * Math.log(2);
 /** Instrument values keyed by their GSAS-II `.instprm` names (e.g. "U", "sig-1"). */
 export type InstprmValues = Readonly<Record<string, number>>;
 
+/**
+ * A time-of-flight bank's geometry, as its instrument file gives it: GSAS-II's
+ * `2-theta` (degrees), `fltPath` (m) and `Azimuth` (degrees). Not used in the
+ * app's calculation; written back so that GSAS-II reads the bank the file had.
+ */
+export interface TofBankGeometry {
+  readonly twoTheta?: number;
+  readonly flightPath?: number;
+  readonly azimuth?: number;
+}
+
 /** Serialize an instrument to a GSAS-II `.instprm`. `values` (GSAS-II keys,
  *  GSAS-II units — see {@link gsas2InstrumentValues}) override the defaults,
- *  e.g. with the refined profile. */
-export function instrumentToInstprm(inst: InstrumentParameters, values: InstprmValues = {}): string {
+ *  e.g. with the refined profile. `geometry`: a TOF bank's angle, flight path
+ *  and azimuth from the file it was read from (a classic GSAS `.prm`); without
+ *  it, a 90° bank. */
+export function instrumentToInstprm(inst: InstrumentParameters, values: InstprmValues = {}, geometry?: TofBankGeometry): string {
   const rows: Array<[string, number | string]> =
-    inst.kind === "tof" ? tofRows(inst) : cwRows(inst);
+    inst.kind === "tof" ? tofRows(inst, geometry) : cwRows(inst);
   const out = rows.map(([k, v]): [string, number | string] => [k, values[k] ?? v]);
   return [INSTPRM_HEADER, ...out.map(([k, v]) => `${k}:${v}`)].join("\n") + "\n";
 }
@@ -73,12 +86,13 @@ function cwRows(inst: Extract<InstrumentParameters, { kind: "constantWavelength"
   return rows;
 }
 
-function tofRows(inst: Extract<InstrumentParameters, { kind: "tof" }>): Array<[string, number | string]> {
+function tofRows(inst: Extract<InstrumentParameters, { kind: "tof" }>, geometry?: TofBankGeometry): Array<[string, number | string]> {
   // PNT (neutron TOF): the full back-to-back-exponential + Gaussian σ key set
   // GSAS-II expects; the instrument's own calibration where it has one.
-  // fltPath is derived from difC for a 90° bank (difC = 252.816·2 sinθ·L).
-  const twoTheta = 90.0;
-  const fltPath = inst.difC / (252.816 * 2 * Math.sin((twoTheta / 2) * (Math.PI / 180)));
+  // The bank's angle and flight path from its file when it gives them; else a
+  // 90° bank, its fltPath derived from difC (difC = 252.816·2 sinθ·L).
+  const twoTheta = geometry?.twoTheta ?? 90.0;
+  const fltPath = geometry?.flightPath ?? Number((inst.difC / (252.816 * 2 * Math.sin((90.0 / 2) * (Math.PI / 180)))).toFixed(4));
   return [
     ["Type", "PNT"],
     ["Bank", 1.0],
@@ -98,8 +112,8 @@ function tofRows(inst: Extract<InstrumentParameters, { kind: "tof" }>): Array<[s
     ["Y", 0],
     ["Z", 0],
     ["2-theta", twoTheta],
-    ["fltPath", Number(fltPath.toFixed(4))],
-    ["Azimuth", 0.0],
+    ["fltPath", fltPath],
+    ["Azimuth", geometry?.azimuth ?? 0.0],
   ];
 }
 

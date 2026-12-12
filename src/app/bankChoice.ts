@@ -127,6 +127,18 @@ export function currentInstrumentBank(file: InstrumentFile | null, raw: BankedFi
   return file.banks.find((b) => sameCalibration(b.parameters, instrument)) ?? null;
 }
 
+/**
+ * The classic GSAS `.prm` bank the page's instrument was read from, or null
+ * for any other file: the profile notes of get_state and the report read it,
+ * as the Instrument card does, to say what such a file has beyond the profile
+ * GSAS-II reads from it.
+ */
+export function prmInstrumentBank(raw: BankedFile | undefined, instrument: InstrumentParameters | null): InstrumentBank | null {
+  if (!raw || !instrument || !/^INS\b/m.test(raw.text)) return null;
+  const bank = currentInstrumentBank(instrumentFileOf(raw.text), raw, instrument);
+  return bank?.format === "prm" ? bank : null;
+}
+
 // ── pairing the two ────────────────────────────────────────────────────────
 
 /** What the data on the page say of their bank. */

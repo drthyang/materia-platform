@@ -6,6 +6,7 @@
  */
 
 import { agentInstrumentNotes, bankCoverage } from "@/app/bankFollow";
+import { prmInstrumentBank } from "@/app/bankChoice";
 import { observedOnlyCurves, pageLimitLine } from "@/app/reflectionLimit";
 import { AgentExecutor, type ActivityEntry, type AgentHost } from "@/agent/executor";
 import type { CardDecision } from "@/agent/cardOptions";
@@ -101,6 +102,10 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
       magnetic: s.magnetic ?? null,
       result,
       instrument: shown ?? null,
+      ...(() => {
+        const prm = shown ? prmInstrumentBank(s.rawInstrument, shown) : null;
+        return prm ? { instrumentPrmBank: prm } : {};
+      })(),
       fitRange: window,
       extent: extentOf(curves.x),
       busy: false,

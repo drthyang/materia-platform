@@ -9,6 +9,7 @@ import { buildPowderSpec } from "@/app/powderSpec";
 import { applyParameters } from "@/core/workflow/apply";
 import { resolveTies } from "@/core/refinement/constraints";
 import { buildPowderProblem, tofWidthsAt } from "@/core/workflow/powder";
+import { refinementBundle } from "@/core/export/bundle";
 
 /**
  * A classic GSAS time-of-flight `.prm` end to end (THY-88 item 6c): the page
@@ -106,4 +107,60 @@ describe("a classic GSAS .prm on the page against GSAS-II's own pattern of it", 
       expect(worst).toBeLessThan(0.003);
     }, T);
   }
+});
+
+describe("the GSAS-II bundle of a classic GSAS .prm session", () => {
+  /** The key:value pairs of one bank of an .instprm (the block under `#Bank n:`, or the whole file). */
+  const pairs = (text: string, bank?: number): Map<string, string> => {
+    const lines = text.split(/\r?\n/);
+    const start = bank === undefined ? 0 : lines.findIndex((l) => l.startsWith(`#Bank ${bank}:`)) + 1;
+    const out = new Map<string, string>();
+    for (const l of lines.slice(start)) {
+      if (l.startsWith("#")) { if (bank !== undefined) break; continue; }
+      const m = l.trim().match(/^([^:]+):(.*)$/);
+      if (m) out.set(m[1]!, m[2]!.trim());
+    }
+    return out;
+  };
+
+  for (const [file, bank] of [["f3_one_bank", 1], ["three_banks", 2], ["three_banks", 3]] as const) {
+    it(`${file}, bank ${bank}: the generated .instprm is GSAS-II's own reading of the .prm, key for key`, () => {
+      const text = readFileSync(`${DIR}/${file}.prm`, "utf8");
+      const inst = bankOf(`${file}.prm`, bank);
+      const g = G2.cases.find((c) => c.file === `${file}.prm` && c.bank === bank)!;
+      const pattern = patternOn(g.x);
+      const spec = buildPowderSpec(structure, pattern, inst, true, 1);
+      const entries = refinementBundle("gsas2", structure, pattern, {
+        name: "si", params: spec.params, bindings: spec.bindings, instrument: inst, rawInstrument: { name: `${file}.prm`, text, bank },
+      });
+      const written = pairs(String(entries.find((e) => e.name === "si.instprm")!.data));
+      const gsas2 = pairs(readFileSync(`${DIR}/${file}.gsas2.instprm`, "utf8"), file === "three_banks" ? bank : undefined);
+      for (const [key, want] of gsas2) {
+        if (key === "InstrName") continue; // a sample record GSAS-II writes beside the instrument
+        expect(written.has(key), key).toBe(true);
+        const w = Number(want);
+        if (Number.isNaN(w)) expect(written.get(key), key).toBe(want);
+        else expect(Number(written.get(key)), key).toBe(w);
+      }
+      // The original ships beside it, untouched.
+      expect(String(entries.find((e) => e.name === `${file}.prm`)!.data)).toBe(text);
+    }, T);
+  }
+});
+
+describe("the FullProf bundle of a classic GSAS .prm session", () => {
+  it("carries the bank's 2θ, as it does from an .instprm", () => {
+    const text = readFileSync(`${DIR}/three_banks.prm`, "utf8");
+    const inst = bankOf("three_banks.prm", 2);
+    const g = G2.cases.find((c) => c.file === "three_banks.prm" && c.bank === 2)!;
+    const pattern = patternOn(g.x);
+    const spec = buildPowderSpec(structure, pattern, inst, true, 1);
+    const pcr = String(refinementBundle("fullprof", structure, pattern, {
+      name: "si", params: spec.params, bindings: spec.bindings, instrument: inst, rawInstrument: { name: "three_banks.prm", text, bank: 2 },
+    }).find((e) => e.name === "si.pcr")!.data);
+    const lines = pcr.split("\n");
+    const at = lines.findIndex((l) => /2ThetaBank|TOF-theta/i.test(l));
+    expect(at).toBeGreaterThan(0);
+    expect(Number(lines[at + 1]!.trim().split(/\s+/).at(-1))).toBe(150);
+  }, T);
 });

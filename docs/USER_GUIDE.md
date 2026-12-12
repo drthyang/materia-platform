@@ -152,8 +152,9 @@ A refinement follows seven steps. This section covers steps 1–4, and
 
 Check the **Instrument** card first: it shows the beamline when known, and the
 wavelength or difC. A file with several banks (a GSAS-II `.instprm` saved
-with "Save all profile", a FullProf `.irf` with `END` between banks, a GSAS
-histogram with several `BANK` records) is read one bank at a time: pick the
+with "Save all profile", a classic GSAS `.prm` with several `INS bb` banks, a
+FullProf `.irf` with `END` between banks, a GSAS histogram with several `BANK`
+records) is read one bank at a time: pick the
 bank on the **Data** and **Instrument** cards. The instrument opens on the
 data's bank, and the card says when the two do not belong together and offers
 the right one. A line "Not used: …" names what the file has that the fit

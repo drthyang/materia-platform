@@ -100,7 +100,7 @@ import { MICROSTRAIN_TITLE_CW, MICROSTRAIN_TITLE_TOF } from "@/app/microstructur
 import { scoredWindow, shortDNote, shortDReading, tickDRanges } from "@/app/shortD";
 import { defaultInstrumentInUse, defaultInstrumentOffer, defaultOfferDetail, defaultOfferLabel, defaultUncovered, instrumentCardChip } from "@/app/defaultInstruments";
 import { tofAbscissaeOf } from "@/parsers/tofBins";
-import { bankAdvice, currentDataBank, currentInstrumentBank, dataBankOptions, dataBankRef, dataBanksOf, instrumentBankOptions, instrumentFileOf, unusedNote, type BankOption } from "@/app/bankChoice";
+import { bankAdvice, currentDataBank, currentInstrumentBank, dataBankOptions, dataBankRef, dataBanksOf, instrumentBankOptions, instrumentFileOf, prmInstrumentBank, unusedNote, type BankOption } from "@/app/bankChoice";
 import { agentInstrumentNotes, bankCoverage, bundleInstrumentNote, holdNote, overrideLabel, startingPointWarning } from "@/app/bankFollow";
 import type { InstrumentNote } from "@/app/ui/PowderValidation";
 import { color as theme, card as themeCard, uppercaseLabel as themeLabel, mono as themeMono, fz, toolbarBtn, resetRangeBtn, space, cardHeadRow, cardHeadLead, cardHeadLabel, plotToolbar } from "@/app/theme";
@@ -1268,6 +1268,11 @@ export function PowderWorkbench({
       magnetic: liveMagnetic ?? null,
       result: powderResult,
       instrument: instrumentLoaded ? instrument : null,
+      ...(() => {
+        // A classic GSAS .prm: its bank, for get_state's profile line (app/bankChoice.ts).
+        const prm = instrumentLoaded ? prmInstrumentBank(session.rawInstrument, instrument) : null;
+        return prm ? { instrumentPrmBank: prm } : {};
+      })(),
       fitRange: fitRangeActive ? { min: fitRange!.min, max: fitRange!.max } : null,
       extent: { min: patternExtent.min, max: patternExtent.max },
       busy,

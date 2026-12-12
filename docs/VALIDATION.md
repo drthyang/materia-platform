@@ -55,6 +55,7 @@ folder skip when it is absent (CI, fresh clones).
 | FullProf `.int` single-crystal reflections (fixed-width) | unit | ✅ `parsers/fullprofInt.test.ts` |
 | FullProf `.irf` + `INSTRM=6` (D2B/3T2/G4.2) instrument files | unit | ✅ `parsers/fullprofInstrm6.test.ts` |
 | Classic GSAS `.prm` (INS/ICONS/PRCF, CW + TOF) instrument files | unit | ✅ `parsers/instrument.test.ts` |
+| Classic GSAS TOF `.prm`: every key GSAS-II v5.11.0 reads (functions 1, 3, 4, 5 and a tabulated 3, both PRCF layouts, three banks; function 2 read, not used) to 1e-12; the same pattern as GSAS-II's own `.instprm` of the file, bit for bit; GSAS-II's reflection table and pattern; the bundle's `.instprm` key for key | GSAS-II oracle | ✅ `parsers/instrumentPrm.test.ts`, `core/workflow/gsasPrmProfile.test.ts`, `agent/gsasPrmAgent.test.ts` |
 | ILL powder / numor + format auto-detection | unit | ✅ `parsers/illPowder.test.ts`, `parsers/detectFormat.test.ts` |
 | Magnetic single-crystal workflow + moment refinement | integration (GSAS structure) | ✅ `core/workflow/magneticWorkflow.test.ts` |
 | Magnetic candidate generation (k=0 index-2 subgroups) | golden (P2₁/m → P2₁'/m') | ✅ `core/magnetic/magneticGroups.test.ts` |
