@@ -44,7 +44,7 @@ function bundle(): Promise<string> {
 }
 
 /** `runOne` on a fixture file, in a child process: the same row, with the test's event loop left free. */
-export async function runOneInChild(args: { readonly dir: string; readonly file: string; readonly xi: number; readonly average: AverageModel; readonly truth: boolean }): Promise<Row> {
+export async function runOneInChild(args: { readonly dir: string; readonly file: string; readonly xi: number; readonly average: AverageModel; readonly truth: boolean; readonly toy?: "domain" | "twin" }): Promise<Row> {
   const entry = await bundle();
   return new Promise<Row>((resolveRow, reject) => {
     const child = spawn(process.execPath, [entry, JSON.stringify(args)], { stdio: ["ignore", "pipe", "pipe"] });
