@@ -381,7 +381,8 @@ export interface PdfJointXi {
    * What it ran on, so the page can tell when it no longer describes it: every
    * row's value of the average model and of the local model (the local
    * structure's, or the fit's rows with the box's values), which of them were
-   * free, and the local model's window.
+   * free, and the box the local model was refined over (`localWindow`; absent
+   * for a local structure left as loaded).
    */
   readonly basis: {
     readonly average: Readonly<Record<string, number>>;

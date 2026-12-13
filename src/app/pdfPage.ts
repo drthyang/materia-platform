@@ -1634,7 +1634,9 @@ function effectiveStructure(structure: StructureModel, rows: readonly Refinement
 
 /**
  * What a joint fit runs on: every row's value of the average and of the local
- * model as the core takes it, which are free, the local model's window, and
+ * model as the core takes it, which are free, the box the local model was
+ * refined over (none for a local structure as loaded: the box width then only
+ * says where "Fit local structure" would refine it), and
  * fingerprints of the rest the fit reads that the app can change without
  * clearing the result (the effective structures, ties, bounds, bindings,
  * restraints). Of the bounds, those of the rows the fit can move, each as a
@@ -1650,7 +1652,8 @@ function jointBasis(m: PdfPageModel, lm: NonNullable<ReturnType<typeof localMode
     local: Object.fromEntries(lm.model.parameters.map((p) => [p.id, p.value])),
     averageFree: freeOf(m.params),
     localFree: freeOf(lm.model.parameters),
-    localWindow: { min: lm.window.min, max: lm.window.max },
+    // A local structure left as loaded was refined over no box, and the joint request reads none: no window to compare.
+    ...(isLocalStructureChoice(lm.choice) && !m.localStructure?.window ? {} : { localWindow: { min: lm.window.min, max: lm.window.max } }),
     averageModel: fingerprint(canonicalJson({ structure: effectiveStructure(v.fitStructure, m.params, v.bindings), rows: rowShape(m.params, bounds), bindings: v.bindings, restraints: v.spec.restraints })),
     localModel: fingerprint(canonicalJson({ structure: effectiveStructure(lm.model.structure, lm.model.parameters, lm.model.bindings), rows: rowShape(lm.model.parameters, isLocalStructureChoice(lm.choice) ? boundsOfRow : bounds), bindings: lm.model.bindings })),
   };
@@ -1684,7 +1687,8 @@ function sameBasis(a: PdfJointXi["basis"], b: PdfJointXi["basis"]): boolean {
   const wb = b.localWindow;
   return a.average != null && sameValues(a.average, b.average) && a.local != null && sameValues(a.local, b.local)
     && sameIds(a.averageFree, b.averageFree) && sameIds(a.localFree, b.localFree)
-    && wa != null && wb != null && wa.min === wb.min && wa.max === wb.max
+    // The page's basis (b) has no window for a local structure as loaded: the stored one must have none either (not null).
+    && (wb == null ? wa === undefined : wa != null && wa.min === wb.min && wa.max === wb.max)
     && a.averageModel != null && a.averageModel === b.averageModel && a.localModel != null && a.localModel === b.localModel;
 }
 

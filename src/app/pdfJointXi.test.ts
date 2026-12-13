@@ -529,4 +529,25 @@ describe("second review (Claude, 5f996ba2)", () => {
     // The same fit back on the same rows: the result describes the page again.
     expect(jointXiOf({ ...reset, result: m.result }).current).toBe(true);
   });
+
+  it("3: the box width does not make a joint result earlier when the local structure is as loaded (the request reads no box)", async () => {
+    const { page } = withMatchingStructure();
+    // As loaded: no box it was refined over.
+    const { window: _fitted, ...asLoaded } = page.localStructure!;
+    const loaded: PdfPageModel = { ...page, localStructure: asLoaded };
+    const m = withJointXi(loaded, await pdfJointXi(fakeClient().client, loaded));
+    expect(jointXiOf(m).current).toBe(true);
+    const wider = withBoxcarPlan(m, { width: m.boxcarPlan.width + 1 });
+    expect(localStructureWindow(wider)).not.toEqual(localStructureWindow(m));
+    expect(jointXiOf(wider).current).toBe(true);
+    expect(m.jointXi!.basis.localWindow).toBeUndefined();
+    expect(jointXiOf(reopened(wider)).current).toBe(true);
+    // Refined over a box, the box is part of what the local model is: another box's fit is another model.
+    const fitted = withJointXi(page, await pdfJointXi(fakeClient().client, page));
+    expect(fitted.jointXi!.basis.localWindow).toEqual(LOCAL_BOX);
+    expect(jointXiOf({ ...fitted, localStructure: { ...fitted.localStructure!, window: { min: LOCAL_BOX.min, max: LOCAL_BOX.max + 1 } } }).current).toBe(false);
+    // A stored result with the window nulled or missing, on a page whose local structure has one, is from before.
+    const { localWindow: _w, ...noWindow } = fitted.jointXi!.basis;
+    expect(jointXiOf({ ...fitted, jointXi: { ...fitted.jointXi!, basis: noWindow } }).current).toBe(false);
+  });
 });
