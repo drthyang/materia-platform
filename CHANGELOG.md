@@ -152,6 +152,16 @@ release fixes bugs.
     own asymmetry (`docs/USER_GUIDE.md`, `docs/LIMITATIONS.md`,
     `docs/AGENT_TOOLS.md`).
 
+- **The GSAS-II bundle's `.instprm` carries the fit's own SH/L (THY-88).**
+  It was written as S/L + H/L raised to at least 0.002, and as 0.002 when the
+  fit had no asymmetry at all. It is now S/L + H/L as fitted, and 0 with the
+  asymmetry off, also in a user's `.instprm` that the bundle patches. GSAS-II
+  itself calculates the pattern with max(SH/L, 0.002) (v5.11.0,
+  `GSASIIstrMath.py`: `shl = max(parmDict[hfx+'SH/L'],0.002)`), so below
+  0.002 its peaks carry more asymmetry than MATERIA's; the bundle's README
+  says so when that applies, and says when S/L and H/L differ, since GSAS-II
+  has their sum only. A user's file sent verbatim is unchanged.
+
 - **The asymmetric peak at S/L = 0 or H/L = 0 keeps its tail (THY-88).**
   With one of the two at exactly 0 and the other above 0, the peak was drawn
   symmetric, although any small value gives a full low-angle tail: a jump of

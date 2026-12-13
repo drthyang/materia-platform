@@ -66,7 +66,8 @@ function cwRows(inst: Extract<InstrumentParameters, { kind: "constantWavelength"
     ["X", inst.x ?? 0],
     ["Y", inst.y ?? 0],
     ["Z", 0],
-    ["SH/L", 0.002],
+    // No asymmetry unless the fit's profile gives one (gsas2InstrumentValues): 0, not GSAS-II's own default 0.002.
+    ["SH/L", 0],
     ["Azimuth", 0.0],
   );
   if (xray) rows.push(["Source", ""]);
@@ -214,6 +215,22 @@ export function gsas2SampleTerms(sample: NonNullable<RefinedInstrumentProfile["t
   };
 }
 
+/** The SH/L below which GSAS-II's pattern calculation does not go (see gsas2ShlFloorNote). */
+export const GSAS2_SHL_FLOOR = 0.002;
+
+/**
+ * The README's note when the SH/L written is below what GSAS-II calculates
+ * with, or null at GSAS2_SHL_FLOOR and above. The file carries the fit's own
+ * value; GSAS-II floors it on its side. Checked in GSAS-II v5.11.0 (git
+ * 46b3d7b), GSASIIstrMath.py line 3954, in the powder profile:
+ *   shl = max(parmDict[hfx+'SH/L'],0.002)
+ * (and GSASIIstrIO.py line 3829 raises a stored value to 0.0005 on the way in).
+ */
+export function gsas2ShlFloorNote(shl: number, asymmetryOn: boolean): string | null {
+  if (!(shl < GSAS2_SHL_FLOOR)) return null;
+  return `SH/L is written as the fit has it, ${shl}${asymmetryOn ? "" : " (no axial asymmetry in the fit)"}. GSAS-II calculates the pattern with max(SH/L, 0.002) (v5.11.0, GSASIIstrMath.py: shl = max(parmDict[hfx+'SH/L'],0.002)), so its peaks carry the asymmetry of SH/L = 0.002 at least, which MATERIA's do not.`;
+}
+
 /**
  * Map the refined profile onto GSAS-II `.instprm` keys/units. Returns the values
  * plus notes for terms GSAS-II cannot express (so the README can say so instead
@@ -239,7 +256,12 @@ export function gsas2InstrumentValues(kind: "cw" | "tof", p: RefinedInstrumentPr
       values.Y = p.lorentzian.y;
       values.Z = 0;
     }
-    if (p.axial) values["SH/L"] = Math.max(p.axial.sl + p.axial.hl, 0.002);
+    // SH/L as the fit has it: S/L + H/L with no floor, 0 with the asymmetry off.
+    const shl = p.axial ? p.axial.sl + p.axial.hl : 0;
+    values["SH/L"] = shl;
+    if (p.axial && p.axial.sl !== p.axial.hl) notes.push(`S/L ${p.axial.sl} and H/L ${p.axial.hl} are written as SH/L = ${shl}: GSAS-II has their sum only and takes the two as equal.`);
+    const floor = gsas2ShlFloorNote(shl, p.axial !== undefined);
+    if (floor) notes.push(floor);
     return { values, notes };
   }
   if (p.tof) {
