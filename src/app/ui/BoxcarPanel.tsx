@@ -1172,11 +1172,13 @@ function LocalModelGroup({ view, joint, busy, xiRun, runBlocked, onPick, onLoad,
           </span>
         }
       />
-      <div style={fieldRow}>
+      <div style={{ ...fieldRow, maxWidth: "100%", minWidth: 0 }}>
         <select
           aria-label="Local model choice"
           disabled={busy}
           value={value}
+          // A long name is cut with an ellipsis at the group's width; the tooltip gives all of it.
+          title={structure && ls ? ls.name : undefined}
           onChange={(ev) => {
             const v = ev.target.value;
             if (v === LOAD_OPTION) {
@@ -1190,13 +1192,13 @@ function LocalModelGroup({ view, joint, busy, xiRun, runBlocked, onPick, onLoad,
             const b = boxes[Number(v)];
             if (b) onPick({ direction: b.direction, window: b.window });
           }}
-          style={{ fontFamily: mono, fontSize: fz.micro, maxWidth: "100%" }}
+          style={{ fontFamily: mono, fontSize: fz.micro, maxWidth: "100%", minWidth: 0, textOverflow: "ellipsis" }}
         >
           {value === "" ? <option value="" disabled>No scan yet — run Refine per box</option> : null}
           {boxes.map((b, i) => (
             <option key={`${b.direction}${b.window}`} value={i}>{localBoxLabel(b, passes)}</option>
           ))}
-          {ls ? <option value={STRUCTURE_OPTION}>{ls.name}</option> : null}
+          {ls ? <option value={STRUCTURE_OPTION} title={ls.name}>{ls.name}</option> : null}
           <option value={LOAD_OPTION}>Local structure…</option>
         </select>
         <input
@@ -1262,6 +1264,9 @@ function TwoPhaseBody({ view, joint, planIssue }: { view: TwoPhaseXiView | null;
   const problem = view.blocked ?? (planIssue === null ? e?.issue ?? null : null);
   const f = e?.fits ?? null;
   const cautions = [...view.notes, ...(e?.warnings ?? [])];
+  const shownCautions = view.blocked ? [] : cautions;
+  // Each joint warning once, with the form it came from when only one form gave it.
+  const jointWarnings = joint?.run ? jointWarningLines(joint.run.exp, joint.run.sphere) : [];
   // The caution wherever ξ shows, and Δχ² between the forms: the two-step fits' here, the joint fits' in their row.
   const forms = view.blocked ? null : twoPhaseForms(e, joint?.run ?? null);
   const formsTitle = e ? `χ²(spherical regions) − χ²(exp(−r/ξ)), on about ${Math.round(e.independent)} independent points. Positive: exp(−r/ξ) fits better; negative: the spherical regions do.` : "";
@@ -1295,11 +1300,29 @@ function TwoPhaseBody({ view, joint, planIssue }: { view: TwoPhaseXiView | null;
       ) : null}
       {/* After the two-step caption, which is about the two-step interval; the joint's is in its tooltip. */}
       {joint?.run ? <JointReadout run={joint.run} current={joint.current} formsDelta={forms?.joint ?? null} formsTitle={formsTitle} /> : null}
-      {cautions.length > 0 && !view.blocked && (
-        <ul style={{ margin: 0, paddingLeft: 18, fontSize: fz.small, color: color.noteInk, lineHeight: 1.45 }}>
-          {cautions.map((c) => <li key={c}>{c}</li>)}
-        </ul>
-      )}
+      {/* The joint fit's warnings, then the two-step cautions, in one block that gives way to the projection plot:
+          where the panel is short it keeps two lines and scrolls, so the plot stays inside the panel (its 160 px);
+          with room, or in a stacked card that takes its content's height, it shows every line. */}
+      {jointWarnings.length + shownCautions.length > 0 ? (
+        <div
+          className="wb-xi-cautions"
+          role="group"
+          aria-label="Cautions"
+          tabIndex={0}
+          style={{ display: "flex", flexDirection: "column", gap: 6, flex: "0 1 auto", minHeight: `${1.45 * Math.min(2, jointWarnings.length + shownCautions.length)}em`, overflowY: "auto", fontSize: fz.small, lineHeight: 1.45, color: color.noteInk }}
+        >
+          {jointWarnings.length > 0 ? (
+            <ul aria-label="Joint fit warnings" style={{ margin: 0, paddingLeft: 18, flex: "0 0 auto", opacity: joint?.current ? 1 : 0.6 }}>
+              {jointWarnings.map((w) => <li key={w}>{w}</li>)}
+            </ul>
+          ) : null}
+          {shownCautions.length > 0 ? (
+            <ul style={{ margin: 0, paddingLeft: 18, flex: "0 0 auto" }}>
+              {shownCautions.map((c) => <li key={c}>{c}</li>)}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
       {e && !view.blocked && planIssue === null && e.boxes.some((b) => b.gamma !== null) ? (
         <div className="wb-boxcar-plot" style={{ flex: "1 1 0", minHeight: 160 }}>
           <ProjectionPlot estimate={e} />
@@ -1318,15 +1341,14 @@ function jointText(f: NonNullable<PdfJointXi["exp"]>): string {
 }
 
 /**
- * The joint fit's ξ and d beside the two-step reading, and its warnings listed
- * under them (each once, with the form it came from when only one form gave it):
- * faded, and said so, once the page has moved on from the rows it started from.
+ * The joint fit's ξ and d beside the two-step reading: faded, and said so,
+ * once the page has moved on from the rows it started from. Its warnings are
+ * listed by the body, with the two-step cautions.
  */
 function JointReadout({ run, current, formsDelta, formsTitle }: { run: PdfJointXi; current: boolean; formsDelta: number | null; formsTitle: string }): JSX.Element {
   const { exp, sphere } = run;
   const v = (x: number | null): string => (x !== null && Number.isFinite(x) ? String(+x.toPrecision(3)) : "–");
   const notConverged = [exp, sphere].some((f) => f && f.status !== "converged");
-  const warnings = jointWarningLines(exp, sphere);
   const esdTitle = (sym: string, f: NonNullable<PdfJointXi["exp"]>): string => {
     const u = jointUncertainty(f);
     if (!u.determined) return `${sym} = ${v(f.length)} Å: the data do not determine it where the fit ended, so it has no esd or interval (see the warnings).`;
@@ -1334,25 +1356,18 @@ function JointReadout({ run, current, formsDelta, formsTitle }: { run: PdfJointX
     return `${sym} ± esd ${v(f.length)} ± ${v(u.esd)} Å; the esd is the curvature's × √(N/N_ind).${u.interval95 ? ` 95 % (±1.96 esd): ${v(u.interval95.lo)}–${v(u.interval95.hi)} Å.` : ""}`;
   };
   return (
-    <>
-      <div style={{ ...xiReadout, opacity: current ? 1 : 0.6 }} aria-live="polite">
-        <b style={{ fontSize: fz.body, color: color.ink }} title={exp ? `Joint: the fit's free rows refined with ξ and a. ${esdTitle("ξ", exp)}` : "The joint fit gave no ξ"}>
-          <span style={jointTag}>joint </span>ξ = {exp ? jointText(exp) : "–"}
-        </b>
-        {sphere ? <span title={esdTitle("d", sphere)}>d = {jointText(sphere)} · spheres</span> : null}
-        <span>
-          {exp ? `a = ${exp.amplitude.toPrecision(3)} · Rw ${v(100 * (exp.rw ?? NaN))} %` : ""} · local rows {run.localRows === "free" ? "free" : "held"}
-          {formsDelta !== null ? <span title={formsTitle}> · Δχ² {signedDeltaChi2(formsDelta)} sphere − exp</span> : null}
-          {!current ? <span title="The rows, the local model or the range have changed since this joint fit: Refine jointly again"> · from an earlier fit</span> : null}
-          {notConverged ? <span style={{ color: color.warnInk }}> · ⚠ not converged</span> : null}
-        </span>
-      </div>
-      {warnings.length > 0 ? (
-        <ul aria-label="Joint fit warnings" style={{ margin: 0, paddingLeft: 18, fontSize: fz.small, color: color.noteInk, lineHeight: 1.45, opacity: current ? 1 : 0.6 }}>
-          {warnings.map((w) => <li key={w}>{w}</li>)}
-        </ul>
-      ) : null}
-    </>
+    <div style={{ ...xiReadout, opacity: current ? 1 : 0.6 }} aria-live="polite">
+      <b style={{ fontSize: fz.body, color: color.ink }} title={exp ? `Joint: the fit's free rows refined with ξ and a. ${esdTitle("ξ", exp)}` : "The joint fit gave no ξ"}>
+        <span style={jointTag}>joint </span>ξ = {exp ? jointText(exp) : "–"}
+      </b>
+      {sphere ? <span title={esdTitle("d", sphere)}>d = {jointText(sphere)} · spheres</span> : null}
+      <span>
+        {exp ? `a = ${exp.amplitude.toPrecision(3)} · Rw ${v(100 * (exp.rw ?? NaN))} %` : ""} · local rows {run.localRows === "free" ? "free" : "held"}
+        {formsDelta !== null ? <span title={formsTitle}> · Δχ² {signedDeltaChi2(formsDelta)} sphere − exp</span> : null}
+        {!current ? <span title="The rows, the local model or the range have changed since this joint fit: Refine jointly again"> · from an earlier fit</span> : null}
+        {notConverged ? <span style={{ color: color.warnInk }}> · ⚠ not converged</span> : null}
+      </span>
+    </div>
   );
 }
 

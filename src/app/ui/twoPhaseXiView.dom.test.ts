@@ -197,4 +197,44 @@ describe("the Correlation length view's two-phase reading", () => {
     // Before a fit there is no ξ, and no caution.
     expect(render({ ...page, result: null }).querySelector("[aria-label=\"ξ caution\"]")).toBeNull();
   });
+
+  it("lists the joint warnings and the cautions in one block that scrolls past two lines, and cuts a long local name with the full name in the tooltip", () => {
+    const { page, local } = crossoverPage();
+    const name = "GaTa4Se8_P4mm_local_structure_from_the_subgroup_search_v3.cif";
+    const loaded = withLocalStructure(page, page.loaded, name);
+    const ls = loaded.localStructure!;
+    const m: PdfPageModel = { ...loaded, localStructure: { ...ls, parameters: ls.parameters.map((p) => ({ ...p, value: local[p.id] ?? p.value })), window: LOCAL_BOX } };
+    const fit = (form: "exp" | "sphere", length: number, warnings: string[]): JointTwoPhaseFit => ({
+      form, length, determined: true, esd: 0.2, esdUnscaled: 0.1, interval: { lo: length - 0.2, hi: length + 0.2 }, interval95: { lo: length - 0.392, hi: length + 0.392 },
+      amplitude: 0.9, amplitudeEsd: 0.01, scale: 1, rw: 0.05, status: "converged", iterations: 7, average: {}, points: 100, independent: 40, warnings,
+    });
+    const jointXi: PdfJointXi = {
+      localRows: "free", range: { min: m.fitRange.min, max: m.fitRange.max }, local: { source: "structure" },
+      basis: jointBasisOf(m)!, exp: fit("exp", 6.1, ["first", "second"]), sphere: fit("sphere", 16.2, ["third", "fourth"]),
+    };
+    const el = render({ ...m, jointXi });
+    const list = el.querySelector("ul[aria-label=\"Joint fit warnings\"]") as HTMLUListElement;
+    expect(list.querySelectorAll("li")).toHaveLength(4);
+    // One block for the joint warnings and the two-step cautions: it may shrink to two lines, then scrolls (the
+    // plot keeps its 160 px); reachable by keyboard.
+    const block = list.parentElement as HTMLDivElement;
+    expect(block.className).toBe("wb-xi-cautions");
+    expect(block.querySelectorAll("ul")).toHaveLength(el.querySelectorAll("ul").length);
+    expect(block.style.overflowY).toBe("auto");
+    expect(block.style.minHeight).toBe("2.9em");
+    expect(block.style.flex.replace(/\s+/g, " ")).toMatch(/^0 1 auto$/);
+    expect(block.tabIndex).toBe(0);
+    const plot = el.querySelector(".wb-boxcar-plot") as HTMLDivElement;
+    expect(plot.style.minHeight).toBe("160px");
+    const select = el.querySelector("select[aria-label=\"Local model choice\"]") as HTMLSelectElement;
+    expect(select.title).toBe(name);
+    expect(select.style.textOverflow).toBe("ellipsis");
+    expect(select.style.maxWidth).toBe("100%");
+    expect(select.style.minWidth).toMatch(/^0(px)?$/);
+    // A box chosen: no name to give.
+    act(() => root?.unmount());
+    host?.remove();
+    const box = render(page).querySelector("select[aria-label=\"Local model choice\"]") as HTMLSelectElement;
+    expect(box.title).toBe("");
+  });
 });
