@@ -77,8 +77,12 @@ describe("PDF posterior sampling — Ni golden (gate b)", () => {
     const posteriorProblem = buildPdfProblem(structure, pattern, seeded, spec.bindings, spec.restraints, {
       min: 1.0,
     });
+    // 1600 steps, not 800. At 800 this fixed-seed walk sat 0.01 under the R̂ limit (1.090, measured
+    // for THY-130 on 2026-12-12). The termination fix of THY-130 moved the fit it samples a little,
+    // and the walk with it: R̂ = 1.107 at 800. The limit and the seed stay and the chain is longer:
+    // R̂ = 1.052 at 1600 (1.028 at 2400).
     const result = samplePosterior(posteriorProblem, {
-      nSteps: 800,
+      nSteps: 1600,
       nWalkers: 12,
       burnIn: 300,
       seed: 42,
@@ -106,7 +110,7 @@ describe("PDF posterior sampling — Ni golden (gate b)", () => {
         .map((p) => `${p.id}=${p.median.toPrecision(4)}±${p.std.toPrecision(2)} (esdRatio ${p.esdRatio!.toFixed(2)})`)
         .join(", ")} acc=${result.acceptanceFraction.toFixed(2)} R̂=${result.diagnostics.maxRHat.toFixed(3)}`,
     );
-  }, 120_000);
+  }, 240_000);
 
   it("NUTS via gradChi2 reproduces the same posterior (esdRatio ≈ 1)", () => {
     // The gradient-based path end-to-end: the fused analytic ∂G/∂p pass feeds
