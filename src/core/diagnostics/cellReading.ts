@@ -115,5 +115,7 @@ export function cellCheckReading(check: CellSymmetryCheck, o: { readonly loaded:
         ? [`${violated.length} forbidden reflection${violated.length === 1 ? "" : "s"} show${violated.length === 1 ? "s" : ""} leftover intensity (${flags}). This is a flag, not a verdict: before the structure is refined, profile misfit${unindexed > 0 ? ", or a line of the unindexed phase," : ""} reads the same way. Do not change the space group now: note it${tools.note ? ` (${tools.note})` : ""} and refine the structure to the best; ${tools.review ?? "the symmetry review"} reads the refined residual at the end.`]
         : []),
   ];
-  return readings.length > 0 ? readings.join(" ") : "Every peak indexes and no forbidden reflection shows intensity: refine the structure.";
+  // A stage that stalled or stopped at its cap: said last, in one line. The verdict above is as the fit left it.
+  const unfinished = check.leBail.unfinished ? ` The Le Bail fit ${check.leBail.unfinished}: its cell and Rwp are those of a fit that did not converge.` : "";
+  return `${readings.length > 0 ? readings.join(" ") : "Every peak indexes and no forbidden reflection shows intensity: refine the structure."}${unfinished}`;
 }

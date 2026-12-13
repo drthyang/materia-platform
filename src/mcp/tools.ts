@@ -313,6 +313,8 @@ export function check_cell_symmetry(args: {
   fitRange?: { min: number; max: number };
   dMin?: number;
   significance?: number;
+  /** Not a tool input: the app's time limit on the Le Bail fit (throws `LeBailStopped` when it returns true). */
+  shouldStop?: () => boolean;
 }): CellSymmetryCheck & { reading: string } {
   const instrument = args.instrument ?? DEFAULT_INSTRUMENT;
   if (args.pattern.xUnit === "tof" && instrument.kind !== "tof") {
@@ -350,6 +352,7 @@ export function check_cell_symmetry(args: {
       ...(args.fitRange ? { fitRange: args.fitRange } : {}),
       ...(args.dMin !== undefined ? { dMin: args.dMin } : {}),
       ...(args.significance !== undefined ? { significance: args.significance } : {}),
+      ...(typeof args.shouldStop === "function" ? { shouldStop: args.shouldStop } : {}),
     },
   );
   // The app's reading (core/diagnostics/cellReading.ts): the d scale from the pattern's own peaks first.

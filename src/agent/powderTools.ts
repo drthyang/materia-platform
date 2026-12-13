@@ -49,6 +49,7 @@ import { CORRELATION_LISTED, bondValenceCheck, boundsCheck, convergenceCheck, co
 import { groupOf, POSITION_KINDS, THERMAL_KINDS } from "@/agent/method";
 import { MAGNETIC_PLANS, magneticNext } from "@/agent/magneticTools";
 import { cellCheckReading, dScaleReading } from "@/core/diagnostics/cellReading";
+import { LeBailStopped } from "@/core/workflow/leBailPrefit";
 import type { DataRangeReading } from "@/core/diagnostics/dataRange";
 import { fitRangeView, readFitRange, type FitRangeWords } from "@/core/diagnostics/fitRangeReading";
 import { X_UNIT_LABEL, axisPlausibility as axisReading } from "@/core/diagnostics/axisReading";
@@ -66,6 +67,18 @@ export function requireStructure(name: string, s: PowderLiveState): void {
     throw new Error("no structure is loaded: the data sit on an empty placeholder model (no atoms, no reflections). Ask the user to load the CIF of the phase (Load CIF…) before refining or judging anything");
   }
 }
+
+/**
+ * The longest the Agent's cell check may hold the page (it runs on the page's
+ * own thread). The fit's own bound is three stages of 50 iterations with
+ * impurity phases (150 iterations), about 8 s each for a stage that never
+ * settles on the examples (THY-127, THY-131), plus the impurity scans: about
+ * 30 s. Twice that, so a slower machine finishes a fit that is within its
+ * bound, and nothing holds the page for longer.
+ */
+export const CELL_CHECK_TIME_LIMIT_MS = 60_000;
+/** The refusal when the limit is hit: no verdict, no partial numbers. */
+export const CELL_CHECK_TIMED_OUT = `The cell check was stopped at its time limit (${CELL_CHECK_TIME_LIMIT_MS / 1000} s) before the Le Bail fit finished: there is no result, so the cell is neither confirmed nor questioned. Tell the user; do not run it again unchanged. A narrower fit window (check_fit_range) makes the fit shorter.`;
 
 /** Run a read or control tool. Returns the JSON result the model sees. */
 export function readPowderTool(name: string, input: Input, port: PowderAgentPort, host: LiveToolHost): unknown {
@@ -128,8 +141,11 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
     case "check_cell_symmetry": {
       // One factor on every d (a wrong λ or difC) first, from the pattern's own peaks: the Le Bail fit cannot follow it.
       const scale = scaleReading(s);
+      // The fit runs on the page's own thread: past the limit it is stopped at its next evaluation, and no verdict is given.
+      const deadline = Date.now() + CELL_CHECK_TIME_LIMIT_MS;
       const runCellCheck = (): ReturnType<typeof check_cell_symmetry> =>
         check_cell_symmetry({
+        shouldStop: () => Date.now() > deadline,
         structure: s.refinedPhases[0] ?? s.structure,
         pattern: s.pattern,
         ...(s.instrument ? { instrument: s.instrument } : {}),
@@ -142,6 +158,7 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
       try {
         check = runCellCheck();
       } catch (e) {
+        if (e instanceof LeBailStopped) throw new Error(CELL_CHECK_TIMED_OUT, { cause: e });
         throw new Error(`${e instanceof Error ? e.message : String(e)}${scale ? `. ${scale}` : ""}`, { cause: e });
       }
       // Each unindexed peak in d and Q too, and marked on the plot for the user:
@@ -165,7 +182,7 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
         ...check,
         cell: rounded(check.cell as unknown as Record<string, number>),
         cellValues: rounded(check.cellValues),
-        leBail: { Rwp: pct(check.leBail.rWeighted), fwhm: sig(check.leBail.fwhm, 4), background: sig(check.leBail.background, 4) },
+        leBail: { Rwp: pct(check.leBail.rWeighted), fwhm: sig(check.leBail.fwhm, 4), background: sig(check.leBail.background, 4), ...(check.leBail.unfinished ? { unfinished: check.leBail.unfinished } : {}) },
         absences: { ...check.absences, violated: check.absences.violated.map(hklAt), untestable: check.absences.untestable.map(hklAt) },
         unindexedPeaks: unindexed,
         shoulders,

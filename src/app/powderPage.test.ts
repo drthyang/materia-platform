@@ -120,6 +120,28 @@ describe("the powder page's fits", () => {
     expect(out.mode).toBe("prefit");
     expect(out.message).toMatch(/^Prefit/);
   }, 120_000);
+
+  it("Prefit says so, after its result, when a Le Bail stage stalled or stopped at its cap (THY-131)", async () => {
+    const s = mn3gaSession();
+    const session = { ...s, powderParams: s.powderParams.map((p) => (p.kind === "cellLength" ? { ...p, fixed: false } : p)) };
+    const page: PowderPageModel = { session, instrument: DEFAULT_INSTRUMENT, fitRange: { min: 15, max: 110 }, result: null };
+    const { client } = recording();
+    const settled = await thoroughFit(client, page);
+    expect(settled.message).toMatch(/Refine to polish\.$/);
+    expect(settled.leBailUnfinished).toBeUndefined();
+    // The same Le Bail result with one stage marked as the engine marks a capped one: only the words change.
+    const capped: PowderCompute = {
+      ...client,
+      leBailPrefit: async (req) => {
+        const pre = await client.leBailPrefit(req);
+        return { ...pre, stages: pre.stages.map((st, i) => (i === 0 ? { ...st, status: "maxIterations" as const } : { ...st, status: "stalled" as const })) };
+      },
+    };
+    const out = await thoroughFit(capped, page);
+    expect(out.message).toBe(`${settled.message} The Le Bail pre-fit stalled (zero shift and asymmetry), stopped at the cap (cell).`);
+    expect(out.leBailUnfinished).toBe("The Le Bail pre-fit stalled (zero shift and asymmetry), stopped at the cap (cell).");
+    expect(out.result.parameters).toEqual(settled.result.parameters);
+  }, 240_000);
 });
 
 describe("a page with a second phase, on the background basis chosen", () => {

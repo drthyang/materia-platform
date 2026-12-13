@@ -119,6 +119,8 @@ release fixes bugs.
 
 ### Changed
 
+- **A Le Bail stage that stalled or stopped at its cap is now said.** The cell check's reading, its line in the report and the Prefit's message name any stage of the Le Bail fit that did not converge ("stalled", "stopped at the cap"); the verdict and every number are unchanged. The Agent's cell check is stopped after 60 s, with no result, instead of holding the page (THY-131).
+
 - **What each correlation length is, said where it is shown (PDF).** The
   Correlation length view's hover text, the report, the Agent's
   `correlation_length` and MCP's two ξ tools now define each length:
