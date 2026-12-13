@@ -265,15 +265,19 @@ function peakPosition(cause: FitCause, ctx: CauseContext): CauseBody {
 
 function asymmetry(cause: FitCause, ctx: CauseContext): CauseBody {
   const m = /^(\d+)% of the peak-shape misfit/.exec(cause.evidence);
+  // The correction's rows are on the page already (a load whose instrument file gives S/L and H/L switches it on): free S/L.
+  const on = has(ctx, ["asymSL"]);
   return {
     title: "Peak asymmetry",
     phrase: "the peak asymmetry",
     summary: "One-sided misfit at low angle: axial divergence",
-    todo: `Switch on asymmetry and refine S/L with the profile${afterPositionsShort(ctx)}`,
+    todo: `${on ? "Free S/L and refine it with the profile" : "Switch on asymmetry and refine S/L with the profile"}${afterPositionsShort(ctx)}`,
     evidence: "The peak-shape misfit sits at low angle, on one side of the peaks: axial divergence.",
     ...(m ? { statistic: `${m[1]}% of it in the lowest third of the pattern` } : {}),
-    action: "Switch on the asymmetry correction (Instrument / profile ▸ corrections) and refine S/L with the profile; H/L follows it." + afterPositions(ctx),
-    buttons: openGroup(ctx, has(ctx, ["profileW"]) ? "profileW" : "zeroShift"),
+    action: (on
+      ? "The asymmetry correction is on, at values these peaks do not follow: free S/L (Instrument / profile) and refine it with the profile; H/L follows it, or is its own row where the instrument file gives the two different values."
+      : "Switch on the asymmetry correction (Instrument / profile ▸ corrections) and refine S/L with the profile; H/L follows it.") + afterPositions(ctx),
+    buttons: openGroup(ctx, on ? "asymSL" : has(ctx, ["profileW"]) ? "profileW" : "zeroShift"),
   };
 }
 
