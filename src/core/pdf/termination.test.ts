@@ -234,7 +234,11 @@ describe("sphereEnvelope (spdiameter)", () => {
 /**
  * `bandLimit`'s exact sum as it stood before `bandLimitWindow` (2026-12-09):
  * one loop per row over j with |i − j|, the kernel sampled for the call. Kept
- * here, word for word, as the reference the windowed rows are held to.
+ * here as the reference the windowed rows are held to: how the sum is carried
+ * out, bit for bit. One thing is not as it stood then: the odd reflection is
+ * subtracted on every row (THY-130), where it stopped at the rows below the
+ * termination margin. Whether the sum is the right one is the test against
+ * the exact band limit, above.
  */
 function bandLimitReference(g: ArrayLike<number>, r0: number, h: number, qmax: number): Float64Array {
   const n = g.length;
@@ -261,9 +265,7 @@ function bandLimitReference(g: ArrayLike<number>, r0: number, h: number, qmax: n
     out[i] = acc;
   }
   if (aligned) {
-    const reach = Math.ceil(terminationMargin(qmax) / h);
-    const iMax = Math.min(n, Math.max(0, reach - k0));
-    for (let i = 0; i < iMax; i++) {
+    for (let i = 0; i < n; i++) {
       let acc = 0;
       for (let j = 0; j < n; j++) {
         acc += kernel[i + j + 2 * k0]! * g[j]!;
@@ -282,11 +284,11 @@ describe("bandLimitWindow — the rows of a window, and no others", () => {
   /** A curve with structure at every scale: peaks, a ramp, a sign change. */
   const curve = (r: Float64Array): Float64Array => r.map((x, k) => Math.sin(3.1 * x) / (0.2 + x) + 0.4 * Math.exp(-((x - 2.3) ** 2) / 0.02) - 0.05 * x + 1e-3 * ((k * 7919) % 13));
   const cases: { name: string; r: Float64Array; h: number; qmax: number }[] = [
-    // 0-aligned from the first point: the first 150 rows take the odd reflection (iMax = 151 − k0 at Qmax 25).
+    // 0-aligned from the first point: every row takes the odd reflection.
     { name: "aligned at k0 = 1", r: grid(0.01, 1, 700), h: 0.01, qmax: 25 },
-    // Aligned, starting inside the reflection's reach: a window can straddle its last row (iMax = 91).
+    // Aligned, starting within the termination margin of r = 0 (1.51 Å at Qmax 25).
     { name: "aligned at k0 = 60", r: grid(0.01, 60, 500), h: 0.01, qmax: 25 },
-    // Aligned, beyond the reach: no reflection row at all.
+    // Aligned, starting beyond the margin: the reflection is on these rows too.
     { name: "aligned at k0 = 400", r: grid(0.01, 400, 300), h: 0.01, qmax: 25 },
     // Not on the lattice of its step: the reflection is skipped.
     { name: "not aligned", r: Float64Array.from({ length: 400 }, (_, k) => 0.013 + 0.02 * k), h: 0.02, qmax: 31.4 },
@@ -301,7 +303,7 @@ describe("bandLimitWindow — the rows of a window, and no others", () => {
       // The whole curve by either entry.
       bitIdentical(bandLimit(g, c.r[0]!, c.h, c.qmax), ref, "bandLimit");
       bitIdentical(bandLimitWindow(g, c.r[0]!, c.h, c.qmax, 0, n), ref, "the whole grid as a window");
-      // Windows at the start, straddling the reflection's last row, in the middle, at the end, of one row, of none.
+      // Windows at the start, across the margin's last row (where the reflection stopped before THY-130), in the middle, at the end, of one row, of none.
       for (const [offset, length] of [[0, 1], [0, 37], [80, 30], [89, 2], [90, 5], [140, 139], [n - 60, 60], [n - 1, 1], [200, 0], [n, 0]] as const) {
         bitIdentical(bandLimitWindow(g, c.r[0]!, c.h, c.qmax, offset, length), ref.subarray(offset, offset + length), `rows ${offset}…${offset + length}`);
       }
