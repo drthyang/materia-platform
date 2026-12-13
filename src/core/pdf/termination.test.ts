@@ -144,6 +144,48 @@ describe("bandLimit — ideal low-pass on a uniform grid", () => {
   });
 });
 
+describe("bandLimit against the exact band limit of a known curve (THY-130)", () => {
+  it("a damped sine astride Qmax: every row is the cut in Q space, far from r = 0 too", () => {
+    // One broadened reflection at Q_B, just under Qmax: G(r) = sin(Q_B·r)·exp(−(s·r)²/2), whose sine transform is
+    //   F(Q) = ∫₀^∞ G(r) sin(Qr) dr = √(π/8)/s · exp(−(Q − Q_B)²/(2s²))      (the image at −Q_B is < 1e-300)
+    // The band limit is the cut in Q space, G_t(r) = (2/π)·∫₀^Qmax F(Q) sin(Qr) dQ: Qmax cuts the reflection
+    // 0.6 s above its centre. Simpson's rule in Q gives it with no kernel and no r grid.
+    const h = 0.01;
+    const qB = 24.95;
+    const s = 0.08;
+    const qmax = 25;
+    const n = 10000; // to 100 Å, where the envelope is 1e-14
+    const r = grid(h, 1, n);
+    const g = Float64Array.from(r, (x) => Math.sin(qB * x) * Math.exp(-0.5 * (s * x) ** 2));
+    const out = bandLimit(g, r[0]!, h, qmax);
+
+    const qLo = qB - 9 * s; // F is 2e-18 of its peak there
+    const intervals = 16000;
+    const dq = (qmax - qLo) / intervals;
+    const f = Float64Array.from({ length: intervals + 1 }, (_, m) => {
+      const q = qLo + m * dq;
+      const weight = m === 0 || m === intervals ? 1 : m % 2 === 1 ? 4 : 2;
+      return (weight * dq / 3) * (Math.sqrt(Math.PI / 8) / s) * Math.exp(-((q - qB) ** 2) / (2 * s * s));
+    });
+    const exactAt = (x: number): number => {
+      let acc = 0;
+      for (let m = 0; m <= intervals; m++) acc += f[m]! * Math.sin((qLo + m * dq) * x);
+      return (2 / Math.PI) * acc;
+    };
+
+    let worst = 0;
+    let largest = 0;
+    for (let i = 0; i < 6000; i += 20) {
+      const exact = exactAt(r[i]!);
+      largest = Math.max(largest, Math.abs(exact));
+      worst = Math.max(worst, Math.abs(out[i]! - exact));
+    }
+    expect(largest).toBeGreaterThan(0.1); // the cut curve is of order the sine itself
+    // Without K(r + r′) beyond the first 1.5 Å the rows are off by ~0.1.
+    expect(worst).toBeLessThan(1e-9);
+  });
+});
+
 describe("extendGridForTermination", () => {
   it("extends by the margin both ways on the same lattice, clamped above r = 0", () => {
     const { rExt, offset } = extendGridForTermination(0.5, 0.01, 100, 30);
