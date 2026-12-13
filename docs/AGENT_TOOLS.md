@@ -715,7 +715,18 @@ current.
   background-subtracted Rwp′, Durbin–Watson, χ² by d shell and the worst
   reflections. Once the Caglioti terms (and X) are all free and the widths
   agree within 10 %, a width/shape misfit is read as shape, not width. Its
-  Durbin–Watson sentence is the report's.
+  Durbin–Watson sentence is the report's. Its asymmetry advice is to switch
+  the correction on (`set_corrections`) when the page has none, and to free
+  S/L when the asymmetry rows are there already.
+- **`asymmetryDomain`**, a key of `refine`'s and `diagnose_fit`'s answers on
+  the powder page
+  ([`asymmetryDomain.ts`](../src/core/workflow/asymmetryDomain.ts)): one
+  line, "N peaks lie outside the accurate asymmetry domain", when peaks drawn
+  with the axial asymmetry on and inside the fit window lie outside the range
+  the asymmetric peak is accurate in (2θ < 90°, a tail up to 256 peak widths
+  long, S/L and H/L ≤ 0.2, tan 2θ ≥ S/L + H/L; above 90° no tail is drawn).
+  No peak is named, and `asymmetryDomain` is absent when there are none. The
+  fit report gives the same line among its limitations.
 - **`identify_peaks`** matches extra peaks against the sample environment (Al,
   V, Cu, steels, Nb, Pb), common holders and standards, and the impurities a
   synthesis leaves most often, each phase's lines computed for the pattern's

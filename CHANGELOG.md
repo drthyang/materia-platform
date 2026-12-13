@@ -178,7 +178,18 @@ release fixes bugs.
   is drawn. When peaks inside the fit window fall outside that, the report's
   limitations and the Agent's `refine` and `diagnose_fit` carry one line,
   "N peaks lie outside the accurate asymmetry domain". No peak is marked, and
-  there is no line when there are none (`docs/LIMITATIONS.md`).
+  there is no line when there are none. The Agent's `refine` and
+  `diagnose_fit` descriptions say what the `asymmetryDomain` key is
+  (`docs/LIMITATIONS.md`, `docs/AGENT_TOOLS.md`).
+
+- **The asymmetry advice says "free S/L" when the correction is already on
+  (THY-88).** A one-sided misfit at low angle was always answered with
+  "switch on the asymmetry", also on a page where it was on already, as it
+  now is from the load when the instrument file gives S/L and H/L. With the
+  asymmetry rows on the page, the Validation view's cause card, the report
+  and the Agent's `diagnose_fit` now say to free S/L and refine it with the
+  profile, and the card's button opens the group that holds S/L. With the
+  asymmetry off, the advice is to switch it on, as before.
 
 - **What each correlation length is, said where it is shown (PDF).** The
   Correlation length view's hover text, the report, the Agent's

@@ -21,6 +21,7 @@ import type { Session } from "@/app/powderSession";
 import { openedPage, withCorrections, type PowderPage } from "@/app/powderPage";
 import { executor, fakeHost, sessionPort } from "@/testSupport/agentHeadless";
 import { exampleMagnetic } from "@/examples/mn3gaMagnetic";
+import { LIVE_TOOLS } from "@/agent/tools";
 
 const DIR = resolve(__dirname, "../../examples/mcp");
 const read = (name: string): string => readFileSync(resolve(DIR, name), "utf8");
@@ -129,6 +130,14 @@ describe("peaks outside the accurate asymmetry domain: one line in the report an
     expect(frozenReportMarkdown(input)).toContain(`> ⚠ ${line}`);
     expect(reportHtml(input)).toContain(`${line}.`);
     expect(reportHtml(input).split(line).length - 1).toBe(1);
+  });
+
+  it("is described where the Agent reads it: refine's and diagnose_fit's tool descriptions, and docs/AGENT_TOOLS.md", () => {
+    const description = (name: string): string => LIVE_TOOLS.find((t) => t.name === name)!.description;
+    expect(description("refine")).toContain("`asymmetryDomain` says in one line how many peaks inside the fit window lie outside the range the asymmetric peak is accurate in (2θ < 90°, a tail up to 256 peak widths long, S/L and H/L ≤ 0.2, tan 2θ ≥ S/L + H/L; above 90° no tail is drawn); it is absent when there are none.");
+    expect(description("diagnose_fit")).toContain("`asymmetryDomain` is the one line refine gives: how many peaks inside the fit window lie outside the range the asymmetric peak is accurate in; absent when there are none.");
+    const doc = readFileSync(resolve(__dirname, "../../docs/AGENT_TOOLS.md"), "utf8");
+    expect(doc.split("`asymmetryDomain`").length - 1).toBeGreaterThanOrEqual(2);
   });
 
   it("is not there when the fit window holds no such peak, or the asymmetry is off", async () => {
