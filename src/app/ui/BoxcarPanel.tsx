@@ -31,6 +31,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   boxcarStepIndex,
+  xiLocalPatch,
   type BoxcarDirection,
   type BoxcarDirectionChoice,
   type BoxcarPlan,
@@ -59,7 +60,8 @@ import { decayFloorAt, expDecayAt, xiMethodOf, xiStepOf, type XiView } from "@/c
 import { crossover } from "@/core/workflow/pdfTwoPhaseXi";
 import type { BoxcarStartRow, JointXiView, LocalBox, TwoPhaseXiView } from "@/app/pdfPage";
 import type { PdfJointXi } from "@/core/project/types";
-import { jointUncertainty, jointWarningLines } from "@/core/workflow/pdfTwoPhaseJointReading";
+import { jointUncertainty, jointWarningLines, signedDeltaChi2, twoPhaseForms } from "@/core/workflow/pdfTwoPhaseJointReading";
+import { CROSSOVER_FORM_CAUTION } from "@/core/workflow/pdfTwoPhaseJoint";
 import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
 import { clientToSvgUser, nearestPointIndex } from "@/visualization/hitTest";
 import { linearScale } from "@/visualization/scale";
@@ -850,7 +852,7 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
                 rows with ξ (or d) and a, from the two-step values; the page's rows stay as they are.
                 <br />
                 <br />
-                <b>Beta.</b> ξ assumes a crossover form; not a twin size.
+                <b>Beta.</b> {CROSSOVER_FORM_CAUTION}
               </span>
             }
           />
@@ -928,7 +930,7 @@ function CorrelationLengthView({ toggle, xi, plan, planInfo, dataRange, fitRange
               busy={busy}
               xiRun={xiRun}
               runBlocked={xiRunBlocked}
-              onPick={(choice) => onPlanChange({ xiLocal: choice })}
+              onPick={(choice) => onPlanChange(xiLocalPatch(choice))}
               onLoad={onLoadLocalStructure}
               onFit={onFitLocalStructure}
               onRefineJointly={onRefineJointly}
@@ -1113,10 +1115,10 @@ function localBoxLabel(b: LocalBox, passes: number): string {
   return `${b.min.toFixed(2)}–${b.max.toFixed(2)} Å${passes > 1 ? ` · ${DIRECTION_LABEL[b.direction]}` : ""}${b.rw !== null ? ` · Rw ${(100 * b.rw).toFixed(1)} %` : ""}`;
 }
 
-/** The hold/free choice for the joint fit's local rows. */
+/** The free/hold choice for the joint fit's local rows (free is the default). */
 const JOINT_ROWS_OPTIONS = [
+  { id: "free", label: "free", title: "The joint fit refines the local model's structural rows too (the default)" },
   { id: "hold", label: "hold", title: "The joint fit holds the local model's structural rows at their values" },
-  { id: "free", label: "free", title: "The joint fit refines the local model's structural rows too" },
 ] as const;
 
 /** The select's value for the local structure, and for loading another. */
@@ -1164,9 +1166,9 @@ function LocalModelGroup({ view, joint, busy, xiRun, runBlocked, onPick, onLoad,
             motion are the fit's.
             <br />
             <br />
-            <b>Refine jointly</b> refines the fit's free rows with ξ and a; <b>hold</b> keeps the local
-            rows at their values, <b>free</b> refines them too. It takes about a minute and never changes
-            the page's rows.
+            <b>Refine jointly</b> refines the fit's free rows with ξ and a; <b>free</b> (the default)
+            refines the local rows too, <b>hold</b> keeps them at their values. It takes about a minute
+            and never changes the page's rows.
           </span>
         }
       />
@@ -1237,9 +1239,9 @@ function LocalModelGroup({ view, joint, busy, xiRun, runBlocked, onPick, onLoad,
             Cancel
           </button>
         ) : (
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: fz.micro, color: color.secondary }} title="The joint fit's local rows: held at their values, or refined too. The default waits on a decision">
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: fz.micro, color: color.secondary }} title="The joint fit's local rows: refined too (free, the default), or held at their values">
             local rows
-            <SegmentedToggle options={JOINT_ROWS_OPTIONS} value={joint?.localRows ?? "hold"} onChange={(v) => { if (!busy) onRowsChange(v); }} />
+            <SegmentedToggle options={JOINT_ROWS_OPTIONS} value={joint?.localRows ?? "free"} onChange={(v) => { if (!busy) onRowsChange(v); }} />
           </span>
         )}
       </div>
@@ -1260,6 +1262,9 @@ function TwoPhaseBody({ view, joint, planIssue }: { view: TwoPhaseXiView | null;
   const problem = view.blocked ?? (planIssue === null ? e?.issue ?? null : null);
   const f = e?.fits ?? null;
   const cautions = [...view.notes, ...(e?.warnings ?? [])];
+  // The caution wherever ξ shows, and Δχ² between the forms: the two-step fits' here, the joint fits' in their row.
+  const forms = view.blocked ? null : twoPhaseForms(e, joint?.run ?? null);
+  const formsTitle = e ? `χ²(spherical regions) − χ²(exp(−r/ξ)), on about ${Math.round(e.independent)} independent points. Positive: exp(−r/ξ) fits better; negative: the spherical regions do.` : "";
   return (
     <>
       {f && e ? (
@@ -1276,14 +1281,20 @@ function TwoPhaseBody({ view, joint, planIssue }: { view: TwoPhaseXiView | null;
               </span>
             ) : null}
             {e.support ? <span title="χ² gained by the local term, counted on the independent points"> · Δχ² {e.support.noLocal.toPrecision(3)} for the local term</span> : null}
+            {forms && forms.twoStep !== null ? <span title={formsTitle}> · Δχ² {signedDeltaChi2(forms.twoStep)} sphere − exp</span> : null}
           </span>
         </div>
       ) : problem ? (
         <div role="alert" style={{ fontSize: fz.small, color: color.warnInk }}>⚠ {problem}</div>
       ) : null}
-      {f && e && !view.blocked ? <div style={{ fontSize: fz.micro, color: color.secondary, lineHeight: 1.45 }}>{e.intervalNote}</div> : null}
+      {f && e && !view.blocked ? (
+        <div style={{ fontSize: fz.micro, color: color.secondary, lineHeight: 1.45 }}>
+          {forms ? <span role="note" aria-label="ξ caution" style={{ color: color.noteInk }} title={forms.note}>{CROSSOVER_FORM_CAUTION} </span> : null}
+          {e.intervalNote}
+        </div>
+      ) : null}
       {/* After the two-step caption, which is about the two-step interval; the joint's is in its tooltip. */}
-      {joint?.run ? <JointReadout run={joint.run} current={joint.current} /> : null}
+      {joint?.run ? <JointReadout run={joint.run} current={joint.current} formsDelta={forms?.joint ?? null} formsTitle={formsTitle} /> : null}
       {cautions.length > 0 && !view.blocked && (
         <ul style={{ margin: 0, paddingLeft: 18, fontSize: fz.small, color: color.noteInk, lineHeight: 1.45 }}>
           {cautions.map((c) => <li key={c}>{c}</li>)}
@@ -1311,7 +1322,7 @@ function jointText(f: NonNullable<PdfJointXi["exp"]>): string {
  * under them (each once, with the form it came from when only one form gave it):
  * faded, and said so, once the page has moved on from the rows it started from.
  */
-function JointReadout({ run, current }: { run: PdfJointXi; current: boolean }): JSX.Element {
+function JointReadout({ run, current, formsDelta, formsTitle }: { run: PdfJointXi; current: boolean; formsDelta: number | null; formsTitle: string }): JSX.Element {
   const { exp, sphere } = run;
   const v = (x: number | null): string => (x !== null && Number.isFinite(x) ? String(+x.toPrecision(3)) : "–");
   const notConverged = [exp, sphere].some((f) => f && f.status !== "converged");
@@ -1320,7 +1331,7 @@ function JointReadout({ run, current }: { run: PdfJointXi; current: boolean }): 
     const u = jointUncertainty(f);
     if (!u.determined) return `${sym} = ${v(f.length)} Å: the data do not determine it where the fit ended, so it has no esd or interval (see the warnings).`;
     if (u.esd === null) return `${sym} = ${v(f.length)} Å: the fit gave no esd.`;
-    return `${sym} ± esd ${v(f.length)} ± ${v(u.esd)} Å; the esd is the curvature's × √(N/N_ind).${u.interval95 ? ` 95 % (±1.96 esd): ${v(u.interval95.lo)}–${v(u.interval95.hi)} Å.` : ""} The interval method waits on a decision.`;
+    return `${sym} ± esd ${v(f.length)} ± ${v(u.esd)} Å; the esd is the curvature's × √(N/N_ind).${u.interval95 ? ` 95 % (±1.96 esd): ${v(u.interval95.lo)}–${v(u.interval95.hi)} Å.` : ""}`;
   };
   return (
     <>
@@ -1331,6 +1342,7 @@ function JointReadout({ run, current }: { run: PdfJointXi; current: boolean }): 
         {sphere ? <span title={esdTitle("d", sphere)}>d = {jointText(sphere)} · spheres</span> : null}
         <span>
           {exp ? `a = ${exp.amplitude.toPrecision(3)} · Rw ${v(100 * (exp.rw ?? NaN))} %` : ""} · local rows {run.localRows === "free" ? "free" : "held"}
+          {formsDelta !== null ? <span title={formsTitle}> · Δχ² {signedDeltaChi2(formsDelta)} sphere − exp</span> : null}
           {!current ? <span title="The rows, the local model or the range have changed since this joint fit: Refine jointly again"> · from an earlier fit</span> : null}
           {notConverged ? <span style={{ color: color.warnInk }}> · ⚠ not converged</span> : null}
         </span>

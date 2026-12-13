@@ -364,6 +364,12 @@ export interface ReportTwoPhaseXi {
   readonly localStructureFitted?: boolean;
   /** The joint fit ("Refine jointly"), when its result describes the page: the average's free rows refined with ξ (d) and a. */
   readonly joint?: ReportJointXi;
+  /**
+   * With a ξ: the caution that it assumes a crossover form, and Δχ² between
+   * the two forms fitted (sphere − exp; the two-step fits, and the joint ones
+   * the report carries), as `note` says them (pdfTwoPhaseJoint's formsNote).
+   */
+  readonly forms?: { readonly twoStep: number | null; readonly joint: number | null; readonly note: string };
 }
 
 /** One form of the joint two-phase fit: the length, its esd and the ±esd / ±1.96 esd intervals, a, Rw and how the fit ended. */
@@ -1078,7 +1084,7 @@ function twoPhaseXiHtml(x: ReportTwoPhaseXi): string {
   const jointWarnings = x.joint?.warnings.length ? ` ${esc(x.joint.warnings.join(" "))}` : "";
   return `<h3 id="xi">Correlation length of the local structure</h3>
 <p>${joint ? "Two-step: " : ""}${esc(twoPhaseXiLine(x))}</p>
-${joint ? `<p>${esc(joint)}</p>\n` : ""}<p class="note">${esc(twoPhaseXiNote(x))}${x.warnings.length ? ` ${esc(x.warnings.join(" "))}` : ""}${joint ? ` ${esc(twoPhaseJointNote())}${jointWarnings}` : ""}</p>`;
+${joint ? `<p>${esc(joint)}</p>\n` : ""}${x.forms ? `<p class="note">${esc(x.forms.note)}</p>\n` : ""}<p class="note">${esc(twoPhaseXiNote(x))}${x.warnings.length ? ` ${esc(x.warnings.join(" "))}` : ""}${joint ? ` ${esc(twoPhaseJointNote())}${jointWarnings}` : ""}</p>`;
 }
 
 function boxcarHtml(b: ReportBoxcar): string {

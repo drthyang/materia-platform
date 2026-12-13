@@ -45,14 +45,14 @@ import type { ModeCif } from "@/parsers/modeCif";
 import { latticeCentring } from "@/core/crystal/standardSetting";
 import type { SubgroupNode } from "@/core/crystal/subgroupTree";
 import { applyParameters } from "@/core/workflow/apply";
-import { boxcarPlanIssue, boxcarRangeIssue, boxcarStepIndex, boxcarTable, boxcarWindows, isLocalStructureChoice, type BoxcarDirection, type BoxcarPlan, type BoxcarRun, type BoxcarSeries, type BoxcarStart, type XiLocalChoice, type XiMethod } from "@/core/workflow/pdfBoxcar";
+import { boxcarPlanIssue, boxcarRangeIssue, boxcarStepIndex, boxcarTable, boxcarWindows, isLocalStructureChoice, xiLocalChoiceOf, xiLocalPatch, type BoxcarDirection, type BoxcarPlan, type BoxcarRun, type BoxcarSeries, type BoxcarStart, type XiLocalChoice, type XiMethod } from "@/core/workflow/pdfBoxcar";
 import type { SequentialResult, SequentialStep } from "@/core/refinement/sequential";
 import type { SampleOptions, SampleResult } from "@/core/refinement/bayes/sampler";
 import type { ReportCorrelationLength, ReportInput, ReportModes, ReportTwoPhaseXi } from "@/core/export/report";
 import { correlationLengthOfFit, freeInstrumentCautions, qbroadRowOf, qdampRowOf, withDataSigma, xiMethodOf, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
 import { SHARED_KINDS, localModelParameters, twoPhaseCorrelationLength, type TwoPhaseEstimate } from "@/core/workflow/pdfTwoPhaseXi";
 import { localStructureParameters, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
-import { jointUncertainty, jointWarningLines } from "@/core/workflow/pdfTwoPhaseJointReading";
+import { jointUncertainty, jointWarningLines, twoPhaseForms } from "@/core/workflow/pdfTwoPhaseJointReading";
 import { groupOfOperations, pdfReportInput, withEsds, type MagneticExploration } from "@/app/reportInputs";
 import { pdfguiBundle } from "@/core/export/pdfBundle";
 import { APP_VERSION } from "@/app/constants";
@@ -1108,7 +1108,7 @@ function rebuilt(m: PdfPageModel, newDefault = true): PdfPageModel {
  *  drops them (the tab then follows the fit window and the fit again), as it
  *  drops the local structure and the joint ξ fit. */
 function boxcarSettingsOnly(plan: BoxcarPlan): BoxcarPlan {
-  const { range: _range, start: _start, xi: _xi, xiLocal: _xiLocal, ...rest } = plan;
+  const { range: _range, start: _start, xi: _xi, xiLocal: _xiLocal, xiLocalSource: _xiLocalSource, ...rest } = plan;
   return rest;
 }
 
@@ -1248,7 +1248,7 @@ export interface XiPlan {
   /** The reading: the two-phase fit or the misfit's decay (absent: the tab's). */
   readonly method?: XiMethod;
   /** The two-phase fit's local box (absent: the tab's, else the lowest-r box of the first pass). */
-  readonly local?: BoxcarPlan["xiLocal"];
+  readonly local?: XiLocalChoice;
 }
 
 /** ξ from the misfit of the fit on screen, on the tab's plan (or the one given), with the fit's Q_damp envelope inside the model. */
@@ -1275,7 +1275,7 @@ export function withCorrelationLength(m: PdfPageModel, plan: XiPlan = {}): PdfPa
     ...(plan.step !== undefined ? { xiStep: plan.step } : {}),
     ...(plan.range ? { range: { min: plan.range.min, max: plan.range.max } } : {}),
     ...(plan.method ? { xiMethod: plan.method } : {}),
-    ...(plan.local ? { xiLocal: isLocalStructureChoice(plan.local) ? { source: "structure" as const } : { direction: plan.local.direction, window: plan.local.window } } : {}),
+    ...(plan.local ? xiLocalPatch(plan.local) : {}),
     xi: true,
   });
 }
@@ -1341,15 +1341,15 @@ export function localBoxesOf(m: PdfPageModel): LocalBox[] {
 }
 
 /** The local box asked for, else the tab's, else the lowest-r box of the first pass. */
-function localBoxOf(m: PdfPageModel, boxes: readonly LocalBox[], pick?: BoxcarPlan["xiLocal"]): LocalBox | null {
-  const asked = pick ?? m.boxcarPlan.xiLocal;
+function localBoxOf(m: PdfPageModel, boxes: readonly LocalBox[], pick?: XiLocalChoice): LocalBox | null {
+  const asked = pick ?? xiLocalChoiceOf(m.boxcarPlan);
   const want = asked && !isLocalStructureChoice(asked) ? asked : undefined;
   return (want ? boxes.find((b) => b.direction === want.direction && b.window === want.window) : undefined) ?? boxes[0] ?? null;
 }
 
 /** Whether the two-phase fit takes the page's local structure (asked for, and loaded) rather than a box of the scan. */
-function usesLocalStructure(m: PdfPageModel, pick?: BoxcarPlan["xiLocal"]): m is PdfPageModel & { readonly localStructure: PdfLocalStructure } {
-  return m.localStructure !== null && isLocalStructureChoice(pick ?? m.boxcarPlan.xiLocal);
+function usesLocalStructure(m: PdfPageModel, pick?: XiLocalChoice): m is PdfPageModel & { readonly localStructure: PdfLocalStructure } {
+  return m.localStructure !== null && isLocalStructureChoice(pick ?? xiLocalChoiceOf(m.boxcarPlan));
 }
 
 /** The page's local structure as the ξ view shows it: its name, and the box its rows were refined over (null: as loaded) with that fit's Rw. */
@@ -1391,7 +1391,7 @@ function localStructureInfo(m: PdfPageModel): LocalStructureInfo | null {
  * structural rows, the fit's scale, instrument and correlated-motion rows), or
  * the fit's own rows with one box's structural values. Null without either.
  */
-function localModelOf(m: PdfPageModel, pick?: BoxcarPlan["xiLocal"]): { readonly model: TwoPhaseLocalModel; readonly window: FitWindow; readonly choice: XiLocalChoice } | null {
+function localModelOf(m: PdfPageModel, pick?: XiLocalChoice): { readonly model: TwoPhaseLocalModel; readonly window: FitWindow; readonly choice: XiLocalChoice } | null {
   if (usesLocalStructure(m, pick)) {
     const ls = m.localStructure;
     return {
@@ -1490,7 +1490,7 @@ export function withLocalStructure(m: PdfPageModel, structure: StructureModel, n
   return {
     ...m,
     localStructure: { name, structure, parameters: rows.params, bindings: rows.bindings },
-    boxcarPlan: { ...m.boxcarPlan, xiLocal: { source: "structure" } },
+    boxcarPlan: { ...m.boxcarPlan, xiLocalSource: "structure" },
   };
 }
 
@@ -1556,9 +1556,9 @@ export function withLocalStructureFit(m: PdfPageModel, f: LocalStructureFit): Pd
   return { ...m, localStructure: { ...ls, parameters: f.parameters, window: f.window, ...(f.rw !== null ? { rw: f.rw } : {}) } };
 }
 
-/** The joint fit's local rows: held (the default, pdfTwoPhaseJoint's) or refined too. */
+/** The joint fit's local rows: refined too (the default, as pdfTwoPhaseJoint's and the MCP tool's), or held. */
 export function jointRowsOf(m: PdfPageModel): "hold" | "free" {
-  return m.boxcarPlan.xiJointRows ?? "hold";
+  return m.boxcarPlan.xiJointRows ?? "free";
 }
 
 /** JSON with every object's keys sorted, so equal data give one string however it was built or reopened. */
@@ -1796,6 +1796,8 @@ function reportTwoPhaseOf(m: PdfPageModel): ReportTwoPhaseXi | null {
     return { length: f.length, esd: u.esd ?? NaN, lo: u.interval?.lo ?? NaN, hi: u.interval?.hi ?? NaN, lo95: u.interval95?.lo ?? NaN, hi95: u.interval95?.hi ?? NaN, amplitude: f.amplitude, rw: f.rw ?? NaN, status: f.status, determined: u.determined };
   };
   const localWindow = view.source === "structure" ? (view.localStructure?.window ?? view.localStructure?.fitWindow ?? null) : view.local;
+  // The joint fits' Δχ² only with the joint row the report carries.
+  const forms = view.blocked ? null : twoPhaseForms(e, joint.run && joint.current ? joint.run : null);
   return {
     range: [range.min, range.max],
     local: localWindow ? [localWindow.min, localWindow.max] : null,
@@ -1806,6 +1808,7 @@ function reportTwoPhaseOf(m: PdfPageModel): ReportTwoPhaseXi | null {
     warnings: [...view.notes, ...(e?.warnings ?? [])],
     intervalNote: e?.intervalNote ?? "",
     ...(view.source === "structure" && view.localStructure ? { localStructure: view.localStructure.name, localStructureFitted: view.localStructure.window !== null } : {}),
+    ...(forms ? { forms } : {}),
     ...(joint.run && joint.current
       ? { joint: { localRows: joint.run.localRows, exp: jointRow(joint.run.exp), sphere: jointRow(joint.run.sphere), warnings: jointWarningLines(joint.run.exp, joint.run.sphere) } }
       : {}),

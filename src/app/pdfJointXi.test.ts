@@ -15,7 +15,6 @@ import {
 import { crossoverPage, LOCAL_BOX, XI } from "@/testSupport/twoPhaseXiPage";
 import type { JointTwoPhaseFit } from "@/core/workflow/pdfTwoPhaseJoint";
 import type { RefinementResult } from "@/core/refinement/types";
-import type { XiLocalChoice } from "@/core/workflow/pdfBoxcar";
 import { projectFileFor } from "@/app/projectIo";
 import { validateProjectFile } from "@/core/project/validate";
 import { SHARED_KINDS } from "@/core/workflow/pdfTwoPhaseXi";
@@ -65,7 +64,8 @@ describe("the two-phase ξ with a separate local structure", () => {
     const m = withLocalStructure(page, page.loaded, "GaTa4Se8 local");
     expect(m.localStructure?.name).toBe("GaTa4Se8 local");
     expect(m.localStructure?.parameters.length).toBe(page.params.length);
-    expect(m.boxcarPlan.xiLocal).toEqual({ source: "structure" });
+    expect(m.boxcarPlan.xiLocalSource).toBe("structure");
+    expect(m.boxcarPlan.xiLocal).toBeUndefined();
     expect(m.params).toBe(page.params);
     const v = twoPhaseXiOf(m);
     expect(v.source).toBe("structure");
@@ -82,7 +82,7 @@ describe("the two-phase ξ with a separate local structure", () => {
     expect(fromStructure).toBeCloseTo(fromBox, 9);
     expect(fromStructure).toBeCloseTo(XI, 1);
     // Picking a box again goes back to the box's local model; the structure stays loaded.
-    const back = twoPhaseXiOf(withBoxcarPlan(page, { xiLocal: { direction: "up", window: 0 } }));
+    const back = twoPhaseXiOf(withBoxcarPlan(page, { xiLocal: { direction: "up", window: 0 }, xiLocalSource: "box" }));
     expect(back.source).toBe("box");
     expect(back.localStructure?.name).toBe("GaTa4Se8 local");
   });
@@ -118,7 +118,7 @@ describe("the two-phase ξ with a separate local structure", () => {
 });
 
 describe("Refine jointly", () => {
-  it("asks for both forms from the two-step values, held by default, and never writes to the rows", async () => {
+  it("asks for both forms from the two-step values, the local rows free by default, and never writes to the rows", async () => {
     const { page } = withMatchingStructure();
     const { client, asked } = fakeClient();
     const two = twoPhaseXiOf(page).estimate!.fits!;
@@ -127,7 +127,7 @@ describe("Refine jointly", () => {
     expect(req.fits.map((f) => f.form)).toEqual(["exp", "sphere"]);
     expect(req.fits[0]!.start.amplitude).toBe(two.exp.amplitude);
     expect(req.fits[0]!.start.length).toBe(two.exp.unbounded || two.exp.interval.hi === null ? two.exp.interval.lo : two.exp.length);
-    expect(req.localRows).toBe("hold");
+    expect(req.localRows).toBe("free");
     expect(req.average.parameters).toHaveLength(page.params.length);
     expect(req.local.structure).toBe(page.localStructure!.structure);
     const m = withJointXi(page, out);
@@ -139,12 +139,12 @@ describe("Refine jointly", () => {
     expect(j.run?.local).toEqual({ source: "structure" });
   });
 
-  it("refines the local rows too when the plan says free", async () => {
+  it("holds the local rows when the plan says hold", async () => {
     const { page } = withMatchingStructure();
     const { client, asked } = fakeClient();
-    const out = await pdfJointXi(client, withBoxcarPlan(page, { xiJointRows: "free" }));
-    expect((asked[0]!.req as { localRows: string }).localRows).toBe("free");
-    expect(out.joint.localRows).toBe("free");
+    const out = await pdfJointXi(client, withBoxcarPlan(page, { xiJointRows: "hold" }));
+    expect((asked[0]!.req as { localRows: string }).localRows).toBe("hold");
+    expect(out.joint.localRows).toBe("hold");
   });
 
   it("is marked as from an earlier fit once a row, the local model or the range moves", async () => {
@@ -152,7 +152,7 @@ describe("Refine jointly", () => {
     const m = withJointXi(page, await pdfJointXi(fakeClient().client, page));
     const scale = m.params.find((p) => p.kind === "pdfScale")!;
     expect(jointXiOf(withParameter(m, scale.id, { value: scale.value * 1.1 })).current).toBe(false);
-    expect(jointXiOf(withBoxcarPlan(m, { xiLocal: { direction: "up", window: 0 } })).current).toBe(false);
+    expect(jointXiOf(withBoxcarPlan(m, { xiLocal: { direction: "up", window: 0 }, xiLocalSource: "box" })).current).toBe(false);
     expect(jointXiOf(withBoxcarPlan(m, { range: { min: 2, max: 20 } })).current).toBe(false);
     const ls = m.localStructure!;
     expect(jointXiOf({ ...m, localStructure: { ...ls, parameters: ls.parameters.map((p) => (p.kind === "pdfScale" ? p : { ...p, value: p.value + 1e-3 })) } }).current).toBe(false);
@@ -167,13 +167,14 @@ describe("Refine jointly", () => {
 
   it("travels in the project file, validated, and back onto the page", async () => {
     const { page } = withMatchingStructure();
-    const m = withJointXi(withBoxcarPlan(page, { xiJointRows: "free" }), await pdfJointXi(fakeClient().client, page));
+    const m = withJointXi(withBoxcarPlan(page, { xiJointRows: "hold" }), await pdfJointXi(fakeClient().client, page));
     const file = validateProjectFile(JSON.parse(JSON.stringify(projectFileFor({ structures: [m.loaded], workspace: workspaceOf(m), title: "joint" }))));
     const ws = file.workspace as ReturnType<typeof workspaceOf>;
     expect(ws.localStructure?.name).toBe("GaTa4Se8 local");
     expect(ws.boxcar?.joint?.exp?.length).toBe(6.1);
-    expect(ws.boxcar?.plan.xiLocal).toEqual({ source: "structure" });
-    expect(ws.boxcar?.plan.xiJointRows).toBe("free");
+    expect(ws.boxcar?.plan.xiLocalSource).toBe("structure");
+    expect(ws.boxcar?.plan.xiLocal).toBeUndefined();
+    expect(ws.boxcar?.plan.xiJointRows).toBe("hold");
     const back = pdfPage(m.loaded, m.pattern, { restore: ws });
     expect(back.localStructure?.name).toBe("GaTa4Se8 local");
     expect(back.jointXi?.sphere?.length).toBe(16.2);
@@ -187,13 +188,13 @@ describe("Refine jointly", () => {
     expect(r.localStructure).toBe("GaTa4Se8 local");
     expect(r.local).toEqual([LOCAL_BOX.min, LOCAL_BOX.max]);
     expect(r.joint?.exp?.length).toBe(6.1);
-    expect(r.joint?.localRows).toBe("hold");
+    expect(r.joint?.localRows).toBe("free");
     const scale = m.params.find((p) => p.kind === "pdfScale")!;
     expect(reportInputOf(withParameter(m, scale.id, { value: scale.value * 1.1 })).twoPhaseXi!.joint).toBeUndefined();
     // Both renderings: the two-step and joint lines, the local structure named in the note.
     for (const text of [reportHtml(reportInputOf(m)), reportMarkdown(reportInputOf(m))]) {
       expect(text).toMatch(/Two-step: ξ = /);
-      expect(text).toMatch(/Joint: ξ = 6\.1 Å \(5\.9–6\.3; 95 % 5\.71–6\.49\) for exp\(−r\/ξ\) · d = 16\.2 Å \(16–16\.4; 95 % 15\.8–16\.6\) for spherical regions · a = 0\.9 · Rw 5\.00 % · local rows held/);
+      expect(text).toMatch(/Joint: ξ = 6\.1 Å \(5\.9–6\.3; 95 % 5\.71–6\.49\) for exp\(−r\/ξ\) · d = 16\.2 Å \(16–16\.4; 95 % 15\.8–16\.6\) for spherical regions · a = 0\.9 · Rw 5\.00 % · local rows refined/);
       expect(text).toMatch(/the local structure GaTa4Se8 local, refined over the 1\.50–6\.50 Å box/);
       expect(text).toMatch(/The joint fit refines the average model's free rows/);
     }
@@ -263,10 +264,10 @@ describe("review findings (Codex, 573868bf)", () => {
     // A row of the average freed or fixed.
     const held = m.params.find((p) => p.fixed && !p.expression)!;
     expect(jointXiOf(withFixed(m, [{ id: held.id, fixed: false }])).current).toBe(false);
-    // hold → free.
-    expect(jointXiOf(withBoxcarPlan(m, { xiJointRows: "free" })).current).toBe(false);
+    // free → hold.
+    expect(jointXiOf(withBoxcarPlan(m, { xiJointRows: "hold" })).current).toBe(false);
     // And the report drops it.
-    expect(reportInputOf(withCorrelationLength(withBoxcarPlan(m, { xiJointRows: "free" }))).twoPhaseXi!.joint).toBeUndefined();
+    expect(reportInputOf(withCorrelationLength(withBoxcarPlan(m, { xiJointRows: "hold" }))).twoPhaseXi!.joint).toBeUndefined();
   });
 
   it("3: a finite Rw beats a non-finite one, and one start's failure does not lose the other", () => {
@@ -282,18 +283,20 @@ describe("review findings (Codex, 573868bf)", () => {
     expect(() => jointFromTwoStarts(() => { throw new Error("engine failed"); }, 3)).toThrow("engine failed");
   });
 
-  it("4: a project whose xiLocal is null opens and reads it as absent", async () => {
+  it("4: a project whose xiLocal and xiLocalSource are null opens and reads them as absent", async () => {
     const { page } = withMatchingStructure();
     const m = withJointXi(page, await pdfJointXi(fakeClient().client, page));
     const ws = JSON.parse(JSON.stringify(workspaceOf(m)));
     ws.boxcar.plan.xiLocal = null;
+    ws.boxcar.plan.xiLocalSource = null;
     const file = validateProjectFile(JSON.parse(JSON.stringify(projectFileFor({ structures: [m.loaded], workspace: ws, title: "null" }))));
     const back = pdfPage(m.loaded, m.pattern, { restore: file.workspace as ReturnType<typeof workspaceOf> });
     expect(back.boxcarPlan.xiLocal).toBeUndefined();
+    expect(back.boxcarPlan.xiLocalSource).toBeUndefined();
     expect(twoPhaseXiOf(back).source).toBe("box");
     expect(() => jointXiOf(back)).not.toThrow();
     // Consumers take null as absent too, whatever built the plan.
-    const raw = { ...back, boxcarPlan: { ...back.boxcarPlan, xiLocal: null as unknown as XiLocalChoice } };
+    const raw = { ...back, boxcarPlan: { ...back.boxcarPlan, xiLocal: null as never, xiLocalSource: null as never } };
     expect(twoPhaseXiOf(raw).source).toBe("box");
   });
 
@@ -378,7 +381,7 @@ describe("review re-check (Codex, 70b9723d)", () => {
     const paths: (readonly string[])[] = [
       ["boxcar", "joint", "basis", "averageFree"], ["boxcar", "joint", "basis", "localFree"], ["boxcar", "joint", "basis", "localWindow"], ["boxcar", "joint", "basis", "local"],
       ["boxcar", "joint", "exp", "determined"], ["boxcar", "joint", "exp", "local"], ["boxcar", "joint", "exp", "esd"], ["boxcar", "joint", "exp", "amplitudeEsd"], ["boxcar", "joint", "exp", "rw"],
-      ["boxcar", "joint", "exp"], ["boxcar", "joint"], ["boxcar", "plan", "xiJointRows"], ["boxcar", "plan", "xiLocal"],
+      ["boxcar", "joint", "exp"], ["boxcar", "joint"], ["boxcar", "plan", "xiJointRows"], ["boxcar", "plan", "xiLocal"], ["boxcar", "plan", "xiLocalSource"],
       ["localStructure", "window"], ["localStructure", "rw"], ["localStructure"],
     ];
     for (const path of paths) {
@@ -574,10 +577,86 @@ describe("second review (Claude, 5f996ba2)", () => {
     const md = reportMarkdown(reportInputOf(m));
     expect(md).toMatch(/ξ: first line second line third/);
     expect(md).toMatch(/LOCAL \\# heading/);
-    // The section: its heading, the two lines and one note, each its own paragraph and the note one emphasis.
-    const section = md.slice(md.indexOf("**Correlation length of the local structure**")).split("\n\n").slice(0, 4);
+    // The section: its heading, the two lines, the forms' caution and one note, each its own paragraph and the note one emphasis.
+    const section = md.slice(md.indexOf("**Correlation length of the local structure**")).split("\n\n").slice(0, 5);
     expect(section[1]).toMatch(/^Two-step: /);
     expect(section[2]).toMatch(/^Joint: /);
-    expect(section[3]).toMatch(/^\*[^\n]*third[^\n]*\*$/);
+    expect(section[3]).toMatch(/^\*ξ assumes a crossover form[^\n]*\*$/);
+    expect(section[4]).toMatch(/^\*[^\n]*third[^\n]*\*$/);
+  });
+});
+
+describe("the user's decisions for the page (2026-12-12)", () => {
+  const fileOf = (m: PdfPageModel) => JSON.parse(JSON.stringify(projectFileFor({ structures: [m.loaded], workspace: workspaceOf(m), title: "t" })));
+  const reopened = (m: PdfPageModel): PdfPageModel =>
+    pdfPage(m.loaded, m.pattern, { restore: validateProjectFile(fileOf(m)).workspace as ReturnType<typeof workspaceOf> });
+
+  it("a: the local-structure choice is a field of its own, and xiLocal keeps the shape earlier builds read", () => {
+    const { page } = crossoverPage();
+    // A box picked, then a local structure loaded: the box stays in xiLocal, the choice is xiLocalSource.
+    const picked = withCorrelationLength(page, { local: { direction: "up", window: 1 } });
+    expect(picked.boxcarPlan).toMatchObject({ xiLocal: { direction: "up", window: 1 }, xiLocalSource: "box" });
+    const m = withLocalStructure(picked, page.loaded, "GaTa4Se8 local");
+    const plan = fileOf(m).workspace.boxcar.plan;
+    expect(plan.xiLocal).toEqual({ direction: "up", window: 1 });
+    expect(plan.xiLocalSource).toBe("structure");
+    expect(twoPhaseXiOf(m).source).toBe("structure");
+    // Reopened here, the choice is the structure; a build that ignores xiLocalSource reads the box.
+    expect(twoPhaseXiOf(reopened(m)).source).toBe("structure");
+    const { xiLocalSource: _ignored, ...asEarlierBuildsReadIt } = reopened(m).boxcarPlan;
+    const earlier = twoPhaseXiOf({ ...reopened(m), boxcarPlan: asEarlierBuildsReadIt });
+    expect(earlier.source).toBe("box");
+    expect(earlier.local).toMatchObject({ direction: "up", window: 1 });
+    // With no box picked before, xiLocal is simply absent.
+    expect("xiLocal" in fileOf(withLocalStructure(page, page.loaded, "local")).workspace.boxcar.plan).toBe(false);
+    // Picking a box again says so; the structure stays loaded.
+    const again = withCorrelationLength(m, { local: { direction: "up", window: 0 } });
+    expect(again.boxcarPlan).toMatchObject({ xiLocal: { direction: "up", window: 0 }, xiLocalSource: "box" });
+    expect(twoPhaseXiOf(again).source).toBe("box");
+    // The structure's shape in xiLocal itself (earlier commits of this branch) is refused, as released builds refuse it.
+    const old = fileOf(m);
+    old.workspace.boxcar.plan.xiLocal = { source: "structure" };
+    expect(() => validateProjectFile(old)).toThrow(/xiLocal\.direction/);
+    const bad = fileOf(m);
+    bad.workspace.boxcar.plan.xiLocalSource = "cif";
+    expect(() => validateProjectFile(bad)).toThrow(/xiLocalSource/);
+  });
+
+  it("b: the joint fit's local rows are free unless the plan says hold, also for a file that does not say", () => {
+    const { page } = withMatchingStructure();
+    expect(page.boxcarPlan.xiJointRows).toBeUndefined();
+    expect(jointXiOf(page).localRows).toBe("free");
+    expect(jointXiOf(reopened(page)).localRows).toBe("free");
+    expect(jointXiOf(reopened(withBoxcarPlan(page, { xiJointRows: "hold" }))).localRows).toBe("hold");
+  });
+
+  it("c: the report carries the caution and Δχ² between the forms, for the two-step fits and the joint ones it shows", async () => {
+    const { page } = withMatchingStructure();
+    const out = await pdfJointXi(fakeClient().client, page);
+    // Known Rw: exp 0.05, spheres 0.06, on 100 points counted as 40.
+    const sphere = { ...out.joint.sphere!, rw: 0.06 };
+    const m = withJointXi(withCorrelationLength(page), { ...out, joint: { ...out.joint, sphere } });
+    const r = reportInputOf(m).twoPhaseXi!;
+    const e = twoPhaseXiOf(m).estimate!;
+    // By hand: (Rw_s² − Rw_e²)/min² × (N − free) × N_ind/N.
+    const freeJoint = Object.keys(out.joint.exp!.average).length + 2;
+    expect(r.forms!.joint).toBeCloseTo(((0.06 ** 2 - 0.05 ** 2) / 0.05 ** 2) * (100 - freeJoint) * 0.4, 9);
+    const [re, rs] = [e.fits!.exp.rw, e.fits!.sphere.rw];
+    expect(r.forms!.twoStep).toBeCloseTo(((rs ** 2 - re ** 2) / Math.min(re, rs) ** 2) * (e.points - 3) * (e.independent / e.points), 9);
+    expect(r.forms!.note).toMatch(/^ξ assumes a crossover form; it is not a domain or twin size\. Δχ² between the forms fitted, sphere − exp, on about \d+ independent points: two-step [+−]\d+\.\d, joint \+\d+\.\d\./);
+    for (const text of [reportHtml(reportInputOf(m)), reportMarkdown(reportInputOf(m))]) {
+      expect(text).toContain("ξ assumes a crossover form; it is not a domain or twin size.");
+      expect(text).toMatch(/sphere − exp, on about \d+ independent points: two-step [+−]\d+\.\d, joint \+\d+\.\d\. Positive: exp\(−r\/ξ\) fits better/);
+    }
+    // The joint row dropped (a row moved): the caution stays with the two-step ξ, without the joint Δχ².
+    const scale = m.params.find((p) => p.kind === "pdfScale")!;
+    const moved = reportInputOf(withParameter(m, scale.id, { value: scale.value * 1.0001 })).twoPhaseXi!;
+    if (moved.exp) {
+      expect(moved.forms!.joint).toBeNull();
+      expect(moved.forms!.note).not.toMatch(/joint/);
+      expect(moved.forms!.note).toContain("ξ assumes a crossover form; it is not a domain or twin size.");
+    }
+    // No ξ, no caution.
+    expect(reportInputOf({ ...m, result: null }).twoPhaseXi!.forms).toBeUndefined();
   });
 });

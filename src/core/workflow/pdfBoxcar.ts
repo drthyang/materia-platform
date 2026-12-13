@@ -190,21 +190,41 @@ export interface BoxcarPlan {
   /** How the ξ view reads ξ: the two-phase crossover fit (pdfTwoPhaseXi.ts), or
    *  the decay of the fit's misfit (pdfCorrelationLength.ts). Absent: two-phase. */
   readonly xiMethod?: XiMethod;
-  /** The two-phase fit's local model: a box of the last scan whose refined
-   *  values it takes (its pass and ascending window index), or the page's
-   *  separate local structure (`{ source: "structure" }`). Absent: the lowest-r
-   *  box of the first pass. */
-  readonly xiLocal?: XiLocalChoice;
-  /** The joint two-phase fit's local rows: held at their values or refined too. Absent: held (pdfTwoPhaseJoint's default). */
+  /** The two-phase fit's local box: a box of the last scan whose refined values
+   *  it takes (its pass and ascending window index). Absent: the lowest-r box of
+   *  the first pass. Not read while `xiLocalSource` is "structure". */
+  readonly xiLocal?: XiLocalBox;
+  /** Where the two-phase fit's local model comes from: a box of the scan ("box",
+   *  or absent: `xiLocal`), or the page's separate local structure
+   *  ("structure"). A field of its own, so `xiLocal` keeps the shape builds from
+   *  before the local structure read: they ignore this one and use the box. */
+  readonly xiLocalSource?: "box" | "structure";
+  /** The joint two-phase fit's local rows: refined too, or held at their values. Absent: refined (pdfTwoPhaseJoint's default). */
   readonly xiJointRows?: "hold" | "free";
 }
 
+/** A box of the last scan: its pass and ascending window index. */
+export interface XiLocalBox {
+  readonly direction: BoxcarDirection;
+  readonly window: number;
+}
+
 /** Where the two-phase fit's local model comes from: one box of the last scan, or the page's local structure. */
-export type XiLocalChoice = { readonly direction: BoxcarDirection; readonly window: number } | { readonly source: "structure" };
+export type XiLocalChoice = XiLocalBox | { readonly source: "structure" };
 
 /** Whether the local model is the page's separate local structure (null, as a project file may hold it, is absent). */
 export function isLocalStructureChoice(c: XiLocalChoice | undefined | null): c is { readonly source: "structure" } {
   return c !== undefined && c !== null && typeof c === "object" && "source" in c && c.source === "structure";
+}
+
+/** A plan's local choice: the local structure when its source says so, else its box (absent, or null in a project file: none picked). */
+export function xiLocalChoiceOf(plan: Pick<BoxcarPlan, "xiLocal" | "xiLocalSource">): XiLocalChoice | undefined {
+  return plan.xiLocalSource === "structure" ? { source: "structure" } : plan.xiLocal ?? undefined;
+}
+
+/** A local choice as the plan holds it: the local structure leaves the last box picked in place. */
+export function xiLocalPatch(choice: XiLocalChoice): Pick<BoxcarPlan, "xiLocal" | "xiLocalSource"> {
+  return isLocalStructureChoice(choice) ? { xiLocalSource: "structure" } : { xiLocal: { direction: choice.direction, window: choice.window }, xiLocalSource: "box" };
 }
 
 /** The ξ view's two readings. */

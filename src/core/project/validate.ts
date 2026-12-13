@@ -715,7 +715,9 @@ function checkPdfWorkspace(ws: Rec, path: string, ctx: PhaseContext): void {
     opt(plan.xi, `${path}.boxcar.plan.xi`, bool);
     opt(plan.xiStep, `${path}.boxcar.plan.xiStep`, num);
     opt(plan.xiMethod, `${path}.boxcar.plan.xiMethod`, oneOf(["twoPhase", "misfit"] as const));
-    opt(plan.xiLocal, `${path}.boxcar.plan.xiLocal`, checkXiLocal);
+    // A box only, the shape every build reads; the local structure is chosen by `xiLocalSource`, which earlier builds ignore.
+    opt(plan.xiLocal, `${path}.boxcar.plan.xiLocal`, checkXiLocalBox);
+    opt(plan.xiLocalSource, `${path}.boxcar.plan.xiLocalSource`, oneOf(["box", "structure"] as const));
     opt(plan.xiJointRows, `${path}.boxcar.plan.xiJointRows`, oneOf(["hold", "free"] as const));
     opt(b.lastRun, `${path}.boxcar.lastRun`, checkBoxcarRun);
     opt(b.joint, `${path}.boxcar.joint`, checkJointXi);
@@ -731,16 +733,22 @@ function checkPdfWorkspace(ws: Rec, path: string, ctx: PhaseContext): void {
   });
 }
 
-/** The two-phase fit's local model: a box of the scan (pass and window index) or the local structure. */
+/** A box of the scan: its pass and window index. */
+function checkXiLocalBox(v: unknown, path: string): Rec {
+  const x = rec(v, path);
+  oneOf(["up", "down"] as const)(x.direction, `${path}.direction`);
+  int(x.window, `${path}.window`);
+  return x;
+}
+
+/** The local model a joint fit ran on (`boxcar.joint.local`): a box of the scan or the local structure. */
 function checkXiLocal(v: unknown, path: string): Rec {
   const x = rec(v, path);
   if (x.source !== undefined) {
     oneOf(["structure"] as const)(x.source, `${path}.source`);
     return x;
   }
-  oneOf(["up", "down"] as const)(x.direction, `${path}.direction`);
-  int(x.window, `${path}.window`);
-  return x;
+  return checkXiLocalBox(v, path);
 }
 
 /** A value-by-id record. */

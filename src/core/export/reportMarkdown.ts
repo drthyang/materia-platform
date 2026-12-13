@@ -250,7 +250,7 @@ function twoPhaseXiMarkdown(input: ReportTwoPhaseXi): string {
   };
   const joint = twoPhaseJointLine(x);
   const jointNote = joint ? ` ${twoPhaseJointNote()}${x.joint?.warnings.length ? ` ${x.joint.warnings.join(" ")}` : ""}` : "";
-  return `**Correlation length of the local structure**\n\n${joint ? "Two-step: " : ""}${twoPhaseXiLine(x)}${joint ? `\n\n${joint}` : ""}\n\n*${twoPhaseXiNote(x)}${x.warnings.length ? ` ${x.warnings.join(" ")}` : ""}${jointNote}*`;
+  return `**Correlation length of the local structure**\n\n${joint ? "Two-step: " : ""}${twoPhaseXiLine(x)}${joint ? `\n\n${joint}` : ""}${x.forms ? `\n\n*${x.forms.note}*` : ""}\n\n*${twoPhaseXiNote(x)}${x.warnings.length ? ` ${x.warnings.join(" ")}` : ""}${jointNote}*`;
 }
 
 function fitMarkdown(input: ReportInput): string {

@@ -1005,22 +1005,26 @@ two-step values:
   end apart. It takes about a minute on a small cell; **Cancel** stops it.
 - With a box of the scan as the local model, **free** refines only the rows
   that box refined.
-- **local rows**: **hold** keeps the local model's structural rows at their
-  values; **free** refines them too. The default is **hold**, as in the core
-  fit; which should be the default is still open.
+- **local rows**: **free**, the default, refines the local model's structural
+  rows too; **hold** keeps them at their values.
 - The joint ξ and d show under the two-step ones, each with its ±esd
   interval (the curvature's, × √(N/N_ind)); the tooltip gives ±1.96 esd for
-  95 %. How the interval should be read is still open.
+  95 %.
 - The page's rows, fit window and last fit are not changed. The joint values
   are kept with the result, in the report and in the saved project.
 - When the data do not determine ξ (or d) where the fit ended, it reads
   "not determined", with no interval, and the warning under it says why. The
-  joint fit's warnings are listed under its row.
+  joint fit's warnings are listed under its row, each with the form that gave
+  it (ξ: or d:); past two lines the list scrolls.
 - Once a row, the local model or the range changes, the joint row fades and
   says it is from an earlier fit: **Refine jointly** again. The report carries
   the joint row only while it describes the page.
 
-ξ assumes a crossover form. In a twinned sample it is not a twin size.
+ξ assumes a crossover form; it is not a domain or twin size. The view says so
+under the numbers, and the report under its ξ lines. Beside it, **Δχ² sphere −
+exp** compares the two forms on the same data, for the two-step fits and for
+the joint ones: positive means exp(−r/ξ) fits better, negative the spherical
+regions. A small Δχ² means the data do not tell the forms apart.
 
 **Misfit decay**: the decay of the average model's misfit, as the CoFeSn
 study measured it. It fits the Q_damp envelope, but its misfit also fades

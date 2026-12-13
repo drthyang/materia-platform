@@ -83,7 +83,7 @@ describe("the Correlation length view's two-phase reading", () => {
       select.value = "1";
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    expect(onPlanChange).toHaveBeenCalledWith({ xiLocal: { direction: "up", window: 1 } });
+    expect(onPlanChange).toHaveBeenCalledWith({ xiLocal: { direction: "up", window: 1 }, xiLocalSource: "box" });
     act(() => button(el, "Misfit decay")!.click());
     expect(onPlanChange).toHaveBeenCalledWith({ xiMethod: "misfit" });
   });
@@ -112,13 +112,14 @@ describe("the Correlation length view's two-phase reading", () => {
     expect(button(el, "Fit local structure")).toBeDefined();
     act(() => button(el, "Refine jointly")!.click());
     expect(onRefineJointly).toHaveBeenCalledTimes(1);
-    act(() => button(el, "free")!.click());
-    expect(onPlanChange).toHaveBeenCalledWith({ xiJointRows: "free" });
+    // Free is the default; hold is the other choice.
+    act(() => button(el, "hold")!.click());
+    expect(onPlanChange).toHaveBeenCalledWith({ xiJointRows: "hold" });
     act(() => {
       select.value = "0";
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    expect(onPlanChange).toHaveBeenCalledWith({ xiLocal: { direction: "up", window: 0 } });
+    expect(onPlanChange).toHaveBeenCalledWith({ xiLocal: { direction: "up", window: 0 }, xiLocalSource: "box" });
   });
 
   it("shows the joint ξ and d beside the two-step ones, and says when they are from an earlier fit", () => {
@@ -128,7 +129,7 @@ describe("the Correlation length view's two-phase reading", () => {
       amplitude: 0.9, amplitudeEsd: 0.01, scale: 1, rw: 0.05, status: "converged", iterations: 7, average: {}, points: 100, independent: 40, warnings: [],
     });
     const jointXi: PdfJointXi = {
-      localRows: "hold", range: { min: page.fitRange.min, max: page.fitRange.max }, local: { direction: "up", window: 0 },
+      localRows: "free", range: { min: page.fitRange.min, max: page.fitRange.max }, local: { direction: "up", window: 0 },
       basis: jointBasisOf(page)!, exp: fit("exp", 6.1), sphere: fit("sphere", 16.2),
     };
     const m: PdfPageModel = { ...page, jointXi };
@@ -136,7 +137,7 @@ describe("the Correlation length view's two-phase reading", () => {
     expect(text).toMatch(/two-step ξ = 6(\.\d+)? Å \(/);
     expect(text).toMatch(/joint ξ = 6\.1 Å \(5\.9–6\.3\)/);
     expect(text).toMatch(/d = 16\.2 Å \(16–16\.4\) · spheres/);
-    expect(text).toMatch(/local rows held/);
+    expect(text).toMatch(/local rows free/);
     expect(text).not.toMatch(/from an earlier fit/);
     act(() => root?.unmount());
     host?.remove();
@@ -168,5 +169,32 @@ describe("the Correlation length view's two-phase reading", () => {
     host?.remove();
     expect(render(reopened).textContent).toMatch(/joint ξ = 2\.4 Å, not determined/);
   });
-});
 
+  it("shows the caution with ξ, and Δχ² between the forms in the two-step row and the joint row", () => {
+    const { page } = crossoverPage();
+    const fit = (form: "exp" | "sphere", length: number, rw: number): JointTwoPhaseFit => ({
+      form, length, determined: true, esd: 0.2, esdUnscaled: 0.1, interval: { lo: length - 0.2, hi: length + 0.2 }, interval95: { lo: length - 0.392, hi: length + 0.392 },
+      amplitude: 0.9, amplitudeEsd: 0.01, scale: 1, rw, status: "converged", iterations: 7, average: {}, points: 100, independent: 40, warnings: [],
+    });
+    // No joint fit yet: the caution and the two-step Δχ².
+    const el = render(page);
+    const caution = el.querySelector("[aria-label=\"ξ caution\"]")!;
+    expect(caution.textContent).toMatch(/^ξ assumes a crossover form; it is not a domain or twin size\./);
+    expect(caution.getAttribute("title")).toMatch(/Δχ² between the forms fitted, sphere − exp/);
+    expect((el.textContent ?? "").match(/Δχ² [+−]\d+\.\d sphere − exp/g)).toHaveLength(1);
+    act(() => root?.unmount());
+    host?.remove();
+    // With one: its own Δχ² in its row. (0.06² − 0.05²)/0.05² × (100 − 2) × 0.4 = 17.2.
+    const jointXi: PdfJointXi = {
+      localRows: "free", range: { min: page.fitRange.min, max: page.fitRange.max }, local: { direction: "up", window: 0 },
+      basis: jointBasisOf(page)!, exp: fit("exp", 6.1, 0.05), sphere: fit("sphere", 16.2, 0.06),
+    };
+    const text = render({ ...page, jointXi }).textContent ?? "";
+    expect(text).toMatch(/local rows free · Δχ² \+17\.2 sphere − exp/);
+    expect(text.match(/sphere − exp/g)).toHaveLength(2);
+    act(() => root?.unmount());
+    host?.remove();
+    // Before a fit there is no ξ, and no caution.
+    expect(render({ ...page, result: null }).querySelector("[aria-label=\"ξ caution\"]")).toBeNull();
+  });
+});

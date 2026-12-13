@@ -204,6 +204,50 @@ The evidence is in `~/.local/share/materia-review/2026-12-12/xi-joint-ui/review-
   - A position stuck at a symmetric start can only be named, not nudged.
 - **The in-app Agent (Q3-3).**
 
+## Second review and the user's decisions (2026-12-12)
+
+Merged with #252 at a8d04ef3 (analytic Jacobian, `localRows` free by default,
+the result's `forms`). The second reviewer's seven findings at 5f996ba2, each
+fixed with a test that failed first:
+
+1. **False fade after reopen (ADP model switched away and back).** The
+   fingerprint hashed each row's bounds, and the spec builds a tensor row's
+   bounds around the fit structure's own U: the switch seeds that from the
+   refined ADPs, a reopen from the loaded structure (U_Ta1_1: −0.02…0.02 live,
+   −0.0197…0.0203 reopened). So the earlier statement "a reopened page has the
+   same bounds" was wrong. The fingerprint now reads a row still on its spec's
+   bounds at the bounds the unseeded spec gives (what a reopened page holds),
+   a row with other bounds at its own, and no bounds for a fixed or tied row.
+   Nothing saved changes.
+2. **The joint result goes stale whenever the last fit is cleared** (a Reset
+   of rows already at their start): it is current only while the two-step
+   reading is not blocked.
+3. **The box window is left out of the basis for a local structure as
+   loaded:** the joint request reads none.
+4. **The report labels the joint warnings** "ξ:" / "d:" (one function for the
+   page and the report).
+5. **Markdown folds line breaks** in stored warnings and names.
+6. **Layout at 1440 × 900:** the joint warnings list keeps to two lines and
+   scrolls; a long local name is cut with an ellipsis, the full name in the
+   tooltip.
+7. **PROJECT_FORMAT.md** documents `basis.averageModel` and `localModel`.
+
+The user's decisions:
+
+- **(a) Project file.** `boxcar.plan.xiLocal` keeps its old shape (a box).
+  The choice of the local structure is the new optional `xiLocalSource`
+  ("box" · "structure"). A file this branch writes passes main's validator;
+  an earlier build ignores the field and reads the box. This replaces the
+  `{ source: "structure" }` shape described above, which the validator now
+  refuses as main does.
+- **(b) Free is the default** for the joint fit's local rows on the page;
+  hold stays an option.
+- **(c) The caution** "ξ assumes a crossover form; it is not a domain or twin
+  size." shows with ξ on the page and in the report, with Δχ² between the
+  forms (sphere − exp) for the two-step fits and the joint ones, counted as
+  the MCP tool's `forms`. No laminate form.
+- **(d) No "check interval" button;** a later follow-up.
+
 ## Checks
 
 At the branch head: `tsc -b`, eslint on the changed files, and the full
