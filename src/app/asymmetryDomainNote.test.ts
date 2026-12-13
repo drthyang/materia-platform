@@ -134,8 +134,9 @@ describe("peaks outside the accurate asymmetry domain: one line in the report an
 
   it("is described where the Agent reads it: refine's and diagnose_fit's tool descriptions, and docs/AGENT_TOOLS.md", () => {
     const description = (name: string): string => LIVE_TOOLS.find((t) => t.name === name)!.description;
-    expect(description("refine")).toContain("`asymmetryDomain` says in one line how many peaks inside the fit window lie outside the range the asymmetric peak is accurate in (2θ < 90°, a tail up to 256 peak widths long, S/L and H/L ≤ 0.2, tan 2θ ≥ S/L + H/L; above 90° no tail is drawn); it is absent when there are none.");
-    expect(description("diagnose_fit")).toContain("`asymmetryDomain` is the one line refine gives: how many peaks inside the fit window lie outside the range the asymmetric peak is accurate in; absent when there are none.");
+    // diagnose_fit (powder only) carries the range; refine, which the PDF page's tool list holds too, one short sentence.
+    expect(description("refine")).toContain("On powder, `asymmetryDomain`, when present, counts the peaks outside the axial asymmetry's accurate range (diagnose_fit says what that range is).");
+    expect(description("diagnose_fit")).toContain("`asymmetryDomain` says in one line how many peaks inside the fit window lie outside the range the asymmetric peak is accurate in (2θ < 90°, a tail up to 256 peak widths long, S/L and H/L ≤ 0.2, tan 2θ ≥ S/L + H/L; above 90° no tail is drawn); refine gives the same line, and it is absent when there are none.");
     const doc = readFileSync(resolve(__dirname, "../../docs/AGENT_TOOLS.md"), "utf8");
     expect(doc.split("`asymmetryDomain`").length - 1).toBeGreaterThanOrEqual(2);
   });
