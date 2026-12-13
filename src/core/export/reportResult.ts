@@ -28,6 +28,7 @@ import type { RefinementAssessment } from "@/core/diagnostics/assessment";
 import { readCorrelations } from "@/core/diagnostics/correlationGuard";
 import { oneCurve } from "@/core/diagnostics/assessment";
 import { findingLine } from "@/core/diagnostics/findingLines";
+import { atomMoveReading } from "@/core/diagnostics/atomMoveReading";
 import { CAUTION_SHORT } from "@/core/diagnostics/zeroAdpLines";
 import { CORRELATION_LIMIT, GOF_BANDS } from "@/core/diagnostics/thresholds";
 import { CROSS_CHECK } from "@/core/export/crossCheck";
@@ -302,6 +303,15 @@ export function powderResultParagraph(i: PowderResultInput): string {
   ].filter(Boolean).join(" ");
 }
 
+/**
+ * A cycle of the refinement that moved an atom far (atomMoveReading.ts), as a caveat of each of the three
+ * lists: the one line, and its account for the appendix. Stated only off a result that describes the values.
+ */
+function atomMoveCaveats(result: RefinementResult): ReportCaveat[] {
+  const reading = atomMoveReading(result);
+  return reading ? [{ tone: "warn", label: "Atom move", text: reading.summary.replace(/\.$/, ""), detail: reading.detail }] : [];
+}
+
 /** The caveats of a powder fit: the bar's three checks, the fit state, the causes of misfit, the correlations. */
 export function powderCaveats(i: PowderResultInput): ReportCaveat[] {
   const a = i.acceptance;
@@ -342,6 +352,7 @@ export function powderCaveats(i: PowderResultInput): ReportCaveat[] {
     // The longer account (a pair list behind the moderate correlations' line) goes to the appendix.
     out.push({ tone: "warn", label: "Esds", text: m ? `likely too small (${symbols(m[1]!)})` : withoutAction(e.text), ...(e.detail ? { detail: e.detail } : {}) });
   }
+  if (i.result && a.state.current) out.push(...atomMoveCaveats(i.result));
   if (i.result && a.state.current) out.push(...correlationCaveats(meaningfulCorrelations(i.result, i.parameters, i.restraints)));
   out.push({ tone: TONE[cross.tone], label: "Cross-check", text: `${lowerFirst(cross.value)} (${lowerFirst(cross.sentence.replace(/ \/ /g, " and "))})` });
   return out;
@@ -397,6 +408,7 @@ export function singleCrystalResultParagraph(i: SingleCrystalResultInput, change
 
 export function singleCrystalCaveats(i: SingleCrystalResultInput, changed = false, restraints: readonly LinearRestraint[] = []): ReportCaveat[] {
   const out: ReportCaveat[] = i.verdict.checks.map((c) => ({ tone: STATUS_TONE[c.status], label: c.title, text: c.detail ?? "" }));
+  if (i.result && !changed) out.push(...atomMoveCaveats(i.result));
   // The correlations of the refinement that describes the values on screen only, unless the view's checks list them.
   if (i.result && !changed && !i.verdict.checks.some((c) => /correlat/i.test(`${c.id} ${c.title}`))) out.push(...correlationCaveats(meaningfulCorrelations(i.result, i.parameters, restraints)));
   // The single-crystal programs, as the page banner names them.
@@ -452,8 +464,10 @@ function shortFinding(f: RefinementAssessment["findings"][number], parameters: r
 }
 
 export function pdfCaveats(i: PdfResultInput, restraints: readonly LinearRestraint[] = []): ReportCaveat[] {
-  const findings = (i.assessment?.findings ?? []).filter((f) => f.severity !== "info" && f.category !== "correlation");
+  const findings = (i.assessment?.findings ?? []).filter((f) => f.severity !== "info" && f.category !== "correlation" && f.category !== "atom-move");
   const out: ReportCaveat[] = findings.map((f) => ({ tone: SEVERITY_TONE[f.severity], label: CATEGORY_LABEL[f.category] ?? "Finding", ...shortFinding(f, i.parameters) }));
+  // A cycle that moved an atom far, as the powder and single-crystal lists state it (with its account for the appendix).
+  if (i.result && i.assessment) out.push(...atomMoveCaveats(i.result));
   // An assessment is read only off a refinement that describes the values on screen; so are its correlations.
   if (i.result && i.assessment) out.push(...correlationCaveats(meaningfulCorrelations(i.result, i.parameters, restraints)));
   out.push(pdfCrossCheckCaveat(!!i.magnetic));

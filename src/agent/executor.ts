@@ -28,6 +28,7 @@ import { RULES, advanceAlternation, alternationView, methodProgress, stagesCover
 import { analysisOf, hashText, onPage, type PageAdapter, type StateOf } from "@/agent/pages";
 import type { StepKind } from "@/core/project/history";
 import { isMagneticModelParameterKind, isMomentParameterKind, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
+import { ATOM_MOVE_ADVICE, atomMoveReading } from "@/core/diagnostics/atomMoveReading";
 import { Refusal, correlationGate, developedCorrelations, firmRules, instrumentPassOnPath, isInstrumentPass, methodGate, reportNotYet, staleReason, symmetryNotYet, type RefusalKind } from "@/agent/executorPolicy";
 import { Answers, addNote, noteRead, recordView, syncStages, withoutMethod, writeReport, type SampledPosterior } from "@/agent/executorRecord";
 import { choicesFor, questionChoices, type ChoiceContext, type ChoiceSet } from "@/agent/choices";
@@ -621,6 +622,8 @@ function changeOutcome<P extends AgentPort>(
       ...page.figures(before, after, r),
       iterations: r.history.length,
       ...(r.diagnostics ? { atBounds: r.diagnostics.atBounds.map((b) => b.parameterId), maxShiftOverEsd: Number(r.diagnostics.maxShiftOverEsd.toPrecision(3)) } : {}),
+      // A cycle that moved an atom far (THY-128): the one line, and what to check.
+      ...(atomMoveReading(r) ? { atomMoveWarning: `${atomMoveReading(r)!.summary} ${ATOM_MOVE_ADVICE}` } : {}),
       ...momentsRefinementOutcome(before, after, r),
       ...developedCorrelations(r, after.parameters, after.restraints, page.assemblies(after)),
       // A shared site's last occupancy that left [0, 1]: the tie never clamps it.

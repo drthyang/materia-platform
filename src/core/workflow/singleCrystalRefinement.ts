@@ -45,6 +45,7 @@ import { allowedAnisotropicAdpModes } from "@/core/crystal/adpConstraints";
 import { weightsFromSigma } from "@/core/refinement/factors";
 import { parseTie, resolveTies } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
+import { withAtomMove } from "@/core/workflow/atomMove";
 import { scPlan, scStructureFactors, type ScDerivative, type ScKernelResult, type ScPlan } from "@/core/diffraction/scKernel";
 import {
   EXTINCTION_PARAMETER_LABELS,
@@ -772,7 +773,7 @@ export function buildSingleCrystalRefinementProblem(
         { id: "twin_first", terms: fractionIds.map((id) => ({ id: id!, coefficient: -1 })) },
       ]
     : [];
-  return { parameters, observations, weights, dataLength: nData, calculate, analyticColumns, ...(combinations.length ? { combinations } : {}) };
+  return { parameters, observations, weights, dataLength: nData, calculate, analyticColumns, ...(combinations.length ? { combinations } : {}), ...withAtomMove([{ structure, bindings }], parameters) };
 }
 
 export interface SingleCrystalRefinementComparison {

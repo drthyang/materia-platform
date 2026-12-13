@@ -130,6 +130,7 @@ const COVERED: ReadonlySet<FindingCategory> = new Set(["fit-quality", "convergen
 
 const CATEGORY_NAME: Partial<Record<FindingCategory, string>> = {
   conditioning: "Conditioning",
+  "atom-move": "Atom moves",
   parameterization: "Parameterization",
   physical: "Physical sense",
 };
