@@ -10,7 +10,7 @@
 import { describe, expect, it } from "vitest";
 import {
   jointXiOf, localStructureWindow, pdfJointXi, pdfLocalStructureFit, reportInputOf, twoPhaseXiOf, withBoxcarPlan, withCorrelationLength, withJointXi,
-  withAdpModel, withFixed, withLocalStructure, withLocalStructureFit, withParameter, workspaceOf, pdfPage, type PdfCompute, type PdfPageModel,
+  withAdpModel, withFixed, withReset, withLocalStructure, withLocalStructureFit, withParameter, workspaceOf, pdfPage, type PdfCompute, type PdfPageModel,
 } from "@/app/pdfPage";
 import { crossoverPage, LOCAL_BOX, XI } from "@/testSupport/twoPhaseXiPage";
 import type { JointTwoPhaseFit } from "@/core/workflow/pdfTwoPhaseJoint";
@@ -512,5 +512,21 @@ describe("second review (Claude, 5f996ba2)", () => {
     // A bound set on a free row (the Agent's route) still makes the result earlier.
     const free = freed.params.find((p) => p.kind === "uAniso" && !p.fixed && !p.expression)!;
     expect(jointXiOf(withParameter(freed, free.id, { min: (free.min ?? 0) - 1 })).current).toBe(false);
+  });
+
+  it("2: the joint result is from an earlier fit whenever the last fit is cleared (a Reset of rows already at their start)", async () => {
+    const { page } = withMatchingStructure();
+    const m = withJointXi(withCorrelationLength(page), await pdfJointXi(fakeClient().client, page));
+    expect(jointXiOf(m).current).toBe(true);
+    const reset = withReset(m, m.params.filter((p) => Object.is(p.value, p.initialValue)).map((p) => p.id));
+    expect(reset.params.map((p) => p.value)).toEqual(m.params.map((p) => p.value));
+    expect(reset.result).toBeNull();
+    // One state: the two-step reading is blocked, so the joint row is not current and the report leaves it out.
+    expect(twoPhaseXiOf(reset).blocked).toMatch(/Refine the average model/);
+    expect(jointXiOf(reset).current).toBe(false);
+    expect(reportInputOf(reset).twoPhaseXi!.joint).toBeUndefined();
+    for (const text of [reportHtml(reportInputOf(reset)), reportMarkdown(reportInputOf(reset))]) expect(text).not.toMatch(/Joint: /);
+    // The same fit back on the same rows: the result describes the page again.
+    expect(jointXiOf({ ...reset, result: m.result }).current).toBe(true);
   });
 });

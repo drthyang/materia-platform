@@ -1694,7 +1694,7 @@ const sameChoice = (a: XiLocalChoice, b: XiLocalChoice): boolean =>
 /** The joint fit as the ξ view shows it: the last result, whether it still describes the page, and why a new one cannot run. */
 export interface JointXiView {
   readonly run: PdfJointXi | null;
-  /** The last result was made on the page as it is: the same local model (its values, free rows and window), range, rows, free flags and hold/free. */
+  /** The last result was made on the page as it is: the same local model (its values, free rows and window), range, rows, free flags and hold/free, with the last fit it started from still standing. */
   readonly current: boolean;
   /** Why "Refine jointly" cannot run now, or null. */
   readonly blocked: string | null;
@@ -1707,7 +1707,8 @@ export function jointXiOf(m: PdfPageModel, two: TwoPhaseXiView = twoPhaseXiOf(m)
   const run = m.jointXi;
   const lm = localModelOf(m);
   const range = boxcarRangeOf(m);
-  const current = run !== null && lm !== null
+  // The two-step reading it starts from must stand too (the last fit cleared, by a Reset say, blocks it): one state for both rows.
+  const current = run !== null && lm !== null && two.blocked === null
     && sameChoice(run.local, lm.choice)
     && run.localRows === jointRowsOf(m)
     && run.range.min === range.min && run.range.max === range.max
