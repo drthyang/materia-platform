@@ -28,3 +28,14 @@ export function jointUncertainty(f: JointTwoPhaseFit): JointUncertainty {
     esd !== null && iv && finite(iv.lo) && finite(iv.hi) && iv.lo <= iv.hi ? { lo: iv.lo, hi: iv.hi } : null;
   return { determined, esd, interval: range(f.interval), interval95: range(f.interval95) };
 }
+
+/**
+ * A joint fit's warnings as the page and the report list them: each once, in
+ * the order given (ξ's first), with the form it came from ("ξ: " or "d: ")
+ * when only one form gave it.
+ */
+export function jointWarningLines(exp: { readonly warnings?: readonly string[] | null } | null | undefined, sphere: { readonly warnings?: readonly string[] | null } | null | undefined): string[] {
+  const ofExp = exp?.warnings ?? [];
+  const ofSphere = sphere?.warnings ?? [];
+  return [...new Set([...ofExp, ...ofSphere])].map((w) => (ofExp.includes(w) && ofSphere.includes(w) ? w : `${ofExp.includes(w) ? "ξ" : "d"}: ${w}`));
+}

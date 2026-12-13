@@ -59,7 +59,7 @@ import { decayFloorAt, expDecayAt, xiMethodOf, xiStepOf, type XiView } from "@/c
 import { crossover } from "@/core/workflow/pdfTwoPhaseXi";
 import type { BoxcarStartRow, JointXiView, LocalBox, TwoPhaseXiView } from "@/app/pdfPage";
 import type { PdfJointXi } from "@/core/project/types";
-import { jointUncertainty } from "@/core/workflow/pdfTwoPhaseJointReading";
+import { jointUncertainty, jointWarningLines } from "@/core/workflow/pdfTwoPhaseJointReading";
 import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
 import { clientToSvgUser, nearestPointIndex } from "@/visualization/hitTest";
 import { linearScale } from "@/visualization/scale";
@@ -1315,12 +1315,7 @@ function JointReadout({ run, current }: { run: PdfJointXi; current: boolean }): 
   const { exp, sphere } = run;
   const v = (x: number | null): string => (x !== null && Number.isFinite(x) ? String(+x.toPrecision(3)) : "–");
   const notConverged = [exp, sphere].some((f) => f && f.status !== "converged");
-  const of = (f: PdfJointXi["exp"]): readonly string[] => f?.warnings ?? [];
-  const warnings = [...new Set([...of(exp), ...of(sphere)])].map((w) => {
-    const inExp = of(exp).includes(w);
-    const inSphere = of(sphere).includes(w);
-    return inExp && inSphere ? w : `${inExp ? "ξ" : "d"}: ${w}`;
-  });
+  const warnings = jointWarningLines(exp, sphere);
   const esdTitle = (sym: string, f: NonNullable<PdfJointXi["exp"]>): string => {
     const u = jointUncertainty(f);
     if (!u.determined) return `${sym} = ${v(f.length)} Å: the data do not determine it where the fit ended, so it has no esd or interval (see the warnings).`;

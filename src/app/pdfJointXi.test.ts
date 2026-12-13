@@ -550,4 +550,18 @@ describe("second review (Claude, 5f996ba2)", () => {
     const { localWindow: _w, ...noWindow } = fitted.jointXi!.basis;
     expect(jointXiOf({ ...fitted, jointXi: { ...fitted.jointXi!, basis: noWindow } }).current).toBe(false);
   });
+
+  it("4: the report says which form gave each joint warning, as the page and the CSV do", async () => {
+    const { page } = withMatchingStructure();
+    const out = await pdfJointXi(fakeClient().client, page);
+    const both = "No Qmax is known for these data.";
+    const exp = { ...out.joint.exp!, warnings: ["a = 15.0, above 1.5. Read ξ with care.", both] };
+    const sphere = { ...out.joint.sphere!, warnings: ["a = 4.26, above 1.5. Read ξ with care.", both] };
+    const m = withJointXi(withCorrelationLength(page), { ...out, joint: { ...out.joint, exp, sphere } });
+    expect(reportInputOf(m).twoPhaseXi!.joint!.warnings).toEqual(["ξ: a = 15.0, above 1.5. Read ξ with care.", both, "d: a = 4.26, above 1.5. Read ξ with care."]);
+    for (const text of [reportHtml(reportInputOf(m)), reportMarkdown(reportInputOf(m))]) {
+      expect(text).toMatch(/ξ: a = 15\.0, above 1\.5\. Read ξ with care\. No Qmax is known for these data\. d: a = 4\.26, above 1\.5/);
+      expect(text.match(/No Qmax is known/g)).toHaveLength(1);
+    }
+  });
 });

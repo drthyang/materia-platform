@@ -52,7 +52,7 @@ import type { ReportCorrelationLength, ReportInput, ReportModes, ReportTwoPhaseX
 import { correlationLengthOfFit, freeInstrumentCautions, qbroadRowOf, qdampRowOf, withDataSigma, xiMethodOf, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
 import { SHARED_KINDS, localModelParameters, twoPhaseCorrelationLength, type TwoPhaseEstimate } from "@/core/workflow/pdfTwoPhaseXi";
 import { localStructureParameters, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
-import { jointUncertainty } from "@/core/workflow/pdfTwoPhaseJointReading";
+import { jointUncertainty, jointWarningLines } from "@/core/workflow/pdfTwoPhaseJointReading";
 import { groupOfOperations, pdfReportInput, withEsds, type MagneticExploration } from "@/app/reportInputs";
 import { pdfguiBundle } from "@/core/export/pdfBundle";
 import { APP_VERSION } from "@/app/constants";
@@ -1807,7 +1807,7 @@ function reportTwoPhaseOf(m: PdfPageModel): ReportTwoPhaseXi | null {
     intervalNote: e?.intervalNote ?? "",
     ...(view.source === "structure" && view.localStructure ? { localStructure: view.localStructure.name, localStructureFitted: view.localStructure.window !== null } : {}),
     ...(joint.run && joint.current
-      ? { joint: { localRows: joint.run.localRows, exp: jointRow(joint.run.exp), sphere: jointRow(joint.run.sphere), warnings: [...(joint.run.exp?.warnings ?? []), ...(joint.run.sphere?.warnings ?? [])] } }
+      ? { joint: { localRows: joint.run.localRows, exp: jointRow(joint.run.exp), sphere: jointRow(joint.run.sphere), warnings: jointWarningLines(joint.run.exp, joint.run.sphere) } }
       : {}),
   };
 }
