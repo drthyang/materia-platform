@@ -564,4 +564,20 @@ describe("second review (Claude, 5f996ba2)", () => {
       expect(text.match(/No Qmax is known/g)).toHaveLength(1);
     }
   });
+
+  it("5: the Markdown report folds line breaks in a stored warning or name, so the note stays one paragraph", async () => {
+    const { page } = withMatchingStructure();
+    const named = { ...page, localStructure: { ...page.localStructure!, name: "LOCAL\n\n# heading" } };
+    const out = await pdfJointXi(fakeClient().client, named);
+    const exp = { ...out.joint.exp!, warnings: ["first line\r\n\r\nsecond line\u2028third"] };
+    const m = withJointXi(withCorrelationLength(named), { ...out, joint: { ...out.joint, exp } });
+    const md = reportMarkdown(reportInputOf(m));
+    expect(md).toMatch(/ξ: first line second line third/);
+    expect(md).toMatch(/LOCAL \\# heading/);
+    // The section: its heading, the two lines and one note, each its own paragraph and the note one emphasis.
+    const section = md.slice(md.indexOf("**Correlation length of the local structure**")).split("\n\n").slice(0, 4);
+    expect(section[1]).toMatch(/^Two-step: /);
+    expect(section[2]).toMatch(/^Joint: /);
+    expect(section[3]).toMatch(/^\*[^\n]*third[^\n]*\*$/);
+  });
 });
