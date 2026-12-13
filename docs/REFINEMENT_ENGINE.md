@@ -287,6 +287,16 @@ result also carries diagnostics:
   settled. Dividing by the esd, not by |p_j|, keeps it meaningful for
   parameters that refine near 0, such as position offsets. It is 0 for an exact
   fit (wR < 1e-6), whose esds are round-off.
+- `largeAtomMoves`: the accepted cycles that moved an atom by more than 0.5 Å
+  (`ATOM_MOVE_WARNING`), each with the atom that moved farthest, its
+  displacement and the cycle. Absent when no cycle did. The displacement is
+  Cartesian, between the atom's positions before and after the cycle, with
+  lattice translations removed, in the cell after the cycle. Coordinates, mode
+  amplitudes and riding groups all count. The engine does not know what an atom
+  is: each structural problem hands it the reading (`RefinementProblem.atomMove`,
+  `core/workflow/atomMove.ts`), and it is a warning only. No step, status or
+  number of a fit depends on it. A staged refinement's final result lists the
+  moves of every accepted stage, each with its stage.
 
 The χ² test alone bounds the last shift/esd only by about
 √(`convergenceTolerance`·N). So a long pattern can stop with a parameter still
