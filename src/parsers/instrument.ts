@@ -327,22 +327,52 @@ function parseGsasPrmBanks(text: string): { banks: InstrumentBank[]; unread: Unr
   if (banks.length > 0) return { banks, unread };
   if (unread.length > 0) throw new Error(`GSAS .prm: ${unread.map((u) => `bank ${u.bank} not read: ${u.reason}`).join("; ")}`);
   // No ICONS record in GSAS's columns (a hand-edited file): its first ICONS line's difC, difA, Zero, as before; no bank number.
-  const line = text.split(/\r\n|\r|\n/).find((l) => /^INS\b/.test(l) && l.includes("ICONS"));
+  const line = prmLines(text).find((l) => /^INS\b/.test(l) && l.includes("ICONS"));
   const icons = prmCalibration(line ? line.slice(line.indexOf("ICONS") + 5) : undefined);
   if ("fault" in icons) throw new Error(`GSAS .prm: ${icons.fault}`);
   return { banks: [{ bank: null, parameters: { kind: "tof", ...icons.calibration }, format: "prm", extras: {}, texts: new Map() }], unread: [] };
 }
 
 /**
- * The records of a classic GSAS file as GSAS-II reads them
- * (`GSASIIscriptable.load_iprms`, `GSASIIdataGUI.ReadPowderIparm`): the first
- * twelve characters of a line are its key, the rest its value; a key that
- * comes twice keeps its last value; lines starting with `#` and lines that are
- * not `INS` records are skipped.
+ * The lines of a classic GSAS time-of-flight file that are read, as GSAS-II's
+ * scripting reader takes them. MATERIA follows `GSASIIscriptable.load_iprms`
+ * (v5.11.0) here, line for line:
+ *
+ *     for line in fp:
+ *         if '#' in line:
+ *             continue
+ *         Iparm[line[:12]] = line[12:-1]
+ *
+ * - A line with a `#` ANYWHERE in it is skipped whole, not only a line that
+ *   starts with one. (GSAS-II's window reader, ReadPowderIparm, skips only a
+ *   leading `#`; the scripting reader is the one followed.)
+ * - `line[12:-1]` drops the line's last character, which is its newline. A
+ *   file with NO final newline therefore loses the last character of its last
+ *   line's value: `Zero 2.917` at the end of such a file is read as 2.91.
+ *   This is a deliberate match to GSAS-II (the owner's decision, 2026-12-12),
+ *   so that the page reads from a file exactly what GSAS-II reads from it; it
+ *   is not an oversight. What the cut leaves is read like any other value: a
+ *   value it makes unreadable (`1E+`, a missing third value) is refused with
+ *   its record named, never completed.
+ */
+function prmLines(text: string): string[] {
+  const lines = text.split(/\r\n|\r|\n/);
+  const noFinalNewline = text !== "" && !/[\r\n]$/.test(text);
+  return lines.flatMap((line, i) => {
+    if (line.includes("#")) return [];
+    return [noFinalNewline && i === lines.length - 1 ? line.slice(0, Math.max(12, line.length - 1)) : line];
+  });
+}
+
+/**
+ * The records of a classic GSAS file as GSAS-II's scripting reader reads them
+ * (prmLines): the first twelve characters of a line are its key, the rest its
+ * value; a key that comes twice keeps its last value; lines that are not `INS`
+ * records are skipped.
  */
 function prmRecords(text: string): Map<string, string> {
   const records = new Map<string, string>();
-  for (const line of text.split(/\r\n|\r|\n/)) {
+  for (const line of prmLines(text)) {
     if (!line.startsWith("INS")) continue;
     records.set(line.slice(0, 12), line.slice(12));
   }
@@ -451,6 +481,28 @@ const GSAS2_PRM_TOF_TERMS: Readonly<Record<number, Readonly<Partial<Record<PrmTo
   5: { alpha: [1, 0], beta0: [1, 1], beta1: [1, 2], sig1: [2, 0], sig2: [2, 1] },
 };
 
+/**
+ * Function 2 (Ikeda–Carpenter) under the OLDER `PRCF` header, as GSAS-II's
+ * scripting reader takes it (`GSASIIfiles.SetPowderInstParms`, v5.11.0, lines
+ * 323–327):
+ *
+ *     elif abs(pfType) == 2:
+ *         print('''***WARNING gsas profile function #2 does not give valid GSAS-II diffractometer/profile coefficients ***
+ *         you should request GSAS-II instparm file from Instrument responsible''')
+ *         data.extend([sfloat(s[1]),0.0,1./sfloat(s[3])]) #alpha, beta-0, beta-1
+ *         data.extend([0.0,0.0,sfloat(s[1]),0.0,0.0,0.0,0.0,0.0,azm])    #beta-q, sig-0, sig-1, sig-2, sig-q, X, Y, Z
+ *
+ * with `s` the first row (`PRCF 1`): alpha and sig-1 are both its second value
+ * (alp-1), and beta-1 is ONE OVER its fourth (switch); beta-0 and sig-2 are 0.
+ * The page follows this reading exactly (the owner's decision, 2026-12-12) and
+ * shows GSAS-II's warning with it. Under a `PRCF1` header GSAS-II takes no
+ * profile term from function 2, and neither does the page.
+ */
+const GSAS2_PRM_F2_OLDER_TERMS: Readonly<Partial<Record<PrmTofTerm, readonly [1 | 2, number]>>> = { alpha: [1, 1], beta1: [1, 3], sig1: [1, 1] };
+
+/** GSAS-II's warning for function 2 under the older header, in its own words (its two lines joined by a semicolon). */
+export const GSAS2_FUNCTION_2_WARNING = "gsas profile function #2 does not give valid GSAS-II diffractometer/profile coefficients; you should request GSAS-II instparm file from Instrument responsible";
+
 const PRM_TERM_KEY: Readonly<Record<PrmTofTerm, string>> = { alpha: "alpha", beta0: "beta-0", beta1: "beta-1", sig1: "sig-1", sig2: "sig-2" };
 
 /**
@@ -540,7 +592,9 @@ function parseGsasPrmTofBank(records: ReadonlyMap<string, string>, n: number): I
   } else if (rows.length > 0) {
     profileFault = `${rowName(1)} has no header record ${headName} before it, which gives the profile function`;
   }
-  const map = fn !== undefined ? GSAS2_PRM_TOF_TERMS[Math.abs(fn)] : undefined;
+  // Function 2 gives terms only under the older header (GSAS2_PRM_F2_OLDER_TERMS).
+  const f2Older = fn !== undefined && Math.abs(fn) === 2 && older;
+  const map = fn === undefined ? undefined : f2Older ? GSAS2_PRM_F2_OLDER_TERMS : GSAS2_PRM_TOF_TERMS[Math.abs(fn)];
   const count = rows.reduce((sum, r) => sum + r.length, 0);
   /** The GSAS name of the coefficient at a place of a row: four to a row. */
   const nameAt = (row: number, place: number): string => gsasCoefficientName(Math.abs(fn ?? 0), (row - 1) * 4 + place, count);
@@ -559,6 +613,13 @@ function parseGsasPrmTofBank(records: ReadonlyMap<string, string>, n: number): I
       if (profileFault !== undefined) break;
       taken.add(`${row}:${place}`);
     }
+  }
+  // Function 2's beta-1 is one over the value read (switch): a value the reader forms, checked like one it reads.
+  if (f2Older && profileFault === undefined && terms.beta1 !== undefined) {
+    const inverse = 1 / terms.beta1;
+    // beta-0 is GSAS-II's own 0.0 in this reading (not a value of the file): the decay is beta-1/d⁴ alone.
+    if (Number.isFinite(inverse)) { terms.beta1 = inverse; terms.beta0 = 0; }
+    else profileFault = `${rowName(1)} ${nameAt(1, 3)} is ${rows[0]![3]}, and GSAS function 2's beta-1 is taken as 1 over it, which is not a finite number`;
   }
   const profile = map !== undefined && profileFault === undefined;
   // What the profile does not take, by name; a value that is not a number is named in notRead instead.
@@ -614,6 +675,7 @@ function parseGsasPrmTofBank(records: ReadonlyMap<string, string>, n: number): I
       ...(fn !== undefined && fn < 0 ? { pdabc: true as const } : {}),
       ...(ityp === 1 || ityp === 2 || ityp === 4 ? { incidentSpectrum: ityp } : {}),
       ...(otherSets > 0 ? { otherProfileSets: otherSets } : {}),
+      ...(profile && f2Older ? { gsasWarning: GSAS2_FUNCTION_2_WARNING } : {}),
       ...(profileFault !== undefined ? { gsasProfileNotRead: profileFault } : {}),
       ...(notRead.length > 0 ? { gsasNotRead: notRead } : {}),
     },
@@ -852,6 +914,13 @@ export interface InstrumentFileExtras {
   readonly incidentSpectrum?: number;
   /** A classic GSAS `.prm` (TOF): how many profile sets follow the first (PRCF2 …); not read. */
   readonly otherProfileSets?: number;
+  /**
+   * A classic GSAS `.prm` (TOF): GSAS-II's own warning on the profile it
+   * reads from this bank (function 2 under the older `PRCF` header: the terms
+   * are read as GSAS-II reads them, and GSAS-II says they are not valid
+   * profile coefficients). In GSAS-II's words.
+   */
+  readonly gsasWarning?: string;
   /**
    * A classic GSAS `.prm` (TOF): why the bank's first profile set gave no
    * profile, as a phrase that starts with the record (`PRCF11 has 2 values,

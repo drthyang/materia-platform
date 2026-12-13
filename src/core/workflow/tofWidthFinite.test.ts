@@ -34,7 +34,7 @@ const prm = (prcf12: string, prcf11 = "1 .02 .003 0"): string => [
   "INS  1PRCF1   3 8",
   `INS  1PRCF11  ${prcf11}`,
   `INS  1PRCF12  ${prcf12}`,
-].join("\n");
+].join("\n") + "\n";
 
 /** A pattern over d = dLo … dHi on the instrument, and the model applied at the page's starting rows. */
 function pageOn(inst: InstrumentParameters, dLo = 0.6, dHi = 3) {

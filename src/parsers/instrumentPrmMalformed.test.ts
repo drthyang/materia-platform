@@ -41,7 +41,7 @@ function prm(o: { icons?: string; prcf1?: string | null; prcf11?: string | null;
     ...line("INS  1PRCF11  ", o.prcf11, "1 .02 .003 0"),
     ...line("INS  1PRCF12  ", o.prcf12, "100 2 0 0"),
     ...(o.extra ?? []),
-  ].join("\n");
+  ].join("\n") + "\n";
 }
 
 /** Every number a file's banks hold: the parameters, and the extras that reach an export or a note. */
@@ -76,8 +76,9 @@ describe("the well-formed file of these tests", () => {
 describe("the well-formed fixtures GSAS-II's reading is checked on", () => {
   it("are read whole: no bank unread, no profile or value not read", () => {
     const dir = "scripts/tof-profile/fixtures/gsas-prm";
-    const names = readdirSync(dir).filter((n) => n.endsWith(".prm"));
-    expect(names.length).toBe(13);
+    // All but the two made to be refused (instrumentPrmLoadIprms.test.ts): a cut last line, a function 2 with switch = 0.
+    const names = readdirSync(dir).filter((n) => n.endsWith(".prm") && n !== "no_final_newline_cut.prm" && n !== "f2_old_zero_switch.prm");
+    expect(names.length).toBe(15);
     for (const name of names) {
       const file = parseInstrumentFile(readFileSync(`${dir}/${name}`, "utf8"));
       expect(file.unread, name).toBeUndefined();
@@ -131,7 +132,7 @@ describe("finding 1: a calibration value that is not a finite number never leave
   }, T);
 
   it("an ICONS record out of GSAS's columns (no bank number): the same checks", () => {
-    const off = (icons: string): string => ["INS   BANK      1", "INS   HTYPE   PNTR", `INS  1  ICONS   ${icons}`].join("\n");
+    const off = (icons: string): string => ["INS   BANK      1", "INS   HTYPE   PNTR", `INS  1  ICONS   ${icons}`].join("\n") + "\n";
     expect(only(off("22585.74      3.915      -1.200")).parameters).toEqual({ kind: "tof", difC: 22585.74, difA: 3.915, zero: -1.2 });
     expect(() => parseInstrumentFile(off("22585.74 3.915 1D+0"))).toThrow('GSAS .prm: ICONS Zero "1D+0" has a Fortran D exponent, which is not read (write 1E+0)');
     expect(() => parseInstrumentFile(off("22585.74 1e309 0"))).toThrow('GSAS .prm: ICONS difA "1e309" is not a finite number');
@@ -204,7 +205,7 @@ describe("finding 2: an incomplete profile set gives no profile, and nothing say
   }, T);
 
   it("the older layout (PRCF, PRCF 1, PRCF 2) the same, with its own record names", () => {
-    const older = (row1: string): string => ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS  1BNKPAR  3 150", "INS  1PRCF    3 8", `INS  1PRCF 1  ${row1}`, "INS  1PRCF 2  100 2 0 0"].join("\n");
+    const older = (row1: string): string => ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS  1BNKPAR  3 150", "INS  1PRCF    3 8", `INS  1PRCF 1  ${row1}`, "INS  1PRCF 2  100 2 0 0"].join("\n") + "\n";
     expect(only(older("1 .02 .003 0")).parameters).toMatchObject({ alpha: 1, beta1: 0.003, profileProgram: "gsas" });
     const b = only(older("1 .02"));
     expect(b.parameters).toEqual(CALIBRATION);
@@ -213,7 +214,7 @@ describe("finding 2: an incomplete profile set gives no profile, and nothing say
 });
 
 describe("finding 3: a bank that cannot be read is named, never dropped in silence", () => {
-  const two = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS  2 ICONS  2D+4 0 0"].join("\n");
+  const two = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS  2 ICONS  2D+4 0 0"].join("\n") + "\n";
   const REASON = 'ICONS difC "2D+4" has a Fortran D exponent, which is not read (write 2E+4)';
 
   it("the other bank is read, and the file says which bank was not and why", () => {
@@ -258,7 +259,7 @@ describe("finding 3: a bank that cannot be read is named, never dropped in silen
   }, T);
 
   it("three banks, the middle one unreadable: the chooser offers the two that were read", () => {
-    const three = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS  2 ICONS  6000 0", "INS  3 ICONS  9000 1.5 -2"].join("\n");
+    const three = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS  2 ICONS  6000 0", "INS  3 ICONS  9000 1.5 -2"].join("\n") + "\n";
     const file = parseInstrumentFile(three);
     expect(instrumentBankOptions(file)!.map((o) => o.bank)).toEqual([1, 3]);
     expect(file.unread).toEqual([{ bank: 2, record: "ICONS", reason: "ICONS has 2 values where difC, difA and Zero are expected" }]);
@@ -266,7 +267,7 @@ describe("finding 3: a bank that cannot be read is named, never dropped in silen
   }, T);
 
   it("a bank with records and no ICONS among them is not read, and said so", () => {
-    const noIcons = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS  2BNKPAR  3 150", "INS  2PRCF1   3 8", "INS  2PRCF11  1 .02 .003 0", "INS  2PRCF12  100 2 0 0"].join("\n");
+    const noIcons = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS  2BNKPAR  3 150", "INS  2PRCF1   3 8", "INS  2PRCF11  1 .02 .003 0", "INS  2PRCF12  100 2 0 0"].join("\n") + "\n";
     const file = parseInstrumentFile(noIcons);
     expect(file.banks.map((b) => b.bank)).toEqual([1]);
     expect(file.unread).toEqual([{ bank: 2, record: "ICONS", reason: "ICONS is missing (the bank has BNKPAR, PRCF1, PRCF11, PRCF12)" }]);
@@ -274,7 +275,7 @@ describe("finding 3: a bank that cannot be read is named, never dropped in silen
   }, T);
 
   it("no bank that can be read: the file is refused, with every bank's reason", () => {
-    const none = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 x", "INS  2 ICONS  2D+4 0 0"].join("\n");
+    const none = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 x", "INS  2 ICONS  2D+4 0 0"].join("\n") + "\n";
     expect(() => parseInstrumentFile(none)).toThrow(`GSAS .prm: bank 1 not read: ICONS Zero "x" is not a number; bank 2 not read: ${REASON}`);
   }, T);
 });
@@ -352,11 +353,11 @@ describe("a bank number written with a leading zero is the same bank", () => {
     expect(file.banks[0]!.extras).toEqual(only(prm()).extras);
     expect(file.banks[0]!.texts.get("ICONS")).toBe("20000 0 0");
     // The calibration alone, as the reader before this one took it.
-    expect(only(["INS   HTYPE   PNTR", "INS 01 ICONS  20000 0 0"].join("\n")).parameters).toEqual({ kind: "tof", difC: 20000, difA: 0, zero: 0 });
+    expect(only(["INS   HTYPE   PNTR", "INS 01 ICONS  20000 0 0"].join("\n") + "\n").parameters).toEqual({ kind: "tof", difC: 20000, difA: 0, zero: 0 });
   }, T);
 
   it("both spellings in one file are one bank (the last of a record given twice stands), beside a second bank", () => {
-    const mixed = ["INS   HTYPE   PNTR", "INS 01 ICONS  20000 0 0", "INS  1BNKPAR  3 150", "INS  1 ICONS  20500 0 0", "INS 02 ICONS  6000 1 -2"].join("\n");
+    const mixed = ["INS   HTYPE   PNTR", "INS 01 ICONS  20000 0 0", "INS  1BNKPAR  3 150", "INS  1 ICONS  20500 0 0", "INS 02 ICONS  6000 1 -2"].join("\n") + "\n";
     const file = parseInstrumentFile(mixed);
     expect(file.unread).toBeUndefined();
     expect(file.banks.map((b) => [b.bank, b.parameters.kind === "tof" && b.parameters.difC, b.extras.twoTheta])).toEqual([[1, 20500, 150], [2, 6000, undefined]]);
@@ -366,7 +367,7 @@ describe("a bank number written with a leading zero is the same bank", () => {
 
 describe("the other readers are as they were", () => {
   it("a constant-wavelength .prm, a GSAS-II .instprm and a FullProf .irf have no unread bank", () => {
-    const cw = ["INS   BANK      1", "INS   HTYPE   PXCR", "INS  1 ICONS  1.540500  1.544300       0.0         0       0.7    0       0.5   ", "INS  1PRCF1     3    8      0.01", "INS  1PRCF11   2.0   -2.0   5.0   0.1", "INS  1PRCF12   2.0   3.0   0.01   0.01"].join("\n");
+    const cw = ["INS   BANK      1", "INS   HTYPE   PXCR", "INS  1 ICONS  1.540500  1.544300       0.0         0       0.7    0       0.5   ", "INS  1PRCF1     3    8      0.01", "INS  1PRCF11   2.0   -2.0   5.0   0.1", "INS  1PRCF12   2.0   3.0   0.01   0.01"].join("\n") + "\n";
     expect(parseInstrumentFile(cw).unread).toBeUndefined();
     expect(parseInstrumentFile("Type:PNT\ndifC:20000\nZero:0\n").unread).toBeUndefined();
     expect(parseInstrumentFile("NPROF 9\nD2TOF 20000 0 0\n").unread).toBeUndefined();

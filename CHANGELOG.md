@@ -12,8 +12,17 @@ release fixes bugs.
 - **Classic GSAS `.prm` time-of-flight files read as GSAS-II reads them.**
   Every bank, chosen as an `.instprm`'s; the profile of functions 1, 3, 4 and 5
   held and evaluated with GSAS-II's function; the bank's 2θ and flight path;
-  the coefficients GSAS-II does not take, function 2 (Ikeda–Carpenter) among
-  them, named as read and not used. A record that is incomplete or holds a
+  the coefficients GSAS-II does not take, function 2 (Ikeda–Carpenter) under
+  a `PRCF1` header among them, named as read and not used. The file is read
+  as GSAS-II's scripting reader (`load_iprms`, v5.11.0) reads it, on purpose
+  also where that is unusual: a line with a `#` anywhere in it is skipped
+  whole; a file with no final newline loses the last character of its last
+  line (a Zero of 2.917 there is read as 2.91, as GSAS-II reads it: end the
+  file with a newline); and function 2 under the older `PRCF` header gives
+  the three terms GSAS-II takes (alpha and sig-1 from alp-1, beta-1 as
+  1/switch), with GSAS-II's own warning that they are not valid profile
+  coefficients on the Instrument card, in `get_state`, the report and
+  `parse_instrument`. A record that is incomplete or holds a
   value that is not a plain number (a Fortran D exponent such as `1D+0` among
   them) is named with its bank and never completed with zeros: a bank whose
   ICONS record gives no difC, difA and Zero is not read ("Bank 2 not read: …"

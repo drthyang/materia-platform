@@ -52,6 +52,8 @@ const KEYS: readonly (readonly [string, string])[] = [
 /** The profile terms GSAS-II takes from the file, by function (the mapping above). */
 const TAKEN: Readonly<Record<number, readonly string[]>> = {
   1: ["alpha", "beta0", "beta1", "sig1", "sig2"],
+  // Under the older PRCF header only (GSASIIfiles.py:323–327): alpha and sig-1 from alp-1, beta-1 = 1/switch, and beta-0 GSAS-II's own 0.
+  2: ["alpha", "beta0", "beta1", "sig1"],
   3: ["alpha", "beta0", "beta1", "sig1", "sig2"],
   4: ["alpha", "beta0", "beta1", "sig1"],
   5: ["alpha", "beta0", "beta1", "sig1", "sig2"],
@@ -90,14 +92,14 @@ describe("classic GSAS .prm, time of flight: every key GSAS-II reads, with GSAS-
   it("covers functions 1, 3, 4, 5 and a tabulated one, in both PRCF layouts, and three banks of one file", () => {
     expect(cases.map((c) => `${c.file}|${c.bank}`)).toEqual([
       "f1_old_layout.prm|1", "f1_one_bank.prm|1", "f2_old_layout.prm|1", "f3_incident.prm|1", "f3_no_fpath.prm|1", "f3_old_layout.prm|1",
-      "f3_one_bank.prm|1", "f4_one_bank.prm|1", "f5_one_bank.prm|1", "fm3_table.prm|1", "three_banks.prm|1", "three_banks.prm|2", "three_banks.prm|3",
+      "f3_one_bank.prm|1", "f4_one_bank.prm|1", "f5_one_bank.prm|1", "fm3_table.prm|1", "hash_in_line.prm|1", "no_final_newline.prm|1",
+      "three_banks.prm|1", "three_banks.prm|2", "three_banks.prm|3",
     ]);
   }, T);
 
   for (const { file, bank, g } of Object.entries(G2.files).flatMap(([file, banks]) => Object.entries(banks).map(([bank, g]) => ({ file, bank: Number(bank), g })))) {
     if (!g.read || g.inst!.alpha === undefined) continue;
     const fn = Math.abs(functionOf(prm(file), bank));
-    if (fn === 2) continue; // function 2: below
     it(`${file}, bank ${bank} (function ${fn}): GSAS-II's values to 1e-12, and only the terms it takes from the file`, () => {
       const read = instrumentBank(parseInstrumentFile(prm(file)), bank)!;
       expect(read.bank).toBe(bank);
@@ -161,9 +163,10 @@ describe("classic GSAS .prm: what the profile does not take is read and named", 
   }, T);
 });
 
-describe("classic GSAS .prm: function 2 (Ikeda–Carpenter) is not a function of this page", () => {
+describe("classic GSAS .prm: function 2 (Ikeda–Carpenter) under a PRCF1 header is not a function of this page", () => {
   it("the calibration as GSAS-II reads it; no profile term, so the page's own profile starts from its seeds", () => {
-    for (const file of ["f2_one_bank.prm", "f2_old_layout.prm"]) {
+    // Under the older PRCF header GSAS-II takes three terms and warns: the loop above checks them (f2_old_layout.prm).
+    for (const file of ["f2_one_bank.prm"]) {
       const g = G2.files[file]!["1"]!;
       const b = parseInstrumentFile(prm(file)).banks[0]!;
       const p = b.parameters;
@@ -177,9 +180,10 @@ describe("classic GSAS .prm: function 2 (Ikeda–Carpenter) is not a function of
       expect(close(b.extras.twoTheta!, g.inst!["2-theta"] as number)).toBe(true);
       expect(close(b.extras.flightPath!, g.inst!.fltPath as number)).toBe(true);
     }
-    // GSAS-II: no profile keys with a PRCF1 header; with the older header it warns that function 2 gives no valid GSAS-II coefficients.
+    // GSAS-II: no profile keys with a PRCF1 header; with the older header it reads three and warns that function 2 gives no valid GSAS-II coefficients.
     expect(G2.files["f2_one_bank.prm"]!["1"]!.inst!.alpha).toBeUndefined();
     expect(G2.files["f2_old_layout.prm"]!["1"]!.warning).toContain("profile function #2");
+    expect(G2.files["f2_old_layout.prm"]!["1"]!.inst).toMatchObject({ alpha: 0.05, "beta-0": 0, "beta-1": 1 / 0.9, "sig-1": 0.05, "sig-2": 0 });
   }, T);
 
   it("the Instrument card names it as read and not used", () => {

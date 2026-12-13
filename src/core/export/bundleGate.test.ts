@@ -43,7 +43,7 @@ function bundle(target: (typeof TARGETS)[number], inst: InstrumentParameters, mo
 
 describe("final review, finding 1: no caller writes out instrument values the file beside them does not give", () => {
   // The review's file and the values an earlier reader took from it (ICONS without Zero).
-  const RAW = { name: "old.prm", text: "INS   HTYPE   PNTR\nINS  1 ICONS  20000 0" };
+  const RAW = { name: "old.prm", text: "INS   HTYPE   PNTR\nINS  1 ICONS  20000 0\n" };
   const HELD: InstrumentParameters = { kind: "tof", difC: 20000, difA: 0 };
   const REASON = "the file is not read (bank 1 not read: ICONS has 2 values where difC, difA and Zero are expected)";
 

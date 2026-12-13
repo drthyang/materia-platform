@@ -26,7 +26,7 @@ const TEXT = [
   "INS  1PRCF11  1 .02",
   "INS  1PRCF12  100 2 0 0",
   "INS  2 ICONS  2D+4 0 0",
-].join("\n");
+].join("\n") + "\n";
 const structure = parseCif((JSON.parse(readFileSync("src/testSupport/gsasPrmPattern.json", "utf8")) as { provenance: { structure: { cif: string } } }).provenance.structure.cif, "si");
 const pattern: PowderPattern = {
   id: "si", name: "si", xUnit: "tof", radiation: { kind: "neutron-tof" },

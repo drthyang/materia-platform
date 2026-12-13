@@ -4,7 +4,8 @@
   "gsas2": "GSAS-II v5.11.0 (tag 5849; checkout 46b3d7b 2026-11-14)",
   "call": "GSASIIscriptable.load_iprms(path, reader, bank) -> GSASIIfiles.SetPowderInstParms; bank=None for a one-bank file, else 1..N; the reader's powderentry[2] = 1, instdict = {}",
   "command": "PYTHONDONTWRITEBYTECODE=1 <GSAS-II env>/bin/python -I g2_reading_json.py scripts/tof-profile/fixtures/gsas-prm src/testSupport/gsasPrmReading.json (a scratch script kept outside the repository)",
-  "date": "2026-12-12"
+  "date": "2026-12-12",
+  "added": "2026-12-13, the same GSAS-II and call: f2_old_zero_switch.prm, hash_in_line.prm, no_final_newline.prm, no_final_newline_cut.prm (the files already here were read again and came out as they are here)"
  },
  "files": {
   "f1_old_layout.prm": {
@@ -90,6 +91,12 @@
     },
     "sampleAzimuth": 0.0,
     "warning": "***WARNING gsas profile function #2 does not give valid GSAS-II diffractometer/profile coefficients *** you should request GSAS-II instparm file from Instrument responsible"
+   }
+  },
+  "f2_old_zero_switch.prm": {
+   "1": {
+    "read": false,
+    "error": "ZeroDivisionError: float division by zero"
    }
   },
   "f2_one_bank.prm": {
@@ -334,6 +341,68 @@
      ]
     ],
     "sampleAzimuth": 0.0
+   }
+  },
+  "hash_in_line.prm": {
+   "1": {
+    "read": true,
+    "inst": {
+     "Type": "PNT",
+     "fltPath": 63.183,
+     "2-theta": 90.0,
+     "difC": 22585.8,
+     "difA": -2.5,
+     "difB": 0.0,
+     "Zero": -1.2,
+     "alpha": 1.21,
+     "beta-0": 0.0418,
+     "beta-1": 0.00573,
+     "beta-q": 0.0,
+     "sig-0": 0.0,
+     "sig-1": 162.3,
+     "sig-2": -3.9,
+     "sig-q": 0.0,
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0,
+     "Azimuth": 0.0,
+     "Bank": 1.0
+    },
+    "sampleAzimuth": 0.0
+   }
+  },
+  "no_final_newline.prm": {
+   "1": {
+    "read": true,
+    "inst": {
+     "Type": "PNT",
+     "fltPath": 63.183,
+     "2-theta": 90.0,
+     "difC": 22585.8,
+     "difA": -2.5,
+     "difB": 0.0,
+     "Zero": 2.91,
+     "alpha": 1.21,
+     "beta-0": 0.0418,
+     "beta-1": 0.00573,
+     "beta-q": 0.0,
+     "sig-0": 0.0,
+     "sig-1": 162.3,
+     "sig-2": -3.9,
+     "sig-q": 0.0,
+     "X": 0.0,
+     "Y": 0.0,
+     "Z": 0.0,
+     "Azimuth": 0.0,
+     "Bank": 1.0
+    },
+    "sampleAzimuth": 0.0
+   }
+  },
+  "no_final_newline_cut.prm": {
+   "1": {
+    "read": false,
+    "error": "IndexError: list index out of range"
    }
   },
   "three_banks.prm": {

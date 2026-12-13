@@ -192,11 +192,14 @@ export function parse_powder_data(args: { text: string; filename?: string; instr
  * classic GSAS `.prm` (parsers/instrument.ts): a bank that could not be read
  * is in `fileBanks.notRead` with the reason, not in `inFile`, and asking for
  * it is an error that gives the reason; what could not be read of the bank
- * returned (its profile set, another value) is in `notRead`.
+ * returned (its profile set, another value) is in `notRead`; GSAS-II's own
+ * warning on the profile it reads (function 2 under the older header) is in
+ * `warning`.
  */
 export function parse_instrument(args: { text: string; bank?: number }): InstrumentParameters & {
   readonly fileBanks?: { readonly read: number; readonly inFile: readonly number[]; readonly notRead?: readonly { readonly bank: number; readonly reason: string }[] };
   readonly notRead?: readonly string[];
+  readonly warning?: string;
 } {
   const parameters = parseInstrumentParameters(args.text, args.bank);
   const file = parseInstrumentFile(args.text);
@@ -207,7 +210,8 @@ export function parse_instrument(args: { text: string; bank?: number }): Instrum
     ...(bank.extras.gsasProfileNotRead !== undefined ? [`profile not read (the calibration alone is returned): ${bank.extras.gsasProfileNotRead}`] : []),
     ...(bank.extras.gsasNotRead ?? []),
   ];
-  const said = notRead.length > 0 ? { notRead } : {};
+  // GSAS-II's own warning on the profile it reads from this bank (function 2 under the older PRCF header).
+  const said = { ...(notRead.length > 0 ? { notRead } : {}), ...(bank.extras.gsasWarning !== undefined ? { warning: `GSAS-II warns: "${bank.extras.gsasWarning}". The profile terms are GSAS-II's reading of the file and are not a calibration of the peak shape.` } : {}) };
   if (read === null || inFile.length === 0) return { ...parameters, ...said };
   return { ...parameters, fileBanks: { read, inFile, ...(file.unread ? { notRead: file.unread.map((u) => ({ bank: u.bank, reason: u.reason })) } : {}) }, ...said };
 }

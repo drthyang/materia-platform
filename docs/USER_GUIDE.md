@@ -167,7 +167,13 @@ profile set, the card says "Bank N profile not read: …" and the bank is its
 calibration alone, with the page's own profile. When the bank that was not
 read is the bank of the data, no other bank is taken for it, however close its
 difC: every fit is off until you load a corrected file or start from another
-bank's parameters, as below.
+bank's parameters, as below. A `.prm` is read as GSAS-II's scripting reader
+reads it, deliberately so in three places: a line with a `#` anywhere in it is
+skipped; a file that does not end with a newline loses the last character of
+its last line (end the file with a newline); and GSAS profile function 2
+under the older `PRCF` header gives the three terms GSAS-II takes, with
+GSAS-II's warning on the card that they are not valid profile coefficients:
+ask for a GSAS-II `.instprm`.
 
 A project keeps the instrument values as they were read and the file's text.
 When a project made with an earlier version holds values from a `.prm` record

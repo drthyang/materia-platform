@@ -94,7 +94,7 @@ import { InfoBadge } from "@/app/ui/InfoBadge";
 import { WorkbenchPlot, type FitRangeSelection } from "@/app/ui/WorkbenchPlot";
 import { observedOnlyCurves, pageReflectionLimit, reflectionLimitSentence } from "@/app/reflectionLimit";
 import { ParameterPanel } from "@/app/ui/ParameterPanel";
-import { fileProfileCardNote, tofNegativeGammaNote, tofWidthCardNote } from "@/app/tofWidthNote";
+import { fileProfileCardNote, tofNegativeGammaNote, tofWidthCardNote, prmWarningLine } from "@/app/tofWidthNote";
 import { calNumber } from "@/app/calibrationText";
 import { MICROSTRAIN_TITLE_CW, MICROSTRAIN_TITLE_TOF } from "@/app/microstructureText";
 import { scoredWindow, shortDNote, shortDReading, tickDRanges } from "@/app/shortD";
@@ -1629,6 +1629,11 @@ export function PowderWorkbench({
         <div data-testid="instrument-profile" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.secondary }}>
           <span>{instProfile.line}</span>
           <InfoBadge width={340} text={instProfile.detail} />
+        </div>
+      )}
+      {instProfile && instBank?.extras.gsasWarning !== undefined && (
+        <div data-testid="instrument-gsas-warning" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.warnInk }}>
+          <span>{prmWarningLine(instBank.extras.gsasWarning)}</span>
         </div>
       )}
       {instGamma && (

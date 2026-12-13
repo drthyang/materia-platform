@@ -59,7 +59,7 @@ const reportOf = (p: PowderPage): string => JSON.stringify(powderReportInput({
 
 describe("re-check finding 1: a project saved from a file today's reader refuses", () => {
   // The review's file: ICONS without Zero. The reader before this one gave difC, difA and function 3's profile from it.
-  const TEXT = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0", "INS  1BNKPAR  3 150", "INS  1PRCF1   3 8", "INS  1PRCF11  1 .02 .003 0", "INS  1PRCF12  100 2 0 0"].join("\n");
+  const TEXT = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0", "INS  1BNKPAR  3 150", "INS  1PRCF1   3 8", "INS  1PRCF11  1 .02 .003 0", "INS  1PRCF12  100 2 0 0"].join("\n") + "\n";
   const AS_SAVED: InstrumentParameters = { kind: "tof", difC: 20000, difA: 0, alpha: 1, beta0: 0.02, beta1: 0.003, sig1: 100, sig2: 2, profileProgram: "gsas" };
   const REASON = "the file is not read (bank 1 not read: ICONS has 2 values where difC, difA and Zero are expected)";
   const old = (): PowderPage => reopened(openedPage(structure, AS_SAVED, pattern, { instrument: { name: "old.prm", text: TEXT }, data: DATA }));
@@ -123,14 +123,14 @@ describe("re-check finding 1: a project saved from a file today's reader refuses
   }, T);
 
   it("the other ways a saved value is no longer the file's: a cut profile row, a bank now unread, another calibration", () => {
-    const cut = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS  1PRCF1   3 8", "INS  1PRCF11  1 .02", "INS  1PRCF12  100 2 0 0"].join("\n");
+    const cut = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS  1PRCF1   3 8", "INS  1PRCF11  1 .02", "INS  1PRCF12  100 2 0 0"].join("\n") + "\n";
     // The reader before this one made a profile without beta-1 from the cut row.
     const savedCut: InstrumentParameters = { kind: "tof", difC: 20000, difA: 0, zero: 0, alpha: 1, beta0: 0.02, sig1: 100, sig2: 2, profileProgram: "gsas" };
     expect(savedInstrumentRejected({ name: "cut.prm", text: cut }, savedCut, true)!.reason)
       .toBe("the profile of bank 1 is not read (PRCF11 has 2 values, and GSAS function 3 takes bet-1 from the 3rd), and the values held include a profile read from it");
     // The calibration alone, saved from the same file (a version that read no profile from a .prm): nothing it holds is refused.
     expect(savedInstrumentRejected({ name: "cut.prm", text: cut }, { kind: "tof", difC: 20000, difA: 0, zero: 0 }, true)).toBeNull();
-    const two = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS  2 ICONS  21000 NaN 0"].join("\n");
+    const two = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS  2 ICONS  21000 NaN 0"].join("\n") + "\n";
     expect(savedInstrumentRejected({ name: "two.prm", text: two, bank: 2 }, { kind: "tof", difC: 21000, zero: 0 }, true)!.reason).toBe('its bank 2 is not read (ICONS difA "NaN" is not a number)');
     expect(savedInstrumentRejected({ name: "two.prm", text: two }, { kind: "tof", difC: 21000, zero: 0 }, true)!.reason)
       .toBe('no bank of it gives the calibration held (difC 21000, difA 0, Zero 0); not read: bank 2 (ICONS difA "NaN" is not a number)');
@@ -172,14 +172,14 @@ describe("a project saved from a well-formed instrument file reopens as before",
     expect(q.instrument).toEqual(instprm.instrument);
     expect(rejectedOn(q)).toBeNull();
     // A constant-wavelength .prm, and no instrument loaded.
-    const cw = ["INS   BANK      1", "INS   HTYPE   PXCR", "INS  1 ICONS  1.540500  1.544300       0.0         0       0.7    0       0.5   ", "INS  1PRCF1     3    8      0.01", "INS  1PRCF11   2.0   -2.0   5.0   0.1", "INS  1PRCF12   2.0   3.0   0.01   0.01"].join("\n");
+    const cw = ["INS   BANK      1", "INS   HTYPE   PXCR", "INS  1 ICONS  1.540500  1.544300       0.0         0       0.7    0       0.5   ", "INS  1PRCF1     3    8      0.01", "INS  1PRCF11   2.0   -2.0   5.0   0.1", "INS  1PRCF12   2.0   3.0   0.01   0.01"].join("\n") + "\n";
     expect(savedInstrumentRejected({ name: "cw.prm", text: cw }, parseInstrumentParameters(cw), true)).toBeNull();
-    expect(savedInstrumentRejected({ name: "old.prm", text: "INS   HTYPE   PNTR\nINS  1 ICONS  20000 0" }, { kind: "tof", difC: 20000 }, false)).toBeNull();
+    expect(savedInstrumentRejected({ name: "old.prm", text: "INS   HTYPE   PNTR\nINS  1 ICONS  20000 0\n" }, { kind: "tof", difC: 20000 }, false)).toBeNull();
   }, T);
 });
 
 describe("re-check finding 2: data on a bank the file has and could not read", () => {
-  const PRM = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS  2 ICONS  21000 NaN 0"].join("\n");
+  const PRM = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS  2 ICONS  21000 NaN 0"].join("\n") + "\n";
   const GSA = multiBankGsa([{ bank: 1, difC: 20000, start: 20000 }, { bank: 2, difC: 20100, start: 20000 }, { bank: 3, difC: 20100, start: 20000 }]);
   const mno = parseCif(readFileSync("examples/mcp/mno.cif", "utf8"));
   const page = (bank: number): PowderPage => withInstrumentFile(
@@ -244,7 +244,7 @@ describe("re-check finding 3: no number that is not finite reaches a bundle's fi
   };
 
   it("the review's file (FPATH1 and BNKPAR adding up to Infinity): the bundles are written, with no Infinity in them", () => {
-    const text = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS   FPATH1  1.7976931348623157e308", "INS  1BNKPAR  1.7976931348623157e308 150"].join("\n");
+    const text = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0 0", "INS   FPATH1  1.7976931348623157e308", "INS  1BNKPAR  1.7976931348623157e308 150"].join("\n") + "\n";
     const inst = parseInstrumentParameters(text);
     for (const program of ["gsas2", "fullprof"] as const) {
       const entries = bundle(program, inst, { name: "far.prm", text });
@@ -255,7 +255,7 @@ describe("re-check finding 3: no number that is not finite reaches a bundle's fi
   }, T);
 
   it("a reopened project's held values are not written out either: the bundle itself refuses them (core/export/bundleGate.test.ts)", () => {
-    const text = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0", "INS  1PRCF1   3 8", "INS  1PRCF11  1 .02 .003 0", "INS  1PRCF12  100 2 0 0"].join("\n");
+    const text = ["INS   HTYPE   PNTR", "INS  1 ICONS  20000 0", "INS  1PRCF1   3 8", "INS  1PRCF11  1 .02 .003 0", "INS  1PRCF12  100 2 0 0"].join("\n") + "\n";
     const saved: InstrumentParameters = { kind: "tof", difC: 20000, difA: 0, alpha: 1, beta0: 0.02, beta1: 0.003, sig1: 100, sig2: 2, profileProgram: "gsas" };
     for (const program of ["gsas2", "fullprof"] as const) {
       expect(() => bundle(program, saved, { name: "old.prm", text }), program).toThrow(/bundle: the instrument values are not what old\.prm gives as it is read now \(the file is not read \(bank 1 not read: ICONS has 2 values/);
