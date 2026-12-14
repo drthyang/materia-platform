@@ -119,6 +119,36 @@ release fixes bugs.
 
 ### Changed
 
+- **The Qmax termination takes its image term at every r (PDF, mPDF).** A
+  calculated G(r) is cut at the data's Qmax, as the data were. The exact cut
+  of an odd G(r) is G_t(r) = ∫₀^∞ G(r′)·[K(r − r′) − K(r + r′)] dr′ with
+  K(x) = sin(Qmax·x)/(π·x). The second term, the image of G(r) at negative r,
+  was subtracted only below 6·2π/Qmax (1.5 Å at Qmax 25 Å⁻¹). It is now
+  subtracted at every r (THY-130).
+  - **Every terminated G(r) moves a little, so fits and their Rw do too.**
+    The change is largest where strong Bragg peaks sit near Qmax: small
+    cells, stiff atoms, low temperature. On a synthetic B2 crystal with
+    reflections at 24.89 and 25.08 Å⁻¹ and Qmax 25 Å⁻¹, the model's rms
+    error against the exact cut over 1.5–60 Å falls from 1.4 × 10⁻² to
+    9.7 × 10⁻⁴ Å⁻² (G itself: 5.0).
+  - **The bundled GaTa₄Se₈ demo** opens at Rw 8.14 % (8.12 % before); its
+    snapshot is regenerated, every value within 0.16 esd of the old one.
+    Worked example 4 (`docs/AGENT_EXAMPLES.md`) ends at 8.36 % (8.33 %),
+    with δ1 = 1.769 (1.778).
+  - **A saved PDF project** reopens with an Rw a few hundredths of a point
+    from its stored result, until Refine is pressed. A fit of a sample with
+    strong reflections near Qmax can move more: refine it again before
+    quoting it.
+  - **The ξ benchmark's twin toy:** the two-phase ξ stays (9.13 → 9.14 Å at
+    ℓ = 10 Å), so its short reading does not come from this. The local
+    fraction a (1.64 → 1.52) and the misfit decay's ξ (9.85 → 11.49 Å) move.
+  - **Slower:** the termination costs twice the sums. A PDF Refine took 3–27 %
+    longer where measured.
+  - **Not changed:** the model is still computed to 6·2π/Qmax past the fit
+    window and from as far below it, so a short window or a single
+    Refine-per-box box keeps a smaller error of the same kind; and data on a
+    grid that is not on multiples of its step still get no image term.
+
 - **What each correlation length is, said where it is shown (PDF).** The
   Correlation length view's hover text, the report, the Agent's
   `correlation_length` and MCP's two ξ tools now define each length:

@@ -675,12 +675,21 @@ pairs to r_max + R,   R = 5·σ(r_max + R)  (at least 1 Å, at most r_max)
 ### Termination at Qmax
 
 ```
-G_t(r) = ∫ K(r − r′)·G(r′) dr′,        K(x) = sin(Qmax·x)/(π·x)
+G_t(r) = ∫₀^∞ G(r′)·[K(r − r′) − K(r + r′)] dr′,        K(x) = sin(Qmax·x)/(π·x)
 ```
 
-- Code: `core/pdf/termination.ts` `bandLimit`, `terminationMargin`.
+- The second term is the image of the odd G(r) at negative r. It is summed on
+  every row, on a grid aligned to r = 0 (r_k = k·h); on any other grid it is
+  left out.
+- The integral runs over the model grid: the fit window stretched by
+  `terminationMargin` (6·2π/Qmax) each way, never below r = 0. What lies
+  beyond that grid is not in the sum.
+- Code: `core/pdf/termination.ts` `bandLimit`, `bandLimitWindow`,
+  `terminationMargin`.
 - Units: Qmax in Å⁻¹; the grid step h in Å.
-- Test: `core/pdf/termination.test.ts`.
+- Test: `core/pdf/termination.test.ts` (independent: a damped sine's cut in
+  Q space), `core/workflow/pdfBandLimitExact.test.ts` (independent: an exact
+  sum over a curve carried to 250 Å, `scripts/pdf-termination`).
 
 ### S(Q) → G(r)
 
