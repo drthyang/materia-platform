@@ -142,10 +142,11 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
       // One factor on every d (a wrong λ or difC) first, from the pattern's own peaks: the Le Bail fit cannot follow it.
       const scale = scaleReading(s);
       // The fit runs on the page's own thread: past the limit it is stopped at its next evaluation, and no verdict is given.
-      const deadline = Date.now() + CELL_CHECK_TIME_LIMIT_MS;
+      // A monotonic clock: a wall-clock step (NTP, sleep) cannot end the check early or late.
+      const deadline = performance.now() + CELL_CHECK_TIME_LIMIT_MS;
       const runCellCheck = (): ReturnType<typeof check_cell_symmetry> =>
         check_cell_symmetry({
-        shouldStop: () => Date.now() > deadline,
+        shouldStop: () => performance.now() > deadline,
         structure: s.refinedPhases[0] ?? s.structure,
         pattern: s.pattern,
         ...(s.instrument ? { instrument: s.instrument } : {}),
