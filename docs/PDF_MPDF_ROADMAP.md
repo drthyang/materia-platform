@@ -238,8 +238,8 @@ validation gate.
 ### P3 — Advanced PDF 🚧
 
 **Done**
-- Qmax termination with grid extension and odd reflection near r = 0, applied
-  whenever the pattern carries Qmax.
+- Qmax termination with grid extension and the odd reflection (the image
+  term K(r + r′), on every row), applied whenever the pattern carries Qmax.
 - The `spdiameter` sphere envelope, element-pair partials, and `sratio`/`rcut`
   with a conflict warning.
 - Multi-phase G(r): per-phase scale, cell, atoms, δ and particle size, shared

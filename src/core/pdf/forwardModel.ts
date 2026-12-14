@@ -16,10 +16,12 @@
  * and near-neighbour sharpening σ_ij ← sratio·σ_ij for r_ij < rcut. The whole PDF
  * is damped by the Q-resolution envelope exp(−(r·Qdamp)²/2) and scaled by `scale`.
  *
- * NOT yet applied: the finite-Qmax sinc termination convolution (phase P3) — so
- * this reproduces peak positions, widths, and relative heights, but not the
- * between-peak termination ripple. `delta1`/`delta2` and `sratio`/`rcut` are two
- * mutually-exclusive correlated-motion models — do not use both.
+ * Not applied in this file: the finite-Qmax termination. `computeGofR` gives
+ * the unterminated curve (peak positions, widths and relative heights, no
+ * between-peak ripple); a fit band-limits it afterwards with
+ * `pdf/termination.ts`, called from `workflow/pdf.ts` and `workflow/mpdf.ts`.
+ * `delta1`/`delta2` and `sratio`/`rcut` are two mutually-exclusive
+ * correlated-motion models — do not use both.
  */
 
 import type { UnitCell } from "@/core/crystal/types";

@@ -46,12 +46,24 @@
  *    term becomes a cyclic convolution against K laid out forward at 0…n−1 and
  *    mirrored at N−d. That equals the linear sum only while the two halves do
  *    not collide, i.e. N ≥ 2n − 1.
- *  - **Odd reflection at r → 0.** G(r) is an odd function; for output points
- *    within the kernel's reach of the origin the convolution integral over
- *    r′ < 0 contributes −G(−r′). On a 0-aligned grid (r_k = k·h — every
- *    PDFgetX3/Mantid grid) this lands exactly on the kernel lattice and is
- *    included; on a non-aligned grid it is skipped (the bias is confined to
- *    r ≲ the margin, below any sensible fit window).
+ *  - **Odd reflection, on every row.** G(r) is an odd function, so the
+ *    convolution integral over r′ < 0 contributes the image −G(−r′):
+ *
+ *      G_t(r) = ∫₀^∞ G(r′)·[K(r − r′) − K(r + r′)] dr′     at every r.
+ *
+ *    The image term is not confined to low r. K falls only as 1/x, and for a
+ *    G with Bragg weight near Qmax the term stays in step with the kernel over
+ *    2π/|Qmax − Q_B|, tens of Å. Until THY-130 it was subtracted only on rows
+ *    below the margin (1.5 Å at Qmax 25); on the ξ benchmark's B2 toy that
+ *    left 1–3 × 10⁻² Å⁻² rms over 1.5–60 Å. On a 0-aligned grid (r_k = k·h —
+ *    every PDFgetX3/Mantid grid) r + r′ lands exactly on the kernel lattice
+ *    and the term is included; on a non-aligned grid it is still skipped, on
+ *    every row, and the curve carries that error.
+ *
+ * What the sum cannot see is G beyond the array: the caller's grid stops one
+ * margin past the window (and starts one margin below a window that begins
+ * above it), and the 1/x tail of everything outside is missing from both
+ * terms. `workflow/pdfBandLimitExact.test.ts` measures what that leaves.
  *
  * Sanity built into the math: at grid Nyquist (Qmax ≥ π/h) the sampled kernel
  * is exactly δ_k0 and the convolution is the identity — data reduced on the
@@ -143,15 +155,13 @@ function directRows(g: ArrayLike<number>, kernel: Float64Array, iStart: number, 
 }
 
 /**
- * The odd reflection G(−r) = −G(r), subtracted from rows [iStart, iEnd) of
- * `out` (row i at `out[i − iStart]`): it only reaches output points within the
- * kernel's significant range of the origin. The 1/x kernel tail makes a hard
- * cut arbitrary; summing the full row for the few affected points is cheap.
+ * The odd reflection G(−r) = −G(r): the image term Σ_j K[i + j + 2k0]·g[j],
+ * subtracted from rows [iStart, iEnd) of `out` (row i at `out[i − iStart]`).
+ * Every row takes it (THY-130), so it costs as many terms as the main sum.
  */
-function subtractReflection(g: ArrayLike<number>, kernel: Float64Array, k0: number, h: number, qmax: number, iStart: number, iEnd: number, out: Float64Array): void {
+function subtractReflection(g: ArrayLike<number>, kernel: Float64Array, k0: number, iStart: number, iEnd: number, out: Float64Array): void {
   const n = g.length;
-  const reach = Math.ceil(terminationMargin(qmax) / h);
-  const iMax = Math.min(n, Math.max(0, reach - k0), iEnd);
+  const iMax = Math.min(n, iEnd);
   for (let i = iStart; i < iMax; i++) {
     let acc = 0;
     for (let j = 0; j < n; j++) {
@@ -170,8 +180,8 @@ function subtractReflection(g: ArrayLike<number>, kernel: Float64Array, k0: numb
  *
  *   G_t(r_i) = Σ_j h·K(r_i − r_j)·G(r_j) − Σ_j h·K(r_i + r_j)·G(r_j),   K(x) = sin(Qmax·x)/(π·x)
  *
- * (the second sum is the odd reflection: on a 0-aligned grid only, and only
- * for the output points within the termination margin of the origin).
+ * (the second sum is the odd reflection: on every output point, on a
+ * 0-aligned grid only).
  * Symbols → code: G `g` (Å⁻²); r_i = r0 + i·h, r0 `r0`, h `h` (Å); Qmax
  * `qmax` (Å⁻¹); h·K(d·h) `kernel[d]` (dimensionless), with K(0) = Qmax/π.
  * Reference: the termination of the sine transform at Qmax (Farrow et al.,
@@ -218,7 +228,7 @@ export function bandLimit(
     directRows(g, kernel, 0, n, out);
   }
 
-  if (aligned) subtractReflection(g, kernel, k0, h, qmax, 0, n, out);
+  if (aligned) subtractReflection(g, kernel, k0, 0, n, out);
   return out;
 }
 
@@ -254,7 +264,7 @@ export function bandLimitWindow(
   const { k0, aligned } = latticeOf(r0, h);
   const kernel = sampledKernel(aligned ? 2 * n + 2 * k0 : n, h, qmax);
   directRows(g, kernel, offset, offset + length, out);
-  if (aligned) subtractReflection(g, kernel, k0, h, qmax, offset, offset + length, out);
+  if (aligned) subtractReflection(g, kernel, k0, offset, offset + length, out);
   return out;
 }
 
