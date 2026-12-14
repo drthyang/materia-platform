@@ -258,6 +258,21 @@ release fixes bugs.
 
 ### Fixed
 
+- **The two-phase correlation length's interval on clean data (PDF).** The
+  Δχ² = 1 and 3.84 crossings were read off the length search's log grid, whose
+  nodes sit 2.3 % apart, by straight-line interpolation. When the interval was
+  narrower than about one step, as on low-noise data, the 1σ interval came out
+  up to 3× too narrow (0.36× on the ξ benchmark at ξ = 20 Å, SNR 30). The
+  grid now only brackets each crossing, and the crossing is found on the
+  profile itself. ξ and d do not change. The interval's caption, MCP's
+  `fit_two_phase_correlation_length` description and the knowledge note now
+  say that the interval treats the residual, misfit included, as noise and
+  does not carry the models' bias, and what the ξ benchmark measured: with
+  both models right the interval held
+  the truth as often as it should, but an average model refined without the
+  local term pulled ξ well outside it
+  (`docs/reports/2026-12-11-xi-interval-crossing.md`).
+
 - **An image more than four cells away has a site-symmetry code its readers
   can use (THY-129).** A CIF's code "k_lmn" holds a translation of −5 … +4
   cells as one digit each. An atom listed cells away from its neighbour
