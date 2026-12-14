@@ -138,8 +138,10 @@ describe("the powder page's fits", () => {
       },
     };
     const out = await thoroughFit(capped, page);
-    expect(out.message).toBe(`${settled.message} The Le Bail pre-fit stalled (zero shift and asymmetry), stopped at the cap (cell).`);
-    expect(out.leBailUnfinished).toBe("The Le Bail pre-fit stalled (zero shift and asymmetry), stopped at the cap (cell).");
+    // Only the kept stage (here the zero-and-asymmetry stage, which lowered Rwp) speaks for the returned cell;
+    // the capped cell stage before it is not said.
+    expect(out.message).toBe(`${settled.message} The Le Bail pre-fit stalled (zero shift and asymmetry).`);
+    expect(out.leBailUnfinished).toBe("The Le Bail pre-fit stalled (zero shift and asymmetry).");
     expect(out.result.parameters).toEqual(settled.result.parameters);
   }, 240_000);
 });
