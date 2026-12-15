@@ -116,6 +116,8 @@ export function cellCheckReading(check: CellSymmetryCheck, o: { readonly loaded:
         : []),
   ];
   // A stage that stalled or stopped at its cap: said last, in one line. The verdict above is as the fit left it.
-  const unfinished = check.leBail.unfinished ? ` The Le Bail fit ${check.leBail.unfinished}: its cell and Rwp are those of a fit that did not converge.` : "";
+  // A stalled fit may settle if run on from where it stopped; a capped one is said as it is (THY-131, owner 12-15).
+  const again = check.leBail.unfinished?.startsWith("stalled") ? " Refine again from this cell." : "";
+  const unfinished = check.leBail.unfinished ? ` The Le Bail fit ${check.leBail.unfinished}: its cell and Rwp are those of a fit that did not converge.${again}` : "";
   return `${readings.length > 0 ? readings.join(" ") : "Every peak indexes and no forbidden reflection shows intensity: refine the structure."}${unfinished}`;
 }

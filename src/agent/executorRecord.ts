@@ -344,7 +344,7 @@ export function cellCheckSummary(out: CellCheckAnswer, parameters: readonly Refi
     const p = parameters.find((q) => q.id === id);
     return `${(p?.label ?? id).replace(/\s*\(.*\)$/, "")} ${v} ${p?.kind === "cellAngle" ? "°" : "Å"}`;
   });
-  const leBail = typeof out.leBail?.Rwp === "number" ? `; the Le Bail fit (every intensity free) reached Rwp ${out.leBail.Rwp.toFixed(2)} %${cell.length ? ` with ${cell.join(", ")}` : ""}${out.leBail.unfinished ? `, and ${out.leBail.unfinished}` : ""}` : "";
+  const leBail = typeof out.leBail?.Rwp === "number" ? `; the Le Bail fit (every intensity free) reached Rwp ${out.leBail.Rwp.toFixed(2)} %${cell.length ? ` with ${cell.join(", ")}` : ""}${out.leBail.unfinished ? `, and ${out.leBail.unfinished}${out.leBail.unfinished.startsWith("stalled") ? ": refine again from this cell" : ""}` : ""}` : "";
   return `${out.passed ? "every peak indexes; no absence flagged" : parts.join(", ")}${leBail}`;
 }
 

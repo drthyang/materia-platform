@@ -110,6 +110,7 @@ describe("the cell check shows a Le Bail stage that did not converge (THY-131)",
     expect(capped.leBail.unfinished).toBe(`stopped at the cap (${kept[0]!.name})`);
     expect(capped.passed).toBe(capped.everyPeakIndexes && capped.absencesConsistent);
     expect(read(capped)).toContain(` The Le Bail fit stopped at the cap (${kept[0]!.name}): its cell and Rwp are those of a fit that did not converge.`);
+    expect(read(capped)).not.toContain("Refine again from this cell");
     expect(cellCheckSummary({ passed: true, leBail: { Rwp: 12.3, unfinished: capped.leBail.unfinished! }, cellValues: {} }, [])).toBe(
       `every peak indexes; no absence flagged; the Le Bail fit (every intensity free) reached Rwp 12.30 %, and stopped at the cap (${kept[0]!.name})`);
   });
@@ -125,7 +126,10 @@ describe("the cell check shows a Le Bail stage that did not converge (THY-131)",
   it("stalled reads stalled", () => {
     const ok = run();
     const stalled = { ...ok, leBail: { ...ok.leBail, unfinished: "stalled (cell)" } };
-    expect(read(stalled)).toMatch(/ The Le Bail fit stalled \(cell\): its cell and Rwp are those of a fit that did not converge\.$/);
+    expect(read(stalled)).toMatch(/ The Le Bail fit stalled \(cell\): its cell and Rwp are those of a fit that did not converge\. Refine again from this cell\.$/);
+    // The record's line carries the same action; a capped fit's does not.
+    expect(cellCheckSummary({ passed: true, leBail: { Rwp: 2, unfinished: "stalled (cell)" }, cellValues: {} }, [])).toBe(
+      "every peak indexes; no absence flagged; the Le Bail fit (every intensity free) reached Rwp 2.00 %, and stalled (cell): refine again from this cell");
   });
 });
 
@@ -148,6 +152,6 @@ describe("a real stall speaks for the returned cell only when the kept stage sta
     const c = check(1.004);
     expect(c.leBail.stages.map((s) => `${s.name}:${s.status}${s.kept ? "*" : ""}`)).toEqual(["cell:converged", "zero shift and asymmetry:stalled*"]);
     expect(c.leBail.unfinished).toBe("stalled (zero shift and asymmetry)");
-    expect(c.reading).toContain("The Le Bail fit stalled (zero shift and asymmetry): its cell and Rwp are those of a fit that did not converge.");
+    expect(c.reading).toContain("The Le Bail fit stalled (zero shift and asymmetry): its cell and Rwp are those of a fit that did not converge. Refine again from this cell.");
   }, 60_000);
 });
