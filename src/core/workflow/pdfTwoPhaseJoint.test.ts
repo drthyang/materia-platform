@@ -72,7 +72,7 @@ function check(form: "exp" | "sphere", opts: Partial<JointTwoPhaseOptions>, free
 }
 
 describe("the joint fit's analytic Jacobian against finite differences", () => {
-  it.each(["exp", "sphere"] as const)("%s: the average's rows, the length and a; the local rows held", (form) => check(form, {}));
+  it.each(["exp", "sphere"] as const)("%s: the average's rows, the length and a; the local rows held", (form) => check(form, { localRows: "hold" }));
   it.each(["exp", "sphere"] as const)("%s: with the local structure's rows free", (form) => check(form, { localRows: "free" }));
   it("with a shared row free (Q_broad), whose column runs through G_loc too", () => check("exp", { localRows: "free" }, true));
   it("with G_loc on the average's density (rows that move a density fall back to finite differences)", () => check("exp", { rho0: "average", localRows: "free" }));

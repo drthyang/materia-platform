@@ -125,6 +125,12 @@ gains:
   | separate, local rows free | 10.003342 Å | 10.003338 Å | −3.9 × 10⁻⁶ Å | 0.023 Å |
   | same rows, local rows free | 8.854654 Å | 8.854414 Å | −2.4 × 10⁻⁴ Å | 0.577 Å |
 
+  These were measured before #260 (THY-130, the G(r) termination fix),
+  which changes the calculated G(r) and so moves every reading a little.
+  After it, at this pull request's head, the held readings are 7.2172 Å
+  (same rows, esd 0.465 Å) and 9.4350 Å (separate structures, esd 0.194 Å).
+  The comparison of the two Jacobians above was not run again.
+
   - Iteration counts are the same (4, 4, 8, 6), and every move is under
     0.001 esd.
   - **The cause is where the fit stops, not a different minimum.** At the
@@ -142,10 +148,15 @@ gains:
   −s·E(r)·4πr·(ρ_avg − ρ_loc), to 10⁻¹⁰.
 - **The known answer** (`xiBenchmark.test.ts`, the committed noise-free
   ξ = 10 Å file):
-  - same rows: 4.84 Å two-step → 7.21 Å joint;
-  - separate structures, local rows held: 6.17 → 9.42 Å, within 6 % of 10 Å.
-  - Its 95 % interval (9.04–9.80 Å) does not reach 10 Å: noise-free, the esd
+  - same rows: 4.82 Å two-step → 7.22 Å joint;
+  - separate structures, local rows held: 6.17 → 9.43 Å, within 6 % of 10 Å.
+  - Its 95 % interval (9.05–9.82 Å) does not reach 10 Å: noise-free, the esd
     carries no model error.
+  - Measured at this pull request's head, after #260 (THY-130). The other
+    readings of the same file: misfit decay 5.63 Å; with the parent average,
+    two-step 5.82 Å and misfit 7.93 Å; the true average beside the refined
+    local model, 9.80 Å. Before #260 these were 4.84, 7.21, 6.17, 9.42,
+    5.67, 5.85, 7.94 and 9.79 Å.
 
 **The benchmark, "separate" workflow.**
 - The page's model is the split-site Pm-3m average; the local structure is
@@ -208,6 +219,11 @@ gains:
 | xi10_snr10_03 | 9.85 | 9.41–10.29 | 9.43–10.29 | 8.99–10.72 | 9.05–10.74 | yes / yes | yes / yes |
 | xi10_snr10_04 | 8.87 | 8.45–9.29 | 8.49–9.27 | 8.05–9.68 | 8.15–9.67 | no / no | no / no |
 
+The table was measured before #260 (THY-130). At this pull request's head,
+after it, xi10_clean reads 9.435 Å, with ±esd 9.241–9.629 Å and ±1.96 esd
+9.055–9.815 Å; it still does not reach 10 Å. The profile columns and the
+noisy files were not run again.
+
 Each profile took 249–301 s (about 9 refits at fixed ξ, on central
 differences, which `jointProfile` still uses); the esd comes with the fit.
 
@@ -239,14 +255,14 @@ the interval is drawn.
   - In the same-rows fallback they are the rows `local.free` names. With none
     named nothing is freed, and the warning that says so now also comes on
     the default.
-  - The pinned benchmark fits name their mode and do not move: 7.21 and
-    9.42 Å are the hold readings.
+  - The pinned benchmark fits name their mode and do not move: 7.22 and
+    9.43 Å (7.217 and 9.435 Å after #260) are the hold readings.
   - Three `determined` tests ran on the old default. They now name
     `localRows: "hold"`, with the same assertions: with the same rows free in
     both models and a start at a = 0, the fit ends on a = 0 or undetermined.
   - **Not re-measured:** the same-rows fallback with rows freed across the
     noise levels. The prototype read 1.97 × ξ at 20 Å there. On the
-    noise-free 10 Å file it reads 8.85 Å, against 7.21 Å held.
+    noise-free 10 Å file it reads 8.85 Å (before #260), against 7.22 Å held.
 - **Accepted as built:**
   - the explicit `local.free` for the same-rows fallback;
   - the lowest Rw of the two starts as the choice between them;
@@ -337,7 +353,7 @@ the interval is drawn.
 - **Restraints through the MCP tool (THY-135).**
 - **The joint fit on the twin laminate** (#251) and **the same-rows joint
   fit across the noise levels**. The known-answer test pins its noise-free
-  value, 7.21 Å for 10 Å; the prototype gave about 0.7 × ξ at SNR 10.
+  value, 7.22 Å for 10 Å; the prototype gave about 0.7 × ξ at SNR 10.
 
 ## Checks
 

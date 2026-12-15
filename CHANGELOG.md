@@ -149,6 +149,38 @@ release fixes bugs.
 
 ### Changed
 
+- **A Le Bail fit whose returned stage stalled or stopped at its cap is now said.** The cell check's reading, its line in the report and the Prefit's message say so when the stage whose values are returned did not converge ("stalled", "stopped at the cap"); a stalled fit adds "Refine again from this cell". A discarded stage, or a ladder window that only seeded the final fit, is listed in the check's stages but does not mark the returned cell as unconverged. The verdict and every number are unchanged. The Agent's cell check is stopped after 60 s, with no result, instead of holding the page (THY-131).
+
+- **The Qmax termination takes its image term at every r (PDF, mPDF).** A
+  calculated G(r) is cut at the data's Qmax, as the data were. The exact cut
+  of an odd G(r) is G_t(r) = ∫₀^∞ G(r′)·[K(r − r′) − K(r + r′)] dr′ with
+  K(x) = sin(Qmax·x)/(π·x). The second term, the image of G(r) at negative r,
+  was subtracted only below 6·2π/Qmax (1.5 Å at Qmax 25 Å⁻¹). It is now
+  subtracted at every r (THY-130).
+  - **Every terminated G(r) moves a little, so fits and their Rw do too.**
+    The change is largest where strong Bragg peaks sit near Qmax: small
+    cells, stiff atoms, low temperature. On a synthetic B2 crystal with
+    reflections at 24.89 and 25.08 Å⁻¹ and Qmax 25 Å⁻¹, the model's rms
+    error against the exact cut over 1.5–60 Å falls from 1.4 × 10⁻² to
+    9.7 × 10⁻⁴ Å⁻² (G itself: 5.0).
+  - **The bundled GaTa₄Se₈ demo** opens at Rw 8.14 % (8.12 % before); its
+    snapshot is regenerated, every value within 0.16 esd of the old one.
+    Worked example 4 (`docs/AGENT_EXAMPLES.md`) ends at 8.36 % (8.33 %),
+    with δ1 = 1.769 (1.778).
+  - **A saved PDF project** reopens with an Rw a few hundredths of a point
+    from its stored result, until Refine is pressed. A fit of a sample with
+    strong reflections near Qmax can move more: refine it again before
+    quoting it.
+  - **The ξ benchmark's twin toy:** the two-phase ξ stays (9.13 → 9.14 Å at
+    ℓ = 10 Å), so its short reading does not come from this. The local
+    fraction a (1.64 → 1.52) and the misfit decay's ξ (9.85 → 11.49 Å) move.
+  - **Slower:** the termination costs twice the sums. A PDF Refine took 3–27 %
+    longer where measured.
+  - **Not changed:** the model is still computed to 6·2π/Qmax past the fit
+    window and from as far below it, so a short window or a single
+    Refine-per-box box keeps a smaller error of the same kind; and data on a
+    grid that is not on multiples of its step still get no image term.
+
 - **What each correlation length is, said where it is shown (PDF).** The
   Correlation length view's hover text, the report, the Agent's
   `correlation_length` and MCP's two ξ tools now define each length:
@@ -257,6 +289,49 @@ release fixes bugs.
   (`docs/reports/2026-12-09-pdf-large-r-performance.md`).
 
 ### Fixed
+
+- **The two-phase correlation length's interval on clean data (PDF).** The
+  Δχ² = 1 and 3.84 crossings were read off the length search's log grid, whose
+  nodes sit 2.3 % apart, by straight-line interpolation. When the interval was
+  narrower than about one step, as on low-noise data, the 1σ interval came out
+  up to 3× too narrow (0.36× on the ξ benchmark at ξ = 20 Å, SNR 30). The
+  grid now only brackets each crossing, and the crossing is found on the
+  profile itself. ξ and d do not change. The interval's caption, MCP's
+  `fit_two_phase_correlation_length` description and the knowledge note now
+  say that the interval treats the residual, misfit included, as noise and
+  does not carry the models' bias, and what the ξ benchmark measured: with
+  both models right the interval held
+  the truth as often as it should, but an average model refined without the
+  local term pulled ξ well outside it
+  (`docs/reports/2026-12-11-xi-interval-crossing.md`).
+
+- **An image more than four cells away has a site-symmetry code its readers
+  can use (THY-129).** A CIF's code "k_lmn" holds a translation of −5 … +4
+  cells as one digit each. An atom listed cells away from its neighbour
+  overflowed it ("1_1155"):
+  - a metal's centroid angles and the hydrogen bonds threw;
+  - covalentBonds took such a bond for one within the asymmetric unit, and
+    found rings that are not there (five in a benzene listed three cells up
+    in P-1).
+
+  Beyond −5 … +4, the code now writes each translation + 5 in full
+  ("1_11_5_5"). Every reader takes both forms, and refuses anything else
+  rather than read it as the atom as listed. Codes within −5 … +4 are
+  unchanged.
+
+- **The geometry tools find every neighbour in a short or skewed cell.** Bond
+  lengths, coordination shells and bond-valence sums searched ±1 cell around
+  positions wrapped into the cell. That is enough only while the cutoff spans
+  less than a cell along every axis. A 3.5 Å shell in a cell 3 Å across, such
+  as the layered hexagonal a = 3 Å cell or a short monoclinic or triclinic
+  axis, lost neighbours: about one general site in ten got a wrong count and a
+  low sum. Metal–ring centroid contacts searched ±1 cell about the cell, so a
+  metal listed cells away from its ring lost the contact. The nearest pair a
+  restraint names, the riding hydrogens' neighbours and the bond-stretch
+  ranking's bonds searched ±1 cell about the nearest image, which misses in a
+  non-reduced cell. Each search now tiles as far as the exact bound
+  |a*|·cutoff needs, never less than ±1. Every structure where ±1 was already
+  enough is searched exactly as before.
 
 - **The PDF pair search finds every pair in a cell that is long along one
   axis (THY-126).** The search tiled ⌈|a*|·(rMax + body diagonal)⌉ cells

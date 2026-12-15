@@ -12,6 +12,7 @@
 import type { RestrainedPair, DistanceRestraint, StructureModel } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
 import { orthogonalizationMatrix } from "@/core/crystal/unitCell";
+import { roundedImageCounts } from "@/core/crystal/geometry";
 import { mulVec, transpose } from "@/core/math/mat3";
 
 /** SHELXL's default esd of a DFIX or SADI (Å). */
@@ -104,16 +105,29 @@ export function nearestPair(model: StructureModel, from: string, to: string): (R
   if (!a || !b) return null;
   const m = orthogonalizationMatrix(model.cell);
   let best: (RestrainedPair & { distance: number }) | null = null;
-  model.spaceGroup.operations.forEach((o, op) => {
-    const p = mulVec(o.rotation, b.position);
-    const base: Vec3 = [p[0] + o.translation[0], p[1] + o.translation[1], p[2] + o.translation[2]];
-    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
-      const cell: [number, number, number] = [Math.round(a.position[0] - base[0]) + i, Math.round(a.position[1] - base[1]) + j, Math.round(a.position[2] - base[2]) + k];
-      const c = mulVec(m, [base[0] + cell[0] - a.position[0], base[1] + cell[1] - a.position[1], base[2] + cell[2] - a.position[2]]);
-      const distance = Math.hypot(c[0], c[1], c[2]);
-      if (distance > 0.1 && (!best || distance < best.distance - 1e-9)) best = { from, to, op, cell, distance };
-    }
-  });
+  // Each operation's image of `to` about the lattice image nearest `from`, offsets −n … n along each axis; `skip`
+  // leaves out the ±1 block already searched.
+  const search = (n: readonly [number, number, number], skip: boolean): void => {
+    model.spaceGroup.operations.forEach((o, op) => {
+      const p = mulVec(o.rotation, b.position);
+      const base: Vec3 = [p[0] + o.translation[0], p[1] + o.translation[1], p[2] + o.translation[2]];
+      for (let i = -n[0]; i <= n[0]; i++) for (let j = -n[1]; j <= n[1]; j++) for (let k = -n[2]; k <= n[2]; k++) {
+        if (skip && Math.abs(i) <= 1 && Math.abs(j) <= 1 && Math.abs(k) <= 1) continue;
+        const cell: [number, number, number] = [Math.round(a.position[0] - base[0]) + i, Math.round(a.position[1] - base[1]) + j, Math.round(a.position[2] - base[2]) + k];
+        const c = mulVec(m, [base[0] + cell[0] - a.position[0], base[1] + cell[1] - a.position[1], base[2] + cell[2] - a.position[2]]);
+        const distance = Math.hypot(c[0], c[1], c[2]);
+        if (distance > 0.1 && (!best || distance < best.distance - 1e-9)) best = { from, to, op, cell, distance };
+      }
+    });
+  };
+  search([1, 1, 1], false);
+  // The nearest image lies within the distance found so far: a reduced cell holds it within ±1, a non-reduced one
+  // (its shortest lattice vector not among the 26 around the origin) may need more (geometry.roundedImageCounts).
+  const found = best as (RestrainedPair & { distance: number }) | null;
+  if (found) {
+    const n = roundedImageCounts(model, found.distance);
+    if (n.some((v) => v > 1)) search(n, true);
+  }
   return best;
 }
 

@@ -98,11 +98,13 @@ describe("the ξ benchmark's twin laminate: a mean layer thickness ℓ = 10 Å, 
 
   it("reads short of the crossover's 1/e length (24.9 Å for γ_lam): the average fit takes up part of the strain", async () => {
     const row = await twin();
-    // Main's readings, beside the crossover's 1/e length 2.494·ℓ = 24.9 Å.
+    // The readings, beside the crossover's 1/e length 2.494·ℓ = 24.9 Å.
     expect(row.twoPhase.issue).toBeNull();
     expect(row.twoPhase.xi!).toBeCloseTo(9.13, 1);
-    expect(row.twoPhase.amplitude!).toBeCloseTo(1.64, 1);
-    expect(row.misfit.xi!).toBeCloseTo(9.85, 1);
+    // THY-130 (K(r + r′) on every row of the termination) moved two of these: a 1.64 → 1.52, the misfit's ξ 9.85 → 11.49 Å.
+    // The two-phase ξ stayed (9.13 → 9.14 Å): its short reading does not come from that defect.
+    expect(row.twoPhase.amplitude!).toBeCloseTo(1.52, 1);
+    expect(row.misfit.xi!).toBeCloseTo(11.49, 1);
     // The average model splits a and b (the average has a = b); the box finds most of the local split (1.005/0.995 − 1 = 0.0101).
     expect(row.avg.values["cell_a"]! / row.avg.values["cell_b"]! - 1).toBeGreaterThan(0.004);
     const split = row.local.values["cell_a"]! / row.local.values["cell_b"]! - 1;
