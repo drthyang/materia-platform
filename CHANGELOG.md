@@ -21,8 +21,23 @@ release fixes bugs.
   held (`"hold"`); with one set of rows for both, held, 4.84 → 7.21 Å
   (`docs/reports/2026-12-12-xi-joint-fit.md`). The result's `forms` gives Δχ²
   between the two forms fitted (sphere − exp) under the caution that ξ
-  assumes a crossover form and is not a domain or twin size. The page and the
-  in-app Agent follow.
+  assumes a crossover form and is not a domain or twin size. The in-app
+  Agent follows.
+
+- **The joint ξ fit and a separate local structure on the PDF page.** In the
+  Boxcar view's **Correlation length**, **Local model** offers **Local
+  structure…** beside the scan's boxes: load a CIF (one History step), then
+  **Fit local structure** refines its scale, cell, positions and ADPs over the
+  lowest box, with the fit's instrument rows held. **Refine jointly** runs the
+  joint fit for both forms in the worker, with a visible **free / hold**
+  choice for the local rows (default free). The joint ξ and d show beside the
+  two-step values with their ±esd interval, and fade once the page moves on.
+  The joint fit never changes the page's rows. Where ξ shows, the view and the
+  report say that it assumes a crossover form and is not a domain or twin
+  size, with Δχ² between the two forms (sphere − exp). The report adds the
+  joint row and names the local structure; projects save the local structure,
+  the choice of it (`xiLocalSource`) and the joint result as optional fields,
+  so earlier builds still open the file and only lose the local choice.
 
 - **Apply all on the ⚠ B at its lower bound notice.** With two or more B's
   on their bound, one button in the notice's head applies each one's first

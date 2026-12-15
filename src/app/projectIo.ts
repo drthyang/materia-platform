@@ -35,6 +35,8 @@ import {
   type ModulatedHypothesis,
   type PdfPositionMode,
   type PdfWorkspace,
+  type PdfJointXi,
+  type PdfLocalStructure,
   type PowderWorkspace,
   type ProjectFile,
   type SingleCrystalProbe,
@@ -371,6 +373,9 @@ export interface PdfSnapshot {
   } | null;
   readonly boxcarPlan: BoxcarPlan;
   readonly boxcarRun: BoxcarRun | null;
+  /** The last joint two-phase ξ fit, and the two-phase fit's separate local structure. */
+  readonly jointXi?: PdfJointXi | null;
+  readonly localStructure?: PdfLocalStructure | null;
   /** The ADP model chosen on the page; null keeps the structure's own. */
   readonly adpModel?: "isotropic" | "anisotropic" | null;
   /** The shared sites' totals set below 1, by site key. */
@@ -394,7 +399,10 @@ export function pdfWorkspaceFrom(s: PdfSnapshot): PdfWorkspace {
     ...(s.spinModel
       ? { spinModel: { magnetic: s.spinModel.magnetic, parameters: s.spinModel.params.map(cloneParameter), bindings: [...s.spinModel.bindings] } }
       : {}),
-    boxcar: { plan: s.boxcarPlan, ...(s.boxcarRun ? { lastRun: s.boxcarRun } : {}) },
+    boxcar: { plan: s.boxcarPlan, ...(s.boxcarRun ? { lastRun: s.boxcarRun } : {}), ...(s.jointXi ? { joint: s.jointXi } : {}) },
+    ...(s.localStructure
+      ? { localStructure: { ...s.localStructure, parameters: s.localStructure.parameters.map(cloneParameter), bindings: [...s.localStructure.bindings] } }
+      : {}),
     ...(s.adpModel ? { adpModel: s.adpModel } : {}),
     ...(s.siteTotals && Object.keys(s.siteTotals).length > 0 ? { siteTotals: s.siteTotals } : {}),
   };
