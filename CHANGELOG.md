@@ -9,6 +9,21 @@ release fixes bugs.
 
 ### Added
 
+- **The two-phase correlation length refined jointly (PDF, MCP).**
+  `fit_two_phase_correlation_length` takes a separate local structure
+  (`localStructure`, e.g. a subgroup CIF refined over the local box) in
+  place of one box's values, and with `joint: true` it refines the average
+  model's free rows together with ξ and a: G = G_avg(p) + a·γ(r)·(G_loc −
+  G_avg(p)). Today's two-step reading is unchanged and comes first; the joint
+  fit starts from it. On G(r) of known ξ = 10 Å, two-step reads 6.17 Å and the
+  joint fit 10.00 Å with a split-site average beside a P4mm local structure
+  whose rows refine too (`localRows: "free"`, the default), 9.42 Å with them
+  held (`"hold"`); with one set of rows for both, held, 4.84 → 7.21 Å
+  (`docs/reports/2026-12-12-xi-joint-fit.md`). The result's `forms` gives Δχ²
+  between the two forms fitted (sphere − exp) under the caution that ξ
+  assumes a crossover form and is not a domain or twin size. The page and the
+  in-app Agent follow.
+
 - **Apply all on the ⚠ B at its lower bound notice.** With two or more B's
   on their bound, one button in the notice's head applies each one's first
   option: the one marked preferred, otherwise option 1 (on GaTa₄Se₈, B(Ga1)

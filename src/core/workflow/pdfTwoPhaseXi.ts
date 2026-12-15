@@ -40,7 +40,7 @@ import type { RefinementParameter } from "@/core/refinement/types";
 import { boxcarWindows } from "@/core/workflow/pdfBoxcar";
 
 /** Rows a local model's values do not replace: the scale and the instrument and correlated-motion terms stay the average fit's, so G_loc − G_avg is the structures' difference alone. */
-const SHARED_KINDS: ReadonlySet<string> = new Set(["scale", "pdfScale", "qdamp", "qbroad", "delta1", "delta2", "spdiameter", "sratio", "rcut"]);
+export const SHARED_KINDS: ReadonlySet<string> = new Set(["scale", "pdfScale", "qdamp", "qbroad", "delta1", "delta2", "spdiameter", "sratio", "rcut"]);
 
 /** The average fit's rows with a local model's structural values (positions or modes, cell, ADPs, occupancies) in place of its own. */
 export function localModelParameters(params: readonly RefinementParameter[], local: Readonly<Record<string, number>>): RefinementParameter[] {
