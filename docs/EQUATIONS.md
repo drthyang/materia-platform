@@ -784,7 +784,7 @@ box b:    γ_b = Σ_b (G_obs/c − G_avg)·D / Σ_b D²
   and rcut stay the average's (`SHARED_KINDS`), so both carry the same
   damping and broadening.
 - Unweighted. For a fixed L the model is linear in (c, c·a), solved in closed
-  form; L by a log grid (480 nodes) and golden section, the interval's ends by
+  form; L by a log grid (481 nodes) and golden section, the interval's ends by
   bisection on the profile. The alternatives γ ≡ 0 (no local term) and γ ≡ 1
   (a local structure that never fades) are counted against the exp fit on the
   same Δχ².

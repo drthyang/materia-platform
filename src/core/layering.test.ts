@@ -32,7 +32,11 @@ describe("src/core imports nothing above it", () => {
     walk(core);
     expect(files.length).toBeGreaterThan(100);
 
-    const spec = /(?:from\s+|import\(\s*)["']([^"']+)["']/g;
+    // Every way a module names another: `from "…"` (import and export, with or without
+    // a space), a bare `import "…"`, `import(…)` (a comment such as /* @vite-ignore */
+    // allowed before the string), `require(…)`, and `new URL("…", import.meta.url)`
+    // (a worker's entry).
+    const spec = /(?:\bfrom\s*|^\s*import\s*|\bimport\s*\(\s*(?:\/\*[\s\S]*?\*\/\s*)*|\brequire\s*\(\s*|\bnew\s+URL\s*\(\s*)["']([^"']+)["']/gm;
     const breaches: string[] = [];
     for (const f of files) {
       const text = readFileSync(f, "utf8");
