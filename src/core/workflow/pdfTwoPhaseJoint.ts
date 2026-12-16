@@ -170,6 +170,29 @@ export interface JointTwoPhaseProblem {
  * The least-squares problem of the joint fit: the average model's rows (their
  * `fixed` flags as given), the local structure's free rows when `localRows` is
  * "free" (ids prefixed "local:"), the length and a.
+ *
+ *     G(r) = G_avg(r; p) + a·γ(r; L)·(G_loc(r; p_shared, q) − G_avg(r; p))     inside `range`
+ *     ∂G/∂p = (1 − aγ)·∂G_avg/∂p   (+ aγ·∂G_loc/∂p for a shared row: the scale, Q_damp, Q_broad, δ1, δ2, …)
+ *     ∂G/∂q = aγ·∂G_loc/∂q,   ∂G/∂a = γ·(G_loc − G_avg),   ∂G/∂L = a·(∂γ/∂L)·(G_loc − G_avg)
+ *     L_min = max(Δr, r_min/3) (exp), r_min + 1 Å (sphere);   L_max = 100·max(span, r_max);   a ≥ 0
+ *     ρ₀ "average":  G_loc += −s·E(r)·4πr·(ρ_avg − ρ_loc),   E(r) = γ₀(r/d_sp)·exp(−(Q_damp·r)²/2)
+ *
+ * G_avg's scale s stands for c of the two-step form, and G_loc's scale follows
+ * it. A column the PDF problems cannot give analytically (and, with ρ₀
+ * "average", every row that moves a density or E) is left to the engine's
+ * finite difference.
+ * Symbols → code: p the average's rows, q the local's (`localFreeIds`, ids
+ * "local:…"); L `LENGTH_ID` (ξ or d, Å); a `FRACTION_ID`; γ `gammaAt`
+ * (pdfTwoPhaseXi.ts `crossover`), ∂γ/∂L {@link crossoverSlope} (Å⁻¹);
+ * G_avg `gA`, G_loc `gL` (Å⁻²); Δr `step`, r_min/r_max `range` (Å);
+ * L_min/L_max `lengthMin`/`lengthMax`; s the `pdfScale` row; ρ_avg, ρ_loc
+ * `rhoAvg`, `rhoLoc` (Å⁻³); Q_damp `qd` (Å⁻¹); d_sp `spd` (Å), γ₀
+ * pdf/forwardModel.ts `sphereEnvelope`.
+ * Reference: the two-step model's (pdfTwoPhaseXi.ts); E(r) and the baseline
+ * −4πrρ₀ as the forward model forms them (Farrow et al., J. Phys.: Condens.
+ * Matter 19 (2007) 335219).
+ * The exp(−(Q_damp·r)²/2) in `densityShift` is a copy of the envelope in
+ * pdf/forwardModel.ts `computeUnscaledGofR` (docs/EQUATIONS.md §16).
  */
 export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoPhaseLocalModel, range: { readonly min: number; readonly max: number }, opts: JointTwoPhaseOptions): JointTwoPhaseProblem {
   const { pattern } = avg;
@@ -370,6 +393,16 @@ export function droppedDirectionWarnings(form: CrossoverForm, directions: readon
  * The joint fit of one crossover form over `range` (inside the window the
  * average was fitted over): the average's free rows, the length and a refined
  * together, G_loc from `local`.
+ *
+ *     esd(L) = esd_engine(L)·√(N/N_ind),   N_ind = max(1, min(N, span·Qmax/π))
+ *     interval: [max(L_min, L − esd), L + esd],   95 %: L ± 1.96·esd (the same floor)
+ *
+ * esd_engine is the engine's (the curvature × the reduced χ²); a's esd is
+ * scaled the same way. NaN for both when the final covariance drops a
+ * direction holding L or a (`determined` false).
+ * Symbols → code: L `length` (Å); esd `esd`, esd_engine `esdUnscaled` (Å);
+ * N `count` (the window's points); N_ind `independent`; Qmax
+ * `avg.pattern.qmax` (Å⁻¹); span `built.span` (Å).
  */
 export function jointTwoPhaseFit(avg: TwoPhaseAverageModel, local: TwoPhaseLocalModel, range: { readonly min: number; readonly max: number }, opts: JointTwoPhaseOptions): JointTwoPhaseFit {
   const built = buildJointTwoPhaseProblem(avg, local, range, opts);
