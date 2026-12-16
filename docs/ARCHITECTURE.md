@@ -75,6 +75,19 @@ thin, so adding a surface never adds science:
   ([AGENT_TOOLS.md](./AGENT_TOOLS.md)).
 - **Workers:** the same functions, off the UI thread.
 
+`src/core/layering.test.ts` fails when an application file under `src/core`
+imports an upper layer (`parsers`, `visualization`, `app`, `components`,
+`agent`, `mcp`, `workers`, `examples`, `testSupport`) or React. One exception
+is recorded, by name:
+
+- **`core/diagnostics/knownPhases.ts` → `parsers/cif`.** The known-phase
+  library (aluminium, vanadium, Si, LaB₆, …) stores each phase as a cell, a
+  space-group symbol and its sites, writes that out as CIF text and builds the
+  structure with `parseCif`, which resolves the symbol and setting, types the
+  elements and snaps sites onto special positions. Building it without the CIF
+  reader means re-doing that path in core with the same results, a redesign
+  rather than a move, so the import stays until that is done.
+
 ## Source tree
 
 ```
