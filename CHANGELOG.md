@@ -181,6 +181,19 @@ release fixes bugs.
     Refine-per-box box keeps a smaller error of the same kind; and data on a
     grid that is not on multiples of its step still get no image term.
 
+- **Each stage of the Le Bail cell fit may take 50 iterations, not 12.** The
+  fit behind the cell check (`check_cell_symmetry`, the Agent's cell gate) and
+  the **Prefit** button often stopped at 12 with χ² still falling. The
+  engine's own rule (χ² changing by under 1e-4 relative, or no step lowering
+  it) now ends each stage; the slowest stage on the examples and tests needs
+  34. Where a stage hit the old cap, the cell check's numbers move: on Mn₃Ga
+  read at a wrong wavelength (λ 1.556 Å), the Le Bail Rwp goes from 212.62 %
+  to 198.61 %, the cell from a = 5.44221, c = 4.39867 Å to a = 5.44234,
+  c = 4.40077 Å, and the unindexed peaks from 24 to 23. The verdict is the
+  same (d × 1.0113, λ 1.5386 Å, ask the user to confirm). A stage that never
+  settles costs more time: up to about 8 s on a 2919-point pattern (THY-127
+  item 1, #255).
+
 - **What each correlation length is, said where it is shown (PDF).** The
   Correlation length view's hover text, the report, the Agent's
   `correlation_length` and MCP's two ξ tools now define each length:

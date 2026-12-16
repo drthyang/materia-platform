@@ -49,7 +49,20 @@ export function localModelParameters(params: readonly RefinementParameter[], loc
 
 export type CrossoverForm = "exp" | "sphere";
 
-/** γ(r): the chance that two atoms r apart lie in one locally ordered region. */
+/**
+ * γ(r): the chance that two atoms r apart lie in one locally ordered region.
+ *
+ *     exp:     γ(r; ξ) = exp(−r/ξ)
+ *     sphere:  γ(r; d) = 1 − 3u/2 + u³/2,  u = r/d < 1;   0 for r ≥ d
+ *
+ * ∫₀^∞ γ dr is ξ for exp and 3d/8 for the sphere (so d = 8ξ/3 has the same).
+ * Symbols → code: ξ or d `length` (Å); r `r` (Å); u `u`. Dimensionless.
+ * Reference: exp, region boundaries placed at random; the sphere, the overlap
+ * of spheres of diameter d, PDFgui's particle envelope (Farrow et al., J.
+ * Phys.: Condens. Matter 19 (2007) 335219).
+ * The sphere form is a copy of pdf/forwardModel.ts `sphereEnvelope`
+ * (docs/EQUATIONS.md §16). ∂γ/∂L is pdfTwoPhaseJoint.ts `crossoverSlope`.
+ */
 export function crossover(form: CrossoverForm, length: number, r: number): number {
   if (form === "exp") return Math.exp(-r / length);
   if (r >= length) return 0;
@@ -252,6 +265,22 @@ function fmt(x: number, digits = 3): string {
  * The two-phase estimate on the plan's range: both forms' fits with their
  * intervals, the gate, the alternatives' Δχ², the projection's boxes, and the
  * cautions that bear on reading ξ.
+ *
+ *     G_obs(r) ≈ c·[G_avg(r) + a·γ(r; L)·(G_loc(r) − G_avg(r))],   D = G_loc − G_avg
+ *     Δχ²(L) = [rss(L) − rss(L̂)] / [rss(L̂)/(N − 3)] · N_ind/N,   N_ind = max(1, min(N, span·Qmax/π))
+ *     interval: Δχ² ≤ 1 (and ≤ 3.84)
+ *     gate:  f = (Σ ΔG·D)² / (Σ D²·Σ ΔG²) over the local window,   ΔG = G_obs − G_avg
+ *     box b: γ_b = Σ_b (G_obs/c − G_avg)·D / Σ_b D²,   σ(γ_b) = √[(s²/c²)·(N_b/N_ind,b) / Σ_b D²],   s² = rss(L̂)/(N − 3)
+ *
+ * Unweighted. For a fixed L the model is linear in (c, c·a), solved in closed
+ * form; L by a log grid and golden section, the interval's ends by bisection.
+ * Symbols → code: G_obs, G_avg, G_loc `curves.yObs`, `yAvg`, `yLoc` (Å⁻²);
+ * D `D`; c `scale`; a `amplitude`; L `length` (ξ or d, Å); γ {@link crossover};
+ * N `points`; N_ind `independent`; Qmax `plan.qmax` (Å⁻¹); f `gate.fraction`;
+ * γ_b `gamma`, σ(γ_b) `esd`.
+ * Reference: the model is MATERIA's own (the module header); the closest
+ * precedent found, a spherical-domain form factor fitted to refined bond
+ * lengths: Qiu et al., PRL 94, 177203 (2005).
  */
 export function twoPhaseCorrelationLength(curves: TwoPhaseCurves, plan: TwoPhasePlan): TwoPhaseEstimate {
   const idx: number[] = [];

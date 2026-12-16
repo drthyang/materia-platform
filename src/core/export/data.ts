@@ -6,7 +6,7 @@
 
 import type { PowderPattern, SingleCrystalDataset, Radiation } from "@/core/diffraction/types";
 import { writeFullProfInt } from "@/core/export/fullprofInt";
-import { tofEdgesForCentres } from "@/parsers/tofBins";
+import { tofEdgesForCentres } from "@/core/diffraction/tofBinEdges";
 
 /** Wavelength for a radiation, or 0 for TOF (which has none). */
 export function radiationWavelength(radiation: Radiation): number {

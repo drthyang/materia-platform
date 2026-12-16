@@ -13,7 +13,7 @@ import { CONVENTIONAL_CELL, DEFAULT_SUPERCELL } from "@/core/crystal/irreps/supe
 import { gata4se8PdfExample } from "@/examples/gata4se8Pdf";
 import { exampleStructure } from "@/examples/mn3ga";
 import { AXIS_ORDERS, GLAZER, TILT_SENSES, srtio3, tiltIsInvariant, type Glazer } from "@/testSupport/perovskiteTilts";
-import type { DomainCase, PickContext } from "@/core/crystal/irreps/validation/nuclearDomainsSupport";
+import type { DomainCase, PickContext } from "@/testSupport/irrepsValidation/nuclearDomainsSupport";
 
 const STO = srtio3();
 const STO_ANISO = { ...srtio3({ anisoO: true }), name: "SrTiO3 (anisotropic O)" };

@@ -57,7 +57,9 @@ export interface PdfModelParams {
 /** Sphere characteristic function γ₀(r/d) — the small-angle envelope of a
  *  spherical particle of diameter d (Guinier; PDFfit2 `spdiameter`):
  *    γ₀(x) = 1 − (3/2)·x + (1/2)·x³ for x = r/d < 1, else 0
- *  Symbols → code: r `r`, d `diameter` (Å); x `x`. Dimensionless; 1 when d ≤ 0. */
+ *  Symbols → code: r `r`, d `diameter` (Å); x `x`. Dimensionless; 1 when d ≤ 0.
+ *  Also in: workflow/pdfTwoPhaseXi.ts `crossover` (the sphere form, the same
+ *  arithmetic on u = r/d). */
 export function sphereEnvelope(r: number, diameter: number): number {
   if (!(diameter > 0)) return 1;
   const x = r / diameter;
@@ -230,6 +232,13 @@ export function computeGofR(
  * read. A caller that keeps this curve gets G at any scale from
  * {@link scaleGofR} with no pair sum (workflow/pdf: the `pdfScale` column of a
  * Jacobian).
+ *
+ * The Q-resolution envelope exp(−(r·Qdamp)²/2) (Qdamp `params.qdamp`, Å⁻¹;
+ * r `r`, Å) is formed in its last loop.
+ * Also in: pdf/partials.ts `computePartialsGofR`; pdf/gradients.ts
+ * `computeGofRWithColumns` (twice); magnetic/mpdf.ts `computeNormalizedMpdf`;
+ * workflow/pdfCorrelationLength.ts `qdampEnvelope`; workflow/pdfTwoPhaseJoint.ts
+ * `buildJointTwoPhaseProblem` (`densityShift`).
  */
 export function computeUnscaledGofR(
   cell: UnitCell,

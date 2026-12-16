@@ -20,8 +20,8 @@ import { describe, it, expect, beforeAll } from "vitest";
 import { factorGroup } from "@/core/crystal/irreps/factorGroup";
 import { supercellSubgroups } from "@/core/crystal/irreps/supercellLattice";
 import type { SupercellModeBasis } from "@/core/crystal/irreps/supercellModes";
-import { BOUNDS, initMoyo } from "@/core/crystal/irreps/validation/independentNaming";
-import { MODE_PARENTS, checkModeBound, checkModes, freeFromSiteSymbol, gaugeGaps, modeFindings, parentWyckoff } from "@/core/crystal/irreps/validation/independentModeCount";
+import { BOUNDS, initMoyo } from "@/testSupport/irrepsValidation/independentNaming";
+import { MODE_PARENTS, checkModeBound, checkModes, freeFromSiteSymbol, gaugeGaps, modeFindings, parentWyckoff } from "@/testSupport/irrepsValidation/independentModeCount";
 
 beforeAll(() => initMoyo());
 
