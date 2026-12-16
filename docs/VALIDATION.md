@@ -356,7 +356,7 @@ move a pattern only through |F|² over a wider step
 (`workers/gpuScope.ts` `GPU_DIFFERENCE_STEPS`): B_iso, U and occupancy over
 5e-3·|p|, a position shift over 1e-4 of the cell (the engine's are 1e-5·|p|
 and 1e-6). Measured in the browser the same day (Apple GPU, metal-3) with
-`workers/gpuColumnProbe.ts`, at both steps: a synthetic constant-wavelength
+`scripts/gpuColumnProbe.ts`, at both steps: a synthetic constant-wavelength
 pattern (10–120° in 0.02° steps, the tallest peak at 20 000 counts on 200,
 counting noise from a fixed seed), with the scale, three background terms, the
 cell, every B_iso and free position, the zero and W refined (14, 14 and 11
@@ -391,7 +391,7 @@ gave 4.5e-7 (neutron), 1.8e-7 (X-ray, Cu Kα), 3.7e-7 (anisotropic), 6.3e-7
 (the 8-model batch) and 9.0e-7 (magnetic), and on GaTa₄Se₈ (F-43m) with
 X-rays at Cu Kα the kernel gave each of 64 reflections and its Friedel mate,
 which differ there by up to a factor of 3.7, to 4.9e-7
-(`gpuColumnProbe.ts` `measureKernelFriedel`).
+(`scripts/gpuColumnProbe.ts` `measureKernelFriedel`).
 
 ## Researcher rounds
 

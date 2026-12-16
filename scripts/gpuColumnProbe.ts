@@ -4,7 +4,8 @@
  * engine's own difference step and at the wider one the GPU path now uses
  * (gpuScope.ts `GPU_DIFFERENCE_STEPS`).
  *
- *   const m = await import("/materia-platform/src/workers/gpuColumnProbe.ts");
+ * Run: `npm run dev`, open the app in a browser with WebGPU, and in its console
+ *   const m = await import("/materia-platform/scripts/gpuColumnProbe.ts");
  *   await m.measureGpuColumns();
  *
  * Per case (a synthetic constant-wavelength pattern with counting noise):
