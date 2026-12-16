@@ -547,7 +547,8 @@ function startingBackground(pattern: PowderPattern, p: PowderPage, previous: { r
  * On data, its rows are built on those data with the page's instrument;
  * without, on a synthetic pattern of it. Either way the model starts afresh:
  * one phase, the default settings, its own magnetic model or none. The
- * instrument file stays with the instrument.
+ * instrument file stays with the instrument. The data stay, but not the
+ * scales and backgrounds their banks stored for the model replaced.
  */
 export function withStructure(p: PowderPage, structure: StructureModel, magnetic?: MagneticModel): PowderPage {
   const s = p.session;
@@ -571,8 +572,22 @@ export function withStructure(p: PowderPage, structure: StructureModel, magnetic
     powderProfile: rows.profile,
     powderOverlay: s.powderOverlay ?? null,
     powderSource: s.powderSource,
-    ...(s.rawData ? { rawData: s.rawData } : {}),
+    ...(s.rawData ? { rawData: dataWithoutBankScaleBackground(s.rawData) } : {}),
   }));
+}
+
+/**
+ * The data file's record without its banks' stored scales and backgrounds
+ * (bankKeep.ts): they were refined on the model a new structure replaces.
+ * Matched by phase id they would come back on the new one, since every
+ * user's file is the phase "loaded" (App.onLoadCif); each bank starts as on a
+ * first visit instead (PR #227). The rest of the record (the bank, the fit
+ * windows) belongs to the data and stays.
+ */
+function dataWithoutBankScaleBackground(raw: NonNullable<Session["rawData"]>): NonNullable<Session["rawData"]> {
+  if (raw.bankScaleBackground === undefined) return raw;
+  const { bankScaleBackground: _dropped, ...rest } = raw;
+  return rest;
 }
 
 /** A magnetic model with the rows that drive its moments. */
