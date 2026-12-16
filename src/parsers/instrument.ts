@@ -8,7 +8,7 @@
  */
 
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
-import { recognizeInstrument, facilityLabel } from "@/parsers/instrumentRegistry";
+import { recognizeInstrument, facilityLabel } from "@/core/diffraction/instrumentRegistry";
 
 /**
  * This app's internal Caglioti U,V,W are **FWHM² coefficients** in centidegrees²
