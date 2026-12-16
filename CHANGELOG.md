@@ -290,6 +290,10 @@ release fixes bugs.
 
 ### Fixed
 
+- **A bank's stored scale and background no longer return on a new
+  structure.** After Load CIF or Replace CIF on multi-bank data, a bank left
+  under the old model now starts as on a first visit, as #227 specified.
+
 - **The two-phase correlation length's interval on clean data (PDF).** The
   Δχ² = 1 and 3.84 crossings were read off the length search's log grid, whose
   nodes sit 2.3 % apart, by straight-line interpolation. When the interval was
