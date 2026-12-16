@@ -25,7 +25,7 @@ import type { SubgroupIdentity } from "@/core/crystal/isotropyTree";
 import type { Mat3 } from "@/core/math/types";
 import {
   BOUNDS, PARENTS, E_GLIDE_SYMBOLS, checkBound, checkClass, engineHm, engineHall, findings, hallKey, initMoyo, moyoStandardOperations, operationKey,
-} from "@/core/crystal/irreps/validation/independentNaming";
+} from "@/testSupport/irrepsValidation/independentNaming";
 
 beforeAll(() => initMoyo());
 

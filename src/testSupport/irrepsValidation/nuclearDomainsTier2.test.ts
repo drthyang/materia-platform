@@ -3,7 +3,7 @@
  * method: nuclearDomains.test.ts): every case of nuclearDomainCases.ts at
  * more seeds. Opt-in:
  *
- *   MATERIA_SUBGROUP_TIER2=1 npx vitest run src/core/crystal/irreps/validation/nuclearDomainsTier2.test.ts
+ *   MATERIA_SUBGROUP_TIER2=1 npx vitest run src/testSupport/irrepsValidation/nuclearDomainsTier2.test.ts
  *
  * MATERIA_SUBGROUP_TIER2_SEEDS (default 5): seeds 1…n per case.
  * MATERIA_SUBGROUP_TIER2_CASE_MIN (default 5): a case's time limit; a case
@@ -14,8 +14,8 @@
  */
 import { writeFileSync } from "node:fs";
 import { afterAll, describe, it, expect } from "vitest";
-import { CASES } from "@/core/crystal/irreps/validation/nuclearDomainCases";
-import { failures, fmt, prepare, runSeed, summary, type SeedResult } from "@/core/crystal/irreps/validation/nuclearDomainsSupport";
+import { CASES } from "@/testSupport/irrepsValidation/nuclearDomainCases";
+import { failures, fmt, prepare, runSeed, summary, type SeedResult } from "@/testSupport/irrepsValidation/nuclearDomainsSupport";
 
 const ON = process.env.MATERIA_SUBGROUP_TIER2 === "1";
 const SEEDS = Number(process.env.MATERIA_SUBGROUP_TIER2_SEEDS ?? 5);

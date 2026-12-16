@@ -117,7 +117,9 @@ src/
   visualization/     plot helpers: scales, axis units, reflection ticks, hit testing,
                      plot view maths (zoom, pan, readout, decimation; plotView.ts)
   examples/          bundled demo structures and datasets
-  testSupport/       helpers for tests over the git-ignored data/ folder
+  testSupport/       helpers for tests over the git-ignored data/ folder;
+                     irrepsValidation/ the subgroup engine's independent checks
+                     (moyo oracle, nuclear domains), test code only
 docs/
   ARCHITECTURE.md ROADMAP.md DATA_MODEL.md REFINEMENT_ENGINE.md
   AGENT_TOOLS.md MAGNETIC_SYMMETRY.md SINGLE_CRYSTAL.md VALIDATION.md

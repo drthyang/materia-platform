@@ -15,7 +15,7 @@ this change adds tests and a dev dependency only.
   `initSync` from `node_modules`, offline. Nothing in the app imports it: the
   production build has no moyo code and no `.wasm` asset (checked with
   `grep -rE "moyo|analyze_cell|wbg_" dist`, no match).
-- **The check** (`src/core/crystal/irreps/validation/independentNaming.ts`,
+- **The check** (`src/testSupport/irrepsValidation/independentNaming.ts`,
   test code). For each class representative H:
   1. A structure with exactly H's symmetry: two species, each one orbit of a
      generic point under H, in the bound's supercell T′ on a Cartesian cell of
