@@ -541,8 +541,11 @@ Where B serves the method, E serves the placeholder:
 - **`read_skill`** on a method (each page's, `my-rietveld-workflow`,
   `pdf-workflow`, `sc-workflow`, and the magnetic step's `magnetic-analysis`)
   answers with a short placeholder page under the skill's own name
-  (`methodPlaceholder.ts`). It cites no references, so a reference of the
-  method is refused as for a skill without one. Other skills are served as in B.
+  (`methodPlaceholder.ts`; its words approved by the user on 2026-12-17). It
+  says that it is a placeholder with no guidance, that the stages go by
+  number, and to decide the analysis from the data and the tools. It cites no
+  references, so a reference of the method is refused as for a skill without
+  one. Other skills are served as in B.
 - **The stages go by number** ("Stage 3") wherever the model reads them:
   `get_state`'s `method` checklist, the symmetry review's refusal, a
   refinement's order note (`methodNote`), the drawer's summary and the report.
@@ -556,18 +559,40 @@ What E reads in place of B's is kept as a file,
 [`model-text.arm-e.md`](../src/agent/__snapshots__/model-text.arm-e.md), beside
 B's and C's, so a change shows in review.
 
-**What both arms still share.** The prompts and checks both arms read carry
-advice the written method also gives: the system prompt (the space group
-questioned last, the firm rules, "one stage at a time"), the skill index
-(`symmetry-review`'s description lists the freeing order), several tool
+**The shared prompts' neutral form.** The prompts both arms read carry advice
+the written method also gives: the system prompt (the space group questioned
+last, the firm rules, "one stage at a time"), the skill index
+(`symmetry-review`'s description lists the freeing order) and tool
 descriptions (`check_fit_range`, `find_unexplained_peaks`, `tie_parameters`,
-`add_antisite`, `set_corrections`), the firm rules' refusals and the
-alternation, and the readings of `assess_refinement`, `suggest_next_steps`,
-`diagnose_fit` and `check_cell_symmetry`. Only one sentence of the method
-reaches E word for word: "When the user asks for a refinement, refine." in the
-system prompt. What is taken out of both arms is the user's decision; until
-then, B − E measures what the written method adds beyond the advice these
-shared texts already give.
+`add_antisite`, `set_corrections`, …). As they ship, one sentence of the method
+reaches E word for word ("When the user asks for a refinement, refine.") and
+much more in other words, so B − E would measure only what the written method
+adds beyond that advice. A second research setting, `neutralPrompts` (on
+`ChatConfig`; `neutralPrompts: true` in `agentArmRecord`, set alike for B and
+E; `MATERIA_VALIDATION_PROMPTS=neutral` in the runner), replaces those
+passages with neutral forms that keep what each tool does, takes and returns,
+when it refuses and when it asks the user (`neutralPrompts.ts`, the
+system prompt's `neutral` lines). The user chose this setting on 2026-12-17
+over editing the shipped prompts, so the app is unchanged; the experiment's B
+is then the guided Agent with neutral prompts, not B exactly as it ships. Every
+passage, as shipped and neutral, is kept as a file,
+[`model-text.neutral.md`](../src/agent/__snapshots__/model-text.neutral.md).
+A record run under it says so (`neutralPrompts`, the transcript's title, its
+file name `<arm>-neutral-…`).
+
+What the setting leaves as it ships, in both arms alike:
+
+- **The checks:** the refusals of the firm rules, the correlation guard and
+  the gates (each says why and what to do), the alternation's next step, and
+  what the read tools answer (`assess_refinement`'s bands and findings,
+  `suggest_next_steps`, `diagnose_fit`'s actions, `check_cell_symmetry`'s and
+  `check_fit_range`'s readings). They are the guardrails both arms keep.
+- **The mode lines**, which are the approval policy.
+- **The skills other than a method** (`symmetry-review`, `bayesian-check`),
+  served alike by `read_skill`, and the advice on `sample_posterior`, which is
+  `bayesian-check`'s.
+- **The PDF and single-crystal pages' text** beyond their skills' index
+  entries: no case runs there.
 
 **Acceptance checks** (`armE.test.ts`, no model):
 
@@ -578,8 +603,13 @@ shared texts already give.
   approvals are asked and the same record is kept.
 - A scripted E session, read request by request with its report and notices,
   holds no sentence of a method or its references and no stage by its user's
-  name. The same probe finds both in B. Every request has B's system prompt,
-  B's tools with their inputs, and B's descriptions but the placeholder forms.
+  name, but the one sentence the shipped system prompt shares. The same probe
+  finds both in B. Every request has B's system prompt, B's tools with their
+  inputs, and B's descriptions but the placeholder forms.
+- Under the neutral prompts, B and E read the same system prompt and tools
+  word for word; E holds no sentence of a method at all, and neither arm's
+  prompts hold any of fifteen phrases of the method's advice that the shipped
+  prompts give.
 
 ### Cases
 
@@ -754,7 +784,8 @@ transcript go to the output directory, and `summary.md` holds the tables:
 # local models (no cost): test and dev sets, arms B and C, 3 runs per case
 MATERIA_VALIDATION=1 MATERIA_VALIDATION_MODEL=qwen MATERIA_VALIDATION_SPLIT=test \
   npx vitest run src/agent/validation/live.test.ts --reporter=verbose
-#   MATERIA_VALIDATION_MODEL=gemma | glimmer; _ARMS=B,C (default; B,E for the matched control); _REPEAT=3 (default);
+#   MATERIA_VALIDATION_MODEL=gemma | glimmer; _ARMS=B,C (default; B,E for the matched control);
+#   _PROMPTS=neutral (the shared prompts' neutral form, for B and E alike); _REPEAT=3 (default);
 #   _ONLY=case ids; _SERVER=the local server's address; _OUT=/tmp/materia-validation/<model>;
 #   _TEMPERATURE=a temperature for a local model (default: the server's for the model)
 

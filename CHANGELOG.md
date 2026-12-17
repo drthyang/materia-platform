@@ -21,6 +21,15 @@ release fixes bugs.
   Arm B's model-visible text is unchanged; `model-text.arm-e.md` holds what E
   reads in its place (docs/VALIDATION.md, "Arm E").
 
+- **The shared prompts' neutral form, for the matched comparison.** A second
+  research setting, off in the app (`neutralPrompts`; for arms B and E alike,
+  `MATERIA_VALIDATION_PROMPTS=neutral` in the runner), that takes the advice
+  the written method also gives out of the prompts both arms read: seven
+  system-prompt lines, four skill-index entries and eighteen tool descriptions,
+  each replaced by a neutral form (`neutralPrompts.ts`,
+  `model-text.neutral.md`). The checks, the mode lines and the shipped app
+  are unchanged; a run under it is recorded and filed as such.
+
 - **The two-phase correlation length refined jointly (PDF, MCP).**
   `fit_two_phase_correlation_length` takes a separate local structure
   (`localStructure`, e.g. a subgroup CIF refined over the local box) in

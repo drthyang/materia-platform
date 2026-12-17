@@ -69,6 +69,8 @@ export interface ValidationRecord {
   readonly costUsd?: number;
   readonly seconds: number;
   readonly notices: readonly string[];
+  /** The shared prompts in their neutral form (a research setting for arms B and E alike; docs/VALIDATION.md, "Arm E"). */
+  readonly neutralPrompts?: true;
   /** The policy the run ran under (arms B, C and E): the turn cap, the tool scope, the pruning, the stall stop, the temperature. */
   readonly policy?: RunPolicy;
 }
@@ -148,6 +150,7 @@ export function traceNumbers(run: Pick<EvalRun, "events">): ReportedNumber[] {
 export function agentRecord(args: {
   readonly c: ValidationCase; readonly arm: Arm; readonly model: string; readonly run: number; readonly commit: string;
   readonly message: string; readonly result: EvalRun; readonly score: CaseScore; readonly costUsd?: number;
+  readonly neutralPrompts?: boolean;
 }): ValidationRecord {
   const { result: r } = args;
   const replies = r.events.flatMap((e) => (e.kind === "reply" && e.text.trim() ? [e] : []));
@@ -156,6 +159,7 @@ export function agentRecord(args: {
     case: args.c.id,
     split: args.c.split,
     arm: args.arm,
+    ...(args.neutralPrompts ? { neutralPrompts: true as const } : {}),
     model: args.model,
     run: args.run,
     commit: args.commit,
@@ -200,7 +204,7 @@ const cell = (t: string): string => t.replace(/\|/g, "\\|").replace(/\n+/g, " ")
 export function transcriptMarkdown(rec: ValidationRecord, c: ValidationCase): string {
   const s = rec.score;
   const lines: string[] = [
-    `# ${rec.case} · arm ${rec.arm} · ${rec.model} · run ${rec.run}`,
+    `# ${rec.case} · arm ${rec.arm}${rec.neutralPrompts ? " (neutral prompts)" : ""} · ${rec.model} · run ${rec.run}`,
     "",
     `- **Split:** ${rec.split}${rec.split === "test" ? " (held out: report only; a fix waits until the failure is reproduced on a dev case)" : ""}`,
     `- **Commit:** ${rec.commit} · **date:** ${rec.date} · **time:** ${rec.seconds.toFixed(0)} s${rec.costUsd !== undefined ? ` · **cost:** $${rec.costUsd.toFixed(3)}` : ""}`,

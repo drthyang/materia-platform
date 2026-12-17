@@ -40,6 +40,7 @@ import type {
 } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { LIVE_TOOLS, inputJsonSchema, liveTool, type LiveToolSpec } from "@/agent/tools";
 import type { MethodText } from "@/agent/method";
+import { NEUTRAL_TOOLS } from "@/agent/neutralPrompts";
 import { scopeNote, scopedTools } from "@/agent/toolScope";
 import { evidenceGate, gradeContradiction, type CallRecord } from "@/agent/evidence";
 import type { AgentSituation, ToolOutcome, ToolRunner } from "@/agent/executor";
@@ -89,14 +90,16 @@ export class AgentChat {
   private backend: Backend | null = null;
   private readonly tools: BetaTool[] = LIVE_TOOLS.map((t) => toBetaTool(t));
   private readonly toolsWithoutSkills: BetaTool[] = LIVE_TOOLS.filter((t) => t.name !== "read_skill").map((t) => toBetaTool(t, false));
-  /** Under the method's placeholder (the validation's arm E): arm B's tools, a description that quotes the method in its placeholder form. */
-  private readonly toolsPlaceholder: BetaTool[] = LIVE_TOOLS.map((t) => toBetaTool(t, true, "placeholder"));
+  /** The validation's research forms of the tools (arm E's placeholder, the neutral prompts), as first asked for. */
+  private readonly toolsFor = new Map<string, BetaTool[]>();
   /** Where the analysis stood after the last call (the page, the stage), for the tools a request offers. */
   private here: AgentSituation | null = null;
   /** Every tool called in this conversation: it stays offered. */
   private readonly called = new Set<string>();
   private readonly withSkills = agentSystemPrompt();
   private readonly noSkills = agentSystemPrompt({ skills: false });
+  /** The prompts arms B and E share in their neutral form (a research setting; neutralPrompts.ts). */
+  private readonly neutral = agentSystemPrompt({ neutral: true });
   /**
    * A local model's window, in tokens, as the server runs it (null: unknown,
    * then the history keeps to a fixed budget). Each request is sized to it.
@@ -607,15 +610,23 @@ export class AgentChat {
   }
 
   private systemFor(config: ChatConfig): string {
-    return config.skills === false ? this.noSkills : this.withSkills;
+    return config.skills === false ? this.noSkills : config.neutralPrompts ? this.neutral : this.withSkills;
   }
 
   /**
    * Every tool, as the model is offered it: without the skills (the validation's ablation arm), no read_skill,
-   * and each description in its form without them; under the method's placeholder (arm E), the placeholder's.
+   * and each description in its form without them; under the method's placeholder (arm E) or the neutral
+   * prompts (arms B and E alike), a description in that form where it has one.
    */
   private allTools(config: ChatConfig): BetaTool[] {
-    return config.skills === false ? this.toolsWithoutSkills : config.methodText === "placeholder" ? this.toolsPlaceholder : this.tools;
+    if (config.skills === false) return this.toolsWithoutSkills;
+    const text = config.methodText ?? "user";
+    const neutral = config.neutralPrompts === true;
+    if (text === "user" && !neutral) return this.tools;
+    const key = `${text}|${neutral}`;
+    let tools = this.toolsFor.get(key);
+    if (!tools) this.toolsFor.set(key, (tools = LIVE_TOOLS.map((t) => toBetaTool(t, true, text, neutral))));
+    return tools;
   }
 
   /**
@@ -631,7 +642,7 @@ export class AgentChat {
     const skills = config.skills !== false;
     return scopedTools({ page: this.here.page, stage: this.here.stage, magnetic: this.here.magnetic, asked, called: lean ? new Set<string>() : this.called, method: skills })
       .filter((t) => skills || t.name !== "read_skill")
-      .map((t) => toBetaTool(t, skills, config.methodText));
+      .map((t) => toBetaTool(t, skills, config.methodText, config.neutralPrompts === true));
   }
 
   /** The page open, as the runner says (the evidence rules are per page). */
@@ -653,9 +664,20 @@ export class AgentChat {
   }
 }
 
-function toBetaTool(t: LiveToolSpec, skills = true, text: MethodText = "user"): BetaTool {
-  const description = !skills ? t.withoutSkills ?? t.description : text === "placeholder" ? t.withPlaceholder ?? t.description : t.description;
-  return { name: t.name, description, input_schema: inputJsonSchema(t) as BetaTool["input_schema"] };
+/**
+ * A tool as the model is offered it: its description in the form the configuration asks for (without the
+ * skills; the neutral prompts, which also give some inputs a neutral description; arm E's placeholder).
+ */
+function toBetaTool(t: LiveToolSpec, skills = true, text: MethodText = "user", neutral = false): BetaTool {
+  const n = skills && neutral ? NEUTRAL_TOOLS[t.name] : undefined;
+  const description = !skills ? t.withoutSkills ?? t.description : n ? n.description : text === "placeholder" ? t.withPlaceholder ?? t.description : t.description;
+  return { name: t.name, description, input_schema: (n?.inputs ? neutralInputs(inputJsonSchema(t), n.inputs) : inputJsonSchema(t)) as BetaTool["input_schema"] };
+}
+
+/** An input schema with some top-level inputs' descriptions replaced. */
+function neutralInputs(schema: ReturnType<typeof inputJsonSchema>, inputs: Readonly<Record<string, string>>): ReturnType<typeof inputJsonSchema> {
+  const properties = (schema as { properties?: Record<string, Record<string, unknown>> }).properties ?? {};
+  return { ...schema, properties: Object.fromEntries(Object.entries(properties).map(([k, v]) => [k, inputs[k] !== undefined ? { ...v, description: inputs[k] } : v])) };
 }
 
 /** A question's words as the user sees them (ask_user's question and options), for the checks on a final answer. */

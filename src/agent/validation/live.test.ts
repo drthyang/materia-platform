@@ -14,7 +14,8 @@ import type { Arm, ValidationRecord } from "@/agent/validation/record";
  *   MATERIA_VALIDATION=1 MATERIA_VALIDATION_MODEL=qwen npx vitest run src/agent/validation/live.test.ts
  *
  * MATERIA_VALIDATION_MODEL is a key of MODELS (run.ts: qwen, gemma, glimmer,
- * sonnet); _ARMS (default "B,C"; "A" needs no model), _SPLIT ("test", "dev" or
+ * sonnet); _ARMS (default "B,C"; "A" needs no model; "B,E" the matched control),
+ * _PROMPTS ("neutral": the shared prompts' neutral form, for B and E alike), _SPLIT ("test", "dev" or
  * "all"; default the model's own: the API model runs the test set only),
  * _REPEAT (runs per case, default 3), _ONLY (case ids), _OUT (directory for
  * the records, the transcripts and summary.md; default
@@ -74,6 +75,7 @@ describe.skipIf(!live)(`Validation arms ${arms.join(", ")} (${model?.label ?? "n
             ...(env.MATERIA_VALIDATION_SERVER ? { server: env.MATERIA_VALIDATION_SERVER } : {}),
             ...(api && env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY } : {}),
             ...(env.MATERIA_VALIDATION_TEMPERATURE ? { temperature: Number(env.MATERIA_VALIDATION_TEMPERATURE) } : {}),
+            ...(env.MATERIA_VALIDATION_PROMPTS === "neutral" ? { neutralPrompts: true } : {}),
             onUsage: (u) => {
               if (!ledger) return;
               const cost = costOf(model!, u);

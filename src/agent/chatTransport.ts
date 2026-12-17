@@ -74,6 +74,14 @@ export interface ChatConfig {
    * built with the same `methodText` to match.
    */
   readonly methodText?: MethodText;
+  /**
+   * The prompts arms B and E share in their neutral form (neutralPrompts.ts):
+   * a research setting the app never sets, for the validation's matched
+   * comparison, set alike in both arms. The system prompt's lines, the skill
+   * index's entries and the tool descriptions that give advice the written
+   * method also gives are replaced; the executor's checks are not.
+   */
+  readonly neutralPrompts?: boolean;
 }
 
 /** Which API the history was written for: Claude's thinking is signed, another server's is not. */

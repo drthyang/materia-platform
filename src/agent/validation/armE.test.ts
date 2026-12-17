@@ -14,6 +14,7 @@ import { scriptedModel, type ScriptTurn } from "@/agent/evals/scripted";
 import { RIETVELD } from "@/agent/evals/replays";
 import { agentSystemPrompt } from "@/agent/systemPrompt";
 import { armModel, modelByKey } from "@/agent/validation/run";
+import { NEUTRAL_SKILL_DESCRIPTIONS, NEUTRAL_TOOLS } from "@/agent/neutralPrompts";
 
 /**
  * Arm E (docs/VALIDATION.md, "Does the Agent help?"): arm B with the user's
@@ -42,17 +43,43 @@ const methodSentences = (name: string): string[] => {
     .filter((s) => s.split(/\s+/).length >= 8);
 };
 /**
- * The method's sentences that the text both arms share holds word for word (the system prompt), so arm E
- * reads them too: listed for the user's decision, docs/VALIDATION.md (arm E). Any other is a leak.
+ * The method's sentences that the prompts both arms share hold word for word (the system prompt as it
+ * ships), so arm E reads them too unless the shared prompts are in their neutral form. Any other is a leak.
  */
 const SHARED_SENTENCES: readonly string[] = ["When the user asks for a refinement, refine."];
+
+/**
+ * Advice of the method's that the shipped prompts give in their own words (docs/VALIDATION.md, "Arm E"):
+ * none is left in the prompts' neutral form.
+ */
+const SHARED_ADVICE: readonly RegExp[] = [
+  /scale, background, cell, positions, profile, ADPs/,
+  /When the user asks for a refinement, refine/,
+  /usually the one the method frees later/,
+  /never an extra peak/,
+  /a fixed freeing sequence/,
+  /Tie when two values trade off/,
+  /alternate the two groups/,
+  /Do one stage at a time/,
+  /starts just below the first reflection/,
+  /An absence flag is NOT a reason/,
+  /one site's B rails toward 0/,
+  /a correction answers a residual's signature/,
+  /Prefer the same-element tie/,
+  /align the pattern \(scale, background, cell, zero\) first/,
+  /the approach in a sentence/,
+];
 
 /** Text with its Markdown emphasis and code marks dropped and its whitespace collapsed, so a sentence matches however it is set or wrapped. */
 const plain = (t: string): string => t.replace(/[*`_]/g, "").replace(/\s+/g, " ");
 
 describe("arm E: the method's placeholder", () => {
-  it("is set by the validation's runner for arm E only, beside arm C's skills: false", () => {
+  it("is set by the validation's runner for arm E only, beside arm C's skills: false; the neutral prompts for B and E alike", () => {
     const model = modelByKey("qwen")!;
+    expect(armModel({ arm: "B", model, neutralPrompts: true })).toMatchObject({ neutralPrompts: true });
+    expect(armModel({ arm: "E", model, neutralPrompts: true })).toMatchObject({ neutralPrompts: true, methodText: "placeholder" });
+    expect(armModel({ arm: "B", model }).neutralPrompts).toBeUndefined();
+    expect(() => armModel({ arm: "C", model, neutralPrompts: true })).toThrow(/for arms B and E/);
     expect(armModel({ arm: "E", model })).toMatchObject({ methodText: "placeholder" });
     expect(armModel({ arm: "E", model }).skills).toBeUndefined();
     expect(armModel({ arm: "B", model }).methodText).toBeUndefined();
@@ -156,6 +183,28 @@ describe("arm E: the method's placeholder", () => {
     expect(e.method.next).toBe(renumber(b.method.next));
   }, 30_000);
 
+  it("keeps each neutral form to a tool or a skill there is, in other words than the shipped text", () => {
+    for (const [name, n] of Object.entries(NEUTRAL_TOOLS)) {
+      const spec = LIVE_TOOLS.find((t) => t.name === name);
+      expect(spec, name).toBeDefined();
+      expect(n.description, name).not.toBe(spec!.description);
+      for (const input of Object.keys(n.inputs ?? {})) expect(Object.keys(spec!.inputSchema), name).toContain(input);
+    }
+    for (const [name, text] of Object.entries(NEUTRAL_SKILL_DESCRIPTIONS)) {
+      expect(skillNamed(name)?.description, name).toBeDefined();
+      expect(text, name).not.toBe(skillNamed(name)!.description);
+    }
+    // The prompts as they ship keep every passage; the neutral form keeps none.
+    const shipped = agentSystemPrompt();
+    const neutral = agentSystemPrompt({ neutral: true });
+    const prompts = (system: string, neutralTools: boolean): string =>
+      [system, ...LIVE_TOOLS.map((t) => (neutralTools ? NEUTRAL_TOOLS[t.name]?.description : undefined) ?? t.description)].join("\n");
+    expect(SHARED_ADVICE.filter((a) => !a.test(prompts(shipped, false))).map(String)).toEqual([]);
+    expect(SHARED_ADVICE.filter((a) => a.test(prompts(neutral, true))).map(String)).toEqual([]);
+    // Arm C's prompt is its own: the neutral setting leaves it alone.
+    expect(agentSystemPrompt({ skills: false, neutral: true })).toBe(agentSystemPrompt({ skills: false }));
+  });
+
   it("offers arm B's prompt and tools, and no trace of the method's text reaches the model or the report", async () => {
     // A session that touches every place the method shows: read_skill (and a reference of it), get_state's
     // checklist, a refinement out of the method's order (the ADPs first), the symmetry review's gate, and the report.
@@ -167,16 +216,16 @@ describe("arm E: the method's placeholder", () => {
       { text: "The ADPs refined." },
     ];
     type Request = { system?: unknown; tools?: { name: string; description: string; input_schema: unknown }[]; messages?: unknown };
-    const seen = async (methodText: MethodText, toolScope: "all" | "stage") => {
+    const seen = async (methodText: MethodText, toolScope: "all" | "stage", neutralPrompts = false) => {
       const stand = await scriptedModel(script);
       try {
-        const result = await runScenario(scenario("full-refinement"), { ...stand.model, toolScope, ...(methodText === "placeholder" ? { methodText } : {}) });
+        const result = await runScenario(scenario("full-refinement"), { ...stand.model, toolScope, ...(methodText === "placeholder" ? { methodText } : {}), ...(neutralPrompts ? { neutralPrompts } : {}) });
         const requests = (stand.requests() as Request[]).map((r) => ({ system: r.system, tools: r.tools ?? [], messages: r.messages }));
         // What the model reads, and what the run keeps besides: the reports and the notices.
         const read = strings(requests.map((r) => [r.system, r.tools, r.messages]));
         const kept = strings([result.run.reports.map((r) => r.markdown), result.run.notices]);
         expect(result.run.reports.length, `${methodText} ${toolScope}`).toBe(1);
-        return { requests, offered: stand.offered(), text: plain(`${read}\n${kept}`) };
+        return { requests, offered: stand.offered(), text: plain(`${read}\n${kept}`), prompts: strings(requests.map((r) => [r.system, r.tools])) };
       } finally {
         await stand.close();
       }
@@ -218,6 +267,20 @@ describe("arm E: the method's placeholder", () => {
       });
     }
     expect(LIVE_TOOLS.filter((t) => t.withPlaceholder).map((t) => t.name)).toEqual(["review_symmetry"]);
+
+    // Under the shared prompts' neutral form, set alike in both arms: the same prompt and tools word for word,
+    // and not one of the method's sentences, or of its advice in the prompts' own words, reaches arm E.
+    const all = [...METHOD_SKILLS].flatMap(methodSentences);
+    for (const scope of ["all", "stage"] as const) {
+      const [b, e] = [await seen("user", scope, true), await seen("placeholder", scope, true)];
+      expect([...all.filter((x) => e.text.includes(x)), ...named.filter((m) => m.test(e.text)).map(String)], scope).toEqual([]);
+      expect(SHARED_ADVICE.filter((a) => a.test(e.prompts) || a.test(b.prompts)).map(String), scope).toEqual([]);
+      expect(all.filter((x) => b.text.includes(x)).length, scope).toBeGreaterThan(20);
+      expect(e.offered, scope).toEqual(b.offered);
+      e.requests.forEach((re, i) => {
+        expect([re.system, re.tools], `${scope} #${i}`).toEqual([b.requests[i]!.system, b.requests[i]!.tools]);
+      });
+    }
   }, 120_000);
 });
 

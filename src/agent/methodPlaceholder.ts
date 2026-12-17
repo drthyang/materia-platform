@@ -29,8 +29,8 @@ const isPageMethod = (name: string): boolean => (Object.values(PAGE_METHOD) as s
 
 /**
  * The placeholder for a method skill: a skill page of the method's form (a
- * title, sections, Markdown) that gives no guidance on the analysis.
- * DRAFT, for the user's approval: the words are a scientific decision.
+ * title, sections, Markdown) that gives no guidance on the analysis. Its
+ * words are a scientific decision: approved by the user on 2026-12-17.
  */
 export function placeholderMethod(name: string): string {
   const where = isPageMethod(name) ? "page" : "step";
