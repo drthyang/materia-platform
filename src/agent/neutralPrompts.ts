@@ -18,8 +18,8 @@
  * The system prompt's lines have their neutral form beside the others in
  * systemPrompt.ts (ROLE, `neutral`).
  *
- * DRAFT, for the user's approval: which passages count, and their words, are
- * a scientific decision.
+ * Which passages count, and their words, are a scientific decision: chosen
+ * and approved by the user on 2026-12-17.
  */
 
 /** The skill index's entry for a skill whose description states its method's order or rules. */

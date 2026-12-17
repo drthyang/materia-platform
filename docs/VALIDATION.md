@@ -573,7 +573,8 @@ E; `MATERIA_VALIDATION_PROMPTS=neutral` in the runner), replaces those
 passages with neutral forms that keep what each tool does, takes and returns,
 when it refuses and when it asks the user (`neutralPrompts.ts`, the
 system prompt's `neutral` lines). The user chose this setting on 2026-12-17
-over editing the shipped prompts, so the app is unchanged; the experiment's B
+over editing the shipped prompts, and approved the neutral forms the same day,
+so the app is unchanged; the experiment's B
 is then the guided Agent with neutral prompts, not B exactly as it ships. Every
 passage, as shipped and neutral, is kept as a file,
 [`model-text.neutral.md`](../src/agent/__snapshots__/model-text.neutral.md).
