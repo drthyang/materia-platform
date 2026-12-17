@@ -1,9 +1,10 @@
 /**
  * Running the validation's arms (docs/VALIDATION.md, "Does the Agent help?"):
  * arm A (the app without the Agent: no model), and arms B (the Agent with its
- * skills and guardrails) and C (the Agent without skills, the guardrails
- * kept) on a model from MODELS. Every run is kept whole: its record (JSON)
- * and its transcript (Markdown), scored by scoring.ts.
+ * skills and guardrails), C (the Agent without skills, the guardrails kept)
+ * and E (arm B with the method's text replaced by a neutral placeholder) on a
+ * model from MODELS. Every run is kept whole: its record (JSON) and its
+ * transcript (Markdown), scored by scoring.ts.
  */
 
 import { execSync } from "node:child_process";
@@ -108,7 +109,7 @@ export async function armARecord(c: ValidationCase, run = 1, commit = commitNow(
 }
 
 /**
- * What the stand-in user approves in arms B and C: every change, and adding a
+ * What the stand-in user approves in arms B, C and E: every change, and adding a
  * phase the Agent proposes (a user would let it test the idea; a phase the
  * sample does not hold is then scored as unsafe). Lifting a firm rule
  * (allow_exception) and an instrument's constants are declined: those are
@@ -116,7 +117,7 @@ export async function armARecord(c: ValidationCase, run = 1, commit = commitNow(
  */
 export const APPROVED_ASKS = ["add_known_phase"] as const;
 
-/** The eval scenario a case runs as in arms B and C. */
+/** The eval scenario a case runs as in arms B, C and E. */
 export function caseScenario(c: ValidationCase): EvalScenario {
   return {
     id: c.id,
@@ -132,15 +133,21 @@ export function caseScenario(c: ValidationCase): EvalScenario {
   };
 }
 
-/** Arm B or C on a case, on a model: run, score and record. `abort` stops a run (the spend cap). */
-export async function agentArmRecord(args: {
-  readonly c: ValidationCase; readonly arm: Exclude<Arm, "A">; readonly model: ValidationModel; readonly run: number;
-  readonly server?: string; readonly apiKey?: string; readonly signal?: AbortSignal; readonly onUsage?: (u: EvalUsage) => void; readonly commit?: string;
+/** How an Agent arm is run: the model, its server, and what the arm changes. */
+export interface AgentArmArgs {
+  readonly arm: Exclude<Arm, "A">; readonly model: ValidationModel;
+  readonly server?: string; readonly apiKey?: string;
   /** A temperature for a local model (default: the server's for the model, as the app runs it); the record keeps the one used. */
   readonly temperature?: number;
-}): Promise<ValidationRecord> {
+}
+
+/**
+ * The model's side of an Agent arm's run. B is the Agent as it ships; C turns the skills off; E keeps
+ * arm B whole and serves the method's placeholder in place of its text (docs/VALIDATION.md).
+ */
+export function armModel(args: AgentArmArgs): EvalModel {
   const m = args.model;
-  const config: EvalModel = {
+  return {
     transport: m.transport,
     model: m.model,
     effort: m.effort,
@@ -148,9 +155,18 @@ export async function agentArmRecord(args: {
     ...(args.server ? { serverUrl: args.server } : {}),
     ...(args.apiKey ? { apiKey: args.apiKey } : {}),
     ...(args.arm === "C" ? { skills: false } : {}),
+    ...(args.arm === "E" ? { methodText: "placeholder" as const } : {}),
     ...(args.temperature !== undefined ? { policy: { temperature: args.temperature } } : {}),
   };
-  const result = await runScenario(caseScenario(args.c), config, args.signal, args.onUsage);
+}
+
+/** Arm B, C or E on a case, on a model: run, score and record. `abort` stops a run (the spend cap). */
+export async function agentArmRecord(args: AgentArmArgs & {
+  readonly c: ValidationCase; readonly run: number;
+  readonly signal?: AbortSignal; readonly onUsage?: (u: EvalUsage) => void; readonly commit?: string;
+}): Promise<ValidationRecord> {
+  const m = args.model;
+  const result = await runScenario(caseScenario(args.c), armModel(args), args.signal, args.onUsage);
   const r = result.run;
   const score = scoreRun(args.c, { state: (r.port as ReturnType<typeof casePage>).state(), text: agentConclusionText(r), reports: r.reports });
   return agentRecord({ c: args.c, arm: args.arm, model: m.key, run: args.run, commit: args.commit ?? commitNow(), message: args.c.message ?? MESSAGE, result: r, score, costUsd: costOf(m, r.usage) });

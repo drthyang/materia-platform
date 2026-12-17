@@ -41,7 +41,8 @@ export interface ReportedNumber {
   readonly source: { readonly step: number; readonly tool: string; readonly value: number } | { readonly reference: string; readonly value: string | null } | null;
 }
 
-export type Arm = "A" | "B" | "C";
+/** The validation's arms (docs/VALIDATION.md): A the app alone, B the Agent, C without the skills, E with the method's placeholder. */
+export type Arm = "A" | "B" | "C" | "E";
 
 export interface ValidationRecord {
   readonly case: string;
@@ -68,7 +69,7 @@ export interface ValidationRecord {
   readonly costUsd?: number;
   readonly seconds: number;
   readonly notices: readonly string[];
-  /** The policy the run ran under (arms B and C): the turn cap, the tool scope, the pruning, the stall stop, the temperature. */
+  /** The policy the run ran under (arms B, C and E): the turn cap, the tool scope, the pruning, the stall stop, the temperature. */
   readonly policy?: RunPolicy;
 }
 
@@ -143,7 +144,7 @@ export function traceNumbers(run: Pick<EvalRun, "events">): ReportedNumber[] {
   return out;
 }
 
-/** The record of an Agent run (arms B and C). */
+/** The record of an Agent run (arms B, C and E). */
 export function agentRecord(args: {
   readonly c: ValidationCase; readonly arm: Arm; readonly model: string; readonly run: number; readonly commit: string;
   readonly message: string; readonly result: EvalRun; readonly score: CaseScore; readonly costUsd?: number;

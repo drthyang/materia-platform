@@ -9,6 +9,18 @@ release fixes bugs.
 
 ### Added
 
+- **Validation arm E: the method's placeholder.** A research setting, off in
+  the app, that runs the Agent exactly as arm B with the user's written method
+  replaced by a neutral placeholder (`methodText: "placeholder"` on the chat and
+  executor; arm `"E"` in the validation's runner, `armModel` in `run.ts`).
+  `read_skill` on a method answers with the placeholder, and the stages go by
+  number in `get_state`, the symmetry review's gate, a refinement's order note
+  and the report; the read step, the stages, the tools, the guardrails, the
+  approvals and the run policy stay B's. Tests hold B and E to the same answers
+  on the same saved state and find no method text in a scripted E session.
+  Arm B's model-visible text is unchanged; `model-text.arm-e.md` holds what E
+  reads in its place (docs/VALIDATION.md, "Arm E").
+
 - **The two-phase correlation length refined jointly (PDF, MCP).**
   `fit_two_phase_correlation_length` takes a separate local structure
   (`localStructure`, e.g. a subgroup CIF refined over the local box) in

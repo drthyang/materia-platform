@@ -39,6 +39,7 @@ import type {
   BetaUsage,
 } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { LIVE_TOOLS, inputJsonSchema, liveTool, type LiveToolSpec } from "@/agent/tools";
+import type { MethodText } from "@/agent/method";
 import { scopeNote, scopedTools } from "@/agent/toolScope";
 import { evidenceGate, gradeContradiction, type CallRecord } from "@/agent/evidence";
 import type { AgentSituation, ToolOutcome, ToolRunner } from "@/agent/executor";
@@ -88,6 +89,8 @@ export class AgentChat {
   private backend: Backend | null = null;
   private readonly tools: BetaTool[] = LIVE_TOOLS.map((t) => toBetaTool(t));
   private readonly toolsWithoutSkills: BetaTool[] = LIVE_TOOLS.filter((t) => t.name !== "read_skill").map((t) => toBetaTool(t, false));
+  /** Under the method's placeholder (the validation's arm E): arm B's tools, a description that quotes the method in its placeholder form. */
+  private readonly toolsPlaceholder: BetaTool[] = LIVE_TOOLS.map((t) => toBetaTool(t, true, "placeholder"));
   /** Where the analysis stood after the last call (the page, the stage), for the tools a request offers. */
   private here: AgentSituation | null = null;
   /** Every tool called in this conversation: it stays offered. */
@@ -607,9 +610,12 @@ export class AgentChat {
     return config.skills === false ? this.noSkills : this.withSkills;
   }
 
-  /** Every tool, as the model is offered it: without the skills (the validation's ablation arm), no read_skill, and each description in its form without them. */
+  /**
+   * Every tool, as the model is offered it: without the skills (the validation's ablation arm), no read_skill,
+   * and each description in its form without them; under the method's placeholder (arm E), the placeholder's.
+   */
   private allTools(config: ChatConfig): BetaTool[] {
-    return config.skills === false ? this.toolsWithoutSkills : this.tools;
+    return config.skills === false ? this.toolsWithoutSkills : config.methodText === "placeholder" ? this.toolsPlaceholder : this.tools;
   }
 
   /**
@@ -625,7 +631,7 @@ export class AgentChat {
     const skills = config.skills !== false;
     return scopedTools({ page: this.here.page, stage: this.here.stage, magnetic: this.here.magnetic, asked, called: lean ? new Set<string>() : this.called, method: skills })
       .filter((t) => skills || t.name !== "read_skill")
-      .map((t) => toBetaTool(t, skills));
+      .map((t) => toBetaTool(t, skills, config.methodText));
   }
 
   /** The page open, as the runner says (the evidence rules are per page). */
@@ -647,8 +653,9 @@ export class AgentChat {
   }
 }
 
-function toBetaTool(t: LiveToolSpec, skills = true): BetaTool {
-  return { name: t.name, description: skills ? t.description : t.withoutSkills ?? t.description, input_schema: inputJsonSchema(t) as BetaTool["input_schema"] };
+function toBetaTool(t: LiveToolSpec, skills = true, text: MethodText = "user"): BetaTool {
+  const description = !skills ? t.withoutSkills ?? t.description : text === "placeholder" ? t.withPlaceholder ?? t.description : t.description;
+  return { name: t.name, description, input_schema: inputJsonSchema(t) as BetaTool["input_schema"] };
 }
 
 /** A question's words as the user sees them (ask_user's question and options), for the checks on a final answer. */
