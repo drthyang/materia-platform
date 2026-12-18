@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ChatEffort, ChatTransport } from "@/agent/chat";
 import { runScenario, type EvalModel, type EvalScenario, type EvalUsage } from "@/agent/evals/harness";
-import { MESSAGE, casePage, type ValidationCase } from "@/agent/validation/cases";
+import { MESSAGE, casePage, type Split, type ValidationCase } from "@/agent/validation/cases";
 import { runArmA } from "@/agent/validation/armA";
 import { scoreRun } from "@/agent/validation/scoring";
 import { agentConclusionText, agentRecord, transcriptMarkdown, type Arm, type ValidationRecord } from "@/agent/validation/record";
@@ -44,6 +44,34 @@ export const MODELS: readonly ValidationModel[] = [
 ];
 
 export const modelByKey = (key: string): ValidationModel | undefined => MODELS.find((m) => m.key === key);
+
+const SPLITS: readonly Split[] = ["dev", "test"];
+
+/**
+ * The cases a live run takes: those in `splits` whose data are on this
+ * machine, cut to the ids in `only` when it is given. `problems` names each
+ * split that is not dev or test, and each id in `only` that is not a case, is
+ * not in the chosen splits, or whose data are not on this machine; and says
+ * so when nothing is left to run. The runner fails on any of them rather than
+ * drop a case without a word.
+ */
+export function selectCases(
+  all: readonly ValidationCase[],
+  opts: { readonly splits: readonly string[]; readonly only?: readonly string[] },
+): { readonly cases: ValidationCase[]; readonly problems: string[] } {
+  const inSplits = (c: ValidationCase): boolean => opts.splits.includes(c.split);
+  const available = (c: ValidationCase): boolean => c.available?.() ?? true;
+  const problems: string[] = opts.splits.filter((s) => !(SPLITS as readonly string[]).includes(s)).map((s) => `split "${s}": not dev or test`);
+  for (const id of opts.only ?? []) {
+    const c = all.find((x) => x.id === id);
+    if (!c) problems.push(`${id}: no validation case has this id`);
+    else if (!inSplits(c)) problems.push(`${id}: in the ${c.split} split, not in the chosen ${opts.splits.join(", ")}`);
+    else if (!available(c)) problems.push(`${id}: its data are not on this machine`);
+  }
+  const cases = all.filter((c) => inSplits(c) && (!opts.only || opts.only.includes(c.id)) && available(c));
+  if (!cases.length && !problems.length) problems.push("no case is selected");
+  return { cases, problems };
+}
 
 /** A run's cost in USD at the model's prices. */
 export function costOf(m: Pick<ValidationModel, "price">, u: EvalUsage): number {
