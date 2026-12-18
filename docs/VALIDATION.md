@@ -787,7 +787,8 @@ MATERIA_VALIDATION=1 MATERIA_VALIDATION_MODEL=qwen MATERIA_VALIDATION_SPLIT=test
   npx vitest run src/agent/validation/live.test.ts --reporter=verbose
 #   MATERIA_VALIDATION_MODEL=gemma | glimmer; _ARMS=B,C (default; B,E for the matched control);
 #   _PROMPTS=neutral (the shared prompts' neutral form, for B and E alike); _REPEAT=3 (default);
-#   _ONLY=case ids; _SERVER=the local server's address; _OUT=/tmp/materia-validation/<model>;
+#   _ONLY=case ids (an id that is not a case, is outside the splits or whose data are not here fails the run);
+#   _SERVER=the local server's address; _OUT=/tmp/materia-validation/<model>;
 #   _TEMPERATURE=a temperature for a local model (default: the server's for the model)
 
 # Claude Sonnet 5.5: the test set only, under a $15 cap (MATERIA's share of the cycle's $40)

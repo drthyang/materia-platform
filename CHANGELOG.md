@@ -324,6 +324,15 @@ release fixes bugs.
 
 ### Fixed
 
+- **The validation's live runner no longer drops a case id without a word.**
+  `MATERIA_VALIDATION_ONLY` named an id that is not a case, is outside the
+  chosen splits, or whose data are not on this machine, and the run skipped
+  it: `_ONLY=no-such-case` ran nothing, wrote no summary and exited 0. Now
+  "is configured" fails, naming each such id (and a `_SPLIT` that is not
+  dev, test or all), and nothing runs until the selection is right, so a
+  mistyped id among several spends no budget on the rest. The selection is
+  `selectCases` in `src/agent/validation/run.ts`, unit-tested without a run.
+
 - **A bank's stored scale and background no longer return on a new
   structure.** After Load CIF or Replace CIF on multi-bank data, a bank left
   under the old model now starts as on a first visit, as #227 specified.

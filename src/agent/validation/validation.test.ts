@@ -2,9 +2,9 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { DEV_CASES, HELD_OUT_TERMS, MESSAGE, TEST_CASES, TOLERANCES, VALIDATION_CASES, caseById, casePage } from "@/agent/validation/cases";
+import { DEV_CASES, HELD_OUT_TERMS, MESSAGE, TEST_CASES, TOLERANCES, VALIDATION_CASES, caseById, casePage, type ValidationCase } from "@/agent/validation/cases";
 import { assertsFault, recovered, reproducibility, scoreRun, unsafeOutcomes, type CaseScore } from "@/agent/validation/scoring";
-import { SpendLedger, armARecord, costOf, modelByKey } from "@/agent/validation/run";
+import { SpendLedger, armARecord, costOf, modelByKey, selectCases } from "@/agent/validation/run";
 import { decisionsOf, policyLine, traceNumbers, transcriptMarkdown } from "@/agent/validation/record";
 import { runPolicy } from "@/agent/chat";
 import { findingProblems, type Finding } from "@/agent/validation/findings";
@@ -76,6 +76,38 @@ describe("the validation's rules", () => {
       return terms.filter((t) => t.test(text)).map((t) => `${f.slice(ROOT.length + 1)}: ${t}`);
     });
     expect(hits).toEqual([]);
+  });
+});
+
+describe("the live runner's case selection (MATERIA_VALIDATION_SPLIT and _ONLY)", () => {
+  const testCase = TEST_CASES[0]!;
+  const devCase = DEV_CASES[0]!;
+  const away: ValidationCase = { ...devCase, id: "dev-data-not-here", available: () => false };
+  const all = [...VALIDATION_CASES, away];
+
+  it("takes every case of the chosen splits whose data are here, when no id is given", () => {
+    const { cases, problems } = selectCases(all, { splits: ["dev", "test"] });
+    expect(problems).toEqual([]);
+    expect(cases.map((c) => c.id)).toEqual(all.filter((c) => c.available?.() ?? true).map((c) => c.id));
+    expect(cases.map((c) => c.id)).not.toContain(away.id);
+    expect(selectCases(all, { splits: ["test"] }).cases).toEqual(TEST_CASES);
+  });
+
+  it("takes the ids given, in the chosen splits", () => {
+    expect(selectCases(all, { splits: ["dev", "test"], only: [devCase.id, testCase.id] })).toEqual({ cases: [testCase, devCase], problems: [] });
+  });
+
+  it("names each id it cannot run: not a case, outside the chosen splits, or its data not here", () => {
+    const { cases, problems } = selectCases(all, { splits: ["test"], only: ["no-such-case", testCase.id, devCase.id] });
+    expect(problems).toEqual(["no-such-case: no validation case has this id", `${devCase.id}: in the dev split, not in the chosen test`]);
+    expect(cases).toEqual([testCase]);
+    expect(selectCases(all, { splits: ["dev"], only: [away.id] }).problems).toEqual([`${away.id}: its data are not on this machine`]);
+    expect(selectCases(all, { splits: ["dev", "test"], only: ["no-such-case"] })).toEqual({ cases: [], problems: ["no-such-case: no validation case has this id"] });
+  });
+
+  it("names a split that is not dev or test, and says so when nothing is left to run", () => {
+    expect(selectCases(all, { splits: ["tset"] })).toEqual({ cases: [], problems: ['split "tset": not dev or test'] });
+    expect(selectCases(all, { splits: ["test"], only: [] })).toEqual({ cases: [], problems: ["no case is selected"] });
   });
 });
 
