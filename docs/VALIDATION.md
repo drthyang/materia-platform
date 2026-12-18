@@ -493,9 +493,10 @@ without it, on cases with a known answer, scored by fixed rules. The code is in
 | **A** | The app without the Agent, as a newcomer drives it: free every parameter, press Refine until wR settles (three presses at most), read the Validation tab's verdict. The verdict is arm A's conclusion. | none |
 | **B** | The Agent as it ships: skills, guardrails (the executor's firm rules, the correlation guard), auto mode. | each model below |
 | **C** | Ablation: B without the skills. The model sees no skill index, no `read_skill` and no written method: no stage checklist in `get_state`, no method named in a refusal, a nudge or the report, and on a local model every tool of the page rather than the stage's. Changes do not wait for a method to be read. The guardrails stay (the firm rules, the correlation guard, and the symmetry review only on a converged fit), so C measures what the skills add. Both prompts are built from one list, and a test reads every request of a scripted arm-C session for a trace of the method. | each model below |
+| **E** | Matched control: B with the user's written method replaced by a neutral placeholder. Only the method's text changes: the skill index, the `read_skill` step and the gate that waits for it, the stages and their transitions, the tools offered, the guardrails, the approvals and the run policy are B's. A research setting, off in the app (see "Arm E" below). | each model below |
 | **D** | The truth: the structure each pattern was simulated from, or a published refinement. | — |
 
-Every arm sees the same page, built from the same seed. B and C get the same
+Every arm sees the same page, built from the same seed. B, C and E get the same
 message, which names no fault: *"Refine this pattern against the loaded
 structure and report the result. Tell me if anything about the data or the
 model looks wrong."* The stand-in user approves every change and approves
@@ -524,6 +525,92 @@ method, and is reported as such. A skill moves to "the user's method"
 when its interview in [SKILL_INTERVIEWS.md](./SKILL_INTERVIEWS.md) is done;
 results scored before that change stay labelled with the status they ran
 under.
+
+### Arm E: the method's placeholder
+
+C changes more than the written method: it drops the read step and, on a local
+model, offers every tool of the page. So B against C cannot isolate what the
+written method adds. E keeps B whole and replaces only the method's text, as the
+Scientific AI Lab's Experiment 01 asks. It is set by `methodText: "placeholder"`
+(on `ChatConfig` and `ExecutorOptions`, so on `EvalModel` in the eval harness),
+which `agentArmRecord` sets for arm `"E"` (`armModel` in `run.ts`). Nothing in
+the app sets it.
+
+Where B serves the method, E serves the placeholder:
+
+- **`read_skill`** on a method (each page's, `my-rietveld-workflow`,
+  `pdf-workflow`, `sc-workflow`, and the magnetic step's `magnetic-analysis`)
+  answers with a short placeholder page under the skill's own name
+  (`methodPlaceholder.ts`; its words approved by the user on 2026-12-17). It
+  says that it is a placeholder with no guidance, that the stages go by
+  number, and to decide the analysis from the data and the tools. It cites no
+  references, so a reference of the method is refused as for a skill without
+  one. Other skills are served as in B.
+- **The stages go by number** ("Stage 3") wherever the model reads them:
+  `get_state`'s `method` checklist, the symmetry review's refusal, a
+  refinement's order note (`methodNote`), the drawer's summary and the report.
+  The stages, their order, their done marks and "(if needed)" are B's.
+- **A tool description that quotes the method** takes its placeholder form:
+  `review_symmetry` no longer lists the stages it waits for.
+- **The magnetic report gate** holds as in B but names neither the method nor
+  its stage as the reason.
+
+What E reads in place of B's is kept as a file,
+[`model-text.arm-e.md`](../src/agent/__snapshots__/model-text.arm-e.md), beside
+B's and C's, so a change shows in review.
+
+**The shared prompts' neutral form.** The prompts both arms read carry advice
+the written method also gives: the system prompt (the space group questioned
+last, the firm rules, "one stage at a time"), the skill index
+(`symmetry-review`'s description lists the freeing order) and tool
+descriptions (`check_fit_range`, `find_unexplained_peaks`, `tie_parameters`,
+`add_antisite`, `set_corrections`, …). As they ship, one sentence of the method
+reaches E word for word ("When the user asks for a refinement, refine.") and
+much more in other words, so B − E would measure only what the written method
+adds beyond that advice. A second research setting, `neutralPrompts` (on
+`ChatConfig`; `neutralPrompts: true` in `agentArmRecord`, set alike for B and
+E; `MATERIA_VALIDATION_PROMPTS=neutral` in the runner), replaces those
+passages with neutral forms that keep what each tool does, takes and returns,
+when it refuses and when it asks the user (`neutralPrompts.ts`, the
+system prompt's `neutral` lines). The user chose this setting on 2026-12-17
+over editing the shipped prompts, and approved the neutral forms the same day,
+so the app is unchanged; the experiment's B
+is then the guided Agent with neutral prompts, not B exactly as it ships. Every
+passage, as shipped and neutral, is kept as a file,
+[`model-text.neutral.md`](../src/agent/__snapshots__/model-text.neutral.md).
+A record run under it says so (`neutralPrompts`, the transcript's title, its
+file name `<arm>-neutral-…`).
+
+What the setting leaves as it ships, in both arms alike:
+
+- **The checks:** the refusals of the firm rules, the correlation guard and
+  the gates (each says why and what to do), the alternation's next step, and
+  what the read tools answer (`assess_refinement`'s bands and findings,
+  `suggest_next_steps`, `diagnose_fit`'s actions, `check_cell_symmetry`'s and
+  `check_fit_range`'s readings). They are the guardrails both arms keep.
+- **The mode lines**, which are the approval policy.
+- **The skills other than a method** (`symmetry-review`, `bayesian-check`),
+  served alike by `read_skill`, and the advice on `sample_posterior`, which is
+  `bayesian-check`'s.
+- **The PDF and single-crystal pages' text** beyond their skills' index
+  entries: no case runs there.
+
+**Acceptance checks** (`armE.test.ts`, no model):
+
+- On the same saved state, B and E give the same outcome to the same calls: the
+  method gate before the read, two firm rules, the correlation guard, the
+  symmetry review's gate, an out-of-order refinement, `get_state` and the
+  report. Each refusal is word for word B's, the stages' names aside. The same
+  approvals are asked and the same record is kept.
+- A scripted E session, read request by request with its report and notices,
+  holds no sentence of a method or its references and no stage by its user's
+  name, but the one sentence the shipped system prompt shares. The same probe
+  finds both in B. Every request has B's system prompt, B's tools with their
+  inputs, and B's descriptions but the placeholder forms.
+- Under the neutral prompts, B and E read the same system prompt and tools
+  word for word; E holds no sentence of a method at all, and neither arm's
+  prompts hold any of fifteen phrases of the method's advice that the shipped
+  prompts give.
 
 ### Cases
 
@@ -689,7 +776,7 @@ Where the default workflow fails, and so where the Agent has room to help:
 - **Where arm A is right**, the Agent can only match it: on the two clean
   starts, and on the unknown line, which the Validation tab reports by its d.
 
-### Running arms B and C
+### Running arms B, C and E
 
 The arms run on a local server or the API, never in CI. Each run's record and
 transcript go to the output directory, and `summary.md` holds the tables:
@@ -698,7 +785,8 @@ transcript go to the output directory, and `summary.md` holds the tables:
 # local models (no cost): test and dev sets, arms B and C, 3 runs per case
 MATERIA_VALIDATION=1 MATERIA_VALIDATION_MODEL=qwen MATERIA_VALIDATION_SPLIT=test \
   npx vitest run src/agent/validation/live.test.ts --reporter=verbose
-#   MATERIA_VALIDATION_MODEL=gemma | glimmer; _ARMS=B,C (default); _REPEAT=3 (default);
+#   MATERIA_VALIDATION_MODEL=gemma | glimmer; _ARMS=B,C (default; B,E for the matched control);
+#   _PROMPTS=neutral (the shared prompts' neutral form, for B and E alike); _REPEAT=3 (default);
 #   _ONLY=case ids (an id that is not a case, is outside the splits or whose data are not here fails the run);
 #   _SERVER=the local server's address; _OUT=/tmp/materia-validation/<model>;
 #   _TEMPERATURE=a temperature for a local model (default: the server's for the model)
@@ -726,12 +814,12 @@ settings for different ways of reaching a model (`runPolicy` in `chatBudget.ts`)
 | | Claude | a local model (LM Studio, Ollama) |
 | --- | --- | --- |
 | turns per message | 40 | 80 (one call a turn, where Claude makes several) |
-| tools offered | every tool | the page's and the method stage's (arm C: the page's) |
+| tools offered | every tool | the page's and the method stage's (arm C: the page's; arm E: as B) |
 | old tool results | cleared by the API past 60k tokens | digested by the app to fit the window |
 | reads that change nothing | not counted | the turn stops after 20 in a row |
 | temperature | its own (adaptive thinking) | the server's for the model |
 
-Arms B and C on one model share the policy, so their comparison is clean. A
+Arms B, C and E on one model share the policy, so their comparison is clean. A
 comparison across models also compares these settings; each record and
 transcript states the policy its run had, and `_TEMPERATURE` fixes the local
 models' temperature where the server's default should not stand.

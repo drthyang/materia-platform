@@ -13,7 +13,7 @@ import { magneticNext } from "@/agent/magneticTools";
 import type { PosteriorRun } from "@/agent/posteriorTool";
 import { buildAgentReport, reportFileBase, type AgentReport } from "@/agent/report";
 import { PROBE_OPTIONS } from "@/core/diagnostics/correlationGuard";
-import { methodProgress, stagesCovered, stagesOnPath, type AgentRecord } from "@/agent/method";
+import { methodProgress, stagesCovered, stagesOnPath, type AgentRecord, type MethodText } from "@/agent/method";
 import { analysisOf, onPage, type PageAdapter } from "@/agent/pages";
 import { REF_KEY, RefStore, buildView, isPlainObject } from "@/mcp/refs";
 import type { RefinementParameter, RefinementResult } from "@/core/refinement/types";
@@ -119,9 +119,10 @@ function noteSymmetryReview(host: AgentHost, port: AgentPort, out: { observedFor
  * What get_state adds from the Agent's record: with the skills, `method`
  * (methodView); without them (the validation's arm C), `record`, the same
  * checks, exceptions and notes with no stage, skill or next step of a method.
+ * Under the placeholder (arm E), `method` as with the user's, its stages by number.
  */
-export function recordView(host: AgentHost, port: AgentPort, skills: boolean): Record<string, unknown> {
-  if (skills) return { method: methodView(host, port) };
+export function recordView(host: AgentHost, port: AgentPort, skills: boolean, text: MethodText = "user"): Record<string, unknown> {
+  if (skills) return { method: methodView(host, port, text) };
   const record = syncStages(host, port);
   const kept = {
     ...(record.rangeCheck ? { rangeCheck: record.rangeCheck.summary } : {}),
@@ -144,9 +145,9 @@ export function withoutMethod(out: unknown, skills: boolean): object {
  * get_state's view of the method: its stages (done or not), the cell check,
  * the symmetry review, and the exceptions the user allowed.
  */
-function methodView(host: AgentHost, port: AgentPort): Record<string, unknown> {
+function methodView(host: AgentHost, port: AgentPort, text: MethodText): Record<string, unknown> {
   const record = syncStages(host, port);
-  const progress = methodProgress(port.technique, record);
+  const progress = methodProgress(port.technique, record, text);
   // Where the magnetic step has something to work on, its own next step leads (as get_state's magneticStep): the stages are the refinement step's.
   const panel = onPage(port, (page, p) => page.magneticStep?.(p) ?? null);
   const magnetic = panel !== null && (panel.peaks.some((p) => p.included) || panel.kSearch !== null || panel.selected !== null);
@@ -175,6 +176,8 @@ export interface SampledPosterior {
 export interface ReportContext {
   readonly host: AgentHost;
   readonly skills: boolean;
+  /** Whose words the method is in (arm E: the placeholder's, its stages by number). */
+  readonly methodText?: MethodText;
   readonly posterior: SampledPosterior | null;
   readonly userText: readonly string[];
   /** What the audited tools answered in the conversation (auditedToolText). */
@@ -220,6 +223,7 @@ export async function writeReport<P extends AgentPort>(ctx: ReportContext, page:
     posterior: sampled ? { run: sampled.run, current: sampled.run.result === s.result, stepId: sampled.step?.id ?? null, parameters: s.parameters } : null,
     model: ctx.modelLabel?.() ?? "the configured model",
     ...(!ctx.skills ? { method: false } : {}),
+    ...(ctx.methodText === "placeholder" ? { methodText: "placeholder" as const } : {}),
     narrative: summary,
     userText: ctx.userText.join("\n\n"),
     toolText: ctx.toolText.join("\n\n"),
