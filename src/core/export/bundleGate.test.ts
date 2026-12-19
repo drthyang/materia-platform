@@ -5,7 +5,7 @@
  * 1. refinementBundle itself refuses instrument values that are not what the
  *    instrument file beside them gives as it is read today, so the page's
  *    Export menu, the Copilot's export action and MCP's export_bundle are held
- *    alike (parsers/instrumentAgainstFile.ts).
+ *    alike (core/diffraction/instrumentAgainstFile.ts).
  * 2, 3. A number that is not finite is refused where it is formatted
  *    (core/export/finite.ts): whatever the bundle or the structure is called,
  *    and never because a name reads "NaN" or "Infinity".
@@ -19,7 +19,7 @@ import type { PowderPattern } from "@/core/diffraction/types";
 import type { StructureModel } from "@/core/crystal/types";
 import { parseCif } from "@/parsers/cif";
 import { parseInstrumentParameters } from "@/parsers/instrument";
-import { instrumentNotFromFile } from "@/parsers/instrumentAgainstFile";
+import { instrumentNotFromFile } from "@/core/diffraction/instrumentAgainstFile";
 import { buildPowderSpec } from "@/app/powderSpec";
 import { refinementBundle } from "@/core/export/bundle";
 import { export_bundle, parse_instrument } from "@/mcp/tools";

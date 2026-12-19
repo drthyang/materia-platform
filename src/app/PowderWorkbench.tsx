@@ -1217,7 +1217,7 @@ export function PowderWorkbench({
   // model + data (+ instrument + build script), assembled and zipped in-browser.
   function writeBundle(target: "fullprof" | "gsas2"): void {
     // A reopened project's saved instrument values that its file does not give today are not written out as a
-    // calibration: refinementBundle refuses them itself (parsers/instrumentAgainstFile.ts), for every caller.
+    // calibration: refinementBundle refuses them itself (core/diffraction/instrumentAgainstFile.ts), for every caller.
     const withEsd = powderParams.map((p) => {
       const e = powderResult?.esd[p.id];
       return e !== undefined ? { ...p, esd: e } : { ...p };

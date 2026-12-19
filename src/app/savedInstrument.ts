@@ -17,7 +17,7 @@
  * earlier version read the calibration alone) is not held either: nothing it
  * holds is refused.
  *
- * The check itself is parsers/instrumentAgainstFile.ts, which every export
+ * The check itself is core/diffraction/instrumentAgainstFile.ts, which every export
  * bundle calls too (core/export/bundle.ts), so no path writes the saved values
  * out as a calibration; this module is the page's wording of it.
  *
@@ -25,7 +25,7 @@
  */
 
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
-import { instrumentNotFromFile, type KeptInstrumentFile } from "@/parsers/instrumentAgainstFile";
+import { instrumentNotFromFile, type KeptInstrumentFile } from "@/core/diffraction/instrumentAgainstFile";
 
 /** The saved instrument values are not what the kept file gives today. */
 export interface SavedInstrumentRejected {

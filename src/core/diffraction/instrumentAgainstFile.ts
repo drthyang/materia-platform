@@ -2,7 +2,7 @@
  * An instrument's values against the instrument file they are said to come
  * from, read as the file is read today. The classic GSAS `.prm` reader no
  * longer completes an incomplete record or passes over a value that is not a
- * plain number (parsers/instrument.ts), so values read from such a file before
+ * plain number (core/diffraction/gsasPrm.ts), so values read from such a file before
  * that (a saved project's, or ones handed to an export beside the file) can be
  * a calibration or a profile the reader would not give from it now.
  *
@@ -16,7 +16,8 @@
  */
 
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
-import { isGsasPrm, parseInstrumentFile, type InstrumentBank, type InstrumentFile } from "@/parsers/instrument";
+import { isGsasPrm, readGsasPrmFile } from "@/core/diffraction/gsasPrm";
+import type { InstrumentBank, InstrumentFile } from "@/core/diffraction/instrumentFile";
 
 /** An instrument file as it is kept beside the values read from it: its text, and the bank taken when that was recorded. */
 export interface KeptInstrumentFile {
@@ -43,7 +44,7 @@ export function instrumentNotFromFile(raw: KeptInstrumentFile | undefined, instr
   const held = instrument;
   let file: InstrumentFile;
   try {
-    file = parseInstrumentFile(raw.text);
+    file = readGsasPrmFile(raw.text);
   } catch (e) {
     return `the file is not read (${(e instanceof Error ? e.message : String(e)).replace(/^GSAS \.prm: /, "")})`;
   }

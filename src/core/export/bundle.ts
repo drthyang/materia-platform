@@ -27,8 +27,9 @@ import {
   instrumentToInstprm, buildGpxScript, gsas2InstrumentValues, gsas2SampleTerms, patchInstprm, GSAS2_CW_NO_SAMPLE_TERMS,
   type RefinedInstrumentProfile, type TofBankGeometry,
 } from "@/core/export/gsas2";
-import { parseInstrumentFile, type InstrumentBank } from "@/parsers/instrument";
-import { instrumentNotFromFile } from "@/parsers/instrumentAgainstFile";
+import { isGsasPrm, readGsasPrmFile } from "@/core/diffraction/gsasPrm";
+import type { InstrumentBank } from "@/core/diffraction/instrumentFile";
+import { instrumentNotFromFile } from "@/core/diffraction/instrumentAgainstFile";
 import { finiteOrStop } from "@/core/export/finite";
 import {
   powderDataXye, powderDataFullProf, singleCrystalHkl, singleCrystalInt, radiationWavelength, hklf4ScaleFactor,
@@ -135,15 +136,15 @@ function sessionBankOfInstprm(text: string, instrument: InstrumentParameters | u
 
 /**
  * The geometry of the bank a classic GSAS TOF `.prm` gave the session: its
- * 2θ, flight path and azimuth as GSAS-II reads them (parsers/instrument.ts).
+ * 2θ, flight path and azimuth as GSAS-II reads them (core/diffraction/gsasPrm.ts).
  * The bank is the one recorded with the file, else its only bank, else the
  * one whose difC is the instrument's. Undefined for any other file.
  */
 function prmBankGeometry(raw: BundleOptions["rawInstrument"], instrument: InstrumentParameters | undefined): TofBankGeometry | undefined {
-  if (!raw || instrument?.kind !== "tof" || !/^INS\b/m.test(raw.text)) return undefined;
+  if (!raw || instrument?.kind !== "tof" || !isGsasPrm(raw.text)) return undefined;
   let banks: readonly InstrumentBank[];
   try {
-    banks = parseInstrumentFile(raw.text).banks.filter((b) => b.format === "prm" && b.parameters.kind === "tof");
+    banks = readGsasPrmFile(raw.text).banks.filter((b) => b.format === "prm" && b.parameters.kind === "tof");
   } catch {
     return undefined;
   }
@@ -261,7 +262,7 @@ export function refinementBundle(
  *
  * - instrument values that are not what the instrument file beside them gives
  *   as it is read today (a reopened project's, read from a record the classic
- *   GSAS `.prm` reader now refuses: parsers/instrumentAgainstFile.ts). They
+ *   GSAS `.prm` reader now refuses: core/diffraction/instrumentAgainstFile.ts). They
  *   would go out as a calibration, with the file as their source;
  * - a data point or a reflection that is not a finite number.
  *
