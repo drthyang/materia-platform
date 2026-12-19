@@ -11,7 +11,7 @@ engine code changed; this change adds tests only.
 
 ## What changed, and why
 
-- **The check** (`src/core/crystal/irreps/validation/independentModeCount.ts`,
+- **The check** (`src/testSupport/irrepsValidation/independentModeCount.ts`,
   test code; it reuses A3's moyo loader, `@spglib/moyo-wasm` 0.22.2, a dev
   dependency). Each of the twelve parents is a synthetic structure with two
   or three orbits, the atoms exactly on their Wyckoff positions (special and

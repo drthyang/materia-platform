@@ -11,7 +11,7 @@ import { AgentExecutor, type ActivityEntry, type AgentHost } from "@/agent/execu
 import type { CardDecision } from "@/agent/cardOptions";
 import type { AgentReport } from "@/agent/report";
 import { PAGE_METHOD } from "@/agent/skills";
-import { emptyRecord, type AgentRecord } from "@/agent/method";
+import { emptyRecord, type AgentRecord, type MethodText } from "@/agent/method";
 import type { AgentPort, PdfAgentPort, PowderAgentPort, PowderLiveState, SingleCrystalAgentPort } from "@/agent/port";
 import { gata4se8PdfExample } from "@/examples/gata4se8Pdf";
 import { DEFAULT_INSTRUMENT, type Session } from "@/app/powderSession";
@@ -366,7 +366,7 @@ export function headlessHistory(port: AgentPort): { history: () => ProjectHistor
 export function executor(
   host: AgentHost,
   decision: boolean | "auto" | ((entry: ActivityEntry) => boolean | CardDecision) = true,
-  { readMethods = true, onReport }: { readMethods?: boolean; onReport?: (report: AgentReport) => void } = {},
+  { readMethods = true, onReport, methodText }: { readMethods?: boolean; onReport?: (report: AgentReport) => void; methodText?: MethodText } = {},
 ): { ex: AgentExecutor; asked: ActivityEntry[]; seen: ActivityEntry[] } {
   const asked: ActivityEntry[] = [];
   const seen: ActivityEntry[] = [];
@@ -381,6 +381,7 @@ export function executor(
     },
     modelLabel: () => "Test model · headless",
     ...(onReport ? { onReport } : {}),
+    ...(methodText ? { methodText } : {}),
   });
   // A read_skill call runs synchronously up to its result, so the methods
   // count as read before this returns.

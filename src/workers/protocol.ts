@@ -18,6 +18,7 @@ import type { BackgroundType } from "@/core/diffraction/background";
 import type { StageKinds } from "@/core/workflow/structureRefinement";
 import type { LeBailPrefitResult } from "@/core/workflow/leBailPrefit";
 import type { TofCalibration } from "@/core/workflow/leBail";
+import type { JointTwoPhaseFit, JointTwoPhaseOptions, TwoPhaseAverageModel, TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
 
 export interface RefinePowderRequest {
   readonly type: "refinePowder";
@@ -269,8 +270,26 @@ export interface BandLimitBatchRequest {
   readonly length: number;
 }
 
+/**
+ * The joint two-phase ξ fit (core/workflow/pdfTwoPhaseJoint): the average
+ * model's free rows, the length and a refined together, G_loc from `local`.
+ * The forms in `fits` run one after the other in this worker, each from its
+ * own start (the two-step fit's length and a).
+ */
+export interface RefinePdfTwoPhaseRequest {
+  readonly type: "refinePdfTwoPhase";
+  readonly requestId: number;
+  readonly average: TwoPhaseAverageModel;
+  readonly local: TwoPhaseLocalModel;
+  readonly range: { readonly min: number; readonly max: number };
+  readonly fits: readonly Pick<JointTwoPhaseOptions, "form" | "start">[];
+  readonly localRows?: JointTwoPhaseOptions["localRows"];
+  readonly rho0?: JointTwoPhaseOptions["rho0"];
+}
+
 export type ComputeRequest =
   | AnalyticRequest
+  | RefinePdfTwoPhaseRequest
   | BandLimitBatchRequest
   | RefinePowderRequest
   | RefinePdfRequest
@@ -339,7 +358,14 @@ export interface LeBailPrefitSuccess {
   readonly leBail: LeBailPrefitResult;
 }
 
-export type ComputeResponse = ComputeSuccess | EvaluatorReady | EvaluateSuccess | AnalyticSuccess | BandLimitSuccess | LeBailPrefitSuccess | ComputeFailure;
+/** The joint two-phase fits, in the order asked. */
+export interface TwoPhaseSuccess {
+  readonly requestId: number;
+  readonly ok: true;
+  readonly twoPhase: JointTwoPhaseFit[];
+}
+
+export type ComputeResponse = ComputeSuccess | EvaluatorReady | EvaluateSuccess | AnalyticSuccess | BandLimitSuccess | LeBailPrefitSuccess | TwoPhaseSuccess | ComputeFailure;
 
 /** Per-cycle progress emitted during a powder refinement (before the final
  *  response), so the UI can animate the calculated curve as it converges. */

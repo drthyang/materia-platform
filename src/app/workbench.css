@@ -2318,3 +2318,17 @@ html:has(.wb-run-bar) .wb-shell::after {
     radial-gradient(farthest-side at 0 50%, rgba(60, 45, 20, 0.34), rgba(60, 45, 20, 0)) left center / 12px 100% no-repeat scroll,
     radial-gradient(farthest-side at 100% 50%, rgba(60, 45, 20, 0.34), rgba(60, 45, 20, 0)) right center / 12px 100% no-repeat scroll;
 }
+
+/* ---- The ξ view's cautions: a cue that the block scrolls ------------------
+ * The joint fit's warnings and the two-step cautions share one block that
+ * shrinks to two lines where the panel is short, to leave the projection plot
+ * its room. As on the posterior table, an edge shadow marks each end that has
+ * more (here above and below), and card-colored covers that move with the
+ * content hide it at either end. No shadow where every line shows. */
+.wb-xi-cautions {
+  background:
+    linear-gradient(to bottom, #fff 40%, rgba(255, 255, 255, 0)) center top / 100% 20px no-repeat local,
+    linear-gradient(to top, #fff 40%, rgba(255, 255, 255, 0)) center bottom / 100% 20px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgba(60, 45, 20, 0.34), rgba(60, 45, 20, 0)) center top / 100% 9px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgba(60, 45, 20, 0.34), rgba(60, 45, 20, 0)) center bottom / 100% 9px no-repeat scroll;
+}

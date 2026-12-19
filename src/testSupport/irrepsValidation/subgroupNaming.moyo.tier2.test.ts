@@ -17,11 +17,11 @@
  * also written there as JSON (every class: the engine's name and (P_H, p_H),
  * moyo's number, Hall number, symbol and own transformation, the seed).
  *
- *   MATERIA_SUBGROUP_TIER2=1 npx vitest run src/core/crystal/irreps/validation/subgroupNaming.moyo.tier2.test.ts
+ *   MATERIA_SUBGROUP_TIER2=1 npx vitest run src/testSupport/irrepsValidation/subgroupNaming.moyo.tier2.test.ts
  */
 import { describe, it, expect, afterAll } from "vitest";
 import { writeFileSync } from "node:fs";
-import { BOUNDS, PARENTS, checkBound, findings, initMoyo, moyoVersion, type BoundCheck } from "@/core/crystal/irreps/validation/independentNaming";
+import { BOUNDS, PARENTS, checkBound, findings, initMoyo, moyoVersion, type BoundCheck } from "@/testSupport/irrepsValidation/independentNaming";
 
 const ENABLED = process.env.MATERIA_SUBGROUP_TIER2 === "1";
 const minutes = (name: string, fallback: number, max = Number.POSITIVE_INFINITY): number => {

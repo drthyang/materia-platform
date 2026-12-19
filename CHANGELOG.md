@@ -9,6 +9,57 @@ release fixes bugs.
 
 ### Added
 
+- **Validation arm E: the method's placeholder.** A research setting, off in
+  the app, that runs the Agent exactly as arm B with the user's written method
+  replaced by a neutral placeholder (`methodText: "placeholder"` on the chat and
+  executor; arm `"E"` in the validation's runner, `armModel` in `run.ts`).
+  `read_skill` on a method answers with the placeholder, and the stages go by
+  number in `get_state`, the symmetry review's gate, a refinement's order note
+  and the report; the read step, the stages, the tools, the guardrails, the
+  approvals and the run policy stay B's. Tests hold B and E to the same answers
+  on the same saved state and find no method text in a scripted E session.
+  Arm B's model-visible text is unchanged; `model-text.arm-e.md` holds what E
+  reads in its place (docs/VALIDATION.md, "Arm E").
+
+- **The shared prompts' neutral form, for the matched comparison.** A second
+  research setting, off in the app (`neutralPrompts`; for arms B and E alike,
+  `MATERIA_VALIDATION_PROMPTS=neutral` in the runner), that takes the advice
+  the written method also gives out of the prompts both arms read: seven
+  system-prompt lines, four skill-index entries and eighteen tool descriptions,
+  each replaced by a neutral form (`neutralPrompts.ts`,
+  `model-text.neutral.md`). The checks, the mode lines and the shipped app
+  are unchanged; a run under it is recorded and filed as such.
+
+- **The two-phase correlation length refined jointly (PDF, MCP).**
+  `fit_two_phase_correlation_length` takes a separate local structure
+  (`localStructure`, e.g. a subgroup CIF refined over the local box) in
+  place of one box's values, and with `joint: true` it refines the average
+  model's free rows together with ξ and a: G = G_avg(p) + a·γ(r)·(G_loc −
+  G_avg(p)). Today's two-step reading is unchanged and comes first; the joint
+  fit starts from it. On G(r) of known ξ = 10 Å, two-step reads 6.17 Å and the
+  joint fit 10.00 Å with a split-site average beside a P4mm local structure
+  whose rows refine too (`localRows: "free"`, the default), 9.42 Å with them
+  held (`"hold"`); with one set of rows for both, held, 4.84 → 7.21 Å
+  (`docs/reports/2026-12-12-xi-joint-fit.md`). The result's `forms` gives Δχ²
+  between the two forms fitted (sphere − exp) under the caution that ξ
+  assumes a crossover form and is not a domain or twin size. The in-app
+  Agent follows.
+
+- **The joint ξ fit and a separate local structure on the PDF page.** In the
+  Boxcar view's **Correlation length**, **Local model** offers **Local
+  structure…** beside the scan's boxes: load a CIF (one History step), then
+  **Fit local structure** refines its scale, cell, positions and ADPs over the
+  lowest box, with the fit's instrument rows held. **Refine jointly** runs the
+  joint fit for both forms in the worker, with a visible **free / hold**
+  choice for the local rows (default free). The joint ξ and d show beside the
+  two-step values with their ±esd interval, and fade once the page moves on.
+  The joint fit never changes the page's rows. Where ξ shows, the view and the
+  report say that it assumes a crossover form and is not a domain or twin
+  size, with Δχ² between the two forms (sphere − exp). The report adds the
+  joint row and names the local structure; projects save the local structure,
+  the choice of it (`xiLocalSource`) and the joint result as optional fields,
+  so earlier builds still open the file and only lose the local choice.
+
 - **Apply all on the ⚠ B at its lower bound notice.** With two or more B's
   on their bound, one button in the notice's head applies each one's first
   option: the one marked preferred, otherwise option 1 (on GaTa₄Se₈, B(Ga1)
@@ -191,6 +242,51 @@ release fixes bugs.
   profile, and the card's button opens the group that holds S/L. With the
   asymmetry off, the advice is to switch it on, as before.
 
+- **A Le Bail fit whose returned stage stalled or stopped at its cap is now said.** The cell check's reading, its line in the report and the Prefit's message say so when the stage whose values are returned did not converge ("stalled", "stopped at the cap"); a stalled fit adds "Refine again from this cell". A discarded stage, or a ladder window that only seeded the final fit, is listed in the check's stages but does not mark the returned cell as unconverged. The verdict and every number are unchanged. The Agent's cell check is stopped after 60 s, with no result, instead of holding the page (THY-131).
+
+- **The Qmax termination takes its image term at every r (PDF, mPDF).** A
+  calculated G(r) is cut at the data's Qmax, as the data were. The exact cut
+  of an odd G(r) is G_t(r) = ∫₀^∞ G(r′)·[K(r − r′) − K(r + r′)] dr′ with
+  K(x) = sin(Qmax·x)/(π·x). The second term, the image of G(r) at negative r,
+  was subtracted only below 6·2π/Qmax (1.5 Å at Qmax 25 Å⁻¹). It is now
+  subtracted at every r (THY-130).
+  - **Every terminated G(r) moves a little, so fits and their Rw do too.**
+    The change is largest where strong Bragg peaks sit near Qmax: small
+    cells, stiff atoms, low temperature. On a synthetic B2 crystal with
+    reflections at 24.89 and 25.08 Å⁻¹ and Qmax 25 Å⁻¹, the model's rms
+    error against the exact cut over 1.5–60 Å falls from 1.4 × 10⁻² to
+    9.7 × 10⁻⁴ Å⁻² (G itself: 5.0).
+  - **The bundled GaTa₄Se₈ demo** opens at Rw 8.14 % (8.12 % before); its
+    snapshot is regenerated, every value within 0.16 esd of the old one.
+    Worked example 4 (`docs/AGENT_EXAMPLES.md`) ends at 8.36 % (8.33 %),
+    with δ1 = 1.769 (1.778).
+  - **A saved PDF project** reopens with an Rw a few hundredths of a point
+    from its stored result, until Refine is pressed. A fit of a sample with
+    strong reflections near Qmax can move more: refine it again before
+    quoting it.
+  - **The ξ benchmark's twin toy:** the two-phase ξ stays (9.13 → 9.14 Å at
+    ℓ = 10 Å), so its short reading does not come from this. The local
+    fraction a (1.64 → 1.52) and the misfit decay's ξ (9.85 → 11.49 Å) move.
+  - **Slower:** the termination costs twice the sums. A PDF Refine took 3–27 %
+    longer where measured.
+  - **Not changed:** the model is still computed to 6·2π/Qmax past the fit
+    window and from as far below it, so a short window or a single
+    Refine-per-box box keeps a smaller error of the same kind; and data on a
+    grid that is not on multiples of its step still get no image term.
+
+- **Each stage of the Le Bail cell fit may take 50 iterations, not 12.** The
+  fit behind the cell check (`check_cell_symmetry`, the Agent's cell gate) and
+  the **Prefit** button often stopped at 12 with χ² still falling. The
+  engine's own rule (χ² changing by under 1e-4 relative, or no step lowering
+  it) now ends each stage; the slowest stage on the examples and tests needs
+  34. Where a stage hit the old cap, the cell check's numbers move: on Mn₃Ga
+  read at a wrong wavelength (λ 1.556 Å), the Le Bail Rwp goes from 212.62 %
+  to 198.61 %, the cell from a = 5.44221, c = 4.39867 Å to a = 5.44234,
+  c = 4.40077 Å, and the unindexed peaks from 24 to 23. The verdict is the
+  same (d × 1.0113, λ 1.5386 Å, ask the user to confirm). A stage that never
+  settles costs more time: up to about 8 s on a 2919-point pattern (THY-127
+  item 1, #255).
+
 - **What each correlation length is, said where it is shown (PDF).** The
   Correlation length view's hover text, the report, the Agent's
   `correlation_length` and MCP's two ξ tools now define each length:
@@ -308,6 +404,34 @@ release fixes bugs.
   tan 2θ ≥ S/L + H/L (`docs/EQUATIONS.md`). The cell check's Le Bail fit
   keeps its own rule, unchanged. When the asymmetry is on, and what the
   report says about peaks outside that range: under Changed, above.
+
+- **The validation's live runner no longer drops a case id without a word.**
+  `MATERIA_VALIDATION_ONLY` named an id that is not a case, is outside the
+  chosen splits, or whose data are not on this machine, and the run skipped
+  it: `_ONLY=no-such-case` ran nothing, wrote no summary and exited 0. Now
+  "is configured" fails, naming each such id (and a `_SPLIT` that is not
+  dev, test or all), and nothing runs until the selection is right, so a
+  mistyped id among several spends no budget on the rest. The selection is
+  `selectCases` in `src/agent/validation/run.ts`, unit-tested without a run.
+
+- **A bank's stored scale and background no longer return on a new
+  structure.** After Load CIF or Replace CIF on multi-bank data, a bank left
+  under the old model now starts as on a first visit, as #227 specified.
+
+- **The two-phase correlation length's interval on clean data (PDF).** The
+  Δχ² = 1 and 3.84 crossings were read off the length search's log grid, whose
+  nodes sit 2.3 % apart, by straight-line interpolation. When the interval was
+  narrower than about one step, as on low-noise data, the 1σ interval came out
+  up to 3× too narrow (0.36× on the ξ benchmark at ξ = 20 Å, SNR 30). The
+  grid now only brackets each crossing, and the crossing is found on the
+  profile itself. ξ and d do not change. The interval's caption, MCP's
+  `fit_two_phase_correlation_length` description and the knowledge note now
+  say that the interval treats the residual, misfit included, as noise and
+  does not carry the models' bias, and what the ξ benchmark measured: with
+  both models right the interval held
+  the truth as often as it should, but an average model refined without the
+  local term pulled ξ well outside it
+  (`docs/reports/2026-12-11-xi-interval-crossing.md`).
 
 - **An image more than four cells away has a site-symmetry code its readers
   can use (THY-129).** A CIF's code "k_lmn" holds a translation of −5 … +4

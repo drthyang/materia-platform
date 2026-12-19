@@ -10,7 +10,7 @@ model-visible text and no golden changed.
 
 ## What changed, and why
 
-- **`src/core/crystal/irreps/validation/nuclearDomainsSupport.ts`** (test
+- **`src/testSupport/irrepsValidation/nuclearDomainsSupport.ts`** (test
   code; the app imports none of it) builds every domain of a child through
   the engine's own path:
   - the factor group F = G/T″ of the bound (`factorGroup`) and the child's

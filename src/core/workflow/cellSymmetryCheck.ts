@@ -57,7 +57,7 @@ import type { PeakShape } from "@/core/diffraction/profile";
 import type { FitRange } from "@/core/workflow/powder";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { cwWidth, dRange, dToX, leBailExtract, tofFwhmAt, type Caglioti, type LeBailTofProfile, type TofCalibration } from "@/core/workflow/leBail";
-import { leBailCellPrefit } from "@/core/workflow/leBailPrefit";
+import { leBailCellPrefit, leBailUnfinished, type LeBailStage } from "@/core/workflow/leBailPrefit";
 import { secondLine, secondLineTwoTheta } from "@/core/diffraction/instrument";
 
 export interface CellSymmetryCheckOptions {
@@ -93,6 +93,10 @@ export interface CellSymmetryCheckOptions {
    * window by a margin, or a strong allowed peak's tail would read as a violation.
    */
   readonly overlap?: number;
+  /** Iteration cap of each Le Bail stage (leBailPrefit.ts; default 50). */
+  readonly maxIterations?: number;
+  /** Ends the Le Bail fit between evaluations by throwing `LeBailStopped` (leBailPrefit.ts): a time limit's hook. */
+  readonly shouldStop?: () => boolean;
 }
 
 export interface HklAt {
@@ -115,7 +119,15 @@ export interface CellSymmetryCheck {
   readonly cell: UnitCell;
   readonly cellValues: Readonly<Record<string, number>>;
   /** The Le Bail fit: `fwhm` is at the middle of the pattern on TOF data. */
-  readonly leBail: { readonly rWeighted: number; readonly fwhm: number; readonly background: number };
+  readonly leBail: {
+    readonly rWeighted: number;
+    readonly fwhm: number;
+    readonly background: number;
+    /** How each stage of the fit ended (leBailPrefit.ts `LeBailStage`). `passed` does not depend on it. */
+    readonly stages: readonly LeBailStage[];
+    /** Set when a stage did not converge: "stalled (cell)", "stopped at the cap (zero shift and asymmetry)". */
+    readonly unfinished?: string;
+  };
   /** Leftover peaks near no reflection (strongest first). */
   readonly unindexedPeaks: readonly { readonly x: number; readonly significance: number }[];
   /**
@@ -218,7 +230,10 @@ export function checkCellSymmetry(
     ...(options.tofProfile ? { tofProfile: options.tofProfile } : {}),
     ...(options.caglioti ? { caglioti: options.caglioti } : {}),
     ...(extraPhases.length ? { extraPhases } : {}),
+    ...(options.maxIterations !== undefined ? { maxIterations: options.maxIterations } : {}),
+    ...(options.shouldStop ? { shouldStop: options.shouldStop } : {}),
   });
+  const unfinished = leBailUnfinished(pre.stages);
   const cell = pre.cell;
   const zeroShift = pre.zero ?? 0;
 
@@ -405,7 +420,7 @@ export function checkCellSymmetry(
     absencesConsistent,
     cell,
     cellValues: pre.cellValues,
-    leBail: { rWeighted: pre.rWeighted, fwhm: pre.fwhm, background: pre.background },
+    leBail: { rWeighted: pre.rWeighted, fwhm: pre.fwhm, background: pre.background, stages: pre.stages, ...(unfinished ? { unfinished } : {}) },
     unindexedPeaks: unindexed,
     shoulders,
     absences: { tested, violated, untestable },

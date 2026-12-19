@@ -302,10 +302,10 @@ describe("worked examples, replayed through an MCP client", () => {
       }
     }
     const final = await call("refine_pdf", { ...common, parameters, free: allBlocks, maxIterations: 40 });
-    expect(final.result.agreement.rWeighted).toBeLessThan(0.085); // 8.33 %, beside the demo's 8.12 %
+    expect(final.result.agreement.rWeighted).toBeLessThan(0.085); // 8.36 %, beside the demo's 8.14 %
     const values = (await call("read_ref", { ref: `${final.result.ref}/parameters` })).value as Record<string, number>;
     expect(values.qdamp).toBeCloseTo(0.0439, 3);
-    expect(values.delta1).toBeCloseTo(1.778, 2);
+    expect(values.delta1).toBeCloseTo(1.769, 2); // 1.778 before THY-130 (K(r + r′) on every row of the termination)
     parameters = final.parameters;
     // Local vs average: 6 Å boxes.
     const scan = (direction: "up" | "down") => call("refine_pdf_boxcar", {

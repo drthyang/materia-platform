@@ -7,7 +7,7 @@
  * and unaffected rows of the same parents beside them.
  */
 import { describe, it, expect, beforeAll } from "vitest";
-import { initMoyo } from "@/core/crystal/irreps/validation/independentNaming";
+import { initMoyo } from "@/testSupport/irrepsValidation/independentNaming";
 import { checkSameCellParent, sameCellFindings, sameCellParents } from "@/testSupport/sameCellModeCount";
 
 beforeAll(() => initMoyo());

@@ -151,9 +151,9 @@ call's `parameters` ref each time and choosing what refines with `free`.
 |---|---|---|
 | 1 | scale, cell | 35.3 % |
 | 2 | + anisotropic ADPs (`U_*`) | 19.3 % |
-| 3 | + Qdamp, Qbroad | 12.2 % |
-| 4 | + δ1 (Qbroad fixed again) | 8.61 % |
-| 5 | + positions | 8.33 % |
+| 3 | + Qdamp, Qbroad | 12.3 % |
+| 4 | + δ1 (Qbroad fixed again) | 8.63 % |
+| 5 | + positions | 8.36 % |
 
 Three judgement calls, each stated in the run:
 
@@ -161,10 +161,10 @@ Three judgement calls, each stated in the run:
   but none ships with these data. It moved from 0.030 to 0.044.
 - **Qbroad dropped.** It stayed at its bound (0) and the solver removed a
   near-null direction, so the data do not support it.
-- **δ1, not δ2.** One correlated-motion law at a time: δ1 = 1.78 took Rw from
-  12.2 % to 8.6 %.
+- **δ1, not δ2.** One correlated-motion law at a time: δ1 = 1.76 took Rw from
+  12.3 % to 8.6 %.
 
-The final 8.33 % sits beside the bundled demo's 8.12 %. Freeing all the blocks
+The final 8.36 % sits beside the bundled demo's 8.14 %. Freeing all the blocks
 at once lands on the same minimum here; the blocks show what each part of the
 model buys.
 
@@ -173,9 +173,9 @@ For local versus average, it ran `refine_pdf_boxcar`: 6 Å boxes stepped by
 
 | Box center (Å) | 4.5 | 7.5 | 10.5 | 13.5 | 16.5 | 19.5 | 22.5 |
 |---|---|---|---|---|---|---|---|
-| Box Rw (%) | 11.0 | 5.1 | 5.6 | 3.7 | 3.6 | 4.2 | 3.4 |
+| Box Rw (%) | 11.1 | 5.1 | 5.6 | 3.8 | 3.6 | 4.2 | 3.4 |
 | U(Se2) (Å²) | 0.0088 | 0.0118 | 0.0117 | 0.0118 | 0.0129 | 0.0135 | 0.0154 |
-| a (Å) | 10.3676 | 10.3675 | 10.3673 | 10.3690 | 10.3698 | 10.3684 | 10.3678 |
+| a (Å) | 10.3675 | 10.3675 | 10.3673 | 10.3690 | 10.3698 | 10.3684 | 10.3677 |
 
 As the tool advises, it scanned again from high r to low r. The two tracks
 agree well inside their esds, so the drift is in the data, not in where the

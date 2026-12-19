@@ -175,8 +175,21 @@ const SC_STAGES: readonly MethodStage[] = [
   { id: "occupancy", label: "Occupancy", kinds: ["occupancy"], optional: true },
 ];
 
-export function stagesFor(page: AgentPage): readonly MethodStage[] {
-  return page === "powder" ? POWDER_STAGES : page === "pdf" ? PDF_STAGES : SC_STAGES;
+/**
+ * Whose words the page's method is in: the user's (the app as it ships), or a
+ * neutral placeholder (the validation's arm E, docs/VALIDATION.md). Under the
+ * placeholder the method is read, tracked and enforced as under the user's
+ * words — the same skill to read, the same stages, rules and gates — but its
+ * own text is not served: read_skill answers with the placeholder
+ * (methodPlaceholder.ts), and the stages go by number ("Stage 3"), wherever
+ * the model reads them and in the report.
+ */
+export type MethodText = "user" | "placeholder";
+
+/** The page's stages, named as the method's text names them: by the user's labels, or by number under the placeholder. */
+export function stagesFor(page: AgentPage, text: MethodText = "user"): readonly MethodStage[] {
+  const stages = page === "powder" ? POWDER_STAGES : page === "pdf" ? PDF_STAGES : SC_STAGES;
+  return text === "user" ? stages : stages.map((s, i) => ({ ...s, label: `Stage ${i + 1}` }));
 }
 
 /** Refined with every stage, so they mark their own stage only when nothing else is free: the scale, and a twin's fractions with it. */
@@ -260,9 +273,9 @@ export interface MethodProgress {
   readonly next: string | null;
 }
 
-export function methodProgress(page: AgentPage, record: AgentRecord): MethodProgress {
+export function methodProgress(page: AgentPage, record: AgentRecord, text: MethodText = "user"): MethodProgress {
   const done = new Set(record.stagesDone);
-  const stages = stagesFor(page).map((s): StageView => ({
+  const stages = stagesFor(page, text).map((s): StageView => ({
     id: s.id,
     label: s.label,
     done: s.id === "range" ? record.rangeCheck !== undefined : s.id === "check" ? record.cellCheck !== undefined : s.id === "data" ? record.dataCheck !== undefined : s.id === "symmetry" ? record.symmetryReviewed !== undefined : done.has(s.id),
@@ -275,12 +288,12 @@ export function methodProgress(page: AgentPage, record: AgentRecord): MethodProg
  * Freeing a block before an earlier required one: a note for the outcome.
  * The method's order is advice except where a firm rule backs it.
  */
-export function outOfOrder(page: AgentPage, free: readonly RefinementParameter[], record: AgentRecord, all?: readonly RefinementParameter[]): string | null {
-  const progress = methodProgress(page, record);
+export function outOfOrder(page: AgentPage, free: readonly RefinementParameter[], record: AgentRecord, all?: readonly RefinementParameter[], text: MethodText = "user"): string | null {
+  const progress = methodProgress(page, record, text);
   // A stage the model has no parameter for is passed, not refined: it is never "refined out of order".
   const refined = new Set(stagesCovered(page, free));
   const passed = new Set(stagesCovered(page, free, all));
-  const stages = stagesFor(page);
+  const stages = stagesFor(page, text);
   for (let i = 0; i < stages.length; i++) {
     const s = stages[i]!;
     if (!refined.has(s.id)) continue;
@@ -311,9 +324,9 @@ export interface RuleRefusal {
  * before the space group is questioned (review_symmetry). The cell check is a
  * check, not a stage to refine, so it is not among them.
  */
-export function stagesLeft(page: AgentPage, record: AgentRecord): string[] {
+export function stagesLeft(page: AgentPage, record: AgentRecord, text: MethodText = "user"): string[] {
   const done = new Set(record.stagesDone);
-  return stagesFor(page).filter((s) => !s.optional && s.kinds.length > 0 && !done.has(s.id)).map((s) => s.label);
+  return stagesFor(page, text).filter((s) => !s.optional && s.kinds.length > 0 && !done.has(s.id)).map((s) => s.label);
 }
 
 /**

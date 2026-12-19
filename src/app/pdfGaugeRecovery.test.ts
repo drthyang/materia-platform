@@ -20,7 +20,7 @@ import { orthogonalizationMatrix } from "@/core/crystal/unitCell";
 import { ComputeClient } from "@/workers/computeClient";
 import { pageView, pdfFit, pdfPage, type PdfPageModel } from "@/app/pdfPage";
 import { activationOf, listSubgroups, parseBound } from "@/app/pdfSubgroups";
-import { MODE_PARENTS } from "@/core/crystal/irreps/validation/independentModeCount";
+import { MODE_PARENTS } from "@/testSupport/irrepsValidation/independentModeCount";
 import { syntheticPattern } from "@/testSupport/sameCellModeCount";
 
 const WINDOW = { fitRange: { min: 1.5, max: 12 } };

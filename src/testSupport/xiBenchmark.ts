@@ -10,12 +10,11 @@
  *
  * The page model is the local structure's cell, P4mm, with Fe free along z:
  * scale, a, c, both B_iso and the Fe shift refine; Q_damp and Q_broad are held
- * at the instrument's values (the files' header). Two ways to make the
- * average model, both possible on main:
- *   - "shared": the same rows free for the average fit and the local box (the
- *     boxcar's default: it refines what the page refines);
- *   - "parent": the average fit holds the Fe shift at 0 (the undistorted
- *     parent, its B_iso taking up the disorder), and the local box frees it.
+ * at the instrument's values (the files' header). Three ways to make the
+ * average and local models (`runOne`'s `average`): "shared" and "parent" use
+ * the P4mm rows for both (the boxcar's lowest box as the local model), and
+ * "separate" refines a split-site Pm-3m average beside a P4mm local structure.
+ * Each can also run the joint fit (pdfTwoPhaseJoint.ts).
  * Used by the runner (scripts/xi-benchmark/run.ts) and the known-answer test
  * (src/core/workflow/xiBenchmark.test.ts).
  */
@@ -31,6 +30,8 @@ import {
 import type { RefinementParameter } from "@/core/refinement/types";
 import { pdfCurves } from "@/core/workflow/pdf";
 import { localModelParameters, twoPhaseCorrelationLength } from "@/core/workflow/pdfTwoPhaseXi";
+import { buildJointTwoPhaseProblem, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type TwoPhaseAverageModel, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
+import { refine } from "@/core/refinement/engine";
 
 /** The local structure's cell: Ni at the origin, Fe on (½, ½, z) of P4mm. */
 export const B2_P4MM_CIF = `data_b2_toy_p4mm
@@ -99,62 +100,200 @@ export interface Row {
   };
   /** With the truth curves: the two-phase ξ with each model refined or true, and the misfit decay on the true average. */
   decomposition?: Decomposition;
+  /** The joint fit (exp form) for each mode run (pdfTwoPhaseJoint). */
+  joint?: Partial<Record<JointMode, JointSummary>>;
 }
 
-export type AverageModel = "shared" | "parent";
+export type AverageModel = "shared" | "parent" | "separate";
 
-export async function runOne(text: string, file: string, meta: { xi: number; snr: number | null; draw: number | null }, average: AverageModel = "shared", truth?: TruthCurves): Promise<Row> {
+/** How the joint fit treats the local structure's structural rows (pdfTwoPhaseJoint's `localRows`). */
+export type JointMode = "hold" | "free";
+
+/** A profile-likelihood interval of the joint fit's length: Δχ² on N_ind = 1 and 3.84, and the profile's points. */
+export interface JointProfile {
+  readonly lo: number | null;
+  readonly hi: number | null;
+  readonly lo95: number | null;
+  readonly hi95: number | null;
+  readonly points: readonly { readonly length: number; readonly dchi2: number }[];
+  readonly seconds: number;
+}
+
+/**
+ * The profile likelihood of a joint fit's length, for the benchmark's S1
+ * measurement (not in the product): the average's rows and a refit at fixed
+ * lengths stepped out from the best one, half an esd at a time, until Δχ² on
+ * N_ind passes 3.84 (at most 12 steps a side). Δχ² is counted as the two-step
+ * interval counts it: the best fit's residual variance rss/(n − free rows), the
+ * sum cut by N_ind/n. Each crossing is read off √Δχ², linear in ln L between
+ * the points that bracket it. Refits start from the best fit's values.
+ */
+export function jointProfile(avg: TwoPhaseAverageModel, local: TwoPhaseLocalModel, range: { readonly min: number; readonly max: number }, best: JointTwoPhaseFit, localRows: JointMode = "hold"): JointProfile {
+  const t0 = performance.now();
+  const avgAt = avg.parameters.map((p) => (best.average[p.id] !== undefined ? { ...p, value: best.average[p.id]! } : p));
+  const rssAt = (length: number): { rss: number; free: number } => {
+    const b = buildJointTwoPhaseProblem({ ...avg, parameters: avgAt }, local, range, { form: best.form, start: { length, amplitude: best.amplitude }, localRows, fixedLength: length });
+    const res = refine(b.problem, { maxIterations: 60 });
+    const values = Object.fromEntries(b.problem.parameters.map((p) => [p.id, res.parameters[p.id] ?? p.value]));
+    const y = b.problem.calculate(values);
+    let rss = 0;
+    for (let i = 0; i < (b.problem.dataLength ?? y.length); i++) rss += b.problem.weights[i]! * (b.problem.observations[i]! - y[i]!) ** 2;
+    return { rss, free: b.problem.parameters.filter((p) => !p.fixed && !p.expression).length + 1 };
+  };
+  const base = rssAt(best.length);
+  const s2 = base.rss / Math.max(1, best.points - base.free);
+  const dchi = (rss: number): number => ((rss - base.rss) / s2) * (best.independent / best.points);
+  const h = Number.isFinite(best.esd) && best.esd > 0 ? 0.5 * best.esd / best.length : 0.02;
+  const points: { length: number; dchi2: number }[] = [{ length: best.length, dchi2: 0 }];
+  const side = (dir: 1 | -1): { length: number; dchi2: number }[] => {
+    const out = [{ length: best.length, dchi2: 0 }];
+    for (let k = 1; k <= 12; k++) {
+      const length = best.length * Math.exp(dir * k * h);
+      const d = dchi(rssAt(length).rss);
+      out.push({ length, dchi2: d });
+      if (d > 3.84) break;
+    }
+    return out;
+  };
+  const up = side(1), down = side(-1);
+  points.push(...up.slice(1), ...down.slice(1));
+  const cross = (pts: { length: number; dchi2: number }[], limit: number): number | null => {
+    const target = Math.sqrt(limit);
+    for (let k = 1; k < pts.length; k++) {
+      const a = Math.sqrt(Math.max(0, pts[k - 1]!.dchi2)), b = Math.sqrt(Math.max(0, pts[k]!.dchi2));
+      if (b >= target && a < target) {
+        const f = (target - a) / (b - a);
+        return Math.exp(Math.log(pts[k - 1]!.length) + f * (Math.log(pts[k]!.length) - Math.log(pts[k - 1]!.length)));
+      }
+    }
+    return null;
+  };
+  return {
+    lo: cross(down, 1), hi: cross(up, 1), lo95: cross(down, 3.84), hi95: cross(up, 3.84),
+    points: points.sort((p, q) => p.length - q.length),
+    seconds: (performance.now() - t0) / 1000,
+  };
+}
+
+/** One joint fit (exp form) as the benchmark records it. */
+export interface JointSummary {
+  readonly xi: number;
+  readonly esd: number | null;
+  readonly lo: number;
+  readonly hi: number;
+  readonly lo95: number;
+  readonly hi95: number;
+  readonly a: number;
+  readonly scale: number;
+  readonly rw: number;
+  readonly status: string;
+  readonly iterations: number;
+  readonly seconds: number;
+  /** With `opts.profile`: the profile-likelihood interval of the same fit. */
+  readonly profile?: JointProfile;
+}
+
+/**
+ * The average model of the "separate" workflow: Pm-3m with Fe split over 6f at
+ * 1/6, the six off-centre sites of the toy's Fe (it describes the true average
+ * G(r) to Rw 0.05 % at the true shift). Fe starts at x = 0.53, the true 0.5414
+ * not given.
+ */
+export const B2_SPLIT_PM3M_CIF = B2_P4MM_CIF.replace("data_b2_toy_p4mm", "data_b2_split_pm3m")
+  .replace("'P 4 m m'", "'P m -3 m'")
+  .replace("_space_group_IT_number 99", "_space_group_IT_number 221")
+  .replace("Fe1 Fe 0.5 0.5 0.5 1 0.005", "Fe1 Fe 0.53 0.5 0.5 0.1666667 0.005");
+const SPLIT_FREE = new Set(["pdfScale", "cell_a", "B_Ni1", "B_Fe1", "pos_Fe1_0"]);
+
+/**
+ * One file through the readings. `average` chooses how the average and local
+ * models are made:
+ *   - "shared": the P4mm rows free for the average fit and the boxcar's lowest box;
+ *   - "parent": the average fit holds the Fe shift at 0, the box frees it;
+ *   - "separate": the page's model is the split-site Pm-3m average, and the
+ *     local model a separate P4mm structure refined over the lowest box
+ *     (refine_pdf over 1.5–6.5 Å): G_loc from a structure of its own, as the
+ *     two-phase fit's `localStructure` takes it.
+ * `opts.joint`: also the joint fit (exp form) for each mode given.
+ */
+export async function runOne(text: string, file: string, meta: { xi: number; snr: number | null; draw: number | null }, average: AverageModel = "shared", truth?: TruthCurves, opts: { readonly joint?: readonly JointMode[]; readonly profile?: boolean } = {}): Promise<Row> {
   const t0 = performance.now();
   const { pattern, summary } = parse_pdf_data({ text, filename: file });
   if (pattern.scatteringType !== "neutron" || summary.qmax !== 25 || summary.qdamp !== 0.03) {
     throw new Error(`${file}: header not read as written (${pattern.scatteringType}, qmax ${summary.qmax}, qdamp ${summary.qdamp})`);
   }
-  const { structure } = parse_structure({ cif: B2_P4MM_CIF });
-  const built = build_pdf_model({ structure, pattern });
   const held: Record<string, number> = { qdamp: 0.03, qbroad: 0.01 };
-  const parameters: RefinementParameter[] = built.parameters.map((p) => {
+  const { structure: p4 } = parse_structure({ cif: B2_P4MM_CIF });
+  const p4Built = build_pdf_model({ structure: p4, pattern });
+  /** The P4mm rows: the free set FREE, the Fe shift started at `shift` (held when `shiftFree` is false). */
+  const p4Rows = (shift: number, shiftFree: boolean): RefinementParameter[] => p4Built.parameters.map((p) => {
     if (p.id in held) return { ...p, value: held[p.id]!, initialValue: held[p.id]!, fixed: true };
-    if (p.id === "pos_Fe1_0") {
-      const v = average === "parent" ? 0 : FE_SHIFT_START;
-      return { ...p, value: v, initialValue: v, fixed: average === "parent" };
-    }
+    if (p.id === "pos_Fe1_0") return { ...p, value: shift, initialValue: shift, fixed: !shiftFree };
     return { ...p, fixed: !FREE.has(p.id) };
   });
-  const missing = [...FREE].filter((id) => !parameters.some((p) => p.id === id));
+  const missing = [...FREE].filter((id) => !p4Built.parameters.some((p) => p.id === id));
   if (missing.length) throw new Error(`rows not built: ${missing.join(", ")}`);
 
-  const avg = await refine_pdf({ structure, pattern, parameters, bindings: built.bindings, restraints: built.restraints, fitRange: FIT_RANGE });
+  // The average model and its fit over the window.
+  const split = average === "separate" ? parse_structure({ cif: B2_SPLIT_PM3M_CIF }).structure : null;
+  const splitBuilt = split ? build_pdf_model({ structure: split, pattern }) : null;
+  const avgStructure = split ?? p4;
+  const avgBuilt = splitBuilt ?? p4Built;
+  const avgFree = split ? SPLIT_FREE : FREE;
+  const avgRows: RefinementParameter[] = splitBuilt
+    ? splitBuilt.parameters.map((p) => (p.id in held ? { ...p, value: held[p.id]!, initialValue: held[p.id]!, fixed: true } : { ...p, fixed: !SPLIT_FREE.has(p.id) }))
+    : p4Rows(average === "parent" ? 0 : FE_SHIFT_START, average !== "parent");
+  const avg = await refine_pdf({ structure: avgStructure, pattern, parameters: avgRows, bindings: avgBuilt.bindings, restraints: avgBuilt.restraints, fitRange: FIT_RANGE });
   const avgValues = Object.fromEntries(avg.parameters.map((p) => [p.id, p.value]));
 
   const misfit = estimate_correlation_length({ residual: avg.residual, pattern, range: FIT_RANGE, width: BOX.width, step: BOX.step, qdamp: held.qdamp! });
 
-  // A boxcar needs two boxes: the scan's first two, of which the first (seeded from the average fit) is the local model.
-  // With the parent average, the box frees the Fe shift, started off ½ as the shared fit's is.
-  const boxStart = average === "parent"
-    ? avg.parameters.map((p) => (p.id === "pos_Fe1_0" ? { ...p, value: FE_SHIFT_START, fixed: false } : p))
-    : avg.parameters;
-  const box = await refine_pdf_boxcar({
-    structure, pattern, parameters: boxStart, bindings: built.bindings, restraints: built.restraints,
-    range: { min: LOCAL_BOX.min, max: LOCAL_BOX.max + BOX.step }, width: BOX.width, step: BOX.step,
-  });
-  const first = box.boxes[0]!;
-  if (first.min !== LOCAL_BOX.min || first.max !== LOCAL_BOX.max) throw new Error(`the first box is ${first.min}-${first.max} Å, not ${LOCAL_BOX.min}-${LOCAL_BOX.max} Å`);
-  const localValues: Record<string, number> = { ...avgValues };
-  for (const e of box.evolution) {
-    const v = e.values[0];
-    if (v !== null && v !== undefined) localValues[e.parameterId] = v;
+  // The local model, and the two-step reading with it.
+  let localValues: Record<string, number>;
+  let localFit: { rw: number | null; status: string };
+  let localModel: TwoPhaseLocalModel;
+  let two: ReturnType<typeof fit_two_phase_correlation_length>;
+  if (split) {
+    const loc = await refine_pdf({ structure: p4, pattern, parameters: p4Rows(FE_SHIFT_START, true), bindings: p4Built.bindings, restraints: p4Built.restraints, fitRange: LOCAL_BOX });
+    localValues = Object.fromEntries(loc.parameters.map((p) => [p.id, p.value]));
+    localFit = { rw: loc.result.agreement.rWeighted ?? null, status: loc.result.status };
+    localModel = { structure: p4, parameters: localStructureParameters(avg.parameters, loc.parameters), bindings: p4Built.bindings };
+    two = fit_two_phase_correlation_length({
+      structure: avgStructure, pattern, parameters: avg.parameters, bindings: avgBuilt.bindings,
+      local: { window: LOCAL_BOX }, localStructure: { structure: p4, parameters: loc.parameters, bindings: p4Built.bindings },
+      range: FIT_RANGE, width: BOX.width, step: BOX.step,
+    });
+  } else {
+    // A boxcar needs two boxes: the scan's first two, of which the first (seeded from the average fit) is the local model.
+    // With the parent average, the box frees the Fe shift, started off ½ as the shared fit's is.
+    const boxStart = average === "parent"
+      ? avg.parameters.map((p) => (p.id === "pos_Fe1_0" ? { ...p, value: FE_SHIFT_START, fixed: false } : p))
+      : avg.parameters;
+    const box = await refine_pdf_boxcar({
+      structure: p4, pattern, parameters: boxStart, bindings: p4Built.bindings, restraints: p4Built.restraints,
+      range: { min: LOCAL_BOX.min, max: LOCAL_BOX.max + BOX.step }, width: BOX.width, step: BOX.step,
+    });
+    const first = box.boxes[0]!;
+    if (first.min !== LOCAL_BOX.min || first.max !== LOCAL_BOX.max) throw new Error(`the first box is ${first.min}-${first.max} Å, not ${LOCAL_BOX.min}-${LOCAL_BOX.max} Å`);
+    localValues = { ...avgValues };
+    for (const e of box.evolution) {
+      const v = e.values[0];
+      if (v !== null && v !== undefined) localValues[e.parameterId] = v;
+    }
+    localFit = { rw: first.rWeighted, status: first.status };
+    localModel = { structure: p4, parameters: localModelParameters(boxStart, localValues), bindings: p4Built.bindings };
+    two = fit_two_phase_correlation_length({
+      structure: p4, pattern, parameters: avg.parameters, bindings: p4Built.bindings,
+      local: { values: localValues, window: LOCAL_BOX }, range: FIT_RANGE, width: BOX.width, step: BOX.step,
+    });
   }
-  const two = fit_two_phase_correlation_length({
-    structure, pattern, parameters: avg.parameters, bindings: built.bindings,
-    local: { values: localValues, window: LOCAL_BOX }, range: FIT_RANGE, width: BOX.width, step: BOX.step,
-  });
   const num = (v: number | null | undefined): number | null => (v !== null && v !== undefined && Number.isFinite(v) ? v : null);
-  const pick = (vals: Record<string, number>): Record<string, number> => Object.fromEntries([...FREE].map((id) => [id, vals[id]!]));
+  const pick = (vals: Record<string, number>, ids: ReadonlySet<string>): Record<string, number> => Object.fromEntries([...ids].map((id) => [id, vals[id]!]));
   const row: Row = {
     file, ...meta, average: average,
     seconds: 0,
-    avg: { rw: num(avg.result.agreement.rWeighted), status: avg.result.status, values: pick(avgValues) },
-    local: { rw: num(first.rWeighted), status: first.status, values: pick(localValues) },
+    avg: { rw: num(avg.result.agreement.rWeighted), status: avg.result.status, values: pick(avgValues, avgFree) },
+    local: { rw: num(localFit.rw), status: localFit.status, values: pick(localValues, FREE) },
     misfit: {
       xi: num(misfit.fit?.xi), esd: num(misfit.fit?.esd.xi),
       plainXi: num(misfit.plain?.xi), signalXi: num(misfit.signal?.xi),
@@ -169,7 +308,23 @@ export async function runOne(text: string, file: string, meta: { xi: number; snr
       issue: two.issue, warnings: two.warnings,
     },
   };
-  if (truth) row.decomposition = decompose(text, file, truth, row);
+  // The joint fit, exp form, from the two-step crossover.
+  if (opts.joint?.length && two.exp) {
+    const start = { length: two.exp.unbounded || two.exp.interval.hi === null ? two.exp.interval.lo : two.exp.length, amplitude: two.exp.amplitude };
+    const joint: Partial<Record<JointMode, JointSummary>> = {};
+    for (const mode of opts.joint) {
+      const tj = performance.now();
+      const avgModel = { structure: avgStructure, pattern, parameters: avg.parameters, bindings: avgBuilt.bindings };
+      const f = jointTwoPhaseFit(avgModel, localModel, FIT_RANGE, { form: "exp", start, localRows: mode });
+      joint[mode] = {
+        xi: f.length, esd: num(f.esd), lo: f.interval.lo, hi: f.interval.hi, lo95: f.interval95.lo, hi95: f.interval95.hi,
+        a: f.amplitude, scale: f.scale, rw: f.rw, status: f.status, iterations: f.iterations, seconds: (performance.now() - tj) / 1000,
+        ...(opts.profile ? { profile: jointProfile(avgModel, localModel, FIT_RANGE, f, mode) } : {}),
+      };
+    }
+    row.joint = joint;
+  }
+  if (truth && !split) row.decomposition = decompose(text, file, truth, row);
   row.seconds = (performance.now() - t0) / 1000;
   return row;
 }

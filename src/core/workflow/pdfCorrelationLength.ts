@@ -226,7 +226,16 @@ export function freeInstrumentCautions(
   ];
 }
 
-/** The instrument's Q-resolution envelope at r, exp(−(Q_damp·r)²/2), as the forward model applies it; 1 without Q_damp. */
+/**
+ * The instrument's Q-resolution envelope at r, as the forward model applies it:
+ *
+ *     E(r) = exp(−(Q_damp·r)²/2),   1 for Q_damp ≤ 0
+ *
+ * Symbols → code: Q_damp `qdamp` (Å⁻¹); r `r` (Å). Dimensionless.
+ * Reference: Farrow et al., J. Phys.: Condens. Matter 19 (2007) 335219.
+ * A copy of the envelope in pdf/forwardModel.ts `computeUnscaledGofR`, which
+ * lists the others (docs/EQUATIONS.md §16).
+ */
 export function qdampEnvelope(qdamp: number, r: number): number {
   return qdamp > 0 ? Math.exp(-0.5 * (r * qdamp) * (r * qdamp)) : 1;
 }
@@ -234,8 +243,17 @@ export function qdampEnvelope(qdamp: number, r: number): number {
 const EDGE = 1e-6;
 
 /**
- * Each window's ∫|G_obs − G_calc| dr. Δr is the grid's median spacing inside
- * the range (a PDF grid is uniform; the median ignores a stray duplicate).
+ * Each window's ∫|G_obs − G_calc| dr, its error bar and its signal:
+ *
+ *     y_b = Δr·Σ_{i∈b} |G_obs,i − G_calc,i|        s_b = Δr·Σ_{i∈b} |G_obs,i|
+ *     σ_b = Δr·√(Σ_{i∈b} σ_i²)·√(N_b/N_ind,b),     N_ind,b = max(1, min(N_b, w·Qmax/π))
+ *
+ * Symbols → code: y_b `integral`, s_b `signal`, σ_b `esd` (Å⁻¹ for G in Å⁻²);
+ * Δr `dr` (Å); G_obs, G_calc `curve.yObs`, `curve.yCalc` (Å⁻²); σ_i
+ * `curve.sigma` (Å⁻²); N_b `count`; N_ind,b `independent`; w the window's
+ * width (Å); Qmax `qmax` (Å⁻¹). Reference: the module header (the CoFeSn
+ * study's method). Δr is the median spacing of the curve's grid (a PDF grid
+ * is uniform; the median ignores a stray duplicate).
  * With σ on every point of every box, each box also gets its `esd` (the
  * module's formula; `qmax` sets the independent points, and without it the
  * points count as independent). A box with any point lacking σ leaves every
@@ -350,7 +368,15 @@ function linearPart(y: readonly number[], e: readonly number[]): { a: number; c:
 }
 
 /**
- * Least-squares y = a·exp(−x/ξ) + bk with a, bk ≥ 0. For a fixed ξ the model
+ * Least-squares y = a·exp(−x/ξ) + bk with a, bk ≥ 0, unweighted:
+ *
+ *     y_b ≈ a·exp(−r_b/ξ) + bk
+ *
+ * Symbols → code: r_b `x` (box centres, Å); y_b `y` (box integrals, Å⁻¹);
+ * a `amplitude`, bk `floor` (y's unit); ξ `xi` (Å). Esds from the Jacobian of
+ * (a, ξ, bk) scaled by rss/(N − 3) (scipy's curve_fit, absolute_sigma=False).
+ * Reference: the owner's CoFeSn study (JACS, Supporting Information; its
+ * script `corr_length.py`). For a fixed ξ the model
  * is linear in (a, bk), so ξ is found by a one-dimensional search of the
  * profiled residual (a log grid, then golden section) — no starting values to
  * pick, no local minimum of a three-parameter search to land in.
@@ -510,7 +536,15 @@ function solveNormal(y: readonly number[], cols: readonly (readonly number[])[])
  * E(r) = exp(−(Q_damp·r)²/2) and ⟨·⟩_b the mean over box b's grid points
  * (`grids`, aligned with the box centres `x`). For a fixed ξ the model is
  * linear in (a, c, bk), so ξ is searched as {@link fitExpDecay} searches it.
- * The esds come from the Jacobian of the numbers off their bound of 0.
+ * The esds come from the Jacobian of the numbers off their bound of 0, scaled
+ * by rss/(N − 4).
+ *
+ * Symbols → code: r_b `x` (Å); y_b `y` (Å⁻¹); the box's grid points r `grids`
+ * (Å); Q_damp `qdamp` (Å⁻¹); E(r) {@link qdampEnvelope}; a `amplitude`,
+ * c `envelope.damped`, bk `floor` (y's unit); ξ `xi` (Å).
+ * Reference: the plain decay's ({@link fitExpDecay}); E(r) as the forward
+ * model applies it (Farrow et al., J. Phys.: Condens. Matter 19 (2007)
+ * 335219). The envelope inside the fit is MATERIA's own (the module header).
  */
 export function fitEnvelopedDecay(x: readonly number[], y: readonly number[], grids: readonly ArrayLike<number>[], qdamp: number): { fit: ExpDecayFit; edge: null } | { fit: null; edge: DecayEdge } {
   const n = x.length;

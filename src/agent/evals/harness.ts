@@ -215,6 +215,8 @@ export async function runScenario(scenario: EvalScenario, model: EvalModel, sign
     onReport: (r) => reports.push({ title: r.title, markdown: withoutFigures(r.markdown), unverified: r.unverified, audit: r.audit }),
     // The ablation without skills (docs/VALIDATION.md, arm C) turns them off on both sides.
     ...(model.skills === false ? { skills: false } : {}),
+    // The method's placeholder (arm E) likewise: the executor serves it, the chat offers its tool descriptions.
+    ...(model.methodText === "placeholder" ? { methodText: "placeholder" as const } : {}),
   });
   const runner: ToolRunner = {
     run: async (name, input, signal) => {

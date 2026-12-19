@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { parseCif } from "@/parsers/cif";
 import { parseGsasHistogramPattern } from "@/parsers/gsasHistogram";
 import { parseInstrumentFile } from "@/parsers/instrument";
-import { instrumentHintFromFileName, instrumentOfDataHeader } from "@/parsers/instrumentRegistry";
+import { instrumentHintFromFileName, instrumentOfDataHeader } from "@/core/diffraction/instrumentRegistry";
 import {
   DEFAULT_INSTRUMENTS, defaultInstrumentById, defaultInstrumentInUse, defaultInstrumentOffer, defaultInstrumentWarning,
   defaultOfferLabel, defaultStepLabel, defaultUncovered,

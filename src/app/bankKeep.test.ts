@@ -417,8 +417,10 @@ describe("each bank's own scale and background, stored with the data file", () =
     const other = { ...parseCif(readFileSync("examples/mcp/mn3ga.cif", "utf8")), id: "mn3ga" };
     expect(other.id).not.toBe(structure.id);
     const replaced = withStructure(to3.page, other);
-    // The data file's record, with bank 4's entry for the old model, stays with the data.
-    expect(storedScaleBackground(replaced.session.rawData, 4)!.phases).toEqual([structure.id]);
+    // The data stay, but bank 4's entry for the old model goes with it (withStructure); the file's windows and bank stay.
+    expect(storedScaleBackground(to3.page.session.rawData, 4)!.phases).toEqual([structure.id]);
+    expect(storedScaleBackground(replaced.session.rawData, 4)).toBeNull();
+    expect(replaced.session.rawData!.bank).toBe(3);
     const back = switchTo(replaced, 4);
     expect(back.kept).toEqual({ from: 3, to: 4 });
     expect(back.restored).toBe(false);
@@ -426,6 +428,30 @@ describe("each bank's own scale and background, stored with the data file", () =
     expectOwnScaleBackground(back.page, emptyPageLoad(4, { structure: other }));
     // The bank left is stored for the new model.
     expect(storedScaleBackground(back.page.session.rawData, 3)!.phases).toEqual([other.id]);
+  }, T);
+
+  it("Replace CIF between visits with the user's own files (both id \"loaded\", as App.onLoadCif gives every one): bank 4 starts fresh, not at the old model's scale", () => {
+    // App.onLoadCif: every user CIF is `{ ...parsed, id: "loaded" }`, put on the page by withStructure (Load CIF and Replace CIF alike).
+    const mine = { ...structure, id: "loaded" };
+    const other = { ...parseCif(readFileSync("examples/mcp/mn3ga.cif", "utf8")), id: "loaded" };
+    const onData = withPattern(withStructure(emptyPage(), mine), patternOf(4), { name: NAME, text: NOMAD_STYLE_GSA, bank: 4 });
+    const loaded = withInstrumentFile(onData, NOMAD.fileName, TEXT, { bundledDefault: NOMAD.id, bank: 4 }).page;
+    // 1. Bank 4's scale set to 7.5.
+    const at4: PowderPage = { ...loaded, session: withParameter(loaded.session, "scale", { value: 7.5 }) };
+    // 2. To bank 3. 3. Replace CIF with another structure.
+    const on3 = switchTo(at4, 3).page;
+    const replaced = withStructure(on3, other);
+    // The data file's record stays but for the stored scales and backgrounds, which belong to the model replaced.
+    const { bankScaleBackground: _forOldModel, ...data } = on3.session.rawData!;
+    expect(replaced.session.rawData).toEqual(data);
+    // 4. Back to bank 4: a first visit for this model, as the bank loaded onto an empty page with it gives.
+    const back = switchTo(replaced, 4);
+    expect(back.kept).toEqual({ from: 3, to: 4 });
+    expect([back.restored, back.note, row(back.page, "scale")!.value]).toEqual([false, "Bank 4's scale and background start fresh; the rest kept from bank 3.", row(emptyPageLoad(4, { structure: other }), "scale")!.value]);
+    expectOwnScaleBackground(back.page, emptyPageLoad(4, { structure: other }));
+    // The same model, no replace: bank 4's own 7.5 comes back, as before.
+    const same = switchTo(on3, 4);
+    expect([same.restored, row(same.page, "scale")!.value]).toEqual([true, 7.5]);
   }, T);
 
   it("an added phase taken out between visits: bank 4 starts fresh, not a restored background beside an estimated scale", () => {

@@ -15,7 +15,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AverageModel, Row } from "@/testSupport/xiBenchmark";
+import type { AverageModel, JointMode, Row } from "@/testSupport/xiBenchmark";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = resolve(here, "..");
@@ -44,7 +44,7 @@ function bundle(): Promise<string> {
 }
 
 /** `runOne` on a fixture file, in a child process: the same row, with the test's event loop left free. */
-export async function runOneInChild(args: { readonly dir: string; readonly file: string; readonly xi: number; readonly average: AverageModel; readonly truth: boolean; readonly toy?: "domain" | "twin" }): Promise<Row> {
+export async function runOneInChild(args: { readonly dir: string; readonly file: string; readonly xi: number; readonly average: AverageModel; readonly truth: boolean; readonly toy?: "domain" | "twin"; readonly joint?: readonly JointMode[] }): Promise<Row> {
   const entry = await bundle();
   return new Promise<Row>((resolveRow, reject) => {
     const child = spawn(process.execPath, [entry, JSON.stringify(args)], { stdio: ["ignore", "pipe", "pipe"] });
