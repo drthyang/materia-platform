@@ -75,6 +75,19 @@ thin, so adding a surface never adds science:
   ([AGENT_TOOLS.md](./AGENT_TOOLS.md)).
 - **Workers:** the same functions, off the UI thread.
 
+`src/core/layering.test.ts` fails when an application file under `src/core`
+imports an upper layer (`parsers`, `visualization`, `app`, `components`,
+`agent`, `mcp`, `workers`, `examples`, `testSupport`) or React. One exception
+is recorded, by name:
+
+- **`core/diagnostics/knownPhases.ts` → `parsers/cif`.** The known-phase
+  library (aluminium, vanadium, Si, LaB₆, …) stores each phase as a cell, a
+  space-group symbol and its sites, writes that out as CIF text and builds the
+  structure with `parseCif`, which resolves the symbol and setting, types the
+  elements and snaps sites onto special positions. Building it without the CIF
+  reader means re-doing that path in core with the same results, a redesign
+  rather than a move, so the import stays until that is done.
+
 ## Source tree
 
 ```
@@ -117,7 +130,9 @@ src/
   visualization/     plot helpers: scales, axis units, reflection ticks, hit testing,
                      plot view maths (zoom, pan, readout, decimation; plotView.ts)
   examples/          bundled demo structures and datasets
-  testSupport/       helpers for tests over the git-ignored data/ folder
+  testSupport/       helpers for tests over the git-ignored data/ folder;
+                     irrepsValidation/ the subgroup engine's independent checks
+                     (moyo oracle, nuclear domains), test code only
 docs/
   ARCHITECTURE.md ROADMAP.md DATA_MODEL.md REFINEMENT_ENGINE.md
   AGENT_TOOLS.md MAGNETIC_SYMMETRY.md SINGLE_CRYSTAL.md VALIDATION.md

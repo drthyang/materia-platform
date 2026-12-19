@@ -36,6 +36,8 @@ import {
   boxcarNote,
   correlationLengthLine,
   correlationLengthNote,
+  twoPhaseJointLine,
+  twoPhaseJointNote,
   twoPhaseXiLine,
   twoPhaseXiNote,
   modesNote,
@@ -231,8 +233,24 @@ function correlationLengthMarkdown(x: ReportCorrelationLength): string {
   return `**Correlation length of the local misfit**\n\n${correlationLengthLine(x)}\n\n*${correlationLengthNote(x)}${x.warnings.length ? ` ${x.warnings.join(" ")}` : ""}*`;
 }
 
-function twoPhaseXiMarkdown(x: ReportTwoPhaseXi): string {
-  return `**Correlation length of the local structure**\n\n${twoPhaseXiLine(x)}\n\n*${twoPhaseXiNote(x)}${x.warnings.length ? ` ${x.warnings.join(" ")}` : ""}*`;
+/**
+ * Text from a project file (a local structure's name, a stored warning) as Markdown shows it literally: line
+ * breaks (and the blanks around them) folded to one space, so it cannot end the paragraph or the emphasis it sits
+ * in; the HTML characters as entities and Markdown's own marks escaped, as the HTML report escapes them.
+ */
+const mdText = (s: string): string =>
+  s.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\\`*_[\]#|])/g, "\\$1");
+
+function twoPhaseXiMarkdown(input: ReportTwoPhaseXi): string {
+  // The local structure's name and the joint fit's warnings come from the project file.
+  const x: ReportTwoPhaseXi = {
+    ...input,
+    ...(input.localStructure !== undefined ? { localStructure: mdText(input.localStructure) } : {}),
+    ...(input.joint ? { joint: { ...input.joint, warnings: input.joint.warnings.map(mdText) } } : {}),
+  };
+  const joint = twoPhaseJointLine(x);
+  const jointNote = joint ? ` ${twoPhaseJointNote()}${x.joint?.warnings.length ? ` ${x.joint.warnings.join(" ")}` : ""}` : "";
+  return `**Correlation length of the local structure**\n\n${joint ? "Two-step: " : ""}${twoPhaseXiLine(x)}${joint ? `\n\n${joint}` : ""}${x.forms ? `\n\n*${x.forms.note}*` : ""}\n\n*${twoPhaseXiNote(x)}${x.warnings.length ? ` ${x.warnings.join(" ")}` : ""}${jointNote}*`;
 }
 
 function fitMarkdown(input: ReportInput): string {

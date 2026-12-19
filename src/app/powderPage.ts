@@ -64,6 +64,7 @@ import { markResolvedPeaks } from "@/core/diagnostics/assessment";
 import { axisContext, availableDisplayUnits, convertAxisArray, convertAxisValue, tofCalibrationOf, type AxisContext } from "@/visualization/axisUnits";
 import { minMax } from "@/core/math/extent";
 import { scoredWindow, type ShortDPage } from "@/app/shortD";
+import { leBailUnfinished } from "@/core/workflow/leBailPrefit";
 
 /** The fit window on the pattern's own axis. */
 export interface FitWindow {
@@ -546,7 +547,8 @@ function startingBackground(pattern: PowderPattern, p: PowderPage, previous: { r
  * On data, its rows are built on those data with the page's instrument;
  * without, on a synthetic pattern of it. Either way the model starts afresh:
  * one phase, the default settings, its own magnetic model or none. The
- * instrument file stays with the instrument.
+ * instrument file stays with the instrument. The data stay, but not the
+ * scales and backgrounds their banks stored for the model replaced.
  */
 export function withStructure(p: PowderPage, structure: StructureModel, magnetic?: MagneticModel): PowderPage {
   const s = p.session;
@@ -570,8 +572,22 @@ export function withStructure(p: PowderPage, structure: StructureModel, magnetic
     powderProfile: rows.profile,
     powderOverlay: s.powderOverlay ?? null,
     powderSource: s.powderSource,
-    ...(s.rawData ? { rawData: s.rawData } : {}),
+    ...(s.rawData ? { rawData: dataWithoutBankScaleBackground(s.rawData) } : {}),
   }));
+}
+
+/**
+ * The data file's record without its banks' stored scales and backgrounds
+ * (bankKeep.ts): they were refined on the model a new structure replaces.
+ * Matched by phase id they would come back on the new one, since every
+ * user's file is the phase "loaded" (App.onLoadCif); each bank starts as on a
+ * first visit instead (PR #227). The rest of the record (the bank, the fit
+ * windows) belongs to the data and stays.
+ */
+function dataWithoutBankScaleBackground(raw: NonNullable<Session["rawData"]>): NonNullable<Session["rawData"]> {
+  if (raw.bankScaleBackground === undefined) return raw;
+  const { bankScaleBackground: _dropped, ...rest } = raw;
+  return rest;
 }
 
 /** A magnetic model with the rows that drive its moments. */
@@ -998,6 +1014,8 @@ export interface ThoroughOutcome {
   readonly session: Session;
   readonly result: RefinementResult;
   readonly message: string;
+  /** The Prefit's Le Bail stage stalled or stopped at its cap: the line `message` ends with. */
+  readonly leBailUnfinished?: string;
 }
 
 /**
@@ -1033,6 +1051,8 @@ export async function thoroughFit(client: PowderCompute, page: PowderPageModel, 
     };
   }
   let workingParams: readonly RefinementParameter[] = s.powderParams;
+  // A Le Bail stage that stalled or stopped at its cap: said after the result (the cell it gave still seeds the restarts).
+  let leBailNote = "";
   const isCell = (kind: string): boolean => kind === "cellLength" || kind === "cellAngle";
   const tof = s.pattern.xUnit === "tof";
   const applied = applyParameters(s.structure, s.powderBindings, Object.fromEntries(s.powderParams.map((p) => [p.id, p.value])));
@@ -1055,6 +1075,8 @@ export async function thoroughFit(client: PowderCompute, page: PowderPageModel, 
       // A start further off than the plain fit follows (the cell check sends it here): from the low-angle end up.
       lowAngleFirst: true,
     });
+    const unfinished = leBailUnfinished(pre.stages);
+    if (unfinished) leBailNote = ` The Le Bail pre-fit ${unfinished}.`;
     if (pre.refined) {
       // The Le Bail fit refines its own zero on a 2θ pattern, so its cell is
       // free of the zero error: a free zero starts at the same value.
@@ -1075,7 +1097,7 @@ export async function thoroughFit(client: PowderCompute, page: PowderPageModel, 
     : ms.improved
       ? `Escaped a local minimum (restart ${ms.bestStartIndex} of ${ms.restartsRun}) — wR ${wr}%, best of ${ms.restartsRun + 1} starts.`
       : `Already at the best minimum — the baseline beat all ${ms.restartsRun + 1} starts, wR ${wr}%.`;
-  return { mode, magnetic: false, session: withFitResult(s, ms.final), result: ms.final, message };
+  return { mode, magnetic: false, session: withFitResult(s, ms.final), result: ms.final, message: `${message}${leBailNote}`, ...(leBailNote ? { leBailUnfinished: leBailNote.trim() } : {}) };
 }
 
 /**

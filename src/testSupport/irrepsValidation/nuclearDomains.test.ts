@@ -24,8 +24,8 @@
  * (MATERIA_SUBGROUP_TIER2=1): every case at more seeds (nuclearDomainsTier2.test.ts).
  */
 import { describe, it, expect } from "vitest";
-import { CASES } from "@/core/crystal/irreps/validation/nuclearDomainCases";
-import { failures, fmt, negativeControls, prepare, runSeed, summary } from "@/core/crystal/irreps/validation/nuclearDomainsSupport";
+import { CASES } from "@/testSupport/irrepsValidation/nuclearDomainCases";
+import { failures, fmt, negativeControls, prepare, runSeed, summary } from "@/testSupport/irrepsValidation/nuclearDomainsSupport";
 
 /** The tier-1 cases and seeds. */
 const TIER1: readonly (readonly [string, readonly number[]])[] = [

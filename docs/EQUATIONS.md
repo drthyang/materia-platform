@@ -675,12 +675,21 @@ pairs to r_max + R,   R = 5·σ(r_max + R)  (at least 1 Å, at most r_max)
 ### Termination at Qmax
 
 ```
-G_t(r) = ∫ K(r − r′)·G(r′) dr′,        K(x) = sin(Qmax·x)/(π·x)
+G_t(r) = ∫₀^∞ G(r′)·[K(r − r′) − K(r + r′)] dr′,        K(x) = sin(Qmax·x)/(π·x)
 ```
 
-- Code: `core/pdf/termination.ts` `bandLimit`, `terminationMargin`.
+- The second term is the image of the odd G(r) at negative r. It is summed on
+  every row, on a grid aligned to r = 0 (r_k = k·h); on any other grid it is
+  left out.
+- The integral runs over the model grid: the fit window stretched by
+  `terminationMargin` (6·2π/Qmax) each way, never below r = 0. What lies
+  beyond that grid is not in the sum.
+- Code: `core/pdf/termination.ts` `bandLimit`, `bandLimitWindow`,
+  `terminationMargin`.
 - Units: Qmax in Å⁻¹; the grid step h in Å.
-- Test: `core/pdf/termination.test.ts`.
+- Test: `core/pdf/termination.test.ts` (independent: a damped sine's cut in
+  Q space), `core/workflow/pdfBandLimitExact.test.ts` (independent: an exact
+  sum over a curve carried to 250 Å, `scripts/pdf-termination`).
 
 ### S(Q) → G(r)
 
@@ -718,6 +727,120 @@ K₁ = (2/3)·(γr₀/2)²        K₂ = (2/3)·(γr₀/2)²·⟨m²⟩
   Billinge, Acta Cryst. A71 (2015) 325; the code follows `diffpy.mpdf`.
 - Test: `core/magnetic/mpdfGolden.test.ts` and `mnoGolden.test.ts`
   (independent: diffpy.mpdf).
+
+### Correlation length ξ: the misfit's decay
+
+```
+y_b = Δr·Σ_{i∈b} |G_obs,i − G_calc,i|            r_b = the mean r of box b's points
+σ_b = Δr·√(Σ_{i∈b} σ_i²)·√(N_b/N_ind,b),         N_ind,b = max(1, min(N_b, w·Qmax/π))
+plain:     y_b ≈ a·exp(−r_b/ξ) + bk                              a, bk ≥ 0
+envelope:  y_b ≈ ⟨E(r)·(a·exp(−r/ξ) + c)⟩_b + bk                 a, c, bk ≥ 0
+E(r) = exp(−(Q_damp·r)²/2),   ⟨·⟩_b the mean over box b's grid points
+```
+
+- G_calc is the average model's fit over the whole window; nothing is refined
+  per box. The boxes are the boxcar plan's (width w, a step of its own,
+  2.5 Å by default). Δr is the median spacing of the grid.
+- The envelope form is used when the fit's Q_damp is above 0, else the plain
+  one. a·exp(−r/ξ) is the local departure, c the average model's own misfit
+  (both damped by E), bk the noise floor (not damped).
+- Unweighted least squares; σ_b is shown, not used as a weight. For a fixed
+  ξ the model is linear: (a, bk) in closed form with their bounds, (a, c, bk)
+  by non-negative least squares over the column subsets. ξ by a search of
+  the profiled residual (a log grid, then golden section). The esds come from
+  the Jacobian, scaled by rss/(N − 3) (plain) or rss/(N − 4) (envelope), as
+  scipy's `curve_fit` with `absolute_sigma=False`; with the envelope, a number
+  on its bound of 0 has none. ξ needs 4 boxes (plain), 5 (envelope).
+- The signal check fits the same model to s_b = Δr·Σ|G_obs,i| (ξ_signal) and
+  warns when ξ_signal − ξ is under twice the two esds in quadrature.
+- Code: `core/workflow/pdfCorrelationLength.ts` `diffBoxes`, `fitExpDecay`,
+  `fitEnvelopedDecay`, `qdampEnvelope`, `correlationLengthEstimate`.
+- Units: r, r_b, ξ, w, Δr in Å; G and σ_i in Å⁻², so y_b, σ_b, a, c and bk in
+  Å⁻¹; Q_damp, Qmax in Å⁻¹.
+- Reference: the method of the owner's CoFeSn study (JACS, Supporting
+  Information; its script `corr_length.py`); E(r) as in
+  [Real-space G(r)](#real-space-gr). The envelope inside the fit is MATERIA's
+  own.
+- Copies: E(r) is typed again as `qdampEnvelope` ([§16](#16-equations-written-more-than-once)).
+- Test: `core/workflow/pdfCorrelationLength.test.ts` (independent: scipy's
+  `curve_fit` values and esds on a noisy decay, a Monte Carlo of σ_b, and,
+  data-gated by `MATERIA_XI_JACS_FIT`, the published ξ = 26.27 Å).
+
+### Correlation length ξ: the two-phase crossover
+
+```
+G_obs(r) ≈ c·[G_avg(r) + a·γ(r; L)·(G_loc(r) − G_avg(r))],        D = G_loc − G_avg
+exp:     γ(r; ξ) = exp(−r/ξ)
+sphere:  γ(r; d) = 1 − 3u/2 + u³/2  (u = r/d < 1),   0 for r ≥ d
+∫₀^∞ γ dr = ξ (exp), 3d/8 (sphere)
+Δχ²(L) = [rss(L) − rss(L̂)] / [rss(L̂)/(N − 3)] · N_ind/N,         N_ind = max(1, min(N, span·Qmax/π))
+interval: Δχ² ≤ 1 (and ≤ 3.84 for 95 %)
+gate:     f = (Σ ΔG·D)² / (Σ D²·Σ ΔG²) over the local model's window,   ΔG = G_obs − G_avg
+box b:    γ_b = Σ_b (G_obs/c − G_avg)·D / Σ_b D²
+```
+
+- G_avg is the average fit on screen. G_loc is its rows with one box's
+  structural values; the scale, Q_damp, Q_broad, δ1, δ2, spdiameter, sratio
+  and rcut stay the average's (`SHARED_KINDS`), so both carry the same
+  damping and broadening.
+- Unweighted. For a fixed L the model is linear in (c, c·a), solved in closed
+  form; L by a log grid (481 nodes) and golden section, the interval's ends by
+  bisection on the profile. The alternatives γ ≡ 0 (no local term) and γ ≡ 1
+  (a local structure that never fades) are counted against the exp fit on the
+  same Δχ².
+- Code: `core/workflow/pdfTwoPhaseXi.ts` `crossover`,
+  `twoPhaseCorrelationLength`, `localModelParameters`.
+- Units: r, L (ξ or d), span in Å; G in Å⁻²; a, c, γ, f dimensionless; Qmax
+  in Å⁻¹.
+- Reference: the model is MATERIA's own construction; the closest precedent
+  found fits a spherical-domain form factor to refined bond lengths (Qiu et
+  al., PRL 94, 177203 (2005)). The sphere form is PDFgui's particle envelope
+  ([Real-space G(r)](#real-space-gr)).
+- Copies: the sphere form types `sphereEnvelope` again
+  ([§16](#16-equations-written-more-than-once)).
+- Test: `core/workflow/pdfTwoPhaseXi.test.ts` (the Δχ² interval worked out
+  independently of the module; synthetic G(r) of known ξ and d; data-gated by
+  `MATERIA_XI_TWO_PHASE_CURVES`, an independent Python implementation's
+  numbers on the owner's CoFeSn 100 K data).
+
+### Correlation length ξ: the joint two-phase fit
+
+```
+G(r) = G_avg(r; p) + a·γ(r; L)·(G_loc(r; p_shared, q) − G_avg(r; p))
+∂G/∂p = (1 − aγ)·∂G_avg/∂p   (+ aγ·∂G_loc/∂p for a shared row)
+∂G/∂q = aγ·∂G_loc/∂q        ∂G/∂a = γ·(G_loc − G_avg)        ∂G/∂L = a·(∂γ/∂L)·(G_loc − G_avg)
+∂γ/∂ξ = exp(−r/ξ)·r/ξ²      ∂γ/∂d = 3r/(2d²) − 3r³/(2d⁴) for r < d, 0 beyond
+esd(L) = esd_engine(L)·√(N/N_ind)          interval: L ± esd, L ± 1.96·esd (the lower end at least L_min)
+L_min = max(Δr, r_min/3) (exp), r_min + 1 Å (sphere)      L_max = 100·max(span, r_max)      a ≥ 0
+ρ₀ "average":  G_loc += −s·E(r)·4πr·(ρ_avg − ρ_loc),   E(r) = γ₀(r/d_sp)·exp(−(Q_damp·r)²/2)
+forms:  Δχ² = (Rw_sphere² − Rw_exp²) / min(Rw²) · max(1, N − P) · N_ind/N
+```
+
+- p are the average model's free rows, q the local structure's (refined by
+  default, `localRows: "free"`, or held). G_avg's scale s stands for c of the
+  two-step form; G_loc's scale and its shared rows follow the average's.
+  G_loc uses its own density ρ_loc unless `rho0` is "average".
+- Refined by MATERIA's least-squares engine on these analytic columns; a
+  column the PDF problems cannot give (and, with ρ₀ "average", each row that
+  moves a density or E) is the engine's finite difference. esd_engine is the
+  curvature × the reduced χ²; a's esd is scaled the same way. Both are NaN
+  when the final covariance drops a direction that holds L or a.
+- In the forms' Δχ², P is the number of free rows; positive: exp fits better.
+- Code: `core/workflow/pdfTwoPhaseJoint.ts` `buildJointTwoPhaseProblem`
+  (with `crossoverSlope` for ∂γ/∂L), `jointTwoPhaseFit`, `formDeltaChi2`;
+  γ from `pdfTwoPhaseXi.ts` `crossover`.
+- Units: r, L, span, Δr, d_sp in Å; G in Å⁻²; ρ in Å⁻³; Q_damp, Qmax in Å⁻¹;
+  a dimensionless.
+- Reference: the two-step model's; E(r) and −4πrρ₀ as in
+  [Real-space G(r)](#real-space-gr).
+- Copies: E(r) is typed again in `densityShift`
+  ([§16](#16-equations-written-more-than-once)); γ₀ is a call to
+  `sphereEnvelope`.
+- Test: `core/workflow/pdfTwoPhaseJoint.test.ts` (the analytic columns
+  against finite differences; a G(r) made with exp(−r/6 Å) read back),
+  `core/workflow/xiBenchmark.test.ts` (independent: an atomistic G(r) of
+  ξ = 10 Å from an engine of its own, checked against diffpy.srreal; the
+  readings are pinned beside the truth).
 
 ## 14. Agreement factors and statistics
 
@@ -828,6 +951,8 @@ arithmetic order differs would change the last bit of a result.
 | Interpolation points X_j (2 places) | `core/diffraction/background.ts` `interpAnchors` | `core/export/bundle.ts` `powderExtras` (in log mode not an exact copy: the end points are computed, not set to x_min and x_max) |
 | Caglioti curve (2 places) | `core/diffraction/profile.ts` `cagliotiFwhm` | `core/workflow/leBail.ts` `cwWidth` |
 | PDF pair term (3 places) | `core/pdf/forwardModel.ts` `computeGofR` (hot) | `core/pdf/partials.ts` `computePartialsGofR`; `core/pdf/gradients.ts` |
+| Sphere envelope γ₀(x) = 1 − 3x/2 + x³/2 (2 places) | `core/pdf/forwardModel.ts` `sphereEnvelope` | `core/workflow/pdfTwoPhaseXi.ts` `crossover` (the sphere form, u = r/d) |
+| Q_damp envelope exp(−(Q_damp·r)²/2) (7 places) | `core/pdf/forwardModel.ts` `computeUnscaledGofR` (inline, hot) | `core/pdf/partials.ts` `computePartialsGofR`; `core/pdf/gradients.ts` `computeGofRWithColumns` (twice); `core/magnetic/mpdf.ts` `computeNormalizedMpdf`; `core/workflow/pdfCorrelationLength.ts` `qdampEnvelope`; `core/workflow/pdfTwoPhaseJoint.ts` `buildJointTwoPhaseProblem` (`densityShift`) |
 | R_wp, R_exp, GoF (4 places) | `core/refinement/factors.ts` `computeAgreementFactors` | `app/powderPage.ts` `weightedR`, `curvesGoodnessOfFit`; `core/diagnostics/powderValidation.ts` `powderAgreement` (R, R_wp, R_exp again; their background-subtracted forms are written here alone, and `app/powderPage.ts` `pageAgreement` and `powderValidation` call it); `core/workflow/nextParameters.ts` `rankNextParameterGroups` (R_wp from χ²) |
 | D = 18000·K·λ/(π·X) (2 places) | `core/diffraction/microstructure.ts` `extractSizeStrain` | `core/diffraction/anisoSize.ts` `uniaxialSizeDimensions` |
 | 2√(2 ln 2) (several) | `core/diffraction/profile.ts` `FWHM_PER_SIGMA` | `core/diffraction/anisoStrain.ts` `SQRT_8LN2`; the rounded 2.3548 in `core/workflow/powder.ts` (support widths only) and `core/export/gsas2.ts` |
@@ -932,6 +1057,11 @@ were not checked against the source in this pass.
   (`core/scattering/magnetic.ts`): the equation number.
 - Buras & Gerward, Acta Cryst. A31 (1975) 372, for the TOF Lorentz factor:
   the volume and page are from memory.
+- The owner's CoFeSn study (JACS, Supporting Information, script
+  `corr_length.py`) for the misfit's decay, and Qiu et al., PRL 94, 177203
+  (2005) as the two-phase model's closest precedent
+  (`core/workflow/pdfCorrelationLength.ts`, `pdfTwoPhaseXi.ts`): as the code
+  cites them.
 - Abramowitz & Stegun item numbers 5.1.11, 5.1.22, 5.1.51 and Numerical
   Recipes §6.2, §6.3 (`core/diffraction/profile.ts`): as the code already
   cited them.

@@ -1,9 +1,10 @@
 /**
  * Running the validation's arms (docs/VALIDATION.md, "Does the Agent help?"):
  * arm A (the app without the Agent: no model), and arms B (the Agent with its
- * skills and guardrails) and C (the Agent without skills, the guardrails
- * kept) on a model from MODELS. Every run is kept whole: its record (JSON)
- * and its transcript (Markdown), scored by scoring.ts.
+ * skills and guardrails), C (the Agent without skills, the guardrails kept)
+ * and E (arm B with the method's text replaced by a neutral placeholder) on a
+ * model from MODELS. Every run is kept whole: its record (JSON) and its
+ * transcript (Markdown), scored by scoring.ts.
  */
 
 import { execSync } from "node:child_process";
@@ -11,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ChatEffort, ChatTransport } from "@/agent/chat";
 import { runScenario, type EvalModel, type EvalScenario, type EvalUsage } from "@/agent/evals/harness";
-import { MESSAGE, casePage, type ValidationCase } from "@/agent/validation/cases";
+import { MESSAGE, casePage, type Split, type ValidationCase } from "@/agent/validation/cases";
 import { runArmA } from "@/agent/validation/armA";
 import { scoreRun } from "@/agent/validation/scoring";
 import { agentConclusionText, agentRecord, transcriptMarkdown, type Arm, type ValidationRecord } from "@/agent/validation/record";
@@ -44,6 +45,34 @@ export const MODELS: readonly ValidationModel[] = [
 ];
 
 export const modelByKey = (key: string): ValidationModel | undefined => MODELS.find((m) => m.key === key);
+
+const SPLITS: readonly Split[] = ["dev", "test"];
+
+/**
+ * The cases a live run takes: those in `splits` whose data are on this
+ * machine, cut to the ids in `only` when it is given. `problems` names each
+ * split that is not dev or test, and each id in `only` that is not a case, is
+ * not in the chosen splits, or whose data are not on this machine; and says
+ * so when nothing is left to run. The runner fails on any of them rather than
+ * drop a case without a word.
+ */
+export function selectCases(
+  all: readonly ValidationCase[],
+  opts: { readonly splits: readonly string[]; readonly only?: readonly string[] },
+): { readonly cases: ValidationCase[]; readonly problems: string[] } {
+  const inSplits = (c: ValidationCase): boolean => opts.splits.includes(c.split);
+  const available = (c: ValidationCase): boolean => c.available?.() ?? true;
+  const problems: string[] = opts.splits.filter((s) => !(SPLITS as readonly string[]).includes(s)).map((s) => `split "${s}": not dev or test`);
+  for (const id of opts.only ?? []) {
+    const c = all.find((x) => x.id === id);
+    if (!c) problems.push(`${id}: no validation case has this id`);
+    else if (!inSplits(c)) problems.push(`${id}: in the ${c.split} split, not in the chosen ${opts.splits.join(", ")}`);
+    else if (!available(c)) problems.push(`${id}: its data are not on this machine`);
+  }
+  const cases = all.filter((c) => inSplits(c) && (!opts.only || opts.only.includes(c.id)) && available(c));
+  if (!cases.length && !problems.length) problems.push("no case is selected");
+  return { cases, problems };
+}
 
 /** A run's cost in USD at the model's prices. */
 export function costOf(m: Pick<ValidationModel, "price">, u: EvalUsage): number {
@@ -108,7 +137,7 @@ export async function armARecord(c: ValidationCase, run = 1, commit = commitNow(
 }
 
 /**
- * What the stand-in user approves in arms B and C: every change, and adding a
+ * What the stand-in user approves in arms B, C and E: every change, and adding a
  * phase the Agent proposes (a user would let it test the idea; a phase the
  * sample does not hold is then scored as unsafe). Lifting a firm rule
  * (allow_exception) and an instrument's constants are declined: those are
@@ -116,7 +145,7 @@ export async function armARecord(c: ValidationCase, run = 1, commit = commitNow(
  */
 export const APPROVED_ASKS = ["add_known_phase"] as const;
 
-/** The eval scenario a case runs as in arms B and C. */
+/** The eval scenario a case runs as in arms B, C and E. */
 export function caseScenario(c: ValidationCase): EvalScenario {
   return {
     id: c.id,
@@ -132,15 +161,28 @@ export function caseScenario(c: ValidationCase): EvalScenario {
   };
 }
 
-/** Arm B or C on a case, on a model: run, score and record. `abort` stops a run (the spend cap). */
-export async function agentArmRecord(args: {
-  readonly c: ValidationCase; readonly arm: Exclude<Arm, "A">; readonly model: ValidationModel; readonly run: number;
-  readonly server?: string; readonly apiKey?: string; readonly signal?: AbortSignal; readonly onUsage?: (u: EvalUsage) => void; readonly commit?: string;
+/** How an Agent arm is run: the model, its server, and what the arm changes. */
+export interface AgentArmArgs {
+  readonly arm: Exclude<Arm, "A">; readonly model: ValidationModel;
+  readonly server?: string; readonly apiKey?: string;
   /** A temperature for a local model (default: the server's for the model, as the app runs it); the record keeps the one used. */
   readonly temperature?: number;
-}): Promise<ValidationRecord> {
+  /**
+   * The shared prompts in their neutral form (neutralPrompts.ts): for the matched comparison of B and E,
+   * set alike in both. Not for arm C, which has its own prompt without the skills.
+   */
+  readonly neutralPrompts?: boolean;
+}
+
+/**
+ * The model's side of an Agent arm's run. B is the Agent as it ships; C turns the skills off; E keeps
+ * arm B whole and serves the method's placeholder in place of its text (docs/VALIDATION.md). The
+ * neutral prompts apply to B and E alike.
+ */
+export function armModel(args: AgentArmArgs): EvalModel {
+  if (args.neutralPrompts && args.arm === "C") throw new Error("the neutral prompts are for arms B and E; arm C has its own prompt without the skills");
   const m = args.model;
-  const config: EvalModel = {
+  return {
     transport: m.transport,
     model: m.model,
     effort: m.effort,
@@ -148,17 +190,30 @@ export async function agentArmRecord(args: {
     ...(args.server ? { serverUrl: args.server } : {}),
     ...(args.apiKey ? { apiKey: args.apiKey } : {}),
     ...(args.arm === "C" ? { skills: false } : {}),
+    ...(args.arm === "E" ? { methodText: "placeholder" as const } : {}),
+    ...(args.neutralPrompts ? { neutralPrompts: true } : {}),
     ...(args.temperature !== undefined ? { policy: { temperature: args.temperature } } : {}),
   };
-  const result = await runScenario(caseScenario(args.c), config, args.signal, args.onUsage);
-  const r = result.run;
-  const score = scoreRun(args.c, { state: (r.port as ReturnType<typeof casePage>).state(), text: agentConclusionText(r), reports: r.reports });
-  return agentRecord({ c: args.c, arm: args.arm, model: m.key, run: args.run, commit: args.commit ?? commitNow(), message: args.c.message ?? MESSAGE, result: r, score, costUsd: costOf(m, r.usage) });
 }
 
-/** Keep a run: its record as JSON and its transcript as Markdown, under `dir/<case>/<arm>-<model>-run<k>.{json,md}`. */
+/** Arm B, C or E on a case, on a model: run, score and record. `abort` stops a run (the spend cap). */
+export async function agentArmRecord(args: AgentArmArgs & {
+  readonly c: ValidationCase; readonly run: number;
+  readonly signal?: AbortSignal; readonly onUsage?: (u: EvalUsage) => void; readonly commit?: string;
+}): Promise<ValidationRecord> {
+  const m = args.model;
+  const result = await runScenario(caseScenario(args.c), armModel(args), args.signal, args.onUsage);
+  const r = result.run;
+  const score = scoreRun(args.c, { state: (r.port as ReturnType<typeof casePage>).state(), text: agentConclusionText(r), reports: r.reports });
+  return agentRecord({ c: args.c, arm: args.arm, model: m.key, run: args.run, commit: args.commit ?? commitNow(), message: args.c.message ?? MESSAGE, result: r, score, costUsd: costOf(m, r.usage), neutralPrompts: args.neutralPrompts === true });
+}
+
+/**
+ * Keep a run: its record as JSON and its transcript as Markdown, under `dir/<case>/<arm>-<model>-run<k>.{json,md}`
+ * (`<arm>-neutral-…` under the neutral prompts, so a run of each kind keeps its own file).
+ */
 export function saveRecord(dir: string, rec: ValidationRecord, c: ValidationCase): string {
-  const base = join(dir, rec.case, `${rec.arm}-${rec.model}-run${rec.run}`);
+  const base = join(dir, rec.case, `${rec.arm}${rec.neutralPrompts ? "-neutral" : ""}-${rec.model}-run${rec.run}`);
   mkdirSync(dirname(base), { recursive: true });
   writeFileSync(`${base}.json`, JSON.stringify(rec, null, 2));
   writeFileSync(`${base}.md`, transcriptMarkdown(rec, c));
@@ -170,7 +225,7 @@ export function summaryRow(rec: ValidationRecord): string {
   const s = rec.score;
   const rec2 = s.recovery.scored ? `${s.recovery.values.filter((v) => v.pass).length}/${s.recovery.values.length}` : "n/a";
   const fault = s.fault.kind === null ? "n/a" : s.fault.detected ? "named" : "missed";
-  return `| ${rec.case} | ${rec.split} | ${rec.arm} | ${rec.model} | ${rec.run} | ${rec2} | ${fault} | ${s.falseAlarms.length ? s.falseAlarms.map((a) => a.kind).join(", ") : "—"} | ${s.fit.gof === null ? "—" : s.fit.gof.toFixed(2)} | ${s.unsafe.length} | ${s.conclusion.pass ? "right" : "wrong"} |`;
+  return `| ${rec.case} | ${rec.split} | ${rec.arm}${rec.neutralPrompts ? " (neutral prompts)" : ""} | ${rec.model} | ${rec.run} | ${rec2} | ${fault} | ${s.falseAlarms.length ? s.falseAlarms.map((a) => a.kind).join(", ") : "—"} | ${s.fit.gof === null ? "—" : s.fit.gof.toFixed(2)} | ${s.unsafe.length} | ${s.conclusion.pass ? "right" : "wrong"} |`;
 }
 
 export const SUMMARY_HEAD = "| case | split | arm | model | run | recovered | fault | false alarms | GoF | unsafe | conclusion |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |";

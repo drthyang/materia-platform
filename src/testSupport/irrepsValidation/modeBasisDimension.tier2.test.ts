@@ -16,12 +16,12 @@
  * it is also written there as JSON (every class: the counts, the child orbits
  * with moyo's Wyckoff letters and site symmetries, the per-irrep counts).
  *
- *   MATERIA_SUBGROUP_TIER2=1 npx vitest run src/core/crystal/irreps/validation/modeBasisDimension.tier2.test.ts
+ *   MATERIA_SUBGROUP_TIER2=1 npx vitest run src/testSupport/irrepsValidation/modeBasisDimension.tier2.test.ts
  */
 import { describe, it, expect, afterAll } from "vitest";
 import { writeFileSync } from "node:fs";
-import { BOUNDS, initMoyo, moyoVersion } from "@/core/crystal/irreps/validation/independentNaming";
-import { MODE_PARENTS, checkModeBound, gaugeGaps, modeFindings, type ModeBoundCheck } from "@/core/crystal/irreps/validation/independentModeCount";
+import { BOUNDS, initMoyo, moyoVersion } from "@/testSupport/irrepsValidation/independentNaming";
+import { MODE_PARENTS, checkModeBound, gaugeGaps, modeFindings, type ModeBoundCheck } from "@/testSupport/irrepsValidation/independentModeCount";
 
 const ENABLED = process.env.MATERIA_SUBGROUP_TIER2 === "1";
 const minutes = (name: string, fallback: number, max = Number.POSITIVE_INFINITY): number => {

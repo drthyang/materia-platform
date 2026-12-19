@@ -20,7 +20,7 @@ import { tofFilePassTerms, tofFileRows } from "@/core/diagnostics/tofFileProfile
 import { correlationRefusal, refusalLine } from "@/agent/correlationCheck";
 import { PROBE_OPTIONS, carriedText, pairText, readCorrelations } from "@/core/diagnostics/correlationGuard";
 import { PAGE_METHOD } from "@/agent/skills";
-import { INSTRUMENT_KINDS, outOfOrder, ruleRefusal, stagesLeft, type AgentRecord } from "@/agent/method";
+import { INSTRUMENT_KINDS, outOfOrder, ruleRefusal, stagesLeft, type AgentRecord, type MethodText } from "@/agent/method";
 import type { PageAdapter, StateOf } from "@/agent/pages";
 import { isMagneticModelParameterKind, isMomentParameterKind, type LinearRestraint, type ParameterKind, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
 import { lineage, type ProjectHistory } from "@/core/project/history";
@@ -52,7 +52,8 @@ export function methodGate(spec: LiveToolSpec, page: AgentPage, skillsRead: Read
 /**
  * The method's firm rules for a refinement (refine, or boxcar_scan on the set
  * it is given), then its order: a rule refuses, the order only notes. `record`
- * is read only for those two tools.
+ * is read only for those two tools. The rules are the same whoever's words the
+ * method is in (`text`); the order's note names the stages as the method does.
  */
 export function firmRules(
   name: string,
@@ -61,6 +62,7 @@ export function firmRules(
   before: { readonly parameters: readonly RefinementParameter[]; readonly restraints: readonly LinearRestraint[] },
   record: () => AgentRecord,
   skills: boolean,
+  text: MethodText = "user",
 ): { readonly rule: Held | null; readonly orderNote: string | null } {
   if (name !== "refine" && name !== "boxcar_scan") return { rule: null, orderNote: null };
   const rec = record();
@@ -71,7 +73,7 @@ export function firmRules(
   const rule = ruleRefusal(page, ruleFree, before.restraints, rec, before.parameters);
   if (rule) return { rule, orderNote: null };
   // The method's order is the skills' (arm C has none).
-  return { rule: null, orderNote: name === "refine" && skills ? outOfOrder(page, freeBefore, rec, before.parameters) : null };
+  return { rule: null, orderNote: name === "refine" && skills ? outOfOrder(page, freeBefore, rec, before.parameters, text) : null };
 }
 
 /**
@@ -117,10 +119,11 @@ export function developedCorrelations(r: RefinementResult, parameters: readonly 
 /**
  * Why the space group may not be questioned yet, or null: the method's
  * required stages must be refined, and the fit on screen converged. Without
- * the skills (arm C) there are no stages: a converged fit only.
+ * the skills (arm C) there are no stages: a converged fit only. Under the
+ * placeholder (arm E) the same stages hold it back, named by number.
  */
-export function symmetryNotYet(page: AgentPage, record: AgentRecord, status: string | undefined, skills: boolean): Held | null {
-  const left = skills ? stagesLeft(page, record) : [];
+export function symmetryNotYet(page: AgentPage, record: AgentRecord, status: string | undefined, skills: boolean, text: MethodText = "user"): Held | null {
+  const left = skills ? stagesLeft(page, record, text) : [];
   const why = "The space group is the last thing questioned: a structure is refined to the best its group allows first, and intensity that differs on the group's own reflections is what that refinement fixes, not evidence against the group.";
   if (left.length > 0) {
     return {
@@ -186,16 +189,20 @@ export function instrumentPassOnPath(history: ProjectHistory | null, now: { read
  * with the moments held; that pass moves the scale, the background and the peak shape under the moments,
  * so the moments refine last, alone, and the report quotes them as they settled. So the report comes once
  * a pass has run (`passDone`) and the last converged refinement is the moments'. Without the skills
- * (arm C) there is no workflow to keep.
+ * (arm C) there is no workflow to keep. Under the placeholder (arm E) the gate holds as with the
+ * user's method, and its answer names neither method nor stage as the reason.
  */
-export function reportNotYet(page: AgentPage, parameters: readonly RefinementParameter[], result: RefinementResult | null | undefined, skills: boolean, passDone: boolean): Held | null {
+export function reportNotYet(page: AgentPage, parameters: readonly RefinementParameter[], result: RefinementResult | null | undefined, skills: boolean, passDone: boolean, text: MethodText = "user"): Held | null {
   if (!skills || page !== "powder" || !parameters.some((p) => isMomentParameterKind(p.kind))) return null;
+  // The user's method names its own step and stage as the reason; the placeholder names none.
+  const step = text === "user" ? `${PAGE_METHOD[page]}'s magnetic step` : "the magnetic step";
+  const stage = text === "user" ? " (magnetic-analysis Stage 5)" : "";
   // Where the instrument file gave the TOF profile its rows stay held: the pass is the zero and the sample's rows beside them.
   const file = tofFileRows(parameters);
   if (!passDone && !isInstrumentPass(parameters, result)) {
     return {
       line: "Not yet: the final instrument pass",
-      message: `Not yet. ${PAGE_METHOD[page]}'s magnetic step ends with a final instrument pass and then the moments again (magnetic-analysis Stage 5): the peak shape was fitted before the magnetic peaks were modelled. ${file
+      message: `Not yet. ${text === "user" ? step : "The magnetic step"} ends with a final instrument pass and then the moments again${stage}: the peak shape was fitted before the magnetic peaks were modelled. ${file
         ? `The instrument file gave the profile, and its rows stay held: free ${tofFilePassTerms(file)}, with the scale and the background, everything else held (the moments, the structure)`
         : "Free the instrument's terms — the zero and the peak shape with its asymmetry (TOF α, β, σ; constant wavelength U, V, W, X, Y and S/L, H/L) — with the scale and the background, everything else held (the moments, the structure, the microstrain)"}, and refine to convergence; a term that lands on its bound is fixed alone and the rest refined again. Then refine the moments alone once more, and write the report, quoting the fit before and after the pass.`,
     };
@@ -203,7 +210,7 @@ export function reportNotYet(page: AgentPage, parameters: readonly RefinementPar
   if (isMomentsRefinement(parameters, result)) return null;
   return {
     line: "Not yet: the moments after the instrument pass",
-    message: `Not yet. The final instrument pass is done; ${PAGE_METHOD[page]}'s magnetic step ends on the moments (magnetic-analysis Stage 5): the pass moved the scale, the background and the peak shape under them. Hold every nuclear row (set_free: fix ${file ? "the zero and the sample's rows" : "the instrument's terms"}, the scale and the background; free the moments, and k's components if they refined) and refine to convergence. That refinement's momentShiftOverEsd is the moments' move across the pass: above 1, run the pass and the moments once more; still above 1, the peak shape trades with the moments: undo the passes, hold the terms that correlate with them, and say so. Then write the report, quoting the fit before and after the pass.`,
+    message: `Not yet. The final instrument pass is done; ${step} ends on the moments${stage}: the pass moved the scale, the background and the peak shape under them. Hold every nuclear row (set_free: fix ${file ? "the zero and the sample's rows" : "the instrument's terms"}, the scale and the background; free the moments, and k's components if they refined) and refine to convergence. That refinement's momentShiftOverEsd is the moments' move across the pass: above 1, run the pass and the moments once more; still above 1, the peak shape trades with the moments: undo the passes, hold the terms that correlate with them, and say so. Then write the report, quoting the fit before and after the pass.`,
   };
 }
 

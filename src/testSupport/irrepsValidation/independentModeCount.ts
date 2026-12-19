@@ -52,7 +52,7 @@ import { realiseChild } from "@/core/crystal/irreps/realisation";
 import { supercellModeBasis, type SupercellModeBasis } from "@/core/crystal/irreps/supercellModes";
 import { irrepModeSet } from "@/core/crystal/irreps/modeSet";
 import { buildSymmetryModes } from "@/core/crystal/distortionModes";
-import { cartesianCell, initMoyo, rng, seedOf, type ParentCase } from "@/core/crystal/irreps/validation/independentNaming";
+import { cartesianCell, initMoyo, rng, seedOf, type ParentCase } from "@/testSupport/irrepsValidation/independentNaming";
 
 type M3 = number[][];
 type V3 = number[];
