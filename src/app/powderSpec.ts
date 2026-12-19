@@ -168,12 +168,46 @@ function applySeeds(
 function correctionOptions(corrections: SampleCorrections | undefined, pattern: PowderPattern, cwProfile: boolean, asymmetry?: { readonly sl: number; readonly hl: number }): Record<string, unknown> {
   if (!corrections) return {};
   return {
-    // FCJ needs the CW pseudo-Voigt profile; seeded from the instrument file's
-    // S/L and H/L when it has them (11-BM: 0.0011), else small (0.01).
+    // FCJ needs the CW pseudo-Voigt profile; at the instrument file's S/L and
+    // H/L when it has them (11-BM: 0.0011), with no floor, else small (0.01).
     ...(corrections.asymmetry && cwProfile && pattern.xUnit === "twoTheta" ? { axial: { sl: asymmetry?.sl ?? 0.01, hl: asymmetry?.hl ?? 0.01 } } : {}),
     ...(corrections.preferredOrientation ? { preferredOrientation: { axis: [...corrections.preferredOrientation] as [number, number, number], ratio: 1 } } : {}),
     ...(corrections.peak && corrections.peak.length > 0 ? { corrections: corrections.peak.map((id) => ({ id, refine: false })) } : {}),
   };
+}
+
+/**
+ * The corrections a loaded instrument starts a pattern with (the owner's
+ * decision, 2026-12-12): the axial asymmetry ON when the instrument file
+ * gives S/L and H/L (at least one above 0), at the file's values with no
+ * floor (a file's SH/L of 0.002 is 0.001 + 0.001; a file's 0 is no
+ * asymmetry, so nothing is switched on). It needs what the correction itself
+ * needs: 2θ data and the file's Caglioti profile (U, V and W, as the MCP
+ * tools' explicit `asymmetry: true` needs them). Undefined otherwise: off.
+ *
+ * Only a load decides this (new data, a new instrument or a new model on
+ * the page: powderPage.ts; loadedSession, newSession). buildPowderSpec
+ * switches nothing on by itself: a saved project opens with the corrections
+ * it was saved with, off included, and the corrections box and the Agent's
+ * set_corrections switch it as before.
+ */
+export function loadedCorrections(instrument: InstrumentParameters, pattern: PowderPattern): SampleCorrections | undefined {
+  // U, V and W, all three: with one missing the profile would take V = 0 or W = 1, which no file gave.
+  if (instrument.kind !== "constantWavelength" || pattern.xUnit !== "twoTheta" || instrument.u === undefined || instrument.v === undefined || instrument.w === undefined) return undefined;
+  const a = instrument.asymmetry;
+  return a && (a.sl > 0 || a.hl > 0) ? { asymmetry: true } : undefined;
+}
+
+/**
+ * The page's corrections after an instrument is loaded onto its data: the
+ * asymmetry as that instrument's file decides (loadedCorrections: on with
+ * S/L and H/L in the file, off without), the others as they were.
+ */
+export function correctionsOnInstrument(was: SampleCorrections | undefined, instrument: InstrumentParameters, pattern: PowderPattern): SampleCorrections | undefined {
+  const on = loadedCorrections(instrument, pattern)?.asymmetry === true;
+  if (!!was?.asymmetry === on) return was;
+  const { asymmetry: _was, ...others } = was ?? {};
+  return on ? { ...others, asymmetry: true } : others;
 }
 
 /** GSAS-II's sample terms of a new phase: Mustrain 1000 (×10⁻⁶) and Size 1 µm, both Lorentzian. */
@@ -326,8 +360,13 @@ export function buildPowderSpec(
   const corr = correctionOptions(corrections, pattern, !!caglioti, cw?.asymmetry);
   const spec = buildStructureRefinement(structure, pattern, { scale: s, backgroundTerms, zero, ...profOpt, ...microOpt, ...corr, refineOccupancy: true, ...tieOpts });
   // S/L and H/L enter the FCJ profile symmetrically: the data determine their
-  // sum, not each (GSAS-II refines one SH/L). H/L follows S/L.
-  const params = applySeeds(spec.params, seeds).map((p) => (p.kind === "asymHL" ? { ...p, expression: "= asymSL" } : p))
+  // sum, not each (GSAS-II refines one SH/L). H/L follows S/L while the two
+  // start equal (GSAS-II's SH/L split evenly, or no file values). Where the
+  // instrument file gives them different values (a GSAS type-3 or type-4
+  // profile), each is its own row at its file value (the owner's decision,
+  // 2026-12-12): a tie would draw H/L at the file's S/L.
+  const startSl = spec.params.find((p) => p.kind === "asymSL")?.value;
+  const params = applySeeds(spec.params, seeds).map((p) => (p.kind === "asymHL" && p.value === startSl ? { ...p, expression: "= asymSL" } : p))
     .map((p) => (FIXED_ON_LOAD_KINDS.has(p.kind) ? { ...p, fixed: true } : p));
   return { params, bindings: spec.bindings, profile };
 }

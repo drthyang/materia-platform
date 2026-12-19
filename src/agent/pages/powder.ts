@@ -6,7 +6,7 @@
 
 import type { PowderAgentPort } from "@/agent/port";
 import type { MagneticPanelState } from "@/agent/magneticPort";
-import { POWDER_PLANS, powderReferences, powderReportChecks, readPowderTool, refineChecks, requireStructure } from "@/agent/powderTools";
+import { POWDER_PLANS, asymmetryDomainView, powderReferences, powderReportChecks, readPowderTool, refineChecks, requireStructure } from "@/agent/powderTools";
 import { isMagneticTool, magneticOutcome, readMagneticTool } from "@/agent/magneticTools";
 import { powderAnalysis } from "@/agent/method";
 import type { PageAdapter } from "@/agent/pages/types";
@@ -39,7 +39,7 @@ export const POWDER_PAGE: PageAdapter<PowderAgentPort> = {
   }),
   agreementKey: "wR",
   agreement: (s) => s.wR,
-  figures: (_before, _after, r) => ({ gof: r.agreement.goodnessOfFit !== undefined ? Number(r.agreement.goodnessOfFit.toPrecision(4)) : null }),
+  figures: (_before, after, r) => ({ gof: r.agreement.goodnessOfFit !== undefined ? Number(r.agreement.goodnessOfFit.toPrecision(4)) : null, ...asymmetryDomainView(after) }),
   start: () => ({}),
   references: powderReferences,
   reportable: (s) => requireStructure("refine", s),

@@ -584,6 +584,7 @@ passage, as shipped and neutral, is kept as a file,
 [`model-text.neutral.md`](../src/agent/__snapshots__/model-text.neutral.md).
 A record run under it says so (`neutralPrompts`, the transcript's title, its
 file name `<arm>-neutral-…`).
+2026-12-19, with #253: the `asymmetryDomain` sentences were added to diagnose_fit and refine as what the tools return; decided by the hub on the owner's delegation, for the owner's review.
 
 What the setting leaves as it ships, in both arms alike:
 

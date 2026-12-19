@@ -178,7 +178,7 @@ reads when it picks a tool.
 
 **`parse_instrument`** — Parse an instrument-parameter file (GSAS-II .instprm, classic GSAS .prm, FullProf .irf) into a CW or TOF calibration. Pass the result to build_refinement/refine_powder so the wavelength and profile are right. Of a file with several banks it reads the lowest-numbered one (as GSAS-II opens it) unless `bank` names another; `fileBanks` gives the bank read and the banks in the file. Take the bank of the data. A classic GSAS .prm: `fileBanks.notRead` lists banks whose calibration record could not be read, with the reason (asking for one is an error); `notRead` says what could not be read of the bank returned, such as a profile set that is incomplete, in which case the calibration alone is returned; `warning` carries GSAS-II's own warning on the profile it reads (GSAS profile function 2 under the older PRCF header), whose terms are then not a calibration of the peak shape. The file is read as GSAS-II's scripting reader reads it: a line with a `#` anywhere is skipped, and a file without a final newline loses the last character of its last line.
 
-**`build_refinement`** — Build the SYMMETRY-ALLOWED parameter set, bindings, and profile for a structure + pattern. Only symmetry-allowed parameters are created, so an agent cannot free a forbidden one. Feed `parameters`/`bindings`/`profile` to refine_powder. The background is Chebyshev with 4 terms, except on POWGEN time-of-flight data (an instrument file that names POWGEN or PG3, or a data file named PG3_… with an instrument file naming no instrument): log interpolation with 3 points; `profile.backgroundType` says which, so pass it on to export_bundle.
+**`build_refinement`** — Build the SYMMETRY-ALLOWED parameter set, bindings, and profile for a structure + pattern. Only symmetry-allowed parameters are created, so an agent cannot free a forbidden one. Feed `parameters`/`bindings`/`profile` to refine_powder. The background is Chebyshev with 4 terms, except on POWGEN time-of-flight data (an instrument file that names POWGEN or PG3, or a data file named PG3_… with an instrument file naming no instrument): log interpolation with 3 points; `profile.backgroundType` says which, so pass it on to export_bundle. With an instrument that gives S/L and H/L the axial asymmetry is on, at the file's values, as on the app's page (`asymmetry: false` switches it off).
 
 **`check_fit_range`** — The first step of a refinement: read the pattern's two ends and propose the fit window, as the GSAS-II tutorials do. The long-d end starts just below the first reflection (background only) unless the data hold peaks there no phase explains — magnetic order or another phase, which stay in. The far end stops in a gap below what is not real data: counts that step up and stay at the last points (a detector's or scan's edge), points with no counts, a line cut by the last point, the short-d stretch where no peak stands out of the noise, or (with a converged `result`) a stretch the model misses more than anywhere just inside. Every cut lies in a gap between reflections; a cut of more than 15 % of the points is flagged `large` — the user's call. Returns `low` and `high` (verdict, `cut`, findings with the evidence, notes on the counting σ), `proposed` (the window on the pattern's axis, or null), `proposedD` (Å), `interior` (spikes, missing points no window removes), `reading` (the same in words, each end named) and, when the structure has next to no reflection in the axis's d range, `axisWarning` (the axis is likely in another unit, or the wavelength wrong: ask the user before refining). Pass the window on as `fitRange` to refine_powder and check_cell_symmetry.
 
@@ -194,7 +194,7 @@ reads when it picks a tool.
 
 **`evaluate_pattern`** — Compute the calculated pattern and agreement (wR/GoF) at the CURRENT parameter values — no refinement. The cheap what-if tool: tweak a value, evaluate, compare. Pass a magnetic model to get the nuclear and magnetic components separately (what do the moments alone contribute?).
 
-**`simulate_pattern`** — Simulate the powder pattern of a structure on an instrument before any data exists — planning, phase identification by eye, generating a reference. Grid defaults: CW 5–120° 2θ; TOF the d = 0.6–6 Å band of the calibration. A TOF instrument file that gives the profile (a GSAS-II .instprm, a FullProf NPROF 9 .irf) is drawn as the page draws it: every term by its own program's function, Lorentzian part included, with the sample's rows at their starting values (a GSAS-II file: Lorentzian microstrain 1000, size 1 µm; a FullProf file: none, and that path is not yet checked against a FullProf run). Pass a magnetic model to include (and separate out) the magnetic contribution.
+**`simulate_pattern`** — Simulate the powder pattern of a structure on an instrument before any data exists — planning, phase identification by eye, generating a reference. Grid defaults: CW 5–120° 2θ; TOF the d = 0.6–6 Å band of the calibration. A TOF instrument file that gives the profile (a GSAS-II .instprm, a FullProf NPROF 9 .irf) is drawn as the page draws it: every term by its own program's function, Lorentzian part included, with the sample's rows at their starting values (a GSAS-II file: Lorentzian microstrain 1000, size 1 µm; a FullProf file: none, and that path is not yet checked against a FullProf run). Pass a magnetic model to include (and separate out) the magnetic contribution. With an instrument that gives S/L and H/L the peaks are drawn with the axial asymmetry, at the file's values (`asymmetry: false` draws them symmetric).
 
 **`reflection_list`** — Unique hkl families with d-spacing and multiplicity for a structure, optionally with the instrument-frame position (2θ or TOF µs). Set absences:false to keep nuclear-extinct families — that is where AFM magnetic satellites live, and how you match an unexplained peak to a candidate hkl.
 
@@ -715,7 +715,18 @@ current.
   background-subtracted Rwp′, Durbin–Watson, χ² by d shell and the worst
   reflections. Once the Caglioti terms (and X) are all free and the widths
   agree within 10 %, a width/shape misfit is read as shape, not width. Its
-  Durbin–Watson sentence is the report's.
+  Durbin–Watson sentence is the report's. Its asymmetry advice is to switch
+  the correction on (`set_corrections`) when the page has none, and to free
+  S/L when the asymmetry rows are there already.
+- **`asymmetryDomain`**, a key of `refine`'s and `diagnose_fit`'s answers on
+  the powder page
+  ([`asymmetryDomain.ts`](../src/core/workflow/asymmetryDomain.ts)): one
+  line, "N peaks lie outside the accurate asymmetry domain", when peaks drawn
+  with the axial asymmetry on and inside the fit window lie outside the range
+  the asymmetric peak is accurate in (2θ < 90°, a tail up to 256 peak widths
+  long, S/L and H/L ≤ 0.2, tan 2θ ≥ S/L + H/L; above 90° no tail is drawn).
+  No peak is named, and `asymmetryDomain` is absent when there are none. The
+  fit report gives the same line among its limitations.
 - **`identify_peaks`** matches extra peaks against the sample environment (Al,
   V, Cu, steels, Nb, Pb), common holders and standards, and the impurities a
   synthesis leaves most often, each phase's lines computed for the pattern's

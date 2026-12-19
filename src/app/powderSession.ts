@@ -13,7 +13,7 @@ import type { PowderProfile } from "@/core/workflow/powder";
 import type { BackgroundType } from "@/core/diffraction/background";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { BankScaleBackground } from "@/core/project/types";
-import { buildPowderSpec, type SiteTies, type PowderSpec, type MustrainModel, type SampleCorrections } from "@/app/powderSpec";
+import { buildPowderSpec, loadedCorrections, type SiteTies, type PowderSpec, type MustrainModel, type SampleCorrections } from "@/app/powderSpec";
 import { buildMultiPhaseSpec } from "@/app/multiPhaseSpec";
 import { buildSyntheticPowder } from "@/examples/synthetic";
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
@@ -105,9 +105,11 @@ export function emptySession(): Session {
   };
 }
 
+/** A structure on its synthetic pattern, with the corrections its instrument starts with (loadedCorrections: the asymmetry of an instrument file that gives S/L and H/L). */
 export function newSession(structure: StructureModel, instrument: InstrumentParameters = DEFAULT_INSTRUMENT): Session {
   const pattern = buildSyntheticPowder(structure);
-  const spec = buildPowderSpec(structure, pattern, instrument, true, DEFAULT_BACKGROUND_TERMS, DEFAULT_TIES);
+  const corrections = loadedCorrections(instrument, pattern);
+  const spec = buildPowderSpec(structure, pattern, instrument, true, DEFAULT_BACKGROUND_TERMS, DEFAULT_TIES, "isotropic", corrections);
   return {
     structure,
     extraPhases: [],
@@ -117,6 +119,7 @@ export function newSession(structure: StructureModel, instrument: InstrumentPara
     powderProfile: spec.profile,
     backgroundTerms: DEFAULT_BACKGROUND_TERMS,
     siteTies: DEFAULT_TIES,
+    ...(corrections ? { corrections } : {}),
     powderSource: SYNTHETIC_SOURCE,
   };
 }
@@ -152,11 +155,16 @@ export function structureCarried(s: Session): number {
 /**
  * A rebuilt row keeping the previous row's value and free state. A tie the
  * user made rides along (the spec only regenerates its own ties); rows the
- * spec ties itself take the spec's tie.
+ * spec ties itself take the spec's tie. An H/L row that followed S/L keeps
+ * that tie where the spec no longer makes it (the file's S/L and H/L differ):
+ * a project saved while H/L always followed S/L draws the same pattern after
+ * a rebuild.
  */
 export function keptRow(p: RefinementParameter, old: RefinementParameter | undefined): RefinementParameter {
   if (!old) return p;
-  const tie = isUserTie(old) && !p.expression ? { expression: old.expression!, group: old.group! } : {};
+  const tie = isUserTie(old) && !p.expression ? { expression: old.expression!, group: old.group! }
+    : p.kind === "asymHL" && !p.expression && old.expression ? { expression: old.expression }
+    : {};
   return { ...p, value: old.value, initialValue: old.initialValue, fixed: old.fixed, ...tie };
 }
 
@@ -247,7 +255,9 @@ export function buildSpecFor(structure: StructureModel, extraPhases: readonly St
  * Session for a real loaded dataset (CW or TOF). `buildPowderSpec` seeds the
  * full symmetry-allowed parameter set — for TOF that includes the back-to-back-
  * exponential profile (α/β/σ) plus fixed diffractometer constants — and
- * estimates the scale from the observed counts.
+ * estimates the scale from the observed counts. The corrections are the ones
+ * the instrument starts with (loadedCorrections): the axial asymmetry when
+ * its file gives S/L and H/L, at the file's values.
  */
 export function loadedSession(
   structure: StructureModel,
@@ -258,9 +268,10 @@ export function loadedSession(
   backgroundTerms = DEFAULT_BACKGROUND_TERMS,
   backgroundType?: BackgroundType,
 ): Session {
+  const corrections = loadedCorrections(instrument, pattern);
   const spec = extraPhases.length > 0
-    ? buildMultiPhaseSpec([structure, ...extraPhases], pattern, instrument, backgroundTerms, DEFAULT_TIES, "isotropic", undefined, backgroundType)
-    : buildPowderSpec(structure, pattern, instrument, true, backgroundTerms, DEFAULT_TIES, "isotropic", undefined, backgroundType);
+    ? buildMultiPhaseSpec([structure, ...extraPhases], pattern, instrument, backgroundTerms, DEFAULT_TIES, "isotropic", corrections, backgroundType)
+    : buildPowderSpec(structure, pattern, instrument, true, backgroundTerms, DEFAULT_TIES, "isotropic", corrections, backgroundType);
   // Optionally seed converged values (the bundled demo opens on a finished
   // refinement). The value becomes the baseline too, so it reads as clean, not
   // "modified", and Reset returns to it.
@@ -279,6 +290,7 @@ export function loadedSession(
     powderProfile: spec.profile,
     backgroundTerms,
     siteTies: DEFAULT_TIES,
+    ...(corrections ? { corrections } : {}),
     powderOverlay: null,
     powderSource: pattern.name,
   };

@@ -198,6 +198,78 @@ release fixes bugs.
 
 ### Changed
 
+- **A newly loaded instrument file with S/L and H/L now refines with the
+  axial asymmetry on (THY-88).** When the instrument file gives S/L and H/L
+  (GSAS-II's SH/L, or a GSAS type-3 or type-4 profile), the powder page
+  starts with the **asymmetry** box ticked and the peaks drawn with the
+  file's values, their rows held. Before, the asymmetry stayed off until you
+  ticked it, so the same files now give slightly different calculated
+  patterns and fit results. On the Mn₃Ga 30 K example (SH/L 0.002, peaks
+  about 0.3° wide) the starting wR goes from 19.691 to 19.693 %, the final wR
+  stays 4.35 % (GoF 1.011), and the moments move by 0.004 µB at most, under
+  a tenth of their esd.
+  - The file's value is used as it is, with no floor: SH/L 0.002 is S/L =
+    H/L = 0.001. A file without S/L and H/L, or with SH/L 0, leaves it off.
+  - Untick the box, or have the Agent call `set_corrections`, to switch it
+    off. New data, a new structure or another instrument file start again
+    from what the instrument file gives.
+  - A saved project opens exactly as it was saved, with the asymmetry on or
+    off as it was.
+  - Where the file gives S/L and H/L different values (a GSAS type-3 or
+    type-4 `.prm`), each is its own row at its file value, and H/L no longer
+    follows S/L: before, H/L was drawn at the file's S/L. Equal values (every
+    GSAS-II `.instprm`) keep H/L following S/L, as before. A project saved
+    with H/L following S/L keeps that tie.
+  - The MCP server follows the same rule. `build_refinement`,
+    `check_fit_range` and `simulate_pattern` switch the asymmetry on when the
+    instrument passed in gives S/L and H/L, and take a new optional
+    `asymmetry` (true or false) to set it explicitly. An MCP run with such an
+    instrument therefore gives slightly different numbers than before: on
+    Example 3, `build_refinement` returns 33 parameters instead of 31, the
+    nuclear fit's wR goes from 12.423 to 12.424 %, and the final wR stays
+    4.61 %. `check_cell_symmetry` is unchanged: its Le Bail fit refines its
+    own asymmetry (`docs/USER_GUIDE.md`, `docs/LIMITATIONS.md`,
+    `docs/AGENT_TOOLS.md`).
+
+- **The GSAS-II bundle's `.instprm` carries the fit's own SH/L (THY-88).**
+  It was written as S/L + H/L raised to at least 0.002, and as 0.002 when the
+  fit had no asymmetry at all. It is now S/L + H/L as fitted, and 0 with the
+  asymmetry off, also in a user's `.instprm` that the bundle patches. GSAS-II
+  itself calculates the pattern with max(SH/L, 0.002) (v5.11.0,
+  `GSASIIstrMath.py`: `shl = max(parmDict[hfx+'SH/L'],0.002)`), so below
+  0.002 its peaks carry more asymmetry than MATERIA's; the bundle's README
+  says so when that applies, and says when S/L and H/L differ, since GSAS-II
+  has their sum only. A user's file sent verbatim is unchanged.
+
+- **The asymmetric peak at S/L = 0 or H/L = 0 keeps its tail (THY-88).**
+  With one of the two at exactly 0 and the other above 0, the peak was drawn
+  symmetric, although any small value gives a full low-angle tail: a jump of
+  42 % of the peak height at 2θ = 10°, H/L = 0.02, peak width 0.05°. It is
+  now the limit that small values approach, with no jump, so a fit that
+  reaches 0 on one row moves smoothly. Both at 0 is still a symmetric peak.
+  The cell check's Le Bail fit, which refines one S/L = H/L, is unchanged
+  (`docs/EQUATIONS.md`).
+
+- **The fit report and the Agent say how many peaks lie outside the
+  asymmetry's accurate range (THY-88).** With the asymmetry on, a peak is
+  accurate to 10⁻⁴ of its height only at 2θ < 90°, with a tail up to 256 peak
+  widths long, S/L and H/L ≤ 0.2 and tan 2θ ≥ S/L + H/L; above 90° no tail
+  is drawn. When peaks inside the fit window fall outside that, the report's
+  limitations and the Agent's `refine` and `diagnose_fit` carry one line,
+  "N peaks lie outside the accurate asymmetry domain". No peak is marked, and
+  there is no line when there are none. The Agent's `refine` and
+  `diagnose_fit` descriptions say what the `asymmetryDomain` key is
+  (`docs/LIMITATIONS.md`, `docs/AGENT_TOOLS.md`).
+
+- **The asymmetry advice says "free S/L" when the correction is already on
+  (THY-88).** A one-sided misfit at low angle was always answered with
+  "switch on the asymmetry", also on a page where it was on already, as it
+  now is from the load when the instrument file gives S/L and H/L. With the
+  asymmetry rows on the page, the Validation view's cause card, the report
+  and the Agent's `diagnose_fit` now say to free S/L and refine it with the
+  profile, and the card's button opens the group that holds S/L. With the
+  asymmetry off, the advice is to switch it on, as before.
+
 - **A Le Bail fit whose returned stage stalled or stopped at its cap is now said.** The cell check's reading, its line in the report and the Prefit's message say so when the stage whose values are returned did not converge ("stalled", "stopped at the cap"); a stalled fit adds "Refine again from this cell". A discarded stage, or a ladder window that only seeded the final fit, is listed in the check's stages but does not mark the returned cell as unconverged. The verdict and every number are unchanged. The Agent's cell check is stopped after 60 s, with no result, instead of holding the page (THY-131).
 
 - **The Qmax termination takes its image term at every r (PDF, mPDF).** A
@@ -351,6 +423,15 @@ release fixes bugs.
   (`docs/reports/2026-12-09-pdf-large-r-performance.md`).
 
 ### Fixed
+
+- **Axial asymmetry within 10⁻⁴ of the peak height (THY-88).** The
+  Finger–Cox–Jephcoat tail's 16 fixed sub-peaks were off by about 1 % of the
+  peak height on broad peaks and by tens of percent on sharp low-angle ones.
+  It is now integrated in panels one peak width wide, accurate to 10⁻⁴ of the
+  peak height for tails up to 256 peak widths long, S/L and H/L ≤ 0.2 and
+  tan 2θ ≥ S/L + H/L (`docs/EQUATIONS.md`). The cell check's Le Bail fit
+  keeps its own rule, unchanged. When the asymmetry is on, and what the
+  report says about peaks outside that range: under Changed, above.
 
 - **A GSAS-II or FullProf bundle's instrument file, control file, script and
   data are not written with NaN or Infinity in them.** A value that was not a

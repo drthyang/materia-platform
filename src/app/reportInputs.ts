@@ -33,6 +33,7 @@ import { FULLPROF_UNCHECKED, fileProfileNote } from "@/app/tofWidthNote";
 import { isMomentParameterKind, type ParameterBinding, type ParameterKind, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
 import { esdsWithTies, parseTie, resolveTies } from "@/core/refinement/constraints";
 import { siteSumConstraints, siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
+import { asymmetryDomainNote } from "@/core/workflow/asymmetryDomain";
 import type { PowderProfile } from "@/core/workflow/powder";
 import { backgroundLabel } from "@/core/diffraction/background";
 import { formatMagneticSymbol } from "@/core/magnetic/bnsOg";
@@ -533,6 +534,13 @@ export function powderReportInput(o: {
     })()} with ${free} free parameter${free === 1 ? "" : "s"} over ${o.pointsInWindow} points. ` +
     magnetic.summary;
 
+  // "N peaks lie outside the accurate asymmetry domain", as the Agent's refine and diagnose_fit give it (core/workflow/asymmetryDomain.ts).
+  const asymmetryLine = o.tofViewOnly ? null : asymmetryDomainNote({
+    structure: session.structure, extraPhases: session.extraPhases, pattern, parameters: o.params, bindings: o.bindings,
+    magnetic: session.magnetic ?? null, fitRange: o.fitRange,
+  });
+  const asymmetryLines = asymmetryLine ? [asymmetryLine] : [];
+
   const notes = [
     "wR = √(Σ w (y_obs − y_calc)² / Σ w y_obs²) with w = 1/σ² over the fit window; R_exp = √((N − P) / Σ w y_obs²); S = wR / R_exp (GSAS-II's GoF; reduced χ² = S²).",
     ...(rwpBkg !== undefined ? ["Rwp′ = √(Σ w (y_obs − y_calc)² / Σ w (y_obs − y_bkg)²) over the same points, y_bkg the background shown: a background or offset far above the peaks lowers wR, and leaves Rwp′ and S alone."] : []),
@@ -569,11 +577,12 @@ export function powderReportInput(o: {
     parameters: params,
     result,
     notes,
-    // The B-at-0 limitations, and a shared site's last occupancy outside [0, 1] (the tie does not clamp it).
-    ...(limitations.full.length + siteSumRangeWarnings(params).length > 0
+    // The B-at-0 limitations, a shared site's last occupancy outside [0, 1] (the tie does not clamp it),
+    // and the peaks outside the asymmetry's accurate domain (one line, no peak named).
+    ...(limitations.full.length + siteSumRangeWarnings(params).length + asymmetryLines.length > 0
       ? {
-          warnings: [...limitations.full, ...siteSumRangeWarnings(params)],
-          limitations: [...limitations.short, ...siteSumRangeWarnings(params).map((w) => ({ text: w }))],
+          warnings: [...limitations.full, ...siteSumRangeWarnings(params), ...asymmetryLines],
+          limitations: [...limitations.short, ...[...siteSumRangeWarnings(params), ...asymmetryLines].map((w) => ({ text: w }))],
         }
       : {}),
   };

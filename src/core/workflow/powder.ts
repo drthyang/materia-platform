@@ -25,7 +25,7 @@ import { correctionsForPattern } from "@/core/diffraction/corrections";
 import { friedelPairsDiffer, nuclearStructureFactorPartials } from "@/core/diffraction/structureFactor";
 import { braggTheta } from "@/core/crystal/unitCell";
 import { dFromTof, secondLine, secondLineTwoTheta } from "@/core/diffraction/instrument";
-import { synthesizePattern, cagliotiFwhm, lorentzianFwhm, tchPseudoVoigt, fcjSubPeaks, tofBackToBack, tofLorentzSupport, PEAK_WINDOW_FWHM, type ProfilePeak, type ProfileOptions, type PeakShape } from "@/core/diffraction/profile";
+import { synthesizePattern, cagliotiFwhm, lorentzianFwhm, tchPseudoVoigt, fcjSubPeaks, fcjInAccurateDomain, tofBackToBack, tofLorentzSupport, PEAK_WINDOW_FWHM, type ProfilePeak, type ProfileOptions, type PeakShape } from "@/core/diffraction/profile";
 import { evaluateBackground, type BackgroundType } from "@/core/diffraction/background";
 import { quarticStrainInvariants, stephensStrainFwhmDeg, stephensStrainSigmaTof, isotropicStrainSigmaTof, uniaxialStrainFwhmDeg, type QuarticInvariant } from "@/core/diffraction/anisoStrain";
 import { cos2Psi, uniaxialSizeFwhmDeg } from "@/core/diffraction/anisoSize";
@@ -933,6 +933,60 @@ export function placePeaks(
 ): ProfilePeak[] {
   const isTof = pattern.xUnit === "tof" && applied.tof !== undefined;
   if (isTof) return buildTofPeaks(intensities, applied);
+  // Finger–Cox–Jephcoat axial-divergence asymmetry: each peak is expanded into a
+  // set of shifted sub-peaks with a low-angle tail (2θ patterns only).
+  const useFcj = applied.axial !== undefined && pattern.xUnit === "twoTheta";
+  const peaks: ProfilePeak[] = [];
+  forEachLine(pattern, applied, intensities, (center, intensity, fwhm, eta, second) => {
+    if (useFcj) {
+      for (const sub of fcjSubPeaks(center, applied.axial!, fwhm)) peaks.push(profilePeak(sub.center, intensity * sub.weight, fwhm, eta, second));
+    } else {
+      peaks.push(profilePeak(center, intensity, fwhm, eta, second));
+    }
+  });
+  return peaks;
+}
+
+/**
+ * How many of `lines` (reflections by their d, with h k l where the width
+ * depends on them) are drawn with the axial asymmetry on and lie outside
+ * the domain its accuracy is stated for (profile.ts fcjInAccurateDomain:
+ * 2θ < 90°, R ≤ 256 Γ, S/L and H/L ≤ 0.2, tan 2θ ≥ S/L + H/L), each line at
+ * the centre and width placePeaks draws it with. A line at 2θ ≥ 90°, where
+ * no tail is drawn, is outside. Counted: the lines inside the data and
+ * inside `window` when one is given; a reflection once (by its Kα₁ line, and
+ * once however many sub-families a uniaxial width splits it into). 0 with
+ * the asymmetry off, or on another axis than 2θ.
+ */
+export function asymmetryOutsideDomain(
+  pattern: PowderPattern,
+  applied: AppliedModel,
+  lines: readonly { d: number; h?: number; k?: number; l?: number }[],
+  window?: FitRange,
+): number {
+  if (applied.axial === undefined || pattern.xUnit !== "twoTheta" || pattern.points.length === 0) return 0;
+  const data = minMax(pattern.points.map((p) => p.x));
+  const lo = Math.max(data.min, window?.min ?? -Infinity);
+  const hi = Math.min(data.max, window?.max ?? Infinity);
+  const outside = new Set<number>();
+  forEachLine(pattern, applied, lines.map((l) => ({ ...l, intensity: 1 })), (center, _intensity, fwhm, _eta, second, index) => {
+    if (second || center < lo || center > hi) return;
+    if (!fcjInAccurateDomain(center, applied.axial!, fwhm)) outside.add(index);
+  });
+  return outside.size;
+}
+
+/**
+ * placePeaks on a 2θ, Q or d axis, before any asymmetry: `emit` once for each
+ * line drawn, with its centre, intensity, FWHM and η, whether it is the Kα₂
+ * line, and the index in `intensities` of the reflection it belongs to.
+ */
+function forEachLine(
+  pattern: PowderPattern,
+  applied: AppliedModel,
+  intensities: readonly { d: number; intensity: number; h?: number; k?: number; l?: number }[],
+  emit: (center: number, intensity: number, fwhm: number, eta: number | undefined, second: boolean, index: number) => void,
+): void {
   const constWidth = Math.max(applied.peakWidth, 1e-4);
   // Angle-dependent Caglioti width only makes sense on a 2θ abscissa (the form
   // is defined in 2θ). GSAS-II gives U,V,W in centidegrees², so the FWHM comes
@@ -942,9 +996,6 @@ export function placePeaks(
   // X,Y, also centidegrees) combined with the Gaussian per peak into a per-peak
   // FWHM and η. This is the peak-shape model real synchrotron/CW data needs.
   const useTch = applied.lorentzian !== undefined && pattern.xUnit === "twoTheta";
-  // Finger–Cox–Jephcoat axial-divergence asymmetry: each peak is expanded into a
-  // set of shifted sub-peaks with a low-angle tail (2θ patterns only).
-  const useFcj = applied.axial !== undefined && pattern.xUnit === "twoTheta";
   // Sample-geometry + intensity corrections (displacement, transparency,
   // absorption, roughness) come from the registry: position shifts accumulate,
   // intensity factors multiply — in registry order, identity values are exact
@@ -982,15 +1033,9 @@ export function placePeaks(
     }
     return x + applied.zeroShift;
   };
-  const peaks: ProfilePeak[] = [];
-  const emit = (center: number, intensity: number, fwhm: number, eta: number | undefined, second: boolean): void => {
-    if (useFcj) {
-      for (const sub of fcjSubPeaks(center, applied.axial!)) peaks.push(profilePeak(sub.center, intensity * sub.weight, fwhm, eta, second));
-    } else {
-      peaks.push(profilePeak(center, intensity, fwhm, eta, second));
-    }
-  };
+  let index = -1;
   for (const p of intensities) {
+    index++;
     const bragg = dToX(pattern, p.d);
     if (Number.isNaN(bragg)) continue;
     const center = shifted(bragg);
@@ -1030,13 +1075,13 @@ export function placePeaks(
         fwhm = Math.max(gaussianFwhm, 1e-4);
       }
       const part = share === 1 ? intensity : intensity * share;
-      emit(center, part, fwhm, eta, false);
+      emit(center, part, fwhm, eta, false, index);
       // Kα₂ with Kα₁'s width, shape and corrections, as GSAS-II draws it: over
       // the ≤ 0.5° that separates the lines, the widths differ by far less than
       // they are known.
       if (line2) {
         const bragg2 = secondLineTwoTheta(bragg, line2.lambdaRatio);
-        if (!Number.isNaN(bragg2)) emit(shifted(bragg2), part * line2.ratio, fwhm, eta, true);
+        if (!Number.isNaN(bragg2)) emit(shifted(bragg2), part * line2.ratio, fwhm, eta, true, index);
       }
     };
     const subFamilies = hasHkl && (useUniaxial || useUniaxialStrain)
@@ -1045,7 +1090,6 @@ export function placePeaks(
     if (subFamilies) for (const sub of subFamilies) place(sub.h, sub.k, sub.l, sub.share);
     else place(p.h, p.k, p.l, 1);
   }
-  return peaks;
 }
 
 /**

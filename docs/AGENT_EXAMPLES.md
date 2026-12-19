@@ -76,7 +76,7 @@ fits pass the nuclear and moment parameter sets as a list of two refs.
 | # | Tool | Arguments | What came back |
 |---|---|---|---|
 | 1–3 | `parse_structure`, `parse_powder_data`, `parse_instrument` | `path` | P2₁/m with sites Mn1_0, Mn2_1, Mn3_2, Ga1; 6,251 points; neutron, λ = 1.54 Å |
-| 4 | `build_refinement` | structure, pattern, instrument | 31 symmetry-allowed parameters |
+| 4 | `build_refinement` | structure, pattern, instrument | 33 symmetry-allowed parameters (the instrument file's SH/L switches the axial asymmetry on: S/L and H/L) |
 | 5 | `refine_powder` | free: scale, background, cell, U V W | wR 12.4 %, GoF 2.89 |
 | 6 | `assess_refinement` | the step 5 result | "fair"; three residual peaks on nuclear reflections |
 | 7 | `find_unexplained_peaks` | the residual | no unexplained peak; three misfits on nuclear lines, d = 3.167, 2.710, 4.632 Å, with `k0Magnetic`: on a neutron pattern of magnetic ions they may be k = 0 order |
@@ -90,7 +90,7 @@ them:
 | Magnetic group | Moments allowed | wR after the search | wR after the moments fit | GoF |
 |---|---|---|---|---|
 | P2₁/m | along b | 10.21 % | 9.30 % | 2.16 |
-| P2₁'/m | along b | 12.12 % | 12.10 % | 2.81 |
+| P2₁'/m | along b | 12.12 % | 12.11 % | 2.81 |
 | P2₁/m' | in the ac plane | 11.85 % | 11.79 % | 2.74 |
 | P2₁'/m' | in the ac plane | 8.05 % | 4.61 % | 1.07 |
 

@@ -19,7 +19,7 @@ import type { UnitCell, SpaceGroup } from "@/core/crystal/types";
 import type { PowderPattern } from "@/core/diffraction/types";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { braggTheta } from "@/core/crystal/unitCell";
-import { fcjSubPeaks, gaussian, pseudoVoigt, supportTaper, tofBackToBack, type AxialDivergence, type PeakShape, type TofShape } from "@/core/diffraction/profile";
+import { fcjSubPeaksFixedNodes, gaussian, pseudoVoigt, supportTaper, tofBackToBack, type AxialDivergence, type PeakShape, type TofShape } from "@/core/diffraction/profile";
 import { secondLine, secondLineTwoTheta } from "@/core/diffraction/instrument";
 import { minMax } from "@/core/math/extent";
 
@@ -116,7 +116,9 @@ export interface LeBailOptions {
 
 const FWHM_PER_SIGMA = 2 * Math.sqrt(2 * Math.LN2);
 /** Quadrature nodes for the FCJ tail: the Le Bail shape is a nuisance, and
- *  half the Rietveld count keeps the cell check's fit quick. */
+ *  half the Rietveld count of before keeps the cell check's fit quick. The
+ *  Rietveld peaks now take the width-following rule (fcjSubPeaks); the cell
+ *  check keeps this one, so it is unchanged (THY-88). */
 const FCJ_NODES = 8;
 
 /**
@@ -327,7 +329,7 @@ export function leBailExtract(
     }
     const w = widthAt(center) * scale;
     const line = (xi: number, c: number): number => (shape === "gaussian" ? gaussian(xi, c, w) : pseudoVoigt(xi, c, w, eta));
-    const subs = axial ? fcjSubPeaks(center, axial, FCJ_NODES) : null;
+    const subs = axial ? fcjSubPeaksFixedNodes(center, axial, FCJ_NODES) : null;
     if (subs && subs.length > 1) {
       // The low-angle tail reaches to the lowest sub-peak.
       const tail = center - Math.min(...subs.map((sp) => sp.center));

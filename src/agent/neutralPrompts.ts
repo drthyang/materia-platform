@@ -20,6 +20,7 @@
  *
  * Which passages count, and their words, are a scientific decision: chosen
  * and approved by the user on 2026-12-17.
+ * 2026-12-19, with #253: the `asymmetryDomain` sentences were added to diagnose_fit and refine as what the tools return; decided by the hub on the owner's delegation, for the owner's review.
  */
 
 /** The skill index's entry for a skill whose description states its method's order or rules. */
@@ -60,7 +61,7 @@ export const NEUTRAL_TOOLS: Readonly<Record<string, NeutralTool>> = {
   },
   diagnose_fit: {
     description:
-      "Powder page only. Reads the fit on screen cause by cause, each with the share of χ² it carries and what to do: the background, unexplained peaks, peak positions, asymmetry, peak width and shape, intensity against angle, texture, and what is left for the structure. Also the background-subtracted Rwp′, the Durbin–Watson statistic, χ² by d shell, and the reflections that carry the most χ². It reads the curves on screen, refined or not.",
+      "Powder page only. Reads the fit on screen cause by cause, each with the share of χ² it carries and what to do: the background, unexplained peaks, peak positions, asymmetry, peak width and shape, intensity against angle, texture, and what is left for the structure. Also the background-subtracted Rwp′, the Durbin–Watson statistic, χ² by d shell, and the reflections that carry the most χ². With the axial asymmetry on, `asymmetryDomain` says in one line how many peaks inside the fit window lie outside the range the asymmetric peak is accurate in (2θ < 90°, a tail up to 256 peak widths long, S/L and H/L ≤ 0.2, tan 2θ ≥ S/L + H/L; above 90° no tail is drawn); refine gives the same line, and it is absent when there are none. It reads the curves on screen, refined or not.",
   },
   set_corrections: {
     description:
@@ -96,7 +97,7 @@ export const NEUTRAL_TOOLS: Readonly<Record<string, NeutralTool>> = {
   },
   refine: {
     description:
-      "Run the refinement of the free parameters, as the Refine button does, and wait for it. mode \"thorough\" is the Prefit / Escape-minimum button instead: with no fit yet, a multi-start search (on powder, after a Le Bail cell pre-fit); after a fit, a light multi-start nudge out of a local minimum. Correlated parameters are never refined together: before it runs (and before the user is asked), it measures the free set at the current values, and refuses when two free parameters correlate at |ρ| ≥ 0.95 or the data cannot determine a combination of them, naming them with the physical reason; fix one of each pair with set_free. Returns the outcome (status; wR and GoF on powder, Rw on PDF; iterations, free count; any pair that correlates at the refined values) and the step it recorded.",
+      "Run the refinement of the free parameters, as the Refine button does, and wait for it. mode \"thorough\" is the Prefit / Escape-minimum button instead: with no fit yet, a multi-start search (on powder, after a Le Bail cell pre-fit); after a fit, a light multi-start nudge out of a local minimum. Correlated parameters are never refined together: before it runs (and before the user is asked), it measures the free set at the current values, and refuses when two free parameters correlate at |ρ| ≥ 0.95 or the data cannot determine a combination of them, naming them with the physical reason; fix one of each pair with set_free. Returns the outcome (status; wR and GoF on powder, Rw on PDF; iterations, free count; any pair that correlates at the refined values) and the step it recorded. On powder, `asymmetryDomain`, when present, counts the peaks outside the axial asymmetry's accurate range (diagnose_fit says what that range is).",
   },
   allow_exception: {
     description:

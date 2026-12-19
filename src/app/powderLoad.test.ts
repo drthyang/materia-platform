@@ -98,12 +98,13 @@ describe("new data on the page", () => {
     const busy = fitted({
       ...p0,
       session: withPhase(
-        withCorrections(withMustrain({ ...p0.session, powderProfile: { ...p0.session.powderProfile, lorentz: false } }, "generalized", p0.instrument), { asymmetry: true }, p0.instrument),
+        withCorrections(withMustrain({ ...p0.session, powderProfile: { ...p0.session.powderProfile, lorentz: false } }, "generalized", p0.instrument), { preferredOrientation: [0, 0, 1] }, p0.instrument),
         { ...structure(), id: "second", name: "second" },
         p0.instrument,
       ),
     });
     expect(busy.session.powderParams.some((r) => r.kind === "stephensStrain")).toBe(true);
+    expect(busy.session.corrections).toEqual({ asymmetry: true, preferredOrientation: [0, 0, 1] });
     const next = withPattern(busy, pattern(busy), { ...DATA, name: "second_run.xye" });
     expect(next.result).toBeNull();
     expect(next.session.powderSource).toBe("second_run.xye");
@@ -111,7 +112,9 @@ describe("new data on the page", () => {
     // The menu shows the model the rows have: isotropic, without Stephens rows.
     expect(next.session.mustrain).toBeUndefined();
     expect(next.session.powderParams.some((r) => r.kind === "stephensStrain")).toBe(false);
-    expect(next.session.corrections).toBeUndefined();
+    // The corrections switched on by hand go; the asymmetry starts as the instrument file gives it (SH/L 0.002: on).
+    expect(next.session.corrections).toEqual({ asymmetry: true });
+    expect(next.session.powderParams.some((r) => r.kind === "poRatio")).toBe(false);
     expect(next.session.extraPhases).toEqual([]);
     const cell = (p: PowderPage, prefix = "") => p.session.powderParams.filter((r) => r.kind === "cellLength" && r.id.startsWith(prefix)).map((r) => r.value);
     expect(cell(next)).toEqual(cell(busy, "p0_"));

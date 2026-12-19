@@ -359,6 +359,28 @@ approximate, however plausible its output looks.
 
 **Approximate**
 - Axial asymmetry is modelled on the low-angle side (2θ < 90°) only.
+  GSAS-II draws the tail above 90° too, mirrored to the high-angle side; near
+  90° the tail is not small (at 89°, S/L 0.05, H/L 0.03, Γ 0.01°, it is 7.4 %
+  of the peak height), so just above 90° the two programs differ by about
+  that much. Its
+  integration is accurate to 10⁻⁴ of the peak height while the tail is at
+  most 256 FWHM long, S/L and H/L ≤ 0.2 and tan 2θ ≥ S/L + H/L (`docs/EQUATIONS.md`, axial
+  divergence). With S/L or H/L exactly 0 (the other positive) the peak is
+  the limit that small values approach, with its full tail and no jump; with
+  both 0 it is symmetric. The fit report and the Agent's `refine` and
+  `diagnose_fit` say in one line how many peaks drawn with the asymmetry on
+  lie outside that domain, inside the fit window ("N peaks lie outside the
+  accurate asymmetry domain"); a peak at 2θ ≥ 90° counts as outside. No peak
+  is named.
+- The asymmetry is on from the load when the instrument file gives S/L and
+  H/L, at the file's values (GSAS-II's SH/L split evenly, with no floor: a
+  file's 0.002 is used as 0.002). H/L follows S/L by a tie while the two
+  start equal; a GSAS `.prm` whose S/L and H/L differ gives two rows, each at
+  its file value. The data determine mostly their sum, so freeing both
+  together correlates them strongly. The MCP server's `build_refinement`,
+  `check_fit_range` and `simulate_pattern` follow the same rule from the
+  instrument passed in, with `asymmetry` to switch it; `check_cell_symmetry`
+  refines its own asymmetry in its Le Bail fit, whatever the file gives.
 - The cell and space-group gate fits a simplified profile. At constant
   wavelength it is one pseudo-Voigt width with a refined Lorentzian fraction.
   On time-of-flight data it is a back-to-back exponential with four refined

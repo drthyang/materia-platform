@@ -59,6 +59,8 @@ export interface FitDiagnosisInput {
   readonly twoTheta: boolean;
   /** The position of a reflection at d on the pattern's axis. */
   readonly xOf: (d: number) => number;
+  /** The page has the asymmetry correction's rows already (S/L, H/L): the advice is to free S/L, not to switch the correction on. */
+  readonly asymmetryOn?: boolean;
   /** The Caglioti U, V, W (and X, when the profile has it) are all free: once the widths agree, a shape misfit gets no width advice. */
   readonly widthsFree?: { readonly lorentzian: boolean };
   /** The page's background, so a background misfit names the count its points justify (backgroundTerms.ts). */
@@ -71,6 +73,11 @@ export interface FitDiagnosisInput {
    */
   readonly magneticNeutron?: { readonly k0: boolean };
 }
+
+/** The asymmetry advice with the correction off: switch it on. */
+const ASYMMETRY_OFF_ACTION = "Axial-divergence asymmetry the symmetric profile cannot follow: add the asymmetry correction (set_corrections asymmetry) and refine S/L and H/L with the profile.";
+/** With its rows on the page already (a load whose instrument file gives S/L and H/L switches it on): free S/L. */
+const ASYMMETRY_ON_ACTION = "Axial-divergence asymmetry that S/L and H/L at their present values do not follow: the correction is on already, so free S/L (set_free) and refine it with the profile; H/L follows it, or is freed with it where it is a row of its own.";
 
 /** The ADP and structure advice on a k = 0 residual: the magnetic step first (docs/LIMITATIONS.md, strong magnetic peaks). */
 export const K0_DIAGNOSIS =
@@ -297,7 +304,7 @@ export function diagnoseFit(input: FitDiagnosisInput): FitDiagnosis {
         id: "asymmetry",
         share: lowShare,
         evidence: `${(100 * lowShare / shapeShare).toFixed(0)}% of the peak-shape misfit is in the lowest third of the pattern, with the residual on one side of the peaks (${signBalance(low) < 0 ? "low-angle tails" : "high-angle side"})`,
-        action: "Axial-divergence asymmetry the symmetric profile cannot follow: add the asymmetry correction (set_corrections asymmetry) and refine S/L and H/L with the profile.",
+        action: input.asymmetryOn ? ASYMMETRY_ON_ACTION : ASYMMETRY_OFF_ACTION,
       });
     } else if (Math.abs(balance) > 0.6) {
       causes.push({

@@ -25,7 +25,7 @@ import { parsePdfData } from "@/parsers/pdfData";
 import { looksLikeFgr, parseFgr, fgrToPattern, type FgrSignal } from "@/parsers/fgrData";
 import { detectDataFormat } from "@/parsers/detectFormat";
 import { defaultInstrumentBank, instrumentBank, parseInstrumentFile, parseInstrumentParameters } from "@/parsers/instrument";
-import { buildPowderSpec, type MustrainModel } from "@/app/powderSpec";
+import { buildPowderSpec, loadedCorrections, type MustrainModel, type SampleCorrections } from "@/app/powderSpec";
 import { runPowderRefinement, runPdfRefinement, runMpdfRefinement } from "@/workers/runPowder";
 import { powderCurves } from "@/core/workflow/powder";
 import { checkCellSymmetry, type CellSymmetryCheck } from "@/core/workflow/cellSymmetryCheck";
@@ -218,6 +218,25 @@ export function parse_instrument(args: { text: string; bank?: number }): Instrum
 }
 
 /**
+ * The axial asymmetry of the rows a tool builds itself, as the app's page
+ * loads the same files (app/powderSpec.ts loadedCorrections; THY-88). Left
+ * out: on when the instrument gives S/L and H/L, at the file's values, on 2θ
+ * data with the file's Caglioti profile; off otherwise. `true`: on, at the
+ * file's values or S/L = H/L = 0.01 without them, and refused where the
+ * correction cannot work, as the Agent's set_corrections refuses it.
+ * `false`: off.
+ */
+function asymmetryCorrections(tool: string, instrument: InstrumentParameters, pattern: PowderPattern, asymmetry: boolean | undefined): SampleCorrections | undefined {
+  if (asymmetry === undefined) return loadedCorrections(instrument, pattern);
+  if (!asymmetry) return undefined;
+  if (pattern.xUnit !== "twoTheta" || instrument.kind !== "constantWavelength") throw new Error(`${tool}: the axial asymmetry (Finger–Cox–Jephcoat) is for constant-wavelength 2θ data`);
+  // All three: with U alone the profile would take V = 0 and W = 1 (app/powderSpec.ts), which no file gave.
+  const missing = (["u", "v", "w"] as const).filter((k) => instrument[k] === undefined).map((k) => k.toUpperCase());
+  if (missing.length > 0) throw new Error(`${tool}: the axial asymmetry needs the instrument's Caglioti U, V, W (an instrument file from parse_instrument); missing: ${missing.join(", ")}`);
+  return { asymmetry: true };
+}
+
+/**
  * Build the symmetry-allowed refinement parameter set + bindings + profile for a
  * structure/pattern. Only symmetry-allowed parameters are created, so the agent
  * literally cannot free a forbidden one — the search space is pre-pruned.
@@ -229,6 +248,7 @@ export function build_refinement(args: {
   backgroundTerms?: number;
   backgroundType?: BackgroundType;
   mustrain?: MustrainModel;
+  asymmetry?: boolean;
 }): { parameters: RefinementParameter[]; bindings: ParameterBinding[]; profile: PowderProfile; freeCount: number } {
   const instrument = args.instrument ?? DEFAULT_INSTRUMENT;
   // The instrument's default background (POWGEN TOF: log interpolate, 3
@@ -244,7 +264,7 @@ export function build_refinement(args: {
     backgroundTerms,
     {},
     args.mustrain ?? "isotropic",
-    undefined,
+    asymmetryCorrections("build_refinement", instrument, args.pattern, args.asymmetry),
     backgroundType,
   );
   return {
@@ -280,13 +300,16 @@ export function check_fit_range(args: {
   profile?: PowderProfile;
   result?: RefinementResult;
   fitRange?: { min: number; max: number };
+  asymmetry?: boolean;
 }): DataRangeReading & { readonly proposedD: readonly [number, number] | null; readonly reading: string; readonly axisWarning?: string } {
   const instrument = args.instrument ?? DEFAULT_INSTRUMENT;
   if (args.pattern.xUnit === "tof" && instrument.kind !== "tof") {
     throw new Error("check_fit_range: a time-of-flight pattern needs its TOF instrument (difC) to place reflections");
   }
   if (args.extraPhases?.length && args.parameters) throw new Error("check_fit_range: pass parameters only for a single phase; for several, leave them out and the instrument's profile is used");
-  const spec = args.parameters && args.bindings && args.profile ? null : buildPowderSpec(args.structure, args.pattern, instrument, true, 4, {}, "isotropic");
+  const spec = args.parameters && args.bindings && args.profile
+    ? null
+    : buildPowderSpec(args.structure, args.pattern, instrument, true, 4, {}, "isotropic", asymmetryCorrections("check_fit_range", instrument, args.pattern, args.asymmetry));
   const curves = powderCurves(args.structure, args.pattern, args.parameters ?? spec!.params, args.bindings ?? spec!.bindings, args.profile ?? spec!.profile);
   const zero = (args.parameters ?? []).find((p) => p.kind === "zeroShift")?.value;
   const ctx = axisContext(args.pattern, args.instrument, zero, tofCalibrationOf(args.parameters ?? []));
@@ -581,6 +604,7 @@ export function simulate_pattern(args: {
   points?: number;
   scale?: number;
   magnetic?: MagneticModel | null;
+  asymmetry?: boolean;
 }): {
   xUnit: string;
   curves: { x: number[]; yCalc: number[]; yNuclear?: number[]; yMagnetic?: number[] };
@@ -600,7 +624,7 @@ export function simulate_pattern(args: {
     radiation: isTof ? { kind: "neutron-tof" } : radiationOf(instrument, "xray"),
     points: grid.map((x) => ({ x, yObs: 0 })),
   };
-  const spec = buildPowderSpec(args.structure, pattern, instrument, true, 1, {});
+  const spec = buildPowderSpec(args.structure, pattern, instrument, true, 1, {}, "isotropic", asymmetryCorrections("simulate_pattern", instrument, pattern, args.asymmetry));
   // The spec seeds scale against observed data (zeros here) and a background;
   // a simulation wants a clean pattern: unit scale, zero background.
   const params = spec.params.map((p) =>

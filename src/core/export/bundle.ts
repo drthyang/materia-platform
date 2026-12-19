@@ -24,7 +24,7 @@ import { evaluateBackground } from "@/core/diffraction/background";
 import { structureToCif, type CifRefinementMeta } from "@/core/export/cif";
 import { structureToPcr, type PcrExportOptions, type PcrPhase } from "@/core/export/fullprof";
 import {
-  instrumentToInstprm, buildGpxScript, gsas2InstrumentValues, gsas2SampleTerms, patchInstprm, GSAS2_CW_NO_SAMPLE_TERMS,
+  instrumentToInstprm, buildGpxScript, gsas2InstrumentValues, gsas2SampleTerms, gsas2ShlFloorNote, patchInstprm, GSAS2_CW_NO_SAMPLE_TERMS,
   type RefinedInstrumentProfile, type TofBankGeometry,
 } from "@/core/export/gsas2";
 import { isGsasPrm, readGsasPrmFile } from "@/core/diffraction/gsasPrm";
@@ -605,6 +605,8 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
       instprmFile = `${name}.instprm`;
       // A classic GSAS .prm: the bank's angle, flight path and azimuth as the file gives them.
       entries.push({ name: instprmFile, data: instrumentToInstprm(inst, mapped.values, prmBankGeometry(raw, opts.instrument)) });
+      // With no fit's profile the generated constant-wavelength file has SH/L 0, which GSAS-II floors: say so.
+      if (!opts.profile && inst.kind !== "tof") instNotes = [gsas2ShlFloorNote(0, false)!];
       instprmMode = "generated";
       rawInstrName = addVerbatim(entries, raw, reserved);
     }

@@ -45,7 +45,8 @@ export type InstrumentParameters =
       readonly y?: number;
       /** The axial-divergence asymmetry (Finger–Cox–Jephcoat S/L and H/L) the
        *  file was calibrated with: a GSAS type-3 profile's PRCF12 terms 3–4, or
-       *  GSAS-II's SH/L split evenly. Seeds the asymmetry when it is switched on. */
+       *  GSAS-II's SH/L split evenly. With it the asymmetry is on from the load,
+       *  at these values (app/powderSpec.ts loadedCorrections). */
       readonly asymmetry?: { readonly sl: number; readonly hl: number };
       /** Polarization fraction (GSAS-II `Polariz.`), for the Lp correction. */
       readonly polarization?: number;

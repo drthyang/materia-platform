@@ -52,29 +52,49 @@ describe("Caglioti Gaussian width (sanity, unchanged)", () => {
 });
 
 describe("Finger–Cox–Jephcoat axial-divergence asymmetry", () => {
-  it("returns a single unit-weight peak when the asymmetry is negligible", () => {
-    const subs = fcjSubPeaks(30, { sl: 0, hl: 0 });
+  it("draws the continuous limit at S/L or H/L = 0: the full tail that small values approach, not a symmetric peak (owner, 2026-12-12)", () => {
+    // W is one constant over [2φ_min, 2θ] there: the tail reaches 2φ_min, eq (4) with the other one alone.
+    for (const axial of [{ sl: 0, hl: 0.02 }, { sl: 0.02, hl: 0 }]) {
+      const subs = fcjSubPeaks(10, axial, 0.05);
+      expect(subs.length).toBeGreaterThan(1);
+      expect(subs.reduce((a, s) => a + s.weight, 0)).toBeCloseTo(1, 12);
+      const twoPhiMin = Math.acos(Math.cos((10 * Math.PI) / 180) * Math.hypot(1, 0.02)) / (Math.PI / 180);
+      const lowest = Math.min(...subs.map((s) => s.center));
+      expect(lowest).toBeGreaterThan(twoPhiMin);
+      expect(lowest).toBeLessThan(twoPhiMin + 0.05 * (10 - twoPhiMin));
+      // The same sub-peaks as a value a rounding above 0 gives.
+      const near = fcjSubPeaks(10, { sl: axial.sl || 1e-300, hl: axial.hl || 1e-300 }, 0.05);
+      expect(near).toHaveLength(subs.length);
+      near.forEach((s, i) => {
+        expect(s.center).toBe(subs[i]!.center);
+        expect(s.weight).toBeCloseTo(subs[i]!.weight, 14);
+      });
+    }
+  });
+
+  it("returns a single unit-weight peak when S/L and H/L are both 0: no asymmetry", () => {
+    const subs = fcjSubPeaks(30, { sl: 0, hl: 0 }, 0.05);
     expect(subs).toHaveLength(1);
     expect(subs[0]!.center).toBe(30);
     expect(subs[0]!.weight).toBe(1);
   });
 
   it("spreads a peak into a low-angle tail with weights summing to 1", () => {
-    const subs = fcjSubPeaks(4, { sl: 0.02, hl: 0.02 });
+    const subs = fcjSubPeaks(4, { sl: 0.02, hl: 0.02 }, 0.05);
     expect(subs.length).toBeGreaterThan(1);
     for (const s of subs) expect(s.center).toBeLessThanOrEqual(4 + 1e-9); // 2θ<90 ⇒ tail below
     expect(subs.reduce((a, s) => a + s.weight, 0)).toBeCloseTo(1, 6);
   });
 
   it("shifts the intensity centroid to lower angle", () => {
-    const subs = fcjSubPeaks(4, { sl: 0.03, hl: 0.03 });
+    const subs = fcjSubPeaks(4, { sl: 0.03, hl: 0.03 }, 0.05);
     const centroid = subs.reduce((a, s) => a + s.center * s.weight, 0);
     expect(centroid).toBeLessThan(4);
   });
 
   it("produces a longer tail at lower scattering angle", () => {
-    const lowTail = 4 - Math.min(...fcjSubPeaks(4, { sl: 0.03, hl: 0.03 }).map((s) => s.center));
-    const highTail = 40 - Math.min(...fcjSubPeaks(40, { sl: 0.03, hl: 0.03 }).map((s) => s.center));
+    const lowTail = 4 - Math.min(...fcjSubPeaks(4, { sl: 0.03, hl: 0.03 }, 0.05).map((s) => s.center));
+    const highTail = 40 - Math.min(...fcjSubPeaks(40, { sl: 0.03, hl: 0.03 }, 0.05).map((s) => s.center));
     expect(lowTail).toBeGreaterThan(highTail);
   });
 });

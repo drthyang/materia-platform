@@ -20,6 +20,7 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import type { CorrectionsUpdate, SiteTies } from "@/app/powderSpec";
 import { fileProfileNote, tofNegativeGammaNote, tofWidthNote } from "@/app/tofWidthNote";
+import { asymmetryDomainNote } from "@/core/workflow/asymmetryDomain";
 import { prmNotReadSentence, prmProfileNotReadSentence } from "@/app/bankChoice";
 import { shortDReading, shortDText, type ShortDPage } from "@/app/shortD";
 import { SIG1_OR_GAUSS, tofFilePassTerms, tofFileRows, tofFileShapeAdvice } from "@/core/diagnostics/tofFileProfile";
@@ -265,7 +266,7 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
       };
     }
     case "diagnose_fit":
-      return fitDiagnosisOf(s);
+      return { ...fitDiagnosisOf(s), ...asymmetryDomainView(s) };
     case "structure_table":
       if (input.against !== undefined) throw new Error("`against` is on the single-crystal page only, for now");
       return { phases: s.refinedPhases.map((ph, i) => structureTable(ph, i, s.parameters, s.bindings, esdsWithTies(s.parameters, s.result))), ...(s.result ? {} : { note: "No refinement on screen: the values carry no esds." }) };
@@ -667,6 +668,21 @@ function backgroundSubtractedView(s: PowderLiveState): Record<string, unknown> {
   return { rwpBackgroundSubtracted: pct(a.rwpBkg), ...(note ? { wRBelowBackground: `${note.line} ${note.detail}` } : {}) };
 }
 
+/**
+ * The one line on peaks drawn with the axial asymmetry outside its accurate
+ * domain ("N peaks lie outside the accurate asymmetry domain"), as the fit
+ * report gives it (core/workflow/asymmetryDomain.ts); nothing when there are
+ * none. In refine's and diagnose_fit's answers.
+ */
+export function asymmetryDomainView(s: PowderLiveState): Record<string, unknown> {
+  if (s.viewOnly || s.reflectionLimit) return {};
+  const line = asymmetryDomainNote({
+    structure: s.structure, extraPhases: s.extraPhases, pattern: s.pattern, parameters: s.parameters, bindings: s.bindings,
+    magnetic: s.magnetic, fitRange: s.fitRange,
+  });
+  return line ? { asymmetryDomain: line } : {};
+}
+
 /** The Instrument card's statements on the instrument's standing (app/bankFollow.ts), each one line; nothing when there are none. */
 function instrumentNotesView(s: PowderLiveState): Record<string, unknown> {
   const n = s.instrumentNotes;
@@ -973,6 +989,7 @@ function fitDiagnosisOf(s: PowderLiveState): ReturnType<typeof fitDiagnosisView>
     reflections,
     phases: s.refinedPhases,
     twoTheta: s.pattern.xUnit === "twoTheta",
+    ...(s.parameters.some((p) => p.kind === "asymSL") ? { asymmetryOn: true } : {}),
     xOf: (d) => convertAxisValue(d, "dSpacing", s.pattern.xUnit, s.axis),
     ...(widthsFree ? { widthsFree: { lorentzian: present.includes("profileX") } } : {}),
     background: { type: s.settings.backgroundType, terms: s.settings.backgroundTerms },
