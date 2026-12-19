@@ -212,7 +212,9 @@ function asymmetryCorrections(tool: string, instrument: InstrumentParameters, pa
   if (asymmetry === undefined) return loadedCorrections(instrument, pattern);
   if (!asymmetry) return undefined;
   if (pattern.xUnit !== "twoTheta" || instrument.kind !== "constantWavelength") throw new Error(`${tool}: the axial asymmetry (Finger–Cox–Jephcoat) is for constant-wavelength 2θ data`);
-  if (instrument.u === undefined) throw new Error(`${tool}: the axial asymmetry needs the instrument's Caglioti U, V, W (an instrument file from parse_instrument)`);
+  // All three: with U alone the profile would take V = 0 and W = 1 (app/powderSpec.ts), which no file gave.
+  const missing = (["u", "v", "w"] as const).filter((k) => instrument[k] === undefined).map((k) => k.toUpperCase());
+  if (missing.length > 0) throw new Error(`${tool}: the axial asymmetry needs the instrument's Caglioti U, V, W (an instrument file from parse_instrument); missing: ${missing.join(", ")}`);
   return { asymmetry: true };
 }
 

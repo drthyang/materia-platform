@@ -46,6 +46,14 @@ describe("MCP: the axial asymmetry follows the instrument passed in", () => {
     expect(() => build_refinement({ structure, pattern, asymmetry: true })).toThrow(/build_refinement: the axial asymmetry needs the instrument's Caglioti U, V, W/);
     expect(() => check_fit_range({ structure, pattern, asymmetry: true })).toThrow(/check_fit_range: the axial asymmetry needs the instrument's Caglioti U, V, W/);
     expect(() => simulate_pattern({ structure, instrument: TOF, asymmetry: true })).toThrow(/simulate_pattern: the axial asymmetry .* constant-wavelength 2θ data/);
+    // U alone is not the Caglioti profile (Codex on #253, P2): V and W would be made up (0 and 1), so it is refused, naming them.
+    const uOnly: InstrumentParameters = { kind: "constantWavelength", wavelength: 1.54, u: 0 };
+    expect(() => build_refinement({ structure, pattern, instrument: uOnly, asymmetry: true })).toThrow(/build_refinement: the axial asymmetry needs the instrument's Caglioti U, V, W .*; missing: V, W$/);
+    expect(() => check_fit_range({ structure, pattern, instrument: uOnly, asymmetry: true })).toThrow(/check_fit_range: the axial asymmetry needs the instrument's Caglioti U, V, W .*; missing: V, W$/);
+    expect(() => simulate_pattern({ structure, instrument: uOnly, asymmetry: true })).toThrow(/simulate_pattern: the axial asymmetry needs the instrument's Caglioti U, V, W .*; missing: V, W$/);
+    expect(() => build_refinement({ structure, pattern, instrument: { ...uOnly, v: 0 }, asymmetry: true })).toThrow(/; missing: W$/);
+    expect(() => build_refinement({ structure, pattern, asymmetry: true })).toThrow(/; missing: U, V, W$/);
+    expect(() => build_refinement({ structure, pattern, instrument: { ...uOnly, u: 100, v: -50, w: 30 }, asymmetry: true })).not.toThrow();
     // Left out, nothing is refused: the default follows the instrument.
     expect(() => simulate_pattern({ structure, instrument: TOF })).not.toThrow();
   });
