@@ -8,7 +8,8 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { PowderPattern } from "@/core/diffraction/types";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
-import type { InstrumentBank } from "@/parsers/instrument";
+import { GSAS_PRM_INSTRUMENT_NAMES, gsasPrmTermsTaken, type InstrumentBank, type InstrumentFileExtras } from "@/parsers/instrument";
+import { PRM_GEOMETRY_SENTENCE, PRM_OTHER_SETS_SENTENCE, prmIncidentSentence, prmNotReadSentence } from "@/app/bankChoice";
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
 import { phaseBindingsFor } from "@/core/workflow/multiPhase";
@@ -66,6 +67,7 @@ export function fileProfileNote(instrument: InstrumentParameters, bank: Instrume
       ].join(" "),
     };
   }
+  if (bank?.format === "prm" && e?.gsasFunction !== undefined) return prmProfileNote(e.gsasFunction, e);
   const unread = e?.pdabc ? " Not used: the pdabc table." : "";
   return {
     line: `${GSAS2_HELD} ${GSAS2_SAMPLE_ROWS}${unread}`,
@@ -81,10 +83,63 @@ export function fileProfileNote(instrument: InstrumentParameters, bank: Instrume
   };
 }
 
+/** GSAS-II's own warning on a bank's profile, as the Instrument card, get_state and the report give it. */
+export function prmWarningLine(warning: string): string {
+  return `GSAS-II warns: "${warning}".`;
+}
+
+/** "a, b and c". */
+function listed(items: readonly string[]): string {
+  return items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/**
+ * fileProfileNote for a classic GSAS `.prm` bank: the profile is GSAS-II's
+ * reading of the file (parsers/instrument.ts: parseGsasPrmTofBank), and what
+ * the file has beyond it is named, read and not used.
+ */
+function prmProfileNote(fn: number, e: InstrumentFileExtras): CardNote {
+  const taken = gsasPrmTermsTaken(fn);
+  const unused = (e.gsasUnused ?? []).filter((c) => c.value !== 0);
+  const instrument = unused.filter((c) => GSAS_PRM_INSTRUMENT_NAMES.has(c.name));
+  const sample = unused.filter((c) => !GSAS_PRM_INSTRUMENT_NAMES.has(c.name));
+  const notUsed = [
+    ...(instrument.length > 0 ? [instrument.map((c) => c.name).join(", ")] : []),
+    ...(sample.length > 0 ? [`${sample.length} sample term${sample.length === 1 ? "" : "s"}`] : []),
+    ...(e.pdabc ? ["the tabulated profile"] : []),
+    ...(e.incidentSpectrum !== undefined ? ["the incident spectrum"] : []),
+  ];
+  const notRead = e.gsasNotRead ?? [];
+  const n = Math.abs(fn);
+  const sigma = taken.some((t) => t.key === "sig-2") ? "σ² = sig-1·d² + sig-2·d⁴" : "σ² = sig-1·d²";
+  // Function 2 under the older PRCF header: GSAS-II's scripting reader takes three terms and warns (parsers/instrument.ts).
+  const warned = e.gsasWarning;
+  return {
+    line: `Profile as GSAS-II reads this GSAS file (function ${n}), held.${warned !== undefined ? ` ${prmWarningLine(warned)}` : ""} Sample rows start at GSAS-II's defaults for a new phase (Lorentzian microstrain ${GSAS2_NEW_PHASE_MUSTRAIN}, size ${GSAS2_NEW_PHASE_SIZE} µm), as GSAS-II starts them.${notUsed.length ? ` Not used: ${notUsed.join("; ")}.` : ""}${notRead.length ? ` Not read: ${notRead.join("; ")}.` : ""}`,
+    detail: [
+      warned !== undefined
+        ? `The file is a classic GSAS instrument file; its TOF profile is GSAS profile function 2 (the Ikeda–Carpenter moderator function with a pseudo-Voigt), under the older PRCF header. The page takes from it exactly what GSAS-II's scripting reader (load_iprms) takes: alpha and sig-1 are both the file's alp-1, and beta-1 is 1 over the file's switch; beta-0 and sig-2 are 0. GSAS-II prints this warning as it reads them: "${warned}". The rows are therefore not a calibration of this bank's peak shape: ask the instrument scientist for a GSAS-II .instprm. They are evaluated as GSAS-II evaluates them: α = alpha/d, β = beta-1/d⁴, σ² = sig-1·d².`
+        : `The file is a classic GSAS instrument file; its TOF profile is GSAS profile function ${n}${fn < 0 ? " with a tabulated profile" : ""}. It is read as GSAS-II reads it: ${listed(taken.map((t) => `${t.key} is the file's ${t.name}`))}, each the same function of d in both programs, used as read, negative values included: α = alpha/d, β = beta-0 + beta-1/d⁴, ${sigma}.`,
+      ...(instrument.length > 0 ? [`The file's ${listed(instrument.map((c) => `${c.name} = ${c.value}`))} ${instrument.length === 1 ? "is" : "are"} read and not used, as GSAS-II reads this file.`] : []),
+      ...(sample.length > 0 ? [`Its sample term${sample.length === 1 ? "" : "s"} (${sample.map((c) => c.name).join(", ")}) ${sample.length === 1 ? "is" : "are"} read and not used: the sample's rows here are GSAS-II's microstrain and size.`] : []),
+      "The peak is GSAS-II's time-of-flight function: two back-to-back exponentials convolved with a pseudo-Voigt.",
+      "These rows are the instrument's and stay held unless you free them; a profile step refines the sample's rows.",
+      `GSAS-II adds the sample's broadening to the instrument's, and a new phase in GSAS-II has Lorentzian microstrain ${GSAS2_NEW_PHASE_MUSTRAIN} (× 10⁻⁶) and size ${GSAS2_NEW_PHASE_SIZE} µm: the two sample rows start there, the peak GSAS-II calculates from this file for a new phase. Edit them if the calibration used other values.`,
+      "The Gaussian microstrain row starts at 0. It and σ₁² widen every peak in proportion to d alike, so the two are never free together: freeing one holds the other.",
+      PRM_GEOMETRY_SENTENCE,
+      ...(e.pdabc ? ["The tabulated profile (the PAB records) is not read."] : []),
+      ...(e.incidentSpectrum !== undefined ? [prmIncidentSentence(e.incidentSpectrum)] : []),
+      ...(e.otherProfileSets ? [PRM_OTHER_SETS_SENTENCE] : []),
+      ...(notRead.length > 0 ? [prmNotReadSentence(notRead)] : []),
+    ].join(" "),
+  };
+}
+
 const fmtD = (d: number): string => d.toFixed(d < 1 ? 3 : 2);
 
 /**
- * The warning when the instrument file's profile gives σ² ≤ 0, α ≤ 0 or β ≤ 0
+ * The warning when the instrument file's profile gives σ² ≤ 0, α ≤ 0 or β ≤ 0,
+ * or a width out of the peak function's range,
  * somewhere in the d-range of the loaded data, or null when the widths are
  * valid everywhere there (then the page says nothing).
  */
@@ -130,7 +185,8 @@ function tofWidthReading(s: Parameters<typeof tofWidthNote>[0]): { note: CardNot
   const appliedOf = (phase: StructureModel) => applyParameters(phase, multi ? phaseBindingsFor(s.powderBindings, phase.id) : s.powderBindings, resolved);
   const problems = tofWidthProblems(s.pattern, appliedOf(s.structure));
   if (problems.length === 0) return null;
-  const ranges = problems.map((p) => `d ${fmtD(p.dMin)}–${fmtD(p.dMax)} Å (${p.which} ≤ 0)`).join(", ");
+  const ranges = problems.map((p) => `d ${fmtD(p.dMin)}–${fmtD(p.dMax)} Å (${p.notFinite ? `${p.which} out of range` : `${p.which} ≤ 0`})`).join(", ");
+  const notFinite = [...new Set(problems.filter((p) => p.notFinite).map((p) => p.which))];
   // The list over the data's whole d-range: past the engine's limit (another bank's calibration on short-TOF
   // data, a large cell) the reflections cannot be listed, only said to be left out.
   const read = readWithinLimit(() => phases.flatMap((phase) => tofReflectionsLeftOut(s.pattern, appliedOf(phase))));
@@ -144,6 +200,7 @@ function tofWidthReading(s: Parameters<typeof tofWidthNote>[0]): { note: CardNot
       : `The instrument file gives no peak width for ${ranges}: ${left.length} reflection${left.length === 1 ? "" : "s"} not drawn.`,
     detail: [
       "Checked over the d-range of the loaded data only. Where the file's σ², α or β is not positive no peak is defined, so the reflections there are left out of the calculated pattern and no width is invented for them.",
+      ...(notFinite.length > 0 ? [`A width the peak function has no finite value for (${notFinite.join(", ")} here: not a finite number, or too large to evaluate) defines no peak either.`] : []),
       over
         ? `They are too many to list: ${reachText(over)}, over the limit.`
         : left.length > 0 ? `Not drawn: ${names}${left.length > 12 ? `, and ${left.length - 12} more` : ""}.` : "No reflection of the model falls there.",

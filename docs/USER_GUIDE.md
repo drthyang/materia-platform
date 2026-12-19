@@ -152,12 +152,36 @@ A refinement follows seven steps. This section covers steps 1–4, and
 
 Check the **Instrument** card first: it shows the beamline when known, and the
 wavelength or difC. A file with several banks (a GSAS-II `.instprm` saved
-with "Save all profile", a FullProf `.irf` with `END` between banks, a GSAS
-histogram with several `BANK` records) is read one bank at a time: pick the
+with "Save all profile", a classic GSAS `.prm` with several `INS bb` banks, a
+FullProf `.irf` with `END` between banks, a GSAS histogram with several `BANK`
+records) is read one bank at a time: pick the
 bank on the **Data** and **Instrument** cards. The instrument opens on the
 data's bank, and the card says when the two do not belong together and offers
 the right one. A line "Not used: …" names what the file has that the fit
-leaves out; its "?" gives the details. Time-of-flight data need a TOF instrument file with difC;
+leaves out; its "?" gives the details. A classic GSAS `.prm` record that is
+incomplete, or holds a value that is not a plain number (`1D+0`, with
+Fortran's D exponent, is one: write `1E+0`), is never completed with zeros.
+When it is a bank's ICONS record, the card says "Bank N not read: …", the bank
+is not offered, and the file's other banks are read; when it is the bank's
+profile set, the card says "Bank N profile not read: …" and the bank is its
+calibration alone, with the page's own profile. When the bank that was not
+read is the bank of the data, no other bank is taken for it, however close its
+difC: every fit is off until you load a corrected file or start from another
+bank's parameters, as below. A `.prm` is read as GSAS-II's scripting reader
+reads it, deliberately so in three places: a line with a `#` anywhere in it is
+skipped; a file that does not end with a newline loses the last character of
+its last line (end the file with a newline); and GSAS profile function 2
+under the older `PRCF` header gives the three terms GSAS-II takes, with
+GSAS-II's warning on the card that they are not valid profile coefficients:
+ask for a GSAS-II `.instprm`.
+
+A project keeps the instrument values as they were read and the file's text.
+When a project made with an earlier version holds values from a `.prm` record
+that is now refused, reopening it changes nothing on the page, and the card
+says "Refine is off: <file> is not read as this project saved it." with the
+reason behind "?". Every fit is off and the GSAS-II and FullProf bundles are
+not written until you load the instrument file again (**Load instrument…**),
+corrected where it is refused: the page then takes what the file gives. Time-of-flight data need a TOF instrument file with difC;
 without one, the pattern is view-only. On load, only the scale, the background
 and the cell are free, so the first **Refine** is safe.
 

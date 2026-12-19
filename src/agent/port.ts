@@ -21,6 +21,7 @@ import type { RidingOptions } from "@/core/crystal/riding";
 import type { ExtinctionModel, OmittedMeasurement, PdfPattern, PowderPattern, ResolutionRange, ShelxWeighting, SingleCrystalDataset, SingleCrystalReflection, TwinLaw } from "@/core/diffraction/types";
 import type { MergeStatistics } from "@/core/diffraction/merge";
 import type { InstrumentConstants, InstrumentParameters } from "@/core/diffraction/instrument";
+import type { InstrumentBank } from "@/parsers/instrument";
 import type { LinearRestraint, ParameterBinding, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import type { EqualTieUpdate } from "@/core/refinement/constraints";
 import type { ZeroAdpChoice, ZeroAdpFix, ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
@@ -53,6 +54,12 @@ export interface PowderLiveState {
   readonly result: RefinementResult | null;
   /** The loaded instrument, or null when the page runs on the default one. */
   readonly instrument: InstrumentParameters | null;
+  /**
+   * The bank of the classic GSAS `.prm` the instrument was read from
+   * (app/bankChoice.ts: prmInstrumentBank), so that get_state's profile line
+   * says what the Instrument card says of it; absent for any other file.
+   */
+  readonly instrumentPrmBank?: InstrumentBank;
   /** The fit window on the pattern's own axis; null = the whole pattern. */
   readonly fitRange: { readonly min: number; readonly max: number } | null;
   /** The pattern's full extent on its own axis. */
@@ -97,13 +104,17 @@ export interface PowderLiveState {
   /**
    * The instrument's standing as the Instrument card states it (app/bankFollow.ts):
    * a default shipped with the app, Refine held on a data bank the instrument
-   * file has no bank for, another bank's parameters taken as a starting point.
+   * file has no bank for, another bank's parameters taken as a starting point,
+   * banks of the file that could not be read.
    * Absent when there is nothing to say.
    */
   readonly instrumentNotes?: {
     readonly defaultParameters?: string;
     readonly refineHeld?: string;
     readonly startingPoint?: string;
+    readonly banksNotRead?: string;
+    /** `refineHeld` is a reopened project's hold on saved instrument values its file does not give today (app/savedInstrument.ts). */
+    readonly savedValuesRejected?: true;
   };
   /**
    * The page's reflection list is past the engine's limit (app/reflectionLimit.ts):

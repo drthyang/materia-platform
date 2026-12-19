@@ -18,10 +18,11 @@ import type { Session } from "@/app/powderSession";
 import { withInstrumentFile, type PowderPage } from "@/app/powderPage";
 import { parameterGroupOf } from "@/app/ui/parameterGroups";
 import {
-  DIFC_TOLERANCE, currentDataBank, currentInstrumentBank, dataBankRef, dataBanksOf, hasBankChoice, instrumentFileOf, matchingInstrumentBank,
+  DIFC_TOLERANCE, currentDataBank, currentInstrumentBank, dataBankRef, dataBanksOf, hasBankChoice, instrumentFileOf, matchingInstrumentBank, unreadBanksAgentNote,
   uncoveredDataBank, type UncoveredBank,
 } from "@/app/bankChoice";
 import { defaultInstrumentInUse } from "@/app/defaultInstruments";
+import { savedInstrumentRejected } from "@/app/savedInstrument";
 
 // ── following the data's bank ──────────────────────────────────────────────
 
@@ -107,6 +108,8 @@ export function bankCoverage(session: Pick<Session, "rawData" | "rawInstrument">
 const heldName = (u: UncoveredBank): string => (u.instrumentBank !== null ? `bank ${u.instrumentBank}` : "the file's one bank");
 const heldNameCap = (u: UncoveredBank): string => (u.instrumentBank !== null ? `Bank ${u.instrumentBank}` : "The file's one bank");
 const fileBanksText = (u: UncoveredBank): string => (u.fileBanks.length > 1 ? `banks ${u.fileBanks.join(", ")}` : "one bank");
+/** The banks of the file that were read, where the data's own bank was not: "bank 1", "banks 1, 3". */
+const readBanksText = (u: UncoveredBank): string => (u.fileBanks.length === 1 ? `bank ${u.fileBanks[0]}` : `banks ${u.fileBanks.join(", ")}`);
 /** What places the peaks: "DIFC and Zero" (time of flight), "the wavelength and Zero" (constant wavelength). */
 const calib = (u: UncoveredBank): string => (u.instrumentDifC !== undefined ? "DIFC and Zero" : "the wavelength and Zero");
 /** The rows to free first. */
@@ -187,8 +190,12 @@ export interface HoldNote {
 
 export function holdNote(u: UncoveredBank): HoldNote {
   return {
-    line: `Refine is off: no instrument bank for data bank ${u.dataBank}, and another bank's calibration gives wrong peak positions.`,
-    detail: `This instrument file has ${fileBanksText(u)}${u.dataDifC !== undefined ? `, none with a difC within ${DIFC_TOLERANCE * 100} % of the data's DIFC ${u.dataDifC.toFixed(1)}` : `, no bank ${u.dataBank}`}. The page still holds ${heldName(u)}'s parameters${offText(u)}: they place the peaks at the wrong d, and a fit would push the error into the cell, the zero and the profile. Load the instrument file of data bank ${u.dataBank}, choose a data bank the file covers, or start from another bank's parameters${closestText(u)}: then refine ${calib(u)} and check the peak positions.`,
+    line: u.dataBankUnread !== undefined
+      ? `Refine is off: the instrument file's bank ${u.dataBank} was not read, and another bank's calibration is not this bank's.`
+      : `Refine is off: no instrument bank for data bank ${u.dataBank}, and another bank's calibration gives wrong peak positions.`,
+    detail: `${u.dataBankUnread !== undefined
+      ? `This instrument file's bank ${u.dataBank}, the data's bank, was not read: ${u.dataBankUnread}. The file's ${readBanksText(u)} ${u.fileBanks.length === 1 ? "is" : "are"} read, and none stands in for bank ${u.dataBank} unasked, however close its difC`
+      : `This instrument file has ${fileBanksText(u)}${u.dataDifC !== undefined ? `, none with a difC within ${DIFC_TOLERANCE * 100} % of the data's DIFC ${u.dataDifC.toFixed(1)}` : `, no bank ${u.dataBank}`}`}. The page still holds ${heldName(u)}'s parameters${offText(u)}: they place the peaks at the wrong d, and a fit would push the error into the cell, the zero and the profile. Load the instrument file of data bank ${u.dataBank}, choose a data bank the file covers, or start from another bank's parameters${closestText(u)}: then refine ${calib(u)} and check the peak positions.`,
     loadLabel: `Load instrument for bank ${u.dataBank}…`,
     banks: startingBanks(u),
     closest: closestBank(u),
@@ -231,7 +238,7 @@ export interface StartingPointWarning {
 export function startingPointWarning(u: UncoveredBank): StartingPointWarning {
   return {
     line: `${heldNameCap(u)}'s parameters, a starting point for data bank ${u.dataBank}: refine ${calib(u)}, and check the peak positions.`,
-    detail: `The instrument file has no bank for data bank ${u.dataBank}, and you chose to start from ${heldName(u)}'s parameters${offText(u)}. Another bank's calibration places the peaks at the wrong d: free ${calibRows(u)} in the first refinements, and check the calculated peak positions against the observed ones across the whole pattern before you trust the cell. The peak-shape terms are ${heldName(u)}'s too. Load the instrument file of data bank ${u.dataBank} when you have it; this line goes with it.`,
+    detail: `${u.dataBankUnread !== undefined ? `The instrument file's bank ${u.dataBank}, the data's bank, was not read (${u.dataBankUnread})` : `The instrument file has no bank for data bank ${u.dataBank}`}, and you chose to start from ${heldName(u)}'s parameters${offText(u)}. Another bank's calibration places the peaks at the wrong d: free ${calibRows(u)} in the first refinements, and check the calculated peak positions against the observed ones across the whole pattern before you trust the cell. The peak-shape terms are ${heldName(u)}'s too. Load the instrument file of data bank ${u.dataBank} when you have it; this line goes with it.`,
     report: `${heldNameCap(u)}'s parameters, used as a starting point for data bank ${u.dataBank}, which the instrument file does not cover${offText(u)}: ${calib(u)} must be refined and the peak positions checked against the observed ones; the peak-shape terms are ${heldName(u)}'s.`,
   };
 }
@@ -246,19 +253,34 @@ export interface AgentInstrumentNotes {
   readonly refineHeld?: string;
   /** The user took another bank's parameters as a starting point. */
   readonly startingPoint?: string;
+  /** The instrument file has banks that could not be read (a classic GSAS `.prm`): which, and why. */
+  readonly banksNotRead?: string;
+  /**
+   * `refineHeld` is the hold of a reopened project whose saved instrument
+   * values the kept file does not give today (app/savedInstrument.ts): what
+   * get_state says of the instrument's profile is then the saved values', not
+   * the file's. Not a line of get_state itself.
+   */
+  readonly savedValuesRejected?: true;
 }
 
-export function agentInstrumentNotes(rawInstrument: Session["rawInstrument"], instrumentLoaded: boolean, coverage: BankCoverage | null): AgentInstrumentNotes | undefined {
+export function agentInstrumentNotes(rawInstrument: Session["rawInstrument"], instrumentLoaded: boolean, coverage: BankCoverage | null, instrument?: InstrumentParameters | null): AgentInstrumentNotes | undefined {
   const d = defaultInstrumentInUse(rawInstrument, instrumentLoaded);
-  const u = coverage?.uncovered;
+  // A reopened project whose saved values the file does not give today: that hold comes before a bank's.
+  const rejected = savedInstrumentRejected(rawInstrument, instrument, instrumentLoaded);
+  const u = rejected ? undefined : coverage?.uncovered;
+  // Only a classic GSAS .prm has banks that are not read (parsers/instrument.ts): no other file is parsed again here.
+  const unread = instrumentLoaded && rawInstrument && /^INS\b/m.test(rawInstrument.text) ? unreadBanksAgentNote(instrumentFileOf(rawInstrument.text)) : null;
   const notes: AgentInstrumentNotes = {
     ...(d ? { defaultParameters: d.agent } : {}),
-    ...(u && !coverage.startingPoint
-      ? { refineHeld: `Refine is held: data bank ${u.dataBank} has no bank in the instrument file (it has ${fileBanksText(u)}), and ${heldName(u)}'s calibration, which the page holds, gives wrong peak positions${offText(u)}. The user can load the instrument file for bank ${u.dataBank}, choose a data bank the file covers, or choose on the Instrument card to start from another bank's parameters${closestText(u)}.` }
+    ...(rejected ? { refineHeld: rejected.agent, savedValuesRejected: true as const } : {}),
+    ...(u && coverage && !coverage.startingPoint
+      ? { refineHeld: `Refine is held: ${u.dataBankUnread !== undefined ? `data bank ${u.dataBank}'s bank in the instrument file was not read (${u.dataBankUnread}; the file's ${readBanksText(u)} ${u.fileBanks.length === 1 ? "is" : "are"} read)` : `data bank ${u.dataBank} has no bank in the instrument file (it has ${fileBanksText(u)})`}, and ${heldName(u)}'s calibration, which the page holds, gives wrong peak positions${offText(u)}. The user can load the instrument file for bank ${u.dataBank}, choose a data bank the file covers, or choose on the Instrument card to start from another bank's parameters${closestText(u)}.` }
       : {}),
-    ...(u && coverage.startingPoint
+    ...(u && coverage && coverage.startingPoint
       ? { startingPoint: `${heldNameCap(u)}'s parameters are the starting point for data bank ${u.dataBank}, which the instrument file does not cover (the user's choice${heldOffText(u)}): ${calibRows(u)} must be refined and the calculated peak positions checked against the observed ones; the peak-shape terms are ${heldName(u)}'s and may not match this bank's peak widths.` }
       : {}),
+    ...(unread ? { banksNotRead: unread } : {}),
   };
   return Object.keys(notes).length > 0 ? notes : undefined;
 }
