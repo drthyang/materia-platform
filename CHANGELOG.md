@@ -9,6 +9,34 @@ release fixes bugs.
 
 ### Added
 
+- **Classic GSAS `.prm` time-of-flight files read as GSAS-II reads them.**
+  Every bank, chosen as an `.instprm`'s; the profile of functions 1, 3, 4 and 5
+  held and evaluated with GSAS-II's function; the bank's 2θ and flight path;
+  the coefficients GSAS-II does not take, function 2 (Ikeda–Carpenter) under
+  a `PRCF1` header among them, named as read and not used. The file is read
+  as GSAS-II's scripting reader (`load_iprms`, v5.11.0) reads it, on purpose
+  also where that is unusual: a line with a `#` anywhere in it is skipped
+  whole; a file with no final newline loses the last character of its last
+  line (a Zero of 2.917 there is read as 2.91, as GSAS-II reads it: end the
+  file with a newline); and function 2 under the older `PRCF` header gives
+  the three terms GSAS-II takes (alpha and sig-1 from alp-1, beta-1 as
+  1/switch), with GSAS-II's own warning that they are not valid profile
+  coefficients on the Instrument card, in `get_state`, the report and
+  `parse_instrument`. A record that is incomplete or holds a
+  value that is not a plain number (a Fortran D exponent such as `1D+0` among
+  them) is named with its bank and never completed with zeros: a bank whose
+  ICONS record gives no difC, difA and Zero is not read ("Bank 2 not read: …"
+  on the Instrument card; the file's other banks are), and a profile set that
+  stops short of a term leaves the bank its calibration alone, with the page's
+  own profile ("Bank 1 profile not read: …"). `parse_instrument` and
+  `get_state` say the same. Data on a bank the file has and could not read
+  hold every fit until you load a corrected file or start from another bank's
+  parameters; no bank is taken for it by its difC. A project whose saved
+  instrument values came from a record that is now refused reopens unchanged,
+  says so ("Refine is off: <file> is not read as this project saved it."), and
+  holds every fit and the GSAS-II and FullProf bundles until the instrument
+  file is loaded again.
+
 - **Validation arm E: the method's placeholder.** A research setting, off in
   the app, that runs the Agent exactly as arm B with the user's written method
   replaced by a neutral placeholder (`methodText: "placeholder"` on the chat and
@@ -323,6 +351,26 @@ release fixes bugs.
   (`docs/reports/2026-12-09-pdf-large-r-performance.md`).
 
 ### Fixed
+
+- **A GSAS-II or FullProf bundle's instrument file, control file, script and
+  data are not written with NaN or Infinity in them.** A value that was not a
+  finite number went into the `.instprm` or the `.pcr` as the text "NaN" or
+  "Infinity", and into `build_gpx.py` as 0.0 (a background point, a
+  preferred-orientation ratio). The export now stops and names the value. The
+  numbers are checked where they are written, so a phase or a project called
+  "NaN" exports as before. The phase CIFs and the sample-size line are not
+  checked; no normal fit gives them a non-finite value. MCP's `export_bundle` and the page's
+  Export menu also refuse, alike, instrument values that the `.prm` beside
+  them does not give as it is read now.
+
+- **A time-of-flight peak width too large to evaluate is no width.** An
+  instrument file whose profile terms overflow somewhere in the data's d-range
+  (σ² = Infinity), or stay finite and leave the peak function without a finite
+  value, made the whole calculated pattern NaN: the width check tested σ², α
+  and β for being positive only. Such a stretch is now treated as one with a
+  width ≤ 0: its reflections are left out, the Instrument card and `get_state`
+  name the width ("σ² out of range"), and a refinement step into it is
+  rejected. No drawn peak changes.
 
 - **The validation's live runner no longer drops a case id without a word.**
   `MATERIA_VALIDATION_ONLY` named an id that is not a case, is outside the

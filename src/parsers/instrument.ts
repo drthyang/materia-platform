@@ -9,6 +9,12 @@
 
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import { recognizeInstrument, facilityLabel } from "@/core/diffraction/instrumentRegistry";
+import { GSAS_SIG2_TO_FWHM2, kAlpha2Of, looksLikeFullProfIrf, looksLikeGsasPrm, readGsasPrmFile } from "@/core/diffraction/gsasPrm";
+import type { InstrumentBank, InstrumentFile, InstrumentFileExtras, UnreadInstrumentBank } from "@/core/diffraction/instrumentFile";
+
+// The classic GSAS `.prm` reader and the file's types are in core (the export bundle reads the file again); importers take them from here as before.
+export { isGsasPrm, gsasPrmTermsTaken, GSAS2_FUNCTION_2_WARNING, GSAS_PRM_INSTRUMENT_NAMES } from "@/core/diffraction/gsasPrm";
+export type { InstrumentBank, InstrumentFile, InstrumentFileExtras, UnreadInstrumentBank } from "@/core/diffraction/instrumentFile";
 
 /**
  * This app's internal Caglioti U,V,W are **FWHM² coefficients** in centidegrees²
@@ -25,12 +31,7 @@ import { recognizeInstrument, facilityLabel } from "@/core/diffraction/instrumen
  *    of the real ~6–10 m°, collapsing the scale so the calc never matched).
  */
 const FP_UVW_DEG2_TO_CENTIDEG2 = 1e4;
-const GSAS_SIG2_TO_FWHM2 = 8 * Math.log(2); // σ² → FWHM² (≈ 5.545)
-
-/** True for a FullProf `.irf` resolution file (keyword-led lines, not key:value). */
-function looksLikeFullProfIrf(text: string): boolean {
-  return /^\s*(JOBT|PROF|WAVE|THRG|GEOM|TOFRG|D2TOF|ZD2TOF|D2TOT|ZD2TOT|NPROF)\b/im.test(text);
-}
+// GSAS_SIG2_TO_FWHM2 (σ² → FWHM², ≈ 5.545) is with the classic GSAS reader, core/diffraction/gsasPrm.ts.
 
 /** Numeric tokens of a line, or [] if it is a comment / keyword-led line. */
 function numericLine(line: string): number[] {
@@ -280,121 +281,6 @@ function parseFullProfIrf(text: string): InstrumentParameters {
   throw new Error("FullProf .irf: neither a WAVE (CW) nor a D2TOF / ZD2TOF (TOF) calibration found");
 }
 
-/**
- * True for a classic GSAS instrument-parameter file: the column-formatted `INS`
- * records (`HTYPE`, `ICONS`, `PRCF…`), as written by GSAS and by GSAS-II's
- * "export → GSAS instrument". Distinct from the GSAS-II `.instprm` `key:value`
- * format, which has no `INS` prefix and no `ICONS` record.
- */
-function looksLikeGsasPrm(text: string): boolean {
-  return /^INS\b/m.test(text) && /\bICONS\b/.test(text);
-}
-
-/**
- * Parse a classic GSAS `.prm`/`.inst` instrument file. `HTYPE`'s 2nd/3rd letters
- * give the radiation (N/X) and CW-vs-TOF (C/T); `ICONS` carries the wavelength +
- * zero (CW) or difC/difA/Zero (TOF). For CW the Gaussian profile terms GU,GV,GW —
- * the first three coefficients of the first `PRCF` row, already in GSAS
- * centidegrees² (this app's convention, so no scaling) — seed the Caglioti U,V,W.
- * GSAS's CW zero is in centidegrees; this app's CW zero is in degrees (÷100).
- */
-function parseGsasPrm(text: string): InstrumentParameters {
-  const lines = text.split(/\r?\n/);
-  // Text after a named field on its `INS …` record (fixed columns, so slice by
-  // the keyword rather than tokenising the bank/flag columns before it).
-  const after = (name: string): string | undefined => {
-    for (const l of lines) {
-      if (!/^INS\b/.test(l)) continue;
-      const i = l.indexOf(name);
-      if (i >= 0) return l.slice(i + name.length);
-    }
-    return undefined;
-  };
-  const nums = (s: string | undefined): number[] =>
-    s ? s.trim().split(/\s+/).map(Number).filter(Number.isFinite) : [];
-
-  const htype = after("HTYPE")?.trim().split(/\s+/)[0]?.toUpperCase();
-  // ICONS is fixed 10-column: for CW  lam1 lam2 zero [trans] POLA IPOLA …; for
-  // TOF  difC difA Zero. Read the leading values by whitespace (robust to spacing)
-  // but the polarization by fixed column — field 4 (transmission) is often blank,
-  // so only the column position reliably locates POLA.
-  const iconsRaw = after("ICONS") ?? "";
-  const icons = nums(iconsRaw);
-  const iconsCol = (n: number): number | undefined => {
-    const f = iconsRaw.slice(n * 10, n * 10 + 10).trim();
-    if (f === "") return undefined;
-    const v = Number(f);
-    return Number.isFinite(v) ? v : undefined;
-  };
-  const radiationKind: "neutron" | "xray" | undefined =
-    htype?.[1] === "X" ? "xray" : htype?.[1] === "N" ? "neutron" : undefined;
-  // CW-vs-TOF from HTYPE's 3rd letter; fall back to the ICONS magnitude (difC is
-  // in the hundreds–thousands, a wavelength is < ~10 Å).
-  const isTof = htype ? htype[2] === "T" : icons.length > 0 && (icons[0] ?? 0) > 50;
-
-  if (isTof) {
-    const [difC, difA, zero] = icons;
-    if (difC === undefined) throw new Error("GSAS .prm: TOF ICONS record has no difC");
-    return {
-      kind: "tof",
-      difC,
-      ...(difA ? { difA } : {}),
-      ...(zero !== undefined ? { zero } : {}),
-    };
-  }
-
-  const lam1 = icons[0];
-  if (lam1 === undefined || lam1 <= 0) throw new Error("GSAS .prm: CW ICONS record has no wavelength");
-  // A lab tube's Kα₂: λ₂ in field 2 and the Kα₂/Kα₁ ratio in columns 55–65
-  // (where GSAS-II reads it). A blank ratio is the usual 0.5.
-  const lam2 = iconsCol(1);
-  const kRatioField = iconsRaw.slice(55, 65).trim();
-  const kRatio = kRatioField === "" ? 0.5 : Number(kRatioField);
-  const zeroCentideg = icons[2];
-  // First PRCF coefficient row (e.g. `PRCF11`): GU GV GW (GP) for CW profile
-  // functions 1–4 — the first three are the Gaussian Caglioti terms.
-  // PRCF row 1 (`PRCF11`): GU GV GW (GP) — the Gaussian Caglioti terms. PRCF row 2
-  // (`PRCF12`): LX LY (S/L H/L) — the Lorentzian broadening (GSAS X, Y; unlike the
-  // Gaussian σ² these are already FWHM coefficients, so no 8 ln2 factor). The
-  // Lorentzian is the instrument's *calibrated* resolution — seeding it (rather
-  // than an arbitrary X=1) is what lets sharp synchrotron peaks fit.
-  const prcfRow1 = lines.find((l) => /PRCF11\b/.test(l));
-  const uvw = prcfRow1 ? nums(prcfRow1.slice(prcfRow1.search(/PRCF11/) + "PRCF11".length)) : [];
-  const prcfRow2 = lines.find((l) => /PRCF12\b/.test(l));
-  const lxy = prcfRow2 ? nums(prcfRow2.slice(prcfRow2.search(/PRCF12/) + "PRCF12".length)) : [];
-  // The profile type (`PRCF1  3  19 …`): types 3 and 4 put the FCJ asymmetry
-  // S/L and H/L after LX, LY on PRCF12 (11-BM: 0.0011 each).
-  const prcfHead = lines.find((l) => /PRCF1\s/.test(l));
-  const prcfType = prcfHead ? nums(prcfHead.slice(prcfHead.search(/PRCF1\s/) + "PRCF1".length))[0] : undefined;
-  const asym = (prcfType === 3 || prcfType === 4) && lxy.length >= 4 && (lxy[2]! > 0 || lxy[3]! > 0) ? { sl: lxy[2]!, hl: lxy[3]! } : undefined;
-  // POLA (fixed-column field 5) is the X-ray polarization fraction for the Lp
-  // correction; ~0.99 for a synchrotron like 11-BM, 0.5 for an unpolarized tube.
-  const pola = iconsCol(4);
-  return {
-    kind: "constantWavelength",
-    ...(radiationKind !== undefined ? { radiationKind } : {}),
-    wavelength: lam1,
-    ...(zeroCentideg ? { zero: zeroCentideg / 100 } : {}),
-    ...(uvw.length >= 3 ? {
-      u: uvw[0]! * GSAS_SIG2_TO_FWHM2,
-      v: uvw[1]! * GSAS_SIG2_TO_FWHM2,
-      w: uvw[2]! * GSAS_SIG2_TO_FWHM2,
-    } : {}),
-    ...(lxy.length >= 2 ? { x: lxy[0]!, y: lxy[1]! } : {}),
-    ...(asym ? { asymmetry: asym } : {}),
-    ...(radiationKind === "xray" && pola !== undefined && pola > 0 && pola <= 1 ? { polarization: pola } : {}),
-    ...kAlpha2Of(radiationKind, lam1, lam2, kRatio),
-  };
-}
-
-/** The Kα₂ field of an X-ray instrument: present when λ₂ is a second line
- *  (FullProf writes λ₂ = λ₁ for a monochromator) with a positive ratio. */
-function kAlpha2Of(radiationKind: "xray" | "neutron" | undefined, lam1: number, lam2: number | undefined, ratio: number | undefined): { kAlpha2?: { wavelength: number; ratio: number } } {
-  if (radiationKind !== "xray" || lam2 === undefined || !(lam2 > 0) || ratio === undefined || !(ratio > 0)) return {};
-  if (Math.abs(lam2 - lam1) <= 1e-6 * lam1) return {};
-  return { kAlpha2: { wavelength: lam2, ratio } };
-}
-
 /** The number a value starts with (`6106.25`, `-5.3e2`, `.5`), or NaN. GSAS-II reads the whole value with Python's float(). */
 function leadingNumber(value: string): number {
   const m = value.match(/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/);
@@ -486,68 +372,6 @@ function gsasType(block: KeyValueBlock): string | undefined {
 }
 
 /**
- * What an instrument file holds for one bank that the app reads but does not
- * use in the calculated pattern: kept so that nothing in the file is lost on
- * read, and so the page can say what it leaves out. Raw values, in the file's
- * own units.
- */
-export interface InstrumentFileExtras {
-  /** The bank's scattering angle 2θ (degrees), GSAS-II `2-theta` of a TOF bank. */
-  readonly twoTheta?: number;
-  /** Total flight path (m), GSAS-II `fltPath`. */
-  readonly flightPath?: number;
-  /** GSAS-II `Azimuth` (degrees). */
-  readonly azimuth?: number;
-  /**
-   * Lorentzian terms the profile has no place for. A TOF bank's `X`, `Y`, `Z`
-   * (GSAS-II: γ = X·d + Y·d² + Z, µs): this app's TOF peak has no Lorentzian.
-   * A constant-wavelength file's `Z` (centidegrees); its X and Y are used and
-   * are on the parameters.
-   */
-  readonly lorentzX?: number;
-  readonly lorentzY?: number;
-  readonly lorentzZ?: number;
-  /** The file carries a tabulated TOF profile (GSAS-II `pdabc`), which is not read. */
-  readonly pdabc?: true;
-  /** A FullProf `.irf`: its TOFRG line (TOF min, step, max, µs). */
-  readonly tofRange?: readonly [number, number, number];
-  /** A FullProf `.irf`: the profile function number it was made for (NPROF). */
-  readonly nprof?: number;
-  /** A FullProf `.irf` whose ALFBE line is four zeros: no decay rates given. */
-  readonly zeroDecay?: true;
-  /** A FullProf `.irf` with a tabulated profile (LIST_SIG_GAM_ALF_BET…), which is not read. */
-  readonly profileTable?: true;
-  /** A FullProf NPROF 10 file's thermal-branch line, which the app has no place for. */
-  readonly thermal?: string;
-  /** A FullProf `.irf`: how its calibration line was read (keyword, order, why). */
-  readonly reading?: string;
-}
-
-/** One bank of an instrument file. */
-export interface InstrumentBank {
-  /**
-   * The bank number: the `#Bank N:` header's, else the file's own `Bank`
-   * value, else null (a file that names none; also a `.prm` or an `.irf`).
-   */
-  readonly bank: number | null;
-  /** The instrument as the app uses it. */
-  readonly parameters: InstrumentParameters;
-  /** The file's format: a GSAS-II `.instprm`, a FullProf `.irf`, a classic GSAS `.prm`. */
-  readonly format: "instprm" | "irf" | "prm";
-  /** GSAS-II's histogram type (`PNT`, `PXC`, …), when the file gives one. */
-  readonly type?: string;
-  /** Values read and kept, not used in the calculation. */
-  readonly extras: InstrumentFileExtras;
-  /** Every `key:value` of the bank as the file writes it (a GSAS-II `.instprm` only). */
-  readonly texts: ReadonlyMap<string, string>;
-}
-
-/** An instrument file as read: every bank it holds, in file order. */
-export interface InstrumentFile {
-  readonly banks: readonly InstrumentBank[];
-}
-
-/**
  * Every bank of an instrument file. A GSAS-II `.instprm` written by "Save all
  * profile" holds one block per bank; any other file is one bank.
  */
@@ -558,7 +382,10 @@ export function parseInstrumentFile(text: string): InstrumentFile {
     if (tof.length > 0) return { banks: tof.map((b) => ({ ...b, parameters: named(b.parameters) })) };
     return { banks: [{ bank: null, parameters: named(parseFullProfIrf(text)), format: "irf", extras: {}, texts: new Map() }] };
   }
-  if (looksLikeGsasPrm(text)) return { banks: [{ bank: null, parameters: named(parseGsasPrm(text)), format: "prm", extras: {}, texts: new Map() }] };
+  if (looksLikeGsasPrm(text)) {
+    const file = readGsasPrmFile(text);
+    return { ...file, banks: file.banks.map((b) => ({ ...b, parameters: named(b.parameters) })) };
+  }
   const banks: InstrumentBank[] = [];
   for (const block of readBlocks(text)) {
     const parameters = blockParameters(block);
@@ -593,6 +420,11 @@ export function defaultInstrumentBank(file: InstrumentFile, dataBank?: number | 
   return numbered[0] ?? file.banks[0]!;
 }
 
+/** "Bank 2 of the instrument file was not read: ICONS …": one bank that could not be read, as a sentence without its full stop. */
+export function unreadBankSentence(u: UnreadInstrumentBank): string {
+  return `Bank ${u.bank} of the instrument file was not read: ${u.reason}`;
+}
+
 /** The bank with this number, or undefined. */
 export function instrumentBank(file: InstrumentFile, bank: number | null): InstrumentBank | undefined {
   return file.banks.find((b) => b.bank === bank);
@@ -607,6 +439,8 @@ export function parseInstrumentParameters(text: string, bank?: number): Instrume
   const file = parseInstrumentFile(text);
   if (bank === undefined) return defaultInstrumentBank(file).parameters;
   const chosen = instrumentBank(file, bank);
+  const unread = file.unread?.find((u) => u.bank === bank);
+  if (!chosen && unread) throw new Error(unreadBankSentence(unread));
   if (!chosen) throw new Error(`Bank ${bank} not found in the instrument file (it has ${file.banks.map((b) => (b.bank === null ? "one unnumbered bank" : `bank ${b.bank}`)).join(", ")})`);
   return chosen.parameters;
 }

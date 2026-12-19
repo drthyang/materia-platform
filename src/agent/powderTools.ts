@@ -20,6 +20,7 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import type { CorrectionsUpdate, SiteTies } from "@/app/powderSpec";
 import { fileProfileNote, tofNegativeGammaNote, tofWidthNote } from "@/app/tofWidthNote";
+import { prmNotReadSentence, prmProfileNotReadSentence } from "@/app/bankChoice";
 import { shortDReading, shortDText, type ShortDPage } from "@/app/shortD";
 import { SIG1_OR_GAUSS, tofFilePassTerms, tofFileRows, tofFileShapeAdvice } from "@/core/diagnostics/tofFileProfile";
 import { availableDisplayUnits, convertAxisValue, convertInterval } from "@/visualization/axisUnits";
@@ -620,7 +621,7 @@ function stateView(s: PowderLiveState, history: ProjectHistory | null, select: r
               : {}),
             ...instrumentNotesView(s),
           }
-        : { kind: "time of flight", difC: s.instrument.difC, difA: s.instrument.difA ?? 0, zero: s.instrument.zero ?? 0, note: "TOF = difC·d + difA·d² + zero; set_fit_range and find_unexplained_peaks convert for you", ...fileProfileView(s), ...instrumentNotesView(s) }
+        : { kind: "time of flight", difC: s.instrument.difC, difA: s.instrument.difA ?? 0, zero: s.instrument.zero ?? 0, note: "TOF = difC·d + difA·d² + zero; set_fit_range and find_unexplained_peaks convert for you", ...fileProfileView(s), ...prmNotReadView(s), ...instrumentNotesView(s) }
       : s.pattern.xUnit === "tof" ? "none loaded (time-of-flight data: peak positions need an instrument file)" : "none loaded (default CW, λ = 1.54 Å)",
     settings: {
       ...s.settings,
@@ -674,7 +675,25 @@ function instrumentNotesView(s: PowderLiveState): Record<string, unknown> {
     ...(n.defaultParameters ? { defaultParameters: n.defaultParameters } : {}),
     ...(n.refineHeld ? { refineHeld: n.refineHeld } : {}),
     ...(n.startingPoint ? { startingPoint: n.startingPoint } : {}),
+    ...(n.banksNotRead ? { banksNotRead: n.banksNotRead } : {}),
   };
+}
+
+/**
+ * A classic GSAS `.prm` bank that gave the calibration alone because its
+ * profile set, or another value, could not be read (parsers/instrument.ts):
+ * the Instrument card's sentences. Nothing otherwise; a bank whose profile was
+ * read says what was not read in the profile's own line (fileProfileView).
+ */
+function prmNotReadView(s: PowderLiveState): Record<string, unknown> {
+  const bank = s.instrumentPrmBank;
+  const e = bank?.extras;
+  if (!bank || !e || tofFileRows(s.parameters) || s.instrumentNotes?.savedValuesRejected) return {};
+  const said = [
+    ...(e.gsasProfileNotRead !== undefined ? [prmProfileNotReadSentence(bank.bank, e.gsasProfileNotRead)] : []),
+    ...(e.gsasNotRead?.length ? [prmNotReadSentence(e.gsasNotRead)] : []),
+  ];
+  return said.length > 0 ? { fileNotRead: said.join(" ") } : {};
 }
 
 /** The Instrument card's lines on a TOF profile the instrument file gives where a width is invalid or a Lorentzian width negative inside the data's range (app/tofWidthNote.ts); nothing otherwise. */
@@ -695,11 +714,12 @@ function fileWidthView(s: PowderLiveState): Record<string, unknown> {
  */
 function fileProfileView(s: PowderLiveState): Record<string, unknown> {
   const rows = tofFileRows(s.parameters);
-  const note = s.instrument ? fileProfileNote(s.instrument, null) : null;
+  const note = s.instrument ? fileProfileNote(s.instrument, s.instrumentPrmBank ?? null) : null;
   if (!rows) return {};
   return {
     profile: {
-      from: note?.line ?? "Profile as the instrument file gives it, held.",
+      // A reopened project whose file does not give these rows today (app/savedInstrument.ts): they are the saved ones, and no line says the file gives them.
+      from: s.instrumentNotes?.savedValuesRejected ? "Profile as saved with the project, held: the instrument file is not read this way now (refineHeld says why)." : note?.line ?? "Profile as the instrument file gives it, held.",
       held: rows.file,
       refine: `A profile step and the final instrument pass free ${tofFilePassTerms(rows)}, with the scale and background: set_free does not free the file's rows. A peak-shape misfit that stays points to the calibration.`,
       ...(rows.gauss.length > 0 && rows.sig1 ? { rule: `${SIG1_OR_GAUSS} (${rows.sig1}, ${rows.gauss.join(", ")}): freeing one holds the other.` } : {}),

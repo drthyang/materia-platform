@@ -24,7 +24,7 @@ import { parsePowderData } from "@/parsers/powderData";
 import { parsePdfData } from "@/parsers/pdfData";
 import { looksLikeFgr, parseFgr, fgrToPattern, type FgrSignal } from "@/parsers/fgrData";
 import { detectDataFormat } from "@/parsers/detectFormat";
-import { defaultInstrumentBank, parseInstrumentFile, parseInstrumentParameters } from "@/parsers/instrument";
+import { defaultInstrumentBank, instrumentBank, parseInstrumentFile, parseInstrumentParameters } from "@/parsers/instrument";
 import { buildPowderSpec, type MustrainModel } from "@/app/powderSpec";
 import { runPowderRefinement, runPdfRefinement, runMpdfRefinement } from "@/workers/runPowder";
 import { powderCurves } from "@/core/workflow/powder";
@@ -189,14 +189,32 @@ export function parse_powder_data(args: { text: string; filename?: string; instr
  * Parse an instrument-parameter file (.instprm / .prm / .irf) into a CW or TOF
  * calibration. Of a file with several banks: the bank asked for, else its
  * lowest-numbered bank (GSAS-II's default). Where the file numbers its banks
- * the result says which was read and which the file holds (`fileBanks`).
+ * the result says which was read and which the file holds (`fileBanks`). A
+ * classic GSAS `.prm` (parsers/instrument.ts): a bank that could not be read
+ * is in `fileBanks.notRead` with the reason, not in `inFile`, and asking for
+ * it is an error that gives the reason; what could not be read of the bank
+ * returned (its profile set, another value) is in `notRead`; GSAS-II's own
+ * warning on the profile it reads (function 2 under the older header) is in
+ * `warning`.
  */
-export function parse_instrument(args: { text: string; bank?: number }): InstrumentParameters & { readonly fileBanks?: { readonly read: number; readonly inFile: readonly number[] } } {
+export function parse_instrument(args: { text: string; bank?: number }): InstrumentParameters & {
+  readonly fileBanks?: { readonly read: number; readonly inFile: readonly number[]; readonly notRead?: readonly { readonly bank: number; readonly reason: string }[] };
+  readonly notRead?: readonly string[];
+  readonly warning?: string;
+} {
   const parameters = parseInstrumentParameters(args.text, args.bank);
   const file = parseInstrumentFile(args.text);
   const inFile = file.banks.flatMap((b) => (b.bank === null ? [] : [b.bank]));
-  const read = args.bank ?? defaultInstrumentBank(file).bank;
-  return read === null || inFile.length === 0 ? parameters : { ...parameters, fileBanks: { read, inFile } };
+  const bank = args.bank !== undefined ? instrumentBank(file, args.bank) ?? defaultInstrumentBank(file) : defaultInstrumentBank(file);
+  const read = args.bank ?? bank.bank;
+  const notRead = [
+    ...(bank.extras.gsasProfileNotRead !== undefined ? [`profile not read (the calibration alone is returned): ${bank.extras.gsasProfileNotRead}`] : []),
+    ...(bank.extras.gsasNotRead ?? []),
+  ];
+  // GSAS-II's own warning on the profile it reads from this bank (function 2 under the older PRCF header).
+  const said = { ...(notRead.length > 0 ? { notRead } : {}), ...(bank.extras.gsasWarning !== undefined ? { warning: `GSAS-II warns: "${bank.extras.gsasWarning}". The profile terms are GSAS-II's reading of the file and are not a calibration of the peak shape.` } : {}) };
+  if (read === null || inFile.length === 0) return { ...parameters, ...said };
+  return { ...parameters, fileBanks: { read, inFile, ...(file.unread ? { notRead: file.unread.map((u) => ({ bank: u.bank, reason: u.reason })) } : {}) }, ...said };
 }
 
 /**
