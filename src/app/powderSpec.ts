@@ -182,7 +182,8 @@ function correctionOptions(corrections: SampleCorrections | undefined, pattern: 
  * gives S/L and H/L (at least one above 0), at the file's values with no
  * floor (a file's SH/L of 0.002 is 0.001 + 0.001; a file's 0 is no
  * asymmetry, so nothing is switched on). It needs what the correction itself
- * needs: 2θ data and the file's Caglioti profile. Undefined otherwise: off.
+ * needs: 2θ data and the file's Caglioti profile (U, V and W, as the MCP
+ * tools' explicit `asymmetry: true` needs them). Undefined otherwise: off.
  *
  * Only a load decides this (new data, a new instrument or a new model on
  * the page: powderPage.ts; loadedSession, newSession). buildPowderSpec
@@ -191,7 +192,8 @@ function correctionOptions(corrections: SampleCorrections | undefined, pattern: 
  * set_corrections switch it as before.
  */
 export function loadedCorrections(instrument: InstrumentParameters, pattern: PowderPattern): SampleCorrections | undefined {
-  if (instrument.kind !== "constantWavelength" || pattern.xUnit !== "twoTheta" || instrument.u === undefined) return undefined;
+  // U, V and W, all three: with one missing the profile would take V = 0 or W = 1, which no file gave.
+  if (instrument.kind !== "constantWavelength" || pattern.xUnit !== "twoTheta" || instrument.u === undefined || instrument.v === undefined || instrument.w === undefined) return undefined;
   const a = instrument.asymmetry;
   return a && (a.sl > 0 || a.hl > 0) ? { asymmetry: true } : undefined;
 }

@@ -34,6 +34,19 @@ describe("MCP: the axial asymmetry follows the instrument passed in", () => {
     expect(asym(build_refinement({ structure, pattern }).parameters)).toEqual([]);
   });
 
+  it("left out, it is on only when the instrument gives U, V and W too: never under a made-up V = 0, W = 1 (page and build_refinement alike)", () => {
+    // A hand-made instrument: S/L, H/L and U, no V, W. The profile would take V = 0 and W = 1 (app/powderSpec.ts).
+    const uOnly: InstrumentParameters = { kind: "constantWavelength", wavelength: 1.54, u: 100, asymmetry: { sl: 0.002, hl: 0.002 } };
+    const complete: InstrumentParameters = { ...uOnly, v: -50, w: 30 };
+    for (const partial of [uOnly, { ...uOnly, v: -50 }, { ...uOnly, w: 30 }]) {
+      expect(asym(openedPage(structure, partial, pattern).session.powderParams)).toEqual([]);
+      expect(asym(build_refinement({ structure, pattern, instrument: partial }).parameters)).toEqual([]);
+    }
+    const rows = [["asymSL", 0.002, true, undefined], ["asymHL", 0.002, true, "= asymSL"]];
+    expect(asym(openedPage(structure, complete, pattern).session.powderParams)).toEqual(rows);
+    expect(asym(build_refinement({ structure, pattern, instrument: complete }).parameters)).toEqual(rows);
+  });
+
   it("build_refinement: `asymmetry` switches it off, or on without file values (S/L = H/L = 0.01)", () => {
     expect(asym(build_refinement({ structure, pattern, instrument: withShl, asymmetry: false }).parameters)).toEqual([]);
     expect(asym(build_refinement({ structure, pattern, instrument: withShl, asymmetry: true }).parameters).map((r) => r[1])).toEqual([0.001, 0.001]);
