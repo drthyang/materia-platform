@@ -20,8 +20,8 @@ import type { PdfPattern } from "@/core/diffraction/types";
 import { isMagneticModelParameterKind, type ParameterBinding, type RefinementOptions, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
 import { yCalcOfResult } from "@/core/refinement/engine";
 import { CANCELLED, type ComputeClient } from "@/workers/computeClient";
-import { resolveTies, withTieValues } from "@/core/refinement/constraints";
-import { siteSumConstraints, siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
+import { resolveTies, withCurrentTies, withTieValues } from "@/core/refinement/constraints";
+import { siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
 import {
   buildMultiPhasePdfSpec, buildPdfSpec, correlatedMotionConflict, multiPhasePdfCurves, optimalPdfScale, pdfCurves, pdfPhaseBindingsFor, zeroAdpWarning,
 } from "@/core/workflow/pdf";
@@ -263,6 +263,8 @@ function freshRows(m: PdfPageModel, restore?: PdfWorkspace): RefinementParameter
     const untiedInFile = new Set(saved.filter((p) => !p.expression).map((p) => p.id));
     const newlyTied = new Set(params.filter((p) => p.expression && untiedInFile.has(p.id)).map((p) => p.id));
     if (newlyTied.size > 0) params = withTieValues(params, newlyTied, true);
+    // And a row an earlier version left behind its tie is brought to what the tie gives, as on the powder page.
+    params = withCurrentTies(params);
   }
   return params;
 }
@@ -617,7 +619,7 @@ function withSpecChange(m: PdfPageModel, change: Partial<Pick<PdfPageModel, "pos
     return old ? { ...p, value: old.value, fixed: old.fixed } : p;
   });
   // A shared site's last occupancy follows the kept others (and a new total).
-  return { ...draft, params: withSiteSumValues(params) };
+  return { ...draft, params: withCurrentTies(params) };
 }
 
 /** The supercell child the page fits (ModesInForce.ownCell, its modes refining); null while the fit is in the loaded structure's cell. */
@@ -635,13 +637,7 @@ export function withFixed(m: PdfPageModel, changes: readonly { readonly id: stri
 
 /** One row edited in the parameter panel; the rows tied to it follow. */
 export function withParameter(m: PdfPageModel, id: string, patch: Partial<RefinementParameter>): PdfPageModel {
-  return { ...m, params: withSiteSumValues(m.params.map((p) => (p.id === id ? { ...p, ...patch } : p))) };
-}
-
-/** The rows with each shared site's last occupancy at what its tie gives from the others now. */
-function withSiteSumValues(params: RefinementParameter[]): RefinementParameter[] {
-  const followers = siteSumConstraints(params).map((c) => c.follower);
-  return followers.length > 0 ? withTieValues(params, new Set(followers)) : params;
+  return { ...m, params: withCurrentTies(m.params.map((p) => (p.id === id ? { ...p, ...patch } : p))) };
 }
 
 /**
@@ -658,7 +654,7 @@ export function withSiteTotal(m: PdfPageModel, key: string, total: number): PdfP
 /** Values back to their starting values (these ids, or every one), every row and free choice kept; the last fit cleared. */
 export function withReset(m: PdfPageModel, ids?: readonly string[]): PdfPageModel {
   const only = ids ? new Set(ids) : null;
-  return { ...m, params: m.params.map((p) => (only && !only.has(p.id) ? p : { ...p, value: p.initialValue })), result: null };
+  return { ...m, params: withCurrentTies(m.params.map((p) => (only && !only.has(p.id) ? p : { ...p, value: p.initialValue }))), result: null };
 }
 
 /** The fit window; null restores the page's default. */

@@ -45,7 +45,7 @@ import {
   type Workspace,
 } from "@/core/project/types";
 import { isMomentParameterKind, type ParameterBinding, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
-import { isUserTie } from "@/core/refinement/constraints";
+import { isUserTie, withCurrentTies } from "@/core/refinement/constraints";
 import { activeZeroAdpFixes } from "@/core/diagnostics/zeroAdp";
 import type { ProjectHistory } from "@/core/project/history";
 import type { BoxcarPlan, BoxcarRun } from "@/core/workflow/pdfBoxcar";
@@ -219,7 +219,8 @@ export function sessionFromPowderWorkspace(ws: PowderWorkspace, structures: read
     extraPhases: structures.slice(1),
     pattern: ws.pattern,
     // A project saved before a shared site's Σ became a tie: the last occupancy now follows the others.
-    powderParams: withSiteSumTies(ws.refinement.parameters.map(cloneParameter), structures, ws.siteTies),
+    // A row an earlier version left behind its tie is brought to what the tie gives, which the curve always had (the owner's decision, 2026-12-21).
+    powderParams: withCurrentTies(withSiteSumTies(ws.refinement.parameters.map(cloneParameter), structures, ws.siteTies)),
     powderBindings: [...ws.refinement.bindings],
     powderProfile: ws.profile,
     backgroundTerms: ws.backgroundTerms,

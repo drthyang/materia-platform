@@ -172,7 +172,8 @@ describe("axial asymmetry: a saved project opens as it was saved", () => {
     const refined = { ...p, session: { ...p.session, powderParams: p.session.powderParams.map((r) => (r.kind === "asymSL" ? { ...r, value: 0.0042, fixed: false } : r)) } };
     const back = reopened(refined);
     expect(back.session.corrections).toEqual({ asymmetry: true });
-    expect(back.session.powderParams).toEqual(refined.session.powderParams);
+    // The H/L row, tied and left at 0.001 here, opens at the S/L it follows (the owner's decision, 2026-12-21); every other row as saved.
+    expect(back.session.powderParams).toEqual(refined.session.powderParams.map((r) => (r.kind === "asymHL" ? { ...r, value: 0.0042 } : r)));
     expect(asymRows(back.session)[0]).toMatchObject({ value: 0.0042, initialValue: 0.001, fixed: false });
     expect(yCalc(back.session)).toEqual(yCalc(refined.session));
     // A rebuild keeps the refined value, not the file's.
@@ -243,7 +244,8 @@ describe("axial asymmetry: S/L and H/L that differ in the file (a GSAS type-3 or
     const saved = { ...p, session: { ...p.session, powderParams: p.session.powderParams.map((r) => (r.kind === "asymHL" ? { ...r, expression: "= asymSL" } : r)) } };
     expect(drawn(saved.session)).toEqual([0.002, 0.002]);
     const back = reopened(saved);
-    expect(back.session.powderParams).toEqual(saved.session.powderParams);
+    // The row opens at the value it is drawn with (the owner's decision, 2026-12-21); every other row as saved.
+    expect(back.session.powderParams).toEqual(saved.session.powderParams.map((r) => (r.kind === "asymHL" ? { ...r, value: 0.002 } : r)));
     expect(yCalc(back.session)).toEqual(yCalc(saved.session));
     const rebuilt = withBackgroundTerms(back.session, 6, back.instrument);
     expect(asymRows(rebuilt)[1]?.expression).toBe("= asymSL");
