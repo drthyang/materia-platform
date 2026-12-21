@@ -132,5 +132,5 @@ the Agent the joint fit's R1, wR2 and GooF.
 
 ## Checks
 
-`npm run lint` and `npm run build` are clean. `npm test`: 520 files passed, 42
-skipped; 5038 tests passed, 404 skipped; 0 failed.
+`npm run lint` and `npm run build` are clean. `npm test`, with #270 merged
+in: 522 files passed, 42 skipped; 5080 tests passed, 404 skipped; 0 failed.
