@@ -99,3 +99,8 @@ scale other than 1.
   moments is too large, and the moments come out small until Refine frees both
   (1.19, 1.98, 0.64 µB in the app above, where the scale started at 4.72).
 - The supercell panel fits one scale: no extinction, batch scales or twin.
+
+## Checks
+
+`npm run lint` and `npm run build` are clean. `npm test`: 514 files passed, 42
+skipped; 4922 tests passed, 404 skipped; 0 failed.
