@@ -57,5 +57,5 @@ panel edits values.
 
 ## Checks
 
-`npm run lint` and `npm run build` are clean. `npm test`: 522 files passed, 42
-skipped; 5073 tests passed, 404 skipped; 0 failed.
+`npm run lint` and `npm run build` are clean. `npm test`, with #271 merged
+in: 524 files passed, 42 skipped; 5101 tests passed, 404 skipped; 0 failed.
