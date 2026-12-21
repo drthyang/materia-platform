@@ -794,7 +794,8 @@ Conventions are pinned in
 - Powder patterns: two- or three-column text (x y [σ]), the GSAS-II CSV export,
   ILL powder files, and GSAS standard histograms (`.gsa`, `.gss`, `.fxye`).
 - Instrument files: GSAS-II `.instprm`, classic GSAS `.prm`, and FullProf `.irf`
-  (including the `INSTRM=6` variant).
+  (including the `INSTRM=6` variant). Every value must be a plain, finite number:
+  a Fortran D exponent (`1D+0`) or a unit after the number is refused, and named.
 - Single-crystal and PDF files: see their sections above.
 
 **Supported: output**

@@ -444,6 +444,52 @@ release fixes bugs.
 
 ### Fixed
 
+- **Instrument files: a value that cannot be read is refused and named
+  (THY-133).** In a GSAS-II `.instprm`, a FullProf `.irf` and a
+  constant-wavelength GSAS `.prm`, `difC:2D+4` was read as 2, `sig-1:1e309` as
+  infinity, and `D2TOF 20000 1D+0 5` gave difA = 5. A value the page takes must
+  now be a plain, finite number, as in a time-of-flight `.prm`; a Fortran D
+  exponent is refused, and so are a difC and a wavelength of 0 or less.
+  - A calibration value (difC, difA, difB, Zero, the wavelengths and their
+    ratio, the polarization): that bank is not read, the file's others are,
+    and a file with no readable bank is not loaded. A profile term: the page
+    keeps the calibration and uses its own profile. Any other value: left out.
+    The Instrument card, `get_state`, the report and `parse_instrument` name
+    the value and the reason.
+  - An instrument file that is not loaded now says why in the notice bar.
+    The reason was in the browser's console only.
+  - A constant-wavelength `.prm`'s ICONS is read at GSAS's columns, each value.
+    The zero was the third word, so a blank second wavelength put the
+    polarization in its place. A record out of those columns is refused.
+  - In a constant-wavelength `.irf`, U, V, W are not taken, and the page says
+    why, when either of two lines may give them.
+  - A constant-wavelength file with a zero and no U, V, W now has its zero row.
+    The zero was dropped, and the pattern drawn at 0.
+  - A numbered bank with neither difC nor a wavelength, and an `.irf` bank with
+    no calibration line, is named as not read; the others keep their numbers.
+  - The FullProf bundle has the 2θ of the bank in use, the last one given. It
+    was the first in the file, whichever bank was in use.
+  - A file as GSAS-II, GSAS or FullProf writes it reads as before. In a
+    hand-written one, text after a number (`difC:5000 us`) is refused now; on an
+    `.irf` line, what follows a `!` is a comment.
+  - A project saved from such a file reopens as it was saved. Load the
+    corrected instrument file again to replace the values.
+
+- **Single crystal: wrong magnetic moments after Continue and Refine.** The
+  joint nuclear and magnetic fit took a magnetic scale of 1 whatever the nuclear
+  scale was, so at a nuclear scale of 4 the moments came out exactly doubled,
+  "converged" at wR 0. It is now on the nuclear scale, as documented. Refined
+  positions, B's, occupancies, extinction, twin fractions, batch scales, the
+  weighting scheme and the restraints now reach that fit, and **Refine
+  moments**; before, both used the nuclear structure as loaded.
+  - The supercell panel starts from the refined structure, not the loaded one.
+  - A tied row whose leader was edited, or that was reset, has the value of its
+    tie in the 3-D view, the CIF, the report and the Agent's tables before the next
+    fit, as in the plot. They showed its earlier value.
+  - A project saved with wrong moments reopens with them, and its plot shows
+    that they do not fit: press **Refine**. Check moments reported from a
+    single-crystal joint fit made before this change.
+
 - **Axial asymmetry within 10⁻⁴ of the peak height (THY-88).** The
   Finger–Cox–Jephcoat tail's 16 fixed sub-peaks were off by about 1 % of the
   peak height on broad peaks and by tens of percent on sharp low-angle ones.

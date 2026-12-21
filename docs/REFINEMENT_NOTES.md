@@ -191,11 +191,12 @@ single overall scale k:
   I(hkl) = k · [ |F_N(hkl)|² + |F_M⊥(hkl)|² ]     (unpolarized ⇒ no interference).
 
 There is no physical relative-scale parameter to tune between nuclear and magnetic
-reflections. In `buildMagneticSingleCrystalProblem` this is enforced by tying the
-magnetic scale to the nuclear scale (`magneticScale = scale`): without it the
-magnetic block would use the default k_M = 1 while the nuclear block refines to k,
-and the moments would come out wrong by √k. Tying also pins the moment magnitude
-uniquely (no k_M·m² degeneracy). |F_M⊥|² is the Halpern–Johnson M⊥Q projection with
+reflections. `buildMagneticSingleCrystalProblem` puts the magnetic block on the
+nuclear scale, whatever the caller passes; a `magneticScale` row tied to it
+(`= scale`) changes nothing, and a free one is a relative weight for a caller that
+wants it. (Until 2026-12-21 the block defaulted to k_M = 1 while the nuclear one
+refined to k, and the moments came out wrong by √k wherever no row tied them.) One
+scale also pins the moment magnitude uniquely (no k_M·m² degeneracy). |F_M⊥|² is the Halpern–Johnson M⊥Q projection with
 the ⟨j0⟩ form factor and the 2.695 fm/µ_B prefactor (§2), on the same fm scale as
 the nuclear scattering length, so a single k is dimensionally correct.
 

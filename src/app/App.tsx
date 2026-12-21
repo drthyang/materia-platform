@@ -1304,6 +1304,7 @@ export function App(): JSX.Element {
       const { page: next, bank: chosen, banks, multi } = withInstrumentFile(page, name, text, opts);
       const parsed = chosen.parameters;
       setPage(next);
+      setNotice((n) => (n?.startsWith(INSTRUMENT_NOT_LOADED) ? null : n));
       const which = multi ? ` bank ${chosen.bank} of ${banks}` : "";
       const fromDefault = defaultInstrumentById(bundledDefault);
       const what = fromDefault ? `default ${fromDefault.instrument} (${fromDefault.cycle}) ` : "";
@@ -1315,7 +1316,10 @@ export function App(): JSX.Element {
       if (chosen.extras.reading) setMessage(`Instrument calibration line: ${chosen.extras.reading}.`);
       requestStep("load", fromDefault ? defaultStepLabel(fromDefault, multi ? chosen.bank : null) : multi ? `Loaded instrument ${name}, bank ${chosen.bank}` : `Loaded instrument ${name}`);
     } catch (e) {
-      setMessage(`Instrument parse failed: ${e instanceof Error ? e.message : String(e)}`);
+      // In the notice bar, as a structure file's: a refused file changes nothing on the page, so the reason has to be said.
+      const text = `${INSTRUMENT_NOT_LOADED} ${name}: ${e instanceof Error ? e.message : String(e)}`;
+      setMessage(text);
+      setNotice(text);
     }
   }
 
@@ -1610,6 +1614,9 @@ const offerButton: React.CSSProperties = { border: `1px solid ${theme.noteBorder
 const copyrightBar: React.CSSProperties = { display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto minmax(0, 1fr)", alignItems: "center", columnGap: 8, padding: `7px ${space.edge}`, fontSize: 11, color: theme.faint, borderTop: `1px solid ${theme.border}`, background: theme.raised };
 const footerCredits: React.CSSProperties = { display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "2px 8px" };
 const footerLink: React.CSSProperties = { color: theme.secondary, textDecoration: "none" };
+
+/** How the notice of an instrument file that was refused starts; the next one that loads clears it. */
+const INSTRUMENT_NOT_LOADED = "Instrument file not loaded —";
 
 /** The load message's note on a structure carried from the previous fit. */
 function carriedNote(carried: number): string {

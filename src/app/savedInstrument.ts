@@ -11,8 +11,9 @@
  * the page says so and holds every fit until the user loads the file again.
  * Nothing is changed for them.
  *
- * Only a time-of-flight instrument from a classic GSAS `.prm` is checked: the
- * other readers are as they were, and their projects reopen as before. A
+ * Only a time-of-flight instrument from a classic GSAS `.prm` is checked. The
+ * other readers refuse such values too (THY-133), but a project made from one
+ * of their files is not checked and reopens as it was saved. A
  * project whose file gives more today than was saved (a profile, where an
  * earlier version read the calibration alone) is not held either: nothing it
  * holds is refused.

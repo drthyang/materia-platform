@@ -46,14 +46,17 @@ export function fileProfileCardNote(instrument: InstrumentParameters, bank: Inst
   return note ? { line: "Profile held", detail: `${note.line} ${note.detail}` } : null;
 }
 
+/** " Not read: …": a bank's values that are not numbers, at the end of the profile's line. */
+const notReadText = (e: InstrumentFileExtras | undefined): string => (e?.gsasNotRead?.length ? ` Not read: ${e.gsasNotRead.join("; ")}.` : "");
+
 export function fileProfileNote(instrument: InstrumentParameters, bank: InstrumentBank | null): CardNote | null {
   const file = tofFileProfileOf(instrument);
   if (!file) return null;
   const e = bank?.extras;
   if (file.lorentzForm === "fullprof") {
-    const unread = [...(e?.profileTable ? ["the tabulated profile"] : []), ...(e?.thermal ? ["the thermal branch"] : [])];
+    const unused = [...(e?.profileTable ? ["the tabulated profile"] : []), ...(e?.thermal ? ["the thermal branch"] : [])];
     return {
-      line: `Profile as the file gives it, held, by FullProf's NPROF 9 function: its Lorentzian part and alph0 are ${FULLPROF_UNCHECKED}, and it is not verified for Jana.${unread.length ? ` Not used: ${unread.join("; ")}.` : ""}`,
+      line: `Profile as the file gives it, held, by FullProf's NPROF 9 function: its Lorentzian part and alph0 are ${FULLPROF_UNCHECKED}, and it is not verified for Jana.${unused.length ? ` Not used: ${unused.join("; ")}.` : ""}${notReadText(e)}`,
       detail: [
         "Every profile term of the file is used as read, negative values included, with FullProf's functions of d (manual, NPROF 9): α = alph0 + alph1/d, β = beta0 + beta1/d⁴, σ² = Sig-2·d⁴ + Sig-1·d² + Sig-0, and the Lorentzian width γ = Gam-2·d² + Gam-1·d + Gam-0. The rows X, Y and Z are Gam-1, Gam-2 and Gam-0.",
         "The peak is FullProf's time-of-flight function as its documentation gives it: two back-to-back exponentials convolved with a pseudo-Voigt.",
@@ -64,13 +67,14 @@ export function fileProfileNote(instrument: InstrumentParameters, bank: Instrume
         ...(e?.profileTable ? ["The file's tabulated profile (its LIST_… lines) is not read."] : []),
         ...(e?.thermal ? [`${e.thermal} is not used: the page has one TOF-to-d relation, the file's epithermal line.`] : []),
         ...(e?.reading ? [`Calibration line: ${e.reading}.`] : []),
+        ...(e?.gsasNotRead?.length ? [prmNotReadSentence(e.gsasNotRead)] : []),
       ].join(" "),
     };
   }
   if (bank?.format === "prm" && e?.gsasFunction !== undefined) return prmProfileNote(e.gsasFunction, e);
-  const unread = e?.pdabc ? " Not used: the pdabc table." : "";
+  const unused = e?.pdabc ? " Not used: the pdabc table." : "";
   return {
-    line: `${GSAS2_HELD} ${GSAS2_SAMPLE_ROWS}${unread}`,
+    line: `${GSAS2_HELD} ${GSAS2_SAMPLE_ROWS}${unused}${notReadText(e)}`,
     detail: [
       "Every profile term of the file is used as read, negative values included, with GSAS-II's functions of d: α = alpha/d, β = beta-0 + beta-1/d⁴ + beta-q/d², σ² = sig-0 + sig-1·d² + sig-2·d⁴ + sig-q·d, and the Lorentzian width γ = X·d + Y·d² + Z (a negative γ counts as none).",
       "The peak is GSAS-II's time-of-flight function: two back-to-back exponentials convolved with a pseudo-Voigt.",
@@ -79,6 +83,7 @@ export function fileProfileNote(instrument: InstrumentParameters, bank: Instrume
       "The Gaussian microstrain row starts at 0. It and σ₁² widen every peak in proportion to d alike, so the two are never free together: freeing one holds the other.",
       "2-theta, fltPath and Azimuth are read and not used in the calculation.",
       ...(e?.pdabc ? ["The tabulated profile (pdabc) is not read."] : []),
+      ...(e?.gsasNotRead?.length ? [prmNotReadSentence(e.gsasNotRead)] : []),
     ].join(" "),
   };
 }
@@ -115,7 +120,7 @@ function prmProfileNote(fn: number, e: InstrumentFileExtras): CardNote {
   // Function 2 under the older PRCF header: GSAS-II's scripting reader takes three terms and warns (parsers/instrument.ts).
   const warned = e.gsasWarning;
   return {
-    line: `Profile as GSAS-II reads this GSAS file (function ${n}), held.${warned !== undefined ? ` ${prmWarningLine(warned)}` : ""} Sample rows start at GSAS-II's defaults for a new phase (Lorentzian microstrain ${GSAS2_NEW_PHASE_MUSTRAIN}, size ${GSAS2_NEW_PHASE_SIZE} µm), as GSAS-II starts them.${notUsed.length ? ` Not used: ${notUsed.join("; ")}.` : ""}${notRead.length ? ` Not read: ${notRead.join("; ")}.` : ""}`,
+    line: `Profile as GSAS-II reads this GSAS file (function ${n}), held.${warned !== undefined ? ` ${prmWarningLine(warned)}` : ""} Sample rows start at GSAS-II's defaults for a new phase (Lorentzian microstrain ${GSAS2_NEW_PHASE_MUSTRAIN}, size ${GSAS2_NEW_PHASE_SIZE} µm), as GSAS-II starts them.${notUsed.length ? ` Not used: ${notUsed.join("; ")}.` : ""}${notReadText(e)}`,
     detail: [
       warned !== undefined
         ? `The file is a classic GSAS instrument file; its TOF profile is GSAS profile function 2 (the Ikeda–Carpenter moderator function with a pseudo-Voigt), under the older PRCF header. The page takes from it exactly what GSAS-II's scripting reader (load_iprms) takes: alpha and sig-1 are both the file's alp-1, and beta-1 is 1 over the file's switch; beta-0 and sig-2 are 0. GSAS-II prints this warning as it reads them: "${warned}". The rows are therefore not a calibration of this bank's peak shape: ask the instrument scientist for a GSAS-II .instprm. They are evaluated as GSAS-II evaluates them: α = alpha/d, β = beta-1/d⁴, σ² = sig-1·d².`

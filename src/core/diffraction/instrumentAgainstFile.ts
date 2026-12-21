@@ -6,8 +6,9 @@
  * that (a saved project's, or ones handed to an export beside the file) can be
  * a calibration or a profile the reader would not give from it now.
  *
- * Only a time-of-flight instrument beside a classic GSAS `.prm` is checked:
- * the other readers are as they were. Values the file gives more than (a
+ * Only a time-of-flight instrument beside a classic GSAS `.prm` is checked. The
+ * other readers refuse such values too (THY-133), but values said to come from
+ * their files are not checked. Values the file gives more than (a
  * profile today, where only the calibration was taken) are not refused:
  * nothing they hold is.
  *
