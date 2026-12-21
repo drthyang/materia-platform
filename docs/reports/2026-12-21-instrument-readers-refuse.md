@@ -98,3 +98,7 @@ expectation changed.
 - A bank with neither difC nor a wavelength is passed over, as before.
 - X, Y, Z of a constant-wavelength `.irf` are not used, as before, and the card
   does not say so.
+
+## Checks
+
+`npm run lint` and `npm run build` are clean. `npm test`: 514 files passed, 42 skipped; 4937 tests passed, 404 skipped; 0 failed.
