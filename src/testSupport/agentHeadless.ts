@@ -40,7 +40,7 @@ import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import {
   liveStateOf, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, withAdpModel as withScAdpModel, withExtinctionModel,
   withFit, withFixed as withScFixed, withHand, withMerged, withOmitted, withOutlierFilter, withParameterTies as withScParameterTies, withRadiation,
-  withReset as withScReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting, type SingleCrystalCompute, type SingleCrystalPageModel,
+  nothingToFit, withReset as withScReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting, type SingleCrystalCompute, type SingleCrystalPageModel,
 } from "@/app/singleCrystalPage";
 
 /**
@@ -564,11 +564,15 @@ export function singleCrystalPort(start: StructureModel, loaded: SingleCrystalDa
     },
     refine: async () => {
       calls.push("refine");
+      const nothing = nothingToFit(m);
+      if (nothing) return `failed: ${nothing}`;
       m = withFit(m, await singleCrystalFit(client, m));
       return null;
     },
     thorough: async () => {
       calls.push("thorough");
+      const nothing = nothingToFit(m);
+      if (nothing) return `failed: ${nothing}`;
       m = withThorough(m, await singleCrystalThorough(client, m));
       return null;
     },
