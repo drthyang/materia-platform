@@ -17,7 +17,7 @@
  * relative weight. Without one the magnetic part is on the nuclear scale.
  *
  * Symbols → code (`magneticTotal`): k `applied.scale`; k_b `batch[i]`; w_m
- * `domains[m]`; R_m·h `indices[m]`; |F_M⊥|² `fm(…).squared` (fm²).
+ * `fractions[m]`; R_m·h `domains[m].at`; |F_M⊥|² `fm(…).squared` (fm²).
  */
 
 import type { StructureModel } from "@/core/crystal/types";
@@ -28,7 +28,7 @@ import type { ParameterBinding, RefinementOptions, RefinementParameter, Refineme
 import type { RefinementProblem } from "@/core/refinement/engine";
 import { magneticStructureFactorEvaluator } from "@/core/magnetic/structureFactor";
 import { resolvePropagation } from "@/core/magnetic/refinableK";
-import { buildSingleCrystalRefinementProblem, nuclearIntensities, refineReweighted, withFitWeights, type ScIntensityState } from "@/core/workflow/singleCrystalRefinement";
+import { buildSingleCrystalRefinementProblem, domainIndices, nuclearIntensities, refineReweighted, scatters, withFitWeights, type ScIntensityState } from "@/core/workflow/singleCrystalRefinement";
 
 /**
  * Apply moment-mode / momentX/Y/Z parameter values onto a magnetic model's
@@ -123,21 +123,17 @@ function magneticParts(magnetic: MagneticModel, dataset: SingleCrystalDataset, b
   // (the nuclear lattice scatters only at integer H), so what the nuclear
   // calculation returns there is not one.
   const satellite = hkl.map(([h, k, l]) => isSatelliteIndex(h, k, l));
-  const indices = [hkl, ...(dataset.twinLaws ?? []).map(({ matrix: R }) => hkl.map(([h, k, l]): Vec3 => [
-    R[0][0] * h + R[0][1] * k + R[0][2] * l,
-    R[1][0] * h + R[1][1] * k + R[1][2] * l,
-    R[2][0] * h + R[2][1] * k + R[2][2] * l,
-  ]))];
+  const domains = [dataset.reflections, ...(dataset.twinLaws ?? []).map((law) => domainIndices(law, dataset.reflections))].map((at) => ({ at, has: scatters(at, dataset.reflections) }));
   const ownScale = bindings.filter((b) => b.kind === "magneticScale").map((b) => b.parameterId);
-  return ({ nuclear, applied, values, batch, domains }) => {
+  return ({ nuclear, applied, values, batch, domains: fractions }) => {
     // The magnetic atoms where, and as large, as the nuclear part has them.
     const fm = magneticStructureFactorEvaluator(applied.model, applyMagneticMoments(magnetic, bindings, values));
     const scale = ownScale.some((id) => values[id] !== undefined) ? applied.magneticScale : applied.scale;
     const iM = new Float64Array(hkl.length);
-    indices.forEach((list, m) => {
-      const w = domains[m]!;
+    domains.forEach(({ at, has }, m) => {
+      const w = fractions[m]!;
       if (w === 0) return;
-      list.forEach(([h, k, l], i) => { iM[i]! += scale * batch[i]! * w * fm(h, k, l).squared; });
+      at.forEach(({ h, k, l }, i) => { if (has[i]) iM[i]! += scale * batch[i]! * w * fm(h, k, l).squared; });
     });
     return { nuclear: nuclear.map((v, i) => (satellite[i] ? 0 : v)), magnetic: iM };
   };
