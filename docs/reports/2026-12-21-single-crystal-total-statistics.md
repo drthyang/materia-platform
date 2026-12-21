@@ -86,6 +86,25 @@ panel's starting scale, over the nuclear file; and the Flack x, which is for X-r
 - **Two GooF values** stand in the report and on the page under a weighting scheme:
   the refinement's, by the scheme, and the verdict's, by 1/σ². Each is named now.
 
+## Review round 2: the notices
+
+Four said something untrue. No fit, filter or statistic moves: 72 pages (six filter
+settings, with and without a magnetic model and satellites), each with its
+reflections, statistics, fit and moments fit, are bit for bit as before.
+
+- **A σ limit of 0** switches the σ cut off. The Agent's card counted by it and said
+  "There is no reflection to fit". It counts as the page does, and every place that
+  names the filter's limits says "with no σ cut", not "0σ".
+- **The satellites' warning** said that the moments "cannot move". They can, to wrong
+  values: it says how many satellites are left to fit them.
+- **Refine moments' note** called reflections cut for their extinction misfits. Each
+  reason has its own count.
+- **"Every reflection fitted"** with the filter off, where omissions by hand or the
+  resolution range still apply: it gives the number.
+
+Refine moments with nothing to fit says so beside its button, and no longer meets the
+engine's own error.
+
 ## Refine moments twice: measured, not built
 
 The owner chose "fit twice when the filter is on": every reflection first, the σ cut
@@ -146,7 +165,7 @@ nuclear. Separate factors for the satellites, as Jana prints, are not here.
 
 ## Evidence
 
-- `src/app/magneticStatistics.test.ts` (20 tests; of the first 12, 11 fail before the change, and 7 of the 8 added in review fail before that round). The
+- `src/app/magneticStatistics.test.ts` (23 tests; of the first 12, 11 fail before the change, and 7 of the 8 added in review fail before that round). The
   intensities come from `testSupport/modulatedCrystal.ts`, which has no code of the
   engine; R1, wR2 and GooF are summed in the test from the plotted Fo² and Fc², to
   12 digits, for k = 0, satellites, extinction, a twin, batches and a weighting
@@ -173,4 +192,4 @@ the Agent the joint fit's R1, wR2 and GooF.
 ## Checks
 
 `npm run lint` and `npm run build` are clean. `npm test`, with #270 and
-#271 merged in: 524 files passed, 42 skipped; 5108 tests passed, 404 skipped; 0 failed.
+#271 merged in: 524 files passed, 42 skipped; 5111 tests passed, 404 skipped; 0 failed.

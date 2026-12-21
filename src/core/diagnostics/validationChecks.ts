@@ -223,7 +223,7 @@ export interface SingleCrystalCheckInput {
   /** X-ray data (the Flack parameter matters for a non-centrosymmetric group). */
   readonly xray?: boolean;
   /** Reflections left out by the σ filter (SHELX OMIT-style), when it is on. */
-  readonly omitted?: { readonly count: number; readonly cutoff: number } | undefined;
+  readonly omitted?: { readonly count: number; readonly rule: string } | undefined;
 }
 
 /** The single-crystal verdict, most important first. */
@@ -237,7 +237,7 @@ export function singleCrystalChecks(input: SingleCrystalCheckInput): ValidationV
   if (input.omitted && input.omitted.count > 0) {
     checks.push({
       id: "omitted", status: "note",
-      title: `${input.omitted.count} reflection${input.omitted.count === 1 ? "" : "s"} omitted (|Δ|/σ > ${input.omitted.cutoff})`,
+      title: `${input.omitted.count} reflection${input.omitted.count === 1 ? "" : "s"} omitted (${input.omitted.rule})`,
       detail: "the checks here exclude them; omit only genuine outliers (beamstop, overlap) — a systematic error such as extinction should be modelled, not filtered",
     });
   }

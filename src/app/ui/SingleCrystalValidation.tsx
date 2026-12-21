@@ -64,7 +64,7 @@ export interface SingleCrystalValidationProps {
   /** The refinement has a weighting scheme: the header's GooF is by it, the verdict's by 1/σ². */
   readonly schemeInUse?: boolean;
   /** Reflections currently omitted by that control, flagged in the strip. */
-  readonly omitted?: { readonly count: number; readonly cutoff: number } | undefined;
+  readonly omitted?: { readonly count: number; readonly rule: string } | undefined;
 }
 
 const pct = (v: number, digits = 2): string => (Number.isFinite(v) ? `${(100 * v).toFixed(digits)}%` : "—");
@@ -116,7 +116,7 @@ export function SingleCrystalValidationView(props: SingleCrystalValidationProps)
         <Metric value={`${st.observations} → ${st.unique}`} label={`obs → unique · ×${st.redundancy.toFixed(2)}`} />
         <Metric value={Number.isFinite(v.dMin) ? `${v.dMin.toFixed(3)} Å` : "—"} label={`d_min · ${v.sinThetaOverLambdaMax.toFixed(2)} Å⁻¹`} />
         {props.omitted && props.omitted.count > 0 ? (
-          <Metric value={String(props.omitted.count)} label={`omitted · |Δ|/σ > ${props.omitted.cutoff}`} tone="note" title="Reflections rejected by the σ filter (Outliers panel); every number here is computed without them" />
+          <Metric value={String(props.omitted.count)} label={`omitted · ${props.omitted.rule}`} tone="note" title="Reflections rejected by the filter (Outliers panel); every number here is computed without them" />
         ) : null}
         <span style={{ alignSelf: "center" }}><InfoBadge text={DATA_INFO} width={300} align="right" /></span>
       </MetricStrip>

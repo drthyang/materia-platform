@@ -49,6 +49,7 @@ import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
 import { ParameterPanel } from "@/app/ui/ParameterPanel";
 import { SummaryCards, type SummaryCardData } from "@/app/ui/SummaryCards";
 import type { CifRefinementMeta } from "@/core/export/cif";
+import { filterRuleText } from "@/core/diagnostics/filterWarning";
 import { batchesNotInInt, writeFullProfInt } from "@/core/export/fullprofInt";
 import { magneticIonCandidates } from "@/core/magnetic/magneticIons";
 import { mergeToMagneticSupercell, type ModulatedIon } from "@/core/magnetic/magneticSupercell";
@@ -792,7 +793,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
               selected={selected}
               onSelect={setSelected}
               outlierFilter={outlierFilter}
-              omitted={filterOn ? { count: excluded, cutoff: cutoffSigma } : undefined}
+              omitted={filterOn ? { count: excluded, rule: filterRuleText(model.filter) } : undefined}
               schemeInUse={weighting !== null}
             />
           ) : (<>

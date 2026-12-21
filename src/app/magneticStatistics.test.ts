@@ -204,29 +204,36 @@ describe("a filter that cuts too much says so", () => {
     const none = filtered(withScale(page, 40), 2);
     const n = page.dataset.reflections.length;
     expect(pageView(none).activeDataset.reflections).toHaveLength(0);
-    const said = `There is no reflection to fit: the filter leaves out all ${n}. Switch it off or raise its limit, and check the scale.`;
+    const said = `There is no reflection to fit: the filter leaves out all ${n}. Switch it off or loosen its limits, and check the model and its scale.`;
     expect(nothingToFit(none)).toBe(said);
     expect(filterWarning(none)).toBe(said);
     expect(nothingToFit(page)).toBeNull();
     const client = new ComputeClient();
     await expect(singleCrystalFit(client, none)).rejects.toThrow(said);
     await expect(singleCrystalThorough(client, none)).rejects.toThrow(said);
+    // Refine moments too, where the cut on extinction leaves it nothing.
+    const { bare } = pageOf(ZERO, 1, { extinction: 5000 });
+    const extinguished = withOutlierFilter(bare, { on: true, cutoffSigma: 0, minExtinction: 1 });
+    expect(pageView(extinguished).activeDataset.reflections).toHaveLength(0);
+    expect(momentFitNote(extinguished)).toMatch(/^There is no reflection to fit: /);
+    const build = buildMagneticModel(structure, [0, 0, 0], ["Mn1"], structure.spaceGroup.operations, { moment: 1 });
+    await expect(momentFit(client, extinguished, build.magnetic, build.params, build.bindings, { restarts: 0 })).rejects.toThrow(/^There is no reflection to fit: the filter leaves out all \d+\./);
     // The page's own Refine resolves to the sentence, and leaves the page as it was.
     const { port } = singleCrystalPort(structure, page.dataset);
     port.setOutlierFilter({ on: true, cutoffSigma: 0.0001 });
     const { ex } = executor(fakeHost(port).host, "auto");
     const before = port.state().parameters;
-    expect(await port.refine()).toBe(`failed: There is no reflection to fit: the filter leaves out all ${n}. Switch it off or raise its limit, and check the scale.`);
+    expect(await port.refine()).toBe(`failed: There is no reflection to fit: the filter leaves out all ${n}. Switch it off or loosen its limits, and check the model and its scale.`);
     expect(port.state().parameters).toEqual(before);
     expect((await ex.run("get_state", {})).text).toContain("There is no reflection to fit");
   });
 
-  it("the satellites, from a start at twice the moment: 'they cannot move'; none at the truth", () => {
+  it("the satellites, from a start at twice the moment: how many are left; nothing at the truth", () => {
     const { page: twice } = pageOf(HALF, 1, {}, 6);
     const satellites = twice.dataset.reflections.filter((r) => !Number.isInteger(r.l)).length;
     const cut = satellites - pageView(filtered(twice)).activeDataset.reflections.filter((r) => !Number.isInteger(r.l)).length;
     expect(cut).toBeGreaterThan(satellites / 2);
-    expect(filterWarning(filtered(twice))).toBe(`The filter leaves out ${cut} of ${satellites} satellites against the model as it is. The moments show in them: with moments far from the right ones the filter removes the evidence, and they cannot move. Refine with the filter off first.`);
+    expect(filterWarning(filtered(twice))).toBe(`The filter leaves out ${cut} of ${satellites} satellites against the model as it is, so ${satellites - cut === 0 ? "none is" : `${satellites - cut} ${satellites - cut === 1 ? "is" : "are"}`} left to fit the moments. With moments far from the right ones it cuts the reflections they show in, and the fit can end at wrong moments. Refine with the filter off first.`);
     expect(filterWarning(twice)).toBeNull();
     expect(filterWarning(filtered(pageOf(HALF, 1).page))).toBeNull();
   });
@@ -245,9 +252,59 @@ describe("what the page, the CIF and the report say", () => {
     const { bare } = pageOf(ZERO, 5);
     const m = filtered(bare);
     const [cut, all] = [pageView(m).excluded, bare.dataset.reflections.length];
-    expect(momentFitNote(m)).toBe(`Refine moments and the ranking of the groups fit ${all} reflections. The refinement page's filter leaves out ${cut} of them for their misfit; that cut is not applied here, because it judges by the model without the moments being fitted. A bad measurement among them counts here.`);
+    expect(momentFitNote(m)).toBe(`Refine moments and the ranking of the groups fit ${all} reflections. Among them are ${cut} that the refinement page's filter leaves out for their misfit: it judges by the model without the moments being fitted, so that cut is not applied here, and a bad measurement among them counts.`);
     expect(momentFitNote(bare)).toBeNull();
-    expect(liveStateOf(m, { busy: false }).outlierFilter.momentsFit).toBe(all);
+    expect(liveStateOf(m, { busy: false }).outlierFilter.moments).toEqual({ fitted: all, misfit: cut, satellites: 0 });
+  });
+
+  it("reflections cut for their extinction are not called misfits, here or there", () => {
+    // Strong extinction, no magnetic model yet: the cut on y takes strong nuclear reflections, and satellites by a factor they do not have.
+    const { bare } = pageOf(HALF, 1, { extinction: 60 });
+    const y = withOutlierFilter(bare, { on: true, cutoffSigma: 0, minExtinction: 0.8 });
+    const satellite = (r: { l: number }): boolean => !Number.isInteger(r.l);
+    const cut = pageView(y).keptDataset.reflections.filter((r) => !pageView(y).activeDataset.reflections.includes(r));
+    const [ofSatellites, ofNuclear] = [cut.filter(satellite).length, cut.filter((r) => !satellite(r)).length];
+    expect(ofSatellites).toBeGreaterThan(0);
+    expect(ofNuclear).toBeGreaterThan(0);
+    const n = bare.dataset.reflections.length - ofNuclear;
+    expect(momentFitNote(y)).toBe(`Refine moments and the ranking of the groups fit ${n} reflections. Among them are ${ofSatellites} satellites that the refinement page's filter leaves out by an extinction factor, which a satellite does not have. ${ofNuclear} are left out here too, for their extinction.`);
+    expect(liveStateOf(y, { busy: false }).outlierFilter.moments).toEqual({ fitted: n, misfit: 0, satellites: ofSatellites });
+    // Both cuts: each with its own count.
+    const both = withOutlierFilter(y, { cutoffSigma: 6 });
+    const note = momentFitNote(both)!;
+    const misfit = liveStateOf(both, { busy: false }).outlierFilter.moments!.misfit;
+    expect(misfit).toBeGreaterThan(0);
+    expect(note).toContain(`${misfit} that the refinement page's filter leaves out for their misfit`);
+    expect(note).toContain(`${ofNuclear} are left out here too, for their extinction.`);
+  });
+
+  it("a σ limit of 0 switches the σ cut off, on the Agent's card too: nothing cut, nothing claimed", async () => {
+    const { page } = pageOf(HALF, 1);
+    const { port } = singleCrystalPort(structure, page.dataset);
+    port.setOutlierFilter({ cutoffSigma: 0 });
+    const seen: string[] = [];
+    const { ex } = executor(fakeHost(port).host, (entry) => { seen.push(entry.preview ?? ""); return true; });
+    const out = (await ex.run("set_outlier_filter", { on: true })).text;
+    expect(port.state().outlierFilter.excluded).toBe(0);
+    expect(seen).toEqual(["Outlier filter on with no σ cut: leaves out 0 reflections against the current model"]);
+    expect(out).not.toMatch(/no reflection to fit|leaves out all/);
+    expect((await ex.run("get_state", {})).text).toContain("on with no σ cut: 0 reflections left out");
+    expect(JSON.stringify(port.reportInput!())).not.toMatch(/σ > 0\b/);
+  });
+
+  it("the filter off: every reflection, or as many as the omissions and the range leave", async () => {
+    const { page } = pageOf(HALF, 1);
+    const n = page.dataset.reflections.length;
+    const { port } = singleCrystalPort(structure, page.dataset);
+    const seen: string[] = [];
+    const { ex } = executor(fakeHost(port).host, (entry) => { seen.push(entry.preview ?? ""); return true; });
+    port.setOutlierFilter({ on: true });
+    await ex.run("set_outlier_filter", { on: false });
+    const first = page.dataset.reflections[0]!;
+    port.setOmitted([{ h: first.h, k: first.k, l: first.l, reason: "test" }]);
+    port.setOutlierFilter({ on: true });
+    await ex.run("set_outlier_filter", { on: false });
+    expect(seen).toEqual(["Outlier filter off: every reflection fitted", `Outlier filter off: ${n - 1} of ${n} reflections fitted; the omissions by hand and the resolution range still apply`]);
   });
 
   it("the CIF says its statistics include a magnetic model that is not in it", () => {
