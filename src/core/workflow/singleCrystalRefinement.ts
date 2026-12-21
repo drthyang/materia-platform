@@ -404,13 +404,25 @@ export interface ScPlans {
   readonly scatters: readonly (readonly boolean[])[];
 }
 
-/** One twin domain's indices of every reflection, h′ = R·h. */
-export function domainIndices({ matrix: R }: TwinLaw, reflections: readonly Pick<SingleCrystalReflection, "h" | "k" | "l">[]): { readonly h: number; readonly k: number; readonly l: number }[] {
-  return reflections.map((r) => ({
-    h: R[0][0] * r.h + R[0][1] * r.k + R[0][2] * r.l,
-    k: R[1][0] * r.h + R[1][1] * r.k + R[1][2] * r.l,
-    l: R[2][0] * r.h + R[2][1] * r.k + R[2][2] * r.l,
-  }));
+type Indices = Pick<SingleCrystalReflection, "h" | "k" | "l">;
+
+/**
+ * Whether these are a lattice point's indices, to the round-off of a law in a
+ * supercell (10⁻¹³ or so). No looser: where a law mixes axes of 11 and 12 cells
+ * a point between the nodes is 1/132 from one.
+ */
+const onLattice = (r: Indices): boolean => [r.h, r.k, r.l].every((x) => Math.abs(x - Math.round(x)) < 1e-6);
+
+/** One twin domain's indices of every reflection, h′ = R·h; a lattice point's as the integers they are (D·R·D⁻¹·h gives 14.999999999999998, which the plan's integer arrays would cut to 14). */
+export function domainIndices({ matrix: R }: TwinLaw, reflections: readonly Indices[]): Indices[] {
+  return reflections.map((r) => {
+    const at = {
+      h: R[0][0] * r.h + R[0][1] * r.k + R[0][2] * r.l,
+      k: R[1][0] * r.h + R[1][1] * r.k + R[1][2] * r.l,
+      l: R[2][0] * r.h + R[2][1] * r.k + R[2][2] * r.l,
+    };
+    return onLattice(at) ? { h: Math.round(at.h), k: Math.round(at.k), l: Math.round(at.l) } : at;
+  });
 }
 
 /**
@@ -422,9 +434,8 @@ export function domainIndices({ matrix: R }: TwinLaw, reflections: readonly Pick
  * nothing. A reflection that has fractional indices itself (a satellite in the
  * base cell) is its caller's to judge.
  */
-export function scatters(indices: readonly { readonly h: number; readonly k: number; readonly l: number }[], reflections: readonly Pick<SingleCrystalReflection, "h" | "k" | "l">[]): boolean[] {
-  const whole = (r: { readonly h: number; readonly k: number; readonly l: number }): boolean => [r.h, r.k, r.l].every((x) => Math.abs(x - Math.round(x)) < 0.01);
-  return indices.map((at, i) => whole(at) || !whole(reflections[i]!));
+export function scatters(indices: readonly Indices[], reflections: readonly Indices[]): boolean[] {
+  return indices.map((at, i) => onLattice(at) || !onLattice(reflections[i]!));
 }
 
 export function scPlans(structure: StructureModel, dataset: SingleCrystalDataset): ScPlans {

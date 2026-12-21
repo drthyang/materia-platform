@@ -478,8 +478,8 @@ release fixes bugs.
 - **The supercell panel's moments with extinction, a twin, batch scales or
   anisotropic displacements.** The panel refined with one scale and left out
   the page's extinction, twin fractions, batch scales and weighting scheme, so
-  the moments took them up: an invented 3 µB came out 3.32 with extinction
-  x = 1 and 6.75 with all of them. It now fits the page's nuclear model as
+  the moments took them up: an invented 3 µB came out 3.33 with extinction
+  x = 1 and 6.83 with all of them. It now fits the page's nuclear model as
   refined, held, carried over to the magnetic supercell.
   - An anisotropic displacement is turned with each symmetry image. It was
     copied, so the supercell's intensities were not the crystal's.

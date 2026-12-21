@@ -20,7 +20,7 @@ const T = 120_000;
 const TRUTH = 3;
 const SCALE = 4;
 const TWIN: M3 = [[0, 1, 0], [1, 0, 0], [0, 0, -1]];
-const crystal: ModulatedCrystal = {
+const P3: ModulatedCrystal = {
   cell: [6.1, 6.1, 7.4, 90, 90, 120], wavelength: 1.1, k: [0, 0, 0.5], moment: { amplitude: TRUTH, direction: [1, 0.4, 0], phase: 0 },
   operations: [{ xyz: "x,y,z", R: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], t: [0, 0, 0] }, { xyz: "-y,x-y,z", R: [[0, -1, 0], [1, -1, 0], [0, 0, 1]], t: [0, 0, 0] }, { xyz: "-x+y,-x,z", R: [[-1, 1, 0], [-1, 0, 0], [0, 0, 1]], t: [0, 0, 0] }],
   atoms: [
@@ -30,14 +30,14 @@ const crystal: ModulatedCrystal = {
 };
 const structure: StructureModel = {
   id: "s", name: "s", cell: { a: 6.1, b: 6.1, c: 7.4, alpha: 90, beta: 90, gamma: 120 },
-  spaceGroup: { hermannMauguin: "P 3", operations: crystal.operations.map((o) => parseSymmetryOperation(o.xyz)) },
-  sites: crystal.atoms.map((a) => ({ label: a.label, element: a.element, oxidationState: a.element === "Mn" ? 2 : -2, position: [...a.x] as [number, number, number], occupancy: 1, adp: { kind: "anisotropic" as const, uAniso: a.u } })),
+  spaceGroup: { hermannMauguin: "P 3", operations: P3.operations.map((o) => parseSymmetryOperation(o.xyz)) },
+  sites: P3.atoms.map((a) => ({ label: a.label, element: a.element, oxidationState: a.element === "Mn" ? 2 : -2, position: [...a.x] as [number, number, number], occupancy: 1, adp: { kind: "anisotropic" as const, uAniso: a.u } })),
 };
 const hypothesis: SupercellHypothesis = { k: [0, 0, 0.5], ions: [{ site: "Mn1", direction: [1, 0.4, 0], phase: 0 }], moment: 1, restarts: 1, seed: 1 };
 
 interface Terms { readonly extinction?: number; readonly twin?: number; readonly batch?: number; readonly weighting?: { readonly a: number; readonly b: number } }
 /** The page as a refinement left it, at the truth, and the satellites; with `seed`, Gaussian noise of σ. */
-function measured(o: Terms, seed?: number): { page: SingleCrystalPageModel; satellites: SingleCrystalDataset } {
+function measured(o: Terms, seed?: number, crystal: ModulatedCrystal = P3): { page: SingleCrystalPageModel; satellites: SingleCrystalDataset } {
   const random = mulberry32(seed ?? 1);
   const noise = (): number => (seed === undefined ? 0 : Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random()));
   const terms = { scale: SCALE, ...(o.extinction ? { extinction: o.extinction } : {}), ...(o.twin ? { twin: { R: TWIN, fraction: o.twin } } : {}) };
@@ -62,7 +62,7 @@ const withoutTerms = ({ page, satellites }: ReturnType<typeof measured>): Return
   page: { ...withWeighting(withTwinLaws(page, []), null), params: withTwinLaws(page, []).params.map((p) => (p.kind === "extinction" ? { ...p, value: 0 } : p.kind === "batchScale" ? { ...p, value: 1 } : p)) }, satellites,
 });
 const client = new ComputeClient();
-const run = async ({ page, satellites }: ReturnType<typeof measured>): ReturnType<typeof supercellMoments> => supercellMoments(client, page, satellites, hypothesis);
+const run = async ({ page, satellites }: ReturnType<typeof measured>, asked = hypothesis): ReturnType<typeof supercellMoments> => supercellMoments(client, page, satellites, asked);
 
 describe("Refine magnetic supercell", () => {
   const CASES: readonly (readonly [string, Terms])[] = [
@@ -101,6 +101,19 @@ describe("Refine magnetic supercell", () => {
     expect(rms).toBeGreaterThan(0.7);
     expect(rms).toBeLessThan(1.35);
     expect(Math.abs(pulls.reduce((t, p) => t + p, 0) / pulls.length)).toBeLessThan(0.5);
+  }, T);
+
+  it("a crystal in more than one part: a twin that turns k away is right on the page, low when it is not; k-domains read low", async () => {
+    // k = (¼, 0, 0): the twin's own satellites are elsewhere, and 65 % of the crystal gives these.
+    const quarter: ModulatedCrystal = { ...P3, k: [0.25, 0, 0], moment: { amplitude: TRUTH, direction: [0, 0, 1], phase: Math.PI / 4 } };
+    const asked: SupercellHypothesis = { ...hypothesis, k: [0.25, 0, 0], ions: [{ site: "Mn1", direction: [0, 0, 1], phase: Math.PI / 4 }] };
+    const twinned = measured({ twin: 0.35 }, undefined, quarter);
+    expect((await run(twinned, asked)).amplitudes[0]!.amp).toBeCloseTo(TRUTH, 4);
+    expect((await run(withoutTerms(twinned), asked)).amplitudes[0]!.amp).toBeLessThan(0.9 * TRUTH);
+    // Three k-domains of equal volume, as the three-fold axis allows: each satellite from a third of the crystal, 3·√⅓ µB.
+    const whole = measured({}, undefined, quarter);
+    const domains = { ...whole, satellites: { ...whole.satellites, reflections: whole.satellites.reflections.map((r) => ({ ...r, iObs: r.iObs / 3 })) } };
+    expect((await run(domains, asked)).amplitudes[0]!.amp).toBeCloseTo(TRUTH / Math.sqrt(3), 4);
   }, T);
 
   it("leaves the page as it was", async () => {

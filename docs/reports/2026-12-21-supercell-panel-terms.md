@@ -11,13 +11,16 @@ up, and nothing said so. An invented trigonal crystal, 3 µB, no noise:
 
 | In the data, and on the page | Before | wR | Now |
 | --- | --- | --- | --- |
-| a scale alone | 3.000 µB | 0.0 % | 3.000 µB |
-| extinction (SHELXL x = 1) | 3.319 | 13.6 % | 3.000 |
-| extinction x = 3 | 3.792 | 22.4 % | 3.000 |
-| extinction x = 30 | 6.158 | 33.5 % | 3.000 |
-| a twin fraction of 0.35 | 2.944 | 26.8 % | 3.000 |
-| the satellites in a batch of scale 1.4 | 3.327 | 14.2 % | 3.000 |
-| all three (x = 30) | 6.747 | 43.1 % | 3.000 |
+| a scale alone | 3.001 µB | 8.1 % | 3.000 µB |
+| extinction (SHELXL x = 1) | 3.329 | 16.4 % | 3.000 |
+| extinction x = 3 | 3.811 | 24.5 % | 3.000 |
+| extinction x = 30 | 6.202 | 34.8 % | 3.000 |
+| a twin fraction of 0.35 | 2.964 | 27.8 % | 3.000 |
+| the satellites in a batch of scale 1.4 | 3.325 | 16.5 % | 3.000 |
+| all three (x = 30) | 6.831 | 43.8 % | 3.000 |
+
+"Before" is the old panel's own steps on this crystal, whose displacements are
+anisotropic: hence 8.1 % with a scale alone (the next item).
 
 Two more errors were in the supercell itself:
 
@@ -55,6 +58,24 @@ the nuclear reflections decided them on the page. The scale and the moments
 refine. Under a weighting scheme the best start is refined again with the
 weights of its own Fc², as the page's Refine does.
 
+A lattice point's indices are kept as the integers they are: D·R·D⁻¹·h gives
+14.999999999999998 for 15, and the structure-factor plan would cut it to 14.
+
+## Review round 1
+
+- **A twin's index was cut, not rounded** (both reviewers). k = (1/3, 1/11, 0),
+  the twin (k, h, −l) at 0.35, one Mn: (0 5 0) had 9.0434 where 13.9129 is right.
+  `domainIndices` now gives whole indices. What counts as whole is within 10⁻⁶;
+  it was 0.01, and a law whose row takes two other axes, of 11 and 12 cells, puts
+  a point 1/132 from a node. `twinIndices.test.ts` holds three laws over all pairs
+  of multiplicities up to 12 to integer arithmetic, and two to intensities worked
+  out by hand.
+- The table's "Before" had the anisotropic displacements already turned.
+- **One k-domain is assumed**, now said beside the panel's result. Three equal
+  k-domains read 3·√⅓ = 1.73 µB for 3. A twin on the page is not such a case, also
+  where it turns k away: the fit gives each satellite its own domain's share, and
+  the moment is 3.000.
+
 ## Decided here
 
 - **Batches.** A satellite in batch 2 takes the nuclear file's batch 2: the two
@@ -72,7 +93,7 @@ weights of its own Fc², as the page's Refine does.
   all together, to 10⁻⁹ of the strongest. For all five extinction models the
   supercell's nuclear intensities are the base cell's fit's, and so are the
   weights. Each of the seven rules above, broken on purpose, fails tests.
-- `supercellMoments.test.ts` (9 tests): the table above, through the page. With
+- `supercellMoments.test.ts` (10 tests): the table above, through the page. With
   noise, every term on and a weighting scheme, the moment is off by its esd: rms
   pull 1.09 over 100 seeds, 1.01 without the scheme.
 - **Isotropic fits with none of these terms are bit for bit as before**: 40
@@ -89,6 +110,7 @@ weights of its own Fc², as the page's Refine does.
 - `merge_magnetic_supercell` (MCP) gives reflections alone; a caller carries the
   other terms over.
 - The populations of the k-domains (the star of k) are not modelled.
+- A starting amplitude of 0 stays at 0.
 
 ## Checks
 

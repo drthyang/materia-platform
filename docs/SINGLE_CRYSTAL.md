@@ -321,8 +321,11 @@ Both paths then apply parameters with
 - `merge_magnetic_supercell` (MCP) gives the merged reflections alone: a caller's
   extinction, twin laws and weighting scheme have to be carried over by hand
   (the rules are above).
-- The N² rule is tested on nuclear intensities only, and the panel's real-data
-  run is a smoke test, not a check of moment accuracy.
+- **One k-domain is assumed.** With several (the arms of the star of k, each in
+  part of the crystal), or with a twin that is not on the page, each satellite
+  comes from part of the crystal and the moment reads low: by √⅓ for three equal
+  domains. A twin on the page is accounted for, also one that turns k away.
+- The panel's real-data run is a smoke test, not a check of moment accuracy.
 
 **Not yet**
 - The merge for an incommensurate or non-axis-diagonal k; mCIF export from this

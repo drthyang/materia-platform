@@ -952,7 +952,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
                   </div>
                   <span style={{ fontSize: fz.micro, color: color.faint }}>
                     Refined value is the modulation <em>amplitude</em>; the per-site moment is amp·cos(2πk·L+φ) — for the
-                    equal-moment φ = π/4 pattern that is amp/√2.
+                    equal-moment φ = π/4 pattern that is amp/√2. One k-domain is assumed: with several, or with a twin that
+                    is not on this page, each satellite comes from part of the crystal and the moment reads low.
                   </span>
                   {modResult.degeneracies.length > 0 && (
                     <div style={{ fontSize: fz.small, color: color.noteInk }}>
