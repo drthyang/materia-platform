@@ -176,13 +176,19 @@ describe("the esd beside a tied row", () => {
     vi.setConfig({ testTimeout: T });
     const m = await fitted(withParameterTies(withFixed(loaded(), [{ id: "B_Mn1", fixed: false }]), { equal: ["B_Mn1", "B_O1"] }));
     const reset = vi.fn();
-    const plan = (parameters?: string[]) => resetPlan({ ...(parameters ? { parameters } : {}) }, { parameters: m.params } as never, { reset } as never) as { noOp?: string; preview?: string };
+    const plan = (parameters?: string[]) => resetPlan({ ...(parameters ? { parameters } : {}) }, { parameters: m.params, result: m.result } as never, { reset } as never) as { noOp?: string; preview?: string };
     expect(plan(["B_O1"])).toEqual({ noOp: "B_O1 is tied (= B_Mn1) and has the value its tie gives: reset what it follows, or release the tie first. Nothing is changed, and the last fit stays" });
     expect(plan(["B_*"]).preview).toMatch(/^Reset B_Mn1.* to the starting value; B_O1 is tied \(= B_Mn1\) and follows$/);
     expect(plan(["B_Mn1"]).preview).toBe("Reset B_Mn1 to the starting value");
     expect(plan().preview).toBe("Reset every parameter to its starting value");
     expect(plan(["occ_O2"])).toEqual({ noOp: "occ_O2 is at its starting value already. Nothing is changed, and the last fit stays" });
     expect(reset).not.toHaveBeenCalled();
+    // Without a fit none is named; a tie of the model's own cannot be released, so that is not offered.
+    const say = (parameters: string[], rows: readonly RefinementParameter[]) => (resetPlan({ parameters }, { parameters: rows, result: null } as never, { reset } as never) as { noOp?: string }).noOp;
+    expect(say(["B_O1"], m.params)).toBe("B_O1 is tied (= B_Mn1) and has the value its tie gives: reset what it follows, or release the tie first. Nothing is changed");
+    const site = m.params.map((p) => (p.id === "occ_O3" ? { ...p, fixed: true, expression: "= 1 - occ_O2" } : p));
+    expect(say(["occ_O3"], site)).toBe("occ_O3 is tied (= 1 - occ_O2) and has the value its tie gives: reset what it follows. Nothing is changed");
+    expect(say(["occ_O3", "B_O1"], site)).toBe("B_O1 is tied (= B_Mn1), occ_O3 is tied (= 1 - occ_O2) and have the values their ties give: reset what they follow, or release B_O1 first. Nothing is changed");
     // The page's own function agrees.
     expect(withReset(m, ["B_O1"])).toBe(m);
   });

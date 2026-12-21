@@ -68,9 +68,11 @@ panel edits values.
 ## Not done
 
 - The fit along a chain of ties (`docs/LIMITATIONS.md`): the owner's choice.
-- An edit leaves the leader's own esd on its row, as on every page.
+- **A value edited by hand still keeps the esd of the last fit**, and so do the rows tied
+  to it, as on every page. The owner decided on 2026-12-21 that it is hidden until
+  the next fit; that is a change of its own, for all pages, and follows this one.
 
 ## Checks
 
-`npm run lint` and `npm run build` are clean. `npm test`, with #271 and #277 merged in:
-525 files passed, 42 skipped; 5112 tests passed, 404 skipped; 0 failed.
+`npm run lint` and `npm run build` are clean. `npm test`, with #272 and #277 merged in:
+526 files passed, 42 skipped; 5135 tests passed, 404 skipped; 0 failed.

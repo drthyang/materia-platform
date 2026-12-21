@@ -10,6 +10,7 @@ import type { AgentPort } from "@/agent/port";
 import type { InputOf, LiveToolSpec, PageChangeTool } from "@/agent/tools";
 import { applyFree, describeFree, freeNoOp, goToStep, matchIds, type ChangeResult } from "@/agent/liveCommon";
 import type { PageHost, Plan, StateOf, ToolInput } from "@/agent/pages/types";
+import { isUserTie } from "@/core/refinement/constraints";
 import type { CardDecision, CardOptionGroup } from "@/agent/cardOptions";
 
 /** Nothing to do, and why (with what the answer carries beside it). */
@@ -71,12 +72,17 @@ export function refinePlan<P extends AgentPort>(on: RefineOn<P>): (input: InputO
 /** reset_parameters: these parameters, or every one, back to their starting values. A tied one has no value of its own to reset. */
 export function resetPlan<P extends AgentPort>(input: InputOf<"reset_parameters">, s: StateOf<P>, port: P): Plan {
   const ids = input.parameters ? matchIds(s.parameters, input.parameters) : undefined;
-  const kept = "Nothing is changed, and the last fit stays";
+  const kept = `Nothing is changed${s.result ? ", and the last fit stays" : ""}`;
   const rows = ids ? s.parameters.filter((p) => ids.includes(p.id)) : [];
   const tied = rows.filter((p) => p.expression);
   const own = rows.filter((p) => !p.expression);
   const names = tied.map((p) => `${p.id} is tied (${p.expression})`).join(", ");
-  if (ids && own.length === 0) return nothing(`${names} and ${tied.length === 1 ? "has the value its tie gives" : "have the values their ties give"}: reset what ${tied.length === 1 ? "it follows" : "they follow"}, or release the ${tied.length === 1 ? "tie" : "ties"} first. ${kept}`);
+  if (ids && own.length === 0) {
+    const [one, users] = [tied.length === 1, tied.filter(isUserTie)];
+    // Only a tie made with tie_parameters can be released: the model's own (a shared site's last occupancy) cannot.
+    const release = users.length === 0 ? "" : users.length === tied.length ? `, or release the ${one ? "tie" : "ties"} first` : `, or release ${users.map((p) => p.id).join(", ")} first`;
+    return nothing(`${names} and ${one ? "has the value its tie gives" : "have the values their ties give"}: reset what ${one ? "it follows" : "they follow"}${release}. ${kept}`);
+  }
   if (ids && own.every((p) => p.value === p.initialValue)) return nothing(`${own.map((p) => p.id).join(", ")} ${own.length === 1 ? "is at its starting value" : "are at their starting values"} already. ${kept}`);
   return change(ids ? `Reset ${own.map((p) => p.id).join(", ")} to the starting value${tied.length > 0 ? `; ${names} and follow${tied.length === 1 ? "s" : ""}` : ""}` : "Reset every parameter to its starting value", () => {
     port.reset(ids);
