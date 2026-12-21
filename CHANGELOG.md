@@ -210,9 +210,13 @@ release fixes bugs.
   without its worker pool.** Without one (fewer than 3 processor cores) a
   single-phase fit with B or an occupancy free took those derivatives from
   their formula, and with one by finite differences. Both now use finite
-  differences. Results on a machine with the pool do not change. Without it
-  they move in the last digits, by at most 6·10⁻⁶ of an esd in the cases
-  measured, and such a fit takes 10 to 30 % longer.
+  differences. With the pool, results do not change, except for a call that
+  still sends `staged: true` (above): it now runs on the pool, so its last
+  digits can move. Without the pool the last digits move, far below an esd for
+  a fit that converged and is well posed; a fit stopped on its cycle limit, or
+  a degenerate one, can move more. Such a fit also takes longer there: up to
+  about 30 % with the cell and the background free too, and 1.5 to 3.5 times
+  as long with only B and occupancies free.
 
 - **A newly loaded instrument file with S/L and H/L now refines with the
   axial asymmetry on (THY-88).** When the instrument file gives S/L and H/L

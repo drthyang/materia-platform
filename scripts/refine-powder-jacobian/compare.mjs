@@ -3,11 +3,11 @@
  * evaluator pool starts only from a plain-JS entry, which its worker threads
  * re-run, so under vitest `refine_powder` never pools.
  *
- * Usage:  node scripts/refine-powder-jacobian/compare.mjs [--src <dir>] [--json <file>] [--time <n>]
+ * Usage:  node scripts/refine-powder-jacobian/compare.mjs [--src <dir>] [--time <n>] [--save <file>] [--against <file>]
  *
  * `--src` bundles against another checkout's `src` (an earlier commit's code
  * under this same script); the rest are the script's own, see compare.ts. It
- * exits 1 when the two paths differ in any bit.
+ * exits 1 when any bit differs that should not.
  */
 import { build } from "esbuild";
 import { spawnSync } from "node:child_process";
