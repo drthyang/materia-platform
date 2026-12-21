@@ -18,23 +18,27 @@ export interface BondLength {
    * The image of `to` the bond reaches, as a CIF's site-symmetry code
    * (`_geom_bond_site_symmetry_2`): the operation's number in the space
    * group's list and the lattice translation + 5, "3_564" for operation 3
-   * moved by (0, +1, −1). Absent for the atom as listed (1_555).
+   * moved by (0, +1, −1). More than four cells away, which no CIF code holds,
+   * "1+(6,0,0)" (`imageCode`). Absent for the atom as listed (1_555).
    */
   readonly image?: string;
 }
 
 /**
- * The site-symmetry code of an image: operation `op` (0-based in the space
- * group's list) then the lattice translation n (THY-129). Within −5 … +4
- * cells it is the CIF's code, each translation + 5 as one digit ("3_564" for
- * operation 3 moved by (0, +1, −1)). Beyond, a digit cannot hold it, and each
- * translation + 5 is written in full, underscore-separated ("1_11_5_5" for
- * (+6, 0, 0)), so that every image can be named and read back.
+ * The code of an image: operation `op` (0-based in the space group's list) and
+ * the lattice translation n. Within −4 … +4 cells it is the CIF's
+ * site-symmetry code, each translation + 5 as one digit 1–9 ("3_564" for
+ * operation 3 moved by (0, +1, −1)). Beyond, no CIF code holds it: it is
+ * written as what it is, the operation and the translation with no 5 added,
+ * "1+(6,0,0)" (THY-136), so that it cannot be taken for a CIF's code.
  */
 export function imageCode(op: number, n: readonly number[]): string {
-  const digits = [0, 1, 2].map((i) => 5 + Math.round(n[i]!));
-  return digits.every((v) => v >= 0 && v <= 9) ? `${op + 1}_${digits.join("")}` : `${op + 1}_${digits.join("_")}`;
+  const t = [0, 1, 2].map((i) => Math.round(n[i]!));
+  return t.every((v) => Math.abs(v) <= 4) ? `${op + 1}_${t.map((v) => v + 5).join("")}` : `${op + 1}+(${t.join(",")})`;
 }
+
+/** An image code as a CIF writes it ("3_564"; a digit 0, −5 cells, has one meaning and is read), or with its translation as it is ("1+(6,0,0)"). */
+const IMAGE_CODE = /^([1-9]\d*)(?:_(\d)(\d)(\d)|\+\((0|-?[1-9]\d*),(0|-?[1-9]\d*),(0|-?[1-9]\d*)\))$/;
 
 /**
  * An image code read back: the operation (0-based) and the translation. Null
@@ -43,17 +47,17 @@ export function imageCode(op: number, n: readonly number[]): string {
  * the atom as listed or for another image.
  */
 export function parseImageCode(code: string): { op: number; n: [number, number, number] } | null {
-  const m = /^([1-9]\d*)_(?:(\d)(\d)(\d)|(-?\d+)_(-?\d+)_(-?\d+))$/.exec(code);
+  const m = IMAGE_CODE.exec(code);
   if (!m) return null;
-  const digits = (m[2] !== undefined ? [m[2], m[3], m[4]] : [m[5], m[6], m[7]]).map(Number);
+  const n = m[2] !== undefined ? [m[2], m[3], m[4]].map((d) => Number(d) - 5) : [m[5], m[6], m[7]].map(Number);
   const op = Number(m[1]);
-  // A number past 2^53 is not held exactly (or overflows to Infinity): such a code names no image.
-  if (!Number.isSafeInteger(op) || !digits.every((d) => Number.isSafeInteger(d) && Number.isSafeInteger(d - 5))) return null;
-  return { op: op - 1, n: digits.map((d) => d - 5) as [number, number, number] };
+  // A number past 2^53 is not held exactly (or overflows to Infinity), nor is the n + 5 an image is placed with (`shifted`): such a code names no image.
+  if (!Number.isSafeInteger(op) || !n.every((v) => Number.isSafeInteger(v) && Number.isSafeInteger(v + 5))) return null;
+  return { op: op - 1, n: n as [number, number, number] };
 }
 
 /**
- * x moved by a translation read from a code, added as the code's digit and
+ * x moved by a translation read from a code, added as a CIF code's digit and
  * then − 5 (x + (n + 5) − 5, not x + n). Every reader placed an image so before
  * the codes reached past ±4, and floating-point addition is not associative,
  * so every image is placed bit for bit as before.
@@ -241,7 +245,7 @@ export interface HydrogenBond {
   readonly donor: string;
   readonly hydrogen: string;
   readonly acceptor: string;
-  /** The acceptor's image, as a CIF site-symmetry code (`_geom_hbond_site_symmetry_A`); absent for the atom as listed. */
+  /** The acceptor's image (`imageCode`: a CIF's `_geom_hbond_site_symmetry_A` within ±4 cells); absent for the atom as listed. */
   readonly image?: string;
   /** D–H, H···A and D···A (Å), and the angle D–H···A (°). */
   readonly dh: number;
@@ -274,7 +278,7 @@ function donorHydrogenSites(model: StructureModel, near: readonly BondLength[] =
  * The hydrogen bonds of a structure, as SHELXL's HTAB finds them: each
  * hydrogen on N, O, F or S (its donor the atom it is bonded to) with every
  * acceptor N, O, F, S or a halogen closer than their van der Waals radii and
- * at an angle D–H···A above 110°, the acceptor's image named by its CIF code.
+ * at an angle D–H···A above 110°, the acceptor's image named by its code.
  * Shortest H···A first.
  */
 export function hydrogenBonds(model: StructureModel): HydrogenBond[] {
@@ -319,7 +323,7 @@ export interface Ring {
 export interface CentroidContact {
   readonly atom: string;
   readonly ring: string;
-  /** The centroid's image, as a CIF site-symmetry code; absent for the ring as listed. */
+  /** The centroid's image (`imageCode`: a CIF site-symmetry code within ±4 cells); absent for the ring as listed. */
   readonly image?: string;
   readonly distance: number;
   /** For X–H···Cg, the hydrogen's parent and the angle X–H···Cg (°). */

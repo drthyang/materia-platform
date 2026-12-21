@@ -127,7 +127,7 @@ export interface ReportBond {
   readonly from: string;
   readonly to: string;
   readonly length: string;
-  /** The far atom's image as a CIF site-symmetry code ("2_554"), when it is not the atom as listed. */
+  /** The far atom's image, when it is not the atom as listed: a CIF site-symmetry code ("2_554"), or "1+(6,0,0)" more than four cells away. */
   readonly image?: string;
 }
 
@@ -646,6 +646,15 @@ export const RING_NOTE = "Cg: the centroid of a planar ring (each atom within 0.
 /** What the hydrogen-bond lines say. */
 export const HBOND_NOTE = "D–H···A with H···A shorter than the two atoms' van der Waals radii and D–H···A above 110°, as SHELXL's HTAB finds them, D an N, O, F or S; a riding hydrogen's D–H is set by its constraint; [k_abc] marks the acceptor's image. No esds.";
 
+/** What a code beyond a CIF's says, where the bonds, the rings or the hydrogen bonds show one. */
+const FAR_IMAGE_NOTE = "[k+(a,b,c)] marks an image more than four cells away: operation k moved by (a, b, c) cells, with no 5 added.";
+
+/** The note on far images when a phase names one ("[1+(6,0,0)]"), else none. */
+export function farImageNotes(phases: readonly ReportPhase[]): string[] {
+  const shown = phases.flatMap((p) => [...(p.bonds ?? []).map((b) => `[${b.image ?? ""}]`), ...(p.rings?.contacts ?? []), ...(p.hydrogenBonds ?? [])]);
+  return shown.some((line) => /\[\d+\+\(/.test(line)) ? [FAR_IMAGE_NOTE] : [];
+}
+
 /** A molecular structure's bonds, one row per site: "S1A: S2A 2.0222(5) · C6A 1.7868(13)". */
 export function covalentBondRows(bonds: readonly ReportBond[]): { site: string; bonds: string }[] {
   const rows = new Map<string, string[]>();
@@ -990,6 +999,7 @@ function structureHtml(input: ReportInput): string {
     ...(covalent ? [COVALENT_BONDS_NOTE] : []),
     ...(molecule?.rings?.contacts.length ? [RING_NOTE] : []),
     ...(molecule?.hydrogenBonds?.length ? [HBOND_NOTE] : []),
+    ...farImageNotes(input.phases),
   ];
   return `${built.map((b) => b.html).join("\n")}
 <p class="note">${notes.filter(Boolean).map(esc).join(" ")}</p>`;

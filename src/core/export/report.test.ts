@@ -734,6 +734,25 @@ describe("single-crystal report geometry", () => {
     expect(html).not.toContain("shell out to 3.2 Å");
   });
 
+  it("explains an image more than four cells away only where one is shown, in the bonds, the rings or the hydrogen bonds", () => {
+    const input = singleCrystalInput();
+    const phase = input.phases[0]!;
+    const far = "1+(6,0,0)";
+    const words = "[k+(a,b,c)] marks an image more than four cells away: operation k moved by (a, b, c) cells, with no 5 added.";
+    expect(reportMarkdown(input)).not.toContain("[k+(a,b,c)]");
+    expect(text(reportHtml(input))).not.toContain("[k+(a,b,c)]");
+    for (const change of [
+      { bonds: [{ from: "S1", to: "S2", length: "2.0222(5)", image: far }] },
+      { rings: { rings: ["Cg1: C1–C6"], contacts: [`Fe1···Cg1 [${far}] 1.65`] } },
+      { hydrogenBonds: [`N1–H1···O2 [${far}] 0.88 1.95 2.81 165°`] },
+    ]) {
+      const changed = { ...input, phases: [{ ...phase, ...change }] };
+      expect(reportMarkdown(changed), Object.keys(change)[0]).toContain(`[${far}]`);
+      expect(reportMarkdown(changed), Object.keys(change)[0]).toContain(words);
+      expect(text(reportHtml(changed)), Object.keys(change)[0]).toContain(words);
+    }
+  });
+
   it("shows a single crystal's isotropic displacement parameters as U_iso, with their esds", () => {
     expect(reportMarkdown(sharedUInput())).toContain("| H11A…H15C shared U_iso (15 H) | 0.087(8) | Å² | refined |");
     expect(reportMarkdown({ ...sharedUInput(), technique: "powder" })).toContain("| H11A…H15C shared B (15 H) | 6.9(6) | Å² | refined |");

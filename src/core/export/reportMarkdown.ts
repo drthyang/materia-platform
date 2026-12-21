@@ -28,6 +28,7 @@ import {
   COMPOSED_NOTE,
   COVALENT_BONDS_NOTE,
   endSentence,
+  farImageNotes,
   FOOTER,
   HBOND_NOTE,
   RING_NOTE,
@@ -184,6 +185,7 @@ function structureMarkdown(input: ReportInput): string {
     ...(input.phases.some((p) => p.bonds && p.bonds.length > 0) ? [COVALENT_BONDS_NOTE] : []),
     ...(molecule?.rings?.contacts.length ? [RING_NOTE] : []),
     ...(molecule?.hydrogenBonds?.length ? [HBOND_NOTE] : []),
+    ...farImageNotes(input.phases),
   ];
   return `${built.map((b) => b.md).join("\n\n")}\n\n*${notes.filter(Boolean).join(" ")}*`;
 }
