@@ -28,7 +28,7 @@ import { EXTINCTION_PARAMETER_LABELS, suggestShelxWeighting, type WeightingSugge
 import { isHydrogen, withAdpModel as structureWithAdpModel } from "@/core/crystal/adp";
 import { ridingRules, type RidingOptions } from "@/core/crystal/riding";
 import { inversionText, invertedModel, invertedRiding, invertedTwinFractions } from "@/core/crystal/inversion";
-import { withEqualTies, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { resolveTies, withEqualTies, type EqualTieUpdate } from "@/core/refinement/constraints";
 import { keptRow, withValidUserTies } from "@/app/powderSession";
 import { dSpacing } from "@/core/crystal/unitCell";
 import type { MagneticModel } from "@/core/magnetic/types";
@@ -297,7 +297,8 @@ class View implements SingleCrystalPageView {
     const { params } = this.m;
     const fit = this.fitStructure;
     const bindings = this.bindings;
-    return this.memo("refined", [fit, params, bindings], () => applyParameters(fit, bindings, Object.fromEntries(params.map((p) => [p.id, p.value]))).model);
+    // A tied row at the value its tie gives, as the fit and the plot take it: its own is stale after its leader is edited, or a reset.
+    return this.memo("refined", [fit, params, bindings], () => applyParameters(fit, bindings, resolveTies(params, Object.fromEntries(params.map((p) => [p.id, p.value])))).model);
   }
 
   get fullComparison(): ReturnType<typeof singleCrystalRefinementComparison> {

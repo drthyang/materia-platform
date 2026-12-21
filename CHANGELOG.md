@@ -452,6 +452,9 @@ release fixes bugs.
   weighting scheme and the restraints now reach that fit, and **Refine
   moments**; before, both used the nuclear structure as loaded.
   - The supercell panel starts from the refined structure, not the loaded one.
+  - A tied row whose leader was edited, or that was reset, has the value of its
+    tie in the 3-D view, the CIF, the report and the Agent's tables before the next
+    fit, as in the plot. They showed its earlier value.
   - A project saved with wrong moments reopens with them, and its plot shows
     that they do not fit: press **Refine**. Check moments reported from a
     single-crystal joint fit made before this change.

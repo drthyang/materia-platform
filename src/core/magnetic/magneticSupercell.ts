@@ -113,7 +113,8 @@ export interface SupercellExpansion {
 
 /**
  * Expand a nuclear structure into the magnetic supercell of a commensurate k —
- * an EXACT geometric regrouping with no physical change: the cell is multiplied
+ * a geometric regrouping with no physical change, exact for isotropic ADPs (see
+ * the limits below): the cell is multiplied
  * by (n₁,n₂,n₃), every site's full crystallographic orbit is made explicit, and
  * each orbit atom is replicated once per base-cell offset L at position
  * ((r+L)ᵢ/nᵢ). The supercell is expressed in P1 (all atoms explicit) so the
@@ -123,6 +124,12 @@ export interface SupercellExpansion {
  * occupancies, and ADPs are copied verbatim — the "magnetic ions exactly where
  * the nuclear structure has them" requirement of the two-phase practice, where
  * the nuclear scaffold stays frozen during the magnetic refinement.
+ *
+ * LIMITS: an anisotropic ADP is copied to every symmetry image as the site has
+ * it, not rotated by the image's operation, so the regrouping is exact only
+ * where that rotation leaves it unchanged. Replica labels run the three
+ * offsets together, so with an offset of 10 or more two replicas can share one
+ * ((0,1,10) and (0,11,0)), and with it one moment.
  *
  * SCALE: with |F_super|² = N²·|F_base|², a refinement against the merged
  * supercell dataset converges to scale k_super = k_base/N². The SAME factor N

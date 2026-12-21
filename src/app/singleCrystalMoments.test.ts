@@ -15,7 +15,8 @@ import { parseSymmetryOperation } from "@/core/crystal/symmetry";
 import { buildMagneticModel } from "@/core/magnetic/momentModel";
 import { ComputeClient } from "@/workers/computeClient";
 import { handoff } from "@/app/magneticStep";
-import { liveStateOf, magneticSupercellOf, momentFit, pageView, singleCrystalFit, singleCrystalPage, singleCrystalThorough, withFit, withMagneticModel, withParameter, workspaceOf, type SingleCrystalPageModel } from "@/app/singleCrystalPage";
+import { expandStructureToSupercell } from "@/core/magnetic/magneticSupercell";
+import { liveStateOf, magneticSupercellOf, momentFit, pageView, singleCrystalFit, singleCrystalPage, singleCrystalThorough, withFit, withMagneticModel, withParameter, withParameterTies, withReset, workspaceOf, type SingleCrystalPageModel } from "@/app/singleCrystalPage";
 
 const T = 120_000;
 const CELL = [5, 6.3, 7.1] as const;
@@ -107,15 +108,41 @@ describe("Refine moments, Continue, Refine", () => {
 });
 
 describe("the supercell panel's structure", () => {
+  const K = [0, 0, 0.5] as const;
+  /** x and B of the supercell's O atoms: two, one in each cell along c. */
+  const oxygens = (cell: StructureModel): (readonly [number, number])[] =>
+    cell.sites.filter((x) => x.element === "O").map((x) => [Number(x.position[0].toFixed(12)), x.adp.kind === "isotropic" ? x.adp.bIso : NaN] as const);
+
   it("is the refined one, not the one loaded", () => {
     const m = withParameter(withParameter(pageAt(4), "pos_O1_0", { value: 0.02 }), "B_O1", { value: 1.2 });
-    const cell = magneticSupercellOf(m, [0, 0, 0.5]).structure;
-    const oxygens = cell.sites.filter((x) => x.element === "O");
-    expect(oxygens).toHaveLength(2);
-    for (const o of oxygens) {
-      expect(o.position[0]).toBeCloseTo(0.33, 12);
-      expect(o.adp).toEqual({ kind: "isotropic", bIso: 1.2 });
-    }
+    expect(oxygens(magneticSupercellOf(m, K).structure)).toEqual([[0.33, 1.2], [0.33, 1.2]]);
+    // What the panel did before `magneticSupercellOf`, which is new: it expanded the structure as loaded, x = 0.31 and B = 0.4.
+    expect(oxygens(expandStructureToSupercell(structure, K).structure)).toEqual([[0.31, 0.4], [0.31, 0.4]]);
+  });
+
+  it("has a tied row at the value its tie gives, as the fit has it", () => {
+    // The O atom's B and shift follow the Mn's; its own rows still hold what they held.
+    const tied = pageAt(4);
+    const m: SingleCrystalPageModel = { ...tied, params: tied.params.map((p) => (p.id === "B_Mn1" ? { ...p, value: 1.2 } : p.id === "pos_Mn1_0" ? { ...p, value: 0.03 } : p.id === "B_O1" ? { ...p, value: 0.4, expression: "= B_Mn1" } : p.id === "pos_O1_0" ? { ...p, value: 0, expression: "= 3*pos_Mn1_0" } : p)) };
+    expect(oxygens(magneticSupercellOf(m, K).structure)).toEqual([[0.4, 1.2], [0.4, 1.2]]);
+  });
+});
+
+describe("the page's refined structure with a tie the user made", () => {
+  it("follows the leader after an edit and after a reset, before any fit: it is the structure the plot is drawn from", () => {
+    const loaded = singleCrystalPage({ ...structure, sites: structure.sites.map((x) => (x.label === "O1" ? { ...x, adp: { kind: "isotropic", bIso: 0.9 } } : x)) }, measured(4));
+    const bO = (m: SingleCrystalPageModel): unknown => pageView(m).refinedStructure.sites[1]!.adp;
+    const tied = withParameterTies(loaded, { equal: ["B_Mn1", "B_O1"] });
+    expect(bO(tied)).toEqual({ kind: "isotropic", bIso: 0.4 });
+    const edited = withParameter(tied, "B_Mn1", { value: 1.2 });
+    expect(bO(edited)).toEqual({ kind: "isotropic", bIso: 1.2 });
+    // A reset takes the leader to 0.4 and the tied row to its own start, 0.9.
+    expect(bO(withReset(edited))).toEqual({ kind: "isotropic", bIso: 0.4 });
+    expect(bO(withReset(edited, ["B_Mn1"]))).toEqual({ kind: "isotropic", bIso: 0.4 });
+    // The plot of the edited page is the plot of the same page with no tie and both B's at 1.2.
+    const plain = withParameter(withParameter(loaded, "B_Mn1", { value: 1.2 }), "B_O1", { value: 1.2 });
+    expect(pageView(edited).obsCalc.map((r) => r.iCalc)).toEqual(pageView(plain).obsCalc.map((r) => r.iCalc));
+    expect(pageView(edited).refinedStructure.sites).toEqual(pageView(plain).refinedStructure.sites);
   });
 });
 

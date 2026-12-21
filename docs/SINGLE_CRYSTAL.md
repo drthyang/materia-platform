@@ -300,6 +300,15 @@ Both paths then apply parameters with
   fit's, from |F_N|² alone.
 - The page's R1, wR2 and GooF, and its σ filter, compare with the nuclear part
   alone.
+- **The supercell panel has one scale and nothing else of the nuclear fit.** It
+  holds the structure as refined, and leaves out the page's extinction, twin
+  fractions, batch scales and weighting scheme (its weights are 1/σ²). The
+  moments take up what is left out: with SHELXL's extinction x = 1 and x = 3 in
+  the data, a true 3.00 µB came out 3.10 and 3.27 µB (an invented cell at 1.1 Å;
+  the error grows with |F_N|² and λ³).
+- `expandStructureToSupercell` copies an anisotropic ADP to a site's symmetry
+  images without rotating it, and an offset of 10 cells or more can give two
+  replicas one label, and so one moment.
 - The N² rule is tested on nuclear intensities only, and the panel's real-data
   run is a smoke test, not a check of moment accuracy.
 
@@ -314,7 +323,9 @@ Both paths then apply parameters with
 its controls and fits do is in
 [singleCrystalPage.ts](../src/app/singleCrystalPage.ts), which the Agent's
 test pages run too)
-- The supercell panel runs §2.5 without changing the loaded structure. The
+- The supercell panel merges, expands and fits modulated moments as in §2.5, on
+  the structure as refined and one scale (what it leaves out is under
+  §2.5, Approximate), without changing the loaded structure. The
   magnetic-symmetry panel fits moments to the loaded set, nuclear model fixed.
 - Projects save the datasets, probe and wavelength, parameters, magnetic model,
   OMIT filter and omitted measurements, extinction model, resolution range,

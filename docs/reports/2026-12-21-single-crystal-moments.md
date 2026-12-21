@@ -47,11 +47,29 @@ Beside it:
   the same error. The supercell carries no riding rule or restraint, which name
   the base cell's atoms.
 
+## Review round 1
+
+- **A tied row entered the supercell panel with its own stored value.** The
+  page's refined structure applied each row's value without resolving the ties.
+  A tied row's value is right after a fit and when the tie is made; it is stale
+  after its leader is edited and after a reset, until the next fit. The fit and
+  the plot resolve the ties themselves, so they were right.
+- It is repaired at the source, the page's refined structure
+  (`pageView(m).refinedStructure`), so it also moves what else shows that
+  structure in those two states: the 3-D view, the CIF, the report, the Agent's
+  `structure_table`, `bond_geometry` and checks, and the values a switch of the
+  ADP model, a riding rule or a change of hand starts from. Each showed a value
+  the plot beside it did not have. After a fit, and on loading the repository's
+  six CIF files, nothing moves.
+- The parameter's own row still shows its stored value until the next fit.
+- What the supercell panel leaves out is documented, with its size
+  (`docs/SINGLE_CRYSTAL.md` §2.5), and the expansion is no longer called exact.
+
 ## Evidence
 
-- `src/app/singleCrystalMoments.test.ts` (9 tests): the table above, the plot,
-  Escape minimum, refined positions and B's, a reopened project. 7 of the first
-  8 fail before the change.
+- `src/app/singleCrystalMoments.test.ts` (11 tests): the table above, the plot,
+  Escape minimum, refined positions and B's, a reopened project, ties. 7 of the
+  first 8 fail before the change; the two on ties fail before review round 1.
 - `src/core/workflow/magneticSingleCrystal.test.ts` (18 tests, 15 fail before):
   - the intensities of a moved model, with extinction, batches and a twin, to
     10⁻⁹ of a calculation written in the test, which shares no code with the
@@ -98,9 +116,17 @@ scale other than 1.
 - At k = 0, Refine moments holds the page's scale. A scale fitted without the
   moments is too large, and the moments come out small until Refine frees both
   (1.19, 1.98, 0.64 µB in the app above, where the scale started at 4.72).
-- The supercell panel fits one scale: no extinction, batch scales or twin.
+- The supercell panel fits one scale: no extinction, twin, batch scales or
+  weighting scheme. With extinction x = 1 and x = 3 in invented data, a true
+  3.00 µB came out 3.10 and 3.27 µB.
+- `expandStructureToSupercell` does not rotate an anisotropic ADP for a site's
+  symmetry images, and two replicas can share a label at an offset of 10 cells or
+  more. Older than this change.
+- The powder page (`refinedPhasesOf`) and the PDF page (`refinedPhases`) build
+  their refined phases from the rows without resolving ties too. Seen in the
+  code only: not reproduced, not changed.
 
 ## Checks
 
 `npm run lint` and `npm run build` are clean. `npm test`: 514 files passed, 42
-skipped; 4922 tests passed, 404 skipped; 0 failed.
+skipped; 4924 tests passed, 404 skipped; 0 failed.
