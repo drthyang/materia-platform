@@ -453,6 +453,22 @@ release fixes bugs.
   - With ties to untied rows two things change: a PDF fit with a restraint on a
     tied row, whose derivative was 0, and the error bars of coordinates and bond
     lengths of atoms whose positions are tied. Every other fit is unchanged.
+- **Single-crystal page: a tied parameter shows the value of its tie at once.**
+  After the leader was edited the tied row kept its earlier number until the
+  next fit, and releasing the tie put that number into the structure. A tied
+  row's error bar in the panel is now its leader's, not its own from before the
+  tie. A project saved with a tied value left behind opens with the right one;
+  the file is not changed until you save it.
+  - A released row has no error bar, on the powder page too; it kept the leader's
+    when that was stored on the row.
+  - Reset also removes error bars stored on rows with no tie.
+  - The Agent's reset of a tied row alone changes nothing and says why; it cleared
+    the fit, and the value stayed its leader's.
+- **Back works again through a project an earlier version saved.** Opening a step
+  brings its tied rows to their ties' values, and Back took that for an edit: it
+  returned to the same step and added one nobody made, each time. The page is
+  now compared with the step as it opens, on all three pages. The saved file is
+  not rewritten, and a change made after opening is still kept as a step.
 
 - **Single crystal with a magnetic model: R1, wR2, GooF and the σ filter read
   the nuclear and magnetic intensity together.** They read the nuclear part

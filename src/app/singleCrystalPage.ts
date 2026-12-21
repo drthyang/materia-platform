@@ -28,7 +28,7 @@ import { EXTINCTION_PARAMETER_LABELS, suggestShelxWeighting, type WeightingSugge
 import { isHydrogen, withAdpModel as structureWithAdpModel } from "@/core/crystal/adp";
 import { ridingRules, type RidingOptions } from "@/core/crystal/riding";
 import { inversionText, invertedModel, invertedRiding, invertedTwinFractions } from "@/core/crystal/inversion";
-import { resolveTies, withEqualTies, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { resolveTies, withCurrentTies, withEqualTies, withoutEsd, type EqualTieUpdate } from "@/core/refinement/constraints";
 import { keptRow, withValidUserTies } from "@/app/powderSession";
 import { dSpacing } from "@/core/crystal/unitCell";
 import type { MagneticModel } from "@/core/magnetic/types";
@@ -129,7 +129,21 @@ export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystal
   };
   // Nuclear rows from the fresh spec, with a saved project's state overlaid by id; its moment rows, which no builder regenerates, appended.
   const fresh = pageView(seed).spec.params;
-  return { ...seed, params: r ? restoreSingleCrystalParameters(fresh, r) : fresh };
+  if (!r) return { ...seed, params: fresh };
+  // A row an earlier version left behind its tie is brought to what the tie gives, which the plot always had (the owner's decision, 2026-12-21).
+  const params = withCurrentTies(restoreSingleCrystalParameters(fresh, r));
+  return { ...seed, params, result: withoutTiedEsds(seed.result, params) };
+}
+
+/**
+ * The last fit less the esds that rows tied now had when they refined on their
+ * own, and those of `released` rows: a tied row's is its leader's
+ * (esdsWithTies). The same fit when there is none.
+ */
+function withoutTiedEsds(result: RefinementResult | null, params: readonly RefinementParameter[], released: readonly string[] = []): RefinementResult | null {
+  if (!result) return null;
+  const gone = new Set([...params.filter((p) => p.expression).map((p) => p.id), ...released].filter((id) => result.esd[id] !== undefined));
+  return gone.size === 0 ? result : { ...result, esd: Object.fromEntries(Object.entries(result.esd).filter(([id]) => !gone.has(id))) };
 }
 
 /** The page as a project saves it; the magnetic dataset and the modulated-moment form are the workbench's. */
@@ -421,10 +435,11 @@ function sameTwinLaw(a: TwinLaw | undefined, b: TwinLaw | undefined): boolean {
 /** The rows a rebuilt spec gives, each keeping its value and state where the old set had it (unless `fresh` says it starts anew); the moment rows kept. */
 function rebuiltRows(m: SingleCrystalPageModel, specParams: readonly RefinementParameter[], fresh: (p: RefinementParameter) => boolean = () => false, adjust: (row: RefinementParameter, p: RefinementParameter) => RefinementParameter = (row) => row): RefinementParameter[] {
   const kept = new Map(m.params.map((p) => [p.id, p]));
-  return withValidUserTies([
+  // Each tied row at its tie's value before a tie whose leader is gone is released at it.
+  return withValidUserTies(withCurrentTies([
     ...specParams.map((p) => adjust(keptRow(p, fresh(p) ? undefined : kept.get(p.id)), p)),
     ...m.params.filter((p) => isMagneticModelParameterKind(p.kind)),
-  ]);
+  ]));
 }
 
 // ── the changes ──────────────────────────────────────────────────────────────
@@ -435,15 +450,20 @@ export function withFixed(m: SingleCrystalPageModel, changes: readonly { readonl
   return { ...m, params: m.params.map((p) => (fixed.has(p.id) ? { ...p, fixed: fixed.get(p.id)! } : p)) };
 }
 
-/** One row edited in the parameter panel. */
+/** One row edited in the parameter panel; the rows tied to it follow. */
 export function withParameter(m: SingleCrystalPageModel, id: string, patch: Partial<RefinementParameter>): SingleCrystalPageModel {
-  return { ...m, params: m.params.map((p) => (p.id === id ? { ...p, ...patch } : p)) };
+  return { ...m, params: withCurrentTies(m.params.map((p) => (p.id === id ? { ...p, ...patch } : p))) };
 }
 
-/** Values back to their starting values (these ids, or every one), every row kept; the last fit cleared. */
+/** Values back to their starting values (these ids, or every one), without their esds, every row kept; a tied row goes where its tie does; the last fit cleared. Tied rows alone: nothing to reset, and the page is as it was. */
 export function withReset(m: SingleCrystalPageModel, ids?: readonly string[]): SingleCrystalPageModel {
   const only = ids ? new Set(ids) : null;
-  return { ...m, params: m.params.map((p) => (only && !only.has(p.id) ? p : { ...p, value: p.initialValue })), result: null };
+  if (only && !m.params.some((p) => only.has(p.id) && !p.expression)) return m;
+  return {
+    ...m,
+    params: withCurrentTies(m.params.map((p) => (only && !only.has(p.id) ? p : { ...withoutEsd(p), value: p.initialValue }))),
+    result: null,
+  };
 }
 
 /**
@@ -478,7 +498,7 @@ export function withRadiation(m: SingleCrystalPageModel, update: { readonly prob
     ...m,
     probe,
     ...(update.wavelength !== undefined ? { wavelength: update.wavelength } : {}),
-    params: k !== null ? m.params.map((p) => (p.kind === "scale" ? { ...p, value: k } : p)) : m.params,
+    params: k !== null ? withCurrentTies(m.params.map((p) => (p.kind === "scale" ? { ...p, value: k } : p))) : m.params,
     result: null,
   };
 }
@@ -525,9 +545,14 @@ export function withTwinLaws(m: SingleCrystalPageModel, next: readonly TwinLaw[]
   return { ...m, twinLaws: next, params: rebuiltRows(m, fresh, (p) => p.kind === "twinFraction" && !stays(p.id)), result: null };
 }
 
-/** Ties: rows held to a leader's value, a disorder's second occupancy to one minus the first, or released. */
+/**
+ * Ties: rows held to a leader's value, a disorder's second occupancy to one
+ * minus the first, or released at the value the tie gave. The last fit stays,
+ * without the esds these rows had of their own.
+ */
 export function withParameterTies(m: SingleCrystalPageModel, update: EqualTieUpdate): SingleCrystalPageModel {
-  return { ...m, params: withValidUserTies(withEqualTies(m.params, update)) };
+  const params = withCurrentTies(withValidUserTies(withEqualTies(withCurrentTies(m.params), update)));
+  return { ...m, params, result: withoutTiedEsds(m.result, params, update.release) };
 }
 
 /**
@@ -590,7 +615,7 @@ export function withExtinctionModel(m: SingleCrystalPageModel, model: Extinction
   return {
     ...m,
     extinctionModel: model,
-    params: m.params.map((p) => (p.kind === "extinction" ? { ...p, label: EXTINCTION_PARAMETER_LABELS[model], value: 0, initialValue: 0 } : p)),
+    params: withCurrentTies(m.params.map((p) => (p.kind === "extinction" ? { ...p, label: EXTINCTION_PARAMETER_LABELS[model], value: 0, initialValue: 0 } : p))),
     result: null,
   };
 }
@@ -632,7 +657,7 @@ export function withMagneticModel(m: SingleCrystalPageModel, magnetic: MagneticM
     magnetic,
     momentBindings: magnetic ? momentBindings : [],
     // The whole magnetic model is replaced — k rows included, never orphaned.
-    params: [...m.params.filter((p) => !isMagneticModelParameterKind(p.kind)), ...(magnetic ? momentParams : [])],
+    params: withCurrentTies([...m.params.filter((p) => !isMagneticModelParameterKind(p.kind)), ...(magnetic ? momentParams : [])]),
   };
 }
 
@@ -837,7 +862,9 @@ export async function singleCrystalThorough(client: SingleCrystalCompute, m: Sin
 
 /** A multi-start's outcome on the page as it is when the search lands. */
 export function withThorough(m: SingleCrystalPageModel, t: SingleCrystalThorough): SingleCrystalPageModel {
-  return { ...m, params: m.params.map((p) => ({ ...p, value: t.values[p.id] ?? p.value })), result: t.result, magnetic: t.magnetic ?? m.magnetic };
+  // A tie made while it searched holds, over what its row was found at.
+  const params = withCurrentTies(m.params.map((p) => ({ ...p, value: t.values[p.id] ?? p.value })));
+  return { ...m, params, result: withoutTiedEsds(t.result, params), magnetic: t.magnetic ?? m.magnetic };
 }
 
 /**
