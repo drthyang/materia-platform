@@ -21,6 +21,12 @@
  * fundamental-indexed magnetic file — so dropping it is opt-in
  * (`skipForwardBeam`), the same contract `parsers/hkl.ts` offers.
  *
+ * The batch number. SHELXL multiplies Fc² of batch BN > 1 by the (BN−1)th BASF
+ * coefficient; "if BN is zero or absent, it is reset to one", and batch 1 has
+ * the overall scale alone (SHELXL's help on HKLF and BASF). So in a file with
+ * batches every reflection has a number, 1 among them; in a file whose every
+ * row is batch 1 none does, and there is nothing to scale.
+ *
  * References: G. M. Sheldrick, "A short history of SHELX", Acta Cryst. A64
  * (2008) 112; SHELX-2018 manual, HKLF instruction and .fcf LIST 4.
  */
@@ -47,7 +53,7 @@ export function hklf5Refusal(n: number, why: string): string {
 
 export interface ShelxHklParse {
   readonly reflections: Reflection2[];
-  /** True when at least one row carried a batch number ≠ 1 (multi-scan data). */
+  /** True when at least one row carried a batch number ≠ 1 (multi-scan data): every reflection then has its number, batch 1's too. */
   readonly hasBatches: boolean;
   /** Rows skipped as unparseable (diagnostic; 0 for a clean file). */
   readonly skipped: number;
@@ -144,9 +150,10 @@ export function parseShelxHkl(text: string, opts: ShelxParseOptions = {}): Shelx
     // A negative component number exists only in HKLF 5.
     if (row.batch < 0) throw new Error(hklf5Refusal(5, `${row.h} ${row.k} ${row.l} has twin component ${row.batch}`));
     if (row.batch !== 1) hasBatches = true;
-    reflections.push({ h: row.h, k: row.k, l: row.l, intensity: row.intensity, sigma: row.sigma, ...(row.batch !== 1 ? { batch: row.batch } : {}) });
+    reflections.push({ h: row.h, k: row.k, l: row.l, intensity: row.intensity, sigma: row.sigma, batch: row.batch });
   }
-  return { reflections, hasBatches, skipped, forwardBeamSkipped };
+  // Without batch 1's own number, batch 2 of a file with both was the first one there, and had no scale.
+  return { reflections: hasBatches ? reflections : reflections.map(({ batch: _one, ...r }) => r), hasBatches, skipped, forwardBeamSkipped };
 }
 
 /**

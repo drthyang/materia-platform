@@ -100,6 +100,8 @@ Both paths then apply parameters with
   and `.fcf` / CIF reflection loops (LIST 4 F², and LIST 6 F squared with σ
   propagated) whose column order comes from the loop header
   ([shelxHkl.ts](../src/parsers/shelxHkl.ts)).
+  In a file with batches every reflection has its number; a blank or a 0 is
+  batch 1, as SHELXL resets it.
 - `loadReflectionDataset` routes by content: a `.fcf` by its CIF reflection loop,
   a `.hkl` by extension, everything else to the free-form reader. The split is
   not cosmetic — whitespace-splitting an HKLF 4 row reads σ as the intensity once

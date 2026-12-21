@@ -444,6 +444,13 @@ release fixes bugs.
 
 ### Fixed
 
+- **A SHELX `.hkl` file with batches 1 and 2 has its batch scale.** The reader
+  dropped the number of batch 1, so batch 2 was taken for the reference and the
+  page had no row for its scale: two runs on different scales were fitted with
+  one, and the B's took up the difference. Load the file again, then free
+  **batch 2 scale**: it loads held at 1, as every batch's does. With batches 1, 2
+  and 3 the second had no row. Projects saved from such a file open as they were.
+
 - **Instrument files: a value that cannot be read is refused and named
   (THY-133).** In a GSAS-II `.instprm`, a FullProf `.irf` and a
   constant-wavelength GSAS `.prm`, `difC:2D+4` was read as 2, `sig-1:1e309` as
