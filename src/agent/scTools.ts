@@ -34,7 +34,7 @@ import { EXTINCTION_MODEL_LABELS, shelxWeights, suggestShelxWeighting, type Weig
 import { improper, inResolution, isOmitted, mergedDataset, parsonsOfModel } from "@/core/workflow/singleCrystalRefinement";
 import { INVERSION_TWIN, isInversion, mergedOnlyAbsences, type ExtinctionModel, type OmittedMeasurement, type ResolutionRange, type ShelxWeighting, type TwinLaw } from "@/core/diffraction/types";
 import { dispersionLine } from "@/core/scattering/dispersion";
-import { checkEqualTies, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { checkEqualTies, esdsWithTies, type EqualTieUpdate } from "@/core/refinement/constraints";
 import { CORRELATION_LISTED, bondValenceCheck, boundsCheck, convergenceCheck, correlationsCheck, findingChecks, noResultCheck, verdictCheck } from "@/agent/reportChecks";
 import { disorderAssemblies } from "@/core/diagnostics/correlationGuard";
 import { COMPLETENESS_NOTE, EXTINCTION_LARGE, EXTINCTION_SEVERE, FLACK_U_DETERMINED, R_INT_NOTE } from "@/core/diagnostics/thresholds";
@@ -56,7 +56,7 @@ export function readSingleCrystalTool(name: string, input: Input, port: SingleCr
     case "assess_refinement":
       return assessment(s, keptMeasurements(host.record(singleCrystalAnalysis(s))));
     case "structure_table": {
-      const table = structureTable(s.refinedStructure, 0, s.parameters, s.bindings, s.result?.esd ?? {});
+      const table = structureTable(s.refinedStructure, 0, s.parameters, s.bindings, esdsWithTies(s.parameters, s.result));
       return {
         phases: [table],
         ...(input.against === "loaded" ? { againstLoaded: compareWithLoaded(table, s.refinedStructure, s.structure) } : {}),
@@ -1114,7 +1114,7 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
     agreement: { R1: pct(ag.r1), wR2: pct(ag.wr2), GooF: sig(ag.goof, 4), observed: ag.observed, total: ag.total, note: `R1 over Fo² > 2σ; wR2 and GooF over every reflection fitted, ${s.weighting ? `weighted by WGHT ${s.weighting.a} ${s.weighting.b}` : "w = 1/σ²"}.` },
     magneticModel: s.magnetic,
     lastRefinement: s.result ? { status: s.result.status, iterations: s.result.history.length, ...(s.result.diagnostics ? { maxShiftOverEsd: sig(s.result.diagnostics.maxShiftOverEsd, 3) } : {}) } : null,
-    ...parameterSummary(s.parameters, s.result?.esd, select),
+    ...parameterSummary(s.parameters, s.result ? esdsWithTies(s.parameters, s.result) : undefined, select),
     history: historyView(history),
   };
 }

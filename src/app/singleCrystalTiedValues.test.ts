@@ -1,0 +1,189 @@
+/**
+ * The single-crystal page's tied rows: a row held to another takes its value at
+ * once, on an edit, a reset, a new tie and a project opened, as on the powder
+ * page (powderTiedValues.test.ts). The fit, the plot and the structure had the
+ * tie's value; the row kept its own until the next fit, so a tie released after
+ * an edit put the old number into the structure.
+ *
+ * Invented P1 crystal of four atoms.
+ */
+import { describe, expect, it } from "vitest";
+import type { StructureModel } from "@/core/crystal/types";
+import type { SingleCrystalDataset } from "@/core/diffraction/types";
+import type { RefinementParameter } from "@/core/refinement/types";
+import { parseSymmetryOperation } from "@/core/crystal/symmetry";
+import { mulberry32 } from "@/core/refinement/multiStart";
+import { ComputeClient } from "@/workers/computeClient";
+import { singleCrystalCifText, withEsds } from "@/app/reportInputs";
+import { esdsWithTies } from "@/core/refinement/constraints";
+import { executor, fakeHost, singleCrystalPort } from "@/testSupport/agentHeadless";
+import {
+  pageView, reportInputOf, singleCrystalFit, singleCrystalPage, withAdpModel, withExtinctionModel, withFit, withFixed, withHand, withParameter, withParameterTies, withRadiation, withReset, workspaceOf,
+  type SingleCrystalPageModel,
+} from "@/app/singleCrystalPage";
+
+const T = 60_000;
+const site = (label: string, element: string, position: [number, number, number], occupancy: number, bIso: number): StructureModel["sites"][number] => ({ label, element, position, occupancy, adp: { kind: "isotropic", bIso } });
+const structure: StructureModel = {
+  id: "s", name: "s", cell: { a: 5, b: 6.3, c: 7.1, alpha: 90, beta: 90, gamma: 90 },
+  spaceGroup: { hermannMauguin: "P 1", operations: [parseSymmetryOperation("x,y,z")] },
+  sites: [site("Mn1", "Mn", [0.1, 0.2, 0.3], 1, 0.5), site("O1", "O", [0.31, 0.62, 0.4], 1, 0.8), site("O2", "O", [0.7, 0.15, 0.85], 0.6, 0.7), site("O3", "O", [0.55, 0.4, 0.1], 0.4, 0.7)],
+};
+const blank: SingleCrystalDataset = {
+  id: "d", name: "d", radiation: { kind: "neutron", wavelength: 1.1 },
+  reflections: Array.from({ length: 7 * 9 * 9 }, (_, i) => [Math.floor(i / 81) - 3, (Math.floor(i / 9) % 9) - 4, (i % 9) - 4] as const).filter(([h, k, l]) => (h || k || l) && Math.hypot(h / 5, k / 6.3, l / 7.1) < 0.7).map(([h, k, l]) => ({ h, k, l, iObs: 1, sigma: 1 })),
+};
+/** The model's own intensities at a scale of 4, with noise of σ. */
+const dataset: SingleCrystalDataset = (() => {
+  const m = singleCrystalPage(structure, blank);
+  const rows = pageView({ ...m, params: m.params.map((p) => (p.kind === "scale" ? { ...p, value: 4 } : p)) }).obsCalc;
+  const random = mulberry32(3);
+  const noise = (): number => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
+  return { ...blank, reflections: rows.map((r) => { const sigma = 0.02 * r.iCalc + 1; return { h: r.h, k: r.k, l: r.l, iObs: r.iCalc + sigma * noise(), sigma }; }) };
+})();
+const loaded = (): SingleCrystalPageModel => withParameter(singleCrystalPage(structure, dataset), "scale", { value: 4 });
+const row = (m: SingleCrystalPageModel, id: string): RefinementParameter => m.params.find((p) => p.id === id)!;
+/** The atom in the structure the page shows, exports and gives the Agent. */
+const atom = (m: SingleCrystalPageModel, label: string): StructureModel["sites"][number] => pageView(m).refinedStructure.sites.find((s) => s.label === label)!;
+const bOf = (m: SingleCrystalPageModel, label: string): number => { const { adp } = atom(m, label); return adp.kind === "isotropic" ? adp.bIso : NaN; };
+const tiedB = (m = loaded()): SingleCrystalPageModel => withParameterTies(m, { equal: ["B_Mn1", "B_O1"] });
+const reopened = (m: SingleCrystalPageModel): SingleCrystalPageModel => singleCrystalPage(structure, dataset, { restore: JSON.parse(JSON.stringify(workspaceOf(m, { modulated: { kText: ["0", "0", "0"], ionState: {}, moment: 1, seed: 1, restarts: 1 } }))) as ReturnType<typeof workspaceOf> });
+const free = (m: SingleCrystalPageModel, ...ids: string[]): SingleCrystalPageModel => withFixed(m, m.params.map((p) => ({ id: p.id, fixed: !ids.includes(p.id) })));
+const client = new ComputeClient();
+const fitted = async (m: SingleCrystalPageModel): Promise<SingleCrystalPageModel> => withFit(m, await singleCrystalFit(client, m));
+
+describe("a tied row follows at once", () => {
+  it("an edit of the leader: the row, and the structure when the tie is released", () => {
+    const edited = withParameter(tiedB(), "B_Mn1", { value: 2.5 });
+    expect(row(edited, "B_O1")).toMatchObject({ value: 2.5, expression: "= B_Mn1", fixed: true });
+    const released = withParameterTies(edited, { release: ["B_O1"] });
+    expect(row(released, "B_O1")).toMatchObject({ value: 2.5, fixed: true });
+    expect(row(released, "B_O1").expression).toBeUndefined();
+    expect(pageView(released).refinedStructure).toEqual(pageView(edited).refinedStructure);
+    expect(pageView(released).obsCalc).toEqual(pageView(edited).obsCalc);
+  });
+
+  it("a disorder's second occupancy at one minus the first", () => {
+    const m = withParameter(withParameterTies(loaded(), { complement: ["occ_O2", "occ_O3"] }), "occ_O2", { value: 0.75 });
+    expect(row(m, "occ_O3").value).toBe(0.25);
+    const released = withParameterTies(m, { release: ["occ_O3"] });
+    expect([atom(released, "O2").occupancy, atom(released, "O3").occupancy]).toEqual([0.75, 0.25]);
+  });
+
+  it("a reset of all, of the leader alone, and of the tied row alone", () => {
+    const edited = withParameter(tiedB(), "B_Mn1", { value: 2.5 });
+    for (const m of [withReset(edited), withReset(edited, ["B_Mn1"])]) expect([row(m, "B_Mn1").value, row(m, "B_O1").value]).toEqual([0.5, 0.5]);
+    expect(row(withReset(edited, ["B_O1"]), "B_O1").value).toBe(2.5);
+  });
+
+  it("a new tie brings along what followed the row it ties", () => {
+    const m = withParameterTies(withParameterTies(loaded(), { equal: ["B_O1", "B_O2"] }), { equal: ["B_Mn1", "B_O1"] });
+    expect(["B_Mn1", "B_O1", "B_O2"].map((id) => row(m, id).value)).toEqual([0.5, 0.5, 0.5]);
+    expect(["Mn1", "O1", "O2"].map((label) => bOf(m, label))).toEqual([0.5, 0.5, 0.5]);
+  });
+
+  it("the scale restarted for another wavelength, and an extinction started again, take what follows them", () => {
+    const follows = (m: SingleCrystalPageModel, id: string, leader: string): SingleCrystalPageModel => ({ ...m, params: m.params.map((p) => (p.id === id ? { ...p, value: row(m, leader).value, fixed: true, expression: `= ${leader}` } : p)) });
+    const s = withRadiation(follows(withParameter(loaded(), "scale", { value: 9 }), "extinction", "scale"), { wavelength: 1.4 });
+    expect(row(s, "scale").value).not.toBe(9);
+    expect(row(s, "extinction").value).toBe(row(s, "scale").value);
+    const e = withExtinctionModel(follows(withParameter(loaded(), "extinction", { value: 0.7 }), "B_O1", "extinction"), "bc-2-gaussian");
+    expect([row(e, "extinction").value, row(e, "B_O1").value]).toEqual([0, 0]);
+  });
+
+  it("the inverted model and back keeps the rows on their ties", () => {
+    const there = withHand(withParameter(tiedB(), "B_Mn1", { value: 2.5 })).model;
+    expect(row(there, "B_O1").value).toBe(2.5);
+    expect(row(withHand(there).model, "B_O1").value).toBe(2.5);
+  });
+
+  it("a row whose tie cannot be worked out keeps its number, and the others follow", () => {
+    const m = tiedB();
+    const bad: SingleCrystalPageModel = { ...m, params: m.params.map((p) => (p.id === "B_O2" ? { ...p, value: 0.9, fixed: true, expression: "= nobody" } : p)) };
+    const edited = withParameter(bad, "B_Mn1", { value: 2.5 });
+    expect([row(edited, "B_O1").value, row(edited, "B_O2").value]).toEqual([2.5, 0.9]);
+  });
+});
+
+describe("a project saved with a row left behind", () => {
+  const old = (): SingleCrystalPageModel => { const m = withParameter(tiedB(), "B_Mn1", { value: 2.5 }); return { ...m, params: m.params.map((p) => (p.id === "B_O1" ? { ...p, value: 0.5 } : p)) }; };
+
+  it("opens with it at its tie's value; nothing else moves, the structure and the plot included", () => {
+    const [before, back] = [old(), reopened(old())];
+    expect(row(back, "B_O1")).toMatchObject({ value: 2.5, initialValue: 0.8, expression: "= B_Mn1", fixed: true });
+    for (const p of before.params) if (p.id !== "B_O1") expect(row(back, p.id)).toEqual(p);
+    expect(pageView(back).refinedStructure).toEqual(pageView(before).refinedStructure);
+    expect(pageView(back).obsCalc).toEqual(pageView(before).obsCalc);
+    expect(pageView(back).comparison.agreement).toEqual(pageView(before).comparison.agreement);
+  });
+
+  it("and what brought the old number back no longer does: a release, then anisotropic ADPs", () => {
+    const released = withParameterTies(reopened(old()), { release: ["B_O1"] });
+    expect(bOf(released, "O1")).toBe(2.5);
+    const { adp } = pageView(withAdpModel(released, true)).fitStructure.sites[1]!;
+    expect(adp.kind === "anisotropic" ? adp.uAniso[0] : NaN).toBeCloseTo(2.5 / (8 * Math.PI ** 2), 12);
+  });
+});
+
+describe("the esd beside a tied row", () => {
+  it("is its leader's times the tie's factor, in the panel, the report, the CIF and for the Agent; the row's own from before the tie is gone", async () => {
+    const both = await fitted(free(loaded(), "scale", "B_Mn1", "B_O1", "occ_O2"));
+    const esd = both.result!.esd;
+    expect(esd.B_O1).toBeGreaterThan(0);
+    expect(esd.B_O1).not.toBeCloseTo(esd.B_Mn1!, 6);
+    const m = withParameterTies(both, { equal: ["B_Mn1", "B_O1"], complement: ["occ_O2", "occ_O3"] });
+    // The fit stays on the page, with every other esd.
+    expect(m.result!.esd).toEqual(Object.fromEntries(Object.entries(esd).filter(([id]) => id !== "B_O1")));
+    const shown = esdsWithTies(m.params, m.result);
+    expect([shown.B_O1, shown.occ_O3]).toEqual([esd.B_Mn1, esd.occ_O2]);
+    expect(withEsds(m.params, m.result).find((p) => p.id === "B_O1")!.esd).toBe(esd.B_Mn1);
+    const cif = singleCrystalCifText({ structure: pageView(m).refinedStructure, params: m.params, result: m.result, bindings: pageView(m).bindings, refinement: {} });
+    const u = (label: string): string => cif.split("\n").find((line) => line.trim().startsWith(`${label} `))!.trim().split(/\s+/).pop()!;
+    expect(u("Mn1")).toMatch(/^0\.\d+\(\d+\)$/);
+    expect(u("O1")).toBe(u("Mn1"));
+    expect(JSON.stringify(reportInputOf(m))).not.toContain("NaN");
+    // Released, it has the leader's value and no esd of its own: not the one from before the tie.
+    const released = withParameterTies(m, { release: ["B_O1"] });
+    expect(row(released, "B_O1").value).toBe(row(both, "B_Mn1").value);
+    expect(esdsWithTies(released.params, released.result).B_O1).toBeUndefined();
+    expect(row(released, "B_O1").esd).toBeUndefined();
+  }, T);
+
+  it("a project saved with both: opened, the tied row's own esd is gone", async () => {
+    const both = await fitted(free(loaded(), "scale", "B_Mn1", "B_O1"));
+    const saved: SingleCrystalPageModel = { ...both, params: both.params.map((p) => (p.id === "B_O1" ? { ...p, fixed: true, expression: "= B_Mn1", group: row(tiedB(), "B_O1").group! } : p)) };
+    const back = reopened(saved);
+    expect(row(back, "B_O1").value).toBe(row(both, "B_Mn1").value);
+    expect(esdsWithTies(back.params, back.result).B_O1).toBe(both.result!.esd.B_Mn1);
+    expect(reopened(both).result).toEqual(both.result);
+  }, T);
+
+  it("a reset drops it with the value", () => {
+    const m = tiedB();
+    const withRowEsds: SingleCrystalPageModel = { ...m, params: m.params.map((p) => (p.id === "B_Mn1" || p.id === "B_O1" ? { ...p, value: 1.1, esd: 0.05 } : p)) };
+    const reset = withReset(withRowEsds, ["B_Mn1"]);
+    expect([row(reset, "B_Mn1").esd, row(reset, "B_O1").esd]).toEqual([undefined, undefined]);
+  });
+});
+
+describe("the Agent on this page", () => {
+  it("get_state and structure_table give the tie's value and esd at once, and after a release", async () => {
+    const { port } = singleCrystalPort(structure, dataset);
+    const { ex } = executor(fakeHost(port).host, "auto");
+    const read = async (tool: string, input: Record<string, unknown> = {}): Promise<Record<string, unknown>> => JSON.parse((await ex.run(tool, input)).text) as Record<string, unknown>;
+    port.setFixed([...port.state().parameters.map((p) => ({ id: p.id, fixed: !["scale", "B_Mn1", "B_O1", "occ_O2"].includes(p.id) }))]);
+    await port.refine();
+    await read("tie_parameters", { equal: ["B_Mn1", "B_O1"] });
+    const rows = (await read("get_state", { parameters: ["B_*"] })).parameterRows as { id: string; value: number; esd?: number; state: string }[];
+    const [lead, tied] = ["B_Mn1", "B_O1"].map((id) => rows.find((r) => r.id === id)!);
+    expect(tied!.state).toBe("tied = B_Mn1");
+    expect(lead!.esd).toBeGreaterThan(0);
+    expect([tied!.value, tied!.esd]).toEqual([lead!.value, lead!.esd]);
+    const table = JSON.stringify(await read("structure_table"));
+    await read("tie_parameters", { release: ["B_O1"] });
+    const freed = ((await read("get_state", { parameters: ["B_O1"] })).parameterRows as { value: number; esd?: number }[])[0]!;
+    expect(freed.value).toBe(lead!.value);
+    expect(freed.esd).toBeUndefined();
+    expect(table).toContain("O1");
+  }, T);
+});

@@ -444,6 +444,12 @@ release fixes bugs.
 
 ### Fixed
 
+- **Single-crystal page: a tied parameter shows the value of its tie at once.**
+  After the leader was edited the tied row kept its earlier number until the
+  next fit, and releasing the tie put that number into the structure. A tied
+  row's error bar in the panel is now its leader's, not its own from before the
+  tie. A project saved with a tied value left behind opens with the right one;
+  the file is not changed until you save it.
 - **Powder page: a tied parameter shows the value of its tie at once.** After
   the leader of a tie was edited or reset, the 3-D view, the CIF, the report and
   the Agent's tables kept the tied one's earlier value until the next fit: O's B
