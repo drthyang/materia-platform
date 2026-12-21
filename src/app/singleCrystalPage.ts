@@ -15,11 +15,12 @@
 import type { SingleCrystalWorkspace } from "@/core/project/types";
 import { restoreMomentBindings, restoreSingleCrystalParameters, singleCrystalWorkspaceFrom, type ModulatedInputs } from "@/app/projectIo";
 import type { AtomSite, DistanceRestraint, RidingRule, StructureModel } from "@/core/crystal/types";
-import { isInversion, keepsBatchesApart, type ExtinctionModel, type OmittedMeasurement, type Radiation, type ResolutionRange, type ShelxWeighting, type SingleCrystalDataset, type TwinLaw } from "@/core/diffraction/types";
+import { isInversion, keepsBatchesApart, type ExtinctionModel, type OmittedMeasurement, type Radiation, type ResolutionRange, type ShelxWeighting, type SingleCrystalDataset, type SingleCrystalReflection, type TwinLaw } from "@/core/diffraction/types";
 import type { ReflectionObsCalc } from "@/core/workflow/obsCalc";
 import { isMagneticModelParameterKind, type ParameterBinding, type RefinementOptions, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
 import type { ComputeClient } from "@/workers/computeClient";
 import { measurementMerge } from "@/core/diffraction/merge";
+import { withoutCrossBatchFit } from "@/app/reopenMergedFit";
 import {
   SINGLE_CRYSTAL_REFINE_OPTIONS, buildSingleCrystalSpec, guidedSingleCrystalParams, improper, inResolution, isOmitted, mergedDataset, optimalScale,
   singleCrystalRefinementComparison, withinResolution, withoutOmitted,
@@ -58,6 +59,12 @@ export interface AdpSwitch {
   readonly hydrogensIsotropic: boolean;
 }
 
+/** Batches out of the fitted set: each one's scale against the first batch that is in it, and the scale rows gone with them. */
+interface BatchesAside {
+  readonly against: ReadonlyMap<number, number>;
+  readonly rows: readonly RefinementParameter[];
+}
+
 export interface SingleCrystalPageModel {
   /** The structure as loaded (a CIF, a SHELX .ins/.res). */
   readonly loaded: StructureModel;
@@ -75,6 +82,8 @@ export interface SingleCrystalPageModel {
   readonly twinLaws: readonly TwinLaw[];
   /** The equivalents merged as SHELXL's MERG 2, or every measurement. */
   readonly merged: boolean;
+  /** The batches a merge left without reflections, to come back with their scales when it is undone; not saved. */
+  readonly batchesAside?: BatchesAside | null;
   readonly adp: AdpSwitch | null;
   /** Riding hydrogens (SHELXL's AFIX); null when every atom refines on its own. */
   readonly riding: readonly RidingRule[] | null;
@@ -104,7 +113,8 @@ export type SingleCrystalCompute = Pick<ComputeClient, "refineSingleCrystalParal
  * reopened, else what the files carry.
  */
 export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystalDataset, opts: { readonly instrumentProbe?: "xray" | "neutron"; readonly restore?: SingleCrystalWorkspace } = {}): SingleCrystalPageModel {
-  const r = opts.restore;
+  // Without a fit of equivalents merged across batches (the shell has taken it off already, with its note).
+  const r = opts.restore ? withoutCrossBatchFit([loaded], opts.restore).workspace : undefined;
   const seed: SingleCrystalPageModel = {
     loaded,
     dataset,
@@ -374,29 +384,34 @@ class View implements SingleCrystalPageView {
   }
 
   get obsCalc(): readonly ReflectionObsCalc[] {
-    const { magnetic, params, momentBindings } = this.m;
+    const { magnetic, params, momentBindings, dataset } = this.m;
     const cell = this.structure.cell;
+    const active = this.activeDataset;
+    // The rows are the active reflections in their order; a time-of-flight run is not kept apart.
+    const apart = keepsBatchesApart(dataset);
+    const batchOf = (i: number): { readonly batch?: number } => { const batch = apart ? active.reflections[i]?.batch : undefined; return batch !== undefined ? { batch } : {}; };
     if (magnetic) {
       const fit = this.fitStructure;
-      const active = this.activeDataset;
       const bindings = this.bindings;
       return this.memo("obsCalc", [magnetic, cell, fit, active, params, bindings, momentBindings], () =>
-        magneticComparison(fit, magnetic, active, params, [...bindings, ...momentBindings]).map((r) => ({
+        magneticComparison(fit, magnetic, active, params, [...bindings, ...momentBindings]).map((r, i) => ({
           kind: r.iMagnetic > r.iNuclear ? ("magnetic" as const) : ("nuclear" as const),
           h: r.h, k: r.k, l: r.l,
           d: dSpacing(cell, r.h, r.k, r.l),
           iObs: r.iObs, iCalc: r.iTotal,
+          ...batchOf(i),
           ...(r.sigma !== undefined && r.sigma > 0 ? { sigma: r.sigma } : {}),
         })),
       );
     }
     const comparison = this.comparison;
-    return this.memo("obsCalc", [null, cell, comparison], () =>
-      comparison.rows.map((r) => ({
+    return this.memo("obsCalc", [null, cell, comparison, active, apart], () =>
+      comparison.rows.map((r, i) => ({
         kind: "nuclear" as const,
         h: r.h, k: r.k, l: r.l,
         d: dSpacing(cell, r.h, r.k, r.l),
         iObs: r.foSq, iCalc: r.fcSq,
+        ...batchOf(i),
         ...(r.sigma > 0 ? { sigma: r.sigma } : {}),
       })),
     );
@@ -583,8 +598,10 @@ export function withRestraints(m: SingleCrystalPageModel, next: readonly Distanc
 
 /**
  * The merged equivalents (SHELXL's MERG 2, within a batch) or every
- * measurement. The rows keep their values and states, a batch's scale too; the
- * omissions (which named the other set's reflections) are cleared, and so is
+ * measurement. The rows keep their values and states, a batch's scale too: when
+ * the first batch holds absences alone, which a merge leaves out, the next one
+ * leads, on the overall scale, and gives the lead back when the merge is
+ * undone. The omissions (which named the other set's reflections) are cleared, and so is
  * the last fit.
  */
 export function withMerged(m: SingleCrystalPageModel, on: boolean): SingleCrystalPageModel {
@@ -592,7 +609,36 @@ export function withMerged(m: SingleCrystalPageModel, on: boolean): SingleCrysta
   const v = pageView(m);
   const set = on ? mergedDataset(m.dataset, v.structure.spaceGroup.operations) : m.dataset;
   const fresh = buildSingleCrystalSpec(v.fitStructure, { ...v.probedDataset, reflections: set.reflections }, { extinction: 0 }).params;
-  return { ...m, merged: on, params: rebuiltRows(m, fresh), omitted: [], result: null };
+  const { params, aside } = withBatchesOf(m, rebuiltRows(m, fresh), v.fittedSet.reflections, set.reflections);
+  return { ...m, merged: on, params, omitted: [], result: null, batchesAside: aside };
+}
+
+/**
+ * The scale rows for a fitted set with other batches in it: every batch keeps
+ * its own scale k·k_b, k the overall one and k_b its row (1 for the first batch,
+ * which has none).
+ */
+function withBatchesOf(m: SingleCrystalPageModel, rows: readonly RefinementParameter[], before: readonly SingleCrystalReflection[], after: readonly SingleCrystalReflection[]): { readonly params: readonly RefinementParameter[]; readonly aside: BatchesAside | null } {
+  const batchesOf = (rs: readonly SingleCrystalReflection[]): number[] => [...new Set(rs.flatMap((r) => (r.batch !== undefined ? [r.batch] : [])))].sort((a, b) => a - b);
+  const [was, now] = [batchesOf(before), batchesOf(after)];
+  const held = m.batchesAside ?? null;
+  if (was.join() === now.join() || was.length === 0 || now.length === 0) return { params: rows, aside: held };
+  const id = (b: number): string => `bscale_${b}`;
+  const old = new Map(m.params.map((p) => [p.id, p]));
+  // Each batch's scale against the first one before.
+  const against = new Map<number, number>([...(held?.against ?? []), ...was.map((b) => [b, old.get(id(b))?.value ?? 1] as const)]);
+  const lead = against.get(now[0]!) ?? 1;
+  const saved = new Map([...(held?.rows ?? []), ...m.params.filter((p) => p.kind === "batchScale")].map((p) => [p.id, p]));
+  const params = rows.map((p) => {
+    if (p.expression) return p;
+    if (p.kind === "scale" || p.kind === "magneticScale") return { ...p, value: p.value * lead };
+    const b = p.kind === "batchScale" ? now.find((x) => id(x) === p.id) : undefined;
+    const kept = b === undefined ? undefined : saved.get(p.id);
+    return b === undefined || !kept ? p : { ...p, fixed: kept.fixed, value: (against.get(b) ?? 1) / lead };
+  });
+  const gone = [...against.keys()].filter((b) => !now.includes(b));
+  const kept = [...saved.values()].filter((p) => !params.some((q) => q.id === p.id));
+  return { params, aside: gone.length || kept.length ? { against: new Map(gone.map((b) => [b, against.get(b)! / lead])), rows: kept } : null };
 }
 
 /** Another extinction model: its parameter is another quantity, so it restarts at 0 (none), as on load. */
@@ -901,7 +947,7 @@ export function liveStateOf(m: SingleCrystalPageModel, extra: { readonly busy: b
     merge: v.merge.statistics,
     // With a magnetic model, the total (nuclear + magnetic) intensity; else the comparison's rows, with y and the batch.
     rows: m.magnetic
-      ? v.obsCalc.map((r) => ({ h: r.h, k: r.k, l: r.l, foSq: r.iObs, fcSq: r.iCalc, sigma: r.sigma ?? 0, deltaOverSigma: r.sigma ? (r.iObs - r.iCalc) / r.sigma : 0 }))
+      ? v.obsCalc.map((r, i) => ({ h: r.h, k: r.k, l: r.l, ...(v.activeDataset.reflections[i]?.batch !== undefined ? { batch: v.activeDataset.reflections[i]!.batch! } : {}), foSq: r.iObs, fcSq: r.iCalc, sigma: r.sigma ?? 0, deltaOverSigma: r.sigma ? (r.iObs - r.iCalc) / r.sigma : 0 }))
       : v.comparison.rows,
     allRows: v.fullComparison.rows,
     outlierFilter: { on: m.filter.on, cutoffSigma: m.filter.cutoffSigma, excluded: v.excluded, ...(m.filter.minExtinction !== null ? { minExtinction: m.filter.minExtinction } : {}) },
@@ -936,7 +982,7 @@ export function validationVerdictOf(m: SingleCrystalPageModel): ValidationVerdic
   const ag = singleCrystalAgreement(fo, fc, sg, shelxWeights(fo, fc, sg), nParams);
   const structure = v.refinedStructure;
   const validation = singleCrystalValidation({
-    rows: rows.map((r) => ({ h: r.h, k: r.k, l: r.l, foSq: r.iObs, fcSq: r.iCalc, ...(r.sigma !== undefined ? { sigma: r.sigma } : {}) })),
+    rows: rows.map((r) => ({ h: r.h, k: r.k, l: r.l, foSq: r.iObs, fcSq: r.iCalc, ...(r.sigma !== undefined ? { sigma: r.sigma } : {}), ...(r.batch !== undefined ? { batch: r.batch } : {}) })),
     cell: structure.cell, spaceGroup: structure.spaceGroup, nParams,
   });
   return singleCrystalChecks({

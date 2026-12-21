@@ -14,6 +14,7 @@ import { pct, sig } from "@/core/math/precision";
 
 export interface QuotedMerge {
   readonly unique: number;
+  readonly distinct?: number;
   readonly redundancy: number;
   readonly rInt: number;
   readonly rSigma: number;

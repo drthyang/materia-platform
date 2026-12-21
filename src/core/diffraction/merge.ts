@@ -58,6 +58,8 @@ export interface MergeStatistics {
   readonly unique: number;
   /** The batches kept apart, when there are two or more: `unique` then counts a reflection once in each, and nothing compares two of them. */
   readonly batches?: number;
+  /** With batches kept apart, how many different reflections there are, whichever batch measured them. */
+  readonly distinct?: number;
   /** Mean redundancy = observations / unique. */
   readonly redundancy: number;
   /** R_int over groups with ≥2 members (0 when none). */
@@ -71,8 +73,11 @@ export interface MergeStatistics {
    * Friedel mates kept apart and the systematic absences left out. Its R_int
    * is below the Laue class's by what the mates differ by, the anomalous signal.
    */
-  readonly friedelApart?: { readonly unique: number; readonly redundancy: number; readonly rInt: number; readonly rSigma: number };
+  readonly friedelApart?: { readonly unique: number; readonly distinct?: number; readonly redundancy: number; readonly rInt: number; readonly rSigma: number };
 }
+
+/** The number of different reflections of a merge: its unique ones, each once however many batches measured it. */
+export const distinctReflections = (m: { readonly unique: number; readonly distinct?: number }): number => m.distinct ?? m.unique;
 
 export interface MergeResult {
   readonly reflections: MergedReflection[];
@@ -182,10 +187,15 @@ export function mergeEquivalents(
   const batchKey = batchKeyOf(reflections);
   const batches = new Set<string>();
   const groups = new Map<string, Reflection2[]>();
+  const distinct = new Set<string>();
   for (const r of reflections) {
     const batch = batchKey(r);
-    if (batch) batches.add(batch);
-    const key = canonicalKey(rotations, r.h, r.k, r.l) + batch;
+    const hkl = canonicalKey(rotations, r.h, r.k, r.l);
+    if (batch) {
+      batches.add(batch);
+      distinct.add(hkl);
+    }
+    const key = hkl + batch;
     const g = groups.get(key);
     if (g) g.push(r);
     else groups.set(key, [r]);
@@ -241,7 +251,7 @@ export function mergeEquivalents(
       redundancy: merged.length > 0 ? reflections.length / merged.length : 0,
       rInt: rIntDen > 0 ? rIntNum / rIntDen : 0,
       rSigma: rSigDen > 0 ? rSigNum / rSigDen : 0,
-      ...(batches.size > 0 ? { batches: batches.size } : {}),
+      ...(batches.size > 0 ? { batches: batches.size, distinct: distinct.size } : {}),
     },
   };
 }
@@ -257,5 +267,5 @@ export function measurementMerge(reflections: readonly Reflection2[], operations
   if (isCentrosymmetric(operations)) return laue;
   const present = reflections.filter((r) => !isReflectionAbsent(operations, r.h, r.k, r.l));
   const pg = mergeEquivalents(present, operations, { friedel: false }).statistics;
-  return { ...laue, statistics: { ...laue.statistics, friedelApart: { unique: pg.unique, redundancy: pg.redundancy, rInt: pg.rInt, rSigma: pg.rSigma } } };
+  return { ...laue, statistics: { ...laue.statistics, friedelApart: { unique: pg.unique, ...(pg.distinct !== undefined ? { distinct: pg.distinct } : {}), redundancy: pg.redundancy, rInt: pg.rInt, rSigma: pg.rSigma } } };
 }

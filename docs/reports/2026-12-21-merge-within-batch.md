@@ -36,13 +36,13 @@ One rule, in `mergeEquivalents` and `batchKeyOf` (`core/diffraction/merge.ts`).
 | R_int, R_σ, redundancy, the unique count: page, Validation tab, report, `get_state`, `reflection_statistics` | within a batch, and said so |
 | Each resolution shell's R_int | within a batch |
 | Parsons' quotients (the Flack x) and the model's Bijvoet spread | both sides of a pair in one batch |
-| The absences and ⟨\|E² − 1\|⟩ | merged within a batch; a reflection in two counts in each |
+| The absences and ⟨\|E² − 1\|⟩ | merged and normalized within a batch; a reflection in two counts in each |
 | Yeates' H-test for twin laws | pairs of one batch |
 | A merged reflection's outlier against the measurements behind it | those of its batch |
 | The `.int`, GSAS-II and FullProf exports of a merged set | the merged reflections; the batch numbers are not in those formats, as each already says (#271) |
 | The supercell panel | takes the page's set, merged or not, with its batches; its satellites were never merged as equivalents |
 | `mergeToMagneticSupercell` (panel, MCP) | puts two files together and averages nothing: unchanged |
-| A reflection against its equivalents (`reflection_equivalents`, the outliers' reading) | compares, does not merge: unchanged |
+| A reflection against its equivalents (`reflection_equivalents`, the outliers' reading) | compares, does not merge; each batch's numbers over its scale (round 1) |
 
 - **A twin law** plays no part in what merges, as before.
 - **Reflections with no number beside others with one** (projects saved before #271)
@@ -54,14 +54,42 @@ One rule, in `mergeEquivalents` and `batchKeyOf` (`core/diffraction/merge.ts`).
 
 - Merging and unmerging (the Agent's `merge_equivalents`; the page has no button for
   it) keep the batch scales, their values and whether they are free.
-- Under the statistics, for a file in batches: "R_int, the redundancy and the unique
-  count are of equivalents measured in the same batch (batches 1 and 2).
-  Measurements in different batches are not compared: their scales can differ."
+- Under the statistics, for a file in batches: "R_int and the redundancy are of
+  equivalents measured in the same batch (batches 1 and 2). Measurements in different batches are not compared: their scales can differ."
 - **Where every equivalent is in a run of its own**, nothing merges and there is no
   R_int: the page, the Agent and the report say so. That holds too for a file whose
   runs the data reduction has already put on one scale.
 
+## Review round 1
+
+1. **A project saved merged before opened with the old fit**: other reflections, the old
+   esds and "converged". It opens without the fit and says why and what to do
+   (`src/app/reopenMergedFit.ts`); the values stay, and the file is not rewritten. It is
+   recognised for certain: today's merge gives the batches scale rows, the old one
+   saved none. Where a batch has no number (saved before #271) there is no row either
+   way; the number of reflections fitted then tells, from χ² and the GooF. With distance
+   restraints that count is too high, and an old fit can be taken for a new one.
+   Back and the History menu take the step as it opens (#277, part of this branch).
+2. **⟨|E² − 1|⟩ mixed batches of different scale**: a perfect twin at scales 1 and 3 read
+   0.68, now 0.53 as either batch alone. Each batch has shells of its own; one of fewer
+   than 50 reflections is left out where another has more. A forbidden reflection is
+   compared with the allowed ones of its batch.
+3. **Outliers of merged data with a magnetic model** read "no measurement behind it": the
+   rows carry their batch now, in the validation verdict too.
+4. **A batch the merge leaves without reflections** (absences alone) lost its scale. It
+   comes back with it, free or held. The next batch leads meanwhile, on the overall
+   scale, so every calculated intensity stays. A project saved while merged does not
+   hold the set-aside row.
+5. **Smaller**: `reflection_equivalents` divides each batch by its scale before it
+   compares; the Agent and the page count the same Bijvoet quotients; reflections
+   without a number beside a batch are named, with "load it again"; "unique" is the
+   number of different reflections, 323 and not 646; the Validation tab's rows carry
+   their batch, so its input is no longer a new list at each render.
+
 ## Evidence
+
+- `src/app/mergeWithinBatchReview.test.ts` (11 tests, 10 fail on the reviewed code; the
+  other holds the fits that must stay).
 
 - `src/app/mergeWithinBatch.test.ts` (14 tests; 11 fail before the change): the two
   cases of the reviews, the switch, a saved project, Friedel mates, a twin law, the
@@ -83,5 +111,5 @@ One rule, in `mergeEquivalents` and `batchKeyOf` (`core/diffraction/merge.ts`).
 
 ## Checks
 
-`npm run lint` and `npm run build` are clean. `npm test`: 524 files passed, 42
-skipped; 5101 tests passed, 404 skipped; 0 failed.
+`npm run lint` and `npm run build` are clean. `npm test`, with #277 merged in: 526 files
+passed, 42 skipped; 5121 tests passed, 404 skipped; 0 failed.

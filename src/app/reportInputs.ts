@@ -25,7 +25,7 @@ import type { Vec3 } from "@/core/math/types";
 import { extractSizeStrain } from "@/core/diffraction/microstructure";
 import { formatWt, fractionsOf } from "@/core/diagnostics/phaseFractions";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
-import type { MergeStatistics } from "@/core/diffraction/merge";
+import { distinctReflections, type MergeStatistics } from "@/core/diffraction/merge";
 import { nothingTwice } from "@/core/diagnostics/statisticsReading";
 import { batchesCountedNote, isInversion, mergedOnlyAbsences, type OmittedMeasurement, type PdfPattern, type Radiation, type SingleCrystalDataset, type TwinLaw } from "@/core/diffraction/types";
 import { dispersionLine } from "@/core/scattering/dispersion";
@@ -817,6 +817,7 @@ export function singleCrystalReportInput(o: {
   // Merged, the measurement's equivalents became one reflection each: the merge is no omission.
   const omittedN = o.dataset.merged ? omitted.length : o.totalReflections - o.dataset.reflections.length - o.excluded - outside;
   const apart = st.friedelApart;
+  const byBatch = (m: { readonly unique: number }): string => (st.batches !== undefined ? ` · ${m.unique} counted apart by batch` : "");
   const range = o.resolution && (o.resolution.dMin !== undefined || o.resolution.dMax !== undefined)
     ? `d ${o.resolution.dMax !== undefined ? `≤ ${o.resolution.dMax}` : ""}${o.resolution.dMax !== undefined && o.resolution.dMin !== undefined ? " and " : ""}${o.resolution.dMin !== undefined ? `≥ ${o.resolution.dMin}` : ""} Å`
     : null;
@@ -837,8 +838,8 @@ export function singleCrystalReportInput(o: {
     { label: "Reflections", value: String(o.dataset.reflections.length), hint: o.excluded > 0 || omittedN > 0 ? [omittedN > 0 ? `${omittedN} omitted by hand` : "", o.excluded > 0 ? `${o.excluded} excluded by the filter` : ""].filter(Boolean).join(", ") : "All measured reflections" },
     // A non-centrosymmetric group's figures as SHELXL gives them (the Friedel mates apart, the absences out), the Laue class's in the hint.
     apart
-      ? { label: "Unique", value: String(apart.unique), hint: `the Friedel mates apart and the systematic absences left out, as SHELXL merges this group (MERG 2) · ${st.unique} in the Laue class · redundancy ${num(st.redundancy, 2)}` }
-      : { label: "Unique", value: String(st.unique), hint: `Laue-equivalent merge · redundancy ${num(st.redundancy, 2)}` },
+      ? { label: "Unique", value: String(distinctReflections(apart)), hint: `the Friedel mates apart and the systematic absences left out, as SHELXL merges this group (MERG 2) · ${distinctReflections(st)} in the Laue class · redundancy ${num(st.redundancy, 2)}${byBatch(apart)}` }
+      : { label: "Unique", value: String(distinctReflections(st)), hint: `Laue-equivalent merge · redundancy ${num(st.redundancy, 2)}${byBatch(st)}` },
     // In an acentric group the Friedel mates stay apart: data holding each reflection once (merged, or a listing) have no R_int, whatever the Laue class would make of the Bijvoet pairs.
     (apart ?? st).redundancy > 1 + 1e-9
       ? { label: "R int", value: pct((apart ?? st).rInt), ...(apart ? { hint: `the Friedel mates apart, as SHELXL reports it · ${pct(st.rInt)} in the Laue class` } : {}) }
@@ -860,7 +861,7 @@ export function singleCrystalReportInput(o: {
     ...restraintsRow(o.structure, params, o.bindings),
     { label: "Merging", value: apart && apart.redundancy <= 1 + 1e-9
       ? `${st.observations} reflections, each once with its Friedel mate apart (${o.dataset.origin === "refinement-listing" ? "a refinement's listing" : st.batches !== undefined ? nothingTwice(st) : "merged data"}): no R_int · R_σ ${pct(apart.rSigma)}${st.dMin !== undefined ? ` · d_min ${num(st.dMin, 3)} Å` : ""}`
-      : `${st.observations} observations → ${st.unique} unique in the Laue class · redundancy ${num(st.redundancy, 2)} · ${st.redundancy > 1 + 1e-9 ? `R_int ${pct(st.rInt)}` : `R_int n/a (${st.batches !== undefined ? nothingTwice(st) : "merged data"})`} · R_σ ${pct(st.rSigma)}${st.dMin !== undefined ? ` · d_min ${num(st.dMin, 3)} Å` : ""}${apart && apart.redundancy > 1 + 1e-9 ? `; with the Friedel mates apart and the absences left out, as SHELXL merges this group: ${apart.unique} unique · R_int ${pct(apart.rInt)} · R_σ ${pct(apart.rSigma)}` : ""}` },
+      : `${st.observations} observations → ${distinctReflections(st)} unique in the Laue class${byBatch(st)} · redundancy ${num(st.redundancy, 2)} · ${st.redundancy > 1 + 1e-9 ? `R_int ${pct(st.rInt)}` : `R_int n/a (${st.batches !== undefined ? nothingTwice(st) : "merged data"})`} · R_σ ${pct(st.rSigma)}${st.dMin !== undefined ? ` · d_min ${num(st.dMin, 3)} Å` : ""}${apart && apart.redundancy > 1 + 1e-9 ? `; with the Friedel mates apart and the absences left out, as SHELXL merges this group: ${distinctReflections(apart)} unique${byBatch(apart)} · R_int ${pct(apart.rInt)} · R_σ ${pct(apart.rSigma)}` : ""}` },
     ...(o.dataset.origin === "refinement-listing" ? [{ label: "Source", value: "a refinement's listing (.fcf): Fo² on that refinement's scale, merged, the systematic absences left out, and in SHELXL's LIST 4 its extinction divided out" }] : []),
     { label: "Observed", value: `${ag.observed} of ${ag.total} reflections with F_o² > 2σ(F_o²)` },
     { label: "Weights", value: scheme ? `${weightText} (SHELXL WGHT ${scheme.a} ${scheme.b})` : "w = 1/σ²(F_o²); unit weights where σ is absent" },
@@ -868,9 +869,9 @@ export function singleCrystalReportInput(o: {
   ];
   const summary =
     `Single-crystal F² refinement of ${o.structure.name || o.structure.id}${o.structure.spaceGroup.hermannMauguin ? ` (${o.structure.spaceGroup.hermannMauguin})` : ""} against ${probeInSentence(o.dataset.radiation)} data: ` +
-    `R1 = ${pct(ag.r1)}, wR2 = ${pct(ag.wr2)}, GooF = ${num(ag.goof, 2)} with ${free} free parameter${free === 1 ? "" : "s"} over ${o.dataset.reflections.length} reflections (${o.dataset.merged ? mergedOnlyAbsences(o.dataset.merged, o.dataset.reflections.length) ? `${o.totalReflections} in the file, ${st.batches !== undefined ? "none measured twice in one batch" : "each once"}${o.dataset.merged.absences ? `, the ${o.dataset.merged.absences} systematic absences left out` : ""}` : `${o.totalReflections} measurements merged as SHELXL's MERG 2` : apart ? `${apart.unique} unique, the Friedel mates apart` : `${st.unique} unique`}). ` +
+    `R1 = ${pct(ag.r1)}, wR2 = ${pct(ag.wr2)}, GooF = ${num(ag.goof, 2)} with ${free} free parameter${free === 1 ? "" : "s"} over ${o.dataset.reflections.length} reflections (${o.dataset.merged ? mergedOnlyAbsences(o.dataset.merged, o.dataset.reflections.length) ? `${o.totalReflections} in the file, ${st.batches !== undefined ? "none measured twice in one batch" : "each once"}${o.dataset.merged.absences ? `, the ${o.dataset.merged.absences} systematic absences left out` : ""}` : `${o.totalReflections} measurements merged as SHELXL's MERG 2` : apart ? `${distinctReflections(apart)} unique, the Friedel mates apart` : `${distinctReflections(st)} unique`}). ` +
     magnetic.summary;
-  const unique = apart ? apart.unique : st.unique;
+  const unique = distinctReflections(apart ?? st);
   const rIntShown = (apart ?? st).redundancy > 1 + 1e-9;
   const indices: ReportIndex[] = [
     { symbol: "R_1", value: pct(ag.r1), hint: `Σ||F_o| − |F_c|| / Σ|F_o| over the ${ag.observed} reflections with F_o² > 2σ` },

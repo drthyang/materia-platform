@@ -19,7 +19,7 @@ import type { RefinementResult } from "@/core/refinement/types";
 import type { ReportCheck } from "@/core/export/report";
 import { singleCrystalValidation, type ScValidation } from "@/core/diagnostics/singleCrystalValidation";
 import { reflectionStatistics } from "@/core/diagnostics/reflectionStatistics";
-import { batchKeyOf, canonicalKey, isCentrosymmetric, laueRotations, pointGroupRotations } from "@/core/diffraction/merge";
+import { batchKeyOf, canonicalKey, distinctReflections, isCentrosymmetric, laueRotations, pointGroupRotations } from "@/core/diffraction/merge";
 import { merohedralTwinLaws } from "@/core/diagnostics/twinLaws";
 import { absencesView, friedelSentence, hasRepeats, intensityView, nothingTwice, quotedMerge as quotedMergeOf, rIntLaue, rIntQuoted, twinLawsView, type QuotedMerge } from "@/core/diagnostics/statisticsReading";
 import { floatingOrigins, polarDirections } from "@/core/crystal/polarOrigin";
@@ -606,8 +606,10 @@ function twinningView(s: SingleCrystalLiveState): Record<string, unknown> | null
 function absoluteStructureView(s: SingleCrystalLiveState): Record<string, unknown> | null {
   const line = anomalousLine(s);
   if (!line || isCentrosymmetric(s.structure.spaceGroup.operations)) return null;
-  const fitted = new Set(s.rows.map((r) => `${r.h} ${r.k} ${r.l}`));
-  const est = parsonsOfModel(s.structure, { ...s.dataset, reflections: s.dataset.reflections.filter((r) => fitted.has(`${r.h} ${r.k} ${r.l}`)) }, s.parameters, s.bindings);
+  // By batch: one of two may be left out alone.
+  const id = (r: { readonly h: number; readonly k: number; readonly l: number; readonly batch?: number }): string => `${r.h} ${r.k} ${r.l} ${r.batch ?? ""}`;
+  const fitted = new Set(s.rows.map(id));
+  const est = parsonsOfModel(s.structure, { ...s.dataset, reflections: s.dataset.reflections.filter((r) => fitted.has(id(r))) }, s.parameters, s.bindings);
   if (!est) return { parsonsX: "none", reading: "no Bijvoet pair measured both ways (the Friedel opposites merged, or never measured): the absolute structure cannot be determined from these data" };
   const twinned = s.twinLaws.some((law) => improper(law.matrix));
   return {
@@ -736,6 +738,16 @@ function weightingAfter(s: SingleCrystalLiveState, input: Input): ShelxWeighting
 
 /** The merge a crystallographer quotes (core/diagnostics/statisticsReading.ts): SHELXL's, the Friedel mates apart in an acentric group. */
 const quotedMerge = (s: SingleCrystalLiveState): QuotedMerge => quotedMergeOf(s.merge);
+
+/** How many different reflections there are, as get_state and reflection_statistics give them, with what the count keeps apart. */
+function uniqueView(s: SingleCrystalLiveState): { unique: number; uniqueNote?: string } {
+  const quoted = quotedMerge(s);
+  const notes = [
+    ...(s.merge.friedelApart ? [`the Friedel mates apart and the absences left out, as SHELXL merges this group; ${distinctReflections(s.merge)} in the Laue class`] : []),
+    ...(s.merge.batches !== undefined ? [`${quoted.unique} counted apart by batch, which the redundancy, rInt and rSigma are of`] : []),
+  ];
+  return { unique: distinctReflections(quoted), ...(notes.length ? { uniqueNote: notes.join("; ") } : {}) };
+}
 
 /** R_int as quoted, or why there is none; the model's Bijvoet differences say what a listing's pairs differ by. */
 const rIntOf = (s: SingleCrystalLiveState): number | string => rIntQuoted(s.merge, () => modelBijvoetSpread(s));
@@ -1030,8 +1042,15 @@ function batchView(s: SingleCrystalLiveState): Record<string, unknown> | null {
 function equivalentsView(s: SingleCrystalLiveState, h: number, k: number, l: number): Record<string, unknown> {
   const rotations = laueRotations(s.structure.spaceGroup.operations);
   const key = canonicalKey(rotations, h, k, l);
-  const fitted = new Set(s.rows.map((r) => `${r.h},${r.k},${r.l},${r.foSq},${r.sigma}`));
-  const matches = s.allRows.filter((r) => canonicalKey(rotations, r.h, r.k, r.l) === key);
+  const fitted = new Set(s.rows.map(measurementKey));
+  const found = s.allRows.filter((r) => canonicalKey(rotations, r.h, r.k, r.l) === key);
+  // On one scale: each batch's numbers over the batch's own scale.
+  const scales = new Map(s.bindings.flatMap((b) => { const p = b.kind === "batchScale" ? s.parameters.find((q) => q.id === b.parameterId) : undefined; return p && p.value > 0 && p.value !== 1 ? [[Number(b.targetKey), p.value] as const] : []; }));
+  const scaled = [...scales].filter(([batch]) => found.some((r) => r.batch === batch));
+  const matches = found.map((r) => {
+    const k = (r.batch !== undefined ? scales.get(r.batch) : undefined) ?? 1;
+    return { ...r, foSq: r.foSq / k, sigma: r.sigma / k, fcSq: r.fcSq / k, kept: fitted.has(measurementKey(r)) };
+  });
   if (matches.length === 0) return { reflection: `${h} ${k} ${l}`, measured: 0, note: "Neither it nor an equivalent is in the data." };
   // The median, not the weighted mean: one failed measurement with a small σ
   // (most of the peak missed, so few counts) drags a weighted mean to itself
@@ -1047,6 +1066,7 @@ function equivalentsView(s: SingleCrystalLiveState, h: number, k: number, l: num
     medianFoSq: sig(median, 5),
     fcSq: sig(matches.reduce((a, r) => a + r.fcSq, 0) / matches.length, 5),
     ...(spread !== undefined ? { scatterInSigma: sig(spread, 3) } : {}),
+    ...(scaled.length > 0 ? { batchScales: `Each batch's Fo², σ and Fc² are divided by its scale (${scaled.map(([batch, k]) => `batch ${batch} × ${sig(k, 4)}`).join(", ")}), so that they compare` } : {}),
     measurements: matches.map((r) => [
       hklOf(r),
       ...(r.batch !== undefined ? [`batch ${r.batch}`] : []),
@@ -1056,7 +1076,7 @@ function equivalentsView(s: SingleCrystalLiveState, h: number, k: number, l: num
       `${sig(r.deltaOverSigma, 3)}σ from Fc²`,
       ...(r.sigma > 0 ? [`${sig((r.foSq - median) / r.sigma, 3)}σ from the median`] : []),
       ...(r.extinction !== undefined && r.extinction < 1 ? [`y ${sig(r.extinction, 3)}`] : []),
-      ...(fitted.has(`${r.h},${r.k},${r.l},${r.foSq},${r.sigma}`) ? [] : [isOmitted(r, s.omitted) ? "omitted" : !inResolution(r, s.structure.cell, s.resolution) ? "outside the resolution range" : "left out by the filter"]),
+      ...(r.kept ? [] : [isOmitted(r, s.omitted) ? "omitted" : !inResolution(r, s.structure.cell, s.resolution) ? "outside the resolution range" : "left out by the filter"]),
     ].join(", ")),
     reading: "Equivalents agree to their σ (scatter ≈ 1) when each was measured well. One far from the others, which agree with Fc², failed (a detector edge, a gap, a shadow); all off the same way is the model's misfit, or a correction (extinction, absorption) that differs with wavelength.",
   };
@@ -1119,8 +1139,7 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
       reflectionsInFile: s.totalReflections,
       fitted: s.observationCount,
       merging: {
-        unique: quotedMerge(s).unique,
-        ...(s.merge.friedelApart ? { uniqueNote: `the Friedel mates apart and the absences left out, as SHELXL merges this group; ${s.merge.unique} in the Laue class` } : {}),
+        ...uniqueView(s),
         redundancy: sig(quotedMerge(s).redundancy, 3),
         rInt: rIntOf(s),
         rSigma: pct(quotedMerge(s).rSigma),
@@ -1209,7 +1228,7 @@ function statisticsView(s: SingleCrystalLiveState): Record<string, unknown> {
     reflections: {
       [s.dataset.origin === "refinement-listing" ? "listed" : "measured"]: s.dataset.merged ? s.totalReflections : s.observationCount,
       // The merge SHELXL reports, as get_state and the report quote it; data holding each reflection once count each once.
-      unique: quoted.unique,
+      ...(s.merge.batches !== undefined ? uniqueView(s) : { unique: quoted.unique }),
       redundancy: sig(quoted.redundancy, 3),
       rInt: rIntOf(s),
       ...(rIntLaue(s.merge) ?? {}),
@@ -1430,7 +1449,7 @@ function dataLine(s: SingleCrystalLiveState, v: ScValidation): string {
     ? mergedOnlyAbsences(merged, s.dataset.reflections.length)
       ? `${merged.from} reflections in the file, ${m.batches !== undefined ? "none measured twice in one batch" : `each once (merged by its data reduction${merged.friedelApart ? ", the Friedel opposites apart" : ""})`}, ${merged.absences ? `the ${merged.absences} systematic absences left out as SHELXL's MERG 2 leaves them: ` : ""}${s.dataset.reflections.length} fitted${s.observationCount < s.dataset.reflections.length ? ` (${s.observationCount} after the omissions)` : ""}`
       : `${merged.from} measurements merged as SHELXL's MERG 2 into ${s.dataset.reflections.length} reflections${merged.friedelApart ? ", the Friedel opposites apart" : ""}${s.observationCount < s.dataset.reflections.length ? `, ${s.observationCount} of them fitted` : ""}`
-    : `${s.observationCount} reflections, ${quoted.unique} unique${apart ? " with the Friedel mates apart" : ""}`;
+    : `${s.observationCount} reflections, ${distinctReflections(quoted)} unique${apart ? " with the Friedel mates apart" : ""}`;
   const pairs = v.independent > (v.uniqueAllowed ?? v.uniqueObserved) ? " (the Friedel pairs apart, as SHELXL counts its data)" : "";
   return `${counts} (${rInt}, R_σ ${pct((apart ?? m).rSigma)} %), d_min ${sig(v.dMin, 4)} Å (sinθ/λ ${sig(v.sinThetaOverLambdaMax, 3)} Å⁻¹)${v.completeness !== undefined ? `, completeness ${pct(v.completeness)} %` : ""}; ${sig(v.reflectionsPerParameter, 3)} independent reflections per free parameter${pairs}.${s.dataset.origin === "refinement-listing" ? ` ${LISTING_NOTE}` : ""}`;
 }

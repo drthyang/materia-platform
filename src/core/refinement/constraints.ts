@@ -369,6 +369,9 @@ export function checkEqualTies(params: readonly RefinementParameter[], update: E
   return { unchanged };
 }
 
+/** A row without the esd stored on it: a released one carries its leader's, which is not its own any more. */
+export const withoutEsd = ({ esd: _esd, ...row }: RefinementParameter): RefinementParameter => row;
+
 /**
  * The rows with the tie change applied. `equal`'s first id leads (and each
  * group's): the others take its value and follow it ("= leader", fixed,

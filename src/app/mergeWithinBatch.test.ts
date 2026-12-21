@@ -172,7 +172,7 @@ describe("what the measurement's statistics compare", () => {
 
 describe("what is said", () => {
   const APART = "Equivalents are merged within a batch only (batches 1 and 2): a reflection measured in more than one stays one per batch, and the batch scales stay in the fit.";
-  const COUNTED = "R_int, the redundancy and the unique count are of equivalents measured in the same batch (batches 1 and 2). Measurements in different batches are not compared: their scales can differ.";
+  const COUNTED = "R_int and the redundancy are of equivalents measured in the same batch (batches 1 and 2). Measurements in different batches are not compared: their scales can differ.";
 
   it("the Agent's card and result, get_state, reflection_statistics and the report", async () => {
     const { port } = singleCrystalPort(CENTRIC, measured(TWO, 1));
