@@ -18,9 +18,14 @@ import { ELEMENT_SYMBOLS } from "@/core/crystal/elements";
 export const esc = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** The minus sign in place of a hyphen before a number: "-0.0123(4)" → "−0.0123(4)". */
+/**
+ * The minus sign in place of a hyphen before a number: "-0.0123(4)" →
+ * "−0.0123(4)". An image code ("1+(-6,-7,0)", geometry's `imageCode`) is a name,
+ * not a number: it stays as written, so that it is one text everywhere and is
+ * read back.
+ */
 export function minus(s: string): string {
-  return s.replace(/(^|[\s(=,;:[{/×])-(?=\.?\d)/g, "$1−");
+  return s.replace(/(\d\+\(-?\d+,-?\d+,-?\d+\))|(^|[\s(=,;:[{/×])-(?=\.?\d)/g, (_m, code: string | undefined, before: string) => code ?? `${before}−`);
 }
 
 // ---------------------------------------------------------------------------
