@@ -176,7 +176,6 @@ describe("writeFullProfInt (writer + round-trips)", () => {
     const again = writeFullProfInt(p.reflections, {
       title: p.title,
       wavelength: p.wavelength!,
-      itypdata: p.itypdata ?? 0,
       ipow: p.ipow ?? 0,
       format: p.format,
       ...(p.kVectors ? { kVectors: p.kVectors } : {}),

@@ -32,6 +32,7 @@ import { readInstprmFile } from "@/core/diffraction/gsasInstprm";
 import type { InstrumentBank, InstrumentFile } from "@/core/diffraction/instrumentFile";
 import { instrumentNotFromFile } from "@/core/diffraction/instrumentAgainstFile";
 import { finiteOrStop } from "@/core/export/finite";
+import { hasSatellites } from "@/core/export/fullprofInt";
 import {
   powderDataXye, powderDataFullProf, singleCrystalHkl, singleCrystalInt, radiationWavelength, hklf4ScaleFactor,
 } from "@/core/export/data";
@@ -296,6 +297,11 @@ function refuseBeforeWriting(target: BundleTarget, dataset: DiffractionDataset, 
   }
 }
 
+/** A bundle's model is the nuclear structure, with no propagation vector: it cannot index satellites, and its `.hkl` has whole indices only. */
+function refuseSatellites(program: string, dataset: DiffractionDataset): void {
+  if (isSingleCrystal(dataset) && hasSatellites(dataset.reflections)) throw new Error(`${program} bundle: the data have satellite reflections (indices that are not whole), and the bundle's model has no propagation vector to index them by; the bundle is not written. A FullProf .int alone holds them, with their k vectors.`);
+}
+
 /** Scale + preferred orientation of one phase (only when actually bound). */
 function phaseExtras(
   a: AppliedModel,
@@ -439,6 +445,7 @@ function pcrTofShape(prof: RefinedInstrumentProfile | undefined, instrument: Ins
 
 /** FullProf bundle: `.pcr` + data + README (+ verbatim originals when present). */
 export function fullprofBundle(structure: StructureModel, dataset: DiffractionDataset, opts: BundleOptions = {}): ZipEntry[] {
+  refuseSatellites("FullProf", dataset);
   const name = sanitize(opts.name ?? structure.name);
   const sc = isSingleCrystal(dataset);
   const dataName = `${name}.${sc ? "int" : "dat"}`;
@@ -547,6 +554,7 @@ function addVerbatim(
 
 /** GSAS-II bundle: a `.cif` per phase + `.instprm` (powder) + data + build_gpx.py + README. */
 export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDataset, opts: BundleOptions = {}): ZipEntry[] {
+  refuseSatellites("GSAS-II", dataset);
   const name = sanitize(opts.name ?? structure.name);
   const sc = isSingleCrystal(dataset);
   const cif = structureToCif(structure, {

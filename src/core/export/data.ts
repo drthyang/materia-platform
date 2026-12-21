@@ -5,7 +5,7 @@
  */
 
 import type { PowderPattern, SingleCrystalDataset, Radiation } from "@/core/diffraction/types";
-import { writeFullProfInt } from "@/core/export/fullprofInt";
+import { hasSatellites, writeFullProfInt } from "@/core/export/fullprofInt";
 import { tofEdgesForCentres } from "@/core/diffraction/tofBinEdges";
 
 /** Wavelength for a radiation, or 0 for TOF (which has none). */
@@ -91,13 +91,18 @@ export function singleCrystalHkl(dataset: SingleCrystalDataset): string {
  *  to the data (FullProf reads the declared Fortran format), so neither large
  *  counts overflow nor small intensities lose their digits. */
 export function singleCrystalInt(dataset: SingleCrystalDataset): string {
-  let max = 0;
-  for (const r of dataset.reflections) max = Math.max(max, Math.abs(r.iObs), Math.abs(r.sigma ?? 0));
-  const decimals = max >= 1e5 ? 2 : max >= 100 ? 3 : 5;
-  const width = Math.max(10, (Math.floor(max) < 1 ? 1 : Math.floor(Math.log10(Math.floor(max))) + 1) + decimals + 3);
   return writeFullProfInt(dataset.reflections, {
     title: "Crystal",
-    format: `(3i4,2f${width}.${decimals},i4)`,
+    format: sizedIntFormat(dataset.reflections, hasSatellites(dataset.reflections)),
     wavelength: radiationWavelength(dataset.radiation),
   });
+}
+
+/** A `.int` format whose float columns are sized to the data; `satellites` adds the propagation vector's column. */
+export function sizedIntFormat(reflections: SingleCrystalDataset["reflections"], satellites = false): string {
+  let max = 0;
+  for (const r of reflections) max = Math.max(max, Math.abs(r.iObs), Math.abs(r.sigma ?? 0));
+  const decimals = max >= 1e5 ? 2 : max >= 100 ? 3 : 5;
+  const width = Math.max(10, (Math.floor(max) < 1 ? 1 : Math.floor(Math.log10(Math.floor(max))) + 1) + decimals + 3);
+  return `(${satellites ? 4 : 3}i4,2f${width}.${decimals},i4)`;
 }

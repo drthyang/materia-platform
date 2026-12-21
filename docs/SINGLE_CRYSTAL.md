@@ -80,7 +80,15 @@ Both paths then apply parameters with
 **Supported**
 - FullProf `.int` (`ABS(Irf) = 4`), read at its declared Fortran widths
   ([fullprofInt.ts](../src/parsers/fullprofInt.ts)). A `4i…` format marks the
-  k-vector variant, whose satellites H + k_nv carry a `kIndex`.
+  k-vector variant, whose satellites H + k_nv carry a `kIndex`; the page places
+  them at H + k, or, in the magnetic partner, lists them about one k (a row at −k
+  as its Friedel opposite; a second k is refused).
+- A `.int` that lists F (`Itypdata` 1, FullProf manual) is read as F², σ(F²) =
+  2·max(|F|, σ)·σ ([squaredF.ts](../src/core/diffraction/squaredF.ts)); a `.fcf`
+  loop of F has the same rule. Refused by name: `Ipow` 2 (powder sums Σ j·Lp·F²),
+  an overlapped row of twinned data (`Ipow` 1, Gobs < 0), any other flag.
+- The writer splits fractional indices into fundamental + k (k = 0 is listed too),
+  24 vectors at most, and never rounds one.
 - The reader maps `-0` to 0, logs bad rows by line, and throws in strict mode.
   The writer round-trips byte-for-byte (real files: semantically) and throws on
   overflow.

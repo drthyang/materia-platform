@@ -49,7 +49,7 @@ import { currentDataBank, dataBankRef, dataBanksOf, defaultDataBank } from "@/ap
 import { defaultInstrumentById, defaultStepLabel, defaultUncovered } from "@/app/defaultInstruments";
 import { bankCoverage, followNote, startingPointStepLabel, startingPointWarning, switchedRows, withStartingPoint } from "@/app/bankFollow";
 import { landData, type DataBankSwitch, type DataLanding } from "@/app/bankKeep";
-import { loadReflectionDataset, describeDrops } from "@/app/loadData";
+import { loadReflectionDataset, describeDrops, readNote, READ_NOTE } from "@/app/loadData";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
 import { loadLocalDemoModule, localDemoAvailable } from "@/app/localDemoGate";
 import { DEMOS, type DemoId } from "@/app/demos";
@@ -997,7 +997,7 @@ export function App(): JSX.Element {
    * change to the page is, so that a refused file leaves the page as it was.
    */
   function dataAccepted(): void {
-    setNotice((n) => (n?.startsWith(DATA_NOT_LOADED) || n?.startsWith(MAGNETIC_DATA_NOT_LOADED) ? null : n));
+    setNotice((n) => (n?.startsWith(DATA_NOT_LOADED) || n?.startsWith(MAGNETIC_DATA_NOT_LOADED) || n?.startsWith(READ_NOTE) ? null : n));
     setRadiationNotice(null);
     // Any data load is the user's own content — no longer the pristine demo.
     setDemoActive(false);
@@ -1075,6 +1075,8 @@ export function App(): JSX.Element {
           dataAccepted();
           setPdfDataset(null);
           setScNuclearDataset(loaded.dataset);
+          const read = readNote(loaded, file.name);
+          if (read) setNotice(read);
           setDetection(null);
           requestStep("load", `Loaded ${file.name}`, true);
           setMessage(
@@ -1104,6 +1106,8 @@ export function App(): JSX.Element {
         if (loaded.kept < 1) throw new Error("no usable reflections in the magnetic file");
         dataAccepted();
         setScMagneticDataset(loaded.dataset);
+        const read = readNote(loaded, file.name);
+        if (read) setNotice(read);
         requestStep("load", `Loaded magnetic ${file.name}`);
         setMessage(
           `Loaded magnetic “${file.name}” · ${loaded.kept} reflections [${loaded.format}]` +

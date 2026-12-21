@@ -50,6 +50,7 @@ import { ParameterPanel } from "@/app/ui/ParameterPanel";
 import { SummaryCards, type SummaryCardData } from "@/app/ui/SummaryCards";
 import type { CifRefinementMeta } from "@/core/export/cif";
 import { batchesNotInInt, writeFullProfInt } from "@/core/export/fullprofInt";
+import { intFiles } from "@/app/intExport";
 import { magneticIonCandidates } from "@/core/magnetic/magneticIons";
 import { mergeToMagneticSupercell, type ModulatedIon } from "@/core/magnetic/magneticSupercell";
 import type { MomentDegeneracy } from "@/core/magnetic/canonicalize";
@@ -489,15 +490,15 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // reload as one co-refinement session; otherwise a single `<id>.int`.
   function exportInt(): void {
     const wl = "wavelength" in effectiveRadiation ? effectiveRadiation.wavelength : 0;
-    const emit = (ds: SingleCrystalDataset, suffix: string): void =>
-      downloadText(`${structure.id}${suffix}.int`, writeFullProfInt(ds.reflections, { title: structure.name || structure.id, wavelength: wl }), "text/plain");
-    if (magneticDataset) {
-      emit(probedDataset, "_nuc");
-      emit({ ...magneticDataset, radiation: effectiveRadiation }, "_mag");
-    } else {
-      emit(probedDataset, "");
+    try {
+      const { files, notes } = intFiles({ name: structure.id, title: structure.name || structure.id, wavelength: wl, nuclear: probedDataset, magnetic: magneticDataset ?? null, k: kText });
+      for (const f of files) downloadText(f.name, f.text, "text/plain");
+      const lost = [probedDataset, ...(magneticDataset ? [magneticDataset] : [])].map(batchesNotInInt).find((text) => text !== null);
+      const said = [...notes, ...(lost ? [lost] : [])];
+      if (said.length > 0) onNotice?.(said.join(" "));
+    } catch (e) {
+      onNotice?.(e instanceof Error ? e.message : String(e));
     }
-    sayBatchesLost(probedDataset, ...(magneticDataset ? [magneticDataset] : []));
   }
 
   // Tell the shell whether the model includes moments (the header's Magnetic

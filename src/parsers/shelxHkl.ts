@@ -32,6 +32,7 @@
  * (2008) 112; SHELX-2018 manual, HKLF instruction and .fcf LIST 4.
  */
 
+import { squaredF } from "@/core/diffraction/squaredF";
 import type { Reflection2 } from "@/core/diffraction/merge";
 
 export interface ShelxParseOptions {
@@ -218,9 +219,9 @@ export function parseFcf(text: string, opts: ShelxParseOptions = {}): ShelxHklPa
       // A CIF loop has no terminator row, so every `0 0 0` here is a forward
       // beam (nuclear) or the satellite at k (fundamental-indexed magnetic).
       if (h === 0 && k === 0 && l === 0 && opts.skipForwardBeam) { forwardBeamSkipped++; continue; }
-      // LIST 6 gives F and σ(F); convert to F² with error propagation σ(F²)=2Fσ(F).
-      const intensity = squared ? rawI : rawI * rawI;
-      const sigma = squared ? (Number.isFinite(rawS) ? rawS : 0) : 2 * Math.abs(rawI) * (Number.isFinite(rawS) ? rawS : 0);
+      // A loop of F and σ(F) is converted to F², as a FullProf file of F is.
+      const s = Number.isFinite(rawS) ? rawS : 0;
+      const { fSq: intensity, sigma } = squared ? { fSq: rawI, sigma: s } : squaredF(rawI, s);
       reflections.push({ h, k, l, intensity, sigma });
     }
     if (reflections.length) break;

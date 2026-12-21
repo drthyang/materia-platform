@@ -19,7 +19,7 @@ import { singleCrystalComparison } from "@/core/workflow/singleCrystal";
 import { parseHklRows } from "@/parsers/hkl";
 import { cifRadiation, embeddedHkl, isCifReflectionLoop, isRefinementListing, parseFcf, parseShelxHkl, type ShelxHklParse } from "@/parsers/shelxHkl";
 import { parseReflectionList } from "@/parsers/reflectionList";
-import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
+import { aboutOneK, atSatellites, listedFText, parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
 import { looksLikeSnsTofHkl, parseSnsTofHkl } from "@/parsers/snsTofHkl";
 import { dSpacing } from "@/core/crystal/unitCell";
 
@@ -112,6 +112,8 @@ export interface LoadedReflections {
   readonly format: "gsas" | "shelx" | "shelx-cif" | "fcf" | "fullprof" | "sns-tof" | "list";
   /** The radiation the file names (a CIF's), when it names one. */
   readonly radiationNamed?: string;
+  /** What the reader did with the file that the user has to know: F squared, satellites placed. */
+  readonly remarks?: readonly string[];
 }
 
 export interface LoadReflectionOptions {
@@ -164,12 +166,16 @@ export function loadReflectionDataset(
   if (looksLikeFullProfInt(text)) {
     const parsed = parseFullProfInt(text, { skipForwardBeam });
     const wavelength = parsed.wavelength ?? 1.0;
+    // The page's own reflections have their real indices; the magnetic partner's are fundamentals about one k.
+    const placed = opts.role === "magnetic" ? aboutOneK(parsed) : atSatellites(parsed);
+    const remarks = [listedFText(parsed), placed.said].filter((t) => t !== null);
     return {
-      dataset: { id: datasetId, name, radiation: { kind: "neutron", wavelength }, reflections: parsed.reflections },
+      dataset: { id: datasetId, name, radiation: { kind: "neutron", wavelength }, reflections: placed.reflections },
       kept: parsed.reflections.length,
       dropped: parsed.skipped - parsed.forwardBeamSkipped,
       forwardBeamSkipped: parsed.forwardBeamSkipped,
       format: "fullprof",
+      ...(remarks.length > 0 ? { remarks } : {}),
     };
   }
   if (isGsasReflectionList(text)) {
@@ -262,6 +268,14 @@ export function loadReflectionDataset(
  * Status-message suffix naming what a reflection load left out, e.g.
  * " (1 dropped, 1 forward-beam 0 0 0 row skipped)" — "" when nothing was.
  */
+/** How the page's notice of the reader's remarks begins: the next data file replaces it. */
+export const READ_NOTE = "Read “";
+
+/** The page's notice of what the reader did with the file, or null when there is nothing to say. */
+export function readNote(loaded: Pick<LoadedReflections, "remarks">, fileName: string): string | null {
+  return loaded.remarks?.length ? `${READ_NOTE}${fileName}”: ${loaded.remarks.join(". ")}.` : null;
+}
+
 export function describeDrops(loaded: LoadedReflections): string {
   const parts: string[] = [];
   if (loaded.dropped > 0) parts.push(`${loaded.dropped} dropped`);

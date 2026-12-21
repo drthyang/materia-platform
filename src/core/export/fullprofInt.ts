@@ -17,7 +17,8 @@
  *   line 2 : Fortran format for the reflection rows, e.g. `(3i4,2f8.2,i4,3f8.4)`
  *   line 3 : R_lambda  Itypdata  Ipow      (free format)
  *            Itypdata: 0 = F²/σ(F²) input, 1 = F/σ(F); Ipow: 0 = single crystal,
- *            1 = twinned, 2 = powder integrated-intensity clusters.
+ *            1 = twinned, 2 = powder integrated-intensity clusters. The writer
+ *            writes F² (Itypdata 0) always.
  *   [k-variant only]
  *     next : Nk — the number of propagation vectors (free format)
  *     next : Nk lines `nv k1 k2 k3` (ordinal + components, free format)
@@ -25,7 +26,8 @@
  *            h k l [nv] Gobs σ(Gobs) [cod] [trailing coefficients]
  *
  * The satellite convention is **addition**: a row with k index `nv` is the
- * reflection H + k_nv. The k variant is signalled by four leading integer
+ * reflection H + k_nv, and k = (0, 0, 0) is a vector of the list like another
+ * when fundamental reflections are there too. The k variant is signalled by four leading integer
  * fields (`4i…`) in the declared format; three mean a plain nuclear file.
  *
  * PENDING EXTERNAL VALIDATION: no golden currently exercises the k-vector
@@ -91,28 +93,67 @@ export interface FullProfIntWriteOptions {
   readonly title?: string;
   /** Wavelength (Å) for the R_lambda line. */
   readonly wavelength: number;
-  /** Itypdata flag (0 = F²/σ(F²), 1 = F/σ(F)). Default 0. */
-  readonly itypdata?: number;
   /** Ipow flag (0 single crystal / 1 twinned / 2 powder clusters). Default 0. */
   readonly ipow?: number;
   /**
    * Fortran format for the rows. Default `(3i4,2f8.2,i4)`, or `(4i4,2f8.2,i4)`
-   * when `kVectors` are given (the extra leading integer is the nv column).
+   * with propagation vectors (the extra leading integer is the nv column).
    * A parsed file's own `format` can be passed back for a stable round-trip.
    */
   readonly format?: string;
   /** Propagation vectors — written as the k-count + `nv k1 k2 k3` block, with
-   *  each reflection's `kIndex` in the nv column (satellite = H + k_nv). */
+   *  each reflection's `kIndex` in the nv column (satellite = H + k_nv).
+   *  Absent, satellites with fractional indices are split into H and k
+   *  (`splitSatellites`). */
   readonly kVectors?: readonly Vec3[];
 }
 
 /** Fixed-width emit of one value per field; throws when a value cannot fit. */
 function emitField(value: number, f: FullProfIntField): string {
-  const s = f.kind === "i" ? String(Math.round(value)) : value.toFixed(f.decimals ?? 2);
+  if (f.kind === "i" && !Number.isInteger(value)) throw new Error(`FullProf .int writer: ${value} is not a whole number, and its field is i${f.width}`);
+  const s = f.kind === "i" ? String(value + 0) : value.toFixed(f.decimals ?? 2);
   if (s.length > f.width) {
     throw new Error(`FullProf .int writer: value ${s} does not fit its ${f.kind}${f.width} field — widen the format`);
   }
   return s.padStart(f.width);
+}
+
+/** The vectors a `.int` file is read with (parsers/fullprofInt.ts), and so written with, at most. */
+export const MAX_K_VECTORS = 24;
+
+/** Indices and k are kept to this many decimals, so that H + k gives the index back. */
+const DECIMALS = 10;
+const tidy = (x: number): number => Number(x.toFixed(DECIMALS)) + 0;
+
+/** A vector in words: (0.25, 0, -0.25). */
+export const vectorText = (k: Vec3): string => `(${k.map((c) => String(tidy(c))).join(", ")})`;
+
+/** The satellite H + k by its real indices. */
+export const satelliteAt = (r: Pick<SingleCrystalReflection, "h" | "k" | "l">, k: Vec3): Vec3 => [tidy(r.h + k[0]), tidy(r.k + k[1]), tidy(r.l + k[2])];
+
+const isWhole = (r: Pick<SingleCrystalReflection, "h" | "k" | "l">): boolean => [r.h, r.k, r.l].every((x) => Number.isInteger(tidy(x)));
+
+/** Whether some reflections are satellites: indices that are not whole, or a number in a list of propagation vectors. */
+export const hasSatellites = (reflections: readonly FullProfIntReflection[]): boolean => reflections.some((r) => r.kIndex !== undefined || !isWhole(r));
+
+/**
+ * Reflections by their real indices as fundamental + propagation vector, each
+ * component of k in (−½, ½]. k and −k are two vectors, and so is k = 0 when
+ * whole indices are there too; they are numbered as they first come. Every row
+ * is H + k exactly (to 1e-10): an index is never rounded to make it fit.
+ */
+export function splitSatellites(reflections: readonly FullProfIntReflection[]): { readonly reflections: readonly FullProfIntReflection[]; readonly kVectors: readonly Vec3[] } {
+  const kVectors: Vec3[] = [];
+  const number = new Map<string, number>();
+  const part = (x: number): number => { const f = tidy(x - Math.round(x)); return f <= -0.5 ? tidy(f + 1) : f; };
+  const rows = reflections.map((r) => {
+    const k: Vec3 = [part(r.h), part(r.k), part(r.l)];
+    const key = k.join(",");
+    if (!number.has(key)) number.set(key, kVectors.push(k));
+    return { ...r, h: Math.round(r.h - k[0]) + 0, k: Math.round(r.k - k[1]) + 0, l: Math.round(r.l - k[2]) + 0, kIndex: number.get(key)! };
+  });
+  if (kVectors.length > MAX_K_VECTORS) throw new Error(`FullProf .int writer: the indices fall on ${kVectors.length} propagation vectors (${kVectors.slice(0, 3).map(vectorText).join(", ")}, …), and a file is written with ${MAX_K_VECTORS} at most. Satellites of one k have the same fractional parts: give their indices from k, not as measured.`);
+  return { reflections: rows, kVectors };
 }
 
 /** What a `.int` file leaves out of a measurement in batches, or null when it has fewer than two. */
@@ -128,12 +169,33 @@ export function batchesNotInInt(dataset: Pick<SingleCrystalDataset, "reflections
  * DataRed files do), and blank/X descriptors are emitted as spaces so the
  * reader's fixed-width column offsets stay aligned. PENDING EXTERNAL VALIDATION
  * for the k variant (see the module header): cross-check in FullProf itself.
+ *
+ * No index is rounded: satellites are split into H and k, and what the file
+ * cannot hold is refused with its reason.
  */
 export function writeFullProfInt(
-  reflections: readonly FullProfIntReflection[],
+  given: readonly FullProfIntReflection[],
   opts: FullProfIntWriteOptions,
 ): string {
-  const hasK = opts.kVectors !== undefined && opts.kVectors.length > 0;
+  const at = (r: FullProfIntReflection): string => [r.h, r.k, r.l].map((x) => String(tidy(x))).join(" ");
+  const listed = opts.kVectors !== undefined && opts.kVectors.length > 0;
+  if (!listed) {
+    const numbered = given.find((r) => r.kIndex !== undefined);
+    if (numbered) throw new Error(`FullProf .int writer: ${at(numbered)} is a satellite of propagation vector number ${numbered.kIndex}, and the vectors are not given (kVectors). In the app, load the file it came from again.`);
+  }
+  const split = !listed && hasSatellites(given);
+  const { reflections, kVectors } = split ? splitSatellites(given) : { reflections: given, kVectors: opts.kVectors };
+  if (split && opts.format !== undefined && leadingIntCount(parseFortranFields(opts.format)) < 4) {
+    throw new Error(`FullProf .int writer: ${at(given.find((r) => !isWhole(r))!)} is a satellite, and the format ${opts.format} has no column for its propagation vector (it needs four leading integers, such as (4i4,2f8.2,i4))`);
+  }
+  if (listed) {
+    for (const r of given) {
+      if (!isWhole(r)) throw new Error(`FullProf .int writer: with propagation vectors given, h k l are the fundamental's and whole numbers; ${at(r)} is not`);
+      if (r.kIndex === undefined && kVectors!.length > 1) throw new Error(`FullProf .int writer: ${at(r)} does not say which of the ${kVectors!.length} propagation vectors is its own (kIndex)`);
+      if (r.kIndex !== undefined && kVectors![r.kIndex - 1] === undefined) throw new Error(`FullProf .int writer: ${at(r)} is of propagation vector number ${r.kIndex}, and ${kVectors!.length} are given`);
+    }
+  }
+  const hasK = kVectors !== undefined && kVectors.length > 0;
   const format = opts.format ?? (hasK ? "(4i4,2f8.2,i4)" : "(3i4,2f8.2,i4)");
   const fields = parseFortranFields(format); // keep X descriptors for offset-preserving output
   const nInt = leadingIntCount(fields);
@@ -146,11 +208,11 @@ export function writeFullProfInt(
   const lines: string[] = [
     opts.title ?? "Crystal",
     format,
-    `${opts.wavelength.toFixed(4)} ${opts.itypdata ?? 0} ${opts.ipow ?? 0}`,
+    `${opts.wavelength.toFixed(4)} 0 ${opts.ipow ?? 0}`,
   ];
   if (hasK) {
-    lines.push(String(opts.kVectors!.length));
-    opts.kVectors!.forEach((kv, i) => lines.push(`${i + 1} ${kv[0]} ${kv[1]} ${kv[2]}`));
+    lines.push(String(kVectors.length));
+    kVectors.forEach((kv, i) => lines.push(`${i + 1} ${kv[0]} ${kv[1]} ${kv[2]}`));
   }
 
   for (const r of reflections) {
