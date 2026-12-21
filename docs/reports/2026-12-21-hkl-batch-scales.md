@@ -119,5 +119,5 @@ batches by the file. It is refused when the structure's `.ins` says HKLF 5.
 
 ## Checks
 
-`npm run lint` and `npm run build` are clean. `npm test`, with #269 merged
-in: 521 files passed, 42 skipped; 5047 tests passed, 404 skipped; 0 failed.
+`npm run lint` and `npm run build` are clean. `npm test`, with #270 merged
+in: 523 files passed, 42 skipped; 5088 tests passed, 404 skipped; 0 failed.
