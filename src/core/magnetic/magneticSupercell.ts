@@ -150,9 +150,11 @@ export function expandStructureToSupercell(structure: StructureModel, k: Vec3): 
       }
     });
   }
+  // The riding rules and distance restraints name the base cell's atoms, which the supercell does not have under those labels.
+  const { riding: _riding, restraints: _restraints, ...rest } = structure;
   return {
     structure: {
-      ...structure,
+      ...rest,
       id: `${structure.id}-super`,
       name: `${structure.name || structure.id} (magnetic supercell ${n1}×${n2}×${n3})`,
       cell: { ...structure.cell, a: structure.cell.a * n1, b: structure.cell.b * n2, c: structure.cell.c * n3 },

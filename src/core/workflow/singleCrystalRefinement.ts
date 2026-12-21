@@ -483,21 +483,58 @@ function scIntensities(
   return { fc2, y: components[0]!.y, batch, components };
 }
 
+/** What a calculation of every reflection's nuclear Fc² leaves for a part added to it: the applied model, the batch scales and each domain's fraction (the first at 1 − Σ of the others). */
+export interface ScIntensityState {
+  /** k·k_b·Σ_m w_m·y_m·|F_N(R_m·h)|² per reflection. */
+  readonly nuclear: Float64Array;
+  readonly applied: ReturnType<typeof applyParameters>;
+  /** The values it was applied at, ties resolved. */
+  readonly values: Readonly<Record<string, number>>;
+  /** k_b per reflection. */
+  readonly batch: Float64Array;
+  /** w_m per domain. */
+  readonly domains: readonly number[];
+}
+
+/**
+ * The calculated Fc² of a fit that has more than the nuclear part: given the
+ * nuclear Fc² of the same model, the total per reflection. The magnetic fit
+ * adds |F_M⊥|² this way (core/workflow/magnetic.ts), so its nuclear part, its
+ * weights and its restraints are this module's own.
+ */
+export type ScTotal = (state: ScIntensityState) => Float64Array;
+
+/** The Fc² at these (tie-resolved) values: the nuclear part, or the total of `total`. */
+function fcSquared(plans: ScPlans, structure: StructureModel, dataset: SingleCrystalDataset, bindings: readonly ParameterBinding[], values: Readonly<Record<string, number>>, total?: ScTotal): { readonly fc2: Float64Array; readonly applied: ReturnType<typeof applyParameters> } {
+  const applied = applyParameters(structure, bindings, values);
+  const at = scIntensities(plans, applied, dataset);
+  return { fc2: total ? total({ nuclear: at.fc2, applied, values, batch: at.batch, domains: at.components.map((c) => c.w) }) : at.fc2, applied };
+}
+
+/** The nuclear part of every reflection's Fc² at the parameters' values, as the nuclear-only fit calculates it, with what a part added to it needs. */
+export function nuclearIntensities(structure: StructureModel, dataset: SingleCrystalDataset, parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[]): ScIntensityState {
+  let state: ScIntensityState | undefined;
+  fcSquared(scPlans(structure, dataset), structure, dataset, bindings, resolveTies(parameters, Object.fromEntries(parameters.map((p) => [p.id, p.value]))), (s) => {
+    state = s;
+    return s.nuclear;
+  });
+  return state!;
+}
+
 /** Whether the dataset's weighting scheme is more than 1/σ². */
-const weighted = (dataset: SingleCrystalDataset): boolean => !!dataset.weighting && (dataset.weighting.a > 0 || dataset.weighting.b > 0);
+export const weighted = (dataset: SingleCrystalDataset): boolean => !!dataset.weighting && (dataset.weighting.a > 0 || dataset.weighting.b > 0);
 
 /**
  * The σ a fit weights by under the dataset's weighting scheme, √(σ² + (aP)² +
- * bP) with P = (max(Fo², 0) + 2Fc²)/3 from the Fc² these parameters give; null
- * when the scheme is 1/σ².
+ * bP) with P = (max(Fo², 0) + 2Fc²)/3 from the Fc² these parameters give (the
+ * total of `total`); null when the scheme is 1/σ².
  */
-export function schemeSigma(structure: StructureModel, dataset: SingleCrystalDataset, parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[]): number[] | null {
+export function schemeSigma(structure: StructureModel, dataset: SingleCrystalDataset, parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[], total?: ScTotal): number[] | null {
   if (!weighted(dataset)) return null;
   const { a, b } = dataset.weighting!;
   const values: Record<string, number> = {};
   for (const p of parameters) values[p.id] = p.value;
-  const applied = applyParameters(structure, bindings, resolveTies(parameters, values));
-  const fc2 = scIntensities(scPlans(structure, dataset), applied, dataset).fc2;
+  const { fc2, applied } = fcSquared(scPlans(structure, dataset), structure, dataset, bindings, resolveTies(parameters, values), total);
   // WGHT's b is on the absolute scale: on these data, scale·b (see shelxWeights).
   return dataset.reflections.map((r, i) => {
     const p = (Math.max(r.iObs, 0) + 2 * Math.max(fc2[i]!, 0)) / 3;
@@ -507,8 +544,8 @@ export function schemeSigma(structure: StructureModel, dataset: SingleCrystalDat
 }
 
 /** The dataset with its scheme's weights fixed at the Fc² these parameters give (unchanged without a scheme): for fits whose χ² are compared, such as the starts of a multi-start. */
-export function withFitWeights(structure: StructureModel, dataset: SingleCrystalDataset, parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[]): SingleCrystalDataset {
-  const fitSigma = schemeSigma(structure, dataset, parameters, bindings);
+export function withFitWeights(structure: StructureModel, dataset: SingleCrystalDataset, parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[], total?: ScTotal): SingleCrystalDataset {
+  const fitSigma = schemeSigma(structure, dataset, parameters, bindings, total);
   return fitSigma ? { ...dataset, fitSigma } : dataset;
 }
 
@@ -526,13 +563,23 @@ export function refineSingleCrystal(
   bindings: readonly ParameterBinding[],
   options: Partial<RefinementOptions> = {},
 ): RefinementResult {
-  let result = refine(buildSingleCrystalRefinementProblem(structure, dataset, parameters, bindings), options);
+  return refineReweighted((start) => buildSingleCrystalRefinementProblem(structure, dataset, start, bindings), dataset, parameters, options);
+}
+
+/** `refineSingleCrystal`'s refinement of any problem on these reflections: `problemAt` builds it, weighted at the Fc² of the parameters it is given. */
+export function refineReweighted(
+  problemAt: (start: readonly RefinementParameter[]) => RefinementProblem,
+  dataset: SingleCrystalDataset,
+  parameters: readonly RefinementParameter[],
+  options: Partial<RefinementOptions> = {},
+): RefinementResult {
+  let result = refine(problemAt(parameters), options);
   if (!weighted(dataset) || dataset.fitSigma) return result;
   let history = [...result.history];
   let passes = 0;
   for (; passes < 4 && (result.status === "converged" || result.status === "maxIterations"); passes++) {
     const start = parameters.map((p) => ({ ...p, value: result.parameters[p.id] ?? p.value }));
-    const again = refine(buildSingleCrystalRefinementProblem(structure, dataset, start, bindings), options);
+    const again = refine(problemAt(start), options);
     history = [...history, ...again.history];
     const moved = Math.max(0, ...parameters.filter((p) => !p.fixed && !p.expression).map((p) => {
       const e = again.esd[p.id];
@@ -558,13 +605,16 @@ export function refineSingleCrystal(
  * kernel (scKernel.ts), and the Jacobian's columns for the scale, the batch
  * scales, the extinction and every structural parameter are analytic: one
  * kernel pass yields them all, where finite differences cost two evaluations
- * per parameter.
+ * per parameter. With `total` (a magnetic part beside the nuclear one) the
+ * model is that total and the columns are finite differences: the analytic ones
+ * are the nuclear part's alone.
  */
 export function buildSingleCrystalRefinementProblem(
   structure: StructureModel,
   dataset: SingleCrystalDataset,
   parameters: readonly RefinementParameter[],
   bindings: readonly ParameterBinding[],
+  total?: ScTotal,
 ): RefinementProblem {
   // The distance restraints (SHELXL's DFIX and SADI): rows after the data, each held at its target with weight 1/σ².
   const restrained = restraintRows(structure.restraints ?? []);
@@ -574,7 +624,7 @@ export function buildSingleCrystalRefinementProblem(
   const nRestraints = restrained.rows.length;
   const observations = Float64Array.from([...dataset.reflections.map((r) => r.iObs), ...restrained.rows.map((r) => r.target), ...origins.map((o) => originCoordinate(o, structure))]);
   // Under a weighting scheme the weights follow Fc²: from the dataset's, or from the Fc² these parameters give.
-  const fitSigma = dataset.fitSigma?.length === dataset.reflections.length ? dataset.fitSigma : schemeSigma(structure, dataset, parameters, bindings);
+  const fitSigma = dataset.fitSigma?.length === dataset.reflections.length ? dataset.fitSigma : schemeSigma(structure, dataset, parameters, bindings, total);
   const weights = Float64Array.from([
     ...weightsFromSigma(fitSigma ?? dataset.reflections.map((r) => r.sigma)),
     ...restrained.rows.map((r) => 1 / (r.sigma * r.sigma)),
@@ -591,8 +641,7 @@ export function buildSingleCrystalRefinementProblem(
     applyParameters(structure, bindings, resolveTies(parameters, values));
 
   const calculate = (values: Readonly<Record<string, number>>): Float64Array => {
-    const applied = appliedAt(values);
-    const fc2 = scIntensities(plans, applied, dataset).fc2;
+    const { fc2, applied } = fcSquared(plans, structure, dataset, bindings, resolveTies(parameters, values), total);
     if (nRestraints === 0 && origins.length === 0) return fc2;
     const out = new Float64Array(nData + nRestraints + origins.length);
     out.set(fc2);
@@ -772,7 +821,7 @@ export function buildSingleCrystalRefinementProblem(
         { id: "twin_first", terms: fractionIds.map((id) => ({ id: id!, coefficient: -1 })) },
       ]
     : [];
-  return { parameters, observations, weights, dataLength: nData, calculate, analyticColumns, ...(combinations.length ? { combinations } : {}) };
+  return { parameters, observations, weights, dataLength: nData, calculate, ...(total ? {} : { analyticColumns }), ...(combinations.length ? { combinations } : {}) };
 }
 
 export interface SingleCrystalRefinementComparison {

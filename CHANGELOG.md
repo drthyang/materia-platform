@@ -444,6 +444,18 @@ release fixes bugs.
 
 ### Fixed
 
+- **Single crystal: wrong magnetic moments after Continue and Refine.** The
+  joint nuclear and magnetic fit took a magnetic scale of 1 whatever the nuclear
+  scale was, so at a nuclear scale of 4 the moments came out exactly doubled,
+  "converged" at wR 0. It is now on the nuclear scale, as documented. Refined
+  positions, B's, occupancies, extinction, twin fractions, batch scales, the
+  weighting scheme and the restraints now reach that fit, and **Refine
+  moments**; before, both used the nuclear structure as loaded.
+  - The supercell panel starts from the refined structure, not the loaded one.
+  - A project saved with wrong moments reopens with them, and its plot shows
+    that they do not fit: press **Refine**. Check moments reported from a
+    single-crystal joint fit made before this change.
+
 - **Axial asymmetry within 10⁻⁴ of the peak height (THY-88).** The
   Finger–Cox–Jephcoat tail's 16 fixed sub-peaks were off by about 1 % of the
   peak height on broad peaks and by tens of percent on sharp low-angle ones.

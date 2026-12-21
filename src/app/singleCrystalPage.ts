@@ -33,6 +33,8 @@ import { keptRow, withValidUserTies } from "@/app/powderSession";
 import { dSpacing } from "@/core/crystal/unitCell";
 import type { MagneticModel } from "@/core/magnetic/types";
 import { applyMagneticMoments, magneticComparison } from "@/core/workflow/magnetic";
+import { expandStructureToSupercell, type SupercellExpansion } from "@/core/magnetic/magneticSupercell";
+import type { Vec3 } from "@/core/math/types";
 import { applyParameters } from "@/core/workflow/apply";
 import type { ReportInput } from "@/core/export/report";
 import { singleCrystalReportInput, type MagneticExploration } from "@/app/reportInputs";
@@ -824,6 +826,11 @@ export async function momentFit(client: SingleCrystalCompute, m: SingleCrystalPa
 }
 
 // ── what the page shows the Agent and the report ─────────────────────────────
+
+/** The magnetic supercell of a commensurate k as the supercell panel refines on it: the structure as refined, its nuclear part held there. */
+export function magneticSupercellOf(m: SingleCrystalPageModel, k: Vec3): SupercellExpansion {
+  return expandStructureToSupercell(pageView(m).refinedStructure, k);
+}
 
 /** The page as the Agent reads it (agent/port.ts). */
 export function liveStateOf(m: SingleCrystalPageModel, extra: { readonly busy: boolean; readonly structureFile?: readonly string[] }): SingleCrystalLiveState {
