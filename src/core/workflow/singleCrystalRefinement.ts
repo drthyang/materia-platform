@@ -927,19 +927,22 @@ export function singleCrystalRefinementComparison(
   parameters: readonly RefinementParameter[],
   bindings: readonly ParameterBinding[],
   weightAB: { readonly a?: number; readonly b?: number } = dataset.weighting ?? {},
+  /** The calculated Fc² of a fit that has more than the nuclear part, as the fit takes it. */
+  total?: ScTotal,
 ): SingleCrystalRefinementComparison {
   const values: Record<string, number> = {};
   for (const p of parameters) values[p.id] = p.value;
   const resolved = resolveTies(parameters, values);
   const applied = applyParameters(structure, bindings, resolved);
   const computed = scIntensities(scPlans(structure, dataset), applied, dataset);
+  const calculated = total ? total({ nuclear: computed.fc2, applied, values: resolved, batch: computed.batch, domains: computed.components.map((c) => c.w) }) : computed.fc2;
 
   const foSq: number[] = [];
   const fcSq: number[] = [];
   const sigma: number[] = [];
   const rows: SingleCrystalRefinementComparison["rows"] = [];
   dataset.reflections.forEach((r, i) => {
-    const fc2 = computed.fc2[i]!;
+    const fc2 = calculated[i]!;
     const s = r.sigma ?? 0;
     foSq.push(r.iObs);
     fcSq.push(fc2);

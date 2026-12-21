@@ -22,7 +22,7 @@ import type { ComputeClient } from "@/workers/computeClient";
 import { measurementMerge } from "@/core/diffraction/merge";
 import {
   SINGLE_CRYSTAL_REFINE_OPTIONS, buildSingleCrystalSpec, guidedSingleCrystalParams, improper, inResolution, isOmitted, mergedDataset, optimalScale,
-  singleCrystalRefinementComparison, withinResolution, withoutOmitted,
+  singleCrystalRefinementComparison, withinResolution, withoutOmitted, type SingleCrystalRefinementComparison,
 } from "@/core/workflow/singleCrystalRefinement";
 import { EXTINCTION_PARAMETER_LABELS, suggestShelxWeighting, type WeightingSuggestion } from "@/core/diffraction/singleCrystalFactors";
 import { isHydrogen, withAdpModel as structureWithAdpModel } from "@/core/crystal/adp";
@@ -32,7 +32,7 @@ import { resolveTies, withEqualTies, type EqualTieUpdate } from "@/core/refineme
 import { keptRow, withValidUserTies } from "@/app/powderSession";
 import { dSpacing } from "@/core/crystal/unitCell";
 import type { MagneticModel } from "@/core/magnetic/types";
-import { applyMagneticMoments, magneticComparison } from "@/core/workflow/magnetic";
+import { applyMagneticMoments, isSatelliteIndex, magneticRefinementComparison, type MagneticRefinementComparison } from "@/core/workflow/magnetic";
 import type { ModulatedIon } from "@/core/magnetic/magneticSupercell";
 import type { MomentDegeneracy } from "@/core/magnetic/canonicalize";
 import { magneticSupercellFit, type SupercellFit } from "@/core/workflow/magneticSupercellFit";
@@ -181,7 +181,7 @@ export interface SingleCrystalPageView {
   /** The structure with the current parameter values applied. */
   readonly refinedStructure: StructureModel;
   /** The comparison over every reflection: the residuals the filter reads. */
-  readonly fullComparison: ReturnType<typeof singleCrystalRefinementComparison>;
+  readonly fullComparison: PageComparison;
   readonly omittedDataset: SingleCrystalDataset;
   readonly keptDataset: SingleCrystalDataset;
   /** The reflections the fit runs on: less the omissions, outside the range, and what the filter cuts. */
@@ -192,10 +192,13 @@ export interface SingleCrystalPageView {
   /** R_int and the redundancy: on the active set, or the measurement as loaded when the fit runs on its merge. */
   readonly merge: ReturnType<typeof measurementMerge>;
   /** The comparison on the reflections fitted, with SHELX's agreement. */
-  readonly comparison: ReturnType<typeof singleCrystalRefinementComparison>;
+  readonly comparison: PageComparison;
   /** Observed against calculated per reflection; with a magnetic model, the total intensity. */
   readonly obsCalc: readonly ReflectionObsCalc[];
 }
+
+/** Observed against calculated, and SHELX's agreement: with a magnetic model, the total intensity, and its two parts. */
+type PageComparison = SingleCrystalRefinementComparison & Partial<Pick<MagneticRefinementComparison, "parts">>;
 
 const views = new WeakMap<SingleCrystalPageModel, View>();
 let lastView: View | null = null;
@@ -303,12 +306,18 @@ class View implements SingleCrystalPageView {
     return this.memo("refined", [fit, params, bindings], () => applyParameters(fit, bindings, resolveTies(params, Object.fromEntries(params.map((p) => [p.id, p.value])))).model);
   }
 
-  get fullComparison(): ReturnType<typeof singleCrystalRefinementComparison> {
-    const { params } = this.m;
+  /** The comparison of these reflections with the page's model: the total intensity when it has a magnetic part. */
+  private compared(name: string, data: SingleCrystalDataset): PageComparison {
+    const { params, magnetic, momentBindings } = this.m;
     const fit = this.fitStructure;
-    const probed = this.probedDataset;
     const bindings = this.bindings;
-    return this.memo("fullComparison", [fit, probed, params, bindings], () => singleCrystalRefinementComparison(fit, probed, params, bindings));
+    return magnetic
+      ? this.memo(name, [fit, data, params, bindings, magnetic, momentBindings], () => magneticRefinementComparison(fit, magnetic, data, params, [...bindings, ...momentBindings]))
+      : this.memo(name, [fit, data, params, bindings, null, null], () => singleCrystalRefinementComparison(fit, data, params, bindings));
+  }
+
+  get fullComparison(): PageComparison {
+    return this.compared("fullComparison", this.probedDataset);
   }
 
   get omittedDataset(): SingleCrystalDataset {
@@ -362,37 +371,17 @@ class View implements SingleCrystalPageView {
     );
   }
 
-  get comparison(): ReturnType<typeof singleCrystalRefinementComparison> {
-    const { params, filter } = this.m;
-    const cut = (filter.on && this.excluded > 0) || this.omittedCount > 0 || this.outsideRange > 0;
-    if (!cut) return this.fullComparison;
-    const fit = this.fitStructure;
-    const active = this.activeDataset;
-    const bindings = this.bindings;
-    return this.memo("comparison", [fit, active, params, bindings], () => singleCrystalRefinementComparison(fit, active, params, bindings));
+  get comparison(): PageComparison {
+    const cut = (this.m.filter.on && this.excluded > 0) || this.omittedCount > 0 || this.outsideRange > 0;
+    return cut ? this.compared("comparison", this.activeDataset) : this.fullComparison;
   }
 
   get obsCalc(): readonly ReflectionObsCalc[] {
-    const { magnetic, params, momentBindings } = this.m;
     const cell = this.structure.cell;
-    if (magnetic) {
-      const fit = this.fitStructure;
-      const active = this.activeDataset;
-      const bindings = this.bindings;
-      return this.memo("obsCalc", [magnetic, cell, fit, active, params, bindings, momentBindings], () =>
-        magneticComparison(fit, magnetic, active, params, [...bindings, ...momentBindings]).map((r) => ({
-          kind: r.iMagnetic > r.iNuclear ? ("magnetic" as const) : ("nuclear" as const),
-          h: r.h, k: r.k, l: r.l,
-          d: dSpacing(cell, r.h, r.k, r.l),
-          iObs: r.iObs, iCalc: r.iTotal,
-          ...(r.sigma !== undefined && r.sigma > 0 ? { sigma: r.sigma } : {}),
-        })),
-      );
-    }
     const comparison = this.comparison;
-    return this.memo("obsCalc", [null, cell, comparison], () =>
-      comparison.rows.map((r) => ({
-        kind: "nuclear" as const,
+    return this.memo("obsCalc", [cell, comparison], () =>
+      comparison.rows.map((r, i) => ({
+        kind: comparison.parts && comparison.parts.magnetic[i]! > comparison.parts.nuclear[i]! ? ("magnetic" as const) : ("nuclear" as const),
         h: r.h, k: r.k, l: r.l,
         d: dSpacing(cell, r.h, r.k, r.l),
         iObs: r.foSq, iCalc: r.fcSq,
@@ -805,6 +794,20 @@ export function singleCrystalProbe(client: SingleCrystalCompute, m: SingleCrysta
 }
 
 /**
+ * What the moment fit runs on: the reflections kept, less those the filter cuts
+ * for their extinction. Its σ cut reads the misfit of the model on the page,
+ * which has not the moments being fitted: it would leave out the reflections
+ * they show in.
+ */
+function momentDataset(m: SingleCrystalPageModel): SingleCrystalDataset {
+  const v = pageView(m);
+  const least = m.filter.on ? m.filter.minExtinction : null;
+  if (least === null) return v.keptDataset;
+  const kept = new Set(v.keptDataset.reflections);
+  return { ...v.keptDataset, reflections: v.probedDataset.reflections.filter((r, i) => kept.has(r) && (isSatelliteIndex(r.h, r.k, r.l) || (v.fullComparison.rows[i]?.extinction ?? 1) >= least)) };
+}
+
+/**
  * The symmetry step's moment fit on this dataset's F², the nuclear model held:
  * a seeded moment multi-start (8 restarts, or `options.restarts`: the
  * ranking's starts ask for none), then a final fit and the ±m
@@ -814,13 +817,14 @@ export function singleCrystalProbe(client: SingleCrystalCompute, m: SingleCrysta
  */
 export async function momentFit(client: SingleCrystalCompute, m: SingleCrystalPageModel, magnetic: MagneticModel, momentParams: readonly RefinementParameter[], momentBindings: readonly ParameterBinding[], options: FitOptions = {}): Promise<MomentFit> {
   const v = pageView(m);
+  const dataset = momentDataset(m);
   // At k = 0 (options.freeScale) the scale refines with the moments; the magnetic scale follows it.
   const nuclearFixed = m.params.map((p) => ({ ...p, fixed: !(options.freeScale && p.kind === "scale" && !p.expression) }));
   const nuclearScale = m.params.find((p) => p.kind === "scale")?.value ?? 1;
   const scaleTie: RefinementParameter = { id: "magScale", label: "magnetic scale (= nuclear)", kind: "magneticScale", value: nuclearScale, initialValue: nuclearScale, fixed: true, expression: "= scale" };
-  const scaleTieBinding: ParameterBinding = { parameterId: "magScale", kind: "magneticScale", targetId: v.activeDataset.id };
+  const scaleTieBinding: ParameterBinding = { parameterId: "magScale", kind: "magneticScale", targetId: dataset.id };
   const ms = await client.refineMagneticSingleCrystalMultiStart(
-    { structure: v.fitStructure, magnetic, dataset: v.activeDataset, parameters: [...nuclearFixed, scaleTie, ...momentParams], bindings: [...v.bindings, scaleTieBinding, ...momentBindings] },
+    { structure: v.fitStructure, magnetic, dataset, parameters: [...nuclearFixed, scaleTie, ...momentParams], bindings: [...v.bindings, scaleTieBinding, ...momentBindings] },
     { restarts: options.restarts ?? 8 }, { maxIterations: 20 },
   );
   const values: Record<string, number> = {};
@@ -897,10 +901,7 @@ export function liveStateOf(m: SingleCrystalPageModel, extra: { readonly busy: b
     busy: extra.busy,
     agreement: v.comparison.agreement,
     merge: v.merge.statistics,
-    // With a magnetic model, the total (nuclear + magnetic) intensity; else the comparison's rows, with y and the batch.
-    rows: m.magnetic
-      ? v.obsCalc.map((r) => ({ h: r.h, k: r.k, l: r.l, foSq: r.iObs, fcSq: r.iCalc, sigma: r.sigma ?? 0, deltaOverSigma: r.sigma ? (r.iObs - r.iCalc) / r.sigma : 0 }))
-      : v.comparison.rows,
+    rows: v.comparison.rows,
     allRows: v.fullComparison.rows,
     outlierFilter: { on: m.filter.on, cutoffSigma: m.filter.cutoffSigma, excluded: v.excluded, ...(m.filter.minExtinction !== null ? { minExtinction: m.filter.minExtinction } : {}) },
     omitted: m.omitted,

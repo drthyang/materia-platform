@@ -1111,7 +1111,7 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
       restraints: restraintsLine(s),
       extinctionModel: extinctionLabel(s),
     },
-    agreement: { R1: pct(ag.r1), wR2: pct(ag.wr2), GooF: sig(ag.goof, 4), observed: ag.observed, total: ag.total, note: `R1 over Fo² > 2σ; wR2 and GooF over every reflection fitted, ${s.weighting ? `weighted by WGHT ${s.weighting.a} ${s.weighting.b}` : "w = 1/σ²"}.` },
+    agreement: { R1: pct(ag.r1), wR2: pct(ag.wr2), GooF: sig(ag.goof, 4), observed: ag.observed, total: ag.total, note: `R1 over Fo² > 2σ; wR2 and GooF over every reflection fitted, ${s.weighting ? `weighted by WGHT ${s.weighting.a} ${s.weighting.b}` : "w = 1/σ²"}.${s.magnetic ? " Fc² is the nuclear and the magnetic part together; satellites count as the other reflections do." : ""}` },
     magneticModel: s.magnetic,
     lastRefinement: s.result ? { status: s.result.status, iterations: s.result.history.length, ...(s.result.diagnostics ? { maxShiftOverEsd: sig(s.result.diagnostics.maxShiftOverEsd, 3) } : {}) } : null,
     ...parameterSummary(s.parameters, s.result?.esd, select),

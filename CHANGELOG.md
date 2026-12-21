@@ -444,6 +444,14 @@ release fixes bugs.
 
 ### Fixed
 
+- **Single crystal with a magnetic model: R1, wR2, GooF and the σ filter read
+  the nuclear and magnetic intensity together.** They read the nuclear part
+  alone, beside a plot and a fit of the total: a true model with noise of σ
+  showed GooF 63 for 1.02, in the CIF, the report and the Agent's state too.
+  Satellites count as the other reflections do. The σ filter, when on, threw
+  out the most magnetic reflections, and moved a 3 µB moment to 2.79 ± 0.19;
+  Refine moments no longer leaves them out either. With no magnetic model
+  nothing changes.
 - **Instrument files: a value that cannot be read is refused and named
   (THY-133).** In a GSAS-II `.instprm`, a FullProf `.irf` and a
   constant-wavelength GSAS `.prm`, `difC:2D+4` was read as 2, `sig-1:1e309` as
