@@ -46,12 +46,6 @@ approximate, however plausible its output looks.
   a staged sequence that fixes a newly freed parameter again when it makes the
   fit degenerate.
 
-- **A tie to a row that is itself tied** (C = B, B = A) has the right value
-  everywhere, but the refinement's derivatives and error bars count only the rows
-  tied directly to A. The fit can stop beside the minimum and give too small an
-  esd. In an invented crystal with three B's in such a chain it stopped at
-  0.435(30), where the same model with both tied to A gives 0.461(36). Tie each
-  row to the same leader instead: "Tie equal" does.
 - An isotropic B that refines to its lower bound (0) on the powder page gets
   ranked options with a warning, never a silent change: a tie to a site of the
   same element that refined sensibly (preferred), ties to other cations of the
@@ -63,6 +57,12 @@ approximate, however plausible its output looks.
   Limitations in the report and reported by `assess_refinement`.
 
 **Approximate**
+- A tie to a row that is itself tied (C = B, B = A) takes the right value, but
+  the refinement's derivatives and error bars count only the rows tied directly
+  to A, so the fit can stop beside the minimum with too small an esd. With three
+  B's of an invented single crystal in such a chain it stopped at 0.435(30),
+  where the same model with both tied to A gives 0.461(36). Write the ties to
+  the same leader instead.
 - The B-at-0 rule's starting-structure value (rule B) is used as it stands,
   with no temperature adjustment: the app has no model of B against
   temperature. Its coordination match (a cross-cation tie) counts a cation's ligands
