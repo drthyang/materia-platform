@@ -634,6 +634,11 @@ approximate, however plausible its output looks.
 **Approximate**
 - SHELX WGHT weights are implemented, but nothing sets their a and b terms
   yet, so both the fit and the reported wR2 and GooF weight by σ only.
+- A single-crystal project saved merged by a version before 2026-12-21, whose file has a
+  batch without a number, opens without its fit when the σ filter was on: which
+  reflections that fit was of cannot be told.
+- A batch that holds only absences loses its scale when the equivalents are merged,
+  saved and opened, then unmerged: the scale set aside is not saved.
 - The FullProf `.int` k-vector header variant has not been checked in FullProf.
   Real files use the supercell merge instead.
 

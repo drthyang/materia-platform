@@ -21,8 +21,9 @@ import { isMagneticModelParameterKind, type ParameterBinding, type RefinementOpt
 import type { ComputeClient } from "@/workers/computeClient";
 import { measurementMerge } from "@/core/diffraction/merge";
 import { withoutCrossBatchFit } from "@/app/reopenMergedFit";
+import { storedFitDistance } from "@/core/refinement/storedFit";
 import {
-  SINGLE_CRYSTAL_REFINE_OPTIONS, buildSingleCrystalSpec, guidedSingleCrystalParams, improper, inResolution, isOmitted, mergedDataset, optimalScale,
+  SINGLE_CRYSTAL_REFINE_OPTIONS, buildSingleCrystalRefinementProblem, buildSingleCrystalSpec, guidedSingleCrystalParams, improper, inResolution, isOmitted, mergedDataset, optimalScale,
   singleCrystalRefinementComparison, withinResolution, withoutOmitted, type SingleCrystalRefinementComparison,
 } from "@/core/workflow/singleCrystalRefinement";
 import { EXTINCTION_PARAMETER_LABELS, suggestShelxWeighting, type WeightingSuggestion } from "@/core/diffraction/singleCrystalFactors";
@@ -33,7 +34,7 @@ import { resolveTies, withEqualTies, type EqualTieUpdate } from "@/core/refineme
 import { keptRow, withValidUserTies } from "@/app/powderSession";
 import { dSpacing } from "@/core/crystal/unitCell";
 import type { MagneticModel } from "@/core/magnetic/types";
-import { applyMagneticMoments, isSatelliteIndex, magneticRefinementComparison, optimalMagneticScale, type MagneticRefinementComparison } from "@/core/workflow/magnetic";
+import { applyMagneticMoments, buildMagneticSingleCrystalProblem, isSatelliteIndex, magneticRefinementComparison, optimalMagneticScale, type MagneticRefinementComparison } from "@/core/workflow/magnetic";
 import type { ModulatedIon } from "@/core/magnetic/magneticSupercell";
 import type { MomentDegeneracy } from "@/core/magnetic/canonicalize";
 import { magneticSupercellFit, type SupercellFit } from "@/core/workflow/magneticSupercellFit";
@@ -377,7 +378,7 @@ class View implements SingleCrystalPageView {
     const { merged, dataset } = this.m;
     const source = merged ? dataset : this.activeDataset;
     const ops = this.structure.spaceGroup.operations;
-    const apart = keepsBatchesApart(dataset);
+    const apart = keepsBatchesApart(this.probedDataset);
     return this.memo("merge", [source, ops], () =>
       measurementMerge(source.reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0, ...(apart && r.batch !== undefined ? { batch: r.batch } : {}) })), ops),
     );
@@ -391,7 +392,7 @@ class View implements SingleCrystalPageView {
   get obsCalc(): readonly ReflectionObsCalc[] {
     const cell = this.structure.cell;
     const comparison = this.comparison;
-    const apart = keepsBatchesApart(this.m.dataset);
+    const apart = keepsBatchesApart(this.probedDataset);
     return this.memo("obsCalc", [cell, comparison, apart], () =>
       comparison.rows.map((r, i) => ({
         kind: comparison.parts && comparison.parts.magnetic[i]! > comparison.parts.nuclear[i]! ? ("magnetic" as const) : ("nuclear" as const),
@@ -801,6 +802,19 @@ export async function singleCrystalFit(client: SingleCrystalCompute, m: SingleCr
     magnetic: m.magnetic ? applyMagneticMoments(m.magnetic, m.momentBindings, res.parameters) : null,
     label: guided ? "Guided refine" : m.magnetic ? "Refine nuclear + magnetic" : "Refine",
   };
+}
+
+/**
+ * How far a stored fit's agreement factors are from those of its parameters on
+ * the reflections this page fits (`storedFitDistance`): 0 when it was run on
+ * them, as the page now reads the file and its settings.
+ */
+export function storedFitDistanceOn(m: SingleCrystalPageModel, result: RefinementResult): number {
+  const at = { ...m, params: m.params.map((p) => ({ ...p, value: result.parameters[p.id] ?? p.value })) };
+  const v = pageView(at);
+  const bindings = [...v.bindings, ...m.momentBindings];
+  const problem = m.magnetic ? buildMagneticSingleCrystalProblem(v.fitStructure, m.magnetic, v.activeDataset, at.params, bindings) : buildSingleCrystalRefinementProblem(v.fitStructure, v.activeDataset, at.params, bindings);
+  return v.activeDataset.reflections.length === 0 ? Infinity : storedFitDistance(problem, result);
 }
 
 /** A refinement's outcome on the page. */

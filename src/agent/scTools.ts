@@ -36,7 +36,7 @@ import { EXTINCTION_MODEL_LABELS, shelxWeights, suggestShelxWeighting, type Weig
 import { improper, inResolution, isOmitted, mergedDataset, parsonsOfModel } from "@/core/workflow/singleCrystalRefinement";
 import { INVERSION_TWIN, batchesCountedNote, batchesMergedNote, isInversion, keepsBatchesApart, mergedOnlyAbsences, type ExtinctionModel, type OmittedMeasurement, type ResolutionRange, type ShelxWeighting, type TwinLaw } from "@/core/diffraction/types";
 import { dispersionLine } from "@/core/scattering/dispersion";
-import { checkEqualTies, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { checkEqualTies, withCurrentTies, type EqualTieUpdate } from "@/core/refinement/constraints";
 import { CORRELATION_LISTED, bondValenceCheck, boundsCheck, convergenceCheck, correlationsCheck, findingChecks, noResultCheck, verdictCheck } from "@/agent/reportChecks";
 import { disorderAssemblies } from "@/core/diagnostics/correlationGuard";
 import { COMPLETENESS_NOTE, EXTINCTION_LARGE, EXTINCTION_SEVERE, FLACK_U_DETERMINED, R_INT_NOTE } from "@/core/diagnostics/thresholds";
@@ -1051,7 +1051,8 @@ function equivalentsView(s: SingleCrystalLiveState, h: number, k: number, l: num
   const fitted = new Set(s.rows.map(measurementKey));
   const found = s.allRows.filter((r) => canonicalKey(rotations, r.h, r.k, r.l) === key);
   // On one scale: each batch's numbers over the batch's own scale.
-  const scales = new Map(s.bindings.flatMap((b) => { const p = b.kind === "batchScale" ? s.parameters.find((q) => q.id === b.parameterId) : undefined; return p && p.value > 0 && p.value !== 1 ? [[Number(b.targetKey), p.value] as const] : []; }));
+  const current = withCurrentTies(s.parameters);
+  const scales = new Map(s.bindings.flatMap((b) => { const p = b.kind === "batchScale" ? current.find((q) => q.id === b.parameterId) : undefined; return p && p.value > 0 && p.value !== 1 ? [[Number(b.targetKey), p.value] as const] : []; }));
   const scaled = [...scales].filter(([batch]) => found.some((r) => r.batch === batch));
   const matches = found.map((r) => {
     const k = (r.batch !== undefined ? scales.get(r.batch) : undefined) ?? 1;
@@ -1103,7 +1104,7 @@ function extinctionView(rows: readonly SingleCrystalRow[]): Record<string, unkno
 
 /** A measurement's batch for the merges that keep batches apart; nothing for a time-of-flight measurement. */
 const batchFor = (s: SingleCrystalLiveState): ((r: { readonly batch?: number }) => { readonly batch?: number }) =>
-  keepsBatchesApart(s.dataset) ? (r) => (r.batch !== undefined ? { batch: r.batch } : {}) : () => ({});
+  s.probe !== "neutron-tof" ? (r) => (r.batch !== undefined ? { batch: r.batch } : {}) : () => ({});
 
 function validationOf(s: SingleCrystalLiveState): ScValidation {
   const batchOf = batchFor(s);

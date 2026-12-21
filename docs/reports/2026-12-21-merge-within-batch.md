@@ -86,10 +86,30 @@ One rule, in `mergeEquivalents` and `batchKeyOf` (`core/diffraction/merge.ts`).
    number of different reflections, 323 and not 646; the Validation tab's rows carry
    their batch, so its input is no longer a new list at each render.
 
+## Review round 2
+
+1. **Which stored fit is an old one** is decided from the fit, not from a count. A saved
+   batch scale row means a fit of today's merge; the same rows both ways (batches with
+   nothing in common) mean either merge's fit is of these reflections; two numbered
+   batches without rows mean an old fit. Otherwise (a missing batch number) the stored
+   parameters' R, wR and R_exp are worked out again on the page's reflections, merged
+   within a batch and across batches (`storedFit.ts`, for #278 too): the fit is kept
+   where they are its own, to 1e-3. Under a range, a weighting scheme, a restraint or an
+   omission that is exact. **Under the σ filter it is not**: the filter chose against the
+   model the fit started from, which a project does not keep, and the two sets are 0.1 to
+   0.7 apart. The fit is then not shown, and the notice says that it cannot be told.
+2. **Batches all too small** for a mean of their own (30 of 5, 100 of 1) gave "look for
+   twinning". They read "too few reflections in any one batch to read".
+3. **`reflection_equivalents`** takes a tied batch scale at its tie's value.
+4. **A batch of absences alone, merged, saved, opened, unmerged** comes back at 1 and held:
+   the scale set aside is not in the project file (`LIMITATIONS.md`).
+5. **Time of flight chosen as the probe** of a constant-wavelength file: the page, the Agent
+   and the shells now all go by the probe chosen.
+
 ## Evidence
 
-- `src/app/mergeWithinBatchReview.test.ts` (11 tests, 10 fail on the reviewed code; the
-  other holds the fits that must stay).
+- `src/app/mergeWithinBatchReview.test.ts` (17 tests; round 2 added 6, which fail on
+  its reviewed head `fa004632`).
 
 - `src/app/mergeWithinBatch.test.ts` (14 tests; 11 fail before the change): the two
   cases of the reviews, the switch, a saved project, Friedel mates, a twin law, the
@@ -112,4 +132,4 @@ One rule, in `mergeEquivalents` and `batchKeyOf` (`core/diffraction/merge.ts`).
 ## Checks
 
 `npm run lint` and `npm run build` are clean. `npm test`, with #272 and #277 merged in:
-527 files passed, 42 skipped; 5144 tests passed, 404 skipped; 0 failed.
+527 files passed, 42 skipped; 5150 tests passed, 404 skipped; 0 failed.

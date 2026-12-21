@@ -81,7 +81,7 @@ export function absencesView(a: ReflectionStatistics["absences"]): Record<string
 
 /** ⟨|E² − 1|⟩ with what it is expected to be, against the group's centrosymmetry. */
 export function intensityView(st: IntensityStatistics, centrosymmetric: boolean): Record<string, unknown> | string {
-  if (!Number.isFinite(st.meanAbsE2Minus1)) return "too few reflections";
+  if (!Number.isFinite(st.meanAbsE2Minus1)) return st.reading === "too few reflections in any one batch to read" ? st.reading : "too few reflections";
   if (!st.applies) return { meanAbsE2Minus1: sig(st.meanAbsE2Minus1, 3), reading: st.reading };
   return {
     meanAbsE2Minus1: sig(st.meanAbsE2Minus1, 3),

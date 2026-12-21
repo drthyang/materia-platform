@@ -175,7 +175,8 @@ export function reflectionStatistics(rows: readonly StatisticsRow[], cell: UnitC
       const shell = inBatch.slice(s, Math.min(inBatch.length, s + shellSize));
       const mean = shell.reduce((acc, r) => acc + r.i / r.eps, 0) / shell.length;
       means.push({ dLow: shell[shell.length - 1]!.d, mean: shell.reduce((acc, r) => acc + r.i, 0) / shell.length });
-      if (!(mean > 0) || (enough && inBatch.length < MIN_SHELL)) continue;
+      // A batch of fewer has no mean of its own; with several, none such counts (a batch of one reads E² = 1).
+      if (!(mean > 0) || (inBatch.length < MIN_SHELL && (enough || allowed.size > 1))) continue;
       for (const r of shell) {
         const e2 = r.i / (r.eps * mean);
         sumAbs += Math.abs(e2 - 1);
@@ -196,7 +197,7 @@ export function reflectionStatistics(rows: readonly StatisticsRow[], cell: UnitC
 
   const meanAbs = n > 0 ? sumAbs / n : NaN;
   const applies = !model || (model.sites >= WILSON_MIN_SITES && model.special <= model.sites / 2);
-  const reading = !Number.isFinite(meanAbs) ? "too few reflections to read"
+  const reading = !Number.isFinite(meanAbs) ? (allowed.size > 1 && n === 0 ? "too few reflections in any one batch to read" : "too few reflections to read")
     : !applies ? `no test here: ${model!.sites} independent site${model!.sites === 1 ? "" : "s"}, ${model!.special} on special positions — Wilson's distributions assume many atoms in general positions`
       : meanAbs >= (CENTRIC + ACENTRIC) / 2 ? `close to ${CENTRIC} (centrosymmetric)`
         : meanAbs >= ACENTRIC - 0.08 ? `close to ${ACENTRIC} (non-centrosymmetric)`

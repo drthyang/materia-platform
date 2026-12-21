@@ -8,13 +8,14 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { SingleCrystalDataset, SingleCrystalReflection } from "@/core/diffraction/types";
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
 import { reflectionStatistics } from "@/core/diagnostics/reflectionStatistics";
+import { intensityView } from "@/core/diagnostics/statisticsReading";
 import { mulberry32 } from "@/core/refinement/multiStart";
 import { recordStep } from "@/core/project/history";
 import { buildMagneticModel } from "@/core/magnetic/momentModel";
 import { ComputeClient } from "@/workers/computeClient";
 import { executor, fakeHost, singleCrystalPort } from "@/testSupport/agentHeadless";
 import { isCurrentStep, openStep, untouched } from "@/app/openedStep";
-import { liveStateOf, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, withFit, withMagneticModel, withMerged, workspaceOf, type SingleCrystalPageModel } from "@/app/singleCrystalPage";
+import { liveStateOf, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, withFit, withMagneticModel, withMerged, withOmitted, withOutlierFilter, withResolution, withRestraints, withWeighting, workspaceOf, type SingleCrystalPageModel } from "@/app/singleCrystalPage";
 import { handoff } from "@/app/magneticStep";
 import { withoutCrossBatchFit } from "@/app/reopenMergedFit";
 
@@ -73,7 +74,43 @@ describe("a project saved merged before", () => {
     expect(isCurrentStep(step, { structures: snapshot.structures, workspace: untouched(snapshot.structures, snapshot.workspace) })).toBe(true);
   }, T);
 
-  it("one whose first batch has no number too: told by how many reflections it fitted", async () => {
+  it("a fit of rows that both merges give stays: batches with no reflection in common", async () => {
+    const apart = measured([{ batch: 1, k: 1, keep: LOW }, { batch: 2, k: 1, keep: (h, k, l) => !LOW(h, k, l) }]);
+    const ws = await old(apart);
+    expect(withoutCrossBatchFit([CENTRIC], ws)).toEqual({ workspace: ws, note: null });
+    expect(singleCrystalPage(CENTRIC, apart, { restore: ws }).result).toEqual(ws.refinement.lastResult);
+  }, T);
+
+  it("without the first batch's number: today's fit stays under a range, a weighting scheme, a restraint or an omission, and the old one goes; under the σ filter neither can be told", async () => {
+    const data = measured([{ k: 1 }, { batch: 2, k: 1.4, keep: LOW }], 3);
+    const restraint = [{ kind: "distance", pairs: [{ a: "Mn1", b: "O1" }], target: 2.9, sigma: 0.05 }] as unknown as Parameters<typeof withRestraints>[1];
+    const settings: Record<string, (m: SingleCrystalPageModel) => SingleCrystalPageModel> = {
+      plain: (m) => m,
+      range: (m) => withResolution(m, { dMin: 1.5 }),
+      weights: (m) => withWeighting(m, { a: 0.03, b: 0.5 }),
+      restraint: (m) => withRestraints(m, restraint),
+      omitted: (m) => withOmitted(m, [{ h: 1, k: 1, l: 1 }]),
+    };
+    const across = { ...data, reflections: data.reflections.map(({ batch: _b, ...r }) => r) };
+    for (const [name, set] of Object.entries(settings)) {
+      const [today, before] = await Promise.all([data, across].map((d) => fit(free(set(withMerged(singleCrystalPage(CENTRIC, d), true)), "scale", "B_Mn1", "B_O1"))));
+      expect([name, withoutCrossBatchFit([CENTRIC], save(today!)).note]).toEqual([name, null]);
+      expect([name, withoutCrossBatchFit([CENTRIC], { ...save(before!), dataset: data }).note]).toEqual([name, expect.stringContaining("It merged the equivalents of batch 2 and the reflections without a batch number together")]);
+    }
+    // The filter picks its reflections by the model the fit started from, which the project does not keep.
+    const filtered = (d: SingleCrystalDataset) => fit(free(withOutlierFilter(withMerged(singleCrystalPage(CENTRIC, d), true), { on: true, cutoffSigma: 4 }), "scale", "B_Mn1", "B_O1"));
+    for (const m of [await filtered(data), await filtered(across)]) expect(withoutCrossBatchFit([CENTRIC], { ...save(m), dataset: data }).note).toMatch(/cannot be told to be of them/);
+  }, T);
+
+  it("a stored fit that matches neither goes too, and the notice says that it cannot be told", async () => {
+    const data = measured([{ k: 1 }, { batch: 2, k: 1.4, keep: LOW }], 3);
+    const m = await fit(free(withMerged(singleCrystalPage(CENTRIC, data), true), "scale", "B_Mn1", "B_O1"));
+    const { note, workspace } = withoutCrossBatchFit([CENTRIC], save(withResolution(m, { dMin: 2.5 })));
+    expect(workspace.refinement.lastResult).toBeUndefined();
+    expect(note).toMatch(/^The fit saved in this project is not shown\. Its R factors are not those of its parameters on the reflections of this page, merged within a batch or across batches/);
+  }, T);
+
+  it("one whose first batch has no number too: told by its own R factors", async () => {
     const data = measured([{ k: 1 }, { batch: 2, k: 1.4, keep: LOW }]);
     const ws = await old(data);
     expect(singleCrystalPage(CENTRIC, data, { restore: ws }).result).toBeNull();
@@ -109,6 +146,18 @@ describe("|E² − 1| of batches on scales of their own", () => {
     expect(two.reading).toMatch(/look for twinning/);
     // A batch too small for a mean of its own is left out beside one that is not.
     expect(reflectionStatistics([...at(1, 1), ...at(3, 2, 100)], cell, group).intensities).toEqual(one);
+  });
+
+  it("batches all too small to normalize are too few to read, not a twin", () => {
+    const cell = { ...CENTRIC.cell, a: 12, b: 13, c: 14 };
+    const group = { hermannMauguin: "P 1", operations: [parseSymmetryOperation("x,y,z")] };
+    for (const size of [1, 5, 40]) {
+      const random = mulberry32(size);
+      const rows = Array.from({ length: 200 }, (_, i) => ({ h: 1 + (i % 7), k: Math.floor(i / 7) % 9, l: 1 + Math.floor(i / 63), intensity: -100 * Math.log(1 - random()), sigma: 1, batch: Math.floor(i / size) }));
+      const st = reflectionStatistics(rows, cell, group).intensities;
+      expect([size, st.reading, st.meanAbsE2Minus1]).toEqual([size, "too few reflections in any one batch to read", NaN]);
+      expect(intensityView(st, false)).toBe("too few reflections in any one batch to read");
+    }
   });
 
   it("an absence's intensity is against its own batch's allowed ones", () => {
@@ -148,6 +197,26 @@ describe("the readings by batch", () => {
     expect(out.scatterInSigma as number).toBeLessThan(2.5);
     expect(Math.abs((out.medianFoSq as number) / (30 * f2(h, k, l)) - 1)).toBeLessThan(0.05);
   }, T);
+
+  it("reflection_equivalents takes a tied batch scale at its tie's value", async () => {
+    const { port } = singleCrystalPort(CENTRIC, measured([{ batch: 1, k: 1 }, { batch: 2, k: 1.5 }, { batch: 3, k: 1.5 }]));
+    const params = port.state().parameters.map((p) => (p.id === "bscale_2" ? { ...p, value: 1.5 } : p.id === "bscale_3" ? { ...p, value: 1.3, expression: "= bscale_2" } : p));
+    const out = await read({ ...port, state: () => ({ ...port.state(), parameters: params }) } as typeof port, "reflection_equivalents", { h: 1, k: 1, l: 1 });
+    expect(out.batchScales).toContain("(batch 2 × 1.5, batch 3 × 1.5)");
+  });
+
+  it("the page, the Agent and the shells keep the batches apart by the probe chosen", async () => {
+    const { port } = singleCrystalPort(CENTRIC, measured([{ batch: 1, k: 1 }, { batch: 2, k: 1.4 }]));
+    const rInts = async (): Promise<number[]> => {
+      const r = (await read(port, "reflection_statistics")) as { reflections: { rInt: number }; shells: { rInt?: number }[] };
+      return [r.reflections.rInt, Math.max(...r.shells.map((s) => s.rInt ?? 0))];
+    };
+    const [apart, shells] = await rInts();
+    expect([apart! < 5, shells! < 10]).toEqual([true, true]);
+    port.setRadiation({ probe: "neutron-tof" });
+    const [together, tof] = await rInts();
+    expect([together! > 10, tof! > 10]).toEqual([true, true]);
+  });
 
   it("the Agent and the page count the same Bijvoet quotients after an omission in one batch", async () => {
     const xray = { ...measured([{ batch: 1, k: 1 }, { batch: 2, k: 1.4 }]), radiation: { kind: "xray" as const, wavelength: 1.5406, polarization: 0.5 } };
