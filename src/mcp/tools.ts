@@ -1362,7 +1362,8 @@ export function merge_magnetic_supercell(args: {
 /**
  * Expand a nuclear structure into the magnetic supercell of a commensurate k —
  * an exact geometric regrouping (full orbits explicit, replicated per cell
- * offset, P1; positions/occupancies/ADPs verbatim). Pair with
+ * offset, P1; positions and occupancies copied, an anisotropic ADP turned by
+ * each image's operation). Pair with
  * merge_magnetic_supercell: the merged reflections refine against this expanded
  * structure with the nuclear scaffold frozen (two-phase practice). The refined
  * scale in this setting is the base-cell scale divided by N² (N = cells per

@@ -475,6 +475,20 @@ release fixes bugs.
   - A project saved from such a file reopens as it was saved. Load the
     corrected instrument file again to replace the values.
 
+- **The supercell panel's moments with extinction, a twin, batch scales or
+  anisotropic displacements.** The panel refined with one scale and left out
+  the page's extinction, twin fractions, batch scales and weighting scheme, so
+  the moments took them up: an invented 3 µB came out 3.32 with extinction
+  x = 1 and 6.75 with all of them. It now fits the page's nuclear model as
+  refined, held, carried over to the magnetic supercell.
+  - An anisotropic displacement is turned with each symmetry image. It was
+    copied, so the supercell's intensities were not the crystal's.
+  - Each atom of a supercell with more than ten cells along an axis has its own
+    label. Two could share one, and with it one moment.
+  - A panel fit with isotropic atoms and none of these terms is unchanged.
+  - The panel's moments are not saved with a project: press **Refine magnetic
+    supercell** again where one of these terms was in use.
+
 - **Single crystal: wrong magnetic moments after Continue and Refine.** The
   joint nuclear and magnetic fit took a magnetic scale of 1 whatever the nuclear
   scale was, so at a nuclear scale of 4 the moments came out exactly doubled,

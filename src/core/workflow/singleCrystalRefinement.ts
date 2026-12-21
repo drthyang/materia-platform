@@ -37,7 +37,7 @@
 import type { AtomSite, RidingRule, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 import { isCentrosymmetric, mergeEquivalents } from "@/core/diffraction/merge";
 import { isReflectionAbsent } from "@/core/crystal/symmetry";
-import { isInversion, type OmittedMeasurement, type ResolutionRange, type SingleCrystalDataset, type SingleCrystalReflection } from "@/core/diffraction/types";
+import { isInversion, type OmittedMeasurement, type ResolutionRange, type SingleCrystalDataset, type SingleCrystalReflection, type TwinLaw } from "@/core/diffraction/types";
 import type { ParameterBinding, ParameterKind, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { refine, type RefinementProblem } from "@/core/refinement/engine";
 import { allowedPositionShifts } from "@/core/crystal/siteConstraints";
@@ -400,19 +400,40 @@ export function guidedSingleCrystalParams(params: readonly RefinementParameter[]
 /** The plans of a fit: the reflections as indexed, and for each twin law the indices of the reflection that overlaps them, h′ = R·h. */
 export interface ScPlans {
   readonly components: readonly ScPlan[];
+  /** Per domain, `scatters` of each reflection. */
+  readonly scatters: readonly (readonly boolean[])[];
+}
+
+/** One twin domain's indices of every reflection, h′ = R·h. */
+export function domainIndices({ matrix: R }: TwinLaw, reflections: readonly Pick<SingleCrystalReflection, "h" | "k" | "l">[]): { readonly h: number; readonly k: number; readonly l: number }[] {
+  return reflections.map((r) => ({
+    h: R[0][0] * r.h + R[0][1] * r.k + R[0][2] * r.l,
+    k: R[1][0] * r.h + R[1][1] * r.k + R[1][2] * r.l,
+    l: R[2][0] * r.h + R[2][1] * r.k + R[2][2] * r.l,
+  }));
+}
+
+/**
+ * Whether a twin domain has a lattice point where a reflection was measured. A
+ * law of the crystal's own lattice (every law the page takes, a 3×3 of
+ * integers) has one for each. Carried to a magnetic supercell it can take a
+ * satellite between the points (magneticSupercellFit.ts): the domain's
+ * structure factor there is a sum over a cell that does not repeat, and means
+ * nothing. A reflection that has fractional indices itself (a satellite in the
+ * base cell) is its caller's to judge.
+ */
+export function scatters(indices: readonly { readonly h: number; readonly k: number; readonly l: number }[], reflections: readonly Pick<SingleCrystalReflection, "h" | "k" | "l">[]): boolean[] {
+  const whole = (r: { readonly h: number; readonly k: number; readonly l: number }): boolean => [r.h, r.k, r.l].every((x) => Math.abs(x - Math.round(x)) < 0.01);
+  return indices.map((at, i) => whole(at) || !whole(reflections[i]!));
 }
 
 export function scPlans(structure: StructureModel, dataset: SingleCrystalDataset): ScPlans {
   const base = scPlan(structure, dataset.radiation, dataset.reflections);
-  const twins = (dataset.twinLaws ?? []).map((law) => {
-    const R = law.matrix;
-    return scPlan(structure, dataset.radiation, dataset.reflections.map((r) => ({
-      h: R[0][0] * r.h + R[0][1] * r.k + R[0][2] * r.l,
-      k: R[1][0] * r.h + R[1][1] * r.k + R[1][2] * r.l,
-      l: R[2][0] * r.h + R[2][1] * r.k + R[2][2] * r.l,
-    })));
-  });
-  return { components: [base, ...twins] };
+  const indices = (dataset.twinLaws ?? []).map((law) => domainIndices(law, dataset.reflections));
+  return {
+    components: [base, ...indices.map((at) => scPlan(structure, dataset.radiation, at))],
+    scatters: [dataset.reflections.map(() => true), ...indices.map((at) => scatters(at, dataset.reflections))],
+  };
 }
 
 /** One twin domain's share of every reflection: its fraction, |F|², y, the gain that turns ∂|F|² into ∂Fc², and the kernel's F and ∂F. */
@@ -459,7 +480,12 @@ function scIntensities(
     const y = new Float64Array(n);
     const gain = withGain ? new Float64Array(n) : null;
     const w = weights[c]!;
+    const has = plans.scatters[c]!;
     for (let i = 0; i < n; i++) {
+      if (!has[i]) {
+        y[i] = 1;
+        continue;
+      }
       const r = dataset.reflections[i]!;
       const fsq = kernel.re[i]! * kernel.re[i]! + kernel.im[i]! * kernel.im[i]!;
       const d = 1 / (2 * Math.sqrt(plan.s2[i]!));

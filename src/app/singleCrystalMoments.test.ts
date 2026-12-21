@@ -113,9 +113,12 @@ describe("the supercell panel's structure", () => {
   const oxygens = (cell: StructureModel): (readonly [number, number])[] =>
     cell.sites.filter((x) => x.element === "O").map((x) => [Number(x.position[0].toFixed(12)), x.adp.kind === "isotropic" ? x.adp.bIso : NaN] as const);
 
+  const expanded = (m: SingleCrystalPageModel): StructureModel =>
+    magneticSupercellOf(m, { ...m.dataset, reflections: [] }, { k: K, ions: [{ site: "Mn1", direction: [0, 0, 1] }], moment: 1 }).expansion.structure;
+
   it("is the refined one, not the one loaded", () => {
     const m = withParameter(withParameter(pageAt(4), "pos_O1_0", { value: 0.02 }), "B_O1", { value: 1.2 });
-    expect(oxygens(magneticSupercellOf(m, K).structure)).toEqual([[0.33, 1.2], [0.33, 1.2]]);
+    expect(oxygens(expanded(m))).toEqual([[0.33, 1.2], [0.33, 1.2]]);
     // What the panel did before `magneticSupercellOf`, which is new: it expanded the structure as loaded, x = 0.31 and B = 0.4.
     expect(oxygens(expandStructureToSupercell(structure, K).structure)).toEqual([[0.31, 0.4], [0.31, 0.4]]);
   });
@@ -124,7 +127,7 @@ describe("the supercell panel's structure", () => {
     // The O atom's B and shift follow the Mn's; its own rows still hold what they held.
     const tied = pageAt(4);
     const m: SingleCrystalPageModel = { ...tied, params: tied.params.map((p) => (p.id === "B_Mn1" ? { ...p, value: 1.2 } : p.id === "pos_Mn1_0" ? { ...p, value: 0.03 } : p.id === "B_O1" ? { ...p, value: 0.4, expression: "= B_Mn1" } : p.id === "pos_O1_0" ? { ...p, value: 0, expression: "= 3*pos_Mn1_0" } : p)) };
-    expect(oxygens(magneticSupercellOf(m, K).structure)).toEqual([[0.4, 1.2], [0.4, 1.2]]);
+    expect(oxygens(expanded(m))).toEqual([[0.4, 1.2], [0.4, 1.2]]);
   });
 });
 

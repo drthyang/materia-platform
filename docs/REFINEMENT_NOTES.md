@@ -205,7 +205,8 @@ structure must be described in the supercell (as FullProf's `.pcr` does).
 `expandStructureToSupercell` produces it as an **exact geometric regrouping** —
 no physical change: every site's full crystallographic orbit is
 made explicit and replicated over the N = n₁n₂n₃ cell offsets at ((r+L)ᵢ/nᵢ),
-positions/occupancies/ADPs verbatim, expressed in P1. The magnetic ions sit
+positions and occupancies copied, an anisotropic ADP turned by each image's
+operation, expressed in P1. The magnetic ions sit
 exactly where the nuclear structure has them, and the nuclear scaffold stays
 frozen during the magnetic refinement — the two-phase practice (nuclear phase +
 magnetic phase, no nuclear refinement in the magnetic step). Validated on the
@@ -221,6 +222,11 @@ SAME factor N multiplies the magnetic structure factor (the supercell moment sum
 is the base-cell k-Fourier sum regrouped), so the single shared nuclear+magnetic
 scale survives the setting change: only its numerical value rescales, uniformly.
 No relative nuclear/magnetic correction appears.
+
+**The page's other terms.** `magneticSupercellFit` carries the refined nuclear
+model's extinction, twin domains, batch scales and weighting scheme over, held;
+the rules and their derivation are in its header. (Until 2026-12-21 the panel had
+the scale alone, and the moments took up the rest.)
 
 **Modulated moment parametrization.** In the P1 supercell the replicas of one
 magnetic site must NOT refine independently — they are tied by the k-modulation
