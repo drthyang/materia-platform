@@ -421,21 +421,20 @@ export async function refine_powder(args: {
   profile: PowderProfile;
   instrument?: InstrumentParameters;
   extraPhases?: StructureModel[];
-  staged?: boolean;
   fitRange?: { min: number; max: number };
   maxIterations?: number;
 }): Promise<{ result: RefinementResult; parameters: RefinementParameter[]; observationCount: number; residual: PowderResidual; parallel: { workers: number } | null }> {
   const shape: PeakShape = args.profile.shape;
   const options = { maxIterations: args.maxIterations ?? 20 };
 
-  // Parallel fast path (flat single-phase): the Jacobian columns fan out over
+  // Parallel fast path (single-phase): the Jacobian columns fan out over
   // a node worker-thread pool when the runtime supports it (the bundled MCP
   // server does; vitest/vite-node fall back to the serial driver). The
   // trajectory is bit-identical either way — see engineParallel.test.ts.
   let parallel: { workers: number } | null = null;
   let result: RefinementResult | null = null;
-  const flat = !args.staged && (!args.extraPhases || args.extraPhases.length === 0);
-  if (flat) {
+  const singlePhase = !args.extraPhases || args.extraPhases.length === 0;
+  if (singlePhase) {
     const spec: EvaluatorSpec = {
       kind: "powder",
       structure: args.structure,

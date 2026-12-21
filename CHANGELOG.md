@@ -198,6 +198,14 @@ release fixes bugs.
 
 ### Changed
 
+- **The MCP tool `refine_powder` no longer offers `staged`.** The option was
+  accepted and did nothing but turn the worker pool off: a call with
+  `staged: true` ran the same single fit as one without it, and did not say
+  so. A caller that still sends it gets that fit, with no error, now on the
+  pool where there is one. To refine in stages, choose what is `free` in each
+  call. `refine_pdf`, `refine_mpdf` and `refine_magnetic_powder` keep their
+  `staged`.
+
 - **A newly loaded instrument file with S/L and H/L now refines with the
   axial asymmetry on (THY-88).** When the instrument file gives S/L and H/L
   (GSAS-II's SH/L, or a GSAS type-3 or type-4 profile), the powder page

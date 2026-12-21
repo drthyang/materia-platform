@@ -1,25 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { RefinementProblem } from "@/core/refinement/engine";
 import type { RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import type { RefinePowderRequest } from "@/workers/protocol";
 import type { PowderPattern } from "@/core/diffraction/types";
 
 /**
- * Characterization: what `refine_powder` does with its `staged` option.
+ * `refine_powder` is one least-squares run over the parameters the caller
+ * freed; it has no `staged` option. (It had one that did nothing but turn the
+ * worker pool off: the caller got a flat fit and was not told.) The agent
+ * stages a fit by choosing what to free in each call.
  *
- * Two things are recorded, neither of them a final number:
- *  - the request that reaches `runPowderRefinement`;
- *  - every least-squares run the engine executes, with the parameters free in
- *    it. A staged sequence is several runs over a growing free set; a flat fit
- *    is one run with everything free.
- *
- * The controls pin that the recorder sees a staged sequence when one runs, and
- * that on this fixture staged and flat fits end on different numbers. The last
- * two tests state what a `staged: true` call should do; they FAIL at 93c66ef.
+ * What is recorded is not a final number but every least-squares run the
+ * engine executes, with the parameters free in it: a staged sequence is
+ * several runs over a growing free set, a flat fit one run with everything
+ * free. The first test pins that the recorder tells the two apart, and that
+ * on this fixture they end on different fits.
  */
 
-const seen = vi.hoisted(() => ({ requests: [] as unknown[], runs: [] as string[][] }));
+const seen = vi.hoisted(() => ({ runs: [] as string[][], poolsAsked: 0 }));
 
 vi.mock("@/core/refinement/engine", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/core/refinement/engine")>();
@@ -32,19 +33,20 @@ vi.mock("@/core/refinement/engine", async (importOriginal) => {
   };
 });
 
-vi.mock("@/workers/runPowder", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/workers/runPowder")>();
+vi.mock("@/mcp/nodeEvaluator", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/mcp/nodeEvaluator")>();
   return {
     ...real,
-    runPowderRefinement: (...args: Parameters<typeof real.runPowderRefinement>): RefinementResult => {
-      seen.requests.push(args[0]);
-      return real.runPowderRefinement(...args);
+    createNodeEvaluatorPool: (...args: Parameters<typeof real.createNodeEvaluatorPool>) => {
+      seen.poolsAsked++;
+      return real.createNodeEvaluatorPool(...args);
     },
   };
 });
 
 const { runPowderRefinement } = await import("@/workers/runPowder");
 const { TOOL_REGISTRY } = await import("@/mcp/registry");
+const { createMateriaServer } = await import("@/mcp/host");
 const { buildPowderSpec } = await import("@/app/powderSpec");
 const { powderCurves } = await import("@/core/workflow/powder");
 const { DEFAULT_STAGE_KINDS } = await import("@/core/workflow/structureRefinement");
@@ -75,23 +77,23 @@ function fixture(cellFactor = 1.004, maxIterations = 3) {
 
 const freeOf = (ps: readonly RefinementParameter[]): string[] => ps.filter((p) => !p.fixed && !p.expression).map((p) => p.id);
 
-/** The tool as an MCP client reaches it: its input schema first, then the registered handler. */
-async function callTool(args: Record<string, unknown>): Promise<{ result: RefinementResult; parallel: unknown }> {
-  const tool = TOOL_REGISTRY.find((t) => t.name === "refine_powder")!;
-  const parsed = z.object(tool.inputSchema).parse(args);
-  expect(parsed.staged).toBe(args.staged); // the schema accepts the option and hands it on
-  return (await tool.handler(parsed)) as { result: RefinementResult; parallel: unknown };
-}
-
 const direct = (f: ReturnType<typeof fixture>, staged?: RefinePowderRequest["staged"]): RefinementResult => {
   const { maxIterations, profile, ...rest } = f;
   return runPowderRefinement({ type: "refinePowder", requestId: 0, ...rest, ...profile, options: { maxIterations }, ...(staged ? { staged } : {}) });
 };
 
-describe("refine_powder and its `staged` option", () => {
+/** A real MCP client on the server, over the in-memory transport. */
+async function connected(): Promise<Client> {
+  const client = new Client({ name: "refine-powder-test", version: "0" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([createMateriaServer({ roots: [] }).connect(a), client.connect(b)]);
+  return client;
+}
+
+describe("refine_powder is one flat fit", () => {
   beforeEach(() => {
-    seen.requests.length = 0;
     seen.runs.length = 0;
+    seen.poolsAsked = 0;
   });
 
   // Two starts, since neither order is always the better one: with 3 cycles from
@@ -112,28 +114,36 @@ describe("refine_powder and its `staged` option", () => {
     expect(Math.abs(staged.agreement.rWeighted! - flat.agreement.rWeighted!)).toBeGreaterThan(0.1);
   });
 
-  it("control: refine_powder without `staged` is one flat run on the serial path", async () => {
+  it("offers no `staged` option; the tools that run stages keep theirs", async () => {
+    expect(TOOL_REGISTRY.filter((t) => "staged" in t.inputSchema).map((t) => t.name).sort()).toEqual(["refine_magnetic_powder", "refine_mpdf", "refine_pdf"]);
+    const client = await connected();
+    const { tools } = await client.listTools();
+    expect(JSON.stringify(tools.find((t) => t.name === "refine_powder"))).not.toMatch(/staged/i);
+    await client.close();
+  });
+
+  it("makes one run with every freed parameter free, and asks for the pool", async () => {
     const f = fixture();
-    const out = await callTool({ ...f, staged: false });
-    expect(out.parallel).toBeNull();
-    expect(seen.requests).toHaveLength(1);
+    const tool = TOOL_REGISTRY.find((t) => t.name === "refine_powder")!;
+    await tool.handler(z.object(tool.inputSchema).parse(f));
     expect(seen.runs).toEqual([freeOf(f.parameters)]);
+    expect(seen.poolsAsked).toBe(1);
   });
 
-  it("staged: true reaches runPowderRefinement as a stage list", async () => {
-    await callTool({ ...fixture(), staged: true });
-    expect(seen.requests).toHaveLength(1);
-    const request = seen.requests[0] as RefinePowderRequest;
-    console.log(`refine_powder staged: true → request keys: ${Object.keys(request).join(", ")}`);
-    expect(request.staged?.length ?? 0, "stages in the request").toBeGreaterThan(0);
-  });
-
-  it("staged: true executes a staged sequence", async () => {
-    const f = fixture();
-    const out = await callTool({ ...f, staged: true });
-    const runs = seen.runs.splice(0);
-    console.log(`refine_powder staged: true → ${runs.length} run(s), free counts ${runs.map((r) => r.length).join(" ")}; wR ${out.result.agreement.rWeighted}`);
-    expect(runs[0], "parameters free in the first run").toEqual(["scale"]);
-    expect(runs.length, "least-squares runs executed").toBeGreaterThan(1);
+  // The transport drops an argument no tool declares, for every tool: an old
+  // caller gets the flat fit it always got, under the pool rule of any other.
+  it("a caller that still sends `staged: true` gets that same flat fit, with no error", async () => {
+    const f = JSON.parse(JSON.stringify(fixture())) as Record<string, unknown>;
+    const client = await connected();
+    const agreement = async (args: Record<string, unknown>): Promise<unknown> => {
+      const r = await client.callTool({ name: "refine_powder", arguments: args });
+      expect(r.isError, JSON.stringify(r.content)).toBeFalsy();
+      return (r.structuredContent as unknown as { result: RefinementResult }).result.agreement;
+    };
+    expect(await agreement({ ...f, staged: true })).toEqual(await agreement(f));
+    const all = freeOf(fixture().parameters);
+    expect(seen.runs).toEqual([all, all]);
+    expect(seen.poolsAsked).toBe(2);
+    await client.close();
   });
 });
