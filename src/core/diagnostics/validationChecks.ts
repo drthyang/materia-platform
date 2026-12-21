@@ -212,7 +212,9 @@ export function powderChecks(input: PowderCheckInput): ValidationVerdict {
 
 export interface SingleCrystalCheckInput {
   readonly validation: ScValidation;
-  /** GooF of the current parameters over all reflections. */
+  /** The refinement has a weighting scheme, by which the GooF beside this one is: the check then names its own weights, 1/σ². */
+  readonly schemeInUse?: boolean;
+  /** GooF of the current parameters over all reflections, weighted by 1/σ². */
   readonly goof: number;
   readonly result: RefinementResult | null;
   readonly parameters: readonly RefinementParameter[];
@@ -241,7 +243,7 @@ export function singleCrystalChecks(input: SingleCrystalCheckInput): ValidationV
   }
   // With extinction, say how much of the GooF the strong reflections carry.
   const drivenByStrong = ext.suspected && v.goofWithoutStrongest !== undefined && goof - v.goofWithoutStrongest > 0.1;
-  checks.push(gofCheck(goof, "GooF", GOOF_SINGLE_CRYSTAL_BANDS, drivenByStrong ? `driven by the strongest reflections — ${fmt(v.goofWithoutStrongest!)} without them` : undefined));
+  checks.push(gofCheck(goof, input.schemeInUse ? "GooF (weights 1/σ²)" : "GooF", GOOF_SINGLE_CRYSTAL_BANDS, drivenByStrong ? `driven by the strongest reflections — ${fmt(v.goofWithoutStrongest!)} without them` : undefined));
   checks.push(convergenceCheck(result, parameters));
 
   const need = v.centrosymmetric ? 10 : 8;

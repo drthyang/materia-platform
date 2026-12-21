@@ -17,6 +17,8 @@ import { bondEsds, bondsOf, uniqueBonds, cellOf, historyView, matchIds, paramete
 import { change, freePlan, goToPlan, nothing, refinePlan, resetPlan, type Plans } from "@/agent/pages/plans";
 import type { RefinementResult } from "@/core/refinement/types";
 import type { ReportCheck } from "@/core/export/report";
+import { filterWarningText } from "@/core/diagnostics/filterWarning";
+import { isSatelliteIndex } from "@/core/workflow/magnetic";
 import { singleCrystalValidation, type ScValidation } from "@/core/diagnostics/singleCrystalValidation";
 import { reflectionStatistics } from "@/core/diagnostics/reflectionStatistics";
 import { canonicalKey, isCentrosymmetric, laueRotations, pointGroupRotations } from "@/core/diffraction/merge";
@@ -97,15 +99,19 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
       return nothing(`the filter is already ${on ? `on at ${cutoff}σ${minY !== undefined ? `, y ≥ ${minY}` : ""}` : "off"}`);
     }
     // Counted on every reflection in the file, against the current model, as the page's filter cuts.
-    const left = s.allRows.filter((r) => !isOmitted(r, s.omitted) && inResolution(r, s.structure.cell, s.resolution) && (Math.abs(r.deltaOverSigma) > cutoff || (minY !== undefined && (r.extinction ?? 1) < minY))).length;
-    const preview = !on ? "Outlier filter off: every reflection fitted" : `Outlier filter on at ${cutoff}σ${minY !== undefined ? ` and y ≥ ${minY}` : ""}: leaves out ${left} reflection${left === 1 ? "" : "s"} against the current model`;
+    const kept = s.allRows.filter((r) => !isOmitted(r, s.omitted) && inResolution(r, s.structure.cell, s.resolution));
+    const cut = kept.filter((r) => Math.abs(r.deltaOverSigma) > cutoff || (minY !== undefined && (r.extinction ?? 1) < minY));
+    const left = cut.length;
+    const satellites = (rows: readonly SingleCrystalRow[]): number => (s.magnetic ? rows.filter((r) => isSatelliteIndex(r.h, r.k, r.l)).length : 0);
+    const warning = on ? filterWarningText({ all: kept.length, cut: left, satellites: satellites(kept), cutSatellites: satellites(cut) }) : null;
+    const preview = !on ? "Outlier filter off: every reflection fitted" : `Outlier filter on at ${cutoff}σ${minY !== undefined ? ` and y ≥ ${minY}` : ""}: leaves out ${left} reflection${left === 1 ? "" : "s"} against the current model${warning ? `. ${warning}` : ""}`;
     return change(preview, () => {
       port.setOutlierFilter({
         ...(input.on !== undefined ? { on: !!input.on } : {}),
         ...(input.cutoffSigma !== undefined ? { cutoffSigma: input.cutoffSigma } : {}),
         ...(input.minExtinction !== undefined ? { minExtinction: input.minExtinction } : {}),
       });
-      return undefined;
+      return warning ?? undefined;
     });
   },
   omit_reflections: (input, s, port) => {
@@ -1102,7 +1108,7 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
         fitted: s.dataset.merged ? mergedText(s) : s.dataset.origin === "refinement-listing" ? "the listing as it is: each reflection once, as the refinement that wrote it merged them" : quotedMerge(s).redundancy > 1 + 1e-9 ? "every measurement, each equivalent apart (merge_equivalents merges them as SHELXL does)" : "each reflection once",
       },
       ...(s.dataset.origin === "refinement-listing" ? { origin: LISTING_NOTE } : {}),
-      outlierFilter: s.outlierFilter.on ? `on at ${s.outlierFilter.cutoffSigma}σ${s.outlierFilter.minExtinction !== undefined ? ` and y ≥ ${s.outlierFilter.minExtinction}` : ""}: ${s.outlierFilter.excluded} reflections left out` : "off",
+      outlierFilter: s.outlierFilter.on ? `on at ${s.outlierFilter.cutoffSigma}σ${s.outlierFilter.minExtinction !== undefined ? ` and y ≥ ${s.outlierFilter.minExtinction}` : ""}: ${s.outlierFilter.excluded} reflections left out${s.outlierFilter.momentsFit !== undefined ? `; the magnetic page's Refine moments, which the user runs, fits ${s.outlierFilter.momentsFit}, without the σ cut` : ""}${s.outlierFilter.warning ? `. ${s.outlierFilter.warning}` : ""}` : "off",
       omitted: s.omitted.length ? s.omitted.map((o) => `${omittedText(o)}${o.reason ? `: ${o.reason}` : ""}`) : "none",
       resolution: s.resolution.dMin === undefined && s.resolution.dMax === undefined ? "the full range" : `${rangeText(s.resolution)}: ${s.resolution.excluded} reflections outside`,
       weights: weightingText(s.weighting),

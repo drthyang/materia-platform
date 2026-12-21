@@ -320,10 +320,10 @@ export interface SingleCrystalLiveState {
   readonly merge: MergeStatistics;
   /** Observed and calculated per reflection fitted (the filter applied). */
   readonly rows: readonly SingleCrystalRow[];
-  /** Every reflection in the file against the current model (nuclear Fc²), the ones the filter leaves out too. */
+  /** Every reflection in the file against the current model (with a magnetic model, the nuclear and magnetic intensity together), the ones the filter leaves out too. */
   readonly allRows: readonly SingleCrystalRow[];
   /** The SHELX-style OMIT filter: reflections beyond `cutoffSigma` left out while on (`excluded`: how many, the omitted ones apart). */
-  readonly outlierFilter: { readonly on: boolean; readonly cutoffSigma: number; readonly excluded: number; readonly minExtinction?: number };
+  readonly outlierFilter: { readonly on: boolean; readonly cutoffSigma: number; readonly excluded: number; readonly minExtinction?: number; /** What it cuts too much of, or null. */ readonly warning?: string; /** The reflections the magnetic page's Refine moments fits, when they are more than the refinement's: its σ cut does not apply there. */ readonly momentsFit?: number };
   /** Single measurements left out by hand (SHELXL's OMIT h k l), whatever the filter. */
   readonly omitted: readonly OmittedMeasurement[];
   /** The hydrogens riding on their parents (none: every atom refines on its own). */

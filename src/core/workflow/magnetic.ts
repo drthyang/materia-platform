@@ -28,7 +28,7 @@ import type { ParameterBinding, RefinementOptions, RefinementParameter, Refineme
 import type { RefinementProblem } from "@/core/refinement/engine";
 import { magneticStructureFactorEvaluator } from "@/core/magnetic/structureFactor";
 import { resolvePropagation } from "@/core/magnetic/refinableK";
-import { buildSingleCrystalRefinementProblem, domainIndices, nuclearIntensities, refineReweighted, scatters, singleCrystalRefinementComparison, withFitWeights, type ScIntensityState, type SingleCrystalRefinementComparison } from "@/core/workflow/singleCrystalRefinement";
+import { buildSingleCrystalRefinementProblem, domainIndices, nuclearIntensities, optimalScale, refineReweighted, scatters, singleCrystalRefinementComparison, withFitWeights, type ScIntensityState, type SingleCrystalRefinementComparison } from "@/core/workflow/singleCrystalRefinement";
 
 /**
  * Apply moment-mode / momentX/Y/Z parameter values onto a magnetic model's
@@ -212,6 +212,11 @@ export function magneticComparison(
     iMagnetic: iM[i]!,
     iTotal: nuclear[i]! + iM[i]!,
   }));
+}
+
+/** The overall scale that best fits Fo² with the nuclear and the magnetic part together (`optimalScale` of the nuclear-only page). */
+export function optimalMagneticScale(structure: StructureModel, magnetic: MagneticModel, dataset: SingleCrystalDataset, parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[]): number | null {
+  return optimalScale(structure, dataset, parameters, bindings, magneticTotal(magnetic, dataset, bindings));
 }
 
 export interface MagneticRefinementComparison extends SingleCrystalRefinementComparison {

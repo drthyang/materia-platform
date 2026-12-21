@@ -885,7 +885,7 @@ export function singleCrystalReportInput(o: {
           subject: subjectOf([o.structure]),
           against: `${o.dataset.reflections.length} reflections (${unique} unique) of ${dataPhrase(o.dataset.radiation)}`,
           free,
-          agreement: `{{R_1}} = ${pct(ag.r1)} (${ag.observed} reflections with {{F_o^2}} > 2σ), {{wR_2}} = ${pct(ag.wr2)} and GooF = ${num(ag.goof, 2)} over all ${ag.total}${o.magnetic ? ", on the nuclear and magnetic intensity together" : ""}`,
+          agreement: `{{R_1}} = ${pct(ag.r1)} (${ag.observed} reflections with {{F_o^2}} > 2σ), {{wR_2}} = ${pct(ag.wr2)} and GooF = ${num(ag.goof, 2)}${scheme ? ` (weights WGHT ${scheme.a} ${scheme.b})` : ""} over all ${ag.total}${o.magnetic ? ", on the nuclear and magnetic intensity together" : ""}`,
           result: o.result, parameters: params, verdict: o.verdict,
           magnetic: magnetic.section ? primes(magnetic.sentence, magnetic.section.group.symbol) : undefined,
         };

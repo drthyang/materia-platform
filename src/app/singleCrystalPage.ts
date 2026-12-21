@@ -32,7 +32,7 @@ import { resolveTies, withEqualTies, type EqualTieUpdate } from "@/core/refineme
 import { keptRow, withValidUserTies } from "@/app/powderSession";
 import { dSpacing } from "@/core/crystal/unitCell";
 import type { MagneticModel } from "@/core/magnetic/types";
-import { applyMagneticMoments, isSatelliteIndex, magneticRefinementComparison, type MagneticRefinementComparison } from "@/core/workflow/magnetic";
+import { applyMagneticMoments, isSatelliteIndex, magneticRefinementComparison, optimalMagneticScale, type MagneticRefinementComparison } from "@/core/workflow/magnetic";
 import type { ModulatedIon } from "@/core/magnetic/magneticSupercell";
 import type { MomentDegeneracy } from "@/core/magnetic/canonicalize";
 import { magneticSupercellFit, type SupercellFit } from "@/core/workflow/magneticSupercellFit";
@@ -43,6 +43,7 @@ import { singleCrystalReportInput, type MagneticExploration } from "@/app/report
 import { singleCrystalValidation } from "@/core/diagnostics/singleCrystalValidation";
 import { singleCrystalChecks, type ValidationVerdict } from "@/core/diagnostics/validationChecks";
 import { shelxWeights, singleCrystalAgreement } from "@/core/diffraction/singleCrystalFactors";
+import { filterWarningText } from "@/core/diagnostics/filterWarning";
 import { nonPositiveDefiniteSites } from "@/core/crystal/adp";
 import type { SingleCrystalLiveState } from "@/agent/port";
 import type { FitOptions } from "@/app/magneticStep";
@@ -471,7 +472,8 @@ export function withRadiation(m: SingleCrystalPageModel, update: { readonly prob
   const probe = update.probe ?? m.probe;
   const wl = update.wavelength ?? v.baseWavelength;
   if (probe === m.probe && wl === v.baseWavelength) return m;
-  const k = optimalScale(v.fitStructure, { ...v.activeDataset, radiation: radiationOf(probe, wl) }, m.params, v.bindings);
+  const data = { ...v.activeDataset, radiation: radiationOf(probe, wl) };
+  const k = m.magnetic ? optimalMagneticScale(v.fitStructure, m.magnetic, data, m.params, [...v.bindings, ...m.momentBindings]) : optimalScale(v.fitStructure, data, m.params, v.bindings);
   return {
     ...m,
     probe,
@@ -666,6 +668,47 @@ export function suggestedWeighting(m: SingleCrystalPageModel): WeightingSuggesti
   return suggestShelxWeighting(rows.map((r) => r.foSq), rows.map((r) => r.fcSq), rows.map((r) => r.sigma), m.params.filter((p) => !p.fixed && !p.expression).length, 10, m.params.find((p) => p.kind === "scale")?.value ?? 1);
 }
 
+// ── what the filter leaves ───────────────────────────────────────────────────
+
+/** Why no fit can start, or null when there are reflections to fit. */
+export function nothingToFit(m: SingleCrystalPageModel): string | null {
+  const v = pageView(m);
+  if (v.activeDataset.reflections.length > 0) return null;
+  return filterWarning(m) ?? `There is no reflection to fit: the omissions and the resolution range leave out all ${v.probedDataset.reflections.length}.`;
+}
+
+/** What to know of a filter that cuts much of the measurement against the model as it is (`filterWarningText`), or null. */
+export function filterWarning(m: SingleCrystalPageModel): string | null {
+  const v = pageView(m);
+  if (!m.filter.on) return null;
+  const satellites = (d: SingleCrystalDataset): number => (m.magnetic ? d.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l)).length : 0);
+  const [of, kept] = [satellites(v.keptDataset), satellites(v.activeDataset)];
+  return filterWarningText({ all: v.keptDataset.reflections.length, cut: v.excluded, satellites: of, cutSatellites: of - kept });
+}
+
+/** What the magnetic step's Refine moments fits, where the refinement page's σ cut would leave some out (`momentDataset`); null where it would not. */
+export function momentFitNote(m: SingleCrystalPageModel): string | null {
+  const n = momentDataset(m).reflections.length;
+  const cut = n - pageView(m).activeDataset.reflections.length;
+  return cut > 0
+    ? `Refine moments and the ranking of the groups fit ${n} reflections. The refinement page's filter leaves out ${cut} of them for their misfit; that cut is not applied here, because it judges by the model without the moments being fitted. A bad measurement among them counts here.`
+    : null;
+}
+
+/** For the CIF of a page with a magnetic model, which the file does not hold: what its statistics are of. */
+export function magneticCifNote(m: SingleCrystalPageModel): string | null {
+  if (!m.magnetic) return null;
+  const { reflections } = pageView(m).activeDataset;
+  const satellites = reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l)).length;
+  return `The refinement includes a magnetic model that this file does not contain. The R factors, the goodness of fit and the numbers of reflections and parameters are those of the nuclear and magnetic model together, over ${reflections.length} reflections${satellites ? `, ${satellites} of them magnetic satellites` : ""}.`;
+}
+
+/** Throws the reason when there is no reflection to fit, before the engine meets an empty problem. */
+function refuseNothing(m: SingleCrystalPageModel): void {
+  const why = nothingToFit(m);
+  if (why) throw new Error(why);
+}
+
 // ── the fits ─────────────────────────────────────────────────────────────────
 
 /** What a refinement found, to put on the page that ran it (`withFit`). */
@@ -683,6 +726,7 @@ export interface SingleCrystalFit {
  * when a magnetic model is applied. Throws CANCELLED or the engine's error.
  */
 export async function singleCrystalFit(client: SingleCrystalCompute, m: SingleCrystalPageModel, guided = false): Promise<SingleCrystalFit> {
+  refuseNothing(m);
   const v = pageView(m);
   const start = guided ? guidedSingleCrystalParams(m.params) : [...m.params];
   const res = m.magnetic
@@ -723,6 +767,7 @@ export interface SingleCrystalThorough {
  * frozen, the moments searched, then one joint fit.
  */
 export async function singleCrystalThorough(client: SingleCrystalCompute, m: SingleCrystalPageModel): Promise<SingleCrystalThorough> {
+  refuseNothing(m);
   const v = pageView(m);
   const mode: "prefit" | "escape" = m.result ? "escape" : "prefit";
   const wide = mode === "prefit";
@@ -788,6 +833,7 @@ export function singleCrystalProbe(client: SingleCrystalCompute, m: SingleCrysta
   const v = pageView(m);
   const yOf = cut ? new Map(v.probedDataset.reflections.map((r, i) => [r, v.fullComparison.rows[i]?.extinction ?? 1] as const)) : null;
   const data = yOf && cut ? { ...v.activeDataset, reflections: v.activeDataset.reflections.filter((r) => (yOf.get(r) ?? 1) >= cut.minExtinction) } : v.activeDataset;
+  if (data.reflections.length === 0) return Promise.reject(new Error(nothingToFit(m) ?? `Every reflection fitted has an extinction factor below ${cut!.minExtinction}: none is left to fit without them.`));
   return m.magnetic
     ? client.refineMagneticParallel({ structure: v.fitStructure, magnetic: m.magnetic, dataset: data, parameters: [...m.params], bindings: [...v.bindings, ...m.momentBindings], options })
     : client.refineSingleCrystalParallel({ structure: v.fitStructure, dataset: data, parameters: [...m.params], bindings: [...v.bindings], options: { analyticDerivatives: true, ...options } });
@@ -886,6 +932,8 @@ export async function supercellMoments(client: SingleCrystalCompute, m: SingleCr
 /** The page as the Agent reads it (agent/port.ts). */
 export function liveStateOf(m: SingleCrystalPageModel, extra: { readonly busy: boolean; readonly structureFile?: readonly string[] }): SingleCrystalLiveState {
   const v = pageView(m);
+  const warning = filterWarning(m);
+  const momentsFit = momentDataset(m).reflections.length;
   return {
     structure: v.fitStructure,
     refinedStructure: v.refinedStructure,
@@ -903,7 +951,7 @@ export function liveStateOf(m: SingleCrystalPageModel, extra: { readonly busy: b
     merge: v.merge.statistics,
     rows: v.comparison.rows,
     allRows: v.fullComparison.rows,
-    outlierFilter: { on: m.filter.on, cutoffSigma: m.filter.cutoffSigma, excluded: v.excluded, ...(m.filter.minExtinction !== null ? { minExtinction: m.filter.minExtinction } : {}) },
+    outlierFilter: { on: m.filter.on, cutoffSigma: m.filter.cutoffSigma, excluded: v.excluded, ...(m.filter.minExtinction !== null ? { minExtinction: m.filter.minExtinction } : {}), ...(warning ? { warning } : {}), ...(m.probe !== "xray" && momentsFit > v.activeDataset.reflections.length ? { momentsFit } : {}) },
     omitted: m.omitted,
     resolution: { ...m.resolution, excluded: v.outsideRange },
     riding: m.riding ?? [],
@@ -943,6 +991,7 @@ export function validationVerdictOf(m: SingleCrystalPageModel): ValidationVerdic
     nonPositiveDefinite: nonPositiveDefiniteSites(structure),
     xray: v.activeDataset.radiation.kind === "xray",
     omitted: m.filter.on ? { count: v.excluded, cutoff: m.filter.cutoffSigma } : undefined,
+    schemeInUse: m.weighting !== null,
   });
 }
 

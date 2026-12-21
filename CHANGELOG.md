@@ -451,7 +451,10 @@ release fixes bugs.
   Satellites count as the other reflections do. The σ filter, when on, threw
   out the most magnetic reflections, and moved a 3 µB moment to 2.79 ± 0.19;
   Refine moments no longer leaves them out either. With no magnetic model
-  nothing changes.
+  the numbers do not change.
+  - A filter that leaves out more than half of the reflections, or all of them,
+    says so.
+  - The CIF of a page with a magnetic model says that its statistics include it.
 - **Instrument files: a value that cannot be read is refused and named
   (THY-133).** In a GSAS-II `.instprm`, a FullProf `.irf` and a
   constant-wavelength GSAS `.prm`, `difC:2D+4` was read as 2, `sig-1:1e309` as

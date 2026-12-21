@@ -61,6 +61,8 @@ export interface SingleCrystalValidationProps {
   readonly onSelect: (sel: Selection | null) => void;
   /** The σ-reject control, shown in the Outliers panel where it acts. */
   readonly outlierFilter?: ReactNode;
+  /** The refinement has a weighting scheme: the header's GooF is by it, the verdict's by 1/σ². */
+  readonly schemeInUse?: boolean;
   /** Reflections currently omitted by that control, flagged in the strip. */
   readonly omitted?: { readonly count: number; readonly cutoff: number } | undefined;
 }
@@ -88,8 +90,8 @@ export function SingleCrystalValidationView(props: SingleCrystalValidationProps)
     [rows, cell, spaceGroup, nParams],
   );
   const verdict = useMemo(
-    () => singleCrystalChecks({ validation, goof: ag.goof, result, parameters, nonPositiveDefinite: props.nonPositiveDefinite, xray: props.xray, omitted: props.omitted }),
-    [validation, ag.goof, result, parameters, props.nonPositiveDefinite, props.xray, props.omitted],
+    () => singleCrystalChecks({ validation, goof: ag.goof, result, parameters, nonPositiveDefinite: props.nonPositiveDefinite, xray: props.xray, omitted: props.omitted, schemeInUse: props.schemeInUse === true }),
+    [validation, ag.goof, result, parameters, props.nonPositiveDefinite, props.xray, props.omitted, props.schemeInUse],
   );
 
   const v = validation;

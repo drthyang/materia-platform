@@ -56,10 +56,35 @@ noise of σ:
 | Agent: `agreement` in `get_state` and `assess_refinement` | nuclear part | total |
 | Agent: extinction factors, batches, the scheme's esd in the rows | left out | given |
 | Agent: a reflection against its equivalents | Fo² against the nuclear part | against the total |
+| The scale restarted for another wavelength or probe | nuclear part | total |
 | Plot, Validation tab, verdict | total | total, bit for bit |
 
 With no magnetic model nothing moves by a bit: 40 pages (extinction, a twin,
 batches, a weighting scheme, the filter), every reader above and eight fits.
+
+Three calculations still take the nuclear part alone, and should: the starting
+scale of a file as it is loaded, when there is no magnetic model; the supercell
+panel's starting scale, over the nuclear file; and the Flack x, which is for X-rays.
+
+## Review round 1
+
+- **Another wavelength could empty the fit.** The scale restarted from the nuclear
+  part. k = 0, true scale 10, 1.1 to 1.2 Å, the filter on at 6σ: the scale went to
+  13.21, all 166 reflections were cut, and Refine stopped with "Cannot read
+  properties of undefined". It stays at 10.00 and nothing is cut.
+- **A filter that leaves nothing** gives a sentence in the notice bar, and no fit
+  starts.
+- **A filter that cuts more than half** of the satellites, or of all reflections,
+  says so under the filter, in `get_state` and on the Agent's card. From twice the
+  true moment it cuts nearly every satellite, and the moments cannot move. The
+  filter itself is unchanged.
+- **Refine moments says how many reflections it fits** when the refinement page's
+  σ cut would leave some out. Whether it should refit with the cut is the owner's
+  choice.
+- **The CIF** says in `_refine_special_details` that its statistics include a
+  magnetic model the file does not contain.
+- **Two GooF values** stand in the report and on the page under a weighting scheme:
+  the refinement's, by the scheme, and the verdict's, by 1/σ². Each is named now.
 
 ## Satellites in R1 and wR2
 
@@ -81,7 +106,7 @@ nuclear. Separate factors for the satellites, as Jana prints, are not here.
 
 ## Evidence
 
-- `src/app/magneticStatistics.test.ts` (12 tests; 10 fail before the change). The
+- `src/app/magneticStatistics.test.ts` (20 tests; of the first 12, 11 fail before the change, and 7 of the 8 added in review fail before that round). The
   intensities come from `testSupport/modulatedCrystal.ts`, which has no code of the
   engine; R1, wR2 and GooF are summed in the test from the plotted Fo² and Fc², to
   12 digits, for k = 0, satellites, extinction, a twin, batches and a weighting
@@ -90,7 +115,9 @@ nuclear. Separate factors for the satellites, as Jana prints, are not here.
 - In the app, a saved project of such a crystal: the card shows R1 1.25 %, wR2
   3.08 %, GooF 0.99, the CIF 0.0125, 0.0308 and 0.987, and the filter at 6σ keeps
   all 412 reflections.
-- No existing test expectation, golden or pin changed.
+- Two expectations in `src/agent/scTools.test.ts` changed: the Agent's card for a
+  filter that cuts 390 and 393 of 414 reflections now carries the sentence above. No
+  golden or pin changed.
 
 ## What it means for the validation
 
@@ -102,10 +129,6 @@ the Agent the joint fit's R1, wR2 and GooF.
 - **Separate factors for magnetic reflections**: the owner's choice.
 - **A file with satellites and no magnetic model** is judged as before, with a
   nuclear Fc² at points that are not on the lattice.
-- **The verdict's GooF** is by 1/σ² also under a weighting scheme, where the card's
-  is by the scheme. Older than this change, with and without a magnetic model.
-- **Tied rows on this page** (an edit, a release, a project opened) wait for the
-  function of the powder page's change.
 
 ## Checks
 

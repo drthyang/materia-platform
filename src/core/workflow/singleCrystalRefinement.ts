@@ -372,15 +372,15 @@ export function withinResolution(dataset: SingleCrystalDataset, cell: UnitCell, 
  * The overall scale that best fits Fo² with every other parameter as it is:
  * k = Σw·Fo²·c / Σw·c², c the calculated F² at k = 1, w = 1/σ². What the scale
  * should restart from when the physics changes under it (another probe or
- * wavelength), so the fit on screen is not a stale scale's.
+ * wavelength), so the fit on screen is not a stale scale's. `total`: the
+ * calculated Fc² of a fit that has more than the nuclear part, as the fit takes it.
  */
-export function optimalScale(structure: StructureModel, dataset: SingleCrystalDataset, parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[]): number | null {
+export function optimalScale(structure: StructureModel, dataset: SingleCrystalDataset, parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[], total?: ScTotal): number | null {
   const scaleIds = new Set(bindings.filter((b) => b.kind === "scale").map((b) => b.parameterId));
   const unit = parameters.map((p) => (scaleIds.has(p.id) ? { ...p, value: 1 } : p));
   const values: Record<string, number> = {};
   for (const p of unit) values[p.id] = p.value;
-  const applied = applyParameters(structure, bindings, resolveTies(unit, values));
-  const c = scIntensities(scPlans(structure, dataset), applied, dataset).fc2;
+  const c = fcSquared(scPlans(structure, dataset), structure, dataset, bindings, resolveTies(unit, values), total).fc2;
   let num = 0;
   let den = 0;
   dataset.reflections.forEach((r, i) => {

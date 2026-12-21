@@ -17,8 +17,11 @@ import { buildMagneticModel } from "@/core/magnetic/momentModel";
 import { mulberry32 } from "@/core/refinement/multiStart";
 import { ComputeClient } from "@/workers/computeClient";
 import { handoff } from "@/app/magneticStep";
+import { singleCrystalCifText } from "@/app/reportInputs";
+import { executor, fakeHost, singleCrystalPort } from "@/testSupport/agentHeadless";
 import {
-  liveStateOf, momentFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, suggestedWeighting, validationVerdictOf, withFit, withMagneticModel, withOutlierFilter, withTwinLaws, withWeighting,
+  filterWarning, liveStateOf, magneticCifNote, momentFit, momentFitNote, nothingToFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting, validationVerdictOf, withFit,
+  withMagneticModel, withOutlierFilter, withRadiation, withTwinLaws, withWeighting,
   type SingleCrystalPageModel,
 } from "@/app/singleCrystalPage";
 import { crystalIntensity, points, type M3, type ModulatedCrystal, type V3 } from "@/testSupport/modulatedCrystal";
@@ -170,6 +173,103 @@ describe("Refine moments with the σ filter on", () => {
     const fit = async (m: SingleCrystalPageModel): Promise<Readonly<Record<string, number>>> => (await momentFit(client, m, build.magnetic, start, build.bindings, { restarts: 2 })).values;
     expect(await fit(on)).toEqual(await fit(bare));
   }, T);
+});
+
+describe("another wavelength or probe with a magnetic model", () => {
+  it("restarts the scale from the total: 1.1 to 1.2 Å keeps it, and the 6σ filter cuts nothing", () => {
+    for (const crystal of [ZERO, HALF]) {
+      const { page } = pageOf(crystal, 1);
+      const next = withRadiation(filtered(page), { wavelength: 1.2 });
+      const scale = next.params.find((p) => p.kind === "scale")!.value;
+      // Without extinction the wavelength is in no Fc²: the scale that fits is the one the data were made with.
+      expect(Math.abs(scale / SCALE - 1)).toBeLessThan(0.01);
+      expect(pageView(next).excluded).toBe(0);
+    }
+  });
+
+  it("without one, the scale is the nuclear fit's, as before", () => {
+    const { bare } = pageOf(ZERO, 1);
+    const next = withRadiation(bare, { wavelength: 1.2 });
+    const v = pageView(next);
+    const at1 = v.comparison.rows.map((r) => ({ ...r, c: r.fcSq / next.params.find((p) => p.kind === "scale")!.value }));
+    expect(next.params.find((p) => p.kind === "scale")!.value).toBeCloseTo(at1.reduce((t, r) => t + (r.foSq * r.c) / r.sigma ** 2, 0) / at1.reduce((t, r) => t + r.c ** 2 / r.sigma ** 2, 0), 10);
+  });
+});
+
+describe("a filter that cuts too much says so", () => {
+  const withScale = (m: SingleCrystalPageModel, value: number): SingleCrystalPageModel => ({ ...m, params: m.params.map((p) => (p.kind === "scale" ? { ...p, value } : p)) });
+
+  it("every reflection: a plain sentence on the page and to the Agent, and no fit starts", async () => {
+    const { page } = pageOf(ZERO, null);
+    const none = filtered(withScale(page, 40), 2);
+    const n = page.dataset.reflections.length;
+    expect(pageView(none).activeDataset.reflections).toHaveLength(0);
+    const said = `There is no reflection to fit: the filter leaves out all ${n}. Switch it off or raise its limit, and check the scale.`;
+    expect(nothingToFit(none)).toBe(said);
+    expect(filterWarning(none)).toBe(said);
+    expect(nothingToFit(page)).toBeNull();
+    const client = new ComputeClient();
+    await expect(singleCrystalFit(client, none)).rejects.toThrow(said);
+    await expect(singleCrystalThorough(client, none)).rejects.toThrow(said);
+    // The page's own Refine resolves to the sentence, and leaves the page as it was.
+    const { port } = singleCrystalPort(structure, page.dataset);
+    port.setOutlierFilter({ on: true, cutoffSigma: 0.0001 });
+    const { ex } = executor(fakeHost(port).host, "auto");
+    const before = port.state().parameters;
+    expect(await port.refine()).toBe(`failed: There is no reflection to fit: the filter leaves out all ${n}. Switch it off or raise its limit, and check the scale.`);
+    expect(port.state().parameters).toEqual(before);
+    expect((await ex.run("get_state", {})).text).toContain("There is no reflection to fit");
+  });
+
+  it("the satellites, from a start at twice the moment: 'they cannot move'; none at the truth", () => {
+    const { page: twice } = pageOf(HALF, 1, {}, 6);
+    const satellites = twice.dataset.reflections.filter((r) => !Number.isInteger(r.l)).length;
+    const cut = satellites - pageView(filtered(twice)).activeDataset.reflections.filter((r) => !Number.isInteger(r.l)).length;
+    expect(cut).toBeGreaterThan(satellites / 2);
+    expect(filterWarning(filtered(twice))).toBe(`The filter leaves out ${cut} of ${satellites} satellites against the model as it is. The moments show in them: with moments far from the right ones the filter removes the evidence, and they cannot move. Refine with the filter off first.`);
+    expect(filterWarning(twice)).toBeNull();
+    expect(filterWarning(filtered(pageOf(HALF, 1).page))).toBeNull();
+  });
+
+  it("more than half of all, with no satellites", () => {
+    const { bare } = pageOf(ZERO, 1);
+    const m = filtered(bare);
+    const [cut, all] = [pageView(m).excluded, bare.dataset.reflections.length];
+    expect(cut).toBeGreaterThan(all / 2);
+    expect(filterWarning(m)).toBe(`The filter leaves out ${cut} of ${all} reflections against the model as it is, more than half. Check the model, its scale and the filter's limits before refining with it on.`);
+  });
+});
+
+describe("what the page, the CIF and the report say", () => {
+  it("Refine moments: how many reflections it fits, when the σ cut would leave some out", () => {
+    const { bare } = pageOf(ZERO, 5);
+    const m = filtered(bare);
+    const [cut, all] = [pageView(m).excluded, bare.dataset.reflections.length];
+    expect(momentFitNote(m)).toBe(`Refine moments and the ranking of the groups fit ${all} reflections. The refinement page's filter leaves out ${cut} of them for their misfit; that cut is not applied here, because it judges by the model without the moments being fitted. A bad measurement among them counts here.`);
+    expect(momentFitNote(bare)).toBeNull();
+    expect(liveStateOf(m, { busy: false }).outlierFilter.momentsFit).toBe(all);
+  });
+
+  it("the CIF says its statistics include a magnetic model that is not in it", () => {
+    const { page, bare } = pageOf(HALF, 1);
+    const satellites = page.dataset.reflections.filter((r) => !Number.isInteger(r.l)).length;
+    const note = magneticCifNote(page)!;
+    expect(note).toBe(`The refinement includes a magnetic model that this file does not contain. The R factors, the goodness of fit and the numbers of reflections and parameters are those of the nuclear and magnetic model together, over ${page.dataset.reflections.length} reflections, ${satellites} of them magnetic satellites.`);
+    expect(magneticCifNote(bare)).toBeNull();
+    const cif = singleCrystalCifText({ structure, params: page.params, result: null, bindings: pageView(page).bindings, refinement: { r1: 0.01, specialDetails: note } });
+    expect(cif).toContain(`_refine_special_details\n;\n${note}\n;`);
+  });
+
+  it("under a weighting scheme the report names the two GooF values", () => {
+    const { page } = pageOf(HALF, 2);
+    const weighted = JSON.stringify(reportInputOf(withWeighting(page, { a: 0.05, b: 0.4 })));
+    expect(weighted).toMatch(/GooF = [\d.]+ \(weights WGHT 0\.05 0\.4\) over all/);
+    expect(weighted).toMatch(/GooF \(weights 1\/σ²\) = [\d.]+/);
+    expect(validationVerdictOf(withWeighting(page, { a: 0.05, b: 0.4 }))!.checks[0]!.title).toMatch(/^GooF \(weights 1\/σ²\) [\d.]+$/);
+    // Without one there is one GooF, and its name is as it was.
+    expect(JSON.stringify(reportInputOf(page))).not.toMatch(/GooF \(weights/);
+    expect(validationVerdictOf(page)!.checks[0]!.title).toMatch(/^GooF [\d.]+$/);
+  });
 });
 
 describe("a page with no magnetic model", () => {
