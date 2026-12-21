@@ -19,10 +19,12 @@ import { parseSymmetryOperation } from "@/core/crystal/symmetry";
 import { refinementBundle } from "@/core/export/bundle";
 import { structureToCif } from "@/core/export/cif";
 import { parseCif } from "@/parsers/cif";
-import { emptyPage, powderPageCurves, refinedPhasesOf, withAnisotropicAdp, withParameter, withParameterTies, withPattern, withMomentRoundRows, withPhase, withReset, withStructure, withZeroAdpApplied } from "@/app/powderPage";
+import { emptyPage, powderPageCurves, refinedPhasesOf, withAnisotropicAdp, withParameter, withParameterTies, withPattern, withInstrumentFile, withMomentRoundRows, withoutPhase, withPhase, withReset, withStructure, withZeroAdpApplied } from "@/app/powderPage";
 import { powderWorkspaceFrom, sessionFromPowderWorkspace } from "@/app/projectIo";
 import { DEFAULT_INSTRUMENT, type Session } from "@/app/powderSession";
-import { pageView, pdfPage, withParameter as pdfWithParameter, withReset as pdfReset } from "@/app/pdfPage";
+import { pageView, pdfPage, withParameter as pdfWithParameter, withReset as pdfReset, workspaceOf as pdfWorkspaceOf } from "@/app/pdfPage";
+import { siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
+import { SEMICOLON_CW_INSTPRM } from "@/testSupport/instprmFixtures";
 import { executor, fakeHost, sessionPort } from "@/testSupport/agentHeadless";
 
 const crystal = (id: string, a: number, sites: readonly (readonly [string, string, readonly [number, number, number], number, number])[]): StructureModel => ({
@@ -121,15 +123,18 @@ describe("the other ways a tied row can be left behind", () => {
     expect(shown(s, "O1").b).toBe(2.5);
   });
 
-  it("a project saved with a row left behind opens as saved, and shows, edits and releases it at its tie's value", () => {
+  it("a project saved with a row left behind opens with it at its tie's value; the structure and the curve do not move", () => {
     const edited = withParameter(tiedB(), "B_Mn1", { value: 2.5 });
-    // As an earlier version saved it.
+    // As an earlier version saved it, with what that version drew.
     const old = { ...edited, powderParams: edited.powderParams.map((p) => (p.id === "B_O1" ? { ...p, value: 0.5 } : p)) };
+    const text = JSON.stringify(powderWorkspaceFrom(old, null, DEFAULT_INSTRUMENT, false, { fitRange: null, displayUnit: null, manualPeakD: [] }));
     const back = reopened(old);
-    expect(back.powderParams).toEqual(old.powderParams);
-    expect(shown(back, "O1").b).toBe(2.5);
-    expect(row(withParameter(back, "occ_O1", { value: 0.8 }), "B_O1").value).toBe(2.5);
-    expect(row(withParameterTies(back, { release: ["B_O1"] }), "B_O1").value).toBe(2.5);
+    expect(row(back, "B_O1")).toMatchObject({ value: 2.5, initialValue: 0.8, expression: "= B_Mn1", fixed: true });
+    for (const p of old.powderParams) if (p.id !== "B_O1") expect(row(back, p.id)).toEqual(p);
+    expect(refinedPhasesOf(back)).toEqual(refinedPhasesOf(old));
+    expect(powderPageCurves(back).curves.yCalc).toEqual(powderPageCurves(old).curves.yCalc);
+    // The file is not touched by being opened.
+    expect(JSON.stringify(powderWorkspaceFrom(old, null, DEFAULT_INSTRUMENT, false, { fitRange: null, displayUnit: null, manualPeakD: [] }))).toBe(text);
   });
 
   it("a leader held by the B-at-0 rule: the row tied to it is held there too", () => {
@@ -175,7 +180,7 @@ describe("what the page shows and writes after the leader's edit is one model", 
     for (const program of ["gsas2", "fullprof"] as const) expect(files(edited, program), program).toBe(files(typed, program));
   });
 
-  it("the Agent's structure_table, bond_geometry and parameter rows", async () => {
+  it("the Agent's structure_table and parameter rows", async () => {
     const ask = async (s: Session, tool: string, input: object): Promise<string> => (await executor(fakeHost(sessionPort(s).port).host, true).ex.run(tool, input)).text;
     const rows = JSON.parse(await ask(edited, "get_state", { parameters: ["B_*"] })) as { parameterRows: { id: string; value: number }[] };
     expect(rows.parameterRows.find((r) => r.id === "B_O1")!.value).toBe(2.5);
@@ -202,5 +207,75 @@ describe("the PDF page's shared site", () => {
     const m = pdfReset(pdfWithParameter(pdfPage(ONE, gr as unknown as Parameters<typeof pdfPage>[1]), "occ_Fe1", { value: 0.7 }), ["occ_Fe1"]);
     const occ = (label: string): number => pageView(m).refinedPhases[0]!.sites.find((x) => x.label === label)!.occupancy;
     expect([occ("Fe1"), occ("Co1")]).toEqual([0.6, 0.4]);
+  });
+});
+
+describe("after a project with a row left behind is opened, what used to bring the old value back", () => {
+  /** B of O1 left at 0.5 beside a leader at 2.5, as an earlier version saved it. */
+  const opened = (s: Session, follower: string): Session => reopened({ ...s, powderParams: s.powderParams.map((p) => (p.id === follower ? { ...p, value: 0.5 } : p)) });
+  const one = (): Session => opened(withParameter(tiedB(), "B_Mn1", { value: 2.5 }), "B_O1");
+
+  it("switching to anisotropic ADPs: both tensors start from B = 2.5, U = 0.03166 Å²", () => {
+    const u = shown(withAnisotropicAdp(one(), true, DEFAULT_INSTRUMENT), "O1").u!;
+    for (const i of [0, 1, 2]) expect(u[i]!).toBeCloseTo(2.5 / (8 * Math.PI ** 2), 12);
+  });
+
+  it("another data file, and another instrument file", () => {
+    const page = { ...withPattern(withStructure(emptyPage(), ONE), pattern, { name: "d", text: "" }), session: { ...one(), powderSource: "d" } };
+    const data = withPattern(page, { ...pattern, id: "e", name: "e" }, { name: "e", text: "" }).session;
+    expect([row(data, "B_Mn1").value, row(data, "B_O1").value]).toEqual([2.5, 2.5]);
+    const instrument = withInstrumentFile(page, "a.instprm", SEMICOLON_CW_INSTPRM).page.session;
+    expect([row(instrument, "B_Mn1").value, row(instrument, "B_O1").value]).toEqual([2.5, 2.5]);
+  });
+
+  it("removing the leader's phase", () => {
+    const two = withParameterTies(withPhase(loaded(), TWO, DEFAULT_INSTRUMENT), { equal: ["p1_B_Ni1", "p0_B_O1"] });
+    const back = opened(withParameter(two, "p1_B_Ni1", { value: 2.5 }), "p0_B_O1");
+    const left = withoutPhase(back, "two", DEFAULT_INSTRUMENT);
+    expect(row(left, "B_O1")).toMatchObject({ value: 2.5, fixed: true });
+    expect(row(left, "B_O1").expression).toBeUndefined();
+  });
+
+  it("the PDF page opens such a project the same way", () => {
+    const gr = { id: "g", name: "g", radiation: { kind: "neutron" as const, wavelength: 1 }, qmax: 25, points: Array.from({ length: 200 }, (_, i) => ({ r: 1.5 + 0.05 * i, gObs: 0 })) } as unknown as Parameters<typeof pdfPage>[1];
+    const m = pdfWithParameter(pdfPage(ONE, gr), "occ_Fe1", { value: 0.7 });
+    const saved = JSON.parse(JSON.stringify(pdfWorkspaceOf({ ...m, params: m.params.map((p) => (p.id === "occ_Co1" ? { ...p, value: 0.4 } : p)) }))) as ReturnType<typeof pdfWorkspaceOf>;
+    const back = pdfPage(ONE, gr, { restore: saved });
+    expect(back.params.find((p) => p.id === "occ_Co1")!.value).toBeCloseTo(0.3, 14);
+    expect(pageView(back).curves.yCalc).toEqual(pageView(m).curves.yCalc);
+  });
+});
+
+describe("ties that reach further than one row", () => {
+  it("a new tie brings along what followed the row it ties: Co's 1 − Fe, with Fe tied to O2 at 0.3", () => {
+    const s = withParameterTies(loaded(), { equal: ["occ_O2", "occ_Fe1"] });
+    expect(row(s, "occ_Fe1").value).toBe(0.3);
+    expect(row(s, "occ_Co1").value).toBe(0.7);
+    expect([shown(s, "Fe1").occ, shown(s, "Co1").occ]).toEqual([0.3, 0.7]);
+    // And an edit of the leader reaches both.
+    const t = withParameter(s, "occ_O2", { value: 0.45 });
+    expect([row(t, "occ_Fe1").value, row(t, "occ_Co1").value]).toEqual([0.45, 0.55]);
+  });
+
+  it("the warning of an occupancy outside [0, 1] sees it: 1 − 1.2", () => {
+    const s = withParameterTies(withParameter(loaded(), "occ_O2", { value: 1.2 }), { equal: ["occ_O2", "occ_Fe1"] });
+    expect(row(s, "occ_Co1").value).toBeCloseTo(-0.2, 14);
+    expect(siteSumRangeWarnings(s.powderParams).join(" ")).toMatch(/Co1/);
+  });
+
+  it("the old esd goes with the old value: the leader's, times the tie's factor, or none", () => {
+    const esds: Record<string, number> = { B_Mn1: 0.03, B_O1: 0.05, occ_Fe1: 0.004, occ_Co1: 0.004 };
+    const fitted = { ...loaded(), powderParams: loaded().powderParams.map((p) => (esds[p.id] !== undefined ? { ...p, esd: esds[p.id]! } : p)) };
+    // A new tie: O's B is Mn's now, and so is its uncertainty.
+    const tied = withParameterTies(fitted, { equal: ["B_Mn1", "B_O1"] });
+    expect(row(tied, "B_O1")).toMatchObject({ value: 0.5, esd: 0.03 });
+    // An edit keeps the leader's own esd on its row, as it always did: the two agree.
+    const edited = withParameter(tied, "B_Mn1", { value: 2.5 });
+    expect([row(edited, "B_Mn1").esd, row(edited, "B_O1").esd]).toEqual([0.03, 0.03]);
+    // A reset drops the leader's, and the follower's with it.
+    const reset = withReset(edited, ["B_Mn1"]);
+    expect([row(reset, "B_Mn1").esd, row(reset, "B_O1").esd]).toEqual([undefined, undefined]);
+    // The shared site's last: |−1| times the other's.
+    expect(row(withParameter(fitted, "occ_Fe1", { value: 0.7, esd: 0.01 }), "occ_Co1").esd).toBeCloseTo(0.01, 14);
   });
 });

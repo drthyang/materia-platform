@@ -283,7 +283,7 @@ export function hasTensorAdp(structure: StructureModel): boolean {
 
 /** Tie parameters of one kind to one refined value, or release such ties (the rows come back fixed at the value their tie gave). */
 export function withParameterTies(s: Session, update: EqualTieUpdate): Session {
-  return withZeroAdpPruned({ ...s, powderParams: withEqualTies(withCurrentTies(s.powderParams), update) });
+  return withZeroAdpPruned({ ...s, powderParams: withCurrentTies(withEqualTies(withCurrentTies(s.powderParams), update)) });
 }
 
 /** One row edited in the parameter panel; the rows tied to it follow. */

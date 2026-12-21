@@ -79,8 +79,7 @@ export function refines(p: Pick<RefinementParameter, "fixed" | "expression">): b
 
 /** The parameter ids a tie expression reads. */
 export function tieReferences(expression: string): string[] {
-  const tie = parseTie(expression);
-  return tie.kind === "linear" ? [tie.refId] : [...tie.refIds];
+  return [...referencesOf(parseTie(expression))];
 }
 
 /** A tie expression reading the same rows under new ids (its factor and constant kept); unchanged when none is renamed. */
@@ -97,46 +96,81 @@ export function renamedTie(expression: string, rename: (id: string) => string): 
   return `= ${factor}${rename(tie.refId)}${constant}`;
 }
 
+const referencesOf = (tie: ParsedTie): readonly string[] => (tie.kind === "linear" ? [tie.refId] : tie.refIds);
+
+/** What a tie gives from the values it reads. */
+function tieValue(tie: ParsedTie, values: Readonly<Record<string, number>>): number {
+  if (tie.kind === "linear") return tie.factor * values[tie.refId]! + tie.constant;
+  let sum = 0;
+  if (tie.kind === "norm") {
+    for (const id of tie.refIds) sum += values[id]! * values[id]!;
+    return tie.factor * Math.sqrt(sum);
+  }
+  for (const id of tie.refIds) sum += values[id]!;
+  return tie.constant + tie.factor * sum;
+}
+
+/**
+ * Every tie worked out, each after the ties it reads, whatever order the rows
+ * stand in. A tie that cannot be (its expression, a parameter that is not
+ * there, one that comes back to itself) keeps its given value and has its
+ * reason in `faults`; one that reads it reads that value. `inOrder`: the ties
+ * worked out, as they were.
+ */
+function workOutTies(params: readonly RefinementParameter[], values: Readonly<Record<string, number>>): { readonly values: Record<string, number>; readonly faults: ReadonlyMap<string, string>; readonly inOrder: readonly { readonly row: RefinementParameter; readonly tie: ParsedTie }[] } {
+  const out: Record<string, number> = { ...values };
+  const faults = new Map<string, string>();
+  const inOrder: { row: RefinementParameter; tie: ParsedTie }[] = [];
+  const tied = params.filter((p) => p.expression);
+  if (tied.length === 0) return { values: out, faults, inOrder };
+  const byId = new Map(tied.map((p) => [p.id, p]));
+  const seen = new Set<string>();
+  /** The rows being worked out, each read by the one before it. */
+  const path: string[] = [];
+  const visit = (p: RefinementParameter): void => {
+    if (seen.has(p.id)) {
+      const from = path.indexOf(p.id);
+      if (from >= 0) {
+        const round = path.slice(from);
+        for (const id of round) faults.set(id, `Tie for "${p.id}" follows itself: ${[...round, p.id].join(" → ")}`);
+      }
+      return;
+    }
+    seen.add(p.id);
+    let tie: ParsedTie;
+    try {
+      tie = parseTie(p.expression!);
+    } catch (e) {
+      faults.set(p.id, e instanceof Error ? e.message : String(e));
+      return;
+    }
+    path.push(p.id);
+    for (const id of referencesOf(tie)) {
+      const read = byId.get(id);
+      if (read) visit(read);
+      if (out[id] === undefined && !faults.has(p.id)) faults.set(p.id, `Tie for "${p.id}" references unknown parameter "${id}"`);
+    }
+    path.pop();
+    if (faults.has(p.id)) return;
+    out[p.id] = tieValue(tie, out);
+    inOrder.push({ row: p, tie });
+  };
+  for (const p of tied) visit(p);
+  return { values: out, faults, inOrder };
+}
+
 /**
  * Resolve tie expressions: return an id→value record where every tied parameter
- * takes its computed value. Ties may reference other (untied) parameters; a
- * single resolution pass is applied (chained ties are not followed).
+ * takes its computed value, a tie to a tied parameter after the one it reads.
+ * Throws on the first tie, in the rows' order, that cannot be worked out.
  */
 export function resolveTies(
   params: readonly RefinementParameter[],
   values: Readonly<Record<string, number>>,
 ): Record<string, number> {
-  const out: Record<string, number> = { ...values };
-  for (const p of params) {
-    if (!p.expression) continue;
-    const tie = parseTie(p.expression);
-    if (tie.kind === "norm") {
-      let sum = 0;
-      for (const id of tie.refIds) {
-        const v = out[id];
-        if (v === undefined) throw new Error(`Tie for "${p.id}" references unknown parameter "${id}"`);
-        sum += v * v;
-      }
-      out[p.id] = tie.factor * Math.sqrt(sum);
-      continue;
-    }
-    if (tie.kind === "sum") {
-      let sum = 0;
-      for (const id of tie.refIds) {
-        const v = out[id];
-        if (v === undefined) throw new Error(`Tie for "${p.id}" references unknown parameter "${id}"`);
-        sum += v;
-      }
-      out[p.id] = tie.constant + tie.factor * sum;
-      continue;
-    }
-    const ref = out[tie.refId];
-    if (ref === undefined) {
-      throw new Error(`Tie for "${p.id}" references unknown parameter "${tie.refId}"`);
-    }
-    out[p.id] = tie.factor * ref + tie.constant;
-  }
-  return out;
+  const worked = workOutTies(params, values);
+  if (worked.faults.size > 0) for (const p of params) if (worked.faults.has(p.id)) throw new Error(worked.faults.get(p.id));
+  return worked.values;
 }
 
 /**
@@ -252,17 +286,28 @@ export function withTieValues(params: readonly RefinementParameter[], ids: Reado
 /**
  * The rows with every tied one at the value its tie gives now: what the fit and
  * the calculated curve take. A page applies it wherever a row's value changes
- * by hand (an edit, a reset), so that what else reads the rows (the structure
- * shown and exported, the Agent, the saved project, a released tie) has the same
- * model. Rows whose ties cannot be worked out come
- * back as they are: the refinement reports those.
+ * by hand (an edit, a reset, a new tie, a project opened), so that what else
+ * reads the rows (the structure shown and exported, the Agent, the saved
+ * project, a released tie) has the same model.
+ *
+ * An esd on a row goes with its value: a row that moves takes |f| times its
+ * leader's, or none where the leader has none or the tie reads several. A row
+ * whose tie cannot be worked out stays as it is, and the refinement reports it.
  */
 export function withCurrentTies(params: readonly RefinementParameter[]): RefinementParameter[] {
-  try {
-    return withTieValues(params, new Set(params.filter((p) => p.expression).map((p) => p.id)));
-  } catch {
-    return [...params];
+  const { values, inOrder } = workOutTies(params, Object.fromEntries(params.map((p) => [p.id, p.value])));
+  if (inOrder.length === 0) return [...params];
+  const now = new Map(params.map((p) => [p.id, p]));
+  for (const { row, tie } of inOrder) {
+    const value = values[row.id]!;
+    const leader = tie.kind === "linear" ? now.get(tie.refId)?.esd : undefined;
+    const esd = tie.kind === "linear" && leader !== undefined ? Math.abs(tie.factor) * leader : undefined;
+    const moved = value !== row.value;
+    if (!moved && (tie.kind !== "linear" || row.esd === undefined || row.esd === esd)) continue;
+    const { esd: _old, ...rest } = row;
+    now.set(row.id, { ...rest, value, ...(esd !== undefined ? { esd } : {}) });
   }
+  return params.map((p) => now.get(p.id)!);
 }
 
 const equalGroups = (update: EqualTieUpdate): (readonly string[])[] => [...(update.equal ? [update.equal] : []), ...(update.groups ?? [])];

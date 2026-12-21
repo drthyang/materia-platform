@@ -16,6 +16,7 @@ import { parseCif } from "@/parsers/cif";
 import { parseGsasHistogramPattern } from "@/parsers/gsasHistogram";
 import { parseInstrumentFile } from "@/parsers/instrument";
 import { DEFAULT_INSTRUMENTS } from "@/app/defaultInstruments";
+import { withCurrentTies } from "@/core/refinement/constraints";
 import { withBackgroundTerms, withBackgroundType, withInstrumentFile, withParameter, withParameterTies, withPattern, withPhase, withoutPhase, withStructure, emptyPage, type PowderPage } from "@/app/powderPage";
 import { bankCoverage, loadFollowStepLabel } from "@/app/bankFollow";
 import { dataBankSwitch, followsInstrument, keptNote, keptStepLabel, landData, ownPerBank, scaleBackgroundOf, storedBankWindow, storedScaleBackground, withRefinementKept } from "@/app/bankKeep";
@@ -60,11 +61,12 @@ function refinedOn(bank: number): PowderPage {
   let k = 0;
   s = {
     ...s,
-    powderParams: s.powderParams.map((r) => {
+    // The tied rows at what their ties give, as a refinement leaves them.
+    powderParams: withCurrentTies(s.powderParams.map((r) => {
       k++;
       if (r.expression) return r;
       return { ...r, value: r.value * (1 + k * 0.0123456789) + k * 0.000317, fixed: followsInstrument(r) ? r.fixed : k % 3 === 0 };
-    }),
+    })),
   };
   return { ...p, session: s };
 }

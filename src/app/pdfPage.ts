@@ -263,6 +263,8 @@ function freshRows(m: PdfPageModel, restore?: PdfWorkspace): RefinementParameter
     const untiedInFile = new Set(saved.filter((p) => !p.expression).map((p) => p.id));
     const newlyTied = new Set(params.filter((p) => p.expression && untiedInFile.has(p.id)).map((p) => p.id));
     if (newlyTied.size > 0) params = withTieValues(params, newlyTied, true);
+    // And a row an earlier version left behind its tie is brought to what the tie gives, as on the powder page.
+    params = withCurrentTies(params);
   }
   return params;
 }
