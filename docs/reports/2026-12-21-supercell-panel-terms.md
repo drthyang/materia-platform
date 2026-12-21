@@ -114,5 +114,5 @@ A lattice point's indices are kept as the integers they are: D·R·D⁻¹·h giv
 
 ## Checks
 
-`npm run lint` and `npm run build` are clean. `npm test`: 518 files passed, 42
-skipped; 5015 tests passed, 404 skipped; 0 failed.
+`npm run lint` and `npm run build` are clean. `npm test`, with #268 merged
+in: 519 files passed, 42 skipped; 5026 tests passed, 404 skipped; 0 failed.
