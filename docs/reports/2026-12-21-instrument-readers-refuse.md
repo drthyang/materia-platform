@@ -135,4 +135,4 @@ expectation changed.
 
 ## Checks
 
-`npm run lint` and `npm run build` are clean. `npm test`: 514 files passed, 42 skipped; 4937 tests passed, 404 skipped; 0 failed.
+`npm run lint` and `npm run build` are clean. `npm test`: 514 files passed, 42 skipped; 4951 tests passed, 404 skipped; 0 failed.
