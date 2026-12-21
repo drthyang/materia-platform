@@ -113,9 +113,10 @@ function tieValue(tie: ParsedTie, values: Readonly<Record<string, number>>): num
 /**
  * Every tie worked out, each after the ties it reads, whatever order the rows
  * stand in. A tie that cannot be (its expression, a parameter that is not
- * there, one that comes back to itself) keeps its given value and has its
- * reason in `faults`; one that reads it reads that value. `inOrder`: the ties
- * worked out, as they were.
+ * there) keeps its given value and has its reason in `faults`; one that reads
+ * it reads that value. A tie in a loop has no value of its own, nor has one
+ * that reads a loop: each keeps its given value. `inOrder`: the ties worked
+ * out, as they were.
  */
 function workOutTies(params: readonly RefinementParameter[], values: Readonly<Record<string, number>>): { readonly values: Record<string, number>; readonly faults: ReadonlyMap<string, string>; readonly inOrder: readonly { readonly row: RefinementParameter; readonly tie: ParsedTie }[] } {
   const out: Record<string, number> = { ...values };
@@ -126,16 +127,11 @@ function workOutTies(params: readonly RefinementParameter[], values: Readonly<Re
   const byId = new Map(tied.map((p) => [p.id, p]));
   const seen = new Set<string>();
   /** The rows being worked out, each read by the one before it. */
-  const path: string[] = [];
+  const open = new Set<string>();
+  /** The rows in a loop, or that read one: a row that reads an open row or one of these. */
+  const looped = new Set<string>();
   const visit = (p: RefinementParameter): void => {
-    if (seen.has(p.id)) {
-      const from = path.indexOf(p.id);
-      if (from >= 0) {
-        const round = path.slice(from);
-        for (const id of round) faults.set(id, `Tie for "${p.id}" follows itself: ${[...round, p.id].join(" → ")}`);
-      }
-      return;
-    }
+    if (seen.has(p.id)) return;
     seen.add(p.id);
     let tie: ParsedTie;
     try {
@@ -144,19 +140,32 @@ function workOutTies(params: readonly RefinementParameter[], values: Readonly<Re
       faults.set(p.id, e instanceof Error ? e.message : String(e));
       return;
     }
-    path.push(p.id);
+    open.add(p.id);
     for (const id of referencesOf(tie)) {
       const read = byId.get(id);
       if (read) visit(read);
+      if (open.has(id) || looped.has(id)) looped.add(p.id);
       if (out[id] === undefined && !faults.has(p.id)) faults.set(p.id, `Tie for "${p.id}" references unknown parameter "${id}"`);
     }
-    path.pop();
-    if (faults.has(p.id)) return;
+    open.delete(p.id);
+    if (faults.has(p.id) || looped.has(p.id)) return;
     out[p.id] = tieValue(tie, out);
     inOrder.push({ row: p, tie });
   };
   for (const p of tied) visit(p);
+  for (const id of looped) if (!faults.has(id)) faults.set(id, loopFrom(id, looped, byId));
   return { values: out, faults, inOrder };
+}
+
+/** The loop a row is in, or reads, in words. */
+function loopFrom(start: string, looped: ReadonlySet<string>, byId: ReadonlyMap<string, RefinementParameter>): string {
+  const path = [start];
+  for (;;) {
+    const next = tieReferences(byId.get(path[path.length - 1]!)!.expression!).find((id) => looped.has(id))!;
+    const from = path.indexOf(next);
+    if (from >= 0) return `Tie for "${next}" follows itself: ${[...path.slice(from), next].join(" → ")}`;
+    path.push(next);
+  }
 }
 
 /**

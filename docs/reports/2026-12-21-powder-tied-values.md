@@ -78,6 +78,10 @@ Both reviewers confirmed the edit and the reset, and found what was left:
   saved. Before, switching to anisotropic ADPs, loading another data or instrument
   file, or removing the leader's phase brought the old value back.
 
+**Round 2.** Where two loops share rows (a = b + c, b = a, c = b) the rows left
+still depended on their order. Now every row in a loop, or that reads one, keeps
+its number, checked against every path of 600 random sets.
+
 **Fits are bit for bit as before**: `resolveTies` on 20,000 sets of every kind of
 tie with none read before it is worked out, and 24 fits (shared sites, tied B's
 and U's, complements, two phases) in every iteration, value and esd.
@@ -94,8 +98,8 @@ and U's, complements, two phases) in every iteration, value and esd.
   edited leader, values, esds, agreement, rows and structure are the same (12).
 - In the app: a project as `main` saves it, with O's row left at 0.5 beside 1.7;
   Mn's B typed to 2.5 writes U 0.03166 for both in the CIF.
-- `src/core/refinement/tieChains.test.ts` (5 tests): chains in every order of the
-  rows, a tie that comes back to itself, and one that cannot be worked out.
+- `src/core/refinement/tieChains.test.ts` (8 tests): chains in every order of the
+  rows, ties that come back to themselves, and one that cannot be worked out.
 - Two tests of the axial asymmetry held that a project opens with exactly the rows
   it was saved with, a tied one left behind among them. They now expect that row
   at its tie's value. The fixture of `bankKeep.test.ts` moved every row but the
@@ -109,8 +113,13 @@ and U's, complements, two phases) in every iteration, value and esd.
   number back. Its files are in an open pull request (#269).
 - A row whose tie cannot be worked out stays as it is, and the refinement
   reports it, as before.
+- **The fit along a chain of ties** (C = B, B = A), as on `main`: its derivatives
+  and esds count only the rows tied directly to the leader. The values are right
+  for the parameters it holds, but it can stop beside the minimum with too small
+  an esd: 0.435(30) for a B, where the same model with direct ties gives
+  0.461(36). In `docs/limitations.md`.
 
 ## Checks
 
-`npm run lint` and `npm run build` are clean. `npm test`, with #268 merged
-in: 518 files passed, 42 skipped; 5021 tests passed, 404 skipped; 0 failed.
+`npm run lint` and `npm run build` are clean. `npm test`, with #269 merged
+in: 521 files passed, 42 skipped; 5060 tests passed, 404 skipped; 0 failed.
