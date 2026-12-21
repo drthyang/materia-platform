@@ -28,7 +28,7 @@ import { EXTINCTION_PARAMETER_LABELS, suggestShelxWeighting, type WeightingSugge
 import { isHydrogen, withAdpModel as structureWithAdpModel } from "@/core/crystal/adp";
 import { ridingRules, type RidingOptions } from "@/core/crystal/riding";
 import { inversionText, invertedModel, invertedRiding, invertedTwinFractions } from "@/core/crystal/inversion";
-import { resolveTies, withCurrentTies, withEqualTies, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { resolveTies, withCurrentTies, withEqualTies, withoutEsd, type EqualTieUpdate } from "@/core/refinement/constraints";
 import { keptRow, withValidUserTies } from "@/app/powderSession";
 import { dSpacing } from "@/core/crystal/unitCell";
 import type { MagneticModel } from "@/core/magnetic/types";
@@ -465,16 +465,13 @@ export function withParameter(m: SingleCrystalPageModel, id: string, patch: Part
   return { ...m, params: withCurrentTies(m.params.map((p) => (p.id === id ? { ...p, ...patch } : p))) };
 }
 
-/** Values back to their starting values (these ids, or every one), without their esds, every row kept; a tied row goes where its tie does; the last fit cleared. */
+/** Values back to their starting values (these ids, or every one), without their esds, every row kept; a tied row goes where its tie does; the last fit cleared. Tied rows alone: nothing to reset, and the page is as it was. */
 export function withReset(m: SingleCrystalPageModel, ids?: readonly string[]): SingleCrystalPageModel {
   const only = ids ? new Set(ids) : null;
+  if (only && !m.params.some((p) => only.has(p.id) && !p.expression)) return m;
   return {
     ...m,
-    params: withCurrentTies(m.params.map((p) => {
-      if (only && !only.has(p.id)) return p;
-      const { esd: _esd, ...rest } = p;
-      return { ...rest, value: p.initialValue };
-    })),
+    params: withCurrentTies(m.params.map((p) => (only && !only.has(p.id) ? p : { ...withoutEsd(p), value: p.initialValue }))),
     result: null,
   };
 }

@@ -450,7 +450,11 @@ release fixes bugs.
   row's error bar in the panel is now its leader's, not its own from before the
   tie. A project saved with a tied value left behind opens with the right one;
   the file is not changed until you save it.
-
+  - A released row has no error bar, on the powder page too; it kept the leader's
+    when that was stored on the row.
+  - Reset also removes error bars stored on rows with no tie.
+  - The Agent's reset of a tied row alone changes nothing and says why; it cleared
+    the fit, and the value stayed its leader's.
 - **Back works again through a project an earlier version saved.** Opening a step
   brings its tied rows to their ties' values, and Back took that for an edit: it
   returned to the same step and added one nobody made, each time. The page is

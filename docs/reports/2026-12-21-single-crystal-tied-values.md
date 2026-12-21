@@ -36,9 +36,24 @@ panel edits values.
   esd with its value.
 - A row whose tie cannot be worked out keeps its number, as on the powder page.
 
+## Review round 1
+
+- **Back stood still on a project an earlier version saved**, because opening a step
+  corrects its rows. Fixed for the three pages at once
+  ([report](./2026-12-21-back-old-projects.md)), and part of this branch.
+- **A released row kept the esd its tie had given it**, when the esd was stored on the
+  row (a project's, or a demo's): 0.08 in the panel, none in the table and the CIF.
+  It goes with the release, on the powder page too (`withEqualTies`).
+- **The Agent's reset of a tied row alone** said it would reset it, cleared the fit, and
+  changed no value. It says that the row is tied and to what, and changes nothing;
+  so does a reset of rows that are at their starting values already. With the
+  leader among them, the card says which rows follow.
+- **Reset also removes an esd stored on a row with no tie**: the value is the starting
+  one again, and the esd was the fitted value's.
+
 ## Evidence
 
-- `src/app/singleCrystalTiedValues.test.ts` (13 tests; 12 fail before the change,
+- `src/app/singleCrystalTiedValues.test.ts` (15 tests; of the first 13, 12 fail before the change,
   and one, a tie to a row that others follow, already held).
 - **Bit for bit as before**, 30 invented crystals (isotropic, anisotropic,
   twinned): with no tie, the page loaded, edited, reset, reopened, inverted,
@@ -57,5 +72,5 @@ panel edits values.
 
 ## Checks
 
-`npm run lint` and `npm run build` are clean. `npm test`, with #271 merged
-in: 524 files passed, 42 skipped; 5101 tests passed, 404 skipped; 0 failed.
+`npm run lint` and `npm run build` are clean. `npm test`, with #271 and #277 merged in:
+525 files passed, 42 skipped; 5112 tests passed, 404 skipped; 0 failed.

@@ -7,7 +7,8 @@
  *
  * Invented P1 crystal of four atoms.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { resetPlan } from "@/agent/pages/plans";
 import type { StructureModel } from "@/core/crystal/types";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import type { RefinementParameter } from "@/core/refinement/types";
@@ -157,6 +158,34 @@ describe("the esd beside a tied row", () => {
     expect(esdsWithTies(back.params, back.result).B_O1).toBe(both.result!.esd.B_Mn1);
     expect(reopened(both).result).toEqual(both.result);
   }, T);
+
+  it("one stored on the row is the leader's while tied, and none after a release, in a project opened too", () => {
+    const m = loaded();
+    const stored = { ...m, params: m.params.map((p) => (p.id === "B_Mn1" ? { ...p, esd: 0.12 } : p.id === "B_O1" ? { ...p, esd: 0.08 } : p)) };
+    const tied = withParameterTies(stored, { equal: ["B_Mn1", "B_O1"] });
+    expect(row(tied, "B_O1").esd).toBe(0.12);
+    const back = reopened({ ...tied, params: tied.params.map((p) => (p.id === "B_O1" ? { ...p, esd: 0.08 } : p)) });
+    expect(row(back, "B_O1").esd).toBe(row(back, "B_Mn1").esd);
+    for (const x of [tied, back]) {
+      const released = withParameterTies(x, { release: ["B_O1"] });
+      expect([row(released, "B_O1").esd, row(released, "B_Mn1").esd]).toEqual([undefined, row(x, "B_Mn1").esd]);
+    }
+  });
+
+  it("the Agent's reset of a tied row alone changes nothing and says why; with its leader, it says that it follows", async () => {
+    vi.setConfig({ testTimeout: T });
+    const m = await fitted(withParameterTies(withFixed(loaded(), [{ id: "B_Mn1", fixed: false }]), { equal: ["B_Mn1", "B_O1"] }));
+    const reset = vi.fn();
+    const plan = (parameters?: string[]) => resetPlan({ ...(parameters ? { parameters } : {}) }, { parameters: m.params } as never, { reset } as never) as { noOp?: string; preview?: string };
+    expect(plan(["B_O1"])).toEqual({ noOp: "B_O1 is tied (= B_Mn1) and has the value its tie gives: reset what it follows, or release the tie first. Nothing is changed, and the last fit stays" });
+    expect(plan(["B_*"]).preview).toMatch(/^Reset B_Mn1.* to the starting value; B_O1 is tied \(= B_Mn1\) and follows$/);
+    expect(plan(["B_Mn1"]).preview).toBe("Reset B_Mn1 to the starting value");
+    expect(plan().preview).toBe("Reset every parameter to its starting value");
+    expect(plan(["occ_O2"])).toEqual({ noOp: "occ_O2 is at its starting value already. Nothing is changed, and the last fit stays" });
+    expect(reset).not.toHaveBeenCalled();
+    // The page's own function agrees.
+    expect(withReset(m, ["B_O1"])).toBe(m);
+  });
 
   it("a reset drops it with the value", () => {
     const m = tiedB();
