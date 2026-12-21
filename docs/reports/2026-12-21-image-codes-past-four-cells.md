@@ -1,14 +1,16 @@
-# Image codes more than four cells away: `1+(6,0,0)`
+# Image codes with a translation past four cells: `1+(6,0,0)`
 
 2026-12-21 · THY-136 · follows THY-129 (#257, #258)
 
 ## What a user sees
 
 A bond, a hydrogen bond or a ring contact names the copy of the atom it
-reaches. Within four cells that is a CIF's code: `2_565` is operation 2, moved
+reaches: a symmetry operation, then a lattice translation. With a translation of
+four cells or fewer along each axis that is a CIF's code: `2_565` is operation 2, moved
 one cell along b. It is unchanged.
 
-Farther away a CIF's code cannot hold the translation. The geometry tools wrote
+A CIF's code cannot hold a longer translation. (The atom itself may be a close
+neighbour: only the listed positions are cells apart.) The geometry tools wrote
 `1_11_5_5`, each translation plus 5. That looks like a CIF code, no CIF program
 reads it, and the 11 is a move of 6. They now write `1+(6,0,0)`: operation 1,
 moved by (6, 0, 0) cells.
@@ -48,14 +50,21 @@ The note under a report's bond table explains `[k_abc]` by "(a − 5, b − 5,
 c − 5)". Read that way, `[1+(6,0,0)]` would be a move of 1. Where a report shows
 a far image, and only there, the notes now end with:
 
-> [k+(a,b,c)] marks an image more than four cells away: operation k moved by (a, b, c) cells, with no 5 added.
+> [k+(a,b,c)] marks an image moved by more than four cells along an axis: operation k, then the lattice translation (a, b, c), with no 5 added.
 
-The Agent's saved Markdown (`reportMarkdownFrozen.ts`) is frozen and does not
-get the sentence.
+The HTML and the Markdown a user saves have it. `reportMarkdownFrozen.ts`, the
+text the evals and the number audit read, is frozen and does not.
+
+A code is written the same in every report. The Markdown's tables set a minus
+sign (−, U+2212) before a number, and did so inside `1+(-6,-7,0)`, which
+`parseImageCode` then refuses. `minus()` now leaves a code as it is; numbers are
+set as before.
 
 ## Evidence
 
-- 9 of the tests fail before the change and pass after it.
+- 9 of the tests fail before the change and pass after it. The report's runs a
+  positive and two negative codes through the bond table, the ring line and the
+  hydrogen-bond line of all three reports.
 - In range, 192 operations × 9³ translations: 139,968 codes, written and read as
   on `main`.
 - The outputs of the bond, covalent-bond, hydrogen-bond, ring-contact,

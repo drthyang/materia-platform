@@ -18,7 +18,7 @@ export interface BondLength {
    * The image of `to` the bond reaches, as a CIF's site-symmetry code
    * (`_geom_bond_site_symmetry_2`): the operation's number in the space
    * group's list and the lattice translation + 5, "3_564" for operation 3
-   * moved by (0, +1, −1). More than four cells away, which no CIF code holds,
+   * moved by (0, +1, −1). A translation past ±4 cells, which no CIF code holds,
    * "1+(6,0,0)" (`imageCode`). Absent for the atom as listed (1_555).
    */
   readonly image?: string;

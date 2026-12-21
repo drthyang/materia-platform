@@ -127,7 +127,7 @@ export interface ReportBond {
   readonly from: string;
   readonly to: string;
   readonly length: string;
-  /** The far atom's image, when it is not the atom as listed: a CIF site-symmetry code ("2_554"), or "1+(6,0,0)" more than four cells away. */
+  /** The far atom's image, when it is not the atom as listed: a CIF site-symmetry code ("2_554"), or "1+(6,0,0)" where the translation passes ±4 cells. */
   readonly image?: string;
 }
 
@@ -647,7 +647,7 @@ export const RING_NOTE = "Cg: the centroid of a planar ring (each atom within 0.
 export const HBOND_NOTE = "D–H···A with H···A shorter than the two atoms' van der Waals radii and D–H···A above 110°, as SHELXL's HTAB finds them, D an N, O, F or S; a riding hydrogen's D–H is set by its constraint; [k_abc] marks the acceptor's image. No esds.";
 
 /** What a code beyond a CIF's says, where the bonds, the rings or the hydrogen bonds show one. */
-const FAR_IMAGE_NOTE = "[k+(a,b,c)] marks an image more than four cells away: operation k moved by (a, b, c) cells, with no 5 added.";
+const FAR_IMAGE_NOTE = "[k+(a,b,c)] marks an image moved by more than four cells along an axis: operation k, then the lattice translation (a, b, c), with no 5 added.";
 
 /** The note on far images when a phase names one ("[1+(6,0,0)]"), else none. */
 export function farImageNotes(phases: readonly ReportPhase[]): string[] {
