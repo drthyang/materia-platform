@@ -125,7 +125,7 @@ export function unreadBanksNote(file: InstrumentFile | null): { readonly line: s
       ...unread.map((u) => `${unreadBankSentence(u)}.`),
       unread.every((u) => u.record === "ICONS")
         ? "A bank's ICONS record gives its difC, difA and Zero. A value that is missing or is not a plain number is not taken as 0, so such a bank has no calibration: it is not offered and cannot be applied."
-        : "The value named belongs to the bank's calibration. One that is not a plain number is not cut short, replaced or passed over, so such a bank has no calibration: it is not offered and cannot be applied.",
+        : "A bank needs a difC or a wavelength, and each calibration value it gives must be a plain number: none is cut short, replaced or passed over, so such a bank has no calibration: it is not offered and cannot be applied.",
       "The file's other banks are read as they stand. Correct the record in the file and load it again.",
     ].join(" "),
   };

@@ -447,9 +447,9 @@ release fixes bugs.
 - **Instrument files: a value that cannot be read is refused and named
   (THY-133).** In a GSAS-II `.instprm`, a FullProf `.irf` and a
   constant-wavelength GSAS `.prm`, `difC:2D+4` was read as 2, `sig-1:1e309` as
-  infinity, and `D2TOF 20000 1D+0 5` gave difA = 5. Every value must now be a
-  plain, finite number, as in a time-of-flight `.prm`; a Fortran D exponent is
-  refused, and so are a difC and a wavelength of 0 or less.
+  infinity, and `D2TOF 20000 1D+0 5` gave difA = 5. A value the page takes must
+  now be a plain, finite number, as in a time-of-flight `.prm`; a Fortran D
+  exponent is refused, and so are a difC and a wavelength of 0 or less.
   - A calibration value (difC, difA, difB, Zero, the wavelengths and their
     ratio, the polarization): that bank is not read, the file's others are,
     and a file with no readable bank is not loaded. A profile term: the page
@@ -458,6 +458,12 @@ release fixes bugs.
     the value and the reason.
   - An instrument file that is not loaded now says why in the notice bar.
     The reason was in the browser's console only.
+  - A constant-wavelength `.prm`'s ICONS is read at GSAS's columns, each value.
+    The zero was the third word, so a blank second wavelength put the
+    polarization in its place.
+  - A constant-wavelength file with a zero and no U, V, W now has its zero row.
+    The zero was dropped, and the pattern drawn at 0.
+  - A numbered bank with neither difC nor a wavelength is named as not read.
   - A file as GSAS-II, GSAS or FullProf writes it reads as before. In a
     hand-written one, text after a number (`difC:5000 us`) is refused now; on an
     `.irf` line, what follows a `!` is a comment.

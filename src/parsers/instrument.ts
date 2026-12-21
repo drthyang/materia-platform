@@ -21,7 +21,7 @@
 
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import { recognizeInstrument, facilityLabel } from "@/core/diffraction/instrumentRegistry";
-import { GSAS_SIG2_TO_FWHM2, kAlpha2Of, looksLikeFullProfIrf, looksLikeGsasPrm, prmPositiveValue, prmRow, prmTokens, prmValue, readGsasPrmFile } from "@/core/diffraction/gsasPrm";
+import { GSAS_SIG2_TO_FWHM2, kAlpha2Of, looksLikeFullProfIrf, looksLikeGsasPrm, INSTPRM_NUMBER_KEYS, prmPositiveValue, prmRow, prmScaled, prmTokens, prmValue, readGsasPrmFile } from "@/core/diffraction/gsasPrm";
 import type { InstrumentBank, InstrumentFile, InstrumentFileExtras, UnreadInstrumentBank } from "@/core/diffraction/instrumentFile";
 
 // The classic GSAS `.prm` reader and the file's types are in core (the export bundle reads the file again); importers take them from here as before.
@@ -97,16 +97,40 @@ function irfLine(lines: readonly string[], key: string, flags = ""): string[] | 
 /** One value of a FullProf line, by the line's keyword and the value's name. */
 const irfValue = (record: string, name: string, token: string | undefined): Read => (token === undefined ? { fault: `${record}${name ? ` ${name}` : ""} has no value` } : prmValue(record, name, token));
 
+/** The words FullProf's `.irf` opens a line with: capitals (`WAVE`, `THRG`, `LIST_SIG…`). */
+const IRF_KEYWORD = /^[A-Z][A-Z0-9_]{2,}(?![A-Za-z0-9_])/;
+/** The keywords a constant-wavelength file has before its U V W line. */
+const IRF_CW_KEYWORD = /^(?:JOBT|PROF|WAVE|GEOM|THRG|CTHM|ASYM|ZER)\b/i;
+/** A word written as a number, right or wrong: digits with a sign, a point, a comma, an exponent, or FullProf's `*****` for one that did not fit. */
+const NUMBER_LIKE = /^(?:[-+]?[\d.,]*\d[\d.,]*(?:[eEdD][-+]?\d+)?|\*+|[-+]?(?:nan|inf(?:inity)?))$/i;
+
 /**
- * True for a bare row of numbers, the U V W X Y Z line of a constant-wavelength
- * `.irf`: it starts as a number does and most of its words are numbers, so that
- * one unreadable value among them is seen (and named), and a title that starts
- * with a digit (`3T2 …`) is not taken for one.
+ * The U V W X Y Z line of a constant-wavelength `.irf`: the one bare line of
+ * the format, after the keyword lines. It is found by its place, not by its
+ * looks, so that a value in it that cannot be read is seen: the line under the
+ * comment that names the columns (`! U V W …`, as FullProf writes it), whatever
+ * it holds; in a file without that comment, the first line after WAVE that no
+ * keyword opens and that is mostly numbers. (A line of plain numbers before
+ * WAVE, below the title, is taken only when there is none after it.)
  */
-function isNumberRow(tokens: readonly string[]): boolean {
-  if (tokens.length < 3 || !/^[-+]?(?:\.?\d|nan\b|inf)/i.test(tokens[0]!)) return false;
-  const numbers = tokens.filter((t) => /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eEdD][-+]?\d+)?$/.test(t)).length;
-  return 2 * numbers > tokens.length;
+function irfWidthLine(lines: readonly string[]): string[] | null {
+  const text = lines.map((l) => l.trim());
+  const comment = (l: string): boolean => /^[!#]/.test(l);
+  const bare = (l: string): boolean => l !== "" && !comment(l) && !IRF_KEYWORD.test(l);
+  const named = text.findIndex((l) => comment(l) && /^u\S*\s+v\S*\s+w/i.test(l.replace(/^[!#\s]+/, "")));
+  if (named >= 0) {
+    const under = text.slice(named + 1).find((l) => l !== "" && !comment(l));
+    if (under !== undefined && !IRF_CW_KEYWORD.test(under)) return irfTokens(under);
+  }
+  const wave = text.findIndex((l) => /^WAVE\b/i.test(l));
+  const mostlyNumbers = (l: string): boolean => {
+    const t = irfTokens(l);
+    return bare(l) && 2 * t.filter((w) => NUMBER_LIKE.test(w)).length > t.length;
+  };
+  const after = text.slice(wave + 1).find(mostlyNumbers);
+  if (after !== undefined) return irfTokens(after);
+  const before = text.slice(1, Math.max(wave, 1)).map(irfTokens).find((t) => t.length >= 3 && "values" in prmRow("", t, t));
+  return before ?? null;
 }
 
 /**
@@ -377,8 +401,7 @@ function parseFullProfIrf(text: string): Pick<InstrumentBank, "parameters" | "ex
   const ratio = second("ratio", wave[2]);
   const zer = irfLine(lines, "ZER", "i");
   const zero = zer ? need(irfValue("ZER", "", zer[0])) : undefined;
-  // The Caglioti row is the first bare row of numbers (U V W …). The first line of a file is its title: a row only when nothing but numbers is on it.
-  const row = lines.map(irfTokens).find((t, i) => isNumberRow(t) && (i > 0 || "values" in prmRow("", t, t)));
+  const row = irfWidthLine(lines);
   const uvw = row && irfUvw(row, notRead);
   return {
     parameters: {
@@ -388,20 +411,28 @@ function parseFullProfIrf(text: string): Pick<InstrumentBank, "parameters" | "ex
       ...kAlpha2Of(radiationKind, lam1, lam2, ratio),
       ...(zero !== undefined ? { zero } : {}),
       ...(uvw ? {
-        u: uvw[0]! * FP_UVW_DEG2_TO_CENTIDEG2,
-        v: uvw[1]! * FP_UVW_DEG2_TO_CENTIDEG2,
-        w: uvw[2]! * FP_UVW_DEG2_TO_CENTIDEG2,
+        u: uvw[0]!,
+        v: uvw[1]!,
+        w: uvw[2]!,
       } : {}),
     },
     extras: notRead.extras(),
   };
 }
 
-/** U, V and W of the bare row, which has no keyword: each is named by its own letter. */
+/** U, V and W of the bare row (centidegrees²), which has no keyword: each is named by its own letter. What is not a number past them is named too. */
 function irfUvw(row: readonly string[], notRead: NotRead): readonly number[] | undefined {
-  const read = ["U", "V", "W"].map((name, i) => notRead.take(prmValue(name, "", row[i]!), "profile"));
+  if (row.length < 3) {
+    notRead.profile.push(`the U V W line has ${row.length} value${row.length === 1 ? "" : "s"} where U, V and W are expected`);
+    return undefined;
+  }
+  row.slice(3).forEach((t, i) => notRead.take(prmValue("U V W line", `value ${i + 4}`, t), "other"));
+  const read = ["U", "V", "W"].map((name, i) => notRead.take(prmScaled(prmValue(name, "", row[i]!), name, row[i]!, FP_UVW_DEG2_TO_CENTIDEG2), "profile"));
   return read.every((v) => v !== undefined) ? (read as number[]) : undefined;
 }
+
+/** The keys of a GSAS-II `.instprm` the page takes a number from, lower-cased (the hand-written aliases of Lam among them). The export reads the same list (core/export/bundle.ts). */
+const INSTPRM_NUMBERS: ReadonlySet<string> = new Set(INSTPRM_NUMBER_KEYS);
 
 /** One block of `key:value` lines: a bank of a GSAS-II `.instprm`, or a whole file that has no bank header. */
 interface KeyValueBlock {
@@ -473,8 +504,9 @@ function readBlocks(text: string): KeyValueBlock[] {
       // `SH/L`, `beta-0`, `sig-1`, `I(L2)/I(L1)`).
       const m = part.trim().match(/^([A-Za-z0-9_./()-]+)\s*(?:[:=]|\s)\s*(\S.*)$/);
       if (!m) {
-        const empty = part.trim().match(/^([A-Za-z0-9_./()-]+)\s*[:=]$/);
-        if (empty) block.given.set(empty[1]!.toLowerCase(), { key: empty[1]!, text: "" });
+        // A key the page takes a number from with nothing, or no separator, after it (`Zero:`, `Zero`, `sig-1,30`): given, and not readable.
+        const [, key, rest] = part.trim().match(/^([A-Za-z0-9_./()-]+)\s*[:=]?\s*(.*)$/) ?? [];
+        if (key !== undefined && INSTPRM_NUMBERS.has(key.toLowerCase())) block.given.set(key.toLowerCase(), { key, text: rest!.trim() });
         continue;
       }
       const value = m[2]!.trim();
@@ -483,7 +515,8 @@ function readBlocks(text: string): KeyValueBlock[] {
     }
   }
   const seen = new Set<number | null>();
-  return blocks.filter((b) => b.texts.size > 0 && !seen.has(b.bank) && !!seen.add(b.bank));
+  // A numbered bank counts even with nothing under its header: it is one the file has (and gives no calibration for).
+  return blocks.filter((b) => (b.texts.size > 0 || b.given.size > 0 || b.bank !== null) && !seen.has(b.bank) && !!seen.add(b.bank));
 }
 
 /** GSAS-II's histogram type of a block (`Type:PNT`), upper-cased. */
@@ -511,7 +544,7 @@ export function parseInstrumentFile(text: string): InstrumentFile {
   for (const block of readBlocks(text)) {
     const notRead = new NotRead();
     const type = gsasType(block);
-    const read = blockParameters(block, type, notRead);
+    const read = blockParameters(block, type, notRead) ?? (block.bank !== null ? { record: "difC", reason: "it has neither difC (time of flight) nor a wavelength (constant wavelength)" } : null);
     if (!read) continue;
     // A block under no bank header: the file's own Bank value.
     const own = block.bank === null ? blockValue(block, "bank") : undefined;
@@ -529,7 +562,9 @@ export function parseInstrumentFile(text: string): InstrumentFile {
       texts: block.texts,
     });
   }
-  if (banks.length === 0 && unread.length > 0) throw noBankRead("GSAS-II .instprm", unread);
+  // A file with no calibration anywhere is not one this reads: said as such, whatever banks it numbers.
+  const nothing = unread.every((u) => u.record === "difC" && u.reason.startsWith("it has neither"));
+  if (banks.length === 0 && !nothing) throw noBankRead("GSAS-II .instprm", unread);
   if (banks.length === 0) throw new Error("Instrument file has neither difC (TOF) nor a wavelength (CW)");
   return withNames({ banks, ...(unread.length > 0 ? { unread } : {}) });
 }
@@ -667,16 +702,23 @@ function blockParameters(block: KeyValueBlock, type: string | undefined, notRead
   const lam2 = second("lam2");
   const ratio = second("i(l2)/i(l1)");
   if (fault) return fault;
-  const [u, v, w, x, y, shl] = ["u", "v", "w", "x", "y", "sh/l"].map(term);
+  // GSAS-II's variances to FWHM²: a number that is finite in the file can stop being one here.
+  const variance = (key: string): number | undefined => {
+    const v = blockValue(block, key);
+    const given = block.given.get(key);
+    return v && notRead.take(prmScaled(v, given!.key, given!.text, GSAS_SIG2_TO_FWHM2), "profile");
+  };
+  const [u, v, w] = ["u", "v", "w"].map(variance);
+  const [x, y, shl] = ["x", "y", "sh/l"].map(term);
   const profile = notRead.profile.length === 0;
   return {
     kind: "constantWavelength",
     ...(radiationKind !== undefined ? { radiationKind } : {}),
     wavelength: lam!,
     ...(zero !== undefined ? { zero } : {}),
-    ...(profile && u !== undefined ? { u: u * GSAS_SIG2_TO_FWHM2 } : {}),
-    ...(profile && v !== undefined ? { v: v * GSAS_SIG2_TO_FWHM2 } : {}),
-    ...(profile && w !== undefined ? { w: w * GSAS_SIG2_TO_FWHM2 } : {}),
+    ...(profile && u !== undefined ? { u } : {}),
+    ...(profile && v !== undefined ? { v } : {}),
+    ...(profile && w !== undefined ? { w } : {}),
     // Lorentzian X, Y are already FWHM coefficients (no 8 ln2), the instrument's
     // calibrated size/strain broadening — seed them so sharp peaks fit on load.
     ...(profile && x !== undefined ? { x } : {}),

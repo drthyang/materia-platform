@@ -54,29 +54,62 @@ Beside the readers:
   writes the instrument the fit used, the original beside it. The `.pcr` took 9
   from `2-theta:9D+1`.
 
+## Review round 1
+
+Two independent reviews of the first version found these; each has a test that
+fails on it.
+
+- **A regression**: in a constant-wavelength `.irf`, a remark below the title
+  that starts with numbers (`14 07 2025 my instrument`) was read as U, V, W. The
+  row is now found by its place, as the format has it: under the comment that
+  names it (`! U V W …`), else the first line after WAVE that no keyword opens
+  and that is mostly numbers. So `0,010 -0,020 0,030`, `****** …`, `oops …` and
+  a row of two values are named, where they said nothing, and no later line is
+  read in their place.
+- A constant-wavelength `.prm`'s ICONS is read at GSAS's columns, each value, as
+  GSAS-II reads it (`GSASIIfiles.SetPowderInstParms`). The zero was the third
+  word: with a blank field before it, or two fields that touch, another value.
+- A file that gives a zero and no U, V, W, or whose profile is not read, has its
+  zero row: the pattern was drawn, and the bundles written, at zero 0. This also
+  moves a file read whole that has a zero other than 0 and no U, V, W.
+- A numbered bank with neither difC nor a wavelength is listed as not read. It
+  was passed over, and another bank could be taken for its data.
+- A key with nothing after it, or no separator (`sig-1`, `sig-1,30`), is named.
+- U, V, W that stop being finite in the page's unit (`U:1e308`) refuse the
+  profile.
+- The exports: a superseded `2-theta` is not written to the `.pcr`, and an
+  unreadable value written `key=value`, `key value` or bare, or an unreadable
+  `Bank`, does not reach the GSAS-II bundle's `.instprm`.
+
 ## Evidence
 
-- `src/parsers/instrumentMalformed.test.ts` (33 tests, values worked out from
-  the files' text): 30 fail before the change; the three others are of
-  well-formed files. One replaces each number of four files by eight unreadable
-  texts: every result is refused, or names the text and holds no number the
-  whole file does not give.
+- `src/parsers/instrumentMalformed.test.ts`: expected values worked out from the
+  files' text by hand. For five files (a time-of-flight and a
+  constant-wavelength `.instprm` and `.irf`, a constant-wavelength `.prm`) each
+  field the page takes is listed with where it goes and what it costs; each is
+  replaced by nine texts that are no number, and the whole bank is compared, so
+  a value that moved to another place fails. The fields of an NPROF 10 thermal
+  line and of a second `.irf` bank are tested by example only.
 - `src/agent/instrumentMalformedAgent.test.ts`: the page, `get_state`, the
   report, the bundles, and a project reopened.
 - **Well-formed files read bit for bit as before.** Compared in full, key order
   included, with the reader before the change: every instrument file of the
   repository, GSAS-II's nine default parameter sets and its test files, and
   local files of the three formats (89 files, 2 of them refused by both); and
-  4500 generated files in every number style the readers take.
+  4500 generated files in every number style the readers take, the `.prm` ones in
+  GSAS's columns.
 - In the app: a refused file, a constant-wavelength file with an unreadable W,
   and a two-bank file with one bank unread.
 
 ## What changes for users
 
-Only files with a value that is not a plain number, or difC or a wavelength of 0
-or less, or a profile line that stops short. Hand-written ones among them
-loaded before: a unit after a number; an X-ray `.prm` whose ICONS record is not
-in GSAS's columns, which lost its Kα₂ and polarization without a word.
+Files with a value that is not a plain number, a difC or a wavelength of 0 or
+less, a profile line that stops short, or a numbered bank without a calibration;
+and a constant-wavelength file with a zero and no U, V, W, whose zero is now
+used. Hand-written ones among them loaded before: a unit after a number; a
+constant-wavelength `.prm` whose ICONS record is out of GSAS's columns, which is
+refused where a column cuts a word. One whose words happen to fall whole into
+other columns is read from those columns, as GSAS and GSAS-II read it.
 
 `parse_instrument`'s description says that the rule and `notRead` are of every
 format.
@@ -94,8 +127,9 @@ expectation changed.
   saved with, a misread difC of 2 among them, and Refine runs. Where the file
   has other readable banks the card names the unread one; else nothing is said.
   The owner's choice; the tests record today's behaviour.
+- An `.irf` row that a file neither names in a comment nor puts after WAVE is
+  taken only when it is plain numbers.
 - The classic time-of-flight `.prm` reader still takes a difC of 0 or less.
-- A bank with neither difC nor a wavelength is passed over, as before.
 - X, Y, Z of a constant-wavelength `.irf` are not used, as before, and the card
   does not say so.
 

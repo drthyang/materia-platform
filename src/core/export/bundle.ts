@@ -27,7 +27,7 @@ import {
   instrumentToInstprm, buildGpxScript, gsas2InstrumentValues, gsas2SampleTerms, gsas2ShlFloorNote, patchInstprm, GSAS2_CW_NO_SAMPLE_TERMS,
   type RefinedInstrumentProfile, type TofBankGeometry,
 } from "@/core/export/gsas2";
-import { isGsasPrm, prmTokenFault, readGsasPrmFile } from "@/core/diffraction/gsasPrm";
+import { INSTPRM_NUMBER_KEYS, isGsasPrm, prmTokenFault, readGsasPrmFile } from "@/core/diffraction/gsasPrm";
 import type { InstrumentBank } from "@/core/diffraction/instrumentFile";
 import { instrumentNotFromFile } from "@/core/diffraction/instrumentAgainstFile";
 import { finiteOrStop } from "@/core/export/finite";
@@ -159,19 +159,13 @@ function prmBankGeometry(raw: BundleOptions["rawInstrument"], instrument: Instru
   };
 }
 
-/** The `key:value` pairs of a GSAS-II `.instprm`'s text, by lower-cased key. */
+/** The pairs of a GSAS-II `.instprm`'s text by lower-cased key, the last of a repeated key, as the reader takes them (src/parsers/instrument.ts): `key:value`, and the hand-written `key=value`, `key value` and a bare key. */
 function instprmPairs(text: string): Map<string, string> {
   return new Map(text.split(/\r\n|\r|\n/).filter((l) => !l.trim().startsWith("#")).flatMap((l) => l.split(";")).flatMap((p) => {
-    const at = p.indexOf(":");
-    return at < 0 ? [] : [[p.slice(0, at).trim().toLowerCase(), p.slice(at + 1).trim()] as const];
+    const m = p.trim().match(/^([A-Za-z0-9_./()-]+)\s*[:=]?\s*(.*)$/);
+    return m ? [[m[1]!.toLowerCase(), m[2]!.trim()] as const] : [];
   }));
 }
-
-/** The `.instprm` keys whose value is a number the page takes (src/parsers/instrument.ts). */
-const INSTPRM_NUMBERS: readonly string[] = [
-  "difc", "difa", "difb", "zero", "alpha", "beta-0", "beta-1", "beta-q", "sig-0", "sig-1", "sig-2", "sig-q", "x", "y", "z", "2-theta", "fltpath", "azimuth",
-  "lam", "lam1", "lam2", "i(l2)/i(l1)", "polariz.", "u", "v", "w", "sh/l",
-];
 
 /**
  * A `.instprm` with a value the page did not read, because it is not a plain
@@ -180,7 +174,7 @@ const INSTPRM_NUMBERS: readonly string[] = [
  */
 function instprmNotReadWhole(text: string): boolean {
   const pairs = instprmPairs(text);
-  return INSTPRM_NUMBERS.some((k) => pairs.has(k) && prmTokenFault(pairs.get(k)!) !== null);
+  return INSTPRM_NUMBER_KEYS.some((k) => pairs.has(k) && prmTokenFault(pairs.get(k)!) !== null);
 }
 
 /** The bank's geometry of such a file, as far as it can be read. */
@@ -192,8 +186,10 @@ function instprmGeometry(text: string): TofBankGeometry {
 
 /** The detector-bank 2θ a GSAS-II `.instprm` declares (TOF), if any. */
 function instprmTwoTheta(text: string | undefined): number | undefined {
-  // The whole value or none, as the reader takes it (`9D+1` is not 9): src/parsers/instrument.ts.
-  const value = text?.match(/^\s*2-theta\s*:([^;\r\n]*)/im)?.[1]?.trim();
+  // The whole value or none, and the last of a repeated key, as the reader takes it (`9D+1` is not 9): src/parsers/instrument.ts. Of a file with several banks, the first's.
+  const lines = text?.split(/\r\n|\r|\n/) ?? [];
+  const headers = lines.flatMap((l, i) => (/^\s*#\s*Bank\s+\d+/i.test(l) ? [i] : []));
+  const value = lines.slice(0, headers[1] ?? lines.length).flatMap((l) => l.match(/^\s*2-theta\s*:([^;]*)/i)?.[1] ?? []).at(-1)?.trim();
   return value !== undefined && prmTokenFault(value) === null ? Number(value) : undefined;
 }
 

@@ -35,9 +35,6 @@ const swap = (text: string, from: string, to: string): string => {
   expect(text).toContain(from);
   return text.replace(from, to);
 };
-/** Every number inside a value. */
-const numbersIn = (x: unknown): number[] => (typeof x === "number" ? [x] : x instanceof Map ? [] : x !== null && typeof x === "object" ? Object.values(x).flatMap(numbersIn) : []);
-
 const TOF_PROFILE = ["alpha", "beta0", "beta1", "betaQ", "sig0", "sig1", "sig2", "sigQ", "gamX", "gamY", "gamZ", "alpha0", "profileProgram"];
 
 describe("GSAS-II .instprm: the calibration", () => {
@@ -87,6 +84,26 @@ describe("GSAS-II .instprm: the calibration", () => {
     // No other bank stands in for it, however close its difC.
     expect(matchingInstrumentBank(file, { bank: 2, difC: 1210.5 })).toBeNull();
     expect(parse_instrument({ text: swap(FIVE_BANK_INSTPRM, "difC:3320.25", "difC:3.32025D+3") }).fileBanks).toEqual({ read: 1, inFile: [1, 3, 4, 5], notRead: [{ bank: 2, reason }] });
+  });
+
+  it("a numbered bank with neither difC nor a wavelength is named, not dropped: no other bank is taken for its data", () => {
+    for (const one of ["Type:PNT\nZero:0\n", ""]) {
+      const file = parseInstrumentFile(`#Bank 1: a\n${one}#Bank 2: b\nType:PNT\ndifC:6000\n`);
+      expect(file.banks.map((b) => b.bank)).toEqual([2]);
+      expect(file.unread).toEqual([{ bank: 1, record: "difC", reason: "it has neither difC (time of flight) nor a wavelength (constant wavelength)" }]);
+      expect(matchingInstrumentBank(file, { bank: 1, difC: 6000 })).toBeNull();
+    }
+    expect(parseInstrumentFile("#Bank 1: a\ndifC:\n#Bank 2: b\ndifC:6000\n").unread).toEqual([{ bank: 1, record: "difC", reason: "difC has no value" }]);
+    expect(() => parseInstrumentFile("#Bank 1: a\nZero:0\n#Bank 2: b\nZero:0\n")).toThrow("Instrument file has neither difC (TOF) nor a wavelength (CW)");
+  });
+
+  it("a key with no value, or no separator, is given and not readable", () => {
+    expect(() => parseInstrumentFile("Type:PNT\ndifC:5000\nZero\n")).toThrow("GSAS-II .instprm: Zero has no value");
+    for (const [line, why] of [["sig-1", "sig-1 has no value"], ["sig-1,30", 'sig-1 ",30" is not a number'], ["sig-1=", "sig-1 has no value"]] as const) {
+      const bank = only(`Type:PNT\ndifC:5000\nZero:1\nalpha:1\nbeta-0:0.04\n${line}\n`);
+      expect(bank.parameters, line).toEqual({ kind: "tof", difC: 5000, zero: 1 });
+      expect(bank.extras.gsasProfileNotRead).toBe(why);
+    }
   });
 
   it("no bank that can be read: every bank's reason", () => {
@@ -266,6 +283,34 @@ describe("FullProf .irf, constant wavelength", () => {
     expect(only(irf({ row: "0.004 oops 0.003 0 0 0" })).extras.gsasProfileNotRead).toBe('V "oops" is not a number');
   });
 
+  it("the row is found by its place, under the comment that names it: no remark is taken for it, and none in its place", () => {
+    const good = { kind: "constantWavelength", radiationKind: "xray", wavelength: 1.5, kAlpha2: { wavelength: 1.6, ratio: 0.5 }, u: 0.004 * 1e4, v: -0.002 * 1e4, w: 0.003 * 1e4 };
+    // Remarks below the first line that start with numbers: 14, 7, 2025 were read as U, V, W.
+    for (const remark of ["14 07 2025 my instrument", "3 T2 2 1.5 1.2", "10 20 30"]) {
+      const bank = only(irf().replace("JOBT", `${remark}\nJOBT`));
+      expect(bank.parameters, remark).toEqual(good);
+      expect(bank.extras, remark).toEqual({});
+    }
+    const bad: readonly (readonly [string, string])[] = [
+      ["0,004 -0,002 0,003 0 0 0", 'U "0,004" is not a number'],
+      ["****** -0.002 0.003 0 0 0", 'U "******" is not a number'],
+      ["oops -0.002 0.003 0 0 0", 'U "oops" is not a number'],
+      ["OOPS -0.002 0.003 0 0 0", 'U "OOPS" is not a number'],
+      ["0.004 -0.002", "the U V W line has 2 values where U, V and W are expected"],
+    ];
+    for (const named of [true, false]) for (const [row, why] of bad) for (const later of ["", "\n 7 8 9 0 0 0"]) {
+      if (!named && /^o/i.test(row)) continue;
+      const text = irf({ row: row + later });
+      const bank = only(named ? text : text.replace("!  U V W X Y Z\n", ""));
+      expect(bank.parameters, `${row}${later}`).not.toHaveProperty("u");
+      expect(bank.extras.gsasProfileNotRead, `${row}${later}`).toBe(why);
+    }
+    // Without the comment, a word where U should be is still seen: five of the six words are numbers.
+    expect(only(irf({ row: "oops -0.002 0.003 0 0 0" }).replace("!  U V W X Y Z\n", "")).extras.gsasProfileNotRead).toBe('U "oops" is not a number');
+    // X is not taken: named, and the profile stands.
+    expect(only(irf({ row: "0.004 -0.002 0.003 1D0 0 0" }))).toMatchObject({ parameters: good, extras: { gsasNotRead: ['U V W line value 4 "1D0" has a Fortran D exponent, which is not read (write 1E0)'] } });
+  });
+
   it("a title that starts with a digit is not a row of numbers", () => {
     const text = irf().replace("Resolution of a made-up diffractometer", "3T9 resolution 2004");
     expect(only(text).parameters).toEqual(only(irf()).parameters);
@@ -297,10 +342,10 @@ describe("classic GSAS .prm, constant wavelength", () => {
 
   it("ICONS: refused, never shifted (an unreadable λ₁ made λ₂ the wavelength)", () => {
     const cases: readonly (readonly [Parameters<typeof prm>[0], string])[] = [
-      [{ icons: ["1.5D0", "1.600000", "2.0"] }, 'ICONS wavelength "1.5D0" has a Fortran D exponent, which is not read (write 1.5E0)'],
-      [{ icons: ["0.0", "1.600000", "2.0"] }, 'ICONS wavelength "0.0" is not above 0'],
+      [{ icons: ["1.5D0", "1.600000", "2.0"] }, 'ICONS wavelength (columns 1 to 10) "1.5D0" has a Fortran D exponent, which is not read (write 1.5E0)'],
+      [{ icons: ["0.0", "1.600000", "2.0"] }, 'ICONS wavelength (columns 1 to 10) "0.0" is not above 0'],
       [{ icons: ["1.500000", "1.6D0", "2.0"] }, 'ICONS second wavelength (columns 11 to 20) "1.6D0" has a Fortran D exponent, which is not read (write 1.6E0)'],
-      [{ icons: ["1.500000", "1.600000", "2D0"] }, 'ICONS zero "2D0" has a Fortran D exponent, which is not read (write 2E0)'],
+      [{ icons: ["1.500000", "1.600000", "2D0"] }, 'ICONS zero (columns 21 to 30) "2D0" has a Fortran D exponent, which is not read (write 2E0)'],
       [{ pola: "0.7x" }, 'ICONS POLA (columns 41 to 50) "0.7x" is not a number'],
       [{ ratio: "half" }, 'ICONS second-line ratio (columns 56 to 65) "half" is not a number'],
       [{ htype: null, icons: ["1.5D0", "1.600000", "2.0"] }, 'ICONS "1.5D0" has a Fortran D exponent, which is not read (write 1.5E0)'],
@@ -329,11 +374,18 @@ describe("classic GSAS .prm, constant wavelength", () => {
     expect(gp.extras.gsasNotRead).toEqual(['PRCF11 value 4 "1D-1" has a Fortran D exponent, which is not read (write 1E-1)']);
   });
 
-  it("X-rays, ICONS out of GSAS's columns: refused, since λ₂, POLA and the ratio are read by column; neutrons need none of them", () => {
-    const loose = (htype: string): string => `INS   HTYPE   ${htype}\nINS  1 ICONS 1.5 1.6 2.0 0 0.7 0 0.5\n`;
-    // Columns 11 to 20 hold ".0 0 0.7 0". Before, the file was read as λ 1.5 Å alone, its Kα₂ and polarization gone without a word.
-    expect(() => parseInstrumentFile(loose("PXCR"))).toThrow('GSAS .prm: ICONS second wavelength (columns 11 to 20) ".0 0 0.7 0" is not a number');
-    expect(only(loose("PNCR")).parameters).toEqual({ kind: "constantWavelength", radiationKind: "neutron", wavelength: 1.5, zero: 0.02 });
+  it("ICONS is read at GSAS's columns, blank fields and all: a value is never the next one along", () => {
+    const icons = (...f: string[]): InstrumentBank["parameters"] => only(`INS   HTYPE   PXCR\nINS  1 ICONS${f.map((x) => x.padStart(10)).join("")}\n`).parameters;
+    // Zero in columns 21 to 30, centidegrees: −12.345678 is −0.12345678°. By counting words it ran into λ₂, and POLA was taken for it.
+    expect(icons("1.5", "1.6", "-12.345678", "", "0.7")).toEqual({ kind: "constantWavelength", radiationKind: "xray", wavelength: 1.5, zero: -12.345678 / 100, polarization: 0.7, kAlpha2: { wavelength: 1.6, ratio: 0.5 } });
+    // λ₂ blank: the zero is still the zero.
+    expect(icons("1.5", "", "2.0", "", "0.7")).toEqual({ kind: "constantWavelength", radiationKind: "xray", wavelength: 1.5, zero: 0.02, polarization: 0.7 });
+    expect(icons("1.5", "", "", "", "0.7")).toEqual({ kind: "constantWavelength", radiationKind: "xray", wavelength: 1.5, polarization: 0.7 });
+  });
+
+  it("an ICONS record out of those columns is refused where a column cuts a word, for either probe", () => {
+    // Columns 1 to 10 of "  1.5405 1.5443" end inside the second number, which was read as λ₂ = 0.5443.
+    for (const htype of ["PXCR", "PNCR"]) expect(() => parseInstrumentFile(`INS   HTYPE   ${htype}\nINS  1 ICONS  1.5405 1.5443\n`)).toThrow('GSAS .prm: ICONS wavelength (columns 1 to 10) "1.5405 1" is not a number');
   });
 
   it("without HTYPE, an unreadable first ICONS does not turn a time-of-flight file into a constant-wavelength one", () => {
@@ -344,29 +396,122 @@ describe("classic GSAS .prm, constant wavelength", () => {
   });
 });
 
-describe("whatever a value is replaced by, no reader hands on a number that is not finite, or one the file does not hold", () => {
-  const JUNK = ["1D+0", "1e309", "-1e309", "NaN", "Infinity", "x", "1.2.3", "1,5"];
-  it.each([["a TOF .instprm", SEMICOLON_TOF_INSTPRM], ["a CW .instprm", SEMICOLON_CW_INSTPRM], ["a TOF .irf", IRF_ZD2TOT], ["an NPROF 10 .irf", IRF_NPROF10]])("%s", (_name, text) => {
-    const whole = new Set(numbersIn(parseInstrumentFile(text)));
-    const places = [...text.matchAll(/(?<=[\s:])[-+]?\d+\.?\d*(?:[eE][-+]?\d+)?(?=[\s;]|$)/g)].filter((m) => !/^[!#]/.test(text.slice(text.lastIndexOf("\n", m.index) + 1)));
-    expect(places.length).toBeGreaterThan(10);
-    let refused = 0;
-    let named = 0;
-    for (const m of places) {
+describe("a finite number that is not one in the app's unit", () => {
+  it("U, V, W: refused with the profile, not infinite", () => {
+    const files: readonly (readonly [string, string])[] = [
+      ["Type:PNC\nLam:1.5\nU:1e308\nV:1\nW:1\n", 'U "1e308" is too large: × 5.545, its value here, is not a finite number'],
+      ["INS   HTYPE   PNCR\nINS  1 ICONS       1.5         0         0\nINS  1PRCF11   1 1e308 1 0\n", 'PRCF11 GV "1e308" is too large: × 5.545, its value here, is not a finite number'],
+      ["JOBT NEUT\nWAVE 1.5 1.5 1\n 0 0 1e305 0 0 0\n", 'W "1e305" is too large: × 10000, its value here, is not a finite number'],
+    ];
+    for (const [text, why] of files) {
+      const bank = only(text);
+      expect(bank.parameters).toEqual({ kind: "constantWavelength", radiationKind: "neutron", wavelength: 1.5 });
+      expect(bank.extras.gsasProfileNotRead).toBe(why);
+    }
+  });
+});
+
+/**
+ * Every number of a file, in every format, by hand: what each field is on the
+ * instrument, and what it costs when it cannot be read. `at` says where the
+ * field stands in the text; no two fields have the same value, so a value that
+ * moved to another field's place fails.
+ */
+interface Field { readonly text: string; readonly costs: "bank" | "profile" | "value"; readonly gives?: Readonly<Record<string, unknown>>; readonly extra?: Readonly<Record<string, unknown>> }
+interface Format { readonly name: string; readonly file: string; readonly base: Readonly<Record<string, unknown>>; readonly extras: Readonly<Record<string, unknown>>; readonly fields: readonly Field[]; /** On the instrument only while a profile is read. */ readonly program?: string }
+const V = 8 * Math.LN2;
+const FORMATS: readonly Format[] = [
+  {
+    name: "a TOF .instprm", program: "gsas", base: { kind: "tof" }, extras: {},
+    file: "Type:PNT\nBank:7\ndifC:5011.5\ndifA:1.25\ndifB:0.75\nZero:-3.5\nalpha:1.1\nbeta-0:0.041\nbeta-1:0.012\nbeta-q:0.013\nsig-0:14\nsig-1:15\nsig-2:16\nsig-q:17\nX:18\nY:19\nZ:21\n2-theta:90.5\nfltPath:22.5\nAzimuth:23.5\n",
+    fields: [
+      { text: "difC:5011.5", costs: "bank", gives: { difC: 5011.5 } }, { text: "difA:1.25", costs: "bank", gives: { difA: 1.25 } }, { text: "difB:0.75", costs: "bank", gives: { difB: 0.75 } }, { text: "Zero:-3.5", costs: "bank", gives: { zero: -3.5 } },
+      { text: "alpha:1.1", costs: "profile", gives: { alpha: 1.1 } }, { text: "beta-0:0.041", costs: "profile", gives: { beta0: 0.041 } }, { text: "beta-1:0.012", costs: "profile", gives: { beta1: 0.012 } }, { text: "beta-q:0.013", costs: "profile", gives: { betaQ: 0.013 } },
+      { text: "sig-0:14", costs: "profile", gives: { sig0: 14 } }, { text: "sig-1:15", costs: "profile", gives: { sig1: 15 } }, { text: "sig-2:16", costs: "profile", gives: { sig2: 16 } }, { text: "sig-q:17", costs: "profile", gives: { sigQ: 17 } },
+      { text: "X:18", costs: "profile", gives: { gamX: 18 }, extra: { lorentzX: 18 } }, { text: "Y:19", costs: "profile", gives: { gamY: 19 }, extra: { lorentzY: 19 } }, { text: "Z:21", costs: "profile", gives: { gamZ: 21 }, extra: { lorentzZ: 21 } },
+      { text: "2-theta:90.5", costs: "value", extra: { twoTheta: 90.5 } }, { text: "fltPath:22.5", costs: "value", extra: { flightPath: 22.5 } }, { text: "Azimuth:23.5", costs: "value", extra: { azimuth: 23.5 } },
+    ],
+  },
+  {
+    name: "a CW .instprm", base: { kind: "constantWavelength", radiationKind: "xray" }, extras: {},
+    file: "Type:PXC\nLam1:1.25;Lam2:1.26;I(L2)/I(L1):0.45\nZero:0.02\nPolariz.:0.75\nU:3;V:-1.5;W:4\nX:0.5\nY:1.5\nZ:0.25\nAzimuth:7\n",
+    fields: [
+      { text: "Lam1:1.25", costs: "bank", gives: { wavelength: 1.25 } }, { text: "Lam2:1.26", costs: "bank", gives: { kAlpha2: { wavelength: 1.26, ratio: 0.45 } } }, { text: "I(L2)/I(L1):0.45", costs: "bank" }, { text: "Zero:0.02", costs: "bank", gives: { zero: 0.02 } }, { text: "Polariz.:0.75", costs: "bank", gives: { polarization: 0.75 } },
+      { text: "U:3", costs: "profile", gives: { u: 3 * V } }, { text: "V:-1.5", costs: "profile", gives: { v: -1.5 * V } }, { text: "W:4", costs: "profile", gives: { w: 4 * V } }, { text: "X:0.5", costs: "profile", gives: { x: 0.5 } }, { text: "Y:1.5", costs: "profile", gives: { y: 1.5 } },
+      { text: "Z:0.25", costs: "value", extra: { lorentzZ: 0.25 } }, { text: "Azimuth:7", costs: "value", extra: { azimuth: 7 } },
+    ],
+  },
+  {
+    name: "a TOF .irf", program: "fullprof", base: { kind: "tof" }, extras: { nprof: 9, reading: "D2TOF read as Dtt1, Dtt2, Dtt_1overD, Zero (FullProf's order for 4 values)" },
+    file: "made up\nNPROF 9\nTOFRG 1001 2.5 12002\nD2TOF 5011.5 1.25 0.75 -3.5\nTWOTH 90.5\nSIGMA 16 15 14\nGAMMA 19 18 21\nALFBE 0.31 0.041 1.1 0.012\nEND\n",
+    fields: [
+      { text: "5011.5", costs: "bank", gives: { difC: 5011.5 } }, { text: "1.25", costs: "bank", gives: { difA: 1.25 } }, { text: "0.75", costs: "bank", gives: { difB: 0.75 } }, { text: "-3.5", costs: "bank", gives: { zero: -3.5 } },
+      { text: "16", costs: "profile", gives: { sig2: 16 } }, { text: "15", costs: "profile", gives: { sig1: 15 } }, { text: "14", costs: "profile", gives: { sig0: 14 } },
+      // One GAMMA value that cannot be read takes the line's three.
+      { text: "19", costs: "profile", gives: { gamY: 19 } }, { text: "18", costs: "profile", gives: { gamX: 18 } }, { text: "21", costs: "profile", gives: { gamZ: 21 } },
+      { text: "0.31", costs: "profile", gives: { alpha0: 0.31 } }, { text: "0.041", costs: "profile", gives: { beta0: 0.041 } }, { text: "1.1", costs: "profile", gives: { alpha: 1.1 } }, { text: "0.012", costs: "profile", gives: { beta1: 0.012 } },
+      { text: "90.5", costs: "value", extra: { twoTheta: 90.5 } }, { text: "2.5", costs: "value", extra: { tofRange: [1001, 2.5, 12002] } },
+    ],
+  },
+  {
+    name: "a CW .irf", base: { kind: "constantWavelength", radiationKind: "xray" }, extras: {},
+    file: "made up\nJOBT XRAY\nWAVE 1.25 1.26 0.45\nZER 0.02\n!  U V W X Y Z\n 0.0031 -0.0015 0.0042 0 0 0\n",
+    fields: [
+      { text: "1.25", costs: "bank", gives: { wavelength: 1.25 } }, { text: "1.26", costs: "bank", gives: { kAlpha2: { wavelength: 1.26, ratio: 0.45 } } }, { text: "0.45", costs: "bank" }, { text: "0.02", costs: "bank", gives: { zero: 0.02 } },
+      { text: "0.0031", costs: "profile", gives: { u: 0.0031 * 1e4 } }, { text: "-0.0015", costs: "profile", gives: { v: -0.0015 * 1e4 } }, { text: "0.0042", costs: "profile", gives: { w: 0.0042 * 1e4 } },
+    ],
+  },
+  {
+    name: "a CW .prm", base: { kind: "constantWavelength", radiationKind: "xray" }, extras: {},
+    // GSAS's columns after ICONS: λ₁ 1–10, λ₂ 11–20, zero 21–30 (centidegrees), POLA 41–50, ratio 56–65.
+    file: "INS   HTYPE   PXCR\nINS  1 ICONS      1.25      1.26       2.1                0.75    0      0.45\nINS  1PRCF1     3    8      0.01\nINS  1PRCF11   3.1  -1.5   4.2   0.11\nINS  1PRCF12   0.51   1.52   0.002   0.003\n",
+    fields: [
+      { text: "      1.25", costs: "bank", gives: { wavelength: 1.25 } }, { text: "      1.26", costs: "bank", gives: { kAlpha2: { wavelength: 1.26, ratio: 0.45 } } }, { text: "       2.1", costs: "bank", gives: { zero: 2.1 / 100 } }, { text: "      0.75", costs: "bank", gives: { polarization: 0.75 } }, { text: "      0.45", costs: "bank" },
+      { text: "3.1", costs: "profile", gives: { u: 3.1 * V } }, { text: "-1.5", costs: "profile", gives: { v: -1.5 * V } }, { text: "4.2", costs: "profile", gives: { w: 4.2 * V } },
+      { text: "0.51", costs: "profile", gives: { x: 0.51 } }, { text: "1.52", costs: "profile", gives: { y: 1.52 } }, { text: "0.002", costs: "profile", gives: { asymmetry: { sl: 0.002, hl: 0.003 } } }, { text: "0.003", costs: "profile" },
+      { text: "0.11", costs: "value" },
+    ],
+  },
+];
+
+describe("every field of a file, replaced by a text that is no number", () => {
+  const JUNK = ["1D+0", "1e309", "-1e309", "NaN", "Infinity", "x", "1.2.3", "1,5", "***"];
+  /** The bank the fields give, of those `keep` keeps; the profile's only while all of it is read. */
+  const bankOf = (f: Format, keep: (x: Field) => boolean): { parameters: unknown; extras: Record<string, unknown> } => ({
+    parameters: Object.assign({}, f.base, ...f.fields.filter(keep).map((x) => x.gives ?? {}), f.program && f.fields.every((x) => x.costs !== "profile" || keep(x)) ? { profileProgram: f.program } : {}),
+    extras: Object.assign({}, f.extras, ...f.fields.filter(keep).map((x) => x.extra ?? {})),
+  });
+  /** An `.irf`'s Lorentzian is on the extras while its own line is read. */
+  const lorentz = (f: Format, bad?: Field): object => (f.program === "fullprof" && !["19", "18", "21"].includes(bad?.text ?? "") ? { lorentzX: 18, lorentzY: 19, lorentzZ: 21 } : {});
+
+  it.each(FORMATS.map((f) => [f.name, f] as const))("%s: read whole, field by field", (_name, f) => {
+    const bank = only(f.file);
+    const want = bankOf(f, () => true);
+    expect(bank.parameters).toEqual(want.parameters);
+    expect(bank.extras).toEqual({ ...want.extras, ...lorentz(f) });
+  });
+
+  it.each(FORMATS.map((f) => [f.name, f] as const))("%s: the field costs what it costs, and every other one stays where it was", (_name, f) => {
+    for (const field of f.fields) {
+      expect(f.file.split(field.text), `"${field.text}" is one place`).toHaveLength(2);
+      const number = field.text.slice(field.text.lastIndexOf(":") + 1);
       for (const junk of JUNK) {
-        const bad = text.slice(0, m.index) + junk + text.slice(m.index + m[0].length);
-        let file;
-        try { file = parseInstrumentFile(bad); } catch (e) { expect((e as Error).message).toContain(junk); refused++; continue; }
-        const bank = file.banks[0]!;
-        // Every number left is one the whole file gives: nothing shifted, cut short or made up.
-        for (const v of numbersIn(file)) { expect(Number.isFinite(v)).toBe(true); expect([...whole], `${m[0]} → ${junk}`).toContain(v); }
-        const said = [bank.extras.gsasProfileNotRead ?? "", ...(bank.extras.gsasNotRead ?? [])].join("; ");
-        expect(said, `${m[0]} → ${junk} at ${m.index}`).toContain(junk);
-        named++;
+        const bad = f.file.replace(field.text, field.text.slice(0, field.text.length - number.length) + (number.startsWith(" ") ? junk.padStart(number.length) : junk));
+        const at = `${field.text.trim()} → ${junk}`;
+        if (field.costs === "bank") {
+          expect(() => parseInstrumentFile(bad), at).toThrow(`"${junk}"`);
+          continue;
+        }
+        const bank = only(bad);
+        const want = bankOf(f, (x) => x !== field && !(field.costs === "profile" && x.costs === "profile"));
+        expect(bank.parameters, at).toEqual(want.parameters);
+        const { gsasProfileNotRead, gsasNotRead, ...extras } = bank.extras;
+        // A profile that is not read keeps, as read and not used, the terms the page lists so.
+        const kept = field.costs === "profile" && f.program === "gsas" ? Object.assign({}, ...f.fields.filter((x) => x !== field && x.costs === "profile").map((x) => x.extra ?? {})) : {};
+        expect(extras, at).toEqual({ ...want.extras, ...kept, ...lorentz(f, field) });
+        expect(field.costs === "profile" ? gsasProfileNotRead : gsasNotRead?.join("; "), at).toContain(`"${junk}"`);
       }
     }
-    expect(refused).toBeGreaterThan(0);
-    expect(named).toBeGreaterThan(0);
   });
 });
 

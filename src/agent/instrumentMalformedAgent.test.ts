@@ -11,6 +11,7 @@ import { emptyPage, withInstrumentFile, withPattern, withStructure, type PowderP
 import { bankCoverage, holdNote } from "@/app/bankFollow";
 import { currentInstrumentBank, instrumentFileOf } from "@/app/bankChoice";
 import { buildPowderSpec } from "@/app/powderSpec";
+import { powderCurves } from "@/core/workflow/powder";
 import { powderWorkspaceFrom, sessionFromPowderWorkspace } from "@/app/projectIo";
 import { savedInstrumentRejected } from "@/app/savedInstrument";
 import { executor, fakeHost, sessionPort } from "@/testSupport/agentHeadless";
@@ -88,6 +89,49 @@ describe("a file whose profile cannot be read", () => {
     // Without a readable angle the .pcr is the one of a file that gives none; 9° (the old reading of 9D+1) is another.
     expect(angle(text)).toBe(angle(plain.replace("2-theta:90.0\n", "")));
     expect(angle(plain.replace("2-theta:90.0", "2-theta:9"))).not.toBe(angle(text));
+  }, T);
+});
+
+describe("the zero of a constant-wavelength file whose profile is not read", () => {
+  const TEXT = "Type:PNC\nLam:1.5\nZero:0.25\nU:3\nV:-1.5\nW:4D0\n";
+  // Drawn with the zero at 0.25°, on the page's own model.
+  const neutron: PowderPattern = (() => {
+    const empty: PowderPattern = { ...twoTheta, radiation: { kind: "neutron", wavelength: 1.5 }, points: Array.from({ length: 1600 }, (_, i) => ({ x: 20 + 0.05 * i, yObs: 1 })) };
+    const spec = buildPowderSpec(structure, empty, { kind: "constantWavelength", radiationKind: "neutron", wavelength: 1.5, zero: 0.25, u: 300, v: -300, w: 900 }, true, 1);
+    const { yCalc } = powderCurves(structure, empty, spec.params.map((r) => (r.kind === "scale" ? { ...r, value: 1 } : r.kind === "background" ? { ...r, value: 0 } : r.kind === "zeroShift" ? { ...r, value: 0.25 } : r)), spec.bindings, spec.profile);
+    const top = Math.max(...yCalc);
+    return { ...empty, points: empty.points.map((q, i) => ({ ...q, yObs: (1e4 * yCalc[i]!) / top + 20 })) };
+  })();
+  it("has its row at the file's value, is in the calculated pattern and in both bundles", () => {
+    const p = loaded("made_up.instprm", TEXT, neutron);
+    expect(p.session.powderParams.find((r) => r.kind === "zeroShift")).toMatchObject({ value: 0.25, fixed: true });
+    // The report says the wavelength and Zero are the file's: they are.
+    expect(JSON.stringify(portOf(p).reportInput!())).toContain("The calibration (the wavelength and Zero) is the file's");
+    const at = (zero: number) => powderCurves(structure, p.session.pattern, p.session.powderParams.map((r) => (r.kind === "zeroShift" ? { ...r, value: zero } : r)), p.session.powderBindings, p.session.powderProfile).yCalc;
+    expect(at(0.25)).not.toEqual(at(0));
+    const bundle = (program: "gsas2" | "fullprof") => refinementBundle(program, structure, p.session.pattern, { name: "m", params: p.session.powderParams, bindings: p.session.powderBindings, instrument: p.instrument, rawInstrument: { name: "made_up.instprm", text: TEXT } });
+    expect(String(bundle("gsas2").find((e) => e.name === "m.instprm")!.data)).toMatch(/^Zero:0\.25$/m);
+  }, T);
+});
+
+describe("the bundle beside a file with a value that was not read", () => {
+  const inst = parseInstrumentFile(SEMICOLON_TOF_INSTPRM).banks[0]!.parameters;
+  const spec = buildPowderSpec(structure, tof, inst, true, 1);
+  const files = (program: "gsas2" | "fullprof", text: string) => refinementBundle(program, structure, tof, { name: "m", params: spec.params, bindings: spec.bindings, instrument: inst, rawInstrument: { name: "made_up.instprm", text } });
+  const plain = SEMICOLON_TOF_INSTPRM.replace(/;/g, "\n");
+  it("takes no superseded angle: the last 2-theta is the one, readable or not", () => {
+    const pcr = (text: string): string => String(files("fullprof", text).find((e) => e.name.endsWith(".pcr"))!.data);
+    const none = pcr(plain.replace("2-theta:90.0\n", ""));
+    expect(pcr(plain.replace("2-theta:90.0", "2-theta:70\n2-theta:7D1"))).toBe(none);
+    expect(pcr(plain.replace("2-theta:90.0", "2-theta:70"))).not.toBe(none);
+    expect(pcr(plain.replace("2-theta:90.0", "2-theta:60\n2-theta:70"))).toBe(pcr(plain.replace("2-theta:90.0", "2-theta:70")));
+  }, T);
+  it("the .instprm holds no such value, however its line is written", () => {
+    for (const line of ["sig-1:3D1", "sig-1=3D1", "sig-1 3D1", "sig-1", "Bank:1D0"]) {
+      const out = String(files("gsas2", `${plain}${line}\n`).find((e) => e.name === "m.instprm")!.data);
+      expect(out, line).not.toMatch(/D1|D0/);
+      expect(out.split("\n").filter((l) => l !== "" && !/^(#.*|[^:=\s]+:.+)$/.test(l)), line).toEqual([]);
+    }
   }, T);
 });
 
