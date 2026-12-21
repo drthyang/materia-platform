@@ -22,6 +22,8 @@ export interface StatisticsRow {
   readonly l: number;
   readonly intensity: number;
   readonly sigma: number;
+  /** The batch it was measured in: equivalents merge within one. */
+  readonly batch?: number;
 }
 
 export interface FriedelCoverage {
@@ -46,6 +48,8 @@ export interface AbsenceViolation {
   readonly iOverSigma: number;
   /** I over the mean intensity of the allowed reflections at its resolution: how weak it is, as a fraction. */
   readonly ofAllowed?: number;
+  /** Its batch, in a measurement of two or more. */
+  readonly batch?: number;
 }
 
 export interface IntensityStatistics {
@@ -135,14 +139,14 @@ export function reflectionStatistics(rows: readonly StatisticsRow[], cell: UnitC
     fraction: acentric > 0 && !centrosymmetric ? withMate / acentric : 0,
   };
 
-  // Merged in the Laue class: absences and intensity statistics read unique reflections.
-  const merged = mergeEquivalents(rows.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.intensity, sigma: r.sigma })), sg.operations).reflections;
+  // Merged in the Laue class, within a batch: absences and intensity statistics read unique reflections.
+  const merged = mergeEquivalents(rows, sg.operations).reflections;
   let measured = 0;
   const allowed: { d: number; i: number; eps: number }[] = [];
   const forbidden: { m: (typeof merged)[number]; d: number }[] = [];
   // The absences counted as SHELXL counts them: in an acentric group, a forbidden reflection and its Friedel mate apart.
   const absent = rows.filter((r) => isReflectionAbsent(sg.operations, r.h, r.k, r.l) && !(r.h === 0 && r.k === 0 && r.l === 0));
-  for (const m of mergeEquivalents(absent.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.intensity, sigma: r.sigma })), sg.operations, { friedel: centrosymmetric }).reflections) {
+  for (const m of mergeEquivalents(absent, sg.operations, { friedel: centrosymmetric }).reflections) {
     measured++;
     if (m.sigma > 0 && m.intensity / m.sigma >= 3) forbidden.push({ m, d: dSpacing(cell, m.h, m.k, m.l) });
   }
@@ -175,7 +179,7 @@ export function reflectionStatistics(rows: readonly StatisticsRow[], cell: UnitC
   const allowedMeanAt = (d: number): number | undefined => (shellMeans.find((sh) => d >= sh.dLow) ?? shellMeans.at(-1))?.mean;
   const violated: AbsenceViolation[] = forbidden.map(({ m, d }) => {
     const ref = allowedMeanAt(d);
-    return { h: m.h, k: m.k, l: m.l, d, iOverSigma: m.intensity / m.sigma, ...(ref && ref > 0 ? { ofAllowed: m.intensity / ref } : {}) };
+    return { h: m.h, k: m.k, l: m.l, d, iOverSigma: m.intensity / m.sigma, ...(ref && ref > 0 ? { ofAllowed: m.intensity / ref } : {}), ...(m.batch !== undefined ? { batch: m.batch } : {}) };
   }).sort((a, b) => b.iOverSigma - a.iOverSigma);
 
   const meanAbs = n > 0 ? sumAbs / n : NaN;

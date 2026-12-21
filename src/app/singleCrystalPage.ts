@@ -15,7 +15,7 @@
 import type { SingleCrystalWorkspace } from "@/core/project/types";
 import { restoreMomentBindings, restoreSingleCrystalParameters, singleCrystalWorkspaceFrom, type ModulatedInputs } from "@/app/projectIo";
 import type { AtomSite, DistanceRestraint, RidingRule, StructureModel } from "@/core/crystal/types";
-import { isInversion, type ExtinctionModel, type OmittedMeasurement, type Radiation, type ResolutionRange, type ShelxWeighting, type SingleCrystalDataset, type TwinLaw } from "@/core/diffraction/types";
+import { isInversion, keepsBatchesApart, type ExtinctionModel, type OmittedMeasurement, type Radiation, type ResolutionRange, type ShelxWeighting, type SingleCrystalDataset, type TwinLaw } from "@/core/diffraction/types";
 import type { ReflectionObsCalc } from "@/core/workflow/obsCalc";
 import { isMagneticModelParameterKind, type ParameterBinding, type RefinementOptions, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
 import type { ComputeClient } from "@/workers/computeClient";
@@ -357,8 +357,9 @@ class View implements SingleCrystalPageView {
     const { merged, dataset } = this.m;
     const source = merged ? dataset : this.activeDataset;
     const ops = this.structure.spaceGroup.operations;
+    const apart = keepsBatchesApart(dataset);
     return this.memo("merge", [source, ops], () =>
-      measurementMerge(source.reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0 })), ops),
+      measurementMerge(source.reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0, ...(apart && r.batch !== undefined ? { batch: r.batch } : {}) })), ops),
     );
   }
 
@@ -581,9 +582,10 @@ export function withRestraints(m: SingleCrystalPageModel, next: readonly Distanc
 }
 
 /**
- * The merged equivalents (SHELXL's MERG 2) or every measurement. The
- * reflections change, so the batch rows follow them, the omissions (which
- * named the other set's reflections) are cleared, and so is the last fit.
+ * The merged equivalents (SHELXL's MERG 2, within a batch) or every
+ * measurement. The rows keep their values and states, a batch's scale too; the
+ * omissions (which named the other set's reflections) are cleared, and so is
+ * the last fit.
  */
 export function withMerged(m: SingleCrystalPageModel, on: boolean): SingleCrystalPageModel {
   if (on === m.merged) return m;

@@ -22,6 +22,11 @@
  *   R_sigma = Σ σ(Ī) / Σ Ī                              (all merged reflections)
  * Reference: Blessing, Acta Cryst. A51 (1995) 33; SHELX manual (R_int/R_sigma);
  * International Tables C §5 (Laue classes and equivalent reflections).
+ *
+ * Batches. A measurement in several batches (SHELX's batch numbers) has a scale
+ * for each, which the refinement finds: equivalents merge only within a batch
+ * (the owner's decision, 2026-12-21), and every figure above compares
+ * measurements of one batch.
  */
 
 import type { SymmetryOperation } from "@/core/crystal/types";
@@ -37,7 +42,7 @@ export interface Reflection2 {
   readonly intensity: number;
   /** Standard uncertainty σ(I). */
   readonly sigma: number;
-  /** Optional batch/scan number (multi-scan scaling; carried through, not merged on). */
+  /** Optional batch/scan number: measurements of different batches do not merge. */
   readonly batch?: number;
 }
 
@@ -51,6 +56,8 @@ export interface MergeStatistics {
   readonly observations: number;
   /** Number of unique reflections after merging. */
   readonly unique: number;
+  /** The batches kept apart, when there are two or more: `unique` then counts a reflection once in each, and nothing compares two of them. */
+  readonly batches?: number;
   /** Mean redundancy = observations / unique. */
   readonly redundancy: number;
   /** R_int over groups with ≥2 members (0 when none). */
@@ -143,6 +150,16 @@ export function isCentrosymmetric(operations: readonly SymmetryOperation[]): boo
   return operations.some((op) => op.rotation.every((row, i) => row.every((v, j) => Math.round(v) === (i === j ? -1 : 0))));
 }
 
+/**
+ * What keeps the batches of a measurement apart in a grouping key: "" for each
+ * reflection when there are fewer than two, else its batch. Reflections without
+ * a number beside others with one are a batch of their own.
+ */
+export function batchKeyOf(reflections: readonly { readonly batch?: number | undefined }[]): (r: { readonly batch?: number | undefined }) => string {
+  const several = new Set(reflections.map((r) => r.batch)).size > 1;
+  return several ? (r) => `|${r.batch ?? ""}` : () => "";
+}
+
 export interface MergeOptions {
   /** Merge Friedel opposites too (the Laue group, the default); false keeps them apart (the point group). */
   readonly friedel?: boolean;
@@ -150,8 +167,9 @@ export interface MergeOptions {
 
 /**
  * Merge symmetry-equivalent reflections under the Laue group of `operations`
- * (or, with `friedel: false`, its point group). Returns the unique set (at
- * canonical representatives) plus R_int / R_sigma / redundancy statistics.
+ * (or, with `friedel: false`, its point group), within a batch. Returns the
+ * unique set (at canonical representatives, each with its batch when there are
+ * two or more) plus R_int / R_sigma / redundancy statistics.
  * Reflections with non-positive σ get unit weight so a missing error does not
  * divide by zero.
  */
@@ -161,9 +179,13 @@ export function mergeEquivalents(
   options: MergeOptions = {},
 ): MergeResult {
   const rotations = options.friedel === false ? pointGroupRotations(operations) : laueRotations(operations);
+  const batchKey = batchKeyOf(reflections);
+  const batches = new Set<string>();
   const groups = new Map<string, Reflection2[]>();
   for (const r of reflections) {
-    const key = canonicalKey(rotations, r.h, r.k, r.l);
+    const batch = batchKey(r);
+    if (batch) batches.add(batch);
+    const key = canonicalKey(rotations, r.h, r.k, r.l) + batch;
     const g = groups.get(key);
     if (g) g.push(r);
     else groups.set(key, [r]);
@@ -176,7 +198,8 @@ export function mergeEquivalents(
   let rSigDen = 0;
 
   for (const [key, members] of groups) {
-    const [ch, ck, cl] = key.split(",").map(Number) as [number, number, number];
+    const [ch, ck, cl] = key.split("|")[0]!.split(",").map(Number) as [number, number, number];
+    const batch = batches.size > 0 ? members[0]!.batch : undefined;
     let sumW = 0;
     let sumWI = 0;
     for (const m of members) {
@@ -202,13 +225,13 @@ export function mergeEquivalents(
       }
     }
     const sigma = Math.max(sigmaProp, scatter);
-    merged.push({ h: ch, k: ck, l: cl, intensity: mean, sigma, redundancy: members.length });
+    merged.push({ h: ch, k: ck, l: cl, intensity: mean, sigma, redundancy: members.length, ...(batch !== undefined ? { batch } : {}) });
     rSigNum += sigma;
     rSigDen += Math.abs(mean);
   }
 
-  // Deterministic order: descending intensity, then indices.
-  merged.sort((a, b) => b.intensity - a.intensity || b.h - a.h || b.k - a.k || b.l - a.l);
+  // Deterministic order: descending intensity, then indices, then batch.
+  merged.sort((a, b) => b.intensity - a.intensity || b.h - a.h || b.k - a.k || b.l - a.l || (a.batch ?? 0) - (b.batch ?? 0));
 
   return {
     reflections: merged,
@@ -218,6 +241,7 @@ export function mergeEquivalents(
       redundancy: merged.length > 0 ? reflections.length / merged.length : 0,
       rInt: rIntDen > 0 ? rIntNum / rIntDen : 0,
       rSigma: rSigDen > 0 ? rSigNum / rSigDen : 0,
+      ...(batches.size > 0 ? { batches: batches.size } : {}),
     },
   };
 }

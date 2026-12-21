@@ -453,8 +453,12 @@ release fixes bugs.
   - A record `0 0 0` with nothing after it ends the data; it was skipped and
     what followed was read. An HKLF 5 satellite file is refused where the
     structure's `.ins` says HKLF 5, as the main file is.
-  - Merging the equivalents, and writing a FullProf `.int`, say that the batches
-    are lost.
+  - Equivalents merge within a batch only, each reflection keeps its batch, and
+    the batch scales stay in the fit with their values. Merged across batches,
+    100 and 140 became 120 before the scale of one against the other was known.
+    R_int, the redundancy and the unique count compare measurements of one batch,
+    and the page says so.
+  - Writing a FullProf `.int` says that the batches are lost.
 - **A data file that is not loaded says why in the notice bar, and leaves the
   page as it was.** The reason was in the browser's console only, and a powder
   file that could not be read threw away the single-crystal or PDF data on the

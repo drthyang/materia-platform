@@ -1,0 +1,87 @@
+# Equivalents merge only within a batch
+
+2026-12-21 · follows #271. The owner's decision: "Keep batches separate."
+
+## What was wrong
+
+A SHELX file in batches has a scale for each. Merging averaged across them before
+those scales were known: 100 in batch 1 and 140 in batch 2 became 120. The batch
+rows left the fit, and came back at 1, held, when every measurement was fitted
+again.
+
+An invented crystal, 30 noisy sets: batch 2 is 1.4 times batch 1 and has the low
+angles alone. Mean (scatter over the sets), merged, the scales and B's refined:
+
+| | Truth | Before | Now |
+| --- | --- | --- | --- |
+| overall scale | 30 | 30.19(14) | 29.99(9) |
+| batch 2 scale | 1.4 | no row | 1.400(5) |
+| B(Mn) | 0.4 | 0.426(21) | 0.399(16) |
+| B(O) | 0.7 | 0.724(22) | 0.697(15) |
+| GooF | | 0.99, which looks good | 0.92 |
+| reflections fitted | | 237 | 276 |
+| batch 2 scale after merging and unmerging | 1.4 | 1, held | 1.400(5), free |
+| R_int | | 6.3 % | 1.2 % |
+
+A merged σ is the larger of the propagated one and the pair's spread, so a merged
+set's GooF is a little under 1 with one batch too.
+
+## Where equivalents are merged or paired
+
+One rule, in `mergeEquivalents` and `batchKeyOf` (`core/diffraction/merge.ts`).
+
+| Place | Now |
+| --- | --- |
+| The page's merge, and the fit on it (`mergedDataset`) | within a batch; each reflection keeps its batch |
+| R_int, R_σ, redundancy, the unique count: page, Validation tab, report, `get_state`, `reflection_statistics` | within a batch, and said so |
+| Each resolution shell's R_int | within a batch |
+| Parsons' quotients (the Flack x) and the model's Bijvoet spread | both sides of a pair in one batch |
+| The absences and ⟨\|E² − 1\|⟩ | merged within a batch; a reflection in two counts in each |
+| Yeates' H-test for twin laws | pairs of one batch |
+| A merged reflection's outlier against the measurements behind it | those of its batch |
+| The `.int`, GSAS-II and FullProf exports of a merged set | the merged reflections; the batch numbers are not in those formats, as each already says (#271) |
+| The supercell panel | takes the page's set, merged or not, with its batches; its satellites were never merged as equivalents |
+| `mergeToMagneticSupercell` (panel, MCP) | puts two files together and averages nothing: unchanged |
+| A reflection against its equivalents (`reflection_equivalents`, the outliers' reading) | compares, does not merge: unchanged |
+
+- **A twin law** plays no part in what merges, as before.
+- **Reflections with no number beside others with one** (projects saved before #271)
+  are a batch of their own.
+- **Time of flight** is unchanged. Its runs come from the data reduction on one
+  scale, are never merged for the fit, and their R_int compares them.
+
+## What a user will notice
+
+- Merging and unmerging (the Agent's `merge_equivalents`; the page has no button for
+  it) keep the batch scales, their values and whether they are free.
+- Under the statistics, for a file in batches: "R_int, the redundancy and the unique
+  count are of equivalents measured in the same batch (batches 1 and 2).
+  Measurements in different batches are not compared: their scales can differ."
+- **Where every equivalent is in a run of its own**, nothing merges and there is no
+  R_int: the page, the Agent and the report say so. That holds too for a file whose
+  runs the data reduction has already put on one scale.
+
+## Evidence
+
+- `src/app/mergeWithinBatch.test.ts` (14 tests; 11 fail before the change): the two
+  cases of the reviews, the switch, a saved project, Friedel mates, a twin law, the
+  scale and B's from 30 noisy merged sets (rms pull 0.7 to 1.35), the supercell
+  panel, each statistic, and the words.
+- **Files with one batch or none are bit for bit as before**: 120 pages (centric and
+  not, merged and not, twinned, fitted), each with its rows, merge, comparison,
+  report and the Agent's readings; and 8 of time of flight with three runs.
+- In the app: a merged project of two batches opens with batch 2 at 1.4031, free, and
+  refines to 1.4032 ± 0.0039; R_int 1.26 %.
+- Changed expectations: two tests of `hklBatches.test.ts` that recorded the old merge
+  (one now expects the batches kept; the other, of the old warning, is gone), the data
+  of one in `scTools.test.ts`, whose three equivalents were each in a batch of its
+  own, and the two snapshots of the Agent's text.
+
+## Not done
+
+- Merging across batches once their scales are refined.
+
+## Checks
+
+`npm run lint` and `npm run build` are clean. `npm test`: 524 files passed, 42
+skipped; 5101 tests passed, 404 skipped; 0 failed.

@@ -53,6 +53,10 @@ Both paths then apply parameters with
 - `mergeEquivalents` keeps one reflection per class: the 1/σ²-weighted mean, with
   σ the larger of the propagated error and the sample scatter
   ([merge.ts](../src/core/diffraction/merge.ts)).
+- A SHELX file in batches has a scale for each, which the fit finds: equivalents
+  merge within a batch only, and R_int, the redundancy and the unique count compare
+  measurements of one batch. A time-of-flight file's runs come on one scale and are
+  compared together.
 - R_int = Σ|Iᵢ − Ī| / Σ|Iᵢ| over classes of two or more, R_sigma = Σσ(Ī) / ΣĪ,
   and redundancy. The page reports them from the measurement as loaded, and
   refines it unmerged, or merged as SHELXL's MERG 2 (`merge_equivalents`, the
