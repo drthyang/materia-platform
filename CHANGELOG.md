@@ -444,6 +444,12 @@ release fixes bugs.
 
 ### Fixed
 
+- **Back works again through a project an earlier version saved.** Opening a step
+  brings its tied rows to their ties' values, and Back took that for an edit: it
+  returned to the same step and added one nobody made, each time. The page is
+  now compared with the step as it opens, on all three pages. The saved file is
+  not rewritten, and a change made after opening is still kept as a step.
+
 - **Single crystal with a magnetic model: R1, wR2, GooF and the σ filter read
   the nuclear and magnetic intensity together.** They read the nuclear part
   alone, beside a plot and a fit of the total: a true model with noise of σ

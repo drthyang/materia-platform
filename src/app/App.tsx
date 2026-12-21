@@ -18,10 +18,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { APP_VERSION } from "@/app/constants";
 import type { StructureModel } from "@/core/crystal/types";
 import { TECHNIQUE_LABEL, type PdfWorkspace, type ProjectFile, type SingleCrystalWorkspace, type Workspace } from "@/core/project/types";
-import { looksLikeProjectFile, parseProject, projectFileName, restoreHistoryStep, serializeProject } from "@/core/project/io";
+import { looksLikeProjectFile, parseProject, projectFileName, serializeProject } from "@/core/project/io";
 import { moveTo, recordStep, redoTarget, renameStep, undoTarget, type ProjectHistory, type Snapshot, type StepActor, type StepKind } from "@/core/project/history";
 import { clearAutosave, readAutosave, writeAutosave, type AutosaveEntry } from "@/app/autosave";
 import { recordOnLatest, type HistoryBinding } from "@/app/historyBinding";
+import { isCurrentStep, openStep } from "@/app/openedStep";
 import { defaultProjectTitle, projectFileFor, sessionFromPowderWorkspace, type PowderViewState } from "@/app/projectIo";
 import { reopenedWorkspace } from "@/app/pdfModeBasis";
 import { downloadText } from "@/app/download";
@@ -329,11 +330,13 @@ export function App(): JSX.Element {
 
   /**
    * Record the live state now — before a refinement, before going back, before
-   * saving — so no change is ever lost. A no-op when nothing changed.
+   * saving — so no change is ever lost. A no-op when nothing changed, and what
+   * opening the step corrected is no change (openedStep.ts).
    */
   function recordNow(kind: StepKind, label?: string): ProjectHistory | null {
     const snap = liveSnapshot();
     if (!snap) return historyRef.current;
+    if (historyRef.current && isCurrentStep(historyRef.current, snap)) return historyRef.current;
     return recordOnLatest(historyRef, setHistory, { ...snap, kind, ...(label ? { label } : {}), ...(stepActor.current ? { actor: stepActor.current } : {}) });
   }
 
@@ -415,12 +418,7 @@ export function App(): JSX.Element {
     let snap: Snapshot;
     let reopenNote: string | null;
     try {
-      snap = restoreHistoryStep(history, id);
-      // A step's structures are read as a project's are (snapProjectStructures); the open said which sites moved.
-      snap = { ...snap, structures: snapProjectStructures(snap.structures, snap.workspace).structures };
-      const reopened = reopenedWorkspace(snap.structures, snap.workspace);
-      snap = { ...snap, workspace: reopened.workspace };
-      reopenNote = reopened.note;
+      ({ snapshot: snap, note: reopenNote } = openStep(history, id));
     } catch (e) {
       setNotice(`Could not go back to that step — ${e instanceof Error ? e.message : String(e)}`);
       return;
@@ -436,7 +434,7 @@ export function App(): JSX.Element {
   function stepBack(): void {
     if (!history) return;
     const snap = liveSnapshot();
-    const dirty = snap !== null && recordStep(history, { ...snap, kind: "edit" }) !== history;
+    const dirty = snap !== null && recordStep(history, { ...snap, kind: "edit" }) !== history && !isCurrentStep(history, snap);
     const target = dirty ? history.current : undoTarget(history);
     if (target) goToStep(target);
   }
