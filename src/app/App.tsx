@@ -984,6 +984,32 @@ export function App(): JSX.Element {
 
   // Unified, auto-detecting data loader: the resolver classifies the file
   // (powder vs single-crystal) and, for powder, its x-unit, then dispatches.
+  /** Why a data file was not loaded: on the page, until it is dismissed or another is. */
+  function sayNotLoaded(what: string, e: unknown): void {
+    const text = `${what}: ${e instanceof Error ? e.message : String(e)}`;
+    setMessage(text);
+    setNotice(text);
+  }
+
+  /**
+   * A data file has been read and is going on the page: why an earlier one was
+   * not goes. Called once nothing can refuse the file any more, as every other
+   * change to the page is, so that a refused file leaves the page as it was.
+   */
+  function dataAccepted(): void {
+    setNotice((n) => (n?.startsWith(DATA_NOT_LOADED) || n?.startsWith(MAGNETIC_DATA_NOT_LOADED) ? null : n));
+    setRadiationNotice(null);
+    // Any data load is the user's own content — no longer the pristine demo.
+    setDemoActive(false);
+  }
+
+  /** Powder data has been read: the page leaves the single-crystal or PDF mode. */
+  function powderAccepted(): void {
+    dataAccepted();
+    setScNuclearDataset(null);
+    setPdfDataset(null);
+  }
+
   function onLoadData(file: File, pdfRadiation?: PdfScatteringType): void {
     file.text().then((text) => {
       try {
@@ -992,9 +1018,6 @@ export function App(): JSX.Element {
           openProjectText(text, file.name);
           return;
         }
-        setRadiationNotice(null);
-        // Any data load is the user's own content — no longer the pristine demo.
-        setDemoActive(false);
         // FullProf's ILL `.dat` templates share the extension but differ in
         // header — route each to its own reader before the generic detector.
         if (looksLikeInstrm6(text)) {
@@ -1014,6 +1037,7 @@ export function App(): JSX.Element {
             ? fgrToPattern(parseFgr(text), { id: `${structure.id}-pdf`, filename: file.name })
             : parsePdfData(text, { id: `${structure.id}-pdf`, filename: file.name, ...(pdfRadiation ? { scatteringType: pdfRadiation } : {}) });
           if (parsed.points.length < 3) throw new Error("fewer than 3 usable G(r) rows");
+          dataAccepted();
           setScNuclearDataset(null);
           setPdfDataset(parsed);
           if (parsed.radiationAssumed) {
@@ -1048,6 +1072,7 @@ export function App(): JSX.Element {
           }
           const loaded = loadReflectionDataset(text, structure, `${structure.id}-hkl`, file.name, structureFile ? { wavelength: structureFile.wavelength, ...(structureFile.hklf !== undefined ? { hklf: structureFile.hklf } : {}) } : {});
           if (loaded.kept < 1) throw new Error("no usable reflections in the file");
+          dataAccepted();
           setPdfDataset(null);
           setScNuclearDataset(loaded.dataset);
           setDetection(null);
@@ -1059,12 +1084,11 @@ export function App(): JSX.Element {
           );
           return;
         }
-        setScNuclearDataset(null); // powder data → leave single-crystal mode
-        setPdfDataset(null); // …and PDF mode
         applyPowder(text, file.name, fmt, tag);
+        powderAccepted();
         setDetection(fmt);
       } catch (e) {
-        setMessage(`Data load failed: ${e instanceof Error ? e.message : String(e)}`);
+        sayNotLoaded(DATA_NOT_LOADED, e);
       }
     });
   }
@@ -1076,8 +1100,9 @@ export function App(): JSX.Element {
     if (!scDataset) { setMessage("Load the nuclear reflections first, then add the magnetic file."); return; }
     file.text().then((text) => {
       try {
-        const loaded = loadReflectionDataset(text, structure, `${structure.id}-mag-hkl`, file.name, { role: "magnetic" });
+        const loaded = loadReflectionDataset(text, structure, `${structure.id}-mag-hkl`, file.name, { role: "magnetic", ...(structureFile?.hklf !== undefined ? { hklf: structureFile.hklf } : {}) });
         if (loaded.kept < 1) throw new Error("no usable reflections in the magnetic file");
+        dataAccepted();
         setScMagneticDataset(loaded.dataset);
         requestStep("load", `Loaded magnetic ${file.name}`);
         setMessage(
@@ -1085,7 +1110,7 @@ export function App(): JSX.Element {
           `${describeDrops(loaded)}. Joint nuclear + magnetic co-refinement ready.`,
         );
       } catch (e) {
-        setMessage(`Magnetic data load failed: ${e instanceof Error ? e.message : String(e)}`);
+        sayNotLoaded(MAGNETIC_DATA_NOT_LOADED, e);
       }
     });
   }
@@ -1098,7 +1123,6 @@ export function App(): JSX.Element {
   // from the file header (or the loaded CW instrument, which then supplies the
   // Caglioti widths when its .irf is loaded).
   function applyInstrm6Powder(text: string, filename: string): void {
-    setDetection(null); // this reader knows the format from the header itself
     const cw = instrumentLoaded && instrument.kind === "constantWavelength" ? instrument : null;
     const parsed = parseFullProfInstrm6(text, {
       id: `${structure.id}-powder`, name: filename,
@@ -1106,10 +1130,10 @@ export function App(): JSX.Element {
       ...(cw ? { wavelength: cw.wavelength } : {}),
     });
     if (parsed.points.length < 3) throw new Error("fewer than 3 usable data rows");
-    setScNuclearDataset(null);
-    setPdfDataset(null);
     const wavelength = parsed.wavelength ?? cw?.wavelength ?? 2.5;
     const next = withPattern(page, parsed, { name: filename, text });
+    powderAccepted();
+    setDetection(null); // this reader knows the format from the header itself
     setPage(next);
     const last = parsed.points[parsed.points.length - 1]!;
     setMessage(`Loaded FullProf INSTRM=6 powder “${filename}” · ${parsed.points.length} pts · 2θ ${parsed.points[0]!.x.toFixed(2)}–${last.x.toFixed(2)}° · neutron λ=${wavelength} Å${carriedNote(structureCarried(next.session))}.`);
@@ -1117,14 +1141,13 @@ export function App(): JSX.Element {
   }
 
   function applyIllPowder(text: string, filename: string): void {
-    setDetection(null); // this reader knows the format from the header itself
     const cw = instrumentLoaded && instrument.kind === "constantWavelength" ? instrument : null;
     const wavelength = cw?.wavelength ?? 2.52; // D1B graphite λ
     const parsed = parseIllD1b(text, { id: `${structure.id}-powder`, name: filename, radiation: { kind: "neutron", wavelength }, wavelength });
     if (parsed.points.length < 3) throw new Error("fewer than 3 usable data rows");
-    setScNuclearDataset(null);
-    setPdfDataset(null);
     const next = withPattern(page, parsed, { name: filename, text });
+    powderAccepted();
+    setDetection(null); // this reader knows the format from the header itself
     setPage(next);
     const last = parsed.points[parsed.points.length - 1]!;
     setMessage(
@@ -1150,11 +1173,9 @@ export function App(): JSX.Element {
       instrument: instrumentLoaded ? instrument : undefined,
       override: { xUnit },
     });
-    setDemoActive(false);
-    setScNuclearDataset(null);
-    setPdfDataset(null);
     // The file is read again as it was read: a project saved before GSAS-II's reading of TOF abscissae keeps its own.
     applyPowder(raw.text, raw.name, fmt, `[${fmt.source}/${fmt.confidence}]`, raw.bank, null, tofAbscissaeOf(raw));
+    powderAccepted();
     setDetection(fmt);
   }
 
@@ -1174,9 +1195,9 @@ export function App(): JSX.Element {
     if (!raw || raw.bank === bank) return;
     const fmt = detectDataFormat({ text: raw.text, filename: raw.name, instrument: instrumentLoaded ? instrument : undefined });
     if (fmt.dataType !== "powder") return;
-    setDemoActive(false);
     // Another bank of the file is read as the bank on the page was (parsers/tofBins.ts), so the kept cell fits it.
     applyPowder(raw.text, raw.name, fmt, `[${fmt.source}/${fmt.confidence}]`, bank, "chooser", tofAbscissaeOf(raw));
+    setDemoActive(false);
   }
 
   /**
@@ -1615,6 +1636,9 @@ const copyrightBar: React.CSSProperties = { display: "grid", gridTemplateColumns
 const footerCredits: React.CSSProperties = { display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "2px 8px" };
 const footerLink: React.CSSProperties = { color: theme.secondary, textDecoration: "none" };
 
+/** How the notice of a data file that was refused starts; the next data load clears it. */
+const DATA_NOT_LOADED = "Data load failed";
+const MAGNETIC_DATA_NOT_LOADED = "Magnetic data load failed";
 /** How the notice of an instrument file that was refused starts; the next one that loads clears it. */
 const INSTRUMENT_NOT_LOADED = "Instrument file not loaded —";
 
