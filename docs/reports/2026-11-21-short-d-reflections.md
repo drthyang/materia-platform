@@ -1,7 +1,13 @@
-# Reflections at short d: the 0.5 Å limit on time-of-flight data (DRAFT)
+# Reflections at short d: the 0.5 Å limit on time-of-flight data
 
-**Draft for the owner (THY-90). A study: no application code and no test
-expectation is changed. Not yet in the index.**
+> **Study (THY-90); the text below describes the state before the change it led
+> to.** The owner decided on 2026-11-26, and
+> [pull request 200](https://github.com/drthyang/materia-platform/pull/200) built
+> the decisions: [Reflections at short d follow the fit window](./2026-11-26-short-d-reflections.md)
+> says what was built. The NOMAD GaTa₄Se₈ 300 K file, which the text calls local,
+> has since been published in the repository, in
+> [`examples/gata4se8-nomad-300k/`](../../examples/gata4se8-nomad-300k/README.md)
+> (note of 2026-12-21).
 
 MATERIA's powder calculation draws no reflection below d = 0.5 Å on
 time-of-flight data. NOMAD banks record to about 0.25 Å, and a

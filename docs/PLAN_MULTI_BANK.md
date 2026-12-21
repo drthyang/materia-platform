@@ -1,8 +1,29 @@
-# Plan: Rietveld refinement over several banks (DRAFT)
+# Plan: Rietveld refinement over several banks (decided, not built)
 
 > **Status: all questions decided (section 0, 2026-11-26). Nothing here is built.** Linear
-> THY-89. Each numbered QUESTION is a choice for the owner; my recommendation
-> is given with it and all of them are collected in [section 13](#13-the-questions-collected).
+> THY-89. Each numbered QUESTION below is given with the recommendation made at
+> the time, and all of them are collected in [section 13](#13-the-questions-collected);
+> where a decision in section 0 differs, the decision holds.
+>
+> **Since this was written (note of 2026-12-21).** The text below is as written in
+> November 2026. Known changes since:
+>
+> - Nuclear reflections are no longer cut at d = 0.5 Å: the list follows the fit
+>   window ([pull request 200](https://github.com/drthyang/materia-platform/pull/200),
+>   [report](./reports/2026-11-26-short-d-reflections.md)). Magnetic satellites
+>   keep the 0.5 Å limit on time of flight.
+> - The MCP tools `parse_powder_data` and `parse_instrument` take a `bank`
+>   argument.
+> - The time-of-flight profile work (THY-88) that section 1 calls "in another
+>   branch" is in main ([report](./reports/2026-11-21-tof-profile-assignment.md)).
+> - The published NOMAD GaTa₄Se₈ 300 K file is in the repository
+>   ([`examples/gata4se8-nomad-300k/`](../examples/gata4se8-nomad-300k/README.md)),
+>   so the "never committed" part of Q23 no longer holds.
+> - The gap section 10 names in the GSAS-II bundle is closed for a refined
+>   time-of-flight profile: the bundle carries the instrument of the bank the fit
+>   used. Without a refined profile a multi-bank `.instprm` still goes in whole.
+>
+> The other decisions of 2026-11-26 stand.
 >
 > Numbers in this document are round and illustrative (a time-of-flight
 > instrument with five or six banks of about 3000 points each). No number comes
