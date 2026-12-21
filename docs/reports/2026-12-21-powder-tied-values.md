@@ -117,7 +117,7 @@ and U's, complements, two phases) in every iteration, value and esd.
   and esds count only the rows tied directly to the leader. The values are right
   for the parameters it holds, but it can stop beside the minimum with too small
   an esd: 0.435(30) for a B, where the same model with direct ties gives
-  0.461(36). In `docs/limitations.md`.
+  0.461(36). In `docs/LIMITATIONS.md`.
 
 ## Checks
 
