@@ -11,8 +11,6 @@
  */
 
 import { tofAbscissaeOf } from "@/parsers/tofBins";
-import { withTieValues } from "@/core/refinement/constraints";
-import { siteSumConstraints } from "@/core/workflow/structureRefinement";
 import type { StructureModel } from "@/core/crystal/types";
 import type { ParameterBinding, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { isMagneticModelParameterKind, isMomentParameterKind } from "@/core/refinement/types";
@@ -21,7 +19,7 @@ import { buildMagneticPowderProblem, magneticComponentCurve } from "@/core/workf
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { multiPhaseCurves } from "@/core/workflow/multiPhase";
 import { applyParameters } from "@/core/workflow/apply";
-import { isUserTie, withEqualTies, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { isUserTie, withCurrentTies, withEqualTies, type EqualTieUpdate } from "@/core/refinement/constraints";
 import { activeZeroAdpFixes, withFixRecorded, withZeroAdpProposal, zeroAdpFix, zeroAdpProposals, type ZeroAdpFix, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
 import type { PeakShape } from "@/core/diffraction/profile";
 import { evaluateBackground, interpAnchors, type BackgroundType } from "@/core/diffraction/background";
@@ -283,16 +281,14 @@ export function hasTensorAdp(structure: StructureModel): boolean {
   return structure.sites.some((site) => site.adp.kind === "anisotropic");
 }
 
-/** Tie parameters of one kind to one refined value, or release such ties (the rows come back fixed at their value). */
+/** Tie parameters of one kind to one refined value, or release such ties (the rows come back fixed at the value their tie gave). */
 export function withParameterTies(s: Session, update: EqualTieUpdate): Session {
-  return withZeroAdpPruned({ ...s, powderParams: withEqualTies(s.powderParams, update) });
+  return withZeroAdpPruned({ ...s, powderParams: withEqualTies(withCurrentTies(s.powderParams), update) });
 }
 
-/** One row edited in the parameter panel; a shared site's last occupancy follows the others. */
+/** One row edited in the parameter panel; the rows tied to it follow. */
 export function withParameter(s: Session, id: string, patch: Partial<RefinementParameter>): Session {
-  const rows = s.powderParams.map((p) => (p.id === id ? { ...p, ...patch } : p));
-  const followers = siteSumConstraints(rows).map((c) => c.follower);
-  return { ...s, powderParams: followers.length > 0 ? withTieValues(rows, new Set(followers)) : rows };
+  return { ...s, powderParams: withCurrentTies(s.powderParams.map((p) => (p.id === id ? { ...p, ...patch } : p))) };
 }
 
 /** Toggle tying position/ADP across shared (disordered) sites, or set the sites' totals (an empty set: every site full). */
@@ -381,16 +377,16 @@ export function withAnisotropicAdp(s: Session, on: boolean, instrument: Instrume
   };
 }
 
-/** Every parameter, or those named, back to its starting value (its esd dropped). */
+/** Every parameter, or those named, back to its starting value (its esd dropped); a tied row at what its tie gives then. */
 export function withReset(s: Session, ids?: readonly string[]): Session {
   const only = ids ? new Set(ids) : null;
   return {
     ...s,
-    powderParams: s.powderParams.map((p) => {
+    powderParams: withCurrentTies(s.powderParams.map((p) => {
       if (only && !only.has(p.id)) return p;
       const { esd: _esd, ...rest } = p;
       return { ...rest, value: p.initialValue };
-    }),
+    })),
   };
 }
 
@@ -410,7 +406,7 @@ export function zeroAdpOf(p: Pick<PowderPage, "session" | "result">): { proposal
 /** A B-at-0 option the user chose (the preferred one, 0, by default): its tie or held value on the row, and its record. Rule C has none to apply. */
 export function withZeroAdpApplied(s: Session, proposal: ZeroAdpProposal, option = 0, how: { readonly chosenBy?: "user" | "agent-auto"; readonly reason?: string } = {}): Session {
   const fix = zeroAdpFix(proposal, option, how);
-  return { ...s, powderParams: withZeroAdpProposal(s.powderParams, proposal, option), zeroAdpFixes: withFixRecorded(activeZeroAdpFixes(s.powderParams, s.zeroAdpFixes), fix) };
+  return { ...s, powderParams: withCurrentTies(withZeroAdpProposal(s.powderParams, proposal, option)), zeroAdpFixes: withFixRecorded(activeZeroAdpFixes(s.powderParams, s.zeroAdpFixes), fix) };
 }
 
 /** The B-at-0 records the rows still carry: one the user overrode (a tie released, the row freed or retyped) goes, so a later tie of their own is never claimed by the rule. */
@@ -831,10 +827,10 @@ export function restraintRequest(s: Session): { restraints?: ReturnType<typeof p
 
 const phaseListOf = (s: Session): { structure: StructureModel; id: string }[] => s.extraPhases.map((st) => ({ structure: st, id: st.id }));
 
-/** Every phase with the current parameter values applied, primary first; each phase's bindings routed by phase. */
+/** Every phase with the current parameter values applied, a tied row's as its tie gives it, primary first; each phase's bindings routed by phase. */
 export function refinedPhasesOf(s: Session): StructureModel[] {
   const values: Record<string, number> = {};
-  for (const p of s.powderParams) values[p.id] = p.value;
+  for (const p of withCurrentTies(s.powderParams)) values[p.id] = p.value;
   const multi = s.extraPhases.length > 0;
   return [s.structure, ...s.extraPhases].map((ph) => applyParameters(ph, multi ? s.powderBindings.filter((b) => b.targetId === ph.id) : s.powderBindings, values).model);
 }
@@ -1262,7 +1258,7 @@ export function withMomentRoundRows(s: Session, held: Readonly<Record<string, nu
   return {
     ...s,
     ...(remodelled ? { magnetic: { ...s.magnetic!, moments: shown!.magnetic.moments } } : {}),
-    powderParams: moved ? s.powderParams.map((p) => (value(p) !== p.value ? { ...p, value: value(p) } : p)) : s.powderParams,
+    powderParams: moved ? withCurrentTies(s.powderParams.map((p) => (value(p) !== p.value ? { ...p, value: value(p) } : p))) : s.powderParams,
   };
 }
 

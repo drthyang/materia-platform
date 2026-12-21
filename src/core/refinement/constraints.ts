@@ -249,6 +249,22 @@ export function withTieValues(params: readonly RefinementParameter[], ids: Reado
   });
 }
 
+/**
+ * The rows with every tied one at the value its tie gives now: what the fit and
+ * the calculated curve take. A page applies it wherever a row's value changes
+ * by hand (an edit, a reset), so that what else reads the rows (the structure
+ * shown and exported, the Agent, the saved project, a released tie) has the same
+ * model. Rows whose ties cannot be worked out come
+ * back as they are: the refinement reports those.
+ */
+export function withCurrentTies(params: readonly RefinementParameter[]): RefinementParameter[] {
+  try {
+    return withTieValues(params, new Set(params.filter((p) => p.expression).map((p) => p.id)));
+  } catch {
+    return [...params];
+  }
+}
+
 const equalGroups = (update: EqualTieUpdate): (readonly string[])[] => [...(update.equal ? [update.equal] : []), ...(update.groups ?? [])];
 
 /**
