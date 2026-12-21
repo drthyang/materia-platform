@@ -260,6 +260,8 @@ export interface MagneticFit {
    * (docs/reports/2026-10-19-magnetic-step.md).
    */
   readonly nestedStarts?: boolean;
+  /** What to know of the reflections it fits, shown beside Refine moments; null when it fits what the refinement does. */
+  readonly note?: string | null;
   /** This fit runs as rounds when asked (FitOptions.rounds): the powder page's. The panel then says what the rounds do. */
   readonly alternates?: boolean;
 }

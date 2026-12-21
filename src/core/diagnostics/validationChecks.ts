@@ -212,7 +212,9 @@ export function powderChecks(input: PowderCheckInput): ValidationVerdict {
 
 export interface SingleCrystalCheckInput {
   readonly validation: ScValidation;
-  /** GooF of the current parameters over all reflections. */
+  /** The refinement has a weighting scheme, by which the GooF beside this one is: the check then names its own weights, 1/σ². */
+  readonly schemeInUse?: boolean;
+  /** GooF of the current parameters over all reflections, weighted by 1/σ². */
   readonly goof: number;
   readonly result: RefinementResult | null;
   readonly parameters: readonly RefinementParameter[];
@@ -221,7 +223,7 @@ export interface SingleCrystalCheckInput {
   /** X-ray data (the Flack parameter matters for a non-centrosymmetric group). */
   readonly xray?: boolean;
   /** Reflections left out by the σ filter (SHELX OMIT-style), when it is on. */
-  readonly omitted?: { readonly count: number; readonly cutoff: number } | undefined;
+  readonly omitted?: { readonly count: number; readonly rule: string } | undefined;
 }
 
 /** The single-crystal verdict, most important first. */
@@ -235,13 +237,13 @@ export function singleCrystalChecks(input: SingleCrystalCheckInput): ValidationV
   if (input.omitted && input.omitted.count > 0) {
     checks.push({
       id: "omitted", status: "note",
-      title: `${input.omitted.count} reflection${input.omitted.count === 1 ? "" : "s"} omitted (|Δ|/σ > ${input.omitted.cutoff})`,
+      title: `${input.omitted.count} reflection${input.omitted.count === 1 ? "" : "s"} omitted (${input.omitted.rule})`,
       detail: "the checks here exclude them; omit only genuine outliers (beamstop, overlap) — a systematic error such as extinction should be modelled, not filtered",
     });
   }
   // With extinction, say how much of the GooF the strong reflections carry.
   const drivenByStrong = ext.suspected && v.goofWithoutStrongest !== undefined && goof - v.goofWithoutStrongest > 0.1;
-  checks.push(gofCheck(goof, "GooF", GOOF_SINGLE_CRYSTAL_BANDS, drivenByStrong ? `driven by the strongest reflections — ${fmt(v.goofWithoutStrongest!)} without them` : undefined));
+  checks.push(gofCheck(goof, input.schemeInUse ? "GooF (weights 1/σ²)" : "GooF", GOOF_SINGLE_CRYSTAL_BANDS, drivenByStrong ? `driven by the strongest reflections — ${fmt(v.goofWithoutStrongest!)} without them` : undefined));
   checks.push(convergenceCheck(result, parameters));
 
   const need = v.centrosymmetric ? 10 : 8;

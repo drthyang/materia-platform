@@ -61,8 +61,10 @@ export interface SingleCrystalValidationProps {
   readonly onSelect: (sel: Selection | null) => void;
   /** The σ-reject control, shown in the Outliers panel where it acts. */
   readonly outlierFilter?: ReactNode;
+  /** The refinement has a weighting scheme: the header's GooF is by it, the verdict's by 1/σ². */
+  readonly schemeInUse?: boolean;
   /** Reflections currently omitted by that control, flagged in the strip. */
-  readonly omitted?: { readonly count: number; readonly cutoff: number } | undefined;
+  readonly omitted?: { readonly count: number; readonly rule: string } | undefined;
 }
 
 const pct = (v: number, digits = 2): string => (Number.isFinite(v) ? `${(100 * v).toFixed(digits)}%` : "—");
@@ -88,8 +90,8 @@ export function SingleCrystalValidationView(props: SingleCrystalValidationProps)
     [rows, cell, spaceGroup, nParams],
   );
   const verdict = useMemo(
-    () => singleCrystalChecks({ validation, goof: ag.goof, result, parameters, nonPositiveDefinite: props.nonPositiveDefinite, xray: props.xray, omitted: props.omitted }),
-    [validation, ag.goof, result, parameters, props.nonPositiveDefinite, props.xray, props.omitted],
+    () => singleCrystalChecks({ validation, goof: ag.goof, result, parameters, nonPositiveDefinite: props.nonPositiveDefinite, xray: props.xray, omitted: props.omitted, schemeInUse: props.schemeInUse === true }),
+    [validation, ag.goof, result, parameters, props.nonPositiveDefinite, props.xray, props.omitted, props.schemeInUse],
   );
 
   const v = validation;
@@ -114,7 +116,7 @@ export function SingleCrystalValidationView(props: SingleCrystalValidationProps)
         <Metric value={`${st.observations} → ${st.unique}`} label={`obs → unique · ×${st.redundancy.toFixed(2)}`} />
         <Metric value={Number.isFinite(v.dMin) ? `${v.dMin.toFixed(3)} Å` : "—"} label={`d_min · ${v.sinThetaOverLambdaMax.toFixed(2)} Å⁻¹`} />
         {props.omitted && props.omitted.count > 0 ? (
-          <Metric value={String(props.omitted.count)} label={`omitted · |Δ|/σ > ${props.omitted.cutoff}`} tone="note" title="Reflections rejected by the σ filter (Outliers panel); every number here is computed without them" />
+          <Metric value={String(props.omitted.count)} label={`omitted · ${props.omitted.rule}`} tone="note" title="Reflections rejected by the filter (Outliers panel); every number here is computed without them" />
         ) : null}
         <span style={{ alignSelf: "center" }}><InfoBadge text={DATA_INFO} width={300} align="right" /></span>
       </MetricStrip>

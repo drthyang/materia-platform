@@ -119,7 +119,7 @@ describe("AgentExecutor on the single-crystal page", { timeout: 30_000 }, () => 
     const { ex, seen } = executor(host, "auto");
     await ex.run("set_outlier_filter", { on: true, cutoffSigma: 3 });
     const entry = seen.find((e) => e.tool === "set_outlier_filter" && e.preview);
-    expect(entry?.preview).toMatch(/^Outlier filter on at 3σ: leaves out \d+ reflections? against the current model$/);
+    expect(entry?.preview).toMatch(/^Outlier filter on at 3σ: leaves out (\d+) reflections? against the current model\. The filter leaves out \1 of \d+ reflections against the model as it is, more than half\. Check the model, its scale and the filter's limits before refining with it on\.$/);
     expect(port.state().outlierFilter.on).toBe(true);
     expect(steps.at(-1)).toEqual({ kind: "settings", agent: true });
     const same = parse((await ex.run("set_outlier_filter", { on: true, cutoffSigma: 3 })).text);
@@ -155,7 +155,7 @@ describe("AgentExecutor on the single-crystal page", { timeout: 30_000 }, () => 
     const below = ys.filter((y) => y < 0.8).length;
     expect(below).toBeGreaterThan(0);
     await ex.run("set_outlier_filter", { on: true, cutoffSigma: 1000, minExtinction: 0.8 });
-    expect(seen.find((e) => e.tool === "set_outlier_filter" && e.preview)?.preview).toBe(`Outlier filter on at 1000σ and y ≥ 0.8: leaves out ${below} reflection${below === 1 ? "" : "s"} against the current model`);
+    expect(seen.find((e) => e.tool === "set_outlier_filter" && e.preview)?.preview).toBe(`Outlier filter on at 1000σ and y ≥ 0.8: leaves out ${below} reflection${below === 1 ? "" : "s"} against the current model. The filter leaves out ${below} of ${ys.length} reflections against the model as it is, more than half. Check the model, its scale and the filter's limits before refining with it on.`);
     expect(port.state().outlierFilter).toMatchObject({ on: true, minExtinction: 0.8, excluded: below });
     await ex.run("set_outlier_filter", { minExtinction: null });
     expect(port.state().outlierFilter.minExtinction).toBeUndefined();
