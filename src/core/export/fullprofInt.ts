@@ -34,7 +34,7 @@
  * file in FullProf before trusting it for publication (IMPROVEMENT_PLAN Phase 3).
  */
 
-import type { SingleCrystalReflection } from "@/core/diffraction/types";
+import { batchesText, type SingleCrystalDataset, type SingleCrystalReflection } from "@/core/diffraction/types";
 import type { Vec3 } from "@/core/math/types";
 
 /** A `.int` reflection row; satellites carry their 1-based k-list ordinal. */
@@ -113,6 +113,12 @@ function emitField(value: number, f: FullProfIntField): string {
     throw new Error(`FullProf .int writer: value ${s} does not fit its ${f.kind}${f.width} field — widen the format`);
   }
   return s.padStart(f.width);
+}
+
+/** What a `.int` file leaves out of a measurement in batches, or null when it has fewer than two. */
+export function batchesNotInInt(dataset: Pick<SingleCrystalDataset, "reflections">): string | null {
+  const batches = batchesText(dataset);
+  return batches && `A FullProf .int file has no batch numbers: ${batches} are written as measured, with nothing to tell them apart or to scale one against the other.`;
 }
 
 /**

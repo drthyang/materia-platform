@@ -22,7 +22,7 @@ import type { DistanceRestraint, StructureModel } from "@/core/crystal/types";
 import { restraintCount } from "@/core/crystal/restraints";
 import { withEsd as withEsdText } from "@/agent/structureTable";
 import type { AgentLink } from "@/agent/link";
-import { isInversion, mergedOnlyAbsences, type ExtinctionModel, type OmittedMeasurement, type ResolutionRange, type ShelxWeighting, type SingleCrystalDataset, type TwinLaw } from "@/core/diffraction/types";
+import { batchesMergedNote, isInversion, mergedOnlyAbsences, type ExtinctionModel, type OmittedMeasurement, type ResolutionRange, type ShelxWeighting, type SingleCrystalDataset, type TwinLaw } from "@/core/diffraction/types";
 import type { Vec3 } from "@/core/math/types";
 import type { ReflectionObsCalc } from "@/core/workflow/obsCalc";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
@@ -49,7 +49,7 @@ import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
 import { ParameterPanel } from "@/app/ui/ParameterPanel";
 import { SummaryCards, type SummaryCardData } from "@/app/ui/SummaryCards";
 import type { CifRefinementMeta } from "@/core/export/cif";
-import { writeFullProfInt } from "@/core/export/fullprofInt";
+import { batchesNotInInt, writeFullProfInt } from "@/core/export/fullprofInt";
 import { magneticIonCandidates } from "@/core/magnetic/magneticIons";
 import { mergeToMagneticSupercell, type ModulatedIon } from "@/core/magnetic/magneticSupercell";
 import type { MomentDegeneracy } from "@/core/magnetic/canonicalize";
@@ -297,6 +297,12 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     }
   }
 
+  /** A `.int` just written holds no batch numbers: say so when the measurement has batches. */
+  function sayBatchesLost(...written: readonly SingleCrystalDataset[]): void {
+    const lost = written.map(batchesNotInInt).find((text) => text !== null);
+    if (lost) onNotice?.(lost);
+  }
+
   /** Download the combined magnetic-supercell `.int` (non-destructive). */
   function downloadCombinedInt(): void {
     if (!magneticDataset) return;
@@ -306,6 +312,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
       const { dataset: merged } = mergeToMagneticSupercell(probedDataset, { ...magneticDataset, radiation: effectiveRadiation }, k);
       downloadText(`${structure.id}_ALL_magcell.int`, writeFullProfInt(merged.reflections, { title: structure.name || structure.id, wavelength: wl }), "text/plain");
       setModError(null);
+      sayBatchesLost(merged);
     } catch (e) {
       setModError(e instanceof Error ? e.message : String(e));
     }
@@ -405,6 +412,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     const next = withMerged(model, on);
     if (next === model) return;
     setModel(next);
+    const lost = on ? batchesMergedNote(dataset) : null;
+    if (lost) onNotice?.(lost);
     const nextSet = pageView(next).fittedSet;
     // A file merged by its data reduction loses only its absences: say so, not "merged".
     const onlyAbsences = on && nextSet.merged ? mergedOnlyAbsences(nextSet.merged, nextSet.reflections.length) : false;
@@ -495,6 +504,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     } else {
       emit(probedDataset, "");
     }
+    sayBatchesLost(probedDataset, ...(magneticDataset ? [magneticDataset] : []));
   }
 
   // Tell the shell whether the model includes moments (the header's Magnetic
