@@ -106,6 +106,7 @@ folder skip when it is absent (CI, fresh clones).
 | Real 200 K/350 K CIF + reflection lists | golden (GSAS d-spacings) | ✅ `parsers/realData.test.ts` |
 | Plot scaling math | unit | ✅ `visualization/scale.test.ts` |
 | Parallel-Jacobian pool ≡ serial (bit-identical trajectory) | unit | ✅ `core/refinement/engineParallel.test.ts` |
+| MCP `refine_powder`, pooled ≡ serial: finite differences on both paths, the same bits with B and occupancy free | unit; on real threads by hand: `node scripts/refine-powder-jacobian/compare.mjs` | ✅ `mcp/refinePowderJacobian.test.ts` |
 | Analytic Jacobian columns (occupancy, B_iso) vs central FD | unit (F1.1) | ✅ `core/workflow/analyticJacobian.test.ts` |
 | Staged controller guards (re-fix degenerate additions; re-fix the newcomer behind an inflated esd) | unit (F1.4) | ✅ `core/refinement/stagedGuards.test.ts` |
 | Staged TOF fit keeps its profile stage when the zero trades with the cell (synthetic, published MnWO₄) | integration (F1.4) | ✅ `core/workflow/stagedTofProfile.test.ts` |

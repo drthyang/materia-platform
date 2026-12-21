@@ -206,6 +206,14 @@ release fixes bugs.
   call. `refine_pdf`, `refine_mpdf` and `refine_magnetic_powder` keep their
   `staged`.
 
+- **The MCP tool `refine_powder` gives the same numbers, bit for bit, with and
+  without its worker pool.** Without one (fewer than 3 processor cores) a
+  single-phase fit with B or an occupancy free took those derivatives from
+  their formula, and with one by finite differences. Both now use finite
+  differences. Results on a machine with the pool do not change. Without it
+  they move in the last digits, by at most 6·10⁻⁶ of an esd in the cases
+  measured, and such a fit takes 10 to 30 % longer.
+
 - **A newly loaded instrument file with S/L and H/L now refines with the
   axial asymmetry on (THY-88).** When the instrument file gives S/L and H/L
   (GSAS-II's SH/L, or a GSAS type-3 or type-4 profile), the powder page

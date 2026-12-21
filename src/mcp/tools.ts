@@ -425,12 +425,16 @@ export async function refine_powder(args: {
   maxIterations?: number;
 }): Promise<{ result: RefinementResult; parameters: RefinementParameter[]; observationCount: number; residual: PowderResidual; parallel: { workers: number } | null }> {
   const shape: PeakShape = args.profile.shape;
-  const options = { maxIterations: args.maxIterations ?? 20 };
+  // One set of options for both paths below. The Jacobian is finite differences
+  // on both: the pool computes no closed-form powder columns, and the serial
+  // runner's own default would (occupancy, B_iso), moving the last digits.
+  const options = { maxIterations: args.maxIterations ?? 20, analyticDerivatives: false };
 
   // Parallel fast path (single-phase): the Jacobian columns fan out over
   // a node worker-thread pool when the runtime supports it (the bundled MCP
-  // server does; vitest/vite-node fall back to the serial driver). The
-  // trajectory is bit-identical either way — see engineParallel.test.ts.
+  // server does; vitest/vite-node fall back to the serial driver). With the
+  // options shared, the trajectory is bit-identical either way:
+  // refinePowderJacobian.test.ts, and engineParallel.test.ts for the drivers.
   let parallel: { workers: number } | null = null;
   let result: RefinementResult | null = null;
   const singlePhase = !args.extraPhases || args.extraPhases.length === 0;

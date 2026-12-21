@@ -9,6 +9,10 @@
  * run-to-run one, and both are set against the engine run directly on the same
  * problem with the closed-form columns off and on.
  *
+ * `--time <n>` then times the serial call of each case: the median of n, after
+ * one to warm up. `--json <file>` writes every result, to compare two commits.
+ * The process exits 1 when a pooled and a serial result differ in any bit.
+ *
  * Run it through compare.mjs. Data: examples/mcp and src/examples only.
  */
 import os from "node:os";
@@ -113,6 +117,8 @@ const summary = (r: RefinementResult): string => `${r.status}, ${r.history.lengt
 
 async function main(): Promise<void> {
   console.log(`node ${process.version}, ${realCores()} cores`);
+  const option = (name: string): string | undefined => { const at = process.argv.indexOf(name); return at < 0 ? undefined : process.argv[at + 1]; };
+  const repeats = Number(option("--time") ?? 0);
   const record: unknown[] = [];
   for (const { name, args } of cases()) {
     const free = args.parameters.filter((p) => !p.fixed && !p.expression);
@@ -143,10 +149,22 @@ async function main(): Promise<void> {
       console.log(`   largest esd difference:   ${worstEsd.id}, ${worstEsd.esdRel.toExponential(2)} relative`);
       for (const p of c.perParameter) console.log(`     ${p.id.padEnd(10)} pooled ${p.a}  serial ${p.b}  diff ${p.diff.toExponential(2)}  (${p.inEsd.toExponential(2)} esd)`);
     }
-    record.push({ name, free: free.map((p) => p.id), pooled: { run: pooled.run, workers: pooled.workers, result: pooled.result }, serial: { run: serial.run, result: serial.result }, compare: c });
+    if (!c.identical) process.exitCode = 1;
+    let serialMs: number | undefined;
+    if (repeats > 0) {
+      const times: number[] = [];
+      for (let i = 0; i <= repeats; i++) {
+        const t0 = performance.now();
+        await viaTool(args, () => 1);
+        if (i > 0) times.push(performance.now() - t0);
+      }
+      serialMs = times.sort((x, y) => x - y)[Math.floor(times.length / 2)]!;
+      console.log(`   serial call, median of ${repeats}: ${serialMs.toFixed(0)} ms (${times[0]!.toFixed(0)}–${times.at(-1)!.toFixed(0)})`);
+    }
+    record.push({ name, serialMs, free: free.map((p) => p.id), pooled: { run: pooled.run, workers: pooled.workers, result: pooled.result }, serial: { run: serial.run, result: serial.result }, compare: c });
   }
-  const at = process.argv.indexOf("--json");
-  if (at > 0 && process.argv[at + 1]) writeFileSync(process.argv[at + 1]!, JSON.stringify(record, null, 1));
+  const json = option("--json");
+  if (json) writeFileSync(json, JSON.stringify(record, null, 1));
 }
 
 // A worker thread of the pool re-runs this bundle: it serves evaluations and nothing else.
