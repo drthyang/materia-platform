@@ -27,7 +27,7 @@ import type { Vec3 } from "@/core/math/types";
 import type { ReflectionObsCalc } from "@/core/workflow/obsCalc";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { CANCELLED, type ComputeClient } from "@/workers/computeClient";
-import { improper, parsonsOfModel, singleCrystalRefinementComparison } from "@/core/workflow/singleCrystalRefinement";
+import { improper, parsonsOfModel } from "@/core/workflow/singleCrystalRefinement";
 import { floatingOrigins } from "@/core/crystal/polarOrigin";
 import { dispersionLine } from "@/core/scattering/dispersion";
 import { EXTINCTION_MODELS, EXTINCTION_MODEL_LABELS } from "@/core/diffraction/singleCrystalFactors";
@@ -36,7 +36,7 @@ import { ridingStepLabel, type RidingOptions } from "@/core/crystal/riding";
 import { tieStepLabel, type EqualTieUpdate } from "@/core/refinement/constraints";
 import type { MagneticModel } from "@/core/magnetic/types";
 import {
-  liveStateOf, magneticSupercellOf, momentFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf,
+  liveStateOf, momentFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
   twinStepLabel, withAdpModel, withDataset, withExtinctionModel, withFit, withFixed, withHand, withLoadedStructure, withMagneticModel, withMerged, withOmitted,
   withOutlierFilter, withParameter, withParameterTies, withRadiation, withReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting,
   workspaceOf, type Probe,
@@ -51,7 +51,7 @@ import { SummaryCards, type SummaryCardData } from "@/app/ui/SummaryCards";
 import type { CifRefinementMeta } from "@/core/export/cif";
 import { writeFullProfInt } from "@/core/export/fullprofInt";
 import { magneticIonCandidates } from "@/core/magnetic/magneticIons";
-import { buildModulatedMomentModel, mergeToMagneticSupercell, type ModulatedIon } from "@/core/magnetic/magneticSupercell";
+import { mergeToMagneticSupercell, type ModulatedIon } from "@/core/magnetic/magneticSupercell";
 import type { MomentDegeneracy } from "@/core/magnetic/canonicalize";
 import { downloadText } from "@/app/download";
 import { guardExport } from "@/app/exportGuard";
@@ -255,24 +255,14 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   const [modBusy, setModBusy] = useState(false);
   const [modError, setModError] = useState<string | null>(null);
   const [modResult, setModResult] = useState<{
-    amplitudes: { site: string; amp: number }[]; multiplicity: readonly [number, number, number];
-    atoms: number; r1: number | null; degeneracies: MomentDegeneracy[];
+    amplitudes: readonly { site: string; amp: number }[]; multiplicity: readonly [number, number, number];
+    atoms: number; r1: number | null; degeneracies: readonly MomentDegeneracy[];
   } | null>(null);
   const selectedIonCount = magIons.filter((c) => ionOf(c.siteLabel).on).length;
   // A new structure (CIF load) keeps this workbench mounted (keyed on the dataset
   // id), so clear the stale magnetic hypothesis + results/error for the old cell.
   // (On change only — the mount render may carry a restored hypothesis.)
   useOnChange(loadedStructure, () => { setIonState({}); setModResult(null); setModError(null); });
-
-  /** One-pass linear least-squares scale from the nuclear reflections (satellites
-   *  carry ~0 nuclear |F|², so they don't bias it): k = Σ Fo²Fc² / Σ (Fc²)². */
-  function estimateScale(struct: StructureModel, ds: SingleCrystalDataset): number {
-    const sp: RefinementParameter = { id: "scale", label: "s", kind: "scale", value: 1, initialValue: 1, fixed: false, min: 0 };
-    const cmp = singleCrystalRefinementComparison(struct, ds, [sp], [{ parameterId: "scale", kind: "scale", targetId: ds.id }]);
-    let num = 0, den = 0;
-    for (const r of cmp.rows) { num += r.foSq * r.fcSq; den += r.fcSq * r.fcSq; }
-    return den > 0 && num > 0 ? num / den : 1;
-  }
 
   async function runModulated(): Promise<void> {
     if (!magneticDataset) return;
@@ -291,32 +281,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     setModError(null);
     setModBusy(true);
     try {
-      const expansion = magneticSupercellOf(model, k);
-      const superS = expansion.structure;
-      const { dataset: merged } = mergeToMagneticSupercell(probedDataset, { ...magneticDataset, radiation: effectiveRadiation }, k, `${dataset.id}-magcell`);
-      const mod = buildModulatedMomentModel(expansion, k, ions, modMoment);
-      const scaleStart = estimateScale(superS, merged);
-      // ONE scale: nuclear + magnetic share it (same measurement); magneticScale
-      // is tied to the (freed) nuclear scale, structure frozen (two-phase).
-      const scaleP: RefinementParameter = { id: "scale", label: "scale k = OSF²", kind: "scale", value: scaleStart, initialValue: scaleStart, fixed: false, min: 0 };
-      const mscaleP: RefinementParameter = { id: "magScale", label: "magnetic scale (= nuclear)", kind: "magneticScale", value: scaleStart, initialValue: scaleStart, fixed: true, expression: "= scale" };
-      const scaleB: ParameterBinding = { parameterId: "scale", kind: "scale", targetId: merged.id };
-      const mscaleB: ParameterBinding = { parameterId: "magScale", kind: "magneticScale", targetId: merged.id };
-      const ms = await client.refineMagneticSingleCrystalMultiStart(
-        {
-          structure: superS, magnetic: mod.magnetic, dataset: merged,
-          parameters: [scaleP, mscaleP, ...mod.params.map((p) => ({ ...p, fixed: false }))],
-          bindings: [scaleB, mscaleB, ...mod.bindings],
-        },
-        { restarts: modRestarts, seed: modSeed }, { maxIterations: 30 },
-      );
-      setModResult({
-        amplitudes: ions.map((ion, i) => ({ site: ion.site, amp: Math.abs(ms.final.parameters[mod.params[i]!.id] ?? mod.params[i]!.value) })),
-        multiplicity: expansion.supercell.multiplicity,
-        atoms: superS.sites.length,
-        r1: ms.final.agreement.rWeighted ?? null,
-        degeneracies: ms.degeneracies,
-      });
+      const fit = await supercellMoments(client, model, magneticDataset, { k, ions, moment: modMoment, restarts: modRestarts, seed: modSeed });
+      setModResult({ ...fit, r1: fit.result.agreement.rWeighted ?? null });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       console.error(`[status] Magnetic supercell refinement failed: ${msg}`);
@@ -903,7 +869,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
               <p style={{ fontSize: 12.5, color: color.secondary, margin: 0 }}>
                 {dataset.reflections.length} nuclear + {magneticDataset.reflections.length} magnetic reflections. Enter k and
                 the moment hypothesis; the structure is expanded to the supercell (magnetic ions at the nuclear positions,
-                nuclear scaffold frozen) and the modulated amplitudes refine against the merged data.
+                the nuclear model held as refined, with its extinction, twin fractions, batch scales and weights) and the
+                modulated amplitudes refine against the merged data.
               </p>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
                 <span style={{ fontSize: fz.small, color: color.secondary, fontFamily: mono }}>k =</span>
@@ -985,7 +952,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
                   </div>
                   <span style={{ fontSize: fz.micro, color: color.faint }}>
                     Refined value is the modulation <em>amplitude</em>; the per-site moment is amp·cos(2πk·L+φ) — for the
-                    equal-moment φ = π/4 pattern that is amp/√2.
+                    equal-moment φ = π/4 pattern that is amp/√2. One k-domain is assumed: with several, or with a twin that
+                    is not on this page, each satellite comes from part of the crystal and the moment reads low.
                   </span>
                   {modResult.degeneracies.length > 0 && (
                     <div style={{ fontSize: fz.small, color: color.noteInk }}>

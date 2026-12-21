@@ -279,9 +279,16 @@ Both paths then apply parameters with
   ([magneticSupercell.ts](../src/core/magnetic/magneticSupercell.ts)).
   Here nᵢ ≤ 12 is the denominator of kᵢ, so k = (¼, 0, ¼) gives 4 × 1 × 4.
 - **Supercell structure.** `expandStructureToSupercell` replicates every orbit
-  in P1, copying positions, occupancies and ADPs, so magnetic ions sit on the
-  nuclear sites. As |F_super(n·hkl)|² = N²·|F_base|², N = n₁n₂n₃, the scale
+  in P1, copying positions and occupancies and turning an anisotropic ADP with
+  each image, so magnetic ions sit on the nuclear sites. As |F_super(n·hkl)|² = N²·|F_base|², N = n₁n₂n₃, the scale
   becomes k_base/N² for both intensities.
+- **The supercell panel is the joint fit in the supercell**
+  ([magneticSupercellFit.ts](../src/core/workflow/magneticSupercellFit.ts)): the
+  page's nuclear model held, the scale and the moments free. With D = diag(nᵢ),
+  SHELXL's x becomes x/N² (its y depends on x·|F|²), a Becker–Coppens parameter
+  stays (|F|²/V² does not change), a twin law becomes D·R·D⁻¹, batch scales and
+  twin fractions stay, and WGHT's a b become a, b·N². A twin domain whose
+  lattice has no point where a satellite was measured adds nothing there.
 - Rule: refine merged data only against a supercell structure, or the
   satellites meet spurious nuclear |F|².
 - **Modulated moments.** `buildModulatedMomentModel` drives each sublattice's
@@ -290,7 +297,13 @@ Both paths then apply parameters with
 - **Multi-start.** `refineMagneticSingleCrystalMultiStart` freezes the nuclear
   parameters, searches moments from seeded starts, runs a final LM, fixes the
   ±m sign and reports undetermined directions.
-- **Checked by** synthetic k = (½, 0, 0) and k = ¼ supercells, recovered
+- **Checked by** the intensities of trigonal and monoclinic crystals worked out
+  in the base cell with no code of the engine, each term on and all together,
+  to 10⁻⁹ of the strongest
+  ([magneticSupercellFit.test.ts](../src/core/workflow/magneticSupercellFit.test.ts)),
+  and the moment recovered on the page
+  ([supercellMoments.test.ts](../src/app/supercellMoments.test.ts)).
+  Synthetic k = (½, 0, 0) and k = ¼ supercells are recovered
   deterministically from bad starts
   ([magneticSupercellRefine.test.ts](../src/workers/magneticSupercellRefine.test.ts)).
   Real Eu₃In₂Te₄ data merge row-exactly, and the Eu₃In₂As₄ CIF obeys the N² rule
@@ -302,17 +315,19 @@ Both paths then apply parameters with
   fit's, from |F_N|² alone.
 - The page's R1, wR2 and GooF, and its σ filter, compare with the nuclear part
   alone.
-- **The supercell panel has one scale and nothing else of the nuclear fit.** It
-  holds the structure as refined, and leaves out the page's extinction, twin
-  fractions, batch scales and weighting scheme (its weights are 1/σ²). The
-  moments take up what is left out: with SHELXL's extinction x = 1 and x = 3 in
-  the data, a true 3.00 µB came out 3.10 and 3.27 µB (an invented cell at 1.1 Å;
-  the error grows with |F_N|² and λ³).
-- `expandStructureToSupercell` copies an anisotropic ADP to a site's symmetry
-  images without rotating it, and an offset of 10 cells or more can give two
-  replicas one label, and so one moment.
-- The N² rule is tested on nuclear intensities only, and the panel's real-data
-  run is a smoke test, not a check of moment accuracy.
+- **In the supercell panel** the extinction, twin fractions and batch scales
+  are held at the page's values, and every reflection of the nuclear file is
+  used: the page's omitted measurements, resolution range and σ filter do not
+  apply. A satellite in a batch the nuclear file does not have is on the first
+  batch's scale.
+- `merge_magnetic_supercell` (MCP) gives the merged reflections alone: a caller's
+  extinction, twin laws and weighting scheme have to be carried over by hand
+  (the rules are above).
+- **One k-domain is assumed.** With several (the arms of the star of k, each in
+  part of the crystal), or with a twin that is not on the page, each satellite
+  comes from part of the crystal and the moment reads low: by √⅓ for three equal
+  domains. A twin on the page is accounted for, also one that turns k away.
+- The panel's real-data run is a smoke test, not a check of moment accuracy.
 
 **Not yet**
 - The merge for an incommensurate or non-axis-diagonal k; mCIF export from this
@@ -326,8 +341,7 @@ its controls and fits do is in
 [singleCrystalPage.ts](../src/app/singleCrystalPage.ts), which the Agent's
 test pages run too)
 - The supercell panel merges, expands and fits modulated moments as in §2.5, on
-  the structure as refined and one scale (what it leaves out is under
-  §2.5, Approximate), without changing the loaded structure. The
+  the nuclear model as refined, without changing the loaded structure. The
   magnetic-symmetry panel fits moments to the loaded set, nuclear model fixed.
 - Projects save the datasets, probe and wavelength, parameters, magnetic model,
   OMIT filter and omitted measurements, extinction model, resolution range,
