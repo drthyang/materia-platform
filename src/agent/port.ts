@@ -55,9 +55,10 @@ export interface PowderLiveState {
   /** The loaded instrument, or null when the page runs on the default one. */
   readonly instrument: InstrumentParameters | null;
   /**
-   * The bank of the classic GSAS `.prm` the instrument was read from
-   * (app/bankChoice.ts: prmInstrumentBank), so that get_state's profile line
-   * says what the Instrument card says of it; absent for any other file.
+   * The bank the instrument was read from, of a classic GSAS `.prm` or of any
+   * file of which a value could not be read (app/bankChoice.ts:
+   * prmInstrumentBank), so that get_state's profile line says what the
+   * Instrument card says of it; absent for any other file.
    */
   readonly instrumentPrmBank?: InstrumentBank;
   /** The fit window on the pattern's own axis; null = the whole pattern. */

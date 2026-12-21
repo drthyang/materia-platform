@@ -14,7 +14,7 @@ import type { TofAbscissae } from "@/core/diffraction/types";
 import type { MustrainModel } from "@/core/workflow/powderModelOptions";
 import { minMax } from "@/core/math/extent";
 import { isGsasHistogram, parseGsasHistogram, type GsasBank } from "@/parsers/gsasHistogram";
-import { defaultInstrumentBank, parseInstrumentFile, unreadBankSentence, type InstrumentBank, type InstrumentFile } from "@/parsers/instrument";
+import { defaultInstrumentBank, parseInstrumentFile, unreadBankSentence, type InstrumentBank, type InstrumentFile, type UnreadInstrumentBank } from "@/parsers/instrument";
 
 /** A file as the session keeps it, with the bank read from it when it has several. */
 export interface BankedFile {
@@ -107,21 +107,25 @@ export function instrumentBankOptions(file: InstrumentFile | null): readonly Ban
   return file.banks.map((b) => ({ bank: b.bank!, label: instrumentBankLabel(b) }));
 }
 
+const unreadBankLabel = (u: UnreadInstrumentBank): string => (u.bank === null ? "One bank" : `Bank ${u.bank}`);
+
 /**
  * The Instrument card's line on the banks an instrument file has that could
- * not be read (a classic GSAS TOF `.prm` whose ICONS record gives no
- * calibration), or null when every bank was read. Such a bank is in no
- * chooser and is never applied; the line is why.
+ * not be read (their record gives no calibration: a classic GSAS TOF `.prm`'s
+ * ICONS, a GSAS-II `difC`, a FullProf D2TOF line), or null when every bank was
+ * read. Such a bank is in no chooser and is never applied; the line is why.
  */
 export function unreadBanksNote(file: InstrumentFile | null): { readonly line: string; readonly detail: string } | null {
   const unread = file?.unread ?? [];
   if (unread.length === 0) return null;
   const one = unread.length === 1 ? unread[0]! : null;
   return {
-    line: one ? `Bank ${one.bank} not read: ${one.reason}.` : `Banks ${unread.map((u) => u.bank).join(", ")} not read.`,
+    line: one ? `${unreadBankLabel(one)} not read: ${one.reason}.` : `Banks ${unread.map((u) => u.bank ?? "without a number").join(", ")} not read.`,
     detail: [
       ...unread.map((u) => `${unreadBankSentence(u)}.`),
-      "A bank's ICONS record gives its difC, difA and Zero. A value that is missing or is not a plain number is not taken as 0, so such a bank has no calibration: it is not offered and cannot be applied.",
+      unread.every((u) => u.record === "ICONS")
+        ? "A bank's ICONS record gives its difC, difA and Zero. A value that is missing or is not a plain number is not taken as 0, so such a bank has no calibration: it is not offered and cannot be applied."
+        : "The value named belongs to the bank's calibration. One that is not a plain number is not cut short, replaced or passed over, so such a bank has no calibration: it is not offered and cannot be applied.",
       "The file's other banks are read as they stand. Correct the record in the file and load it again.",
     ].join(" "),
   };
@@ -149,21 +153,26 @@ export function currentInstrumentBank(file: InstrumentFile | null, raw: BankedFi
   if (raw?.bank !== undefined) {
     const recorded = file.banks.find((b) => b.bank === raw.bank);
     if (recorded) return recorded;
+    // The bank taken is one today's reader does not read (a reopened project): the values are no other bank's.
+    if (file.unread?.some((u) => u.bank === raw.bank)) return null;
   }
   if (file.banks.length === 1) return file.banks[0]!;
   return file.banks.find((b) => sameCalibration(b.parameters, instrument)) ?? null;
 }
 
 /**
- * The classic GSAS `.prm` bank the page's instrument was read from, or null
- * for any other file: the profile notes of get_state and the report read it,
- * as the Instrument card does, to say what such a file has beyond the profile
- * GSAS-II reads from it.
+ * The bank the page's instrument was read from when get_state and the report
+ * have something to say of it, as the Instrument card does: a classic GSAS
+ * `.prm`'s (what such a file has beyond the profile GSAS-II reads from it),
+ * and any other file's of which a value could not be read. Null for a file
+ * read whole that is no `.prm`.
  */
 export function prmInstrumentBank(raw: BankedFile | undefined, instrument: InstrumentParameters | null): InstrumentBank | null {
-  if (!raw || !instrument || !/^INS\b/m.test(raw.text)) return null;
+  if (!raw || !instrument) return null;
   const bank = currentInstrumentBank(instrumentFileOf(raw.text), raw, instrument);
-  return bank?.format === "prm" ? bank : null;
+  // A reopened project's values may be from before the reader refused one: only those the bank gives today are its.
+  const e = bank?.extras;
+  return bank && (bank.format === "prm" || ((e?.gsasProfileNotRead !== undefined || e?.gsasNotRead !== undefined) && sameCalibration(bank.parameters, instrument))) ? bank : null;
 }
 
 // ── pairing the two ────────────────────────────────────────────────────────
@@ -292,6 +301,13 @@ export function bankAdvice(file: InstrumentFile | null, current: InstrumentBank 
   // A one-bank instrument file for data that state no DIFC: nothing to check it against.
   if (!uncoveredDataBank(file, current, data)) return null;
   const banks = file.banks.map((b) => b.bank).filter((n): n is number => n !== null);
+  const unread = file.unread?.find((u) => u.bank === data.bank);
+  if (unread) {
+    return {
+      line: `Bank ${data.bank} of the instrument file, the data's bank, was not read: ${unread.reason}.`,
+      detail: `Of this instrument file ${banks.length > 1 ? `banks ${banks.join(", ")} are` : `bank ${banks[0] ?? "1"} is`} read, and none stands in for bank ${data.bank}. The page keeps ${curName}'s parameters, which belong to another bank.${offText} Correct the value in the file and load it again, or choose a data bank the file covers.`,
+    };
+  }
   return {
     line: `No instrument bank for data bank ${data.bank}: ${curName} is not its calibration.`,
     detail: `This instrument file has ${banks.length > 1 ? `banks ${banks.join(", ")}` : "one bank"}${dataDifC !== undefined ? `, none with a difC within ${DIFC_TOLERANCE * 100} % of the data's DIFC ${dataDifC.toFixed(1)}` : `, no bank ${data.bank}`}. The page keeps ${curName}'s parameters, which belong to another bank.${offText} Load the instrument file of this bank, or choose a data bank the file covers.`,
@@ -312,11 +328,11 @@ export function prmIncidentSentence(ityp: number): string {
   return `The incident-spectrum function (ITYP ${ityp}) is not applied: GSAS-II divides the data by it when it imports them with this file.`;
 }
 
-/** A classic GSAS `.prm` bank whose first profile set could not be read: why, and what the page does instead. */
-export function prmProfileNotReadSentence(bank: number | null, fault: string): string {
-  return `The profile of ${bank !== null ? `bank ${bank}` : "the file"} is not read: ${fault}. No profile is assembled from part of a set, and a value that is missing or is not a plain number is not taken as 0: the peak shape is the page's own refinable profile, starting from its generic values (α₁ = 1.5, β₀ = 0.02). Correct the record in the file and load it again to use the file's profile.`;
+/** A bank whose profile could not be read: why, and what the page does instead. */
+export function prmProfileNotReadSentence(bank: number | null, fault: string, kind: InstrumentParameters["kind"] = "tof"): string {
+  return `The profile of ${bank !== null ? `bank ${bank}` : "the file"} is not read: ${fault}. No profile is assembled from part of a set, and a value that is missing or is not a plain number is not taken as 0: the peak shape is the page's own refinable profile, starting from its generic values${kind === "tof" ? " (α₁ = 1.5, β₀ = 0.02)" : ""}. Correct the record in the file and load it again to use the file's profile.`;
 }
-/** A classic GSAS `.prm` bank's other values that are not numbers. */
+/** A bank's other values that are not numbers. */
 export function prmNotReadSentence(notRead: readonly string[]): string {
   return `Not read, and not taken as 0: ${notRead.join("; ")}.`;
 }
@@ -326,6 +342,15 @@ export interface UnusedNote {
   readonly line: string;
   /** What happens to each of the file's terms on load, behind "?". */
   readonly detail: string;
+}
+
+/** The card's lines on what could not be read of a bank: its profile, and its other values. */
+function notReadLines(bank: InstrumentBank): readonly string[] {
+  const { gsasProfileNotRead: fault, gsasNotRead: others } = bank.extras;
+  return [
+    ...(fault !== undefined ? [`${bank.bank !== null ? `Bank ${bank.bank} profile` : "Profile"} not read: ${fault}.`] : []),
+    ...(others?.length ? [`Not read: ${others.join("; ")}.`] : []),
+  ];
 }
 
 /**
@@ -344,9 +369,9 @@ export function unusedNote(bank: InstrumentBank | null, mustrain: MustrainModel 
     const irf = bank.format === "irf";
     // A classic GSAS .prm whose profile function the page has none for (function 2, Ikeda–Carpenter): read, not used.
     const prm = bank.format === "prm";
-    // Or whose first profile set could not be read (an incomplete row, a value that is not a number): not read, the calibration alone.
-    const prmFault = prm ? e.gsasProfileNotRead : undefined;
-    const prmNotRead = prm ? e.gsasNotRead ?? [] : [];
+    // A bank of any file whose profile could not be read (an incomplete row, a value that is not a number): not read, the calibration alone.
+    const prmFault = e.gsasProfileNotRead;
+    const prmNotRead = e.gsasNotRead ?? [];
     const prmFn = prm && prmFault === undefined && e.gsasFunction !== undefined && p.profileProgram === undefined ? Math.abs(e.gsasFunction) : undefined;
     const lorentzNames = irf ? { X: "Gam-1", Y: "Gam-2", Z: "Gam-0" } : { X: "X", Y: "Y", Z: "Z" };
     const sig1Name = irf ? "Sig-1" : "sig-1";
@@ -363,8 +388,9 @@ export function unusedNote(bank: InstrumentBank | null, mustrain: MustrainModel 
       ...(e.incidentSpectrum !== undefined ? ["the incident spectrum"] : []),
     ];
     if (items.length === 0 && prmFault === undefined && prmNotRead.length === 0) return null;
-    const used = irf
-      ? "Used as read, negative values included, and held fixed until you free them: Zero, Dtt1 (as difC), Dtt2 (difA), Dtt_1overD (difB), alph0, alph1, beta0, beta1, Sig-0, Sig-2: the same functions of d as in FullProf's NPROF 9, in µs and Å, no conversion."
+    const used = prmFault !== undefined && !prm
+      ? `Used as read, negative values included, and held fixed until you free them: ${irf ? "Zero, Dtt1 (as difC), Dtt2 (difA) and Dtt_1overD (difB)" : "difC, difA, difB and Zero"}.`
+      : irf ? "Used as read, negative values included, and held fixed until you free them: Zero, Dtt1 (as difC), Dtt2 (difA), Dtt_1overD (difB), alph0, alph1, beta0, beta1, Sig-0, Sig-2: the same functions of d as in FullProf's NPROF 9, in µs and Å, no conversion."
       : prm ? "Used as read, negative values included, and held fixed until you free them: difC, difA and Zero (ICONS)."
         : "Used as read, negative values included, and held fixed until you free them: difC, difA, difB, Zero, alpha, beta-0, beta-1, beta-q, sig-0, sig-2, sig-q.";
     const detail = [
@@ -385,15 +411,20 @@ export function unusedNote(bank: InstrumentBank | null, mustrain: MustrainModel 
       ...(e.reading ? [`Calibration line: ${e.reading}.`] : []),
     ];
     const line = [
-      ...(prmFault !== undefined ? [`${bank.bank !== null ? `Bank ${bank.bank} profile` : "Profile"} not read: ${prmFault}.`] : []),
-      ...(prmNotRead.length > 0 ? [`Not read: ${prmNotRead.join("; ")}.`] : []),
+      ...notReadLines(bank),
       ...(items.length > 0 ? [`Not used: ${items.join("; ")}.`] : []),
     ];
     return { line: line.join(" "), detail: detail.join(" ") };
   }
-  if (lorentz.length === 0 || e.lorentzZ === undefined || e.lorentzZ === 0) return null;
+  const zUnused = e.lorentzZ !== undefined && e.lorentzZ !== 0;
+  const lines = [...notReadLines(bank), ...(zUnused ? ["Not used: Lorentzian Z."] : [])];
+  if (lines.length === 0) return null;
   return {
-    line: "Not used: Lorentzian Z.",
-    detail: `The profile has the Lorentzian X and Y of the file and no constant term, so Z = ${e.lorentzZ} is read and left out.`,
+    line: lines.join(" "),
+    detail: [
+      ...(e.gsasProfileNotRead !== undefined ? [prmProfileNotReadSentence(bank.bank, e.gsasProfileNotRead, p.kind)] : []),
+      ...(e.gsasNotRead?.length ? [prmNotReadSentence(e.gsasNotRead)] : []),
+      ...(zUnused ? [`The profile has the Lorentzian X and Y of the file and no constant term, so Z = ${e.lorentzZ} is read and left out.`] : []),
+    ].join(" "),
   };
 }

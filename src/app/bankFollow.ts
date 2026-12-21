@@ -253,7 +253,7 @@ export interface AgentInstrumentNotes {
   readonly refineHeld?: string;
   /** The user took another bank's parameters as a starting point. */
   readonly startingPoint?: string;
-  /** The instrument file has banks that could not be read (a classic GSAS `.prm`): which, and why. */
+  /** The instrument file has banks that could not be read: which, and why. */
   readonly banksNotRead?: string;
   /**
    * `refineHeld` is the hold of a reopened project whose saved instrument
@@ -269,8 +269,7 @@ export function agentInstrumentNotes(rawInstrument: Session["rawInstrument"], in
   // A reopened project whose saved values the file does not give today: that hold comes before a bank's.
   const rejected = savedInstrumentRejected(rawInstrument, instrument, instrumentLoaded);
   const u = rejected ? undefined : coverage?.uncovered;
-  // Only a classic GSAS .prm has banks that are not read (parsers/instrument.ts): no other file is parsed again here.
-  const unread = instrumentLoaded && rawInstrument && /^INS\b/m.test(rawInstrument.text) ? unreadBanksAgentNote(instrumentFileOf(rawInstrument.text)) : null;
+  const unread = instrumentLoaded && rawInstrument ? unreadBanksAgentNote(instrumentFileOf(rawInstrument.text)) : null;
   const notes: AgentInstrumentNotes = {
     ...(d ? { defaultParameters: d.agent } : {}),
     ...(rejected ? { refineHeld: rejected.agent, savedValuesRejected: true as const } : {}),

@@ -1278,7 +1278,7 @@ export function PowderWorkbench({
       result: powderResult,
       instrument: instrumentLoaded ? instrument : null,
       ...(() => {
-        // A classic GSAS .prm: its bank, for get_state's profile line (app/bankChoice.ts).
+        // A classic GSAS .prm's bank, or one of which a value could not be read, for get_state's profile line (app/bankChoice.ts).
         const prm = instrumentLoaded ? prmInstrumentBank(session.rawInstrument, instrument) : null;
         return prm ? { instrumentPrmBank: prm } : {};
       })(),
@@ -1493,7 +1493,7 @@ export function PowderWorkbench({
   const rawInstrumentText = instrumentLoaded ? session.rawInstrument?.text : undefined;
   const instFile = useMemo(() => instrumentFileOf(rawInstrumentText), [rawInstrumentText]);
   const instBankChoices = useMemo(() => instrumentBankOptions(instFile), [instFile]);
-  // Banks the file has that could not be read (a classic GSAS .prm): in no chooser, and said why.
+  // Banks the file has that could not be read: in no chooser, and said why.
   const instUnread = useMemo(() => unreadBanksNote(instFile), [instFile]);
   const instBank = currentInstrumentBank(instFile, session.rawInstrument, instrument);
   const instAdvice = hasContent ? bankAdvice(instFile, instBank, dataBankRef(dataBank)) : null;

@@ -121,9 +121,9 @@ function instrumentProfileRow(instrument: InstrumentParameters, loaded: boolean,
   // A TOF file that gives the profile: the Instrument card's own line on it (app/tofWidthNote.ts); of a classic GSAS .prm, with its bank.
   const file = loaded ? fileProfileNote(instrument, prmBank) : null;
   if (file) return [{ label: "Instrument profile (file)", value: file.line }];
-  // A classic GSAS .prm whose profile set could not be read: said, since the fit ran on the page's own profile.
+  // A file whose profile could not be read: said, since the fit ran on the page's own profile.
   const fault = loaded ? prmBank?.extras.gsasProfileNotRead : undefined;
-  if (fault !== undefined) return [{ label: "Instrument profile (file)", value: `Not read: ${fault}. The calibration (difC, difA, Zero) is the file's; the peak shape is the page's own profile.` }];
+  if (fault !== undefined) return [{ label: "Instrument profile (file)", value: `Not read: ${fault}. The calibration (${instrument.kind === "tof" ? "difC, difA, Zero" : "the wavelength and Zero"}) is the file's; the peak shape is the page's own profile.` }];
   if (!loaded || instrument.kind !== "constantWavelength" || instrument.u === undefined) return [];
   const g = `U ${instrument.u.toFixed(3)}, V ${(instrument.v ?? 0).toFixed(3)}, W ${(instrument.w ?? 0).toFixed(3)} (Gaussian FWHM², centideg²)`;
   const l = instrument.x !== undefined ? ` · X ${instrument.x}, Y ${instrument.y ?? 0} (Lorentzian, centideg)` : "";

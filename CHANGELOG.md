@@ -444,6 +444,26 @@ release fixes bugs.
 
 ### Fixed
 
+- **Instrument files: a value that cannot be read is refused and named
+  (THY-133).** In a GSAS-II `.instprm`, a FullProf `.irf` and a
+  constant-wavelength GSAS `.prm`, `difC:2D+4` was read as 2, `sig-1:1e309` as
+  infinity, and `D2TOF 20000 1D+0 5` gave difA = 5. Every value must now be a
+  plain, finite number, as in a time-of-flight `.prm`; a Fortran D exponent is
+  refused, and so are a difC and a wavelength of 0 or less.
+  - A calibration value (difC, difA, difB, Zero, the wavelengths and their
+    ratio, the polarization): that bank is not read, the file's others are,
+    and a file with no readable bank is not loaded. A profile term: the page
+    keeps the calibration and uses its own profile. Any other value: left out.
+    The Instrument card, `get_state`, the report and `parse_instrument` name
+    the value and the reason.
+  - An instrument file that is not loaded now says why in the notice bar.
+    The reason was in the browser's console only.
+  - A file as GSAS-II, GSAS or FullProf writes it reads as before. In a
+    hand-written one, text after a number (`difC:5000 us`) is refused now; on an
+    `.irf` line, what follows a `!` is a comment.
+  - A project saved from such a file reopens as it was saved. Load the
+    corrected instrument file again to replace the values.
+
 - **Axial asymmetry within 10⁻⁴ of the peak height (THY-88).** The
   Finger–Cox–Jephcoat tail's 16 fixed sub-peaks were off by about 1 % of the
   peak height on broad peaks and by tens of percent on sharp low-angle ones.

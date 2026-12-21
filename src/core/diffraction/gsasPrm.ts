@@ -9,7 +9,7 @@
  */
 
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
-import type { InstrumentBank, InstrumentFile, UnreadInstrumentBank } from "@/core/diffraction/instrumentFile";
+import type { InstrumentBank, InstrumentFile, InstrumentFileExtras, UnreadInstrumentBank } from "@/core/diffraction/instrumentFile";
 
 /** GSAS / GSAS-II U, V, W give the Gaussian variance σ² (centidegrees²); the app's are FWHM² (see src/parsers/instrument.ts). σ² → FWHM² (≈ 5.545). */
 export const GSAS_SIG2_TO_FWHM2 = 8 * Math.log(2);
@@ -48,7 +48,7 @@ export function isGsasPrm(text: string): boolean {
  */
 function parseGsasPrmBanks(text: string): { banks: InstrumentBank[]; unread: UnreadInstrumentBank[] } {
   const cw = parseGsasPrmCw(text);
-  if (cw) return { banks: [{ bank: null, parameters: cw, format: "prm", extras: {}, texts: new Map() }], unread: [] };
+  if (cw) return { banks: [{ bank: null, parameters: cw.parameters, format: "prm", extras: cw.extras, texts: new Map() }], unread: [] };
   const records = prmRecords(text);
   const numbers = [...records.keys()].filter((k) => k.slice(6, 12) === " ICONS" && prmBankOf(k) !== null).map((k) => prmBankOf(k)!);
   const read = [...new Set(numbers)].map((n) => parseGsasPrmTofBank(records, n));
@@ -131,30 +131,50 @@ function prmBankOf(key: string): number | null {
 }
 
 /** The blank-separated values of a record, as text (GSAS-II: `split()`). */
-const prmTokens = (s: string | undefined): string[] => (s ? s.trim().split(/\s+/).filter((t) => t !== "") : []);
+export const prmTokens = (s: string | undefined): string[] => (s ? s.trim().split(/\s+/).filter((t) => t !== "") : []);
 
-/** A number as this reader takes one from a classic GSAS TOF record: plain decimal digits, with an E exponent or none. */
+/** A number as every instrument-file reader takes one: plain decimal digits, with an E exponent or none. */
 const PRM_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 /** The same with Fortran's D for the exponent (`1D+0`, `2.5d-3`). */
 const PRM_D_EXPONENT = /^[+-]?(?:\d+\.?\d*|\.\d+)[dD][+-]?\d+$/;
 
 /**
- * Why a value of a classic GSAS TOF record is not a number this reader takes,
- * or null when it is one. A value is refused, never replaced: one with a
+ * Why a value of an instrument file is not a number its reader takes, or null
+ * when it is one: the one rule of every reader (this one, and the `.instprm`
+ * and `.irf` readers in src/parsers/instrument.ts). A value is refused, never
+ * replaced, cut short or passed over: one with a
  * Fortran D exponent (a number to the program that wrote it, and not one to
  * every program that reads the file), any other text, and a number too large
  * to hold (`1e309`).
  */
-function prmTokenFault(token: string): string | null {
+export function prmTokenFault(token: string): string | null {
   if (PRM_D_EXPONENT.test(token)) return `has a Fortran D exponent, which is not read (write ${token.replace(/[dD]/, "E")})`;
   if (!PRM_NUMBER.test(token)) return "is not a number";
   return Number.isFinite(Number(token)) ? null : "is not a finite number";
 }
 
 /** A record's value: the number, or why it is none, as a phrase that starts with the record (`ICONS Zero "1D+0" has a Fortran D exponent, …`). */
-function prmValue(record: string, name: string, token: string): { readonly value: number } | { readonly fault: string } {
+export function prmValue(record: string, name: string, token: string): { readonly value: number } | { readonly fault: string } {
   const fault = prmTokenFault(token);
   return fault === null ? { value: Number(token) } : { fault: `${record}${name ? ` ${name}` : ""} "${token}" ${fault}` };
+}
+
+/** The same for a value that must be above 0 (a wavelength, difC): 0 or less places no peak. */
+export function prmPositiveValue(record: string, name: string, token: string): { readonly value: number } | { readonly fault: string } {
+  const v = prmValue(record, name, token);
+  return "fault" in v || v.value > 0 ? v : { fault: `${record}${name ? ` ${name}` : ""} "${token}" is not above 0` };
+}
+
+/**
+ * The first `names.length` values of a record that gives them all, or why it
+ * does not: too few, or one that is not a number. `others`: the further
+ * values among them that are not numbers either.
+ */
+export function prmRow(record: string, names: readonly string[], tokens: readonly string[]): { readonly values: readonly number[] } | { readonly fault: string; readonly others: readonly string[] } {
+  if (tokens.length < names.length) return { fault: `${record} has ${plural(tokens.length, "value")} where ${names.slice(0, -1).join(", ")} and ${names.at(-1)!} are expected`, others: [] };
+  const read = names.map((name, i) => prmValue(record, name, tokens[i]!));
+  const faults = read.flatMap((v) => ("fault" in v ? [v.fault] : []));
+  return faults.length > 0 ? { fault: faults[0]!, others: faults.slice(1) } : { values: read.flatMap((v) => ("value" in v ? [v.value] : [])) };
 }
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -430,21 +450,24 @@ function parseGsasPrmTofBank(records: ReadonlyMap<string, string>, n: number): I
  * the first three coefficients of the first `PRCF` row, already in GSAS
  * centidegrees² (this app's convention, so no scaling) — seed the Caglioti U,V,W.
  * GSAS's CW zero is in centidegrees; this app's CW zero is in degrees (÷100).
+ *
+ * Every value taken is a plain, finite number at its own place in the record,
+ * as in the time-of-flight reader (prmTokenFault): one that is not is never
+ * dropped, with the values after it moved up. In ICONS (the wavelengths, the
+ * zero, the ratio, the polarization) it refuses the file; in the profile's
+ * rows it leaves the calibration alone (`gsasProfileNotRead`); a value that is
+ * read past is named (`gsasNotRead`).
  */
-function parseGsasPrmCw(text: string): InstrumentParameters | null {
+function parseGsasPrmCw(text: string): { readonly parameters: InstrumentParameters; readonly extras: InstrumentFileExtras } | null {
   const lines = text.split(/\r?\n/);
   // Text after a named field on its `INS …` record (fixed columns, so slice by
   // the keyword rather than tokenising the bank/flag columns before it).
-  const after = (name: string): string | undefined => {
-    for (const l of lines) {
-      if (!/^INS\b/.test(l)) continue;
-      const i = l.indexOf(name);
-      if (i >= 0) return l.slice(i + name.length);
-    }
-    return undefined;
+  const allAfter = (name: string): string[] => lines.flatMap((l) => (/^INS\b/.test(l) && l.includes(name) ? [l.slice(l.indexOf(name) + name.length)] : []));
+  const after = (name: string): string | undefined => allAfter(name)[0];
+  const need = (v: { readonly value: number } | { readonly fault: string }): number => {
+    if ("fault" in v) throw new Error(`GSAS .prm: ${v.fault}`);
+    return v.value;
   };
-  const nums = (s: string | undefined): number[] =>
-    s ? s.trim().split(/\s+/).map(Number).filter(Number.isFinite) : [];
 
   const htype = after("HTYPE")?.trim().split(/\s+/)[0]?.toUpperCase();
   // ICONS is fixed 10-column: for CW  lam1 lam2 zero [trans] POLA IPOLA …; for
@@ -452,29 +475,36 @@ function parseGsasPrmCw(text: string): InstrumentParameters | null {
   // but the polarization by fixed column — field 4 (transmission) is often blank,
   // so only the column position reliably locates POLA.
   const iconsRaw = after("ICONS") ?? "";
-  const icons = nums(iconsRaw);
-  const iconsCol = (n: number): number | undefined => {
-    const f = iconsRaw.slice(n * 10, n * 10 + 10).trim();
-    if (f === "") return undefined;
-    const v = Number(f);
-    return Number.isFinite(v) ? v : undefined;
+  const icons = prmTokens(iconsRaw);
+  /** The text of columns `from`+1 to `to` after ICONS, or undefined when blank; and the value there, by its name and columns. */
+  const column = (from: number, to: number): string | undefined => iconsRaw.slice(from, to).trim() || undefined;
+  const columnValue = (name: string, from: number, to: number): number | undefined => {
+    const field = column(from, to);
+    return field === undefined ? undefined : need(prmValue("ICONS", `${name} (columns ${from + 1} to ${to})`, field));
   };
   const radiationKind: "neutron" | "xray" | undefined =
     htype?.[1] === "X" ? "xray" : htype?.[1] === "N" ? "neutron" : undefined;
   // CW-vs-TOF from HTYPE's 3rd letter; fall back to the ICONS magnitude (difC is
-  // in the hundreds–thousands, a wavelength is < ~10 Å).
-  const isTof = htype ? htype[2] === "T" : icons.length > 0 && (icons[0] ?? 0) > 50;
+  // in the hundreds–thousands, a wavelength is < ~10 Å): that of the first ICONS
+  // record whose first value is a number.
+  const magnitude = (): boolean => {
+    const firsts = allAfter("ICONS").flatMap((r) => prmTokens(r).slice(0, 1));
+    const read = firsts.find((t) => prmTokenFault(t) === null);
+    if (read === undefined && firsts.length > 0) need(prmValue("ICONS", "", firsts[0]!));
+    return read !== undefined && Number(read) > 50;
+  };
+  const isTof = htype ? htype[2] === "T" : magnitude();
 
   if (isTof) return null;
 
-  const lam1 = icons[0];
-  if (lam1 === undefined || lam1 <= 0) throw new Error("GSAS .prm: CW ICONS record has no wavelength");
+  if (icons[0] === undefined) throw new Error("GSAS .prm: CW ICONS record has no wavelength");
+  const lam1 = need(prmPositiveValue("ICONS", "wavelength", icons[0]));
   // A lab tube's Kα₂: λ₂ in field 2 and the Kα₂/Kα₁ ratio in columns 55–65
-  // (where GSAS-II reads it). A blank ratio is the usual 0.5.
-  const lam2 = iconsCol(1);
-  const kRatioField = iconsRaw.slice(55, 65).trim();
-  const kRatio = kRatioField === "" ? 0.5 : Number(kRatioField);
-  const zeroCentideg = icons[2];
+  // (where GSAS-II reads it). A blank ratio is the usual 0.5. Neutrons have none.
+  const xray = radiationKind === "xray";
+  const lam2 = xray ? columnValue("second wavelength", 10, 20) : undefined;
+  const kRatio = lam2 !== undefined && lam2 > 0 ? columnValue("second-line ratio", 55, 65) ?? 0.5 : undefined;
+  const zeroCentideg = icons[2] !== undefined ? need(prmValue("ICONS", "zero", icons[2])) : undefined;
   // First PRCF coefficient row (e.g. `PRCF11`): GU GV GW (GP) for CW profile
   // functions 1–4 — the first three are the Gaussian Caglioti terms.
   // PRCF row 1 (`PRCF11`): GU GV GW (GP) — the Gaussian Caglioti terms. PRCF row 2
@@ -482,32 +512,60 @@ function parseGsasPrmCw(text: string): InstrumentParameters | null {
   // Gaussian σ² these are already FWHM coefficients, so no 8 ln2 factor). The
   // Lorentzian is the instrument's *calibrated* resolution — seeding it (rather
   // than an arbitrary X=1) is what lets sharp synchrotron peaks fit.
-  const prcfRow1 = lines.find((l) => /PRCF11\b/.test(l));
-  const uvw = prcfRow1 ? nums(prcfRow1.slice(prcfRow1.search(/PRCF11/) + "PRCF11".length)) : [];
-  const prcfRow2 = lines.find((l) => /PRCF12\b/.test(l));
-  const lxy = prcfRow2 ? nums(prcfRow2.slice(prcfRow2.search(/PRCF12/) + "PRCF12".length)) : [];
+  const faults: string[] = [];
+  const notRead: string[] = [];
+  const rowOf = (name: string): string[] | undefined => {
+    const line = lines.find((l) => new RegExp(`${name}\\b`).test(l));
+    return line === undefined ? undefined : prmTokens(line.slice(line.search(new RegExp(name)) + name.length));
+  };
+  /** A row's first values by name, or undefined with the reason noted; what is not a number past them is named. */
+  const take = (record: string, names: readonly string[], tokens: readonly string[]): readonly number[] | undefined => {
+    tokens.forEach((t, i) => {
+      if (i < names.length) return;
+      const v = prmValue(record, `value ${i + 1}`, t);
+      if ("fault" in v) notRead.push(v.fault);
+    });
+    const row = prmRow(record, names, tokens);
+    if ("values" in row) return row.values;
+    faults.push(row.fault, ...row.others);
+    return undefined;
+  };
   // The profile type (`PRCF1  3  19 …`): types 3 and 4 put the FCJ asymmetry
   // S/L and H/L after LX, LY on PRCF12 (11-BM: 0.0011 each).
   const prcfHead = lines.find((l) => /PRCF1\s/.test(l));
-  const prcfType = prcfHead ? nums(prcfHead.slice(prcfHead.search(/PRCF1\s/) + "PRCF1".length))[0] : undefined;
-  const asym = (prcfType === 3 || prcfType === 4) && lxy.length >= 4 && (lxy[2]! > 0 || lxy[3]! > 0) ? { sl: lxy[2]!, hl: lxy[3]! } : undefined;
+  const typeToken = prcfHead ? prmTokens(prcfHead.slice(prcfHead.search(/PRCF1\s/) + "PRCF1".length))[0] : undefined;
+  const prcfType = typeToken !== undefined ? take("PRCF1", ["function number"], [typeToken])?.[0] : undefined;
+  const row1 = rowOf("PRCF11");
+  const uvw = row1 && take("PRCF11", ["GU", "GV", "GW"], row1);
+  const row2 = rowOf("PRCF12");
+  const withAsymmetry = (prcfType === 3 || prcfType === 4) && row2 !== undefined && row2.length >= 3;
+  const lxy = row2 && take("PRCF12", withAsymmetry ? ["LX", "LY", "S/L", "H/L"] : ["LX", "LY"], row2);
+  const asym = withAsymmetry && lxy && (lxy[2]! > 0 || lxy[3]! > 0) ? { sl: lxy[2]!, hl: lxy[3]! } : undefined;
   // POLA (fixed-column field 5) is the X-ray polarization fraction for the Lp
   // correction; ~0.99 for a synchrotron like 11-BM, 0.5 for an unpolarized tube.
-  const pola = iconsCol(4);
+  const pola = xray ? columnValue("POLA", 40, 50) : undefined;
+  const profile = faults.length === 0;
+  const named = [...faults.slice(1), ...notRead];
   return {
-    kind: "constantWavelength",
-    ...(radiationKind !== undefined ? { radiationKind } : {}),
-    wavelength: lam1,
-    ...(zeroCentideg ? { zero: zeroCentideg / 100 } : {}),
-    ...(uvw.length >= 3 ? {
-      u: uvw[0]! * GSAS_SIG2_TO_FWHM2,
-      v: uvw[1]! * GSAS_SIG2_TO_FWHM2,
-      w: uvw[2]! * GSAS_SIG2_TO_FWHM2,
-    } : {}),
-    ...(lxy.length >= 2 ? { x: lxy[0]!, y: lxy[1]! } : {}),
-    ...(asym ? { asymmetry: asym } : {}),
-    ...(radiationKind === "xray" && pola !== undefined && pola > 0 && pola <= 1 ? { polarization: pola } : {}),
-    ...kAlpha2Of(radiationKind, lam1, lam2, kRatio),
+    parameters: {
+      kind: "constantWavelength",
+      ...(radiationKind !== undefined ? { radiationKind } : {}),
+      wavelength: lam1,
+      ...(zeroCentideg ? { zero: zeroCentideg / 100 } : {}),
+      ...(profile && uvw ? {
+        u: uvw[0]! * GSAS_SIG2_TO_FWHM2,
+        v: uvw[1]! * GSAS_SIG2_TO_FWHM2,
+        w: uvw[2]! * GSAS_SIG2_TO_FWHM2,
+      } : {}),
+      ...(profile && lxy ? { x: lxy[0]!, y: lxy[1]! } : {}),
+      ...(profile && asym ? { asymmetry: asym } : {}),
+      ...(pola !== undefined && pola > 0 && pola <= 1 ? { polarization: pola } : {}),
+      ...kAlpha2Of(radiationKind, lam1, lam2, kRatio),
+    },
+    extras: {
+      ...(profile ? {} : { gsasProfileNotRead: faults[0]! }),
+      ...(named.length > 0 ? { gsasNotRead: named } : {}),
+    },
   };
 }
 
