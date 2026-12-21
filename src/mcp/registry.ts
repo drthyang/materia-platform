@@ -156,7 +156,6 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
       bindings: anyArr, profile: anyObj,
       instrument: anyObj.optional(),
       extraPhases: anyArr.optional().describe("Additional crystallographic phases (multi-phase)"),
-      staged: z.boolean().optional(),
       fitRange: z.object({ min: z.number(), max: z.number() }).optional(),
       maxIterations: z.number().int().min(1).max(200).optional(),
     },

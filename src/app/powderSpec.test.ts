@@ -155,7 +155,7 @@ describe("the rows the report's units are read from (core/export/report.ts param
   });
 });
 
-describe("staged powder refinement through the worker runner (the MCP `staged` path)", () => {
+describe("staged powder refinement through the worker runner", () => {
   it("converges on the synthetic example via the serializable stage plan", () => {
     const spec = buildPowderSpec(structure, pattern, { kind: "constantWavelength", wavelength: 1.54 });
     // The stage plan unlocks kind-groups in order; send every row but occupancy as unlockable.
