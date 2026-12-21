@@ -51,6 +51,8 @@ differences, and its row has no esd, both as before.
   and the esds of a coordinate or tensor that two modes tied to one row move. The
   pages tie no positions and restrain no tied row in a PDF; a caller of the MCP tools
   can.
+- One more exception, in the last digit: the esd of a sum that names a row twice with a
+  factor, such as `0.3*sum(a, a, b)`.
 
 ## Review round 1
 
@@ -79,6 +81,15 @@ Every reader of ties that followed one step only:
 | `readCorrelations` (`correlationGuard.ts`) | signed coefficients through the chain |
 | `siteSumConstraints`, the report's shared sites and its "takes the ADP of" | state each tie as it is written: one step is what they say |
 | `withValidUserTies`, `multiPhaseSpec.ts`, `pdfModeBasis.ts` | decide whether one tie's own leader is there: one step is the question |
+
+## Review round 2
+
+- **Two modes on one atom that follow the same combination** (both `sum(a, b)`, or one
+  the other) were still added as if independent: (0.00104, 0.00104, 0) for
+  (0.00147, 0, 0). They add first now, by the combination's own esd, which has the
+  covariance in it; multiples of it too.
+- **Left as it is**: a factor below 1e-12 of what it was summed from counts as 0. A
+  coefficient of 5e-13 is lost by it, which takes a tie multiplied by 1e12 to notice.
 
 ## Saved projects
 

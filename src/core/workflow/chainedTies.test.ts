@@ -307,6 +307,16 @@ describe("esds along a chain", () => {
     const two = [row("a", "positionShift", 0), row("e", "positionShift", 0), row("m", "positionShift", 0, "= sum(a, e)")];
     const along: ParameterBinding[] = [{ parameterId: "m", kind: "positionShift", targetId: "s", targetKey: "B", axis: [1, 0, 0] }];
     expect(siteEsds(structureTable(structure(), 0, two, along, { a: 0.003, e: 0.004, m: 0.001 }), "B")!.position[0]).toBeCloseTo(0.001, 12);
+    // Two that follow the same combination, or a multiple of it, move together too: 0.00104 along (½, ½) and (½, −½) is √2·0.00104 along x.
+    for (const [second, factor] of [["= m1", 1], ["= sum(a, e)", 1], ["= -0.5*sum(a, e)", -0.5]] as const) {
+      const both = [row("a", "positionShift", 0), row("e", "positionShift", 0), row("m1", "positionShift", 0, "= sum(a, e)"), row("m2", "positionShift", 0, second)];
+      const e = { a: 0.003, e: 0.004, m1: 0.00104, m2: 0.00104 * Math.abs(factor) };
+      const [px, py] = siteEsds(structureTable(structure(), 0, both, bindings, e), "B")!.position;
+      expect(px).toBeCloseTo((0.00104 * (1 + factor)) / r2, 12);
+      expect(py ?? 0).toBeCloseTo((0.00104 * (1 - factor)) / r2, 12);
+      const cif = buildEsdMap(both.map((p) => ({ ...p, esd: e[p.id as keyof typeof e] })), bindings).pos.get("B")!;
+      expect([cif[0], cif[1]]).toEqual([px ?? 0, py ?? 0].map((v) => expect.closeTo(v, 12)));
+    }
     // Rows that refine on their own add in quadrature, as before.
     const own = params.slice(1).map(({ expression: _e, ...p }) => ({ ...p, fixed: false }));
     const [ox, oy] = siteEsds(structureTable(structure(), 0, own, bindings, { m1: 0.01, m2: 0.01 }), "B")!.position;

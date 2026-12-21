@@ -59,7 +59,9 @@ approximate, however plausible its output looks.
 **Approximate**
 - An atom's coordinate or U tensor that several refined modes move has their esds
   added in quadrature: the correlation between modes that refine on their own is
-  ignored, in the structure tables, the CIF and the report.
+  ignored, in the structure tables, the CIF and the report. So is that between
+  modes tied to different combinations with a refined row in common. Modes tied
+  to one row, or to the same combination, are exact.
 - The B-at-0 rule's starting-structure value (rule B) is used as it stands,
   with no temperature adjustment: the app has no model of B against
   temperature. Its coordination match (a cross-cation tie) counts a cation's ligands

@@ -266,9 +266,10 @@ export function movingRows(params: readonly RefinementParameter[]): Set<string> 
  * its esd times the row's factor, sign kept. Two rows that follow one refined
  * row move together, so their parts with the same `from` add before they are
  * squared. Different refined rows are taken as independent. `esd`: every row's
- * (`esdsWithTies`). A row that follows several refined rows stands for itself,
- * by its own esd, which has their covariance in it; so does a row with an esd
- * and no refined row behind it.
+ * (`esdsWithTies`). A row that follows several refined rows goes by its own esd,
+ * which has their covariance in it, and under the combination it follows: rows
+ * of the same one, or a multiple of it, move together. A row with an esd and no
+ * refined row behind it stands for itself.
  */
 export function esdParts(params: readonly RefinementParameter[], esd: Readonly<Record<string, number | undefined>>): (id: string) => readonly { readonly from: string; readonly esd: number }[] {
   const { of } = tieDependence(params);
@@ -278,7 +279,11 @@ export function esdParts(params: readonly RefinementParameter[], esd: Readonly<R
     const parts = (of.get(id) ?? []).flatMap((t) => { const e = free.has(t.id) ? esd[t.id] : undefined; return known(e) ? [{ from: t.id, esd: t.factor * e }] : []; });
     const own = esd[id];
     if (parts.length === 1 || (parts.length > 1 && !known(own))) return parts;
-    return known(own) ? [{ from: id, esd: own }] : [];
+    if (!known(own)) return [];
+    const terms = [...(of.get(id) ?? [])].filter((t) => free.has(t.id)).sort((a, b) => (a.id < b.id ? -1 : 1));
+    const lead = terms[0]?.factor;
+    // The factors over the first one's, to 12 digits: the round-off of a chain does not part two of the same.
+    return lead === undefined ? [{ from: id, esd: own }] : [{ from: terms.map((t) => `${(t.factor / lead).toPrecision(12)}*${t.id}`).join("+"), esd: Math.sign(lead) * own }];
   };
 }
 
