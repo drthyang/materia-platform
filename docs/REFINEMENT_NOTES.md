@@ -167,7 +167,7 @@ nuclear-cell files:
   - `<name>_nuc.int` — nuclear Bragg reflections, indexed in the atomic cell.
   - `<name>_mag.int` — magnetic satellites, ALSO in the atomic cell: each `h k l`
     is the fundamental of a satellite at `hkl + k`. The page writes it with the
-    k block and the `nv` column, at the panel's k.
+    k block and the `nv` column, at the k of the magnetic file, else the panel's.
 
 For an axis-diagonal commensurate k = (p₁/n₁, p₂/n₂, p₃/n₃) the supercell is
 (n₁a, n₂b, n₃c), where k becomes an integer reciprocal-lattice vector K = (nᵢ·kᵢ),

@@ -38,21 +38,50 @@ manual asks. H + k gives the index back to 1e-10.
   and its satellites fitted at H. In the magnetic partner, whose panel fits one k,
   the rows stay fundamentals of the file's first k; a row at −k becomes its Friedel
   opposite at +k, whose magnetic intensity is the same; a second k is refused.
-- **The pair**: `_mag` is written at the magnetic panel's k, and the page says which.
+- **The pair**: `_mag` is written at the k the magnetic file gives, else at the panel's,
+  and the page says which (round 1).
 - **Refused, never rounded**: more than 24 vectors (the reader's limit; indices as
   measured, not from k), a format without the column, a vector number without its
   vector, and the FullProf and GSAS-II bundles, whose model has no k (the GSAS-II
   `.hkl` rounded as well).
 
+## Review round 1
+
+1. **The k of a loaded magnetic file was lost**, and the export wrote the panel's, at
+   first (1/4, 0, 1/4). The file's k stays with the reflections (`propagation`, an
+   optional field of the project file) and is what the export writes. It fills an empty
+   panel; a k typed there stays, and the panel says that the two differ. A new page has
+   no k until one is typed. With neither, the export is refused.
+2. **Line 3** is read as Fortran's free format reads it: commas, `1.5d0`, `2*0`, blank and
+   `!` lines before it. One that gives no wavelength or flags is refused by name; it
+   was passed over, and F read as F². Without `Itypdata`, or without the line, the file is
+   read as F², as before, and the page says that the file does not say.
+3. **The k list** goes by the numbers its lines give, in any order. A list a line short, a
+   number twice or a vector that is no three numbers is refused.
+4. **σ was lost in f8.2 columns**: 0.034(0.002) was written 0.03 0.00. Without a format of the
+   caller's, the columns have the decimals that keep σ to 10 % and F² to a tenth of σ;
+   a caller's format that does not is refused. f8.2 is kept where it holds the data.
+5. **F above 316** gave F² too wide for f8.2, and no file: as 4.
+6. **Twinned data (`Ipow` 1) with several `cod` values** are refused: the manual's example
+   uses them for the domains.
+7. **The σ of a weak F is MATERIA's own rule**, and the page, the report, `get_state` and the MCP
+   note say so. The dataset keeps that its file listed F (`squaredFrom`, optional in the
+   project file), so a project saved from now on knows it. A `.fcf` loop of F has the
+   same words.
+
 ## Evidence
+
+- Round 1: 7 more tests in `src/app/fullprofIntFiles.test.ts`, with the review's inputs;
+  200 random files over nine decades keep σ to 10 % and F² to a tenth of σ. In the app
+  the panel takes the file's k and says when another is typed.
 
 - Both cases run on `main` and here: F = 10(0.5) read as 10(0.5), now 100(10);
   (1, 0, ½) read back as (1, 0, 1), now itself.
 - 400 random sets of reflections, with `main`'s code and this: files written with
   whole indices or one k, bundles, MCP files, and `Itypdata` 0 files read in either
   role are identical, but for the row's number in the k list, which the page no
-  longer keeps.
-- `src/app/fullprofIntFiles.test.ts` (10 tests). The fit of x and B to F and to F²
+  longer keeps, and for the files that lost digits (3 of 800 here).
+- `src/app/fullprofIntFiles.test.ts` (17 tests). The fit of x and B to F and to F²
   of the same invented data agrees within 0.05 esd; F taken for F² is off by more
   than 20 esd in B.
 - In the app: the note on loading F, satellites loaded and exported again, the pair,
@@ -66,7 +95,7 @@ satellites is refused.
 
 ## Saved projects
 
-**A project from a file of F cannot be recognised for certain.** It keeps the
+**A project saved before from a file of F cannot be recognised for certain.** It keeps the
 reflections, not the file. Reflections with a `code` came from a `.int`; whether
 that listed F or F² is not saved, and F looks like the F² of a crystal with half the
 B. A project with satellites of a k list as its own data is recognised: its rows
@@ -79,11 +108,13 @@ files again. A notice for the second would be certain, if wanted.
 - The `cod` column is the number of the scale factor (manual): MATERIA's batch. It is
   kept and written back, but gives no batch scale, and batches are still not written.
 - The k variant has not been run through FullProf.
-- The panel's k starts at (1/4, 0, 1/4), and `_mag` is written with it if nobody
-  typed another; the page names the k it wrote.
+- A project saved before keeps the k its panel had, (1/4, 0, 1/4) if nobody typed one, and
+  the page cannot tell which; the page names the k it writes.
+- A magnetic file with rows at k and −k is exported about k alone, the −k rows as their
+  Friedel opposites.
 
 ## Checks
 
-`npm run lint` and `npm run build` are clean. `npm test`: 524 files passed, 42
-skipped; 5098 tests passed, 404 skipped; 0 failed. One test changed: it no longer
-passes the writer the `itypdata` option, which is gone (the writer writes F²).
+`npm run lint` and `npm run build` are clean. `npm test`, with #272 merged in: 525 files
+passed, 42 skipped; 5127 tests passed, 404 skipped; 0 failed. One older test changed: it no
+longer passes the writer the `itypdata` option, which is gone (the writer writes F²).

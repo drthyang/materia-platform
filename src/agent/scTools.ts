@@ -7,6 +7,7 @@
  * merging, resolution, completeness, the absences, the intensity statistics.
  */
 
+import { squaredFromText } from "@/core/diffraction/squaredF";
 import type { SingleCrystalAgentPort, SingleCrystalLiveState, SingleCrystalRow } from "@/agent/port";
 import type { ProjectHistory } from "@/core/project/history";
 import { assess_refinement, bond_geometry } from "@/mcp/tools";
@@ -1129,6 +1130,7 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
         fitted: s.dataset.merged ? mergedText(s) : s.dataset.origin === "refinement-listing" ? "the listing as it is: each reflection once, as the refinement that wrote it merged them" : quotedMerge(s).redundancy > 1 + 1e-9 ? "every measurement, each equivalent apart (merge_equivalents merges them as SHELXL does)" : "each reflection once",
       },
       ...(s.dataset.origin === "refinement-listing" ? { origin: LISTING_NOTE } : {}),
+      ...(s.dataset.squaredFrom ? { intensities: squaredFromText(s.dataset.squaredFrom) } : {}),
       outlierFilter: s.outlierFilter.on ? `on ${filterLimitsText(s.outlierFilter)}: ${s.outlierFilter.excluded} reflections left out${momentsFitText(s)}${s.outlierFilter.warning ? `. ${s.outlierFilter.warning}` : ""}` : "off",
       omitted: s.omitted.length ? s.omitted.map((o) => `${omittedText(o)}${o.reason ? `: ${o.reason}` : ""}`) : "none",
       resolution: s.resolution.dMin === undefined && s.resolution.dMax === undefined ? "the full range" : `${rangeText(s.resolution)}: ${s.resolution.excluded} reflections outside`,

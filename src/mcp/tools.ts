@@ -13,6 +13,7 @@
  * resolved tool calls (see docs/AGENT_TOOLS.md).
  */
 
+import { squaredFromText } from "@/core/diffraction/squaredF";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfPattern, PdfScatteringType, PowderPattern, SineTransformRecord } from "@/core/diffraction/types";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
@@ -93,7 +94,7 @@ import { XI_DEFAULT_STEP, correlationLengthEstimate, freeInstrumentCautions, qbr
 import { formDeltaChi2, formsNote, jointFromTwoStarts, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
 import { SHARED_KINDS, localModelParameters, twoPhaseCorrelationLength, type CrossoverFit } from "@/core/workflow/pdfTwoPhaseXi";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
-import { listedFText, parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
+import { listedText, parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
 import { looksLikeSnsTofHkl, parseSnsTofHkl } from "@/parsers/snsTofHkl";
 import { batchesNotInInt, writeFullProfInt } from "@/core/export/fullprofInt";
 import { refinementBundle, type BundleTarget } from "@/core/export/bundle";
@@ -1284,9 +1285,9 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
   const skipForwardBeam = args.skipForwardBeam ?? true;
   if (looksLikeFullProfInt(args.text)) {
     const parsed = parseFullProfInt(args.text, { skipForwardBeam });
-    const said = listedFText(parsed);
+    const said = listedText(parsed);
     return {
-      dataset: { id, name, radiation: { kind: "neutron", wavelength: parsed.wavelength ?? 1.0 }, reflections: parsed.reflections },
+      dataset: { id, name, radiation: { kind: "neutron", wavelength: parsed.wavelength ?? 1.0 }, reflections: parsed.reflections, ...(parsed.fromF ? { squaredFrom: parsed.fromF } : {}) },
       kept: parsed.reflections.length,
       dropped: parsed.skipped - parsed.forwardBeamSkipped,
       forwardBeamSkipped: parsed.forwardBeamSkipped,
@@ -1320,6 +1321,7 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
         id, name, radiation: { kind: "neutron", wavelength: 1.54 },
         reflections: parsed.reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, iObs: r.intensity, sigma: r.sigma, ...(parsed.hasBatches && r.batch !== undefined ? { batch: r.batch } : {}) })),
         ...(isRefinementListing(args.text) ? { origin: "refinement-listing" as const } : {}),
+        ...(parsed.fromF ? { squaredFrom: parsed.fromF } : {}),
       },
       kept: parsed.reflections.length,
       dropped: parsed.skipped,
@@ -1327,6 +1329,7 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
       format: isHkl && !isCifReflectionLoop(args.text) ? "shelx" : "fcf",
       kVectors: [],
       problems: [],
+      ...(parsed.fromF ? { note: `The .fcf file: ${squaredFromText(parsed.fromF)}.` } : {}),
     };
   }
   const { reflections, forwardBeamSkipped } = parseHklRows(args.text, { skipForwardBeam });

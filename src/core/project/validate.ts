@@ -432,6 +432,8 @@ function checkScDataset(v: unknown, path: string): void {
   str(d.name, `${path}.name`);
   checkRadiation(d.radiation, `${path}.radiation`);
   opt(d.origin, `${path}.origin`, oneOf(["refinement-listing"] as const));
+  opt(d.propagation, `${path}.propagation`, vec3);
+  opt(d.squaredFrom, `${path}.squaredFrom`, (f, p) => num(rec(f, p).negative, `${p}.negative`));
   const refl = arr(d.reflections, `${path}.reflections`);
   refuseForeignData(refl[0], `${path}.reflections`, "singleCrystal");
   refl.forEach((item, i) => {

@@ -446,7 +446,8 @@ release fixes bugs.
 
 - **A FullProf `.int` file that lists F is read as F²**, not taken for F². With
   `Itypdata` = 1 on line 3 the file holds F and σ(F): F² is its square and
-  σ(F²) = 2|F|σ(F), at least 2σ(F)², and the page says so. Before, F was fitted as an
+  σ(F²) = 2|F|σ(F), at least 2σ(F)² (MATERIA's own rule for a weak F), and the page,
+  the report and the Agent say so. Before, F was fitted as an
   intensity, which halves the B factors. Load such a file again: a project saved
   from one does not know. A file of powder intensities (`Ipow` = 2), an
   overlapped reflection of twinned data (`Ipow` = 1) and an unknown code are
@@ -454,9 +455,14 @@ release fixes bugs.
 - **Satellites keep their indices in an exported `.int`.** (1, 0, ½) was written as
   (1, 0, 1). It is written as fundamental + propagation vector, with every k, −k and
   k = 0 in the file's list, and read back as itself; a file with a k list is loaded
-  at H + k, no longer at H. The `_mag` file of a pair has the magnetic panel's k.
-  What cannot be written without rounding is refused, in the FullProf and GSAS-II
-  bundles too.
+  at H + k, no longer at H. The `_mag` file of a pair has the k of the magnetic
+  file, which a project keeps, or else the panel's; the panel no longer starts at
+  (1/4, 0, 1/4), and says when its k is not the file's.
+  An index that cannot be written without rounding is refused, in the FullProf and
+  GSAS-II bundles too.
+- **An exported `.int` keeps every σ.** Columns of two decimals wrote σ 0.002 as 0.00, and
+  F² of 100000 and more did not fit. The columns are sized to the data where they
+  must be; other files are as they were.
 
 - **Single crystal with a magnetic model: R1, wR2, GooF and the σ filter read
   the nuclear and magnetic intensity together.** They read the nuclear part

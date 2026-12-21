@@ -8,6 +8,7 @@
  * These are pure functions (no React) so they can be unit-tested directly.
  */
 
+import { squaredFromText } from "@/core/diffraction/squaredF";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PowderPattern, Radiation, SingleCrystalDataset, SingleCrystalReflection } from "@/core/diffraction/types";
 import { radiationOf, type InstrumentParameters } from "@/core/diffraction/instrument";
@@ -19,7 +20,7 @@ import { singleCrystalComparison } from "@/core/workflow/singleCrystal";
 import { parseHklRows } from "@/parsers/hkl";
 import { cifRadiation, embeddedHkl, isCifReflectionLoop, isRefinementListing, parseFcf, parseShelxHkl, type ShelxHklParse } from "@/parsers/shelxHkl";
 import { parseReflectionList } from "@/parsers/reflectionList";
-import { aboutOneK, atSatellites, listedFText, parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
+import { aboutOneK, atSatellites, listedText, parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
 import { looksLikeSnsTofHkl, parseSnsTofHkl } from "@/parsers/snsTofHkl";
 import { dSpacing } from "@/core/crystal/unitCell";
 
@@ -168,9 +169,9 @@ export function loadReflectionDataset(
     const wavelength = parsed.wavelength ?? 1.0;
     // The page's own reflections have their real indices; the magnetic partner's are fundamentals about one k.
     const placed = opts.role === "magnetic" ? aboutOneK(parsed) : atSatellites(parsed);
-    const remarks = [listedFText(parsed), placed.said].filter((t) => t !== null);
+    const remarks = [listedText(parsed), placed.said].filter((t) => t !== null);
     return {
-      dataset: { id: datasetId, name, radiation: { kind: "neutron", wavelength }, reflections: placed.reflections },
+      dataset: { id: datasetId, name, radiation: { kind: "neutron", wavelength }, reflections: placed.reflections, ...(placed.k ? { propagation: placed.k } : {}), ...(parsed.fromF ? { squaredFrom: parsed.fromF } : {}) },
       kept: parsed.reflections.length,
       dropped: parsed.skipped - parsed.forwardBeamSkipped,
       forwardBeamSkipped: parsed.forwardBeamSkipped,
@@ -245,11 +246,12 @@ export function loadReflectionDataset(
       h: r.h, k: r.k, l: r.l, iObs: r.intensity, sigma: r.sigma, ...(shelx.parse.hasBatches && r.batch !== undefined ? { batch: r.batch } : {}),
     }));
     return {
-      dataset: { id: datasetId, name, radiation: unnamed, reflections, ...(isRefinementListing(text) ? { origin: "refinement-listing" as const } : {}) },
+      dataset: { id: datasetId, name, radiation: unnamed, reflections, ...(isRefinementListing(text) ? { origin: "refinement-listing" as const } : {}), ...(shelx.parse.fromF ? { squaredFrom: shelx.parse.fromF } : {}) },
       kept: reflections.length,
       dropped: shelx.parse.skipped,
       forwardBeamSkipped: shelx.parse.forwardBeamSkipped,
       format: shelx.format,
+      ...(shelx.parse.fromF ? { remarks: [squaredFromText(shelx.parse.fromF)] } : {}),
       ...fromStructure,
     };
   }

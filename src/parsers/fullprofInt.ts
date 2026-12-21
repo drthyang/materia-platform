@@ -15,7 +15,8 @@
  *            internally" to F²: so here (`squaredF`), and `iObs` is F² always.
  *            Ipow: 0 = single crystal; 1 = twinned, where a row with Gobs < 0
  *            adds to the next positive observation: refused when there is one,
- *            as HKLF 5 is; 2 = powder integrated intensities Σ j·Lp·F²: refused,
+ *            as HKLF 5 is, and so are rows of several codes (one per domain in
+ *            the manual's example); 2 = powder integrated intensities Σ j·Lp·F²: refused,
  *            they are not F². Another value of either is refused.
  *   [k-variant only]
  *     next : Nk — the number of propagation vectors (free format)
@@ -46,7 +47,7 @@ import {
   type FullProfIntField,
   type FullProfIntReflection,
 } from "@/core/export/fullprofInt";
-import { squaredF } from "@/core/diffraction/squaredF";
+import { squaredF, squaredFromText } from "@/core/diffraction/squaredF";
 import type { Vec3 } from "@/core/math/types";
 
 /** One malformed-input diagnostic: where, what was expected, what was found. */
@@ -101,6 +102,17 @@ function sliceByFields(line: string, fields: readonly FullProfIntField[]): (numb
   return out;
 }
 
+const isBlank = (line: string): boolean => line.trim() === "" || line.trim().startsWith("!");
+
+/** The numbers of a line in Fortran's free format: apart by blanks or commas, `1.5d0` for 1.5, `2*0` for two zeros, a `!` comment after them. NaN where something is no number. */
+function freeFormat(line: string): number[] {
+  return line.split("!")[0]!.split(/[\s,]+/).filter((t) => t !== "").flatMap((t) => {
+    const [, times, value] = /^(?:(\d+)\*)?(.*)$/.exec(t)!;
+    const v = Number(value!.replace(/^([+-]?(?:\d+\.?\d*|\.\d+))[dD]([+-]?\d+)$/, "$1e$2"));
+    return Array.from({ length: Math.min(times === undefined ? 1 : Number(times), MAX_K_VECTORS) }, () => v);
+  });
+}
+
 const FORMAT_RE = /^\s*\([0-9ifegaxIFEGAX.,\s]+\)\s*$/;
 
 /** True for text that looks like a FullProf single-crystal `.int` file. */
@@ -118,14 +130,13 @@ function refuseFlags(line: number, itypdata: number | undefined, ipow: number | 
   if (itypdata !== undefined && itypdata !== 0 && itypdata !== 1) throw new Error(`${where} Itypdata = ${itypdata}, which FullProf's manual does not list: the column after h k l is F² for 0 (F²) and F for 1 (F).`);
 }
 
-/** What a reader of an F file has to say, or null for one of F². */
-export function listedFText(parse: Pick<FullProfIntParse, "fromF">): string | null {
-  if (!parse.fromF) return null;
-  const { negative } = parse.fromF;
-  return `the file lists F, not F²: read as F² with σ(F²) = 2|F|σ(F), at least 2σ(F)²${negative > 0 ? `; ${negative} negative F squared like the others` : ""}`;
+/** What there is to say of the kind of intensity a file lists: F, squared; or that line 3 does not say, and it was read as F². Null when it says F². */
+export function listedText(parse: Pick<FullProfIntParse, "fromF" | "itypdata">): string | null {
+  if (parse.fromF) return squaredFromText(parse.fromF);
+  return parse.itypdata === undefined ? "the file does not say whether it lists F² or F (Itypdata, the second number after the format line): read as F²" : null;
 }
 
-type Placed = { readonly reflections: FullProfIntReflection[]; readonly said: string | null };
+type Placed = { readonly reflections: FullProfIntReflection[]; readonly said: string | null; /** The one k the reflections are fundamentals about. */ readonly k?: Vec3 };
 const isZero = (k: Vec3): boolean => k.every((c) => c === 0);
 /** Without its number in the file's list, which no longer means anything. */
 const unnumbered = ({ kIndex: _k, ...r }: FullProfIntReflection): FullProfIntReflection => r;
@@ -175,7 +186,7 @@ export function aboutOneK(parse: FullProfIntParse): Placed {
     }
     return { ...unnumbered(r), h: at[0], k: at[1], l: at[2] };
   });
-  return { reflections, said: `satellites of k = ${vectorText(k)}, as the file gives it${opposite > 0 ? `; ${opposite} at −k listed as the Friedel opposite at +k` : ""}` };
+  return { reflections, k, said: `satellites of k = ${vectorText(k)}, as the file gives it${opposite > 0 ? `; ${opposite} at −k listed as the Friedel opposite at +k` : ""}` };
 }
 
 export interface FullProfIntParseOptions {
@@ -236,16 +247,19 @@ export function parseFullProfInt(text: string, opts: FullProfIntParseOptions = {
   let itypdata: number | undefined;
   let ipow: number | undefined;
   let cursor = fmtIdx + 1;
+  // Blank lines and `!` comments before it are passed over, as free-format reading passes blank ones.
+  while (cursor < lines.length && isBlank(lines[cursor]!)) cursor++;
   const waveLine = lines[cursor];
-  if (waveLine !== undefined && waveLine.trim() !== "" && !isReflectionRow(waveLine)) {
-    const toks = waveLine.trim().split(/\s+/).map(Number);
-    const w = toks[0];
-    if (w !== undefined && Number.isFinite(w) && w >= 0 && w < 100) {
-      if (w > 0) wavelength = w;
-      if (toks[1] !== undefined && Number.isFinite(toks[1])) itypdata = toks[1];
-      if (toks[2] !== undefined && Number.isFinite(toks[2])) ipow = toks[2];
-      cursor++;
+  if (waveLine !== undefined && !isReflectionRow(waveLine)) {
+    const read = freeFormat(waveLine);
+    const [w, type, pow] = read;
+    if (w === undefined || !Number.isFinite(w) || w < 0 || w >= 100 || (read.length > 1 && !Number.isFinite(type!)) || (read.length > 2 && !Number.isFinite(pow!))) {
+      throw new Error(`FullProf .int: line ${cursor + 1}: expected the wavelength, Itypdata (0: F², 1: F) and Ipow, as in "1.5000 0 0", found "${waveLine.trim()}". Whether the file lists F² or F cannot be read from it.`);
     }
+    if (w > 0) wavelength = w;
+    itypdata = type;
+    ipow = pow;
+    cursor++;
   }
   refuseFlags(cursor, itypdata, ipow);
 
@@ -254,31 +268,32 @@ export function parseFullProfInt(text: string, opts: FullProfIntParseOptions = {
   // real-file layout and a column-shifted count.
   let kVectors: Vec3[] | undefined;
   if (hasK) {
-    const countLine = lines[cursor];
-    const nk = countLine !== undefined ? Number(countLine.trim().split(/\s+/)[0]) : NaN;
-    if (!Number.isInteger(nk) || nk < 1 || nk > MAX_K_VECTORS) {
-      problem(cursor + 1, "the propagation-vector count (an integer 1–24; the format declares an nv column)", (countLine ?? "").trim());
-    } else {
+    const structure = (expected: string): never => { throw new Error(`FullProf .int: line ${cursor + 1}: expected ${expected}, found ${(lines[cursor] ?? "").trim() || "(empty)"}`); };
+    while (cursor < lines.length && isBlank(lines[cursor]!)) cursor++;
+    const count = freeFormat(lines[cursor] ?? "");
+    const nk = count[0]!;
+    if (count.length !== 1 || !Number.isInteger(nk) || nk < 1 || nk > MAX_K_VECTORS) structure(`the propagation-vector count (an integer 1–${MAX_K_VECTORS}; the format declares an nv column)`);
+    cursor++;
+    // Each vector by the number its line gives it, which the rows name: the lines can stand in any order.
+    const byNumber = new Map<number, Vec3>();
+    for (let v = 0; v < nk; v++) {
+      while (cursor < lines.length && isBlank(lines[cursor]!)) cursor++;
+      const [nv, ...k] = freeFormat(lines[cursor] ?? "");
+      // A reflection row has more numbers: the list is a line short.
+      if (nv === undefined || k.length !== 3 || !k.every(Number.isFinite)) structure(`propagation vector ${v + 1} of ${nk} as "nv k1 k2 k3"`);
+      if (!Number.isInteger(nv) || nv! < 1 || nv! > nk || byNumber.has(nv!)) structure(`propagation vector ${v + 1} of ${nk} with a number of its own from 1 to ${nk}`);
+      // `+ 0` normalizes the writer's -0 artifact to +0 (as sliceByFields does).
+      byNumber.set(nv!, [k[0]! + 0, k[1]! + 0, k[2]! + 0]);
       cursor++;
-      kVectors = [];
-      for (let v = 0; v < nk; v++) {
-        const kl = lines[cursor];
-        const toks = kl !== undefined ? kl.trim().split(/\s+/).map(Number) : [];
-        if (toks.length < 4 || toks.some((t) => !Number.isFinite(t))) {
-          problem(cursor + 1, `propagation vector ${v + 1} as "nv k1 k2 k3"`, (kl ?? "").trim());
-          break;
-        }
-        // `+ 0` normalizes the writer's -0 artifact to +0 (as sliceByFields does).
-        kVectors.push([toks[1]! + 0, toks[2]! + 0, toks[3]! + 0]);
-        cursor++;
-      }
     }
+    kVectors = [...byNumber].sort(([a], [b]) => a - b).map(([, k]) => k);
   }
 
   const reflections: FullProfIntReflection[] = [];
   let skipped = 0;
   let forwardBeamSkipped = 0;
   let negative = 0;
+  const domains = new Set<number>();
   for (let i = cursor; i < lines.length; i++) {
     const line = lines[i]!;
     if (line.trim() === "" || line.trim().startsWith("!")) continue;
@@ -321,6 +336,7 @@ export function parseFullProfInt(text: string, opts: FullProfIntParseOptions = {
     if (ipow === 1 && iObs < 0) {
       throw new Error(`FullProf .int: line ${i + 1}: ${h} ${k} ${l} has ${iObs} in twinned data (Ipow = 1): it overlaps with the next reflection of positive intensity, which is the sum of both. MATERIA reads each row as one reflection. Load data of one twin domain, or detwinned, and describe the twin with TWIN/BASF.`);
     }
+    if (ipow === 1 && code != null) domains.add(code);
     const f2 = itypdata === 1 ? squaredF(iObs, sigma ?? 0) : null;
     if (f2 && iObs < 0) negative++;
     reflections.push({
@@ -330,6 +346,10 @@ export function parseFullProfInt(text: string, opts: FullProfIntParseOptions = {
       ...(hasK && kIndex != null ? { kIndex } : {}),
       ...(code != null && Number.isInteger(code) ? { code } : {}),
     });
+  }
+
+  if (domains.size > 1) {
+    throw new Error(`FullProf .int: the file holds twinned data (Ipow = 1) with ${domains.size} codes (${[...domains].sort((x, y) => x - y).slice(0, 6).join(", ")}) in its last column, which number the domains or their scales. MATERIA reads data of one crystal: load one domain's reflections, or detwinned data, and describe the twin with TWIN/BASF.`);
   }
 
   return {

@@ -11,6 +11,10 @@ import { fullprofBundle, gsas2Bundle } from "@/core/export/bundle";
 import { writeFullProfInt } from "@/core/export/fullprofInt";
 import { parseFullProfInt } from "@/parsers/fullprofInt";
 import { parseFcf } from "@/parsers/shelxHkl";
+import { parseProject, serializeProject } from "@/core/project/io";
+import { NEW_MODULATED, projectFileFor } from "@/app/projectIo";
+import { reportInputOf, singleCrystalPage, workspaceOf } from "@/app/singleCrystalPage";
+import { executor, fakeHost, singleCrystalPort } from "@/testSupport/agentHeadless";
 import { parse_single_crystal_data, write_single_crystal_data } from "@/mcp/tools";
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
 import type { SingleCrystalDataset, SingleCrystalReflection } from "@/core/diffraction/types";
@@ -45,7 +49,7 @@ describe("a .int file that lists F", () => {
   });
 
   it("says so, with the negative F it squared", () => {
-    const said = "the file lists F, not F²: read as F² with σ(F²) = 2|F|σ(F), at least 2σ(F)²; 1 negative F squared like the others";
+    const said = "the file lists F, not F²: read as F² with σ(F²) = 2|F|σ(F), but at least 2σ(F)², MATERIA's own rule for a weak F; 1 negative F squared like the others";
     expect(load(F).remarks).toEqual([said]);
     expect(readNote(load(F), "a.int")).toBe(`Read “a.int”: ${said}.`);
     expect(parse_single_crystal_data({ text: F }).note).toBe(`FullProf .int: ${said}.`);
@@ -93,9 +97,54 @@ describe("a .int file that lists F", () => {
     expect(load(int("1.5000 0 0", [row(2, 0, 0, -1, 2)])).dataset.reflections[0]!.iObs).toBe(-1);
   });
 
+  it("line 3 is read as Fortran reads it, and refused where it says nothing", () => {
+    const one = [row(1, 0, 0, 10, 0.5)];
+    for (const third of ["1.5, 1, 0", "1.5d0 1 0", "1.5,1,0 ! F data", "1.5 1 0 a comment? no: ! x".split(" a ")[0]!, "\n1.5 1 0", "! lambda itype ipow\n1.5 1 0", "   1.5   1   0"]) {
+      const { dataset } = load(int(third, one));
+      expect([third, dataset.reflections[0]!.iObs, (dataset.radiation as { wavelength: number }).wavelength]).toEqual([third, 100, 1.5]);
+    }
+    expect(load(int("1.5 2*0", one)).dataset.reflections[0]!.iObs).toBe(10);
+    for (const third of ["1.5 F 0", "lambda 1.5", "1.5 1 zero", "150 1 0", "1.5;1;0"]) expect(() => load(int(third, one))).toThrow(/line 3: expected the wavelength, Itypdata \(0: F², 1: F\) and Ipow.*cannot be read from it/);
+    // No Itypdata, or no such line: F², as before, and said.
+    for (const text of [int("1.5000", one), ["t", "(3i4,2f10.3,i4)", ...one].join("\n")]) {
+      expect(load(text).dataset.reflections[0]!.iObs).toBe(10);
+      expect(load(text).remarks).toEqual(["the file does not say whether it lists F² or F (Itypdata, the second number after the format line): read as F²"]);
+    }
+  });
+
+  it("twinned data of several domains, by their codes, are refused", () => {
+    expect(() => load(int("1.5000 0 1", [row(2, 0, 0, 10, 0.5, 2), row(0, 2, 0, 100, 0.5, 1)]))).toThrow(/twinned data \(Ipow = 1\) with 2 codes \(1, 2\)/);
+    // A single crystal's codes are kept, as before.
+    expect(load(int("1.5000 0 0", [row(2, 0, 0, 10, 0.5, 2), row(0, 2, 0, 100, 0.5, 1)])).kept).toBe(2);
+  });
+
+  it("the k list is read by its numbers, and a wrong one refused", () => {
+    const K = (k: readonly string[], rows = [rowK(1, 0, 0, 1, 10, 0.5), rowK(1, 0, 0, 2, 20, 0.5)]): string => int("1.5000 0 0", rows, "(4i4,2f10.3,i4)", k);
+    expect(hkl(load(K(["2", "2 0.5 0 0", "1 0 0 0.5"])).dataset.reflections)).toEqual([[1, 0, 0.5], [1.5, 0, 0]]);
+    expect(hkl(load(K(["2 ! vectors", "1, 0.5, 0, 0", "", "2 0 0 0.5"])).dataset.reflections)).toEqual([[1.5, 0, 0], [1, 0, 0.5]]);
+    // A line short: the first reflection is no vector.
+    expect(() => load(K(["2", "1 0.5 0 0"]))).toThrow(/line 6: expected propagation vector 2 of 2 as "nv k1 k2 k3"/);
+    expect(() => load(K(["1 0.5 0 0"]))).toThrow(/line 4: expected the propagation-vector count/);
+    expect(() => load(K(["2", "1 0.5 0 0", "1 0 0 0.5"]))).toThrow(/a number of its own from 1 to 2/);
+    expect(() => load(K(["1", "1 1/2 0 0"]))).toThrow(/propagation vector 1 of 1/);
+  });
+
+  it("the report and the Agent say that the file listed F, and whose rule the errors follow", async () => {
+    const { dataset } = load(F);
+    const page = singleCrystalPage(structure, dataset);
+    const said = "MATERIA's own rule for a weak F; 1 negative F squared like the others";
+    expect(JSON.stringify(reportInputOf(page))).toContain(said);
+    const { port } = singleCrystalPort(structure, dataset);
+    expect((JSON.parse((await executor(fakeHost(port).host, "auto").ex.run("get_state", {})).text) as { data: { intensities: string } }).data.intensities).toContain(said);
+  });
+
   it("an .fcf loop of F has the same rule for a weak F", () => {
     const r = parseFcf(["loop_", "_refln_index_h", "_refln_index_k", "_refln_index_l", "_refln_F_meas", "_refln_F_sigma", "1 0 0 10 0.5", "0 1 0 0 0.5", ""].join("\n")).reflections;
     expect(r.map((x) => [x.intensity, x.sigma])).toEqual([[100, 10], [0, 0.5]]);
+    const text = ["loop_", "_refln_index_h", "_refln_index_k", "_refln_index_l", "_refln_F_meas", "_refln_F_sigma", "1 0 0 -10 0.5", ""].join("\n");
+    const loaded = loadReflectionDataset(text, structure, "d", "a.fcf");
+    expect([loaded.dataset.squaredFrom, loaded.remarks![0]]).toEqual([{ negative: 1 }, expect.stringContaining("the file lists F, not F²")]);
+    expect(parse_single_crystal_data({ text }).note).toMatch(/^The \.fcf file: the file lists F/);
   });
 });
 
@@ -117,7 +166,7 @@ describe("satellites in an exported .int", () => {
     expect(back.remarks).toEqual(["5 satellites placed at H + k, k = (0, 0, 0.5), (0, 0.217, -0.46), (0, -0.217, 0.46), (0.3333333333, 0.3333333333, 0)"]);
     // Written again, the same file.
     expect(intFiles({ name: "s", title: "s", wavelength: 1.5, nuclear: back.dataset, magnetic: null, k: ["0", "0", "0"] }).files[0]!.text).toBe(file!.text);
-    expect(write_single_crystal_data({ dataset: data(mixed) }).text).toContain("(4i4,2f8.2,i4)");
+    expect(write_single_crystal_data({ dataset: data(mixed) }).text).toContain("(4i4,2f10.3,i4)");
   });
 
   it("the pair: _mag is written at the panel's k, and read back as the fundamentals", () => {
@@ -130,7 +179,7 @@ describe("satellites in an exported .int", () => {
     expect(notes).toEqual(["s_mag.int: its reflections are written as satellites at k = (0.25, 0, -0.25), the k in the magnetic panel."]);
     expect(load(m!.text, "magnetic").dataset.reflections).toEqual(mag.map((r) => ({ ...r, code: 1 })));
     expect(hkl(load(m!.text).dataset.reflections)).toEqual([[0.25, 0, -0.25], [-0.75, 2, -0.25]]);
-    expect(() => files(nuc, mag, ["1/x", "0", "0"])).toThrow(/k in the magnetic panel/);
+    expect(() => files(nuc, mag, ["1/x", "0", "0"])).toThrow(/k is not typed in the magnetic panel/);
   });
 
   it("a magnetic file at k and −k is read about one k; one with two different k is refused", () => {
@@ -154,6 +203,48 @@ describe("satellites in an exported .int", () => {
     // The bundles hold the nuclear structure, with no propagation vector.
     expect(() => fullprofBundle(structure, data([at(0.5)]))).toThrow(/satellite/);
     expect(() => gsas2Bundle(structure, data([at(0.5)]))).toThrow(/satellite/);
+  });
+
+  it("the magnetic file keeps its own k, through a project, whatever the panel has; the page says when they differ", () => {
+    const text = int("1.5000 0 0", [rowK(1, 0, 0, 1, 5, 1)], "(4i4,2f10.3,i4)", ["1", "1 0 0 0.5"]);
+    const { dataset } = load(text, "magnetic");
+    expect(dataset.propagation).toEqual([0, 0, 0.5]);
+    const out = (magnetic: SingleCrystalDataset, k: readonly [string, string, string]) => intFiles({ name: "s", title: "s", wavelength: 1.5, nuclear: data([]), magnetic, k });
+    for (const k of [["", "", ""], ["1/4", "0", "1/4"]] as const) {
+      const { files: [, m], notes } = out(JSON.parse(JSON.stringify(dataset)) as SingleCrystalDataset, k);
+      const back = load(m!.text, "magnetic").dataset;
+      expect([back.propagation, hkl(back.reflections)]).toEqual([[0, 0, 0.5], [[1, 0, 0]]]);
+      expect(notes[0]).toBe(`s_mag.int: its reflections are written as satellites at k = (0, 0, 0.5), as the magnetic file gives it.${k[0] ? " The magnetic file gives k = (0, 0, 0.5); the panel has (0.25, 0, 0.25)." : ""}`);
+    }
+    // Neither the file nor the panel has one.
+    expect(() => out(data([{ h: 1, k: 0, l: 0, iObs: 1, sigma: 1 }]), NEW_MODULATED.kText)).toThrow(/did not give one, and k is not typed/);
+    const file = projectFileFor({ structures: [structure], title: "p", workspace: workspaceOf(singleCrystalPage(structure, load(int("1.5000 1 0", [row(1, 0, 0, -10, 0.5)])).dataset), { magneticDataset: dataset, modulated: NEW_MODULATED }) });
+    const { workspace } = parseProject(serializeProject(file)) as { workspace: { dataset: SingleCrystalDataset; magneticDataset: SingleCrystalDataset } };
+    expect([workspace.magneticDataset.propagation, workspace.dataset.squaredFrom]).toEqual([[0, 0, 0.5], { negative: 1 }]);
+  });
+
+  it("σ and intensity are never written away: the format has the decimals they need, or the file is refused", () => {
+    const back = (rs: readonly SingleCrystalReflection[], text = files(rs).files[0]!.text) => load(text).dataset.reflections.map((r) => [r.iObs, r.sigma]);
+    expect(back([{ h: 1, k: 0, l: 0.5, iObs: 0.034, sigma: 0.002 }])).toEqual([[0.034, 0.002]]);
+    expect(back([{ h: 1, k: 0, l: 0, iObs: 1e6, sigma: 1e-4 }])).toEqual([[1e6, 1e-4]]);
+    expect(back([{ h: 1, k: 0, l: 0.5, iObs: 0.034, sigma: 0.002 }], write_single_crystal_data({ dataset: data([{ h: 1, k: 0, l: 0.5, iObs: 0.034, sigma: 0.002 }]) }).text)).toEqual([[0.034, 0.002]]);
+    // F = 400 read as F² = 160000, wider than f8.2.
+    const strong = load(int("1.5000 1 0", [row(1, 0, 0, 400, 2)])).dataset;
+    expect(back(strong.reflections)).toEqual([[160000, 1600]]);
+    expect(files(strong.reflections, [{ h: 0, k: 0, l: 0, iObs: 3, sigma: 0.5 }]).files).toHaveLength(2);
+    // Random sizes over nine decades: σ to 10 %, the intensity to a tenth of σ.
+    let s = 5;
+    const u = (): number => (s = (s * 16807) % 2147483647) / 2147483647;
+    for (let n = 0; n < 200; n++) {
+      const size = 10 ** (u() * 9 - 3);
+      const rs = Array.from({ length: 8 }, (_, i) => ({ h: i, k: 1, l: i % 2 ? 0.5 : 0, iObs: (u() - 0.1) * size, sigma: size * 0.01 * (u() + 0.01) }));
+      back(rs).forEach(([i, e], j) => {
+        expect(Math.abs(e! / rs[j]!.sigma - 1)).toBeLessThanOrEqual(0.1);
+        expect(Math.abs(i! - rs[j]!.iObs)).toBeLessThanOrEqual(0.1 * rs[j]!.sigma + 1e-12);
+      });
+    }
+    expect(() => writeFullProfInt([{ h: 1, k: 0, l: 0, iObs: 0.034, sigma: 0.002 }], { wavelength: 1, format: "(3i4,2f8.2,i4)" })).toThrow(/1 0 0 has F² 0\.034 and σ 0\.002, which the format .* would write as 0\.03 and 0\.00/);
+    expect(() => files([{ h: 1, k: 0, l: 0, iObs: 1, sigma: 1e-14 }])).toThrow(/too small to write/);
   });
 
   it("whole indices are written as they were, byte for byte", () => {

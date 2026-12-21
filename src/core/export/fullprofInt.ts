@@ -97,7 +97,8 @@ export interface FullProfIntWriteOptions {
   readonly ipow?: number;
   /**
    * Fortran format for the rows. Default `(3i4,2f8.2,i4)`, or `(4i4,2f8.2,i4)`
-   * with propagation vectors (the extra leading integer is the nv column).
+   * with propagation vectors (the extra leading integer is the nv column),
+   * with wider float columns where f8.2 would not hold the data (`intFormat`).
    * A parsed file's own `format` can be passed back for a stable round-trip.
    */
   readonly format?: string;
@@ -156,6 +157,42 @@ export function splitSatellites(reflections: readonly FullProfIntReflection[]): 
   return { reflections: rows, kVectors };
 }
 
+/** The largest |F²| of the reflections. */
+const strongest = (reflections: readonly FullProfIntReflection[]): number => reflections.reduce((m, r) => Math.max(m, Math.abs(r.iObs)), 0);
+
+/** Whether a reflection written with this many decimals keeps what its σ says: σ to 10 %, the intensity to a tenth of σ; without a σ, to a thousandth of the strongest (`top`), as such rows weigh the same. */
+const holds = (r: FullProfIntReflection, decimals: number, top: number): boolean => {
+  const off = (x: number): number => Math.abs(Number(x.toFixed(decimals)) - x) * (1 - 1e-9);
+  return r.sigma !== undefined && r.sigma > 0 ? off(r.sigma) <= 0.1 * r.sigma && off(r.iObs) <= 0.1 * r.sigma : off(r.iObs) <= 1e-3 * top;
+};
+
+/** Fixed columns hold a number of this many decimals at most; beyond, the data span more than a file of them can. */
+const MAX_DECIMALS = 12;
+
+/** The fewest decimals, from `least` on, that keep every reflection's intensity and σ (`holds`). */
+function decimalsFor(reflections: readonly FullProfIntReflection[], least: number): number {
+  const top = strongest(reflections);
+  for (let d = least; d <= MAX_DECIMALS; d++) if (reflections.every((r) => holds(r, d, top))) return d;
+  const lost = reflections.find((r) => !holds(r, MAX_DECIMALS, top))!;
+  throw new Error(`FullProf .int writer: ${[lost.h, lost.k, lost.l].join(" ")} has F² ${lost.iObs}${lost.sigma !== undefined ? ` and σ ${lost.sigma}` : ""}, too small to write in columns of ${MAX_DECIMALS} decimals. Scale the data up first.`);
+}
+
+/** A format whose float columns are sized to the data: `least` decimals or as many more as the smallest σ needs, and a width for the largest number. */
+export function sizedIntFormat(reflections: readonly FullProfIntReflection[], satellites = false): string {
+  let max = 0;
+  for (const r of reflections) max = Math.max(max, Math.abs(r.iObs), Math.abs(r.sigma ?? 0));
+  const decimals = decimalsFor(reflections, max >= 1e5 ? 2 : max >= 100 ? 3 : 5);
+  const width = Math.max(10, (Math.floor(max) < 1 ? 1 : Math.floor(Math.log10(Math.floor(max))) + 1) + decimals + 3);
+  return `(${satellites ? 4 : 3}i4,2f${width}.${decimals},i4)`;
+}
+
+/** The format a file is written in when none is asked for: SHELX's f8.2 columns where they hold every number, else columns sized to the data. */
+export function intFormat(reflections: readonly FullProfIntReflection[], satellites = false): string {
+  const top = strongest(reflections);
+  const fits = reflections.every((r) => holds(r, 2, top) && r.iObs.toFixed(2).length <= 8 && (r.sigma ?? 0).toFixed(2).length <= 8);
+  return fits ? `(${satellites ? 4 : 3}i4,2f8.2,i4)` : sizedIntFormat(reflections, satellites);
+}
+
 /** What a `.int` file leaves out of a measurement in batches, or null when it has fewer than two. */
 export function batchesNotInInt(dataset: Pick<SingleCrystalDataset, "reflections">): string | null {
   const batches = batchesText(dataset);
@@ -170,8 +207,9 @@ export function batchesNotInInt(dataset: Pick<SingleCrystalDataset, "reflections
  * reader's fixed-width column offsets stay aligned. PENDING EXTERNAL VALIDATION
  * for the k variant (see the module header): cross-check in FullProf itself.
  *
- * No index is rounded: satellites are split into H and k, and what the file
- * cannot hold is refused with its reason.
+ * No index is rounded: satellites are split into H and k. Intensities and σ are
+ * written with enough decimals that σ keeps its value to 10 % and the intensity
+ * to a tenth of σ. What the file cannot hold is refused with its reason.
  */
 export function writeFullProfInt(
   given: readonly FullProfIntReflection[],
@@ -196,7 +234,7 @@ export function writeFullProfInt(
     }
   }
   const hasK = kVectors !== undefined && kVectors.length > 0;
-  const format = opts.format ?? (hasK ? "(4i4,2f8.2,i4)" : "(3i4,2f8.2,i4)");
+  const format = opts.format ?? intFormat(reflections, hasK);
   const fields = parseFortranFields(format); // keep X descriptors for offset-preserving output
   const nInt = leadingIntCount(fields);
   // The nv column is signalled by 4 leading integer fields; keep the format and
@@ -215,7 +253,12 @@ export function writeFullProfInt(
     kVectors.forEach((kv, i) => lines.push(`${i + 1} ${kv[0]} ${kv[1]} ${kv[2]}`));
   }
 
+  // The intensity's and σ's columns of a format that was asked for: one too coarse for the data is refused, not filled with zeros.
+  const floats = fields.filter((f) => f.kind !== "x").slice(nInt, nInt + 2);
+  const decimals = Math.min(...floats.map((f) => (f.kind === "i" ? 0 : f.decimals ?? 2)));
+  const top = strongest(reflections);
   for (const r of reflections) {
+    if (!holds(r, decimals, top)) throw new Error(`FullProf .int writer: ${at(r)} has F² ${r.iObs}${r.sigma !== undefined ? ` and σ ${r.sigma}` : ""}, which the format ${format} would write as ${r.iObs.toFixed(decimals)}${r.sigma !== undefined ? ` and ${r.sigma.toFixed(decimals)}` : ""}. Give more decimals, or no format to have one sized to the data`);
     const values: number[] = hasK
       ? [r.h, r.k, r.l, r.kIndex ?? 1, r.iObs, r.sigma ?? 0, r.code ?? 1]
       : [r.h, r.k, r.l, r.iObs, r.sigma ?? 0, r.code ?? 1];

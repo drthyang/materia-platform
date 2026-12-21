@@ -90,7 +90,8 @@ Both paths then apply parameters with
 - The writer splits fractional indices into fundamental + k (k = 0 is listed too),
   24 vectors at most, and never rounds one.
 - The reader maps `-0` to 0, logs bad rows by line, and throws in strict mode.
-  The writer round-trips byte-for-byte (real files: semantically) and throws on
+  The writer round-trips its own files byte-for-byte, sizes its columns so that σ
+  survives to 10 % and F² to a tenth of σ, and throws on
   overflow.
 - Loaders drop a nuclear `0 0 0` row as the forward beam, but keep a magnetic
   one as the satellite at k.

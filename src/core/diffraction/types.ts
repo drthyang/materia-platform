@@ -7,6 +7,8 @@
  * while keeping their domain-specific fields distinct.
  */
 
+import type { Vec3 } from "@/core/math/types";
+
 /** Probe radiation. Determines which scattering table (b vs f) is used. */
 export type Radiation =
   | { readonly kind: "neutron"; readonly wavelength: number }
@@ -163,6 +165,10 @@ export interface SingleCrystalDataset {
    * its extinction divided out.
    */
   readonly origin?: "refinement-listing";
+  /** The propagation vector the reflections are indexed about, as their file gives it (a FullProf k list): each is the fundamental of a satellite at h + k. */
+  readonly propagation?: Vec3;
+  /** The file lists F and σ(F), squared on reading (squaredF.ts), and how many of its F were negative. */
+  readonly squaredFrom?: { readonly negative: number };
   /** The equivalents merged (SHELXL's MERG 2): how many measurements, whether the Friedel opposites stayed apart, and how many systematic absences were left out; absent ⇒ every measurement as loaded. */
   readonly merged?: {
     readonly from: number;

@@ -263,6 +263,9 @@ export interface ModulatedInputs {
   readonly restarts: number;
 }
 
+/** The panel as a new page has it: no propagation vector until one is typed or the magnetic file gives it. */
+export const NEW_MODULATED: ModulatedInputs = { kText: ["", "", ""], ionState: {}, moment: 1, seed: 1, restarts: 8 };
+
 export interface SingleCrystalSnapshot {
   readonly dataset: SingleCrystalDataset;
   readonly magneticDataset: SingleCrystalDataset | null;
