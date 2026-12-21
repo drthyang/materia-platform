@@ -63,8 +63,14 @@ describe("reversed: a bond read from its far end", () => {
     expect(reversed(model, { from: "A", to: "B", distance: 2, image: "2_565" })).toEqual({ from: "B", to: "A", distance: 2, image: "2_535" });
     expect(reversed(model, { from: "A", to: "B", distance: 2 })).toEqual({ from: "B", to: "A", distance: 2 });
   });
+  it("inverts a code past ±4 cells, and writes one where the inverse is past them", () => {
+    expect(reversed(model, { from: "A", to: "B", distance: 2, image: "1+(6,0,0)" })).toEqual({ from: "B", to: "A", distance: 2, image: "1+(-6,0,0)" });
+    // −x, y + ½, −z moved by (0, 4, 0) is y + 4½: its inverse, −x, y + ½, −z again, is moved by −5.
+    expect(reversed(model, { from: "A", to: "B", distance: 2, image: "2_595" })).toEqual({ from: "B", to: "A", distance: 2, image: "2+(0,-5,0)" });
+    expect(reversed(model, { from: "B", to: "A", distance: 2, image: "2+(0,-5,0)" })).toEqual({ from: "A", to: "B", distance: 2, image: "2_595" });
+  });
   it("leaves a bond whose code cannot be read as it is, never as the atom as listed", () => {
-    for (const image of ["", "1_5x5", "0_555", `1_${"9".repeat(310)}_5_5`]) {
+    for (const image of ["", "1_5x5", "0_555", "1_11_5_5", `1+(${"9".repeat(310)},0,0)`]) {
       expect(reversed(model, { from: "A", to: "B", distance: 2, image }), JSON.stringify(image).slice(0, 12)).toEqual({ from: "A", to: "B", distance: 2, image });
     }
   });

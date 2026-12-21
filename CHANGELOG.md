@@ -555,19 +555,20 @@ release fixes bugs.
   local term pulled ξ well outside it
   (`docs/reports/2026-12-11-xi-interval-crossing.md`).
 
-- **An image more than four cells away has a site-symmetry code its readers
-  can use (THY-129).** A CIF's code "k_lmn" holds a translation of −5 … +4
-  cells as one digit each. An atom listed cells away from its neighbour
+- **An image moved by more than four cells has a code its readers can use, and
+  nobody can mistake for a CIF's (THY-129, THY-136).** A CIF's code "k_lmn"
+  holds a translation of −4 … +4 cells as one digit 1–9 each. An atom listed cells away from its neighbour
   overflowed it ("1_1155"):
   - a metal's centroid angles and the hydrogen bonds threw;
   - covalentBonds took such a bond for one within the asymmetric unit, and
     found rings that are not there (five in a benzene listed three cells up
     in P-1).
 
-  Beyond −5 … +4, the code now writes each translation + 5 in full
-  ("1_11_5_5"). Every reader takes both forms, and refuses anything else
-  rather than read it as the atom as listed. Codes within −5 … +4 are
-  unchanged.
+  Beyond −4 … +4, the code is now the operation and the translation as they
+  are, with no 5 added: "1+(6,0,0)". A report that shows one says so under its
+  tables. Every reader takes both forms, and refuses anything else rather than
+  read it as the atom as listed. Codes within −4 … +4 are unchanged; five cells
+  back, once "1_055", is "1+(-5,0,0)". No CIF MATERIA writes holds these codes.
 
 - **The geometry tools find every neighbour in a short or skewed cell.** Bond
   lengths, coordination shells and bond-valence sums searched ±1 cell around

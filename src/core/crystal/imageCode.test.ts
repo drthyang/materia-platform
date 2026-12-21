@@ -1,8 +1,8 @@
 /**
- * THY-129: an image's site-symmetry code names any lattice translation.
+ * THY-129, THY-136: an image's code names any lattice translation.
  *
- * A CIF's code "k_lmn" writes the translation as three digits, each the
- * translation + 5: it holds −5 … +4 cells. An atom listed cells away from its
+ * A CIF's code "k_lmn" writes the translation as three digits 1–9, each the
+ * translation + 5: it holds −4 … +4 cells. An atom listed cells away from its
  * neighbour (after an import, a refine, a subgroup's activation), or a contact
  * the wider searches now find (#257), needs more. The single-digit code
  * overflowed ("1_1155", "2_55-2"): its readers threw on it (a metal's
@@ -10,9 +10,9 @@
  * covalentBonds took the bond for one inside the asymmetric unit and found
  * rings that are not there.
  *
- * Within −5 … +4 the code is the CIF's, as before; beyond, each translation
- * + 5 is written in full, underscore-separated ("1_11_5_5"). Every reader
- * takes both, and refuses anything else rather than read it as 1_555.
+ * Within −4 … +4 the code is the CIF's; beyond, it is the operation and the
+ * translation as they are, "1+(6,0,0)": no CIF code, and no 5 added. Every
+ * reader takes both, and refuses anything else rather than read it as 1_555.
  */
 import { describe, expect, it } from "vitest";
 import type { StructureModel } from "@/core/crystal/types";
@@ -55,42 +55,67 @@ function imageAt(model: StructureModel, position: Vec3, code: string | undefined
 }
 
 describe("imageCode and parseImageCode: any translation round-trips", () => {
-  it("writes the CIF's code within −5 … +4, and the full translations beyond", () => {
+  it("writes the CIF's code within −4 … +4, for every operation and translation", () => {
+    // The dictionary's own pattern (mmCIF, type symop), and its rule: k, l, m = 5 + the translation.
+    const cif = /^([1-9]|[1-9][0-9]|1[0-8][0-9]|19[0-2])_([1-9][1-9][1-9])$/;
+    for (let op = 0; op < 192; op++) {
+      for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) for (let c = -4; c <= 4; c++) {
+        const code = imageCode!(op, [a, b, c]);
+        if (code !== String(op + 1) + "_" + String(555 + 100 * a + 10 * b + c) || !cif.test(code)) throw new Error(`${op} ${a} ${b} ${c}: ${code}`);
+      }
+    }
     expect(imageCode!(0, [0, 0, 0])).toBe("1_555");
+    expect(imageCode!(1, [0, 1, 0])).toBe("2_565");
     expect(imageCode!(2, [0, 1, -1])).toBe("3_564");
-    expect(imageCode!(0, [-5, 4, 0])).toBe("1_095");
-    expect(imageCode!(0, [6, 0, 0])).toBe("1_11_5_5");
-    expect(imageCode!(1, [0, 0, -7])).toBe("2_5_5_-2");
+    expect(imageCode!(191, [-4, 4, 0])).toBe("192_195");
   });
-  it("reads back every translation from −12 to +12 and every operation", () => {
-    for (let op = 0; op < 12; op++) {
-      for (let a = -12; a <= 12; a += 3) for (let b = -12; b <= 12; b += 4) for (let c = -12; c <= 12; c += 5) {
-        expect(parseImageCode!(imageCode!(op, [a, b, c]))).toEqual({ op, n: [a, b, c] });
+  it("writes the operation and the translation beyond, in both signs", () => {
+    expect(imageCode!(0, [6, 0, 0])).toBe("1+(6,0,0)");
+    expect(imageCode!(1, [0, 0, -7])).toBe("2+(0,0,-7)");
+    expect(imageCode!(11, [-12, 1, 30])).toBe("12+(-12,1,30)");
+    // The first translation past each end; the CIF's digits are 1–9, so −5 (a digit 0) is past it.
+    expect(imageCode!(0, [5, 4, -4])).toBe("1+(5,4,-4)");
+    expect(imageCode!(0, [-5, 4, 0])).toBe("1+(-5,4,0)");
+    // No "-0".
+    expect(imageCode!(0, [6, -0, -0.2])).toBe("1+(6,0,0)");
+  });
+  it("reads back every translation from −12 to +12", () => {
+    for (const op of [0, 1, 9, 191]) {
+      for (let a = -12; a <= 12; a++) for (let b = -12; b <= 12; b++) for (let c = -12; c <= 12; c++) {
+        const parsed = parseImageCode!(imageCode!(op, [a, b, c]));
+        if (!parsed || parsed.op !== op || !Object.is(parsed.n[0], a) || !Object.is(parsed.n[1], b) || !Object.is(parsed.n[2], c)) throw new Error(`${op} ${a} ${b} ${c}: ${JSON.stringify(parsed)}`);
       }
     }
   });
-  it("refuses what is not a code", () => {
-    for (const bad of ["", "1555", "0_555", "1_55", "1_5555", "1_5x5", "1_5_5", "a_555", "1_5_5_5_5", "1_+6_5_5", " 1_555"]) {
+  it("refuses what is not a code, the earlier long form (1_11_5_5) among them", () => {
+    const model = structure([5, 5, 5, 90, 90, 90], P1, [["A", "Fe", 0, 0, 0]]);
+    for (const bad of [
+      "", "1555", "0_555", "1_55", "1_5555", "1_5x5", "1_5_5", "a_555", "1_5_5_5_5", "1_+6_5_5", " 1_555",
+      "1_11_5_5", "2_5_5_-2",
+      "0+(6,0,0)", "1+(6,0)", "1+(6,0,0,0)", "1+(6,0,0", "1+6,0,0", "1(6,0,0)", "1+(6, 0, 0)", "1+(+6,0,0)", "1+(-0,6,0)", "1+(06,0,0)", "1+(6.0,0,0)", "1+(1e3,0,0)", "1+(6,0,x)", "+(6,0,0)", "1+(6,0,0) ", "1-(6,0,0)", "1_(6,0,0)",
+    ]) {
       expect(parseImageCode!(bad), bad).toBeNull();
-      expect(inverseImage(structure([5, 5, 5, 90, 90, 90], P1, [["A", "Fe", 0, 0, 0]]), bad), bad).toBeUndefined();
+      expect(inverseImage(model, bad), bad).toBeUndefined();
     }
   });
   it("refuses a translation past the safe integers, rather than read Infinity or a rounded number", () => {
     // 310 nines overflow to Infinity; 2^53 + 1 cannot be held exactly.
-    expect(parseImageCode!(`1_${"9".repeat(310)}_5_5`)).toBeNull();
-    expect(parseImageCode!(`1_5_5_-${"9".repeat(310)}`)).toBeNull();
-    expect(parseImageCode!("1_9007199254740998_5_5")).toBeNull();
+    expect(parseImageCode!(`1+(${"9".repeat(310)},0,0)`)).toBeNull();
+    expect(parseImageCode!(`1+(0,0,-${"9".repeat(310)})`)).toBeNull();
+    expect(parseImageCode!("1+(9007199254740993,0,0)")).toBeNull();
     expect(parseImageCode!(`${"9".repeat(20)}_555`)).toBeNull();
+    expect(parseImageCode!(`${"9".repeat(20)}+(6,0,0)`)).toBeNull();
     // The largest translations a code can hold still round-trip exactly.
     const big = Number.MAX_SAFE_INTEGER - 5;
     expect(parseImageCode!(imageCode!(0, [big, -big, 0]))).toEqual({ op: 0, n: [big, -big, 0] });
-    // Past them, a code is written but not read back as some other translation.
+    // Past them, a code is written but not read back as some other translation: a reader places the image at x + (n + 5) − 5.
     expect(parseImageCode!(imageCode!(0, [9007199254740990, 0, 0]))).toBeNull();
+    expect(parseImageCode!(imageCode!(0, [1e21, 0, 0]))).toBeNull();
   });
   it("inverseImage inverts a code with any translation", () => {
     const model = structure([5, 6, 7, 90, 100, 90], ["x,y,z", "-x,y+1/2,-z+1/2", "-x,-y,-z", "x,-y+1/2,z+1/2"], [["A", "Fe", 0.1, 0.2, 0.3]]);
     for (let op = 0; op < 4; op++) {
-      for (const n of [[0, 0, 0], [1, -1, 0], [6, 0, 0], [0, -9, 3], [-7, 8, 12]] as const) {
+      for (const n of [[0, 0, 0], [1, -1, 0], [4, -4, 4], [5, 0, 0], [0, 0, -5], [6, 0, 0], [0, -9, 3], [-7, 8, 12]] as const) {
         const code = imageCode!(op, n);
         const back = inverseImage(model, code);
         expect(back, code).toBeDefined();
@@ -111,8 +136,8 @@ describe("centroid contacts and their angles with a metal cells from its rings (
   it("each contact names the centroid's image at its distance", () => {
     const contacts = centroidContacts(model, rings);
     expect(contacts.map((c) => [c.ring, c.image, c.distance])).toEqual([
-      ["Cg1", "1_11_5_5", 2],
-      ["Cg2", "1_11_5_5", 2],
+      ["Cg1", "1+(6,0,0)", 2],
+      ["Cg2", "1+(6,0,0)", 2],
     ]);
     for (const c of contacts) {
       const at = imageAt(model, rings.find((r) => r.label === c.ring)!.centroid, c.image);
@@ -126,7 +151,7 @@ describe("centroid contacts and their angles with a metal cells from its rings (
     expect(() => ringGeometryLines(model)).not.toThrow();
   });
   it("a contact whose code cannot be read gives no angle rather than a wrong one or a throw", () => {
-    for (const bad of ["1_5x5", `1_${"9".repeat(310)}_5_5`]) {
+    for (const bad of ["1_5x5", "1_11_5_5", `1+(${"9".repeat(310)},0,0)`]) {
       const contacts = centroidContacts(model, rings).map((c, i) => (i === 0 ? { ...c, image: bad } : c));
       expect(metalCentroidAngles(model, rings, contacts), bad.slice(0, 12)).toEqual([]);
     }
@@ -182,9 +207,22 @@ describe("hydrogenBonds with the acceptor listed seven cells away", () => {
     const here = hydrogenBonds(water(0));
     expect(here).toHaveLength(1);
     const far = hydrogenBonds(water(7));
-    expect(far.map((b) => [b.donor, b.hydrogen, b.acceptor, b.image])).toEqual([["O1", "H1", "O2", "1_-2_5_5"]]);
+    expect(far.map((b) => [b.donor, b.hydrogen, b.acceptor, b.image])).toEqual([["O1", "H1", "O2", "1+(-7,0,0)"]]);
     expect(far[0]!.ha).toBeCloseTo(here[0]!.ha, 9);
     expect(far[0]!.da).toBeCloseTo(here[0]!.da, 9);
     expect(far[0]!.angle).toBeCloseTo(here[0]!.angle, 9);
+  });
+});
+
+describe("covalentBonds with the bonded atom listed six cells away", () => {
+  // C1–C2 1.5 Å along x in a 10 Å P1 cube, C2 listed at x − 6: C2's image is six cells on, C1's from C2 six cells back.
+  const pair = (first: "C1" | "C2"): StructureModel => {
+    const atoms: Atom[] = [["C1", "C", 0.3, 0.5, 0.5], ["C2", "C", 0.45 - 6, 0.5, 0.5]];
+    return structure([10, 10, 10, 90, 90, 90], P1, first === "C1" ? atoms : [atoms[1]!, atoms[0]!]);
+  };
+  it("names the far end's image from either end", () => {
+    const bond = (m: StructureModel): unknown[] => covalentBonds(m).map((b) => [b.from, b.to, b.image, Number(b.distance.toFixed(6))]);
+    expect(bond(pair("C1"))).toEqual([["C1", "C2", "1+(6,0,0)", 1.5]]);
+    expect(bond(pair("C2"))).toEqual([["C2", "C1", "1+(-6,0,0)", 1.5]]);
   });
 });
