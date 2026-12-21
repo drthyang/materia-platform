@@ -97,6 +97,14 @@ describe("GSAS-II .instprm: the calibration", () => {
     expect(() => parseInstrumentFile("#Bank 1: a\nZero:0\n#Bank 2: b\nZero:0\n")).toThrow("Instrument file has neither difC (TOF) nor a wavelength (CW)");
   });
 
+  it("a header line with nothing under it does not hide the bank of the same number", () => {
+    for (const title of ["#Bank 1 of a made-up instrument\n", "#Bank 1 of a made-up instrument\nZero\n"]) {
+      const file = parseInstrumentFile(`${title}#Bank 1: x\nType:PNT\ndifC:5000\n`);
+      expect(file.unread).toBeUndefined();
+      expect(file.banks.map((b) => [b.bank, b.parameters])).toEqual([[1, { kind: "tof", difC: 5000, profileProgram: "gsas" }]]);
+    }
+  });
+
   it("a key with no value, or no separator, is given and not readable", () => {
     expect(() => parseInstrumentFile("Type:PNT\ndifC:5000\nZero\n")).toThrow("GSAS-II .instprm: Zero has no value");
     for (const [line, why] of [["sig-1", "sig-1 has no value"], ["sig-1,30", 'sig-1 ",30" is not a number'], ["sig-1=", "sig-1 has no value"]] as const) {
@@ -241,6 +249,22 @@ describe("FullProf .irf, time of flight", () => {
     expect(bank.extras.gsasNotRead).toEqual(['ZD2TOT Dtt1 "7.28D+3" has a Fortran D exponent, which is not read (write 7.28E+3)']);
   });
 
+  it("a bank with no calibration line is named, and the banks after it keep their numbers", () => {
+    const reason = "it has no calibration line (D2TOF, ZD2TOF, D2TOT or ZD2TOT)";
+    const file = parseInstrumentFile("NPROF 9\nD2TOF 5000\nEND\nTWOTH 90\nEND\nD2TOF 7000\nEND\n");
+    expect(file.banks.map((b) => [b.bank, b.parameters])).toEqual([[1, { kind: "tof", difC: 5000 }], [3, { kind: "tof", difC: 7000 }]]);
+    expect(file.unread).toEqual([{ bank: 2, record: "D2TOF", reason }]);
+    const numbered = parseInstrumentFile("! Bank 4\nD2TOF 5000\nEND\n! Bank 6\nTWOTH 90\nEND\n! Bank 9\nD2TOF 7000\nEND\n");
+    expect(numbered.banks.map((b) => b.bank)).toEqual([4, 9]);
+    expect(numbered.unread).toEqual([{ bank: 6, record: "D2TOF", reason }]);
+    // Remarks between two ENDs, or after the last, are no bank.
+    for (const remarks of ["", "! end of the file\nmade up in 2004\nEND\n"]) {
+      const plain = parseInstrumentFile(`D2TOF 5000\nEND\n${remarks}D2TOF 7000\nEND\n${remarks}`);
+      expect(plain.banks.map((b) => b.bank)).toEqual([1, 2]);
+      expect(plain.unread).toBeUndefined();
+    }
+  });
+
   it("one bank of several: named, its number kept, the others read under their own", () => {
     const file = parseInstrumentFile(swap(IRF_TWO_BANKS, "D2TOF     1210.5     -0.75", "D2TOF     1210.5     -7.5D-1"));
     expect(file.unread).toEqual([{ bank: 1, record: "D2TOF", reason: 'D2TOF Dtt2 "-7.5D-1" has a Fortran D exponent, which is not read (write -7.5E-1)' }]);
@@ -275,40 +299,62 @@ describe("FullProf .irf, constant wavelength", () => {
     expect(n.extras.gsasNotRead).toEqual(['WAVE second wavelength "x" is not a number']);
   });
 
-  it("the U V W line: the calibration alone, not silence, and no later line in its place", () => {
-    const bank = only(irf({ row: "4D-3 -0.002 0.003 0 0 0\n 7 8 9 0 0 0" }));
-    expect(bank.parameters).toEqual({ kind: "constantWavelength", radiationKind: "xray", wavelength: 1.5, kAlpha2: { wavelength: 1.6, ratio: 0.5 } });
-    expect(bank.extras.gsasProfileNotRead).toBe('U "4D-3" has a Fortran D exponent, which is not read (write 4E-3)');
-    expect(unusedNote(bank, undefined)!.line).toBe('Profile not read: U "4D-3" has a Fortran D exponent, which is not read (write 4E-3).');
-    expect(only(irf({ row: "0.004 oops 0.003 0 0 0" })).extras.gsasProfileNotRead).toBe('V "oops" is not a number');
+  const GOOD = { kind: "constantWavelength", radiationKind: "xray", wavelength: 1.5, kAlpha2: { wavelength: 1.6, ratio: 0.5 }, u: 0.004 * 1e4, v: -0.002 * 1e4, w: 0.003 * 1e4 };
+  const CALIBRATION = { kind: "constantWavelength", radiationKind: "xray", wavelength: 1.5, kAlpha2: { wavelength: 1.6, ratio: 0.5 } };
+  const ROW = "0.004 -0.002 0.003 0 0 0";
+  const COLUMNS = "!  U V W X Y Z\n";
+  /** The file without the comment that names the columns. */
+  const bare = (row: string): string => irf({ row }).replace(COLUMNS, "");
+
+  it("the first line of numbers alone is the row, whatever comment, remark, keyword or second row stands by it", () => {
+    const files: readonly (readonly [string, string])[] = [
+      ["a date with a word below WAVE", bare(`10 06 2004 made-up\n ${ROW}`)],
+      ["a second wavelength's row under a column comment", bare(`${ROW}\n!  U-inst V-inst W-inst X-inst Y-inst Z-inst\n 7 8 9 0 0 0`)],
+      ["a comment in words above the title", `! Using values with care\n${bare(ROW)}`],
+      ["a comment on the columns above the title", `! U V W from a made-up standard\n${bare(ROW)}`],
+      ["the same with the row's own comment", `! U V W from a made-up standard\n${irf()}`],
+      ["two numbers above the row", bare(`5 150\n ${ROW}`)],
+      ["a keyword in small letters", bare(`thrg 1 0.1 100\n ${ROW}`)],
+      ["the same under the column comment", irf({ row: `thrg 1 0.1 100\n ${ROW}` })],
+      ["remarks above WAVE", irf().replace("JOBT", "14 07 2025 my instrument\n3 T2 2 1.5 1.2\nJOBT")],
+      ["three values, not six", bare("0.004 -0.002 0.003")],
+    ];
+    for (const [what, text] of files) {
+      const bank = only(text);
+      expect(bank.parameters, what).toEqual(GOOD);
+      expect(bank.extras, what).toEqual({});
+    }
   });
 
-  it("the row is found by its place, under the comment that names it: no remark is taken for it, and none in its place", () => {
-    const good = { kind: "constantWavelength", radiationKind: "xray", wavelength: 1.5, kAlpha2: { wavelength: 1.6, ratio: 0.5 }, u: 0.004 * 1e4, v: -0.002 * 1e4, w: 0.003 * 1e4 };
-    // Remarks below the first line that start with numbers: 14, 7, 2025 were read as U, V, W.
-    for (const remark of ["14 07 2025 my instrument", "3 T2 2 1.5 1.2", "10 20 30"]) {
-      const bank = only(irf().replace("JOBT", `${remark}\nJOBT`));
-      expect(bank.parameters, remark).toEqual(good);
-      expect(bank.extras, remark).toEqual({});
+  it("a row that cannot be read is said, and no later row is taken for it", () => {
+    const bad = ["4D-3 -0.002 0.003 0 0 0", "0,004 -0,002 0,003 0 0 0", "****** -0.002 0.003 0 0 0", "oops -0.002 0.003 0 0 0", "OOPS -0.002 0.003 0 0 0", "NAN -0.002 0.003 0 0 0", "0.004 oops 0.003 0 0 0", "NaN NaN NaN 0 0 0"];
+    for (const row of bad) for (const text of [irf({ row }), bare(row)]) {
+      const alone = only(text);
+      expect(alone.parameters, row).toEqual(CALIBRATION);
+      expect(alone.extras.gsasProfileNotRead, row).toBe(`no line gives U, V and W in plain numbers alone (the nearest is "${row}")`);
+      const later = only(`${text} 7 8 9 0 0 0\n`);
+      expect(later.parameters, row).toEqual(CALIBRATION);
+      expect(later.extras.gsasProfileNotRead, row).toBe(`U, V and W are not taken, because either of two lines may give them: "7 8 9 0 0 0" or "${row}"`);
     }
-    const bad: readonly (readonly [string, string])[] = [
-      ["0,004 -0,002 0,003 0 0 0", 'U "0,004" is not a number'],
-      ["****** -0.002 0.003 0 0 0", 'U "******" is not a number'],
-      ["oops -0.002 0.003 0 0 0", 'U "oops" is not a number'],
-      ["OOPS -0.002 0.003 0 0 0", 'U "OOPS" is not a number'],
-      ["0.004 -0.002", "the U V W line has 2 values where U, V and W are expected"],
-    ];
-    for (const named of [true, false]) for (const [row, why] of bad) for (const later of ["", "\n 7 8 9 0 0 0"]) {
-      if (!named && /^o/i.test(row)) continue;
-      const text = irf({ row: row + later });
-      const bank = only(named ? text : text.replace("!  U V W X Y Z\n", ""));
-      expect(bank.parameters, `${row}${later}`).not.toHaveProperty("u");
-      expect(bank.extras.gsasProfileNotRead, `${row}${later}`).toBe(why);
+    expect(unusedNote(only(irf({ row: bad[0]! })), undefined)!.line).toBe('Profile not read: no line gives U, V and W in plain numbers alone (the nearest is "4D-3 -0.002 0.003 0 0 0").');
+    // Two values: not a row, and said. A file with nothing like a row says nothing.
+    expect(only(bare("0.004 -0.002")).extras.gsasProfileNotRead).toBe('no line gives U, V and W in plain numbers alone (the nearest is "0.004 -0.002")');
+    expect(only(irf().split("\n").slice(0, 3).join("\n")).extras).toEqual({});
+  });
+
+  it("a line of three numbers is no row where FullProf's six values or the title speak against it", () => {
+    // main took the date: U = 100000.
+    for (const text of [bare(`10 06 2004\n ${ROW}`), irf().replace("JOBT", "10 06 2004\nJOBT"), irf().replace("Resolution of a made-up diffractometer", "10 06 2004")]) {
+      expect(only(text).parameters).toEqual(CALIBRATION);
+      expect(only(text).extras.gsasProfileNotRead).toBe(`U, V and W are not taken, because either of two lines may give them: "10 06 2004" or "${ROW}"`);
     }
-    // Without the comment, a word where U should be is still seen: five of the six words are numbers.
-    expect(only(irf({ row: "oops -0.002 0.003 0 0 0" }).replace("!  U V W X Y Z\n", "")).extras.gsasProfileNotRead).toBe('U "oops" is not a number');
-    // X is not taken: named, and the profile stands.
-    expect(only(irf({ row: "0.004 -0.002 0.003 1D0 0 0" }))).toMatchObject({ parameters: good, extras: { gsasNotRead: ['U V W line value 4 "1D0" has a Fortran D exponent, which is not read (write 1E0)'] } });
+    // Neither has six: which is the row cannot be told.
+    expect(only(bare("10 06 2004\n 0.004 -0.002 0.003")).extras.gsasProfileNotRead).toBe('U, V and W are not taken, because either of two lines may give them: "10 06 2004" or "0.004 -0.002 0.003"');
+    const title = only("10 06 2004\nJOBT XRAY\nWAVE 1.5 1.6 0.5\n");
+    expect(title.parameters).toEqual(CALIBRATION);
+    expect(title.extras.gsasProfileNotRead).toBe('U, V and W are not taken from "10 06 2004", the file\'s first line, which is its title in FullProf\'s format');
+    // A file without a title: a whole row on its first line is the row.
+    expect(only(`${ROW}\nJOBT XRAY\nWAVE 1.5 1.6 0.5\n`).parameters).toEqual(GOOD);
   });
 
   it("a title that starts with a digit is not a row of numbers", () => {
@@ -383,9 +429,27 @@ describe("classic GSAS .prm, constant wavelength", () => {
     expect(icons("1.5", "", "", "", "0.7")).toEqual({ kind: "constantWavelength", radiationKind: "xray", wavelength: 1.5, polarization: 0.7 });
   });
 
-  it("an ICONS record out of those columns is refused where a column cuts a word, for either probe", () => {
-    // Columns 1 to 10 of "  1.5405 1.5443" end inside the second number, which was read as λ₂ = 0.5443.
-    for (const htype of ["PXCR", "PNCR"]) expect(() => parseInstrumentFile(`INS   HTYPE   ${htype}\nINS  1 ICONS  1.5405 1.5443\n`)).toThrow('GSAS .prm: ICONS wavelength (columns 1 to 10) "1.5405 1" is not a number');
+  it("a number an edge cuts, or one of two in a field, is refused for either probe: neither its sign nor its size is lost", () => {
+    const cases: readonly (readonly [string, string])[] = [
+      // Columns 11 to 20 end after the minus sign: the zero was +12.5 (0.125°).
+      ["  1.909000   0.00  -12.50", 'second wavelength (columns 11 to 20): "-12.50" is not within them'],
+      // Both in columns 11 to 20: there was no zero, and nothing was said.
+      ["  1.909000  0.0  5.0", 'second wavelength (columns 11 to 20) "0.0  5.0" is not a number'],
+      // Columns 21 to 30 end after "-12".
+      ["  1.909000  0.000000       -12.50", 'zero (columns 21 to 30): "-12.50" is not within them'],
+      ["  1.5405 1.5443", 'wavelength (columns 1 to 10): "1.5443" is not within them'],
+      // An exponent the edge cuts off, and a word that is no number beyond it.
+      ["  1.909000  0.000000     1.5E-1", 'zero (columns 21 to 30): "1.5E-1" is not within them'],
+      ["  1.909000  0.000000     1.5D-1", 'zero (columns 21 to 30): "1.5D-1" is not within them'],
+      ["  1.909000  0.000000       -12.5x", 'zero (columns 21 to 30): "-12.5x" is not within them'],
+      // The zero one field too far.
+      ["  1.909000  0.000000                 5.0", 'zero (columns 21 to 30) has no value, and "5.0" stands in columns 31 to 40, where GSAS-II reads none'],
+    ];
+    for (const htype of ["PXCR", "PNCR"]) for (const [icons, why] of cases) expect(() => parseInstrumentFile(`INS   HTYPE   ${htype}\nINS  1 ICONS${icons}\n`), icons).toThrow(`GSAS .prm: ICONS ${why}`);
+  });
+
+  it("two full fields that touch are two numbers, each at its own columns", () => {
+    expect(only("INS   HTYPE   PNCR\nINS  1 ICONS  1.909000  0.000000-12.500000\n").parameters).toEqual({ kind: "constantWavelength", radiationKind: "neutron", wavelength: 1.909, zero: -0.125 });
   });
 
   it("without HTYPE, an unreadable first ICONS does not turn a time-of-flight file into a constant-wavelength one", () => {
@@ -509,7 +573,8 @@ describe("every field of a file, replaced by a text that is no number", () => {
         // A profile that is not read keeps, as read and not used, the terms the page lists so.
         const kept = field.costs === "profile" && f.program === "gsas" ? Object.assign({}, ...f.fields.filter((x) => x !== field && x.costs === "profile").map((x) => x.extra ?? {})) : {};
         expect(extras, at).toEqual({ ...want.extras, ...kept, ...lorentz(f, field) });
-        expect(field.costs === "profile" ? gsasProfileNotRead : gsasNotRead?.join("; "), at).toContain(`"${junk}"`);
+        // The U V W line of an `.irf` has no keyword: the line is quoted, not the value.
+        expect(field.costs === "profile" ? gsasProfileNotRead : gsasNotRead?.join("; "), at).toContain(f.name === "a CW .irf" ? junk : `"${junk}"`);
       }
     }
   });

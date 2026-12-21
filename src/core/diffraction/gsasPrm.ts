@@ -172,12 +172,6 @@ export function prmScaled(v: { readonly value: number } | { readonly fault: stri
   return Number.isFinite(value) ? { value } : { fault: `${name} "${token}" is too large: × ${Number(factor.toPrecision(4))}, its value here, is not a finite number` };
 }
 
-/** The keys of a GSAS-II `.instprm` whose value is a number the app takes (src/parsers/instrument.ts), lower-cased. Here, in core, for the export to read the file by the same list. */
-export const INSTPRM_NUMBER_KEYS: readonly string[] = [
-  "difc", "difa", "difb", "zero", "alpha", "beta-0", "beta-1", "beta-q", "sig-0", "sig-1", "sig-2", "sig-q", "x", "y", "z", "2-theta", "fltpath", "azimuth", "bank",
-  "lam", "lam1", "lam2", "wavelength", "lambda", "i(l2)/i(l1)", "polariz.", "u", "v", "w", "sh/l",
-];
-
 /**
  * The first `names.length` values of a record that gives them all, or why it
  * does not: too few, or one that is not a number. `others`: the further
@@ -455,6 +449,9 @@ function parseGsasPrmTofBank(records: ReadonlyMap<string, string>, n: number): I
   };
 }
 
+/** The edges between the fields of a constant-wavelength ICONS record, in columns after the keyword: 10, 10, 10, a blank 10, 10, 5 and 10. */
+const ICONS_EDGES = [10, 20, 30, 40, 50, 55, 65] as const;
+
 /**
  * A classic GSAS `.prm`/`.inst` constant-wavelength file, or null for a
  * time-of-flight one. `HTYPE`'s 2nd/3rd letters
@@ -483,17 +480,28 @@ function parseGsasPrmCw(text: string): { readonly parameters: InstrumentParamete
   };
 
   const htype = after("HTYPE")?.trim().split(/\s+/)[0]?.toUpperCase();
-  // ICONS is fixed 10-column: for CW  lam1 lam2 zero [trans] POLA IPOLA …, any
+  // ICONS is fixed 10-column: for CW  lam1 lam2 zero [blank] POLA IPOLA …, any
   // of them blank, and each read at its own columns, as GSAS-II reads it
   // (GSASIIfiles.SetPowderInstParms: s[:10], s[10:20], s[20:30], s[40:50],
-  // s[55:65]). A record that is not in these columns gives no value by being
-  // counted: the column that cuts a word is refused. For TOF  difC difA Zero.
+  // s[55:65]). A record out of these columns gives no value: neither a part of
+  // a number that an edge cuts, nor one of two in a field, nor the third number
+  // in the record for the zero. For TOF  difC difA Zero.
   const iconsRaw = after("ICONS") ?? "";
-  /** The text of columns `from`+1 to `to` after ICONS, or undefined when blank; and the value there, by its name and columns. */
+  /** The text of columns `from`+1 to `to` after ICONS, or undefined when blank. */
   const column = (from: number, to: number): string | undefined => iconsRaw.slice(from, to).trim() || undefined;
-  const columnValue = (name: string, from: number, to: number): number | undefined => {
+  /** The value there, by its name and columns: undefined when blank, refused when it is not one whole number. */
+  const columnValue = (name: string, from: number, to: number, positive = false): number | undefined => {
     const field = column(from, to);
-    return field === undefined ? undefined : need(prmValue("ICONS", `${name} (columns ${from + 1} to ${to})`, field));
+    if (field === undefined) return undefined;
+    const at = `${name} (columns ${from + 1} to ${to})`;
+    for (const m of iconsRaw.matchAll(/\S+/g)) {
+      const cuts = ICONS_EDGES.filter((e) => e > m.index && e < m.index + m[0].length);
+      if (cuts.length === 0 || m.index >= to || m.index + m[0].length <= from) continue;
+      // Two full fields touch ("  0.000000-12.500000"): each part is a number and the whole is none. Else an edge cuts it.
+      const parts = [m.index, ...cuts].map((e, i) => iconsRaw.slice(e, cuts[i] ?? m.index + m[0].length));
+      if (PRM_NUMBER.test(m[0]) || PRM_D_EXPONENT.test(m[0]) || parts.some((t) => prmTokenFault(t) !== null)) throw new Error(`GSAS .prm: ICONS ${at}: "${m[0]}" is not within them`);
+    }
+    return need((positive ? prmPositiveValue : prmValue)("ICONS", at, field));
   };
   const radiationKind: "neutron" | "xray" | undefined =
     htype?.[1] === "X" ? "xray" : htype?.[1] === "N" ? "neutron" : undefined;
@@ -510,15 +518,17 @@ function parseGsasPrmCw(text: string): { readonly parameters: InstrumentParamete
 
   if (isTof) return null;
 
-  const lam1Text = column(0, 10);
-  if (lam1Text === undefined) throw new Error("GSAS .prm: CW ICONS record has no wavelength (columns 1 to 10)");
-  const lam1 = need(prmPositiveValue("ICONS", "wavelength (columns 1 to 10)", lam1Text));
+  const lam1 = columnValue("wavelength", 0, 10, true);
+  if (lam1 === undefined) throw new Error("GSAS .prm: CW ICONS record has no wavelength (columns 1 to 10)");
   // A lab tube's Kα₂: λ₂ in field 2 and the Kα₂/Kα₁ ratio in columns 55–65
   // (where GSAS-II reads it). A blank ratio is the usual 0.5. Neutrons have none.
   const xray = radiationKind === "xray";
-  const lam2 = xray ? columnValue("second wavelength", 10, 20) : undefined;
+  const secondWavelength = columnValue("second wavelength", 10, 20);
+  const lam2 = xray ? secondWavelength : undefined;
   const kRatio = lam2 !== undefined && lam2 > 0 ? columnValue("second-line ratio", 55, 65) ?? 0.5 : undefined;
   const zeroCentideg = columnValue("zero", 20, 30);
+  const beyond = column(30, 40);
+  if (zeroCentideg === undefined && beyond !== undefined && Number(beyond) !== 0) throw new Error(`GSAS .prm: ICONS zero (columns 21 to 30) has no value, and "${beyond}" stands in columns 31 to 40, where GSAS-II reads none`);
   // First PRCF coefficient row (e.g. `PRCF11`): GU GV GW (GP) for CW profile
   // functions 1–4 — the first three are the Gaussian Caglioti terms.
   // PRCF row 1 (`PRCF11`): GU GV GW (GP) — the Gaussian Caglioti terms. PRCF row 2

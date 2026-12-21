@@ -460,10 +460,15 @@ release fixes bugs.
     The reason was in the browser's console only.
   - A constant-wavelength `.prm`'s ICONS is read at GSAS's columns, each value.
     The zero was the third word, so a blank second wavelength put the
-    polarization in its place.
+    polarization in its place. A record out of those columns is refused.
+  - In a constant-wavelength `.irf`, U, V, W are not taken, and the page says
+    why, when either of two lines may give them.
   - A constant-wavelength file with a zero and no U, V, W now has its zero row.
     The zero was dropped, and the pattern drawn at 0.
-  - A numbered bank with neither difC nor a wavelength is named as not read.
+  - A numbered bank with neither difC nor a wavelength, and an `.irf` bank with
+    no calibration line, is named as not read; the others keep their numbers.
+  - The FullProf bundle has the 2θ of the bank in use, the last one given. It
+    was the first in the file, whichever bank was in use.
   - A file as GSAS-II, GSAS or FullProf writes it reads as before. In a
     hand-written one, text after a number (`difC:5000 us`) is refused now; on an
     `.irf` line, what follows a `!` is a comment.

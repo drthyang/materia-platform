@@ -19,8 +19,8 @@ every reader, with the same code (`prmTokenFault`, `prmValue` in
 | `.irf` `D2TOF 20000 1D+0 5` | difA = 5 | refused: `D2TOF Dtt2 "1D+0" …` |
 | `.irf` `SIGMA 9.5 x 4.75` | σ dropped, the profile made of the other lines | the calibration alone: `SIGMA Sig-1 "x" is not a number` |
 | `.irf` `WAVE 1D0 1.6 0.5` | λ = 1.6 | refused |
-| `.irf` row `4D-3 -0.002 0.003 …` | no U, V, W, nothing said | the calibration alone: `U "4D-3" …` |
-| constant-wavelength `.prm` ICONS `1.5D0 1.6 2.0` | λ = 1.6, no zero | refused: `ICONS wavelength "1.5D0" …` |
+| `.irf` row `4D-3 -0.002 0.003 …` | no U, V, W, nothing said | the calibration alone: `no line gives U, V and W in plain numbers alone (the nearest is "4D-3 …")` |
+| constant-wavelength `.prm` ICONS `1.5D0 1.6 2.0` | λ = 1.6, no zero | refused: `ICONS wavelength (columns 1 to 10) "1.5D0" …` |
 | constant-wavelength `.prm` PRCF11 `2D0 -3.0 5.0 0.1` | U, V, W from −3, 5, 0.1 | the calibration alone: `PRCF11 GU "2D0" …` |
 
 **What a value that cannot be read costs** is what it costs in PR #254:
@@ -60,12 +60,8 @@ Two independent reviews of the first version found these; each has a test that
 fails on it.
 
 - **A regression**: in a constant-wavelength `.irf`, a remark below the title
-  that starts with numbers (`14 07 2025 my instrument`) was read as U, V, W. The
-  row is now found by its place, as the format has it: under the comment that
-  names it (`! U V W …`), else the first line after WAVE that no keyword opens
-  and that is mostly numbers. So `0,010 -0,020 0,030`, `****** …`, `oops …` and
-  a row of two values are named, where they said nothing, and no later line is
-  read in their place.
+  that starts with numbers (`14 07 2025 my instrument`) was read as U, V, W.
+  Round 2 replaced the first repair of it.
 - A constant-wavelength `.prm`'s ICONS is read at GSAS's columns, each value, as
   GSAS-II reads it (`GSASIIfiles.SetPowderInstParms`). The zero was the third
   word: with a blank field before it, or two fields that touch, another value.
@@ -77,14 +73,45 @@ fails on it.
 - A key with nothing after it, or no separator (`sig-1`, `sig-1,30`), is named.
 - U, V, W that stop being finite in the page's unit (`U:1e308`) refuse the
   profile.
-- The exports: a superseded `2-theta` is not written to the `.pcr`, and an
-  unreadable value written `key=value`, `key value` or bare, or an unreadable
-  `Bank`, does not reach the GSAS-II bundle's `.instprm`.
+- The exports: an unreadable value written `key=value`, `key value` or bare, or
+  an unreadable `Bank`, does not reach the GSAS-II bundle's `.instprm`.
+
+## Review round 2
+
+Both reviews held that round 1's repair of the `.irf` row misread files that
+`main` reads. The rule, in this order: a number that is not in the file at that
+place is never used; a file that `main` reads correctly reads the same; only
+then is a value refused and named.
+
+- **`.irf`, constant wavelength: which line is U V W.** The line has no keyword,
+  so nothing in the file names it. Round 1 looked for the comment above it, and
+  FullProf ignores comments. The line is now the one `main` takes: the first of
+  three or more numbers alone. It is not taken, and the page says why, when
+  another line may be the row as well:
+  - above it, a line that cannot be read, mostly numbers and as long as it
+    (`OOPS -0.002 0.003 0 0 0`, then `7 8 9 0 0 0`, gave 70000, 80000, 90000);
+  - where it has fewer than FullProf's six values, a second line of numbers, a
+    line of six words below it, or its place as the title.
+- **ICONS out of its columns.** A number that an edge between two fields cuts,
+  two numbers in one field, and a number in columns 31 to 40 beside a blank zero
+  refuse the file, for neutrons too. `ICONS  1.909000   0.00  -12.50` was read as
+  +0.125°; by words it is −0.125°, by columns, as GSAS-II takes them, +0.125°:
+  the record does not say which. Two full fields that touch are two numbers.
+- **A block of an `.irf` with several banks and no calibration line** is listed
+  as not read, and the banks after it keep their numbers.
+- **A header line with nothing under it** (`#Bank 1 of a made-up instrument`) no
+  longer hides the bank of the same number.
+- **The exports take the reader's own values.** The `.instprm` reader is moved to
+  `src/core/diffraction/gsasInstprm.ts`, beside the classic GSAS one, and the
+  bundle calls it; its own readings of the text are gone. So the `.pcr` has the
+  last `2-theta`, however it is written, and of a file with several banks the
+  angle of the session's bank, where it was the first bank's. A profile that is
+  refused (`U:1e308`) leaves none of the file's terms in the GSAS-II bundle.
 
 ## Evidence
 
 - `src/parsers/instrumentMalformed.test.ts`: expected values worked out from the
-  files' text by hand. For five files (a time-of-flight and a
+  files' text by hand, every input of the reviews among them. For five files (a time-of-flight and a
   constant-wavelength `.instprm` and `.irf`, a constant-wavelength `.prm`) each
   field the page takes is listed with where it goes and what it costs; each is
   replaced by nine texts that are no number, and the whole bank is compared, so
@@ -98,6 +125,21 @@ fails on it.
   local files of the three formats (89 files, 2 of them refused by both); and
   4500 generated files in every number style the readers take, the `.prm` ones in
   GSAS's columns.
+- **40,000 generated constant-wavelength `.irf` files without a column comment of
+  their own**, with titles, dates, remarks, comments and keyword lines in every
+  position, the true row known, against `main`:
+
+  | Files | `main` right | Now |
+  | --- | --- | --- |
+  | a row of six values, no line of the last two kinds: 27,860 | 27,860 | all the same |
+  | a row of three to five values: 4,897 | 4,897 | 3,331 the same, 1,566 refused |
+  | with a line of numbers alone (a date): 4,468 | 1,284 | 1,053 the same, 3,415 refused |
+  | with another line of six words, most of them numbers: 2,775 | 2,775 | 670 the same, 2,105 refused |
+
+  Every refusal quotes the two lines. No file gives a value that is not its own.
+- **40,000 generated ICONS records in GSAS's columns**, blank second wavelengths
+  and touching fields among them: all right (`main`: 30,864). The same words set
+  apart by blanks only: 10,752 read, all right; 29,248 refused.
 - In the app: a refused file, a constant-wavelength file with an unreadable W,
   and a two-bank file with one bank unread.
 
@@ -107,9 +149,9 @@ Files with a value that is not a plain number, a difC or a wavelength of 0 or
 less, a profile line that stops short, or a numbered bank without a calibration;
 and a constant-wavelength file with a zero and no U, V, W, whose zero is now
 used. Hand-written ones among them loaded before: a unit after a number; a
-constant-wavelength `.prm` whose ICONS record is out of GSAS's columns, which is
-refused where a column cuts a word. One whose words happen to fall whole into
-other columns is read from those columns, as GSAS and GSAS-II read it.
+constant-wavelength `.prm` whose ICONS record is out of GSAS's columns; an
+`.irf` with fewer than six profile values, or with a remark as long as they are
+and mostly numbers, beside its row.
 
 `parse_instrument`'s description says that the rule and `notRead` are of every
 format.
@@ -127,12 +169,15 @@ expectation changed.
   saved with, a misread difC of 2 among them, and Refine runs. Where the file
   has other readable banks the card names the unread one; else nothing is said.
   The owner's choice; the tests record today's behaviour.
-- An `.irf` row that a file neither names in a comment nor puts after WAVE is
-  taken only when it is plain numbers.
+- A constant-wavelength `.irf` with no profile row and one line of three to five
+  numbers alone, a date below the title: it is read as U, V, W, as before.
+  Nothing in the file tells it from a row of three values.
+- A row that is cut short (`0.01 -0.02`) above another wavelength's whole row:
+  the whole one is taken, as before. A remark of two numbers looks the same.
 - The classic time-of-flight `.prm` reader still takes a difC of 0 or less.
 - X, Y, Z of a constant-wavelength `.irf` are not used, as before, and the card
   does not say so.
 
 ## Checks
 
-`npm run lint` and `npm run build` are clean. `npm test`: 514 files passed, 42 skipped; 4951 tests passed, 404 skipped; 0 failed.
+`npm run lint` and `npm run build` are clean. `npm test`: 514 files passed, 42 skipped; 4957 tests passed, 404 skipped; 0 failed.

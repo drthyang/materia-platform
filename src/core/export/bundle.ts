@@ -27,8 +27,9 @@ import {
   instrumentToInstprm, buildGpxScript, gsas2InstrumentValues, gsas2SampleTerms, gsas2ShlFloorNote, patchInstprm, GSAS2_CW_NO_SAMPLE_TERMS,
   type RefinedInstrumentProfile, type TofBankGeometry,
 } from "@/core/export/gsas2";
-import { INSTPRM_NUMBER_KEYS, isGsasPrm, prmTokenFault, readGsasPrmFile } from "@/core/diffraction/gsasPrm";
-import type { InstrumentBank } from "@/core/diffraction/instrumentFile";
+import { isGsasPrm, readGsasPrmFile } from "@/core/diffraction/gsasPrm";
+import { readInstprmFile } from "@/core/diffraction/gsasInstprm";
+import type { InstrumentBank, InstrumentFile } from "@/core/diffraction/instrumentFile";
 import { instrumentNotFromFile } from "@/core/diffraction/instrumentAgainstFile";
 import { finiteOrStop } from "@/core/export/finite";
 import {
@@ -134,23 +135,30 @@ function sessionBankOfInstprm(text: string, instrument: InstrumentParameters | u
   return undefined;
 }
 
-/**
- * The geometry of the bank a classic GSAS TOF `.prm` gave the session: its
- * 2θ, flight path and azimuth as GSAS-II reads them (core/diffraction/gsasPrm.ts).
- * The bank is the one recorded with the file, else its only bank, else the
- * one whose difC is the instrument's. Undefined for any other file.
- */
-function prmBankGeometry(raw: BundleOptions["rawInstrument"], instrument: InstrumentParameters | undefined): TofBankGeometry | undefined {
-  if (!raw || instrument?.kind !== "tof" || !isGsasPrm(raw.text)) return undefined;
-  let banks: readonly InstrumentBank[];
+/** The kept instrument file as the page's reader gives it, or undefined for a file it refuses and for any other format. */
+function instrumentFileOf(raw: BundleOptions["rawInstrument"]): InstrumentFile | undefined {
+  if (!raw || !(isGsasPrm(raw.text) || isInstprm(raw.name, raw.text))) return undefined;
   try {
-    banks = readGsasPrmFile(raw.text).banks.filter((b) => b.format === "prm" && b.parameters.kind === "tof");
+    return isGsasPrm(raw.text) ? readGsasPrmFile(raw.text) : readInstprmFile(raw.text);
   } catch {
     return undefined;
   }
-  const sameDifC = (b: InstrumentBank): boolean => b.parameters.kind === "tof" && Math.abs(b.parameters.difC - instrument.difC) <= 1e-9 * Math.abs(instrument.difC);
-  const bank = (raw.bank !== undefined ? banks.find((b) => b.bank === raw.bank) : undefined) ?? (banks.length === 1 ? banks[0] : banks.find(sameDifC));
-  if (!bank) return undefined;
+}
+
+/**
+ * The bank of that file the session uses: the one recorded with the file, else
+ * its only bank, else the one with the instrument's difC or wavelength.
+ */
+function sessionBank(raw: BundleOptions["rawInstrument"], instrument: InstrumentParameters | undefined): InstrumentBank | undefined {
+  const banks = instrumentFileOf(raw)?.banks.filter((b) => b.parameters.kind === instrument?.kind) ?? [];
+  const place = (p: InstrumentParameters): number => (p.kind === "tof" ? p.difC : p.wavelength);
+  const same = (b: InstrumentBank): boolean => Math.abs(place(b.parameters) - place(instrument!)) <= 1e-9 * Math.abs(place(instrument!));
+  return (raw?.bank !== undefined ? banks.find((b) => b.bank === raw.bank) : undefined) ?? (banks.length === 1 ? banks[0] : banks.find(same));
+}
+
+/** The bank's 2θ, flight path and azimuth as its reader took them, of a time-of-flight bank. */
+function bankGeometry(bank: InstrumentBank | undefined): TofBankGeometry | undefined {
+  if (bank?.parameters.kind !== "tof") return undefined;
   const e = bank.extras;
   return {
     ...(e.twoTheta !== undefined ? { twoTheta: e.twoTheta } : {}),
@@ -159,38 +167,15 @@ function prmBankGeometry(raw: BundleOptions["rawInstrument"], instrument: Instru
   };
 }
 
-/** The pairs of a GSAS-II `.instprm`'s text by lower-cased key, the last of a repeated key, as the reader takes them (src/parsers/instrument.ts): `key:value`, and the hand-written `key=value`, `key value` and a bare key. */
-function instprmPairs(text: string): Map<string, string> {
-  return new Map(text.split(/\r\n|\r|\n/).filter((l) => !l.trim().startsWith("#")).flatMap((l) => l.split(";")).flatMap((p) => {
-    const m = p.trim().match(/^([A-Za-z0-9_./()-]+)\s*[:=]?\s*(.*)$/);
-    return m ? [[m[1]!.toLowerCase(), m[2]!.trim()] as const] : [];
-  }));
-}
-
 /**
- * A `.instprm` with a value the page did not read, because it is not a plain
- * number: its lines are not the instrument the fit used, so the bundle writes
- * that one from the model in place of a copy of the file.
+ * Whether a `.instprm` was read whole: every value the app takes of the
+ * session's bank, its profile among them (of every bank, where the session's
+ * is not known). When it was not, the file's lines are not the instrument the
+ * fit used, and the bundle writes that one from the model in place of a copy.
  */
-function instprmNotReadWhole(text: string): boolean {
-  const pairs = instprmPairs(text);
-  return INSTPRM_NUMBER_KEYS.some((k) => pairs.has(k) && prmTokenFault(pairs.get(k)!) !== null);
-}
-
-/** The bank's geometry of such a file, as far as it can be read. */
-function instprmGeometry(text: string): TofBankGeometry {
-  const pairs = instprmPairs(text);
-  const read = (key: string, as: keyof TofBankGeometry): TofBankGeometry => (pairs.has(key) && prmTokenFault(pairs.get(key)!) === null ? { [as]: Number(pairs.get(key)) } : {});
-  return { ...read("2-theta", "twoTheta"), ...read("fltpath", "flightPath"), ...read("azimuth", "azimuth") };
-}
-
-/** The detector-bank 2θ a GSAS-II `.instprm` declares (TOF), if any. */
-function instprmTwoTheta(text: string | undefined): number | undefined {
-  // The whole value or none, and the last of a repeated key, as the reader takes it (`9D+1` is not 9): src/parsers/instrument.ts. Of a file with several banks, the first's.
-  const lines = text?.split(/\r\n|\r|\n/) ?? [];
-  const headers = lines.flatMap((l, i) => (/^\s*#\s*Bank\s+\d+/i.test(l) ? [i] : []));
-  const value = lines.slice(0, headers[1] ?? lines.length).flatMap((l) => l.match(/^\s*2-theta\s*:([^;]*)/i)?.[1] ?? []).at(-1)?.trim();
-  return value !== undefined && prmTokenFault(value) === null ? Number(value) : undefined;
+function readWhole(file: InstrumentFile | undefined, bank: InstrumentBank | undefined): boolean {
+  const whole = (b: InstrumentBank): boolean => b.extras.gsasProfileNotRead === undefined && b.extras.gsasNotRead === undefined;
+  return bank ? whole(bank) : file !== undefined && file.unread === undefined && file.banks.every(whole);
 }
 
 /** A minimal instrument when the caller doesn't supply full parameters. */
@@ -472,7 +457,7 @@ export function fullprofBundle(structure: StructureModel, dataset: DiffractionDa
     const prof = opts.profile;
     let instrument = opts.instrument;
     if (instrument?.kind === "tof" && prof?.tof) instrument = { ...instrument, ...prof.tof };
-    const bank = instprmTwoTheta(opts.rawInstrument?.text) ?? prmBankGeometry(opts.rawInstrument, opts.instrument)?.twoTheta;
+    const bank = bankGeometry(sessionBank(opts.rawInstrument, opts.instrument))?.twoTheta;
     const tofShape = pcrTofShape(prof, instrument) ?? tofShapeFromParams(opts.params, opts.instrument);
     const caglioti = prof?.caglioti
       ?? (prof?.peakWidth !== undefined ? { u: 0, v: 0, w: (prof.peakWidth * 100) ** 2 } : undefined);
@@ -612,8 +597,8 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
     // A multi-bank file: the session's bank alone, so that GSAS-II reads the instrument the fit used.
     const oneBank = raw && isInstprm(raw.name, raw.text) ? sessionBankOfInstprm(raw.text, opts.instrument) : undefined;
     const instprmText = raw && isInstprm(raw.name, raw.text) ? oneBank?.text ?? raw.text : undefined;
-    const notWhole = instprmText !== undefined && instprmNotReadWhole(instprmText);
-    if (raw && instprmText !== undefined && !notWhole) {
+    const bank = sessionBank(raw, inst);
+    if (raw && instprmText !== undefined && readWhole(instrumentFileOf(raw), bank)) {
       instprmBank = oneBank?.bank;
       const patched = Object.keys(mapped.values).length > 0 ? patchInstprm(instprmText, mapped.values) : undefined;
       if (patched !== undefined) {
@@ -633,7 +618,7 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
     } else {
       instprmFile = `${name}.instprm`;
       // A classic GSAS .prm, or a .instprm not read whole: the bank's angle, flight path and azimuth as the file gives them.
-      entries.push({ name: instprmFile, data: instrumentToInstprm(inst, mapped.values, notWhole ? instprmGeometry(instprmText!) : prmBankGeometry(raw, opts.instrument)) });
+      entries.push({ name: instprmFile, data: instrumentToInstprm(inst, mapped.values, bankGeometry(bank)) });
       // With no fit's profile the generated constant-wavelength file has SH/L 0, which GSAS-II floors: say so.
       if (!opts.profile && inst.kind !== "tof") instNotes = [gsas2ShlFloorNote(0, false)!];
       instprmMode = "generated";

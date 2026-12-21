@@ -126,6 +126,27 @@ describe("the bundle beside a file with a value that was not read", () => {
     expect(pcr(plain.replace("2-theta:90.0", "2-theta:70"))).not.toBe(none);
     expect(pcr(plain.replace("2-theta:90.0", "2-theta:60\n2-theta:70"))).toBe(pcr(plain.replace("2-theta:90.0", "2-theta:70")));
   }, T);
+  it("takes the reader's angle: the last of several on a line, with any separator, and the session's own bank's", () => {
+    const pcr = (text: string, bank?: number): string => String(refinementBundle("fullprof", structure, tof, { name: "m", params: spec.params, bindings: spec.bindings, instrument: inst, rawInstrument: { name: "made_up.instprm", text, ...(bank !== undefined ? { bank } : {}) } }).find((e) => e.name.endsWith(".pcr"))!.data);
+    const at = (angle: string): string => plain.replace("2-theta:90.0", angle);
+    const [sixty, seventy] = [pcr(at("2-theta:60")), pcr(at("2-theta:70"))];
+    expect(sixty).not.toBe(seventy);
+    for (const angle of ["2-theta:60;2-theta:70", "2-theta:60\n2-theta=70", "2-theta=70", "2-theta 70"]) expect(pcr(at(angle)), angle).toBe(seventy);
+    // Two banks: the angle was always the first's.
+    const body = (angle: string): string => at(angle).split("\n").filter((l) => !l.startsWith("#")).join("\n");
+    const two = `#Bank 1: a\n${body("2-theta:60").replace("difC:7500.5", "difC:5000")}\n#Bank 2: b\n${body("2-theta:70")}\n`;
+    expect(pcr(two, 2)).toBe(seventy);
+    expect(pcr(two)).toBe(seventy);
+  }, T);
+  it("a profile refused for its size: the bundle's is the page's, and nothing of the file's", () => {
+    const text = "Type:PNC\nLam:1.5\nZero:0.25\nU:1e308\nV:-1.5\nW:4\nX:0.7\nY:0.9\nSH/L:0.002\n";
+    const neutron: PowderPattern = { ...twoTheta, radiation: { kind: "neutron", wavelength: 1.5 } };
+    const read = parseInstrumentFile(text).banks[0]!.parameters;
+    const own = buildPowderSpec(structure, neutron, read, true, 1);
+    const lines = String(refinementBundle("gsas2", structure, neutron, { name: "m", params: own.params, bindings: own.bindings, instrument: read, rawInstrument: { name: "made_up.instprm", text } }).find((e) => e.name === "m.instprm")!.data).split("\n");
+    expect(lines).toContain("Zero:0.25");
+    for (const theirs of [/^U:1e308/, /^X:0\.7$/, /^Y:0\.9$/, /^SH\/L:0\.002$/]) expect(lines.filter((l) => theirs.test(l))).toEqual([]);
+  }, T);
   it("the .instprm holds no such value, however its line is written", () => {
     for (const line of ["sig-1:3D1", "sig-1=3D1", "sig-1 3D1", "sig-1", "Bank:1D0"]) {
       const out = String(files("gsas2", `${plain}${line}\n`).find((e) => e.name === "m.instprm")!.data);
