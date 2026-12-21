@@ -168,6 +168,11 @@ function loopFrom(start: string, looped: ReadonlySet<string>, byId: ReadonlyMap<
   }
 }
 
+/** These values with every tied parameter at what its tie gives; one whose tie cannot be worked out keeps its own (`resolveTies` throws on it). */
+export function tiedValues(params: readonly RefinementParameter[], values: Readonly<Record<string, number>>): Record<string, number> {
+  return workOutTies(params, values).values;
+}
+
 /**
  * Resolve tie expressions: return an id→value record where every tied parameter
  * takes its computed value, a tie to a tied parameter after the one it reads.
@@ -182,31 +187,151 @@ export function resolveTies(
   return worked.values;
 }
 
+/** One tied row's part in what an untied row moves. */
+export interface TieFollower {
+  /** The tied row. */
+  readonly id: string;
+  /** ∂(tied row)/∂(the untied row it follows): exact and constant, through linear and sum ties. */
+  readonly factor: number;
+  /**
+   * What lies on the way: linear ties alone, a sum tie, or a magnitude tie
+   * ("hypot"), which is not linear: `factor` is then NaN, and a derivative has
+   * to come from differences of the calculated curve, which every tie is in.
+   */
+  readonly through: "linear" | "sum" | "norm";
+}
+
+export interface TieDependence {
+  /** Each untied row that others follow, directly or through other tied rows: those rows, in the order the rows stand. */
+  readonly followers: ReadonlyMap<string, readonly TieFollower[]>;
+  /** Each tied row as Σ factor·(untied row) + a constant, in the order its tie reads them; null through a magnitude tie. */
+  readonly of: ReadonlyMap<string, readonly { readonly id: string; readonly factor: number }[] | null>;
+}
+
+const NO_TIES: TieDependence = { followers: new Map(), of: new Map() };
+/** Below this share of what it was summed from, a factor is round-off: the ways to it cancel. */
+const CANCELLED = 1e-12;
+
+/**
+ * How every tied row depends on the untied ones, through any chain of ties: the
+ * one place it is worked out, for every derivative and esd. A tie that cannot be
+ * worked out (`resolveTies` reports it) is not in it.
+ */
+export function tieDependence(params: readonly RefinementParameter[]): TieDependence {
+  if (!params.some((p) => p.expression)) return NO_TIES;
+  const { inOrder } = workOutTies(params, Object.fromEntries(params.map((p) => [p.id, p.value])));
+  /** `size`: Σ|factor| over the ways to the row, against which a sum of them that cancels is judged. */
+  type Terms = Map<string, { factor: number; through: TieFollower["through"]; size: number }>;
+  const termsOf = new Map<string, Terms>();
+  const worst = (a: TieFollower["through"], b: TieFollower["through"]): TieFollower["through"] => (a === "norm" || b === "norm" ? "norm" : a === "sum" || b === "sum" ? "sum" : "linear");
+  for (const { row, tie } of inOrder) {
+    const terms: Terms = new Map();
+    const own = tie.kind === "norm" ? NaN : tie.factor;
+    for (const id of referencesOf(tie)) {
+      for (const [root, t] of termsOf.get(id) ?? new Map([[id, { factor: 1, through: "linear" as const, size: 1 }]])) {
+        const before = terms.get(root);
+        const factor = t.factor === 1 ? own : own * t.factor;
+        terms.set(root, { factor: before ? before.factor + factor : factor, through: worst(before?.through ?? "linear", worst(tie.kind, t.through)), size: (before?.size ?? 0) + Math.abs(own) * t.size });
+      }
+    }
+    // Followed and cancelled out (b = a, c = 1 − a, d = sum(b, c)): it does not move with this row.
+    for (const [root, t] of terms) if (Math.abs(t.factor) <= CANCELLED * t.size) terms.delete(root);
+    termsOf.set(row.id, terms);
+  }
+  const followers = new Map<string, TieFollower[]>();
+  for (const p of params) {
+    for (const [root, t] of termsOf.get(p.id) ?? []) {
+      (followers.get(root) ?? followers.set(root, []).get(root)!).push({ id: p.id, factor: t.factor, through: t.through });
+    }
+  }
+  const of = new Map([...termsOf].map(([id, terms]) => [id, [...terms.values()].some((t) => t.through === "norm") ? null : [...terms].map(([root, t]) => ({ id: root, factor: t.factor }))] as const));
+  return { followers, of };
+}
+
+/** The rows a refinement moves: the free ones, and every row that follows one, through any chain of ties. */
+export function movingRows(params: readonly RefinementParameter[]): Set<string> {
+  const { followers } = tieDependence(params);
+  const moving = new Set<string>();
+  for (const p of params) {
+    if (p.fixed || p.expression) continue;
+    moving.add(p.id);
+    for (const f of followers.get(p.id) ?? []) moving.add(f.id);
+  }
+  return moving;
+}
+
+/**
+ * What each row's uncertainty is made of, for a quantity that several rows move
+ * (an atom's coordinate and its modes): the refined rows it follows, each with
+ * its esd times the row's factor, sign kept. Two rows that follow one refined
+ * row move together, so their parts with the same `from` add before they are
+ * squared. Different refined rows are taken as independent. `esd`: every row's
+ * (`esdsWithTies`). A row that follows several refined rows goes by its own esd,
+ * which has their covariance in it, and under the combination it follows: rows
+ * of the same one, or a multiple of it, move together. A row with an esd and no
+ * refined row behind it stands for itself.
+ */
+export function esdParts(params: readonly RefinementParameter[], esd: Readonly<Record<string, number | undefined>>): (id: string) => readonly { readonly from: string; readonly esd: number }[] {
+  const { of } = tieDependence(params);
+  const free = new Set(params.filter((p) => !p.fixed && !p.expression).map((p) => p.id));
+  const known = (e: number | undefined): e is number => e !== undefined && Number.isFinite(e) && e > 0;
+  return (id) => {
+    const parts = (of.get(id) ?? []).flatMap((t) => { const e = free.has(t.id) ? esd[t.id] : undefined; return known(e) ? [{ from: t.id, esd: t.factor * e }] : []; });
+    const own = esd[id];
+    if (parts.length === 1 || (parts.length > 1 && !known(own))) return parts;
+    if (!known(own)) return [];
+    const terms = [...(of.get(id) ?? [])].filter((t) => free.has(t.id)).sort((a, b) => (a.id < b.id ? -1 : 1));
+    const lead = terms[0]?.factor;
+    // The factors over the first one's, to 12 digits: the round-off of a chain does not part two of the same.
+    return lead === undefined ? [{ from: id, esd: own }] : [{ from: terms.map((t) => `${(t.factor / lead).toPrecision(12)}*${t.id}`).join("+"), esd: Math.sign(lead) * own }];
+  };
+}
+
+/** The esds of a vector that rows move along their axes: Σ over the refined rows of (Σ axis·esd)², under the root; 0 where nothing moves it. */
+export function vectorEsd(size: number, moves: readonly { readonly axis: readonly number[]; readonly parts: readonly { readonly from: string; readonly esd: number }[] }[]): number[] {
+  const byRow = new Map<string, number[]>();
+  for (const { axis, parts } of moves) {
+    for (const p of parts) {
+      const sum = byRow.get(p.from) ?? byRow.set(p.from, new Array<number>(size).fill(0)).get(p.from)!;
+      for (let i = 0; i < size; i++) sum[i]! += axis[i]! * p.esd;
+    }
+  }
+  const variance = new Array<number>(size).fill(0);
+  for (const sum of byRow.values()) for (let i = 0; i < size; i++) variance[i]! += sum[i]! ** 2;
+  return variance.map(Math.sqrt);
+}
+
 /**
  * Every row's esd from a refinement, a tied row's included: a free row's own;
- * a row tied linearly to one other |f| times that row's (exact: a complement
- * occupancy carries its leader's); a row tied to a sum of free rows the
- * combination's, which the engine works out from the full covariance
- * (`combinationEsd`, by the row's id). A row with none is absent.
+ * one that follows a single untied row, directly or through others, |f| times
+ * that row's (exact: a complement occupancy carries its leader's); one that
+ * follows several the combination's, which the engine works out from the full
+ * covariance (`combinationEsd`, by the row's id). A row with none is absent.
  */
-export function esdsWithTies(params: readonly RefinementParameter[], result: RefinementResult | null | undefined): Record<string, number> {
+export function esdsWithTies(params: readonly RefinementParameter[], result: Pick<RefinementResult, "esd" | "combinationEsd"> | null | undefined): Record<string, number> {
   const out: Record<string, number> = { ...(result?.esd ?? {}) };
   if (!result) return out;
+  const { of } = tieDependence(params);
+  const tied = new Set(params.filter((p) => p.expression).map((p) => p.id));
   for (const p of params) {
     if (!p.expression || out[p.id] !== undefined) continue;
+    let tie: ParsedTie;
     try {
-      const tie = parseTie(p.expression);
-      const e = tie.kind === "linear" ? (result.esd[tie.refId] !== undefined ? Math.abs(tie.factor) * result.esd[tie.refId]! : undefined)
-        : tie.kind === "sum" ? result.combinationEsd?.[p.id]
-          : undefined;
-      if (e !== undefined && Number.isFinite(e)) out[p.id] = e;
+      tie = parseTie(p.expression);
     } catch {
       // An unparsable tie has no esd; resolveTies reports it.
+      continue;
     }
+    // A leader that is not among these rows still has its esd in the result.
+    const terms = of.has(p.id) ? of.get(p.id) : tie.kind === "linear" ? [{ id: tie.refId, factor: tie.factor }] : null;
+    if (!terms) continue;
+    // A sum of untied rows is the engine's; a sum that comes down to one row through its chain is that row's.
+    const one = terms.length === 1 && (tie.kind === "linear" || tie.refIds.some((id) => tied.has(id))) ? terms[0]! : null;
+    const e = one ? (result.esd[one.id] !== undefined ? Math.abs(one.factor) * result.esd[one.id]! : undefined) : result.combinationEsd?.[p.id];
+    if (e !== undefined && Number.isFinite(e)) out[p.id] = e;
   }
   return out;
 }
-
 
 /**
  * Grouped (equal-value) refinement (Phase 8): within each named group the first

@@ -29,7 +29,7 @@ import type { StageKinds } from "@/core/workflow/structureRefinement";
 import type { FitRange } from "@/core/workflow/powder";
 import type { PairShell, PairSource } from "@/core/pdf/pairEnumerator";
 import { applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
-import { parseTie, renamedTie, resolveTies } from "@/core/refinement/constraints";
+import { renamedTie, resolveTies, tieDependence } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
 import { buildStructureRefinement } from "@/core/workflow/structureRefinement";
 import {
@@ -400,31 +400,16 @@ export function buildPdfProblem(
     return finish(values, modelCurve(values));
   };
 
-  // Free parameters referenced BY a tie expression: moving them moves the tied
-  // parameter too — an indirect model path the analytic columns don't carry, so
-  // those fall back to finite differences (null). Except an occupancy that an
-  // occupancy follows linearly (a shared site's last one, 1 − Σ the others):
-  // its column carries the follower's sites with the tie's factor, as the
-  // single-crystal problem's columns carry a complement.
-  const tieReferencedIds = new Set<string>();
-  const occupancyFollowers = new Map<string, { readonly id: string; readonly factor: number }[]>();
+  // Free parameters that tied rows follow, directly or through other tied rows:
+  // moving one moves them too — an indirect model path the analytic columns
+  // don't carry, so those fall back to finite differences (null). Except an
+  // occupancy that occupancies alone follow linearly (a shared site's last one,
+  // 1 − Σ the others): its column carries the followers' sites, each with its
+  // factor, as the single-crystal problem's columns carry a complement.
   const kindOf = new Map(parameters.map((p) => [p.id, p.kind] as const));
-  for (const p of parameters) {
-    if (!p.expression) continue;
-    try {
-      const tie = parseTie(p.expression);
-      const refs = tie.kind === "linear" ? [tie.refId] : tie.refIds;
-      for (const id of refs) {
-        if (tie.kind !== "norm" && p.kind === "occupancy" && kindOf.get(id) === "occupancy") {
-          occupancyFollowers.set(id, [...(occupancyFollowers.get(id) ?? []), { id: p.id, factor: tie.factor }]);
-        } else {
-          tieReferencedIds.add(id);
-        }
-      }
-    } catch {
-      // An unparsable tie fails loudly in resolveTies; nothing to guard here.
-    }
-  }
+  const { followers } = tieDependence(parameters);
+  const occupancyFollowers = new Map([...followers].filter(([id, rows]) => kindOf.get(id) === "occupancy" && rows.every((f) => f.through !== "norm" && kindOf.get(f.id) === "occupancy")));
+  const tieReferencedIds = new Set([...followers.keys()].filter((id) => !occupancyFollowers.has(id)));
 
   /** Analytic ∂(model curve)/∂p for every free parameter the fused gradient
    *  pass can differentiate, null (→ engine FD) elsewhere, on `block` or the
@@ -582,7 +567,11 @@ export function buildPdfProblem(
       const pid = freeParams[j]!.id;
       for (let t = 0; t < restraints.length; t++) {
         let coeff = 0;
-        for (const term of restraints[t]!.terms) if (term.parameterId === pid) coeff += term.coefficient;
+        for (const term of restraints[t]!.terms) {
+          if (term.parameterId === pid) coeff += term.coefficient;
+          // A term on a row that follows this one moves with it.
+          for (const f of occupancyFollowers.get(pid) ?? []) if (term.parameterId === f.id) coeff += term.coefficient * f.factor;
+        }
         full[rValues.length + t] = coeff;
       }
       return full;

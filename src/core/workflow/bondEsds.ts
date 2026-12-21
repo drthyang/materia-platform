@@ -5,6 +5,7 @@
 
 import type { StructureModel } from "@/core/crystal/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
+import { tiedValues } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
 import { cellSuShifts } from "@/core/crystal/cellEsd";
 
@@ -40,7 +41,8 @@ export function bondEsds(
 ): Map<string, number> {
   const values: Record<string, number> = Object.fromEntries(parameters.map((p) => [p.id, p.value]));
   const at = (v: Record<string, number>, model: StructureModel = base): Map<string, number> => {
-    const bonds = measure(applyParameters(model, bindings, v).model);
+    // Every tied row with the row it follows.
+    const bonds = measure(applyParameters(model, bindings, tiedValues(parameters, v)).model);
     const keys = bondKeys(bonds);
     return new Map(bonds.map((b, i) => [keys[i]!, b.distance]));
   };

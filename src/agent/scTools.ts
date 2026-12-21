@@ -1391,7 +1391,7 @@ export function singleCrystalReportChecks(s: SingleCrystalLiveState, probe: Refi
   }
   // Against a published refinement loaded with its su's: the shifts, the ADPs and the esds, in the report so the account can quote them.
   if (s.structure.sites.some((site) => site.su)) {
-    const cmp = compareWithLoaded(structureTable(s.refinedStructure, 0, s.parameters, s.bindings, s.result.esd), s.refinedStructure, s.structure) as { positions?: string; adps?: string; esds?: Record<string, string> };
+    const cmp = compareWithLoaded(structureTable(s.refinedStructure, 0, s.parameters, s.bindings, esdsWithTies(s.parameters, s.result)), s.refinedStructure, s.structure) as { positions?: string; adps?: string; esds?: Record<string, string> };
     const esds = cmp.esds ? Object.entries(cmp.esds).filter(([k]) => k !== "reading").map(([k, v]) => `${k === "uij" ? "U^ij" : k} ${v}`).join("; ") : "";
     if (cmp.positions) checks.push({ name: "Against the model loaded", status: "note", detail: `${cmp.positions}; ${cmp.adps ?? ""}${esds ? `. Refined esd / published su: ${esds}` : ""}.` });
   }
