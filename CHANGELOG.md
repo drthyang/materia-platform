@@ -451,6 +451,11 @@ release fixes bugs.
   tie. A project saved with a tied value left behind opens with the right one;
   the file is not changed until you save it.
 
+- **Back works again through a project an earlier version saved.** Opening a step
+  brings its tied rows to their ties' values, and Back took that for an edit: it
+  returned to the same step and added one nobody made, each time. The page is
+  now compared with the step as it opens, on all three pages. The saved file is
+  not rewritten, and a change made after opening is still kept as a step.
 - **A SHELX `.hkl` file with batches 1 and 2 has its batch scale.** The reader
   dropped the number of batch 1, so batch 2 was taken for the reference and the
   page had no row for its scale: two runs on different scales were fitted with
