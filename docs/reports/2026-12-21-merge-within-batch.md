@@ -111,5 +111,5 @@ One rule, in `mergeEquivalents` and `batchKeyOf` (`core/diffraction/merge.ts`).
 
 ## Checks
 
-`npm run lint` and `npm run build` are clean. `npm test`, with #277 merged in: 526 files
-passed, 42 skipped; 5121 tests passed, 404 skipped; 0 failed.
+`npm run lint` and `npm run build` are clean. `npm test`, with #272 and #277 merged in:
+527 files passed, 42 skipped; 5144 tests passed, 404 skipped; 0 failed.
