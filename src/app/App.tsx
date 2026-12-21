@@ -984,8 +984,16 @@ export function App(): JSX.Element {
 
   // Unified, auto-detecting data loader: the resolver classifies the file
   // (powder vs single-crystal) and, for powder, its x-unit, then dispatches.
+  /** Why a data file was not loaded: on the page, until it is dismissed or another is. */
+  function sayNotLoaded(what: string, e: unknown): void {
+    const text = `${what}: ${e instanceof Error ? e.message : String(e)}`;
+    setMessage(text);
+    setNotice(text);
+  }
+
   function onLoadData(file: File, pdfRadiation?: PdfScatteringType): void {
     file.text().then((text) => {
+      setNotice((n) => (n?.startsWith(DATA_NOT_LOADED) || n?.startsWith(MAGNETIC_DATA_NOT_LOADED) ? null : n));
       try {
         // A project file dropped on any load button opens as a project.
         if (looksLikeProjectFile(text)) {
@@ -1064,7 +1072,7 @@ export function App(): JSX.Element {
         applyPowder(text, file.name, fmt, tag);
         setDetection(fmt);
       } catch (e) {
-        setMessage(`Data load failed: ${e instanceof Error ? e.message : String(e)}`);
+        sayNotLoaded(DATA_NOT_LOADED, e);
       }
     });
   }
@@ -1076,7 +1084,7 @@ export function App(): JSX.Element {
     if (!scDataset) { setMessage("Load the nuclear reflections first, then add the magnetic file."); return; }
     file.text().then((text) => {
       try {
-        const loaded = loadReflectionDataset(text, structure, `${structure.id}-mag-hkl`, file.name, { role: "magnetic" });
+        const loaded = loadReflectionDataset(text, structure, `${structure.id}-mag-hkl`, file.name, { role: "magnetic", ...(structureFile?.hklf !== undefined ? { hklf: structureFile.hklf } : {}) });
         if (loaded.kept < 1) throw new Error("no usable reflections in the magnetic file");
         setScMagneticDataset(loaded.dataset);
         requestStep("load", `Loaded magnetic ${file.name}`);
@@ -1085,7 +1093,7 @@ export function App(): JSX.Element {
           `${describeDrops(loaded)}. Joint nuclear + magnetic co-refinement ready.`,
         );
       } catch (e) {
-        setMessage(`Magnetic data load failed: ${e instanceof Error ? e.message : String(e)}`);
+        sayNotLoaded(MAGNETIC_DATA_NOT_LOADED, e);
       }
     });
   }
@@ -1615,6 +1623,9 @@ const copyrightBar: React.CSSProperties = { display: "grid", gridTemplateColumns
 const footerCredits: React.CSSProperties = { display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "2px 8px" };
 const footerLink: React.CSSProperties = { color: theme.secondary, textDecoration: "none" };
 
+/** How the notice of a data file that was refused starts; the next data load clears it. */
+const DATA_NOT_LOADED = "Data load failed";
+const MAGNETIC_DATA_NOT_LOADED = "Magnetic data load failed";
 /** How the notice of an instrument file that was refused starts; the next one that loads clears it. */
 const INSTRUMENT_NOT_LOADED = "Instrument file not loaded —";
 

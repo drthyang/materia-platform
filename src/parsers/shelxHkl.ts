@@ -14,8 +14,9 @@
  * rows that clearly are not fixed-width (e.g. hand-edited exports), so both the
  * canonical file and lax variants load.
  *
- * The `0 0 0` row. An all-zero line with no intensity terminates the data block
- * (SHELX convention); trailing batch/scale directives after it are ignored. A
+ * The `0 0 0` row. "The data are terminated by a record with h, k and l all
+ * zero" (SHELXL's help on HKLF): one with no intensity, or with nothing after
+ * its indices, ends the data, and what follows is not read. A
  * `0 0 0` row that CARRIES an intensity is the forward beam in a nuclear file
  * (not a Bragg reflection) but the satellite at k itself in a
  * fundamental-indexed magnetic file — so dropping it is opt-in
@@ -50,6 +51,18 @@ export function hklf5Refusal(n: number, why: string): string {
   if (n !== 5) return `This is HKLF ${n} data (${why}). MATERIA reads HKLF 4 only (F² and σ(F²)); load the HKLF 4 file from your integration.`;
   return `This is HKLF 5 data (${why}). MATERIA reads HKLF 4 only: in HKLF 5 the column after σ is the twin component, not a batch, and reading it as HKLF 4 would treat overlapped reflections as separate ones. Load the HKLF 4 file from your integration (one twin domain, or detwinned) and describe the twin with TWIN/BASF.`;
 }
+
+/**
+ * Why a file with a negative number after σ is refused. HKLF 5 marks every
+ * component of an overlapped reflection but the last so; an HKLF 4 file can
+ * mark the reflections kept for R_free so.
+ */
+function negativeBatchRefusal(r: { readonly h: number; readonly k: number; readonly l: number; readonly batch: number }): string {
+  return `The number after σ is negative in this file (${r.h} ${r.k} ${r.l} has ${r.batch}), and MATERIA reads no such file. In HKLF 5 data it is one twin component of an overlapped reflection: load the HKLF 4 file from your integration (one twin domain, or detwinned) and describe the twin with TWIN/BASF. In HKLF 4 data it can mark a reflection set aside for R_free: take the minus signs out to fit every reflection.`;
+}
+
+/** A record of zeros alone, too short to hold a reflection: the end of the data. */
+const endsData = (line: string): boolean => /^(0+(\.0*)?\s+){2,}0+(\.0*)?$/.test(line);
 
 export interface ShelxHklParse {
   readonly reflections: Reflection2[];
@@ -140,6 +153,7 @@ export function parseShelxHkl(text: string, opts: ShelxParseOptions = {}): Shelx
   for (const rawLine of text.split(/\r?\n/)) {
     const trimmed = rawLine.trim();
     if (trimmed === "" || trimmed.startsWith("#") || trimmed.startsWith("!")) continue;
+    if (endsData(trimmed)) break;
     const row = parseHklfLine(rawLine);
     if (!row) { skipped++; continue; }
     if (row.h === 0 && row.k === 0 && row.l === 0) {
@@ -147,8 +161,7 @@ export function parseShelxHkl(text: string, opts: ShelxParseOptions = {}): Shelx
       if (row.intensity === 0 && row.sigma <= 0) break;
       if (opts.skipForwardBeam) { forwardBeamSkipped++; continue; }
     }
-    // A negative component number exists only in HKLF 5.
-    if (row.batch < 0) throw new Error(hklf5Refusal(5, `${row.h} ${row.k} ${row.l} has twin component ${row.batch}`));
+    if (row.batch < 0) throw new Error(negativeBatchRefusal(row));
     if (row.batch !== 1) hasBatches = true;
     reflections.push({ h: row.h, k: row.k, l: row.l, intensity: row.intensity, sigma: row.sigma, batch: row.batch });
   }

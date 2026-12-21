@@ -313,3 +313,19 @@ export interface PdfPattern {
 /** Any diffraction dataset the engine can refine against. */
 export type DiffractionDataset = SingleCrystalDataset | PowderPattern;
 
+/** The batches of a measurement in words, "batches 1 and 2", or null when it has fewer than two. */
+export function batchesText(dataset: Pick<SingleCrystalDataset, "reflections">): string | null {
+  const n = [...new Set(dataset.reflections.flatMap((r) => (r.batch !== undefined ? [r.batch] : [])))].sort((a, b) => a - b);
+  if (n.length < 2) return null;
+  return n.length > 4 ? `${n.length} batches` : `batches ${n.slice(0, -1).join(", ")} and ${n[n.length - 1]!}`;
+}
+
+/**
+ * What merging a measurement in batches loses, or null when it has fewer than
+ * two: the mean of 100 in batch 1 and 140 in batch 2 is 120, whatever the
+ * scale of one against the other.
+ */
+export function batchesMergedNote(dataset: SingleCrystalDataset): string | null {
+  const batches = batchesText(dataset);
+  return batches && `The file has ${batches}. Merging averages them as measured, before the scale of one against the other is known, and takes their scales out of the fit; fitting every measurement again gives the scales back, at 1.`;
+}

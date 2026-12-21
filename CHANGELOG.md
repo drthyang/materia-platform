@@ -450,6 +450,13 @@ release fixes bugs.
   one, and the B's took up the difference. Load the file again, then free
   **batch 2 scale**: it loads held at 1, as every batch's does. With batches 1, 2
   and 3 the second had no row. Projects saved from such a file open as they were.
+  - A record `0 0 0` with nothing after it ends the data; it was skipped and
+    what followed was read. An HKLF 5 satellite file is refused where the
+    structure's `.ins` says HKLF 5, as the main file is.
+  - Merging the equivalents, and writing a FullProf `.int`, say that the batches
+    are lost.
+- **A data file that is not loaded says why in the notice bar.** The reason was
+  in the browser's console only.
 
 - **Instrument files: a value that cannot be read is refused and named
   (THY-133).** In a GSAS-II `.instprm`, a FullProf `.irf` and a

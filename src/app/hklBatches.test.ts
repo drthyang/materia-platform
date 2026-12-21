@@ -13,14 +13,16 @@
  */
 import { describe, expect, it } from "vitest";
 import type { StructureModel } from "@/core/crystal/types";
-import type { SingleCrystalDataset } from "@/core/diffraction/types";
+import { batchesMergedNote, type SingleCrystalDataset } from "@/core/diffraction/types";
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
 import { mulberry32 } from "@/core/refinement/multiStart";
 import { parseShelxHkl } from "@/parsers/shelxHkl";
 import { ComputeClient } from "@/workers/computeClient";
 import { loadReflectionDataset } from "@/app/loadData";
-import { pageView, singleCrystalFit, singleCrystalPage, withFit, withMerged, withOmitted, workspaceOf, type SingleCrystalPageModel } from "@/app/singleCrystalPage";
-import { parse_single_crystal_data } from "@/mcp/tools";
+import { magneticSupercellOf, pageView, singleCrystalFit, singleCrystalPage, withFit, withMerged, withOmitted, workspaceOf, type SingleCrystalPageModel } from "@/app/singleCrystalPage";
+import { parse_single_crystal_data, write_single_crystal_data } from "@/mcp/tools";
+import { magneticComparison } from "@/core/workflow/magnetic";
+import { executor, fakeHost, singleCrystalPort } from "@/testSupport/agentHeadless";
 
 const CELL = [5, 6.3, 7.1] as const;
 const LAMBDA = 1.1;
@@ -105,6 +107,24 @@ describe("the batch number, from the file to the row", () => {
     expect(() => loadReflectionDataset(hkl([{ n: 1, k: 1 }, { n: 2, k: 1 }]), structure, "d", "run.hkl", { wavelength: 0.7, hklf: 5 })).toThrow(/HKLF 5/);
   });
 
+  it("a negative number is refused with both of its meanings: a twin component (HKLF 5), a reflection set aside for R_free (HKLF 4)", () => {
+    const text = hkl([{ n: 1, k: 1 }, { n: 2, k: 1, written: "  -2" }]);
+    const [h, k, l] = HKL[1]!;
+    expect(() => load(text)).toThrow(`The number after σ is negative in this file (${h} ${k} ${l} has -2)`);
+    expect(() => load(text)).toThrow(/HKLF 5 .*twin component.*HKLF 4 .*R_free.*take the minus signs out/);
+  });
+
+  it("a record of h k l all zero ends the file, however short: nothing after it is read", () => {
+    const [head, tail] = [hkl([{ n: 1, k: 1 }]).split("\n").slice(0, 5), hkl([{ n: 1, k: 1 }]).split("\n").slice(5, 9)];
+    for (const end of ["   0   0   0", "   0   0   0    0.00", "   0   0   0    0.00    0.00   0", "0 0 0", "0 0 0 0. 0."]) {
+      const parsed = parseShelxHkl([...head, end, ...tail].join("\n"));
+      expect(parsed.reflections.length, JSON.stringify(end)).toBe(5);
+      expect(parsed.skipped, JSON.stringify(end)).toBe(0);
+    }
+    // One with an intensity is the forward beam, or a satellite at k: it ends nothing.
+    expect(parseShelxHkl([...head, "   0   0   0  100.00    2.00", ...tail].join("\n")).reflections).toHaveLength(10);
+  });
+
   it("the MCP reader gives the same numbers", () => {
     const { dataset } = parse_single_crystal_data({ text: hkl([{ n: 1, k: 1 }, { n: 2, k: 1.4 }]), name: "run.hkl", wavelength: LAMBDA } as Parameters<typeof parse_single_crystal_data>[0]);
     expect(dataset.reflections.slice(0, 4).map((r) => r.batch)).toEqual([1, 2, 1, 2]);
@@ -165,5 +185,61 @@ describe("what a batch scale does not survive: recorded for the owner, not chose
     const back = singleCrystalPage(structure, old, { restore: JSON.parse(JSON.stringify(workspaceOf(saved, { modulated: { kText: ["0", "0", "0"], ionState: {}, moment: 1, seed: 1, restarts: 1 } }))) as ReturnType<typeof workspaceOf> });
     expect(batchRows(back)).toEqual([]);
     expect(back.params).toEqual(saved.params);
+  });
+});
+
+describe("what is said when batches are lost", () => {
+  /** Every reflection in both batches, the second 1.4 times the first. */
+  const both = (): SingleCrystalDataset => load([hkl([{ n: 1, k: 1 }]).split("\n").slice(0, -2), hkl([{ n: 2, k: 1.4 }]).split("\n")].flat().join("\n"));
+  const LOST = "The file has batches 1 and 2. Merging averages them as measured, before the scale of one against the other is known, and takes their scales out of the fit";
+
+  it("merging: on the Agent's card and in its result; the mean is neither batch's", async () => {
+    const { port } = singleCrystalPort(structure, both());
+    const seen: string[] = [];
+    const { ex } = executor(fakeHost(port).host, (entry) => { seen.push(entry.preview ?? ""); return true; });
+    const out = JSON.parse((await ex.run("merge_equivalents", { on: true })).text) as { note: string };
+    expect(seen.join("\n")).toContain(LOST);
+    expect(out.note).toContain(LOST);
+    const row = port.state().rows[0]!;
+    // Between 1 and 1.4, by the σ of the two.
+    expect(row.foSq / (SCALE * f2(row.h, row.k, row.l))).toBeGreaterThan(1.05);
+    expect(row.foSq / (SCALE * f2(row.h, row.k, row.l))).toBeLessThan(1.35);
+    // One batch: nothing to say.
+    expect(batchesMergedNote(load(hkl([{ n: 1, k: 1 }])))).toBeNull();
+  });
+
+  it("the Agent reads one scale while every batch's is held at 1, and each batch's own once it is not", async () => {
+    const { port } = singleCrystalPort(structure, atWavelength(load(hkl([{ n: 1, k: 1 }, { n: 2, k: 1.4 }, { n: 3, k: 0.7 }], 1))));
+    const { ex } = executor(fakeHost(port).host, "auto");
+    const read = async (tool: string): Promise<string> => (await ex.run(tool, {})).text;
+    expect(await read("reflection_statistics")).toContain("3 (runs or orientations), one scale for all");
+    port.setFixed([{ id: "scale", fixed: false }, { id: "bscale_2", fixed: false }]);
+    await port.refine();
+    const text = await read("reflection_statistics");
+    expect(text).not.toContain("one scale for all");
+    expect(text).toMatch(/3 \(runs or orientations\), each on its own scale against batch 1: batch 2 × 1\.\d+ \(refined\), batch 3 × 1 \(held\)/);
+    const assessed = await read("assess_refinement");
+    expect(assessed).not.toContain("One scale serves every batch");
+    expect(assessed).toContain("The batch scales are in Fc², so K should be near 1 for a batch whose scale is refined");
+  });
+
+  it("the MCP writer of a FullProf .int says the batch numbers are not in it", () => {
+    expect(write_single_crystal_data({ dataset: both() }).note).toBe("A FullProf .int file has no batch numbers: batches 1 and 2 are written as measured, with nothing to tell them apart or to scale one against the other.");
+    expect(write_single_crystal_data({ dataset: load(hkl([{ n: 1, k: 1 }])) })).not.toHaveProperty("note");
+  });
+});
+
+describe("the supercell panel", () => {
+  it("has the scale of batch 2 from a file of batches 1 and 2, read from its text", () => {
+    const nuclear = atWavelength(load(hkl([{ n: 1, k: 1 }, { n: 2, k: 1.4 }])));
+    const page = singleCrystalPage(structure, nuclear);
+    const m: SingleCrystalPageModel = { ...page, params: page.params.map((p) => ({ ...p, fixed: true, value: p.id === "scale" ? SCALE : p.id === "bscale_2" ? 1.4 : p.value })) };
+    const fit = magneticSupercellOf(m, { ...nuclear, reflections: [] }, { k: [0, 0, 0.5], ions: [{ site: "Mn1", direction: [0, 0, 1] }], moment: 1 });
+    expect(fit.parameters.filter((p) => p.kind === "batchScale").map((p) => [p.id, p.value])).toEqual([["bscale_2", 1.4]]);
+    expect(fit.dataset.reflections.slice(0, 4).map((r) => r.batch)).toEqual([1, 2, 1, 2]);
+    // Its nuclear intensities are the file's, batch by batch.
+    const zero = fit.parameters.map((p) => (/moment/i.test(p.kind) ? { ...p, value: 0 } : p));
+    const rows = magneticComparison(fit.expansion.structure, fit.magnetic, fit.dataset, zero, fit.bindings);
+    HKL.forEach(([h, k, l], i) => { const want = SCALE * [1, 1.4][i % 2]! * f2(h, k, l); expect(Math.abs(rows[i]!.iNuclear - want)).toBeLessThan(1e-6 * SCALE * 90); });
   });
 });
