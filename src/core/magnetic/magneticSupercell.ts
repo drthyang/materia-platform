@@ -28,7 +28,8 @@ import type { SingleCrystalDataset, SingleCrystalReflection } from "@/core/diffr
 import type { AtomSite, StructureModel } from "@/core/crystal/types";
 import type { RefinementParameter, ParameterBinding } from "@/core/refinement/types";
 import type { MagneticModel, MagneticMoment } from "@/core/magnetic/types";
-import { parseSymmetryOperation, equivalentPositions } from "@/core/crystal/symmetry";
+import { adpForOperation } from "@/core/crystal/adp";
+import { parseSymmetryOperation, equivalentImages } from "@/core/crystal/symmetry";
 import { componentDenominator, kDenominators } from "@/core/magnetic/propagation";
 import { crystalComponentsToCartesian } from "@/core/magnetic/moment";
 import type { Vec3 } from "@/core/math/types";
@@ -113,23 +114,22 @@ export interface SupercellExpansion {
 
 /**
  * Expand a nuclear structure into the magnetic supercell of a commensurate k —
- * a geometric regrouping with no physical change, exact for isotropic ADPs (see
- * the limits below): the cell is multiplied
+ * an EXACT geometric regrouping with no physical change: the cell is multiplied
  * by (n₁,n₂,n₃), every site's full crystallographic orbit is made explicit, and
  * each orbit atom is replicated once per base-cell offset L at position
  * ((r+L)ᵢ/nᵢ). The supercell is expressed in P1 (all atoms explicit) so the
  * structure-factor sum is literally the base-cell sum regrouped:
  * F_super(n₁h, n₂k, n₃l) = N·F_base(h,k,l) with N = n₁n₂n₃, and F_super vanishes
- * identically at satellite-only nodes (no nuclear superstructure). Positions,
- * occupancies, and ADPs are copied verbatim — the "magnetic ions exactly where
+ * identically at satellite-only nodes (no nuclear superstructure). Positions and
+ * occupancies are copied; an anisotropic ADP is turned by the operation of each
+ * image, as the base cell's sum turns it (its U^ij are the same numbers in the
+ * larger cell: a*ᵢ/nᵢ meets nᵢ·hᵢ) — the "magnetic ions exactly where
  * the nuclear structure has them" requirement of the two-phase practice, where
  * the nuclear scaffold stays frozen during the magnetic refinement.
  *
- * LIMITS: an anisotropic ADP is copied to every symmetry image as the site has
- * it, not rotated by the image's operation, so the regrouping is exact only
- * where that rotation leaves it unchanged. Replica labels run the three
- * offsets together, so with an offset of 10 or more two replicas can share one
- * ((0,1,10) and (0,11,0)), and with it one moment.
+ * LABELS: site, orbit image, then the three offsets run together, each in as
+ * many digits as the largest needs ("Fe1_1_203"; "Fe1_1_000110" for (0,1,10)):
+ * no two replicas share one, so each has its own moment.
  *
  * SCALE: with |F_super|² = N²·|F_base|², a refinement against the merged
  * supercell dataset converges to scale k_super = k_base/N². The SAME factor N
@@ -142,14 +142,17 @@ export function expandStructureToSupercell(structure: StructureModel, k: Vec3): 
   const [n1, n2, n3] = supercell.multiplicity;
   const sites: AtomSite[] = [];
   const replicas: SupercellReplica[] = [];
+  const digits = String(Math.max(n1, n2, n3) - 1).length;
   for (const site of structure.sites) {
-    const orbit = equivalentPositions(structure.spaceGroup.operations, site.position);
-    orbit.forEach((pos, oi) => {
+    const orbit = equivalentImages(structure.spaceGroup.operations, site.position);
+    orbit.forEach(({ position: pos, operation }, oi) => {
+      const adp = adpForOperation(site.adp, operation.rotation, structure.cell);
       for (let l1 = 0; l1 < n1; l1++) for (let l2 = 0; l2 < n2; l2++) for (let l3 = 0; l3 < n3; l3++) {
-        const label = `${site.label}_${oi + 1}_${l1}${l2}${l3}`;
+        const label = `${site.label}_${oi + 1}_${[l1, l2, l3].map((l) => String(l).padStart(digits, "0")).join("")}`;
         sites.push({
           ...site,
           label,
+          adp,
           position: [(pos[0]! + l1) / n1, (pos[1]! + l2) / n2, (pos[2]! + l3) / n3],
           multiplicity: 1,
         });

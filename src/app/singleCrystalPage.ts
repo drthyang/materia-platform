@@ -33,7 +33,9 @@ import { keptRow, withValidUserTies } from "@/app/powderSession";
 import { dSpacing } from "@/core/crystal/unitCell";
 import type { MagneticModel } from "@/core/magnetic/types";
 import { applyMagneticMoments, magneticComparison } from "@/core/workflow/magnetic";
-import { expandStructureToSupercell, type SupercellExpansion } from "@/core/magnetic/magneticSupercell";
+import type { ModulatedIon } from "@/core/magnetic/magneticSupercell";
+import type { MomentDegeneracy } from "@/core/magnetic/canonicalize";
+import { magneticSupercellFit, type SupercellFit } from "@/core/workflow/magneticSupercellFit";
 import type { Vec3 } from "@/core/math/types";
 import { applyParameters } from "@/core/workflow/apply";
 import type { ReportInput } from "@/core/export/report";
@@ -828,9 +830,53 @@ export async function momentFit(client: SingleCrystalCompute, m: SingleCrystalPa
 
 // ── what the page shows the Agent and the report ─────────────────────────────
 
-/** The magnetic supercell of a commensurate k as the supercell panel refines on it: the structure as refined, its nuclear part held there. */
-export function magneticSupercellOf(m: SingleCrystalPageModel, k: Vec3): SupercellExpansion {
-  return expandStructureToSupercell(pageView(m).refinedStructure, k);
+/** What the supercell panel asks: a commensurate k, the ions that carry a modulated moment, and where the search starts. */
+export interface SupercellHypothesis {
+  readonly k: Vec3;
+  readonly ions: readonly ModulatedIon[];
+  /** The amplitude each starts from (µB). */
+  readonly moment: number;
+  readonly restarts: number;
+  readonly seed: number;
+}
+
+/** The supercell panel's problem: the page's nuclear model as refined, held, and the satellites, in the magnetic supercell. */
+export function magneticSupercellOf(m: SingleCrystalPageModel, satellites: SingleCrystalDataset, { k, ions, moment }: Pick<SupercellHypothesis, "k" | "ions" | "moment">): SupercellFit {
+  const v = pageView(m);
+  return magneticSupercellFit({ structure: v.refinedStructure, nuclear: v.probedDataset, magnetic: satellites, k, ions, moment, parameters: m.params, bindings: v.bindings });
+}
+
+export interface SupercellMoments {
+  /** Each ion's amplitude (µB), by its site. */
+  readonly amplitudes: readonly { readonly site: string; readonly amp: number }[];
+  readonly multiplicity: readonly [number, number, number];
+  readonly atoms: number;
+  readonly result: RefinementResult;
+  readonly degeneracies: readonly MomentDegeneracy[];
+}
+
+/**
+ * The supercell panel's fit: the moments searched from seeded starts, then
+ * refined with the scale. Under a weighting scheme the starts are compared on
+ * one set of weights, and the best one is refined again with the weights of
+ * its own Fc², as the page's Refine does.
+ */
+export async function supercellMoments(client: SingleCrystalCompute, m: SingleCrystalPageModel, satellites: SingleCrystalDataset, hypothesis: SupercellHypothesis): Promise<SupercellMoments> {
+  const fit = magneticSupercellOf(m, satellites, hypothesis);
+  const { expansion, magnetic, dataset } = fit;
+  const problem = { structure: expansion.structure, magnetic, dataset, bindings: [...fit.bindings] };
+  const options = { maxIterations: 30 };
+  const search = await client.refineMagneticSingleCrystalMultiStart({ ...problem, parameters: [...fit.parameters] }, { restarts: hypothesis.restarts, seed: hypothesis.seed }, options);
+  const result = dataset.weighting
+    ? await client.refineMagneticParallel({ ...problem, parameters: fit.parameters.map((p) => ({ ...p, value: search.final.parameters[p.id] ?? p.value })), options })
+    : search.final;
+  return {
+    amplitudes: hypothesis.ions.map((ion, i) => ({ site: ion.site, amp: Math.abs(result.parameters[fit.amplitudes[i]!]!) })),
+    multiplicity: expansion.supercell.multiplicity,
+    atoms: expansion.structure.sites.length,
+    result,
+    degeneracies: search.degeneracies,
+  };
 }
 
 /** The page as the Agent reads it (agent/port.ts). */

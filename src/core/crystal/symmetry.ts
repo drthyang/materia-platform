@@ -162,12 +162,15 @@ export function equivalentPositions(
   // when coordinates are rounded (as in refined CIF/GSAS output).
   tol = 1e-3,
 ): Vec3[] {
-  const result: Vec3[] = [];
-  for (const op of ops) {
-    const p = wrapFractional(applyOperation(op, pos));
-    if (!result.some((q) => almostEqualFractional(q, p, tol))) {
-      result.push(p);
-    }
+  return equivalentImages(ops, pos, tol).map((image) => image.position);
+}
+
+/** The same positions, each with the first operation that gives it: what a tensor on the site turns by there. */
+export function equivalentImages(ops: readonly SymmetryOperation[], pos: Vec3, tol = 1e-3): { readonly position: Vec3; readonly operation: SymmetryOperation }[] {
+  const result: { position: Vec3; operation: SymmetryOperation }[] = [];
+  for (const operation of ops) {
+    const position = wrapFractional(applyOperation(operation, pos));
+    if (!result.some((q) => almostEqualFractional(q.position, position, tol))) result.push({ position, operation });
   }
   return result;
 }
