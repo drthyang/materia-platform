@@ -369,12 +369,15 @@ export function checkEqualTies(params: readonly RefinementParameter[], update: E
   return { unchanged };
 }
 
+/** A row without the esd stored on it: a released one carries its leader's, which is not its own any more. */
+export const withoutEsd = ({ esd: _esd, ...row }: RefinementParameter): RefinementParameter => row;
+
 /**
  * The rows with the tie change applied. `equal`'s first id leads (and each
  * group's): the others take its value and follow it ("= leader", fixed,
  * tagged USER_TIE_GROUP), and a row that followed one of them now follows the
  * leader with its own factor and constant (ties are not chained). A complement's second occupancy becomes one
- * minus the first. A released row keeps its value, fixed. Check with
+ * minus the first. A released row keeps its value, fixed, without an esd. Check with
  * checkEqualTies first.
  */
 export function withEqualTies(params: readonly RefinementParameter[], update: EqualTieUpdate): RefinementParameter[] {
@@ -408,7 +411,7 @@ export function withEqualTies(params: readonly RefinementParameter[], update: Eq
   const released = new Set(update.release ?? []);
   return out.map((p) => {
     if (released.has(p.id) && isUserTie(p)) {
-      const { expression: _e, group: _g, ...rest } = p;
+      const { expression: _e, group: _g, ...rest } = withoutEsd(p);
       return { ...rest, fixed: true };
     }
     return p;
