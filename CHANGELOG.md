@@ -460,6 +460,16 @@ release fixes bugs.
   file that could not be read threw away the single-crystal or PDF data on the
   page.
 
+- **Powder page: a tied parameter shows the value of its tie at once.** After
+  the leader of a tie was edited or reset, the 3-D view, the CIF, the report and
+  the Agent's tables kept the tied one's earlier value until the next fit: O's B
+  tied to Mn's read 0.5 beside 2.5. The calculated curve, the fit and the
+  GSAS-II and FullProf bundles had the right one. A released tie keeps the value
+  it had. A tie to a row that is tied itself is worked out whatever order the
+  rows stand in; it could read the earlier value, in the fit too. A project
+  saved with a tied value left behind opens with the right one, on the powder
+  and PDF pages; the file is not changed until you save it.
+
 - **Instrument files: a value that cannot be read is refused and named
   (THY-133).** In a GSAS-II `.instprm`, a FullProf `.irf` and a
   constant-wavelength GSAS `.prm`, `difC:2D+4` was read as 2, `sig-1:1e309` as
