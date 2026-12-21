@@ -454,6 +454,18 @@ release fixes bugs.
     tied row, whose derivative was 0, and the error bars of coordinates and bond
     lengths of atoms whose positions are tied. Every other fit is unchanged.
 
+- **Single crystal with a magnetic model: R1, wR2, GooF and the σ filter read
+  the nuclear and magnetic intensity together.** They read the nuclear part
+  alone, beside a plot and a fit of the total: a true model with noise of σ
+  showed GooF 63 for 1.02, in the CIF, the report and the Agent's state too.
+  Satellites count as the other reflections do. The σ filter, when on, threw
+  out the most magnetic reflections, and moved a 3 µB moment to 2.79 ± 0.19;
+  Refine moments no longer leaves them out either. With no magnetic model
+  the numbers do not change.
+  - A filter that leaves out more than half of the reflections, or all of them,
+    says so.
+  - The CIF of a page with a magnetic model says that its statistics include it.
+
 - **A SHELX `.hkl` file with batches 1 and 2 has its batch scale.** The reader
   dropped the number of batch 1, so batch 2 was taken for the reference and the
   page had no row for its scale: two runs on different scales were fitted with

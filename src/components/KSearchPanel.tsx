@@ -1655,6 +1655,7 @@ let <b>Refine moments</b> fit them here against the pattern{magneticFit?.alterna
                     {fitReadout.details ? <InfoBadge width={340} label={fitReadout.line} text={fitReadout.details} /> : fitReadout.line}
                   </span>
                 )}
+                {magneticFit?.note && <span style={{ fontSize: 12.5, color: theme.noteInk, flexBasis: "100%" }}>{magneticFit.note}</span>}
                 {onApply && (
                   <button
                     style={{ ...btn, marginTop: 0, background: "#fff", color: theme.primary, border: `1px solid ${theme.primary}`, ...(kUnsupported ? { opacity: 0.5 } : {}) }}
