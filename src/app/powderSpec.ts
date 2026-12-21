@@ -328,6 +328,8 @@ export function buildPowderSpec(
   // fall back to a single width.
   const caglioti = cw && cw.u !== undefined ? { u: cw.u, v: cw.v ?? 0, w: cw.w ?? 1 } : undefined;
   const zero = cw?.zero ?? 0;
+  // A zero the instrument file gives has its row even where the file gives no U, V, W (the row comes with them otherwise): without it the pattern was drawn at zero 0.
+  const ownZero = zero !== 0 ? { refineZero: true } : {};
   const profile: PowderProfile = {
     shape: caglioti ? "pseudoVoigt" : "gaussian",
     ...(caglioti ? { eta: 0.5 } : {}),
@@ -344,7 +346,7 @@ export function buildPowderSpec(
   // (Seeding 11-BM's real X≈0.17 vs the old placeholder X=1 takes wR 52%→~19%.)
   const profOpt = caglioti ? { caglioti, lorentzian: { x: cw?.x ?? 1, y: cw?.y ?? 0 } } : {};
   // Seed background (lower envelope) → zero sanity → scale, in that order.
-  const seed = buildStructureRefinement(structure, pattern, { scale: 1, backgroundTerms, zero, ...profOpt, refineOccupancy: true, ...tieOpts });
+  const seed = buildStructureRefinement(structure, pattern, { scale: 1, backgroundTerms, zero, ...ownZero, ...profOpt, refineOccupancy: true, ...tieOpts });
   const seeds = seedStartingValues(structure, pattern, seed.params, seed.bindings, profile, backgroundTerms, pattern.xUnit === "twoTheta");
   const s = seeds.scale;
 
@@ -358,7 +360,7 @@ export function buildPowderSpec(
     : caglioti && mustrain === "uniaxial" ? { uniaxialStrain: { axis: [0, 0, 1] as [number, number, number] } }
     : {};
   const corr = correctionOptions(corrections, pattern, !!caglioti, cw?.asymmetry);
-  const spec = buildStructureRefinement(structure, pattern, { scale: s, backgroundTerms, zero, ...profOpt, ...microOpt, ...corr, refineOccupancy: true, ...tieOpts });
+  const spec = buildStructureRefinement(structure, pattern, { scale: s, backgroundTerms, zero, ...ownZero, ...profOpt, ...microOpt, ...corr, refineOccupancy: true, ...tieOpts });
   // S/L and H/L enter the FCJ profile symmetrically: the data determine their
   // sum, not each (GSAS-II refines one SH/L). H/L follows S/L while the two
   // start equal (GSAS-II's SH/L split evenly, or no file values). Where the

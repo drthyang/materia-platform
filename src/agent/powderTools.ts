@@ -620,6 +620,7 @@ function stateView(s: PowderLiveState, history: ProjectHistory | null, select: r
             ...(s.instrument.asymmetry
               ? { asymmetry: `S/L ${s.instrument.asymmetry.sl}, H/L ${s.instrument.asymmetry.hl} in the file — ${s.settings.corrections.asymmetry ? "on" : "off until set_corrections switches it on, which seeds it from these"}` }
               : {}),
+            ...prmNotReadView(s),
             ...instrumentNotesView(s),
           }
         : { kind: "time of flight", difC: s.instrument.difC, difA: s.instrument.difA ?? 0, zero: s.instrument.zero ?? 0, note: "TOF = difC·d + difA·d² + zero; set_fit_range and find_unexplained_peaks convert for you", ...fileProfileView(s), ...prmNotReadView(s), ...instrumentNotesView(s) }
@@ -696,8 +697,8 @@ function instrumentNotesView(s: PowderLiveState): Record<string, unknown> {
 }
 
 /**
- * A classic GSAS `.prm` bank that gave the calibration alone because its
- * profile set, or another value, could not be read (parsers/instrument.ts):
+ * A bank that gave the calibration alone because its profile, or another
+ * value, could not be read (parsers/instrument.ts):
  * the Instrument card's sentences. Nothing otherwise; a bank whose profile was
  * read says what was not read in the profile's own line (fileProfileView).
  */
@@ -706,7 +707,7 @@ function prmNotReadView(s: PowderLiveState): Record<string, unknown> {
   const e = bank?.extras;
   if (!bank || !e || tofFileRows(s.parameters) || s.instrumentNotes?.savedValuesRejected) return {};
   const said = [
-    ...(e.gsasProfileNotRead !== undefined ? [prmProfileNotReadSentence(bank.bank, e.gsasProfileNotRead)] : []),
+    ...(e.gsasProfileNotRead !== undefined ? [prmProfileNotReadSentence(bank.bank, e.gsasProfileNotRead, bank.parameters.kind)] : []),
     ...(e.gsasNotRead?.length ? [prmNotReadSentence(e.gsasNotRead)] : []),
   ];
   return said.length > 0 ? { fileNotRead: said.join(" ") } : {};

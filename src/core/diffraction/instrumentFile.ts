@@ -59,25 +59,27 @@ export interface InstrumentFileExtras {
    */
   readonly gsasWarning?: string;
   /**
-   * A classic GSAS `.prm` (TOF): why the bank's first profile set gave no
-   * profile, as a phrase that starts with the record (`PRCF11 has 2 values,
-   * and GSAS function 3 takes bet-1 from the 3rd`). The bank is its calibration
+   * Any instrument file (first a classic GSAS TOF `.prm`, hence the name): why
+   * the bank gave no profile, as a phrase that starts with the record or the
+   * key (`PRCF11 has 2 values, and GSAS function 3 takes bet-1 from the 3rd`,
+   * `sig-1 "1e309" is not a finite number`). The bank is its calibration
    * alone; no profile is assembled from part of a set.
    */
   readonly gsasProfileNotRead?: string;
   /**
-   * A classic GSAS `.prm` (TOF): the bank's other values that are not numbers
-   * and are left out (a coefficient the profile does not take, BNKPAR, FPATH1,
-   * DETAZM, ITYP), each as a phrase that starts with its record.
+   * Any instrument file: the bank's other values that are not numbers and are
+   * left out (a classic `.prm`'s coefficient the profile does not take, BNKPAR,
+   * FPATH1, DETAZM, ITYP; a GSAS-II `2-theta`, a FullProf TWOTH), each as a
+   * phrase that starts with its record or key.
    */
   readonly gsasNotRead?: readonly string[];
 }
 
-/** A bank of a classic GSAS TOF `.prm` that could not be read: its ICONS record gives no calibration. */
+/** A bank whose calibration could not be read: a classic GSAS TOF `.prm`'s ICONS record, a GSAS-II key (`difC`), a FullProf calibration line. */
 export interface UnreadInstrumentBank {
-  /** The bank's number, from its `INS bb` records. */
-  readonly bank: number;
-  /** The record that could not be read. */
+  /** The bank's number, as for a bank that is read (InstrumentBank.bank); null when the file gives none. */
+  readonly bank: number | null;
+  /** The record or key that could not be read. */
   readonly record: string;
   /** Why, as a phrase that starts with the record (`ICONS difC "2D+4" has a Fortran D exponent, which is not read (write 2E+4)`). */
   readonly reason: string;
@@ -108,8 +110,8 @@ export interface InstrumentBank {
 export interface InstrumentFile {
   readonly banks: readonly InstrumentBank[];
   /**
-   * The banks the file has that could not be read (a classic GSAS TOF `.prm`
-   * with an ICONS record that gives no calibration), each with the reason;
+   * The banks the file has that could not be read (their record gives no
+   * calibration), each with the reason;
    * absent when every bank was read. They are not among `banks`: nothing
    * offers or applies them.
    */
