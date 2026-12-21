@@ -6,6 +6,7 @@ import { reportHtml, formatParameterValue, parameterUnit, qualityItems, type Rep
 import { reportMarkdown } from "@/core/export/reportMarkdown";
 import { frozenReportMarkdown } from "@/core/export/reportMarkdownFrozen";
 import { formatWithEsd } from "@/core/export/cif";
+import { parseImageCode } from "@/core/crystal/geometry";
 import { uEquivalent } from "@/core/crystal/adp";
 import { buildSpaceGroup } from "@/core/crystal/spaceGroups";
 import { niceTicks, patternFigureSvg } from "@/core/export/reportFigures";
@@ -732,6 +733,31 @@ describe("single-crystal report geometry", () => {
     expect(text(html)).toContain("S1–S2 [2_554]2.0222(5)");
     expect(html).toContain("riding");
     expect(html).not.toContain("shell out to 3.2 Å");
+  });
+
+  it("explains a code past ±4 cells only where one is shown, and writes it everywhere as the tools do", () => {
+    const input = singleCrystalInput();
+    const phase = input.phases[0]!;
+    const words = "[k+(a,b,c)] marks an image moved by more than four cells along an axis: operation k, then the lattice translation (a, b, c), with no 5 added.";
+    expect(reportMarkdown(input)).not.toContain("[k+(a,b,c)]");
+    expect(text(reportHtml(input))).not.toContain("[k+(a,b,c)]");
+    // A negative translation keeps the code's own minus sign, which parseImageCode reads: the typeset one (−) is for numbers.
+    for (const far of ["1+(6,0,0)", "1+(-6,-7,0)", "12+(0,5,-11)"]) {
+      expect(parseImageCode(far)).not.toBeNull();
+      for (const change of [
+        { bonds: [{ from: "S1", to: "S2", length: "2.0222(5)", image: far }] },
+        { rings: { rings: ["Cg1: C1–C6"], contacts: [`Fe1···Cg1 [${far}] 1.65`] } },
+        { hydrogenBonds: [`N1–H1···O2 [${far}] 0.88 1.95 2.81 165°`] },
+      ]) {
+        const changed = { ...input, phases: [{ ...phase, ...change }] };
+        const at = `${far} in ${Object.keys(change)[0]}`;
+        for (const shown of [reportMarkdown(changed), text(reportHtml(changed)), frozenReportMarkdown(changed)]) expect(shown, at).toContain(`[${far}]`);
+        for (const shown of [reportMarkdown(changed), text(reportHtml(changed))]) expect(shown, at).toContain(words);
+      }
+      expect(minus(`bond to C2 [${far}], shift (-0.0123, -4, 5) and -6`)).toBe(`bond to C2 [${far}], shift (−0.0123, −4, 5) and −6`);
+    }
+    // Numbers in a table are set as before, a triple of them included.
+    expect(minus("(-6,-7,0) -1.5(2)")).toBe("(−6,−7,0) −1.5(2)");
   });
 
   it("shows a single crystal's isotropic displacement parameters as U_iso, with their esds", () => {
