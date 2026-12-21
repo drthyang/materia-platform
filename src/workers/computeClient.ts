@@ -32,8 +32,8 @@ import type { PdfRefinementProblem } from "@/core/workflow/pdf";
 import { poolLimit, splitEvaluator, splitsByBlock, REPLICA_POOL_LIMIT, type SplitWorkers } from "@/workers/pdfSplitPool";
 import { recordResultYCalc, refine, refineParallel, type BatchEvaluator } from "@/core/refinement/engine";
 import { analyticDriverPolicy, applyResultToParams, boxcarScan, momentMultiStart, poolSolver, type MomentSearchResult } from "@/workers/strategy";
-import { refineSingleCrystal, withFitWeights } from "@/core/workflow/singleCrystalRefinement";
-import { buildMagneticSingleCrystalProblem } from "@/core/workflow/magnetic";
+import { refineSingleCrystal, weighted, withFitWeights } from "@/core/workflow/singleCrystalRefinement";
+import { refineMagneticSingleCrystal, withMagneticFitWeights } from "@/core/workflow/magnetic";
 import { GPU_DIFFERENCE_STEPS, gpuServesPowderPattern } from "@/workers/gpuScope";
 import { runPowderRefinement, runPdfRefinement, runMpdfRefinement, buildProblemForSpec, type PowderProgress } from "@/workers/runPowder";
 import { refineStagedAsync } from "@/core/refinement/staged";
@@ -1017,7 +1017,8 @@ export class ComputeClient {
 
   /** Magnetic single-crystal (nuclear + moments) through the evaluator pool. */
   async refineMagneticParallel(req: Omit<RefineMagneticRequest, "requestId" | "type">): Promise<RefinementResult> {
-    if (this.poolSize() < 2) return this.refineMagnetic(req);
+    // Under a weighting scheme the fit is refined again with the weights of its own Fc², which one worker does (refineMagneticSingleCrystal); the pool evaluates one problem.
+    if (this.poolSize() < 2 || (weighted(req.dataset) && !req.dataset.fitSigma)) return this.refineMagnetic(req);
     const spec: EvaluatorSpec = { kind: "magneticSingleCrystal", structure: req.structure, magnetic: req.magnetic, dataset: req.dataset, parameters: req.parameters, bindings: req.bindings };
     return this.runParallel(spec, req.options ?? {}, req.dataset.reflections.length);
   }
@@ -1037,7 +1038,8 @@ export class ComputeClient {
     options: Partial<RefinementOptions> = {},
   ): Promise<MagneticMultiStartResult> {
     // The powder search's own strategy (workers/strategy.ts), on the pool when workers exist.
-    const full = { kind: "magneticSingleCrystal" as const, ...spec };
+    // Every start weighted alike (a weighting scheme's weights fixed at the base model), so their χ² compare.
+    const full = { kind: "magneticSingleCrystal" as const, ...spec, dataset: withMagneticFitWeights(spec.structure, spec.magnetic, spec.dataset, spec.parameters, spec.bindings) };
     return this.withPool(full, (pool) => momentMultiStart(full, poolSolver(pool), multiStart, options));
   }
 
@@ -1084,10 +1086,7 @@ function runInline(req: ComputeRequest, onProgress?: PowderProgress): Refinement
     return runMpdfRefinement(req, onProgress);
   }
   if (req.type === "refineMagnetic") {
-    const problem = buildMagneticSingleCrystalProblem(
-      req.structure, req.magnetic, req.dataset, req.parameters, req.bindings,
-    );
-    return refine(problem, req.options ?? {});
+    return refineMagneticSingleCrystal(req.structure, req.magnetic, req.dataset, req.parameters, req.bindings, req.options ?? {});
   }
   if (req.type === "refineSingleCrystal") {
     return refineSingleCrystal(req.structure, req.dataset, req.parameters, req.bindings, req.options ?? {});

@@ -13,11 +13,11 @@
  */
 
 import type { ComputeRequest, ComputeResponse, ComputeSuccess, EvaluatorSpec } from "@/workers/protocol";
-import { refine, yCalcOfResult, type RefinementProblem } from "@/core/refinement/engine";
+import { yCalcOfResult, type RefinementProblem } from "@/core/refinement/engine";
 import { ModelDomainError, type RefinementResult } from "@/core/refinement/types";
 import type { PdfRefinementProblem } from "@/core/workflow/pdf";
 import { refineSingleCrystal } from "@/core/workflow/singleCrystalRefinement";
-import { buildMagneticSingleCrystalProblem } from "@/core/workflow/magnetic";
+import { refineMagneticSingleCrystal } from "@/core/workflow/magnetic";
 import { runPowderRefinement, runPdfRefinement, runMpdfRefinement, buildProblemForSpec } from "@/workers/runPowder";
 import { runBandLimitJob } from "@/workers/pdfSplitPool";
 import { leBailCellPrefit } from "@/core/workflow/leBailPrefit";
@@ -112,10 +112,7 @@ async function handle(req: ComputeRequest): Promise<ComputeResponse> {
       return { requestId: req.requestId, ok: true, leBail };
     }
     if (req.type === "refineMagnetic") {
-      const problem = buildMagneticSingleCrystalProblem(
-        req.structure, req.magnetic, req.dataset, req.parameters, req.bindings,
-      );
-      const result = refine(problem, req.options ?? {});
+      const result = refineMagneticSingleCrystal(req.structure, req.magnetic, req.dataset, req.parameters, req.bindings, req.options ?? {});
       return refined(req.requestId, result);
     }
     const result = refineSingleCrystal(req.structure, req.dataset, req.parameters, req.bindings, req.options ?? {});

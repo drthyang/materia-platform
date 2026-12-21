@@ -36,7 +36,7 @@ import { ridingStepLabel, type RidingOptions } from "@/core/crystal/riding";
 import { tieStepLabel, type EqualTieUpdate } from "@/core/refinement/constraints";
 import type { MagneticModel } from "@/core/magnetic/types";
 import {
-  liveStateOf, momentFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf,
+  liveStateOf, magneticSupercellOf, momentFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf,
   twinStepLabel, withAdpModel, withDataset, withExtinctionModel, withFit, withFixed, withHand, withLoadedStructure, withMagneticModel, withMerged, withOmitted,
   withOutlierFilter, withParameter, withParameterTies, withRadiation, withReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting,
   workspaceOf, type Probe,
@@ -51,7 +51,7 @@ import { SummaryCards, type SummaryCardData } from "@/app/ui/SummaryCards";
 import type { CifRefinementMeta } from "@/core/export/cif";
 import { writeFullProfInt } from "@/core/export/fullprofInt";
 import { magneticIonCandidates } from "@/core/magnetic/magneticIons";
-import { expandStructureToSupercell, buildModulatedMomentModel, mergeToMagneticSupercell, type ModulatedIon } from "@/core/magnetic/magneticSupercell";
+import { buildModulatedMomentModel, mergeToMagneticSupercell, type ModulatedIon } from "@/core/magnetic/magneticSupercell";
 import type { MomentDegeneracy } from "@/core/magnetic/canonicalize";
 import { downloadText } from "@/app/download";
 import { guardExport } from "@/app/exportGuard";
@@ -291,7 +291,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     setModError(null);
     setModBusy(true);
     try {
-      const expansion = expandStructureToSupercell(structure, k);
+      const expansion = magneticSupercellOf(model, k);
       const superS = expansion.structure;
       const { dataset: merged } = mergeToMagneticSupercell(probedDataset, { ...magneticDataset, radiation: effectiveRadiation }, k, `${dataset.id}-magcell`);
       const mod = buildModulatedMomentModel(expansion, k, ions, modMoment);

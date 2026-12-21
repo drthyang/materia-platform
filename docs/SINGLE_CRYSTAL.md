@@ -259,12 +259,17 @@ Both paths then apply parameters with
 ### 2.5 Magnetic single-crystal refinement
 
 **Supported**
-- **One scale.** Nuclear and magnetic peaks share one measurement, so
-  `magneticScale` is tied to `scale`, with no relative weight. Untied, the
-  moments come out wrong by √k.
-- **Forward model.** I = k·(|F_N|² + |F_M⊥|²) for unpolarized neutrons, with the
-  Halpern–Johnson M⊥Q projection, ⟨j0⟩ and p = 2.695 fm/µB. Fractional-index
-  rows H + k get no nuclear term
+- **One scale.** Nuclear and magnetic peaks share one measurement, so the
+  magnetic part is on `scale`, with no relative weight. A `magneticScale` row,
+  where a caller passes one, takes its place: tied to `scale` it changes
+  nothing, free it is a relative weight, and the moments trade with it as √k.
+- **Forward model.** I = k·k_b·Σ_m w_m·(y_m·|F_N(R_m·h)|² + |F_M⊥(R_m·h)|²) for
+  unpolarized neutrons, with the Halpern–Johnson M⊥Q projection, ⟨j0⟩ and
+  p = 2.695 fm/µB. The nuclear part is the nuclear-only fit's (§2.3), at the
+  refined positions, ADPs, occupancies, batch scales, twin fractions and
+  extinction; the magnetic atoms are the same refined atoms. The weights
+  (from the total Fc²) and the restraints are the nuclear-only fit's too.
+  Fractional-index rows H + k get no nuclear term
   ([magnetic.ts](../src/core/workflow/magnetic.ts)).
 - **Supercell merge.** Both files of a FullProf pair use nuclear-cell indices,
   and each `_mag` row is the fundamental of hkl + k. `mergeToMagneticSupercell`
@@ -291,7 +296,19 @@ Both paths then apply parameters with
   data-gated). Methods: [REFINEMENT_NOTES.md](./REFINEMENT_NOTES.md) §8.
 
 **Approximate**
-- The magnetic problem applies no extinction y; the nuclear-only one does.
+- The magnetic part has no extinction y; the nuclear part has the nuclear-only
+  fit's, from |F_N|² alone.
+- The page's R1, wR2 and GooF, and its σ filter, compare with the nuclear part
+  alone.
+- **The supercell panel has one scale and nothing else of the nuclear fit.** It
+  holds the structure as refined, and leaves out the page's extinction, twin
+  fractions, batch scales and weighting scheme (its weights are 1/σ²). The
+  moments take up what is left out: with SHELXL's extinction x = 1 and x = 3 in
+  the data, a true 3.00 µB came out 3.10 and 3.27 µB (an invented cell at 1.1 Å;
+  the error grows with |F_N|² and λ³).
+- `expandStructureToSupercell` copies an anisotropic ADP to a site's symmetry
+  images without rotating it, and an offset of 10 cells or more can give two
+  replicas one label, and so one moment.
 - The N² rule is tested on nuclear intensities only, and the panel's real-data
   run is a smoke test, not a check of moment accuracy.
 
@@ -306,7 +323,9 @@ Both paths then apply parameters with
 its controls and fits do is in
 [singleCrystalPage.ts](../src/app/singleCrystalPage.ts), which the Agent's
 test pages run too)
-- The supercell panel runs §2.5 without changing the loaded structure. The
+- The supercell panel merges, expands and fits modulated moments as in §2.5, on
+  the structure as refined and one scale (what it leaves out is under
+  §2.5, Approximate), without changing the loaded structure. The
   magnetic-symmetry panel fits moments to the loaded set, nuclear model fixed.
 - Projects save the datasets, probe and wavelength, parameters, magnetic model,
   OMIT filter and omitted measurements, extinction model, resolution range,
