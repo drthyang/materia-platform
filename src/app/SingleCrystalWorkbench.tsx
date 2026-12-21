@@ -36,7 +36,7 @@ import { ridingStepLabel, type RidingOptions } from "@/core/crystal/riding";
 import { esdsWithTies, tieStepLabel, type EqualTieUpdate } from "@/core/refinement/constraints";
 import type { MagneticModel } from "@/core/magnetic/types";
 import {
-  liveStateOf, momentFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
+  filterWarning, liveStateOf, magneticCifNote, momentFit, momentFitNote, nothingToFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
   twinStepLabel, withAdpModel, withDataset, withExtinctionModel, withFit, withFixed, withHand, withLoadedStructure, withMagneticModel, withMerged, withOmitted,
   withOutlierFilter, withParameter, withParameterTies, withRadiation, withReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting,
   workspaceOf, type Probe,
@@ -49,6 +49,7 @@ import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
 import { ParameterPanel } from "@/app/ui/ParameterPanel";
 import { SummaryCards, type SummaryCardData } from "@/app/ui/SummaryCards";
 import type { CifRefinementMeta } from "@/core/export/cif";
+import { filterRuleText } from "@/core/diagnostics/filterWarning";
 import { batchesNotInInt, writeFullProfInt } from "@/core/export/fullprofInt";
 import { magneticIonCandidates } from "@/core/magnetic/magneticIons";
 import { mergeToMagneticSupercell, type ModulatedIon } from "@/core/magnetic/magneticSupercell";
@@ -171,6 +172,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
 
   /** The Refine buttons. Resolves to why it did not finish, or null when it did (the Agent reads it). */
   async function runRefine(guided: boolean): Promise<string | null> {
+    const nothing = nothingToFit(model);
+    if (nothing) { onNotice?.(nothing); return `failed: ${nothing}`; }
     stepHistory?.recordNow("edit");
     setBusy(true);
     try {
@@ -201,6 +204,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
    */
   async function runThorough(): Promise<string | null> {
     const wide = !result;
+    const nothing = nothingToFit(model);
+    if (nothing) { onNotice?.(nothing); return `failed: ${nothing}`; }
     stepHistory?.recordNow("edit");
     setBusy(true);
     setThoroughNote(null);
@@ -230,6 +235,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // through the same worker. This is single-crystal magnetic refinement.
   const magneticFit: MagneticFit = {
     agreementLabel: "wR2",
+    note: momentFitNote(model),
     refine: (mag, momentParams, mBindings, options) => momentFit(client, model, mag, momentParams, mBindings, options),
   };
 
@@ -467,6 +473,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   }
 
   function exportCif(): void {
+    const cifNote = magneticCifNote(model);
     const meta: CifRefinementMeta = {
       r1: comparison.agreement.r1,
       wr2: comparison.agreement.wr2,
@@ -476,6 +483,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
       // The floating origin of a polar group is a restraint, as SHELXL counts it.
       nRestraints: restraintCount(restraints) + floatingOrigins(fitStructure, params, bindings).length,
       ...absoluteStructureMeta(),
+      ...(cifNote ? { specialDetails: cifNote } : {}),
     };
     // `refinedStructure`, not `structure`: structureToCif reads coordinates and
     // cell off the model and takes the parameters only for their esds, so the
@@ -580,6 +588,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   const ag = comparison.agreement;
   // The σ-reject control (SHELX-style OMIT), rendered in either view, and the
   // measurements omitted by hand beneath it.
+  const tooMuch = filterWarning(model);
   const outlierFilter = (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
     <label style={filterRow} title="Reject reflections whose |Fo²−Fc²|/σ exceeds the threshold against the current model (SHELX-style OMIT)">
@@ -606,6 +615,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
         </span>
       )}
     </label>
+    {tooMuch && <div role="note" style={{ fontSize: fz.small, color: color.warnInk }}>{tooMuch}</div>}
     <OmittedRow omitted={omitted} count={omittedCount} batches={probedDataset.reflections.some((r) => r.batch !== undefined)} onChange={changeOmitted} />
     <ResolutionRow range={resolution} excluded={outsideRange} onChange={changeResolution} />
     </div>
@@ -783,7 +793,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
               selected={selected}
               onSelect={setSelected}
               outlierFilter={outlierFilter}
-              omitted={filterOn ? { count: excluded, cutoff: cutoffSigma } : undefined}
+              omitted={filterOn ? { count: excluded, rule: filterRuleText(model.filter) } : undefined}
+              schemeInUse={weighting !== null}
             />
           ) : (<>
           {/* Fo² vs Fc² beside the 3D structure model; stacks when the panel is narrow. */}

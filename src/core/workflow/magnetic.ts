@@ -28,7 +28,7 @@ import type { ParameterBinding, RefinementOptions, RefinementParameter, Refineme
 import type { RefinementProblem } from "@/core/refinement/engine";
 import { magneticStructureFactorEvaluator } from "@/core/magnetic/structureFactor";
 import { resolvePropagation } from "@/core/magnetic/refinableK";
-import { buildSingleCrystalRefinementProblem, domainIndices, nuclearIntensities, refineReweighted, scatters, withFitWeights, type ScIntensityState } from "@/core/workflow/singleCrystalRefinement";
+import { buildSingleCrystalRefinementProblem, domainIndices, nuclearIntensities, optimalScale, refineReweighted, scatters, singleCrystalRefinementComparison, withFitWeights, type ScIntensityState, type SingleCrystalRefinementComparison } from "@/core/workflow/singleCrystalRefinement";
 
 /**
  * Apply moment-mode / momentX/Y/Z parameter values onto a magnetic model's
@@ -212,4 +212,36 @@ export function magneticComparison(
     iMagnetic: iM[i]!,
     iTotal: nuclear[i]! + iM[i]!,
   }));
+}
+
+/** The overall scale that best fits Fo² with the nuclear and the magnetic part together (`optimalScale` of the nuclear-only page). */
+export function optimalMagneticScale(structure: StructureModel, magnetic: MagneticModel, dataset: SingleCrystalDataset, parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[]): number | null {
+  return optimalScale(structure, dataset, parameters, bindings, magneticTotal(magnetic, dataset, bindings));
+}
+
+export interface MagneticRefinementComparison extends SingleCrystalRefinementComparison {
+  /** The nuclear and the magnetic part of each row's Fc². */
+  readonly parts: { readonly nuclear: Float64Array; readonly magnetic: Float64Array };
+}
+
+/**
+ * The nuclear-only comparison (`singleCrystalRefinementComparison`: the rows,
+ * R1, wR2, GooF) on the total intensity, which is what the joint fit minimises.
+ * Every reflection fitted counts, a satellite as a nuclear one; a satellite has
+ * no nuclear part, so its extinction factor is 1.
+ */
+export function magneticRefinementComparison(
+  structure: StructureModel,
+  magnetic: MagneticModel,
+  dataset: SingleCrystalDataset,
+  parameters: readonly RefinementParameter[],
+  bindings: readonly ParameterBinding[],
+): MagneticRefinementComparison {
+  const partsOf = magneticParts(magnetic, dataset, bindings);
+  let parts: MagneticRefinementComparison["parts"] = { nuclear: new Float64Array(0), magnetic: new Float64Array(0) };
+  const { rows, agreement } = singleCrystalRefinementComparison(structure, dataset, parameters, bindings, undefined, (state) => {
+    parts = partsOf(state);
+    return parts.nuclear.map((v, i) => v + parts.magnetic[i]!);
+  });
+  return { rows: rows.map((r) => (isSatelliteIndex(r.h, r.k, r.l) ? { ...r, extinction: 1 } : r)), agreement, parts };
 }
