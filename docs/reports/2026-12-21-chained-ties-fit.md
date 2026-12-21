@@ -46,9 +46,39 @@ differences, and its row has no esd, both as before.
   powder, single crystal; B's and occupancies; one leader, two followers, a
   complement, sums, a magnitude), each with its esds and correlations, and 24 fits
   of the powder page with shared sites, in every iteration.
-- Two things move with direct ties too, because they were wrong: a PDF fit with a
-  restraint on a tied row, and the esds of bonds between atoms whose positions are
-  tied. The pages make neither; a caller of the MCP tools can.
+- Three things move with direct ties too, because they were wrong: a PDF fit with a
+  restraint on a tied row; the esds of bonds between atoms whose positions are tied;
+  and the esds of a coordinate or tensor that two modes tied to one row move. The
+  pages tie no positions and restrain no tied row in a PDF; a caller of the MCP tools
+  can.
+
+## Review round 1
+
+- **"Hold composition" was dropped on a chain**, on `main` too. X alone on a site,
+  Fe1/Mn1 and Co2/Mn2 on shared ones, Fe1 and Co2 tied to X: no restraint was made,
+  and Mn1 + Mn2 went from 1.2 to 0.90, "converged". It holds now, as with direct ties.
+- **The correlation guard** added a restraint's terms without their signs, so one
+  that comes down to nothing on a row (c = b, d = 1 − b, c + d) excused its pairs. A
+  factor that cancels but for rounding counts as 0.
+- **Coordinates and tensors moved by two tied modes** had the modes' esds added in
+  quadrature, with direct ties too: modes that follow one refined row now add first,
+  in the structure table, the CIF and the report. Modes that refine on their own are
+  taken as independent, as before.
+- **The single-crystal Agent table** gives a row that follows several refined ones its
+  esd.
+- **The structure table** worked the ties out once per row: 200 rows in chains took
+  132 ms, and take 0.9 ms.
+
+Every reader of ties that followed one step only:
+
+| Reader | Now |
+| --- | --- |
+| `powderRestraints` (`powderSpec.ts`): is a restrained occupancy moving? | through the chain (`movingRows`) |
+| `ruleRefusal` (`method.ts`): is a free occupancy held by a tie or a restraint? | through the chain, by the sign it ends with |
+| `siteSumText`, `siteSumNotes` (`liveCommon.ts`): what refines on a shared site | names a row that is tied itself, and what it follows |
+| `readCorrelations` (`correlationGuard.ts`) | signed coefficients through the chain |
+| `siteSumConstraints`, the report's shared sites and its "takes the ADP of" | state each tie as it is written: one step is what they say |
+| `withValidUserTies`, `multiPhaseSpec.ts`, `pdfModeBasis.ts` | decide whether one tie's own leader is there: one step is the question |
 
 ## Saved projects
 
@@ -57,8 +87,10 @@ powder page can make one: a tie the user makes to or between the occupancies of 
 shared site, whose last one follows the others. The PDF page's own ties all read
 untied rows, and the single-crystal page repoints a new tie to the leader.
 
-- **Values in projects made in the app are right**: the powder page takes the rows
-  others follow by differences.
+- **Values in projects made in the app are right, but where the composition was
+  held** and only a chain moved it: the restraint was dropped (review round 1), so
+  the fit had no part of it. Otherwise the powder page takes the rows others follow
+  by differences.
 - **Error bars of a chain's last rows were too small, or missing.** Where the chain
   comes down to one free row, opening the project now shows them right, with no
   refinement. Where it comes down to several, the saved number stays until the next
@@ -73,12 +105,14 @@ saved fit, "refine again", and nothing changed until then. Not built.
 
 ## Evidence
 
-- `src/core/workflow/chainedTies.test.ts` (52 tests): chains of 2, 3 and 4, in both
+- `src/core/workflow/chainedTies.test.ts` (54 tests): chains of 2, 3 and 4, in both
   orders of the rows, for B's and occupancies, in four kinds of fit, against central
   differences and against direct ties; whole fits in the same path, values, esds;
   esds against the scatter of 400 linear and 60 single-crystal noisy sets.
-- `src/app/chainedTieEsds.test.ts` (1 test): the powder page's chain.
-- 23 of these 53 fail before the change. The others are fits that were right.
+- `src/app/chainedTieEsds.test.ts` (3 tests): the powder page's chain, its composition
+  and the Agent's words.
+- 23 of the first 53 fail before the change; the others are fits that were right. The 4
+  added in review fail before that round.
 
 ## Not done
 
@@ -89,5 +123,5 @@ saved fit, "refine again", and nothing changed until then. Not built.
 
 ## Checks
 
-`npm run lint` and `npm run build` are clean. `npm test`: 523 files passed, 42
-skipped; 5113 tests passed, 404 skipped; 0 failed.
+`npm run lint` and `npm run build` are clean. `npm test`, with #271 merged in: 525
+files passed, 42 skipped; 5145 tests passed, 404 skipped; 0 failed.

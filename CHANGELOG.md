@@ -448,8 +448,11 @@ release fixes bugs.
   a PDF or single-crystal fit left C out of the derivative with respect to A,
   and could stop beside the minimum and say it had converged: B 0.435(30) for
   0.461(36). The error bars of such rows were too small or missing, on the
-  powder page too, where the values were right. Fits with no ties, or with ties
-  to untied rows, are unchanged.
+  powder page too, where "hold composition" was also dropped, unsaid, when only
+  such rows moved it.
+  - With ties to untied rows two things change: a PDF fit with a restraint on a
+    tied row, whose derivative was 0, and the error bars of coordinates and bond
+    lengths of atoms whose positions are tied. Every other fit is unchanged.
 
 - **A SHELX `.hkl` file with batches 1 and 2 has its batch scale.** The reader
   dropped the number of batch 1, so batch 2 was taken for the reference and the

@@ -155,7 +155,19 @@ export function readCorrelations(result: RefinementResult, parameters: readonly 
       // An unparsable tie reads nothing; resolveTies reports it.
     }
   }
-  const touches = (r: LinearRestraint, id: string): boolean => r.terms.some((t) => t.parameterId === id || (reads.get(t.parameterId)?.includes(id) ?? false));
+  // A restraint holds a row by its terms' coefficients on it, a tied row's through its ties, added with their signs: ones that cancel leave it free.
+  const holds = new Map(restraints.map((r) => {
+    const net = new Map<string, { sum: number; size: number }>();
+    for (const t of r.terms) {
+      for (const x of of.get(t.parameterId) ?? (reads.get(t.parameterId) ?? [t.parameterId]).map((id) => ({ id, factor: NaN }))) {
+        const c = reads.has(t.parameterId) ? t.coefficient * x.factor : t.coefficient;
+        const n = net.get(x.id) ?? { sum: 0, size: 0 };
+        net.set(x.id, { sum: n.sum + c, size: n.size + Math.abs(c) });
+      }
+    }
+    return [r, new Set([...net].filter(([, n]) => !(Math.abs(n.sum) <= 1e-12 * n.size)).map(([id]) => id))] as const;
+  }));
+  const touches = (r: LinearRestraint, id: string): boolean => holds.get(r)!.has(id);
   const tied = (a: string, b: string): boolean =>
     restraints.some((r) => touches(r, a) && touches(r, b)) || sums.some((ids) => ids.includes(a) && ids.includes(b));
   const pairs = (result.diagnostics?.highCorrelations ?? []).filter((c) => !sameCurve(c.parameterIdA, c.parameterIdB) && !tied(c.parameterIdA, c.parameterIdB)).map((c): CorrelatedPair => {

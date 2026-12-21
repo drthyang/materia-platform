@@ -16,7 +16,7 @@ import type { LinearRestraint, ParameterBinding, ParameterKind, RefinementParame
 import { estimateBackground, evaluateBackground, type BackgroundType } from "@/core/diffraction/background";
 import { estimateZeroShift } from "@/core/workflow/startingValues";
 import { buildStructureRefinement, siteTieRestraints, type TofFileProfile, type TofFileTerm } from "@/core/workflow/structureRefinement";
-import { tieReferences } from "@/core/refinement/constraints";
+import { movingRows } from "@/core/refinement/constraints";
 import { powderCurves, type PowderProfile } from "@/core/workflow/powder";
 import { CORRECTION_KINDS } from "@/core/diffraction/corrections";
 import { optimalScale } from "@/app/loadData";
@@ -75,20 +75,20 @@ export type { SiteTies, MustrainModel };
  * The occupancy restraints a session's site ties ask for (the composition;
  * a shared site's Σ is a tie in the rows) over every phase, multi-phase ids
  * prefixed `p{i}_` as the multi-phase spec does. Kept only where one of their
- * occupancies moves: free, or a tied row that follows a free one. Over fixed
+ * occupancies moves: free, or a tied row that follows a free one, through any
+ * chain of ties. Over fixed
  * occupancies a restraint changes nothing, and any restraint turns off the
  * analytic Jacobian.
  */
 export function powderRestraints(phases: readonly StructureModel[], ties: SiteTies, params: readonly RefinementParameter[]): LinearRestraint[] {
-  const freeIds = new Set(params.filter((p) => !p.fixed && !p.expression).map((p) => p.id));
-  const free = new Set([...freeIds, ...params.filter((p) => p.expression && tieReferences(p.expression).some((id) => freeIds.has(id))).map((p) => p.id)]);
+  const moving = movingRows(params);
   const prefixed = (r: LinearRestraint, i: number): LinearRestraint =>
     phases.length > 1
       ? { ...r, id: `p${i}_${r.id}`, label: `${phases[i]!.name}: ${r.label}`, terms: r.terms.map((t) => ({ ...t, parameterId: `p${i}_${t.parameterId}` })) }
       : r;
   return phases
     .flatMap((structure, i) => siteTieRestraints(structure, ties).map((r) => prefixed(r, i)))
-    .filter((r) => r.terms.some((t) => free.has(t.parameterId)));
+    .filter((r) => r.terms.some((t) => moving.has(t.parameterId)));
 }
 
 

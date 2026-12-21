@@ -14,7 +14,9 @@ import type { AtomSite, StructureModel } from "@/core/crystal/types";
 import type { PdfPattern, PowderPattern, SingleCrystalDataset } from "@/core/diffraction/types";
 import type { LinearRestraint, ParameterBinding, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
-import { esdsWithTies, resolveTies } from "@/core/refinement/constraints";
+import { esdsWithTies, resolveTies, tieDependence } from "@/core/refinement/constraints";
+import { buildEsdMap } from "@/core/export/cif";
+import { siteEsds, structureTable } from "@/agent/structureTable";
 import { refine, type RefinementProblem } from "@/core/refinement/engine";
 import { mulberry32 } from "@/core/refinement/multiStart";
 import { buildMultiPhasePdfProblem, buildPdfProblem } from "@/core/workflow/pdf";
@@ -268,6 +270,47 @@ describe("esds along a chain", () => {
     const result = { esd: {}, diagnostics: { highCorrelations: [{ parameterIdA: "a", parameterIdB: "e", coefficient: 0.99 }] } } as unknown as RefinementResult;
     expect(readCorrelations(result, params).correlated).toEqual([]);
     expect(readCorrelations(result, params.slice(0, 2)).correlated).toHaveLength(1);
+  });
+
+  it("a restraint or a sum that comes down to nothing on a row does not exempt its pairs", () => {
+    // d = 1 − b and c = b: c + d + e = 1 + e, whatever a is.
+    const params = [row("a", "occupancy", 0.3), row("e", "occupancy", 0.2), row("b", "occupancy", 0.3, "= a"), row("c", "occupancy", 0.3, "= b"), row("d", "occupancy", 0.7, "= -1*b+1")];
+    const restraint: LinearRestraint = { id: "r", label: "r", target: 1.2, sigma: 0.01, terms: ["c", "d", "e"].map((parameterId) => ({ parameterId, coefficient: 1 })) };
+    const result = { esd: {}, diagnostics: { highCorrelations: [{ parameterIdA: "a", parameterIdB: "e", coefficient: -0.9999 }] } } as unknown as RefinementResult;
+    expect(readCorrelations(result, params, [restraint]).correlated).toHaveLength(1);
+    // One that does touch both still holds them together.
+    expect(readCorrelations(result, params, [{ ...restraint, terms: restraint.terms.slice(1) }]).correlated).toEqual([]);
+    // Cancelled but for rounding: 0.1·b + 0.2·b − 0.3·b.
+    const rounding = tieDependence([row("a", "bIso", 1), row("b", "bIso", 0.1, "= 0.1*a"), row("c", "bIso", 0.2, "= 0.2*a"), row("d", "bIso", -0.3, "= -0.3*a"), row("f", "bIso", 0, "= sum(b, c, d)")]);
+    expect(rounding.of.get("f")).toEqual([]);
+    expect(rounding.followers.get("a")!.map((x) => x.id)).toEqual(["b", "c", "d"]);
+  });
+
+  it("two modes of one atom that follow the same row add before they are squared, in the structure table and the CIF", () => {
+    // Along (½, ½, 0) and (½, −½, 0), both at √2·a: the atom moves along x alone, by √2·a.
+    const r2 = Math.SQRT2;
+    const params = [{ ...row("a", "positionShift", 0.01), esd: 0.01 }, { ...row("m1", "positionShift", 0.01, "= a"), esd: 0.01 }, { ...row("m2", "positionShift", 0.01, "= m1"), esd: 0.01 }];
+    const bindings: ParameterBinding[] = [[1 / r2, 1 / r2, 0], [1 / r2, -1 / r2, 0]].map((axis, i) => ({ parameterId: `m${i + 1}`, kind: "positionShift", targetId: "s", targetKey: "B", axis: axis as [number, number, number] }));
+    const table = structureTable(structure(), 0, params, bindings, { a: 0.01 });
+    const [x, y] = siteEsds(table, "B")!.position;
+    expect(x).toBeCloseTo(0.01 * r2, 12);
+    expect(y).toBeUndefined();
+    const pos = buildEsdMap(params, bindings).pos.get("B")!;
+    expect(pos[0]).toBeCloseTo(0.01 * r2, 12);
+    expect(pos[1]).toBeCloseTo(0, 12);
+    // The same for a tensor's modes, U11 and U22 from one row: U_eq's esd is of their sum.
+    const aniso: StructureModel = { ...structure(), sites: structure().sites.map((x2) => (x2.label === "B" ? { ...x2, adp: { kind: "anisotropic" as const, uAniso: [0.01, 0.01, 0.01, 0, 0, 0] as const } } : x2)) };
+    const u = [row("u", "uAniso", 0.01), row("v", "uAniso", 0.01, "= u")];
+    const ub: ParameterBinding[] = [{ parameterId: "u", kind: "uAniso", targetId: "s", targetKey: "B", uBasis: [1, 0, 0, 0, 0, 0] }, { parameterId: "v", kind: "uAniso", targetId: "s", targetKey: "B", uBasis: [0, 1, 0, 0, 0, 0] }];
+    expect(siteEsds(structureTable(aniso, 0, u, ub, { u: 0.003 }), "B")!.value.adpEsd).toBeCloseTo(0.002, 12);
+    // One that follows two refined rows has its own, from their covariance: it is used whole.
+    const two = [row("a", "positionShift", 0), row("e", "positionShift", 0), row("m", "positionShift", 0, "= sum(a, e)")];
+    const along: ParameterBinding[] = [{ parameterId: "m", kind: "positionShift", targetId: "s", targetKey: "B", axis: [1, 0, 0] }];
+    expect(siteEsds(structureTable(structure(), 0, two, along, { a: 0.003, e: 0.004, m: 0.001 }), "B")!.position[0]).toBeCloseTo(0.001, 12);
+    // Rows that refine on their own add in quadrature, as before.
+    const own = params.slice(1).map(({ expression: _e, ...p }) => ({ ...p, fixed: false }));
+    const [ox, oy] = siteEsds(structureTable(structure(), 0, own, bindings, { m1: 0.01, m2: 0.01 }), "B")!.position;
+    expect([ox, oy].map((v) => v!.toFixed(12))).toEqual(["0.010000000000", "0.010000000000"]);
   });
 
   it("a bond between two atoms that move together along a chain has no esd from it", () => {
