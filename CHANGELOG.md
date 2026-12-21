@@ -455,8 +455,10 @@ release fixes bugs.
     structure's `.ins` says HKLF 5, as the main file is.
   - Merging the equivalents, and writing a FullProf `.int`, say that the batches
     are lost.
-- **A data file that is not loaded says why in the notice bar.** The reason was
-  in the browser's console only.
+- **A data file that is not loaded says why in the notice bar, and leaves the
+  page as it was.** The reason was in the browser's console only, and a powder
+  file that could not be read threw away the single-crystal or PDF data on the
+  page.
 
 - **Instrument files: a value that cannot be read is refused and named
   (THY-133).** In a GSAS-II `.instprm`, a FullProf `.irf` and a

@@ -74,6 +74,15 @@ flags, a second L.S. or CGLS parameter of −1 uses them). That the flag is a
 negative batch number comes from the review; no source to cite was found, so the
 message says "can".
 
+**Round 2.** A refused file now leaves the page as it was. A powder file with too few
+points, dropped on single-crystal or PDF data, threw those data away first; the
+readers of the other formats refused in time, but every refused file ended the
+demo. The page changes once nothing can refuse the file any more. A magnetic file
+that loads clears an earlier refusal, which stayed.
+
+Two files loaded at once are still put on the page in the order they finish
+reading, not the order they were chosen in.
+
 ## Not decided here
 
 1. **Merging the equivalents** (off by default) averages the batches before their
@@ -100,7 +109,7 @@ batches by the file. It is refused when the structure's `.ins` says HKLF 5.
   row for each line of the table; Fc² with batch scales against a sum written in
   the test; the scale recovered from noisy files, rms pull within 0.75 to 1.3
   over 30 seeds.
-- `src/app/ui/reflectionFiles.dom.test.ts` (2 tests): the whole app, its load
+- `src/app/ui/reflectionFiles.dom.test.ts` (9 tests): the whole app, its load
   buttons used with an HKLF 5 satellite file, a negative number, and an export.
 - Files without batches are read as before: the repository's 7 reflection and
   CIF files, and 1,500 generated ones in every spelling of "no batch", 218 of

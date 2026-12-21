@@ -24,6 +24,10 @@ const f = (n: number, w: number): string => String(n).padStart(w);
 const shelx = (batch: (i: number) => number): string => [...HKL.map(([h, k, l], i) => `${f(h, 4)}${f(k, 4)}${f(l, 4)}${(100 + i).toFixed(2).padStart(8)}${"2.00".padStart(8)}${f(batch(i), 4)}`), "   0   0   0    0.00    0.00   0", ""].join("\n");
 const fullprof = ["invented", "(3i4,2f10.2,i4)", "0.7107 0 0", ...HKL.map(([h, k, l], i) => `${f(h, 4)}${f(k, 4)}${f(l, 4)}${(100 + i).toFixed(2).padStart(10)}${"2.00".padStart(10)}${f(1, 4)}`), ""].join("\n");
 
+/** Files each reader knows by its header, with too little under it. */
+const INSTRM6 = ["title", "10.000", "  1  0.10  1.0  2.52", "0", "0", "  1 1", "  -1000", ""].join("\n");
+const ILL = ["1", "12-JAN-20 10:00:00 sample", "2 0.0 0.0 0.0 points", " 1 100 1 110", "-1000", ""].join("\n");
+
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
 afterEach(async () => { await act(async () => root?.unmount()); host?.remove(); [host, root] = [null, null]; vi.unstubAllGlobals(); downloadText.mockClear(); });
@@ -72,5 +76,59 @@ describe("a reflection file the app does not take", () => {
     await a.click(".int");
     expect(downloadText).toHaveBeenCalledTimes(1);
     expect(a.notice()).toMatch(/A FullProf \.int file has no batch numbers: batches 1 and 2 are written as measured/);
+  });
+
+  it("an old refusal goes once a good magnetic file is loaded", async () => {
+    const a = await app();
+    await a.load("Load CIF", "s.ins", ins(4));
+    await a.load("Load data", "run.hkl", shelx(() => 1));
+    await a.load("Load data", "run_mag.hkl", shelx((i) => (i === 3 ? -2 : 1)));
+    expect(a.notice()).toMatch(/^Magnetic data load failed/m);
+    await a.load("Load data", "run_mag.hkl", shelx(() => 1));
+    expect(a.notice()).not.toMatch(/load failed/);
+    // By the magnetic card's own button too, whichever file was refused.
+    await a.load("Load data", "run.hkl", shelx((i) => (i === 3 ? -2 : 1)));
+    expect(a.notice()).toMatch(/^Data load failed/m);
+    await a.load("Replace magnetic file", "run_mag.hkl", shelx(() => 1));
+    expect(a.notice()).not.toMatch(/load failed/);
+  });
+});
+
+describe("a data file that is refused leaves the page as it was", () => {
+  const single = /Refinement quality — single crystal/i;
+  const BROKEN: readonly (readonly [string, string, string])[] = [
+    ["a powder file of two points", "broken.xye", "10 100 2\n11 110 2\n"],
+    ["a G(r) of two rows", "broken.gr", "1.0 0.1\n1.1 0.2\n"],
+    ["reflections with nothing usable", "broken.hkl", "no reflections here\n"],
+    ["a FullProf INSTRM = 6 file cut short", "broken.dat", INSTRM6],
+    ["an ILL numor file cut short", "broken.dat", ILL],
+  ];
+  it.each(BROKEN)("single-crystal data loaded, then %s", async (_what, name, text) => {
+    const a = await app();
+    await a.load("Load CIF", "s.ins", ins(4));
+    await a.load("Load data", "run.hkl", shelx((i) => 1 + (i % 2)));
+    const before = host!.textContent!;
+    expect(before).toMatch(single);
+    await a.load("Load data", name, text);
+    expect(a.notice()).toMatch(/^Data load failed: /m);
+    expect(host!.textContent).toMatch(single);
+    expect(host!.textContent).toMatch(/40 obs/);
+    // A powder file it can read takes the page to the powder data.
+    await a.load("Load data", "good.xye", Array.from({ length: 50 }, (_, i) => `${10 + 0.1 * i} ${100 + i} 10`).join("\n"));
+    expect(a.notice()).not.toMatch(/load failed/);
+    expect(host!.textContent).not.toMatch(single);
+    expect(host!.textContent).toMatch(/50 points/);
+  });
+
+  it("the PDF demo, then a powder file of two points: the demo's G(r) and its values stay", async () => {
+    const a = await app();
+    await act(async () => { [...host!.querySelectorAll("button")].find((b) => b.textContent!.includes("X-ray G(r)"))!.click(); });
+    /** The page less its notice bar. */
+    const shown = (): string => { const all = host!.cloneNode(true) as HTMLElement; all.querySelectorAll("[role=alert]").forEach((x) => x.remove()); return all.textContent!; };
+    const before = shown();
+    expect(before).toMatch(/G\(r\)/);
+    await a.load("Load data", "broken.xye", "10 100 2\n11 110 2\n");
+    expect(a.notice()).toMatch(/^Data load failed: /m);
+    expect(shown()).toBe(before);
   });
 });
