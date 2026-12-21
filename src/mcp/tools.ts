@@ -95,7 +95,7 @@ import { SHARED_KINDS, localModelParameters, twoPhaseCorrelationLength, type Cro
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
 import { looksLikeSnsTofHkl, parseSnsTofHkl } from "@/parsers/snsTofHkl";
-import { writeFullProfInt } from "@/core/export/fullprofInt";
+import { batchesNotInInt, writeFullProfInt } from "@/core/export/fullprofInt";
 import { refinementBundle, type BundleTarget } from "@/core/export/bundle";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { instrumentBackgroundDefault } from "@/core/workflow/backgroundDefaults";
@@ -1431,7 +1431,7 @@ export function write_single_crystal_data(args: {
   title?: string;
   format?: string;
   kVectors?: [number, number, number][];
-}): { text: string; reflections: number } {
+}): { text: string; reflections: number; note?: string } {
   const rad = args.dataset.radiation;
   const wavelength = args.wavelength ?? (rad.kind === "neutron-tof" ? 0 : rad.wavelength);
   const text = writeFullProfInt(args.dataset.reflections, {
@@ -1440,7 +1440,8 @@ export function write_single_crystal_data(args: {
     ...(args.format !== undefined ? { format: args.format } : {}),
     ...(args.kVectors ? { kVectors: args.kVectors } : {}),
   });
-  return { text, reflections: args.dataset.reflections.length };
+  const note = batchesNotInInt(args.dataset);
+  return { text, reflections: args.dataset.reflections.length, ...(note ? { note } : {}) };
 }
 
 /**

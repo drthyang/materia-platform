@@ -450,6 +450,23 @@ release fixes bugs.
   0.461(36). The error bars of such rows were too small or missing, on the
   powder page too, where the values were right. Fits with no ties, or with ties
   to untied rows, are unchanged.
+
+- **A SHELX `.hkl` file with batches 1 and 2 has its batch scale.** The reader
+  dropped the number of batch 1, so batch 2 was taken for the reference and the
+  page had no row for its scale: two runs on different scales were fitted with
+  one, and the B's took up the difference. Load the file again, then free
+  **batch 2 scale**: it loads held at 1, as every batch's does. With batches 1, 2
+  and 3 the second had no row. Projects saved from such a file open as they were.
+  - A record `0 0 0` with nothing after it ends the data; it was skipped and
+    what followed was read. An HKLF 5 satellite file is refused where the
+    structure's `.ins` says HKLF 5, as the main file is.
+  - Merging the equivalents, and writing a FullProf `.int`, say that the batches
+    are lost.
+- **A data file that is not loaded says why in the notice bar, and leaves the
+  page as it was.** The reason was in the browser's console only, and a powder
+  file that could not be read threw away the single-crystal or PDF data on the
+  page.
+
 - **Powder page: a tied parameter shows the value of its tie at once.** After
   the leader of a tie was edited or reset, the 3-D view, the CIF, the report and
   the Agent's tables kept the tied one's earlier value until the next fit: O's B
