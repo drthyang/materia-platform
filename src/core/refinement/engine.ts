@@ -22,7 +22,7 @@ import {
   type RefinementStatus,
 } from "@/core/refinement/types";
 import { chiSquared, computeAgreementFactors } from "@/core/refinement/factors";
-import { parseTie, refines, resolveTies } from "@/core/refinement/constraints";
+import { parseTie, refines, resolveTies, tieDependence } from "@/core/refinement/constraints";
 import { CORRELATION_REPORTED } from "@/core/diagnostics/thresholds";
 import {
   pseudoInverseSymmetric,
@@ -1033,24 +1033,22 @@ function* refineCore(
     variance *= reducedChi;
     if (variance > 0) combinationEsd[c.id] = Math.sqrt(variance);
   }
-  // A row tied to a sum of free ones ("= c ± f·sum(a, b, …)": a shared site's
-  // last occupancy, one minus the others'): its esd from the full covariance,
-  // as a named combination's, by the row's id. A fixed reference adds nothing.
-  for (const p of problem.parameters) {
-    if (!p.expression) continue;
-    let tie: ReturnType<typeof parseTie>;
-    try {
-      tie = parseTie(p.expression);
-    } catch {
-      continue;
-    }
-    if (tie.kind !== "sum") continue;
-    const js = tie.refIds.map((id) => freeIds.indexOf(id)).filter((j) => j >= 0);
+  // A row that follows several free ones ("= c ± f·sum(a, b, …)": a shared site's
+  // last occupancy, one minus the others'), directly or through other tied rows:
+  // its esd from the full covariance, as a named combination's, by the row's id.
+  // A fixed reference adds nothing.
+  for (const [id, terms] of tieDependence(problem.parameters).of) {
+    if (!terms) continue;
+    const row = problem.parameters.find((p) => p.id === id)!;
+    if (terms.length < 2 && parseTie(row.expression!).kind !== "sum") continue;
+    const js = terms.map((t) => ({ j: freeIds.indexOf(t.id), c: t.factor })).filter((t) => t.j >= 0);
     if (js.length === 0) continue;
+    // One factor for all of them (a sum of untied rows): taken out of the sum.
+    const common = js.every((t) => t.c === js[0]!.c) ? js[0]!.c : null;
     let variance = 0;
-    for (const a of js) for (const b of js) variance += covarianceBase[a]![b]!;
-    variance *= tie.factor * tie.factor * reducedChi;
-    if (variance > 0) combinationEsd[p.id] = Math.sqrt(variance);
+    for (const a of js) for (const b of js) variance += common !== null ? covarianceBase[a.j]![b.j]! : a.c * b.c * covarianceBase[a.j]![b.j]!;
+    variance *= common !== null ? common * common * reducedChi : reducedChi;
+    if (variance > 0) combinationEsd[id] = Math.sqrt(variance);
   }
   const agreement: AgreementFactors = dataAgreement(current.yCalc, n);
   // The last accepted step against the esds reported with it — unless the fit

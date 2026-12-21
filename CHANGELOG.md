@@ -444,6 +444,12 @@ release fixes bugs.
 
 ### Fixed
 
+- **A tie to a row that is itself tied is refined right.** With B = A and C = B,
+  a PDF or single-crystal fit left C out of the derivative with respect to A,
+  and could stop beside the minimum and say it had converged: B 0.435(30) for
+  0.461(36). The error bars of such rows were too small or missing, on the
+  powder page too, where the values were right. Fits with no ties, or with ties
+  to untied rows, are unchanged.
 - **Powder page: a tied parameter shows the value of its tie at once.** After
   the leader of a tie was edited or reset, the 3-D view, the CIF, the report and
   the Agent's tables kept the tied one's earlier value until the next fit: O's B

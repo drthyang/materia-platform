@@ -63,7 +63,7 @@ import type { TwinLaw } from "@/core/diffraction/types";
 import { improper } from "@/core/workflow/singleCrystalRefinement";
 import { BOTH_HANDS, carriedByThird, correlationInsight, intensityTerms, oneCurve, tofPeakShape } from "@/core/diagnostics/assessment";
 import { CORRELATION_LIMIT } from "@/core/diagnostics/thresholds";
-import { parseTie } from "@/core/refinement/constraints";
+import { tieDependence, tieReferences } from "@/core/refinement/constraints";
 
 /** The line the engine and `assess_refinement` already draw for a high correlation. */
 export { CORRELATION_LIMIT };
@@ -136,17 +136,25 @@ export function readCorrelations(result: RefinementResult, parameters: readonly 
   const sameCurve = (a: string, b: string): boolean => oneCurve(kind.get(a), kind.get(b)) !== null;
   // Two rows one restraint holds together, or one sum tie reads (a shared site's occupancies, whose last follows the total minus the others).
   // A restraint's term on a tied row (a composition over a site's last occupancy) holds the rows that row follows.
+  // Both through any chain of ties: the rows named are the untied ones, which refine.
+  const { of } = tieDependence(parameters);
   const reads = new Map<string, readonly string[]>();
-  const sums = parameters.flatMap((p) => {
-    if (!p.expression) return [];
-    try {
-      const tie = parseTie(p.expression);
-      reads.set(p.id, tie.kind === "linear" ? [tie.refId] : tie.refIds);
-      return tie.kind === "sum" ? [tie.refIds] : [];
-    } catch {
-      return [];
+  const sums: (readonly string[])[] = [];
+  for (const p of parameters) {
+    if (!p.expression) continue;
+    const terms = of.get(p.id)?.map((t) => t.id);
+    if (terms) {
+      reads.set(p.id, terms);
+      if (terms.length > 1) sums.push(terms);
+      continue;
     }
-  });
+    // A magnitude tie: the rows it reads.
+    try {
+      reads.set(p.id, tieReferences(p.expression));
+    } catch {
+      // An unparsable tie reads nothing; resolveTies reports it.
+    }
+  }
   const touches = (r: LinearRestraint, id: string): boolean => r.terms.some((t) => t.parameterId === id || (reads.get(t.parameterId)?.includes(id) ?? false));
   const tied = (a: string, b: string): boolean =>
     restraints.some((r) => touches(r, a) && touches(r, b)) || sums.some((ids) => ids.includes(a) && ids.includes(b));

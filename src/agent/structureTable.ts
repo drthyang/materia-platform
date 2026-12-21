@@ -17,7 +17,7 @@ const PLACED: Readonly<Record<RidingRule["geometry"], string>> = {
   aromatic: "on the bisector", methyl: "a rotating methyl", hydroxyl: "a rotating hydroxyl", methylene: "a CH₂ pair", methine: "opposite three neighbours", fixed: "at its offset", free: "refined",
 };
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
-import { parseTie } from "@/core/refinement/constraints";
+import { esdsWithTies } from "@/core/refinement/constraints";
 import { formatWithEsd } from "@/core/export/cif";
 import { EIGHT_PI_SQUARED, uEquivalent } from "@/core/crystal/adp";
 import { cellVolume, orthogonalizationMatrix } from "@/core/crystal/unitCell";
@@ -86,20 +86,13 @@ export function structureTable(
   const mine = bindings.filter((b) => b.targetId === phase.id || (phaseIndex === 0 && !/^p\d+_/.test(b.parameterId)));
   const free = new Set(parameters.filter((p) => !p.fixed && !p.expression).map((p) => p.id));
   const byId = new Map(parameters.map((p) => [p.id, p]));
-  // A free row's esd; a tied row the one the page passes (esdsWithTies), else, tied to a free one ("= f·leader"), |f| × the leader's.
+  // A free row's esd; a tied row the one the page passes, else what its tie gives (esdsWithTies).
   const err = (id: string): number | undefined => {
     if (free.has(id)) return esd[id];
     const p = byId.get(id);
     if (!p?.expression) return undefined;
     if (esd[id] !== undefined) return esd[id];
-    try {
-      const tie = parseTie(p.expression);
-      if (tie.kind !== "linear" || !free.has(tie.refId)) return undefined;
-      const e = esd[tie.refId];
-      return e !== undefined ? Math.abs(tie.factor) * e : undefined;
-    } catch {
-      return undefined;
-    }
+    return esdsWithTies(parameters, { esd: Object.fromEntries(Object.entries(esd).filter(([k]) => free.has(k))) })[id];
   };
   const cellEsd: Record<string, number> = {};
   for (const b of mine) {
