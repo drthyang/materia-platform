@@ -17,6 +17,8 @@ import { bondEsds, bondsOf, uniqueBonds, cellOf, historyView, matchIds, paramete
 import { change, freePlan, goToPlan, nothing, refinePlan, resetPlan, type Plans } from "@/agent/pages/plans";
 import type { RefinementResult } from "@/core/refinement/types";
 import type { ReportCheck } from "@/core/export/report";
+import { filterLimitsText, filterRuleText, filterWarningText } from "@/core/diagnostics/filterWarning";
+import { isSatelliteIndex } from "@/core/workflow/magnetic";
 import { singleCrystalValidation, type ScValidation } from "@/core/diagnostics/singleCrystalValidation";
 import { reflectionStatistics } from "@/core/diagnostics/reflectionStatistics";
 import { batchKeyOf, canonicalKey, distinctReflections, isCentrosymmetric, laueRotations, pointGroupRotations } from "@/core/diffraction/merge";
@@ -94,18 +96,22 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
     const cutoff = input.cutoffSigma ?? s.outlierFilter.cutoffSigma;
     const minY: number | undefined = input.minExtinction === undefined ? s.outlierFilter.minExtinction : input.minExtinction ?? undefined;
     if (on === s.outlierFilter.on && cutoff === s.outlierFilter.cutoffSigma && minY === s.outlierFilter.minExtinction) {
-      return nothing(`the filter is already ${on ? `on at ${cutoff}σ${minY !== undefined ? `, y ≥ ${minY}` : ""}` : "off"}`);
+      return nothing(`the filter is already ${on ? `on ${filterLimitsText({ cutoffSigma: cutoff, minExtinction: minY })}` : "off"}`);
     }
     // Counted on every reflection in the file, against the current model, as the page's filter cuts.
-    const left = s.allRows.filter((r) => !isOmitted(r, s.omitted) && inResolution(r, s.structure.cell, s.resolution) && (Math.abs(r.deltaOverSigma) > cutoff || (minY !== undefined && (r.extinction ?? 1) < minY))).length;
-    const preview = !on ? "Outlier filter off: every reflection fitted" : `Outlier filter on at ${cutoff}σ${minY !== undefined ? ` and y ≥ ${minY}` : ""}: leaves out ${left} reflection${left === 1 ? "" : "s"} against the current model`;
+    const kept = s.allRows.filter((r) => !isOmitted(r, s.omitted) && inResolution(r, s.structure.cell, s.resolution));
+    const cut = kept.filter((r) => (cutoff > 0 && Math.abs(r.deltaOverSigma) > cutoff) || (minY !== undefined && (r.extinction ?? 1) < minY));
+    const left = cut.length;
+    const satellites = (rows: readonly SingleCrystalRow[]): number => (s.magnetic ? rows.filter((r) => isSatelliteIndex(r.h, r.k, r.l)).length : 0);
+    const warning = on ? filterWarningText({ all: kept.length, cut: left, satellites: satellites(kept), cutSatellites: satellites(cut) }) : null;
+    const preview = !on ? (kept.length === s.allRows.length ? "Outlier filter off: every reflection fitted" : `Outlier filter off: ${kept.length} of ${s.allRows.length} reflections fitted; the omissions by hand and the resolution range still apply`) : `Outlier filter on ${filterLimitsText({ cutoffSigma: cutoff, minExtinction: minY })}: leaves out ${left} reflection${left === 1 ? "" : "s"} against the current model${warning ? `. ${warning}` : ""}`;
     return change(preview, () => {
       port.setOutlierFilter({
         ...(input.on !== undefined ? { on: !!input.on } : {}),
         ...(input.cutoffSigma !== undefined ? { cutoffSigma: input.cutoffSigma } : {}),
         ...(input.minExtinction !== undefined ? { minExtinction: input.minExtinction } : {}),
       });
-      return undefined;
+      return warning ?? undefined;
     });
   },
   omit_reflections: (input, s, port) => {
@@ -1113,6 +1119,13 @@ function validationOf(s: SingleCrystalLiveState): ScValidation {
   });
 }
 
+/** What the magnetic page's Refine moments fits beside the refinement, when the filter cuts some of it here. */
+function momentsFitText({ outlierFilter: { moments } }: SingleCrystalLiveState): string {
+  if (!moments) return "";
+  const cut = [...(moments.misfit ? [`${moments.misfit} left out here for their misfit`] : []), ...(moments.satellites ? [`${moments.satellites} satellite${moments.satellites === 1 ? "" : "s"} left out here by an extinction factor, which a satellite does not have`] : [])];
+  return `; the magnetic page's Refine moments, which the user runs, fits ${moments.fitted}, among them ${cut.join(" and ")}`;
+}
+
 function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, select: readonly string[] | undefined): Record<string, unknown> {
   const ph = s.refinedStructure;
   const r = s.dataset.radiation;
@@ -1148,7 +1161,7 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
         fitted: s.dataset.merged ? mergedText(s) : s.dataset.origin === "refinement-listing" ? "the listing as it is: each reflection once, as the refinement that wrote it merged them" : quotedMerge(s).redundancy > 1 + 1e-9 ? "every measurement, each equivalent apart (merge_equivalents merges them as SHELXL does)" : "each reflection once",
       },
       ...(s.dataset.origin === "refinement-listing" ? { origin: LISTING_NOTE } : {}),
-      outlierFilter: s.outlierFilter.on ? `on at ${s.outlierFilter.cutoffSigma}σ${s.outlierFilter.minExtinction !== undefined ? ` and y ≥ ${s.outlierFilter.minExtinction}` : ""}: ${s.outlierFilter.excluded} reflections left out` : "off",
+      outlierFilter: s.outlierFilter.on ? `on ${filterLimitsText(s.outlierFilter)}: ${s.outlierFilter.excluded} reflections left out${momentsFitText(s)}${s.outlierFilter.warning ? `. ${s.outlierFilter.warning}` : ""}` : "off",
       omitted: s.omitted.length ? s.omitted.map((o) => `${omittedText(o)}${o.reason ? `: ${o.reason}` : ""}`) : "none",
       resolution: s.resolution.dMin === undefined && s.resolution.dMax === undefined ? "the full range" : `${rangeText(s.resolution)}: ${s.resolution.excluded} reflections outside`,
       weights: weightingText(s.weighting),
@@ -1157,7 +1170,7 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
       restraints: restraintsLine(s),
       extinctionModel: extinctionLabel(s),
     },
-    agreement: { R1: pct(ag.r1), wR2: pct(ag.wr2), GooF: sig(ag.goof, 4), observed: ag.observed, total: ag.total, note: `R1 over Fo² > 2σ; wR2 and GooF over every reflection fitted, ${s.weighting ? `weighted by WGHT ${s.weighting.a} ${s.weighting.b}` : "w = 1/σ²"}.` },
+    agreement: { R1: pct(ag.r1), wR2: pct(ag.wr2), GooF: sig(ag.goof, 4), observed: ag.observed, total: ag.total, note: `R1 over Fo² > 2σ; wR2 and GooF over every reflection fitted, ${s.weighting ? `weighted by WGHT ${s.weighting.a} ${s.weighting.b}` : "w = 1/σ²"}.${s.magnetic ? " Fc² is the nuclear and the magnetic part together; satellites count as the other reflections do." : ""}` },
     magneticModel: s.magnetic,
     lastRefinement: s.result ? { status: s.result.status, iterations: s.result.history.length, ...(s.result.diagnostics ? { maxShiftOverEsd: sig(s.result.diagnostics.maxShiftOverEsd, 3) } : {}) } : null,
     ...parameterSummary(s.parameters, s.result?.esd, select),
@@ -1420,7 +1433,7 @@ export function singleCrystalReportChecks(s: SingleCrystalLiveState, probe: Refi
   if (batches) checks.push({ name: "Batches", status: "note", detail: `${String(batches.batches)} batches, K ${String(batches.K)}; farthest: ${(batches.farthest as string[]).slice(0, 3).join("; ")}.` });
   if (failed.length > 0) checks.push({ name: "Failed measurements kept", status: "warn", detail: `Kept in the fit at the user's word: ${failed.map((r) => `${measurementName(r)} (${kept.get(keptKey(r))})`).join("; ")}.` });
   if (v.outliers.length > 0) {
-    checks.push({ name: "Largest outliers", status: "note", detail: outliersView(s, 6).join("; ") + (s.outlierFilter.on ? `; ${s.outlierFilter.excluded} left out by the filter (|Δ|/σ > ${s.outlierFilter.cutoffSigma}${s.outlierFilter.minExtinction !== undefined ? ` or y < ${s.outlierFilter.minExtinction}` : ""}).` : ".") });
+    checks.push({ name: "Largest outliers", status: "note", detail: outliersView(s, 6).join("; ") + (s.outlierFilter.on ? `; ${s.outlierFilter.excluded} left out by the filter (${filterRuleText(s.outlierFilter)}).` : ".") });
   }
   const npd = nonPositiveDefiniteSites(s.refinedStructure);
   if (npd.length) checks.push({ name: "ADPs", status: "warn", detail: `Not positive definite: ${npd.join(", ")} — the ellipsoid is unphysical; refine those sites isotropically, or look for disorder.` });

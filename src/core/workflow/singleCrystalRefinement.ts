@@ -374,15 +374,15 @@ export function withinResolution(dataset: SingleCrystalDataset, cell: UnitCell, 
  * The overall scale that best fits Fo² with every other parameter as it is:
  * k = Σw·Fo²·c / Σw·c², c the calculated F² at k = 1, w = 1/σ². What the scale
  * should restart from when the physics changes under it (another probe or
- * wavelength), so the fit on screen is not a stale scale's.
+ * wavelength), so the fit on screen is not a stale scale's. `total`: the
+ * calculated Fc² of a fit that has more than the nuclear part, as the fit takes it.
  */
-export function optimalScale(structure: StructureModel, dataset: SingleCrystalDataset, parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[]): number | null {
+export function optimalScale(structure: StructureModel, dataset: SingleCrystalDataset, parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[], total?: ScTotal): number | null {
   const scaleIds = new Set(bindings.filter((b) => b.kind === "scale").map((b) => b.parameterId));
   const unit = parameters.map((p) => (scaleIds.has(p.id) ? { ...p, value: 1 } : p));
   const values: Record<string, number> = {};
   for (const p of unit) values[p.id] = p.value;
-  const applied = applyParameters(structure, bindings, resolveTies(unit, values));
-  const c = scIntensities(scPlans(structure, dataset), applied, dataset).fc2;
+  const c = fcSquared(scPlans(structure, dataset), structure, dataset, bindings, resolveTies(unit, values), total).fc2;
   let num = 0;
   let den = 0;
   dataset.reflections.forEach((r, i) => {
@@ -929,19 +929,22 @@ export function singleCrystalRefinementComparison(
   parameters: readonly RefinementParameter[],
   bindings: readonly ParameterBinding[],
   weightAB: { readonly a?: number; readonly b?: number } = dataset.weighting ?? {},
+  /** The calculated Fc² of a fit that has more than the nuclear part, as the fit takes it. */
+  total?: ScTotal,
 ): SingleCrystalRefinementComparison {
   const values: Record<string, number> = {};
   for (const p of parameters) values[p.id] = p.value;
   const resolved = resolveTies(parameters, values);
   const applied = applyParameters(structure, bindings, resolved);
   const computed = scIntensities(scPlans(structure, dataset), applied, dataset);
+  const calculated = total ? total({ nuclear: computed.fc2, applied, values: resolved, batch: computed.batch, domains: computed.components.map((c) => c.w) }) : computed.fc2;
 
   const foSq: number[] = [];
   const fcSq: number[] = [];
   const sigma: number[] = [];
   const rows: SingleCrystalRefinementComparison["rows"] = [];
   dataset.reflections.forEach((r, i) => {
-    const fc2 = computed.fc2[i]!;
+    const fc2 = calculated[i]!;
     const s = r.sigma ?? 0;
     foSq.push(r.iObs);
     fcSq.push(fc2);
