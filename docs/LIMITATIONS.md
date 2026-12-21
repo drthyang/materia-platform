@@ -634,6 +634,10 @@ approximate, however plausible its output looks.
 **Approximate**
 - SHELX WGHT weights are implemented, but nothing sets their a and b terms
   yet, so both the fit and the reported wR2 and GooF weight by σ only.
+- A satellite within 0.001 of a whole index (an incommensurate k that small) is taken
+  for the nuclear reflection.
+- Merging the equivalents under a magnetic model asks a satellite for the group's
+  absences too, and leaves some out: (0, 1.5, 0) in P 2₁.
 - The FullProf `.int` k-vector header variant has not been checked in FullProf.
   Real files use the supercell merge instead.
 

@@ -75,6 +75,11 @@ Both paths then apply parameters with
   as no test for fewer than six independent sites or mostly special ones
   ([reflectionStatistics.ts](../src/core/diagnostics/reflectionStatistics.ts)).
 
+- **Satellites** (indices further than 0.001 from whole numbers,
+  [satellites.ts](../src/core/diffraction/satellites.ts)) have F = 0 in the nuclear
+  kernel. Without a magnetic model they are left out of everything the page fits
+  and counts; with one they are fitted.
+
 ### 2.2 File input and output
 
 **Supported**

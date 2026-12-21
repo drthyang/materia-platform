@@ -444,6 +444,16 @@ release fixes bugs.
 
 ### Fixed
 
+- **Satellites are left out of a single-crystal fit without a magnetic model.** A
+  reflection such as (1, 0, 1.5) was fitted as (1, 0, 1), its index cut, and spoiled
+  the scale and the B factors. A nuclear structure has no intensity there, so such
+  reflections now take no part in the fit, the scale, the filter, the merge or any
+  statistic. The page, the report, the CIF and the Agent say how many and why. With a
+  magnetic model they are fitted as before, and the magnetic step's Refine moments
+  has them from the start.
+  - An index within 0.001 of a whole number is that number.
+  - A project saved with such a fit opens without it and says so. The values are kept:
+    reset them, then refine again. The file is not changed until you save it.
 - **Single crystal with a magnetic model: R1, wR2, GooF and the σ filter read
   the nuclear and magnetic intensity together.** They read the nuclear part
   alone, beside a plot and a fit of the total: a true model with noise of σ

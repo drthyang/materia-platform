@@ -18,7 +18,7 @@ import { change, freePlan, goToPlan, nothing, refinePlan, resetPlan, type Plans 
 import type { RefinementResult } from "@/core/refinement/types";
 import type { ReportCheck } from "@/core/export/report";
 import { filterLimitsText, filterRuleText, filterWarningText } from "@/core/diagnostics/filterWarning";
-import { isSatelliteIndex } from "@/core/workflow/magnetic";
+import { isSatelliteIndex, satellitesLeftOutText } from "@/core/diffraction/satellites";
 import { singleCrystalValidation, type ScValidation } from "@/core/diagnostics/singleCrystalValidation";
 import { reflectionStatistics } from "@/core/diagnostics/reflectionStatistics";
 import { canonicalKey, isCentrosymmetric, laueRotations, pointGroupRotations } from "@/core/diffraction/merge";
@@ -298,14 +298,14 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
     const on = !!s.dataset.merged;
     if (!!input.on === on) return nothing(on ? "the equivalents are merged already" : "every measurement is fitted already");
     if (!input.on) {
-      return change(`Fit every measurement again (${s.totalReflections}), not the merged equivalents`, () => {
+      return change(`Fit every measurement again (${s.measurement.length}), not the merged equivalents`, () => {
         port.setMerged(false);
-        return `Every measurement is fitted again: ${s.totalReflections} reflections. The omissions and the last fit are cleared.`;
+        return `Every measurement is fitted again: ${s.measurement.length} reflections. The omissions and the last fit are cleared.`;
       });
     }
     const m = mergedDataset(s.dataset, s.structure.spaceGroup.operations);
     const lost = batchesMergedNote(s.dataset);
-    return change(`Merge the equivalents as SHELXL's MERG 2: ${s.totalReflections} measurements → ${m.reflections.length} reflections, ${m.merged!.friedelApart ? "Friedel opposites apart" : "Friedel opposites merged (centrosymmetric)"}${lost ? `. ${lost}` : ""}`, () => {
+    return change(`Merge the equivalents as SHELXL's MERG 2: ${s.measurement.length} measurements → ${m.reflections.length} reflections, ${m.merged!.friedelApart ? "Friedel opposites apart" : "Friedel opposites merged (centrosymmetric)"}${lost ? `. ${lost}` : ""}`, () => {
       port.setMerged(true);
       const apart = s.merge.friedelApart;
       const absent = m.merged!.absences ? `, ${m.merged!.absences} systematic absence${m.merged!.absences === 1 ? "" : "s"} left out${m.merged!.absentMeasurements ? ` (${m.merged!.absentMeasurements} measurements)` : ""}` : "";
@@ -316,7 +316,7 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
       const rInt = apart && m.merged!.friedelApart
         ? `R_int ${pct(apart.rInt)} % for this merge, as SHELXL reports it (${pct(s.merge.rInt)} % in the Laue class, the mates merged)`
         : `R_int ${rIntOf(s)}${typeof rIntOf(s) === "number" ? " %" : ""}`;
-      return `${s.totalReflections} measurements merged into ${m.reflections.length} reflections, ${m.merged!.friedelApart ? "the Friedel opposites kept apart (a non-centrosymmetric group: they differ by the anomalous signal)" : "the Friedel opposites merged too (a centrosymmetric group)"}${absent}. ${rInt}; the data reading keeps the measurement as loaded. ${lost ? `${lost} ` : ""}The omissions and the last fit are cleared: refine again.`;
+      return `${s.measurement.length} measurements merged into ${m.reflections.length} reflections, ${m.merged!.friedelApart ? "the Friedel opposites kept apart (a non-centrosymmetric group: they differ by the anomalous signal)" : "the Friedel opposites merged too (a centrosymmetric group)"}${absent}. ${rInt}; the data reading keeps the measurement as loaded. ${lost ? `${lost} ` : ""}The omissions and the last fit are cleared: refine again.`;
     });
   },
   restrain_distances: (input, s, port) => {
@@ -1089,9 +1089,8 @@ function validationOf(s: SingleCrystalLiveState): ScValidation {
 
 /** What the magnetic page's Refine moments fits beside the refinement, when the filter cuts some of it here. */
 function momentsFitText({ outlierFilter: { moments } }: SingleCrystalLiveState): string {
-  if (!moments) return "";
-  const cut = [...(moments.misfit ? [`${moments.misfit} left out here for their misfit`] : []), ...(moments.satellites ? [`${moments.satellites} satellite${moments.satellites === 1 ? "" : "s"} left out here by an extinction factor, which a satellite does not have`] : [])];
-  return `; the magnetic page's Refine moments, which the user runs, fits ${moments.fitted}, among them ${cut.join(" and ")}`;
+  if (!moments?.misfit) return "";
+  return `; the magnetic page's Refine moments, which the user runs, fits ${moments.fitted}, among them ${moments.misfit} left out here for their misfit`;
 }
 
 function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, select: readonly string[] | undefined): Record<string, unknown> {
@@ -1119,6 +1118,7 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
       ...(r.kind !== "neutron-tof" ? { wavelength: r.wavelength } : {}),
       reflectionsInFile: s.totalReflections,
       fitted: s.observationCount,
+      ...(s.satellitesLeftOut > 0 ? { satellites: `${satellitesLeftOutText(s.satellitesLeftOut)} The magnetic page's Refine moments, which the user runs, fits ${s.satellitesLeftOut === 1 ? "it" : "them"}.` } : {}),
       merging: {
         unique: quotedMerge(s).unique,
         ...(s.merge.friedelApart ? { uniqueNote: `the Friedel mates apart and the absences left out, as SHELXL merges this group; ${s.merge.unique} in the Laue class` } : {}),
@@ -1206,7 +1206,7 @@ function statisticsView(s: SingleCrystalLiveState): Record<string, unknown> {
   const quoted = quotedMerge(s);
   return {
     reflections: {
-      [s.dataset.origin === "refinement-listing" ? "listed" : "measured"]: s.dataset.merged ? s.totalReflections : s.observationCount,
+      [s.dataset.origin === "refinement-listing" ? "listed" : "measured"]: s.dataset.merged ? s.measurement.length : s.observationCount,
       // The merge SHELXL reports, as get_state and the report quote it; data holding each reflection once count each once.
       unique: quoted.unique,
       redundancy: sig(quoted.redundancy, 3),
