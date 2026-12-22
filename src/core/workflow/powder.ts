@@ -846,6 +846,8 @@ export function buildPeaks(pattern: PowderPattern, applied: AppliedModel, applyL
  */
 const GEOMETRY_BINDING_KINDS = new Set<ParameterKind>([
   "cellLength", "cellAngle", "positionShift", "uAniso", "bIso", "occupancy", "poRatio",
+  // Every row that moves an atom: a direct coordinate, and a riding group's torsion (its hydrogens).
+  "atomX", "atomY", "atomZ", "ridingTorsion",
 ]);
 
 /**

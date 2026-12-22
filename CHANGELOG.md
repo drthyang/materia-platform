@@ -465,6 +465,26 @@ release fixes bugs.
   - Fits of a few counts per point still read low (docs/LIMITATIONS.md, "Low
     counts").
 
+- **The fitted curve follows a direct coordinate, a riding torsion, a magnetic site's occupancy and orbit, and a site's symmetry images.** With an `atomX`, `atomY` or
+  `atomZ` row, or a riding group's torsion, free, the powder and magnetic powder problems
+  reused the curve of the last evaluation when only that row had moved; the PDF and
+  magnetic PDF did so for a torsion (a PDF fit of a methyl's torsion stayed where it
+  started). The magnetic PDF kept its form-factor envelope when an occupancy moved, and a
+  site's symmetry images were reused for a position within 10⁻⁴ of one on the other side
+  of the coincidence tolerance; the magnetic PDF's envelope also missed a magnetic site's
+  orbit changing size. Each is worked out again now; the fits checked without such rows are
+  byte-identical to before. A propagation vector the magnetic PDF or the single-crystal fit
+  holds is refused when a tie would move it.
+- **Under a magnetic model, merging equivalents leaves the satellites as measured.**
+  They were merged by the nuclear Laue class, which averaged satellites the model makes
+  unequal (in an invented P 2₁ crystal, k = (0, ½, 0), the moment fell from 3.000 to
+  2.978 µB on data without noise), and left out as nuclear absences satellites the
+  model allows, such as (0, 1.5, 0). The nuclear reflections merge as before; the page,
+  the report and the Agent say so with both counts, and R_int, R_σ and the counts are
+  those of the nuclear reflections. Refine moments, the supercell panel and the exports
+  take the satellites as measured too, with a model or without. A project saved merged
+  under a model by an earlier version shows its fit only if its R factors are those of
+  the reflections fitted now. Without a model, and with merging off, the fit is as before.
 - **A moment given in Cartesian components is shown, reported and fitted as the
   same vector as along the crystal axes.** On a hexagonal or monoclinic cell, a model
   whose moments are in Cartesian components (a project written by hand or by an MCP
@@ -797,6 +817,25 @@ release fixes bugs.
   Å (THY-70).** An atom listed many cells outside the unit cell lost its pairs
   in G(r) and the magnetic f(r); it now pairs as its image in the cell does.
   Every structure with its atoms near the cell is computed exactly as before.
+
+- **Decimal commas and empty fields are no longer read as other numbers.** A
+  comma was a column separator even beside spaces, and an empty field was
+  skipped: `10,02 1234 35` was read as x = 10, y = 2, σ = 1234, and `10.02,,35`
+  as an intensity of 35.
+  - Decimal commas are read where semicolons or tabs separate the columns
+    (`10,02;1234;35`), or spaces if every number has a comma. A file that can be
+    read two ways is refused, and the message names the line.
+  - Rows without a number they need are left out and counted, on the page (in
+    the notice bar) and in MCP (`summary.rowsLeftOut`, or `dropped` and
+    `problems` for an h k l list). They vanished before. In time-of-flight files
+    the bin before such a row keeps its centre.
+  - The same for reduced PDFs, PDFgui fits and plain h k l lists. Lists separated
+    by commas and patterns separated by semicolons are read now.
+  - A comma that closes each line no longer makes every error 0, and an empty
+    intensity in a GSAS-II CSV export is no longer 0 counts.
+  - **Load the data again** if they came from a file with decimal commas, a comma
+    at the end of each line, or empty fields: a saved project keeps the points as
+    they were read.
 
 ## [0.6.0] — 2026-12-10
 
