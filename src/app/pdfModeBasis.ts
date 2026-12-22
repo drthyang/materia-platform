@@ -32,7 +32,7 @@
 import { withoutCrossBatchFit } from "@/app/reopenMergedFit";
 import { readOtherwiseText, withoutSatelliteFit } from "@/app/reopenSatelliteFit";
 import { withoutMergedSatellitesFit } from "@/app/reopenMergedSatellites";
-import { withoutRiderRows } from "@/app/reopenRidingRows";
+import { riderOwnBinding, withoutRiderRows } from "@/app/reopenRidingRows";
 import { severalKText } from "@/core/export/fullprofInt";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfWorkspace, Workspace } from "@/core/project/types";
@@ -96,7 +96,9 @@ export function reopenOwnModeBasis(structures: readonly StructureModel[], ws: Pd
   const set = buildSymmetryModes(structure);
   if (set.modes.length === 0) return { kind: "unchanged" };
   const saved = shiftBindings(ws.refinement.bindings);
-  const now = set.bindings;
+  // The riding hydrogens' modes are left out, as the page's spec leaves them (pdfPage.ts specFor): their positions follow their parents.
+  const isOwn = riderOwnBinding([structure]);
+  const now = set.bindings.filter((b) => !isOwn(b));
   if (saved.length === now.length && saved.every((b, i) => sameBinding(b, now[i]!))) return { kind: "unchanged" };
 
   const refuse = (why: string): ModeBasisReopen => ({

@@ -22,7 +22,8 @@ import { buildPowderProblem } from "@/core/workflow/powder";
 import { buildPdfProblem } from "@/core/workflow/pdf";
 import { build_pdf_model, build_refinement } from "@/mcp/tools";
 import { withoutRiderRows } from "@/app/reopenRidingRows";
-import type { Workspace } from "@/core/project/types";
+import type { PdfWorkspace, Workspace } from "@/core/project/types";
+import { reopenOwnModeBasis } from "@/app/pdfModeBasis";
 import { hydrogenFragment } from "@/testSupport/scPages";
 
 const base = hydrogenFragment();
@@ -208,17 +209,31 @@ describe("pull request 300, fix round 2", () => {
   };
   const rowsOf = (ws: Workspace) => (ws as unknown as { refinement: { parameters: RefinementParameter[]; bindings: ParameterBinding[]; lastResult?: unknown } }).refinement;
 
-  it("1: a tie on a dropped row follows what the hydrogen now takes (its parent's B × uFactor), and resolves", () => {
+  it("1: a tie on a dropped row: the value is kept; the row held at its saved value, said (the rewrite only where it gives that value)", () => {
     const ws = oldWorkspace(structure, (p) => (p.id === "B_C2" ? { ...p, expression: "= B_H3A", fixed: true } : p));
+    const saved = rowsOf(ws).parameters.find((p) => p.id === "B_H3A")!.value;
     const opened = withoutRiderRows([structure], ws);
     const r = rowsOf(opened.workspace);
-    expect(r.parameters.find((p) => p.id === "B_C2")!.expression).toBe("= 1.2*B_C3");
+    const c2 = r.parameters.find((p) => p.id === "B_C2")!;
+    expect([c2.expression, c2.fixed, c2.value]).toEqual([undefined, true, saved]);
     expect(() => resolveTies(r.parameters, Object.fromEntries(r.parameters.map((p) => [p.id, p.value])))).not.toThrow();
-    expect(opened.note).toContain(`B_C2's tie now reads "= 1.2*B_C3": the riding hydrogen it followed takes its B so.`.replace("B_C2", r.parameters.find((p) => p.id === "B_C2")!.label));
-    // A tie on a dropped position row cannot be written so: held at its value.
+    expect(opened.note).toContain(`${c2.label} was tied to H3A's B; held at ${Number(saved.toPrecision(6))} (H3A now follows C3).`);
+    // Where 1.2·B_C3 is the saved value, the tie follows it.
+    const same = withoutRiderRows([structure], oldWorkspace(structure, (p) => (p.id === "B_C3" ? { ...p, value: 2 } : p.id === "B_H3A" ? { ...p, value: 2.4 } : p.id === "B_C2" ? { ...p, expression: "= B_H3A", fixed: true } : p)));
+    expect(rowsOf(same.workspace).parameters.find((p) => p.id === "B_C2")!.expression).toBe("= 1.2*B_C3");
+    // A tie on a dropped position row: held at its value.
     const pos = withoutRiderRows([structure], oldWorkspace(structure, (p) => (p.id === "pos_C2_0" ? { ...p, expression: "= pos_H3A_0", fixed: true } : p)));
     const held = rowsOf(pos.workspace).parameters.find((p) => p.id === "pos_C2_0")!;
     expect([held.expression, held.fixed]).toEqual([undefined, true]);
+  });
+
+  it("2, 5: a tie that would follow itself, or need an exponent, is held at its value or written in plain decimals", () => {
+    const self = withoutRiderRows([structure], oldWorkspace(structure, (p) => (p.id === "B_C3" ? { ...p, expression: "= B_H3A", fixed: true } : p)));
+    const c3 = rowsOf(self.workspace).parameters.find((p) => p.id === "B_C3")!;
+    expect([c3.expression, c3.fixed]).toEqual([undefined, true]);
+    expect(() => resolveTies(rowsOf(self.workspace).parameters, Object.fromEntries(rowsOf(self.workspace).parameters.map((p) => [p.id, p.value])))).not.toThrow();
+    const tiny = withoutRiderRows([structure], oldWorkspace(structure, (p) => (p.id === "B_C3" ? { ...p, value: 2 } : p.id === "B_H3A" ? { ...p, value: 2.4 } : p.id === "B_C2" ? { ...p, expression: "= B_H3A+0.0000001", fixed: true } : p)));
+    expect(rowsOf(tiny.workspace).parameters.find((p) => p.id === "B_C2")!.expression).toBe("= 1.2*B_C3+0.0000001");
   });
 
   it("2: an old shared-U group's separate rows become its one row: equal values kept exactly; unequal, their mean, said, the fit cleared", () => {
@@ -264,3 +279,28 @@ describe("pull request 300, fix round 2", () => {
     expect(spec.params.find((p) => p.id === "B_shared_1")!.label).toBe("H1B…H1C shared B (2 H; H1A, anisotropic, rides on C1)");
   });
 });
+
+describe("pull request 300, re-checks of round 2", () => {
+  const shared = ridingRules(base, { sharedU: [["methyl"]] }).rules;
+  it("3: two phases' shared rows are each the phase's own (p0_, p1_), with their own values", () => {
+    const a = { ...base, id: "a", riding: shared };
+    const b = { ...base, id: "b", riding: shared };
+    const old = buildPowderSpec(base, powderCase(base, "neutron").pattern, { kind: "constantWavelength", wavelength: 1.2 });
+    const phase = (i: number, id: string, v: number) => ({
+      params: old.params.map((p) => ({ ...p, id: `p${i}_${p.id}`, ...(/^B_H1[ABC]$/.test(p.id) ? { value: v } : {}) })),
+      bindings: old.bindings.filter((x) => x.targetId === base.id).map((x) => ({ ...x, parameterId: `p${i}_${x.parameterId}`, targetId: id })),
+    });
+    const [p0, p1] = [phase(0, "a", 2.75), phase(1, "b", 4.25)];
+    const ws = { technique: "pdf", refinement: { parameters: [...p0.params, ...p1.params], bindings: [...p0.bindings, ...p1.bindings] } } as unknown as Workspace;
+    const r = rowsOf(withoutRiderRows([a, b], ws).workspace);
+    expect([r.parameters.find((p) => p.id === "p0_B_shared_1")!.value, r.parameters.find((p) => p.id === "p1_B_shared_1")!.value]).toEqual([2.75, 4.25]);
+  });
+
+  it("4: an Irreps project saved by this version reopens unchanged: the riders' modes are left out of the basis check", () => {
+    const m = withPositionMode(pdfPage(structure, pdfPattern), "irreps");
+    const v = pageView(m);
+    const ws = { technique: "pdf", positionMode: "irreps", refinement: { parameters: m.params, bindings: v.spec.bindings } } as unknown as PdfWorkspace;
+    expect(reopenOwnModeBasis([structure], ws).kind).toBe("unchanged");
+  });
+});
+

@@ -48,8 +48,10 @@ export function withoutRiderRows(structures: readonly StructureModel[], ws: Work
   let parameters: RefinementParameter[] = [...saved];
   let bindings: ParameterBinding[] = [...savedBindings];
   const sharedOf = new Map<string, string>();
-  for (const s of structures) {
-    for (const group of sharedBGroups(s)) {
+  structures.forEach((s, phase) => {
+    for (const g of sharedBGroups(s)) {
+      // Per phase as every per-phase row is (`p{i}_`, multiPhaseSpec.ts): two phases' groups never share a row.
+      const group = structures.length > 1 ? { ...g, id: `p${phase}_${g.id}`, label: `${s.name || s.id}: ${g.label}` } : g;
       const members = new Set(group.iso.map((m) => m.label));
       for (const m of members) sharedOf.set(`${s.id}|${m}`, group.id);
       if (parameters.some((p) => p.id === group.id)) continue;
@@ -69,10 +71,15 @@ export function withoutRiderRows(structures: readonly StructureModel[], ws: Work
       const row: RefinementParameter = { id: group.id, label: group.label, kind: "bIso", value, initialValue: value, min: 0, max: 20, fixed: rows.every((p) => p.fixed) };
       parameters = [...parameters.filter((p) => !ids.has(p.id)), row];
       bindings = [...bindings.filter((b) => !ids.has(b.parameterId)), ...group.iso.map((m) => ({ parameterId: group.id, kind: "bIso" as const, targetId: s.id, targetKey: m.label }))];
-      // A tie on a merged row follows the shared row.
-      parameters = parameters.map((p) => (p.expression && tieReferences(p.expression).some((id) => ids.has(id)) ? rewriteTie(p, (id) => (ids.has(id) ? { id: group.id, factor: 1 } : null), values) : p));
+      // A tie on a merged row follows the shared row where that gives the value it had; else it is held there.
+      parameters = parameters.map((p) => {
+        if (!p.expression || !tieReferences(p.expression).some((id) => ids.has(id))) return p;
+        const next = rewriteTie(p, (id) => (ids.has(id) ? { id: group.id, factor: 1 } : null), values, { ...values, [group.id]: value });
+        if (!next.expression) said.push(`${p.label} was tied to ${rows.map((r) => r.label).join(" or ")}; held at ${fig(next.value)}, its saved value.`);
+        return next;
+      });
     }
-  }
+  });
 
   // The riding hydrogens' own bindings.
   const isOwn = riderOwnBinding(structures);
@@ -110,10 +117,23 @@ export function withoutRiderRows(structures: readonly StructureModel[], ws: Work
     }
     return null;
   };
+  // The value is kept (the coordinator's decision): the rewritten tie only where it gives the saved value, else the row
+  // held there, so that the calculated pattern and the fit stay as saved.
+  const riderOf = (id: string): string => {
+    const b = savedBindings.find((x) => x.parameterId === id && x.targetKey !== undefined);
+    if (!b) return "a riding hydrogen";
+    const parent = structures.find((x) => x.id === b.targetId)?.riding?.find((r) => r.site === b.targetKey)?.parent;
+    return `${b.targetKey}'s ${ADP_KINDS.has(b.kind) ? "B" : "position"}${parent ? `; held at {v} (${b.targetKey} now follows ${parent})` : "; held at {v}"}`;
+  };
+  const after = Object.fromEntries(parameters.map((p) => [p.id, values[p.id] ?? p.value]));
   parameters = parameters.map((p) => {
     if (!p.expression || !tieReferences(p.expression).some((id) => droppedIds.has(id))) return p;
-    const next = rewriteTie(p, (id) => (droppedIds.has(id) ? parentTerm(id) : null), values);
-    said.push(next.expression ? `${p.label}'s tie now reads "${next.expression}": the riding hydrogen it followed takes its B so.` : `${p.label} followed a riding hydrogen's own row: it is held at ${fig(next.value)}, the value its tie gave it.`);
+    const next = rewriteTie(p, (id) => (droppedIds.has(id) ? parentTerm(id) : null), values, after);
+    if (next.expression) said.push(`${p.label}'s tie now reads "${next.expression}", which gives its saved value: the riding hydrogen it followed takes its B so.`);
+    else {
+      const ref = tieReferences(p.expression).find((id) => droppedIds.has(id))!;
+      said.push(`${p.label} was tied to ${riderOf(ref).replace("{v}", fig(next.value))}.`);
+    }
     return next;
   });
 
@@ -123,19 +143,32 @@ export function withoutRiderRows(structures: readonly StructureModel[], ws: Work
   return { workspace, note: said.join(" ") || null };
 }
 
-/** A tie whose referenced rows `map` renames (with a factor), its own factor and constant kept; held at its value where one cannot be. */
-function rewriteTie(p: RefinementParameter, map: (id: string) => { id: string; factor: number } | null, values: Readonly<Record<string, number>>): RefinementParameter {
+/** A number as a tie writes it: plain decimals, never an exponent (the tie parser reads none). */
+const plain = (v: number): string => {
+  const t = String(Number(v.toPrecision(12)));
+  return /e/i.test(t) ? v.toFixed(20).replace(/0+$/, "").replace(/\.$/, "") : t;
+};
+
+/**
+ * A tie whose referenced rows `map` renames (with a factor), its own factor and constant kept, where it gives the
+ * row's saved value (`values`) at the values after reopening (`after`) and does not name the row itself; held at its
+ * saved value otherwise.
+ */
+function rewriteTie(p: RefinementParameter, map: (id: string) => { id: string; factor: number } | null, values: Readonly<Record<string, number>>, after: Readonly<Record<string, number>>): RefinementParameter {
+  const saved = values[p.id] ?? p.value;
   try {
     const t = parseTie(p.expression!);
     if (t.kind === "linear") {
       const to = map(t.refId);
-      if (to) {
+      if (to && to.id !== p.id && after[to.id] !== undefined) {
         const factor = t.factor * to.factor;
-        const constant = t.constant;
-        return { ...p, expression: `= ${Number(factor.toPrecision(12))}*${to.id}${constant ? `${constant > 0 ? "+" : "-"}${Math.abs(constant)}` : ""}` };
+        const gives = factor * after[to.id]! + t.constant;
+        if (Math.abs(gives - saved) <= 1e-12 * Math.max(1, Math.abs(saved))) {
+          return { ...p, expression: `= ${plain(factor)}*${to.id}${t.constant ? `${t.constant > 0 ? "+" : "-"}${plain(Math.abs(t.constant))}` : ""}` };
+        }
       }
     }
   } catch { /* held below */ }
   const { expression: _x, group: _g, ...rest } = p as RefinementParameter & { group?: unknown };
-  return { ...rest, value: values[p.id] ?? p.value, fixed: true } as RefinementParameter;
+  return { ...rest, value: saved, fixed: true } as RefinementParameter;
 }
