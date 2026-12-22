@@ -70,6 +70,9 @@ describe("a file that can be read two ways is refused, with the line", () => {
     ["decimal commas and commas between the columns", "10,02,1234,5\n10,04,1300,1", /^Line 1 .*“10,02” looks like one number/],
     ["thousands separators alone in a CSV file", "4,000.00,120,11\n4,000.50,121,11", /^Line 1 .*“4,000.00” looks like one number/],
 ["two columns of whole numbers that can be one of decimal commas", "1,234\n2,345\n3,456", /^Line 1 \(“1,234”\): “1,234” can be one number with a decimal comma or two columns/],
+    ["the same with decimals of different length", "10,5\n11,25\n12,375", /^Line 1 \(“10,5”\): “10,5” can be one number with a decimal comma or two columns/],
+    ["commas inside numbers that group three digits, and commas with a space between the columns", "9.50, 21,812.225, 164.93\n10.50, 22,812.225, 165.93", /^Line 1 .*some have none/],
+    ["a first column cut from thousands", "4,250.10,30\n4,251.10,31\n4,252.10,32", /^Line 2 .*first column repeats “4”/],
     ["a comma beside decimal points that groups no three digits, tabs", "10.02\t950\t31\n10.04\t1,5\t35", /^Line 2 .*“1,5” is not a thousands separator either/],
     ["commas and spaces between the numbers", "10.02, 1234 35\n10.04, 1300 36", /^Line 1 .*commas and spaces both stand between/],
     ["commas with and without a space", "9,50, 535,2\n10,50, 558,5", /^Line 1 .*some have none/],
@@ -104,14 +107,28 @@ describe("a row without a number it needs is left out and counted", () => {
     expect(lost("10 1200\n11 1210\n12 1220")).toEqual([]);
   });
 
-  it("an empty first field, and two tabs in a row, never shift the columns, in no row and in every row", () => {
-    for (const text of [",10.02,35\n,10.04,36\n,10.06,37", "10.02\t\t35\n10.04\t\t36\n10.06\t\t37", ";10,02;35\n;10,04;36\n;10,06;37"]) {
-      expect(rows(text)).toEqual([]);
-      expect(lost(text)).toEqual([1, 2, 3]);
+  it("a column that is empty in every row is layout: tabs before each line, or that line up the columns", () => {
+    for (const text of ["\t10.00\t1234\t35\n\t10.02\t1235\t36\n\t10.04\t1236\t37", "\t10.00 1234 35\n\t10.02 1235 36\n\t10.04 1236 37", "10.00\t\t1234\t35\n10.02\t\t1235\t36\n10.04\t\t1236\t37", ";10,00;1234;35;\n;10,02;1235;36;\n;10,04;1236;37;"]) {
+      expect(rows(text), text).toEqual([[10, 1234, 35], [10.02, 1235, 36], [10.04, 1236, 37]]);
+      expect(lost(text), text).toEqual([]);
     }
-    expect(rows("10.02\t\t1234\n10.0400\t1300\n10.0600\t1250")).toEqual([[10.04, 1300], [10.06, 1250]]);
+    expect(readPdfData("\t1.0\t0.5\n\t1.1\t0.4\n\t1.2\t0.3", { filename: "a.gr" }).pattern.points.map((p) => [p.r, p.gObs])).toEqual([[1, 0.5], [1.1, 0.4], [1.2, 0.3]]);
+    expect(parseHklRows("\t1\t0\t0\t100\t5\n\t2\t0\t0\t90\t5").reflections.map((q) => [q.h, q.iObs, q.sigma])).toEqual([[1, 100, 5], [2, 90, 5]]);
+    expect(() => read("10.02\t\t\n10.04\t\t")).toThrow("Line 1 (“10.02”): without the columns that are empty in every line the file has 1 column of numbers, and 2 are needed.");
+    expect(() => parseHklRows("1\t0\t0\t\n2\t0\t0\t")).toThrow(/has 3 columns of numbers, and 4 are needed/);
+  });
+
+  it("an empty field in some rows is a missing value, among rows separated by spaces too", () => {
+    const after = "\n50.04 120\n50.06 121\n50.08 122";
+    expect(rows(`50.02\t\t35${after}`)).toEqual([[50.04, 120], [50.06, 121], [50.08, 122]]);
+    expect(lost(`50.02\t\t35${after}`)).toEqual([1]);
+    expect(lost("\t120\t35\n50.04 120 35\n50.06 121 35")).toEqual([1]);
     expect(lost("10.02\t\t1234\n10.0400\t1300\n10.0600\t1250")).toEqual([1]);
-    expect(() => parse_powder_data({ text: "50.02\t\t35\n50.04\t\t36\n50.06\t\t37", filename: "a.xy" })).toThrow("fewer than 3 usable data rows, 3 rows left out (lines 1, 2 and 3: a field empty, missing or not a number)");
+    expect(parse_powder_data({ text: `50.02\t\t35${after}`, filename: "a.xy" }).summary).toMatchObject({ points: 3, rowsLeftOut: { count: 1, lines: [1] } });
+    expect(parse_pdf_data({ text: "1.0\t\t0.35\n1.1 0.4\n1.2 0.3\n1.3 0.2", filename: "a.gr" }).summary).toMatchObject({ points: 3, rowsLeftOut: { count: 1, lines: [1] } });
+    expect(parse_single_crystal_data({ text: "1\t0\t0\t\t5\n2 0 0 90\n3 0 0 80\n4 0 0 70" })).toMatchObject({ kept: 3, dropped: 1, problems: [{ line: 1 }] });
+    // A separator that closes only some lines is no field.
+    expect(lost("10.02\t1234\t35\t\n10.04\t1300\t36\n10.06\t1250\t35")).toEqual([]);
   });
 
   it("a footer is not a lost row; a damaged last row, and words between the rows, are", () => {
@@ -150,7 +167,8 @@ describe("files whose commas are clear are read", () => {
     ["thousands separators beside decimal points, tabs", "10.02\t1,234.0\t35\n10.04\t950.0\t31\n10.06\t1,300\t36", [[10.02, 1234, 35], [10.04, 950, 31], [10.06, 1300, 36]]],
     ["thousands separators beside decimal points, semicolons", "10.02;1,234.5;35\n10.04;12,345,678;31\n10.06;950;36", [[10.02, 1234.5, 35], [10.04, 12345678, 31], [10.06, 950, 36]]],
     ["a remark with a comma after the numbers", "10.08 1269 37\n10.10 1269 37 peak, strong\n10.12 1270 36", [[10.08, 1269, 37], [10.1, 1269, 37], [10.12, 1270, 36]]],
-    ["two columns of whole numbers of different length", "1000,5\n1010,16\n1020,7", [[1000, 5], [1010, 16], [1020, 7]]],
+    ["spaces after some commas of a line, decimal points", "10.02, 120,3\n10.04,130,4\n10.06, 140,5", [[10.02, 120, 3], [10.04, 130, 4], [10.06, 140, 5]]],
+    ["a first column that repeats, decimal points", "10.02,100,2\n10.02,110,3\n10.02,120,4", [[10.02, 100, 2], [10.02, 110, 3], [10.02, 120, 4]]],
     ["two columns of whole numbers, a space after the comma", "1, 234\n2, 345\n3, 456", [[1, 234], [2, 345], [3, 456]]],
   ])("%s", (_name, text, expected) => {
     expect(rows(text)).toEqual(expected);
@@ -179,6 +197,21 @@ describe("the other readers of columns", () => {
     expect(readPdfData("1.0 0.5\n1.1 0.4\n1.2 0.3\nEND\n", { filename: "a.gr" }).leftOut).toEqual([]);
     const f = parseFgr("#L r(A) G(r) d_r d_Gr Gdiff\n1.0,0.5,0,0,0.1\n,0.4,0,0,0.1\n1.2,0.3,0,0,0.1\n");
     expect([f.r, f.leftOut.map((q) => q.line)]).toEqual([[1, 1.2], [3]]);
+  });
+
+  it("a PDFgui fit never fills a declared residual with 0", () => {
+    const fgr = (body: string) => parse_pdf_data({ text: `##### PDFgui fit\n#L r(A) G(r) d_r d_Gr Gdiff\n${body}`, filename: "a.fgr" });
+    expect(() => fgr("1.0,0.5,0,0,\n1.1,0.4,0,0,\n1.2,0.3,0,0,\n1.3,0.2,0,0,")).toThrow("fewer than 3 usable G(r) rows, 4 rows left out (lines 3, 4, 5, …: a field empty, missing or not a number)");
+    expect(() => fgr("1.0 0.5 0 0\n1.1 0.4 0 0\n1.2 0.3 0 0")).toThrow(/3 rows left out/);
+    expect(fgr("1.0,0.5,0,0,\n1.1,0.4,0,0,0.1\n1.2,0.3,0,0,0.1\n1.3,0.2,0,0,0.1").summary).toMatchObject({ points: 3, rowsLeftOut: { count: 1, lines: [3] } });
+    // An empty column the labels count keeps the ones after it in place.
+    expect(fgr("1.0,0.5,,0,0.1\n1.1,0.4,,0,0.1\n1.2,0.3,,0,0.1").pattern.points.map((q) => q.gObs)).toEqual([0.6, 0.5, 0.4]);
+  });
+
+  it("a GSAS-II CSV pattern: a footer and comments are no lost rows", () => {
+    const text = '"masked X","X","obs","calc","bkg","diff"\n--,99,11,12,1,1\n# paused\n--,100,10,12,1,1\n--,101,11,12,1,1\nEND\n# end of scan\n';
+    expect(parseGsasCsvPattern(text, "i", "n").leftOut).toEqual([]);
+    expect(parseGsasCsvPattern(text.replace("# paused", "shutter closed"), "i", "n").leftOut.map((q) => q.line)).toEqual([3]);
   });
 
   it("a GSAS-II CSV row with no calc is left out, not calculated as 0; a column with no number at all is not asked for", () => {

@@ -25,18 +25,21 @@
  *
  * A remark after the numbers ("10.10 1269 37 peak, strong") is taken away first.
  *
- * A field is a number or it is not there: an empty field is never skipped
- * over, at the start of a line or between two tabs either, so the columns after
- * it keep their places. In a table separated by spaces an empty field cannot be
- * seen, but the row is short: a row whose number of columns is not the table's
- * is left out. Where that is more than one row in ten the columns are not
- * clear, and the file is refused.
+ * A field is a number or it is not there: an empty field in some rows is a
+ * missing value and is never skipped over, at the start of a line or between
+ * two tabs either, so the columns after it keep their places. A column that is
+ * empty in EVERY row is layout (a tab before each line, two tabs that line up
+ * the columns, a separator that closes each line) and is no column, unless the
+ * file's own labels count it (`labels`). In a table separated by spaces an empty
+ * field cannot be seen, but the row is short: a row whose number of columns is
+ * not the table's is left out. Where that is more than one row in ten the
+ * columns are not clear, and the file is refused.
  *
  * What no reader can tell is left: one character with two jobs in a table where
  * no number shows it. `9,50,535,231,25` is five whole numbers, or 9.50,
  * 535.231 and 25. It shows, and is refused, as soon as a second piece starts
- * with a zero ("10,02"), the first column stands still, two columns of whole
- * numbers could be one ("1,234"), or the rows differ in length. A space inside
+ * with a zero ("10,02"), the first column stands still, there are only two
+ * columns of whole numbers ("10,5", "1,234"), or the rows differ in length. A space inside
  * a number ("9.50 21 812.225") is not looked for: a file without a comma is
  * read as its spaces and tabs separate it.
  *
@@ -69,6 +72,8 @@ export interface LeftOutRow {
 export interface NumberTableOptions {
   /** Leading columns of whole numbers (h k l), which carry no decimal comma. Default 0. */
   readonly wholeColumns?: number;
+  /** How many columns the file's own labels name: an empty one among them is a column without values, not layout. */
+  readonly labels?: number;
 }
 
 /** More rows than this fraction with another number of columns: the columns are not clear. */
@@ -132,12 +137,30 @@ const refuse = (l: Line, why: string): never => { throw new Error(`Line ${l.line
 
 const COMMA_RULE = "Decimal commas are read where semicolons or tabs separate the columns, or spaces if every number has a comma. Save the file so, or with decimal points, and load it again.";
 
-/** Rows of a separator that marks every field. A separator that closes every line makes no column; an empty field anywhere else keeps its place. */
-function markedFields(rows: readonly string[][]): string[][] {
+/** The fields between tabs and spaces: spaces, with a tab among them or not, are one separator; a second tab, or one at the start of the line, leaves an empty field. */
+const spacedFields = (raw: string): string[] => raw.split("\t").flatMap((part) => (part.trim() === "" ? [""] : part.trim().split(/\s+/)));
+
+/** The rows without the columns that are empty in every one of them, down to the columns the labels name; and without a separator that closes only some rows. */
+function withoutLayout(lines: readonly Line[], rows: readonly (readonly string[])[], opts: NumberTableOptions): string[][] {
   const fields = rows.map((r) => r.map((f) => f.trim()));
-  let last = longest(fields);
-  while (last > 1 && fields.every((r) => (r[last - 1] ?? "") === "")) last--;
-  return fields.map((r) => r.slice(0, last));
+  const width = longest(fields);
+  const empty = Array.from({ length: width }, (_, c) => fields.every((r) => (r[c] ?? "") === ""));
+  const first = empty.indexOf(false);
+  const last = empty.lastIndexOf(false);
+  // The outer ones first: what stands before the first number or after the last is layout before a column between two is.
+  const drop = [...empty.keys()].filter((c) => empty[c]).sort((a, b) => Number(a > first && a < last) - Number(b > first && b < last) || a - b).slice(0, Math.max(0, opts.labels === undefined ? width : width - opts.labels));
+  const need = Math.max(2, (opts.wholeColumns ?? 0) + 1);
+  if (drop.length > 0 && width - drop.length < need) {
+    const left = width - drop.length;
+    refuse(lines[0]!, `without the columns that are empty in every line the file has ${left} column${left === 1 ? "" : "s"} of numbers, and ${need} are needed.`);
+  }
+  const kept = drop.length === 0 ? fields : fields.map((r) => r.filter((_, c) => !drop.includes(c)));
+  const columns = Math.max(mode(kept.map((r) => r.length)), opts.labels ?? 0);
+  return kept.map((r) => {
+    let n = r.length;
+    while (n > columns && r[n - 1] === "") n--;
+    return n === r.length ? r : r.slice(0, n);
+  });
 }
 
 /** Refuse a table whose numbers carry commas that need not be decimal commas. `everyNumber`: each number needs one, but for the first `whole` columns. */
@@ -165,11 +188,13 @@ function checkPieces(lines: readonly Line[], fields: readonly (readonly string[]
     }
   }));
   if (whole > 0) return; // h repeats from row to row
-  // Two whole numbers with nothing but a comma between them, the second always as long: 1,234 2,345 3,456 is one column as well as two.
-  if (bare && fields.every((r) => r.length === 2 && /^[+-]?\d+$/.test(r[0]!) && /^\d+$/.test(r[1]!) && r[1]!.length === fields[0]![1]!.length)) {
+  // Two whole numbers with nothing but a comma between them: 1,234 2,345 3,456, or 10,5 11,25 12,375, is one column as well as two.
+  if (bare && fields.every((r) => r.length === 2 && /^[+-]?\d+$/.test(r[0]!) && /^\d+$/.test(r[1]!))) {
     refuse(lines[0]!, `“${fields[0]!.join(",")}” can be one number with a decimal comma or two columns, and no line of the file shows which. Separate the columns with semicolons, tabs or spaces, and load it again.`);
   }
-  // The rest of the cut numbers: 10,2 10,4 10,6 … leaves a first column that stands still.
+  // The rest of the cut numbers: 10,2 10,4 10,6 … leaves a first column that stands still. With decimal points in the file
+  // the comma is no decimal comma, and only groups of three digits behind it (4,250.10 4,251.10 …) can be a number's rest.
+  if (fields.some((r) => r.some((f) => /\d\.|\.\d/.test(f))) && !fields.every((r) => /^[1-9]\d{0,2}$/.test(r[0]!) && /^\d{3}(\.\d*)?$/.test(r[1] ?? ""))) return;
   const stands = fields.filter((r, i) => i > 0 && r[0] !== "" && r[0] === fields[i - 1]![0]).length;
   if (fields.length > 2 && stands > (fields.length - 1) / 2) refuse(lines[1]!, `the first column repeats “${fields[1]![0]}” from line to line, so it looks like the first part of a number with a decimal comma or a thousands separator, ${why}`);
 }
@@ -218,15 +243,19 @@ export function readNumberTable(source: readonly { readonly line: number; readon
   // Commas separate the columns where nothing is left between the numbers once the space beside each comma is taken away.
   const joined = lines.map((l) => l.text.replace(/\s*,\s*/g, ","));
   if (lines.some((l) => l.text.includes(";"))) {
-    fields = markedFields(lines.map((l) => l.text.split(";")));
+    fields = withoutLayout(lines, lines.map((l) => l.text.split(";")), opts);
     inside(false);
   } else if (commas && !joined.some((l) => /\s/.test(l))) {
     const bare = lines.find((l) => /\d,\d/.test(l.text));
     const spaced = (l: Line): boolean => /\d, +[\d+.-]/.test(l.text);
-    // In one line, ", " separates and "," stands inside a number. From line to line, a decimal point in the file says that no comma is a decimal comma.
-    const both = lines.find((l) => /\d,\d/.test(l.text) && spaced(l)) ?? (lines.some((l) => /\d\.|\.\d/.test(l.text)) || !lines.some(spaced) ? undefined : bare);
+    const mixed = lines.filter((l) => /\d,\d/.test(l.text) && spaced(l));
+    const points = lines.some((l) => /\d\.|\.\d/.test(l.text));
+    // With a decimal point in the file a comma is no decimal comma, and the space after some commas means nothing. Only where
+    // every comma without one groups three digits ("9.50, 21,812.225") can it stand inside a number.
+    const grouped = mixed.length > 0 && mixed.every((l) => l.text.split(/,\s+/).every((f) => !f.includes(",") || GROUPED.test(f)));
+    const both = points ? (grouped ? mixed[0] : undefined) : (mixed[0] ?? (lines.some(spaced) ? bare : undefined));
     if (both) refuse(both, `some of the file's commas have a space after them and some have none, so a comma can stand inside a number. ${COMMA_RULE}`);
-    fields = markedFields(joined.map((l) => l.split(",")));
+    fields = withoutLayout(lines, joined.map((l) => l.split(",")), opts);
     checkPieces(lines, fields, bare !== undefined, whole);
   } else {
     if (commas) {
@@ -236,7 +265,7 @@ export function readNumberTable(source: readonly { readonly line: number; readon
       if (mixed) refuse(mixed, `commas and spaces both stand between its numbers, so a comma or a space can also stand inside one. ${COMMA_RULE}`);
     }
     const tabbed = lines.every((l) => l.raw.includes("\t")) && lines.every((l) => l.raw.split("\t").every((f) => !/\S\s+\S/.test(f)));
-    fields = tabbed ? markedFields(lines.map((l) => l.raw.split("\t"))) : lines.map((l) => l.text.split(/\s+/));
+    fields = withoutLayout(lines, lines.map((l) => spacedFields(l.raw)), opts);
     inside(!tabbed);
   }
 

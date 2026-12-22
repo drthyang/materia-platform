@@ -832,7 +832,8 @@ Conventions are pinned in
   the columns, or spaces if every number has a comma (the indices of an h k l
   list need none). So `10,02;1234;35` is read and `10,02 1234 35` is refused, as
   is every file that can be read two ways; the message names the line. So is
-  `1,234` in every row, two columns of whole numbers or one of decimal commas.
+  `10,5` or `1,234` in every row, two columns of whole numbers or one of decimal
+  commas: a space after the comma, or another separator, says that there are two.
   A comma that groups three digits (`1,234.0`) is read as a thousands separator
   only in a file with decimal points whose columns are separated by semicolons
   or tabs.
@@ -840,9 +841,12 @@ Conventions are pinned in
   and MCP say how many and in which lines. So is a row without σ in a file
   whose other rows give one, and a row with another number of columns than the
   table; more than one such row in ten and the file is refused. An empty field
-  is one between two separators, at the start of a line too: two tabs that only
-  line up the columns make a row that is left out. Lines of words below the last
-  row are a footer.
+  is one between two separators, at the start of a line too. A column that is
+  empty in every row is layout and is ignored (a tab before each line, two tabs
+  that line up the columns), so an intensity column with no value in any row
+  cannot be told from it: `10.02`, two tabs, `35` in every row is x and y = 35.
+  Two tabs in some rows only are a missing value, and those rows are left out.
+  Lines of words below the last row are a footer.
 - In a time-of-flight file one short row costs two points, its own and the one
   before it: the first column is a bin's edge, and without it the bin before has
   no upper edge. A row that lacks only its intensity costs one.

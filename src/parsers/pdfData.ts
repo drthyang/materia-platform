@@ -233,7 +233,10 @@ function patternOf(text: string, opts: ParsePdfOptions, leftOut: LeftOutRow[]): 
     }
     dataLines.push({ line: i + 1, text: raw });
   }
-  const table = readNumberTable(dataLines);
+  // The columns a `#L` line names, when it names r (or Q) and the ordinate.
+  const labels = labelLine?.replace(/^#\s*l\b/i, "").trim().split(/\s+/) ?? [];
+  const named = labels.some((t) => /^[rq](\(|$|\b)/i.test(t)) && labels.some((t) => /^[gsf]/i.test(t));
+  const table = readNumberTable(dataLines, named ? { labels: labels.length } : {});
   const rows = table.rows.flatMap((r) => (r.fits && r.values[0] !== undefined && r.values[1] !== undefined ? [r.values.map((v) => v ?? NaN)] : []));
 
   const header = headerParts.join("\n");

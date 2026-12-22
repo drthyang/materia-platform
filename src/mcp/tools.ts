@@ -1536,7 +1536,7 @@ export function parse_pdf_data(args: { text: string; filename?: string; signal?:
     const fgr = parseFgr(args.text);
     const signal = args.signal ?? "observed";
     const pattern = fgrToPattern(fgr, { id: "pdf", signal, ...(args.filename ? { filename: args.filename } : {}) });
-    if (pattern.points.length < 3) throw new Error("fewer than 3 usable G(r) rows");
+    if (pattern.points.length < 3) throw new Error(`fewer than 3 usable G(r) rows${leftOutNote(fgr.leftOut)}`);
     const note = signal === "difference"
       ? "PDFgui fit export: pattern carries the fit RESIDUAL Gdiff (the mPDF signal), not a total G(r)"
       : "PDFgui fit export: observed rebuilt as Gcalc + Gdiff";
@@ -1560,7 +1560,7 @@ export function parse_pdf_data(args: { text: string; filename?: string; signal?:
   const fmt = detectDataFormat({ text: args.text, filename: args.filename ?? "data.gr" });
   if (fmt.dataType !== "pdf") throw new Error(`detected ${fmt.dataType} data, not a reduced PDF — use the powder/single-crystal path`);
   const { pattern, leftOut } = readPdfData(args.text, { id: "pdf", ...(args.filename ? { filename: args.filename } : {}), ...(args.scatteringType ? { scatteringType: args.scatteringType } : {}) });
-  if (pattern.points.length < 3) throw new Error("fewer than 3 usable G(r) rows");
+  if (pattern.points.length < 3) throw new Error(`fewer than 3 usable G(r) rows${leftOutNote(leftOut)}`);
   const rMin = pattern.points[0]!.r;
   const rMax = pattern.points[pattern.points.length - 1]!.r;
   return {

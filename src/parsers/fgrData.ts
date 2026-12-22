@@ -87,29 +87,32 @@ export function parseFgr(text: string): FgrFit {
     }
     dataLines.push({ line: i + 1, text: raw });
   }
-  const table = readNumberTable(dataLines);
   const header = headerParts.join("\n");
 
   // Column indices from the #L line when present, else the canonical layout.
   let cR = 0, cG = 1, cDiff = 4;
+  let labels: number | undefined;
   if (labelLine) {
     const toks = labelLine.replace(/^#\s*l\b/i, "").trim().split(/\s+/);
     const r = toks.findIndex((t) => /^r(\(|$)/i.test(t));
     const g = toks.findIndex((t) => /^g\s*\(/i.test(t) || /^g$/i.test(t));
     const d = toks.findIndex((t) => /^gdiff/i.test(t));
-    if (r >= 0 && g >= 0) { cR = r; cG = g; cDiff = d; }
+    if (r >= 0 && g >= 0) { cR = r; cG = g; cDiff = d; labels = toks.length; }
   }
 
   const r: number[] = [];
   const gCalc: number[] = [];
   const gDiff: number[] = [];
   const gObs: number[] = [];
+  const table = readNumberTable(dataLines, labels !== undefined ? { labels } : {});
+  // A Gdiff column the labels declare, or that the table has, is asked of every row.
+  const hasDiff = cDiff >= 0 && (labels !== undefined || cDiff < table.columns);
   const leftOut: LeftOutRow[] = [];
   for (const { line, text: said, values: row, fits } of table.rows) {
     const rv = row[cR];
     const gv = row[cG];
     // The observed curve needs the residual of every point too.
-    if (!fits || rv === undefined || gv === undefined || (cDiff >= 0 && cDiff < table.columns && row[cDiff] === undefined)) {
+    if (!fits || rv === undefined || gv === undefined || (hasDiff && row[cDiff] === undefined)) {
       leftOut.push({ line, text: said });
       continue;
     }

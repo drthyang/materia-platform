@@ -39,9 +39,11 @@ whole table before it reads a line:
   whose columns are separated by semicolons or tabs.
 - **Refused, naming the line**: everything else with commas; a file where more than one
   row in ten has another number of columns; between commas, numbers cut in two (a piece
-  that starts with a zero after another number, a first column that stands still, or two
-  columns of whole numbers that can be one, `1,234`).
-- **An empty field keeps its place**, at the start of a line and between two tabs too.
+  that starts with a zero after another number, a first column that stands still, or
+  only two columns of whole numbers, which can be one: `10,5`, `1,234`).
+- **An empty field in some rows keeps its place**, at the start of a line and between two
+  tabs too: that row lacks a value. **A column that is empty in every row is layout** and
+  is ignored, as main did, unless the file's own labels count it (`#L` in PDF files).
 
 | Reader | Same error before | Now |
 | --- | --- | --- |
@@ -65,7 +67,8 @@ an empty pattern.
 
 ## Review, round 1
 
-Each case was reproduced on the first version before it was changed (⇥ is a tab).
+Each case was reproduced on the first version before it was changed (⇥ is a tab). Round 2
+replaced the first two rows and widened the row `1,234`.
 
 | Case | First version | Now |
 | --- | --- | --- |
@@ -81,18 +84,39 @@ Each case was reproduced on the first version before it was changed (⇥ is a ta
 | `1,234`, `2,345`, `3,456` | two columns | refused |
 | GSAS-II CSV with an empty calc | calculated as 0 | left out, counted |
 
+## Review, round 2
+
+Round 1 took every empty field for a missing value, so a file with a tab before each line
+lost all its rows. Each case was reproduced on round 1's version (`c62f701`) first.
+
+| Case | Round 1 | Now |
+| --- | --- | --- |
+| `⇥10.00⇥1234⇥35` in every row (powder, PDF, h k l) | every row left out | read |
+| `10.02⇥⇥35` in every row | every row left out | x, y = 35, as on main |
+| `10.02⇥⇥` in every row | every row left out | refused: one column of numbers |
+| `50.02⇥⇥35` above rows separated by spaces | y = 35, unsaid | left out, counted |
+| `10.02, 120,3` above `10.04,130,4` | refused | read |
+| `9.50, 21,812.225, 164.93` | refused | refused |
+| `10.02,100,2`, `10.02,110,3`, … (x stands still, decimal points) | refused | read |
+| `10,5`, `11,25`, `12,375` | two columns | refused |
+| PDFgui fit `1.0,0.5,0,0,` under five labels | the residual read as 0 | left out, counted |
+| GSAS-II CSV: `END`, `# end of scan` | counted as lost rows | ignored |
+
 ## Evidence
 
-- `parsers/numberTable.test.ts`: 64 tests. The first 41 were run against main's readers:
+- `parsers/numberTable.test.ts`: 71 tests. The first 41 were run against main's readers:
   31 fail, on the values in the first table; the other 10 are files main read right.
 - **Never another number.** One of the tests writes 40 random tables in every mix of six
   separators, two decimal marks and five thousands marks, and asks for the numbers
   written or an error, except where one character has two jobs. A run of 2500 tables
-  found nothing else.
-- **Files without a comma read as on main**: 6000 random files (spaces, tabs, leading
-  zeros, exponents, headers, remarks, a first column that repeats) gave main's points to
-  the last bit. Run once, not in the suite; none had uneven columns or empty fields. The
-  bundled patterns are in the suite.
+  on round 2's version found nothing else.
+- **Files that main read right read the same**: 9000 random files on round 2's version,
+  6000 with spaces or tabs (also a tab before each line, or two between the columns) and
+  3000 with commas and decimal points (half of them with a space after some commas). 8999
+  gave main's points to the last bit, none left out; one was refused, `5.02, 79,658.9`
+  beside commas with a space. Leading zeros, exponents, headers, remarks and a first
+  column that repeats were among them, uneven rows were not. Run once, not in the suite.
+  The bundled patterns are in the suite.
 - In the app (dev server, Chromium), on the first version: a file with decimal commas and
   two empty fields, and a file that is refused, which left the page as it was.
 
@@ -107,12 +131,12 @@ where no number shows it.
 - Files that loaded and are refused now: those with commas that can be read two ways;
   commas and spaces mixed between the numbers, even where the numbers came out right
   (`10.02, 1234 35`); more than one row in ten with another number of columns.
-- So are two columns of whole numbers with a bare comma between them where the second is
-  always as long (`1000,5`, `1010,6`): a space after the comma, or another separator, says
-  that there are two.
-- Rows that gave a point and do not now: a row with two tabs that only line up the
-  columns (`10.02⇥⇥1234`), or that starts with a tab or a comma; a row without σ in a file whose other rows have
-  one (it was weighed √y); a row with more or fewer columns than the table. A first line
+- So are two columns of whole numbers with a bare comma between them (`1000,5`,
+  `1010,16`): a space after the comma, or another separator, says that there are two.
+- Rows that gave a point and do not now: in a file where only some rows have them, a row
+  with two tabs in a row (`10.02⇥⇥1234`), or one that starts with a tab or a comma; a row
+  without σ in a file whose other rows have one (it was weighed √y); a row with more or
+  fewer columns than the table. A first line
   of numbers that is no data (`5 0.02 120`) was a point and is left out now.
 - Switching the unit of a stored file that is refused now leaves the page as it is and
   says why.

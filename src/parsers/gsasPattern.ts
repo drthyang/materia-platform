@@ -53,8 +53,11 @@ export function parseGsasCsvPattern(text: string, id: string, name: string): Gsa
   // A calc or bkg column with no number in any row is as good as not there.
   const filled = (column: number): boolean => column >= 0 && lines.slice(headerIdx + 1).some((l) => Number.isFinite(number(splitCsv(l)[column])));
   const [hasCalc, hasBkg] = [filled(iCalc), filled(iBkg)];
+  let lastRow = lines.length - 1;
+  while (lastRow > headerIdx && !Number.isFinite(number(splitCsv(lines[lastRow]!)[iX]))) lastRow--;
   for (let i = headerIdx + 1; i < lines.length; i++) {
-    if (lines[i]!.trim() === "") continue;
+    // Comments, and words below the last row, are no rows.
+    if (/^\s*("?[#!].*)?$/.test(lines[i]!) || (i > lastRow && /^\s*"?[a-zµ]/i.test(lines[i]!))) continue;
     const parts = splitCsv(lines[i]!);
     const x = number(parts[iX]);
     const yObs = number(parts[iObs]);
