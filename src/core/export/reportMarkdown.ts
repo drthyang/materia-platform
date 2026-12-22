@@ -15,6 +15,7 @@
  * frozen layout (reportMarkdownFrozen.ts).
  */
 
+import { OVER_MODULATION } from "@/core/magnetic/moment";
 import type { StructureModel } from "@/core/crystal/types";
 import type { RefinementParameter } from "@/core/refinement/types";
 import { formatWithEsd } from "@/core/export/cif";
@@ -205,9 +206,9 @@ function magneticMarkdown(m: ReportMagnetic, fallback: StructureModel | undefine
   ].join(" · ");
   const moments = table(
     ["Site", "x", "y", "z", "m_a", "m_b", "m_c", "|m| (µB)"],
-    momentRows(m, structure).map((r) => [`${r.site}${r.orbit > 1 ? ` (orbit ${r.orbit})` : ""}`, ...r.position.map(anchorCoordinate), ...r.components.map((c) => fixed(c, 3)), fixed(r.magnitude, 3)]),
+    momentRows(m, structure).map((r) => [`${r.site}${r.orbit > 1 ? ` (orbit ${r.orbit})` : ""}`, ...r.position.map(anchorCoordinate), ...r.components.map((c) => fixed(c, 3)), `${fixed(r.magnitude, 3)}${r.overModulation ? "*" : ""}`]),
     ["l", "r", "r", "r", "r", "r", "r", "r"],
-  );
+  ) + (momentRows(m, structure).some((r) => r.overModulation) ? `\n\n\\* |m| ${OVER_MODULATION}, over every phase.` : "");
   const params = m.params.length > 0
     ? `\n\n${table(["Moment parameter", "Value (µB)", "Status"], m.params.map((p) => [p.label, formatParameterValue(p), parameterStatus(p)]), ["l", "r", "l"])}`
     : "";

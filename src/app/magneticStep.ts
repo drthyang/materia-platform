@@ -22,7 +22,7 @@ import { buildMagneticModel, momentFitRows, type MagneticModelBuild } from "@/co
 import { propagationKParameters } from "@/core/magnetic/refinableK";
 import { fitMomentsWithRestarts, RANK_RESTARTS, type MomentFit } from "@/core/magnetic/momentRestarts";
 import { ALTERNATION_MAX_ROUNDS, ALTERNATION_SHIFT_TOLERANCE, reportedFitLabel, zeroStartSentences, type UndeterminedFamily, type ZeroStartTest } from "@/core/magnetic/momentsFit";
-import { momentCartesian } from "@/core/magnetic/moment";
+import { isOverModulation, modelAlongAxes, momentMagnitude, OVER_MODULATION } from "@/core/magnetic/moment";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { resolveTies } from "@/core/refinement/constraints";
 import { RANK_TIE_WR } from "@/core/diagnostics/thresholds";
@@ -425,8 +425,8 @@ export async function rankCandidates(run: RankRun): Promise<Record<string, RankE
         });
         const applied = applyMagneticMoments(build.magnetic, build.bindings, values);
         const magnitudes = applied.moments.map((m) => ({
-          label: `${m.siteLabel}${m.orbitIndex !== undefined && m.orbitIndex > 1 ? `#${m.orbitIndex}` : ""}`,
-          value: Math.hypot(...momentCartesian(run.structure.cell, m)),
+          label: `${m.siteLabel}${m.orbitIndex !== undefined && m.orbitIndex > 1 ? `#${m.orbitIndex}` : ""}${isOverModulation(m, applied.propagation[0], centringTranslations(run.structure.spaceGroup.operations)) ? ` (${OVER_MODULATION})` : ""}`,
+          value: momentMagnitude(run.structure.cell, m, applied.propagation[0], centringTranslations(run.structure.spaceGroup.operations)),
         }));
         // What an exact powder tie reads (THY-58): the fitted model's lines and the ions it puts a moment on.
         let tie: Pick<RankEntry, "lines" | "coverage"> = {};
@@ -1097,7 +1097,8 @@ export class MagneticStep {
     }
     next = { ...next, chosen: idx, open: new Set([...next.open, reps[idx]!.index]) };
     const build = this.view(next).build;
-    this.commitModel(next, build ? fitAmplitudesToMoments(build, model).values : undefined);
+    // The mode rows are along the crystal axes: fitted to the model's moments along them, whichever frame it gives.
+    this.commitModel(next, build ? fitAmplitudesToMoments(build, modelAlongAxes(model, at.structure.cell)).values : undefined);
   }
 
   /** Stop a ranking after the group being fitted; the groups done stay. */

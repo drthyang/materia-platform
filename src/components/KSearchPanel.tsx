@@ -413,8 +413,8 @@ export function KSearchPanel({
   // Moment entries for the 3D view (one per site — or per split orbit when the
   // magnetic group splits a site's crystallographic orbit), with amps applied.
   const momentEntries = useMemo(
-    () => (appliedMagnetic ? momentEntriesFrom(appliedMagnetic) : undefined),
-    [appliedMagnetic],
+    () => (appliedMagnetic ? momentEntriesFrom(appliedMagnetic, structure.cell) : undefined),
+    [appliedMagnetic, structure.cell],
   );
 
   // The 3D card's own download. This view is where the moments live, so it

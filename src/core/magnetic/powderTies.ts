@@ -24,9 +24,9 @@
 
 import type { StructureModel } from "@/core/crystal/types";
 import type { MagneticModel } from "@/core/magnetic/types";
-import type { Vec3 } from "@/core/math/types";
+import { momentMagnitude } from "@/core/magnetic/moment";
 import { cellVolume } from "@/core/crystal/unitCell";
-import { siteMultiplicity } from "@/core/crystal/symmetry";
+import { centringTranslations, siteMultiplicity } from "@/core/crystal/symmetry";
 import { momentAnchorPosition } from "@/core/crystal/cellExpansion";
 import { satelliteIntensities } from "@/core/magnetic/powderAverage";
 
@@ -105,8 +105,8 @@ export function momentCoverage(structure: StructureModel, magnetic: MagneticMode
   const chosen = new Set(ions);
   let total = 0;
   for (const site of structure.sites) if (chosen.has(site.label)) total += siteMultiplicity(nuclearOps, site.position);
-  const size = (v: Vec3 | undefined): number => (v ? Math.hypot(v[0], v[1], v[2]) : 0);
-  const amplitude = (m: MagneticModel["moments"][number]): number => size(m.components) + size(m.sinComponents);
+  // Judged by |m| (μ_B, over the modulation), whichever frame the moments are given in.
+  const amplitude = (m: MagneticModel["moments"][number]): number => momentMagnitude(structure.cell, m, magnetic.propagation[0], centringTranslations(structure.spaceGroup.operations));
   const largest = Math.max(0, ...magnetic.moments.filter((m) => chosen.has(m.siteLabel)).map(amplitude));
   let carrying = 0;
   if (largest > 0) {

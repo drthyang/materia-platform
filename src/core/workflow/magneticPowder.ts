@@ -28,6 +28,7 @@ import type { ProfilePeak, ProfileOptions } from "@/core/diffraction/profile";
 import type { FitRange, PowderProfile } from "@/core/workflow/powder";
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
+import { withAtomMove } from "@/core/workflow/atomMove";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { phaseBindingsFor, type PowderPhase } from "@/core/workflow/multiPhase";
 import { buildPeaks, createPeakBuilder, createTofWidthGuard, magneticDRange, modelledFitRange, placePeaks, powderPointWeights, startValues } from "@/core/workflow/powder";
@@ -144,7 +145,7 @@ function createCombinedPeakBuilder(
     let key = `${dMin}|${dMax}`;
     for (const id of magGeomIds) key += `|${values[id]}`;
     if (key !== lastKey) {
-      const appliedMag = applyMagneticMoments(magnetic, bindings, values);
+      const appliedMag = applyMagneticMoments(magnetic, bindings, values, applied.model.cell);
       unitMagIntensities = unitMagneticIntensities(applied, appliedMag, pattern, applyLorentz);
       lastKey = key;
     }
@@ -217,7 +218,7 @@ export function magneticComponentCurve(
   const resolved = resolveTies(parameters, values);
   const primaryBindings = extraPhases.length > 0 ? magneticPhaseBindings(bindings, structure.id) : bindings;
   const applied = applyParameters(structure, primaryBindings, resolved);
-  const appliedMag = applyMagneticMoments(magnetic, primaryBindings, resolved);
+  const appliedMag = applyMagneticMoments(magnetic, primaryBindings, resolved, applied.model.cell);
   const magScaleBinding = primaryBindings.find((b) => b.kind === "magneticScale");
   const magFactor = magScaleBinding ? resolved[magScaleBinding.parameterId] ?? 1 : 1;
   const magScale = applied.scale * magFactor;
@@ -296,7 +297,10 @@ export function buildMagneticPowderProblem(
     };
     return synthesizePattern(xValues, allPeaks, opts);
   };
-  return { parameters, observations, weights, calculate };
+  return {
+    parameters, observations, weights, calculate,
+    ...withAtomMove([{ structure, bindings: primary }, ...extraPhases.map((phase) => ({ structure: phase.structure, bindings: phaseBindingsFor(bindings, phase.id) }))], parameters),
+  };
 }
 
 /** Observed / nuclear / magnetic / total / difference curves for the current model. */

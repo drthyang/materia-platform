@@ -20,7 +20,8 @@
  * `fractions[m]`; R_m·h `domains[m].at`; |F_M⊥|² `fm(…).squared` (fm²).
  */
 
-import type { StructureModel } from "@/core/crystal/types";
+import type { StructureModel, UnitCell } from "@/core/crystal/types";
+import { momentAlongAxes } from "@/core/magnetic/moment";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import { momentBindingKey, type MagneticModel, type MagneticMoment } from "@/core/magnetic/types";
 import type { Vec3 } from "@/core/math/types";
@@ -45,6 +46,7 @@ export function applyMagneticMoments(
   magnetic: MagneticModel,
   bindings: readonly ParameterBinding[],
   values: Readonly<Record<string, number>>,
+  cell?: UnitCell,
 ): MagneticModel {
   const moments: MagneticMoment[] = magnetic.moments.map((m) => ({
     ...m,
@@ -65,6 +67,20 @@ export function applyMagneticMoments(
   for (const b of bindings) {
     if (b.kind !== "momentMode" || !b.targetKey) continue;
     (b.momentPart === "sin" ? drivenSin : drivenCos).add(b.targetKey);
+  }
+  // A mode row is along the crystal axes. A moment given in Cartesian components that the rows drive is taken along the axes: with the
+  // cell (the cell of the structure at these values), exactly, every part of it, so a part no row drives is the same vector; without
+  // one, where the rows drive every part it has, it is rebuilt along the axes and said so; otherwise it cannot be read, and is refused.
+  for (const key of new Set([...drivenCos, ...drivenSin])) {
+    const m = byKey.get(key);
+    if (!m || m.frame !== "cartesian") continue;
+    if (cell) {
+      Object.assign(m, { frame: "crystallographic" }, momentAlongAxes(cell, m));
+      continue;
+    }
+    const kept = !drivenCos.has(key) ? m.components : !drivenSin.has(key) ? m.sinComponents : undefined;
+    if (kept?.some((c) => c !== 0)) throw new Error(`The moment of ${key} is in Cartesian components, and the magnetic modes, along the crystal axes, drive only part of it: give the moments along the crystal axes.`);
+    (m as { frame: MagneticMoment["frame"] }).frame = "crystallographic";
   }
   for (const key of drivenCos) {
     const m = byKey.get(key);
@@ -122,7 +138,7 @@ function magneticParts(magnetic: MagneticModel, dataset: SingleCrystalDataset, b
   const ownScale = bindings.filter((b) => b.kind === "magneticScale").map((b) => b.parameterId);
   return ({ nuclear, applied, values, batch, domains: fractions }) => {
     // The magnetic atoms where, and as large, as the nuclear part has them.
-    const fm = magneticStructureFactorEvaluator(applied.model, applyMagneticMoments(magnetic, bindings, values));
+    const fm = magneticStructureFactorEvaluator(applied.model, applyMagneticMoments(magnetic, bindings, values, applied.model.cell));
     const scale = ownScale.some((id) => values[id] !== undefined) ? applied.magneticScale : applied.scale;
     const iM = new Float64Array(hkl.length);
     domains.forEach(({ at, has }, m) => {

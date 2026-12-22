@@ -9,6 +9,7 @@ release fixes bugs.
 
 ### Added
 
+- **A warning when a refinement cycle moves an atom far.** After each accepted cycle the largest displacement of any atom is read (Cartesian, lattice translations removed, in the cell after the cycle; positions, mode amplitudes and riding groups all count). A cycle over 0.5 Å puts one line on the page's Result, in the Agent's refine output, in assess_refinement and in the reports: the atom, its displacement, the cycle. No step, status or number of a fit changes (THY-128).
 - **Classic GSAS `.prm` time-of-flight files read as GSAS-II reads them.**
   Every bank, chosen as an `.instprm`'s; the profile of functions 1, 3, 4 and 5
   held and evaluated with GSAS-II's function; the bank's 2θ and flight path;
@@ -464,6 +465,18 @@ release fixes bugs.
   - Fits of a few counts per point still read low (docs/LIMITATIONS.md, "Low
     counts").
 
+- **A moment given in Cartesian components is shown, reported and fitted as the
+  same vector as along the crystal axes.** On a hexagonal or monoclinic cell, a model
+  whose moments are in Cartesian components (a project written by hand or by an MCP
+  client; the app builds none) had its numbers read as along a, b, c: in the 3D views
+  of the powder and magnetic pages, the report's moment table and |m| (2.08 µB for
+  2.33 in an invented monoclinic crystal), the |m| range, the canonical sign, the
+  Agent's moment list and the mCIF's rounding; the magnetic group's mode rows were
+  written into it under the Cartesian label, so its intensities were wrong too.
+  `interpret_structure` took the norm of the numbers for |m| on any oblique cell,
+  along the axes too: the bundled Mn₃Ga example read 3.96 µB, which is now 2.83, as
+  the report and GSAS-II give it. A model along the axes is otherwise unchanged,
+  byte for byte.
 - **A FullProf `.int` file that lists F is read as F²**, not taken for F². With
   `Itypdata` = 1 on line 3 the file holds F and σ(F): F² is its square and
   σ(F²) = 2|F|σ(F), at least 2σ(F)² (MATERIA's own rule for a weak F), and the page,

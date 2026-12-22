@@ -49,6 +49,7 @@ import type { MpdfSpin, SpinPair } from "@/core/magnetic/mpdf";
 import { applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
+import { withAtomMove } from "@/core/workflow/atomMove";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { expandStructureAtoms } from "@/core/diffraction/structureFactor";
 import { pairSourceFor } from "@/core/pdf/pairEnumerator";
@@ -268,7 +269,7 @@ export function buildMpdfProblem(
     for (const id of momentIds) fieldKey += `|${resolved[id]}`;
     for (const id of occupancyIds) fieldKey += `|${resolved[id]}`;
     if (fieldKey !== lastFieldKey) {
-      const appliedMag = applyMagneticMoments(magnetic, bindings, resolved);
+      const appliedMag = applyMagneticMoments(magnetic, bindings, resolved, applied.model.cell);
       cachedField = buildSpinField(applied.model, appliedMag);
       lastFieldKey = fieldKey;
     }
@@ -363,7 +364,7 @@ export function buildMpdfProblem(
     return out;
   };
 
-  return { parameters, observations, weights, dataLength: rValues.length, calculate };
+  return { parameters, observations, weights, dataLength: rValues.length, calculate, ...withAtomMove([{ structure, bindings }], parameters) };
 }
 
 /** Obs / nuclear / magnetic / total / difference G(r) curves for the current

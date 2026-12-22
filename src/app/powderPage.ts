@@ -11,6 +11,8 @@
  */
 
 import { tofAbscissaeOf } from "@/parsers/tofBins";
+import { modelAlongAxes } from "@/core/magnetic/moment";
+import { momentEntriesFrom, type MomentEntry } from "@/core/crystal/cellExpansion";
 import type { StructureModel } from "@/core/crystal/types";
 import type { ParameterBinding, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { isMagneticModelParameterKind, isMomentParameterKind } from "@/core/refinement/types";
@@ -19,7 +21,7 @@ import { buildMagneticPowderProblem, magneticComponentCurve } from "@/core/workf
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { multiPhaseCurves } from "@/core/workflow/multiPhase";
 import { applyParameters } from "@/core/workflow/apply";
-import { isUserTie, withCurrentTies, withEqualTies, type EqualTieUpdate, withoutMovedEsds, patchedRow, withoutTiedEsds } from "@/core/refinement/constraints";
+import { isUserTie, resolveTies, withCurrentTies, withEqualTies, type EqualTieUpdate, withoutMovedEsds, patchedRow, withoutTiedEsds } from "@/core/refinement/constraints";
 import { activeZeroAdpFixes, withFixRecorded, withZeroAdpProposal, zeroAdpFix, zeroAdpProposals, type ZeroAdpFix, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
 import type { PeakShape } from "@/core/diffraction/profile";
 import { evaluateBackground, interpAnchors, type BackgroundType } from "@/core/diffraction/background";
@@ -621,7 +623,9 @@ export interface MagneticRows {
  * combination of the allowed modes (the model then stays on show without rows,
  * as before).
  */
-export function fileMomentRows(structure: StructureModel, magnetic: MagneticModel): MagneticRows | null {
+export function fileMomentRows(structure: StructureModel, given: MagneticModel): MagneticRows | null {
+  // The mode rows are along the crystal axes: a file's moments in Cartesian components are taken along them too (the same vectors).
+  const magnetic = modelAlongAxes(given, structure.cell);
   if (!magnetic.operations || magnetic.moments.length === 0) return null;
   const k = magnetic.propagation[0] ?? [0, 0, 0];
   const ions = [...new Set(magnetic.moments.map((m) => m.siteLabel))].filter((l) => structure.sites.some((site) => site.label === l));
@@ -840,6 +844,27 @@ export function restraintRequest(s: Session): { restraints?: ReturnType<typeof p
 const phaseListOf = (s: Session): { structure: StructureModel; id: string }[] => s.extraPhases.map((st) => ({ structure: st, id: st.id }));
 
 /** Every phase with the current parameter values applied, a tied row's as its tie gives it, primary first; each phase's bindings routed by phase. */
+/**
+ * The applied magnetic model at the session's current row values (moments and k): what the satellite ticks, the 3D arrows and the
+ * mCIF show between refinements. A moment in Cartesian components that the mode rows drive is taken along the axes of the cell at
+ * these values, the cell drawn. The model as it is when a tie cannot be resolved (the refinement reports that).
+ */
+export function liveMagneticOf(s: Session): MagneticModel | null {
+  const mag = s.magnetic;
+  if (!mag) return null;
+  const values: Record<string, number> = Object.fromEntries(s.powderParams.map((p) => [p.id, p.value]));
+  try {
+    return applyMagneticMoments(mag, s.powderBindings, resolveTies(s.powderParams, values), refinedPhasesOf(s)[0]!.cell);
+  } catch {
+    return mag;
+  }
+}
+
+/** The 3D view's moment arrows: along the axes of the cell it draws, the refined one. */
+export function powderMomentEntries(live: MagneticModel, refined: StructureModel): MomentEntry[] {
+  return momentEntriesFrom(live, refined.cell);
+}
+
 export function refinedPhasesOf(s: Session): StructureModel[] {
   const values: Record<string, number> = {};
   for (const p of withCurrentTies(s.powderParams)) values[p.id] = p.value;
@@ -1020,7 +1045,7 @@ export function powderFit(client: PowderCompute, page: PowderPageModel, options:
 export function withFitResult(s: Session, result: RefinementResult): Session {
   const powderParams = s.powderParams.map((p) => ({ ...p, value: result.parameters[p.id] ?? p.value }));
   return magneticApplied(s)
-    ? { ...s, magnetic: applyMagneticMoments(s.magnetic!, s.powderBindings, result.parameters), powderParams }
+    ? { ...s, magnetic: applyMagneticMoments(s.magnetic!, s.powderBindings, result.parameters, refinedPhasesOf({ ...s, powderParams })[0]!.cell), powderParams }
     : { ...s, powderParams };
 }
 
