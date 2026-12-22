@@ -1,9 +1,27 @@
 # Plan: split the constant-wavelength X, Y into instrument and sample terms
 
-> **Status: design note. Nothing here is built. Every numbered QUESTION is a
-> choice for the owner; my recommendation is given with it and all of them are
-> collected in [section 13](#13-the-questions-collected).** Linear: no issue
-> yet.
+> **Status: design note, every question decided by the owner on 2026-12-22
+> (below). Nothing here is built.** Each numbered QUESTION keeps its options
+> and the recommendation; the owner chose the recommended option in all
+> sixteen. Linear: no issue yet.
+>
+> **The owner's decisions (2026-12-22), one by one:**
+> Q1 (a) add the Z row. Q2 (a) isotropic first; uniaxial and Stephens keep
+> today's functions on the sample's side. Q3 (a) the CW microstrain row holds
+> GSAS-II's CW Mustrain. Q4 (b) the size row holds 1/D in µm⁻¹, 0 = none.
+> Q5 (a) the size readout is GSAS-II's Size (K = 1, FWHM) in µm. Q6 (a)
+> migrate by splitting at the file's values, B where A cannot split, with a
+> note and a way back. Q7 (a) the CW sample rows start at none. Q8 (a) the
+> profile stage frees U, V, W, the asymmetry, the zero and the sample rows;
+> instrument X, Y, Z held. Q9 (a) sample rows bounded at 0. Q10 (a) an old
+> shared X, Y becomes per-phase rows of the same value, phases 2 and up tied
+> to phase 1. Q11 (a) the time-of-flight sample rows per phase are not in
+> this plan. Q12 (a) the new rows join the method's instrument group. Q13 (a)
+> fix today's CW GSAS-II bundle now, in its own pull request, after
+> confirming the defect in GSAS-II. Q14 (a) FullProf keeps totals (Res = 0)
+> until a check against the owner's FullProf run. Q15 (a) fix the FullProf CW
+> `.irf` reader now, in its own pull request. Q16 (a) the split joins the
+> single version-3 bump (three dark cores, one `format-v3` branch).
 >
 > The owner's decision (2026-11-28) on the architecture review's question
 > about `profileX` / `profileY`: **"(c) Split, like GSAS-II"**. The closed pull
