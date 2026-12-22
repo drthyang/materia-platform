@@ -12,9 +12,11 @@
  *  - **No comma**: tabs or spaces separate them.
  *  - **Commas and nothing else between the numbers**: commas separate them.
  *  - **Commas inside numbers**, the columns separated by `;`, tabs or spaces:
- *    decimal commas, where the file shows it without doubt. Every number has
- *    exactly one, no number has a decimal point, and at least one cannot be a
- *    thousands separator ("10,02", "0,125"). (An h k l list's indices need none.)
+ *    decimal commas, where the file shows it without doubt. No number has more
+ *    than one or a decimal point, and at least one cannot be a thousands
+ *    separator ("10,02", "0,125"). Where only spaces separate the columns every
+ *    number needs its comma too (an h k l list's indices do not): with `;` or a
+ *    tab, whole counts may stand beside them (`10,02;1234;35`).
  *  - **Anything else is refused**, with the line: a file is not read by a guess.
  *
  * A field is a number or it is not there: an empty field is never skipped
@@ -109,7 +111,7 @@ interface Line { readonly line: number; readonly raw: string; readonly text: str
 
 const refuse = (l: Line, why: string): never => { throw new Error(`Line ${l.line} (“${short(l.text)}”): ${why}`); };
 
-const COMMA_RULE = "A decimal comma is read only where every number has one and a semicolon, a tab or spaces stand between the columns. Save the file with decimal points and load it again.";
+const COMMA_RULE = "Decimal commas are read where semicolons or tabs separate the columns, or spaces if every number has a comma. Save the file so, or with decimal points, and load it again.";
 
 /**
  * Tab-separated rows. Two tabs in a row are an empty field, except where they
@@ -138,18 +140,18 @@ function markedFields(lines: readonly Line[], separator: "," | ";"): string[][] 
   return rows.map((r) => r.slice(first, last));
 }
 
-/** Refuse a table whose numbers carry commas that need not be decimal commas. */
-function checkDecimalCommas(lines: readonly Line[], fields: readonly (readonly string[])[], whole: number): void {
+/** Refuse a table whose numbers carry commas that need not be decimal commas. `everyNumber`: each number needs one, but for the first `whole` columns. */
+function checkDecimalCommas(lines: readonly Line[], fields: readonly (readonly string[])[], everyNumber: boolean, whole: number): void {
   let sure = false;
   fields.forEach((row, i) => row.forEach((f, c) => {
     if (!/\d/.test(f)) return;
     const commas = f.split(",").length - 1;
     if (commas > 1) refuse(lines[i]!, `“${f}” has more than one comma, so its commas are thousands separators or column separators. ${COMMA_RULE}`);
     if (f.includes(".")) refuse(lines[i]!, `the file has both decimal points and commas inside its columns. ${COMMA_RULE}`);
-    if (commas === 0 && c >= whole) refuse(lines[i]!, `“${f}” has no comma and other numbers of the file have one, so a comma can be a decimal comma, a thousands separator or a column separator. ${COMMA_RULE}`);
+    if (everyNumber && commas === 0 && c >= whole) refuse(lines[i]!, `“${f}” has no comma and other numbers of the file have one, so a comma can be a decimal comma, a thousands separator or a column separator. ${COMMA_RULE}`);
     if (commas === 1 && !THOUSANDS.test(f)) sure = true;
   }));
-  if (!sure) refuse(lines.find((l) => l.text.includes(","))!, `every number with a comma has three digits after it, so the comma can be a thousands separator as well as a decimal comma. ${COMMA_RULE}`);
+  if (!sure) refuse(lines.find((l) => l.text.includes(","))!, `every comma has three digits after it, so it can be a thousands separator as well as a decimal comma. ${COMMA_RULE}`);
 }
 
 /** Refuse columns that look like the pieces of one number, cut at its decimal comma or its thousands separator. */
@@ -212,10 +214,11 @@ export function readNumberTable(source: readonly { readonly line: number; readon
       }
       const tabbed = lines.every((l) => l.raw.includes("\t")) && lines.every((l) => l.raw.split("\t").every((f) => !/\S\s+\S/.test(f)));
       fields = tabbed ? tabFields(lines) : lines.map((l) => beforeWords(l.text.split(/\s+/)));
+      if (tabbed) separator = "\t";
       decimalComma = commas;
     }
   }
-  if (decimalComma) checkDecimalCommas(lines, fields, whole);
+  if (decimalComma) checkDecimalCommas(lines, fields, separator === " ", whole);
   else checkPieces(lines, fields, separator, whole);
 
   const columns = mode(fields.map((f) => f.length));

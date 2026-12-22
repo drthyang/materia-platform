@@ -688,9 +688,9 @@ release fixes bugs.
   comma was a column separator even beside spaces, and an empty field was
   skipped: `10,02 1234 35` was read as x = 10, y = 2, σ = 1234, and `10.02,,35`
   as an intensity of 35.
-  - Decimal commas are read where every number has one and a semicolon, a tab or
-    spaces separate the columns. A file that can be read two ways is refused, and
-    the message names the line.
+  - Decimal commas are read where semicolons or tabs separate the columns
+    (`10,02;1234;35`), or spaces if every number has a comma. A file that can be
+    read two ways is refused, and the message names the line.
   - Rows without a number they need are left out and counted, on the page (in
     the notice bar) and in MCP (`summary.rowsLeftOut`, or `dropped` and
     `problems` for an h k l list). They vanished before. In time-of-flight files

@@ -11,6 +11,7 @@ dropped what it could not read. Nothing on the page or in MCP said so.
 | --- | --- | --- |
 | `10,02 1234,5 35,1` | x = 10, y = 2, σ = 1234 | 10.02, 1234.5, 35.1 |
 | `10,02;1234,5;35,1` | not read | 10.02, 1234.5, 35.1 |
+| `10,02;1234;35` | not read | 10.02, 1234, 35 |
 | `10,02 1234 35` | x = 10, y = 2, σ = 1234 | refused, with the line |
 | `10.04 1,234 35` | y = 1, σ = 234 | refused, with the line |
 | `10.02,,35` | y = 35 | left out, counted |
@@ -28,9 +29,12 @@ whole table before it reads a line:
 
 - **Separator**: `;` anywhere; else commas, where nothing else stands between the
   numbers; else tabs or spaces.
-- **Decimal comma**: only where a semicolon, a tab or spaces separate the columns, every
-  number has exactly one comma, none has a decimal point, and one of them at least
-  cannot be a thousands separator ("10,02"). The indices of an h k l list need none.
+- **Decimal comma**: only where a semicolon, a tab or spaces separate the columns, no
+  number has two commas or a decimal point, and one of them at least cannot be a
+  thousands separator ("10,02"). Where only spaces separate the columns, every number
+  needs its comma too (the indices of an h k l list do not). Whole counts beside a decimal
+  comma, `10,02;1234;35`, are read with semicolons and tabs: the owner's decision of
+  2026-12-22.
 - **Refused, naming the line**: everything else with commas; a file where more than one
   row in ten has another number of columns; numbers cut in two (a piece that starts with
   a zero after another number, or a first column that stands still).
@@ -58,7 +62,7 @@ an empty pattern.
 
 ## Evidence
 
-- `parsers/numberTable.test.ts`: 49 tests. The first 41 were run against main's readers:
+- `parsers/numberTable.test.ts`: 51 tests. The first 41 were run against main's readers:
   31 fail, on the values in the table above; the other 10 are files main read right.
 - **Never another number.** One of the tests writes 40 random tables in every mix of six
   separators, two decimal marks and five thousands marks, and asks for the numbers
@@ -90,9 +94,6 @@ wrong otherwise (docs/LIMITATIONS.md).
 
 ## Not done
 
-- **Whole counts beside a decimal comma** (`10,02;1234;35`) are refused, as the task asks:
-  a comma in every number. With a semicolon or a tab there is no doubt what the comma is.
-  A question for the owner.
 - **ILL files**: a token that is not a number is skipped, which shifts every later pair of
   flag and count (`illPowder.ts`). Not seen in a real file.
 - **GSAS histograms and GSAS-II reflection lists** drop rows they cannot read, uncounted.

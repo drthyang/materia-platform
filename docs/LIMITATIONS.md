@@ -805,11 +805,11 @@ Conventions are pinned in
   ILL powder files, and GSAS standard histograms (`.gsa`, `.gss`, `.fxye`).
 - Columns of text (powder x y [σ], a reduced PDF, a plain h k l I [σ] list) may
   be separated by spaces, tabs, semicolons or commas. A **decimal comma** is
-  read only where the file shows it without doubt: a semicolon, a tab or spaces
-  between the columns, and a comma in every number (the indices of an h k l
-  list need none). `10,02;1234;35`, with whole counts beside a decimal comma,
-  is refused, as is every file that can be read two ways; the message names the
-  line. No thousands separator is read.
+  read only where the file shows it without doubt: semicolons or tabs between
+  the columns, or spaces if every number has a comma (the indices of an h k l
+  list need none). So `10,02;1234;35` is read and `10,02 1234 35` is refused, as
+  is every file that can be read two ways; the message names the line. No
+  thousands separator is read.
 - A row with a field empty, missing or not a number is left out, and the page
   and MCP say how many and in which lines. So is a row without σ in a file
   whose other rows give one, and a row with another number of columns than the

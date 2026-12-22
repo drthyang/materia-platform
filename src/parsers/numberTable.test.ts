@@ -46,6 +46,12 @@ describe("the separator and the decimal comma", () => {
     expect(rows("10.02,1234,\n10.04,1300,\n10.06,1250,")).toEqual([[10.02, 1234], [10.04, 1300], [10.06, 1250]]);
   });
 
+  it.each([[";"], ["\t"]])("whole counts beside a decimal comma, separated by “%s”", (s) => {
+    const text = ["10,02 1234 35", "10,04 0 1", "10,06 950 31"].join("\n").replaceAll(" ", s);
+    expect(rows(text)).toEqual([[10.02, 1234, 35], [10.04, 0, 1], [10.06, 950, 31]]);
+    expect(lost(text)).toEqual([]);
+  });
+
   it("whole numbers separated by commas are columns", () => {
     expect(rows("10,1234,35\n11,1300,36\n12,0,1")).toEqual([[10, 1234, 35], [11, 1300, 36], [12, 0, 1]]);
   });
@@ -54,9 +60,9 @@ describe("the separator and the decimal comma", () => {
 describe("a file that can be read two ways is refused, with the line", () => {
   it.each([
     ["decimal commas in one column only, spaces", "10,02 1234 35\n10,04 1300 36", /^Line 1 \(“10,02 1234 35”\): “1234” has no comma/],
-    ["decimal commas in one column only, semicolons", "10,02;1234;35\n10,04;1300;36", /^Line 1 .*“1234” has no comma/],
     ["one number in the file without a comma", "10,02 1234,5\n10,04 1300\n10,06 1250,2", /^Line 2 .*“1300” has no comma/],
     ["thousands separators beside decimal points", "10.02 950 31\n10.04 1,234 35\n10.06 1,300 36", /^Line 1 .*decimal points and commas/],
+    ["thousands separators and whole numbers, semicolons", "10;1,234;35\n11;950;31\n12;1,300;36", /^Line 1 .*three digits after it/],
     ["thousands separators alone", "10,020 1,234\n10,040 1,300\n10,060 1,250", /^Line 1 .*three digits after it/],
     ["two commas in a number", "10,5 1,234,567 3,2\n10,6 1,300,000 3,2", /^Line 1 .*“1,234,567” has more than one comma/],
     ["thousands separators in a CSV file", "10.02,950,31\n10.04,1,234,35\n10.06,1,300,36\n10.08,900,30\n10.10,910,30", /^Line 2 .*has 4 columns where most lines have 3/],
