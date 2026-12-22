@@ -169,18 +169,24 @@ export function merohedralTwinLaws(rows: readonly TwinLawRow[], cell: UnitCell, 
     let sum = 0;
     let pairs = 0;
     let across = 0;
+    const partnerOf = (indices: string): string => canonicalKey(laueKeyRotations, ...apply(law as unknown as M, ...(indices.split(",").map(Number) as [number, number, number])));
+    // Each pair (h, R·h) once. For a law of order 2, R·(R·h) is h again: the pair is met from both ends and taken from the lesser. For a
+    // law of higher order (a three-, four- or six-fold), R·(R·h) is another reflection: the pair is met from h alone, and taken there.
+    // `suffix` is the batch's part of the keys, compared as the keys are (a law of order 2 takes each pair from the same end as before).
+    const once = (indices: string, partner: string, suffix = ""): boolean => partner + suffix > indices + suffix || (partner + suffix < indices + suffix && partnerOf(partner) !== indices);
     for (const [indices, batches] of strongBatches) {
-      const partner = canonicalKey(laueKeyRotations, ...apply(law as unknown as M, ...(indices.split(",").map(Number) as [number, number, number])));
-      if (partner <= indices) continue;
+      const partner = partnerOf(indices);
+      if (!once(indices, partner)) continue;
       const theirs = strongBatches.get(partner);
       if (theirs && ![...batches].some((b) => theirs.has(b))) across++;
     }
     for (const [key, i1] of strong) {
       const [indices, batch] = key.split("|") as [string, string | undefined];
       const [h, k, l] = indices.split(",").map(Number) as [number, number, number];
-      const partner = canonicalKey(laueKeyRotations, ...apply(law as unknown as M, h, k, l)) + (batch !== undefined ? `|${batch}` : "");
-      // Each pair once; a reflection the law maps onto its own equivalent carries no test.
-      if (partner <= key) continue;
+      const partnerIndices = canonicalKey(laueKeyRotations, ...apply(law as unknown as M, h, k, l));
+      const partner = partnerIndices + (batch !== undefined ? `|${batch}` : "");
+      // Each pair once (above); a reflection the law maps onto its own equivalent carries no test.
+      if (!once(indices, partnerIndices, batch !== undefined ? `|${batch}` : "")) continue;
       const i2 = strong.get(partner);
       if (i2 === undefined || !(i1 + i2 > 0)) continue;
       sum += Math.abs(i1 - i2) / (i1 + i2);
