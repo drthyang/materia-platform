@@ -229,7 +229,7 @@ describe("pull request 299, Codex's check of the last touch", () => {
     expect(back.find((p) => p.id === "prop_k2")!.expression).toBeUndefined();
   });
 
-  it("2: \\"unchanged\\" only where every row the tie names is unchanged", () => {
+  it("2: 'unchanged' only where every row the tie names is unchanged", () => {
     const lead: RefinementParameter = { id: "lead", label: "lead", kind: "scale", value: 0.1, initialValue: 0.1, fixed: false };
     const k2: RefinementParameter = { id: "prop_k2", label: "k2 (r.l.u.)", kind: "propagationK", value: 0.3503, initialValue: 0.25, fixed: true, expression: "= sum(prop_k1,lead)" };
     const off = savedKOffModel(m.magnetic, [...m.params, k1, lead, k2], bindings)!;

@@ -88,6 +88,14 @@ k₂ follows k₁'s ¼), says "the row it followed is unchanged" only where true
 component when there are several: "Restore and hold k₁ = ¼, k₂ = ¼" (one component keeps the
 owner's "Restore and hold ¼"). Both fail at `6d939c8f`.
 
+## Codex's check of the last touch (2026-12-22)
+
+Restore keeps a tie on a k row only where, after Restore, it gives that component's restored
+fraction ("= prop_k1" with k₁ restored to ¼); otherwise it removes it and says so ("= 2*prop_k1"
+would make k₂ ½: "… Restore removes the tie on k₂, which would not give the restored fraction.").
+"The row it followed is unchanged" is said only where every row the tie names is unchanged ("=
+sum(prop_k1, lead)" is not). Both fail at `5a87507b`.
+
 ## What changes for users
 
 A magnetic powder refinement with a commensurate k no longer moves k; "Refine k" is not offered
