@@ -12,7 +12,7 @@ import { handoff } from "@/app/magneticStep";
 import { parseProject } from "@/core/project/io";
 import { projectFileFor } from "@/app/projectIo";
 import { liveStateOf, pageView, reportInputOf, singleCrystalPage, withLoadedStructure, withMagneticModel, withMerged, withOmitted, workspaceOf, type SingleCrystalPageModel } from "@/app/singleCrystalPage";
-import { equivalenceKey, equivalentsView, failedMeasurements, fileIndices, matchFile, mateTakenText, omitPlan, SATELLITE_EQUIVALENTS_READING, SATELLITE_NOT_IN_DATA, SATELLITE_OUT_OF_FIT } from "@/agent/scTools";
+import { SC_PLANS, equivalenceKey, equivalentsView, failedMeasurements, fileIndices, matchFile, mateTakenText, omitPlan, SATELLITE_EQUIVALENTS_READING, SATELLITE_NOT_IN_DATA, SATELLITE_OUT_OF_FIT } from "@/agent/scTools";
 import { laueRotations } from "@/core/diffraction/merge";
 import { liveTool } from "@/agent/tools";
 import { satellitesKeptText } from "@/core/diffraction/satellites";
@@ -161,5 +161,36 @@ describe("pull request 298, fix round 2", () => {
     expect(liveTool("reflection_equivalents")!.description).toContain("typed H that the file does not hold is taken as −H, and the answer says so");
     expect(liveTool("reflection_equivalents")!.description).toContain("with only one other measurement, a disagreement does not say which of the two failed");
     expect(liveTool("omit_reflections")!.description).toContain("or to its Friedel mate −H where the file holds no H, which the answer says");
+  });
+});
+
+describe("pull request 298, re-checks of round 2", () => {
+  const m = withModel(singleCrystalPage(structure, DATA));
+  const s = liveStateOf(m, { busy: false });
+  const MATE = { h: -1, k: -0.5, l: -1 };
+
+  it("1: restore of H where only −H is omitted is refused as not omitted (H is in the file)", () => {
+    const omitted = omitPlan(s, { omit: [MATE] }).next;
+    expect(() => omitPlan({ ...s, omitted }, { restore: [SAT] })).toThrow("1 0.5 1 is not omitted — omitted: -1 -0.5 -1");
+  });
+
+  it("1: keep of H where only −H failed is refused as not on the failed list, not taken as −H", () => {
+    // −H failed (Fo²/Fc² 0.001 in batch 1, H on Fc² in batches 1 and 2); H is not a failed measurement.
+    const rows: SingleCrystalReflection[] = [...hkl.map(([h, k, l]) => ({ h, k, l, iObs: 1, sigma: 1, batch: 1 })), ...hkl.map(([h, k, l]) => ({ h, k: k + 0.5, l, iObs: 1, sigma: 1, batch: 1 }))];
+    const fc = pageView(withModel(singleCrystalPage(structure, set(rows)))).comparison.rows.map((r) => r.fcSq);
+    const exact = rows.map((r, i) => ({ ...r, iObs: fc[i]!, sigma: 0.05 * fc[i]! + 0.01 }));
+    const at = exact.findIndex((r) => r.h === -1 && r.k === -0.5 && r.l === -1);
+    const own = exact.findIndex((r) => r.h === 1 && r.k === 0.5 && r.l === 1);
+    const data = set([...exact.map((r, i) => (i === at ? { ...r, iObs: 0.001 * fc[at]! } : r)), { ...exact[own]!, batch: 2 }]);
+    const t = liveStateOf(withModel(singleCrystalPage(structure, data)), { busy: false });
+    expect(failedMeasurements(t).map((r) => `${r.h} ${r.k} ${r.l}`)).toContain("-1 -0.5 -1");
+    const keep = (SC_PLANS as unknown as Record<string, (input: unknown, s: unknown, port: unknown) => unknown>).keep_reflections!;
+    expect(() => keep({ reflections: [SAT], reason: "the user's" }, t, null)).toThrow("1 0.5 1 is not on the failed list");
+  });
+
+  it("1: omit with a batch that holds only −H, H being in another batch, is refused naming H's batch", () => {
+    const rows = DATA.reflections.map((r) => ({ ...r, batch: r.h === -1 && r.k === -0.5 && r.l === -1 ? 2 : 1 }));
+    const t = liveStateOf(withModel(singleCrystalPage(structure, set(rows))), { busy: false });
+    expect(() => omitPlan(t, { omit: [{ ...SAT, batch: 2 }] })).toThrow("no measurement 1 0.5 1 in batch 2 in the data (it was measured in batch 1)");
   });
 });

@@ -21,7 +21,7 @@ named: not looked at against its equivalents, not left out, not kept.
   file has no such satellite, nor its Friedel mate (…)".
 - **The descriptions** (model-visible), word for word as they now stand:
   - `reflection_equivalents`: "Single-crystal page only. Whole indices: every measurement of the reflection and of its symmetry equivalents (the Laue class): its batch (run, orientation) and wavelength when the file gives them, Fo² with σ, Fc², (Fo² − Fc²)/σ and the extinction factor y, and how far each lies from the equivalents' median (robust to the one that failed). Before leaving a reflection out, this tells a measurement that failed (one far from its equivalents, which agree with Fc²) from a misfit of the model (all of them off the same way). A satellite, at its indices in the nuclear cell as the file writes them (h + k: 1 0 0.3333; typed to fewer decimals, the nearest of the file's within 0.001): its equivalents are itself and its Friedel mate −H alone (typed H that the file does not hold is taken as −H, and the answer says so); each measurement with Fo² and σ, under a magnetic model with Fc², its distance from Fc² and, where both are measured, from the other (with only one other measurement, a disagreement does not say which of the two failed); its nuclear-class relatives in the data listed apart as related, not equivalent, and not compared (the magnetic structure need not keep that symmetry). Without a magnetic model a satellite in the data is said to be out of the fit."
-  - `omit_reflections`: "… by their indices (whole, or a satellite at its indices in the nuclear cell, as the file writes them (h + k: 1 0 0.3333): typed to fewer decimals, the nearest of the file's within 0.001, in the batch given first; a satellite is matched only to itself, or to its Friedel mate −H where the file holds no H, which the answer says) and batch, as SHELXL's OMIT h k l: for a measurement that failed (a detector edge or gap, a shadow) and batch, as SHELXL's OMIT h k l: …"; its
+  - `omit_reflections`: "… by their indices (whole, or a satellite at its indices in the nuclear cell, as the file writes them (h + k: 1 0 0.3333): typed to fewer decimals, the nearest of the file's within 0.001, in the batch given first; a satellite is matched only to itself, or to its Friedel mate −H where the file holds no H, which the answer says) and batch, as SHELXL's OMIT h k l: …"; its
     `omit`: "Measurements to leave out, by the file's own indices (a satellite's as the file
     writes them)".
   - `keep_reflections`' `reflections`: "The failed measurements to keep, by the indices
@@ -57,11 +57,11 @@ the omitted satellite kept after the model went. `agent/satelliteRound1.test.ts`
 | 6 | A satellite omitted under a model goes when the model goes (as omissions go when the merge or the data change): no "omitted by hand" for it. `merge.ts`'s `canonicalKey`, which compares exact strings, no longer meets a satellite in these tools (they key a satellite by its Friedel pair, `equivalenceKey`); merging satellites by the nuclear class does not arise (under a model they stay as measured, without one they are not fitted) |
 | 7 | The owner's decision: a typed satellite matches only itself and its Friedel mate −H; `assess_refinement` compares a satellite only with its Friedel mate (its other batches' measurements of itself too); `reflection_equivalents` lists the nuclear-class relatives as `relatedNotEquivalent`, not compared. Whole-index reflections as before. On the round's crystal, (1, ½, 1)'s pair and its relatives (−1, ½, −1), (1, −½, 1) are told apart |
 
-`reflection_equivalents`' description now, word for word:
+`reflection_equivalents`' description at fix round 1, word for word (as it stands now: "What changed" above):
 
 > Single-crystal page only. Whole indices: every measurement of the reflection and of its symmetry equivalents (the Laue class): its batch (run, orientation) and wavelength when the file gives them, Fo² with σ, Fc², (Fo² − Fc²)/σ and the extinction factor y, and how far each lies from the equivalents' median (robust to the one that failed). Before leaving a reflection out, this tells a measurement that failed (one far from its equivalents, which agree with Fc²) from a misfit of the model (all of them off the same way). A satellite, at its indices in the nuclear cell as the file writes them (h + k: 1 0 0.3333; typed to fewer decimals, the nearest of the file's within 0.001): its equivalents are itself and its Friedel mate −H alone; each measurement with Fo² and σ, under a magnetic model with Fc², its distance from Fc² and, where both are measured, from the other; its nuclear-class relatives in the data listed apart as related, not equivalent, and not compared (the magnetic structure need not keep that symmetry). Without a magnetic model a satellite in the data is said to be out of the fit.
 
-`omit_reflections`: "(whole, or a satellite at its indices in the nuclear cell, as the file writes
+`omit_reflections` at fix round 1: "(whole, or a satellite at its indices in the nuclear cell, as the file writes
 them (h + k: 1 0 0.3333): typed to fewer decimals, the nearest of the file's within 0.001, in the
 batch given first; a satellite is matched only to itself or its Friedel mate −H)".
 
@@ -81,6 +81,15 @@ words. `agent/satelliteRound1.test.ts`, "pull request 298, fix round 2":
 | 2 | Loading another structure lets the satellites' omissions go with the model, as removing the model does |
 | 3 | A satellite kept as measured under a merged fit is compared with its Friedel mate as unmerged: H at Fo²/Fc² 0.001 in batch 1, −H on Fc² in batches 2 and 3 is a failed measurement both ways |
 | 4 | "the model can make a satellite's nuclear-class relatives unequal" (`satellites.ts`); the comparison names "its other measurement(s)" and "its Friedel mate" apart; the coordinator's decisions: a satellite with one other measurement is not called failed ("they disagree, and one other measurement cannot settle which of the two failed"), and typed H with only −H takes −H and says so, both in the description |
+
+## Re-checks of round 2 (2026-12-22)
+
+H or −H is decided on the whole file, and only then looked for in the list a tool searches (the
+omitted, the failed, a batch), which refuses with the true reason: restoring H where only −H is
+omitted, "1 0.5 1 is not omitted — omitted: -1 -0.5 -1"; keeping H where only −H failed, "1 0.5 1
+is not on the failed list …"; omitting H in a batch that holds only −H while H is in another,
+"no measurement 1 0.5 1 in batch 2 in the data (it was measured in batch 1)" (the coordinator's
+decision). The three fail at `accdb18a`. The quotes above are `tools.ts`'s own; `main` merged.
 
 ## What changes for users
 

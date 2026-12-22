@@ -147,7 +147,8 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
     const failed = failedMeasurements(s);
     // A satellite as typed is the failed list's own (0.333 for 0.3333).
     const mates: string[] = [];
-    const asked = (input.reflections as { h: number; k: number; l: number; batch?: number }[]).map((r) => { const m = matchFile(failed, r.h, r.k, r.l, r.batch); if (m.mate) mates.push(mateTakenText(r, m.hkl)); const [h, k, l] = m.hkl; return { ...r, h, k, l }; });
+    // H or −H decided on the file, then looked for among the failed.
+    const asked = (input.reflections as { h: number; k: number; l: number; batch?: number }[]).map((r) => { const m = matchFile([...s.allRows, ...s.satellitesInFile], r.h, r.k, r.l, r.batch); if (m.mate) mates.push(mateTakenText(r, m.hkl)); const [h, k, l] = m.hkl; return { ...r, h, k, l }; });
     const unknown = asked.filter((r) => !failed.some((f) => keptKey(f) === keptKey(r)));
     if (unknown.length) throw new Error(`${unknown.map(measurementName).join(", ")} ${unknown.length === 1 ? "is" : "are"} not on the failed list (assess_refinement \`failedMeasurements\`): only a listed failure needs keeping`);
     return change(`Keep in the fit, at your word, ${asked.map(measurementName).join(", ")} — read as failed measurements: ${String(input.reason)}${mates.length ? ` (${mates.join("; ")})` : ""}`, (host) => {
@@ -829,10 +830,12 @@ const sameMeasurement = (a: OmittedMeasurement, b: OmittedMeasurement): boolean 
  */
 export function omitPlan(s: Pick<SingleCrystalLiveState, "dataset" | "omitted" | "magnetic" | "satellitesInFile">, input: Input): { next: OmittedMeasurement[]; added: OmittedMeasurement[]; restored: OmittedMeasurement[]; notes: string[] } {
   const notes: string[] = [];
+  // The file's reflections (H or −H is decided on them): the fitted set, and without a magnetic model the satellites it leaves out.
+  const fileRows = s.magnetic ? s.dataset.reflections : [...s.dataset.reflections, ...s.satellitesInFile];
   const named = (typed: { h: number; k: number; l: number; batch?: number }): OmittedMeasurement => {
     // A satellite as typed is the file's own (0.333 for 0.3333), or its Friedel mate's: its indices are taken from the file.
     // Without a magnetic model the file's satellites are not in the fit: matched there, so that the answer says so.
-    const m = matchFile(s.magnetic ? s.dataset.reflections : [...s.dataset.reflections, ...s.satellitesInFile], typed.h, typed.k, typed.l, typed.batch);
+    const m = matchFile(fileRows, typed.h, typed.k, typed.l, typed.batch);
     if (m.mate) notes.push(mateTakenText(typed, m.hkl));
     const [h, k, l] = m.hkl;
     const item = { ...typed, h, k, l };
@@ -857,7 +860,7 @@ export function omitPlan(s: Pick<SingleCrystalLiveState, "dataset" | "omitted" |
     .filter((o, i, all) => all.findIndex((x) => sameMeasurement(x, o)) === i && !s.omitted.some((x) => sameMeasurement(x, o)))
     .map((o) => ({ ...o, ...(reason ? { reason } : {}) }));
   const restoreAll = input.restore === "all";
-  const restoreList = Array.isArray(input.restore) ? (input.restore as { h: number; k: number; l: number; batch?: number }[]).map((r) => { const m = matchFile(s.omitted, r.h, r.k, r.l, r.batch); if (m.mate) notes.push(mateTakenText(r, m.hkl)); const [h, k, l] = m.hkl; return { ...r, h, k, l }; }) : [];
+  const restoreList = Array.isArray(input.restore) ? (input.restore as { h: number; k: number; l: number; batch?: number }[]).map((r) => { const m = matchFile(fileRows, r.h, r.k, r.l, r.batch); if (m.mate) notes.push(mateTakenText(r, m.hkl)); const [h, k, l] = m.hkl; return { ...r, h, k, l }; }) : [];
   const restored = restoreAll ? [...s.omitted] : s.omitted.filter((o) => restoreList.some((r) => r.h === o.h && r.k === o.k && r.l === o.l && (r.batch === undefined || r.batch === o.batch)));
   if (!restoreAll) {
     for (const r of restoreList) {
@@ -1014,9 +1017,11 @@ function outliersView(s: SingleCrystalLiveState, count: number): string[] {
  * under a magnetic model its nuclear-class relatives are not equivalents. H
  * itself where the file holds it (the nearest row within INDEX_TOLERANCE in
  * each index, inclusive with 10⁻¹² for the binary); −H only where it holds no
- * H, and then `mate` says so; the requested batch's rows first; the typed
- * indices where neither is that near. Two rows equally near the same image are
- * refused, naming both.
+ * H, and then `mate` says so; decided on the whole file (`rows`), then the
+ * nearest row to that image in the requested batch first; the typed indices
+ * where neither is that near. Two rows equally near the same image are refused,
+ * naming both. A caller looks for the result in its own list (the omitted, the
+ * failed, a batch) and refuses with the true reason.
  */
 export function matchFile(rows: readonly { h: number; k: number; l: number; batch?: number }[], h: number, k: number, l: number, batch?: number): { readonly hkl: [number, number, number]; readonly mate: boolean } {
   if (!isSatelliteIndex(h, k, l)) return { hkl: [h, k, l], mate: false };
@@ -1030,14 +1035,14 @@ export function matchFile(rows: readonly { h: number; k: number; l: number; batc
     if (at.length > 1) throw new Error(`${h} ${k} ${l} is as near to ${at.map((r) => `${r.h} ${r.k} ${r.l}`).join(" as to ")} in the file: name the one meant by the file's own indices`);
     return [at[0]!.h, at[0]!.k, at[0]!.l];
   };
-  const pools = batch !== undefined ? [rows.filter((r) => r.batch === batch), rows] : [rows];
-  for (const pool of pools) {
-    const own = near(pool, [h, k, l]);
-    if (own) return { hkl: own, mate: false };
-    const mate = near(pool, [-h + 0, -k + 0, -l + 0]);
-    if (mate) return { hkl: mate, mate: true };
-  }
-  return { hkl: [h, k, l], mate: false };
+  // H or −H is decided on the whole file (`rows` is the file's reflections, never a list searched in, such as the
+  // omitted or the failed); then the nearest row to that image, in the requested batch first.
+  const own: [number, number, number] = [h, k, l];
+  const mate: [number, number, number] = [-h + 0, -k + 0, -l + 0];
+  const image = near(rows, own) ? { t: own, mate: false } : near(rows, mate) ? { t: mate, mate: true } : null;
+  if (!image) return { hkl: [h, k, l], mate: false };
+  const hkl = (batch !== undefined ? near(rows.filter((r) => r.batch === batch), image.t) : null) ?? near(rows, image.t)!;
+  return { hkl, mate: image.mate };
 }
 
 /** matchFile's indices alone. */
