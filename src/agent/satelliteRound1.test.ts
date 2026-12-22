@@ -194,3 +194,20 @@ describe("pull request 298, re-checks of round 2", () => {
     expect(() => omitPlan(t, { omit: [{ ...SAT, batch: 2 }] })).toThrow("no measurement 1 0.5 1 in batch 2 in the data (it was measured in batch 1)");
   });
 });
+
+describe("pull request 298, checks of the last touch", () => {
+  it("1: a named batch resolves a near-tie: H or −H on the whole file, then the nearest within the batch", () => {
+    const rows = [{ h: 1, k: 0, l: 0.3333, batch: 1 }, { h: 1, k: 0, l: 0.3339, batch: 2 }];
+    expect(matchFile(rows, 1, 0, 0.3336, 1)).toEqual({ hkl: [1, 0, 0.3333], mate: false });
+    expect(matchFile(rows, 1, 0, 0.3336, 2)).toEqual({ hkl: [1, 0, 0.3339], mate: false });
+    // No batch named: the tie is refused, naming both.
+    expect(() => matchFile(rows, 1, 0, 0.3336)).toThrow("1 0 0.3336 is as near to 1 0 0.3333 as to 1 0 0.3339 in the file");
+  });
+
+  it("2: a refusal after the Friedel mate was taken says so, as a success does", () => {
+    const noH = set(DATA.reflections.filter((r) => !(r.h === 1 && r.k === 0.5 && r.l === 1)).map((r) => ({ ...r, batch: 1 })));
+    const t = liveStateOf(withModel(singleCrystalPage(structure, noH)), { busy: false });
+    expect(() => omitPlan(t, { omit: [{ ...SAT, batch: 2 }] })).toThrow("no measurement -1 -0.5 -1 in batch 2 in the data (it was measured in batch 1) (1 0.5 1 is not in the file: its Friedel mate -1 -0.5 -1 is taken)");
+    expect(() => omitPlan(t, { restore: [SAT] })).toThrow("(1 0.5 1 is not in the file: its Friedel mate -1 -0.5 -1 is taken)");
+  });
+});

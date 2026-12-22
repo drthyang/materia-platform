@@ -150,7 +150,7 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
     // H or −H decided on the file, then looked for among the failed.
     const asked = (input.reflections as { h: number; k: number; l: number; batch?: number }[]).map((r) => { const m = matchFile([...s.allRows, ...s.satellitesInFile], r.h, r.k, r.l, r.batch); if (m.mate) mates.push(mateTakenText(r, m.hkl)); const [h, k, l] = m.hkl; return { ...r, h, k, l }; });
     const unknown = asked.filter((r) => !failed.some((f) => keptKey(f) === keptKey(r)));
-    if (unknown.length) throw new Error(`${unknown.map(measurementName).join(", ")} ${unknown.length === 1 ? "is" : "are"} not on the failed list (assess_refinement \`failedMeasurements\`): only a listed failure needs keeping`);
+    if (unknown.length) throw new Error(`${unknown.map(measurementName).join(", ")} ${unknown.length === 1 ? "is" : "are"} not on the failed list (assess_refinement \`failedMeasurements\`): only a listed failure needs keeping${mates.length ? ` (${mates.join("; ")})` : ""}`);
     return change(`Keep in the fit, at your word, ${asked.map(measurementName).join(", ")} — read as failed measurements: ${String(input.reason)}${mates.length ? ` (${mates.join("; ")})` : ""}`, (host) => {
       const at = Date.now();
       host.updateRecord(singleCrystalAnalysis(s), (rec) => {
@@ -837,6 +837,8 @@ export function omitPlan(s: Pick<SingleCrystalLiveState, "dataset" | "omitted" |
     // Without a magnetic model the file's satellites are not in the fit: matched there, so that the answer says so.
     const m = matchFile(fileRows, typed.h, typed.k, typed.l, typed.batch);
     if (m.mate) notes.push(mateTakenText(typed, m.hkl));
+    // A refusal after the mate was taken says so, as a success does.
+    const mateSaid = m.mate ? ` (${mateTakenText(typed, m.hkl)})` : "";
     const [h, k, l] = m.hkl;
     const item = { ...typed, h, k, l };
     const matches = s.dataset.reflections.filter((r) => r.h === item.h && r.k === item.k && r.l === item.l && (item.batch === undefined || r.batch === item.batch));
@@ -845,14 +847,14 @@ export function omitPlan(s: Pick<SingleCrystalLiveState, "dataset" | "omitted" |
       const batches = [...new Set(s.dataset.reflections.filter((r) => r.h === item.h && r.k === item.k && r.l === item.l).flatMap((r) => (r.batch !== undefined ? [r.batch] : [])))];
       if (batches.length === 0 && isSatelliteIndex(item.h, item.k, item.l)) {
         const inFile = s.satellitesInFile.some((r) => r.h === item.h && r.k === item.k && r.l === item.l);
-        throw new Error(inFile && !s.magnetic
+        throw new Error((inFile && !s.magnetic
           ? `no measurement ${where} in the fit: the satellite is in the data, and in the fit only once a magnetic model is applied on the page`
-          : `no measurement ${where} in the data: the file has no such satellite, nor its Friedel mate (a satellite is matched only to itself and to −H, never to a reflection the nuclear symmetry relates)`);
+          : `no measurement ${where} in the data: the file has no such satellite, nor its Friedel mate (a satellite is matched only to itself and to −H, never to a reflection the nuclear symmetry relates)`) + mateSaid);
       }
-      throw new Error(`no measurement ${where} in the data${batches.length ? ` (it was measured in batch${batches.length === 1 ? "" : "es"} ${batches.join(", ")})` : " — the indices are the file's own, not an equivalent's"}`);
+      throw new Error(`no measurement ${where} in the data${batches.length ? ` (it was measured in batch${batches.length === 1 ? "" : "es"} ${batches.join(", ")})` : " — the indices are the file's own, not an equivalent's"}${mateSaid}`);
     }
     const batches = [...new Set(matches.flatMap((r) => (r.batch !== undefined ? [r.batch] : [])))];
-    if (item.batch === undefined && batches.length > 1) throw new Error(`${where} was measured in batches ${batches.join(", ")}: name the batch of the one that failed`);
+    if (item.batch === undefined && batches.length > 1) throw new Error(`${where} was measured in batches ${batches.join(", ")}: name the batch of the one that failed${mateSaid}`);
     return { h: item.h, k: item.k, l: item.l, ...(item.batch !== undefined ? { batch: item.batch } : batches.length === 1 ? { batch: batches[0]! } : {}) };
   };
   const reason = typeof input.reason === "string" && input.reason.trim() ? input.reason.trim() : undefined;
@@ -860,12 +862,13 @@ export function omitPlan(s: Pick<SingleCrystalLiveState, "dataset" | "omitted" |
     .filter((o, i, all) => all.findIndex((x) => sameMeasurement(x, o)) === i && !s.omitted.some((x) => sameMeasurement(x, o)))
     .map((o) => ({ ...o, ...(reason ? { reason } : {}) }));
   const restoreAll = input.restore === "all";
-  const restoreList = Array.isArray(input.restore) ? (input.restore as { h: number; k: number; l: number; batch?: number }[]).map((r) => { const m = matchFile(fileRows, r.h, r.k, r.l, r.batch); if (m.mate) notes.push(mateTakenText(r, m.hkl)); const [h, k, l] = m.hkl; return { ...r, h, k, l }; }) : [];
+  const restoreList = Array.isArray(input.restore) ? (input.restore as { h: number; k: number; l: number; batch?: number }[]).map((r) => { const m = matchFile(fileRows, r.h, r.k, r.l, r.batch); if (m.mate) notes.push(mateTakenText(r, m.hkl)); const [h, k, l] = m.hkl; return { ...r, h, k, l, ...(m.mate ? { typed: r } : {}) }; }) : [];
   const restored = restoreAll ? [...s.omitted] : s.omitted.filter((o) => restoreList.some((r) => r.h === o.h && r.k === o.k && r.l === o.l && (r.batch === undefined || r.batch === o.batch)));
   if (!restoreAll) {
     for (const r of restoreList) {
       if (!s.omitted.some((o) => r.h === o.h && r.k === o.k && r.l === o.l && (r.batch === undefined || r.batch === o.batch))) {
-        throw new Error(`${r.h} ${r.k} ${r.l}${r.batch !== undefined ? ` (batch ${r.batch})` : ""} is not omitted${s.omitted.length ? ` — omitted: ${s.omitted.map(omittedText).join(", ")}` : ""}`);
+        const typed = (r as { typed?: { h: number; k: number; l: number } }).typed;
+        throw new Error(`${r.h} ${r.k} ${r.l}${r.batch !== undefined ? ` (batch ${r.batch})` : ""} is not omitted${s.omitted.length ? ` — omitted: ${s.omitted.map(omittedText).join(", ")}` : ""}${typed ? ` (${mateTakenText(typed, [r.h, r.k, r.l])})` : ""}`);
       }
     }
   }
@@ -1039,8 +1042,11 @@ export function matchFile(rows: readonly { h: number; k: number; l: number; batc
   // omitted or the failed); then the nearest row to that image, in the requested batch first.
   const own: [number, number, number] = [h, k, l];
   const mate: [number, number, number] = [-h + 0, -k + 0, -l + 0];
-  const image = near(rows, own) ? { t: own, mate: false } : near(rows, mate) ? { t: mate, mate: true } : null;
+  // Which image is in the file is a question of presence, not of the nearest row: no tie is refused here.
+  const holds = (t: readonly number[]): boolean => rows.some((r) => Math.max(Math.abs(r.h - t[0]!), Math.abs(r.k - t[1]!), Math.abs(r.l - t[2]!)) <= INDEX_TOLERANCE + 1e-12);
+  const image = holds(own) ? { t: own, mate: false } : holds(mate) ? { t: mate, mate: true } : null;
   if (!image) return { hkl: [h, k, l], mate: false };
+  // The nearest row within the requested batch first (a tie refused only between rows of the batch searched), then the file's.
   const hkl = (batch !== undefined ? near(rows.filter((r) => r.batch === batch), image.t) : null) ?? near(rows, image.t)!;
   return { hkl, mate: image.mate };
 }
