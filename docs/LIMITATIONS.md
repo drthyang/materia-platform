@@ -246,6 +246,58 @@ approximate, however plausible its output looks.
 
 ## Powder diffraction
 
+**Low counts**
+- **A fit of few counts per point reads low, and this is not fixed.** The
+  weights are 1/σ² with σ² the observed count (1 at zero counts), so a point
+  that happened to come out low pulls harder than one that came out high. A
+  flat background of 1 count reads 26 % low, of 2 counts 32 %, of 5 counts
+  24 %; on a background of 1 count the area of a peak 5 counts high reads 25 %
+  low, and of one 1 count high 38 %. The esds do not show it. Bin the data, or
+  count longer, before trusting intensities (scale, B, occupancy, moments)
+  there. Weights taken from the calculated curve would remove the bias; they
+  are not implemented.
+- Zeros of raw counts are fitted. Before 2026-12-22 zeros were left out of the
+  fit, wR, GoF and the point count where there were five or more of them and 0
+  was the commonest value at or below 0, which kept the high side of the noise
+  only.
+- **Zeros in other data are left out**, also those with an error of their own:
+  in a pattern divided by a spectrum or a monitor, or with the background taken
+  off, the size of one count is not known for a zero. A file counts as raw
+  counts where its errors are √y (exact, or rounded to one decimal or more), or
+  where it has no errors and only whole numbers, and where it has no negative
+  value but a mask in blocks. Leaving zeros out makes a low-count pattern read
+  high; load the raw counts to fit them. Whole numbers that are not counts
+  (counts times 100) without errors cannot be told from counts, and raw counts
+  with errors rounded to whole numbers can be taken for other data.
+- **A repeated negative value** is taken for a mask, as GSAS's −3: the one most
+  common negative value, where it comes five times or more. Two limits: a file
+  with a second mask value has that one fitted (six −3 are left out and five −4
+  beside them are not), and a background-subtracted pattern in whole numbers
+  loses its commonest negative value. The page names the value left out; set the
+  fit range, or take the points out of the file.
+- **Zeros judged padding** are left out: a run where run length × the lower of
+  the medians of the 20 points on each side is above 20 counts (true counts
+  would do that once in 5·10⁸ runs), also with a few stray counts in it where
+  it starts at a step down from 10 counts or more. The page says how many, and
+  that it is a judgment. It is MATERIA's own rule, from no other program, and
+  it fails both ways:
+  - padding beside a low background is kept and pulls the fit down (five zeros
+    after a background of 3 counts; with stray counts in it, beside fewer than
+    about 20 counts);
+  - true zeros at an end of the pattern are left out where the counts rise at
+    once (ten zeros, then a flank of 5 counts);
+  - true zeros between two broad peaks on a background near 0 are left out in
+    part (about 5 % of them at 0.02 counts).
+
+  There is no way yet to keep zeros judged padding, or to leave out padding the
+  rule kept in the middle of a pattern. The fit range leaves out padding at an
+  end; it does not bring back zeros left out, because the selection is made on
+  the whole pattern first.
+- Other programs, for y ≤ 0: TOPAS's default weighting is 1/max(Y_obs, 1);
+  FullProf sets y to 1 for several INSTRM types; GSAS-II's main readers give
+  weight 0, a few weight 1. The GSAS readers here follow GSAS-II and drop a
+  histogram's empty channels.
+
 **Supported**
 - Reflection lists are complete: every (hkl) with d ≥ d_min, found with exact
   per-axis index bounds (|h| ≤ a/d_min). A list is never truncated; a cell and
@@ -831,6 +883,35 @@ Conventions are pinned in
   is an error.
 - Powder patterns: two- or three-column text (x y [σ]), the GSAS-II CSV export,
   ILL powder files, and GSAS standard histograms (`.gsa`, `.gss`, `.fxye`).
+- Columns of text (powder x y [σ], a reduced PDF, a plain h k l I [σ] list) may
+  be separated by spaces, tabs, semicolons or commas. A **decimal comma** is
+  read only where the file shows it without doubt: semicolons or tabs between
+  the columns, or spaces if every number has a comma (the indices of an h k l
+  list need none). So `10,02;1234;35` is read and `10,02 1234 35` is refused, as
+  is every file that can be read two ways; the message names the line. So is
+  `10,5` or `1,234` in every row, two columns of whole numbers or one of decimal
+  commas: a space after the comma, or another separator, says that there are two.
+  A comma that groups three digits (`1,234.0`) is read as a thousands separator
+  only in a file with decimal points whose columns are separated by semicolons
+  or tabs.
+- A row with a field empty, missing or not a number is left out, and the page
+  and MCP say how many and in which lines. So is a row without σ in a file
+  whose other rows give one, and a row with another number of columns than the
+  table; more than one such row in ten and the file is refused. An empty field
+  is one between two separators, at the start of a line too. A column that is
+  empty in every row is layout and is ignored (a tab before each line, two tabs
+  that line up the columns), so an intensity column with no value in any row
+  cannot be told from it: `10.02`, two tabs, `35` in every row is x and y = 35.
+  Two tabs in some rows only are a missing value, and those rows are left out.
+  Lines of words below the last row are a footer.
+- In a time-of-flight file one short row costs two points, its own and the one
+  before it: the first column is a bin's edge, and without it the bin before has
+  no upper edge. A row that lacks only its intensity costs one.
+- What no reader can tell: `9,50,535,231,25` in every row is five whole
+  numbers, or 9.50, 535.231 and 25. Such a file is refused as soon as one of its
+  numbers shows it ("10,02"), and otherwise read as more columns than it has. A
+  space as thousands separator (`9.50 21 812.225`) separates columns, as any
+  space does. Check the first points of such a file.
 - Instrument files: GSAS-II `.instprm`, classic GSAS `.prm`, and FullProf `.irf`
   (including the `INSTRM=6` variant). Every value must be a plain, finite number:
   a Fortran D exponent (`1D+0`) or a unit after the number is refused, and named.
@@ -881,7 +962,9 @@ Conventions are pinned in
 - Mantid `XYDATA` exports (`SaveFocusedXYE`, POWGEN `.dat`) are read as plain
   x y σ columns, the TOF unit taken from their `#` header, the TOF values as
   bin edges (as GSAS-II reads an xye file; Y is not divided). A row with
-  Y ≤ 0 keeps its esd here, where GSAS-II gives it no weight; a row with esd 0
+  Y < 0 and an esd above 0 keeps its esd here, where GSAS-II gives it no
+  weight; a row with Y = 0 is fitted in raw counts, with weight 1 where its esd
+  is 0, and left out in other data ("Low counts" above); one with esd 0
   and Y > 0 gets weight 1 here, √Y as its esd in GSAS-II. Their abscissa is
   the focused TOF (difC·d), and the file carries no calibration: load the
   frame's `.instprm` with it. Checked on one real POWGEN file (local data).

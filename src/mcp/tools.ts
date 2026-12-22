@@ -21,12 +21,14 @@ import { isMagneticModelParameterKind, isMomentParameterKind, type LinearRestrai
 import type { FitRange, PowderProfile } from "@/core/workflow/powder";
 import type { MagneticModel } from "@/core/magnetic/types";
 import { parseMagneticCif } from "@/parsers/cif";
-import { parsePowderData } from "@/parsers/powderData";
-import { parsePdfData } from "@/parsers/pdfData";
+import { readPowderData } from "@/parsers/powderData";
+import { leftOutNote, rowsLeftOut, type RowsLeftOut } from "@/parsers/numberTable";
+import { readPdfData } from "@/parsers/pdfData";
 import { looksLikeFgr, parseFgr, fgrToPattern, type FgrSignal } from "@/parsers/fgrData";
 import { detectDataFormat } from "@/parsers/detectFormat";
 import { defaultInstrumentBank, instrumentBank, parseInstrumentFile, parseInstrumentParameters, unreadBankSentence } from "@/parsers/instrument";
 import { buildPowderSpec, loadedCorrections, type MustrainModel, type SampleCorrections } from "@/app/powderSpec";
+import { irfNotices, lorentzZUnused } from "@/app/bankChoice";
 import { runPowderRefinement, runPdfRefinement, runMpdfRefinement } from "@/workers/runPowder";
 import { powderCurves } from "@/core/workflow/powder";
 import { checkCellSymmetry, type CellSymmetryCheck } from "@/core/workflow/cellSymmetryCheck";
@@ -44,7 +46,8 @@ import {
   PDF_STAGE_KINDS,
 } from "@/core/workflow/pdf";
 import { buildMpdfSpec, mpdfComponents, unsupportedMpdfModel, MPDF_STAGE_KINDS } from "@/core/workflow/mpdf";
-import { applyExclusionMask, computeAgreementFactors, excludedPointMask, weightsFromSigma } from "@/core/refinement/factors";
+import { applyExclusionMask, computeAgreementFactors, weightsFromSigma } from "@/core/refinement/factors";
+import { excludedPointMask, selectPoints } from "@/core/refinement/pointSelection";
 import { axisContext, convertAxisArray, convertAxisValue, tofCalibrationOf } from "@/visualization/axisUnits";
 import { posteriorReading, type ParameterReading } from "@/core/diagnostics/posteriorReading";
 import { cellCheckReading, dScaleReading } from "@/core/diagnostics/cellReading";
@@ -52,7 +55,7 @@ import type { DataRangeReading } from "@/core/diagnostics/dataRange";
 import { fitRangeSentence, readFitRange } from "@/core/diagnostics/fitRangeReading";
 import { axisPlausibility } from "@/core/diagnostics/axisReading";
 import { generateReflections } from "@/core/diffraction/reflections";
-import { pointSigma, powderResidual as corePowderResidual, type PowderResidual as CorePowderResidual } from "@/core/diagnostics/powderResidual";
+import { powderResidual as corePowderResidual, type PowderResidual as CorePowderResidual } from "@/core/diagnostics/powderResidual";
 import { unexplainedPeaks, type PeakReading } from "@/core/diagnostics/unexplainedPeaks";
 import { abscissaFromD, radiationOf } from "@/core/diffraction/instrument";
 import { bondLengths } from "@/core/crystal/geometry";
@@ -152,7 +155,7 @@ export function parse_structure(args: { cif: string; id?: string; spaceGroupSett
 export function parse_powder_data(args: { text: string; filename?: string; instrument?: InstrumentParameters; bank?: number }): {
   detected: { dataType: string; xUnit?: string; source: string; confidence: string; note?: string };
   pattern: PowderPattern;
-  summary: { points: number; xUnit: string; xMin: number; xMax: number; radiation: string; bank?: number; banksInFile?: number[] };
+  summary: { points: number; xUnit: string; xMin: number; xMax: number; radiation: string; bank?: number; banksInFile?: number[]; rowsLeftOut?: RowsLeftOut };
 } {
   // The instrument sets the radiation: X-ray or neutron, λ, polarization, a lab tube's Kα₂.
   const fmt = detectDataFormat({ text: args.text, filename: args.filename ?? "data", ...(args.instrument ? { instrument: args.instrument } : {}) });
@@ -166,15 +169,16 @@ export function parse_powder_data(args: { text: string; filename?: string; instr
     throw new Error(banks ? `Bank ${args.bank} not found in the data file (it has bank${banksInFile.length === 1 ? "" : "s"} ${banksInFile.join(", ")})` : "`bank` selects a bank of a GSAS histogram file; this file has no banks");
   }
   const bankRead = args.bank ?? banks?.[0]?.bankNumber;
-  const pattern = isGsasHistogram(args.text)
-    ? parseGsasHistogramPattern(args.text, "data", args.filename ?? "data", { radiation: fmt.radiation, ...(args.bank !== undefined ? { bank: args.bank } : {}) })
-    : parsePowderData(args.text, {
+  const { pattern, leftOut } = isGsasHistogram(args.text)
+    ? { pattern: parseGsasHistogramPattern(args.text, "data", args.filename ?? "data", { radiation: fmt.radiation, ...(args.bank !== undefined ? { bank: args.bank } : {}) }), leftOut: [] }
+    : readPowderData(args.text, {
       id: "data",
       name: args.filename ?? "data",
       xUnit: fmt.xUnit,
       radiation: fmt.radiation,
       ...(fmt.radiation.kind !== "neutron-tof" ? { wavelength: fmt.radiation.wavelength } : {}),
     });
+  if (pattern.points.length < 3) throw new Error(`fewer than 3 usable data rows${leftOutNote(leftOut)}`);
   const xs = pattern.points.map((p) => p.x);
   return {
     detected: { dataType: fmt.dataType, ...(fmt.xUnit ? { xUnit: fmt.xUnit } : {}), source: fmt.source, confidence: fmt.confidence, ...(fmt.note ? { note: fmt.note } : {}) },
@@ -182,6 +186,7 @@ export function parse_powder_data(args: { text: string; filename?: string; instr
     summary: {
       points: pattern.points.length, xUnit: pattern.xUnit, xMin: minMax(xs).min, xMax: minMax(xs).max, radiation: pattern.radiation.kind,
       ...(bankRead !== undefined ? { bank: bankRead, banksInFile } : {}),
+      ...rowsLeftOut(leftOut),
     },
   };
 }
@@ -216,7 +221,11 @@ export function parse_instrument(args: { text: string; bank?: number }): Instrum
     ...(read === null || inFile.length === 0 ? (file.unread ?? []).map(unreadBankSentence) : []),
   ];
   // GSAS-II's own warning on the profile it reads from this bank (function 2 under the older PRCF header).
-  const said = { ...(notRead.length > 0 ? { notRead } : {}), ...(bank.extras.gsasWarning !== undefined ? { warning: `GSAS-II warns: "${bank.extras.gsasWarning}". The profile terms are GSAS-II's reading of the file and are not a calibration of the peak shape.` } : {}) };
+  // A constant-wavelength Lorentzian Z the page does not use, in the file's own letter and unit (as the Instrument card says it).
+  const z = lorentzZUnused(bank);
+  // A FullProf .irf's value started at the page's bound, its second wavelength's row: said with the Z.
+  const notUsed = [...(z ? [z.sentence] : []), ...irfNotices(bank, bank.parameters)];
+  const said = { ...(notRead.length > 0 ? { notRead } : {}), ...(notUsed.length > 0 ? { notUsed: notUsed.join(" ") } : {}), ...(bank.extras.gsasWarning !== undefined ? { warning: `GSAS-II warns: "${bank.extras.gsasWarning}". The profile terms are GSAS-II's reading of the file and are not a calibration of the peak shape.` } : {}) };
   if (read === null || inFile.length === 0) return { ...parameters, ...said };
   return { ...parameters, fileBanks: { read, inFile, ...(file.unread ? { notRead: file.unread.map((u) => ({ bank: u.bank, reason: u.reason })) } : {}) }, ...said };
 }
@@ -325,7 +334,7 @@ export function check_fit_range(args: {
     unit,
     x,
     yObs,
-    sigma: pointSigma(yObs, args.pattern.points),
+    points: args.pattern.points,
     yCalc: curves.yCalc,
     ...(curves.yBackground ? { yBackground: curves.yBackground } : {}),
     // The residual is a fit's only when the curve is drawn at the refined values.
@@ -575,12 +584,9 @@ export function evaluate_pattern(args: {
   const curves = args.magnetic
     ? magneticPowderComponents(args.structure, args.magnetic, args.pattern, args.parameters, args.bindings, args.profile)
     : powderCurves(args.structure, args.pattern, args.parameters, args.bindings, args.profile);
-  // Poisson fallback with the standard 1-count floor: σ = √max(N, 1). Without
-  // the floor a near-zero intensity (e.g. the background of a simulated
-  // pattern) gets an exploding weight and poisons the agreement sums. An
-  // excluded plateau scores nothing, as in a refinement and observationCount.
-  const excluded = excludedPointMask(curves.yObs);
-  const weights = applyExclusionMask(weightsFromSigma(args.pattern.points.map((p) => p.sigma ?? Math.sqrt(Math.max(p.yObs, 1)))), excluded);
+  // The refinement's own weights and points (pointSelection.ts): the wR here is the one a fit of these points reports.
+  const { sigma, excluded } = selectPoints(curves.yObs, args.pattern.points);
+  const weights = applyExclusionMask(weightsFromSigma(sigma), excluded);
   const nFree = args.parameters.filter((p) => !p.fixed && !p.expression).length;
   const a = computeAgreementFactors(Float64Array.from(curves.yObs), Float64Array.from(curves.yCalc), weights, nFree);
   return {
@@ -971,9 +977,9 @@ function magneticPowderOutputs(args: MagneticPowderArgs, refined: RefinementPara
   components: { x: number[]; yObs: number[]; yNuclear: number[]; yMagnetic: number[]; yCalc: number[] };
 } {
   const phases = (args.extraPhases ?? []).map((s) => ({ structure: s, id: s.id }));
-  const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])));
+  const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])), applyParameters(args.structure, args.bindings, resolveTies(refined, Object.fromEntries(refined.map((p) => [p.id, p.value])))).model.cell);
   const c = magneticPowderComponents(args.structure, refinedMagnetic, args.pattern, refined, args.bindings, args.profile, phases);
-  const excluded = excludedPointMask(c.yObs);
+  const excluded = excludedPointMask(c.yObs, args.pattern.points);
   const inWindow = (x: number): boolean => !args.fitRange || (x >= args.fitRange.min && x <= args.fitRange.max);
   return {
     parameters: refined,
@@ -1334,15 +1340,15 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
       ...(parsed.fromF ? { note: `The .fcf file: ${squaredFromText(parsed.fromF)}.` } : {}),
     };
   }
-  const { reflections, forwardBeamSkipped } = parseHklRows(args.text, { skipForwardBeam });
+  const { reflections, forwardBeamSkipped, leftOut } = parseHklRows(args.text, { skipForwardBeam });
   return {
     dataset: { id, name, radiation: { kind: "neutron", wavelength: 1.54 }, reflections },
     kept: reflections.length,
-    dropped: 0,
+    dropped: leftOut.length,
     forwardBeamSkipped,
     format: "list",
     kVectors: [],
-    problems: [],
+    problems: leftOut.map((r) => ({ line: r.line, expected: "h k l I σ", found: r.text })),
   };
 }
 
@@ -1541,7 +1547,7 @@ export function parse_pdf_data(args: { text: string; filename?: string; signal?:
     points: number; rMin: number; rMax: number; rStep?: number;
     scatteringType: string; radiationAssumed?: true; qmax?: number; qdamp?: number; composition?: string;
     dscale?: number; fitrmin?: number; fitrmax?: number;
-    sourceKind?: string; sigma?: string; transform?: SineTransformRecord;
+    sourceKind?: string; sigma?: string; transform?: SineTransformRecord; rowsLeftOut?: RowsLeftOut;
   };
 } {
   // PDFgui .fgr fit exports first: the generic reader's column heuristics
@@ -1550,7 +1556,7 @@ export function parse_pdf_data(args: { text: string; filename?: string; signal?:
     const fgr = parseFgr(args.text);
     const signal = args.signal ?? "observed";
     const pattern = fgrToPattern(fgr, { id: "pdf", signal, ...(args.filename ? { filename: args.filename } : {}) });
-    if (pattern.points.length < 3) throw new Error("fewer than 3 usable G(r) rows");
+    if (pattern.points.length < 3) throw new Error(`fewer than 3 usable G(r) rows${leftOutNote(fgr.leftOut)}`);
     const note = signal === "difference"
       ? "PDFgui fit export: pattern carries the fit RESIDUAL Gdiff (the mPDF signal), not a total G(r)"
       : "PDFgui fit export: observed rebuilt as Gcalc + Gdiff";
@@ -1566,14 +1572,15 @@ export function parse_pdf_data(args: { text: string; filename?: string; signal?:
         ...(fgr.dscale !== undefined ? { dscale: fgr.dscale } : {}),
         ...(fgr.fitrmin !== undefined ? { fitrmin: fgr.fitrmin } : {}),
         ...(fgr.fitrmax !== undefined ? { fitrmax: fgr.fitrmax } : {}),
+        ...rowsLeftOut(fgr.leftOut),
       },
     };
   }
   if (args.signal !== undefined) throw new Error("`signal` applies only to PDFgui .fgr fit exports");
   const fmt = detectDataFormat({ text: args.text, filename: args.filename ?? "data.gr" });
   if (fmt.dataType !== "pdf") throw new Error(`detected ${fmt.dataType} data, not a reduced PDF — use the powder/single-crystal path`);
-  const pattern = parsePdfData(args.text, { id: "pdf", ...(args.filename ? { filename: args.filename } : {}), ...(args.scatteringType ? { scatteringType: args.scatteringType } : {}) });
-  if (pattern.points.length < 3) throw new Error("fewer than 3 usable G(r) rows");
+  const { pattern, leftOut } = readPdfData(args.text, { id: "pdf", ...(args.filename ? { filename: args.filename } : {}), ...(args.scatteringType ? { scatteringType: args.scatteringType } : {}) });
+  if (pattern.points.length < 3) throw new Error(`fewer than 3 usable G(r) rows${leftOutNote(leftOut)}`);
   const rMin = pattern.points[0]!.r;
   const rMax = pattern.points[pattern.points.length - 1]!.r;
   return {
@@ -1595,6 +1602,7 @@ export function parse_pdf_data(args: { text: string; filename?: string; signal?:
         ? pattern.transform ? "propagated from the S(Q) error column" : "from the file's dG column"
         : "none",
       ...(pattern.transform ? { transform: pattern.transform } : {}),
+      ...rowsLeftOut(leftOut),
     },
   };
 }
@@ -2245,7 +2253,7 @@ export async function refine_mpdf(args: {
   const refined = args.parameters.map((p) => ({ ...p, value: result.parameters[p.id] ?? p.value }));
   // The protocol never carries the refined magnetic model back; every caller
   // reconstructs it from the converged values (the magnetic powder convention).
-  const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])));
+  const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])), applyParameters(args.structure, args.bindings, resolveTies(refined, Object.fromEntries(refined.map((p) => [p.id, p.value])))).model.cell);
   const c = mpdfComponents(args.structure, refinedMagnetic, args.pattern, refined, args.bindings, args.fitRange);
   const inRange = (r: number): boolean =>
     (args.fitRange?.min === undefined || r >= args.fitRange.min) &&

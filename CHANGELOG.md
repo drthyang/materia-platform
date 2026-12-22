@@ -9,6 +9,7 @@ release fixes bugs.
 
 ### Added
 
+- **A warning when a refinement cycle moves an atom far.** After each accepted cycle the largest displacement of any atom is read (Cartesian, lattice translations removed, in the cell after the cycle; positions, mode amplitudes and riding groups all count). A cycle over 0.5 Å puts one line on the page's Result, in the Agent's refine output, in assess_refinement and in the reports: the atom, its displacement, the cycle. No step, status or number of a fit changes (THY-128).
 - **Classic GSAS `.prm` time-of-flight files read as GSAS-II reads them.**
   Every bank, chosen as an `.instprm`'s; the profile of functions 1, 3, 4 and 5
   held and evaluated with GSAS-II's function; the bank's 2θ and flight path;
@@ -444,6 +445,112 @@ release fixes bugs.
 
 ### Fixed
 
+- **The exported data files hold the points MATERIA fits.** The bundles' `.xye` (GSAS-II) and
+  FullProf data files wrote every point at σ = √max(y, 1) where it had no error, and their data
+  span ran over all of them. FullProf fitted a GSAS mask (a repeated −3), padding zeros and the
+  zeros of data that are not raw counts; GSAS-II, whose `.xye` reader gives every y ≤ 0 weight
+  0, fitted none of them, nor the zeros of raw counts and the negative values MATERIA fits. The
+  files now hold the rows from the first kept point to the last, a point left out between kept
+  ones at no weight, each with the fit's σ. `build_gpx.py` sets GSAS-II's values and weights to
+  the file's, its fit limits for every powder pattern (a window or none; at full precision,
+  each halfway between the window's first or last written point and the written point before
+  it: half a step below the first where there is none, on the last point when the window holds
+  one), each stretch left out between kept
+  points as an excluded region, and its background nodes over the points so taken: GSAS-II
+  then fits and counts the points MATERIA fits. FullProf's `.pcr` excludes the window's tails
+  and each stretch left out (in order, none inside a tail), every edge halfway between two
+  points and written in full, overlapping ones merged; a window or a pattern that holds no
+  fitted point is refused
+  ([report](docs/reports/2026-12-22-export-fitted-points.md)).
+- **A constant-wavelength FullProf `.irf`'s Lorentzian is read.** The reader took U, V and W
+  of the file's `U V W X Y Z` line and skipped the rest, so the page started from a Lorentzian
+  X = 1 of its own. FullProf's X (strain, × tanθ) and Y (size, × 1/cosθ) are now the page's Y
+  and X, × 100 (degrees to centidegrees); a Z other than 0 is named "Not used" (on the
+  Instrument card, in the report, MCP and the Copilot), and the card says the file is read as
+  FullProf's Res = 1. The size and microstrain readouts now subtract the file's X and Y, not
+  the placeholder X = 1: at λ 2.4 Å a refined X of 5 over a file's 0 reads 248 nm where it
+  read 309 nm ([report](docs/reports/2026-12-22-irf-cw-lorentzian.md)).
+
+- **The twin test compares every pair of a three-, four- or six-fold law.** It took a
+  pair (h, R·h) only where R·h sorted after h, which drops half the pairs of a law whose
+  square is not the identity (35 of 59 for a four-fold in one test); its counts, ⟨H⟩ and α
+  followed, and a law and its inverse disagreed. Where the law does not map the Laue class
+  onto itself (monoclinic or rhombohedral data in a tetragonal or cubic metric), a
+  reflection is paired over every member of its class, so the pairs no longer depend on
+  which equivalent the file stores. The twin fraction α is given only where the two-domain
+  H-test model holds (the law applied twice gives an equivalent reflection, and it maps
+  the Laue class onto itself: every two-fold law of such a class, and some of higher
+  order); elsewhere `reflection_statistics` gives the pairs and ⟨H⟩ with "Twin fraction
+  unavailable for this law under the two-domain H-test model.", and the data record and
+  the Agent's report name no twin by it. Two-fold laws of a class they map onto itself
+  are as before, to the last bit.
+- **The magnetic file's k against the panel's.** A k typed in the magnetic panel that is
+  not the one the magnetic file gives now refuses the supercell fit and the combined
+  `_ALL_magcell.int`, saying both; they used the panel's, under a warning. An untyped
+  panel takes the file's. The merge itself, MCP's `merge_magnetic_supercell` too, refuses
+  a k that is not the file's: the file's reflections were placed at the other k's nodes.
+  It also reads the file's k list, and refuses a k not on it. A k written as a decimal is
+  read as the fraction (denominator up to 12) that rounds to it at the decimals it is written
+  with, wherever the supercell meets it (the panel, the file, the merge, a satellite's
+  indices): 0.1667 is 1/6, 0.333 and 0.3333 are ⅓; 0.50001, 50001/100000 and 1/10001 are
+  refused with the reason (they were taken as ½, ½ and 0; a file's 0.1667 was taken and the
+  fit then failed). The moments are modulated by that exact fraction, which moves numbers: a
+  written 0.3333 gives cos(2π/3) = −0.5 in the next cell, where −0.49982 was used. A
+  whole-number k is refused: in a primitive cell it is a reciprocal lattice vector; in a
+  centred one (I, k = (0, 0, 1)) it is an order the supercell fit does not model yet, and
+  says so.
+- **Zero counts are fitted.** In a powder pattern a value of 0 that occurred five
+  times or more was taken for a mask and left out of the fit, wR, GoF and the
+  point count, unsaid: of Poisson counts of mean 1, more than a third of the
+  points. In raw counts a zero now counts with the error of one count, or with
+  the error the file gives it.
+  - Left out, and now said above the plot with the number and the reason:
+    a repeated negative value (GSAS's −3); zeros judged padding, far too many for
+    the counts beside them; zeros in data that are not raw counts, where the
+    size of one count is not known.
+  - The Le Bail step of the Prefit and MCP's cell check leave out the same
+    points; they fitted them all. With no point left the Prefit says "no data to
+    fit"; it returned a cell as if it had fitted one.
+  - MCP's `evaluate_pattern` and the Copilot's diagnosis use the fit's weights,
+    also for intensities below 1 without errors and for points with an error of 0.
+  - A pattern without zeros is fitted as before, to the last bit. **Refine again**
+    a saved project whose pattern has zero counts: its wR, GoF and values are of
+    the fit without them.
+  - Fits of a few counts per point still read low (docs/LIMITATIONS.md, "Low
+    counts").
+
+- **The fitted curve follows a direct coordinate, a riding torsion, a magnetic site's occupancy and orbit, and a site's symmetry images.** With an `atomX`, `atomY` or
+  `atomZ` row, or a riding group's torsion, free, the powder and magnetic powder problems
+  reused the curve of the last evaluation when only that row had moved; the PDF and
+  magnetic PDF did so for a torsion (a PDF fit of a methyl's torsion stayed where it
+  started). The magnetic PDF kept its form-factor envelope when an occupancy moved, and a
+  site's symmetry images were reused for a position within 10⁻⁴ of one on the other side
+  of the coincidence tolerance; the magnetic PDF's envelope also missed a magnetic site's
+  orbit changing size. Each is worked out again now; the fits checked without such rows are
+  byte-identical to before. A propagation vector the magnetic PDF or the single-crystal fit
+  holds is refused when a tie would move it.
+- **Under a magnetic model, merging equivalents leaves the satellites as measured.**
+  They were merged by the nuclear Laue class, which averaged satellites the model makes
+  unequal (in an invented P 2₁ crystal, k = (0, ½, 0), the moment fell from 3.000 to
+  2.978 µB on data without noise), and left out as nuclear absences satellites the
+  model allows, such as (0, 1.5, 0). The nuclear reflections merge as before; the page,
+  the report and the Agent say so with both counts, and R_int, R_σ and the counts are
+  those of the nuclear reflections. Refine moments, the supercell panel and the exports
+  take the satellites as measured too, with a model or without. A project saved merged
+  under a model by an earlier version shows its fit only if its R factors are those of
+  the reflections fitted now. Without a model, and with merging off, the fit is as before.
+- **A moment given in Cartesian components is shown, reported and fitted as the
+  same vector as along the crystal axes.** On a hexagonal or monoclinic cell, a model
+  whose moments are in Cartesian components (a project written by hand or by an MCP
+  client; the app builds none) had its numbers read as along a, b, c: in the 3D views
+  of the powder and magnetic pages, the report's moment table and |m| (2.08 µB for
+  2.33 in an invented monoclinic crystal), the |m| range, the canonical sign, the
+  Agent's moment list and the mCIF's rounding; the magnetic group's mode rows were
+  written into it under the Cartesian label, so its intensities were wrong too.
+  `interpret_structure` took the norm of the numbers for |m| on any oblique cell,
+  along the axes too: the bundled Mn₃Ga example read 3.96 µB, which is now 2.83, as
+  the report and GSAS-II give it. A model along the axes is otherwise unchanged,
+  byte for byte.
 - **A FullProf `.int` file that lists F is read as F²**, not taken for F². With
   `Itypdata` = 1 on line 3 the file holds F and σ(F): F² is its square and
   σ(F²) = 2|F|σ(F), at least 2σ(F)² (MATERIA's own rule for a weak F), and the page,
@@ -774,6 +881,25 @@ release fixes bugs.
   Å (THY-70).** An atom listed many cells outside the unit cell lost its pairs
   in G(r) and the magnetic f(r); it now pairs as its image in the cell does.
   Every structure with its atoms near the cell is computed exactly as before.
+
+- **Decimal commas and empty fields are no longer read as other numbers.** A
+  comma was a column separator even beside spaces, and an empty field was
+  skipped: `10,02 1234 35` was read as x = 10, y = 2, σ = 1234, and `10.02,,35`
+  as an intensity of 35.
+  - Decimal commas are read where semicolons or tabs separate the columns
+    (`10,02;1234;35`), or spaces if every number has a comma. A file that can be
+    read two ways is refused, and the message names the line.
+  - Rows without a number they need are left out and counted, on the page (in
+    the notice bar) and in MCP (`summary.rowsLeftOut`, or `dropped` and
+    `problems` for an h k l list). They vanished before. In time-of-flight files
+    the bin before such a row keeps its centre.
+  - The same for reduced PDFs, PDFgui fits and plain h k l lists. Lists separated
+    by commas and patterns separated by semicolons are read now.
+  - A comma that closes each line no longer makes every error 0, and an empty
+    intensity in a GSAS-II CSV export is no longer 0 counts.
+  - **Load the data again** if they came from a file with decimal commas, a comma
+    at the end of each line, or empty fields: a saved project keeps the points as
+    they were read.
 
 ## [0.6.0] — 2026-12-10
 

@@ -30,9 +30,8 @@ import type { LinearRestraint, RefinementOptions, RefinementParameter, Refinemen
 import { cellVolume } from "@/core/crystal/unitCell";
 import type { PowderProfile } from "@/core/workflow/powder";
 import { magneticComponentCurve } from "@/core/workflow/magneticPowder";
-import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { pageInstrument } from "@/core/workflow/backgroundDefaults";
-import { resolveTies, type EqualTieUpdate, editedSinceFit, fittedEsds, esdsForDerived, shownEsds } from "@/core/refinement/constraints";
+import { type EqualTieUpdate, editedSinceFit, fittedEsds, esdsForDerived, shownEsds } from "@/core/refinement/constraints";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { extractSizeStrain } from "@/core/diffraction/microstructure";
 import { PEAK_CORRECTION_IDS, type CorrectionsUpdate, type SiteTies, type MustrainModel, type SampleCorrections, type PeakCorrectionId } from "@/app/powderSpec";
@@ -61,7 +60,6 @@ import { MOMENT_ROUNDS_STEP } from "@/app/magneticStep";
 import { momentsOnlyEsdOptions, reRefinedRows } from "@/core/magnetic/momentsFit";
 import type { DemoEntry, DemoId } from "@/app/demos";
 import { useOnChange } from "@/app/useOnChange";
-import { momentEntriesFrom } from "@/app/ui/cellModel";
 import { powderReflectionObsCalc, type ReflectionObsCalc } from "@/core/workflow/obsCalc";
 import { PowderValidationView } from "@/app/ui/PowderValidation";
 import type { EvidenceSection, ValidationAction } from "@/app/ui/fitCauses";
@@ -106,13 +104,13 @@ import { savedInstrumentRejected } from "@/app/savedInstrument";
 import type { InstrumentNote } from "@/app/ui/PowderValidation";
 import { color as theme, card as themeCard, uppercaseLabel as themeLabel, mono as themeMono, fz, toolbarBtn, resetRangeBtn, space, cardHeadRow, cardHeadLead, cardHeadLabel, plotToolbar } from "@/app/theme";
 import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
-import { excludedPointMask } from "@/core/refinement/factors";
+import { excludedPointMask, leftOutNote, selectPoints } from "@/core/refinement/pointSelection";
 import { offsetNote } from "@/core/diagnostics/powderValidation";
 import { secondLine, type InstrumentConstants, type InstrumentParameters } from "@/core/diffraction/instrument";
 import { type Session, SYNTHETIC_SOURCE, EMPTY_SOURCE } from "@/app/powderSession";
 import {
   BACKGROUND_TERMS, backgroundTermsEntry, curvesGoodnessOfFit, extentOf, pageAgreement, hasTensorAdp, magneticApplied as magneticAppliedOn, magneticProfileOf, momentRowsFree as momentRowsFreeOn, observationsIn, posteriorRun, powderFit as powderFitOn,
-  powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR as weightedROf, withAnisotropicAdp, withAntisitePair, withBackgroundTerms,
+  liveMagneticOf, powderMomentEntries, powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR as weightedROf, withAnisotropicAdp, withAntisitePair, withBackgroundTerms,
   withBackgroundType, withCorrections, withMagneticModelRows, withMagneticPreview, withMomentRoundRows, withMustrain, withPageParameterTies, withReset, withSiteTies, withSiteTotal, withParameter, pageAxis, powderMomentFit, residualPeaksOf, magneticModelSummary,
   changed, snapshotHolds, specInstrumentOf, withFit, withFixed, withZeroAdpApplied, withZeroAdpPruned, withZeroAdpReleased, zeroAdpOf, type FittedMoments, type PowderPage, type PowderPageModel,
 } from "@/app/powderPage";
@@ -391,17 +389,8 @@ export function PowderWorkbench({
   // would otherwise leave the satellite ticks, 3D arrows and mCIF at the last
   // refined k while the calculated curve already moved. Re-applying onto the
   // refined model is idempotent (moment modes and k rows are absolute).
-  const liveMagnetic = useMemo(() => {
-    const mag = session.magnetic;
-    if (!mag) return null;
-    const values: Record<string, number> = {};
-    for (const p of powderParams) values[p.id] = p.value;
-    try {
-      return applyMagneticMoments(mag, pBindings, resolveTies(powderParams, values));
-    } catch {
-      return mag; // an unresolvable tie is reported by the refinement itself
-    }
-  }, [session.magnetic, powderParams, pBindings]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the model, its rows and their values are what it reads
+  const liveMagnetic = useMemo(() => liveMagneticOf(session), [session.magnetic, powderParams, pBindings]);
   /** Moment rows are present, i.e. the moments themselves are being refined. */
   const momentRowsFree = (): boolean => momentRowsFreeOn(session);
 
@@ -537,14 +526,14 @@ export function PowderWorkbench({
     [curves.x, pattern.xUnit, axisCtx, displayUnits],
   );
   const validationInclude = useMemo(() => {
-    const excluded = excludedPointMask(curves.yObs);
+    const excluded = excludedPointMask(curves.yObs, pattern.points);
     // The window the list reaches (app/shortD.ts), as wR counts it.
     const scored = scoredWindow(session, fitRangeActive ? fitRange : null);
     return curves.x.map((xv, i) =>
       !excluded[i] &&
       !(powderIsTof && (curves.yCalc[i] ?? 0) <= 0) &&
       !(scored && (xv < scored.min || xv > scored.max)));
-  }, [curves, powderIsTof, fitRangeActive, fitRange, session]);
+  }, [curves, pattern, powderIsTof, fitRangeActive, fitRange, session]);
   // Fit-range handles live in display space; convert to/from the native window.
   const displayFitRange = useMemo(
     () => convertInterval(effectiveFitRange, pattern.xUnit, effectiveUnit, axisCtx),
@@ -641,8 +630,9 @@ export function PowderWorkbench({
 
   // Refined moment entries (per site / split orbit) for the 3D structure view.
   const sessionMoments = useMemo(
-    () => (liveMagnetic ? momentEntriesFrom(liveMagnetic) : undefined),
-    [liveMagnetic],
+    // The cell drawn: the refined one, which the 3D view draws the atoms in.
+    () => (liveMagnetic ? powderMomentEntries(liveMagnetic, refinedStructure) : undefined),
+    [liveMagnetic, refinedStructure.cell],
   );
 
   function patchPowder(id: string, patch: Partial<RefinementParameter>): void {
@@ -974,6 +964,12 @@ export function PowderWorkbench({
     () => (tofViewOnly || reflectionOver ? null : shortDNote(shortDReading(session, activeWindow))),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for activeWindow
     [session, tofViewOnly, reflectionOver, activeWindow?.min, activeWindow?.max],
+  );
+  // The points of the window left out of the fit whatever the model: a masked stretch, zeros that cannot be counts.
+  const leftOut = useMemo(
+    () => (reflectionOver ? null : leftOutNote(selectPoints(pattern.points.map((p) => p.yObs), pattern.points), pattern.points.map((p) => p.x), activeWindow)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for activeWindow
+    [pattern, reflectionOver, activeWindow?.min, activeWindow?.max],
   );
   // The page's single wR readout.
   const wRpct = reflectionOver ? "" : (100 * weightedR(curves)).toFixed(2);
@@ -1514,7 +1510,7 @@ export function PowderWorkbench({
   // one line on how, and a warning only where the file gives no peak width inside the data's range.
   // Not while the page's values are a reopened project's that the file does not give today: no line then says what the file's profile is.
   const instProfile = instrumentLoaded && !instRejected ? fileProfileCardNote(instrument, instBank) : null;
-  const instUnused = instProfile || instRejected ? null : unusedNote(instBank, session.mustrain);
+  const instUnused = instProfile || instRejected ? null : unusedNote(instBank, session.mustrain, instrument);
   const instWidths = useMemo(
     () => tofWidthCardNote({ structure: session.structure, extraPhases: session.extraPhases, pattern, powderParams, powderBindings: session.powderBindings }),
     [session.structure, session.extraPhases, pattern, powderParams, session.powderBindings],
@@ -1875,6 +1871,12 @@ export function PowderWorkbench({
                   <div data-testid="short-d-note" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: shortD.warn ? theme.warnInk : theme.secondary, marginBottom: 4 }}>
                     <span>{shortD.line}</span>
                     <InfoBadge width={340} text={shortD.detail} />
+                  </div>
+                )}
+                {(plotMode === "curves" || plotMode === "validation") && leftOut && (
+                  <div data-testid="left-out-note" role="note" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.secondary, marginBottom: 4 }}>
+                    <span>{leftOut.line}</span>
+                    <InfoBadge width={340} text={leftOut.detail} />
                   </div>
                 )}
                 {plotMode === "structure" ? (() => {
@@ -2323,7 +2325,7 @@ function QualityPanel({
   onToggleSection: (section: EvidenceSection) => void;
 }): JSX.Element {
   // σ as the engine weights the points (data σ, else counting statistics).
-  const sigma = useMemo(() => pattern.points.map((p) => p.sigma ?? (p.yObs > 0 ? Math.sqrt(p.yObs) : 1)), [pattern]);
+  const sigma = useMemo(() => selectPoints(pattern.points.map((p) => p.yObs), pattern.points).sigma, [pattern]);
   // The Rietveld partition with the fit's χ² attributed to every reflection.
   // With impurity phases it splits each point among every phase's peaks.
   const phasesKey = (extraPhases ?? []).map((p) => p.id).join(",");

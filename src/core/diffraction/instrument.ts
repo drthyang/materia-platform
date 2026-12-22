@@ -242,3 +242,11 @@ export function withConstants<T extends { readonly polarization?: number; readon
     ...(update.kAlpha2Ratio !== undefined && x.kAlpha2 ? { kAlpha2: { ...x.kAlpha2, ratio: update.kAlpha2Ratio } } : {}),
   };
 }
+
+/**
+ * The range the page refines the Lorentzian X (size, 1/cosθ) and Y (strain,
+ * tanθ) over, centidegrees (core/workflow/structureRefinement.ts): a file's
+ * value outside it starts at the nearest bound, and the Instrument card says so.
+ */
+export const LORENTZIAN_X_RANGE = [0, 100] as const;
+export const LORENTZIAN_Y_RANGE = [-50, 100] as const;

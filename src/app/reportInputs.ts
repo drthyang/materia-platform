@@ -8,8 +8,9 @@
  * always saying which of the two it is.
  */
 
+import { centringTranslations } from "@/core/crystal/symmetry";
 import { squaredFromText } from "@/core/diffraction/squaredF";
-import { satellitesLeftOutText } from "@/core/diffraction/satellites";
+import { nuclearOnlyScopeText, satellitesLeftOutText } from "@/core/diffraction/satellites";
 import type { StructureModel } from "@/core/crystal/types";
 import { crystalSystem } from "@/core/crystal/cellConstraints";
 import { structureToCif, type CifRefinementMeta } from "@/core/export/cif";
@@ -44,7 +45,7 @@ import { formatMagneticSymbol } from "@/core/magnetic/bnsOg";
 import { identifyCandidate } from "@/core/magnetic/magneticCell";
 import { magneticOperationSignature } from "@/core/magnetic/operationSignature";
 import { latticeCandidateLabel, latticeRepresentatives, magneticSubgroupLattice } from "@/core/magnetic/subgroupLattice";
-import { crystalComponentsToCartesian } from "@/core/magnetic/moment";
+import { carriesMoment, isOverModulation, momentMagnitude, OVER_MODULATION } from "@/core/magnetic/moment";
 import { kLabel } from "@/core/magnetic/kSearch";
 import type { ReportBond, ReportBoxcar, ReportCorrelationLength, ReportTwoPhaseXi, ReportGroup, ReportIndex, ReportInput, ReportLimitation, ReportMagnetic, ReportModes, ReportPhase, ReportRow, ReportStat } from "@/core/export/report";
 import { pdfCaveats, pdfResultParagraph, powderCaveats, powderResultParagraph, singleCrystalCaveats, singleCrystalResultParagraph, type ReportAssessment } from "@/core/export/reportResult";
@@ -59,7 +60,7 @@ import { APP_VERSION } from "@/app/constants";
 import { defaultInstrumentInUse } from "@/app/defaultInstruments";
 import { bankCoverage, holdNote, startingPointWarning } from "@/app/bankFollow";
 import { savedInstrumentRejected } from "@/app/savedInstrument";
-import { prmInstrumentBank } from "@/app/bankChoice";
+import { currentInstrumentBank, figures, instrumentFileOf, irfWords, lorentzZUnused, prmInstrumentBank } from "@/app/bankChoice";
 import type { InstrumentBank } from "@/parsers/instrument";
 import { minMax } from "@/core/math/extent";
 import { activeZeroAdpFixes, zeroAdpFixText, zeroAdpProposals, ZERO_ADP_BAYES } from "@/core/diagnostics/zeroAdp";
@@ -122,18 +123,25 @@ const capitalized = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1
  * in the parameter table: what a profile standard is measured against (round
  * 10, NAC against 11-BM's 2009 LaB₆ profile).
  */
-function instrumentProfileRow(instrument: InstrumentParameters, loaded: boolean, prmBank: InstrumentBank | null = null): ReportRow[] {
+export function instrumentProfileRow(instrument: InstrumentParameters, loaded: boolean, prmBank: InstrumentBank | null = null, fileBank: InstrumentBank | null = null): ReportRow[] {
   // A TOF file that gives the profile: the Instrument card's own line on it (app/tofWidthNote.ts); of a classic GSAS .prm, with its bank.
   const file = loaded ? fileProfileNote(instrument, prmBank) : null;
   if (file) return [{ label: "Instrument profile (file)", value: file.line }];
+  // A FullProf .irf's values not read (a line of numbers above JOBT/WAVE taken for the title), as the card says them, on every path below.
+  const irfNotRead = loaded && fileBank?.format === "irf" && fileBank.extras.gsasNotRead?.length ? `Not read: ${fileBank.extras.gsasNotRead.join("; ")}.` : "";
   // A file whose profile could not be read: said, since the fit ran on the page's own profile.
   const fault = loaded ? prmBank?.extras.gsasProfileNotRead : undefined;
-  if (fault !== undefined) return [{ label: "Instrument profile (file)", value: `Not read: ${fault}. The calibration (${instrument.kind === "tof" ? "difC, difA, Zero" : "the wavelength and Zero"}) is the file's; the peak shape is the page's own profile.` }];
-  if (!loaded || instrument.kind !== "constantWavelength" || instrument.u === undefined) return [];
+  if (fault !== undefined) return [{ label: "Instrument profile (file)", value: `${irfNotRead ? `${irfNotRead} ` : ""}Not read: ${fault}. The calibration (${instrument.kind === "tof" ? "difC, difA, Zero" : "the wavelength and Zero"}) is the file's; the peak shape is the page's own profile.` }];
+  if (!loaded || instrument.kind !== "constantWavelength" || instrument.u === undefined) return irfNotRead ? [{ label: "Instrument profile (file)", value: irfNotRead }] : [];
   const g = `U ${instrument.u.toFixed(3)}, V ${(instrument.v ?? 0).toFixed(3)}, W ${(instrument.w ?? 0).toFixed(3)} (Gaussian FWHM², centideg²)`;
-  const l = instrument.x !== undefined ? ` · X ${instrument.x}, Y ${instrument.y ?? 0} (Lorentzian, centideg)` : "";
+  // A FullProf .irf's X and Y are held in GSAS-II's convention (its Y as X, its X as Y, × 100): said where they are shown.
+  const irf = irfWords(fileBank, instrument);
+  const fromIrf = fileBank?.format === "irf" && fileBank.parameters.kind === "constantWavelength" && fileBank.parameters.x !== undefined;
+  const l = instrument.x !== undefined ? ` · X ${figures(instrument.x)}, Y ${figures(instrument.y ?? 0)} (Lorentzian, centideg${fromIrf ? "; GSAS-II's convention: FullProf's Y as X, its X as Y, × 100" : ""})` : "";
   const a = instrument.asymmetry ? ` · S/L ${instrument.asymmetry.sl}, H/L ${instrument.asymmetry.hl}` : "";
-  return [{ label: "Instrument profile (file)", value: `${g}${l}${a}` }];
+  const z = lorentzZUnused(fileBank);
+  const notRead = irfNotRead ? ` · ${irfNotRead}` : "";
+  return [{ label: "Instrument profile (file)", value: `${g}${l}${a}${z ? ` · ${z.line}` : ""}${irf ? ` · ${irf.lines.join(" ")}` : ""}${notRead}` }];
 }
 
 /** The cell's esds as the structure file gives them, in a few words: "a 12.7506(1), c 27.6245(3) Å", the lengths the lattice holds equal given once. */
@@ -161,7 +169,7 @@ function withEsdText(v: number, esd: number | undefined, decimals: number): stri
  * the instrument's (the starting values, from its file) subtracted — the
  * page's microstructure readout, as report rows.
  */
-function microstructureRows(params: readonly RefinementParameter[], result: RefinementResult, wavelength: number): ReportRow[] {
+export function microstructureRows(params: readonly RefinementParameter[], result: RefinementResult, wavelength: number): ReportRow[] {
   const px = params.find((p) => p.kind === "profileX");
   const py = params.find((p) => p.kind === "profileY");
   if (!px || !py || (px.fixed && py.fixed)) return [];
@@ -172,7 +180,7 @@ function microstructureRows(params: readonly RefinementParameter[], result: Refi
     ...(esd[py.id] !== undefined ? { yEsd: esd[py.id]! } : {}),
     instrument: { x: px.initialValue, y: py.initialValue },
   });
-  const ref = `the instrument's X = ${px.initialValue}, Y = ${py.initialValue} subtracted`;
+  const ref = `the instrument's X = ${figures(px.initialValue)}, Y = ${figures(py.initialValue)} subtracted`;
   return [
     { label: "Crystallite size", value: Number.isFinite(ss.sizeNm.value) ? `${withEsdText(ss.sizeNm.value, ss.sizeNm.esd, 0)} nm — Lorentzian X, Scherrer K 0.9, ${ref}` : `not resolved: X is not above the instrument's (${ref})` },
     { label: "Microstrain", value: `${withEsdText(ss.strainPpm.value, ss.strainPpm.esd, 1)} × 10⁻⁶ — Lorentzian Y, ${ref}` },
@@ -218,17 +226,17 @@ export function groupOfOperations(structure: StructureModel, model: MagneticMode
 }
 
 /** |m| range over the carried sublattices, e.g. "2.57 µB" or "1.8–2.6 µB". */
-function momentRange(structure: StructureModel, magnetic: MagneticModel): string | null {
-  const mags = magnetic.moments
-    .filter((m) => m.components.some((c) => c !== 0))
-    .map((m) => {
-      const c = crystalComponentsToCartesian(structure.cell, m.components);
-      return Math.hypot(c[0]!, c[1]!, c[2]!);
-    });
+export function momentRange(structure: StructureModel, magnetic: MagneticModel): string | null {
+  // The largest |m| over the modulation (a helix's sine part too), over every phase.
+  const k = magnetic.propagation[0];
+  const centrings = centringTranslations(structure.spaceGroup.operations);
+  const mags = magnetic.moments.filter((m) => carriesMoment(m, k, centrings)).map((m) => momentMagnitude(structure.cell, m, k, centrings));
   if (mags.length === 0) return null;
   const lo = Math.min(...mags);
   const hi = Math.max(...mags);
-  return hi - lo < 0.005 ? `${num(hi, 2)} µB` : `${num(lo, 2)}–${num(hi, 2)} µB`;
+  // |m| of a moment with a sine part that k keeps is the largest over the modulation: said so.
+  const over = magnetic.moments.some((m) => isOverModulation(m, k, centrings)) ? ` (${OVER_MODULATION})` : "";
+  return hi - lo < 0.005 ? `${num(hi, 2)} µB${over}` : `${num(lo, 2)}–${num(hi, 2)} µB${over}`;
 }
 
 /** Rows of the magnetic model and its terms, which a magnetic refinement frees with the nuclear model held. */
@@ -491,7 +499,7 @@ export function powderReportInput(o: {
     ...(defaultInstrument ? [{ label: "Instrument parameters", value: defaultInstrument.report }] : []),
     ...bankRow,
     // No line on what the file's profile is while the saved values are not the file's.
-    ...(rejected ? [] : instrumentProfileRow(o.instrument, o.instrumentLoaded, prmInstrumentBank(session.rawInstrument, o.instrument))),
+    ...(rejected ? [] : instrumentProfileRow(o.instrument, o.instrumentLoaded, prmInstrumentBank(session.rawInstrument, o.instrument), session.rawInstrument ? currentInstrumentBank(instrumentFileOf(session.rawInstrument.text), session.rawInstrument, o.instrument) : null)),
     { label: "Range", value: `${num(xmin, pattern.xUnit === "tof" ? 0 : 3)} – ${num(xmax, pattern.xUnit === "tof" ? 0 : 3)} ${unit} · ${pattern.points.length} points` },
     ...(o.fitRange ? [{ label: "Fit window", value: `${num(o.fitRange.min, 3)} – ${num(o.fitRange.max, 3)} (${o.xLabel}) · ${o.pointsInWindow} points` }] : []),
     { label: "Background", value: capitalized(backgroundLabel(session.powderProfile.backgroundType, session.backgroundTerms)) },
@@ -794,6 +802,10 @@ export function singleCrystalReportInput(o: {
   readonly totalReflections: number;
   /** Satellites left out while there is no magnetic model. */
   readonly satellitesLeftOut?: number;
+  /** Merged under a magnetic model: the satellites kept as measured, said with both counts (satellitesKeptText). */
+  readonly satellitesKept?: string;
+  /** Under a magnetic model, the satellites measured: R_int, R_σ, redundancy and the counts are of the nuclear reflections (nuclearOnlyScopeText). */
+  readonly mergeSatellitesBeside?: number;
   /** Under a magnetic model, the batches of satellites alone and what their scale is held at (satelliteBatchScale.ts). */
   readonly satelliteBatches?: readonly { readonly line: string; readonly details: string }[];
   readonly excluded: number;
@@ -819,6 +831,9 @@ export function singleCrystalReportInput(o: {
   /** The Validation view's checks (validationChecks.ts singleCrystalChecks), for the Result paragraph and the caveats. */
   readonly verdict?: ValidationVerdict | null;
 }): ReportInput {
+  // Under a magnetic model: R_int, R_σ, redundancy and the counts are of the nuclear reflections, the satellites beside.
+  const scope = o.mergeSatellitesBeside ? nuclearOnlyScopeText(o.mergeSatellitesBeside) : "";
+  const withScope = (text: string): string => (scope ? `${text} · ${scope}` : text);
   const params = withEsds(o.params, o.result);
   const free = params.filter((p) => !p.fixed && !p.expression).length;
   const ag = o.agreement;
@@ -855,7 +870,7 @@ export function singleCrystalReportInput(o: {
       : { label: "Unique", value: String(distinctReflections(st)), hint: `Laue-equivalent merge · redundancy ${num(st.redundancy, 2)}${byBatch(st)}` },
     // In an acentric group the Friedel mates stay apart: data holding each reflection once (merged, or a listing) have no R_int, whatever the Laue class would make of the Bijvoet pairs.
     (apart ?? st).redundancy > 1 + 1e-9
-      ? { label: "R int", value: pct((apart ?? st).rInt), ...(apart ? { hint: `the Friedel mates apart, as SHELXL reports it · ${pct(st.rInt)} in the Laue class` } : {}) }
+      ? { label: "R int", value: pct((apart ?? st).rInt), ...(apart || scope ? { hint: [apart ? `the Friedel mates apart, as SHELXL reports it · ${pct(st.rInt)} in the Laue class` : "", scope].filter(Boolean).join(" · ") } : {}) }
       : { label: "R int", value: "—", hint: st.batches !== undefined ? nothingTwice(st) : `${o.dataset.origin === "refinement-listing" ? "a refinement's listing" : "merged data"}: one value per reflection${apart ? ", the Friedel mates apart" : ""}` },
     { label: "Free parameters", value: String(free) },
   ];
@@ -865,6 +880,7 @@ export function singleCrystalReportInput(o: {
     { label: "Probe", value: probeLabel(o.dataset.radiation) },
     { label: "Reflections", value: `${o.totalReflections} ${o.dataset.origin === "refinement-listing" ? "listed" : o.dataset.merged && mergedOnlyAbsences(o.dataset.merged, o.dataset.reflections.length) ? `in the file, ${st.batches !== undefined ? "none measured twice in one batch" : `each once (merged by its data reduction${o.dataset.merged.friedelApart ? ", the Friedel opposites apart" : ""})`}${o.dataset.merged.absences ? ` · ${o.dataset.merged.absences} systematic absence${o.dataset.merged.absences === 1 ? "" : "s"} left out, as SHELXL's MERG 2 leaves them` : ""}` : `measured${o.dataset.merged ? ` · merged as SHELXL's MERG 2 (${o.dataset.merged.friedelApart ? "the Friedel opposites apart" : "the Friedel opposites merged"}${o.dataset.merged.absences ? `; ${absencesText(o.dataset.merged)}` : ""})` : ""}`} · ${o.dataset.reflections.length} used${satellites > 0 ? ` · ${satellites} satellite${satellites === 1 ? "" : "s"} left out` : ""}${omittedN > 0 ? ` · ${omittedN} omitted by hand` : ""}${outside > 0 && range ? ` · ${outside} outside ${range}` : ""}${o.excluded > 0 ? ` · ${o.excluded} rejected with ${filterRuleText(o, "|F_o² − F_c²|")}` : o.filterOn ? ` · the filter (${o.cutoffSigma > 0 || o.minExtinction ? filterRuleText(o, "|F_o² − F_c²|") : "no limit set"}) rejected none` : ""}` },
     ...(satellites > 0 ? [{ label: "Satellites", value: satellitesLeftOutText(satellites) }] : []),
+    ...(o.satellitesKept ? [{ label: "Satellites", value: o.satellitesKept }] : []),
     ...(omitted.length > 0 ? [{ label: "Omitted", value: omitted.map((m) => `${m.h} ${m.k} ${m.l}${m.batch !== undefined ? ` (batch ${m.batch})` : ""}${m.reason ? `: ${m.reason}` : ""}`).join("; ") }] : []),
     { label: "Extinction", value: !params.some((p) => p.kind === "extinction" && (!p.fixed || p.value !== 0)) ? (o.dataset.origin === "refinement-listing" ? "none refined: the listing's Fo² have the extinction of the refinement that wrote it divided out (SHELXL's LIST 4)" : "none refined (held at 0)") : EXTINCTION_MODEL_LABELS[o.dataset.extinctionModel ?? "shelx"] },
     ...(o.dataset.radiation.kind === "xray" ? [{ label: "Anomalous scattering", value: dispersionLine(o.dataset.radiation.wavelength) ? `f′ and f″ at ${dispersionLine(o.dataset.radiation.wavelength)!.name} (Cromer & Liberman, 1981)` : `none: no tabulated line at λ ${o.dataset.radiation.wavelength} Å` }] : []),
@@ -873,9 +889,9 @@ export function singleCrystalReportInput(o: {
     ...hydrogenRow(o.structure, params, o.bindings),
     ...disorderRow(o.structure, params, o.bindings),
     ...restraintsRow(o.structure, params, o.bindings),
-    { label: "Merging", value: apart && apart.redundancy <= 1 + 1e-9
+    { label: "Merging", value: withScope(apart && apart.redundancy <= 1 + 1e-9
       ? `${st.observations} reflections, each once with its Friedel mate apart (${o.dataset.origin === "refinement-listing" ? "a refinement's listing" : st.batches !== undefined ? nothingTwice(st) : "merged data"}): no R_int · R_σ ${pct(apart.rSigma)}${st.dMin !== undefined ? ` · d_min ${num(st.dMin, 3)} Å` : ""}`
-      : `${st.observations} observations → ${distinctReflections(st)} unique in the Laue class${byBatch(st)} · redundancy ${num(st.redundancy, 2)} · ${st.redundancy > 1 + 1e-9 ? `R_int ${pct(st.rInt)}` : `R_int n/a (${st.batches !== undefined ? nothingTwice(st) : "merged data"})`} · R_σ ${pct(st.rSigma)}${st.dMin !== undefined ? ` · d_min ${num(st.dMin, 3)} Å` : ""}${apart && apart.redundancy > 1 + 1e-9 ? `; with the Friedel mates apart and the absences left out, as SHELXL merges this group: ${distinctReflections(apart)} unique${byBatch(apart)} · R_int ${pct(apart.rInt)} · R_σ ${pct(apart.rSigma)}` : ""}` },
+      : `${st.observations} observations → ${distinctReflections(st)} unique in the Laue class${byBatch(st)} · redundancy ${num(st.redundancy, 2)} · ${st.redundancy > 1 + 1e-9 ? `R_int ${pct(st.rInt)}` : `R_int n/a (${st.batches !== undefined ? nothingTwice(st) : "merged data"})`} · R_σ ${pct(st.rSigma)}${st.dMin !== undefined ? ` · d_min ${num(st.dMin, 3)} Å` : ""}${apart && apart.redundancy > 1 + 1e-9 ? `; with the Friedel mates apart and the absences left out, as SHELXL merges this group: ${distinctReflections(apart)} unique${byBatch(apart)} · R_int ${pct(apart.rInt)} · R_σ ${pct(apart.rSigma)}` : ""}`) },
     ...(o.dataset.squaredFrom ? [{ label: "Intensities", value: squaredFromText(o.dataset.squaredFrom) }] : []),
     ...(o.dataset.origin === "refinement-listing" ? [{ label: "Source", value: "a refinement's listing (.fcf): Fo² on that refinement's scale, merged, the systematic absences left out, and in SHELXL's LIST 4 its extinction divided out" }] : []),
     { label: "Observed", value: `${ag.observed} of ${ag.total} reflections with F_o² > 2σ(F_o²)` },

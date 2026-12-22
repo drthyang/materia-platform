@@ -17,8 +17,8 @@
  * converged values back onto the parameter objects.
  */
 
-import type { RefinementCorrelation, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
-import { refine, type RefinementProblem } from "@/core/refinement/engine";
+import type { LargeAtomMove, RefinementCorrelation, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
+import { recordResultYCalc, refine, yCalcOfResult, type RefinementProblem } from "@/core/refinement/engine";
 import { CORRELATION_REPORTED } from "@/core/diagnostics/thresholds";
 
 /** One stage: a name and a predicate selecting the parameters it unlocks. */
@@ -299,6 +299,7 @@ function* stagedCore(
   let final: RefinementResult | undefined;
 
   let lastAcceptedWr: number | undefined;
+  const earlierAtomMoves: LargeAtomMove[] = [];
   let lastAcceptedEsd: ReadonlyMap<string, number> = new Map();
   for (const stage of stages) {
     const newlyFreed: string[] = [];
@@ -401,7 +402,17 @@ function* stagedCore(
       ...(refixed.length ? { refixed } : {}),
       ...(kept.length ? { keptDegenerate: kept } : {}),
     });
-    final = result;
+    // The far atom moves of the stages accepted so far stay on the result handed on (THY-128): the last stage's
+    // own cycles say nothing of an earlier stage's. Each stage's result keeps its own, untouched.
+    const moved = (result.diagnostics?.largeAtomMoves ?? []).map((m) => ({ ...m, stage: stage.name }));
+    if (result.diagnostics && earlierAtomMoves.length + moved.length > 0) {
+      final = { ...result, diagnostics: { ...result.diagnostics, largeAtomMoves: [...earlierAtomMoves, ...moved] } };
+      const yCalc = yCalcOfResult(result);
+      if (yCalc) recordResultYCalc(final, yCalc);
+    } else {
+      final = result;
+    }
+    earlierAtomMoves.push(...moved);
     lastAcceptedWr = result.agreement.rWeighted ?? lastAcceptedWr;
     lastAcceptedEsd = new Map(runFree.map((id) => [id, result.esd[id] ?? 0]));
   }

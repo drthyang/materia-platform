@@ -114,6 +114,8 @@ export interface PowderLiveState {
     readonly refineHeld?: string;
     readonly startingPoint?: string;
     readonly banksNotRead?: string;
+    /** A term the instrument file gives that the page does not use (a constant-wavelength Lorentzian Z), in the file's own letter and unit. */
+    readonly notUsed?: string;
     /** `refineHeld` is a reopened project's hold on saved instrument values its file does not give today (app/savedInstrument.ts). */
     readonly savedValuesRejected?: true;
   };
@@ -302,6 +304,8 @@ export interface SingleCrystalLiveState {
   readonly totalReflections: number;
   /** The satellites (indices that are not whole) left out while there is no magnetic model; 0 with one, or without any. */
   readonly satellitesLeftOut: number;
+  /** Merged under a magnetic model: the satellites kept as measured, with both counts; null when none. */
+  readonly satellitesKept: string | null;
   /** Those reflections as Refine moments takes them: merged, when the page merges the equivalents, before the omissions and the resolution range. */
   readonly satellitesMomentSet: number;
   /** Under a magnetic model, each batch of satellites alone: the row that ties its scale to the first nuclear batch's, whether it refines, and the warning (one line, and why). */

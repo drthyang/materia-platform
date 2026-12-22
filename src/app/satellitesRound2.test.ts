@@ -192,9 +192,9 @@ describe("item 5: the Agent counts both sides on one set", () => {
     return (JSON.parse((await ex.run("get_state", {})).text) as { data: { satellites: string } }).data.satellites;
   };
 
-  it("merged: the 8 measurements are 4 reflections, all of which it fits", async () => {
+  it("merged: the 8 satellites are fitted as measured, all of them (task 023: never merged by the nuclear Laue class)", async () => {
     const m = withMerged(singleCrystalPage(CENTRIC, set([...nuclear, ...sats])), true);
-    expect(await text(m)).toBe(`8 reflections have indices that are not whole numbers. They are satellites, where a nuclear structure has no intensity, so without a magnetic model they are left out of the fit, its scale and every statistic. The magnetic page's Refine moments, which the user runs, fits them, merged into 4.`);
+    expect(await text(m)).toBe(`8 reflections have indices that are not whole numbers. They are satellites, where a nuclear structure has no intensity, so without a magnetic model they are left out of the fit, its scale and every statistic. The magnetic page's Refine moments, which the user runs, fits them.`);
   });
 
   it("unmerged: all 8", async () => {
