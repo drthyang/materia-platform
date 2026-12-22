@@ -28,7 +28,14 @@ non-count data: it did not):
   x[searchsorted(x, low) : searchsorted(x, high) + 1] (`GSASIIstrMath.py`), so a high limit that
   is not a written abscissa took in the next point past it (review round 1, item 1: window
   [10, 16] around a removed 14…18 took 19). Each limit is now set halfway between the window's
-  first (last) written point and the written point before it.
+  first (last) written point and the written point before it; with no point before the first,
+  half a step below it. They are written for every powder pattern, a window or none (fix round 2:
+  without limits GSAS-II's time-of-flight default starts at d = 0.4 Å), at full precision (the
+  shortest text that reads back as the same double).
+- **GSAS-II's excluded regions** (fix round 2): each stretch the fit leaves out between kept
+  points is set as an excluded region (`hist.Excluded`, GSAS-II's `Limits[2:]`), its edges
+  halfway between points, so GSAS-II neither fits nor counts those rows: its point count is
+  MATERIA's.
 - **GSAS-II's background nodes**: GSAS-II places its 'lin interpolate' nodes from the first to
   the last point its limits take (`GSASIIpwd.py`); the bundle's coefficients are sampled over
   the same span (item 2: window [14, 25], B(x) = x gave B(19) = 14; it is 19).
@@ -40,7 +47,9 @@ non-count data: it did not):
   those at y <= 0 too; GSAS-II's .xye reader gives them weight 0 (and y 0). The bundle's
   build_gpx.py sets GSAS-II's y and weights back to this file's."
 - **FullProf's `.pcr`**: Thmin and Thmax the written span; its excluded regions the fit
-  window's tails and each stretch left out between kept points (item 6: the rows are written,
+  window's tails and each stretch left out between kept points, every edge that faces data
+  halfway between the last point left out and the first kept (fix round 2; the tails ended on
+  the window's first and last fitted points) (item 6: the rows are written,
   so whether FullProf's Ins = 10 takes a gap in a constant-wavelength scan does not arise).
   FullProf's "# Points:" counts the rows written.
 
@@ -68,12 +77,32 @@ non-count data: it did not):
   at 131 529 µs with an error of 19.39 (data that are not raw counts, so the fit leaves it out),
   now written at an esd of 10¹⁰ in both files.
 
+- `core/export/exportSpans.test.ts` (fix round 2; all five fail at `a4f9e280`, then the head):
+  - item 1: a TOF pattern of 51 points at 1000–6000 µs and no window: limits written, GSAS-II
+    takes all 51 (its own default, d ≥ 0.4 Å, would start at 4000 µs for difC 10000); a
+    constant-wavelength pattern without a window: every point;
+  - item 2: points 2·10⁻⁹ apart, the window from the third to the ninth: the limits within
+    10⁻⁹ of a point, written in full, take exactly those seven (10 figures took three more);
+    Codex's x = 10.1234567891 + 0.1 i from its first point: all 11;
+  - item 3: the 14…18 mask, a window or none, and a TOF dead stretch: build_gpx.py excludes
+    [13.5, 18.5], and the points GSAS-II fits and counts (its limits, less the excluded
+    regions, as `GSASIIstrIO.py` masks them inclusively) are MATERIA's;
+  - item 4: the `.pcr`'s regions [9, 11.5], [26.5, 31], [13.5, 18.5] and build_gpx.py's limits
+    and regions: every edge that faces data lies halfway between two written points.
+- The examples' bundles now carry limits (every powder pattern) and, where the fit leaves out a
+  stretch between kept points, an excluded region (the POWGEN example's zero at 131 529 µs:
+  `hist.Excluded([[131529.0815425, 131634.261455]])`; the NOMAD bank 4 and synthetic examples
+  get limits alone): by design, so their `build_gpx.py` is not byte-identical to `main`'s; the
+  examples' data files are byte-identical to round 1's.
+
 ## What changes for users
 
 - **FullProf** no longer fits a mask, padding or the zeros MATERIA leaves out, and weighs a
   point below one count without an error at √y.
 - **GSAS-II**: the data span and fit limits are the written points' (a mask or padding at an
-  end is no longer in the file), the limits no longer take in a point past a removed stretch,
+  end is no longer in the file), the limits are set for every powder pattern and no longer take
+  in a point past a removed stretch, a stretch left out between kept points is an excluded
+  region (so GSAS-II's point count, GOF and wRmin are over MATERIA's points),
   the background nodes sit where the coefficients were sampled, a point below one count
   without an error is at √y, and, through `build_gpx.py`, the zeros and negative values MATERIA
   fits are fitted. A `.xye` opened in GSAS-II by hand weighs y ≤ 0 at 0, as before (its first
