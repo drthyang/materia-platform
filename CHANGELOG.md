@@ -444,6 +444,18 @@ release fixes bugs.
 
 ### Fixed
 
+- **A batch of satellites alone, under a magnetic model, has its scale held against a
+  nuclear batch's, with a warning, when that held scale alone ties the moment to the
+  nuclear reflections.** The data cannot tell such a scale from the size of the moment:
+  doubling the one and dividing every moment by √2 gives the same fit. A batch new to
+  the page starts held equal to the nuclear reflections' scale, which assumes both were
+  normalized alike; the parameter panel, the Validation view, the report and the Agent
+  say so and give the ratio, with why behind "?", and the user may type another ratio or
+  free it. When nothing ties them, the warning says the moment is not determined. The
+  Agent frees a row only on the user's card, even in auto mode, when freeing it would
+  leave the moment undetermined. When the satellites share a scale with nuclear
+  reflections (one batch of both, the overall scale, or another held batch), the data
+  fix the moment and the rest: nothing more is held or said.
 - **A value changed after a fit has no error bar until the next fit.** B edited from
   0.388 to 2.8 read 2.80(3), and the CIF wrote `Uiso 0.0355(4)`. On the powder,
   single-crystal and PDF pages, a value edited or reset by hand or by the Agent loses

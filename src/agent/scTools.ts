@@ -81,7 +81,13 @@ export function readSingleCrystalTool(name: string, input: Input, port: SingleCr
  * own handler, with the note the model reads after it.
  */
 export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
-  set_free: freePlan,
+  // Freeing the scale of a batch of satellites alone is the user's to approve: the data cannot tell it from the moment's size.
+  set_free: (input, s, port) => {
+    const plan = freePlan(input, s, port);
+    if ("noOp" in plan) return plan;
+    const ids = matchIds(s.parameters, (input.free as string[] | undefined) ?? []);
+    return !s.satelliteUnties(ids) ? plan : { ...plan, alwaysAsk: true, preview: `${plan.preview}. Freeing these leaves no held scale between the satellites and the nuclear reflections: the data cannot tell the satellites' scale from the size of the moment, so the moment is not determined.` };
+  },
   set_adp_model: (input, s, port) => {
     if (s.adpModel === (input.anisotropic ? "anisotropic" : "isotropic")) return nothing(`the ADPs are already ${s.adpModel}`);
     return change(`ADPs ${s.adpModel} → ${input.anisotropic ? "anisotropic (U tensor per site, seeded from the refined B)" : "isotropic (one B per site)"}`, () => {
@@ -1163,6 +1169,7 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
       reflectionsInFile: s.totalReflections,
       fitted: s.observationCount,
       ...(s.satellitesLeftOut > 0 ? { satellites: `${satellitesLeftOutText(s.satellitesLeftOut)} ${satellitesMomentFitText(s)}` } : {}),
+      ...(s.satelliteBatchScales.length > 0 ? { satelliteBatchScale: s.satelliteBatchScales.map((b) => `${b.line} ${b.details}${b.free ? "" : ` Freeing ${b.rowIds.join(" or ")} needs the user's approval.`}`) } : {}),
       merging: {
         ...uniqueView(s),
         redundancy: sig(quotedMerge(s).redundancy, 3),
