@@ -60,8 +60,7 @@ export function exportInstrument(s: PowderLiveState, input: ExportInstrumentInpu
 
   const structure = standardStructure(standard, a);
   const results = wanted.map((j) => ({ job: j, result: calibrateTofBank({ structure, pattern: j.pattern, start: j.start, ...(j.fitRange ? { fitRange: j.fitRange } : {}) }) }));
-  const clean = (r: TofCalibrationResult): boolean => r.status === "calibrated" && r.separable && r.settled && !r.flags.some((f) => f.startsWith("Low statistics") || f.startsWith("Stopped"));
-  const written = results.filter(({ job, result }) => result.status === "calibrated" && (clean(result) || input.banks?.includes(job.bank)));
+  const written = results.filter(({ job, result }) => result.status === "calibrated" && (cleanBank(result) || input.banks?.includes(job.bank)));
   const base = (s.files?.data?.name ?? s.source).replace(/\.[^.]*$/, "").replace(/[^A-Za-z0-9._-]+/g, "_") || "instrument";
   const name = `${base}_calibrated_${input.standard}.instprm`;
   if (written.length > 0 && save) {
@@ -77,6 +76,15 @@ export function exportInstrument(s: PowderLiveState, input: ExportInstrumentInpu
     banks: results.map(({ job, result }) => bankView(job.bank, result, written.some((w) => w.job.bank === job.bank))),
     note: "Each esd is conditional on the other group held (the instrument's terms with U_iso held, and U_iso with them held). A bank with a flag is left out of the file unless `banks` names it. TOF fits start at d ≥ 0.5 Å plus four peak widths: no reflection is calculated below 0.5 Å.",
   };
+}
+
+/**
+ * A bank written to the file without being named: calibrated, separable, settled, no term that ran to its
+ * bound (the owner's decision, 2026-12-22: such a term is held at the starting file's value and the bank
+ * flagged), no low statistics, not stopped.
+ */
+export function cleanBank(r: TofCalibrationResult): boolean {
+  return r.status === "calibrated" && r.separable && r.settled && !r.guardStops.some((g) => g.bound) && !r.flags.some((f) => f.startsWith("Low statistics") || f.startsWith("Stopped"));
 }
 
 /** What the model reads of one bank. */

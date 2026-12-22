@@ -125,8 +125,8 @@ export interface TofCalibrationResult {
   /** The standard's U_iso per site (Å²) with esd. */
   readonly uiso: Readonly<Record<string, { readonly value: number; readonly esd: number }>>;
   readonly difA: { readonly refined: boolean };
-  /** The terms the correlation guard (or a bound) kept at the file's value, and why. */
-  readonly guardStops: readonly { readonly term: string; readonly why: string }[];
+  /** The terms the correlation guard (or a bound) kept at the file's value, and why; `bound` when the term, refined, ran to its bound: the bank is then not clean (the owner's decision, 2026-12-22). */
+  readonly guardStops: readonly { readonly term: string; readonly why: string; readonly bound?: true }[];
   /** False when, at the end, a calibration or profile term still correlates at |ρ| ≥ CORRELATION_LIMIT with another free one. */
   readonly separable: boolean;
   /** Those pairs, by `.instprm` name. */
@@ -167,10 +167,12 @@ export function calibrateTofBank(input: TofCalibrationInput): TofCalibrationResu
   if (params.some((p) => p.kind === "cellLength" && !p.fixed)) throw new Error("calibration: the cell is never free with difC");
 
   const startValue: Record<string, number> = Object.fromEntries(params.map((p) => [p.id, p.value]));
+  /** A starting value as a line states it: to 10 figures (1.43, not 1.4300000000000002). */
+  const shown = (v: number): number => Number(v.toPrecision(10));
   const window = calibrationWindow(pattern, start, input.fitRange);
   const reflections = countReflections(structure, pattern, params, spec.bindings, window);
   const steps: CalibrationStep[] = [];
-  const guardStops: { term: string; why: string }[] = [];
+  const guardStops: { term: string; why: string; bound?: true }[] = [];
   const esd: Record<string, number> = {};
   const flags: string[] = [];
 
@@ -239,12 +241,12 @@ export function calibrateTofBank(input: TofCalibrationInput): TofCalibrationResu
     const { pairs, undetermined } = guardPairs(candidate);
     const order = (id: string): number => candidate.indexOf(id);
     const hold = new Map<string, string>();
-    for (const id of added) if (undetermined.includes(id)) hold.set(id, `${termOf(id)} held at ${startValue[id]}: the bank's data cannot determine it with the other free terms.`);
+    for (const id of added) if (undetermined.includes(id)) hold.set(id, `${termOf(id)} held at ${shown(startValue[id]!)}: the bank's data cannot determine it with the other free terms.`);
     for (const c of pairs) {
       const later = order(c.a) > order(c.b) ? c.a : c.b;
       const other = later === c.a ? c.b : c.a;
       if (hold.has(later) || hold.has(other)) continue;
-      hold.set(later, `${termOf(later)} held at ${startValue[later]}: over this bank's d-range it correlates with ${termOf(other)} at ${c.coefficient.toFixed(3)}.`);
+      hold.set(later, `${termOf(later)} held at ${shown(startValue[later]!)}: over this bank's d-range it correlates with ${termOf(other)} at ${c.coefficient.toFixed(3)}.`);
     }
     // A term freed earlier that the guard now stops goes back to the file's value, held.
     for (const id of hold.keys()) {
@@ -267,13 +269,14 @@ export function calibrateTofBank(input: TofCalibrationInput): TofCalibrationResu
     params = before;
     instrumentRows.splice(0, instrumentRows.length, ...base);
     for (const id of survived) {
-      const why = `${termOf(id)} held at ${startValue[id]}: refined with ${name.replace(/^\+ /, "")}, the profile left its valid range (${steps[steps.length - 1]?.name ?? ""} failed).`;
+      const why = `${termOf(id)} held at ${shown(startValue[id]!)}: refined with ${name.replace(/^\+ /, "")}, the profile left its valid range (${steps[steps.length - 1]?.name ?? ""} failed).`;
       flags.push(why);
       guardStops.push({ term: termOf(id), why });
     }
   };
   // A term that ends on its bound is one the bank does not determine (a rise time far shorter
-  // than the Gaussian width, say): back to the step's start, the term held at its value there.
+  // than the Gaussian width, say): back to the step's start, the term held at the starting file's value,
+  // named, and the bank not clean (the owner's decision of 2026-12-22: a railed term is not a calibration).
   const runHolding = (name: string, cycle: number): boolean => {
     for (;;) {
       const saved = params;
@@ -282,14 +285,13 @@ export function calibrateTofBank(input: TofCalibrationInput): TofCalibrationResu
       const railed = (result.diagnostics?.atBounds ?? []).map((b) => b.parameterId).filter((id) => instrumentRows.includes(id));
       if (railed.length === 0) return true;
       steps.pop();
-      // Back to the values before the step (a valid profile), the railed terms held there.
-      params = saved;
+      // Back to the values before the step (a valid profile), the railed terms at the starting file's values, held.
+      params = saved.map((p) => (railed.includes(p.id) ? { ...p, value: startValue[p.id]! } : p));
       for (const id of railed) {
         instrumentRows.splice(instrumentRows.indexOf(id), 1);
-        const held = params.find((p) => p.id === id)!.value;
-        const why = `${termOf(id)} held at ${held}: refined, it ran to its bound (the bank does not determine it).`;
+        const why = `${termOf(id)} held at ${shown(startValue[id]!)}: refined, it ran to its bound (the bank does not determine it).`;
         flags.push(why);
-        guardStops.push({ term: termOf(id), why });
+        guardStops.push({ term: termOf(id), why, bound: true });
       }
     }
   };
@@ -297,7 +299,7 @@ export function calibrateTofBank(input: TofCalibrationInput): TofCalibrationResu
   /** Run each path from the same state; keep the one whose last step fits best (lowest wR, same window and data). */
   const bestOf = (paths: readonly (() => void)[]): void => {
     const saved = { params, rows: [...instrumentRows], steps: steps.length, flags: flags.length, stops: guardStops.length, esd: { ...esd } };
-    let best: { wR: number; state: { params: RefinementParameter[]; rows: string[]; steps: CalibrationStep[]; flags: string[]; stops: { term: string; why: string }[]; esd: Record<string, number> } } | null = null;
+    let best: { wR: number; state: { params: RefinementParameter[]; rows: string[]; steps: CalibrationStep[]; flags: string[]; stops: { term: string; why: string; bound?: true }[]; esd: Record<string, number> } } | null = null;
     for (const path of paths) {
       params = saved.params;
       instrumentRows.splice(0, instrumentRows.length, ...saved.rows);

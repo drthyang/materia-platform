@@ -7,6 +7,8 @@ import { CALIBRATION_STANDARDS, standardStructure } from "@/core/diffraction/cal
 import { loadedSession, type Session } from "@/app/powderSession";
 import { executor, fakeHost, sessionPort } from "@/testSupport/agentHeadless";
 import { liveTool } from "@/agent/tools";
+import { cleanBank } from "@/agent/instrumentExport";
+import type { TofCalibrationResult } from "@/app/instrumentCalibration";
 import { tofEdgesForCentres } from "@/core/diffraction/tofBinEdges";
 
 /**
@@ -79,14 +81,17 @@ describe("export_instrument", () => {
     expect(b3.written).toBe(true);
     expect(b3.flags).toEqual([]);
     for (const t of ["difC", "Zero", "difA"]) expect(Math.abs(b3.terms[t]!.value - BANKS[1]!.truth[t]!) / b3.terms[t]!.esd!, `bank 3 ${t}`).toBeLessThan(3);
-    // Bank 2 (low resolution, silicon's 27 lines): the decay and difA trade at |ρ| ≥ 0.95, so the bank is flagged, not forced.
+    // Bank 2 (low resolution, silicon's 27 lines): the rise time α runs to its bound, so it is held at the starting
+    // file's value and named, and the decay and difA trade at |ρ| ≥ 0.95: the bank is flagged, not forced, and left out.
     const b2 = banks[0]!;
     expect(b2.written).toBe(false);
+    expect(b2.terms.alpha).toEqual({ value: 1.43, held: true });
+    expect(b2.flags).toContain("alpha held at 1.43: refined, it ran to its bound (the bank does not determine it).");
     expect(b2.flags.some((f) => /^Not separable: at the end /.test(f))).toBe(true);
     expect(answer.file).toBe("si640e_calibrated_si640e.instprm");
     expect(files.map((f) => f.name)).toEqual(["si640e_calibrated_si640e.instprm"]);
     expect(parseInstrumentFile(files[0]!.text).banks.map((b) => b.bank)).toEqual([3]);
-    expect(files[0]!.text.split("\n")[0]).toMatch(/^#Bank 3: GSAS-II instrument parameter file; do not add\/delete items! Calibrated by MATERIA [\d.]+ from NIST SRM 640e \(Si\), a = 5\.431179 A held \(at 295\.65 K\); GSAS-II convention/);
+    expect(files[0]!.text.split("\n")[0]).toMatch(/^#Bank 3: GSAS-II instrument parameter file; do not add\/delete items! Calibrated by MATERIA \S+ from NIST SRM 640e \(Si\), a = 5\.431179 A held \(at 295\.65 K\); GSAS-II convention/);
     // The page is as it was: the calibration ran on its own copies.
     expect(port.state().parameters.map((p) => [p.id, p.value, p.fixed])).toEqual(before);
   }, 600_000);
@@ -98,5 +103,16 @@ describe("export_instrument", () => {
     const lab6 = await run({ standard: "lab6660c", temperatureK: 295.65 });
     expect(JSON.stringify(lab6)).toMatch(/LaB₆ \(SRM 660c\) is not calibrated yet/);
     expect(files).toHaveLength(0);
+  });
+});
+
+describe("a bank whose term ran to its bound (the owner's decision, 2026-12-22)", () => {
+  it("is not clean, as a flagged bank: left out of the file unless `banks` names it", () => {
+    const clean = { status: "calibrated", separable: true, settled: true, flags: [], guardStops: [] } as unknown as TofCalibrationResult;
+    expect(cleanBank(clean)).toBe(true);
+    const guarded = { ...clean, guardStops: [{ term: "difA", why: "difA held at -1: over this bank's d-range it correlates with Zero at 0.970." }] } as TofCalibrationResult;
+    expect(cleanBank(guarded)).toBe(true);
+    const railed = { ...clean, flags: ["alpha held at 1.43: refined, it ran to its bound (the bank does not determine it)."], guardStops: [{ term: "alpha", why: "alpha held at 1.43: refined, it ran to its bound (the bank does not determine it).", bound: true }] } as TofCalibrationResult;
+    expect(cleanBank(railed)).toBe(false);
   });
 });
