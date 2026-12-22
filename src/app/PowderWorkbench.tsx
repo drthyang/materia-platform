@@ -590,7 +590,7 @@ export function PowderWorkbench({
   const canJudged = useMemo<JudgedPage>(() => ({
     structure, extraPhases: session.extraPhases, refinedPhases, pattern, parameters: powderParams, bindings: pBindings, profile: session.powderProfile,
     magnetic: session.magnetic ?? null, result: powderResult, fitRange: fitRangeActive ? { min: fitRange!.min, max: fitRange!.max } : null,
-    curves, d: curvesD ?? null, axis: axisCtx, observationCount: observationsIn(curves, fitRangeActive ? fitRange : null),
+    curves, d: curvesD ?? null, axis: axisCtx, observationCount: observationsIn(curves, fitRangeActive ? fitRange : null, session),
     restraints: restraintReq.restraints ?? NO_RESTRAINTS, zeroAdp,
     settings: { backgroundTerms: session.backgroundTerms, backgroundType: session.powderProfile.backgroundType ?? "chebyshev" },
   }), [structure, session.extraPhases, refinedPhases, pattern, powderParams, pBindings, session.powderProfile, session.magnetic, powderResult, fitRangeActive, fitRange, curves, curvesD, axisCtx, restraintReq, zeroAdp, session.backgroundTerms]);
