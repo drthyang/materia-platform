@@ -75,6 +75,12 @@ describe("check_cell_symmetry — synthetic failures", () => {
     expect(r.cell.a).toBeCloseTo(4.12, 3);
   });
 
+  it("a stretch of −3 outside the data changes nothing", () => {
+    const last = pattern.points.at(-1)!.x;
+    const masked = { ...pattern, points: [...pattern.points, ...Array.from({ length: 200 }, (_, i) => ({ x: last + 0.02 * (i + 1), yObs: -3 }))] };
+    expect(check_cell_symmetry({ structure: cscl, pattern: masked })).toEqual(check_cell_symmetry({ structure: cscl, pattern }));
+  }, 60_000);
+
   it("a centring the crystal lacks: CsCl declared body-centred violates h+k+l odd, 100 strongest", () => {
     const bcc = structureOf(cif("I m -3 m", 4.12, 4.12, "Cs1 Cs 0 0 0 1 0.01"));
     const r = check_cell_symmetry({ structure: bcc, pattern });

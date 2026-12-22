@@ -8,7 +8,8 @@ import { buildPowderSpec } from "@/app/powderSpec";
 import { buildMultiPhaseSpec } from "@/app/multiPhaseSpec";
 import { applyParameters } from "@/core/workflow/apply";
 import { resolveTies } from "@/core/refinement/constraints";
-import { computeAgreementFactors, excludedPointMask } from "@/core/refinement/factors";
+import { computeAgreementFactors } from "@/core/refinement/factors";
+import { excludedPointMask } from "@/core/refinement/pointSelection";
 import { evaluateBackground } from "@/core/diffraction/background";
 import { refine } from "@/core/refinement/engine";
 import { phaseBindingsFor } from "@/core/workflow/multiPhase";
@@ -150,7 +151,7 @@ describe.each([
     const scored = measurement.scored(startValues(start));
     same(measurement.problem.weights, scored.weights, "the problem's weights and the scored weights");
     expect(scored.window).toEqual(WINDOW);
-    const excluded = excludedPointMask(model.pattern.points.map((p) => p.yObs));
+    const excluded = excludedPointMask(model.pattern.points.map((p) => p.yObs), model.pattern.points);
     let counted = 0;
     model.pattern.points.forEach((p, i) => {
       const inside = !excluded[i] && p.x >= WINDOW.min && p.x <= WINDOW.max;

@@ -460,6 +460,36 @@ release fixes bugs.
   whole-number k is refused: in a primitive cell it is a reciprocal lattice vector; in a
   centred one (I, k = (0, 0, 1)) it is an order the supercell fit does not model yet, and
   says so.
+- **Zero counts are fitted.** In a powder pattern a value of 0 that occurred five
+  times or more was taken for a mask and left out of the fit, wR, GoF and the
+  point count, unsaid: of Poisson counts of mean 1, more than a third of the
+  points. In raw counts a zero now counts with the error of one count, or with
+  the error the file gives it.
+  - Left out, and now said above the plot with the number and the reason:
+    a repeated negative value (GSAS's −3); zeros judged padding, far too many for
+    the counts beside them; zeros in data that are not raw counts, where the
+    size of one count is not known.
+  - The Le Bail step of the Prefit and MCP's cell check leave out the same
+    points; they fitted them all. With no point left the Prefit says "no data to
+    fit"; it returned a cell as if it had fitted one.
+  - MCP's `evaluate_pattern` and the Copilot's diagnosis use the fit's weights,
+    also for intensities below 1 without errors and for points with an error of 0.
+  - A pattern without zeros is fitted as before, to the last bit. **Refine again**
+    a saved project whose pattern has zero counts: its wR, GoF and values are of
+    the fit without them.
+  - Fits of a few counts per point still read low (docs/LIMITATIONS.md, "Low
+    counts").
+
+- **The fitted curve follows a direct coordinate, a riding torsion, a magnetic site's occupancy and orbit, and a site's symmetry images.** With an `atomX`, `atomY` or
+  `atomZ` row, or a riding group's torsion, free, the powder and magnetic powder problems
+  reused the curve of the last evaluation when only that row had moved; the PDF and
+  magnetic PDF did so for a torsion (a PDF fit of a methyl's torsion stayed where it
+  started). The magnetic PDF kept its form-factor envelope when an occupancy moved, and a
+  site's symmetry images were reused for a position within 10⁻⁴ of one on the other side
+  of the coincidence tolerance; the magnetic PDF's envelope also missed a magnetic site's
+  orbit changing size. Each is worked out again now; the fits checked without such rows are
+  byte-identical to before. A propagation vector the magnetic PDF or the single-crystal fit
+  holds is refused when a tie would move it.
 - **Under a magnetic model, merging equivalents leaves the satellites as measured.**
   They were merged by the nuclear Laue class, which averaged satellites the model makes
   unequal (in an invented P 2₁ crystal, k = (0, ½, 0), the moment fell from 3.000 to
