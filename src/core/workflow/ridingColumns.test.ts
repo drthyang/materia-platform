@@ -10,7 +10,7 @@
 import { describe, expect, it } from "vitest";
 import type { PdfPattern, PowderPattern } from "@/core/diffraction/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
-import { resolveTies } from "@/core/refinement/constraints";
+import { resolveTies, tieReferences } from "@/core/refinement/constraints";
 import { overlaySavedParameters } from "@/app/projectIo";
 import { pageView, pdfPage, withPositionMode } from "@/app/pdfPage";
 import type { StructureModel } from "@/core/crystal/types";
@@ -305,3 +305,57 @@ describe("pull request 300, re-checks of round 2", () => {
   });
 });
 
+
+describe("pull request 300, last touch: every rewritten tie checked over the whole tie set", () => {
+  const rowsOf = (ws: Workspace) => (ws as unknown as { refinement: { parameters: RefinementParameter[]; bindings: ParameterBinding[] } }).refinement;
+  /** A project main wrote (every site its own row), on powder or PDF, its rows edited. */
+  const written = (technique: "powder" | "pdf", edit: Record<string, Partial<RefinementParameter>>) => {
+    const old = technique === "powder"
+      ? (({ params, bindings }) => ({ params, bindings }))(buildPowderSpec(base, powderCase(base, "neutron").pattern, { kind: "constantWavelength", wavelength: 1.2 }))
+      : (({ parameters, bindings }) => ({ params: parameters, bindings }))(build_pdf_model({ structure: base, pattern: pdfPattern }));
+    const params = old.params.map((p) => (edit[p.id] ? { ...p, ...edit[p.id], ...(edit[p.id]!.expression ? { fixed: true } : {}) } : p));
+    return { technique, refinement: { parameters: params, bindings: old.bindings } } as unknown as Workspace;
+  };
+  /** The calculated curve of a set of rows, on the structure with its riding hydrogens. */
+  const curve = (technique: "powder" | "pdf", ws: Workspace): Float64Array => {
+    const r = rowsOf(ws);
+    const values = Object.fromEntries(r.parameters.map((p) => [p.id, p.value]));
+    if (technique === "powder") {
+      const { pattern, spec } = powderCase(structure, "neutron");
+      return buildPowderProblem(structure, pattern, r.parameters, r.bindings, spec.profile).calculate(values);
+    }
+    return buildPdfProblem(structure, pdfPattern, r.parameters, r.bindings).calculate(values);
+  };
+  const cases: [string, Record<string, Partial<RefinementParameter>>, RegExp][] = [
+    ["a rewrite that would make a cycle (Codex): C2 = H3A, C3 = C2 − 0.4", { B_H3A: { value: 2.4 }, B_C3: { value: 2, expression: "= B_C2-0.4" }, B_C2: { expression: "= B_H3A" } }, /tie "= B_H3A" would not hold once the riding hydrogens' rows go; held at 2\.4, its saved value\./],
+    ["a rewrite that would make a cycle (Claude): C3 = C2, C2 = H3A / 1.2", { B_H3A: { value: 2.4 }, B_C3: { expression: "= B_C2" }, B_C2: { expression: "= 0.8333333333333334*B_H3A" } }, /(would not hold once the riding hydrogens' rows go|was tied to H3A's B); held at /],
+    ["a constant that rounds to a whole number", { B_H3A: { value: 2.4 }, B_C3: { value: 2 }, B_C2: { expression: "= B_H3A-1.0000000000001" } }, /tie now reads "= 1\.2\*B_C3-1\.0000000000001"/],
+    ["a factor that String writes with an exponent", { B_H3A: { value: 2.4 }, B_C3: { value: 2 }, B_C2: { expression: "= 1000000000000000000000*B_H3A+2" } }, /tie now reads "= 1200000000000000000000\*B_C3\+2\.0"/],
+  ];
+  for (const technique of ["powder", "pdf"] as const) {
+    for (const [name, edit, said] of cases) {
+      it(`${technique}, ${name}: the ties resolve, the curve is unchanged, the note is true, a second reopen is silent`, () => {
+        const ws = written(technique, edit);
+        const opened = withoutRiderRows([structure], ws);
+        const r = rowsOf(opened.workspace);
+        expect(() => resolveTies(r.parameters, Object.fromEntries(r.parameters.map((p) => [p.id, p.value])))).not.toThrow();
+        for (const p of r.parameters) if (p.expression) expect(tieReferences(p.expression).every((id) => r.parameters.some((q) => q.id === id)), p.expression).toBe(true);
+        const [before, after] = [curve(technique, ws), curve(technique, opened.workspace)];
+        const scale = Math.max(...Array.from(before, Math.abs));
+        for (let i = 0; i < before.length; i++) expect(Math.abs(after[i]! - before[i]!), `${i}`).toBeLessThanOrEqual(1e-9 * scale);
+        expect(opened.note).toMatch(said);
+        expect(withoutRiderRows([structure], opened.workspace).note).toBeNull();
+      });
+    }
+  }
+
+  it("Claude's P3s: a held merged-row tie names the row it followed; equal merged rows keep their esd", () => {
+    const shared = { ...base, riding: ridingRules(base, { sharedU: [["methyl"]] }).rules };
+    const old = buildPowderSpec(base, powderCase(base, "neutron").pattern, { kind: "constantWavelength", wavelength: 1.2 });
+    const ws = { technique: "powder", refinement: { parameters: old.params.map((p) => (/^B_H1[ABC]$/.test(p.id) ? { ...p, value: 2.75, esd: 0.1 } : p.id === "B_C2" ? { ...p, expression: "= B_H1B+0.5", fixed: true } : p)), bindings: old.bindings } } as unknown as Workspace;
+    const opened = withoutRiderRows([shared], ws);
+    expect(rowsOf(opened.workspace).parameters.find((p) => p.id === "B_shared_1")!.esd).toBe(0.1);
+    const label = old.params.find((p) => p.id === "B_H1B")!.label;
+    expect(opened.note).toContain(`: ${label} is the shared row now.`);
+  });
+});

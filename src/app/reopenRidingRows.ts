@@ -42,6 +42,9 @@ export function withoutRiderRows(structures: readonly StructureModel[], ws: Work
   const { parameters: saved, bindings: savedBindings } = ws.refinement;
   const values = resolveTies(saved, Object.fromEntries(saved.map((p) => [p.id, p.value])));
   const said: string[] = [];
+  /** Each rewritten row's old tie and note, checked at the end (checkRewrites). */
+  const rewritten = new Map<string, { readonly old: string; note: string }>();
+  const tieNotes = new Map<string, string>();
   let clearFit = false;
 
   // The shared groups' separate rows, one group at a time, into the group's one row.
@@ -68,14 +71,19 @@ export function withoutRiderRows(structures: readonly StructureModel[], ws: Work
         said.push(`${rows.map((p) => p.label).join(", ")} are one shared row now, "${group.label}", at their value ${fig(value)}.`);
       }
       const ids = new Set(rows.map((p) => p.id));
-      const row: RefinementParameter = { id: group.id, label: group.label, kind: "bIso", value, initialValue: value, min: 0, max: 20, fixed: rows.every((p) => p.fixed) };
+      // Equal saved rows keep their esd (the fit stays); a mean has none.
+      const esd = agree && rows.every((p) => p.esd === rows[0]!.esd) && rows[0]!.esd !== undefined ? { esd: rows[0]!.esd } : {};
+      const row: RefinementParameter = { id: group.id, label: group.label, kind: "bIso", value, initialValue: value, min: 0, max: 20, fixed: rows.every((p) => p.fixed), ...esd };
       parameters = [...parameters.filter((p) => !ids.has(p.id)), row];
       bindings = [...bindings.filter((b) => !ids.has(b.parameterId)), ...group.iso.map((m) => ({ parameterId: group.id, kind: "bIso" as const, targetId: s.id, targetKey: m.label }))];
       // A tie on a merged row follows the shared row where that gives the value it had; else it is held there.
       parameters = parameters.map((p) => {
         if (!p.expression || !tieReferences(p.expression).some((id) => ids.has(id))) return p;
         const next = rewriteTie(p, (id) => (ids.has(id) ? { id: group.id, factor: 1 } : null), values, { ...values, [group.id]: value });
-        if (!next.expression) said.push(`${p.label} was tied to ${rows.map((r) => r.label).join(" or ")}; held at ${fig(next.value)}, its saved value.`);
+        // The rows it named, not every merged row.
+        const named = rows.filter((r) => tieReferences(p.expression!).includes(r.id)).map((r) => r.label).join(", ");
+        if (!next.expression) tieNotes.set(p.id, `${p.label} was tied to ${named}; held at ${fig(next.value)}, its saved value.`);
+        else rewritten.set(p.id, { old: p.expression, note: `${p.label}'s tie now reads "${next.expression}", which gives its saved value: ${named} ${named.includes(",") ? "are" : "is"} the shared row now.` });
         return next;
       });
     }
@@ -84,7 +92,7 @@ export function withoutRiderRows(structures: readonly StructureModel[], ws: Work
   // The riding hydrogens' own bindings.
   const isOwn = riderOwnBinding(structures);
   const lost = bindings.filter(isOwn);
-  if (lost.length === 0 && said.length === 0) return { workspace: ws, note: null };
+  if (lost.length === 0 && said.length === 0 && rewritten.size === 0 && tieNotes.size === 0) return { workspace: ws, note: null };
   bindings = bindings.filter((b) => !isOwn(b));
   const bound = new Set(bindings.map((b) => b.parameterId));
   const touched = new Set(lost.map((b) => b.parameterId));
@@ -129,13 +137,45 @@ export function withoutRiderRows(structures: readonly StructureModel[], ws: Work
   parameters = parameters.map((p) => {
     if (!p.expression || !tieReferences(p.expression).some((id) => droppedIds.has(id))) return p;
     const next = rewriteTie(p, (id) => (droppedIds.has(id) ? parentTerm(id) : null), values, after);
-    if (next.expression) said.push(`${p.label}'s tie now reads "${next.expression}", which gives its saved value: the riding hydrogen it followed takes its B so.`);
+    if (next.expression) rewritten.set(p.id, { old: p.expression, note: `${p.label}'s tie now reads "${next.expression}", which gives its saved value: the riding hydrogen it followed takes its B so.` });
     else {
       const ref = tieReferences(p.expression).find((id) => droppedIds.has(id))!;
-      said.push(`${p.label} was tied to ${riderOf(ref).replace("{v}", fig(next.value))}.`);
+      tieNotes.set(p.id, `${p.label} was tied to ${riderOf(ref).replace("{v}", fig(next.value))}.`);
     }
     return next;
   });
+
+  // Every rewritten tie checked with the pages' own parser and resolver over the whole set of ties: it parses, every
+  // name it reads exists, no tie follows itself through others, and it gives the row's saved value (to 10⁻¹² relative).
+  // One that fails is held at its saved value, and said, naming its old tie (the coordinator's decision).
+  for (let pass = 0; pass <= rewritten.size; pass++) {
+    const now = Object.fromEntries(parameters.map((p) => [p.id, p.value]));
+    const ids = new Set(parameters.map((p) => p.id));
+    let resolved: Record<string, number> | null = null;
+    try { resolved = resolveTies(parameters, now); } catch { resolved = null; }
+    const failed = [...rewritten.keys()].find((id) => {
+      const p = parameters.find((q) => q.id === id);
+      if (!p?.expression) return false;
+      try {
+        parseTie(p.expression);
+        if (!tieReferences(p.expression).every((r) => ids.has(r) && r !== id)) return true;
+      } catch { return true; }
+      const want = values[id] ?? p.value;
+      return !resolved || !(Math.abs((resolved[id] ?? NaN) - want) <= 1e-12 * Math.max(1, Math.abs(want)));
+    }) ?? (resolved ? undefined : [...rewritten.keys()][0]);
+    if (failed === undefined) break;
+    const old = rewritten.get(failed)!.old;
+    rewritten.delete(failed);
+    parameters = parameters.map((p) => {
+      if (p.id !== failed) return p;
+      const { expression: _x, group: _g, ...rest } = p as RefinementParameter & { group?: unknown };
+      const v = values[p.id] ?? p.value;
+      tieNotes.set(p.id, `${p.label}'s tie "${old}" would not hold once the riding hydrogens' rows go; held at ${fig(v)}, its saved value.`);
+      return { ...rest, value: v, fixed: true } as RefinementParameter;
+    });
+  }
+  for (const [, r] of rewritten) said.push(r.note);
+  said.push(...tieNotes.values());
 
   const kept = clearFit ? parameters.map(({ esd: _e, ...rest }) => rest as RefinementParameter) : parameters;
   const { lastResult: _r, ...refinement } = ws.refinement as typeof ws.refinement & { lastResult?: unknown };
@@ -143,10 +183,15 @@ export function withoutRiderRows(structures: readonly StructureModel[], ws: Work
   return { workspace, note: said.join(" ") || null };
 }
 
-/** A number as a tie writes it: plain decimals, never an exponent (the tie parser reads none). */
-const plain = (v: number): string => {
-  const t = String(Number(v.toPrecision(12)));
-  return /e/i.test(t) ? v.toFixed(20).replace(/0+$/, "").replace(/\.$/, "") : t;
+/**
+ * A number as a tie writes it: plain decimals, never an exponent (the tie parser reads none), its shortest exact text
+ * where that has no exponent; with a decimal point (`decimal`) for a constant after a name, which the parser would
+ * otherwise read as part of the name ("B_C3-1").
+ */
+const plain = (v: number, decimal = false): string => {
+  let t = String(v);
+  if (/e/i.test(t)) t = v.toLocaleString("en-US", { useGrouping: false, maximumSignificantDigits: 17 });
+  return decimal && !t.includes(".") ? `${t}.0` : t;
 };
 
 /**
@@ -164,7 +209,7 @@ function rewriteTie(p: RefinementParameter, map: (id: string) => { id: string; f
         const factor = t.factor * to.factor;
         const gives = factor * after[to.id]! + t.constant;
         if (Math.abs(gives - saved) <= 1e-12 * Math.max(1, Math.abs(saved))) {
-          return { ...p, expression: `= ${plain(factor)}*${to.id}${t.constant ? `${t.constant > 0 ? "+" : "-"}${plain(Math.abs(t.constant))}` : ""}` };
+          return { ...p, expression: `= ${plain(factor)}*${to.id}${t.constant ? `${t.constant > 0 ? "+" : "-"}${plain(Math.abs(t.constant), true)}` : ""}` };
         }
       }
     }
