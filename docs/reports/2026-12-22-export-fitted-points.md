@@ -107,6 +107,20 @@ request 294, after round 2", and round 1's item 5) fail at `825bf883`, four of t
 | 3 | a window with no fitted point (13.01–13.04 on a 0.05° grid) fell back to the whole span | refused: "no point the fit keeps lies in the fit window 13.01–13.04: there is nothing to fit, so the bundle is not written (set the window over the data, or reset it)" |
 | 4 | the `.pcr`'s regions unordered, a gap inside a tail written again (POWGEN's [131529, 131634] inside [113629.9, 136524.9]) | in order, a gap inside a tail dropped (`pcrRegions`) |
 
+## Re-check of the small round (2026-12-22)
+
+Codex: blocker; Claude: none. Reproduced first at `e5b4d6ac`: an all-masked pattern (x 10…14, y
+−3) wrote both bundles with no data row; the refusal printed the clamped window without its
+bundle. Now: a pattern that holds no point the fit keeps is refused as a window that holds none
+is ("FullProf bundle: no point the fit keeps lies in the pattern (every point is left out: a
+mask, padding, or values that are no counts): there is nothing to fit, so the bundle is not
+written"); the refusal prints the window as given, with its bundle ("GSAS-II bundle: no point the
+fit keeps lies in the fit window 50–60: …"); overlapping or adjacent `.pcr` regions are merged (a
+window's edge inside a gap: [9, 11.175] and [10.975, 11.475] are [9, 11.475]); the limits' words
+in the README, build_gpx.py and CHANGELOG are the docstring's (halfway between the window's first
+or last written point and the written point before it, half a step below the first where there
+is none, on the last point when the window holds one); `writtenAbscissae`'s docstring is above it.
+
 ## What changes for users
 
 - **FullProf** no longer fits a mask, padding or the zeros MATERIA leaves out, and weighs a

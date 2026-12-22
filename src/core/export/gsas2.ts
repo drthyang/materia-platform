@@ -485,9 +485,9 @@ export function buildGpxScript(opts: GpxScriptOptions): string {
       "_d[2][:] = 1.0 / _rows[:_n, 2] ** 2",
     );
     if (opts.limits) {
-      lines.push("", "# The fit range used in MATERIA: the low limit halfway between the first fitted point and the point before it",
-        "# (half a step below it where there is none), the high limit halfway between the last fitted point and the point",
-        "# before it, which GSAS-II's rule takes in.");
+      lines.push("", "# The fit range used in MATERIA: the low limit halfway between the window's first written point and the point",
+        "# before it (half a step below the first where there is none), the high limit halfway between the window's last",
+        "# written point and the point before it (on the last point when the window holds one), which GSAS-II's rule takes in.");
       lines.push(`hist.set_refinements({'Limits': [${pyExact(opts.limits[0])}, ${pyExact(opts.limits[1])}]})`);
     }
     if (opts.excluded?.length) {

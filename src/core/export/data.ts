@@ -45,13 +45,13 @@ function writtenRows(pattern: PowderPattern): { readonly from: number; readonly 
   return from < 0 ? null : { from, to, kept, esd: (i) => (kept[i] ? sigma[i]! : NO_WEIGHT_ESD) };
 }
 
-/** The abscissae of the rows the data files hold, from the first kept point to the last (a program's data span). */
 /** The abscissae of the points the fit keeps (in the file at their σ), in order. */
 export function keptAbscissae(pattern: PowderPattern): number[] {
   const w = writtenRows(pattern);
   return w ? pattern.points.flatMap((p, i) => (i >= w.from && i <= w.to && w.kept[i] ? [p.x] : [])) : [];
 }
 
+/** The abscissae of the rows the data files hold, from the first kept point to the last (a program's data span). */
 export function writtenAbscissae(pattern: PowderPattern): number[] {
   const w = writtenRows(pattern);
   return w ? pattern.points.slice(w.from, w.to + 1).map((p) => p.x) : [];

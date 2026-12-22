@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
 import type { PowderPattern } from "@/core/diffraction/types";
 import type { StructureModel } from "@/core/crystal/types";
 import { NO_WEIGHT_ESD, XYE_NONPOSITIVE_NOTE } from "@/core/export/data";
-import { fullprofBundle, gsas2Bundle, powderSpan } from "@/core/export/bundle";
+import { fullprofBundle, gsas2Bundle, pcrRegions, powderSpan } from "@/core/export/bundle";
 import { selectPoints } from "@/core/refinement/pointSelection";
 import { exampleStructure } from "@/examples/mn3ga";
 
@@ -238,5 +238,21 @@ describe("pull request 294, after round 2", () => {
     for (let i = at + 1; i < pcr.length && /^\s+[-\d.e+]+\s+[-\d.e+]+\s*$/.test(pcr[i]!); i++) regions.push(pcr[i]!.trim().split(/\s+/).map(Number));
     // The mask 14…18 lies inside the low tail: no region of its own.
     expect(regions).toEqual([[9, 19.5], [26.5, 41]]);
+  });
+});
+
+describe("pull request 294, re-check of the small round", () => {
+  it("1, 4: an all-masked pattern is refused; a window's refusal prints the window as given, with its bundle", () => {
+    const masked5: PowderPattern = { ...masked, points: Array.from({ length: 5 }, (_, i) => ({ x: 10 + i, yObs: -3 })) };
+    expect(() => fullprofBundle(structure, masked5)).toThrow("FullProf bundle: no point the fit keeps lies in the pattern");
+    expect(() => gsas2Bundle(structure, masked5)).toThrow("GSAS-II bundle: no point the fit keeps lies in the pattern");
+    const grid: PowderPattern = { ...masked, points: Array.from({ length: 50 }, (_, i) => ({ x: 10 + 0.05 * i, yObs: 100 })) };
+    expect(() => gsas2Bundle(structure, grid, { fitRange: { min: 50, max: 60 } })).toThrow("GSAS-II bundle: no point the fit keeps lies in the fit window 50–60: there is nothing to fit");
+    expect(() => fullprofBundle(structure, grid, { fitRange: { min: 50 } })).toThrow("FullProf bundle: no point the fit keeps lies in the fit window 50–(the data's end)");
+  });
+
+  it("3: overlapping or adjacent .pcr regions are merged: a window's edge inside a gap", () => {
+    expect(pcrRegions([[9, 11.175]], [[10.975, 11.475]])).toEqual([[9, 11.475]]);
+    expect(pcrRegions([[9, 11]], [[11, 12], [13, 14]])).toEqual([[9, 12], [13, 14]]);
   });
 });
