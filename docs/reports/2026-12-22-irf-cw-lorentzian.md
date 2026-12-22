@@ -75,6 +75,14 @@ for a real second wavelength (given, not 0, not the first: "WAVE 2.4 2.4 0.0" is
 line, the clamp lines and the report's X and Y write "−" for "-" ("Y −50"); U, V and W keep the
 three decimals every instrument file's row has. The round's four tests fail at `bdf3c5e3`.
 
+## Re-check of the small round (2026-12-22)
+
+Claude: no blocker. The coordinator's two words: a line of numbers alone above JOBT/WAVE, which
+the reader takes for the title (or header under it) and `main` read as the row, is now said on
+the card, in the report's instrument row and in MCP's `notRead`: "Not read: a line of numbers
+above JOBT/WAVE (line N) is taken for the title."; and the second wavelength's line only where the
+page models Kα₂ (a second wavelength with a ratio above 0). `main` 528e085f merged.
+
 ## What changes for users (T2)
 
 A fresh load of a constant-wavelength `.irf` starts from the file's Lorentzian X and Y (often 0:
