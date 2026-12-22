@@ -91,6 +91,15 @@ is not on the failed list …"; omitting H in a batch that holds only −H while
 "no measurement 1 0.5 1 in batch 2 in the data (it was measured in batch 1)" (the coordinator's
 decision). The three fail at `accdb18a`. The quotes above are `tools.ts`'s own; `main` merged.
 
+## Checks of the last touch (2026-12-22)
+
+Which image (H or −H) is in the file is decided by presence on the whole file, then the nearest
+row within the requested batch: a named batch resolves a near-tie (0.3333 in batch 1, 0.3339 in
+batch 2: 0.3336 typed for batch 1 takes batch 1's row; with no batch named the tie is refused,
+naming both). A refusal after the Friedel mate was taken says so, as a success does: "no
+measurement -1 -0.5 -1 in batch 2 in the data (it was measured in batch 1) (1 0.5 1 is not in the
+file: its Friedel mate -1 -0.5 -1 is taken)". Both fail at `65c6d4ae`. `main` merged.
+
 ## What changes for users
 
 The Copilot can look at, leave out or keep a satellite's measurement on the single-crystal page
