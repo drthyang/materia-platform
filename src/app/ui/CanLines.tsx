@@ -103,8 +103,9 @@ export function instrumentResolution(pattern: PowderPattern, instrument: Instrum
 /** The card's line on where the can lines' widths come from. */
 export function widthSourceText(source: WidthSource): string {
   if (source === "instrument file") return "Can-line widths: the instrument file's resolution, its own terms, without the sample's size and microstrain broadening (a well-crystallised can is sharper than the sample).";
-  if (source === "instrument file, no Lorentzian") return "Can-line widths: the instrument file's resolution, its U, V and W (the file gives no Lorentzian X, Y the page reads), without the sample's broadening (a well-crystallised can is sharper than the sample).";
-  return "Can-line widths: the page's profile, the sample's broadening included (no instrument file is loaded: in constant wavelength its Lorentzian X and Y; in time of flight its microstrain, which there also holds the instrument's σ₁ term), so an upper bound: a well-crystallised can is sharper than the sample.";
+  if (source === "instrument file, no Lorentzian") return "Can-line widths: the instrument file's resolution, its U, V and W (the page does not yet read the file's Lorentzian X, Y: #295), without the sample's broadening (a well-crystallised can is sharper than the sample).";
+  const why = source === "page profile, file without a profile" ? "the instrument file gives no profile" : "no instrument file is loaded";
+  return `Can-line widths: the page's profile, the sample's broadening included (${why}: in constant wavelength its Lorentzian X and Y; in time of flight its microstrain, which there also holds the instrument's σ₁ term), so an upper bound: a well-crystallised can is sharper than the sample.`;
 }
 
 /** A label on the difference curve: an extra peak that lines up with a can line. */
@@ -349,7 +350,7 @@ const canColor = (phase: string): string => CAN_COLORS[phase] ?? color.faint;
 
 /** The rule, as the card's "?" states it. */
 export const EXTRA_PEAK_RULE =
-  "An extra peak is intensity the model does not capture, as Validation's “What limits the fit” (and the Copilot's diagnose_fit) finds it: on the points where the model is background alone (its peaks under 0.5 σ there), the residual (obs − calc)/σ, its running mean over 24 line widths taken off, is summed over windows of 1, 2, 4 and 8 line widths (the FWHM of the calculated lines); a window counts when that sum over √(points) passes the level that pure noise crosses anywhere in the pattern only 1 time in 100 (about 4σ on a few thousand points), and the peak is placed at its strongest window. σ is the file's own, or √y where it gives none. A peak lines up with a can line when it is within 1 FWHM of the page's profile at the can line's d, after that can's d-scale. Peaks under the sample's own lines are not looked for here: the can lines under sample reflections are listed below.";
+  "An extra peak is intensity the model does not capture, as Validation's “What limits the fit” (and the Copilot's diagnose_fit) finds it: on the points where the model is background alone (its peaks under 0.5 σ there), the residual (obs − calc)/σ, its running mean over 24 line widths taken off, is summed over windows of 1, 2, 4 and 8 line widths (the FWHM of the calculated lines); a window counts when that sum over √(points) passes the level that pure noise crosses anywhere in the pattern only 1 time in 100 (about 4σ on a few thousand points), and the peak is placed at its strongest window. σ is the file's own, or √y where it gives none. A peak lines up with a can line when it is within 1 FWHM of the can line, the FWHM being the can line's own width: the instrument file's resolution at its d, or, with no file or one that gives no profile, the page's profile there, after that can's d-scale. Peaks under the sample's own lines are not looked for here: the can lines under sample reflections are listed below.";
 
 const peakD = (m: ExtraPeakMatch<BackgroundExcess>): string => `${m.peak.d.toFixed(3)} Å`;
 

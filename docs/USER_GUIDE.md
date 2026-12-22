@@ -394,8 +394,9 @@ vanadium or aluminium can (or an aluminium cryostat shield)?
   opens the pattern at a peak.
   - The extra peaks are those that "What limits the fit" lists as "Lines no
     phase explains". The rule is behind the card's **?**.
-  - A peak lines up with a can line when it is within one FWHM of your
-    profile at that line.
+  - A peak lines up with a can line when it is within one FWHM of the can
+    line's own width: your instrument file's resolution at that line, or,
+    with no file (or one that gives no profile), your profile there.
 - Under that line, each can has its **d ×** scale (default 1): its lines sit
   at the room-temperature cell's d times it.
   - Beside a scale that is not 1, you see the shift it makes at the can's

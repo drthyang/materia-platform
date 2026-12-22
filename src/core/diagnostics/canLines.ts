@@ -20,7 +20,7 @@
  * back-to-back exponentials of time of flight) are measured as drawn.
  *
  * Match: an extra peak (the page's own, found elsewhere) or a sample
- * reflection whose position is within one FWHM (at the can line's d) of a can
+ * reflection whose position is within one FWHM (the can line's own) of a can
  * line's apex.
  *
  * Intensities: the can phase's |F|² with the neutron coherent scattering
@@ -329,7 +329,7 @@ export interface CanLineContext {
  * page's profile as it is, the sample's broadening included (the owner's
  * decision, 2026-12-22): an upper bound on the can's width.
  */
-export type WidthSource = "instrument file" | "instrument file, no Lorentzian" | "page profile";
+export type WidthSource = "instrument file" | "instrument file, no Lorentzian" | "page profile" | "page profile, file without a profile";
 
 /** The instrument's resolution terms, as an instrument file gives them (the page's model built from the file's own values). */
 export type ResolutionWidths = Pick<AppliedModel, "peakWidth" | "caglioti" | "lorentzian" | "axial" | "tofProfile" | "tofFile">;
@@ -403,7 +403,8 @@ export function canLineContext(page: CanLinePage): CanLineContext | null {
     applyLorentz: page.profile.lorentz ?? true,
     ...(page.window ? { window: page.window } : {}),
     temperature: page.temperature ?? ROOM_TEMPERATURE,
-    ...(({ applied: canApplied, source }) => ({ canApplied, widthSource: source }))(resolutionOnly(applied, page.resolution?.(applied) ?? null)),
+    // A loaded file that gives no profile (a WAVE-only .irf, a .instprm without U): the page's profile, said so.
+    ...((resolution) => (({ applied: canApplied, source }) => ({ canApplied, widthSource: page.resolution && !resolution ? "page profile, file without a profile" as const : source }))(resolutionOnly(applied, resolution)))(page.resolution?.(applied) ?? null),
   };
 }
 
@@ -678,9 +679,9 @@ const byStrength = (a: { line: CanLine; separation: number }, b: { line: CanLine
   b.line.height - a.line.height || b.line.d - a.line.d || a.separation - b.separation;
 
 /**
- * Every sample reflection within one FWHM of a can line (the FWHM of the
- * page's profile at the can line): the strongest can lines first, the
- * closest first on each.
+ * Every sample reflection within one FWHM of a can line (the can line's own
+ * FWHM: the instrument file's resolution, or the page's profile without one):
+ * the strongest can lines first, the closest first on each.
  */
 export function canOverlaps(ctx: CanLineContext, phases: readonly CanPhaseLines[], reflections: readonly SampleReflection[]): SampleOverlap[] {
   const sample: SampleOverlap[] = [];
@@ -727,8 +728,9 @@ export interface ExtraPeakMatch<P extends ExtraPeak = ExtraPeak> {
 
 /**
  * Each extra peak against the can lines at their d-scales: the can line whose
- * apex is closest in FWHM of the page's profile at that line, when within one
- * FWHM. In the peaks' order.
+ * apex is closest in FWHM of the can line's own width (the instrument file's
+ * resolution, or the page's profile without one), when within one FWHM. In
+ * the peaks' order.
  */
 export function matchExtraPeaks<P extends ExtraPeak>(phases: readonly CanPhaseLines[], peaks: readonly P[]): ExtraPeakMatch<P>[] {
   return peaks.map((peak) => {
