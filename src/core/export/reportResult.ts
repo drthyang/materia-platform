@@ -387,7 +387,7 @@ export function stateOf(result: RefinementResult | null, changed: boolean): Acce
 
 /** The GooF line of the Validation view as a sentence: "At GooF = 1.01 the fit is close to the statistical floor." */
 function goofSentence(c: ValidationVerdict["checks"][number]): string {
-  const at = c.title.replace(/^GooF /, "GooF = ");
+  const at = c.title.replace(/^GooF( \(weights 1\/σ²\))? /, "GooF$1 = ");
   const detail = (c.detail ?? "").replace(/\.$/, "");
   if (/^below 1/.test(detail)) return sentence(`${at} is ${detail}`);
   return sentence(`At ${at} the fit ${c.status === "ok" ? "is" : "shows"} ${detail}`);

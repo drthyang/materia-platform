@@ -47,6 +47,8 @@ export interface ReflectionObsCalc {
   readonly d: number;
   readonly iObs: number;
   readonly iCalc: number;
+  /** Single crystal: the batch it was measured in, where batches are kept apart. */
+  readonly batch?: number;
   /**
    * The crystallographic phase this reflection belongs to (multi-phase powder):
    * the primary structure is index 0, extra phases follow in load order.

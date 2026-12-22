@@ -13,6 +13,7 @@
  * it, the report and the answers kept by ref are the record (executorRecord.ts).
  */
 
+import { fittedEsds } from "@/core/refinement/constraints";
 import { siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
 import type { CardDecision, CardOptionGroup } from "@/agent/cardOptions";
 import { z } from "zod";
@@ -23,8 +24,8 @@ import { samplePosteriorTool } from "@/agent/posteriorTool";
 import { auditedToolText, freeSummary, type AgentReport } from "@/agent/report";
 import { pct, type LiveToolHost } from "@/agent/liveCommon";
 import { fillReferences, referenceCatalog, type ReferenceSource } from "@/agent/references";
-import { readSkill } from "@/agent/skills";
-import { RULES, advanceAlternation, alternationView, methodProgress, stagesCovered, type Alternation, type MethodRule } from "@/agent/method";
+import { readMethodSkill } from "@/agent/methodPlaceholder";
+import { RULES, advanceAlternation, alternationView, methodProgress, stagesCovered, type Alternation, type MethodRule, type MethodText } from "@/agent/method";
 import { analysisOf, hashText, onPage, type PageAdapter, type StateOf } from "@/agent/pages";
 import type { StepKind } from "@/core/project/history";
 import { isMagneticModelParameterKind, isMomentParameterKind, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
@@ -154,6 +155,15 @@ export interface ExecutorOptions {
    * method to be read; every other rule still holds.
    */
   readonly skills?: boolean;
+  /**
+   * Whose words the method is in (default the user's). "placeholder" is the
+   * validation's arm E (docs/VALIDATION.md), a research setting the app never
+   * sets: read_skill answers a method with a neutral placeholder
+   * (methodPlaceholder.ts) and the stages go by number; the read step, the
+   * stages, the rules and the gates are as with the user's words. The chat
+   * must be configured the same way.
+   */
+  readonly methodText?: MethodText;
 }
 
 let nextCallId = 1;
@@ -177,6 +187,11 @@ export class AgentExecutor implements ToolRunner {
   /** The skills are on (off: the validation's ablation arm). */
   private get skills(): boolean {
     return this.opts.skills !== false;
+  }
+
+  /** Whose words the method is in (the placeholder: the validation's arm E). */
+  private get methodText(): MethodText {
+    return this.opts.methodText ?? "user";
   }
 
   /**
@@ -218,7 +233,7 @@ export class AgentExecutor implements ToolRunner {
     return onPage(port, (page, p) => {
       const s = page.state(p);
       const record = syncStages(this.host, p);
-      const progress = methodProgress(p.technique, record);
+      const progress = methodProgress(p.technique, record, this.methodText);
       const next = progress.stages.find((st) => !st.done && !st.optional) ?? null;
       const panel = this.stepOf(page, p);
       const fingerprint = hashText(JSON.stringify({
@@ -272,7 +287,7 @@ export class AgentExecutor implements ToolRunner {
     if (!port) return null;
     return onPage(port, (page, p) => {
       const s = page.state(p);
-      return { entries: page.references(s), parameters: s.parameters, esd: s.result?.esd ?? {} };
+      return { entries: page.references(s), parameters: s.parameters, esd: fittedEsds(s.parameters, s.result) };
     });
   }
 
@@ -339,7 +354,7 @@ export class AgentExecutor implements ToolRunner {
         // Whole, as Markdown: a skill is read as written, not paged as a ref.
         const { name, reference } = input as { name: string; reference?: string };
         update({ preview: reference ? `${name} · ${reference}` : name });
-        const text = readSkill(name, reference);
+        const text = readMethodSkill(name, reference, this.methodText);
         if (reference === undefined) this.skillsRead.add(name);
         update({ status: "done" });
         return { isError: false, text, status: "ok" };
@@ -403,7 +418,7 @@ export class AgentExecutor implements ToolRunner {
 
     if (spec.name === "write_report") {
       // The magnetic workflow's last steps come before its report: the final instrument pass, then the moments again.
-      const pending = reportNotYet(port.technique, port.state().parameters, port.state().result, this.skills, this.passDone(port));
+      const pending = reportNotYet(port.technique, port.state().parameters, port.state().result, this.skills, this.passDone(port), this.methodText);
       if (pending) {
         update({ status: "failed", outcome: pending.line });
         return refused(pending.message, "report-gate");
@@ -412,7 +427,7 @@ export class AgentExecutor implements ToolRunner {
       // Let the drawer paint "running" before the checks run.
       await new Promise((r) => setTimeout(r, 0));
       const summary = this.fillOrRefuse((input as { summary: string }).summary, "write_report");
-      const context = { host: this.host, skills: this.skills, posterior: this.posterior, userText: this.userText, toolText: this.toolText, ...(this.opts.modelLabel ? { modelLabel: this.opts.modelLabel } : {}), ...(this.opts.onReport ? { onReport: this.opts.onReport } : {}) };
+      const context = { host: this.host, skills: this.skills, methodText: this.methodText, posterior: this.posterior, userText: this.userText, toolText: this.toolText, ...(this.opts.modelLabel ? { modelLabel: this.opts.modelLabel } : {}), ...(this.opts.onReport ? { onReport: this.opts.onReport } : {}) };
       return this.respond(await writeReport(context, page, port, summary, update));
     }
 
@@ -421,7 +436,7 @@ export class AgentExecutor implements ToolRunner {
       // The space group is questioned last: only once the method's stages
       // are refined, on a converged fit.
       if (spec.name === "review_symmetry") {
-        const notYet = symmetryNotYet(port.technique, syncStages(this.host, port), port.state().result?.status, this.skills);
+        const notYet = symmetryNotYet(port.technique, syncStages(this.host, port), port.state().result?.status, this.skills, this.methodText);
         if (notYet) {
           update({ status: "failed", outcome: notYet.line });
           return refused(notYet.message, "symmetry-gate");
@@ -435,7 +450,7 @@ export class AgentExecutor implements ToolRunner {
       noteRead(this.host, port, spec.name, out, this.currentStep());
       if (spec.name === "get_state") {
         const source = this.referenceSource();
-        out = { ...withoutMethod(out, this.skills), ...recordView(this.host, port, this.skills), ...(source ? { references: `Quote the engine's numbers by reference; the app fills them in where your words are shown and in the report: ${referenceCatalog(source)}.` } : {}) };
+        out = { ...withoutMethod(out, this.skills), ...recordView(this.host, port, this.skills, this.methodText), ...(source ? { references: `Quote the engine's numbers by reference; the app fills them in where your words are shown and in the report: ${referenceCatalog(source)}.` } : {}) };
       }
       // A decision the result hands the user, as options for the drawer, for the page as it stands now.
       const offered = choicesFor(spec.name, out, choiceContext(page.state(port)));
@@ -462,7 +477,7 @@ export class AgentExecutor implements ToolRunner {
     // The method's firm rules, then its order (a note, not a refusal).
     const key = page.analysis(before);
     const freeBefore = before.parameters.filter((p) => !p.fixed && !p.expression);
-    const { rule, orderNote } = firmRules(spec.name, input, port.technique, before, () => syncStages(this.host, port), this.skills);
+    const { rule, orderNote } = firmRules(spec.name, input, port.technique, before, () => syncStages(this.host, port), this.skills, this.methodText);
     if (rule) {
       update({ status: "failed", preview, outcome: rule.line });
       return refused(rule.message, "firm-rule");
@@ -478,7 +493,7 @@ export class AgentExecutor implements ToolRunner {
       }
       preview += check.note;
     }
-    update({ status: "waiting", preview, ...(plan.options ? { options: plan.options } : {}) });
+    update({ status: "waiting", preview, ...(plan.options ? { options: plan.options } : {}), ...(plan.alwaysAsk ? { alwaysAsk: true } : {}) });
     const decision = await this.opts.approve(entry(), signal);
     if (!decision) {
       update({ status: "declined", outcome: signal?.aborted ? "Stopped" : "Declined" });

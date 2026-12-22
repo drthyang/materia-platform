@@ -409,12 +409,105 @@ Lorentzian:  Γ_L = X/cosθ + Y·tanθ
 
 ### Axial divergence (Finger–Cox–Jephcoat)
 
-- Code: `core/diffraction/profile.ts` `fcjSubPeaks`: each peak becomes
-  sub-peaks at Gauss–Legendre nodes between 2θ_min and 2θ, weighted by
-  W/(h·cos2φ), eqs (1), (4)–(7) of the paper.
-- Units: S/L, H/L dimensionless; angles in degrees.
+```
+y(x)  = ∫₀ᴿ ρ(Δ)·P(x − 2θ + Δ) dΔ / ∫₀ᴿ ρ(Δ) dΔ,     Δ = 2θ − 2φ
+ρ(Δ)  = W / (h·cos 2φ)
+h²    = cos²2φ / cos²2θ − 1 = sin Δ · sin(2·2θ − Δ) / cos²2θ
+W     = S/L + H/L − h        for 2φ < 2φ_infl
+W     = 2·min(S/L, H/L)      for 2φ_infl ≤ 2φ ≤ 2θ
+R     = 2θ − 2φ_min,    cos 2φ_min = cos 2θ·√(1 + (S/L + H/L)²),    cos 2φ_infl = cos 2θ·√(1 + (H/L − S/L)²)
+```
+
+The low-angle tail that axial divergence gives a constant-wavelength peak
+below 2θ = 90°: P, the symmetric peak (Gaussian or pseudo-Voigt) of FWHM Γ,
+spread over the angles 2φ at which the Debye–Scherrer cone crosses the
+detector slit. S/L and H/L are the half-heights of the sample and of the
+detector slit over the diffractometer radius, h the height on the detector at
+2φ over the same radius; W counts the sample–slit pairs that see 2φ. Eqs (1),
+(4)–(7) of the paper.
+
+How it is integrated. h grows like √Δ from 2φ = 2θ, so ρ has an integrable
+1/√Δ singularity at the peak top; and once R is wider than Γ, P changes
+along Δ on the scale Γ. The range is cut into panels of width Γ (as many as
+R needs; at least one), or of width R/256 where that is wider, so there are
+at most 256 (a cap on the cost); the first panel is mapped by Δ = Δ₁·s²,
+which makes ρ dΔ = 2Δ₁·s·ρ ds smooth in s; each panel has 8 Gauss–Legendre
+nodes, and the panel that holds 2φ_infl, where W has a kink, is integrated as
+two, so a peak has at most 257 sets of 8 nodes. A range R no wider than
+min(10⁻⁹°, 10⁻⁶·Γ) draws the symmetric peak: the tail would move it by about
+R/Γ of its height. Where S/L and H/L are so large that the weights overflow,
+the symmetric peak is drawn too. Each node is a sub-peak P
+at 2φ with weight ρ·dΔ; the weights are normalized to 1, so the integrated
+intensity is unchanged. The rule changes continuously with S/L, H/L, 2θ and
+Γ (a panel is added at zero width), so a finite-difference derivative sees no
+step.
+
+Stated accuracy: y(x) within 10⁻⁴ of the peak height of the exact
+convolution, inside this domain only: 2θ < 90°, R ≤ 256 Γ, S/L and
+H/L ≤ 0.2 (their refinement bounds), and tan 2θ ≥ S/L + H/L. Far past those
+bounds the geometry factor 1/(h·cos 2φ) can vary inside one panel, and 8 nodes
+miss the tolerance (2.1·10⁻⁴ at 2θ = 89.9°, S/L = H/L = 143, R ≈ Γ ≈ 30°). Below the last bound, eq (4) has no solution for 2φ_min,
+and cos 2φ_min is clamped to 1, as before this rule. With S/L and H/L up to
+their refinement bound of 0.2, that applies below 2θ ≈ 22°, so both edges of
+the domain are reachable in a fit. The evidence, against an
+independent integration converged to 10⁻⁸: at most 2.5·10⁻⁵ over
+2θ = 2–89°, S/L and H/L 0.001–0.05 (equal and unequal), Γ = 0.005–0.3°,
+pseudo-Voigt η = 0, ½, 1 and R/Γ up to 256, and at most 2.5·10⁻⁵ again over
+2θ = 60–89.99° with S/L and H/L up to 0.2 (worst for a pure Lorentzian;
+10⁻⁵ at η = ½, 10⁻⁷ for a Gaussian). Beyond R = 256 Γ the panels widen to
+R/256, a cap on the cost, and the error grows (8.6·10⁻⁵ at R = 300 Γ,
+1.1·10⁻³ at 500 Γ, 4·10⁻² at 1000 Γ for a pure Lorentzian). Not modelled above
+90° (`docs/LIMITATIONS.md`). GSAS-II draws the tail there too, mirrored to the
+high-angle side; at 89° (S/L 0.05, H/L 0.03, Γ 0.01°) the tail is 7.4 % of
+the peak height, so just above 90° the two programs differ by about that much.
+
+S/L = 0 or H/L = 0, the other positive: the continuous limit (the owner's
+decision, 2026-12-12).
+
+```
+y(x)  = ∫₀ᴿ P(x − 2θ + Δ) / (h·cos 2φ) dΔ / ∫₀ᴿ dΔ / (h·cos 2φ),     cos 2φ_min = cos 2θ·√(1 + max(S/L, H/L)²)
+```
+
+As min(S/L, H/L) → 0⁺, 2φ_infl tends to 2φ_min, so W = 2·min(S/L, H/L) is
+one constant over the whole range and cancels in the normalization: the
+profile keeps its full tail. The same is drawn at 0 exactly, with the same
+panels and nodes, so the peak has no jump there: min = 0, 10⁻¹² and 10⁻⁹
+agree to 10⁻⁷ of the peak height, and each is within the stated accuracy of
+an independent integration (tested). Before this decision the peak at 0 was
+symmetric: at 2θ = 10°, H/L = 0.02, Γ = 0.05°, a step of 42 % of the peak
+height, moving the centroid by 0.43 Γ. It is reachable in a fit, because S/L
+and H/L are separate rows with a lower bound of 0. S/L and H/L both 0 is no
+divergence: the symmetric peak.
+
+Outside the domain. The peaks drawn with the asymmetry on that lie outside
+the domain above are counted, inside the fit window: a reflection once, by
+its Kα₁ line, each phase's reflections and the magnetic satellites; a peak at
+2θ ≥ 90° is outside. The fit report (a limitation) and the Agent's `refine`
+and `diagnose_fit` (`asymmetryDomain`) give the count in one line, "N peaks
+lie outside the accurate asymmetry domain", and only when N > 0. With S/L and
+H/L both 0 no peak is outside.
+
+When it is on. From the load, when the instrument file gives S/L and H/L (a
+GSAS type-3 or type-4 profile's terms, or GSAS-II's SH/L split evenly), at
+the file's values with no floor; a saved project opens with the setting it
+was saved with (`app/powderSpec.ts` `loadedCorrections`).
+
+- Code: `core/diffraction/profile.ts` `fcjSubPeaks`, `fcjInAccurateDomain` (constants
+  `FCJ_NODES_PER_PANEL`, `FCJ_PANEL_FWHM`, `FCJ_MAX_PANELS`, `FCJ_TOLERANCE`, `FCJ_MAX_AXIAL`),
+  called from `core/workflow/powder.ts` `placePeaks` and `asymmetryOutsideDomain`;
+  `core/workflow/asymmetryDomain.ts` `asymmetryDomainNote`. The cell check's Le Bail
+  fit (`core/workflow/leBail.ts`), which refines the asymmetry as a nuisance
+  and reports no value of it, keeps the earlier rule, `fcjSubPeaksFixedNodes`:
+  8 Gauss–Legendre nodes over [2φ_min, 2θ], no stated accuracy. It refines
+  one S/L = H/L, so it never has only one of them at 0; that rule still
+  draws a symmetric peak there.
+- Units: S/L, H/L dimensionless; 2θ, 2φ, Δ, R and Γ in degrees.
 - Reference: Finger, Cox & Jephcoat, J. Appl. Cryst. 27 (1994) 892.
-- Test: `core/diffraction/profile.test.ts`.
+- Test: `core/diffraction/fcjAsymmetry.test.ts` (against an independent
+  integration, and against peaks calculated by GSAS-II v5.11.0,
+  `GSASIIpwd.getFCJVoigt3`, for Gaussian peaks with S/L = H/L and R/Γ up to
+  1.3 only), `core/diffraction/profile.test.ts`; the count and its line,
+  `app/asymmetryDomainNote.test.ts`; the default, `app/asymmetryDefault.test.ts`.
 
 ## 9. Time-of-flight peak profile
 
@@ -675,12 +768,21 @@ pairs to r_max + R,   R = 5·σ(r_max + R)  (at least 1 Å, at most r_max)
 ### Termination at Qmax
 
 ```
-G_t(r) = ∫ K(r − r′)·G(r′) dr′,        K(x) = sin(Qmax·x)/(π·x)
+G_t(r) = ∫₀^∞ G(r′)·[K(r − r′) − K(r + r′)] dr′,        K(x) = sin(Qmax·x)/(π·x)
 ```
 
-- Code: `core/pdf/termination.ts` `bandLimit`, `terminationMargin`.
+- The second term is the image of the odd G(r) at negative r. It is summed on
+  every row, on a grid aligned to r = 0 (r_k = k·h); on any other grid it is
+  left out.
+- The integral runs over the model grid: the fit window stretched by
+  `terminationMargin` (6·2π/Qmax) each way, never below r = 0. What lies
+  beyond that grid is not in the sum.
+- Code: `core/pdf/termination.ts` `bandLimit`, `bandLimitWindow`,
+  `terminationMargin`.
 - Units: Qmax in Å⁻¹; the grid step h in Å.
-- Test: `core/pdf/termination.test.ts`.
+- Test: `core/pdf/termination.test.ts` (independent: a damped sine's cut in
+  Q space), `core/workflow/pdfBandLimitExact.test.ts` (independent: an exact
+  sum over a curve carried to 250 Å, `scripts/pdf-termination`).
 
 ### S(Q) → G(r)
 
@@ -718,6 +820,120 @@ K₁ = (2/3)·(γr₀/2)²        K₂ = (2/3)·(γr₀/2)²·⟨m²⟩
   Billinge, Acta Cryst. A71 (2015) 325; the code follows `diffpy.mpdf`.
 - Test: `core/magnetic/mpdfGolden.test.ts` and `mnoGolden.test.ts`
   (independent: diffpy.mpdf).
+
+### Correlation length ξ: the misfit's decay
+
+```
+y_b = Δr·Σ_{i∈b} |G_obs,i − G_calc,i|            r_b = the mean r of box b's points
+σ_b = Δr·√(Σ_{i∈b} σ_i²)·√(N_b/N_ind,b),         N_ind,b = max(1, min(N_b, w·Qmax/π))
+plain:     y_b ≈ a·exp(−r_b/ξ) + bk                              a, bk ≥ 0
+envelope:  y_b ≈ ⟨E(r)·(a·exp(−r/ξ) + c)⟩_b + bk                 a, c, bk ≥ 0
+E(r) = exp(−(Q_damp·r)²/2),   ⟨·⟩_b the mean over box b's grid points
+```
+
+- G_calc is the average model's fit over the whole window; nothing is refined
+  per box. The boxes are the boxcar plan's (width w, a step of its own,
+  2.5 Å by default). Δr is the median spacing of the grid.
+- The envelope form is used when the fit's Q_damp is above 0, else the plain
+  one. a·exp(−r/ξ) is the local departure, c the average model's own misfit
+  (both damped by E), bk the noise floor (not damped).
+- Unweighted least squares; σ_b is shown, not used as a weight. For a fixed
+  ξ the model is linear: (a, bk) in closed form with their bounds, (a, c, bk)
+  by non-negative least squares over the column subsets. ξ by a search of
+  the profiled residual (a log grid, then golden section). The esds come from
+  the Jacobian, scaled by rss/(N − 3) (plain) or rss/(N − 4) (envelope), as
+  scipy's `curve_fit` with `absolute_sigma=False`; with the envelope, a number
+  on its bound of 0 has none. ξ needs 4 boxes (plain), 5 (envelope).
+- The signal check fits the same model to s_b = Δr·Σ|G_obs,i| (ξ_signal) and
+  warns when ξ_signal − ξ is under twice the two esds in quadrature.
+- Code: `core/workflow/pdfCorrelationLength.ts` `diffBoxes`, `fitExpDecay`,
+  `fitEnvelopedDecay`, `qdampEnvelope`, `correlationLengthEstimate`.
+- Units: r, r_b, ξ, w, Δr in Å; G and σ_i in Å⁻², so y_b, σ_b, a, c and bk in
+  Å⁻¹; Q_damp, Qmax in Å⁻¹.
+- Reference: the method of the owner's CoFeSn study (JACS, Supporting
+  Information; its script `corr_length.py`); E(r) as in
+  [Real-space G(r)](#real-space-gr). The envelope inside the fit is MATERIA's
+  own.
+- Copies: E(r) is typed again as `qdampEnvelope` ([§16](#16-equations-written-more-than-once)).
+- Test: `core/workflow/pdfCorrelationLength.test.ts` (independent: scipy's
+  `curve_fit` values and esds on a noisy decay, a Monte Carlo of σ_b, and,
+  data-gated by `MATERIA_XI_JACS_FIT`, the published ξ = 26.27 Å).
+
+### Correlation length ξ: the two-phase crossover
+
+```
+G_obs(r) ≈ c·[G_avg(r) + a·γ(r; L)·(G_loc(r) − G_avg(r))],        D = G_loc − G_avg
+exp:     γ(r; ξ) = exp(−r/ξ)
+sphere:  γ(r; d) = 1 − 3u/2 + u³/2  (u = r/d < 1),   0 for r ≥ d
+∫₀^∞ γ dr = ξ (exp), 3d/8 (sphere)
+Δχ²(L) = [rss(L) − rss(L̂)] / [rss(L̂)/(N − 3)] · N_ind/N,         N_ind = max(1, min(N, span·Qmax/π))
+interval: Δχ² ≤ 1 (and ≤ 3.84 for 95 %)
+gate:     f = (Σ ΔG·D)² / (Σ D²·Σ ΔG²) over the local model's window,   ΔG = G_obs − G_avg
+box b:    γ_b = Σ_b (G_obs/c − G_avg)·D / Σ_b D²
+```
+
+- G_avg is the average fit on screen. G_loc is its rows with one box's
+  structural values; the scale, Q_damp, Q_broad, δ1, δ2, spdiameter, sratio
+  and rcut stay the average's (`SHARED_KINDS`), so both carry the same
+  damping and broadening.
+- Unweighted. For a fixed L the model is linear in (c, c·a), solved in closed
+  form; L by a log grid (481 nodes) and golden section, the interval's ends by
+  bisection on the profile. The alternatives γ ≡ 0 (no local term) and γ ≡ 1
+  (a local structure that never fades) are counted against the exp fit on the
+  same Δχ².
+- Code: `core/workflow/pdfTwoPhaseXi.ts` `crossover`,
+  `twoPhaseCorrelationLength`, `localModelParameters`.
+- Units: r, L (ξ or d), span in Å; G in Å⁻²; a, c, γ, f dimensionless; Qmax
+  in Å⁻¹.
+- Reference: the model is MATERIA's own construction; the closest precedent
+  found fits a spherical-domain form factor to refined bond lengths (Qiu et
+  al., PRL 94, 177203 (2005)). The sphere form is PDFgui's particle envelope
+  ([Real-space G(r)](#real-space-gr)).
+- Copies: the sphere form types `sphereEnvelope` again
+  ([§16](#16-equations-written-more-than-once)).
+- Test: `core/workflow/pdfTwoPhaseXi.test.ts` (the Δχ² interval worked out
+  independently of the module; synthetic G(r) of known ξ and d; data-gated by
+  `MATERIA_XI_TWO_PHASE_CURVES`, an independent Python implementation's
+  numbers on the owner's CoFeSn 100 K data).
+
+### Correlation length ξ: the joint two-phase fit
+
+```
+G(r) = G_avg(r; p) + a·γ(r; L)·(G_loc(r; p_shared, q) − G_avg(r; p))
+∂G/∂p = (1 − aγ)·∂G_avg/∂p   (+ aγ·∂G_loc/∂p for a shared row)
+∂G/∂q = aγ·∂G_loc/∂q        ∂G/∂a = γ·(G_loc − G_avg)        ∂G/∂L = a·(∂γ/∂L)·(G_loc − G_avg)
+∂γ/∂ξ = exp(−r/ξ)·r/ξ²      ∂γ/∂d = 3r/(2d²) − 3r³/(2d⁴) for r < d, 0 beyond
+esd(L) = esd_engine(L)·√(N/N_ind)          interval: L ± esd, L ± 1.96·esd (the lower end at least L_min)
+L_min = max(Δr, r_min/3) (exp), r_min + 1 Å (sphere)      L_max = 100·max(span, r_max)      a ≥ 0
+ρ₀ "average":  G_loc += −s·E(r)·4πr·(ρ_avg − ρ_loc),   E(r) = γ₀(r/d_sp)·exp(−(Q_damp·r)²/2)
+forms:  Δχ² = (Rw_sphere² − Rw_exp²) / min(Rw²) · max(1, N − P) · N_ind/N
+```
+
+- p are the average model's free rows, q the local structure's (refined by
+  default, `localRows: "free"`, or held). G_avg's scale s stands for c of the
+  two-step form; G_loc's scale and its shared rows follow the average's.
+  G_loc uses its own density ρ_loc unless `rho0` is "average".
+- Refined by MATERIA's least-squares engine on these analytic columns; a
+  column the PDF problems cannot give (and, with ρ₀ "average", each row that
+  moves a density or E) is the engine's finite difference. esd_engine is the
+  curvature × the reduced χ²; a's esd is scaled the same way. Both are NaN
+  when the final covariance drops a direction that holds L or a.
+- In the forms' Δχ², P is the number of free rows; positive: exp fits better.
+- Code: `core/workflow/pdfTwoPhaseJoint.ts` `buildJointTwoPhaseProblem`
+  (with `crossoverSlope` for ∂γ/∂L), `jointTwoPhaseFit`, `formDeltaChi2`;
+  γ from `pdfTwoPhaseXi.ts` `crossover`.
+- Units: r, L, span, Δr, d_sp in Å; G in Å⁻²; ρ in Å⁻³; Q_damp, Qmax in Å⁻¹;
+  a dimensionless.
+- Reference: the two-step model's; E(r) and −4πrρ₀ as in
+  [Real-space G(r)](#real-space-gr).
+- Copies: E(r) is typed again in `densityShift`
+  ([§16](#16-equations-written-more-than-once)); γ₀ is a call to
+  `sphereEnvelope`.
+- Test: `core/workflow/pdfTwoPhaseJoint.test.ts` (the analytic columns
+  against finite differences; a G(r) made with exp(−r/6 Å) read back),
+  `core/workflow/xiBenchmark.test.ts` (independent: an atomistic G(r) of
+  ξ = 10 Å from an engine of its own, checked against diffpy.srreal; the
+  readings are pinned beside the truth).
 
 ## 14. Agreement factors and statistics
 
@@ -828,6 +1044,8 @@ arithmetic order differs would change the last bit of a result.
 | Interpolation points X_j (2 places) | `core/diffraction/background.ts` `interpAnchors` | `core/export/bundle.ts` `powderExtras` (in log mode not an exact copy: the end points are computed, not set to x_min and x_max) |
 | Caglioti curve (2 places) | `core/diffraction/profile.ts` `cagliotiFwhm` | `core/workflow/leBail.ts` `cwWidth` |
 | PDF pair term (3 places) | `core/pdf/forwardModel.ts` `computeGofR` (hot) | `core/pdf/partials.ts` `computePartialsGofR`; `core/pdf/gradients.ts` |
+| Sphere envelope γ₀(x) = 1 − 3x/2 + x³/2 (2 places) | `core/pdf/forwardModel.ts` `sphereEnvelope` | `core/workflow/pdfTwoPhaseXi.ts` `crossover` (the sphere form, u = r/d) |
+| Q_damp envelope exp(−(Q_damp·r)²/2) (7 places) | `core/pdf/forwardModel.ts` `computeUnscaledGofR` (inline, hot) | `core/pdf/partials.ts` `computePartialsGofR`; `core/pdf/gradients.ts` `computeGofRWithColumns` (twice); `core/magnetic/mpdf.ts` `computeNormalizedMpdf`; `core/workflow/pdfCorrelationLength.ts` `qdampEnvelope`; `core/workflow/pdfTwoPhaseJoint.ts` `buildJointTwoPhaseProblem` (`densityShift`) |
 | R_wp, R_exp, GoF (4 places) | `core/refinement/factors.ts` `computeAgreementFactors` | `app/powderPage.ts` `weightedR`, `curvesGoodnessOfFit`; `core/diagnostics/powderValidation.ts` `powderAgreement` (R, R_wp, R_exp again; their background-subtracted forms are written here alone, and `app/powderPage.ts` `pageAgreement` and `powderValidation` call it); `core/workflow/nextParameters.ts` `rankNextParameterGroups` (R_wp from χ²) |
 | D = 18000·K·λ/(π·X) (2 places) | `core/diffraction/microstructure.ts` `extractSizeStrain` | `core/diffraction/anisoSize.ts` `uniaxialSizeDimensions` |
 | 2√(2 ln 2) (several) | `core/diffraction/profile.ts` `FWHM_PER_SIGMA` | `core/diffraction/anisoStrain.ts` `SQRT_8LN2`; the rounded 2.3548 in `core/workflow/powder.ts` (support widths only) and `core/export/gsas2.ts` |
@@ -932,6 +1150,11 @@ were not checked against the source in this pass.
   (`core/scattering/magnetic.ts`): the equation number.
 - Buras & Gerward, Acta Cryst. A31 (1975) 372, for the TOF Lorentz factor:
   the volume and page are from memory.
+- The owner's CoFeSn study (JACS, Supporting Information, script
+  `corr_length.py`) for the misfit's decay, and Qiu et al., PRL 94, 177203
+  (2005) as the two-phase model's closest precedent
+  (`core/workflow/pdfCorrelationLength.ts`, `pdfTwoPhaseXi.ts`): as the code
+  cites them.
 - Abramowitz & Stegun item numbers 5.1.11, 5.1.22, 5.1.51 and Numerical
   Recipes §6.2, §6.3 (`core/diffraction/profile.ts`): as the code already
   cited them.

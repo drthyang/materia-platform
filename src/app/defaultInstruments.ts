@@ -16,13 +16,13 @@
  */
 
 import type { PowderPattern } from "@/core/diffraction/types";
-import { instrumentOfDataHeader } from "@/parsers/instrumentRegistry";
+import { instrumentOfDataHeader } from "@/core/diffraction/instrumentRegistry";
 import { DIFC_TOLERANCE, instrumentFileOf, matchingInstrumentBank, type DataBankRef } from "@/app/bankChoice";
 
 export interface DefaultInstrument {
   /** Kept with the file in the session and the project (`rawInstrument.bundledDefault`). Never reuse an id for another file. */
   readonly id: string;
-  /** The registry's name of the instrument (parsers/instrumentRegistry.ts). */
+  /** The registry's name of the instrument (core/diffraction/instrumentRegistry.ts). */
   readonly instrument: string;
   /** The run cycle the calibration belongs to. */
   readonly cycle: string;

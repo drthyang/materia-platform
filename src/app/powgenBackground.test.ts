@@ -11,7 +11,7 @@ import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import type { PowderPattern } from "@/core/diffraction/types";
 import { backgroundLabel, estimateBackground, evaluateBackground, interpAnchors } from "@/core/diffraction/background";
 import { isPowgenTof, pageInstrument, POWGEN_BACKGROUND } from "@/core/workflow/backgroundDefaults";
-import { instrumentHintFromFileName } from "@/parsers/instrumentRegistry";
+import { instrumentHintFromFileName } from "@/core/diffraction/instrumentRegistry";
 import { buildPowderProblem } from "@/core/workflow/powder";
 import { refine } from "@/core/refinement/engine";
 import { minMax } from "@/core/math/extent";

@@ -16,7 +16,7 @@ import type { LinearRestraint, ParameterBinding, ParameterKind, RefinementParame
 import { estimateBackground, evaluateBackground, type BackgroundType } from "@/core/diffraction/background";
 import { estimateZeroShift } from "@/core/workflow/startingValues";
 import { buildStructureRefinement, siteTieRestraints, type TofFileProfile, type TofFileTerm } from "@/core/workflow/structureRefinement";
-import { tieReferences } from "@/core/refinement/constraints";
+import { movingRows } from "@/core/refinement/constraints";
 import { powderCurves, type PowderProfile } from "@/core/workflow/powder";
 import { CORRECTION_KINDS } from "@/core/diffraction/corrections";
 import { optimalScale } from "@/app/loadData";
@@ -75,20 +75,20 @@ export type { SiteTies, MustrainModel };
  * The occupancy restraints a session's site ties ask for (the composition;
  * a shared site's Σ is a tie in the rows) over every phase, multi-phase ids
  * prefixed `p{i}_` as the multi-phase spec does. Kept only where one of their
- * occupancies moves: free, or a tied row that follows a free one. Over fixed
+ * occupancies moves: free, or a tied row that follows a free one, through any
+ * chain of ties. Over fixed
  * occupancies a restraint changes nothing, and any restraint turns off the
  * analytic Jacobian.
  */
 export function powderRestraints(phases: readonly StructureModel[], ties: SiteTies, params: readonly RefinementParameter[]): LinearRestraint[] {
-  const freeIds = new Set(params.filter((p) => !p.fixed && !p.expression).map((p) => p.id));
-  const free = new Set([...freeIds, ...params.filter((p) => p.expression && tieReferences(p.expression).some((id) => freeIds.has(id))).map((p) => p.id)]);
+  const moving = movingRows(params);
   const prefixed = (r: LinearRestraint, i: number): LinearRestraint =>
     phases.length > 1
       ? { ...r, id: `p${i}_${r.id}`, label: `${phases[i]!.name}: ${r.label}`, terms: r.terms.map((t) => ({ ...t, parameterId: `p${i}_${t.parameterId}` })) }
       : r;
   return phases
     .flatMap((structure, i) => siteTieRestraints(structure, ties).map((r) => prefixed(r, i)))
-    .filter((r) => r.terms.some((t) => free.has(t.parameterId)));
+    .filter((r) => r.terms.some((t) => moving.has(t.parameterId)));
 }
 
 
@@ -168,12 +168,46 @@ function applySeeds(
 function correctionOptions(corrections: SampleCorrections | undefined, pattern: PowderPattern, cwProfile: boolean, asymmetry?: { readonly sl: number; readonly hl: number }): Record<string, unknown> {
   if (!corrections) return {};
   return {
-    // FCJ needs the CW pseudo-Voigt profile; seeded from the instrument file's
-    // S/L and H/L when it has them (11-BM: 0.0011), else small (0.01).
+    // FCJ needs the CW pseudo-Voigt profile; at the instrument file's S/L and
+    // H/L when it has them (11-BM: 0.0011), with no floor, else small (0.01).
     ...(corrections.asymmetry && cwProfile && pattern.xUnit === "twoTheta" ? { axial: { sl: asymmetry?.sl ?? 0.01, hl: asymmetry?.hl ?? 0.01 } } : {}),
     ...(corrections.preferredOrientation ? { preferredOrientation: { axis: [...corrections.preferredOrientation] as [number, number, number], ratio: 1 } } : {}),
     ...(corrections.peak && corrections.peak.length > 0 ? { corrections: corrections.peak.map((id) => ({ id, refine: false })) } : {}),
   };
+}
+
+/**
+ * The corrections a loaded instrument starts a pattern with (the owner's
+ * decision, 2026-12-12): the axial asymmetry ON when the instrument file
+ * gives S/L and H/L (at least one above 0), at the file's values with no
+ * floor (a file's SH/L of 0.002 is 0.001 + 0.001; a file's 0 is no
+ * asymmetry, so nothing is switched on). It needs what the correction itself
+ * needs: 2θ data and the file's Caglioti profile (U, V and W, as the MCP
+ * tools' explicit `asymmetry: true` needs them). Undefined otherwise: off.
+ *
+ * Only a load decides this (new data, a new instrument or a new model on
+ * the page: powderPage.ts; loadedSession, newSession). buildPowderSpec
+ * switches nothing on by itself: a saved project opens with the corrections
+ * it was saved with, off included, and the corrections box and the Agent's
+ * set_corrections switch it as before.
+ */
+export function loadedCorrections(instrument: InstrumentParameters, pattern: PowderPattern): SampleCorrections | undefined {
+  // U, V and W, all three: with one missing the profile would take V = 0 or W = 1, which no file gave.
+  if (instrument.kind !== "constantWavelength" || pattern.xUnit !== "twoTheta" || instrument.u === undefined || instrument.v === undefined || instrument.w === undefined) return undefined;
+  const a = instrument.asymmetry;
+  return a && (a.sl > 0 || a.hl > 0) ? { asymmetry: true } : undefined;
+}
+
+/**
+ * The page's corrections after an instrument is loaded onto its data: the
+ * asymmetry as that instrument's file decides (loadedCorrections: on with
+ * S/L and H/L in the file, off without), the others as they were.
+ */
+export function correctionsOnInstrument(was: SampleCorrections | undefined, instrument: InstrumentParameters, pattern: PowderPattern): SampleCorrections | undefined {
+  const on = loadedCorrections(instrument, pattern)?.asymmetry === true;
+  if (!!was?.asymmetry === on) return was;
+  const { asymmetry: _was, ...others } = was ?? {};
+  return on ? { ...others, asymmetry: true } : others;
 }
 
 /** GSAS-II's sample terms of a new phase: Mustrain 1000 (×10⁻⁶) and Size 1 µm, both Lorentzian. */
@@ -294,6 +328,8 @@ export function buildPowderSpec(
   // fall back to a single width.
   const caglioti = cw && cw.u !== undefined ? { u: cw.u, v: cw.v ?? 0, w: cw.w ?? 1 } : undefined;
   const zero = cw?.zero ?? 0;
+  // A zero the instrument file gives has its row even where the file gives no U, V, W (the row comes with them otherwise): without it the pattern was drawn at zero 0.
+  const ownZero = zero !== 0 ? { refineZero: true } : {};
   const profile: PowderProfile = {
     shape: caglioti ? "pseudoVoigt" : "gaussian",
     ...(caglioti ? { eta: 0.5 } : {}),
@@ -310,7 +346,7 @@ export function buildPowderSpec(
   // (Seeding 11-BM's real X≈0.17 vs the old placeholder X=1 takes wR 52%→~19%.)
   const profOpt = caglioti ? { caglioti, lorentzian: { x: cw?.x ?? 1, y: cw?.y ?? 0 } } : {};
   // Seed background (lower envelope) → zero sanity → scale, in that order.
-  const seed = buildStructureRefinement(structure, pattern, { scale: 1, backgroundTerms, zero, ...profOpt, refineOccupancy: true, ...tieOpts });
+  const seed = buildStructureRefinement(structure, pattern, { scale: 1, backgroundTerms, zero, ...ownZero, ...profOpt, refineOccupancy: true, ...tieOpts });
   const seeds = seedStartingValues(structure, pattern, seed.params, seed.bindings, profile, backgroundTerms, pattern.xUnit === "twoTheta");
   const s = seeds.scale;
 
@@ -324,10 +360,15 @@ export function buildPowderSpec(
     : caglioti && mustrain === "uniaxial" ? { uniaxialStrain: { axis: [0, 0, 1] as [number, number, number] } }
     : {};
   const corr = correctionOptions(corrections, pattern, !!caglioti, cw?.asymmetry);
-  const spec = buildStructureRefinement(structure, pattern, { scale: s, backgroundTerms, zero, ...profOpt, ...microOpt, ...corr, refineOccupancy: true, ...tieOpts });
+  const spec = buildStructureRefinement(structure, pattern, { scale: s, backgroundTerms, zero, ...ownZero, ...profOpt, ...microOpt, ...corr, refineOccupancy: true, ...tieOpts });
   // S/L and H/L enter the FCJ profile symmetrically: the data determine their
-  // sum, not each (GSAS-II refines one SH/L). H/L follows S/L.
-  const params = applySeeds(spec.params, seeds).map((p) => (p.kind === "asymHL" ? { ...p, expression: "= asymSL" } : p))
+  // sum, not each (GSAS-II refines one SH/L). H/L follows S/L while the two
+  // start equal (GSAS-II's SH/L split evenly, or no file values). Where the
+  // instrument file gives them different values (a GSAS type-3 or type-4
+  // profile), each is its own row at its file value (the owner's decision,
+  // 2026-12-12): a tie would draw H/L at the file's S/L.
+  const startSl = spec.params.find((p) => p.kind === "asymSL")?.value;
+  const params = applySeeds(spec.params, seeds).map((p) => (p.kind === "asymHL" && p.value === startSl ? { ...p, expression: "= asymSL" } : p))
     .map((p) => (FIXED_ON_LOAD_KINDS.has(p.kind) ? { ...p, fixed: true } : p));
   return { params, bindings: spec.bindings, profile };
 }

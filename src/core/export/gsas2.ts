@@ -26,6 +26,7 @@
  */
 
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
+import { finiteOrStop } from "@/core/export/finite";
 
 const INSTPRM_HEADER = "#GSAS-II instrument parameter file; do not add/delete items!";
 
@@ -35,14 +36,32 @@ export const GSAS_SIG2_TO_FWHM2 = 8 * Math.log(2);
 /** Instrument values keyed by their GSAS-II `.instprm` names (e.g. "U", "sig-1"). */
 export type InstprmValues = Readonly<Record<string, number>>;
 
+/**
+ * A time-of-flight bank's geometry, as its instrument file gives it: GSAS-II's
+ * `2-theta` (degrees), `fltPath` (m) and `Azimuth` (degrees). Not used in the
+ * app's calculation; written back so that GSAS-II reads the bank the file had.
+ */
+export interface TofBankGeometry {
+  readonly twoTheta?: number;
+  readonly flightPath?: number;
+  readonly azimuth?: number;
+}
+
+/** A value of an `.instprm` as it is written: a number that is not finite stops the file (core/export/finite.ts). */
+function instprmValue(key: string, v: number | string): number | string {
+  return typeof v === "number" ? finiteOrStop(v, `GSAS-II instrument file (.instprm): ${key}`) : v;
+}
+
 /** Serialize an instrument to a GSAS-II `.instprm`. `values` (GSAS-II keys,
  *  GSAS-II units — see {@link gsas2InstrumentValues}) override the defaults,
- *  e.g. with the refined profile. */
-export function instrumentToInstprm(inst: InstrumentParameters, values: InstprmValues = {}): string {
+ *  e.g. with the refined profile. `geometry`: a TOF bank's angle, flight path
+ *  and azimuth from the file it was read from (a classic GSAS `.prm`); without
+ *  it, a 90° bank. */
+export function instrumentToInstprm(inst: InstrumentParameters, values: InstprmValues = {}, geometry?: TofBankGeometry): string {
   const rows: Array<[string, number | string]> =
-    inst.kind === "tof" ? tofRows(inst) : cwRows(inst);
+    inst.kind === "tof" ? tofRows(inst, geometry) : cwRows(inst);
   const out = rows.map(([k, v]): [string, number | string] => [k, values[k] ?? v]);
-  return [INSTPRM_HEADER, ...out.map(([k, v]) => `${k}:${v}`)].join("\n") + "\n";
+  return [INSTPRM_HEADER, ...out.map(([k, v]) => `${k}:${instprmValue(k, v)}`)].join("\n") + "\n";
 }
 
 function cwRows(inst: Extract<InstrumentParameters, { kind: "constantWavelength" }>): Array<[string, number | string]> {
@@ -66,19 +85,21 @@ function cwRows(inst: Extract<InstrumentParameters, { kind: "constantWavelength"
     ["X", inst.x ?? 0],
     ["Y", inst.y ?? 0],
     ["Z", 0],
-    ["SH/L", 0.002],
+    // No asymmetry unless the fit's profile gives one (gsas2InstrumentValues): 0, not GSAS-II's own default 0.002.
+    ["SH/L", 0],
     ["Azimuth", 0.0],
   );
   if (xray) rows.push(["Source", ""]);
   return rows;
 }
 
-function tofRows(inst: Extract<InstrumentParameters, { kind: "tof" }>): Array<[string, number | string]> {
+function tofRows(inst: Extract<InstrumentParameters, { kind: "tof" }>, geometry?: TofBankGeometry): Array<[string, number | string]> {
   // PNT (neutron TOF): the full back-to-back-exponential + Gaussian σ key set
   // GSAS-II expects; the instrument's own calibration where it has one.
-  // fltPath is derived from difC for a 90° bank (difC = 252.816·2 sinθ·L).
-  const twoTheta = 90.0;
-  const fltPath = inst.difC / (252.816 * 2 * Math.sin((twoTheta / 2) * (Math.PI / 180)));
+  // The bank's angle and flight path from its file when it gives them; else a
+  // 90° bank, its fltPath derived from difC (difC = 252.816·2 sinθ·L).
+  const twoTheta = geometry?.twoTheta ?? 90.0;
+  const fltPath = geometry?.flightPath ?? Number((inst.difC / (252.816 * 2 * Math.sin((90.0 / 2) * (Math.PI / 180)))).toFixed(4));
   return [
     ["Type", "PNT"],
     ["Bank", 1.0],
@@ -98,8 +119,8 @@ function tofRows(inst: Extract<InstrumentParameters, { kind: "tof" }>): Array<[s
     ["Y", 0],
     ["Z", 0],
     ["2-theta", twoTheta],
-    ["fltPath", Number(fltPath.toFixed(4))],
-    ["Azimuth", 0.0],
+    ["fltPath", fltPath],
+    ["Azimuth", geometry?.azimuth ?? 0.0],
   ];
 }
 
@@ -214,6 +235,22 @@ export function gsas2SampleTerms(sample: NonNullable<RefinedInstrumentProfile["t
   };
 }
 
+/** The SH/L below which GSAS-II's pattern calculation does not go (see gsas2ShlFloorNote). */
+export const GSAS2_SHL_FLOOR = 0.002;
+
+/**
+ * The README's note when the SH/L written is below what GSAS-II calculates
+ * with, or null at GSAS2_SHL_FLOOR and above. The file carries the fit's own
+ * value; GSAS-II floors it on its side. Checked in GSAS-II v5.11.0 (git
+ * 46b3d7b), GSASIIstrMath.py line 3954, in the powder profile:
+ *   shl = max(parmDict[hfx+'SH/L'],0.002)
+ * (and GSASIIstrIO.py line 3829 raises a stored value to 0.0005 on the way in).
+ */
+export function gsas2ShlFloorNote(shl: number, asymmetryOn: boolean): string | null {
+  if (!(shl < GSAS2_SHL_FLOOR)) return null;
+  return `SH/L is written as the fit has it, ${shl}${asymmetryOn ? "" : " (no axial asymmetry in the fit)"}. GSAS-II calculates the pattern with max(SH/L, 0.002) (v5.11.0, GSASIIstrMath.py: shl = max(parmDict[hfx+'SH/L'],0.002)), so its peaks carry the asymmetry of SH/L = 0.002 at least, which MATERIA's do not.`;
+}
+
 /**
  * Map the refined profile onto GSAS-II `.instprm` keys/units. Returns the values
  * plus notes for terms GSAS-II cannot express (so the README can say so instead
@@ -239,7 +276,12 @@ export function gsas2InstrumentValues(kind: "cw" | "tof", p: RefinedInstrumentPr
       values.Y = p.lorentzian.y;
       values.Z = 0;
     }
-    if (p.axial) values["SH/L"] = Math.max(p.axial.sl + p.axial.hl, 0.002);
+    // SH/L as the fit has it: S/L + H/L with no floor, 0 with the asymmetry off.
+    const shl = p.axial ? p.axial.sl + p.axial.hl : 0;
+    values["SH/L"] = shl;
+    if (p.axial && p.axial.sl !== p.axial.hl) notes.push(`S/L ${p.axial.sl} and H/L ${p.axial.hl} are written as SH/L = ${shl}: GSAS-II has their sum only and takes the two as equal.`);
+    const floor = gsas2ShlFloorNote(shl, p.axial !== undefined);
+    if (floor) notes.push(floor);
     return { values, notes };
   }
   if (p.tof) {
@@ -284,7 +326,7 @@ export function patchInstprm(text: string, values: InstprmValues): string | unde
     const key = m[2]!;
     const v = values[key];
     if (v === undefined) return line;
-    return `${m[1]}${key}${m[3]}${v}`;
+    return `${m[1]}${key}${m[3]}${instprmValue(key, v)}`;
   });
   return out.join("\n");
 }
@@ -338,17 +380,21 @@ export interface Gsas2MarchDollase {
   readonly ratio: number;
 }
 
-/** Python float literal (finite, compact). */
+/**
+ * Python float literal (compact). A number that is not finite stops the
+ * export: written as 0.0 it would be a fit limit, a background point or a
+ * preferred-orientation ratio that nobody set.
+ */
 function py(x: number): string {
-  return Number.isFinite(x) ? String(Number(x.toPrecision(10))) : "0.0";
+  return String(Number(finiteOrStop(x, "GSAS-II script (build_gpx.py): a value").toPrecision(10)));
 }
 
 /**
- * The sample terms, checked before they are written. {@link py} prints a
- * number that is not finite as 0.0, and GSAS-II divides by Size: a Size of 0
- * is an infinite width (a division by zero), and a Mustrain of 0 in place of a
- * lost value is a silently narrower peak. So a value GSAS-II cannot hold stops
- * the export with a message instead.
+ * The sample terms, checked before they are written, so that the message
+ * names the term. GSAS-II divides by Size: a Size of 0 is an infinite width (a
+ * division by zero), and a Mustrain of 0 in place of a lost value is a
+ * silently narrower peak. So a value GSAS-II cannot hold stops the export
+ * with a message instead.
  */
 function checkedSampleTerms(s: Gsas2SampleTerms): Gsas2SampleTerms {
   const bad = (what: string, value: number): never => {

@@ -35,6 +35,8 @@ import {
   type ModulatedHypothesis,
   type PdfPositionMode,
   type PdfWorkspace,
+  type PdfJointXi,
+  type PdfLocalStructure,
   type PowderWorkspace,
   type ProjectFile,
   type SingleCrystalProbe,
@@ -43,7 +45,7 @@ import {
   type Workspace,
 } from "@/core/project/types";
 import { isMomentParameterKind, type ParameterBinding, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
-import { isUserTie } from "@/core/refinement/constraints";
+import { isUserTie, withCurrentTies } from "@/core/refinement/constraints";
 import { activeZeroAdpFixes } from "@/core/diagnostics/zeroAdp";
 import type { ProjectHistory } from "@/core/project/history";
 import type { BoxcarPlan, BoxcarRun } from "@/core/workflow/pdfBoxcar";
@@ -217,7 +219,8 @@ export function sessionFromPowderWorkspace(ws: PowderWorkspace, structures: read
     extraPhases: structures.slice(1),
     pattern: ws.pattern,
     // A project saved before a shared site's Σ became a tie: the last occupancy now follows the others.
-    powderParams: withSiteSumTies(ws.refinement.parameters.map(cloneParameter), structures, ws.siteTies),
+    // A row an earlier version left behind its tie is brought to what the tie gives, which the curve always had (the owner's decision, 2026-12-21).
+    powderParams: withCurrentTies(withSiteSumTies(ws.refinement.parameters.map(cloneParameter), structures, ws.siteTies)),
     powderBindings: [...ws.refinement.bindings],
     powderProfile: ws.profile,
     backgroundTerms: ws.backgroundTerms,
@@ -344,7 +347,9 @@ export function modulatedInputsFrom(h: ModulatedHypothesis): ModulatedInputs {
 
 /** Nuclear rows from the fresh spec with saved state; saved moment rows appended. */
 export function restoreSingleCrystalParameters(spec: readonly RefinementParameter[], ws: SingleCrystalWorkspace): RefinementParameter[] {
-  return overlaySavedParameters(spec, ws.refinement.parameters, (p) => ws.magnetic !== undefined && isMomentParameterKind(p.kind));
+  // A batch's scale held while the fitted set does not hold it (a batch of satellites alone without a magnetic model) is kept too.
+  const batches = new Set(ws.dataset.reflections.flatMap((r) => (r.batch !== undefined ? [`bscale_${r.batch}`] : [])));
+  return overlaySavedParameters(spec, ws.refinement.parameters, (p) => (ws.magnetic !== undefined && isMomentParameterKind(p.kind)) || (p.kind === "batchScale" && p.fixed && batches.has(p.id)));
 }
 
 /** The applied moment bindings a saved single-crystal workspace carries. */
@@ -371,6 +376,9 @@ export interface PdfSnapshot {
   } | null;
   readonly boxcarPlan: BoxcarPlan;
   readonly boxcarRun: BoxcarRun | null;
+  /** The last joint two-phase ξ fit, and the two-phase fit's separate local structure. */
+  readonly jointXi?: PdfJointXi | null;
+  readonly localStructure?: PdfLocalStructure | null;
   /** The ADP model chosen on the page; null keeps the structure's own. */
   readonly adpModel?: "isotropic" | "anisotropic" | null;
   /** The shared sites' totals set below 1, by site key. */
@@ -394,7 +402,10 @@ export function pdfWorkspaceFrom(s: PdfSnapshot): PdfWorkspace {
     ...(s.spinModel
       ? { spinModel: { magnetic: s.spinModel.magnetic, parameters: s.spinModel.params.map(cloneParameter), bindings: [...s.spinModel.bindings] } }
       : {}),
-    boxcar: { plan: s.boxcarPlan, ...(s.boxcarRun ? { lastRun: s.boxcarRun } : {}) },
+    boxcar: { plan: s.boxcarPlan, ...(s.boxcarRun ? { lastRun: s.boxcarRun } : {}), ...(s.jointXi ? { joint: s.jointXi } : {}) },
+    ...(s.localStructure
+      ? { localStructure: { ...s.localStructure, parameters: s.localStructure.parameters.map(cloneParameter), bindings: [...s.localStructure.bindings] } }
+      : {}),
     ...(s.adpModel ? { adpModel: s.adpModel } : {}),
     ...(s.siteTotals && Object.keys(s.siteTotals).length > 0 ? { siteTotals: s.siteTotals } : {}),
   };

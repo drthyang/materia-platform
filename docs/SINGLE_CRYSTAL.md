@@ -53,6 +53,10 @@ Both paths then apply parameters with
 - `mergeEquivalents` keeps one reflection per class: the 1/σ²-weighted mean, with
   σ the larger of the propagated error and the sample scatter
   ([merge.ts](../src/core/diffraction/merge.ts)).
+- A SHELX file in batches has a scale for each, which the fit finds: equivalents
+  merge within a batch only, and R_int, the redundancy and the count by batch compare
+  measurements of one batch. A time-of-flight file's runs come on one scale and are
+  compared together.
 - R_int = Σ|Iᵢ − Ī| / Σ|Iᵢ| over classes of two or more, R_sigma = Σσ(Ī) / ΣĪ,
   and redundancy. The page reports them from the measurement as loaded, and
   refines it unmerged, or merged as SHELXL's MERG 2 (`merge_equivalents`, the
@@ -74,6 +78,14 @@ Both paths then apply parameters with
   the allowed intensity at its d) and ⟨|E² − 1|⟩ with the ε factor, reported
   as no test for fewer than six independent sites or mostly special ones
   ([reflectionStatistics.ts](../src/core/diagnostics/reflectionStatistics.ts)).
+
+- **Satellites** (indices further than 0.001 from whole numbers,
+  [satellites.ts](../src/core/diffraction/satellites.ts)) have F = 0 in the nuclear
+  kernel. Without a magnetic model they are left out of everything the page fits
+  and counts, a batch of them alone with its scale; with one they are fitted. The
+  tolerance is on the index: an index from a rounded cell transformation that is
+  further off (33 × 0.3333 = 10.9989) is read as a satellite, and the count of
+  satellites the page gives shows it.
 
 ### 2.2 File input and output
 
@@ -100,6 +112,8 @@ Both paths then apply parameters with
   and `.fcf` / CIF reflection loops (LIST 4 F², and LIST 6 F squared with σ
   propagated) whose column order comes from the loop header
   ([shelxHkl.ts](../src/parsers/shelxHkl.ts)).
+  In a file with batches every reflection has its number; a blank or a 0 is
+  batch 1, as SHELXL resets it.
 - `loadReflectionDataset` routes by content: a `.fcf` by its CIF reflection loop,
   a `.hkl` by extension, everything else to the free-form reader. The split is
   not cosmetic — whitespace-splitting an HKLF 4 row reads σ as the intensity once
@@ -259,12 +273,17 @@ Both paths then apply parameters with
 ### 2.5 Magnetic single-crystal refinement
 
 **Supported**
-- **One scale.** Nuclear and magnetic peaks share one measurement, so
-  `magneticScale` is tied to `scale`, with no relative weight. Untied, the
-  moments come out wrong by √k.
-- **Forward model.** I = k·(|F_N|² + |F_M⊥|²) for unpolarized neutrons, with the
-  Halpern–Johnson M⊥Q projection, ⟨j0⟩ and p = 2.695 fm/µB. Fractional-index
-  rows H + k get no nuclear term
+- **One scale.** Nuclear and magnetic peaks share one measurement, so the
+  magnetic part is on `scale`, with no relative weight. A `magneticScale` row,
+  where a caller passes one, takes its place: tied to `scale` it changes
+  nothing, free it is a relative weight, and the moments trade with it as √k.
+- **Forward model.** I = k·k_b·Σ_m w_m·(y_m·|F_N(R_m·h)|² + |F_M⊥(R_m·h)|²) for
+  unpolarized neutrons, with the Halpern–Johnson M⊥Q projection, ⟨j0⟩ and
+  p = 2.695 fm/µB. The nuclear part is the nuclear-only fit's (§2.3), at the
+  refined positions, ADPs, occupancies, batch scales, twin fractions and
+  extinction; the magnetic atoms are the same refined atoms. The weights
+  (from the total Fc²) and the restraints are the nuclear-only fit's too.
+  Fractional-index rows H + k get no nuclear term
   ([magnetic.ts](../src/core/workflow/magnetic.ts)).
 - **Supercell merge.** Both files of a FullProf pair use nuclear-cell indices,
   and each `_mag` row is the fundamental of hkl + k. `mergeToMagneticSupercell`
@@ -272,9 +291,16 @@ Both paths then apply parameters with
   ([magneticSupercell.ts](../src/core/magnetic/magneticSupercell.ts)).
   Here nᵢ ≤ 12 is the denominator of kᵢ, so k = (¼, 0, ¼) gives 4 × 1 × 4.
 - **Supercell structure.** `expandStructureToSupercell` replicates every orbit
-  in P1, copying positions, occupancies and ADPs, so magnetic ions sit on the
-  nuclear sites. As |F_super(n·hkl)|² = N²·|F_base|², N = n₁n₂n₃, the scale
+  in P1, copying positions and occupancies and turning an anisotropic ADP with
+  each image, so magnetic ions sit on the nuclear sites. As |F_super(n·hkl)|² = N²·|F_base|², N = n₁n₂n₃, the scale
   becomes k_base/N² for both intensities.
+- **The supercell panel is the joint fit in the supercell**
+  ([magneticSupercellFit.ts](../src/core/workflow/magneticSupercellFit.ts)): the
+  page's nuclear model held, the scale and the moments free. With D = diag(nᵢ),
+  SHELXL's x becomes x/N² (its y depends on x·|F|²), a Becker–Coppens parameter
+  stays (|F|²/V² does not change), a twin law becomes D·R·D⁻¹, batch scales and
+  twin fractions stay, and WGHT's a b become a, b·N². A twin domain whose
+  lattice has no point where a satellite was measured adds nothing there.
 - Rule: refine merged data only against a supercell structure, or the
   satellites meet spurious nuclear |F|².
 - **Modulated moments.** `buildModulatedMomentModel` drives each sublattice's
@@ -283,7 +309,13 @@ Both paths then apply parameters with
 - **Multi-start.** `refineMagneticSingleCrystalMultiStart` freezes the nuclear
   parameters, searches moments from seeded starts, runs a final LM, fixes the
   ±m sign and reports undetermined directions.
-- **Checked by** synthetic k = (½, 0, 0) and k = ¼ supercells, recovered
+- **Checked by** the intensities of trigonal and monoclinic crystals worked out
+  in the base cell with no code of the engine, each term on and all together,
+  to 10⁻⁹ of the strongest
+  ([magneticSupercellFit.test.ts](../src/core/workflow/magneticSupercellFit.test.ts)),
+  and the moment recovered on the page
+  ([supercellMoments.test.ts](../src/app/supercellMoments.test.ts)).
+  Synthetic k = (½, 0, 0) and k = ¼ supercells are recovered
   deterministically from bad starts
   ([magneticSupercellRefine.test.ts](../src/workers/magneticSupercellRefine.test.ts)).
   Real Eu₃In₂Te₄ data merge row-exactly, and the Eu₃In₂As₄ CIF obeys the N² rule
@@ -291,9 +323,23 @@ Both paths then apply parameters with
   data-gated). Methods: [REFINEMENT_NOTES.md](./REFINEMENT_NOTES.md) §8.
 
 **Approximate**
-- The magnetic problem applies no extinction y; the nuclear-only one does.
-- The N² rule is tested on nuclear intensities only, and the panel's real-data
-  run is a smoke test, not a check of moment accuracy.
+- The magnetic part has no extinction y; the nuclear part has the nuclear-only
+  fit's, from |F_N|² alone.
+- The page's R1, wR2 and GooF, and its σ filter, compare with the nuclear part
+  alone.
+- **In the supercell panel** the extinction, twin fractions and batch scales
+  are held at the page's values, and every reflection of the nuclear file is
+  used: the page's omitted measurements, resolution range and σ filter do not
+  apply. A satellite in a batch the nuclear file does not have is on the first
+  batch's scale.
+- `merge_magnetic_supercell` (MCP) gives the merged reflections alone: a caller's
+  extinction, twin laws and weighting scheme have to be carried over by hand
+  (the rules are above).
+- **One k-domain is assumed.** With several (the arms of the star of k, each in
+  part of the crystal), or with a twin that is not on the page, each satellite
+  comes from part of the crystal and the moment reads low: by √⅓ for three equal
+  domains. A twin on the page is accounted for, also one that turns k away.
+- The panel's real-data run is a smoke test, not a check of moment accuracy.
 
 **Not yet**
 - The merge for an incommensurate or non-axis-diagonal k; mCIF export from this
@@ -306,7 +352,8 @@ Both paths then apply parameters with
 its controls and fits do is in
 [singleCrystalPage.ts](../src/app/singleCrystalPage.ts), which the Agent's
 test pages run too)
-- The supercell panel runs §2.5 without changing the loaded structure. The
+- The supercell panel merges, expands and fits modulated moments as in §2.5, on
+  the nuclear model as refined, without changing the loaded structure. The
   magnetic-symmetry panel fits moments to the loaded set, nuclear model fixed.
 - Projects save the datasets, probe and wavelength, parameters, magnetic model,
   OMIT filter and omitted measurements, extinction model, resolution range,

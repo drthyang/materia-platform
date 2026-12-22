@@ -224,6 +224,15 @@ describe("every row in a few words, the full account behind it", () => {
     const asym = causeRows(diagnosis([cause("asymmetry", 0.5)]), ctx(cwRows))[0]!;
     expect(asym.summary).toBe("One-sided misfit at low angle: axial divergence");
     expect(asym.todo).toBe("Switch on asymmetry and refine S/L with the profile, after the atom positions");
+    expect(asym.action).toMatch(/^Switch on the asymmetry correction \(Instrument \/ profile ▸ corrections\) and refine S\/L with the profile; H\/L follows it\./);
+    // The asymmetry rows are on the page already (a load with S/L and H/L in the instrument file): free S/L, not "switch on".
+    const onRows = [...cwRows, param("asymSL", "asymSL"), { ...param("asymHL", "asymHL"), expression: "= asymSL" }];
+    const on = causeRows(diagnosis([cause("asymmetry", 0.5)]), ctx(onRows))[0]!;
+    expect(on.summary).toBe(asym.summary);
+    expect(on.todo).toBe("Free S/L and refine it with the profile, after the atom positions");
+    expect(on.action).toMatch(/^The asymmetry correction is on, at values these peaks do not follow: free S\/L \(Instrument \/ profile\) and refine it with the profile; H\/L follows it, or is its own row where the instrument file gives the two different values\./);
+    expect(on.action).not.toMatch(/Switch on/);
+    expect(on.buttons.map((b) => b.label)).toEqual(["Open Instrument / profile"]);
     const tex = causeRows(diagnosis([cause("texture", 0.5)], { texture }), ctx(cwRows))[0]!;
     expect(tex.summary).toBe("Reflections near [0 0 1] stronger than calculated");
     expect(tex.todo).toBe("Add March–Dollase along 0 0 1, after the structure, if the sample can be textured");

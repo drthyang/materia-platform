@@ -20,6 +20,7 @@ import type {
   RefineMagneticRequest,
   RefineMpdfRequest,
   RefinePdfRequest,
+  RefinePdfTwoPhaseRequest,
   RefinePowderRequest,
   RefineSingleCrystalRequest,
   WorkerMessage,
@@ -31,8 +32,8 @@ import type { PdfRefinementProblem } from "@/core/workflow/pdf";
 import { poolLimit, splitEvaluator, splitsByBlock, REPLICA_POOL_LIMIT, type SplitWorkers } from "@/workers/pdfSplitPool";
 import { recordResultYCalc, refine, refineParallel, type BatchEvaluator } from "@/core/refinement/engine";
 import { analyticDriverPolicy, applyResultToParams, boxcarScan, momentMultiStart, poolSolver, type MomentSearchResult } from "@/workers/strategy";
-import { refineSingleCrystal, withFitWeights } from "@/core/workflow/singleCrystalRefinement";
-import { buildMagneticSingleCrystalProblem } from "@/core/workflow/magnetic";
+import { refineSingleCrystal, weighted, withFitWeights } from "@/core/workflow/singleCrystalRefinement";
+import { refineMagneticSingleCrystal, withMagneticFitWeights } from "@/core/workflow/magnetic";
 import { GPU_DIFFERENCE_STEPS, gpuServesPowderPattern } from "@/workers/gpuScope";
 import { runPowderRefinement, runPdfRefinement, runMpdfRefinement, buildProblemForSpec, type PowderProgress } from "@/workers/runPowder";
 import { refineStagedAsync } from "@/core/refinement/staged";
@@ -40,6 +41,8 @@ import { stagesFromKindGroups } from "@/core/workflow/structureRefinement";
 import { refineMultiStart, type MultiStartOptions, type MultiStartResult } from "@/core/refinement/multiStart";
 import type { SequentialOptions, SequentialResult } from "@/core/refinement/sequential";
 import type { BoxcarWindow } from "@/core/workflow/pdfBoxcar";
+import type { JointTwoPhaseFit } from "@/core/workflow/pdfTwoPhaseJoint";
+import { runTwoPhaseJoint } from "@/workers/runTwoPhase";
 import {
   samplePosterior,
   samplePosteriorParallel,
@@ -382,6 +385,26 @@ export class ComputeClient {
     return new Promise<LeBailPrefitResult>((resolve, reject) => {
       this.pending.set(full.requestId, (response) => {
         if (response.ok && "leBail" in response) resolve(response.leBail);
+        else reject(new Error(response.ok ? "unexpected response" : response.error));
+      });
+      worker.postMessage(full);
+    });
+  }
+
+  /**
+   * The joint two-phase ξ fit (core/workflow/pdfTwoPhaseJoint) off the main
+   * thread: the forms asked, one after the other, in one worker. Not on the
+   * evaluator pool yet: a fit takes about a minute on a small cell. Cancel
+   * rejects it with CANCELLED. Runs in this thread only when no worker exists
+   * (node/tests).
+   */
+  refinePdfTwoPhase(req: Omit<RefinePdfTwoPhaseRequest, "requestId" | "type">): Promise<JointTwoPhaseFit[]> {
+    const worker = this.ensureWorker();
+    const full: RefinePdfTwoPhaseRequest = { ...req, type: "refinePdfTwoPhase", requestId: this.nextId++ };
+    if (!worker) return Promise.resolve(runTwoPhaseJoint(req));
+    return new Promise<JointTwoPhaseFit[]>((resolve, reject) => {
+      this.pending.set(full.requestId, (response) => {
+        if (response.ok && "twoPhase" in response) resolve(response.twoPhase);
         else reject(new Error(response.ok ? "unexpected response" : response.error));
       });
       worker.postMessage(full);
@@ -994,7 +1017,8 @@ export class ComputeClient {
 
   /** Magnetic single-crystal (nuclear + moments) through the evaluator pool. */
   async refineMagneticParallel(req: Omit<RefineMagneticRequest, "requestId" | "type">): Promise<RefinementResult> {
-    if (this.poolSize() < 2) return this.refineMagnetic(req);
+    // Under a weighting scheme the fit is refined again with the weights of its own Fc², which one worker does (refineMagneticSingleCrystal); the pool evaluates one problem.
+    if (this.poolSize() < 2 || (weighted(req.dataset) && !req.dataset.fitSigma)) return this.refineMagnetic(req);
     const spec: EvaluatorSpec = { kind: "magneticSingleCrystal", structure: req.structure, magnetic: req.magnetic, dataset: req.dataset, parameters: req.parameters, bindings: req.bindings };
     return this.runParallel(spec, req.options ?? {}, req.dataset.reflections.length);
   }
@@ -1014,7 +1038,8 @@ export class ComputeClient {
     options: Partial<RefinementOptions> = {},
   ): Promise<MagneticMultiStartResult> {
     // The powder search's own strategy (workers/strategy.ts), on the pool when workers exist.
-    const full = { kind: "magneticSingleCrystal" as const, ...spec };
+    // Every start weighted alike (a weighting scheme's weights fixed at the base model), so their χ² compare.
+    const full = { kind: "magneticSingleCrystal" as const, ...spec, dataset: withMagneticFitWeights(spec.structure, spec.magnetic, spec.dataset, spec.parameters, spec.bindings) };
     return this.withPool(full, (pool) => momentMultiStart(full, poolSolver(pool), multiStart, options));
   }
 
@@ -1061,10 +1086,7 @@ function runInline(req: ComputeRequest, onProgress?: PowderProgress): Refinement
     return runMpdfRefinement(req, onProgress);
   }
   if (req.type === "refineMagnetic") {
-    const problem = buildMagneticSingleCrystalProblem(
-      req.structure, req.magnetic, req.dataset, req.parameters, req.bindings,
-    );
-    return refine(problem, req.options ?? {});
+    return refineMagneticSingleCrystal(req.structure, req.magnetic, req.dataset, req.parameters, req.bindings, req.options ?? {});
   }
   if (req.type === "refineSingleCrystal") {
     return refineSingleCrystal(req.structure, req.dataset, req.parameters, req.bindings, req.options ?? {});

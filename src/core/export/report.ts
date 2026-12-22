@@ -127,7 +127,7 @@ export interface ReportBond {
   readonly from: string;
   readonly to: string;
   readonly length: string;
-  /** The far atom's image as a CIF site-symmetry code ("2_554"), when it is not the atom as listed. */
+  /** The far atom's image, when it is not the atom as listed: a CIF site-symmetry code ("2_554"), or "1+(6,0,0)" where the translation passes ±4 cells. */
   readonly image?: string;
 }
 
@@ -358,6 +358,42 @@ export interface ReportTwoPhaseXi {
   readonly warnings: readonly string[];
   /** What the interval is. */
   readonly intervalNote: string;
+  /** The separate local structure's name, when it is the local model (absent: a box of the scan). */
+  readonly localStructure?: string;
+  /** Whether its rows were refined over the local box ("Fit local structure"); false: as loaded. */
+  readonly localStructureFitted?: boolean;
+  /** The joint fit ("Refine jointly"), when its result describes the page: the average's free rows refined with ξ (d) and a. */
+  readonly joint?: ReportJointXi;
+  /**
+   * With a ξ: the caution that it assumes a crossover form, and Δχ² between
+   * the two forms fitted (sphere − exp; the two-step fits, and the joint ones
+   * the report carries), as `note` says them (pdfTwoPhaseJoint's formsNote).
+   */
+  readonly forms?: { readonly twoStep: number | null; readonly joint: number | null; readonly note: string };
+}
+
+/** One form of the joint two-phase fit: the length, its esd and the ±esd / ±1.96 esd intervals, a, Rw and how the fit ended. */
+export interface ReportJointCrossover {
+  readonly length: number;
+  readonly esd: number;
+  readonly lo: number;
+  readonly hi: number;
+  readonly lo95: number;
+  readonly hi95: number;
+  readonly amplitude: number;
+  readonly rw: number;
+  readonly status: string;
+  /** False when the data do not determine the length or a (no esd, no interval). */
+  readonly determined: boolean;
+}
+
+/** The joint two-phase fit as the report carries it. */
+export interface ReportJointXi {
+  /** The local structure's rows held at their values or refined too. */
+  readonly localRows: "hold" | "free";
+  readonly exp: ReportJointCrossover | null;
+  readonly sphere: ReportJointCrossover | null;
+  readonly warnings: readonly string[];
 }
 
 export interface ReportInput {
@@ -610,6 +646,15 @@ export const RING_NOTE = "Cg: the centroid of a planar ring (each atom within 0.
 /** What the hydrogen-bond lines say. */
 export const HBOND_NOTE = "D–H···A with H···A shorter than the two atoms' van der Waals radii and D–H···A above 110°, as SHELXL's HTAB finds them, D an N, O, F or S; a riding hydrogen's D–H is set by its constraint; [k_abc] marks the acceptor's image. No esds.";
 
+/** What a code beyond a CIF's says, where the bonds, the rings or the hydrogen bonds show one. */
+const FAR_IMAGE_NOTE = "[k+(a,b,c)] marks an image moved by more than four cells along an axis: operation k, then the lattice translation (a, b, c), with no 5 added.";
+
+/** The note on far images when a phase names one ("[1+(6,0,0)]"), else none. */
+export function farImageNotes(phases: readonly ReportPhase[]): string[] {
+  const shown = phases.flatMap((p) => [...(p.bonds ?? []).map((b) => `[${b.image ?? ""}]`), ...(p.rings?.contacts ?? []), ...(p.hydrogenBonds ?? [])]);
+  return shown.some((line) => /\[\d+\+\(/.test(line)) ? [FAR_IMAGE_NOTE] : [];
+}
+
 /** A molecular structure's bonds, one row per site: "S1A: S2A 2.0222(5) · C6A 1.7868(13)". */
 export function covalentBondRows(bonds: readonly ReportBond[]): { site: string; bonds: string }[] {
   const rows = new Map<string, string[]>();
@@ -654,9 +699,42 @@ export function twoPhaseXiLine(x: ReportTwoPhaseXi): string {
   return `${crossoverText("ξ", x.exp)} for exp(−r/ξ) · ${crossoverText("d", x.sphere)} for spherical regions · a = ${String(+x.exp.amplitude.toPrecision(3))}${gate}`;
 }
 
+/** One form of the joint fit as the report reads it: "ξ = 9.42 Å (9.23–9.62; 95 % 9.04–9.80)". */
+function jointCrossoverText(sym: string, c: ReportJointCrossover): string {
+  const v = (x: number): string => String(+x.toPrecision(3));
+  const ok = (x: number | null): x is number => x !== null && Number.isFinite(x);
+  // An undetermined length has no interval, whatever ends a stored result carries.
+  const iv = c.determined && ok(c.lo) && ok(c.hi) ? ` (${v(c.lo)}–${v(c.hi)}${ok(c.lo95) && ok(c.hi95) ? `; 95 % ${v(c.lo95)}–${v(c.hi95)}` : ""})` : "";
+  const undetermined = c.determined ? "" : " (not determined)";
+  return `${sym} = ${v(c.length)} Å${undetermined}${iv}${c.status !== "converged" ? ` (${c.status === "maxIterations" ? "stopped at its iteration limit" : c.status})` : ""}`;
+}
+
+/** The joint two-phase fit in one line, or null without one. */
+export function twoPhaseJointLine(x: ReportTwoPhaseXi): string | null {
+  const j = x.joint;
+  if (!j || (!j.exp && !j.sphere)) return null;
+  const parts = [
+    ...(j.exp ? [`${jointCrossoverText("ξ", j.exp)} for exp(−r/ξ)`] : []),
+    ...(j.sphere ? [`${jointCrossoverText("d", j.sphere)} for spherical regions`] : []),
+    ...(j.exp ? [`a = ${String(+j.exp.amplitude.toPrecision(3))}`, ...(Number.isFinite(j.exp.rw) ? [`Rw ${(100 * j.exp.rw).toFixed(2)} %`] : [])] : []),
+    `local rows ${j.localRows === "free" ? "refined" : "held"}`,
+  ];
+  return `Joint: ${parts.join(" · ")}`;
+}
+
+/** How the joint fit was made, under its line. */
+export function twoPhaseJointNote(): string {
+  return "The joint fit refines the average model's free rows together with the length and a, from the two-step values: G = G_avg(p) + a·γ(r)·(G_loc − G_avg(p)). Its interval is ±esd (the curvature's, × √(N/N_ind)), with ±1.96 esd for 95 %. The refined values stay with the fit; the model's rows are not changed.";
+}
+
 /** How the two-phase ξ was read, under its line. */
 export function twoPhaseXiNote(x: ReportTwoPhaseXi): string {
-  const local = x.local ? `the structural values refined in the ${fixed(x.local[0], 2)}–${fixed(x.local[1], 2)} Å boxcar box` : "one boxcar box's structural values";
+  const box = x.local ? ` ${fixed(x.local[0], 2)}–${fixed(x.local[1], 2)} Å` : "";
+  const local = x.localStructure !== undefined
+    ? x.localStructureFitted === false
+      ? `the local structure ${x.localStructure} as loaded, its rows not refined against these data`
+      : `the local structure ${x.localStructure}, refined over the${box} box`
+    : x.local ? `the structural values refined in the ${fixed(x.local[0], 2)}–${fixed(x.local[1], 2)} Å boxcar box` : "one boxcar box's structural values";
   return `G(r) across ${fixed(x.range[0], 2)}–${fixed(x.range[1], 2)} Å fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)]: G_avg the average model's fit, G_loc ${local}, with the fit's scale, instrument and correlated-motion terms. γ(r), the chance that two atoms r apart share a locally ordered region, is exp(−r/ξ) or the overlap of spherical regions of diameter d: ξ is γ's 1/e length and d the regions' diameter (a sphere of d = 8ξ/3 has the same ∫γ dr), and neither is a threshold read off a refined parameter. The crossover model is MATERIA's own construction; the closest published precedent we found fits a spherical-domain form factor to refined bond lengths (Qiu et al., PRL 94, 177203 (2005)). ${x.intervalNote}`.trim();
 }
 
@@ -921,6 +999,7 @@ function structureHtml(input: ReportInput): string {
     ...(covalent ? [COVALENT_BONDS_NOTE] : []),
     ...(molecule?.rings?.contacts.length ? [RING_NOTE] : []),
     ...(molecule?.hydrogenBonds?.length ? [HBOND_NOTE] : []),
+    ...farImageNotes(input.phases),
   ];
   return `${built.map((b) => b.html).join("\n")}
 <p class="note">${notes.filter(Boolean).map(esc).join(" ")}</p>`;
@@ -1011,9 +1090,11 @@ function correlationLengthHtml(x: ReportCorrelationLength): string {
 }
 
 function twoPhaseXiHtml(x: ReportTwoPhaseXi): string {
+  const joint = twoPhaseJointLine(x);
+  const jointWarnings = x.joint?.warnings.length ? ` ${esc(x.joint.warnings.join(" "))}` : "";
   return `<h3 id="xi">Correlation length of the local structure</h3>
-<p>${esc(twoPhaseXiLine(x))}</p>
-<p class="note">${esc(twoPhaseXiNote(x))}${x.warnings.length ? ` ${esc(x.warnings.join(" "))}` : ""}</p>`;
+<p>${joint ? "Two-step: " : ""}${esc(twoPhaseXiLine(x))}</p>
+${joint ? `<p>${esc(joint)}</p>\n` : ""}${x.forms ? `<p class="note">${esc(x.forms.note)}</p>\n` : ""}<p class="note">${esc(twoPhaseXiNote(x))}${x.warnings.length ? ` ${esc(x.warnings.join(" "))}` : ""}${joint ? ` ${esc(twoPhaseJointNote())}${jointWarnings}` : ""}</p>`;
 }
 
 function boxcarHtml(b: ReportBoxcar): string {

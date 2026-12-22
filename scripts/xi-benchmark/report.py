@@ -47,11 +47,14 @@ def stats(rows, key):
     ratios, cov68, cov95, none = [], [], [], 0
     for r in rows:
         t = r["xi"]
-        if key in ("twoPhase", "truth", "truthExact"):
+        if key.startswith("joint:"):
+            j = (r.get("joint") or {}).get(key.split(":", 1)[1])
+            tp = {"xi": None} if j is None else j
+        if key in ("twoPhase", "truth", "truthExact") or key.startswith("joint:"):
             # "truth": the same fit with both true curves, so its interval's coverage has no model error in it;
             # "truthExact": its intervals from the exact profile rather than the module's grid.
             d = r.get("decomposition") or {}
-            tp = (r["twoPhase"] if key == "twoPhase"
+            tp = tp if key.startswith("joint:") else (r["twoPhase"] if key == "twoPhase"
                   else {"xi": d["bothTrue"], **(d["bothTrueInterval"] or {})} if key == "truth"
                   else {"xi": d["bothTrue"], **(d["bothTrueExact"] or {})})
             if tp["xi"] is None:

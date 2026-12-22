@@ -57,6 +57,11 @@ approximate, however plausible its output looks.
   Limitations in the report and reported by `assess_refinement`.
 
 **Approximate**
+- An atom's coordinate or U tensor that several refined modes move has their esds
+  added in quadrature: the correlation between modes that refine on their own is
+  ignored, in the structure tables, the CIF and the report. So is that between
+  modes tied to different combinations with a refined row in common. Modes tied
+  to one row, or to the same combination, are exact.
 - The B-at-0 rule's starting-structure value (rule B) is used as it stands,
   with no temperature adjustment: the app has no model of B against
   temperature. Its coordination match (a cross-cation tie) counts a cation's ligands
@@ -359,6 +364,28 @@ approximate, however plausible its output looks.
 
 **Approximate**
 - Axial asymmetry is modelled on the low-angle side (2θ < 90°) only.
+  GSAS-II draws the tail above 90° too, mirrored to the high-angle side; near
+  90° the tail is not small (at 89°, S/L 0.05, H/L 0.03, Γ 0.01°, it is 7.4 %
+  of the peak height), so just above 90° the two programs differ by about
+  that much. Its
+  integration is accurate to 10⁻⁴ of the peak height while the tail is at
+  most 256 FWHM long, S/L and H/L ≤ 0.2 and tan 2θ ≥ S/L + H/L (`docs/EQUATIONS.md`, axial
+  divergence). With S/L or H/L exactly 0 (the other positive) the peak is
+  the limit that small values approach, with its full tail and no jump; with
+  both 0 it is symmetric. The fit report and the Agent's `refine` and
+  `diagnose_fit` say in one line how many peaks drawn with the asymmetry on
+  lie outside that domain, inside the fit window ("N peaks lie outside the
+  accurate asymmetry domain"); a peak at 2θ ≥ 90° counts as outside. No peak
+  is named.
+- The asymmetry is on from the load when the instrument file gives S/L and
+  H/L, at the file's values (GSAS-II's SH/L split evenly, with no floor: a
+  file's 0.002 is used as 0.002). H/L follows S/L by a tie while the two
+  start equal; a GSAS `.prm` whose S/L and H/L differ gives two rows, each at
+  its file value. The data determine mostly their sum, so freeing both
+  together correlates them strongly. The MCP server's `build_refinement`,
+  `check_fit_range` and `simulate_pattern` follow the same rule from the
+  instrument passed in, with `asymmetry` to switch it; `check_cell_symmetry`
+  refines its own asymmetry in its Le Bail fit, whatever the file gives.
 - The cell and space-group gate fits a simplified profile. At constant
   wavelength it is one pseudo-Voigt width with a refined Lorentzian fraction.
   On time-of-flight data it is a back-to-back exponential with four refined
@@ -606,6 +633,34 @@ approximate, however plausible its output looks.
 **Approximate**
 - SHELX WGHT weights are implemented, but nothing sets their a and b terms
   yet, so both the fit and the reported wR2 and GooF weight by σ only.
+- A satellite within 0.001 of a whole index (an incommensurate k that small) is taken
+  for the nuclear reflection.
+- The other way round, an index written from a cell transformed with rounded
+  coefficients is off by the rounding times the index: 33 × 0.3333 = 10.9989 is 0.0011
+  from 11, and is read as a satellite, left out of a fit without a magnetic model. The
+  page says how many satellites it leaves out: a count where the file should have
+  none is the sign. Transform the file with exact coefficients.
+- A single-crystal project from a file with indices that are not whole numbers, saved
+  without a magnetic model and with the σ filter on, can open without a fit that was
+  right: one saved before 2026-12-21 whose satellites were all outside its resolution
+  range, or one saved since from nearly whole indices. The filter chose its
+  reflections against the model the fit started from, which the project does not
+  keep, so the fit's R factors cannot be worked out again.
+- Merging the equivalents under a magnetic model asks a satellite for the group's
+  absences too, and leaves some out: (0, 1.5, 0) in P 2₁.
+- A single-crystal project saved merged, whose file has a batch without a number beside
+  numbered ones, is opened with its fit only when the fit's R and wR, worked out again
+  from its parameters on the page's reflections, are those it stored to 0.1 % of
+  their value (a relative difference of 0.001: a stored R of 5.000 % is matched by
+  4.995–5.005 %), and its R_exp shows no more observations than the page fits. The
+  same holds for a project from a file with indices that are not whole numbers.
+  A fit that was right can then be dropped, with a notice that says only what was found:
+  - with the σ filter on, when the last Refine moved the filter's cut: the cut was
+    chosen against the model that Refine started from, which the project does not keep;
+  - when a row was tied, or a reflection omitted, after the fit, which the page allows
+    without clearing it.
+  A version before 2026-12-21 with the σ filter on is one such case too. A flag in the
+  project file saying which version merged it would settle all of them; there is none.
 - The FullProf `.int` k-vector header variant has not been checked in FullProf.
   Real files use the supercell merge instead.
 
@@ -772,7 +827,8 @@ Conventions are pinned in
 - Powder patterns: two- or three-column text (x y [σ]), the GSAS-II CSV export,
   ILL powder files, and GSAS standard histograms (`.gsa`, `.gss`, `.fxye`).
 - Instrument files: GSAS-II `.instprm`, classic GSAS `.prm`, and FullProf `.irf`
-  (including the `INSTRM=6` variant).
+  (including the `INSTRM=6` variant). Every value must be a plain, finite number:
+  a Fortran D exponent (`1D+0`) or a unit after the number is refused, and named.
 - Single-crystal and PDF files: see their sections above.
 
 **Supported: output**

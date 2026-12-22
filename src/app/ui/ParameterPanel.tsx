@@ -77,8 +77,8 @@ interface Props {
    * has something to say (the powder page's B-at-0 proposals, ZeroAdpNotice).
    */
   readonly notice?: ReactNode;
-  /** Warnings about the rows as they stand (a shared site's last occupancy outside [0, 1]), shown above the result. */
-  readonly warnings?: readonly string[];
+  /** Warnings about the rows as they stand (a shared site's last occupancy outside [0, 1]), shown above the result; one with `details`, behind "?". */
+  readonly warnings?: readonly (string | { readonly text: string; readonly details: string })[];
   /**
    * A group to bring into view (the Validation view's "Open …" actions): each
    * new token opens the group, scrolls it into view and marks it for a moment.
@@ -257,15 +257,19 @@ export function ParameterPanel({ params, esd, onChange, onRefine, onThorough, th
               )}
               {open[g.name] &&
                 g.rows.map((p) => (
-                  <ParamRow key={p.id} param={p} esd={esd?.[p.id] ?? p.esd} onChange={onChange} disabled={disabled} resolvedValue={resolved?.[p.id]} highlighted={highlight?.rows.has(p.id) ?? false} />
+                  <ParamRow key={p.id} param={p} esd={esd ? esd[p.id] : p.esd} onChange={onChange} disabled={disabled} resolvedValue={resolved?.[p.id]} highlighted={highlight?.rows.has(p.id) ?? false} />
                 ))}
             </div>
           );
         })}
       </div>
-      {warnings?.map((w) => (
+      {warnings?.map((w) => (typeof w === "string" ? (
         <div key={w} role="alert" style={{ padding: "6px 10px", fontSize: 11.5, lineHeight: 1.4, color: color.warnInk, borderTop: `1px solid ${color.subtle}` }}>⚠ {w}</div>
-      ))}
+      ) : (
+        <div key={w.text} role="alert" style={{ padding: "6px 10px", fontSize: 11.5, lineHeight: 1.4, color: color.warnInk, borderTop: `1px solid ${color.subtle}` }}>
+          ⚠ {w.text} <details style={{ display: "inline" }}><summary style={{ display: "inline", cursor: "pointer" }} aria-label="Why">?</summary> {w.details}</details>
+        </div>
+      )))}
       {result && <ResultSection result={result} open={resultOpen} onToggle={() => setResultOpen((o) => !o)} />}
       {phone && shown && <RunBar {...run} />}
     </div>

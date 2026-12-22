@@ -152,12 +152,36 @@ A refinement follows seven steps. This section covers steps 1–4, and
 
 Check the **Instrument** card first: it shows the beamline when known, and the
 wavelength or difC. A file with several banks (a GSAS-II `.instprm` saved
-with "Save all profile", a FullProf `.irf` with `END` between banks, a GSAS
-histogram with several `BANK` records) is read one bank at a time: pick the
+with "Save all profile", a classic GSAS `.prm` with several `INS bb` banks, a
+FullProf `.irf` with `END` between banks, a GSAS histogram with several `BANK`
+records) is read one bank at a time: pick the
 bank on the **Data** and **Instrument** cards. The instrument opens on the
 data's bank, and the card says when the two do not belong together and offers
 the right one. A line "Not used: …" names what the file has that the fit
-leaves out; its "?" gives the details. Time-of-flight data need a TOF instrument file with difC;
+leaves out; its "?" gives the details. A classic GSAS `.prm` record that is
+incomplete, or holds a value that is not a plain number (`1D+0`, with
+Fortran's D exponent, is one: write `1E+0`), is never completed with zeros.
+When it is a bank's ICONS record, the card says "Bank N not read: …", the bank
+is not offered, and the file's other banks are read; when it is the bank's
+profile set, the card says "Bank N profile not read: …" and the bank is its
+calibration alone, with the page's own profile. When the bank that was not
+read is the bank of the data, no other bank is taken for it, however close its
+difC: every fit is off until you load a corrected file or start from another
+bank's parameters, as below. A `.prm` is read as GSAS-II's scripting reader
+reads it, deliberately so in three places: a line with a `#` anywhere in it is
+skipped; a file that does not end with a newline loses the last character of
+its last line (end the file with a newline); and GSAS profile function 2
+under the older `PRCF` header gives the three terms GSAS-II takes, with
+GSAS-II's warning on the card that they are not valid profile coefficients:
+ask for a GSAS-II `.instprm`.
+
+A project keeps the instrument values as they were read and the file's text.
+When a project made with an earlier version holds values from a `.prm` record
+that is now refused, reopening it changes nothing on the page, and the card
+says "Refine is off: <file> is not read as this project saved it." with the
+reason behind "?". Every fit is off and the GSAS-II and FullProf bundles are
+not written until you load the instrument file again (**Load instrument…**),
+corrected where it is refused: the page then takes what the file gives. Time-of-flight data need a TOF instrument file with difC;
 without one, the pattern is view-only. On load, only the scale, the background
 and the cell are free, so the first **Refine** is safe.
 
@@ -226,6 +250,14 @@ Open a group for its model controls:
   converges.
 - **Microstructure**: set **model** to **isotropic**, **uniaxial** (2θ data
   only) or **generalized** ([MICROSTRUCTURE.md](./MICROSTRUCTURE.md)).
+- **Instrument / profile ▸ corrections ▸ asymmetry** (axial divergence, 2θ
+  data): on from the load when the instrument file gives S/L and H/L
+  (GSAS-II's SH/L), at the file's values, its rows held (H/L follows S/L
+  unless the file gives them different values). Untick it to switch
+  it off. A file without them leaves it off, and a saved project keeps the
+  setting it was saved with. With it on, the report says in one line how many
+  peaks lie outside the range the asymmetric peak is accurate in
+  ([LIMITATIONS.md](./LIMITATIONS.md)).
 - **Shared site**, under the plot when atoms share a site: **tie position**,
   **tie ADP** and **hold composition**. The site's occupancies always sum to
   its total: the last one follows the others ("= tied"). Set a total below 1
@@ -938,7 +970,7 @@ the tab's range and starting point. With
 #### Correlation length
 
 The Boxcar view's **Correlation length** toggle reads how far a local
-distortion reaches. It has two readings; nothing is refined in either.
+distortion reaches. It has two readings; neither changes the page's rows.
 
 **Two-phase fit** (the default). Inside a locally ordered region the atoms
 follow the local model; a pair whose atoms sit in different regions sees the
@@ -979,6 +1011,52 @@ spherical-domain form factor to refined bond lengths (Qiu et al., PRL 94,
    **Boxes** plan (γ_b with its error bar) under both fitted curves a·γ(r):
    where the model holds, the points follow the curves. **Export CSV** saves
    them with the fits.
+
+**A separate local structure.** In place of a box of the scan, the local
+model can be a structure of its own, such as a subgroup CIF of the average.
+
+1. Under **Local model**, choose **Local structure…** and pick the CIF. It
+   becomes the local model; loading it is one History step. Choosing a box
+   again goes back to the scan's boxes, and the structure stays in the list.
+2. Click **Fit local structure**. Its scale, cell, positions and ADPs are
+   refined over the lowest box of the plan (the range's start, one box
+   width); its occupancies stay as loaded. Its Q_damp, Q_broad, δ and
+   spdiameter are held at the fit's values.
+   A free position that ends where the CIF put it is named in the status
+   line: a symmetric start can be a stationary point.
+3. ξ and d are read as above, with the local structure's G(r) as G_loc.
+
+**Refine jointly.** The reading above, the **two-step** one, holds the fit on
+screen as the average model. That fit was made without the local term, so it
+takes up part of the local structure and reads ξ short. **Refine jointly**
+refines the fit's free rows together with ξ (or d) and a, starting from the
+two-step values:
+
+- Both forms run, one after the other, each from two starts (the two-step
+  length and twice it); the lower Rw is kept, and a warning says when the two
+  end apart. It takes about a minute on a small cell; **Cancel** stops it.
+- With a box of the scan as the local model, **free** refines only the rows
+  that box refined.
+- **local rows**: **free**, the default, refines the local model's structural
+  rows too; **hold** keeps them at their values.
+- The joint ξ and d show under the two-step ones, each with its ±esd
+  interval (the curvature's, × √(N/N_ind)); the tooltip gives ±1.96 esd for
+  95 %.
+- The page's rows, fit window and last fit are not changed. The joint values
+  are kept with the result, in the report and in the saved project.
+- When the data do not determine ξ (or d) where the fit ended, it reads
+  "not determined", with no interval, and the warning under it says why. The
+  joint fit's warnings are listed under its row, each with the form that gave
+  it (ξ: or d:); past two lines the list scrolls.
+- Once a row, the local model or the range changes, the joint row fades and
+  says it is from an earlier fit: **Refine jointly** again. The report carries
+  the joint row only while it describes the page.
+
+ξ assumes a crossover form; it is not a domain or twin size. The view says so
+under the numbers, and the report under its ξ lines. Beside it, **Δχ² sphere −
+exp** compares the two forms on the same data, for the two-step fits and for
+the joint ones: positive means exp(−r/ξ) fits better, negative the spherical
+regions. A small Δχ² means the data do not tell the forms apart.
 
 **Misfit decay**: the decay of the average model's misfit, as the CoFeSn
 study measured it. It fits the Q_damp envelope, but its misfit also fades

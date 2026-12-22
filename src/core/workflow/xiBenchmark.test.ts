@@ -26,11 +26,12 @@ const FIXTURES = fileURLToPath(new URL("./fixtures/xi-benchmark/", import.meta.u
 const runs = new Map<string, Promise<Row>>();
 /**
  * One run per way of making the average model, shared by the tests that read
- * it. The pipeline runs in a child process (xiBenchmarkChild.ts): in this
- * worker it would hold the event loop long enough for vitest's RPC to time out.
+ * it, with the joint fit (local rows held) beside the readings. The pipeline
+ * runs in a child process (xiBenchmarkChild.ts): in this worker it would hold
+ * the event loop long enough for vitest's RPC to time out.
  */
-const run = (average: "shared" | "parent"): Promise<Row> => {
-  if (!runs.has(average)) runs.set(average, runOneInChild({ dir: FIXTURES, file: "xi10_clean.gr", xi: XI_TRUE, average, truth: true }));
+const run = (average: "shared" | "parent" | "separate"): Promise<Row> => {
+  if (!runs.has(average)) runs.set(average, runOneInChild({ dir: FIXTURES, file: "xi10_clean.gr", xi: XI_TRUE, average, truth: true, joint: average === "parent" ? [] : ["hold"] }));
   return runs.get(average)!;
 };
 
@@ -69,6 +70,27 @@ describe("the ξ benchmark: a known ξ of 10 Å, noise-free", () => {
   }, 120_000);
 });
 
+describe("the ξ benchmark: the joint fit (pdfTwoPhaseJoint), ξ = 10 Å, noise-free", () => {
+  it("with the same rows for both models, refining the average jointly lifts ξ from 4.84 to 7.21 Å: closer, still short", async () => {
+    const row = await run("shared");
+    expect(row.joint!.hold!.status).toBe("converged");
+    expect(row.joint!.hold!.xi).toBeCloseTo(7.21, 1);
+  }, 300_000);
+
+  it("with an average model of its own (Fe split over 6f) and a P4mm local structure, the joint fit reads 9.42 Å where two-step reads 6.17 Å", async () => {
+    const row = await run("separate");
+    // The split-site average describes the average structure: its fit is close.
+    expect(row.avg.rw!).toBeLessThan(0.05);
+    expect(row.twoPhase.xi!).toBeCloseTo(6.17, 1);
+    expect(row.joint!.hold!.status).toBe("converged");
+    expect(row.joint!.hold!.xi).toBeCloseTo(9.42, 1);
+    // Within 6 % of the truth. Its esd (0.19 Å, scaled for the points' correlation) does not reach the
+    // 0.58 Å left: noise-free, the interval carries no model error.
+    expect(Math.abs(row.joint!.hold!.xi - XI_TRUE) / XI_TRUE).toBeLessThan(0.06);
+    expect(row.joint!.hold!.hi95).toBeLessThan(XI_TRUE);
+  }, 600_000);
+});
+
 describe("the ξ benchmark's twin laminate: a mean layer thickness ℓ = 10 Å, noise-free", () => {
   const TWIN = fileURLToPath(new URL("./fixtures/xi-benchmark-twin/", import.meta.url));
   let twinRun: Promise<Row> | null = null;
@@ -76,11 +98,13 @@ describe("the ξ benchmark's twin laminate: a mean layer thickness ℓ = 10 Å, 
 
   it("reads short of the crossover's 1/e length (24.9 Å for γ_lam): the average fit takes up part of the strain", async () => {
     const row = await twin();
-    // Main's readings, beside the crossover's 1/e length 2.494·ℓ = 24.9 Å.
+    // The readings, beside the crossover's 1/e length 2.494·ℓ = 24.9 Å.
     expect(row.twoPhase.issue).toBeNull();
     expect(row.twoPhase.xi!).toBeCloseTo(9.13, 1);
-    expect(row.twoPhase.amplitude!).toBeCloseTo(1.64, 1);
-    expect(row.misfit.xi!).toBeCloseTo(9.85, 1);
+    // THY-130 (K(r + r′) on every row of the termination) moved two of these: a 1.64 → 1.52, the misfit's ξ 9.85 → 11.49 Å.
+    // The two-phase ξ stayed (9.13 → 9.14 Å): its short reading does not come from that defect.
+    expect(row.twoPhase.amplitude!).toBeCloseTo(1.52, 1);
+    expect(row.misfit.xi!).toBeCloseTo(11.49, 1);
     // The average model splits a and b (the average has a = b); the box finds most of the local split (1.005/0.995 − 1 = 0.0101).
     expect(row.avg.values["cell_a"]! / row.avg.values["cell_b"]! - 1).toBeGreaterThan(0.004);
     const split = row.local.values["cell_a"]! / row.local.values["cell_b"]! - 1;

@@ -5,7 +5,7 @@ import { expandStructureAtoms } from "@/core/diffraction/structureFactor";
 import { compositionWeights, groupedWeights, numberDensity, pairWeight } from "@/core/totalscattering/weights";
 import { colocatedGroups, streamPairs, type ColocatedGroups } from "@/core/pdf/pairEnumerator";
 import { pairReach, sphereEnvelope, type PdfModelParams } from "@/core/pdf/forwardModel";
-import { terminationActive, terminationMargin } from "@/core/pdf/termination";
+import { terminationActive } from "@/core/pdf/termination";
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
 import { PDF_DEFAULTS, PDF_STAGE_KINDS, terminationPlanFor, windowFor } from "@/core/workflow/pdf";
@@ -30,6 +30,12 @@ import { expectBitIdentical, gataSplitCase, inProcessSplitPool, mixedSiteSplitCa
  * for each one, the whole curve is terminated and then sliced. The analytic
  * columns' model curves come from pdf/gradients.ts, which Track 1 did not
  * touch; their termination and placing are the reference's.
+ *
+ * One line of the kept `bandLimit` is not d3419e5's: since THY-130 the image
+ * term K(r + r′) is subtracted on every row, where d3419e5 stopped at the rows
+ * below the termination margin. That changed what is computed (the numbers
+ * moved, on purpose); the copy follows it so that this gate keeps its job,
+ * which is how the sum is carried out.
  */
 
 const GAUSS_WINDOW = 5;
@@ -96,7 +102,7 @@ function referenceGofR(cell: UnitCell, atoms: readonly ExpandedAtom[], rGrid: Ar
   return g;
 }
 
-/** `bandLimit`'s exact sum as of d3419e5. */
+/** `bandLimit`'s exact sum as of d3419e5, with the image term on every row (THY-130). */
 function referenceBandLimit(g: ArrayLike<number>, r0: number, h: number, qmax: number): Float64Array {
   const n = g.length;
   const out = new Float64Array(n);
@@ -122,9 +128,7 @@ function referenceBandLimit(g: ArrayLike<number>, r0: number, h: number, qmax: n
     out[i] = acc;
   }
   if (aligned) {
-    const reach = Math.ceil(terminationMargin(qmax) / h);
-    const iMax = Math.min(n, Math.max(0, reach - k0));
-    for (let i = 0; i < iMax; i++) {
+    for (let i = 0; i < n; i++) {
       let acc = 0;
       for (let j = 0; j < n; j++) {
         acc += kernel[i + j + 2 * k0]! * g[j]!;

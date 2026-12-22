@@ -17,7 +17,7 @@ import type { PowderPattern, PowderPoint } from "@/core/diffraction/types";
 import { ModelDomainError, type CalculateOptions, type LinearRestraint, type ParameterBinding, type ParameterKind, type RefinementParameter } from "@/core/refinement/types";
 import type { RefinementProblem } from "@/core/refinement/engine";
 import { weightsFromSigma, excludedPointMask, applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
-import { resolveTies, tieReferences } from "@/core/refinement/constraints";
+import { resolveTies, tieDependence } from "@/core/refinement/constraints";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { withAtomMove } from "@/core/workflow/atomMove";
 import { generateReflections } from "@/core/diffraction/reflections";
@@ -26,7 +26,7 @@ import { correctionsForPattern } from "@/core/diffraction/corrections";
 import { friedelPairsDiffer, nuclearStructureFactorPartials } from "@/core/diffraction/structureFactor";
 import { braggTheta } from "@/core/crystal/unitCell";
 import { dFromTof, secondLine, secondLineTwoTheta } from "@/core/diffraction/instrument";
-import { synthesizePattern, cagliotiFwhm, lorentzianFwhm, tchPseudoVoigt, fcjSubPeaks, tofLorentzSupport, PEAK_WINDOW_FWHM, type ProfilePeak, type ProfileOptions, type PeakShape } from "@/core/diffraction/profile";
+import { synthesizePattern, cagliotiFwhm, lorentzianFwhm, tchPseudoVoigt, fcjSubPeaks, fcjInAccurateDomain, tofBackToBack, tofLorentzSupport, PEAK_WINDOW_FWHM, type ProfilePeak, type ProfileOptions, type PeakShape } from "@/core/diffraction/profile";
 import { evaluateBackground, type BackgroundType } from "@/core/diffraction/background";
 import { quarticStrainInvariants, stephensStrainFwhmDeg, stephensStrainSigmaTof, isotropicStrainSigmaTof, uniaxialStrainFwhmDeg, type QuarticInvariant } from "@/core/diffraction/anisoStrain";
 import { cos2Psi, uniaxialSizeFwhmDeg } from "@/core/diffraction/anisoSize";
@@ -118,6 +118,40 @@ function tofDataDRange(
   return { dMin: Math.min(dLo, dHi), dMax: Math.max(dLo, dHi) };
 }
 
+/** A width of a TOF peak: the Gaussian variance, the rise, the decay, the Lorentzian FWHM. */
+export type TofWidthName = "σ²" | "α" | "β" | "γ";
+
+/**
+ * The width that defines no peak at some d: not positive, or (`notFinite`)
+ * out of the range the peak function has a finite value in: not a finite
+ * number, or so large that the function overflows. γ is named only then.
+ */
+export interface TofWidthFault {
+  readonly which: TofWidthName;
+  readonly notFinite?: true;
+}
+
+/** σ², α or β that defines no peak: not positive, or not a finite number. */
+const noWidth = (v: number): boolean => !(v > 0) || !Number.isFinite(v);
+
+/** Whether the unit-area TOF peak of an instrument file's profile has a finite value at its centre with these widths. */
+function tofPeakFinite(alpha: number, beta: number, sig2: number, gamma: number, lorentzForm: "gsas" | "fullprof"): boolean {
+  return Number.isFinite(tofBackToBack(0, { alpha, beta, sigma: Math.sqrt(sig2), ...(gamma > 0 ? { gamma, lorentzForm } : {}) }));
+}
+
+/**
+ * Of widths that are finite numbers and give no finite peak: the one whose
+ * value alone keeps the peak from being finite (the first of σ², α, β, γ that,
+ * set to a plain value, gives a finite peak; σ² when no single one does).
+ */
+function tofRangeCulprit(alpha: number, beta: number, sig2: number, gamma: number, lorentzForm: "gsas" | "fullprof"): TofWidthName {
+  if (tofPeakFinite(alpha, beta, 1, gamma, lorentzForm)) return "σ²";
+  if (tofPeakFinite(1, beta, sig2, gamma, lorentzForm)) return "α";
+  if (tofPeakFinite(alpha, 1, sig2, gamma, lorentzForm)) return "β";
+  if (gamma > 0 && tofPeakFinite(alpha, beta, sig2, 0, lorentzForm)) return "γ";
+  return "σ²";
+}
+
 /** The widths of a TOF peak at one d-spacing, when the instrument file gives the profile. */
 export interface TofWidths {
   readonly alpha: number;
@@ -128,8 +162,18 @@ export interface TofWidths {
   readonly gamma: number;
   /** That sum as the terms give it, negative or not. */
   readonly gammaAsGiven: number;
-  /** Which width is not positive here, so that no peak is defined; null when all are. */
-  readonly invalid: "σ²" | "α" | "β" | null;
+  /**
+   * Which width defines no peak here; null when all do. σ², α or β that is
+   * not positive; any of the four that is out of the peak function's range
+   * (`notFinite`; a negative γ counts as none and is no fault).
+   */
+  readonly invalid: TofWidthName | null;
+  /**
+   * The width `invalid` names is out of range: not a finite number (the
+   * file's terms overflow at this d), or so large that the peak function has
+   * no finite value. No peak is defined, as where a width is not positive.
+   */
+  readonly notFinite?: true;
 }
 
 /**
@@ -143,7 +187,12 @@ export interface TofWidths {
  *   γ = X·d + Y·d² + Z  +  10⁻⁶·difC·d·M  +  10⁻⁴·difC·d²/S
  *
  * Nothing is floored. Where σ², α or β is not positive there is no peak, and
- * `invalid` names the first that fails. A negative γ counts as zero: GSAS-II
+ * `invalid` names the first that fails. Widths the peak function has no
+ * finite value for (σ², α, β or γ not a finite number, where the file's terms
+ * overflow at this d; or finite and too large to evaluate) give no peak
+ * either: `invalid` names the width and `notFinite` says so. Positive, finite
+ * widths are checked by evaluating the peak at its centre, which changes no
+ * number of a peak that is drawn. A negative γ counts as zero: GSAS-II
  * takes γ below 10⁻⁵ µs as 10⁻⁵ µs; FullProf's manual does not say what it
  * does, and zero is taken here until a FullProf run shows otherwise (the
  * Instrument card says where it happens: tofNegativeLorentzian).
@@ -165,8 +214,13 @@ export function tofWidthsAt(applied: AppliedModel, d: number): TofWidths {
   if (file.sampleSize !== undefined && file.sampleSize > 0) gamma += (1e-4 * cal.difC * d2) / file.sampleSize;
   const gammaAsGiven = gamma;
   if (!(gamma > 0)) gamma = 0;
-  const invalid = !(sig2 > 0) ? "σ²" : !(alpha > 0) ? "α" : !(beta > 0) ? "β" : null;
-  return { alpha, beta, sig2, gamma, gammaAsGiven, invalid };
+  let invalid: TofWidthName | null = noWidth(sig2) ? "σ²" : noWidth(alpha) ? "α" : noWidth(beta) ? "β" : !Number.isFinite(gammaAsGiven) ? "γ" : null;
+  let notFinite = invalid !== null && !Number.isFinite(invalid === "σ²" ? sig2 : invalid === "α" ? alpha : invalid === "β" ? beta : gammaAsGiven);
+  if (invalid === null && !tofPeakFinite(alpha, beta, sig2, gamma, file.lorentzForm)) {
+    invalid = tofRangeCulprit(alpha, beta, sig2, gamma, file.lorentzForm);
+    notFinite = true;
+  }
+  return { alpha, beta, sig2, gamma, gammaAsGiven, invalid, ...(notFinite ? { notFinite: true as const } : {}) };
 }
 
 /** The d-range (Å) the pattern's points cover, with the applied calibration on TOF. */
@@ -184,15 +238,18 @@ function tofWidthGrid(pattern: PowderPattern, applied: AppliedModel, n = 512): n
 
 /** A stretch of the data's d-range where an instrument file's profile gives no peak. */
 export interface TofWidthProblem {
-  /** The width that is not positive there. */
-  readonly which: "σ²" | "α" | "β";
+  /** The width that is not positive there, or out of range. */
+  readonly which: TofWidthName;
+  /** It is out of the peak function's range there (TofWidths.notFinite). */
+  readonly notFinite?: true;
   readonly dMin: number;
   readonly dMax: number;
 }
 
 /**
  * Where, over the d-range of the loaded data, an instrument file's profile
- * gives σ² ≤ 0, α ≤ 0 or β ≤ 0 (no peak is defined there, and none is drawn).
+ * gives σ² ≤ 0, α ≤ 0 or β ≤ 0, or a width out of the peak function's range
+ * (no peak is defined there, and none is drawn).
  * Empty when the file's widths are valid everywhere in the data, when the
  * profile is not an instrument file's, and off time of flight.
  */
@@ -200,16 +257,19 @@ export function tofWidthProblems(pattern: PowderPattern, applied: AppliedModel):
   if (pattern.xUnit !== "tof" || !applied.tof || !applied.tofFile) return [];
   const grid = tofWidthGrid(pattern, applied);
   const out: TofWidthProblem[] = [];
-  let open: { which: "σ²" | "α" | "β"; from: number; to: number } | null = null;
+  let open: { which: TofWidthName; notFinite: boolean; from: number; to: number } | null = null;
+  const close = (o: NonNullable<typeof open>): TofWidthProblem => ({ which: o.which, ...(o.notFinite ? { notFinite: true as const } : {}), dMin: o.from, dMax: o.to });
   for (const d of grid) {
-    const which = tofWidthsAt(applied, d).invalid;
-    if (open && which !== open.which) {
-      out.push({ which: open.which, dMin: open.from, dMax: open.to });
+    const w = tofWidthsAt(applied, d);
+    const which = w.invalid;
+    const notFinite = w.notFinite === true;
+    if (open && (which !== open.which || notFinite !== open.notFinite)) {
+      out.push(close(open));
       open = null;
     }
-    if (which) open = { which, from: open ? open.from : d, to: d };
+    if (which) open = { which, notFinite, from: open ? open.from : d, to: d };
   }
-  if (open) out.push({ which: open.which, dMin: open.from, dMax: open.to });
+  if (open) out.push(close(open));
   return out;
 }
 
@@ -228,10 +288,10 @@ export function tofNegativeLorentzian(pattern: PowderPattern, applied: AppliedMo
 }
 
 /** The reflections of the applied model that an instrument file's profile gives no peak for, in the data's range. */
-export function tofReflectionsLeftOut(pattern: PowderPattern, applied: AppliedModel): { h: number; k: number; l: number; d: number; which: "σ²" | "α" | "β" }[] {
+export function tofReflectionsLeftOut(pattern: PowderPattern, applied: AppliedModel): { h: number; k: number; l: number; d: number; which: TofWidthName }[] {
   if (pattern.xUnit !== "tof" || !applied.tof || !applied.tofFile) return [];
   const { dMin, dMax } = dataDRange(pattern, applied);
-  const out: { h: number; k: number; l: number; d: number; which: "σ²" | "α" | "β" }[] = [];
+  const out: { h: number; k: number; l: number; d: number; which: TofWidthName }[] = [];
   for (const r of generateReflections(applied.model.cell, applied.model.spaceGroup, dMin, dMax)) {
     const which = tofWidthsAt(applied, r.d).invalid;
     if (which) out.push({ h: r.h, k: r.k, l: r.l, d: r.d, which });
@@ -276,8 +336,8 @@ export function createTofWidthGuard(
     if (!applied.tof) return;
     for (let i = 0; i < grid.length; i++) {
       if (!validAtStart[i]) continue;
-      const which = tofWidthInvalidAt(applied, grid[i]!);
-      if (which) throw new ModelDomainError(`the TOF profile gives ${which} ≤ 0 at d = ${grid[i]!.toFixed(3)} Å, inside the data's range`);
+      const fault = tofWidthFaultAt(applied, grid[i]!);
+      if (fault) throw new ModelDomainError(`the TOF profile gives ${fault.notFinite ? `no finite peak (${fault.which} out of range)` : `${fault.which} ≤ 0`} at d = ${grid[i]!.toFixed(3)} Å, inside the data's range`);
     }
   };
 }
@@ -374,8 +434,10 @@ export interface ReflectionRange {
   readonly dMin: number;
   readonly dMax: number;
   readonly stop: ShortDStop;
-  /** With stop "profile": the width that is not positive just below dMin. */
-  readonly which?: "σ²" | "α" | "β";
+  /** With stop "profile": the width that is not positive just below dMin, or out of range there. */
+  readonly which?: TofWidthName;
+  /** With stop "profile": that width is out of the peak function's range just below dMin (TofWidths.notFinite). */
+  readonly notFinite?: true;
   /** The d (Å) of the fit window's short-d edge: the data's own end when the window is the whole pattern. */
   readonly windowD: number;
   /**
@@ -464,11 +526,20 @@ function supportAt(pattern: PowderPattern, applied: AppliedModel, d: number): { 
  * An instrument file's profile: tofWidthsAt. The page's own refinable profile
  * (no file): the same widths before the 10⁻⁶ floor buildTofPeaks applies, a
  * rise or decay checked only when the model has terms for it, σ² only when it
- * is negative (zero is the limit of a pure exponential pair).
+ * is negative (zero is the limit of a pure exponential pair). A width that is
+ * out of range is no width either (tofWidthFaultAt says which case).
  */
-export function tofWidthInvalidAt(applied: AppliedModel, d: number): "σ²" | "α" | "β" | null {
+export function tofWidthInvalidAt(applied: AppliedModel, d: number): TofWidthName | null {
+  return tofWidthFaultAt(applied, d)?.which ?? null;
+}
+
+/** tofWidthInvalidAt, with whether the width is out of range (rather than not positive). */
+export function tofWidthFaultAt(applied: AppliedModel, d: number): TofWidthFault | null {
   if (!applied.tof) return null;
-  if (applied.tofFile) return tofWidthsAt(applied, d).invalid;
+  if (applied.tofFile) {
+    const w = tofWidthsAt(applied, d);
+    return w.invalid ? { which: w.invalid, ...(w.notFinite ? { notFinite: true as const } : {}) } : null;
+  }
   const tp = applied.tofProfile;
   if (!tp) return null;
   const d2 = d * d;
@@ -479,9 +550,12 @@ export function tofWidthInvalidAt(applied: AppliedModel, d: number): "σ²" | "�
   }
   const alphaGiven = tp.alpha0 !== 0 || tp.alpha1 !== 0;
   const betaGiven = tp.beta0 !== 0 || tp.beta1 !== 0 || tp.betaQ !== 0;
-  if (sig2 < 0) return "σ²";
-  if (alphaGiven && !(tp.alpha0 + tp.alpha1 / d > 0)) return "α";
-  if (betaGiven && !(tp.beta0 + tp.beta1 / (d2 * d2) + tp.betaQ / d2 > 0)) return "β";
+  const fault = (which: TofWidthName, v: number): TofWidthFault => ({ which, ...(Number.isFinite(v) ? {} : { notFinite: true as const }) });
+  if (sig2 < 0 || !Number.isFinite(sig2)) return fault("σ²", sig2);
+  const alpha = tp.alpha0 + tp.alpha1 / d;
+  if (alphaGiven && noWidth(alpha)) return fault("α", alpha);
+  const beta = tp.beta0 + tp.beta1 / (d2 * d2) + tp.betaQ / d2;
+  if (betaGiven && noWidth(beta)) return fault("β", beta);
   return null;
 }
 
@@ -492,35 +566,35 @@ export function tofWidthInvalidAt(applied: AppliedModel, d: number): "σ²" | "�
  * invalid widths that does not reach dLo is not this function's business
  * (buildTofFilePeaks leaves those reflections out; tofWidthProblems names them).
  */
-function profileValidFrom(applied: AppliedModel, dLo: number, dHi: number): { d: number; which: "σ²" | "α" | "β" } | null {
-  let which = tofWidthInvalidAt(applied, dLo);
-  if (!which || !(dHi > dLo)) return null;
+function profileValidFrom(applied: AppliedModel, dLo: number, dHi: number): ({ d: number } & TofWidthFault) | null {
+  let fault = tofWidthFaultAt(applied, dLo);
+  if (!fault || !(dHi > dLo)) return null;
   const n = 512;
   const step = Math.log(dHi / dLo) / (n - 1);
   let bad = dLo;
   let good = NaN;
   for (let i = 1; i < n; i++) {
     const d = dLo * Math.exp(i * step);
-    const w = tofWidthInvalidAt(applied, d);
+    const w = tofWidthFaultAt(applied, d);
     if (!w) {
       good = d;
       break;
     }
     bad = d;
-    which = w;
+    fault = w;
   }
-  if (Number.isNaN(good)) return { d: dHi, which };
+  if (Number.isNaN(good)) return { d: dHi, ...fault };
   for (let i = 0; i < 60 && good - bad > 1e-9 * good; i++) {
     const mid = 0.5 * (bad + good);
-    const w = tofWidthInvalidAt(applied, mid);
+    const w = tofWidthFaultAt(applied, mid);
     if (w) {
       bad = mid;
-      which = w;
+      fault = w;
     } else {
       good = mid;
     }
   }
-  return { d: good, which };
+  return { d: good, ...fault };
 }
 
 /**
@@ -678,7 +752,7 @@ function tofReflectionRange(pattern: PowderPattern, applied: AppliedModel, windo
   const valid = profileValidFrom(applied, dList, data.dMax);
   if (valid) {
     const from = snapUp(valid.d);
-    return { dMin: from, dMax: data.dMax, stop: "profile", which: valid.which, windowD, fittedFrom: from };
+    return { dMin: from, dMax: data.dMax, stop: "profile", which: valid.which, windowD, fittedFrom: from, ...(valid.notFinite ? { notFinite: true as const } : {}) };
   }
   // The limit ends the list (TofListStart.end "limit"): said on the page (app/shortD.ts), no number follows it.
   return { dMin: dList, dMax: data.dMax, stop: "window", windowD, ...(start.end === "limit" ? { capped: true as const } : {}) };
@@ -860,6 +934,60 @@ export function placePeaks(
 ): ProfilePeak[] {
   const isTof = pattern.xUnit === "tof" && applied.tof !== undefined;
   if (isTof) return buildTofPeaks(intensities, applied);
+  // Finger–Cox–Jephcoat axial-divergence asymmetry: each peak is expanded into a
+  // set of shifted sub-peaks with a low-angle tail (2θ patterns only).
+  const useFcj = applied.axial !== undefined && pattern.xUnit === "twoTheta";
+  const peaks: ProfilePeak[] = [];
+  forEachLine(pattern, applied, intensities, (center, intensity, fwhm, eta, second) => {
+    if (useFcj) {
+      for (const sub of fcjSubPeaks(center, applied.axial!, fwhm)) peaks.push(profilePeak(sub.center, intensity * sub.weight, fwhm, eta, second));
+    } else {
+      peaks.push(profilePeak(center, intensity, fwhm, eta, second));
+    }
+  });
+  return peaks;
+}
+
+/**
+ * How many of `lines` (reflections by their d, with h k l where the width
+ * depends on them) are drawn with the axial asymmetry on and lie outside
+ * the domain its accuracy is stated for (profile.ts fcjInAccurateDomain:
+ * 2θ < 90°, R ≤ 256 Γ, S/L and H/L ≤ 0.2, tan 2θ ≥ S/L + H/L), each line at
+ * the centre and width placePeaks draws it with. A line at 2θ ≥ 90°, where
+ * no tail is drawn, is outside. Counted: the lines inside the data and
+ * inside `window` when one is given; a reflection once (by its Kα₁ line, and
+ * once however many sub-families a uniaxial width splits it into). 0 with
+ * the asymmetry off, or on another axis than 2θ.
+ */
+export function asymmetryOutsideDomain(
+  pattern: PowderPattern,
+  applied: AppliedModel,
+  lines: readonly { d: number; h?: number; k?: number; l?: number }[],
+  window?: FitRange,
+): number {
+  if (applied.axial === undefined || pattern.xUnit !== "twoTheta" || pattern.points.length === 0) return 0;
+  const data = minMax(pattern.points.map((p) => p.x));
+  const lo = Math.max(data.min, window?.min ?? -Infinity);
+  const hi = Math.min(data.max, window?.max ?? Infinity);
+  const outside = new Set<number>();
+  forEachLine(pattern, applied, lines.map((l) => ({ ...l, intensity: 1 })), (center, _intensity, fwhm, _eta, second, index) => {
+    if (second || center < lo || center > hi) return;
+    if (!fcjInAccurateDomain(center, applied.axial!, fwhm)) outside.add(index);
+  });
+  return outside.size;
+}
+
+/**
+ * placePeaks on a 2θ, Q or d axis, before any asymmetry: `emit` once for each
+ * line drawn, with its centre, intensity, FWHM and η, whether it is the Kα₂
+ * line, and the index in `intensities` of the reflection it belongs to.
+ */
+function forEachLine(
+  pattern: PowderPattern,
+  applied: AppliedModel,
+  intensities: readonly { d: number; intensity: number; h?: number; k?: number; l?: number }[],
+  emit: (center: number, intensity: number, fwhm: number, eta: number | undefined, second: boolean, index: number) => void,
+): void {
   const constWidth = Math.max(applied.peakWidth, 1e-4);
   // Angle-dependent Caglioti width only makes sense on a 2θ abscissa (the form
   // is defined in 2θ). GSAS-II gives U,V,W in centidegrees², so the FWHM comes
@@ -869,9 +997,6 @@ export function placePeaks(
   // X,Y, also centidegrees) combined with the Gaussian per peak into a per-peak
   // FWHM and η. This is the peak-shape model real synchrotron/CW data needs.
   const useTch = applied.lorentzian !== undefined && pattern.xUnit === "twoTheta";
-  // Finger–Cox–Jephcoat axial-divergence asymmetry: each peak is expanded into a
-  // set of shifted sub-peaks with a low-angle tail (2θ patterns only).
-  const useFcj = applied.axial !== undefined && pattern.xUnit === "twoTheta";
   // Sample-geometry + intensity corrections (displacement, transparency,
   // absorption, roughness) come from the registry: position shifts accumulate,
   // intensity factors multiply — in registry order, identity values are exact
@@ -909,15 +1034,9 @@ export function placePeaks(
     }
     return x + applied.zeroShift;
   };
-  const peaks: ProfilePeak[] = [];
-  const emit = (center: number, intensity: number, fwhm: number, eta: number | undefined, second: boolean): void => {
-    if (useFcj) {
-      for (const sub of fcjSubPeaks(center, applied.axial!)) peaks.push(profilePeak(sub.center, intensity * sub.weight, fwhm, eta, second));
-    } else {
-      peaks.push(profilePeak(center, intensity, fwhm, eta, second));
-    }
-  };
+  let index = -1;
   for (const p of intensities) {
+    index++;
     const bragg = dToX(pattern, p.d);
     if (Number.isNaN(bragg)) continue;
     const center = shifted(bragg);
@@ -957,13 +1076,13 @@ export function placePeaks(
         fwhm = Math.max(gaussianFwhm, 1e-4);
       }
       const part = share === 1 ? intensity : intensity * share;
-      emit(center, part, fwhm, eta, false);
+      emit(center, part, fwhm, eta, false, index);
       // Kα₂ with Kα₁'s width, shape and corrections, as GSAS-II draws it: over
       // the ≤ 0.5° that separates the lines, the widths differ by far less than
       // they are known.
       if (line2) {
         const bragg2 = secondLineTwoTheta(bragg, line2.lambdaRatio);
-        if (!Number.isNaN(bragg2)) emit(shifted(bragg2), part * line2.ratio, fwhm, eta, true);
+        if (!Number.isNaN(bragg2)) emit(shifted(bragg2), part * line2.ratio, fwhm, eta, true, index);
       }
     };
     const subFamilies = hasHkl && (useUniaxial || useUniaxialStrain)
@@ -972,7 +1091,6 @@ export function placePeaks(
     if (subFamilies) for (const sub of subFamilies) place(sub.h, sub.k, sub.l, sub.share);
     else place(p.h, p.k, p.l, 1);
   }
-  return peaks;
 }
 
 /**
@@ -1263,10 +1381,10 @@ function occupancyAndBIsoColumns(
     };
     // Decide which columns are analytic before touching structure factors,
     // so a request with no occupancy/B_iso free skips the whole pass.
-    // A parameter another one follows (a tie "= p") moves the follower's
-    // sites too, which its own bindings do not name: finite differences,
+    // A parameter another one follows (a tie "= p"), directly or through
+    // other tied rows, moves the follower's sites too, which its own bindings do not name: finite differences,
     // which see the tie through calculate().
-    const followed = new Set(parameters.flatMap((q) => (q.expression ? tieReferences(q.expression) : [])));
+    const { followers: followed } = tieDependence(parameters);
     const kindOf = (p: RefinementParameter): "occupancy" | "bIso" | null => {
       if (followed.has(p.id)) return null;
       const bs = bindings.filter((b) => b.parameterId === p.id);

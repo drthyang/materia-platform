@@ -33,7 +33,7 @@ resolution and statistics"), and the oddity that its bank 1 states `2-theta`
 uses neither field; the bank's difC agrees with the data's). Only this file is
 shipped: no GSAS-II project, no data, no FullProf or Jana set.
 
-### The data's instrument, from the file's own header (`src/parsers/instrumentRegistry.ts`)
+### The data's instrument, from the file's own header (`src/core/diffraction/instrumentRegistry.ts`)
 
 `instrumentOfDataHeader(text)`. The rule: among the file's leading lines (up
 to the first `BANK` record or the first line that starts with a number, and at

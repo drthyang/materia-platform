@@ -225,6 +225,54 @@ describe("GSAS-II bundle: constant-wavelength sample terms are written off", () 
     ["two phases", () => refinementBundle("gsas2", structure, powder, { params: xy, bindings: xyBindings, phases: [second] }), "phase, phase2"],
     ["three phases", () => refinementBundle("gsas2", structure, powder, { params: [], bindings: [], phases: [second, third] }), "phase, phase2, phase3"],
   ];
+  describe("SH/L in the .instprm: the fit's own S/L + H/L, with no floor", () => {
+    const asym = (sl: number, hl: number): { params: RefinementParameter[]; bindings: ParameterBinding[] } => ({
+      params: [...xy,
+        { id: "asymSL", label: "S/L", kind: "asymSL", value: sl, initialValue: sl, fixed: true },
+        { id: "asymHL", label: "H/L", kind: "asymHL", value: hl, initialValue: hl, fixed: true }],
+      bindings: [...xyBindings, { parameterId: "asymSL", kind: "asymSL", targetId: "p" }, { parameterId: "asymHL", kind: "asymHL", targetId: "p" }],
+    });
+    /** SH/L in the bundle's own .instprm (not the user's original, which ships beside a patched one). */
+    const shl = (e: ReturnType<typeof gsas2Bundle>): string | undefined =>
+      /^SH\/L:(.*)$/m.exec(e.find((x) => x.name.endsWith(".instprm") && x.name !== "hb2a.instprm" && !x.name.startsWith("original_"))!.data as string)?.[1];
+    const FLOOR = "GSAS-II calculates the pattern with max(SH/L, 0.002)";
+
+    it("writes S/L + H/L as it is, below 0.002 too, and says that GSAS-II floors it on its side", () => {
+      const small = refinementBundle("gsas2", structure, powder, asym(0.0004, 0.0004));
+      expect(Number(shl(small))).toBeCloseTo(0.0008, 12);
+      expect(file(small, "README.txt")).toContain(FLOOR);
+      // The user's file, patched: the same.
+      const patched = refinementBundle("gsas2", structure, powder, { ...asym(0.0004, 0.0004), rawInstrument: cwInstprm });
+      expect(Number(shl(patched))).toBeCloseTo(0.0008, 12);
+      // At 0.002 or more the two programs agree: no note.
+      const large = refinementBundle("gsas2", structure, powder, asym(0.01, 0.01));
+      expect(Number(shl(large))).toBeCloseTo(0.02, 12);
+      expect(file(large, "README.txt")).not.toContain(FLOOR);
+    });
+
+    it("writes 0 when the fit has no asymmetry, with the same note", () => {
+      const off = refinementBundle("gsas2", structure, powder, { params: xy, bindings: xyBindings });
+      expect(shl(off)).toBe("0");
+      expect(file(off, "README.txt")).toContain(FLOOR);
+      expect(file(off, "README.txt")).toContain("no axial asymmetry in the fit");
+      // The user's file had SH/L 0.002; the fit drew none.
+      expect(shl(refinementBundle("gsas2", structure, powder, { params: xy, bindings: xyBindings, rawInstrument: cwInstprm }))).toBe("0");
+      // A bundle with no fit at all: generated with 0, and the note.
+      const plain = gsas2Bundle(structure, powder);
+      expect(shl(plain)).toBe("0");
+      expect(file(plain, "README.txt")).toContain(FLOOR);
+      // The user's file sent verbatim keeps what it says.
+      expect(file(gsas2Bundle(structure, powder, { rawInstrument: cwInstprm }), "hb2a.instprm")).toContain("SH/L:0.002");
+    });
+
+    it("says when S/L and H/L differ: GSAS-II has their sum only", () => {
+      const e = refinementBundle("gsas2", structure, powder, asym(0.02, 0.005));
+      expect(Number(shl(e))).toBeCloseTo(0.025, 12);
+      expect(file(e, "README.txt")).toContain("S/L 0.02 and H/L 0.005 are written as SH/L = 0.025: GSAS-II has their sum only and takes the two as equal");
+      expect(file(refinementBundle("gsas2", structure, powder, asym(0.01, 0.01)), "README.txt")).not.toContain("takes the two as equal");
+    });
+  });
+
   for (const [what, make, phaseVars] of cwBundles) {
     it(`${what}: Mustrain 0, LGmix 1, Size GSAS2_NO_SIZE on every phase`, () => {
       const e = make();

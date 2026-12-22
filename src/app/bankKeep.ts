@@ -18,7 +18,9 @@
  * instrument's default background type and count, nothing from the bank
  * left; the scale estimated from its counts). A stored entry is used only
  * on the phases it was stored on; otherwise the bank starts as on a first
- * visit.
+ * visit. A new structure (Load CIF, Replace CIF) drops every bank's entry
+ * (powderPage.withStructure): every user's file is the phase "loaded", so
+ * the ids alone cannot tell the new model from the old.
  *
  * A data file can carry a fit window per bank (`rawData.bankWindows`, saved
  * with the file in a project): a switch to a bank with one sets the page's
@@ -143,8 +145,10 @@ export function withRefinementKept(before: PowderPage, after: PowderPage, own: B
   const previous = [...b.powderParams.filter((p) => !followsInstrument(p) && !ownPerBank(p)), ...bankRows];
   const rows = keptRows(spec.params, previous)
     .map((p) => (starting.has(p.id) && !followsInstrument(p) && !ownPerBank(p) ? { ...p, initialValue: starting.get(p.id)! } : p));
+  // The corrections are `before`'s, off included: a's own (the asymmetry its instrument load starts with) go.
+  const { corrections: _loaded, ...aRest } = a;
   return changed(after, {
-    ...a,
+    ...aRest,
     extraPhases: b.extraPhases,
     backgroundTerms: bank.backgroundTerms,
     siteTies: b.siteTies,

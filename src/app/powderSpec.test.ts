@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import { exampleStructure } from "@/examples/mn3ga";
 import { buildSyntheticPowder } from "@/examples/synthetic";
-import { buildPowderSpec } from "@/app/powderSpec";
+import { buildPowderSpec, loadedCorrections } from "@/app/powderSpec";
 import { parameterUnit } from "@/core/export/report";
 import { parseInstrumentParameters } from "@/parsers/instrument";
 import { SINGLE_BANK_INSTPRM } from "@/testSupport/instprmFixtures";
@@ -41,8 +41,15 @@ describe("buildPowderSpec", () => {
     const { asymmetry: _drop, ...bare } = inst;
     const seeded = buildPowderSpec(structure, pattern, bare, true, 4, {}, "isotropic", { asymmetry: true });
     expect(seeded.params.find((p) => p.kind === "asymSL")?.value).toBeCloseTo(0.01, 6);
-    // Off by default: the file's asymmetry waits until it is switched on.
+    // The spec builder switches nothing on by itself: a load does, when the file gives S/L and H/L (loadedCorrections),
+    // so a saved project with the asymmetry off stays off when its rows are built again.
     expect(buildPowderSpec(structure, pattern, inst).params.some((p) => p.kind === "asymSL")).toBe(false);
+    expect(loadedCorrections(inst, pattern)).toEqual({ asymmetry: true });
+    expect(buildPowderSpec(structure, pattern, inst, true, 4, {}, "isotropic", loadedCorrections(inst, pattern)).params.find((p) => p.kind === "asymSL")?.value).toBe(0.0011);
+    expect(loadedCorrections(bare, pattern)).toBeUndefined();
+    // No floor and no minimum: a file's values are used as they are; 0 and 0 is no asymmetry, so nothing is switched on.
+    expect(loadedCorrections({ ...inst, asymmetry: { sl: 0.0001, hl: 0.0001 } }, pattern)).toEqual({ asymmetry: true });
+    expect(loadedCorrections({ ...inst, asymmetry: { sl: 0, hl: 0 } }, pattern)).toBeUndefined();
   });
 
   it("holds instrument / profile parameters fixed on load", () => {
@@ -148,7 +155,7 @@ describe("the rows the report's units are read from (core/export/report.ts param
   });
 });
 
-describe("staged powder refinement through the worker runner (the MCP `staged` path)", () => {
+describe("staged powder refinement through the worker runner", () => {
   it("converges on the synthetic example via the serializable stage plan", () => {
     const spec = buildPowderSpec(structure, pattern, { kind: "constantWavelength", wavelength: 1.54 });
     // The stage plan unlocks kind-groups in order; send every row but occupancy as unlockable.

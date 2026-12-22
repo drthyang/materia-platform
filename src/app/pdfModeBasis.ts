@@ -29,6 +29,8 @@
  * structure the gauge bug did not touch) is returned as it is.
  */
 
+import { withoutCrossBatchFit } from "@/app/reopenMergedFit";
+import { readOtherwiseText, withoutSatelliteFit } from "@/app/reopenSatelliteFit";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfWorkspace, Workspace } from "@/core/project/types";
 import { ProjectFileError } from "@/core/project/validate";
@@ -188,9 +190,18 @@ function atomicReopen(structure: StructureModel, ws: PdfWorkspace, saved: readon
 /**
  * A file's workspace as the app reopens it (a project, an autosave, a history
  * step): a PDF workspace on an earlier own-mode basis converted, with the note
- * to show; throws ProjectFileError, with the plain reason, when it is refused.
+ * to show; a single-crystal one without a fit of equivalents merged across
+ * batches, or of indices cut to whole numbers, with its note; throws
+ * ProjectFileError, with the plain reason, when it is refused.
  */
 export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace): { readonly workspace: Workspace; readonly note: string | null } {
+  if (ws.technique === "singleCrystal") {
+    const merged = withoutCrossBatchFit(structures, ws);
+    const satellites = withoutSatelliteFit(structures, merged.workspace);
+    // A fit merged across batches by an earlier version took the satellites in too: said beside it.
+    const read = merged.note ? readOtherwiseText(structures, ws) : null;
+    return { workspace: satellites.workspace, note: merged.note ? (read ? `${merged.note} ${read}` : merged.note) : satellites.note };
+  }
   if (ws.technique !== "pdf") return { workspace: ws, note: null };
   const r = reopenOwnModeBasis(structures, ws);
   if (r.kind === "refused") throw new ProjectFileError(r.message);

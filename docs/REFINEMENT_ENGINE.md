@@ -157,8 +157,11 @@ evaluator that splits every evaluation across its workers (the browser pool and
 MCP's, on a single-phase PDF problem, below) computes them itself: the core then yields an
 analytic request instead (`refineCore`'s remote mode) and receives the same
 columns. All of these remain gated behind `analyticDerivatives`, which the worker
-runners and the MCP server now set. An analytic-vs-FD
-agreement test gates every kind.
+runners and the MCP server now set, except in MCP's `refine_powder`: it holds
+the option off, so that a fit gives the same bits on the worker pool, which has
+no closed-form powder columns, and on a machine too small for one
+([`refinePowderJacobian.test.ts`](../src/mcp/refinePowderJacobian.test.ts)). An
+analytic-vs-FD agreement test gates every kind.
 
 The powder builder supplies occupancy and isotropic B columns when the problem
 has no restraints

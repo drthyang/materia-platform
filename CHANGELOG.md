@@ -10,6 +10,85 @@ release fixes bugs.
 ### Added
 
 - **A warning when a refinement cycle moves an atom far.** After each accepted cycle the largest displacement of any atom is read (Cartesian, lattice translations removed, in the cell after the cycle; positions, mode amplitudes and riding groups all count). A cycle over 0.5 Å puts one line on the page's Result, in the Agent's refine output, in assess_refinement and in the reports: the atom, its displacement, the cycle. No step, status or number of a fit changes (THY-128).
+- **Classic GSAS `.prm` time-of-flight files read as GSAS-II reads them.**
+  Every bank, chosen as an `.instprm`'s; the profile of functions 1, 3, 4 and 5
+  held and evaluated with GSAS-II's function; the bank's 2θ and flight path;
+  the coefficients GSAS-II does not take, function 2 (Ikeda–Carpenter) under
+  a `PRCF1` header among them, named as read and not used. The file is read
+  as GSAS-II's scripting reader (`load_iprms`, v5.11.0) reads it, on purpose
+  also where that is unusual: a line with a `#` anywhere in it is skipped
+  whole; a file with no final newline loses the last character of its last
+  line (a Zero of 2.917 there is read as 2.91, as GSAS-II reads it: end the
+  file with a newline); and function 2 under the older `PRCF` header gives
+  the three terms GSAS-II takes (alpha and sig-1 from alp-1, beta-1 as
+  1/switch), with GSAS-II's own warning that they are not valid profile
+  coefficients on the Instrument card, in `get_state`, the report and
+  `parse_instrument`. A record that is incomplete or holds a
+  value that is not a plain number (a Fortran D exponent such as `1D+0` among
+  them) is named with its bank and never completed with zeros: a bank whose
+  ICONS record gives no difC, difA and Zero is not read ("Bank 2 not read: …"
+  on the Instrument card; the file's other banks are), and a profile set that
+  stops short of a term leaves the bank its calibration alone, with the page's
+  own profile ("Bank 1 profile not read: …"). `parse_instrument` and
+  `get_state` say the same. Data on a bank the file has and could not read
+  hold every fit until you load a corrected file or start from another bank's
+  parameters; no bank is taken for it by its difC. A project whose saved
+  instrument values came from a record that is now refused reopens unchanged,
+  says so ("Refine is off: <file> is not read as this project saved it."), and
+  holds every fit and the GSAS-II and FullProf bundles until the instrument
+  file is loaded again.
+
+- **Validation arm E: the method's placeholder.** A research setting, off in
+  the app, that runs the Agent exactly as arm B with the user's written method
+  replaced by a neutral placeholder (`methodText: "placeholder"` on the chat and
+  executor; arm `"E"` in the validation's runner, `armModel` in `run.ts`).
+  `read_skill` on a method answers with the placeholder, and the stages go by
+  number in `get_state`, the symmetry review's gate, a refinement's order note
+  and the report; the read step, the stages, the tools, the guardrails, the
+  approvals and the run policy stay B's. Tests hold B and E to the same answers
+  on the same saved state and find no method text in a scripted E session.
+  Arm B's model-visible text is unchanged; `model-text.arm-e.md` holds what E
+  reads in its place (docs/VALIDATION.md, "Arm E").
+
+- **The shared prompts' neutral form, for the matched comparison.** A second
+  research setting, off in the app (`neutralPrompts`; for arms B and E alike,
+  `MATERIA_VALIDATION_PROMPTS=neutral` in the runner), that takes the advice
+  the written method also gives out of the prompts both arms read: seven
+  system-prompt lines, four skill-index entries and eighteen tool descriptions,
+  each replaced by a neutral form (`neutralPrompts.ts`,
+  `model-text.neutral.md`). The checks, the mode lines and the shipped app
+  are unchanged; a run under it is recorded and filed as such.
+
+- **The two-phase correlation length refined jointly (PDF, MCP).**
+  `fit_two_phase_correlation_length` takes a separate local structure
+  (`localStructure`, e.g. a subgroup CIF refined over the local box) in
+  place of one box's values, and with `joint: true` it refines the average
+  model's free rows together with ξ and a: G = G_avg(p) + a·γ(r)·(G_loc −
+  G_avg(p)). Today's two-step reading is unchanged and comes first; the joint
+  fit starts from it. On G(r) of known ξ = 10 Å, two-step reads 6.17 Å and the
+  joint fit 10.00 Å with a split-site average beside a P4mm local structure
+  whose rows refine too (`localRows: "free"`, the default), 9.42 Å with them
+  held (`"hold"`); with one set of rows for both, held, 4.84 → 7.21 Å
+  (`docs/reports/2026-12-12-xi-joint-fit.md`). The result's `forms` gives Δχ²
+  between the two forms fitted (sphere − exp) under the caution that ξ
+  assumes a crossover form and is not a domain or twin size. The in-app
+  Agent follows.
+
+- **The joint ξ fit and a separate local structure on the PDF page.** In the
+  Boxcar view's **Correlation length**, **Local model** offers **Local
+  structure…** beside the scan's boxes: load a CIF (one History step), then
+  **Fit local structure** refines its scale, cell, positions and ADPs over the
+  lowest box, with the fit's instrument rows held. **Refine jointly** runs the
+  joint fit for both forms in the worker, with a visible **free / hold**
+  choice for the local rows (default free). The joint ξ and d show beside the
+  two-step values with their ±esd interval, and fade once the page moves on.
+  The joint fit never changes the page's rows. Where ξ shows, the view and the
+  report say that it assumes a crossover form and is not a domain or twin
+  size, with Δχ² between the two forms (sphere − exp). The report adds the
+  joint row and names the local structure; projects save the local structure,
+  the choice of it (`xiLocalSource`) and the joint result as optional fields,
+  so earlier builds still open the file and only lose the local choice.
+
 - **Apply all on the ⚠ B at its lower bound notice.** With two or more B's
   on their bound, one button in the notice's head applies each one's first
   option: the one marked preferred, otherwise option 1 (on GaTa₄Se₈, B(Ga1)
@@ -120,6 +199,143 @@ release fixes bugs.
 
 ### Changed
 
+- **The MCP tool `refine_powder` no longer offers `staged`.** The option was
+  accepted and did nothing but turn the worker pool off: a call with
+  `staged: true` ran the same single fit as one without it, and did not say
+  so. A caller that still sends it gets that fit, with no error, now on the
+  pool where there is one. To refine in stages, choose what is `free` in each
+  call. `refine_pdf`, `refine_mpdf` and `refine_magnetic_powder` keep their
+  `staged`.
+
+- **The MCP tool `refine_powder` gives the same numbers, bit for bit, with and
+  without its worker pool.** Without one (fewer than 3 processor cores) a
+  single-phase fit with B or an occupancy free took those derivatives from
+  their formula, and with one by finite differences. Both now use finite
+  differences. With the pool, results do not change, except for a call that
+  still sends `staged: true` (above): it now runs on the pool, so its last
+  digits can move. Without the pool the last digits move, far below an esd for
+  a fit that converged and is well posed; a fit stopped on its cycle limit, or
+  a degenerate one, can move more. Such a fit also takes longer there: up to
+  about 30 % with the cell and the background free too, and 1.5 to 3.5 times
+  as long with only B and occupancies free.
+
+- **A newly loaded instrument file with S/L and H/L now refines with the
+  axial asymmetry on (THY-88).** When the instrument file gives S/L and H/L
+  (GSAS-II's SH/L, or a GSAS type-3 or type-4 profile), the powder page
+  starts with the **asymmetry** box ticked and the peaks drawn with the
+  file's values, their rows held. Before, the asymmetry stayed off until you
+  ticked it, so the same files now give slightly different calculated
+  patterns and fit results. On the Mn₃Ga 30 K example (SH/L 0.002, peaks
+  about 0.3° wide) the starting wR goes from 19.691 to 19.693 %, the final wR
+  stays 4.35 % (GoF 1.011), and the moments move by 0.004 µB at most, under
+  a tenth of their esd.
+  - The file's value is used as it is, with no floor: SH/L 0.002 is S/L =
+    H/L = 0.001. A file without S/L and H/L, or with SH/L 0, leaves it off.
+  - Untick the box, or have the Agent call `set_corrections`, to switch it
+    off. New data, a new structure or another instrument file start again
+    from what the instrument file gives.
+  - A saved project opens exactly as it was saved, with the asymmetry on or
+    off as it was.
+  - Where the file gives S/L and H/L different values (a GSAS type-3 or
+    type-4 `.prm`), each is its own row at its file value, and H/L no longer
+    follows S/L: before, H/L was drawn at the file's S/L. Equal values (every
+    GSAS-II `.instprm`) keep H/L following S/L, as before. A project saved
+    with H/L following S/L keeps that tie.
+  - The MCP server follows the same rule. `build_refinement`,
+    `check_fit_range` and `simulate_pattern` switch the asymmetry on when the
+    instrument passed in gives S/L and H/L, and take a new optional
+    `asymmetry` (true or false) to set it explicitly. An MCP run with such an
+    instrument therefore gives slightly different numbers than before: on
+    Example 3, `build_refinement` returns 33 parameters instead of 31, the
+    nuclear fit's wR goes from 12.423 to 12.424 %, and the final wR stays
+    4.61 %. `check_cell_symmetry` is unchanged: its Le Bail fit refines its
+    own asymmetry (`docs/USER_GUIDE.md`, `docs/LIMITATIONS.md`,
+    `docs/AGENT_TOOLS.md`).
+
+- **The GSAS-II bundle's `.instprm` carries the fit's own SH/L (THY-88).**
+  It was written as S/L + H/L raised to at least 0.002, and as 0.002 when the
+  fit had no asymmetry at all. It is now S/L + H/L as fitted, and 0 with the
+  asymmetry off, also in a user's `.instprm` that the bundle patches. GSAS-II
+  itself calculates the pattern with max(SH/L, 0.002) (v5.11.0,
+  `GSASIIstrMath.py`: `shl = max(parmDict[hfx+'SH/L'],0.002)`), so below
+  0.002 its peaks carry more asymmetry than MATERIA's; the bundle's README
+  says so when that applies, and says when S/L and H/L differ, since GSAS-II
+  has their sum only. A user's file sent verbatim is unchanged.
+
+- **The asymmetric peak at S/L = 0 or H/L = 0 keeps its tail (THY-88).**
+  With one of the two at exactly 0 and the other above 0, the peak was drawn
+  symmetric, although any small value gives a full low-angle tail: a jump of
+  42 % of the peak height at 2θ = 10°, H/L = 0.02, peak width 0.05°. It is
+  now the limit that small values approach, with no jump, so a fit that
+  reaches 0 on one row moves smoothly. Both at 0 is still a symmetric peak.
+  The cell check's Le Bail fit, which refines one S/L = H/L, is unchanged
+  (`docs/EQUATIONS.md`).
+
+- **The fit report and the Agent say how many peaks lie outside the
+  asymmetry's accurate range (THY-88).** With the asymmetry on, a peak is
+  accurate to 10⁻⁴ of its height only at 2θ < 90°, with a tail up to 256 peak
+  widths long, S/L and H/L ≤ 0.2 and tan 2θ ≥ S/L + H/L; above 90° no tail
+  is drawn. When peaks inside the fit window fall outside that, the report's
+  limitations and the Agent's `refine` and `diagnose_fit` carry one line,
+  "N peaks lie outside the accurate asymmetry domain". No peak is marked, and
+  there is no line when there are none. The Agent's `refine` and
+  `diagnose_fit` descriptions say what the `asymmetryDomain` key is
+  (`docs/LIMITATIONS.md`, `docs/AGENT_TOOLS.md`).
+
+- **The asymmetry advice says "free S/L" when the correction is already on
+  (THY-88).** A one-sided misfit at low angle was always answered with
+  "switch on the asymmetry", also on a page where it was on already, as it
+  now is from the load when the instrument file gives S/L and H/L. With the
+  asymmetry rows on the page, the Validation view's cause card, the report
+  and the Agent's `diagnose_fit` now say to free S/L and refine it with the
+  profile, and the card's button opens the group that holds S/L. With the
+  asymmetry off, the advice is to switch it on, as before.
+
+- **A Le Bail fit whose returned stage stalled or stopped at its cap is now said.** The cell check's reading, its line in the report and the Prefit's message say so when the stage whose values are returned did not converge ("stalled", "stopped at the cap"); a stalled fit adds "Refine again from this cell". A discarded stage, or a ladder window that only seeded the final fit, is listed in the check's stages but does not mark the returned cell as unconverged. The verdict and every number are unchanged. The Agent's cell check is stopped after 60 s, with no result, instead of holding the page (THY-131).
+
+- **The Qmax termination takes its image term at every r (PDF, mPDF).** A
+  calculated G(r) is cut at the data's Qmax, as the data were. The exact cut
+  of an odd G(r) is G_t(r) = ∫₀^∞ G(r′)·[K(r − r′) − K(r + r′)] dr′ with
+  K(x) = sin(Qmax·x)/(π·x). The second term, the image of G(r) at negative r,
+  was subtracted only below 6·2π/Qmax (1.5 Å at Qmax 25 Å⁻¹). It is now
+  subtracted at every r (THY-130).
+  - **Every terminated G(r) moves a little, so fits and their Rw do too.**
+    The change is largest where strong Bragg peaks sit near Qmax: small
+    cells, stiff atoms, low temperature. On a synthetic B2 crystal with
+    reflections at 24.89 and 25.08 Å⁻¹ and Qmax 25 Å⁻¹, the model's rms
+    error against the exact cut over 1.5–60 Å falls from 1.4 × 10⁻² to
+    9.7 × 10⁻⁴ Å⁻² (G itself: 5.0).
+  - **The bundled GaTa₄Se₈ demo** opens at Rw 8.14 % (8.12 % before); its
+    snapshot is regenerated, every value within 0.16 esd of the old one.
+    Worked example 4 (`docs/AGENT_EXAMPLES.md`) ends at 8.36 % (8.33 %),
+    with δ1 = 1.769 (1.778).
+  - **A saved PDF project** reopens with an Rw a few hundredths of a point
+    from its stored result, until Refine is pressed. A fit of a sample with
+    strong reflections near Qmax can move more: refine it again before
+    quoting it.
+  - **The ξ benchmark's twin toy:** the two-phase ξ stays (9.13 → 9.14 Å at
+    ℓ = 10 Å), so its short reading does not come from this. The local
+    fraction a (1.64 → 1.52) and the misfit decay's ξ (9.85 → 11.49 Å) move.
+  - **Slower:** the termination costs twice the sums. A PDF Refine took 3–27 %
+    longer where measured.
+  - **Not changed:** the model is still computed to 6·2π/Qmax past the fit
+    window and from as far below it, so a short window or a single
+    Refine-per-box box keeps a smaller error of the same kind; and data on a
+    grid that is not on multiples of its step still get no image term.
+
+- **Each stage of the Le Bail cell fit may take 50 iterations, not 12.** The
+  fit behind the cell check (`check_cell_symmetry`, the Agent's cell gate) and
+  the **Prefit** button often stopped at 12 with χ² still falling. The
+  engine's own rule (χ² changing by under 1e-4 relative, or no step lowering
+  it) now ends each stage; the slowest stage on the examples and tests needs
+  34. Where a stage hit the old cap, the cell check's numbers move: on Mn₃Ga
+  read at a wrong wavelength (λ 1.556 Å), the Le Bail Rwp goes from 212.62 %
+  to 198.61 %, the cell from a = 5.44221, c = 4.39867 Å to a = 5.44234,
+  c = 4.40077 Å, and the unindexed peaks from 24 to 23. The verdict is the
+  same (d × 1.0113, λ 1.5386 Å, ask the user to confirm). A stage that never
+  settles costs more time: up to about 8 s on a 2919-point pattern (THY-127
+  item 1, #255).
+
 - **What each correlation length is, said where it is shown (PDF).** The
   Correlation length view's hover text, the report, the Agent's
   `correlation_length` and MCP's two ξ tools now define each length:
@@ -229,19 +445,257 @@ release fixes bugs.
 
 ### Fixed
 
-- **An image more than four cells away has a site-symmetry code its readers
-  can use (THY-129).** A CIF's code "k_lmn" holds a translation of −5 … +4
-  cells as one digit each. An atom listed cells away from its neighbour
+- **A batch of satellites alone, under a magnetic model, has its scale held against a
+  nuclear batch's, with a warning, when that held scale alone ties the moment to the
+  nuclear reflections.** The data cannot tell such a scale from the size of the moment:
+  doubling the one and dividing every moment by √2 gives the same fit. A batch new to
+  the page starts held equal to the nuclear reflections' scale, which assumes both were
+  normalized alike; the parameter panel, the Validation view, the report and the Agent
+  say so and give the ratio, with why behind "?", and the user may type another ratio or
+  free it. When nothing ties them, the warning says the moment is not determined. The
+  Agent frees a row only on the user's card, even in auto mode, when freeing it would
+  leave the moment undetermined. When the satellites share a scale with nuclear
+  reflections (one batch of both, the overall scale, or another held batch), the data
+  fix the moment and the rest: nothing more is held or said.
+- **A value changed after a fit has no error bar until the next fit.** B edited from
+  0.388 to 2.8 read 2.80(3), and the CIF wrote `Uiso 0.0355(4)`. On the powder,
+  single-crystal and PDF pages, a value edited or reset by hand or by the Agent loses
+  its esd, and so does every row tied to it, through chains and combinations, and
+  what is computed from it (coordinates, U_eq, bond lengths, the cell volume, phase
+  fractions, the Flack x): in the panel, the Agent's tables, the report, the CIF and
+  the bundles. Rows that did not change keep theirs; set back to exactly its fitted
+  value, a row has its esd again, and Back gives each step's. A project saved with an
+  edited value is read the same way: its stored fit keeps the fitted values.
+- **A merged single-crystal project reopens by what its fit was of.** A fit made now
+  stays after a row was tied and released: its R and wR are compared with those it
+  stored, not the number of parameters counted. A project merged by an earlier version
+  from a time-of-flight file with batches no longer keeps the fit that merged them
+  together. The notice counts the reflections fitted, after the resolution range, not
+  the whole merge. The twin test says when its pairs were measured each side in another
+  batch, rather than that none was measured.
+- **Satellites are left out of a single-crystal fit without a magnetic model.** A
+  reflection such as (1, 0, 1.5) was fitted as (1, 0, 1), its index cut, and spoiled
+  the scale and the B factors. A nuclear structure has no intensity there, so such
+  reflections now take no part in the fit, the scale, the filter, the merge or any
+  statistic. The page, the report, the CIF and the Agent say how many and why. With a
+  magnetic model they are fitted as before, and the magnetic step's Refine moments
+  has them from the start.
+  - An index within 0.001 of a whole number is that number. The tolerance is on the
+    index: 33 × 0.3333 = 10.9989 is read as a satellite, and the page's count shows it.
+  - A batch of satellites alone has no scale row in the fit without a magnetic model,
+    and is not the reference. Its scale is held on its row, bound to nothing: Refine
+    moments and the supercell panel give its satellites that scale, a saved project
+    keeps it, and it comes back with the model. So does a batch of absences alone,
+    which a merge leaves without reflections: its scale was lost when the project was
+    saved.
+  - A project saved from such a file without a magnetic model opens without its fit
+    unless the fit's own R factors, worked out again, are those of the reflections
+    fitted now, and says so; a fit of those reflections, such as one whose satellites
+    were all outside its resolution range, stays. The values are kept: reset them, then refine again. The
+    file is not changed until you save it.
+- **A tie to a row that is itself tied is refined right.** With B = A and C = B,
+  a PDF or single-crystal fit left C out of the derivative with respect to A,
+  and could stop beside the minimum and say it had converged: B 0.435(30) for
+  0.461(36). The error bars of such rows were too small or missing, on the
+  powder page too, where "hold composition" was also dropped, unsaid, when only
+  such rows moved it.
+  - With ties to untied rows two things change: a PDF fit with a restraint on a
+    tied row, whose derivative was 0, and the error bars of coordinates and bond
+    lengths of atoms whose positions are tied. Every other fit is unchanged.
+- **Single-crystal page: a tied parameter shows the value of its tie at once.**
+  After the leader was edited the tied row kept its earlier number until the
+  next fit, and releasing the tie put that number into the structure. A tied
+  row's error bar in the panel is now its leader's, not its own from before the
+  tie. A project saved with a tied value left behind opens with the right one;
+  the file is not changed until you save it.
+  - A released row has no error bar, on the powder page too; it kept the leader's
+    when that was stored on the row.
+  - Reset also removes error bars stored on rows with no tie.
+  - The Agent's reset of a tied row alone changes nothing and says why; it cleared
+    the fit, and the value stayed its leader's.
+- **Back works again through a project an earlier version saved.** Opening a step
+  brings its tied rows to their ties' values, and Back took that for an edit: it
+  returned to the same step and added one nobody made, each time. The page is
+  now compared with the step as it opens, on all three pages. The saved file is
+  not rewritten, and a change made after opening is still kept as a step.
+
+- **Single crystal with a magnetic model: R1, wR2, GooF and the σ filter read
+  the nuclear and magnetic intensity together.** They read the nuclear part
+  alone, beside a plot and a fit of the total: a true model with noise of σ
+  showed GooF 63 for 1.02, in the CIF, the report and the Agent's state too.
+  Satellites count as the other reflections do. The σ filter, when on, threw
+  out the most magnetic reflections, and moved a 3 µB moment to 2.79 ± 0.19;
+  Refine moments no longer leaves them out either. With no magnetic model
+  the numbers do not change.
+  - A filter that leaves out more than half of the reflections, or all of them,
+    says so.
+  - The CIF of a page with a magnetic model says that its statistics include it.
+
+- **A SHELX `.hkl` file with batches 1 and 2 has its batch scale.** The reader
+  dropped the number of batch 1, so batch 2 was taken for the reference and the
+  page had no row for its scale: two runs on different scales were fitted with
+  one, and the B's took up the difference. Load the file again, then free
+  **batch 2 scale**: it loads held at 1, as every batch's does. With batches 1, 2
+  and 3 the second had no row. Projects saved from such a file open as they were.
+  - A record `0 0 0` with nothing after it ends the data; it was skipped and
+    what followed was read. An HKLF 5 satellite file is refused where the
+    structure's `.ins` says HKLF 5, as the main file is.
+  - Equivalents merge within a batch only, each reflection keeps its batch, and
+    the batch scales stay in the fit with their values. Merged across batches,
+    100 and 140 became 120 before the scale of one against the other was known.
+    R_int and the redundancy compare measurements of one batch, and the page says
+    so; "unique" counts different reflections, with the count by batch beside it.
+  - **A project saved merged before this opens without its fit**, and says why: its R
+    factors and error bars are of other reflections. The values are kept; free the
+    batch scales and refine again. The file is not changed until you save it.
+  - ⟨|E² − 1|⟩ is worked out batch by batch. Batches on different scales hid a twin.
+  - Writing a FullProf `.int` says that the batches are lost.
+- **A data file that is not loaded says why in the notice bar, and leaves the
+  page as it was.** The reason was in the browser's console only, and a powder
+  file that could not be read threw away the single-crystal or PDF data on the
+  page.
+
+- **Powder page: a tied parameter shows the value of its tie at once.** After
+  the leader of a tie was edited or reset, the 3-D view, the CIF, the report and
+  the Agent's tables kept the tied one's earlier value until the next fit: O's B
+  tied to Mn's read 0.5 beside 2.5. The calculated curve, the fit and the
+  GSAS-II and FullProf bundles had the right one. A released tie keeps the value
+  it had. A tie to a row that is tied itself is worked out whatever order the
+  rows stand in; it could read the earlier value, in the fit too. A project
+  saved with a tied value left behind opens with the right one, on the powder
+  and PDF pages; the file is not changed until you save it.
+
+- **Instrument files: a value that cannot be read is refused and named
+  (THY-133).** In a GSAS-II `.instprm`, a FullProf `.irf` and a
+  constant-wavelength GSAS `.prm`, `difC:2D+4` was read as 2, `sig-1:1e309` as
+  infinity, and `D2TOF 20000 1D+0 5` gave difA = 5. A value the page takes must
+  now be a plain, finite number, as in a time-of-flight `.prm`; a Fortran D
+  exponent is refused, and so are a difC and a wavelength of 0 or less.
+  - A calibration value (difC, difA, difB, Zero, the wavelengths and their
+    ratio, the polarization): that bank is not read, the file's others are,
+    and a file with no readable bank is not loaded. A profile term: the page
+    keeps the calibration and uses its own profile. Any other value: left out.
+    The Instrument card, `get_state`, the report and `parse_instrument` name
+    the value and the reason.
+  - An instrument file that is not loaded now says why in the notice bar.
+    The reason was in the browser's console only.
+  - A constant-wavelength `.prm`'s ICONS is read at GSAS's columns, each value.
+    The zero was the third word, so a blank second wavelength put the
+    polarization in its place. A record out of those columns is refused.
+  - In a constant-wavelength `.irf`, U, V, W are not taken, and the page says
+    why, when either of two lines may give them.
+  - A constant-wavelength file with a zero and no U, V, W now has its zero row.
+    The zero was dropped, and the pattern drawn at 0.
+  - A numbered bank with neither difC nor a wavelength, and an `.irf` bank with
+    no calibration line, is named as not read; the others keep their numbers.
+  - The FullProf bundle has the 2θ of the bank in use, the last one given. It
+    was the first in the file, whichever bank was in use.
+  - A file as GSAS-II, GSAS or FullProf writes it reads as before. In a
+    hand-written one, text after a number (`difC:5000 us`) is refused now; on an
+    `.irf` line, what follows a `!` is a comment.
+  - A project saved from such a file reopens as it was saved. Load the
+    corrected instrument file again to replace the values.
+
+- **The supercell panel's moments with extinction, a twin, batch scales or
+  anisotropic displacements.** The panel refined with one scale and left out
+  the page's extinction, twin fractions, batch scales and weighting scheme, so
+  the moments took them up: an invented 3 µB came out 3.33 with extinction
+  x = 1 and 6.83 with all of them. It now fits the page's nuclear model as
+  refined, held, carried over to the magnetic supercell.
+  - An anisotropic displacement is turned with each symmetry image. It was
+    copied, so the supercell's intensities were not the crystal's.
+  - Each atom of a supercell with more than ten cells along an axis has its own
+    label. Two could share one, and with it one moment.
+  - A panel fit with isotropic atoms and none of these terms is unchanged.
+  - The panel's moments are not saved with a project: press **Refine magnetic
+    supercell** again where one of these terms was in use.
+
+- **Single crystal: wrong magnetic moments after Continue and Refine.** The
+  joint nuclear and magnetic fit took a magnetic scale of 1 whatever the nuclear
+  scale was, so at a nuclear scale of 4 the moments came out exactly doubled,
+  "converged" at wR 0. It is now on the nuclear scale, as documented. Refined
+  positions, B's, occupancies, extinction, twin fractions, batch scales, the
+  weighting scheme and the restraints now reach that fit, and **Refine
+  moments**; before, both used the nuclear structure as loaded.
+  - The supercell panel starts from the refined structure, not the loaded one.
+  - A tied row whose leader was edited, or that was reset, has the value of its
+    tie in the 3-D view, the CIF, the report and the Agent's tables before the next
+    fit, as in the plot. They showed its earlier value.
+  - A project saved with wrong moments reopens with them, and its plot shows
+    that they do not fit: press **Refine**. Check moments reported from a
+    single-crystal joint fit made before this change.
+
+- **Axial asymmetry within 10⁻⁴ of the peak height (THY-88).** The
+  Finger–Cox–Jephcoat tail's 16 fixed sub-peaks were off by about 1 % of the
+  peak height on broad peaks and by tens of percent on sharp low-angle ones.
+  It is now integrated in panels one peak width wide, accurate to 10⁻⁴ of the
+  peak height for tails up to 256 peak widths long, S/L and H/L ≤ 0.2 and
+  tan 2θ ≥ S/L + H/L (`docs/EQUATIONS.md`). The cell check's Le Bail fit
+  keeps its own rule, unchanged. When the asymmetry is on, and what the
+  report says about peaks outside that range: under Changed, above.
+
+- **A GSAS-II or FullProf bundle's instrument file, control file, script and
+  data are not written with NaN or Infinity in them.** A value that was not a
+  finite number went into the `.instprm` or the `.pcr` as the text "NaN" or
+  "Infinity", and into `build_gpx.py` as 0.0 (a background point, a
+  preferred-orientation ratio). The export now stops and names the value. The
+  numbers are checked where they are written, so a phase or a project called
+  "NaN" exports as before. The phase CIFs and the sample-size line are not
+  checked; no normal fit gives them a non-finite value. MCP's `export_bundle` and the page's
+  Export menu also refuse, alike, instrument values that the `.prm` beside
+  them does not give as it is read now.
+
+- **A time-of-flight peak width too large to evaluate is no width.** An
+  instrument file whose profile terms overflow somewhere in the data's d-range
+  (σ² = Infinity), or stay finite and leave the peak function without a finite
+  value, made the whole calculated pattern NaN: the width check tested σ², α
+  and β for being positive only. Such a stretch is now treated as one with a
+  width ≤ 0: its reflections are left out, the Instrument card and `get_state`
+  name the width ("σ² out of range"), and a refinement step into it is
+  rejected. No drawn peak changes.
+
+- **The validation's live runner no longer drops a case id without a word.**
+  `MATERIA_VALIDATION_ONLY` named an id that is not a case, is outside the
+  chosen splits, or whose data are not on this machine, and the run skipped
+  it: `_ONLY=no-such-case` ran nothing, wrote no summary and exited 0. Now
+  "is configured" fails, naming each such id (and a `_SPLIT` that is not
+  dev, test or all), and nothing runs until the selection is right, so a
+  mistyped id among several spends no budget on the rest. The selection is
+  `selectCases` in `src/agent/validation/run.ts`, unit-tested without a run.
+
+- **A bank's stored scale and background no longer return on a new
+  structure.** After Load CIF or Replace CIF on multi-bank data, a bank left
+  under the old model now starts as on a first visit, as #227 specified.
+
+- **The two-phase correlation length's interval on clean data (PDF).** The
+  Δχ² = 1 and 3.84 crossings were read off the length search's log grid, whose
+  nodes sit 2.3 % apart, by straight-line interpolation. When the interval was
+  narrower than about one step, as on low-noise data, the 1σ interval came out
+  up to 3× too narrow (0.36× on the ξ benchmark at ξ = 20 Å, SNR 30). The
+  grid now only brackets each crossing, and the crossing is found on the
+  profile itself. ξ and d do not change. The interval's caption, MCP's
+  `fit_two_phase_correlation_length` description and the knowledge note now
+  say that the interval treats the residual, misfit included, as noise and
+  does not carry the models' bias, and what the ξ benchmark measured: with
+  both models right the interval held
+  the truth as often as it should, but an average model refined without the
+  local term pulled ξ well outside it
+  (`docs/reports/2026-12-11-xi-interval-crossing.md`).
+
+- **An image moved by more than four cells has a code its readers can use, and
+  nobody can mistake for a CIF's (THY-129, THY-136).** A CIF's code "k_lmn"
+  holds a translation of −4 … +4 cells as one digit 1–9 each. An atom listed cells away from its neighbour
   overflowed it ("1_1155"):
   - a metal's centroid angles and the hydrogen bonds threw;
   - covalentBonds took such a bond for one within the asymmetric unit, and
     found rings that are not there (five in a benzene listed three cells up
     in P-1).
 
-  Beyond −5 … +4, the code now writes each translation + 5 in full
-  ("1_11_5_5"). Every reader takes both forms, and refuses anything else
-  rather than read it as the atom as listed. Codes within −5 … +4 are
-  unchanged.
+  Beyond −4 … +4, the code is now the operation and the translation as they
+  are, with no 5 added: "1+(6,0,0)". A report that shows one says so under its
+  tables. Every reader takes both forms, and refuses anything else rather than
+  read it as the atom as listed. Codes within −4 … +4 are unchanged; five cells
+  back, once "1_055", is "1+(-5,0,0)". No CIF MATERIA writes holds these codes.
 
 - **The geometry tools find every neighbour in a short or skewed cell.** Bond
   lengths, coordination shells and bond-valence sums searched ±1 cell around

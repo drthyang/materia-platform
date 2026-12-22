@@ -34,6 +34,7 @@ import { magneticTypeOf } from "@/core/magnetic/magneticCell";
 import { classifyPropagation, describePropagation } from "@/core/magnetic/propagation";
 import { applyOperation, centringTranslations } from "@/core/crystal/symmetry";
 import { cellVolumeEsd } from "@/core/crystal/cellEsd";
+import { esdParts, vectorEsd } from "@/core/refinement/constraints";
 
 const EIGHT_PI2 = 8 * Math.PI * Math.PI;
 
@@ -92,8 +93,9 @@ export interface EsdMap {
 /**
  * Recover per-field esds from the refined parameters + bindings. Direct bindings
  * (cell, B_iso, occupancy) map one-to-one; a `positionShift` mode contributes
- * σ_xi = |axis_i|·σ to each coordinate, summed in quadrature over the modes on a
- * site (cross-mode correlation ignored — the common single-mode-exact
+ * axis_i·σ to each coordinate. Modes that follow one refined row, by ties, add
+ * before they are squared; modes that refine on their own are summed in
+ * quadrature (their correlation ignored: the common single-mode-exact
  * approximation). Anisotropic-U component esds are not propagated (emitted
  * without su).
  */
@@ -102,13 +104,19 @@ export function buildEsdMap(params: readonly RefinementParameter[], bindings: re
   const cell: Partial<Record<keyof UnitCell, number>> = {};
   const bIso = new Map<string, number>();
   const occ = new Map<string, number>();
-  const posVar = new Map<string, [number, number, number]>();
-  const uVar = new Map<string, [number, number, number, number, number, number]>();
+  // Rows that follow one refined row move a site together: their parts add before they are squared (vectorEsd).
+  const partsOf = esdParts(params, Object.fromEntries(params.map((p) => [p.id, p.esd])));
+  type Moves = { axis: readonly number[]; parts: ReturnType<typeof partsOf> }[];
+  const moves = new Map<string, Moves>();
+  const bends = new Map<string, Moves>();
+  const push = (to: Map<string, Moves>, key: string, axis: readonly number[], id: string): void => { (to.get(key) ?? to.set(key, []).get(key)!).push({ axis, parts: partsOf(id) }); };
 
   for (const b of bindings) {
     const p = byId.get(b.parameterId);
     // A tied row that carries an esd (its leader's, scaled) gives its site one, as SHELXL's Ga1 occupancy 0.156(2) under 21/−21.
-    if (!p || (p.fixed && !p.expression) || p.esd === undefined || !(p.esd > 0)) continue;
+    // A row edited since the fit carries NaN (esdsForDerived): it, and what it moves, are written without an su.
+    // Held or free: an edited row is edited.
+    if (!p || p.esd === undefined || (!Number.isNaN(p.esd) && ((p.fixed && !p.expression) || !(p.esd > 0)))) continue;
     const e = p.esd;
     if (b.kind === "cellLength" || b.kind === "cellAngle") {
       if (b.targetKey) cell[b.targetKey as keyof UnitCell] = e;
@@ -117,19 +125,15 @@ export function buildEsdMap(params: readonly RefinementParameter[], bindings: re
     } else if (b.kind === "occupancy" && b.targetKey) {
       occ.set(b.targetKey, e);
     } else if (b.kind === "positionShift" && b.targetKey && b.axis) {
-      const v = posVar.get(b.targetKey) ?? [0, 0, 0];
-      for (let i = 0; i < 3; i++) v[i]! += (b.axis[i]! * e) ** 2;
-      posVar.set(b.targetKey, v);
+      push(moves, b.targetKey, b.axis, p.id);
     } else if (b.kind === "uAniso" && b.targetKey && b.uBasis) {
-      const v = uVar.get(b.targetKey) ?? [0, 0, 0, 0, 0, 0];
-      for (let i = 0; i < 6; i++) v[i]! += (b.uBasis[i]! * e) ** 2;
-      uVar.set(b.targetKey, v);
+      push(bends, b.targetKey, b.uBasis, p.id);
     }
   }
   const pos = new Map<string, [number, number, number]>();
-  for (const [k, v] of posVar) pos.set(k, [Math.sqrt(v[0]!), Math.sqrt(v[1]!), Math.sqrt(v[2]!)]);
+  for (const [k, v] of moves) pos.set(k, vectorEsd(3, v) as [number, number, number]);
   const uAniso = new Map<string, [number, number, number, number, number, number]>();
-  for (const [k, v] of uVar) uAniso.set(k, v.map(Math.sqrt) as [number, number, number, number, number, number]);
+  for (const [k, v] of bends) uAniso.set(k, vectorEsd(6, v) as [number, number, number, number, number, number]);
   return { cell, bIso, occ, pos, uAniso };
 }
 

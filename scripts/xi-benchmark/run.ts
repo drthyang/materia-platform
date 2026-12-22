@@ -4,10 +4,10 @@
  *
  * Usage (through run.mjs, which bundles this file):
  *   node scripts/xi-benchmark/run.mjs --data <dir> --out <file.json>
- *        [--toy domain|twin] [--average shared|parent] [--match <substring>] [--limit <n>] [--cap-minutes 28]
+ *        [--toy domain|twin] [--average shared|parent|separate] [--joint hold,free] [--profile] [--match <substring>[,<substring>…]] [--limit <n>] [--cap-minutes 28]
  * `--toy twin` reads the twin-laminate files (make_twin_data.py) with the Pmmm
- * page model (src/testSupport/xiBenchmarkTwin.ts); `--average` applies to the
- * domain toy only.
+ * page model (src/testSupport/xiBenchmarkTwin.ts); `--average`, `--joint` and
+ * `--profile` apply to the domain toy only.
  * Each row also carries the decomposition against the files' two limits
  * (limit_local.gr, limit_average.gr). `--redecompose` recomputes only that, from
  * the refined values already in <file.json> (no refinement).
@@ -17,7 +17,7 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { maybeRunAsEvaluator } from "@/mcp/nodeEvaluator";
-import { decompose, readGr, runOne, type AverageModel, type Row } from "@/testSupport/xiBenchmark";
+import { decompose, readGr, runOne, type AverageModel, type JointMode, type Row } from "@/testSupport/xiBenchmark";
 import { runTwin } from "@/testSupport/xiBenchmarkTwin";
 
 function arg(name: string): string | undefined {
@@ -33,7 +33,9 @@ async function main(): Promise<void> {
   const limit = Number(arg("--limit") ?? Infinity);
   const capMs = Number(arg("--cap-minutes") ?? 28) * 60_000;
   const average = (arg("--average") ?? "shared") as AverageModel;
-  if (average !== "shared" && average !== "parent") throw new Error("--average is shared or parent");
+  if (average !== "shared" && average !== "parent" && average !== "separate") throw new Error("--average is shared, parent or separate");
+  const joint = (arg("--joint") ?? "").split(",").filter(Boolean) as JointMode[];
+  if (joint.some((m) => m !== "hold" && m !== "free")) throw new Error("--joint takes hold and/or free");
   const toy = arg("--toy") ?? "domain";
   if (toy !== "domain" && toy !== "twin") throw new Error("--toy is domain or twin");
   const truth = { gLoc: readGr(readFileSync(join(data, "limit_local.gr"), "utf8")).g, gAvg: readGr(readFileSync(join(data, "limit_average.gr"), "utf8")).g };
@@ -50,7 +52,9 @@ async function main(): Promise<void> {
   const prior: Row[] = existsSync(out) ? (JSON.parse(readFileSync(out, "utf8")) as { rows: Row[] }).rows : [];
   const done = new Set(prior.map((r) => r.file));
   const rows = [...prior];
-  const todo = index.files.filter((f) => !done.has(f.file) && (!match || f.file.includes(match))).slice(0, limit);
+  // --match: one substring, or several separated by commas (a file matching any).
+  const matches = match ? match.split(",").filter(Boolean) : [];
+  const todo = index.files.filter((f) => !done.has(f.file) && (!matches.length || matches.some((m) => f.file.includes(m)))).slice(0, limit);
   const start = performance.now();
   for (const f of todo) {
     if (performance.now() - start > capMs) {
@@ -59,11 +63,11 @@ async function main(): Promise<void> {
     }
     const text = readFileSync(join(data, f.file), "utf8");
     const meta = { xi: f.xi, snr: f.snr, draw: f.draw };
-    const row = toy === "twin" ? await runTwin(text, f.file, meta, truth) : await runOne(text, f.file, meta, average, truth);
+    const row = toy === "twin" ? await runTwin(text, f.file, meta, truth) : await runOne(text, f.file, meta, average, truth, { joint, profile: process.argv.includes("--profile") });
     rows.push(row);
     writeFileSync(out, JSON.stringify({ rows }, null, 1));
     const fmt = (v: number | null): string => (v === null ? "—" : v.toFixed(2));
-    console.log(`${f.file}: ${row.seconds.toFixed(1)} s  avg Rw ${fmt(row.avg.rw)}  misfit ξ ${fmt(row.misfit.xi)}  two-phase ξ ${fmt(row.twoPhase.xi)} [${fmt(row.twoPhase.lo)}, ${fmt(row.twoPhase.hi)}]  ${row.twoPhase.issue ?? row.misfit.issue ?? ""}`);
+    console.log(`${f.file}: ${row.seconds.toFixed(1)} s  avg Rw ${fmt(row.avg.rw)}  misfit ξ ${fmt(row.misfit.xi)}  two-phase ξ ${fmt(row.twoPhase.xi)} [${fmt(row.twoPhase.lo)}, ${fmt(row.twoPhase.hi)}]${Object.entries(row.joint ?? {}).map(([m, j]) => `  joint ${m} ${fmt(j.xi)} ± ${fmt(j.esd)}`).join("")}  ${row.twoPhase.issue ?? row.misfit.issue ?? ""}`);
   }
 }
 

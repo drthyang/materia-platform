@@ -44,6 +44,7 @@ import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import { siteMultiplicity } from "@/core/crystal/symmetry";
 import { reciprocalMetricTensor } from "@/core/crystal/unitCell";
 import { spaceGroupSymbol } from "@/core/crystal/spaceGroups";
+import { finiteOrStop } from "@/core/export/finite";
 
 /** One phase of the `.pcr`: its (refined) structure plus per-phase extras. */
 export interface PcrPhase {
@@ -118,9 +119,14 @@ const CENTIDEG2_PER_DEG2 = 1e4;
 /** MATERIA Lorentzian FWHM coefficient (centidegrees) → FullProf (degrees). */
 const CENTIDEG_PER_DEG = 100;
 
-/** Fixed-decimal number, right-padded to a column width. */
+/**
+ * Fixed-decimal number, right-padded to a column width. Every number of a
+ * `.pcr` goes through here or through flagRow, so a value that is not finite
+ * stops the file here: it is the number that is checked, never the file's
+ * text (a phase or a title may be called "NaN").
+ */
 function num(x: number, decimals: number, width: number): string {
-  return x.toFixed(decimals).padStart(width);
+  return finiteOrStop(x, "FullProf control file (.pcr): a value").toFixed(decimals).padStart(width);
 }
 
 /** Left-justified token padded to a column width. */
@@ -130,7 +136,7 @@ function pad(s: string, width: number): string {
 
 /** A FullProf-friendly integer flag row: values joined with aligned spacing. */
 function flagRow(values: readonly number[]): string {
-  return values.map((v) => String(v).padStart(4)).join("");
+  return values.map((v) => String(finiteOrStop(v, "FullProf control file (.pcr): a flag")).padStart(4)).join("");
 }
 
 /** FullProf atom labels/types are blank-delimited tokens: no spaces allowed. */

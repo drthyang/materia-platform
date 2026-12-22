@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { VALIDATION_CASES, type ValidationCase } from "@/agent/validation/cases";
 import { reproducibility } from "@/agent/validation/scoring";
-import { SUMMARY_HEAD, SpendLedger, agentArmRecord, armARecord, commitNow, costOf, modelByKey, saveRecord, summaryRow } from "@/agent/validation/run";
+import { SUMMARY_HEAD, SpendLedger, agentArmRecord, armARecord, commitNow, costOf, modelByKey, saveRecord, selectCases, summaryRow } from "@/agent/validation/run";
 import type { Arm, ValidationRecord } from "@/agent/validation/record";
 
 /**
@@ -14,9 +14,12 @@ import type { Arm, ValidationRecord } from "@/agent/validation/record";
  *   MATERIA_VALIDATION=1 MATERIA_VALIDATION_MODEL=qwen npx vitest run src/agent/validation/live.test.ts
  *
  * MATERIA_VALIDATION_MODEL is a key of MODELS (run.ts: qwen, gemma, glimmer,
- * sonnet); _ARMS (default "B,C"; "A" needs no model), _SPLIT ("test", "dev" or
+ * sonnet); _ARMS (default "B,C"; "A" needs no model; "B,E" the matched control),
+ * _PROMPTS ("neutral": the shared prompts' neutral form, for B and E alike), _SPLIT ("test", "dev" or
  * "all"; default the model's own: the API model runs the test set only),
- * _REPEAT (runs per case, default 3), _ONLY (case ids), _OUT (directory for
+ * _REPEAT (runs per case, default 3), _ONLY (case ids; one that is not a case,
+ * is outside the splits or whose data are not here fails "is configured" and
+ * nothing runs), _OUT (directory for
  * the records, the transcripts and summary.md; default
  * /tmp/materia-validation/<model>), _SERVER (the local server's address) and,
  * for the API, ANTHROPIC_API_KEY, _CAP_USD (default 15: MATERIA's share of the
@@ -42,7 +45,9 @@ const out = env.MATERIA_VALIDATION_OUT ?? `/tmp/materia-validation/${model?.key 
 const api = model?.transport === "api-key";
 const ledger = api ? new SpendLedger(env.MATERIA_VALIDATION_LEDGER ?? "/tmp/materia-validation/spend.json", Number(env.MATERIA_VALIDATION_CAP_USD ?? 15)) : null;
 const runCap = Number(env.MATERIA_VALIDATION_RUN_CAP_USD ?? 2);
-const cases: ValidationCase[] = VALIDATION_CASES.filter((c) => splits.includes(c.split) && (!only || only.includes(c.id)) && (c.available?.() ?? true));
+const selection = selectCases(VALIDATION_CASES, { splits, ...(only ? { only } : {}) });
+// A selection with a problem runs nothing: a mistyped id among several should not spend the budget on the rest.
+const cases: ValidationCase[] = selection.problems.length ? [] : selection.cases;
 const commit = commitNow();
 
 describe.skipIf(!live)(`Validation arms ${arms.join(", ")} (${model?.label ?? "no model"})`, () => {
@@ -52,6 +57,7 @@ describe.skipIf(!live)(`Validation arms ${arms.join(", ")} (${model?.label ?? "n
   it("is configured", () => {
     if (needsModel) expect(model, `MATERIA_VALIDATION_MODEL must be one of the MODELS keys, not "${modelKey}"`).toBeDefined();
     if (api) expect(env.ANTHROPIC_API_KEY, "the API arm needs ANTHROPIC_API_KEY").toBeTruthy();
+    expect(selection.problems, "MATERIA_VALIDATION_SPLIT and _ONLY must select cases that can run; nothing was run").toEqual([]);
   });
 
   for (let run = 1; run <= repeat; run++) {
@@ -74,6 +80,7 @@ describe.skipIf(!live)(`Validation arms ${arms.join(", ")} (${model?.label ?? "n
             ...(env.MATERIA_VALIDATION_SERVER ? { server: env.MATERIA_VALIDATION_SERVER } : {}),
             ...(api && env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY } : {}),
             ...(env.MATERIA_VALIDATION_TEMPERATURE ? { temperature: Number(env.MATERIA_VALIDATION_TEMPERATURE) } : {}),
+            ...(env.MATERIA_VALIDATION_PROMPTS === "neutral" ? { neutralPrompts: true } : {}),
             onUsage: (u) => {
               if (!ledger) return;
               const cost = costOf(model!, u);

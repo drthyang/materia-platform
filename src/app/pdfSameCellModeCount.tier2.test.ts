@@ -16,7 +16,7 @@
  */
 import { describe, it, expect, afterAll } from "vitest";
 import { writeFileSync } from "node:fs";
-import { initMoyo, moyoVersion } from "@/core/crystal/irreps/validation/independentNaming";
+import { initMoyo, moyoVersion } from "@/testSupport/irrepsValidation/independentNaming";
 import { checkSameCellParent, sameCellFindings, sameCellParents, type SameCellParentCheck } from "@/testSupport/sameCellModeCount";
 
 const ENABLED = process.env.MATERIA_SUBGROUP_TIER2 === "1";

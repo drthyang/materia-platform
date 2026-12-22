@@ -6,12 +6,13 @@
  */
 
 import { agentInstrumentNotes, bankCoverage } from "@/app/bankFollow";
+import { prmInstrumentBank } from "@/app/bankChoice";
 import { observedOnlyCurves, pageLimitLine } from "@/app/reflectionLimit";
 import { AgentExecutor, type ActivityEntry, type AgentHost } from "@/agent/executor";
 import type { CardDecision } from "@/agent/cardOptions";
 import type { AgentReport } from "@/agent/report";
 import { PAGE_METHOD } from "@/agent/skills";
-import { emptyRecord, type AgentRecord } from "@/agent/method";
+import { emptyRecord, type AgentRecord, type MethodText } from "@/agent/method";
 import type { AgentPort, PdfAgentPort, PowderAgentPort, PowderLiveState, SingleCrystalAgentPort } from "@/agent/port";
 import { gata4se8PdfExample } from "@/examples/gata4se8Pdf";
 import { DEFAULT_INSTRUMENT, type Session } from "@/app/powderSession";
@@ -39,7 +40,7 @@ import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import {
   liveStateOf, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, withAdpModel as withScAdpModel, withExtinctionModel,
   withFit, withFixed as withScFixed, withHand, withMerged, withOmitted, withOutlierFilter, withParameterTies as withScParameterTies, withRadiation,
-  withReset as withScReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting, type SingleCrystalCompute, type SingleCrystalPageModel,
+  nothingToFit, withReset as withScReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting, type SingleCrystalCompute, type SingleCrystalPageModel,
 } from "@/app/singleCrystalPage";
 
 /**
@@ -101,6 +102,10 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
       magnetic: s.magnetic ?? null,
       result,
       instrument: shown ?? null,
+      ...(() => {
+        const prm = shown ? prmInstrumentBank(s.rawInstrument, shown) : null;
+        return prm ? { instrumentPrmBank: prm } : {};
+      })(),
       fitRange: window,
       extent: extentOf(curves.x),
       busy: false,
@@ -125,7 +130,7 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
       zeroAdp: zeroAdpOf(held),
       // The Instrument card's statements, as the app's page gives them (app/bankFollow.ts).
       ...(() => {
-        const notes = agentInstrumentNotes(s.rawInstrument, held.instrumentLoaded, coverage);
+        const notes = agentInstrumentNotes(s.rawInstrument, held.instrumentLoaded, coverage, held.instrument);
         return notes ? { instrumentNotes: notes } : {};
       })(),
       ...(limit ? { reflectionLimit: limit } : {}),
@@ -248,7 +253,9 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
     cancel: () => calls.push("cancel"),
     reset: (ids) => {
       calls.push(ids ? `reset ${ids.join(",")}` : "reset");
-      change((s) => withReset(s, ids));
+      // As the app: a reset of some rows is an edit of those, and the fit stays; a reset of every row clears it.
+      if (ids) held = { ...held, session: withReset(held.session, ids) };
+      else change((s) => withReset(s, ids));
     },
     magnetic: () => magnetic,
     openStep: (step) => calls.push(`step ${step}`),
@@ -366,7 +373,7 @@ export function headlessHistory(port: AgentPort): { history: () => ProjectHistor
 export function executor(
   host: AgentHost,
   decision: boolean | "auto" | ((entry: ActivityEntry) => boolean | CardDecision) = true,
-  { readMethods = true, onReport }: { readMethods?: boolean; onReport?: (report: AgentReport) => void } = {},
+  { readMethods = true, onReport, methodText }: { readMethods?: boolean; onReport?: (report: AgentReport) => void; methodText?: MethodText } = {},
 ): { ex: AgentExecutor; asked: ActivityEntry[]; seen: ActivityEntry[] } {
   const asked: ActivityEntry[] = [];
   const seen: ActivityEntry[] = [];
@@ -381,6 +388,7 @@ export function executor(
     },
     modelLabel: () => "Test model · headless",
     ...(onReport ? { onReport } : {}),
+    ...(methodText ? { methodText } : {}),
   });
   // A read_skill call runs synchronously up to its result, so the methods
   // count as read before this returns.
@@ -558,11 +566,15 @@ export function singleCrystalPort(start: StructureModel, loaded: SingleCrystalDa
     },
     refine: async () => {
       calls.push("refine");
+      const nothing = nothingToFit(m);
+      if (nothing) return `failed: ${nothing}`;
       m = withFit(m, await singleCrystalFit(client, m));
       return null;
     },
     thorough: async () => {
       calls.push("thorough");
+      const nothing = nothingToFit(m);
+      if (nothing) return `failed: ${nothing}`;
       m = withThorough(m, await singleCrystalThorough(client, m));
       return null;
     },
