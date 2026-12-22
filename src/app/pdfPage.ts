@@ -467,7 +467,7 @@ class View implements PdfPageView {
     if (!spin) return null;
     const { params } = this.m;
     const bindings = this.bindings;
-    return this.memo("refinedMagnetic", [spin, params, bindings], () => applyMagneticMoments(spin.magnetic, bindings, valuesOf(params)));
+    return this.memo("refinedMagnetic", [spin, params, bindings], () => applyMagneticMoments(spin.magnetic, bindings, valuesOf(params), this.refinedPhases[0]!.cell));
   }
 
   get mpdfCurves(): ReturnType<typeof mpdfComponents> | null {

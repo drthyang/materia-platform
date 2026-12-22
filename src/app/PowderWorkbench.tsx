@@ -30,9 +30,8 @@ import type { LinearRestraint, RefinementOptions, RefinementParameter, Refinemen
 import { cellVolume } from "@/core/crystal/unitCell";
 import type { PowderProfile } from "@/core/workflow/powder";
 import { magneticComponentCurve } from "@/core/workflow/magneticPowder";
-import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { pageInstrument } from "@/core/workflow/backgroundDefaults";
-import { resolveTies, type EqualTieUpdate, editedSinceFit, fittedEsds, esdsForDerived, shownEsds } from "@/core/refinement/constraints";
+import { type EqualTieUpdate, editedSinceFit, fittedEsds, esdsForDerived, shownEsds } from "@/core/refinement/constraints";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { extractSizeStrain } from "@/core/diffraction/microstructure";
 import { PEAK_CORRECTION_IDS, type CorrectionsUpdate, type SiteTies, type MustrainModel, type SampleCorrections, type PeakCorrectionId } from "@/app/powderSpec";
@@ -61,7 +60,6 @@ import { MOMENT_ROUNDS_STEP } from "@/app/magneticStep";
 import { momentsOnlyEsdOptions, reRefinedRows } from "@/core/magnetic/momentsFit";
 import type { DemoEntry, DemoId } from "@/app/demos";
 import { useOnChange } from "@/app/useOnChange";
-import { momentEntriesFrom } from "@/app/ui/cellModel";
 import { powderReflectionObsCalc, type ReflectionObsCalc } from "@/core/workflow/obsCalc";
 import { PowderValidationView } from "@/app/ui/PowderValidation";
 import type { EvidenceSection, ValidationAction } from "@/app/ui/fitCauses";
@@ -113,7 +111,7 @@ import { secondLine, type InstrumentConstants, type InstrumentParameters } from 
 import { type Session, SYNTHETIC_SOURCE, EMPTY_SOURCE } from "@/app/powderSession";
 import {
   BACKGROUND_TERMS, backgroundTermsEntry, curvesGoodnessOfFit, extentOf, pageAgreement, hasTensorAdp, magneticApplied as magneticAppliedOn, magneticProfileOf, momentRowsFree as momentRowsFreeOn, observationsIn, posteriorRun, powderFit as powderFitOn,
-  powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR as weightedROf, withAnisotropicAdp, withAntisitePair, withBackgroundTerms,
+  liveMagneticOf, powderMomentEntries, powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR as weightedROf, withAnisotropicAdp, withAntisitePair, withBackgroundTerms,
   withBackgroundType, withCorrections, withMagneticModelRows, withMagneticPreview, withMomentRoundRows, withMustrain, withPageParameterTies, withReset, withSiteTies, withSiteTotal, withParameter, pageAxis, powderMomentFit, residualPeaksOf, magneticModelSummary,
   changed, snapshotHolds, specInstrumentOf, withFit, withFixed, withZeroAdpApplied, withZeroAdpPruned, withZeroAdpReleased, zeroAdpOf, type FittedMoments, type PowderPage, type PowderPageModel,
 } from "@/app/powderPage";
@@ -392,17 +390,8 @@ export function PowderWorkbench({
   // would otherwise leave the satellite ticks, 3D arrows and mCIF at the last
   // refined k while the calculated curve already moved. Re-applying onto the
   // refined model is idempotent (moment modes and k rows are absolute).
-  const liveMagnetic = useMemo(() => {
-    const mag = session.magnetic;
-    if (!mag) return null;
-    const values: Record<string, number> = {};
-    for (const p of powderParams) values[p.id] = p.value;
-    try {
-      return applyMagneticMoments(mag, pBindings, resolveTies(powderParams, values));
-    } catch {
-      return mag; // an unresolvable tie is reported by the refinement itself
-    }
-  }, [session.magnetic, powderParams, pBindings]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the model, its rows and their values are what it reads
+  const liveMagnetic = useMemo(() => liveMagneticOf(session), [session.magnetic, powderParams, pBindings]);
   /** Moment rows are present, i.e. the moments themselves are being refined. */
   const momentRowsFree = (): boolean => momentRowsFreeOn(session);
 
@@ -657,8 +646,9 @@ export function PowderWorkbench({
 
   // Refined moment entries (per site / split orbit) for the 3D structure view.
   const sessionMoments = useMemo(
-    () => (liveMagnetic ? momentEntriesFrom(liveMagnetic) : undefined),
-    [liveMagnetic],
+    // The cell drawn: the refined one, which the 3D view draws the atoms in.
+    () => (liveMagnetic ? powderMomentEntries(liveMagnetic, refinedStructure) : undefined),
+    [liveMagnetic, refinedStructure.cell],
   );
 
   function patchPowder(id: string, patch: Partial<RefinementParameter>): void {

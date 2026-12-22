@@ -139,7 +139,12 @@ Layered over a `StructureModel` by id; **imports no crystal-refinement code**.
   a redundant, drift-prone representation; magnitude and direction are derived.
   For a k whose ±k arms are distinct, the optional `sinComponents` holds the
   sine (quadrature) amplitude, so the moment of cell n is
-  `components·cos(2πk·n) + sinComponents·sin(2πk·n)`.
+  `components·cos(2πk·n) + sinComponents·sin(2πk·n)`. Every reader of the
+  numbers converts by the moment's own frame through `core/magnetic/moment.ts`:
+  `momentAlongAxes` (along â, b̂, ĉ: the views, the report's table, the mCIF,
+  the Agent) and `momentCartesian` (|m|, the canonical sign). The magnetic
+  group's mode rows are along the axes; applied to a moment given in Cartesian
+  components they rebuild it along the axes (`applyMagneticMoments`).
 - `PropagationVector = Vec3` in reciprocal-lattice units; `(0,0,0)` means the
   magnetic cell is the nuclear cell (k = 0).
 - `MagneticModel` — `structureId`, `propagation[]` (one k today; the array
