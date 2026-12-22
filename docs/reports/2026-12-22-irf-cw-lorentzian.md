@@ -32,10 +32,27 @@ Now (`parsers/instrument.ts` `parseFullProfIrf`, `irfXyz`):
   does); its files whose row ends `0 0 0` now read x = 0, y = 0.
 - Every test that reads an `.irf`: 12 files, 221 passed.
 
+## Review round 1 (2026-12-22)
+
+Codex and Claude: no blocker. Reproduced first: the round's tests in `parsers/irfLorentzian.test.ts`
+fail at `6306634f` (see the pull request).
+
+| Item | Case | Before (6306634f) | Now |
+| --- | --- | --- | --- |
+| 1 | A profile row ending in a comment, "0.25 -0.30 0.20 0.012 0.034 0 ! U V W X Y Z" (FullProf's manual writes it so) | "Profile not read" | the comment is not read, as FullProf ignores it; the row is read |
+| 2 | A row of four values, "0.21 -0.43 0.37 0.081" | y = 8.1 and no x: the page mixed its placeholder X = 1 with the file's strain term | no Lorentzian, as a row of three (the coordinator's decision) |
+| 3 | The words | "Z = 2 is read and left out", no unit; "the Lorentzian X and Y of the file" for a file whose letters swap | in the file's own letter, value and unit: "Not used: FullProf's Z = 0.02°." and "FullProf's Z = 0.02°, a constant Lorentzian width, is read and not used: the page's Lorentzian has no constant term." (an `.instprm`'s: "Z = 2 (centidegrees)"); where X and Y are shown, "GSAS-II's convention: FullProf's Y as X, its X as Y, × 100"; a project saved before this change shows no X, Y it never read |
+| 4 | Z left out, everywhere | the Instrument card alone said so | the same sentence in the report's instrument row, MCP's `parse_instrument` (`notUsed`) and the Copilot's `get_state` (`instrumentNotes.notUsed`) |
+| 5 | Res | — | the Instrument card's line for a CW `.irf`: "Read as FullProf's Res = 1: the file's widths are the instrument's.", and the detail: "The page holds the file's widths in GSAS-II's convention: U, V, W as FWHM² in centidegrees² (FullProf's, which are FWHM² in degrees², × 10⁴), and the Lorentzian X and Y in centidegrees, FullProf's Y (size, × 1/cosθ) as X and its X (strain, × tanθ) as Y, × 100." |
+| 6 | What moves | — | below |
+
 ## What changes for users (T2)
 
 A fresh load of a constant-wavelength `.irf` starts from the file's Lorentzian X and Y (often 0:
 a Gaussian line), where it started from X = 1, Y = 0, and a non-zero Z is named as not used.
+The crystallite size and microstrain readouts subtract the file's X and Y as the instrument's,
+where they subtracted the page's placeholder X = 1, Y = 0: at λ 2.4 Å, a refined X of 5 over a
+file whose size term is 0 reads a size of 248 nm, where it read 309 nm (Scherrer K 0.9).
 The repository holds no constant-wavelength `.irf` (its `.irf` files are time of flight:
 `examples/mcp/powgen_600k.irf` and `scripts/tof-profile/fixtures/`), so no bundled example or
 eval moves; every user's CW `.irf` load does. Projects keep their saved values.

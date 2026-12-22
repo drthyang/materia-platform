@@ -448,8 +448,11 @@ release fixes bugs.
 - **A constant-wavelength FullProf `.irf`'s Lorentzian is read.** The reader took U, V and W
   of the file's `U V W X Y Z` line and skipped the rest, so the page started from a Lorentzian
   X = 1 of its own. FullProf's X (strain, × tanθ) and Y (size, × 1/cosθ) are now the page's Y
-  and X, × 100 (degrees to centidegrees); a Z other than 0 is named "Not used"
-  ([report](docs/reports/2026-12-22-irf-cw-lorentzian.md)).
+  and X, × 100 (degrees to centidegrees); a Z other than 0 is named "Not used" (on the
+  Instrument card, in the report, MCP and the Copilot), and the card says the file is read as
+  FullProf's Res = 1. The size and microstrain readouts now subtract the file's X and Y, not
+  the placeholder X = 1: at λ 2.4 Å a refined X of 5 over a file's 0 reads 248 nm where it
+  read 309 nm ([report](docs/reports/2026-12-22-irf-cw-lorentzian.md)).
 
 - **The magnetic file's k against the panel's.** A k typed in the magnetic panel that is
   not the one the magnetic file gives now refuses the supercell fit and the combined
