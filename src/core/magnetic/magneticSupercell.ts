@@ -30,7 +30,8 @@ import type { RefinementParameter, ParameterBinding } from "@/core/refinement/ty
 import type { MagneticModel, MagneticMoment } from "@/core/magnetic/types";
 import { adpForOperation } from "@/core/crystal/adp";
 import { parseSymmetryOperation, equivalentImages } from "@/core/crystal/symmetry";
-import { componentDenominator, kDenominators } from "@/core/magnetic/propagation";
+import { componentDenominator, kDenominators, sameK } from "@/core/magnetic/propagation";
+import { vectorText } from "@/core/export/fullprofInt";
 import { crystalComponentsToCartesian } from "@/core/magnetic/moment";
 import type { Vec3 } from "@/core/math/types";
 
@@ -117,10 +118,20 @@ export function mergeToMagneticSupercell(
   id = `${nuclear.id}-magcell`,
   name = `${nuclear.name} (magnetic supercell)`,
 ): { dataset: SingleCrystalDataset; supercell: MagneticSupercell } {
-  // The magnetic file's own k is the one its reflections are satellites of: another is refused (the owner's rule, 2026-12-22).
+  // An integer k is a reciprocal lattice vector: its satellites fall on the nuclear reflections, and their whole indices cannot be told
+  // from fundamentals.
+  if (k.every((c) => Math.abs(c - Math.round(c)) < 1e-6)) {
+    throw new Error(`k = ${vectorText(k)} is a reciprocal lattice vector: its satellites fall on the nuclear reflections, and there is no magnetic supercell to build for it.`);
+  }
+  // The magnetic file's own k is the one its reflections are satellites of (the owner's rule, 2026-12-22): its one k, or one of the
+  // k list it gave (as the supercell reads them: 0.3333 is ⅓). Another is refused.
   const own = magnetic.propagation;
-  if (own && !own.every((c, i) => Math.abs(c - k[i]!) < 1e-6)) {
-    throw new Error(`The magnetic file gives k = (${own.join(", ")}), and the supercell was asked for k = (${k.join(", ")}): its reflections are satellites of the file's k. Build the supercell for that k.`);
+  if (own && !sameK(own, k)) {
+    throw new Error(`The magnetic file gives k = ${vectorText(own)}, and the supercell was asked for k = ${vectorText(k)}: its reflections are satellites of the file's k. Build the supercell for that k.`);
+  }
+  const list = magnetic.kVectors;
+  if (!own && list && list.length > 0 && !list.some((v) => sameK(v, k))) {
+    throw new Error(`The magnetic file's k list is ${list.map(vectorText).join(", ")}, and the supercell was asked for k = ${vectorText(k)}: its reflections are satellites of those. Build the supercell for one of them.`);
   }
   const supercell = magneticSupercell(k);
   const reflections: SingleCrystalReflection[] = [

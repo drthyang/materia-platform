@@ -40,14 +40,30 @@ choice of k given a stand-in that does as `main`'s page did):
 | Untyped: the file's k; typed and the same: it; typed and another: refused; neither: asked for | the typed other k taken |
 | The merge, MCP's `merge_magnetic_supercell` and the page's supercell fit (`magneticSupercellOf`) refuse a k not the file's; the file's k merges as before | accepted, the fundamentals placed at the other k |
 
+## Review round 1
+
+Codex: BLOCKER; Claude: no blocker. Each item reproduced first: the five tests "review
+round 1" in `magneticFileK.test.ts` fail at `a05cf9bd`.
+
+| Item | Case | Before (a05cf9bd) | Now |
+| --- | --- | --- | --- |
+| 1 | `npm run build`, as CI runs it | TS2352 and TS4104 in the test file | builds (run before this push) |
+| 2 | A file's k (0, 0, 0.3333) or 0.33333 against a typed 1/3 | refused, on the page and by MCP | the same k: compared as the supercell reads them, each component the same commensurate fraction (`sameK`, `exactK` in `propagation.ts`, 10⁻⁴ and a denominator up to 12), and ⅓ used exactly |
+| 3 | A panel ["1", "", "1/4"], ["0", "0", "banana"] or ["0", "0", "x"] beside a file's k | the file's k taken, silently | asked again: "Type the three components of the propagation vector k, as fractions (1/4) or decimals. Or clear the panel to take the magnetic file's, k = (0, 0, 0.5)." The file's k only for a panel wholly blank |
+| 4 | A file whose k list is (0, 0, ½), asked for ¼; a file of k = (0, 0, 1) | ¼ accepted; (0, 0, 1) merged as fundamentals, (1, 0, 2) for (1, 0, 1) | the merge reads the file's k list: "The magnetic file's k list is (0, 0, 0.5), and the supercell was asked for k = (0, 0, 0.25): its reflections are satellites of those. Build the supercell for one of them."; an integer k refused: "k = (0, 0, 1) is a reciprocal lattice vector: its satellites fall on the nuclear reflections, and there is no magnetic supercell to build for it." |
+| 5 | The merge's refusal at ⅓ | "(0, 0, 0.3333333333333333)" | the panel's formatting: "(0, 0, 0.3333333333)" |
+| 6 | Back on a reopened step with a blank k, or no panel saved, and a file's k | the page's own fill counted as an edit (history modelled the panel as (¼, 0, ¼) or blank) | history models the panel as the page opens it, the file's k filled into a blank k (`kTextOnFile`): the step, not an edit. And a second file's k replaces the panel's own untouched fill; a typed k stays |
+
 ## Checks
 
-Whole-project `npx tsc -b --noEmit` 0 and `npm run lint` 0. 116 related test files
-(supercell, FullProf `.int`, MCP, magnetic, single crystal): 1026 passed, 0 failed. The full
+Whole-project `npx tsc -b --noEmit` 0, `npm run build` 0 and `npm run lint` 0. 118 related test
+files (supercell, FullProf `.int`, MCP, magnetic, single crystal, history): 1057 passed, 0
+failed (round 1). The full
 suite runs on CI.
 
 ## Not checked
 
 - Not opened in the app.
 - A k equal to the file's up to a reciprocal lattice vector or its opposite is refused as
-  another k (the panel's existing comparison, to 10⁻⁶).
+  another k: kept so by both reviewers and the coordinator (the same supercell, but not the
+  same placement without re-indexing).

@@ -98,6 +98,24 @@ export function componentDenominator(v: number, options: ClassifyOptions = {}): 
   return null;
 }
 
+/**
+ * k with each commensurate component at its exact fraction (0.3333, as a file
+ * writes ⅓, is ⅓), as the supercell reads it (componentDenominator, 10⁻⁴); an
+ * incommensurate component as it is.
+ */
+export function exactK(k: Vec3): Vec3 {
+  return k.map((c) => {
+    const n = componentDenominator(c);
+    return n === null ? c : Math.round(c * n) / n + 0;
+  }) as unknown as Vec3;
+}
+
+/** Whether two k are the same: each component the same commensurate fraction (exactK), or within 10⁻⁶ where it is not one. */
+export function sameK(a: Vec3, b: Vec3): boolean {
+  const [x, y] = [exactK(a), exactK(b)];
+  return x.every((c, i) => Math.abs(c - y[i]!) < 1e-6);
+}
+
 /** Finite magnetic supercell of a commensurate k. */
 export interface KSupercell {
   /** Per-axis multiplier Nᵢ: the supercell is (N₁a, N₂b, N₃c). */

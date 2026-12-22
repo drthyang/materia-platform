@@ -53,7 +53,7 @@ import { SummaryCards, type SummaryCardData } from "@/app/ui/SummaryCards";
 import type { CifRefinementMeta } from "@/core/export/cif";
 import { filterRuleText } from "@/core/diagnostics/filterWarning";
 import { batchesNotInInt, writeFullProfInt } from "@/core/export/fullprofInt";
-import { intFiles, otherK, supercellK } from "@/app/intExport";
+import { intFiles, kTextOnFile, otherK, supercellK } from "@/app/intExport";
 import { magneticIonCandidates } from "@/core/magnetic/magneticIons";
 import { mergeToMagneticSupercell, type ModulatedIon } from "@/core/magnetic/magneticSupercell";
 import type { MomentDegeneracy } from "@/core/magnetic/canonicalize";
@@ -251,10 +251,16 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // moment model, and runs the single-dataset magnetic multi-start — WITHOUT
   // mutating App state (the shared structure/3D view stay in the base cell).
   const [kText, setKText] = useState<[string, string, string]>(() => { const [a, b, c] = (restoredModulated ?? NEW_MODULATED).kText; return [a, b, c]; });
-  // A magnetic file that gives its k fills an empty panel; a k already typed stays, and the panel says that they differ.
+  // A magnetic file that gives its k fills an empty panel, and replaces a k the panel filled in itself from an earlier file that
+  // nobody changed since (kTextOnFile); a k typed by the user stays, and the panel says that they differ.
   const fileK = magneticDataset?.propagation;
+  const filledK = useRef<[string, string, string] | null>(null);
   useEffect(() => {
-    if (fileK) setKText((t) => (t.every((c) => c.trim() === "") ? [String(fileK[0]), String(fileK[1]), String(fileK[2])] : t));
+    setKText((t) => {
+      const next = kTextOnFile(t, filledK.current, fileK);
+      filledK.current = next.filled;
+      return next.text;
+    });
   }, [fileK]);
   const magIons = useMemo(() => magneticIonCandidates(structure), [structure]);
   // Per-candidate hypothesis: whether it carries a moment, its direction (crystal
