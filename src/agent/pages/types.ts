@@ -43,6 +43,8 @@ export type Plan =
       readonly preview: string;
       /** `decision`: the user's picks on a card with options; absent when approved without one (auto mode, or a card with none). */
       readonly apply: (host: PageHost, decision?: CardDecision) => Promise<ChangeResult>;
+      /** The card is shown even in auto mode: the change is the user's to approve (a batch of satellites alone freed). */
+      readonly alwaysAsk?: boolean;
       /** Options the card shows, the Agent's pick preselected (cardOptions.ts). */
       readonly options?: readonly CardOptionGroup[];
     };

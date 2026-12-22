@@ -794,6 +794,8 @@ export function singleCrystalReportInput(o: {
   readonly totalReflections: number;
   /** Satellites left out while there is no magnetic model. */
   readonly satellitesLeftOut?: number;
+  /** Under a magnetic model, the batches of satellites alone and what their scale is held at (satelliteBatchScale.ts). */
+  readonly satelliteBatches?: readonly { readonly line: string; readonly details: string }[];
   readonly excluded: number;
   readonly filterOn: boolean;
   readonly cutoffSigma: number;
@@ -913,6 +915,7 @@ export function singleCrystalReportInput(o: {
     `R1 = Σ||F_o| − |F_c|| / Σ|F_o| over reflections with F_o² > 2σ(F_o²); wR2 = √(Σ w (F_o² − F_c²)² / Σ w (F_o²)²) and GooF = √(Σ w (F_o² − F_c²)² / (N − P)) over all reflections, ${weightText} (SHELX conventions).`,
     "R_int = Σ|F_o² − ⟨F_o²⟩| / Σ F_o² over Laue-equivalent groups with two or more members (in a non-centrosymmetric group, the Friedel mates apart and the systematic absences left out, as SHELXL merges it); R_σ = Σ σ(F_o²) / Σ F_o².",
     ...(counted ? [counted] : []),
+    ...(o.satelliteBatches ?? []).map((b) => `${b.line} ${b.details}`),
     ...(magnetic.section
       ? ["Magnetic reflections are computed from the moment component perpendicular to the scattering vector with the dipole ⟨j0⟩ form factor; with a magnetic model applied, the calculated intensity is nuclear + magnetic and one scale is shared."]
       : []),

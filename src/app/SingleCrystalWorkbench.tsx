@@ -41,7 +41,7 @@ import {
   filterWarning, liveStateOf, magneticCifNote, momentFit, momentFitNote, nothingToFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
   twinStepLabel, withAdpModel, withDataset, withExtinctionModel, withFit, withFixed, withHand, withLoadedStructure, withMagneticModel, withMerged, withOmitted,
   withOutlierFilter, withParameter, withParameterTies, withRadiation, withReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting,
-  workspaceOf, type Probe,
+  satelliteBatchScales, workspaceOf, type Probe,
 } from "@/app/singleCrystalPage";
 import { KSearchPanel } from "@/components/KSearchPanel";
 import type { MagneticFit } from "@/app/magneticStep";
@@ -167,6 +167,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
 
   // Anisotropic sites whose refined U is not positive-definite (validation).
   const nonPositiveDefinite = useMemo(() => nonPositiveDefiniteSites(refinedStructure), [refinedStructure]);
+  // Under a magnetic model, a batch of satellites alone: its scale, held at the first nuclear batch's, and why (satelliteBatchScale.ts).
+  const satelliteBatchWarnings = satelliteBatchScales(model).map((b) => ({ text: b.line, details: b.details }));
   const outliers = useMemo(
     () => [...comparison.rows].sort((a, b) => Math.abs(b.deltaOverSigma) - Math.abs(a.deltaOverSigma)).slice(0, 6),
     [comparison],
@@ -811,6 +813,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
               outlierFilter={outlierFilter}
               omitted={filterOn ? { count: excluded, rule: filterRuleText(model.filter) } : undefined}
               schemeInUse={weighting !== null}
+              cautions={satelliteBatchWarnings}
             />
           ) : (<>
           {/* Fo² vs Fc² beside the 3D structure model; stacks when the panel is narrow. */}
@@ -861,6 +864,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
         <ParameterPanel
           params={params}
           esd={result ? shownEsds(params, result) : undefined}
+          {...(satelliteBatchWarnings.length > 0 ? { warnings: satelliteBatchWarnings } : {})}
           onChange={onParamChange}
           onRefine={() => runRefine(false)}
           onThorough={() => void runThorough()}

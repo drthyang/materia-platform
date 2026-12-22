@@ -65,6 +65,8 @@ export interface SingleCrystalValidationProps {
   readonly schemeInUse?: boolean;
   /** Reflections currently omitted by that control, flagged in the strip. */
   readonly omitted?: { readonly count: number; readonly rule: string } | undefined;
+  /** Warnings about the model to read first (a batch of satellites alone, its scale held), each with why behind "?". */
+  readonly cautions?: readonly { readonly text: string; readonly details: string }[];
 }
 
 const pct = (v: number, digits = 2): string => (Number.isFinite(v) ? `${(100 * v).toFixed(digits)}%` : "—");
@@ -107,6 +109,11 @@ export function SingleCrystalValidationView(props: SingleCrystalValidationProps)
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      {props.cautions?.map((c) => (
+        <div key={c.text} role="alert" style={{ fontSize: 12, lineHeight: 1.4, color: color.warnInk }}>
+          ⚠ {c.text} <details style={{ display: "inline" }}><summary style={{ display: "inline", cursor: "pointer" }} aria-label="Why">?</summary> {c.details}</details>
+        </div>
+      ))}
       <MetricStrip>
         <Metric value={v.reflectionsPerParameter.toFixed(1)} label="refl / param" tone={v.reflectionsPerParameter >= need ? "ok" : "warn"} title={`${v.independent} independent reflections${v.independent > (v.uniqueAllowed ?? v.uniqueObserved) ? " (Friedel pairs apart)" : ""} / ${nParams} free parameters; checkCIF asks ≥ ${need}`} />
         {v.completeness !== undefined ? <Metric value={pct(v.completeness, 1)} label="complete" title={`to sinθ/λ ${v.sinThetaOverLambdaMax.toFixed(3)} Å⁻¹`} tone={v.completeness >= 0.95 ? "ok" : v.completeness >= 0.9 ? "note" : "warn"} /> : null}
