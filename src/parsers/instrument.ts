@@ -113,6 +113,19 @@ function irfWidthLine(lines: readonly string[]): { readonly row: readonly string
   return { row, below: used.some((l, i) => i > at && numbers(l)) };
 }
 
+/** The file's line numbers (from 1) of the lines of three numbers or more alone above the first JOBT or WAVE line: the title or under it, never the row. */
+function irfNumbersAboveHeader(lines: readonly string[]): number[] {
+  const head = lines.findIndex((l) => /^\s*(?:JOBT|WAVE)\b/i.test(l));
+  const out: number[] = [];
+  for (let i = 0; i < (head < 0 ? 0 : head); i++) {
+    const t = lines[i]!.split(/[!#]/)[0]!.trim();
+    if (lines[i]!.trim().startsWith("!") || t === "") continue;
+    const words = t.split(/\s+/);
+    if (words.length >= 3 && words.every((w) => Number.isFinite(Number(w)))) out.push(i + 1);
+  }
+  return out;
+}
+
 /**
  * A FullProf time-of-flight calibration line, read by its keyword and the
  * number of values, as FullProf documents them (FullProf news, 12 October
@@ -396,11 +409,14 @@ function parseFullProfIrf(text: string): Pick<InstrumentBank, "parameters" | "ex
   const zero = zer ? need(irfValue("ZER", "", zer[0])) : undefined;
   const line = irfWidthLine(lines);
   if (line && "fault" in line) notRead.profile.push(line.fault);
+  // A line of numbers alone above JOBT/WAVE is header (the title, or under it): not read as the row, and said (main read it).
+  for (const n of irfNumbersAboveHeader(lines)) notRead.other.push(`a line of numbers above JOBT/WAVE (line ${n}) is taken for the title`);
   // The line's six values are one profile: one that cannot be read costs all six (U, V, W and the Lorentzian X, Y, Z).
   const read = line && "row" in line ? { uvw: irfUvw(line.row, notRead), xyz: irfXyz(line.row, notRead) } : undefined;
   // FullProf's manual writes one row for each wavelength; the second's is not used (task 047 decides more).
   // Only a real second wavelength: given, not 0, and not the first ("WAVE 2.4 2.4 0.0" is one wavelength).
-  const secondRow = line !== null && "row" in line && line.below && lam2 !== undefined && lam2 !== 0 && lam2 !== lam1;
+  // As the page models Kα₂: a second wavelength with a ratio above 0.
+  const secondRow = line !== null && "row" in line && line.below && lam2 !== undefined && lam2 !== 0 && lam2 !== lam1 && ratio !== undefined && ratio > 0;
   const uvw = read?.uvw && read.xyz ? read.uvw : undefined;
   // The same line's Lorentzian (the owner's decision, 2026-12-22, task 045): FullProf's X is the strain term (tanθ), GSAS-II's Y;
   // its Y the size term (1/cosθ), GSAS-II's X; its Z a constant, which the page does not use (the "Not used" line).

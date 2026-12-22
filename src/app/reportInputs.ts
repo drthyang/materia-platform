@@ -138,7 +138,9 @@ export function instrumentProfileRow(instrument: InstrumentParameters, loaded: b
   const l = instrument.x !== undefined ? ` · X ${figures(instrument.x)}, Y ${figures(instrument.y ?? 0)} (Lorentzian, centideg${fromIrf ? "; GSAS-II's convention: FullProf's Y as X, its X as Y, × 100" : ""})` : "";
   const a = instrument.asymmetry ? ` · S/L ${instrument.asymmetry.sl}, H/L ${instrument.asymmetry.hl}` : "";
   const z = lorentzZUnused(fileBank);
-  return [{ label: "Instrument profile (file)", value: `${g}${l}${a}${z ? ` · ${z.line}` : ""}${irf ? ` · ${irf.lines.join(" ")}` : ""}` }];
+  // A FullProf .irf's values not read (a line of numbers above JOBT/WAVE taken for the title), as the card says them.
+  const notRead = fileBank?.format === "irf" && fileBank.extras.gsasNotRead?.length ? ` · Not read: ${fileBank.extras.gsasNotRead.join("; ")}.` : "";
+  return [{ label: "Instrument profile (file)", value: `${g}${l}${a}${z ? ` · ${z.line}` : ""}${irf ? ` · ${irf.lines.join(" ")}` : ""}${notRead}` }];
 }
 
 /** The cell's esds as the structure file gives them, in a few words: "a 12.7506(1), c 27.6245(3) Å", the lengths the lattice holds equal given once. */

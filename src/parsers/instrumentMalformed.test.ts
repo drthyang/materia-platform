@@ -21,6 +21,7 @@ import { bankAdvice, instrumentBankOptions, matchingInstrumentBank, unreadBanksN
 import { fileProfileNote } from "@/app/tofWidthNote";
 import { tofFileProfileOf } from "@/app/powderSpec";
 import { parse_instrument } from "@/mcp/tools";
+import { instrumentProfileRow } from "@/app/reportInputs";
 import { FIVE_BANK_INSTPRM, IRF_NPROF10, IRF_TWO_BANKS, IRF_ZD2TOT, SEMICOLON_CW_INSTPRM, SEMICOLON_TOF_INSTPRM } from "@/testSupport/instprmFixtures";
 
 const FWHM2 = 8 * Math.log(2);
@@ -357,13 +358,19 @@ describe("FullProf .irf, constant wavelength", () => {
     expect(only(bare("10 06 2004\n 0.004 -0.002 0.003")).extras.gsasProfileNotRead).toBe('U, V and W are not taken, because either of two lines may give them: "10 06 2004" or "0.004 -0.002 0.003"');
   });
 
+  /** What is said of a title: a line of numbers alone (its comment aside) is named as taken for the title. */
+  const said = (title: string, line: number): Record<string, unknown> => {
+    const t = title.split(/[!#]/)[0]!.trim().split(/\s+/);
+    return t.length >= 3 && t.every((w) => Number.isFinite(Number(w))) ? { gsasNotRead: [`a line of numbers above JOBT/WAVE (line ${line}) is taken for the title`] } : {};
+  };
   it("the first line is always the title, never a row: whatever numbers or comment it holds (fix round 2, item 1)", () => {
     // The reviewers' titles: on 7eb5f91e "2026 12 22 10 30 00 # calibration run" gave U/V/W/X/Y 20260000/120000/220000/3000/1000,
     // "1 2 3 4 5 6 ! title of numbers" was read and the real row ignored, "2024 05 17 # date title" lost the profile.
     for (const title of ["2026 12 22 10 30 00 # calibration run", "1 2 3 4 5 6 ! title of numbers", "2024 05 17 # date title", "10 06 2004", ROW]) {
       const bank = only(irf().replace("Resolution of a made-up diffractometer", title));
       expect(bank.parameters, title).toEqual(GOOD);
-      expect(bank.extras, title).toEqual({});
+      // A title of numbers alone is said (re-check of the small round); one with words in it is not.
+      expect(bank.extras, title).toEqual(said(title, 1));
     }
     // "!" lines above the title are comments; the title is the first line that is not one (Claude's re-check of bdf3c5e3:
     // "! U V W from a made-up standard" over a numeric title gave U = 20260000 and called the real row the second wavelength's).
@@ -371,14 +378,14 @@ describe("FullProf .irf, constant wavelength", () => {
       for (const title of ["2026 12 22 10 30 00 # calibration run", "1 2 3 4 5 6", "Resolution of a made-up diffractometer"]) {
         const bank = only(`${comments}\n${irf().replace("Resolution of a made-up diffractometer", title)}`);
         expect(bank.parameters, `${comments} / ${title}`).toEqual(GOOD);
-        expect(bank.extras, `${comments} / ${title}`).toEqual({});
+        expect(bank.extras, `${comments} / ${title}`).toEqual(said(title, comments.split("\n").length + 1));
       }
     }
     // A title alone, no row: the calibration, and nothing said of a profile.
     for (const title of ["10 06 2004", ROW]) {
       const bank = only(`${title}\nJOBT XRAY\nWAVE 1.5 1.6 0.5\n`);
       expect(bank.parameters, title).toEqual(CALIBRATION);
-      expect(bank.extras, title).toEqual({});
+      expect(bank.extras, title).toEqual(said(title, 1));
     }
   });
 
@@ -629,3 +636,23 @@ describe("pull request 295, after round 2: the second wavelength's row only for 
     for (const wave of ["2.4 2.4 0.0", "1.5406 0 0", "1.5406"]) expect(only(two(wave)).extras.secondWavelengthRow, wave).toBeUndefined();
   });
 });
+
+describe("pull request 295, re-check of the small round", () => {
+  const two = (wave: string): string => ["A made-up X-ray diffractometer", "JOBT XRAY", `WAVE ${wave}`, " 0.004 -0.002 0.003 0.01 0.02 0", " 0.005 -0.003 0.004 0.01 0.02 0"].join("\n") + "\n";
+  it("a line of numbers above JOBT/WAVE is said: taken for the title, not read as the row", () => {
+    const text = ["2026 12 22 10 30 00", "JOBT XRAY", "WAVE 1.5 1.6 0.5", " 0.004 -0.002 0.003 0 0 0"].join("\n") + "\n";
+    const bank = parseInstrumentFile(text).banks[0]!;
+    expect(bank.parameters).toMatchObject({ u: 0.004 * 1e4 });
+    expect(bank.extras.gsasNotRead).toEqual(["a line of numbers above JOBT/WAVE (line 1) is taken for the title"]);
+    expect(unusedNote(bank, undefined, bank.parameters)!.line).toContain("Not read: a line of numbers above JOBT/WAVE (line 1) is taken for the title.");
+    expect(instrumentProfileRow(bank.parameters, true, null, bank)[0]!.value).toContain("Not read: a line of numbers above JOBT/WAVE (line 1) is taken for the title.");
+    expect((parse_instrument({ text }) as unknown as { notRead?: string[] }).notRead).toContain("a line of numbers above JOBT/WAVE (line 1) is taken for the title");
+    // A worded title: nothing said.
+    expect(parseInstrumentFile(["A made-up one", "JOBT XRAY", "WAVE 1.5 1.6 0.5", " 0.004 -0.002 0.003 0 0 0"].join("\n")).banks[0]!.extras.gsasNotRead).toBeUndefined();
+  });
+  it("the second wavelength's line only where the page models Kα₂: a ratio above 0", () => {
+    expect(parseInstrumentFile(two("1.5406 1.5444 0.5")).banks[0]!.extras.secondWavelengthRow).toBe(true);
+    expect(parseInstrumentFile(two("1.5406 1.5444 0")).banks[0]!.extras.secondWavelengthRow).toBeUndefined();
+  });
+});
+
