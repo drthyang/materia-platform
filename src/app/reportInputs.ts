@@ -60,7 +60,7 @@ import { APP_VERSION } from "@/app/constants";
 import { defaultInstrumentInUse } from "@/app/defaultInstruments";
 import { bankCoverage, holdNote, startingPointWarning } from "@/app/bankFollow";
 import { savedInstrumentRejected } from "@/app/savedInstrument";
-import { prmInstrumentBank } from "@/app/bankChoice";
+import { currentInstrumentBank, instrumentFileOf, IRF_RES_LINE, lorentzZUnused, prmInstrumentBank } from "@/app/bankChoice";
 import type { InstrumentBank } from "@/parsers/instrument";
 import { minMax } from "@/core/math/extent";
 import { activeZeroAdpFixes, zeroAdpFixText, zeroAdpProposals, ZERO_ADP_BAYES } from "@/core/diagnostics/zeroAdp";
@@ -123,7 +123,7 @@ const capitalized = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1
  * in the parameter table: what a profile standard is measured against (round
  * 10, NAC against 11-BM's 2009 LaB₆ profile).
  */
-function instrumentProfileRow(instrument: InstrumentParameters, loaded: boolean, prmBank: InstrumentBank | null = null): ReportRow[] {
+export function instrumentProfileRow(instrument: InstrumentParameters, loaded: boolean, prmBank: InstrumentBank | null = null, fileBank: InstrumentBank | null = null): ReportRow[] {
   // A TOF file that gives the profile: the Instrument card's own line on it (app/tofWidthNote.ts); of a classic GSAS .prm, with its bank.
   const file = loaded ? fileProfileNote(instrument, prmBank) : null;
   if (file) return [{ label: "Instrument profile (file)", value: file.line }];
@@ -132,9 +132,12 @@ function instrumentProfileRow(instrument: InstrumentParameters, loaded: boolean,
   if (fault !== undefined) return [{ label: "Instrument profile (file)", value: `Not read: ${fault}. The calibration (${instrument.kind === "tof" ? "difC, difA, Zero" : "the wavelength and Zero"}) is the file's; the peak shape is the page's own profile.` }];
   if (!loaded || instrument.kind !== "constantWavelength" || instrument.u === undefined) return [];
   const g = `U ${instrument.u.toFixed(3)}, V ${(instrument.v ?? 0).toFixed(3)}, W ${(instrument.w ?? 0).toFixed(3)} (Gaussian FWHM², centideg²)`;
-  const l = instrument.x !== undefined ? ` · X ${instrument.x}, Y ${instrument.y ?? 0} (Lorentzian, centideg)` : "";
+  // A FullProf .irf's X and Y are held in GSAS-II's convention (its Y as X, its X as Y, × 100): said where they are shown.
+  const irf = fileBank?.format === "irf";
+  const l = instrument.x !== undefined ? ` · X ${instrument.x}, Y ${instrument.y ?? 0} (Lorentzian, centideg${irf ? "; GSAS-II's convention: FullProf's Y as X, its X as Y, × 100" : ""})` : "";
   const a = instrument.asymmetry ? ` · S/L ${instrument.asymmetry.sl}, H/L ${instrument.asymmetry.hl}` : "";
-  return [{ label: "Instrument profile (file)", value: `${g}${l}${a}` }];
+  const z = lorentzZUnused(fileBank);
+  return [{ label: "Instrument profile (file)", value: `${g}${l}${a}${z ? ` · ${z.line}` : ""}${irf ? ` · ${IRF_RES_LINE}` : ""}` }];
 }
 
 /** The cell's esds as the structure file gives them, in a few words: "a 12.7506(1), c 27.6245(3) Å", the lengths the lattice holds equal given once. */
@@ -492,7 +495,7 @@ export function powderReportInput(o: {
     ...(defaultInstrument ? [{ label: "Instrument parameters", value: defaultInstrument.report }] : []),
     ...bankRow,
     // No line on what the file's profile is while the saved values are not the file's.
-    ...(rejected ? [] : instrumentProfileRow(o.instrument, o.instrumentLoaded, prmInstrumentBank(session.rawInstrument, o.instrument))),
+    ...(rejected ? [] : instrumentProfileRow(o.instrument, o.instrumentLoaded, prmInstrumentBank(session.rawInstrument, o.instrument), session.rawInstrument ? currentInstrumentBank(instrumentFileOf(session.rawInstrument.text), session.rawInstrument, o.instrument) : null)),
     { label: "Range", value: `${num(xmin, pattern.xUnit === "tof" ? 0 : 3)} – ${num(xmax, pattern.xUnit === "tof" ? 0 : 3)} ${unit} · ${pattern.points.length} points` },
     ...(o.fitRange ? [{ label: "Fit window", value: `${num(o.fitRange.min, 3)} – ${num(o.fitRange.max, 3)} (${o.xLabel}) · ${o.pointsInWindow} points` }] : []),
     { label: "Background", value: capitalized(backgroundLabel(session.powderProfile.backgroundType, session.backgroundTerms)) },

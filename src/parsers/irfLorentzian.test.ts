@@ -9,6 +9,9 @@
 import { describe, expect, it } from "vitest";
 import { parseInstrumentFile } from "@/parsers/instrument";
 import { unusedNote } from "@/app/bankChoice";
+import { agentInstrumentNotes } from "@/app/bankFollow";
+import { instrumentProfileRow } from "@/app/reportInputs";
+import { parse_instrument } from "@/mcp/tools";
 import { buildPowderSpec } from "@/app/powderSpec";
 import { applyParameters } from "@/core/workflow/apply";
 import { exampleStructure } from "@/examples/mn3ga";
@@ -22,10 +25,10 @@ describe("task 045: a constant-wavelength .irf's Lorentzian", () => {
     const b = bankOf("0.25 -0.30 0.20 0.012 0.034 0.005");
     expect(b.parameters).toMatchObject({ kind: "constantWavelength", u: 0.25 * 1e4, v: -0.3 * 1e4, w: 0.2 * 1e4, x: 0.034 * 100, y: 0.012 * 100 });
     expect(b.extras.lorentzZ).toBe(0.005 * 100);
-    expect(unusedNote(b, "isotropic")!.line).toBe("Not used: Lorentzian Z.");
+    expect(unusedNote(b, "isotropic")!.line).toBe("Not used: FullProf's Z = 0.005°. Read as FullProf's Res = 1: the file's widths are the instrument's.");
     const zeroZ = bankOf("0.25 -0.30 0.20 0.012 0.034 0");
     expect(zeroZ.extras.lorentzZ).toBeUndefined();
-    expect(unusedNote(zeroZ, "isotropic")).toBeNull();
+    expect(unusedNote(zeroZ, "isotropic")!.line).toBe("Read as FullProf's Res = 1: the file's widths are the instrument's.");
   });
 
   it("the page's Lorentzian width is FullProf's own, H_L = X·tanθ + Y/cosθ (degrees), at every angle", () => {
@@ -48,5 +51,42 @@ describe("task 045: a constant-wavelength .irf's Lorentzian", () => {
     const b = parseInstrumentFile(["A made-up diffractometer", "JOBT NEUT", "WAVE 1.594 1.594 0.0", " 0.25 -0.30 0.20"].join("\n") + "\n").banks[0]!;
     expect(b.parameters).not.toHaveProperty("x");
     expect(b.parameters).not.toHaveProperty("y");
+  });
+});
+
+describe("pull request 295, review round 1", () => {
+  it("1: a comment after the row (FullProf's manual writes \"! U V W X Y Z\" there) does not lose the profile", () => {
+    const b = bankOf("0.25 -0.30 0.20 0.012 0.034 0   ! U V W X Y Z");
+    expect(b.parameters).toMatchObject({ u: 0.25 * 1e4, v: -0.3 * 1e4, w: 0.2 * 1e4, x: 0.034 * 100, y: 0.012 * 100 });
+    expect(b.extras.gsasProfileNotRead).toBeUndefined();
+  });
+
+  it("2: a row of four values (no Y) gives no Lorentzian, as one of three", () => {
+    const b = bankOf("0.21 -0.43 0.37 0.081");
+    expect(b.parameters).toMatchObject({ u: 0.21 * 1e4 });
+    expect(b.parameters).not.toHaveProperty("x");
+    expect(b.parameters).not.toHaveProperty("y");
+  });
+
+  it("3, 4, 5: Z in the file's own letter, value and unit, on the card, the report, MCP and the Copilot; the X/Y convention; Res = 1", () => {
+    const text = irf("0.25 -0.30 0.20 0.012 0.034 0.02");
+    const b = parseInstrumentFile(text).banks[0]!;
+    const note = unusedNote(b, "isotropic")!;
+    expect(note.line).toBe("Not used: FullProf's Z = 0.02°. Read as FullProf's Res = 1: the file's widths are the instrument's.");
+    expect(note.detail).toContain("FullProf's Z = 0.02°, a constant Lorentzian width, is read and not used: the page's Lorentzian has no constant term.");
+    expect(note.detail).toContain("FullProf's Y (size, × 1/cosθ) as X and its X (strain, × tanθ) as Y, × 100.");
+    // The report's row.
+    const row = instrumentProfileRow(b.parameters, true, null, b)[0]!;
+    expect(row.value).toContain("X 3.4, Y 1.2 (Lorentzian, centideg; GSAS-II's convention: FullProf's Y as X, its X as Y, × 100)");
+    expect(row.value).toContain("Not used: FullProf's Z = 0.02°.");
+    expect(row.value).toContain("Read as FullProf's Res = 1");
+    // MCP.
+    expect((parse_instrument({ text }) as { notUsed?: string }).notUsed).toBe("FullProf's Z = 0.02°, a constant Lorentzian width, is read and not used: the page's Lorentzian has no constant term.");
+    // The Copilot (get_state's instrument notes).
+    expect(agentInstrumentNotes({ name: "d1b.irf", text }, true, null, b.parameters)?.notUsed).toBe("FullProf's Z = 0.02°, a constant Lorentzian width, is read and not used: the page's Lorentzian has no constant term.");
+    // A project saved before task 045 (no X, Y on its instrument): the report shows no X, Y; Z is still the file's.
+    const { x: _x, y: _y, ...old } = b.parameters as { x?: number; y?: number } & typeof b.parameters;
+    const oldRow = instrumentProfileRow(old as typeof b.parameters, true, null, b)[0]!;
+    expect(oldRow.value).not.toContain("Lorentzian, centideg");
   });
 });

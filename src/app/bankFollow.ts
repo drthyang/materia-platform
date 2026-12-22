@@ -18,7 +18,7 @@ import type { Session } from "@/app/powderSession";
 import { withInstrumentFile, type PowderPage } from "@/app/powderPage";
 import { parameterGroupOf } from "@/app/ui/parameterGroups";
 import {
-  DIFC_TOLERANCE, currentDataBank, currentInstrumentBank, dataBankRef, dataBanksOf, hasBankChoice, instrumentFileOf, matchingInstrumentBank, unreadBanksAgentNote,
+  DIFC_TOLERANCE, currentDataBank, currentInstrumentBank, dataBankRef, dataBanksOf, hasBankChoice, instrumentFileOf, lorentzZUnused, matchingInstrumentBank, unreadBanksAgentNote,
   uncoveredDataBank, type UncoveredBank,
 } from "@/app/bankChoice";
 import { defaultInstrumentInUse } from "@/app/defaultInstruments";
@@ -255,6 +255,8 @@ export interface AgentInstrumentNotes {
   readonly startingPoint?: string;
   /** The instrument file has banks that could not be read: which, and why. */
   readonly banksNotRead?: string;
+  /** A term the instrument file gives that the page does not use (a constant-wavelength Lorentzian Z), in the file's own letter and unit. */
+  readonly notUsed?: string;
   /**
    * `refineHeld` is the hold of a reopened project whose saved instrument
    * values the kept file does not give today (app/savedInstrument.ts): what
@@ -270,6 +272,7 @@ export function agentInstrumentNotes(rawInstrument: Session["rawInstrument"], in
   const rejected = savedInstrumentRejected(rawInstrument, instrument, instrumentLoaded);
   const u = rejected ? undefined : coverage?.uncovered;
   const unread = instrumentLoaded && rawInstrument ? unreadBanksAgentNote(instrumentFileOf(rawInstrument.text)) : null;
+  const z = instrumentLoaded && rawInstrument && instrument ? lorentzZUnused(currentInstrumentBank(instrumentFileOf(rawInstrument.text), rawInstrument, instrument)) : null;
   const notes: AgentInstrumentNotes = {
     ...(d ? { defaultParameters: d.agent } : {}),
     ...(rejected ? { refineHeld: rejected.agent, savedValuesRejected: true as const } : {}),
@@ -280,6 +283,7 @@ export function agentInstrumentNotes(rawInstrument: Session["rawInstrument"], in
       ? { startingPoint: `${heldNameCap(u)}'s parameters are the starting point for data bank ${u.dataBank}, which the instrument file does not cover (the user's choice${heldOffText(u)}): ${calibRows(u)} must be refined and the calculated peak positions checked against the observed ones; the peak-shape terms are ${heldName(u)}'s and may not match this bank's peak widths.` }
       : {}),
     ...(unread ? { banksNotRead: unread } : {}),
+    ...(z ? { notUsed: z.sentence } : {}),
   };
   return Object.keys(notes).length > 0 ? notes : undefined;
 }

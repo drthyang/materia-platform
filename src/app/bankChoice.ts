@@ -416,15 +416,38 @@ export function unusedNote(bank: InstrumentBank | null, mustrain: MustrainModel 
     ];
     return { line: line.join(" "), detail: detail.join(" ") };
   }
-  const zUnused = e.lorentzZ !== undefined && e.lorentzZ !== 0;
-  const lines = [...notReadLines(bank), ...(zUnused ? ["Not used: Lorentzian Z."] : [])];
+  const z = lorentzZUnused(bank);
+  // A constant-wavelength .irf: read as FullProf's Res = 1, its row's widths the instrument's (FullProf's .pcr says Res; the file cannot).
+  const irf = bank.format === "irf" && p.kind === "constantWavelength" && p.u !== undefined;
+  const lines = [...notReadLines(bank), ...(z ? [z.line] : []), ...(irf ? [IRF_RES_LINE] : [])];
   if (lines.length === 0) return null;
   return {
     line: lines.join(" "),
     detail: [
       ...(e.gsasProfileNotRead !== undefined ? [prmProfileNotReadSentence(bank.bank, e.gsasProfileNotRead, p.kind)] : []),
       ...(e.gsasNotRead?.length ? [prmNotReadSentence(e.gsasNotRead)] : []),
-      ...(zUnused ? [`The profile has the Lorentzian X and Y of the file and no constant term, so Z = ${e.lorentzZ} is read and left out.`] : []),
+      ...(z ? [z.sentence] : []),
+      ...(irf ? [IRF_CONVENTION_SENTENCE] : []),
     ].join(" "),
+  };
+}
+
+/** The Instrument card's line on a constant-wavelength FullProf .irf. */
+export const IRF_RES_LINE = "Read as FullProf's Res = 1: the file's widths are the instrument's.";
+/** How the page holds a FullProf .irf's widths. */
+export const IRF_CONVENTION_SENTENCE = "The page holds the file's widths in GSAS-II's convention: U, V, W as FWHM² in centidegrees² (FullProf's, which are FWHM² in degrees², × 10⁴), and the Lorentzian X and Y in centidegrees, FullProf's Y (size, × 1/cosθ) as X and its X (strain, × tanθ) as Y, × 100.";
+
+/**
+ * A constant Lorentzian width (Z) the instrument file gives and the page does
+ * not use (the page's Lorentzian is X/cosθ + Y·tanθ), in the file's own letter,
+ * value and unit: a short line and a sentence. Null where it gives none.
+ */
+export function lorentzZUnused(bank: InstrumentBank | null): { readonly line: string; readonly sentence: string } | null {
+  const z = bank?.extras.lorentzZ;
+  if (!bank || z === undefined || z === 0 || bank.parameters.kind !== "constantWavelength") return null;
+  const value = bank.format === "irf" ? `FullProf's Z = ${+(z / 100).toPrecision(6)}°` : `Z = ${z} (centidegrees)`;
+  return {
+    line: `Not used: ${value}.`,
+    sentence: `${value}, a constant Lorentzian width, is read and not used: the page's Lorentzian has no constant term.`,
   };
 }

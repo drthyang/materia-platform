@@ -84,7 +84,8 @@ const NUMBER_LIKE = /^(?:[-+]?[\d.,]*\d[\d.,]*(?:[eEdD][-+]?\d+)?|\*+|[-+]?(?:na
  *    alone or as long as six, or its place: the file's first line is its title.
  */
 function irfWidthLine(lines: readonly string[]): { readonly row: readonly string[] } | { readonly fault: string } | null {
-  const used = lines.map((l) => l.trim()).filter((l) => l !== "" && !/^[!#]/.test(l));
+  // A comment after the values ("0.25 -0.3 0.2 0 0 0  ! U V W X Y Z", as FullProf's manual writes the row) is not read: FullProf ignores it.
+  const used = lines.map((l) => l.split(/[!#]/)[0]!.trim()).filter((l) => l !== "");
   const wordsOf = (l: string): string[] => l.split(/\s+/);
   /** A line that may be the one, whatever it holds: no keyword, not the title, `n` words or more, most of them written as numbers. */
   const maybe = (n: number) => (l: string, i: number): boolean => {
@@ -428,7 +429,9 @@ function irfXyz(row: readonly string[], notRead: NotRead): { readonly x?: number
   };
   const [fx, fy, fz] = [one(3, "X"), one(4, "Y"), one(5, "Z")];
   if (failed) return undefined;
-  return { ...(fy !== undefined ? { x: fy } : {}), ...(fx !== undefined ? { y: fx } : {}), ...(fz !== undefined ? { z: fz } : {}) };
+  // A Lorentzian only from a row that gives both X and Y (the coordinator's decision): a row of four values gives none, as one of three.
+  if (fx === undefined || fy === undefined) return {};
+  return { x: fy, y: fx, ...(fz !== undefined ? { z: fz } : {}) };
 }
 
 /** U, V and W of their line (centidegrees²), which has no keyword: each is named by its own letter. */
