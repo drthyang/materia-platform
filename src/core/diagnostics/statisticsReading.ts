@@ -14,6 +14,7 @@ import { pct, sig } from "@/core/math/precision";
 
 export interface QuotedMerge {
   readonly unique: number;
+  readonly distinct?: number;
   readonly redundancy: number;
   readonly rInt: number;
   readonly rSigma: number;
@@ -29,6 +30,9 @@ export const quotedMerge = (m: MergeStatistics): QuotedMerge => m.friedelApart ?
 /** The data hold repeats to compare: an R_int means something. */
 export const hasRepeats = (m: QuotedMerge): boolean => m.redundancy > 1 + 1e-9;
 
+/** Why data that hold nothing twice have no R_int: merged already, or, in batches, no reflection measured twice in one. */
+export const nothingTwice = (m: MergeStatistics): string => (m.batches !== undefined ? "no reflection was measured twice in one batch" : "each reflection once: merged data");
+
 /**
  * R_int as quoted (%), or why there is none: data holding each reflection once
  * (merged, or a refinement's listing) have no equivalents to compare. In an
@@ -40,7 +44,7 @@ export const hasRepeats = (m: QuotedMerge): boolean => m.redundancy > 1 + 1e-9;
 export function rIntQuoted(m: MergeStatistics, modelBijvoet: () => number | null): number | string {
   const q = quotedMerge(m);
   if (hasRepeats(q)) return pct(q.rInt);
-  if (!(m.friedelApart && hasRepeats(m))) return "n/a (each reflection once: merged data)";
+  if (!(m.friedelApart && hasRepeats(m))) return `n/a (${nothingTwice(m)})`;
   // What the Bijvoet pairs differ by: the anomalous signal the model gives them, and the measurements' noise. The model says which.
   const model = modelBijvoet();
   const which = model === null ? ""
@@ -70,14 +74,14 @@ export function absencesView(a: ReflectionStatistics["absences"]): Record<string
   return {
     measured: a.measured,
     atThreeSigma: a.violated.length,
-    strongest: a.violated.slice(0, 8).map((v) => `${v.h} ${v.k} ${v.l} (d ${sig(v.d, 4)} Å, ${sig(v.iOverSigma, 3)}σ${v.ofAllowed !== undefined ? `, ${pct(v.ofAllowed)} % of the mean allowed intensity at that d` : ""})`),
+    strongest: a.violated.slice(0, 8).map((v) => `${v.h} ${v.k} ${v.l}${v.batch !== undefined ? ` in batch ${v.batch}` : ""} (d ${sig(v.d, 4)} Å, ${sig(v.iOverSigma, 3)}σ${v.ofAllowed !== undefined ? `, ${pct(v.ofAllowed)} % of the mean allowed intensity at that d` : ""})`),
     reading: "A few weak ones, at a small fraction of the allowed intensity, are what multiple diffraction (Renninger) gives in a good crystal, or λ/2; a whole class of strong ones questions the group.",
   };
 }
 
 /** ⟨|E² − 1|⟩ with what it is expected to be, against the group's centrosymmetry. */
 export function intensityView(st: IntensityStatistics, centrosymmetric: boolean): Record<string, unknown> | string {
-  if (!Number.isFinite(st.meanAbsE2Minus1)) return "too few reflections";
+  if (!Number.isFinite(st.meanAbsE2Minus1)) return st.reading === "too few reflections in any one batch to read" ? st.reading : "too few reflections";
   if (!st.applies) return { meanAbsE2Minus1: sig(st.meanAbsE2Minus1, 3), reading: st.reading };
   return {
     meanAbsE2Minus1: sig(st.meanAbsE2Minus1, 3),

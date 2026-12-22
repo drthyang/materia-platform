@@ -333,16 +333,18 @@ export function isOmitted(r: Pick<SingleCrystalReflection, "h" | "k" | "l" | "ba
  * group the Friedel opposites stay apart — their difference is the anomalous
  * signal an absolute structure rests on — and in a centrosymmetric one they
  * merge with the rest. The systematic absences are left out, as SHELXL leaves
- * them out of the refinement (the data reading still sees them). The batches
- * and each measurement's own wavelength do not survive a merge.
+ * them out of the refinement (the data reading still sees them). Equivalents
+ * merge within a batch only, and each keeps its batch where the file has two or
+ * more: their scales are the refinement's to find. Each measurement's own
+ * wavelength does not survive a merge.
  */
 export function mergedDataset(dataset: SingleCrystalDataset, operations: readonly SymmetryOperation[]): SingleCrystalDataset {
   const centric = isCentrosymmetric(operations);
-  const merged = mergeEquivalents(dataset.reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0 })), operations, { friedel: centric });
+  const merged = mergeEquivalents(dataset.reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0, ...(r.batch !== undefined ? { batch: r.batch } : {}) })), operations, { friedel: centric });
   const allowed = merged.reflections.filter((r) => !isReflectionAbsent(operations, r.h, r.k, r.l));
   return {
     ...dataset,
-    reflections: allowed.map((r) => ({ h: r.h, k: r.k, l: r.l, iObs: r.intensity, ...(r.sigma > 0 ? { sigma: r.sigma } : {}) })),
+    reflections: allowed.map((r) => ({ h: r.h, k: r.k, l: r.l, iObs: r.intensity, ...(r.sigma > 0 ? { sigma: r.sigma } : {}), ...(r.batch !== undefined ? { batch: r.batch } : {}) })),
     merged: {
       from: dataset.reflections.length,
       friedelApart: !centric,

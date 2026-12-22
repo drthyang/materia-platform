@@ -33,6 +33,8 @@ export interface ScValidationRow {
   readonly fcSq: number;
   /** σ(Fo²); 0 or absent → unit weight and no standardized residual. */
   readonly sigma?: number;
+  /** Its batch: a shell's R_int compares measurements of one. */
+  readonly batch?: number;
 }
 
 export interface ScValidationInput {
@@ -54,7 +56,7 @@ export interface ScValidationInput {
    * reads it (merged rows hold each reflection once, apart from its Friedel
    * mate, whose difference is the anomalous signal, not the merging).
    */
-  readonly measurement?: readonly { readonly h: number; readonly k: number; readonly l: number; readonly intensity: number; readonly sigma: number }[];
+  readonly measurement?: readonly { readonly h: number; readonly k: number; readonly l: number; readonly intensity: number; readonly sigma: number; readonly batch?: number }[];
 }
 
 export interface ResolutionShell {
@@ -253,7 +255,7 @@ export function singleCrystalValidation(input: ScValidationInput): ScValidation 
     const shellExpected = inShell ? new Set(inShell.map((e) => e.key)) : undefined;
     const seen = shellExpected ? [...keys].filter((k) => shellExpected.has(k)).length : 0;
     const merged = mergeEquivalents(
-      measured ? measured.filter((x) => x.d < upper && x.d >= lower).map((x) => x.m) : run.map((p) => ({ h: p.row.h, k: p.row.k, l: p.row.l, intensity: p.row.foSq, sigma: p.s })),
+      measured ? measured.filter((x) => x.d < upper && x.d >= lower).map((x) => x.m) : run.map((p) => ({ h: p.row.h, k: p.row.k, l: p.row.l, intensity: p.row.foSq, sigma: p.s, ...(p.row.batch !== undefined ? { batch: p.row.batch } : {}) })),
       spaceGroup.operations,
     );
     const st = binStats(run);

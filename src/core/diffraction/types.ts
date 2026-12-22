@@ -316,16 +316,31 @@ export type DiffractionDataset = SingleCrystalDataset | PowderPattern;
 /** The batches of a measurement in words, "batches 1 and 2", or null when it has fewer than two. */
 export function batchesText(dataset: Pick<SingleCrystalDataset, "reflections">): string | null {
   const n = [...new Set(dataset.reflections.flatMap((r) => (r.batch !== undefined ? [r.batch] : [])))].sort((a, b) => a - b);
+  // A number beside reflections with none (a project from before batch 1 kept its own).
+  if (n.length > 0 && dataset.reflections.some((r) => r.batch === undefined)) return `${n.length === 1 ? `batch ${n[0]}` : n.length > 4 ? `${n.length} batches` : `batches ${n.join(", ")}`} and the reflections without a batch number`;
   if (n.length < 2) return null;
   return n.length > 4 ? `${n.length} batches` : `batches ${n.slice(0, -1).join(", ")} and ${n[n.length - 1]!}`;
 }
 
-/**
- * What merging a measurement in batches loses, or null when it has fewer than
- * two: the mean of 100 in batch 1 and 140 in batch 2 is 120, whatever the
- * scale of one against the other.
- */
-export function batchesMergedNote(dataset: SingleCrystalDataset): string | null {
+/** What merging does to a measurement in batches, or null when it has fewer than two. */
+export function batchesMergedNote(dataset: Pick<SingleCrystalDataset, "reflections">): string | null {
   const batches = batchesText(dataset);
-  return batches && `The file has ${batches}. Merging averages them as measured, before the scale of one against the other is known, and takes their scales out of the fit; fitting every measurement again gives the scales back, at 1.`;
+  if (!batches) return null;
+  const kept = `Equivalents are merged within a batch only (${batches}): a reflection measured in more than one stays one per batch`;
+  return dataset.reflections.some((r) => r.batch === undefined)
+    ? `${kept}. The file was read without the first batch's number, so there is no scale between them: load it again.`
+    : `${kept}, and the batch scales stay in the fit.`;
+}
+
+/**
+ * Whether equivalents of different batches are kept apart. Not in a
+ * time-of-flight measurement: its runs come from the data reduction on one
+ * scale, and are never merged for the fit.
+ */
+export const keepsBatchesApart = (dataset: Pick<SingleCrystalDataset, "radiation">): boolean => dataset.radiation.kind !== "neutron-tof";
+
+/** What R_int and the counts of a measurement in batches compare, or null when it has fewer than two (or is time of flight). */
+export function batchesCountedNote(dataset: Pick<SingleCrystalDataset, "reflections" | "radiation">): string | null {
+  const batches = keepsBatchesApart(dataset) ? batchesText(dataset) : null;
+  return batches && `R_int and the redundancy are of equivalents measured in the same batch (${batches}). Measurements in different batches are not compared: their scales can differ.`;
 }

@@ -11,7 +11,7 @@
  */
 
 import type { SymmetryOperation } from "@/core/crystal/types";
-import { canonicalKey, mergeEquivalents, pointGroupRotations } from "@/core/diffraction/merge";
+import { batchKeyOf, canonicalKey, mergeEquivalents, pointGroupRotations } from "@/core/diffraction/merge";
 
 export interface BijvoetRow {
   readonly h: number;
@@ -20,6 +20,8 @@ export interface BijvoetRow {
   readonly foSq: number;
   readonly fcSq: number;
   readonly sigma: number;
+  /** The batch it was measured in: a pair's two sides are of one batch. */
+  readonly batch?: number;
 }
 
 export interface ParsonsEstimate {
@@ -42,21 +44,24 @@ export interface ParsonsEstimate {
  * opposites apart (SHELXL's MERG 2): each side of a pair is every
  * measurement of the reflection and its equivalents, Fo² and Fc² their means
  * weighted by 1/σ², σ as `mergeEquivalents` gives it. (Each side's first
- * measurement alone left the esd √n too large for n measurements.)
+ * measurement alone left the esd √n too large for n measurements.) In a
+ * measurement in batches both sides of a pair are of one batch: between two, the
+ * quotient would hold the difference of their scales.
  */
 export function parsonsQuotients(rows: readonly BijvoetRow[], operations: readonly SymmetryOperation[]): ParsonsEstimate | null {
   const rotations = pointGroupRotations(operations);
+  const batchKey = batchKeyOf(rows);
   const groups = new Map<string, BijvoetRow[]>();
   for (const r of rows) {
-    const key = canonicalKey(rotations, r.h, r.k, r.l);
+    const key = canonicalKey(rotations, r.h, r.k, r.l) + batchKey(r);
     const g = groups.get(key);
     if (g) g.push(r);
     else groups.set(key, [r]);
   }
-  const fo = mergeEquivalents(rows.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.foSq, sigma: r.sigma })), operations, { friedel: false }).reflections;
+  const fo = mergeEquivalents(rows.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.foSq, sigma: r.sigma, ...(r.batch !== undefined ? { batch: r.batch } : {}) })), operations, { friedel: false }).reflections;
   const byKey = new Map<string, BijvoetRow>();
   for (const m of fo) {
-    const key = `${m.h},${m.k},${m.l}`;
+    const key = `${m.h},${m.k},${m.l}${batchKey(m)}`;
     const members = groups.get(key)!;
     let w = 0;
     let wc = 0;
@@ -65,7 +70,7 @@ export function parsonsQuotients(rows: readonly BijvoetRow[], operations: readon
       w += wi;
       wc += wi * r.fcSq;
     }
-    byKey.set(key, { h: m.h, k: m.k, l: m.l, foSq: m.intensity, sigma: m.sigma, fcSq: wc / w });
+    byKey.set(key, { h: m.h, k: m.k, l: m.l, foSq: m.intensity, sigma: m.sigma, fcSq: wc / w, ...(m.batch !== undefined ? { batch: m.batch } : {}) });
   }
   let sxy = 0;
   let sxx = 0;
@@ -75,7 +80,7 @@ export function parsonsQuotients(rows: readonly BijvoetRow[], operations: readon
   const seen = new Set<string>();
   for (const [key, plus] of byKey) {
     if (seen.has(key)) continue;
-    const mateKey = canonicalKey(rotations, -plus.h, -plus.k, -plus.l);
+    const mateKey = canonicalKey(rotations, -plus.h, -plus.k, -plus.l) + batchKey(plus);
     // A centric reflection is its own Friedel mate: no Bijvoet difference.
     if (mateKey === key) continue;
     const minus = byKey.get(mateKey);

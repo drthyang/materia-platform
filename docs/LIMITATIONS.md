@@ -637,6 +637,11 @@ approximate, however plausible its output looks.
   for the nuclear reflection.
 - Merging the equivalents under a magnetic model asks a satellite for the group's
   absences too, and leaves some out: (0, 1.5, 0) in P 2₁.
+- A single-crystal project saved merged by a version before 2026-12-21, whose file has a
+  batch without a number, opens without its fit when the σ filter was on: which
+  reflections that fit was of cannot be told.
+- A batch that holds only absences loses its scale when the equivalents are merged,
+  saved and opened, then unmerged: the scale set aside is not saved.
 - The FullProf `.int` k-vector header variant has not been checked in FullProf.
   Real files use the supercell merge instead.
 
