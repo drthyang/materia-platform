@@ -18,7 +18,7 @@ import type { HistoryBinding } from "@/app/historyBinding";
 import type { EngineExportsRef } from "@/app/workbenchEngine";
 import { motifChoice } from "@/app/forMotif";
 import type { SingleCrystalWorkspace } from "@/core/project/types";
-import { modulatedInputsFrom } from "@/app/projectIo";
+import { modulatedInputsFrom, NEW_MODULATED } from "@/app/projectIo";
 import { useOnChange } from "@/app/useOnChange";
 import type { DistanceRestraint, StructureModel } from "@/core/crystal/types";
 import { restraintCount } from "@/core/crystal/restraints";
@@ -53,6 +53,7 @@ import { SummaryCards, type SummaryCardData } from "@/app/ui/SummaryCards";
 import type { CifRefinementMeta } from "@/core/export/cif";
 import { filterRuleText } from "@/core/diagnostics/filterWarning";
 import { batchesNotInInt, writeFullProfInt } from "@/core/export/fullprofInt";
+import { intFiles, otherK, panelK } from "@/app/intExport";
 import { magneticIonCandidates } from "@/core/magnetic/magneticIons";
 import { mergeToMagneticSupercell, type ModulatedIon } from "@/core/magnetic/magneticSupercell";
 import type { MomentDegeneracy } from "@/core/magnetic/canonicalize";
@@ -68,6 +69,7 @@ const StructureView = lazy(() => import("@/app/ui/StructureView").then((m) => ({
 const DATA_ACCEPT = ".xye,.xy,.dat,.txt,.gr,.sgr,.fgr,.sq,.fq,.hkl,.fcf,.cif,.int,.csv,.gsa,.gss,.gsas,.fxye,.raw,.cwn,.xra,.rawd,text/plain";
 const pct = (x: number): string => `${(x * 100).toFixed(2)}%`;
 const noop = (): void => {};
+const NO_K = "Type the three components of the propagation vector k, as fractions (1/4) or decimals.";
 
 /** Parse one k component: a fraction ("1/4", "-1/3") or a decimal. */
 function parseKComponent(s: string): number {
@@ -253,7 +255,12 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // expands the structure, merges the reflections, builds the k-tied modulated
   // moment model, and runs the single-dataset magnetic multi-start — WITHOUT
   // mutating App state (the shared structure/3D view stay in the base cell).
-  const [kText, setKText] = useState<[string, string, string]>(() => (restoredModulated ? [...restoredModulated.kText] : ["1/4", "0", "1/4"]));
+  const [kText, setKText] = useState<[string, string, string]>(() => { const [a, b, c] = (restoredModulated ?? NEW_MODULATED).kText; return [a, b, c]; });
+  // A magnetic file that gives its k fills an empty panel; a k already typed stays, and the panel says that they differ.
+  const fileK = magneticDataset?.propagation;
+  useEffect(() => {
+    if (fileK) setKText((t) => (t.every((c) => c.trim() === "") ? [String(fileK[0]), String(fileK[1]), String(fileK[2])] : t));
+  }, [fileK]);
   const magIons = useMemo(() => magneticIonCandidates(structure), [structure]);
   // Per-candidate hypothesis: whether it carries a moment, its direction (crystal
   // axes), and the modulation phase (0 = node pattern, π/4 = equal-moment).
@@ -280,7 +287,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
 
   async function runModulated(): Promise<void> {
     if (!magneticDataset) return;
-    const k = [parseKComponent(kText[0]), parseKComponent(kText[1]), parseKComponent(kText[2])] as Vec3;
+    const k = panelK(kText);
     const ions: ModulatedIon[] = magIons
       .filter((c) => ionOf(c.siteLabel).on)
       .map((c) => {
@@ -290,6 +297,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     // Validate before spinning: surface the reason in the panel (App status only
     // logs to the console) instead of a silent no-op or a swallowed throw.
     if (ions.length === 0) { setModError("Tick at least one magnetic ion to carry a moment."); return; }
+    if (!k) { setModError(NO_K); return; }
     if (k.every((c) => c === 0)) { setModError("Enter a non-zero propagation vector k (e.g. 1/4)."); return; }
     if (ions.some((ion) => ion.direction.every((c) => c === 0))) { setModError("Give each selected ion a non-zero moment direction."); return; }
     setModError(null);
@@ -315,7 +323,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   /** Download the combined magnetic-supercell `.int` (non-destructive). */
   function downloadCombinedInt(): void {
     if (!magneticDataset) return;
-    const k = [parseKComponent(kText[0]), parseKComponent(kText[1]), parseKComponent(kText[2])] as Vec3;
+    const k = panelK(kText);
+    if (!k) { setModError(NO_K); return; }
     try {
       const wl = "wavelength" in effectiveRadiation ? effectiveRadiation.wavelength : 0;
       const { dataset: merged } = mergeToMagneticSupercell(measuredDataset, { ...magneticDataset, radiation: effectiveRadiation }, k);
@@ -505,15 +514,16 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // reload as one co-refinement session; otherwise a single `<id>.int`.
   function exportInt(): void {
     const wl = "wavelength" in effectiveRadiation ? effectiveRadiation.wavelength : 0;
-    const emit = (ds: SingleCrystalDataset, suffix: string): void =>
-      downloadText(`${structure.id}${suffix}.int`, writeFullProfInt(ds.reflections, { title: structure.name || structure.id, wavelength: wl }), "text/plain");
-    if (magneticDataset) {
-      emit(measuredDataset, "_nuc");
-      emit({ ...magneticDataset, radiation: effectiveRadiation }, "_mag");
-    } else {
-      emit(measuredDataset, "");
+    // The measurement as the exports write it, satellites included (#278), about the file's own k list (#276).
+    try {
+      const { files, notes } = intFiles({ name: structure.id, title: structure.name || structure.id, wavelength: wl, nuclear: measuredDataset, magnetic: magneticDataset ? { ...magneticDataset, radiation: effectiveRadiation } : null, k: kText });
+      for (const f of files) downloadText(f.name, f.text, "text/plain");
+      const lost = [measuredDataset, ...(magneticDataset ? [magneticDataset] : [])].map(batchesNotInInt).find((text) => text !== null);
+      const said = [...notes, ...(lost ? [lost] : [])];
+      if (said.length > 0) onNotice?.(said.join(" "));
+    } catch (e) {
+      onNotice?.(e instanceof Error ? e.message : String(e));
     }
-    sayBatchesLost(measuredDataset, ...(magneticDataset ? [magneticDataset] : []));
   }
 
   // Tell the shell whether the model includes moments (the header's Magnetic
@@ -918,6 +928,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
                     style={{ ...numInput, width: 54 }} title="Fractions like 1/4 or decimals" placeholder={["k₁", "k₂", "k₃"][i]}
                   />
                 ))}
+                {otherK(magneticDataset, kText) && <span style={{ fontSize: fz.small, color: color.warnInk }}>{otherK(magneticDataset, kText)} The fit and the combined file use the panel's.</span>}
               </div>
 
               {/* One row per magnetic-ion candidate: on/off, direction (crystal axes), phase. */}

@@ -32,6 +32,7 @@
 import { withoutCrossBatchFit } from "@/app/reopenMergedFit";
 import { readOtherwiseText, withoutSatelliteFit } from "@/app/reopenSatelliteFit";
 import { withoutMergedSatellitesFit } from "@/app/reopenMergedSatellites";
+import { severalKText } from "@/core/export/fullprofInt";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfWorkspace, Workspace } from "@/core/project/types";
 import { ProjectFileError } from "@/core/project/validate";
@@ -203,8 +204,13 @@ export function reopenedWorkspace(structures: readonly StructureModel[], ws: Wor
     const read = merged.note ? readOtherwiseText(structures, ws) : null;
     // Merged under a magnetic model by an earlier version, the satellites merged with the nuclear reflections (reopenMergedSatellites.ts).
     const magnetic = withoutMergedSatellitesFit(structures, satellites.workspace);
+    // Rows an earlier version read at one k, numbered for several of their file's list, which the project does not keep.
+    const several = ([["The reflections", ws.dataset], ["The magnetic data", ws.magneticDataset]] as const).flatMap(([what, d]) => {
+      const text = d ? severalKText(d.reflections) : null;
+      return text ? [`${what} of this project: ${text} before exporting or merging them.`] : [];
+    });
     const first = merged.note ? (read ? `${merged.note} ${read}` : merged.note) : satellites.note;
-    return { workspace: magnetic.workspace, note: [first, magnetic.note].filter((t) => t !== null).join(" ") || null };
+    return { workspace: magnetic.workspace, note: [first, magnetic.note, ...several].filter((t) => t !== null).join(" ") || null };
   }
   if (ws.technique !== "pdf") return { workspace: ws, note: null };
   const r = reopenOwnModeBasis(structures, ws);
