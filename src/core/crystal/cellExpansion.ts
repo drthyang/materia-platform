@@ -82,9 +82,9 @@ export interface MomentEntry {
 /**
  * The moment entries for a magnetic model (split orbits included), their
  * components along the crystal axes (â, b̂, ĉ), as the expansion rotates them.
- * A moment the model gives in Cartesian components is converted with `cell`;
- * without a cell its components are taken as they are, which is right only
- * for a model in crystal-axis components (every one this app builds).
+ * A moment the model gives in Cartesian components is converted with `cell`,
+ * the cell the view draws (the refined one); a crystal-axis moment's numbers
+ * are its own.
  */
 export function momentEntriesFrom(magnetic: MagneticModel, cell: UnitCell): MomentEntry[] {
   return magnetic.moments.map((m) => {

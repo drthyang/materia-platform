@@ -32,7 +32,7 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { ParameterKind, RefinementParameter } from "@/core/refinement/types";
 import { buildEsdMap, cellEsdsOf, cellVolume, formatWithEsd } from "@/core/export/cif";
 import { spaceGroupSymbol } from "@/core/crystal/spaceGroups";
-import { momentAlongAxes, momentCartesian } from "@/core/magnetic/moment";
+import { momentAlongAxes, momentMagnitude } from "@/core/magnetic/moment";
 import { kLabel } from "@/core/magnetic/kSearch";
 import { magneticSupercell, momentAnchorPosition } from "@/core/crystal/cellExpansion";
 import { fobsFcalcSvg, patternFigureSvg } from "@/core/export/reportFigures";
@@ -531,12 +531,11 @@ export function magneticMarkdown(m: ReportMagnetic, fallback: StructureModel | u
         ? momentAnchorPosition(structure.spaceGroup.operations, m.magnetic.operations ?? structure.spaceGroup.operations, site.position, mm.orbitIndex, mm.position)
         : mm.position ?? [0, 0, 0];
       const along = momentAlongAxes(structure.cell, mm).components;
-      const cart = momentCartesian(structure.cell, mm);
       return [
         `${mm.siteLabel} · orbit ${mm.orbitIndex && mm.orbitIndex > 1 ? mm.orbitIndex : 1}`,
         `${fixed(pos[0]!, 4)}, ${fixed(pos[1]!, 4)}, ${fixed(pos[2]!, 4)}`,
         `${fixed(along[0]!, 3)}, ${fixed(along[1]!, 3)}, ${fixed(along[2]!, 3)}`,
-        fixed(Math.hypot(cart[0]!, cart[1]!, cart[2]!), 3),
+        fixed(momentMagnitude(structure.cell, mm, m.magnetic.propagation[0]), 3),
       ];
     }),
     ["l", "r", "r", "r"],

@@ -17,7 +17,7 @@
 import type { StructureModel } from "@/core/crystal/types";
 import type { RefinementParameter } from "@/core/refinement/types";
 import type { MagneticModel } from "@/core/magnetic/types";
-import { momentCartesian } from "@/core/magnetic/moment";
+import { momentCartesian, momentMagnitude } from "@/core/magnetic/moment";
 import { extractSizeStrain } from "@/core/diffraction/microstructure";
 import { bondLengths } from "@/core/crystal/geometry";
 
@@ -139,8 +139,9 @@ export function interpretStructure(input: InterpretationInput): StructureInterpr
   // --- magnetism: ordered moments ----------------------------------------
   if (magnetic && magnetic.moments.length > 0) {
     // In Cartesian µB, whichever frame the model gives (a crystal-axis vector's own norm is not |m| on oblique axes).
+    // The largest |m| over the modulation (a helix's sine part too), as the expanded cell gives it; the net moment of the cosine parts.
     const carts = magnetic.moments.map((m) => momentCartesian(structure.cell, m));
-    const mags = carts.map((c) => norm(c));
+    const mags = magnetic.moments.map((m) => momentMagnitude(structure.cell, m, magnetic.propagation[0]));
     const maxMag = Math.max(...mags);
     // Net vs cancelling: sum the vectors. A near-zero resultant with non-zero
     // moments is antiferromagnetic-like; a large resultant is ferro/ferri-like.

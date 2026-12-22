@@ -901,7 +901,7 @@ export async function singleCrystalFit(client: SingleCrystalCompute, m: SingleCr
     // Refine structure marks the rows free as main does, but for the held scale that alone ties a satellites batch's moment (satelliteBatchScale.ts).
     params: start.map((p) => ({ ...p, value: res.parameters[p.id] ?? p.value, ...(guided && !held.has(p.id) ? { fixed: false } : {}) })),
     result: withSetNote(m, res),
-    magnetic: m.magnetic ? applyMagneticMoments(m.magnetic, m.momentBindings, res.parameters) : null,
+    magnetic: m.magnetic ? applyMagneticMoments(m.magnetic, m.momentBindings, res.parameters, v.fitStructure.cell) : null,
     label: guided ? "Guided refine" : m.magnetic ? "Refine nuclear + magnetic" : "Refine",
   };
 }
@@ -997,7 +997,7 @@ export async function singleCrystalThorough(client: SingleCrystalCompute, m: Sin
     mode,
     values: ms.final.parameters,
     result: withSetNote(m, ms.final),
-    magnetic: m.magnetic ? applyMagneticMoments(m.magnetic, m.momentBindings, ms.final.parameters) : null,
+    magnetic: m.magnetic ? applyMagneticMoments(m.magnetic, m.momentBindings, ms.final.parameters, pageView(m).fitStructure.cell) : null,
     note,
     label: wide ? "Prefit" : "Escape minimum",
   };

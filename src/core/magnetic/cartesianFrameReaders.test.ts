@@ -123,7 +123,7 @@ for (const c of cases) {
       // A part no row drives would stay in Cartesian numbers under that label: refused.
       const cosOnly = build.bindings.filter((b) => b.kind !== "momentMode" || (b.momentPart ?? "cos") === "cos");
       const withSin: MagneticModel = { ...inCartesian, moments: inCartesian.moments.map((m) => ({ ...m, sinComponents: [0.1, 0, 0] as Vec3 })) };
-      expect(() => applyMagneticMoments(withSin, cosOnly, values)).toThrow(/is in Cartesian components, and the magnetic modes along the crystal axes drive only part of it/);
+      expect(() => applyMagneticMoments(withSin, cosOnly, values)).toThrow("The moment of Mn is in Cartesian components, and the magnetic modes, along the crystal axes, drive only part of it: give the moments along the crystal axes.");
       // Along the axes, the model itself.
       expect(modelAlongAxes(along, c.cell)).toBe(along);
     });

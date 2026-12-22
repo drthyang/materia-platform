@@ -42,7 +42,7 @@ import type { ParameterBinding } from "@/core/refinement/types";
 import type { Vec3 } from "@/core/math/types";
 import { formatWithEsd } from "@/core/export/cif";
 import { spaceGroupSymbol } from "@/core/crystal/spaceGroups";
-import { momentAlongAxes, momentCartesian } from "@/core/magnetic/moment";
+import { carriesMoment, momentAlongAxes, momentMagnitude } from "@/core/magnetic/moment";
 import { kLabel } from "@/core/magnetic/kSearch";
 import { magneticSupercell, momentAnchorPosition } from "@/core/crystal/cellExpansion";
 import { markNumbers } from "@/core/export/reportAudit";
@@ -821,7 +821,6 @@ export function momentRows(m: ReportMagnetic, structure: StructureModel): { key:
       : mm.position ?? [0, 0, 0];
     // Along the crystal axes for the table and in Cartesian µB for |m|, whichever frame the model gives.
     const along = momentAlongAxes(structure.cell, mm).components;
-    const cart = momentCartesian(structure.cell, mm);
     const orbit = mm.orbitIndex && mm.orbitIndex > 1 ? mm.orbitIndex : 1;
     return {
       key: orbit > 1 ? `${mm.siteLabel}#${orbit}` : mm.siteLabel,
@@ -829,7 +828,8 @@ export function momentRows(m: ReportMagnetic, structure: StructureModel): { key:
       orbit,
       position: [pos[0]!, pos[1]!, pos[2]!] as const,
       components: [along[0]!, along[1]!, along[2]!] as const,
-      magnitude: Math.hypot(cart[0]!, cart[1]!, cart[2]!),
+      // The largest |m| over the modulation (a helix's sine part too), as the expanded cell gives it.
+      magnitude: momentMagnitude(structure.cell, mm, m.magnetic.propagation[0]),
     };
   });
 }
@@ -841,7 +841,7 @@ export const anchorCoordinate = (v: number): string => asFraction(v, 5e-5) ?? fi
 export function magneticFacts(m: ReportMagnetic, structure: StructureModel): { k: string; group: string; numbers?: string; setting?: string; index?: number; parent?: string; cell: string; ordered: string } {
   const supercell = magneticSupercell(m.k);
   const isSuper = supercell.some((n) => n > 1);
-  const carried = m.magnetic.moments.filter((mm) => mm.components.some((c) => c !== 0));
+  const carried = m.magnetic.moments.filter((mm) => carriesMoment(mm, m.magnetic.propagation[0]));
   const parent = structure.spaceGroup.hermannMauguin;
   return {
     k: kLabel(m.k),

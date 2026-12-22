@@ -98,6 +98,34 @@ export function momentAlongAxes(cell: UnitCell, moment: Pick<MagneticMoment, "fr
   return { components: along(moment.components), ...(moment.sinComponents ? { sinComponents: along(moment.sinComponents) } : {}) };
 }
 
+/** Whether k is its own opposite up to a reciprocal lattice vector (k = 0, ½-type): sin(2π k·n) ≡ 0 there, and a sine part is ignored. */
+export function isSelfConjugate(k: Vec3): boolean {
+  return k.every((c) => Math.abs(2 * c - Math.round(2 * c)) < 1e-9);
+}
+
+/**
+ * The largest |m| (μ_B, Cartesian) over the modulation m(n) = c·cos φ + s·sin φ,
+ * as the expanded cell gives it: the ellipse's semi-major axis,
+ * √((|c|² + |s|²)/2 + √(((|c|² − |s|²)/2)² + (c·s)²)). |c| itself for a moment
+ * with no sine part, or at a self-conjugate k (where the sine part is
+ * ignored): the same number as Math.hypot(...momentCartesian(cell, moment)).
+ */
+export function momentMagnitude(cell: UnitCell, moment: MagneticMoment, k?: Vec3): number {
+  const c = momentCartesian(cell, moment);
+  const cos = Math.hypot(c[0], c[1], c[2]);
+  if (!moment.sinComponents || !moment.sinComponents.some((x) => x !== 0) || (k !== undefined && isSelfConjugate(k))) return cos;
+  const s = moment.frame === "cartesian" ? moment.sinComponents : crystalComponentsToCartesian(cell, moment.sinComponents);
+  const cc = cos * cos;
+  const ss = s[0] * s[0] + s[1] * s[1] + s[2] * s[2];
+  const cs = c[0] * s[0] + c[1] * s[1] + c[2] * s[2];
+  return Math.sqrt((cc + ss) / 2 + Math.sqrt(((cc - ss) / 2) ** 2 + cs * cs));
+}
+
+/** Whether a moment carries any: its cosine part, or its sine part where k makes one. */
+export function carriesMoment(moment: MagneticMoment, k?: Vec3): boolean {
+  return moment.components.some((c) => c !== 0) || (!!moment.sinComponents?.some((c) => c !== 0) && !(k !== undefined && isSelfConjugate(k)));
+}
+
 /**
  * The model with every moment along the crystal axes (momentAlongAxes): what
  * the magnetic group's mode rows, which are along the axes, are fitted to and

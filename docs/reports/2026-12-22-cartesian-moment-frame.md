@@ -86,6 +86,37 @@ but for `interpret_structure` on oblique cells, which main had wrong for them to
 Whole-project `npx tsc -b --noEmit` and `npm run lint` clean; the related test files
 pass (numbers in the pull request). The full suite runs on CI.
 
+## Review round 1
+
+Codex: BLOCKER; Claude: no blocker. Each item reproduced first: the six tests in
+`cartesianFrameRound1.test.ts` all fail at `461d8cfe` (the new functions given stand-ins
+that do as the old code did).
+
+| Item | Case | Before (461d8cfe) | Now |
+| --- | --- | --- | --- |
+| 1 | Powder page: β loaded 104°, refined to 90°, a Cartesian (0, 0, 2), no mode rows | the arrow (0.4987, 0, 2.0612): converted with the loaded cell, drawn in the refined one | (0, 0, 2): every conversion takes the cell of the structure at the same values (`liveMagneticOf`, `powderMomentEntries`, and each caller of `applyMagneticMoments`) |
+| 2 | A Cartesian moment with a sine part, cosine-only mode rows, at k = 0, (½, 0, 0), (0, 0, ¼); a saved project of that kind | refused, naming an internal function; the project's report could not be made | converted along the axes, exactly, with the cell (`applyMagneticMoments`' new `cell`); refused only where no cell is given, in plain words; the report is made |
+| 3 | A helix: cosine 0, sine (0, 2, 0) at k = (0, 0, ¼), hexagonal | |m| 0 and "0 of 1 sublattice ordered" | 2 µB in the report's table and range, `interpret_structure`, the Copilot, the moments fit's ranking; "1 of 1"; the largest |m| over the modulation, as the expanded cell gives it (`momentMagnitude`); at a self-conjugate k the sine part is ignored |
+| 4 | Two hexagonal sites (1, 1, 0) and (1.2e-6, 0, 0): coverage | 1 of 2 along the axes, 2 of 2 in Cartesian components | 2 of 2 in either frame: judged by |m| |
+| 5 | Opening a project with a Cartesian moment its mode rows drive | no word, though its intensities change | one line (below), the page only |
+| 6 | The comment of `momentEntriesFrom` | "without a cell its components are taken as they are" | corrected |
+
+New strings, word for word:
+- On opening: "This project's magnetic moments are given in Cartesian components; they are
+  now read along the crystal axes, as its magnetic modes are, which changes its
+  calculated intensities: refine again."
+- Refusal where no cell is given: "The moment of KEY is in Cartesian components, and the
+  magnetic modes, along the crystal axes, drive only part of it: give the moments along
+  the crystal axes."
+
+What moves for crystal-axis models (the dump of every reader against `main`): nothing,
+but for `interpret_structure` on oblique cells (as before) and |m| of a moment with a sine
+part at a non-self-conjugate k, now over the modulation (an orthorhombic two-arm model:
+2.22 → 2.26 µB; a hexagonal one 1.84 → 1.93 µB).
+
+Checks: whole-project `npx tsc -b --noEmit` 0, `npm run lint` 0; 319 related test files,
+0 failed. Full suite on CI.
+
 ## Not done
 
 - `momentCartesian` is the cosine part; |m| of a helix (a sine part) is still that of

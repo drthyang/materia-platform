@@ -35,6 +35,7 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { PdfWorkspace, Workspace } from "@/core/project/types";
 import { ProjectFileError } from "@/core/project/validate";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
+import { momentBindingKey, type MagneticModel } from "@/core/magnetic/types";
 import { buildSymmetryModes, positionShiftValuesFor } from "@/core/crystal/distortionModes";
 import { buildPdfSpec } from "@/core/workflow/pdf";
 import { applyParameters } from "@/core/workflow/apply";
@@ -195,6 +196,26 @@ function atomicReopen(structure: StructureModel, ws: PdfWorkspace, saved: readon
  * ProjectFileError, with the plain reason, when it is refused.
  */
 export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace): { readonly workspace: Workspace; readonly note: string | null } {
+  const opened = reopenedByPage(structures, ws);
+  // A moment in Cartesian components that the magnetic modes drive (a project written by hand or by an MCP client): read along the
+  // crystal axes now, which changes its calculated intensities. Said in one line, the page only.
+  const cartesian = cartesianModeMomentText(opened.workspace);
+  return cartesian ? { ...opened, note: opened.note ? `${opened.note} ${cartesian}` : cartesian } : opened;
+}
+
+/** The one line for a project whose magnetic model has a moment in Cartesian components that its mode rows drive; null otherwise. */
+export function cartesianModeMomentText(ws: Workspace): string | null {
+  const pairs: { readonly magnetic: MagneticModel; readonly bindings: readonly ParameterBinding[] }[] = [];
+  if ("magnetic" in ws && ws.magnetic) pairs.push({ magnetic: ws.magnetic, bindings: ws.refinement.bindings });
+  if ("spinModel" in ws && ws.spinModel) pairs.push({ magnetic: ws.spinModel.magnetic, bindings: ws.spinModel.bindings });
+  const driven = pairs.some(({ magnetic, bindings }) => {
+    const keys = new Set(bindings.flatMap((b) => (b.kind === "momentMode" && b.targetKey ? [b.targetKey] : [])));
+    return magnetic.moments.some((m) => m.frame === "cartesian" && keys.has(momentBindingKey(m)));
+  });
+  return driven ? "This project's magnetic moments are given in Cartesian components; they are now read along the crystal axes, as its magnetic modes are, which changes its calculated intensities: refine again." : null;
+}
+
+function reopenedByPage(structures: readonly StructureModel[], ws: Workspace): { readonly workspace: Workspace; readonly note: string | null } {
   if (ws.technique === "singleCrystal") {
     const merged = withoutCrossBatchFit(structures, ws);
     const satellites = withoutSatelliteFit(structures, merged.workspace);

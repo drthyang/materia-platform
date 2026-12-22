@@ -13,7 +13,7 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { RefinementParameter } from "@/core/refinement/types";
 import { latticeCandidateLabel, type LatticeCandidate } from "@/core/magnetic/subgroupLattice";
-import { momentAlongAxes, momentCartesian } from "@/core/magnetic/moment";
+import { momentAlongAxes, momentMagnitude } from "@/core/magnetic/moment";
 
 /** A residual peak the k-search may use (the panel's peak table row). */
 export interface MagneticPeakView {
@@ -191,7 +191,8 @@ export function momentViews(structure: StructureModel, magnetic: MagneticModel):
   return magnetic.moments.map((m) => ({
     site: m.siteLabel,
     ...(m.orbitIndex !== undefined && m.orbitIndex > 1 ? { orbit: m.orbitIndex } : {}),
-    muB: Math.hypot(...momentCartesian(structure.cell, m)),
+    // The largest |m| over the modulation (a helix's sine part too), as the expanded cell gives it.
+    muB: momentMagnitude(structure.cell, m, magnetic.propagation[0]),
     components: [...momentAlongAxes(structure.cell, m).components],
   }));
 }
