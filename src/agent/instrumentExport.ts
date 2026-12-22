@@ -10,7 +10,8 @@
 
 import type { PowderLiveState } from "@/agent/port";
 import type { PowderPattern } from "@/core/diffraction/types";
-import { CALIBRATION_STANDARDS, latticeAt, standardStructure, type CalibrationStandardId } from "@/core/diffraction/calibrationStandards";
+import { CALIBRATION_STANDARDS, latticeAt, type CalibrationStandardId } from "@/core/diffraction/calibrationStandards";
+import { standardStructure } from "@/app/calibrationStandardStructure";
 import { calibratedInstprm } from "@/core/export/gsas2";
 import { calibrateTofBank, CALIBRATED_TERMS, type TofCalibrationResult, type TofInstrument } from "@/app/instrumentCalibration";
 import { tofFileProfileOf } from "@/app/powderSpec";

@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import { describe, it, expect } from "vitest";
 import type { PowderPattern } from "@/core/diffraction/types";
 import { parseInstrumentParameters } from "@/parsers/instrument";
-import { CALIBRATION_STANDARDS, standardStructure, type CalibrationStandardId } from "@/core/diffraction/calibrationStandards";
+import { CALIBRATION_STANDARDS, type CalibrationStandardId } from "@/core/diffraction/calibrationStandards";
+import { standardStructure } from "@/app/calibrationStandardStructure";
 import { calibrateTofBank, CALIBRATED_TERMS, type CalibratedTerm, type TofInstrument } from "@/app/instrumentCalibration";
 
 /**
