@@ -648,9 +648,16 @@ approximate, however plausible its output looks.
   keep, so the fit's R factors cannot be worked out again.
 - Merging the equivalents under a magnetic model asks a satellite for the group's
   absences too, and leaves some out: (0, 1.5, 0) in P 2₁.
-- A single-crystal project saved merged by a version before 2026-12-21, whose file has a
-  batch without a number, opens without its fit when the σ filter was on: which
-  reflections that fit was of cannot be told.
+- A single-crystal project saved merged, whose file has a batch without a number beside
+  numbered ones, is opened with its fit only when the fit's R and wR, worked out again
+  from its parameters on the page's reflections, are within 0.001 of those it stored.
+  A fit that was right can then be dropped, with a notice that says only what was found:
+  - with the σ filter on, when the last Refine moved the filter's cut: the cut was
+    chosen against the model that Refine started from, which the project does not keep;
+  - when a row was tied, or a reflection omitted, after the fit, which the page allows
+    without clearing it.
+  A version before 2026-12-21 with the σ filter on is one such case too. A flag in the
+  project file saying which version merged it would settle all of them; there is none.
 - A batch that holds only absences loses its scale when the equivalents are merged,
   saved and opened, then unmerged: the scale set aside is not saved.
 - The FullProf `.int` k-vector header variant has not been checked in FullProf.

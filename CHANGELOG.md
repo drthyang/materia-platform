@@ -444,6 +444,13 @@ release fixes bugs.
 
 ### Fixed
 
+- **A merged single-crystal project reopens by what its fit was of.** A fit made now
+  stays after a row was tied and released: its R and wR are compared with those it
+  stored, not the number of parameters counted. A project merged by an earlier version
+  from a time-of-flight file with batches no longer keeps the fit that merged them
+  together. The notice counts the reflections fitted, after the resolution range, not
+  the whole merge. The twin test says when its pairs were measured each side in another
+  batch, rather than that none was measured.
 - **Satellites are left out of a single-crystal fit without a magnetic model.** A
   reflection such as (1, 0, 1.5) was fitted as (1, 0, 1), its index cut, and spoiled
   the scale and the B factors. A nuclear structure has no intensity there, so such

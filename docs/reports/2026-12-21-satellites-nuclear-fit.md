@@ -91,6 +91,31 @@ it was right (`LIMITATIONS.md`). Back needs
 [#277](https://github.com/drthyang/materia-platform/pull/277), which compares the page
 with a step as it opens.
 
+## Review round 1
+
+| Item | Before (reproduced) | Now | Test |
+| --- | --- | --- | --- |
+| 1. A stored fit judged by the file's satellites | A fit whose satellites were all outside its range cleared; the notice counted 128 satellites in the file where the fit had 62; a fit of indices within 0.001 of whole numbers, which `main` cut (2.9997 to 2, scale 5.1 for 20), kept | Judged by its own R and wR worked out again on the page's reflections; the notice counts the reflections in the fit's range that the page reads otherwise | `satellitesNuclearFitReview.test.ts`, projects written by `main` bfa4b29f in `fixtures/satellitesFit` |
+| 2. A batch of satellites alone | As batch 1 it was the reference; as a later one its free scale, with no data, counted among the parameters | No row and not the reference without a model; the fit is that of the file without it, to the last digit; its scale comes back with the model | same file |
+| 3. The Agent's "Refine moments fits them" | Said of satellites the resolution range leaves out | Counts those Refine moments fits | same file |
+| 4. The tolerance at large indices | Not stated | Stated here, in `LIMITATIONS.md` and in `satellites.ts` | same file |
+| 5. This report | "Recognised for certain"; merging "right" | As built; merging under a model is not right | — |
+
+## The re-check of #275, carried here
+
+#275 is merged; these change its code, which this pull request changes too.
+
+| Point | Before (reproduced) | Now |
+| --- | --- | --- |
+| A fit made now, tied and released after it, dropped on reopening | R and wR the same, R_exp 0.3 % off: P is counted from the esds left | Stored fits are compared on R and wR (`storedFitDistance`): kept |
+| A time-of-flight file with batches, read with the monochromatic probe, merged and saved by `main` | Kept (wR2 1.69 % saved, 12.11 % on the page, "converged"): the rule asked the file's radiation | The rule asks what the merge does, which keeps batches apart whatever the probe: not shown |
+| The notice's counts | "(133, now 161)", the whole merges, with a resolution limit | "(85, now 113)", the reflections fitted |
+| The twin test, pairs each side in another batch | "no acentric pair (h, R·h) measured above 3σ" | "no acentric pair (h, R·h) measured above 3σ in one batch: N pairs have their two sides in different batches, whose scales can differ, so the test does not compare them" |
+
+What remains is in `LIMITATIONS.md`: with the σ filter on, a Refine that moved the cut; a
+row tied, or a reflection omitted, after the fit. Each drops a fit that was right, with
+a notice that says only what was found. `mergedFitRecheck.test.ts` shows both.
+
 ## Evidence
 
 - `src/app/satellitesNuclearFit.test.ts` (14 tests, 13 fail before). The page opened,

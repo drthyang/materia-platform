@@ -16,12 +16,17 @@ export function agreementAt(problem: RefinementProblem, values: Readonly<Record<
   return computeAgreementFactors(problem.observations.subarray(0, n), calc.subarray(0, n), problem.weights.subarray(0, n), nParams);
 }
 
-/** The largest relative difference of R, wR and R_exp between a fit's stored factors and those of its parameters on `problem`: 0 where it was run on these data. */
+/**
+ * The larger relative difference of R and wR between a fit's stored factors and
+ * those of its parameters on `problem`: 0 where it was run on these data.
+ * R_exp is left out: it moves with the number of parameters counted, which a
+ * tie made or released after the fit changes, the reflections being the same.
+ */
 export function storedFitDistance(problem: RefinementProblem, result: RefinementResult): number {
   const now = agreementAt(problem, result.parameters, Object.keys(result.esd).length);
   const was = result.agreement;
   const off = (a: number | undefined, b: number | undefined): number => (a === undefined || b === undefined ? 0 : a === b ? 0 : Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b)));
-  return Math.max(off(was.rFactor, now.rFactor), off(was.rWeighted, now.rWeighted), off(was.rExpected, now.rExpected));
+  return Math.max(off(was.rFactor, now.rFactor), off(was.rWeighted, now.rWeighted));
 }
 
 /** Within this, a stored fit's factors are its own on a set of reflections: the rest is the weights of a weighting scheme, taken at the start of its last cycle. */
