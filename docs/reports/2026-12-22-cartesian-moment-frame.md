@@ -117,6 +117,30 @@ part at a non-self-conjugate k, now over the modulation (an orthorhombic two-arm
 Checks: whole-project `npx tsc -b --noEmit` 0, `npm run lint` 0; 319 related test files,
 0 failed. Full suite on CI.
 
+## Review round 2, the last
+
+Codex: BLOCKER; Claude: no blocker. No reviewer sees this round: every case is listed
+with its result. The five tests of `cartesianFrameRound2.test.ts` all fail at `6894e5df`.
+
+| Item | Case | Before (6894e5df) | Now |
+| --- | --- | --- | --- |
+| 1 | C 2 (5, 6, 7; β 104°), k = (½, 0, 0), cosine 0, sine (0, 2, 0) | k taken for self-conjugate: 0 µB in the report, the Copilot, `interpret_structure`; no |m| range; coverage 0 of 4 | 2 µB on each (the expanded cell's largest is 2), coverage 4 of 4: −k ≡ k is judged in the reciprocal lattice of the centred lattice (`propagation.ts`'s `isSelfConjugate` with the group's centrings), where 2k = (1, 0, 0) is not a vector; in P 2 the same k is self-conjugate and the sine part is ignored |
+| 2 | A moment row moved after the model was stored | the report gave the stored model | the report gives the moments the fit calculates: the model with its rows at their values, along the axes of the cell |
+| 3 | Opening a project whose intensities change (a Cartesian moment its mode rows drive), with a saved fit and esds | the old fit and its esds kept | the fit not shown, the esds gone, the values as saved; the notice says so |
+| 4 | That project saved by this version and opened again | the notice again, on every open and history step | the model is taken along the axes on opening, so a save stores it so: no notice; history steps are opened through the same function |
+| 5 | |m| over the modulation (the owner's question pending) | unlabelled; the comment "as the expanded cell gives it" | the number kept and labelled "the largest over the modulation" wherever it is one: an asterisk and a note under each report table ("* |m| the largest over the modulation, over every phase."), the |m| range ("2.00 µB (the largest over the modulation)"), `interpret_structure`, the Copilot (`muBIs`), the moments ranking's label; the comments corrected |
+
+New strings, word for word:
+- The notice on opening (replaces round 1's): "This project's magnetic moments are given
+  in Cartesian components; they are now read along the crystal axes, as its magnetic
+  modes are, which changes its calculated intensities: the fit saved in it is not shown,
+  and the values are as saved. Refine again."
+- "the largest over the modulation" (above), and under a report table "* |m| the largest
+  over the modulation, over every phase."
+
+Checks: whole-project `npx tsc -b --noEmit` 0, `npm run lint` 0; 320 related test files,
+0 failed (round 1's two expected strings updated to the new wording). Full suite on CI.
+
 ## Not done
 
 - `momentCartesian` is the cosine part; |m| of a helix (a sine part) is still that of

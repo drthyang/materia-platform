@@ -8,6 +8,7 @@
  * always saying which of the two it is.
  */
 
+import { centringTranslations } from "@/core/crystal/symmetry";
 import { satellitesLeftOutText } from "@/core/diffraction/satellites";
 import type { StructureModel } from "@/core/crystal/types";
 import { crystalSystem } from "@/core/crystal/cellConstraints";
@@ -43,7 +44,7 @@ import { formatMagneticSymbol } from "@/core/magnetic/bnsOg";
 import { identifyCandidate } from "@/core/magnetic/magneticCell";
 import { magneticOperationSignature } from "@/core/magnetic/operationSignature";
 import { latticeCandidateLabel, latticeRepresentatives, magneticSubgroupLattice } from "@/core/magnetic/subgroupLattice";
-import { carriesMoment, momentMagnitude } from "@/core/magnetic/moment";
+import { carriesMoment, isOverModulation, momentMagnitude, OVER_MODULATION } from "@/core/magnetic/moment";
 import { kLabel } from "@/core/magnetic/kSearch";
 import type { ReportBond, ReportBoxcar, ReportCorrelationLength, ReportTwoPhaseXi, ReportGroup, ReportIndex, ReportInput, ReportLimitation, ReportMagnetic, ReportModes, ReportPhase, ReportRow, ReportStat } from "@/core/export/report";
 import { pdfCaveats, pdfResultParagraph, powderCaveats, powderResultParagraph, singleCrystalCaveats, singleCrystalResultParagraph, type ReportAssessment } from "@/core/export/reportResult";
@@ -218,13 +219,16 @@ export function groupOfOperations(structure: StructureModel, model: MagneticMode
 
 /** |m| range over the carried sublattices, e.g. "2.57 µB" or "1.8–2.6 µB". */
 export function momentRange(structure: StructureModel, magnetic: MagneticModel): string | null {
-  // The largest |m| over the modulation (a helix's sine part too), as the expanded cell gives it.
+  // The largest |m| over the modulation (a helix's sine part too), over every phase.
   const k = magnetic.propagation[0];
-  const mags = magnetic.moments.filter((m) => carriesMoment(m, k)).map((m) => momentMagnitude(structure.cell, m, k));
+  const centrings = centringTranslations(structure.spaceGroup.operations);
+  const mags = magnetic.moments.filter((m) => carriesMoment(m, k, centrings)).map((m) => momentMagnitude(structure.cell, m, k, centrings));
   if (mags.length === 0) return null;
   const lo = Math.min(...mags);
   const hi = Math.max(...mags);
-  return hi - lo < 0.005 ? `${num(hi, 2)} µB` : `${num(lo, 2)}–${num(hi, 2)} µB`;
+  // |m| of a moment with a sine part that k keeps is the largest over the modulation: said so.
+  const over = magnetic.moments.some((m) => isOverModulation(m, k, centrings)) ? ` (${OVER_MODULATION})` : "";
+  return hi - lo < 0.005 ? `${num(hi, 2)} µB${over}` : `${num(lo, 2)}–${num(hi, 2)} µB${over}`;
 }
 
 /** Rows of the magnetic model and its terms, which a magnetic refinement frees with the nuclear model held. */

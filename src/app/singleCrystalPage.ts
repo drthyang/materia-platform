@@ -1230,7 +1230,8 @@ export function reportInputOf(m: SingleCrystalPageModel, extra: { readonly explo
     agreement: v.comparison.agreement,
     merge: v.merge.statistics,
     points: v.obsCalc.map((r) => ({ obs: r.iObs, calc: r.iCalc, ...(r.kind === "magnetic" ? { magnetic: true } : {}) })),
-    magnetic: m.magnetic,
+    // The moments the fit calculates: the model with its moment rows at their values, along the axes of the cell.
+    magnetic: m.magnetic ? applyMagneticMoments(m.magnetic, m.momentBindings, resolveTies(m.params, Object.fromEntries(m.params.map((p) => [p.id, p.value]))), v.fitStructure.cell) : null,
     explored: extra.explored ?? null,
     ...(v.handText ? { inverted: v.handText } : {}),
     ...(extra.structureFile?.length ? { structureFile: extra.structureFile, ...(extra.structureFileName ? { structureFileName: extra.structureFileName } : {}) } : {}),

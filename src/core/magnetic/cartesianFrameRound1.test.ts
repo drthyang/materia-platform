@@ -74,7 +74,7 @@ describe("task 008, review round 1", () => {
     expect(() => reportMarkdown(reportInputOf(singleCrystalPage(f.structures[0]!, ws.dataset, { restore: withSin })))).not.toThrow();
   });
 
-  it("3: a helix (cosine 0, sine (0, 2, 0) at k = (0, 0, ¼)): 2 µB on every surface, as the expanded cell gives it", () => {
+  it("3: a helix (cosine 0, sine (0, 2, 0) at k = (0, 0, ¼)): 2 µB on every surface, the largest over the modulation", () => {
     const structure = P1(HEX, [["Mn", 0.1, 0.2, 0.3]]);
     const helix = one("crystallographic", [0, 0, 0], [0, 0, 0.25], [0, 2, 0]);
     const expanded = Math.max(...expandSpinField(structure, helix).atoms.flatMap((a) => (a.moment ? [Math.hypot(...a.moment)] : [])));
@@ -82,7 +82,7 @@ describe("task 008, review round 1", () => {
     const section = { magnetic: helix, k: [0, 0, 0.25], group: { symbol: "P1" }, params: [], status: "s", structure } as ReportMagnetic;
     expect(momentRows(section, structure)[0]!.magnitude).toBeCloseTo(2, 12);
     expect(magneticFacts(section, structure).ordered).toBe("1 of 1 sublattice ordered");
-    expect(momentRange(structure, helix)).toBe("2.00 µB");
+    expect(momentRange(structure, helix)).toBe("2.00 µB (the largest over the modulation)");
     expect(momentViews(structure, helix)[0]!.muB).toBeCloseTo(2, 12);
     expect(interpretStructure({ structure, magnetic: helix }).findings.find((x) => x.category === "magnetism")!.summary).toContain("|m|max ≈ 2.00 µB");
     // An ellipse: cosine (1, 0, 0), sine (0, 2, 0) along the axes of γ = 120°: the semi-major axis, the expansion's largest.
@@ -107,7 +107,7 @@ describe("task 008, review round 1", () => {
 
   it("5: opening a project with a Cartesian moment its mode rows drive says so in one line; a crystal-axis one says nothing", () => {
     const open = (name: string) => { const f = parseProject(readFileSync(`src/app/fixtures/cartesianFrame/${name}.materia.json`, "utf8")); return reopenedWorkspace(f.structures, f.workspace); };
-    const text = "This project's magnetic moments are given in Cartesian components; they are now read along the crystal axes, as its magnetic modes are, which changes its calculated intensities: refine again.";
+    const text = "This project's magnetic moments are given in Cartesian components; they are now read along the crystal axes, as its magnetic modes are, which changes its calculated intensities: the fit saved in it is not shown, and the values are as saved. Refine again.";
     expect(open("cartesian").note).toBe(text);
     expect(open("crystal-axes").note).toBeNull();
     expect(cartesianModeMomentText(parseProject(readFileSync("src/app/fixtures/cartesianFrame/crystal-axes.materia.json", "utf8")).workspace)).toBeNull();

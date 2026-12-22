@@ -14,10 +14,11 @@
  * with a human in the loop.
  */
 
+import { centringTranslations } from "@/core/crystal/symmetry";
 import type { StructureModel } from "@/core/crystal/types";
 import type { RefinementParameter } from "@/core/refinement/types";
 import type { MagneticModel } from "@/core/magnetic/types";
-import { momentCartesian, momentMagnitude } from "@/core/magnetic/moment";
+import { isOverModulation, momentCartesian, momentMagnitude, OVER_MODULATION } from "@/core/magnetic/moment";
 import { extractSizeStrain } from "@/core/diffraction/microstructure";
 import { bondLengths } from "@/core/crystal/geometry";
 
@@ -139,9 +140,10 @@ export function interpretStructure(input: InterpretationInput): StructureInterpr
   // --- magnetism: ordered moments ----------------------------------------
   if (magnetic && magnetic.moments.length > 0) {
     // In Cartesian µB, whichever frame the model gives (a crystal-axis vector's own norm is not |m| on oblique axes).
-    // The largest |m| over the modulation (a helix's sine part too), as the expanded cell gives it; the net moment of the cosine parts.
+    // The largest |m| over the modulation (a helix's sine part too), over every phase; the net moment of the cosine parts.
     const carts = magnetic.moments.map((m) => momentCartesian(structure.cell, m));
-    const mags = magnetic.moments.map((m) => momentMagnitude(structure.cell, m, magnetic.propagation[0]));
+    const mags = magnetic.moments.map((m) => momentMagnitude(structure.cell, m, magnetic.propagation[0], centringTranslations(structure.spaceGroup.operations)));
+    const overModulation = magnetic.moments.some((m) => isOverModulation(m, magnetic.propagation[0], centringTranslations(structure.spaceGroup.operations)));
     const maxMag = Math.max(...mags);
     // Net vs cancelling: sum the vectors. A near-zero resultant with non-zero
     // moments is antiferromagnetic-like; a large resultant is ferro/ferri-like.
@@ -151,7 +153,7 @@ export function interpretStructure(input: InterpretationInput): StructureInterpr
     const order = totalMag > 1e-6 && netMag / totalMag < 0.1 ? "antiferromagnetic-like (moments largely cancel)" : netMag > 1e-6 ? "net-moment (ferro/ferrimagnetic-like)" : "no net moment";
     findings.push({
       category: "magnetism",
-      summary: `Ordered magnetic structure: ${magnetic.moments.length} moment${magnetic.moments.length === 1 ? "" : "s"}, |m|max ≈ ${maxMag.toFixed(2)} µB, ${order}.`,
+      summary: `Ordered magnetic structure: ${magnetic.moments.length} moment${magnetic.moments.length === 1 ? "" : "s"}, |m|max ≈ ${maxMag.toFixed(2)} µB${overModulation ? ` (${OVER_MODULATION})` : ""}, ${order}.`,
       detail: "The moment arrangement is the magnetic ground state — it sets whether the material is a candidate for spintronics, magnetocalorics, or multiferroics. NOTE: absolute |m| carries a convention factor and has not been cross-checked against GSAS-II; treat directions and relative sizes as robust and confirm absolute magnitudes before quoting them.",
       evidence: { maxMomentMuB: Number(maxMag.toFixed(3)), netMomentMuB: Number(netMag.toFixed(3)) },
     });

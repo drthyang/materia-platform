@@ -35,6 +35,7 @@
  * without moving them.
  */
 
+import { centringTranslations } from "@/core/crystal/symmetry";
 import type { StructureModel } from "@/core/crystal/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { ParameterKind, RefinementParameter, RefinementResult } from "@/core/refinement/types";
@@ -42,7 +43,7 @@ import type { ParameterBinding } from "@/core/refinement/types";
 import type { Vec3 } from "@/core/math/types";
 import { formatWithEsd } from "@/core/export/cif";
 import { spaceGroupSymbol } from "@/core/crystal/spaceGroups";
-import { carriesMoment, momentAlongAxes, momentMagnitude } from "@/core/magnetic/moment";
+import { carriesMoment, isOverModulation, momentAlongAxes, momentMagnitude, OVER_MODULATION } from "@/core/magnetic/moment";
 import { kLabel } from "@/core/magnetic/kSearch";
 import { magneticSupercell, momentAnchorPosition } from "@/core/crystal/cellExpansion";
 import { markNumbers } from "@/core/export/reportAudit";
@@ -813,7 +814,7 @@ export function indicesOf(input: ReportInput): readonly ReportIndex[] {
 }
 
 /** The moment table's rows: each sublattice's anchor position, its components along a, b, c and |m|. */
-export function momentRows(m: ReportMagnetic, structure: StructureModel): { key: string; site: string; orbit: number; position: readonly [number, number, number]; components: readonly [number, number, number]; magnitude: number }[] {
+export function momentRows(m: ReportMagnetic, structure: StructureModel): { key: string; site: string; orbit: number; position: readonly [number, number, number]; components: readonly [number, number, number]; magnitude: number; overModulation: boolean }[] {
   return m.magnetic.moments.map((mm) => {
     const site = structure.sites.find((s) => s.label === mm.siteLabel);
     const pos = site
@@ -828,8 +829,9 @@ export function momentRows(m: ReportMagnetic, structure: StructureModel): { key:
       orbit,
       position: [pos[0]!, pos[1]!, pos[2]!] as const,
       components: [along[0]!, along[1]!, along[2]!] as const,
-      // The largest |m| over the modulation (a helix's sine part too), as the expanded cell gives it.
-      magnitude: momentMagnitude(structure.cell, mm, m.magnetic.propagation[0]),
+      // The largest |m| over the modulation (a helix's sine part too), over every phase.
+      magnitude: momentMagnitude(structure.cell, mm, m.magnetic.propagation[0], centringTranslations(structure.spaceGroup.operations)),
+      overModulation: isOverModulation(mm, m.magnetic.propagation[0], centringTranslations(structure.spaceGroup.operations)),
     };
   });
 }
@@ -841,7 +843,7 @@ export const anchorCoordinate = (v: number): string => asFraction(v, 5e-5) ?? fi
 export function magneticFacts(m: ReportMagnetic, structure: StructureModel): { k: string; group: string; numbers?: string; setting?: string; index?: number; parent?: string; cell: string; ordered: string } {
   const supercell = magneticSupercell(m.k);
   const isSuper = supercell.some((n) => n > 1);
-  const carried = m.magnetic.moments.filter((mm) => carriesMoment(mm, m.magnetic.propagation[0]));
+  const carried = m.magnetic.moments.filter((mm) => carriesMoment(mm, m.magnetic.propagation[0], centringTranslations(structure.spaceGroup.operations)));
   const parent = structure.spaceGroup.hermannMauguin;
   return {
     k: kLabel(m.k),
@@ -1027,9 +1029,9 @@ function magneticHtml(m: ReportMagnetic, fallback: StructureModel | undefined): 
   const swatch = (key: string): string => `<span class="sw" style="background:${SUBLATTICE_COLORS[Math.max(0, subKeys.indexOf(key)) % SUBLATTICE_COLORS.length]}"></span>`;
   const moments = table(
     [{ head: "Site", cls: "lbl" }, { head: "<i>x</i>", num: true }, { head: "<i>y</i>", num: true }, { head: "<i>z</i>", num: true }, { head: "<i>m<sub>a</sub></i>", num: true }, { head: "<i>m<sub>b</sub></i>", num: true }, { head: "<i>m<sub>c</sub></i>", num: true }, { head: "|<i>m</i>| (µ<sub>B</sub>)", num: true }],
-    rows.map((r) => [`${swatch(r.key)}${esc(r.site)}${r.orbit > 1 ? ` <span class="muted">orbit ${r.orbit}</span>` : ""}`, ...r.position.map(anchorCoordinate), ...r.components.map((c) => fixed(c, 3)), fixed(r.magnitude, 3)]),
+    rows.map((r) => [`${swatch(r.key)}${esc(r.site)}${r.orbit > 1 ? ` <span class="muted">orbit ${r.orbit}</span>` : ""}`, ...r.position.map(anchorCoordinate), ...r.components.map((c) => fixed(c, 3)), `${fixed(r.magnitude, 3)}${r.overModulation ? "*" : ""}`]),
     "atoms",
-  );
+  ) + (rows.some((r) => r.overModulation) ? `<p class="muted">* |m| ${esc(OVER_MODULATION)}, over every phase.</p>` : "");
   const params = m.params.length > 0
     ? table([{ head: "Moment parameter", cls: "lbl" }, { head: "Value (µ<sub>B</sub>)", num: true }, { head: "" }], m.params.map((p) => [esc(p.label), formatParameterValue(p), `<span class="muted">${esc(parameterStatus(p))}</span>`]), "mini")
     : "";
