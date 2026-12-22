@@ -491,7 +491,7 @@ export class AgentExecutor implements ToolRunner {
       }
       preview += check.note;
     }
-    update({ status: "waiting", preview, ...(plan.options ? { options: plan.options } : {}) });
+    update({ status: "waiting", preview, ...(plan.options ? { options: plan.options } : {}), ...(plan.alwaysAsk ? { alwaysAsk: true } : {}) });
     const decision = await this.opts.approve(entry(), signal);
     if (!decision) {
       update({ status: "declined", outcome: signal?.aborted ? "Stopped" : "Declined" });

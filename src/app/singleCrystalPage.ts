@@ -13,6 +13,7 @@
  */
 
 import { withoutSatelliteFit } from "@/app/reopenSatelliteFit";
+import { satelliteBatches, type SatelliteBatch } from "@/app/satelliteBatchScale";
 import { isSatelliteIndex, satellitesLeftOutText, withoutSatellites, withWholeIndices } from "@/core/diffraction/satellites";
 import type { SingleCrystalWorkspace } from "@/core/project/types";
 import { restoreMomentBindings, restoreSingleCrystalParameters, singleCrystalWorkspaceFrom, type ModulatedInputs } from "@/app/projectIo";
@@ -1126,6 +1127,11 @@ export async function supercellMoments(client: SingleCrystalCompute, m: SingleCr
   };
 }
 
+/** Under a magnetic model, each batch of satellites alone, with the row that ties its scale to the first nuclear batch's, and the warning (satelliteBatchScale.ts). None without a model. */
+export function satelliteBatchScales(m: SingleCrystalPageModel): SatelliteBatch[] {
+  return m.magnetic ? satelliteBatches(pageView(m).measuredDataset, m.params) : [];
+}
+
 /** The page as the Agent reads it (agent/port.ts). */
 export function liveStateOf(m: SingleCrystalPageModel, extra: { readonly busy: boolean; readonly structureFile?: readonly string[] }): SingleCrystalLiveState {
   const v = pageView(m);
@@ -1138,6 +1144,7 @@ export function liveStateOf(m: SingleCrystalPageModel, extra: { readonly busy: b
     totalReflections: m.dataset.reflections.length,
     measurement: v.measurement.reflections,
     satellitesLeftOut: v.satellitesLeftOut,
+    satelliteBatchScales: satelliteBatchScales(m).map(({ rowId, free, line, details }) => ({ rowId, free, line, details })),
     satellitesMomentSet: v.measuredDataset.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l)).length,
     satellitesMomentFit: moments.satellites,
     ...(extra.structureFile ? { structureFile: extra.structureFile } : {}),
@@ -1207,6 +1214,7 @@ export function reportInputOf(m: SingleCrystalPageModel, extra: { readonly explo
     dataset: v.activeDataset,
     totalReflections: m.dataset.reflections.length,
     satellitesLeftOut: v.satellitesLeftOut,
+    satelliteBatches: satelliteBatchScales(m).map(({ line, details }) => ({ line, details })),
     excluded: v.excluded,
     filterOn: m.filter.on,
     cutoffSigma: m.filter.cutoffSigma,

@@ -444,6 +444,15 @@ release fixes bugs.
 
 ### Fixed
 
+- **A batch of satellites alone, under a magnetic model, has its scale held at the
+  first nuclear batch's, with a warning.** The data cannot tell such a batch's scale
+  from the size of the moment: doubling the one and dividing every moment by √2 gives
+  the same fit. Its scale row (or, when that batch leads, the first nuclear batch's) is
+  held by default, which assumes both batches were normalized alike; the parameter
+  panel, the Validation view, the report and the Agent say so, with why behind "?", and
+  the user may type another ratio or free it. Freed, the warning says the moment is not
+  determined. The Agent frees it only on the user's card, even in auto mode. A project
+  saved with it free opens with it held, at its saved value, and a notice.
 - **A merged single-crystal project reopens by what its fit was of.** A fit made now
   stays after a row was tied and released: its R and wR are compared with those it
   stored, not the number of parameters counted. A project merged by an earlier version
