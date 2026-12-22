@@ -64,6 +64,17 @@ row) fail at `7eb5f91e`, seven of them, and pass here.
 | 6 | The manual's two-row X-ray file | the λ₂ row dropped without a word | "The second wavelength's profile row is not used." on the card, MCP and the Copilot (refusing or using it stays task 047) |
 | 7 | These words | the report's "Not used: Lorentzian Z." | as the code says them, above |
 
+## After round 2 (2026-12-22)
+
+Claude's re-check of `bdf3c5e3`: a "!" comment line above a numeric title still made the title
+the row ("! U V W from a made-up standard" over "2026 12 22 10 30 00 # calibration run" gave
+U = 20260000 and called the real row the second wavelength's). The coordinator's rule, now the
+reader's: "!" lines before the title are comments; the title is the first line that is not one;
+no line above the first JOBT or WAVE is read as a row. The second wavelength's line is said only
+for a real second wavelength (given, not 0, not the first: "WAVE 2.4 2.4 0.0" is one). The Z
+line, the clamp lines and the report's X and Y write "−" for "-" ("Y −50"); U, V and W keep the
+three decimals every instrument file's row has. The round's four tests fail at `bdf3c5e3`.
+
 ## What changes for users (T2)
 
 A fresh load of a constant-wavelength `.irf` starts from the file's Lorentzian X and Y (often 0:

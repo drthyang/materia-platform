@@ -347,11 +347,12 @@ describe("FullProf .irf, constant wavelength", () => {
   });
 
   it("a line of three numbers is no row where FullProf's six values speak against it", () => {
-    // main took the date: U = 100000.
-    for (const text of [bare(`10 06 2004\n ${ROW}`), irf().replace("JOBT", "10 06 2004\nJOBT")]) {
-      expect(only(text).parameters).toEqual(CALIBRATION);
-      expect(only(text).extras.gsasProfileNotRead).toBe(`U, V and W are not taken, because either of two lines may give them: "10 06 2004" or "${ROW}"`);
-    }
+    // main took the date: U = 100000. Below WAVE, either line may be the row.
+    const text = bare(`10 06 2004\n ${ROW}`);
+    expect(only(text).parameters).toEqual(CALIBRATION);
+    expect(only(text).extras.gsasProfileNotRead).toBe(`U, V and W are not taken, because either of two lines may give them: "10 06 2004" or "${ROW}"`);
+    // Above JOBT no line is a row (after round 2, the coordinator's rule): the row below WAVE is read.
+    expect(only(irf().replace("JOBT", "10 06 2004\nJOBT")).parameters).toEqual(GOOD);
     // Neither has six: which is the row cannot be told.
     expect(only(bare("10 06 2004\n 0.004 -0.002 0.003")).extras.gsasProfileNotRead).toBe('U, V and W are not taken, because either of two lines may give them: "10 06 2004" or "0.004 -0.002 0.003"');
   });
@@ -363,6 +364,15 @@ describe("FullProf .irf, constant wavelength", () => {
       const bank = only(irf().replace("Resolution of a made-up diffractometer", title));
       expect(bank.parameters, title).toEqual(GOOD);
       expect(bank.extras, title).toEqual({});
+    }
+    // "!" lines above the title are comments; the title is the first line that is not one (Claude's re-check of bdf3c5e3:
+    // "! U V W from a made-up standard" over a numeric title gave U = 20260000 and called the real row the second wavelength's).
+    for (const comments of ["! U V W from a made-up standard", "! one\n! two", "  ! indented"]) {
+      for (const title of ["2026 12 22 10 30 00 # calibration run", "1 2 3 4 5 6", "Resolution of a made-up diffractometer"]) {
+        const bank = only(`${comments}\n${irf().replace("Resolution of a made-up diffractometer", title)}`);
+        expect(bank.parameters, `${comments} / ${title}`).toEqual(GOOD);
+        expect(bank.extras, `${comments} / ${title}`).toEqual({});
+      }
     }
     // A title alone, no row: the calibration, and nothing said of a profile.
     for (const title of ["10 06 2004", ROW]) {
@@ -609,5 +619,13 @@ describe("the note on data whose own bank was not read", () => {
     const note = unreadBanksNote(file)!;
     expect(note.line).toBe(`Bank 2 not read: ${reason}.`);
     expect(note.detail).not.toContain("ICONS");
+  });
+});
+
+describe("pull request 295, after round 2: the second wavelength's row only for a real second wavelength", () => {
+  const two = (wave: string): string => ["A made-up X-ray diffractometer", "JOBT XRAY", `WAVE ${wave}`, " 0.004 -0.002 0.003 0.01 0.02 0", " 0.005 -0.003 0.004 0.01 0.02 0"].join("\n") + "\n";
+  it("named where λ₂ is given, not 0 and not λ₁; not for WAVE 2.4 2.4 0.0 or a λ₂ of 0", () => {
+    expect(only(two("1.5406 1.5444 0.5")).extras.secondWavelengthRow).toBe(true);
+    for (const wave of ["2.4 2.4 0.0", "1.5406 0 0", "1.5406"]) expect(only(two(wave)).extras.secondWavelengthRow, wave).toBeUndefined();
   });
 });

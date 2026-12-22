@@ -158,3 +158,15 @@ describe("pull request 295, fix round 2", () => {
     expect(bankOf("0.25 -0.30 0.20 0.012 0.034 0").extras.secondWavelengthRow).toBeUndefined();
   });
 });
+
+describe("pull request 295, after round 2: a minus sign for \"-\"", () => {
+  it("Z, the report's X and Y, and the microstructure rows write −", () => {
+    const b = bankOf("0.25 -0.30 0.20 -0.6 0.034 -0.01");
+    expect(unusedNote(b, "isotropic", b.parameters)!.line).toBe("Not used: FullProf's Z = −0.01°. Read as FullProf's Res = 1: the file's widths are the instrument's. FullProf's X = −0.6° is outside the page's range; Y starts at −50.");
+    const row = instrumentProfileRow(b.parameters, true, null, b)[0]!.value;
+    expect(row).toContain("Y −50 (Lorentzian");
+    // The Lorentzian and Z parts (U, V, W keep main's three decimals, as for every instrument file).
+    expect(row.slice(row.indexOf(" · X "))).not.toMatch(/ -\d/);
+  });
+});
+

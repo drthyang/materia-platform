@@ -431,8 +431,8 @@ export function unusedNote(bank: InstrumentBank | null, mustrain: MustrainModel 
   };
 }
 
-/** A number as an instrument line states it: to 10 figures (3.4, not 3.4000000000000004). */
-export const figures = (v: number): number => Number(v.toPrecision(10));
+/** A number as an instrument line states it: to 10 figures (3.4, not 3.4000000000000004), a minus sign for "-". */
+export const figures = (v: number): string => String(Number(v.toPrecision(10))).replace(/^-/, "−");
 
 /** The Instrument card's line on a constant-wavelength FullProf .irf whose X and Y the page holds. */
 export const IRF_RES_LINE = "Read as FullProf's Res = 1: the file's widths are the instrument's.";
@@ -461,11 +461,10 @@ export function irfWords(bank: InstrumentBank | null, held: InstrumentParameters
   const p = bank?.parameters;
   if (!bank || bank.format !== "irf" || p?.kind !== "constantWavelength" || p.u === undefined) return null;
   const holdsXY = p.x !== undefined && held?.kind === "constantWavelength" && held.x !== undefined && held.y !== undefined;
-  const minus = (v: number): string => String(figures(v)).replace(/^-/, "−");
   return {
     lines: [
       holdsXY ? IRF_RES_LINE : IRF_RES_LINE_GAUSSIAN,
-      ...(holdsXY ? (bank.extras.lorentzStart ?? []).map((s) => `FullProf's ${s.fullprof} = ${minus(s.value)}° is outside the page's range; ${s.page} starts at ${minus(s.start)}.`) : []),
+      ...(holdsXY ? (bank.extras.lorentzStart ?? []).map((s) => `FullProf's ${s.fullprof} = ${figures(s.value)}° is outside the page's range; ${s.page} starts at ${figures(s.start)}.`) : []),
       ...(bank.extras.secondWavelengthRow ? [IRF_SECOND_ROW_LINE] : []),
     ],
     sentence: holdsXY ? `${IRF_GAUSSIAN_SENTENCE} ${IRF_LORENTZIAN_SENTENCE}` : IRF_GAUSSIAN_SENTENCE,

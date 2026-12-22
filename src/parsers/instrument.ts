@@ -76,8 +76,10 @@ const NUMBER_LIKE = /^(?:[-+]?[\d.,]*\d[\d.,]*(?:[eEdD][-+]?\d+)?|\*+|[-+]?(?:na
  * it is. Taken is the first line of three or more numbers alone. Comments are
  * not read: FullProf ignores them.
  *
- * The file's first line is its title (FullProf's format), whatever it holds
- * (a date, numbers, a comment): never the row.
+ * The title is the file's first line that is not a "!" comment (FullProf's
+ * format; comment lines may stand above it), whatever it holds (a date,
+ * numbers): never the row. Nor is any line above the first JOBT or WAVE line:
+ * the row comes after them.
  *
  * It is not taken when another line may be the one as well, because then the
  * numbers may be another line's (the second wavelength's, a date's):
@@ -89,8 +91,10 @@ const NUMBER_LIKE = /^(?:[-+]?[\d.,]*\d[\d.,]*(?:[eEdD][-+]?\d+)?|\*+|[-+]?(?:na
  */
 function irfWidthLine(lines: readonly string[]): { readonly row: readonly string[]; readonly below: boolean } | { readonly fault: string } | null {
   // A comment after the values ("0.25 -0.3 0.2 0 0 0  ! U V W X Y Z", as FullProf's manual writes the row) is not read: FullProf ignores it.
-  // The title is not read at all, a comment sign in it or not.
-  const used = lines.slice(1).map((l) => l.split(/[!#]/)[0]!.trim()).filter((l) => l !== "");
+  // The title is not read at all, a comment sign in it or not; "!" lines above it are comments. No row above JOBT or WAVE.
+  const title = lines.findIndex((l) => l.trim() !== "" && !l.trim().startsWith("!"));
+  const head = lines.findIndex((l, i) => i > title && /^\s*(?:JOBT|WAVE)\b/i.test(l));
+  const used = lines.slice(Math.max(title, head) + 1).map((l) => l.split(/[!#]/)[0]!.trim()).filter((l) => l !== "");
   const wordsOf = (l: string): string[] => l.split(/\s+/);
   /** A line that may be the one, whatever it holds: no keyword, `n` words or more, most of them written as numbers. */
   const maybe = (n: number) => (l: string): boolean => {
@@ -395,7 +399,8 @@ function parseFullProfIrf(text: string): Pick<InstrumentBank, "parameters" | "ex
   // The line's six values are one profile: one that cannot be read costs all six (U, V, W and the Lorentzian X, Y, Z).
   const read = line && "row" in line ? { uvw: irfUvw(line.row, notRead), xyz: irfXyz(line.row, notRead) } : undefined;
   // FullProf's manual writes one row for each wavelength; the second's is not used (task 047 decides more).
-  const secondRow = line !== null && "row" in line && line.below && lam2 !== undefined;
+  // Only a real second wavelength: given, not 0, and not the first ("WAVE 2.4 2.4 0.0" is one wavelength).
+  const secondRow = line !== null && "row" in line && line.below && lam2 !== undefined && lam2 !== 0 && lam2 !== lam1;
   const uvw = read?.uvw && read.xyz ? read.uvw : undefined;
   // The same line's Lorentzian (the owner's decision, 2026-12-22, task 045): FullProf's X is the strain term (tanθ), GSAS-II's Y;
   // its Y the size term (1/cosθ), GSAS-II's X; its Z a constant, which the page does not use (the "Not used" line).
