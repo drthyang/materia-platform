@@ -94,9 +94,9 @@ import { XI_DEFAULT_STEP, correlationLengthEstimate, freeInstrumentCautions, qbr
 import { formDeltaChi2, formsNote, jointFromTwoStarts, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
 import { SHARED_KINDS, localModelParameters, twoPhaseCorrelationLength, type CrossoverFit } from "@/core/workflow/pdfTwoPhaseXi";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
-import { listedText, parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
+import { atSatellites, listedText, parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
 import { looksLikeSnsTofHkl, parseSnsTofHkl } from "@/parsers/snsTofHkl";
-import { batchesNotInInt, writeFullProfInt } from "@/core/export/fullprofInt";
+import { batchesNotInInt, intRowsOf, writeFullProfInt } from "@/core/export/fullprofInt";
 import { refinementBundle, type BundleTarget } from "@/core/export/bundle";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { instrumentBackgroundDefault } from "@/core/workflow/backgroundDefaults";
@@ -1285,9 +1285,11 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
   const skipForwardBeam = args.skipForwardBeam ?? true;
   if (looksLikeFullProfInt(args.text)) {
     const parsed = parseFullProfInt(args.text, { skipForwardBeam });
-    const said = listedText(parsed);
+    // Satellites at their real indices H + k, as the page, a project and the Agent have them; the file's list kept to write them back about.
+    const placed = atSatellites(parsed);
+    const said = [listedText(parsed), placed.said].filter((t) => t !== null).join("; ");
     return {
-      dataset: { id, name, radiation: { kind: "neutron", wavelength: parsed.wavelength ?? 1.0 }, reflections: parsed.reflections, ...(parsed.fromF ? { squaredFrom: parsed.fromF } : {}) },
+      dataset: { id, name, radiation: { kind: "neutron", wavelength: parsed.wavelength ?? 1.0 }, reflections: placed.reflections, ...(placed.kVectors ? { kVectors: placed.kVectors } : {}), ...(parsed.fromF ? { squaredFrom: parsed.fromF } : {}) },
       kept: parsed.reflections.length,
       dropped: parsed.skipped - parsed.forwardBeamSkipped,
       forwardBeamSkipped: parsed.forwardBeamSkipped,
@@ -1441,11 +1443,13 @@ export function write_single_crystal_data(args: {
 }): { text: string; reflections: number; note?: string } {
   const rad = args.dataset.radiation;
   const wavelength = args.wavelength ?? (rad.kind === "neutron-tof" ? 0 : rad.wavelength);
-  const text = writeFullProfInt(args.dataset.reflections, {
+  // Given vectors as given; else the dataset's own list, or its one k (a magnetic file's fundamentals).
+  const rows = args.kVectors ? { reflections: args.dataset.reflections, kVectors: args.kVectors } : intRowsOf(args.dataset);
+  const text = writeFullProfInt(rows.reflections, {
     ...(args.title !== undefined ? { title: args.title } : {}),
     wavelength,
     ...(args.format !== undefined ? { format: args.format } : {}),
-    ...(args.kVectors ? { kVectors: args.kVectors } : {}),
+    ...(rows.kVectors ? { kVectors: rows.kVectors } : {}),
   });
   const note = batchesNotInInt(args.dataset);
   return { text, reflections: args.dataset.reflections.length, ...(note ? { note } : {}) };

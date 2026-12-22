@@ -3,7 +3,7 @@
  * file, or the `_nuc` + `_mag` pair a joint session loads back.
  */
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
-import { vectorText, writeFullProfInt } from "@/core/export/fullprofInt";
+import { intRowsOf, severalKText, vectorText, writeFullProfInt } from "@/core/export/fullprofInt";
 import type { Vec3 } from "@/core/math/types";
 
 export interface IntExport {
@@ -47,14 +47,18 @@ export function intFiles({ name, title, wavelength, nuclear, magnetic, k }: {
   readonly k: readonly [string, string, string];
 }): IntExport {
   const options = { title, wavelength };
-  if (!magnetic) return { files: [{ name: `${name}.int`, text: writeFullProfInt(nuclear.reflections, options) }], notes: [] };
+  // The page's reflections about the list their file gave, when it gave one.
+  const page = (): string => { const rows = intRowsOf(nuclear); return writeFullProfInt(rows.reflections, { ...options, ...(rows.kVectors ? { kVectors: rows.kVectors } : {}) }); };
+  if (!magnetic) return { files: [{ name: `${name}.int`, text: page() }], notes: [] };
+  const several = severalKText(magnetic.reflections);
+  if (several) throw new Error(`The pair is not written: the magnetic data ${several}, then export again.`);
   const vector = magnetic.propagation ?? panelK(k);
   if (!vector) throw new Error("The pair is not written: the _mag file needs the propagation vector. The magnetic file did not give one, and k is not typed in the magnetic panel. Type its three components, then export again.");
   const file = `${name}_mag.int`;
   const other = otherK(magnetic, k);
   return {
     files: [
-      { name: `${name}_nuc.int`, text: writeFullProfInt(nuclear.reflections, options) },
+      { name: `${name}_nuc.int`, text: page() },
       { name: file, text: writeFullProfInt(magnetic.reflections.map((r) => ({ ...r, kIndex: 1 })), { ...options, kVectors: [vector] }) },
     ],
     notes: [`${file}: its reflections are written as satellites at k = ${vectorText(vector)}, ${magnetic.propagation ? "as the magnetic file gives it" : "the k in the magnetic panel"}.${other ? ` ${other}` : ""}`],

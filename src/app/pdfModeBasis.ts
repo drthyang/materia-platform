@@ -30,6 +30,7 @@
  */
 
 import { withoutCrossBatchFit } from "@/app/reopenMergedFit";
+import { severalKText } from "@/core/export/fullprofInt";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfWorkspace, Workspace } from "@/core/project/types";
 import { ProjectFileError } from "@/core/project/validate";
@@ -194,7 +195,15 @@ function atomicReopen(structure: StructureModel, ws: PdfWorkspace, saved: readon
  * it is refused.
  */
 export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace): { readonly workspace: Workspace; readonly note: string | null } {
-  if (ws.technique === "singleCrystal") return withoutCrossBatchFit(structures, ws);
+  if (ws.technique === "singleCrystal") {
+    const merged = withoutCrossBatchFit(structures, ws);
+    // Rows an earlier version read at one k, numbered for several of their file's list, which the project does not keep.
+    const several = ([["The reflections", ws.dataset], ["The magnetic data", ws.magneticDataset]] as const).flatMap(([what, d]) => {
+      const text = d ? severalKText(d.reflections) : null;
+      return text ? [`${what} of this project: ${text} before exporting or merging them.`] : [];
+    });
+    return { workspace: merged.workspace, note: [merged.note, ...several].filter((t) => t !== null).join(" ") || null };
+  }
   if (ws.technique !== "pdf") return { workspace: ws, note: null };
   const r = reopenOwnModeBasis(structures, ws);
   if (r.kind === "refused") throw new ProjectFileError(r.message);

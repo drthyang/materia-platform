@@ -104,13 +104,32 @@ function sliceByFields(line: string, fields: readonly FullProfIntField[]): (numb
 
 const isBlank = (line: string): boolean => line.trim() === "" || line.trim().startsWith("!");
 
-/** The numbers of a line in Fortran's free format: apart by blanks or commas, `1.5d0` for 1.5, `2*0` for two zeros, a `!` comment after them. NaN where something is no number. */
-function freeFormat(line: string): number[] {
-  return line.split("!")[0]!.split(/[\s,]+/).filter((t) => t !== "").flatMap((t) => {
-    const [, times, value] = /^(?:(\d+)\*)?(.*)$/.exec(t)!;
-    const v = Number(value!.replace(/^([+-]?(?:\d+\.?\d*|\.\d+))[dD]([+-]?\d+)$/, "$1e$2"));
-    return Array.from({ length: Math.min(times === undefined ? 1 : Number(times), MAX_K_VECTORS) }, () => v);
-  });
+/** The fields of a line in Fortran's free format, apart by blanks or by a comma with blanks around it, before a `!` comment: "" where two commas leave one empty. */
+function freeFields(line: string): string[] {
+  const body = line.split("!")[0]!.trim();
+  return body === "" ? [] : body.split(/\s*,\s*|\s+/);
+}
+
+/** A number as Fortran reads one: `1.5`, `-.5`, `1.5d0`, `1.5E-3`; not `0x1`, `1/2` or a word. */
+const FORTRAN_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eEdD][+-]?\d+)?$/;
+
+/**
+ * The numbers of line `at` in Fortran's free format: `2*0` for two zeros. The
+ * first `count` (all when absent) must be numbers: a field left empty, which
+ * Fortran reads as "keep the value it had", and anything Fortran does not read
+ * as a number are refused by name. Beyond them a read of `count` values stops.
+ */
+function freeFormat(line: string, at: number, count = Infinity): number[] {
+  const out: number[] = [];
+  for (const field of freeFields(line)) {
+    if (out.length >= count) break;
+    const [, times, value] = /^(?:(\d+)\*)?(.*)$/.exec(field)!;
+    if (value === "") throw new Error(`FullProf .int: line ${at}: a field is left empty in "${line.trim()}". Fortran reads it as the value the variable had before, which MATERIA does not guess: write every number.`);
+    if (!FORTRAN_NUMBER.test(value!)) throw new Error(`FullProf .int: line ${at}: "${value}" in "${line.trim()}" is not a number as Fortran reads one.`);
+    const v = Number(value!.replace(/[dD]/, "e"));
+    for (let i = 0; i < Math.min(times === undefined ? 1 : Number(times), MAX_K_VECTORS); i++) out.push(v);
+  }
+  return out;
 }
 
 const FORMAT_RE = /^\s*\([0-9ifegaxIFEGAX.,\s]+\)\s*$/;
@@ -136,7 +155,14 @@ export function listedText(parse: Pick<FullProfIntParse, "fromF" | "itypdata">):
   return parse.itypdata === undefined ? "the file does not say whether it lists F² or F (Itypdata, the second number after the format line): read as F²" : null;
 }
 
-type Placed = { readonly reflections: FullProfIntReflection[]; readonly said: string | null; /** The one k the reflections are fundamentals about. */ readonly k?: Vec3 };
+type Placed = {
+  readonly reflections: FullProfIntReflection[];
+  readonly said: string | null;
+  /** The one k the reflections are fundamentals about. */
+  readonly k?: Vec3;
+  /** The file's list, the reflections at their real indices about it: kept, to be written back as the file gave it. */
+  readonly kVectors?: Vec3[];
+};
 const isZero = (k: Vec3): boolean => k.every((c) => c === 0);
 /** Without its number in the file's list, which no longer means anything. */
 const unnumbered = ({ kIndex: _k, ...r }: FullProfIntReflection): FullProfIntReflection => r;
@@ -154,7 +180,7 @@ export function atSatellites(parse: FullProfIntParse): Placed {
     return { ...unnumbered(r), h, k: kk, l };
   });
   const used = vectors.filter((k, i) => !isZero(k) && parse.reflections.some((r) => (r.kIndex ?? 1) === i + 1));
-  return { reflections, said: n > 0 ? `${n} satellite${n === 1 ? "" : "s"} placed at H + k, k = ${used.map(vectorText).join(", ")}` : null };
+  return { reflections, kVectors: vectors, said: n > 0 ? `${n} satellite${n === 1 ? "" : "s"} placed at H + k, k = ${used.map(vectorText).join(", ")}` : null };
 }
 
 /**
@@ -250,10 +276,12 @@ export function parseFullProfInt(text: string, opts: FullProfIntParseOptions = {
   // Blank lines and `!` comments before it are passed over, as free-format reading passes blank ones.
   while (cursor < lines.length && isBlank(lines[cursor]!)) cursor++;
   const waveLine = lines[cursor];
-  if (waveLine !== undefined && !isReflectionRow(waveLine)) {
-    const read = freeFormat(waveLine);
+  // It is free format, so it is told from a reflection by its numbers, not its columns: it has three at most, a reflection five or more.
+  // Read in the columns of a row, "  1.5000  1  0" would be (1, 5000, 1).
+  if (waveLine !== undefined && (freeFields(waveLine).length <= 3 || !isReflectionRow(waveLine))) {
+    const read = freeFormat(waveLine, cursor + 1, 3);
     const [w, type, pow] = read;
-    if (w === undefined || !Number.isFinite(w) || w < 0 || w >= 100 || (read.length > 1 && !Number.isFinite(type!)) || (read.length > 2 && !Number.isFinite(pow!))) {
+    if (w === undefined || !Number.isFinite(w) || w < 0 || w >= 100) {
       throw new Error(`FullProf .int: line ${cursor + 1}: expected the wavelength, Itypdata (0: F², 1: F) and Ipow, as in "1.5000 0 0", found "${waveLine.trim()}". Whether the file lists F² or F cannot be read from it.`);
     }
     if (w > 0) wavelength = w;
@@ -270,7 +298,7 @@ export function parseFullProfInt(text: string, opts: FullProfIntParseOptions = {
   if (hasK) {
     const structure = (expected: string): never => { throw new Error(`FullProf .int: line ${cursor + 1}: expected ${expected}, found ${(lines[cursor] ?? "").trim() || "(empty)"}`); };
     while (cursor < lines.length && isBlank(lines[cursor]!)) cursor++;
-    const count = freeFormat(lines[cursor] ?? "");
+    const count = freeFormat(lines[cursor] ?? "", cursor + 1);
     const nk = count[0]!;
     if (count.length !== 1 || !Number.isInteger(nk) || nk < 1 || nk > MAX_K_VECTORS) structure(`the propagation-vector count (an integer 1–${MAX_K_VECTORS}; the format declares an nv column)`);
     cursor++;
@@ -278,7 +306,7 @@ export function parseFullProfInt(text: string, opts: FullProfIntParseOptions = {
     const byNumber = new Map<number, Vec3>();
     for (let v = 0; v < nk; v++) {
       while (cursor < lines.length && isBlank(lines[cursor]!)) cursor++;
-      const [nv, ...k] = freeFormat(lines[cursor] ?? "");
+      const [nv, ...k] = freeFormat(lines[cursor] ?? "", cursor + 1);
       // A reflection row has more numbers: the list is a line short.
       if (nv === undefined || k.length !== 3 || !k.every(Number.isFinite)) structure(`propagation vector ${v + 1} of ${nk} as "nv k1 k2 k3"`);
       if (!Number.isInteger(nv) || nv! < 1 || nv! > nk || byNumber.has(nv!)) structure(`propagation vector ${v + 1} of ${nk} with a number of its own from 1 to ${nk}`);
@@ -287,6 +315,9 @@ export function parseFullProfInt(text: string, opts: FullProfIntParseOptions = {
       cursor++;
     }
     kVectors = [...byNumber].sort(([a], [b]) => a - b).map(([, k]) => k);
+    // A list longer than its count: its next vector, four numbers where a reflection has six or more, would be read as a row and dropped.
+    while (cursor < lines.length && isBlank(lines[cursor]!)) cursor++;
+    if (cursor < lines.length && freeFields(lines[cursor]!).length === 4) structure(`a reflection after the ${nk} propagation vector${nk === 1 ? "" : "s"} the count gives; this looks like one more: give the count of the whole list`);
   }
 
   const reflections: FullProfIntReflection[] = [];

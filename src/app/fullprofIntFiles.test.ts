@@ -104,7 +104,7 @@ describe("a .int file that lists F", () => {
       expect([third, dataset.reflections[0]!.iObs, (dataset.radiation as { wavelength: number }).wavelength]).toEqual([third, 100, 1.5]);
     }
     expect(load(int("1.5 2*0", one)).dataset.reflections[0]!.iObs).toBe(10);
-    for (const third of ["1.5 F 0", "lambda 1.5", "1.5 1 zero", "150 1 0", "1.5;1;0"]) expect(() => load(int(third, one))).toThrow(/line 3: expected the wavelength, Itypdata \(0: F², 1: F\) and Ipow.*cannot be read from it/);
+    for (const third of ["1.5 F 0", "lambda 1.5", "1.5 1 zero", "150 1 0", "1.5;1;0"]) expect(() => load(int(third, one))).toThrow(/line 3: (expected the wavelength, Itypdata \(0: F², 1: F\) and Ipow.*cannot be read from it|"[^"]+" in "[^"]+" is not a number as Fortran reads one)/);
     // No Itypdata, or no such line: F², as before, and said.
     for (const text of [int("1.5000", one), ["t", "(3i4,2f10.3,i4)", ...one].join("\n")]) {
       expect(load(text).dataset.reflections[0]!.iObs).toBe(10);
@@ -126,7 +126,7 @@ describe("a .int file that lists F", () => {
     expect(() => load(K(["2", "1 0.5 0 0"]))).toThrow(/line 6: expected propagation vector 2 of 2 as "nv k1 k2 k3"/);
     expect(() => load(K(["1 0.5 0 0"]))).toThrow(/line 4: expected the propagation-vector count/);
     expect(() => load(K(["2", "1 0.5 0 0", "1 0 0 0.5"]))).toThrow(/a number of its own from 1 to 2/);
-    expect(() => load(K(["1", "1 1/2 0 0"]))).toThrow(/propagation vector 1 of 1/);
+    expect(() => load(K(["1", "1 1/2 0 0"]))).toThrow(/line 5: "1\/2" in "1 1\/2 0 0" is not a number as Fortran reads one/);
   });
 
   it("the report and the Agent say that the file listed F, and whose rule the errors follow", async () => {
@@ -249,6 +249,7 @@ describe("satellites in an exported .int", () => {
 
   it("whole indices are written as they were, byte for byte", () => {
     const rs = [{ h: 1, k: 0, l: -2, iObs: 100.256, sigma: 2.5 }, { h: 0, k: 3, l: 1, iObs: -1.5, sigma: 0.7, code: 2 }];
-    expect(files(rs).files).toEqual([{ name: "s.int", text: "s\n(3i4,2f8.2,i4)\n1.5000 0 0\n   1   0  -2  100.26    2.50   1\n   0   3   1   -1.50    0.70   2\n" }]);
+    // F² 100.256 is kept to three decimals, a fourth of σ 2.5's significant figures: f8.2 would write 100.26.
+    expect(files(rs).files).toEqual([{ name: "s.int", text: "s\n(3i4,2f10.3,i4)\n1.5000 0 0\n   1   0  -2   100.256     2.500   1\n   0   3   1    -1.500     0.700   2\n" }]);
   });
 });

@@ -5,7 +5,7 @@
  */
 
 import type { PowderPattern, SingleCrystalDataset, Radiation } from "@/core/diffraction/types";
-import { hasSatellites, sizedIntFormat, writeFullProfInt } from "@/core/export/fullprofInt";
+import { hasSatellites, intRowsOf, sizedIntFormat, writeFullProfInt } from "@/core/export/fullprofInt";
 import { tofEdgesForCentres } from "@/core/diffraction/tofBinEdges";
 
 /** Wavelength for a radiation, or 0 for TOF (which has none). */
@@ -91,9 +91,12 @@ export function singleCrystalHkl(dataset: SingleCrystalDataset): string {
  *  to the data (FullProf reads the declared Fortran format), so neither large
  *  counts overflow nor small intensities lose their digits. */
 export function singleCrystalInt(dataset: SingleCrystalDataset): string {
-  return writeFullProfInt(dataset.reflections, {
+  // About the dataset's own k list, or its one k, when it has them.
+  const rows = intRowsOf(dataset);
+  return writeFullProfInt(rows.reflections, {
     title: "Crystal",
-    format: sizedIntFormat(dataset.reflections, hasSatellites(dataset.reflections)),
+    format: sizedIntFormat(rows.reflections, rows.kVectors !== undefined || hasSatellites(rows.reflections)),
     wavelength: radiationWavelength(dataset.radiation),
+    ...(rows.kVectors ? { kVectors: rows.kVectors } : {}),
   });
 }

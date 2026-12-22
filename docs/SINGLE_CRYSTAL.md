@@ -92,11 +92,16 @@ Both paths then apply parameters with
   loop of F has the same rule. Refused by name: `Ipow` 2 (powder sums Σ j·Lp·F²),
   an overlapped row of twinned data (`Ipow` 1, Gobs < 0), any other flag.
 - The writer splits fractional indices into fundamental + k (k = 0 is listed too),
-  24 vectors at most, and never rounds one.
-- The reader maps `-0` to 0, logs bad rows by line, and throws in strict mode.
-  The writer round-trips its own files byte-for-byte, sizes its columns so that σ
-  survives to 10 % and F² to a tenth of σ, and throws on
-  overflow.
+  24 vectors at most, and never rounds one. A dataset read from a `.int` with a k
+  list keeps it (`kVectors`), and every writer gives it back, in the file's order;
+  a magnetic file's fundamentals are written about their one k (`propagation`).
+- The reader tells line 3 from a reflection by its numbers (three at most), refuses
+  a field left empty (`1.5,,1,0`) and what Fortran does not read as a number
+  (`0x1`), maps `-0` to 0, logs bad rows by line, and throws in strict mode.
+  The writer round-trips its own files byte-for-byte, sizes its columns so that F²
+  and σ read back as given to four significant figures of σ (of F² itself in a row
+  without σ), and refuses by name what does not fit (an exponent, a number that is
+  none).
 - Loaders drop a nuclear `0 0 0` row as the forward beam, but keep a magnetic
   one as the satellite at k.
 - A `<name>_mag.*` file loaded beside a nuclear set becomes its partner; the

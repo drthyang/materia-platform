@@ -113,6 +113,8 @@ export interface FullProfIntWriteOptions {
 function emitField(value: number, f: FullProfIntField): string {
   if (f.kind === "i" && !Number.isInteger(value)) throw new Error(`FullProf .int writer: ${value} is not a whole number, and its field is i${f.width}`);
   const s = f.kind === "i" ? String(value + 0) : value.toFixed(f.decimals ?? 2);
+  // From 1e21 on, toFixed writes an exponent, which no fixed column holds.
+  if (/e/i.test(s)) throw new Error(`FullProf .int writer: value ${value} is too large to write in fixed columns. Scale the data down first.`);
   if (s.length > f.width) {
     throw new Error(`FullProf .int writer: value ${s} does not fit its ${f.kind}${f.width} field — widen the format`);
   }
@@ -157,13 +159,30 @@ export function splitSatellites(reflections: readonly FullProfIntReflection[]): 
   return { reflections: rows, kVectors };
 }
 
+/** Refuse, by name, an F² or σ that is no number (NaN, ±Infinity). */
+function refuseNotANumber(reflections: readonly FullProfIntReflection[]): void {
+  const r = reflections.find((x) => !Number.isFinite(x.iObs) || (x.sigma !== undefined && !Number.isFinite(x.sigma)));
+  if (r) throw new Error(`FullProf .int writer: ${[r.h, r.k, r.l].join(" ")} has F² ${r.iObs}${r.sigma !== undefined ? ` and σ ${r.sigma}` : ""}: not a number, which a file cannot hold`);
+}
+
 /** The largest |F²| of the reflections. */
 const strongest = (reflections: readonly FullProfIntReflection[]): number => reflections.reduce((m, r) => Math.max(m, Math.abs(r.iObs)), 0);
 
-/** Whether a reflection written with this many decimals keeps what its σ says: σ to 10 %, the intensity to a tenth of σ; without a σ, to a thousandth of the strongest (`top`), as such rows weigh the same. */
-const holds = (r: FullProfIntReflection, decimals: number, top: number): boolean => {
+/** Half a unit of the fourth significant figure of x: what a number read back to four figures may be off by. */
+const fourFigures = (x: number): number => 0.5 * 10 ** (Math.floor(Math.log10(Math.abs(x))) - 3);
+
+/**
+ * Whether a reflection written with this many decimals reads back as given:
+ * F² and σ to four significant figures of σ; a row without σ, F² to four of
+ * its own (exactly, when it is 0). `_top` is kept for the call sites.
+ */
+const holds = (r: FullProfIntReflection, decimals: number, _top: number): boolean => {
   const off = (x: number): number => Math.abs(Number(x.toFixed(decimals)) - x) * (1 - 1e-9);
-  return r.sigma !== undefined && r.sigma > 0 ? off(r.sigma) <= 0.1 * r.sigma && off(r.iObs) <= 0.1 * r.sigma : off(r.iObs) <= 1e-3 * top;
+  if (r.sigma !== undefined && r.sigma > 0) {
+    const t = fourFigures(r.sigma);
+    return off(r.sigma) <= t && off(r.iObs) <= t;
+  }
+  return r.iObs === 0 || off(r.iObs) <= fourFigures(r.iObs);
 };
 
 /** Fixed columns hold a number of this many decimals at most; beyond, the data span more than a file of them can. */
@@ -179,6 +198,7 @@ function decimalsFor(reflections: readonly FullProfIntReflection[], least: numbe
 
 /** A format whose float columns are sized to the data: `least` decimals or as many more as the smallest σ needs, and a width for the largest number. */
 export function sizedIntFormat(reflections: readonly FullProfIntReflection[], satellites = false): string {
+  refuseNotANumber(reflections);
   let max = 0;
   for (const r of reflections) max = Math.max(max, Math.abs(r.iObs), Math.abs(r.sigma ?? 0));
   const decimals = decimalsFor(reflections, max >= 1e5 ? 2 : max >= 100 ? 3 : 5);
@@ -199,6 +219,42 @@ export function batchesNotInInt(dataset: Pick<SingleCrystalDataset, "reflections
   return batches && `A FullProf .int file has no batch numbers: ${batches} are written as measured, with nothing to tell them apart or to scale one against the other.`;
 }
 
+const indicesOf = (r: Pick<SingleCrystalReflection, "h" | "k" | "l">): string => [r.h, r.k, r.l].map((x) => String(tidy(x))).join(" ");
+
+/** The numbers of the file's k list the rows carry (`kIndex`), of a project an earlier version saved. */
+const numbersOf = (rows: readonly FullProfIntReflection[]): number[] => [...new Set(rows.flatMap((r) => (r.kIndex === undefined ? [] : [r.kIndex])))].sort((a, b) => a - b);
+
+/** That rows carry the numbers of several vectors of a list that is not kept: an earlier version read them all as at the first. Null when they do not. */
+export function severalKText(rows: readonly FullProfIntReflection[]): string | null {
+  const numbers = numbersOf(rows);
+  return numbers.length > 1 ? `its reflections are numbered for ${numbers.length} propagation vectors (${numbers.join(", ")} of their file's list), which this project does not keep: an earlier version read them all at one k. Load the file again` : null;
+}
+
+/**
+ * The rows and the k list a dataset is written with. A magnetic file's
+ * fundamentals (`propagation`) are written about their one k. Reflections at
+ * their real indices whose file gave a list (`kVectors`) are written about that
+ * list, as it was: each row as H + k of the first vector it is a satellite of.
+ * Others are given as they are, and the writer splits their satellites.
+ */
+export function intRowsOf(dataset: Pick<SingleCrystalDataset, "reflections" | "propagation" | "kVectors">): { readonly reflections: readonly FullProfIntReflection[]; readonly kVectors?: readonly Vec3[] } {
+  const rows = dataset.reflections as readonly FullProfIntReflection[];
+  const several = severalKText(rows);
+  if (several) throw new Error(`FullProf .int writer: ${several}, then write it.`);
+  if (dataset.propagation) return { reflections: rows.map((r) => ({ ...r, kIndex: 1 })), kVectors: [dataset.propagation] };
+  const list = dataset.kVectors;
+  if (!list || list.length === 0) return { reflections: rows };
+  return {
+    kVectors: list,
+    reflections: rows.map((r) => {
+      const nv = list.findIndex((k) => isWhole({ h: r.h - k[0], k: r.k - k[1], l: r.l - k[2] }));
+      if (nv < 0) throw new Error(`FullProf .int writer: ${indicesOf(r)} is not H + k for any vector of the list its file gave, ${list.map(vectorText).join(", ")}`);
+      const k = list[nv]!;
+      return { ...r, h: Math.round(r.h - k[0]) + 0, k: Math.round(r.k - k[1]) + 0, l: Math.round(r.l - k[2]) + 0, kIndex: nv + 1 };
+    }),
+  };
+}
+
 /**
  * Write a FullProf single-crystal `.int` file (plain or propagation-vector
  * variant). Rows are emitted through the declared Fortran format: h k l [nv]
@@ -208,14 +264,16 @@ export function batchesNotInInt(dataset: Pick<SingleCrystalDataset, "reflections
  * for the k variant (see the module header): cross-check in FullProf itself.
  *
  * No index is rounded: satellites are split into H and k. Intensities and σ are
- * written with enough decimals that σ keeps its value to 10 % and the intensity
- * to a tenth of σ. What the file cannot hold is refused with its reason.
+ * written with enough decimals to read back as given to four significant
+ * figures of σ (of F² itself, without σ). What the file cannot hold is refused
+ * with its reason.
  */
 export function writeFullProfInt(
   given: readonly FullProfIntReflection[],
   opts: FullProfIntWriteOptions,
 ): string {
-  const at = (r: FullProfIntReflection): string => [r.h, r.k, r.l].map((x) => String(tidy(x))).join(" ");
+  const at = indicesOf;
+  refuseNotANumber(given);
   const listed = opts.kVectors !== undefined && opts.kVectors.length > 0;
   if (!listed) {
     const numbered = given.find((r) => r.kIndex !== undefined);

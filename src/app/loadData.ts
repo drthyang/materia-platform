@@ -171,7 +171,7 @@ export function loadReflectionDataset(
     const placed = opts.role === "magnetic" ? aboutOneK(parsed) : atSatellites(parsed);
     const remarks = [listedText(parsed), placed.said].filter((t) => t !== null);
     return {
-      dataset: { id: datasetId, name, radiation: { kind: "neutron", wavelength }, reflections: placed.reflections, ...(placed.k ? { propagation: placed.k } : {}), ...(parsed.fromF ? { squaredFrom: parsed.fromF } : {}) },
+      dataset: { id: datasetId, name, radiation: { kind: "neutron", wavelength }, reflections: placed.reflections, ...(placed.k ? { propagation: placed.k } : {}), ...(placed.kVectors ? { kVectors: placed.kVectors } : {}), ...(parsed.fromF ? { squaredFrom: parsed.fromF } : {}) },
       kept: parsed.reflections.length,
       dropped: parsed.skipped - parsed.forwardBeamSkipped,
       forwardBeamSkipped: parsed.forwardBeamSkipped,

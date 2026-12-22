@@ -451,7 +451,10 @@ release fixes bugs.
   intensity, which halves the B factors. Load such a file again: a project saved
   from one does not know. A file of powder intensities (`Ipow` = 2), an
   overlapped reflection of twinned data (`Ipow` = 1) and an unknown code are
-  refused by name; they were read as F².
+  refused by name; they were read as F². Line 3 is told from a reflection by its
+  numbers, whatever blanks lead it ("  1.5000  1  0" was read as the reflection
+  (1, 5000, 1)); a field left empty (`1.5,,1,0`) and what Fortran does not read
+  as a number (`0x1`) are refused by name, and so is a k list longer than its count.
 - **Satellites keep their indices in an exported `.int`.** (1, 0, ½) was written as
   (1, 0, 1). It is written as fundamental + propagation vector, with every k, −k and
   k = 0 in the file's list, and read back as itself; a file with a k list is loaded
@@ -459,10 +462,19 @@ release fixes bugs.
   file, which a project keeps, or else the panel's; the panel no longer starts at
   (1/4, 0, 1/4), and says when its k is not the file's.
   An index that cannot be written without rounding is refused, in the FullProf and
-  GSAS-II bundles too.
-- **An exported `.int` keeps every σ.** Columns of two decimals wrote σ 0.002 as 0.00, and
-  F² of 100000 and more did not fit. The columns are sized to the data where they
-  must be; other files are as they were.
+  GSAS-II bundles too. A file's k list is written back as it was, in its order, by
+  every writer: (0.75, 0, 0) was written as (−0.25, 0, 0), and (0, 0, 1) not as a
+  satellite. A magnetic file's satellites are written at their k by the MCP and
+  bundle writers too, which wrote them as nuclear reflections. Over MCP a `.int`'s
+  satellites come back at H + k, as on the page; `merge_magnetic_supercell`
+  refuses satellites of another k, which it put at the first k's nodes, and its
+  result can be written. A project saved with rows of several k read at one is
+  named when it opens, and is not exported at the panel's k.
+- **An exported `.int` keeps every σ.** Columns of two decimals wrote σ 0.002 as 0.00,
+  and 0.0455 as 0.05; F² of 100000 and more did not fit. The columns are sized so
+  that F² and σ read back as given to four significant figures of σ (of F² itself in
+  a row without σ), and what does not fit is refused by name: a file whose σ are all
+  10 or more keeps SHELX's f8.2 columns.
 - **A tie to a row that is itself tied is refined right.** With B = A and C = B,
   a PDF or single-crystal fit left C out of the derivative with respect to A,
   and could stop beside the minimum and say it had converged: B 0.435(30) for
