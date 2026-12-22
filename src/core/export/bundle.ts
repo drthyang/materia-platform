@@ -34,7 +34,7 @@ import { instrumentNotFromFile } from "@/core/diffraction/instrumentAgainstFile"
 import { finiteOrStop } from "@/core/export/finite";
 import { datasetHasSatellites } from "@/core/export/fullprofInt";
 import {
-  powderDataXye, powderDataFullProf, singleCrystalHkl, singleCrystalInt, radiationWavelength, hklf4ScaleFactor,
+  powderDataXye, powderDataFullProf, singleCrystalHkl, singleCrystalInt, radiationWavelength, hklf4ScaleFactor, writtenAbscissae,
 } from "@/core/export/data";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { phaseBindingsFor } from "@/core/workflow/multiPhase";
@@ -399,7 +399,9 @@ function linspace(lo: number, hi: number, n: number): number[] {
 
 /** Data span, fitted span and the excluded tails outside the fit range. */
 function powderSpan(pattern: PowderPattern, fitRange: BundleOptions["fitRange"]) {
-  const xs = pattern.points.map((p) => p.x);
+  // The span of the points the data file holds (a GSAS mask or padding at an end is not written: export/data.ts).
+  const written = writtenAbscissae(pattern);
+  const xs = written.length > 0 ? written : pattern.points.map((p) => p.x);
   const { min: xMin, max: xMax } = minMax(xs);
   const lo = fitRange?.min !== undefined && fitRange.min > xMin ? fitRange.min : xMin;
   const hi = fitRange?.max !== undefined && fitRange.max < xMax ? fitRange.max : xMax;

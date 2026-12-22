@@ -7,14 +7,38 @@
 import type { PowderPattern, SingleCrystalDataset, Radiation } from "@/core/diffraction/types";
 import { hasSatellites, intRowsOf, sizedIntFormat, writeFullProfInt } from "@/core/export/fullprofInt";
 import { tofEdgesForCentres } from "@/core/diffraction/tofBinEdges";
+import { selectPoints } from "@/core/refinement/pointSelection";
 
 /** Wavelength for a radiation, or 0 for TOF (which has none). */
 export function radiationWavelength(radiation: Radiation): number {
   return radiation.kind === "neutron-tof" ? 0 : radiation.wavelength;
 }
 
+/**
+ * The points MATERIA fits, as another program should: the selection the fit
+ * makes on the whole pattern (refinement/pointSelection.ts: a repeated negative
+ * value is a mask, zeros of data that are not raw counts and zeros judged
+ * padding are left out), each with the σ the fit weighs it by. A program that
+ * reads the file fits what MATERIA fits.
+ */
+function fitted(pattern: PowderPattern): { readonly kept: readonly boolean[]; readonly sigma: readonly number[] } {
+  const { excluded, sigma } = selectPoints(pattern.points.map((p) => p.yObs), pattern.points);
+  return { kept: excluded.map((e) => !e), sigma };
+}
+
+/** The abscissae of the points the data files hold, from the first kept point to the last (a program's data span). */
+export function writtenAbscissae(pattern: PowderPattern): number[] {
+  const { kept } = fitted(pattern);
+  const [a, b] = [kept.indexOf(true), kept.lastIndexOf(true)];
+  return a < 0 ? [] : pattern.points.slice(a, b + 1).map((p) => p.x);
+}
+
+/** An esd so large the point carries no weight (1/σ² = 10⁻²⁰): a point left out between two kept ones in a file of bin edges. */
+export const NO_WEIGHT_ESD = 1e10;
+
 function xyeRows(pattern: PowderPattern): string[] {
-  return pattern.points.map((p) => `${p.x} ${p.yObs} ${p.sigma ?? Math.sqrt(Math.max(p.yObs, 1))}`);
+  const { kept, sigma } = fitted(pattern);
+  return pattern.points.flatMap((p, i) => (kept[i] ? [`${p.x} ${p.yObs} ${sigma[i]}`] : []));
 }
 
 /**
@@ -32,10 +56,16 @@ function xyeRows(pattern: PowderPattern): string[] {
  */
 export function powderDataXye(pattern: PowderPattern): string {
   if (pattern.xUnit !== "tof" || pattern.points.length === 0) return xyeRows(pattern).join("\n") + "\n";
+  // The points the fit leaves out: dropped at either end; between kept ones a row stays (its bin keeps the next one's centre in
+  // place, as edges do), with no weight.
+  const { kept, sigma } = fitted(pattern);
+  const first = kept.indexOf(true);
+  if (first < 0) return "";
+  const last = kept.lastIndexOf(true);
   const edges = tofEdgesForCentres(pattern.points.map((p) => p.x));
-  const esd = (i: number): number => pattern.points[i]!.sigma ?? Math.sqrt(Math.max(pattern.points[i]!.yObs, 1));
-  const rows = pattern.points.map((p, i) => `${edges[i]} ${p.yObs} ${esd(i)}`);
-  const last = pattern.points.length - 1;
+  const esd = (i: number): number => (kept[i] ? sigma[i]! : NO_WEIGHT_ESD);
+  const rows: string[] = [];
+  for (let i = first; i <= last; i++) rows.push(`${edges[i]} ${pattern.points[i]!.yObs} ${esd(i)}`);
   rows.push(`${edges[last + 1]} ${pattern.points[last]!.yObs} ${esd(last)}`);
   return rows.join("\n") + "\n";
 }
@@ -55,7 +85,7 @@ export function powderDataFullProf(pattern: PowderPattern, title?: string): stri
     `# ${title ?? pattern.name} - exported by MATERIA Workbench`,
     `# Radiation: ${rad}`,
     `# X-axis: ${unit}`,
-    `# Points: ${pattern.points.length}`,
+    `# Points: ${fitted(pattern).kept.filter(Boolean).length}`,
     `# X              Yobs              Sigma`,
   ];
   return [...header, ...xyeRows(pattern)].join("\n") + "\n";
