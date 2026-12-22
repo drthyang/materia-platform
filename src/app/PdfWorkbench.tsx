@@ -10,6 +10,7 @@
  * it (keyed on the dataset) whenever a reduced `.gr` PDF is loaded.
  */
 
+import { cifSpeciesNote } from "@/core/export/species";
 import type { HistoryBinding } from "@/app/historyBinding";
 import type { AgentLink } from "@/agent/link";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -794,6 +795,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     const out = modeCifOf(modelRef.current);
     if (!out) return;
     downloadText(out.fileName, out.text, "chemical/x-cif");
+    const note = cifSpeciesNote(out.fileName, view.refinedPhases[0]!);
+    if (note) onNotice?.(note);
   }
 
   /** Values back to their starting values, every row and free/fixed choice kept — as on the powder page. */
@@ -900,11 +903,11 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
       nParam: nFree,
     };
     const opts = { params: withEsd, bindings: spec.bindings, refinement: meta };
-    if (magnetic && magnetic.moments.length > 0) {
-      downloadText(`${target.name || id}_mpdf.mcif`, magneticStructureToMcif(target, magnetic, opts), "chemical/x-cif");
-      return;
-    }
-    downloadText(`${target.name || id}_pdf.cif`, structureToCif(target, opts), "chemical/x-cif");
+    const moments = magnetic && magnetic.moments.length > 0 ? magnetic : null;
+    const file = `${target.name || id}_${moments ? "mpdf.mcif" : "pdf.cif"}`;
+    downloadText(file, moments ? magneticStructureToMcif(target, moments, opts) : structureToCif(target, opts), "chemical/x-cif");
+    const note = cifSpeciesNote(file, target);
+    if (note) onNotice?.(note);
   };
   /** The moments to write with a phase, or null when it is purely nuclear. */
   const phaseMagnetic = (phaseStructure: StructureModel): MagneticModel | null =>

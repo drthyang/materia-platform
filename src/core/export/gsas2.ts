@@ -338,6 +338,8 @@ export interface GpxScriptOptions {
   readonly cifFile: string;
   /** Phase name for GSAS-II. */
   readonly phaseName: string;
+  /** The isotopes of each phase, in phase order (main phase first): site label → mass number. */
+  readonly isotopes?: readonly (readonly (readonly [string, string])[])[];
   /** Further phases (multi-phase fit): CIF file + phase name each. */
   readonly extraPhases?: readonly { readonly cifFile: string; readonly phaseName: string }[];
   /** Data file in the bundle. */
@@ -460,6 +462,31 @@ export function buildGpxScript(opts: GpxScriptOptions): string {
   });
   const phaseVarList = ["phase", ...extras.map((_, i) => `phase${i + 2}`)];
   const phaseVars = phaseVarList.join(", ");
+  const isotopes = (opts.isotopes ?? []).flatMap((sites, i) => (sites.length > 0 ? [`(${phaseVarList[i]}, {${sites.map(([label, mass]) => `${q(label)}: ${q(mass)}`).join(", ")}}),`] : []));
+  if (isotopes.length > 0) {
+    lines.push(
+      "",
+      "# Isotopes: a CIF's type symbols cannot name them (D apart), so they are set here, one for each atom type.",
+      "for _phase, _sites in (",
+      ...isotopes.map((t) => `        ${t}`),
+      "):",
+      "    _general = _phase.data['General']",
+      "    _ct = _general['AtomPtrs'][1]",
+      "    _found = {}",
+      "    for _atom in _phase.data['Atoms']:",
+      "        _found.setdefault(_atom[_ct], set()).add(_sites.get(_atom[_ct - 1], 'Nat. Abund.'))",
+      "    for _type, _masses in _found.items():",
+      "        if _masses == {'Nat. Abund.'}:",
+      "            continue",
+      "        _mass = sorted(_masses)[0]",
+      "        if len(_masses) > 1 or _mass not in _general['Isotopes'][_type]:",
+      "            print('WARNING: ' + _type + ' is left the natural element: GSAS-II cannot hold ' + ', '.join(sorted(_masses)))",
+      "            continue",
+      "        _general['Isotope'][_type] = _mass",
+      "        _general['AtomMass'][_general['AtomTypes'].index(_type)] = _general['Isotopes'][_type][_mass]['Mass']",
+      "",
+    );
+  }
   if (opts.histogramKind === "single") {
     lines.push(`hist = gpx.add_single_histogram(${q(opts.dataFile)}, phase=phase${hint})`);
   } else {

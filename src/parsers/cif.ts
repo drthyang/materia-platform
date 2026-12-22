@@ -453,6 +453,23 @@ function disorderOf(group: string | undefined, assembly: string | undefined): { 
   return Number.isFinite(g) && g !== 0 ? { disorder: { assembly: assembly ?? "", group: g } } : {};
 }
 
+/** `_materia_site_species`, by site label: what a type symbol cannot say, in parseTypeSymbol's form ("7Li1+"; core/export/species.ts). */
+function speciesOfSites(loops: Loop[]): Map<string, string> {
+  const own = findLoop(loops, (h) => h.includes("_materia_site_species"));
+  const headers = own?.headers.map((h) => h.toLowerCase()) ?? [];
+  const iLabel = headers.indexOf("_materia_site_label");
+  const iSpecies = headers.indexOf("_materia_site_species");
+  return new Map(own && iLabel >= 0 ? own.rows.map((r) => [r[iLabel]!, r[iSpecies]!]) : []);
+}
+
+/** The species a type symbol and MATERIA's own item give together. The symbol wins where they differ: the file was changed since. */
+function withSpecies(typed: ReturnType<typeof parseTypeSymbol>, own: string | undefined): ReturnType<typeof parseTypeSymbol> {
+  if (own === undefined) return typed;
+  const s = parseTypeSymbol(own);
+  const sameElement = s.element === typed.element ? s.element !== "H" || s.isotope !== 2 : typed.element === "D" && s.element === "H" && s.isotope === 2;
+  return sameElement ? { ...s, ...typed, element: s.element } : typed;
+}
+
 function parseSites(items: Map<string, string>, loops: Loop[]): AtomSite[] {
   const atomLoop = findLoop(loops, (h) => h.some((k) => k.includes("atom_site_fract_x")));
   if (!atomLoop) return [];
@@ -491,6 +508,7 @@ function parseSites(items: Map<string, string>, loops: Loop[]): AtomSite[] {
     ...(formula !== undefined ? { formula: formulaElements(formula) } : {}),
   };
 
+  const species = speciesOfSites(loops);
   return nameUnnamedDisorders(atomLoop.rows.map((row) => {
     // Per row, not per column: a mixed loop can leave U_iso as `?` on the sites
     // whose value sits in the B column (and vice versa).
@@ -501,7 +519,7 @@ function parseSites(items: Map<string, string>, loops: Loop[]): AtomSite[] {
     // A `?`/`.` type symbol is as good as none: fall back to the label.
     const typeText = iType >= 0 ? cifText(row[iType]) : undefined;
     const typed: ReturnType<typeof parseTypeSymbol> =
-      typeText !== undefined ? parseTypeSymbol(typeText) : { element: elementFromLabel(row[iLabel] ?? "", labelContext) };
+      typeText !== undefined ? withSpecies(parseTypeSymbol(typeText), iLabel >= 0 ? species.get(row[iLabel]!) : undefined) : { element: elementFromLabel(row[iLabel] ?? "", labelContext) };
     const element = typed.element;
     const label = iLabel >= 0 ? row[iLabel]! : element;
     const adpType = iAdpType >= 0 ? row[iAdpType]?.toLowerCase() : undefined;

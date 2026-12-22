@@ -39,6 +39,7 @@
  * the ballpark seeds the workbench refines from instead of zeros.
  */
 
+import { pcrSpecies, type PcrSpecies } from "@/core/export/species";
 import type { StructureModel } from "@/core/crystal/types";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import { siteMultiplicity } from "@/core/crystal/symmetry";
@@ -201,7 +202,7 @@ function pcrSpaceGroupSymbol(structure: StructureModel): string {
 /** Emit the phase's space-group + atom block (identical for CW, TOF and single
  *  crystal). `npr` is the phase profile number (7 CW, 9 TOF, 0 single crystal),
  *  `irf` the phase Irf flag (4 = F² list for single crystal). */
-function pushPhaseAtoms(lines: string[], phase: PcrPhase, index: number, npr: number, irf = 0): void {
+function pushPhaseAtoms(lines: string[], phase: PcrPhase, index: number, npr: number, species: PcrSpecies, irf = 0): void {
   const structure = phase.structure;
   const spaceGroup = pcrSpaceGroupSymbol(structure);
   const [pr1, pr2, pr3] = phase.po?.axis ?? [0, 0, 1];
@@ -226,7 +227,7 @@ function pushPhaseAtoms(lines: string[], phase: PcrPhase, index: number, npr: nu
     const bIso = site.adp.kind === "isotropic" ? site.adp.bIso : 0;
     const occ = fullprofOccupancy(structure, site);
     lines.push(
-      `${pad(token(site.label), 6)} ${pad(token(site.element), 6)} ${num(site.position[0], 5, 8)} ${num(site.position[1], 5, 8)} ${num(site.position[2], 5, 8)} ${num(bIso, 5, 8)} ${num(occ, 5, 9)}   0   0${aniso ? "   2" : "   0"}    0`,
+      `${pad(token(site.label), 6)} ${pad(token(species.typeOf(site)), 6)} ${num(site.position[0], 5, 8)} ${num(site.position[1], 5, 8)} ${num(site.position[2], 5, 8)} ${num(bIso, 5, 8)} ${num(occ, 5, 9)}   0   0${aniso ? "   2" : "   0"}    0`,
     );
     lines.push(`                  0.00     0.00     0.00     0.00      0.00`);
     if (site.adp.kind === "anisotropic") {
@@ -252,6 +253,13 @@ function pushExcluded(lines: string[], excluded: readonly (readonly [number, num
   for (const [lo, hi] of excluded) lines.push(`  ${num(lo, 4, 12)} ${num(hi, 4, 12)}`);
 }
 
+/** The neutron lengths of the isotopes (only when Nsc > 0), after the excluded regions: name (A4), b in 10⁻¹² cm, an imaginary part FullProf does not use for neutrons, ITY = 0 (a length alone). */
+function pushLengths(lines: string[], species: PcrSpecies): void {
+  if (species.lengths.length === 0) return;
+  lines.push(`! Additional scattering factors for Pattern#  1`);
+  for (const { name, b } of species.lengths) lines.push(`${name.padEnd(4)} ${num(b / 10, 5, 10)} ${num(0, 5, 10)}   0`);
+}
+
 /** Serialize a structure (or phases) to a FullProf `.pcr` (CW, TOF or single crystal). */
 export function structureToPcr(structure: StructureModel, opts: PcrExportOptions = {}): string {
   if (opts.singleCrystal) return singleCrystalPcr(structure, opts);
@@ -266,6 +274,7 @@ function cwPcr(structure: StructureModel, opts: PcrExportOptions): string {
   const neutron = (opts.radiationKind ?? inst?.radiationKind) === "neutron";
   const title = opts.title ?? (structure.name || "structure");
   const phases = phaseList(structure, opts);
+  const species = pcrSpecies(phases.map((p) => p.structure), neutron);
   const zero = opts.zero ?? inst?.zero ?? 0;
   const cag = opts.caglioti ?? (inst?.u !== undefined ? { u: inst.u, v: inst.v ?? 0, w: inst.w ?? 0 } : { u: 0, v: 0, w: 500 });
   const lor = opts.lorentzian ?? (inst?.x !== undefined || inst?.y !== undefined ? { x: inst?.x ?? 0, y: inst?.y ?? 0 } : { x: 0, y: 0 });
@@ -291,7 +300,7 @@ function cwPcr(structure: StructureModel, opts: PcrExportOptions): string {
   // Job = 0 X-ray / 1 neutron (CW); Npr = 7 (Thompson-Cox-Hastings pseudo-Voigt);
   // Nor = 1 (March–Dollase, so Pref1 = 1 means no preferred orientation).
   lines.push(`!Job Npr Nph Nba Nex Nsc Nor Dum Iwg Ilo Ias Res Ste Nre Cry Uni Cor Opt Aut`);
-  lines.push(flagRow([neutron ? 1 : 0, 7, phases.length, background.length, excluded.length, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]));
+  lines.push(flagRow([neutron ? 1 : 0, 7, phases.length, background.length, excluded.length, species.lengths.length, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]));
   lines.push(`!`);
   // Ins = 10: X, Y, σ data with an XYDATA header (the bundle's .dat).
   lines.push(`!Ipr Ppl Ioc Mat Pcr Ls1 Ls2 Ls3 NLI Prf Ins Rpa Sym Hkl Fou Sho Ana`);
@@ -311,13 +320,14 @@ function cwPcr(structure: StructureModel, opts: PcrExportOptions): string {
     lines.push(`  ${num(x, 4, 12)} ${num(bkg, 4, 14)} ${num(0, 4, 10)}`);
   }
   pushExcluded(lines, excluded);
+  pushLengths(lines, species);
   lines.push(`!`);
   lines.push(`       0    !Number of refined parameters`);
   lines.push(`!`);
   lines.push(`!  Zero    Code    SyCos    Code   SySin    Code  Lambda     Code MORE ->Patt# 1`);
   lines.push(`  ${num(zero, 5, 7)}    0.0  0.00000    0.0  0.00000    0.0 0.000000    0.00   0`);
   phases.forEach((phase, i) => {
-    pushPhaseAtoms(lines, phase, i, 7);
+    pushPhaseAtoms(lines, phase, i, 7, species);
     lines.push(`!-------> Profile Parameters for Pattern #  1  ----> Phase #  ${i + 1}`);
     lines.push(`!  Scale        Shape1      Bov      Str1      Str2      Str3   Strain-Model`);
     lines.push(`  ${num(phase.scale ?? 1, 5, 9)}   0.00000   0.00000   0.00000   0.00000   0.00000       0`);
@@ -340,6 +350,7 @@ function cwPcr(structure: StructureModel, opts: PcrExportOptions): string {
 function tofPcr(structure: StructureModel, opts: PcrExportOptions, inst: Extract<InstrumentParameters, { kind: "tof" }>): string {
   const title = opts.title ?? (structure.name || "structure");
   const phases = phaseList(structure, opts);
+  const species = pcrSpecies(phases.map((p) => p.structure), true);
   const [tMin, tMax] = opts.dataRange ?? [1000, 30000];
   const step = (tMax - tMin) / 2560;
   const zero = opts.zero ?? inst.zero ?? 0;
@@ -377,7 +388,7 @@ function tofPcr(structure: StructureModel, opts: PcrExportOptions, inst: Extract
   // Res=0: no external resolution (.irf) file — the profile is written inline.
   // Nor=1 (March–Dollase): Pref1 = 1 means no preferred orientation.
   lines.push(`!Job Npr Nph Nba Nex Nsc Nor Dum Iwg Ilo Ias Res Ste Nre Cry Uni Cor Opt Aut`);
-  lines.push(flagRow([-1, 9, phases.length, background.length, excluded.length, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1]));
+  lines.push(flagRow([-1, 9, phases.length, background.length, excluded.length, species.lengths.length, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1]));
   lines.push(`!`);
   lines.push(`!Ipr Ppl Ioc Mat Pcr Ls1 Ls2 Ls3 NLI Prf Ins Rpa Sym Hkl Fou Sho Ana`);
   lines.push(flagRow([0, 0, 1, 0, 1, 0, 4, 0, 0, 3, 10, 0, 0, 0, 0, 0, 0]));
@@ -392,6 +403,7 @@ function tofPcr(structure: StructureModel, opts: PcrExportOptions, inst: Extract
     lines.push(`  ${num(x, 4, 14)} ${num(bkg, 4, 14)} ${num(0, 4, 10)}`);
   }
   pushExcluded(lines, excluded);
+  pushLengths(lines, species);
   lines.push(`!`);
   lines.push(`       0    !Number of refined parameters`);
   lines.push(`!`);
@@ -400,7 +412,7 @@ function tofPcr(structure: StructureModel, opts: PcrExportOptions, inst: Extract
     `  ${num(zero, 5, 9)}    0.00  ${num(dtt1, 5, 10)}    0.00  ${num(dtt2, 5, 8)}    0.00  ${num(dtt1overd, 5, 8)}    0.00  ${num(twoThetaBank, 3, 8)}`,
   );
   phases.forEach((phase, i) => {
-    pushPhaseAtoms(lines, phase, i, 9);
+    pushPhaseAtoms(lines, phase, i, 9, species);
     lines.push(`!-------> Profile Parameters for Pattern #   1  ----> Phase #   ${i + 1}`);
     lines.push(`!  Scale         Extinc      Bov     Str1     Str2     Str3    Strain-Model`);
     lines.push(`  ${num(phase.scale ?? 1, 5, 9)}       0.0000   0.0000   0.0000   0.0000   0.0000       0`);
@@ -438,6 +450,7 @@ function singleCrystalPcr(structure: StructureModel, opts: PcrExportOptions): st
   const title = opts.title ?? (structure.name || "structure");
   const neutron = (opts.radiationKind ?? (opts.instrument?.kind === "constantWavelength" ? opts.instrument.radiationKind : undefined)) !== "xray";
   const phases = phaseList(structure, opts);
+  const species = pcrSpecies(phases.map((p) => p.structure), neutron);
   const lines: string[] = [];
   lines.push(`COMM ${title}`);
   lines.push(`! Current global Chi2 (Bragg contrib.) =      0.000`);
@@ -445,18 +458,19 @@ function singleCrystalPcr(structure: StructureModel, opts: PcrExportOptions): st
   // Job = 1 neutron / 0 X-ray; Npr 0 and no background (integrated intensities);
   // Cry = 1: single-crystal (or integrated-intensity) refinement.
   lines.push(`!Job Npr Nph Nba Nex Nsc Nor Dum Iwg Ilo Ias Res Ste Nre Cry Uni Cor Opt Aut`);
-  lines.push(flagRow([neutron ? 1 : 0, 0, phases.length, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1]));
+  lines.push(flagRow([neutron ? 1 : 0, 0, phases.length, 0, 0, species.lengths.length, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1]));
   lines.push(`!`);
   lines.push(`!Ipr Ppl Ioc Mat Pcr Ls1 Ls2 Ls3 NLI Prf Ins Rpa Sym Hkl Fou Sho Ana`);
   lines.push(flagRow([0, 0, 1, 0, 1, 0, 4, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]));
   lines.push(`!`);
   lines.push(`!NCY  Eps  R_at  R_an  R_pr  R_gl     Thmin       Step       Thmax    PSD    Sent0`);
   lines.push(` 10  0.10  1.00  1.00  1.00  1.00      0.0000   0.020000   150.0000   0.000   0.000`);
+  pushLengths(lines, species);
   lines.push(`!`);
   lines.push(`!`);
   lines.push(`       0    !Number of refined parameters`);
   phases.forEach((phase, i) => {
-    pushPhaseAtoms(lines, phase, i, 0, 4);
+    pushPhaseAtoms(lines, phase, i, 0, species, 4);
     lines.push(`!-------> Scale, Extinction and  Cell Parameters for Pattern #  1`);
     lines.push(`!  Scale Factors `);
     lines.push(`!   Sc1        Sc2         Sc3         Sc4         Sc5         Sc6`);

@@ -33,6 +33,7 @@
  * name in place of a CDML one, which MATERIA does not compute.
  */
 
+import { cifTypeSymbol, speciesRows } from "@/core/export/species";
 import type { Mat3, Vec3 } from "@/core/math/types";
 import type { StructureModel } from "@/core/crystal/types";
 import type { DistortionModeSet } from "@/core/crystal/distortionModes";
@@ -211,11 +212,14 @@ export function modeCif({ set, child, values, free = {}, version }: ModeCifInput
   lines.push(loop(
     ["atom_site_label", "atom_site_type_symbol", "atom_site_symmetry_multiplicity", "atom_site_fract_x", "atom_site_fract_y", "atom_site_fract_z", "atom_site_occupancy", "atom_site_adp_type", "atom_site_B_iso_or_equiv"],
     child.sites.map((s) => [
-      s.label, s.element, String(siteMultiplicity(ops, s.position)), ...s.position.map(full), full(s.occupancy),
+      s.label, cifTypeSymbol(s, true), String(siteMultiplicity(ops, s.position)), ...s.position.map(full), full(s.occupancy),
       s.adp.kind === "isotropic" ? "Biso" : "Uani",
       s.adp.kind === "isotropic" ? full(s.adp.bIso) : "?",
     ]),
   ));
+  // ISODISTORT's files name the element alone: the rest in MATERIA's own item, as in every CIF of the app (species.ts).
+  const species = speciesRows(child.sites, true);
+  if (species.length > 0) lines.push("", loop(["materia_site_label", "materia_site_species"], species));
   const aniso = child.sites.filter((s) => s.adp.kind === "anisotropic");
   if (aniso.length > 0) {
     lines.push("");

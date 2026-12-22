@@ -498,6 +498,19 @@ release fixes bugs.
   the bundles. Rows that did not change keep theirs; set back to exactly its fitted
   value, a row has its esd again, and Back gives each step's. A project saved with an
   edited value is read the same way: its stored fit keeps the fitted values.
+- **Exports keep isotopes and oxidation states.** Every CIF, mCIF, mode CIF and
+  `.pcr` wrote the element alone. A deuterated structure read back was hydrogen:
+  its neutron |F|² of 44.5 fm² for one ²H came back as 14.0. Fe³⁺ came back
+  without its charge, which gives it the magnetic form factor of Fe²⁺.
+  - A CIF names ²H `D` and an ion `Fe3+`. CIF cannot name other isotopes: MATERIA
+    reads them back from its own item, and the page says that other programs read
+    the natural element.
+  - The GSAS-II bundle's script sets the isotopes of each phase; the FullProf
+    bundle gives their scattering lengths as the fit used them. What either cannot
+    hold is said on the page, in the README and over MCP (`notes`).
+  - X-ray intensities do not change.
+  - **Export again** the CIF or bundle of a structure with isotopes or charges,
+    and load the new file where the old one was read back.
 - **A merged single-crystal project reopens by what its fit was of.** A fit made now
   stays after a row was tied and released: its R and wR are compared with those it
   stored, not the number of parameters counted. A project merged by an earlier version

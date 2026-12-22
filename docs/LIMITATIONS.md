@@ -840,6 +840,15 @@ Conventions are pinned in
 - The whole session as a `.materia.json` project
   ([PROJECT_FORMAT.md](./PROJECT_FORMAT.md)), with its step history. Between
   saves, the browser keeps the last session.
+- Isotopes and oxidation states in the exports. A CIF or mCIF names deuterium `D`
+  and a charge in the type symbol (`Fe3+`); CIF has no item for another isotope,
+  so ⁷Li is `Li` there with MATERIA's own `_materia_site_species` beside it, which
+  MATERIA reads back and another program does not. The GSAS-II bundle sets the
+  isotope in `build_gpx.py`: GSAS-II holds one for each atom type of a phase, and
+  takes its length from its own table. The FullProf bundle gives the fit's length
+  of each isotope, the real part alone. The bundles of X-ray data name neutral
+  atoms, as the fit has them, and the `.pcr` never has an oxidation state. The
+  page, the README and MCP say what was left out of an isotope.
 - Refined CIF with esds, and mCIF. For a commensurate k ≠ 0 the mCIF is the
   magnetic supercell in its own magnetic space group.
 - An HTML refinement report (Export ▾ → Report).

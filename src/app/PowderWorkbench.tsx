@@ -17,6 +17,7 @@
  * single-crystal engine's R1/wR2/GooF.
  */
 
+import { bundleSpeciesNotes, cifSpeciesNote } from "@/core/export/species";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { downloadText, downloadBlob } from "@/app/download";
 import { guardExport, runExport } from "@/app/exportGuard";
@@ -1157,11 +1158,11 @@ export function PowderWorkbench({
     const bindings = session.extraPhases.length > 0 ? pBindings.filter((b) => b.targetId === target.id) : pBindings;
     const opts = { params: withEsd, bindings, ...(refinement ? { refinement } : {}) };
     const mag = liveMagnetic;
-    if (withMoments && mag && mag.moments.length > 0) {
-      downloadText(`${target.id}.mcif`, magneticStructureToMcif(target, mag, opts), "chemical/x-cif");
-    } else {
-      downloadText(`${target.id}.cif`, structureToCif(target, opts), "chemical/x-cif");
-    }
+    const moments = withMoments && mag && mag.moments.length > 0 ? mag : null;
+    const file = `${target.id}.${moments ? "mcif" : "cif"}`;
+    downloadText(file, moments ? magneticStructureToMcif(target, moments, opts) : structureToCif(target, opts), "chemical/x-cif");
+    const note = cifSpeciesNote(file, target);
+    if (note) onNotice?.(note);
   }
 
   // Header exports write the primary phase (the moments belong to it): the
@@ -1254,6 +1255,8 @@ export function PowderWorkbench({
     const entries = refinementBundle(target, structure, pattern, opts);
     const base = (structure.name || structure.id).replace(/[^A-Za-z0-9._-]+/g, "_");
     downloadBlob(`${base}_${target}.zip`, zipStore(entries), "application/zip");
+    const notes = bundleSpeciesNotes(target, [structure, ...session.extraPhases], pattern.radiation);
+    if (notes.length > 0) onNotice?.(notes.join(" "));
   }
 
   // The magnetic page's current candidate, for the report — published by

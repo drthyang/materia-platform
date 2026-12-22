@@ -12,6 +12,7 @@
  * the pure core's. This panel renders the store and calls its changes.
  */
 
+import { cifSpeciesNote } from "@/core/export/species";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { StructureModel } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
@@ -437,6 +438,8 @@ export function KSearchPanel({
         } else {
           downloadText(`${structure.id}.cif`, structureToCif(structure), "chemical/x-cif");
         }
+        const note = cifSpeciesNote(`${structure.id}.${mag ? "mcif" : "cif"}`, structure);
+        if (note) onNotice?.(note);
       }, (text) => onNotice?.(text)),
     };
   }, [appliedMagnetic, structure, onNotice]);

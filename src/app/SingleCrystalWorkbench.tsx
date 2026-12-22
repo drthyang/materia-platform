@@ -11,6 +11,7 @@
  * single-crystal data is loaded.
  */
 
+import { cifSpeciesNote } from "@/core/export/species";
 import { distinctReflections } from "@/core/diffraction/merge";
 import { satellitesLeftOutText } from "@/core/diffraction/satellites";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, useCallback } from "react";
@@ -503,6 +504,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     // starting model would export pre-refinement values with refined esds.
     // A tied row (a complement occupancy, an EADP follower) carries its leader's esd, as the report does.
     downloadText(`${structure.id}.cif`, singleCrystalCifText({ structure: refinedStructure, params, result, bindings, refinement: meta }), "chemical/x-cif");
+    const note = cifSpeciesNote(`${structure.id}.cif`, refinedStructure);
+    if (note) onNotice?.(note);
   }
 
   // Export the reflection data as FullProf `.int`. When a joint session is loaded

@@ -21,6 +21,7 @@
  * matching `_atom_site_moment.crystalaxis_x/y/z`.
  */
 
+import { cifTypeSymbol, speciesRows } from "@/core/export/species";
 import type { AtomSite, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 import type { MagneticModel, MagneticMoment } from "@/core/magnetic/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
@@ -69,6 +70,8 @@ export interface CifExportOptions {
   readonly bindings?: readonly ParameterBinding[];
   /** Refinement agreement metadata written as `_refine_ls_*` tags. */
   readonly refinement?: CifRefinementMeta;
+  /** Type symbols without the charge, for a program that would take an ion's X-ray form factor (species.ts). */
+  readonly neutralTypes?: boolean;
   /** `data_` block name. Defaults to a sanitized structure name. */
   readonly blockName?: string;
   /**
@@ -175,8 +178,10 @@ function loop(headers: readonly string[], rows: readonly (readonly string[])[]):
   return lines.join("\n");
 }
 
-/** The atom-site loop plus, when any site is anisotropic, the aniso-U loop. */
-function atomSiteBlocks(structure: StructureModel, esd: EsdMap): string {
+const SPECIES_COMMENT = "# What the type symbols above cannot say (isotopes); read by MATERIA.";
+
+/** The atom-site loop, the species its type symbols leave out and, when any site is anisotropic, the aniso-U loop. */
+function atomSiteBlocks(structure: StructureModel, esd: EsdMap, neutralTypes = false): string {
   const disordered = structure.sites.some((s) => s.disorder);
   const siteRows = structure.sites.map((s) => {
     const pe = esd.pos.get(s.label);
@@ -185,7 +190,7 @@ function atomSiteBlocks(structure: StructureModel, esd: EsdMap): string {
     const bEsd = s.adp.kind === "isotropic" ? esd.bIso.get(s.label) : undefined;
     return [
       s.label,
-      s.element,
+      cifTypeSymbol(s, neutralTypes),
       formatWithEsd(s.position[0], pe?.[0], 5),
       formatWithEsd(s.position[1], pe?.[1], 5),
       formatWithEsd(s.position[2], pe?.[2], 5),
@@ -196,7 +201,7 @@ function atomSiteBlocks(structure: StructureModel, esd: EsdMap): string {
       ...(disordered ? [s.disorder?.assembly || ".", s.disorder ? String(s.disorder.group) : "."] : []),
     ];
   });
-  const atomLoop = loop(
+  const sites = loop(
     [
       "_atom_site_label",
       "_atom_site_type_symbol",
@@ -210,6 +215,8 @@ function atomSiteBlocks(structure: StructureModel, esd: EsdMap): string {
     ],
     siteRows,
   );
+  const species = speciesRows(structure.sites, neutralTypes);
+  const atomLoop = species.length === 0 ? sites : `${sites}\n\n${SPECIES_COMMENT}\n${loop(["_materia_site_label", "_materia_site_species"], species)}`;
 
   const aniso = structure.sites.filter((s) => s.adp.kind === "anisotropic");
   if (aniso.length === 0) return atomLoop;
@@ -300,7 +307,7 @@ export function structureToCif(structure: StructureModel, opts: CifExportOptions
     cellBlock(structure, esd),
     symmetryBlock(structure),
     refinementBlock(opts.refinement),
-    atomSiteBlocks(structure, esd),
+    atomSiteBlocks(structure, esd, opts.neutralTypes),
   ].filter((s) => s.length > 0);
   return parts.join("\n\n") + "\n";
 }

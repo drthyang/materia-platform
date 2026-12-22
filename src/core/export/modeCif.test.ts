@@ -286,3 +286,16 @@ describe("irrep tokens (THY-73)", () => {
     expect(irrepToken("k = (1/3, 0, 0) irrep 1 of 2", "k = (1/3, 0, 0)")).toBe("k_irrep1of2");
   });
 });
+
+describe("isotopes and charges", () => {
+  it("a mode CIF read back has the same species on every site; its type symbols name D and the elements", () => {
+    const { set, child, values } = activated(167, (n) => n > 0);
+    const as = { Sr: { isotope: 88, oxidationState: 2 }, O: { oxidationState: -2 }, Ti: { element: "H", isotope: 2 } } as Record<string, Partial<StructureModel["sites"][number]>>;
+    const marked: StructureModel = { ...child, sites: child.sites.map((s) => ({ ...s, ...as[s.element] })) };
+    const text = modeCif({ set, child: marked, values, free: {}, version: "test" });
+    const species = (m: StructureModel) => m.sites.map((s) => [s.label, s.element, s.isotope, s.oxidationState]);
+    expect(species(marked).some((s) => s[2] === 88) && species(marked).some((s) => s[3] === -2)).toBe(true);
+    expect(species(parseModeCif(text, child.id).structure)).toEqual(species(marked));
+    expect(text).toMatch(/\sD\s+\d/);
+  });
+});
