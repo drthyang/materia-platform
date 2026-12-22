@@ -639,6 +639,8 @@ export function refineReweighted(
   }
   // The message counts every cycle, as `history` does, not the last pass's alone.
   const how = result.status === "converged" ? "converged" : `stopped (${result.status})`;
+  // A pass is named only where more than one ran.
+  if (passes === 0) moves = moves.map(({ pass: _p, ...m }) => m);
   const diagnostics = result.diagnostics ? (moves.length > 0 ? { ...result.diagnostics, largeAtomMoves: moves } : (({ largeAtomMoves: _m, ...rest }) => rest)(result.diagnostics)) : result.diagnostics;
   const out = { ...result, history, ...(diagnostics ? { diagnostics } : {}), message: `${how} after ${history.length} iteration(s), the weights re-evaluated at the fit's own Fc² ${passes} time${passes === 1 ? "" : "s"}` };
   return out;

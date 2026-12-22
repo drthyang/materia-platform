@@ -26,13 +26,13 @@ export const ATOM_MOVE_DETAIL =
 export const ATOM_MOVE_ADVICE =
   "A step this large usually left the neighbourhood the fit started in: check the refined positions and distances before going on. The warning changes no number of the fit.";
 
-/** A distance over the limit with two decimals, or as many more as show that it is over it (0.5019 as 0.502, not 0.50). */
-function overLimit(distance: number): string {
-  for (let digits = 2; digits < 8; digits++) {
+/** How far, in words: two decimals where they read above the limit, three where those do, else "just over" it (0.5019 as 0.502). */
+function movedBy(distance: number): string {
+  for (const digits of [2, 3]) {
     const text = distance.toFixed(digits);
-    if (Number(text) > ATOM_MOVE_WARNING) return text;
+    if (Number(text) > ATOM_MOVE_WARNING) return `moved ${text} Å`;
   }
-  return distance.toPrecision(10);
+  return `moved just over ${ATOM_MOVE_WARNING} Å`;
 }
 
 /** The warning for a result, or undefined when no cycle moved an atom farther than the limit. */
@@ -42,7 +42,7 @@ export function atomMoveReading(result: Pick<RefinementResult, "diagnostics"> | 
   const largest = moves.reduce((a, b) => (b.distance > a.distance ? b : a));
   const atom = largest.phase ? `${largest.atom} (${largest.phase})` : largest.atom;
   const cycle = `${largest.pass !== undefined ? `pass ${largest.pass}, ` : ""}cycle ${largest.cycle}${largest.stage ? ` of stage ${largest.stage}` : ""}`;
-  const moved = `${atom} moved ${overLimit(largest.distance)} Å in ${cycle}`;
+  const moved = `${atom} ${movedBy(largest.distance)} in ${cycle}`;
   const summary = moves.length === 1
     ? `${moved}: more than ${ATOM_MOVE_WARNING} Å in one cycle.`
     : `${moved}, the largest of ${moves.length} cycles that each moved an atom more than ${ATOM_MOVE_WARNING} Å.`;

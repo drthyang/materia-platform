@@ -52,10 +52,12 @@ and a batch scale held (#283) are part of the problem the reading reads.
 ## Model-visible text, word for word
 
 - One line (the page, the reports' caveat "Atom move", `assess_refinement`'s summary):
-  "ATOM moved D Å in cycle N: more than 0.5 Å in one cycle." With several cycles: "ATOM
-  moved D Å in cycle N, the largest of M cycles that each moved an atom more than 0.5 Å."
-  The atom is followed by its phase in brackets where there are several, and the cycle by
-  "of stage S" in a staged fit.
+  "ATOM moved D Å in CYCLE: more than 0.5 Å in one cycle." With several cycles: "ATOM
+  moved D Å in CYCLE, the largest of M cycles that each moved an atom more than 0.5 Å."
+  The atom is followed by its phase in brackets where there are several. CYCLE is "cycle
+  N"; "pass P, cycle N" in a fit refined again at its own weights where more than one pass
+  ran; "cycle N of stage S" in a staged fit. D has two decimals where they read above 0.50,
+  three where those read above 0.500; otherwise "ATOM moved just over 0.5 Å in CYCLE: …".
 - Behind the page's "?", and `assess_refinement`'s detail: "A cycle normally moves an atom
   by a small fraction of a bond length. A move this large means the step left the
   neighbourhood the fit started in: a start far from the minimum, or a row with no size of
@@ -98,11 +100,26 @@ The five fits of the bit-identity dump are again byte-identical to `main` with
 `largeAtomMoves` left out. One expectation of the branch's own test changed: the account's
 new last clause.
 
+## Review round 2, the last
+
+Codex: BLOCKER; Claude: no blocker. No reviewer sees this round: every case is listed
+with its result. The three tests "review round 2" in `atomMoveRound1.test.ts` fail at
+`b16d90d6`.
+
+| Item | Case | Before (b16d90d6) | Now |
+| --- | --- | --- | --- |
+| 1 | WGHT 0.01 0, only O1's x shift free with its minimum at −0.03: pass 1 ends stalled, no second pass | "… in pass 1, cycle 1" | no pass named; where more than one pass ran each keeps its pass (round 1's test) |
+| 2 | Cells (100, 0.6, 5 Å; γ 1°), (1, 10, 5 Å; γ 0.02°), (1, 50, 5 Å; γ 0.05°), O1 displaced (0, 0.3, 0) | the search box grew as R·|a*|: 620 ms a call in the second cell | an LLL-reduced basis (δ = ¾) first, then the same bounded search in it: under 1 ms a call in all three, equal to a brute force bounded from the cell's own metric |
+| 3 | 0.81, 0.5019, 0.5004 and 0.5 + 10⁻¹¹ Å | "0.5004 Å", "0.5000000000 Å" | "moved 0.81 Å", "moved 0.502 Å", "moved just over 0.5 Å", "moved just over 0.5 Å" |
+| 4 | The documents | — | this report's word-for-word list and `docs/REFINEMENT_ENGINE.md` give the forms of items 1 and 3 |
+
+The five-fit dump stays byte-identical to `main` with `largeAtomMoves` left out.
+
 ## Checks
 
 Whole-project `npx tsc -b --noEmit` 0 and `npm run lint` 0. 343 related test files
-(refinement, workflow, diagnostics, export, the Agent, MCP, the pages, ui): 2869 passed,
-0 failed (round 1). The full suite runs on CI.
+(refinement, workflow, diagnostics, export, the Agent, MCP, the pages, ui): 2872 passed,
+0 failed (round 2). The full suite runs on CI.
 
 ## Not done
 

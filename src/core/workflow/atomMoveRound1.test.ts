@@ -95,3 +95,66 @@ describe("THY-128, review round 1", () => {
   });
 });
 const START = 0.3;
+
+describe("THY-128, review round 2", () => {
+  it("1: a pass is named only where more than one ran (WGHT 0.01 0, only O1's x shift free, its minimum −0.03: pass 1 ends stalled)", () => {
+    const { start } = scCase();
+    const v = pageView(start);
+    const params = start.params.map((p) => (p.id === "pos_O1_0" ? { ...p, fixed: false, min: -0.03 } : { ...p, fixed: true }));
+    const result = refineSingleCrystal(v.fitStructure, { ...v.activeDataset, weighting: { a: 0.01, b: 0 } }, params, v.bindings);
+    const passes = Number(/re-evaluated at the fit's own Fc² (\d+) time/.exec(result.message ?? "")?.[1]);
+    const moves = result.diagnostics?.largeAtomMoves ?? [];
+    // The reviewer's case: pass 1 does not converge, so no second pass runs.
+    expect([result.status === "converged" || result.status === "maxIterations", passes]).toEqual([false, 0]);
+    expect(moves.length).toBeGreaterThan(0);
+    expect(moves.every((m) => m.pass === undefined)).toBe(true);
+    expect(atomMoveReading(result)!.summary).not.toMatch(/pass/);
+  });
+
+  it("2: in three very oblique cells the nearest image is found in under a millisecond a call, and exactly", () => {
+    const cells = [
+      { a: 100, b: 0.6, c: 5, alpha: 90, beta: 90, gamma: 1 },
+      { a: 1, b: 10, c: 5, alpha: 90, beta: 90, gamma: 0.02 },
+      { a: 1, b: 50, c: 5, alpha: 90, beta: 90, gamma: 0.05 },
+    ];
+    for (const cell of cells) {
+      const at = (y: number): StructureModel => ({ id: "s", name: "s", cell, spaceGroup: { operations: [] }, sites: [{ label: "O1", element: "O", position: [0.2, y, 0.1], occupancy: 1, adp: { kind: "isotropic", bIso: 0.5 } }] } as unknown as StructureModel);
+      largestAtomMove(at(0.1), at(0.4));
+      const t = performance.now();
+      let d = 0;
+      for (let n = 0; n < 50; n++) d = largestAtomMove(at(0.1), at(0.4))!.distance;
+      const perCall = (performance.now() - t) / 50;
+      expect(perCall, JSON.stringify(cell)).toBeLessThan(1);
+      // Exact: no lattice vector brings the displacement nearer. Every image within d is n·a + m·b + p·c with |p·c| ≤ d … searched wide
+      // along a and b, as the cell's metric bounds them (|n| ≤ d·|a*| + 1, |m| ≤ d·|b*| + 1).
+      const M = orthogonalizationMatrix(cell);
+      const inv = invert3(M);
+      const reach = [0, 1, 2].map((i) => Math.ceil(d * Math.hypot(inv[i]![0]!, inv[i]![1]!, inv[i]![2]!)) + 1);
+      let brute = Infinity;
+      for (let n0 = -reach[0]!; n0 <= reach[0]!; n0++) for (let n1 = -reach[1]!; n1 <= reach[1]!; n1++) for (let n2 = -reach[2]!; n2 <= reach[2]!; n2++) {
+        const f = [n0, 0.3 + n1, n2];
+        brute = Math.min(brute, Math.hypot(...[0, 1, 2].map((r) => M[r]![0]! * f[0]! + M[r]![1]! * f[1]! + M[r]![2]! * f[2]!)));
+      }
+      expect(d, JSON.stringify(cell)).toBeCloseTo(brute, 9);
+    }
+  }, 120_000);
+
+  it("3: the distance at the limit, in the coordinator's words", () => {
+    const line = (distance: number): string => atomMoveReading({ diagnostics: { largeAtomMoves: [{ cycle: 3, atom: "O1", distance }] } } as never)!.summary;
+    expect(line(0.81)).toBe("O1 moved 0.81 Å in cycle 3: more than 0.5 Å in one cycle.");
+    expect(line(0.5019)).toBe("O1 moved 0.502 Å in cycle 3: more than 0.5 Å in one cycle.");
+    expect(line(0.5004)).toBe("O1 moved just over 0.5 Å in cycle 3: more than 0.5 Å in one cycle.");
+    expect(line(0.5 + 1e-11)).toBe("O1 moved just over 0.5 Å in cycle 3: more than 0.5 Å in one cycle.");
+  });
+});
+
+/** The inverse of a 3×3 matrix (rows), by cofactors. */
+function invert3(m: readonly (readonly number[])[]): number[][] {
+  const [a, b, c] = m as [number[], number[], number[]];
+  const det = a[0]! * (b[1]! * c[2]! - b[2]! * c[1]!) - a[1]! * (b[0]! * c[2]! - b[2]! * c[0]!) + a[2]! * (b[0]! * c[1]! - b[1]! * c[0]!);
+  return [
+    [(b[1]! * c[2]! - b[2]! * c[1]!) / det, (a[2]! * c[1]! - a[1]! * c[2]!) / det, (a[1]! * b[2]! - a[2]! * b[1]!) / det],
+    [(b[2]! * c[0]! - b[0]! * c[2]!) / det, (a[0]! * c[2]! - a[2]! * c[0]!) / det, (a[2]! * b[0]! - a[0]! * b[2]!) / det],
+    [(b[0]! * c[1]! - b[1]! * c[0]!) / det, (a[1]! * c[0]! - a[0]! * c[1]!) / det, (a[0]! * b[1]! - a[1]! * b[0]!) / det],
+  ];
+}
