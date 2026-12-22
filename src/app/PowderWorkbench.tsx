@@ -104,7 +104,7 @@ import { savedInstrumentRejected } from "@/app/savedInstrument";
 import type { InstrumentNote } from "@/app/ui/PowderValidation";
 import { color as theme, card as themeCard, uppercaseLabel as themeLabel, mono as themeMono, fz, toolbarBtn, resetRangeBtn, space, cardHeadRow, cardHeadLead, cardHeadLabel, plotToolbar } from "@/app/theme";
 import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
-import { excludedPointMask } from "@/core/refinement/factors";
+import { excludedPointMask, leftOutNote, selectPoints } from "@/core/refinement/pointSelection";
 import { offsetNote } from "@/core/diagnostics/powderValidation";
 import { secondLine, type InstrumentConstants, type InstrumentParameters } from "@/core/diffraction/instrument";
 import { type Session, SYNTHETIC_SOURCE, EMPTY_SOURCE } from "@/app/powderSession";
@@ -526,14 +526,14 @@ export function PowderWorkbench({
     [curves.x, pattern.xUnit, axisCtx, displayUnits],
   );
   const validationInclude = useMemo(() => {
-    const excluded = excludedPointMask(curves.yObs);
+    const excluded = excludedPointMask(curves.yObs, pattern.points);
     // The window the list reaches (app/shortD.ts), as wR counts it.
     const scored = scoredWindow(session, fitRangeActive ? fitRange : null);
     return curves.x.map((xv, i) =>
       !excluded[i] &&
       !(powderIsTof && (curves.yCalc[i] ?? 0) <= 0) &&
       !(scored && (xv < scored.min || xv > scored.max)));
-  }, [curves, powderIsTof, fitRangeActive, fitRange, session]);
+  }, [curves, pattern, powderIsTof, fitRangeActive, fitRange, session]);
   // Fit-range handles live in display space; convert to/from the native window.
   const displayFitRange = useMemo(
     () => convertInterval(effectiveFitRange, pattern.xUnit, effectiveUnit, axisCtx),
@@ -964,6 +964,12 @@ export function PowderWorkbench({
     () => (tofViewOnly || reflectionOver ? null : shortDNote(shortDReading(session, activeWindow))),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for activeWindow
     [session, tofViewOnly, reflectionOver, activeWindow?.min, activeWindow?.max],
+  );
+  // The points of the window left out of the fit whatever the model: a masked stretch, zeros that cannot be counts.
+  const leftOut = useMemo(
+    () => (reflectionOver ? null : leftOutNote(selectPoints(pattern.points.map((p) => p.yObs), pattern.points), pattern.points.map((p) => p.x), activeWindow)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for activeWindow
+    [pattern, reflectionOver, activeWindow?.min, activeWindow?.max],
   );
   // The page's single wR readout.
   const wRpct = reflectionOver ? "" : (100 * weightedR(curves)).toFixed(2);
@@ -1868,6 +1874,12 @@ export function PowderWorkbench({
                     <InfoBadge width={340} text={shortD.detail} />
                   </div>
                 )}
+                {(plotMode === "curves" || plotMode === "validation") && leftOut && (
+                  <div data-testid="left-out-note" role="note" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.secondary, marginBottom: 4 }}>
+                    <span>{leftOut.line}</span>
+                    <InfoBadge width={340} text={leftOut.detail} />
+                  </div>
+                )}
                 {plotMode === "structure" ? (() => {
                   // Multi-phase: a phase picker chooses which unit cell to show.
                   // Use the REFINED phases (parameters applied: cell, positions,
@@ -2314,7 +2326,7 @@ function QualityPanel({
   onToggleSection: (section: EvidenceSection) => void;
 }): JSX.Element {
   // σ as the engine weights the points (data σ, else counting statistics).
-  const sigma = useMemo(() => pattern.points.map((p) => p.sigma ?? (p.yObs > 0 ? Math.sqrt(p.yObs) : 1)), [pattern]);
+  const sigma = useMemo(() => selectPoints(pattern.points.map((p) => p.yObs), pattern.points).sigma, [pattern]);
   // The Rietveld partition with the fit's χ² attributed to every reflection.
   // With impurity phases it splits each point among every phase's peaks.
   const phasesKey = (extraPhases ?? []).map((p) => p.id).join(",");
