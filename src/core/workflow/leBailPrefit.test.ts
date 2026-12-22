@@ -56,6 +56,28 @@ describe("leBailCellPrefit", () => {
     expect(res.rWeighted).toBeLessThan(0.05);
   });
 
+  it("leaves out the points a refinement leaves out: a −3 mask and padding give the fit of the file without them", () => {
+    // Counts: 1000 per peak area on a background of 40, σ = √y; no errors in the file.
+    const counts = pattern.points.map((p) => ({ x: p.x, yObs: Math.round(40 + 1000 * p.yObs) }));
+    const step = grid[1]! - grid[0]!;
+    const before = Array.from({ length: 60 }, (_, i) => ({ x: grid[0]! + (i - 60) * step, yObs: -3 }));
+    const after = Array.from({ length: 30 }, (_, i) => ({ x: grid[499]! + (i + 1) * step, yObs: 0 }));
+    const cellParam: RefinementParameter = {
+      id: "cell_a", label: "a", kind: "cellLength", value: 5.05, initialValue: 5.05, min: 4.7, max: 5.3, fixed: false,
+    };
+    const fit = (points: PowderPattern["points"]) => leBailCellPrefit(structureWith(5.05), { ...pattern, points }, [cellParam], [cellBinding], { shape: "gaussian", fwhm0: FWHM, maxIterations: 25 });
+    const clean = fit(counts);
+    const padded = fit([...before, ...counts, ...after]);
+    expect(padded.cellValues).toEqual(clean.cellValues);
+    expect(padded.rWeighted).toBe(clean.rWeighted);
+    expect(clean.cellValues["cell_a"]).toBeCloseTo(5.0, 2);
+    // The background curve is on the caller's points: the fit's own on the counted ones, its end values beyond.
+    expect(padded.backgroundCurve).toHaveLength(590);
+    expect(padded.backgroundCurve.slice(60, 560)).toEqual(clean.backgroundCurve);
+    expect(padded.backgroundCurve[0]).toBe(clean.backgroundCurve[0]);
+    expect(padded.backgroundCurve[589]).toBe(clean.backgroundCurve[499]);
+  });
+
   it("recovers a TOF unit cell using the diffractometer calibration", () => {
     // TOF = difC·d (difA = difB = Zero = 0). A cubic cell gives a few well-
     // separated peaks; counts + Poisson σ keep the fit well-conditioned.

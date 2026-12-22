@@ -150,11 +150,10 @@ describe("MCP analysis primitives (no data files needed)", () => {
     );
     const ev = evaluate_pattern({ structure, pattern, parameters: params, bindings: built.bindings, profile: built.profile });
     expect(ev.agreement.wR).toBeLessThan(0.5);
-    // The exactly-zero background plateau of a noise-free simulation trips the
-    // sentinel-plateau exclusion mask (its job on GSAS-style masked data), so
-    // the count covers the peak-bearing region, not all grid points.
-    expect(ev.observationCount).toBeGreaterThan(1000);
-    expect(ev.observationCount).toBeLessThanOrEqual(2000);
+    // The simulation's exact zeros between the peaks are points like any other,
+    // and tails too small for a finite 1/y leave the wR a number.
+    expect(sim.curves.yCalc.filter((y) => y === 0).length).toBeGreaterThan(100);
+    expect(ev.observationCount).toBe(2000);
   });
 
   it("reflection_list returns families with d + multiplicity; absences:false adds extinct ones", () => {

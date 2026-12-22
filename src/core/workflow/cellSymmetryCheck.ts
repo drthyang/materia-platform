@@ -56,6 +56,7 @@ import type { ParameterBinding, RefinementParameter } from "@/core/refinement/ty
 import type { PeakShape } from "@/core/diffraction/profile";
 import type { FitRange } from "@/core/workflow/powder";
 import { generateReflections } from "@/core/diffraction/reflections";
+import { excludedPointMask } from "@/core/refinement/pointSelection";
 import { cwWidth, dRange, dToX, leBailExtract, tofFwhmAt, type Caglioti, type LeBailTofProfile, type TofCalibration } from "@/core/workflow/leBail";
 import { leBailCellPrefit, leBailUnfinished, type LeBailStage } from "@/core/workflow/leBailPrefit";
 import { secondLine, secondLineTwoTheta } from "@/core/diffraction/instrument";
@@ -440,7 +441,10 @@ function readWindow(pattern: PowderPattern, dMin: number, fitRange: FitRange | u
   const xAt = dToX(pattern, dMin, tof);
   // Which side of `xAt` holds the larger d-spacings depends on the axis (2θ and Q fall as d grows).
   const largerDUp = dToX(pattern, dMin * 1.5, tof) > xAt;
-  const points = pattern.points.filter((p) =>
+  // Nor the points no fit takes (a mask, zeros that cannot be counts).
+  const excluded = excludedPointMask(pattern.points.map((p) => p.yObs), pattern.points);
+  const points = pattern.points.filter((p, i) =>
+    !excluded[i] &&
     (!Number.isFinite(xAt) || (largerDUp ? p.x >= xAt : p.x <= xAt)) &&
     (fitRange?.min === undefined || p.x >= fitRange.min) &&
     (fitRange?.max === undefined || p.x <= fitRange.max));

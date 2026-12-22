@@ -11,15 +11,17 @@ import type { PowderXUnit } from "@/core/diffraction/types";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { minMax } from "@/core/math/extent";
 import { sig } from "@/core/math/precision";
-import { excludedPointMask } from "@/core/refinement/factors";
 import { inspectDataRange, type DataEnd, type DataRangeReading } from "@/core/diagnostics/dataRange";
 import { X_UNIT_LABEL } from "@/core/diagnostics/axisReading";
+import { pointSigma } from "@/core/diagnostics/powderResidual";
+import { excludedPointMask, type GivenSigma } from "@/core/refinement/pointSelection";
 
 export interface FitRangeSource {
   readonly unit: PowderXUnit;
   readonly x: readonly number[];
   readonly yObs: readonly number[];
-  readonly sigma: readonly number[];
+  /** The pattern's points: the error the file gives each. */
+  readonly points: readonly GivenSigma[];
   readonly yCalc?: readonly number[];
   readonly yBackground?: readonly number[];
   /** yCalc is a converged refinement's: its residual is read too. */
@@ -45,16 +47,18 @@ export function readFitRange(src: FitRangeSource): DataRangeReading {
     const dMax = Math.min(span.max * 1.02, 50);
     reflections = src.phases.flatMap((ph) => generateReflections(ph.cell, ph.spaceGroup, dMin, dMax, { absences: true }).map((r) => src.xOf(r.d)));
   }
+  // This reading follows σ/√max(y, 1) along the pattern, so a file without errors keeps the floor of one count here.
+  const sigma = pointSigma(src.yObs, src.points).map((s, i) => (src.points[i]?.sigma === undefined ? Math.max(s, 1) : s));
   return inspectDataRange({
     x: src.x,
     yObs: src.yObs,
-    sigma: src.sigma,
+    sigma,
     ...(src.yCalc ? { yCalc: src.yCalc } : {}),
     ...(src.yBackground ? { yBackground: src.yBackground } : {}),
     fitted: src.fitted,
     reflections: reflections.filter(Number.isFinite),
     shortD: src.unit === "tof" || src.unit === "dSpacing" ? "low" : "high",
-    excluded: excludedPointMask(src.yObs),
+    excluded: excludedPointMask(src.yObs, src.points),
     window: src.window,
     ...(src.unresolvedBelow ? { unresolvedBelow: src.unresolvedBelow } : {}),
   });

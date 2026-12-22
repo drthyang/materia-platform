@@ -792,7 +792,7 @@ export function fitRangeReading(s: PowderLiveState): DataRangeReading {
     unit: s.pattern.xUnit,
     x: s.curves.x,
     yObs: s.curves.yObs,
-    sigma: pointSigma(s.curves.yObs, s.pattern.points),
+    points: s.pattern.points,
     yCalc: s.curves.yCalc,
     ...(s.curves.yBackground ? { yBackground: s.curves.yBackground } : {}),
     fitted: s.result?.status === "converged",
@@ -930,7 +930,7 @@ function backgroundTermsCaution(s: PowderLiveState, type: BackgroundType, terms:
   if (!s.d || terms <= s.settings.backgroundTerms || !c.yBackground || c.yBackground.length !== c.x.length) return null;
   const reading = backgroundTermsReading({
     x: c.x, yObs: c.yObs, yCalc: c.yCalc, yBackground: c.yBackground,
-    sigma: pointSigma(c.yObs, s.pattern.points), include: fittedPoints(c.x, c.yObs, s.fitRange), d: s.d, type,
+    sigma: pointSigma(c.yObs, s.pattern.points), include: fittedPoints(c.x, c.yObs, s.pattern.points, s.fitRange), d: s.d, type,
   });
   if (!reading) return null;
   const parts = [
@@ -973,7 +973,7 @@ function fitDiagnosisOf(s: PowderLiveState): ReturnType<typeof fitDiagnosisView>
   if (!s.d) throw new Error("this pattern's axis cannot be converted to d-spacing (no wavelength or TOF calibration)");
   const curves = s.curves;
   const sigma = pointSigma(curves.yObs, s.pattern.points);
-  const include = fittedPoints(curves.x, curves.yObs, s.fitRange);
+  const include = fittedPoints(curves.x, curves.yObs, s.pattern.points, s.fitRange);
   const reflections = powderReflectionObsCalc(s.structure, s.pattern, [...s.parameters], [...s.bindings], s.profile, s.magnetic, s.fitRange, s.extraPhases, "rietveld", {
     yCalc: [...curves.yCalc], sigma, include,
   });
@@ -1034,7 +1034,7 @@ export function powderReportChecks(s: PowderLiveState, probe: RefinementResult |
   }
   // The serial correlation of the residual: a systematic misfit makes the esds optimistic.
   const sigma = pointSigma(s.curves.yObs, s.pattern.points);
-  const include = fittedPoints(s.curves.x, s.curves.yObs, s.fitRange);
+  const include = fittedPoints(s.curves.x, s.curves.yObs, s.pattern.points, s.fitRange);
   const v = powderValidation({ x: s.curves.x, yObs: s.curves.yObs, yCalc: s.curves.yCalc, sigma, include, nParams: s.parameters.filter((p) => !p.fixed && !p.expression).length });
   if (v.durbinWatson) {
     const dw = v.durbinWatson;

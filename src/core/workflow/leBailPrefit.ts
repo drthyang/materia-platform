@@ -34,6 +34,7 @@ import { minMax } from "@/core/math/extent";
 import { LE_BAIL_UNSETTLED } from "@/core/diagnostics/thresholds";
 import { resolveTies } from "@/core/refinement/constraints";
 import { weightsFromSigma, applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
+import { selectPoints } from "@/core/refinement/pointSelection";
 import { refine, type RefinementProblem } from "@/core/refinement/engine";
 
 const FWHM_ID = "__leBail_fwhm";
@@ -323,6 +324,42 @@ export function leBailCellPrefit(
   cellBindings: readonly ParameterBinding[],
   options: LeBailPrefitOptions = {},
 ): LeBailPrefitResult {
+  // The points the refinement leaves out (a mask, zeros that cannot be counts) are taken away before
+  // the fit: a weight of 0 alone would leave them in the partition of the intensities and in the d range.
+  const { excluded } = selectPoints(pattern.points.map((p) => p.yObs), pattern.points);
+  const kept = pattern.points.filter((_, i) => !excluded[i]);
+  const counted = kept.length === 0 || kept.length === pattern.points.length ? pattern : { ...pattern, points: kept };
+  const result = settledCellFit(structure, counted, cellParameters, cellBindings, options);
+  return counted === pattern ? result : { ...result, backgroundCurve: backOnto(pattern, kept, result.backgroundCurve) };
+}
+
+/** A curve over the kept points on every point of the pattern: a straight line across a gap, its end value beyond the ends. */
+function backOnto(pattern: PowderPattern, kept: readonly { readonly x: number }[], curve: readonly number[]): number[] {
+  const on = kept.map((p, i) => ({ x: p.x, v: curve[i]! })).sort((a, b) => a.x - b.x);
+  return pattern.points.map(({ x }) => {
+    let lo = 0;
+    let hi = on.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (on[mid]!.x < x) lo = mid + 1;
+      else hi = mid;
+    }
+    const right = on[lo];
+    const left = on[lo - 1];
+    if (!right) return left!.v;
+    if (!left || right.x === x) return right.v;
+    return left.v + ((right.v - left.v) * (x - left.x)) / (right.x - left.x);
+  });
+}
+
+/** The fit from the start, or the low-angle ladder's where that does not settle (leBailCellPrefit). */
+function settledCellFit(
+  structure: StructureModel,
+  pattern: PowderPattern,
+  cellParameters: readonly RefinementParameter[],
+  cellBindings: readonly ParameterBinding[],
+  options: LeBailPrefitOptions,
+): LeBailPrefitResult {
   const direct = leBailCellFit(structure, pattern, cellParameters, cellBindings, options);
   if (!options.lowAngleFirst || !direct.refined || !(direct.rWeighted >= LE_BAIL_UNSETTLED)) return direct;
   const ladder = lowAngleLadder(structure, pattern, cellParameters, cellBindings, options);
@@ -526,7 +563,7 @@ function leBailCellFit(
 
 
   const weights = applyExclusionMask(
-    weightsFromSigma(pattern.points.map((p) => p.sigma ?? (p.yObs > 0 ? Math.sqrt(p.yObs) : 1))),
+    weightsFromSigma(selectPoints(yObs, pattern.points).sigma),
     fitRangeMask(x, options.fitRange),
   );
 

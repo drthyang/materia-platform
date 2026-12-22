@@ -14,7 +14,7 @@ import type { PowderPattern } from "@/core/diffraction/types";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { magneticLines } from "@/core/magnetic/magneticLines";
 import { magneticIonCandidates } from "@/core/magnetic/magneticIons";
-import { excludedPointMask } from "@/core/refinement/factors";
+import { excludedPointMask, selectPoints, type GivenSigma } from "@/core/refinement/pointSelection";
 import { relativeLineWidth } from "@/core/diagnostics/assessment";
 
 /** The residual as assess_refinement and residualPeaks take it. */
@@ -25,7 +25,7 @@ export interface PowderResidual {
   sigma: number[];
   /**
    * Where σ came from: the file's own for every point, or counting statistics
-   * (√y, at least 1) for points the file gave none. √y is right for raw counts
+   * (√y, 1 at y ≤ 0) for points the file gave none. √y is right for raw counts
    * and means nothing for normalized data, so a tool that tests significance
    * says which it had.
    */
@@ -76,34 +76,41 @@ function positiveExtent(values: readonly number[]): [number, number] | null {
   return lo <= hi ? [lo, hi] : null;
 }
 
-/** Each point's σ: the file's where it gives one, counting statistics (√max(y, 1)) where it does not. */
-export function pointSigma(yObs: readonly number[], points: readonly { readonly sigma?: number }[] | null): number[] {
-  const given = points && points.length === yObs.length ? points : null;
+const aligned = (yObs: readonly number[], points: readonly GivenSigma[] | null): readonly GivenSigma[] | null => (points && points.length === yObs.length ? points : null);
+
+/**
+ * Each point's σ, the fit's (pointSelection.ts): the file's where it gives
+ * one, √y where it does not (1 at y ≤ 0). A point whose given error is not
+ * positive has √max(y, 1) here, where the fit gives it weight 1: read as
+ * σ = 1, a strong point would be significant by its error alone.
+ */
+export function pointSigma(yObs: readonly number[], points: readonly GivenSigma[] | null): number[] {
+  const given = aligned(yObs, points);
+  const { sigma } = selectPoints(yObs, given);
   return yObs.map((y, i) => {
     const s = given?.[i]?.sigma;
-    return s !== undefined && s > 0 ? s : Math.sqrt(Math.max(y, 1));
+    return s !== undefined && s <= 0 ? Math.sqrt(Math.max(y, 1)) : sigma[i]!;
   });
 }
 
-/** The points a refinement fits: inside the window and off the excluded plateau. */
-export function fittedPoints(x: readonly number[], yObs: readonly number[], window: { readonly min: number; readonly max: number } | null | undefined): boolean[] {
-  const plateau = excludedPointMask(yObs);
-  return x.map((v, i) => !plateau[i] && !(window && (v < window.min || v > window.max)));
+/** The points a refinement fits: inside the window and not left out (pointSelection.ts). `points` give each one's error. */
+export function fittedPoints(x: readonly number[], yObs: readonly number[], points: readonly GivenSigma[] | null, window: { readonly min: number; readonly max: number } | null | undefined): boolean[] {
+  const excluded = excludedPointMask(yObs, aligned(yObs, points));
+  return x.map((v, i) => !excluded[i] && !(window && (v < window.min || v > window.max)));
 }
 
-/** The residual of the points a refinement fits (inside the window, not on the excluded plateau), and how many there are. */
+/** The residual of the points a refinement fits (inside the window, not left out), and how many there are. */
 export function powderResidual(input: PowderResidualInput): { residual: PowderResidual; observationCount: number } {
   const { curves, pattern } = input;
-  const keep = fittedPoints(curves.x, curves.yObs, input.fitRange);
+  const keep = fittedPoints(curves.x, curves.yObs, pattern.points, input.fitRange);
   const pick = <T>(a: readonly T[]): T[] => a.filter((_, i) => keep[i]);
-  // Each point's own σ; counting statistics where the file gives none.
+  // Each point's own σ; counting statistics where the file gives none. A fitted
+  // zero given an error of 0 is one of a raw-count file (pointSelection.ts, rule 3): that file's errors stand.
   const points = pattern.points.length === curves.x.length ? pattern.points : null;
-  let fromFile = points !== null;
-  const sigma = curves.yObs.map((y, i) => {
-    const given = points?.[i]?.sigma;
-    if (given !== undefined && given > 0) return given;
-    if (keep[i]) fromFile = false;
-    return Math.sqrt(Math.max(y, 1));
+  const sigma = pointSigma(curves.yObs, points);
+  const fromFile = points !== null && curves.yObs.every((y, i) => {
+    const given = points[i]!.sigma;
+    return !keep[i] || (given !== undefined && (given > 0 || y === 0));
   });
   const d = pick(input.d);
   const yCalc = pick(curves.yCalc);

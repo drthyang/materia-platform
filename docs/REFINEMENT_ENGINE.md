@@ -26,8 +26,17 @@ Weights:
   `y_obs,i ≤ 0`.
 - PDF: unit weights, even when σ is given, because G(r) point errors are
   correlated ([LIMITATIONS.md](./LIMITATIONS.md#real-space-pdf-and-magnetic-pdf)).
-- Masked points get weight 0: points outside the fit range, and a repeated
-  non-positive sentinel value in powder data.
+- A zero is a count. In a powder file that gives errors, one with an error of
+  0 has unit weight only where the file is raw counts (the median of σ²/y is 1
+  within 1 %); elsewhere the size of one count is unknown and the point is
+  left out.
+- Points left out get weight 0: those outside the fit range and, in powder
+  data, a negative value repeated five times or more (GSAS writes −3 outside
+  its fit range) and a run of zeros that cannot be counts: run length × the
+  lower median of the 20 points on each side above 20, in counts. The last is
+  MATERIA's own rule. One reading, `core/refinement/pointSelection.ts`, serves
+  the fit, the Le Bail pre-fit, the page, the diagnostics and MCP; the page
+  says how many points are left out and why.
 - Restraints enter as extra pseudo-observation rows with `w = 1/σ²`.
 
 ## The problem interface

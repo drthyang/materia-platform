@@ -246,6 +246,37 @@ approximate, however plausible its output looks.
 
 ## Powder diffraction
 
+**Low counts**
+- **A fit of few counts per point reads low, and this is not fixed.** The
+  weights are 1/σ² with σ² the observed count (1 at zero counts), so a point
+  that happened to come out low pulls harder than one that came out high. A
+  flat background of 1 count reads 26 % low, of 2 counts 32 %, of 5 counts
+  24 %; on a background of 1 count the area of a peak 5 counts high reads 25 %
+  low, and of one 1 count high 38 %. The esds do not show it. Bin the data, or
+  count longer, before trusting intensities (scale, B, occupancy, moments)
+  there. Weights taken from the calculated curve would remove the bias; they
+  are not implemented.
+- Zeros are counts and are fitted. Before 2026-12-22 a value of 0 occurring
+  five times or more was left out of the fit, wR, GoF and the point count,
+  which kept the high side of the noise only.
+- What stays out: a negative value repeated five times or more (a mask, as
+  GSAS's −3); a zero without an error in a file whose other errors are not √y
+  (a pattern divided by a spectrum does not say how big one count is); and a
+  run of zeros that cannot be counts, where run length × the lower of the
+  medians of the 20 points on each side is above 20: the padding past the end
+  of a scan. The page says how many and why.
+- That last rule is MATERIA's own, from no other program, and it can fail both
+  ways. Padding beside a low background is kept and pulls the fit down (five
+  zeros after a background of 3 counts); true zeros at an end of the pattern
+  are left out where the counts rise at once (ten zeros, then a flank of 5
+  counts). Set the fit range where it matters.
+- A background-subtracted pattern in whole numbers can hold a true negative
+  value five times or more: it is taken for a mask, and the page names it.
+- Other programs, for y ≤ 0: TOPAS's default weighting is 1/max(Y_obs, 1);
+  FullProf sets y to 1 for several INSTRM types; GSAS-II's main readers give
+  weight 0, a few weight 1. The GSAS readers here follow GSAS-II and drop a
+  histogram's empty channels.
+
 **Supported**
 - Reflection lists are complete: every (hkl) with d ≥ d_min, found with exact
   per-axis index bounds (|h| ≤ a/d_min). A list is never truncated; a cell and
@@ -853,7 +884,8 @@ Conventions are pinned in
 - Mantid `XYDATA` exports (`SaveFocusedXYE`, POWGEN `.dat`) are read as plain
   x y σ columns, the TOF unit taken from their `#` header, the TOF values as
   bin edges (as GSAS-II reads an xye file; Y is not divided). A row with
-  Y ≤ 0 keeps its esd here, where GSAS-II gives it no weight; a row with esd 0
+  Y ≤ 0 and an esd above 0 keeps its esd here, where GSAS-II gives it no
+  weight; a row with Y = 0 and esd 0 is left out ("Low counts" above); one with esd 0
   and Y > 0 gets weight 1 here, √Y as its esd in GSAS-II. Their abscissa is
   the focused TOF (difC·d), and the file carries no calibration: load the
   frame's `.instprm` with it. Checked on one real POWGEN file (local data).

@@ -24,7 +24,7 @@ import { activeZeroAdpFixes, withFixRecorded, withZeroAdpProposal, zeroAdpFix, z
 import type { PeakShape } from "@/core/diffraction/profile";
 import { evaluateBackground, interpAnchors, type BackgroundType } from "@/core/diffraction/background";
 import { instrumentBackgroundDefault } from "@/core/workflow/backgroundDefaults";
-import { excludedPointMask } from "@/core/refinement/factors";
+import { excludedPointMask, selectPoints } from "@/core/refinement/pointSelection";
 import { powderAgreement, type PowderAgreementSet } from "@/core/diagnostics/powderValidation";
 import { radiationOf, withConstants, type InstrumentConstants, type InstrumentParameters } from "@/core/diffraction/instrument";
 import { withAntisite } from "@/core/crystal/antisite";
@@ -869,14 +869,14 @@ export function powderPageCurves(s: Session, window?: FitWindow | null): { nucle
 
 /**
  * The weighted R_wp with the engine's definition and point selection (1/σ²
- * weights, the excluded-sentinel plateau, the fit window; for a TOF overlay
+ * weights, the points core/refinement/pointSelection.ts leaves out, the fit window; for a TOF overlay
  * only where the reference calc > 0), so it matches the refinement's at
  * convergence and stays live as parameters are edited.
  */
 export function weightedR(s: Session, c: { readonly x: readonly number[]; readonly yObs: readonly number[]; readonly yCalc: readonly number[] }, fitWindow: FitWindow | null): number {
   const tof = s.pattern.xUnit === "tof";
   const window = scoredWindow(s, fitWindow);
-  const excluded = excludedPointMask(c.yObs);
+  const { excluded, sigma } = selectPoints(c.yObs, s.pattern.points);
   let num = 0, den = 0;
   for (let i = 0; i < c.yObs.length; i++) {
     const calc = c.yCalc[i] ?? 0;
@@ -884,8 +884,7 @@ export function weightedR(s: Session, c: { readonly x: readonly number[]; readon
     if (tof && calc <= 0) continue;
     if (window && (c.x[i]! < window.min || c.x[i]! > window.max)) continue;
     const o = c.yObs[i]!;
-    const sigma = s.pattern.points[i]?.sigma ?? (o > 0 ? Math.sqrt(o) : 1);
-    const w = sigma > 0 ? 1 / (sigma * sigma) : 1;
+    const w = 1 / (sigma[i]! * sigma[i]!);
     num += w * (o - calc) * (o - calc);
     den += w * o * o;
   }
@@ -901,7 +900,7 @@ export function weightedR(s: Session, c: { readonly x: readonly number[]; readon
 export function curvesGoodnessOfFit(s: Session, c: { readonly x: readonly number[]; readonly yObs: readonly number[]; readonly yCalc: readonly number[] }, fitWindow: FitWindow | null): number {
   const tof = s.pattern.xUnit === "tof";
   const window = scoredWindow(s, fitWindow);
-  const excluded = excludedPointMask(c.yObs);
+  const { excluded, sigma } = selectPoints(c.yObs, s.pattern.points);
   let chi2 = 0, n = 0;
   for (let i = 0; i < c.yObs.length; i++) {
     const calc = c.yCalc[i] ?? 0;
@@ -909,9 +908,7 @@ export function curvesGoodnessOfFit(s: Session, c: { readonly x: readonly number
     if (tof && calc <= 0) continue;
     if (window && (c.x[i]! < window.min || c.x[i]! > window.max)) continue;
     const o = c.yObs[i]!;
-    const sigma = s.pattern.points[i]?.sigma ?? (o > 0 ? Math.sqrt(o) : 1);
-    if (!(sigma > 0)) continue;
-    chi2 += ((o - calc) * (o - calc)) / (sigma * sigma);
+    chi2 += ((o - calc) * (o - calc)) / (sigma[i]! * sigma[i]!);
     n++;
   }
   const free = s.powderParams.filter((p) => !p.fixed && !p.expression).length;
@@ -932,16 +929,12 @@ export function pageAgreement(
 ): PowderAgreementSet {
   const tof = s.pattern.xUnit === "tof";
   const window = scoredWindow(s, fitWindow);
-  const excluded = excludedPointMask(c.yObs);
+  // weightedR's weights and points.
+  const { excluded, sigma } = selectPoints(c.yObs, s.pattern.points);
   const include = c.yObs.map((_, i) =>
     !excluded[i] &&
     !(tof && (c.yCalc[i] ?? 0) <= 0) &&
     !(window && (c.x[i]! < window.min || c.x[i]! > window.max)));
-  // weightedR's weights: the file's σ, counting statistics without one, unit weight for a σ that is not positive.
-  const sigma = c.yObs.map((o, i) => {
-    const given = s.pattern.points[i]?.sigma ?? (o > 0 ? Math.sqrt(o) : 1);
-    return given > 0 ? given : 1;
-  });
   return powderAgreement({
     yObs: c.yObs,
     yCalc: c.yObs.map((_, i) => c.yCalc[i] ?? 0),
@@ -952,10 +945,10 @@ export function pageAgreement(
   });
 }
 
-/** The points a fit uses: not excluded, inside the window (with the session: the window the list reaches, scoredWindow). */
-export function observationsIn(c: { readonly x: readonly number[]; readonly yObs: readonly number[] }, fitWindow: FitWindow | null, s?: ShortDPage): number {
-  const window = s ? scoredWindow(s, fitWindow) : fitWindow;
-  const excluded = excludedPointMask(c.yObs);
+/** The points a fit uses: not left out (pointSelection.ts), inside the window the reflection list reaches (scoredWindow). */
+export function observationsIn(c: { readonly x: readonly number[]; readonly yObs: readonly number[] }, fitWindow: FitWindow | null, s: ShortDPage): number {
+  const window = scoredWindow(s, fitWindow);
+  const excluded = excludedPointMask(c.yObs, s.pattern.points);
   let n = 0;
   c.x.forEach((x, i) => {
     if (!excluded[i] && !(window && (x < window.min || x > window.max))) n++;

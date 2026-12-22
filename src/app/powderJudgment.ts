@@ -54,7 +54,7 @@ export function pageFitDiagnosis(s: JudgedPage): PageDiagnosis | null {
   if (!s.d) return null;
   const curves = s.curves;
   const sigma = pointSigma(curves.yObs, s.pattern.points);
-  const include = fittedPoints(curves.x, curves.yObs, s.fitRange);
+  const include = fittedPoints(curves.x, curves.yObs, s.pattern.points, s.fitRange);
   const reflections = powderReflectionObsCalc(s.structure, s.pattern, [...s.parameters], [...s.bindings], s.profile, s.magnetic, s.fitRange, s.extraPhases, "rietveld", {
     yCalc: [...curves.yCalc], sigma, include,
   });
