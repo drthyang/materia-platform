@@ -25,6 +25,13 @@ describe("the sample temperature a data file states", () => {
     const r = statedTemperature("# temperature 10 K\n# temperature 300 K\n");
     expect(r.kind).toBe("conflicting");
   });
+
+  it("gives none for two values however close (10 K and 10.4 K), and reads a CIF's exponent (1e2 is 100 K)", () => {
+    expect(statedTemperature("# Temperature 10 K\n# Temperature 10.4 K\n").kind).toBe("conflicting");
+    expect(statedTemperature("# Temperature 10 K\n# T = 10.0 K\n")).toMatchObject({ kind: "stated", temperature: { kelvin: 10 } });
+    expect(statedTemperature("data_x\n_diffrn_ambient_temperature 1e2\n")).toMatchObject({ kind: "stated", temperature: { kelvin: 100 } });
+    expect(statedTemperature("data_x\n_diffrn_ambient_temperature 1.5E2(3)\n")).toMatchObject({ kind: "stated", temperature: { kelvin: 150 } });
+  });
 });
 
 describe("the coordinator's rule (review round 2 of #194): only the sample's or the measurement's temperature", () => {

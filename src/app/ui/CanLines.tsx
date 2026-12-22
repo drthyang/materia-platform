@@ -32,7 +32,8 @@ import {
   type ResolutionWidths,
   type WidthSource,
   CanLinesTooManyError,
-  MAX_CAN_REFLECTIONS,
+  MAX_CAN_LINES,
+  MAX_LISTED_REFLECTIONS,
   CAN_PHASES,
   canLineContext,
   canLines,
@@ -102,8 +103,8 @@ export function instrumentResolution(pattern: PowderPattern, instrument: Instrum
 /** The card's line on where the can lines' widths come from. */
 export function widthSourceText(source: WidthSource): string {
   if (source === "instrument file") return "Can-line widths: the instrument file's resolution, its own terms, without the sample's size and microstrain broadening (a well-crystallised can is sharper than the sample).";
-  if (source === "page profile") return "Can-line widths: the page's profile with the sample's size and microstrain terms left out (no instrument file is loaded), so the instrument's resolution as the page has it (a well-crystallised can is sharper than the sample).";
-  return "Can-line widths: the page's profile with the sample's size and anisotropic strain left out (no instrument file is loaded). Its isotropic microstrain is kept: on this page it also carries the instrument's σ₁ term, which has the same form, so the two cannot be told apart.";
+  if (source === "instrument file, no Lorentzian") return "Can-line widths: the instrument file's resolution, its U, V and W (the file gives no Lorentzian X, Y the page reads), without the sample's broadening (a well-crystallised can is sharper than the sample).";
+  return "Can-line widths: the page's profile, the sample's broadening included (no instrument file is loaded: in constant wavelength its Lorentzian X and Y; in time of flight its microstrain, which there also holds the instrument's σ₁ term), so an upper bound: a well-crystallised can is sharper than the sample.";
 }
 
 /** A label on the difference curve: an extra peak that lines up with a can line. */
@@ -128,8 +129,8 @@ export interface CanLinesState {
   readonly ctx: CanLineContext | null;
   /** The can lines' own reflection lists pass the engine's limit: none are read. */
   readonly overLimit: boolean;
-  /** A can's lines in the range are more than the card reads (MAX_CAN_REFLECTIONS): none are read. */
-  readonly tooMany: { readonly phase: string; readonly about: number } | null;
+  /** A can's lines in the range are more than the card reads (MAX_CAN_LINES): none are read. */
+  readonly tooMany: { readonly phase: string; readonly about: number; readonly exact: boolean } | null;
   readonly phases: readonly CanPhaseLines[];
   /** The extra peaks, each with the can line it lines up with; null where the page's extra peaks cannot be read. */
   readonly extra: readonly ExtraPeakMatch<BackgroundExcess>[] | null;
@@ -151,8 +152,10 @@ export function canLinesFromSaved(saved: SavedCanLines | undefined): { readonly 
 const fmtScale = (s: number): string => s.toFixed(5);
 
 /** The card's line when a can's lines are more than it reads. */
-export const tooManyText = ({ phase, about }: { readonly phase: string; readonly about: number }): string =>
-  `The ${phase} can has about ${Math.round(about / 100) * 100} reflections in this range, more than the ${MAX_CAN_REFLECTIONS} the card draws: none are drawn or matched. Narrow the fit window to read them.`;
+export const tooManyText = ({ phase, about, exact }: { readonly phase: string; readonly about: number; readonly exact: boolean }): string =>
+  exact
+    ? `The ${phase} can has ${about} lines in this range, more than the ${MAX_CAN_LINES} the card draws: none are drawn or matched. Narrow the fit window to read them.`
+    : `The ${phase} can has about ${Math.round(about / 100) * 100} reflections in this range, too many for the card to list (it lists up to ${MAX_LISTED_REFLECTIONS}): none are drawn or matched. Narrow the fit window to read them.`;
 
 /**
  * The page's extra peaks as the Validation view reads them: diagnose_fit's
@@ -228,7 +231,7 @@ export function useCanLines(page: CanLinesPage): CanLinesState {
     temperature,
     ctx,
     overLimit,
-    tooMany: tooMany ? { phase: tooMany.phase, about: tooMany.about } : null,
+    tooMany: tooMany ? { phase: tooMany.phase, about: tooMany.about, exact: tooMany.exact } : null,
     phases,
     extra,
     ticks,
@@ -237,7 +240,7 @@ export function useCanLines(page: CanLinesPage): CanLinesState {
 }
 
 const CAN_INFO =
-  "Is an extra peak, one the refinement does not capture, a line of the vanadium or aluminium can? With this on, the V and Al can lines join the phase ticks (each tick's solid part is the line's strength per volume of metal, so V's are drawn as weak as they are), and an extra peak that lines up with a can line is labelled on the difference curve. Validation lists them. Nothing is fitted or excluded. Each metal's lines are drawn with its own thermal motion at the data file's stated temperature, else 293 K: the Debye–Waller B of Peng, Ren, Dudarev & Whelan, Acta Cryst. A52 (1996) 456, Table 1 (at 293 K, Al 0.7806 Å², U 0.0099 Å²; V 0.5718 Å², U 0.0072 Å²; at 10 K, Al 0.2705 Å², V 0.1612 Å²), and the width of the instrument's resolution alone (a well-crystallised can is sharper than the sample).";
+  "Is an extra peak, one the refinement does not capture, a line of the vanadium or aluminium can? With this on, the V and Al can lines join the phase ticks (each tick's solid part is the line's strength per volume of metal, so V's are drawn as weak as they are), and an extra peak that lines up with a can line is labelled on the difference curve. Validation lists them. Nothing is fitted or excluded. Each metal's lines are drawn with its own thermal motion at the data file's stated temperature, else 293 K: the Debye model, B = (6h²/(m·k_B·Θ))·(φ(Θ/T)·T/Θ + ¼), with each metal's Debye–Waller temperature fitted to Table 1 of Peng, Ren, Dudarev & Whelan, Acta Cryst. A52 (1996) 456 (Al Θ = 406.9 K: U = 0.0100 Å² at 293 K; V Θ = 344.3 K: U = 0.0073 Å²). The widths are the instrument file's resolution, or, with no file, the page's own profile: an upper bound (a well-crystallised can is sharper than the sample).";
 
 /** The toolbar toggle, beside the plot's phase ticks. Neutron data only. */
 export function CanLinesToggle({ can }: { can: CanLinesState }): JSX.Element | null {

@@ -20,7 +20,7 @@ import { newSession } from "@/app/powderSession";
 import { exampleStructure } from "@/examples/mn3ga";
 import { pageFitDiagnosis } from "@/app/powderJudgment";
 import { pageExtraPeaks, useCanLines, type CanLinesPage, type CanLinesState } from "@/app/ui/CanLines";
-import { CAN_PHASES, canLineContext, canLines, expansionScale, matchExtraPeaks, type CanPhaseLines } from "@/core/diagnostics/canLines";
+import { AL_DEBYE, debyeB, CAN_PHASES, canLineContext, canLines, expansionScale, matchExtraPeaks, type CanPhaseLines } from "@/core/diagnostics/canLines";
 import { unexplainedExcess } from "@/core/diagnostics/backgroundTerms";
 import { parseProject } from "@/core/project/io";
 import { statedTemperature } from "@/parsers/statedTemperature";
@@ -159,9 +159,9 @@ describe("pull request 194, review round 1", () => {
     const ds = al.lines.map((l) => l.d.toFixed(9));
     expect(new Set(ds).size).toBe(ds.length);
     // Its intensity is the two reflections' together: 1.0953 × Al 1 1 1's at the round-1 U of 0.006 Å² (Claude's figure), and since
-    // round 2 at Al's own B at 293 K (0.7806 Å²), which lowers it by exp(−2ΔB(s² − s₁₁₁²)), s = 1/2d.
+    // the owner's new modelling at Al's own B at 293 K (the fitted Debye model, 0.7933 Å²), which lowers it by exp(−2ΔB(s² − s₁₁₁²)), s = 1/2d.
     const top = al.lines.find((l) => l.hkl === "1 1 1")!;
-    const dB = 0.7806 - 8 * Math.PI ** 2 * 0.006;
+    const dB = debyeB(AL_DEBYE, 293) - 8 * Math.PI ** 2 * 0.006;
     const expected = 1.0953 * Math.exp(-2 * dB * (1 / (4 * at[0]!.d ** 2) - 1 / (4 * top.d ** 2)));
     expect(at[0]!.intensity / top.intensity).toBeCloseTo(expected, 3);
   });

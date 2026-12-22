@@ -14,7 +14,7 @@ import type { ParameterBinding, RefinementParameter } from "@/core/refinement/ty
 import { exampleStructure } from "@/examples/mn3ga";
 import { buildPowderSpec } from "@/app/powderSpec";
 import { instrumentResolution, widthSourceText } from "@/app/ui/CanLines";
-import { AL_DEBYE_WALLER, CanLinesTooManyError, MAX_CAN_REFLECTIONS, V_DEBYE_WALLER, canLineContext, canLines, debyeWallerB, type CanLine } from "@/core/diagnostics/canLines";
+import { AL_DEBYE, AL_DEBYE_WALLER, CanLinesTooManyError, MAX_CAN_LINES, V_DEBYE, V_DEBYE_WALLER, canLineContext, canLines, debyeB, debyeWallerB, type CanLine, type DebyeModel, type DebyeWallerTable } from "@/core/diagnostics/canLines";
 import { tooManyText } from "@/app/ui/CanLines";
 
 const structure = exampleStructure();
@@ -84,16 +84,16 @@ describe("pull request 194, review round 2, item 6: can-line widths from the ins
     for (const l of lines) expect(l.fwhm / widthAt(l.d, 40), `${l.phase} ${l.hkl}`).toBeCloseTo(1, 4);
   });
 
-  it("time of flight, without one, the page's σ₁ folded into its microstrain: the microstrain kept, and the card says why", () => {
+  it("time of flight, without one: the page's profile as it is, its microstrain (σ₁ folded in) kept, an upper bound (the owner's decision)", () => {
     const p = times(page(tofPattern, tofFile, {}), "mustrainIso", 2);
     const mu = p.parameters.find((q) => q.kind === "mustrainIso")!.value;
     expect(p.parameters.some((q) => q.id === "tof_sig1")).toBe(false);
     const ctx = canLineContext({ ...p, resolution: null })!;
-    expect(ctx.widthSource).toBe("page profile, microstrain kept");
+    expect(ctx.widthSource).toBe("page profile");
     for (const l of allLines(ctx).filter((_, i) => i % 3 === 0)) expect(l.fwhm / widthAt(l.d, 0, mu * 1e-6), `${l.phase} ${l.hkl}`).toBeCloseTo(1, 4);
   });
 
-  it("time of flight, without one, a page whose file profile gives σ₁ its own row: the sample's Gaussian microstrain left out", () => {
+  it("time of flight, without one, a page whose file profile gives σ₁ its own row: the sample's Gaussian microstrain kept too (the owner's decision: an upper bound)", () => {
     const program: InstrumentParameters = { ...tofFile, profileProgram: "gsas", gamX: 0, gamY: 0, gamZ: 0 } as InstrumentParameters;
     const base = page(tofPattern, program, {});
     const sample = base.parameters.find((q) => q.kind === "tofSampleGauss");
@@ -101,52 +101,78 @@ describe("pull request 194, review round 2, item 6: can-line widths from the ins
     const p = { ...base, parameters: base.parameters.map((q) => (q.kind === "tofSampleGauss" ? { ...q, value: 3000 } : q)) };
     const ctx = canLineContext({ ...p, resolution: null })!;
     expect(ctx.widthSource).toBe("page profile");
+    // The page's model as it is: the can lines are drawn with the sample's own widths.
+    expect(ctx.canApplied).toBe(ctx.applied);
     const lines = allLines(ctx).filter((_, i) => i % 3 === 0);
-    for (const l of lines) expect(l.fwhm / widthAt(l.d, 40), `${l.phase} ${l.hkl}`).toBeCloseTo(1, 4);
-    // The sample's own lines keep its microstrain: wider.
-    expect(widthAt(lines[0]!.d, 40, 3000e-6)).toBeGreaterThan(lines[0]!.fwhm * 1.05);
+    // With the file's resolution the same page's lines are the instrument's alone: narrower.
+    const sharp = allLines(canLineContext({ ...p, resolution: (a) => instrumentResolution(tofPattern, program, a) })!).filter((_, i) => i % 3 === 0);
+    for (const l of sharp) expect(l.fwhm / widthAt(l.d, 40), `${l.phase} ${l.hkl}`).toBeCloseTo(1, 4);
+    for (const l of lines) {
+      const same = sharp.find((x) => x.phase === l.phase && x.hkl === l.hkl);
+      if (same) expect(l.fwhm, `${l.phase} ${l.hkl}`).toBeGreaterThan(same.fwhm);
+    }
   });
 
   it("the card says which", () => {
     expect(widthSourceText("instrument file")).toMatch(/^Can-line widths: the instrument file's resolution/);
-    expect(widthSourceText("page profile")).toMatch(/sample's size and microstrain terms left out \(no instrument file is loaded\)/);
-    expect(widthSourceText("page profile, microstrain kept")).toMatch(/isotropic microstrain is kept: on this page it also carries the instrument's σ₁ term/);
+    expect(widthSourceText("page profile")).toBe("Can-line widths: the page's profile, the sample's broadening included (no instrument file is loaded: in constant wavelength its Lorentzian X and Y; in time of flight its microstrain, which there also holds the instrument's σ₁ term), so an upper bound: a well-crystallised can is sharper than the sample.");
+    expect(widthSourceText("instrument file, no Lorentzian")).toMatch(/its U, V and W \(the file gives no Lorentzian X, Y the page reads\)/);
   });
 });
 
-describe("pull request 194, review round 2, item 7: each metal's thermal motion at the card's temperature", () => {
-  it("B against the source's Table 1 (Peng, Ren, Dudarev & Whelan 1996) at 10 K and 293 K; Al's U at room temperature near 0.0099 Å²", () => {
-    expect(debyeWallerB(AL_DEBYE_WALLER, 293)).toBe(0.7806);
-    expect(debyeWallerB(AL_DEBYE_WALLER, 10)).toBe(0.2705);
-    expect(debyeWallerB(V_DEBYE_WALLER, 293)).toBe(0.5718);
-    expect(debyeWallerB(V_DEBYE_WALLER, 10)).toBe(0.1612);
-    // Between rows, linear: 4.2 K between 4 K (0.2698) and 5 K (0.2699).
-    expect(debyeWallerB(AL_DEBYE_WALLER, 4.2)).toBeCloseTo(0.26982, 10);
-    const uAl = debyeWallerB(AL_DEBYE_WALLER, 293) / (8 * Math.PI ** 2);
-    expect(uAl).toBeGreaterThan(0.009);
-    expect(uAl).toBeLessThan(0.010);
+describe("pull request 194, the owner's new modelling, item 4: B from the Debye model fitted to Peng et al.'s table", () => {
+  const sse = (m: DebyeModel, t: DebyeWallerTable): number => t.points.reduce((a, [T, b]) => a + (debyeB(m, T) - b) ** 2, 0);
+
+  it("each metal's Debye–Waller temperature is the least-squares fit to every row: Al 406.876 K, V 344.333 K", () => {
+    for (const [m, t] of [[AL_DEBYE, AL_DEBYE_WALLER], [V_DEBYE, V_DEBYE_WALLER]] as const) {
+      const at = sse(m, t);
+      for (const d of [-0.01, 0.01]) expect(sse({ ...m, theta: m.theta + d }, t), `${m.theta} ${d}`).toBeGreaterThan(at);
+    }
   });
 
-  it("the lines' intensities follow exp(−2B·s²) between 10 K and 293 K, s = 1/2d, each metal its own B", () => {
+  it("U at 293 K: Al 0.01005 Å², V 0.00733 Å²; the table's own 0.7806 and 0.5718 Å² within 2 % (1.6 %, 1.2 %)", () => {
+    expect(debyeB(AL_DEBYE, 293) / (8 * Math.PI ** 2)).toBeCloseTo(0.01005, 5);
+    expect(debyeB(V_DEBYE, 293) / (8 * Math.PI ** 2)).toBeCloseTo(0.00733, 5);
+    expect(Math.abs(debyeB(AL_DEBYE, 293) / debyeWallerB(AL_DEBYE_WALLER, 293) - 1)).toBeLessThan(0.02);
+    expect(Math.abs(debyeB(V_DEBYE, 293) / debyeWallerB(V_DEBYE_WALLER, 293) - 1)).toBeLessThan(0.02);
+    // The Debye model's high-temperature form, worked out apart: B = 6h²T/(m·k_B·Θ²)·(1 + Θ²/(36T²) − …).
+    const classical = (m: DebyeModel, T: number): number => (6 * 6.62607015e-34 ** 2 * T) / (m.mass * 1.6605390666e-27 * 1.380649e-23 * m.theta ** 2) * 1e20;
+    for (const m of [AL_DEBYE, V_DEBYE]) expect(debyeB(m, 3000) / (classical(m, 3000) * (1 + m.theta ** 2 / (36 * 3000 ** 2)))).toBeCloseTo(1, 6);
+  });
+
+  it("continuous and rising in T, every 0.5 K from 0 to 1000 K, both metals", () => {
+    for (const m of [AL_DEBYE, V_DEBYE]) {
+      let prev = debyeB(m, 0);
+      for (let T = 0.5; T <= 1000; T += 0.5) {
+        const b = debyeB(m, T);
+        expect(b, `${m.theta} at ${T} K`).toBeGreaterThanOrEqual(prev);
+        expect(b - prev).toBeLessThan(0.002);
+        prev = b;
+      }
+    }
+  });
+
+  it("the lines' intensities follow exp(−2ΔB·s²) between any two temperatures, and across 90 → 100 K no high-angle line grows on warming", () => {
     const cw: PowderPattern = { id: "cw", name: "cw", xUnit: "twoTheta", radiation: { kind: "neutron", wavelength: 1.5 }, wavelength: 1.5, points: Array.from({ length: 7001 }, (_, i) => ({ x: 10 + i * 0.02, yObs: 1, sigma: 1 })) };
     const p = page(cw, { kind: "constantWavelength", wavelength: 1.5, zero: 0, u: 400, v: -300, w: 200, x: 0, y: 0 }, {});
     const at = (T: number) => canLines(canLineContext({ ...p, temperature: T })!);
-    const [cold, warm] = [at(10), at(293)];
-    for (const [metal, table] of [["Al", AL_DEBYE_WALLER], ["V", V_DEBYE_WALLER]] as const) {
-      const dB = debyeWallerB(table, 293) - debyeWallerB(table, 10);
-      const c = cold.find((x) => x.can.phase === metal)!.lines;
-      const w = warm.find((x) => x.can.phase === metal)!.lines;
-      const first = c[0]!;
-      for (const line of c.slice(1)) {
-        const hot = w.find((x) => x.hkl === line.hkl)!;
-        const measured = (hot.intensity / w[0]!.intensity) / (line.intensity / first.intensity);
-        const expected = Math.exp(-2 * dB * (1 / (4 * line.d ** 2) - 1 / (4 * first.d ** 2)));
-        expect(measured, `${metal} ${line.hkl}`).toBeCloseTo(expected, 10);
+    for (const [T1, T2] of [[10, 293], [90, 100], [77, 80]] as const) {
+      const [a, b] = [at(T1), at(T2)];
+      for (const [metal, model] of [["Al", AL_DEBYE], ["V", V_DEBYE]] as const) {
+        const dB = debyeB(model, T2) - debyeB(model, T1);
+        expect(dB, `${metal} ${T1} → ${T2}`).toBeGreaterThan(0);
+        const c = a.find((x) => x.can.phase === metal)!.lines;
+        const w = b.find((x) => x.can.phase === metal)!.lines;
+        for (const line of c.slice(1)) {
+          const hot = w.find((x) => x.hkl === line.hkl)!;
+          const measured = (hot.intensity / w[0]!.intensity) / (line.intensity / c[0]!.intensity);
+          expect(measured, `${metal} ${line.hkl} ${T1} → ${T2}`).toBeCloseTo(Math.exp(-2 * dB * (1 / (4 * line.d ** 2) - 1 / (4 * c[0]!.d ** 2))), 10);
+          expect(measured).toBeLessThanOrEqual(1 + 1e-12);
+        }
       }
     }
     // No temperature stated: 293 K.
-    const unstated = canLines(canLineContext({ ...p })!);
-    expect(unstated.map((x) => x.lines.map((l) => l.intensity))).toEqual(warm.map((x) => x.lines.map((l) => l.intensity)));
+    expect(canLines(canLineContext({ ...p })!).map((x) => x.lines.map((l) => l.intensity))).toEqual(at(293).map((x) => x.lines.map((l) => l.intensity)));
   });
 });
 
@@ -162,8 +188,8 @@ describe("pull request 194, review round 2, item 1: no lock short of the limit",
       try { canLines(ctx); } catch (e) { if (e instanceof CanLinesTooManyError) stopped = e; else throw e; }
       expect(performance.now() - t0).toBeLessThan(100);
       expect(stopped).not.toBeNull();
-      expect(stopped!.about).toBeGreaterThan(MAX_CAN_REFLECTIONS);
-      expect(tooManyText(stopped!)).toMatch(/^The (V|Al) can has about \d+ reflections in this range, more than the 1000 the card draws: none are drawn or matched\. Narrow the fit window to read them\.$/);
+      expect(stopped!.exact).toBe(false);
+      expect(tooManyText(stopped!)).toMatch(/^The (V|Al) can has about \d+ reflections in this range, too many for the card to list \(it lists up to 10000\): none are drawn or matched\. Narrow the fit window to read them\.$/);
     });
   }
 
@@ -176,6 +202,29 @@ describe("pull request 194, review round 2, item 1: no lock short of the limit",
     expect(lines.length).toBeGreaterThan(20);
     // From the window's end on, with the lines whose tails reach into it (as the page's own range takes them).
     expect(Math.min(...lines.map((l) => l.d))).toBeGreaterThan(0.25);
+  });
+});
+
+describe("pull request 194, the owner's new modelling, item 5: the lines counted over [dMin, dMax]", () => {
+  const inst: InstrumentParameters = { kind: "tof", difC: 20000, difA: 0, difB: 0, zero: 0, alpha: 0.5, beta0: 0.03, beta1: 0.004, betaQ: 0, sig0: 0, sig1: 40, sig2: 0, sigQ: 0 };
+  const tofBetween = (dLow: number, dHigh: number): PowderPattern => ({ id: "t", name: "t", xUnit: "tof", radiation: { kind: "neutron-tof" }, points: (() => { const pts = []; for (let x = 20000 * dLow; x <= 20000 * dHigh; x *= 1.00005) pts.push({ x, yObs: 1, sigma: 1 }); return pts; })() });
+
+  it("a narrow range at small d (0.100 to 0.101 Å): its few lines are drawn, not refused", () => {
+    const lines = canLines(canLineContext({ ...page(tofBetween(0.1, 0.101), inst, {}), resolution: null })!);
+    const n = lines.flatMap((x) => [...x.lines]).length;
+    expect(n).toBeGreaterThan(20);
+    expect(n).toBeLessThan(MAX_CAN_LINES);
+  });
+
+  it("near the limit the lines are counted exactly, and the card says the count: Al from 0.07 Å (V's 0.105 Å reads its lines)", () => {
+    expect(() => canLines(canLineContext({ ...page(tofBetween(0.105, 3), inst, {}), resolution: null })!)).not.toThrow();
+    const ctx = canLineContext({ ...page(tofBetween(0.07, 3), inst, {}), resolution: null })!;
+    let stopped: CanLinesTooManyError | null = null;
+    try { canLines(ctx); } catch (e) { if (e instanceof CanLinesTooManyError) stopped = e; else throw e; }
+    expect(stopped).not.toBeNull();
+    expect(stopped!.exact).toBe(true);
+    expect(stopped!.about).toBeGreaterThan(MAX_CAN_LINES);
+    expect(tooManyText(stopped!)).toMatch(/^The (V|Al) can has \d+ lines in this range, more than the 1000 the card draws/);
   });
 });
 

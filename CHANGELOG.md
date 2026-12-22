@@ -21,14 +21,14 @@ release fixes bugs.
     under are behind one collapsed line.
   - The toggle and the scales are saved with the project (an optional
     `canLines` field; older projects open with the defaults).
-  - Each can line is as sharp as the instrument's resolution alone (an
-    instrument file's own terms, else the page's profile without the sample's
-    size and microstrain), and drawn with its metal's own thermal motion at
-    the stated temperature, else 293 K (Peng, Ren, Dudarev & Whelan 1996:
-    at 293 K Al U = 0.0099 Å², V 0.0072 Å²). The card says which widths it
-    used.
-  - A range with more can lines than the card draws (over 1000 reflections of
-    one can) is said so at once, and the fit window narrows it.
+  - Each can line is as sharp as the instrument file's resolution, without the
+    sample's broadening; with no file, the page's profile, an upper bound. The
+    card says which. Each metal's thermal motion is its own at the stated
+    temperature, else 293 K: a Debye model fitted to Peng, Ren, Dudarev &
+    Whelan (1996), Al Θ = 406.9 K (U = 0.0100 Å² at 293 K), V Θ = 344.3 K
+    (U = 0.0073 Å²).
+  - A range with more than 1000 lines of one can is said so, with the count,
+    and the fit window narrows it.
   - Nothing is fitted or excluded; nothing reaches the Copilot
     ([report](docs/reports/2026-11-26-can-lines.md)).
 - **A warning when a refinement cycle moves an atom far.** After each accepted cycle the largest displacement of any atom is read (Cartesian, lattice translations removed, in the cell after the cycle; positions, mode amplitudes and riding groups all count). A cycle over 0.5 Å puts one line on the page's Result, in the Agent's refine output, in assess_refinement and in the reports: the atom, its displacement, the cycle. No step, status or number of a fit changes (THY-128).

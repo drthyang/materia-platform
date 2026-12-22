@@ -593,7 +593,7 @@ export function PowderWorkbench({
     curves, d: curvesD ?? null, axis: axisCtx, observationCount: observationsIn(curves, fitRangeActive ? fitRange : null, session),
     restraints: restraintReq.restraints ?? NO_RESTRAINTS, zeroAdp,
     settings: { backgroundTerms: session.backgroundTerms, backgroundType: session.powderProfile.backgroundType ?? "chebyshev" },
-  }), [structure, session.extraPhases, refinedPhases, pattern, powderParams, pBindings, session.powderProfile, session.magnetic, powderResult, fitRangeActive, fitRange, curves, curvesD, axisCtx, restraintReq, zeroAdp, session.backgroundTerms]);
+  }), [structure, session, refinedPhases, pattern, powderParams, pBindings, powderResult, fitRangeActive, fitRange, curves, curvesD, axisCtx, restraintReq, zeroAdp]);
   const can = useCanLines({
     structure, extraPhases: session.extraPhases, pattern, parameters: powderParams, bindings: pBindings, profile: session.powderProfile,
     judged: canJudged, rawText: session.rawData?.text, displayUnit: effectiveUnit, axis: axisCtx, wanted: plotMode === "validation",

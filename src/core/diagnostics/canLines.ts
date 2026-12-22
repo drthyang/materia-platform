@@ -25,8 +25,8 @@
  *
  * Intensities: the can phase's |F|² with the neutron coherent scattering
  * lengths (Al 3.449 fm, V −0.3824 fm) and each metal's own Debye–Waller B at
- * the data file's stated temperature, else 293 K (the owner's decision,
- * 2026-12-22; Peng et al. 1996, AL_DEBYE_WALLER), its multiplicity, and the page's
+ * the data file's stated temperature, else 293 K (the owner's decisions,
+ * 2026-12-22: the Debye model fitted to Peng et al. 1996, AL_DEBYE), its multiplicity, and the page's
  * Lorentz factor and intensity corrections (placePeaks). Relative within each
  * can phase; across phases, per unit volume of metal (÷ V_cell²), which is
  * what an equal volume of can wall gives. The absolute scale relative to the
@@ -68,9 +68,59 @@ export interface CanPhase {
   /** Short label on the plot and in the tables. */
   readonly label: string;
   readonly expansion?: ExpansionTable;
-  /** The metal's Debye–Waller B against temperature: its thermal motion at the temperature the card uses. */
+  /** The metal's Debye–Waller B against temperature, as its source tabulates it (the Debye model below is fitted to it). */
   readonly debyeWaller?: DebyeWallerTable;
+  /** The metal's thermal motion at the temperature the card uses: the Debye model with a Debye–Waller temperature fitted to the table. */
+  readonly debye?: DebyeModel;
 }
+
+/** A Debye model of one element's thermal motion: its atomic mass and its Debye–Waller temperature. */
+export interface DebyeModel {
+  /** Atomic mass (u). */
+  readonly mass: number;
+  /** The Debye–Waller temperature Θ (K), fitted to `debyeWaller` (least squares in B over every row). */
+  readonly theta: number;
+}
+
+const PLANCK = 6.62607015e-34;
+const BOLTZMANN = 1.380649e-23;
+const ATOMIC_MASS = 1.6605390666e-27;
+
+/** The Debye function of the Debye–Waller factor, φ(x) = (1/x)·∫₀ˣ t/(eᵗ − 1) dt, by Simpson's rule (2000 intervals). */
+export function debyePhi(x: number): number {
+  if (!(x > 0)) return 1;
+  const n = 2000;
+  const h = x / n;
+  let sum = 0;
+  for (let i = 0; i <= n; i++) {
+    const t = i * h;
+    const f = t === 0 ? 1 : t / Math.expm1(t);
+    sum += f * (i === 0 || i === n ? 1 : i % 2 === 1 ? 4 : 2);
+  }
+  return (sum * h) / 3 / x;
+}
+
+/**
+ * B (Å²) of an element in the Debye model at T (K), the model Peng, Ren,
+ * Dudarev & Whelan (1996) fit their tables with: B = (6h²/(m·k_B·Θ))·(φ(x)/x
+ * + ¼), x = Θ/T (Willis & Pryor, Thermal Vibrations in Crystallography, 1975).
+ * Continuous and rising in T; at T → 0 the zero-point motion, 6h²/(4m·k_B·Θ).
+ */
+export function debyeB(model: DebyeModel, T: number): number {
+  const scale = (6 * PLANCK * PLANCK) / (model.mass * ATOMIC_MASS * BOLTZMANN * model.theta);
+  if (!(T > 0)) return scale * 0.25 * 1e20;
+  const x = model.theta / T;
+  return scale * (debyePhi(x) / x + 0.25) * 1e20;
+}
+
+/**
+ * Al and V: their atomic masses and the Debye–Waller temperatures fitted to
+ * every row of Peng et al.'s Table 1 (least squares in B): Al 406.876 K
+ * (U = 0.01005 Å² at 293 K), V 344.333 K (U = 0.00733 Å²). Each row's
+ * departure from the fit is in docs/reports/2026-11-26-can-lines.md.
+ */
+export const AL_DEBYE: DebyeModel = { mass: 26.9815384, theta: 406.876 };
+export const V_DEBYE: DebyeModel = { mass: 50.9415, theta: 344.333 };
 
 /** A Debye–Waller B (Å²) against temperature (K), as a source tabulates it. */
 export interface DebyeWallerTable {
@@ -87,8 +137,9 @@ const PENG_1996 = "Peng, Ren, Dudarev & Whelan, Acta Cryst. A52 (1996) 456, supp
  * phonon density of states). The table's higher rows are B ∝ T (Al from
  * 100 K, V from 80 K: 0.0266 and 0.0195 Å² per 10 K), and the printed values
  * drop where they begin (Al 0.3374 at 90 K to 0.2666 at 100 K; V 0.2277 at
- * 77 K to 0.1563 at 80 K): kept as printed. At 293 K, Al 0.7806 Å²
- * (U = B/8π² = 0.00989 Å²), V 0.5718 Å² (U = 0.00724 Å²).
+ * 77 K to 0.1563 at 80 K). The card does not read the table: the Debye model
+ * fitted to it (AL_DEBYE, V_DEBYE, the owner's decision of 2026-12-22) is
+ * continuous and monotone. At 293 K the table gives Al 0.7806 Å², V 0.5718 Å².
  */
 export const AL_DEBYE_WALLER: DebyeWallerTable = {
   source: PENG_1996,
@@ -191,8 +242,8 @@ export { CAN_SCALE_RANGE, canScaleAccepted } from "@/core/diagnostics/canScale";
 
 /** The cans shown, in this order. A further can is one more entry (its phase in the known-phase library). */
 export const CAN_PHASES: readonly CanPhase[] = [
-  { phase: "V", label: "V can", expansion: V_EXPANSION, debyeWaller: V_DEBYE_WALLER },
-  { phase: "Al", label: "Al can", expansion: AL_EXPANSION, debyeWaller: AL_DEBYE_WALLER },
+  { phase: "V", label: "V can", expansion: V_EXPANSION, debyeWaller: V_DEBYE_WALLER, debye: V_DEBYE },
+  { phase: "Al", label: "Al can", expansion: AL_EXPANSION, debyeWaller: AL_DEBYE_WALLER, debye: AL_DEBYE },
 ];
 
 /**
@@ -272,44 +323,43 @@ export interface CanLineContext {
 }
 
 /**
- * Where the can lines' widths come from: the instrument file's resolution; the
- * page's profile without the sample's size and microstrain; or, on a TOF page
- * whose isotropic microstrain also carries the instrument's σ₁ (the two have
- * one form, and the page holds no σ₁ of its own), that profile with the
- * microstrain kept.
+ * Where the can lines' widths come from: the instrument file's resolution
+ * (with its Lorentzian, or its U, V, W alone where the file gives none, as a
+ * constant-wavelength `.irf` read before task 045); or, with no file, the
+ * page's profile as it is, the sample's broadening included (the owner's
+ * decision, 2026-12-22): an upper bound on the can's width.
  */
-export type WidthSource = "instrument file" | "page profile" | "page profile, microstrain kept";
+export type WidthSource = "instrument file" | "instrument file, no Lorentzian" | "page profile";
 
 /** The instrument's resolution terms, as an instrument file gives them (the page's model built from the file's own values). */
 export type ResolutionWidths = Pick<AppliedModel, "peakWidth" | "caglioti" | "lorentzian" | "axial" | "tofProfile" | "tofFile">;
 
 /**
- * A model's peak widths from the instrument's resolution alone: the sample's
- * own size and microstrain terms left out (the isotropic microstrain, the
- * Stephens and uniaxial terms, a TOF file's sample terms), and, given, the
- * instrument file's resolution terms in place of the model's profile. GSAS-II's
+ * The model the can lines are drawn with. With an instrument file's resolution
+ * (the owner's decision, 2026-12-22): its terms in place of the page's profile,
+ * the sample's own size and microstrain left out (the isotropic microstrain,
+ * the Stephens and uniaxial terms, a TOF file's sample terms); GSAS-II's
  * Caglioti U, V, W, its Lorentzian X, Y and the FCJ asymmetry are instrument
  * terms (an `.instprm` holds them), as are the TOF α, β, σ and γ terms.
+ * Without a file the page's model as it is: its widths hold the sample's
+ * broadening (the CW Lorentzian X, Y; on time of flight the microstrain, which
+ * there also holds the instrument's σ₁), so they are an upper bound.
  */
 export function resolutionOnly(applied: AppliedModel, file?: ResolutionWidths | null): { readonly applied: AppliedModel; readonly source: WidthSource } {
-  const { stephensStrain: _s, uniaxialSize: _u, uniaxialStrain: _v, mustrainIso, caglioti, lorentzian, axial, tofProfile, tofFile, ...rest } = applied;
-  // A TOF page without a file whose σ₁ is 0 and whose isotropic microstrain is set: the microstrain is the only ∝d Gaussian width,
-  // the instrument's σ₁ in it (app/powderSpec.ts seeds it from the instrument's resolution and emits no σ₁ beside it). Kept.
-  const kept = !file && !tofFile && tofProfile !== undefined && tofProfile.sig1 === 0 && mustrainIso !== undefined && mustrainIso !== 0;
-  const widths: ResolutionWidths = file ?? { peakWidth: applied.peakWidth, ...(caglioti ? { caglioti } : {}), ...(lorentzian ? { lorentzian } : {}), ...(axial ? { axial } : {}), ...(tofProfile ? { tofProfile } : {}), ...(tofFile ? { tofFile } : {}) };
-  const instrumentFile = widths.tofFile ? (({ sampleSize: _size, ...f }) => ({ ...f, sampleGauss: 0, sampleLorentz: 0 }))(widths.tofFile) : undefined;
+  if (!file) return { applied, source: "page profile" };
+  const { stephensStrain: _s, uniaxialSize: _u, uniaxialStrain: _v, mustrainIso: _m, caglioti: _c, lorentzian: _l, axial: _a, tofProfile: _p, tofFile: _f, ...rest } = applied;
+  const instrumentFile = file.tofFile ? (({ sampleSize: _size, ...f }) => ({ ...f, sampleGauss: 0, sampleLorentz: 0 }))(file.tofFile) : undefined;
   return {
     applied: {
       ...rest,
-      peakWidth: widths.peakWidth,
-      ...(widths.caglioti ? { caglioti: widths.caglioti } : {}),
-      ...(widths.lorentzian ? { lorentzian: widths.lorentzian } : {}),
-      ...(widths.axial ? { axial: widths.axial } : {}),
-      ...(widths.tofProfile ? { tofProfile: widths.tofProfile } : {}),
+      peakWidth: file.peakWidth,
+      ...(file.caglioti ? { caglioti: file.caglioti } : {}),
+      ...(file.lorentzian ? { lorentzian: file.lorentzian } : {}),
+      ...(file.axial ? { axial: file.axial } : {}),
+      ...(file.tofProfile ? { tofProfile: file.tofProfile } : {}),
       ...(instrumentFile ? { tofFile: instrumentFile } : {}),
-      ...(kept ? { mustrainIso } : {}),
     },
-    source: file ? "instrument file" : kept ? "page profile, microstrain kept" : "page profile",
+    source: file.caglioti && !file.lorentzian ? "instrument file, no Lorentzian" : "instrument file",
   };
 }
 
@@ -488,12 +538,14 @@ export function canLines(page: CanLineContext, scales: Readonly<Record<string, n
   if (!(dMax > dMin)) return [];
   // Before any list is made: a can whose lines in the range are past what the page draws stops here (a list of 10⁵ reflections took
   // seconds, on every recompute).
+  // Where the reflections alone are too many to list in time (the estimate from the cell, over [dMin, dMax]) it stops at once;
+  // otherwise the lines are counted exactly below.
   for (const can of cans) {
     const model = structureOf(can.phase);
     const s = scales[can.phase] ?? 1;
     if (!model || !(s > 0)) continue;
-    const about = estimatedReflections(model, dMin / s);
-    if (about > MAX_CAN_REFLECTIONS) throw new CanLinesTooManyError(can.phase, about);
+    const about = estimatedReflections(model, dMin / s, dMax / s);
+    if (about > MAX_LISTED_REFLECTIONS) throw new CanLinesTooManyError(can.phase, about, false);
   }
   const raw: { can: CanPhase; scale: number; lines: Omit<CanLine, "intensity" | "relative" | "height">[]; I: number[]; volume2: number }[] = [];
   for (const can of cans) {
@@ -502,6 +554,10 @@ export function canLines(page: CanLineContext, scales: Readonly<Record<string, n
     const s = scales[can.phase] ?? 1;
     if (!(s > 0)) continue;
     const reflections = generateReflections(model.cell, model.spaceGroup, dMin / s, dMax / s).map((r) => ({ ...r, d: r.d * s }));
+    // The lines the card would draw, counted exactly (reflections at one d are one line), before any is profiled.
+    const ds = reflections.map((r) => r.d).sort((a, b) => b - a);
+    const lineCount = ds.filter((d, i) => i === 0 || Math.abs(ds[i - 1]! - d) > 1e-9 * d).length;
+    if (lineCount > MAX_CAN_LINES) throw new CanLinesTooManyError(can.phase, lineCount, true);
     const intensities = powderPeakIntensities(thermal(model, can, ctx.temperature), ctx.pattern.radiation, reflections, 1, undefined, ctx.applyLorentz);
     const lines: Omit<CanLine, "intensity" | "relative" | "height">[] = [];
     const I: number[] = [];
@@ -547,20 +603,30 @@ export function canLines(page: CanLineContext, scales: Readonly<Record<string, n
   });
 }
 
-/** A can's model with its own thermal motion at T (its Debye–Waller table), or the library's U where it has none. */
+/** A can's model with its own thermal motion at T (the Debye model fitted to its table), or the library's U where it has none. */
 function thermal(model: StructureModel, can: CanPhase, T: number | undefined): StructureModel {
-  if (!can.debyeWaller) return model;
-  const bIso = debyeWallerB(can.debyeWaller, T ?? ROOM_TEMPERATURE);
+  if (!can.debye) return model;
+  const bIso = debyeB(can.debye, T ?? ROOM_TEMPERATURE);
   return { ...model, sites: model.sites.map((site) => ({ ...site, adp: { kind: "isotropic" as const, bIso } })) };
 }
 
-/** The most reflections of one can the card reads: past it the page could not draw them (and their list alone takes seconds). */
-export const MAX_CAN_REFLECTIONS = 1000;
+/** The most lines of one can the card draws: past it the page could not draw them (and their list alone takes seconds). */
+export const MAX_CAN_LINES = 1000;
+/**
+ * The most reflections of one can, by the estimate, the card lists to count
+ * its lines (about half a second; a list of 10⁵ took seconds). A cubic
+ * metal's lines are far fewer than its reflections (Al from 0.075 Å: 974
+ * lines, 4008 reflections), so the lines are counted, not estimated.
+ */
+export const MAX_LISTED_REFLECTIONS = 10000;
 
-/** A can's lines in the range are past what the page draws. */
+/**
+ * A can's lines in the range are past what the page draws: `exact`, `about`
+ * lines counted; else `about` reflections by the estimate, too many to list.
+ */
 export class CanLinesTooManyError extends Error {
-  constructor(readonly phase: string, readonly about: number) {
-    super(`${phase}: about ${Math.round(about)} reflections in the range, more than the ${MAX_CAN_REFLECTIONS} the card reads`);
+  constructor(readonly phase: string, readonly about: number, readonly exact: boolean) {
+    super(exact ? `${phase}: ${about} lines in the range, more than the ${MAX_CAN_LINES} the card draws` : `${phase}: about ${Math.round(about)} reflections in the range, too many to list`);
   }
 }
 
@@ -574,16 +640,17 @@ export function canDRange(ctx: CanLineContext): { readonly dMin: number; readonl
 }
 
 /**
- * About how many reflections a structure has with d ≥ dMin: the reciprocal
- * lattice points in the sphere of radius 1/dMin, (4π/3)·V/dMin³, over the
- * centring's lattice points and the Laue class's order. Within about 10 %
- * for a cubic can (Al at 0.0384 Å: 25,500 against 27,833 listed).
+ * About how many reflections a structure has with dMin ≤ d ≤ dMax: the
+ * reciprocal lattice points in the shell between the spheres of radius 1/dMax
+ * and 1/dMin, (4π/3)·V·(1/dMin³ − 1/dMax³), over the centring's lattice points
+ * and the Laue class's order. It runs low by up to about 20 % near 1000 (the
+ * special reflections), so it only stops a count far past the limit.
  */
-export function estimatedReflections(model: StructureModel, dMin: number): number {
+export function estimatedReflections(model: StructureModel, dMin: number, dMax = Infinity): number {
   const ops = model.spaceGroup.operations;
   const centring = centringTranslations(ops).length + 1;
   const laue = laueRotations(ops).length;
-  return ((4 * Math.PI) / 3) * cellVolume(model.cell) / (dMin ** 3 * centring * laue);
+  return ((4 * Math.PI) / 3) * cellVolume(model.cell) * (dMin ** -3 - dMax ** -3) / (centring * laue);
 }
 
 /** A sample reflection as the tick rows give it. */

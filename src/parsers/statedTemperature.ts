@@ -43,8 +43,8 @@ const LINE_PATTERNS: readonly RegExp[] = [
   // "T = 300 K", "temp=4.2K" at the start of a line
   new RegExp(String.raw`${LEAD}(?:T|temp)\s*=\s*${VALUE_TO_END}`, "i"),
 ];
-/** A CIF's measurement temperature, always kelvin. */
-const CIF = new RegExp(String.raw`^\s*_diffrn_ambient_temperature\s+${NUM}`);
+/** A CIF's measurement temperature, always kelvin: a CIF number, an exponent allowed ("1e2" is 100), its uncertainty "(2)" after it. */
+const CIF = /^\s*_diffrn_ambient_temperature\s+([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)(?:\(\d+\))?\s*$/;
 
 export function statedTemperature(text: string | null | undefined): TemperatureReading {
   if (!text) return { kind: "none" };
@@ -57,6 +57,7 @@ export function statedTemperature(text: string | null | undefined): TemperatureR
     found.push({ kelvin, text: raw.trim().slice(0, 160) });
   }
   if (found.length === 0) return { kind: "none" };
-  const distinct = found.filter((t, i) => found.findIndex((u) => Math.abs(u.kelvin - t.kelvin) <= 0.5) === i);
+  // Two values that differ are two temperatures (10 K and 10.4 K conflict): the file states none for certain.
+  const distinct = found.filter((t, i) => found.findIndex((u) => u.kelvin === t.kelvin) === i);
   return distinct.length === 1 ? { kind: "stated", temperature: found[0]! } : { kind: "conflicting", values: distinct };
 }
