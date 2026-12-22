@@ -28,6 +28,7 @@ import type { ProfilePeak, ProfileOptions } from "@/core/diffraction/profile";
 import type { FitRange, PowderProfile } from "@/core/workflow/powder";
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
+import { withAtomMove } from "@/core/workflow/atomMove";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { phaseBindingsFor, type PowderPhase } from "@/core/workflow/multiPhase";
 import { buildPeaks, createPeakBuilder, createTofWidthGuard, magneticDRange, modelledFitRange, placePeaks, powderPointWeights, startValues } from "@/core/workflow/powder";
@@ -298,7 +299,10 @@ export function buildMagneticPowderProblem(
     };
     return synthesizePattern(xValues, allPeaks, opts);
   };
-  return { parameters, observations, weights, calculate };
+  return {
+    parameters, observations, weights, calculate,
+    ...withAtomMove([{ structure, bindings: primary }, ...extraPhases.map((phase) => ({ structure: phase.structure, bindings: phaseBindingsFor(bindings, phase.id) }))], parameters),
+  };
 }
 
 /** Observed / nuclear / magnetic / total / difference curves for the current model. */

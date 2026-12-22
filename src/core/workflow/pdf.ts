@@ -31,6 +31,7 @@ import type { PairShell, PairSource } from "@/core/pdf/pairEnumerator";
 import { applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
 import { renamedTie, resolveTies, tieDependence } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
+import { withAtomMove } from "@/core/workflow/atomMove";
 import { buildStructureRefinement } from "@/core/workflow/structureRefinement";
 import {
   expandStructureAtoms,
@@ -650,7 +651,7 @@ export function buildPdfProblem(
     return { chi2, grad };
   };
 
-  return { parameters, observations, weights, dataLength: rValues.length, calculate, analyticColumns: columnsFor, gradChi2, split };
+  return { parameters, observations, weights, dataLength: rValues.length, calculate, analyticColumns: columnsFor, gradChi2, split, ...withAtomMove([{ structure, bindings }], parameters) };
 }
 
 /** Structural alias for a 3×3 tensor built row-wise in the uAniso accumulation. */
@@ -794,7 +795,10 @@ export function buildMultiPhasePdfProblem(
     return out;
   };
 
-  return { parameters, observations, weights, dataLength: rValues.length, calculate };
+  return {
+    parameters, observations, weights, dataLength: rValues.length, calculate,
+    ...withAtomMove(phases.map((phase) => ({ structure: phase.structure, bindings: pdfPhaseBindingsFor(bindings, phase.id) })), parameters),
+  };
 }
 
 /** Obs/calc/difference curves for a multi-phase PDF at the current values. */
@@ -989,7 +993,8 @@ export function buildMultiDatasetPdfProblem(
     return out;
   };
 
-  return { parameters, observations, weights, dataLength: nData, calculate };
+  // The structure is shared by the datasets; a dataset's own rows (scale, envelope) place no atom.
+  return { parameters, observations, weights, dataLength: nData, calculate, ...withAtomMove([{ structure, bindings }], parameters) };
 }
 
 /**
