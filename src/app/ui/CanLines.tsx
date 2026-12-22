@@ -20,6 +20,7 @@
  * Agent (core/diagnostics/canLines.ts holds the physics).
  */
 
+import { withinReflectionLimit } from "@/app/reflectionLimit";
 import { Fragment, useCallback, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type { SavedCanLines } from "@/core/project/types";
 import type { PowderXUnit } from "@/core/diffraction/types";
@@ -120,13 +121,14 @@ export function useCanLines(page: CanLinesPage): CanLinesState {
   const temperature = useMemo(() => statedTemperature(page.rawText), [page.rawText]);
   const needed = available && (on || page.wanted);
   const { structure, extraPhases, pattern, parameters, bindings, profile, judged } = page;
+  // Past the engine's reflection limit the page says so in its own sentence (reflectionLimit.ts): the card reads nothing then.
   const ctx = useMemo<CanLineContext | null>(
-    () => (needed ? canLineContext({ structure, extraPhases, pattern, parameters, bindings, profile }) : null),
+    () => (needed ? withinReflectionLimit(() => canLineContext({ structure, extraPhases, pattern, parameters, bindings, profile })) : null),
     [needed, structure, extraPhases, pattern, parameters, bindings, profile],
   );
   const phases = useMemo(() => (ctx ? canLines(ctx, scales) : []), [ctx, scales]);
   // The Validation view's extra peaks (diagnose_fit's unexplained excess), read on the same page.
-  const excess = useMemo(() => (needed && ctx && judged ? pageExtraPeaks(judged) : null), [needed, ctx, judged]);
+  const excess = useMemo(() => (needed && ctx && judged ? withinReflectionLimit(() => pageExtraPeaks(judged)) : null), [needed, ctx, judged]);
   const extra = useMemo(() => (excess ? matchExtraPeaks(phases, excess) : null), [excess, phases]);
   const { displayUnit, axis } = page;
   const toDisplay = useCallback((x: number) => convertAxisValue(x, pattern.xUnit, displayUnit, axis), [pattern.xUnit, displayUnit, axis]);
