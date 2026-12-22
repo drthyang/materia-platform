@@ -444,6 +444,15 @@ release fixes bugs.
 
 ### Fixed
 
+- **A value changed after a fit has no error bar until the next fit.** B edited from
+  0.388 to 2.8 read 2.80(3), and the CIF wrote `Uiso 0.0355(4)`. On the powder,
+  single-crystal and PDF pages, a value edited or reset by hand or by the Agent loses
+  its esd, and so does every row tied to it, through chains and combinations, and
+  what is computed from it (coordinates, U_eq, bond lengths, the cell volume, phase
+  fractions, the Flack x): in the panel, the Agent's tables, the report, the CIF and
+  the bundles. Rows that did not change keep theirs; set back to exactly its fitted
+  value, a row has its esd again, and Back gives each step's. A project saved with an
+  edited value is read the same way: its stored fit keeps the fitted values.
 - **A tie to a row that is itself tied is refined right.** With B = A and C = B,
   a PDF or single-crystal fit left C out of the derivative with respect to A,
   and could stop beside the minimum and say it had converged: B 0.435(30) for

@@ -49,6 +49,13 @@ export function bondEsds(
   const ref = at(values);
   const variance = new Map<string, number>([...ref.keys()].map((k) => [k, 0]));
   const positional = new Set(["positionShift", "atomX", "atomY", "atomZ"]);
+  // A bond that a row edited since the fit moves (NaN, `esdsForDerived`) has no esd.
+  const edited = new Set<string>();
+  for (const p of parameters) {
+    if (!Number.isNaN(esd[p.id]) || !positional.has(p.kind)) continue;
+    const moved = at({ ...values, [p.id]: p.value + 1e-3 });
+    for (const [k, d] of ref) if (Math.abs((moved.get(k) ?? d) - d) > 1e-12) edited.add(k);
+  }
   for (const p of parameters) {
     const e = esd[p.id];
     if (p.fixed || p.expression || !positional.has(p.kind) || !(e !== undefined && e > 0)) continue;
@@ -69,5 +76,5 @@ export function bondEsds(
       }
     }
   }
-  return new Map([...variance].map(([k, v]) => [k, Math.sqrt(v)]));
+  return new Map([...variance].flatMap(([k, v]) => (edited.has(k) ? [] : [[k, Math.sqrt(v)] as const])));
 }

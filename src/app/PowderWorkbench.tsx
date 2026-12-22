@@ -32,7 +32,7 @@ import type { PowderProfile } from "@/core/workflow/powder";
 import { magneticComponentCurve } from "@/core/workflow/magneticPowder";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { pageInstrument } from "@/core/workflow/backgroundDefaults";
-import { esdsWithTies, resolveTies, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { resolveTies, type EqualTieUpdate, editedSinceFit, fittedEsds, withoutEsd, esdsForDerived, shownEsds } from "@/core/refinement/constraints";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { extractSizeStrain } from "@/core/diffraction/microstructure";
 import { PEAK_CORRECTION_IDS, type CorrectionsUpdate, type SiteTies, type MustrainModel, type SampleCorrections, type PeakCorrectionId } from "@/app/powderSpec";
@@ -1137,8 +1137,9 @@ export function PowderWorkbench({
   // esds, so passing the starting model writes pre-refinement values annotated
   // with post-refinement uncertainties.
   function exportPhaseCif(target: StructureModel, withMoments: boolean): void {
-    // A tied row (a shared site's last occupancy) carries its tie's esd, as the report does.
-    const esds = esdsWithTies(powderParams, powderResult);
+    // A tied row (a shared site's last occupancy) carries its tie's esd, as the report does; a row edited since the fit
+    // NaN, so that the CIF gives it, and what it computes from it, none.
+    const esds = esdsForDerived(powderParams, powderResult);
     const withEsd = powderParams.map((p) => {
       const e = esds[p.id];
       return e !== undefined ? { ...p, esd: e } : { ...p };
@@ -1218,9 +1219,11 @@ export function PowderWorkbench({
   function writeBundle(target: "fullprof" | "gsas2"): void {
     // A reopened project's saved instrument values that its file does not give today are not written out as a
     // calibration: refinementBundle refuses them itself (core/diffraction/instrumentAgainstFile.ts), for every caller.
+    // A row edited since the fit is written without an esd, its own or the fit's.
+    const edited = editedSinceFit(powderParams, powderResult);
     const withEsd = powderParams.map((p) => {
-      const e = powderResult?.esd[p.id];
-      return e !== undefined ? { ...p, esd: e } : { ...p };
+      const e = fittedEsds(powderParams, powderResult)[p.id];
+      return e !== undefined ? { ...p, esd: e } : edited.has(p.id) ? withoutEsd(p) : { ...p };
     });
     const s = powderResult?.agreement.goodnessOfFit;
     const refinement: CifRefinementMeta | undefined = powderResult && wRpct !== ""
@@ -2094,7 +2097,7 @@ export function PowderWorkbench({
                   the whole column. */}
               <ParameterPanel
                 params={powderParams}
-                esd={powderResult ? esdsWithTies(powderParams, powderResult) : undefined}
+                esd={powderResult ? shownEsds(powderParams, powderResult) : undefined}
                 reveal={revealGroup}
                 onChange={patchPowder}
                 onRefine={() => runPowder()}

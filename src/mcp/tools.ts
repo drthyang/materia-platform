@@ -75,7 +75,7 @@ import { buildPowderProblem } from "@/core/workflow/powder";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { multiPhaseCurves, phaseBindingsFor } from "@/core/workflow/multiPhase";
 import { applyParameters } from "@/core/workflow/apply";
-import { resolveTies } from "@/core/refinement/constraints";
+import { resolveTies, editedSinceFit, fittedEsds, withoutEsd } from "@/core/refinement/constraints";
 import { buildDistortionModes, buildSymmetryModes } from "@/core/crystal/distortionModes";
 import { refine, refineParallel, yCalcOfResult, type RefinementProblem } from "@/core/refinement/engine";
 import { refineStagedAsync } from "@/core/refinement/staged";
@@ -2668,8 +2668,10 @@ export function export_bundle(args: {
   if (!data || (args.pattern && args.dataset)) {
     throw new Error("export_bundle: pass `pattern` (powder) or `dataset` (single crystal), not both");
   }
-  const esd = args.result?.esd ?? {};
-  const params = args.parameters.map((p) => (esd[p.id] !== undefined ? { ...p, esd: esd[p.id]! } : p));
+  // A row whose value is not the fitted one (edited since) is written without an esd, its own or the fit's.
+  const esd = fittedEsds(args.parameters, args.result);
+  const edited = editedSinceFit(args.parameters, args.result);
+  const params = args.parameters.map((p) => (esd[p.id] !== undefined ? { ...p, esd: esd[p.id]! } : edited.has(p.id) ? withoutEsd(p) : p));
   const a = args.result?.agreement;
   const nParam = params.filter((p) => !p.fixed && !p.expression).length;
   const refinement: CifRefinementMeta | undefined = !a ? undefined : {

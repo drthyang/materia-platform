@@ -33,7 +33,7 @@ import { dispersionLine } from "@/core/scattering/dispersion";
 import { EXTINCTION_MODEL_LABELS } from "@/core/diffraction/singleCrystalFactors";
 import { FULLPROF_UNCHECKED, fileProfileNote } from "@/app/tofWidthNote";
 import { isMomentParameterKind, type ParameterBinding, type ParameterKind, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
-import { esdsWithTies, parseTie, resolveTies } from "@/core/refinement/constraints";
+import { esdsForDerived, parseTie, resolveTies, fittedEsds } from "@/core/refinement/constraints";
 import { siteSumConstraints, siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
 import { asymmetryDomainNote } from "@/core/workflow/asymmetryDomain";
 import type { PowderProfile } from "@/core/workflow/powder";
@@ -93,11 +93,12 @@ export function withEsds(params: readonly RefinementParameter[], result: Refinem
   }
   // A row tied linearly to a free one ("= f·leader + c") carries |f| times the leader's esd, one
   // tied to a sum of free ones (a shared site's last occupancy) the sum's, from the covariance.
-  const esds = esdsWithTies(params, result);
+  // A row edited since the fit gets NaN: no esd, and none for what the CIF and the report compute from it.
+  const esds = esdsForDerived(params, result);
   return params.map((p) => {
     const e = esds[p.id];
     const value = p.expression && resolved ? resolved[p.id] ?? p.value : p.value;
-    return { ...p, value, ...(e !== undefined && Number.isFinite(e) ? { esd: e } : {}) };
+    return { ...p, value, ...(e !== undefined && (Number.isFinite(e) || Number.isNaN(e)) ? { esd: e } : {}) };
   });
 }
 
@@ -162,10 +163,11 @@ function microstructureRows(params: readonly RefinementParameter[], result: Refi
   const px = params.find((p) => p.kind === "profileX");
   const py = params.find((p) => p.kind === "profileY");
   if (!px || !py || (px.fixed && py.fixed)) return [];
+  const esd = fittedEsds(params, result);
   const ss = extractSizeStrain({
     x: px.value, y: py.value, wavelength,
-    ...(result.esd[px.id] !== undefined ? { xEsd: result.esd[px.id]! } : {}),
-    ...(result.esd[py.id] !== undefined ? { yEsd: result.esd[py.id]! } : {}),
+    ...(esd[px.id] !== undefined ? { xEsd: esd[px.id]! } : {}),
+    ...(esd[py.id] !== undefined ? { yEsd: esd[py.id]! } : {}),
     instrument: { x: px.initialValue, y: py.initialValue },
   });
   const ref = `the instrument's X = ${px.initialValue}, Y = ${py.initialValue} subtracted`;
@@ -625,7 +627,7 @@ function zeroAdpLimitations(session: Session, params: readonly RefinementParamet
 function moleculeBonds(refined: StructureModel, base: StructureModel | undefined, params: readonly RefinementParameter[], bindings: readonly ParameterBinding[], result: RefinementResult | null): ReportBond[] {
   const bonds = covalentBonds(refined);
   const keys = bondKeys(bonds);
-  const esds = base && result ? bondEsds(base, bindings, params, result.esd, covalentBonds) : null;
+  const esds = base && result ? bondEsds(base, bindings, params, esdsForDerived(params, result), covalentBonds) : null;
   const pair = (a: string, b: string): string => [a, b].sort().join("–");
   const riding = new Set((refined.riding ?? []).filter((r) => r.geometry !== "free").map((r) => pair(r.site, r.parent)));
   return bonds.map((b, i) => ({

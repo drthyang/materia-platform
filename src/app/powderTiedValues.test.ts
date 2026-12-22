@@ -271,9 +271,9 @@ describe("ties that reach further than one row", () => {
     expect(row(tied, "B_O1")).toMatchObject({ value: 0.5, esd: 0.03 });
     // Released, it is nobody's.
     expect(row(withParameterTies(tied, { release: ["B_O1"] }), "B_O1").esd).toBeUndefined();
-    // An edit keeps the leader's own esd on its row, as it always did: the two agree.
+    // An edit drops the leader's esd, and the follower's with it, until the next fit (esdAfterEdit.test.ts).
     const edited = withParameter(tied, "B_Mn1", { value: 2.5 });
-    expect([row(edited, "B_Mn1").esd, row(edited, "B_O1").esd]).toEqual([0.03, 0.03]);
+    expect([row(edited, "B_Mn1").esd, row(edited, "B_O1").esd]).toEqual([undefined, undefined]);
     // A reset drops the leader's, and the follower's with it.
     const reset = withReset(edited, ["B_Mn1"]);
     expect([row(reset, "B_Mn1").esd, row(reset, "B_O1").esd]).toEqual([undefined, undefined]);

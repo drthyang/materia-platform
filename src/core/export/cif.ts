@@ -114,7 +114,8 @@ export function buildEsdMap(params: readonly RefinementParameter[], bindings: re
   for (const b of bindings) {
     const p = byId.get(b.parameterId);
     // A tied row that carries an esd (its leader's, scaled) gives its site one, as SHELXL's Ga1 occupancy 0.156(2) under 21/−21.
-    if (!p || (p.fixed && !p.expression) || p.esd === undefined || !(p.esd > 0)) continue;
+    // A row edited since the fit carries NaN (esdsForDerived): it, and what it moves, are written without an su.
+    if (!p || (p.fixed && !p.expression) || p.esd === undefined || (!(p.esd > 0) && !Number.isNaN(p.esd))) continue;
     const e = p.esd;
     if (b.kind === "cellLength" || b.kind === "cellAngle") {
       if (b.targetKey) cell[b.targetKey as keyof UnitCell] = e;

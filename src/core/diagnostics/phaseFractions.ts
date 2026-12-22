@@ -11,6 +11,7 @@
  * accounted for.
  */
 
+import { fittedEsds } from "@/core/refinement/constraints";
 import type { StructureModel } from "@/core/crystal/types";
 import type { RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { cellVolume } from "@/core/crystal/unitCell";
@@ -57,9 +58,11 @@ export function phaseWeightFractions(phases: readonly PhaseScale[]): PhaseFracti
  * formed (an element with no atomic weight).
  */
 export function fractionsOf(phases: readonly StructureModel[], params: readonly RefinementParameter[], result: RefinementResult): PhaseFraction[] | null {
+  // A scale edited since the fit has no esd, and then neither has any fraction.
+  const esd = fittedEsds(params, result);
   const scales = phases.map((ph, i) => {
     const p = params.find((q) => q.kind === "scale" && q.id === `p${i}_scale`);
-    return p ? { id: ph.id, name: ph.name, structure: ph, scale: p.value, ...(result.esd[p.id] !== undefined ? { scaleEsd: result.esd[p.id]! } : {}) } : null;
+    return p ? { id: ph.id, name: ph.name, structure: ph, scale: p.value, ...(esd[p.id] !== undefined ? { scaleEsd: esd[p.id]! } : {}) } : null;
   });
   if (scales.some((sc) => sc === null)) return null;
   try {

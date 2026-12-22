@@ -20,7 +20,7 @@ import type { PdfPattern } from "@/core/diffraction/types";
 import { isMagneticModelParameterKind, type ParameterBinding, type RefinementOptions, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
 import { yCalcOfResult } from "@/core/refinement/engine";
 import { CANCELLED, type ComputeClient } from "@/workers/computeClient";
-import { resolveTies, withCurrentTies, withTieValues } from "@/core/refinement/constraints";
+import { resolveTies, withCurrentTies, withTieValues, fittedEsds, withoutMovedEsds, patchedRow } from "@/core/refinement/constraints";
 import { siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
 import {
   buildMultiPhasePdfSpec, buildPdfSpec, correlatedMotionConflict, multiPhasePdfCurves, optimalPdfScale, pdfCurves, pdfPhaseBindingsFor, zeroAdpWarning,
@@ -637,7 +637,8 @@ export function withFixed(m: PdfPageModel, changes: readonly { readonly id: stri
 
 /** One row edited in the parameter panel; the rows tied to it follow. */
 export function withParameter(m: PdfPageModel, id: string, patch: Partial<RefinementParameter>): PdfPageModel {
-  return { ...m, params: withCurrentTies(m.params.map((p) => (p.id === id ? { ...p, ...patch } : p))) };
+  // A value edited, and those that follow it, lose an esd they carried; the fit's, on the page, goes with it (editedSinceFit).
+  return { ...m, params: withCurrentTies(m.params.map((p) => (p.id === id ? patchedRow(p, patch) : p))) };
 }
 
 /**
@@ -654,7 +655,7 @@ export function withSiteTotal(m: PdfPageModel, key: string, total: number): PdfP
 /** Values back to their starting values (these ids, or every one), every row and free choice kept; the last fit cleared. */
 export function withReset(m: PdfPageModel, ids?: readonly string[]): PdfPageModel {
   const only = ids ? new Set(ids) : null;
-  return { ...m, params: withCurrentTies(m.params.map((p) => (only && !only.has(p.id) ? p : { ...p, value: p.initialValue }))), result: null };
+  return { ...m, params: withoutMovedEsds(m.params, withCurrentTies(m.params.map((p) => (only && !only.has(p.id) ? p : { ...p, value: p.initialValue })))), result: null };
 }
 
 /** The fit window; null restores the page's default. */
@@ -1046,7 +1047,7 @@ function reportModesOf(m: PdfPageModel, v: ReturnType<typeof pageView>): ReportM
     cells,
     rows: set.modes.map((mode) => {
       const a = m.params.find((p) => p.id === mode.id)?.value ?? 0;
-      const esd = m.result?.esd[mode.id];
+      const esd = fittedEsds(m.params, m.result)[mode.id];
       const { as, ap } = isodistortAmplitudes(a, cells);
       return { label: mode.label, a, ...(esd !== undefined ? { esd } : {}), as, ap };
     }),
@@ -1825,7 +1826,7 @@ export function withBoxcarStep(m: PdfPageModel, seriesIndex: number, windowIndex
   const step = si >= 0 ? series.result.steps[si] : undefined;
   if (!step) return null;
   return {
-    model: { ...m, params: m.params.map((p) => ({ ...p, value: step.result.parameters[p.id] ?? p.value })), result: null },
+    model: { ...m, params: withoutMovedEsds(m.params, m.params.map((p) => ({ ...p, value: step.result.parameters[p.id] ?? p.value }))), result: null },
     center: w.center,
     note: `adopted the ${w.center.toFixed(2)} Å box's values from the ${series.direction === "up" ? "low → high r" : "high → low r"} pass (${w.min.toFixed(2)}–${w.max.toFixed(2)} Å, Rw ${(100 * (step.result.agreement.rWeighted ?? 0)).toFixed(2)}%) — the fit window is unchanged; refine to get esds for the full window`,
   };

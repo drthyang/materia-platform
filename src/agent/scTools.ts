@@ -36,7 +36,7 @@ import { EXTINCTION_MODEL_LABELS, shelxWeights, suggestShelxWeighting, type Weig
 import { improper, inResolution, isOmitted, mergedDataset, parsonsOfModel } from "@/core/workflow/singleCrystalRefinement";
 import { INVERSION_TWIN, batchesCountedNote, batchesMergedNote, isInversion, keepsBatchesApart, mergedOnlyAbsences, type ExtinctionModel, type OmittedMeasurement, type ResolutionRange, type ShelxWeighting, type TwinLaw } from "@/core/diffraction/types";
 import { dispersionLine } from "@/core/scattering/dispersion";
-import { checkEqualTies, esdsWithTies, withCurrentTies, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { checkEqualTies, esdsForDerived, withCurrentTies, type EqualTieUpdate, editedSinceFit, fittedEsds, shownEsds } from "@/core/refinement/constraints";
 import { CORRELATION_LISTED, bondValenceCheck, boundsCheck, convergenceCheck, correlationsCheck, findingChecks, noResultCheck, verdictCheck } from "@/agent/reportChecks";
 import { disorderAssemblies } from "@/core/diagnostics/correlationGuard";
 import { COMPLETENESS_NOTE, EXTINCTION_LARGE, EXTINCTION_SEVERE, FLACK_U_DETERMINED, R_INT_NOTE } from "@/core/diagnostics/thresholds";
@@ -58,7 +58,7 @@ export function readSingleCrystalTool(name: string, input: Input, port: SingleCr
     case "assess_refinement":
       return assessment(s, keptMeasurements(host.record(singleCrystalAnalysis(s))));
     case "structure_table": {
-      const table = structureTable(s.refinedStructure, 0, s.parameters, s.bindings, esdsWithTies(s.parameters, s.result));
+      const table = structureTable(s.refinedStructure, 0, s.parameters, s.bindings, esdsForDerived(s.parameters, s.result));
       return {
         phases: [table],
         ...(input.against === "loaded" ? { againstLoaded: compareWithLoaded(table, s.refinedStructure, s.structure) } : {}),
@@ -68,7 +68,7 @@ export function readSingleCrystalTool(name: string, input: Input, port: SingleCr
     case "bond_geometry":
       // With the refined positions' esds, each length's esd (the cell is fixed input here).
       return bondsOf([s.refinedStructure], input, bond_geometry, s.result
-        ? () => bondEsds(s.structure, s.bindings, s.parameters, s.result!.esd, (st) => uniqueBonds(st, input, bond_geometry).bonds)
+        ? () => bondEsds(s.structure, s.bindings, s.parameters, esdsForDerived(s.parameters, s.result), (st) => uniqueBonds(st, input, bond_geometry).bonds)
         : undefined);
     default:
       throw new Error(`${name} is not a single-crystal read tool`);
@@ -572,7 +572,7 @@ function twinningView(s: SingleCrystalLiveState): Record<string, unknown> | null
   if (s.twinLaws.length === 0) return null;
   const fraction = (i: number): { x: number; esd?: number } => {
     const p = s.parameters.find((q) => q.kind === "twinFraction" && s.bindings.some((b) => b.parameterId === q.id && b.targetKey === String(i + 1)));
-    const esd = p && !p.fixed ? s.result?.esd[p.id] : undefined;
+    const esd = p && !p.fixed ? fittedEsds(s.parameters, s.result)[p.id] : undefined;
     return { x: p?.value ?? NaN, ...(esd !== undefined ? { esd } : {}) };
   };
   const laws = s.twinLaws.map((law, i) => {
@@ -590,7 +590,8 @@ function twinningView(s: SingleCrystalLiveState): Record<string, unknown> | null
     // The esd of the sum from the fit's covariance (the fractions trade against each other); else theirs in quadrature.
     const covariant = known ? s.result?.combinationEsd?.flack : undefined;
     const esd = covariant ?? (known ? Math.sqrt(parts.reduce((t, p) => t + p.esd! ** 2, 0)) : undefined);
-    const first = s.result?.combinationEsd?.twin_first;
+    // A fraction edited since the fit: the first domain's, from all of them, has no esd.
+    const first = s.parameters.some((p) => p.kind === "twinFraction" && editedSinceFit(s.parameters, s.result).has(p.id)) ? undefined : s.result?.combinationEsd?.twin_first;
     const firstX = 1 - s.twinLaws.reduce((t, _, i) => t + fraction(i).x, 0);
     return {
       laws,
@@ -1174,7 +1175,7 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
     agreement: { R1: pct(ag.r1), wR2: pct(ag.wr2), GooF: sig(ag.goof, 4), observed: ag.observed, total: ag.total, note: `R1 over Fo² > 2σ; wR2 and GooF over every reflection fitted, ${s.weighting ? `weighted by WGHT ${s.weighting.a} ${s.weighting.b}` : "w = 1/σ²"}.${s.magnetic ? " Fc² is the nuclear and the magnetic part together; satellites count as the other reflections do." : ""}` },
     magneticModel: s.magnetic,
     lastRefinement: s.result ? { status: s.result.status, iterations: s.result.history.length, ...(s.result.diagnostics ? { maxShiftOverEsd: sig(s.result.diagnostics.maxShiftOverEsd, 3) } : {}) } : null,
-    ...parameterSummary(s.parameters, s.result ? esdsWithTies(s.parameters, s.result) : undefined, select),
+    ...parameterSummary(s.parameters, s.result ? shownEsds(s.parameters, s.result) : undefined, select),
     history: historyView(history),
   };
 }
@@ -1426,7 +1427,7 @@ export function singleCrystalReportChecks(s: SingleCrystalLiveState, probe: Refi
   }
   // Against a published refinement loaded with its su's: the shifts, the ADPs and the esds, in the report so the account can quote them.
   if (s.structure.sites.some((site) => site.su)) {
-    const cmp = compareWithLoaded(structureTable(s.refinedStructure, 0, s.parameters, s.bindings, esdsWithTies(s.parameters, s.result)), s.refinedStructure, s.structure) as { positions?: string; adps?: string; esds?: Record<string, string> };
+    const cmp = compareWithLoaded(structureTable(s.refinedStructure, 0, s.parameters, s.bindings, esdsForDerived(s.parameters, s.result)), s.refinedStructure, s.structure) as { positions?: string; adps?: string; esds?: Record<string, string> };
     const esds = cmp.esds ? Object.entries(cmp.esds).filter(([k]) => k !== "reading").map(([k, v]) => `${k === "uij" ? "U^ij" : k} ${v}`).join("; ") : "";
     if (cmp.positions) checks.push({ name: "Against the model loaded", status: "note", detail: `${cmp.positions}; ${cmp.adps ?? ""}${esds ? `. Refined esd / published su: ${esds}` : ""}.` });
   }

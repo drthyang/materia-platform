@@ -112,7 +112,7 @@ export function displacementColumn(phase: TablePhase, technique: TableTechnique)
   const bends = new Map<string, { axis: readonly number[]; parts: ReturnType<typeof partsOf> }[]>();
   for (const b of phase.bindings) {
     const p = byId.get(b.parameterId);
-    if (b.kind !== "uAniso" || !b.targetKey || !b.uBasis || !p || (p.fixed && !p.expression) || !(p.esd !== undefined && p.esd > 0)) continue;
+    if (b.kind !== "uAniso" || !b.targetKey || !b.uBasis || !p || (p.fixed && !p.expression) || !(p.esd !== undefined && (p.esd > 0 || Number.isNaN(p.esd)))) continue;
     (bends.get(b.targetKey) ?? bends.set(b.targetKey, []).get(b.targetKey)!).push({ axis: [uEquivalent(b.uBasis as Parameters<typeof uEquivalent>[0], st.cell)], parts: partsOf(p.id) });
   }
   return {
@@ -156,6 +156,8 @@ export interface AtomTable {
   readonly symmetryFixed: boolean;
   /** Some free value was held (printed without an esd). */
   readonly held: boolean;
+  /** Some values were changed since the last fit (an esd of NaN, esdsForDerived): they have none. */
+  readonly edited: boolean;
 }
 
 function ionLabel(element: string, oxidation: number | undefined): string {
@@ -223,6 +225,7 @@ export function atomTable(phase: TablePhase, technique: TableTechnique): AtomTab
     aniso: st.sites.some((s) => s.adp.kind === "anisotropic"),
     symmetryFixed,
     held,
+    edited: phase.params.some((p) => p.esd !== undefined && Number.isNaN(p.esd)),
   };
 }
 
@@ -230,7 +233,7 @@ export function atomTable(phase: TablePhase, technique: TableTechnique): AtomTab
 export function atomTableNote(t: AtomTable): string {
   return [
     ...(t.symmetryFixed ? ["Fractions: coordinates fixed by the site symmetry."] : []),
-    ...(t.held ? ["Values without an esd were held, not refined."] : []),
+    ...(t.held && t.edited ? ["Values without an esd were held, not refined, or changed since the last fit."] : t.edited ? ["Values without an esd were changed since the last fit."] : t.held ? ["Values without an esd were held, not refined."] : []),
   ].join(" ");
 }
 
