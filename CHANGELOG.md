@@ -451,9 +451,15 @@ release fixes bugs.
   statistic. The page, the report, the CIF and the Agent say how many and why. With a
   magnetic model they are fitted as before, and the magnetic step's Refine moments
   has them from the start.
-  - An index within 0.001 of a whole number is that number.
-  - A project saved with such a fit opens without it and says so. The values are kept:
-    reset them, then refine again. The file is not changed until you save it.
+  - An index within 0.001 of a whole number is that number. The tolerance is on the
+    index: 33 × 0.3333 = 10.9989 is read as a satellite, and the page's count shows it.
+  - A batch of satellites alone has no scale row without a magnetic model, and is not
+    the reference; its scale comes back with the model.
+  - A project saved from such a file without a magnetic model opens without its fit
+    unless the fit's own R factors, worked out again, are those of the reflections
+    fitted now, and says so; a fit of those reflections, such as one whose satellites
+    were all outside its resolution range, stays. The values are kept: reset them, then refine again. The
+    file is not changed until you save it.
 - **A tie to a row that is itself tied is refined right.** With B = A and C = B,
   a PDF or single-crystal fit left C out of the derivative with respect to A,
   and could stop beside the minimum and say it had converged: B 0.435(30) for

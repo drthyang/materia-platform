@@ -7,6 +7,12 @@
  * transformed with rounded coefficients gives 0.9999 or 1.0001. A satellite that
  * close to a line (an incommensurate k of 0.001 or less, a period of a
  * thousand cells) is taken for the line.
+ *
+ * The tolerance is on the index, not relative to it, because a satellite's
+ * distance from the line is its k at any order. A rounded transformation's
+ * error grows with the index instead: with 0.3333 for 1/3, the index 33 gives
+ * 10.9989, 0.0011 from 11, and is read as a satellite. Such a file shows
+ * satellites where it should have none, in the count the page gives.
  */
 import type { SingleCrystalDataset, SingleCrystalReflection } from "@/core/diffraction/types";
 

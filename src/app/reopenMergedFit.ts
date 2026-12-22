@@ -11,10 +11,9 @@ import { batchesText, keepsBatchesApart, type SingleCrystalDataset } from "@/cor
 import type { SingleCrystalWorkspace } from "@/core/project/types";
 import { withoutEsd } from "@/core/refinement/constraints";
 import { storedFitDistanceOn, singleCrystalPage } from "@/app/singleCrystalPage";
+import { SAME_FIT } from "@/core/refinement/storedFit";
 import { mergedDataset } from "@/core/workflow/singleCrystalRefinement";
 
-/** Within this, a stored fit's factors are its own on a set of reflections: the rest is the weights of a weighting scheme, taken at the start of its last cycle. */
-const SAME_FIT = 1e-3;
 // Under the σ filter neither set matches: it chose its reflections against the model the fit started from, which a project does not keep. The fit is then not shown, and the notice says that it cannot be told.
 
 /** The rows of a merge, whatever their batch numbers. */

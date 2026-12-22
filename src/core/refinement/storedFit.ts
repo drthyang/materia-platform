@@ -23,3 +23,6 @@ export function storedFitDistance(problem: RefinementProblem, result: Refinement
   const off = (a: number | undefined, b: number | undefined): number => (a === undefined || b === undefined ? 0 : a === b ? 0 : Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b)));
   return Math.max(off(was.rFactor, now.rFactor), off(was.rWeighted, now.rWeighted), off(was.rExpected, now.rExpected));
 }
+
+/** Within this, a stored fit's factors are its own on a set of reflections: the rest is the weights of a weighting scheme, taken at the start of its last cycle. */
+export const SAME_FIT = 1e-3;

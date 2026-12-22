@@ -28,8 +28,11 @@ invented crystal of 310 reflections and 62 satellites:
   `_refine_special_details`; the CIF's reflection count is of those fitted.
 - **What still has them**: a fit with a magnetic model; the magnetic step's Refine
   moments and ranking before any model is applied, which says so; the supercell panel;
-  the `.int` exports; the parameter rows, so that a batch of satellites alone keeps
-  its scale row when a model comes and goes.
+  the `.int` exports.
+- **A batch of satellites alone** has no scale row without a magnetic model and is not
+  the reference: the next batch leads. Its scale is set aside and comes back with the
+  model, every batch's absolute scale k·k_b kept across the switch (as when a merge
+  leaves a batch of absences out, #275).
 - **The last fit goes** when a model comes or goes on a file with satellites: it is of
   other reflections.
 - **A file of satellites alone** says that there is nothing nuclear to fit.
@@ -40,11 +43,18 @@ invented crystal of 310 reflections and 62 satellites:
 taken for the line. The magnetic fit used 0.000001 and has the same tolerance now, so a
 nearly whole index has its nuclear intensity there too.
 
+The tolerance is on the index, not relative to it: a satellite is k from the line at any
+order. A rounded transformation's error grows with the index instead. With 0.3333 for
+1/3, the index 33 gives 10.9989, 0.0011 from 11, which is read as a satellite and left
+out of a fit without a model. Such a file shows a count of satellites under the
+statistics where it should have none; that count is the sign to look for
+(`LIMITATIONS.md`).
+
 ## Other places that round or cut an index
 
 | Place | A satellite there |
 | --- | --- |
-| Merging, equivalents, Friedel mates, Bijvoet quotients | grouped by its exact indices: right |
+| Merging, equivalents, Friedel mates, Bijvoet quotients | grouped by its exact indices under the nuclear group. Without a model the satellites are left out before the merge. **Under a magnetic model this is not right**: the model can make a satellite and its nuclear equivalents unequal, and the merge averages them. Not changed here: the owner's task, after this one |
 | Systematic absences (`isReflectionAbsent`) | **asked for the group's absences**: merging under a magnetic model drops (0, 1.5, 0) in P 2₁. Not changed here (see below) |
 | ε in ⟨\|E² − 1\|⟩ (`reflectionStatistics.ts`) | rounded: with a model its satellites get a neighbour's ε, and count in the statistic |
 | Twin laws (`domainIndices`) | transformed exactly |
@@ -56,10 +66,30 @@ nearly whole index has its nuclear intensity there too.
 
 ## Saved projects
 
-A project saved without a magnetic model, with satellites and a fit, opens without the
-fit and says why. The values stay as saved. It is recognised for certain: a fit made now
-carries its note (`methodNote`, saved with the result), an old one has none. Back needs
-[#277](https://github.com/drthyang/materia-platform/pull/277), which compares the page with a step as it opens.
+A version before this one fitted a file's indices that are not whole numbers cut toward
+zero. Whether a stored fit of a project saved without a magnetic model is of the
+reflections the page fits now is told by its own R factors (`storedFit.ts`, as for a
+project merged across batches, #275): its parameters are put on the page's reflections,
+and R, wR and R_exp are worked out again.
+
+- **Within 0.001 of the stored ones**: the fit stays, whatever the file holds. A project
+  whose satellites were all outside its resolution range is one.
+- **Otherwise** it is not shown. The notice says that its R factors are not those of its
+  parameters on the reflections the page fits, which is what was found. It counts the
+  reflections within the fit's omissions and range that the page reads otherwise than
+  cut (satellites, left out; indices within 0.001 of whole numbers, read as those
+  numbers), and gives the first as the earlier version cut it. It does not say which
+  version made the fit, which cannot be told. With none such, it says only the first
+  sentence.
+- A fit made now carries its note (`methodNote`) and is not judged again; whole indices
+  are read as before, and their fit is not judged at all.
+
+The earlier version's own reading cannot be worked out again to test the other side:
+its kernel cut the indices of the phase but took the form factor and the displacement
+factor at the reflection's own angle. With the σ filter on, a fit can be cleared though
+it was right (`LIMITATIONS.md`). Back needs
+[#277](https://github.com/drthyang/materia-platform/pull/277), which compares the page
+with a step as it opens.
 
 ## Evidence
 

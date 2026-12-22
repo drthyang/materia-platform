@@ -143,7 +143,7 @@ describe("the page without a magnetic model", () => {
 
 describe("with a magnetic model", () => {
   it("the satellites are fitted; adding and removing the model keeps the file's reflections and the rows", () => {
-    // Batch 2 holds satellites alone: its scale is there with and without the model.
+    // Batch 2 holds satellites alone: its scale row is there with the model only (satellitesNuclearFitReview.test.ts).
     const data = set(MIXED.map((r) => ({ ...r, batch: Number.isInteger(r.l) ? 1 : 2 })));
     const m = singleCrystalPage(structure, data);
     const on = magnetic(m);
@@ -153,7 +153,7 @@ describe("with a magnetic model", () => {
     const off = withMagneticModel(on, null);
     expect(off.params).toEqual(m.params);
     expect(pageView(off).activeDataset.reflections).toEqual(pageView(m).activeDataset.reflections);
-    expect(m.params.some((p) => p.id === "bscale_2")).toBe(true);
+    expect([m.params.some((p) => p.id === "bscale_2"), on.params.some((p) => p.id === "bscale_2")]).toEqual([false, true]);
   });
 
   it("the last fit goes when the model comes or goes, being of other reflections", async () => {
@@ -181,17 +181,14 @@ describe("with a magnetic model", () => {
 describe("a project saved with satellites in its nuclear fit", () => {
   const save = (m: SingleCrystalPageModel) => JSON.parse(JSON.stringify(workspaceOf(m, MODULATED))) as ReturnType<typeof workspaceOf>;
 
-  it("opens without that fit and says why; one of today's stays", async () => {
+  // A fit main made, from a file main saved: satellitesNuclearFitReview.test.ts.
+  it("one of today's stays, with its note or without it: its R factors are of today's reflections", async () => {
     const now = await fitted(free(singleCrystalPage(structure, set(MIXED))));
     expect(reopenedWorkspace([structure], save(now))).toEqual({ workspace: save(now), note: null });
     const { methodNote: _n, ...of } = now.result!;
-    const old = save({ ...now, params: now.params.map((p) => (p.id === "scale" ? { ...p, esd: 0.1 } : p)), result: of });
-    const { workspace, note } = reopenedWorkspace([structure], old);
-    expect(note).toBe(`The fit saved in this project is not shown. It took ${SATELLITES.length} satellites (reflections whose indices are not whole numbers) for nuclear reflections, so its values, R factors and error bars are wrong. They are left out now while there is no magnetic model. The parameter values are as saved: reset them, then refine again. The file is not changed until you save it.`);
-    expect(workspace.refinement.lastResult).toBeUndefined();
-    expect(workspace.refinement.parameters.every((p) => p.esd === undefined)).toBe(true);
-    expect(singleCrystalPage(structure, old.dataset, { restore: old }).result).toBeNull();
-    expect(recordStep(null, { structures: [structure], workspace, kind: "open", label: "x" }).steps).toHaveLength(1);
+    const bare = save({ ...now, result: of });
+    expect(reopenedWorkspace([structure], bare)).toEqual({ workspace: bare, note: null });
+    expect(recordStep(null, { structures: [structure], workspace: bare, kind: "open", label: "x" }).steps).toHaveLength(1);
   }, T);
 
   it("a fit with a magnetic model, or without satellites, stays", async () => {

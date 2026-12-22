@@ -191,13 +191,13 @@ function atomicReopen(structure: StructureModel, ws: PdfWorkspace, saved: readon
  * A file's workspace as the app reopens it (a project, an autosave, a history
  * step): a PDF workspace on an earlier own-mode basis converted, with the note
  * to show; a single-crystal one without a fit of equivalents merged across
- * batches, with its note; throws ProjectFileError, with the plain reason, when
- * it is refused.
+ * batches, or of indices cut to whole numbers, with its note; throws
+ * ProjectFileError, with the plain reason, when it is refused.
  */
 export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace): { readonly workspace: Workspace; readonly note: string | null } {
   if (ws.technique === "singleCrystal") {
     const merged = withoutCrossBatchFit(structures, ws);
-    const satellites = withoutSatelliteFit(merged.workspace);
+    const satellites = withoutSatelliteFit(structures, merged.workspace);
     return { workspace: satellites.workspace, note: merged.note ?? satellites.note };
   }
   if (ws.technique !== "pdf") return { workspace: ws, note: null };

@@ -118,7 +118,7 @@ export type SingleCrystalCompute = Pick<ComputeClient, "refineSingleCrystalParal
  */
 export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystalDataset, opts: { readonly instrumentProbe?: "xray" | "neutron"; readonly restore?: SingleCrystalWorkspace } = {}): SingleCrystalPageModel {
   // Without a fit of other reflections: equivalents merged across batches, or satellites taken for nuclear reflections (the shell has taken it off already, with its note).
-  const r = opts.restore ? withoutSatelliteFit(withoutCrossBatchFit([loaded], opts.restore).workspace).workspace : undefined;
+  const r = opts.restore ? withoutSatelliteFit([loaded], withoutCrossBatchFit([loaded], opts.restore).workspace).workspace : undefined;
   const seed: SingleCrystalPageModel = {
     loaded,
     dataset,
@@ -349,8 +349,8 @@ class View implements SingleCrystalPageView {
 
   get spec(): ReturnType<typeof buildSingleCrystalSpec> {
     const fit = this.fitStructure;
-    // The rows follow the file, a batch of satellites alone among them, so that a magnetic model comes and goes without moving them.
-    const probed = this.measuredDataset;
+    // The rows follow the reflections fitted: a batch of satellites alone has no scale while there is no magnetic model (withMagneticModel).
+    const probed = this.probedDataset;
     return this.memo("spec", [fit, probed], () => buildSingleCrystalSpec(fit, probed, { extinction: 0 }));
   }
 
@@ -525,7 +525,7 @@ export function withAdpModel(m: SingleCrystalPageModel, anisotropic: boolean): S
   if (model === adpModelOf(v.fitStructure)) return m;
   // On X-ray data the hydrogens stay isotropic; neutrons see them as well as any atom.
   const adp: AdpSwitch = { model, seeds: Object.fromEntries(v.refinedStructure.sites.map((site) => [site.label, site.adp])), hydrogensIsotropic: m.probe === "xray" };
-  const fresh = buildSingleCrystalSpec(fitStructureOf(v.structure, adp, m.riding, m.restraints), v.measuredDataset, { extinction: 0 }).params;
+  const fresh = buildSingleCrystalSpec(fitStructureOf(v.structure, adp, m.riding, m.restraints), v.probedDataset, { extinction: 0 }).params;
   // The new ADP rows start (and reset) at the refined values, their ties gone.
   return { ...m, adp, params: rebuiltRows(m, fresh, (p) => p.kind === "bIso" || p.kind === "uAniso"), result: null };
 }
@@ -562,7 +562,7 @@ export function withRiding(m: SingleCrystalPageModel, on: boolean, options?: Rid
   const rules = on ? ridingRules({ ...v.refinedStructure, riding: [] }, options) : null;
   if (rules && rules.rules.length === 0) return { model: m, message: "no hydrogen is bonded to an atom of this model" };
   const riding = rules ? rules.rules : null;
-  const fresh = buildSingleCrystalSpec(fitStructureOf(v.structure, m.adp, riding, m.restraints), v.measuredDataset, { extinction: 0 }).params;
+  const fresh = buildSingleCrystalSpec(fitStructureOf(v.structure, m.adp, riding, m.restraints), v.probedDataset, { extinction: 0 }).params;
   return {
     model: { ...m, riding, params: rebuiltRows(m, fresh), result: null },
     message: rules && rules.unbonded.length ? `not riding (no parent in bonding distance): ${rules.unbonded.join(", ")}` : null,
@@ -584,7 +584,7 @@ export function withWeighting(m: SingleCrystalPageModel, next: ShelxWeighting | 
  */
 export function withTwinLaws(m: SingleCrystalPageModel, next: readonly TwinLaw[]): SingleCrystalPageModel {
   const v = pageView(m);
-  const { twinLaws: _, ...rest } = v.measuredDataset;
+  const { twinLaws: _, ...rest } = v.probedDataset;
   const fresh = buildSingleCrystalSpec(v.fitStructure, next.length ? { ...rest, twinLaws: next } : rest, { extinction: 0 }).params;
   const stays = (id: string): boolean => {
     const i = Number(/^twin_(\d+)$/.exec(id)?.[1] ?? 0) - 1;
@@ -621,7 +621,7 @@ export function withHand(m: SingleCrystalPageModel): { readonly model: SingleCry
   const flip = invertedModel(v.fitStructure, { total });
   const riding = m.riding ? invertedRiding(m.riding, invertedModel(v.refinedStructure, { total }).structure) : null;
   const nextFit = { ...flip.structure, ...(riding ? { riding } : {}) };
-  const fresh = buildSingleCrystalSpec(nextFit, v.measuredDataset, { extinction: 0 }).params;
+  const fresh = buildSingleCrystalSpec(nextFit, v.probedDataset, { extinction: 0 }).params;
   const old = new Map(m.params.map((p) => [p.id, p]));
   const lawOf = (id: string): number => Number(v.bindings.find((b) => b.parameterId === id && b.kind === "twinFraction")?.targetKey ?? 0) - 1;
   const fractions = m.twinLaws.map((_, i) => m.params.find((p) => p.kind === "twinFraction" && lawOf(p.id) === i)?.value ?? 0);
@@ -655,10 +655,9 @@ export function withRestraints(m: SingleCrystalPageModel, next: readonly Distanc
 export function withMerged(m: SingleCrystalPageModel, on: boolean): SingleCrystalPageModel {
   if (on === m.merged) return m;
   const v = pageView(m);
-  const every = withWholeIndices(m.dataset);
-  const set = on ? mergedDataset(every, v.structure.spaceGroup.operations) : every;
-  const fresh = buildSingleCrystalSpec(v.fitStructure, { ...v.measuredDataset, reflections: set.reflections }, { extinction: 0 }).params;
-  const { params, aside } = withBatchesOf(m, rebuiltRows(m, fresh), v.measuredDataset.reflections, set.reflections);
+  const set = on ? mergedDataset(v.measurement, v.structure.spaceGroup.operations) : v.measurement;
+  const fresh = buildSingleCrystalSpec(v.fitStructure, { ...v.probedDataset, reflections: set.reflections }, { extinction: 0 }).params;
+  const { params, aside } = withBatchesOf(m, rebuiltRows(m, fresh), v.fittedSet.reflections, set.reflections);
   return { ...m, merged: on, params, omitted: [], result: null, batchesAside: aside };
 }
 
@@ -735,15 +734,18 @@ export function withOutlierFilter(m: SingleCrystalPageModel, update: { readonly 
  * other set, goes when a model comes or goes.
  */
 export function withMagneticModel(m: SingleCrystalPageModel, magnetic: MagneticModel | null, momentParams: readonly RefinementParameter[] = [], momentBindings: readonly ParameterBinding[] = []): SingleCrystalPageModel {
-  const otherSet = (m.magnetic === null) !== (magnetic === null) && m.dataset.reflections.some((r) => isSatelliteIndex(r.h, r.k, r.l));
-  return {
+  const next: SingleCrystalPageModel = {
     ...m,
-    ...(otherSet ? { result: null } : {}),
     magnetic,
     momentBindings: magnetic ? momentBindings : [],
     // The whole magnetic model is replaced — k rows included, never orphaned.
     params: withCurrentTies([...m.params.filter((p) => !isMagneticModelParameterKind(p.kind)), ...(magnetic ? momentParams : [])]),
   };
+  const otherSet = (m.magnetic === null) !== (magnetic === null) && m.dataset.reflections.some((r) => isSatelliteIndex(r.h, r.k, r.l));
+  if (!otherSet) return next;
+  // A batch of satellites alone comes and goes with them: its scale is set aside while it is not fitted, and the next batch leads.
+  const { params, aside } = withBatchesOf(next, rebuiltRows(next, pageView(next).spec.params), pageView(m).fittedSet.reflections, pageView(next).fittedSet.reflections);
+  return { ...next, params, result: null, batchesAside: aside };
 }
 
 /**
@@ -1097,6 +1099,7 @@ export function liveStateOf(m: SingleCrystalPageModel, extra: { readonly busy: b
     totalReflections: m.dataset.reflections.length,
     measurement: v.measurement.reflections,
     satellitesLeftOut: v.satellitesLeftOut,
+    satellitesMomentFit: moments.satellites,
     ...(extra.structureFile ? { structureFile: extra.structureFile } : {}),
     ...(v.handText ? { inverted: v.handText, loadedAs: m.loaded } : {}),
     probe: m.probe,

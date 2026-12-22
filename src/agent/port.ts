@@ -302,6 +302,8 @@ export interface SingleCrystalLiveState {
   readonly totalReflections: number;
   /** The satellites (indices that are not whole) left out while there is no magnetic model; 0 with one, or without any. */
   readonly satellitesLeftOut: number;
+  /** Of those, how many the magnetic page's Refine moments fits: the omissions and the resolution range leave out the rest. */
+  readonly satellitesMomentFit: number;
   /** The measurement as loaded, every equivalent apart, without those: what the data reading reads when the fit runs on the merged set. */
   readonly measurement: readonly SingleCrystalReflection[];
   /** A SHELX .ins/.res loaded as the structure: what it instructs a refinement to do (TWIN, BASF, EXTI, WGHT, the hydrogens' U), in a few lines. */

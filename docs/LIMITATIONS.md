@@ -635,6 +635,17 @@ approximate, however plausible its output looks.
   yet, so both the fit and the reported wR2 and GooF weight by σ only.
 - A satellite within 0.001 of a whole index (an incommensurate k that small) is taken
   for the nuclear reflection.
+- The other way round, an index written from a cell transformed with rounded
+  coefficients is off by the rounding times the index: 33 × 0.3333 = 10.9989 is 0.0011
+  from 11, and is read as a satellite, left out of a fit without a magnetic model. The
+  page says how many satellites it leaves out: a count where the file should have
+  none is the sign. Transform the file with exact coefficients.
+- A single-crystal project from a file with indices that are not whole numbers, saved
+  without a magnetic model and with the σ filter on, can open without a fit that was
+  right: one saved before 2026-12-21 whose satellites were all outside its resolution
+  range, or one saved since from nearly whole indices. The filter chose its
+  reflections against the model the fit started from, which the project does not
+  keep, so the fit's R factors cannot be worked out again.
 - Merging the equivalents under a magnetic model asks a satellite for the group's
   absences too, and leaves some out: (0, 1.5, 0) in P 2₁.
 - A single-crystal project saved merged by a version before 2026-12-21, whose file has a

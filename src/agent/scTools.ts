@@ -1126,6 +1126,14 @@ function momentsFitText({ outlierFilter: { moments } }: SingleCrystalLiveState):
   return `; the magnetic page's Refine moments, which the user runs, fits ${moments.fitted}, among them ${moments.misfit} left out here for their misfit`;
 }
 
+/** Which of the satellites left out of the refinement the magnetic page's Refine moments fits. */
+function satellitesMomentFitText({ satellitesLeftOut: all, satellitesMomentFit: fitted }: SingleCrystalLiveState): string {
+  const runs = "The magnetic page's Refine moments, which the user runs,";
+  if (fitted === all) return `${runs} fits ${all === 1 ? "it" : "them"}.`;
+  if (fitted === 0) return `${runs} does not fit ${all === 1 ? "it either: the resolution range or an omission leaves it out" : "them either: the resolution range and the omissions leave them all out"}.`;
+  return `${runs} fits ${fitted} of them; the resolution range and the omissions leave out the other ${all - fitted}.`;
+}
+
 function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, select: readonly string[] | undefined): Record<string, unknown> {
   const ph = s.refinedStructure;
   const r = s.dataset.radiation;
@@ -1151,7 +1159,7 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
       ...(r.kind !== "neutron-tof" ? { wavelength: r.wavelength } : {}),
       reflectionsInFile: s.totalReflections,
       fitted: s.observationCount,
-      ...(s.satellitesLeftOut > 0 ? { satellites: `${satellitesLeftOutText(s.satellitesLeftOut)} The magnetic page's Refine moments, which the user runs, fits ${s.satellitesLeftOut === 1 ? "it" : "them"}.` } : {}),
+      ...(s.satellitesLeftOut > 0 ? { satellites: `${satellitesLeftOutText(s.satellitesLeftOut)} ${satellitesMomentFitText(s)}` } : {}),
       merging: {
         ...uniqueView(s),
         redundancy: sig(quotedMerge(s).redundancy, 3),
