@@ -258,19 +258,18 @@ describe("what the page, the CIF and the report say", () => {
   });
 
   it("reflections cut for their extinction are not called misfits, here or there", () => {
-    // Strong extinction, no magnetic model yet: the cut on y takes strong nuclear reflections, and satellites by a factor they do not have.
+    // Strong extinction, no magnetic model yet: the cut on y takes strong nuclear reflections; the satellites are left out for want of a model, and are fitted there.
     const { bare } = pageOf(HALF, 1, { extinction: 60 });
     const y = withOutlierFilter(bare, { on: true, cutoffSigma: 0, minExtinction: 0.8 });
-    const satellite = (r: { l: number }): boolean => !Number.isInteger(r.l);
-    const cut = pageView(y).keptDataset.reflections.filter((r) => !pageView(y).activeDataset.reflections.includes(r));
-    const [ofSatellites, ofNuclear] = [cut.filter(satellite).length, cut.filter((r) => !satellite(r)).length];
-    expect(ofSatellites).toBeGreaterThan(0);
+    const satellites = bare.dataset.reflections.filter((r) => !Number.isInteger(r.l)).length;
+    const ofNuclear = pageView(y).excluded;
+    expect(satellites).toBeGreaterThan(0);
     expect(ofNuclear).toBeGreaterThan(0);
     const n = bare.dataset.reflections.length - ofNuclear;
-    expect(momentFitNote(y)).toBe(`Refine moments and the ranking of the groups fit ${n} reflections. Among them are ${ofSatellites} satellites that the refinement page's filter leaves out by an extinction factor, which a satellite does not have. ${ofNuclear} are left out here too, for their extinction.`);
-    expect(liveStateOf(y, { busy: false }).outlierFilter.moments).toEqual({ fitted: n, misfit: 0, satellites: ofSatellites });
+    expect(momentFitNote(y)).toBe(`Refine moments and the ranking of the groups fit ${n} reflections. Among them are ${satellites} satellites, which the refinement page leaves out while it has no magnetic model. ${ofNuclear} are left out here too, for their extinction.`);
+    expect(liveStateOf(y, { busy: false }).outlierFilter.moments).toEqual({ fitted: n, misfit: 0, satellites });
     // Both cuts: each with its own count.
-    const both = withOutlierFilter(y, { cutoffSigma: 6 });
+    const both = withOutlierFilter(y, { cutoffSigma: 1 });
     const note = momentFitNote(both)!;
     const misfit = liveStateOf(both, { busy: false }).outlierFilter.moments!.misfit;
     expect(misfit).toBeGreaterThan(0);
@@ -294,13 +293,14 @@ describe("what the page, the CIF and the report say", () => {
 
   it("the filter off: every reflection, or as many as the omissions and the range leave", async () => {
     const { page } = pageOf(HALF, 1);
-    const n = page.dataset.reflections.length;
+    // No model on this page: the nuclear reflections.
+    const n = page.dataset.reflections.filter((r) => Number.isInteger(r.l)).length;
     const { port } = singleCrystalPort(structure, page.dataset);
     const seen: string[] = [];
     const { ex } = executor(fakeHost(port).host, (entry) => { seen.push(entry.preview ?? ""); return true; });
     port.setOutlierFilter({ on: true });
     await ex.run("set_outlier_filter", { on: false });
-    const first = page.dataset.reflections[0]!;
+    const first = page.dataset.reflections.find((r) => Number.isInteger(r.l))!;
     port.setOmitted([{ h: first.h, k: first.k, l: first.l, reason: "test" }]);
     port.setOutlierFilter({ on: true });
     await ex.run("set_outlier_filter", { on: false });

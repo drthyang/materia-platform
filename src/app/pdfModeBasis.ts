@@ -30,6 +30,7 @@
  */
 
 import { withoutCrossBatchFit } from "@/app/reopenMergedFit";
+import { readOtherwiseText, withoutSatelliteFit } from "@/app/reopenSatelliteFit";
 import { severalKText } from "@/core/export/fullprofInt";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfWorkspace, Workspace } from "@/core/project/types";
@@ -191,18 +192,22 @@ function atomicReopen(structure: StructureModel, ws: PdfWorkspace, saved: readon
  * A file's workspace as the app reopens it (a project, an autosave, a history
  * step): a PDF workspace on an earlier own-mode basis converted, with the note
  * to show; a single-crystal one without a fit of equivalents merged across
- * batches, with its note; throws ProjectFileError, with the plain reason, when
- * it is refused.
+ * batches, or of indices cut to whole numbers, with its note; throws
+ * ProjectFileError, with the plain reason, when it is refused.
  */
 export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace): { readonly workspace: Workspace; readonly note: string | null } {
   if (ws.technique === "singleCrystal") {
     const merged = withoutCrossBatchFit(structures, ws);
+    const satellites = withoutSatelliteFit(structures, merged.workspace);
+    // A fit merged across batches by an earlier version took the satellites in too: said beside it.
+    const read = merged.note ? readOtherwiseText(structures, ws) : null;
     // Rows an earlier version read at one k, numbered for several of their file's list, which the project does not keep.
     const several = ([["The reflections", ws.dataset], ["The magnetic data", ws.magneticDataset]] as const).flatMap(([what, d]) => {
       const text = d ? severalKText(d.reflections) : null;
       return text ? [`${what} of this project: ${text} before exporting or merging them.`] : [];
     });
-    return { workspace: merged.workspace, note: [merged.note, ...several].filter((t) => t !== null).join(" ") || null };
+    const first = merged.note ? (read ? `${merged.note} ${read}` : merged.note) : satellites.note;
+    return { workspace: satellites.workspace, note: [first, ...several].filter((t) => t !== null).join(" ") || null };
   }
   if (ws.technique !== "pdf") return { workspace: ws, note: null };
   const r = reopenOwnModeBasis(structures, ws);
