@@ -32,7 +32,7 @@ import { EXTINCTION_PARAMETER_LABELS, suggestShelxWeighting, type WeightingSugge
 import { isHydrogen, withAdpModel as structureWithAdpModel } from "@/core/crystal/adp";
 import { ridingRules, type RidingOptions } from "@/core/crystal/riding";
 import { inversionText, invertedModel, invertedRiding, invertedTwinFractions } from "@/core/crystal/inversion";
-import { resolveTies, withCurrentTies, withEqualTies, withoutEsd, type EqualTieUpdate, patchedRow } from "@/core/refinement/constraints";
+import { resolveTies, withCurrentTies, withEqualTies, withoutEsd, type EqualTieUpdate, patchedRow, withoutTiedEsds } from "@/core/refinement/constraints";
 import { keptRow, withValidUserTies } from "@/app/powderSession";
 import { dSpacing } from "@/core/crystal/unitCell";
 import type { MagneticModel } from "@/core/magnetic/types";
@@ -146,17 +146,6 @@ export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystal
   // A row an earlier version left behind its tie is brought to what the tie gives, which the plot always had (the owner's decision, 2026-12-21).
   const params = withCurrentTies(restoreSingleCrystalParameters(fresh, r));
   return { ...seed, params, result: withoutTiedEsds(seed.result, params) };
-}
-
-/**
- * The last fit less the esds that rows tied now had when they refined on their
- * own, and those of `released` rows: a tied row's is its leader's
- * (esdsWithTies). The same fit when there is none.
- */
-function withoutTiedEsds(result: RefinementResult | null, params: readonly RefinementParameter[], released: readonly string[] = []): RefinementResult | null {
-  if (!result) return null;
-  const gone = new Set([...params.filter((p) => p.expression).map((p) => p.id), ...released].filter((id) => result.esd[id] !== undefined));
-  return gone.size === 0 ? result : { ...result, esd: Object.fromEntries(Object.entries(result.esd).filter(([id]) => !gone.has(id))) };
 }
 
 /** The page as a project saves it; the magnetic dataset and the modulated-moment form are the workbench's. */

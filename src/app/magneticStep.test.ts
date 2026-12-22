@@ -530,6 +530,19 @@ describe("the step's state, as the panel keeps it", () => {
     expect(view(step).fitWR).not.toBeNull();
   }, 60000);
 
+  it("a moment typed back to exactly its fitted value has its esd again (#281 round 2)", async () => {
+    const { step } = stepOn();
+    step.setK([0, 0, 0.5]);
+    step.choose(1);
+    expect(await step.refineMoments()).not.toBeNull();
+    const id = view(step).build!.params.map((p) => p.id).find((x) => view(step).fitRounds?.esd[x] !== undefined)!;
+    const [fitted, esd] = [step.state().amps[id]!, view(step).fitRounds!.esd[id]];
+    step.setAmp(id, fitted + 0.4);
+    expect(view(step).fitRounds!.esd[id]).toBeUndefined();
+    step.setAmp(id, fitted);
+    expect(view(step).fitRounds!.esd[id]).toBe(esd);
+  }, 60000);
+
   it("drops the moments fit's readout for good when the group or the data change", async () => {
     const { step, set } = stepOn();
     step.setK([0, 0, 0.5]);

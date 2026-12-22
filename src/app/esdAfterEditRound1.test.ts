@@ -14,7 +14,9 @@ import { fractionsOf } from "@/core/diagnostics/phaseFractions";
 import { atomTable, atomTableNote } from "@/core/export/reportTables";
 import { shownEsds } from "@/core/refinement/constraints";
 import { singleCrystalCifText, withEsds } from "@/app/reportInputs";
-import { pageView, reportInputOf, singleCrystalPage, withParameter, withReset, withTwinLaws, type SingleCrystalPageModel } from "@/app/singleCrystalPage";
+import { pageView, reportInputOf, singleCrystalPage, withAdpModel, withParameter, withReset, withTwinLaws, type SingleCrystalPageModel } from "@/app/singleCrystalPage";
+import { emptyPage, withPageParameterTies, withPattern, withStructure } from "@/app/powderPage";
+import { sessionPort } from "@/testSupport/agentHeadless";
 import { pdfPage, withReset as pdfReset } from "@/app/pdfPage";
 import { gata4se8PdfExample } from "@/examples/gata4se8Pdf";
 
@@ -32,6 +34,7 @@ const crystal = (ops = P1, symbol = "P 1"): StructureModel => ({
   ],
 });
 const data = { id: "d", name: "d", radiation: { kind: "neutron" as const, wavelength: 1.1 }, reflections: [{ h: 1, k: 0, l: 0, iObs: 10, sigma: 1 }, { h: 0, k: 1, l: 1, iObs: 20, sigma: 1 }] };
+const row = (m: SingleCrystalPageModel, id: string): RefinementParameter => m.params.find((p) => p.id === id)!;
 const fitted = (m: SingleCrystalPageModel, esd: Readonly<Record<string, number>>, combination?: Readonly<Record<string, number>>): SingleCrystalPageModel => ({ ...m, params: m.params.map((p) => (esd[p.id] !== undefined ? { ...p, fixed: false } : p)), result: fitOf(m.params, esd, combination) });
 const twinning = (m: SingleCrystalPageModel): string => (reportInputOf(m) as unknown as { data?: { label: string; value: string }[] }).data?.find((r) => r.label === "Twinning")?.value ?? JSON.stringify(reportInputOf(m)).match(/"Twinning","value":"([^"]*)"/)?.[1] ?? "";
 
@@ -120,5 +123,43 @@ describe("6: a selective reset is an edit of those rows", () => {
     const reset = pdfReset(m, ["delta2"]);
     expect(reset.result).toBe(m.result);
     expect(shownEsds(reset.params, reset.result)).toEqual({ pdfScale: 0.01 });
+  });
+});
+
+describe("round 2", () => {
+  it("2: a held row that was edited is edited: U_eq has no esd when a held U row moved", () => {
+    const aniso = withAdpModel(singleCrystalPage(crystal(), data), true);
+    const u = aniso.params.filter((p) => p.kind === "uAniso" && p.id.includes("O1")).map((p) => p.id);
+    // The fit refined O1's U rows; then U11's row is held and raised by 0.012.
+    const fit = fitted(aniso, Object.fromEntries(u.map((id) => [id, 0.005])));
+    const held = { ...fit, params: fit.params.map((p) => (p.id === u[0] ? { ...p, fixed: true } : p)) };
+    const edited = withParameter(held, u[0]!, { value: row(held, u[0]!).value + 0.012 });
+    const ueq = (x: SingleCrystalPageModel): string => atomTable({ structure: pageView(x).refinedStructure, params: withEsds(x.params, x.result), bindings: pageView(x).bindings }, "singleCrystal").rows.find((r) => r.label === "O1")!.adp;
+    expect(ueq(held)).toMatch(/\(\d+\)/);
+    expect(ueq(edited)).not.toMatch(/\(/);
+  });
+
+  describe("3: a tie made after a fit on the powder page", () => {
+    const one = crystal([parseSymmetryOperation("x,y,z"), parseSymmetryOperation("-x,-y,-z")], "P -1");
+    const pattern = { id: "d", name: "d", xUnit: "twoTheta", radiation: { kind: "neutron", wavelength: 1.5 }, points: Array.from({ length: 200 }, (_, i) => ({ x: 20 + 0.4 * i, yObs: 100, sigma: 10 })) } as never;
+    const page = withPattern(withStructure(emptyPage(), one), pattern, { name: "d", text: "" });
+    const rows = page.session.powderParams.map((p) => (p.id === "B_Mn1" || p.id === "B_O1" || p.id === "scale" ? { ...p, fixed: false } : p));
+    const fittedPage = { ...page, session: { ...page.session, powderParams: rows }, result: fitOf(rows, { B_Mn1: 0.03, B_O1: 0.05, scale: 0.2 }) };
+
+    it("keeps the fit: the follower takes the leader's value and esd, the others keep theirs", () => {
+      const tied = withPageParameterTies(fittedPage, { equal: ["B_Mn1", "B_O1"] });
+      expect(tied.result).not.toBeNull();
+      expect(shownEsds(tied.session.powderParams, tied.result)).toMatchObject({ B_Mn1: 0.03, B_O1: 0.03, scale: 0.2 });
+    });
+
+    it("5: the Copilot's test page keeps the fit on a reset of some rows, as the app; a reset of all clears it", async () => {
+      const { port } = sessionPort(fittedPage.session);
+      expect(await port.refine()).toBeNull();
+      expect(port.state().result).not.toBeNull();
+      port.reset(["B_O1"]);
+      expect(port.state().result).not.toBeNull();
+      port.reset();
+      expect(port.state().result).toBeNull();
+    }, 60_000);
   });
 });

@@ -253,7 +253,9 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
     cancel: () => calls.push("cancel"),
     reset: (ids) => {
       calls.push(ids ? `reset ${ids.join(",")}` : "reset");
-      change((s) => withReset(s, ids));
+      // As the app: a reset of some rows is an edit of those, and the fit stays; a reset of every row clears it.
+      if (ids) held = { ...held, session: withReset(held.session, ids) };
+      else change((s) => withReset(s, ids));
     },
     magnetic: () => magnetic,
     openStep: (step) => calls.push(`step ${step}`),

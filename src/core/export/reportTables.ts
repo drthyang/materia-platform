@@ -112,7 +112,7 @@ export function displacementColumn(phase: TablePhase, technique: TableTechnique)
   const bends = new Map<string, { axis: readonly number[]; parts: ReturnType<typeof partsOf> }[]>();
   for (const b of phase.bindings) {
     const p = byId.get(b.parameterId);
-    if (b.kind !== "uAniso" || !b.targetKey || !b.uBasis || !p || (p.fixed && !p.expression) || !(p.esd !== undefined && (p.esd > 0 || Number.isNaN(p.esd)))) continue;
+    if (b.kind !== "uAniso" || !b.targetKey || !b.uBasis || !p || p.esd === undefined || (!Number.isNaN(p.esd) && ((p.fixed && !p.expression) || !(p.esd > 0)))) continue;
     (bends.get(b.targetKey) ?? bends.set(b.targetKey, []).get(b.targetKey)!).push({ axis: [uEquivalent(b.uBasis as Parameters<typeof uEquivalent>[0], st.cell)], parts: partsOf(p.id) });
   }
   return {

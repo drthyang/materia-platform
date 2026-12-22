@@ -113,7 +113,7 @@ import { type Session, SYNTHETIC_SOURCE, EMPTY_SOURCE } from "@/app/powderSessio
 import {
   BACKGROUND_TERMS, backgroundTermsEntry, curvesGoodnessOfFit, extentOf, pageAgreement, hasTensorAdp, magneticApplied as magneticAppliedOn, magneticProfileOf, momentRowsFree as momentRowsFreeOn, observationsIn, posteriorRun, powderFit as powderFitOn,
   powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR as weightedROf, withAnisotropicAdp, withAntisitePair, withBackgroundTerms,
-  withBackgroundType, withCorrections, withMagneticModelRows, withMagneticPreview, withMomentRoundRows, withMustrain, withParameterTies, withReset, withSiteTies, withSiteTotal, withParameter, pageAxis, powderMomentFit, residualPeaksOf, magneticModelSummary,
+  withBackgroundType, withCorrections, withMagneticModelRows, withMagneticPreview, withMomentRoundRows, withMustrain, withPageParameterTies, withReset, withSiteTies, withSiteTotal, withParameter, pageAxis, powderMomentFit, residualPeaksOf, magneticModelSummary,
   changed, snapshotHolds, specInstrumentOf, withFit, withFixed, withZeroAdpApplied, withZeroAdpPruned, withZeroAdpReleased, zeroAdpOf, type FittedMoments, type PowderPage, type PowderPageModel,
 } from "@/app/powderPage";
 import { zeroAdpStepLabel, type ZeroAdpChoice, type ZeroAdpFix, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
@@ -703,7 +703,8 @@ export function PowderWorkbench({
    * release such ties (the rows come back fixed at their value).
    */
   function setParameterTies(update: EqualTieUpdate): void {
-    change((s) => withParameterTies(s, update));
+    // The fit stays: a follower takes its leader's value and esd (withPageParameterTies), as on the single-crystal page.
+    setPage((p) => withPageParameterTies(p, update));
     const label = update.equal
       ? `Tie ${update.equal.slice(1).join(", ")} = ${update.equal[0]}`
       : `Release ${(update.release ?? []).join(", ")}`;

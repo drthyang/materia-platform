@@ -400,6 +400,17 @@ export function withoutMovedEsds(before: readonly RefinementParameter[], after: 
   return after.map((p) => (p.esd !== undefined && was.has(p.id) && was.get(p.id) !== p.value ? withoutEsd(p) : p));
 }
 
+/**
+ * The last fit less the esds that rows tied now had when they refined on their
+ * own, and those of rows released: a tied row's is its leader's (esdsWithTies),
+ * a released one has none until the next fit. The same fit when there is none.
+ */
+export function withoutTiedEsds<R extends Pick<RefinementResult, "esd">>(result: R | null, params: readonly RefinementParameter[], released: readonly string[] = []): R | null {
+  if (!result) return null;
+  const gone = new Set([...params.filter((p) => p.expression).map((p) => p.id), ...released].filter((id) => result.esd[id] !== undefined));
+  return gone.size === 0 ? result : { ...result, esd: Object.fromEntries(Object.entries(result.esd).filter(([id]) => !gone.has(id))) };
+}
+
 /** A fit's own esds (`result.esd`, a refined row's) less those of rows edited since it (`editedSinceFit`). */
 export function fittedEsds(params: readonly RefinementParameter[], result: Pick<RefinementResult, "esd" | "parameters"> | null | undefined): Record<string, number> {
   if (!result) return {};

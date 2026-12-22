@@ -19,7 +19,7 @@ import { buildMagneticPowderProblem, magneticComponentCurve } from "@/core/workf
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { multiPhaseCurves } from "@/core/workflow/multiPhase";
 import { applyParameters } from "@/core/workflow/apply";
-import { isUserTie, withCurrentTies, withEqualTies, type EqualTieUpdate, withoutMovedEsds, patchedRow } from "@/core/refinement/constraints";
+import { isUserTie, withCurrentTies, withEqualTies, type EqualTieUpdate, withoutMovedEsds, patchedRow, withoutTiedEsds } from "@/core/refinement/constraints";
 import { activeZeroAdpFixes, withFixRecorded, withZeroAdpProposal, zeroAdpFix, zeroAdpProposals, type ZeroAdpFix, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
 import type { PeakShape } from "@/core/diffraction/profile";
 import { evaluateBackground, interpAnchors, type BackgroundType } from "@/core/diffraction/background";
@@ -284,6 +284,17 @@ export function hasTensorAdp(structure: StructureModel): boolean {
 /** Tie parameters of one kind to one refined value, or release such ties (the rows come back fixed at the value their tie gave). */
 export function withParameterTies(s: Session, update: EqualTieUpdate): Session {
   return withZeroAdpPruned({ ...s, powderParams: withCurrentTies(withEqualTies(withCurrentTies(s.powderParams), update)) });
+}
+
+/**
+ * Ties made or released on the page after a fit, as on the single-crystal page:
+ * the fit stays, a follower takes its leader's value and esd, a released row
+ * has none until the next fit, and untouched rows keep theirs.
+ */
+export function withPageParameterTies(p: PowderPage, update: EqualTieUpdate): PowderPage {
+  const session = withParameterTies(p.session, update);
+  const { snapshot: _snapshot, ...rest } = p;
+  return { ...rest, session, result: withoutTiedEsds(p.result, session.powderParams, update.release) };
 }
 
 /** One row edited in the parameter panel; the rows tied to it follow. */

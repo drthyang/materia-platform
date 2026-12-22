@@ -96,3 +96,18 @@ page's values.
 | 9. Atom table note | From any NaN row (the scale alone said "changed") | From the values the table shows | `esdAfterEditRound1.test.ts` |
 
 Of the new tests, 8 fail at `33cf09c9`.
+
+## Review round 2 (the last)
+
+| Item | Before (reproduced) | Now | Test |
+| --- | --- | --- | --- |
+| 1. A moment typed back to its fitted value | The esd stayed gone | The fit's esds are kept; the step shows none for an amplitude not at the value the fit ended at (and its tied rows): typed back exactly, it is back | `magneticStep.test.ts` |
+| 2. A held row that was edited | U_eq kept `0.014(2)` (the reviewer's `0.012(5)`); the CIF and the MCP bundle skipped a held row before reading its NaN | Held or free, an edited row is edited | `esdAfterEditRound1.test.ts` |
+| 3. A tie made after a fit on the powder page | Cleared the fit and every esd (`PowderWorkbench.tsx`, read; the test calls the new function) | As on the single-crystal page: the fit stays, the follower takes its leader's value and esd, the others keep theirs (`withPageParameterTies`, with the single-crystal page's `withoutTiedEsds` moved to the core and shared) | same |
+| 4. `reset_parameters`'s description | "… and clear the result …" | Below, word for word | model-text snapshots updated |
+| 5. The Copilot's test page | Cleared the fit on any powder reset | As the app: a reset of some rows keeps it | `esdAfterEditRound1.test.ts` |
+
+`reset_parameters`, new description (the owner approves it at the merge): "Put parameters back to their starting values (as loaded): `parameters` (ids or globs) for only those — e.g. a profile term that refined to an unphysical value — or all when omitted (the Reset control). Some: the fit stays, and they and the rows tied to them have no esd until the next fit. All: the fit is cleared. Recorded as a step, so it can be undone. It sets no value of your choosing." It is kept short: the local model's PDF tool set has a size budget (`toolScope.test.ts`), which a longer one went over.
+
+Not here: the multi-phase GSAS-II bundle (task 027, with the cloud builder).
+
