@@ -971,7 +971,7 @@ function magneticPowderOutputs(args: MagneticPowderArgs, refined: RefinementPara
   components: { x: number[]; yObs: number[]; yNuclear: number[]; yMagnetic: number[]; yCalc: number[] };
 } {
   const phases = (args.extraPhases ?? []).map((s) => ({ structure: s, id: s.id }));
-  const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])));
+  const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])), applyParameters(args.structure, args.bindings, resolveTies(refined, Object.fromEntries(refined.map((p) => [p.id, p.value])))).model.cell);
   const c = magneticPowderComponents(args.structure, refinedMagnetic, args.pattern, refined, args.bindings, args.profile, phases);
   const excluded = excludedPointMask(c.yObs);
   const inWindow = (x: number): boolean => !args.fitRange || (x >= args.fitRange.min && x <= args.fitRange.max);
@@ -2245,7 +2245,7 @@ export async function refine_mpdf(args: {
   const refined = args.parameters.map((p) => ({ ...p, value: result.parameters[p.id] ?? p.value }));
   // The protocol never carries the refined magnetic model back; every caller
   // reconstructs it from the converged values (the magnetic powder convention).
-  const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])));
+  const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])), applyParameters(args.structure, args.bindings, resolveTies(refined, Object.fromEntries(refined.map((p) => [p.id, p.value])))).model.cell);
   const c = mpdfComponents(args.structure, refinedMagnetic, args.pattern, refined, args.bindings, args.fitRange);
   const inRange = (r: number): boolean =>
     (args.fitRange?.min === undefined || r >= args.fitRange.min) &&

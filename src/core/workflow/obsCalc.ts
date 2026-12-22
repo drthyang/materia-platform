@@ -215,7 +215,7 @@ export function powderReflectionObsCalc(
     // decomposition would render baked moments instead of the live parameter
     // values. Route through the magnetic-aware set (magneticPowder.ts) instead.
     const magBindings = multiPhase ? magneticPhaseBindings(bindings, structure.id) : bindings;
-    const appliedMag = applyMagneticMoments(magnetic, magBindings, resolved);
+    const appliedMag = applyMagneticMoments(magnetic, magBindings, resolved, appliedPrimary.model.cell);
     const magScaleBinding = magBindings.find((b) => b.kind === "magneticScale");
     const magFactor = magScaleBinding ? resolved[magScaleBinding.parameterId] ?? 1 : 1;
     const magScale = appliedPrimary.scale * magFactor;
