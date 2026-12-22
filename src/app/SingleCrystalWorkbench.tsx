@@ -12,7 +12,7 @@
  */
 
 import { distinctReflections } from "@/core/diffraction/merge";
-import { satellitesLeftOutText } from "@/core/diffraction/satellites";
+import { satellitesKeptText, satellitesLeftOutText } from "@/core/diffraction/satellites";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, useCallback } from "react";
 import type { HistoryBinding } from "@/app/historyBinding";
 import type { EngineExportsRef } from "@/app/workbenchEngine";
@@ -165,6 +165,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
 
   // Anisotropic sites whose refined U is not positive-definite (validation).
   const nonPositiveDefinite = useMemo(() => nonPositiveDefiniteSites(refinedStructure), [refinedStructure]);
+  // Merged under a magnetic model, the satellites kept as measured: said, with both counts.
+  const satellitesKept = satellitesKeptText(view.fittedSet.merged, view.fittedSet.reflections.length);
   const outliers = useMemo(
     () => [...comparison.rows].sort((a, b) => Math.abs(b.deltaOverSigma) - Math.abs(a.deltaOverSigma)).slice(0, 6),
     [comparison],
@@ -778,6 +780,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
           {qualityView === "refinement" && batchesCounted && <div style={{ fontSize: fz.small, color: color.secondary }}>{batchesCounted}</div>}
 
           {satellitesLeftOut > 0 && <div style={{ fontSize: fz.small, color: color.noteInk }}>{satellitesLeftOutText(satellitesLeftOut)}</div>}
+          {satellitesKept && <div style={{ fontSize: fz.small, color: color.noteInk }}>{satellitesKept}</div>}
 
           {/* Outlier (σ) reflection filter: here in the working view; in the
               validation view it sits in the Outliers panel, where it acts. */}

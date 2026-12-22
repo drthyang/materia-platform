@@ -303,12 +303,13 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
         return `Every measurement is fitted again: ${s.measurement.length} reflections. The omissions and the last fit are cleared.`;
       });
     }
-    const m = mergedDataset(s.dataset, s.structure.spaceGroup.operations);
+    const m = mergedDataset(s.dataset, s.structure.spaceGroup.operations, { satellitesApart: !!s.magnetic });
     const apartNote = batchesMergedNote(s.dataset);
     return change(`Merge the equivalents as SHELXL's MERG 2: ${s.measurement.length} measurements → ${m.reflections.length} reflections, ${m.merged!.friedelApart ? "Friedel opposites apart" : "Friedel opposites merged (centrosymmetric)"}${apartNote ? `. ${apartNote}` : ""}`, () => {
       port.setMerged(true);
       const apart = s.merge.friedelApart;
       const absent = m.merged!.absences ? `, ${m.merged!.absences} systematic absence${m.merged!.absences === 1 ? "" : "s"} left out${m.merged!.absentMeasurements ? ` (${m.merged!.absentMeasurements} measurements)` : ""}` : "";
+      const kept = m.merged!.satellites ? `; the ${m.merged!.satellites} satellite${m.merged!.satellites === 1 ? " is" : "s are"} kept as measured, since a magnetic model is applied and the nuclear Laue class and absences are not theirs` : "";
       // A file the data reduction merged already holds each reflection once: the merge only leaves out the absences, and gives no R_int.
       if ((apart ?? s.merge).redundancy <= 1 + 1e-9) {
         const why = s.merge.batches !== undefined
@@ -319,7 +320,7 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
       const rInt = apart && m.merged!.friedelApart
         ? `R_int ${pct(apart.rInt)} % for this merge, as SHELXL reports it (${pct(s.merge.rInt)} % in the Laue class, the mates merged)`
         : `R_int ${rIntOf(s)}${typeof rIntOf(s) === "number" ? " %" : ""}`;
-      return `${s.measurement.length} measurements merged into ${m.reflections.length} reflections, ${m.merged!.friedelApart ? "the Friedel opposites kept apart (a non-centrosymmetric group: they differ by the anomalous signal)" : "the Friedel opposites merged too (a centrosymmetric group)"}${absent}. ${rInt}; the data reading keeps the measurement as loaded. ${apartNote ? `${apartNote} ` : ""}The omissions and the last fit are cleared: refine again.`;
+      return `${s.measurement.length} measurements merged into ${m.reflections.length} reflections, ${m.merged!.friedelApart ? "the Friedel opposites kept apart (a non-centrosymmetric group: they differ by the anomalous signal)" : "the Friedel opposites merged too (a centrosymmetric group)"}${absent}${kept}. ${rInt}; the data reading keeps the measurement as loaded. ${apartNote ? `${apartNote} ` : ""}The omissions and the last fit are cleared: refine again.`;
     });
   },
   restrain_distances: (input, s, port) => {
@@ -855,7 +856,13 @@ const measurementKey = (r: SingleCrystalRow): string => `${r.h},${r.k},${r.l},${
  * far from the rest, which agree, is a measurement that failed inside the
  * merge; all of them off together is the model's misfit.
  */
+/** The measurement as loaded that the merge averaged: under a magnetic model the satellites, kept as measured, are not of it. */
+function mergedMeasurement(s: SingleCrystalLiveState): SingleCrystalLiveState["measurement"] {
+  return s.dataset.merged?.satellites ? s.measurement.filter((r) => !isSatelliteIndex(r.h, r.k, r.l)) : s.measurement;
+}
+
 function mergedReading(s: SingleCrystalLiveState, row: SingleCrystalRow): string {
+  if (s.dataset.merged?.satellites && isSatelliteIndex(row.h, row.k, row.l)) return "a satellite, kept as measured under the magnetic model";
   const ops = s.structure.spaceGroup.operations;
   const rotations = s.dataset.merged?.friedelApart ? pointGroupRotations(ops) : laueRotations(ops);
   const key = canonicalKey(rotations, row.h, row.k, row.l);
@@ -1111,7 +1118,7 @@ function validationOf(s: SingleCrystalLiveState): ScValidation {
   return singleCrystalValidation({
     rows: s.rows.map((r) => ({ h: r.h, k: r.k, l: r.l, foSq: r.foSq, fcSq: r.fcSq, ...(r.sigma > 0 ? { sigma: r.sigma } : {}), ...batchOf(r) })),
     // Fitting the merge, each shell's R_int still reads the measurement.
-    ...(s.dataset.merged ? { measurement: s.measurement.map((m) => ({ h: m.h, k: m.k, l: m.l, intensity: m.iObs, sigma: m.sigma ?? 0, ...batchOf(m) })) } : {}),
+    ...(s.dataset.merged ? { measurement: mergedMeasurement(s).map((m) => ({ h: m.h, k: m.k, l: m.l, intensity: m.iObs, sigma: m.sigma ?? 0, ...batchOf(m) })) } : {}),
     cell: s.structure.cell,
     spaceGroup: s.structure.spaceGroup,
     nParams: s.parameters.filter((p) => !p.fixed && !p.expression).length,
@@ -1162,6 +1169,7 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
       reflectionsInFile: s.totalReflections,
       fitted: s.observationCount,
       ...(s.satellitesLeftOut > 0 ? { satellites: `${satellitesLeftOutText(s.satellitesLeftOut)} ${satellitesMomentFitText(s)}` } : {}),
+      ...(s.satellitesKept ? { satellitesMerged: s.satellitesKept } : {}),
       merging: {
         ...uniqueView(s),
         redundancy: sig(quotedMerge(s).redundancy, 3),
@@ -1235,7 +1243,7 @@ const overallScale = (s: SingleCrystalLiveState): number => s.parameters.find((p
 function mergedText(s: SingleCrystalLiveState): string {
   const m = s.dataset.merged!;
   const absences = m.absences ? `, ${m.absences} systematic absence${m.absences === 1 ? "" : "s"} left out${m.absentMeasurements ? ` (${m.absentMeasurements} of the measurements: ${m.from - m.absentMeasurements} without them, the count SHELXL reports)` : ""}` : "";
-  return `the equivalents merged as SHELXL's MERG 2: ${m.from} measurements → ${s.dataset.reflections.length} reflections, ${m.friedelApart ? "the Friedel opposites apart" : "the Friedel opposites merged (centrosymmetric)"}${absences}`;
+  return `the equivalents merged as SHELXL's MERG 2: ${m.from} measurements → ${s.dataset.reflections.length} reflections, ${m.friedelApart ? "the Friedel opposites apart" : "the Friedel opposites merged (centrosymmetric)"}${absences}${m.satellites ? `; the ${m.satellites} satellite${m.satellites === 1 ? "" : "s"} kept as measured under the magnetic model` : ""}`;
 }
 
 /** reflection_statistics: the data before the model. */
@@ -1245,7 +1253,7 @@ function statisticsView(s: SingleCrystalLiveState): Record<string, unknown> {
   const special = s.structure.sites.filter((site) => allowedPositionShifts(ops, site.position).basis.length < 3).length;
   const batchOf = batchFor(s);
   // The data as measured: with the fit on the merged set, the measurement as loaded (its absences, its Friedel pairs).
-  const read = s.dataset.merged ? s.measurement.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0, ...batchOf(r) })) : s.rows.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.foSq, sigma: r.sigma, ...batchOf(r) }));
+  const read = s.dataset.merged ? mergedMeasurement(s).map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0, ...batchOf(r) })) : s.rows.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.foSq, sigma: r.sigma, ...batchOf(r) }));
   const st = reflectionStatistics(read, s.structure.cell, s.structure.spaceGroup, { sites: s.structure.sites.length, special, twinned: s.twinLaws.some((l) => !isInversion(l)) });
   const quoted = quotedMerge(s);
   return {

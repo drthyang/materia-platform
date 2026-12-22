@@ -338,7 +338,14 @@ export function isOmitted(r: Pick<SingleCrystalReflection, "h" | "k" | "l" | "ba
  * more: their scales are the refinement's to find. Each measurement's own
  * wavelength does not survive a merge.
  */
-export function mergedDataset(dataset: SingleCrystalDataset, operations: readonly SymmetryOperation[]): SingleCrystalDataset {
+export function mergedDataset(dataset: SingleCrystalDataset, operations: readonly SymmetryOperation[], opts: { readonly satellitesApart?: boolean } = {}): SingleCrystalDataset {
+  // Under a magnetic model the satellites stay as measured: the nuclear Laue class and absences are not the magnetic ones (one equivalent
+  // of a satellite can differ from another under the model, and a satellite at an index the nuclear group forbids is measured).
+  if (opts.satellitesApart && dataset.reflections.some((r) => isSatelliteIndex(r.h, r.k, r.l))) {
+    const satellites = dataset.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l));
+    const nuclear = mergedDataset({ ...dataset, reflections: dataset.reflections.filter((r) => !isSatelliteIndex(r.h, r.k, r.l)) }, operations);
+    return { ...nuclear, reflections: [...nuclear.reflections, ...satellites], merged: { ...nuclear.merged!, from: dataset.reflections.length, satellites: satellites.length } };
+  }
   const centric = isCentrosymmetric(operations);
   const merged = mergeEquivalents(dataset.reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0, ...(r.batch !== undefined ? { batch: r.batch } : {}) })), operations, { friedel: centric });
   const allowed = merged.reflections.filter((r) => !isReflectionAbsent(operations, r.h, r.k, r.l));

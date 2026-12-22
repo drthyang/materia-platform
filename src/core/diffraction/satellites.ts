@@ -52,3 +52,12 @@ export function satellitesLeftOutText(n: number): string {
 
 /** Whether a fit's note says that satellites were left out of it (`satellitesLeftOutText`). */
 export const saysSatellitesLeftOut = (note: string | undefined): boolean => !!note && note.includes("where a nuclear structure has no intensity, so without a magnetic model");
+
+/** What a page and a report say of a merge under a magnetic model: both counts, and why the satellites stay as measured. Null when it kept none. */
+export function satellitesKeptText(merged: SingleCrystalDataset["merged"], reflections: number): string | null {
+  const kept = merged?.satellites;
+  if (!merged || !kept) return null;
+  const nuclear = merged.from - kept;
+  return `Merged under the magnetic model: the ${nuclear} nuclear measurement${nuclear === 1 ? " is" : "s are"} merged into ${reflections - kept} reflection${reflections - kept === 1 ? "" : "s"}, and the ${kept} satellite${kept === 1 ? " is" : "s are"} kept as measured, since the nuclear Laue class and absences are not theirs: the model can make one equivalent of a satellite unequal to another.`;
+}
+

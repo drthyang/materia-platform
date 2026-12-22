@@ -31,6 +31,7 @@
 
 import { withoutCrossBatchFit } from "@/app/reopenMergedFit";
 import { readOtherwiseText, withoutSatelliteFit } from "@/app/reopenSatelliteFit";
+import { withoutMergedSatellitesFit } from "@/app/reopenMergedSatellites";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfWorkspace, Workspace } from "@/core/project/types";
 import { ProjectFileError } from "@/core/project/validate";
@@ -200,7 +201,10 @@ export function reopenedWorkspace(structures: readonly StructureModel[], ws: Wor
     const satellites = withoutSatelliteFit(structures, merged.workspace);
     // A fit merged across batches by an earlier version took the satellites in too: said beside it.
     const read = merged.note ? readOtherwiseText(structures, ws) : null;
-    return { workspace: satellites.workspace, note: merged.note ? (read ? `${merged.note} ${read}` : merged.note) : satellites.note };
+    // Merged under a magnetic model by an earlier version, the satellites merged with the nuclear reflections (reopenMergedSatellites.ts).
+    const magnetic = withoutMergedSatellitesFit(structures, satellites.workspace);
+    const first = merged.note ? (read ? `${merged.note} ${read}` : merged.note) : satellites.note;
+    return { workspace: magnetic.workspace, note: [first, magnetic.note].filter((t) => t !== null).join(" ") || null };
   }
   if (ws.technique !== "pdf") return { workspace: ws, note: null };
   const r = reopenOwnModeBasis(structures, ws);

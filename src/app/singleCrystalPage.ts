@@ -13,7 +13,8 @@
  */
 
 import { withoutSatelliteFit } from "@/app/reopenSatelliteFit";
-import { isSatelliteIndex, satellitesLeftOutText, withoutSatellites, withWholeIndices } from "@/core/diffraction/satellites";
+import { withoutMergedSatellitesFit } from "@/app/reopenMergedSatellites";
+import { isSatelliteIndex, satellitesKeptText, satellitesLeftOutText, withoutSatellites, withWholeIndices } from "@/core/diffraction/satellites";
 import type { SingleCrystalWorkspace } from "@/core/project/types";
 import { restoreMomentBindings, restoreSingleCrystalParameters, singleCrystalWorkspaceFrom, type ModulatedInputs } from "@/app/projectIo";
 import type { AtomSite, DistanceRestraint, RidingRule, StructureModel } from "@/core/crystal/types";
@@ -118,7 +119,7 @@ export type SingleCrystalCompute = Pick<ComputeClient, "refineSingleCrystalParal
  */
 export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystalDataset, opts: { readonly instrumentProbe?: "xray" | "neutron"; readonly restore?: SingleCrystalWorkspace } = {}): SingleCrystalPageModel {
   // Without a fit of other reflections: equivalents merged across batches, or satellites taken for nuclear reflections (the shell has taken it off already, with its note).
-  const r = opts.restore ? withoutSatelliteFit([loaded], withoutCrossBatchFit([loaded], opts.restore).workspace).workspace : undefined;
+  const r = opts.restore ? withoutMergedSatellitesFit([loaded], withoutSatelliteFit([loaded], withoutCrossBatchFit([loaded], opts.restore).workspace).workspace).workspace : undefined;
   const seed: SingleCrystalPageModel = {
     loaded,
     dataset,
@@ -313,7 +314,10 @@ class View implements SingleCrystalPageView {
   private merged(name: string, data: SingleCrystalDataset): SingleCrystalDataset {
     const { merged } = this.m;
     const ops = this.structure.spaceGroup.operations;
-    return this.memo(name, [data, merged, ops], () => (merged ? mergedDataset(data, ops) : data));
+    // Under a magnetic model the satellites stay as measured (mergedDataset's satellitesApart); and always in the set with them
+    // ("everySet": the exports, a moment fit, the supercell panel), whose satellites the nuclear fit does not take.
+    const apart = this.m.magnetic !== null || name === "everySet";
+    return this.memo(name, [data, merged, ops, apart], () => (merged ? mergedDataset(data, ops, { satellitesApart: apart }) : data));
   }
 
   get fittedSet(): SingleCrystalDataset {
@@ -426,8 +430,10 @@ class View implements SingleCrystalPageView {
     const source = this.m.merged ? this.measurement : this.activeDataset;
     const ops = this.structure.spaceGroup.operations;
     const apart = keepsBatchesApart(this.probedDataset);
-    return this.memo("merge", [source, ops], () =>
-      measurementMerge(source.reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0, ...(apart && r.batch !== undefined ? { batch: r.batch } : {}) })), ops),
+    // Merged under a magnetic model, the satellites are kept as measured: the merge's statistics are of the nuclear reflections.
+    const nuclearOnly = this.m.merged && this.m.magnetic !== null;
+    return this.memo("merge", [source, ops, nuclearOnly], () =>
+      measurementMerge(source.reflections.filter((r) => !nuclearOnly || !isSatelliteIndex(r.h, r.k, r.l)).map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0, ...(apart && r.batch !== undefined ? { batch: r.batch } : {}) })), ops),
     );
   }
 
@@ -679,7 +685,7 @@ export function withRestraints(m: SingleCrystalPageModel, next: readonly Distanc
 export function withMerged(m: SingleCrystalPageModel, on: boolean): SingleCrystalPageModel {
   if (on === m.merged) return m;
   const v = pageView(m);
-  const set = on ? mergedDataset(v.measurement, v.structure.spaceGroup.operations) : v.measurement;
+  const set = on ? mergedDataset(v.measurement, v.structure.spaceGroup.operations, { satellitesApart: m.magnetic !== null }) : v.measurement;
   const fresh = buildSingleCrystalSpec(v.fitStructure, { ...v.probedDataset, reflections: set.reflections }, { extinction: 0 }).params;
   const { params, aside } = withBatchesOf(m, rebuiltRows(m, fresh), v.fittedSet.reflections, set.reflections);
   return { ...m, merged: on, params, omitted: [], result: null, batchesAside: aside };
@@ -1138,6 +1144,7 @@ export function liveStateOf(m: SingleCrystalPageModel, extra: { readonly busy: b
     totalReflections: m.dataset.reflections.length,
     measurement: v.measurement.reflections,
     satellitesLeftOut: v.satellitesLeftOut,
+    satellitesKept: satellitesKeptText(v.fittedSet.merged, v.fittedSet.reflections.length),
     satellitesMomentSet: v.measuredDataset.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l)).length,
     satellitesMomentFit: moments.satellites,
     ...(extra.structureFile ? { structureFile: extra.structureFile } : {}),
@@ -1207,6 +1214,7 @@ export function reportInputOf(m: SingleCrystalPageModel, extra: { readonly explo
     dataset: v.activeDataset,
     totalReflections: m.dataset.reflections.length,
     satellitesLeftOut: v.satellitesLeftOut,
+    ...(satellitesKeptText(v.fittedSet.merged, v.fittedSet.reflections.length) ? { satellitesKept: satellitesKeptText(v.fittedSet.merged, v.fittedSet.reflections.length)! } : {}),
     excluded: v.excluded,
     filterOn: m.filter.on,
     cutoffSigma: m.filter.cutoffSigma,

@@ -1,0 +1,122 @@
+/**
+ * Under a magnetic model, "merge equivalents" merges the nuclear reflections
+ * and keeps the satellites as measured (owner, 2026-12-21: "yes, leave
+ * satellites unmerged with a magnetic model"): the nuclear Laue class and
+ * absences are not the satellites'. The known answer: the moment the data were
+ * made with, recovered from merged data as from unmerged. Invented crystal.
+ */
+import { describe, expect, it } from "vitest";
+import type { StructureModel } from "@/core/crystal/types";
+import type { SingleCrystalDataset, SingleCrystalReflection } from "@/core/diffraction/types";
+import type { SingleCrystalWorkspace } from "@/core/project/types";
+import { parseSymmetryOperation } from "@/core/crystal/symmetry";
+import { buildMagneticModel } from "@/core/magnetic/momentModel";
+import { isSatelliteIndex } from "@/core/diffraction/satellites";
+import { ComputeClient } from "@/workers/computeClient";
+import { executor, fakeHost, singleCrystalPort } from "@/testSupport/agentHeadless";
+import { handoff } from "@/app/magneticStep";
+import { reopenedWorkspace } from "@/app/pdfModeBasis";
+import { liveStateOf, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, withFit, withMagneticModel, withMerged, workspaceOf, type SingleCrystalPageModel } from "@/app/singleCrystalPage";
+
+const T = 120_000;
+/** P 2₁ (b unique), Mn on a general position, k = (0, ½, 0). */
+const structure: StructureModel = {
+  id: "s", name: "s", cell: { a: 5, b: 6, c: 7, alpha: 90, beta: 90, gamma: 90 },
+  spaceGroup: { hermannMauguin: "P 1 21 1", operations: ["x,y,z", "-x,y+1/2,-z"].map((o) => parseSymmetryOperation(o)) },
+  sites: [
+    { label: "Mn1", element: "Mn", position: [0.12, 0.23, 0.31], occupancy: 1, adp: { kind: "isotropic", bIso: 0.5 } },
+    { label: "O1", element: "O", position: [0.41, 0.07, 0.66], occupancy: 1, adp: { kind: "isotropic", bIso: 0.8 } },
+  ],
+};
+const set = (reflections: readonly SingleCrystalReflection[]): SingleCrystalDataset => ({ id: "d", name: "d", radiation: { kind: "neutron", wavelength: 1.2 }, reflections });
+const build = buildMagneticModel(structure, [0, 0.5, 0], ["Mn1"], structure.spaceGroup.operations, { moment: 2 });
+/** The moment rows at (3, 1, 0.5) µB, as far as the model's rows go. */
+const truthAmps = Object.fromEntries(build.params.map((p, i) => [p.id, [3, 1, 0.5][i] ?? 0]));
+const model = (amps: Readonly<Record<string, number>>) => handoff(build, amps, null);
+const withModel = (m: SingleCrystalPageModel, amps: Readonly<Record<string, number>>): SingleCrystalPageModel => { const h = model(amps); return withMagneticModel(m, h.magnetic, h.params, h.bindings); };
+const hkl: [number, number, number][] = [];
+for (let h = -3; h <= 3; h++) for (let k = -3; k <= 3; k++) for (let l = -3; l <= 3; l++) if ((h || k || l) && Math.hypot(h / 5, k / 6, l / 7) < 0.6) hkl.push([h, k, l]);
+/** Every equivalent measured, nuclear and satellites at k + ½, F² exactly as the model gives them. */
+const DATA: SingleCrystalDataset = (() => {
+  const rows: SingleCrystalReflection[] = [...hkl.map(([h, k, l]) => ({ h, k, l, iObs: 1, sigma: 1 })), ...hkl.map(([h, k, l]) => ({ h, k: k + 0.5, l, iObs: 1, sigma: 1 }))];
+  const truth = withModel(singleCrystalPage(structure, set(rows)), truthAmps);
+  const t = { ...truth, params: truth.params.map((p) => (p.kind === "scale" ? { ...p, value: 10 } : p)) };
+  const fc = pageView(t).comparison.rows.map((r) => r.fcSq);
+  return set(rows.map((r, i) => ({ ...r, iObs: fc[i]!, sigma: 0.01 * fc[i]! + 0.01 })));
+})();
+const client = new ComputeClient();
+const free = (m: SingleCrystalPageModel): SingleCrystalPageModel => ({ ...m, params: m.params.map((p) => ({ ...p, fixed: !(p.kind === "scale" || build.params.some((q) => q.id === p.id)) })) });
+const moment = (m: SingleCrystalPageModel): number[] => build.params.map((p) => m.params.find((q) => q.id === p.id)!.value);
+
+describe("merged under a magnetic model", () => {
+  it("the satellites stay as measured: none averaged, none left out as an absence; the nuclear reflections merged", () => {
+    const m = withMerged(withModel(singleCrystalPage(structure, DATA), truthAmps), true);
+    const fitted = pageView(m).fittedSet;
+    const sats = DATA.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l));
+    expect(fitted.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l))).toEqual(sats);
+    expect(fitted.merged?.satellites).toBe(sats.length);
+    // (0, 1.5, 0), which P 2₁'s 0k0 rule forbids, is there.
+    expect(fitted.reflections.some((r) => r.h === 0 && r.k === 1.5 && r.l === 0)).toBe(true);
+    // The nuclear reflections are merged as before: fewer than measured.
+    expect(fitted.reflections.filter((r) => !isSatelliteIndex(r.h, r.k, r.l)).length).toBeLessThan(hkl.length);
+  });
+
+  it("the known moment, (3, 1, 0.5) µB, comes back from merged data as from unmerged", async () => {
+    const start = (merged: boolean) => free(withMerged(withModel(singleCrystalPage(structure, DATA), Object.fromEntries(build.params.map((p) => [p.id, 1]))), merged));
+    const fit = async (m: SingleCrystalPageModel) => withFit(m, await singleCrystalFit(client, m));
+    const [apart, merged] = [await fit(start(false)), await fit(start(true))];
+    moment(apart).forEach((v, i) => expect(Math.abs(v)).toBeCloseTo(Math.abs([3, 1, 0.5][i] ?? 0), 4));
+    moment(merged).forEach((v, i) => expect(v).toBeCloseTo(moment(apart)[i]!, 4));
+  }, T);
+
+  it("the page, the report and the Copilot say so, with both counts", async () => {
+    const m = withMerged(withModel(singleCrystalPage(structure, DATA), truthAmps), true);
+    const sats = DATA.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l)).length;
+    const line = liveStateOf(m, { busy: false }).satellitesKept!;
+    expect(line).toMatch(new RegExp(`^Merged under the magnetic model: the ${hkl.length} nuclear measurements are merged into \\d+ reflections, and the ${sats} satellites are kept as measured`));
+    expect(JSON.stringify(reportInputOf(m))).toContain(line);
+    const { port } = singleCrystalPort(structure, DATA);
+    const { ex } = executor(fakeHost({ ...port, state: () => liveStateOf(m, { busy: false }) } as typeof port).host, "auto");
+    expect((JSON.parse((await ex.run("get_state", {})).text) as { data: { satellitesMerged?: string } }).data.satellitesMerged).toBe(line);
+  });
+
+  it("R_int, the counts and the Copilot's reading are of the nuclear reflections alone, as without the satellites", async () => {
+    const nuclearOnly = set(DATA.reflections.filter((r) => !isSatelliteIndex(r.h, r.k, r.l)));
+    const m = withMerged(withModel(singleCrystalPage(structure, DATA), truthAmps), true);
+    const ref = withMerged(singleCrystalPage(structure, nuclearOnly), true);
+    expect(pageView(m).merge.statistics).toEqual(pageView(ref).merge.statistics);
+    const reading = async (x: SingleCrystalPageModel) => {
+      const { port } = singleCrystalPort(structure, DATA);
+      const { ex } = executor(fakeHost({ ...port, state: () => liveStateOf(x, { busy: false }) } as typeof port).host, "auto");
+      return JSON.parse((await ex.run("reflection_statistics", {})).text) as { reflections: { unique: number; rInt?: unknown } };
+    };
+    expect((await reading(m)).reflections.unique).toBe((await reading(ref)).reflections.unique);
+  });
+
+  it("without a model, the satellites the exports, Refine moments and the supercell panel take are kept as measured; the fit is as before", () => {
+    const none = withMerged(singleCrystalPage(structure, DATA), true);
+    const sats = DATA.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l));
+    expect(pageView(none).measuredDataset.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l))).toEqual(sats);
+    expect(pageView(none).fittedSet.reflections.some((r) => isSatelliteIndex(r.h, r.k, r.l))).toBe(false);
+  });
+
+  it("without a model, or merging off: as before", () => {
+    const none = withMerged(singleCrystalPage(structure, DATA), true);
+    expect(pageView(none).fittedSet.merged?.satellites).toBeUndefined();
+    const off = withModel(singleCrystalPage(structure, DATA), truthAmps);
+    expect(pageView(off).fittedSet.reflections).toEqual(DATA.reflections);
+  });
+
+  it("a project saved merged with the satellites merged by the nuclear class: its fit is told by its R factors", async () => {
+    const m = free(withMerged(withModel(singleCrystalPage(structure, DATA), truthAmps), true));
+    const now = withFit(m, await singleCrystalFit(client, m));
+    const save = (x: SingleCrystalPageModel) => JSON.parse(JSON.stringify(workspaceOf(x, { modulated: { kText: ["0", "1/2", "0"], ionState: {}, moment: 1, seed: 1, restarts: 1 } }))) as SingleCrystalWorkspace;
+    // A fit made now stays.
+    expect(reopenedWorkspace([structure], save(now)).note).toBeNull();
+    // One whose R factors are not of these reflections (as an earlier version's, of the satellites merged) is not shown.
+    const old = save({ ...now, result: { ...now.result!, agreement: { ...now.result!.agreement, rWeighted: now.result!.agreement.rWeighted! * 1.5 } } });
+    const { workspace, note } = reopenedWorkspace([structure], old) as { workspace: SingleCrystalWorkspace; note: string | null };
+    expect(workspace.refinement.lastResult).toBeUndefined();
+    expect(note).toMatch(/kept as measured now; a version before 2026-12-22 merged them by the nuclear Laue class/);
+  }, T);
+});

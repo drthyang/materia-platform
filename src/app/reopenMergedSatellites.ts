@@ -1,0 +1,30 @@
+/**
+ * A single-crystal project saved merged under a magnetic model by a version
+ * before 2026-12-22: that version merged the satellites by the nuclear Laue
+ * class, and left out those its absences forbid; they are kept as measured now
+ * (mergedDataset's satellitesApart). Whether the stored fit is of the
+ * reflections the page fits now is told by its own R factors, worked out again
+ * on them (storedFit.ts, as for #275 and #278): shown when they are, not
+ * otherwise.
+ */
+import type { StructureModel } from "@/core/crystal/types";
+import { isSatelliteIndex } from "@/core/diffraction/satellites";
+import type { SingleCrystalWorkspace } from "@/core/project/types";
+import { withoutEsd } from "@/core/refinement/constraints";
+import { SAME_FIT } from "@/core/refinement/storedFit";
+import { singleCrystalPage, storedFitDistanceOn } from "@/app/singleCrystalPage";
+
+export function withoutMergedSatellitesFit(structures: readonly StructureModel[], ws: SingleCrystalWorkspace): { readonly workspace: SingleCrystalWorkspace; readonly note: string | null } {
+  const same = { workspace: ws, note: null };
+  const { lastResult, ...refinement } = ws.refinement;
+  if (!ws.merged || !ws.magnetic || !lastResult) return same;
+  const satellites = ws.dataset.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l)).length;
+  if (satellites === 0) return same;
+  // Without the stored fit, so that this page does not ask it again.
+  const page = singleCrystalPage(structures[0]!, ws.dataset, { restore: { ...ws, refinement } });
+  if (storedFitDistanceOn(page, lastResult) <= SAME_FIT) return same;
+  return {
+    workspace: { ...ws, refinement: { ...refinement, parameters: refinement.parameters.map(withoutEsd) } },
+    note: `The fit saved in this project is not shown: its R factors are not those of its parameters on the reflections this page fits. Merged under the magnetic model, the ${satellites} satellite${satellites === 1 ? " is" : "s are"} kept as measured now; a version before 2026-12-22 merged them by the nuclear Laue class and left out those its absences forbid. The parameter values are as saved: refine again. The file is not changed until you save it.`,
+  };
+}
