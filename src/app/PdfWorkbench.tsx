@@ -69,7 +69,7 @@ import { motifChoice, type MotifChoice } from "@/app/forMotif";
 import { momentModelPropagation } from "@/core/magnetic/momentModel";
 import { reportHtml, type ReportInput } from "@/core/export/report";
 import type { MagneticExploration } from "@/app/reportInputs";
-import { esdsWithTies } from "@/core/refinement/constraints";
+import { esdsForDerived, shownEsds } from "@/core/refinement/constraints";
 import { InfoBadge } from "@/app/ui/InfoBadge";
 import { card as themeCard, color, mono, secondaryButton, uppercaseLabel, fz, toolbarBtn, resetRangeBtn, space, cardHeadRow, cardHeadLead, cardHeadLabel, plotToolbar } from "@/app/theme";
 
@@ -887,8 +887,9 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   // once here for both flavours.
   const exportPhaseCifRef = useRef<(target: StructureModel, id: string, magnetic?: MagneticModel | null) => void>(() => {});
   exportPhaseCifRef.current = (target: StructureModel, id: string, magnetic?: MagneticModel | null): void => {
-    // A tied row (a shared site's last occupancy) carries its tie's esd, as the report does.
-    const esds = esdsWithTies(params, result);
+    // A tied row (a shared site's last occupancy) carries its tie's esd, as the report does; a row edited since the fit
+    // NaN, so that the CIF gives it, and what it computes from it, none.
+    const esds = esdsForDerived(params, result);
     const withEsd = params.map((p) => {
       const esd = esds[p.id] ?? p.esd;
       return esd !== undefined ? { ...p, esd } : { ...p };
@@ -1417,7 +1418,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
 
         <ParameterPanel
           params={params}
-          esd={result ? esdsWithTies(params, result) : undefined}
+          esd={result ? shownEsds(params, result) : undefined}
           onChange={onParamChange}
           onRefine={() => void runRefine()}
           onThorough={() => void runMultiStart()}

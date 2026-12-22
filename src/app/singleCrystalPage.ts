@@ -32,7 +32,7 @@ import { EXTINCTION_PARAMETER_LABELS, suggestShelxWeighting, type WeightingSugge
 import { isHydrogen, withAdpModel as structureWithAdpModel } from "@/core/crystal/adp";
 import { ridingRules, type RidingOptions } from "@/core/crystal/riding";
 import { inversionText, invertedModel, invertedRiding, invertedTwinFractions } from "@/core/crystal/inversion";
-import { resolveTies, withCurrentTies, withEqualTies, withoutEsd, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { resolveTies, withCurrentTies, withEqualTies, withoutEsd, type EqualTieUpdate, patchedRow, withoutTiedEsds } from "@/core/refinement/constraints";
 import { keptRow, withValidUserTies } from "@/app/powderSession";
 import { dSpacing } from "@/core/crystal/unitCell";
 import type { MagneticModel } from "@/core/magnetic/types";
@@ -146,17 +146,6 @@ export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystal
   // A row an earlier version left behind its tie is brought to what the tie gives, which the plot always had (the owner's decision, 2026-12-21).
   const params = withCurrentTies(restoreSingleCrystalParameters(fresh, r));
   return { ...seed, params, result: withoutTiedEsds(seed.result, params) };
-}
-
-/**
- * The last fit less the esds that rows tied now had when they refined on their
- * own, and those of `released` rows: a tied row's is its leader's
- * (esdsWithTies). The same fit when there is none.
- */
-function withoutTiedEsds(result: RefinementResult | null, params: readonly RefinementParameter[], released: readonly string[] = []): RefinementResult | null {
-  if (!result) return null;
-  const gone = new Set([...params.filter((p) => p.expression).map((p) => p.id), ...released].filter((id) => result.esd[id] !== undefined));
-  return gone.size === 0 ? result : { ...result, esd: Object.fromEntries(Object.entries(result.esd).filter(([id]) => !gone.has(id))) };
 }
 
 /** The page as a project saves it; the magnetic dataset and the modulated-moment form are the workbench's. */
@@ -524,17 +513,19 @@ export function withFixed(m: SingleCrystalPageModel, changes: readonly { readonl
 
 /** One row edited in the parameter panel; the rows tied to it follow. */
 export function withParameter(m: SingleCrystalPageModel, id: string, patch: Partial<RefinementParameter>): SingleCrystalPageModel {
-  return { ...m, params: withCurrentTies(m.params.map((p) => (p.id === id ? { ...p, ...patch } : p))) };
+  // A value edited, and those that follow it, lose an esd they carried; the fit's, on the page, goes with it (editedSinceFit).
+  return { ...m, params: withCurrentTies(m.params.map((p) => (p.id === id ? patchedRow(p, patch) : p))) };
 }
 
-/** Values back to their starting values (these ids, or every one), without their esds, every row kept; a tied row goes where its tie does; the last fit cleared. Tied rows alone: nothing to reset, and the page is as it was. */
+/** Values back to their starting values (these ids, or every one), without their esds, every row kept; a tied row goes where its tie does; the last fit cleared when every row is reset (a reset of some rows is an edit of those). Tied rows alone: nothing to reset, and the page is as it was. */
 export function withReset(m: SingleCrystalPageModel, ids?: readonly string[]): SingleCrystalPageModel {
   const only = ids ? new Set(ids) : null;
   if (only && !m.params.some((p) => only.has(p.id) && !p.expression)) return m;
   return {
     ...m,
     params: withCurrentTies(m.params.map((p) => (only && !only.has(p.id) ? p : { ...withoutEsd(p), value: p.initialValue }))),
-    result: null,
+    // A reset of some rows is an edit of those rows: the fit stays, and they and their followers have no esd of it (editedSinceFit).
+    ...(only ? {} : { result: null }),
   };
 }
 

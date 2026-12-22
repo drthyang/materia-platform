@@ -475,6 +475,15 @@ release fixes bugs.
   that F² and σ read back as given to four significant figures of σ (of F² itself in
   a row without σ), and what does not fit is refused by name: a file whose σ are all
   10 or more keeps SHELX's f8.2 columns.
+- **A value changed after a fit has no error bar until the next fit.** B edited from
+  0.388 to 2.8 read 2.80(3), and the CIF wrote `Uiso 0.0355(4)`. On the powder,
+  single-crystal and PDF pages, a value edited or reset by hand or by the Agent loses
+  its esd, and so does every row tied to it, through chains and combinations, and
+  what is computed from it (coordinates, U_eq, bond lengths, the cell volume, phase
+  fractions, the Flack x): in the panel, the Agent's tables, the report, the CIF and
+  the bundles. Rows that did not change keep theirs; set back to exactly its fitted
+  value, a row has its esd again, and Back gives each step's. A project saved with an
+  edited value is read the same way: its stored fit keeps the fitted values.
 - **A merged single-crystal project reopens by what its fit was of.** A fit made now
   stays after a row was tied and released: its R and wR are compared with those it
   stored, not the number of parameters counted. A project merged by an earlier version
