@@ -47,7 +47,8 @@
 
 import type { PdfPattern } from "@/core/diffraction/types";
 import type { StructureModel } from "@/core/crystal/types";
-import type { LinearRestraint, ParameterBinding, RefinementParameter } from "@/core/refinement/types";
+import type { LargeAtomMove, LinearRestraint, ParameterBinding, RefinementParameter } from "@/core/refinement/types";
+import { atomMoveReading } from "@/core/diagnostics/atomMoveReading";
 import { refine, type RefinementProblem } from "@/core/refinement/engine";
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
@@ -87,6 +88,8 @@ export interface JointTwoPhaseOptions {
 }
 
 export interface JointTwoPhaseFit {
+  /** The cycles that moved an atom more than 0.5 Å (THY-128), as the engine recorded them; absent when none did. */
+  readonly largeAtomMoves?: readonly LargeAtomMove[];
   readonly form: CrossoverForm;
   /** ξ (exp) or d (sphere), Å. */
   readonly length: number;
@@ -291,7 +294,19 @@ export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoP
     return kept;
   };
 
+  // How far a cycle moved an atom (THY-128): the average's and the local structure's, whichever moved farther, by its phase.
+  const avgMove = base.atomMove;
+  const locMove = locProblem.atomMove;
+  const atomMove: RefinementProblem["atomMove"] = avgMove || locMove
+    ? (before, after) => {
+        const a = avgMove?.(before, after);
+        const l = locMove?.(localValuesOf(before), localValuesOf(after));
+        const named = [a && { ...a, phase: "average" }, l && { ...l, phase: "local" }].filter((m): m is NonNullable<typeof m> => !!m);
+        return named.reduce<(typeof named)[number] | undefined>((w, m) => (!w || m.distance > w.distance ? m : w), undefined);
+      }
+    : undefined;
   const problem: RefinementProblem = {
+    ...(atomMove ? { atomMove } : {}),
     parameters,
     observations: base.observations,
     weights: base.weights,
@@ -435,7 +450,11 @@ export function jointTwoPhaseFit(avg: TwoPhaseAverageModel, local: TwoPhaseLocal
   const amplitude = res.parameters[FRACTION_ID] ?? opts.start.amplitude;
   if (amplitude <= 1e-9) warnings.push("a ran to 0: the fit takes no local term, so there is no crossover to read.");
   else if (amplitude > 1.5) warnings.push(`a = ${amplitude.toPrecision(3)}, above 1.5: the local model holds much less of the local structure than the data, or the length is at its floor. Read ξ with care.`);
+  // A cycle that moved an atom far (THY-128): the one line among the warnings the ξ panel, the worker and the MCP tool give, and the records.
+  const atomMove = atomMoveReading(res);
+  if (atomMove) warnings.push(atomMove.summary);
   return {
+    ...(res.diagnostics?.largeAtomMoves?.length ? { largeAtomMoves: res.diagnostics.largeAtomMoves } : {}),
     form,
     length,
     determined,

@@ -12,6 +12,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import type { RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { card, color, mono, secondaryButton, space, uppercaseLabel } from "@/app/theme";
 import { InfoBadge } from "@/app/ui/InfoBadge";
+import { atomMoveReading } from "@/core/diagnostics/atomMoveReading";
 import { resolveTies } from "@/core/refinement/constraints";
 import { GROUP_ORDER, isLocked, openOnLoad, parameterGroupOf } from "@/app/ui/parameterGroups";
 import { PanelRunButtons, RUN_BAR_QUERY, RunBar, type RunActionsProps } from "@/app/ui/RunActions";
@@ -336,6 +337,7 @@ function ResultSection({ result, open, onToggle }: { result: RefinementResult; o
     : [];
   const converged = result.status === "converged";
   const cycles = result.history.length;
+  const atomMove = atomMoveReading(result);
   return (
     <div data-agent-card="result" style={footer}>
       <div style={resultHeader} onClick={onToggle} role="button" aria-expanded={open}>
@@ -347,6 +349,13 @@ function ResultSection({ result, open, onToggle }: { result: RefinementResult; o
           <span style={{ ...flagText, color: color.noteInk }} title={flags.join(", ")}>⚠ {flags.join(" · ")}</span>
         )}
       </div>
+      {/* A cycle that moved an atom far (THY-128): one plain line, shown whether or not the section is open; the account behind the "?". */}
+      {atomMove && (
+        <div data-result-warning="atom-move" style={{ ...banner, ...noteTone, display: "flex", alignItems: "center", gap: 6 }}>
+          <span>⚠ {atomMove.summary}</span>
+          <InfoBadge text={atomMove.detail} width={300} />
+        </div>
+      )}
       {open && (
         <div className="wb-grow-box" style={resultBody}>
           {flags.length > 0 && d && (
