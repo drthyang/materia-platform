@@ -165,11 +165,11 @@ describe("singleCrystalChecks", () => {
   });
 
   it("says when the σ filter has omitted reflections", () => {
-    const v = singleCrystalChecks({ validation: sc(), goof: 1.04, result: fit, parameters: params, omitted: { count: 8, cutoff: 6 } });
+    const v = singleCrystalChecks({ validation: sc(), goof: 1.04, result: fit, parameters: params, omitted: { count: 8, rule: "|Δ|/σ > 6" } });
     const c = v.checks.find((x) => x.id === "omitted")!;
     expect(c.status).toBe("note");
     expect(c.title).toBe("8 reflections omitted (|Δ|/σ > 6)");
-    expect(singleCrystalChecks({ validation: sc(), goof: 1.04, result: fit, parameters: params, omitted: { count: 0, cutoff: 6 } }).checks.some((x) => x.id === "omitted")).toBe(false);
+    expect(singleCrystalChecks({ validation: sc(), goof: 1.04, result: fit, parameters: params, omitted: { count: 0, rule: "|Δ|/σ > 6" } }).checks.some((x) => x.id === "omitted")).toBe(false);
   });
 
   it("K drifting with resolution is noted when extinction does not explain it", () => {

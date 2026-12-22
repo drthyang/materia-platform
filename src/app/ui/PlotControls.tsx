@@ -1,12 +1,13 @@
 /**
  * The visible controls shared by the interactive 1-D plots (usePlotInteraction):
- * zoom out / in, the y lock, Reset, the gesture-line flash on a plain wheel, and
+ * zoom out / in, the y button (automatic or fixed), Reset, the gesture-line flash on a plain wheel, and
  * the row under the plot with the resting gesture hint.
  */
 
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { color, mono } from "@/app/theme";
 import { GestureHintLine } from "@/app/ui/GestureHintLine";
+import { isMac } from "@/app/ui/touchInput";
 import type { usePlotInteraction } from "@/app/ui/usePlotInteraction";
 
 type Interaction = ReturnType<typeof usePlotInteraction>;
@@ -31,7 +32,9 @@ export function PlotZoomControls({ ix, yRange, style, inline = false }: {
       {yRange && (
         <SmallButton
           onClick={() => ix.setYLock(ix.yLock ? null : { lo: yRange.lo, hi: yRange.hi })}
-          title={ix.yLock ? "y is fixed — click to autoscale y to the view again" : "Fix the y range (it otherwise autoscales to what is in view). A Shift + drag box taller than 20 px also fixes y."}
+          title={ix.yLock
+            ? "y is fixed — click (or double-click the y axis) to let y follow the data in view again"
+            : `Fix the y range (it otherwise follows the data in view). Scrolling or dragging on the y axis, ${isMac() ? "⌥" : "Alt"} + scroll, and a Shift + drag box taller than 20 px fix y too.`}
           pressed={ix.yLock !== null}
         >
           {ix.yLock ? "y fixed" : "y auto"}

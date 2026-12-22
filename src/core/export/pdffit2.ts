@@ -312,12 +312,12 @@ export function isotropicUij(uIso: number, cell: UnitCell): [number, number, num
 }
 
 /** The six components of the image tensor R·U·Rᵀ as a linear map of U's six (rotateUAniso, one column per component). */
-function rotationMap(r: SymmetryOperation["rotation"]): number[][] {
+function rotationMap(r: SymmetryOperation["rotation"], cell: UnitCell): number[][] {
   const map: number[][] = Array.from({ length: 6 }, () => new Array<number>(6).fill(0));
   for (let m = 0; m < 6; m++) {
     const e: [number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0];
     e[m] = 1;
-    const out = rotateUAniso(e, r);
+    const out = rotateUAniso(e, r, cell);
     for (let k = 0; k < 6; k++) map[k]![m] = out[k]!;
   }
   return map;
@@ -486,7 +486,7 @@ export function pdffitModel(input: PdffitExportInput): PdffitModel {
         const index = atoms.length + 1;
         let u: [number, number, number, number, number, number];
         if (site.adp.kind === "isotropic") u = isotropicUij(site.adp.bIso / EIGHT_PI_SQUARED, model.cell);
-        else u = rotateUAniso(site.adp.uAniso, op.rotation);
+        else u = rotateUAniso(site.adp.uAniso, op.rotation, model.cell);
         atoms.push({ element, xyz, occupancy: site.occupancy, u, site: site.label, image: image + 1 });
         if (image === 0) sites.push({ label: site.label, atom: index, xyz, refined });
         if (held) return;
@@ -506,7 +506,7 @@ export function pdffitModel(input: PdffitExportInput): PdffitModel {
             else affines.push({ variable: `${ufields[k]}(${index})`, value: combine([[uIso, isotropicUij(1, model.cell)[k]]]) });
           }
         } else {
-          const map = rotationMap(op.rotation);
+          const map = rotationMap(op.rotation, model.cell);
           const us = uAff[s]!;
           for (let k = 0; k < 6; k++) affines.push({ variable: `${ufields[k]}(${index})`, value: combine(us.map((a, m) => [a, map[k]![m]!] as const)) });
         }

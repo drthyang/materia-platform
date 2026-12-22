@@ -15,6 +15,7 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import type { AgentAutonomy } from "@/agent/systemPrompt";
+import type { MethodText } from "@/agent/method";
 import { ollamaBase, unreachableHint } from "@/agent/ollama";
 import { ollamaNativeFetch, type OllamaPlan } from "@/agent/ollamaNative";
 import { openaiBase, openaiCompatFetch, openaiUnreachableHint } from "@/agent/openaiCompat";
@@ -65,6 +66,22 @@ export interface ChatConfig {
    * executor must be built with `skills: false` to match.
    */
   readonly skills?: boolean;
+  /**
+   * Whose words the method is in (default the user's). "placeholder" is the
+   * validation's arm E (docs/VALIDATION.md), a research setting the app never
+   * sets: the prompt and the tools are arm B's, but a tool description that
+   * quotes the method's text takes its placeholder form; the executor must be
+   * built with the same `methodText` to match.
+   */
+  readonly methodText?: MethodText;
+  /**
+   * The prompts arms B and E share in their neutral form (neutralPrompts.ts):
+   * a research setting the app never sets, for the validation's matched
+   * comparison, set alike in both arms. The system prompt's lines, the skill
+   * index's entries and the tool descriptions that give advice the written
+   * method also gives are replaced; the executor's checks are not.
+   */
+  readonly neutralPrompts?: boolean;
 }
 
 /** Which API the history was written for: Claude's thinking is signed, another server's is not. */

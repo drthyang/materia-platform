@@ -88,6 +88,8 @@ export function cellSuShifts(cell: UnitCell, su: CellSu, operations: readonly Sy
 /** The volume's esd from the cell's, or undefined when the cell has none. */
 export function cellVolumeEsd(cell: UnitCell, su: CellSu | undefined, operations: readonly SymmetryOperation[]): number | undefined {
   if (!su) return undefined;
+  // A cell parameter edited since the fit (NaN, esdsForDerived): the volume has none, not the others' part.
+  if (Object.values(su).some((e) => e !== undefined && Number.isNaN(e))) return undefined;
   const shifts = cellSuShifts(cell, su, operations);
   if (shifts.length === 0) return undefined;
   const v = cellVolume(cell);

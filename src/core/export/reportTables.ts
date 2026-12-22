@@ -19,6 +19,7 @@ import { allowedPositionShifts } from "@/core/crystal/siteConstraints";
 import { assignWyckoff } from "@/core/crystal/wyckoff";
 import { coordinationShells } from "@/core/crystal/geometry";
 import { uEquivalent } from "@/core/crystal/adp";
+import { esdParts, vectorEsd } from "@/core/refinement/constraints";
 import { settingForOperations } from "@/core/crystal/spaceGroups";
 import { asFraction } from "@/core/export/reportTypeset";
 
@@ -107,11 +108,12 @@ export function displacementColumn(phase: TablePhase, technique: TableTechnique)
     };
   }
   const byId = new Map(phase.params.map((p) => [p.id, p]));
-  const variance = new Map<string, number>();
+  const partsOf = esdParts(phase.params, Object.fromEntries(phase.params.map((p) => [p.id, p.esd])));
+  const bends = new Map<string, { axis: readonly number[]; parts: ReturnType<typeof partsOf> }[]>();
   for (const b of phase.bindings) {
     const p = byId.get(b.parameterId);
-    if (b.kind !== "uAniso" || !b.targetKey || !b.uBasis || !p || (p.fixed && !p.expression) || !(p.esd !== undefined && p.esd > 0)) continue;
-    variance.set(b.targetKey, (variance.get(b.targetKey) ?? 0) + (uEquivalent(b.uBasis as Parameters<typeof uEquivalent>[0], st.cell) * p.esd) ** 2);
+    if (b.kind !== "uAniso" || !b.targetKey || !b.uBasis || !p || p.esd === undefined || (!Number.isNaN(p.esd) && ((p.fixed && !p.expression) || !(p.esd > 0)))) continue;
+    (bends.get(b.targetKey) ?? bends.set(b.targetKey, []).get(b.targetKey)!).push({ axis: [uEquivalent(b.uBasis as Parameters<typeof uEquivalent>[0], st.cell)], parts: partsOf(p.id) });
   }
   return {
     symbol: "U", sub,
@@ -120,8 +122,8 @@ export function displacementColumn(phase: TablePhase, technique: TableTechnique)
         const e = esd.bIso.get(s.label);
         return formatWithEsd(s.adp.bIso / EIGHT_PI2, e !== undefined ? e / EIGHT_PI2 : undefined, 5);
       }
-      const v = variance.get(s.label);
-      return formatWithEsd(uEquivalent(s.adp.uAniso, st.cell), v !== undefined && v > 0 ? Math.sqrt(v) : undefined, 5);
+      const e = vectorEsd(1, bends.get(s.label) ?? [])[0]!;
+      return formatWithEsd(uEquivalent(s.adp.uAniso, st.cell), e > 0 ? e : undefined, 5);
     },
   };
 }
@@ -154,6 +156,8 @@ export interface AtomTable {
   readonly symmetryFixed: boolean;
   /** Some free value was held (printed without an esd). */
   readonly held: boolean;
+  /** Some values the table shows were changed since the last fit (an esd of NaN, esdsForDerived): they have none. */
+  readonly edited: boolean;
 }
 
 function ionLabel(element: string, oxidation: number | undefined): string {
@@ -177,6 +181,8 @@ export function atomTable(phase: TablePhase, technique: TableTechnique): AtomTab
   const ops = st.spaceGroup.operations;
   let symmetryFixed = false;
   let held = false;
+  // A value a row edited since the fit reaches (an esd of NaN, esdsForDerived): it has none, and it was not held.
+  let edited = false;
   const rows = st.sites.map((s): AtomRow => {
     const pe = esd.pos.get(s.label);
     const basis = ops.length > 0 ? allowedPositionShifts(ops, s.position).basis : [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
@@ -184,6 +190,10 @@ export function atomTable(phase: TablePhase, technique: TableTechnique): AtomTab
       const v = s.position[i];
       const e = pe?.[i];
       if (e !== undefined && e > 0) return formatWithEsd(v, e, 5);
+      if (e !== undefined && Number.isNaN(e)) {
+        edited = true;
+        return v.toFixed(4);
+      }
       if (basis.every((b) => Math.abs(b[i]!) < 1e-9)) {
         symmetryFixed = true;
         return asFraction(v) ?? trimZeros(v.toFixed(5));
@@ -193,8 +203,11 @@ export function atomTable(phase: TablePhase, technique: TableTechnique): AtomTab
     };
     const occE = esd.occ.get(s.label);
     if (occE === undefined) held = true;
+    else if (Number.isNaN(occE)) edited = true;
     const adpText = adp.value(s);
-    if (!adpText.includes("(")) held = true;
+    const adpEdited = s.adp.kind === "isotropic" ? Number.isNaN(esd.bIso.get(s.label) ?? 0) : (esd.uAniso.get(s.label) ?? []).some((e) => Number.isNaN(e));
+    if (adpEdited) edited = true;
+    else if (!adpText.includes("(")) held = true;
     return {
       label: s.label,
       type: ionLabel(s.element, s.oxidationState),
@@ -221,6 +234,7 @@ export function atomTable(phase: TablePhase, technique: TableTechnique): AtomTab
     aniso: st.sites.some((s) => s.adp.kind === "anisotropic"),
     symmetryFixed,
     held,
+    edited,
   };
 }
 
@@ -228,7 +242,7 @@ export function atomTable(phase: TablePhase, technique: TableTechnique): AtomTab
 export function atomTableNote(t: AtomTable): string {
   return [
     ...(t.symmetryFixed ? ["Fractions: coordinates fixed by the site symmetry."] : []),
-    ...(t.held ? ["Values without an esd were held, not refined."] : []),
+    ...(t.held && t.edited ? ["Values without an esd were held, not refined, or changed since the last fit."] : t.edited ? ["Values without an esd were changed since the last fit."] : t.held ? ["Values without an esd were held, not refined."] : []),
   ].join(" ");
 }
 

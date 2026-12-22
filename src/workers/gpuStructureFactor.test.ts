@@ -3,7 +3,8 @@ import { ATOM_STRIDE, ELEM_STRIDE, STRUCTURE_FACTOR_WGSL, packElementTable, stru
 import { expandStructureAtoms, nuclearStructureFactorSquared } from "@/core/diffraction/structureFactor";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { neutronAmplitude } from "@/core/scattering/neutron";
-import { xrayFormFactor } from "@/core/scattering/xray";
+import { CROMER_MANN, xrayFormFactor } from "@/core/scattering/xray";
+import { anomalousScattering, dispersionLine } from "@/core/scattering/dispersion";
 import { exampleStructure } from "@/examples/mn3ga";
 import type { Radiation } from "@/core/diffraction/types";
 import type { StructureModel } from "@/core/crystal/types";
@@ -42,7 +43,14 @@ function kernelReference(model: StructureModel, radiation: Radiation, h: number,
   let fr = 0;
   let fi = 0;
   for (const a of atoms) {
-    const amp = radiation.kind === "xray" ? { re: xrayFormFactor(a.element, s), im: 0 } : neutronAmplitude(a.element, a.isotope);
+    // X-rays: the WGSL `scatter` in f64 — the Cromer–Mann sum with f′ in its
+    // constant, and f″ as the imaginary part, at a laboratory line (the row
+    // `packElementTable` writes, checked below).
+    const line = radiation.kind === "xray" ? dispersionLine(radiation.wavelength) : null;
+    const extra = line ? anomalousScattering(a.element, line) : { fp: 0, fpp: 0 };
+    const amp = radiation.kind === "xray"
+      ? { re: xrayFormFactor(a.element, s) + extra.fp, im: extra.fpp }
+      : neutronAmplitude(a.element, a.isotope);
     let dw: number;
     if (a.adp.kind === "isotropic") {
       dw = Math.exp(-a.adp.bIso * s * s);
@@ -94,6 +102,20 @@ describe("GPU structure-factor kernel — CI-checkable contract", () => {
     { name: "neutron anisotropic ADP", model: anisotropic, radiation: { kind: "neutron", wavelength: 1.54 } },
     { name: "neutron, absorbing Gd/B, non-centrosymmetric", model: absorbing, radiation: { kind: "neutron", wavelength: 1.54 } },
   ];
+
+  it("X-ray rows carry f′ in the constant and f″ in slot 10 at a laboratory line, and neither elsewhere", () => {
+    const cuKa = packElementTable(["Co", "O"], { kind: "xray", wavelength: 1.5406 });
+    const co = anomalousScattering("Co", dispersionLine(1.5406)!);
+    expect(co.fp).toBeLessThan(-2); // Co just above its K edge at Cu Kα
+    expect(co.fpp).toBeGreaterThan(3);
+    expect(cuKa[9]).toBeCloseTo(CROMER_MANN.Co!.c + co.fp, 5);
+    expect(cuKa[10]).toBeCloseTo(co.fpp, 5);
+    const synchrotron = packElementTable(["Co"], { kind: "xray", wavelength: 0.4 });
+    expect(synchrotron[9]).toBeCloseTo(CROMER_MANN.Co!.c, 6);
+    expect(synchrotron[10]).toBe(0);
+    // The WGSL returns that slot as the amplitude's imaginary part for X-rays too.
+    expect(STRUCTURE_FACTOR_WGSL).toMatch(/\+ e\.c, e\.neutronBIm\);/);
+  });
 
   it("element table carries the conjugated neutron amplitude (b″ > 0 in slot 10)", () => {
     const data = packElementTable(["Gd", "Fe", "Pu-239"], { kind: "neutron", wavelength: 1.54 });

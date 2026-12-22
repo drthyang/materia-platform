@@ -28,17 +28,24 @@ import {
   COMPOSED_NOTE,
   COVALENT_BONDS_NOTE,
   endSentence,
+  farImageNotes,
   FOOTER,
   HBOND_NOTE,
   RING_NOTE,
   TECHNIQUE_TITLE,
   anchorCoordinate,
   boxcarNote,
+  correlationLengthLine,
+  correlationLengthNote,
+  twoPhaseJointLine,
+  twoPhaseJointNote,
+  twoPhaseXiLine,
+  twoPhaseXiNote,
   modesNote,
   fixed,
   formatParameterValue,
   indicesOf,
-  KIND_UNIT,
+  parameterUnit,
   magneticFacts,
   momentRows,
   parameterGroups,
@@ -57,6 +64,8 @@ import {
   summaryParameters,
   type ReportAgent,
   type ReportBoxcar,
+  type ReportCorrelationLength,
+  type ReportTwoPhaseXi,
   type ReportModes,
   type ReportCheck,
   type ReportFigure,
@@ -176,6 +185,7 @@ function structureMarkdown(input: ReportInput): string {
     ...(input.phases.some((p) => p.bonds && p.bonds.length > 0) ? [COVALENT_BONDS_NOTE] : []),
     ...(molecule?.rings?.contacts.length ? [RING_NOTE] : []),
     ...(molecule?.hydrogenBonds?.length ? [HBOND_NOTE] : []),
+    ...farImageNotes(input.phases),
   ];
   return `${built.map((b) => b.md).join("\n\n")}\n\n*${notes.filter(Boolean).join(" ")}*`;
 }
@@ -221,16 +231,42 @@ function boxcarMarkdown(b: ReportBoxcar): string {
   return `**Local versus average: boxcar scan**\n\n${table(["r (Å)", "Rw (%)", ...b.columns], rows, ["r", "r", ...b.columns.map(() => "r" as const)])}\n\n*${boxcarNote(b)}*`;
 }
 
+function correlationLengthMarkdown(x: ReportCorrelationLength): string {
+  return `**Correlation length of the local misfit**\n\n${correlationLengthLine(x)}\n\n*${correlationLengthNote(x)}${x.warnings.length ? ` ${x.warnings.join(" ")}` : ""}*`;
+}
+
+/**
+ * Text from a project file (a local structure's name, a stored warning) as Markdown shows it literally: line
+ * breaks (and the blanks around them) folded to one space, so it cannot end the paragraph or the emphasis it sits
+ * in; the HTML characters as entities and Markdown's own marks escaped, as the HTML report escapes them.
+ */
+const mdText = (s: string): string =>
+  s.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/([\\`*_[\]#|])/g, "\\$1");
+
+function twoPhaseXiMarkdown(input: ReportTwoPhaseXi): string {
+  // The local structure's name and the joint fit's warnings come from the project file.
+  const x: ReportTwoPhaseXi = {
+    ...input,
+    ...(input.localStructure !== undefined ? { localStructure: mdText(input.localStructure) } : {}),
+    ...(input.joint ? { joint: { ...input.joint, warnings: input.joint.warnings.map(mdText) } } : {}),
+  };
+  const joint = twoPhaseJointLine(x);
+  const jointNote = joint ? ` ${twoPhaseJointNote()}${x.joint?.warnings.length ? ` ${x.joint.warnings.join(" ")}` : ""}` : "";
+  return `**Correlation length of the local structure**\n\n${joint ? "Two-step: " : ""}${twoPhaseXiLine(x)}${joint ? `\n\n${joint}` : ""}${x.forms ? `\n\n*${x.forms.note}*` : ""}\n\n*${twoPhaseXiNote(x)}${x.warnings.length ? ` ${x.warnings.join(" ")}` : ""}${jointNote}*`;
+}
+
 function fitMarkdown(input: ReportInput): string {
   const other = summaryParameters(input.parameters, input.technique);
   return [
     input.figure ? figureMarkdown(input.figure) : "",
     indicesMarkdown(indicesOf(input)),
     other.length > 0
-      ? `**Other refined values**\n\n${table(["Parameter", "Value", "Unit"], other.map((p) => shownParameter(p, input.technique)).map(({ parameter: p, value }) => [p.label, value, KIND_UNIT[p.kind] ?? ""]), ["l", "r", "l"])}`
+      ? `**Other refined values**\n\n${table(["Parameter", "Value", "Unit"], other.map((p) => shownParameter(p, input.technique)).map(({ parameter: p, value }) => [p.label, value, parameterUnit(p, input.parameters)]), ["l", "r", "l"])}`
       : "",
     input.modes ? modesMarkdown(input.modes) : "",
     input.boxcar ? boxcarMarkdown(input.boxcar) : "",
+    input.correlationLength ? correlationLengthMarkdown(input.correlationLength) : "",
+    input.twoPhaseXi ? twoPhaseXiMarkdown(input.twoPhaseXi) : "",
   ].filter(Boolean).join("\n\n");
 }
 
@@ -297,7 +333,7 @@ function parametersMarkdown(params: readonly RefinementParameter[], technique: R
     const free = rows.filter((p) => !p.fixed && !p.expression).length;
     return `**${title}** — ${rows.length} parameter${rows.length === 1 ? "" : "s"}, ${free} refined\n\n${table(
       ["Parameter", "Value", "Unit", "Status"],
-      rows.map((p) => shownParameter(p, technique)).map(({ parameter: p, value }) => [p.label, value, KIND_UNIT[p.kind] ?? "", parameterStatus(p)]),
+      rows.map((p) => shownParameter(p, technique)).map(({ parameter: p, value }) => [p.label, value, parameterUnit(p, params), parameterStatus(p)]),
       ["l", "r", "l", "l"],
     )}`;
   };

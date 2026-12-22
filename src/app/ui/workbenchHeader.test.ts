@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { WorkbenchHeader } from "@/app/ui/WorkbenchHeader";
+import { MemoryBadge, MemoryPill, WorkbenchHeader } from "@/app/ui/WorkbenchHeader";
 
 /** The header as the shell renders it, with only the props a case names. */
 function header(props: Partial<Parameters<typeof WorkbenchHeader>[0]> = {}): string {
@@ -100,5 +100,52 @@ describe("the header's Save, Open and Close buttons", () => {
     expect(names).not.toContain("Save project");
     expect(names).not.toContain("Open project");
     expect(names).not.toContain("Close project");
+  });
+});
+
+describe("the memory pill", () => {
+  const MB = 2 ** 20;
+  const GB = 2 ** 30;
+  const pill = (reading: Parameters<typeof MemoryPill>[0]["reading"]): string => renderToStaticMarkup(createElement(MemoryPill, { reading }));
+
+  it("shows the figure, a bar for its share of the device's memory, and what it counts in the tooltip", () => {
+    const html = pill({ scope: "all", bytes: 368 * MB, page: 22 * MB, workers: 320 * MB, workerCount: 2, device: 16 * GB });
+    expect(html).toContain('class="wb-memory-badge"');
+    expect(html).toContain(">368 MB<");
+    expect(html).toContain("width:max(2px, 2.2%)");
+    expect(html).toMatch(/title="Memory in use: 368 MB — the page 22 MB, 2 workers 320 MB/);
+    expect(html).not.toContain(">page<");
+  });
+
+  it("marks a reading of the page's heap alone", () => {
+    expect(pill({ scope: "page", bytes: 32 * MB, device: 16 * GB })).toContain(">page<");
+  });
+
+  it("has no bar where the browser reports no device memory", () => {
+    expect(pill({ scope: "page", bytes: 32 * MB })).not.toContain("max(2px");
+  });
+
+  it("turns red past three quarters of the device's memory", () => {
+    expect(pill({ scope: "all", bytes: 13 * GB, device: 16 * GB })).toContain("background:#fdf0ea");
+  });
+
+  it("is absent where the browser reports no memory", () => {
+    // Node has no performance.memory: the pill renders as Safari and Firefox see it.
+    expect(renderToStaticMarkup(createElement(MemoryBadge))).toBe("");
+  });
+
+  it("is not in the header, whose build and GPU pills keep their row (it is in the footer's corner)", () => {
+    const html = header();
+    expect(html).not.toContain("wb-memory-badge");
+    const grid = html.slice(html.indexOf("wb-header-pills"));
+    expect(grid.indexOf("wb-beta-badge")).toBeGreaterThan(-1);
+    expect(grid.indexOf("wb-beta-badge")).toBeLessThan(grid.indexOf("wb-gpu-badge"));
+  });
+
+  it("sits under the build pill on a two-column grid, so the two share a width", () => {
+    const html = renderToStaticMarkup(createElement("div", null, createElement(WorkbenchHeader, { steps: [], active: 0, onStep: () => undefined, version: "v0", exports: [] })));
+    expect(html).toMatch(/class="wb-header-pills" style="display:grid;grid-template-columns:auto auto;[^"]*justify-items:stretch"/);
+    // The bar grows into the width the build pill gives it.
+    expect(pill({ scope: "all", bytes: MB, device: 16 * GB })).toContain("flex:1 0 24px");
   });
 });

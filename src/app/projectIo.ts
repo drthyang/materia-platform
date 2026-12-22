@@ -26,6 +26,7 @@ import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import type { ExtinctionModel, OmittedMeasurement, PdfPattern, PowderXUnit, ResolutionRange, ShelxWeighting, SingleCrystalDataset, TwinLaw } from "@/core/diffraction/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { SiteTies } from "@/core/workflow/powderModelOptions";
+import { TOF_ABSCISSAE_SAVED_BEFORE, tofAbscissaeOf } from "@/parsers/tofBins";
 import {
   PROJECT_SCHEMA_VERSION,
   type AgentRecordFile,
@@ -34,6 +35,8 @@ import {
   type ModulatedHypothesis,
   type PdfPositionMode,
   type PdfWorkspace,
+  type PdfJointXi,
+  type PdfLocalStructure,
   type PowderWorkspace,
   type ProjectFile,
   type SingleCrystalProbe,
@@ -43,7 +46,7 @@ import {
   type Workspace,
 } from "@/core/project/types";
 import { isMomentParameterKind, type ParameterBinding, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
-import { isUserTie } from "@/core/refinement/constraints";
+import { isUserTie, withCurrentTies } from "@/core/refinement/constraints";
 import { activeZeroAdpFixes } from "@/core/diagnostics/zeroAdp";
 import type { ProjectHistory } from "@/core/project/history";
 import type { BoxcarPlan, BoxcarRun } from "@/core/workflow/pdfBoxcar";
@@ -144,6 +147,23 @@ function savedCanLines(v: SavedCanLines | undefined): SavedCanLines | undefined 
   return { on: v.on, ...(Object.keys(scales).length > 0 ? { scales } : {}) };
 }
 
+/**
+ * The data file's record as a project file holds it. The reading of its
+ * time-of-flight abscissae (parsers/tofBins.ts) is written when it is
+ * GSAS-II's, `"binEdges"`, and left out when it is the reading before
+ * 2026-11-30, as the projects saved before then have it: an old project saved
+ * again keeps its record, and its step history's copies of it, unchanged.
+ */
+function savedRawData(raw: NonNullable<Session["rawData"]>): NonNullable<Session["rawData"]> {
+  const { tofAbscissae: _reading, ...rest } = raw;
+  return tofAbscissaeOf(raw) === "binEdges" ? { ...rest, tofAbscissae: "binEdges" } : rest;
+}
+
+/** The data file's record from a project file: without a stated reading, the one before 2026-11-30 (`savedRawData`). */
+function openedRawData(raw: NonNullable<PowderWorkspace["rawData"]>): NonNullable<Session["rawData"]> {
+  return { ...raw, tofAbscissae: raw.tofAbscissae ?? TOF_ABSCISSAE_SAVED_BEFORE };
+}
+
 export function powderWorkspaceFrom(
   session: Session,
   result: RefinementResult | null,
@@ -165,7 +185,7 @@ export function powderWorkspaceFrom(
     ...(session.powderOverlay ? { overlay: session.powderOverlay } : {}),
     source: session.powderSource,
     ...(session.rawInstrument ? { rawInstrument: session.rawInstrument } : {}),
-    ...(session.rawData ? { rawData: session.rawData } : {}),
+    ...(session.rawData ? { rawData: savedRawData(session.rawData) } : {}),
     ...(session.magnetic ? { magnetic: session.magnetic } : {}),
     refinement: {
       parameters: session.powderParams.map(cloneParameter),
@@ -211,7 +231,8 @@ export function sessionFromPowderWorkspace(ws: PowderWorkspace, structures: read
     extraPhases: structures.slice(1),
     pattern: ws.pattern,
     // A project saved before a shared site's Σ became a tie: the last occupancy now follows the others.
-    powderParams: withSiteSumTies(ws.refinement.parameters.map(cloneParameter), structures, ws.siteTies),
+    // A row an earlier version left behind its tie is brought to what the tie gives, which the curve always had (the owner's decision, 2026-12-21).
+    powderParams: withCurrentTies(withSiteSumTies(ws.refinement.parameters.map(cloneParameter), structures, ws.siteTies)),
     powderBindings: [...ws.refinement.bindings],
     powderProfile: ws.profile,
     backgroundTerms: ws.backgroundTerms,
@@ -224,7 +245,7 @@ export function sessionFromPowderWorkspace(ws: PowderWorkspace, structures: read
     // data behind the empty state; fall back to the pattern's name.
     powderSource: ws.source === EMPTY_SOURCE ? ws.pattern.name || "project" : ws.source,
     ...(ws.rawInstrument ? { rawInstrument: ws.rawInstrument } : {}),
-    ...(ws.rawData ? { rawData: ws.rawData } : {}),
+    ...(ws.rawData ? { rawData: openedRawData(ws.rawData) } : {}),
     ...(ws.magnetic ? { magnetic: ws.magnetic } : {}),
     ...(ws.zeroAdpFixes && ws.zeroAdpFixes.length > 0 ? { zeroAdpFixes: ws.zeroAdpFixes.map((f) => ({ ...f })) } : {}),
   };
@@ -254,6 +275,9 @@ export interface ModulatedInputs {
   readonly seed: number;
   readonly restarts: number;
 }
+
+/** The panel as a new page has it: no propagation vector until one is typed or the magnetic file gives it. */
+export const NEW_MODULATED: ModulatedInputs = { kText: ["", "", ""], ionState: {}, moment: 1, seed: 1, restarts: 8 };
 
 export interface SingleCrystalSnapshot {
   readonly dataset: SingleCrystalDataset;
@@ -339,7 +363,9 @@ export function modulatedInputsFrom(h: ModulatedHypothesis): ModulatedInputs {
 
 /** Nuclear rows from the fresh spec with saved state; saved moment rows appended. */
 export function restoreSingleCrystalParameters(spec: readonly RefinementParameter[], ws: SingleCrystalWorkspace): RefinementParameter[] {
-  return overlaySavedParameters(spec, ws.refinement.parameters, (p) => ws.magnetic !== undefined && isMomentParameterKind(p.kind));
+  // A batch's scale held while the fitted set does not hold it (a batch of satellites alone without a magnetic model) is kept too.
+  const batches = new Set(ws.dataset.reflections.flatMap((r) => (r.batch !== undefined ? [`bscale_${r.batch}`] : [])));
+  return overlaySavedParameters(spec, ws.refinement.parameters, (p) => (ws.magnetic !== undefined && isMomentParameterKind(p.kind)) || (p.kind === "batchScale" && p.fixed && batches.has(p.id)));
 }
 
 /** The applied moment bindings a saved single-crystal workspace carries. */
@@ -366,6 +392,9 @@ export interface PdfSnapshot {
   } | null;
   readonly boxcarPlan: BoxcarPlan;
   readonly boxcarRun: BoxcarRun | null;
+  /** The last joint two-phase ξ fit, and the two-phase fit's separate local structure. */
+  readonly jointXi?: PdfJointXi | null;
+  readonly localStructure?: PdfLocalStructure | null;
   /** The ADP model chosen on the page; null keeps the structure's own. */
   readonly adpModel?: "isotropic" | "anisotropic" | null;
   /** The shared sites' totals set below 1, by site key. */
@@ -389,7 +418,10 @@ export function pdfWorkspaceFrom(s: PdfSnapshot): PdfWorkspace {
     ...(s.spinModel
       ? { spinModel: { magnetic: s.spinModel.magnetic, parameters: s.spinModel.params.map(cloneParameter), bindings: [...s.spinModel.bindings] } }
       : {}),
-    boxcar: { plan: s.boxcarPlan, ...(s.boxcarRun ? { lastRun: s.boxcarRun } : {}) },
+    boxcar: { plan: s.boxcarPlan, ...(s.boxcarRun ? { lastRun: s.boxcarRun } : {}), ...(s.jointXi ? { joint: s.jointXi } : {}) },
+    ...(s.localStructure
+      ? { localStructure: { ...s.localStructure, parameters: s.localStructure.parameters.map(cloneParameter), bindings: [...s.localStructure.bindings] } }
+      : {}),
     ...(s.adpModel ? { adpModel: s.adpModel } : {}),
     ...(s.siteTotals && Object.keys(s.siteTotals).length > 0 ? { siteTotals: s.siteTotals } : {}),
   };

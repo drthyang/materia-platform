@@ -63,7 +63,7 @@ export type ParameterKind =
   | "mustrainPar"
   | "mustrainIso"
   // The sample's broadening beside an instrument file's TOF profile, each
-  // added to the instrument's term: a Gaussian microstrain (×10⁻⁶, σ = |dT/dd|·ε·d),
+  // added to the instrument's term: a Gaussian microstrain (×10⁻⁶, σ = difC·ε·d),
   // and GSAS-II's two Lorentzian sample terms, the microstrain (×10⁻⁶,
   // γ += 10⁻⁶·difC·d·M) and the size (µm, γ += 10⁻⁴·difC·d²/S).
   | "tofSampleGauss"
@@ -456,6 +456,15 @@ export interface RefinementOptions {
    * declaration.
    */
   readonly analyticDerivatives?: boolean;
+  /**
+   * Central-difference steps by parameter kind, in place of the engine's own
+   * h = max(1e-6, 1e-5·|p|): h = max(floor, relative·|p|). For an evaluator
+   * whose values carry more round-off than f64 — a column is the difference
+   * of two evaluations a step apart, so its error is the round-off divided by
+   * what the step moves. A kind not named keeps the engine's step. Linear
+   * parameters (one forward point, exact at any step) are not affected.
+   */
+  readonly differenceSteps?: Readonly<Partial<Record<ParameterKind, { readonly relative: number; readonly floor: number }>>>;
   /**
    * Held (fixed, untied) parameters, by id, whose uncertainty the reported
    * esds should include: the covariance is formed over the refined parameters

@@ -236,7 +236,8 @@ const CONTRACTS: Record<string, { args: object; keys: string[] }> = {
         bindings: [...built.bindings, ...build.bindings],
         profile: built.profile,
       },
-      keys: ["components", "esd", "esdAloneReason", "esdIncludes", "lastShiftOverEsd", "magnetic", "moments", "observationCount", "parallel", "parameters", "reRefined", "reading", "result", "rounds", "settled", "wR"],
+      // One seeded mode: the other two start at 0, and are kicked and tested (`zeroStart`).
+      keys: ["components", "esd", "esdAloneReason", "esdIncludes", "lastShiftOverEsd", "magnetic", "moments", "observationCount", "parallel", "parameters", "reRefined", "reading", "result", "rounds", "settled", "wR", "zeroStart"],
     };
   })(),
   parse_single_crystal_data: {
@@ -279,6 +280,26 @@ const CONTRACTS: Record<string, { args: object; keys: string[] }> = {
       width: 2, step: 2, maxIterations: 2,
     },
     keys: ["boxes", "evolution", "warnings", "windows"],
+  },
+  estimate_correlation_length: {
+    // A misfit that decays as exp(−r/8) over 2–40 Å, on a model that is nowhere exactly zero.
+    args: (() => {
+      const r = Array.from({ length: 3801 }, (_, i) => +(2 + i * 0.01).toFixed(2));
+      const gCalc = r.map((x) => 1 + Math.sin(x));
+      return { residual: { r, gCalc, gObs: r.map((x, i) => gCalc[i]! + 0.3 * Math.exp(-x / 8) + 0.02) } };
+    })(),
+    keys: ["boxes", "envelope", "errorBars", "fit", "fitted", "issue", "plain", "range", "signal", "step", "warnings", "width"],
+  },
+  fit_two_phase_correlation_length: {
+    // The fixture's average model against itself with the first position row moved: the shape, not a ξ.
+    args: (() => {
+      const moved = pdfBuilt.parameters.find((p) => p.kind === "positionShift" || p.kind === "atomX" || p.kind === "atomY" || p.kind === "atomZ") ?? pdfBuilt.parameters[0]!;
+      return {
+        structure, pattern: pdfPattern, parameters: pdfBuilt.parameters, bindings: pdfBuilt.bindings,
+        local: { values: { [moved.id]: moved.value + 0.01 }, window: { min: 0.5, max: 3 } },
+      };
+    })(),
+    keys: ["boxes", "exp", "forms", "gate", "interval", "issue", "joint", "local", "range", "rwAverage", "sphere", "support", "warnings"],
   },
   sample_posterior: {
     // A deliberately tiny chain: the contract pins the output SHAPE, not

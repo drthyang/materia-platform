@@ -110,6 +110,7 @@ const X_UNITS = ["twoTheta", "dSpacing", "q", "tof"] as const;
 const PEAK_SHAPES = ["gaussian", "pseudoVoigt", "tof"] as const;
 const BACKGROUND_TYPES = ["chebyshev", "cosine", "powerSeries", "linInterpolate", "logInterpolate", "polynomial"] as const;
 const STATUSES = ["converged", "maxIterations", "stalled", "diverged", "failed"] as const;
+const TOF_ABSCISSAE_READINGS = ["binEdges", "asWritten"] as const;
 const PDF_SOURCE_KINDS = ["gr", "sq", "fq", "fgr", "fgr-diff"] as const;
 
 function checkSymmetryOperation(v: unknown, path: string): void {
@@ -188,6 +189,57 @@ function checkRawFile(v: unknown, path: string): void {
   str(f.name, `${path}.name`);
   str(f.text, `${path}.text`);
   opt(f.bank, `${path}.bank`, num);
+  opt(f.bundledDefault, `${path}.bundledDefault`, str);
+  opt(f.startingPointFor, `${path}.startingPointFor`, num);
+  opt(f.tofAbscissae, `${path}.tofAbscissae`, oneOf(TOF_ABSCISSAE_READINGS));
+  if (f.bankWindows !== undefined) {
+    const m = rec(f.bankWindows, `${path}.bankWindows`);
+    for (const [k, w] of Object.entries(m)) {
+      if (!/^\d+$/.test(k)) fail(`${path}.bankWindows`, `key "${k}" must be a bank number`);
+      checkWindow(w, `${path}.bankWindows.${k}`);
+    }
+  }
+  if (f.bankScaleBackground !== undefined) {
+    const m = rec(f.bankScaleBackground, `${path}.bankScaleBackground`);
+    for (const [k, v] of Object.entries(m)) {
+      if (!/^\d+$/.test(k)) fail(`${path}.bankScaleBackground`, `key "${k}" must be a bank number`);
+      checkBankScaleBackground(v, `${path}.bankScaleBackground.${k}`);
+    }
+  }
+}
+
+/** One bank's own scale and background: its basis, its term count, the phases its rows were stored on, and the rows (each a Scale or Background row, ids unique). */
+function checkBankScaleBackground(v: unknown, path: string): void {
+  const b = rec(v, path);
+  opt(b.backgroundType, `${path}.backgroundType`, oneOf(BACKGROUND_TYPES));
+  if (int(b.backgroundTerms, `${path}.backgroundTerms`) < 1) fail(`${path}.backgroundTerms`, "needs at least one background term");
+  if (each(b.phases, `${path}.phases`, (x, p) => str(x, p)).length < 1) fail(`${path}.phases`, "needs at least the primary phase");
+  const ids = new Set<string>();
+  each(b.rows, `${path}.rows`, (item, p) => {
+    const id = checkParameter(item, p);
+    if (ids.has(id)) fail(`${p}.id`, `duplicate parameter id ${JSON.stringify(id)}`);
+    ids.add(id);
+    const kind = (item as Rec).kind;
+    if (kind !== "scale" && kind !== "background") fail(`${p}.kind`, `must be "scale" or "background", got ${JSON.stringify(kind)}`);
+  });
+}
+
+/** A refinement parameter row; returns its id. */
+function checkParameter(item: unknown, p: string): string {
+  const pp = rec(item, p);
+  const id = str(pp.id, `${p}.id`);
+  str(pp.label, `${p}.label`);
+  str(pp.kind, `${p}.kind`);
+  num(pp.value, `${p}.value`);
+  num(pp.initialValue, `${p}.initialValue`);
+  bool(pp.fixed, `${p}.fixed`);
+  opt(pp.min, `${p}.min`, num);
+  opt(pp.max, `${p}.max`, num);
+  opt(pp.esd, `${p}.esd`, num);
+  opt(pp.linear, `${p}.linear`, bool);
+  opt(pp.group, `${p}.group`, str);
+  opt(pp.expression, `${p}.expression`, str);
+  return id;
 }
 
 function checkResult(v: unknown, path: string): void {
@@ -209,21 +261,9 @@ function checkRefinement(v: unknown, path: string): Set<string> {
   const r = rec(v, path);
   const ids = new Set<string>();
   each(r.parameters, `${path}.parameters`, (item, p) => {
-    const pp = rec(item, p);
-    const id = str(pp.id, `${p}.id`);
+    const id = checkParameter(item, p);
     if (ids.has(id)) fail(`${p}.id`, `duplicate parameter id ${JSON.stringify(id)}`);
     ids.add(id);
-    str(pp.label, `${p}.label`);
-    str(pp.kind, `${p}.kind`);
-    num(pp.value, `${p}.value`);
-    num(pp.initialValue, `${p}.initialValue`);
-    bool(pp.fixed, `${p}.fixed`);
-    opt(pp.min, `${p}.min`, num);
-    opt(pp.max, `${p}.max`, num);
-    opt(pp.esd, `${p}.esd`, num);
-    opt(pp.linear, `${p}.linear`, bool);
-    opt(pp.group, `${p}.group`, str);
-    opt(pp.expression, `${p}.expression`, str);
   });
   each(r.bindings, `${path}.bindings`, (item, p) => {
     const b = rec(item, p);
@@ -405,6 +445,9 @@ function checkScDataset(v: unknown, path: string): void {
   str(d.name, `${path}.name`);
   checkRadiation(d.radiation, `${path}.radiation`);
   opt(d.origin, `${path}.origin`, oneOf(["refinement-listing"] as const));
+  opt(d.propagation, `${path}.propagation`, vec3);
+  opt(d.kVectors, `${path}.kVectors`, (ks, p) => each(ks, p, (k, q) => vec3(k, q)));
+  opt(d.squaredFrom, `${path}.squaredFrom`, (f, p) => num(rec(f, p).negative, `${p}.negative`));
   const refl = arr(d.reflections, `${path}.reflections`);
   refuseForeignData(refl[0], `${path}.reflections`, "singleCrystal");
   refl.forEach((item, i) => {
@@ -684,7 +727,88 @@ function checkPdfWorkspace(ws: Rec, path: string, ctx: PhaseContext): void {
       });
       return x;
     });
+    // ξ estimated on the tab, and the ξ view's own step (absent in older files).
+    opt(plan.xi, `${path}.boxcar.plan.xi`, bool);
+    opt(plan.xiStep, `${path}.boxcar.plan.xiStep`, num);
+    opt(plan.xiMethod, `${path}.boxcar.plan.xiMethod`, oneOf(["twoPhase", "misfit"] as const));
+    // A box only, the shape every build reads; the local structure is chosen by `xiLocalSource`, which earlier builds ignore.
+    opt(plan.xiLocal, `${path}.boxcar.plan.xiLocal`, checkXiLocalBox);
+    opt(plan.xiLocalSource, `${path}.boxcar.plan.xiLocalSource`, oneOf(["box", "structure"] as const));
+    opt(plan.xiJointRows, `${path}.boxcar.plan.xiJointRows`, oneOf(["hold", "free"] as const));
     opt(b.lastRun, `${path}.boxcar.lastRun`, checkBoxcarRun);
+    opt(b.joint, `${path}.boxcar.joint`, checkJointXi);
+  }
+  opt(ws.localStructure, `${path}.localStructure`, (v, vp) => {
+    const l = rec(v, vp);
+    str(l.name, `${vp}.name`);
+    checkStructure(l.structure, `${vp}.structure`);
+    checkRefinement({ parameters: l.parameters, bindings: l.bindings }, vp);
+    opt(l.window, `${vp}.window`, checkWindow);
+    opt(l.rw, `${vp}.rw`, num);
+    return l;
+  });
+}
+
+/** A box of the scan: its pass and window index. */
+function checkXiLocalBox(v: unknown, path: string): Rec {
+  const x = rec(v, path);
+  oneOf(["up", "down"] as const)(x.direction, `${path}.direction`);
+  int(x.window, `${path}.window`);
+  return x;
+}
+
+/** The local model a joint fit ran on (`boxcar.joint.local`): a box of the scan or the local structure. */
+function checkXiLocal(v: unknown, path: string): Rec {
+  const x = rec(v, path);
+  if (x.source !== undefined) {
+    oneOf(["structure"] as const)(x.source, `${path}.source`);
+    return x;
+  }
+  return checkXiLocalBox(v, path);
+}
+
+/** A value-by-id record. */
+function checkValues(v: unknown, path: string): Rec {
+  const values = rec(v, path);
+  for (const [k, n] of Object.entries(values)) num(n, `${path}.${k}`);
+  return values;
+}
+
+/** The joint two-phase ξ fit's stored result: each form's length, esd, intervals, a, c, Rw and the joint values. */
+function checkJointXi(v: unknown, path: string): void {
+  const j = rec(v, path);
+  oneOf(["hold", "free"] as const)(j.localRows, `${path}.localRows`);
+  checkWindow(j.range, `${path}.range`);
+  checkXiLocal(j.local, `${path}.local`);
+  const basis = rec(j.basis, `${path}.basis`);
+  checkValues(basis.average, `${path}.basis.average`);
+  opt(basis.local, `${path}.basis.local`, checkValues);
+  for (const k of ["averageFree", "localFree"]) opt(basis[k], `${path}.basis.${k}`, (v, vp) => each(v, vp, (x, xp) => str(x, xp)));
+  opt(basis.localWindow, `${path}.basis.localWindow`, checkWindow);
+  for (const k of ["averageModel", "localModel"]) opt(basis[k], `${path}.basis.${k}`, str);
+  for (const form of ["exp", "sphere"] as const) {
+    const f = j[form];
+    if (f === null || f === undefined) continue;
+    const fp = `${path}.${form}`;
+    const x = rec(f, fp);
+    // Labelled by its slot on the page and in the report: a diameter in `exp` would read as ξ.
+    oneOf([form] as const)(x.form, `${fp}.form`);
+    // Absent in results saved before #252 added it.
+    opt(x.determined, `${fp}.determined`, bool);
+    // NaN (no curvature) is saved as null by JSON: the esds may be either.
+    for (const k of ["length", "amplitude", "scale", "points", "independent", "iterations"]) num(x[k], `${fp}.${k}`);
+    for (const k of ["esd", "esdUnscaled", "amplitudeEsd", "rw"]) if (x[k] !== null) num(x[k], `${fp}.${k}`);
+    for (const k of ["esd", "esdUnscaled", "amplitudeEsd"]) if (typeof x[k] === "number" && (x[k] as number) < 0) fail(`${fp}.${k}`, `an esd cannot be negative, got ${x[k] as number}`);
+    for (const k of ["interval", "interval95"]) {
+      const iv = rec(x[k], `${fp}.${k}`);
+      for (const e of ["lo", "hi"]) if (iv[e] !== null) num(iv[e], `${fp}.${k}.${e}`);
+      if (typeof iv.lo === "number" && typeof iv.hi === "number" && iv.lo > iv.hi) fail(`${fp}.${k}`, `lo (${iv.lo}) must not be above hi (${iv.hi})`);
+    }
+    // The engine's closed set: anything else is not a status it gives (and would reach the reports as text).
+    oneOf(STATUSES)(x.status, `${fp}.status`);
+    checkValues(x.average, `${fp}.average`);
+    opt(x.local, `${fp}.local`, checkValues);
+    each(x.warnings, `${fp}.warnings`, (w, wp) => str(w, wp));
   }
 }
 

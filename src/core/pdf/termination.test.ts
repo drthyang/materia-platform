@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   bandLimit,
+  bandLimitWindow,
   extendGridForTermination,
   terminationActive,
   terminationMargin,
@@ -143,6 +144,48 @@ describe("bandLimit — ideal low-pass on a uniform grid", () => {
   });
 });
 
+describe("bandLimit against the exact band limit of a known curve (THY-130)", () => {
+  it("a damped sine astride Qmax: every row is the cut in Q space, far from r = 0 too", () => {
+    // One broadened reflection at Q_B, just under Qmax: G(r) = sin(Q_B·r)·exp(−(s·r)²/2), whose sine transform is
+    //   F(Q) = ∫₀^∞ G(r) sin(Qr) dr = √(π/8)/s · exp(−(Q − Q_B)²/(2s²))      (the image at −Q_B is < 1e-300)
+    // The band limit is the cut in Q space, G_t(r) = (2/π)·∫₀^Qmax F(Q) sin(Qr) dQ: Qmax cuts the reflection
+    // 0.6 s above its centre. Simpson's rule in Q gives it with no kernel and no r grid.
+    const h = 0.01;
+    const qB = 24.95;
+    const s = 0.08;
+    const qmax = 25;
+    const n = 10000; // to 100 Å, where the envelope is 1e-14
+    const r = grid(h, 1, n);
+    const g = Float64Array.from(r, (x) => Math.sin(qB * x) * Math.exp(-0.5 * (s * x) ** 2));
+    const out = bandLimit(g, r[0]!, h, qmax);
+
+    const qLo = qB - 9 * s; // F is 2e-18 of its peak there
+    const intervals = 16000;
+    const dq = (qmax - qLo) / intervals;
+    const f = Float64Array.from({ length: intervals + 1 }, (_, m) => {
+      const q = qLo + m * dq;
+      const weight = m === 0 || m === intervals ? 1 : m % 2 === 1 ? 4 : 2;
+      return (weight * dq / 3) * (Math.sqrt(Math.PI / 8) / s) * Math.exp(-((q - qB) ** 2) / (2 * s * s));
+    });
+    const exactAt = (x: number): number => {
+      let acc = 0;
+      for (let m = 0; m <= intervals; m++) acc += f[m]! * Math.sin((qLo + m * dq) * x);
+      return (2 / Math.PI) * acc;
+    };
+
+    let worst = 0;
+    let largest = 0;
+    for (let i = 0; i < 6000; i += 20) {
+      const exact = exactAt(r[i]!);
+      largest = Math.max(largest, Math.abs(exact));
+      worst = Math.max(worst, Math.abs(out[i]! - exact));
+    }
+    expect(largest).toBeGreaterThan(0.1); // the cut curve is of order the sine itself
+    // Without K(r + r′) beyond the first 1.5 Å the rows are off by ~0.1.
+    expect(worst).toBeLessThan(1e-9);
+  });
+});
+
 describe("extendGridForTermination", () => {
   it("extends by the margin both ways on the same lattice, clamped above r = 0", () => {
     const { rExt, offset } = extendGridForTermination(0.5, 0.01, 100, 30);
@@ -185,5 +228,131 @@ describe("sphereEnvelope (spdiameter)", () => {
       if (r >= 8) expect(Math.abs(nano[k]!)).toBe(0);
       else expect(nano[k]).toBeCloseTo(bulk[k]! * sphereEnvelope(r, 8), 10);
     }
+  });
+});
+
+/**
+ * `bandLimit`'s exact sum as it stood before `bandLimitWindow` (2026-12-09):
+ * one loop per row over j with |i − j|, the kernel sampled for the call. Kept
+ * here as the reference the windowed rows are held to: how the sum is carried
+ * out, bit for bit. One thing is not as it stood then: the odd reflection is
+ * subtracted on every row (THY-130), where it stopped at the rows below the
+ * termination margin. Whether the sum is the right one is the test against
+ * the exact band limit, above.
+ */
+function bandLimitReference(g: ArrayLike<number>, r0: number, h: number, qmax: number): Float64Array {
+  const n = g.length;
+  const out = new Float64Array(n);
+  if (n === 0 || !terminationActive(qmax, h)) {
+    for (let i = 0; i < n; i++) out[i] = g[i]!;
+    return out;
+  }
+  const k0Real = r0 / h;
+  const k0 = Math.round(k0Real);
+  const aligned = Math.abs(k0Real - k0) < 1e-6;
+  const kernelLen = aligned ? 2 * n + 2 * k0 : n;
+  const kernel = new Float64Array(kernelLen);
+  kernel[0] = (h * qmax) / Math.PI;
+  for (let d = 1; d < kernelLen; d++) {
+    const x = d * h;
+    kernel[d] = Math.sin(qmax * x) / (Math.PI * x) * h;
+  }
+  for (let i = 0; i < n; i++) {
+    let acc = 0;
+    for (let j = 0; j < n; j++) {
+      acc += kernel[Math.abs(i - j)]! * g[j]!;
+    }
+    out[i] = acc;
+  }
+  if (aligned) {
+    for (let i = 0; i < n; i++) {
+      let acc = 0;
+      for (let j = 0; j < n; j++) {
+        acc += kernel[i + j + 2 * k0]! * g[j]!;
+      }
+      out[i] = out[i]! - acc;
+    }
+  }
+  return out;
+}
+
+describe("bandLimitWindow — the rows of a window, and no others", () => {
+  const bitIdentical = (got: ArrayLike<number>, ref: ArrayLike<number>, what: string): void => {
+    expect(got.length, what).toBe(ref.length);
+    for (let k = 0; k < ref.length; k++) if (!Object.is(got[k], ref[k])) throw new Error(`${what}: index ${k}: ${got[k]} vs ${ref[k]}`);
+  };
+  /** A curve with structure at every scale: peaks, a ramp, a sign change. */
+  const curve = (r: Float64Array): Float64Array => r.map((x, k) => Math.sin(3.1 * x) / (0.2 + x) + 0.4 * Math.exp(-((x - 2.3) ** 2) / 0.02) - 0.05 * x + 1e-3 * ((k * 7919) % 13));
+  const cases: { name: string; r: Float64Array; h: number; qmax: number }[] = [
+    // 0-aligned from the first point: every row takes the odd reflection.
+    { name: "aligned at k0 = 1", r: grid(0.01, 1, 700), h: 0.01, qmax: 25 },
+    // Aligned, starting within the termination margin of r = 0 (1.51 Å at Qmax 25).
+    { name: "aligned at k0 = 60", r: grid(0.01, 60, 500), h: 0.01, qmax: 25 },
+    // Aligned, starting beyond the margin: the reflection is on these rows too.
+    { name: "aligned at k0 = 400", r: grid(0.01, 400, 300), h: 0.01, qmax: 25 },
+    // Not on the lattice of its step: the reflection is skipped.
+    { name: "not aligned", r: Float64Array.from({ length: 400 }, (_, k) => 0.013 + 0.02 * k), h: 0.02, qmax: 31.4 },
+  ];
+
+  for (const c of cases) {
+    it(`is bandLimit's rows bit for bit, on any window: ${c.name}`, () => {
+      const g = curve(c.r);
+      const n = g.length;
+      const ref = bandLimitReference(g, c.r[0]!, c.h, c.qmax);
+      expect(ref.some((v, k) => v !== g[k])).toBe(true);
+      // The whole curve by either entry.
+      bitIdentical(bandLimit(g, c.r[0]!, c.h, c.qmax), ref, "bandLimit");
+      bitIdentical(bandLimitWindow(g, c.r[0]!, c.h, c.qmax, 0, n), ref, "the whole grid as a window");
+      // Windows at the start, across the margin's last row (where the reflection stopped before THY-130), in the middle, at the end, of one row, of none.
+      for (const [offset, length] of [[0, 1], [0, 37], [80, 30], [89, 2], [90, 5], [140, 139], [n - 60, 60], [n - 1, 1], [200, 0], [n, 0]] as const) {
+        bitIdentical(bandLimitWindow(g, c.r[0]!, c.h, c.qmax, offset, length), ref.subarray(offset, offset + length), `rows ${offset}…${offset + length}`);
+      }
+      // Rows shared out as a pool shares them: any cut of the window joins to the same rows.
+      for (const shares of [2, 3, 7, 16]) {
+        const offset = 40;
+        const length = n - 95;
+        const joined = new Float64Array(length);
+        const cut = (w: number): number => Math.floor((w * length) / shares);
+        for (let w = 0; w < shares; w++) joined.set(bandLimitWindow(g, c.r[0]!, c.h, c.qmax, offset + cut(w), cut(w + 1) - cut(w)), cut(w));
+        bitIdentical(joined, ref.subarray(offset, offset + length), `${shares} shares`);
+      }
+    });
+  }
+
+  it("keeps the kernels of the last grids apart: three grids in turn give each its own rows", () => {
+    // More grids than kernels are kept, visited in an order that evicts and re-samples each.
+    const sets = cases.slice(0, 3).map((c) => ({ c, g: curve(c.r) }));
+    const refs = sets.map(({ c, g }) => bandLimitReference(g, c.r[0]!, c.h, c.qmax));
+    for (const i of [0, 1, 2, 0, 2, 1, 1, 0]) {
+      const { c, g } = sets[i]!;
+      bitIdentical(bandLimitWindow(g, c.r[0]!, c.h, c.qmax, 10, 200), refs[i]!.subarray(10, 210), `grid ${i}`);
+      bitIdentical(bandLimit(g, c.r[0]!, c.h, c.qmax), refs[i]!, `grid ${i}, whole`);
+    }
+    // The same grid at another Qmax is another kernel.
+    const { c, g } = sets[0]!;
+    bitIdentical(bandLimitWindow(g, c.r[0]!, c.h, 18, 0, g.length), bandLimitReference(g, c.r[0]!, c.h, 18), "Qmax 18");
+  });
+
+  it("copies the window where the termination does nothing, and refuses rows outside the curve", () => {
+    const r = grid(0.01, 1, 50);
+    const g = curve(r);
+    // At the grid's Nyquist the kernel is δ: the identity.
+    bitIdentical(bandLimitWindow(g, r[0]!, 0.01, Math.PI / 0.01, 5, 20), g.subarray(5, 25), "inactive");
+    expect(bandLimitWindow(g, r[0]!, 0.01, 0, 0, 50)).not.toBe(g);
+    expect(() => bandLimitWindow(g, r[0]!, 0.01, 25, 40, 11)).toThrow(RangeError);
+    expect(() => bandLimitWindow(g, r[0]!, 0.01, 25, -1, 5)).toThrow(RangeError);
+    expect(() => bandLimitWindow(g, r[0]!, 0.01, 25, 0.5, 5)).toThrow(RangeError);
+  });
+
+  it("leaves the 'fft' method's sums as they were", () => {
+    // The transform path shares the kept kernel and the reflection's rows; its numbers do not move.
+    const r = grid(0.01, 1, 900);
+    const g = curve(r);
+    const exact = bandLimit(g, r[0]!, 0.01, 25);
+    const fft = bandLimit(g, r[0]!, 0.01, 25, "fft");
+    let worst = 0;
+    for (let k = 0; k < g.length; k++) worst = Math.max(worst, Math.abs(fft[k]! - exact[k]!));
+    expect(worst).toBeLessThan(1e-11);
+    expect(worst).toBeGreaterThan(0);
   });
 });

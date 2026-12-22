@@ -167,7 +167,13 @@ export function quarticStrainInvariants(operations: readonly SymmetryOperation[]
   return basis;
 }
 
-/** σ²(M) = Σ Sᵢ·invariantᵢ(h,k,l). Pure polynomial — no cell needed. */
+/**
+ * σ²(M) = Σ Sᵢ·invariantᵢ(h,k,l). Pure polynomial — no cell needed.
+ * Symbols → code: Sᵢ `s[i]` (Å⁻⁴: the variance of M = 1/d², as the rows hold
+ * them, with no 10⁻⁶ factor); invariantᵢ `invariants[i].coeffs` over the 15
+ * quartic monomials `mono`; the result `w` in Å⁻⁴.
+ * Reference: Stephens, J. Appl. Cryst. 32 (1999) 281.
+ */
 export function strainVarianceM(
   h: number,
   k: number,
@@ -188,6 +194,14 @@ const SQRT_8LN2 = Math.sqrt(8 * Math.log(2)); // 2√(2 ln2), FWHM = this·σ
  * pattern of wavelength λ. Returns 0 for a non-positive variance (over-fit) or
  * outside the diffractable range. Add in quadrature to the Caglioti Gaussian
  * width: Γ_G,total² = Γ_G,caglioti² + Γ_G,strain².
+ *
+ *   Γ_G(2θ) = 2√(2 ln2) · d² · √(σ²(M)) · tanθ · (180/π)        [degrees of 2θ]
+ *
+ * Symbols → code: σ²(M) `w` (Å⁻⁴, {@link strainVarianceM}); d `d` (Å); θ
+ * `theta` (radians, Bragg's law with `wavelength` in Å); 2√(2 ln2)
+ * `SQRT_8LN2`; Γ in radians `gammaRad`. Returns DEGREES of 2θ (not the
+ * centidegrees of `cagliotiFwhm`).
+ * Reference: Stephens, J. Appl. Cryst. 32 (1999) 281.
  */
 export function stephensStrainFwhmDeg(
   h: number,
@@ -212,16 +226,32 @@ export function stephensStrainFwhmDeg(
 /**
  * Anisotropic-strain Gaussian **σ** contribution (TOF µs) for one reflection.
  * The strain variance σ²(M) with M = 1/d² gives σ(d) = ½·d³·√W (same as the CW
- * case); mapping to TOF through the calibration T(d) = difC·d + difA·d² + difB/d
- * gives σ_T = |dT/dd|·σ(d). Add its square to the TOF Gaussian variance:
+ * case). It goes to time of flight with difC alone, as GSAS-II's sample terms
+ * do. Add its square to the TOF Gaussian variance:
  * σ²_total = σ²_instrument + σ²_strain. Returns 0 for a non-positive variance.
+ *
+ *   σ_T = |difC| · ½·d³·√(σ²(M))
+ *
+ * Symbols → code: σ²(M) `w` (Å⁻⁴); σ(d) `sigmaD` (Å); difC `cal.difC` (µs/Å);
+ * d `d` (Å). Returns the Gaussian standard deviation σ_T in µs (not a FWHM).
+ * difC ALONE, NOT dT/dd. The full derivative of the calibration is
+ * dT/dd = difC + 2·difA·d − difB/d². GSAS-II's GetSampleSigGam turns every
+ * sample width in d into µs with difC (GSASIIstrMath.py, the TOF branch:
+ * `Sgam = 1.e-4*difC*d**2/Size`, `Mgam = 1.e-6*difC*d*Mustrain`,
+ * `Mgam = 1.e-6*difC*sqrt(Sum)*d**3`), and so does this app, for all of its
+ * TOF sample terms (the owner's decision; docs/EQUATIONS.md §9). The two
+ * differ by (2·difA·d − difB/d²)/difC, about 1 % on NOMAD, so the calibration's
+ * difA and difB are not taken here at all.
+ * Reference: Stephens, J. Appl. Cryst. 32 (1999) 281. Only the factor from d
+ * to T is GSAS-II's here: GSAS-II's own generalized term is a FWHM,
+ * Lorentzian by default, with its coefficients in another unit.
  */
 export function stephensStrainSigmaTof(
   h: number,
   k: number,
   l: number,
   cell: UnitCell,
-  cal: { readonly difC: number; readonly difA?: number; readonly difB?: number },
+  cal: { readonly difC: number },
   s: readonly number[],
   invariants: readonly QuarticInvariant[],
 ): number {
@@ -230,17 +260,16 @@ export function stephensStrainSigmaTof(
   const d = dSpacing(cell, h, k, l);
   if (!Number.isFinite(d) || d <= 0) return 0;
   const sigmaD = 0.5 * d * d * d * Math.sqrt(w); // std dev of d (Å)
-  const dTdd = cal.difC + 2 * (cal.difA ?? 0) * d - (cal.difB ?? 0) / (d * d);
-  return Math.abs(dTdd) * sigmaD; // std dev in TOF (µs)
+  return Math.abs(cal.difC) * sigmaD; // std dev in TOF (µs): difC alone, as GSAS-II
 }
 
 /**
- * Isotropic microstrain **σ** contribution (TOF µs) for one reflection — the
- * GSAS-II isotropic Mustrain for time-of-flight data. A constant fractional
- * strain ε = Δd/d spreads d by σ_d = ε·d, which maps to TOF through the
- * calibration T(d) = difC·d + difA·d² + difB/d as
+ * Isotropic microstrain **σ** contribution (TOF µs) for one reflection: the
+ * Gaussian share of GSAS-II's isotropic Mustrain for time-of-flight data. A
+ * constant fractional strain ε = Δd/d spreads d by σ_d = ε·d, which goes to
+ * time of flight with difC alone:
  *
- *   σ_T = |dT/dd|·σ_d = |difC + 2·difA·d − difB/d²|·ε·d           [µs, Gaussian σ]
+ *   σ_T = |difC|·ε·d                                              [µs, Gaussian σ]
  *
  * Add its square to the TOF Gaussian variance (σ²_total = σ²_instr + σ²_strain).
  * This is exactly the isotropic limit of {@link stephensStrainSigmaTof}: the
@@ -250,15 +279,40 @@ export function stephensStrainSigmaTof(
  *
  * `epsilon` is the dimensionless microstrain (ε = µstrain·10⁻⁶). Returns 0 for a
  * non-positive strain or an undiffractable d.
+ *
+ * Symbols → code: ε `epsilon` (dimensionless); d `d` (Å); difC `cal.difC`
+ * (µs/Å). Returns the Gaussian standard deviation σ_T in µs (not a FWHM, not
+ * a variance).
+ * difC ALONE, NOT dT/dd. GSAS-II's GetSampleSigGam (GSASIIstrMath.py, the TOF
+ * branch) gives the Gaussian share of its Mustrain the variance
+ * (10⁻⁶·difC·d·Mustrain·(1 − mx))²/(8 ln 2): difC, with no difA or difB. With
+ * ε the standard deviation that FWHM belongs to, that is (difC·ε·d)², this
+ * function squared. The full derivative dT/dd = difC + 2·difA·d − difB/d²
+ * differs from difC by (2·difA·d − difB/d²)/difC, about 1 % on NOMAD
+ * (docs/EQUATIONS.md §9), so the calibration's difA and difB are not taken
+ * here at all.
+ *
+ * ONE NAME, TWO UNITS (`mustrainIso`). The model computes with ε = Δd/d, a
+ * pure number (0.001 = 0.1 %): `epsilon` here, `AppliedModel.mustrainIso` in
+ * workflow/apply.ts, `tofFile.sampleGauss` for an instrument file's profile.
+ * The refinement ROW of the same name (id and kind `mustrainIso`, label
+ * "mustrain (×10⁻⁶)") holds 10⁶·ε, in GSAS-II's Mustrain unit (parts per
+ * million); so does the `tofSampleGauss` row. apply.ts converts once,
+ * row × 10⁻⁶ → ε, when it builds the applied model. In comments, ε always
+ * means the pure number and "×10⁻⁶" the row's value.
+ * The row is not GSAS-II's Mustrain number, though it has its unit: this ε is
+ * the STANDARD DEVIATION of Δd/d (it gives the Gaussian σ_T), and GSAS-II's
+ * Mustrain is a FWHM. For a Gaussian strain, GSAS-II's Mustrain is
+ * 2√(2 ln 2) ≈ 2.3548 times the row (export/gsas2.ts `gsas2SampleTerms`).
+ * Occurrences: docs/EQUATIONS.md §17.
  */
 export function isotropicStrainSigmaTof(
   d: number,
-  cal: { readonly difC: number; readonly difA?: number; readonly difB?: number },
+  cal: { readonly difC: number },
   epsilon: number,
 ): number {
   if (!(epsilon > 0) || !Number.isFinite(d) || d <= 0) return 0;
-  const dTdd = cal.difC + 2 * (cal.difA ?? 0) * d - (cal.difB ?? 0) / (d * d);
-  return Math.abs(dTdd) * epsilon * d;
+  return Math.abs(cal.difC) * epsilon * d;
 }
 
 /**
@@ -270,7 +324,15 @@ export function isotropicStrainSigmaTof(
  *
  * cos²ψ (angle to the axis) uses the reciprocal metric, so it is correct for any
  * cell. Y_∥ = Y_⊥ recovers the isotropic Lorentzian microstrain. Each coefficient
- * converts to a microstrain through the same ε = π·Y/72000 relation GSAS-II uses.
+ * converts to a microstrain through the same ε = π·Y/72000 relation as the
+ * isotropic Y (from β = 4·ε·tanθ with β the Lorentzian FWHM; GSAS-II's
+ * Mustrain for the same Y is 10⁶·π·Y/18000, four times ε·10⁶: see
+ * microstructure.ts).
+ * In the fit this term REPLACES the isotropic Y·tanθ: workflow/powder.ts
+ * `placePeaks` adds it and subtracts Y·tanθ/100.
+ * Units: Y_⊥, Y_∥ `yPerp`, `yPar` in centidegrees of 2θ (the unit of the
+ * isotropic Y, profile.ts `lorentzianFwhm`), not ×10⁻⁶; the axis `axis` in
+ * reciprocal-lattice indices.
  */
 export interface UniaxialStrain {
   readonly yPerp: number;
@@ -278,7 +340,13 @@ export interface UniaxialStrain {
   readonly axis: Vec3;
 }
 
-/** Uniaxial Lorentzian microstrain FWHM (degrees 2θ) for one reflection. */
+/**
+ * Uniaxial Lorentzian microstrain FWHM (degrees 2θ) for one reflection:
+ *   Γ_L = [Y_⊥ + (Y_∥ − Y_⊥)·cos²ψ] · tanθ / 100
+ * Symbols → code: Y_⊥ `strain.yPerp`, Y_∥ `strain.yPar` (centidegrees);
+ * cos²ψ `c2` (anisoSize.ts `cos2Psi`); θ `theta` (radians); Y(hkl) `y`.
+ * Returns DEGREES of 2θ (the /100 is centidegrees → degrees); 0 when Y ≤ 0.
+ */
 export function uniaxialStrainFwhmDeg(
   h: number,
   k: number,

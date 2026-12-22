@@ -13,15 +13,19 @@
  */
 
 import type { MagneticAgentHandle } from "@/agent/magneticPort";
+import type { TwoPhaseXiView } from "@/app/pdfPage";
+import type { XiMethod } from "@/core/workflow/pdfBoxcar";
 import type { MutableRefObject } from "react";
 import type { DistanceRestraint, RidingRule, StructureModel } from "@/core/crystal/types";
 import type { RidingOptions } from "@/core/crystal/riding";
 import type { ExtinctionModel, OmittedMeasurement, PdfPattern, PowderPattern, ResolutionRange, ShelxWeighting, SingleCrystalDataset, SingleCrystalReflection, TwinLaw } from "@/core/diffraction/types";
 import type { MergeStatistics } from "@/core/diffraction/merge";
 import type { InstrumentConstants, InstrumentParameters } from "@/core/diffraction/instrument";
+import type { InstrumentBank } from "@/parsers/instrument";
 import type { LinearRestraint, ParameterBinding, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import type { EqualTieUpdate } from "@/core/refinement/constraints";
 import type { ZeroAdpChoice, ZeroAdpFix, ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
+import type { PowderAgreementSet } from "@/core/diagnostics/powderValidation";
 import type { SampleResult } from "@/core/refinement/bayes/sampler";
 import type { PowderProfile } from "@/core/workflow/powder";
 import type { MagneticModel } from "@/core/magnetic/types";
@@ -50,6 +54,13 @@ export interface PowderLiveState {
   readonly result: RefinementResult | null;
   /** The loaded instrument, or null when the page runs on the default one. */
   readonly instrument: InstrumentParameters | null;
+  /**
+   * The bank the instrument was read from, of a classic GSAS `.prm` or of any
+   * file of which a value could not be read (app/bankChoice.ts:
+   * prmInstrumentBank), so that get_state's profile line says what the
+   * Instrument card says of it; absent for any other file.
+   */
+  readonly instrumentPrmBank?: InstrumentBank;
   /** The fit window on the pattern's own axis; null = the whole pattern. */
   readonly fitRange: { readonly min: number; readonly max: number } | null;
   /** The pattern's full extent on its own axis. */
@@ -60,6 +71,13 @@ export interface PowderLiveState {
   readonly viewOnly: boolean;
   /** Weighted profile R of the curves on screen (fraction), live. */
   readonly wR: number;
+  /**
+   * The same misfit over the intensity above the background on screen (R_wp′)
+   * and the share of wR's denominator above it, over wR's points and weights
+   * (app/powderPage.ts pageAgreement): what the header shows beside wR.
+   * Absent without a background curve or a calculated pattern.
+   */
+  readonly agreement?: Pick<PowderAgreementSet, "rwpBkg" | "netToTotal">;
   readonly settings: {
     readonly backgroundTerms: number;
     readonly backgroundType: BackgroundType;
@@ -84,6 +102,27 @@ export interface PowderLiveState {
   readonly restraints: readonly LinearRestraint[];
   /** The B-at-0 rule (core/diagnostics/zeroAdp.ts): a proposal for each B the fit left on its lower bound, and the fixes applied. */
   readonly zeroAdp?: { readonly proposals: readonly ZeroAdpProposal[]; readonly applied: readonly ZeroAdpFix[] };
+  /**
+   * The instrument's standing as the Instrument card states it (app/bankFollow.ts):
+   * a default shipped with the app, Refine held on a data bank the instrument
+   * file has no bank for, another bank's parameters taken as a starting point,
+   * banks of the file that could not be read.
+   * Absent when there is nothing to say.
+   */
+  readonly instrumentNotes?: {
+    readonly defaultParameters?: string;
+    readonly refineHeld?: string;
+    readonly startingPoint?: string;
+    readonly banksNotRead?: string;
+    /** `refineHeld` is a reopened project's hold on saved instrument values its file does not give today (app/savedInstrument.ts). */
+    readonly savedValuesRejected?: true;
+  };
+  /**
+   * The page's reflection list is past the engine's limit (app/reflectionLimit.ts):
+   * the page's sentence. No calculated curve; Refine and every fit to the data
+   * are refused with it. Absent otherwise.
+   */
+  readonly reflectionLimit?: string;
 }
 
 /** What the powder page lets the Agent do. Each call is the page's own handler. */
@@ -214,6 +253,14 @@ export interface PdfAgentPort {
    *  box across the fit window. The parameter rows are left as they are. Null
    *  when it was cancelled or failed. */
   readonly boxcar: (plan: { readonly width: number; readonly step: number; readonly direction: BoxcarDirectionChoice; readonly bonds?: readonly string[]; readonly free?: readonly string[]; readonly restarts?: number }) => Promise<BoxcarRun | null>;
+  /** The Boxcar view's Correlation length: this range and width become the
+   *  tab's, this step the view's own, and the view opens on the estimate (no
+   *  refinement); the report then carries ξ. */
+  readonly showCorrelationLength?: (plan: { readonly range: { readonly min: number; readonly max: number }; readonly width: number; readonly step: number; readonly method?: XiMethod }) => void;
+  /** The two-phase ξ on this plan, read without changing the page: the fit on
+   *  screen as the average model, the tab's local box of the last scan as the
+   *  local one (pdfPage.twoPhaseXiOf). */
+  readonly twoPhaseXi?: (plan: { readonly range: { readonly min: number; readonly max: number }; readonly width: number; readonly step: number }) => TwoPhaseXiView;
   /** Sample the Bayesian posterior of the free parameters (the Posterior tab's Sample / Continue). */
   readonly samplePosterior?: PosteriorSampler;
   /** The page's report of what is on screen (Export ▾ → Report): the engine's numbers, ready to render. */
@@ -253,7 +300,17 @@ export interface SingleCrystalLiveState {
   readonly dataset: SingleCrystalDataset;
   /** Reflections in the file, before the filter. */
   readonly totalReflections: number;
-  /** The measurement as loaded, every equivalent apart: what the data reading reads when the fit runs on the merged set. */
+  /** The satellites (indices that are not whole) left out while there is no magnetic model; 0 with one, or without any. */
+  readonly satellitesLeftOut: number;
+  /** Those reflections as Refine moments takes them: merged, when the page merges the equivalents, before the omissions and the resolution range. */
+  readonly satellitesMomentSet: number;
+  /** Under a magnetic model, each batch of satellites alone: the row that ties its scale to the first nuclear batch's, whether it refines, and the warning (one line, and why). */
+  readonly satelliteBatchScales: readonly { readonly rowIds: readonly string[]; readonly free: boolean; readonly line: string; readonly details: string }[];
+  /** Whether freeing these rows leaves the moment undetermined, where the rows tie it now (satelliteBatchScale.ts): the user's to approve. */
+  readonly satelliteUnties: (ids: readonly string[]) => boolean;
+  /** Of `satellitesMomentSet`, how many the magnetic page's Refine moments fits: the omissions and the resolution range leave out the rest. */
+  readonly satellitesMomentFit: number;
+  /** The measurement as loaded, every equivalent apart, without those: what the data reading reads when the fit runs on the merged set. */
   readonly measurement: readonly SingleCrystalReflection[];
   /** A SHELX .ins/.res loaded as the structure: what it instructs a refinement to do (TWIN, BASF, EXTI, WGHT, the hydrogens' U), in a few lines. */
   readonly structureFile?: readonly string[];
@@ -273,10 +330,10 @@ export interface SingleCrystalLiveState {
   readonly merge: MergeStatistics;
   /** Observed and calculated per reflection fitted (the filter applied). */
   readonly rows: readonly SingleCrystalRow[];
-  /** Every reflection in the file against the current model (nuclear Fc²), the ones the filter leaves out too. */
+  /** Every reflection in the file against the current model (with a magnetic model, the nuclear and magnetic intensity together), the ones the filter leaves out too. */
   readonly allRows: readonly SingleCrystalRow[];
   /** The SHELX-style OMIT filter: reflections beyond `cutoffSigma` left out while on (`excluded`: how many, the omitted ones apart). */
-  readonly outlierFilter: { readonly on: boolean; readonly cutoffSigma: number; readonly excluded: number; readonly minExtinction?: number };
+  readonly outlierFilter: { readonly on: boolean; readonly cutoffSigma: number; readonly excluded: number; readonly minExtinction?: number; /** What it cuts too much of, or null. */ readonly warning?: string; /** What the magnetic page's Refine moments fits, when this page leaves some of it out: how many, those the filter cuts here for their misfit, and the satellites left out here without a magnetic model. */ readonly moments?: { readonly fitted: number; readonly misfit: number; readonly satellites: number } };
   /** Single measurements left out by hand (SHELXL's OMIT h k l), whatever the filter. */
   readonly omitted: readonly OmittedMeasurement[];
   /** The hydrogens riding on their parents (none: every atom refines on its own). */

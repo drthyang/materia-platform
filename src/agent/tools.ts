@@ -77,6 +77,12 @@ export interface LiveToolSpec {
    * one refers to the page's written method; absent: the same in both.
    */
   readonly withoutSkills?: string;
+  /**
+   * The description under the method's placeholder (the validation's arm E),
+   * where this one quotes the method's own text (its stages by name); absent:
+   * the same as with the user's method.
+   */
+  readonly withPlaceholder?: string;
   readonly inputSchema: Record<string, z.ZodType>;
   readonly effect: ToolEffect;
   /** The pages it works on; on another page it answers with an error naming them. */
@@ -332,7 +338,7 @@ const TOOLS = [
     name: "merge_equivalents",
     title: "Merge the equivalents",
     description:
-      "Single-crystal page only. Fit the measurement's equivalents merged, as SHELXL merges them before it refines (MERG 2): each set of symmetry-equivalent measurements becomes one reflection, their mean weighted by 1/σ², its σ the larger of the propagated one and the spread. In a non-centrosymmetric group the Friedel opposites stay apart — their difference is the anomalous signal the absolute structure (the Flack x) rests on — and in a centrosymmetric one they merge with the rest. R1, wR2 and GooF are then on unique reflections, comparable with SHELXL's; R_int and the redundancy still read the measurement as loaded. For monochromatic data with equivalents measured (a SHELX .hkl, a CIF's own measurement); not for a time-of-flight Laue file (each measurement has its own wavelength and extinction) or a refinement's listing (merged already). The fit and its outliers then read the reflections SHELXL would. `on: false` fits every measurement again. The omissions are cleared (they named the other set's reflections), and so is the last fit.",
+      "Single-crystal page only. Fit the measurement's equivalents merged, as SHELXL merges them before it refines (MERG 2): each set of symmetry-equivalent measurements becomes one reflection (within a batch: measurements of different batches never merge, each reflection keeps its batch, and the batch scales stay in the fit), their mean weighted by 1/σ², its σ the larger of the propagated one and the spread. In a non-centrosymmetric group the Friedel opposites stay apart — their difference is the anomalous signal the absolute structure (the Flack x) rests on — and in a centrosymmetric one they merge with the rest. R1, wR2 and GooF are then on unique reflections, comparable with SHELXL's; R_int and the redundancy still read the measurement as loaded. For monochromatic data with equivalents measured (a SHELX .hkl, a CIF's own measurement); not for a time-of-flight Laue file (each measurement has its own wavelength and extinction) or a refinement's listing (merged already). The fit and its outliers then read the reflections SHELXL would. `on: false` fits every measurement again. The omissions are cleared (they named the other set's reflections), and so is the last fit.",
     inputSchema: {
       on: z.boolean(),
     },
@@ -422,6 +428,8 @@ const TOOLS = [
     title: "Review the space group (last step)",
     description:
       "Powder page only. For a fit refined to the best its space group allows that is still not good: reads the REFINED residual at the reflections the space group forbids. Lists the forbidden reflections that still carry intensity, the subgroups of the same lattice that allow them (smallest index first, with their domain counts), and in a centred group those that drop a centring vector (a lost centring: an order the model averages, its sites split in the new model). Refuses, naming the stages left, until the method's stages (scale, background, cell, positions, profile, ADPs) are done: intensity differences on known reflections are what refinement fixes, so lowering the symmetry before refining to the best is wrong. The result is a proposal for the user: a lower group is a new model (its CIF), refined again from the start.",
+    withPlaceholder:
+      "Powder page only. For a fit refined to the best its space group allows that is still not good: reads the REFINED residual at the reflections the space group forbids. Lists the forbidden reflections that still carry intensity, the subgroups of the same lattice that allow them (smallest index first, with their domain counts), and in a centred group those that drop a centring vector (a lost centring: an order the model averages, its sites split in the new model). Refuses, naming the stages left, until the method's required stages are done: intensity differences on known reflections are what refinement fixes, so lowering the symmetry before refining to the best is wrong. The result is a proposal for the user: a lower group is a new model (its CIF), refined again from the start.",
     withoutSkills:
       "Powder page only. For a fit refined to the best its space group allows that is still not good: reads the REFINED residual at the reflections the space group forbids. Lists the forbidden reflections that still carry intensity, the subgroups of the same lattice that allow them (smallest index first, with their domain counts), and in a centred group those that drop a centring vector (a lost centring: an order the model averages, its sites split in the new model). Refuses until a refinement has converged: intensity differences on known reflections are what refinement fixes, so lowering the symmetry before refining to the best is wrong. The result is a proposal for the user: a lower group is a new model (its CIF), refined again from the start.",
     inputSchema: {},
@@ -435,7 +443,7 @@ const TOOLS = [
     name: "diagnose_fit",
     title: "Diagnose the fit",
     description:
-      "Powder page only. Why the fit on screen is not good, cause by cause, each with the share of χ² it carries and what to do: background (misfit between the peaks, with the number of terms the points there justify), an unexplained peak (excess between the lines that no reflection explains: to explain, never to fit with the background), peak positions (residual on one side of every peak: zero, cell, displacement), asymmetry (one-sided residual at low angle), peak width/shape (± lobes everywhere), intensity falling off with angle wrongly (a Wilson-type ΔB: ADPs, absorption, roughness), texture (intensity misfit following the angle to a low-index direction: preferred orientation), and what is left for the structure. Also the background-subtracted Rwp′, the Durbin–Watson statistic, χ² by d shell, and the reflections that carry the most χ². Call it when assess_refinement says the fit is poor or fair and you need to know what to free next; it reads the curves on screen, refined or not.",
+      "Powder page only. Why the fit on screen is not good, cause by cause, each with the share of χ² it carries and what to do: background (misfit between the peaks, with the number of terms the points there justify), an unexplained peak (excess between the lines that no reflection explains: to explain, never to fit with the background), peak positions (residual on one side of every peak: zero, cell, displacement), asymmetry (one-sided residual at low angle), peak width/shape (± lobes everywhere), intensity falling off with angle wrongly (a Wilson-type ΔB: ADPs, absorption, roughness), texture (intensity misfit following the angle to a low-index direction: preferred orientation), and what is left for the structure. Also the background-subtracted Rwp′, the Durbin–Watson statistic, χ² by d shell, and the reflections that carry the most χ². With the axial asymmetry on, `asymmetryDomain` says in one line how many peaks inside the fit window lie outside the range the asymmetric peak is accurate in (2θ < 90°, a tail up to 256 peak widths long, S/L and H/L ≤ 0.2, tan 2θ ≥ S/L + H/L; above 90° no tail is drawn); refine gives the same line, and it is absent when there are none. Call it when assess_refinement says the fit is poor or fair and you need to know what to free next; it reads the curves on screen, refined or not.",
     inputSchema: {},
     effect: "read",
     pages: ["powder"],
@@ -687,7 +695,7 @@ const TOOLS = [
     name: "refine_moments",
     title: "Fit the moments",
     description:
-      "Powder page only. Fit the chosen group's moment amplitudes in rounds: the moments (nuclear rows held), then the scale and background (moments held), until no moment moves by 0.1 esd; at most 10 rounds, ending on the moments. The page's scale and background rows take the re-refined values. Returns wR, the rounds, the moments (µB) and their esds. \"not settled\": the data do not determine a moment; tie or hold it.",
+      "Powder page only. Fit the chosen group's moment amplitudes in rounds: the moments (nuclear rows held), then the scale and background (moments held), until no moment moves by 0.1 esd; at most 10 rounds, ending on the moments. The page's scale and background rows take the re-refined values. Returns wR, the rounds, the moments (µB) and their esds. An amplitude the fit leaves at exactly 0 (where it has no gradient) is kicked to 0.1 µB and refitted, and kept only when Hamilton's test at 5 % says the data require it (several such amplitudes one at a time, the least needed dropped first), otherwise held at 0 with no esd and the largest value the data allow, the 95 % profile limit; rows whose direction the data do not determine get no esd. \"not settled\": the data do not determine a moment; tie or hold it.",
     inputSchema: {},
     effect: "change",
     pages: ["powder"],
@@ -951,7 +959,7 @@ const TOOLS = [
     name: "refine",
     title: "Refine",
     description:
-      "Run the refinement of the free parameters, as the Refine button does, and wait for it. mode \"thorough\" is the Prefit / Escape-minimum button instead: with no fit yet, a multi-start search (on powder, after a Le Bail cell pre-fit); after a fit, a light multi-start nudge out of a local minimum. Correlated parameters are never refined together: before it runs (and before the user is asked), it measures the free set at the current values, and refuses when two free parameters correlate at |ρ| ≥ 0.95 or the data cannot determine a combination of them, naming them with the physical reason; fix one of each pair with set_free, or refine them in separate stages. Returns the outcome (status; wR and GoF on powder, Rw on PDF; iterations, free count; any pair that correlates at the refined values) and the step it recorded.",
+      "Run the refinement of the free parameters, as the Refine button does, and wait for it. mode \"thorough\" is the Prefit / Escape-minimum button instead: with no fit yet, a multi-start search (on powder, after a Le Bail cell pre-fit); after a fit, a light multi-start nudge out of a local minimum. Correlated parameters are never refined together: before it runs (and before the user is asked), it measures the free set at the current values, and refuses when two free parameters correlate at |ρ| ≥ 0.95 or the data cannot determine a combination of them, naming them with the physical reason; fix one of each pair with set_free, or refine them in separate stages. Returns the outcome (status; wR and GoF on powder, Rw on PDF; iterations, free count; any pair that correlates at the refined values) and the step it recorded. On powder, `asymmetryDomain`, when present, counts the peaks outside the axial asymmetry's accurate range (diagnose_fit says what that range is).",
     inputSchema: {
       mode: z.enum(["refine", "thorough"]).optional().describe("Default \"refine\""),
     },
@@ -976,6 +984,24 @@ const TOOLS = [
     },
     effect: "change",
     audited: "note",
+    pages: ["pdf"],
+    cards: ["pattern"],
+    evidence: ["localStructure"],
+  },
+  {
+    name: "correlation_length",
+    title: "Correlation length",
+    description:
+      "PDF page only. How far a local distortion reaches, no refinement (the Boxcar view's Correlation length). Default: G(r) fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)], G_avg the fit on screen, G_loc the lowest-r box of the last boxcar scan, γ = exp(−r/ξ) or spheres of diameter d. `kind` misfit: a·exp(−r_b/ξ) + bk fitted to ∫|G_obs − G_calc| per box, under the fit's Q_damp envelope. Returns ξ, `warnings`, or `issue`.",
+    inputSchema: {
+      kind: z.enum(["twoPhase", "misfit"]).optional(),
+      width: z.number().positive().optional().describe("Box width in Å (default 5)"),
+      step: z.number().positive().optional().describe("Advance between boxes in Å (default 2.5)"),
+      min: z.number().optional().describe("Lower r in Å (default: the fit window's)"),
+      max: z.number().optional().describe("Upper r in Å (default: the fit window's)"),
+    },
+    effect: "compute",
+    audited: "whole",
     pages: ["pdf"],
     cards: ["pattern"],
     evidence: ["localStructure"],
@@ -1027,7 +1053,7 @@ const TOOLS = [
   {
     name: "reset_parameters",
     title: "Reset to starting values",
-    description: "Put parameters back to their starting values (the values the model was loaded with) and clear the result: `parameters` (ids or globs) for only those — e.g. a profile term that refined to an unphysical value — or every parameter when omitted (the Reset control). Recorded as a step, so it can be undone. It sets no value of your choosing.",
+    description: "Put parameters back to their starting values (as loaded): `parameters` (ids or globs) for only those — e.g. a profile term that refined to an unphysical value — or all when omitted (the Reset control). Some: the fit stays, and they and the rows tied to them have no esd until the next fit. All: the fit is cleared. Recorded as a step, so it can be undone. It sets no value of your choosing.",
     inputSchema: {
       parameters: ids.optional().describe("Only these parameters (ids or globs); omit for all"),
     },

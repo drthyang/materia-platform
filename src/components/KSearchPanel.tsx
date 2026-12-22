@@ -44,6 +44,7 @@ import type { ReportGroup } from "@/core/export/report";
 import type { MagneticExploration } from "@/app/reportInputs";
 import { structureToCif, magneticStructureToMcif } from "@/core/export/cif";
 import { downloadText } from "@/app/download";
+import { guardExport } from "@/app/exportGuard";
 import { card as themeCard, color as theme, mono as themeMono, uppercaseLabel as themeLabel, resetRangeBtn, space, toolbarBtn } from "@/app/theme";
 import type { MagneticAgentHandle } from "@/agent/magneticPort";
 import { MagneticStep, NO_RANK, RANK_SINGLE_FIT_NOTE, handoff, momentFitReadout, peakKey, stepPeaks, type AppliedModelView, type MagneticFit, type ResidualPeak, type StepInputs } from "@/app/magneticStep";
@@ -155,13 +156,14 @@ export function KSearchPanel({
   onFocusFit,
   focusFitToken = 0,
   magneticFit,
+  fitHeld,
   onApply,
   onContinue,
   allowRefineK = false,
   baselineAgreement: pageBaselineAgreement = null,
   nuclearValues,
   onMomentFit,
-  preselect = null, onReportModel,
+  preselect = null, onReportModel, onNotice,
   agentHandleRef,
 }: {
   structure: StructureModel;
@@ -176,6 +178,8 @@ export function KSearchPanel({
   applied?: AppliedModelView | null;
   /** Add a manual residual peak at this d (from a click on the pattern). */
   onAddManualPeak?: (d: number) => void;
+  /** Say a one-line notice where the page shows them (an export the exporter refused). */
+  onNotice?: (text: string) => void;
   /** Remove a manually added peak (by its d). */
   onRemoveManualPeak?: (d: number) => void;
   /** The observed pattern: new data invalidate the fits shown. */
@@ -199,6 +203,12 @@ export function KSearchPanel({
   focusFitToken?: number;
   /** The page's moments-only fit (magneticStep.ts): without it nothing is fitted. */
   magneticFit?: MagneticFit;
+  /**
+   * Why the page holds its fits now (the powder page on a data bank its
+   * instrument file has no bank for, app/bankFollow.ts): shown beside Rank and
+   * Refine moments, which then have no fit to run.
+   */
+  fitHeld?: { readonly line: string; readonly detail: string };
   /** Push the current magnetic model onto the session so the refinement plot
    *  shows the magnetic pattern + satellite ticks (null clears it). */
   onApply?: (magnetic: MagneticModel | null) => void;
@@ -421,15 +431,15 @@ export function KSearchPanel({
       title: mag
         ? `Download ${structure.name || structure.id} as mCIF — refined cell and sites plus the magnetic moment loop at the current amplitudes`
         : "Download the refined nuclear structure as CIF — pick a magnetic group to include the moments",
-      run: () => {
+      run: guardExport(() => {
         if (mag) {
           downloadText(`${structure.id}.mcif`, magneticStructureToMcif(structure, mag), "chemical/x-cif");
         } else {
           downloadText(`${structure.id}.cif`, structureToCif(structure), "chemical/x-cif");
         }
-      },
+      }, (text) => onNotice?.(text)),
     };
-  }, [appliedMagnetic, structure]);
+  }, [appliedMagnetic, structure, onNotice]);
 
   // Tick rows for the pattern preview: every crystallographic phase (from the
   // refinement page, so impurity peaks index correctly), then where this k CAN
@@ -1200,6 +1210,13 @@ export function KSearchPanel({
               const allowing = reps.map((r, i) => ({ r, i })).filter(({ i }) => (repMomentDims[i] ?? 0) > 0);
               const inOpen = allowing.filter(({ r }) => openIndices.has(r.index));
               return (
+                <>
+                {fitHeld && (
+                  <div data-testid="magnetic-fit-held" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 12, color: theme.warnInk, margin: "2px 0 4px" }}>
+                    <span>{fitHeld.line}</span>
+                    <InfoBadge width={340} text={fitHeld.detail} />
+                  </div>
+                )}
                 <div style={{ display: "flex", alignItems: "center", gap: 8, rowGap: 6, flexWrap: "wrap", margin: "2px 0 8px" }}>
                   <button
                     style={{ ...btn, marginTop: 0, opacity: canFit && !rank.running && inOpen.length > 0 ? 1 : 0.5 }}
@@ -1207,7 +1224,7 @@ export function KSearchPanel({
                     onClick={() => void rankCandidates("open")}
                     title={canFit
                       ? "Refine the moments of every moment-allowing candidate in the open index sections against the data (nuclear model held fixed) and sort the rows by agreement"
-                      : "Load a dataset to rank candidates against it"}
+                      : fitHeld?.line ?? "Load a dataset to rank candidates against it"}
                   >
                     {rank.running ? `Ranking ${rank.done}/${rank.total}…` : `Rank ${inOpen.length} candidate${inOpen.length === 1 ? "" : "s"} against the data`}
                   </button>
@@ -1265,6 +1282,7 @@ export function KSearchPanel({
                     </span>
                   )}
                 </div>
+                </>
               );
             })()}
             {(() => {
@@ -1623,7 +1641,7 @@ let <b>Refine moments</b> fit them here against the pattern{magneticFit?.alterna
                 </div>
               )}
               <div style={{ display: "flex", alignItems: "center", gap: 10, rowGap: 8, flexWrap: "wrap" }}>
-                <button style={{ ...btn, marginTop: 0, opacity: canRefine && !refining ? 1 : 0.5 }} onClick={runRefine} disabled={!canRefine || refining}>
+                <button style={{ ...btn, marginTop: 0, opacity: canRefine && !refining ? 1 : 0.5 }} onClick={runRefine} disabled={!canRefine || refining} {...(fitHeld ? { title: fitHeld.line } : {})}>
                   {refining ? (refineRound ? `Refining… round ${refineRound.round}` : "Refining…") : "Refine moments"}
                 </button>
                 {refining && magneticFit?.alternates && (
@@ -1637,6 +1655,7 @@ let <b>Refine moments</b> fit them here against the pattern{magneticFit?.alterna
                     {fitReadout.details ? <InfoBadge width={340} label={fitReadout.line} text={fitReadout.details} /> : fitReadout.line}
                   </span>
                 )}
+                {magneticFit?.note && <span style={{ fontSize: 12.5, color: theme.noteInk, flexBasis: "100%" }}>{magneticFit.note}</span>}
                 {onApply && (
                   <button
                     style={{ ...btn, marginTop: 0, background: "#fff", color: theme.primary, border: `1px solid ${theme.primary}`, ...(kUnsupported ? { opacity: 0.5 } : {}) }}

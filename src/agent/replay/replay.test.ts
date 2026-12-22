@@ -48,7 +48,9 @@ describe("the dock's scripted replays", () => {
       } finally {
         await stand.close();
       }
-    }, 120_000);
+      // magnetic-30k loads an instrument file with SH/L, so its fits draw the axial asymmetry by
+      // default (THY-88): ~90 s on CI without it, ~210 s with it. A runtime limit, not a check.
+    }, id === "magnetic-30k" ? 300_000 : 120_000);
   }
 
   it("read the replay from its cookie, and nothing else", () => {

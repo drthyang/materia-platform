@@ -3,7 +3,10 @@ import {
   durbinWatson,
   durbinWatsonCritical,
   misfitSignature,
+  offsetDominated,
+  offsetNote,
   phaseAgreement,
+  powderAgreement,
   powderValidation,
   unindexedPeaks,
   worstReflections,
@@ -182,5 +185,101 @@ describe("unindexedPeaks", () => {
     expect(peaks).toHaveLength(1);
     expect(peaks[0]!.d).toBeCloseTo(2.5, 2);
     expect(peaks[0]!.share).toBeGreaterThan(0.05);
+  });
+});
+
+/**
+ * The analytic case for an offset under the peaks. N points, a Gaussian peak
+ * of height h (shape g, 0 ≤ g ≤ 1) on a constant background B; the calculated
+ * pattern has the background right and the peak at (1 − e)·h, so
+ * y_o − y_c = e·h·g and y_o − y_b = h·g at every point. Then, for any weights,
+ *   R_wp′ = R_p′ = e,
+ * and with constant σ
+ *   R_wp = e·h·√Σg² / √(N·B² + 2·B·h·Σg + h²·Σg²)
+ *   GoF  = e·h·√Σg² / (σ·√(N − P)),  whatever B is.
+ */
+describe("an offset under the peaks (analytic)", () => {
+  const N = 400, h = 1, e = 0.3, s = 0.05, P = 5;
+  const g = Array.from({ length: N }, (_, i) => Math.exp(-0.5 * ((i - 200) / 6) ** 2));
+  const sg = g.reduce((a, v) => a + v, 0);
+  const sg2 = g.reduce((a, v) => a + v * v, 0);
+  const at = (B: number, sigma: readonly number[] = g.map(() => s)): ReturnType<typeof powderAgreement> => powderAgreement({
+    yObs: g.map((v) => B + h * v),
+    yCalc: g.map((v) => B + (1 - e) * h * v),
+    yBackground: g.map(() => B),
+    sigma,
+    include: g.map(() => true),
+    nParams: P,
+  });
+  const exactRwp = (B: number): number => (e * h * Math.sqrt(sg2)) / Math.sqrt(N * B * B + 2 * B * h * sg + h * h * sg2);
+
+  it("R_wp falls with the offset as the closed form says; R_wp′, R_p′ and the GoF do not move", () => {
+    const gof = (e * h * Math.sqrt(sg2)) / (s * Math.sqrt(N - P));
+    for (const B of [0, 1, 10, 100, 1000]) {
+      const a = at(B);
+      expect(a.n).toBe(N);
+      expect(a.rwp).toBeCloseTo(exactRwp(B), 12);
+      expect(a.rwpBkg).toBeCloseTo(e, 12);
+      expect(a.rpBkg).toBeCloseTo(e, 12);
+      expect(a.gof).toBeCloseTo(gof, 10);
+      expect(a.rwpBkg! / a.rexpBkg!).toBeCloseTo(gof, 10);
+      expect(a.netToTotal).toBeCloseTo((exactRwp(B) / e) ** 2, 14);
+    }
+    // With no offset the two forms are one number.
+    expect(at(0).rwp).toBeCloseTo(e, 12);
+    // The peak of 1 on an offset of 100: wR 0.03 %, Rwp′ 30 %.
+    expect(at(100).rwp).toBeLessThan(0.001);
+  });
+
+  it("R_wp′/R_wp grows with the offset as predicted, linearly once B is far above the peak", () => {
+    const ratio = (B: number): number => at(B).rwpBkg! / at(B).rwp;
+    let last = 0;
+    for (const B of [0, 1, 10, 100, 1000, 10000]) {
+      const r = ratio(B);
+      expect(r).toBeCloseTo(Math.sqrt(N * B * B + 2 * B * h * sg + h * h * sg2) / (h * Math.sqrt(sg2)), 6);
+      expect(r).toBeGreaterThan(last);
+      last = r;
+    }
+    // B ≫ h: ratio → B·√N / (h·√Σg²).
+    expect(ratio(1e6) / 1e6).toBeCloseTo(Math.sqrt(N / sg2) / h, 4);
+  });
+
+  it("R_wp′ = e under counting-statistics weights too, with R_wp = e·h·√Σ(g²/y) / √Σy", () => {
+    const B = 100;
+    const y = g.map((v) => B + h * v);
+    const a = at(B, y.map(Math.sqrt));
+    expect(a.rwpBkg).toBeCloseTo(e, 12);
+    const num = g.reduce((acc, v, i) => acc + (v * v) / y[i]!, 0);
+    expect(a.rwp).toBeCloseTo((e * h * Math.sqrt(num)) / Math.sqrt(y.reduce((acc, v) => acc + v, 0)), 12);
+  });
+
+  it("flags the offset only when it carries the denominator, and names the R_wp of a pattern with no peaks", () => {
+    expect(offsetDominated(at(0))).toBe(false);
+    expect(offsetNote(at(0))).toBeNull();
+    // Σg²/N = 0.027: at B = 1 the peak still holds 2 % of the denominator, at B = 100 3 × 10⁻⁶ of it.
+    expect(offsetDominated(at(1))).toBe(false);
+    const a = at(100);
+    expect(offsetDominated(a)).toBe(true);
+    // A calculated pattern that is the background alone: R_wp = √netToTotal, R_wp′ = 1.
+    const flat = powderAgreement({ yObs: g.map((v) => 100 + h * v), yCalc: g.map(() => 100), yBackground: g.map(() => 100), sigma: g.map(() => s), include: g.map(() => true), nParams: P });
+    expect(flat.rwp).toBeCloseTo(Math.sqrt(a.netToTotal!), 14);
+    expect(flat.rwpBkg).toBeCloseTo(1, 12);
+    const note = offsetNote(a)!;
+    expect(note.line).toMatch(/Rwp′ and GoF/);
+    expect(note.detail).toContain(`wR = ${(100 * flat.rwp).toFixed(2)} %`);
+    expect(note.detail).toContain(`1/${Math.round(a.rwpBkg! / a.rwp)} of Rwp′`);
+  });
+
+  it("gives no background-subtracted form without a background", () => {
+    const a = powderAgreement({ yObs: [3, 4], yCalc: [3, 5], sigma: [1, 1], include: [true, true], nParams: 0 });
+    expect(a.rwpBkg).toBeUndefined();
+    expect(a.netToTotal).toBeUndefined();
+    expect(offsetDominated(a)).toBe(false);
+  });
+
+  it("is the set the Validation view reads", () => {
+    const B = 100;
+    const input = { yObs: g.map((v) => B + h * v), yCalc: g.map((v) => B + (1 - e) * h * v), yBackground: g.map(() => B), sigma: g.map(() => s), include: g.map((_, i) => i % 7 !== 0), nParams: P };
+    expect(powderValidation({ x: g.map((_, i) => i), ...input }).agreement).toEqual(powderAgreement(input));
   });
 });

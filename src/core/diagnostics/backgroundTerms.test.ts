@@ -235,5 +235,5 @@ describe("diagnose_fit and set_background on a line the model lacks", () => {
     await ex.run("set_background", { terms: 16 });
     expect(asked.at(-1)!.preview).toMatch(/^Background terms 4 → 16 · Caution: more terms can absorb the excess between the lines that no reflection explains, at d = 5\.\d{3} Å/);
     expect(asked.at(-1)!.preview).toMatch(/justify \d \(BIC, the excess left out\)/);
-  });
+  }, 120_000); // Measured: 38.8 s at most on CI (median 31.5 s), 14.2 s locally (11-28 watch list; local on c5c2b0b2).
 });

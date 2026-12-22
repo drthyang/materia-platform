@@ -18,9 +18,14 @@ import { ELEMENT_SYMBOLS } from "@/core/crystal/elements";
 export const esc = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** The minus sign in place of a hyphen before a number: "-0.0123(4)" → "−0.0123(4)". */
+/**
+ * The minus sign in place of a hyphen before a number: "-0.0123(4)" →
+ * "−0.0123(4)". An image code ("1+(-6,-7,0)", geometry's `imageCode`) is a name,
+ * not a number: it stays as written, so that it is one text everywhere and is
+ * read back.
+ */
 export function minus(s: string): string {
-  return s.replace(/(^|[\s(=,;:[{/×])-(?=\.?\d)/g, "$1−");
+  return s.replace(/(\d\+\(-?\d+,-?\d+,-?\d+\))|(^|[\s(=,;:[{/×])-(?=\.?\d)/g, (_m, code: string | undefined, before: string) => code ?? `${before}−`);
 }
 
 // ---------------------------------------------------------------------------
@@ -128,7 +133,7 @@ export function spaceGroupText(hm: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Quantity symbols: "R_wp", "χ^2", "wR_2", "B_iso", "GoF"
+// Quantity symbols: "R_wp", "χ^2", "wR_2", "B_iso", "GoF", "R_wp^′" (R_wp′)
 
 /** Single-letter bases (and wR) are italic; an abbreviation (GoF, GooF) is upright. */
 const italicBase = (base: string): boolean => /^(?:[A-Za-zα-ωΑ-Ω]|wR)$/.test(base);
@@ -145,7 +150,7 @@ export function symbolHtml(markup: string): string {
   return `${italicBase(base) ? `<i>${esc(base)}</i>` : esc(base)}${sub ? `<sub>${esc(sub)}</sub>` : ""}${sup ? `<sup>${esc(sup)}</sup>` : ""}`;
 }
 
-const SUP: Record<string, string> = { "2": "²", "3": "³" };
+const SUP: Record<string, string> = { "2": "²", "3": "³", "′": "′" };
 
 /** A quantity symbol in plain text, as papers write it in running text: "Rwp", "χ²", "wR2", "B_iso" (a subscript word kept apart). */
 export function symbolText(markup: string): string {

@@ -29,7 +29,7 @@ describe("the Copilot on an instrument file's TOF profile", () => {
     expect(profile.held).toContain("tof_gamX");
     expect(profile.refine).toContain("the zero and the sample's Lorentzian rows (tofSampleLorentz, tofSampleSize)");
     expect(profile.rule).toMatch(/never free together \(tof_sig1, tofSampleGauss\)/);
-  });
+  }, 60_000); // Measured: 11.3 s at most on CI (median 8.0 s), 3.9 s locally (11-28 watch list; local on c5c2b0b2).
 
   it("a FullProf file's session is described with what it has: no Lorentzian sample row, and not yet checked against a FullProf run", async () => {
     const port = siFileProfilePage("fullprof");
@@ -38,7 +38,7 @@ describe("the Copilot on an instrument file's TOF profile", () => {
     expect(state.instrument.profile.from).toContain("not yet checked against a FullProf run");
     expect(state.instrument.profile.refine).toContain("the zero (this session has no Lorentzian sample row; its one sample row, the Gaussian microstrain tofSampleGauss, is in no step of the method)");
     expect(port.state().parameters.some((p) => p.kind === "tofSampleLorentz" || p.kind === "tofSampleSize")).toBe(false);
-  });
+  }, 60_000); // Measured: 10.0 s at most on CI (median 7.1 s), 3.8 s locally (11-28 watch list; local on c5c2b0b2).
 
   it("the bundled calibration-only session reads as before: no profile entry", async () => {
     const { ex } = executor(fakeHost(powderPage(mn3gaSession())).host, true);
@@ -61,7 +61,7 @@ describe("the Copilot on an instrument file's TOF profile", () => {
     const now = port.state().parameters;
     expect(now.find((p) => p.id === "tof_sig1")!.fixed).toBe(true);
     expect(now.filter((p) => p.kind === "tofSampleLorentz" || p.kind === "tofSampleSize" || p.kind === "zeroShift").every((p) => !p.fixed)).toBe(true);
-  });
+  }, 60_000); // Measured: 10.5 s at most on CI (median 7.6 s), 3.8 s locally (11-28 watch list; local on c5c2b0b2).
 
   it("σ₁² freed by hand is held again when the Gaussian microstrain is freed, and the answer names the rule", async () => {
     const port = siFileProfilePage();
@@ -73,7 +73,7 @@ describe("the Copilot on an instrument file's TOF profile", () => {
     const now = port.state().parameters;
     expect(now.find((p) => p.id === "tof_sig1")!.fixed).toBe(true);
     expect(now.find((p) => p.id === "tofSampleGauss")!.fixed).toBe(false);
-  });
+  }, 60_000); // Measured: 10.4 s at most on CI (median 6.7 s), 3.9 s locally (11-28 watch list; local on c5c2b0b2).
 
   it("set_microstrain isotropic adds no row beside a file's profile, and says so", async () => {
     const port = siFileProfilePage();
@@ -82,7 +82,7 @@ describe("the Copilot on an instrument file's TOF profile", () => {
     const out = (await ex.run("set_microstrain", { model: "isotropic" })).text;
     expect(out).toContain("No row was added: the instrument file gives the profile");
     expect(port.state().parameters.some((p) => p.kind === "mustrainIso")).toBe(false);
-  });
+  }, 60_000); // Measured: 10.5 s at most on CI (median 7.8 s), 3.9 s locally (11-28 watch list; local on c5c2b0b2).
 
   it("the fit-cause advice points to the sample's rows and the calibration, never to the file's widths", () => {
     const port = siFileProfilePage();

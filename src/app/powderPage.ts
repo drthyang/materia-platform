@@ -10,8 +10,7 @@
  * Prefit was a plain refine (docs/AGENT_REVIEW.md).
  */
 
-import { withTieValues } from "@/core/refinement/constraints";
-import { siteSumConstraints } from "@/core/workflow/structureRefinement";
+import { tofAbscissaeOf } from "@/parsers/tofBins";
 import type { StructureModel } from "@/core/crystal/types";
 import type { ParameterBinding, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { isMagneticModelParameterKind, isMomentParameterKind } from "@/core/refinement/types";
@@ -20,12 +19,13 @@ import { buildMagneticPowderProblem, magneticComponentCurve } from "@/core/workf
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { multiPhaseCurves } from "@/core/workflow/multiPhase";
 import { applyParameters } from "@/core/workflow/apply";
-import { isUserTie, withEqualTies, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { isUserTie, withCurrentTies, withEqualTies, type EqualTieUpdate, withoutMovedEsds, patchedRow, withoutTiedEsds } from "@/core/refinement/constraints";
 import { activeZeroAdpFixes, withFixRecorded, withZeroAdpProposal, zeroAdpFix, zeroAdpProposals, type ZeroAdpFix, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
 import type { PeakShape } from "@/core/diffraction/profile";
 import { evaluateBackground, interpAnchors, type BackgroundType } from "@/core/diffraction/background";
 import { instrumentBackgroundDefault } from "@/core/workflow/backgroundDefaults";
 import { excludedPointMask } from "@/core/refinement/factors";
+import { powderAgreement, type PowderAgreementSet } from "@/core/diagnostics/powderValidation";
 import { radiationOf, withConstants, type InstrumentConstants, type InstrumentParameters } from "@/core/diffraction/instrument";
 import { withAntisite } from "@/core/crystal/antisite";
 import { withAdpModel } from "@/core/crystal/adp";
@@ -34,15 +34,17 @@ import type { SampleOptions, SampleResult } from "@/core/refinement/bayes/sample
 import type { ComputeClient, MagneticMultiStartResult } from "@/workers/computeClient";
 import type { PowderProgress } from "@/workers/runPowder";
 import type { MultiStartResult } from "@/core/refinement/multiStart";
-import { buildPowderSpec, powderRestraints, type CorrectionsUpdate, type MustrainModel, type SampleCorrections, type SiteTies } from "@/app/powderSpec";
+import { buildPowderSpec, correctionsOnInstrument, loadedCorrections, powderRestraints, type CorrectionsUpdate, type MustrainModel, type SampleCorrections, type SiteTies } from "@/app/powderSpec";
 import {
   buildSpecFor, carryRefinedStructure, DEFAULT_BACKGROUND_TERMS, DEFAULT_INSTRUMENT, EMPTY_SOURCE, emptySession, keptBindings, keptRow, keptRows, newSession, SYNTHETIC_SOURCE,
   withMagneticRows, withValidUserTies, type Session,
 } from "@/app/powderSession";
 import { rowsForPhases } from "@/app/multiPhaseSpec";
+import { currentDataBank, dataBankRef, dataBanksOf, hasBankChoice, openingInstrumentBank } from "@/app/bankChoice";
+import { instrumentBank, parseInstrumentFile, type InstrumentBank } from "@/parsers/instrument";
 import { startingPowderParams } from "@/app/loadData";
 import { powderBindings } from "@/examples/synthetic";
-import type { PowderPattern } from "@/core/diffraction/types";
+import type { PowderPattern, TofAbscissae } from "@/core/diffraction/types";
 import type { MagneticFit, ResidualPeak } from "@/app/magneticStep";
 import { noiseOf } from "@/core/magnetic/momentRestarts";
 import { momentsOnlyEsdOptions, reRefinedRows, runMomentsFit } from "@/core/magnetic/momentsFit";
@@ -59,6 +61,8 @@ import { annotateExtraPeaks, detectExtraPeaks } from "@/core/magnetic/extraPeaks
 import { markResolvedPeaks } from "@/core/diagnostics/assessment";
 import { axisContext, availableDisplayUnits, convertAxisArray, convertAxisValue, tofCalibrationOf, type AxisContext } from "@/visualization/axisUnits";
 import { minMax } from "@/core/math/extent";
+import { scoredWindow, type ShortDPage } from "@/app/shortD";
+import { leBailUnfinished } from "@/core/workflow/leBailPrefit";
 
 /** The fit window on the pattern's own axis. */
 export interface FitWindow {
@@ -277,16 +281,26 @@ export function hasTensorAdp(structure: StructureModel): boolean {
   return structure.sites.some((site) => site.adp.kind === "anisotropic");
 }
 
-/** Tie parameters of one kind to one refined value, or release such ties (the rows come back fixed at their value). */
+/** Tie parameters of one kind to one refined value, or release such ties (the rows come back fixed at the value their tie gave). */
 export function withParameterTies(s: Session, update: EqualTieUpdate): Session {
-  return withZeroAdpPruned({ ...s, powderParams: withEqualTies(s.powderParams, update) });
+  return withZeroAdpPruned({ ...s, powderParams: withCurrentTies(withEqualTies(withCurrentTies(s.powderParams), update)) });
 }
 
-/** One row edited in the parameter panel; a shared site's last occupancy follows the others. */
+/**
+ * Ties made or released on the page after a fit, as on the single-crystal page:
+ * the fit stays, a follower takes its leader's value and esd, a released row
+ * has none until the next fit, and untouched rows keep theirs.
+ */
+export function withPageParameterTies(p: PowderPage, update: EqualTieUpdate): PowderPage {
+  const session = withParameterTies(p.session, update);
+  const { snapshot: _snapshot, ...rest } = p;
+  return { ...rest, session, result: withoutTiedEsds(p.result, session.powderParams, update.release) };
+}
+
+/** One row edited in the parameter panel; the rows tied to it follow. */
 export function withParameter(s: Session, id: string, patch: Partial<RefinementParameter>): Session {
-  const rows = s.powderParams.map((p) => (p.id === id ? { ...p, ...patch } : p));
-  const followers = siteSumConstraints(rows).map((c) => c.follower);
-  return { ...s, powderParams: followers.length > 0 ? withTieValues(rows, new Set(followers)) : rows };
+  // A value edited, and those that follow it, lose an esd they carried; the fit's, on the page, goes with it (editedSinceFit).
+  return { ...s, powderParams: withCurrentTies(s.powderParams.map((p) => (p.id === id ? patchedRow(p, patch) : p))) };
 }
 
 /** Toggle tying position/ADP across shared (disordered) sites, or set the sites' totals (an empty set: every site full). */
@@ -375,16 +389,16 @@ export function withAnisotropicAdp(s: Session, on: boolean, instrument: Instrume
   };
 }
 
-/** Every parameter, or those named, back to its starting value (its esd dropped). */
+/** Every parameter, or those named, back to its starting value (its esd dropped); a tied row at what its tie gives then. */
 export function withReset(s: Session, ids?: readonly string[]): Session {
   const only = ids ? new Set(ids) : null;
   return {
     ...s,
-    powderParams: s.powderParams.map((p) => {
+    powderParams: withCurrentTies(s.powderParams.map((p) => {
       if (only && !only.has(p.id)) return p;
       const { esd: _esd, ...rest } = p;
       return { ...rest, value: p.initialValue };
-    }),
+    })),
   };
 }
 
@@ -404,7 +418,7 @@ export function zeroAdpOf(p: Pick<PowderPage, "session" | "result">): { proposal
 /** A B-at-0 option the user chose (the preferred one, 0, by default): its tie or held value on the row, and its record. Rule C has none to apply. */
 export function withZeroAdpApplied(s: Session, proposal: ZeroAdpProposal, option = 0, how: { readonly chosenBy?: "user" | "agent-auto"; readonly reason?: string } = {}): Session {
   const fix = zeroAdpFix(proposal, option, how);
-  return { ...s, powderParams: withZeroAdpProposal(s.powderParams, proposal, option), zeroAdpFixes: withFixRecorded(activeZeroAdpFixes(s.powderParams, s.zeroAdpFixes), fix) };
+  return { ...s, powderParams: withoutMovedEsds(s.powderParams, withCurrentTies(withZeroAdpProposal(s.powderParams, proposal, option))), zeroAdpFixes: withFixRecorded(activeZeroAdpFixes(s.powderParams, s.zeroAdpFixes), fix) };
 }
 
 /** The B-at-0 records the rows still carry: one the user overrode (a tie released, the row freed or retyped) goes, so a later tie of their own is never claimed by the rule. */
@@ -435,7 +449,7 @@ const TOF_SAMPLE_GAUSS = "tofSampleGauss";
 export function withFixed(s: Session, changes: readonly { readonly id: string; readonly fixed: boolean }[]): Session {
   const fixed = new Map(changes.map((c) => [c.id, c.fixed]));
   // σ₁² of an instrument file and the sample's Gaussian microstrain widen every peak in proportion to d
-  // alike (exactly, when difA = difB = 0): never free together. Freeing one holds the other; freeing both
+  // exactly alike (the strain's variance is (difC·ε)²·d²): never free together. Freeing one holds the other; freeing both
   // in one call keeps the instrument's σ₁² held.
   const frees = (id: string): boolean => fixed.get(id) === false;
   const isFree = (id: string): boolean => s.powderParams.some((p) => p.id === id && !p.fixed && !p.expression);
@@ -454,10 +468,27 @@ export interface LoadedFile {
   readonly text: string;
   /** The bank of a multi-bank file the page reads (an `.instprm` bank, a GSAS histogram's BANK); absent for a one-bank file. */
   readonly bank?: number;
+  /** The file is a default shipped with the app (app/defaultInstruments.ts), by its id; absent for a file the user loaded. */
+  readonly bundledDefault?: string;
+  /**
+   * Instrument files only: the data bank the user chose to start from this
+   * file's bank for, although the file has no bank of its own for it (the
+   * Instrument card's "Use bank M's parameters as a starting point",
+   * app/bankFollow.ts). Refine is held on such a bank without it.
+   */
+  readonly startingPointFor?: number;
+  /** Time-of-flight data files only: how the pattern's abscissae were read from the text (parsers/tofBins.ts). */
+  readonly tofAbscissae?: TofAbscissae;
 }
 
 /** The file as the session keeps it. */
-const kept = (file: LoadedFile): LoadedFile => ({ name: file.name, text: file.text, ...(file.bank !== undefined ? { bank: file.bank } : {}) });
+const kept = (file: LoadedFile): LoadedFile => ({
+  name: file.name, text: file.text,
+  ...(file.bank !== undefined ? { bank: file.bank } : {}),
+  ...(file.bundledDefault !== undefined ? { bundledDefault: file.bundledDefault } : {}),
+  ...(file.startingPointFor !== undefined ? { startingPointFor: file.startingPointFor } : {}),
+  ...(file.tofAbscissae !== undefined ? { tofAbscissae: file.tofAbscissae } : {}),
+});
 
 /** GSAS-II's own calc and background, shown with a view-only TOF pattern. */
 export type PatternOverlay = NonNullable<Session["powderOverlay"]>;
@@ -471,7 +502,9 @@ function hasData(s: Session): boolean {
  * The rows of a structure on a pattern: the spec the page refines, or, for
  * TOF data the page cannot refine (no TOF calibration loaded, or GSAS-II's
  * own calc shown with it), the view-only rows. Constant-wavelength data take
- * a constant-wavelength instrument when one is loaded, else the default.
+ * a constant-wavelength instrument when one is loaded, else the default,
+ * with the corrections that instrument starts with (`corrections`: the
+ * asymmetry of a file that gives S/L and H/L, powderSpec.ts loadedCorrections).
  */
 function rowsOn(
   p: PowderPage,
@@ -479,7 +512,7 @@ function rowsOn(
   pattern: PowderPattern,
   settings: { readonly lorentz: boolean; readonly backgroundTerms: number; readonly backgroundType?: BackgroundType; readonly siteTies: SiteTies },
   overlay: boolean,
-): { params: RefinementParameter[]; bindings: ParameterBinding[]; profile: Session["powderProfile"]; viewOnly: boolean } {
+): { params: RefinementParameter[]; bindings: ParameterBinding[]; profile: Session["powderProfile"]; viewOnly: boolean; corrections?: SampleCorrections } {
   const { lorentz, backgroundTerms, backgroundType, siteTies } = settings;
   if (pattern.xUnit === "tof") {
     const tof = p.instrumentLoaded && p.instrument.kind === "tof" ? p.instrument : null;
@@ -490,7 +523,19 @@ function rowsOn(
     return { ...buildPowderSpec(structure, pattern, tof, lorentz, backgroundTerms, siteTies, undefined, undefined, backgroundType), viewOnly: false };
   }
   const cw = p.instrumentLoaded && p.instrument.kind === "constantWavelength" ? p.instrument : DEFAULT_INSTRUMENT;
-  return { ...buildPowderSpec(structure, pattern, cw, lorentz, backgroundTerms, siteTies, undefined, undefined, backgroundType), viewOnly: false };
+  const corrections = loadedCorrections(cw, pattern);
+  return { ...buildPowderSpec(structure, pattern, cw, lorentz, backgroundTerms, siteTies, undefined, corrections, backgroundType), viewOnly: false, ...(corrections ? { corrections } : {}) };
+}
+
+/**
+ * The background a data bank starts on when the page switches to it for the
+ * first time (app/bankKeep.ts; owner, 2026-12-01): as that bank loaded onto
+ * an empty page would, the instrument's default (POWGEN: log interpolate,
+ * three points) or else Chebyshev with the default count, never the count or
+ * type of the bank left.
+ */
+export function firstVisitBackground(pattern: PowderPattern, p: PowderPage): { readonly type?: BackgroundType; readonly terms: number } {
+  return instrumentBackgroundDefault(pattern, p.instrumentLoaded ? p.instrument : null) ?? { terms: DEFAULT_BACKGROUND_TERMS };
 }
 
 /**
@@ -512,8 +557,10 @@ function startingBackground(pattern: PowderPattern, p: PowderPage, previous: { r
  * A structure file (a CIF, a magnetic CIF, a SHELX .ins) as the page's model.
  * On data, its rows are built on those data with the page's instrument;
  * without, on a synthetic pattern of it. Either way the model starts afresh:
- * one phase, the default settings, its own magnetic model or none. The
- * instrument file stays with the instrument.
+ * one phase, the default settings (the asymmetry on when the instrument
+ * file gives S/L and H/L), its own magnetic model or none. The instrument
+ * file stays with the instrument. The data stay, but not the scales and
+ * backgrounds their banks stored for the model replaced.
  */
 export function withStructure(p: PowderPage, structure: StructureModel, magnetic?: MagneticModel): PowderPage {
   const s = p.session;
@@ -528,8 +575,11 @@ export function withStructure(p: PowderPage, structure: StructureModel, magnetic
   if (!hasData(s)) return changed(p, magneticPart(fresh));
   const background = startingBackground(s.pattern, p, { pattern: s.pattern, page: p, terms: fresh.backgroundTerms });
   const rows = rowsOn(p, structure, s.pattern, { lorentz: s.powderProfile.lorentz ?? true, backgroundTerms: background.terms, ...(background.type ? { backgroundType: background.type } : {}), siteTies: fresh.siteTies }, !!s.powderOverlay);
+  // The corrections are the data's with the page's instrument, not the synthetic pattern's.
+  const { corrections: _synthetic, ...freshRest } = fresh;
   return changed(p, magneticPart({
-    ...fresh,
+    ...freshRest,
+    ...(rows.corrections ? { corrections: rows.corrections } : {}),
     backgroundTerms: background.terms,
     pattern: s.pattern,
     powderParams: rows.params,
@@ -537,8 +587,22 @@ export function withStructure(p: PowderPage, structure: StructureModel, magnetic
     powderProfile: rows.profile,
     powderOverlay: s.powderOverlay ?? null,
     powderSource: s.powderSource,
-    ...(s.rawData ? { rawData: s.rawData } : {}),
+    ...(s.rawData ? { rawData: dataWithoutBankScaleBackground(s.rawData) } : {}),
   }));
+}
+
+/**
+ * The data file's record without its banks' stored scales and backgrounds
+ * (bankKeep.ts): they were refined on the model a new structure replaces.
+ * Matched by phase id they would come back on the new one, since every
+ * user's file is the phase "loaded" (App.onLoadCif); each bank starts as on a
+ * first visit instead (PR #227). The rest of the record (the bank, the fit
+ * windows) belongs to the data and stays.
+ */
+function dataWithoutBankScaleBackground(raw: NonNullable<Session["rawData"]>): NonNullable<Session["rawData"]> {
+  if (raw.bankScaleBackground === undefined) return raw;
+  const { bankScaleBackground: _dropped, ...rest } = raw;
+  return rest;
 }
 
 /** A magnetic model with the rows that drive its moments. */
@@ -631,7 +695,9 @@ function primaryOnly(s: Session): Session {
  * New data on the page. The structure starts where the last fit left it (a
  * temperature series: carryRefinedStructure); the data's own scale,
  * background and profile start afresh, with Lorentz on. The added phases, the
- * corrections and the microstrain model go; a magnetic model stays, its rows
+ * corrections and the microstrain model go, and the asymmetry starts as the
+ * page's instrument file gives it (on with S/L and H/L in the file, off
+ * without: powderSpec.ts loadedCorrections); a magnetic model stays, its rows
  * (moments, k) held at their values (THY-45: the moments in the calculated
  * pattern are always rows on the page); a TOF instrument goes for
  * constant-wavelength data, which it cannot place.
@@ -644,6 +710,7 @@ export function withPattern(p: PowderPage, pattern: PowderPattern, file?: Loaded
   const { corrections: _corrections, mustrain: _mustrain, rawData: _rawData, ...rest } = s;
   return changed(page, {
     ...rest,
+    ...(rows.corrections ? { corrections: rows.corrections } : {}),
     backgroundTerms: background.terms,
     extraPhases: [],
     pattern,
@@ -662,7 +729,10 @@ export function withPattern(p: PowderPage, pattern: PowderPattern, file?: Loaded
  * seeded afresh), the structure where the last fit left it, as with new
  * data, and the magnetic model's rows as they were. A constant-wavelength
  * instrument sets the radiation and λ of non-TOF data, whichever came first.
- * On a page with nothing loaded, it waits for the next load.
+ * The asymmetry follows the file (the owner's decision, 2026-12-12): on, at
+ * the file's values, when it gives S/L and H/L, off when it does not; the
+ * other corrections stay as they were. On a page with nothing loaded, it
+ * waits for the next load.
  */
 export function withInstrument(p: PowderPage, instrument: InstrumentParameters, file?: LoadedFile): PowderPage {
   const s = p.session;
@@ -673,9 +743,12 @@ export function withInstrument(p: PowderPage, instrument: InstrumentParameters, 
     ? { ...s.pattern, radiation: radiationOf(instrument), wavelength: instrument.wavelength }
     : s.pattern;
   const background = startingBackground(pattern, page, { pattern: s.pattern, page: p, terms: s.backgroundTerms });
-  const spec = buildSpecFor(s.structure, s.extraPhases, pattern, instrument, s.powderProfile.lorentz ?? true, background.terms, s.siteTies, s.mustrain ?? "isotropic", s.corrections, background.type);
+  const corrections = correctionsOnInstrument(s.corrections, instrument, pattern);
+  const spec = buildSpecFor(s.structure, s.extraPhases, pattern, instrument, s.powderProfile.lorentz ?? true, background.terms, s.siteTies, s.mustrain ?? "isotropic", corrections, background.type);
+  const { corrections: _was, ...sRest } = s;
   return changed(page, {
-    ...s,
+    ...sRest,
+    ...(corrections !== undefined ? { corrections } : {}),
     ...raw,
     backgroundTerms: background.terms,
     pattern,
@@ -683,6 +756,36 @@ export function withInstrument(p: PowderPage, instrument: InstrumentParameters, 
     powderBindings: keptBindings(spec.bindings, s.powderBindings),
     powderProfile: spec.profile,
   });
+}
+
+/** An instrument file read onto the page: the page, the bank applied, and whether the file has banks to choose between. */
+export interface InstrumentFileLoad {
+  readonly page: PowderPage;
+  readonly bank: InstrumentBank;
+  readonly banks: number;
+  readonly multi: boolean;
+}
+
+/**
+ * An instrument FILE on the page, as the Instrument card loads it: of a file
+ * with several banks, the bank asked for (the card's chooser), else the bank
+ * of the data on the page when the file has it (checked against the DIFC the
+ * data file states), else the file's lowest-numbered bank, as GSAS-II; the
+ * bank applied is kept with the file. A default shipped with the app goes
+ * through here like a user's file, with its id kept beside the text
+ * (`bundledDefault`). Throws what the reader throws.
+ */
+export function withInstrumentFile(p: PowderPage, name: string, text: string, opts: { readonly bank?: number; readonly bundledDefault?: string } = {}): InstrumentFileLoad {
+  const file = parseInstrumentFile(text);
+  const data = dataBankRef(currentDataBank(dataBanksOf(p.session.rawData?.text, tofAbscissaeOf(p.session.rawData)), p.session.rawData));
+  const chosen = (opts.bank !== undefined ? instrumentBank(file, opts.bank) : undefined) ?? openingInstrumentBank(file, data);
+  const multi = hasBankChoice(file);
+  const page = withInstrument(p, chosen.parameters, {
+    name, text,
+    ...(multi ? { bank: chosen.bank! } : {}),
+    ...(opts.bundledDefault !== undefined ? { bundledDefault: opts.bundledDefault } : {}),
+  });
+  return { page, bank: chosen, banks: file.banks.length, multi };
 }
 
 /**
@@ -736,10 +839,10 @@ export function restraintRequest(s: Session): { restraints?: ReturnType<typeof p
 
 const phaseListOf = (s: Session): { structure: StructureModel; id: string }[] => s.extraPhases.map((st) => ({ structure: st, id: st.id }));
 
-/** Every phase with the current parameter values applied, primary first; each phase's bindings routed by phase. */
+/** Every phase with the current parameter values applied, a tied row's as its tie gives it, primary first; each phase's bindings routed by phase. */
 export function refinedPhasesOf(s: Session): StructureModel[] {
   const values: Record<string, number> = {};
-  for (const p of s.powderParams) values[p.id] = p.value;
+  for (const p of withCurrentTies(s.powderParams)) values[p.id] = p.value;
   const multi = s.extraPhases.length > 0;
   return [s.structure, ...s.extraPhases].map((ph) => applyParameters(ph, multi ? s.powderBindings.filter((b) => b.targetId === ph.id) : s.powderBindings, values).model);
 }
@@ -750,7 +853,9 @@ export function refinedPhasesOf(s: Session): StructureModel[] {
  * plus the applied magnetic model's contribution. A TOF pattern with GSAS-II's
  * overlay shows that overlay.
  */
-export function powderPageCurves(s: Session): { nuclear: PowderCurves; curves: PowderCurves } {
+export function powderPageCurves(s: Session, window?: FitWindow | null): { nuclear: PowderCurves; curves: PowderCurves } {
+  // The reflection lists follow the fit window, as the fit's do (core/workflow/powder.ts reflectionRange).
+  const fitRange = window ? { min: window.min, max: window.max } : undefined;
   const pattern = s.pattern;
   const tofOverlay = pattern.xUnit === "tof" && s.powderOverlay;
   let nuclear: PowderCurves;
@@ -762,9 +867,9 @@ export function powderPageCurves(s: Session): { nuclear: PowderCurves; curves: P
     const yCalc = s.powderOverlay!.calc;
     nuclear = { x, yObs, yCalc, yBackground: s.powderOverlay!.background, diff: yObs.map((o, i) => o - (yCalc[i] ?? 0)) };
   } else if (s.extraPhases.length > 0) {
-    nuclear = multiPhaseCurves([{ structure: s.structure, id: s.structure.id }, ...phaseListOf(s)], pattern, s.powderParams, s.powderBindings, s.powderProfile);
+    nuclear = multiPhaseCurves([{ structure: s.structure, id: s.structure.id }, ...phaseListOf(s)], pattern, s.powderParams, s.powderBindings, s.powderProfile, fitRange);
   } else {
-    nuclear = powderCurves(s.structure, pattern, s.powderParams, s.powderBindings, s.powderProfile);
+    nuclear = powderCurves(s.structure, pattern, s.powderParams, s.powderBindings, s.powderProfile, fitRange);
   }
   const mag = s.magnetic;
   if (!mag || mag.moments.length === 0 || pattern.points.length === 0 || tofOverlay) return { nuclear, curves: nuclear };
@@ -780,8 +885,9 @@ export function powderPageCurves(s: Session): { nuclear: PowderCurves; curves: P
  * only where the reference calc > 0), so it matches the refinement's at
  * convergence and stays live as parameters are edited.
  */
-export function weightedR(s: Session, c: { readonly x: readonly number[]; readonly yObs: readonly number[]; readonly yCalc: readonly number[] }, window: FitWindow | null): number {
+export function weightedR(s: Session, c: { readonly x: readonly number[]; readonly yObs: readonly number[]; readonly yCalc: readonly number[] }, fitWindow: FitWindow | null): number {
   const tof = s.pattern.xUnit === "tof";
+  const window = scoredWindow(s, fitWindow);
   const excluded = excludedPointMask(c.yObs);
   let num = 0, den = 0;
   for (let i = 0; i < c.yObs.length; i++) {
@@ -804,8 +910,9 @@ export function weightedR(s: Session, c: { readonly x: readonly number[]; readon
  * it, for a page with no refinement of its own (a demo opened on its converged
  * snapshot), so the card's GoF and the Validation view's agree.
  */
-export function curvesGoodnessOfFit(s: Session, c: { readonly x: readonly number[]; readonly yObs: readonly number[]; readonly yCalc: readonly number[] }, window: FitWindow | null): number {
+export function curvesGoodnessOfFit(s: Session, c: { readonly x: readonly number[]; readonly yObs: readonly number[]; readonly yCalc: readonly number[] }, fitWindow: FitWindow | null): number {
   const tof = s.pattern.xUnit === "tof";
+  const window = scoredWindow(s, fitWindow);
   const excluded = excludedPointMask(c.yObs);
   let chi2 = 0, n = 0;
   for (let i = 0; i < c.yObs.length; i++) {
@@ -823,8 +930,43 @@ export function curvesGoodnessOfFit(s: Session, c: { readonly x: readonly number
   return n > 0 ? Math.sqrt(chi2 / Math.max(n - free, 1)) : 0;
 }
 
-/** The points a fit uses: not excluded, inside the window. */
-export function observationsIn(c: { readonly x: readonly number[]; readonly yObs: readonly number[] }, window: FitWindow | null): number {
+/**
+ * The agreement set of the curves on screen over `weightedR`'s points and
+ * weights, with the background-subtracted forms against the background on
+ * screen (core/diagnostics/powderValidation.ts `powderAgreement`, where the
+ * formulas are): the header's R_wp′ beside its wR, and whether the background
+ * carries wR's denominator (`offsetDominated`). Its `rwp` is `weightedR`.
+ */
+export function pageAgreement(
+  s: Session,
+  c: { readonly x: readonly number[]; readonly yObs: readonly number[]; readonly yCalc: readonly number[]; readonly yBackground?: readonly number[] },
+  fitWindow: FitWindow | null,
+): PowderAgreementSet {
+  const tof = s.pattern.xUnit === "tof";
+  const window = scoredWindow(s, fitWindow);
+  const excluded = excludedPointMask(c.yObs);
+  const include = c.yObs.map((_, i) =>
+    !excluded[i] &&
+    !(tof && (c.yCalc[i] ?? 0) <= 0) &&
+    !(window && (c.x[i]! < window.min || c.x[i]! > window.max)));
+  // weightedR's weights: the file's σ, counting statistics without one, unit weight for a σ that is not positive.
+  const sigma = c.yObs.map((o, i) => {
+    const given = s.pattern.points[i]?.sigma ?? (o > 0 ? Math.sqrt(o) : 1);
+    return given > 0 ? given : 1;
+  });
+  return powderAgreement({
+    yObs: c.yObs,
+    yCalc: c.yObs.map((_, i) => c.yCalc[i] ?? 0),
+    ...(c.yBackground && c.yBackground.length === c.yObs.length ? { yBackground: c.yBackground } : {}),
+    sigma,
+    include,
+    nParams: s.powderParams.filter((p) => !p.fixed && !p.expression).length,
+  });
+}
+
+/** The points a fit uses: not excluded, inside the window (with the session: the window the list reaches, scoredWindow). */
+export function observationsIn(c: { readonly x: readonly number[]; readonly yObs: readonly number[] }, fitWindow: FitWindow | null, s?: ShortDPage): number {
+  const window = s ? scoredWindow(s, fitWindow) : fitWindow;
   const excluded = excludedPointMask(c.yObs);
   let n = 0;
   c.x.forEach((x, i) => {
@@ -841,6 +983,11 @@ export function extentOf(xs: readonly number[]): FitWindow {
 // ── the fits the page runs ─────────────────────────────────────────────────
 
 const windowRequest = (page: PowderPageModel): { fitRange?: FitWindow } => (page.fitRange ? { fitRange: { min: page.fitRange.min, max: page.fitRange.max } } : {});
+/** The window the reflection list reaches (scoredWindow): the Prefit's, which has no validity limits of its own. */
+const scoredWindowRequest = (page: PowderPageModel): { fitRange?: FitWindow } => {
+  const w = scoredWindow(page.session, page.fitRange);
+  return w ? { fitRange: { min: w.min, max: w.max } } : {};
+};
 
 /** The magnetic co-refinement's spec: nuclear + the applied magnetic model on the shared scale. */
 function magneticSpec(page: PowderPageModel) {
@@ -891,6 +1038,8 @@ export interface ThoroughOutcome {
   readonly session: Session;
   readonly result: RefinementResult;
   readonly message: string;
+  /** The Prefit's Le Bail stage stalled or stopped at its cap: the line `message` ends with. */
+  readonly leBailUnfinished?: string;
 }
 
 /**
@@ -899,7 +1048,8 @@ export interface ThoroughOutcome {
  *  1. A Le Bail cell pre-fit (single phase, a cell row free; on TOF with the
  *     diffractometer's calibration): the cell against peak positions with free
  *     intensities, so a wrong starting cell cannot trap the structural solve.
- *     Its cell is seeded back, and on 2θ its zero seeds a free zero.
+ *     Its cell is seeded back, and on 2θ its zero seeds a free zero. On 2θ a
+ *     fit that does not settle is tried again from the low-angle end up.
  *  2. Multi-start: a baseline fit and perturbed restarts, the lowest χ² kept.
  * With a magnetic model applied, the search runs over the moment subspace
  * instead. `onStage` says when the Le Bail stage starts (the page shows it before the fit runs).
@@ -925,6 +1075,8 @@ export async function thoroughFit(client: PowderCompute, page: PowderPageModel, 
     };
   }
   let workingParams: readonly RefinementParameter[] = s.powderParams;
+  // A Le Bail stage that stalled or stopped at its cap: said after the result (the cell it gave still seeds the restarts).
+  let leBailNote = "";
   const isCell = (kind: string): boolean => kind === "cellLength" || kind === "cellAngle";
   const tof = s.pattern.xUnit === "tof";
   const applied = applyParameters(s.structure, s.powderBindings, Object.fromEntries(s.powderParams.map((p) => [p.id, p.value])));
@@ -941,9 +1093,14 @@ export async function thoroughFit(client: PowderCompute, page: PowderPageModel, 
       cellBindings: s.powderBindings.filter((b) => isCell(b.kind)),
       shape: s.powderProfile.shape,
       ...(s.powderProfile.eta !== undefined ? { eta: s.powderProfile.eta } : {}),
-      ...windowRequest(page),
+      // The window the Rietveld list reaches (app/shortD.ts), so the Prefit fits the same points.
+      ...scoredWindowRequest(page),
       ...(tofCal ? { tof: tofCal } : {}),
+      // A start further off than the plain fit follows (the cell check sends it here): from the low-angle end up.
+      lowAngleFirst: true,
     });
+    const unfinished = leBailUnfinished(pre.stages);
+    if (unfinished) leBailNote = ` The Le Bail pre-fit ${unfinished}.`;
     if (pre.refined) {
       // The Le Bail fit refines its own zero on a 2θ pattern, so its cell is
       // free of the zero error: a free zero starts at the same value.
@@ -964,7 +1121,7 @@ export async function thoroughFit(client: PowderCompute, page: PowderPageModel, 
     : ms.improved
       ? `Escaped a local minimum (restart ${ms.bestStartIndex} of ${ms.restartsRun}) — wR ${wr}%, best of ${ms.restartsRun + 1} starts.`
       : `Already at the best minimum — the baseline beat all ${ms.restartsRun + 1} starts, wR ${wr}%.`;
-  return { mode, magnetic: false, session: withFitResult(s, ms.final), result: ms.final, message };
+  return { mode, magnetic: false, session: withFitResult(s, ms.final), result: ms.final, message: `${message}${leBailNote}`, ...(leBailNote ? { leBailUnfinished: leBailNote.trim() } : {}) };
 }
 
 /**
@@ -1017,9 +1174,12 @@ function nuclearReflections(s: Session, axis: AxisContext, x: readonly number[])
  * magnetic model explains a peak only through the intensity its moments put
  * in the calculation (zero moments explain nothing), never by its ticks. With
  * `nuclearOnly`, against the nuclear calculation alone: the residual a
- * k-search starts from when a loaded model is in question (THY-45).
+ * k-search starts from when a loaded model is in question (THY-45). With
+ * `window`, the detected peaks are those inside the fit window only: the
+ * residual is read over the whole pattern, but the model is fitted only in
+ * the window.
  */
-export function residualPeaksOf(s: Session, instrument: InstrumentParameters | undefined, manualD: readonly number[] = [], options: { readonly nuclearOnly?: boolean } = {}): ResidualPeak[] {
+export function residualPeaksOf(s: Session, instrument: InstrumentParameters | undefined, manualD: readonly number[] = [], options: { readonly nuclearOnly?: boolean; readonly window?: FitWindow | null } = {}): ResidualPeak[] {
   const axis = pageAxis(s, instrument);
   if (!availableDisplayUnits(axis).includes("dSpacing")) return [];
   const page = powderPageCurves(s);
@@ -1031,7 +1191,12 @@ export function residualPeaksOf(s: Session, instrument: InstrumentParameters | u
   // With the file's σ each peak is tested against its own noise, and no floor at a fraction of the
   // largest residual: one strong nuclear misfit (on a local POWGEN dataset) hid the magnetic lines
   // beside it, as residualPeaks already reads it.
-  const detected = detectExtraPeaks(d, curves.yObs, curves.yCalc, { ...(pointSigma ? { pointSigma, minSignificance: 5, minFraction: 0 } : {}), limit: 24 });
+  const detectedAll = detectExtraPeaks(d, curves.yObs, curves.yCalc, { ...(pointSigma ? { pointSigma, minSignificance: 5, minFraction: 0 } : {}), limit: 24 });
+  // Only peaks inside the fit window: outside it the model is not fitted (its background there is an
+  // extrapolation), so a residual there says nothing about the sample. The user's own picks stand wherever they are.
+  const w = options.window;
+  const dw = w ? [w.min, w.max].map((x) => (s.pattern.xUnit === "dSpacing" ? x : convertAxisValue(x, s.pattern.xUnit, "dSpacing", axis))) : null;
+  const detected = dw ? detectedAll.filter((p) => p.d >= Math.min(dw[0]!, dw[1]!) && p.d <= Math.max(dw[0]!, dw[1]!)) : detectedAll;
   // A pick carries the residual at the nearest point; one on a detected apex is that peak.
   const manual = manualD.map((at) => {
     let bi = 0;
@@ -1105,7 +1270,7 @@ export function withMomentRoundRows(s: Session, held: Readonly<Record<string, nu
   return {
     ...s,
     ...(remodelled ? { magnetic: { ...s.magnetic!, moments: shown!.magnetic.moments } } : {}),
-    powderParams: moved ? s.powderParams.map((p) => (value(p) !== p.value ? { ...p, value: value(p) } : p)) : s.powderParams,
+    powderParams: moved ? withCurrentTies(s.powderParams.map((p) => (value(p) !== p.value ? { ...p, value: value(p) } : p))) : s.powderParams,
   };
 }
 
@@ -1144,7 +1309,7 @@ export function powderMomentFit(client: PowderCompute | null, s: Session, window
       for (const p of momentParams) if (out.esd[p.id] !== undefined) esd[p.id] = out.esd[p.id]!;
       return {
         values: momentsOf(out.result), agreement: out.agreement, ...noiseOf(out.result),
-        rounds: { held: out.reRefined, count: out.rounds, settled: out.settled, lastShiftOverEsd: out.lastShiftOverEsd, esd, esdIncludes: out.esdIncludes },
+        rounds: { held: out.reRefined, count: out.rounds, settled: out.settled, lastShiftOverEsd: out.lastShiftOverEsd, esd, esdIncludes: out.esdIncludes, zeroStart: out.zeroStart, undetermined: out.undetermined },
       };
     },
   };

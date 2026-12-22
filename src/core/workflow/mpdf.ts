@@ -52,7 +52,7 @@ import { applyParameters } from "@/core/workflow/apply";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { expandStructureAtoms } from "@/core/diffraction/structureFactor";
 import { pairSourceFor } from "@/core/pdf/pairEnumerator";
-import { computeGofR, PAIR_REACH_MARGIN, type PdfModelParams } from "@/core/pdf/forwardModel";
+import { computeGofR, pairReach, pairReachToBuild, type PdfModelParams } from "@/core/pdf/forwardModel";
 import { bandLimit } from "@/core/pdf/termination";
 import { compositionWeights } from "@/core/totalscattering/weights";
 import { expandSpinField } from "@/core/crystal/cellExpansion";
@@ -68,6 +68,7 @@ import {
   enumerateSpinPairs,
   formFactorEnvelope,
   j0Profile,
+  spinCount,
 } from "@/core/magnetic/mpdf";
 import {
   PAIR_GEOMETRY_KINDS,
@@ -100,6 +101,8 @@ interface SpinField {
   readonly spins: MpdfSpin[];
   readonly boxVolumeCells: number;
   readonly cell: StructureModel["cell"];
+  /** The tabulated ⟨j0⟩ ions of the spins, each with its number of spins (Σ occupancy). */
+  readonly ions: readonly { readonly id: string; readonly spins: number }[];
 }
 
 /**
@@ -127,6 +130,7 @@ export function unsupportedMpdfModel(magnetic: MagneticModel): string | null {
 function buildSpinField(structure: StructureModel, magnetic: MagneticModel): SpinField {
   const box = expandSpinField(structure, magnetic);
   const spins: MpdfSpin[] = [];
+  const ionSpins = new Map<string, number>();
   for (const atom of box.atoms) {
     // Whether an atom carries a moment is decided by SYMMETRY (`displayMoment`
     // returns null only when the magnetic group puts no arrow on the orbit
@@ -142,18 +146,24 @@ function buildSpinField(structure: StructureModel, magnetic: MagneticModel): Spi
     if (!atom.moment) continue;
     // Crystal-axis (normalized â,b̂,ĉ) → Cartesian μ_B; the normalized axes of
     // an axis-diagonal supercell coincide with the parent's.
-    spins.push({ position: atom.site.position, moment: crystalComponentsToCartesian(box.cell, atom.moment) });
+    // The site's occupancy is the probability that its spin is there: a
+    // half-occupied magnetic site (Mn₀.₅Zn₀.₅O, a vacancy) has a quarter of
+    // the pair correlations of a full one and half its spins. Without it the
+    // ordered term came out 1/o² too large and the paramagnetic one 1/o,
+    // while the nuclear atoms it is normalized to were counted with o.
+    const occupancy = atom.site.occupancy;
+    spins.push({ position: atom.site.position, moment: crystalComponentsToCartesian(box.cell, atom.moment), occupancy });
+    // The ion, as the magnetic structure factor names it: the moment's own
+    // id, or the site's element and oxidation state (2+ when none is given).
+    const ionId = atom.formFactorId ?? `${atom.site.element}${atom.site.oxidationState ?? 2}`;
+    if (magneticTable.has(ionId)) ionSpins.set(ionId, (ionSpins.get(ionId) ?? 0) + occupancy);
   }
-  return { spins, boxVolumeCells: box.n[0] * box.n[1] * box.n[2], cell: box.cell };
-}
-
-/** Occupancy-weighted distinct ⟨j0⟩ ion ids of the model's moments. */
-function ionIdsOf(magnetic: MagneticModel): string[] {
-  const ids = new Set<string>();
-  for (const m of magnetic.moments) {
-    if (m.formFactorId && magneticTable.has(m.formFactorId)) ids.add(m.formFactorId);
-  }
-  return [...ids];
+  return {
+    spins,
+    boxVolumeCells: box.n[0] * box.n[1] * box.n[2],
+    cell: box.cell,
+    ions: [...ionSpins].map(([id, n]) => ({ id, spins: n })),
+  };
 }
 
 export function buildMpdfProblem(
@@ -186,6 +196,8 @@ export function buildMpdfProblem(
   const geomIds = [...new Set(bindings.filter((b) => PAIR_GEOMETRY_KINDS.has(b.kind)).map((b) => b.parameterId))];
   let lastNucKey: string | null = null;
   let cachedNucPairs: PairSource = { forEachChunk: () => {} };
+  // How far beyond the grid the kept list goes; rebuilt when the widths come to reach further (`pairReach`).
+  let cachedNucReach = 0;
 
   // Nuclear G(r) cache — the one buildPdfProblem has no use for. A moment-only
   // Jacobian column leaves the nuclear model untouched, so recomputing
@@ -232,6 +244,8 @@ export function buildMpdfProblem(
     }
   }
   const momentIds = [...new Set(bindings.filter((b) => MOMENT_KINDS.has(b.kind)).map((b) => b.parameterId))];
+  // The spins carry their sites' occupancies, which are not in the pair-geometry key.
+  const occupancyIds = [...new Set(bindings.filter((b) => b.kind === "occupancy").map((b) => b.parameterId))];
   const step = modelGrid.length > 1 ? modelGrid[1]! - modelGrid[0]! : 0.01;
   const nDown = Math.max(0, Math.floor((modelGrid[0] ?? 0) / step + 1e-9));
   const nUp = Math.round(MPDF_GRID_EXTENSION / step);
@@ -252,6 +266,7 @@ export function buildMpdfProblem(
     for (const id of geomIds) geomKey += `|${resolved[id]}`;
     let fieldKey = geomKey;
     for (const id of momentIds) fieldKey += `|${resolved[id]}`;
+    for (const id of occupancyIds) fieldKey += `|${resolved[id]}`;
     if (fieldKey !== lastFieldKey) {
       const appliedMag = applyMagneticMoments(magnetic, bindings, resolved);
       cachedField = buildSpinField(applied.model, appliedMag);
@@ -267,7 +282,10 @@ export function buildMpdfProblem(
       );
       lastSpinGeomKey = geomKey;
     }
-    cachedEnvelope ??= formFactorEnvelope(j0Profile(ionIdsOf(magnetic)), 5, step);
+    // The mean ⟨j0⟩ over the spins: each tabulated ion weighted by its number
+    // of spins (one envelope serves every pair, so two ions share their mean).
+    // Kept for the problem: the occupancies it is weighted by barely move it.
+    cachedEnvelope ??= formFactorEnvelope(j0Profile(field.ions.map((ion) => ion.id), 25, 0.01, field.ions.map((ion) => ion.spins)), 5, step);
 
     const mpdfParams = applied.mpdf ?? MPDF_DEFAULTS;
     const f = computeNormalizedMpdf(field.cell, field.spins, rMag, {
@@ -282,8 +300,9 @@ export function buildMpdfProblem(
     const atoms = expandStructureAtoms(applied.model);
     const w = compositionWeights(atoms, "neutron");
     const nAtomsBox = w.nEff * field.boxVolumeCells;
+    // Spins per atom, both counted with their occupancies.
     const scale = w.bAvgAbs2 !== 0 && nAtomsBox > 0
-      ? (field.spins.length / nAtomsBox) * (BARN_TO_FM2 / w.bAvgAbs2)
+      ? (spinCount(field.spins) / nAtomsBox) * (BARN_TO_FM2 / w.bAvgAbs2)
       : 0;
     const out = new Float64Array(modelGrid.length);
     for (let k = 0; k < out.length; k++) out[k] = scale * d[nDown + k]!;
@@ -296,14 +315,16 @@ export function buildMpdfProblem(
     const atoms = expandStructureAtoms(applied.model);
     let nucKey = "";
     for (const id of geomIds) nucKey += `|${resolved[id]}`;
-    if (nucKey !== lastNucKey) {
-      cachedNucPairs = pairSourceFor(applied.model.cell, atoms, rMaxModel + PAIR_REACH_MARGIN);
+    const params: PdfModelParams = { scatteringType: pattern.scatteringType, ...(applied.pdf ?? PDF_DEFAULTS) };
+    const needReach = pairReach(applied.model.cell, atoms, params, rMaxModel);
+    if (nucKey !== lastNucKey || cachedNucReach < needReach) {
+      cachedNucReach = pairReachToBuild(needReach);
+      cachedNucPairs = pairSourceFor(applied.model.cell, atoms, rMaxModel + cachedNucReach);
       lastNucKey = nucKey;
     }
     let nucModelKey = "";
     for (const id of nuclearIds) nucModelKey += `|${resolved[id]}`;
     if (nucModelKey !== lastNucModelKey || !cachedNucModel) {
-      const params: PdfModelParams = { scatteringType: pattern.scatteringType, ...(applied.pdf ?? PDF_DEFAULTS) };
       cachedNucModel = computeGofR(applied.model.cell, atoms, modelGrid, params, cachedNucPairs);
       // Band-limiting is LINEAR, so the terminated nuclear curve caches with the
       // curve itself and the magnetic term can be band-limited separately and
@@ -370,10 +391,16 @@ export function mpdfComponents(
   const yObs = pattern.points.map((p) => p.gObs);
   const total = buildMpdfProblem(structure, magnetic, pattern, parameters, bindings, [], fitRange)
     .calculate(values);
-  // The nuclear-only curve: the same problem with every moment zeroed.
+  // The nuclear-only curve: the same problem with every moment zeroed — the
+  // sine (quadrature) amplitude of a two-arm k with it, or a helix's sine half
+  // stayed in the "nuclear" curve.
   const zeroMagnetic: MagneticModel = {
     ...magnetic,
-    moments: magnetic.moments.map((m) => ({ ...m, components: [0, 0, 0] as [number, number, number] })),
+    moments: magnetic.moments.map((m) => ({
+      ...m,
+      components: [0, 0, 0] as [number, number, number],
+      ...(m.sinComponents ? { sinComponents: [0, 0, 0] as [number, number, number] } : {}),
+    })),
   };
   const momentFree = bindings.filter((b) => !MOMENT_KINDS.has(b.kind));
   const nuclear = buildMpdfProblem(structure, zeroMagnetic, pattern, parameters, momentFree, [], fitRange)

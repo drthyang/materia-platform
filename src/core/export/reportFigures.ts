@@ -299,7 +299,7 @@ export function magneticProjectionSvg(
   magnetic: MagneticModel,
   k: Vec3,
 ): { svg: string; subKeys: string[]; elements: string[] } {
-  const entries = momentEntriesFrom(magnetic);
+  const entries = momentEntriesFrom(magnetic, structure.cell);
   const supercell = magneticSupercell(k);
   const atoms = buildCellAtoms(structure, supercell, magnetic.operations, entries);
   const momByKey = new Map(entries.map((e) => [e.key, e]));

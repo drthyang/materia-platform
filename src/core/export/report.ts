@@ -127,7 +127,7 @@ export interface ReportBond {
   readonly from: string;
   readonly to: string;
   readonly length: string;
-  /** The far atom's image as a CIF site-symmetry code ("2_554"), when it is not the atom as listed. */
+  /** The far atom's image, when it is not the atom as listed: a CIF site-symmetry code ("2_554"), or "1+(6,0,0)" where the translation passes ±4 cells. */
   readonly image?: string;
 }
 
@@ -301,6 +301,101 @@ export interface ReportBoxcar {
   readonly decimals: number;
 }
 
+/**
+ * The correlation length ξ of the misfit (PDF): |G_obs − G_calc| of the fit
+ * integrated in a box slid across r, and y = a·exp(−r_b/ξ) + bk fitted to it
+ * (core/workflow/pdfCorrelationLength.ts). Read from the fit in the report.
+ */
+export interface ReportCorrelationLength {
+  /** Box width and step (Å), and the r range the boxes span. */
+  readonly width: number;
+  readonly step: number;
+  readonly range: readonly [number, number];
+  readonly boxes: number;
+  /** The fit, or null when no ξ could be read (then `issue` says why). `damped`: c, the average model's own misfit, with the envelope in the model. */
+  readonly fit: {
+    readonly xi: number;
+    readonly amplitude: number;
+    readonly floor: number;
+    readonly damped?: number;
+    readonly esd: { readonly xi: number; readonly amplitude: number; readonly floor: number; readonly damped?: number };
+  } | null;
+  readonly issue: string | null;
+  /** How far to trust ξ, one line each. */
+  readonly warnings: readonly string[];
+  /** The Q_damp (Å⁻¹) whose envelope is inside the model, or null for the plain decay; absent in a report made before the envelope. */
+  readonly qdamp?: number | null;
+  /** With the envelope: ξ of the plain decay on the same boxes, to compare. */
+  readonly plain?: { readonly xi: number; readonly esd: number } | null;
+}
+
+/** One form of the two-phase crossover: its length (Å) with the Δχ² ≤ 1 interval, and the local fraction a. */
+export interface ReportCrossover {
+  readonly length: number;
+  readonly lo: number;
+  /** Null: no upper end inside the range. */
+  readonly hi: number | null;
+  readonly amplitude: number;
+  /** The best length is beyond the range: read `lo` as a lower bound. */
+  readonly unbounded: boolean;
+}
+
+/**
+ * ξ from the two-phase crossover fit (PDF): G(r) ≈ c·[G_avg + a·γ(r)·(G_loc −
+ * G_avg)], G_avg the fit, G_loc one boxcar box's structural values, γ =
+ * exp(−r/ξ) or the overlap of spherical regions of diameter d
+ * (core/workflow/pdfTwoPhaseXi.ts).
+ */
+export interface ReportTwoPhaseXi {
+  readonly range: readonly [number, number];
+  /** The box whose refined values are the local model (Å). */
+  readonly local: readonly [number, number] | null;
+  readonly exp: ReportCrossover | null;
+  readonly sphere: ReportCrossover | null;
+  /** The share of the average model's misfit the local model explains inside its own box. */
+  readonly gate: number | null;
+  readonly issue: string | null;
+  readonly warnings: readonly string[];
+  /** What the interval is. */
+  readonly intervalNote: string;
+  /** The separate local structure's name, when it is the local model (absent: a box of the scan). */
+  readonly localStructure?: string;
+  /** Whether its rows were refined over the local box ("Fit local structure"); false: as loaded. */
+  readonly localStructureFitted?: boolean;
+  /** The joint fit ("Refine jointly"), when its result describes the page: the average's free rows refined with ξ (d) and a. */
+  readonly joint?: ReportJointXi;
+  /**
+   * With a ξ: the caution that it assumes a crossover form, and Δχ² between
+   * the two forms fitted (sphere − exp; the two-step fits, and the joint ones
+   * the report carries), as `note` says them (pdfTwoPhaseJoint's formsNote).
+   */
+  readonly forms?: { readonly twoStep: number | null; readonly joint: number | null; readonly note: string };
+}
+
+/** One form of the joint two-phase fit: the length, its esd and the ±esd / ±1.96 esd intervals, a, Rw and how the fit ended. */
+export interface ReportJointCrossover {
+  readonly length: number;
+  readonly esd: number;
+  readonly lo: number;
+  readonly hi: number;
+  readonly lo95: number;
+  readonly hi95: number;
+  readonly amplitude: number;
+  readonly rw: number;
+  readonly status: string;
+  /** False when the data do not determine the length or a (no esd, no interval). */
+  readonly determined: boolean;
+}
+
+/** The joint two-phase fit as the report carries it. */
+export interface ReportJointXi {
+  /** The local structure's rows held at their values or refined too. */
+  readonly localRows: "hold" | "free";
+  readonly exp: ReportJointCrossover | null;
+  readonly sphere: ReportJointCrossover | null;
+  readonly warnings: readonly string[];
+}
+
 export interface ReportInput {
   readonly technique: ReportTechnique;
   /** The material / structure name. */
@@ -322,6 +417,10 @@ export interface ReportInput {
   readonly figure?: ReportFigure | null;
   /** The last boxcar scan of this model (PDF), when one was run. */
   readonly boxcar?: ReportBoxcar | null;
+  /** The correlation length of the fit's misfit (PDF), once estimated. */
+  readonly correlationLength?: ReportCorrelationLength | null;
+  /** The correlation length from the two-phase crossover fit (PDF), once estimated. */
+  readonly twoPhaseXi?: ReportTwoPhaseXi | null;
   /** The distortion-mode amplitudes, when positions refine as modes (PDF). */
   readonly modes?: ReportModes | null;
   /** Every parameter of the model, with esds merged in where the fit gave one. */
@@ -371,15 +470,73 @@ const KIND_DECIMALS: Partial<Record<ParameterKind, number>> = {
   qdamp: 4, qbroad: 4, delta1: 4, delta2: 4, sratio: 4, rcut: 3, spdiameter: 2, corrLength: 2, mpdfPsigma: 4,
 };
 
-export const KIND_UNIT: Partial<Record<ParameterKind, string>> = {
+/**
+ * The unit of a row's value, by kind, for the kinds whose rows all share one
+ * unit ({@link parameterUnit} adds the two that do not). The report prints it
+ * beside the value as the row holds it, with no conversion, so each entry is
+ * the unit the fit computes with:
+ * - `sampleDisplacement`, `sampleTransparency`: degrees of 2θ, the s of
+ *   Δ2θ = s·cosθ and the t of Δ2θ = t·sin2θ (core/diffraction/corrections.ts,
+ *   added to the Bragg angle in workflow/powder.ts `placePeaks`); the
+ *   displacement is not a height in µm;
+ * - `profileU`, `profileV`, `profileW`: centidegrees², FWHM² = U·tan²θ +
+ *   V·tanθ + W (core/diffraction/profile.ts `cagliotiFwhm`; `placePeaks`
+ *   divides the FWHM by 100 to reach degrees);
+ * - `profileX`, `profileY`: centidegrees of 2θ, X/cosθ + Y·tanθ (profile.ts
+ *   `lorentzianFwhm`, divided by 100 in `placePeaks`);
+ * - `anisoSizePerp`, `anisoSizePar`: centidegrees of 2θ, X(hkl)/(100·cosθ)
+ *   degrees (core/diffraction/anisoSize.ts `uniaxialSizeFwhmDeg`);
+ * - `stephensStrain`: Å⁻⁴, S_HKL in σ²(1/d²) = Σ S_HKL·hᴴkᴷlᴸ, with no 10⁻⁶
+ *   factor (core/diffraction/anisoStrain.ts `strainVarianceM`);
+ * - `mustrainPerp`, `mustrainPar`: centidegrees of 2θ, the Y of the Lorentzian
+ *   width Y·tanθ/100 degrees (anisoStrain.ts `uniaxialStrainFwhmDeg`), not a
+ *   microstrain in 10⁻⁶;
+ * - `mustrainIso`, `tofSampleGauss`, `tofSampleLorentz`: 10⁶ times a strain
+ *   (core/workflow/apply.ts `applyParameters`; docs/EQUATIONS.md §17).
+ * The Caglioti, Lorentzian and uniaxial rows are built and used on a 2θ
+ * pattern only (app/powderSpec.ts; `placePeaks`).
+ * Not exported: read a row's unit through {@link parameterUnit}, which also
+ * knows the zero and the time-of-flight calibration.
+ */
+const KIND_UNIT: Partial<Record<ParameterKind, string>> = {
   cellLength: "Å", cellAngle: "°",
   positionShift: "shift (frac.)", bIso: "Å²", uAniso: "Å²", ridingTorsion: "°",
   momentX: "µB", momentY: "µB", momentZ: "µB", momentMode: "µB", propagationK: "(r.l.u.)",
-  zeroShift: "° 2θ", sampleDisplacement: "µm",
+  sampleDisplacement: "° 2θ", sampleTransparency: "° 2θ",
+  profileU: "centidegrees²", profileV: "centidegrees²", profileW: "centidegrees²",
+  profileX: "centidegrees 2θ", profileY: "centidegrees 2θ", anisoSizePerp: "centidegrees 2θ", anisoSizePar: "centidegrees 2θ",
   qdamp: "Å⁻¹", qbroad: "Å⁻¹", delta1: "Å", delta2: "Å²", rcut: "Å", spdiameter: "Å", corrLength: "Å", mpdfPsigma: "Å",
-  tofCalibration: "µs", stephensStrain: "×10⁻⁶", mustrainIso: "×10⁻⁶", mustrainPar: "×10⁻⁶", mustrainPerp: "×10⁻⁶",
+  stephensStrain: "Å⁻⁴", mustrainIso: "×10⁻⁶", mustrainPar: "centidegrees 2θ", mustrainPerp: "centidegrees 2θ",
   tofSampleGauss: "×10⁻⁶", tofSampleLorentz: "×10⁻⁶", tofSampleSize: "µm",
 };
+
+/** The time-of-flight calibration T = Zero + difC·d + difA·d² + difB/d, T in µs and d in Å: each term's unit. */
+const TOF_CALIBRATION_UNIT: Readonly<Record<string, string>> = { difC: "µs/Å", difA: "µs/Å²", difB: "µs·Å" };
+
+/**
+ * The unit the report prints beside a row's value: by kind, except for the
+ * two kinds whose rows do not share one unit.
+ * - `tofCalibration`: the rows are difC, difA and difB (ids `tof_difC`,
+ *   `tof_difA`, `tof_difB`: core/workflow/structureRefinement.ts, read the
+ *   same way by visualization/axisUnits.ts `tofCalibrationOf`), in µs/Å,
+ *   µs/Å² and µs·Å (core/diffraction/instrument.ts). A row with any other id
+ *   gets no unit.
+ * - `zeroShift`: "µs" when `all`, the report's whole parameter list, holds a
+ *   `tofCalibration` row, and "° 2θ" otherwise. The unit is inferred from
+ *   those rows; the report is not told the data's unit. It is right where
+ *   the zero row is built by default: on a time-of-flight fit, which always
+ *   carries the calibration rows (structureRefinement.ts emits them whenever
+ *   its `tof` option is set, and the zero with them by default;
+ *   T = difC·d + difA·d² + difB/d + zero in workflow/powder.ts), and on a 2θ
+ *   pattern with a Caglioti profile. A zero on a pattern in d or Q, or on a
+ *   time-of-flight page with no calibration (view-only), still reads "° 2θ",
+ *   as it did before this function.
+ */
+export function parameterUnit(p: RefinementParameter, all: readonly RefinementParameter[]): string {
+  if (p.kind === "tofCalibration") return TOF_CALIBRATION_UNIT[/^tof_(difC|difA|difB)$/.exec(p.id)?.[1] ?? ""] ?? "";
+  if (p.kind === "zeroShift") return all.some((q) => q.kind === "tofCalibration") ? "µs" : "° 2θ";
+  return KIND_UNIT[p.kind] ?? "";
+}
 
 /** value(su) when the fit gave an esd; otherwise a kind-appropriate precision. */
 export function formatParameterValue(p: RefinementParameter, decimals?: number): string {
@@ -489,6 +646,15 @@ export const RING_NOTE = "Cg: the centroid of a planar ring (each atom within 0.
 /** What the hydrogen-bond lines say. */
 export const HBOND_NOTE = "D–H···A with H···A shorter than the two atoms' van der Waals radii and D–H···A above 110°, as SHELXL's HTAB finds them, D an N, O, F or S; a riding hydrogen's D–H is set by its constraint; [k_abc] marks the acceptor's image. No esds.";
 
+/** What a code beyond a CIF's says, where the bonds, the rings or the hydrogen bonds show one. */
+const FAR_IMAGE_NOTE = "[k+(a,b,c)] marks an image moved by more than four cells along an axis: operation k, then the lattice translation (a, b, c), with no 5 added.";
+
+/** The note on far images when a phase names one ("[1+(6,0,0)]"), else none. */
+export function farImageNotes(phases: readonly ReportPhase[]): string[] {
+  const shown = phases.flatMap((p) => [...(p.bonds ?? []).map((b) => `[${b.image ?? ""}]`), ...(p.rings?.contacts ?? []), ...(p.hydrogenBonds ?? [])]);
+  return shown.some((line) => /\[\d+\+\(/.test(line)) ? [FAR_IMAGE_NOTE] : [];
+}
+
 /** A molecular structure's bonds, one row per site: "S1A: S2A 2.0222(5) · C6A 1.7868(13)". */
 export function covalentBondRows(bonds: readonly ReportBond[]): { site: string; bonds: string }[] {
   const rows = new Map<string, string[]>();
@@ -499,6 +665,77 @@ export function covalentBondRows(bonds: readonly ReportBond[]): { site: string; 
 /** How the scan was run, under its table. */
 export function boxcarNote(b: ReportBoxcar): string {
   return `${b.rows.length} boxes of ${fixed(b.width, 2)} Å, each refining ${b.free.join(", ")} from the previous box's values. A value that drifts with r, or an Rw that rises at low r, is a local structure the average model lacks. No esds per box.`;
+}
+
+/** How ξ was read, under its line. */
+export function correlationLengthNote(x: ReportCorrelationLength): string {
+  const boxes = `|G_obs − G_calc| of this fit, integrated in ${x.boxes} boxes of ${fixed(x.width, 2)} Å every ${fixed(x.step, 2)} Å across ${fixed(x.range[0], 2)}–${fixed(x.range[1], 2)} Å`;
+  const tail = "The misfit of the average model falls with r as far as the local distortion is correlated; ξ is the misfit's 1/e decay length, not a refined region size, and not the same length as a threshold read off a refined parameter. The esds treat the box integrals as independent.";
+  if (x.qdamp) {
+    const plain = x.plain ? ` Without the envelope, y = a·exp(−r_b/ξ) + bk gives ξ = ${formatWithEsd(x.plain.xi, x.plain.esd, 2)} Å, the instrument's damping included.` : "";
+    return `${boxes}, then y = ⟨E(r)·(a·exp(−r/ξ) + c)⟩ + bk fitted to the box integrals (unweighted), with E(r) = exp(−(Q_damp·r)²/2) the instrument's envelope at the fit's Q_damp = ${x.qdamp} Å⁻¹ and ⟨·⟩ the mean over each box: c is the average model's own misfit, damped with the data, and bk the noise floor, which is not. ${tail}${plain}`;
+  }
+  return `${boxes}, then y = a·exp(−r_b/ξ) + bk fitted to the box integrals against the box centre r_b (unweighted). ${tail}`;
+}
+
+/** ξ in one line: "ξ = 27(4) Å · a = 0.87(5) Å⁻¹ · bk = 0.12(3) Å⁻¹" (IUCr esds), or why there is none. */
+export function correlationLengthLine(x: ReportCorrelationLength): string {
+  if (!x.fit) return `No correlation length: ${x.issue ?? "the misfit gave none."}`;
+  const f = x.fit;
+  const c = f.damped !== undefined ? ` · c = ${formatWithEsd(f.damped, f.esd.damped, 4)} Å⁻¹` : "";
+  return `ξ = ${formatWithEsd(f.xi, f.esd.xi, 2)} Å · a = ${formatWithEsd(f.amplitude, f.esd.amplitude, 4)} Å⁻¹${c} · bk = ${formatWithEsd(f.floor, f.esd.floor, 4)} Å⁻¹`;
+}
+
+/** A crossover length as the report reads it: "ξ = 10.1 Å (9.0–11.2)", or a lower bound. */
+function crossoverText(sym: string, c: ReportCrossover): string {
+  const v = (x: number): string => String(+x.toPrecision(3));
+  return c.unbounded || c.hi === null ? `${sym} ≥ ${v(c.lo)} Å` : `${sym} = ${v(c.length)} Å (${v(c.lo)}–${v(c.hi)})`;
+}
+
+/** The two-phase ξ in one line, or why there is none. */
+export function twoPhaseXiLine(x: ReportTwoPhaseXi): string {
+  if (!x.exp || !x.sphere) return `No correlation length: ${x.issue ?? "the two-phase fit gave none."}`;
+  const gate = x.gate !== null ? ` · the local model explains ${Math.round(100 * x.gate)} % of the misfit in its box` : "";
+  return `${crossoverText("ξ", x.exp)} for exp(−r/ξ) · ${crossoverText("d", x.sphere)} for spherical regions · a = ${String(+x.exp.amplitude.toPrecision(3))}${gate}`;
+}
+
+/** One form of the joint fit as the report reads it: "ξ = 9.42 Å (9.23–9.62; 95 % 9.04–9.80)". */
+function jointCrossoverText(sym: string, c: ReportJointCrossover): string {
+  const v = (x: number): string => String(+x.toPrecision(3));
+  const ok = (x: number | null): x is number => x !== null && Number.isFinite(x);
+  // An undetermined length has no interval, whatever ends a stored result carries.
+  const iv = c.determined && ok(c.lo) && ok(c.hi) ? ` (${v(c.lo)}–${v(c.hi)}${ok(c.lo95) && ok(c.hi95) ? `; 95 % ${v(c.lo95)}–${v(c.hi95)}` : ""})` : "";
+  const undetermined = c.determined ? "" : " (not determined)";
+  return `${sym} = ${v(c.length)} Å${undetermined}${iv}${c.status !== "converged" ? ` (${c.status === "maxIterations" ? "stopped at its iteration limit" : c.status})` : ""}`;
+}
+
+/** The joint two-phase fit in one line, or null without one. */
+export function twoPhaseJointLine(x: ReportTwoPhaseXi): string | null {
+  const j = x.joint;
+  if (!j || (!j.exp && !j.sphere)) return null;
+  const parts = [
+    ...(j.exp ? [`${jointCrossoverText("ξ", j.exp)} for exp(−r/ξ)`] : []),
+    ...(j.sphere ? [`${jointCrossoverText("d", j.sphere)} for spherical regions`] : []),
+    ...(j.exp ? [`a = ${String(+j.exp.amplitude.toPrecision(3))}`, ...(Number.isFinite(j.exp.rw) ? [`Rw ${(100 * j.exp.rw).toFixed(2)} %`] : [])] : []),
+    `local rows ${j.localRows === "free" ? "refined" : "held"}`,
+  ];
+  return `Joint: ${parts.join(" · ")}`;
+}
+
+/** How the joint fit was made, under its line. */
+export function twoPhaseJointNote(): string {
+  return "The joint fit refines the average model's free rows together with the length and a, from the two-step values: G = G_avg(p) + a·γ(r)·(G_loc − G_avg(p)). Its interval is ±esd (the curvature's, × √(N/N_ind)), with ±1.96 esd for 95 %. The refined values stay with the fit; the model's rows are not changed.";
+}
+
+/** How the two-phase ξ was read, under its line. */
+export function twoPhaseXiNote(x: ReportTwoPhaseXi): string {
+  const box = x.local ? ` ${fixed(x.local[0], 2)}–${fixed(x.local[1], 2)} Å` : "";
+  const local = x.localStructure !== undefined
+    ? x.localStructureFitted === false
+      ? `the local structure ${x.localStructure} as loaded, its rows not refined against these data`
+      : `the local structure ${x.localStructure}, refined over the${box} box`
+    : x.local ? `the structural values refined in the ${fixed(x.local[0], 2)}–${fixed(x.local[1], 2)} Å boxcar box` : "one boxcar box's structural values";
+  return `G(r) across ${fixed(x.range[0], 2)}–${fixed(x.range[1], 2)} Å fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)]: G_avg the average model's fit, G_loc ${local}, with the fit's scale, instrument and correlated-motion terms. γ(r), the chance that two atoms r apart share a locally ordered region, is exp(−r/ξ) or the overlap of spherical regions of diameter d: ξ is γ's 1/e length and d the regions' diameter (a sphere of d = 8ξ/3 has the same ∫γ dr), and neither is a threshold read off a refined parameter. The crossover model is MATERIA's own construction; the closest published precedent we found fits a spherical-domain form factor to refined bond lengths (Qiu et al., PRL 94, 177203 (2005)). ${x.intervalNote}`.trim();
 }
 
 /** How the convergence of a posterior run reads. */
@@ -762,6 +999,7 @@ function structureHtml(input: ReportInput): string {
     ...(covalent ? [COVALENT_BONDS_NOTE] : []),
     ...(molecule?.rings?.contacts.length ? [RING_NOTE] : []),
     ...(molecule?.hydrogenBonds?.length ? [HBOND_NOTE] : []),
+    ...farImageNotes(input.phases),
   ];
   return `${built.map((b) => b.html).join("\n")}
 <p class="note">${notes.filter(Boolean).map(esc).join(" ")}</p>`;
@@ -828,7 +1066,7 @@ function indicesHtml(indices: readonly ReportIndex[]): string {
 }
 
 function otherValuesHtml(params: readonly RefinementParameter[], technique: ReportTechnique): string {
-  const rows = summaryParameters(params, technique).map((p) => shownParameter(p, technique)).map(({ parameter: p, value }) => [esc(p.label), value, `<span class="muted">${esc(KIND_UNIT[p.kind] ?? "")}</span>`]);
+  const rows = summaryParameters(params, technique).map((p) => shownParameter(p, technique)).map(({ parameter: p, value }) => [esc(p.label), value, `<span class="muted">${esc(parameterUnit(p, params))}</span>`]);
   if (rows.length === 0) return "";
   const per = rows.length > 10 ? Math.ceil(rows.length / 2) : rows.length;
   const chunks: (typeof rows)[] = [];
@@ -843,6 +1081,20 @@ function modesHtml(m: ReportModes): string {
   return `<h3 id="modes">Distortion modes vs ${esc(m.against)}</h3>
 ${table([{ head: "Mode", cls: "lbl" }, { head: "A (Å)", num: true }, { head: "A<sub>s</sub> (Å)", num: true }, { head: "A<sub>p</sub> (Å)", num: true }], rows)}
 <p class="note">${esc(modesNote(m))}</p>`;
+}
+
+function correlationLengthHtml(x: ReportCorrelationLength): string {
+  return `<h3 id="xi">Correlation length of the local misfit</h3>
+<p>${esc(correlationLengthLine(x))}</p>
+<p class="note">${esc(correlationLengthNote(x))}${x.warnings.length ? ` ${esc(x.warnings.join(" "))}` : ""}</p>`;
+}
+
+function twoPhaseXiHtml(x: ReportTwoPhaseXi): string {
+  const joint = twoPhaseJointLine(x);
+  const jointWarnings = x.joint?.warnings.length ? ` ${esc(x.joint.warnings.join(" "))}` : "";
+  return `<h3 id="xi">Correlation length of the local structure</h3>
+<p>${joint ? "Two-step: " : ""}${esc(twoPhaseXiLine(x))}</p>
+${joint ? `<p>${esc(joint)}</p>\n` : ""}${x.forms ? `<p class="note">${esc(x.forms.note)}</p>\n` : ""}<p class="note">${esc(twoPhaseXiNote(x))}${x.warnings.length ? ` ${esc(x.warnings.join(" "))}` : ""}${joint ? ` ${esc(twoPhaseJointNote())}${jointWarnings}` : ""}</p>`;
 }
 
 function boxcarHtml(b: ReportBoxcar): string {
@@ -980,7 +1232,7 @@ function parametersHtml(params: readonly RefinementParameter[], technique: Repor
     return `<h4>${esc(title)} <span class="meta">${rows.length} parameter${rows.length === 1 ? "" : "s"}, ${free} refined</span></h4>
 <div class="scroll">${table(
       [{ head: "Parameter", cls: "lbl" }, { head: "Value", num: true }, { head: "Unit" }, { head: "Status" }],
-      rows.map((p) => shownParameter(p, technique)).map(({ parameter: p, value }) => [esc(p.label), value, `<span class="muted">${esc(KIND_UNIT[p.kind] ?? "")}</span>`, `<span class="muted">${esc(parameterStatus(p))}</span>`]),
+      rows.map((p) => shownParameter(p, technique)).map(({ parameter: p, value }) => [esc(p.label), value, `<span class="muted">${esc(parameterUnit(p, params))}</span>`, `<span class="muted">${esc(parameterStatus(p))}</span>`]),
     )}</div>`;
   };
   const blocks: string[] = [];
@@ -1186,6 +1438,8 @@ export function reportHtml(input: ReportInput): string {
     otherValuesHtml(input.parameters, input.technique),
     input.modes ? modesHtml(input.modes) : "",
     input.boxcar ? boxcarHtml(input.boxcar) : "",
+    input.correlationLength ? correlationLengthHtml(input.correlationLength) : "",
+    input.twoPhaseXi ? twoPhaseXiHtml(input.twoPhaseXi) : "",
   ].filter(Boolean).join("\n");
   const free = input.parameters.filter((p) => !p.fixed && !p.expression).length;
   const appendix = [

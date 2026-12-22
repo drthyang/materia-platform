@@ -25,6 +25,7 @@
 
 import type { RefinementParameter } from "@/core/refinement/types";
 import type { RefinementProblem } from "@/core/refinement/engine";
+import { refines } from "@/core/refinement/constraints";
 import {
   logLikelihood,
   logPrior,
@@ -155,7 +156,8 @@ function buildTarget(
   gradChi2: GradChi2,
   options: NutsOptions,
 ): Target {
-  const freeParams = problem.parameters.filter((p) => !p.fixed);
+  // A tied row is not sampled, whatever its `fixed` flag (constraints.ts `refines`).
+  const freeParams = problem.parameters.filter(refines);
   if (freeParams.length === 0) throw new Error("sampleNuts: no free parameters to sample");
   const freeIds = freeParams.map((p) => p.id);
   const transforms = planTransforms(freeParams);

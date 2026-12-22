@@ -225,6 +225,84 @@ Practical rules:
   those are the boxes furthest from their pass's starting point.
 - Cost is not flat in r: pair enumeration reaches the box's UPPER edge, so a
   5 Å box at r = 45 Å still enumerates every pair out to ~51 Å.
+- Correlation length by a two-phase crossover fit (MATERIA's default): with
+  G_avg the average model's G(r) and G_loc the local model's (one boxcar box's
+  structural values, the scale, Q_damp, Q_broad and correlated motion the
+  average's), fit G(r) ≈ c·[G_avg + a·γ(r)·(G_loc − G_avg)], γ(r) the chance
+  that two atoms r apart share a locally ordered region: exp(−r/ξ) (boundaries
+  placed at random) or the spherical-domain overlap
+  1 − 3r/2d + r³/2d³ (PDFgui's particle envelope). ξ is γ's 1/e length and d
+  the regions' diameter (a sphere of d = 8ξ/3 has the same ∫γ dr); neither is
+  the threshold length many PDF papers quote (the r where a refined distortion
+  reaches zero within its error). The complementary crossover model is
+  MATERIA's own construction; the closest published precedent we found fits a
+  spherical-domain form factor to refined bond lengths (Qiu et al., PRL 94,
+  177203 (2005)). The domain picture: pairs
+  inside one region see the local structure, pairs across regions the average
+  with its larger ADPs. D = G_loc − G_avg carries the Q_damp envelope, the peak
+  broadening and the distortion's own growth with r (a strain splits peaks in
+  proportion to r), so none of them leaks into ξ — a generic envelope does
+  not do this: for the CoFeSn Cmmm distortion ⟨|D|⟩/⟨E_inst⟩ rises 2× from
+  5 to 45 Å, and a Q_damp-only normalization overestimates ξ (25 → 87 Å on
+  synthetic data). For a fixed length the model is linear in (c, c·a), so the
+  length comes from a 1-D profile; its interval (Δχ² = 1 on N_ind = span·Qmax/π
+  points, the crossing found on the profile) treats the residual, misfit
+  included, as noise; it does not carry the models' bias. On
+  atomistic G(r) of known ξ it held the truth as often as it should when both
+  models were right, but an average model refined without the local term
+  pulled ξ to 0.3–0.6 of the truth, well outside it (docs/reports/
+  2026-12-11-xi-benchmark.md). The local box, the form and Q_damp move ξ too.
+  The gate f = (Σ ΔG·D)²/(ΣD²·ΣΔG²) in the local box says how much of the
+  average model's misfit the local model explains; a crossover falling inside
+  that box keeps f below 1 even for a perfect model. A local model refined
+  over a window where the distortion fades gives a > 1: read ξ from the shape.
+  If a distortion enters G(r) at second order (a symmetric split below the
+  resolution), a box-refined amplitude should fall as √γ (decay length 2ξ) —
+  a derivation, not yet tested.
+  CoFeSn 100 K x-ray, local Cmmm refit at 2.4–10 Å on the same data: ξ ≈ 10 Å
+  (two-step) to 14 Å (average model refined jointly), d ≈ 39–49 Å; the gate
+  is 0.28.
+- Correlation length from the misfit (no refinement per box): fit the AVERAGE
+  model over the whole window, integrate |G_obs − G_calc| in each box, and fit
+  y(r_b) = a·exp(−r_b/ξ) + bk to the box integrals against the box centre r_b.
+  The average model misfits where the local structure departs from it, so the
+  integral falls with r to a floor bk (noise, the model's own limits); ξ is
+  how far the departure is correlated. A box only rescales an exponential
+  (∫ over a box of e^(−r/ξ) is e^(−r_b/ξ)·2ξ·sinh(w/2ξ)), so the box width does
+  not bias ξ. Read ξ only when the misfit levels off well inside the range
+  (ξ under about a third of the box centres' span) and ξ spans several steps.
+  Overlapping boxes share points, so the unweighted fit's esd understates the
+  uncertainty. Part of the decay is not structural: the Q_damp envelope
+  E(r) = exp(−(Q_damp·r)²/2) and the peak broadening damp the whole signal
+  with r, the misfit with it. The envelope belongs inside the fitted model,
+  y(r_b) = ⟨E(r)·(a·exp(−r/ξ) + c)⟩_box + bk: a·exp(−r/ξ) the local
+  departure, c the average model's own misfit (both carry E, as the data and
+  the model do), bk the noise floor (E does not damp noise). Dividing ΔG by E
+  instead multiplies the noise by 1/E, which reaches ~10³ by r = 3.7/Q_damp.
+  A misfit that is a fixed share of the damped signal then gives a = 0, no
+  ξ, where the plain a·exp(−r_b/ξ) + bk reads E's fall as a ξ (its value
+  depends on Q_damp and the range; MATERIA reports it for the boxes at
+  hand). Q_damp must be the instrument's, from a
+  standard and held: refined against the sample it can take up the very
+  decay ξ measures. MATERIA fits the envelope with the fit's Q_damp, and
+  reports the plain ξ and the envelope's own ξ on the same boxes beside it.
+  The peak broadening (Qbroad, δ1, δ2) is not in E, so ξ is still the decay
+  length of the misfit, best compared between fits of the same data on the
+  same instrument. Check it against the signal's own decay: the same fit
+  (with the same envelope) to each box's ∫|G_obs| dr gives ξ_signal, and a
+  misfit ξ not clearly shorter (by two combined esds) may be the fading
+  signal, not a local structure. MATERIA warns then. On the CoFeSn 100 K
+  fit the signal falls over 25 Å and the misfit over 26–27 Å; the misfit
+  relative to the signal (a per-box Rw) does not fall with r there.
+  Error bars on a box integral: the data's σ(G) summed over the box's N
+  points, enlarged √(N/N_ind) for correlation (N_ind = width·Qmax/π, the
+  Nyquist count): σ_box = Δr·√(Σσ²)·√(N/N_ind). It treats the box as N_ind
+  independent blocks over which ΔG keeps its sign. It is the data's noise
+  only — the model's misfit, which is what decays, has no σ of its own — so it
+  says which boxes the noise could move, not how far to trust ξ. A dG column
+  without Qmax gives bars that count every point as independent: too small.
+  MATERIA: the Boxcar view's Correlation length, the Agent's
+  correlation_length, MCP estimate_correlation_length.
 ```
 
 ## 7. References

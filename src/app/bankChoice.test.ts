@@ -28,7 +28,8 @@ describe("a multi-bank GSAS histogram: the Data card's banks", () => {
     expect(SIX_BANK_GSA).toMatch(/\r\n/);
     expect(SIX_BANK_GSA).toMatch(/[^\r]\n/);
     expect(hist.banks.map((b) => b.bankNumber)).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(hist.banks.map((b) => b.points.length)).toEqual([40, 50, 60, 70, 80, 90]);
+    // N rows read as bin edges (parsers/tofBins.ts): N − 1 bins each.
+    expect(hist.banks.map((b) => b.points.length)).toEqual([39, 49, 59, 69, 79, 89]);
     expect(hist.banks.map((b) => b.meta?.difC)).toEqual([1215.5, 3310.5, 6100.5, 7755.5, 10240.5, 640.5]);
     expect(hist.banks[0]!.meta).toEqual({ flightPath: 30.1, twoTheta: 20, difC: 1215.5 });
     expect(hist.banks[5]!.meta).toEqual({ flightPath: 30.6, twoTheta: 10, difC: 640.5 });
@@ -37,14 +38,16 @@ describe("a multi-bank GSAS histogram: the Data card's banks", () => {
   it("a file without the comment lines has no metadata and reads as before", () => {
     const hist = parseGsasHistogram(multiBankGsa([{ bank: 2, difC: null }, { bank: 3, difC: null }]));
     expect(hist.banks.map((b) => b.meta)).toEqual([undefined, undefined]);
-    expect(hist.banks.map((b) => b.points.length)).toEqual([40, 50]);
+    expect(hist.banks.map((b) => b.points.length)).toEqual([39, 49]);
   }, T);
 
   it("offers the banks with points and range, and opens on bank 1", () => {
     const banks = dataBanksOf(SIX_BANK_GSA)!;
     const options = dataBankOptions(banks)!;
     expect(options.map((o) => o.bank)).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(options[2]!.label).toBe("Bank 3 · 60 points · TOF 800–1012 µs");
+    expect(options[2]!.label).toBe("Bank 3 · 59 points · TOF 802–1010 µs");
+    // A page that read the file as written before 2026-11-30 (an older project) counts the bank as it did.
+    expect(dataBankOptions(dataBanksOf(SIX_BANK_GSA, "asWritten"))![2]!.label).toBe("Bank 3 · 60 points · TOF 800–1012 µs");
     expect(defaultDataBank(banks).bankNumber).toBe(1);
     // No bank 1: the file's first bank.
     expect(defaultDataBank(dataBanksOf(multiBankGsa([{ bank: 4, difC: null }, { bank: 2, difC: null }]))!).bankNumber).toBe(4);
@@ -61,8 +64,8 @@ describe("a multi-bank GSAS histogram: the Data card's banks", () => {
 
   it("the reader takes the bank asked for", () => {
     const p3 = parseGsasHistogramPattern(SIX_BANK_GSA, "d", "d.gsa", { bank: 3 });
-    expect(p3.points).toHaveLength(60);
-    expect(parseGsasHistogramPattern(SIX_BANK_GSA, "d", "d.gsa").points).toHaveLength(40);
+    expect(p3.points).toHaveLength(59);
+    expect(parseGsasHistogramPattern(SIX_BANK_GSA, "d", "d.gsa").points).toHaveLength(39);
   }, T);
 });
 
@@ -226,10 +229,11 @@ describe("the bank is kept with the file: page, History snapshot, project", () =
     expect(currentInstrumentBank(instrumentFileOf(back.session.rawInstrument!.text), back.session.rawInstrument, back.instrument)!.bank).toBe(3);
     // The same workspace as an older build wrote it: no bank on either file.
     const { bank: _b1, ...oldInstrument } = json.rawInstrument!;
-    const { bank: _b2, ...oldData } = json.rawData!;
+    const { bank: _b2, tofAbscissae: _r, ...oldData } = json.rawData!;
     const old = sessionFromPowderWorkspace({ ...json, rawInstrument: oldInstrument, rawData: oldData }, [structure]);
     expect(old.session.rawInstrument).toEqual({ name: "i.instprm", text: FIVE_BANK_INSTPRM });
-    expect(old.session.rawData).toEqual({ name: "d.gsa", text: SIX_BANK_GSA });
+    // Without the reading of its TOF abscissae either: the reading before 2026-11-30 (parsers/tofBins.ts).
+    expect(old.session.rawData).toEqual({ name: "d.gsa", text: SIX_BANK_GSA, tofAbscissae: "asWritten" });
     expect(old.session.powderParams).toEqual(back.session.powderParams);
   }, T);
 

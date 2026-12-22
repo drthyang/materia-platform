@@ -72,6 +72,7 @@ export function pageFitDiagnosis(s: JudgedPage): PageDiagnosis | null {
     reflections,
     phases: s.refinedPhases,
     twoTheta: s.pattern.xUnit === "twoTheta",
+    ...(s.parameters.some((p) => p.kind === "asymSL") ? { asymmetryOn: true } : {}),
     xOf: (d) => convertAxisValue(d, "dSpacing", s.pattern.xUnit, s.axis),
     ...(widthsFree ? { widthsFree: { lorentzian: present.includes("profileX") } } : {}),
     background: { type: s.settings.backgroundType, terms: s.settings.backgroundTerms },

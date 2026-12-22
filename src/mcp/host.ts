@@ -330,18 +330,20 @@ function inside(root: string, file: string): boolean {
   return rel !== "" && rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
 }
 
-/** Apply `free`: matching parameters refine, all others are held fixed. */
-function withFree(args: Record<string, unknown>): Record<string, unknown> {
+/** Apply `free`: matching parameters refine, all others are held fixed. A tied
+ *  row (one with an `expression`) stays held even when a glob catches it: its
+ *  value follows its tie, so it never refines. */
+export function withFree(args: Record<string, unknown>): Record<string, unknown> {
   const { free, ...rest } = args;
   if (free === undefined) return rest;
   if (!Array.isArray(rest.parameters)) throw new Error("`free` needs `parameters`");
-  const params = rest.parameters as { id: string }[];
+  const params = rest.parameters as { id: string; expression?: unknown }[];
   const patterns = (free as string[]).map((f) => ({ f, re: glob(f) }));
   const unmatched = patterns.filter(({ re }) => !params.some((p) => re.test(p.id))).map(({ f }) => `"${f}"`);
   if (unmatched.length) {
     throw new Error(`free: nothing matches ${unmatched.join(", ")}. Parameter ids: ${params.map((p) => p.id).join(", ")}`);
   }
-  return { ...rest, parameters: params.map((p) => ({ ...p, fixed: !patterns.some(({ re }) => re.test(p.id)) })) };
+  return { ...rest, parameters: params.map((p) => ({ ...p, fixed: !!p.expression || !patterns.some(({ re }) => re.test(p.id)) })) };
 }
 
 function glob(pattern: string): RegExp {

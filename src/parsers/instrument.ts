@@ -5,10 +5,29 @@
  * resolution format. Recognizes the TOF calibration (difC/difA/difB/Zero) and
  * constant-wavelength (Lam/wavelength + Caglioti U,V,W). Keys the app has no
  * use for are kept as text on the bank (`texts`), not dropped.
+ *
+ * Every number these readers take is a plain, finite one, read whole at its own
+ * place, by the classic GSAS reader's rule (prmTokenFault): anything else is
+ * refused and named with its reason, never cut short (`2D+4` is not 2),
+ * replaced, or dropped with the values after it moved up. What that costs:
+ *  - a value the calculation places the peaks or sets the intensities with
+ *    (difC, difA, difB, Zero; the wavelengths and their ratio, the
+ *    polarization): the bank is not read (`InstrumentFile.unread`), and a file
+ *    with no readable bank is refused;
+ *  - a profile term: no profile is assembled from the rest, the bank is its
+ *    calibration alone (`gsasProfileNotRead`);
+ *  - any other value taken: left out and named (`gsasNotRead`).
  */
 
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
-import { recognizeInstrument, facilityLabel } from "@/parsers/instrumentRegistry";
+import { recognizeInstrument, facilityLabel } from "@/core/diffraction/instrumentRegistry";
+import { kAlpha2Of, looksLikeFullProfIrf, looksLikeGsasPrm, prmPositiveValue, prmScaled, prmTokens, prmValue, readGsasPrmFile } from "@/core/diffraction/gsasPrm";
+import { noBankRead, NotRead, readInstprmFile, type BankFault, type Read } from "@/core/diffraction/gsasInstprm";
+import type { InstrumentBank, InstrumentFile, UnreadInstrumentBank } from "@/core/diffraction/instrumentFile";
+
+// The classic GSAS `.prm` and GSAS-II `.instprm` readers and the file's types are in core (the export bundle reads the file again); importers take them from here as before.
+export { isGsasPrm, gsasPrmTermsTaken, GSAS2_FUNCTION_2_WARNING, GSAS_PRM_INSTRUMENT_NAMES } from "@/core/diffraction/gsasPrm";
+export type { InstrumentBank, InstrumentFile, InstrumentFileExtras, UnreadInstrumentBank } from "@/core/diffraction/instrumentFile";
 
 /**
  * This app's internal Caglioti U,V,W are **FWHM² coefficients** in centidegrees²
@@ -25,26 +44,62 @@ import { recognizeInstrument, facilityLabel } from "@/parsers/instrumentRegistry
  *    of the real ~6–10 m°, collapsing the scale so the calc never matched).
  */
 const FP_UVW_DEG2_TO_CENTIDEG2 = 1e4;
-const GSAS_SIG2_TO_FWHM2 = 8 * Math.log(2); // σ² → FWHM² (≈ 5.545)
+// GSAS_SIG2_TO_FWHM2 (σ² → FWHM², ≈ 5.545) is with the GSAS readers, core/diffraction/gsasPrm.ts.
 
-/** True for a FullProf `.irf` resolution file (keyword-led lines, not key:value). */
-function looksLikeFullProfIrf(text: string): boolean {
-  return /^\s*(JOBT|PROF|WAVE|THRG|GEOM|TOFRG|D2TOF|ZD2TOF|D2TOT|ZD2TOT|NPROF)\b/im.test(text);
+/** The blank-separated values of a FullProf line, up to a comment on it (`!` or `#`). */
+const irfTokens = (s: string): string[] => prmTokens(s.split(/[!#]/)[0]);
+
+/** The values after a keyword at the start of one of these lines, or null when no line has it. */
+function irfLine(lines: readonly string[], key: string, flags = ""): string[] | null {
+  const at = new RegExp(`^${key}(?:\\s+(.*))?$`, flags);
+  for (const l of lines) {
+    const m = l.trim().match(at);
+    if (m) return irfTokens(m[1] ?? "");
+  }
+  return null;
 }
 
-/** Numeric tokens of a line, or [] if it is a comment / keyword-led line. */
-function numericLine(line: string): number[] {
-  const t = line.trim();
-  if (t === "" || t.startsWith("!") || /^[A-Za-z]/.test(t)) return [];
-  const nums = t.split(/\s+/).map(Number);
-  return nums.every(Number.isFinite) ? nums : [];
-}
+/** One value of a FullProf line, by the line's keyword and the value's name. */
+const irfValue = (record: string, name: string, token: string | undefined): Read => (token === undefined ? { fault: `${record}${name ? ` ${name}` : ""} has no value` } : prmValue(record, name, token));
 
-/** Value(s) after a FullProf keyword line, e.g. `WAVE 2.524 2.524 1.0`. */
-function irfKeyword(text: string, key: string): number[] | null {
-  const m = text.match(new RegExp(`^\\s*${key}\\s+(.+)$`, "im"));
-  if (!m) return null;
-  return m[1]!.trim().split(/\s+/).map(Number).filter(Number.isFinite);
+/** The keywords that open a line of a FullProf `.irf`, in any case. */
+const IRF_KEYWORD = /^(?:JOBT|PROF|WAVE|GEOM|THRG|CTHM|ASYM|ZER|NPROF|TWOTH|TOFRG|SIGMA|GAMMA|ALFBE|Z?D2TO[FT]|LIST\w*|END)\b/i;
+/** A word written as a number, right or wrong: digits with a sign, a point, a comma, an exponent, or FullProf's `*****` for one that did not fit. */
+const NUMBER_LIKE = /^(?:[-+]?[\d.,]*\d[\d.,]*(?:[eEdD][-+]?\d+)?|\*+|[-+]?(?:nan|inf(?:inity)?))$/i;
+
+/**
+ * The U V W line of a constant-wavelength `.irf`, why none is taken, or null
+ * when the file has nothing like one. The line has no keyword (`U V W X Y Z`,
+ * one line for each wavelength), so nothing in the file says for certain which
+ * it is. Taken is the first line of three or more numbers alone. Comments are
+ * not read: FullProf ignores them.
+ *
+ * It is not taken when another line may be the one as well, because then the
+ * numbers may be another line's (the second wavelength's, a date's):
+ *  - above it, a line with a value that cannot be read, mostly numbers and as
+ *    long as this one (FullProf's six are enough);
+ *  - where it has fewer than FullProf's six values, a line below it of numbers
+ *    alone or as long as six, or its place: the file's first line is its title.
+ */
+function irfWidthLine(lines: readonly string[]): { readonly row: readonly string[] } | { readonly fault: string } | null {
+  const used = lines.map((l) => l.trim()).filter((l) => l !== "" && !/^[!#]/.test(l));
+  const wordsOf = (l: string): string[] => l.split(/\s+/);
+  /** A line that may be the one, whatever it holds: no keyword, not the title, `n` words or more, most of them written as numbers. */
+  const maybe = (n: number) => (l: string, i: number): boolean => {
+    const words = wordsOf(l);
+    return i > 0 && words.length >= n && !IRF_KEYWORD.test(l) && 2 * words.filter((w) => NUMBER_LIKE.test(w)).length > words.length;
+  };
+  const numbers = (l: string): boolean => !/^[A-Za-z]/.test(l) && wordsOf(l).length >= 3 && wordsOf(l).every((w) => Number.isFinite(Number(w)));
+  const at = used.findIndex(numbers);
+  if (at < 0) {
+    const near = used.find(maybe(6)) ?? used.find(maybe(2));
+    return near === undefined ? null : { fault: `no line gives U, V and W in plain numbers alone (the nearest is "${near}")` };
+  }
+  const row = wordsOf(used[at]!);
+  const other = used.slice(0, at).find(maybe(Math.min(row.length, 6))) ?? (row.length < 6 ? used.find((l, i) => i > at && (numbers(l) || maybe(6)(l, i))) : undefined);
+  if (other !== undefined) return { fault: `U, V and W are not taken, because either of two lines may give them: "${used[at]!}" or "${other}"` };
+  if (at === 0 && row.length < 6) return { fault: `U, V and W are not taken from "${used[0]!}", the file's first line, which is its title in FullProf's format` };
+  return { row };
 }
 
 /**
@@ -105,6 +160,8 @@ function irfColumnName(word: string): IrfColumn | null {
   return null;
 }
 
+const IRF_COLUMN: Readonly<Record<IrfColumn, string>> = { dtt1: "Dtt1", dtt2: "Dtt2", dtt1overd: "Dtt_1overD", zero: "Zero", xcross: "x-cross", width: "Width" };
+
 const IRF_ORDER: Readonly<Record<string, Readonly<Record<number, readonly IrfColumn[]>>>> = {
   D2TOF: { 1: ["dtt1"], 2: ["dtt1", "dtt2"], 3: ["dtt1", "dtt2", "zero"], 4: ["dtt1", "dtt2", "dtt1overd", "zero"] },
   ZD2TOF: { 2: ["zero", "dtt1"], 3: ["zero", "dtt1", "dtt2"], 4: ["zero", "dtt1", "dtt2", "dtt1overd"] },
@@ -112,37 +169,59 @@ const IRF_ORDER: Readonly<Record<string, Readonly<Record<number, readonly IrfCol
   ZD2TOT: { 3: ["zero", "dtt1", "dtt2"], 5: ["zero", "dtt1", "dtt2", "xcross", "width"] },
 };
 
-/** The lines of one bank of an `.irf` (FullProf separates banks with END). */
-function irfCalibration(lines: readonly string[], nprof: number | undefined): IrfCalibration | null {
-  const found = new Map<string, { values: number[]; columns: readonly IrfColumn[]; byComment: boolean }>();
+/** One calibration line of a bank: its values by column, or why it gives none. */
+type IrfFound = { readonly values: readonly number[]; readonly columns: readonly IrfColumn[]; readonly byComment: boolean } | { readonly fault: string };
+
+/** The calibration line at `i`, whose keyword is `key`: each value at its own column. */
+function irfCalibrationLine(lines: readonly string[], i: number, key: string, text: string): IrfFound {
+  const tokens = irfTokens(text);
+  if (tokens.length === 0) return { fault: `${key} has no value` };
+  // The comment line directly above, when it names every column.
+  const above = i > 0 ? lines[i - 1]!.trim() : "";
+  const named = /^[!#]/.test(above) ? above.replace(/^[!#]+/, "").trim().split(/\s+/).map(irfColumnName) : [];
+  const byComment = named.length === tokens.length && named.every((n) => n !== null) && new Set(named).size === named.length && named.includes("dtt1");
+  const columns = byComment ? (named as IrfColumn[]) : IRF_ORDER[key]?.[tokens.length];
+  const read = tokens.map((t, c) => {
+    const name = columns ? IRF_COLUMN[columns[c]!] : "";
+    return columns?.[c] === "dtt1" ? prmPositiveValue(key, name, t) : prmValue(key, name, t);
+  });
+  for (const v of read) if ("fault" in v) return v;
+  if (!columns) return { fault: `a ${key} line with ${tokens.length} value${tokens.length === 1 ? "" : "s"} is not a form FullProf documents, and no comment line above it names the columns` };
+  return { values: read.map((v) => (v as { value: number }).value), columns, byComment };
+}
+
+/**
+ * The calibration of one bank of an `.irf` (FullProf separates banks with END),
+ * why it cannot be read, or null when the lines have no calibration line. A
+ * line the bank does not use (NPROF 10's thermal branch beside the epithermal
+ * line) costs nothing: what cannot be read of it is noted.
+ */
+function irfCalibration(lines: readonly string[], nprof: Read | undefined, notRead: NotRead): IrfCalibration | BankFault | null {
+  const found = new Map<string, IrfFound>();
   for (let i = 0; i < lines.length; i++) {
-    const m = lines[i]!.trim().match(/^(Z?D2TO[FT])\s+(.+)$/);
-    if (!m || found.has(m[1]!)) continue;
-    const values = m[2]!.trim().split(/\s+/).map(Number).filter(Number.isFinite);
-    if (values.length === 0) continue;
-    // The comment line directly above, when it names every column.
-    const above = i > 0 ? lines[i - 1]!.trim() : "";
-    const named = /^[!#]/.test(above) ? above.replace(/^[!#]+/, "").trim().split(/\s+/).map(irfColumnName) : [];
-    const byComment = named.length === values.length && named.every((n) => n !== null) && new Set(named).size === named.length && named.includes("dtt1");
-    const columns = byComment ? (named as IrfColumn[]) : IRF_ORDER[m[1]!]?.[values.length];
-    if (!columns) throw new Error(`FullProf .irf: a ${m[1]} line with ${values.length} value${values.length === 1 ? "" : "s"} is not a form FullProf documents, and no comment line above it names the columns`);
-    found.set(m[1]!, { values, columns, byComment });
+    const m = lines[i]!.trim().match(/^(Z?D2TO[FT])(?:\s+(.*))?$/);
+    if (m && !found.has(m[1]!)) found.set(m[1]!, irfCalibrationLine(lines, i, m[1]!, m[2] ?? ""));
   }
-  const pick = (key: string): { keyword: string; values: number[]; columns: readonly IrfColumn[]; byComment: boolean } | null => (found.has(key) ? { keyword: key, ...found.get(key)! } : null);
-  const epithermal = pick("ZD2TOF") ?? pick("D2TOF");
-  const thermal = pick("ZD2TOT") ?? pick("D2TOT");
-  const line = epithermal ?? thermal;
-  if (!line) return null;
+  const pick = (...keys: string[]): string | undefined => keys.find((k) => found.has(k));
+  const epithermal = pick("ZD2TOF", "D2TOF");
+  const thermal = pick("ZD2TOT", "D2TOT");
+  const keyword = epithermal ?? thermal;
+  if (keyword === undefined) return null;
+  const line = found.get(keyword)!;
+  if ("fault" in line) return { record: keyword, reason: line.fault };
+  for (const [key, other] of found) if (key !== keyword && "fault" in other) notRead.other.push(other.fault);
   const value = (name: IrfColumn): number | undefined => {
     const at = line.columns.indexOf(name);
     return at >= 0 ? line.values[at] : undefined;
   };
   const crossover = line.columns.includes("xcross") || line.columns.includes("width");
-  if (!epithermal && (nprof === 10 || crossover)) {
-    throw new Error(`FullProf .irf: only the thermal line ${line.keyword} of NPROF 10 (TOF = Zerot + Dtt1t·d − Dtt2t/d with a crossover to the epithermal line) is given; this relation is not available here`);
+  // A thermal line alone is read as NPROF 9's only when the file does not say NPROF 10.
+  if (!epithermal && nprof && "fault" in nprof) return { record: "NPROF", reason: nprof.fault };
+  if (!epithermal && ((nprof && "value" in nprof && nprof.value === 10) || crossover)) {
+    return { record: keyword, reason: `only the thermal line ${keyword} of NPROF 10 (TOF = Zerot + Dtt1t·d − Dtt2t/d with a crossover to the epithermal line) is given; this relation is not available here` };
   }
-  const order = line.columns.map((c) => ({ dtt1: "Dtt1", dtt2: "Dtt2", dtt1overd: "Dtt_1overD", zero: "Zero", xcross: "x-cross", width: "Width" })[c]).join(", ");
-  const reading = `${line.keyword} read as ${order} (${line.byComment ? "the order its comment line names" : `FullProf's order for ${line.values.length} value${line.values.length === 1 ? "" : "s"}`})`
+  const order = line.columns.map((c) => IRF_COLUMN[c]).join(", ");
+  const reading = `${keyword} read as ${order} (${line.byComment ? "the order its comment line names" : `FullProf's order for ${line.values.length} value${line.values.length === 1 ? "" : "s"}`})`
     + (!epithermal ? ": TOF = Zero + Dtt1·d + Dtt2·d², as FullProf's NPROF 9 takes this line" : "");
   const difC = value("dtt1");
   if (difC === undefined) return null;
@@ -155,17 +234,14 @@ function irfCalibration(lines: readonly string[], nprof: number | undefined): Ir
     ...(difB !== undefined ? { difB } : {}),
     ...(zero !== undefined ? { zero } : {}),
     reading,
-    ...(epithermal && thermal ? { thermal: `${thermal.keyword} (NPROF 10's thermal-neutron branch and its crossover)` } : {}),
+    ...(epithermal && thermal ? { thermal: `${thermal} (NPROF 10's thermal-neutron branch and its crossover)` } : {}),
   };
 }
 
-/** The values after a keyword at the start of one of these lines. */
-function irfValues(lines: readonly string[], key: string): number[] | null {
-  for (const l of lines) {
-    const m = l.trim().match(new RegExp(`^${key}\\s+(.+)$`));
-    if (m) return m[1]!.trim().split(/\s+/).map(Number).filter(Number.isFinite);
-  }
-  return null;
+/** "! ---- Bank 2  CWL = 1.5" in a comment: a hint of the bank's number, no more. */
+function irfBankHint(lines: readonly string[]): number | null {
+  const hint = lines.map((l) => l.match(/^\s*[!#].*\bBank\s+(\d+)\b/i)?.[1]).find((n) => n !== undefined);
+  return hint !== undefined ? parseInt(hint, 10) : null;
 }
 
 /**
@@ -185,57 +261,80 @@ function irfValues(lines: readonly string[], key: string): number[] | null {
  *
  * An ALFBE line of four zeros gives no peak (both decay rates zero): it is
  * taken as not given, and the page starts from its generic values. A
- * tabulated profile (LIST_SIG_GAM_ALF_BET…) is not read.
+ * tabulated profile (LIST_SIG_GAM_ALF_BET…) is not read. A line that stops
+ * short, or holds a value that is not a number, gives no profile, and none is
+ * assembled from the other lines.
  */
-function parseIrfTofBank(lines: readonly string[]): InstrumentBank | null {
-  const nprof = irfValues(lines, "NPROF")?.[0];
-  const cal = irfCalibration(lines, nprof);
+function parseIrfTofBank(lines: readonly string[]): InstrumentBank | (BankFault & { readonly bank: number | null }) | null {
+  const notRead = new NotRead();
+  const nprofLine = irfLine(lines, "NPROF");
+  const nprofRead = nprofLine ? irfValue("NPROF", "", nprofLine[0]) : undefined;
+  const cal = irfCalibration(lines, nprofRead, notRead);
   if (!cal) return null;
-  const sigma = irfValues(lines, "SIGMA");
-  const gamma = irfValues(lines, "GAMMA");
-  const alfbe = irfValues(lines, "ALFBE");
-  const alfbeGiven = alfbe && alfbe.length >= 4 && alfbe.slice(0, 4).some((v) => v !== 0) ? alfbe : null;
-  const twoTheta = irfValues(lines, "TWOTH")?.[0];
-  const tofrg = irfValues(lines, "TOFRG");
+  const bank = irfBankHint(lines);
+  if ("reason" in cal) return { bank, ...cal };
+  const nprof = nprofRead && notRead.take(nprofRead, "other");
+  const row = (key: string, names: readonly string[], as: "profile" | "other"): readonly number[] | undefined => {
+    const tokens = irfLine(lines, key);
+    return tokens ? notRead.takeRow(key, names, tokens, as) : undefined;
+  };
+  const sigma = row("SIGMA", ["Sig-2", "Sig-1", "Sig-0"], "profile");
+  const gamma = row("GAMMA", ["Gam-2", "Gam-1", "Gam-0"], "profile");
+  const alfbe = row("ALFBE", ["alph0", "beta0", "alph1", "beta1"], "profile");
+  const alfbeGiven = alfbe && alfbe.some((v) => v !== 0) ? alfbe : undefined;
+  const twoThetaLine = irfLine(lines, "TWOTH");
+  const twoTheta = twoThetaLine ? notRead.take(irfValue("TWOTH", "", twoThetaLine[0]), "other") : undefined;
+  const tofrg = row("TOFRG", ["the first", "the step", "the last time of flight"], "other");
+  const profile = notRead.profile.length === 0;
   const table = lines.some((l) => /^\s*LIST_?[A-Z_]*(SIG|ALF)/.test(l));
-  // "! ---- Bank 2  CWL = 1.5" in a comment: a hint of the bank's number, no more.
-  const hint = lines.map((l) => l.match(/^\s*[!#].*\bBank\s+(\d+)\b/i)?.[1]).find((n) => n !== undefined);
   const { reading, thermal, ...calibration } = cal;
   const parameters: InstrumentParameters = {
     kind: "tof",
     ...calibration,
-    ...(alfbeGiven ? { alpha0: alfbeGiven[0]!, alpha: alfbeGiven[2]!, beta0: alfbeGiven[1]!, beta1: alfbeGiven[3]! } : {}),
-    ...(sigma && sigma.length >= 3 ? { sig0: sigma[2]!, sig1: sigma[1]!, sig2: sigma[0]! } : {}),
+    ...(profile && alfbeGiven ? { alpha0: alfbeGiven[0]!, alpha: alfbeGiven[2]!, beta0: alfbeGiven[1]!, beta1: alfbeGiven[3]! } : {}),
+    ...(profile && sigma ? { sig0: sigma[2]!, sig1: sigma[1]!, sig2: sigma[0]! } : {}),
     // FullProf's Lorentzian FWHM, γ = Gam-2·d² + Gam-1·d + Gam-0 (manual, LINE 27-2): the ∝ d term is gamX.
-    ...(gamma && gamma.length >= 3 ? { gamX: gamma[1]!, gamY: gamma[0]!, gamZ: gamma[2]! } : {}),
+    ...(profile && gamma ? { gamX: gamma[1]!, gamY: gamma[0]!, gamZ: gamma[2]! } : {}),
     // A file with a profile line is FullProf's to evaluate; a calibration alone names no program.
-    ...(alfbeGiven || (sigma && sigma.length >= 3) || (gamma && gamma.length >= 3) ? { profileProgram: "fullprof" as const } : {}),
+    ...(profile && (alfbeGiven || sigma || gamma) ? { profileProgram: "fullprof" as const } : {}),
   };
   return {
-    bank: hint !== undefined ? parseInt(hint, 10) : null,
+    bank,
     parameters,
     format: "irf",
     extras: {
       ...(twoTheta !== undefined ? { twoTheta } : {}),
-      ...(gamma && gamma.length >= 3 ? { lorentzX: gamma[1]!, lorentzY: gamma[0]!, lorentzZ: gamma[2]! } : {}),
-      ...(tofrg && tofrg.length >= 3 ? { tofRange: [tofrg[0]!, tofrg[1]!, tofrg[2]!] as const } : {}),
+      ...(gamma ? { lorentzX: gamma[1]!, lorentzY: gamma[0]!, lorentzZ: gamma[2]! } : {}),
+      ...(tofrg ? { tofRange: [tofrg[0]!, tofrg[1]!, tofrg[2]!] as const } : {}),
       ...(nprof !== undefined ? { nprof } : {}),
       ...(alfbe && !alfbeGiven ? { zeroDecay: true as const } : {}),
       ...(table ? { profileTable: true as const } : {}),
       ...(thermal ? { thermal } : {}),
       reading,
+      ...notRead.extras(),
     },
     texts: new Map(),
   };
 }
 
-/** The banks of a FullProf TOF `.irf`: one per END-separated block that has a calibration line. */
-function parseFullProfTofBanks(text: string): InstrumentBank[] {
-  const banks: InstrumentBank[] = [];
+/** The lines a bank of a FullProf TOF `.irf` has beside its calibration line. */
+const IRF_TOF_BANK_LINE = /^\s*(?:NPROF|TWOTH|TOFRG|SIGMA|GAMMA|ALFBE|LIST_?[A-Z_]*(?:SIG|ALF)\w*)\b/;
+
+/**
+ * The banks of a FullProf TOF `.irf`: one per END-separated block, read or
+ * not; none in a file with no calibration line. A block with a bank's other
+ * lines and no calibration line is a bank that is not read, so that the banks
+ * after it keep their numbers.
+ */
+function parseFullProfTofBanks(text: string): InstrumentFile {
+  const blocks: (InstrumentBank | (BankFault & { readonly bank: number | null }))[] = [];
+  let calibrated = false;
   let block: string[] = [];
   const close = (): void => {
     const bank = parseIrfTofBank(block);
-    if (bank) banks.push(bank);
+    calibrated ||= bank !== null;
+    if (bank) blocks.push(bank);
+    else if (block.some((l) => IRF_TOF_BANK_LINE.test(l))) blocks.push({ bank: irfBankHint(block), record: "D2TOF", reason: "it has no calibration line (D2TOF, ZD2TOF, D2TOT or ZD2TOT)" });
     block = [];
   };
   for (const line of text.split(/\r\n|\r|\n/)) {
@@ -243,10 +342,15 @@ function parseFullProfTofBanks(text: string): InstrumentBank[] {
     else block.push(line);
   }
   close();
-  // Bank numbers are a hint from a comment: kept only when every bank has one and no two agree.
-  const numbers = banks.map((b) => b.bank);
+  if (!calibrated) return { banks: [] };
+  // Bank numbers are a hint from a comment: kept only when every bank has one and no two agree. Else the banks are counted, an unread one too.
+  const numbers = blocks.map((b) => b.bank);
   const usable = numbers.every((n) => n !== null) && new Set(numbers).size === numbers.length;
-  return usable ? banks : banks.map((b, i) => ({ ...b, bank: banks.length > 1 ? i + 1 : b.bank }));
+  const all = usable || blocks.length < 2 ? blocks : blocks.map((b, i) => ({ ...b, bank: i + 1 }));
+  const banks = all.filter((b): b is InstrumentBank => "parameters" in b);
+  const unread = all.filter((b): b is UnreadInstrumentBank => !("parameters" in b));
+  if (banks.length === 0 && unread.length > 0) throw noBankRead("FullProf .irf", unread.length === 1 ? [{ ...unread[0]!, bank: null }] : unread);
+  return { banks, ...(unread.length > 0 ? { unread } : {}) };
 }
 
 /**
@@ -254,297 +358,54 @@ function parseFullProfTofBanks(text: string): InstrumentBank[] {
  * e.g. D1B/D20) into a CW instrument with Caglioti U,V,W. TOF files go through
  * parseFullProfTofBanks.
  */
-function parseFullProfIrf(text: string): InstrumentParameters {
-  const wave = irfKeyword(text, "WAVE");
-  if (wave && wave.length >= 1) {
-    const jobt = text.match(/^\s*JOBT\s+([A-Za-z]+)/im)?.[1]?.toUpperCase();
-    const radiationKind: "neutron" | "xray" | undefined =
-      jobt?.startsWith("NEUT") ? "neutron" : jobt?.startsWith("XR") ? "xray" : undefined;
-    // The Caglioti row is the first bare numeric line with ≥3 values (U V W …).
-    const uvw = text.split(/\r?\n/).map(numericLine).find((n) => n.length >= 3);
-    const zero = irfKeyword(text, "ZER")?.[0];
-    return {
+function parseFullProfIrf(text: string): Pick<InstrumentBank, "parameters" | "extras"> {
+  const lines = text.split(/\r\n|\r|\n/);
+  const wave = irfLine(lines, "WAVE", "i");
+  if (!wave) throw new Error("FullProf .irf: neither a WAVE (CW) nor a D2TOF / ZD2TOF (TOF) calibration found");
+  const need = (v: Read): number => {
+    if ("fault" in v) throw new Error(`FullProf .irf: ${v.fault}`);
+    return v.value;
+  };
+  const notRead = new NotRead();
+  const jobt = text.match(/^\s*JOBT\s+([A-Za-z]+)/im)?.[1]?.toUpperCase();
+  const radiationKind: "neutron" | "xray" | undefined =
+    jobt?.startsWith("NEUT") ? "neutron" : jobt?.startsWith("XR") ? "xray" : undefined;
+  if (wave[0] === undefined) throw new Error("FullProf .irf: WAVE has no value");
+  const lam1 = need(prmPositiveValue("WAVE", "first wavelength", wave[0]));
+  // λ₂ and the ratio set an X-ray tube's Kα₂; for neutrons nothing reads them.
+  const second = (name: string, token: string | undefined): number | undefined => {
+    if (token === undefined) return undefined;
+    const v = prmValue("WAVE", name, token);
+    return radiationKind === "xray" ? need(v) : notRead.take(v, "other");
+  };
+  const lam2 = second("second wavelength", wave[1]);
+  const ratio = second("ratio", wave[2]);
+  const zer = irfLine(lines, "ZER", "i");
+  const zero = zer ? need(irfValue("ZER", "", zer[0])) : undefined;
+  const line = irfWidthLine(lines);
+  if (line && "fault" in line) notRead.profile.push(line.fault);
+  const uvw = line && "row" in line ? irfUvw(line.row, notRead) : undefined;
+  return {
+    parameters: {
       kind: "constantWavelength",
       ...(radiationKind !== undefined ? { radiationKind } : {}),
-      wavelength: wave[0]!,
-      ...kAlpha2Of(radiationKind, wave[0]!, wave[1], wave[2]),
+      wavelength: lam1,
+      ...kAlpha2Of(radiationKind, lam1, lam2, ratio),
       ...(zero !== undefined ? { zero } : {}),
       ...(uvw ? {
-        u: uvw[0]! * FP_UVW_DEG2_TO_CENTIDEG2,
-        v: uvw[1]! * FP_UVW_DEG2_TO_CENTIDEG2,
-        w: uvw[2]! * FP_UVW_DEG2_TO_CENTIDEG2,
+        u: uvw[0]!,
+        v: uvw[1]!,
+        w: uvw[2]!,
       } : {}),
-    };
-  }
-
-  throw new Error("FullProf .irf: neither a WAVE (CW) nor a D2TOF / ZD2TOF (TOF) calibration found");
-}
-
-/**
- * True for a classic GSAS instrument-parameter file: the column-formatted `INS`
- * records (`HTYPE`, `ICONS`, `PRCF…`), as written by GSAS and by GSAS-II's
- * "export → GSAS instrument". Distinct from the GSAS-II `.instprm` `key:value`
- * format, which has no `INS` prefix and no `ICONS` record.
- */
-function looksLikeGsasPrm(text: string): boolean {
-  return /^INS\b/m.test(text) && /\bICONS\b/.test(text);
-}
-
-/**
- * Parse a classic GSAS `.prm`/`.inst` instrument file. `HTYPE`'s 2nd/3rd letters
- * give the radiation (N/X) and CW-vs-TOF (C/T); `ICONS` carries the wavelength +
- * zero (CW) or difC/difA/Zero (TOF). For CW the Gaussian profile terms GU,GV,GW —
- * the first three coefficients of the first `PRCF` row, already in GSAS
- * centidegrees² (this app's convention, so no scaling) — seed the Caglioti U,V,W.
- * GSAS's CW zero is in centidegrees; this app's CW zero is in degrees (÷100).
- */
-function parseGsasPrm(text: string): InstrumentParameters {
-  const lines = text.split(/\r?\n/);
-  // Text after a named field on its `INS …` record (fixed columns, so slice by
-  // the keyword rather than tokenising the bank/flag columns before it).
-  const after = (name: string): string | undefined => {
-    for (const l of lines) {
-      if (!/^INS\b/.test(l)) continue;
-      const i = l.indexOf(name);
-      if (i >= 0) return l.slice(i + name.length);
-    }
-    return undefined;
-  };
-  const nums = (s: string | undefined): number[] =>
-    s ? s.trim().split(/\s+/).map(Number).filter(Number.isFinite) : [];
-
-  const htype = after("HTYPE")?.trim().split(/\s+/)[0]?.toUpperCase();
-  // ICONS is fixed 10-column: for CW  lam1 lam2 zero [trans] POLA IPOLA …; for
-  // TOF  difC difA Zero. Read the leading values by whitespace (robust to spacing)
-  // but the polarization by fixed column — field 4 (transmission) is often blank,
-  // so only the column position reliably locates POLA.
-  const iconsRaw = after("ICONS") ?? "";
-  const icons = nums(iconsRaw);
-  const iconsCol = (n: number): number | undefined => {
-    const f = iconsRaw.slice(n * 10, n * 10 + 10).trim();
-    if (f === "") return undefined;
-    const v = Number(f);
-    return Number.isFinite(v) ? v : undefined;
-  };
-  const radiationKind: "neutron" | "xray" | undefined =
-    htype?.[1] === "X" ? "xray" : htype?.[1] === "N" ? "neutron" : undefined;
-  // CW-vs-TOF from HTYPE's 3rd letter; fall back to the ICONS magnitude (difC is
-  // in the hundreds–thousands, a wavelength is < ~10 Å).
-  const isTof = htype ? htype[2] === "T" : icons.length > 0 && (icons[0] ?? 0) > 50;
-
-  if (isTof) {
-    const [difC, difA, zero] = icons;
-    if (difC === undefined) throw new Error("GSAS .prm: TOF ICONS record has no difC");
-    return {
-      kind: "tof",
-      difC,
-      ...(difA ? { difA } : {}),
-      ...(zero !== undefined ? { zero } : {}),
-    };
-  }
-
-  const lam1 = icons[0];
-  if (lam1 === undefined || lam1 <= 0) throw new Error("GSAS .prm: CW ICONS record has no wavelength");
-  // A lab tube's Kα₂: λ₂ in field 2 and the Kα₂/Kα₁ ratio in columns 55–65
-  // (where GSAS-II reads it). A blank ratio is the usual 0.5.
-  const lam2 = iconsCol(1);
-  const kRatioField = iconsRaw.slice(55, 65).trim();
-  const kRatio = kRatioField === "" ? 0.5 : Number(kRatioField);
-  const zeroCentideg = icons[2];
-  // First PRCF coefficient row (e.g. `PRCF11`): GU GV GW (GP) for CW profile
-  // functions 1–4 — the first three are the Gaussian Caglioti terms.
-  // PRCF row 1 (`PRCF11`): GU GV GW (GP) — the Gaussian Caglioti terms. PRCF row 2
-  // (`PRCF12`): LX LY (S/L H/L) — the Lorentzian broadening (GSAS X, Y; unlike the
-  // Gaussian σ² these are already FWHM coefficients, so no 8 ln2 factor). The
-  // Lorentzian is the instrument's *calibrated* resolution — seeding it (rather
-  // than an arbitrary X=1) is what lets sharp synchrotron peaks fit.
-  const prcfRow1 = lines.find((l) => /PRCF11\b/.test(l));
-  const uvw = prcfRow1 ? nums(prcfRow1.slice(prcfRow1.search(/PRCF11/) + "PRCF11".length)) : [];
-  const prcfRow2 = lines.find((l) => /PRCF12\b/.test(l));
-  const lxy = prcfRow2 ? nums(prcfRow2.slice(prcfRow2.search(/PRCF12/) + "PRCF12".length)) : [];
-  // The profile type (`PRCF1  3  19 …`): types 3 and 4 put the FCJ asymmetry
-  // S/L and H/L after LX, LY on PRCF12 (11-BM: 0.0011 each).
-  const prcfHead = lines.find((l) => /PRCF1\s/.test(l));
-  const prcfType = prcfHead ? nums(prcfHead.slice(prcfHead.search(/PRCF1\s/) + "PRCF1".length))[0] : undefined;
-  const asym = (prcfType === 3 || prcfType === 4) && lxy.length >= 4 && (lxy[2]! > 0 || lxy[3]! > 0) ? { sl: lxy[2]!, hl: lxy[3]! } : undefined;
-  // POLA (fixed-column field 5) is the X-ray polarization fraction for the Lp
-  // correction; ~0.99 for a synchrotron like 11-BM, 0.5 for an unpolarized tube.
-  const pola = iconsCol(4);
-  return {
-    kind: "constantWavelength",
-    ...(radiationKind !== undefined ? { radiationKind } : {}),
-    wavelength: lam1,
-    ...(zeroCentideg ? { zero: zeroCentideg / 100 } : {}),
-    ...(uvw.length >= 3 ? {
-      u: uvw[0]! * GSAS_SIG2_TO_FWHM2,
-      v: uvw[1]! * GSAS_SIG2_TO_FWHM2,
-      w: uvw[2]! * GSAS_SIG2_TO_FWHM2,
-    } : {}),
-    ...(lxy.length >= 2 ? { x: lxy[0]!, y: lxy[1]! } : {}),
-    ...(asym ? { asymmetry: asym } : {}),
-    ...(radiationKind === "xray" && pola !== undefined && pola > 0 && pola <= 1 ? { polarization: pola } : {}),
-    ...kAlpha2Of(radiationKind, lam1, lam2, kRatio),
+    },
+    extras: notRead.extras(),
   };
 }
 
-/** The Kα₂ field of an X-ray instrument: present when λ₂ is a second line
- *  (FullProf writes λ₂ = λ₁ for a monochromator) with a positive ratio. */
-function kAlpha2Of(radiationKind: "xray" | "neutron" | undefined, lam1: number, lam2: number | undefined, ratio: number | undefined): { kAlpha2?: { wavelength: number; ratio: number } } {
-  if (radiationKind !== "xray" || lam2 === undefined || !(lam2 > 0) || ratio === undefined || !(ratio > 0)) return {};
-  if (Math.abs(lam2 - lam1) <= 1e-6 * lam1) return {};
-  return { kAlpha2: { wavelength: lam2, ratio } };
-}
-
-/** The number a value starts with (`6106.25`, `-5.3e2`, `.5`), or NaN. GSAS-II reads the whole value with Python's float(). */
-function leadingNumber(value: string): number {
-  const m = value.match(/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/);
-  return m ? Number(m[0]) : NaN;
-}
-
-/** One block of `key:value` lines: a bank of a GSAS-II `.instprm`, or a whole file that has no bank header. */
-interface KeyValueBlock {
-  /** The number on the `#Bank N:` header; null for lines under no bank header. */
-  readonly bank: number | null;
-  /** Each value as the file writes it, by the file's own key. */
-  readonly texts: Map<string, string>;
-  /** The numeric values, by lower-cased key. */
-  readonly values: Map<string, number>;
-  /** Keys whose value spans several lines between triple quotes (GSAS-II `pdabc`). */
-  readonly multiline: string[];
-}
-
-/**
- * The bank number of a `#Bank N: …` header line, by GSAS-II's own rule
- * (`GSASIIfiles.ReadInstprm`): a line that starts with `#` and contains `Bank`
- * is a bank header, and its number is the second blank-separated word of the
- * text before the first colon. Whatever follows the colon is ignored. A `#`
- * line that names no integer there is null (a comment here; GSAS-II stops with
- * an error on one that contains `Bank`).
- */
-function bankHeaderNumber(line: string): number | null {
-  if (!line.startsWith("#") || !line.includes("Bank")) return null;
-  const word = line.split(":")[0]!.trim().split(/\s+/)[1];
-  return word !== undefined && /^[+-]?\d+$/.test(word) ? parseInt(word, 10) : null;
-}
-
-/**
- * Read `key:value` text as GSAS-II reads an `.instprm`: `#Bank N:` headers
- * start a bank's block; a line may join several pairs with `;`; line ends may
- * be CRLF; keys come in any order (the last value of a repeated key wins, as
- * in GSAS-II's dict); a value between triple quotes runs over several lines.
- * More lenient than GSAS-II in three ways, for hand-written files: `key value`
- * and `key=value` are accepted, a number may be followed by other text, and a
- * comment line is skipped wherever it stands (GSAS-II stops reading a block at
- * a `#` line after the first value, and fails on two comment lines in a row).
- * Of two blocks with the same bank number the first is kept, as in GSAS-II.
- */
-function readBlocks(text: string): KeyValueBlock[] {
-  const blocks: KeyValueBlock[] = [];
-  const open = (bank: number | null): KeyValueBlock => {
-    const block: KeyValueBlock = { bank, texts: new Map(), values: new Map(), multiline: [] };
-    blocks.push(block);
-    return block;
-  };
-  let block: KeyValueBlock | null = null;
-  const lines = text.split(/\r\n|\r|\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!.trim();
-    if (line === "") continue;
-    if (line.startsWith("#")) {
-      const bank = bankHeaderNumber(line);
-      if (bank !== null) block = open(bank);
-      continue;
-    }
-    block ??= open(null);
-    // A multi-line value (`pdabc:"""` … `"""`): its lines are not key:value pairs.
-    const delim = line.includes('"""') ? '"""' : line.includes("'''") ? "'''" : null;
-    if (delim) {
-      const key = line.split(":")[0]!.trim();
-      if (key) block.multiline.push(key);
-      while (++i < lines.length && !lines[i]!.includes(delim)) { /* skip the value's lines */ }
-      continue;
-    }
-    for (const part of line.split(";")) {
-      // Keys may carry a dot, slash, hyphen or parentheses (GSAS-II `Polariz.`,
-      // `SH/L`, `beta-0`, `sig-1`, `I(L2)/I(L1)`).
-      const m = part.trim().match(/^([A-Za-z0-9_./()-]+)\s*(?:[:=]|\s)\s*(\S.*)$/);
-      if (!m) continue;
-      const value = m[2]!.trim();
-      block.texts.set(m[1]!, value);
-      const number = leadingNumber(value);
-      if (!Number.isNaN(number)) block.values.set(m[1]!.toLowerCase(), number);
-    }
-  }
-  const seen = new Set<number | null>();
-  return blocks.filter((b) => b.texts.size > 0 && !seen.has(b.bank) && !!seen.add(b.bank));
-}
-
-/** GSAS-II's histogram type of a block (`Type:PNT`), upper-cased. */
-function gsasType(block: KeyValueBlock): string | undefined {
-  for (const [key, value] of block.texts) if (key.toLowerCase() === "type") return value.match(/^[A-Za-z0-9]+/)?.[0]?.toUpperCase();
-  return undefined;
-}
-
-/**
- * What an instrument file holds for one bank that the app reads but does not
- * use in the calculated pattern: kept so that nothing in the file is lost on
- * read, and so the page can say what it leaves out. Raw values, in the file's
- * own units.
- */
-export interface InstrumentFileExtras {
-  /** The bank's scattering angle 2θ (degrees), GSAS-II `2-theta` of a TOF bank. */
-  readonly twoTheta?: number;
-  /** Total flight path (m), GSAS-II `fltPath`. */
-  readonly flightPath?: number;
-  /** GSAS-II `Azimuth` (degrees). */
-  readonly azimuth?: number;
-  /**
-   * Lorentzian terms the profile has no place for. A TOF bank's `X`, `Y`, `Z`
-   * (GSAS-II: γ = X·d + Y·d² + Z, µs): this app's TOF peak has no Lorentzian.
-   * A constant-wavelength file's `Z` (centidegrees); its X and Y are used and
-   * are on the parameters.
-   */
-  readonly lorentzX?: number;
-  readonly lorentzY?: number;
-  readonly lorentzZ?: number;
-  /** The file carries a tabulated TOF profile (GSAS-II `pdabc`), which is not read. */
-  readonly pdabc?: true;
-  /** A FullProf `.irf`: its TOFRG line (TOF min, step, max, µs). */
-  readonly tofRange?: readonly [number, number, number];
-  /** A FullProf `.irf`: the profile function number it was made for (NPROF). */
-  readonly nprof?: number;
-  /** A FullProf `.irf` whose ALFBE line is four zeros: no decay rates given. */
-  readonly zeroDecay?: true;
-  /** A FullProf `.irf` with a tabulated profile (LIST_SIG_GAM_ALF_BET…), which is not read. */
-  readonly profileTable?: true;
-  /** A FullProf NPROF 10 file's thermal-branch line, which the app has no place for. */
-  readonly thermal?: string;
-  /** A FullProf `.irf`: how its calibration line was read (keyword, order, why). */
-  readonly reading?: string;
-}
-
-/** One bank of an instrument file. */
-export interface InstrumentBank {
-  /**
-   * The bank number: the `#Bank N:` header's, else the file's own `Bank`
-   * value, else null (a file that names none; also a `.prm` or an `.irf`).
-   */
-  readonly bank: number | null;
-  /** The instrument as the app uses it. */
-  readonly parameters: InstrumentParameters;
-  /** The file's format: a GSAS-II `.instprm`, a FullProf `.irf`, a classic GSAS `.prm`. */
-  readonly format: "instprm" | "irf" | "prm";
-  /** GSAS-II's histogram type (`PNT`, `PXC`, …), when the file gives one. */
-  readonly type?: string;
-  /** Values read and kept, not used in the calculation. */
-  readonly extras: InstrumentFileExtras;
-  /** Every `key:value` of the bank as the file writes it (a GSAS-II `.instprm` only). */
-  readonly texts: ReadonlyMap<string, string>;
-}
-
-/** An instrument file as read: every bank it holds, in file order. */
-export interface InstrumentFile {
-  readonly banks: readonly InstrumentBank[];
+/** U, V and W of their line (centidegrees²), which has no keyword: each is named by its own letter. */
+function irfUvw(row: readonly string[], notRead: NotRead): readonly number[] | undefined {
+  const read = ["U", "V", "W"].map((name, i) => notRead.take(prmScaled(prmValue(name, "", row[i]!), name, row[i]!, FP_UVW_DEG2_TO_CENTIDEG2), "profile"));
+  return read.every((v) => v !== undefined) ? (read as number[]) : undefined;
 }
 
 /**
@@ -553,32 +414,15 @@ export interface InstrumentFile {
  */
 export function parseInstrumentFile(text: string): InstrumentFile {
   const named = (inst: InstrumentParameters): InstrumentParameters => withRecognizedName(text, inst);
+  const withNames = (file: InstrumentFile): InstrumentFile => ({ ...file, banks: file.banks.map((b) => ({ ...b, parameters: named(b.parameters) })) });
   if (looksLikeFullProfIrf(text)) {
     const tof = parseFullProfTofBanks(text);
-    if (tof.length > 0) return { banks: tof.map((b) => ({ ...b, parameters: named(b.parameters) })) };
-    return { banks: [{ bank: null, parameters: named(parseFullProfIrf(text)), format: "irf", extras: {}, texts: new Map() }] };
+    if (tof.banks.length > 0) return withNames(tof);
+    const { parameters, extras } = parseFullProfIrf(text);
+    return withNames({ banks: [{ bank: null, parameters, format: "irf", extras, texts: new Map() }] });
   }
-  if (looksLikeGsasPrm(text)) return { banks: [{ bank: null, parameters: named(parseGsasPrm(text)), format: "prm", extras: {}, texts: new Map() }] };
-  const banks: InstrumentBank[] = [];
-  for (const block of readBlocks(text)) {
-    const parameters = blockParameters(block);
-    if (!parameters) continue;
-    const type = gsasType(block);
-    banks.push({
-      bank: block.bank ?? integerOrNull(block.values.get("bank")),
-      parameters: named(parameters),
-      ...(type !== undefined ? { type } : {}),
-      format: "instprm",
-      extras: blockExtras(block, parameters.kind),
-      texts: block.texts,
-    });
-  }
-  if (banks.length === 0) throw new Error("Instrument file has neither difC (TOF) nor a wavelength (CW)");
-  return { banks };
-}
-
-function integerOrNull(v: number | undefined): number | null {
-  return v !== undefined && Number.isInteger(v) ? v : null;
+  if (looksLikeGsasPrm(text)) return withNames(readGsasPrmFile(text));
+  return withNames(readInstprmFile(text));
 }
 
 /**
@@ -591,6 +435,11 @@ export function defaultInstrumentBank(file: InstrumentFile, dataBank?: number | 
   if (match) return match;
   const numbered = file.banks.filter((b) => b.bank !== null).sort((a, b) => a.bank! - b.bank!);
   return numbered[0] ?? file.banks[0]!;
+}
+
+/** "Bank 2 of the instrument file was not read: ICONS …": one bank that could not be read, as a sentence without its full stop. */
+export function unreadBankSentence(u: UnreadInstrumentBank): string {
+  return `${u.bank === null ? "A bank without a number" : `Bank ${u.bank}`} of the instrument file was not read: ${u.reason}`;
 }
 
 /** The bank with this number, or undefined. */
@@ -607,6 +456,8 @@ export function parseInstrumentParameters(text: string, bank?: number): Instrume
   const file = parseInstrumentFile(text);
   if (bank === undefined) return defaultInstrumentBank(file).parameters;
   const chosen = instrumentBank(file, bank);
+  const unread = file.unread?.find((u) => u.bank === bank);
+  if (!chosen && unread) throw new Error(unreadBankSentence(unread));
   if (!chosen) throw new Error(`Bank ${bank} not found in the instrument file (it has ${file.banks.map((b) => (b.bank === null ? "one unnumbered bank" : `bank ${b.bank}`)).join(", ")})`);
   return chosen.parameters;
 }
@@ -616,70 +467,4 @@ function withRecognizedName(text: string, inst: InstrumentParameters): Instrumen
   const known = recognizeInstrument(text);
   if (!known) return inst;
   return { ...inst, name: known.name, facility: facilityLabel(known) };
-}
-
-function blockExtras(block: KeyValueBlock, kind: InstrumentParameters["kind"]): InstrumentFileExtras {
-  const v = block.values;
-  type NumericExtra = "twoTheta" | "flightPath" | "azimuth" | "lorentzX" | "lorentzY" | "lorentzZ";
-  const has = (key: string, as: NumericExtra): Partial<Record<NumericExtra, number>> => (v.get(key) !== undefined ? { [as]: v.get(key)! } : {});
-  return {
-    ...(kind === "tof" ? { ...has("2-theta", "twoTheta"), ...has("fltpath", "flightPath"), ...has("x", "lorentzX"), ...has("y", "lorentzY") } : {}),
-    ...has("azimuth", "azimuth"),
-    ...has("z", "lorentzZ"),
-    ...(block.multiline.some((k) => k.toLowerCase() === "pdabc") ? { pdabc: true as const } : {}),
-  };
-}
-
-/** A block's instrument, or null when it has neither difC (TOF) nor a wavelength (CW). */
-function blockParameters(block: KeyValueBlock): InstrumentParameters | null {
-  const v = block.values;
-  const type = gsasType(block);
-  const difC = v.get("difc");
-  if (difC !== undefined) {
-    const params: Extract<InstrumentParameters, { kind: "tof" }> = {
-      kind: "tof",
-      difC,
-      ...(v.get("difa") !== undefined ? { difA: v.get("difa")! } : {}),
-      ...(v.get("difb") !== undefined ? { difB: v.get("difb")! } : {}),
-      ...(v.get("zero") !== undefined ? { zero: v.get("zero")! } : {}),
-      // Back-to-back-exponential shape calibration (GSAS-II .instprm keys).
-      ...(v.get("alpha") !== undefined ? { alpha: v.get("alpha")! } : {}),
-      ...(v.get("beta-0") !== undefined ? { beta0: v.get("beta-0")! } : {}),
-      ...(v.get("beta-1") !== undefined ? { beta1: v.get("beta-1")! } : {}),
-      ...(v.get("beta-q") !== undefined ? { betaQ: v.get("beta-q")! } : {}),
-      ...(v.get("sig-0") !== undefined ? { sig0: v.get("sig-0")! } : {}),
-      ...(v.get("sig-1") !== undefined ? { sig1: v.get("sig-1")! } : {}),
-      ...(v.get("sig-2") !== undefined ? { sig2: v.get("sig-2")! } : {}),
-      // GSAS-II sig-q is the σ² term LINEAR in d (GSASIImath.getTOFsig), as is MATERIA's sigQ.
-      ...(v.get("sig-q") !== undefined ? { sigQ: v.get("sig-q")! } : {}),
-      // GSAS-II's Lorentzian FWHM of a TOF bank: γ = X·d + Y·d² + Z (GSASIImath.getTOFgamma).
-      ...(v.get("x") !== undefined ? { gamX: v.get("x")! } : {}),
-      ...(v.get("y") !== undefined ? { gamY: v.get("y")! } : {}),
-      ...(v.get("z") !== undefined ? { gamZ: v.get("z")! } : {}),
-      profileProgram: "gsas",
-    };
-    return params;
-  }
-  const lam = v.get("lam") ?? v.get("lam1") ?? v.get("wavelength") ?? v.get("lambda");
-  if (lam !== undefined) {
-    const radiationKind = type?.includes("X") ? "xray" : type?.includes("N") ? "neutron" : undefined;
-    return {
-      kind: "constantWavelength",
-      ...(radiationKind !== undefined ? { radiationKind } : {}),
-      wavelength: lam,
-      ...(v.get("zero") !== undefined ? { zero: v.get("zero")! } : {}),
-      ...(v.get("u") !== undefined ? { u: v.get("u")! * GSAS_SIG2_TO_FWHM2 } : {}),
-      ...(v.get("v") !== undefined ? { v: v.get("v")! * GSAS_SIG2_TO_FWHM2 } : {}),
-      ...(v.get("w") !== undefined ? { w: v.get("w")! * GSAS_SIG2_TO_FWHM2 } : {}),
-      // Lorentzian X, Y are already FWHM coefficients (no 8 ln2), the instrument's
-      // calibrated size/strain broadening — seed them so sharp peaks fit on load.
-      ...(v.get("x") !== undefined ? { x: v.get("x")! } : {}),
-      ...(v.get("y") !== undefined ? { y: v.get("y")! } : {}),
-      // GSAS-II refines one SH/L = (S + H)/L, S and H taken equal.
-      ...(v.get("sh/l")! > 0 ? { asymmetry: { sl: v.get("sh/l")! / 2, hl: v.get("sh/l")! / 2 } } : {}),
-      ...(v.get("polariz.") !== undefined ? { polarization: v.get("polariz.")! } : {}),
-      ...kAlpha2Of(radiationKind, lam, v.get("lam2"), v.get("i(l2)/i(l1)") ?? 0.5),
-    };
-  }
-  return null;
 }

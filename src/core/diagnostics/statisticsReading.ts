@@ -14,6 +14,7 @@ import { pct, sig } from "@/core/math/precision";
 
 export interface QuotedMerge {
   readonly unique: number;
+  readonly distinct?: number;
   readonly redundancy: number;
   readonly rInt: number;
   readonly rSigma: number;
@@ -29,6 +30,9 @@ export const quotedMerge = (m: MergeStatistics): QuotedMerge => m.friedelApart ?
 /** The data hold repeats to compare: an R_int means something. */
 export const hasRepeats = (m: QuotedMerge): boolean => m.redundancy > 1 + 1e-9;
 
+/** Why data that hold nothing twice have no R_int: merged already, or, in batches, no reflection measured twice in one. */
+export const nothingTwice = (m: MergeStatistics): string => (m.batches !== undefined ? "no reflection was measured twice in one batch" : "each reflection once: merged data");
+
 /**
  * R_int as quoted (%), or why there is none: data holding each reflection once
  * (merged, or a refinement's listing) have no equivalents to compare. In an
@@ -40,7 +44,7 @@ export const hasRepeats = (m: QuotedMerge): boolean => m.redundancy > 1 + 1e-9;
 export function rIntQuoted(m: MergeStatistics, modelBijvoet: () => number | null): number | string {
   const q = quotedMerge(m);
   if (hasRepeats(q)) return pct(q.rInt);
-  if (!(m.friedelApart && hasRepeats(m))) return "n/a (each reflection once: merged data)";
+  if (!(m.friedelApart && hasRepeats(m))) return `n/a (${nothingTwice(m)})`;
   // What the Bijvoet pairs differ by: the anomalous signal the model gives them, and the measurements' noise. The model says which.
   const model = modelBijvoet();
   const which = model === null ? ""
@@ -70,14 +74,14 @@ export function absencesView(a: ReflectionStatistics["absences"]): Record<string
   return {
     measured: a.measured,
     atThreeSigma: a.violated.length,
-    strongest: a.violated.slice(0, 8).map((v) => `${v.h} ${v.k} ${v.l} (d ${sig(v.d, 4)} Å, ${sig(v.iOverSigma, 3)}σ${v.ofAllowed !== undefined ? `, ${pct(v.ofAllowed)} % of the mean allowed intensity at that d` : ""})`),
+    strongest: a.violated.slice(0, 8).map((v) => `${v.h} ${v.k} ${v.l}${v.batch !== undefined ? ` in batch ${v.batch}` : ""} (d ${sig(v.d, 4)} Å, ${sig(v.iOverSigma, 3)}σ${v.ofAllowed !== undefined ? `, ${pct(v.ofAllowed)} % of the mean allowed intensity at that d` : ""})`),
     reading: "A few weak ones, at a small fraction of the allowed intensity, are what multiple diffraction (Renninger) gives in a good crystal, or λ/2; a whole class of strong ones questions the group.",
   };
 }
 
 /** ⟨|E² − 1|⟩ with what it is expected to be, against the group's centrosymmetry. */
 export function intensityView(st: IntensityStatistics, centrosymmetric: boolean): Record<string, unknown> | string {
-  if (!Number.isFinite(st.meanAbsE2Minus1)) return "too few reflections";
+  if (!Number.isFinite(st.meanAbsE2Minus1)) return st.reading === "too few reflections in any one batch to read" ? st.reading : "too few reflections";
   if (!st.applies) return { meanAbsE2Minus1: sig(st.meanAbsE2Minus1, 3), reading: st.reading };
   return {
     meanAbsE2Minus1: sig(st.meanAbsE2Minus1, 3),
@@ -100,7 +104,7 @@ export function twinLawsView(laws: readonly TwinLawTest[], tools: TwinReadingToo
   if (laws.length === 0) return "none: the lattice holds no symmetry beyond the Laue class, so no merohedral twin (a pseudo-merohedral one needs a cell that nearly holds more)";
   const add = tools.twin ? `${tools.twin} with it` : "add it to the model";
   return {
-    laws: laws.map((l) => ({ law: l.matrix, indices: l.indices, pairs: l.pairs, ...(l.pairs > 0 ? { meanH: sig(l.meanH, 3), alpha: sig(l.alpha, 3) } : { alpha: `no ${l.distribution} pair (h, R·h) measured above 3σ: the test has nothing to read for this law` }) })),
+    laws: laws.map((l) => ({ law: l.matrix, indices: l.indices, pairs: l.pairs, ...(l.pairs > 0 ? { meanH: sig(l.meanH, 3), alpha: sig(l.alpha, 3) } : { alpha: l.pairsAcrossBatches ? `no ${l.distribution} pair (h, R·h) measured above 3σ in one batch: ${l.pairsAcrossBatches} pair${l.pairsAcrossBatches === 1 ? " has its" : "s have their"} two sides in different batches, whose scales can differ, so the test does not compare them` : `no ${l.distribution} pair (h, R·h) measured above 3σ: the test has nothing to read for this law` }) })),
     reading: `Yeates' H-test, before any model: over the pairs (h, R·h) both measured above 3σ, ⟨H⟩ = ⟨|I₁ − I₂|/(I₁ + I₂)⟩ = ${laws[0]!.distribution === "centric" ? "(2/π)(1 − 2α) — the group is centrosymmetric, so every reflection is centric and I₁/(I₁ + I₂) follows the arcsine law" : "½ − α over the acentric pairs"}. A law with α well above the others' twins the crystal: ${add}, and refine its fraction. The test's α is an estimate, and on weak data a high one: keeping only the pairs both above 3σ drops those with one weak member, which raises α, so with few pairs an untwinned crystal can read 0.1–0.3 (the refined fraction decides). A perfect twin by one law leaves the others near α ≈ 0.12 (each intensity then the mean of two), and pseudo-symmetry raises every α; all near 0: no merohedral twin.`,
   };
 }

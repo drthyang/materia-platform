@@ -11,7 +11,7 @@
  * σ_G(r) is plain in F(Q).
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePlotInteraction, useThrottledText } from "@/app/ui/usePlotInteraction";
 import { PlotFooter, PlotHint, PlotZoomControls, plotReadoutBox, zoomControlsInline } from "@/app/ui/PlotControls";
 import { isMac, plotGestureDescription, useCoarsePointer } from "@/app/ui/touchInput";
@@ -56,7 +56,7 @@ function ticks(lo: number, hi: number, target: number): number[] {
   return out;
 }
 
-const fmtTick = (v: number, step: number): string => (step >= 1 ? String(Math.round(v)) : v.toFixed(Math.min(3, Math.max(1, -Math.floor(Math.log10(step))))));
+const fmtTick = (v: number, step: number): string => (step >= 1 ? String(Math.round(v)) : v.toFixed(Math.min(6, Math.max(1, -Math.floor(Math.log10(step) + 1e-9)))));
 const sci = (v: number): string => (v === 0 ? "0" : Math.abs(v) >= 0.01 && Math.abs(v) < 100 ? v.toPrecision(3) : v.toExponential(2));
 
 export function ReciprocalPanel({ pattern, fitRange }: { pattern: PdfPattern; fitRange: { min: number; max: number } }): JSX.Element {
@@ -65,12 +65,16 @@ export function ReciprocalPanel({ pattern, fitRange }: { pattern: PdfPattern; fi
   const [showSigma, setShowSigma] = useState(true);
   const [boxRef, { width: W, height: H }] = useElementSize<HTMLDivElement>();
   const svgRef = useRef<SVGSVGElement>(null);
+  // The curve is clipped to the frame: a fixed y range cuts it at its ends.
+  const clipId = `sq-clip-${useId().replace(/:/g, "")}`;
   const coarse = useCoarsePointer();
   const zoomInline = zoomControlsInline(coarse, W);
   const qs = rec?.q ?? EMPTY;
   const domain = useMemo(() => ({ min: qs[0] ?? 0, max: qs.length > 1 ? qs[qs.length - 1]! : (qs[0] ?? 0) + 1 }), [qs]);
   const minSpan = useMemo(() => minimumSpan(qs), [qs]);
   const yScale = useRef({ yLo: 0, yHi: 1 });
+  // The whole curve's y range on the ordinate shown: how far a y zoom may go.
+  const yFull = useRef({ lo: 0, hi: 1 });
   // The same zoom / pan / keyboard / readout mechanics as the G(r) plot.
   const ix = usePlotInteraction({
     svgRef,
@@ -79,6 +83,8 @@ export function ReciprocalPanel({ pattern, fitRange }: { pattern: PdfPattern; fi
     xs: qs,
     geometry: { boxW: W, x0: PAD.left, x1: W - PAD.right, yTop: PAD.top, yBottom: H - PAD.bottom },
     yAt: (uy) => yScale.current.yLo + ((H - PAD.bottom - uy) / (H - PAD.bottom - PAD.top || 1)) * (yScale.current.yHi - yScale.current.yLo),
+    yRange: () => ({ lo: yScale.current.yLo, hi: yScale.current.yHi }),
+    get yFull() { return yFull.current; },
   });
   // A new file starts on its own ordinate at full range — a zoom window from
   // the previous file could lie entirely outside this one's Q range.
@@ -129,9 +135,13 @@ export function ReciprocalPanel({ pattern, fitRange }: { pattern: PdfPattern; fi
 
   let yLo = Infinity;
   let yHi = -Infinity;
+  let allLo = Infinity;
+  let allHi = -Infinity;
   for (let i = 0; i < q.length; i++) {
-    if (q[i]! < vlo || q[i]! > vhi) continue;
     const e = sig?.[i] ?? 0;
+    allLo = Math.min(allLo, y[i]! - e);
+    allHi = Math.max(allHi, y[i]! + e);
+    if (q[i]! < vlo || q[i]! > vhi) continue;
     yLo = Math.min(yLo, y[i]! - e);
     yHi = Math.max(yHi, y[i]! + e);
   }
@@ -139,6 +149,7 @@ export function ReciprocalPanel({ pattern, fitRange }: { pattern: PdfPattern; fi
   const yPad = 0.06 * (yHi - yLo || 1);
   yLo -= yPad;
   yHi += yPad;
+  yFull.current = Number.isFinite(allLo) && allHi > allLo ? { lo: allLo, hi: allHi } : { lo: yLo, hi: yHi };
   if (ix.yLock) {
     yLo = ix.yLock.lo;
     yHi = ix.yLock.hi;
@@ -150,7 +161,8 @@ export function ReciprocalPanel({ pattern, fitRange }: { pattern: PdfPattern; fi
   const Y0 = PAD.top;
   const Y1 = H - PAD.bottom;
   const sx = (v: number): number => X0 + ((v - vlo) / (vhi - vlo || 1)) * (X1 - X0);
-  const sy = (v: number): number => Y1 - ((v - yLo) / (yHi - yLo || 1)) * (Y1 - Y0);
+  // Bounded: a point far outside a fixed y range is clipped, not drawn at 10⁸ px.
+  const sy = (v: number): number => Y1 - Math.min(1e5, Math.max(-1e5, ((v - yLo) / (yHi - yLo || 1)) * (Y1 - Y0)));
 
   const line: string[] = [];
   const upper: string[] = [];
@@ -205,12 +217,12 @@ export function ReciprocalPanel({ pattern, fitRange }: { pattern: PdfPattern; fi
           viewBox={`0 0 ${W} ${H}`}
           preserveAspectRatio="none"
           tabIndex={0}
-          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block", touchAction: "pan-y", cursor: ix.panning ? "grabbing" : "crosshair", userSelect: "none" }}
+          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block", touchAction: "pan-y", cursor: ix.panning ? "grabbing" : ix.overYAxis ? "ns-resize" : "crosshair", userSelect: "none" }}
           role="application"
           aria-roledescription="interactive plot"
           aria-label={`${ordinate === "sq" ? "S(Q)" : "F(Q)"} against Q${sig ? " with a ±σ error ribbon" : ""}. ${plotGestureDescription(isMac())}`}
           {...ix.handlers}
-          {...{ "data-vmin": vlo, "data-vmax": vhi, "data-dmin": qLo, "data-dmax": qHi, "data-ylock": ix.yLock ? 1 : 0, "data-frame": [X0, X1, W, H, Y0, Y1].join(",") }}
+          {...{ "data-vmin": vlo, "data-vmax": vhi, "data-dmin": qLo, "data-dmax": qHi, "data-ylock": ix.yLock ? 1 : 0, "data-ylo": yLo, "data-yhi": yHi, "data-frame": [X0, X1, W, H, Y0, Y1].join(",") }}
         >
           <rect x={0} y={0} width={W} height={H} fill={color.raised} />
           {yT.map((t) => (
@@ -253,8 +265,13 @@ export function ReciprocalPanel({ pattern, fitRange }: { pattern: PdfPattern; fi
             </g>
           )}
 
-          {ribbon && <path d={ribbon} fill={color.obs} fillOpacity={0.22} stroke="none" />}
-          {line.length > 1 && <polyline points={line.join(" ")} fill="none" stroke={color.obs} strokeWidth={1.2} />}
+          <clipPath id={clipId}>
+            <rect x={X0} y={Y0 - 1} width={Math.max(0, X1 - X0)} height={Math.max(0, Y1 - Y0 + 2)} />
+          </clipPath>
+          <g clipPath={`url(#${clipId})`}>
+            {ribbon && <path d={ribbon} fill={color.obs} fillOpacity={0.22} stroke="none" />}
+            {line.length > 1 && <polyline points={line.join(" ")} fill="none" stroke={color.obs} strokeWidth={1.2} />}
+          </g>
 
           {ix.box && (
             <rect
