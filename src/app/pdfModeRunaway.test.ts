@@ -85,5 +85,7 @@ describe("an activated Pnma child refined with every mode free does not run away
     const largest = Math.max(...after.map((p) => Math.abs(p.value)));
     // main: 72 036.6 Å (mode_5, M irrep 7), Rw 99.7 → 68.9 %, "converged after 16 iteration(s)".
     expect(largest).toBeLessThan(1);
+    // No cycle of the fit moved an atom far (THY-128): the result carries no such warning.
+    expect(fit.result.diagnostics!.largeAtomMoves).toBeUndefined();
   });
 });

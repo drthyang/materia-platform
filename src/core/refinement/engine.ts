@@ -13,6 +13,7 @@ import {
   type AgreementFactors,
   type BoundActiveParameter,
   type CalculateOptions,
+  type LargeAtomMove,
   type ParameterKind,
   type RefinementIteration,
   type RefinementOptions,
@@ -69,6 +70,20 @@ export interface RefinementProblem {
    * inverted domains' fractions together). One with a fixed term is skipped.
    */
   readonly combinations?: readonly { readonly id: string; readonly terms: readonly { readonly id: string; readonly coefficient: number }[] }[];
+  /**
+   * For a problem whose rows place atoms: the atom an accepted cycle moved
+   * farthest, when that is farther than the problem's warning limit (Å), else
+   * undefined. The engine does not know what an atom is; it calls this once
+   * per accepted cycle, with the full values before and after it, and records
+   * what comes back with the cycle's number (`diagnostics.largeAtomMoves`). A
+   * reading only: it must not touch the model `calculate` evaluates, and
+   * nothing it returns changes a step, the status or a number of the fit. The
+   * structural builders all take theirs from workflow/atomMove.ts.
+   */
+  readonly atomMove?: (
+    before: Readonly<Record<string, number>>,
+    after: Readonly<Record<string, number>>,
+  ) => { readonly atom: string; readonly distance: number; readonly phase?: string } | undefined;
 }
 
 const DEFAULT_OPTIONS: RefinementOptions = {
@@ -824,6 +839,8 @@ function* refineCore(
   // step is accepted). A fit that ends with no step accepted takes its
   // covariance from them: the Jacobian there is the one the cycle evaluated.
   let currentPointJacobian: { readonly jtj: Matrix; readonly floors: number[] } | null = null;
+  // The accepted cycles that moved an atom farther than the problem's warning limit (RefinementProblem.atomMove).
+  const largeAtomMoves: LargeAtomMove[] = [];
 
   for (let iter = 0; iter < opts.maxIterations; iter++) {
     const r = weightedResiduals(problem.observations, current.yCalc, problem.weights);
@@ -907,6 +924,15 @@ function* refineCore(
       if (trialEval && Number.isFinite(trialEval.chi) && trialEval.chi < current.chi) {
         // The step actually taken, after clamping, against the pre-step values.
         lastStep = trial.map((v, j) => v - freeValues[j]!);
+        if (problem.atomMove) {
+          // A reading of the step just accepted, never a condition on it: one that fails records nothing.
+          try {
+            const moved = problem.atomMove(valuesRecord(problem.parameters, freeIds, freeValues), valuesRecord(problem.parameters, freeIds, trial));
+            if (moved) largeAtomMoves.push({ cycle: iter + 1, ...moved });
+          } catch {
+            // The fit goes on as it would without the reading.
+          }
+        }
         freeValues = trial;
         current = trialEval;
         currentPointJacobian = null;
@@ -1080,6 +1106,7 @@ function* refineCore(
     ...(lastShift.index >= 0 ? { maxShiftParameterId: freeIds[lastShift.index]! } : {}),
     ...(esdIncludes ? { esdIncludes } : {}),
     ...(esdWithFailed ? { esdWithFailed } : {}),
+    ...(largeAtomMoves.length > 0 ? { largeAtomMoves } : {}),
   };
 
   const finalValues = valuesRecord(problem.parameters, freeIds, freeValues);
