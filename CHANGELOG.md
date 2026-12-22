@@ -445,6 +445,23 @@ release fixes bugs.
 
 ### Fixed
 
+- **The exported data files hold the points MATERIA fits.** The bundles' `.xye` (GSAS-II) and
+  FullProf data files wrote every point at σ = √max(y, 1) where it had no error, and their data
+  span ran over all of them. FullProf fitted a GSAS mask (a repeated −3), padding zeros and the
+  zeros of data that are not raw counts; GSAS-II, whose `.xye` reader gives every y ≤ 0 weight
+  0, fitted none of them, nor the zeros of raw counts and the negative values MATERIA fits. The
+  files now hold the rows from the first kept point to the last, a point left out between kept
+  ones at no weight, each with the fit's σ. `build_gpx.py` sets GSAS-II's values and weights to
+  the file's, its fit limits for every powder pattern (a window or none; at full precision,
+  each halfway between the window's first or last written point and the written point before
+  it: half a step below the first where there is none, on the last point when the window holds
+  one), each stretch left out between kept
+  points as an excluded region, and its background nodes over the points so taken: GSAS-II
+  then fits and counts the points MATERIA fits. FullProf's `.pcr` excludes the window's tails
+  and each stretch left out (in order, none inside a tail), every edge halfway between two
+  points and written in full, overlapping ones merged; a window or a pattern that holds no
+  fitted point is refused
+  ([report](docs/reports/2026-12-22-export-fitted-points.md)).
 - **A constant-wavelength FullProf `.irf`'s Lorentzian is read.** The reader took U, V and W
   of the file's `U V W X Y Z` line and skipped the rest, so the page started from a Lorentzian
   X = 1 of its own. FullProf's X (strain, × tanθ) and Y (size, × 1/cosθ) are now the page's Y
