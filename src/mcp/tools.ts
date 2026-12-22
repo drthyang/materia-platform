@@ -13,19 +13,21 @@
  * resolved tool calls (see docs/AGENT_TOOLS.md).
  */
 
+import { squaredFromText } from "@/core/diffraction/squaredF";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfPattern, PdfScatteringType, PowderPattern, SineTransformRecord } from "@/core/diffraction/types";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
-import { isMagneticModelParameterKind, isMomentParameterKind, type LinearRestraint, type ParameterBinding, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
+import { isMagneticModelParameterKind, isMomentParameterKind, type LinearRestraint, type ParameterBinding, type RefinementOptions, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
 import type { FitRange, PowderProfile } from "@/core/workflow/powder";
 import type { MagneticModel } from "@/core/magnetic/types";
 import { parseMagneticCif } from "@/parsers/cif";
-import { parsePowderData } from "@/parsers/powderData";
-import { parsePdfData } from "@/parsers/pdfData";
+import { readPowderData } from "@/parsers/powderData";
+import { leftOutNote, rowsLeftOut, type RowsLeftOut } from "@/parsers/numberTable";
+import { readPdfData } from "@/parsers/pdfData";
 import { looksLikeFgr, parseFgr, fgrToPattern, type FgrSignal } from "@/parsers/fgrData";
 import { detectDataFormat } from "@/parsers/detectFormat";
-import { defaultInstrumentBank, parseInstrumentFile, parseInstrumentParameters } from "@/parsers/instrument";
-import { buildPowderSpec, type MustrainModel } from "@/app/powderSpec";
+import { defaultInstrumentBank, instrumentBank, parseInstrumentFile, parseInstrumentParameters, unreadBankSentence } from "@/parsers/instrument";
+import { buildPowderSpec, loadedCorrections, type MustrainModel, type SampleCorrections } from "@/app/powderSpec";
 import { runPowderRefinement, runPdfRefinement, runMpdfRefinement } from "@/workers/runPowder";
 import { powderCurves } from "@/core/workflow/powder";
 import { checkCellSymmetry, type CellSymmetryCheck } from "@/core/workflow/cellSymmetryCheck";
@@ -75,22 +77,27 @@ import { buildPowderProblem } from "@/core/workflow/powder";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { multiPhaseCurves, phaseBindingsFor } from "@/core/workflow/multiPhase";
 import { applyParameters } from "@/core/workflow/apply";
-import { resolveTies } from "@/core/refinement/constraints";
+import { resolveTies, editedSinceFit, fittedEsds } from "@/core/refinement/constraints";
 import { buildDistortionModes, buildSymmetryModes } from "@/core/crystal/distortionModes";
-import { refine, refineParallel } from "@/core/refinement/engine";
+import { refine, refineParallel, yCalcOfResult, type RefinementProblem } from "@/core/refinement/engine";
+import { refineStagedAsync } from "@/core/refinement/staged";
+import { stagesFromKindGroups } from "@/core/workflow/structureRefinement";
 import { boxcarScan, momentMultiStart, poolSolver } from "@/workers/strategy";
 import { momentKickFloor, type MomentDegeneracy } from "@/core/magnetic/canonicalize";
-import { ALTERNATION_MAX_ROUNDS, runMomentsFit, type MomentsFitOutcome } from "@/core/magnetic/momentsFit";
+import { ALTERNATION_MAX_ROUNDS, runMomentsFit, zeroStartSentences, type MomentsFitOutcome, type ZeroStartTest } from "@/core/magnetic/momentsFit";
 import {
   boxcarPlanIssue,
   boxcarScannedMax,
   boxcarWindows,
   type BoxcarDirection,
 } from "@/core/workflow/pdfBoxcar";
+import { XI_DEFAULT_STEP, correlationLengthEstimate, freeInstrumentCautions, qbroadRowOf, qdampRowOf, withDataSigma } from "@/core/workflow/pdfCorrelationLength";
+import { formDeltaChi2, formsNote, jointFromTwoStarts, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
+import { SHARED_KINDS, localModelParameters, twoPhaseCorrelationLength, type CrossoverFit } from "@/core/workflow/pdfTwoPhaseXi";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
-import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
+import { atSatellites, listedText, parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
 import { looksLikeSnsTofHkl, parseSnsTofHkl } from "@/parsers/snsTofHkl";
-import { writeFullProfInt } from "@/core/export/fullprofInt";
+import { batchesNotInInt, intRowsOf, writeFullProfInt } from "@/core/export/fullprofInt";
 import { refinementBundle, type BundleTarget } from "@/core/export/bundle";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { instrumentBackgroundDefault } from "@/core/workflow/backgroundDefaults";
@@ -146,7 +153,7 @@ export function parse_structure(args: { cif: string; id?: string; spaceGroupSett
 export function parse_powder_data(args: { text: string; filename?: string; instrument?: InstrumentParameters; bank?: number }): {
   detected: { dataType: string; xUnit?: string; source: string; confidence: string; note?: string };
   pattern: PowderPattern;
-  summary: { points: number; xUnit: string; xMin: number; xMax: number; radiation: string; bank?: number; banksInFile?: number[] };
+  summary: { points: number; xUnit: string; xMin: number; xMax: number; radiation: string; bank?: number; banksInFile?: number[]; rowsLeftOut?: RowsLeftOut };
 } {
   // The instrument sets the radiation: X-ray or neutron, λ, polarization, a lab tube's Kα₂.
   const fmt = detectDataFormat({ text: args.text, filename: args.filename ?? "data", ...(args.instrument ? { instrument: args.instrument } : {}) });
@@ -160,15 +167,16 @@ export function parse_powder_data(args: { text: string; filename?: string; instr
     throw new Error(banks ? `Bank ${args.bank} not found in the data file (it has bank${banksInFile.length === 1 ? "" : "s"} ${banksInFile.join(", ")})` : "`bank` selects a bank of a GSAS histogram file; this file has no banks");
   }
   const bankRead = args.bank ?? banks?.[0]?.bankNumber;
-  const pattern = isGsasHistogram(args.text)
-    ? parseGsasHistogramPattern(args.text, "data", args.filename ?? "data", { radiation: fmt.radiation, ...(args.bank !== undefined ? { bank: args.bank } : {}) })
-    : parsePowderData(args.text, {
+  const { pattern, leftOut } = isGsasHistogram(args.text)
+    ? { pattern: parseGsasHistogramPattern(args.text, "data", args.filename ?? "data", { radiation: fmt.radiation, ...(args.bank !== undefined ? { bank: args.bank } : {}) }), leftOut: [] }
+    : readPowderData(args.text, {
       id: "data",
       name: args.filename ?? "data",
       xUnit: fmt.xUnit,
       radiation: fmt.radiation,
       ...(fmt.radiation.kind !== "neutron-tof" ? { wavelength: fmt.radiation.wavelength } : {}),
     });
+  if (pattern.points.length < 3) throw new Error(`fewer than 3 usable data rows${leftOutNote(leftOut)}`);
   const xs = pattern.points.map((p) => p.x);
   return {
     detected: { dataType: fmt.dataType, ...(fmt.xUnit ? { xUnit: fmt.xUnit } : {}), source: fmt.source, confidence: fmt.confidence, ...(fmt.note ? { note: fmt.note } : {}) },
@@ -176,6 +184,7 @@ export function parse_powder_data(args: { text: string; filename?: string; instr
     summary: {
       points: pattern.points.length, xUnit: pattern.xUnit, xMin: minMax(xs).min, xMax: minMax(xs).max, radiation: pattern.radiation.kind,
       ...(bankRead !== undefined ? { bank: bankRead, banksInFile } : {}),
+      ...rowsLeftOut(leftOut),
     },
   };
 }
@@ -184,14 +193,54 @@ export function parse_powder_data(args: { text: string; filename?: string; instr
  * Parse an instrument-parameter file (.instprm / .prm / .irf) into a CW or TOF
  * calibration. Of a file with several banks: the bank asked for, else its
  * lowest-numbered bank (GSAS-II's default). Where the file numbers its banks
- * the result says which was read and which the file holds (`fileBanks`).
+ * the result says which was read and which the file holds (`fileBanks`). A
+ * bank that could not be read (parsers/instrument.ts: a value of its
+ * calibration is not a plain number) is in `fileBanks.notRead` with the
+ * reason, not in `inFile`, and asking for it is an error that gives the
+ * reason; what could not be read of the bank returned (its profile, another
+ * value) is in `notRead`. Of a classic GSAS `.prm`, GSAS-II's own
+ * warning on the profile it reads (function 2 under the older header) is in
+ * `warning`.
  */
-export function parse_instrument(args: { text: string; bank?: number }): InstrumentParameters & { readonly fileBanks?: { readonly read: number; readonly inFile: readonly number[] } } {
+export function parse_instrument(args: { text: string; bank?: number }): InstrumentParameters & {
+  readonly fileBanks?: { readonly read: number; readonly inFile: readonly number[]; readonly notRead?: readonly { readonly bank: number | null; readonly reason: string }[] };
+  readonly notRead?: readonly string[];
+  readonly warning?: string;
+} {
   const parameters = parseInstrumentParameters(args.text, args.bank);
   const file = parseInstrumentFile(args.text);
   const inFile = file.banks.flatMap((b) => (b.bank === null ? [] : [b.bank]));
-  const read = args.bank ?? defaultInstrumentBank(file).bank;
-  return read === null || inFile.length === 0 ? parameters : { ...parameters, fileBanks: { read, inFile } };
+  const bank = args.bank !== undefined ? instrumentBank(file, args.bank) ?? defaultInstrumentBank(file) : defaultInstrumentBank(file);
+  const read = args.bank ?? bank.bank;
+  const notRead = [
+    ...(bank.extras.gsasProfileNotRead !== undefined ? [`profile not read (the calibration alone is returned): ${bank.extras.gsasProfileNotRead}`] : []),
+    ...(bank.extras.gsasNotRead ?? []),
+    // With no numbered bank to list them beside, the banks that were not read are said here.
+    ...(read === null || inFile.length === 0 ? (file.unread ?? []).map(unreadBankSentence) : []),
+  ];
+  // GSAS-II's own warning on the profile it reads from this bank (function 2 under the older PRCF header).
+  const said = { ...(notRead.length > 0 ? { notRead } : {}), ...(bank.extras.gsasWarning !== undefined ? { warning: `GSAS-II warns: "${bank.extras.gsasWarning}". The profile terms are GSAS-II's reading of the file and are not a calibration of the peak shape.` } : {}) };
+  if (read === null || inFile.length === 0) return { ...parameters, ...said };
+  return { ...parameters, fileBanks: { read, inFile, ...(file.unread ? { notRead: file.unread.map((u) => ({ bank: u.bank, reason: u.reason })) } : {}) }, ...said };
+}
+
+/**
+ * The axial asymmetry of the rows a tool builds itself, as the app's page
+ * loads the same files (app/powderSpec.ts loadedCorrections; THY-88). Left
+ * out: on when the instrument gives S/L and H/L, at the file's values, on 2θ
+ * data with the file's Caglioti profile; off otherwise. `true`: on, at the
+ * file's values or S/L = H/L = 0.01 without them, and refused where the
+ * correction cannot work, as the Agent's set_corrections refuses it.
+ * `false`: off.
+ */
+function asymmetryCorrections(tool: string, instrument: InstrumentParameters, pattern: PowderPattern, asymmetry: boolean | undefined): SampleCorrections | undefined {
+  if (asymmetry === undefined) return loadedCorrections(instrument, pattern);
+  if (!asymmetry) return undefined;
+  if (pattern.xUnit !== "twoTheta" || instrument.kind !== "constantWavelength") throw new Error(`${tool}: the axial asymmetry (Finger–Cox–Jephcoat) is for constant-wavelength 2θ data`);
+  // All three: with U alone the profile would take V = 0 and W = 1 (app/powderSpec.ts), which no file gave.
+  const missing = (["u", "v", "w"] as const).filter((k) => instrument[k] === undefined).map((k) => k.toUpperCase());
+  if (missing.length > 0) throw new Error(`${tool}: the axial asymmetry needs the instrument's Caglioti U, V, W (an instrument file from parse_instrument); missing: ${missing.join(", ")}`);
+  return { asymmetry: true };
 }
 
 /**
@@ -206,6 +255,7 @@ export function build_refinement(args: {
   backgroundTerms?: number;
   backgroundType?: BackgroundType;
   mustrain?: MustrainModel;
+  asymmetry?: boolean;
 }): { parameters: RefinementParameter[]; bindings: ParameterBinding[]; profile: PowderProfile; freeCount: number } {
   const instrument = args.instrument ?? DEFAULT_INSTRUMENT;
   // The instrument's default background (POWGEN TOF: log interpolate, 3
@@ -221,7 +271,7 @@ export function build_refinement(args: {
     backgroundTerms,
     {},
     args.mustrain ?? "isotropic",
-    undefined,
+    asymmetryCorrections("build_refinement", instrument, args.pattern, args.asymmetry),
     backgroundType,
   );
   return {
@@ -257,13 +307,16 @@ export function check_fit_range(args: {
   profile?: PowderProfile;
   result?: RefinementResult;
   fitRange?: { min: number; max: number };
+  asymmetry?: boolean;
 }): DataRangeReading & { readonly proposedD: readonly [number, number] | null; readonly reading: string; readonly axisWarning?: string } {
   const instrument = args.instrument ?? DEFAULT_INSTRUMENT;
   if (args.pattern.xUnit === "tof" && instrument.kind !== "tof") {
     throw new Error("check_fit_range: a time-of-flight pattern needs its TOF instrument (difC) to place reflections");
   }
   if (args.extraPhases?.length && args.parameters) throw new Error("check_fit_range: pass parameters only for a single phase; for several, leave them out and the instrument's profile is used");
-  const spec = args.parameters && args.bindings && args.profile ? null : buildPowderSpec(args.structure, args.pattern, instrument, true, 4, {}, "isotropic");
+  const spec = args.parameters && args.bindings && args.profile
+    ? null
+    : buildPowderSpec(args.structure, args.pattern, instrument, true, 4, {}, "isotropic", asymmetryCorrections("check_fit_range", instrument, args.pattern, args.asymmetry));
   const curves = powderCurves(args.structure, args.pattern, args.parameters ?? spec!.params, args.bindings ?? spec!.bindings, args.profile ?? spec!.profile);
   const zero = (args.parameters ?? []).find((p) => p.kind === "zeroShift")?.value;
   const ctx = axisContext(args.pattern, args.instrument, zero, tofCalibrationOf(args.parameters ?? []));
@@ -309,6 +362,8 @@ export function check_cell_symmetry(args: {
   fitRange?: { min: number; max: number };
   dMin?: number;
   significance?: number;
+  /** Not a tool input: the app's time limit on the Le Bail fit (throws `LeBailStopped` when it returns true). */
+  shouldStop?: () => boolean;
 }): CellSymmetryCheck & { reading: string } {
   const instrument = args.instrument ?? DEFAULT_INSTRUMENT;
   if (args.pattern.xUnit === "tof" && instrument.kind !== "tof") {
@@ -346,6 +401,7 @@ export function check_cell_symmetry(args: {
       ...(args.fitRange ? { fitRange: args.fitRange } : {}),
       ...(args.dMin !== undefined ? { dMin: args.dMin } : {}),
       ...(args.significance !== undefined ? { significance: args.significance } : {}),
+      ...(typeof args.shouldStop === "function" ? { shouldStop: args.shouldStop } : {}),
     },
   );
   // The app's reading (core/diagnostics/cellReading.ts): the d scale from the pattern's own peaks first.
@@ -372,21 +428,24 @@ export async function refine_powder(args: {
   profile: PowderProfile;
   instrument?: InstrumentParameters;
   extraPhases?: StructureModel[];
-  staged?: boolean;
   fitRange?: { min: number; max: number };
   maxIterations?: number;
 }): Promise<{ result: RefinementResult; parameters: RefinementParameter[]; observationCount: number; residual: PowderResidual; parallel: { workers: number } | null }> {
   const shape: PeakShape = args.profile.shape;
-  const options = { maxIterations: args.maxIterations ?? 20 };
+  // One set of options for both paths below. The Jacobian is finite differences
+  // on both: the pool computes no closed-form powder columns, and the serial
+  // runner's own default would (occupancy, B_iso), moving the last digits.
+  const options = { maxIterations: args.maxIterations ?? 20, analyticDerivatives: false };
 
-  // Parallel fast path (flat single-phase): the Jacobian columns fan out over
+  // Parallel fast path (single-phase): the Jacobian columns fan out over
   // a node worker-thread pool when the runtime supports it (the bundled MCP
-  // server does; vitest/vite-node fall back to the serial driver). The
-  // trajectory is bit-identical either way — see engineParallel.test.ts.
+  // server does; vitest/vite-node fall back to the serial driver). With the
+  // options shared, the trajectory is bit-identical either way:
+  // refinePowderJacobian.test.ts, and engineParallel.test.ts for the drivers.
   let parallel: { workers: number } | null = null;
   let result: RefinementResult | null = null;
-  const flat = !args.staged && (!args.extraPhases || args.extraPhases.length === 0);
-  if (flat) {
+  const singlePhase = !args.extraPhases || args.extraPhases.length === 0;
+  if (singlePhase) {
     const spec: EvaluatorSpec = {
       kind: "powder",
       structure: args.structure,
@@ -555,6 +614,7 @@ export function simulate_pattern(args: {
   points?: number;
   scale?: number;
   magnetic?: MagneticModel | null;
+  asymmetry?: boolean;
 }): {
   xUnit: string;
   curves: { x: number[]; yCalc: number[]; yNuclear?: number[]; yMagnetic?: number[] };
@@ -574,7 +634,7 @@ export function simulate_pattern(args: {
     radiation: isTof ? { kind: "neutron-tof" } : radiationOf(instrument, "xray"),
     points: grid.map((x) => ({ x, yObs: 0 })),
   };
-  const spec = buildPowderSpec(args.structure, pattern, instrument, true, 1, {});
+  const spec = buildPowderSpec(args.structure, pattern, instrument, true, 1, {}, "isotropic", asymmetryCorrections("simulate_pattern", instrument, pattern, args.asymmetry));
   // The spec seeds scale against observed data (zeros here) and a background;
   // a simulation wants a clean pattern: unit scale, zero background.
   const params = spec.params.map((p) =>
@@ -914,7 +974,7 @@ function magneticPowderOutputs(args: MagneticPowderArgs, refined: RefinementPara
   components: { x: number[]; yObs: number[]; yNuclear: number[]; yMagnetic: number[]; yCalc: number[] };
 } {
   const phases = (args.extraPhases ?? []).map((s) => ({ structure: s, id: s.id }));
-  const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])));
+  const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])), applyParameters(args.structure, args.bindings, resolveTies(refined, Object.fromEntries(refined.map((p) => [p.id, p.value])))).model.cell);
   const c = magneticPowderComponents(args.structure, refinedMagnetic, args.pattern, refined, args.bindings, args.profile, phases);
   const excluded = excludedPointMask(c.yObs);
   const inWindow = (x: number): boolean => !args.fitRange || (x >= args.fitRange.min && x <= args.fitRange.max);
@@ -1059,7 +1119,7 @@ const REFINE_MOMENTS_K_HELD = "k was held: refine_moments refines moment amplitu
 function momentsFitReading(out: MomentsFitOutcome): string {
   const wR = out.agreement === null ? "" : `: wR ${(100 * out.agreement).toFixed(2)}%`;
   if (Object.keys(out.reRefined).length === 0) {
-    return `Moments fitted with the nuclear model held, one moments step${wR}. There is no scale or background row to re-refine, and the esds are of the moments alone.`;
+    return `Moments fitted with the nuclear model held, one moments step${wR}. There is no scale or background row to re-refine, and the esds are of the moments alone.${zeroStartTail(out)}`;
   }
   const n = `${out.rounds} round${out.rounds === 1 ? "" : "s"}`;
   const rounds = out.settled
@@ -1067,8 +1127,16 @@ function momentsFitReading(out: MomentsFitOutcome): string {
     : `not settled after ${n} (the most a fit runs is ${ALTERNATION_MAX_ROUNDS}), a moment still moved by ${out.lastShiftOverEsd.toFixed(2)} esd; the last moments step is kept`;
   const esds = out.esdIncludes.length > 0
     ? "The esds include the scale and the background."
-    : "The esds are of the moments alone: the data do not separate them from the scale and the background.";
-  return `Moments fitted with the nuclear model held, ${rounds}${wR}. ${esds} \`parameters\` carries the re-refined scale and background.`;
+    : out.undetermined.length > 0
+      ? "The esds are of the moments alone: a direction among the moments is not determined."
+      : "The esds are of the moments alone: the data do not separate them from the scale and the background.";
+  return `Moments fitted with the nuclear model held, ${rounds}${wR}. ${esds} \`parameters\` carries the re-refined scale and background.${zeroStartTail(out)}`;
+}
+
+/** The zero-start test and the undetermined directions (momentsFit.ts), after the reading: nothing when the fit had neither. */
+function zeroStartTail(out: MomentsFitOutcome): string {
+  const words = zeroStartSentences(out);
+  return words.length > 0 ? ` ${words.join(" ")}` : "";
 }
 
 /**
@@ -1121,6 +1189,14 @@ export async function refine_moments(args: MagneticPowderArgs & {
   reRefined: Record<string, number>;
   /** The k rows passed free and held for this fit, with the reason. */
   kHeld?: { parameterIds: string[]; note: string };
+  /**
+   * The amplitudes the fit left at exactly 0, kicked to 0.1 µB and tested by the ranking's Hamilton test (q = the kicked rows):
+   * `kept` true, the kicked fit is the answer (`z`: their significance from Δχ², in σ, for one row); false, they are held at 0 and have no esd.
+   * Absent when no amplitude was left at 0.
+   */
+  zeroStart?: ZeroStartTest;
+  /** Moment rows whose direction the data do not determine (an equally good fit moves them), with no esd; absent when none. */
+  directionNotDetermined?: { rows: string[]; alternative?: Record<string, number> }[];
   /** The outcome in one line. */
   reading: string;
 }> {
@@ -1163,6 +1239,8 @@ export async function refine_moments(args: MagneticPowderArgs & {
       wR: out.agreement,
       reRefined: { ...out.reRefined },
       ...(kHeldIds.length > 0 ? { kHeld: { parameterIds: kHeldIds, note: REFINE_MOMENTS_K_HELD } } : {}),
+      ...(out.zeroStart ? { zeroStart: out.zeroStart } : {}),
+      ...(out.undetermined.length > 0 ? { directionNotDetermined: out.undetermined.map((f) => ({ rows: [...f.rows], ...(f.alternative ? { alternative: { ...f.alternative } } : {}) })) } : {}),
       reading: momentsFitReading(out),
     };
   } finally {
@@ -1198,6 +1276,8 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
   kVectors: [number, number, number][];
   /** Line-numbered {line, expected, found} diagnostics for skipped rows ([] when clean). */
   problems: { line: number; expected: string; found: string }[];
+  /** What the reader converted (a FullProf file of F). */
+  note?: string;
 } {
   const id = args.id ?? "sc-hkl";
   const name = args.name ?? "single crystal";
@@ -1208,14 +1288,18 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
   const skipForwardBeam = args.skipForwardBeam ?? true;
   if (looksLikeFullProfInt(args.text)) {
     const parsed = parseFullProfInt(args.text, { skipForwardBeam });
+    // Satellites at their real indices H + k, as the page, a project and the Agent have them; the file's list kept to write them back about.
+    const placed = atSatellites(parsed);
+    const said = [listedText(parsed), placed.said].filter((t) => t !== null).join("; ");
     return {
-      dataset: { id, name, radiation: { kind: "neutron", wavelength: parsed.wavelength ?? 1.0 }, reflections: parsed.reflections },
+      dataset: { id, name, radiation: { kind: "neutron", wavelength: parsed.wavelength ?? 1.0 }, reflections: placed.reflections, ...(placed.kVectors ? { kVectors: placed.kVectors } : {}), ...(parsed.fromF ? { squaredFrom: parsed.fromF } : {}) },
       kept: parsed.reflections.length,
       dropped: parsed.skipped - parsed.forwardBeamSkipped,
       forwardBeamSkipped: parsed.forwardBeamSkipped,
       format: "fullprof",
       kVectors: (parsed.kVectors ?? []).map((k) => [...k] as [number, number, number]),
       problems: parsed.problems.map((p) => ({ ...p })),
+      ...(said ? { note: `FullProf .int: ${said}.` } : {}),
     };
   }
   // A TOPAZ time-of-flight file before SHELX: its first 32 columns are HKLF 4,
@@ -1242,6 +1326,7 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
         id, name, radiation: { kind: "neutron", wavelength: 1.54 },
         reflections: parsed.reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, iObs: r.intensity, sigma: r.sigma, ...(parsed.hasBatches && r.batch !== undefined ? { batch: r.batch } : {}) })),
         ...(isRefinementListing(args.text) ? { origin: "refinement-listing" as const } : {}),
+        ...(parsed.fromF ? { squaredFrom: parsed.fromF } : {}),
       },
       kept: parsed.reflections.length,
       dropped: parsed.skipped,
@@ -1249,17 +1334,18 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
       format: isHkl && !isCifReflectionLoop(args.text) ? "shelx" : "fcf",
       kVectors: [],
       problems: [],
+      ...(parsed.fromF ? { note: `The .fcf file: ${squaredFromText(parsed.fromF)}.` } : {}),
     };
   }
-  const { reflections, forwardBeamSkipped } = parseHklRows(args.text, { skipForwardBeam });
+  const { reflections, forwardBeamSkipped, leftOut } = parseHklRows(args.text, { skipForwardBeam });
   return {
     dataset: { id, name, radiation: { kind: "neutron", wavelength: 1.54 }, reflections },
     kept: reflections.length,
-    dropped: 0,
+    dropped: leftOut.length,
     forwardBeamSkipped,
     format: "list",
     kVectors: [],
-    problems: [],
+    problems: leftOut.map((r) => ({ line: r.line, expected: "h k l I σ", found: r.text })),
   };
 }
 
@@ -1288,7 +1374,8 @@ export function merge_magnetic_supercell(args: {
 /**
  * Expand a nuclear structure into the magnetic supercell of a commensurate k —
  * an exact geometric regrouping (full orbits explicit, replicated per cell
- * offset, P1; positions/occupancies/ADPs verbatim). Pair with
+ * offset, P1; positions and occupancies copied, an anisotropic ADP turned by
+ * each image's operation). Pair with
  * merge_magnetic_supercell: the merged reflections refine against this expanded
  * structure with the nuclear scaffold frozen (two-phase practice). The refined
  * scale in this setting is the base-cell scale divided by N² (N = cells per
@@ -1346,9 +1433,9 @@ export function build_modulated_moment_model(args: {
 
 /**
  * Serialize a single-crystal dataset to a FullProf `.int` file (Phase 3). Writes
- * the plain nuclear variant (h k l F² σ cod) through the declared Fortran format;
- * pass `kVectors` + per-reflection `kIndex` for the propagation-vector variant
- * (satellite = H + k_nv). The k path is pending external FullProf validation.
+ * the plain nuclear variant (h k l F² σ cod) through the declared Fortran format,
+ * and the propagation-vector variant for satellites given by their real indices
+ * or by `kVectors` + per-reflection `kIndex` (satellite = H + k_nv). The k path is pending external FullProf validation.
  */
 export function write_single_crystal_data(args: {
   dataset: SingleCrystalDataset;
@@ -1356,16 +1443,25 @@ export function write_single_crystal_data(args: {
   title?: string;
   format?: string;
   kVectors?: [number, number, number][];
-}): { text: string; reflections: number } {
+}): { text: string; reflections: number; note?: string } {
   const rad = args.dataset.radiation;
   const wavelength = args.wavelength ?? (rad.kind === "neutron-tof" ? 0 : rad.wavelength);
-  const text = writeFullProfInt(args.dataset.reflections, {
+  // Given vectors as given; else the dataset's own list, or its one k (a magnetic file's fundamentals).
+  // Rows numbered for given vectors (kIndex) as given; rows at their real indices about the given vectors, else the dataset's own list, or its one k.
+  const numbered = args.dataset.reflections.some((r) => (r as { readonly kIndex?: number }).kIndex !== undefined);
+  const { propagation: _p, ...unlisted } = args.dataset;
+  // Fundamentals (every index whole) with the caller's vectors: each of the one vector given, nv = 1 (the FullProf single-k convention,
+  // as written before 2026-12-22); with several, the writer asks which. Rows at their real indices about the given vectors.
+  const fundamentals = args.kVectors !== undefined && args.dataset.reflections.every((r) => [r.h, r.k, r.l].every((x) => Number.isInteger(x)));
+  const rows = args.kVectors && (numbered || fundamentals) ? { reflections: args.dataset.reflections, kVectors: args.kVectors } : intRowsOf(args.kVectors ? { ...unlisted, kVectors: args.kVectors } : args.dataset, args.kVectors ? "caller" : "file");
+  const text = writeFullProfInt(rows.reflections, {
     ...(args.title !== undefined ? { title: args.title } : {}),
     wavelength,
     ...(args.format !== undefined ? { format: args.format } : {}),
-    ...(args.kVectors ? { kVectors: args.kVectors } : {}),
+    ...(rows.kVectors ? { kVectors: rows.kVectors } : {}),
   });
-  return { text, reflections: args.dataset.reflections.length };
+  const note = batchesNotInInt(args.dataset);
+  return { text, reflections: args.dataset.reflections.length, ...(note ? { note } : {}) };
 }
 
 /**
@@ -1448,7 +1544,7 @@ export function parse_pdf_data(args: { text: string; filename?: string; signal?:
     points: number; rMin: number; rMax: number; rStep?: number;
     scatteringType: string; radiationAssumed?: true; qmax?: number; qdamp?: number; composition?: string;
     dscale?: number; fitrmin?: number; fitrmax?: number;
-    sourceKind?: string; sigma?: string; transform?: SineTransformRecord;
+    sourceKind?: string; sigma?: string; transform?: SineTransformRecord; rowsLeftOut?: RowsLeftOut;
   };
 } {
   // PDFgui .fgr fit exports first: the generic reader's column heuristics
@@ -1457,7 +1553,7 @@ export function parse_pdf_data(args: { text: string; filename?: string; signal?:
     const fgr = parseFgr(args.text);
     const signal = args.signal ?? "observed";
     const pattern = fgrToPattern(fgr, { id: "pdf", signal, ...(args.filename ? { filename: args.filename } : {}) });
-    if (pattern.points.length < 3) throw new Error("fewer than 3 usable G(r) rows");
+    if (pattern.points.length < 3) throw new Error(`fewer than 3 usable G(r) rows${leftOutNote(fgr.leftOut)}`);
     const note = signal === "difference"
       ? "PDFgui fit export: pattern carries the fit RESIDUAL Gdiff (the mPDF signal), not a total G(r)"
       : "PDFgui fit export: observed rebuilt as Gcalc + Gdiff";
@@ -1473,14 +1569,15 @@ export function parse_pdf_data(args: { text: string; filename?: string; signal?:
         ...(fgr.dscale !== undefined ? { dscale: fgr.dscale } : {}),
         ...(fgr.fitrmin !== undefined ? { fitrmin: fgr.fitrmin } : {}),
         ...(fgr.fitrmax !== undefined ? { fitrmax: fgr.fitrmax } : {}),
+        ...rowsLeftOut(fgr.leftOut),
       },
     };
   }
   if (args.signal !== undefined) throw new Error("`signal` applies only to PDFgui .fgr fit exports");
   const fmt = detectDataFormat({ text: args.text, filename: args.filename ?? "data.gr" });
   if (fmt.dataType !== "pdf") throw new Error(`detected ${fmt.dataType} data, not a reduced PDF — use the powder/single-crystal path`);
-  const pattern = parsePdfData(args.text, { id: "pdf", ...(args.filename ? { filename: args.filename } : {}), ...(args.scatteringType ? { scatteringType: args.scatteringType } : {}) });
-  if (pattern.points.length < 3) throw new Error("fewer than 3 usable G(r) rows");
+  const { pattern, leftOut } = readPdfData(args.text, { id: "pdf", ...(args.filename ? { filename: args.filename } : {}), ...(args.scatteringType ? { scatteringType: args.scatteringType } : {}) });
+  if (pattern.points.length < 3) throw new Error(`fewer than 3 usable G(r) rows${leftOutNote(leftOut)}`);
   const rMin = pattern.points[0]!.r;
   const rMax = pattern.points[pattern.points.length - 1]!.r;
   return {
@@ -1502,6 +1599,7 @@ export function parse_pdf_data(args: { text: string; filename?: string; signal?:
         ? pattern.transform ? "propagated from the S(Q) error column" : "from the file's dG column"
         : "none",
       ...(pattern.transform ? { transform: pattern.transform } : {}),
+      ...rowsLeftOut(leftOut),
     },
   };
 }
@@ -1575,13 +1673,18 @@ export async function refine_pdf(args: {
   const options = { maxIterations: args.maxIterations ?? 30, analyticDerivatives: true };
   const multi = args.extraPhases && args.extraPhases.length > 0;
 
-  // Parallel fast path (flat fits): the Jacobian fans out over the node
-  // worker-thread pool when the runtime supports it; the analytic columns are
-  // computed on the driver and the finite-difference ones on the pool.
+  // Parallel fast path, flat or staged: on the node worker-thread pool when
+  // the runtime supports it. A single-phase problem is split by grid block
+  // (workers/pdfSplitPool): every evaluation and the analytic pass run on all
+  // the workers, and this thread only joins. A multi-phase one keeps a replica
+  // per worker: the finite-difference sets go to the pool, and the analytic
+  // columns and single evaluations stay here. The staged sequence is the
+  // serial one's generator over the same pool, so either way the result is
+  // the serial driver's, bit for bit.
   let parallel: { workers: number } | null = null;
   let result: RefinementResult | null = null;
-  if (!args.staged) {
-    const spec: EvaluatorSpec = {
+  {
+    const spec: Extract<EvaluatorSpec, { kind: "pdf" }> = {
       kind: "pdf",
       structure: args.structure,
       ...(multi ? { extraPhases: args.extraPhases } : {}),
@@ -1594,7 +1697,13 @@ export async function refine_pdf(args: {
     const pool = await createNodeEvaluatorPool(spec);
     if (pool) {
       try {
-        result = await refineParallel(buildProblemForSpec(spec), options, pool, { analyticOnDriver: true });
+        const onPool = (problem: RefinementProblem, o: Partial<RefinementOptions>): Promise<RefinementResult> => refineParallel(problem, o, pool, { analyticOnDriver: true });
+        if (args.staged) {
+          const staged = await refineStagedAsync(spec.parameters, (params) => buildProblemForSpec({ ...spec, parameters: [...params] }), stagesFromKindGroups(PDF_STAGE_KINDS), options, onPool);
+          result = staged.final ?? null;
+        }
+        // Flat, or a staged sequence that unlocked nothing (the serial runner's fallback too).
+        result ??= await onPool(buildProblemForSpec(spec), options);
         parallel = { workers: pool.size };
       } finally {
         await pool.dispose();
@@ -1621,9 +1730,16 @@ export async function refine_pdf(args: {
   const phases = multi
     ? [{ structure: args.structure, id: args.structure.id }, ...args.extraPhases!.map((s) => ({ structure: s, id: s.id }))]
     : null;
-  const curves = phases
-    ? multiPhasePdfCurves(phases, args.pattern, refined, args.bindings, args.fitRange)
-    : pdfCurves(args.structure, args.pattern, refined, args.bindings, args.fitRange);
+  // The curve the fit ended on is the one `pdfCurves` would compute at the
+  // refined values, bit for bit (the engine records it beside the result), so
+  // the model is not evaluated once more to report it. A result with no
+  // record (none of the drivers above returns one) is computed as before.
+  const ended = yCalcOfResult(result);
+  const curves = ended && ended.length === args.pattern.points.length
+    ? { x: args.pattern.points.map((p) => p.r), yObs: args.pattern.points.map((p) => p.gObs), yCalc: Array.from(ended) }
+    : phases
+      ? multiPhasePdfCurves(phases, args.pattern, refined, args.bindings, args.fitRange)
+      : pdfCurves(args.structure, args.pattern, refined, args.bindings, args.fitRange);
   const inRange = (r: number): boolean =>
     (args.fitRange?.min === undefined || r >= args.fitRange.min) &&
     (args.fitRange?.max === undefined || r <= args.fitRange.max);
@@ -1765,6 +1881,211 @@ export async function refine_pdf_boxcar(args: {
         ? [`Boxes cover ${fmtR(clamped.min)}-${fmtR(scannedMax)} A; the last ${fmtR(clamped.max - scannedMax)} A of the range has no room for a full-width box.`]
         : []),
     ],
+  };
+}
+
+/**
+ * The correlation length ξ of a local distortion from an average-model fit's
+ * residual (refine_pdf's `residual`): |G_obs − G_calc| integrated in a
+ * fixed-width box slid across r, and a decay fitted to the box integrals —
+ * under the instrument's Q_damp envelope when Q_damp is known (`qdamp`, else
+ * the pattern's header value) — (core/workflow/pdfCorrelationLength.ts). No
+ * refinement. With the data's `pattern`, each box also gets an esd from its
+ * σ(G) (and Qmax).
+ */
+export function estimate_correlation_length(args: {
+  residual: { r: number[]; gObs: number[]; gCalc: number[] };
+  pattern?: PdfPattern;
+  range?: { min: number; max: number };
+  width?: number;
+  step?: number;
+  qdamp?: number;
+}): {
+  range: { min: number; max: number };
+  width: number;
+  step: number;
+  boxes: { center: number; min: number; max: number; points: number; integral: number; esd?: number; signal: number }[];
+  fit: { xi: number; amplitude: number; floor: number; damped?: number; esd: { xi: number; amplitude: number; floor: number; damped?: number }; rss: number; dof: number } | null;
+  issue: string | null;
+  warnings: string[];
+  errorBars: string;
+  signal: { xi: number; esd: number } | null;
+  fitted: number[] | null;
+  envelope: { qdamp: number | null; alone: number | null; line: string };
+  plain: { xi: number; esd: number } | null;
+} {
+  const { r, gObs, gCalc } = args.residual;
+  if (r.length !== gObs.length || r.length !== gCalc.length) throw new Error("residual: r, gObs and gCalc must have the same length");
+  // refine_pdf calculates the model only inside its fit window (zeros elsewhere): by default, box that window.
+  const first = gCalc.findIndex((g) => g !== 0);
+  let last = -1;
+  for (let i = gCalc.length - 1; i >= 0; i--) {
+    if (gCalc[i] !== 0) {
+      last = i;
+      break;
+    }
+  }
+  if (first < 0) throw new Error("residual: gCalc is zero everywhere — pass the residual of a refine_pdf fit");
+  const range = args.range ?? { min: r[first]!, max: r[last]! };
+  const width = args.width ?? 5;
+  const step = args.step ?? XI_DEFAULT_STEP;
+  // σ and Qmax from the data, when its points are the residual's (refine_pdf's residual is on the pattern's grid).
+  const curve = { x: r, yObs: gObs, yCalc: gCalc };
+  const qmax = args.pattern?.qmax;
+  // The instrument's envelope: the caller's Q_damp, else the one the data's reduction wrote.
+  const qdamp = args.qdamp ?? args.pattern?.qdamp;
+  const e = correlationLengthEstimate(args.pattern ? withDataSigma(curve, args.pattern) : curve, { range, width, step, ...(qmax !== undefined ? { qmax } : {}), ...(qdamp !== undefined ? { qdamp } : {}) });
+  if (e.boxes.length === 0) throw new Error(`correlation-length plan: ${e.issue ?? "no boxes"}`);
+  const f = e.fit;
+  return {
+    range: { min: range.min, max: range.max },
+    width,
+    step,
+    boxes: e.boxes.map((b) => ({ center: b.center, min: b.min, max: b.max, points: b.points, integral: b.integral, ...(b.esd !== undefined ? { esd: b.esd } : {}), signal: b.signal })),
+    fit: f
+      ? {
+          xi: f.xi,
+          amplitude: f.amplitude,
+          floor: f.floor,
+          ...(f.envelope ? { damped: f.envelope.damped } : {}),
+          esd: { ...f.esd, ...(f.envelope ? { damped: f.envelope.dampedEsd } : {}) },
+          rss: f.rss,
+          dof: f.dof,
+        }
+      : null,
+    issue: e.issue,
+    warnings: [...e.warnings],
+    errorBars: e.errorBars,
+    signal: e.signal ? { ...e.signal } : null,
+    fitted: e.fitted ? [...e.fitted] : null,
+    envelope: { ...e.envelope },
+    plain: e.plain ? { ...e.plain } : null,
+  };
+}
+
+/**
+ * The correlation length ξ from the two-phase crossover fit
+ * (core/workflow/pdfTwoPhaseXi.ts): G(r) ≈ c·[G_avg + a·γ(r)·(G_loc − G_avg)],
+ * G_avg the average model at `parameters` (refine_pdf's, fitted over the whole
+ * window), G_loc the same model with one boxcar box's structural values
+ * (`local.values`: refine_pdf_boxcar's evolution at that box), the scale,
+ * instrument and correlated-motion rows the average's. Both are calculated
+ * here over `range`. No refinement of the structure.
+ */
+export function fit_two_phase_correlation_length(args: {
+  structure: StructureModel;
+  pattern: PdfPattern;
+  parameters: RefinementParameter[];
+  bindings: ParameterBinding[];
+  local: { values?: Record<string, number>; free?: string[]; window: { min: number; max: number } };
+  localStructure?: { structure: StructureModel; parameters: RefinementParameter[]; bindings: ParameterBinding[] };
+  joint?: boolean;
+  localRows?: "hold" | "free";
+  rho0?: "local" | "average";
+  range?: { min: number; max: number };
+  width?: number;
+  step?: number;
+}): {
+  range: { min: number; max: number };
+  local: { min: number; max: number };
+  exp: CrossoverFit | null;
+  sphere: CrossoverFit | null;
+  joint: { exp: JointTwoPhaseFit | null; sphere: JointTwoPhaseFit | null } | null;
+  forms: { twoStep: number | null; joint: number | null; note: string };
+  rwAverage: number;
+  gate: { fraction: number; beta: number } | null;
+  support: { noLocal: number; persistent: number } | null;
+  boxes: { center: number; min: number; max: number; gamma: number | null; esd: number | null }[];
+  issue: string | null;
+  warnings: string[];
+  interval: string;
+} {
+  const pts = args.pattern.points;
+  if (pts.length < 2) throw new Error("pattern: no G(r) points");
+  const rFirst = pts[0]!.r;
+  const rLast = pts[pts.length - 1]!.r;
+  const range = { min: Math.max(args.range?.min ?? rFirst, rFirst), max: Math.min(args.range?.max ?? rLast, rLast) };
+  if (!(range.max > range.min)) throw new Error(`range: ${range.min}–${range.max} Å holds no data (${rFirst}–${rLast} Å)`);
+  const ls = args.localStructure;
+  const rows = ls ? ls.parameters : args.parameters;
+  const ids = new Set(rows.map((p) => p.id));
+  const given = args.local.values ?? {};
+  if (!ls && !args.local.values) throw new Error("local.values: one box's values are needed without a `localStructure`");
+  const unknown = Object.keys(given).filter((id) => !ids.has(id));
+  if (unknown.length) throw new Error(`local.values: ${unknown.slice(0, 5).join(", ")} ${unknown.length === 1 ? "is not a row" : "are not rows"} of \`${ls ? "localStructure.parameters" : "parameters"}\``);
+  // Same rows: the rows the box refined are the local model's free ones, and only `local.free` says which they
+  // are. `local.values` cannot: refine_pdf_boxcar's evolution holds every row, the held ones too, and the
+  // average's `fixed` flags are the average fit's, not the box's. Without `local.free` no local row is freed.
+  const boxFree = args.local.free ?? [];
+  const unknownFree = ls ? [] : boxFree.filter((id) => !ids.has(id));
+  if (unknownFree.length) throw new Error(`local.free: ${unknownFree.slice(0, 5).join(", ")} ${unknownFree.length === 1 ? "is not a row" : "are not rows"} of \`parameters\``);
+  const boxFreeIds = new Set(boxFree);
+  // G_loc: the separate local structure (its shared rows the average's), or the average's rows with the box's values.
+  const local: TwoPhaseLocalModel = ls
+    ? { structure: ls.structure, parameters: localStructureParameters(args.parameters, ls.parameters, given), bindings: ls.bindings }
+    : { structure: args.structure, parameters: localModelParameters(args.parameters, given).map((p) => ({ ...p, fixed: SHARED_KINDS.has(p.kind) || !boxFreeIds.has(p.id) })), bindings: args.bindings };
+  // The local rows refine in the joint fit unless the caller holds them (free is the default).
+  const freesLocalRows = args.joint === true && args.localRows !== "hold";
+  const localFreeNotes = [
+    ...(freesLocalRows && !ls && !local.parameters.some((p) => !p.fixed && !p.expression)
+      ? [boxFree.length
+        // Named, but none can be freed: shared kinds follow the average's rows, a tied row its tie.
+        ? `\`local.free\` names only rows that are never freed (${boxFree.slice(0, 5).join(", ")}): the scale, instrument and correlated-motion rows stay the average's, and a tied row follows its tie. The joint fit held every local row.`
+        : "Without a `localStructure` the joint fit frees the local rows `local.free` names (the rows the box refined; `localRows: \"free\"`, the default). None is named, so the joint fit held every local row."]
+      : []),
+    ...(args.local.free !== undefined && ls ? ["`local.free` applies without a `localStructure` (its rows' own `fixed` flags say which refine): it was ignored."] : []),
+    ...(args.local.free !== undefined && !ls && !freesLocalRows ? ["`local.free` applies to the joint fit (`joint: true`) with the local rows free (`localRows: \"free\"`, the default) only: it was ignored."] : []),
+  ];
+  const avg = pdfCurves(args.structure, args.pattern, args.parameters, args.bindings, range);
+  const loc = pdfCurves(local.structure, args.pattern, local.parameters, local.bindings, range);
+  const e = twoPhaseCorrelationLength(
+    { x: avg.x, yObs: avg.yObs, yAvg: avg.yCalc, yLoc: loc.yCalc },
+    { range, local: args.local.window, width: args.width ?? 5, step: args.step ?? XI_DEFAULT_STEP, ...(args.pattern.qmax !== undefined ? { qmax: args.pattern.qmax } : {}) },
+  );
+  // The joint fit: the average's free rows, the length and a refined together, from the two-step's crossover
+  // and from twice its length (jointFromTwoStarts: the lower finite Rw wins, a start that fails leaves the
+  // other's result, and ends that disagree say the fit has more than one minimum near the start).
+  const jointOf = (form: "exp" | "sphere"): JointTwoPhaseFit | null => {
+    const start = e.fits?.[form];
+    if (!start) return null;
+    const length0 = start.unbounded || start.interval.hi === null ? start.interval.lo : start.length;
+    return jointFromTwoStarts((length) => jointTwoPhaseFit(
+      { structure: args.structure, pattern: args.pattern, parameters: args.parameters, bindings: args.bindings },
+      local,
+      range,
+      { form, start: { length, amplitude: start.amplitude }, localRows: args.localRows ?? "free", ...(args.rho0 ? { rho0: args.rho0 } : {}) },
+    ), length0);
+  };
+  const joint = args.joint ? { exp: jointOf("exp"), sphere: jointOf("sphere") } : null;
+  // Δχ² between the forms, sphere − exp: the two-step fits (c, a and the length free), and the joint fits.
+  const formsTwoStep = e.fits ? formDeltaChi2(e.fits.exp, e.fits.sphere, { points: e.points, independent: e.independent, free: 3 }) : null;
+  const formsJoint = joint?.exp && joint.sphere
+    ? formDeltaChi2(joint.exp, joint.sphere, { points: joint.exp.points, independent: joint.exp.independent, free: Object.keys(joint.exp.average).length + Object.keys(joint.exp.local ?? {}).length + 2 })
+    : null;
+  const ignored = !args.joint && (args.localRows !== undefined || args.rho0 !== undefined) ? ["`localRows` and `rho0` apply to the joint fit only (`joint: true`): they were ignored."] : [];
+  return {
+    range,
+    local: { min: args.local.window.min, max: args.local.window.max },
+    exp: e.fits?.exp ?? null,
+    sphere: e.fits?.sphere ?? null,
+    joint,
+    forms: { twoStep: formsTwoStep, joint: formsJoint, note: formsNote(formsTwoStep, formsJoint, e.independent) },
+    rwAverage: e.rwAverage,
+    gate: e.gate ? { fraction: e.gate.fraction, beta: e.gate.beta } : null,
+    support: e.support,
+    boxes: e.boxes.map((b) => ({ center: b.center, min: b.min, max: b.max, gamma: b.gamma, esd: b.esd })),
+    issue: e.issue,
+    // A Q_damp or Q_broad that `parameters` frees was refined against this sample: say so, as the page does.
+    warnings: [
+      ...freeInstrumentCautions("twoPhase", {
+        ...(qdampRowOf(args.parameters) ? { qdamp: qdampRowOf(args.parameters)! } : {}),
+        ...(qbroadRowOf(args.parameters) ? { qbroad: qbroadRowOf(args.parameters)! } : {}),
+      }),
+      ...e.warnings,
+      ...ignored,
+      ...localFreeNotes,
+    ],
+    interval: e.intervalNote,
   };
 }
 
@@ -1929,7 +2250,7 @@ export async function refine_mpdf(args: {
   const refined = args.parameters.map((p) => ({ ...p, value: result.parameters[p.id] ?? p.value }));
   // The protocol never carries the refined magnetic model back; every caller
   // reconstructs it from the converged values (the magnetic powder convention).
-  const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])));
+  const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])), applyParameters(args.structure, args.bindings, resolveTies(refined, Object.fromEntries(refined.map((p) => [p.id, p.value])))).model.cell);
   const c = mpdfComponents(args.structure, refinedMagnetic, args.pattern, refined, args.bindings, args.fitRange);
   const inRange = (r: number): boolean =>
     (args.fitRange?.min === undefined || r >= args.fitRange.min) &&
@@ -2369,8 +2690,10 @@ export function export_bundle(args: {
   if (!data || (args.pattern && args.dataset)) {
     throw new Error("export_bundle: pass `pattern` (powder) or `dataset` (single crystal), not both");
   }
-  const esd = args.result?.esd ?? {};
-  const params = args.parameters.map((p) => (esd[p.id] !== undefined ? { ...p, esd: esd[p.id]! } : p));
+  // A row whose value is not the fitted one (edited since) carries NaN, as the page's CIF has it: it, and what it moves, are written without an esd.
+  const esd = fittedEsds(args.parameters, args.result);
+  const edited = editedSinceFit(args.parameters, args.result);
+  const params = args.parameters.map((p) => (edited.has(p.id) ? { ...p, esd: Number.NaN } : esd[p.id] !== undefined ? { ...p, esd: esd[p.id]! } : p));
   const a = args.result?.agreement;
   const nParam = params.filter((p) => !p.fixed && !p.expression).length;
   const refinement: CifRefinementMeta | undefined = !a ? undefined : {

@@ -30,7 +30,7 @@
 import type { BackgroundType } from "@/core/diffraction/background";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import type { PowderPattern } from "@/core/diffraction/types";
-import { instrumentHintFromFileName } from "@/parsers/instrumentRegistry";
+import { instrumentHintFromFileName } from "@/core/diffraction/instrumentRegistry";
 
 /** The POWGEN default: log interpolate with three points. */
 export const POWGEN_BACKGROUND: { readonly type: BackgroundType; readonly terms: number } = { type: "logInterpolate", terms: 3 };

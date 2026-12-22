@@ -2,7 +2,11 @@ import { describe, it, expect } from "vitest";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import { exampleStructure } from "@/examples/mn3ga";
 import { buildSyntheticPowder } from "@/examples/synthetic";
-import { buildPowderSpec } from "@/app/powderSpec";
+import { buildPowderSpec, loadedCorrections } from "@/app/powderSpec";
+import { parameterUnit } from "@/core/export/report";
+import { parseInstrumentParameters } from "@/parsers/instrument";
+import { SINGLE_BANK_INSTPRM } from "@/testSupport/instprmFixtures";
+import type { PowderPattern } from "@/core/diffraction/types";
 import { runPowderRefinement } from "@/workers/runPowder";
 import { DEFAULT_STAGE_KINDS } from "@/core/workflow/structureRefinement";
 
@@ -37,8 +41,15 @@ describe("buildPowderSpec", () => {
     const { asymmetry: _drop, ...bare } = inst;
     const seeded = buildPowderSpec(structure, pattern, bare, true, 4, {}, "isotropic", { asymmetry: true });
     expect(seeded.params.find((p) => p.kind === "asymSL")?.value).toBeCloseTo(0.01, 6);
-    // Off by default: the file's asymmetry waits until it is switched on.
+    // The spec builder switches nothing on by itself: a load does, when the file gives S/L and H/L (loadedCorrections),
+    // so a saved project with the asymmetry off stays off when its rows are built again.
     expect(buildPowderSpec(structure, pattern, inst).params.some((p) => p.kind === "asymSL")).toBe(false);
+    expect(loadedCorrections(inst, pattern)).toEqual({ asymmetry: true });
+    expect(buildPowderSpec(structure, pattern, inst, true, 4, {}, "isotropic", loadedCorrections(inst, pattern)).params.find((p) => p.kind === "asymSL")?.value).toBe(0.0011);
+    expect(loadedCorrections(bare, pattern)).toBeUndefined();
+    // No floor and no minimum: a file's values are used as they are; 0 and 0 is no asymmetry, so nothing is switched on.
+    expect(loadedCorrections({ ...inst, asymmetry: { sl: 0.0001, hl: 0.0001 } }, pattern)).toEqual({ asymmetry: true });
+    expect(loadedCorrections({ ...inst, asymmetry: { sl: 0, hl: 0 } }, pattern)).toBeUndefined();
   });
 
   it("holds instrument / profile parameters fixed on load", () => {
@@ -103,7 +114,48 @@ describe("buildPowderSpec", () => {
   });
 });
 
-describe("staged powder refinement through the worker runner (the MCP `staged` path)", () => {
+describe("the rows the report's units are read from (core/export/report.ts parameterUnit)", () => {
+  // parameterUnit is not told the data's unit: it reads "µs" for the zero when the rows hold the TOF calibration.
+  // That holds only if a time-of-flight spec always emits the three calibration rows beside its zero.
+  const tofPoints = Array.from({ length: 300 }, (_, i) => ({ x: 20000 + i * 300, yObs: 0, sigma: 1 }));
+  const tofPattern: PowderPattern = { id: "t", name: "t", xUnit: "tof", radiation: { kind: "neutron-tof" }, wavelength: 0, points: tofPoints };
+
+  it("time of flight: difC, difA and difB under those ids, with the zero, whatever the microstrain model or the instrument's profile", () => {
+    const plain: InstrumentParameters = { kind: "tof", difC: 22585.8, difA: -1.2, difB: 0.3, zero: -3.2 };
+    const fromFile = parseInstrumentParameters(SINGLE_BANK_INSTPRM);
+    expect(fromFile.kind).toBe("tof");
+    for (const instrument of [plain, fromFile]) {
+      for (const mustrain of ["isotropic", "uniaxial", "generalized"] as const) {
+        const { params } = buildPowderSpec(structure, tofPattern, instrument, true, 4, {}, mustrain);
+        expect(params.filter((p) => p.kind === "tofCalibration").map((p) => p.id)).toEqual(["tof_difC", "tof_difA", "tof_difB"]);
+        const zero = params.filter((p) => p.kind === "zeroShift");
+        expect(zero.map((p) => p.id)).toEqual(["zero"]);
+        expect(parameterUnit(zero[0]!, params)).toBe("µs");
+        expect(params.filter((p) => p.kind === "tofCalibration").map((p) => parameterUnit(p, params))).toEqual(["µs/Å", "µs/Å²", "µs·Å"]);
+        // No constant-wavelength width row on time of flight: their units (centidegrees) never label a TOF row.
+        expect(params.some((p) => ["profileU", "profileV", "profileW", "profileX", "profileY", "anisoSizePerp", "anisoSizePar", "mustrainPerp", "mustrainPar"].includes(p.kind))).toBe(false);
+      }
+    }
+    expect(buildPowderSpec(structure, tofPattern, plain).params.find((p) => p.id === "zero")!.value).toBe(-3.2);
+  });
+
+  it("constant wavelength: no calibration row, so the zero reads degrees of 2θ", () => {
+    const inst: InstrumentParameters = { kind: "constantWavelength", wavelength: 1.54, u: 27, v: -27, w: 27, x: 0, y: 5, zero: 0.02 };
+    const { params } = buildPowderSpec(structure, pattern, inst);
+    expect(params.some((p) => p.kind === "tofCalibration")).toBe(false);
+    expect(parameterUnit(params.find((p) => p.kind === "zeroShift")!, params)).toBe("° 2θ");
+    expect(parameterUnit(params.find((p) => p.kind === "profileY")!, params)).toBe("centidegrees 2θ");
+  });
+
+  it("time-of-flight data with no calibration (view-only) builds no calibration row: a zero there would still read ° 2θ", () => {
+    // The limit parameterUnit's comment states. Such a page is not refined, and by default has no zero row.
+    const { params } = buildPowderSpec(structure, tofPattern, { kind: "constantWavelength", wavelength: 1.54 });
+    expect(params.some((p) => p.kind === "tofCalibration")).toBe(false);
+    expect(params.some((p) => p.kind === "zeroShift")).toBe(false);
+  });
+});
+
+describe("staged powder refinement through the worker runner", () => {
   it("converges on the synthetic example via the serializable stage plan", () => {
     const spec = buildPowderSpec(structure, pattern, { kind: "constantWavelength", wavelength: 1.54 });
     // The stage plan unlocks kind-groups in order; send every row but occupancy as unlockable.

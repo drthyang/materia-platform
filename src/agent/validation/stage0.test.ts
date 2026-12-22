@@ -40,7 +40,7 @@ describe("Stage 0 on the dev analogs", () => {
     const after = read(port, "check_cell_symmetry");
     expect(after.reading).not.toMatch(/did not settle/);
     expect((after.unindexedPeaks as unknown[]).length).toBeLessThanOrEqual(1);
-  });
+  }, 30_000); // Measured: 3.1 s at most on CI (median 2.5 s), 1.3 s locally (11-28 watch list; local on c5c2b0b2).
 
   it("an impurity's lines on a settled Le Bail fit stay a missing phase, not a start to Prefit", () => {
     const reading = String(read(page("dev-mn3ga-fluorite"), "check_cell_symmetry").reading);

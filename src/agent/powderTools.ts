@@ -21,6 +21,9 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import type { CorrectionsUpdate, SiteTies } from "@/app/powderSpec";
 import { fileProfileNote, tofNegativeGammaNote, tofWidthNote } from "@/app/tofWidthNote";
+import { asymmetryDomainNote } from "@/core/workflow/asymmetryDomain";
+import { prmNotReadSentence, prmProfileNotReadSentence } from "@/app/bankChoice";
+import { shortDReading, shortDText, type ShortDPage } from "@/app/shortD";
 import { SIG1_OR_GAUSS, tofFilePassTerms, tofFileRows, tofFileShapeAdvice } from "@/core/diagnostics/tofFileProfile";
 import { availableDisplayUnits, convertAxisValue, convertInterval } from "@/visualization/axisUnits";
 import { k0MagneticHint, oneCurve, physicalFindings, residualPeaks } from "@/core/diagnostics/assessment";
@@ -36,19 +39,20 @@ import { identifyPeaks, identifyReading, knownPhaseNames, knownPhaseStructure } 
 import { withAntisite } from "@/core/crystal/antisite";
 import { structureTable } from "@/agent/structureTable";
 import { powderReflectionObsCalc } from "@/core/workflow/obsCalc";
-import { checkEqualTies, esdsWithTies, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { checkEqualTies, esdsForDerived, type EqualTieUpdate, fittedEsds, shownEsds } from "@/core/refinement/constraints";
 import { zeroAdpFixText, zeroAdpOptionIndex } from "@/core/diagnostics/zeroAdp";
 import type { CardOptionGroup } from "@/agent/cardOptions";
 import { bondsOf, cellOf, historyView, labelOf, matchIds, occupancyConstraintsView, parameterSummary, pct, sig, siteSumNotes, type LiveToolHost } from "@/agent/liveCommon";
 import { sharedSites } from "@/core/workflow/structureRefinement";
 import { isSiteTotal } from "@/core/workflow/powderModelOptions";
 import { change, freePlan, goToPlan, nothing, refinePlan, resetPlan, type Plans } from "@/agent/pages/plans";
-import { powderValidation } from "@/core/diagnostics/powderValidation";
+import { offsetNote, powderValidation } from "@/core/diagnostics/powderValidation";
 import type { ReportCheck } from "@/core/export/report";
 import { CORRELATION_LISTED, bondValenceCheck, boundsCheck, convergenceCheck, correlationsCheck, findingChecks, noResultCheck, siteSumChecks, verdictCheck } from "@/agent/reportChecks";
 import { groupOf, POSITION_KINDS, THERMAL_KINDS } from "@/agent/method";
 import { MAGNETIC_PLANS, magneticNext } from "@/agent/magneticTools";
 import { cellCheckReading, dScaleReading } from "@/core/diagnostics/cellReading";
+import { LeBailStopped } from "@/core/workflow/leBailPrefit";
 import type { DataRangeReading } from "@/core/diagnostics/dataRange";
 import { fitRangeView, readFitRange, type FitRangeWords } from "@/core/diagnostics/fitRangeReading";
 import { X_UNIT_LABEL, axisPlausibility as axisReading } from "@/core/diagnostics/axisReading";
@@ -67,6 +71,18 @@ export function requireStructure(name: string, s: PowderLiveState): void {
   }
 }
 
+/**
+ * The longest the Agent's cell check may hold the page (it runs on the page's
+ * own thread). The fit's own bound is three stages of 50 iterations with
+ * impurity phases (150 iterations), about 8 s each for a stage that never
+ * settles on the examples (THY-127, THY-131), plus the impurity scans: about
+ * 30 s. Twice that, so a slower machine finishes a fit that is within its
+ * bound, and nothing holds the page for longer.
+ */
+export const CELL_CHECK_TIME_LIMIT_MS = 60_000;
+/** The refusal when the limit is hit: no verdict, no partial numbers. */
+export const CELL_CHECK_TIMED_OUT = `The cell check was stopped at its time limit (${CELL_CHECK_TIME_LIMIT_MS / 1000} s) before the Le Bail fit finished: there is no result, so the cell is neither confirmed nor questioned. Tell the user; do not run it again unchanged. A narrower fit window (check_fit_range) makes the fit shorter.`;
+
 /** Run a read or control tool. Returns the JSON result the model sees. */
 export function readPowderTool(name: string, input: Input, port: PowderAgentPort, host: LiveToolHost): unknown {
   const s = port.state();
@@ -80,8 +96,11 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
       const active = magnetic && (magnetic.peaks.some((p) => p.included) || magnetic.kSearch !== null || magnetic.selected !== null);
       return active ? { magneticStep: { next: magneticNext(magnetic), note: "For the magnetic structure, follow the magnetic step's sequence (magnetic_state reads it): the method's powder stages below are the refinement step's, not the next step of a magnetic analysis." }, ...view } : view;
     }
-    case "assess_refinement":
-      return assessment(s);
+    case "assess_refinement": {
+      // wR read against a background that carries its denominator: said beside the verdict, which judges by the GoF.
+      const note = s.agreement ? offsetNote(s.agreement) : null;
+      return note ? { ...assessment(s), wRBelowBackground: `${note.line} ${note.detail}` } : assessment(s);
+    }
     case "suggest_next_steps":
       return { steps: suggest_next_steps({ assessment: assessment(s) }) };
     case "rank_next_parameters": {
@@ -123,12 +142,16 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
     case "export_instrument":
       return exportInstrument(s, input, host.saveFile);
     case "check_fit_range":
-      return { ...fitRangeView(fitRangeReading(s), fitRangeWords(s), s.fitRange), ...fileWidthView(s) };
+      return { ...fitRangeView(fitRangeReading(s), fitRangeWords(s), s.fitRange), ...fileWidthView(s), ...shortDView(s) };
     case "check_cell_symmetry": {
       // One factor on every d (a wrong λ or difC) first, from the pattern's own peaks: the Le Bail fit cannot follow it.
       const scale = scaleReading(s);
+      // The fit runs on the page's own thread: past the limit it is stopped at its next evaluation, and no verdict is given.
+      // A monotonic clock: a wall-clock step (NTP, sleep) cannot end the check early or late.
+      const deadline = performance.now() + CELL_CHECK_TIME_LIMIT_MS;
       const runCellCheck = (): ReturnType<typeof check_cell_symmetry> =>
         check_cell_symmetry({
+        shouldStop: () => performance.now() > deadline,
         structure: s.refinedPhases[0] ?? s.structure,
         pattern: s.pattern,
         ...(s.instrument ? { instrument: s.instrument } : {}),
@@ -141,6 +164,7 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
       try {
         check = runCellCheck();
       } catch (e) {
+        if (e instanceof LeBailStopped) throw new Error(CELL_CHECK_TIMED_OUT, { cause: e });
         throw new Error(`${e instanceof Error ? e.message : String(e)}${scale ? `. ${scale}` : ""}`, { cause: e });
       }
       // Each unindexed peak in d and Q too, and marked on the plot for the user:
@@ -164,7 +188,7 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
         ...check,
         cell: rounded(check.cell as unknown as Record<string, number>),
         cellValues: rounded(check.cellValues),
-        leBail: { Rwp: pct(check.leBail.rWeighted), fwhm: sig(check.leBail.fwhm, 4), background: sig(check.leBail.background, 4) },
+        leBail: { Rwp: pct(check.leBail.rWeighted), fwhm: sig(check.leBail.fwhm, 4), background: sig(check.leBail.background, 4), ...(check.leBail.unfinished ? { unfinished: check.leBail.unfinished } : {}) },
         absences: { ...check.absences, violated: check.absences.violated.map(hklAt), untestable: check.absences.untestable.map(hklAt) },
         unindexedPeaks: unindexed,
         shoulders,
@@ -245,10 +269,10 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
       };
     }
     case "diagnose_fit":
-      return fitDiagnosisOf(s);
+      return { ...fitDiagnosisOf(s), ...asymmetryDomainView(s) };
     case "structure_table":
       if (input.against !== undefined) throw new Error("`against` is on the single-crystal page only, for now");
-      return { phases: s.refinedPhases.map((ph, i) => structureTable(ph, i, s.parameters, s.bindings, esdsWithTies(s.parameters, s.result))), ...(s.result ? {} : { note: "No refinement on screen: the values carry no esds." }) };
+      return { phases: s.refinedPhases.map((ph, i) => structureTable(ph, i, s.parameters, s.bindings, esdsForDerived(s.parameters, s.result))), ...(s.result ? {} : { note: "No refinement on screen: the values carry no esds." }) };
     case "bond_geometry":
       return bondsOf(s.refinedPhases, input, bond_geometry);
     case "interpret_structure": {
@@ -256,7 +280,7 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
       return interpret_structure({
         structure: s.refinedPhases[0] ?? s.structure,
         parameters: [...s.parameters],
-        ...(s.result ? { esd: { ...s.result.esd } } : {}),
+        ...(s.result ? { esd: fittedEsds(s.parameters, s.result) } : {}),
         ...(wavelength !== undefined ? { wavelength } : {}),
         magnetic: s.magnetic,
       });
@@ -467,7 +491,7 @@ export const POWDER_PLANS: Plans<PowderAgentPort> = {
     });
   },
   refine: refinePlan<PowderAgentPort>({
-    refuse: (s) => (s.viewOnly ? "this pattern is view-only (a TOF pattern without a TOF profile); load its instrument file to refine it" : s.instrumentNotes?.refineHeld ?? null),
+    refuse: (s) => (s.viewOnly ? "this pattern is view-only (a TOF pattern without a TOF profile); load its instrument file to refine it" : s.reflectionLimit ?? s.instrumentNotes?.refineHeld ?? null),
     fits: (s, free) => {
       const caution = k0RefineCaution(s);
       return `Refine ${free} free parameter${free === 1 ? "" : "s"}${caution ? ` · ${caution}` : ""}`;
@@ -550,12 +574,15 @@ function stateView(s: PowderLiveState, history: ProjectHistory | null, select: r
     };
   }
   const xs = s.pattern.points;
-  const axisWarning = axisPlausibility(s);
+  // Past the reflection limit the page's sentence stands in for the axis reading (it lists the data's reflections).
+  const axisWarning = s.reflectionLimit ? null : axisPlausibility(s);
   return {
     technique: "powder",
     source: s.source,
     busy: s.busy,
     ...(axisWarning ? { axisWarning } : {}),
+    // Past the reflection limit: the page's sentence, and no calculated curve to read (no wR, no short-d reading).
+    ...(s.reflectionLimit ? { reflectionLimit: s.reflectionLimit } : {}),
     ...(s.viewOnly ? { viewOnly: "TOF pattern without a TOF profile: shown, not refined" } : {}),
     phases: [s.structure, ...s.extraPhases].map((ph, i) => {
       const refined = s.refinedPhases[i] ?? ph;
@@ -577,6 +604,7 @@ function stateView(s: PowderLiveState, history: ProjectHistory | null, select: r
           }),
       ),
       observations: s.observationCount,
+      ...(s.reflectionLimit ? {} : shortDView(s)),
       radiation: s.pattern.radiation.kind,
       // X-ray constants the fit cannot determine (set_instrument_constants); a
       // lab tube's Kα₂ is drawn with every reflection: no misfit and no phase.
@@ -595,9 +623,10 @@ function stateView(s: PowderLiveState, history: ProjectHistory | null, select: r
             ...(s.instrument.asymmetry
               ? { asymmetry: `S/L ${s.instrument.asymmetry.sl}, H/L ${s.instrument.asymmetry.hl} in the file — ${s.settings.corrections.asymmetry ? "on" : "off until set_corrections switches it on, which seeds it from these"}` }
               : {}),
+            ...prmNotReadView(s),
             ...instrumentNotesView(s),
           }
-        : { kind: "time of flight", difC: s.instrument.difC, difA: s.instrument.difA ?? 0, zero: s.instrument.zero ?? 0, note: "TOF = difC·d + difA·d² + zero; set_fit_range and find_unexplained_peaks convert for you", ...fileProfileView(s), ...instrumentNotesView(s) }
+        : { kind: "time of flight", difC: s.instrument.difC, difA: s.instrument.difA ?? 0, zero: s.instrument.zero ?? 0, note: "TOF = difC·d + difA·d² + zero; set_fit_range and find_unexplained_peaks convert for you", ...fileProfileView(s), ...prmNotReadView(s), ...instrumentNotesView(s) }
       : s.pattern.xUnit === "tof" ? "none loaded (time-of-flight data: peak positions need an instrument file)" : "none loaded (default CW, λ = 1.54 Å)",
     settings: {
       ...s.settings,
@@ -607,7 +636,8 @@ function stateView(s: PowderLiveState, history: ProjectHistory | null, select: r
     magneticModel: s.magnetic
       ? { propagation: s.magnetic.propagation, moments: s.magnetic.moments.length, refined: s.parameters.some((p) => p.kind === "momentMode") }
       : null,
-    wR: pct(s.wR),
+    wR: s.reflectionLimit ? null : pct(s.wR),
+    ...(s.reflectionLimit ? {} : backgroundSubtractedView(s)),
     ...phaseFractionView(s),
     lastRefinement: s.result
       ? {
@@ -622,12 +652,40 @@ function stateView(s: PowderLiveState, history: ProjectHistory | null, select: r
       : null,
     ...zeroAdpView(s),
     ...occupancyConstraintsView(s.parameters),
-    ...parameterSummary(s.parameters, s.result ? esdsWithTies(s.parameters, s.result) : undefined, select),
+    ...parameterSummary(s.parameters, s.result ? shownEsds(s.parameters, s.result) : undefined, select),
     history: historyView(history),
   };
 }
 
 // ── analysis helpers ────────────────────────────────────────────────────────
+
+/**
+ * R_wp′ beside wR, as the page's header shows it: the misfit over the intensity
+ * above the background on screen (app/powderPage.ts pageAgreement), and, where
+ * the background carries wR's denominator, what to read instead
+ * (core/diagnostics/powderValidation.ts offsetNote).
+ */
+function backgroundSubtractedView(s: PowderLiveState): Record<string, unknown> {
+  const a = s.agreement;
+  if (a?.rwpBkg === undefined) return {};
+  const note = offsetNote(a);
+  return { rwpBackgroundSubtracted: pct(a.rwpBkg), ...(note ? { wRBelowBackground: `${note.line} ${note.detail}` } : {}) };
+}
+
+/**
+ * The one line on peaks drawn with the axial asymmetry outside its accurate
+ * domain ("N peaks lie outside the accurate asymmetry domain"), as the fit
+ * report gives it (core/workflow/asymmetryDomain.ts); nothing when there are
+ * none. In refine's and diagnose_fit's answers.
+ */
+export function asymmetryDomainView(s: PowderLiveState): Record<string, unknown> {
+  if (s.viewOnly || s.reflectionLimit) return {};
+  const line = asymmetryDomainNote({
+    structure: s.structure, extraPhases: s.extraPhases, pattern: s.pattern, parameters: s.parameters, bindings: s.bindings,
+    magnetic: s.magnetic, fitRange: s.fitRange,
+  });
+  return line ? { asymmetryDomain: line } : {};
+}
 
 /** The Instrument card's statements on the instrument's standing (app/bankFollow.ts), each one line; nothing when there are none. */
 function instrumentNotesView(s: PowderLiveState): Record<string, unknown> {
@@ -637,7 +695,25 @@ function instrumentNotesView(s: PowderLiveState): Record<string, unknown> {
     ...(n.defaultParameters ? { defaultParameters: n.defaultParameters } : {}),
     ...(n.refineHeld ? { refineHeld: n.refineHeld } : {}),
     ...(n.startingPoint ? { startingPoint: n.startingPoint } : {}),
+    ...(n.banksNotRead ? { banksNotRead: n.banksNotRead } : {}),
   };
+}
+
+/**
+ * A bank that gave the calibration alone because its profile, or another
+ * value, could not be read (parsers/instrument.ts):
+ * the Instrument card's sentences. Nothing otherwise; a bank whose profile was
+ * read says what was not read in the profile's own line (fileProfileView).
+ */
+function prmNotReadView(s: PowderLiveState): Record<string, unknown> {
+  const bank = s.instrumentPrmBank;
+  const e = bank?.extras;
+  if (!bank || !e || tofFileRows(s.parameters) || s.instrumentNotes?.savedValuesRejected) return {};
+  const said = [
+    ...(e.gsasProfileNotRead !== undefined ? [prmProfileNotReadSentence(bank.bank, e.gsasProfileNotRead, bank.parameters.kind)] : []),
+    ...(e.gsasNotRead?.length ? [prmNotReadSentence(e.gsasNotRead)] : []),
+  ];
+  return said.length > 0 ? { fileNotRead: said.join(" ") } : {};
 }
 
 /** The Instrument card's lines on a TOF profile the instrument file gives where a width is invalid or a Lorentzian width negative inside the data's range (app/tofWidthNote.ts); nothing otherwise. */
@@ -658,11 +734,12 @@ function fileWidthView(s: PowderLiveState): Record<string, unknown> {
  */
 function fileProfileView(s: PowderLiveState): Record<string, unknown> {
   const rows = tofFileRows(s.parameters);
-  const note = s.instrument ? fileProfileNote(s.instrument, null) : null;
+  const note = s.instrument ? fileProfileNote(s.instrument, s.instrumentPrmBank ?? null) : null;
   if (!rows) return {};
   return {
     profile: {
-      from: note?.line ?? "Profile as the instrument file gives it, held.",
+      // A reopened project whose file does not give these rows today (app/savedInstrument.ts): they are the saved ones, and no line says the file gives them.
+      from: s.instrumentNotes?.savedValuesRejected ? "Profile as saved with the project, held: the instrument file is not read this way now (refineHeld says why)." : note?.line ?? "Profile as the instrument file gives it, held.",
       held: rows.file,
       refine: `A profile step and the final instrument pass free ${tofFilePassTerms(rows)}, with the scale and background: set_free does not free the file's rows. A peak-shape misfit that stays points to the calibration.`,
       ...(rows.gauss.length > 0 && rows.sig1 ? { rule: `${SIG1_OR_GAUSS} (${rows.sig1}, ${rows.gauss.join(", ")}): freeing one holds the other.` } : {}),
@@ -698,9 +775,23 @@ function phaseFractionView(s: PowderLiveState): Record<string, unknown> {
 
 const UNIT = X_UNIT_LABEL;
 
+/** The page's model as app/shortD.ts reads it. */
+const shortDPage = (s: PowderLiveState): ShortDPage => ({ structure: s.structure, extraPhases: s.extraPhases, pattern: s.pattern, powderParams: s.parameters, powderBindings: s.bindings, powderProfile: s.profile });
+
+/** Where the reflection list stops at short d and why, the points it leaves out, a trim worth making (app/shortD.ts): the page's line and its "?". */
+function shortDView(s: PowderLiveState): Record<string, unknown> {
+  if (s.viewOnly) return {};
+  const text = shortDText(shortDReading(shortDPage(s), s.fitRange));
+  return text ? { reflectionsTo: text } : {};
+}
+
 /** The data's ends read on the page's curves: every phase's reflections placed on the pattern's own axis. */
 export function fitRangeReading(s: PowderLiveState): DataRangeReading {
+  // The window reaching well below the last resolved lines: their position, for a trim at the short-d end.
+  const trim = s.viewOnly ? undefined : shortDReading(shortDPage(s), s.fitRange)?.trim;
+  const trimX = trim ? convertAxisValue(trim.d, "dSpacing", s.pattern.xUnit, s.axis) : NaN;
   return readFitRange({
+    ...(trim && Number.isFinite(trimX) ? { unresolvedBelow: { x: trimX, d: trim.d } } : {}),
     unit: s.pattern.xUnit,
     x: s.curves.x,
     yObs: s.curves.yObs,
@@ -768,6 +859,7 @@ export function powderReferences(s: PowderLiveState): ReferenceEntry[] {
   return [
     { key: "Rwp", what: "Rwp (%) of the curves on screen", value: () => `${pct(s.wR)} %` },
     { key: "wR", what: "the same Rwp (%)", value: () => `${pct(s.wR)} %` },
+    { key: "RwpBkg", what: "Rwp′ (%): the same misfit over the intensity above the background on screen", value: () => (s.agreement?.rwpBkg !== undefined ? `${pct(s.agreement.rwpBkg)} %` : null) },
     { key: "Rp", what: "Rp (%), the last refinement", value: () => percent(r()?.rFactor) },
     { key: "Rexp", what: "the expected Rwp (%), the last refinement", value: () => percent(r()?.rExpected) },
     { key: "GoF", what: "the goodness of fit Rwp/Rexp, the last refinement", value: () => (r()?.goodnessOfFit !== undefined ? String(sig(r()!.goodnessOfFit!, 3)) : null) },
@@ -901,6 +993,7 @@ function fitDiagnosisOf(s: PowderLiveState): ReturnType<typeof fitDiagnosisView>
     reflections,
     phases: s.refinedPhases,
     twoTheta: s.pattern.xUnit === "twoTheta",
+    ...(s.parameters.some((p) => p.kind === "asymSL") ? { asymmetryOn: true } : {}),
     xOf: (d) => convertAxisValue(d, "dSpacing", s.pattern.xUnit, s.axis),
     ...(widthsFree ? { widthsFree: { lorentzian: present.includes("profileX") } } : {}),
     background: { type: s.settings.backgroundType, terms: s.settings.backgroundTerms },
@@ -950,6 +1043,9 @@ export function powderReportChecks(s: PowderLiveState, probe: RefinementResult |
     const dw = v.durbinWatson;
     checks.push({ name: "Serial correlation", status: dw.correlated ? "note" : "pass", detail: durbinWatsonSentence(dw) });
   }
+  // wR against a background that carries its denominator: the figures to read instead.
+  const offset = s.agreement ? offsetNote(s.agreement) : null;
+  if (offset) checks.push({ name: "wR and the background", status: "note", detail: `${offset.line} ${offset.detail}` });
   const bv = bondValenceCheck(s.refinedPhases);
   if (bv) checks.push(bv);
   // The fit's diagnosis, as diagnose_fit gives it on the fit on screen: an

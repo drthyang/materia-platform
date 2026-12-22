@@ -57,6 +57,11 @@ approximate, however plausible its output looks.
   Limitations in the report and reported by `assess_refinement`.
 
 **Approximate**
+- An atom's coordinate or U tensor that several refined modes move has their esds
+  added in quadrature: the correlation between modes that refine on their own is
+  ignored, in the structure tables, the CIF and the report. So is that between
+  modes tied to different combinations with a refined row in common. Modes tied
+  to one row, or to the same combination, are exact.
 - The B-at-0 rule's starting-structure value (rule B) is used as it stands,
   with no temperature adjustment: the app has no model of B against
   temperature. Its coordination match (a cross-cation tie) counts a cation's ligands
@@ -129,14 +134,22 @@ approximate, however plausible its output looks.
 - WebGPU kernels for the nuclear and the magnetic structure-factor sums.
   Profile synthesis runs on the CPU.
 - The powder page uses the nuclear kernel automatically when the browser
-  supports WebGPU, for single-phase fits without a magnetic model. Otherwise the
-  fit runs on the CPU.
+  supports WebGPU, for single-phase constant-wavelength fits without a magnetic
+  model. A time-of-flight fit, and every other fit, runs on the CPU.
 
 **Approximate**
 - The kernels compute in f32, so they agree closely with the f64 CPU path but
-  not bit for bit: within 5e-7 relative for structure factors, far below esd
-  scales. A GPU-accelerated refinement converges to the same minimum as the CPU
-  one. The f64 CPU path stays the reference
+  not bit for bit: within 1e-6 relative for structure factors. That does not
+  bound the error of a fit. Its derivative columns are differences of two
+  patterns a step apart, and at the engine's step of about 1e-5·|p| the f32
+  round-off showed: B_iso columns tens of per cent off, and with them the esds
+  and, to a fraction of an esd or more, the values. A fit on the kernel now
+  differences its B_iso, U, occupancy and position columns over a step 100 to
+  500 times wider. Measured on three synthetic constant-wavelength patterns,
+  the columns are then 0.001–0.24 % from the f64 ones, the esds within 0.11 %
+  and the values within 0.013 esd of the f64 fit (they were up to 20 % and
+  1.65 esd). The f64 CPU path stays the reference, and is what to quote from:
+  turn the header's GPU chip off
   ([VALIDATION.md](./VALIDATION.md#gpu-acceleration-precision)).
 
 **Not yet**
@@ -212,6 +225,10 @@ approximate, however plausible its output looks.
   (likewise `2H`, `57Fe3+` for any tabulated isotope).
 - X-ray form factors: Cromer–Mann coefficients for 98 neutral atoms H–Cf
   (Vol. C), each checked to give f(0) = Z.
+- Anomalous X-ray scattering: f′ and f″ at the laboratory Kα lines (Cr to In,
+  96 elements; Cromer & Liberman), added to the form factor in the powder and
+  the single-crystal structure factor when the wavelength is within 0.5 % of
+  a tabulated line. With a tube's Kα₁ + Kα₂ both lines take Kα₁'s values.
 - Magnetic form factors: ⟨j0⟩ for 97 ions and ⟨j2⟩ for 95 (Vol. C). The
   tables support the dipole form for g ≠ 2, but calculations use ⟨j0⟩ only
   (see [Magnetic structures](#magnetic-structures)).
@@ -221,7 +238,11 @@ approximate, however plausible its output looks.
 **Not yet**
 - Ionic X-ray form factors (neutral atoms only).
 - Magnetic form factors for the 5d ions W–Ir (Kobayashi 2011).
-- Anomalous dispersion (f′, f″).
+- Anomalous scattering at any other wavelength (a synchrotron): the form
+  factor is then f0 alone.
+- Neutron cross-sections for an isotope other than ²H: the linear absorption
+  coefficient μ is computed from the natural elements and deuterium, and a
+  site that names another isotope (¹¹B, ¹⁶⁰Gd) is refused by name.
 
 ## Powder diffraction
 
@@ -231,6 +252,32 @@ approximate, however plausible its output looks.
   range needing more than 300 000 reflection families (or 6×10⁷ index triples,
   or an index above 2047) is an error naming the cell, as a typo'd or diverged
   cell usually is.
+- Where d_min is: on time of flight, below the fit window's short-d edge the
+  list holds every reflection whose own peak support still reaches the edge,
+  in one unbroken run down from it (the lines just outside the window are
+  drawn, so every point in it has all its lines; the support is 20 peak
+  widths, and a Lorentzian's far tail, which is drawn further for the lines
+  in the list, does not lengthen it), never lower than half the edge's d.
+  Reflections just above a d where an instrument file's β polynomial falls to
+  zero are not counted in that run: their decay length 1/β runs away there,
+  so by the support alone they would reach any window, but those decay
+  constants are an extrapolation of the file, not a measured profile (NOMAD
+  bank 5 below d 0.269 Å). They are drawn only where the list reaches them
+  anyway (the whole pattern, or a window whose edge lies below d 0.331 Å on
+  that bank: there the two runs join, and the list's start steps from d
+  0.284 Å to the file's stop at 0.266 Å, the one step left in a list's end
+  as the window's edge moves). The list is stopped earlier only where the peak terms give no
+  peak (σ², α or β not positive below some d: an instrument file's
+  polynomials past the range its standard covered); at constant wavelength,
+  the data's own range; for X-rays never below 0.25 Å (sin θ/λ = 2.0 Å⁻¹, the
+  range the four-Gaussian form factors are valid over). The points a list does
+  not reach are left out of the fit and of wR, GoF and the point count, and the
+  page says where the list stops and why. Magnetic satellites keep d ≥ 0.5 Å on
+  time of flight. A fresh page fits the whole pattern; when the window reaches
+  well below the last resolved lines (spacing under one line width, binning
+  included), the page and `check_fit_range` suggest trimming it there, which
+  is faster and changes nothing above. The Prefit's Le Bail list and the tick
+  rows take the same range.
 - Constant-wavelength peaks: Gaussian or pseudo-Voigt, with Caglioti U/V/W
   widths, a Thompson–Cox–Hastings Lorentzian size/strain term, and
   Finger–Cox–Jephcoat axial asymmetry.
@@ -245,7 +292,10 @@ approximate, however plausible its output looks.
   (GSAS-II's definitions, starting at GSAS-II's new-phase 1000 and 1 µm) and
   a Gaussian microstrain are rows beside them, and a profile stage refines the
   sample's rows. Where the file gives no positive width inside the data's
-  d-range the reflections are not drawn and the Instrument card says where.
+  d-range the reflections are not drawn and the Instrument card says where;
+  at the short-d end the list stops there and the points below are not
+  fitted. Just above such a d the decay rate β is small, so those few lines
+  carry long tails as the file gives them.
   The Lorentzian tails are drawn out to where they hold less than 0.02 % of a
   peak; the first evaluation of such a pattern is slow, and later ones reuse
   the peaks that did not move.
@@ -275,11 +325,19 @@ approximate, however plausible its output looks.
   (a short-d stretch of overlapping TOF lines) say nothing of it. The
   Background group's own terms box does not warn.
 - Corrections: March–Dollase preferred orientation (averaged over each
-  family's Laue equivalents, as GSAS-II); sample displacement and
+  family's Laue equivalents, as GSAS-II; on a magnetic line, each member of
+  the family with its own factor); sample displacement and
   transparency, Debye–Scherrer absorption, and Suortti surface roughness
   (opt-in); crystallite size (isotropic, with uniaxial in the core only) and
   microstrain (isotropic,
   uniaxial, or generalized Stephens) — see [MICROSTRUCTURE.md](./MICROSTRUCTURE.md).
+  A uniaxial width on a family whose members lie at different angles to the
+  axis (a cubic phase) is drawn as the family's sub-families, each with its
+  own width. Magnetic satellites take the texture, the hkl-dependent widths
+  and the Lorentz setting of the nuclear peaks.
+- A line of a phase without inversion that holds an absorbing nucleus
+  (natural B, Cd, Sm, Eu, Gd) or, with X-rays at a laboratory line, any f″,
+  is the mean of its Friedel pair: the two scatter differently.
 - Multi-phase refinement and Le Bail extraction.
 - A cell and space-group gate before refinement (agent tool
   `check_cell_symmetry`): a Le Bail fit refines the cell, then every leftover
@@ -306,15 +364,57 @@ approximate, however plausible its output looks.
 
 **Approximate**
 - Axial asymmetry is modelled on the low-angle side (2θ < 90°) only.
+  GSAS-II draws the tail above 90° too, mirrored to the high-angle side; near
+  90° the tail is not small (at 89°, S/L 0.05, H/L 0.03, Γ 0.01°, it is 7.4 %
+  of the peak height), so just above 90° the two programs differ by about
+  that much. Its
+  integration is accurate to 10⁻⁴ of the peak height while the tail is at
+  most 256 FWHM long, S/L and H/L ≤ 0.2 and tan 2θ ≥ S/L + H/L (`docs/EQUATIONS.md`, axial
+  divergence). With S/L or H/L exactly 0 (the other positive) the peak is
+  the limit that small values approach, with its full tail and no jump; with
+  both 0 it is symmetric. The fit report and the Agent's `refine` and
+  `diagnose_fit` say in one line how many peaks drawn with the asymmetry on
+  lie outside that domain, inside the fit window ("N peaks lie outside the
+  accurate asymmetry domain"); a peak at 2θ ≥ 90° counts as outside. No peak
+  is named.
+- The asymmetry is on from the load when the instrument file gives S/L and
+  H/L, at the file's values (GSAS-II's SH/L split evenly, with no floor: a
+  file's 0.002 is used as 0.002). H/L follows S/L by a tie while the two
+  start equal; a GSAS `.prm` whose S/L and H/L differ gives two rows, each at
+  its file value. The data determine mostly their sum, so freeing both
+  together correlates them strongly. The MCP server's `build_refinement`,
+  `check_fit_range` and `simulate_pattern` follow the same rule from the
+  instrument passed in, with `asymmetry` to switch it; `check_cell_symmetry`
+  refines its own asymmetry in its Le Bail fit, whatever the file gives.
 - The cell and space-group gate fits a simplified profile. At constant
   wavelength it is one pseudo-Voigt width with a refined Lorentzian fraction.
   On time-of-flight data it is a back-to-back exponential with four refined
   width terms (σ₁², σ₂², α, β₀), not the instrument's full resolution curve. An
   impurity's expansion is limited to ±3 %. The gate reads d ≥ 0.7 Å by default.
+- A TOF peak is evaluated at the bin centre, not integrated over the bin; at
+  short d, where a line is about one bin wide, that limits the accuracy.
+- The "last resolved lines" a trim is suggested at are read from the model
+  (each phase's lines at their calculated intensities and the profile's
+  widths), not from the data's noise.
+- A constant-wavelength list is the data's range: a line just beyond the
+  data's last point whose tail reaches into it is not drawn.
+- NOMAD bank 4 at long time of flight: the bundled NOMAD 2023A instrument
+  file's profile does not describe the bank past about 15000 µs. Its Si
+  standard has no usable bank-4 line beyond 14785 µs, so the widths there are
+  the file's extrapolation, and a line such as GaTa₄Se₈'s 4 4 0 at 16560 µs
+  (d 1.834 Å) is broader than the file says. A fit window that includes it
+  fits worse, and the sample's Lorentzian microstrain goes to its lower bound
+  of 0: the NOMAD example gives wR 2.48 % over 3000–17067.65 µs, against
+  2.21 % over 3000–16000 µs. GSAS-II v5.11.0 with the same file degrades the
+  same way (wR 2.48 %, microstrain −74(108) with no bound), so the cause is
+  the file, not the peak function. A sample-profile result there reads the
+  file's extrapolation as much as the sample.
 
 **Not yet**
 - Spherical-harmonic texture; powder extinction; microabsorption (Brindley);
   flat-plate absorption.
+- X-ray form factors beyond sin θ/λ = 2.0 Å⁻¹ (Waasmaier–Kirfel, THY-92):
+  until then an X-ray list stops at d = 0.25 Å.
 - High-angle axial asymmetry; the Ikeda–Carpenter moderator peak shape; TOF
   absorption and extinction.
 - Sample size and Lorentzian microstrain rows for a FullProf session; FullProf's
@@ -465,6 +565,19 @@ approximate, however plausible its output looks.
   in the rows it is given and runs no moment search of its own
   (`refine_magnetic_powder` with `restarts` and only the moment rows free
   searches first), and it holds k: a k component passed free is not refined.
+- Refine moments (page and MCP) kicks an amplitude the fit leaves at exactly 0
+  to 0.1 µB and keeps it only when Hamilton's test at 5 % says the data
+  require it (several such amplitudes one at a time, backward). The test
+  assumes the model is right otherwise: on synthetic MnWO₄ with an error the
+  fit does not model (Uiso, width, background shape, form factor), a truly
+  zero component was kept in 3 of 40 fits, against 2 of 40 expected from a 5 %
+  test. A held amplitude is not shown to be zero: the result gives the 95 %
+  profile limit the data allow (up to about 1 µB for a 0.5 µB ferromagnetic
+  component at k = 0 in those tests). A kept amplitude's sign is a domain
+  choice. "Direction not determined" is read from the null directions of the
+  moments step's covariance (and of the kicked fit, when that is not kept);
+  a direction the data determine only weakly, without a null direction, is
+  not caught. The single-crystal and magnetic-PDF moment fits do not kick.
 - The k = 0 guard is advice, not a rule: the method's order (ADPs before the
   magnetic step) is the user's. It does not apply to k ≠ 0 satellites that
   overlap nuclear lines by accident in d, where a nuclear-first fit can still
@@ -520,7 +633,40 @@ approximate, however plausible its output looks.
 **Approximate**
 - SHELX WGHT weights are implemented, but nothing sets their a and b terms
   yet, so both the fit and the reported wR2 and GooF weight by σ only.
+- A satellite within 0.001 of a whole index (an incommensurate k that small) is taken
+  for the nuclear reflection.
+- The other way round, an index written from a cell transformed with rounded
+  coefficients is off by the rounding times the index: 33 × 0.3333 = 10.9989 is 0.0011
+  from 11, and is read as a satellite, left out of a fit without a magnetic model. The
+  page says how many satellites it leaves out: a count where the file should have
+  none is the sign. Transform the file with exact coefficients.
+- A single-crystal project from a file with indices that are not whole numbers, saved
+  without a magnetic model and with the σ filter on, can open without a fit that was
+  right: one saved before 2026-12-21 whose satellites were all outside its resolution
+  range, or one saved since from nearly whole indices. The filter chose its
+  reflections against the model the fit started from, which the project does not
+  keep, so the fit's R factors cannot be worked out again.
+- Merging the equivalents under a magnetic model asks a satellite for the group's
+  absences too, and leaves some out: (0, 1.5, 0) in P 2₁.
+- A single-crystal project saved merged, whose file has a batch without a number beside
+  numbered ones, is opened with its fit only when the fit's R and wR, worked out again
+  from its parameters on the page's reflections, are those it stored to 0.1 % of
+  their value (a relative difference of 0.001: a stored R of 5.000 % is matched by
+  4.995–5.005 %), and its R_exp shows no more observations than the page fits. The
+  same holds for a project from a file with indices that are not whole numbers.
+  A fit that was right can then be dropped, with a notice that says only what was found:
+  - with the σ filter on, when the last Refine moved the filter's cut: the cut was
+    chosen against the model that Refine started from, which the project does not keep;
+  - when a row was tied, or a reflection omitted, after the fit, which the page allows
+    without clearing it.
+  A version before 2026-12-21 with the σ filter on is one such case too. A flag in the
+  project file saying which version merged it would settle all of them; there is none.
 - The FullProf `.int` k-vector header variant has not been checked in FullProf.
+- A FullProf `.int`'s `cod` column (the number of the scale factor, FullProf manual)
+  is kept with each reflection but not used: it gives no batch scale.
+- A project saved before 2026-12-21 keeps its reflections as they were read then:
+  the F of a `.int` with `Itypdata` 1 as if they were F², and the satellites of a
+  file with a k list at the fundamentals' indices. Load such a file again.
   Real files use the supercell merge instead.
 
 **Known issues**
@@ -531,7 +677,8 @@ approximate, however plausible its output looks.
   the page, so check the loaded reflections, or use `.int`.
 
 **Not yet**
-- Twinning (BASF); anomalous dispersion and absolute structure; iterative WGHT
+- A non-merohedral twin (HKLF 5) and more than one merohedral law at a time
+  ([SINGLE_CRYSTAL.md](./SINGLE_CRYSTAL.md)); iterative WGHT
   reweighting; completeness against the theoretical unique set.
 - An absorption-correction UI. The correction core (neutron μ, crystal shape,
   transmission, face indexing) is validated against WinGX but has no UI.
@@ -684,8 +831,38 @@ Conventions are pinned in
   is an error.
 - Powder patterns: two- or three-column text (x y [σ]), the GSAS-II CSV export,
   ILL powder files, and GSAS standard histograms (`.gsa`, `.gss`, `.fxye`).
+- Columns of text (powder x y [σ], a reduced PDF, a plain h k l I [σ] list) may
+  be separated by spaces, tabs, semicolons or commas. A **decimal comma** is
+  read only where the file shows it without doubt: semicolons or tabs between
+  the columns, or spaces if every number has a comma (the indices of an h k l
+  list need none). So `10,02;1234;35` is read and `10,02 1234 35` is refused, as
+  is every file that can be read two ways; the message names the line. So is
+  `10,5` or `1,234` in every row, two columns of whole numbers or one of decimal
+  commas: a space after the comma, or another separator, says that there are two.
+  A comma that groups three digits (`1,234.0`) is read as a thousands separator
+  only in a file with decimal points whose columns are separated by semicolons
+  or tabs.
+- A row with a field empty, missing or not a number is left out, and the page
+  and MCP say how many and in which lines. So is a row without σ in a file
+  whose other rows give one, and a row with another number of columns than the
+  table; more than one such row in ten and the file is refused. An empty field
+  is one between two separators, at the start of a line too. A column that is
+  empty in every row is layout and is ignored (a tab before each line, two tabs
+  that line up the columns), so an intensity column with no value in any row
+  cannot be told from it: `10.02`, two tabs, `35` in every row is x and y = 35.
+  Two tabs in some rows only are a missing value, and those rows are left out.
+  Lines of words below the last row are a footer.
+- In a time-of-flight file one short row costs two points, its own and the one
+  before it: the first column is a bin's edge, and without it the bin before has
+  no upper edge. A row that lacks only its intensity costs one.
+- What no reader can tell: `9,50,535,231,25` in every row is five whole
+  numbers, or 9.50, 535.231 and 25. Such a file is refused as soon as one of its
+  numbers shows it ("10,02"), and otherwise read as more columns than it has. A
+  space as thousands separator (`9.50 21 812.225`) separates columns, as any
+  space does. Check the first points of such a file.
 - Instrument files: GSAS-II `.instprm`, classic GSAS `.prm`, and FullProf `.irf`
-  (including the `INSTRM=6` variant).
+  (including the `INSTRM=6` variant). Every value must be a plain, finite number:
+  a Fortran D exponent (`1D+0`) or a unit after the number is refused, and named.
 - Single-crystal and PDF files: see their sections above.
 
 **Supported: output**
@@ -711,10 +888,30 @@ Conventions are pinned in
 - GSAS histograms: banks in FXYE/FXY format with SLOG/RALF (TOF) or CONST (CW)
   binning are checked against real POWGEN files. STD/ESD fixed-column packing
   follows GSAS-II's reader and is covered by synthetic tests only.
+- Time-of-flight abscissae are read as GSAS-II reads them (bin edges to bin
+  centres, the last row dropped; a `.gsa` file's Y ÷ the bin's width), checked
+  against GSAS-II's own import of synthetic files and of the NOMAD example. A
+  TOF bank without explicit abscissae (STD/ESD) is read as before, with SLOG
+  channel centres: GSAS-II builds such a bank's abscissae as start + step·j,
+  which is not SLOG binning. GSAS-II gives a negative-width bin (values out of
+  order) a negative intensity; MATERIA drops it. A file written from a GSAS-II
+  project's own arrays holds bin centres and divided intensities already; read
+  as GSAS-II reads it, it moves half a bin again and its Y and σ are divided by
+  the bin width a second time (as in GSAS-II). A `CONST` bank used as TOF (its
+  unit set by hand) is read as written; GSAS-II reads any histogram with a TOF
+  instrument as bin edges.
+- A TOF pattern exported to `.xye` is written as bin edges whose midpoints are
+  the points. Where the pattern has a gap (channels without counts left out),
+  the edges around it go up and down: GSAS-II and MATERIA still read every
+  point at its own abscissa, but another program reading the first column as
+  edges does not.
 - A `CONST` bank is read as constant wavelength. A rare constant-step TOF
   `CONST` bank needs its unit set by hand.
 - Mantid `XYDATA` exports (`SaveFocusedXYE`, POWGEN `.dat`) are read as plain
-  x y σ columns, the TOF unit taken from their `#` header. Their abscissa is
+  x y σ columns, the TOF unit taken from their `#` header, the TOF values as
+  bin edges (as GSAS-II reads an xye file; Y is not divided). A row with
+  Y ≤ 0 keeps its esd here, where GSAS-II gives it no weight; a row with esd 0
+  and Y > 0 gets weight 1 here, √Y as its esd in GSAS-II. Their abscissa is
   the focused TOF (difC·d), and the file carries no calibration: load the
   frame's `.instprm` with it. Checked on one real POWGEN file (local data).
 

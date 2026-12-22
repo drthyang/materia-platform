@@ -6,13 +6,14 @@
  */
 
 import type { StructureModel } from "@/core/crystal/types";
-import type { PowderPattern } from "@/core/diffraction/types";
+import type { PowderPattern, TofAbscissae } from "@/core/diffraction/types";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import { isMagneticModelParameterKind, type ParameterBinding, type RefinementParameter } from "@/core/refinement/types";
 import type { PowderProfile } from "@/core/workflow/powder";
 import type { BackgroundType } from "@/core/diffraction/background";
 import type { MagneticModel } from "@/core/magnetic/types";
-import { buildPowderSpec, type SiteTies, type PowderSpec, type MustrainModel, type SampleCorrections } from "@/app/powderSpec";
+import type { BankScaleBackground } from "@/core/project/types";
+import { buildPowderSpec, loadedCorrections, type SiteTies, type PowderSpec, type MustrainModel, type SampleCorrections } from "@/app/powderSpec";
 import { buildMultiPhaseSpec } from "@/app/multiPhaseSpec";
 import { buildSyntheticPowder } from "@/examples/synthetic";
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
@@ -61,7 +62,14 @@ export interface Session {
   rawInstrument?: { name: string; text: string; bank?: number; bundledDefault?: string; startingPointFor?: number };
   /** The user's original data file, retained verbatim on load, shipped in bundles
    *  as the exact original alongside the portable re-serialized data. */
-  rawData?: { name: string; text: string; bank?: number };
+  /**
+   * The data file as loaded. `tofAbscissae` is how the pattern's time-of-flight
+   * abscissae were read from `text` (parsers/tofBins.ts), and how the file is
+   * read again (another bank, another unit). Absent: GSAS-II's reading, that
+   * of every file loaded now. A project saved before 2026-11-30 opens with
+   * `"asWritten"` (app/projectIo.ts).
+   */
+  rawData?: { name: string; text: string; bank?: number; bankWindows?: Readonly<Record<string, { readonly min: number; readonly max: number }>>; bankScaleBackground?: Readonly<Record<string, BankScaleBackground>>; tofAbscissae?: TofAbscissae };
   /** Optional magnetic model over `structure`, for magnetic reflection ticks. */
   magnetic?: MagneticModel;
   /** The B-at-0 proposals the user applied (core/diagnostics/zeroAdp.ts): the rows carry the tie or the held value; this says why. */
@@ -97,9 +105,11 @@ export function emptySession(): Session {
   };
 }
 
+/** A structure on its synthetic pattern, with the corrections its instrument starts with (loadedCorrections: the asymmetry of an instrument file that gives S/L and H/L). */
 export function newSession(structure: StructureModel, instrument: InstrumentParameters = DEFAULT_INSTRUMENT): Session {
   const pattern = buildSyntheticPowder(structure);
-  const spec = buildPowderSpec(structure, pattern, instrument, true, DEFAULT_BACKGROUND_TERMS, DEFAULT_TIES);
+  const corrections = loadedCorrections(instrument, pattern);
+  const spec = buildPowderSpec(structure, pattern, instrument, true, DEFAULT_BACKGROUND_TERMS, DEFAULT_TIES, "isotropic", corrections);
   return {
     structure,
     extraPhases: [],
@@ -109,6 +119,7 @@ export function newSession(structure: StructureModel, instrument: InstrumentPara
     powderProfile: spec.profile,
     backgroundTerms: DEFAULT_BACKGROUND_TERMS,
     siteTies: DEFAULT_TIES,
+    ...(corrections ? { corrections } : {}),
     powderSource: SYNTHETIC_SOURCE,
   };
 }
@@ -144,11 +155,16 @@ export function structureCarried(s: Session): number {
 /**
  * A rebuilt row keeping the previous row's value and free state. A tie the
  * user made rides along (the spec only regenerates its own ties); rows the
- * spec ties itself take the spec's tie.
+ * spec ties itself take the spec's tie. An H/L row that followed S/L keeps
+ * that tie where the spec no longer makes it (the file's S/L and H/L differ):
+ * a project saved while H/L always followed S/L draws the same pattern after
+ * a rebuild.
  */
 export function keptRow(p: RefinementParameter, old: RefinementParameter | undefined): RefinementParameter {
   if (!old) return p;
-  const tie = isUserTie(old) && !p.expression ? { expression: old.expression!, group: old.group! } : {};
+  const tie = isUserTie(old) && !p.expression ? { expression: old.expression!, group: old.group! }
+    : p.kind === "asymHL" && !p.expression && old.expression ? { expression: old.expression }
+    : {};
   return { ...p, value: old.value, initialValue: old.initialValue, fixed: old.fixed, ...tie };
 }
 
@@ -239,7 +255,9 @@ export function buildSpecFor(structure: StructureModel, extraPhases: readonly St
  * Session for a real loaded dataset (CW or TOF). `buildPowderSpec` seeds the
  * full symmetry-allowed parameter set — for TOF that includes the back-to-back-
  * exponential profile (α/β/σ) plus fixed diffractometer constants — and
- * estimates the scale from the observed counts.
+ * estimates the scale from the observed counts. The corrections are the ones
+ * the instrument starts with (loadedCorrections): the axial asymmetry when
+ * its file gives S/L and H/L, at the file's values.
  */
 export function loadedSession(
   structure: StructureModel,
@@ -250,9 +268,10 @@ export function loadedSession(
   backgroundTerms = DEFAULT_BACKGROUND_TERMS,
   backgroundType?: BackgroundType,
 ): Session {
+  const corrections = loadedCorrections(instrument, pattern);
   const spec = extraPhases.length > 0
-    ? buildMultiPhaseSpec([structure, ...extraPhases], pattern, instrument, backgroundTerms, DEFAULT_TIES, "isotropic", undefined, backgroundType)
-    : buildPowderSpec(structure, pattern, instrument, true, backgroundTerms, DEFAULT_TIES, "isotropic", undefined, backgroundType);
+    ? buildMultiPhaseSpec([structure, ...extraPhases], pattern, instrument, backgroundTerms, DEFAULT_TIES, "isotropic", corrections, backgroundType)
+    : buildPowderSpec(structure, pattern, instrument, true, backgroundTerms, DEFAULT_TIES, "isotropic", corrections, backgroundType);
   // Optionally seed converged values (the bundled demo opens on a finished
   // refinement). The value becomes the baseline too, so it reads as clean, not
   // "modified", and Reset returns to it.
@@ -271,6 +290,7 @@ export function loadedSession(
     powderProfile: spec.profile,
     backgroundTerms,
     siteTies: DEFAULT_TIES,
+    ...(corrections ? { corrections } : {}),
     powderOverlay: null,
     powderSource: pattern.name,
   };
@@ -285,9 +305,13 @@ export interface BundledPowderExample {
   readonly refinedParams: Readonly<Record<string, number>>;
   readonly backgroundTerms?: number;
   readonly backgroundType?: BackgroundType;
+  /** The data and instrument files as loaded, kept in the session as a loaded file's are (the Instrument card reads them). */
+  readonly rawData?: Session["rawData"];
+  readonly rawInstrument?: Session["rawInstrument"];
 }
 
-/** The session a bundled demo opens with (`loadedSession` with the demo's own values and background). */
+/** The session a bundled demo opens with (`loadedSession` with the demo's own values and background, and its files). */
 export function bundledSession(ex: BundledPowderExample): Session {
-  return loadedSession(ex.structure, ex.pattern, ex.instrument, ex.extraPhases ?? [], { ...ex.refinedParams }, ex.backgroundTerms ?? DEFAULT_BACKGROUND_TERMS, ex.backgroundType);
+  const session = loadedSession(ex.structure, ex.pattern, ex.instrument, ex.extraPhases ?? [], { ...ex.refinedParams }, ex.backgroundTerms ?? DEFAULT_BACKGROUND_TERMS, ex.backgroundType);
+  return { ...session, ...(ex.rawData ? { rawData: ex.rawData } : {}), ...(ex.rawInstrument ? { rawInstrument: ex.rawInstrument } : {}) };
 }

@@ -102,8 +102,8 @@ describe("TOF profile of a GSAS-II file: the terms land where GSAS-II puts them"
           worst = Math.max(worst, Math.abs(got - want) / Math.abs(want));
         }
       }
-      // GSAS-II's Gaussian share of the microstrain uses difC alone, the app's row |dT/dd|: they differ by 2·difA·d/difC of that share.
-      expect(worst).toBeLessThan((c.sample.mustrainMix ?? 1) === 1 ? 1e-9 : 2e-3);
+      // The Gaussian share of GSAS-II's microstrain included (a mixing below 1): both take it to time of flight with difC alone.
+      expect(worst).toBeLessThan(1e-9);
     });
 
     it(`${name}: the integrated intensities are GSAS-II's, up to one constant`, () => {

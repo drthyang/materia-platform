@@ -33,8 +33,8 @@ import { expandStructureAtoms } from "@/core/diffraction/structureFactor";
 import { pdfPage, type PdfPageModel } from "@/app/pdfPage";
 import { activationOf, listSubgroups, parseBound } from "@/app/pdfSubgroups";
 import { gata4se8PdfExample } from "@/examples/gata4se8Pdf";
-import { MODE_PARENTS } from "@/core/crystal/irreps/validation/independentModeCount";
-import { cartesianCell, initMoyo, rng, seedOf } from "@/core/crystal/irreps/validation/independentNaming";
+import { MODE_PARENTS } from "@/testSupport/irrepsValidation/independentModeCount";
+import { cartesianCell, initMoyo, rng, seedOf } from "@/testSupport/irrepsValidation/independentNaming";
 
 type M3 = number[][];
 type V3 = number[];

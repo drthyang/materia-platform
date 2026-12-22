@@ -24,13 +24,12 @@
  * refined amplitudes and shows the report.
  */
 
-import type { Vec3 } from "@/core/math/types";
 import type { UnitCell } from "@/core/crystal/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { RefinementDiagnostics, RefinementParameter } from "@/core/refinement/types";
 import { isMomentParameterKind } from "@/core/refinement/types";
 import { momentBindingKey } from "@/core/magnetic/types";
-import { crystalComponentsToCartesian } from "@/core/magnetic/moment";
+import { momentCartesian } from "@/core/magnetic/moment";
 
 /** Moment vectors below this Cartesian magnitude (µ_B) are treated as zero when
  *  choosing the canonical sign — a paramagnetic/undetermined site must not cast
@@ -54,7 +53,7 @@ export function globalMomentSign(magnetic: MagneticModel, cell: UnitCell): 1 | -
     momentBindingKey(a).localeCompare(momentBindingKey(b)),
   );
   for (const m of ordered) {
-    const cart = crystalComponentsToCartesian(cell, m.components as Vec3);
+    const cart = momentCartesian(cell, m);
     for (let i = 0; i < 3; i++) {
       if (Math.abs(cart[i]!) > SIGN_EPS) return cart[i]! < 0 ? -1 : 1;
     }

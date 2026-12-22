@@ -75,6 +75,19 @@ thin, so adding a surface never adds science:
   ([AGENT_TOOLS.md](./AGENT_TOOLS.md)).
 - **Workers:** the same functions, off the UI thread.
 
+`src/core/layering.test.ts` fails when an application file under `src/core`
+imports an upper layer (`parsers`, `visualization`, `app`, `components`,
+`agent`, `mcp`, `workers`, `examples`, `testSupport`) or React. One exception
+is recorded, by name:
+
+- **`core/diagnostics/knownPhases.ts` → `parsers/cif`.** The known-phase
+  library (aluminium, vanadium, Si, LaB₆, …) stores each phase as a cell, a
+  space-group symbol and its sites, writes that out as CIF text and builds the
+  structure with `parseCif`, which resolves the symbol and setting, types the
+  elements and snaps sites onto special positions. Building it without the CIF
+  reader means re-doing that path in core with the same results, a redesign
+  rather than a move, so the import stays until that is done.
+
 ## Source tree
 
 ```
@@ -117,7 +130,9 @@ src/
   visualization/     plot helpers: scales, axis units, reflection ticks, hit testing,
                      plot view maths (zoom, pan, readout, decimation; plotView.ts)
   examples/          bundled demo structures and datasets
-  testSupport/       helpers for tests over the git-ignored data/ folder
+  testSupport/       helpers for tests over the git-ignored data/ folder;
+                     irrepsValidation/ the subgroup engine's independent checks
+                     (moyo oracle, nuclear domains), test code only
 docs/
   ARCHITECTURE.md ROADMAP.md DATA_MODEL.md REFINEMENT_ENGINE.md
   AGENT_TOOLS.md MAGNETIC_SYMMETRY.md SINGLE_CRYSTAL.md VALIDATION.md
@@ -211,6 +226,20 @@ model's domain is rejected; anything else ends the fit).
   threads, and either runs it in-thread without one; the Jacobian rule (a PDF
   problem's analytic columns on the driver) is the same for all three.
 
+The page is cross-origin isolated (`COOP: same-origin`, `COEP: credentialless`;
+[`app/crossOriginIsolation.ts`](../src/app/crossOriginIsolation.ts)) so that
+Chromium's `performance.measureUserAgentSpecificMemory()` counts the workers'
+memory as well as the page's, for the header's memory pill
+([`app/memoryUsage.ts`](../src/app/memoryUsage.ts)). The dev and preview
+servers send the two headers. GitHub Pages cannot, so the built site registers a
+service worker ([`public/isolation-sw.js`](../public/isolation-sw.js)) that
+adds them to the site's documents and worker scripts. It caches nothing and
+never reloads the page, so isolation starts from the next load. `credentialless`
+keeps loading cross-origin resources without CORS (the Google Fonts stylesheet),
+fetched without cookies. Where the measurement is refused (other browsers, or a
+Chromium whose renderer is not locked to one site) the pill counts the page's
+heap alone.
+
 The protocol is a typed request/response message set
 ([`workers/protocol.ts`](../src/workers/protocol.ts)). Data types cross the
 boundary as plain JSON through structured clone. Components talk to workers only
@@ -276,8 +305,10 @@ evaluations.
 
 The `useGpu` request flag is off by default in the `ComputeClient` API — a
 caller opts in per request. The powder workbench sets it for every single-phase
-nuclear refinement that is not staged, so a browser with WebGPU runs that
-refinement on the kernel; without WebGPU it falls back to the CPU pool. In the
+nuclear refinement that is not staged. The client honours it on
+constant-wavelength data (`workers/gpuScope.ts`; a time-of-flight fit's columns
+come from the f64 CPU pool), so a browser with WebGPU runs that refinement on
+the kernel; without WebGPU it falls back to the CPU pool. In the
 app that choice is the user's: the header's GPU chip is the control, lit by
 default where an adapter exists, and turning it off holds every fit on the exact
 f64 CPU path. The post-fit status line reports whether a given refinement

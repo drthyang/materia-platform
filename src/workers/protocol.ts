@@ -18,6 +18,7 @@ import type { BackgroundType } from "@/core/diffraction/background";
 import type { StageKinds } from "@/core/workflow/structureRefinement";
 import type { LeBailPrefitResult } from "@/core/workflow/leBailPrefit";
 import type { TofCalibration } from "@/core/workflow/leBail";
+import type { JointTwoPhaseFit, JointTwoPhaseOptions, TwoPhaseAverageModel, TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
 
 export interface RefinePowderRequest {
   readonly type: "refinePowder";
@@ -107,6 +108,8 @@ export interface LeBailPrefitRequest {
   readonly fitRange?: { readonly min?: number; readonly max?: number };
   /** TOF diffractometer calibration — required for a TOF pattern. */
   readonly tof?: TofCalibration;
+  /** The Prefit's wider reach on 2θ: an unsettled fit tried again from the low-angle end up (leBailPrefit.ts). */
+  readonly lowAngleFirst?: boolean;
 }
 
 export interface RefineSingleCrystalRequest {
@@ -249,8 +252,45 @@ export interface AnalyticRequest {
   readonly freeValues: number[];
 }
 
+/**
+ * One worker's share of a split pool's termination: rows
+ * [offset, offset + length) of the band-limited sum of every curve
+ * (pdf/termination `bandLimitWindow`; workers/pdfSplitPool `BandLimitJob`).
+ * It needs no problem replica, so any worker answers it.
+ */
+export interface BandLimitBatchRequest {
+  readonly type: "bandLimitBatch";
+  readonly requestId: number;
+  /** The whole model curves (each row sums over all of its curve). */
+  readonly curves: Float64Array[];
+  readonly r0: number;
+  readonly step: number;
+  readonly qmax: number;
+  readonly offset: number;
+  readonly length: number;
+}
+
+/**
+ * The joint two-phase ξ fit (core/workflow/pdfTwoPhaseJoint): the average
+ * model's free rows, the length and a refined together, G_loc from `local`.
+ * The forms in `fits` run one after the other in this worker, each from its
+ * own start (the two-step fit's length and a).
+ */
+export interface RefinePdfTwoPhaseRequest {
+  readonly type: "refinePdfTwoPhase";
+  readonly requestId: number;
+  readonly average: TwoPhaseAverageModel;
+  readonly local: TwoPhaseLocalModel;
+  readonly range: { readonly min: number; readonly max: number };
+  readonly fits: readonly Pick<JointTwoPhaseOptions, "form" | "start">[];
+  readonly localRows?: JointTwoPhaseOptions["localRows"];
+  readonly rho0?: JointTwoPhaseOptions["rho0"];
+}
+
 export type ComputeRequest =
   | AnalyticRequest
+  | RefinePdfTwoPhaseRequest
+  | BandLimitBatchRequest
   | RefinePowderRequest
   | RefinePdfRequest
   | RefineMpdfRequest
@@ -264,6 +304,13 @@ export interface ComputeSuccess {
   readonly requestId: number;
   readonly ok: true;
   readonly result: RefinementResult;
+  /**
+   * The calculated data points the refinement ended on (engine
+   * `yCalcOfResult`), beside the result and not in it: the client records it
+   * for the result object it hands on, so the caller draws the fit without
+   * evaluating the model again. Transferred, not copied.
+   */
+  readonly yCalc?: Float64Array;
 }
 
 /** Acknowledgement that an evaluator worker built its problem replica. */
@@ -297,6 +344,13 @@ export interface AnalyticSuccess {
   readonly columns: (Float64Array | null)[];
 }
 
+/** A worker's rows of each curve's termination, in the request's order. */
+export interface BandLimitSuccess {
+  readonly requestId: number;
+  readonly ok: true;
+  readonly curves: Float64Array[];
+}
+
 /** Result of a Le Bail cell pre-fit. */
 export interface LeBailPrefitSuccess {
   readonly requestId: number;
@@ -304,7 +358,14 @@ export interface LeBailPrefitSuccess {
   readonly leBail: LeBailPrefitResult;
 }
 
-export type ComputeResponse = ComputeSuccess | EvaluatorReady | EvaluateSuccess | AnalyticSuccess | LeBailPrefitSuccess | ComputeFailure;
+/** The joint two-phase fits, in the order asked. */
+export interface TwoPhaseSuccess {
+  readonly requestId: number;
+  readonly ok: true;
+  readonly twoPhase: JointTwoPhaseFit[];
+}
+
+export type ComputeResponse = ComputeSuccess | EvaluatorReady | EvaluateSuccess | AnalyticSuccess | BandLimitSuccess | LeBailPrefitSuccess | TwoPhaseSuccess | ComputeFailure;
 
 /** Per-cycle progress emitted during a powder refinement (before the final
  *  response), so the UI can animate the calculated curve as it converges. */

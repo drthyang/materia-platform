@@ -88,7 +88,7 @@ own. Bindings must reference parameters present in the file; ids must be unique.
 | `mustrain?` | isotropic · uniaxial · generalized | Microstrain model. Absent ⇒ isotropic. |
 | `overlay?` | `{calc[], background[]}` | Reference curves of a view-only pattern (GSAS-II CSV); one value per point. |
 | `source` | string | Provenance of the data (file name or demo marker). |
-| `rawInstrument?`, `rawData?` | `{name, text, bank?}` | The user's original files, verbatim — shipped in FullProf/GSAS-II bundles. `bank?` (number): the bank of a multi-bank file that is on the page (an `.instprm`'s `#Bank N`, a GSAS histogram's `BANK N`); absent for a one-bank file and in files saved before the bank could be chosen, which open unchanged. `bundledDefault?` (string, `rawInstrument` only): the instrument file is a default shipped with the app, by its id (`nomad-2023A`), not a file the user loaded; the text is stored all the same, so the project opens without the bundle, and the field brings back the statement that defaults are in use. Absent for a user's file and in older files. `startingPointFor?` (number, `rawInstrument` only): the data bank the instrument file has no bank for, on which the user chose to start from the file's bank `bank` ("Use bank M's parameters as a starting point"); Refine is held on such a data bank without it. Absent otherwise and in older files. |
+| `rawInstrument?`, `rawData?` | `{name, text, bank?}` | The user's original files, verbatim — shipped in FullProf/GSAS-II bundles. `bank?` (number): the bank of a multi-bank file that is on the page (an `.instprm`'s `#Bank N`, a GSAS histogram's `BANK N`); absent for a one-bank file and in files saved before the bank could be chosen, which open unchanged. `bundledDefault?` (string, `rawInstrument` only): the instrument file is a default shipped with the app, by its id (`nomad-2023A`), not a file the user loaded; the text is stored all the same, so the project opens without the bundle, and the field brings back the statement that defaults are in use. Absent for a user's file and in older files. `startingPointFor?` (number, `rawInstrument` only): the data bank the instrument file has no bank for, on which the user chose to start from the file's bank `bank` ("Use bank M's parameters as a starting point"); Refine is held on such a data bank without it. Absent otherwise and in older files. `tofAbscissae?` (`rawData` only): the reading version of the file's time-of-flight abscissae, see [Reading versions](#reading-versions-tof-abscissae). `bankWindows?` (`rawData` only): a fit window per bank, keyed by the bank number (`"4"`), `{min, max}` in the data's unit; a switch to a bank with one sets the fit window to it. `bankScaleBackground?` (`rawData` only): each bank's own scale and background, keyed by the bank number, `{backgroundType?, backgroundTerms, phases, rows}` (the background's basis, absent for Chebyshev; its number of terms; the phases' structure ids, the primary first; the bank's `scale` and `background` parameter rows, as in `refinement.parameters`). A bank's entry is written when the page switches away from it; a switch back to it gives it those values again, and a bank without one (or whose entry was stored on other phases) starts its scale and background as the bank loaded onto an empty page does: the instrument's default background type and count, and the scale estimated from its counts. Both absent in older files, which open unchanged. |
 | `magnetic?` | `MagneticModel` | The applied magnetic model. Its moment rows/bindings are inside `refinement`. |
 | `refinement` | see above | |
 | `fitRange?` | `{min, max}` | Refinement window in the pattern's native unit. Absent ⇒ whole pattern. |
@@ -119,7 +119,8 @@ own. Bindings must reference parameters present in the file; ids must be unique.
 | `positionMode` | atomic · irreps | Per-coordinate shifts vs. symmetry-adapted mode amplitudes. |
 | `distortionModes?` | `{set: DistortionModeSet, parentName, fromActivation?, ownCell?}` | The parameterization built from a parent CIF, a subgroup activation or a mode CIF — stored whole, since it cannot be regenerated from the child structure alone. `ownCell`: the set's structure is a supercell child in its own cell, not the loaded structure's. Modes by parent irrep (a supercell child, a decomposition, a mode CIF) add, all optional: each mode's `irrep` (`{label, k, direction?, parentSite}`), the set's `amplitudeCells` (`{child, parent}`, lattice points for ISODISTORT's A_s and A_p) and `parent` (`{name, hermannMauguin?, number?, cell, centring, basis, origin, sites}`, the parent and the child basis a mode CIF writes). |
 | `spinModel?` | `{magnetic, parameters, bindings}` | The spin model handed over from the magnetic page (mPDF). Refined moment values are the ones in `refinement.parameters`. |
-| `boxcar?` | `{plan, lastRun?}` | Sliding-window plan (width, step, direction, restarts) and, if run, the whole scan (`BoxcarRun`). |
+| `boxcar?` | `{plan, lastRun?, joint?}` | Sliding-window plan (width, step, direction, restarts) and, if run, the whole scan (`BoxcarRun`). The plan's `xiLocal` is a box of the scan (`{direction, window}`), the two-phase fit's local box; `xiLocalSource?` (box · structure) says whether the local model is that box (or absent: the box) or the page's local structure (`localStructure`), and leaves the last box picked in `xiLocal`; `xiJointRows?` (hold · free; absent: free) is the joint fit's local-rows choice. `joint` is the last joint two-phase ξ fit: `{localRows, range, local, basis: {average, local?, averageFree?, localFree?, localWindow?, averageModel?, localModel?}, exp, sphere}`, each form `JointTwoPhaseFit` in its own slot (an esd or interval end with no value is `null`). `basis` is what the fit ran on, compared with the page to tell when the result no longer describes it: every row's value of the average and of the local model, their free rows, the box the local model was refined over (`localWindow`; absent for a local structure left as loaded), and `averageModel` / `localModel`, hex fingerprints of the rest the fit reads (each model's structure with its rows applied, the rows' fixed flags and ties, the bounds of the rows the fit can move, the bindings, and the average's restraints). A result with a basis field missing, `null` or not matching reads as "from an earlier fit"; the fingerprints are the app's own and not meant to be written by hand. **Earlier builds:** every field here beyond the plan's box is optional and new (`xiLocalSource`, `xiJointRows`, `joint`, `localStructure`), and `xiLocal` keeps its shape, so a build from before the local structure opens such a file with no schema bump; it ignores them, so the only effect there is that the local-structure choice is lost and the two-phase fit reads the box. |
+| `localStructure?` | `{name, structure, parameters, bindings, window?, rw?}` | The two-phase ξ's separate local structure (e.g. a subgroup CIF), its rows, and the box (Å) and Rw of its last fit; no `window`: the rows as loaded. Optional, no schema bump. |
 
 ## Design rules
 
@@ -214,6 +215,37 @@ powder block, reflections → a single-crystal block. v1 recorded no instrument,
 profile, background basis or fit window, so those take defaults (the profile is
 inferred from the parameter kinds where possible) and the migrated file's
 `metadata.notes` says so.
+
+### Reading versions: TOF abscissae
+
+A data file's text is kept verbatim in `rawData`, and the stored `pattern` is
+what was read from it. How a time-of-flight file's abscissae are read changed
+on 2026-11-30, so the record says which reading made the pattern
+(`parsers/tofBins.ts`):
+
+| `rawData.tofAbscissae` | Reading |
+| --- | --- |
+| `"binEdges"` | GSAS-II's (v5.11.0, `GSASIIscriptable.py` 650–663). Each value is a bin edge; the point sits at the bin's centre, xᵢ + (x_{i+1} − xᵢ)/2, and the last row is dropped. A GSAS-format (`.gsa`) file's Y and esd are divided by the bin's own width x_{i+1} − xᵢ, whatever its header says; an xye file's are not. Written by every save of a file loaded since. |
+| absent, or `"asWritten"` | The reading before: each value is the point's abscissa as written; a `.gsa` file's Y is divided by the central-difference width only when its header says "Y multiplied by the bin widths". Every project saved before 2026-11-30. |
+
+- **Opening.** The stored `pattern` is never read again on opening, so an old
+  project keeps its abscissae, its cell and every other value. It opens with
+  the reading stated as `"asWritten"`, so that another bank of its file (the
+  Data card's chooser) or another unit is read the old way too, and the kept
+  cell still fits. Saved again, its record is written as it was (no field), so
+  its step history's copies of the file stay shared.
+- **Moving an old project to GSAS-II's reading.** There is no conversion in
+  place. Load the project's data file again (Load data…): the page reads it
+  the GSAS-II way, starts the structure where the last fit left it, as for any
+  new data, and seeds the scale, background, sample profile and the rows that
+  follow the instrument again; further phases are added again. Refine from
+  there. The cell then moves by about half of Δt/t (NOMAD bank 4: a =
+  10.37596 → 10.3808 Å), to where an instrument file calibrated with GSAS-II
+  puts it.
+- **Export.** A TOF pattern is written to `.xye` with bin edges (one row more
+  than points; the last row only closes the last bin), so GSAS-II, and MATERIA,
+  reading the file back get the pattern's own abscissae whichever reading made
+  it.
 
 ## Extending the format
 

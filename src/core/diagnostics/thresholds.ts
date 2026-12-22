@@ -171,3 +171,13 @@ export const U_ORDER_MIN = 0.005;
  */
 export const OCCUPANCY_FULL = 0.99;
 
+
+/**
+ * An atom displaced by more than this (Å) in ONE refinement cycle is warned
+ * about (THY-128): the result names the atom, its displacement and the cycle
+ * (`diagnostics.largeAtomMoves`), and no number of the fit changes. The
+ * displacement is Cartesian, between the positions before and after the
+ * cycle, lattice translations removed, in the cell after it. A healthy cycle
+ * moves an atom by a small fraction of a bond length.
+ */
+export const ATOM_MOVE_WARNING = 0.5;

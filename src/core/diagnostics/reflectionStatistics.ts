@@ -22,6 +22,8 @@ export interface StatisticsRow {
   readonly l: number;
   readonly intensity: number;
   readonly sigma: number;
+  /** The batch it was measured in: equivalents merge within one. */
+  readonly batch?: number;
 }
 
 export interface FriedelCoverage {
@@ -46,6 +48,8 @@ export interface AbsenceViolation {
   readonly iOverSigma: number;
   /** I over the mean intensity of the allowed reflections at its resolution: how weak it is, as a fraction. */
   readonly ofAllowed?: number;
+  /** Its batch, in a measurement of two or more. */
+  readonly batch?: number;
 }
 
 export interface IntensityStatistics {
@@ -97,6 +101,8 @@ function pointGroupRotations(sg: SpaceGroup): SpaceGroup["operations"][number]["
  * own, and its ⟨|E² − 1|⟩ says nothing about a centre of symmetry.
  */
 const WILSON_MIN_SITES = 6;
+/** The fewest reflections a shell of |E² − 1| is made of, where the data have them. */
+const MIN_SHELL = 50;
 
 /** ε: how many point-group operations map h onto itself (h·R = h). */
 function epsilon(rotations: readonly SpaceGroup["operations"][number]["rotation"][], h: number, k: number, l: number): number {
@@ -135,52 +141,63 @@ export function reflectionStatistics(rows: readonly StatisticsRow[], cell: UnitC
     fraction: acentric > 0 && !centrosymmetric ? withMate / acentric : 0,
   };
 
-  // Merged in the Laue class: absences and intensity statistics read unique reflections.
-  const merged = mergeEquivalents(rows.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.intensity, sigma: r.sigma })), sg.operations).reflections;
+  // Merged in the Laue class, within a batch: absences and intensity statistics read unique reflections.
+  const merged = mergeEquivalents(rows, sg.operations).reflections;
   let measured = 0;
-  const allowed: { d: number; i: number; eps: number }[] = [];
+  // By batch: each is on a scale of its own until the refinement finds it.
+  const allowed = new Map<number | undefined, { d: number; i: number; eps: number }[]>();
   const forbidden: { m: (typeof merged)[number]; d: number }[] = [];
   // The absences counted as SHELXL counts them: in an acentric group, a forbidden reflection and its Friedel mate apart.
   const absent = rows.filter((r) => isReflectionAbsent(sg.operations, r.h, r.k, r.l) && !(r.h === 0 && r.k === 0 && r.l === 0));
-  for (const m of mergeEquivalents(absent.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.intensity, sigma: r.sigma })), sg.operations, { friedel: centrosymmetric }).reflections) {
+  for (const m of mergeEquivalents(absent, sg.operations, { friedel: centrosymmetric }).reflections) {
     measured++;
     if (m.sigma > 0 && m.intensity / m.sigma >= 3) forbidden.push({ m, d: dSpacing(cell, m.h, m.k, m.l) });
   }
   for (const m of merged) {
     if ((m.h === 0 && m.k === 0 && m.l === 0) || isReflectionAbsent(sg.operations, m.h, m.k, m.l)) continue;
     const d = dSpacing(cell, m.h, m.k, m.l);
-    if (Number.isFinite(d) && d > 0) allowed.push({ d, i: m.intensity, eps: epsilon(rotations, m.h, m.k, m.l) });
+    if (Number.isFinite(d) && d > 0) (allowed.get(m.batch) ?? allowed.set(m.batch, []).get(m.batch)!).push({ d, i: m.intensity, eps: epsilon(rotations, m.h, m.k, m.l) });
   }
 
-  // E² = I / (ε·⟨I/ε⟩) within resolution shells of equal count.
-  allowed.sort((a, b) => b.d - a.d);
-  const shellSize = Math.max(50, Math.round(allowed.length / 12));
-  const shellMeans: { dLow: number; mean: number }[] = [];
+  // E² = I / (ε·⟨I/ε⟩) within resolution shells of equal count, of one batch.
+  const shellMeans = new Map<number | undefined, { dLow: number; mean: number }[]>();
   let sumAbs = 0;
   let weak = 0;
   let n = 0;
-  for (let s = 0; s < allowed.length; s += shellSize) {
-    const shell = allowed.slice(s, Math.min(allowed.length, s + shellSize));
-    const mean = shell.reduce((acc, r) => acc + r.i / r.eps, 0) / shell.length;
-    shellMeans.push({ dLow: shell[shell.length - 1]!.d, mean: shell.reduce((acc, r) => acc + r.i, 0) / shell.length });
-    if (!(mean > 0)) continue;
-    for (const r of shell) {
-      const e2 = r.i / (r.eps * mean);
-      sumAbs += Math.abs(e2 - 1);
-      if (e2 < 0.1) weak++;
-      n++;
+  // A batch of a few reflections has no mean to normalize by (one alone reads E² = 1): left out where another has enough.
+  const enough = [...allowed.values()].some((b) => b.length >= MIN_SHELL);
+  for (const [batch, inBatch] of allowed) {
+    inBatch.sort((a, b) => b.d - a.d);
+    const shellSize = Math.max(MIN_SHELL, Math.round(inBatch.length / 12));
+    const means: { dLow: number; mean: number }[] = [];
+    shellMeans.set(batch, means);
+    for (let s = 0; s < inBatch.length; s += shellSize) {
+      const shell = inBatch.slice(s, Math.min(inBatch.length, s + shellSize));
+      const mean = shell.reduce((acc, r) => acc + r.i / r.eps, 0) / shell.length;
+      means.push({ dLow: shell[shell.length - 1]!.d, mean: shell.reduce((acc, r) => acc + r.i, 0) / shell.length });
+      // A batch of fewer has no mean of its own; with several, none such counts (a batch of one reads E² = 1).
+      if (!(mean > 0) || (inBatch.length < MIN_SHELL && (enough || allowed.size > 1))) continue;
+      for (const r of shell) {
+        const e2 = r.i / (r.eps * mean);
+        sumAbs += Math.abs(e2 - 1);
+        if (e2 < 0.1) weak++;
+        n++;
+      }
     }
   }
-  // A forbidden reflection's intensity against the allowed ones at its d.
-  const allowedMeanAt = (d: number): number | undefined => (shellMeans.find((sh) => d >= sh.dLow) ?? shellMeans.at(-1))?.mean;
+  // A forbidden reflection's intensity against the allowed ones of its batch at its d.
+  const allowedMeanAt = (d: number, batch: number | undefined): number | undefined => {
+    const means = shellMeans.get(batch);
+    return (means?.find((sh) => d >= sh.dLow) ?? means?.at(-1))?.mean;
+  };
   const violated: AbsenceViolation[] = forbidden.map(({ m, d }) => {
-    const ref = allowedMeanAt(d);
-    return { h: m.h, k: m.k, l: m.l, d, iOverSigma: m.intensity / m.sigma, ...(ref && ref > 0 ? { ofAllowed: m.intensity / ref } : {}) };
+    const ref = allowedMeanAt(d, m.batch);
+    return { h: m.h, k: m.k, l: m.l, d, iOverSigma: m.intensity / m.sigma, ...(ref && ref > 0 ? { ofAllowed: m.intensity / ref } : {}), ...(m.batch !== undefined ? { batch: m.batch } : {}) };
   }).sort((a, b) => b.iOverSigma - a.iOverSigma);
 
   const meanAbs = n > 0 ? sumAbs / n : NaN;
   const applies = !model || (model.sites >= WILSON_MIN_SITES && model.special <= model.sites / 2);
-  const reading = !Number.isFinite(meanAbs) ? "too few reflections to read"
+  const reading = !Number.isFinite(meanAbs) ? (allowed.size > 1 && n === 0 ? "too few reflections in any one batch to read" : "too few reflections to read")
     : !applies ? `no test here: ${model!.sites} independent site${model!.sites === 1 ? "" : "s"}, ${model!.special} on special positions — Wilson's distributions assume many atoms in general positions`
       : meanAbs >= (CENTRIC + ACENTRIC) / 2 ? `close to ${CENTRIC} (centrosymmetric)`
         : meanAbs >= ACENTRIC - 0.08 ? `close to ${ACENTRIC} (non-centrosymmetric)`

@@ -127,7 +127,7 @@ describe("parseFullProfInt (FullProf single-crystal .int)", () => {
       "not-a-count",
       "",
     ].join("\n");
-    expect(() => parseFullProfInt(bad, { strict: true })).toThrow(/line 4: expected the propagation-vector count.*found not-a-count/);
+    expect(() => parseFullProfInt(bad, { strict: true })).toThrow(/line 4: "not-a-count" in "not-a-count" is not a number as Fortran reads one/);
   });
 
   it("strict mode rejects an out-of-range k index", () => {
@@ -176,7 +176,6 @@ describe("writeFullProfInt (writer + round-trips)", () => {
     const again = writeFullProfInt(p.reflections, {
       title: p.title,
       wavelength: p.wavelength!,
-      itypdata: p.itypdata ?? 0,
       ipow: p.ipow ?? 0,
       format: p.format,
       ...(p.kVectors ? { kVectors: p.kVectors } : {}),

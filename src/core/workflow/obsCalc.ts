@@ -26,9 +26,9 @@ import type { PowderPattern } from "@/core/diffraction/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { resolveTies } from "@/core/refinement/constraints";
-import { applyParameters } from "@/core/workflow/apply";
+import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
-import { placePeaks, reflectionDRange, type PowderProfile } from "@/core/workflow/powder";
+import { magneticDRange, placePeaks, reflectionDRange, type PowderProfile } from "@/core/workflow/powder";
 import { phaseBindingsFor } from "@/core/workflow/multiPhase";
 import { magneticPhaseBindings } from "@/core/workflow/magneticPowder";
 import { generateReflections } from "@/core/diffraction/reflections";
@@ -47,6 +47,8 @@ export interface ReflectionObsCalc {
   readonly d: number;
   readonly iObs: number;
   readonly iCalc: number;
+  /** Single crystal: the batch it was measured in, where batches are kept apart. */
+  readonly batch?: number;
   /**
    * The crystallographic phase this reflection belongs to (multi-phase powder):
    * the primary structure is index 0, extra phases follow in load order.
@@ -177,7 +179,8 @@ export function powderReflectionObsCalc(
   // and is the model the magnetic satellites ride on.
   const appliedPrimary = applyParameters(structure, bindingsFor(structure.id), resolved);
   const bkg = x.map((xv) => evaluateBackground(xv, appliedPrimary.background, bgType, xMin, xMax));
-  const { dMin, dMax } = reflectionDRange(pattern, appliedPrimary);
+  // Each phase's nuclear list as the fit draws it (it follows the window), the satellites over their own range.
+  const nuclearRange = (applied: AppliedModel): { dMin: number; dMax: number } => reflectionDRange(pattern, applied, fitRange ?? undefined);
 
   // Nuclear peaks for every phase. Each phase gets its own cell, atoms, and any
   // per-phase anisotropic microstrain; the profile/background are shared. Pass
@@ -188,6 +191,7 @@ export function powderReflectionObsCalc(
   const components: Component[] = [];
   for (const ph of phaseList) {
     const applied = ph.index === 0 ? appliedPrimary : applyParameters(ph.structure, bindingsFor(ph.id), resolved);
+    const { dMin, dMax } = nuclearRange(applied);
     const reflections = generateReflections(applied.model.cell, applied.model.spaceGroup, dMin, dMax);
     const intensities = powderPeakIntensities(applied.model, pattern.radiation, reflections, applied.scale, applied.po, applyLorentz);
     reflections.forEach((r, i) => {
@@ -211,22 +215,24 @@ export function powderReflectionObsCalc(
     // decomposition would render baked moments instead of the live parameter
     // values. Route through the magnetic-aware set (magneticPowder.ts) instead.
     const magBindings = multiPhase ? magneticPhaseBindings(bindings, structure.id) : bindings;
-    const appliedMag = applyMagneticMoments(magnetic, magBindings, resolved);
+    const appliedMag = applyMagneticMoments(magnetic, magBindings, resolved, appliedPrimary.model.cell);
     const magScaleBinding = magBindings.find((b) => b.kind === "magneticScale");
     const magFactor = magScaleBinding ? resolved[magScaleBinding.parameterId] ?? 1 : 1;
     const magScale = appliedPrimary.scale * magFactor;
     const mags: Component[] = [];
     // Each line's |F_M⊥|² summed over its family's members, as the powder pattern has it.
-    for (const s of satelliteIntensities(appliedPrimary.model, appliedMag, dMin, dMax)) {
-      const lp = lorentzPolarization(pattern.radiation, s.d);
+    const mag = magneticDRange(pattern, appliedPrimary);
+    // As `unitMagneticIntensities` (magneticPowder.ts) forms them: the sample's
+    // texture per family member, the Lorentz factor or none.
+    for (const s of satelliteIntensities(appliedPrimary.model, appliedMag, mag.dMin, mag.dMax, appliedPrimary.po)) {
+      const lp = applyLorentz ? lorentzPolarization(pattern.radiation, s.d) : 1;
       mags.push({
         kind: "magnetic", h: s.h, k: s.k, l: s.l, d: s.d,
         iCalc: magScale * lp * s.squared,
-        // No hkl here on purpose: the real magnetic satellites in
-        // `buildCombinedPeaks` are also placed without hkl (no anisotropic
-        // strain on satellites), so the decomposition must match that to stay
-        // on the F_obs = F_calc line.
-        sub: placePeaks(pattern, appliedPrimary, [{ d: s.d, intensity: 1 }]),
+        // With its index, as `buildCombinedPeaks` places the real satellite:
+        // the sub-peak then carries the same hkl-dependent broadening, and
+        // the decomposition stays on the F_obs = F_calc line.
+        sub: placePeaks(pattern, appliedPrimary, [{ d: s.d, intensity: 1, h: s.h, k: s.k, l: s.l }]),
         phaseIndex: 0, phaseId: "magnetic", phaseLabel: "magnetic",
       });
     }

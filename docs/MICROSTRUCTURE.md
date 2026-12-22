@@ -39,7 +39,7 @@ instrument deconvolution and esds
 | Quantity | Formula | Note |
 | --- | --- | --- |
 | Size (Scherrer) | D = 18000·K·λ / (π·X) [Å], shown in nm | K = 0.9 by default; cosθ cancels, so D is angle-independent; GSAS-II's p = 18000·K·λ/(π·LX) |
-| Microstrain (Williamson–Hall) | ε = π·Y / 72000, shown in % and ×10⁻⁶ | from β = 4·ε·tanθ; ε·10⁶ is GSAS-II's microstrain |
+| Microstrain (Williamson–Hall) | ε = π·Y / 72000, shown in % and ×10⁻⁶ | from β = 4·ε·tanθ with β the Lorentzian FWHM Y·tanθ; GSAS-II's Mustrain for the same Y is 10⁶·π·Y/18000, four times ε·10⁶ |
 
 - **Deconvolution.** Lorentzian breadths add, so the code subtracts a standard
   (LaB₆, Si, CeO₂) refined the same way: X_s = X − X_instr, Y_s = Y − Y_instr.
@@ -48,7 +48,8 @@ instrument deconvolution and esds
 - `williamsonHall`, the model-independent cross-check, fits
   β·cosθ = K·λ/D + 4·ε·sinθ to separately measured peak breadths and returns
   size, strain and R².
-- Checked against the GSAS-II constants and a synthetic Williamson–Hall recovery
+- Checked: the constants (ε = π·Y/72000, a quarter of GSAS-II's Mustrain; the
+  size constant 18000/π) and a synthetic Williamson–Hall recovery
   ([microstructure.test.ts](../src/core/diffraction/microstructure.test.ts)).
 
 ## 3. Generalized microstrain: Stephens (1999) ✅
@@ -62,7 +63,7 @@ indices, with S_HKL restricted by Laue symmetry
 | Data | Broadening | Added to |
 | --- | --- | --- |
 | CW | Γ_G(2θ) = 2√(2 ln2) · d² · √σ²(M) · tanθ | the Caglioti width, in quadrature |
-| TOF | σ_T = \|dT/dd\| · ½·d³·√σ²(M) | the TOF Gaussian variance |
+| TOF | σ_T = \|difC\| · ½·d³·√σ²(M) | the TOF Gaussian variance |
 
 - The CW form follows from δ(2θ) = 2·tanθ·(δd/d) and δd/d = ½·δM/M. Isotropic
   strain, σ(M) = 2ε·M, gives exactly Γ = 4√(2 ln2)·ε·tanθ.
@@ -92,6 +93,13 @@ the angle between the reflection and t
   isotropic Scherrer term.
 - `uniaxialSizeDimensions` converts X⊥ and X∥ into two sizes with the Scherrer
   relation (§2).
+- A powder line is a whole Laue family. Its members share |cosψ| only when the
+  Laue group keeps the axis (c of a tetragonal, hexagonal or trigonal cell, any
+  axis of an orthorhombic one). Where they do not — a cubic phase: of {100}'s
+  six members two lie along [001] and four across it — the line is drawn as
+  its sub-families, each with its share of the intensity and its own width
+  (`placePeaks`, for this size and for the uniaxial strain of §5;
+  [uniaxialFamily.test.ts](../src/core/workflow/uniaxialFamily.test.ts)).
 - Checked: the cos²ψ limits, the isotropic reduction, and needle versus platelet
   broadening ([anisoSize.test.ts](../src/core/diffraction/anisoSize.test.ts)).
   The pipeline test (§6) checks only emission and a finite pattern.
@@ -127,11 +135,14 @@ size (`uniaxialStrainFwhmDeg` in `anisoStrain.ts`):
 ### 5.1 Isotropic Mustrain for TOF ✅
 
 TOF has no Lorentzian Y, so strain enters the Gaussian variance. A constant
-ε = Δd/d spreads d by ε·d, mapped through T(d) = difC·d + difA·d² + difB/d
-(`isotropicStrainSigmaTof`):
+ε = Δd/d spreads d by ε·d, taken to time of flight with difC alone, as GSAS-II's
+sample terms are (`isotropicStrainSigmaTof`):
 
-    σ_T = |difC + 2·difA·d − difB/d²| · ε·d        [µs, added in quadrature]
+    σ_T = |difC| · ε·d        [µs, added in quadrature]
 
+- The calibration's difA and difB do not enter: GSAS-II's `GetSampleSigGam`
+  uses difC for every TOF sample term, and so does MATERIA
+  ([EQUATIONS.md §9](./EQUATIONS.md#9-time-of-flight-peak-profile)).
 - The broadening grows ∝ d, against ∝ d² for size.
 - It is exactly the isotropic limit of the Stephens TOF σ (§3), since
   σ²(M) = 4ε²/d⁴ gives σ_d = ε·d; tests agree to 8 digits.
@@ -164,6 +175,14 @@ three models.
   parameter.
 - Both subtract starting values, as breadths for CW and as variances in
   quadrature for TOF.
+- The GSAS-II bundle of a CW fit writes X and Y, the whole Lorentzian width,
+  into the `.instprm`, and its script sets every phase's GSAS-II Size and
+  Mustrain to none (Mustrain 0, LGmix 1, Size 10⁶ µm). GSAS-II adds those two
+  to X and Y and starts a new phase at 1 µm and 1000, which would widen every
+  peak by 1.8·λ/(π·cosθ) + (18/π)·tanθ centidegrees. Checked with a zero-cycle
+  GSAS-II run of the bundle: every reflection's Lorentzian and total FWHM
+  within 4·10⁻⁷ of the fit's
+  ([gsas2.ts](../src/core/export/gsas2.ts) `GSAS2_NO_SIZE`).
 
 **Approximate**
 - The starting values are not a refined standard: the instrument file's X and
@@ -178,7 +197,7 @@ evaluated with GSAS-II's own function, and its terms are the instrument's:
 rows of kind `tofFileProfile`, as read, which no stage frees. The sample is
 added to them (GSAS-II: `GetSampleSigGam`):
 
-    σ² = sig-0 + sig-1·d² + sig-2·d⁴ + sig-q·d  +  (|dT/dd|·ε·d)²
+    σ² = sig-0 + sig-1·d² + sig-2·d⁴ + sig-q·d  +  (difC·ε·d)²
     γ  = X·d + Y·d² + Z  +  10⁻⁶·difC·d·M  +  10⁻⁴·difC·d²/S
 
 | Row | Kind | Starts at | Freed by |
@@ -194,8 +213,9 @@ added to them (GSAS-II: `GetSampleSigGam`):
   them, 8.0 % with).
 - These numbers are GSAS-II's, not the readout of §2: M is a Lorentzian FWHM
   of 10⁻⁶·difC·d·M in TOF, S a size in µm.
-- ε and σ₁² widen every peak in proportion to d alike (exactly when
-  difA = difB = 0): the page never has both free; freeing one holds the other.
+- ε and σ₁² widen every peak in proportion to d exactly alike (the strain's
+  variance is (difC·ε)²·d²): the page never has both free; freeing one holds
+  the other.
 - GSAS-II writes its one Mustrain with a Lorentzian fraction. The bundle
   exports Mustrain = M + 2.3548·ε with fraction M/Mustrain, and Size = S.
 - No width is floored. Where σ², α or β is not positive inside the data's

@@ -8,12 +8,13 @@
  * the headless page holds. The views here are plain data, built by the store.
  */
 
+import { centringTranslations } from "@/core/crystal/symmetry";
 import type { Vec3 } from "@/core/math/types";
 import type { StructureModel } from "@/core/crystal/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { RefinementParameter } from "@/core/refinement/types";
 import { latticeCandidateLabel, type LatticeCandidate } from "@/core/magnetic/subgroupLattice";
-import { momentCartesian } from "@/core/magnetic/moment";
+import { isOverModulation, momentAlongAxes, momentMagnitude, OVER_MODULATION } from "@/core/magnetic/moment";
 
 /** A residual peak the k-search may use (the panel's peak table row). */
 export interface MagneticPeakView {
@@ -68,9 +69,10 @@ export interface MomentView {
   readonly site: string;
   /** The split-orbit number when the group splits the site's orbit. */
   readonly orbit?: number;
-  /** |M| in µB (Cartesian). */
+  /** |M| in µB (Cartesian): of a moment with a sine part that k keeps, the largest over the modulation (`muBIs` says so). */
   readonly muB: number;
-  /** Components along the crystal axes (µB per axis-length unit, as stored). */
+  readonly muBIs?: string;
+  /** Components along the crystal axes (µB), whichever frame the model gives (momentAlongAxes). */
   readonly components: readonly number[];
 }
 
@@ -85,7 +87,15 @@ export interface MagneticSelectionView {
    * That fit's rounds, where it ran as rounds (the powder page's refine_moments): how many, whether the moments
    * settled, and each amplitude's esd, with the scale's and the background's uncertainty in it (`esdIncludes`).
    */
-  readonly fitRounds?: { readonly count: number; readonly settled: boolean; readonly lastShiftOverEsd: number; readonly esd: Readonly<Record<string, number>>; readonly esdIncludes: boolean };
+  readonly fitRounds?: {
+    readonly count: number; readonly settled: boolean; readonly lastShiftOverEsd: number; readonly esd: Readonly<Record<string, number>>; readonly esdIncludes: boolean;
+    /** Amplitudes the fit left at 0 that the data do not require: held at 0, no esd (core/magnetic/momentsFit.ts). */
+    readonly heldAtZero?: readonly string[];
+    /** Amplitudes whose direction the data do not determine: no esd. */
+    readonly undetermined?: readonly string[];
+    /** What the zero-start test and the undetermined directions mean, one sentence each. */
+    readonly notes?: readonly string[];
+  };
 }
 
 export interface MagneticPanelState {
@@ -183,8 +193,10 @@ export function momentViews(structure: StructureModel, magnetic: MagneticModel):
   return magnetic.moments.map((m) => ({
     site: m.siteLabel,
     ...(m.orbitIndex !== undefined && m.orbitIndex > 1 ? { orbit: m.orbitIndex } : {}),
-    muB: Math.hypot(...momentCartesian(structure.cell, m)),
-    components: [...m.components],
+    // The largest |m| over the modulation (a helix's sine part too), over every phase.
+    muB: momentMagnitude(structure.cell, m, magnetic.propagation[0], centringTranslations(structure.spaceGroup.operations)),
+    ...(isOverModulation(m, magnetic.propagation[0], centringTranslations(structure.spaceGroup.operations)) ? { muBIs: OVER_MODULATION } : {}),
+    components: [...momentAlongAxes(structure.cell, m).components],
   }));
 }
 

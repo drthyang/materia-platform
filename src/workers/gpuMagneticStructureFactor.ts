@@ -22,6 +22,16 @@
  * MEASURED on hardware (Apple GPU, metal-3) via gpuValidationHarness.ts: max
  * relative |F_M|² deviation vs the CPU f64 truth 4.5e-7 on the Mn₃Ga AFM
  * (k=(½,0,0), 175 satellites) — far under the 1e-3 esd floor.
+ *
+ * EQUATIONS written again in the WGSL below (a hot loop; each is a copy to
+ * keep in step by hand): the sum of core/magnetic/structureFactor.ts
+ * `magneticStructureFactorEvaluator` for a real coefficient; the Debye–Waller
+ * factors of core/diffraction/structureFactor.ts `debyeWaller` and
+ * `anisotropicDebyeWaller`; ⟨j0⟩(s) of core/scattering/magnetic.ts
+ * `magneticFormFactorJ0`; M⊥ = M − q̂(M·q̂) of core/magnetic/moment.ts
+ * `perpendicularMoment`. p = 2.695 fm/μ_B is the CPU's `MAGNETIC_PREFACTOR`
+ * (one constant, shared). Units: moments in μ_B, s in Å⁻¹, B and U in Å², so
+ * F_M is in fm and |F_M|² in fm². Index: docs/EQUATIONS.md.
  */
 
 import type { StructureModel } from "@/core/crystal/types";
@@ -127,6 +137,19 @@ export const ION_STRIDE = 8;
 export const REFL_STRIDE = 8;
 export const MAGNETIC_STRUCTURE_FACTOR_WGSL = WGSL;
 
+/**
+ * Throws when a model holds an atom with a sine (quadrature) moment: the
+ * kernel sums real moments only (see `computeIntensities`).
+ */
+export function assertRealCoefficients(models: readonly (readonly ExpandedMagneticAtom[])[]): void {
+  if (models.some((atoms) => atoms.some((atom) => atom.sinMomentCart !== undefined))) {
+    throw new Error(
+      "The GPU magnetic kernel sums real moments only: this model has a sine (quadrature) part " +
+        "(a two-arm k, or a centring phase that is not real). Use the CPU magnetic structure factor.",
+    );
+  }
+}
+
 export class GpuMagneticStructureFactor {
   private constructor(
     private readonly device: GPUDevice,
@@ -152,6 +175,17 @@ export class GpuMagneticStructureFactor {
    * |F_M|² for every (model, reflection). `models` are pre-expanded magnetic atom
    * lists (one per Jacobian column, from `expandMagneticAtoms`); `reflections`
    * (with q̂) and the reciprocal edges are shared across the batch.
+   *
+   * The kernel sums REAL moments: Σ m·e^{2πi h·r}. That is the whole structure
+   * factor only for a model whose Fourier coefficients are real — k = 0 or a
+   * self-conjugate k on a lattice whose centring phases are ±1. An atom with a
+   * sine (quadrature) part — a two-arm k (helix, cycloid, elliptical
+   * modulation), or a centring phase e^{−2πi k·c} that is not real — carries
+   * `sinMomentCart`, which this kernel has no slot for, and its −k satellites
+   * need the conjugate coefficient: such a batch is refused (it throws), as
+   * `ExpandedMagneticAtom` requires, never summed without the sine part. The
+   * reflections must be the model's satellites: the kernel does not know k and
+   * cannot zero a nuclear index as the CPU structure factor does.
    */
   async computeIntensities(
     models: readonly (readonly ExpandedMagneticAtom[])[],
@@ -160,6 +194,7 @@ export class GpuMagneticStructureFactor {
   ): Promise<Float32Array[]> {
     const nRefl = reflections.length;
     const nModels = models.length;
+    assertRealCoefficients(models);
 
     // Ion table: one row per distinct form-factor id; ⟨j0⟩ coefficients or, when
     // the ion has none, the constant 1 the CPU falls back to (a0=b0=c0=0, d=1).
@@ -322,7 +357,7 @@ export async function gpuMagneticValidation(
     const t1 = performance.now();
     const cpu = hkls.map(({ h, k, l }) => cpuIntensity(h, k, l));
     const cpuMs = performance.now() - t1;
-    const scale = Math.max(...cpu.map(Math.abs), 1e-30);
+    const scale = cpu.reduce((m, v) => Math.max(m, Math.abs(v)), 1e-30);
     let maxRel = 0;
     for (let i = 0; i < hkls.length; i++) maxRel = Math.max(maxRel, Math.abs(gpuOut![i]! - cpu[i]!) / scale);
     return { maxRelError: maxRel, nRefl: hkls.length, gpuMs, cpuMs };

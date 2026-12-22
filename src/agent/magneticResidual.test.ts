@@ -82,5 +82,5 @@ O2 O2- 0.3075 0.3075 0.3400 1 0.6
     const withModel = await peaksWith(magnetic);
     expect(withModel.unexplained.some(near)).toBe(false);
     expect(withModel.misfits.find(near)?.near).toMatch(/^on \S+ magnetic (0 0 1 \+ k|0 0 2 − k|0 0 -1 − k|0 0 -2 \+ k)$/);
-  });
+  }, 30_000); // Measured: 3.1 s at most on CI (median 2.4 s), 0.7 s locally (11-28 watch list; local on c5c2b0b2).
 });

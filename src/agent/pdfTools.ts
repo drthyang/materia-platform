@@ -18,11 +18,13 @@ import { structureTable } from "@/agent/structureTable";
 import { bondsOf, cellOf, historyView, matchIds, occupancyConstraintsView, parameterSummary, pct, sig, siteSumNotes, type LiveToolHost } from "@/agent/liveCommon";
 import { change, freePlan, goToPlan, nothing, refinePlan, resetPlan, type Plans } from "@/agent/pages/plans";
 import { boxShell, boxcarStepIndex, boxcarWindows, followBond, type BoxcarRun } from "@/core/workflow/pdfBoxcar";
+import { XI_DEFAULT_STEP, correlationLengthOfFit, qbroadRowOf, qdampRowOf, withDataSigma } from "@/core/workflow/pdfCorrelationLength";
+import { parametersChangedSince } from "@/core/diagnostics/validationChecks";
 import type { RefinementResult } from "@/core/refinement/types";
 import type { ReportCheck } from "@/core/export/report";
 import { coordinationShells, type ShellBond } from "@/core/crystal/geometry";
 import { pdfPhaseBindingsFor } from "@/core/workflow/pdf";
-import { esdsWithTies } from "@/core/refinement/constraints";
+import { esdsForDerived, fittedEsds, shownEsds } from "@/core/refinement/constraints";
 import { CORRELATION_LISTED, bondValenceCheck, boundsCheck, convergenceCheck, correlationsCheck, findingChecks, noResultCheck, siteSumChecks } from "@/agent/reportChecks";
 import type { ReferenceEntry } from "@/agent/references";
 import { clearSubgroupPlan, inForceLine, listSubgroupsView, lowerSymmetryPlan } from "@/agent/subgroupTools";
@@ -46,18 +48,20 @@ export function readPdfTool(name: string, input: Input, port: PdfAgentPort, host
       return { steps: suggest_next_steps({ assessment: assessment(s) }) };
     case "structure_table":
       if (input.against !== undefined) throw new Error("`against` is on the single-crystal page only, for now");
-      return { phases: s.refinedPhases.map((ph, k) => structureTable(ph, k, s.parameters, s.bindings, esdsWithTies(s.parameters, s.result))), ...(s.result ? {} : { note: "No refinement on screen: the values carry no esds." }) };
+      return { phases: s.refinedPhases.map((ph, k) => structureTable(ph, k, s.parameters, s.bindings, esdsForDerived(s.parameters, s.result))), ...(s.result ? {} : { note: "No refinement on screen: the values carry no esds." }) };
     case "bond_geometry":
       return bondsOf(s.refinedPhases, input, bond_geometry);
     case "interpret_structure":
       return interpret_structure({
         structure: s.refinedPhases[0]!,
         parameters: [...s.parameters],
-        ...(s.result ? { esd: { ...s.result.esd } } : {}),
+        ...(s.result ? { esd: fittedEsds(s.parameters, s.result) } : {}),
         magnetic: null,
       });
     case "list_subgroups":
       return listSubgroupsView(input, s, port);
+    case "correlation_length":
+      return correlationLengthView(input, s, port);
     default:
       throw new Error(`${name} is not a PDF read tool`);
   }
@@ -169,7 +173,7 @@ function stateView(s: PdfLiveState, history: ProjectHistory | null, select: read
       : null,
     ...(s.warnings.length ? { warnings: s.warnings } : {}),
     convention: PDF_CONVENTION,
-    ...parameterSummary(s.parameters, s.result ? esdsWithTies(s.parameters, s.result) : undefined, select),
+    ...parameterSummary(s.parameters, s.result ? shownEsds(s.parameters, s.result) : undefined, select),
     history: historyView(history),
   };
 }
@@ -221,6 +225,86 @@ export function pdfReportChecks(s: PdfLiveState, probe: RefinementResult | null 
   for (const w of s.warnings) checks.push({ name: "Page warning", status: "warn", detail: w });
   checks.push(...findingChecks(assessment(s)));
   return checks;
+}
+
+/**
+ * ξ, by the two-phase crossover fit (core/workflow/pdfTwoPhaseXi, the default)
+ * or from the misfit of the fit on screen (core/workflow/pdfCorrelationLength):
+ * the numbers and how far to trust them. The range and width become the
+ * Boxcar tab's, the step and reading its Correlation length view's, and the
+ * view opens on them, so the user sees what the model read; the report then
+ * carries ξ.
+ */
+function correlationLengthView(input: Input, s: PdfLiveState, port: PdfAgentPort): Record<string, unknown> {
+  const plan = {
+    range: { min: input.min ?? s.fitRange.min, max: input.max ?? s.fitRange.max },
+    width: input.width ?? 5,
+    step: input.step ?? XI_DEFAULT_STEP,
+  };
+  if ((input.kind ?? "twoPhase") === "twoPhase") return twoPhaseView(plan, port);
+  const edited = s.result !== null && parametersChangedSince(s.result, s.parameters);
+  const qdamp = qdampRowOf(s.parameters);
+  const qbroad = qbroadRowOf(s.parameters);
+  const view = correlationLengthOfFit(
+    { curves: withDataSigma(s.curves, s.pattern), fitRange: s.fitRange, refined: s.result !== null, edited, ...(qdamp ? { qdamp } : {}), ...(qbroad ? { qbroad } : {}) },
+    { ...plan, ...(s.pattern.qmax !== undefined ? { qmax: s.pattern.qmax } : {}) },
+  );
+  if (view.blocked) throw new Error(view.blocked);
+  const e = view.estimate!;
+  // A plan that gives no boxes is the call's to fix, not a reading of the data.
+  if (e.boxes.length === 0) throw new Error(e.issue ?? "the plan gives no boxes");
+  port.showCorrelationLength?.({ ...plan, method: "misfit" });
+  const f = e.fit;
+  return {
+    plan: { width: plan.width, step: plan.step, range: [sig(plan.range.min, 4), sig(plan.range.max, 4)], boxes: e.boxes.length },
+    boxes: e.boxes.map((b) => ({ r: [sig(b.min, 4), sig(b.max, 4)], rb: sig(b.center, 4), integral: sig(b.integral, 4), ...(b.esd !== undefined ? { esd: sig(b.esd, 2) } : {}), signal: sig(b.signal, 4) })),
+    errorBars: e.errorBars,
+    envelope: { qdamp: e.envelope.qdamp, ...(e.envelope.alone !== null ? { alone: sig(e.envelope.alone, 3) } : {}), line: e.envelope.line },
+    ...(e.plain ? { plain: { xi: sig(e.plain.xi, 4), esd: sig(e.plain.esd, 2), unit: "Å" } } : {}),
+    ...(e.signal ? { signal: { xi: sig(e.signal.xi, 4), esd: sig(e.signal.esd, 2), unit: "Å" } } : {}),
+    ...(f
+      ? {
+          xi: { value: sig(f.xi, 4), esd: sig(f.esd.xi, 2), unit: "Å" },
+          a: { value: sig(f.amplitude, 4), esd: sig(f.esd.amplitude, 2) },
+          ...(f.envelope ? { c: { value: sig(f.envelope.damped, 4), esd: sig(f.envelope.dampedEsd, 2) } } : {}),
+          bk: { value: sig(f.floor, 4), esd: sig(f.esd.floor, 2) },
+        }
+      : { issue: e.issue }),
+    ...(view.notes.length || e.warnings.length ? { warnings: [...view.notes, ...e.warnings] } : {}),
+    reading:
+      "Each box's `integral` is ∫|G_obs − G_calc| dr (Å⁻¹) of the fit on screen over that box. With the fit's Q_damp (`envelope.qdamp`), the instrument's envelope E(r) = exp(−(Q_damp·r)²/2) is inside the model: y = ⟨E(r)·(a·exp(−r/ξ) + c)⟩_box + bk, where a·exp(−r/ξ) is the local departure, c the average model's own misfit (both damped by E, as the data and the model are) and bk the noise floor (not damped). Without Q_damp it is y = a·exp(−r_b/ξ) + bk, which reads the instrument's own damping as part of ξ. Where the local structure departs from the average model, the misfit is large at low r and falls as r passes the distance over which the departure is correlated: ξ is that length, past the instrument. `plain` is the decay without the envelope on the same boxes, and `envelope.alone` the ξ the envelope by itself reads as: a plain ξ near it is the instrument, not a local structure. ξ is the 1/e decay length of the average model's misfit, not a refined parameter of a model of the distortion, and not comparable with a threshold length (where a refined distortion fades to zero within its esd) — say so when you quote it, with the box plan and Q_damp. Q_damp must be a standard's calibration, held: a warning says when the fit refines it. Read ξ only where no warning says the misfit had not levelled off inside the range. The esd is that of an unweighted fit to box integrals that share points when step < width, so it understates the uncertainty. Each box's `signal` is ∫|G_obs| dr, and `signal.xi` the same decay (with the same envelope) fitted to those: past the envelope the signal still falls with the peak broadening, so a misfit ξ not clearly shorter than it may be the fading signal — a warning says so. The report carries ξ, read from the fit as it stands when the report is written.",
+  };
+}
+
+/** The two-phase reading of correlation_length: the fit on screen as the average model, the tab's box of the last scan as the local one. */
+function twoPhaseView(plan: { readonly range: { readonly min: number; readonly max: number }; readonly width: number; readonly step: number }, port: PdfAgentPort): Record<string, unknown> {
+  if (!port.twoPhaseXi) throw new Error("this page cannot read the two-phase fit; ask with kind \"misfit\"");
+  const view = port.twoPhaseXi(plan);
+  if (view.blocked) throw new Error(view.blocked);
+  const e = view.estimate!;
+  port.showCorrelationLength?.({ ...plan, method: "twoPhase" });
+  const crossing = (f: NonNullable<typeof e.fits>["exp"]) => ({
+    value: sig(f.length, 4),
+    interval: [sig(f.interval.lo, 3), f.interval.hi === null ? "unbounded" : sig(f.interval.hi, 3)],
+    interval95: [sig(f.interval95.lo, 3), f.interval95.hi === null ? "unbounded" : sig(f.interval95.hi, 3)],
+    a: sig(f.amplitude, 3),
+    Rw: pct(f.rw),
+    unit: "Å",
+  });
+  return {
+    kind: "twoPhase",
+    plan: { range: [sig(plan.range.min, 4), sig(plan.range.max, 4)], width: plan.width, step: plan.step },
+    local: view.local ? { box: [sig(view.local.min, 4), sig(view.local.max, 4)], pass: view.local.direction, Rw: view.local.rw !== null ? pct(view.local.rw) : null } : null,
+    ...(e.fits ? { xi: crossing(e.fits.exp), d: crossing(e.fits.sphere) } : { issue: e.issue }),
+    RwAverage: pct(e.rwAverage),
+    ...(e.gate ? { gate: { explained: pct(e.gate.fraction), box: [sig(e.gate.window.min, 4), sig(e.gate.window.max, 4)] } } : {}),
+    ...(e.support ? { dchi2: { noLocalTerm: sig(e.support.noLocal, 3), neverFades: sig(e.support.persistent, 3) } } : {}),
+    boxes: e.boxes.filter((b) => b.gamma !== null).map((b) => ({ rb: sig(b.center, 4), gamma: sig(b.gamma!, 3), esd: sig(b.esd!, 2) })),
+    interval: e.intervalNote,
+    ...(view.notes.length || e.warnings.length ? { warnings: [...view.notes, ...e.warnings] } : {}),
+    reading:
+      "G(r) is fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)]: G_avg the fit on screen, G_loc the structural values the `local` box of the last boxcar scan refined (scale, Qdamp, Qbroad and δ the fit's), γ(r) the chance two atoms r apart share a locally ordered region — exp(−r/ξ) (`xi`) or spherical regions of diameter d (`d`). Both models carry the same instrument damping and broadening, so ξ is not the fading of G(r). ξ is γ's 1/e length and d the regions' diameter (a sphere of d = 8ξ/3 has the same ∫γ dr); neither is a threshold length read off a refined parameter, and the crossover model is MATERIA's own construction; the closest published precedent we found fits a spherical-domain form factor to refined bond lengths (Qiu et al., PRL 94, 177203 (2005)). Quote ξ with its interval, the form and the local box; when the two forms disagree, say both. `gate.explained` is the share of the average model's misfit G_loc − G_avg explains inside the local box: when it is low, ξ describes only that part of the misfit, and a better local model is the next step. `boxes` project the residual on G_loc − G_avg box by box (γ_b, ≈ a·γ(r_b) when the model holds). `dchi2` is what dropping the local term, or letting it never fade, costs. A different local box: the user picks it in the view, or run the scan with another width.",
+  };
 }
 
 /** One box of a scan, in the run's ascending window order. */

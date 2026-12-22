@@ -62,7 +62,7 @@ async function validateBatch(model: StructureModel, radiation: Radiation) {
     let maxRel = 0;
     for (let m = 0; m < models.length; m++) {
       const cpu = hkls.map(({ h, k, l }) => nuclearStructureFactorSquared(models[m]!, radiation, h, k, l));
-      const scale = Math.max(...cpu.map(Math.abs), 1e-30);
+      const scale = cpu.reduce((m, v) => Math.max(m, Math.abs(v)), 1e-30);
       for (let i = 0; i < hkls.length; i++) {
         const rel = Math.abs(gpuOut[m]![i]! - cpu[i]!) / scale;
         if (rel > maxRel) maxRel = rel;

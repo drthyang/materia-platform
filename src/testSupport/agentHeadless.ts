@@ -6,11 +6,13 @@
  */
 
 import { agentFiles, agentInstrumentNotes, bankCoverage } from "@/app/bankFollow";
+import { prmInstrumentBank } from "@/app/bankChoice";
+import { observedOnlyCurves, pageLimitLine } from "@/app/reflectionLimit";
 import { AgentExecutor, type ActivityEntry, type AgentHost } from "@/agent/executor";
 import type { CardDecision } from "@/agent/cardOptions";
 import type { AgentReport } from "@/agent/report";
 import { PAGE_METHOD } from "@/agent/skills";
-import { emptyRecord, type AgentRecord } from "@/agent/method";
+import { emptyRecord, type AgentRecord, type MethodText } from "@/agent/method";
 import type { AgentPort, PdfAgentPort, PowderAgentPort, PowderLiveState, SingleCrystalAgentPort } from "@/agent/port";
 import { gata4se8PdfExample } from "@/examples/gata4se8Pdf";
 import { DEFAULT_INSTRUMENT, type Session } from "@/app/powderSession";
@@ -21,7 +23,7 @@ import type { SampleOptions, SampleResult } from "@/core/refinement/bayes/sample
 import { magneticHandle } from "@/testSupport/magneticHeadless";
 import { ComputeClient } from "@/workers/computeClient";
 import {
-  extentOf, hasTensorAdp, observationsIn, pageAxis, posteriorRun, powderFit, powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR,
+  extentOf, hasTensorAdp, observationsIn, pageAgreement, pageAxis, posteriorRun, powderFit, powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR,
   withAnisotropicAdp, withAntisitePair, withBackgroundTerms, withBackgroundType, withCorrections, withFit as withPowderFit, withFixed, withInstrumentConstants,
   withMustrain, withParameterTies, withPhase, withReset, withSiteTies, withZeroAdpApplied, zeroAdpOf, changed, specInstrumentOf, type FitWindow, type PowderCompute, type PowderPage, type PowderPageModel,
 } from "@/app/powderPage";
@@ -31,14 +33,14 @@ import { powderReportInput } from "@/app/reportInputs";
 import { powderJudgment } from "@/app/reportJudgment";
 import {
   agentBoxcarPlan, liveStateOf as liveStateOfPdf, pdfBoxcar, pdfFit, pdfPage, pdfPosterior, pdfProbe, pdfThorough, reportInputOf as reportInputOfPdf, withAdpModel as withPdfAdpModel,
-  withBoxcarPlan, withBoxcarRun, withFit as withPdfFit, withFitRange, withFixed as withPdfFixed, withoutModes, withPosterior, withReset as withPdfReset, type PdfCompute, type PdfPageModel,
+  twoPhaseXiOf, withBoxcarPlan, withBoxcarRun, withCorrelationLength, withFit as withPdfFit, withFitRange, withFixed as withPdfFixed, withoutModes, withPosterior, withReset as withPdfReset, type PdfCompute, type PdfPageModel,
 } from "@/app/pdfPage";
 import { activationOf, listSubgroups } from "@/app/pdfSubgroups";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import {
   liveStateOf, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, withAdpModel as withScAdpModel, withExtinctionModel,
   withFit, withFixed as withScFixed, withHand, withMerged, withOmitted, withOutlierFilter, withParameterTies as withScParameterTies, withRadiation,
-  withReset as withScReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting, type SingleCrystalCompute, type SingleCrystalPageModel,
+  nothingToFit, withReset as withScReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting, type SingleCrystalCompute, type SingleCrystalPageModel,
 } from "@/app/singleCrystalPage";
 
 /**
@@ -74,7 +76,7 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
   /** The window as the app applies it: only when it narrows the pattern. */
   const activeWindow = (): FitWindow | null => {
     if (!fitRange) return null;
-    const extent = extentOf(powderPageCurves(held.session).curves.x);
+    const extent = extentOf(held.session.pattern.points.map((p) => p.x));
     return fitRange.min > extent.min || fitRange.max < extent.max ? { ...fitRange } : null;
   };
   const page = (): PowderPageModel => ({ session: held.session, instrument: specInstrumentOf(held), fitRange: activeWindow(), result: held.result });
@@ -84,8 +86,11 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
   };
   const state = (): PowderLiveState => {
     const { session: s, result } = held;
-    const { curves } = powderPageCurves(s);
     const window = activeWindow();
+    // A list past the engine's limit: no calculated curve, and the page's sentence (app/reflectionLimit.ts), as the app's page.
+    const coverage = bankCoverage(s, held.instrument, held.instrumentLoaded);
+    const limit = pageLimitLine(s, window, !!coverage);
+    const { curves } = limit ? observedOnlyCurves(s.pattern) : powderPageCurves(s, window);
     return {
       structure: s.structure,
       extraPhases: s.extraPhases,
@@ -97,11 +102,17 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
       magnetic: s.magnetic ?? null,
       result,
       instrument: shown ?? null,
+      ...(() => {
+        const prm = shown ? prmInstrumentBank(s.rawInstrument, shown) : null;
+        return prm ? { instrumentPrmBank: prm } : {};
+      })(),
       fitRange: window,
       extent: extentOf(curves.x),
       busy: false,
       viewOnly: s.pattern.xUnit === "tof" && s.powderProfile.shape !== "tof",
       wR: weightedR(s, curves, window),
+      // R_wp′ and the background's share, as the app's page gives them beside wR.
+      ...(limit ? {} : { agreement: pageAgreement(s, curves, window) }),
       settings: {
         backgroundTerms: s.backgroundTerms,
         backgroundType: s.powderProfile.backgroundType ?? "chebyshev",
@@ -112,17 +123,18 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
       },
       curves,
       d: s.pattern.xUnit === "dSpacing" ? curves.x : convertAxisArray(curves.x, s.pattern.xUnit, "dSpacing", pageAxis(s, shown)),
-      observationCount: observationsIn(curves, window),
+      observationCount: observationsIn(curves, window, s),
       axis: pageAxis(s, shown),
       source: "test",
       restraints: restraintRequest(s).restraints ?? [],
       zeroAdp: zeroAdpOf(held),
       // The Instrument card's statements, as the app's page gives them (app/bankFollow.ts).
       ...(() => {
-        const notes = agentInstrumentNotes(s.rawInstrument, held.instrumentLoaded, bankCoverage(s, held.instrument, held.instrumentLoaded));
+        const notes = agentInstrumentNotes(s.rawInstrument, held.instrumentLoaded, coverage, held.instrument);
         return notes ? { instrumentNotes: notes } : {};
       })(),
       ...agentFiles(s.rawData, s.rawInstrument),
+      ...(limit ? { reflectionLimit: limit } : {}),
     };
   };
   /** The posterior run to continue: its closure keeps the problem it sampled, as the page's. */
@@ -225,6 +237,7 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
         instrument: held.instrument,
         instrumentLoaded: true,
         wR: st.wR,
+        ...(st.agreement ? { agreement: st.agreement } : {}),
         rExp: result?.agreement.rExpected ?? null,
         gof: result?.agreement.goodnessOfFit ?? null,
         curves: { x: st.curves.x, yObs: st.curves.yObs, yCalc: st.curves.yCalc, diff: st.curves.yObs.map((o, i) => o - st.curves.yCalc[i]!) },
@@ -241,7 +254,9 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
     cancel: () => calls.push("cancel"),
     reset: (ids) => {
       calls.push(ids ? `reset ${ids.join(",")}` : "reset");
-      change((s) => withReset(s, ids));
+      // As the app: a reset of some rows is an edit of those, and the fit stays; a reset of every row clears it.
+      if (ids) held = { ...held, session: withReset(held.session, ids) };
+      else change((s) => withReset(s, ids));
     },
     magnetic: () => magnetic,
     openStep: (step) => calls.push(`step ${step}`),
@@ -361,7 +376,7 @@ export function headlessHistory(port: AgentPort): { history: () => ProjectHistor
 export function executor(
   host: AgentHost,
   decision: boolean | "auto" | ((entry: ActivityEntry) => boolean | CardDecision) = true,
-  { readMethods = true, onReport }: { readMethods?: boolean; onReport?: (report: AgentReport) => void } = {},
+  { readMethods = true, onReport, methodText }: { readMethods?: boolean; onReport?: (report: AgentReport) => void; methodText?: MethodText } = {},
 ): { ex: AgentExecutor; asked: ActivityEntry[]; seen: ActivityEntry[] } {
   const asked: ActivityEntry[] = [];
   const seen: ActivityEntry[] = [];
@@ -376,6 +391,7 @@ export function executor(
     },
     modelLabel: () => "Test model · headless",
     ...(onReport ? { onReport } : {}),
+    ...(methodText ? { methodText } : {}),
   });
   // A read_skill call runs synchronously up to its result, so the methods
   // count as read before this returns.
@@ -431,6 +447,12 @@ export function pdfPort(opts: { readonly client?: PdfCompute; readonly page?: Pd
       m = withBoxcarRun(m, out.run, out.key);
       return out.stopped ? null : out.run;
     },
+    // The Boxcar view's ξ: the Agent's plan becomes the tab's, and the report carries ξ.
+    showCorrelationLength: (plan) => {
+      calls.push(`xi ${plan.method ?? "twoPhase"} ${plan.width}/${plan.step} ${plan.range.min}-${plan.range.max}`);
+      m = withCorrelationLength(m, plan);
+    },
+    twoPhaseXi: (plan) => twoPhaseXiOf(m, plan),
     samplePosterior: async ({ continue: more, steps }) => {
       calls.push(`sample ${more ? "continue" : "start"} ${steps}`);
       if (more && !m.sample) return "there is no posterior run to continue: sample first";
@@ -547,11 +569,15 @@ export function singleCrystalPort(start: StructureModel, loaded: SingleCrystalDa
     },
     refine: async () => {
       calls.push("refine");
+      const nothing = nothingToFit(m);
+      if (nothing) return `failed: ${nothing}`;
       m = withFit(m, await singleCrystalFit(client, m));
       return null;
     },
     thorough: async () => {
       calls.push("thorough");
+      const nothing = nothingToFit(m);
+      if (nothing) return `failed: ${nothing}`;
       m = withThorough(m, await singleCrystalThorough(client, m));
       return null;
     },

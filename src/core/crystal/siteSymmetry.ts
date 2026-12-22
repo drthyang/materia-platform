@@ -71,7 +71,7 @@ export function analyzeSiteSymmetry(structure: StructureModel): SiteSymmetry[] {
       siteSymmetryOrder: pg.order,
       special: pg.order > 1,
       freePositionParams: allowedPositionShifts(ops, site.position).dimension,
-      freeAdpModes: allowedAnisotropicAdpModes(ops, site.position, [0, 0, 0, 0, 0, 0]).dimension,
+      freeAdpModes: allowedAnisotropicAdpModes(ops, site.position, [0, 0, 0, 0, 0, 0], structure.cell).dimension,
       allowedMomentComponents: allowedMomentDirections(ops, site.position).dimension,
       wyckoff: assignWyckoff(structure.spaceGroup, site.position)?.label ?? null,
     };

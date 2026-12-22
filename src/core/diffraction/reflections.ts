@@ -4,7 +4,7 @@
  * reflections into families with a multiplicity.
  */
 
-import type { UnitCell, SpaceGroup } from "@/core/crystal/types";
+import type { UnitCell, SpaceGroup, SymmetryOperation } from "@/core/crystal/types";
 import type { Mat3, Vec3 } from "@/core/math/types";
 import { reciprocalTensorA } from "@/core/crystal/unitCell";
 import { isReflectionAbsent } from "@/core/crystal/symmetry";
@@ -81,10 +81,35 @@ function canonicalPacked(indices: Set<number>): { h: number; k: number; l: numbe
 const reflCache = new Map<string, Reflection[]>();
 const REFL_CACHE_MAX = 24;
 
+/**
+ * A number naming an operation list by its content (rotations and
+ * translations): two lists get the same number only when they are the same
+ * operations in the same order. The list's families and absences depend on
+ * nothing else of the space group, so this is what the cache keys on. The
+ * symbol and the count are not enough: two groups without a symbol and with
+ * as many operations (P2₁ and Pm read from symop loops) shared one entry, and
+ * the second got the first's absences. Worked out once per array.
+ */
+const operationsIdByArray = new WeakMap<readonly SymmetryOperation[], number>();
+const operationsIdBySignature = new Map<string, number>();
+function operationsId(operations: readonly SymmetryOperation[]): number {
+  let id = operationsIdByArray.get(operations);
+  if (id === undefined) {
+    const signature = operations.map((op) => `${op.rotation.map((row) => row.join(",")).join(",")}/${op.translation.join(",")}`).join(";");
+    id = operationsIdBySignature.get(signature);
+    if (id === undefined) {
+      id = operationsIdBySignature.size;
+      operationsIdBySignature.set(signature, id);
+    }
+    operationsIdByArray.set(operations, id);
+  }
+  return id;
+}
+
 function reflectionCacheKey(cell: UnitCell, sg: SpaceGroup, dMin: number, dMax: number, absences: boolean): string {
   // Full-precision cell values so cell-derivative Jacobian columns don't collide
   // with the base cell; other (non-cell) parameters reuse the same key → hits.
-  return `${cell.a},${cell.b},${cell.c},${cell.alpha},${cell.beta},${cell.gamma}|${dMin},${dMax}|${sg.operations.length}|${sg.hermannMauguin ?? ""}|${absences ? "" : "noabs"}`;
+  return `${cell.a},${cell.b},${cell.c},${cell.alpha},${cell.beta},${cell.gamma}|${dMin},${dMax}|${operationsId(sg.operations)}|${absences ? "" : "noabs"}`;
 }
 
 /** Upper limit on the Miller-index box the enumeration scans (cells). */
@@ -102,10 +127,33 @@ export const MAX_REFLECTION_FAMILIES = 300_000;
  * reaches such a cell is rejected, not the refinement.
  */
 export class ReflectionLimitError extends ModelDomainError {
-  constructor(message: string) {
+  /** Which limit the list passed, and by how much; absent for a cell length that is not a length. */
+  readonly over?: ReflectionLimitOver;
+  constructor(message: string, over?: ReflectionLimitOver) {
     super(message);
     this.name = "ReflectionLimitError";
+    if (over) this.over = over;
   }
+}
+
+/**
+ * The limit a reflection list passed: `scan`, the Miller-index cells to scan
+ * (`count` of {@link MAX_INDEX_BOX}); `index`, the largest Miller index
+ * (`count` of 2047); `families`, the reflection families
+ * listed before stopping (`count` > {@link MAX_REFLECTION_FAMILIES}).
+ */
+export interface ReflectionLimitOver {
+  /**
+   * The list's short-d end (Å), as generateReflections throws it. The powder
+   * page's reading (app/reflectionLimit.ts pageReflectionLimit) puts the d the
+   * data reach here instead, the fit window's short-d edge, which is what its
+   * sentence names; `count` stays the list's, which reaches one peak support
+   * below that d.
+   */
+  readonly dMin: number;
+  readonly limit: "scan" | "index" | "families";
+  readonly count: number;
+  readonly max: number;
 }
 
 /**
@@ -164,13 +212,15 @@ export function generateReflections(
   const spanK = 2 * nK + 1;
   const spanL = 2 * nL + 1;
   const box = spanH * spanK * spanL;
-  const tooLarge = (why: string): ReflectionLimitError =>
+  const tooLarge = (why: string, over: Omit<ReflectionLimitOver, "dMin">): ReflectionLimitError =>
     new ReflectionLimitError(
       `Reflection list too large for d ≥ ${+dMin.toPrecision(4)} Å with a = ${cell.a}, b = ${cell.b}, c = ${cell.c} Å: ${why}. ` +
         `Check the cell, or raise d_min.`,
+      { dMin, ...over },
     );
-  if (Math.max(nH, nK, nL) >= PACK_OFFSET) throw tooLarge(`Miller indices up to ${Math.max(nH, nK, nL)} (limit ${PACK_OFFSET - 1})`);
-  if (!(box <= MAX_INDEX_BOX)) throw tooLarge(`${box.toExponential(2)} index triples to scan (limit ${MAX_INDEX_BOX.toExponential(0)})`);
+  const maxIndex = Math.max(nH, nK, nL);
+  if (maxIndex >= PACK_OFFSET) throw tooLarge(`Miller indices up to ${maxIndex} (limit ${PACK_OFFSET - 1})`, { limit: "index", count: maxIndex, max: PACK_OFFSET - 1 });
+  if (!(box <= MAX_INDEX_BOX)) throw tooLarge(`${box.toExponential(2)} index triples to scan (limit ${MAX_INDEX_BOX.toExponential(0)})`, { limit: "scan", count: box, max: MAX_INDEX_BOX });
 
   // Every (hkl) already assigned to a family, as one bit per cell of the index
   // box: symmetry-equivalent reflections share d, so they stay inside it.
@@ -205,7 +255,7 @@ export function generateReflections(
         const d = 1 / Math.sqrt(repInvd2);
         reflections.push({ h: rep.h, k: rep.k, l: rep.l, d, q: (2 * Math.PI) / d, multiplicity: family.size });
         if (reflections.length > MAX_REFLECTION_FAMILIES) {
-          throw tooLarge(`more than ${MAX_REFLECTION_FAMILIES} reflection families`);
+          throw tooLarge(`more than ${MAX_REFLECTION_FAMILIES} reflection families`, { limit: "families", count: reflections.length, max: MAX_REFLECTION_FAMILIES });
         }
       }
     }

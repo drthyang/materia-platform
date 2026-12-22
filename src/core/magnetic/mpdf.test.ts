@@ -9,6 +9,7 @@ import {
   formFactorEnvelope,
   j0Profile,
   computeUnnormalizedMpdf,
+  spinCount,
   MPDF_GRID_EXTENSION,
   type MpdfSpin,
 } from "@/core/magnetic/mpdf";
@@ -144,4 +145,79 @@ describe("form-factor envelope centering", () => {
       expect(Math.abs(peakR(step) - peakR(0.01)), `step ${step}`).toBeLessThan(0.031);
     }
   });
+});
+
+/**
+ * A site's occupancy by the magnetic atom is the probability that its spin is
+ * there: pairs carry o_i·o_j and the spins number Σ o_i. The kernel counted
+ * every site as a full spin.
+ */
+describe("partly occupied magnetic sites", () => {
+  const withOccupancy = (spins: readonly MpdfSpin[], o: number): MpdfSpin[] => spins.map((sp) => ({ ...sp, occupancy: o }));
+
+  it("full sites (o = 1, or none given) are the plain sums, bit for bit", () => {
+    for (const spins of [AFM, FM]) {
+      expect(computeNormalizedMpdf(CELL, withOccupancy(spins, 1), GRID, { psigma: 0.1, corrLength: 20 })).toEqual(computeNormalizedMpdf(CELL, spins, GRID, { psigma: 0.1, corrLength: 20 }));
+      expect(averageMomentSq(withOccupancy(spins, 1))).toBe(averageMomentSq(spins));
+      expect(netMomentPerSpin(withOccupancy(spins, 1))).toBe(netMomentPerSpin(spins));
+      expect(spinCount(spins)).toBe(2);
+    }
+  });
+
+  it("every site at occupancy o: f(r) per spin is o times the full one (o² pairs over o·N spins), ⟨m²⟩ and m̄ per spin unchanged", () => {
+    for (const spins of [AFM, FM]) {
+      const full = computeNormalizedMpdf(CELL, spins, GRID, { psigma: 0.1 });
+      const half = computeNormalizedMpdf(CELL, withOccupancy(spins, 0.5), GRID, { psigma: 0.1 });
+      const top = Math.max(...Array.from(full, Math.abs));
+      for (let k = 0; k < full.length; k++) expect(Math.abs(half[k]! - 0.5 * full[k]!)).toBeLessThanOrEqual(1e-12 * top);
+      expect(spinCount(withOccupancy(spins, 0.5))).toBe(1);
+      expect(averageMomentSq(withOccupancy(spins, 0.5))).toBeCloseTo(averageMomentSq(spins), 14);
+      expect(netMomentPerSpin(withOccupancy(spins, 0.5))).toBeCloseTo(netMomentPerSpin(spins), 14);
+    }
+  });
+
+  it("an empty site is no spin: it changes nothing, and a box of empty sites has no magnetic PDF", () => {
+    const extra: MpdfSpin[] = [...AFM, { position: [0.5, 0.5, 0.25], moment: [0, 5, 0], occupancy: 0 }];
+    const f = computeNormalizedMpdf(CELL, extra, GRID, { psigma: 0.1 });
+    const plain = computeNormalizedMpdf(CELL, AFM, GRID, { psigma: 0.1 });
+    for (let k = 0; k < f.length; k++) expect(f[k]!).toBeCloseTo(plain[k]!, 12);
+    expect(averageMomentSq(extra)).toBe(averageMomentSq(AFM));
+    expect(Array.from(computeNormalizedMpdf(CELL, withOccupancy(AFM, 0), GRID, { psigma: 0.1 })).every((v) => v === 0)).toBe(true);
+    expect(averageMomentSq(withOccupancy(AFM, 0))).toBe(0);
+  });
+
+  it("the ⟨j0⟩ profile of two ions is their mean weighted by their spins", () => {
+    const equal = j0Profile(["Mn2", "Fe3"]);
+    const weighted = j0Profile(["Mn2", "Fe3"], 25, 0.01, [3, 1]);
+    const mn = j0Profile(["Mn2"]);
+    const fe = j0Profile(["Fe3"]);
+    const k = 400; // Q = 4 Å⁻¹
+    expect(equal.f[k]!).toBeCloseTo((mn.f[k]! + fe.f[k]!) / 2, 14);
+    expect(weighted.f[k]!).toBeCloseTo((3 * mn.f[k]! + fe.f[k]!) / 4, 14);
+    expect(j0Profile(["Mn2"], 25, 0.01, [0.5]).f[k]!).toBeCloseTo(mn.f[k]!, 14);
+  });
+});
+
+describe("a crystal's spin pairs do not depend on which lattice image of a spin is listed (THY-70)", () => {
+  // The image range of enumerateSpinPairs, ceil((rMax + body diagonal)·|a*|),
+  // as in pdf/pairEnumerator.ts: a spin listed far outside the cell (the
+  // nuclear positions it follows, moved by a large distortion-mode amplitude)
+  // must pair as the same spin in the cell does, since the crystal is the same.
+  const rMax = GRID[GRID.length - 1]! + 0.01;
+  const moved = (k: number): MpdfSpin[] => [AFM[0]!, { ...AFM[1]!, position: [AFM[1]!.position[0], AFM[1]!.position[1], AFM[1]!.position[2] + k] }];
+
+  for (const k of [10, -10]) {
+    it(`lists the same pairs, and gives the same f(r), with one spin ${k > 0 ? "+" : "−"}10 cells along c`, () => {
+      const far = moved(k);
+      expect(enumerateSpinPairs(CELL, far.map((s) => s.position), rMax).length).toBe(enumerateSpinPairs(CELL, AFM.map((s) => s.position), rMax).length);
+      const profile = { psigma: 0.1 };
+      const f0 = computeNormalizedMpdf(CELL, AFM, GRID, profile);
+      const f1 = computeNormalizedMpdf(CELL, far, GRID, profile);
+      const peak = Math.max(...Array.from(f0, Math.abs));
+      let worst = 0;
+      for (let i = 0; i < f0.length; i++) worst = Math.max(worst, Math.abs(f1[i]! - f0[i]!));
+      // Round-off only: the distances are the same up to the last bits of a coordinate ten cells out.
+      expect(worst).toBeLessThan(1e-9 * peak);
+    });
+  }
 });

@@ -11,6 +11,12 @@
  * every member of its family, each with its own q̂ (core/magnetic/
  * powderAverage.ts), so every domain of a magnetic group gives the same
  * pattern (THY-58).
+ *
+ * The satellites are peaks of the same crystallites as the nuclear ones, so
+ * they take what the nuclear peaks take: the sample's preferred orientation
+ * (each family member its own March–Dollase factor), the Lorentz factor or
+ * none (`profile.lorentz`), and — placed with their indices — the
+ * hkl-dependent widths (Stephens strain, uniaxial size and strain).
  */
 
 import type { StructureModel } from "@/core/crystal/types";
@@ -22,9 +28,10 @@ import type { ProfilePeak, ProfileOptions } from "@/core/diffraction/profile";
 import type { FitRange, PowderProfile } from "@/core/workflow/powder";
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
+import { withAtomMove } from "@/core/workflow/atomMove";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { phaseBindingsFor, type PowderPhase } from "@/core/workflow/multiPhase";
-import { buildPeaks, createPeakBuilder, createTofWidthGuard, placePeaks, powderPointWeights, reflectionDRange } from "@/core/workflow/powder";
+import { buildPeaks, createPeakBuilder, createTofWidthGuard, magneticDRange, modelledFitRange, placePeaks, powderPointWeights, startValues } from "@/core/workflow/powder";
 import { satelliteIntensities } from "@/core/magnetic/powderAverage";
 import { lorentzPolarization } from "@/core/diffraction/intensity";
 import { synthesizePattern } from "@/core/diffraction/profile";
@@ -109,12 +116,14 @@ function createCombinedPeakBuilder(
   pattern: PowderPattern,
   bindings: readonly ParameterBinding[],
   applyLorentz = true,
+  fitRange?: FitRange,
 ): (values: Readonly<Record<string, number>>) => Peaks {
-  const nuclearFor = createPeakBuilder(pattern, bindings, applyLorentz);
+  // The nuclear list follows the fit window (reflectionRange); the satellites keep their own range (magneticDRange).
+  const nuclearFor = createPeakBuilder(pattern, bindings, applyLorentz, fitRange);
   const magGeomIds = [...new Set(bindings.filter((b) => MAGNETIC_GEOMETRY_KINDS.has(b.kind)).map((b) => b.parameterId))];
   const magScaleBinding = bindings.find((b) => b.kind === "magneticScale");
   let lastKey: string | null = null;
-  let unitMagIntensities: { d: number; intensity: number }[] = [];
+  let unitMagIntensities: MagneticLineIntensity[] = [];
 
   return (values) => {
     const applied = applyParameters(structure, bindings, values);
@@ -132,17 +141,17 @@ function createCombinedPeakBuilder(
     const magFactor = magScaleBinding ? values[magScaleBinding.parameterId] ?? 1 : 1;
     const magScale = applied.scale * magFactor;
 
-    const { dMin, dMax } = reflectionDRange(pattern, applied);
+    const { dMin, dMax } = magneticDRange(pattern, applied);
     let key = `${dMin}|${dMax}`;
     for (const id of magGeomIds) key += `|${values[id]}`;
     if (key !== lastKey) {
-      const appliedMag = applyMagneticMoments(magnetic, bindings, values);
-      unitMagIntensities = unitMagneticIntensities(applied, appliedMag, pattern);
+      const appliedMag = applyMagneticMoments(magnetic, bindings, values, applied.model.cell);
+      unitMagIntensities = unitMagneticIntensities(applied, appliedMag, pattern, applyLorentz);
       lastKey = key;
     }
     const magIntensities = magScale === 1
       ? unitMagIntensities
-      : unitMagIntensities.map((q) => ({ d: q.d, intensity: q.intensity * magScale }));
+      : unitMagIntensities.map((q) => ({ ...q, intensity: q.intensity * magScale }));
     const magneticPeaks = placePeaks(pattern, applied, magIntensities);
     return { nuclear, magnetic: magneticPeaks };
   };
@@ -155,15 +164,36 @@ function createCombinedPeakBuilder(
  * intensity is |F_M⊥|² summed over its family's members (the powder average,
  * core/magnetic/powderAverage.ts); |F_M|² evaluated at the non-integer
  * satellite indices carries the k-phase, and decides what is absent.
+ *
+ *   I_mag(line) = Lp(d) · Σ_{Q ∈ family} P_MD(α_Q) · |F_M⊥(Q)|²
+ *
+ * Symbols → code: Lp `lp` (`lorentzPolarization`, or 1 when the pattern is
+ * already Lorentz-corrected: `applyLorentz` false, as for the nuclear peaks);
+ * P_MD the March–Dollase factor of the sample's texture `applied.po`, per
+ * member; the sum `s.squared` (fm²). Each line keeps its satellite index
+ * (h, k, l, not integers), which `placePeaks` reads for the hkl-dependent
+ * widths.
  */
+interface MagneticLineIntensity {
+  readonly d: number;
+  readonly intensity: number;
+  readonly h: number;
+  readonly k: number;
+  readonly l: number;
+}
+
 function unitMagneticIntensities(
   applied: ReturnType<typeof applyParameters>,
   appliedMag: MagneticModel,
   pattern: PowderPattern,
-): { d: number; intensity: number }[] {
-  const { dMin, dMax } = reflectionDRange(pattern, applied);
-  return satelliteIntensities(applied.model, appliedMag, dMin, dMax)
-    .map((s) => ({ d: s.d, intensity: lorentzPolarization(pattern.radiation, s.d) * s.squared }));
+  applyLorentz = true,
+): MagneticLineIntensity[] {
+  const { dMin, dMax } = magneticDRange(pattern, applied);
+  return satelliteIntensities(applied.model, appliedMag, dMin, dMax, applied.po)
+    .map((s) => {
+      const lp = applyLorentz ? lorentzPolarization(pattern.radiation, s.d) : 1;
+      return { d: s.d, intensity: lp * s.squared, h: s.h, k: s.k, l: s.l };
+    });
 }
 
 /**
@@ -188,12 +218,12 @@ export function magneticComponentCurve(
   const resolved = resolveTies(parameters, values);
   const primaryBindings = extraPhases.length > 0 ? magneticPhaseBindings(bindings, structure.id) : bindings;
   const applied = applyParameters(structure, primaryBindings, resolved);
-  const appliedMag = applyMagneticMoments(magnetic, primaryBindings, resolved);
+  const appliedMag = applyMagneticMoments(magnetic, primaryBindings, resolved, applied.model.cell);
   const magScaleBinding = primaryBindings.find((b) => b.kind === "magneticScale");
   const magFactor = magScaleBinding ? resolved[magScaleBinding.parameterId] ?? 1 : 1;
   const magScale = applied.scale * magFactor;
-  const intensities = unitMagneticIntensities(applied, appliedMag, pattern)
-    .map((q) => ({ d: q.d, intensity: q.intensity * magScale }));
+  const intensities = unitMagneticIntensities(applied, appliedMag, pattern, profile.lorentz ?? true)
+    .map((q) => ({ ...q, intensity: q.intensity * magScale }));
   const peaks = placePeaks(pattern, applied, intensities);
   const xValues = pattern.points.map((p) => p.x);
   return Array.from(synthesizePattern(xValues, peaks, {
@@ -228,7 +258,11 @@ export function buildMagneticPowderProblem(
   // The pattern's points weighted as in the single-phase nuclear problem: none
   // on an excluded plateau or outside the fit range, so the nuclear + magnetic
   // co-refinement optimizes the points the page scores.
-  const weights = powderPointWeights(pattern, fitRange);
+  // No point is fitted where a phase's nuclear list stops short of it (a validity limit, reflectionRange).
+  const primary = extraPhases.length > 0 ? magneticPhaseBindings(bindings, structure.id) : bindings;
+  const start = resolveTies(parameters, startValues(parameters));
+  const startApplied = [applyParameters(structure, primary, start), ...extraPhases.map((phase) => applyParameters(phase.structure, phaseBindingsFor(bindings, phase.id), start))];
+  const weights = powderPointWeights(pattern, modelledFitRange(pattern, startApplied, fitRange));
 
   // Multi-phase: the magnetic (primary) phase sees only its own + shared +
   // magnetic bindings, and each extra phase contributes its nuclear peaks
@@ -237,10 +271,10 @@ export function buildMagneticPowderProblem(
   // cross-apply onto the magnetic phase's model.
   const applyLorentz = profile.lorentz ?? true;
   const primaryBindings = extraPhases.length > 0 ? magneticPhaseBindings(bindings, structure.id) : bindings;
-  const combinedFor = createCombinedPeakBuilder(structure, magnetic, pattern, primaryBindings, applyLorentz);
+  const combinedFor = createCombinedPeakBuilder(structure, magnetic, pattern, primaryBindings, applyLorentz, fitRange);
   const extraBuilders = extraPhases.map((phase) => {
     const phaseBindings = phaseBindingsFor(bindings, phase.id);
-    return { phase, phaseBindings, peaksFor: createPeakBuilder(pattern, phaseBindings, applyLorentz) };
+    return { phase, phaseBindings, peaksFor: createPeakBuilder(pattern, phaseBindings, applyLorentz, fitRange) };
   });
 
   const widthGuard = createTofWidthGuard(pattern, parameters, primaryBindings, (v) => applyParameters(structure, primaryBindings, resolveTies(parameters, v)));
@@ -253,7 +287,7 @@ export function buildMagneticPowderProblem(
     const allPeaks: ProfilePeak[] = [...nuclear, ...magPeaks];
     for (const b of extraBuilders) {
       const appliedExtra = applyParameters(b.phase.structure, b.phaseBindings, resolved);
-      allPeaks.push(...b.peaksFor(appliedExtra, resolved));
+      for (const p of b.peaksFor(appliedExtra, resolved)) allPeaks.push(p);
     }
     const opts: ProfileOptions = {
       shape: profile.shape,
@@ -263,7 +297,10 @@ export function buildMagneticPowderProblem(
     };
     return synthesizePattern(xValues, allPeaks, opts);
   };
-  return { parameters, observations, weights, calculate };
+  return {
+    parameters, observations, weights, calculate,
+    ...withAtomMove([{ structure, bindings: primary }, ...extraPhases.map((phase) => ({ structure: phase.structure, bindings: phaseBindingsFor(bindings, phase.id) }))], parameters),
+  };
 }
 
 /** Observed / nuclear / magnetic / total / difference curves for the current model. */
@@ -289,7 +326,7 @@ export function magneticPowderComponents(
   const nuclearPeaks: ProfilePeak[] = [...nuclear];
   for (const phase of extraPhases) {
     const appliedExtra = applyParameters(phase.structure, phaseBindingsFor(bindings, phase.id), resolved);
-    nuclearPeaks.push(...buildPeaks(pattern, appliedExtra, applyLorentz));
+    for (const p of buildPeaks(pattern, appliedExtra, applyLorentz)) nuclearPeaks.push(p);
   }
   const peakOpts: ProfileOptions = {
     shape: profile.shape,

@@ -7,6 +7,7 @@ import {
   scatteringCrossSection,
   totalCrossSection,
   cellContents,
+  crossSectionSpecies,
   absorptionBreakdown,
   linearAbsorptionCoefficient,
 } from "@/core/scattering/neutronAbsorption";
@@ -102,5 +103,33 @@ describe("resonance-absorber warnings", () => {
   it("does not warn for ordinary 1/v absorbers", () => {
     const s = p1(4, [site("Mn1", "Mn", [0, 0, 0])]);
     expect(absorptionBreakdown(s, 4.0).resonanceWarnings).toHaveLength(0);
+  });
+});
+
+describe("a site that names an isotope", () => {
+  const water = (hydrogen: Partial<AtomSite> & { element: string }): StructureModel => p1(5, [
+    site("O", "O", [0, 0, 0]),
+    { ...site("H1", hydrogen.element, [0.2, 0, 0]), ...hydrogen },
+    { ...site("H2", hydrogen.element, [0, 0.2, 0]), ...hydrogen },
+  ]);
+
+  it("²H written as H with isotope 2 is deuterium: heavy water's μ, not light water's 8.65 times larger one", () => {
+    const light = linearAbsorptionCoefficient(water({ element: "H" }), THERMAL_WAVELENGTH);
+    const heavy = linearAbsorptionCoefficient(water({ element: "D" }), THERMAL_WAVELENGTH);
+    const labelled = absorptionBreakdown(water({ element: "H", isotope: 2 }), THERMAL_WAVELENGTH);
+    expect(labelled.mu).toBe(heavy);
+    expect(light / heavy).toBeCloseTo(8.655, 2);
+    expect(labelled.terms.map((t) => t.element).sort()).toEqual(["D", "O"]);
+    expect(cellContents(water({ element: "H", isotope: 2 })).get("D")).toBe(2);
+    // ¹H is the natural element to 0.01 %; "D" may carry its own mass number.
+    expect(linearAbsorptionCoefficient(water({ element: "H", isotope: 1 }), THERMAL_WAVELENGTH)).toBe(light);
+    expect(crossSectionSpecies("D", 2)).toBe("D");
+  });
+
+  it("any other isotope is refused by name, never given the natural element's cross-sections", () => {
+    const borate = p1(5, [{ ...site("B1", "B", [0, 0, 0]), isotope: 11 }, site("O1", "O", [0.3, 0.3, 0.3])]);
+    expect(() => linearAbsorptionCoefficient(borate, THERMAL_WAVELENGTH)).toThrow(/isotope 11B/);
+    expect(() => cellContents(p1(5, [{ ...site("Gd1", "Gd", [0, 0, 0]), isotope: 160 }]))).toThrow(/isotope 160Gd/);
+    expect(crossSectionSpecies("B")).toBe("B");
   });
 });

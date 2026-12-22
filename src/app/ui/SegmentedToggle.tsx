@@ -11,6 +11,8 @@ export interface SegmentedOption<T extends string> {
   readonly label: string;
   /** Tooltip describing the view. */
   readonly title: string;
+  /** A small "Beta" pill after the label: a view whose method is still under review. */
+  readonly beta?: boolean;
 }
 
 export function SegmentedToggle<T extends string>({ options, value, onChange }: {
@@ -42,6 +44,12 @@ export function SegmentedToggle<T extends string>({ options, value, onChange }: 
           }}
         >
           {o.label}
+          {o.beta ? " " : null}
+          {o.beta ? (
+            <span className="wb-agent-beta" style={{ marginLeft: 3, fontFamily: "inherit" }}>
+              Beta
+            </span>
+          ) : null}
         </button>
       ))}
     </div>

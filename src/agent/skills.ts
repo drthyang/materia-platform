@@ -15,6 +15,7 @@
  */
 
 import type { AgentPage } from "@/agent/tools";
+import { NEUTRAL_SKILL_DESCRIPTIONS } from "@/agent/neutralPrompts";
 
 /** Every Markdown file under the skills folder (SKILL.md and any file beside it), keyed by repo path. */
 const SKILL_TREE = repoKeyed(import.meta.glob("../../.claude/skills/**/*.md", { query: "?raw", import: "default", eager: true }));
@@ -132,11 +133,14 @@ export function skillNamed(name: string): Skill | undefined {
   return allSkills().find((s) => s.name === name);
 }
 
-/** The system prompt's list of skills: names and descriptions, and which is each page's method. */
-export function skillIndex(): string {
+/**
+ * The system prompt's list of skills: names and descriptions, and which is each page's method. `neutral`:
+ * a description that states its method's order or rules in its neutral form (neutralPrompts.ts).
+ */
+export function skillIndex(opts: { readonly neutral?: boolean } = {}): string {
   const pageOf = new Map(Object.entries(PAGE_METHOD).map(([page, skill]) => [skill, page]));
   return allSkills()
-    .map((s) => `- ${s.name}${pageOf.has(s.name) ? ` (the ${PAGE_LABEL[pageOf.get(s.name) as AgentPage]} page's method)` : ""}: ${s.description}`)
+    .map((s) => `- ${s.name}${pageOf.has(s.name) ? ` (the ${PAGE_LABEL[pageOf.get(s.name) as AgentPage]} page's method)` : ""}: ${(opts.neutral ? NEUTRAL_SKILL_DESCRIPTIONS[s.name] : undefined) ?? s.description}`)
     .join("\n");
 }
 

@@ -15,7 +15,7 @@ import { mn3gaSession, pdfPage, powderPage, scPage } from "@/agent/evals/pages";
  */
 const CONTRACTS: Readonly<Record<AgentPage, Readonly<Record<string, readonly string[]>>>> = {
   powder: {
-    get_state: ["busy", "data", "history", "instrument", "lastRefinement", "magneticModel", "magneticStep", "method", "parameterGroups", "parameterRows", "phases", "references", "settings", "source", "technique", "wR"],
+    get_state: ["busy", "data", "history", "instrument", "lastRefinement", "magneticModel", "magneticStep", "method", "parameterGroups", "parameterRows", "phases", "references", "rwpBackgroundSubtracted", "settings", "source", "technique", "wR"],
     assess_refinement: ["findings", "summary", "verdict"],
     suggest_next_steps: ["steps"],
     rank_next_parameters: ["groups", "wrNow"],

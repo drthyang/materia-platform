@@ -24,9 +24,15 @@ import { evaluateBackground } from "@/core/diffraction/background";
 import { structureToCif, type CifRefinementMeta } from "@/core/export/cif";
 import { structureToPcr, type PcrExportOptions, type PcrPhase } from "@/core/export/fullprof";
 import {
-  instrumentToInstprm, buildGpxScript, gsas2InstrumentValues, gsas2SampleTerms, patchInstprm,
-  type RefinedInstrumentProfile,
+  instrumentToInstprm, buildGpxScript, gsas2InstrumentValues, gsas2SampleTerms, gsas2ShlFloorNote, patchInstprm, GSAS2_CW_NO_SAMPLE_TERMS,
+  type RefinedInstrumentProfile, type TofBankGeometry,
 } from "@/core/export/gsas2";
+import { isGsasPrm, readGsasPrmFile } from "@/core/diffraction/gsasPrm";
+import { readInstprmFile } from "@/core/diffraction/gsasInstprm";
+import type { InstrumentBank, InstrumentFile } from "@/core/diffraction/instrumentFile";
+import { instrumentNotFromFile } from "@/core/diffraction/instrumentAgainstFile";
+import { finiteOrStop } from "@/core/export/finite";
+import { datasetHasSatellites } from "@/core/export/fullprofInt";
 import {
   powderDataXye, powderDataFullProf, singleCrystalHkl, singleCrystalInt, radiationWavelength, hklf4ScaleFactor,
 } from "@/core/export/data";
@@ -60,7 +66,7 @@ export interface BundleOptions {
    *  GSAS-II `.instprm`, the refined profile is patched into a copy of it
    *  (every other line kept) instead of regenerating from the lossy instrument
    *  model; the untouched original always ships alongside. */
-  readonly rawInstrument?: { readonly name: string; readonly text: string };
+  readonly rawInstrument?: { readonly name: string; readonly text: string; readonly bank?: number };
   /** A statement on the instrument file's origin for the README, when it is not the user's own (a default shipped with the app). */
   readonly instrumentNote?: string;
   /** The user's original data file (verbatim), shipped alongside the portable
@@ -130,11 +136,47 @@ function sessionBankOfInstprm(text: string, instrument: InstrumentParameters | u
   return undefined;
 }
 
-/** The detector-bank 2θ a GSAS-II `.instprm` declares (TOF), if any. */
-function instprmTwoTheta(text: string | undefined): number | undefined {
-  const m = text?.match(/^\s*2-theta\s*:\s*(-?\d[\d.eE+-]*)/im);
-  const v = m ? parseFloat(m[1]!) : NaN;
-  return Number.isFinite(v) ? v : undefined;
+/** The kept instrument file as the page's reader gives it, or undefined for a file it refuses and for any other format. */
+function instrumentFileOf(raw: BundleOptions["rawInstrument"]): InstrumentFile | undefined {
+  if (!raw || !(isGsasPrm(raw.text) || isInstprm(raw.name, raw.text))) return undefined;
+  try {
+    return isGsasPrm(raw.text) ? readGsasPrmFile(raw.text) : readInstprmFile(raw.text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The bank of that file the session uses: the one recorded with the file, else
+ * its only bank, else the one with the instrument's difC or wavelength.
+ */
+function sessionBank(raw: BundleOptions["rawInstrument"], instrument: InstrumentParameters | undefined): InstrumentBank | undefined {
+  const banks = instrumentFileOf(raw)?.banks.filter((b) => b.parameters.kind === instrument?.kind) ?? [];
+  const place = (p: InstrumentParameters): number => (p.kind === "tof" ? p.difC : p.wavelength);
+  const same = (b: InstrumentBank): boolean => Math.abs(place(b.parameters) - place(instrument!)) <= 1e-9 * Math.abs(place(instrument!));
+  return (raw?.bank !== undefined ? banks.find((b) => b.bank === raw.bank) : undefined) ?? (banks.length === 1 ? banks[0] : banks.find(same));
+}
+
+/** The bank's 2θ, flight path and azimuth as its reader took them, of a time-of-flight bank. */
+function bankGeometry(bank: InstrumentBank | undefined): TofBankGeometry | undefined {
+  if (bank?.parameters.kind !== "tof") return undefined;
+  const e = bank.extras;
+  return {
+    ...(e.twoTheta !== undefined ? { twoTheta: e.twoTheta } : {}),
+    ...(e.flightPath !== undefined ? { flightPath: e.flightPath } : {}),
+    ...(e.azimuth !== undefined ? { azimuth: e.azimuth } : {}),
+  };
+}
+
+/**
+ * Whether a `.instprm` was read whole: every value the app takes of the
+ * session's bank, its profile among them (of every bank, where the session's
+ * is not known). When it was not, the file's lines are not the instrument the
+ * fit used, and the bundle writes that one from the model in place of a copy.
+ */
+function readWhole(file: InstrumentFile | undefined, bank: InstrumentBank | undefined): boolean {
+  const whole = (b: InstrumentBank): boolean => b.extras.gsasProfileNotRead === undefined && b.extras.gsasNotRead === undefined;
+  return bank ? whole(bank) : file !== undefined && file.unread === undefined && file.banks.every(whole);
 }
 
 /** A minimal instrument when the caller doesn't supply full parameters. */
@@ -164,8 +206,8 @@ export interface RefinementBundleOptions extends BundleOptions {
   readonly backgroundType?: BackgroundType;
 }
 
-/** Kinds the bundle carries (everything else is reported as not exported). */
-const EXPORTED_KINDS = new Set<ParameterKind>([
+/** Kinds the bundle carries (everything else is reported as not exported). Exported for the guard test that each is written by both bundles. */
+export const EXPORTED_KINDS: ReadonlySet<ParameterKind> = new Set<ParameterKind>([
   "scale", "background", "cellLength", "cellAngle", "atomX", "atomY", "atomZ", "positionShift",
   "occupancy", "bIso", "uAniso", "peakWidth", "profileU", "profileV", "profileW", "profileX", "profileY",
   "asymSL", "asymHL", "zeroShift", "tofCalibration", "tofProfile", "poRatio", "mustrainIso",
@@ -173,7 +215,7 @@ const EXPORTED_KINDS = new Set<ParameterKind>([
 ]);
 
 /** Readable names for the kinds the bundle does not carry. */
-const KIND_NAMES: Partial<Record<ParameterKind, string>> = {
+export const KIND_NAMES: Partial<Record<ParameterKind, string>> = {
   sampleDisplacement: "sample displacement",
   sampleTransparency: "sample transparency",
   absorption: "absorption (muR)",
@@ -206,6 +248,7 @@ export function refinementBundle(
   dataset: DiffractionDataset,
   opts: RefinementBundleOptions,
 ): ZipEntry[] {
+  refuseBeforeWriting(target, dataset, opts);
   const others = new Set([...(opts.otherPhaseIds ?? []), ...(opts.phases ?? []).map((p) => p.id)]);
   const values = resolveTies(opts.params, Object.fromEntries(opts.params.map((p) => [p.id, p.value])));
   const primaryApplied = applyParameters(structure, opts.bindings.filter((b) => !others.has(b.targetId)), values);
@@ -224,6 +267,39 @@ export function refinementBundle(
   };
   const refined = primaryApplied.model;
   return target === "fullprof" ? fullprofBundle(refined, dataset, bundleOpts) : gsas2Bundle(refined, dataset, bundleOpts);
+}
+
+/**
+ * What stops a bundle before any of it is written, whoever asks for it (the
+ * page's Export menu, the Copilot's export action, MCP's export_bundle):
+ *
+ * - instrument values that are not what the instrument file beside them gives
+ *   as it is read today (a reopened project's, read from a record the classic
+ *   GSAS `.prm` reader now refuses: core/diffraction/instrumentAgainstFile.ts). They
+ *   would go out as a calibration, with the file as their source;
+ * - a data point or a reflection that is not a finite number.
+ *
+ * The numbers the writers form themselves are checked where each is written
+ * (core/export/finite.ts).
+ */
+function refuseBeforeWriting(target: BundleTarget, dataset: DiffractionDataset, opts: RefinementBundleOptions): void {
+  const program = target === "fullprof" ? "FullProf" : "GSAS-II";
+  const reason = instrumentNotFromFile(opts.rawInstrument, opts.instrument);
+  if (reason !== null) throw new Error(`${program} bundle: the instrument values are not what ${opts.rawInstrument!.name} gives as it is read now (${reason}); the bundle is not written. Read the instrument file again and use what it gives.`);
+  if (isSingleCrystal(dataset)) {
+    dataset.reflections.forEach((r, i) => {
+      for (const [what, v] of [["h", r.h], ["k", r.k], ["l", r.l], ["intensity", r.iObs], ["esd", r.sigma ?? 0]] as const) finiteOrStop(v, `${program} bundle: the ${what} of reflection ${i + 1} of the data`);
+    });
+  } else {
+    dataset.points.forEach((p, i) => {
+      for (const [what, v] of [["x", p.x], ["intensity", p.yObs], ["esd", p.sigma ?? 0]] as const) finiteOrStop(v, `${program} bundle: the ${what} of point ${i + 1} of the data`);
+    });
+  }
+}
+
+/** A bundle's model is the nuclear structure, with no propagation vector: it cannot index satellites, and its `.hkl` has whole indices only. */
+function refuseSatellites(program: string, dataset: DiffractionDataset): void {
+  if (isSingleCrystal(dataset) && datasetHasSatellites(dataset)) throw new Error(`${program} bundle: the data have satellite reflections (indices that are not whole), and the bundle's model has no propagation vector to index them by; the bundle is not written. A FullProf .int alone holds them, with their k vectors.`);
 }
 
 /** Scale + preferred orientation of one phase (only when actually bound). */
@@ -247,8 +323,12 @@ function powderExtras(
   bgType: BackgroundType,
 ): Pick<BundleOptions, "profile" | "backgroundCurve" | "backgroundAnchors"> {
   // An isotropic TOF Mustrain is the ∝d² Gaussian strain term: fold its
-  // σ_T² ≈ (difC·ε)²·d² into Sig-1, since neither file carries it separately
+  // σ_T² = (difC·ε)²·d² into Sig-1, since neither file carries it separately
   // here (ε is already dimensionless on the applied model).
+  // Units: `a.mustrainIso` is ε (a pure number), so (difC·ε)² is in µs²/Å², the
+  // unit of σ₁². The same fold from the ROW value (10⁶·ε) is in
+  // `tofShapeFromParams` below, hence its extra 10⁻⁶. The fold is exact: the fit
+  // takes difC alone too (diffraction/anisoStrain.ts `isotropicStrainSigmaTof`).
   // An instrument file's profile goes back as it is used: its σ₁² untouched, its
   // Lorentzian X, Y, Z, and the sample's rows apart (tofSample).
   const tofProfile = a.tofProfile && a.tofFile
@@ -275,6 +355,11 @@ function powderExtras(
   const coeffs = a.background;
   const backgroundCurve = (x: number): number => evaluateBackground(x, coeffs, bgType, xMin, xMax);
   // An interpolating background is exact at its own anchors (GSAS-II style).
+  // The anchors X_j are typed again here, after diffraction/background.ts
+  // `interpAnchors` (linear, or evenly spaced in ln x), on the same domain. Not
+  // an exact copy in log mode: `interpAnchors` sets the two end points to
+  // x_min and x_max themselves and needs x_max > x_min for the log spacing;
+  // here every point, the ends included, is exp(…), and the test is x_min > 0.
   if ((bgType === "linInterpolate" || bgType === "logInterpolate") && coeffs.length >= 2) {
     const n = coeffs.length;
     const log = bgType === "logInterpolate" && xMin > 0;
@@ -287,7 +372,7 @@ function powderExtras(
 
 /** Direct-call fallback (no derived `profile`): the refined TOF shape read off
  *  the parameter list by id (`tof_<key>`, see buildStructureRefinement), with an
- *  isotropic Mustrain folded into Sig-1 as σ_T² ≈ (difC·ε)²·d². */
+ *  isotropic Mustrain folded into Sig-1 as σ_T² = (difC·ε)²·d². */
 function tofShapeFromParams(
   params: readonly RefinementParameter[] | undefined,
   instrument: InstrumentParameters | undefined,
@@ -299,6 +384,7 @@ function tofShapeFromParams(
     const v = val(`tof_${key}`);
     if (v !== undefined) shape[key] = v;
   }
+  // `mustrain` is the ROW's value, 10⁶·ε (×10⁻⁶): × 10⁻⁶ gives ε, then the fold of `powderExtras`.
   const mustrain = val("mustrainIso");
   if (mustrain !== undefined && mustrain > 0 && instrument?.kind === "tof") {
     shape.sig1 = (shape.sig1 ?? 0) + (instrument.difC * mustrain * 1e-6) ** 2;
@@ -335,6 +421,12 @@ function powderSpan(pattern: PowderPattern, fitRange: BundleOptions["fitRange"])
  * sample's rows added where they act. The Gaussian microstrain ε widens as
  * (difC·ε)²·d², the Lorentzian microstrain M as 10⁻⁶·difC·M·d, the size S as
  * 10⁻⁴·difC/S·d².
+ *
+ * Units and the two factors: `s.gauss` and `s.lorentz` are the rows' values,
+ * microstrain × 10⁶, so 10⁻⁶ turns each into a strain Δd/d; `s.size` is in
+ * µm = 10⁴ Å, so 10⁻⁴·d²/S is d²/S with S in Å, the size broadening Δd = d²/S.
+ * difC (µs/Å) turns a width in d (Å) into µs. The same terms are in the fit:
+ * workflow/powder.ts `tofWidthsAt`. See docs/EQUATIONS.md.
  */
 function pcrTofShape(prof: RefinedInstrumentProfile | undefined, instrument: InstrumentParameters | undefined): PcrExportOptions["tofShape"] | undefined {
   const t = prof?.tofProfile;
@@ -353,6 +445,7 @@ function pcrTofShape(prof: RefinedInstrumentProfile | undefined, instrument: Ins
 
 /** FullProf bundle: `.pcr` + data + README (+ verbatim originals when present). */
 export function fullprofBundle(structure: StructureModel, dataset: DiffractionDataset, opts: BundleOptions = {}): ZipEntry[] {
+  refuseSatellites("FullProf", dataset);
   const name = sanitize(opts.name ?? structure.name);
   const sc = isSingleCrystal(dataset);
   const dataName = `${name}.${sc ? "int" : "dat"}`;
@@ -371,7 +464,7 @@ export function fullprofBundle(structure: StructureModel, dataset: DiffractionDa
     const prof = opts.profile;
     let instrument = opts.instrument;
     if (instrument?.kind === "tof" && prof?.tof) instrument = { ...instrument, ...prof.tof };
-    const bank = instprmTwoTheta(opts.rawInstrument?.text);
+    const bank = bankGeometry(sessionBank(opts.rawInstrument, opts.instrument))?.twoTheta;
     const tofShape = pcrTofShape(prof, instrument) ?? tofShapeFromParams(opts.params, opts.instrument);
     const caglioti = prof?.caglioti
       ?? (prof?.peakWidth !== undefined ? { u: 0, v: 0, w: (prof.peakWidth * 100) ** 2 } : undefined);
@@ -461,6 +554,7 @@ function addVerbatim(
 
 /** GSAS-II bundle: a `.cif` per phase + `.instprm` (powder) + data + build_gpx.py + README. */
 export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDataset, opts: BundleOptions = {}): ZipEntry[] {
+  refuseSatellites("GSAS-II", dataset);
   const name = sanitize(opts.name ?? structure.name);
   const sc = isSingleCrystal(dataset);
   const cif = structureToCif(structure, {
@@ -495,19 +589,26 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
   let instNotes: string[] = [];
   let rawInstrName: string | undefined;
   let instprmBank: number | undefined;
-  const sample = !sc && opts.profile?.tofSample ? gsas2SampleTerms(opts.profile.tofSample) : undefined;
-  if (!sc) {
-    const inst = opts.instrument ?? deriveInstrument(dataset.radiation);
+  // GSAS-II adds each phase's Size and Mustrain to the instrument's widths. TOF: the sample's rows, where the
+  // fit has them. CW: none, written explicitly for every bundle, because X and Y already hold the fit's whole
+  // Lorentzian width and GSAS-II's defaults for a new phase (Size 1 µm, Mustrain 1000) would widen every peak.
+  const powderInst = sc ? undefined : opts.instrument ?? deriveInstrument(dataset.radiation);
+  const cwInst = powderInst && powderInst.kind !== "tof" ? powderInst : undefined;
+  const sample = cwInst ? GSAS2_CW_NO_SAMPLE_TERMS : powderInst && opts.profile?.tofSample ? gsas2SampleTerms(opts.profile.tofSample) : undefined;
+  if (powderInst) {
+    const inst = powderInst;
     const mapped = opts.profile
       ? gsas2InstrumentValues(inst.kind === "tof" ? "tof" : "cw", opts.profile)
       : { values: {}, notes: [] as string[] };
     instNotes = mapped.notes;
     const raw = opts.rawInstrument;
-    if (raw && isInstprm(raw.name, raw.text)) {
-      // A multi-bank file: the session's bank alone, so that GSAS-II reads the instrument the fit used.
-      const oneBank = sessionBankOfInstprm(raw.text, opts.instrument);
+    // A multi-bank file: the session's bank alone, so that GSAS-II reads the instrument the fit used.
+    const oneBank = raw && isInstprm(raw.name, raw.text) ? sessionBankOfInstprm(raw.text, opts.instrument) : undefined;
+    const instprmText = raw && isInstprm(raw.name, raw.text) ? oneBank?.text ?? raw.text : undefined;
+    const bank = sessionBank(raw, inst);
+    if (raw && instprmText !== undefined && readWhole(instrumentFileOf(raw), bank)) {
       instprmBank = oneBank?.bank;
-      const patched = Object.keys(mapped.values).length > 0 ? patchInstprm(oneBank?.text ?? raw.text, mapped.values) : undefined;
+      const patched = Object.keys(mapped.values).length > 0 ? patchInstprm(instprmText, mapped.values) : undefined;
       if (patched !== undefined) {
         instprmFile = `${name}.instprm`;
         entries.push({ name: instprmFile, data: patched });
@@ -524,7 +625,10 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
       }
     } else {
       instprmFile = `${name}.instprm`;
-      entries.push({ name: instprmFile, data: instrumentToInstprm(inst, mapped.values) });
+      // A classic GSAS .prm, or a .instprm not read whole: the bank's angle, flight path and azimuth as the file gives them.
+      entries.push({ name: instprmFile, data: instrumentToInstprm(inst, mapped.values, bankGeometry(bank)) });
+      // With no fit's profile the generated constant-wavelength file has SH/L 0, which GSAS-II floors: say so.
+      if (!opts.profile && inst.kind !== "tof") instNotes = [gsas2ShlFloorNote(0, false)!];
       instprmMode = "generated";
       rawInstrName = addVerbatim(entries, raw, reserved);
     }
@@ -545,6 +649,16 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
   }
   const hklScale = isSingleCrystal(dataset) ? hklf4ScaleFactor(dataset) : 1;
 
+  // Each phase's March–Dollase texture, set on its powder HAP entry by build_gpx.py
+  // (a single-crystal histogram has none, so there it is reported as not carried).
+  const poPhases = [
+    { phaseName: name, po: opts.primary?.po },
+    ...(opts.extraPhases ?? []).map((ph, i) => ({ phaseName: extraCifs[i]!.phaseName, po: ph.po })),
+  ];
+  const preferredOrientation = !sc && poPhases.some((p) => p.po) ? poPhases.map((p) => p.po) : undefined;
+  const textured = poPhases.filter((p): p is { phaseName: string; po: NonNullable<BundlePhase["po"]> } => p.po !== undefined);
+  const notExported = [...(opts.notExported ?? []), ...(sc && textured.length ? ["preferred orientation"] : [])];
+
   entries.push({
     name: "build_gpx.py",
     data: buildGpxScript({
@@ -559,6 +673,8 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
       ...(limits ? { limits } : {}),
       ...(background ? { background } : {}),
       ...(sample ? { sample } : {}),
+      ...(cwInst ? { sampleOff: true } : {}),
+      ...(preferredOrientation ? { preferredOrientation } : {}),
     }),
   });
   const rawDataName = addVerbatim(entries, opts.rawData, reserved);
@@ -566,9 +682,12 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
     name: "README.txt",
     data: gsas2Readme({
       name, sc, dataName, instprmFile, instprmMode, rawInstrName, rawDataName, instNotes, instprmBank, sample,
+      ...(cwInst ? { cwWavelength: cwInst.wavelength } : {}),
+      preferredOrientation: sc ? [] : textured,
       extraCifs: extraCifs.map((c) => c.cifFile), limits, background: background !== undefined, hklScale,
       ...(opts.instrumentNote ? { instrumentNote: opts.instrumentNote } : {}),
-      notExported: opts.notExported ?? [], magnetic: opts.magneticLabel !== undefined,
+      ...(!isSingleCrystal(dataset) && dataset.xUnit === "tof" && dataset.points.length > 0 ? { tofEdges: true } : {}),
+      notExported, magnetic: opts.magneticLabel !== undefined,
       refinementNote: opts.refinement?.specialDetails,
     }),
   });
@@ -693,8 +812,12 @@ function gsas2Readme(r: {
   instNotes: readonly string[];
   /** The bank of a multi-bank `.instprm` the bundle's instrument is. */
   instprmBank?: number | undefined;
-  /** The sample's TOF broadening written into build_gpx.py. */
+  /** GSAS-II's sample terms written into build_gpx.py: the sample's TOF broadening, or none on constant wavelength. */
   sample?: { readonly mustrain: number; readonly mustrainMix: number; readonly size: number } | undefined;
+  /** The wavelength (Å) of a constant-wavelength bundle, whose sample terms are written as none. */
+  cwWavelength?: number;
+  /** The phases whose March–Dollase texture build_gpx.py sets. */
+  preferredOrientation: readonly { readonly phaseName: string; readonly po: NonNullable<BundlePhase["po"]> }[];
   extraCifs: readonly string[];
   limits: readonly [number, number] | undefined;
   background: boolean;
@@ -704,6 +827,8 @@ function gsas2Readme(r: {
   magnetic: boolean;
   /** A statement about how the fit was run (the result's `methodNote`). */
   refinementNote?: string | undefined;
+  /** The data are a time-of-flight pattern, written with bin edges (export/data.ts `powderDataXye`). */
+  tofEdges?: boolean;
 }): string {
   const { name, sc, dataName } = r;
   const phases = [`${name}.cif`, ...r.extraCifs].join(", ");
@@ -727,7 +852,31 @@ function gsas2Readme(r: {
     lines.push(``, `Instrument: ${r.instprmFile} was generated from the refined instrument model.`);
     if (r.rawInstrName) lines.push(`Your original instrument file is included verbatim as ${r.rawInstrName}.`);
   }
-  if (r.sample) {
+  if (r.sample && r.cwWavelength !== undefined) {
+    // GSAS-II's window takes a typed Size from 0 to 10 µm only (GSASIIddataGUI IsoSizer, checked by running its
+    // NumberValidator: 1e6 is refused, 0 is accepted and is a division by zero). At 10 µm the size term is
+    // 1.8·λ/(π·10·cosθ) centidegrees.
+    const atTen = (1.8 * r.cwWavelength) / (Math.PI * 10);
+    const none = +r.sample.size.toPrecision(8);
+    // What the script's own Size still adds: 1.8·λ/(π·Size·cosθ) centidegrees, 5.7·10⁻⁹·λ/cosθ degrees at 10⁶ µm.
+    const atNone = (1.8 * r.cwWavelength) / (Math.PI * r.sample.size);
+    // A uniaxial size or microstrain model is the one Lorentzian width the fit has apart from X and Y.
+    const apart = [KIND_NAMES.anisoSizePerp!, KIND_NAMES.mustrainPerp!].filter((n) => r.notExported.includes(n));
+    lines.push(
+      ``,
+      `Sample broadening: in this constant-wavelength fit, X and Y of ${r.instprmFile} hold the whole Lorentzian`,
+      `width, instrument and sample together${apart.length ? ` (but for the fit's ${apart.join(" and ")}, not carried: see below)` : ""}. GSAS-II adds each phase's Size and Mustrain to X and Y, and a new`,
+      `phase starts at Size 1 um and Mustrain 1000, which widen every peak. So build_gpx.py sets every phase's`,
+      `Mustrain to ${+r.sample.mustrain.toPrecision(8)} (LGmix ${+r.sample.mustrainMix.toPrecision(8)}) and its Size to ${none} um, which is no size broadening: GSAS-II then`,
+      `calculates the widths of the fit.`,
+      `An import through the GUI (Option B) starts from GSAS-II's defaults instead: set Mustrain to 0 there. For`,
+      `Size the window takes 10 um at most (never enter 0), which still adds ${+atTen.toPrecision(3)}/cos(theta) centidegrees`,
+      `at this wavelength; the script's ${none} um adds ${+atNone.toPrecision(3)}/cos(theta) centidegrees.`,
+      `A phase added by hand to the project the script built (a magnetic phase re-added in GSAS-II, for one)`,
+      `starts at GSAS-II's defaults too (Size 1 um, Mustrain 1000): set its Mustrain to 0 and its Size as above.`,
+      `Before refining Size in GSAS-II, enter a finite value (at ${none} um its derivative is zero).`,
+    );
+  } else if (r.sample) {
     lines.push(
       ``,
       `Sample broadening: build_gpx.py sets every phase's Mustrain to ${+r.sample.mustrain.toPrecision(8)} (x 1e-6) with`,
@@ -736,7 +885,25 @@ function gsas2Readme(r: {
       `(Mustrain 1000, Size 1 um); enter these values there.`,
     );
   }
+  if (r.preferredOrientation.length) {
+    lines.push(
+      ``,
+      `Preferred orientation: build_gpx.py sets GSAS-II's March-Dollase model ('MD', not refined) as MATERIA refined it:`,
+      ...r.preferredOrientation.map(({ phaseName, po }) =>
+        `  - ${phaseName}: ratio ${+po.ratio.toPrecision(8)} on the reciprocal-lattice axis [${po.axis.map((x) => +x.toPrecision(8)).join(" ")}].`),
+      `An import through the GUI starts from no preferred orientation (ratio 1); enter these values there.`,
+    );
+  }
   if (r.instNotes.length) lines.push(``, `Profile terms GSAS-II cannot express:`, ...r.instNotes.map((n) => `  - ${n}`));
+  if (r.tofEdges) {
+    lines.push(
+      ``,
+      `Time of flight: the first column of ${dataName} holds bin edges, and the file has one row more than the`,
+      `pattern has points. GSAS-II reads every time-of-flight value as a bin edge and puts the point at the`,
+      `bin's centre, which is where MATERIA has it. The last row only closes the last bin. Where the pattern`,
+      `has a gap (channels without counts), the edges around it go up and down; GSAS-II's centres are still right.`,
+    );
+  }
   if (!sc) {
     if (r.limits) lines.push(``, `Fit limits ${+r.limits[0].toPrecision(8)} – ${+r.limits[1].toPrecision(8)} are set by build_gpx.py.`);
     if (r.background) lines.push(``, `Background: the refined curve, as GSAS-II 'lin interpolate' points (set by build_gpx.py, not refined).`);

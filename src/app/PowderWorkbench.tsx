@@ -19,6 +19,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { downloadText, downloadBlob } from "@/app/download";
+import { guardExport, runExport } from "@/app/exportGuard";
 import type { HistoryBinding } from "@/app/historyBinding";
 import { refinementBundle, type RefinementBundleOptions } from "@/core/export/bundle";
 import { zipStore } from "@/core/export/zip";
@@ -29,15 +30,15 @@ import type { LinearRestraint, RefinementOptions, RefinementParameter, Refinemen
 import { cellVolume } from "@/core/crystal/unitCell";
 import type { PowderProfile } from "@/core/workflow/powder";
 import { magneticComponentCurve } from "@/core/workflow/magneticPowder";
-import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { pageInstrument } from "@/core/workflow/backgroundDefaults";
-import { esdsWithTies, resolveTies, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { type EqualTieUpdate, editedSinceFit, fittedEsds, esdsForDerived, shownEsds } from "@/core/refinement/constraints";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { extractSizeStrain } from "@/core/diffraction/microstructure";
 import { PEAK_CORRECTION_IDS, type CorrectionsUpdate, type SiteTies, type MustrainModel, type SampleCorrections, type PeakCorrectionId } from "@/app/powderSpec";
 import { sharedSites, siteGroups, siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
 import { SiteTotals } from "@/app/ui/SiteTotals";
 import { powderPatternCsv } from "@/core/export/exporters";
+import { powderPlotFile } from "@/app/plotDataPage";
 import { powderWorkspaceFrom, type PowderViewState } from "@/app/projectIo";
 import { structureToCif, magneticStructureToMcif, type CifRefinementMeta } from "@/core/export/cif";
 import { motifChoice } from "@/app/forMotif";
@@ -48,6 +49,7 @@ import { powderJudgment } from "@/app/reportJudgment";
 import { isMagneticModelParameterKind, isMomentParameterKind } from "@/core/refinement/types";
 import type { ComputeClient } from "@/workers/computeClient";
 import { CANCELLED } from "@/workers/computeClient";
+import { gpuServesPowderPattern } from "@/workers/gpuScope";
 import { runLock } from "@/app/ui/runLock";
 import type { PowderProgress } from "@/workers/runPowder";
 import { formatWt, fractionsOf } from "@/core/diagnostics/phaseFractions";
@@ -58,7 +60,6 @@ import { MOMENT_ROUNDS_STEP } from "@/app/magneticStep";
 import { momentsOnlyEsdOptions, reRefinedRows } from "@/core/magnetic/momentsFit";
 import type { DemoEntry, DemoId } from "@/app/demos";
 import { useOnChange } from "@/app/useOnChange";
-import { momentEntriesFrom } from "@/app/ui/cellModel";
 import { powderReflectionObsCalc, type ReflectionObsCalc } from "@/core/workflow/obsCalc";
 import { PowderValidationView } from "@/app/ui/PowderValidation";
 import type { EvidenceSection, ValidationAction } from "@/app/ui/fitCauses";
@@ -89,21 +90,28 @@ import {
 import { SummaryCards, type SummaryCardData } from "@/app/ui/SummaryCards";
 import { InfoBadge } from "@/app/ui/InfoBadge";
 import { WorkbenchPlot, type FitRangeSelection } from "@/app/ui/WorkbenchPlot";
+import { observedOnlyCurves, pageReflectionLimit, reflectionLimitSentence } from "@/app/reflectionLimit";
 import { ParameterPanel } from "@/app/ui/ParameterPanel";
-import { fileProfileCardNote, tofNegativeGammaNote, tofWidthNote } from "@/app/tofWidthNote";
+import { fileProfileCardNote, tofNegativeGammaNote, tofWidthCardNote, prmWarningLine } from "@/app/tofWidthNote";
+import { calNumber } from "@/app/calibrationText";
+import { MICROSTRAIN_TITLE_CW, MICROSTRAIN_TITLE_TOF } from "@/app/microstructureText";
+import { scoredWindow, shortDNote, shortDReading, tickDRanges } from "@/app/shortD";
 import { defaultInstrumentInUse, defaultInstrumentOffer, defaultOfferDetail, defaultOfferLabel, defaultUncovered, instrumentCardChip } from "@/app/defaultInstruments";
-import { bankAdvice, currentDataBank, currentInstrumentBank, dataBankOptions, dataBankRef, dataBanksOf, instrumentBankOptions, instrumentFileOf, unusedNote, type BankOption } from "@/app/bankChoice";
+import { tofAbscissaeOf } from "@/parsers/tofBins";
+import { bankAdvice, currentDataBank, currentInstrumentBank, dataBankOptions, dataBankRef, dataBanksOf, instrumentBankOptions, instrumentFileOf, prmInstrumentBank, unreadBanksNote, unusedNote, type BankOption } from "@/app/bankChoice";
 import { agentFiles, agentInstrumentNotes, bankCoverage, bundleInstrumentNote, holdNote, overrideLabel, startingPointWarning } from "@/app/bankFollow";
+import { savedInstrumentRejected } from "@/app/savedInstrument";
 import type { InstrumentNote } from "@/app/ui/PowderValidation";
 import { color as theme, card as themeCard, uppercaseLabel as themeLabel, mono as themeMono, fz, toolbarBtn, resetRangeBtn, space, cardHeadRow, cardHeadLead, cardHeadLabel, plotToolbar } from "@/app/theme";
 import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
 import { excludedPointMask } from "@/core/refinement/factors";
+import { offsetNote } from "@/core/diagnostics/powderValidation";
 import { secondLine, type InstrumentConstants, type InstrumentParameters } from "@/core/diffraction/instrument";
 import { type Session, SYNTHETIC_SOURCE, EMPTY_SOURCE } from "@/app/powderSession";
 import {
-  BACKGROUND_TERMS, backgroundTermsEntry, curvesGoodnessOfFit, extentOf, hasTensorAdp, magneticApplied as magneticAppliedOn, magneticProfileOf, momentRowsFree as momentRowsFreeOn, observationsIn, posteriorRun, powderFit as powderFitOn,
-  powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR as weightedROf, withAnisotropicAdp, withAntisitePair, withBackgroundTerms,
-  withBackgroundType, withCorrections, withMagneticModelRows, withMagneticPreview, withMomentRoundRows, withMustrain, withParameterTies, withReset, withSiteTies, withSiteTotal, withParameter, pageAxis, powderMomentFit, residualPeaksOf, magneticModelSummary,
+  BACKGROUND_TERMS, backgroundTermsEntry, curvesGoodnessOfFit, extentOf, pageAgreement, hasTensorAdp, magneticApplied as magneticAppliedOn, magneticProfileOf, momentRowsFree as momentRowsFreeOn, observationsIn, posteriorRun, powderFit as powderFitOn,
+  liveMagneticOf, powderMomentEntries, powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR as weightedROf, withAnisotropicAdp, withAntisitePair, withBackgroundTerms,
+  withBackgroundType, withCorrections, withMagneticModelRows, withMagneticPreview, withMomentRoundRows, withMustrain, withPageParameterTies, withReset, withSiteTies, withSiteTotal, withParameter, pageAxis, powderMomentFit, residualPeaksOf, magneticModelSummary,
   changed, snapshotHolds, specInstrumentOf, withFit, withFixed, withZeroAdpApplied, withZeroAdpPruned, withZeroAdpReleased, zeroAdpOf, type FittedMoments, type PowderPage, type PowderPageModel,
 } from "@/app/powderPage";
 import { zeroAdpStepLabel, type ZeroAdpChoice, type ZeroAdpFix, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
@@ -144,10 +152,14 @@ export interface PowderWorkbenchProps {
   step: number;
   onStep: (i: number) => void;
   setMessage: (text: string) => void;
+  /** Show a line in the shell's notice bar: something the person must see (an export that stopped). The page's own text, not the Agent's. */
+  onNotice?: (text: string) => void;
   /** Shell-owned ref this engine publishes its header exports into. */
   exportsRef: EngineExportsRef;
   onLoadData: (file: File) => void;
   onLoadCif: (file: File) => void;
+  /** Another structure file in place of the loaded one, as one History step (the Structure card's "Replace CIF…"). */
+  onReplaceCif?: (file: File) => void;
   onAddPhase: (file: File) => void;
   /** Add a further phase from a structure in hand (the Agent's add_known_phase). */
   onAddStructure?: (structure: StructureModel) => void;
@@ -170,6 +182,8 @@ export interface PowderWorkbenchProps {
   onStartingPoint?: (bank: number) => void;
   /** The instrument just switched bank with the data (app/bankFollow.ts): the line and the rows to mark, until the next action. */
   bankFollow?: { readonly note: string; readonly rows: ReadonlySet<string> } | null;
+  /** The data bank just switched with the refinement values kept (app/bankKeep.ts): the Data card's line, until the next action. */
+  bankKept?: string | null;
   /** Set an X-ray instrument's polarization and Kα₂ ratio (the shell owns the instrument). */
   onInstrumentConstants?: (update: InstrumentConstants) => void;
   /** Load a bundled demo (from the empty-state prompt). */
@@ -201,9 +215,9 @@ const NO_RESTRAINTS: readonly LinearRestraint[] = [];
 
 export function PowderWorkbench({
   page, setPage, ownStructure,
-  client, active, step, onStep, setMessage, exportsRef,
-  onLoadData, onLoadCif, onAddPhase, onAddStructure, onRemovePhase, onClearStructures, detection, onOverrideXUnit,
-  onLoadInstrument, onDataBank, onInstrumentBank, onUseDefaultInstrument, onStartingPoint, bankFollow = null, onInstrumentConstants, onLoadDemo, demos = [],
+  client, active, step, onStep, setMessage, onNotice, exportsRef,
+  onLoadData, onLoadCif, onReplaceCif, onAddPhase, onAddStructure, onRemovePhase, onClearStructures, detection, onOverrideXUnit,
+  onLoadInstrument, onDataBank, onInstrumentBank, onUseDefaultInstrument, onStartingPoint, bankFollow = null, bankKept = null, onInstrumentConstants, onLoadDemo, demos = [],
   onOpenProject, viewRestore, useGpu = true,
   stepHistory, agentLink,
 }: PowderWorkbenchProps): JSX.Element {
@@ -292,19 +306,61 @@ export function PowderWorkbench({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the two files are what it reads of the session
     [hasContent, session.rawData, session.rawInstrument, instrument, instrumentLoaded],
   );
-  const instHold = instCoverage && !instCoverage.startingPoint ? holdNote(instCoverage.uncovered) : null;
+  // A reopened project whose saved instrument values its file does not give today (app/savedInstrument.ts): every fit is
+  // held with the reason until the user loads the instrument file again. Nothing is read again or changed for them.
+  const instRejected = useMemo(
+    () => (hasContent ? savedInstrumentRejected(session.rawInstrument, instrument, instrumentLoaded) : null),
+    [hasContent, session.rawInstrument, instrument, instrumentLoaded],
+  );
+  const instHold = instCoverage && !instCoverage.startingPoint && !instRejected ? holdNote(instCoverage.uncovered) : null;
   // The override's chooser: the bank the user picked for this data bank, else the closest by difC.
   const [startPick, setStartPick] = useState<{ readonly dataBank: number; readonly bank: number } | null>(null);
   const startBank = !instHold || !instCoverage ? null
     : startPick && startPick.dataBank === instCoverage.uncovered.dataBank && instHold.banks.some((b) => b.bank === startPick.bank) ? startPick.bank
       : instHold.closest?.bank ?? null;
   const instStartingPoint = instCoverage?.startingPoint ? startingPointWarning(instCoverage.uncovered) : null;
+  const rawDataText = session.rawData?.text;
+  // The banks as the page reads the file (its reading of TOF abscissae), so the chooser's point counts and spans are the page's.
+  const rawDataReading = tofAbscissaeOf(session.rawData);
+  const dataBanks = useMemo(() => dataBanksOf(rawDataText, rawDataReading), [rawDataText, rawDataReading]);
+  const dataBankChoices = useMemo(() => dataBankOptions(dataBanks), [dataBanks]);
+  const dataBank = currentDataBank(dataBanks, session.rawData);
+  // A reflection list past the engine's limit (app/reflectionLimit.ts: another bank's calibration on short-TOF
+  // data, a large cell): the plot and the Validation view say so in one sentence, and Refine is held with it.
+  // The lists are the ones the curves read, over the same window, so nothing below calculates past the limit.
+  const reflectionOver = useMemo(
+    () => (hasContent ? pageReflectionLimit(session, fitRange) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for fitRange
+    [hasContent, session, fitRange?.min, fitRange?.max],
+  );
+  // The residual peaks are read off the whole pattern's curves, kept inside the window (powderPage.ts residualPeaksOf).
+  const wholeOver = useMemo(
+    () => (!hasContent ? null : fitRange ? pageReflectionLimit(session, null) : reflectionOver),
+    [hasContent, session, fitRange, reflectionOver],
+  );
+  const limitLine = reflectionOver
+    ? reflectionLimitSentence(reflectionOver, { dataBank: dataBankChoices && dataBank ? dataBank.bankNumber : null, uncovered: !!instCoverage })
+    : null;
+  /** Why Refine (and the posterior, the moments fit) cannot run now, or null. */
+  const heldLine = limitLine ?? instRejected?.line ?? instHold?.line ?? null;
   // Data loaded before a structure: the placeholder model (no atoms).
   const noStructure = session.structure.sites.length === 0;
+  // The view state a History step records (projectWorkspace, below). The
+  // resets and the restore below write it at once, so a step recorded in the
+  // commit where the pattern and a restored window land together (a bank
+  // switch to a bank whose window the file stores) holds that window, not
+  // the one the state still had.
+  // Manually added residual peaks (below).
+  const [manualPeakD, setManualPeakD] = useState<number[]>([]);
+  const stepView = useRef<{ fitRange: FitRangeSelection | null; displayUnit: DisplayUnit | null; manualPeakD: readonly number[] }>({ fitRange: null, displayUnit: null, manualPeakD: [] });
+  useEffect(() => {
+    stepView.current = { fitRange, displayUnit, manualPeakD };
+  });
   // A freshly-loaded pattern is a new object; drop the window and axis choice.
   useEffect(() => {
     setFitRange(null);
     setDisplayUnit(null);
+    stepView.current = { ...stepView.current, fitRange: null, displayUnit: null };
   }, [pattern]);
   // A new problem (structure/data/phases/magnetic model) invalidates a sampled
   // posterior: its free-parameter ids and resume token belong to the old one.
@@ -333,17 +389,8 @@ export function PowderWorkbench({
   // would otherwise leave the satellite ticks, 3D arrows and mCIF at the last
   // refined k while the calculated curve already moved. Re-applying onto the
   // refined model is idempotent (moment modes and k rows are absolute).
-  const liveMagnetic = useMemo(() => {
-    const mag = session.magnetic;
-    if (!mag) return null;
-    const values: Record<string, number> = {};
-    for (const p of powderParams) values[p.id] = p.value;
-    try {
-      return applyMagneticMoments(mag, pBindings, resolveTies(powderParams, values));
-    } catch {
-      return mag; // an unresolvable tie is reported by the refinement itself
-    }
-  }, [session.magnetic, powderParams, pBindings]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the model, its rows and their values are what it reads
+  const liveMagnetic = useMemo(() => liveMagneticOf(session), [session.magnetic, powderParams, pBindings]);
   /** Moment rows are present, i.e. the moments themselves are being refined. */
   const momentRowsFree = (): boolean => momentRowsFreeOn(session);
 
@@ -380,7 +427,12 @@ export function PowderWorkbench({
   // What the page plots and scores (powderPage.ts): the NUCLEAR curves (every
   // phase's profile, no magnetic term: the magnetic page draws its candidate on
   // top of these), and those plus the APPLIED magnetic model's contribution.
-  const pageCurves = useMemo(() => powderPageCurves(session), [session]);
+  // The reflection lists follow the fit window, as the fit's do (core/workflow/powder.ts reflectionRange).
+  const pageCurves = useMemo(
+    () => (reflectionOver ? observedOnlyCurves(session.pattern) : powderPageCurves(session, fitRange)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for fitRange
+    [reflectionOver, session, fitRange?.min, fitRange?.max],
+  );
   const nuclearCurves = pageCurves.nuclear;
 
   // The MAGNETIC contribution of a model (satellites at G ± k, or the k = 0
@@ -475,11 +527,13 @@ export function PowderWorkbench({
   );
   const validationInclude = useMemo(() => {
     const excluded = excludedPointMask(curves.yObs);
+    // The window the list reaches (app/shortD.ts), as wR counts it.
+    const scored = scoredWindow(session, fitRangeActive ? fitRange : null);
     return curves.x.map((xv, i) =>
       !excluded[i] &&
       !(powderIsTof && (curves.yCalc[i] ?? 0) <= 0) &&
-      !(fitRangeActive && (xv < fitRange!.min || xv > fitRange!.max)));
-  }, [curves, powderIsTof, fitRangeActive, fitRange]);
+      !(scored && (xv < scored.min || xv > scored.max)));
+  }, [curves, powderIsTof, fitRangeActive, fitRange, session]);
   // Fit-range handles live in display space; convert to/from the native window.
   const displayFitRange = useMemo(
     () => convertInterval(effectiveFitRange, pattern.xUnit, effectiveUnit, axisCtx),
@@ -493,12 +547,21 @@ export function PowderWorkbench({
   // Bragg reflection ticks (in the current display unit). Nuclear phase always;
   // a magnetic row appears when the session carries a magnetic model. The d-range
   // is floored so very-high-Q (tiny-d) reflections don't explode the tick count.
+  // Each row over the range its reflections are calculated (app/shortD.ts tickDRanges): the nuclear lists follow the window.
+  const tickRanges = useMemo(
+    () => tickDRanges(session, fitRangeActive ? fitRange : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for fitRange
+    [session, fitRangeActive, fitRange?.min, fitRange?.max],
+  );
   const phaseTicks = useMemo(() => {
+    if (reflectionOver) return [];
     const dA = convertAxisValue(patternExtent.min, pattern.xUnit, "dSpacing", axisCtx);
     const dB = convertAxisValue(patternExtent.max, pattern.xUnit, "dSpacing", axisCtx);
     if (!Number.isFinite(dA) || !Number.isFinite(dB)) return [];
-    const dMin = Math.max(Math.min(dA, dB), 0.4);
-    const dMax = Math.max(dA, dB);
+    // A TOF page with no calibration of its own (view only) converts with the overlay's: the old floor there.
+    const fallback = { dMin: Math.max(Math.min(dA, dB), 0.4), dMax: Math.max(dA, dB) };
+    const rangeOf = (i: number): { dMin: number; dMax: number } => tickRanges?.nuclear[i] ?? fallback;
+    const { dMin, dMax } = rangeOf(0);
     const toX = (d: number): number => convertAxisValue(d, "dSpacing", effectiveUnit, axisCtx);
     // Use the *refined* cell of each phase so the ticks track the calculated
     // pattern after a refinement (the base structures keep their loaded cells).
@@ -512,21 +575,23 @@ export function PowderWorkbench({
     ];
     // One Bragg-tick row per additional crystallographic phase, coloured distinctly.
     session.extraPhases.forEach((ph, i) => {
-      phases.push(nuclearPhaseTicks(refinedPhases[i + 1] ?? ph, dMin, dMax, toX, { id: ph.id, label: ph.name || `phase ${i + 2}`, color: PHASE_COLORS[(i + 1) % PHASE_COLORS.length]! }));
+      const r = rangeOf(i + 1);
+      phases.push(nuclearPhaseTicks(refinedPhases[i + 1] ?? ph, r.dMin, r.dMax, toX, { id: ph.id, label: ph.name || `phase ${i + 2}`, color: PHASE_COLORS[(i + 1) % PHASE_COLORS.length]! }));
     });
     if (liveMagnetic) {
-      phases.push(magneticPhaseTicks(base, liveMagnetic, dMin, dMax, toX, { id: "magnetic", label: "magnetic", color: MAGNETIC_COLOR }));
+      const m = tickRanges?.magnetic ?? fallback;
+      phases.push(magneticPhaseTicks(base, liveMagnetic, m.dMin, m.dMax, toX, { id: "magnetic", label: "magnetic", color: MAGNETIC_COLOR }));
     }
     return phases;
-  }, [refinedPhases, structure, session.extraPhases, liveMagnetic, patternExtent, pattern.xUnit, effectiveUnit, axisCtx]);
+  }, [reflectionOver, refinedPhases, structure, session.extraPhases, liveMagnetic, patternExtent, pattern.xUnit, effectiveUnit, axisCtx, tickRanges]);
 
   // Manually added residual peaks (clicked on the magnetic page's pattern):
   // stored as d-spacings; height/significance are sampled from the residual at
   // the nearest data point so a hand-picked peak carries the same quantitative
-  // columns as a detected one. Dropped when the observed pattern changes.
-  const [manualPeakD, setManualPeakD] = useState<number[]>([]);
+  // columns as a detected one (the state is declared above, with the step view). Dropped when the observed pattern changes.
   useEffect(() => {
     setManualPeakD([]);
+    stepView.current = { ...stepView.current, manualPeakD: [] };
   }, [pattern]);
   // Project open: declared AFTER the pattern-change resets (fit range, display
   // unit, manual peaks) so that in the commit where the pattern and the restore
@@ -536,6 +601,7 @@ export function PowderWorkbench({
     setFitRange(viewRestore.fitRange);
     setDisplayUnit(viewRestore.displayUnit);
     setManualPeakD([...viewRestore.manualPeakD]);
+    stepView.current = { fitRange: viewRestore.fitRange, displayUnit: viewRestore.displayUnit, manualPeakD: [...viewRestore.manualPeakD] };
   }, [viewRestore]);
   const addManualPeak = useCallback((d: number): void => {
     if (!Number.isFinite(d) || d <= 0) return;
@@ -548,22 +614,25 @@ export function PowderWorkbench({
   // of any phase beside it (powderPage.ts): the k-panel flags those and leaves
   // them out of the search by default; manual picks are included regardless.
   const residualPeaks = useMemo(
-    () => residualPeaksOf(session, instrumentLoaded ? instrument : undefined, manualPeakD),
-    [session, instrument, instrumentLoaded, manualPeakD],
+    () => (wholeOver ? [] : residualPeaksOf(session, instrumentLoaded ? instrument : undefined, manualPeakD, { window: fitRange })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for fitRange
+    [wholeOver, session, instrument, instrumentLoaded, manualPeakD, fitRange?.min, fitRange?.max],
   );
   // With a magnetic model applied, the same peaks against the nuclear model
   // alone: the k-search can be re-run as if the model were removed (THY-45).
   const nuclearResidualPeaks = useMemo(
-    () => (magneticApplied ? residualPeaksOf(session, instrumentLoaded ? instrument : undefined, manualPeakD, { nuclearOnly: true }) : undefined),
-    [magneticApplied, session, instrument, instrumentLoaded, manualPeakD],
+    () => (magneticApplied && !wholeOver ? residualPeaksOf(session, instrumentLoaded ? instrument : undefined, manualPeakD, { nuclearOnly: true, window: fitRange }) : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for fitRange
+    [magneticApplied, wholeOver, session, instrument, instrumentLoaded, manualPeakD, fitRange?.min, fitRange?.max],
   );
   // The applied model's k and group, for the Structure card's chip and the magnetic page.
   const magneticSummary = useMemo(() => magneticModelSummary(session, liveMagnetic), [session, liveMagnetic]);
 
   // Refined moment entries (per site / split orbit) for the 3D structure view.
   const sessionMoments = useMemo(
-    () => (liveMagnetic ? momentEntriesFrom(liveMagnetic) : undefined),
-    [liveMagnetic],
+    // The cell drawn: the refined one, which the 3D view draws the atoms in.
+    () => (liveMagnetic ? powderMomentEntries(liveMagnetic, refinedStructure) : undefined),
+    [liveMagnetic, refinedStructure.cell],
   );
 
   function patchPowder(id: string, patch: Partial<RefinementParameter>): void {
@@ -624,7 +693,8 @@ export function PowderWorkbench({
    * release such ties (the rows come back fixed at their value).
    */
   function setParameterTies(update: EqualTieUpdate): void {
-    change((s) => withParameterTies(s, update));
+    // The fit stays: a follower takes its leader's value and esd (withPageParameterTies), as on the single-crystal page.
+    setPage((p) => withPageParameterTies(p, update));
     const label = update.equal
       ? `Tie ${update.equal.slice(1).join(", ")} = ${update.equal[0]}`
       : `Release ${(update.release ?? []).join(", ")}`;
@@ -701,7 +771,9 @@ export function PowderWorkbench({
   /** Reset every powder parameter to its initial value and clear the result. */
   function resetPowderParams(ids?: readonly string[]): void {
     const only = ids ? new Set(ids) : null;
-    change((s) => withReset(s, ids));
+    // A reset of some rows is an edit of those rows: the fit stays, and they and their followers have no esd of it (editedSinceFit).
+    if (only) editRows((s) => withReset(s, ids));
+    else change((s) => withReset(s, ids));
     setMessage(only ? `Reset ${[...only].join(", ")} to the starting value${only.size === 1 ? "" : "s"}.` : "Parameters reset to initial values.");
     stepHistory?.requestStep("edit", only ? `Reset ${[...only].join(", ")}` : "Reset to starting values");
   }
@@ -719,8 +791,8 @@ export function PowderWorkbench({
   /** Flat co-refinement of the currently-freed parameters. Resolves to why it
    *  did not finish (cancelled, failed), or null when it did. */
   async function runPowder(): Promise<string | null> {
-    // A data bank the instrument file has no bank for: held until the user chooses (app/bankFollow.ts).
-    if (instHold) return instHold.line;
+    // A data bank the instrument file has no bank for: held until the user chooses (app/bankFollow.ts); a list past the limit.
+    if (heldLine) return heldLine;
     // The starting point (freed parameters, edited values, settings) is a step
     // of its own, so going back lands before this refinement, not after it.
     stepHistory?.recordNow("edit");
@@ -754,7 +826,7 @@ export function PowderWorkbench({
       // and falls back to the CPU pool otherwise, so requesting it here is safe.
       // `useGpu` is the header chip's preference: off means this fit never asks
       // for the kernel and stays on the exact f64 CPU path.
-      const gpuActive = useGpu && session.extraPhases.length === 0 && !session.magnetic
+      const gpuActive = useGpu && gpuServesPowderPattern(session.pattern) && session.extraPhases.length === 0 && !session.magnetic
         && typeof navigator !== "undefined" && !!(navigator as Navigator & { gpu?: unknown }).gpu;
       // Parallel-Jacobian path for the flat single-phase case; the client
       // falls back to the single-worker path for multi-phase requests.
@@ -782,8 +854,8 @@ export function PowderWorkbench({
    * token, so the chain keeps targeting the identical posterior.
    */
   async function runSample(continueRun: boolean, steps = SAMPLE_STEPS): Promise<SampleResult | string> {
-    // A data bank the instrument file has no bank for: held as Refine is (app/bankFollow.ts).
-    if (instHold) return instHold.line;
+    // A data bank the instrument file has no bank for: held as Refine is (app/bankFollow.ts); a list past the limit.
+    if (heldLine) return heldLine;
     setSampleBusy(true);
     const prior = continueRun ? sample : null;
     const total = (prior ? prior.result.resume.stepIndex : 0) + steps;
@@ -847,7 +919,7 @@ export function PowderWorkbench({
    * why it did not finish, or null when it did.
    */
   async function runThorough(): Promise<string | null> {
-    if (instHold) return instHold.line;
+    if (heldLine) return heldLine;
     // One engine, two faces: with no fit yet it's a "Prefit" (broad cold-start
     // search + Le Bail); once a fit exists it's a light "Escape min" nudge.
     const mode: "prefit" | "escape" = powderResult ? "escape" : "prefit";
@@ -887,16 +959,22 @@ export function PowderWorkbench({
   // stays live as parameters are edited.
   const activeWindow = fitRangeActive ? { min: fitRange!.min, max: fitRange!.max } : null;
   const weightedR = (c: { x: number[]; yObs: number[]; yCalc: number[] }): number => weightedROf(session, c, activeWindow);
+  // Where the reflection list stops at short d and why, the points it leaves out of the fit, and a trim worth making (app/shortD.ts).
+  const shortD = useMemo(
+    () => (tofViewOnly || reflectionOver ? null : shortDNote(shortDReading(session, activeWindow))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for activeWindow
+    [session, tofViewOnly, reflectionOver, activeWindow?.min, activeWindow?.max],
+  );
   // The page's single wR readout.
-  const wRpct = (100 * weightedR(curves)).toFixed(2);
+  const wRpct = reflectionOver ? "" : (100 * weightedR(curves)).toFixed(2);
   // The nuclear-only agreement the magnetic page compares its candidates against.
-  const nuclearWr = pattern.points.length > 0 ? weightedR(nuclearCurves) : null;
+  const nuclearWr = pattern.points.length > 0 && !reflectionOver ? weightedR(nuclearCurves) : null;
 
   // wR (live during a refinement) and GoF for the plot-header readouts. GoF is
   // the live wR over R_exp (Toby 2006); R_exp only exists after a refinement.
   const liveWr = busy && livePreview.current ? (100 * livePreview.current.rWeighted).toFixed(2) : wRpct;
   const rExp = powderResult?.agreement.rExpected;
-  const liveGof = rExp && rExp > 0 ? Number(liveWr) / (100 * rExp) : null;
+  const liveGof = rExp && rExp > 0 && !reflectionOver ? Number(liveWr) / (100 * rExp) : null;
   const refinedGof = powderResult ? (powderResult.agreement.goodnessOfFit ?? null) : null;
   // With no refinement describing the values on screen (a demo opened on its
   // converged snapshot, a model just loaded, values edited since the last
@@ -904,11 +982,32 @@ export function PowderWorkbench({
   // Validation view's verdict then read the same number, and never a stale one.
   const resultDescribesRows = powderResult !== null && !parametersChangedSince(powderResult, powderParams);
   const curvesGof = useMemo(
-    () => (resultDescribesRows || pattern.points.length === 0 ? null : curvesGoodnessOfFit(session, curves, activeWindow)),
+    () => (resultDescribesRows || reflectionOver || pattern.points.length === 0 ? null : curvesGoodnessOfFit(session, curves, activeWindow)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for activeWindow
-    [resultDescribesRows, session, curves, activeWindow?.min, activeWindow?.max],
+    [resultDescribesRows, reflectionOver, session, curves, activeWindow?.min, activeWindow?.max],
   );
   const shownGof = (resultDescribesRows ? refinedGof : null) ?? curvesGof;
+  // R_wp′ beside wR: the same misfit over the intensity above the background on screen, over wR's points and
+  // weights (powderPage.ts pageAgreement). A background or an offset far above the peaks makes wR small whatever
+  // the fit; this figure and the GoF do not move with it. The curves wait for a running fit's result, so it does too.
+  const agreement = useMemo(
+    () => (reflectionOver || pattern.points.length === 0 ? null : pageAgreement(session, curves, activeWindow)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for activeWindow
+    [reflectionOver, pattern.points.length, session, curves, activeWindow?.min, activeWindow?.max],
+  );
+  const rwpPrime = busy ? "…" : agreement?.rwpBkg !== undefined ? `${(100 * agreement.rwpBkg).toFixed(2)}%` : "—";
+  const backgroundFitted = powderResult !== null || snapshotHolds(page);
+  const rwpPrimeFigure = (
+    <span
+      data-testid="rwp-bkg-sub"
+      style={{ color: theme.secondary }}
+      title={`Background-subtracted weighted R: wR's misfit over Σw(y_obs − y_bkg)², the intensity above the background on screen${backgroundFitted ? "" : " (the background as estimated from the data: not refined yet)"}. A background far above the peaks lowers wR and leaves this figure and the GoF alone.`}
+    >
+      Rwp′ <b style={{ color: qualityInk(liveGof ?? curvesGof) }}>{rwpPrime}</b>
+    </span>
+  );
+  // The background carries wR's denominator (core/diagnostics/powderValidation.ts offsetNote): said under the header.
+  const wrOffsetNote = !busy && agreement ? offsetNote(agreement) : null;
   const gofTitle = resultDescribesRows && refinedGof !== null
     ? "Goodness of fit = wR/R_exp at the last refinement; ≈1 = consistent with the data uncertainties"
     : "Goodness of fit = wR/R_exp of the curves on screen (no refinement describes these values yet); ≈1 = consistent with the data uncertainties";
@@ -920,7 +1019,7 @@ export function PowderWorkbench({
   // the primary). The k-search page adds its satellite / allowed / residual
   // rows on top via `dToX`. (Declared after the wR/GoF readouts it embeds.)
   const magneticPatternView = useMemo<MagneticPatternView | undefined>(() => {
-    if (pattern.points.length === 0 || !displayUnits.includes("dSpacing")) return undefined;
+    if (reflectionOver || pattern.points.length === 0 || !displayUnits.includes("dSpacing")) return undefined;
     const dA = convertAxisValue(patternExtent.min, pattern.xUnit, "dSpacing", axisCtx);
     const dB = convertAxisValue(patternExtent.max, pattern.xUnit, "dSpacing", axisCtx);
     if (!Number.isFinite(dA) || !Number.isFinite(dB)) return undefined;
@@ -931,14 +1030,14 @@ export function PowderWorkbench({
       xLabel: displayXLabel,
       dToX: (d: number): number => convertAxisValue(d, "dSpacing", effectiveUnit, axisCtx),
       xToD: (x: number): number => convertAxisValue(x, effectiveUnit, "dSpacing", axisCtx),
-      // Same tiny-d floor as the refinement plot's tick rows.
+      // The magnetic page keeps its rows from 0.4 Å (THY-90 changed no magnetic range).
       dRange: { min: Math.max(Math.min(dA, dB), 0.4), max: Math.max(dA, dB) },
       nuclearTicks: phaseTicks.filter((p) => p.kind === "nuclear"),
       fitRange: displayFitRange,
       ...(tofViewOnly ? {} : { onFitRangeChange: setFitRangeFromDisplay }),
       unitToggle: <AxisUnitToggle units={displayUnits} value={effectiveUnit} onChange={setDisplayUnit} />,
     };
-  }, [pattern.points.length, pattern.xUnit, displayUnits, displayNuclearCurves, magneticComponentFor, displayXLabel, phaseTicks, displayFitRange, setFitRangeFromDisplay, tofViewOnly, effectiveUnit, axisCtx, patternExtent]);
+  }, [reflectionOver, pattern.points.length, pattern.xUnit, displayUnits, displayNuclearCurves, magneticComponentFor, displayXLabel, phaseTicks, displayFitRange, setFitRangeFromDisplay, tofViewOnly, effectiveUnit, axisCtx, patternExtent]);
 
   // The magnetic page's moments fit (powderPage.ts): the nuclear model held, as
   // the page refines (its profile, every phase, the window), off the main
@@ -985,8 +1084,9 @@ export function PowderWorkbench({
   const magneticQuality = (
     <span style={{ display: "flex", gap: 14, fontFamily: themeMono, fontSize: 12.5 }}>
       <span style={{ color: theme.secondary }} title="Weighted profile R for the current parameters, colored by wR/R_exp (Toby 2006)">
-        wR <b style={{ color: qualityInk(liveGof ?? curvesGof) }}>{liveWr}%</b>
+        wR <b style={{ color: qualityInk(liveGof ?? curvesGof) }}>{reflectionOver ? "—" : `${liveWr}%`}</b>
       </span>
+      {rwpPrimeFigure}
       <span style={{ color: theme.secondary }} title={gofTitle}>
         GoF <b style={{ color: qualityInk(shownGof) }}>{shownGof !== null ? shownGof.toFixed(2) : "—"}</b>
       </span>
@@ -1003,6 +1103,23 @@ export function PowderWorkbench({
     downloadText(`${pattern.id}.csv`, powderPatternCsv(curves), "text/csv");
   }
 
+  // Export ▾ → Plot data: the fit as it stands on the page, for an outside
+  // plotting program (app/plotDataPage.ts). The data's own unit, whatever the
+  // display is switched to; the tick rows are the page's, moved to that unit.
+  function exportPlotData(): void {
+    const file = powderPlotFile({
+      session,
+      refinedPhases,
+      curves,
+      rows: phaseTicks,
+      inFit: validationInclude,
+      axis: axisCtx,
+      window: activeWindow,
+      agreement: { wR: reflectionOver ? null : weightedR(curves), rExp: rExp ?? null, gof: shownGof },
+    });
+    downloadText(file.name, file.text, "application/json");
+  }
+
   // Refined CIF / mCIF (M5): esds merged from the last result and agreement
   // recorded. mCIF when a magnetic model with moments is present, plain CIF
   // otherwise.
@@ -1013,14 +1130,15 @@ export function PowderWorkbench({
   // esds, so passing the starting model writes pre-refinement values annotated
   // with post-refinement uncertainties.
   function exportPhaseCif(target: StructureModel, withMoments: boolean): void {
-    // A tied row (a shared site's last occupancy) carries its tie's esd, as the report does.
-    const esds = esdsWithTies(powderParams, powderResult);
+    // A tied row (a shared site's last occupancy) carries its tie's esd, as the report does; a row edited since the fit
+    // NaN, so that the CIF gives it, and what it computes from it, none.
+    const esds = esdsForDerived(powderParams, powderResult);
     const withEsd = powderParams.map((p) => {
       const e = esds[p.id];
       return e !== undefined ? { ...p, esd: e } : { ...p };
     });
     const s = powderResult?.agreement.goodnessOfFit;
-    const refinement: CifRefinementMeta | undefined = powderResult
+    const refinement: CifRefinementMeta | undefined = powderResult && wRpct !== ""
       ? { rwp: Number(wRpct), ...(s !== undefined ? { gof: s } : {}), nParam: withEsd.filter((p) => !p.fixed && !p.expression).length }
       : undefined;
     // Route the bindings by phase exactly as `refinedPhases` does: in a
@@ -1073,19 +1191,33 @@ export function PowderWorkbench({
       title: magnetic
         ? `Download ${name} as mCIF — refined cell and sites (with esds) plus the magnetic moment loop`
         : `Download ${name} as CIF — refined cell and sites, with esds`,
-      run: () => exportPhaseCif(target, isPrimary),
+      run: guardExport(() => exportPhaseCif(target, isPrimary), reportExportStopped),
     };
+  }
+
+  // The header's Export menu and the Validation view's actions both come here, for both programs. An exporter
+  // that refuses the model (a GSAS-II sample term that is not a finite number; a FullProf space group with no
+  // symbol) throws: the person is told in the notice bar, where the click would otherwise do nothing.
+  function exportBundle(target: "fullprof" | "gsas2"): void {
+    runExport(() => writeBundle(target), reportExportStopped);
+  }
+  /** A refused export, said where the person looks: the page's status line and the shell's notice bar. */
+  function reportExportStopped(text: string): void {
+    setMessage(text);
+    onNotice?.(text);
   }
 
   // A one-click cross-check bundle (.zip) for an established package: the refined
   // model + data (+ instrument + build script), assembled and zipped in-browser.
-  function exportBundle(target: "fullprof" | "gsas2"): void {
-    const withEsd = powderParams.map((p) => {
-      const e = powderResult?.esd[p.id];
-      return e !== undefined ? { ...p, esd: e } : { ...p };
-    });
+  function writeBundle(target: "fullprof" | "gsas2"): void {
+    // A reopened project's saved instrument values that its file does not give today are not written out as a
+    // calibration: refinementBundle refuses them itself (core/diffraction/instrumentAgainstFile.ts), for every caller.
+    // A row edited since the fit carries NaN, as the page's CIF has it: it, and what it moves, are written without an esd.
+    const edited = editedSinceFit(powderParams, powderResult);
+    const esds = fittedEsds(powderParams, powderResult);
+    const withEsd = powderParams.map((p) => (edited.has(p.id) ? { ...p, esd: Number.NaN } : esds[p.id] !== undefined ? { ...p, esd: esds[p.id]! } : { ...p }));
     const s = powderResult?.agreement.goodnessOfFit;
-    const refinement: CifRefinementMeta | undefined = powderResult
+    const refinement: CifRefinementMeta | undefined = powderResult && wRpct !== ""
       ? { rwp: Number(wRpct), ...(s !== undefined ? { gof: s } : {}), nParam: withEsd.filter((p) => !p.fixed && !p.expression).length }
       : undefined;
     const opts: RefinementBundleOptions = {
@@ -1126,7 +1258,7 @@ export function PowderWorkbench({
   // The page as the Agent's tools read it (agent/port.ts PowderLiveState): the
   // Agent port's state, and what the report's judgment reads (reportJudgment.ts).
   const liveState = (): PowderLiveState => {
-    const observations = observationsIn(curves, activeWindow);
+    const observations = observationsIn(curves, activeWindow, session);
     return {
       structure,
       extraPhases: session.extraPhases,
@@ -1139,11 +1271,17 @@ export function PowderWorkbench({
       magnetic: liveMagnetic ?? null,
       result: powderResult,
       instrument: instrumentLoaded ? instrument : null,
+      ...(() => {
+        // A classic GSAS .prm's bank, or one of which a value could not be read, for get_state's profile line (app/bankChoice.ts).
+        const prm = instrumentLoaded ? prmInstrumentBank(session.rawInstrument, instrument) : null;
+        return prm ? { instrumentPrmBank: prm } : {};
+      })(),
       fitRange: fitRangeActive ? { min: fitRange!.min, max: fitRange!.max } : null,
       extent: { min: patternExtent.min, max: patternExtent.max },
       busy,
       viewOnly: tofViewOnly,
       wR: weightedR(curves),
+      ...(agreement ? { agreement } : {}),
       settings: {
         backgroundTerms: session.backgroundTerms,
         backgroundType: session.powderProfile.backgroundType ?? "chebyshev",
@@ -1162,10 +1300,11 @@ export function PowderWorkbench({
       restraints: restraintReq.restraints ?? [],
       zeroAdp,
       ...(() => {
-        const notes = agentInstrumentNotes(session.rawInstrument, instrumentLoaded, instCoverage);
+        const notes = agentInstrumentNotes(session.rawInstrument, instrumentLoaded, instCoverage, instrument);
         return notes ? { instrumentNotes: notes } : {};
       })(),
       ...agentFiles(session.rawData, session.rawInstrument),
+      ...(limitLine ? { reflectionLimit: limitLine } : {}),
     };
   };
 
@@ -1184,6 +1323,7 @@ export function PowderWorkbench({
       instrument,
       instrumentLoaded,
       wR: weightedR(curves),
+      ...(agreement ? { agreement } : {}),
       rExp: rExp ?? null,
       gof: refinedGof,
       curves: displayCurves,
@@ -1209,8 +1349,9 @@ export function PowderWorkbench({
       cif: exportCif,
       ...(session.magnetic && session.magnetic.moments.length > 0 ? { mcif: exportMcif } : {}),
       csv: exportCsv,
+      plotData: exportPlotData,
       forMotif: { write: exportForMotif, choice: motifState },
-      projectWorkspace: () => powderWorkspaceFrom(session, powderResult, instrument, instrumentLoaded, { fitRange, displayUnit, manualPeakD }),
+      projectWorkspace: () => powderWorkspaceFrom(session, powderResult, instrument, instrumentLoaded, stepView.current),
       fullprofBundle: () => exportBundle("fullprof"),
       gsas2Bundle: () => exportBundle("gsas2"),
     };
@@ -1250,7 +1391,7 @@ export function PowderWorkbench({
       },
       samplePosterior: async ({ continue: continueRun, steps }) => {
         if (sampleBusy) return "a posterior run is already going";
-        if (instHold) return instHold.line;
+        if (heldLine) return heldLine;
         if (continueRun && !sample) return "there is no posterior run to continue: sample first";
         setPlotMode("posterior");
         return runSample(continueRun, steps);
@@ -1275,18 +1416,25 @@ export function PowderWorkbench({
     : `a ${cell.a.toFixed(4)} · b ${cell.b.toFixed(4)} · c ${cell.c.toFixed(4)} Å`;
   const isSynthetic = powderSource === SYNTHETIC_SOURCE;
 
-  // Microstructure readout (GSAS-II-style): crystallite size + microstrain from the
-  // refined Lorentzian X (size) and Y (strain), deconvoluting the instrument seed
-  // (the initial X/Y from the calibration). CW (2θ) only — needs a wavelength.
+  // Microstructure readout: crystallite size + microstrain from the refined
+  // Lorentzian X (size) and Y (strain), each less its row's starting value
+  // (the instrument file's X/Y when one was loaded); needs a wavelength, so CW
+  // (2θ). The microstrain is ε = π·Y/72000 (β = 4·ε·tanθ, β the Lorentzian
+  // FWHM), a quarter of GSAS-II's Mustrain for the same Y
+  // (core/diffraction/microstructure.ts). On TOF the
+  // readout is the isotropic microstrain row instead (the first branch below).
+  const mustrainFromTofRow = pattern.xUnit === "tof" || pattern.radiation.kind === "neutron-tof";
   const mustrainReadout = useMemo(() => {
     // TOF isotropic Mustrain: the `mustrainIso` parameter is µstrain (×10⁻⁶)
-    // directly. Deconvolute the instrument seed in *quadrature* — the TOF strain
-    // is Gaussian (variances add), unlike the CW Lorentzian (breadths add).
-    if (pattern.xUnit === "tof" || pattern.radiation.kind === "neutron-tof") {
+    // directly. The row's starting value (buildPowderSpec's flat seed, or a
+    // saved fit's value) is taken off in *quadrature* — the TOF strain is
+    // Gaussian (variances add), unlike the CW Lorentzian (breadths add).
+    if (mustrainFromTofRow) {
       const pm = powderParams.find((p) => p.kind === "mustrainIso");
       if (!pm) return null;
       const muSample = Math.sqrt(Math.max(pm.value * pm.value - pm.initialValue * pm.initialValue, 0));
-      const esdMu = powderResult?.esd?.[pm.id];
+      // A row edited since the fit has no esd here either (fittedEsds), as in the report.
+      const esdMu = fittedEsds(powderParams, powderResult)[pm.id];
       const esdSample = esdMu !== undefined && muSample > 1e-9 ? esdMu * (pm.value / muSample) : undefined;
       return {
         sizeNm: { value: NaN }, sizeAngstrom: { value: NaN },
@@ -1301,8 +1449,9 @@ export function PowderWorkbench({
     const py = powderParams.find((p) => p.kind === "profileY");
     if (!px && !py) return null;
     const wavelength = pattern.radiation.wavelength;
-    const xEsd = powderResult?.esd?.[px?.id ?? ""];
-    const yEsd = powderResult?.esd?.[py?.id ?? ""];
+    const fitted = fittedEsds(powderParams, powderResult);
+    const xEsd = fitted[px?.id ?? ""];
+    const yEsd = fitted[py?.id ?? ""];
     return extractSizeStrain({
       x: px?.value ?? 0,
       y: py?.value ?? 0,
@@ -1311,12 +1460,12 @@ export function PowderWorkbench({
       ...(yEsd !== undefined ? { yEsd } : {}),
       instrument: { x: px?.initialValue ?? 0, y: py?.initialValue ?? 0 },
     });
-  }, [powderParams, pattern.xUnit, pattern.radiation, powderResult]);
+  }, [powderParams, mustrainFromTofRow, pattern.xUnit, pattern.radiation, powderResult]);
   // A lab tube's second line, as the model draws it (from the pattern's radiation).
   const kAlpha2 = secondLine(pattern) ? (pattern.radiation as { kAlpha2?: { wavelength: number; ratio: number } }).kAlpha2 : undefined;
   const instParamMeta =
     instrument.kind === "tof"
-      ? `difC ${instrument.difC.toFixed(1)}${instrument.difA ? ` · difA ${instrument.difA}` : ""}${instrument.difB ? ` · difB ${instrument.difB}` : ""} · Zero ${(instrument.zero ?? 0).toFixed(2)} µs`
+      ? `difC ${instrument.difC.toFixed(1)}${instrument.difA ? ` · difA ${calNumber(instrument.difA)}` : ""}${instrument.difB ? ` · difB ${calNumber(instrument.difB)}` : ""} · Zero ${calNumber(instrument.zero ?? 0)} µs`
       : `λ ${instrument.wavelength}${kAlpha2 ? ` / ${kAlpha2.wavelength} Å (Kα₂ ${kAlpha2.ratio})` : " Å"}${instrument.zero ? ` · Zero ${instrument.zero}°` : ""}`;
   // Instrument identity: "Beamline · Facility" when the loaded file named a known
   // beamline (the common case). Fall back to the generic mode label + calibration
@@ -1338,27 +1487,27 @@ export function PowderWorkbench({
   // card offers a GSAS histogram's banks, the Instrument card an .instprm's,
   // and says when the instrument is not the data bank's and what the file has
   // that the calculation leaves out.
-  const rawDataText = session.rawData?.text;
   const rawInstrumentText = instrumentLoaded ? session.rawInstrument?.text : undefined;
-  const dataBanks = useMemo(() => dataBanksOf(rawDataText), [rawDataText]);
-  const dataBankChoices = useMemo(() => dataBankOptions(dataBanks), [dataBanks]);
-  const dataBank = currentDataBank(dataBanks, session.rawData);
   const instFile = useMemo(() => instrumentFileOf(rawInstrumentText), [rawInstrumentText]);
   const instBankChoices = useMemo(() => instrumentBankOptions(instFile), [instFile]);
+  // Banks the file has that could not be read: in no chooser, and said why.
+  const instUnread = useMemo(() => unreadBanksNote(instFile), [instFile]);
   const instBank = currentInstrumentBank(instFile, session.rawInstrument, instrument);
   const instAdvice = hasContent ? bankAdvice(instFile, instBank, dataBankRef(dataBank)) : null;
   const instDefaultInUse = defaultInstrumentInUse(session.rawInstrument, instrumentLoaded);
   const validationInstrumentNotes: readonly InstrumentNote[] = [
     ...(instDefaultInUse ? [{ id: "default", line: instDefaultInUse.line, detail: instDefaultInUse.detail }] : []),
+    ...(instRejected ? [{ id: "saved-rejected", line: instRejected.line, detail: instRejected.detail }] : []),
     ...(instHold ? [{ id: "hold", line: instHold.line, detail: instHold.detail }] : []),
     ...(instStartingPoint ? [{ id: "starting-point", line: instStartingPoint.line, detail: instStartingPoint.detail, highlight: true }] : []),
   ];
   // An instrument file whose profile is evaluated with its own program's function (app/tofWidthNote.ts):
   // one line on how, and a warning only where the file gives no peak width inside the data's range.
-  const instProfile = instrumentLoaded ? fileProfileCardNote(instrument, instBank) : null;
-  const instUnused = instProfile ? null : unusedNote(instBank, session.mustrain);
+  // Not while the page's values are a reopened project's that the file does not give today: no line then says what the file's profile is.
+  const instProfile = instrumentLoaded && !instRejected ? fileProfileCardNote(instrument, instBank) : null;
+  const instUnused = instProfile || instRejected ? null : unusedNote(instBank, session.mustrain);
   const instWidths = useMemo(
-    () => tofWidthNote({ structure: session.structure, extraPhases: session.extraPhases, pattern, powderParams, powderBindings: session.powderBindings }),
+    () => tofWidthCardNote({ structure: session.structure, extraPhases: session.extraPhases, pattern, powderParams, powderBindings: session.powderBindings }),
     [session.structure, session.extraPhases, pattern, powderParams, session.powderBindings],
   );
   const instGamma = useMemo(
@@ -1394,11 +1543,25 @@ export function PowderWorkbench({
     </div>
   );
   const noteBox = { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.warnInk, padding: "4px 8px", borderRadius: 7, background: theme.noteBg, border: `1px solid ${theme.noteBorder}` } as const;
-  const instControl = bankFollow || instHold || instStartingPoint || instDefault || instBankChoices || instAdvice || instUnused || instProfile || instWidths || instGamma ? (
+  const instControl = bankFollow || instRejected || instHold || instStartingPoint || instDefault || instBankChoices || instUnread || instAdvice || instUnused || instProfile || instWidths || instGamma ? (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
       {bankFollow && (
         <div data-testid="instrument-bank-followed" role="status" style={{ ...noteBox, color: theme.noteInk }}>
           <span>{bankFollow.note}</span>
+        </div>
+      )}
+      {instRejected && (
+        <div data-testid="instrument-saved-rejected" style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: fz.small, color: theme.warnInk }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <span>{instRejected.line}</span>
+            <InfoBadge width={340} text={instRejected.detail} />
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <label style={{ ...toolbarBtn, cursor: "pointer" }}>
+              Load instrument…
+              <input type="file" accept=".instprm,.prm,.irf,text/plain" style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onLoadInstrument(f); }} />
+            </label>
+          </div>
         </div>
       )}
       {instHold && (
@@ -1430,9 +1593,9 @@ export function PowderWorkbench({
         </div>
       )}
       {instDefault && (
-        <div data-testid="instrument-default-warning" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.warnInk }}>
-          <span>{instDefault.line}</span>
-          <InfoBadge width={320} text={instDefault.detail} />
+        <div data-testid="instrument-default-warning" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.noteInk }}>
+          <span>{instDefault.cardLine}</span>
+          <InfoBadge width={340} text={instDefault.cardDetail} />
         </div>
       )}
       {instBankChoices && (
@@ -1443,6 +1606,12 @@ export function PowderWorkbench({
           {...(onInstrumentBank ? { onChange: onInstrumentBank } : {})}
           help="This instrument file holds several banks, and the page uses one at a time. It opens on the bank of the loaded data when the file has it, else on its first bank. Choosing another bank builds the profile rows again from that bank's values (one History step)."
         />
+      )}
+      {instUnread && (
+        <div data-testid="instrument-bank-unread" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.warnInk }}>
+          <span>{instUnread.line}</span>
+          <InfoBadge width={340} text={instUnread.detail} />
+        </div>
       )}
       {instAdvice && !instCoverage && (
         <div data-testid="instrument-bank-advice" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.warnInk }}>
@@ -1459,6 +1628,11 @@ export function PowderWorkbench({
           <InfoBadge width={340} text={instProfile.detail} />
         </div>
       )}
+      {instProfile && instBank?.extras.gsasWarning !== undefined && (
+        <div data-testid="instrument-gsas-warning" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.warnInk }}>
+          <span>{prmWarningLine(instBank.extras.gsasWarning)}</span>
+        </div>
+      )}
       {instGamma && (
         <div data-testid="instrument-gamma" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.secondary }}>
           <span>{instGamma.line}</span>
@@ -1466,7 +1640,7 @@ export function PowderWorkbench({
         </div>
       )}
       {instWidths && (
-        <div data-testid="instrument-widths" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.warnInk }}>
+        <div data-testid="instrument-widths" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.noteInk }}>
           <span>{instWidths.line}</span>
           <InfoBadge width={340} text={instWidths.detail} />
         </div>
@@ -1487,10 +1661,13 @@ export function PowderWorkbench({
   const summaryCards: SummaryCardData[] = [
     {
       label: "Structure",
-      help: "Load a crystal structure from a CIF. Up to two phases are supported — load a second CIF to add an impurity or secondary phase.",
+      help: "Load a crystal structure from a CIF. Up to two phases are supported — load a second CIF to add an impurity or secondary phase. Replace CIF… swaps the loaded structure for another file's and keeps the data and instrument.",
       loadLabel: ownStructure ? "Add CIF…" : "Load CIF…",
       accept: ".cif,.mcif,.ins,.res,text/plain",
       onFile: ownStructure ? onAddPhase : onLoadCif,
+      ...(ownStructure && onReplaceCif
+        ? { secondaryLoad: { label: "Replace CIF…", title: "Replace the loaded structure with another file's (every phase goes; the new file's model starts from its own values). The data and instrument stay, and Back in History returns to the previous structure.", onFile: onReplaceCif } }
+        : {}),
       muted: !hasContent || noStructure,
       // Data loaded before any CIF: the placeholder model has no atoms and
       // places no reflection — say so, rather than show it as a parsed phase.
@@ -1561,8 +1738,13 @@ export function PowderWorkbench({
                     options={dataBankChoices}
                     value={dataBank?.bankNumber ?? null}
                     {...(onDataBank ? { onChange: onDataBank } : {})}
-                    help="This data file holds several banks, and the page reads one at a time (a joint fit of several banks is not available). It opens on bank 1. Choosing another bank reads the file again as new data (one History step); the instrument stays as it is, and its card offers the matching bank."
+                    help="This data file holds several banks, and the page reads one at a time (a joint fit of several banks is not available). It opens on the file's first bank, or the bank a project or example saved. Choosing another bank reads that bank in one History step: each bank has its own scale and background (the bank's own when you have been on it, else a fresh start, as that bank loaded onto an empty page gets), and every other refinement value and free, fixed or tied choice is kept; the instrument follows the bank when its file has it, and its rows take that bank's values. The fit window becomes the bank's own when the file stores one (an example or a project can), else the whole data. Nothing is refined until you click Refine."
                   />
+                )}
+                {bankKept && (
+                  <div data-testid="data-bank-kept" role="status" style={{ ...noteBox, color: theme.noteInk }}>
+                    <span>{bankKept}</span>
+                  </div>
                 )}
                 {(detection || onOverrideXUnit) && (
                   <UnitDetection
@@ -1582,11 +1764,12 @@ export function PowderWorkbench({
       loadLabel: "Load instrument…", accept: ".instprm,.prm,.irf,text/plain", onFile: onLoadInstrument,
       muted: !hasContent && !instrumentLoaded,
       chip: instrumentCardChip({ defaultInUse: !!instDefault, instrumentLoaded, tof: powderIsTof }),
-      ...(instDefault ? { chipTone: "warn" as const } : {}),
+      // A reopened project's saved values that the file does not give today: the card is marked and opens on the reason.
+      ...(instDefault || instRejected ? { chipTone: "warn" as const } : {}),
       // A TOF page without an instrument has none: never the constant-wavelength placeholder's title and λ.
       title: !instrumentLoaded && (!hasContent || powderIsTof) ? "No instrument loaded" : instDefault ? instDefault.title : instTitle,
       meta: !instrumentLoaded && (!hasContent || powderIsTof) ? "Load .instprm / .prm / .irf" : instMeta,
-      ...(bankFollow || instStartingPoint ? { highlight: true } : {}),
+      ...(bankFollow || instStartingPoint || instRejected ? { highlight: true } : {}),
       ...(instrumentLoaded && instControl ? { control: instControl } : instOfferControl ? { control: instOfferControl } : {}),
     },
   ];
@@ -1623,7 +1806,8 @@ export function PowderWorkbench({
         const cardTitle = plotMode === "structure" ? "Crystal structure — unit cell" : plotMode === "validation" ? "Validation" : plotMode === "posterior" ? "Bayesian posterior — free parameters" : "Powder pattern";
         return (
           <>
-            <SummaryCards cards={summaryCards} />
+            {/* Loaded: the cards are the compact strip, so the plot and the parameters get the height. */}
+            <SummaryCards cards={summaryCards} compact />
             <div className="wb-work2">
               <div data-agent-card="pattern" style={{ ...themeCard, padding: space.inset, display: "flex", flexDirection: "column", height: "100%" }}>
                 {/* The title row: label, figures, view tabs — the tabs sit here on every tab. */}
@@ -1633,8 +1817,9 @@ export function PowderWorkbench({
                     {plotMode !== "structure" && (
                       <span style={{ display: "flex", gap: 14, flex: "none", whiteSpace: "nowrap", fontFamily: themeMono, fontSize: 12.5, lineHeight: 1 }}>
                         <span style={{ color: theme.secondary }} title="Weighted profile R for the current parameters, colored by wR/R_exp (Toby 2006)">
-                          wR <b style={{ color: qualityInk(liveGof ?? curvesGof) }}>{liveWr}%</b>
+                          wR <b style={{ color: qualityInk(liveGof ?? curvesGof) }}>{reflectionOver ? "—" : `${liveWr}%`}</b>
                         </span>
+                        {rwpPrimeFigure}
                         <span style={{ color: theme.secondary }} title={gofTitle}>
                           GoF <b style={{ color: qualityInk(shownGof) }}>{shownGof !== null ? shownGof.toFixed(2) : "—"}</b>
                         </span>
@@ -1669,6 +1854,18 @@ export function PowderWorkbench({
                         <button style={resetRangeBtn} onClick={() => setFitRange(null)} title="Refine over the full pattern again">Reset range</button>
                       </span>
                     )}
+                  </div>
+                )}
+                {(plotMode === "curves" || plotMode === "validation") && wrOffsetNote && (
+                  <div data-testid="wr-offset-note" role="note" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: theme.noteInk, marginBottom: 4 }}>
+                    <span>{wrOffsetNote.line}</span>
+                    <InfoBadge width={340} text={wrOffsetNote.detail} />
+                  </div>
+                )}
+                {plotMode === "curves" && shortD && (
+                  <div data-testid="short-d-note" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: fz.small, color: shortD.warn ? theme.warnInk : theme.secondary, marginBottom: 4 }}>
+                    <span>{shortD.line}</span>
+                    <InfoBadge width={340} text={shortD.detail} />
                   </div>
                 )}
                 {plotMode === "structure" ? (() => {
@@ -1716,7 +1913,12 @@ export function PowderWorkbench({
                     </p>
                   </>
                   );
-                })() : plotMode === "validation" ? (
+                })() : limitLine && plotMode === "validation" ? (
+                  // Past the reflection limit (app/reflectionLimit.ts): the sentence in place of the Validation view.
+                  <div style={{ flex: 1, minHeight: 0 }}>
+                    <div data-testid="reflection-limit" role="status" style={limitBox}>{limitLine}</div>
+                  </div>
+                ) : plotMode === "validation" ? (
                   <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
                     <QualityPanel
                       structure={structure}
@@ -1746,7 +1948,7 @@ export function PowderWorkbench({
                       onAction={(a) => {
                         switch (a.kind) {
                           case "refine":
-                            if (!busy && !tofViewOnly && !instHold) void runPowder();
+                            if (!busy && !tofViewOnly && !heldLine) void runPowder();
                             break;
                           case "check":
                             if (a.action === "export-gsas2") exportBundle("gsas2");
@@ -1769,7 +1971,7 @@ export function PowderWorkbench({
                             break;
                         }
                       }}
-                      canRefine={!busy && !tofViewOnly && !instHold}
+                      canRefine={!busy && !tofViewOnly && !heldLine}
                       instrumentNotes={validationInstrumentNotes}
                       fitRange={fitRangeActive ? { min: fitRange!.min, max: fitRange!.max } : null}
                       refinedPhases={refinedPhases}
@@ -1799,14 +2001,17 @@ export function PowderWorkbench({
                       onRun={(continueRun) => void runSample(continueRun)}
                       onStop={stopSample}
                       hasRefined={powderResult !== null}
-                      blockedReason={lock.sample ?? instHold?.line ?? null}
+                      blockedReason={lock.sample ?? heldLine}
                       labels={new Map(powderParams.map((p) => [p.id, p.label]))}
                     />
                   </div>
                 ) : (
                   <>
+                    {/* Past the reflection limit: the sentence over the observed points, whose window handles stay to narrow it. */}
+                    {limitLine && <div data-testid="reflection-limit" role="status" style={{ ...limitBox, marginBottom: 6 }}>{limitLine}</div>}
                     <WorkbenchPlot
                       curves={plotCurves}
+                      observedOnly={!!limitLine}
                       xLabel={displayXLabel}
                       viewKey={plotViewKey}
                       ariaLabel="Powder pattern: observed, calculated and difference"
@@ -1852,7 +2057,7 @@ export function PowderWorkbench({
                       </p>
                     )}
                     {!tofViewOnly && mustrainReadout && (mustrainReadout.strainPpm.value > 0 || mustrainReadout.sampleY !== 0) && (
-                      <div style={{ display: "flex", alignItems: "center", gap: 14, rowGap: 5, marginTop: 6, fontSize: 12, color: theme.secondary, fontFamily: themeMono, flexWrap: "wrap" }} title="Derived from the refined Lorentzian X (size) and Y (microstrain), with the instrument seed deconvoluted (GSAS-II microstrain = LY·π/72000·10⁶ ppm).">
+                      <div style={{ display: "flex", alignItems: "center", gap: 14, rowGap: 5, marginTop: 6, fontSize: 12, color: theme.secondary, fontFamily: themeMono, flexWrap: "wrap" }} title={mustrainFromTofRow ? MICROSTRAIN_TITLE_TOF : MICROSTRAIN_TITLE_CW}>
                         <span style={themeLabel}>Microstructure</span>
                         <span>microstrain ≈ <b style={{ color: theme.ink }}>{mustrainReadout.strainPpm.value.toFixed(0)}</b>×10⁻⁶ ({mustrainReadout.strainPercent.value.toFixed(3)}%)
                           {mustrainReadout.strainPpm.esd !== undefined ? ` ± ${mustrainReadout.strainPpm.esd.toFixed(0)}` : ""}</span>
@@ -1886,7 +2091,7 @@ export function PowderWorkbench({
                   the whole column. */}
               <ParameterPanel
                 params={powderParams}
-                esd={powderResult ? esdsWithTies(powderParams, powderResult) : undefined}
+                esd={powderResult ? shownEsds(powderParams, powderResult) : undefined}
                 reveal={revealGroup}
                 onChange={patchPowder}
                 onRefine={() => runPowder()}
@@ -1901,7 +2106,7 @@ export function PowderWorkbench({
                 busy={busy}
                 result={powderResult}
                 disabled={tofViewOnly}
-                blockedReason={lock.refine ?? instHold?.line ?? null}
+                blockedReason={lock.refine ?? heldLine}
                 highlight={bankFollow}
                 shown={active && step === 0}
                 warnings={occupancyWarnings}
@@ -1978,6 +2183,7 @@ export function PowderWorkbench({
             </div>
             <KSearchPanel
               key={structureGeneration}
+              onNotice={reportExportStopped}
               structure={refinedStructure}
               residualPeaks={residualPeaks}
               {...(nuclearResidualPeaks ? { nuclearResidualPeaks } : {})}
@@ -1991,8 +2197,8 @@ export function PowderWorkbench({
               {...(magneticFitChip ? { patternFitChip: magneticFitChip } : {})}
               {...(tofViewOnly ? {} : { onFocusFit: () => setFocusFitToken((t) => t + 1) })}
               focusFitToken={focusFitToken}
-              // Held on a data bank the instrument file has no bank for, as Refine is (app/bankFollow.ts).
-              {...(instHold ? { fitHeld: { line: instHold.line, detail: instHold.detail } } : { magneticFit: powderMagneticFit })}
+              // Held on a data bank the instrument file has no bank for, as Refine is (app/bankFollow.ts), or past the reflection limit.
+              {...(limitLine ? { fitHeld: { line: limitLine, detail: limitLine } } : instRejected ? { fitHeld: { line: instRejected.line, detail: instRejected.detail } } : instHold ? { fitHeld: { line: instHold.line, detail: instHold.detail } } : { magneticFit: powderMagneticFit })}
               baselineAgreement={nuclearWr}
               nuclearValues={momentRoundRows}
               onMomentFit={takeMomentRoundRows}
@@ -2137,7 +2343,7 @@ function QualityPanel({
     curves,
     d: d ?? null,
     axis,
-    observationCount: observationsIn(curves, fitRange ?? null),
+    observationCount: observationsIn(curves, fitRange ?? null, { structure, extraPhases: extraPhases ?? [], pattern, powderParams: params, powderBindings: bindings }),
     restraints,
     zeroAdp,
     settings: { backgroundTerms, backgroundType },
@@ -2319,6 +2525,10 @@ function BackgroundTermsInput({ terms, onChange }: { terms: number; onChange: (n
   );
 }
 
+/** The reflection limit's sentence in the plot and Validation areas (app/reflectionLimit.ts). */
+const limitBox: React.CSSProperties = {
+  padding: "8px 12px", fontSize: fz.small, lineHeight: 1.5, color: theme.warnInk, background: theme.warnBg, border: `1px solid ${theme.warnBorder}`, borderRadius: 7,
+};
 const bgSelect: React.CSSProperties = { border: `1px solid ${theme.control}`, background: "#fff", borderRadius: 7, padding: "2px 6px", fontSize: 12, color: theme.ink, cursor: "pointer" };
 const bgTermsInput: React.CSSProperties = { width: 44, border: `1px solid ${theme.control}`, borderRadius: 7, padding: "2px 6px", fontSize: 12, fontFamily: themeMono };
 

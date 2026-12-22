@@ -7,6 +7,7 @@
  * merging, resolution, completeness, the absences, the intensity statistics.
  */
 
+import { squaredFromText } from "@/core/diffraction/squaredF";
 import type { SingleCrystalAgentPort, SingleCrystalLiveState, SingleCrystalRow } from "@/agent/port";
 import type { ProjectHistory } from "@/core/project/history";
 import { assess_refinement, bond_geometry } from "@/mcp/tools";
@@ -17,11 +18,13 @@ import { bondEsds, bondsOf, uniqueBonds, cellOf, historyView, matchIds, paramete
 import { change, freePlan, goToPlan, nothing, refinePlan, resetPlan, type Plans } from "@/agent/pages/plans";
 import type { RefinementResult } from "@/core/refinement/types";
 import type { ReportCheck } from "@/core/export/report";
+import { filterLimitsText, filterRuleText, filterWarningText } from "@/core/diagnostics/filterWarning";
+import { isSatelliteIndex, satellitesLeftOutText } from "@/core/diffraction/satellites";
 import { singleCrystalValidation, type ScValidation } from "@/core/diagnostics/singleCrystalValidation";
 import { reflectionStatistics } from "@/core/diagnostics/reflectionStatistics";
-import { canonicalKey, isCentrosymmetric, laueRotations, pointGroupRotations } from "@/core/diffraction/merge";
+import { batchKeyOf, canonicalKey, distinctReflections, isCentrosymmetric, laueRotations, pointGroupRotations } from "@/core/diffraction/merge";
 import { merohedralTwinLaws } from "@/core/diagnostics/twinLaws";
-import { absencesView, friedelSentence, hasRepeats, intensityView, quotedMerge as quotedMergeOf, rIntLaue, rIntQuoted, twinLawsView, type QuotedMerge } from "@/core/diagnostics/statisticsReading";
+import { absencesView, friedelSentence, hasRepeats, intensityView, nothingTwice, quotedMerge as quotedMergeOf, rIntLaue, rIntQuoted, twinLawsView, type QuotedMerge } from "@/core/diagnostics/statisticsReading";
 import { floatingOrigins, polarDirections } from "@/core/crystal/polarOrigin";
 import { invertedModel } from "@/core/crystal/inversion";
 import { isHydrogen, nonPositiveDefiniteSites } from "@/core/crystal/adp";
@@ -32,9 +35,9 @@ import type { DistanceRestraint, RestrainedPair, RidingRule } from "@/core/cryst
 import { DEFAULT_RESTRAINT_SIGMA, nearestPair, restraintCount, restraintReport, restraintRows, restraintValues } from "@/core/crystal/restraints";
 import { EXTINCTION_MODEL_LABELS, shelxWeights, suggestShelxWeighting, type WeightingSuggestion } from "@/core/diffraction/singleCrystalFactors";
 import { improper, inResolution, isOmitted, mergedDataset, parsonsOfModel } from "@/core/workflow/singleCrystalRefinement";
-import { INVERSION_TWIN, isInversion, mergedOnlyAbsences, type ExtinctionModel, type OmittedMeasurement, type ResolutionRange, type ShelxWeighting, type TwinLaw } from "@/core/diffraction/types";
+import { INVERSION_TWIN, batchesCountedNote, batchesMergedNote, isInversion, keepsBatchesApart, mergedOnlyAbsences, type ExtinctionModel, type OmittedMeasurement, type ResolutionRange, type ShelxWeighting, type TwinLaw } from "@/core/diffraction/types";
 import { dispersionLine } from "@/core/scattering/dispersion";
-import { checkEqualTies, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { checkEqualTies, esdsForDerived, withCurrentTies, type EqualTieUpdate, editedSinceFit, fittedEsds, shownEsds } from "@/core/refinement/constraints";
 import { CORRELATION_LISTED, bondValenceCheck, boundsCheck, convergenceCheck, correlationsCheck, findingChecks, noResultCheck, verdictCheck } from "@/agent/reportChecks";
 import { disorderAssemblies } from "@/core/diagnostics/correlationGuard";
 import { COMPLETENESS_NOTE, EXTINCTION_LARGE, EXTINCTION_SEVERE, FLACK_U_DETERMINED, R_INT_NOTE } from "@/core/diagnostics/thresholds";
@@ -56,7 +59,7 @@ export function readSingleCrystalTool(name: string, input: Input, port: SingleCr
     case "assess_refinement":
       return assessment(s, keptMeasurements(host.record(singleCrystalAnalysis(s))));
     case "structure_table": {
-      const table = structureTable(s.refinedStructure, 0, s.parameters, s.bindings, s.result?.esd ?? {});
+      const table = structureTable(s.refinedStructure, 0, s.parameters, s.bindings, esdsForDerived(s.parameters, s.result));
       return {
         phases: [table],
         ...(input.against === "loaded" ? { againstLoaded: compareWithLoaded(table, s.refinedStructure, s.structure) } : {}),
@@ -66,7 +69,7 @@ export function readSingleCrystalTool(name: string, input: Input, port: SingleCr
     case "bond_geometry":
       // With the refined positions' esds, each length's esd (the cell is fixed input here).
       return bondsOf([s.refinedStructure], input, bond_geometry, s.result
-        ? () => bondEsds(s.structure, s.bindings, s.parameters, s.result!.esd, (st) => uniqueBonds(st, input, bond_geometry).bonds)
+        ? () => bondEsds(s.structure, s.bindings, s.parameters, esdsForDerived(s.parameters, s.result), (st) => uniqueBonds(st, input, bond_geometry).bonds)
         : undefined);
     default:
       throw new Error(`${name} is not a single-crystal read tool`);
@@ -79,7 +82,13 @@ export function readSingleCrystalTool(name: string, input: Input, port: SingleCr
  * own handler, with the note the model reads after it.
  */
 export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
-  set_free: freePlan,
+  // Freeing the scale of a batch of satellites alone is the user's to approve: the data cannot tell it from the moment's size.
+  set_free: (input, s, port) => {
+    const plan = freePlan(input, s, port);
+    if ("noOp" in plan) return plan;
+    const ids = matchIds(s.parameters, (input.free as string[] | undefined) ?? []);
+    return !s.satelliteUnties(ids) ? plan : { ...plan, alwaysAsk: true, preview: `${plan.preview}. Freeing these leaves no held scale between the satellites and the nuclear reflections: the data cannot tell the satellites' scale from the size of the moment, so the moment is not determined.` };
+  },
   set_adp_model: (input, s, port) => {
     if (s.adpModel === (input.anisotropic ? "anisotropic" : "isotropic")) return nothing(`the ADPs are already ${s.adpModel}`);
     return change(`ADPs ${s.adpModel} → ${input.anisotropic ? "anisotropic (U tensor per site, seeded from the refined B)" : "isotropic (one B per site)"}`, () => {
@@ -94,18 +103,22 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
     const cutoff = input.cutoffSigma ?? s.outlierFilter.cutoffSigma;
     const minY: number | undefined = input.minExtinction === undefined ? s.outlierFilter.minExtinction : input.minExtinction ?? undefined;
     if (on === s.outlierFilter.on && cutoff === s.outlierFilter.cutoffSigma && minY === s.outlierFilter.minExtinction) {
-      return nothing(`the filter is already ${on ? `on at ${cutoff}σ${minY !== undefined ? `, y ≥ ${minY}` : ""}` : "off"}`);
+      return nothing(`the filter is already ${on ? `on ${filterLimitsText({ cutoffSigma: cutoff, minExtinction: minY })}` : "off"}`);
     }
     // Counted on every reflection in the file, against the current model, as the page's filter cuts.
-    const left = s.allRows.filter((r) => !isOmitted(r, s.omitted) && inResolution(r, s.structure.cell, s.resolution) && (Math.abs(r.deltaOverSigma) > cutoff || (minY !== undefined && (r.extinction ?? 1) < minY))).length;
-    const preview = !on ? "Outlier filter off: every reflection fitted" : `Outlier filter on at ${cutoff}σ${minY !== undefined ? ` and y ≥ ${minY}` : ""}: leaves out ${left} reflection${left === 1 ? "" : "s"} against the current model`;
+    const kept = s.allRows.filter((r) => !isOmitted(r, s.omitted) && inResolution(r, s.structure.cell, s.resolution));
+    const cut = kept.filter((r) => (cutoff > 0 && Math.abs(r.deltaOverSigma) > cutoff) || (minY !== undefined && (r.extinction ?? 1) < minY));
+    const left = cut.length;
+    const satellites = (rows: readonly SingleCrystalRow[]): number => (s.magnetic ? rows.filter((r) => isSatelliteIndex(r.h, r.k, r.l)).length : 0);
+    const warning = on ? filterWarningText({ all: kept.length, cut: left, satellites: satellites(kept), cutSatellites: satellites(cut) }) : null;
+    const preview = !on ? (kept.length === s.allRows.length ? "Outlier filter off: every reflection fitted" : `Outlier filter off: ${kept.length} of ${s.allRows.length} reflections fitted; the omissions by hand and the resolution range still apply`) : `Outlier filter on ${filterLimitsText({ cutoffSigma: cutoff, minExtinction: minY })}: leaves out ${left} reflection${left === 1 ? "" : "s"} against the current model${warning ? `. ${warning}` : ""}`;
     return change(preview, () => {
       port.setOutlierFilter({
         ...(input.on !== undefined ? { on: !!input.on } : {}),
         ...(input.cutoffSigma !== undefined ? { cutoffSigma: input.cutoffSigma } : {}),
         ...(input.minExtinction !== undefined ? { minExtinction: input.minExtinction } : {}),
       });
-      return undefined;
+      return warning ?? undefined;
     });
   },
   omit_reflections: (input, s, port) => {
@@ -292,24 +305,28 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
     const on = !!s.dataset.merged;
     if (!!input.on === on) return nothing(on ? "the equivalents are merged already" : "every measurement is fitted already");
     if (!input.on) {
-      return change(`Fit every measurement again (${s.totalReflections}), not the merged equivalents`, () => {
+      return change(`Fit every measurement again (${s.measurement.length}), not the merged equivalents`, () => {
         port.setMerged(false);
-        return `Every measurement is fitted again: ${s.totalReflections} reflections. The omissions and the last fit are cleared.`;
+        return `Every measurement is fitted again: ${s.measurement.length} reflections. The omissions and the last fit are cleared.`;
       });
     }
     const m = mergedDataset(s.dataset, s.structure.spaceGroup.operations);
-    return change(`Merge the equivalents as SHELXL's MERG 2: ${s.totalReflections} measurements → ${m.reflections.length} reflections, ${m.merged!.friedelApart ? "Friedel opposites apart" : "Friedel opposites merged (centrosymmetric)"}`, () => {
+    const apartNote = batchesMergedNote(s.dataset);
+    return change(`Merge the equivalents as SHELXL's MERG 2: ${s.measurement.length} measurements → ${m.reflections.length} reflections, ${m.merged!.friedelApart ? "Friedel opposites apart" : "Friedel opposites merged (centrosymmetric)"}${apartNote ? `. ${apartNote}` : ""}`, () => {
       port.setMerged(true);
       const apart = s.merge.friedelApart;
       const absent = m.merged!.absences ? `, ${m.merged!.absences} systematic absence${m.merged!.absences === 1 ? "" : "s"} left out${m.merged!.absentMeasurements ? ` (${m.merged!.absentMeasurements} measurements)` : ""}` : "";
       // A file the data reduction merged already holds each reflection once: the merge only leaves out the absences, and gives no R_int.
       if ((apart ?? s.merge).redundancy <= 1 + 1e-9) {
-        return `The file holds each reflection once already (its data reduction merged them${m.merged!.friedelApart ? ", the Friedel opposites apart" : ""}): no R_int can be computed from it. As SHELXL's MERG 2${absent || ", nothing left out"}: ${m.reflections.length} reflections fitted. The data reading keeps the file as loaded. The omissions and the last fit are cleared: refine again.`;
+        const why = s.merge.batches !== undefined
+          ? `No reflection was measured twice in one batch${m.merged!.friedelApart ? " (the Friedel opposites apart)" : ""}, so nothing is averaged, and no R_int can be computed.`
+          : `The file holds each reflection once already (its data reduction merged them${m.merged!.friedelApart ? ", the Friedel opposites apart" : ""}): no R_int can be computed from it.`;
+        return `${why} As SHELXL's MERG 2${absent || ", nothing left out"}: ${m.reflections.length} reflections fitted. The data reading keeps the file as loaded. ${apartNote ? `${apartNote} ` : ""}The omissions and the last fit are cleared: refine again.`;
       }
       const rInt = apart && m.merged!.friedelApart
         ? `R_int ${pct(apart.rInt)} % for this merge, as SHELXL reports it (${pct(s.merge.rInt)} % in the Laue class, the mates merged)`
         : `R_int ${rIntOf(s)}${typeof rIntOf(s) === "number" ? " %" : ""}`;
-      return `${s.totalReflections} measurements merged into ${m.reflections.length} reflections, ${m.merged!.friedelApart ? "the Friedel opposites kept apart (a non-centrosymmetric group: they differ by the anomalous signal)" : "the Friedel opposites merged too (a centrosymmetric group)"}${absent}. ${rInt}; the data reading keeps the measurement as loaded. The omissions and the last fit are cleared: refine again.`;
+      return `${s.measurement.length} measurements merged into ${m.reflections.length} reflections, ${m.merged!.friedelApart ? "the Friedel opposites kept apart (a non-centrosymmetric group: they differ by the anomalous signal)" : "the Friedel opposites merged too (a centrosymmetric group)"}${absent}. ${rInt}; the data reading keeps the measurement as loaded. ${apartNote ? `${apartNote} ` : ""}The omissions and the last fit are cleared: refine again.`;
     });
   },
   restrain_distances: (input, s, port) => {
@@ -562,7 +579,7 @@ function twinningView(s: SingleCrystalLiveState): Record<string, unknown> | null
   if (s.twinLaws.length === 0) return null;
   const fraction = (i: number): { x: number; esd?: number } => {
     const p = s.parameters.find((q) => q.kind === "twinFraction" && s.bindings.some((b) => b.parameterId === q.id && b.targetKey === String(i + 1)));
-    const esd = p && !p.fixed ? s.result?.esd[p.id] : undefined;
+    const esd = p && !p.fixed ? fittedEsds(s.parameters, s.result)[p.id] : undefined;
     return { x: p?.value ?? NaN, ...(esd !== undefined ? { esd } : {}) };
   };
   const laws = s.twinLaws.map((law, i) => {
@@ -580,7 +597,8 @@ function twinningView(s: SingleCrystalLiveState): Record<string, unknown> | null
     // The esd of the sum from the fit's covariance (the fractions trade against each other); else theirs in quadrature.
     const covariant = known ? s.result?.combinationEsd?.flack : undefined;
     const esd = covariant ?? (known ? Math.sqrt(parts.reduce((t, p) => t + p.esd! ** 2, 0)) : undefined);
-    const first = s.result?.combinationEsd?.twin_first;
+    // A fraction edited since the fit: the first domain's, from all of them, has no esd.
+    const first = s.parameters.some((p) => p.kind === "twinFraction" && editedSinceFit(s.parameters, s.result).has(p.id)) ? undefined : s.result?.combinationEsd?.twin_first;
     const firstX = 1 - s.twinLaws.reduce((t, _, i) => t + fraction(i).x, 0);
     return {
       laws,
@@ -602,8 +620,10 @@ function twinningView(s: SingleCrystalLiveState): Record<string, unknown> | null
 function absoluteStructureView(s: SingleCrystalLiveState): Record<string, unknown> | null {
   const line = anomalousLine(s);
   if (!line || isCentrosymmetric(s.structure.spaceGroup.operations)) return null;
-  const fitted = new Set(s.rows.map((r) => `${r.h} ${r.k} ${r.l}`));
-  const est = parsonsOfModel(s.structure, { ...s.dataset, reflections: s.dataset.reflections.filter((r) => fitted.has(`${r.h} ${r.k} ${r.l}`)) }, s.parameters, s.bindings);
+  // By batch: one of two may be left out alone.
+  const id = (r: { readonly h: number; readonly k: number; readonly l: number; readonly batch?: number }): string => `${r.h} ${r.k} ${r.l} ${r.batch ?? ""}`;
+  const fitted = new Set(s.rows.map(id));
+  const est = parsonsOfModel(s.structure, { ...s.dataset, reflections: s.dataset.reflections.filter((r) => fitted.has(id(r))) }, s.parameters, s.bindings);
   if (!est) return { parsonsX: "none", reading: "no Bijvoet pair measured both ways (the Friedel opposites merged, or never measured): the absolute structure cannot be determined from these data" };
   const twinned = s.twinLaws.some((law) => improper(law.matrix));
   return {
@@ -733,18 +753,30 @@ function weightingAfter(s: SingleCrystalLiveState, input: Input): ShelxWeighting
 /** The merge a crystallographer quotes (core/diagnostics/statisticsReading.ts): SHELXL's, the Friedel mates apart in an acentric group. */
 const quotedMerge = (s: SingleCrystalLiveState): QuotedMerge => quotedMergeOf(s.merge);
 
+/** How many different reflections there are, as get_state and reflection_statistics give them, with what the count keeps apart. */
+function uniqueView(s: SingleCrystalLiveState): { unique: number; uniqueNote?: string } {
+  const quoted = quotedMerge(s);
+  const notes = [
+    ...(s.merge.friedelApart ? [`the Friedel mates apart and the absences left out, as SHELXL merges this group; ${distinctReflections(s.merge)} in the Laue class`] : []),
+    ...(s.merge.batches !== undefined ? [`${quoted.unique} counted apart by batch, which the redundancy, rInt and rSigma are of`] : []),
+  ];
+  return { unique: distinctReflections(quoted), ...(notes.length ? { uniqueNote: notes.join("; ") } : {}) };
+}
+
 /** R_int as quoted, or why there is none; the model's Bijvoet differences say what a listing's pairs differ by. */
 const rIntOf = (s: SingleCrystalLiveState): number | string => rIntQuoted(s.merge, () => modelBijvoetSpread(s));
 
 /** Σ|Fc²(h) − Fc²(−h)| / Σ(Fc²(h) + Fc²(−h)) over the Bijvoet pairs fitted: the anomalous difference the model gives them, as an R_int would read it. */
 function modelBijvoetSpread(s: SingleCrystalLiveState): number | null {
   const pg = pointGroupRotations(s.structure.spaceGroup.operations);
-  const byKey = new Map(s.rows.map((r) => [canonicalKey(pg, r.h, r.k, r.l), r.fcSq]));
+  // Pairs of one batch: Fc² holds the batch's scale.
+  const batchKey = keepsBatchesApart(s.dataset) ? batchKeyOf(s.rows) : () => "";
+  const byKey = new Map(s.rows.map((r) => [canonicalKey(pg, r.h, r.k, r.l) + batchKey(r), r.fcSq]));
   let diff = 0;
   let sum = 0;
   for (const r of s.rows) {
-    const key = canonicalKey(pg, r.h, r.k, r.l);
-    const mate = canonicalKey(pg, -r.h, -r.k, -r.l);
+    const key = canonicalKey(pg, r.h, r.k, r.l) + batchKey(r);
+    const mate = canonicalKey(pg, -r.h, -r.k, -r.l) + batchKey(r);
     // Each pair once; a centric reflection is its own mate.
     if (mate <= key) continue;
     const other = byKey.get(mate);
@@ -835,7 +867,9 @@ function mergedReading(s: SingleCrystalLiveState, row: SingleCrystalRow): string
   const ops = s.structure.spaceGroup.operations;
   const rotations = s.dataset.merged?.friedelApart ? pointGroupRotations(ops) : laueRotations(ops);
   const key = canonicalKey(rotations, row.h, row.k, row.l);
-  const members = s.measurement.filter((m) => canonicalKey(rotations, m.h, m.k, m.l) === key);
+  // The measurements of its own batch, which alone merged into it.
+  const batchKey = batchKeyOf(s.measurement);
+  const members = s.measurement.filter((m) => canonicalKey(rotations, m.h, m.k, m.l) === key && batchKey(m) === batchKey(row));
   // Measured once (a file its data reduction merged): what the reflection's Laue-class equivalents — its Friedel mate — say instead.
   if (members.length === 1 && row.fcSq > 0) {
     const laue = laueRotations(ops);
@@ -970,13 +1004,24 @@ function measurementView(s: SingleCrystalLiveState): Record<string, unknown> | n
   return {
     ...(wl.length > 0 ? { wavelengths: `${range(wl, 3)} Å, each reflection its own (Laue)` } : {}),
     ...(tt.length > 0 ? { twoTheta: `${range(tt, 4)}°` } : {}),
-    ...(batches.size >= 2 ? { batches: `${batches.size} (runs or orientations), one scale for all` } : {}),
+    ...(batches.size >= 2 ? { batches: `${batches.size} (runs or orientations), ${batchScalesText(s) ?? "one scale for all"}` } : {}),
     ...(tr.length > 0 ? { transmission: `${range(tr, 3)}, applied in data reduction` } : {}),
   };
 }
 
+/** The batches' own scales in words, or null while every one is held at 1. */
+function batchScalesText(s: SingleCrystalLiveState): string | null {
+  const own = s.parameters.filter((p) => p.kind === "batchScale");
+  if (own.every((p) => p.fixed && !p.expression && p.value === 1)) return null;
+  const first = Math.min(...s.dataset.reflections.flatMap((r) => (r.batch !== undefined ? [r.batch] : [])));
+  const state = (p: SingleCrystalLiveState["parameters"][number]): string => (p.expression ? "tied" : p.fixed ? "held" : s.result ? "refined" : "free");
+  const listed = own.slice(0, 8).map((p) => `batch ${p.id.replace("bscale_", "")} × ${sig(p.value, 4)} (${state(p)})`);
+  return `each on its own scale against batch ${first}: ${listed.join(", ")}${own.length > 8 ? `, and ${own.length - 8} more` : ""}`;
+}
+
 /** Per batch: K = ΣFo²/ΣFc², R1 and its worst reflection, when the reflections carry batches. */
-function batchView(rows: readonly SingleCrystalRow[]): Record<string, unknown> | null {
+function batchView(s: SingleCrystalLiveState): Record<string, unknown> | null {
+  const { rows } = s;
   const groups = new Map<number, SingleCrystalRow[]>();
   for (const r of rows) if (r.batch !== undefined) (groups.get(r.batch) ?? groups.set(r.batch, []).get(r.batch)!).push(r);
   if (groups.size < 2) return null;
@@ -998,7 +1043,9 @@ function batchView(rows: readonly SingleCrystalRow[]): Record<string, unknown> |
     batches: per.length,
     K: `${sig(minMax(per.map((b) => b.k)).min, 3)}–${sig(minMax(per.map((b) => b.k)).max, 3)} (geometric mean ${sig(Math.exp(mean), 3)}, scatter ${pct(sd)} %)`,
     farthest: per.slice(0, 5).map((b) => `batch ${b.batch}: ${b.n} reflections, K ${sig(b.k, 3)}, R1 ${pct(b.r1)} %; worst ${hklOf(b.worst)} at ${sig(b.worst.deltaOverSigma, 3)}σ`),
-    reading: "One scale serves every batch, so K should scatter about its mean by each batch's precision. A batch whose K stands apart has a scale of its own, or holds a reflection measured wrongly (an edge of the detector, a shadow): its worst reflection says which.",
+    reading: batchScalesText(s) !== null
+      ? "The batch scales are in Fc², so K should be near 1 for a batch whose scale is refined. A batch whose K stands apart has its scale held, or holds a reflection measured wrongly (an edge of the detector, a shadow): its worst reflection says which."
+      : "One scale serves every batch, so K should scatter about its mean by each batch's precision. A batch whose K stands apart has a scale of its own, or holds a reflection measured wrongly (an edge of the detector, a shadow): its worst reflection says which.",
   };
 }
 
@@ -1009,8 +1056,16 @@ function batchView(rows: readonly SingleCrystalRow[]): Record<string, unknown> |
 function equivalentsView(s: SingleCrystalLiveState, h: number, k: number, l: number): Record<string, unknown> {
   const rotations = laueRotations(s.structure.spaceGroup.operations);
   const key = canonicalKey(rotations, h, k, l);
-  const fitted = new Set(s.rows.map((r) => `${r.h},${r.k},${r.l},${r.foSq},${r.sigma}`));
-  const matches = s.allRows.filter((r) => canonicalKey(rotations, r.h, r.k, r.l) === key);
+  const fitted = new Set(s.rows.map(measurementKey));
+  const found = s.allRows.filter((r) => canonicalKey(rotations, r.h, r.k, r.l) === key);
+  // On one scale: each batch's numbers over the batch's own scale.
+  const current = withCurrentTies(s.parameters);
+  const scales = new Map(s.bindings.flatMap((b) => { const p = b.kind === "batchScale" ? current.find((q) => q.id === b.parameterId) : undefined; return p && p.value > 0 && p.value !== 1 ? [[Number(b.targetKey), p.value] as const] : []; }));
+  const scaled = [...scales].filter(([batch]) => found.some((r) => r.batch === batch));
+  const matches = found.map((r) => {
+    const k = (r.batch !== undefined ? scales.get(r.batch) : undefined) ?? 1;
+    return { ...r, foSq: r.foSq / k, sigma: r.sigma / k, fcSq: r.fcSq / k, kept: fitted.has(measurementKey(r)) };
+  });
   if (matches.length === 0) return { reflection: `${h} ${k} ${l}`, measured: 0, note: "Neither it nor an equivalent is in the data." };
   // The median, not the weighted mean: one failed measurement with a small σ
   // (most of the peak missed, so few counts) drags a weighted mean to itself
@@ -1026,6 +1081,7 @@ function equivalentsView(s: SingleCrystalLiveState, h: number, k: number, l: num
     medianFoSq: sig(median, 5),
     fcSq: sig(matches.reduce((a, r) => a + r.fcSq, 0) / matches.length, 5),
     ...(spread !== undefined ? { scatterInSigma: sig(spread, 3) } : {}),
+    ...(scaled.length > 0 ? { batchScales: `Each batch's Fo², σ and Fc² are divided by its scale (${scaled.map(([batch, k]) => `batch ${batch} × ${sig(k, 4)}`).join(", ")}), so that they compare` } : {}),
     measurements: matches.map((r) => [
       hklOf(r),
       ...(r.batch !== undefined ? [`batch ${r.batch}`] : []),
@@ -1035,7 +1091,7 @@ function equivalentsView(s: SingleCrystalLiveState, h: number, k: number, l: num
       `${sig(r.deltaOverSigma, 3)}σ from Fc²`,
       ...(r.sigma > 0 ? [`${sig((r.foSq - median) / r.sigma, 3)}σ from the median`] : []),
       ...(r.extinction !== undefined && r.extinction < 1 ? [`y ${sig(r.extinction, 3)}`] : []),
-      ...(fitted.has(`${r.h},${r.k},${r.l},${r.foSq},${r.sigma}`) ? [] : [isOmitted(r, s.omitted) ? "omitted" : !inResolution(r, s.structure.cell, s.resolution) ? "outside the resolution range" : "left out by the filter"]),
+      ...(r.kept ? [] : [isOmitted(r, s.omitted) ? "omitted" : !inResolution(r, s.structure.cell, s.resolution) ? "outside the resolution range" : "left out by the filter"]),
     ].join(", ")),
     reading: "Equivalents agree to their σ (scatter ≈ 1) when each was measured well. One far from the others, which agree with Fc², failed (a detector edge, a gap, a shadow); all off the same way is the model's misfit, or a correction (extinction, absorption) that differs with wavelength.",
   };
@@ -1054,17 +1110,38 @@ function extinctionView(rows: readonly SingleCrystalRow[]): Record<string, unkno
   };
 }
 
+/** A measurement's batch for the merges that keep batches apart; nothing for a time-of-flight measurement. */
+const batchFor = (s: SingleCrystalLiveState): ((r: { readonly batch?: number }) => { readonly batch?: number }) =>
+  s.probe !== "neutron-tof" ? (r) => (r.batch !== undefined ? { batch: r.batch } : {}) : () => ({});
+
 function validationOf(s: SingleCrystalLiveState): ScValidation {
+  const batchOf = batchFor(s);
   return singleCrystalValidation({
-    rows: s.rows.map((r) => ({ h: r.h, k: r.k, l: r.l, foSq: r.foSq, fcSq: r.fcSq, ...(r.sigma > 0 ? { sigma: r.sigma } : {}) })),
+    rows: s.rows.map((r) => ({ h: r.h, k: r.k, l: r.l, foSq: r.foSq, fcSq: r.fcSq, ...(r.sigma > 0 ? { sigma: r.sigma } : {}), ...batchOf(r) })),
     // Fitting the merge, each shell's R_int still reads the measurement.
-    ...(s.dataset.merged ? { measurement: s.measurement.map((m) => ({ h: m.h, k: m.k, l: m.l, intensity: m.iObs, sigma: m.sigma ?? 0 })) } : {}),
+    ...(s.dataset.merged ? { measurement: s.measurement.map((m) => ({ h: m.h, k: m.k, l: m.l, intensity: m.iObs, sigma: m.sigma ?? 0, ...batchOf(m) })) } : {}),
     cell: s.structure.cell,
     spaceGroup: s.structure.spaceGroup,
     nParams: s.parameters.filter((p) => !p.fixed && !p.expression).length,
     // The analysis of variance with the fit's own weights.
     ...(s.weighting ? { weights: shelxWeights(s.rows.map((r) => r.foSq), s.rows.map((r) => r.fcSq), s.rows.map((r) => r.sigma), s.weighting.a, s.weighting.b, overallScale(s)) } : {}),
   });
+}
+
+/** What the magnetic page's Refine moments fits beside the refinement, when the filter cuts some of it here. */
+function momentsFitText({ outlierFilter: { moments } }: SingleCrystalLiveState): string {
+  if (!moments?.misfit) return "";
+  return `; the magnetic page's Refine moments, which the user runs, fits ${moments.fitted}, among them ${moments.misfit} left out here for their misfit`;
+}
+
+/** Which of the satellites left out of the refinement the magnetic page's Refine moments fits. */
+function satellitesMomentFitText({ satellitesLeftOut: all, satellitesMomentSet: set, satellitesMomentFit: fitted }: SingleCrystalLiveState): string {
+  const runs = "The magnetic page's Refine moments, which the user runs,";
+  // Both counts on the set it takes: merged, the measurements of one reflection are one.
+  const merged = set !== all;
+  if (fitted === set) return `${runs} fits ${all === 1 ? "it" : "them"}${merged ? `, merged into ${set}` : ""}.`;
+  if (fitted === 0) return `${runs} does not fit ${all === 1 ? "it either: the resolution range or an omission leaves it out" : "them either: the resolution range and the omissions leave them all out"}.`;
+  return `${runs} fits ${fitted} of ${merged ? `the ${set} they merge into` : "them"}; the resolution range and the omissions leave out the other ${set - fitted}.`;
 }
 
 function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, select: readonly string[] | undefined): Record<string, unknown> {
@@ -1092,17 +1169,20 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
       ...(r.kind !== "neutron-tof" ? { wavelength: r.wavelength } : {}),
       reflectionsInFile: s.totalReflections,
       fitted: s.observationCount,
+      ...(s.satellitesLeftOut > 0 ? { satellites: `${satellitesLeftOutText(s.satellitesLeftOut)} ${satellitesMomentFitText(s)}` } : {}),
+      ...(s.satelliteBatchScales.length > 0 ? { satelliteBatchScale: s.satelliteBatchScales.map((b) => `${b.line} ${b.details}${b.free ? "" : ` Freeing ${b.rowIds.join(" or ")} needs the user's approval.`}`) } : {}),
       merging: {
-        unique: quotedMerge(s).unique,
-        ...(s.merge.friedelApart ? { uniqueNote: `the Friedel mates apart and the absences left out, as SHELXL merges this group; ${s.merge.unique} in the Laue class` } : {}),
+        ...uniqueView(s),
         redundancy: sig(quotedMerge(s).redundancy, 3),
         rInt: rIntOf(s),
         rSigma: pct(quotedMerge(s).rSigma),
+        ...(batchesCountedNote(s.dataset) ? { batches: batchesCountedNote(s.dataset) } : {}),
         ...(s.merge.dMin !== undefined ? { dMin: sig(s.merge.dMin, 4) } : {}),
         fitted: s.dataset.merged ? mergedText(s) : s.dataset.origin === "refinement-listing" ? "the listing as it is: each reflection once, as the refinement that wrote it merged them" : quotedMerge(s).redundancy > 1 + 1e-9 ? "every measurement, each equivalent apart (merge_equivalents merges them as SHELXL does)" : "each reflection once",
       },
       ...(s.dataset.origin === "refinement-listing" ? { origin: LISTING_NOTE } : {}),
-      outlierFilter: s.outlierFilter.on ? `on at ${s.outlierFilter.cutoffSigma}σ${s.outlierFilter.minExtinction !== undefined ? ` and y ≥ ${s.outlierFilter.minExtinction}` : ""}: ${s.outlierFilter.excluded} reflections left out` : "off",
+      ...(s.dataset.squaredFrom ? { intensities: squaredFromText(s.dataset.squaredFrom) } : {}),
+      outlierFilter: s.outlierFilter.on ? `on ${filterLimitsText(s.outlierFilter)}: ${s.outlierFilter.excluded} reflections left out${momentsFitText(s)}${s.outlierFilter.warning ? `. ${s.outlierFilter.warning}` : ""}` : "off",
       omitted: s.omitted.length ? s.omitted.map((o) => `${omittedText(o)}${o.reason ? `: ${o.reason}` : ""}`) : "none",
       resolution: s.resolution.dMin === undefined && s.resolution.dMax === undefined ? "the full range" : `${rangeText(s.resolution)}: ${s.resolution.excluded} reflections outside`,
       weights: weightingText(s.weighting),
@@ -1111,10 +1191,10 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
       restraints: restraintsLine(s),
       extinctionModel: extinctionLabel(s),
     },
-    agreement: { R1: pct(ag.r1), wR2: pct(ag.wr2), GooF: sig(ag.goof, 4), observed: ag.observed, total: ag.total, note: `R1 over Fo² > 2σ; wR2 and GooF over every reflection fitted, ${s.weighting ? `weighted by WGHT ${s.weighting.a} ${s.weighting.b}` : "w = 1/σ²"}.` },
+    agreement: { R1: pct(ag.r1), wR2: pct(ag.wr2), GooF: sig(ag.goof, 4), observed: ag.observed, total: ag.total, note: `R1 over Fo² > 2σ; wR2 and GooF over every reflection fitted, ${s.weighting ? `weighted by WGHT ${s.weighting.a} ${s.weighting.b}` : "w = 1/σ²"}.${s.magnetic ? " Fc² is the nuclear and the magnetic part together; satellites count as the other reflections do." : ""}` },
     magneticModel: s.magnetic,
     lastRefinement: s.result ? { status: s.result.status, iterations: s.result.history.length, ...(s.result.diagnostics ? { maxShiftOverEsd: sig(s.result.diagnostics.maxShiftOverEsd, 3) } : {}) } : null,
-    ...parameterSummary(s.parameters, s.result?.esd, select),
+    ...parameterSummary(s.parameters, s.result ? shownEsds(s.parameters, s.result) : undefined, select),
     history: historyView(history),
   };
 }
@@ -1173,19 +1253,21 @@ function statisticsView(s: SingleCrystalLiveState): Record<string, unknown> {
   const v = validationOf(s);
   const ops = s.structure.spaceGroup.operations;
   const special = s.structure.sites.filter((site) => allowedPositionShifts(ops, site.position).basis.length < 3).length;
+  const batchOf = batchFor(s);
   // The data as measured: with the fit on the merged set, the measurement as loaded (its absences, its Friedel pairs).
-  const read = s.dataset.merged ? s.measurement.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0 })) : s.rows.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.foSq, sigma: r.sigma }));
+  const read = s.dataset.merged ? s.measurement.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0, ...batchOf(r) })) : s.rows.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.foSq, sigma: r.sigma, ...batchOf(r) }));
   const st = reflectionStatistics(read, s.structure.cell, s.structure.spaceGroup, { sites: s.structure.sites.length, special, twinned: s.twinLaws.some((l) => !isInversion(l)) });
   const quoted = quotedMerge(s);
   return {
     reflections: {
-      [s.dataset.origin === "refinement-listing" ? "listed" : "measured"]: s.dataset.merged ? s.totalReflections : s.observationCount,
+      [s.dataset.origin === "refinement-listing" ? "listed" : "measured"]: s.dataset.merged ? s.measurement.length : s.observationCount,
       // The merge SHELXL reports, as get_state and the report quote it; data holding each reflection once count each once.
-      unique: quoted.unique,
+      ...(s.merge.batches !== undefined ? uniqueView(s) : { unique: quoted.unique }),
       redundancy: sig(quoted.redundancy, 3),
       rInt: rIntOf(s),
       ...(rIntLaue(s.merge) ?? {}),
       rSigma: pct(quoted.rSigma),
+      ...(batchesCountedNote(s.dataset) ? { batches: batchesCountedNote(s.dataset) } : {}),
       ...(s.dataset.merged ? { fitted: mergedText(s) } : {}),
     },
     ...(s.dataset.origin === "refinement-listing" ? { origin: LISTING_NOTE } : {}),
@@ -1246,7 +1328,7 @@ function assessment(s: SingleCrystalLiveState, kept: ReadonlyMap<string, string>
       ? `suspected: the strongest bin has K = ${sig(v.extinction.strongBinK, 3)} against ${sig(v.extinction.otherBinsK, 3)} in the other bins, GooF ${sig(v.extinction.strongBinGoof, 3)}; ${v.extinction.strongUnder} of ${v.extinction.outliers} outliers are strong with Fo² < Fc²`
       : `not indicated (strongest bin K = ${sig(v.extinction.strongBinK, 3)}, the other bins ${sig(v.extinction.otherBinsK, 3)})`,
     ...(extinctionView(s.rows) ? { extinctionCorrection: extinctionView(s.rows) } : {}),
-    ...(batchView(s.rows) ? { byBatch: batchView(s.rows) } : {}),
+    ...(batchView(s) ? { byBatch: batchView(s) } : {}),
     outliers: outliersView(s, 8),
     ...(() => {
       const failed = failedMeasurements(s);
@@ -1364,15 +1446,15 @@ export function singleCrystalReportChecks(s: SingleCrystalLiveState, probe: Refi
   }
   // Against a published refinement loaded with its su's: the shifts, the ADPs and the esds, in the report so the account can quote them.
   if (s.structure.sites.some((site) => site.su)) {
-    const cmp = compareWithLoaded(structureTable(s.refinedStructure, 0, s.parameters, s.bindings, s.result.esd), s.refinedStructure, s.structure) as { positions?: string; adps?: string; esds?: Record<string, string> };
+    const cmp = compareWithLoaded(structureTable(s.refinedStructure, 0, s.parameters, s.bindings, esdsForDerived(s.parameters, s.result)), s.refinedStructure, s.structure) as { positions?: string; adps?: string; esds?: Record<string, string> };
     const esds = cmp.esds ? Object.entries(cmp.esds).filter(([k]) => k !== "reading").map(([k, v]) => `${k === "uij" ? "U^ij" : k} ${v}`).join("; ") : "";
     if (cmp.positions) checks.push({ name: "Against the model loaded", status: "note", detail: `${cmp.positions}; ${cmp.adps ?? ""}${esds ? `. Refined esd / published su: ${esds}` : ""}.` });
   }
-  const batches = batchView(s.rows);
+  const batches = batchView(s);
   if (batches) checks.push({ name: "Batches", status: "note", detail: `${String(batches.batches)} batches, K ${String(batches.K)}; farthest: ${(batches.farthest as string[]).slice(0, 3).join("; ")}.` });
   if (failed.length > 0) checks.push({ name: "Failed measurements kept", status: "warn", detail: `Kept in the fit at the user's word: ${failed.map((r) => `${measurementName(r)} (${kept.get(keptKey(r))})`).join("; ")}.` });
   if (v.outliers.length > 0) {
-    checks.push({ name: "Largest outliers", status: "note", detail: outliersView(s, 6).join("; ") + (s.outlierFilter.on ? `; ${s.outlierFilter.excluded} left out by the filter (|Δ|/σ > ${s.outlierFilter.cutoffSigma}${s.outlierFilter.minExtinction !== undefined ? ` or y < ${s.outlierFilter.minExtinction}` : ""}).` : ".") });
+    checks.push({ name: "Largest outliers", status: "note", detail: outliersView(s, 6).join("; ") + (s.outlierFilter.on ? `; ${s.outlierFilter.excluded} left out by the filter (${filterRuleText(s.outlierFilter)}).` : ".") });
   }
   const npd = nonPositiveDefiniteSites(s.refinedStructure);
   if (npd.length) checks.push({ name: "ADPs", status: "warn", detail: `Not positive definite: ${npd.join(", ")} — the ellipsoid is unphysical; refine those sites isotropically, or look for disorder.` });
@@ -1395,13 +1477,13 @@ function dataLine(s: SingleCrystalLiveState, v: ScValidation): string {
   // Each reflection once (merged, or a listing): no equivalents to compare. In an acentric group the Laue-class
   // figure would only measure the Bijvoet pairs' anomalous difference.
   const rInt = quoted.redundancy <= 1 + 1e-9
-    ? `R_int n/a, ${s.dataset.origin === "refinement-listing" ? "a listing" : "merged data"}: each reflection once${apart ? ", its Friedel mate apart" : ""}`
+    ? m.batches !== undefined ? `R_int n/a: ${nothingTwice(m)}` : `R_int n/a, ${s.dataset.origin === "refinement-listing" ? "a listing" : "merged data"}: each reflection once${apart ? ", its Friedel mate apart" : ""}`
     : apart ? `R_int ${pct(apart.rInt)} % with the Friedel mates apart, as SHELXL reports it (${pct(m.rInt)} % in the Laue class)` : `R_int ${pct(m.rInt)} %`;
   const counts = merged
     ? mergedOnlyAbsences(merged, s.dataset.reflections.length)
-      ? `${merged.from} reflections in the file, each once (merged by its data reduction${merged.friedelApart ? ", the Friedel opposites apart" : ""}), ${merged.absences ? `the ${merged.absences} systematic absences left out as SHELXL's MERG 2 leaves them: ` : ""}${s.dataset.reflections.length} fitted${s.observationCount < s.dataset.reflections.length ? ` (${s.observationCount} after the omissions)` : ""}`
+      ? `${merged.from} reflections in the file, ${m.batches !== undefined ? "none measured twice in one batch" : `each once (merged by its data reduction${merged.friedelApart ? ", the Friedel opposites apart" : ""})`}, ${merged.absences ? `the ${merged.absences} systematic absences left out as SHELXL's MERG 2 leaves them: ` : ""}${s.dataset.reflections.length} fitted${s.observationCount < s.dataset.reflections.length ? ` (${s.observationCount} after the omissions)` : ""}`
       : `${merged.from} measurements merged as SHELXL's MERG 2 into ${s.dataset.reflections.length} reflections${merged.friedelApart ? ", the Friedel opposites apart" : ""}${s.observationCount < s.dataset.reflections.length ? `, ${s.observationCount} of them fitted` : ""}`
-    : `${s.observationCount} reflections, ${quoted.unique} unique${apart ? " with the Friedel mates apart" : ""}`;
+    : `${s.observationCount} reflections, ${distinctReflections(quoted)} unique${apart ? " with the Friedel mates apart" : ""}`;
   const pairs = v.independent > (v.uniqueAllowed ?? v.uniqueObserved) ? " (the Friedel pairs apart, as SHELXL counts its data)" : "";
   return `${counts} (${rInt}, R_σ ${pct((apart ?? m).rSigma)} %), d_min ${sig(v.dMin, 4)} Å (sinθ/λ ${sig(v.sinThetaOverLambdaMax, 3)} Å⁻¹)${v.completeness !== undefined ? `, completeness ${pct(v.completeness)} %` : ""}; ${sig(v.reflectionsPerParameter, 3)} independent reflections per free parameter${pairs}.${s.dataset.origin === "refinement-listing" ? ` ${LISTING_NOTE}` : ""}`;
 }

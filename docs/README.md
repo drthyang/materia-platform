@@ -14,11 +14,13 @@ workbench? Start with the [user guide](./USER_GUIDE.md), and read
 | [LIMITATIONS.md](./LIMITATIONS.md) | What is supported, what is approximate, what is missing, and the known issues |
 | [COMPARISON.md](./COMPARISON.md) | How the workbench compares with GSAS-II, Jana2020 and FullProf |
 | [PROJECT_FORMAT.md](./PROJECT_FORMAT.md) | How a session is saved and reopened (`.materia.json`) |
+| [PLOT_DATA_FORMAT.md](./PLOT_DATA_FORMAT.md) | The file a plotting program reads to redraw a powder fit: curves, fit range, reflections with indices |
 
 ## The science and methods
 
 | Document | Read it to learn |
 | --- | --- |
+| [EQUATIONS.md](./EQUATIONS.md) | Every equation in the code, once: the function that implements it, its units, its reference, and where it is written again |
 | [REFINEMENT_ENGINE.md](./REFINEMENT_ENGINE.md) | The least-squares engine: Levenberg–Marquardt, esds, posterior sampling, sequential refinement |
 | [MAGNETIC_SYMMETRY.md](./MAGNETIC_SYMMETRY.md) | Magnetic space groups and representation analysis — the two routes to allowed moments |
 | [SINGLE_CRYSTAL.md](./SINGLE_CRYSTAL.md) | Single-crystal F² refinement, the magnetic-supercell merge, and absorption correction |
@@ -54,6 +56,7 @@ workbench? Start with the [user guide](./USER_GUIDE.md), and read
 | [PDF_MPDF_ROADMAP.md](./PDF_MPDF_ROADMAP.md) | The real-space PDF and magnetic PDF track |
 | [PLAN_SUBGROUPS_AND_INCOMMENSURATE.md](./PLAN_SUBGROUPS_AND_INCOMMENSURATE.md) | Planned next: PDF subgroups and supercells; incommensurate magnetic studies |
 | [AGENT_PLAN.md](./AGENT_PLAN.md) | Planned before the Agent's validation: its architecture, tools and skills |
+| [PLAN_MULTI_BANK.md](./PLAN_MULTI_BANK.md) | Questions decided on 2026-11-26, nothing built: Rietveld refinement over several time-of-flight banks at once |
 
 ## Research
 

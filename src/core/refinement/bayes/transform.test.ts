@@ -64,4 +64,14 @@ describe("bayes transforms", () => {
       expect(Math.abs(Math.abs(analytic) - Math.abs(fd)) / Math.abs(fd)).toBeLessThan(1e-6);
     }
   });
+  it("the logit logJacobian has no cliff near the upper bound (it fell to −690 from q ≈ 36.8)", () => {
+    const t: TransformSpec = { kind: "logit", min: 0, max: 1 };
+    // ln[σ(q)(1 − σ(q))] = −|q| − 2·ln(1 + e^{−|q|}): even in q, and −|q| in the tails.
+    for (const q of [25, 30, 36, 36.8, 37, 40, 200, 800]) {
+      expect(logJacobian(q, t)).toBe(logJacobian(-q, t));
+      expect(logJacobian(q, t)).toBeCloseTo(-q, 9);
+    }
+    expect(logJacobian(0, t)).toBeCloseTo(Math.log(0.25), 14);
+    expect(logJacobian(2, { kind: "logit", min: 3, max: 8 })).toBeCloseTo(Math.log(5) + Math.log(1 / (1 + Math.exp(-2))) + Math.log(1 - 1 / (1 + Math.exp(-2))), 13);
+  });
 });

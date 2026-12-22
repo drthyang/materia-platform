@@ -7,6 +7,7 @@
 
 import { pct, sig } from "@/core/math/precision";
 import type { RefinementParameter } from "@/core/refinement/types";
+import { movingRows } from "@/core/refinement/constraints";
 import { siteSumConstraints, siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
 import { SIG1_OR_GAUSS, tofFileFreeRefusal, tofFileRows } from "@/core/diagnostics/tofFileProfile";
 import type { ProjectHistory } from "@/core/project/history";
@@ -55,15 +56,21 @@ export function parameterSummary(
   const patterns = select?.map((f) => ({ f, test: idMatcher(params, f) }));
   const unmatched = patterns?.filter(({ test }) => !params.some((p) => test(p.id))).map(({ f }) => f) ?? [];
   const rows = (patterns ? params.filter((p) => patterns.some(({ test }) => test(p.id))) : params.filter(isFree))
-    .map((p) => parameterRow(p, esd?.[p.id] ?? (p.expression ? undefined : p.esd)));
+    // With a fit's esds, a row the fit gives none (one edited since) has none; a row's own is for a page without a fit.
+    .map((p) => parameterRow(p, esd ? esd[p.id] : p.expression ? undefined : p.esd));
   return { parameterGroups: [...groups.values()], parameterRows: rows, ...(unmatched.length ? { unmatched } : {}) };
 }
 
 /** A shared site's occupancy constraint in words: the row that follows, the rows it follows, and their total. */
-export function siteSumText(c: { readonly follower: string; readonly leaders: readonly string[]; readonly total: number }): string {
+export function siteSumText(c: { readonly follower: string; readonly leaders: readonly string[]; readonly total: number }, params: readonly RefinementParameter[] = []): string {
   const others = c.leaders.length === 1 ? c.leaders[0]! : `(${c.leaders.join(" + ")})`;
+  // One of them that is tied itself does not refine: the row it follows does.
+  const tied = c.leaders.flatMap((id) => { const p = params.find((q) => q.id === id); return p?.expression ? [`${id} is itself tied (${p.expression})`] : []; });
+  const who = tied.length === 0
+    ? `${c.leaders.length === 1 ? "the other refines" : `the other ${c.leaders.length} refine`} and ${c.follower} follows, its esd from their covariance`
+    : `${tied.join(", ")} and ${c.follower} follows ${c.leaders.length === 1 ? "it" : "them"}, its esd from the rows that refine`;
   const vacancy = c.total < 1 ? ` (a total below 1: ${+((1 - c.total) * 100).toPrecision(3)} % vacancies, set by the user)` : "";
-  return `${c.follower} = ${c.total} − ${others}: one site's occupancies, summing to exactly ${c.total}${vacancy} (a constraint, not a restraint); ${c.leaders.length === 1 ? "the other refines" : `the other ${c.leaders.length} refine`} and ${c.follower} follows, its esd from their covariance`;
+  return `${c.follower} = ${c.total} − ${others}: one site's occupancies, summing to exactly ${c.total}${vacancy} (a constraint, not a restraint); ${who}`;
 }
 
 /** get_state's shared-site occupancy constraints and, when a site's last occupancy has left [0, 1], the warning; nothing without a shared site. */
@@ -71,16 +78,17 @@ export function occupancyConstraintsView(params: readonly RefinementParameter[])
   const constraints = siteSumConstraints(params);
   const warnings = siteSumRangeWarnings(params);
   return {
-    ...(constraints.length ? { occupancyConstraints: constraints.map(siteSumText) } : {}),
+    ...(constraints.length ? { occupancyConstraints: constraints.map((c) => siteSumText(c, params)) } : {}),
     ...(warnings.length ? { occupancyWarnings: warnings } : {}),
   };
 }
 
 /** refine's notes on a shared site whose occupancies refined: the constraint, and the warning when its last occupancy left [0, 1]. */
 export function siteSumNotes(params: readonly RefinementParameter[]): string[] {
+  const moving = movingRows(params);
   return siteSumConstraints(params)
-    .filter((c) => c.leaders.some((id) => params.some((p) => p.id === id && !p.fixed)))
-    .map((c) => `${siteSumText(c)}; get_state gives its value and esd.`);
+    .filter((c) => c.leaders.some((id) => moving.has(id)))
+    .map((c) => `${siteSumText(c, params)}; get_state gives its value and esd.`);
 }
 
 /** set_free on any page: plan it, then hand the changes to the page's own handler. */
@@ -128,10 +136,15 @@ export function uniqueBonds(structure: StructureModel, input: Input, bondGeometr
   return { shortest: geo.shortest, bonds };
 }
 
-/** A bond read from its far end: `to` first, its image code (the CIF's site symmetry of the far atom) inverted. */
-function reversed<B extends { from?: string; to?: string; distance: number; image?: string }>(phase: StructureModel, b: B): B {
+/**
+ * A bond read from its far end: `to` first, its image code (the CIF's site symmetry of the far atom) inverted. A code
+ * that cannot be inverted leaves the bond as it is, rather than read it as the atom as listed.
+ */
+export function reversed<B extends { from?: string; to?: string; distance: number; image?: string }>(phase: StructureModel, b: B): B {
   const { image, ...rest } = b;
-  const back = image ? inverseImage(phase, image) : undefined;
+  // Any code given, the empty one included, must be read; only a bond without one is to the atom as listed.
+  const back = image !== undefined ? inverseImage(phase, image) : undefined;
+  if (image !== undefined && back === undefined) return b;
   return { ...rest, from: b.to, to: b.from, ...(back && back !== "1_555" ? { image: back } : {}) } as B;
 }
 

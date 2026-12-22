@@ -15,6 +15,7 @@
  */
 
 import type { PowderPattern } from "@/core/diffraction/types";
+import type { LeftOutRow } from "@/parsers/numberTable";
 
 export interface GsasCsvPattern {
   /** Observed pattern held by the app (xUnit "tof"). */
@@ -23,6 +24,8 @@ export interface GsasCsvPattern {
   readonly calc: number[];
   /** GSAS-II's background, aligned with `pattern.points`. */
   readonly background: number[];
+  /** Rows that gave no point: X, obs, or a calc or bkg the other rows have, empty or not a number. */
+  readonly leftOut: readonly LeftOutRow[];
 }
 
 function splitCsv(line: string): string[] {
@@ -30,7 +33,7 @@ function splitCsv(line: string): string[] {
 }
 
 export function parseGsasCsvPattern(text: string, id: string, name: string): GsasCsvPattern {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim() !== "");
+  const lines = text.split(/\r?\n/);
   // Locate the column header row (contains "obs" and "calc").
   const headerIdx = lines.findIndex((l) => /(^|,)\s*"?obs"?\s*,/i.test(l) && /calc/i.test(l));
   if (headerIdx < 0) throw new Error("not a GSAS-II CSV pattern (no obs/calc header)");
@@ -44,14 +47,29 @@ export function parseGsasCsvPattern(text: string, id: string, name: string): Gsa
   const points: { x: number; yObs: number; sigma: number }[] = [];
   const calc: number[] = [];
   const background: number[] = [];
+  const leftOut: LeftOutRow[] = [];
+  // An empty field is no number (Number("") is 0).
+  const number = (field: string | undefined): number => (field ? Number(field) : NaN);
+  // A calc or bkg column with no number in any row is as good as not there.
+  const filled = (column: number): boolean => column >= 0 && lines.slice(headerIdx + 1).some((l) => Number.isFinite(number(splitCsv(l)[column])));
+  const [hasCalc, hasBkg] = [filled(iCalc), filled(iBkg)];
+  let lastRow = lines.length - 1;
+  while (lastRow > headerIdx && !Number.isFinite(number(splitCsv(lines[lastRow]!)[iX]))) lastRow--;
   for (let i = headerIdx + 1; i < lines.length; i++) {
+    // Comments, and words below the last row, are no rows.
+    if (/^\s*("?[#!].*)?$/.test(lines[i]!) || (i > lastRow && /^\s*"?[a-zµ]/i.test(lines[i]!))) continue;
     const parts = splitCsv(lines[i]!);
-    const x = Number(parts[iX]);
-    const yObs = Number(parts[iObs]);
-    if (Number.isNaN(x) || Number.isNaN(yObs)) continue;
+    const x = number(parts[iX]);
+    const yObs = number(parts[iObs]);
+    const yCalc = hasCalc ? number(parts[iCalc]) : 0;
+    const yBkg = hasBkg ? number(parts[iBkg]) : 0;
+    if (![x, yObs, yCalc, yBkg].every(Number.isFinite) || parts.slice(headers.length).some((f) => f !== "")) {
+      leftOut.push({ line: i + 1, text: lines[i]!.trim() });
+      continue;
+    }
     points.push({ x, yObs, sigma: Math.sqrt(Math.max(yObs, 1)) });
-    calc.push(iCalc >= 0 ? Number(parts[iCalc]) || 0 : 0);
-    background.push(iBkg >= 0 ? Number(parts[iBkg]) || 0 : 0);
+    calc.push(yCalc);
+    background.push(yBkg);
   }
   if (points.length < 3) throw new Error("GSAS-II CSV had no usable data rows");
 
@@ -62,5 +80,5 @@ export function parseGsasCsvPattern(text: string, id: string, name: string): Gsa
     radiation: { kind: "neutron-tof" },
     points,
   };
-  return { pattern, calc, background };
+  return { pattern, calc, background, leftOut };
 }

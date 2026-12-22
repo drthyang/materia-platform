@@ -14,13 +14,26 @@
  * then, so a change to theirs leaves it byte for byte as it was;
  * reportMarkdownFrozen.test.ts holds it to saved goldens. Change nothing here
  * until the validation freeze is lifted; then retire it for reportMarkdown.
+ *
+ * One exception, 2026-11-28 (pull request #213): the user approved lifting
+ * the freeze for unit labels only. The Unit column of the two parameter
+ * tables printed labels that were wrong for the value beside them, or none;
+ * they are now the units the fit computes with, the same as reportMarkdown's
+ * (report.ts `parameterUnit`): the Stephens S_HKL in Å⁻⁴, the uniaxial Y⊥
+ * and Y∥ in centidegrees of 2θ, the sample displacement in degrees of 2θ,
+ * the time-of-flight zero in µs and difC, difA, difB in µs/Å, µs/Å², µs·Å,
+ * and the constant-wavelength U, V, W (centidegrees²), X, Y, size X⊥, X∥
+ * (centidegrees of 2θ) and transparency (degrees of 2θ), which had none.
+ * No wording, layout or number moved. The label of a distortion-mode
+ * amplitude ("shift (frac.)") is not part of that approval and is as it was.
  */
 
+import { centringTranslations } from "@/core/crystal/symmetry";
 import type { StructureModel } from "@/core/crystal/types";
 import type { ParameterKind, RefinementParameter } from "@/core/refinement/types";
 import { buildEsdMap, cellEsdsOf, cellVolume, formatWithEsd } from "@/core/export/cif";
 import { spaceGroupSymbol } from "@/core/crystal/spaceGroups";
-import { crystalComponentsToCartesian } from "@/core/magnetic/moment";
+import { isOverModulation, momentAlongAxes, momentMagnitude, OVER_MODULATION } from "@/core/magnetic/moment";
 import { kLabel } from "@/core/magnetic/kSearch";
 import { magneticSupercell, momentAnchorPosition } from "@/core/crystal/cellExpansion";
 import { fobsFcalcSvg, patternFigureSvg } from "@/core/export/reportFigures";
@@ -81,14 +94,31 @@ const KIND_DECIMALS: Partial<Record<ParameterKind, number>> = {
   qdamp: 4, qbroad: 4, delta1: 4, delta2: 4, sratio: 4, rcut: 3, spdiameter: 2, corrLength: 2, mpdfPsigma: 4,
 };
 
+/** The unit labels as corrected on 2026-11-28 (the header's one exception); the zero and the TOF calibration are in `parameterUnit` below. */
 const KIND_UNIT: Partial<Record<ParameterKind, string>> = {
   cellLength: "Å", cellAngle: "°",
   positionShift: "shift (frac.)", bIso: "Å²", uAniso: "Å²", ridingTorsion: "°",
   momentX: "µB", momentY: "µB", momentZ: "µB", momentMode: "µB", propagationK: "(r.l.u.)",
-  zeroShift: "° 2θ", sampleDisplacement: "µm",
+  sampleDisplacement: "° 2θ", sampleTransparency: "° 2θ",
+  profileU: "centidegrees²", profileV: "centidegrees²", profileW: "centidegrees²",
+  profileX: "centidegrees 2θ", profileY: "centidegrees 2θ", anisoSizePerp: "centidegrees 2θ", anisoSizePar: "centidegrees 2θ",
   qdamp: "Å⁻¹", qbroad: "Å⁻¹", delta1: "Å", delta2: "Å²", rcut: "Å", spdiameter: "Å", corrLength: "Å", mpdfPsigma: "Å",
-  tofCalibration: "µs", stephensStrain: "×10⁻⁶", mustrainIso: "×10⁻⁶", mustrainPar: "×10⁻⁶", mustrainPerp: "×10⁻⁶",
+  stephensStrain: "Å⁻⁴", mustrainIso: "×10⁻⁶", mustrainPar: "centidegrees 2θ", mustrainPerp: "centidegrees 2θ",
 };
+
+const TOF_CALIBRATION_UNIT: Readonly<Record<string, string>> = { difC: "µs/Å", difA: "µs/Å²", difB: "µs·Å" };
+
+/**
+ * A row's unit: this module's own copy of report.ts `parameterUnit`, as of
+ * 2026-11-28 (the comments there give the code each unit was checked
+ * against). The zero reads "µs" when the rows hold the time-of-flight
+ * calibration and "° 2θ" otherwise; difC, difA and difB each have their own.
+ */
+function parameterUnit(p: RefinementParameter, all: readonly RefinementParameter[]): string {
+  if (p.kind === "tofCalibration") return TOF_CALIBRATION_UNIT[/^tof_(difC|difA|difB)$/.exec(p.id)?.[1] ?? ""] ?? "";
+  if (p.kind === "zeroShift") return all.some((q) => q.kind === "tofCalibration") ? "µs" : "° 2θ";
+  return KIND_UNIT[p.kind] ?? "";
+}
 
 /** value(su) when the fit gave an esd; otherwise a kind-appropriate precision. */
 function formatParameterValue(p: RefinementParameter, decimals?: number): string {
@@ -480,7 +510,7 @@ function boxcarMarkdown(b: ReportBoxcar): string {
   return `${table(["r (Å)", "Rw (%)", ...b.columns], rows, ["r", "r", ...b.columns.map(() => "r" as const)])}\n\n*${boxcarNote(b)}*`;
 }
 
-function magneticMarkdown(m: ReportMagnetic, fallback: StructureModel | undefined): string {
+export function magneticMarkdown(m: ReportMagnetic, fallback: StructureModel | undefined): string {
   const structure = m.structure ?? fallback;
   if (!structure) return "";
   const supercell = magneticSupercell(m.k);
@@ -501,21 +531,23 @@ function magneticMarkdown(m: ReportMagnetic, fallback: StructureModel | undefine
       const pos = site
         ? momentAnchorPosition(structure.spaceGroup.operations, m.magnetic.operations ?? structure.spaceGroup.operations, site.position, mm.orbitIndex, mm.position)
         : mm.position ?? [0, 0, 0];
-      const cart = crystalComponentsToCartesian(structure.cell, mm.components);
+      const along = momentAlongAxes(structure.cell, mm).components;
       return [
         `${mm.siteLabel} · orbit ${mm.orbitIndex && mm.orbitIndex > 1 ? mm.orbitIndex : 1}`,
         `${fixed(pos[0]!, 4)}, ${fixed(pos[1]!, 4)}, ${fixed(pos[2]!, 4)}`,
-        `${fixed(mm.components[0]!, 3)}, ${fixed(mm.components[1]!, 3)}, ${fixed(mm.components[2]!, 3)}`,
-        fixed(Math.hypot(cart[0]!, cart[1]!, cart[2]!), 3),
+        `${fixed(along[0]!, 3)}, ${fixed(along[1]!, 3)}, ${fixed(along[2]!, 3)}`,
+        `${fixed(momentMagnitude(structure.cell, mm, m.magnetic.propagation[0], centringTranslations(structure.spaceGroup.operations)), 3)}${isOverModulation(mm, m.magnetic.propagation[0], centringTranslations(structure.spaceGroup.operations)) ? "*" : ""}`,
       ];
     }),
     ["l", "r", "r", "r"],
   );
+  const momentsNote = m.magnetic.moments.some((mm) => isOverModulation(mm, m.magnetic.propagation[0], centringTranslations(structure.spaceGroup.operations))) ? `\n\n\\* |m| ${OVER_MODULATION}, over every phase.` : "";
+
   const params = m.params.length > 0
     ? `\n\n${table(["Moment parameter", "Value (µB)", "Status"], m.params.map((p) => [p.label, formatParameterValue(p), parameterStatus(p)]), ["l", "r", "l"])}`
     : "";
   const limits = (m.limits ?? []).map((t) => `> ⚠ ${t}`).join("\n>\n");
-  return `*${m.status}*${limits ? `\n\n${limits}` : ""}\n\n${kvTable(facts)}${params}\n\n${moments}`;
+  return `*${m.status}*${limits ? `\n\n${limits}` : ""}\n\n${kvTable(facts)}${params}\n\n${moments}${momentsNote}`;
 }
 
 function parametersMarkdown(params: readonly RefinementParameter[], technique: ReportInput["technique"]): string {
@@ -526,7 +558,7 @@ function parametersMarkdown(params: readonly RefinementParameter[], technique: R
     const free = rows.filter((p) => !p.fixed && !p.expression).length;
     return `#### ${title} · ${rows.length} parameter${rows.length === 1 ? "" : "s"}, ${free} refined\n\n${table(
       ["Parameter", "Value", "Unit", "Status"],
-      rows.map((p) => shownParameter(p, technique)).map(({ parameter: p, value }) => [p.label, value, KIND_UNIT[p.kind] ?? "", parameterStatus(p)]),
+      rows.map((p) => shownParameter(p, technique)).map(({ parameter: p, value }) => [p.label, value, parameterUnit(p, params), parameterStatus(p)]),
       ["l", "r", "l", "l"],
     )}`;
   };
@@ -575,7 +607,7 @@ function summaryParametersMarkdown(params: readonly RefinementParameter[], techn
   if (rows.length === 0) return "";
   return `${table(
     ["Parameter", "Value", "Unit"],
-    rows.map((p) => shownParameter(p, technique)).map(({ parameter: p, value }) => [p.label, value, KIND_UNIT[p.kind] ?? ""]),
+    rows.map((p) => shownParameter(p, technique)).map(({ parameter: p, value }) => [p.label, value, parameterUnit(p, params)]),
     ["l", "r", "l"],
   )}\n\n*${SUMMARY_PARAMETERS_NOTE}*`;
 }
