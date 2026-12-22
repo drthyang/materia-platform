@@ -444,6 +444,16 @@ release fixes bugs.
 
 ### Fixed
 
+- **Under a magnetic model, merging equivalents leaves the satellites as measured.**
+  They were merged by the nuclear Laue class, which averaged satellites the model makes
+  unequal (in an invented P 2₁ crystal, k = (0, ½, 0), the moment fell from 3.000 to
+  2.978 µB on data without noise), and left out as nuclear absences satellites the
+  model allows, such as (0, 1.5, 0). The nuclear reflections merge as before; the page,
+  the report and the Agent say so with both counts, and R_int, R_σ and the counts are
+  those of the nuclear reflections. Refine moments, the supercell panel and the exports
+  take the satellites as measured too, with a model or without. A project saved merged
+  under a model by an earlier version shows its fit only if its R factors are those of
+  the reflections fitted now. Without a model, and with merging off, the fit is as before.
 - **A merged single-crystal project reopens by what its fit was of.** A fit made now
   stays after a row was tied and released: its R and wR are compared with those it
   stored, not the number of parameters counted. A project merged by an earlier version

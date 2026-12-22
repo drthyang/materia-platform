@@ -5,7 +5,9 @@
  * absences are not the satellites'. The known answer: the moment the data were
  * made with, recovered from merged data as from unmerged. Invented crystal.
  */
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { parseProject } from "@/core/project/io";
 import type { StructureModel } from "@/core/crystal/types";
 import type { SingleCrystalDataset, SingleCrystalReflection } from "@/core/diffraction/types";
 import type { SingleCrystalWorkspace } from "@/core/project/types";
@@ -120,3 +122,26 @@ describe("merged under a magnetic model", () => {
     expect(note).toMatch(/kept as measured now; a version before 2026-12-22 merged them by the nuclear Laue class/);
   }, T);
 });
+
+describe("projects saved by main (045d8d33) with the magnetic model on, this file's crystal and data", () => {
+  const file = (name: string) => parseProject(readFileSync(`src/app/fixtures/satellitesUnmerged/${name}.materia.json`, "utf8"));
+
+  it("merged: main merged the satellites by the nuclear Laue class; its fit is not shown, the values are as saved", () => {
+    const f = file("merged-with-model");
+    const ws = f.workspace as SingleCrystalWorkspace;
+    expect([ws.merged, ws.magnetic !== undefined && ws.magnetic !== null, ws.refinement.lastResult !== undefined]).toEqual([true, true, true]);
+    const { workspace, note } = reopenedWorkspace(f.structures, ws);
+    expect((workspace as SingleCrystalWorkspace).refinement.lastResult).toBeUndefined();
+    expect((workspace as SingleCrystalWorkspace).refinement.parameters.map((p) => p.value)).toEqual(ws.refinement.parameters.map((p) => p.value));
+    expect(note).toMatch(/Merged under the magnetic model, the 180 satellites are kept as measured now/);
+  });
+
+  it("unmerged: the fit is of the same reflections, and is shown", () => {
+    const f = file("unmerged-with-model");
+    const ws = f.workspace as SingleCrystalWorkspace;
+    const { workspace, note } = reopenedWorkspace(f.structures, ws);
+    expect((workspace as SingleCrystalWorkspace).refinement.lastResult).toBeDefined();
+    expect(note).toBeNull();
+  });
+});
+
