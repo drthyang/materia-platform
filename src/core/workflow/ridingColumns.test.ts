@@ -282,6 +282,7 @@ describe("pull request 300, fix round 2", () => {
 
 describe("pull request 300, re-checks of round 2", () => {
   const shared = ridingRules(base, { sharedU: [["methyl"]] }).rules;
+  const rowsOf = (ws: Workspace) => (ws as unknown as { refinement: { parameters: RefinementParameter[]; bindings: ParameterBinding[] } }).refinement;
   it("3: two phases' shared rows are each the phase's own (p0_, p1_), with their own values", () => {
     const a = { ...base, id: "a", riding: shared };
     const b = { ...base, id: "b", riding: shared };

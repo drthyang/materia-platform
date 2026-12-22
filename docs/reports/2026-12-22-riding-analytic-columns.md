@@ -78,12 +78,29 @@ five. `app/reopenRidingRows.ts`:
 
 | Item | Now |
 |---|---|
-| 1 | A tie on a row that goes follows what the hydrogen now takes: its parent's B row times uFactor ("= B_H3A" reads "= 1.2*B_C3"), or its group's shared row; where that cannot be a tie (a position), the row is held at the value its tie gave it. Said in the note |
+| 1 | (Superseded by the re-checks below: the value is kept.) A tie on a row that goes followed what the hydrogen now takes |
 | 2 | The coordinator's decision: an old shared-U group's separate rows become the group's one row, at their value where they agree (2.75 stays 2.75, where the PDF page gave the structure's 6.47) and else at their mean, said, with the saved fit and its esds cleared |
 | 3 | The PDF page's Irreps make no mode of riding hydrogens alone and no binding on them; reopened, nothing is said |
 | 4 | The note says what was removed: "N rows on riding hydrogens' own B, U or position (…) are not kept …"; a row bound to a parent and a rider: "<row> no longer moves the riding hydrogen H1A, which follows its parent." |
 | 5 | The CHANGELOG and this report say what users see: no rider rows on the powder and PDF pages, the shared-B row, the reopen note |
 | 6 | An anisotropic member of a shared group rides on its parent, and the row's label says so: "H1B…H1C shared B (2 H; H1A, anisotropic, rides on C1)" |
+
+## Re-checks of round 2 (2026-12-22)
+
+Both reviewers: blocker; all in the reopen path. Reproduced first: the four tests ("fix round 2"
+1 and 2, 5; "re-checks of round 2" 3 and 4) fail at `08897359`.
+
+- **The value is kept** (the coordinator's decision): a row tied to a dropped rider row is held at
+  its saved evaluated value, its tie removed, and said: "B_C2 B was tied to H3A's B; held at
+  3.94784 (H3A now follows C3)." The calculated pattern and the fit stay as saved. The tie is
+  rewritten (to the parent's B × uFactor, or the shared row) only where that gives the same
+  value, never to the row itself ("= B_H3A" on B_C3 is held, not "= 1.2*B_C3"), and in plain
+  decimals ("= 1.2*B_C3+0.0000001").
+- **Per phase**: two phases' shared rows are `p0_B_shared_1` and `p1_B_shared_1` (as every
+  per-phase row), each at its own value (2.75 and 4.25).
+- **Irreps**: `reopenOwnModeBasis` leaves the riding hydrogens' modes out of its comparison, as
+  the page's spec does: a project this version saves reopens unchanged (no note, its ties and free
+  rows kept); one saved by `main` gets the one note of the rows not kept.
 
 ## What changes for users
 
