@@ -17,26 +17,34 @@
  *    separator ("10,02", "0,125"). Where only spaces separate the columns every
  *    number needs its comma too (an h k l list's indices do not): with `;` or a
  *    tab, whole counts may stand beside them (`10,02;1234;35`).
- *  - **Anything else is refused**, with the line: a file is not read by a guess.
+ *  - **Commas and decimal points**, the columns separated by `;` or tabs: the
+ *    point is the decimal mark, so a comma that groups three digits
+ *    ("1,234.0") is a thousands separator.
+ *  - **Anything else with a comma is refused**, with the line: a file is not
+ *    read by a guess.
+ *
+ * A remark after the numbers ("10.10 1269 37 peak, strong") is taken away first.
  *
  * A field is a number or it is not there: an empty field is never skipped
- * over, so the columns after it keep their places. In a table separated by
- * spaces an empty field cannot be seen, but the row is short: a row whose
- * number of columns is not the table's is left out. Where that is more than
- * one row in ten the columns are not clear, and the file is refused (a space
- * or a comma as thousands separator does it).
+ * over, at the start of a line or between two tabs either, so the columns after
+ * it keep their places. In a table separated by spaces an empty field cannot be
+ * seen, but the row is short: a row whose number of columns is not the table's
+ * is left out. Where that is more than one row in ten the columns are not
+ * clear, and the file is refused.
  *
  * What no reader can tell is left: one character with two jobs in a table where
  * no number shows it. `9,50,535,231,25` is five whole numbers, or 9.50,
- * 535.231 and 25; `9.50 21 812.225` three numbers, or 9.50 and 21 812.225. It
- * shows, and is refused, as soon as a second piece starts with a zero
- * ("10,02"), the first column stands still, or the rows differ in length.
+ * 535.231 and 25. It shows, and is refused, as soon as a second piece starts
+ * with a zero ("10,02"), the first column stands still, two columns of whole
+ * numbers could be one ("1,234"), or the rows differ in length. A space inside
+ * a number ("9.50 21 812.225") is not looked for: a file without a comma is
+ * read as its spaces and tabs separate it.
  *
  * What a row without a needed value means is the caller's: every row is given
  * back, and `leftOutText` says which were left out.
  */
 
-/** A row of the table: a line that starts with a number, or any other line below the first of them. */
+/** A row of the table: a line that starts with a number, or any other line between the first and the last of them. */
 export interface TableRow {
   /** Line number in the file, from 1. */
   readonly line: number;
@@ -67,6 +75,8 @@ export interface NumberTableOptions {
 const ODD_ROWS = 0.1;
 
 const NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+/** "1,234.0": commas that group three digits. */
+const GROUPED = /^[+-]?[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/;
 const COMMA_NUMBER = /^[+-]?(\d+,?\d*|,\d+)([eE][+-]?\d+)?$/;
 /** "1,234": a number a thousands separator could have written. */
 const THOUSANDS = /^[+-]?[1-9]\d{0,2}(,\d{3})+$/;
@@ -75,16 +85,20 @@ const STARTS_AS_DATA = /^([+-]?[.,;\s]*\d|[+-]?(nan|inf(inity)?)(?=[\s,;]|$))/i;
 
 const short = (text: string): string => (text.length > 40 ? `${text.slice(0, 39)}…` : text);
 
-/** Whether a line belongs to the table: it starts with a number, not with a word such as "2theta". */
-function isData(line: string): boolean {
+/** Whether a line belongs to a table: it starts with a number or an empty first field, not with a word such as "2theta". */
+export function isTableRow(line: string): boolean {
   if (!STARTS_AS_DATA.test(line)) return false;
   const lead = line.match(/^[^\s;,]*/)![0];
   return !/[a-z]/i.test(lead) || /^[+-]?(nan|inf(inity)?|[\d.]+[ed][+-]?\d+)$/i.test(lead);
 }
 
-function numberOf(field: string, decimalComma: boolean): number | undefined {
-  if (decimalComma ? !COMMA_NUMBER.test(field) : !NUMBER.test(field)) return undefined;
-  const v = Number(decimalComma ? field.replace(",", ".") : field);
+/** What a comma inside a field is. */
+type CommaInside = "none" | "decimal" | "thousands";
+
+function numberOf(field: string, comma: CommaInside): number | undefined {
+  const plain = comma === "decimal" ? (COMMA_NUMBER.test(field) ? field.replace(",", ".") : "") : comma === "thousands" && GROUPED.test(field) ? field.replaceAll(",", "") : field;
+  if (!NUMBER.test(plain)) return undefined;
+  const v = Number(plain);
   return Number.isFinite(v) ? v : undefined;
 }
 
@@ -101,10 +115,15 @@ function mode(values: readonly number[]): number {
   return best;
 }
 
-/** The fields up to the first word after two of them, a remark at the end of a row. A field with a digit in it is a damaged number, not a word. */
-function beforeWords(fields: readonly string[]): string[] {
-  const at = fields.findIndex((f, i) => i >= 2 && /^[a-zµ(][^\d]*$/i.test(f) && !/^(nan|inf(inity)?)$/i.test(f));
-  return at < 0 ? [...fields] : fields.slice(0, at);
+/** The line without a remark after its numbers: from the first word that follows two numbers or more. A field with a digit in it is a damaged number, not a word. */
+function withoutRemark(line: string): string {
+  for (const m of line.matchAll(/\s([a-zµ(][^\d\s,;]*)(?=[\s,;]|$)/gi)) {
+    if (/^(nan|inf(inity)?)$/i.test(m[1]!)) continue;
+    const before = line.slice(0, m.index);
+    if ((before.match(/\d[^\s,;]*/g) ?? []).length >= 2) return before;
+    return line;
+  }
+  return line;
 }
 
 interface Line { readonly line: number; readonly raw: string; readonly text: string }
@@ -113,31 +132,12 @@ const refuse = (l: Line, why: string): never => { throw new Error(`Line ${l.line
 
 const COMMA_RULE = "Decimal commas are read where semicolons or tabs separate the columns, or spaces if every number has a comma. Save the file so, or with decimal points, and load it again.";
 
-/**
- * Tab-separated rows. Two tabs in a row are an empty field, except where they
- * line up the columns: in every row, or in rows that have the table's columns
- * without them.
- */
-function tabFields(lines: readonly Line[]): string[][] {
-  const rows = lines.map((l) => l.raw.split("\t").map((f) => f.trim()));
-  const width = longest(rows);
-  const used = Array.from({ length: width }, (_, c) => rows.some((r) => (r[c] ?? "") !== ""));
-  if (used.includes(false)) return rows.map((r) => r.filter((_, c) => used[c]));
-  const full = mode(rows.filter((r) => !r.includes("")).map((r) => r.length));
-  return rows.map((r) => {
-    const kept = r.filter((f) => f !== "");
-    return r.length !== full && kept.length === full ? kept : r;
-  });
-}
-
-/** Rows of a separator that marks every field: columns empty in every row at either end (a separator that closes each line) are not columns. */
-function markedFields(lines: readonly Line[], separator: "," | ";"): string[][] {
-  const rows = lines.map((l) => l.text.split(separator).map((f) => f.trim()));
-  let last = longest(rows);
-  while (last > 1 && rows.every((r) => (r[last - 1] ?? "") === "")) last--;
-  let first = 0;
-  while (first < last - 1 && rows.every((r) => (r[first] ?? "") === "")) first++;
-  return rows.map((r) => r.slice(first, last));
+/** Rows of a separator that marks every field. A separator that closes every line makes no column; an empty field anywhere else keeps its place. */
+function markedFields(rows: readonly string[][]): string[][] {
+  const fields = rows.map((r) => r.map((f) => f.trim()));
+  let last = longest(fields);
+  while (last > 1 && fields.every((r) => (r[last - 1] ?? "") === "")) last--;
+  return fields.map((r) => r.slice(0, last));
 }
 
 /** Refuse a table whose numbers carry commas that need not be decimal commas. `everyNumber`: each number needs one, but for the first `whole` columns. */
@@ -154,19 +154,32 @@ function checkDecimalCommas(lines: readonly Line[], fields: readonly (readonly s
   if (!sure) refuse(lines.find((l) => l.text.includes(","))!, `every comma has three digits after it, so it can be a thousands separator as well as a decimal comma. ${COMMA_RULE}`);
 }
 
-/** Refuse columns that look like the pieces of one number, cut at its decimal comma or its thousands separator. */
-function checkPieces(lines: readonly Line[], fields: readonly (readonly string[])[], separator: string, whole: number): void {
+/** Refuse columns between commas that look like the pieces of one number, cut at its decimal comma or its thousands separator. */
+function checkPieces(lines: readonly Line[], fields: readonly (readonly string[])[], bare: boolean, whole: number): void {
+  const why = `and commas separate the columns too. ${COMMA_RULE}`;
   // "10,02" and "4,000.00", cut in two, leave a second piece that starts with a zero, as no number of its own is written.
   fields.forEach((row, i) => row.forEach((f, c) => {
-    if (c <= whole || !/^\d[\d.]*$/.test(row[c - 1]!)) return;
-    if ((separator === "," && /^0\d+$/.test(f)) || (/^0\d\d(\.\d*)?$/.test(f) && /^[1-9]\d{0,2}$/.test(row[c - 1]!))) {
-      refuse(lines[i]!, `“${row[c - 1]}${separator}${f}” looks like one number with a decimal comma or a thousands separator, and the same character separates the columns. ${COMMA_RULE}`);
+    if (c <= whole || !/^[+-]?\d[\d.]*$/.test(row[c - 1]!)) return;
+    if (/^0\d+$/.test(f) || (/^0\d\d\.\d*$/.test(f) && /^[+-]?[1-9]\d{0,2}$/.test(row[c - 1]!))) {
+      refuse(lines[i]!, `“${row[c - 1]},${f}” looks like one number with a decimal comma or a thousands separator, ${why}`);
     }
   }));
   if (whole > 0) return; // h repeats from row to row
+  // Two whole numbers with nothing but a comma between them, the second always as long: 1,234 2,345 3,456 is one column as well as two.
+  if (bare && fields.every((r) => r.length === 2 && /^[+-]?\d+$/.test(r[0]!) && /^\d+$/.test(r[1]!) && r[1]!.length === fields[0]![1]!.length)) {
+    refuse(lines[0]!, `“${fields[0]!.join(",")}” can be one number with a decimal comma or two columns, and no line of the file shows which. Separate the columns with semicolons, tabs or spaces, and load it again.`);
+  }
   // The rest of the cut numbers: 10,2 10,4 10,6 … leaves a first column that stands still.
   const stands = fields.filter((r, i) => i > 0 && r[0] !== "" && r[0] === fields[i - 1]![0]).length;
-  if (fields.length > 2 && stands > (fields.length - 1) / 2) refuse(lines[1]!, `the first column repeats “${fields[1]![0]}” from line to line, so it looks like the first part of a number with a decimal comma or a thousands separator. ${COMMA_RULE}`);
+  if (fields.length > 2 && stands > (fields.length - 1) / 2) refuse(lines[1]!, `the first column repeats “${fields[1]![0]}” from line to line, so it looks like the first part of a number with a decimal comma or a thousands separator, ${why}`);
+}
+
+/** Commas beside decimal points, the columns separated by `;` or tabs: the points are the decimal marks, and the commas may only group three digits. */
+function checkThousands(lines: readonly Line[], fields: readonly (readonly string[])[]): void {
+  fields.forEach((row, i) => {
+    const f = row.find((v) => v.includes(",") && /\d/.test(v) && !GROUPED.test(v));
+    if (f !== undefined) refuse(lines[i]!, `the file has decimal points, and the comma in “${f}” is not a thousands separator either. ${COMMA_RULE}`);
+  });
 }
 
 /**
@@ -179,59 +192,65 @@ export function readNumberTable(source: readonly { readonly line: number; readon
   const lines: Line[] = [];
   const strays: Line[] = [];
   for (const { line, text } of source) {
-    const raw = text.replace(/[#!].*$/, "");
+    const raw = withoutRemark(text.replace(/[#!].*$/, ""));
     const trimmed = raw.trim();
-    if (isData(trimmed)) lines.push({ line, raw, text: trimmed });
+    if (isTableRow(trimmed)) lines.push({ line, raw, text: trimmed });
     else if (trimmed !== "" && lines.length > 0) strays.push({ line, raw, text: trimmed });
   }
   if (lines.length === 0) return { columns: 0, rows: [] };
+  // Words below the last row are a footer ("END", "Total counts 12345"), as those above the first are a header.
+  const lastRow = lines[lines.length - 1]!.line;
+  const between = strays.filter((s) => s.line < lastRow || !/^[a-zµ]+(?=[^\w]|$)/i.test(s.text));
 
-  const semicolons = lines.some((l) => l.text.includes(";"));
   const commas = lines.some((l) => l.text.includes(","));
   let fields: string[][];
-  let decimalComma = false;
-  let separator = " ";
-  if (semicolons) {
-    fields = markedFields(lines, ";");
-    separator = ";";
-    decimalComma = commas;
-  } else {
-    // Commas separate the columns where nothing is left between the numbers once the space beside each comma is taken away.
-    const joined = lines.map((l) => ({ ...l, text: l.text.replace(/\s*,\s*/g, ",") }));
-    const spaced = joined.filter((l) => /\s/.test(l.text));
-    const several = joined.filter((l) => /[\s,]/.test(l.text));
-    if (commas && spaced.length === 0) {
-      const inside = lines.find((l) => /\d,\d/.test(l.text));
-      if (inside && lines.some((l) => /\d, +[\d+.-]/.test(l.text))) refuse(inside, `some of the file's commas have a space after them and some have none, so a comma can stand inside a number. ${COMMA_RULE}`);
-      fields = markedFields(joined, ",");
-      separator = ",";
+  let comma: CommaInside = "none";
+  const inside = (everyNumber: boolean): void => {
+    if (!commas) return;
+    if (!everyNumber && fields.some((r) => r.some((f) => f.includes(".") && /\d/.test(f)))) {
+      checkThousands(lines, fields);
+      comma = "thousands";
     } else {
-      if (commas) {
-        const other = several.find((l) => !/\s/.test(l.text));
-        if (other) refuse(other, `commas alone separate its numbers, and spaces separate those of line ${spaced[0]!.line}. ${COMMA_RULE}`);
-        const both = lines.find((l) => /\s,|,\s/.test(l.text));
-        if (both) refuse(both, `commas and spaces both stand between its numbers, so a comma or a space can also stand inside one. ${COMMA_RULE}`);
-      }
-      const tabbed = lines.every((l) => l.raw.includes("\t")) && lines.every((l) => l.raw.split("\t").every((f) => !/\S\s+\S/.test(f)));
-      fields = tabbed ? tabFields(lines) : lines.map((l) => beforeWords(l.text.split(/\s+/)));
-      if (tabbed) separator = "\t";
-      decimalComma = commas;
+      checkDecimalCommas(lines, fields, everyNumber, whole);
+      comma = "decimal";
     }
+  };
+  // Commas separate the columns where nothing is left between the numbers once the space beside each comma is taken away.
+  const joined = lines.map((l) => l.text.replace(/\s*,\s*/g, ","));
+  if (lines.some((l) => l.text.includes(";"))) {
+    fields = markedFields(lines.map((l) => l.text.split(";")));
+    inside(false);
+  } else if (commas && !joined.some((l) => /\s/.test(l))) {
+    const bare = lines.find((l) => /\d,\d/.test(l.text));
+    const spaced = (l: Line): boolean => /\d, +[\d+.-]/.test(l.text);
+    // In one line, ", " separates and "," stands inside a number. From line to line, a decimal point in the file says that no comma is a decimal comma.
+    const both = lines.find((l) => /\d,\d/.test(l.text) && spaced(l)) ?? (lines.some((l) => /\d\.|\.\d/.test(l.text)) || !lines.some(spaced) ? undefined : bare);
+    if (both) refuse(both, `some of the file's commas have a space after them and some have none, so a comma can stand inside a number. ${COMMA_RULE}`);
+    fields = markedFields(joined.map((l) => l.split(",")));
+    checkPieces(lines, fields, bare !== undefined, whole);
+  } else {
+    if (commas) {
+      const at = joined.findIndex((l) => l.includes(",") && !/\s/.test(l));
+      if (at >= 0) refuse(lines[at]!, `commas alone separate its numbers, and spaces separate those of line ${lines[joined.findIndex((l) => /\s/.test(l))]!.line}. ${COMMA_RULE}`);
+      const mixed = lines.find((l) => /\s,|,\s/.test(l.text));
+      if (mixed) refuse(mixed, `commas and spaces both stand between its numbers, so a comma or a space can also stand inside one. ${COMMA_RULE}`);
+    }
+    const tabbed = lines.every((l) => l.raw.includes("\t")) && lines.every((l) => l.raw.split("\t").every((f) => !/\S\s+\S/.test(f)));
+    fields = tabbed ? markedFields(lines.map((l) => l.raw.split("\t"))) : lines.map((l) => l.text.split(/\s+/));
+    inside(!tabbed);
   }
-  if (decimalComma) checkDecimalCommas(lines, fields, separator === " ", whole);
-  else checkPieces(lines, fields, separator, whole);
 
   const columns = mode(fields.map((f) => f.length));
   const odd = fields.flatMap((f, i) => (f.length !== columns ? [i] : []));
   if (odd.length > 1 && odd.length > ODD_ROWS * fields.length) {
     const i = odd[0]!;
-    refuse(lines[i]!, `it has ${fields[i]!.length} column${fields[i]!.length === 1 ? "" : "s"} where most lines have ${columns}, and ${odd.length} of the ${fields.length} lines differ from them, so it is not clear which number belongs to which column. Leave no field empty, use no thousands separator, and load the file again.`);
+    refuse(lines[i]!, `it has ${fields[i]!.length} column${fields[i]!.length === 1 ? "" : "s"} where most lines have ${columns}, and ${odd.length} of the ${fields.length} lines differ from them, so it is not clear which number belongs to which column. Leave no field empty, use no thousands separator between commas or spaces, and load the file again.`);
   }
   return {
     columns,
     rows: [
-      ...fields.map((f, i) => ({ line: lines[i]!.line, text: lines[i]!.text, values: f.map((v) => numberOf(v, decimalComma)), fits: f.length === columns })),
-      ...strays.map((s) => ({ line: s.line, text: s.text, values: [], fits: false })),
+      ...fields.map((f, i) => ({ line: lines[i]!.line, text: lines[i]!.text, values: f.map((v) => numberOf(v, comma)), fits: f.length === columns })),
+      ...between.map((s) => ({ line: s.line, text: s.text, values: [], fits: false })),
     ].sort((a, b) => a.line - b.line),
   };
 }

@@ -27,7 +27,7 @@
  */
 
 import type { PdfPattern, PdfPoint, PdfScatteringType, ReciprocalSpaceData } from "@/core/diffraction/types";
-import { numberedLines, readNumberTable, type LeftOutRow } from "@/parsers/numberTable";
+import { isTableRow, numberedLines, readNumberTable, type LeftOutRow } from "@/parsers/numberTable";
 import { defaultTransformGrid, transformReciprocal } from "@/core/totalscattering/fourier";
 
 export interface ParsePdfOptions {
@@ -225,10 +225,10 @@ function patternOf(text: string, opts: ParsePdfOptions, leftOut: LeftOutRow[]): 
       headerParts.push(line);
       continue;
     }
-    const firstTok = line.split(/[\s,]+/)[0] ?? "";
-    const startsNumeric = /^[+-]?\.?\d/.test(firstTok);
-    if (i < dataStart || !startsNumeric || line.startsWith("#") || line.startsWith("!")) {
+    if (i < dataStart || !isTableRow(line)) {
       headerParts.push(line);
+      // Below the first row the table says whether a line that starts with no number is a lost row or a footer.
+      if (dataLines.length > 0) dataLines.push({ line: i + 1, text: raw });
       continue;
     }
     dataLines.push({ line: i + 1, text: raw });

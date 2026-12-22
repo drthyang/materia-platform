@@ -24,7 +24,7 @@ export interface GsasCsvPattern {
   readonly calc: number[];
   /** GSAS-II's background, aligned with `pattern.points`. */
   readonly background: number[];
-  /** Rows that gave no point: X or obs empty or not a number. */
+  /** Rows that gave no point: X, obs, or a calc or bkg the other rows have, empty or not a number. */
   readonly leftOut: readonly LeftOutRow[];
 }
 
@@ -48,19 +48,25 @@ export function parseGsasCsvPattern(text: string, id: string, name: string): Gsa
   const calc: number[] = [];
   const background: number[] = [];
   const leftOut: LeftOutRow[] = [];
+  // An empty field is no number (Number("") is 0).
+  const number = (field: string | undefined): number => (field ? Number(field) : NaN);
+  // A calc or bkg column with no number in any row is as good as not there.
+  const filled = (column: number): boolean => column >= 0 && lines.slice(headerIdx + 1).some((l) => Number.isFinite(number(splitCsv(l)[column])));
+  const [hasCalc, hasBkg] = [filled(iCalc), filled(iBkg)];
   for (let i = headerIdx + 1; i < lines.length; i++) {
     if (lines[i]!.trim() === "") continue;
     const parts = splitCsv(lines[i]!);
-    // An empty field is no number (Number("") is 0).
-    const x = parts[iX] ? Number(parts[iX]) : NaN;
-    const yObs = parts[iObs] ? Number(parts[iObs]) : NaN;
-    if (!Number.isFinite(x) || !Number.isFinite(yObs) || parts.slice(headers.length).some((f) => f !== "")) {
+    const x = number(parts[iX]);
+    const yObs = number(parts[iObs]);
+    const yCalc = hasCalc ? number(parts[iCalc]) : 0;
+    const yBkg = hasBkg ? number(parts[iBkg]) : 0;
+    if (![x, yObs, yCalc, yBkg].every(Number.isFinite) || parts.slice(headers.length).some((f) => f !== "")) {
       leftOut.push({ line: i + 1, text: lines[i]!.trim() });
       continue;
     }
     points.push({ x, yObs, sigma: Math.sqrt(Math.max(yObs, 1)) });
-    calc.push(iCalc >= 0 ? Number(parts[iCalc]) || 0 : 0);
-    background.push(iBkg >= 0 ? Number(parts[iBkg]) || 0 : 0);
+    calc.push(yCalc);
+    background.push(yBkg);
   }
   if (points.length < 3) throw new Error("GSAS-II CSV had no usable data rows");
 

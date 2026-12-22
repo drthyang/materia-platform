@@ -35,10 +35,13 @@ whole table before it reads a line:
   needs its comma too (the indices of an h k l list do not). Whole counts beside a decimal
   comma, `10,02;1234;35`, are read with semicolons and tabs: the owner's decision of
   2026-12-22.
+- **Thousands separator**: commas that group three digits, in a file with decimal points
+  whose columns are separated by semicolons or tabs.
 - **Refused, naming the line**: everything else with commas; a file where more than one
-  row in ten has another number of columns; numbers cut in two (a piece that starts with
-  a zero after another number, or a first column that stands still).
-- **An empty field keeps its place.** Two tabs that only line up the columns are none.
+  row in ten has another number of columns; between commas, numbers cut in two (a piece
+  that starts with a zero after another number, a first column that stands still, or two
+  columns of whole numbers that can be one, `1,234`).
+- **An empty field keeps its place**, at the start of a line and between two tabs too.
 
 | Reader | Same error before | Now |
 | --- | --- | --- |
@@ -60,23 +63,41 @@ been seen. MCP: `summary.rowsLeftOut` (`count`, and the first ten `lines`) from
 `parse_powder_data` with fewer than three points is an error now, as on the page; it gave
 an empty pattern.
 
+## Review, round 1
+
+Each case was reproduced on the first version before it was changed (⇥ is a tab).
+
+| Case | First version | Now |
+| --- | --- | --- |
+| `,10.02,35` in every row | x = 10.02, y = 35 | left out, counted |
+| `10.02⇥⇥35` in every row | y = 35 | left out, counted |
+| h k l list: `0;0;0;0,000;0,50`, then more rows | the list ended there, unsaid | read on |
+| `10⇥001⇥2`; `10 100 2`, `10 110 3`, … | refused | read, as on main |
+| `10.02, 1234, 35` above `10.04,1300,36` | refused | read |
+| `10.02⇥1,234.0⇥35` | refused | 1234 |
+| `10.10 1269 37 peak, strong` | refused | read |
+| PDF and PDFgui rows with an empty r | not counted | counted |
+| `END`, `Total counts 12345` below the data | counted as lost rows | a footer |
+| `1,234`, `2,345`, `3,456` | two columns | refused |
+| GSAS-II CSV with an empty calc | calculated as 0 | left out, counted |
+
 ## Evidence
 
-- `parsers/numberTable.test.ts`: 51 tests. The first 41 were run against main's readers:
-  31 fail, on the values in the table above; the other 10 are files main read right.
+- `parsers/numberTable.test.ts`: 64 tests. The first 41 were run against main's readers:
+  31 fail, on the values in the first table; the other 10 are files main read right.
 - **Never another number.** One of the tests writes 40 random tables in every mix of six
   separators, two decimal marks and five thousands marks, and asks for the numbers
-  written or an error. A longer run (2500 tables) found nothing but the case below.
-- The bundled patterns read as a plain split at spaces reads them, number for number.
-- In the app (dev server, Chromium): a file with decimal commas and two empty fields, and
-  a file that is refused, which left the page as it was.
+  written or an error, except where one character has two jobs. A run of 2500 tables
+  found nothing else.
+- **Files without a comma read as on main**: 6000 random files (spaces, tabs, leading
+  zeros, exponents, headers, remarks, a first column that repeats) gave main's points to
+  the last bit. Run once, not in the suite; none had uneven columns or empty fields. The
+  bundled patterns are in the suite.
+- In the app (dev server, Chromium), on the first version: a file with decimal commas and
+  two empty fields, and a file that is refused, which left the page as it was.
 
-## What no reader can tell
-
-One character with two jobs, in a table where no number shows it: `9,50,535,231,25` is
-five whole numbers, or 9.50, 535.231 and 25; `9.50 21 812.225` is three numbers, or 9.50
-and 21 812.225. Such a table is refused as soon as one number shows it, and is read
-wrong otherwise (docs/LIMITATIONS.md).
+What no reader can tell is in docs/LIMITATIONS.md: one character with two jobs, in a table
+where no number shows it.
 
 ## What changes for users
 
@@ -86,7 +107,11 @@ wrong otherwise (docs/LIMITATIONS.md).
 - Files that loaded and are refused now: those with commas that can be read two ways;
   commas and spaces mixed between the numbers, even where the numbers came out right
   (`10.02, 1234 35`); more than one row in ten with another number of columns.
-- Rows that gave a point and do not now: a row without σ in a file whose other rows have
+- So are two columns of whole numbers with a bare comma between them where the second is
+  always as long (`1000,5`, `1010,6`): a space after the comma, or another separator, says
+  that there are two.
+- Rows that gave a point and do not now: a row with two tabs that only line up the
+  columns (`10.02⇥⇥1234`), or that starts with a tab or a comma; a row without σ in a file whose other rows have
   one (it was weighed √y); a row with more or fewer columns than the table. A first line
   of numbers that is no data (`5 0.02 120`) was a point and is left out now.
 - Switching the unit of a stored file that is refused now leaves the page as it is and

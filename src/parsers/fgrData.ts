@@ -22,7 +22,7 @@
  */
 
 import type { PdfPattern, PdfPoint, PdfScatteringType } from "@/core/diffraction/types";
-import { readNumberTable, type LeftOutRow } from "@/parsers/numberTable";
+import { isTableRow, readNumberTable, type LeftOutRow } from "@/parsers/numberTable";
 
 /** A parsed PDFgui fit export: refined-fit metadata plus the three curves. */
 export interface FgrFit {
@@ -80,9 +80,9 @@ export function parseFgr(text: string): FgrFit {
       labelLine = line;
       continue;
     }
-    const startsNumeric = /^[+-]?\.?\d/.test(line.split(/\s+/)[0] ?? "");
-    if (!startsNumeric || line.startsWith("#")) {
+    if (!isTableRow(line)) {
       headerParts.push(line);
+      if (dataLines.length > 0) dataLines.push({ line: i + 1, text: raw });
       continue;
     }
     dataLines.push({ line: i + 1, text: raw });

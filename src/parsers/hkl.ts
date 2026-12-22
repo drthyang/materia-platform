@@ -31,9 +31,15 @@ export interface HklParse {
   readonly leftOut: readonly LeftOutRow[];
 }
 
-/** SHELX's end of data: h, k, l and the intensity zero, and no σ above 0. Nothing after it is data. */
+/**
+ * SHELX's end of data: h, k, l and the intensity zero, and no σ above 0.
+ * Nothing after it is data. The fields are the line's own: between semicolons,
+ * else between commas where nothing else separates them, else between spaces,
+ * where a comma is a decimal comma ("0 0 0 0,0 0,3" has a σ of 0.3).
+ */
 function endsData(line: string): boolean {
-  const v = line.trim().split(/[\s,;]+/).filter((t) => t !== "").map(Number);
+  const joined = line.trim().replace(/\s*,\s*/g, ",");
+  const v = joined.split(joined.includes(";") ? /\s*;\s*/ : /\s/.test(joined) ? /\s+/ : ",").map((t) => (t === "" ? NaN : Number(t.replace(",", "."))));
   return v.length >= 4 && v.slice(0, 4).every((t) => t === 0) && !(v[4]! > 0);
 }
 

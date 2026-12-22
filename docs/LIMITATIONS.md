@@ -808,17 +808,26 @@ Conventions are pinned in
   read only where the file shows it without doubt: semicolons or tabs between
   the columns, or spaces if every number has a comma (the indices of an h k l
   list need none). So `10,02;1234;35` is read and `10,02 1234 35` is refused, as
-  is every file that can be read two ways; the message names the line. No
-  thousands separator is read.
+  is every file that can be read two ways; the message names the line. So is
+  `1,234` in every row, two columns of whole numbers or one of decimal commas.
+  A comma that groups three digits (`1,234.0`) is read as a thousands separator
+  only in a file with decimal points whose columns are separated by semicolons
+  or tabs.
 - A row with a field empty, missing or not a number is left out, and the page
   and MCP say how many and in which lines. So is a row without σ in a file
   whose other rows give one, and a row with another number of columns than the
-  table; more than one such row in ten and the file is refused.
+  table; more than one such row in ten and the file is refused. An empty field
+  is one between two separators, at the start of a line too: two tabs that only
+  line up the columns make a row that is left out. Lines of words below the last
+  row are a footer.
+- In a time-of-flight file one short row costs two points, its own and the one
+  before it: the first column is a bin's edge, and without it the bin before has
+  no upper edge. A row that lacks only its intensity costs one.
 - What no reader can tell: `9,50,535,231,25` in every row is five whole
-  numbers, or 9.50, 535.231 and 25; `9.50 21 812.225` three numbers, or 9.50
-  and 21 812.225. Such a file is refused as soon as one of its numbers shows it
-  ("10,02"), and otherwise read as more columns than it has. Check the first
-  points of a file written with one character for two jobs.
+  numbers, or 9.50, 535.231 and 25. Such a file is refused as soon as one of its
+  numbers shows it ("10,02"), and otherwise read as more columns than it has. A
+  space as thousands separator (`9.50 21 812.225`) separates columns, as any
+  space does. Check the first points of such a file.
 - Instrument files: GSAS-II `.instprm`, classic GSAS `.prm`, and FullProf `.irf`
   (including the `INSTRM=6` variant). Every value must be a plain, finite number:
   a Fortran D exponent (`1D+0`) or a unit after the number is refused, and named.
