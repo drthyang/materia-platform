@@ -17,17 +17,17 @@
  *     within `RAW_COUNTS_TOLERANCE`, or every error is √y rounded to the
  *     decimals the file writes, one or more (whole numbers show too little: 1
  *     for a value of 2 is as well an error of its own). Without errors, a file
- *     of whole numbers. No negative value may stand in either but as a block,
- *     `MASK_REPEATS` in a row: counts are not negative. In any other file
+ *     of whole numbers. No negative value may stand in either but the mask, and
+ *     that only in blocks of `MASK_REPEATS` in a row or more: counts are not
+ *     negative. In any other file
  *     (divided by a spectrum or a monitor, background taken off) the size of
  *     one count is not known for a zero, whatever error stands beside it, and
  *     its zeros are left out: where one count is 100 units, σ = 1 weighs a zero
  *     10⁴ times too much.
  *  3. **A repeated negative value** is a mask, not data, and is left out: GSAS
- *     writes a constant −3 outside the fit range. That is each negative value
- *     that comes `MASK_REPEATS` times or more, wherever it stands. (A
- *     background-subtracted pattern in whole numbers so loses its repeated
- *     negative values.)
+ *     writes a constant −3 outside the fit range. That is the one most common
+ *     negative value, where it comes `MASK_REPEATS` times or more, wherever it
+ *     stands. A second one is fitted.
  *  4. **Padding.** A run of L zeros where the smaller of the medians of the
  *     `NEIGHBOURS` points on either side is m would have, as Poisson counts,
  *     the probability e^(−L·m), and L·m > `PADDING_COUNTS` = 20 puts it below
@@ -78,11 +78,11 @@ export interface PointSelection {
   readonly sigma: readonly number[];
   /** Why a point is left out; undefined where it is not. */
   readonly reason: readonly (LeftOutReason | undefined)[];
-  /** The repeated negative values left out, the largest first. */
-  readonly maskValues: readonly number[];
+  /** The repeated negative value left out, if any. */
+  readonly maskValue?: number;
 }
 
-/** A negative value at least this often is a mask. */
+/** The most common negative value is a mask where it comes at least this often. */
 const MASK_REPEATS = 5;
 /** The median of σ²/y of raw counts is 1 within this. */
 const RAW_COUNTS_TOLERANCE = 0.01;
@@ -114,18 +114,25 @@ export function fitSigma(y: number, given: number | undefined): number {
   return Number.isFinite(1 / (s * s)) ? s : 1;
 }
 
-/** The negative values that are masks (rule 3), the largest first, and whether every negative value stands in a block of its own. */
-function repeatedNegatives(yObs: readonly number[]): { masks: number[]; blocksOnly: boolean } {
+/** The mask value (rule 3), if there is one, and whether the pattern's negative values are that mask in blocks and nothing else. */
+function repeatedNegative(yObs: readonly number[]): { mask?: number; blocksOnly: boolean } {
   const counts = new Map<number, number>();
-  const blocks = new Set<number>();
-  let run = 0;
-  yObs.forEach((y, i) => {
-    run = i > 0 && y === yObs[i - 1] ? run + 1 : 1;
-    if (!(y < 0)) return;
-    counts.set(y, (counts.get(y) ?? 0) + 1);
-    if (run >= MASK_REPEATS) blocks.add(y);
-  });
-  return { masks: [...counts].filter(([, c]) => c >= MASK_REPEATS).map(([v]) => v).sort((a, b) => b - a), blocksOnly: [...counts.keys()].every((v) => blocks.has(v)) };
+  // Points of each value that stand in a run of MASK_REPEATS or more.
+  const inBlocks = new Map<number, number>();
+  for (let i = 0; i < yObs.length; ) {
+    const y = yObs[i]!;
+    let end = i + 1;
+    while (end < yObs.length && yObs[end] === y) end++;
+    if (y < 0) {
+      counts.set(y, (counts.get(y) ?? 0) + end - i);
+      if (end - i >= MASK_REPEATS) inBlocks.set(y, (inBlocks.get(y) ?? 0) + end - i);
+    }
+    i = end;
+  }
+  let mask: number | undefined;
+  let best = MASK_REPEATS - 1;
+  for (const [v, c] of counts) if (c > best) { best = c; mask = v; }
+  return { ...(mask !== undefined ? { mask } : {}), blocksOnly: [...counts].every(([v, c]) => v === mask && inBlocks.get(v) === c) };
 }
 
 /** The decimals a number is written with. */
@@ -199,8 +206,8 @@ export function selectPoints(yObs: readonly number[], points: readonly GivenSigm
   const reason = new Array<LeftOutReason | undefined>(n).fill(undefined);
   const zero = yObs.map((y) => y === 0);
   const sigma = yObs.map((y, i) => fitSigma(y, given[i]?.sigma));
-  const { masks: maskValues, blocksOnly } = repeatedNegatives(yObs);
-  if (maskValues.length > 0) yObs.forEach((y, i) => { if (y < 0 && maskValues.includes(y)) reason[i] = "mask"; });
+  const { mask, blocksOnly } = repeatedNegative(yObs);
+  if (mask !== undefined) yObs.forEach((y, i) => { if (y === mask) reason[i] = "mask"; });
 
   if (zero.includes(true)) {
     if (!blocksOnly || !isRawCounts(yObs, given)) {
@@ -212,7 +219,7 @@ export function selectPoints(yObs: readonly number[], points: readonly GivenSigm
       for (const k of [...paddingRuns(y, z), ...paddingBetweenSteps(y, z)]) reason[at[k]!] = "padding";
     }
   }
-  return { excluded: reason.map((r) => r !== undefined), sigma, reason, maskValues };
+  return { excluded: reason.map((r) => r !== undefined), sigma, reason, ...(mask !== undefined ? { maskValue: mask } : {}) };
 }
 
 /** The mask of `selectPoints` alone: true where the point is left out. */
@@ -234,9 +241,9 @@ export function leftOutNote(
   const total = n.mask + n.unknownCount + n.padding;
   if (total === 0) return null;
   const zeros = (k: number): string => `${k} zero${k === 1 ? "" : "s"}`;
-  const values = selection.maskValues.map((v) => String(v).replace("-", "−"));
+  const value = selection.maskValue !== undefined ? String(selection.maskValue).replace("-", "−") : "";
   const why = [
-    ...(n.mask > 0 ? [`${n.mask} at the repeated value${values.length === 1 ? "" : "s"} ${values.join(" and ")} (a mask)`] : []),
+    ...(n.mask > 0 ? [`${n.mask} at the repeated value ${value} (a mask)`] : []),
     ...(n.padding > 0 ? [`${zeros(n.padding)} judged padding`] : []),
     ...(n.unknownCount > 0 ? [`${zeros(n.unknownCount)} in data that are not raw counts`] : []),
   ];

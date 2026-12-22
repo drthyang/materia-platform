@@ -30,10 +30,10 @@ Weights:
   file's error or, without one, unit weight. Raw counts are a file whose errors
   are √y (the median of σ²/y is 1 within 1 %, or every error is √y rounded to
   one decimal or more), or a file of whole numbers without errors, with no
-  negative value but a mask in a block. In other data the size of one count
+  negative value but a mask in blocks. In other data the size of one count
   is not known for a zero, and zeros are left out.
 - Points left out get weight 0: those outside the fit range and, in powder
-  data, such zeros, negative values that come five times or more (GSAS writes −3 outside its fit
+  data, such zeros, the most common negative value if it comes five times or more (GSAS writes −3 outside its fit
   range), and zeros judged padding: run length × the lower median of the 20
   points on each side above 20 counts, with or without a few stray counts
   between them. The judgment on padding is MATERIA's own. One selection, made

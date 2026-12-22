@@ -450,7 +450,7 @@ release fixes bugs.
   points. In raw counts a zero now counts with the error of one count, or with
   the error the file gives it.
   - Left out, and now said above the plot with the number and the reason:
-    repeated negative values (GSAS's −3); zeros judged padding, far too many for
+    a repeated negative value (GSAS's −3); zeros judged padding, far too many for
     the counts beside them; zeros in data that are not raw counts, where the
     size of one count is not known.
   - The Le Bail step of the Prefit and MCP's cell check leave out the same

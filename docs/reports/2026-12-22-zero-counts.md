@@ -35,11 +35,12 @@ remove the rest.
    not positive weighs 1.
 2. **Zeros are fitted in raw counts only**: a file whose errors are √y (the median of σ²/y
    is 1 within 1 %, or every error is √y rounded to one decimal or more), or a file of
-   whole numbers without errors; and no negative value but in a block, five in a row.
+   whole numbers without errors; and no negative value but the mask, in blocks of five in a row or more.
    Elsewhere the size of one count is not known for a zero, whatever error stands beside
    it, and zeros are left out, as before.
-3. **Repeated negative values** are masks, each that comes five times or more. One rule took
-   zeros and negative values together, and only the commonest value was left out.
+3. **A repeated negative value** is a mask: the one most common, five times or more, as
+   before (the owner's decision of 2026-12-22). It is now found beside many zeros too: one
+   rule took both, and only the commoner value was left out.
 4. **Zeros judged padding** stay out: run length × the lower of the medians of the 20
    points on each side above 20 counts. **MATERIA's own rule**, from no other program.
 5. **Padding with stray counts in it** too, where it starts with three zeros straight after
@@ -90,7 +91,6 @@ Each case was reproduced on the first version before it was changed.
 | Values near 0.5 without errors, 2 × 30 zeros at the ends | 0.485, the zeros fitted | 0.500, 1000 points |
 | 20 × 1, 5 × 0, 75 × 100, fitted from 21 to 24.95 | the fit 80 points, the Le Bail of the cropped pattern 75 | 80 in both |
 | 1000 × 400, ten zeros, a 1, ten zeros | N 1021, 42.6 | N 1001, 286: the stray count of 1 keeps weight 1 |
-| Six −3 and five −4 | the −4s fitted | both are masks |
 | Fifty points (0, 0) | the Prefit returned a "refined" cell at wR 0 | "no data to fit" |
 | y = 100, 1, 2 with σ = 0, 1, √2 against 10 | fit's χ² 8213, the diagnosis's 194 | 8213 in both |
 | Raw counts with σ rounded to one decimal | zeros left out as "not √y" | fitted |
@@ -101,7 +101,6 @@ Each case was reproduced on the first version before it was changed.
 | --- | --- | --- |
 | (0, 1), (2, 1) six times | "rounded √y": N 12, constant 1, no note | not raw counts: N 6, 2, and the note |
 | 1000 of Poisson(5) − 5, no errors | the −1s masked, 179 zeros fitted | the zeros left out |
-| (−3, −4, 2) five times, then −3 | N 10, −2 | N 5, 2 |
 | 10⁻⁸ and 20 | weight 1, constant 0.952 | weight 10⁸, 2.0·10⁻⁸, as on main |
 | Twenty ones, 10⁻⁸, then 20s, the 20s cropped | weight 1 in the fit, 10⁸ in the Le Bail | 10⁸ in both |
 | Three zeros before 97 ones | fitted, and the fit-range reading cut them | fitted, "keep" |
@@ -135,10 +134,10 @@ whose error is not positive.
   beside high counts (dead points) and in data that are not raw counts.
 - **Data that are not raw counts keep their old bias**: with the zeros out, low counts
   divided by a spectrum read high (113 for 50 above), as on main.
-- **A background-subtracted pattern in whole numbers** loses every negative value that comes
-  five times or more, and its zeros; main took out only the commonest of them all. On 4000
-  values of a true mean of 0 (Poisson counts of mean 5, less 5) what is left averages above
-  2. The page names the values. To fit such data, load the raw counts.
+- **A background-subtracted pattern in whole numbers** loses its commonest negative value and
+  its zeros; main took out only the commoner of the two.
+- **A second mask value is fitted**, as on main: of (−3, −4, 2) five times, then −3, the −4s
+  stay (N 10, constant −2).
 - A noise-free simulated pattern without errors: its exact zeros are left out, as on main,
   and points whose 1/y overflows weigh 1. On main their infinite weights gave a wR of NaN.
 

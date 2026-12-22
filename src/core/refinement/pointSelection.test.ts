@@ -174,26 +174,31 @@ describe("rule 3: a repeated negative value is a mask", () => {
   it("the mask is found beside many zeros, which hid it while one rule took both", () => {
     const y = [...new Array<number>(6).fill(-3), ...poisson(1, 400, 3)];
     expect(leftOut(y)).toBe(6);
-    expect(selectPoints(y, null).maskValues).toEqual([-3]);
+    expect(selectPoints(y, null).maskValue).toBe(-3);
   });
 
-  it("each value that comes five times is one, in a row or scattered", () => {
-    const y = [...new Array<number>(6).fill(-3), ...new Array<number>(5).fill(-4), ...new Array<number>(20).fill(50)];
-    expect(leftOut(y)).toBe(11);
-    expect(selectPoints(y, null).maskValues).toEqual([-3, -4]);
-    expect(leftOut([...new Array<number>(6).fill(-3), ...new Array<number>(4).fill(-4), 50])).toBe(6);
+  it("is the one most common negative value, as before: a second one is fitted (a known limit)", () => {
+    const blocks = [...new Array<number>(6).fill(-3), ...new Array<number>(5).fill(-4), ...new Array<number>(20).fill(50)];
+    expect(selectPoints(blocks, null).maskValue).toBe(-3);
+    expect(leftOut(blocks)).toBe(6);
+    // Six −3 are left out; five −4 and five 2 stay, of weights 1 and 1/2: (−20 + 5)/(5 + 5/2).
     const scattered = [...new Array<number>(5).fill(0).flatMap(() => [-3, -4, 2]), -3];
     const fit = constantFit(patternOf(scattered));
-    expect(fit.n).toBe(5);
-    expect(fit.value).toBeCloseTo(2, 8);
+    expect(fit.n).toBe(10);
+    expect(fit.value).toBeCloseTo(-2, 5);
   });
 
-  it("costs a background-subtracted pattern in whole numbers its repeated negative values: a true mean of 0 reads above 2", () => {
-    const y = poisson(5, 4000, 13).map((c) => c - 5);
-    const mask = excludedPointMask(y, patternOf(y, () => 2.24).points);
-    const kept = y.filter((_, i) => !mask[i]);
-    expect(kept.every((v) => v > 0)).toBe(true);
-    expect(kept.reduce((a, b) => a + b, 0) / kept.length).toBeGreaterThan(2);
+  it("leaves a background-subtracted pattern in whole numbers its other negative values, and its zeros stay out", () => {
+    // Poisson counts of a mean, less the mean. At 1 the only negative value is −1, the mask itself, and some of it stands in a row.
+    for (const mean of [1, 2, 5]) {
+      const y = poisson(mean, 4000, 13).map((c) => c - mean);
+      const { reason, maskValue } = selectPoints(y, null);
+      const zeros = y.filter((v) => v === 0).length;
+      expect(zeros).toBeGreaterThan(100);
+      expect(reason.filter((q) => q === "unknownCount"), `mean ${mean}`).toHaveLength(zeros);
+      expect(reason.filter((q) => q === "mask")).toHaveLength(y.filter((v) => v === maskValue).length);
+      y.forEach((v, i) => { if (v < 0 && v !== maskValue) expect(reason[i]).toBeUndefined(); });
+    }
   });
 });
 
@@ -350,13 +355,11 @@ describe("the page's words", () => {
     expect(detail).toContain("This is a rule of thumb, and it can take true zeros beside a steep rise.");
     expect(detail).toContain("There is no way yet to keep the zeros left out here; changing the fit range does not bring them back.");
   });
-  it("names zeros in data that are not raw counts, and several masks", () => {
+  it("names zeros in data that are not raw counts", () => {
     const y = [0, 4, 9, 16, 25, 36];
     const n = leftOutNote(selectPoints(y, patternOf(y, (v) => 3 * Math.sqrt(v)).points), x(6), null)!;
     expect(n.line).toBe("1 point is left out of the fit and wR: 1 zero in data that are not raw counts.");
     expect(n.detail).toContain("To fit them, load the raw counts.");
-    const two = [...new Array<number>(6).fill(-3), ...new Array<number>(5).fill(-4), 50];
-    expect(leftOutNote(selectPoints(two, null), x(12), null)!.line).toBe("11 points are left out of the fit and wR: 11 at the repeated values −3 and −4 (a mask).");
   });
 });
 
