@@ -37,8 +37,9 @@
  *     and no more than `STRAY` of its points are not zeros. Its zeros are left
  *     out; its other points stay.
  *
- * A value below `TINY` of the pattern's largest is read as a zero: 1/y of a
- * simulated peak's far tail is a weight of 10³⁰⁵ or infinity.
+ * A value above 0 but below `TINY` of the pattern's largest, without an error,
+ * weighs 1, as a zero does: 1/y of a simulated peak's far tail is a weight of
+ * 10³⁰⁵ or infinity. It is no zero otherwise, and is never left out.
  *
  * Rules 4 and 5 are MATERIA's own; no other program has them, and they are a
  * judgment, not a measurement. They fail (pointSelection.test.ts shows each):
@@ -92,7 +93,7 @@ const STEP_COUNTS = 10;
 const STEP_ZEROS = 3;
 /** …and at most this fraction of it is stray counts. */
 const STRAY = 0.1;
-/** Below this fraction of the pattern's largest value a value is a zero. */
+/** Below this fraction of the pattern's largest value 1/y is no weight. */
 const TINY = 1e-9;
 
 function median(values: readonly number[]): number {
@@ -125,7 +126,7 @@ function decimals(v: number): number {
   return /e/i.test(text) ? 15 : (text.split(".")[1] ?? "").length;
 }
 
-/** Raw counts (rule 2), over the points `on` (not masked, not a zero). */
+/** Raw counts (rule 2), over the points `on` (not masked, not a zero or as good as one). */
 function isRawCounts(yObs: readonly number[], given: readonly GivenSigma[], on: readonly boolean[]): boolean {
   if (!given.some((p) => p.sigma !== undefined)) return yObs.every((y, i) => !on[i] || Number.isInteger(y));
   const y: number[] = [];
@@ -188,16 +189,16 @@ export function selectPoints(yObs: readonly number[], points: readonly GivenSigm
   const given = points ?? [];
   const reason = new Array<LeftOutReason | undefined>(n).fill(undefined);
   const tiny = TINY * yObs.reduce((m, y) => (Number.isFinite(y) && y > m ? y : m), 0);
-  const zero = yObs.map((y) => y >= 0 && y <= tiny);
+  const zero = yObs.map((y) => y === 0);
   const sigma = yObs.map((y, i) => {
     const s = given[i]?.sigma;
-    return s === undefined ? (y > 0 && !zero[i] ? Math.sqrt(y) : 1) : s <= 0 ? 1 : s;
+    return s === undefined ? (y > tiny ? Math.sqrt(y) : 1) : s <= 0 ? 1 : s;
   });
   const maskValues = repeatedNegatives(yObs);
   if (maskValues.length > 0) yObs.forEach((y, i) => { if (maskValues.includes(y)) reason[i] = "mask"; });
 
   if (zero.includes(true)) {
-    if (!isRawCounts(yObs, given, zero.map((z, i) => !z && reason[i] === undefined))) {
+    if (!isRawCounts(yObs, given, yObs.map((y, i) => (y < 0 || y > tiny) && reason[i] === undefined))) {
       zero.forEach((z, i) => { if (z) reason[i] = "unknownCount"; });
     } else {
       const at = yObs.flatMap((y, i) => (reason[i] === undefined && Number.isFinite(y) ? [i] : []));

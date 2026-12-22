@@ -45,7 +45,7 @@ remove the rest.
 5. **Padding with stray counts in it** too, where it starts with three zeros straight after
    20 points of 10 counts or more, and at most a tenth of it is not zeros.
 
-A value below 10⁻⁹ of the largest is read as a zero.
+A value above 0 but below 10⁻⁹ of the largest, without an error, weighs 1; it is never left out.
 
 | Reads the selection | Before |
 | --- | --- |
@@ -92,7 +92,7 @@ Each case was reproduced on the first version before it was changed.
 | Six −3 and five −4 | the −4s fitted | both are masks |
 | Fifty points (0, 0) | the Prefit returned a "refined" cell at wR 0 | "no data to fit" |
 | y = 100, 1, 2 with σ = 0, 1, √2 against 10 | fit's χ² 8213, the diagnosis's 194 | 8213 in both |
-| Two points of 10⁻³⁰⁸ or 10⁻³⁰⁵ beside 50 of 100 | weights of 10³⁰⁵ and more, wR not finite | they count as zeros |
+| Two points of 10⁻³⁰⁸ or 10⁻³⁰⁵ beside 50 of 100 | weights of 10³⁰⁵ and more, wR not finite | weight 1, wR a number |
 | Raw counts with σ rounded to one decimal | zeros left out as "not √y" | fitted |
 
 The significance of a residual keeps its own σ (`significanceSigma`): √max(y, 1) for a point
@@ -125,8 +125,9 @@ whose error is not positive.
   0 (Poisson counts of mean 5, less 5) that leaves 2583 points of mean 0.35. Were every
   repeated negative value a mask it would be 2.31, so a second value counts as one only
   where it stands five times in a row.
-- A noise-free simulated pattern without errors: its zeros and the far tails of its peaks
-  are left out. Refined on main, the tails' infinite weights gave a wR of NaN.
+- A noise-free simulated pattern without errors: its exact zeros are left out, as on main,
+  and the far tails of its peaks weigh 1. Refined on main, the tails' infinite weights gave
+  a wR of NaN.
 
 ## For the validation
 

@@ -150,10 +150,10 @@ describe("MCP analysis primitives (no data files needed)", () => {
     );
     const ev = evaluate_pattern({ structure, pattern, parameters: params, bindings: built.bindings, profile: built.profile });
     expect(ev.agreement.wR).toBeLessThan(0.5);
-    // A simulation is no raw counts: its zeros between the peaks, and the tails
-    // that are as good as zero, are left out of the count.
-    expect(ev.observationCount).toBeGreaterThan(300);
-    expect(ev.observationCount).toBeLessThan(2000);
+    // A simulation is no raw counts: its exact zeros between the peaks are left
+    // out of the count; the peaks' tails, however small, are not.
+    expect(ev.observationCount).toBe(sim.curves.yCalc.filter((y) => y !== 0).length);
+    expect(ev.observationCount).toBeGreaterThan(1000);
   });
 
   it("reflection_list returns families with d + multiplicity; absences:false adds extinct ones", () => {

@@ -72,13 +72,16 @@ describe("rule 1: zeros of a file with no errors are counts", () => {
   });
 });
 
-describe("a value far below one count is a zero", () => {
-  it.each([1e-308, 1e-305, 1e-11])("two points of %s beside 50 of 100 carry no weight, and wR is a number", (tiny) => {
+describe("a value far below one count weighs as a zero does", () => {
+  it.each([1e-308, 1e-305, 1e-11])("two points of %s beside 50 of 100 have weight 1, and wR is a number", (tiny) => {
     const p = patternOf([...new Array<number>(50).fill(100), tiny, tiny]);
     const w = powderPointWeights(p);
-    expect(Math.max(...w)).toBe(0.01);
+    expect([...w.slice(50)]).toEqual([1, 1]);
     const a = computeAgreementFactors(Float64Array.from(p.points.map((q) => q.yObs)), new Float64Array(52).fill(90), w, 1);
-    expect(a.rWeighted).toBeCloseTo(0.1, 12);
+    // √[(50 × 0.01 × 10² + 2 × 90²)/(50 × 0.01 × 100²)].
+    expect(a.rWeighted).toBeCloseTo(Math.sqrt(16250 / 5000), 12);
+    // Its own error is used as it is, and it is not left out where a zero would be.
+    expect(powderPointWeights(patternOf([100, 100, tiny], () => 2))[2]).toBe(0.25);
   });
 });
 
