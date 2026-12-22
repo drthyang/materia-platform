@@ -28,7 +28,8 @@ index included: nothing about satellites is averaged). The merge records the num
 | The fitted set (`fittedSet`, the page) | satellites as measured under a model |
 | The set with satellites (`measuredDataset`: exports, Refine moments, the supercell panel) | satellites as measured, with a model or without |
 | R_int, R_σ, unique, redundancy (`merge`, the page's strip) | of the nuclear reflections only, merged under a model |
-| The Validation view, the CIF's merge figures | read the same `merge` and fitted set |
+| The Validation view | reads the same `merge` and fitted set |
+| The CIF | writes no merge figure (no `_diffrn_reflns_*` item); its values are the fit's |
 | The report | a "Satellites" line with both counts |
 | The Agent: `merge_equivalents`, `get_state`, `reflection_statistics`, its per-reflection reading | the same rule and the same sentence; R_int by shell and the data reading of the nuclear measurements; a satellite row "kept as measured" |
 | MCP | has no merge of its own; `merge_magnetic_supercell` takes the rows it is given |
