@@ -15,9 +15,11 @@ Now (`parsers/instrument.ts` `parseFullProfIrf`, `irfXyz`):
 - FullProf's X, the strain term (H_L = X·tanθ + Y/cosθ, degrees), is the page's y (GSAS-II's
   Y, Γ_L = X/cosθ + Y·tanθ, centidegrees); FullProf's Y, the size term, is the page's x. Each
   × 100, degrees to centidegrees.
-- A Z other than 0 is read onto the bank's extras (`lorentzZ`, centidegrees), and the page's
-  existing line says "Not used: Lorentzian Z." (the page has no constant Lorentzian term). A Z
-  of 0 is not recorded.
+- A Z other than 0 is read onto the bank's extras (`lorentzZ`, centidegrees) and named as not
+  used, in the file's own letter, value and unit: the card's line "Not used: FullProf's Z =
+  0.02°." and, on the card's detail, in the report, MCP and the Copilot, "FullProf's Z = 0.02°, a
+  constant Lorentzian width, is read and not used: the page's Lorentzian has no constant term."
+  A Z of 0 is not recorded.
 - The six values are one profile: one that cannot be read costs all six, as one of U, V, W did.
 - A row of three values gives no Lorentzian, as before.
 
@@ -43,8 +45,24 @@ fail at `6306634f` (see the pull request).
 | 2 | A row of four values, "0.21 -0.43 0.37 0.081" | y = 8.1 and no x: the page mixed its placeholder X = 1 with the file's strain term | no Lorentzian, as a row of three (the coordinator's decision) |
 | 3 | The words | "Z = 2 is read and left out", no unit; "the Lorentzian X and Y of the file" for a file whose letters swap | in the file's own letter, value and unit: "Not used: FullProf's Z = 0.02°." and "FullProf's Z = 0.02°, a constant Lorentzian width, is read and not used: the page's Lorentzian has no constant term." (an `.instprm`'s: "Z = 2 (centidegrees)"); where X and Y are shown, "GSAS-II's convention: FullProf's Y as X, its X as Y, × 100"; a project saved before this change shows no X, Y it never read |
 | 4 | Z left out, everywhere | the Instrument card alone said so | the same sentence in the report's instrument row, MCP's `parse_instrument` (`notUsed`) and the Copilot's `get_state` (`instrumentNotes.notUsed`) |
-| 5 | Res | — | the Instrument card's line for a CW `.irf`: "Read as FullProf's Res = 1: the file's widths are the instrument's.", and the detail: "The page holds the file's widths in GSAS-II's convention: U, V, W as FWHM² in centidegrees² (FullProf's, which are FWHM² in degrees², × 10⁴), and the Lorentzian X and Y in centidegrees, FullProf's Y (size, × 1/cosθ) as X and its X (strain, × tanθ) as Y, × 100." |
+| 5 | Res | — | the Instrument card's line for a CW `.irf`: "Read as FullProf's Res = 1: the file's widths are the instrument's." (its detail's words are fix round 2's, below) |
 | 6 | What moves | — | below |
+
+## Fix round 2 (2026-12-22)
+
+Codex: blocker; Claude: none. Reproduced first: the round's tests (`parsers/irfLorentzian.test.ts`,
+"pull request 295, fix round 2"; `parsers/instrumentMalformed.test.ts`, the title and the second
+row) fail at `7eb5f91e`, seven of them, and pass here.
+
+| Item | Case | Before (7eb5f91e) | Now |
+| --- | --- | --- | --- |
+| 1 | A title of numbers: "2026 12 22 10 30 00 # calibration run", "1 2 3 4 5 6 ! title of numbers", "2024 05 17 # date title" | stripped of its comment, read as the row (U = 20260000), or the profile lost | the first line is always the title, never a row: the real row is read; a title alone gives no profile and no word |
+| 2 | The Gaussian convention | "U, V, W as FWHM² … in GSAS-II's convention" | "The page holds U, V and W as the Gaussian FWHM² in centidegrees²: FullProf's are FWHM² in degrees², so × 10⁴ (GSAS-II's U, V and W are of the variance σ², 8 ln 2 times smaller)." and, where the page holds them, "It holds the Lorentzian X and Y in centidegrees as GSAS-II has them: FullProf's Y (size, × 1/cosθ) as X and its X (strain, × tanθ) as Y, × 100." |
+| 3 | A project saved before this PR (no X, Y on its instrument), a row of four values | "Read as FullProf's Res = 1: the file's widths are the instrument's." and the X and Y words | "Read as FullProf's Res = 1: the file's U, V and W are the instrument's.", the Gaussian sentence alone, no X or Y in the report's row |
+| 4 | Figures | the microstructure rows' "the instrument's X = 3.4000000000000004"; Z to 6 figures | X, Y and Z to 10 figures everywhere (`figures`, bankChoice.ts): "the instrument's X = 3.4, Y = 1.2 subtracted" |
+| 5 | A FullProf Y below 0 or above 1° (X outside 0–100 centidegrees), an X below −0.5° or above 1° | X seeded at −1, outside its row's bounds | it starts at the nearest bound and the card says so: "FullProf's Y = −0.01° is outside the page's range; X starts at 0." (MCP's and the Copilot's `notUsed` carry the same line); the bounds are one constant, `LORENTZIAN_X_RANGE` / `LORENTZIAN_Y_RANGE` |
+| 6 | The manual's two-row X-ray file | the λ₂ row dropped without a word | "The second wavelength's profile row is not used." on the card, MCP and the Copilot (refusing or using it stays task 047) |
+| 7 | These words | the report's "Not used: Lorentzian Z." | as the code says them, above |
 
 ## What changes for users (T2)
 

@@ -28,7 +28,7 @@ import { looksLikeFgr, parseFgr, fgrToPattern, type FgrSignal } from "@/parsers/
 import { detectDataFormat } from "@/parsers/detectFormat";
 import { defaultInstrumentBank, instrumentBank, parseInstrumentFile, parseInstrumentParameters, unreadBankSentence } from "@/parsers/instrument";
 import { buildPowderSpec, loadedCorrections, type MustrainModel, type SampleCorrections } from "@/app/powderSpec";
-import { lorentzZUnused } from "@/app/bankChoice";
+import { irfNotices, lorentzZUnused } from "@/app/bankChoice";
 import { runPowderRefinement, runPdfRefinement, runMpdfRefinement } from "@/workers/runPowder";
 import { powderCurves } from "@/core/workflow/powder";
 import { checkCellSymmetry, type CellSymmetryCheck } from "@/core/workflow/cellSymmetryCheck";
@@ -223,7 +223,9 @@ export function parse_instrument(args: { text: string; bank?: number }): Instrum
   // GSAS-II's own warning on the profile it reads from this bank (function 2 under the older PRCF header).
   // A constant-wavelength Lorentzian Z the page does not use, in the file's own letter and unit (as the Instrument card says it).
   const z = lorentzZUnused(bank);
-  const said = { ...(notRead.length > 0 ? { notRead } : {}), ...(z ? { notUsed: z.sentence } : {}), ...(bank.extras.gsasWarning !== undefined ? { warning: `GSAS-II warns: "${bank.extras.gsasWarning}". The profile terms are GSAS-II's reading of the file and are not a calibration of the peak shape.` } : {}) };
+  // A FullProf .irf's value started at the page's bound, its second wavelength's row: said with the Z.
+  const notUsed = [...(z ? [z.sentence] : []), ...irfNotices(bank, bank.parameters)];
+  const said = { ...(notRead.length > 0 ? { notRead } : {}), ...(notUsed.length > 0 ? { notUsed: notUsed.join(" ") } : {}), ...(bank.extras.gsasWarning !== undefined ? { warning: `GSAS-II warns: "${bank.extras.gsasWarning}". The profile terms are GSAS-II's reading of the file and are not a calibration of the peak shape.` } : {}) };
   if (read === null || inFile.length === 0) return { ...parameters, ...said };
   return { ...parameters, fileBanks: { read, inFile, ...(file.unread ? { notRead: file.unread.map((u) => ({ bank: u.bank, reason: u.reason })) } : {}) }, ...said };
 }

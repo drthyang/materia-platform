@@ -60,7 +60,7 @@ import { APP_VERSION } from "@/app/constants";
 import { defaultInstrumentInUse } from "@/app/defaultInstruments";
 import { bankCoverage, holdNote, startingPointWarning } from "@/app/bankFollow";
 import { savedInstrumentRejected } from "@/app/savedInstrument";
-import { currentInstrumentBank, instrumentFileOf, IRF_RES_LINE, lorentzZUnused, prmInstrumentBank } from "@/app/bankChoice";
+import { currentInstrumentBank, figures, instrumentFileOf, irfWords, lorentzZUnused, prmInstrumentBank } from "@/app/bankChoice";
 import type { InstrumentBank } from "@/parsers/instrument";
 import { minMax } from "@/core/math/extent";
 import { activeZeroAdpFixes, zeroAdpFixText, zeroAdpProposals, ZERO_ADP_BAYES } from "@/core/diagnostics/zeroAdp";
@@ -133,12 +133,12 @@ export function instrumentProfileRow(instrument: InstrumentParameters, loaded: b
   if (!loaded || instrument.kind !== "constantWavelength" || instrument.u === undefined) return [];
   const g = `U ${instrument.u.toFixed(3)}, V ${(instrument.v ?? 0).toFixed(3)}, W ${(instrument.w ?? 0).toFixed(3)} (Gaussian FWHM², centideg²)`;
   // A FullProf .irf's X and Y are held in GSAS-II's convention (its Y as X, its X as Y, × 100): said where they are shown.
-  const irf = fileBank?.format === "irf";
-  const g10 = (v: number): number => Number(v.toPrecision(10));
-  const l = instrument.x !== undefined ? ` · X ${g10(instrument.x)}, Y ${g10(instrument.y ?? 0)} (Lorentzian, centideg${irf ? "; GSAS-II's convention: FullProf's Y as X, its X as Y, × 100" : ""})` : "";
+  const irf = irfWords(fileBank, instrument);
+  const fromIrf = fileBank?.format === "irf" && fileBank.parameters.kind === "constantWavelength" && fileBank.parameters.x !== undefined;
+  const l = instrument.x !== undefined ? ` · X ${figures(instrument.x)}, Y ${figures(instrument.y ?? 0)} (Lorentzian, centideg${fromIrf ? "; GSAS-II's convention: FullProf's Y as X, its X as Y, × 100" : ""})` : "";
   const a = instrument.asymmetry ? ` · S/L ${instrument.asymmetry.sl}, H/L ${instrument.asymmetry.hl}` : "";
   const z = lorentzZUnused(fileBank);
-  return [{ label: "Instrument profile (file)", value: `${g}${l}${a}${z ? ` · ${z.line}` : ""}${irf ? ` · ${IRF_RES_LINE}` : ""}` }];
+  return [{ label: "Instrument profile (file)", value: `${g}${l}${a}${z ? ` · ${z.line}` : ""}${irf ? ` · ${irf.lines.join(" ")}` : ""}` }];
 }
 
 /** The cell's esds as the structure file gives them, in a few words: "a 12.7506(1), c 27.6245(3) Å", the lengths the lattice holds equal given once. */
@@ -166,7 +166,7 @@ function withEsdText(v: number, esd: number | undefined, decimals: number): stri
  * the instrument's (the starting values, from its file) subtracted — the
  * page's microstructure readout, as report rows.
  */
-function microstructureRows(params: readonly RefinementParameter[], result: RefinementResult, wavelength: number): ReportRow[] {
+export function microstructureRows(params: readonly RefinementParameter[], result: RefinementResult, wavelength: number): ReportRow[] {
   const px = params.find((p) => p.kind === "profileX");
   const py = params.find((p) => p.kind === "profileY");
   if (!px || !py || (px.fixed && py.fixed)) return [];
@@ -177,7 +177,7 @@ function microstructureRows(params: readonly RefinementParameter[], result: Refi
     ...(esd[py.id] !== undefined ? { yEsd: esd[py.id]! } : {}),
     instrument: { x: px.initialValue, y: py.initialValue },
   });
-  const ref = `the instrument's X = ${px.initialValue}, Y = ${py.initialValue} subtracted`;
+  const ref = `the instrument's X = ${figures(px.initialValue)}, Y = ${figures(py.initialValue)} subtracted`;
   return [
     { label: "Crystallite size", value: Number.isFinite(ss.sizeNm.value) ? `${withEsdText(ss.sizeNm.value, ss.sizeNm.esd, 0)} nm — Lorentzian X, Scherrer K 0.9, ${ref}` : `not resolved: X is not above the instrument's (${ref})` },
     { label: "Microstrain", value: `${withEsdText(ss.strainPpm.value, ss.strainPpm.esd, 1)} × 10⁻⁶ — Lorentzian Y, ${ref}` },

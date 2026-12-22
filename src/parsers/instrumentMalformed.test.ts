@@ -325,7 +325,8 @@ describe("FullProf .irf, constant wavelength", () => {
     for (const [what, text] of files) {
       const bank = only(text);
       expect(bank.parameters, what).toEqual(what === "three values, not six" ? threeOnly : GOOD);
-      expect(bank.extras, what).toEqual({});
+      // Two wavelengths and a second row: the second wavelength's row is not used, and said (fix round 2, item 6).
+      expect(bank.extras, what).toEqual(what.startsWith("a second wavelength") ? { secondWavelengthRow: true } : {});
     }
   });
 
@@ -345,19 +346,30 @@ describe("FullProf .irf, constant wavelength", () => {
     expect(only(irf().split("\n").slice(0, 3).join("\n")).extras).toEqual({});
   });
 
-  it("a line of three numbers is no row where FullProf's six values or the title speak against it", () => {
+  it("a line of three numbers is no row where FullProf's six values speak against it", () => {
     // main took the date: U = 100000.
-    for (const text of [bare(`10 06 2004\n ${ROW}`), irf().replace("JOBT", "10 06 2004\nJOBT"), irf().replace("Resolution of a made-up diffractometer", "10 06 2004")]) {
+    for (const text of [bare(`10 06 2004\n ${ROW}`), irf().replace("JOBT", "10 06 2004\nJOBT")]) {
       expect(only(text).parameters).toEqual(CALIBRATION);
       expect(only(text).extras.gsasProfileNotRead).toBe(`U, V and W are not taken, because either of two lines may give them: "10 06 2004" or "${ROW}"`);
     }
     // Neither has six: which is the row cannot be told.
     expect(only(bare("10 06 2004\n 0.004 -0.002 0.003")).extras.gsasProfileNotRead).toBe('U, V and W are not taken, because either of two lines may give them: "10 06 2004" or "0.004 -0.002 0.003"');
-    const title = only("10 06 2004\nJOBT XRAY\nWAVE 1.5 1.6 0.5\n");
-    expect(title.parameters).toEqual(CALIBRATION);
-    expect(title.extras.gsasProfileNotRead).toBe('U, V and W are not taken from "10 06 2004", the file\'s first line, which is its title in FullProf\'s format');
-    // A file without a title: a whole row on its first line is the row.
-    expect(only(`${ROW}\nJOBT XRAY\nWAVE 1.5 1.6 0.5\n`).parameters).toEqual(GOOD);
+  });
+
+  it("the first line is always the title, never a row: whatever numbers or comment it holds (fix round 2, item 1)", () => {
+    // The reviewers' titles: on 7eb5f91e "2026 12 22 10 30 00 # calibration run" gave U/V/W/X/Y 20260000/120000/220000/3000/1000,
+    // "1 2 3 4 5 6 ! title of numbers" was read and the real row ignored, "2024 05 17 # date title" lost the profile.
+    for (const title of ["2026 12 22 10 30 00 # calibration run", "1 2 3 4 5 6 ! title of numbers", "2024 05 17 # date title", "10 06 2004", ROW]) {
+      const bank = only(irf().replace("Resolution of a made-up diffractometer", title));
+      expect(bank.parameters, title).toEqual(GOOD);
+      expect(bank.extras, title).toEqual({});
+    }
+    // A title alone, no row: the calibration, and nothing said of a profile.
+    for (const title of ["10 06 2004", ROW]) {
+      const bank = only(`${title}\nJOBT XRAY\nWAVE 1.5 1.6 0.5\n`);
+      expect(bank.parameters, title).toEqual(CALIBRATION);
+      expect(bank.extras, title).toEqual({});
+    }
   });
 
   it("a title that starts with a digit is not a row of numbers", () => {

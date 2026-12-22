@@ -18,7 +18,7 @@ import type { Session } from "@/app/powderSession";
 import { withInstrumentFile, type PowderPage } from "@/app/powderPage";
 import { parameterGroupOf } from "@/app/ui/parameterGroups";
 import {
-  DIFC_TOLERANCE, currentDataBank, currentInstrumentBank, dataBankRef, dataBanksOf, hasBankChoice, instrumentFileOf, lorentzZUnused, matchingInstrumentBank, unreadBanksAgentNote,
+  DIFC_TOLERANCE, currentDataBank, currentInstrumentBank, dataBankRef, dataBanksOf, hasBankChoice, instrumentFileOf, irfNotices, lorentzZUnused, matchingInstrumentBank, unreadBanksAgentNote,
   uncoveredDataBank, type UncoveredBank,
 } from "@/app/bankChoice";
 import { defaultInstrumentInUse } from "@/app/defaultInstruments";
@@ -272,7 +272,10 @@ export function agentInstrumentNotes(rawInstrument: Session["rawInstrument"], in
   const rejected = savedInstrumentRejected(rawInstrument, instrument, instrumentLoaded);
   const u = rejected ? undefined : coverage?.uncovered;
   const unread = instrumentLoaded && rawInstrument ? unreadBanksAgentNote(instrumentFileOf(rawInstrument.text)) : null;
-  const z = instrumentLoaded && rawInstrument && instrument ? lorentzZUnused(currentInstrumentBank(instrumentFileOf(rawInstrument.text), rawInstrument, instrument)) : null;
+  const fileBank = instrumentLoaded && rawInstrument && instrument ? currentInstrumentBank(instrumentFileOf(rawInstrument.text), rawInstrument, instrument) : null;
+  const z = lorentzZUnused(fileBank);
+  // A FullProf .irf's value started at the page's bound, its second wavelength's row: said with the Z, as on the card.
+  const notUsed = [...(z ? [z.sentence] : []), ...irfNotices(fileBank, instrument ?? undefined)];
   const notes: AgentInstrumentNotes = {
     ...(d ? { defaultParameters: d.agent } : {}),
     ...(rejected ? { refineHeld: rejected.agent, savedValuesRejected: true as const } : {}),
@@ -283,7 +286,7 @@ export function agentInstrumentNotes(rawInstrument: Session["rawInstrument"], in
       ? { startingPoint: `${heldNameCap(u)}'s parameters are the starting point for data bank ${u.dataBank}, which the instrument file does not cover (the user's choice${heldOffText(u)}): ${calibRows(u)} must be refined and the calculated peak positions checked against the observed ones; the peak-shape terms are ${heldName(u)}'s and may not match this bank's peak widths.` }
       : {}),
     ...(unread ? { banksNotRead: unread } : {}),
-    ...(z ? { notUsed: z.sentence } : {}),
+    ...(notUsed.length > 0 ? { notUsed: notUsed.join(" ") } : {}),
   };
   return Object.keys(notes).length > 0 ? notes : undefined;
 }

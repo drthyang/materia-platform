@@ -359,7 +359,7 @@ function notReadLines(bank: InstrumentBank): readonly string[] {
  * (app/powderSpec.ts, core/workflow/structureRefinement.ts, core/workflow/powder.ts);
  * it changes none of it.
  */
-export function unusedNote(bank: InstrumentBank | null, mustrain: MustrainModel | undefined): UnusedNote | null {
+export function unusedNote(bank: InstrumentBank | null, mustrain: MustrainModel | undefined, held?: InstrumentParameters): UnusedNote | null {
   if (!bank) return null;
   const e = bank.extras;
   const p = bank.parameters;
@@ -417,9 +417,8 @@ export function unusedNote(bank: InstrumentBank | null, mustrain: MustrainModel 
     return { line: line.join(" "), detail: detail.join(" ") };
   }
   const z = lorentzZUnused(bank);
-  // A constant-wavelength .irf: read as FullProf's Res = 1, its row's widths the instrument's (FullProf's .pcr says Res; the file cannot).
-  const irf = bank.format === "irf" && p.kind === "constantWavelength" && p.u !== undefined;
-  const lines = [...notReadLines(bank), ...(z ? [z.line] : []), ...(irf ? [IRF_RES_LINE] : [])];
+  const irf = irfWords(bank, held);
+  const lines = [...notReadLines(bank), ...(z ? [z.line] : []), ...(irf?.lines ?? [])];
   if (lines.length === 0) return null;
   return {
     line: lines.join(" "),
@@ -427,15 +426,51 @@ export function unusedNote(bank: InstrumentBank | null, mustrain: MustrainModel 
       ...(e.gsasProfileNotRead !== undefined ? [prmProfileNotReadSentence(bank.bank, e.gsasProfileNotRead, p.kind)] : []),
       ...(e.gsasNotRead?.length ? [prmNotReadSentence(e.gsasNotRead)] : []),
       ...(z ? [z.sentence] : []),
-      ...(irf ? [IRF_CONVENTION_SENTENCE] : []),
+      ...(irf ? [irf.sentence] : []),
     ].join(" "),
   };
 }
 
-/** The Instrument card's line on a constant-wavelength FullProf .irf. */
+/** A number as an instrument line states it: to 10 figures (3.4, not 3.4000000000000004). */
+export const figures = (v: number): number => Number(v.toPrecision(10));
+
+/** The Instrument card's line on a constant-wavelength FullProf .irf whose X and Y the page holds. */
 export const IRF_RES_LINE = "Read as FullProf's Res = 1: the file's widths are the instrument's.";
-/** How the page holds a FullProf .irf's widths. */
-export const IRF_CONVENTION_SENTENCE = "The page holds the file's widths in GSAS-II's convention: U, V, W as FWHM² in centidegrees² (FullProf's, which are FWHM² in degrees², × 10⁴), and the Lorentzian X and Y in centidegrees, FullProf's Y (size, × 1/cosθ) as X and its X (strain, × tanθ) as Y, × 100.";
+/** The same where the page holds the file's U, V and W only (a row without X and Y, a project saved before the page read them). */
+export const IRF_RES_LINE_GAUSSIAN = "Read as FullProf's Res = 1: the file's U, V and W are the instrument's.";
+/** How the page holds a FullProf .irf's U, V and W. */
+export const IRF_GAUSSIAN_SENTENCE = "The page holds U, V and W as the Gaussian FWHM² in centidegrees²: FullProf's are FWHM² in degrees², so × 10⁴ (GSAS-II's U, V and W are of the variance σ², 8 ln 2 times smaller).";
+/** How the page holds a FullProf .irf's X and Y, where it holds them. */
+export const IRF_LORENTZIAN_SENTENCE = "It holds the Lorentzian X and Y in centidegrees as GSAS-II has them: FullProf's Y (size, × 1/cosθ) as X and its X (strain, × tanθ) as Y, × 100.";
+/** A FullProf .irf's lines the Copilot and MCP read beside a Z not used: a value started at the page's bound, the second wavelength's row. */
+export function irfNotices(bank: InstrumentBank | null, held: InstrumentParameters | undefined): readonly string[] {
+  return (irfWords(bank, held)?.lines ?? []).filter((l) => l !== IRF_RES_LINE && l !== IRF_RES_LINE_GAUSSIAN);
+}
+
+/** The card's line on a FullProf .irf with two wavelengths and a second profile row. */
+export const IRF_SECOND_ROW_LINE = "The second wavelength's profile row is not used.";
+
+/**
+ * The lines and the sentence on a constant-wavelength FullProf .irf's widths,
+ * as the page holds them (`held`, the page's instrument): read as FullProf's
+ * Res = 1; the X and Y words only where the page holds the file's X and Y; a
+ * value outside the page's range and where its term starts instead; the
+ * second wavelength's row. Null for any other file.
+ */
+export function irfWords(bank: InstrumentBank | null, held: InstrumentParameters | undefined): { readonly lines: readonly string[]; readonly sentence: string } | null {
+  const p = bank?.parameters;
+  if (!bank || bank.format !== "irf" || p?.kind !== "constantWavelength" || p.u === undefined) return null;
+  const holdsXY = p.x !== undefined && held?.kind === "constantWavelength" && held.x !== undefined && held.y !== undefined;
+  const minus = (v: number): string => String(figures(v)).replace(/^-/, "−");
+  return {
+    lines: [
+      holdsXY ? IRF_RES_LINE : IRF_RES_LINE_GAUSSIAN,
+      ...(holdsXY ? (bank.extras.lorentzStart ?? []).map((s) => `FullProf's ${s.fullprof} = ${minus(s.value)}° is outside the page's range; ${s.page} starts at ${minus(s.start)}.`) : []),
+      ...(bank.extras.secondWavelengthRow ? [IRF_SECOND_ROW_LINE] : []),
+    ],
+    sentence: holdsXY ? `${IRF_GAUSSIAN_SENTENCE} ${IRF_LORENTZIAN_SENTENCE}` : IRF_GAUSSIAN_SENTENCE,
+  };
+}
 
 /**
  * A constant Lorentzian width (Z) the instrument file gives and the page does
@@ -445,7 +480,7 @@ export const IRF_CONVENTION_SENTENCE = "The page holds the file's widths in GSAS
 export function lorentzZUnused(bank: InstrumentBank | null): { readonly line: string; readonly sentence: string } | null {
   const z = bank?.extras.lorentzZ;
   if (!bank || z === undefined || z === 0 || bank.parameters.kind !== "constantWavelength") return null;
-  const value = bank.format === "irf" ? `FullProf's Z = ${+(z / 100).toPrecision(6)}°` : `Z = ${z} (centidegrees)`;
+  const value = bank.format === "irf" ? `FullProf's Z = ${figures(z / 100)}°` : `Z = ${figures(z)} (centidegrees)`;
   return {
     line: `Not used: ${value}.`,
     sentence: `${value}, a constant Lorentzian width, is read and not used: the page's Lorentzian has no constant term.`,

@@ -19,7 +19,7 @@
  *  - any other value taken: left out and named (`gsasNotRead`).
  */
 
-import type { InstrumentParameters } from "@/core/diffraction/instrument";
+import { LORENTZIAN_X_RANGE, LORENTZIAN_Y_RANGE, type InstrumentParameters } from "@/core/diffraction/instrument";
 import { recognizeInstrument, facilityLabel } from "@/core/diffraction/instrumentRegistry";
 import { kAlpha2Of, looksLikeFullProfIrf, looksLikeGsasPrm, prmPositiveValue, prmScaled, prmTokens, prmValue, readGsasPrmFile } from "@/core/diffraction/gsasPrm";
 import { noBankRead, NotRead, readInstprmFile, type BankFault, type Read } from "@/core/diffraction/gsasInstprm";
@@ -76,21 +76,26 @@ const NUMBER_LIKE = /^(?:[-+]?[\d.,]*\d[\d.,]*(?:[eEdD][-+]?\d+)?|\*+|[-+]?(?:na
  * it is. Taken is the first line of three or more numbers alone. Comments are
  * not read: FullProf ignores them.
  *
+ * The file's first line is its title (FullProf's format), whatever it holds
+ * (a date, numbers, a comment): never the row.
+ *
  * It is not taken when another line may be the one as well, because then the
  * numbers may be another line's (the second wavelength's, a date's):
  *  - above it, a line with a value that cannot be read, mostly numbers and as
  *    long as this one (FullProf's six are enough);
  *  - where it has fewer than FullProf's six values, a line below it of numbers
- *    alone or as long as six, or its place: the file's first line is its title.
+ *    alone or as long as six.
+ * `below`: a line of numbers alone below the row (the second wavelength's row).
  */
-function irfWidthLine(lines: readonly string[]): { readonly row: readonly string[] } | { readonly fault: string } | null {
+function irfWidthLine(lines: readonly string[]): { readonly row: readonly string[]; readonly below: boolean } | { readonly fault: string } | null {
   // A comment after the values ("0.25 -0.3 0.2 0 0 0  ! U V W X Y Z", as FullProf's manual writes the row) is not read: FullProf ignores it.
-  const used = lines.map((l) => l.split(/[!#]/)[0]!.trim()).filter((l) => l !== "");
+  // The title is not read at all, a comment sign in it or not.
+  const used = lines.slice(1).map((l) => l.split(/[!#]/)[0]!.trim()).filter((l) => l !== "");
   const wordsOf = (l: string): string[] => l.split(/\s+/);
-  /** A line that may be the one, whatever it holds: no keyword, not the title, `n` words or more, most of them written as numbers. */
-  const maybe = (n: number) => (l: string, i: number): boolean => {
+  /** A line that may be the one, whatever it holds: no keyword, `n` words or more, most of them written as numbers. */
+  const maybe = (n: number) => (l: string): boolean => {
     const words = wordsOf(l);
-    return i > 0 && words.length >= n && !IRF_KEYWORD.test(l) && 2 * words.filter((w) => NUMBER_LIKE.test(w)).length > words.length;
+    return words.length >= n && !IRF_KEYWORD.test(l) && 2 * words.filter((w) => NUMBER_LIKE.test(w)).length > words.length;
   };
   const numbers = (l: string): boolean => !/^[A-Za-z]/.test(l) && wordsOf(l).length >= 3 && wordsOf(l).every((w) => Number.isFinite(Number(w)));
   const at = used.findIndex(numbers);
@@ -99,10 +104,9 @@ function irfWidthLine(lines: readonly string[]): { readonly row: readonly string
     return near === undefined ? null : { fault: `no line gives U, V and W in plain numbers alone (the nearest is "${near}")` };
   }
   const row = wordsOf(used[at]!);
-  const other = used.slice(0, at).find(maybe(Math.min(row.length, 6))) ?? (row.length < 6 ? used.find((l, i) => i > at && (numbers(l) || maybe(6)(l, i))) : undefined);
+  const other = used.slice(0, at).find(maybe(Math.min(row.length, 6))) ?? (row.length < 6 ? used.find((l, i) => i > at && (numbers(l) || maybe(6)(l))) : undefined);
   if (other !== undefined) return { fault: `U, V and W are not taken, because either of two lines may give them: "${used[at]!}" or "${other}"` };
-  if (at === 0 && row.length < 6) return { fault: `U, V and W are not taken from "${used[0]!}", the file's first line, which is its title in FullProf's format` };
-  return { row };
+  return { row, below: used.some((l, i) => i > at && numbers(l)) };
 }
 
 /**
@@ -390,6 +394,8 @@ function parseFullProfIrf(text: string): Pick<InstrumentBank, "parameters" | "ex
   if (line && "fault" in line) notRead.profile.push(line.fault);
   // The line's six values are one profile: one that cannot be read costs all six (U, V, W and the Lorentzian X, Y, Z).
   const read = line && "row" in line ? { uvw: irfUvw(line.row, notRead), xyz: irfXyz(line.row, notRead) } : undefined;
+  // FullProf's manual writes one row for each wavelength; the second's is not used (task 047 decides more).
+  const secondRow = line !== null && "row" in line && line.below && lam2 !== undefined;
   const uvw = read?.uvw && read.xyz ? read.uvw : undefined;
   // The same line's Lorentzian (the owner's decision, 2026-12-22, task 045): FullProf's X is the strain term (tanθ), GSAS-II's Y;
   // its Y the size term (1/cosθ), GSAS-II's X; its Z a constant, which the page does not use (the "Not used" line).
@@ -410,7 +416,12 @@ function parseFullProfIrf(text: string): Pick<InstrumentBank, "parameters" | "ex
       ...(xyz?.x !== undefined ? { x: xyz.x } : {}),
       ...(xyz?.y !== undefined ? { y: xyz.y } : {}),
     },
-    extras: { ...extras, ...(xyz?.z !== undefined && xyz.z !== 0 ? { lorentzZ: xyz.z } : {}) },
+    extras: {
+      ...extras,
+      ...(xyz?.z !== undefined && xyz.z !== 0 ? { lorentzZ: xyz.z } : {}),
+      ...(xyz?.start?.length ? { lorentzStart: xyz.start } : {}),
+      ...(secondRow ? { secondWavelengthRow: true as const } : {}),
+    },
   };
 }
 
@@ -419,7 +430,7 @@ function parseFullProfIrf(text: string): Pick<InstrumentBank, "parameters" | "ex
  * when the line ends earlier), as the page names them: x = FullProf's Y (size,
  * 1/cosθ), y = its X (strain, tanθ), z = its Z, each in centidegrees.
  */
-function irfXyz(row: readonly string[], notRead: NotRead): { readonly x?: number; readonly y?: number; readonly z?: number } | undefined {
+function irfXyz(row: readonly string[], notRead: NotRead): { readonly x?: number; readonly y?: number; readonly z?: number; readonly start?: NonNullable<InstrumentBank["extras"]["lorentzStart"]> } | undefined {
   let failed = false;
   const one = (i: number, name: string): number | undefined => {
     if (row[i] === undefined) return undefined;
@@ -431,7 +442,16 @@ function irfXyz(row: readonly string[], notRead: NotRead): { readonly x?: number
   if (failed) return undefined;
   // A Lorentzian only from a row that gives both X and Y (the coordinator's decision): a row of four values gives none, as one of three.
   if (fx === undefined || fy === undefined) return {};
-  return { x: fy, y: fx, ...(fz !== undefined ? { z: fz } : {}) };
+  // A value outside the page's range starts at the nearest bound, and the card says so (the coordinator's decision).
+  const start: { fullprof: "X" | "Y"; value: number; page: "X" | "Y"; start: number }[] = [];
+  const within = (v: number, [lo, hi]: readonly [number, number], fullprof: "X" | "Y", page: "X" | "Y"): number => {
+    const c = Math.min(hi, Math.max(lo, v));
+    if (c !== v) start.push({ fullprof, value: v / FP_XYZ_DEG_TO_CENTIDEG, page, start: c });
+    return c;
+  };
+  const x = within(fy, LORENTZIAN_X_RANGE, "Y", "X");
+  const y = within(fx, LORENTZIAN_Y_RANGE, "X", "Y");
+  return { x, y, ...(fz !== undefined ? { z: fz } : {}), ...(start.length ? { start } : {}) };
 }
 
 /** U, V and W of their line (centidegrees²), which has no keyword: each is named by its own letter. */
