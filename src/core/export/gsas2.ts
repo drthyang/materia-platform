@@ -348,8 +348,10 @@ export interface GpxScriptOptions {
   readonly histogramKind: "powder" | "single";
   /** Optional importer format hint for the data file (else GSAS-II auto-detects). */
   readonly dataFmthint?: string;
-  /** Powder fit limits [low, high] in the data unit (2θ° or TOF µs). */
+  /** Powder fit limits [low, high] in the data unit (2θ° or TOF µs), written at full precision. */
   readonly limits?: readonly [number, number];
+  /** Powder excluded regions [low, high] inside the limits (GSAS-II's Limits[2:]), written at full precision. */
+  readonly excluded?: readonly (readonly [number, number])[];
   /** Powder background as GSAS-II "lin interpolate" values (evenly spaced
    *  across the fitted data, first to last point). */
   readonly background?: readonly number[];
@@ -387,6 +389,11 @@ export interface Gsas2MarchDollase {
  */
 function py(x: number): string {
   return String(Number(finiteOrStop(x, "GSAS-II script (build_gpx.py): a value").toPrecision(10)));
+}
+
+/** A value at full precision: the shortest text that reads back as the same double (Python's float() does). For limits, where 10 figures can move a limit across a point. */
+function pyExact(x: number): string {
+  return String(finiteOrStop(x, "GSAS-II script (build_gpx.py): a value"));
 }
 
 /**
@@ -478,8 +485,12 @@ export function buildGpxScript(opts: GpxScriptOptions): string {
       "_d[2][:] = 1.0 / _rows[:_n, 2] ** 2",
     );
     if (opts.limits) {
-      lines.push("", "# The fit range used in MATERIA.");
-      lines.push(`hist.set_refinements({'Limits': [${py(opts.limits[0])}, ${py(opts.limits[1])}]})`);
+      lines.push("", "# The fit range used in MATERIA, each limit halfway between a fitted point and the one beyond it.");
+      lines.push(`hist.set_refinements({'Limits': [${pyExact(opts.limits[0])}, ${pyExact(opts.limits[1])}]})`);
+    }
+    if (opts.excluded?.length) {
+      lines.push("", "# The points MATERIA's fit leaves out between kept ones: excluded, so GSAS-II neither fits nor counts them.");
+      lines.push(`hist.Excluded([${opts.excluded.map(([a, b]) => `[${pyExact(a)}, ${pyExact(b)}]`).join(", ")}])`);
     }
     if (opts.background && opts.background.length >= 3) {
       const coeffs = opts.background.map(py).join(", ");

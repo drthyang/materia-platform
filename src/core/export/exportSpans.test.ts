@@ -120,10 +120,82 @@ describe("pull request 294, review round 1", () => {
     const ex = pcr.split("\n");
     const at = ex.findIndex((l) => l.startsWith("! Excluded regions"));
     const regions = ex.slice(at + 1, at + 4).map((l) => l.trim().split(/\s+/).map(Number));
-    expect(regions).toEqual([[9, 12], [26, 31], [13.5, 18.5]]);
+    // Each tail's edge halfway between the last point left out and the first kept (fix round 2, item 4): 11.5 and 26.5, not 12 and 26.
+    expect(regions).toEqual([[9, 11.5], [26.5, 31], [13.5, 18.5]]);
     // FullProf's file: the rows from 10 to 30, the mask's at no weight.
     const dat = file(fullprofBundle(structure, pattern, { fitRange: { min: 12, max: 26 } }), ".dat");
     expect(dat).toContain("# Points: 21");
     expect(dat.split("\n").filter((l) => /^\S/.test(l) && !/^[#X]/.test(l)).filter((l) => Number(l.split(/\s+/)[2]) === NO_WEIGHT_ESD)).toHaveLength(5);
+  });
+});
+
+const excludedOf = (py: string): [number, number][] => { const m = py.match(/hist\.Excluded\((\[.*\])\)/); return m ? (JSON.parse(m[1]!) as [number, number][]) : []; };
+/** GSAS-II's points: searchsorted between the limits (GSASIIstrMath.py), less those inside an excluded region (GSASIIstrIO.py, numpy's masked_inside: lo ≤ x ≤ hi). */
+function g2Fitted(read: ReturnType<typeof g2ReadXye>, py: string): number[] {
+  const [lo, hi] = limitsOf(py)!;
+  const [xB, xF] = [searchsorted(read.x, lo), searchsorted(read.x, hi) + 1];
+  const excl = excludedOf(py);
+  return read.x.slice(xB, xF).filter((x) => !excl.some(([a, b]) => x >= a && x <= b));
+}
+
+describe("pull request 294, fix round 2", () => {
+  it("1: limits for every powder pattern: without a window GSAS-II takes every written point (TOF 1000–6000 µs; its default starts at d = 0.4 Å, 4000 µs at difC 10000)", () => {
+    const tof: PowderPattern = { id: "t", name: "t", xUnit: "tof", radiation: { kind: "neutron-tof" }, points: Array.from({ length: 51 }, (_, i) => ({ x: 1000 + 100 * i, yObs: 50 + (i % 7) })) };
+    const e = gsas2Bundle(structure, tof);
+    const py = script(e);
+    expect(limitsOf(py)).not.toBeNull();
+    const read = g2ReadXye(file(e, ".xye"), true);
+    expect(g2Fitted(read, py)).toHaveLength(51);
+    // Constant wavelength, no window: every point too.
+    const cw = gsas2Bundle(structure, { ...masked, points: masked.points.map((p) => ({ ...p, yObs: 100 })) });
+    expect(g2Fitted(g2ReadXye(file(cw, ".xye"), false), script(cw))).toEqual(masked.points.map((p) => p.x));
+  });
+
+  it("2: limits at full precision: points 2·10⁻⁹ apart, a limit within 10⁻⁹ of each; GSAS-II takes exactly the window's points", () => {
+    const x = Array.from({ length: 11 }, (_, i) => 10.1234567891 + 2e-9 * i);
+    const fine: PowderPattern = { ...masked, points: x.map((v) => ({ x: v, yObs: 100 })) };
+    const e = gsas2Bundle(structure, fine, { fitRange: { min: x[2]!, max: x[8]! } });
+    const py = script(e);
+    const [lo, hi] = limitsOf(py)!;
+    expect(Math.abs(lo - x[2]!)).toBeLessThan(1.01e-9);
+    expect(Math.abs(hi - x[8]!)).toBeLessThan(1.01e-9);
+    expect(g2Fitted(g2ReadXye(file(e, ".xye"), false), py)).toEqual(x.slice(2, 9));
+    // Codex's case: x = 10.1234567891 + 0.1 i, the window from the first point: all 11.
+    const coarse: PowderPattern = { ...masked, points: Array.from({ length: 11 }, (_, i) => ({ x: 10.1234567891 + 0.1 * i, yObs: 100 })) };
+    const c = gsas2Bundle(structure, coarse, { fitRange: { min: 10.1234567891, max: 11.2 } });
+    expect(g2Fitted(g2ReadXye(file(c, ".xye"), false), script(c))).toHaveLength(11);
+  });
+
+  it("3: each stretch left out between kept points is a GSAS-II excluded region: GSAS-II fits and counts MATERIA's points", () => {
+    for (const fitRange of [undefined, { min: 12, max: 26 }]) {
+      const pattern: PowderPattern = { ...masked, points: [...masked.points.map((p) => p.yObs), ...Array(10).fill(100)].map((v, i) => ({ x: 10 + i, yObs: v })) };
+      const e = gsas2Bundle(structure, pattern, fitRange ? { fitRange } : {});
+      const py = script(e);
+      expect(excludedOf(py)).toEqual([[13.5, 18.5]]);
+      const sel = selectPoints(pattern.points.map((p) => p.yObs), pattern.points);
+      const fitted = pattern.points.filter((p, i) => !sel.excluded[i] && (!fitRange || (p.x >= fitRange.min && p.x <= fitRange.max))).map((p) => p.x);
+      // Nobs: GSAS-II's points are MATERIA's, the masked 14…18 neither fitted nor counted.
+      expect(g2Fitted(g2ReadXye(file(e, ".xye"), false), py), String(fitRange)).toEqual(fitted);
+    }
+    // In time of flight: a dead stretch of zeros between counts.
+    const y = [...Array(40).fill(5), ...Array(12).fill(0), ...Array(40).fill(5)];
+    const tof: PowderPattern = { id: "t", name: "t", xUnit: "tof", radiation: { kind: "neutron-tof" }, points: y.map((v, i) => ({ x: 3000 * 1.001 ** i, yObs: v })) };
+    const sel = selectPoints(y, tof.points);
+    const e = gsas2Bundle(structure, tof);
+    const fitted = g2Fitted(g2ReadXye(file(e, ".xye"), true), script(e));
+    expect(fitted).toHaveLength(sel.excluded.filter((v) => !v).length);
+  });
+
+  it("4: every excluded region's edge lies halfway between two written points, in the .pcr and in build_gpx.py", () => {
+    const pattern: PowderPattern = { ...masked, points: [...Array(6).fill(-3), ...masked.points.map((p) => p.yObs), ...Array(6).fill(-3)].map((v, i) => ({ x: 4 + i, yObs: v })) };
+    const xs = pattern.points.map((p) => p.x);
+    const halfway = (v: number): boolean => xs.some((a, i) => i > 0 && Math.abs(v - (xs[i - 1]! + a) / 2) < 1e-12);
+    const pcr = file(fullprofBundle(structure, pattern, { fitRange: { min: 12, max: 26 } }), ".pcr").split("\n");
+    const at = pcr.findIndex((l) => l.startsWith("! Excluded regions"));
+    const regions = pcr.slice(at + 1, at + 4).map((l) => l.trim().split(/\s+/).map(Number));
+    // The outer ends lie beyond the data (FullProf's margin); every edge facing data is halfway.
+    for (const [a, b] of regions) for (const v of [a!, b!]) if (v > 10 && v < 30) expect(halfway(v), `${a}–${b}`).toBe(true);
+    const py = script(gsas2Bundle(structure, pattern, { fitRange: { min: 12, max: 26 } }));
+    for (const v of [...limitsOf(py)!, ...excludedOf(py).flat()]) expect(halfway(v), String(v)).toBe(true);
   });
 });

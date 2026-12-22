@@ -406,9 +406,15 @@ function linspace(lo: number, hi: number, n: number): number[] {
  * searchsorted(x, high) + 1 (GSASIIstrMath.py), so a high limit that is not a
  * written abscissa takes in the next point past it. Each limit is set halfway
  * between the window's first (last) written point and the written point
- * before it, which GSAS-II's own TOF bin centres cannot move it across.
- * GSAS-II then places its 'lin interpolate' background nodes from the first
- * to the last point so taken (GSASIIpwd.py), `first` to `last`.
+ * before it, which GSAS-II's own TOF bin centres cannot move it across; with
+ * no point before the first, half a step below it. Written for every powder
+ * pattern, a window or none: without limits GSAS-II's TOF default starts at
+ * d = 0.4 Å. GSAS-II then places its 'lin interpolate' background nodes from
+ * the first to the last point so taken (GSASIIpwd.py), `first` to `last`.
+ *
+ * `excluded`: the tails outside the window, for FullProf, each edge halfway
+ * between the last point left out and the first kept, so that neither
+ * program's comparison at an edge can take or drop a fitted point.
  */
 export function powderSpan(pattern: PowderPattern, fitRange: BundleOptions["fitRange"]) {
   const written = writtenAbscissae(pattern);
@@ -420,12 +426,16 @@ export function powderSpan(pattern: PowderPattern, fitRange: BundleOptions["fitR
   const { min: first, max: last } = inFit.length ? minMax(inFit) : { min: xMin, max: xMax };
   const sorted = [...xs].sort((a, b) => a - b);
   const before = (x: number): number | undefined => { const i = sorted.indexOf(x); return i > 0 ? sorted[i - 1] : undefined; };
-  const [b1, b2] = [before(first), before(last)];
-  const gsasLimits: [number, number] = [b1 === undefined ? first : (b1 + first) / 2, b2 === undefined || b2 < first ? last : (b2 + last) / 2];
+  const after = (x: number): number | undefined => { const i = sorted.indexOf(x); return i >= 0 && i < sorted.length - 1 ? sorted[i + 1] : undefined; };
+  const [b1, b2, a1, a2] = [before(first), before(last), after(first), after(last)];
+  const gsasLimits: [number, number] = [
+    b1 !== undefined ? (b1 + first) / 2 : a1 !== undefined ? first - (a1 - first) / 2 : first,
+    b2 === undefined || b2 < first ? last : (b2 + last) / 2,
+  ];
   const excluded: [number, number][] = [];
   const margin = Math.max(1, (xMax - xMin) * 0.01);
-  if (lo > xMin) excluded.push([xMin - margin, lo]);
-  if (hi < xMax) excluded.push([hi, xMax + margin]);
+  if (lo > xMin && b1 !== undefined) excluded.push([xMin - margin, (b1 + first) / 2]);
+  if (hi < xMax && a2 !== undefined) excluded.push([(last + a2) / 2, xMax + margin]);
   return { xMin, xMax, lo, hi, first, last, gsasLimits, excluded, narrowed: excluded.length > 0 };
 }
 
@@ -654,11 +664,15 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
 
   // Fit limits + the refined background as GSAS-II 'lin interpolate' points,
   // spaced from the first to the last fitted point exactly as GSAS-II places them.
+  // Limits for every powder pattern (without them GSAS-II's TOF default starts at d = 0.4 Å); each stretch the
+  // fit leaves out between kept points as a GSAS-II excluded region (Limits[2:], masked, not counted in Nobs).
   let limits: [number, number] | undefined;
+  let excludedRegions: [number, number][] = [];
   let background: number[] | undefined;
   if (!isSingleCrystal(dataset)) {
     const span = powderSpan(dataset, opts.fitRange);
-    if (span.narrowed) limits = span.gsasLimits;
+    limits = span.gsasLimits;
+    excludedRegions = writtenGaps(dataset);
     const curve = opts.backgroundCurve;
     if (curve) {
       const n = opts.backgroundAnchors && !span.narrowed ? opts.backgroundAnchors.length : 20;
@@ -689,6 +703,7 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
       ...(instprmFile ? { instprmFile } : {}),
       ...(sc ? { dataFmthint: "HKLF" } : {}),
       ...(limits ? { limits } : {}),
+      ...(excludedRegions.length > 0 ? { excluded: excludedRegions } : {}),
       ...(background ? { background } : {}),
       ...(sample ? { sample } : {}),
       ...(cwInst ? { sampleOff: true } : {}),
@@ -702,7 +717,7 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
       name, sc, dataName, instprmFile, instprmMode, rawInstrName, rawDataName, instNotes, instprmBank, sample,
       ...(cwInst ? { cwWavelength: cwInst.wavelength } : {}),
       preferredOrientation: sc ? [] : textured,
-      extraCifs: extraCifs.map((c) => c.cifFile), limits, background: background !== undefined, hklScale,
+      extraCifs: extraCifs.map((c) => c.cifFile), limits, excluded: excludedRegions.length, background: background !== undefined, hklScale,
       ...(opts.instrumentNote ? { instrumentNote: opts.instrumentNote } : {}),
       ...(!isSingleCrystal(dataset) && dataset.xUnit === "tof" && dataset.points.length > 0 ? { tofEdges: true } : {}),
       notExported, magnetic: opts.magneticLabel !== undefined,
@@ -838,6 +853,8 @@ function gsas2Readme(r: {
   preferredOrientation: readonly { readonly phaseName: string; readonly po: NonNullable<BundlePhase["po"]> }[];
   extraCifs: readonly string[];
   limits: readonly [number, number] | undefined;
+  /** How many excluded regions build_gpx.py sets (the stretches the fit leaves out between kept points). */
+  excluded: number;
   background: boolean;
   hklScale: number;
   notExported: readonly string[];
@@ -923,7 +940,8 @@ function gsas2Readme(r: {
     );
   }
   if (!sc) {
-    if (r.limits) lines.push(``, `Fit limits ${+r.limits[0].toPrecision(8)} – ${+r.limits[1].toPrecision(8)} are set by build_gpx.py.`);
+    if (r.limits) lines.push(``, `Fit limits ${+r.limits[0].toPrecision(8)} – ${+r.limits[1].toPrecision(8)} are set by build_gpx.py (at full precision there), each halfway between a fitted point and the one beyond it.`);
+    if (r.excluded > 0) lines.push(`${r.excluded === 1 ? "One excluded region is" : `${r.excluded} excluded regions are`} set too: the points the fit leaves out between kept ones, which GSAS-II then neither fits nor counts.`);
     if (r.background) lines.push(``, `Background: the refined curve, as GSAS-II 'lin interpolate' points (set by build_gpx.py, not refined).`);
     if (!sc) lines.push(``, `Weights: build_gpx.py sets GSAS-II's values and weights to the data file's, every point at 1/esd^2, as MATERIA`, `fits them: GSAS-II's .xye reader alone gives a point with y <= 0 the value 0 and the weight 0 (a zero of raw counts,`, `a negative value of background-subtracted data). A point the fit leaves out between kept ones has an esd of 1e10.`);
   }
