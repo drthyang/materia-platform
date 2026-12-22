@@ -304,7 +304,7 @@ describe("rules 4 and 5: zeros judged padding", () => {
   });
 });
 
-describe("the bias that stays (docs/LIMITATIONS.md, Low counts)", () => {
+describe("the bias of weights from the observed counts, which a fit of raw counts no longer has (calculatedWeights.test.ts)", () => {
   it("weights from the observed counts read a flat background of 2 to 5 counts low by 32 to 24 %", () => {
     // The fit tends to Σₖ P(k)·k·w(k) / Σₖ P(k)·w(k), P Poisson and w = 1/max(k, 1): 1.364 at 2 counts, 3.780 at 5.
     for (const mean of [2, 5]) {
@@ -318,7 +318,7 @@ describe("the bias that stays (docs/LIMITATIONS.md, Low counts)", () => {
   });
 });
 
-describe("the bias on a weak peak", () => {
+describe("the same bias on a weak peak", () => {
   it("on a background of 1 count the area reads 25 % low at a height of 5 counts, 38 % low at 1", () => {
     // Expected values: the two-parameter least squares with Σₖ P(k)·w(k) and Σₖ P(k)·k·w(k) at each point's own mean.
     const shape = Array.from({ length: 61 }, (_, i) => Math.exp(-0.5 * ((i - 30) / 4) ** 2));

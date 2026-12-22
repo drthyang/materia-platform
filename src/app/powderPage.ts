@@ -26,7 +26,7 @@ import { activeZeroAdpFixes, withFixRecorded, withZeroAdpProposal, zeroAdpFix, z
 import type { PeakShape } from "@/core/diffraction/profile";
 import { evaluateBackground, interpAnchors, type BackgroundType } from "@/core/diffraction/background";
 import { instrumentBackgroundDefault } from "@/core/workflow/backgroundDefaults";
-import { excludedPointMask, selectPoints } from "@/core/refinement/pointSelection";
+import { curveSigma, excludedPointMask, selectPoints } from "@/core/refinement/pointSelection";
 import { powderAgreement, type PowderAgreementSet } from "@/core/diagnostics/powderValidation";
 import { radiationOf, withConstants, type InstrumentConstants, type InstrumentParameters } from "@/core/diffraction/instrument";
 import { withAntisite } from "@/core/crystal/antisite";
@@ -906,14 +906,16 @@ export function powderPageCurves(s: Session, window?: FitWindow | null): { nucle
 
 /**
  * The weighted R_wp with the engine's definition and point selection (1/σ²
- * weights, the points core/refinement/pointSelection.ts leaves out, the fit window; for a TOF overlay
+ * weights, σ of raw counts from these curves; the points core/refinement/pointSelection.ts leaves out, the fit window; for a TOF overlay
  * only where the reference calc > 0), so it matches the refinement's at
  * convergence and stays live as parameters are edited.
  */
 export function weightedR(s: Session, c: { readonly x: readonly number[]; readonly yObs: readonly number[]; readonly yCalc: readonly number[] }, fitWindow: FitWindow | null): number {
   const tof = s.pattern.xUnit === "tof";
   const window = scoredWindow(s, fitWindow);
-  const { excluded, sigma } = selectPoints(c.yObs, s.pattern.points);
+  const selection = selectPoints(c.yObs, s.pattern.points);
+  const { excluded } = selection;
+  const sigma = curveSigma(selection, c.yObs, c.yCalc);
   let num = 0, den = 0;
   for (let i = 0; i < c.yObs.length; i++) {
     const calc = c.yCalc[i] ?? 0;
@@ -937,7 +939,9 @@ export function weightedR(s: Session, c: { readonly x: readonly number[]; readon
 export function curvesGoodnessOfFit(s: Session, c: { readonly x: readonly number[]; readonly yObs: readonly number[]; readonly yCalc: readonly number[] }, fitWindow: FitWindow | null): number {
   const tof = s.pattern.xUnit === "tof";
   const window = scoredWindow(s, fitWindow);
-  const { excluded, sigma } = selectPoints(c.yObs, s.pattern.points);
+  const selection = selectPoints(c.yObs, s.pattern.points);
+  const { excluded } = selection;
+  const sigma = curveSigma(selection, c.yObs, c.yCalc);
   let chi2 = 0, n = 0;
   for (let i = 0; i < c.yObs.length; i++) {
     const calc = c.yCalc[i] ?? 0;
@@ -967,7 +971,9 @@ export function pageAgreement(
   const tof = s.pattern.xUnit === "tof";
   const window = scoredWindow(s, fitWindow);
   // weightedR's weights and points.
-  const { excluded, sigma } = selectPoints(c.yObs, s.pattern.points);
+  const selection = selectPoints(c.yObs, s.pattern.points);
+  const { excluded } = selection;
+  const sigma = curveSigma(selection, c.yObs, c.yCalc);
   const include = c.yObs.map((_, i) =>
     !excluded[i] &&
     !(tof && (c.yCalc[i] ?? 0) <= 0) &&

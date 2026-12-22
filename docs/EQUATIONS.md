@@ -943,6 +943,10 @@ R_exp = √[(N − P) / Σ w·y_o²]    GoF = R_wp/R_exp        χ²_red = GoF²
 χ² = Σ w(y_o − y_c)²             esd_j = √(C_jj·χ²_red)
 ```
 
+In a powder pattern w = 1/σ², σ the file's error or √y_o (1 at y_o ≤ 0). For raw
+counts (`core/refinement/pointSelection.ts`) σ² = max(y_c, 0.1) where
+|y_o − y_c| ≤ 5·√max(y_c, 1), and the observed value's σ² beyond (`curveSigma`).
+
 With the background y_b subtracted in the denominators (the numerators are
 those above):
 

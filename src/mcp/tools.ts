@@ -46,7 +46,7 @@ import {
 } from "@/core/workflow/pdf";
 import { buildMpdfSpec, mpdfComponents, unsupportedMpdfModel, MPDF_STAGE_KINDS } from "@/core/workflow/mpdf";
 import { applyExclusionMask, computeAgreementFactors, weightsFromSigma } from "@/core/refinement/factors";
-import { excludedPointMask, selectPoints } from "@/core/refinement/pointSelection";
+import { curveSigma, excludedPointMask, selectPoints } from "@/core/refinement/pointSelection";
 import { axisContext, convertAxisArray, convertAxisValue, tofCalibrationOf } from "@/visualization/axisUnits";
 import { posteriorReading, type ParameterReading } from "@/core/diagnostics/posteriorReading";
 import { cellCheckReading, dScaleReading } from "@/core/diagnostics/cellReading";
@@ -580,8 +580,9 @@ export function evaluate_pattern(args: {
     ? magneticPowderComponents(args.structure, args.magnetic, args.pattern, args.parameters, args.bindings, args.profile)
     : powderCurves(args.structure, args.pattern, args.parameters, args.bindings, args.profile);
   // The refinement's own weights and points (pointSelection.ts): the wR here is the one a fit of these points reports.
-  const { sigma, excluded } = selectPoints(curves.yObs, args.pattern.points);
-  const weights = applyExclusionMask(weightsFromSigma(sigma), excluded);
+  const selection = selectPoints(curves.yObs, args.pattern.points);
+  const { excluded } = selection;
+  const weights = applyExclusionMask(weightsFromSigma(curveSigma(selection, curves.yObs, curves.yCalc)), excluded);
   const nFree = args.parameters.filter((p) => !p.fixed && !p.expression).length;
   const a = computeAgreementFactors(Float64Array.from(curves.yObs), Float64Array.from(curves.yCalc), weights, nFree);
   return {

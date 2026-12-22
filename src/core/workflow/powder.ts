@@ -17,7 +17,7 @@ import type { PowderPattern, PowderPoint } from "@/core/diffraction/types";
 import { ModelDomainError, type CalculateOptions, type LinearRestraint, type ParameterBinding, type ParameterKind, type RefinementParameter } from "@/core/refinement/types";
 import type { RefinementProblem } from "@/core/refinement/engine";
 import { weightsFromSigma, applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
-import { selectPoints } from "@/core/refinement/pointSelection";
+import { curveSigma, selectPoints } from "@/core/refinement/pointSelection";
 import { resolveTies, tieDependence } from "@/core/refinement/constraints";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { withAtomMove } from "@/core/workflow/atomMove";
@@ -1238,6 +1238,32 @@ export function powderPointWeights(pattern: PowderPattern, fitRange?: FitRange):
   );
 }
 
+/**
+ * The weights of a powder problem of `length` observations, the pattern's points
+ * first and the restraint rows' own weights (`tail`) after them: by the observed
+ * values and, for raw counts, by a calculated curve (`weightsAt`: pointSelection.ts
+ * `curveSigma`), on the same points. One recipe for every powder problem.
+ */
+export function powderWeighting(pattern: PowderPattern, fitRange: FitRange | undefined, tail: readonly number[] = []): Pick<RefinementProblem, "weights" | "weightsAt"> {
+  const n = pattern.points.length;
+  const observed = powderPointWeights(pattern, fitRange);
+  const whole = (points: Float64Array): Float64Array => {
+    if (tail.length === 0) return points;
+    const out = new Float64Array(n + tail.length);
+    out.set(points, 0);
+    out.set(tail, n);
+    return out;
+  };
+  const yObs = pattern.points.map((p) => p.yObs);
+  const selection = selectPoints(yObs, pattern.points);
+  return {
+    weights: whole(observed),
+    ...(selection.rawCounts ? {
+      weightsAt: (yCalc: Float64Array) => whole(weightsFromSigma(curveSigma(selection, yObs, yCalc)).map((w, i) => (observed[i]! > 0 ? w : 0))),
+    } : {}),
+  };
+}
+
 /** Every parameter at its current value (id → value). */
 export function startValues(parameters: readonly RefinementParameter[]): Record<string, number> {
   const values: Record<string, number> = {};
@@ -1294,7 +1320,8 @@ export interface ScoredPoints {
    * w_i = 1/σ_i² for every point of the pattern (`powderPointWeights`): σ_i
    * from the file, or √y_obs,i where the file gives none (1 at y_obs ≤ 0);
    * zero on a point left out (pointSelection.ts) and outside `window`. A point counts when its
-   * weight is positive.
+   * weight is positive. The fit of raw counts weighs the same points by its
+   * calculated curve (`problem.weightsAt`).
    */
   readonly weights: Float64Array;
 }
@@ -1310,7 +1337,7 @@ export interface ScoredPoints {
  */
 export interface PowderMeasurement {
   /**
-   * The refinement problem. Its weights are `scored` at the starting values.
+   * The refinement problem. Its weights are `scored` at the starting values; raw counts have `weightsAt` too, on the same points.
    * Its `calculate` is the pattern `curvesAt` draws, with two things of the
    * fit's own: it first runs the check on the TOF peak widths
    * (`createTofWidthGuard`), so it throws where a step leaves the model's
@@ -1533,13 +1560,11 @@ export function powderMeasurement(spec: PowderMeasurementSpec): PowderMeasuremen
   const buildProblem = (): RefinementProblem => {
     const dataLength = xValues.length;
     const observations = Float64Array.from([...pattern.points.map((p) => p.yObs), ...restraints.map((r) => r.target)]);
-    const weights = new Float64Array(observations.length);
     // The points are chosen once, at the starting values; the width guard keeps the list from shrinking under them.
-    weights.set(scored(startValues(parameters)).weights, 0);
-    for (let i = 0; i < restraints.length; i++) {
-      const sigma = Math.max(restraints[i]!.sigma, 1e-12);
-      weights[dataLength + i] = 1 / (sigma * sigma);
-    }
+    const weighting = powderWeighting(pattern, scored(startValues(parameters)).window, restraints.map((r) => {
+      const sigma = Math.max(r.sigma, 1e-12);
+      return 1 / (sigma * sigma);
+    }));
     const widthGuard = first
       ? createTofWidthGuard(pattern, parameters, first.bindings, (v) => applyParameters(first.structure, first.bindings, resolveTies(parameters, v)))
       : undefined;
@@ -1564,7 +1589,7 @@ export function powderMeasurement(spec: PowderMeasurementSpec): PowderMeasuremen
       ? occupancyAndBIsoColumns(first, pattern, parameters, profile, applyLorentz, xValues, window)
       : undefined;
 
-    return { parameters, observations, weights, dataLength, calculate, ...(analyticColumns ? { analyticColumns } : {}), ...withAtomMove(phases, parameters) };
+    return { parameters, observations, ...weighting, dataLength, calculate, ...(analyticColumns ? { analyticColumns } : {}), ...withAtomMove(phases, parameters) };
   };
 
   const curvesAt = (values: Readonly<Record<string, number>>): PowderCurves => {

@@ -972,7 +972,7 @@ const WIDTH_KINDS = ["profileU", "profileV", "profileW", "profileX"] as const;
 function fitDiagnosisOf(s: PowderLiveState): ReturnType<typeof fitDiagnosisView> {
   if (!s.d) throw new Error("this pattern's axis cannot be converted to d-spacing (no wavelength or TOF calibration)");
   const curves = s.curves;
-  const sigma = pointSigma(curves.yObs, s.pattern.points);
+  const sigma = pointSigma(curves.yObs, s.pattern.points, curves.yCalc);
   const include = fittedPoints(curves.x, curves.yObs, s.pattern.points, s.fitRange);
   const reflections = powderReflectionObsCalc(s.structure, s.pattern, [...s.parameters], [...s.bindings], s.profile, s.magnetic, s.fitRange, s.extraPhases, "rietveld", {
     yCalc: [...curves.yCalc], sigma, include,
@@ -1033,7 +1033,7 @@ export function powderReportChecks(s: PowderLiveState, probe: RefinementResult |
         : { name: "Residual peaks", status: "pass", detail: "No residual peak stands 5σ above its own noise." });
   }
   // The serial correlation of the residual: a systematic misfit makes the esds optimistic.
-  const sigma = pointSigma(s.curves.yObs, s.pattern.points);
+  const sigma = pointSigma(s.curves.yObs, s.pattern.points, s.curves.yCalc);
   const include = fittedPoints(s.curves.x, s.curves.yObs, s.pattern.points, s.fitRange);
   const v = powderValidation({ x: s.curves.x, yObs: s.curves.yObs, yCalc: s.curves.yCalc, sigma, include, nParams: s.parameters.filter((p) => !p.fixed && !p.expression).length });
   if (v.durbinWatson) {

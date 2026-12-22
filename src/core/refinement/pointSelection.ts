@@ -58,9 +58,23 @@
  * 1/max(Y_obs, 1); FullProf sets it to 1 for several INSTRM types; GSAS-II's
  * main readers give it weight 0, a few weight 1.
  *
- * Weights taken from the observed counts stay biased at low counts, with or
- * without the zeros: a low point has a small σ and pulls harder than a high
- * one (docs/LIMITATIONS.md, "Low counts").
+ * **σ from the calculated curve, in raw counts** (`curveSigma`; the owner's
+ * option C). σ² = y_obs gives a point that came out low by chance a small σ,
+ * so it pulls harder than one that came out high, and the fit reads low: a flat
+ * background of 2 counts as 1.35, of 100 as 99. The variance of a count is its
+ * expected value, which is the calculated curve's: σ² = y_calc. Each cycle
+ * of the fit takes the weights from the curve it starts from (engine.ts
+ * `weightsAt`), so that where it settles it solves Σ (y_obs − y_calc)/y_calc · ∂y_calc = 0,
+ * the maximum of the Poisson likelihood. Two rules of MATERIA's own beside it:
+ *
+ *  - A point more than `NOISE_SIGMA` = 5 σ from the curve is not noise about it but
+ *    something the model lacks (an impurity's peak, a magnetic one), or has too
+ *    much of. It keeps the σ of its observed value. With σ² = y_calc an unmodelled
+ *    peak of 2000 counts on a background of 100 would weigh 20 times more, and
+ *    pull the background 35 % up (3.5 % with this rule, 2.3 % with σ² = y_obs).
+ *  - σ² is not below `LEAST_VARIANCE` = 0.1 counts, for a curve near or below 0. A weight
+ *    that does not depend on the point's own noise gives no bias, so this costs
+ *    precision only, below 0.1 counts.
  */
 
 /** A point's error as its file gives it, if it does. */
@@ -80,6 +94,8 @@ export interface PointSelection {
   readonly reason: readonly (LeftOutReason | undefined)[];
   /** The repeated negative value left out, if any. */
   readonly maskValue?: number;
+  /** The pattern reads as raw counts (rule 2): its σ is taken from a calculated curve where there is one (`curveSigma`). */
+  readonly rawCounts: boolean;
 }
 
 /** The most common negative value is a mask where it comes at least this often. */
@@ -96,6 +112,11 @@ const STEP_COUNTS = 10;
 const STEP_ZEROS = 3;
 /** …and at most this fraction of it is stray counts. */
 const STRAY = 0.1;
+
+/** A point further from the calculated curve than this many √(its counts) is no noise about it. */
+const NOISE_SIGMA = 5;
+/** The least variance of a point, in counts², where the calculated curve is near or below 0. */
+const LEAST_VARIANCE = 0.1;
 
 function median(values: readonly number[]): number {
   const v = [...values].sort((a, b) => a - b);
@@ -209,8 +230,9 @@ export function selectPoints(yObs: readonly number[], points: readonly GivenSigm
   const { mask, blocksOnly } = repeatedNegative(yObs);
   if (mask !== undefined) yObs.forEach((y, i) => { if (y === mask) reason[i] = "mask"; });
 
+  const rawCounts = blocksOnly && isRawCounts(yObs, given);
   if (zero.includes(true)) {
-    if (!blocksOnly || !isRawCounts(yObs, given)) {
+    if (!rawCounts) {
       zero.forEach((z, i) => { if (z) reason[i] = "unknownCount"; });
     } else {
       const at = yObs.flatMap((y, i) => (reason[i] === undefined && Number.isFinite(y) ? [i] : []));
@@ -219,7 +241,22 @@ export function selectPoints(yObs: readonly number[], points: readonly GivenSigm
       for (const k of [...paddingRuns(y, z), ...paddingBetweenSteps(y, z)]) reason[at[k]!] = "padding";
     }
   }
-  return { excluded: reason.map((r) => r !== undefined), sigma, reason, ...(mask !== undefined ? { maskValue: mask } : {}) };
+  return { excluded: reason.map((r) => r !== undefined), sigma, reason, rawCounts, ...(mask !== undefined ? { maskValue: mask } : {}) };
+}
+
+/**
+ * Each point's σ beside a calculated curve: what the fit weighs it with and
+ * every agreement factor of that curve is made with. In raw counts √y_calc for a
+ * point the curve accounts for; else, and in all other data, the selection's own σ.
+ */
+export function curveSigma(selection: PointSelection, yObs: ArrayLike<number>, yCalc: ArrayLike<number>): readonly number[] {
+  if (!selection.rawCounts) return selection.sigma;
+  return selection.sigma.map((observed, i) => {
+    const calc = yCalc[i]!;
+    // Also a curve with no value here (NaN).
+    if (!(Math.abs(yObs[i]! - calc) <= NOISE_SIGMA * Math.sqrt(Math.max(calc, 1)))) return observed;
+    return Math.sqrt(Math.max(calc, LEAST_VARIANCE));
+  });
 }
 
 /** The mask of `selectPoints` alone: true where the point is left out. */

@@ -24,7 +24,7 @@
  */
 
 import type { RefinementParameter } from "@/core/refinement/types";
-import type { RefinementProblem } from "@/core/refinement/engine";
+import { weightedAtStart, type RefinementProblem } from "@/core/refinement/engine";
 import { refines } from "@/core/refinement/constraints";
 import {
   logLikelihood,
@@ -422,7 +422,7 @@ export function sampleNuts(
   gradChi2: GradChi2,
   options: NutsOptions,
 ): NutsResult {
-  const target = buildTarget(problem, gradChi2, options);
+  const target = buildTarget(weightedAtStart(problem), gradChi2, options);
   const { freeParams, freeIds, transforms } = target;
   const n = freeParams.length;
   const maxDepth = options.maxTreeDepth ?? 10;

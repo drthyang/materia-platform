@@ -150,7 +150,7 @@ describe("noise-free: the app's moments fit against the independent pattern", ()
   it("one fit after a nuclear-only fit is biased with no noise at all: the bias is the sequence's, not the statistics'", () => {
     const c = caseOf(MODEL_A, 6);
     const s = sequence(c, cleanPoints(c.clean), 4);
-    expect(s.steps[0]!.moment).toBeCloseTo(4.062, 2);
+    expect(s.steps[0]!.moment).toBeCloseTo(4.056, 2);
     // The nuclear-only fit lifted the background and the scale over the satellites it did not model.
     expect(s.steps[0]!.background).toBeGreaterThan(205);
     expect(s.steps[0]!.scale / 0.08).toBeGreaterThan(1.012);
@@ -217,13 +217,14 @@ describe("Finding 1 — Refine moments after a nuclear-only fit (independent MnW
     const before = page.session();
     const ranked = page.step.handle.state().candidates.find((g) => g.id === id)!.fit!;
     expect(page.step.handle.state().best).toBe(id);
-    expect(ranked.moments[0]!.muB).toBeCloseTo(4.064, 2);
+    expect(ranked.moments[0]!.muB).toBeCloseTo(4.058, 2);
     // A ranking fits every group against the page as it stands, and changes no row of it.
     expect(page.session()).toBe(before);
     // The same single fit, asked of the page's fit without rounds.
     const single = await fitMoments(powderMomentFit(null, page.session(), FIT_RANGE), c.build);
     expect(single.rounds).toBeUndefined();
-    expect(page.fitter.moment(single.values)).toBeCloseTo(ranked.moments[0]!.muB, 6);
+    // Two ways to one minimum, each stopped by χ²: within a hundredth of the esd (0.014 µB).
+    expect(Math.abs(page.fitter.moment(single.values) - ranked.moments[0]!.muB)).toBeLessThan(1.4e-4);
     page.step.handle.choose(id);
     const wR = await page.step.refineMoments();
     // Lower than the ranking table's wR for the same group: the line beside the table says why.
@@ -269,7 +270,7 @@ describe("the rows Refine moments hands back to the page", () => {
     // Why the rows must reach the page: on the nuclear-only scale and background the same Refine takes the moment back.
     const without = withMomentRoundRows(session, reRefinedRows(page.nuclearOnly.powderParams));
     const back = await powderFit(client, { session: without, instrument: DEFAULT_INSTRUMENT, fitRange: FIT_RANGE, result: null }, { maxIterations: 20 });
-    expect(back.parameters.mom_Mn1_0!).toBeCloseTo(4.064, 2);
+    expect(back.parameters.mom_Mn1_0!).toBeCloseTo(4.058, 2);
     // A free set with a nuclear row in it asks for nothing: its esds are its own.
     expect(momentsOnlyEsdOptions(session.powderParams.map((p) => (p.id === "scale" ? { ...p, fixed: false } : p)))).toEqual({});
   }, 60_000);

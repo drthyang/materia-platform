@@ -37,6 +37,16 @@ export interface RefinementProblem {
   readonly parameters: readonly RefinementParameter[];
   readonly observations: Float64Array;
   readonly weights: Float64Array;
+  /**
+   * For data whose variance follows the calculated pattern (raw counts:
+   * pointSelection.ts `curveSigma`): the weights at a calculated pattern, as
+   * `calculate` returns it. The fit then takes them anew from the curve each
+   * cycle starts from, holds them through that cycle's trial steps, and ends
+   * with those of its last curve: its agreement factors, χ² and esds are of
+   * them. `weights` are then those of the observed values, for a reader that
+   * has no curve. A weight is 0 in both or in neither.
+   */
+  readonly weightsAt?: (yCalc: Float64Array) => Float64Array;
   readonly calculate: (values: Readonly<Record<string, number>>, options?: CalculateOptions) => Float64Array;
   /**
    * Optional analytic derivatives (roadmap F1.1). Given the current free
@@ -738,6 +748,13 @@ export interface AnalyticRequest {
 /** What the core yields: a batch of value-sets to evaluate, or an analytic-columns request. */
 type CoreRequest = Record<string, number>[] | AnalyticRequest;
 
+/** `problem` with the weights of the curve at its parameters' values: for a reader that takes no steps, or holds the weights while it does (a sampler). */
+export function weightedAtStart(problem: RefinementProblem): RefinementProblem {
+  if (!problem.weightsAt) return problem;
+  const { weightsAt, ...fixed } = problem;
+  return { ...fixed, weights: weightsAt(problem.calculate(Object.fromEntries(problem.parameters.map((p) => [p.id, p.value])))) };
+}
+
 /**
  * The Levenberg–Marquardt core as a sans-io generator: it yields batches of
  * value-sets to evaluate and receives their `calculate` results, so the SAME
@@ -751,7 +768,7 @@ type CoreRequest = Record<string, number>[] | AnalyticRequest;
  * analytic columns.
  */
 function* refineCore(
-  problem: RefinementProblem,
+  given: RefinementProblem,
   options: Partial<RefinementOptions> = {},
   // Whether this driver may consult the problem's closed-form columns (roadmap
   // F1.1) — a statement about WHERE the generator runs, not about the numerics:
@@ -770,6 +787,8 @@ function* refineCore(
   // receives the columns, which must be exactly `problem.analyticColumns`'.
   allowAnalytic: boolean | "remote" = false,
 ): Generator<CoreRequest, RefinementResult, Float64Array[] | readonly (Float64Array | null)[]> {
+  // The problem at the weights in force: the data's own, or those of a curve (`weightsAt`).
+  let problem = given;
   const opts = { ...DEFAULT_OPTIONS, ...options };
   const useAnalytic = allowAnalytic !== false && (opts.analyticDerivatives ?? false);
   // The analytic columns at a point: inline, or asked of the driver.
@@ -804,15 +823,26 @@ function* refineCore(
     computeAgreementFactors(problem.observations.subarray(0, dataLength), yCalc.subarray(0, dataLength), problem.weights.subarray(0, dataLength), nParams);
   // Σ w·y_obs² over the data: zero when the observations are all zero (a residual
   // posed as the observable), where Rw reads 0 and says nothing about the fit.
-  let dataScale = 0;
-  for (let i = 0; i < dataLength; i++) dataScale += problem.weights[i]! * problem.observations[i]! ** 2;
+  const dataScaleNow = (): number => {
+    let sum = 0;
+    for (let i = 0; i < dataLength; i++) sum += problem.weights[i]! * problem.observations[i]! ** 2;
+    return sum;
+  };
+  let dataScale = dataScaleNow();
   const withChi = (yCalc: Float64Array): { yCalc: Float64Array; chi: number } => ({
     yCalc,
     chi: chiSquared(problem.observations, yCalc, problem.weights),
   });
+  /** The point `at`, scored by the weights of its own curve from here on. */
+  const reweighted = (at: { yCalc: Float64Array; chi: number }): { yCalc: Float64Array; chi: number } => {
+    if (!given.weightsAt) return at;
+    problem = { ...given, weights: given.weightsAt(at.yCalc) };
+    dataScale = dataScaleNow();
+    return withChi(at.yCalc);
+  };
 
   if (n === 0) {
-    const { yCalc, chi } = withChi(((yield [valuesRecord(problem.parameters, freeIds, freeValues)]) as Float64Array[])[0]!);
+    const { yCalc, chi } = reweighted(withChi(((yield [valuesRecord(problem.parameters, freeIds, freeValues)]) as Float64Array[])[0]!));
     const agreement = dataAgreement(yCalc, 0);
     return recordResultYCalc({
       status: "converged",
@@ -824,7 +854,7 @@ function* refineCore(
     }, yCalc.slice(0, dataLength));
   }
 
-  let current = withChi(((yield [valuesRecord(problem.parameters, freeIds, freeValues)]) as Float64Array[])[0]!);
+  let current = reweighted(withChi(((yield [valuesRecord(problem.parameters, freeIds, freeValues)]) as Float64Array[])[0]!));
   let status: RefinementStatus = "maxIterations";
   const solveDropped = new Set<string>();
   let maxSolveZeroCount = 0;
@@ -843,6 +873,8 @@ function* refineCore(
   const largeAtomMoves: LargeAtomMove[] = [];
 
   for (let iter = 0; iter < opts.maxIterations; iter++) {
+    if (iter > 0) current = reweighted(current);
+    const chiBefore = current.chi;
     const r = weightedResiduals(problem.observations, current.yCalc, problem.weights);
     const { sets, plan } = jacobianPlan(problem, freeParams, freeValues, yield* analyticAt(freeValues), opts.differenceSteps);
     const jac = assembleJacobian(problem, plan, n, current.yCalc, (yield sets) as Float64Array[]);
@@ -974,8 +1006,8 @@ function* refineCore(
       break;
     }
     if (history.length >= 2) {
-      const prev = history[history.length - 2]!.chiSquared;
-      const rel = Math.abs(prev - current.chi) / Math.max(prev, 1e-30);
+      // Against the χ² this cycle started from, at the same weights: the last cycle's own where the weights are the data's.
+      const rel = Math.abs(chiBefore - current.chi) / Math.max(chiBefore, 1e-30);
       if (rel < opts.convergenceTolerance) {
         status = "converged";
         break;
@@ -1001,6 +1033,8 @@ function* refineCore(
   // robust crystallographic least-squares pattern used by GSAS-II: keep stable
   // directions, drop near-null ones, and report the troublemakers.
   const esd: Record<string, number> = {};
+  // A cycle that accepted no step stands on the curve its weights are of.
+  if (!currentPointJacobian) current = reweighted(current);
   const reducedChi = current.chi / dof;
   const finalResiduals = weightedResiduals(problem.observations, current.yCalc, problem.weights);
   // The Jacobian at the final point. When the last cycle accepted no step the

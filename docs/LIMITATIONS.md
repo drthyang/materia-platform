@@ -247,15 +247,26 @@ approximate, however plausible its output looks.
 ## Powder diffraction
 
 **Low counts**
-- **A fit of few counts per point reads low, and this is not fixed.** The
-  weights are 1/σ² with σ² the observed count (1 at zero counts), so a point
-  that happened to come out low pulls harder than one that came out high. A
-  flat background of 1 count reads 26 % low, of 2 counts 32 %, of 5 counts
-  24 %; on a background of 1 count the area of a peak 5 counts high reads 25 %
-  low, and of one 1 count high 38 %. The esds do not show it. Bin the data, or
-  count longer, before trusting intensities (scale, B, occupancy, moments)
-  there. Weights taken from the calculated curve would remove the bias; they
-  are not implemented.
+- **Raw counts are weighed by the calculated curve**, σ² = y_calc, and a fit of
+  few counts per point is unbiased: a background of 1 to 100 counts comes out
+  within 1 to 2 % where the model is right. By the observed counts, as before
+  2026-12-22 and as other Rietveld programs do by default, a background of 2 counts reads
+  about 32 % low, and one of 100 counts 1 % low.
+  - **A model that lacks a peak** still has its background pulled up by it, by
+    about 3 to 5 % for ten strong foreign peaks in a hundred line widths, where the observed counts gave
+    2 % at 100 counts and hid it under their own bias at a few. A point more
+    than 5σ from the curve keeps its observed weight; without that rule it would
+    be 35 %. Between 1 and 5σ a foreign peak's points weigh a little more than
+    before.
+  - **wR and GoF are of the curve they belong to**: two models of one low-count
+    pattern are scored with slightly different weights. At 100 counts and more
+    the difference is small.
+  - The Le Bail step of the Prefit and MCP's cell check, which refine the cell
+    from peak positions, still weigh by the observed counts.
+  - The files for FullProf and GSAS-II carry √y_obs, and those programs weigh by
+    it: at low counts they read lower than MATERIA.
+  - **Data that are not raw counts keep the bias**: the calculated curve alone
+    does not give the variance of a point divided by a spectrum.
 - Zeros of raw counts are fitted. Before 2026-12-22 zeros were left out of the
   fit, wR, GoF and the point count where there were five or more of them and 0
   was the commonest value at or below 0, which kept the high side of the noise

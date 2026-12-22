@@ -104,7 +104,7 @@ import { savedInstrumentRejected } from "@/app/savedInstrument";
 import type { InstrumentNote } from "@/app/ui/PowderValidation";
 import { color as theme, card as themeCard, uppercaseLabel as themeLabel, mono as themeMono, fz, toolbarBtn, resetRangeBtn, space, cardHeadRow, cardHeadLead, cardHeadLabel, plotToolbar } from "@/app/theme";
 import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
-import { excludedPointMask, leftOutNote, selectPoints } from "@/core/refinement/pointSelection";
+import { curveSigma, excludedPointMask, leftOutNote, selectPoints } from "@/core/refinement/pointSelection";
 import { offsetNote } from "@/core/diagnostics/powderValidation";
 import { secondLine, type InstrumentConstants, type InstrumentParameters } from "@/core/diffraction/instrument";
 import { type Session, SYNTHETIC_SOURCE, EMPTY_SOURCE } from "@/app/powderSession";
@@ -2324,8 +2324,9 @@ function QualityPanel({
   openSections: ReadonlySet<EvidenceSection>;
   onToggleSection: (section: EvidenceSection) => void;
 }): JSX.Element {
-  // σ as the engine weights the points (data σ, else counting statistics).
-  const sigma = useMemo(() => selectPoints(pattern.points.map((p) => p.yObs), pattern.points).sigma, [pattern]);
+  // σ as the engine weights the points (data σ, else counting statistics; raw counts by the curve on screen).
+  const selection = useMemo(() => selectPoints(pattern.points.map((p) => p.yObs), pattern.points), [pattern]);
+  const sigma = useMemo(() => curveSigma(selection, curves.yObs, curves.yCalc), [selection, curves]);
   // The Rietveld partition with the fit's χ² attributed to every reflection.
   // With impurity phases it splits each point among every phase's peaks.
   const phasesKey = (extraPhases ?? []).map((p) => p.id).join(",");

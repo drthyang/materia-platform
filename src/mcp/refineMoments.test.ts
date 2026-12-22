@@ -453,7 +453,7 @@ describe("refine_magnetic_powder: one side at a time", () => {
     expect(once.result.methodNote).toBeUndefined();
     expect(once.result.diagnostics?.esdIncludes).toBeUndefined();
     // The single step reads low (4.06 for 4.2): the bias the moments fit removes.
-    expect(fitter.moment(once.result.parameters)).toBeCloseTo(4.064, 2);
+    expect(fitter.moment(once.result.parameters)).toBeCloseTo(4.058, 2);
     // With restarts it is the moment search, still moment rows alone, with the same note; its rows go straight to refine_moments.
     const searched = await refine_magnetic_powder({ ...args, parameters: free(args.parameters, isMoment), restarts: 2 });
     expect(searched.note).toBe(note);
