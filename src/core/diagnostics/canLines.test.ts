@@ -16,6 +16,7 @@ import { applyParameters } from "@/core/workflow/apply";
 import { reflectionDRange } from "@/core/workflow/powder";
 import type { PowderPattern } from "@/core/diffraction/types";
 import { canPhaseTicks } from "@/visualization/canTicks";
+import { debyeWallerB } from "@/core/diagnostics/canLines";
 
 /**
  * The can lines checked against calculations written here, not the engine's:
@@ -211,8 +212,9 @@ describe("can lines: V against Al intensities", () => {
   it("per atom, V's lines are b²(V)/b²(Al) = 0.0123 of Al's (time of flight: I = m·d⁴·|F|²)", () => {
     const ctx = tofContext();
     const [v, al] = canLines(ctx);
-    const B = 8 * Math.PI * Math.PI * 0.006;
+    // Each metal's own B at 293 K (no temperature stated; Peng et al. 1996), since review round 2.
     const perAtom = (p: typeof v, atoms: number): number[] => p!.lines.map((l) => {
+      const B = debyeWallerB(p!.can.debyeWaller!, 293);
       // A line of several reflections at one d ("4 1 1/3 3 0") holds their multiplicities together.
       const m = l.hkl.split("/").reduce((sum, one) => { const [h, k, ll] = one.trim().split(/\s+/).map(Number) as [number, number, number]; return sum + multiplicity(h, k, ll); }, 0);
       const dw = Math.exp(-B / (2 * l.d * l.d));

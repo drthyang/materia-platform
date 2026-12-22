@@ -1,13 +1,20 @@
 /**
- * The sample temperature a data file states, when it states one: in a header
- * or comment line, as "temperature 10 K", "Temp: 4.2 K", "T = 300 K",
- * "temperature 25 °C", or a CIF's _diffrn_ambient_temperature (K).
+ * The sample temperature a data file states, when it states one, by the
+ * coordinator's rule (review round 2 of #194): only where a line says it is
+ * the sample's or the measurement's. The line, its comment mark ("#", "!")
+ * aside, begins "temperature", "sample temperature", "measurement
+ * temperature" or "measured at" (then optionally "T ="), optionally followed
+ * by ":", "=", "is" or "was", then one value in kelvin (an uncertainty after
+ * it, "± 0.05" or "(1)", allowed), and nothing after it but punctuation; or
+ * it begins "T =" or "temp=", likewise. A CIF's _diffrn_ambient_temperature
+ * (K) counts too.
  *
- * Nothing is guessed: a number with no unit, a sample name ("…_at_300K") or a
- * value at or below 0 K (a reduction's placeholder, as in "at temperature
- * 0.0 K") does not count, nor a line that states something else about the
- * temperature ("Temperature stability: ±0.05 K", "ΔT = 0.5 K", "Temperature
- * range 10 K to 300 K"). Two different temperatures in one file give none.
+ * Anything else reads none: a word before "temperature" ("Target", "Debye",
+ * "Curie", "Base", "Maximum", "annealed at"), a second temperature, a range
+ * or a rate after the value, a value in °C, a number with no unit. A missed
+ * reading is safe; a wrong one is not. A value at or below 0 K (a
+ * reduction's placeholder) does not count. Two different temperatures in one
+ * file give none.
  */
 
 export interface StatedTemperature {
@@ -25,34 +32,29 @@ export type TemperatureReading =
 const NUM = String.raw`([-+]?\d+(?:\.\d+)?)`;
 /** An uncertainty after the value ("10 ± 0.05 K", "10(1) K"): the value is read, the uncertainty left. */
 const UNCERTAINTY = String.raw`(?:\s*(?:±|\+/-)\s*\d+(?:\.\d+)?|\(\d+\))?`;
-const PATTERNS: readonly { re: RegExp; unit?: "K" }[] = [
-  // "temperature 10 K", "Temp: 4.2 K", "TEMP 25 C", "temperature = 300.0K": the value right after the word (a colon or = between),
-  // so "Temperature stability: ±0.05 K" or "Temperature range 10 K to 300 K" state no temperature of the sample.
-  { re: new RegExp(String.raw`\btemp(?:erature)?\b[ \t]*[:=]?[ \t]*${NUM}${UNCERTAINTY}\s*(K|°\s*C|deg\s*C|C)\b(?![ \t]*(?:to|-|–)[ \t]*\d)`, "gi") },
-  // "T = 300 K"; not "ΔT = 0.5 K", a step
-  { re: new RegExp(String.raw`(?<![ΔδΔ∆])\bT\s*=\s*${NUM}${UNCERTAINTY}\s*(K)\b`, "g") },
-  // CIF, always kelvin
-  { re: new RegExp(String.raw`_diffrn_ambient_temperature\s+${NUM}`, "g"), unit: "K" },
+/** The value in kelvin, and nothing after it but punctuation. */
+const VALUE_TO_END = String.raw`${NUM}${UNCERTAINTY}\s*K(?![A-Za-z0-9/])[\s.,;:)!]*$`;
+const LEAD = String.raw`^[\s#!;*%]*`;
+const LINE_PATTERNS: readonly RegExp[] = [
+  // "Temperature: 10 K", "Sample temperature was 100 K", "measurement temperature = 4.2 K", "Temp: 4.2 K"
+  new RegExp(String.raw`${LEAD}(?:(?:sample|measurement)\s+)?temp(?:erature)?\b\s*(?::|=|\bis\b|\bwas\b)?\s*${VALUE_TO_END}`, "i"),
+  // "measured at 300 K", "measured at T = 300 K"
+  new RegExp(String.raw`${LEAD}measured\s+at\s*(?:T\s*=\s*)?(?::|=|\bis\b|\bwas\b)?\s*${VALUE_TO_END}`, "i"),
+  // "T = 300 K", "temp=4.2K" at the start of a line
+  new RegExp(String.raw`${LEAD}(?:T|temp)\s*=\s*${VALUE_TO_END}`, "i"),
 ];
-
-function lineAround(text: string, at: number): string {
-  const a = text.lastIndexOf("\n", at) + 1;
-  const b = text.indexOf("\n", at);
-  return text.slice(a, b < 0 ? text.length : b).trim().slice(0, 160);
-}
+/** A CIF's measurement temperature, always kelvin. */
+const CIF = new RegExp(String.raw`^\s*_diffrn_ambient_temperature\s+${NUM}`);
 
 export function statedTemperature(text: string | null | undefined): TemperatureReading {
   if (!text) return { kind: "none" };
   const found: StatedTemperature[] = [];
-  for (const { re, unit } of PATTERNS) {
-    re.lastIndex = 0;
-    for (let m = re.exec(text); m; m = re.exec(text)) {
-      const v = Number(m[1]);
-      const u = unit ?? m[2]!.replace(/\s+/g, "").toUpperCase();
-      const kelvin = u === "K" ? v : v + 273.15;
-      if (!Number.isFinite(kelvin) || kelvin <= 0) continue;
-      found.push({ kelvin, text: lineAround(text, m.index) });
-    }
+  for (const raw of text.split(/\r?\n/)) {
+    const m = LINE_PATTERNS.map((re) => raw.match(re)).find((x) => x) ?? raw.match(CIF);
+    if (!m) continue;
+    const kelvin = Number(m[1]);
+    if (!Number.isFinite(kelvin) || kelvin <= 0) continue;
+    found.push({ kelvin, text: raw.trim().slice(0, 160) });
   }
   if (found.length === 0) return { kind: "none" };
   const distinct = found.filter((t, i) => found.findIndex((u) => Math.abs(u.kelvin - t.kelvin) <= 0.5) === i);

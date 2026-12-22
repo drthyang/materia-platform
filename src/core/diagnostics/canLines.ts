@@ -12,9 +12,10 @@
  * (default 1). A part that does not sit at the sample position shifts its
  * lines as well; the scale absorbs both. Nothing is fitted or excluded.
  *
- * Widths: the page's own profile at that d (constant wavelength or time of
- * flight, the isotropic part: instrument and isotropic sample terms), measured
- * on the profile itself: the apex and the full width at half maximum, found
+ * Widths (the owner's decision, 2026-12-22): the instrument's resolution
+ * alone, a well-crystallised can being sharper than the sample: an instrument
+ * file's own terms, else the page's profile with the sample's size and
+ * microstrain left out (resolutionOnly), measured on the profile itself: the apex and the full width at half maximum, found
  * by bisection on the calculated peak shape, so asymmetric shapes (FCJ, the
  * back-to-back exponentials of time of flight) are measured as drawn.
  *
@@ -23,7 +24,9 @@
  * line's apex.
  *
  * Intensities: the can phase's |F|² with the neutron coherent scattering
- * lengths (Al 3.449 fm, V −0.3824 fm), its multiplicity, and the page's
+ * lengths (Al 3.449 fm, V −0.3824 fm) and each metal's own Debye–Waller B at
+ * the data file's stated temperature, else 293 K (the owner's decision,
+ * 2026-12-22; Peng et al. 1996, AL_DEBYE_WALLER), its multiplicity, and the page's
  * Lorentz factor and intensity corrections (placePeaks). Relative within each
  * can phase; across phases, per unit volume of metal (÷ V_cell²), which is
  * what an equal volume of can wall gives. The absolute scale relative to the
@@ -37,7 +40,9 @@ import { synthesizePattern, type ProfileOptions, type ProfilePeak } from "@/core
 import type { PowderPattern, Radiation } from "@/core/diffraction/types";
 import { cellVolume } from "@/core/crystal/unitCell";
 import type { StructureModel } from "@/core/crystal/types";
-import { placePeaks, reflectionDRange, type PowderProfile } from "@/core/workflow/powder";
+import { placePeaks, reflectionDRange, type FitRange, type PowderProfile } from "@/core/workflow/powder";
+import { centringTranslations } from "@/core/crystal/symmetry";
+import { laueRotations } from "@/core/diffraction/merge";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { phaseBindingsFor } from "@/core/workflow/multiPhase";
 import { resolveTies } from "@/core/refinement/constraints";
@@ -63,6 +68,68 @@ export interface CanPhase {
   /** Short label on the plot and in the tables. */
   readonly label: string;
   readonly expansion?: ExpansionTable;
+  /** The metal's Debye–Waller B against temperature: its thermal motion at the temperature the card uses. */
+  readonly debyeWaller?: DebyeWallerTable;
+}
+
+/** A Debye–Waller B (Å²) against temperature (K), as a source tabulates it. */
+export interface DebyeWallerTable {
+  readonly source: string;
+  /** [T (K), B (Å²)], by T. */
+  readonly points: readonly (readonly [number, number])[];
+}
+
+const PENG_1996 = "Peng, Ren, Dudarev & Whelan, Acta Cryst. A52 (1996) 456, supplementary Table 1 (SUP82472)";
+
+/**
+ * Debye–Waller B (Å²) of aluminium (FCC) and vanadium (BCC) from 1 to 900 K
+ * and 1 to 1000 K, every row of the source's Table 1 as printed (from the
+ * phonon density of states). The table's higher rows are B ∝ T (Al from
+ * 100 K, V from 80 K: 0.0266 and 0.0195 Å² per 10 K), and the printed values
+ * drop where they begin (Al 0.3374 at 90 K to 0.2666 at 100 K; V 0.2277 at
+ * 77 K to 0.1563 at 80 K): kept as printed. At 293 K, Al 0.7806 Å²
+ * (U = B/8π² = 0.00989 Å²), V 0.5718 Å² (U = 0.00724 Å²).
+ */
+export const AL_DEBYE_WALLER: DebyeWallerTable = {
+  source: PENG_1996,
+  points: [
+    [1, 0.2697], [2, 0.2697], [3, 0.2698], [4, 0.2698], [5, 0.2699], [6, 0.2700], [7, 0.2701], [8, 0.2702],
+    [9, 0.2704], [10, 0.2705], [15, 0.2716], [20, 0.2730], [25, 0.2749], [30, 0.2772], [40, 0.2831], [50, 0.2906],
+    [60, 0.2998], [65, 0.3050], [70, 0.3107], [75, 0.3167], [77, 0.3193], [80, 0.3232], [85, 0.3301], [90, 0.3374],
+    [100, 0.2666], [110, 0.2932], [120, 0.3198], [130, 0.3465], [140, 0.3731], [150, 0.3998], [160, 0.4264], [170, 0.4531],
+    [180, 0.4797], [190, 0.5064], [200, 0.5330], [210, 0.5596], [220, 0.5863], [230, 0.6129], [240, 0.6395], [250, 0.6662],
+    [260, 0.6928], [270, 0.7194], [280, 0.7460], [290, 0.7727], [293, 0.7806], [295, 0.7860], [300, 0.7993], [310, 0.8259],
+    [320, 0.8525], [330, 0.8791], [340, 0.9057], [350, 0.9323], [375, 0.9988], [400, 1.0652], [450, 1.1981], [500, 1.3308],
+    [600, 1.5958], [700, 1.8603], [800, 2.1241], [900, 2.3870],
+  ],
+};
+export const V_DEBYE_WALLER: DebyeWallerTable = {
+  source: PENG_1996,
+  points: [
+    [1, 0.1601], [2, 0.1601], [3, 0.1602], [4, 0.1602], [5, 0.1603], [6, 0.1605], [7, 0.1606], [8, 0.1608],
+    [9, 0.1610], [10, 0.1612], [15, 0.1626], [20, 0.1646], [25, 0.1672], [30, 0.1703], [40, 0.1783], [50, 0.1886],
+    [60, 0.2011], [65, 0.2082], [70, 0.2159], [75, 0.2242], [77, 0.2277], [80, 0.1563], [85, 0.1660], [90, 0.1758],
+    [100, 0.1953], [110, 0.2148], [120, 0.2343], [130, 0.2539], [140, 0.2734], [150, 0.2929], [160, 0.3124], [170, 0.3320],
+    [180, 0.3515], [190, 0.3710], [200, 0.3905], [210, 0.4100], [220, 0.4295], [230, 0.4490], [240, 0.4685], [250, 0.4880],
+    [260, 0.5075], [270, 0.5270], [280, 0.5465], [290, 0.5660], [293, 0.5718], [295, 0.5757], [300, 0.5855], [310, 0.6050],
+    [320, 0.6245], [330, 0.6439], [340, 0.6634], [350, 0.6829], [375, 0.7315], [400, 0.7801], [450, 0.8773], [500, 0.9744],
+    [600, 1.1681], [700, 1.3612], [800, 1.5536], [900, 1.7451], [1000, 1.9356],
+  ],
+};
+
+/** The temperature the cans' thermal motion is taken at when the data file states none (K): the library cells' room temperature. */
+export const ROOM_TEMPERATURE = 293;
+
+/** B (Å²) at T (K): linear between the table's rows; its first row below them, its last above. */
+export function debyeWallerB(table: DebyeWallerTable, T: number): number {
+  const pts = table.points;
+  if (!(T > pts[0]![0])) return pts[0]![1];
+  const last = pts[pts.length - 1]!;
+  if (T >= last[0]) return last[1];
+  let i = 0;
+  while (T > pts[i + 1]![0]) i++;
+  const [[t0, b0], [t1, b1]] = [pts[i]!, pts[i + 1]!];
+  return b0 + ((b1 - b0) * (T - t0)) / (t1 - t0);
 }
 
 /**
@@ -124,8 +191,8 @@ export { CAN_SCALE_RANGE, canScaleAccepted } from "@/core/diagnostics/canScale";
 
 /** The cans shown, in this order. A further can is one more entry (its phase in the known-phase library). */
 export const CAN_PHASES: readonly CanPhase[] = [
-  { phase: "V", label: "V can", expansion: V_EXPANSION },
-  { phase: "Al", label: "Al can", expansion: AL_EXPANSION },
+  { phase: "V", label: "V can", expansion: V_EXPANSION, debyeWaller: V_DEBYE_WALLER },
+  { phase: "Al", label: "Al can", expansion: AL_EXPANSION, debyeWaller: AL_DEBYE_WALLER },
 ];
 
 /**
@@ -133,7 +200,7 @@ export const CAN_PHASES: readonly CanPhase[] = [
  * cubic Hermite between the table's rows with α as the slope (dΔL/L₀/dT = α,
  * to the 10⁻⁵ of α the difference between L₀ and L(T) makes), the slopes
  * limited where needed so the curve never turns back between two rows (flat
- * between two equal rows, as V's 5, 20 and 25 K are). Null outside
+ * between two equal rows, as V's at 5 and 25 K are). Null outside
  * the table's range: no value is extrapolated. Below the table's first row
  * (5 K) the contraction no longer changes, and its value there is taken.
  *
@@ -187,7 +254,67 @@ export interface CanLineContext {
   readonly applied: AppliedModel;
   readonly options: ProfileOptions;
   readonly applyLorentz: boolean;
+  /** The page's fit window (the pattern's x unit), when one is set: the lines are read within it. */
+  readonly window?: FitRange;
+  /**
+   * The model the can lines are drawn with: the page's, with the sample's own
+   * size and microstrain left out, and with the instrument file's resolution
+   * in place of the page's profile when a file is loaded (the owner's decision,
+   * 2026-12-22: a well-crystallised can is sharper than the sample). Absent:
+   * the page's model as it is. `applied` stays the page's, for the sample's own
+   * reflections.
+   */
+  readonly canApplied?: AppliedModel;
+  /** Where the can lines' widths come from, as the card says it. Absent with `canApplied`. */
+  readonly widthSource?: WidthSource;
+  /** The temperature (K) the cans' thermal motion is taken at: the data file's stated one, else ROOM_TEMPERATURE. */
+  readonly temperature?: number;
 }
+
+/**
+ * Where the can lines' widths come from: the instrument file's resolution; the
+ * page's profile without the sample's size and microstrain; or, on a TOF page
+ * whose isotropic microstrain also carries the instrument's σ₁ (the two have
+ * one form, and the page holds no σ₁ of its own), that profile with the
+ * microstrain kept.
+ */
+export type WidthSource = "instrument file" | "page profile" | "page profile, microstrain kept";
+
+/** The instrument's resolution terms, as an instrument file gives them (the page's model built from the file's own values). */
+export type ResolutionWidths = Pick<AppliedModel, "peakWidth" | "caglioti" | "lorentzian" | "axial" | "tofProfile" | "tofFile">;
+
+/**
+ * A model's peak widths from the instrument's resolution alone: the sample's
+ * own size and microstrain terms left out (the isotropic microstrain, the
+ * Stephens and uniaxial terms, a TOF file's sample terms), and, given, the
+ * instrument file's resolution terms in place of the model's profile. GSAS-II's
+ * Caglioti U, V, W, its Lorentzian X, Y and the FCJ asymmetry are instrument
+ * terms (an `.instprm` holds them), as are the TOF α, β, σ and γ terms.
+ */
+export function resolutionOnly(applied: AppliedModel, file?: ResolutionWidths | null): { readonly applied: AppliedModel; readonly source: WidthSource } {
+  const { stephensStrain: _s, uniaxialSize: _u, uniaxialStrain: _v, mustrainIso, caglioti, lorentzian, axial, tofProfile, tofFile, ...rest } = applied;
+  // A TOF page without a file whose σ₁ is 0 and whose isotropic microstrain is set: the microstrain is the only ∝d Gaussian width,
+  // the instrument's σ₁ in it (app/powderSpec.ts seeds it from the instrument's resolution and emits no σ₁ beside it). Kept.
+  const kept = !file && !tofFile && tofProfile !== undefined && tofProfile.sig1 === 0 && mustrainIso !== undefined && mustrainIso !== 0;
+  const widths: ResolutionWidths = file ?? { peakWidth: applied.peakWidth, ...(caglioti ? { caglioti } : {}), ...(lorentzian ? { lorentzian } : {}), ...(axial ? { axial } : {}), ...(tofProfile ? { tofProfile } : {}), ...(tofFile ? { tofFile } : {}) };
+  const instrumentFile = widths.tofFile ? (({ sampleSize: _size, ...f }) => ({ ...f, sampleGauss: 0, sampleLorentz: 0 }))(widths.tofFile) : undefined;
+  return {
+    applied: {
+      ...rest,
+      peakWidth: widths.peakWidth,
+      ...(widths.caglioti ? { caglioti: widths.caglioti } : {}),
+      ...(widths.lorentzian ? { lorentzian: widths.lorentzian } : {}),
+      ...(widths.axial ? { axial: widths.axial } : {}),
+      ...(widths.tofProfile ? { tofProfile: widths.tofProfile } : {}),
+      ...(instrumentFile ? { tofFile: instrumentFile } : {}),
+      ...(kept ? { mustrainIso } : {}),
+    },
+    source: file ? "instrument file" : kept ? "page profile, microstrain kept" : "page profile",
+  };
+}
+
+/** The context the can lines themselves are read in: their model. */
+const canContext = (ctx: CanLineContext): CanLineContext => (ctx.canApplied ? { ...ctx, applied: ctx.canApplied } : ctx);
 
 /** What a page holds that the lines are placed with. */
 export interface CanLinePage {
@@ -197,6 +324,12 @@ export interface CanLinePage {
   readonly parameters: readonly RefinementParameter[];
   readonly bindings: readonly ParameterBinding[];
   readonly profile: PowderProfile;
+  /** The page's fit window, when one is set. */
+  readonly window?: FitRange | null;
+  /** The temperature the data file states (K), if it states one. */
+  readonly temperature?: number | null;
+  /** The instrument file's resolution, when the page's instrument comes from a file (given the page's model, for its single width); null where the file gives none. */
+  readonly resolution?: ((applied: AppliedModel) => ResolutionWidths | null) | null;
 }
 
 /**
@@ -218,6 +351,9 @@ export function canLineContext(page: CanLinePage): CanLineContext | null {
     applied,
     options: { shape: page.profile.shape, ...(page.profile.eta !== undefined ? { eta: page.profile.eta } : {}) },
     applyLorentz: page.profile.lorentz ?? true,
+    ...(page.window ? { window: page.window } : {}),
+    temperature: page.temperature ?? ROOM_TEMPERATURE,
+    ...(({ applied: canApplied, source }) => ({ canApplied, widthSource: source }))(resolutionOnly(applied, page.resolution?.(applied) ?? null)),
   };
 }
 
@@ -346,9 +482,19 @@ export function compactHkl(hkl: string): string {
  * default 1): positions, the page's FWHM there, and intensities (see the module
  * header). A phase the library does not hold is left out.
  */
-export function canLines(ctx: CanLineContext, scales: Readonly<Record<string, number>> = {}, cans: readonly CanPhase[] = CAN_PHASES): CanPhaseLines[] {
-  const { dMin, dMax } = reflectionDRange(ctx.pattern, ctx.applied);
+export function canLines(page: CanLineContext, scales: Readonly<Record<string, number>> = {}, cans: readonly CanPhase[] = CAN_PHASES): CanPhaseLines[] {
+  const ctx = canContext(page);
+  const { dMin, dMax } = canDRange(ctx);
   if (!(dMax > dMin)) return [];
+  // Before any list is made: a can whose lines in the range are past what the page draws stops here (a list of 10⁵ reflections took
+  // seconds, on every recompute).
+  for (const can of cans) {
+    const model = structureOf(can.phase);
+    const s = scales[can.phase] ?? 1;
+    if (!model || !(s > 0)) continue;
+    const about = estimatedReflections(model, dMin / s);
+    if (about > MAX_CAN_REFLECTIONS) throw new CanLinesTooManyError(can.phase, about);
+  }
   const raw: { can: CanPhase; scale: number; lines: Omit<CanLine, "intensity" | "relative" | "height">[]; I: number[]; volume2: number }[] = [];
   for (const can of cans) {
     const model = structureOf(can.phase);
@@ -356,25 +502,33 @@ export function canLines(ctx: CanLineContext, scales: Readonly<Record<string, nu
     const s = scales[can.phase] ?? 1;
     if (!(s > 0)) continue;
     const reflections = generateReflections(model.cell, model.spaceGroup, dMin / s, dMax / s).map((r) => ({ ...r, d: r.d * s }));
-    const intensities = powderPeakIntensities(model, ctx.pattern.radiation, reflections, 1, undefined, ctx.applyLorentz);
+    const intensities = powderPeakIntensities(thermal(model, can, ctx.temperature), ctx.pattern.radiation, reflections, 1, undefined, ctx.applyLorentz);
     const lines: Omit<CanLine, "intensity" | "relative" | "height">[] = [];
     const I: number[] = [];
-    reflections.forEach((r, i) => {
-      const prof = profileAt(ctx, r.d);
-      if (!prof) return;
-      // The page's intensity corrections (absorption, roughness) as placePeaks applies them.
-      const placed = peaksAt(ctx, r.d, intensities[i]!.intensity).reduce((a, p) => a + p.intensity, 0);
-      const hkl = `${r.h} ${r.k} ${r.l}`;
+    // The line at each d: its profile measured once (the costly part), the reflections at that d joined into it.
+    const at = new Map<number, number | null>();
+    const byD = [...reflections.keys()].sort((a, b) => reflections[b]!.d - reflections[a]!.d);
+    let last = -1;
+    for (const i of byD) {
+      const r = reflections[i]!;
       // Reflections at one d (Al 5 1 1 and 3 3 3) are one line: both indices named, the intensities summed.
-      const same = lines.findIndex((l) => Math.abs(l.d - r.d) <= 1e-9 * r.d);
+      const same = last >= 0 && Math.abs(lines[last]!.d - r.d) <= 1e-9 * r.d ? last : -1;
+      // The page's intensity corrections (absorption, roughness) as placePeaks applies them.
+      const placed = (): number => peaksAt(ctx, r.d, intensities[i]!.intensity).reduce((a, p) => a + p.intensity, 0);
+      const hkl = `${r.h} ${r.k} ${r.l}`;
       if (same >= 0) {
         lines[same] = { ...lines[same]!, hkl: `${lines[same]!.hkl}/${hkl}` };
-        I[same] = I[same]! + placed;
-        return;
+        I[same] = I[same]! + placed();
+        continue;
       }
+      if (at.get(r.d) === null) continue;
+      const prof = profileAt(ctx, r.d);
+      at.set(r.d, prof ? lines.length : null);
+      if (!prof) continue;
       lines.push({ phase: can.phase, label: can.label, hkl, d: r.d, d293: r.d / s, x: prof.x, fwhm: prof.fwhm });
-      I.push(placed);
-    });
+      I.push(placed());
+      last = lines.length - 1;
+    }
     const v = cellVolume(model.cell) * s * s * s;
     raw.push({ can, scale: s, lines, I, volume2: v * v });
   }
@@ -391,6 +545,45 @@ export function canLines(ctx: CanLineContext, scales: Readonly<Record<string, nu
         .sort((a, b) => b.d - a.d),
     };
   });
+}
+
+/** A can's model with its own thermal motion at T (its Debye–Waller table), or the library's U where it has none. */
+function thermal(model: StructureModel, can: CanPhase, T: number | undefined): StructureModel {
+  if (!can.debyeWaller) return model;
+  const bIso = debyeWallerB(can.debyeWaller, T ?? ROOM_TEMPERATURE);
+  return { ...model, sites: model.sites.map((site) => ({ ...site, adp: { kind: "isotropic" as const, bIso } })) };
+}
+
+/** The most reflections of one can the card reads: past it the page could not draw them (and their list alone takes seconds). */
+export const MAX_CAN_REFLECTIONS = 1000;
+
+/** A can's lines in the range are past what the page draws. */
+export class CanLinesTooManyError extends Error {
+  constructor(readonly phase: string, readonly about: number) {
+    super(`${phase}: about ${Math.round(about)} reflections in the range, more than the ${MAX_CAN_REFLECTIONS} the card reads`);
+  }
+}
+
+/** The d-range the lines are read in: the data's, within the page's fit window when one is set. */
+export function canDRange(ctx: CanLineContext): { readonly dMin: number; readonly dMax: number } {
+  const w = ctx.window;
+  if (!w || (w.min === undefined && w.max === undefined)) return reflectionDRange(ctx.pattern, ctx.applied);
+  const points = ctx.pattern.points.filter((p) => (w.min === undefined || p.x >= w.min) && (w.max === undefined || p.x <= w.max));
+  if (points.length === 0) return { dMin: 1, dMax: 0 };
+  return reflectionDRange({ ...ctx.pattern, points }, ctx.applied);
+}
+
+/**
+ * About how many reflections a structure has with d ≥ dMin: the reciprocal
+ * lattice points in the sphere of radius 1/dMin, (4π/3)·V/dMin³, over the
+ * centring's lattice points and the Laue class's order. Within about 10 %
+ * for a cubic can (Al at 0.0384 Å: 25,500 against 27,833 listed).
+ */
+export function estimatedReflections(model: StructureModel, dMin: number): number {
+  const ops = model.spaceGroup.operations;
+  const centring = centringTranslations(ops).length + 1;
+  const laue = laueRotations(ops).length;
+  return ((4 * Math.PI) / 3) * cellVolume(model.cell) / (dMin ** 3 * centring * laue);
 }
 
 /** A sample reflection as the tick rows give it. */
@@ -433,8 +626,8 @@ export function canOverlaps(ctx: CanLineContext, phases: readonly CanPhaseLines[
   for (const phase of phases) {
     for (const line of phase.lines) {
       // The FWHM in d, from the local slope of x(d), to pick the candidates.
-      const p1 = peaksAt(ctx, line.d)[0];
-      const p2 = peaksAt(ctx, line.d * (1 + 1e-5))[0];
+      const p1 = peaksAt(canContext(ctx), line.d)[0];
+      const p2 = peaksAt(canContext(ctx), line.d * (1 + 1e-5))[0];
       const slope = p1 && p2 ? Math.abs(p2.center - p1.center) / (line.d * 1e-5) : NaN;
       const fwhmD = slope > 0 ? line.fwhm / slope : NaN;
       if (!Number.isFinite(fwhmD)) continue;
@@ -495,8 +688,8 @@ export interface ScaleShift {
 export function scaleShift(ctx: CanLineContext, phase: CanPhaseLines, scale: number): ScaleShift | null {
   const strongest = phase.lines.reduce<CanLine | null>((m, l) => (!m || l.relative > m.relative ? l : m), null);
   if (!strongest) return null;
-  const at1 = profileAt(ctx, strongest.d293);
-  const atS = profileAt(ctx, strongest.d293 * scale);
+  const at1 = profileAt(canContext(ctx), strongest.d293);
+  const atS = profileAt(canContext(ctx), strongest.d293 * scale);
   if (!at1 || !atS) return null;
   return { hkl: strongest.hkl, d: strongest.d293 * scale, fwhm: (atS.x - at1.x) / at1.fwhm };
 }

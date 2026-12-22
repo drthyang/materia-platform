@@ -597,6 +597,7 @@ export function PowderWorkbench({
   const can = useCanLines({
     structure, extraPhases: session.extraPhases, pattern, parameters: powderParams, bindings: pBindings, profile: session.powderProfile,
     judged: canJudged, rawText: session.rawData?.text, displayUnit: effectiveUnit, axis: axisCtx, wanted: plotMode === "validation",
+    window: fitRangeActive ? fitRange : null, instrumentFile: instrumentLoaded && session.rawInstrument ? instrument : null,
   });
   const restoreCanLines = can.restore;
 

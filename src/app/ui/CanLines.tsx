@@ -24,9 +24,15 @@ import { readWithinLimit, withinReflectionLimit } from "@/app/reflectionLimit";
 import { canScaleAccepted } from "@/core/diagnostics/canScale";
 import { Fragment, useCallback, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type { SavedCanLines } from "@/core/project/types";
-import type { PowderXUnit } from "@/core/diffraction/types";
+import type { PowderPattern, PowderXUnit } from "@/core/diffraction/types";
+import type { InstrumentParameters } from "@/core/diffraction/instrument";
+import type { AppliedModel } from "@/core/workflow/apply";
 import type { BackgroundExcess } from "@/core/diagnostics/backgroundTerms";
 import {
+  type ResolutionWidths,
+  type WidthSource,
+  CanLinesTooManyError,
+  MAX_CAN_REFLECTIONS,
   CAN_PHASES,
   canLineContext,
   canLines,
@@ -62,6 +68,42 @@ export interface CanLinesPage extends CanLinePage {
   readonly axis: AxisContext;
   /** The lines are needed though the toggle is off: the Validation view is open. */
   readonly wanted: boolean;
+  /** The page's instrument when it comes from a file (.instprm, .irf, .prm): the can lines take its resolution. */
+  readonly instrumentFile?: InstrumentParameters | null;
+}
+
+/**
+ * An instrument file's resolution terms, its own numbers (not the refined
+ * profile): constant wavelength, the Caglioti U, V, W, the Lorentzian X, Y and
+ * the FCJ asymmetry; time of flight, α, β and σ (σ₁ included, which the page
+ * may fold into its microstrain) and, where the file names its program, its γ.
+ * The page's single width stays where the file gives no U, V, W. Null where
+ * the file gives no profile for this pattern (the page's profile is used).
+ */
+export function instrumentResolution(pattern: PowderPattern, instrument: InstrumentParameters, applied: Pick<AppliedModel, "peakWidth">): ResolutionWidths | null {
+  if (pattern.xUnit === "tof") {
+    if (instrument.kind !== "tof" || instrument.alpha === undefined || instrument.beta0 === undefined || instrument.sig1 === undefined) return null;
+    const z = (v: number | undefined): number => v ?? 0;
+    return {
+      peakWidth: applied.peakWidth,
+      tofProfile: { alpha0: z(instrument.alpha0), alpha1: instrument.alpha, beta0: instrument.beta0, beta1: z(instrument.beta1), betaQ: z(instrument.betaQ), sig0: z(instrument.sig0), sig1: instrument.sig1, sig2: z(instrument.sig2), sigQ: z(instrument.sigQ) },
+      ...(instrument.profileProgram ? { tofFile: { gamX: z(instrument.gamX), gamY: z(instrument.gamY), gamZ: z(instrument.gamZ), lorentzForm: instrument.profileProgram, sampleGauss: 0, sampleLorentz: 0 } } : {}),
+    };
+  }
+  if (instrument.kind !== "constantWavelength" || instrument.u === undefined) return null;
+  return {
+    peakWidth: applied.peakWidth,
+    caglioti: { u: instrument.u, v: instrument.v ?? 0, w: instrument.w ?? 1 },
+    ...(instrument.x !== undefined || instrument.y !== undefined ? { lorentzian: { x: instrument.x ?? 0, y: instrument.y ?? 0 } } : {}),
+    ...(instrument.asymmetry ? { axial: { sl: instrument.asymmetry.sl, hl: instrument.asymmetry.hl } } : {}),
+  };
+}
+
+/** The card's line on where the can lines' widths come from. */
+export function widthSourceText(source: WidthSource): string {
+  if (source === "instrument file") return "Can-line widths: the instrument file's resolution, its own terms, without the sample's size and microstrain broadening (a well-crystallised can is sharper than the sample).";
+  if (source === "page profile") return "Can-line widths: the page's profile with the sample's size and microstrain terms left out (no instrument file is loaded), so the instrument's resolution as the page has it (a well-crystallised can is sharper than the sample).";
+  return "Can-line widths: the page's profile with the sample's size and anisotropic strain left out (no instrument file is loaded). Its isotropic microstrain is kept: on this page it also carries the instrument's σ₁ term, which has the same form, so the two cannot be told apart.";
 }
 
 /** A label on the difference curve: an extra peak that lines up with a can line. */
@@ -86,6 +128,8 @@ export interface CanLinesState {
   readonly ctx: CanLineContext | null;
   /** The can lines' own reflection lists pass the engine's limit: none are read. */
   readonly overLimit: boolean;
+  /** A can's lines in the range are more than the card reads (MAX_CAN_REFLECTIONS): none are read. */
+  readonly tooMany: { readonly phase: string; readonly about: number } | null;
   readonly phases: readonly CanPhaseLines[];
   /** The extra peaks, each with the can line it lines up with; null where the page's extra peaks cannot be read. */
   readonly extra: readonly ExtraPeakMatch<BackgroundExcess>[] | null;
@@ -106,6 +150,10 @@ export function canLinesFromSaved(saved: SavedCanLines | undefined): { readonly 
 
 const fmtScale = (s: number): string => s.toFixed(5);
 
+/** The card's line when a can's lines are more than it reads. */
+export const tooManyText = ({ phase, about }: { readonly phase: string; readonly about: number }): string =>
+  `The ${phase} can has about ${Math.round(about / 100) * 100} reflections in this range, more than the ${MAX_CAN_REFLECTIONS} the card draws: none are drawn or matched. Narrow the fit window to read them.`;
+
 /**
  * The page's extra peaks as the Validation view reads them: diagnose_fit's
  * unexplained excess (none found: an empty list). Null where it is not read:
@@ -125,16 +173,29 @@ export function useCanLines(page: CanLinesPage): CanLinesState {
   const [on, setOn] = useState(false);
   const [scales, setScales] = useState<Readonly<Record<string, number>>>({});
   const temperature = useMemo(() => statedTemperature(page.rawText), [page.rawText]);
+  const kelvin = temperature.kind === "stated" ? temperature.temperature.kelvin : null;
   const needed = available && (on || page.wanted);
-  const { structure, extraPhases, pattern, parameters, bindings, profile, judged } = page;
+  const { structure, extraPhases, pattern, parameters, bindings, profile, judged, window, instrumentFile } = page;
+
   // Past the engine's reflection limit the page says so in its own sentence (reflectionLimit.ts): the card reads nothing then.
   const ctx = useMemo<CanLineContext | null>(
-    () => (needed ? withinReflectionLimit(() => canLineContext({ structure, extraPhases, pattern, parameters, bindings, profile })) : null),
-    [needed, structure, extraPhases, pattern, parameters, bindings, profile],
+    () => (needed ? withinReflectionLimit(() => canLineContext({ structure, extraPhases, pattern, parameters, bindings, profile, window: window ?? null, temperature: kelvin, resolution: instrumentFile ? (page) => instrumentResolution(pattern, instrumentFile, page) : null })) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for it
+    [needed, structure, extraPhases, pattern, parameters, bindings, profile, window?.min, window?.max, instrumentFile, kelvin],
   );
-  // The can lines' own lists pass the limit too (a short-wavelength range, a large scale): then the card reads nothing, and says so.
-  const read = useMemo(() => (ctx ? readWithinLimit(() => canLines(ctx, scales)) : null), [ctx, scales]);
+  // The can lines' own lists pass the limit too (a short-wavelength range, a large scale), or hold more lines than the page draws: then
+  // the card reads nothing, and says so.
+  const read = useMemo(() => {
+    if (!ctx) return null;
+    try {
+      return readWithinLimit(() => canLines(ctx, scales));
+    } catch (e) {
+      if (e instanceof CanLinesTooManyError) return { tooMany: e };
+      throw e;
+    }
+  }, [ctx, scales]);
   const overLimit = read !== null && "error" in read;
+  const tooMany = read !== null && "tooMany" in read ? read.tooMany : null;
   const phases = useMemo(() => (read && "value" in read ? read.value : []), [read]);
   // The Validation view's extra peaks (diagnose_fit's unexplained excess), read on the same page.
   const excess = useMemo(() => (needed && ctx && judged ? withinReflectionLimit(() => pageExtraPeaks(judged)) : null), [needed, ctx, judged]);
@@ -167,6 +228,7 @@ export function useCanLines(page: CanLinesPage): CanLinesState {
     temperature,
     ctx,
     overLimit,
+    tooMany: tooMany ? { phase: tooMany.phase, about: tooMany.about } : null,
     phases,
     extra,
     ticks,
@@ -175,7 +237,7 @@ export function useCanLines(page: CanLinesPage): CanLinesState {
 }
 
 const CAN_INFO =
-  "Is an extra peak, one the refinement does not capture, a line of the vanadium or aluminium can? With this on, the V and Al can lines join the phase ticks (each tick's solid part is the line's strength per volume of metal, so V's are drawn as weak as they are), and an extra peak that lines up with a can line is labelled on the difference curve. Validation lists them. Nothing is fitted or excluded.";
+  "Is an extra peak, one the refinement does not capture, a line of the vanadium or aluminium can? With this on, the V and Al can lines join the phase ticks (each tick's solid part is the line's strength per volume of metal, so V's are drawn as weak as they are), and an extra peak that lines up with a can line is labelled on the difference curve. Validation lists them. Nothing is fitted or excluded. Each metal's lines are drawn with its own thermal motion at the data file's stated temperature, else 293 K: the Debye–Waller B of Peng, Ren, Dudarev & Whelan, Acta Cryst. A52 (1996) 456, Table 1 (at 293 K, Al 0.7806 Å², U 0.0099 Å²; V 0.5718 Å², U 0.0072 Å²; at 10 K, Al 0.2705 Å², V 0.1612 Å²), and the width of the instrument's resolution alone (a well-crystallised can is sharper than the sample).";
 
 /** The toolbar toggle, beside the plot's phase ticks. Neutron data only. */
 export function CanLinesToggle({ can }: { can: CanLinesState }): JSX.Element | null {
@@ -338,10 +400,14 @@ export function CanLinesSection({
         <span style={{ fontSize: fz.small, fontWeight: 650, color: color.ink }}>Can lines</span>
         <InfoBadge text={EXTRA_PEAK_RULE} width={340} />
       </div>
+      {can.ctx?.widthSource ? <p data-testid="can-lines-widths" style={{ margin: 0, fontSize: fz.small, color: color.secondary, lineHeight: 1.5 }}>{widthSourceText(can.ctx.widthSource)}</p> : null}
       {!can.ctx ? (
         <p style={{ margin: 0, fontSize: fz.small, color: color.ink }}>Needs a calibrated pattern: load the instrument that places the peaks.</p>
       ) : can.overLimit ? (
         <p data-testid="can-lines-limit" style={{ margin: 0, fontSize: fz.small, color: color.ink }}>The can lines in this range pass the engine's reflection limit: none are drawn or matched.</p>
+      ) : can.tooMany ? (
+        <p data-testid="can-lines-limit" style={{ margin: 0, fontSize: fz.small, color: color.ink }}>{tooManyText(can.tooMany)}</p>
+
       ) : extra === null ? (
         <p style={{ margin: 0, fontSize: fz.small, color: color.ink }}>Extra peaks cannot be read on this pattern (no d-spacing, fewer than three resolved lines to measure a line width, or fewer than 20 background points).</p>
       ) : (

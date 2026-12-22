@@ -83,7 +83,8 @@ describe("pull request 194, review round 1", () => {
   it("1: past the engine's reflection limit (λ 0.01 Å, 10–150°) the can lines read nothing, and the card says so", () => {
     const can = render(page(0.01, 10, 150));
     expect(can().ctx).not.toBeNull();
-    expect(can().overLimit).toBe(true);
+    // Since round 2 the count is estimated first: past what the card draws, it stops before the engine's limit is reached.
+    expect(can().overLimit || can().tooMany !== null).toBe(true);
     expect(can().phases).toEqual([]);
     act(() => can().setOn(true));
     expect(can().ticks).toEqual([]);
@@ -127,7 +128,7 @@ describe("pull request 194, review round 1", () => {
     expect(matchExtraPeaks(phases, [{ x: 40 + 1.004 * 0.5, d: 2.31 }])[0]!.line).toBeNull();
   });
 
-  it("6: the expansion curve never turns back, and is flat between two equal rows (V at 5, 20 and 25 K)", () => {
+  it("6: the expansion curve never turns back, and is flat between two equal rows (V at 5 and 25 K, read at 20 K between them)", () => {
     for (const can of CAN_PHASES) {
       const table = can.expansion!;
       const last = table.points[table.points.length - 1]!.T;
@@ -157,8 +158,11 @@ describe("pull request 194, review round 1", () => {
     // No two lines at one d.
     const ds = al.lines.map((l) => l.d.toFixed(9));
     expect(new Set(ds).size).toBe(ds.length);
-    // Its intensity is the two reflections' together: more than Al 1 1 1's (0.82 of it each, the taller alone).
+    // Its intensity is the two reflections' together: 1.0953 × Al 1 1 1's at the round-1 U of 0.006 Å² (Claude's figure), and since
+    // round 2 at Al's own B at 293 K (0.7806 Å²), which lowers it by exp(−2ΔB(s² − s₁₁₁²)), s = 1/2d.
     const top = al.lines.find((l) => l.hkl === "1 1 1")!;
-    expect(at[0]!.intensity / top.intensity).toBeGreaterThan(1);
+    const dB = 0.7806 - 8 * Math.PI ** 2 * 0.006;
+    const expected = 1.0953 * Math.exp(-2 * dB * (1 / (4 * at[0]!.d ** 2) - 1 / (4 * top.d ** 2)));
+    expect(at[0]!.intensity / top.intensity).toBeCloseTo(expected, 3);
   });
 });
