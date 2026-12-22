@@ -1,0 +1,132 @@
+// @vitest-environment happy-dom
+/**
+ * Back through a project an earlier version saved, whose tied rows stood at
+ * numbers of their own: opening a step corrects them, and that is no edit.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { App } from "@/app/App";
+import { parseSymmetryOperation } from "@/core/crystal/symmetry";
+import { recordStep, type ProjectHistory, type Snapshot } from "@/core/project/history";
+import { serializeProject } from "@/core/project/io";
+import type { Workspace } from "@/core/project/types";
+import type { RefinementParameter } from "@/core/refinement/types";
+import type { StructureModel } from "@/core/crystal/types";
+import type { PdfPattern, PowderPattern } from "@/core/diffraction/types";
+import { powderWorkspaceFrom, projectFileFor } from "@/app/projectIo";
+import * as Powder from "@/app/powderPage";
+import * as Crystal from "@/app/singleCrystalPage";
+import * as Pdf from "@/app/pdfPage";
+import { isCurrentStep, openStep, untouched } from "@/app/openedStep";
+import { DEFAULT_INSTRUMENT } from "@/app/powderSession";
+
+vi.setConfig({ testTimeout: 60_000 });
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+globalThis.ResizeObserver ??= class { observe(): void {} unobserve(): void {} disconnect(): void {} } as unknown as typeof ResizeObserver;
+
+const site = (label: string, element: string, position: [number, number, number], bIso: number): StructureModel["sites"][number] => ({ label, element, position, occupancy: 1, adp: { kind: "isotropic", bIso } });
+const structure: StructureModel = {
+  id: "s", name: "Invented", cell: { a: 5.1, b: 6.2, c: 7.4, alpha: 90, beta: 90, gamma: 90 },
+  spaceGroup: { hermannMauguin: "P 1", operations: [parseSymmetryOperation("x,y,z")] },
+  sites: [site("Mn1", "Mn", [0.12, 0.2, 0.31], 0.5), site("O1", "O", [0.31, 0.62, 0.4], 0.9)],
+};
+const points = Array.from({ length: 300 }, (_, i) => ({ x: 20 + 0.2 * i, yObs: 100, sigma: 10 }));
+const pattern: PowderPattern = { id: "d", name: "d", xUnit: "twoTheta", radiation: { kind: "neutron", wavelength: 1.5 }, points };
+const gr: PdfPattern = { id: "g", name: "g", scatteringType: "neutron", points: Array.from({ length: 200 }, (_, i) => ({ r: 1 + 0.05 * i, gObs: Math.sin(i / 7) })) };
+
+/** Four steps: loaded, B_O1 tied to B_Mn1, the leader set twice; the tied row of the last three left at its own number, as versions before the fix did. */
+function oldProject(first: Workspace, tied: (value: number | null) => Workspace): { readonly text: string; readonly history: ProjectHistory } {
+  const stale = (ws: Workspace, value: number): Workspace => ({
+    ...ws,
+    refinement: { ...ws.refinement, parameters: ws.refinement.parameters.map((p: RefinementParameter) => (p.expression && p.kind === "bIso" ? { ...p, value, esd: 0.05 } : p)) },
+  }) as Workspace;
+  let h: ProjectHistory | null = null;
+  let workspace = first;
+  const record = (ws: Workspace, label: string): void => { workspace = ws; h = recordStep(h, { structures: [structure], workspace: ws, kind: "edit", label }); };
+  record(first, "Loaded");
+  record(stale(tied(null), 0.9), "Tied");
+  record(stale(tied(2.5), 0.9), "Edited");
+  record(stale(tied(2), 0.9), "Edited again");
+  return { text: serializeProject(projectFileFor({ structures: [structure], workspace, title: "old", history: h! })), history: h! };
+}
+
+const powder = (): ReturnType<typeof oldProject> => {
+  const s = Powder.withPattern(Powder.withStructure(Powder.emptyPage(), structure), pattern, { name: "d", text: "" }).session;
+  const ws = (x: typeof s): Workspace => powderWorkspaceFrom(x, null, DEFAULT_INSTRUMENT, false, { fitRange: null, displayUnit: null, manualPeakD: [] });
+  const t = Powder.withParameterTies(s, { equal: ["B_Mn1", "B_O1"] });
+  return oldProject(ws(s), (value) => ws(value === null ? t : Powder.withParameter(t, "B_Mn1", { value })));
+};
+const crystal = (): ReturnType<typeof oldProject> => {
+  const reflections = [];
+  for (let h = -2; h <= 2; h++) for (let k = -2; k <= 2; k++) for (let l = -2; l <= 2; l++) if (h || k || l) reflections.push({ h, k, l, iObs: 40 + 7 * h + 3 * k + l, sigma: 2 });
+  const m = Crystal.singleCrystalPage(structure, { id: "d", name: "d", radiation: { kind: "neutron", wavelength: 1.1 }, reflections });
+  const ws = (x: typeof m): Workspace => Crystal.workspaceOf(x, { modulated: { kText: ["1/4", "0", "1/4"], ionState: {}, moment: 1, seed: 1, restarts: 8 } });
+  const t = Crystal.withParameterTies(m, { equal: ["B_Mn1", "B_O1"] });
+  return oldProject(ws(m), (value) => ws(value === null ? t : Crystal.withParameter(t, "B_Mn1", { value })));
+};
+const pdf = (): ReturnType<typeof oldProject> => {
+  const m = Pdf.pdfPage(structure, gr);
+  const ids = m.params.filter((p) => p.kind === "bIso").map((p) => p.id);
+  // The PDF page makes no tie by hand; a file can hold one.
+  const tied = (value: number | null): Workspace => Pdf.workspaceOf({ ...m, params: m.params.map((p) => (p.id === ids[1] ? { ...p, fixed: true, expression: `= ${ids[0]}` } : p.id === ids[0] && value !== null ? { ...p, value } : p)) });
+  return oldProject(Pdf.workspaceOf(m), tied);
+};
+
+let root: Root | null = null;
+afterEach(async () => { await act(async () => root?.unmount()); root = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); });
+
+async function open(text: string) {
+  vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("no network"))));
+  const said: string[] = [];
+  vi.spyOn(console, "info").mockImplementation((t: unknown) => { said.push(String(t)); });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => root!.render(createElement(App)));
+  const wait = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+  const input = [...host.querySelectorAll<HTMLInputElement>("input[type=file]")].find((i) => /json/.test(i.accept))!;
+  Object.defineProperty(input, "files", { value: [new File([text], "old.json")], configurable: true });
+  await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+  await wait(600);
+  expect(said.join("\n")).toContain("Opened project “old”");
+  const back = () => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => /^(Back one step|Step back|Undo)/i.test(b.getAttribute("aria-label") ?? b.title ?? ""));
+  const pressAll = async (): Promise<string[]> => {
+    said.length = 0;
+    for (let i = 0; i < 8; i++) {
+      const b = back();
+      if (!b || b.disabled) break;
+      await act(async () => b.click());
+      await wait(80);
+    }
+    return said.flatMap((t) => t.match(/Went to step (s\d+)/)?.[1] ?? []);
+  };
+  return { host, wait, pressAll };
+}
+
+describe.each([["powder", powder], ["single crystal", crystal], ["PDF", pdf]] as const)("a %s project with tied rows at old numbers", (_name, project) => {
+  it("Back goes to the first step in as many presses as there are steps, and adds none", async () => {
+    const { pressAll } = await open(project().text);
+    expect(await pressAll()).toEqual(["s3", "s2", "s1"]);
+  });
+
+  it("a change made after opening is still kept as a step", async () => {
+    const { host, pressAll, wait } = await open(project().text);
+    // The "all" box of a group of parameters frees or holds its rows; the powder page, mounted behind the others, comes first.
+    const box = [...host.querySelectorAll<HTMLInputElement>(".wb-param-group input[type=checkbox]")].filter((b) => !b.disabled).pop()!;
+    expect(box).toBeDefined();
+    await act(async () => box.click());
+    await wait(80);
+    // Back to the step before the change (s4 itself), the change kept as a step of its own; then as before.
+    expect(await pressAll()).toEqual(["s4", "s3", "s2", "s1"]);
+  });
+
+  it("the page as opened is the step, and an edit of it is not", () => {
+    const { history } = project();
+    const { snapshot: { structures, workspace } } = openStep(history, history.current);
+    const live: Snapshot = { structures, workspace: untouched(structures, workspace) };
+    expect(isCurrentStep(history, live)).toBe(true);
+    const edited = { ...live.workspace, refinement: { ...live.workspace.refinement, parameters: live.workspace.refinement.parameters.map((p) => (p.id === "B_Mn1" ? { ...p, value: 3 } : p)) } } as Workspace;
+    expect(isCurrentStep(history, { structures, workspace: edited })).toBe(false);
+  });
+});

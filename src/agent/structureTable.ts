@@ -17,7 +17,7 @@ const PLACED: Readonly<Record<RidingRule["geometry"], string>> = {
   aromatic: "on the bisector", methyl: "a rotating methyl", hydroxyl: "a rotating hydroxyl", methylene: "a CH₂ pair", methine: "opposite three neighbours", fixed: "at its offset", free: "refined",
 };
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
-import { parseTie } from "@/core/refinement/constraints";
+import { esdParts, esdsWithTies, vectorEsd } from "@/core/refinement/constraints";
 import { formatWithEsd } from "@/core/export/cif";
 import { EIGHT_PI_SQUARED, uEquivalent } from "@/core/crystal/adp";
 import { cellVolume, orthogonalizationMatrix } from "@/core/crystal/unitCell";
@@ -75,6 +75,9 @@ interface SiteEsds {
 /** Each table's esds as numbers, by site label: kept beside the table, out of what the tool prints. */
 const RAW_ESDS = new WeakMap<StructureTable, ReadonlyMap<string, SiteEsds>>();
 
+/** A table's esds of one site as numbers, as computed. */
+export const siteEsds = (table: StructureTable, label: string): SiteEsds | undefined => RAW_ESDS.get(table)?.get(label);
+
 export function structureTable(
   phase: StructureModel,
   phaseIndex: number,
@@ -86,20 +89,14 @@ export function structureTable(
   const mine = bindings.filter((b) => b.targetId === phase.id || (phaseIndex === 0 && !/^p\d+_/.test(b.parameterId)));
   const free = new Set(parameters.filter((p) => !p.fixed && !p.expression).map((p) => p.id));
   const byId = new Map(parameters.map((p) => [p.id, p]));
-  // A free row's esd; a tied row the one the page passes (esdsWithTies), else, tied to a free one ("= f·leader"), |f| × the leader's.
+  // A free row's esd; a tied row the one the page passes, else what its tie gives (esdsWithTies), worked out once for the table.
+  const byTies = parameters.some((p) => p.expression) ? esdsWithTies(parameters, { esd: Object.fromEntries(Object.entries(esd).filter(([k]) => free.has(k))) }) : {};
+  const partsOf = esdParts(parameters, esd);
   const err = (id: string): number | undefined => {
     if (free.has(id)) return esd[id];
     const p = byId.get(id);
     if (!p?.expression) return undefined;
-    if (esd[id] !== undefined) return esd[id];
-    try {
-      const tie = parseTie(p.expression);
-      if (tie.kind !== "linear" || !free.has(tie.refId)) return undefined;
-      const e = esd[tie.refId];
-      return e !== undefined ? Math.abs(tie.factor) * e : undefined;
-    } catch {
-      return undefined;
-    }
+    return esd[id] ?? byTies[id];
   };
   const cellEsd: Record<string, number> = {};
   for (const b of mine) {
@@ -125,39 +122,37 @@ export function structureTable(
   const raw = new Map<string, SiteEsds>();
   const sites = phase.sites.map((site): StructureTableSite => {
     const own = mine.filter((b) => b.targetKey === site.label && err(b.parameterId) !== undefined);
-    const posVar = [0, 0, 0];
-    // A tensor is Σ_m c_m·basis_m over its symmetry modes: each U^ij and U_eq carry the modes' esds (taken as independent).
-    const uVar = [0, 0, 0, 0, 0, 0];
-    let uEqVar = 0;
+    // A coordinate, and a tensor Σ_m c_m·basis_m over its symmetry modes, carry the esds of the rows that move them: rows that
+    // follow one refined row add first (vectorEsd), different refined rows are taken as independent.
+    const moves: { axis: readonly number[]; parts: ReturnType<typeof partsOf> }[] = [];
+    const bends: { axis: readonly number[]; parts: ReturnType<typeof partsOf> }[] = [];
     let occEsd: number | undefined;
     let adpEsd: number | undefined;
     for (const b of own) {
       const e = err(b.parameterId);
       if (e === undefined) continue;
-      if (b.kind === "positionShift" && b.axis) for (let i = 0; i < 3; i++) posVar[i]! += (b.axis[i]! * e) ** 2;
-      if (b.kind === "atomX") posVar[0]! += e * e;
-      if (b.kind === "atomY") posVar[1]! += e * e;
-      if (b.kind === "atomZ") posVar[2]! += e * e;
+      const axis = b.kind === "positionShift" ? b.axis : b.kind === "atomX" ? [1, 0, 0] : b.kind === "atomY" ? [0, 1, 0] : b.kind === "atomZ" ? [0, 0, 1] : undefined;
+      if (axis) moves.push({ axis, parts: partsOf(b.parameterId) });
       if (b.kind === "occupancy") occEsd = e;
       if (b.kind === "bIso") adpEsd = e;
-      if (b.kind === "uAniso" && b.uBasis) {
-        for (let i = 0; i < 6; i++) uVar[i]! += (b.uBasis[i]! * e) ** 2;
-        uEqVar += (uEquivalent(b.uBasis, phase.cell) * e) ** 2;
-      }
+      if (b.kind === "uAniso" && b.uBasis) bends.push({ axis: [...b.uBasis, uEquivalent(b.uBasis, phase.cell)], parts: partsOf(b.parameterId) });
     }
-    const pos = site.position.map((v, i) => withEsd(v, posVar[i]! > 0 ? Math.sqrt(posVar[i]!) : undefined));
-    const sd = (v: number): number | undefined => (v > 0 ? Math.sqrt(v) : undefined);
+    const sd = (v: number): number | undefined => (v > 0 ? v : undefined);
+    const posEsd = vectorEsd(3, moves);
+    const uEsd = vectorEsd(7, bends);
+    const uEqEsd = uEsd[6]!;
+    const pos = site.position.map((v, i) => withEsd(v, sd(posEsd[i]!)));
     const adpValue = site.adp.kind === "isotropic" ? site.adp.bIso : uEquivalent(site.adp.uAniso, phase.cell);
-    const adpSu = site.adp.kind === "isotropic" ? adpEsd : sd(uEqVar);
+    const adpSu = site.adp.kind === "isotropic" ? adpEsd : sd(uEqEsd);
     raw.set(site.label, {
-      position: posVar.map(sd), ...(site.adp.kind === "anisotropic" ? { u: uVar.map(sd) } : {}), ...(occEsd !== undefined ? { occupancy: occEsd } : {}),
+      position: posEsd.map(sd), ...(site.adp.kind === "anisotropic" ? { u: uEsd.slice(0, 6).map(sd) } : {}), ...(occEsd !== undefined ? { occupancy: occEsd } : {}),
       value: { position: [site.position[0], site.position[1], site.position[2]], adp: adpValue, ...(adpSu !== undefined ? { adpEsd: adpSu } : {}) },
     });
     const adp = site.adp.kind === "isotropic"
       ? `B ${withEsd(site.adp.bIso, adpEsd, 4)}`
-      : `Ueq ${withEsd(uEquivalent(site.adp.uAniso, phase.cell), sd(uEqVar), 5)}`;
+      : `Ueq ${withEsd(uEquivalent(site.adp.uAniso, phase.cell), sd(uEqEsd), 5)}`;
     const u = site.adp.kind === "anisotropic"
-      ? Object.fromEntries((["U11", "U22", "U33", "U12", "U13", "U23"] as const).map((name, i) => [name, withEsd((site.adp as { uAniso: readonly number[] }).uAniso[i]!, sd(uVar[i]!), 5)])) as Record<"U11" | "U22" | "U33" | "U12" | "U13" | "U23", string>
+      ? Object.fromEntries((["U11", "U22", "U33", "U12", "U13", "U23"] as const).map((name, i) => [name, withEsd((site.adp as { uAniso: readonly number[] }).uAniso[i]!, sd(uEsd[i]!), 5)])) as Record<"U11" | "U22" | "U33" | "U12" | "U13" | "U23", string>
       : undefined;
     const rule = ridingOf.get(site.label);
     const uRides = !rule ? "" : rule.uShared !== undefined ? `U_iso shared and refined (B_shared_${rule.uShared})` : `U_iso = ${rule.uFactor}·U_eq(${rule.parent})`;

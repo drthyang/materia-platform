@@ -33,7 +33,7 @@ import { dispersionLine } from "@/core/scattering/dispersion";
 import { EXTINCTION_MODELS, EXTINCTION_MODEL_LABELS } from "@/core/diffraction/singleCrystalFactors";
 import { nonPositiveDefiniteSites } from "@/core/crystal/adp";
 import { ridingStepLabel, type RidingOptions } from "@/core/crystal/riding";
-import { tieStepLabel, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { esdsWithTies, tieStepLabel, type EqualTieUpdate } from "@/core/refinement/constraints";
 import type { MagneticModel } from "@/core/magnetic/types";
 import {
   filterWarning, liveStateOf, magneticCifNote, momentFit, momentFitNote, nothingToFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
@@ -853,7 +853,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
         {/* Parameters — the shared collapsible panel, single-crystal actions. */}
         <ParameterPanel
           params={params}
-          esd={result?.esd}
+          esd={result ? esdsWithTies(params, result) : undefined}
           onChange={onParamChange}
           onRefine={() => runRefine(false)}
           onThorough={() => void runThorough()}
