@@ -22,6 +22,7 @@ import { refine, refineParallel, type BatchEvaluator, type ParallelDriverCapabil
 import { refineMultiStart, type MultiStartOptions, type MultiStartResult } from "@/core/refinement/multiStart";
 import { isMomentParameterKind } from "@/core/refinement/types";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
+import { applyParameters } from "@/core/workflow/apply";
 import { canonicalizeMomentValues, momentDegeneracies, type MomentDegeneracy } from "@/core/magnetic/canonicalize";
 import { refineSequentialAsync, type SequentialDataset, type SequentialOptions, type SequentialResult } from "@/core/refinement/sequential";
 import type { BoxcarWindow } from "@/core/workflow/pdfBoxcar";
@@ -196,7 +197,7 @@ export async function momentMultiStart(
   const best = new Map(ms.parameters.map((p) => [p.id, p.value]));
   const jointStart = params.map((p) => (isMoment(p) && best.has(p.id) ? { ...p, value: best.get(p.id)! } : { ...p }));
   const joint = await solver.solve(jointStart, jointOptions);
-  const refined = applyMagneticMoments(spec.magnetic, spec.bindings, joint.parameters);
+  const refined = applyMagneticMoments(spec.magnetic, spec.bindings, joint.parameters, applyParameters(spec.structure, spec.bindings, joint.parameters).model.cell);
   const final: RefinementResult = { ...joint, parameters: canonicalizeMomentValues(joint.parameters, refined, spec.structure.cell, params) };
   return {
     final,
