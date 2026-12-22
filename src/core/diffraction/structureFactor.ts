@@ -71,15 +71,18 @@ function almostEqualMod1(a: Vec3, b: Vec3, tol = 1e-3): boolean {
  * out the coordinate gradient. Keyed by the operation-list identity (stable
  * across a calc/refinement) then a coarse position key.
  */
-const cosetCache = new WeakMap<readonly SymmetryOperation[], Map<string, SymmetryOperation[]>>();
+const cosetCache = new WeakMap<readonly SymmetryOperation[], Map<string, { readonly pos: Vec3; readonly reps: SymmetryOperation[] }>>();
 export function distinctSiteOps(ops: readonly SymmetryOperation[], pos: Vec3): readonly SymmetryOperation[] {
   let byPos = cosetCache.get(ops);
   if (!byPos) {
     byPos = new Map();
     cosetCache.set(ops, byPos);
   }
+  // The coarse key holds one entry per site's neighbourhood; it is reused for that exact position only. A position a little away can
+  // fall on the other side of the coincidence tolerance (almostEqualMod1) and have another orbit: it is worked out afresh.
   const key = `${Math.round(pos[0] * 1e4)},${Math.round(pos[1] * 1e4)},${Math.round(pos[2] * 1e4)}`;
-  let reps = byPos.get(key);
+  const hit = byPos.get(key);
+  let reps = hit && hit.pos[0] === pos[0] && hit.pos[1] === pos[1] && hit.pos[2] === pos[2] ? hit.reps : undefined;
   if (!reps) {
     reps = [];
     const seen: Vec3[] = [];
@@ -90,7 +93,7 @@ export function distinctSiteOps(ops: readonly SymmetryOperation[], pos: Vec3): r
         reps.push(op);
       }
     }
-    byPos.set(key, reps);
+    byPos.set(key, { pos: [pos[0], pos[1], pos[2]], reps });
   }
   return reps;
 }

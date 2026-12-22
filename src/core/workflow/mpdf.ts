@@ -256,6 +256,7 @@ export function buildMpdfProblem(
   let lastSpinGeomKey: string | null = null;
   let cachedSpinPairs: SpinPair[] = [];
   let cachedEnvelope: ReturnType<typeof formFactorEnvelope> | null = null;
+  let lastEnvelopeKey: string | null = null;
 
   const magneticComponent = (
     resolved: Readonly<Record<string, number>>,
@@ -283,9 +284,14 @@ export function buildMpdfProblem(
       lastSpinGeomKey = geomKey;
     }
     // The mean ⟨j0⟩ over the spins: each tabulated ion weighted by its number
-    // of spins (one envelope serves every pair, so two ions share their mean).
-    // Kept for the problem: the occupancies it is weighted by barely move it.
-    cachedEnvelope ??= formFactorEnvelope(j0Profile(field.ions.map((ion) => ion.id), 25, 0.01, field.ions.map((ion) => ion.spins)), 5, step);
+    // of spins, counted with their occupancies (one envelope serves every
+    // pair, so two ions share their mean). Worked out again when an occupancy moves.
+    let envelopeKey = "";
+    for (const id of occupancyIds) envelopeKey += `|${resolved[id]}`;
+    if (cachedEnvelope === null || envelopeKey !== lastEnvelopeKey) {
+      cachedEnvelope = formFactorEnvelope(j0Profile(field.ions.map((ion) => ion.id), 25, 0.01, field.ions.map((ion) => ion.spins)), 5, step);
+      lastEnvelopeKey = envelopeKey;
+    }
 
     const mpdfParams = applied.mpdf ?? MPDF_DEFAULTS;
     const f = computeNormalizedMpdf(field.cell, field.spins, rMag, {
