@@ -14,17 +14,20 @@
  *     and 1 (one count) for y ≤ 0. An error that is not positive weighs 1.
  *  2. **Zeros are fitted in raw counts only.** With errors, raw counts are a
  *     file whose errors are √y: the median of σ²/y over its other points is 1
- *     within `RAW_COUNTS_TOLERANCE`, or nine in ten errors are √y rounded to
- *     the decimals the file writes. Without errors, a file of whole numbers.
- *     In any other file (divided by a spectrum or a monitor, background taken
- *     off) the size of one count is not known for a zero, whatever error
- *     stands beside it, and its zeros are left out: where one count is 100
- *     units, σ = 1 weighs a zero 10⁴ times too much.
+ *     within `RAW_COUNTS_TOLERANCE`, or every error is √y rounded to the
+ *     decimals the file writes, one or more (whole numbers show too little: 1
+ *     for a value of 2 is as well an error of its own). Without errors, a file
+ *     of whole numbers. No negative value may stand in either but as a block,
+ *     `MASK_REPEATS` in a row: counts are not negative. In any other file
+ *     (divided by a spectrum or a monitor, background taken off) the size of
+ *     one count is not known for a zero, whatever error stands beside it, and
+ *     its zeros are left out: where one count is 100 units, σ = 1 weighs a zero
+ *     10⁴ times too much.
  *  3. **A repeated negative value** is a mask, not data, and is left out: GSAS
- *     writes a constant −3 outside the fit range. That is the commonest
- *     negative value, where it comes `MASK_REPEATS` times or more, and any
- *     other that stands that often in a row. (Scattered negative values of a
- *     background-subtracted pattern are data; the commonest is lost.)
+ *     writes a constant −3 outside the fit range. That is each negative value
+ *     that comes `MASK_REPEATS` times or more, wherever it stands. (A
+ *     background-subtracted pattern in whole numbers so loses its repeated
+ *     negative values.)
  *  4. **Padding.** A run of L zeros where the smaller of the medians of the
  *     `NEIGHBOURS` points on either side is m would have, as Poisson counts,
  *     the probability e^(−L·m), and L·m > `PADDING_COUNTS` = 20 puts it below
@@ -37,9 +40,9 @@
  *     and no more than `STRAY` of its points are not zeros. Its zeros are left
  *     out; its other points stay.
  *
- * A value above 0 but below `TINY` of the pattern's largest, without an error,
- * weighs 1, as a zero does: 1/y of a simulated peak's far tail is a weight of
- * 10³⁰⁵ or infinity. It is no zero otherwise, and is never left out.
+ * A value above 0 so small that 1/y is no finite number (below 5.6·10⁻³⁰⁹, the
+ * far tail of a simulated peak), without an error, weighs 1, as a zero does. It
+ * is no zero otherwise, and is never left out. Every larger value has 1/y.
  *
  * Rules 4 and 5 are MATERIA's own; no other program has them, and they are a
  * judgment, not a measurement. They fail (pointSelection.test.ts shows each):
@@ -79,7 +82,7 @@ export interface PointSelection {
   readonly maskValues: readonly number[];
 }
 
-/** A negative value at least this often (the commonest), or this often in a row (any), is a mask. */
+/** A negative value at least this often is a mask. */
 const MASK_REPEATS = 5;
 /** The median of σ²/y of raw counts is 1 within this. */
 const RAW_COUNTS_TOLERANCE = 0.01;
@@ -93,8 +96,6 @@ const STEP_COUNTS = 10;
 const STEP_ZEROS = 3;
 /** …and at most this fraction of it is stray counts. */
 const STRAY = 0.1;
-/** Below this fraction of the pattern's largest value 1/y is no weight. */
-const TINY = 1e-9;
 
 function median(values: readonly number[]): number {
   const v = [...values].sort((a, b) => a - b);
@@ -102,22 +103,29 @@ function median(values: readonly number[]): number {
   return v.length % 2 === 1 ? v[mid]! : (v[mid - 1]! + v[mid]!) / 2;
 }
 
-/** The negative values that are masks (rule 3), the largest first. */
-function repeatedNegatives(yObs: readonly number[]): number[] {
+/**
+ * σ of a point: the error given, 1 where that is not positive; without one √y
+ * for y > 0 with a finite 1/y, else 1. It depends on the point alone, so a
+ * cropped pattern has the whole one's.
+ */
+export function fitSigma(y: number, given: number | undefined): number {
+  if (given !== undefined) return given <= 0 ? 1 : given;
+  const s = y > 0 ? Math.sqrt(y) : 1;
+  return Number.isFinite(1 / (s * s)) ? s : 1;
+}
+
+/** The negative values that are masks (rule 3), the largest first, and whether every negative value stands in a block of its own. */
+function repeatedNegatives(yObs: readonly number[]): { masks: number[]; blocksOnly: boolean } {
   const counts = new Map<number, number>();
-  const found = new Set<number>();
+  const blocks = new Set<number>();
   let run = 0;
   yObs.forEach((y, i) => {
     run = i > 0 && y === yObs[i - 1] ? run + 1 : 1;
     if (!(y < 0)) return;
     counts.set(y, (counts.get(y) ?? 0) + 1);
-    if (run >= MASK_REPEATS) found.add(y);
+    if (run >= MASK_REPEATS) blocks.add(y);
   });
-  let commonest: number | undefined;
-  let best = MASK_REPEATS - 1;
-  for (const [v, c] of counts) if (c > best) { best = c; commonest = v; }
-  if (commonest !== undefined) found.add(commonest);
-  return [...found].sort((a, b) => b - a);
+  return { masks: [...counts].filter(([, c]) => c >= MASK_REPEATS).map(([v]) => v).sort((a, b) => b - a), blocksOnly: [...counts.keys()].every((v) => blocks.has(v)) };
 }
 
 /** The decimals a number is written with. */
@@ -126,19 +134,20 @@ function decimals(v: number): number {
   return /e/i.test(text) ? 15 : (text.split(".")[1] ?? "").length;
 }
 
-/** Raw counts (rule 2), over the points `on` (not masked, not a zero or as good as one). */
-function isRawCounts(yObs: readonly number[], given: readonly GivenSigma[], on: readonly boolean[]): boolean {
-  if (!given.some((p) => p.sigma !== undefined)) return yObs.every((y, i) => !on[i] || Number.isInteger(y));
+/** Whether the points above 0 read as raw counts (rule 2). */
+function isRawCounts(yObs: readonly number[], given: readonly GivenSigma[]): boolean {
+  if (!given.some((p) => p.sigma !== undefined)) return yObs.every((y) => !(y > 0) || Number.isInteger(y));
   const y: number[] = [];
   const s: number[] = [];
   yObs.forEach((v, i) => {
     const e = given[i]?.sigma;
-    if (on[i] && v > 0 && e !== undefined && e > 0) { y.push(v); s.push(e); }
+    if (v > 0 && e !== undefined && e > 0) { y.push(v); s.push(e); }
   });
   if (y.length === 0) return false;
   if (Math.abs(median(y.map((v, i) => (s[i]! * s[i]!) / v)) - 1) <= RAW_COUNTS_TOLERANCE) return true;
-  const half = 0.5 * 10 ** -s.reduce((d, v) => Math.max(d, decimals(v)), 0) * (1 + 1e-9);
-  return y.filter((v, i) => Math.abs(s[i]! - Math.sqrt(v)) <= half).length >= 0.9 * y.length;
+  const written = s.reduce((d, v) => Math.max(d, decimals(v)), 0);
+  const half = 0.5 * 10 ** -written * (1 + 1e-9);
+  return written >= 1 && y.every((v, i) => Math.abs(s[i]! - Math.sqrt(v)) <= half);
 }
 
 /** Rule 4: the runs of zeros too long for the points beside them. `zero` and `y` are the pattern's without its masks. */
@@ -188,17 +197,13 @@ export function selectPoints(yObs: readonly number[], points: readonly GivenSigm
   const n = yObs.length;
   const given = points ?? [];
   const reason = new Array<LeftOutReason | undefined>(n).fill(undefined);
-  const tiny = TINY * yObs.reduce((m, y) => (Number.isFinite(y) && y > m ? y : m), 0);
   const zero = yObs.map((y) => y === 0);
-  const sigma = yObs.map((y, i) => {
-    const s = given[i]?.sigma;
-    return s === undefined ? (y > tiny ? Math.sqrt(y) : 1) : s <= 0 ? 1 : s;
-  });
-  const maskValues = repeatedNegatives(yObs);
-  if (maskValues.length > 0) yObs.forEach((y, i) => { if (maskValues.includes(y)) reason[i] = "mask"; });
+  const sigma = yObs.map((y, i) => fitSigma(y, given[i]?.sigma));
+  const { masks: maskValues, blocksOnly } = repeatedNegatives(yObs);
+  if (maskValues.length > 0) yObs.forEach((y, i) => { if (y < 0 && maskValues.includes(y)) reason[i] = "mask"; });
 
   if (zero.includes(true)) {
-    if (!isRawCounts(yObs, given, yObs.map((y, i) => (y < 0 || y > tiny) && reason[i] === undefined))) {
+    if (!blocksOnly || !isRawCounts(yObs, given)) {
       zero.forEach((z, i) => { if (z) reason[i] = "unknownCount"; });
     } else {
       const at = yObs.flatMap((y, i) => (reason[i] === undefined && Number.isFinite(y) ? [i] : []));
@@ -238,7 +243,7 @@ export function leftOutNote(
   const detail = [
     ...(n.mask > 0 ? ["A repeated negative value is taken for a mark of points without data: GSAS writes a constant −3 outside its fit range. In data with the background taken off, the value left out can be a real one."] : []),
     ...(n.padding > 0 ? [`Zeros are judged padding (past the end of a scan, or a dead stretch of the detector) where the points beside them have so many counts that more than ${PADDING_COUNTS} were due in their place. This is a rule of thumb, and it can take true zeros beside a steep rise. Every other zero is fitted as a count. There is no way yet to keep the zeros left out here; changing the fit range does not bring them back.`] : []),
-    ...(n.unknownCount > 0 ? ["The data are not raw counts as far as the file shows: its errors are not √y, or it has no errors and its values are not whole numbers. The size of one count is then not known for a zero, so zeros are left out, also those with an error of their own. To fit them, load the raw counts."] : []),
+    ...(n.unknownCount > 0 ? ["The data are not raw counts as far as the file shows: its errors are not √y, or it has no errors and its values are not whole numbers, or it has negative values. The size of one count is then not known for a zero, so zeros are left out, also those with an error of their own. To fit them, load the raw counts."] : []),
   ];
   return { line: `${total} point${total === 1 ? " is" : "s are"} left out of the fit and wR: ${why.join(", ")}.`, detail: detail.join(" ") };
 }

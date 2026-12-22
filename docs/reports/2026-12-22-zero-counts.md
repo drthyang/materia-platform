@@ -34,18 +34,19 @@ remove the rest.
 1. **σ**: the file's error above 0; without one √y for y > 0, 1 at y ≤ 0. An error that is
    not positive weighs 1.
 2. **Zeros are fitted in raw counts only**: a file whose errors are √y (the median of σ²/y
-   is 1 within 1 %, or nine in ten errors are √y rounded to the file's decimals), or a file
-   of whole numbers without errors. Elsewhere the size of one count is not known for a
-   zero, whatever error stands beside it, and zeros are left out, as before.
-3. **Repeated negative values** are masks: the commonest, five times or more, and any other
-   five times in a row. One rule took zeros and negative values together, and only the
-   commonest value was left out.
+   is 1 within 1 %, or every error is √y rounded to one decimal or more), or a file of
+   whole numbers without errors; and no negative value but in a block, five in a row.
+   Elsewhere the size of one count is not known for a zero, whatever error stands beside
+   it, and zeros are left out, as before.
+3. **Repeated negative values** are masks, each that comes five times or more. One rule took
+   zeros and negative values together, and only the commonest value was left out.
 4. **Zeros judged padding** stay out: run length × the lower of the medians of the 20
    points on each side above 20 counts. **MATERIA's own rule**, from no other program.
 5. **Padding with stray counts in it** too, where it starts with three zeros straight after
    20 points of 10 counts or more, and at most a tenth of it is not zeros.
 
-A value above 0 but below 10⁻⁹ of the largest, without an error, weighs 1; it is never left out.
+A value above 0 whose 1/y is no finite number (below 5.6·10⁻³⁰⁹) weighs 1. Every pattern
+whose weights were finite and that has no zeros and no second mask keeps them to the bit.
 
 | Reads the selection | Before |
 | --- | --- |
@@ -92,17 +93,31 @@ Each case was reproduced on the first version before it was changed.
 | Six −3 and five −4 | the −4s fitted | both are masks |
 | Fifty points (0, 0) | the Prefit returned a "refined" cell at wR 0 | "no data to fit" |
 | y = 100, 1, 2 with σ = 0, 1, √2 against 10 | fit's χ² 8213, the diagnosis's 194 | 8213 in both |
-| Two points of 10⁻³⁰⁸ or 10⁻³⁰⁵ beside 50 of 100 | weights of 10³⁰⁵ and more, wR not finite | weight 1, wR a number |
 | Raw counts with σ rounded to one decimal | zeros left out as "not √y" | fitted |
+
+## Review, round 2
+
+| Case | After round 1 | Now |
+| --- | --- | --- |
+| (0, 1), (2, 1) six times | "rounded √y": N 12, constant 1, no note | not raw counts: N 6, 2, and the note |
+| 1000 of Poisson(5) − 5, no errors | the −1s masked, 179 zeros fitted | the zeros left out |
+| (−3, −4, 2) five times, then −3 | N 10, −2 | N 5, 2 |
+| 10⁻⁸ and 20 | weight 1, constant 0.952 | weight 10⁸, 2.0·10⁻⁸, as on main |
+| Twenty ones, 10⁻⁸, then 20s, the 20s cropped | weight 1 in the fit, 10⁸ in the Le Bail | 10⁸ in both |
+| Three zeros before 97 ones | fitted, and the fit-range reading cut them | fitted, "keep" |
+| An error of 0 for y > 0 | the caution on background terms tested with σ = 1 | √max(y, 1), as on main |
+
+Values such as 10⁻³⁰⁵ beside ordinary ones have their weight of 10³⁰⁵ again, as on main:
+that is a finite weight, and a limit above it would change patterns without zeros.
 
 The significance of a residual keeps its own σ (`significanceSigma`): √max(y, 1) for a point
 whose error is not positive.
 
 ## Evidence
 
-- `core/refinement/pointSelection.test.ts` (31 tests), `app/zeroCounts.test.ts` (2), three
-  in `core/workflow/leBailPrefit.test.ts`, one each in `core/diagnostics/powderResidual.test.ts`
-  and `mcp/cellSymmetry.test.ts`. Of the first version's first 25, 22 failed on main's code,
+- `core/refinement/pointSelection.test.ts` (35 tests), `app/zeroCounts.test.ts` (2), four
+  in `core/workflow/leBailPrefit.test.ts`, two in `core/diagnostics/powderResidual.test.ts`
+  and one in `mcp/cellSymmetry.test.ts`. Of the first version's first 25, 22 failed on main's code,
   each on the wrong value the first table names.
 - `app/zeroCounts.test.ts`: a low-count page gives one wR and one N in the fit, the page,
   the diagnosis, the residual and MCP. On main N was 339 of 500.
@@ -120,14 +135,12 @@ whose error is not positive.
   beside high counts (dead points) and in data that are not raw counts.
 - **Data that are not raw counts keep their old bias**: with the zeros out, low counts
   divided by a spectrum read high (113 for 50 above), as on main.
-- **A background-subtracted pattern in whole numbers** loses its commonest negative value and
-  its zeros; main took out only the commoner of the two. On 4000 values of a true mean of
-  0 (Poisson counts of mean 5, less 5) that leaves 2583 points of mean 0.35. Were every
-  repeated negative value a mask it would be 2.31, so a second value counts as one only
-  where it stands five times in a row.
+- **A background-subtracted pattern in whole numbers** loses every negative value that comes
+  five times or more, and its zeros; main took out only the commonest of them all. On 4000
+  values of a true mean of 0 (Poisson counts of mean 5, less 5) what is left averages above
+  2. The page names the values. To fit such data, load the raw counts.
 - A noise-free simulated pattern without errors: its exact zeros are left out, as on main,
-  and the far tails of its peaks weigh 1. Refined on main, the tails' infinite weights gave
-  a wR of NaN.
+  and points whose 1/y overflows weigh 1. On main their infinite weights gave a wR of NaN.
 
 ## For the validation
 
@@ -136,8 +149,9 @@ The bundled demos have no zero counts; arm A's pinned results do not move.
 ## Not done
 
 - **Weights from the calculated curve** (option C).
-- **The exports write every point**, the left-out ones too, with σ = 1 where the file has
-  none (`core/export/data.ts`): FullProf would fit a −3 stretch or padding.
+- **The exports write every point**, the left-out ones too (`core/export/data.ts`). Where the
+  file has no error they write √max(y, 1): 20 for 400 counts, and 1 for a zero or a −3, so
+  FullProf would fit a −3 stretch or padding with weight 1.
   `core/export` is being changed in another pull request.
 - **Starting values** (`estimateBackground`, the scale) read every point, the mask and the
   padding too. They only start the fit.

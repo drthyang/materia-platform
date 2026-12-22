@@ -72,16 +72,26 @@ describe("rule 1: zeros of a file with no errors are counts", () => {
   });
 });
 
-describe("a value far below one count weighs as a zero does", () => {
-  it.each([1e-308, 1e-305, 1e-11])("two points of %s beside 50 of 100 have weight 1, and wR is a number", (tiny) => {
-    const p = patternOf([...new Array<number>(50).fill(100), tiny, tiny]);
-    const w = powderPointWeights(p);
-    expect([...w.slice(50)]).toEqual([1, 1]);
-    const a = computeAgreementFactors(Float64Array.from(p.points.map((q) => q.yObs)), new Float64Array(52).fill(90), w, 1);
-    // √[(50 × 0.01 × 10² + 2 × 90²)/(50 × 0.01 × 100²)].
-    expect(a.rWeighted).toBeCloseTo(Math.sqrt(16250 / 5000), 12);
-    // Its own error is used as it is, and it is not left out where a zero would be.
-    expect(powderPointWeights(patternOf([100, 100, tiny], () => 2))[2]).toBe(0.25);
+describe("very small values", () => {
+  it("every value with a finite 1/y keeps that weight, however small beside the others", () => {
+    expect(Array.from(powderPointWeights(patternOf([1e-8, 20])))).toEqual([1e8, 1 / (Math.sqrt(20) * Math.sqrt(20))].map((w) => expect.closeTo(w, 6)));
+    // Σwy/Σw = 2/(10⁸ + 0.05).
+    expect(selectPoints([1e-8, 20], null).sigma[0]).toBe(Math.sqrt(1e-8));
+    for (const y of [[1e-8, 20], [1e-308, 1e-305], [3, 1e-300]]) {
+      const main = y.map((v) => 1 / (Math.sqrt(v) * Math.sqrt(v)));
+      expect(Array.from(powderPointWeights(patternOf(y)))).toEqual(main);
+    }
+  });
+
+  it("where 1/y overflows the weight is 1, and the point stays", () => {
+    expect(Array.from(powderPointWeights(patternOf([1e-310, 5e-324, 20]))).slice(0, 2)).toEqual([1, 1]);
+    expect(powderPointWeights(patternOf([1e-310, 100], () => 2))[0]).toBe(0.25);
+  });
+
+  it("a point's σ is its own: a cropped pattern has the whole one's", () => {
+    const y = [...new Array<number>(20).fill(1), 1e-8, ...new Array<number>(10).fill(20)];
+    expect(selectPoints(y.slice(0, 21), null).sigma).toEqual(selectPoints(y, null).sigma.slice(0, 21));
+    expect(powderPointWeights(patternOf(y))[20]).toBeCloseTo(1e8, 4);
   });
 });
 
@@ -96,7 +106,25 @@ describe("rule 2: zeros are fitted in raw counts only", () => {
 
   it("errors of √y rounded to the file's decimals are raw counts", () => {
     const y = poisson(3, 400, 11);
-    for (const f of [1, 10, 100]) expect(leftOut(y, (v) => Math.round(f * Math.sqrt(v)) / f), `1/${f}`).toBe(0);
+    for (const f of [10, 100]) expect(leftOut(y, (v) => Math.round(f * Math.sqrt(v)) / f), `1/${f}`).toBe(0);
+  });
+
+  it("whole-number errors show too little: normalized (0, 1), (2, 1) six times is not raw counts", () => {
+    const y = new Array<number>(6).fill(0).flatMap(() => [0, 2]);
+    const p = patternOf(y, () => 1);
+    const fit = constantFit(p);
+    expect(fit.n).toBe(6);
+    expect(fit.value).toBeCloseTo(2, 8);
+    expect(leftOutNote(selectPoints(y, p.points), y.map((_, i) => i), null)!.line).toBe("6 points are left out of the fit and wR: 6 zeros in data that are not raw counts.");
+  });
+
+  it("whole numbers with scattered negative values are not raw counts: a background taken off", () => {
+    const y = poisson(5, 1000, 13).map((c) => c - 5);
+    const { reason } = selectPoints(y, null);
+    y.forEach((v, i) => { if (v === 0) expect(reason[i]).toBe("unknownCount"); });
+    // One negative value is enough; a mask in a block is none.
+    expect(selectPoints([0, 3, 2, -1, 4], null).reason[0]).toBe("unknownCount");
+    expect(selectPoints([-3, -3, -3, -3, -3, 0, 3, 2, 4], null).reason[5]).toBeUndefined();
   });
 
   it("where one count is 100 units the zeros are left out, whatever error the file writes for them", () => {
@@ -149,18 +177,23 @@ describe("rule 3: a repeated negative value is a mask", () => {
     expect(selectPoints(y, null).maskValues).toEqual([-3]);
   });
 
-  it("a second value that stands five times in a row is one too", () => {
+  it("each value that comes five times is one, in a row or scattered", () => {
     const y = [...new Array<number>(6).fill(-3), ...new Array<number>(5).fill(-4), ...new Array<number>(20).fill(50)];
     expect(leftOut(y)).toBe(11);
     expect(selectPoints(y, null).maskValues).toEqual([-3, -4]);
     expect(leftOut([...new Array<number>(6).fill(-3), ...new Array<number>(4).fill(-4), 50])).toBe(6);
+    const scattered = [...new Array<number>(5).fill(0).flatMap(() => [-3, -4, 2]), -3];
+    const fit = constantFit(patternOf(scattered));
+    expect(fit.n).toBe(5);
+    expect(fit.value).toBeCloseTo(2, 8);
   });
 
-  it("scattered negative values of a background-subtracted pattern: only the commonest is lost", () => {
+  it("costs a background-subtracted pattern in whole numbers its repeated negative values: a true mean of 0 reads above 2", () => {
     const y = poisson(5, 4000, 13).map((c) => c - 5);
-    const { reason, maskValues } = selectPoints(y, patternOf(y, () => 2.24).points);
-    expect(maskValues).toEqual([-1]);
-    expect(reason.filter((q) => q === "mask")).toHaveLength(y.filter((v) => v === -1).length);
+    const mask = excludedPointMask(y, patternOf(y, () => 2.24).points);
+    const kept = y.filter((_, i) => !mask[i]);
+    expect(kept.every((v) => v > 0)).toBe(true);
+    expect(kept.reduce((a, b) => a + b, 0) / kept.length).toBeGreaterThan(2);
   });
 });
 

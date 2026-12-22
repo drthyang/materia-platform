@@ -29,7 +29,7 @@ import { k0MagneticHint, oneCurve, physicalFindings, residualPeaks } from "@/cor
 import { structureChecks } from "@/core/diagnostics/structureChecks";
 import { reviewSymmetry } from "@/core/diagnostics/symmetryReview";
 import { formatWt, fractionsOf } from "@/core/diagnostics/phaseFractions";
-import { fittedPoints, pointSigma, powderResidual, type PowderResidual } from "@/core/diagnostics/powderResidual";
+import { fittedPoints, pointSigma, powderResidual, significanceSigma, type PowderResidual } from "@/core/diagnostics/powderResidual";
 import { unexplainedPeaks, type PeakReading } from "@/core/diagnostics/unexplainedPeaks";
 import { diagnoseFit, diagnosisText, durbinWatsonSentence, fitDiagnosisView } from "@/core/diagnostics/fitDiagnosis";
 import { backgroundTermsReading } from "@/core/diagnostics/backgroundTerms";
@@ -930,7 +930,7 @@ function backgroundTermsCaution(s: PowderLiveState, type: BackgroundType, terms:
   if (!s.d || terms <= s.settings.backgroundTerms || !c.yBackground || c.yBackground.length !== c.x.length) return null;
   const reading = backgroundTermsReading({
     x: c.x, yObs: c.yObs, yCalc: c.yCalc, yBackground: c.yBackground,
-    sigma: pointSigma(c.yObs, s.pattern.points), include: fittedPoints(c.x, c.yObs, s.pattern.points, s.fitRange), d: s.d, type,
+    sigma: significanceSigma(c.yObs, s.pattern.points), include: fittedPoints(c.x, c.yObs, s.pattern.points, s.fitRange), d: s.d, type,
   });
   if (!reading) return null;
   const parts = [
@@ -984,7 +984,7 @@ function fitDiagnosisOf(s: PowderLiveState): ReturnType<typeof fitDiagnosisView>
   const dx = diagnoseFit({
     x: curves.x, yObs: curves.yObs, yCalc: curves.yCalc,
     ...(curves.yBackground && curves.yBackground.length === curves.x.length ? { yBackground: curves.yBackground } : {}),
-    sigma, include,
+    sigma, testSigma: significanceSigma(curves.yObs, s.pattern.points), include,
     nParams: s.parameters.filter((p) => !p.fixed && !p.expression).length,
     d: s.d,
     reflections,

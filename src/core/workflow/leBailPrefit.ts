@@ -34,7 +34,7 @@ import { minMax } from "@/core/math/extent";
 import { LE_BAIL_UNSETTLED } from "@/core/diagnostics/thresholds";
 import { resolveTies } from "@/core/refinement/constraints";
 import { weightsFromSigma, applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
-import { selectPoints } from "@/core/refinement/pointSelection";
+import { fitSigma, selectPoints } from "@/core/refinement/pointSelection";
 import { refine, type RefinementProblem } from "@/core/refinement/engine";
 
 const FWHM_ID = "__leBail_fwhm";
@@ -568,7 +568,7 @@ function leBailCellFit(
 
 
   const weights = applyExclusionMask(
-    weightsFromSigma(selectPoints(yObs, pattern.points).sigma),
+    weightsFromSigma(pattern.points.map((p) => fitSigma(p.yObs, p.sigma))),
     fitRangeMask(x, options.fitRange),
   );
 

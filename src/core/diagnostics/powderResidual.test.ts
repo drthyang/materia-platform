@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { pointSigma, powderResidual, significanceSigma } from "@/core/diagnostics/powderResidual";
+import { readFitRange } from "@/core/diagnostics/fitRangeReading";
 import { powderPointWeights } from "@/core/workflow/powder";
 import { MAGNETIC_TRUTH, mn3gaMagneticSession, mn3gaSession } from "@/agent/evals/pages";
 import { magneticSubgroupLattice, latticeRepresentatives } from "@/core/magnetic/subgroupLattice";
@@ -54,6 +55,16 @@ describe("the powder residual", () => {
     expect(chi2(pointSigma(y, points).map((s) => 1 / (s * s)))).toBeCloseTo(8213, 8);
     expect(chi2([...powderPointWeights({ id: "p", name: "p", xUnit: "twoTheta", radiation: { kind: "xray", wavelength: 1.54 }, points })])).toBeCloseTo(8213, 8);
     expect(chi2(significanceSigma(y, points).map((s) => 1 / (s * s)))).toBeCloseTo(194, 8);
+  });
+
+  it("the fit-range reading cuts what the fit leaves out, and no zeros it fits", () => {
+    const read = (y: readonly number[]) => readFitRange({ unit: "twoTheta", x: y.map((_, i) => 20 + 0.05 * i), yObs: y, points: y.map(() => ({})), fitted: false, d: null, phases: [], xOf: (d) => d, window: null });
+    const ones = new Array<number>(97).fill(1);
+    expect(read([0, 0, 0, ...ones]).low.verdict).toBe("keep");
+    expect(read([0, 0, 0, ...ones]).low.findings).toEqual([]);
+    // Padding and a mask are left out by the fit, and named.
+    expect(read([0, 0, 0, ...ones.map(() => 400)]).low.findings.map((f) => [f.cause, f.points])).toEqual([["no-counts", 3]]);
+    expect(read([-3, -3, -3, -3, -3, ...ones]).low.findings.map((f) => [f.cause, f.points])).toEqual([["no-counts", 5]]);
   });
 
   it("lists an applied magnetic model's satellites among the model's lines, and flags magnetic ions under neutrons only without one", () => {

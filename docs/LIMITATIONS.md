@@ -263,14 +263,17 @@ approximate, however plausible its output looks.
 - **Zeros in other data are left out**, also those with an error of their own:
   in a pattern divided by a spectrum or a monitor, or with the background taken
   off, the size of one count is not known for a zero. A file counts as raw
-  counts where its errors are √y (exact or rounded), or where it has no errors
-  and only whole numbers. Leaving zeros out makes a low-count pattern read
+  counts where its errors are √y (exact, or rounded to one decimal or more), or
+  where it has no errors and only whole numbers, and where it has no negative
+  value but a mask in a block. Leaving zeros out makes a low-count pattern read
   high; load the raw counts to fit them. Whole numbers that are not counts
-  (counts times 100) without errors cannot be told from counts.
-- **Repeated negative values** are taken for a mask, as GSAS's −3: the
-  commonest one where it comes five times or more, and any other that stands
-  five times in a row. A background-subtracted pattern in whole numbers so
-  loses its commonest negative value, and its zeros.
+  (counts times 100) without errors cannot be told from counts, and raw counts
+  with errors rounded to whole numbers can be taken for other data.
+- **Repeated negative values** are taken for a mask, as GSAS's −3: each one
+  that comes five times or more. **A background-subtracted pattern in whole
+  numbers so loses its repeated negative values, and its zeros, and reads
+  high** (a true mean of 0 above 2, at a background of 5 counts). The page names
+  the values left out; load the raw counts.
 - **Zeros judged padding** are left out: a run where run length × the lower of
   the medians of the 20 points on each side is above 20 counts (true counts
   would do that once in 5·10⁸ runs), also with a few stray counts in it where

@@ -13,7 +13,7 @@ import type { PowderLiveState } from "@/agent/port";
 import { assess_refinement } from "@/mcp/tools";
 import { diagnoseFit, type FitDiagnosis } from "@/core/diagnostics/fitDiagnosis";
 import { k0MagneticHint, residualPeaks, type RefinementAssessment } from "@/core/diagnostics/assessment";
-import { fittedPoints, pointSigma, powderResidual, type PowderResidual } from "@/core/diagnostics/powderResidual";
+import { fittedPoints, pointSigma, powderResidual, significanceSigma, type PowderResidual } from "@/core/diagnostics/powderResidual";
 import type { ParameterKind } from "@/core/refinement/types";
 import { powderReflectionObsCalc } from "@/core/workflow/obsCalc";
 import { convertAxisValue } from "@/visualization/axisUnits";
@@ -66,7 +66,7 @@ export function pageFitDiagnosis(s: JudgedPage): PageDiagnosis | null {
   const diagnosis = diagnoseFit({
     x: curves.x, yObs: curves.yObs, yCalc: curves.yCalc,
     ...(curves.yBackground && curves.yBackground.length === curves.x.length ? { yBackground: curves.yBackground } : {}),
-    sigma, include,
+    sigma, testSigma: significanceSigma(curves.yObs, s.pattern.points), include,
     nParams: s.parameters.filter((p) => !p.fixed && !p.expression).length,
     d: s.d,
     reflections,

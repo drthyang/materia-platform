@@ -102,6 +102,20 @@ describe("leBailCellPrefit", () => {
     expect(fit(true).rWeighted).not.toBe(without.rWeighted);
   });
 
+  it("weighs a tiny value of a cropped pattern as the whole pattern's fit does", () => {
+    // Twenty ones and 1e-8 inside the crop, 20 outside: the weight of the tiny point is 1/y in both.
+    const y = [...new Array<number>(20).fill(1), 1e-8, ...new Array<number>(10).fill(20)];
+    const whole = { ...pattern, points: y.map((yObs, i) => ({ x: 20 + 0.05 * i, yObs })) };
+    const cellParam: RefinementParameter = { id: "cell_a", label: "a", kind: "cellLength", value: 5, initialValue: 5, min: 4.7, max: 5.3, fixed: false };
+    const crop = whole.points.slice(0, 21);
+    const fit = (points: PowderPattern["points"]) => leBailCellPrefit(structureWith(5), { ...whole, points }, [cellParam], [cellBinding], { shape: "gaussian", fwhm0: FWHM, maxIterations: 3, selected: true }).rWeighted;
+    const w = powderPointWeights(whole);
+    expect(w[20]).toBeCloseTo(1e8, 4);
+    // The crop fitted with the whole pattern's weights written out as errors, and with weight 1 for the tiny point.
+    expect(fit(crop)).toBeCloseTo(fit(crop.map((p, i) => ({ ...p, sigma: 1 / Math.sqrt(w[i]!) }))), 9);
+    expect(fit(crop)).not.toBeCloseTo(fit(crop.map((p) => ({ ...p, sigma: 1 }))), 3);
+  });
+
   it("recovers a TOF unit cell using the diffractometer calibration", () => {
     // TOF = difC·d (difA = difB = Zero = 0). A cubic cell gives a few well-
     // separated peaks; counts + Poisson σ keep the fit well-conditioned.
