@@ -33,6 +33,7 @@ import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { phaseBindingsFor, type PowderPhase } from "@/core/workflow/multiPhase";
 import { buildPeaks, createPeakBuilder, createTofWidthGuard, magneticDRange, modelledFitRange, placePeaks, powderPointWeights, startValues } from "@/core/workflow/powder";
 import { satelliteIntensities } from "@/core/magnetic/powderAverage";
+import { commensurateKText, movingPropagationRow, resolvePropagation } from "@/core/magnetic/refinableK";
 import { lorentzPolarization } from "@/core/diffraction/intensity";
 import { synthesizePattern } from "@/core/diffraction/profile";
 
@@ -255,6 +256,15 @@ export function buildMagneticPowderProblem(
   fitRange?: FitRange,
   extraPhases: readonly PowderPhase[] = [],
 ): RefinementProblem {
+  // A commensurate k is held, never refined (the owner's decision, 2026-12-22): a k row the fit would move is refused by name.
+  const moving = movingPropagationRow(parameters);
+  const k = magnetic.propagation[0];
+  const held = moving && k ? commensurateKText(resolvePropagation(k, bindings, resolveTies(parameters, startValues(parameters))) ?? k) : null;
+  if (moving && held) {
+    throw new Error(moving.by === moving.row
+      ? `${moving.row.label} is free, but ${held}. Hold it.`
+      : `${moving.row.label} is tied to ${moving.by.label}, which is free, but ${held}. Hold ${moving.by.label} or remove the tie.`);
+  }
   const xValues = pattern.points.map((p) => p.x);
   const observations = Float64Array.from(pattern.points.map((p) => p.yObs));
   // The pattern's points weighted as in the single-phase nuclear problem: none

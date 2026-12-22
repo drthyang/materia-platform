@@ -37,7 +37,8 @@ import type { ParameterBinding, RefinementParameter } from "@/core/refinement/ty
 import { parseTie } from "@/core/refinement/constraints";
 import { littleGroup } from "@/core/magnetic/magneticGroups";
 import { allowedFourierModes, nullSpace, quadratureOf } from "@/core/magnetic/allowedMoments";
-import { classifyPropagation } from "@/core/magnetic/propagation";
+import { classifyPropagation, readK } from "@/core/magnetic/propagation";
+import { vectorText } from "@/core/export/fullprofInt";
 import type { MagneticModel } from "@/core/magnetic/types";
 
 /** Binding target keys of the three k components (reciprocal-lattice units). */
@@ -231,6 +232,30 @@ export function resolvePropagation(
     out[i] = v;
   }
   return out;
+}
+
+/**
+ * The k rows a powder page or MCP offers (the owner's decision, 2026-12-22, "a
+ * commensurate k is held, never refined"): propagationKParameters' rows, none
+ * for a commensurate k, with the reason. Its own reasons (a self-conjugate k,
+ * one fixed by the little group) come first.
+ */
+export function offeredKParameters(structure: StructureModel, magnetic: MagneticModel): PropagationKParameters {
+  const rows = propagationKParameters(structure, magnetic);
+  const k = magnetic.propagation[0];
+  const held = rows.params.length > 0 && k ? commensurateKText(k) : null;
+  return held ? { params: [], bindings: [], directions: [], notes: [held] } : rows;
+}
+
+/**
+ * Why a commensurate k is held, or null for an incommensurate one: each
+ * component the fraction p/q (q ≤ 12) it is written as (kFraction, the reading
+ * the supercell uses). The owner's decision of 2026-12-22, "a commensurate k is
+ * held, never refined", on the powder page.
+ */
+export function commensurateKText(k: Vec3): string | null {
+  const read = readK(k);
+  return "k" in read ? `k = ${vectorText(read.k)} is commensurate (each component a fraction with denominator ≤ 12): it is held, never refined; k is refined only for an incommensurate k` : null;
 }
 
 /**

@@ -445,6 +445,11 @@ release fixes bugs.
 
 ### Fixed
 
+- **A commensurate k is held on the powder page, never refined** (the owner's rule): its k rows
+  are not offered ("Refine k" gives way to "k held fixed", with the reason; MCP's `refineK` says
+  why), and a fit refuses a k row it would move, by name. An incommensurate k still refines
+  ([report](docs/reports/2026-12-22-powder-commensurate-k.md)).
+
 - **The twin test compares every pair of a three-, four- or six-fold law.** It took a
   pair (h, R·h) only where R·h sorted after h, which drops half the pairs of a law whose
   square is not the identity (35 of 59 for a four-fold in one test); its counts, ⟨H⟩ and α

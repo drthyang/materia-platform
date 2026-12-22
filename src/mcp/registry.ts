@@ -324,7 +324,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
       k: z.array(z.number()).length(3).optional(),
       moment: z.number().positive().optional().describe("Seed amplitude in µ_B (default 1)"),
       tieSameSite: z.boolean().optional(),
-      refineK: z.boolean().optional().describe("Also refine the propagation vector (symmetry-allowed components, powder only)"),
+      refineK: z.boolean().optional().describe("Also refine the propagation vector (symmetry-allowed components, powder only), for an incommensurate k: a commensurate k (each component a fraction with denominator ≤ 12) is held, never refined, and kRefinement.notes says so"),
     },
     handler: tools.build_magnetic_model,
   },

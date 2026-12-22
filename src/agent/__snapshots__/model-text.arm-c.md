@@ -1268,7 +1268,7 @@ Powder page only. Put the chosen magnetic model on the refinement step with its 
 
 ### continue_magnetic_refinement
 
-Powder page only. Hand the chosen model to the refinement step: its moment amplitudes become free parameter rows (and the allowed k components too with `refineK`, when canRefineK). The page switches to the refinement step; refine then fits nuclear and magnetic together — choose the free set with set_free as usual.
+Powder page only. Hand the chosen model to the refinement step: its moment amplitudes become free parameter rows (and the allowed k components too with `refineK`, when canRefineK: an incommensurate k; a commensurate k is held, never refined, and the page says why). The page switches to the refinement step; refine then fits nuclear and magnetic together — choose the free set with set_free as usual.
 
 ```json
 {
