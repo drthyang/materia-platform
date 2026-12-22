@@ -445,6 +445,16 @@ release fixes bugs.
 
 ### Fixed
 
+- **The fitted curve follows a direct coordinate, a riding torsion, a magnetic site's occupancy and orbit, and a site's symmetry images.** With an `atomX`, `atomY` or
+  `atomZ` row, or a riding group's torsion, free, the powder and magnetic powder problems
+  reused the curve of the last evaluation when only that row had moved; the PDF and
+  magnetic PDF did so for a torsion (a PDF fit of a methyl's torsion stayed where it
+  started). The magnetic PDF kept its form-factor envelope when an occupancy moved, and a
+  site's symmetry images were reused for a position within 10⁻⁴ of one on the other side
+  of the coincidence tolerance; the magnetic PDF's envelope also missed a magnetic site's
+  orbit changing size. Each is worked out again now; the fits checked without such rows are
+  byte-identical to before. A propagation vector the magnetic PDF or the single-crystal fit
+  holds is refused when a tie would move it.
 - **Under a magnetic model, merging equivalents leaves the satellites as measured.**
   They were merged by the nuclear Laue class, which averaged satellites the model makes
   unequal (in an invented P 2₁ crystal, k = (0, ½, 0), the moment fell from 3.000 to
