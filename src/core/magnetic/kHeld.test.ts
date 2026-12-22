@@ -213,3 +213,29 @@ describe("pull request 299, re-checks of round 2", () => {
     expect(savedKOffModel(m.magnetic, back, bindings)).toBeNull();
   });
 });
+
+describe("pull request 299, Codex's check of the last touch", () => {
+  const m = build([0.25, 0.25, 0]);
+  const bindings = [...m.bindings, { parameterId: "prop_k1", kind: "propagationK" as const, targetId: m.magnetic.id, targetKey: "k1" }, { parameterId: "prop_k2", kind: "propagationK" as const, targetId: m.magnetic.id, targetKey: "k2" }];
+  const k1: RefinementParameter = { id: "prop_k1", label: "k1 (r.l.u.)", kind: "propagationK", value: 0.2503, initialValue: 0.25, fixed: false };
+
+  it("1: a tie that would not give the restored fraction (= 2*prop_k1) is removed and said; k stays (¼, ¼, 0)", () => {
+    const k2: RefinementParameter = { id: "prop_k2", label: "k2 (r.l.u.)", kind: "propagationK", value: 0.5006, initialValue: 0.25, fixed: true, expression: "= 2*prop_k1" };
+    const off = savedKOffModel(m.magnetic, [...m.params, k1, k2], bindings)!;
+    expect(off.line).toBe("Saved k₁ = 0.2503, k₂ = 0.5006; the model's k₁ = ¼, k₂ = ¼. Restore removes the tie on k₂, which would not give the restored fraction.");
+    const s = { structure, extraPhases: [], magnetic: m.magnetic, powderParams: [...m.params, k1, k2], powderBindings: bindings } as unknown as Session;
+    const back = withHeldModelK(s, off).powderParams;
+    expect(back.find((p) => p.id === "prop_k2")).toMatchObject({ value: 0.25, fixed: true });
+    expect(back.find((p) => p.id === "prop_k2")!.expression).toBeUndefined();
+  });
+
+  it("2: \\"unchanged\\" only where every row the tie names is unchanged", () => {
+    const lead: RefinementParameter = { id: "lead", label: "lead", kind: "scale", value: 0.1, initialValue: 0.1, fixed: false };
+    const k2: RefinementParameter = { id: "prop_k2", label: "k2 (r.l.u.)", kind: "propagationK", value: 0.3503, initialValue: 0.25, fixed: true, expression: "= sum(prop_k1,lead)" };
+    const off = savedKOffModel(m.magnetic, [...m.params, k1, lead, k2], bindings)!;
+    expect(off.line).not.toContain("unchanged");
+    const k2b: RefinementParameter = { ...k2, value: 0.2503, expression: "= lead" };
+    const offB = savedKOffModel(m.magnetic, [...m.params, k1, { ...lead, value: 0.2503 }, k2b], bindings)!;
+    expect(offB.line).toContain("Restore removes the tie on k₂; the row it followed is unchanged.");
+  });
+});

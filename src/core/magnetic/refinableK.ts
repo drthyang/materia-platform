@@ -326,21 +326,36 @@ export function savedKOffModel(magnetic: MagneticModel | null, parameters: reado
     if (!("value" in own) || Math.abs(own.value - k[i]!) > 1e-12) off.push({ id: row.id, i, saved: row.value, model: k[i]!, untie: !!row.expression });
   }
   if (off.length === 0) return null;
-  // A tie between k rows (a symmetry line's "= prop_k1") stays where the row it follows is restored too (the coordinator's decision).
+  // A tie on a k row stays only where, after Restore, it gives that component's restored fraction (a symmetry line's
+  // "= prop_k1" with k₁ restored too); otherwise it goes (the coordinator's rule: "= 2*prop_k1" would make k₂ ½).
   const restored = new Set(off.map((o) => o.id));
+  const after: Record<string, number> = { ...Object.fromEntries(parameters.map((p) => [p.id, p.value])), ...Object.fromEntries(off.map((o) => [o.id, o.model])) };
+  let resolvedAfter: Record<string, number> = {};
+  try {
+    resolvedAfter = resolveTies(parameters.map((p) => (restored.has(p.id) && !p.expression ? { ...p, value: after[p.id]! } : p)), after);
+  } catch { /* an unreadable tie goes */ }
+  const unchangedRefs = new Map<string, boolean>();
   for (const o of off) {
     const row = parameters.find((p) => p.id === o.id)!;
-    if (o.untie && row.expression) {
-      try {
-        if (tieReferences(row.expression).every((id) => restored.has(id))) o.untie = false;
-      } catch { /* an unreadable tie goes */ }
-    }
+    if (!o.untie || !row.expression) continue;
+    const v = resolvedAfter[o.id];
+    if (v !== undefined && Math.abs(v - o.model) <= 1e-12) { o.untie = false; continue; }
+    try {
+      unchangedRefs.set(o.id, tieReferences(row.expression).every((id) => !restored.has(id)));
+    } catch { unchangedRefs.set(o.id, false); }
   }
   const savedText = off.map((o) => `k${SUBSCRIPT[o.i]} = ${String(Number(o.saved.toPrecision(10))).replace(/^-/, "−")}`).join(", ");
   const modelText = off.map((o) => `k${SUBSCRIPT[o.i]} = ${fractionText(o.model, true)}`).join(", ");
-  const tied = off.filter((o) => o.untie).map((o) => `k${SUBSCRIPT[o.i]}`);
+  // "Unchanged" only where every row the tie names is left as it is.
+  const tiedText = (rows: typeof off): string => rows.map((o) => `k${SUBSCRIPT[o.i]}`).join(", ");
+  const keepsRefs = off.filter((o) => o.untie && unchangedRefs.get(o.id) === true);
+  const movesRefs = off.filter((o) => o.untie && unchangedRefs.get(o.id) !== true);
+  const untieText = [
+    ...(keepsRefs.length ? [` Restore removes the tie on ${tiedText(keepsRefs)}; the row${keepsRefs.length === 1 ? "" : "s"} ${keepsRefs.length === 1 ? "it" : "they"} followed ${keepsRefs.length === 1 ? "is" : "are"} unchanged.`] : []),
+    ...(movesRefs.length ? [` Restore removes the tie on ${tiedText(movesRefs)}, which would not give the restored fraction.`] : []),
+  ].join("");
   return {
-    line: `Saved ${savedText}; the model's ${modelText}.${tied.length ? ` Restore removes the tie on ${tied.join(", ")}; the row${tied.length === 1 ? "" : "s"} ${tied.length === 1 ? "it" : "they"} followed ${tied.length === 1 ? "is" : "are"} unchanged.` : ""}`,
+    line: `Saved ${savedText}; the model's ${modelText}.${untieText}`,
     // One component: the owner's words ("Restore and hold ¼"); several, each named (the coordinator's decision).
     label: off.length === 1 ? `Restore and hold ${fractionText(off[0]!.model, true)}` : `Restore and hold ${modelText}`,
     restore: off.map((o) => ({ id: o.id, value: o.model, untie: o.untie })),
