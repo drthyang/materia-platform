@@ -36,7 +36,8 @@ named: not looked at against its equivalents, not left out, not kept.
 `agent/satelliteTools.test.ts`: the schemas take 0.3333 and refuse Infinity; `fileIndices`
 matches 0.333 to 0.3333, not 0.332, and −1 0 −0.333 to 1 0 0.3333 through P −1; `omitPlan`
 omits 1 0 4.3333 typed 4.333 and restores it; a satellite not in the fit is refused with the
-reason. On `main` they fail (see the pull request). The model-text snapshots change in these
+reason. On `main` 3a29bc76 every one of the three schemas refuses 1 0 0.3333 (the other
+tests need the functions this change adds). The model-text snapshots change in these
 three tools only. `toolScope.test.ts`'s bound on the PDF scope's share of every tool's
 text is 0.36 now (it was 0.35; the share is 0.3502): the PDF scope did not change, the whole
 shrank (the three schemas lost their integer bounds).
