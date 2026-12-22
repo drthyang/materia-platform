@@ -778,6 +778,25 @@ release fixes bugs.
   in G(r) and the magnetic f(r); it now pairs as its image in the cell does.
   Every structure with its atoms near the cell is computed exactly as before.
 
+- **Decimal commas and empty fields are no longer read as other numbers.** A
+  comma was a column separator even beside spaces, and an empty field was
+  skipped: `10,02 1234 35` was read as x = 10, y = 2, σ = 1234, and `10.02,,35`
+  as an intensity of 35.
+  - Decimal commas are read where semicolons or tabs separate the columns
+    (`10,02;1234;35`), or spaces if every number has a comma. A file that can be
+    read two ways is refused, and the message names the line.
+  - Rows without a number they need are left out and counted, on the page (in
+    the notice bar) and in MCP (`summary.rowsLeftOut`, or `dropped` and
+    `problems` for an h k l list). They vanished before. In time-of-flight files
+    the bin before such a row keeps its centre.
+  - The same for reduced PDFs, PDFgui fits and plain h k l lists. Lists separated
+    by commas and patterns separated by semicolons are read now.
+  - A comma that closes each line no longer makes every error 0, and an empty
+    intensity in a GSAS-II CSV export is no longer 0 counts.
+  - **Load the data again** if they came from a file with decimal commas, a comma
+    at the end of each line, or empty fields: a saved project keeps the points as
+    they were read.
+
 ## [0.6.0] — 2026-12-10
 
 A minor release: the correlation length of a local distortion (PDF);

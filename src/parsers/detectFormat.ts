@@ -23,6 +23,7 @@ import { radiationOf, type InstrumentParameters } from "@/core/diffraction/instr
 import { gsasHistogramUnit } from "@/parsers/gsasHistogram";
 import { looksLikePdf } from "@/parsers/pdfData";
 import { looksLikeFgr } from "@/parsers/fgrData";
+import { numberedLines, readNumberTable } from "@/parsers/numberTable";
 
 export type DataType = "powder" | "single-crystal" | "pdf";
 export type DetectionSource = "override" | "header" | "instrument" | "filename" | "heuristic";
@@ -64,13 +65,23 @@ function headerLines(text: string, n = 25): string {
   return out.join("\n");
 }
 
-/** First numeric tokens per data row (skips comments/blank/label lines). */
+/** The first rows of numbers (skips comments/blank/label lines), read as the readers read them; NaN where a field is none. */
 function numericRows(text: string, max = 200): number[][] {
+  const head = numberedLines(text).slice(0, 2 * max);
+  // As columns of numbers, else as an h k l list, whose indices carry no decimal comma.
+  for (const wholeColumns of [0, 3]) {
+    try {
+      const rows = readNumberTable(head, { wholeColumns }).rows.flatMap((r) => (r.fits && r.values[0] !== undefined && r.values[1] !== undefined ? [r.values.map((v) => v ?? NaN)] : []));
+      if (rows.length > 0) return rows.slice(0, max);
+    } catch {
+      // The reader refuses the file and says why; the format is still named, by the rows as they are split at spaces.
+    }
+  }
   const rows: number[][] = [];
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (line === "" || line.startsWith("#") || line.startsWith("!")) continue;
-    const toks = line.split(/[\s,]+/);
+    const toks = line.split(/\s+/);
     const nums = toks.map(Number);
     // Require the first token to be a finite number to count as a data row.
     if (nums.length >= 2 && Number.isFinite(nums[0]!) && Number.isFinite(nums[1]!)) {
