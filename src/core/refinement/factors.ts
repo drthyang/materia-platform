@@ -8,7 +8,7 @@
  *
  * N is the number of observations that actually contribute — points with a
  * positive weight — not the raw array length: excluded/masked points (a fit
- * range, or a sentinel plateau) carry weight 0 and must not inflate N − P, or
+ * range, or a point pointSelection.ts leaves out) carry weight 0 and must not inflate N − P, or
  * R_exp, GoF and the ESDs derived from the reduced χ² come out optimistic.
  * Reference: Toby, B. H. (2006), "R factors in Rietveld analysis," *Powder
  * Diffr.* 21, 67; Young, *The Rietveld Method* (1993), Ch. 1.
@@ -24,21 +24,6 @@ export function weightsFromSigma(sigma: readonly (number | undefined)[]): Float6
     w[i] = s === undefined || s <= 0 ? 1 : 1 / (s * s);
   }
   return w;
-}
-
-/**
- * Detect a repeated non-positive "sentinel" plateau marking excluded/masked
- * points (e.g. GSAS exports a constant −3 outside the fit range) and return a
- * boolean mask (true = excluded). Only triggers when one non-positive value
- * repeats many times, so scattered near-zero noise in valid data is untouched.
- */
-export function excludedPointMask(yObs: readonly number[]): boolean[] {
-  const counts = new Map<number, number>();
-  for (const y of yObs) if (y <= 0) counts.set(y, (counts.get(y) ?? 0) + 1);
-  let sentinel: number | null = null;
-  let best = 4; // require ≥5 repeats to be considered a sentinel plateau
-  for (const [v, c] of counts) if (c > best) { best = c; sentinel = v; }
-  return yObs.map((y) => sentinel !== null && y === sentinel);
 }
 
 /** Apply an exclusion mask to a weight vector in place (masked → weight 0). */

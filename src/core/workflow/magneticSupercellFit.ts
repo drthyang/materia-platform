@@ -31,6 +31,9 @@ import type { ShelxWeighting, SingleCrystalDataset, TwinLaw } from "@/core/diffr
 import type { Vec3 } from "@/core/math/types";
 import { buildModulatedMomentModel, expandStructureToSupercell, mergeToMagneticSupercell, type MagneticSupercell, type ModulatedIon, type SupercellExpansion } from "@/core/magnetic/magneticSupercell";
 import type { MagneticModel } from "@/core/magnetic/types";
+import { readK } from "@/core/magnetic/propagation";
+import { centringTranslations } from "@/core/crystal/symmetry";
+import { vectorText } from "@/core/export/fullprofInt";
 import { resolveTies } from "@/core/refinement/constraints";
 import type { ParameterBinding, ParameterKind, RefinementParameter } from "@/core/refinement/types";
 import { singleCrystalRefinementComparison } from "@/core/workflow/singleCrystalRefinement";
@@ -91,10 +94,18 @@ function startingScale(structure: StructureModel, dataset: SingleCrystalDataset,
 
 /** The problem of the supercell panel, ready for the joint fit (`refineMagneticSingleCrystal` and its multi-start). */
 export function magneticSupercellFit(input: SupercellFitInput): SupercellFit {
-  const { nuclear, k } = input;
+  const { nuclear } = input;
+  // k as the merge reads it, before anything is built of it: each component the fraction it is written as (0.3333 is ⅓, and the
+  // moments are modulated by ⅓ exactly: the supercell repeats only with the exact fraction); refused otherwise, with the reason.
+  const read = readK(input.k);
+  if ("refused" in read) throw new Error(`k = ${vectorText(input.k)}: ${read.refused}`);
+  const { k } = read;
+  // The whole-number k first, in the merge's words for this cell.
+  const centrings = centringTranslations(input.structure.spaceGroup.operations);
+  if (k.every((c) => c === Math.round(c))) mergeToMagneticSupercell(nuclear, input.magnetic, k, undefined, undefined, centrings);
   const expansion = expandStructureToSupercell(input.structure, k);
   const cell = expansion.supercell;
-  const { dataset: merged } = mergeToMagneticSupercell(nuclear, { ...input.magnetic, radiation: nuclear.radiation }, k);
+  const { dataset: merged } = mergeToMagneticSupercell(nuclear, { ...input.magnetic, radiation: nuclear.radiation }, k, undefined, undefined, centrings);
   const dataset: SingleCrystalDataset = {
     ...merged,
     ...(nuclear.extinctionModel ? { extinctionModel: nuclear.extinctionModel } : {}),

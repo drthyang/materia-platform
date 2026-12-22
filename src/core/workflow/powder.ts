@@ -16,7 +16,8 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { PowderPattern, PowderPoint } from "@/core/diffraction/types";
 import { ModelDomainError, type CalculateOptions, type LinearRestraint, type ParameterBinding, type ParameterKind, type RefinementParameter } from "@/core/refinement/types";
 import type { RefinementProblem } from "@/core/refinement/engine";
-import { weightsFromSigma, excludedPointMask, applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
+import { weightsFromSigma, applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
+import { selectPoints } from "@/core/refinement/pointSelection";
 import { resolveTies, tieDependence } from "@/core/refinement/constraints";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { withAtomMove } from "@/core/workflow/atomMove";
@@ -1223,17 +1224,16 @@ function nuclearDerivativeIntensities(
 /**
  * The weights of a powder pattern's points, as every powder problem fits them
  * (single-phase, multi-phase, nuclear + magnetic): 1/σ², with σ = √y_obs where
- * the file gives none (1 at a count ≤ 0), and zero on an excluded sentinel
- * plateau (a GSAS export's constant −3 outside its fit range) and outside the
- * fit range. The page's wR and point count (powderPage.ts `weightedR`,
+ * the file gives none (1 at a count ≤ 0), and zero on the points
+ * core/refinement/pointSelection.ts leaves out (a GSAS export's constant −3
+ * outside its fit range, zeros that cannot be counts) and outside the fit
+ * range. The page's wR and point count (powderPage.ts `weightedR`,
  * `observationsIn`) select the same points.
  */
 export function powderPointWeights(pattern: PowderPattern, fitRange?: FitRange): Float64Array {
+  const { sigma, excluded } = selectPoints(pattern.points.map((p) => p.yObs), pattern.points);
   return applyExclusionMask(
-    applyExclusionMask(
-      weightsFromSigma(pattern.points.map((p) => p.sigma ?? (p.yObs > 0 ? Math.sqrt(p.yObs) : 1))),
-      excludedPointMask(pattern.points.map((p) => p.yObs)),
-    ),
+    applyExclusionMask(weightsFromSigma(sigma), excluded),
     fitRangeMask(pattern.points.map((p) => p.x), fitRange),
   );
 }
@@ -1293,7 +1293,7 @@ export interface ScoredPoints {
   /**
    * w_i = 1/σ_i² for every point of the pattern (`powderPointWeights`): σ_i
    * from the file, or √y_obs,i where the file gives none (1 at y_obs ≤ 0);
-   * zero on an excluded plateau and outside `window`. A point counts when its
+   * zero on a point left out (pointSelection.ts) and outside `window`. A point counts when its
    * weight is positive.
    */
   readonly weights: Float64Array;
@@ -1434,8 +1434,8 @@ function occupancyAndBIsoColumns(
  * Units: x in the pattern's own unit (2θ in degrees, time of flight in µs, d
  * in Å or Q in Å⁻¹); y_calc, b and I·Φ in the units of y_obs (counts).
  *
- * The points that count (`scored`): w_i = 1/σ_i², and w_i = 0 on an excluded
- * plateau and outside the scored window, which is the fit window narrowed
+ * The points that count (`scored`): w_i = 1/σ_i², and w_i = 0 on a point left
+ * out (core/refinement/pointSelection.ts) and outside the scored window, which is the fit window narrowed
  * where a phase's reflection list stops short of it: no point is fitted where
  * the model draws nothing. The agreement factors over those points are
  * core/refinement/factors.ts's (R_wp = √[Σ w (y_obs − y_calc)² / Σ w·y_obs²];

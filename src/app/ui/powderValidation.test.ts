@@ -6,7 +6,7 @@ import { bundledSession, loadedSession, type Session } from "@/app/powderSession
 import { executor, fakeHost, sessionPort } from "@/testSupport/agentHeadless";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
 import { powderReflectionObsCalc } from "@/core/workflow/obsCalc";
-import { excludedPointMask } from "@/core/refinement/factors";
+import { excludedPointMask } from "@/core/refinement/pointSelection";
 import { stagesCovered } from "@/agent/method";
 import type { PowderAgentPort } from "@/agent/port";
 import type { EvidenceSection } from "@/app/ui/fitCauses";
@@ -30,7 +30,7 @@ function props(port: PowderAgentPort, opts: { snapshot?: boolean; open?: Evidenc
   const s = port.state();
   const { x, yObs, yCalc, yBackground } = s.curves;
   const sigma = s.pattern.points.map((p) => p.sigma ?? (p.yObs > 0 ? Math.sqrt(p.yObs) : 1));
-  const excluded = excludedPointMask([...yObs]);
+  const excluded = excludedPointMask(yObs, s.pattern.points);
   const include = x.map((v, i) => !excluded[i] && !(s.pattern.xUnit === "tof" && yCalc[i]! <= 0) && !(s.fitRange && (v < s.fitRange.min || v > s.fitRange.max)));
   const reflections = powderReflectionObsCalc(s.structure, s.pattern, [...s.parameters], [...s.bindings], s.profile, s.magnetic, s.fitRange, s.extraPhases, "rietveld", { yCalc: [...yCalc], sigma, include });
   const free = s.parameters.filter((p) => !p.fixed && !p.expression);

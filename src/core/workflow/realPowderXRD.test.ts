@@ -6,7 +6,8 @@ import { buildPowderProblem, powderCurves } from "@/core/workflow/powder";
 import { buildStructureRefinement, refinePowderStructure } from "@/core/workflow/structureRefinement";
 import { allowedAnisotropicAdpModes } from "@/core/crystal/adpConstraints";
 import { refine } from "@/core/refinement/engine";
-import { computeAgreementFactors, weightsFromSigma, excludedPointMask, applyExclusionMask } from "@/core/refinement/factors";
+import { computeAgreementFactors, weightsFromSigma, applyExclusionMask } from "@/core/refinement/factors";
+import { excludedPointMask } from "@/core/refinement/pointSelection";
 import { parseInstrumentParameters } from "@/parsers/instrument";
 import { optimalScale } from "@/app/loadData";
 import { dataExists, readData, LOCAL_DATA, LOCAL_REFERENCES } from "@/testSupport/data";
@@ -115,7 +116,7 @@ function wRof(structure: ReturnType<typeof parseCif>, pattern: PowderPattern, pa
   const yObs = pattern.points.map((p) => p.yObs);
   const weights = applyExclusionMask(
     weightsFromSigma(pattern.points.map((p) => p.sigma)),
-    excludedPointMask(yObs),
+    excludedPointMask(yObs, pattern.points),
   );
   const a = computeAgreementFactors(Float64Array.from(yObs), Float64Array.from(curves.yCalc), weights, params.length);
   return 100 * (a.rWeighted ?? 0);
@@ -134,7 +135,7 @@ describe.skipIf(!has)("real powder XRD — the local X-ray dataset (NSLS-II 28ID
       expect(aniso.adp.uAniso[3]).toBeCloseTo(ref.uAniso.u12, 5);
     }
     expect(pattern.points.length).toBeGreaterThan(3000);
-    expect(excludedPointMask(pattern.points.map((p) => p.yObs)).filter(Boolean).length).toBeGreaterThan(100);
+    expect(excludedPointMask(pattern.points.map((p) => p.yObs), pattern.points).filter(Boolean).length).toBeGreaterThan(100);
   });
 
   it("achieves a successful Rietveld refinement: peaks participate, wR drops to a good value", () => {
@@ -184,7 +185,7 @@ describe.skipIf(!has)("real powder XRD — the local X-ray dataset (NSLS-II 28ID
     const agree = (params: typeof spec.params) => {
       const curves = powderCurves(structure, pattern, params, spec.bindings, CWPROFILE);
       const yObs = pattern.points.map((p) => p.yObs);
-      const w = applyExclusionMask(weightsFromSigma(pattern.points.map((p) => p.sigma)), excludedPointMask(yObs));
+      const w = applyExclusionMask(weightsFromSigma(pattern.points.map((p) => p.sigma)), excludedPointMask(yObs, pattern.points));
       return computeAgreementFactors(Float64Array.from(yObs), Float64Array.from(curves.yCalc), w, params.length);
     };
 
