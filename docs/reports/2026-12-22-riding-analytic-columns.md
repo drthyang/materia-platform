@@ -102,6 +102,23 @@ Both reviewers: blocker; all in the reopen path. Reproduced first: the four test
   the page's spec does: a project this version saves reopens unchanged (no note, its ties and free
   rows kept); one saved by `main` gets the one note of the rows not kept.
 
+## Last touch (2026-12-22)
+
+Codex: blocker; Claude: no blocker (the cycle as a P2). Reproduced first: the round's nine tests
+("pull request 300, last touch") fail at `e9a96d91`.
+
+Every rewritten tie is checked with the pages' own parser and tie resolver over the whole set of
+ties: it parses, every name it reads exists, no tie follows itself through others, and it gives
+the row's saved value to 10⁻¹² relative. One that fails is held at its saved value, the note naming
+its old tie: "B_C2 B's tie "= B_H3A" would not hold once the riding hydrogens' rows go; held at
+2.4, its saved value." Numbers are written as plain decimals (the factor 1e21 as
+"1200000000000000000000"), a constant after a name always with a decimal point ("B_C3-1.0", which
+the parser otherwise reads as one name). Tested on powder and PDF, through the reopen step, on a
+project as `main` wrote it: the two cycles (Codex's and Claude's), the rounded constant, the
+exponent; in each the ties resolve, every name exists, the calculated curve is unchanged (to 10⁻⁹
+of its largest value), the note is true, and a second reopen says nothing. Claude's P3s: a held
+merged-row tie names the row it followed, and equal merged rows keep their esd. `main` merged.
+
 ## What changes for users
 
 A powder or PDF fit of a structure with riding hydrogens now has the right Jacobian for the parents'
