@@ -679,8 +679,9 @@ describe("AgentExecutor on the single-crystal page", { timeout: 30_000 }, () => 
 
   it("reads a merged reflection's outlier against the measurements behind it, and each shell's R_int from the measurement", async () => {
     // 1 0 4 measured three times, once at 3 % of its intensity: merged, it reads low.
-    const c = corundumPage({ extinction: 20, batches: [1, 1, 1], failed: [{ h: 1, k: 0, l: 4, factor: 0.03 }] });
-    const { port } = singleCrystalPort(c.structure, c.dataset);
+    const c = corundumPage({ extinction: 20, failed: [{ h: 1, k: 0, l: 4, factor: 0.03 }] });
+    // Two batches, the low angles in the first: the three of each reflection in one batch, where alone they merge.
+    const { port } = singleCrystalPort(c.structure, { ...c.dataset, reflections: c.dataset.reflections.map((r) => ({ ...r, batch: dSpacing(c.structure.cell, r.h, r.k, r.l) > 1 ? 1 : 2 })) });
     const { ex } = executor(fakeHost(port).host, "auto");
     await ex.run("merge_equivalents", { on: true });
     await ex.run("set_free", { free: ["pos_*", "B_*"] });

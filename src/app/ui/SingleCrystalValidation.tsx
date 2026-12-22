@@ -16,7 +16,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { SpaceGroup, UnitCell } from "@/core/crystal/types";
 import type { RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import type { ReflectionObsCalc } from "@/core/workflow/obsCalc";
-import type { MergeStatistics } from "@/core/diffraction/merge";
+import { distinctReflections, type MergeStatistics } from "@/core/diffraction/merge";
 import { singleCrystalValidation, type ScOutlier, type ScValidation } from "@/core/diagnostics/singleCrystalValidation";
 import { singleCrystalChecks } from "@/core/diagnostics/validationChecks";
 import { shelxWeights, singleCrystalAgreement } from "@/core/diffraction/singleCrystalFactors";
@@ -84,7 +84,7 @@ export function SingleCrystalValidationView(props: SingleCrystalValidationProps)
 
   const validation = useMemo(
     () => singleCrystalValidation({
-      rows: rows.map((r) => ({ h: r.h, k: r.k, l: r.l, foSq: r.iObs, fcSq: r.iCalc, ...(r.sigma !== undefined ? { sigma: r.sigma } : {}) })),
+      rows: rows.map((r) => ({ h: r.h, k: r.k, l: r.l, foSq: r.iObs, fcSq: r.iCalc, ...(r.sigma !== undefined ? { sigma: r.sigma } : {}), ...(r.batch !== undefined ? { batch: r.batch } : {}) })),
       cell, spaceGroup, nParams,
     }),
     [rows, cell, spaceGroup, nParams],
@@ -111,9 +111,9 @@ export function SingleCrystalValidationView(props: SingleCrystalValidationProps)
         <Metric value={v.reflectionsPerParameter.toFixed(1)} label="refl / param" tone={v.reflectionsPerParameter >= need ? "ok" : "warn"} title={`${v.independent} independent reflections${v.independent > (v.uniqueAllowed ?? v.uniqueObserved) ? " (Friedel pairs apart)" : ""} / ${nParams} free parameters; checkCIF asks ≥ ${need}`} />
         {v.completeness !== undefined ? <Metric value={pct(v.completeness, 1)} label="complete" title={`to sinθ/λ ${v.sinThetaOverLambdaMax.toFixed(3)} Å⁻¹`} tone={v.completeness >= 0.95 ? "ok" : v.completeness >= 0.9 ? "note" : "warn"} /> : null}
         <Metric value={pct(ag.r1All)} label="R1 · all" title="R1 over every reflection; R1 (I > 2σ), wR2 and GooF are in the header" />
-        <Metric value={st.redundancy > 1 ? pct(st.rInt, 1) : "—"} label="R_int" title={st.redundancy > 1 ? undefined : "no redundant observations to merge"} />
+        <Metric value={st.redundancy > 1 ? pct(st.rInt, 1) : "—"} label="R_int" title={st.batches !== undefined ? "Of equivalents measured in the same batch" : st.redundancy > 1 ? undefined : "no redundant observations to merge"} />
         <Metric value={pct(st.rSigma, 1)} label="R_σ" />
-        <Metric value={`${st.observations} → ${st.unique}`} label={`obs → unique · ×${st.redundancy.toFixed(2)}`} />
+        <Metric value={`${st.observations} → ${distinctReflections(st)}`} label={`obs → unique${st.batches !== undefined ? ` (${st.unique} by batch)` : ""} · ×${st.redundancy.toFixed(2)}`} />
         <Metric value={Number.isFinite(v.dMin) ? `${v.dMin.toFixed(3)} Å` : "—"} label={`d_min · ${v.sinThetaOverLambdaMax.toFixed(2)} Å⁻¹`} />
         {props.omitted && props.omitted.count > 0 ? (
           <Metric value={String(props.omitted.count)} label={`omitted · ${props.omitted.rule}`} tone="note" title="Reflections rejected by the filter (Outliers panel); every number here is computed without them" />
