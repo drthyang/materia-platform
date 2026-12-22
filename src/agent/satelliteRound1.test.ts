@@ -1,0 +1,111 @@
+/**
+ * Pull request 298, fix round 1. Invented crystal: P 2₁ (b unique), Mn on a
+ * general position, k = (0, ½, 0), every equivalent measured, nuclear and
+ * satellites, F² as the model gives them (app/satellitesUnmerged.test.ts).
+ */
+import { describe, expect, it } from "vitest";
+import type { StructureModel } from "@/core/crystal/types";
+import type { SingleCrystalDataset, SingleCrystalReflection } from "@/core/diffraction/types";
+import { parseSymmetryOperation } from "@/core/crystal/symmetry";
+import { buildMagneticModel } from "@/core/magnetic/momentModel";
+import { handoff } from "@/app/magneticStep";
+import { parseProject } from "@/core/project/io";
+import { projectFileFor } from "@/app/projectIo";
+import { liveStateOf, pageView, reportInputOf, singleCrystalPage, withMagneticModel, withMerged, withOmitted, workspaceOf, type SingleCrystalPageModel } from "@/app/singleCrystalPage";
+import { equivalenceKey, equivalentsView, fileIndices, omitPlan, SATELLITE_EQUIVALENTS_READING, SATELLITE_NOT_IN_DATA, SATELLITE_OUT_OF_FIT } from "@/agent/scTools";
+import { laueRotations } from "@/core/diffraction/merge";
+import { liveTool } from "@/agent/tools";
+
+const structure: StructureModel = {
+  id: "s", name: "s", cell: { a: 5, b: 6, c: 7, alpha: 90, beta: 90, gamma: 90 },
+  spaceGroup: { hermannMauguin: "P 1 21 1", operations: ["x,y,z", "-x,y+1/2,-z"].map((o) => parseSymmetryOperation(o)) },
+  sites: [
+    { label: "Mn1", element: "Mn", position: [0.12, 0.23, 0.31], occupancy: 1, adp: { kind: "isotropic", bIso: 0.5 } },
+    { label: "O1", element: "O", position: [0.41, 0.07, 0.66], occupancy: 1, adp: { kind: "isotropic", bIso: 0.8 } },
+  ],
+};
+const set = (reflections: readonly SingleCrystalReflection[]): SingleCrystalDataset => ({ id: "d", name: "d", radiation: { kind: "neutron", wavelength: 1.2 }, reflections });
+const build = buildMagneticModel(structure, [0, 0.5, 0], ["Mn1"], structure.spaceGroup.operations, { moment: 2 });
+const amps = Object.fromEntries(build.params.map((p, i) => [p.id, [3, 1, 0.5][i] ?? 0]));
+const withModel = (m: SingleCrystalPageModel): SingleCrystalPageModel => { const h = handoff(build, amps, null); return withMagneticModel(m, h.magnetic, h.params, h.bindings); };
+const hkl: [number, number, number][] = [];
+for (let h = -2; h <= 2; h++) for (let k = -2; k <= 2; k++) for (let l = -2; l <= 2; l++) if ((h || k || l) && Math.hypot(h / 5, k / 6, l / 7) < 0.5) hkl.push([h, k, l]);
+const DATA: SingleCrystalDataset = (() => {
+  const rows: SingleCrystalReflection[] = [...hkl.map(([h, k, l]) => ({ h, k, l, iObs: 1, sigma: 1 })), ...hkl.map(([h, k, l]) => ({ h, k: k + 0.5, l, iObs: 1, sigma: 1 }))];
+  const fc = pageView(withModel(singleCrystalPage(structure, set(rows)))).comparison.rows.map((r) => r.fcSq);
+  return set(rows.map((r, i) => ({ ...r, iObs: 10 * fc[i]!, sigma: 0.1 * fc[i]! + 0.01 })));
+})();
+const SAT = { h: 1, k: 0.5, l: 1 };
+
+describe("pull request 298, fix round 1", () => {
+  it("1: a project with an omitted satellite saves and reopens, merged and unmerged", () => {
+    for (const merged of [false, true]) {
+      const m = withOmitted(withMerged(withModel(singleCrystalPage(structure, DATA)), merged), [{ ...SAT, reason: "a detector edge" }]);
+      const text = JSON.stringify(projectFileFor({ structures: [structure], workspace: workspaceOf(m, { modulated: { kText: ["0", "1/2", "0"], ionState: {}, moment: 1, seed: 1, restarts: 1 } }), title: "sat" }));
+      const file = parseProject(text);
+      if (file.workspace.technique !== "singleCrystal") throw new Error("technique");
+      expect(file.workspace.omitted, `merged ${merged}`).toEqual([{ ...SAT, reason: "a detector edge" }]);
+      const back = singleCrystalPage(structure, DATA, { restore: file.workspace });
+      expect(back.omitted, `merged ${merged}`).toEqual([{ ...SAT, reason: "a detector edge" }]);
+      expect(pageView(back).omittedCount, `merged ${merged}`).toBe(1);
+    }
+  });
+
+  it("2: the nearest row within 0.001 (inclusive), the requested batch first; two equally near refused, naming both", () => {
+    expect(fileIndices([{ h: 1, k: 0, l: 0.3333 }, { h: 1, k: 0, l: 0.3337 }], 1, 0, 0.3336)).toEqual([1, 0, 0.3337]);
+    expect(fileIndices([{ h: 1, k: 0, l: 0.3337 }, { h: 1, k: 0, l: 0.3333 }], 1, 0, 0.3336)).toEqual([1, 0, 0.3337]);
+    const batches = [{ h: 1, k: 0, l: 0.3333, batch: 1 }, { h: 1, k: 0, l: 0.3345, batch: 2 }];
+    expect(fileIndices(batches, 1, 0, 0.334, 2)).toEqual([1, 0, 0.3345]);
+    expect(fileIndices(batches, 1, 0, 0.334, 1)).toEqual([1, 0, 0.3333]);
+    // 0.3343 against 0.3333 is 0.001 apart (0.0010000000000000009 in binary): within.
+    expect(fileIndices([{ h: 1, k: 0, l: 0.3333 }], 1, 0, 0.3343)).toEqual([1, 0, 0.3333]);
+    expect(() => fileIndices([{ h: 1, k: 0, l: 0.3333 }, { h: 1, k: 0, l: 0.3339 }], 1, 0, 0.3336)).toThrow("1 0 0.3336 is as near to 1 0 0.3333 as to 1 0 0.3339 in the file: name the one meant by the file's own indices");
+  });
+
+  it("3, 7: reflection_equivalents on a satellite: itself and −H; relatives related, not equivalent; without a model, in the data and out of the fit", () => {
+    const m = withModel(singleCrystalPage(structure, DATA));
+    const under = equivalentsView(liveStateOf(m, { busy: false }), SAT.h, SAT.k, SAT.l) as { measured: number; measurements: string[]; relatedNotEquivalent: string[]; reading: string };
+    expect(under.measured).toBe(2);
+    expect(under.measurements.map((x) => x.split(",")[0])).toEqual(expect.arrayContaining(["1 0.5 1", "-1 -0.5 -1"]));
+    expect(under.relatedNotEquivalent.map((x) => x.split(",")[0]).sort()).toEqual(["-1 0.5 -1", "1 -0.5 1"]);
+    expect(under.reading).toBe(SATELLITE_EQUIVALENTS_READING);
+    // The data: the two relatives' Fc² differ from the pair's (the magnetic structure does not keep the nuclear class).
+    const none = singleCrystalPage(structure, DATA);
+    const out = equivalentsView(liveStateOf(none, { busy: false }), SAT.h, SAT.k, SAT.l) as { measured: number; note: string };
+    expect(out.measured).toBe(2);
+    expect(out.note).toBe(SATELLITE_OUT_OF_FIT);
+    const absent = equivalentsView(liveStateOf(none, { busy: false }), 9, 0.5, 9) as { measured: number; note: string };
+    expect(absent).toMatchObject({ measured: 0, note: SATELLITE_NOT_IN_DATA });
+    // A satellite's relatives are no match for it (no silent match to a relative).
+    expect(fileIndices([{ h: -1, k: 0.5, l: -1 }], 1, 0.5, 1)).toEqual([1, 0.5, 1]);
+    // The assessment compares a satellite with its Friedel mate alone.
+    const rot = laueRotations(structure.spaceGroup.operations);
+    expect(equivalenceKey(rot, SAT)).toBe(equivalenceKey(rot, { h: -1, k: -0.5, l: -1 }));
+    expect(equivalenceKey(rot, SAT)).not.toBe(equivalenceKey(rot, { h: -1, k: 0.5, l: -1 }));
+    // Whole indices: the Laue class, as before.
+    expect(equivalenceKey(rot, { h: 1, k: 1, l: 1 })).toBe(equivalenceKey(rot, { h: -1, k: 1, l: -1 }));
+  });
+
+  it("3: omit under a model of a satellite the file does not hold says it is not in the file", () => {
+    const m = withModel(singleCrystalPage(structure, DATA));
+    expect(() => omitPlan(liveStateOf(m, { busy: false }), { omit: [{ h: 9, k: 0.5, l: 9 }] })).toThrow("no measurement 9 0.5 9 in the data: the file has no such satellite, nor its Friedel mate");
+  });
+
+  it("4: the descriptions say what the tools give for a satellite", () => {
+    expect(liveTool("reflection_equivalents")!.description).toContain("its equivalents are itself and its Friedel mate −H alone");
+    expect(liveTool("omit_reflections")!.description).toContain("a satellite is matched only to itself or its Friedel mate −H");
+  });
+
+  it("5: whole indices keep the label typed (main's): −1 1 4 is not renamed", () => {
+    expect(fileIndices([{ h: 1, k: 0, l: 4 }], -1, 1, 4)).toEqual([-1, 1, 4]);
+  });
+
+  it("6: a satellite omitted under a model goes with the model: the report then counts no omission", () => {
+    const m = withOmitted(withModel(singleCrystalPage(structure, DATA)), [{ ...SAT }]);
+    const none = withMagneticModel(m, null);
+    expect(none.omitted).toEqual([]);
+    const merged = withMagneticModel(withOmitted(withMerged(withModel(singleCrystalPage(structure, DATA)), true), [{ ...SAT }]), null);
+    expect(merged.omitted).toEqual([]);
+    expect(JSON.stringify(reportInputOf(merged))).not.toContain("omitted by hand");
+  });
+});

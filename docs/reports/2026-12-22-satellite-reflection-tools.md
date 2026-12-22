@@ -11,8 +11,9 @@ named: not looked at against its equivalents, not left out, not kept.
   file writes them (1 0 0.3333).
 - **The match** (`agent/scTools.ts` `fileIndices`): a typed index within 0.001 of the file's is
   it (0.333 for 0.3333), the tolerance that already tells a satellite from a line
-  (`core/diffraction/satellites.ts` `INDEX_TOLERANCE`); `reflection_equivalents` also through a
-  Laue equivalent. What is omitted, kept or shown is the file's own indices.
+  (`core/diffraction/satellites.ts` `INDEX_TOLERANCE`); since fix round 1 the nearest, the
+  requested batch first, and only the satellite itself or its Friedel mate. What is omitted, kept
+  or shown is the file's own indices.
 - **A satellite not in the fit** (no magnetic model on the page, where the fitted set leaves the
   satellites out): `omit_reflections` says so: "no measurement 1 0 4.333 in the fit: a
   satellite is in it only once a magnetic model is applied on the page, and its indices are the
@@ -41,6 +42,35 @@ tests need the functions this change adds). The model-text snapshots change in t
 three tools only. `toolScope.test.ts`'s bound on the PDF scope's share of every tool's
 text is 0.36 now (it was 0.35; the share is 0.3502): the PDF scope did not change, the whole
 shrank (the three schemas lost their integer bounds).
+
+## Fix round 1 (2026-12-22)
+
+Codex: blocker (item 1); Claude: none. Reproduced first at `a0b0181c`: the project with an omitted
+satellite refused on reopening ("workspace.omitted[0].l: expected an integer, got 0.3333"), the
+first row in tolerance taken (0.3336 → 0.3333 beside 0.3337), 0.3343 refused against 0.3333, and
+the omitted satellite kept after the model went. `agent/satelliteRound1.test.ts` (P 2₁, k = (0,
+½, 0), invented):
+
+| Item | Now |
+|---|---|
+| 1 | A project stores a satellite's indices as finite numbers (`core/project/validate.ts`): saved and reopened with an omitted satellite, merged and unmerged, the omission back on the page |
+| 2 | The nearest of the file's rows within 0.001 in each index (inclusive, 10⁻¹² for the binary), the requested batch's rows first; two equally near refused: "1 0 0.3336 is as near to 1 0 0.3333 as to 1 0 0.3339 in the file: name the one meant by the file's own indices" |
+| 3 | `reflection_equivalents` on a satellite in the file with no magnetic model: "In the data, and out of the fit until a magnetic model is applied on the page: without one a satellite has no calculated intensity and is not fitted." (the live state now carries the file's satellites, `satellitesInFile`); one the file does not hold: "Neither it nor its Friedel mate −H is in the data (a satellite is matched to nothing else)."; `omit_reflections` under a model, of a satellite not in the file: "no measurement … in the data: the file has no such satellite, nor its Friedel mate (…)" |
+| 4 | The descriptions say what the tools give for a satellite (below, word for word) |
+| 5 | Whole indices are taken as typed, as on `main`: a typed −1 1 4 is named −1 1 4 |
+| 6 | A satellite omitted under a model goes when the model goes (as omissions go when the merge or the data change): no "omitted by hand" for it. `merge.ts`'s `canonicalKey`, which compares exact strings, no longer meets a satellite in these tools (they key a satellite by its Friedel pair, `equivalenceKey`); merging satellites by the nuclear class does not arise (under a model they stay as measured, without one they are not fitted) |
+| 7 | The owner's decision: a typed satellite matches only itself and its Friedel mate −H; `assess_refinement` compares a satellite only with its Friedel mate (its other batches' measurements of itself too); `reflection_equivalents` lists the nuclear-class relatives as `relatedNotEquivalent`, not compared. Whole-index reflections as before. On the round's crystal, (1, ½, 1)'s pair and its relatives (−1, ½, −1), (1, −½, 1) are told apart |
+
+`reflection_equivalents`' description now, word for word:
+
+> Single-crystal page only. Whole indices: every measurement of the reflection and of its symmetry equivalents (the Laue class): its batch (run, orientation) and wavelength when the file gives them, Fo² with σ, Fc², (Fo² − Fc²)/σ and the extinction factor y, and how far each lies from the equivalents' median (robust to the one that failed). Before leaving a reflection out, this tells a measurement that failed (one far from its equivalents, which agree with Fc²) from a misfit of the model (all of them off the same way). A satellite, at its indices in the nuclear cell as the file writes them (h + k: 1 0 0.3333; typed to fewer decimals, the nearest of the file's within 0.001): its equivalents are itself and its Friedel mate −H alone; each measurement with Fo² and σ, under a magnetic model with Fc², its distance from Fc² and, where both are measured, from the other; its nuclear-class relatives in the data listed apart as related, not equivalent, and not compared (the magnetic structure need not keep that symmetry). Without a magnetic model a satellite in the data is said to be out of the fit.
+
+`omit_reflections`: "(whole, or a satellite at its indices in the nuclear cell, as the file writes
+them (h + k: 1 0 0.3333): typed to fewer decimals, the nearest of the file's within 0.001, in the
+batch given first; a satellite is matched only to itself or its Friedel mate −H)".
+
+One earlier test changed with item 7: `app/satellitesUnmerged.test.ts` ("5: reflection_equivalents
+on a satellite under the model") now expects the pair and the new reading.
 
 ## What changes for users
 

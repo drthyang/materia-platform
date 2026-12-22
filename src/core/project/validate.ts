@@ -475,9 +475,10 @@ function checkSingleCrystalWorkspace(ws: Rec, path: string, ctx: PhaseContext): 
   }
   opt(ws.omitted, `${path}.omitted`, (v, p) => each(v, p, (item, ip) => {
     const o = rec(item, ip);
-    int(o.h, `${ip}.h`);
-    int(o.k, `${ip}.k`);
-    int(o.l, `${ip}.l`);
+    // A satellite's indices are in the nuclear cell, as the file writes them (1 0 0.3333): finite, not whole.
+    num(o.h, `${ip}.h`);
+    num(o.k, `${ip}.k`);
+    num(o.l, `${ip}.l`);
     opt(o.batch, `${ip}.batch`, int);
     opt(o.reason, `${ip}.reason`, str);
   }));

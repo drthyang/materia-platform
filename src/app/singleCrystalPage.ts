@@ -194,6 +194,7 @@ export interface SingleCrystalPageView {
   /** The measurement the fit may take, every equivalent apart: the file's, without its satellites while there is no magnetic model. */
   readonly measurement: SingleCrystalDataset;
   /** How many satellites that leaves out. */
+  readonly satellitesInFile: readonly SingleCrystalReflection[];
   readonly satellitesLeftOut: number;
   /** `probedDataset` with the satellites, whether or not they are fitted: what the exports write, and what a moment fit takes. */
   readonly measuredDataset: SingleCrystalDataset;
@@ -294,6 +295,12 @@ class View implements SingleCrystalPageView {
     const { dataset, magnetic } = this.m;
     const nuclearOnly = magnetic === null;
     return this.memo("measurement", [dataset, nuclearOnly], () => (nuclearOnly ? withoutSatellites(withWholeIndices(dataset)) : withWholeIndices(dataset)));
+  }
+
+  /** The file's satellites as loaded, whether the fit takes them or not. */
+  get satellitesInFile(): readonly SingleCrystalReflection[] {
+    const { dataset } = this.m;
+    return this.memo("satellitesInFile", [dataset], () => withWholeIndices(dataset).reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l)));
   }
 
   get satellitesLeftOut(): number {
@@ -792,6 +799,8 @@ export function withMagneticModel(m: SingleCrystalPageModel, magnetic: MagneticM
   };
   const otherSet = (m.magnetic === null) !== (magnetic === null) && m.dataset.reflections.some((r) => isSatelliteIndex(r.h, r.k, r.l));
   if (!otherSet) return next;
+  // Without a model the satellites leave the fit, and with them their omissions (as another set's omissions go when the merge or the data change).
+  if (magnetic === null && m.omitted.some((o) => isSatelliteIndex(o.h, o.k, o.l))) Object.assign(next, { omitted: m.omitted.filter((o) => !isSatelliteIndex(o.h, o.k, o.l)) });
   // A batch of satellites alone comes and goes with them: its scale is set aside while it is not fitted, and the next batch leads.
   const { params, aside } = withBatchesOf(next, rebuiltRows(next, pageView(next).spec.params), batchesNamed(pageView(m).fittedSet, pageView(m).measurement), batchesNamed(pageView(next).fittedSet, pageView(next).measurement));
   // A batch of satellites alone that the page did not have a row for starts held (satelliteBatchScale.ts); a row it had, or set aside, stays as it was.
@@ -1167,6 +1176,7 @@ export function liveStateOf(m: SingleCrystalPageModel, extra: { readonly busy: b
     totalReflections: m.dataset.reflections.length,
     measurement: v.measurement.reflections,
     satellitesLeftOut: v.satellitesLeftOut,
+    satellitesInFile: v.satellitesInFile,
     satellitesKept: satellitesKeptText(v.fittedSet.merged, v.fittedSet.reflections.length),
     satelliteBatchScales: satelliteBatchScales(m).map(({ rowIds, free, line, details }) => ({ rowIds, free, line, details })),
     satelliteUnties: (ids) => !!m.magnetic && freeingUnties(v.activeDataset, m.params, ids),

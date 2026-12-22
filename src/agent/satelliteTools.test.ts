@@ -9,8 +9,6 @@
 import { describe, expect, it } from "vitest";
 import { liveTool } from "@/agent/tools";
 import { fileIndices, omitPlan } from "@/agent/scTools";
-import { laueRotations } from "@/core/diffraction/merge";
-import { buildSpaceGroup } from "@/core/crystal/spaceGroups";
 import { executor, fakeHost, singleCrystalPort } from "@/testSupport/agentHeadless";
 import { corundumPage } from "@/testSupport/scPages";
 
@@ -26,19 +24,18 @@ describe("task 034: a satellite named in the per-reflection tools", () => {
     expect(liveTool("reflection_equivalents")!.inputSchema.l!.safeParse(Infinity).success).toBe(false);
   });
 
-  it("a typed satellite is the file's own within 0.001, directly or through a Laue equivalent", () => {
+  it("a typed satellite is the file's own within 0.001, itself or its Friedel mate; whole indices as typed", () => {
     const rows = [{ h: 1, k: 0, l: 0.3333 }, { h: 2, k: 1, l: 0 }];
-    expect(fileIndices(rows, null, 1, 0, 0.333)).toEqual([1, 0, 0.3333]);
-    expect(fileIndices(rows, null, 1, 0, 0.332)).toEqual([1, 0, 0.332]);
-    expect(fileIndices(rows, null, 2, 1, 0)).toEqual([2, 1, 0]);
-    // Through an equivalent (P −1: −h): the measurement's own indices.
-    const rot = laueRotations(buildSpaceGroup("P -1").operations);
-    expect(fileIndices(rows, rot, -1, 0, -0.333)).toEqual([1, 0, 0.3333]);
+    expect(fileIndices(rows, 1, 0, 0.333)).toEqual([1, 0, 0.3333]);
+    expect(fileIndices(rows, 1, 0, 0.332)).toEqual([1, 0, 0.332]);
+    expect(fileIndices(rows, 2, 1, 0)).toEqual([2, 1, 0]);
+    // Its Friedel mate −H: the measurement's own indices.
+    expect(fileIndices(rows, -1, 0, -0.333)).toEqual([1, 0, 0.3333]);
   });
 
   it("omit_reflections leaves a satellite out by the file's indices, typed with fewer decimals, and puts it back", () => {
     // The fitted set as the page has it under a magnetic model: the satellite 1 0 4.3333 in it.
-    const state = { dataset: { id: "d", name: "d", radiation: { kind: "neutron", wavelength: 1.5 }, reflections: [{ h: 1, k: 0, l: 4, iObs: 100, sigma: 2 }, { h: 1, k: 0, l: 4.3333, iObs: 50, sigma: 2 }] }, omitted: [] } as never;
+    const state = { dataset: { id: "d", name: "d", radiation: { kind: "neutron", wavelength: 1.5 }, reflections: [{ h: 1, k: 0, l: 4, iObs: 100, sigma: 2 }, { h: 1, k: 0, l: 4.3333, iObs: 50, sigma: 2 }] }, omitted: [], magnetic: true, satellitesInFile: [{ h: 1, k: 0, l: 4.3333, iObs: 50, sigma: 2 }] } as never;
     const plan = omitPlan(state, { omit: [{ h: 1, k: 0, l: 4.333 }], reason: "a satellite on a detector edge" });
     expect(plan.added).toEqual([{ h: 1, k: 0, l: 4.3333, reason: "a satellite on a detector edge" }]);
     const back = omitPlan({ ...(state as object), omitted: plan.next } as never, { restore: [{ h: 1, k: 0, l: 4.333 }] });
@@ -51,7 +48,7 @@ describe("task 034: a satellite named in the per-reflection tools", () => {
     const { port } = singleCrystalPort(c.structure, dataset);
     const { ex } = executor(fakeHost(port).host, "auto");
     const r = await ex.run("omit_reflections", { omit: [{ h: 1, k: 0, l: 4.333 }] });
-    expect(r.text).toContain("a satellite is in it only once a magnetic model is applied on the page");
+    expect(r.text).toContain("the satellite is in the data, and in the fit only once a magnetic model is applied on the page");
     expect(port.state().omitted).toEqual([]);
   });
 });

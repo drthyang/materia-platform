@@ -302,6 +302,8 @@ export interface SingleCrystalLiveState {
   readonly totalReflections: number;
   /** The satellites (indices that are not whole) left out while there is no magnetic model; 0 with one, or without any. */
   readonly satellitesLeftOut: number;
+  /** The file's satellites as loaded (indices in the nuclear cell), in the fit or not: what the per-reflection tools say is in the data. */
+  readonly satellitesInFile: readonly SingleCrystalReflection[];
   /** Merged under a magnetic model: the satellites kept as measured, with both counts; null when none. */
   readonly satellitesKept: string | null;
   /** Those reflections as Refine moments takes them: merged, when the page merges the equivalents, before the omissions and the resolution range. */
