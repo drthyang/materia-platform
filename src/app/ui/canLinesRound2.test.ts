@@ -124,7 +124,7 @@ describe("pull request 194, review round 2, item 6: can-line widths from the ins
   it("the card says which", () => {
     expect(widthSourceText("instrument file")).toMatch(/^Can-line widths: the instrument file's resolution/);
     expect(widthSourceText("page profile")).toBe("Can-line widths: the page's profile, the sample's broadening included (no instrument file is loaded: in constant wavelength its Lorentzian X and Y; in time of flight its microstrain, which there also holds the instrument's σ₁ term), so an upper bound: a well-crystallised can is sharper than the sample.");
-    expect(widthSourceText("instrument file, no Lorentzian")).toMatch(/its U, V and W \(the page does not yet read the file's Lorentzian X, Y: #295\)/);
+    expect(widthSourceText("instrument file, no Lorentzian")).toMatch(/its U, V and W \(the file gives no Lorentzian X, Y\)/);
     expect(widthSourceText("page profile, file without a profile")).toMatch(/^Can-line widths: the page's profile, the sample's broadening included \(the instrument file gives no profile: /);
   });
 });

@@ -103,7 +103,7 @@ export function instrumentResolution(pattern: PowderPattern, instrument: Instrum
 /** The card's line on where the can lines' widths come from. */
 export function widthSourceText(source: WidthSource): string {
   if (source === "instrument file") return "Can-line widths: the instrument file's resolution, its own terms, without the sample's size and microstrain broadening (a well-crystallised can is sharper than the sample).";
-  if (source === "instrument file, no Lorentzian") return "Can-line widths: the instrument file's resolution, its U, V and W (the page does not yet read the file's Lorentzian X, Y: #295), without the sample's broadening (a well-crystallised can is sharper than the sample).";
+  if (source === "instrument file, no Lorentzian") return "Can-line widths: the instrument file's resolution, its U, V and W (the file gives no Lorentzian X, Y), without the sample's broadening (a well-crystallised can is sharper than the sample).";
   const why = source === "page profile, file without a profile" ? "the instrument file gives no profile" : "no instrument file is loaded";
   return `Can-line widths: the page's profile, the sample's broadening included (${why}: in constant wavelength its Lorentzian X and Y; in time of flight its microstrain, which there also holds the instrument's σ₁ term), so an upper bound: a well-crystallised can is sharper than the sample.`;
 }
