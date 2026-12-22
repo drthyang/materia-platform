@@ -31,6 +31,7 @@
 
 import { withoutCrossBatchFit } from "@/app/reopenMergedFit";
 import { readOtherwiseText, withoutSatelliteFit } from "@/app/reopenSatelliteFit";
+import { severalKText } from "@/core/export/fullprofInt";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfWorkspace, Workspace } from "@/core/project/types";
 import { ProjectFileError } from "@/core/project/validate";
@@ -200,7 +201,13 @@ export function reopenedWorkspace(structures: readonly StructureModel[], ws: Wor
     const satellites = withoutSatelliteFit(structures, merged.workspace);
     // A fit merged across batches by an earlier version took the satellites in too: said beside it.
     const read = merged.note ? readOtherwiseText(structures, ws) : null;
-    return { workspace: satellites.workspace, note: merged.note ? (read ? `${merged.note} ${read}` : merged.note) : satellites.note };
+    // Rows an earlier version read at one k, numbered for several of their file's list, which the project does not keep.
+    const several = ([["The reflections", ws.dataset], ["The magnetic data", ws.magneticDataset]] as const).flatMap(([what, d]) => {
+      const text = d ? severalKText(d.reflections) : null;
+      return text ? [`${what} of this project: ${text} before exporting or merging them.`] : [];
+    });
+    const first = merged.note ? (read ? `${merged.note} ${read}` : merged.note) : satellites.note;
+    return { workspace: satellites.workspace, note: [first, ...several].filter((t) => t !== null).join(" ") || null };
   }
   if (ws.technique !== "pdf") return { workspace: ws, note: null };
   const r = reopenOwnModeBasis(structures, ws);

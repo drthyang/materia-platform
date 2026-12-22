@@ -376,7 +376,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "parse_single_crystal_data",
     title: "Parse single-crystal reflections",
-    description: "Parse single-crystal integrated intensities — a FullProf .int, a SHELX HKLF 4 .hkl, a .fcf CIF reflection loop, an SNS TOPAZ time-of-flight .hkl (each reflection with its own wavelength, 2θ, path length and run, detected from its columns), or a plain h k l I σ list — into a SingleCrystalDataset. The intensities are taken as corrected F² (Lorentz, polarization and absorption applied in data reduction), as every single-crystal program takes them. ALWAYS pass `name`: .int and .fcf are detected from the text, but HKLF 4 is fixed-column and looks exactly like a free-format list, so only the .hkl filename selects the column-exact reader (whitespace-splitting an HKLF 4 row reads σ as the intensity once F² ≥ 10000.00 fills its field). `format` reports which reader ran. Parse the nuclear and magnetic files, then merge_magnetic_supercell into one dataset for the magnetic refinement. A 0 0 0 row (the forward beam, not a Bragg reflection) is skipped by default — pass skipForwardBeam:false for a fundamental-indexed MAGNETIC file, where 0 0 0 is the satellite at k itself.",
+    description: "Parse single-crystal integrated intensities — a FullProf .int, a SHELX HKLF 4 .hkl, a .fcf CIF reflection loop, an SNS TOPAZ time-of-flight .hkl (each reflection with its own wavelength, 2θ, path length and run, detected from its columns), or a plain h k l I σ list — into a SingleCrystalDataset. The intensities are taken as corrected F² (Lorentz, polarization and absorption applied in data reduction), as every single-crystal program takes them; a FullProf .int that lists F (Itypdata = 1) is squared on reading, σ(F²) = 2|F|σ(F) but at least 2σ(F)² (MATERIA's own rule for a weak F), and `note` says so. Refused by name: a .int of powder intensities (Ipow = 2), one with overlapped twin reflections or several twin domains, and a third line or k list it cannot read. A satellite of a .int file's k list comes back at its real indices H + k, as (1, 0, 1.5) for H = (1, 0, 1) and k = (0, 0, ½), and the dataset keeps the file's list (kVectors), so that a write gives it back. ALWAYS pass `name`: .int and .fcf are detected from the text, but HKLF 4 is fixed-column and looks exactly like a free-format list, so only the .hkl filename selects the column-exact reader (whitespace-splitting an HKLF 4 row reads σ as the intensity once F² ≥ 10000.00 fills its field). `format` reports which reader ran. Parse the nuclear and magnetic files, then merge_magnetic_supercell into one dataset for the magnetic refinement. A 0 0 0 row (the forward beam, not a Bragg reflection) is skipped by default — pass skipForwardBeam:false for a fundamental-indexed MAGNETIC file, where 0 0 0 is the satellite at k itself.",
     inputSchema: {
       text: z.string().describe("FullProf .int, SHELX .hkl, .fcf, or plain h k l I σ file text"),
       name: z.string().optional().describe("The FILE NAME — required for a SHELX .hkl, which is only recognized by extension"),
@@ -389,12 +389,12 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "write_single_crystal_data",
     title: "Write single-crystal .int",
-    description: "Serialize a SingleCrystalDataset to a FullProf .int file (h k l F² σ cod through the declared Fortran format). Pass kVectors + per-reflection kIndex for the propagation-vector variant (satellite = H + k_nv; pending external FullProf validation). Round-trips with parse_single_crystal_data.",
+    description: "Serialize a SingleCrystalDataset to a FullProf .int file (h k l F² σ cod through the declared Fortran format). A satellite given by its real indices, such as 1 0 0.5, is written as fundamental + propagation vector: about the dataset's own k list when it has one (kVectors, kept from the .int it was read from), in that order; about its one k when it is a magnetic file's fundamentals (propagation); else about vectors with each component in (−½, ½]. Or pass kVectors + per-reflection kIndex (satellite = H + k_nv; pending external FullProf validation). Indices are never rounded. Without `format` the columns are sized so that F² and σ read back as given to four significant figures of σ (of F² itself, for a row without σ); a `format` too coarse for that is refused. Round-trips with parse_single_crystal_data.",
     inputSchema: {
       dataset: anyObj,
       wavelength: z.number().min(0).optional(),
       title: z.string().optional(),
-      format: z.string().optional().describe("Fortran format, e.g. (3i4,2f8.2,i4)"),
+      format: z.string().optional().describe("Fortran format, e.g. (3i4,2f8.2,i4); omit it to have one that holds the data"),
       kVectors: anyArr.optional().describe("Propagation vectors as [[k1,k2,k3],…]"),
     },
     handler: tools.write_single_crystal_data,
@@ -424,7 +424,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "merge_magnetic_supercell",
     title: "Merge nuclear + magnetic to supercell",
-    description: "Merge a nuclear + magnetic single-crystal reflection pair (both indexed in the nuclear cell, the FullProf single-k convention where the magnetic file's h k l is the fundamental of a satellite at hkl+k) into one dataset in the magnetic supercell, where k becomes an integer reciprocal-lattice vector. Feed the result to a magnetic structure refinement. k must be commensurate and axis-diagonal.",
+    description: "Merge a nuclear + magnetic single-crystal reflection pair (both indexed in the nuclear cell: the magnetic reflections either at their real indices H + k, as parse_single_crystal_data gives a .int file's satellites, or as the fundamentals H, the FullProf single-k convention; a satellite at −k is taken as its Friedel opposite at +k. Satellites of another k are refused) into one dataset in the magnetic supercell, where k becomes an integer reciprocal-lattice vector. Feed the result to a magnetic structure refinement. k must be commensurate and axis-diagonal.",
     inputSchema: {
       nuclearDataset: anyObj,
       magneticDataset: anyObj,
