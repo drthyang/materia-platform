@@ -43,6 +43,13 @@ export interface TwinLawTest {
    * two-fold law of a class it normalises; some of higher order.
    */
   readonly twoDomain: boolean;
+  /**
+   * Why the model does not hold, when it does not: "order", the law applied
+   * twice gives no equivalent reflection (a twin by it does not exchange h and
+   * R·h); "class", it does not map the Laue class onto itself (the twin's pairs
+   * do not keep the merged data's Laue symmetry). Absent where it holds.
+   */
+  readonly notTwoDomain?: readonly ("order" | "class")[];
   /** The twin fraction it reads, within [0, ½]: ½ − ⟨H⟩ (acentric), ½ − (π/4)·⟨H⟩ (centric). NaN where the model does not hold (the owner's decision, 2026-12-22: withheld). */
   readonly alpha: number;
 }
@@ -223,10 +230,14 @@ export function merohedralTwinLaws(rows: readonly TwinLawRow[], cell: UnitCell, 
     // The two-domain model: a twin by R exchanges h and R·h only when R·R·h is h's equivalent and R maps the Laue class onto itself.
     // Elsewhere ⟨H⟩ = ½ − α does not hold, and α is withheld (the owner's decision, 2026-12-22): the pairs and ⟨H⟩ stand.
     const Rinv = inverse(R);
-    const twoDomain = inLaue.has(keyOf(product(R, R))) && laue.every((m) => inLaue.has(keyOf(product(product(R, m), Rinv))));
+    const squareIn = inLaue.has(keyOf(product(R, R)));
+    const normal = laue.every((m) => inLaue.has(keyOf(product(product(R, m), Rinv))));
+    const twoDomain = squareIn && normal;
+    const notTwoDomain = [...(squareIn ? [] : ["order" as const]), ...(normal ? [] : ["class" as const])];
     // Twinned, H_obs = (1 − 2α)·H: ⟨|H|⟩ = (1 − 2α)·½ for acentric pairs, (1 − 2α)·2/π for centric ones.
     const untwinned = centric ? 2 / Math.PI : 0.5;
     const alpha = twoDomain && Number.isFinite(meanH) ? Math.min(0.5, Math.max(0, 0.5 * (1 - meanH / untwinned))) : NaN;
-    return { matrix: law, indices: lawIndices(law), pairs, ...(across > 0 ? { pairsAcrossBatches: across } : {}), meanH, distribution: centric ? "centric" as const : "acentric" as const, twoDomain, alpha };
-  }).sort((a, b) => (Number.isFinite(b.alpha) ? b.alpha : -1) - (Number.isFinite(a.alpha) ? a.alpha : -1));
+    return { matrix: law, indices: lawIndices(law), pairs, ...(across > 0 ? { pairsAcrossBatches: across } : {}), meanH, distribution: centric ? "centric" as const : "acentric" as const, twoDomain, ...(twoDomain ? {} : { notTwoDomain }), alpha };
+  // The likely twin first: the lowest ⟨H⟩ (the owner's decision, 2026-12-22), whether its α is read or withheld; a law with no pair last.
+  }).sort((a, b) => (Number.isFinite(a.meanH) ? a.meanH : Infinity) - (Number.isFinite(b.meanH) ? b.meanH : Infinity));
 }

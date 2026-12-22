@@ -89,6 +89,16 @@ function noteRangeCheck(host: AgentHost, port: AgentPort, out: RangeAnswer): voi
   host.updateRecord(analysisOf(port), (r) => ({ ...r, rangeCheck: { at: Date.now(), summary } }));
 }
 
+/** The twin laws in the record: each with its ⟨H⟩ and pairs, α or that it is withheld, the lowest ⟨H⟩ first and named the likely twin. */
+export function twinLawsRecord(laws: NonNullable<Exclude<DataAnswer["twinLaws"], string>>["laws"]): string {
+  const name = (l: (typeof laws)[number]): string => `${l.indices.replace("h, k, l → ", "(h, k, l) → (")})`;
+  const one = (l: (typeof laws)[number]): string =>
+    l.meanH === undefined ? `${name(l)} no pair` : `${name(l)} ⟨H⟩ ${l.meanH} over ${l.pairs} pair${l.pairs === 1 ? "" : "s"}, ${typeof l.alpha === "number" ? `α ${l.alpha}` : "α withheld (the two-domain model does not hold)"}`;
+  const likely = laws.find((l) => l.meanH !== undefined);
+  const named = likely ? `; the likely twin, the lowest ⟨H⟩: ${name(likely)}${typeof likely.alpha === "number" ? `, α ≈ ${likely.alpha}` : ", its α withheld: refine its fraction with set_twin"}` : "";
+  return `the H-test's twin laws, lowest ⟨H⟩ first: ${laws.map(one).join("; ")}${named}`;
+}
+
 /** The data's reading before the model (single crystal), kept for the analysis. */
 function noteDataCheck(host: AgentHost, port: AgentPort, out: DataAnswer): void {
   const r = out.reflections;
@@ -99,8 +109,8 @@ function noteDataCheck(host: AgentHost, port: AgentPort, out: DataAnswer): void 
       : `${r.measured} reflections, ${r.unique} unique, ${typeof r.rInt === "number" ? `R_int ${r.rInt} %${r.rIntLaue !== undefined ? ` with the Friedel mates apart, as SHELXL reports it (${r.rIntLaue} % in the Laue class)` : ""}` : "merged (one value per reflection)"}`,
     `d_min ${out.resolution.dMin} Å${out.resolution.sinThetaOverLambdaMax !== undefined ? ` (sinθ/λ ${out.resolution.sinThetaOverLambdaMax} Å⁻¹)` : ""}${out.resolution.completeness !== undefined ? `, completeness ${out.resolution.completeness} %` : ""}`,
     ...(typeof e === "object" ? [`⟨|E²−1|⟩ ${e.meanAbsE2Minus1}: ${e.reading}`] : []),
-    // The strongest merohedral law the H-test reads, when it reads one.
-    ...(typeof out.twinLaws === "object" && typeof out.twinLaws.laws[0]?.alpha === "number" && out.twinLaws.laws[0].alpha >= 0.2 ? [`the H-test reads a twin by ${out.twinLaws.laws[0].indices.replace("h, k, l → ", "(h, k, l) → (")}) at α ≈ ${out.twinLaws.laws[0].alpha} (${out.twinLaws.laws[0].pairs} pairs)`] : []),
+    // Every merohedral law the H-test reads, by ⟨H⟩, and the likely twin, the lowest (the owner's decision, 2026-12-22).
+    ...(typeof out.twinLaws === "object" && out.twinLaws.laws.length > 0 ? [twinLawsRecord(out.twinLaws.laws)] : []),
     ...(typeof out.absences === "object" ? [`${out.absences.atThreeSigma} of ${out.absences.measured} forbidden reflections at ≥ 3σ${out.absences.strongest?.[0] ? `, the strongest ${out.absences.strongest[0]}` : ""}`] : []),
     ...(out.friedel.startsWith("centrosymmetric") ? [] : [out.friedel.split(":")[0]!]),
   ];
@@ -316,7 +326,7 @@ interface DataAnswer {
   readonly friedel: string;
   readonly absences: { readonly measured: number; readonly atThreeSigma: number; readonly strongest?: readonly string[] } | string;
   readonly intensityStatistics: { readonly meanAbsE2Minus1: number; readonly reading: string } | string;
-  readonly twinLaws?: { readonly laws: readonly { readonly indices: string; readonly alpha: number | string; readonly pairs: number }[] } | string;
+  readonly twinLaws?: { readonly laws: readonly { readonly indices: string; readonly alpha: number | string; readonly pairs: number; readonly meanH?: number }[] } | string;
 }
 
 /** check_cell_symmetry's answer, as the record reads it. */

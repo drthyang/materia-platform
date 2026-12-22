@@ -7,11 +7,29 @@ once. For a three-, four- or six-fold law, R·(R·h) is another reflection: the 
 from h alone, and half of them were dropped. Both `pairs` and `pairsAcrossBatches`, and
 ⟨H⟩ and α read from them, followed.
 
-## What changed
+## What changed (as of review round 2)
 
-Each pair (h, R·h) is taken once: from its lesser end when R·(R·h) is h (an order-2 law,
-the same pairs in the same order as before, so its numbers are bit-identical), and from h
-otherwise. The batches' part of the keys is compared as before.
+- **The pairs.** Each pair of measured classes {A, B} with B holding R·a for some member a
+  of A, taken once: from its lesser end when it is met from both, else where it is met.
+  Where the law maps the Laue class onto itself that is the pair (h, R·h), from the lesser
+  end for a two-fold (the same pairs in the same order as `main`, bit-identical) and from h
+  for a three-, four- or six-fold; where it does not, the pairs no longer depend on which
+  member is stored, and a law and its inverse agree (round 1).
+- **α.** Read only where the two-domain model holds: the law applied twice gives an
+  equivalent reflection (R² in the Laue class) and it maps the Laue class onto itself
+  (R·G·R⁻¹ = G). Elsewhere withheld, with "Twin fraction unavailable for this law under the
+  two-domain H-test model." (the owner's decision, 2026-12-22; round 1).
+- **The ranking.** Every law listed with its pairs and ⟨H⟩, by ⟨H⟩ (a law with no pair
+  last), and the likely twin named, the lowest ⟨H⟩, whether its α is read or withheld; if
+  withheld, refining it with set_twin gives the fraction (the owner's decision, 2026-12-22;
+  round 2). In `reflection_statistics` (its `laws`, a new `likely`, its reading), the
+  executor record and so the Agent's report's "Data reading".
+- **The tool's description** (model-visible): "…and where the lattice holds more symmetry
+  than the Laue class, each merohedral twin law (`twinLaws`, as set_twin takes it) with
+  Yeates' H-test from the intensities alone: its pairs and ⟨H⟩, the laws listed by ⟨H⟩ and
+  the lowest named the likely twin, and its twin fraction where the two-domain model
+  holds." (was: "…with the twin fraction Yeates' H-test reads for it from the intensities
+  alone.")
 
 ## Evidence
 
@@ -68,6 +86,25 @@ does not depend on the coset's member).
 P 1 2/m 1, P 4 and P 1 in a tetragonal metric; P −1, P −3, P 6/m, P −3 m 1, P 3 and
 P 1 1 2/m in a hexagonal one; P −1, P m −3, P mmm and P 4/m in a cubic one), three seeds
 each, two batches: the 150 laws with α are identical to the last bit; 102 are withheld.
+
+## Review round 2 (2026-12-22)
+
+Codex: BLOCKER; Claude: no blocker. Reproduced first: the four tests of
+`core/diagnostics/twinRound2.test.ts` fail at `5f941321` and pass now.
+
+| Item | Case | Before (5f941321) | Now |
+| --- | --- | --- | --- |
+| 1 | P 1 2/m 1, tetragonal metric, twinned at 0.4 by (k, h, −l), every member measured | the record named the kept (h, −k, −l) (⟨H⟩ 0.280 here) | the laws by ⟨H⟩: (−k, h, l) and (k, h, −l) 0.218 (both withheld, a tie: they pair the same classes), (h, −k, −l) 0.280; the likely twin named is the first, "its α withheld: refine its fraction with set_twin" |
+| 1 | P −1, cubic metric, twinned by a three-fold at 0.3 | a two-fold named | a three-fold named, its α withheld |
+| 1 | (0, 1, −3) I 100, (1, 0, 3) I 50 | both withheld laws missing from the record | every law in the record: "⟨H⟩ 0.333 over 1 pair, α withheld", "… no pair" |
+| 1 | The reading | "A law with α well above the others' twins the crystal" | "…⟨H⟩ = ⟨\|I₁ − I₂\|/(I₁ + I₂)⟩, ½ untwinned and lower the more a law twins the crystal; the laws are listed by it, the lowest first." Then, where some laws keep α, "For … , a twin of fraction α gives ⟨H⟩ = ½ − α over the acentric pairs."; "The likely twin, the law with the lowest ⟨H⟩: (h, k, l) → (…), ⟨H⟩ x over n pairs, α y." or "…; its α is not read (below), so refine its fraction with set_twin."; "A law with ⟨H⟩ well below the others' twins the crystal: set_twin with it, and refine its fraction." |
+| 1 | The executor record (the report's "Data reading") | one law, at α ≥ 0.2 | "the H-test's twin laws, lowest ⟨H⟩ first: (h, k, l) → (…) ⟨H⟩ x over n pairs, α y; (…) ⟨H⟩ x over n pairs, α withheld (the two-domain model does not hold); (…) no pair; the likely twin, the lowest ⟨H⟩: (…), α ≈ y" (or ", its α withheld: refine its fraction with set_twin") |
+| 2 | A two-fold law that does not map the class onto itself | "a twin by it does not exchange h and R·h" | each reason its own sentence: "For (…), the law applied twice does not give an equivalent reflection, so a twin by it does not exchange h and R·h: ⟨H⟩ is not ½ − α, and no fraction is read." and "For (…), a twin by it exchanges h and R·h, but the law does not map the Laue class onto itself, so the pairs of the merged data do not keep the Laue symmetry under the twin: ⟨H⟩ is not ½ − α, and no fraction is read." ("each" for several); a law with no pair carries no ⟨H⟩, and "Their pairs and ⟨H⟩ are given" is gone |
+| 3 | The tool's description; this description's "What changed" | round 0's | as above |
+
+**Numbers unchanged.** Every law's pairs, pairs across batches, ⟨H⟩ and α on `5f941321`
+and now, the 18 groups and metrics × 3 seeds of round 1 (252 laws): identical; the order
+changed in 20 of the 54 cases (by ⟨H⟩ now, by α before; laws at α 0 or ½ tied).
 
 ## For the owner: laws of order 3, 4 and 6
 

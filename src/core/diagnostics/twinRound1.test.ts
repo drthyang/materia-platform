@@ -140,15 +140,16 @@ describe("pull request 288, review round 1", () => {
         expect(l.pairs).toBeGreaterThan(0);
         expect(Number.isFinite(l.meanH)).toBe(true);
       }
-      // Every two-domain law first, each with its α; the withheld ones after.
-      expect(laws.findIndex((l) => !l.twoDomain)).toBe(laws.length - higher.length);
+      // Round 2 (the owner's decision): every law listed by ⟨H⟩, the lowest first, α or not.
+      const hs = laws.filter((l) => l.pairs > 0).map((l) => l.meanH);
+      expect(hs).toEqual([...hs].sort((a, b) => a - b));
       const view = twinLawsView(laws) as { laws: { indices: string; alpha: unknown; meanH?: number; pairs: number }[]; reading: string };
       for (const l of higher) {
         const row = view.laws.find((x) => x.indices === l.indices)!;
         expect(row.alpha).toBe(TWIN_FRACTION_UNAVAILABLE);
         expect(row.meanH).toBeGreaterThan(0);
       }
-      expect(view.reading).toContain("the two-domain model does not hold");
+      expect(view.reading).toContain("the law applied twice does not give an equivalent reflection");
       expect(view.reading).toContain(higher[0]!.indices.replace("h, k, l → ", "(h, k, l) → ("));
     });
   }
@@ -162,7 +163,7 @@ describe("pull request 288, review round 1", () => {
     expect(laws.length).toBeGreaterThan(0);
     const view = twinLawsView(laws) as { reading: string; laws: { alpha: unknown }[] };
     expect(view.reading).not.toContain("½ − α over");
-    expect(view.reading).toContain("For every law here, the two-domain model does not hold");
+    expect(view.reading).toContain("but the law does not map the Laue class onto itself");
     expect(view.laws.every((l) => l.alpha === TWIN_FRACTION_UNAVAILABLE)).toBe(true);
   });
 
@@ -178,9 +179,10 @@ describe("pull request 288, review round 1", () => {
       await executor(host, "auto").ex.run("reflection_statistics", {});
       return records.get(analysisOf(port))!.dataCheck!.summary;
     };
-    expect(await summary(tetragonalMetric, twoFoldZ)).toMatch(/the H-test reads a twin by \(h, k, l\) → \(−h, −k, l\) at α ≈ 0\.[23]/);
-    // Twinned by a four-fold: no two-fold law reads 0.2, and the four-fold's α is withheld.
-    expect(await summary(tetragonalMetric, fourFoldZ)).not.toMatch(/→ \(k, −h, l\)|→ \(−k, h, l\)/);
-    expect(await summary(hexagonalMetric, sixFoldZ)).not.toMatch(/→ \(h−k|six/);
+    // Round 2 (the owner's decision): every law listed, and the likely twin, the lowest ⟨H⟩, named; its α, or that it is withheld.
+    expect(await summary(tetragonalMetric, twoFoldZ)).toMatch(/the likely twin, the lowest ⟨H⟩: \(h, k, l\) → \(−h, −k, l\), α ≈ 0\.[23]/);
+    const four = await summary(tetragonalMetric, fourFoldZ);
+    expect(four).toMatch(/the likely twin, the lowest ⟨H⟩: \(h, k, l\) → \((k, −h|−k, h), l\), its α withheld: refine its fraction with set_twin/);
+    expect(four).not.toMatch(/likely twin[^;]*α ≈/);
   });
 });
