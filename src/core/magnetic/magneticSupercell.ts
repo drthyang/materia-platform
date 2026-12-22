@@ -62,8 +62,9 @@ export function magneticSupercell(k: Vec3, maxDenominator = 12, tol = 1e-4): Mag
   return { multiplicity: resolved.denominators, kInteger: resolved.kInteger };
 }
 
-/** Transform one nuclear-cell reflection into the supercell (optionally + K). */
-function toSupercell(r: SingleCrystalReflection, cell: MagneticSupercell, satellite: boolean): SingleCrystalReflection {
+/** Transform one nuclear-cell reflection into the supercell (optionally + K): whole indices, with no number of a propagation vector. */
+function toSupercell(given: SingleCrystalReflection, cell: MagneticSupercell, satellite: boolean): SingleCrystalReflection {
+  const { kIndex: _k, ...r } = given as SingleCrystalReflection & { readonly kIndex?: number };
   const [n1, n2, n3] = cell.multiplicity;
   const [k1, k2, k3] = satellite ? cell.kInteger : [0, 0, 0];
   return {
@@ -72,6 +73,34 @@ function toSupercell(r: SingleCrystalReflection, cell: MagneticSupercell, satell
     k: n2 * r.k + k2,
     l: n3 * r.l + k3,
   };
+}
+
+const whole = (x: number): boolean => Math.abs(x - Math.round(x)) < 1e-6;
+
+/**
+ * The magnetic reflections as the fundamentals H of satellites at H + k. A row
+ * of whole indices is one already, as a magnetic file of one k indexes it; a
+ * satellite at its real indices q gives H = q − k, or, at −k, its Friedel
+ * opposite −q at +k (the same magnetic intensity). Rows of another k, or
+ * numbered for several vectors of a file's list, are refused: the supercell is
+ * of one k.
+ */
+function fundamentalsOf(reflections: readonly SingleCrystalReflection[], k: Vec3): SingleCrystalReflection[] {
+  const numbers = new Set(reflections.flatMap((r) => { const n = (r as { readonly kIndex?: number }).kIndex; return n === undefined ? [] : [n]; }));
+  if (numbers.size > 1) throw new Error(`The magnetic reflections are of ${numbers.size} propagation vectors (numbers ${[...numbers].sort((a, b) => a - b).join(", ")} of their file's list), and the supercell is built for one k. Load the satellites of one k at a time.`);
+  // Fundamentals (whole indices) and satellites at their real indices in one set: the whole rows are not of this k's indexing (a row at
+  // k = 0, or of another vector of the file's list), and nothing tells them apart.
+  const satellite = reflections.find((r) => ![r.h, r.k, r.l].every(whole));
+  const fundamental = reflections.find((r) => [r.h, r.k, r.l].every(whole));
+  if (satellite && fundamental) throw new Error(`(${fundamental.h}, ${fundamental.k}, ${fundamental.l}) has whole indices beside satellites at their real indices, such as (${satellite.h}, ${satellite.k}, ${satellite.l}): it is a reflection at k = 0 or of another vector of the file's list, not a satellite of k = (${k.join(", ")}), and the supercell is built for that k. Load the satellites of one k at a time.`);
+  return reflections.map((r) => {
+    if ([r.h, r.k, r.l].every(whole)) return r;
+    const plus = [r.h - k[0], r.k - k[1], r.l - k[2]];
+    const minus = [-r.h - k[0], -r.k - k[1], -r.l - k[2]];
+    const H = plus.every(whole) ? plus : minus.every(whole) ? minus : null;
+    if (!H) throw new Error(`(${r.h}, ${r.k}, ${r.l}) is not a satellite of k = (${k.join(", ")}), and the supercell is built for that k. Load the satellites of one k at a time.`);
+    return { ...r, h: Math.round(H[0]!) + 0, k: Math.round(H[1]!) + 0, l: Math.round(H[2]!) + 0 };
+  });
 }
 
 /**
@@ -91,7 +120,7 @@ export function mergeToMagneticSupercell(
   const supercell = magneticSupercell(k);
   const reflections: SingleCrystalReflection[] = [
     ...nuclear.reflections.map((r) => toSupercell(r, supercell, false)),
-    ...magnetic.reflections.map((r) => toSupercell(r, supercell, true)),
+    ...fundamentalsOf(magnetic.reflections, k).map((r) => toSupercell(r, supercell, true)),
   ];
   return { dataset: { id, name, radiation: nuclear.radiation, reflections }, supercell };
 }
