@@ -29,22 +29,23 @@ remove the rest.
 ## What changed
 
 `core/refinement/pointSelection.ts` is the one reading of which points count and what
-σ each has. Its rules:
+σ each has, made on the whole pattern before any fit range. Its rules:
 
-1. No errors in the file: σ = √y for y > 0, 1 at y ≤ 0, however many zeros there are.
-2. An error above 0 in the file is used as it is.
-3. y = 0 with an error of 0 (or none, where the file gives the others one): σ = 1 only
-   where the file is raw counts, the median of σ²/y being 1 within 1 %. Otherwise the
-   point stays out: a file divided by a spectrum does not say how big one count is.
-4. A negative value repeated five times or more is a mask. It is now found beside many
-   zeros too: one rule took both, and only the commoner value was left out.
-5. A run of zeros that cannot be counts stays out: run length × the lower of the
-   medians of the 20 points on each side above 20. **MATERIA's own rule**, from no
-   other program. The product is taken in counts, so it is divided by the zeros' own σ.
+1. **σ**: the file's error above 0; without one √y for y > 0, 1 at y ≤ 0. An error that is
+   not positive weighs 1.
+2. **Zeros are fitted in raw counts only**: a file whose errors are √y (the median of σ²/y
+   is 1 within 1 %, or nine in ten errors are √y rounded to the file's decimals), or a file
+   of whole numbers without errors. Elsewhere the size of one count is not known for a
+   zero, whatever error stands beside it, and zeros are left out, as before.
+3. **Repeated negative values** are masks: the commonest, five times or more, and any other
+   five times in a row. One rule took zeros and negative values together, and only the
+   commonest value was left out.
+4. **Zeros judged padding** stay out: run length × the lower of the medians of the 20
+   points on each side above 20 counts. **MATERIA's own rule**, from no other program.
+5. **Padding with stray counts in it** too, where it starts with three zeros straight after
+   20 points of 10 counts or more, and at most a tenth of it is not zeros.
 
-Rule 5 also applies to zeros with an error, because several readers here (GSAS-II CSV,
-ILL, FullProf INSTRM 6) write σ = 1 for a zero themselves: the padding of such a file
-would otherwise be fitted now.
+A value below 10⁻⁹ of the largest is read as a zero.
 
 | Reads the selection | Before |
 | --- | --- |
@@ -61,25 +62,48 @@ would otherwise be fitted now.
 - The page says above the plot how many points of the fit window are left out and why,
   with a "?" for the rest.
 
-## Where rule 5 fails
+## Where the rules for padding fail
 
-Both on invented data, both in the tests:
+All on invented data. The tests show each case; the shares caught were measured once:
 
 - **Padding kept**: five zeros after a background of 3 counts (5 × 3 = 15). A constant
-  then reads 2.18 for 3.
-- **True zeros dropped**: ten zeros at the start of a scan, then a flank of 5 counts at
-  once (10 × 5 = 50).
+  then reads 2.18 for 3. Padding with stray counts in it was caught in 100 % of 200
+  patterns beside 40 counts, 93 % beside 20, 26 % beside 15 and none beside 12.
+- **True zeros dropped at an end**: ten zeros at the start of a scan, then a flank of
+  5 counts at once (10 × 5 = 50).
+- **True zeros dropped in a valley** between two broad peaks on a background of 0.02:
+  19 of 390 per pattern.
 
-It dropped none of 135,000 true zeros (means of 0.02 to 5 counts), and caught a single
-padding zero in 200 of 200 patterns with a mean of 25 counts beside it.
+They dropped none of 135,000 true zeros in flat patterns (means of 0.02 to 5 counts) and
+none of 50,000 on a background of 0.05 around one peak, and caught a single padding zero
+in 200 of 200 patterns with a mean of 25 counts beside it.
+
+## Review, round 1
+
+Each case was reproduced on the first version before it was changed.
+
+| Case | First version | Now |
+| --- | --- | --- |
+| 100 × Poisson(0.5), σ = 100√n, the zeros written with σ = 1 | constant 0.007 for 50 | the zeros are left out: 113, as on main |
+| One zero with σ = 1 between points of 100 ± 100 | "padding" | "data that are not raw counts" |
+| Values near 0.5 without errors, 2 × 30 zeros at the ends | 0.485, the zeros fitted | 0.500, 1000 points |
+| 20 × 1, 5 × 0, 75 × 100, fitted from 21 to 24.95 | the fit 80 points, the Le Bail of the cropped pattern 75 | 80 in both |
+| 1000 × 400, ten zeros, a 1, ten zeros | N 1021, 42.6 | N 1001, 286: the stray count of 1 keeps weight 1 |
+| Six −3 and five −4 | the −4s fitted | both are masks |
+| Fifty points (0, 0) | the Prefit returned a "refined" cell at wR 0 | "no data to fit" |
+| y = 100, 1, 2 with σ = 0, 1, √2 against 10 | fit's χ² 8213, the diagnosis's 194 | 8213 in both |
+| Two points of 10⁻³⁰⁸ or 10⁻³⁰⁵ beside 50 of 100 | weights of 10³⁰⁵ and more, wR not finite | they count as zeros |
+| Raw counts with σ rounded to one decimal | zeros left out as "not √y" | fitted |
+
+The significance of a residual keeps its own σ (`significanceSigma`): √max(y, 1) for a point
+whose error is not positive.
 
 ## Evidence
 
-- `core/refinement/pointSelection.test.ts` (24 tests), `app/zeroCounts.test.ts` (2), one
-  in `core/workflow/leBailPrefit.test.ts`. Run against main's code, 22 of the first 25
-  fail, each on the wrong value the table names; the ones that hold are those that must
-  not change (√y between 0 and 1 and the bits of a pattern without zeros, five
-  zeros after 1000 points of 400, the mask).
+- `core/refinement/pointSelection.test.ts` (31 tests), `app/zeroCounts.test.ts` (2), three
+  in `core/workflow/leBailPrefit.test.ts`, one each in `core/diagnostics/powderResidual.test.ts`
+  and `mcp/cellSymmetry.test.ts`. Of the first version's first 25, 22 failed on main's code,
+  each on the wrong value the first table names.
 - `app/zeroCounts.test.ts`: a low-count page gives one wR and one N in the fit, the page,
   the diagnosis, the residual and MCP. On main N was 339 of 500.
 - The Le Bail fit of a pattern with a −3 stretch and padding is that of the file without
@@ -92,12 +116,17 @@ padding zero in 200 of 200 patterns with a mean of 25 counts beside it.
   again.** The project file does not change.
 - A pattern without a zero is fitted as before, bit for bit; one with a −3 mask too,
   except its Prefit and MCP's cell check.
-- One to four zeros beside high counts (dead points) used to count with weight 1 and are
-  left out now. A zero with an error of 0 in a file that is not raw counts, likewise.
-
-- A noise-free simulated pattern refined without errors: its far tails (below 10⁻³⁰⁷)
-  had an infinite weight and the fit's wR came out NaN. They weigh 1 now, and
-  its zeros count: 2000 of 2000 points where 1542 did.
+- One to four zeros used to count with weight 1 wherever they stood. They are left out now
+  beside high counts (dead points) and in data that are not raw counts.
+- **Data that are not raw counts keep their old bias**: with the zeros out, low counts
+  divided by a spectrum read high (113 for 50 above), as on main.
+- **A background-subtracted pattern in whole numbers** loses its commonest negative value and
+  its zeros; main took out only the commoner of the two. On 4000 values of a true mean of
+  0 (Poisson counts of mean 5, less 5) that leaves 2583 points of mean 0.35. Were every
+  repeated negative value a mask it would be 2.31, so a second value counts as one only
+  where it stands five times in a row.
+- A noise-free simulated pattern without errors: its zeros and the far tails of its peaks
+  are left out. Refined on main, the tails' infinite weights gave a wR of NaN.
 
 ## For the validation
 
@@ -112,6 +141,5 @@ The bundled demos have no zero counts; arm A's pinned results do not move.
 - **Starting values** (`estimateBackground`, the scale) read every point, the mask and the
   padding too. They only start the fit.
 - **y > 0 with an error of 0** keeps weight 1, as before.
-- **A true negative value five times or more**, as a background-subtracted pattern in
-  whole numbers can have, is still taken for a mask. The page now names it.
+- **An override** to keep zeros the rule judges padding: a question for the owner.
 - The GSAS readers are unchanged: they drop a histogram's empty channels, as GSAS-II does.

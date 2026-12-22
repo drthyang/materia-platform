@@ -22,6 +22,7 @@ export interface PowderResidual {
   d: number[];
   yObs: number[];
   yCalc: number[];
+  /** For the significance of a residual (`significanceSigma`); an agreement factor takes `pointSigma`. */
   sigma: number[];
   /**
    * Where σ came from: the file's own for every point, or counting statistics
@@ -78,18 +79,22 @@ function positiveExtent(values: readonly number[]): [number, number] | null {
 
 const aligned = (yObs: readonly number[], points: readonly GivenSigma[] | null): readonly GivenSigma[] | null => (points && points.length === yObs.length ? points : null);
 
-/**
- * Each point's σ, the fit's (pointSelection.ts): the file's where it gives
- * one, √y where it does not (1 at y ≤ 0). A point whose given error is not
- * positive has √max(y, 1) here, where the fit gives it weight 1: read as
- * σ = 1, a strong point would be significant by its error alone.
- */
+/** Each point's σ, the fit's (pointSelection.ts): what every agreement factor and χ² is weighted with. */
 export function pointSigma(yObs: readonly number[], points: readonly GivenSigma[] | null): number[] {
+  return [...selectPoints(yObs, aligned(yObs, points)).sigma];
+}
+
+/**
+ * Each point's σ for asking whether a residual stands above the noise, never
+ * for an agreement factor: the fit's, except where the file gives an error
+ * that is not positive. The fit weighs such a point 1; read as σ = 1 a strong
+ * one would be significant by that alone, so it has √max(y, 1) here.
+ */
+export function significanceSigma(yObs: readonly number[], points: readonly GivenSigma[] | null): number[] {
   const given = aligned(yObs, points);
-  const { sigma } = selectPoints(yObs, given);
-  return yObs.map((y, i) => {
+  return pointSigma(yObs, points).map((fit, i) => {
     const s = given?.[i]?.sigma;
-    return s !== undefined && s <= 0 ? Math.sqrt(Math.max(y, 1)) : sigma[i]!;
+    return s !== undefined && s <= 0 ? Math.sqrt(Math.max(yObs[i]!, 1)) : fit;
   });
 }
 
@@ -105,9 +110,9 @@ export function powderResidual(input: PowderResidualInput): { residual: PowderRe
   const keep = fittedPoints(curves.x, curves.yObs, pattern.points, input.fitRange);
   const pick = <T>(a: readonly T[]): T[] => a.filter((_, i) => keep[i]);
   // Each point's own σ; counting statistics where the file gives none. A fitted
-  // zero given an error of 0 is one of a raw-count file (pointSelection.ts, rule 3): that file's errors stand.
+  // zero given an error of 0 is one of a raw-count file (pointSelection.ts, rule 2): that file's errors stand.
   const points = pattern.points.length === curves.x.length ? pattern.points : null;
-  const sigma = pointSigma(curves.yObs, points);
+  const sigma = significanceSigma(curves.yObs, points);
   const fromFile = points !== null && curves.yObs.every((y, i) => {
     const given = points[i]!.sigma;
     return !keep[i] || (given !== undefined && (given > 0 || y === 0));

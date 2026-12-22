@@ -447,15 +447,17 @@ release fixes bugs.
 - **Zero counts are fitted.** In a powder pattern a value of 0 that occurred five
   times or more was taken for a mask and left out of the fit, wR, GoF and the
   point count, unsaid: of Poisson counts of mean 1, more than a third of the
-  points. A zero now counts with the error of one count, or with the error the
-  file gives it.
-  - Left out, and now said above the plot with the number and the reason: a
-    repeated negative value (GSAS's −3); a run of zeros far too long for the
-    counts beside it (padding past the end of a scan); a zero with an error of 0
-    in a file that is not raw counts.
-  - The Le Bail step of the Prefit and MCP's cell check leave out the same points; they fitted
-    them all. MCP's `evaluate_pattern` and the Copilot's diagnosis weigh
-    intensities below 1 without errors as the fit does.
+  points. In raw counts a zero now counts with the error of one count, or with
+  the error the file gives it.
+  - Left out, and now said above the plot with the number and the reason:
+    repeated negative values (GSAS's −3); zeros judged padding, far too many for
+    the counts beside them; zeros in data that are not raw counts, where the
+    size of one count is not known.
+  - The Le Bail step of the Prefit and MCP's cell check leave out the same
+    points; they fitted them all. With no point left the Prefit says "no data to
+    fit"; it returned a cell as if it had fitted one.
+  - MCP's `evaluate_pattern` and the Copilot's diagnosis use the fit's weights,
+    also for intensities below 1 without errors and for points with an error of 0.
   - A pattern without zeros is fitted as before, to the last bit. **Refine again**
     a saved project whose pattern has zero counts: its wR, GoF and values are of
     the fit without them.

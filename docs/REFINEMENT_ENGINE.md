@@ -26,17 +26,20 @@ Weights:
   `y_obs,i ≤ 0`.
 - PDF: unit weights, even when σ is given, because G(r) point errors are
   correlated ([LIMITATIONS.md](./LIMITATIONS.md#real-space-pdf-and-magnetic-pdf)).
-- A zero is a count. In a powder file that gives errors, one with an error of
-  0 has unit weight only where the file is raw counts (the median of σ²/y is 1
-  within 1 %); elsewhere the size of one count is unknown and the point is
-  left out.
+- In a powder pattern of raw counts a zero is a count and is fitted, with the
+  file's error or, without one, unit weight. Raw counts are a file whose errors
+  are √y (the median of σ²/y is 1 within 1 %, or the errors are √y rounded), or
+  a file of whole numbers without errors. In other data the size of one count
+  is not known for a zero, and zeros are left out.
 - Points left out get weight 0: those outside the fit range and, in powder
-  data, a negative value repeated five times or more (GSAS writes −3 outside
-  its fit range) and a run of zeros that cannot be counts: run length × the
-  lower median of the 20 points on each side above 20, in counts. The last is
-  MATERIA's own rule. One reading, `core/refinement/pointSelection.ts`, serves
-  the fit, the Le Bail pre-fit, the page, the diagnostics and MCP; the page
-  says how many points are left out and why.
+  data, such zeros, repeated negative values (GSAS writes −3 outside its fit
+  range), and zeros judged padding: run length × the lower median of the 20
+  points on each side above 20 counts, with or without a few stray counts
+  between them. The judgment on padding is MATERIA's own. One selection, made
+  on the whole pattern before any fit range
+  (`core/refinement/pointSelection.ts`), serves the fit, the Le Bail pre-fit,
+  the page, the diagnostics and MCP; the page says how many points are left out
+  and why.
 - Restraints enter as extra pseudo-observation rows with `w = 1/σ²`.
 
 ## The problem interface

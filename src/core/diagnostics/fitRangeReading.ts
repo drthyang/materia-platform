@@ -13,7 +13,7 @@ import { minMax } from "@/core/math/extent";
 import { sig } from "@/core/math/precision";
 import { inspectDataRange, type DataEnd, type DataRangeReading } from "@/core/diagnostics/dataRange";
 import { X_UNIT_LABEL } from "@/core/diagnostics/axisReading";
-import { pointSigma } from "@/core/diagnostics/powderResidual";
+import { significanceSigma } from "@/core/diagnostics/powderResidual";
 import { excludedPointMask, type GivenSigma } from "@/core/refinement/pointSelection";
 
 export interface FitRangeSource {
@@ -48,7 +48,7 @@ export function readFitRange(src: FitRangeSource): DataRangeReading {
     reflections = src.phases.flatMap((ph) => generateReflections(ph.cell, ph.spaceGroup, dMin, dMax, { absences: true }).map((r) => src.xOf(r.d)));
   }
   // This reading follows σ/√max(y, 1) along the pattern, so a file without errors keeps the floor of one count here.
-  const sigma = pointSigma(src.yObs, src.points).map((s, i) => (src.points[i]?.sigma === undefined ? Math.max(s, 1) : s));
+  const sigma = significanceSigma(src.yObs, src.points).map((s, i) => (src.points[i]?.sigma === undefined ? Math.max(s, 1) : s));
   return inspectDataRange({
     x: src.x,
     yObs: src.yObs,

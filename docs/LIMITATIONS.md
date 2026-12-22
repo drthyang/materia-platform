@@ -256,22 +256,39 @@ approximate, however plausible its output looks.
   count longer, before trusting intensities (scale, B, occupancy, moments)
   there. Weights taken from the calculated curve would remove the bias; they
   are not implemented.
-- Zeros are counts and are fitted. Before 2026-12-22 a value of 0 occurring
-  five times or more was left out of the fit, wR, GoF and the point count,
-  which kept the high side of the noise only.
-- What stays out: a negative value repeated five times or more (a mask, as
-  GSAS's −3); a zero without an error in a file whose other errors are not √y
-  (a pattern divided by a spectrum does not say how big one count is); and a
-  run of zeros that cannot be counts, where run length × the lower of the
-  medians of the 20 points on each side is above 20: the padding past the end
-  of a scan. The page says how many and why.
-- That last rule is MATERIA's own, from no other program, and it can fail both
-  ways. Padding beside a low background is kept and pulls the fit down (five
-  zeros after a background of 3 counts); true zeros at an end of the pattern
-  are left out where the counts rise at once (ten zeros, then a flank of 5
-  counts). Set the fit range where it matters.
-- A background-subtracted pattern in whole numbers can hold a true negative
-  value five times or more: it is taken for a mask, and the page names it.
+- Zeros of raw counts are fitted. Before 2026-12-22 zeros were left out of the
+  fit, wR, GoF and the point count where there were five or more of them and 0
+  was the commonest value at or below 0, which kept the high side of the noise
+  only.
+- **Zeros in other data are left out**, also those with an error of their own:
+  in a pattern divided by a spectrum or a monitor, or with the background taken
+  off, the size of one count is not known for a zero. A file counts as raw
+  counts where its errors are √y (exact or rounded), or where it has no errors
+  and only whole numbers. Leaving zeros out makes a low-count pattern read
+  high; load the raw counts to fit them. Whole numbers that are not counts
+  (counts times 100) without errors cannot be told from counts.
+- **Repeated negative values** are taken for a mask, as GSAS's −3: the
+  commonest one where it comes five times or more, and any other that stands
+  five times in a row. A background-subtracted pattern in whole numbers so
+  loses its commonest negative value, and its zeros.
+- **Zeros judged padding** are left out: a run where run length × the lower of
+  the medians of the 20 points on each side is above 20 counts (true counts
+  would do that once in 5·10⁸ runs), also with a few stray counts in it where
+  it starts at a step down from 10 counts or more. The page says how many, and
+  that it is a judgment. It is MATERIA's own rule, from no other program, and
+  it fails both ways:
+  - padding beside a low background is kept and pulls the fit down (five zeros
+    after a background of 3 counts; with stray counts in it, beside fewer than
+    about 20 counts);
+  - true zeros at an end of the pattern are left out where the counts rise at
+    once (ten zeros, then a flank of 5 counts);
+  - true zeros between two broad peaks on a background near 0 are left out in
+    part (about 5 % of them at 0.02 counts).
+
+  There is no way yet to keep zeros judged padding, or to leave out padding the
+  rule kept in the middle of a pattern. The fit range leaves out padding at an
+  end; it does not bring back zeros left out, because the selection is made on
+  the whole pattern first.
 - Other programs, for y ≤ 0: TOPAS's default weighting is 1/max(Y_obs, 1);
   FullProf sets y to 1 for several INSTRM types; GSAS-II's main readers give
   weight 0, a few weight 1. The GSAS readers here follow GSAS-II and drop a
@@ -884,8 +901,9 @@ Conventions are pinned in
 - Mantid `XYDATA` exports (`SaveFocusedXYE`, POWGEN `.dat`) are read as plain
   x y σ columns, the TOF unit taken from their `#` header, the TOF values as
   bin edges (as GSAS-II reads an xye file; Y is not divided). A row with
-  Y ≤ 0 and an esd above 0 keeps its esd here, where GSAS-II gives it no
-  weight; a row with Y = 0 and esd 0 is left out ("Low counts" above); one with esd 0
+  Y < 0 and an esd above 0 keeps its esd here, where GSAS-II gives it no
+  weight; a row with Y = 0 is fitted in raw counts, with weight 1 where its esd
+  is 0, and left out in other data ("Low counts" above); one with esd 0
   and Y > 0 gets weight 1 here, √Y as its esd in GSAS-II. Their abscissa is
   the focused TOF (difC·d), and the file carries no calibration: load the
   frame's `.instprm` with it. Checked on one real POWGEN file (local data).

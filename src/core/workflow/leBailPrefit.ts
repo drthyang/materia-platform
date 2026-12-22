@@ -124,6 +124,8 @@ export interface LeBailPrefitOptions {
   /** Le Bail intensity-extraction cycles per evaluation. Default 6. */
   readonly cycles?: number;
   readonly fitRange?: FitRange;
+  /** The pattern holds only points a fit counts: a caller that cropped it selected them on the whole pattern first (pointSelection.ts). */
+  readonly selected?: boolean;
   /** Iteration cap of each stage. Default `MAX_ITERATIONS` (50); the engine's stopping rule ends a stage first. */
   readonly maxIterations?: number;
   /** TOF diffractometer calibration — REQUIRED for a TOF pattern (else every
@@ -324,11 +326,14 @@ export function leBailCellPrefit(
   cellBindings: readonly ParameterBinding[],
   options: LeBailPrefitOptions = {},
 ): LeBailPrefitResult {
-  // The points the refinement leaves out (a mask, zeros that cannot be counts) are taken away before
-  // the fit: a weight of 0 alone would leave them in the partition of the intensities and in the d range.
-  const { excluded } = selectPoints(pattern.points.map((p) => p.yObs), pattern.points);
+  // The points the refinement leaves out (a mask, zeros judged padding) are taken away before the
+  // fit: a weight of 0 alone would leave them in the partition of the intensities and in the d range.
+  // A caller that cropped the pattern made the selection on the whole of it and says so (`selected`).
+  const excluded = options.selected ? [] : selectPoints(pattern.points.map((p) => p.yObs), pattern.points).excluded;
   const kept = pattern.points.filter((_, i) => !excluded[i]);
-  const counted = kept.length === 0 || kept.length === pattern.points.length ? pattern : { ...pattern, points: kept };
+  const { min = -Infinity, max = Infinity } = options.fitRange ?? {};
+  if (!kept.some((p) => p.x >= min && p.x <= max)) throw new Error(`no data to fit: ${pattern.points.length === 0 ? "the pattern has no points" : `every point ${options.fitRange ? "in the fit range " : ""}is left out (masks, padding, or zeros in data that are not raw counts)`}`);
+  const counted = kept.length === pattern.points.length ? pattern : { ...pattern, points: kept };
   const result = settledCellFit(structure, counted, cellParameters, cellBindings, options);
   return counted === pattern ? result : { ...result, backgroundCurve: backOnto(pattern, kept, result.backgroundCurve) };
 }

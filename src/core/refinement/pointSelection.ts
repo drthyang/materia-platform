@@ -2,38 +2,53 @@
  * Which points of a powder pattern count, and the σ each one has: one reading
  * for the fit (workflow/powder.ts `powderPointWeights`), the Le Bail pre-fit,
  * the page's wR, GoF and point count (app/powderPage.ts), the diagnostics
- * (diagnostics/powderResidual.ts) and MCP.
+ * (diagnostics/powderResidual.ts) and MCP. It is made once, on the whole
+ * pattern: a fit window or a cropped copy never changes it.
  *
  * In photon-counting data 0 is a measured value: at a mean of 1 count, 37 % of
  * the points are 0. Leaving them out keeps the high side of the noise only
- * (Poisson counts of mean 1.0 then average 1.58), so a zero is kept wherever
- * it can be a count:
+ * (Poisson counts of mean 1.0 then average 1.58), so a zero of raw counts is
+ * kept unless it cannot be a count:
  *
- *  1. **No errors in the file**: σ = √y for y > 0 and 1 (one count) for y ≤ 0,
- *     however many zeros there are.
- *  2. **An error above 0 in the file** is used as it is.
- *  3. **y = 0 with an error of 0** (or none, in a file that gives the others
- *     one): σ = 1 only where the file is raw counts, that is where the median
- *     of σ²/y over its other points is 1 within `RAW_COUNTS_TOLERANCE`. A
- *     pattern divided by a spectrum or a monitor keeps no record of how big
- *     one count is, so its zeros without an error are left out: where one
- *     count is 100 units, σ = 1 weighs a zero 10⁴ times too much.
- *  4. **A repeated negative value** (`PLATEAU_REPEATS` times or more, the most
- *     repeated one) is a mask, not data, and is left out: GSAS writes a
- *     constant −3 outside the fit range.
- *  5. **A run of zeros that cannot be counts** is left out: L zeros in a row
- *     where the smaller of the medians of the `NEIGHBOURS` points on either
- *     side is m have, as Poisson counts, the probability e^(−L·m), and
- *     L·m > `PADDING_COUNTS` = 20 puts it below 2·10⁻⁹. That is the padding
- *     past the end of a scan, or a dead stretch. At an end of the pattern the
- *     one side there is decides. m is in counts: it is divided by the size of
- *     one count, the zeros' own σ (1 without one).
+ *  1. **σ**: the file's error where it is above 0; without one √y for y > 0
+ *     and 1 (one count) for y ≤ 0. An error that is not positive weighs 1.
+ *  2. **Zeros are fitted in raw counts only.** With errors, raw counts are a
+ *     file whose errors are √y: the median of σ²/y over its other points is 1
+ *     within `RAW_COUNTS_TOLERANCE`, or nine in ten errors are √y rounded to
+ *     the decimals the file writes. Without errors, a file of whole numbers.
+ *     In any other file (divided by a spectrum or a monitor, background taken
+ *     off) the size of one count is not known for a zero, whatever error
+ *     stands beside it, and its zeros are left out: where one count is 100
+ *     units, σ = 1 weighs a zero 10⁴ times too much.
+ *  3. **A repeated negative value** is a mask, not data, and is left out: GSAS
+ *     writes a constant −3 outside the fit range. That is the commonest
+ *     negative value, where it comes `MASK_REPEATS` times or more, and any
+ *     other that stands that often in a row. (Scattered negative values of a
+ *     background-subtracted pattern are data; the commonest is lost.)
+ *  4. **Padding.** A run of L zeros where the smaller of the medians of the
+ *     `NEIGHBOURS` points on either side is m would have, as Poisson counts,
+ *     the probability e^(−L·m), and L·m > `PADDING_COUNTS` = 20 puts it below
+ *     2.1·10⁻⁹. It is judged padding past the end of a scan, or a dead stretch.
+ *     At an end of the pattern the one side there is decides.
+ *  5. **Padding with stray counts in it.** Its own zeros would lower the
+ *     medians that judge it. A stretch is judged the same where it starts with
+ *     `STEP_ZEROS` zeros straight after `NEIGHBOURS` points that all have
+ *     `STEP_COUNTS` counts or more (and ends so, or at an end of the pattern),
+ *     and no more than `STRAY` of its points are not zeros. Its zeros are left
+ *     out; its other points stay.
  *
- * Rule 5 is MATERIA's own; no other program has it. It fails in two ways
- * (pointSelection.test.ts shows both): padding beside a low background is kept
- * (five zeros after a background of 3 counts: L·m = 15) and pulls the fit
- * down; and true zeros at an end of the pattern are left out where the counts
- * rise at once (ten zeros, then a peak's flank of median 5: L·m = 50).
+ * A value below `TINY` of the pattern's largest is read as a zero: 1/y of a
+ * simulated peak's far tail is a weight of 10³⁰⁵ or infinity.
+ *
+ * Rules 4 and 5 are MATERIA's own; no other program has them, and they are a
+ * judgment, not a measurement. They fail (pointSelection.test.ts shows each):
+ *  - padding beside a low background is kept (five zeros after a background of
+ *    3 counts: L·m = 15) and pulls the fit down;
+ *  - true zeros at an end of the pattern are left out where the counts rise at
+ *    once (ten zeros, then a peak's flank of median 5: L·m = 50);
+ *  - true zeros in a valley between two broad peaks on a background near 0 are
+ *    left out in part, where the 20 points on both sides are flanks.
+ * Nothing on the page or in MCP keeps such zeros yet.
  *
  * What other programs do with y ≤ 0: TOPAS's default weighting is
  * 1/max(Y_obs, 1); FullProf sets it to 1 for several INSTRM types; GSAS-II's
@@ -49,8 +64,8 @@ export interface GivenSigma {
   readonly sigma?: number | undefined;
 }
 
-/** Why a point is left out: a repeated negative value, a zero with no error in a file that is not raw counts, or a run of zeros that cannot be counts. */
-export type LeftOutReason = "mask" | "noError" | "padding";
+/** Why a point is left out: a repeated negative value, a zero in data that are not raw counts, or zeros judged padding. */
+export type LeftOutReason = "mask" | "unknownCount" | "padding";
 
 export interface PointSelection {
   /** True where the point is left out of the fit and of every figure of merit. */
@@ -59,18 +74,26 @@ export interface PointSelection {
   readonly sigma: readonly number[];
   /** Why a point is left out; undefined where it is not. */
   readonly reason: readonly (LeftOutReason | undefined)[];
-  /** The repeated negative value left out, if any. */
-  readonly maskValue?: number;
+  /** The repeated negative values left out, the largest first. */
+  readonly maskValues: readonly number[];
 }
 
-/** A negative value at least this often is a mask. */
-const PLATEAU_REPEATS = 5;
+/** A negative value at least this often (the commonest), or this often in a row (any), is a mask. */
+const MASK_REPEATS = 5;
 /** The median of σ²/y of raw counts is 1 within this. */
 const RAW_COUNTS_TOLERANCE = 0.01;
 /** The points on each side of a run of zeros its neighbourhood is read from. */
 const NEIGHBOURS = 20;
-/** A run of zeros where this many counts or more were due is not counts: e⁻²⁰ = 2·10⁻⁹. */
+/** A run of zeros where more than this many counts were due is judged padding: e⁻²⁰ = 2.06·10⁻⁹. */
 const PADDING_COUNTS = 20;
+/** Beside padding with stray counts in it, every neighbour has at least this many counts: a peak's flank passes below it before it reaches 0. */
+const STEP_COUNTS = 10;
+/** …the padding starts with at least this many zeros in a row beside the step… */
+const STEP_ZEROS = 3;
+/** …and at most this fraction of it is stray counts. */
+const STRAY = 0.1;
+/** Below this fraction of the pattern's largest value a value is a zero. */
+const TINY = 1e-9;
 
 function median(values: readonly number[]): number {
   const v = [...values].sort((a, b) => a - b);
@@ -78,81 +101,112 @@ function median(values: readonly number[]): number {
   return v.length % 2 === 1 ? v[mid]! : (v[mid - 1]! + v[mid]!) / 2;
 }
 
-/** σ of a point the file gives none: √y for y > 0, else 1. Also 1 where y is so small (below 10⁻³⁰⁷, the far tail of a simulated peak) that 1/σ² overflows. */
-function countingSigma(y: number): number {
-  const s = y > 0 ? Math.sqrt(y) : 1;
-  return Number.isFinite(1 / (s * s)) ? s : 1;
-}
-
-/** The most repeated negative value, if it comes `PLATEAU_REPEATS` times or more. */
-function repeatedNegative(yObs: readonly number[]): number | undefined {
+/** The negative values that are masks (rule 3), the largest first. */
+function repeatedNegatives(yObs: readonly number[]): number[] {
   const counts = new Map<number, number>();
-  for (const y of yObs) if (y < 0) counts.set(y, (counts.get(y) ?? 0) + 1);
-  let value: number | undefined;
-  let best = PLATEAU_REPEATS - 1;
-  for (const [v, c] of counts) if (c > best) { best = c; value = v; }
-  return value;
+  const found = new Set<number>();
+  let run = 0;
+  yObs.forEach((y, i) => {
+    run = i > 0 && y === yObs[i - 1] ? run + 1 : 1;
+    if (!(y < 0)) return;
+    counts.set(y, (counts.get(y) ?? 0) + 1);
+    if (run >= MASK_REPEATS) found.add(y);
+  });
+  let commonest: number | undefined;
+  let best = MASK_REPEATS - 1;
+  for (const [v, c] of counts) if (c > best) { best = c; commonest = v; }
+  if (commonest !== undefined) found.add(commonest);
+  return [...found].sort((a, b) => b - a);
 }
 
-/** Raw counts: the file's errors are √y (σ²/y = 1 at the median of the points that give both). */
-function isRawCounts(yObs: readonly number[], points: readonly GivenSigma[]): boolean {
-  const ratio: number[] = [];
-  yObs.forEach((y, i) => {
-    const s = points[i]?.sigma;
-    if (y > 0 && s !== undefined && s > 0) ratio.push((s * s) / y);
+/** The decimals a number is written with. */
+function decimals(v: number): number {
+  const text = String(v);
+  return /e/i.test(text) ? 15 : (text.split(".")[1] ?? "").length;
+}
+
+/** Raw counts (rule 2), over the points `on` (not masked, not a zero). */
+function isRawCounts(yObs: readonly number[], given: readonly GivenSigma[], on: readonly boolean[]): boolean {
+  if (!given.some((p) => p.sigma !== undefined)) return yObs.every((y, i) => !on[i] || Number.isInteger(y));
+  const y: number[] = [];
+  const s: number[] = [];
+  yObs.forEach((v, i) => {
+    const e = given[i]?.sigma;
+    if (on[i] && v > 0 && e !== undefined && e > 0) { y.push(v); s.push(e); }
   });
-  return ratio.length > 0 && Math.abs(median(ratio) - 1) <= RAW_COUNTS_TOLERANCE;
+  if (y.length === 0) return false;
+  if (Math.abs(median(y.map((v, i) => (s[i]! * s[i]!) / v)) - 1) <= RAW_COUNTS_TOLERANCE) return true;
+  const half = 0.5 * 10 ** -s.reduce((d, v) => Math.max(d, decimals(v)), 0) * (1 + 1e-9);
+  return y.filter((v, i) => Math.abs(s[i]! - Math.sqrt(v)) <= half).length >= 0.9 * y.length;
+}
+
+/** Rule 4: the runs of zeros too long for the points beside them. `zero` and `y` are the pattern's without its masks. */
+function paddingRuns(y: readonly number[], zero: readonly boolean[]): number[] {
+  const out: number[] = [];
+  const side = (near: readonly number[]): number => (near.length > 0 ? median(near) : Infinity);
+  for (let i = 0; i < y.length; i++) {
+    if (!zero[i]) continue;
+    let end = i;
+    while (zero[end + 1]) end++;
+    const beside = Math.min(side(y.slice(Math.max(0, i - NEIGHBOURS), i)), side(y.slice(end + 1, end + 1 + NEIGHBOURS)));
+    if (Number.isFinite(beside) && (end - i + 1) * beside > PADDING_COUNTS) for (let j = i; j <= end; j++) out.push(j);
+    i = end;
+  }
+  return out;
+}
+
+/** Rule 5: the zeros of the stretches between steps from `STEP_COUNTS` counts or more. */
+function paddingBetweenSteps(y: readonly number[], zero: readonly boolean[]): number[] {
+  const out: number[] = [];
+  const judge = (from: number, to: number): void => {
+    // A side that has a step starts with zeros; one at an end of the pattern need not.
+    const zerosAt = (i: number, by: 1 | -1): boolean => { for (let k = 0; k < STEP_ZEROS; k++) if (!zero[i + by * k]) return false; return true; };
+    if (to <= from || (from > 0 && !zerosAt(from, 1)) || (to < y.length && !zerosAt(to - 1, -1))) return;
+    let zeros = 0;
+    for (let i = from; i < to; i++) if (zero[i]) zeros++;
+    if (to - from - zeros <= STRAY * (to - from)) for (let i = from; i < to; i++) if (zero[i]) out.push(i);
+  };
+  let from = 0;
+  let stepped = false;
+  for (let i = 0; i < y.length; ) {
+    let end = i;
+    while (end < y.length && y[end]! >= STEP_COUNTS) end++;
+    if (end - i >= NEIGHBOURS) { judge(from, i); from = end; stepped = true; }
+    i = Math.max(end, i + 1);
+  }
+  if (stepped) judge(from, y.length);
+  return out;
 }
 
 /**
- * The selection for the observed values `yObs`, `points[i].sigma` the error
- * the file gives point i (null: a pattern with no errors).
+ * The selection for the observed values `yObs` of a whole pattern,
+ * `points[i].sigma` the error the file gives point i (null: a pattern with no
+ * errors).
  */
 export function selectPoints(yObs: readonly number[], points: readonly GivenSigma[] | null): PointSelection {
   const n = yObs.length;
   const given = points ?? [];
-  const maskValue = repeatedNegative(yObs);
   const reason = new Array<LeftOutReason | undefined>(n).fill(undefined);
-  // A given σ that is not positive carries weight 1, as weightsFromSigma has it.
+  const tiny = TINY * yObs.reduce((m, y) => (Number.isFinite(y) && y > m ? y : m), 0);
+  const zero = yObs.map((y) => y >= 0 && y <= tiny);
   const sigma = yObs.map((y, i) => {
     const s = given[i]?.sigma;
-    return s === undefined ? countingSigma(y) : s <= 0 ? 1 : s;
+    return s === undefined ? (y > 0 && !zero[i] ? Math.sqrt(y) : 1) : s <= 0 ? 1 : s;
   });
-  if (maskValue !== undefined) yObs.forEach((y, i) => { if (y === maskValue) reason[i] = "mask"; });
+  const maskValues = repeatedNegatives(yObs);
+  if (maskValues.length > 0) yObs.forEach((y, i) => { if (maskValues.includes(y)) reason[i] = "mask"; });
 
-  if (yObs.some((y) => y === 0)) {
-    // Rule 3: zeros the file gives no error, in a file that has errors.
-    const hasErrors = given.some((p) => p.sigma !== undefined);
-    if (hasErrors) {
-      let raw: boolean | undefined;
-      for (let i = 0; i < n; i++) {
-        const s = given[i]?.sigma;
-        if (yObs[i] !== 0 || (s !== undefined && s > 0)) continue;
-        raw ??= isRawCounts(yObs, given);
-        if (!raw) reason[i] = "noError";
-      }
-    }
-    // Rule 5: runs of zeros too long for the counts beside them.
-    const side = (from: number, step: 1 | -1): number => {
-      const near: number[] = [];
-      for (let i = from; i >= 0 && i < n && near.length < NEIGHBOURS; i += step) {
-        if (reason[i] !== "mask" && Number.isFinite(yObs[i]!)) near.push(yObs[i]!);
-      }
-      return near.length > 0 ? median(near) : Infinity;
-    };
-    for (let i = 0; i < n; i++) {
-      if (yObs[i] !== 0) continue;
-      let end = i;
-      let oneCount = sigma[i]!;
-      while (end + 1 < n && yObs[end + 1] === 0) oneCount = Math.max(oneCount, sigma[++end]!);
-      const beside = Math.min(side(i - 1, -1), side(end + 1, 1));
-      if (Number.isFinite(beside) && ((end - i + 1) * beside) / oneCount > PADDING_COUNTS) {
-        for (let j = i; j <= end; j++) reason[j] ??= "padding";
-      }
-      i = end;
+  if (zero.includes(true)) {
+    if (!isRawCounts(yObs, given, zero.map((z, i) => !z && reason[i] === undefined))) {
+      zero.forEach((z, i) => { if (z) reason[i] = "unknownCount"; });
+    } else {
+      const at = yObs.flatMap((y, i) => (reason[i] === undefined && Number.isFinite(y) ? [i] : []));
+      const y = at.map((i) => yObs[i]!);
+      const z = at.map((i) => zero[i]!);
+      for (const k of [...paddingRuns(y, z), ...paddingBetweenSteps(y, z)]) reason[at[k]!] = "padding";
     }
   }
-  return { excluded: reason.map((r) => r !== undefined), sigma, reason, ...(maskValue !== undefined ? { maskValue } : {}) };
+  return { excluded: reason.map((r) => r !== undefined), sigma, reason, maskValues };
 }
 
 /** The mask of `selectPoints` alone: true where the point is left out. */
@@ -166,24 +220,24 @@ export function leftOutNote(
   x: readonly number[],
   window: { readonly min?: number; readonly max?: number } | null | undefined,
 ): { line: string; detail: string } | null {
-  const n: Record<LeftOutReason, number> = { mask: 0, noError: 0, padding: 0 };
+  const n: Record<LeftOutReason, number> = { mask: 0, unknownCount: 0, padding: 0 };
   selection.reason.forEach((r, i) => {
     if (r === undefined || x[i]! < (window?.min ?? -Infinity) || x[i]! > (window?.max ?? Infinity)) return;
     n[r]++;
   });
-  const total = n.mask + n.noError + n.padding;
+  const total = n.mask + n.unknownCount + n.padding;
   if (total === 0) return null;
   const zeros = (k: number): string => `${k} zero${k === 1 ? "" : "s"}`;
-  const value = selection.maskValue !== undefined ? String(selection.maskValue).replace("-", "−") : "";
+  const values = selection.maskValues.map((v) => String(v).replace("-", "−"));
   const why = [
-    ...(n.mask > 0 ? [`${n.mask} at the repeated value ${value} (a mask)`] : []),
-    ...(n.padding > 0 ? [`${zeros(n.padding)} beside much higher counts (padding)`] : []),
-    ...(n.noError > 0 ? [`${zeros(n.noError)} with no error`] : []),
+    ...(n.mask > 0 ? [`${n.mask} at the repeated value${values.length === 1 ? "" : "s"} ${values.join(" and ")} (a mask)`] : []),
+    ...(n.padding > 0 ? [`${zeros(n.padding)} judged padding`] : []),
+    ...(n.unknownCount > 0 ? [`${zeros(n.unknownCount)} in data that are not raw counts`] : []),
   ];
   const detail = [
-    ...(n.mask > 0 ? [`A negative value repeated five times or more marks points without data: GSAS writes a constant −3 outside its fit range.`] : []),
-    ...(n.padding > 0 ? [`A run of zeros where the points beside it have so many counts that more than ${PADDING_COUNTS} were due in it is not a measurement: it is the padding past the end of a scan, or a dead stretch of the detector. Other zeros are counts and are fitted.`] : []),
-    ...(n.noError > 0 ? [`The file gives these zeros no error, and its other errors are not √y, so it is not raw counts and does not say how big one count is. To fit them, give them an error in the file.`] : []),
+    ...(n.mask > 0 ? ["A repeated negative value is taken for a mark of points without data: GSAS writes a constant −3 outside its fit range. In data with the background taken off, the value left out can be a real one."] : []),
+    ...(n.padding > 0 ? [`Zeros are judged padding (past the end of a scan, or a dead stretch of the detector) where the points beside them have so many counts that more than ${PADDING_COUNTS} were due in their place. This is a rule of thumb, and it can take true zeros beside a steep rise. Every other zero is fitted as a count. There is no way yet to keep the zeros left out here; changing the fit range does not bring them back.`] : []),
+    ...(n.unknownCount > 0 ? ["The data are not raw counts as far as the file shows: its errors are not √y, or it has no errors and its values are not whole numbers. The size of one count is then not known for a zero, so zeros are left out, also those with an error of their own. To fit them, load the raw counts."] : []),
   ];
   return { line: `${total} point${total === 1 ? " is" : "s are"} left out of the fit and wR: ${why.join(", ")}.`, detail: detail.join(" ") };
 }

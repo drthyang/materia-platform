@@ -226,7 +226,7 @@ export function checkCellSymmetry(
   const free = cellParameters.map((p) => ({ ...p, fixed: p.expression ? p.fixed : false }));
   const extraPhases = options.extraPhases ?? [];
   const pre = leBailCellPrefit(structure, pattern, free, cellBindings, {
-    shape, eta,
+    shape, eta, selected: true, // readWindow took the points left out away, on the whole pattern
     ...(tof ? { tof } : {}),
     ...(options.tofProfile ? { tofProfile: options.tofProfile } : {}),
     ...(options.caglioti ? { caglioti: options.caglioti } : {}),
@@ -441,7 +441,7 @@ function readWindow(pattern: PowderPattern, dMin: number, fitRange: FitRange | u
   const xAt = dToX(pattern, dMin, tof);
   // Which side of `xAt` holds the larger d-spacings depends on the axis (2θ and Q fall as d grows).
   const largerDUp = dToX(pattern, dMin * 1.5, tof) > xAt;
-  // Nor the points no fit takes (a mask, zeros that cannot be counts).
+  // Nor the points no fit takes (a mask, zeros judged padding), selected on the whole pattern.
   const excluded = excludedPointMask(pattern.points.map((p) => p.yObs), pattern.points);
   const points = pattern.points.filter((p, i) =>
     !excluded[i] &&

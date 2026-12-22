@@ -6,6 +6,7 @@ import { parseSymmetryOperation } from "@/core/crystal/symmetry";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { gaussian } from "@/core/diffraction/profile";
 import { leBailCellPrefit } from "@/core/workflow/leBailPrefit";
+import { powderPointWeights } from "@/core/workflow/powder";
 import { parse_structure, simulate_pattern } from "@/mcp/tools";
 
 const WL = 1.54;
@@ -76,6 +77,29 @@ describe("leBailCellPrefit", () => {
     expect(padded.backgroundCurve.slice(60, 560)).toEqual(clean.backgroundCurve);
     expect(padded.backgroundCurve[0]).toBe(clean.backgroundCurve[0]);
     expect(padded.backgroundCurve[589]).toBe(clean.backgroundCurve[499]);
+  });
+
+  it("refuses a pattern with no point to fit, where the refinement counts none either", () => {
+    const cellParam: RefinementParameter = { id: "cell_a", label: "a", kind: "cellLength", value: 5.05, initialValue: 5.05, min: 4.7, max: 5.3, fixed: false };
+    const fit = (points: PowderPattern["points"], fitRange?: { min: number; max: number }) => leBailCellPrefit(structureWith(5.05), { ...pattern, points }, [cellParam], [cellBinding], { shape: "gaussian", fwhm0: FWHM, ...(fitRange ? { fitRange } : {}) });
+    const empty = grid.slice(0, 50).map((x) => ({ x, yObs: 0, sigma: 0 }));
+    expect(powderPointWeights({ ...pattern, points: empty }).every((w) => w === 0)).toBe(true);
+    expect(() => fit(empty)).toThrow("no data to fit: every point is left out (masks, padding, or zeros in data that are not raw counts)");
+    expect(() => fit(pattern.points, { min: 100, max: 110 })).toThrow(/^no data to fit: every point in the fit range is left out/);
+    expect(() => fit([])).toThrow("no data to fit: the pattern has no points");
+  });
+
+  it("takes a cropped pattern as it is where the caller selected its points on the whole of it", () => {
+    // Five zeros between 1 and 40 counts are counts; at the start of the cropped pattern they would be judged padding.
+    const x = Array.from({ length: 200 }, (_, i) => 20 + 0.05 * i);
+    const whole = x.map((xi, i) => ({ x: xi, yObs: i < 40 ? 1 : i < 45 ? 0 : Math.round(40 + 200 * centers.reduce((s, c) => s + gaussian(xi, c, FWHM), 0)) }));
+    const crop = whole.slice(40);
+    const cellParam: RefinementParameter = { id: "cell_a", label: "a", kind: "cellLength", value: 5.02, initialValue: 5.02, min: 4.7, max: 5.3, fixed: false };
+    const fit = (selected: boolean) => leBailCellPrefit(structureWith(5.02), { ...pattern, points: crop }, [cellParam], [cellBinding], { shape: "gaussian", fwhm0: FWHM, maxIterations: 5, ...(selected ? { selected } : {}) });
+    expect(powderPointWeights({ ...pattern, points: whole }, { min: crop[0]!.x }).filter((w) => w > 0)).toHaveLength(160);
+    const without = leBailCellPrefit(structureWith(5.02), { ...pattern, points: crop.slice(5) }, [cellParam], [cellBinding], { shape: "gaussian", fwhm0: FWHM, maxIterations: 5 });
+    expect(fit(false).rWeighted).toBe(without.rWeighted);
+    expect(fit(true).rWeighted).not.toBe(without.rWeighted);
   });
 
   it("recovers a TOF unit cell using the diffractometer calibration", () => {
