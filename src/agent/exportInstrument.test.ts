@@ -7,6 +7,7 @@ import { CALIBRATION_STANDARDS, standardStructure } from "@/core/diffraction/cal
 import { loadedSession, type Session } from "@/app/powderSession";
 import { executor, fakeHost, sessionPort } from "@/testSupport/agentHeadless";
 import { liveTool } from "@/agent/tools";
+import { tofEdgesForCentres } from "@/core/diffraction/tofBinEdges";
 
 /**
  * export_instrument on a page holding a synthetic silicon standard (two banks
@@ -19,11 +20,22 @@ interface Case { bank: number; x: number[]; yNoisy: number[]; truth: Record<stri
 const TRUTH = JSON.parse(readFileSync(fileURLToPath(new URL("../testSupport/calibrationKnownTruth.json", import.meta.url)), "utf8")) as { cases: Record<string, Case> };
 const BANKS = [TRUTH.cases.si640e_bank2!, TRUTH.cases.si640e_bank3!];
 
-/** The two banks as one GSAS histogram file (FXYE), as a reduction writes it. */
-const GSA = ["Synthetic SRM 640e, two banks", ...BANKS.flatMap((c) => [
-  `BANK ${c.bank} ${c.x.length} ${c.x.length} SLOG ${c.x[0]} ${c.x[c.x.length - 1]} 0.0004 0 FXYE`,
-  ...c.x.map((x, i) => `${x} ${c.yNoisy[i]} ${Math.sqrt(Math.max(c.yNoisy[i]!, 1))}`),
-])].join("\n") + "\n";
+/**
+ * The two banks as one GSAS histogram file (FXYE), as GSAS-II reads it (and MATERIA since #258): the values bin edges, each
+ * point at its bin's centre, Y and its esd per bin, divided by the bin's width on reading. So the edges are the simulated
+ * points' (tofEdgesForCentres) and Y, esd are written times the width: read back, the points, counts and σ are the simulation's.
+ */
+const GSA = ["Synthetic SRM 640e, two banks", ...BANKS.flatMap((c) => {
+  const e = tofEdgesForCentres(c.x);
+  const w = (i: number): number => e[i + 1]! - e[i]!;
+  const row = (i: number): string => `${e[i]} ${c.yNoisy[i]! * w(i)} ${Math.sqrt(Math.max(c.yNoisy[i]!, 1)) * w(i)}`;
+  return [
+    `BANK ${c.bank} ${e.length} ${e.length} SLOG ${e[0]} ${e[e.length - 1]} 0.0004 0 FXYE`,
+    ...c.x.map((_, i) => row(i)),
+    // The closing edge (its row's values are not read).
+    `${e[e.length - 1]} ${c.yNoisy[c.x.length - 1]} 1`,
+  ];
+})].join("\n") + "\n";
 const INSTPRM = BANKS.map((c) => c.startInstprm).join("");
 
 function page(): { port: ReturnType<typeof sessionPort>["port"]; files: { name: string; text: string }[]; run: (input: Record<string, unknown>) => Promise<Record<string, unknown>> } {
