@@ -803,6 +803,22 @@ Conventions are pinned in
   is an error.
 - Powder patterns: two- or three-column text (x y [σ]), the GSAS-II CSV export,
   ILL powder files, and GSAS standard histograms (`.gsa`, `.gss`, `.fxye`).
+- Columns of text (powder x y [σ], a reduced PDF, a plain h k l I [σ] list) may
+  be separated by spaces, tabs, semicolons or commas. A **decimal comma** is
+  read only where the file shows it without doubt: a semicolon, a tab or spaces
+  between the columns, and a comma in every number (the indices of an h k l
+  list need none). `10,02;1234;35`, with whole counts beside a decimal comma,
+  is refused, as is every file that can be read two ways; the message names the
+  line. No thousands separator is read.
+- A row with a field empty, missing or not a number is left out, and the page
+  and MCP say how many and in which lines. So is a row without σ in a file
+  whose other rows give one, and a row with another number of columns than the
+  table; more than one such row in ten and the file is refused.
+- What no reader can tell: `9,50,535,231,25` in every row is five whole
+  numbers, or 9.50, 535.231 and 25; `9.50 21 812.225` three numbers, or 9.50
+  and 21 812.225. Such a file is refused as soon as one of its numbers shows it
+  ("10,02"), and otherwise read as more columns than it has. Check the first
+  points of a file written with one character for two jobs.
 - Instrument files: GSAS-II `.instprm`, classic GSAS `.prm`, and FullProf `.irf`
   (including the `INSTRM=6` variant). Every value must be a plain, finite number:
   a Fortran D exponent (`1D+0`) or a unit after the number is refused, and named.

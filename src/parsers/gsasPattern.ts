@@ -15,6 +15,7 @@
  */
 
 import type { PowderPattern } from "@/core/diffraction/types";
+import type { LeftOutRow } from "@/parsers/numberTable";
 
 export interface GsasCsvPattern {
   /** Observed pattern held by the app (xUnit "tof"). */
@@ -23,6 +24,8 @@ export interface GsasCsvPattern {
   readonly calc: number[];
   /** GSAS-II's background, aligned with `pattern.points`. */
   readonly background: number[];
+  /** Rows that gave no point: X or obs empty or not a number. */
+  readonly leftOut: readonly LeftOutRow[];
 }
 
 function splitCsv(line: string): string[] {
@@ -30,7 +33,7 @@ function splitCsv(line: string): string[] {
 }
 
 export function parseGsasCsvPattern(text: string, id: string, name: string): GsasCsvPattern {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim() !== "");
+  const lines = text.split(/\r?\n/);
   // Locate the column header row (contains "obs" and "calc").
   const headerIdx = lines.findIndex((l) => /(^|,)\s*"?obs"?\s*,/i.test(l) && /calc/i.test(l));
   if (headerIdx < 0) throw new Error("not a GSAS-II CSV pattern (no obs/calc header)");
@@ -44,11 +47,17 @@ export function parseGsasCsvPattern(text: string, id: string, name: string): Gsa
   const points: { x: number; yObs: number; sigma: number }[] = [];
   const calc: number[] = [];
   const background: number[] = [];
+  const leftOut: LeftOutRow[] = [];
   for (let i = headerIdx + 1; i < lines.length; i++) {
+    if (lines[i]!.trim() === "") continue;
     const parts = splitCsv(lines[i]!);
-    const x = Number(parts[iX]);
-    const yObs = Number(parts[iObs]);
-    if (Number.isNaN(x) || Number.isNaN(yObs)) continue;
+    // An empty field is no number (Number("") is 0).
+    const x = parts[iX] ? Number(parts[iX]) : NaN;
+    const yObs = parts[iObs] ? Number(parts[iObs]) : NaN;
+    if (!Number.isFinite(x) || !Number.isFinite(yObs) || parts.slice(headers.length).some((f) => f !== "")) {
+      leftOut.push({ line: i + 1, text: lines[i]!.trim() });
+      continue;
+    }
     points.push({ x, yObs, sigma: Math.sqrt(Math.max(yObs, 1)) });
     calc.push(iCalc >= 0 ? Number(parts[iCalc]) || 0 : 0);
     background.push(iBkg >= 0 ? Number(parts[iBkg]) || 0 : 0);
@@ -62,5 +71,5 @@ export function parseGsasCsvPattern(text: string, id: string, name: string): Gsa
     radiation: { kind: "neutron-tof" },
     points,
   };
-  return { pattern, calc, background };
+  return { pattern, calc, background, leftOut };
 }

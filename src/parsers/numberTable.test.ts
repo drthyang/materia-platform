@@ -1,0 +1,252 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import type { PowderXUnit } from "@/core/diffraction/types";
+import { detectDataFormat } from "@/parsers/detectFormat";
+import { parseFgr } from "@/parsers/fgrData";
+import { parseGsasCsvPattern } from "@/parsers/gsasPattern";
+import { parseHklRows } from "@/parsers/hkl";
+import { leftOutNote, leftOutText, numberedLines, readNumberTable } from "@/parsers/numberTable";
+import { readPdfData } from "@/parsers/pdfData";
+import { readPowderData } from "@/parsers/powderData";
+import { loadReflectionDataset } from "@/app/loadData";
+import { exampleStructure } from "@/examples/mn3ga";
+import { mulberry32 } from "@/core/refinement/multiStart";
+import { parse_pdf_data, parse_powder_data, parse_single_crystal_data } from "@/mcp/tools";
+
+/**
+ * Columns of numbers read as they are written. The known answers are the
+ * numbers typed in each text. A comma was a separator beside spaces, so
+ * "10,02 1234 35" was x = 10, y = 2, σ = 1234, and an empty field was skipped.
+ */
+
+const read = (text: string, xUnit: PowderXUnit = "twoTheta") =>
+  readPowderData(text, { id: "p", name: "p", xUnit, radiation: xUnit === "tof" ? { kind: "neutron-tof" } : { kind: "xray", wavelength: 1.54 } });
+const rows = (text: string): (number | undefined)[][] => read(text).pattern.points.map((p) => (p.sigma === undefined ? [p.x, p.yObs] : [p.x, p.yObs, p.sigma]));
+const lost = (text: string): number[] => read(text).leftOut.map((r) => r.line);
+const TRUE_ROWS = [[10.02, 1234.5, 35.1], [10.04, 1300, 36.1], [10.06, 1250.25, 35.4]];
+
+describe("the separator and the decimal comma", () => {
+  it.each([
+    ["spaces", "10.02 1234.5 35.1\n10.04  1300 36.1\n  10.06 1250.25   35.4"],
+    ["tabs", "10.02\t1234.5\t35.1\n10.04\t1300\t36.1\n10.06\t1250.25\t35.4"],
+    ["commas", "10.02,1234.5,35.1\n10.04,1300,36.1\n10.06,1250.25,35.4"],
+    ["commas and spaces", "10.02, 1234.5, 35.1\n10.04, 1300, 36.1\n10.06, 1250.25, 35.4"],
+    ["semicolons", "10.02;1234.5;35.1\n10.04;1300;36.1\n10.06; 1250.25; 35.4"],
+    ["decimal commas and spaces", "10,02 1234,5 35,1\n10,04 1300,0 36,1\n10,06 1250,25 35,4"],
+    ["decimal commas and tabs", "10,02\t1234,5\t35,1\n10,04\t1300,0\t36,1\n10,06\t1250,25\t35,4"],
+    ["decimal commas and semicolons", "10,02;1234,5;35,1\n10,04;1300,0;36,1\n10,06;1250,25;35,4"],
+    ["decimal commas, exponents, Windows line ends", "10,02 1,2345E+03 35,1\r\n10,04 1,3e3 36,1\r\n10,06 1250,25 35,4\r\n"],
+    ["a comma that closes each line", "10.02,1234.5,35.1,\n10.04,1300,36.1,\n10.06,1250.25,35.4,"],
+  ])("%s", (_name, text) => {
+    expect(rows(text)).toEqual(TRUE_ROWS);
+    expect(lost(text)).toEqual([]);
+  });
+
+  it("a comma that closes each line of two columns gives no σ, not σ = 0", () => {
+    expect(rows("10.02,1234,\n10.04,1300,\n10.06,1250,")).toEqual([[10.02, 1234], [10.04, 1300], [10.06, 1250]]);
+  });
+
+  it("whole numbers separated by commas are columns", () => {
+    expect(rows("10,1234,35\n11,1300,36\n12,0,1")).toEqual([[10, 1234, 35], [11, 1300, 36], [12, 0, 1]]);
+  });
+});
+
+describe("a file that can be read two ways is refused, with the line", () => {
+  it.each([
+    ["decimal commas in one column only, spaces", "10,02 1234 35\n10,04 1300 36", /^Line 1 \(“10,02 1234 35”\): “1234” has no comma/],
+    ["decimal commas in one column only, semicolons", "10,02;1234;35\n10,04;1300;36", /^Line 1 .*“1234” has no comma/],
+    ["one number in the file without a comma", "10,02 1234,5\n10,04 1300\n10,06 1250,2", /^Line 2 .*“1300” has no comma/],
+    ["thousands separators beside decimal points", "10.02 950 31\n10.04 1,234 35\n10.06 1,300 36", /^Line 1 .*decimal points and commas/],
+    ["thousands separators alone", "10,020 1,234\n10,040 1,300\n10,060 1,250", /^Line 1 .*three digits after it/],
+    ["two commas in a number", "10,5 1,234,567 3,2\n10,6 1,300,000 3,2", /^Line 1 .*“1,234,567” has more than one comma/],
+    ["thousands separators in a CSV file", "10.02,950,31\n10.04,1,234,35\n10.06,1,300,36\n10.08,900,30\n10.10,910,30", /^Line 2 .*has 4 columns where most lines have 3/],
+    ["a space as thousands separator", "10.02 950 31\n10.04 1 234 35\n10.06 1 300 36\n10.08 900 30\n10.10 910 30", /^Line 2 .*has 4 columns where most lines have 3/],
+    ["decimal commas and commas between the columns", "10,02,1234,5\n10,04,1300,1", /^Line 1 .*“10,02” looks like one number/],
+    ["thousands separators alone in a CSV file", "4,000.00,120,11\n4,000.50,121,11", /^Line 1 .*“4,000.00” looks like one number/],
+    ["a space in every x", "4 000.00 120 11\n4 000.50 121 11", /^Line 1 .*“4 000.00” looks like one number/],
+    ["commas and spaces between the numbers", "10.02, 1234 35\n10.04, 1300 36", /^Line 1 .*commas and spaces both stand between/],
+    ["commas with and without a space", "9,50, 535,2\n10,50, 558,5", /^Line 1 .*some have none/],
+    ["the same with no zero to show it", "10,2,1234\n10,4,1300\n10,6,1250\n10,8,1251", /^Line 2 .*first column repeats “10”/],
+    ["a single column of decimal commas", "10,02\n10,04\n10,06", /^Line 1 .*“10,02” looks like one number/],
+    ["commas in some lines, spaces in others", "10.02,1234,35\n10.04 1300 36\n10.06,1250,35", /^Line 1 .*spaces separate those of line 2/],
+    ["the line is the file's, comments and header counted", "# made up\n2theta I\n\n10,02 1234,5\n10,04 1300", /^Line 5 /],
+  ])("%s", (_name, text, message) => {
+    expect(() => read(text)).toThrow(message);
+    expect(() => parse_powder_data({ text, filename: "a.xy" })).toThrow(message);
+  });
+});
+
+describe("a row without a number it needs is left out and counted", () => {
+  const good = "10.00,1200,34\n10.02,1210,35\n";
+  it("an empty intensity is not the σ after it", () => {
+    expect(rows(`${good}10.04,,35\n10.06,1250,35`)).toEqual([[10, 1200, 34], [10.02, 1210, 35], [10.06, 1250, 35]]);
+    expect(lost(`${good}10.04,,35\n10.06,1250,35`)).toEqual([3]);
+    expect(lost("10.00\t1200\t34\n10.02\t\t35\n10.04\t1250\t35")).toEqual([2]);
+    expect(lost("10.00;1200;34\n10.02;;35\n10.04;1250;35")).toEqual([2]);
+  });
+
+  it("an empty x, an unreadable number, a short row, a row that starts with a word", () => {
+    expect(lost(`${good},1230,35\n10.06,12x4,35\n10.08,1250,35`)).toEqual([3, 4]);
+    expect(lost("10 1200 34\n11 1210 35\n12        35\n13 1250 35")).toEqual([3]);
+    expect(lost("10 1200 34\n11 1210 35\n*** 1220 35\n13 nan 35\n14 1250 35")).toEqual([3, 4]);
+    expect(rows("10 1200 34\n11 1210 35\n12        35\n13 1250 35")).toHaveLength(3);
+  });
+
+  it("where the file gives errors, a row without one; where it gives none, no row", () => {
+    expect(lost(`${good}10.04,1250,\n10.06,1260,36`)).toEqual([3]);
+    expect(lost("10 1200\n11 1210\n12 1220")).toEqual([]);
+  });
+
+  it("two tabs that line up the columns are no empty field", () => {
+    expect(rows("10.02\t\t1234\n10.0400\t1300\n10.0600\t1250")).toEqual([[10.02, 1234], [10.04, 1300], [10.06, 1250]]);
+    expect(rows("10.02\t\t1234\n10.04\t\t1300")).toEqual([[10.02, 1234], [10.04, 1300]]);
+  });
+
+  it("header lines and comments are not rows", () => {
+    const text = "XYDATA\n2theta Yobs esd\n# a comment, with 1,5\n! another\n10.0 1200 34 # remark, 2\n10.1 1210 35\n10.2 1220 35 good\n";
+    expect(rows(text)).toEqual([[10, 1200, 34], [10.1, 1210, 35], [10.2, 1220, 35]]);
+    expect(lost(text)).toEqual([]);
+  });
+
+  it("time of flight: the bins beside a row without an intensity keep their centres", () => {
+    // Edges 1000, 1010, … 1040: centres 1005, 1015, 1025, 1035.
+    const r = read("1000 5 2\n1010 6 2\n1020 x7 2\n1030 8 2\n1040 9 2", "tof");
+    expect(r.pattern.points.map((p) => p.x)).toEqual([1005, 1015, 1035]);
+    expect(r.leftOut.map((l) => l.line)).toEqual([3]);
+    // Without the row's own x the bin before it has no upper edge.
+    const s = read("1000 5 2\n1010 6 2\n10x0 7 2\n1030 8 2\n1040 9 2", "tof");
+    expect(s.pattern.points.map((p) => p.x)).toEqual([1005, 1035]);
+    expect(s.leftOut.map((l) => l.line)).toEqual([2, 3]);
+  });
+});
+
+describe("the other readers of columns", () => {
+  it("a reduced PDF: decimal commas, an empty G(r), and a file that can be read two ways", () => {
+    const gr = (t: string) => readPdfData(t, { filename: "x.gr" });
+    expect(gr("1,00 0,5\n1,01 -0,6\n1,02 0,7").pattern.points).toEqual([{ r: 1, gObs: 0.5 }, { r: 1.01, gObs: -0.6 }, { r: 1.02, gObs: 0.7 }]);
+    const gap = gr("1.00,,0.1\n1.01,0.6,0.1\n1.02,0.7,0.1");
+    expect(gap.pattern.points.map((p) => p.gObs)).toEqual([0.6, 0.7]);
+    expect(gap.leftOut.map((r) => r.line)).toEqual([1]);
+    expect(() => gr("1,00 0,5\n1,01 1\n1,02 0,7")).toThrow(/^Line 2 /);
+  });
+
+  it("a PDFgui fit export lists its unreadable rows", () => {
+    const f = parseFgr("##### PDFgui fit\n#L r(A) G(r) d_r d_Gr Gdiff\n1.0 0.5 0 0 0.1\n1.1 0.4 0 0 x\n1.2 0.3 0 0 0.1\n");
+    expect(f.gObs).toEqual([0.6, 0.4]);
+    expect(f.leftOut.map((r) => r.line)).toEqual([4]);
+  });
+
+  it("an h k l list: decimal commas after the whole indices, commas as separators, a σ that cannot be read", () => {
+    expect(parseHklRows("1 0 0 100,5 5,2\n2 0 0 90,5 5,1").reflections).toEqual([{ h: 1, k: 0, l: 0, iObs: 100.5, sigma: 5.2 }, { h: 2, k: 0, l: 0, iObs: 90.5, sigma: 5.1 }]);
+    expect(parseHklRows("1,0,0,100,5\n1,1,0,90,5\n1,2,0,80,4").reflections.map((r) => [r.k, r.iObs, r.sigma])).toEqual([[0, 100, 5], [1, 90, 5], [2, 80, 4]]);
+    // σ was dropped and the reflection fitted with unit weight.
+    expect(() => parseHklRows("1 0 0 100 5,2\n2 0 0 90,5 5,1")).toThrow(/^Line 1 .*“100” has no comma/);
+    expect(parseHklRows("1 0 0 100 5\n2 0 0 90 x5\n3 0 0 80 4")).toMatchObject({ leftOut: [{ line: 2 }], reflections: [{ h: 1 }, { h: 3 }] });
+  });
+
+  it("a GSAS-II CSV pattern: an empty obs is no zero", () => {
+    const p = parseGsasCsvPattern('"masked X","X","obs","calc","bkg","diff"\n--,3390,,45,5,1\n--,3393,50,49,5,1\n--,3396,53,52,5,1\n--,3399,54,52,5,1', "i", "n");
+    expect(p.pattern.points.map((q) => q.yObs)).toEqual([50, 53, 54]);
+    expect(p.calc).toEqual([49, 52, 52]);
+    expect(p.leftOut.map((r) => r.line)).toEqual([2]);
+  });
+
+  it("the format is told from the numbers as they are read", () => {
+    const type = (text: string): string => detectDataFormat({ text, filename: "a.txt" }).dataType;
+    // Split at every comma these were whole h, k, l.
+    expect(type("1,5 2,0 3,1\n1,6 2,0 3,2\n1,7 2,1 3,0")).toBe("powder");
+    expect(detectDataFormat({ text: "50,02 1234,5\n50,04 1300,1\n50,06 1250,2", filename: "a.txt" }).note).toContain("x up to 50.1");
+    expect(type("1 0 0 100,5 5,2\n2 0 0 90,5 5,1\n3 0 0 80,1 4,2")).toBe("single-crystal");
+    expect(type("1,0,0,100,5\n1,1,0,90,5\n1,2,0,80,4")).toBe("single-crystal");
+  });
+});
+
+describe("what the user is told", () => {
+  it("the page's words", () => {
+    const l = (n: number) => ({ line: n, text: "" });
+    expect(leftOutNote([])).toBe("");
+    expect(leftOutText([l(17)])).toBe("1 row left out (line 17: a field empty, missing or not a number)");
+    expect(leftOutNote([l(17), l(40), l(52)])).toBe(", 3 rows left out (lines 17, 40 and 52: a field empty, missing or not a number)");
+    expect(leftOutText([l(1), l(2), l(3), l(4)])).toContain("4 rows left out (lines 1, 2, 3, …:");
+  });
+
+  it("MCP gives the count and the lines, and nothing where every row is read", () => {
+    const text = "10 1200 34\n11 1210 35\n12 x 35\n13 1250 35\n14 1260 35\n";
+    expect(parse_powder_data({ text, filename: "a.xy" }).summary).toMatchObject({ points: 4, rowsLeftOut: { count: 1, lines: [3] } });
+    expect(parse_powder_data({ text: text.replace("x", "1220"), filename: "a.xy" }).summary).not.toHaveProperty("rowsLeftOut");
+    expect(parse_pdf_data({ text: "1.0 0.5\n1.1 x\n1.2 0.3\n1.3 0.2\n", filename: "a.gr" }).summary).toMatchObject({ points: 3, rowsLeftOut: { count: 1, lines: [2] } });
+    expect(parse_single_crystal_data({ text: "1 0 0 100 5\n2 0 0 90 x5\n3 0 0 80 4\n" })).toMatchObject({ kept: 2, dropped: 1, problems: [{ line: 2, expected: "h k l I σ", found: "2 0 0 90 x5" }] });
+    expect(() => parse_powder_data({ text: "10 a\n11 b\n", filename: "a.xy" })).toThrow(/fewer than 3 usable data rows/);
+  });
+
+  it("the single-crystal page counts them as dropped", () => {
+    expect(loadReflectionDataset("1 0 0 100 5\n2 0 0 90 x5\n3 0 0 80 4\n", exampleStructure(), "d", "list.txt")).toMatchObject({ kept: 2, dropped: 1 });
+  });
+});
+
+describe("every way of writing one table", () => {
+  const SEPARATORS: Record<string, string> = { space: " ", spaces: "   ", tab: "\t", semicolon: ";", comma: ",", "comma space": ", " };
+  const DECIMALS = [".", ","];
+  const THOUSANDS = ["", ",", ".", " ", "'"];
+
+  it("gives the numbers written or an error, never other numbers", () => {
+    const u = mulberry32(25);
+    const outcome = new Map<string, Set<string>>();
+    // Read wrong where no number shows it (no piece starts with a zero, every row is cut alike): docs/LIMITATIONS.md.
+    const twoWays = new Set<string>();
+    for (let trial = 0; trial < 40; trial++) {
+      const n = 8 + Math.floor(u() * 60);
+      const x0 = [5, 9.5, 90, 995, 4000][trial % 5]!;
+      const step = [0.02, 0.1, 0.5, 1, 7.25][Math.floor(u() * 5)]!;
+      const level = [3, 700, 990, 25000][Math.floor(u() * 4)]!;
+      const places = [2, Math.floor(u() * 4), Math.floor(u() * 4)];
+      const columns = u() < 0.3 ? 2 : 3;
+      const truth = Array.from({ length: n }, (_, i) => [x0 + i * step, level * (0.7 + 0.6 * u()), Math.sqrt(level) * (0.8 + 0.4 * u())].slice(0, columns).map((v, c) => Number(v.toFixed(places[c]))));
+      for (const [name, separator] of Object.entries(SEPARATORS)) for (const decimal of DECIMALS) for (const thousands of THOUSANDS) {
+        if (thousands === decimal) continue;
+        const write = (v: number, c: number): string => {
+          const [whole, rest] = v.toFixed(places[c]).split(".") as [string, string | undefined];
+          return whole.replace(/\B(?=(\d{3})+$)/g, thousands) + (rest === undefined ? "" : decimal + rest);
+        };
+        const written = truth.map((r) => r.map(write).join(separator));
+        const key = `${name} | ${decimal} | ${thousands || "none"}`;
+        let got: (number | undefined)[][] | null = null;
+        try { got = rows(written.join("\n")); } catch { /* refused */ }
+        (outcome.get(key) ?? outcome.set(key, new Set()).get(key)!).add(got === null ? "refused" : got.length === n ? "read" : "some rows left out");
+        if (got === null) continue;
+        const known = new Set(truth.map((r) => r.join("/")));
+        const wrong = got.find((r) => !known.has(r.join("/")));
+        // One character for two jobs: 9,50,535,231,25 is five numbers or 9.50, 535.231, 25; 9.50 21 812.225 164.93 is four or three.
+        const between = separator.trim() || " ";
+        if (wrong && (decimal === between || thousands === between)) { twoWays.add(key); continue; }
+        expect(wrong, `${key}: read from a table such as “${written[0]}”`).toBeUndefined();
+      }
+    }
+    // Decimal points without a thousands separator are read whatever separates the columns.
+    for (const name of Object.keys(SEPARATORS)) expect([...outcome.get(`${name} | . | none`)!], name).toEqual(["read"]);
+    // Decimal commas are read in some of the tables: those where every number has one.
+    for (const name of ["space", "tab", "semicolon"]) expect(outcome.get(`${name} | , | none`)!.has("read"), name).toBe(true);
+    for (const key of twoWays) expect(outcome.get(key)!.has("refused"), key).toBe(true);
+  });
+});
+
+describe("long files", () => {
+  it.each([";", ",", "\t", " "])("300,000 rows separated by “%s” are read without a stack overflow", (separator) => {
+    const text = Array.from({ length: 300000 }, (_, i) => `${(5 + i * 0.0004).toFixed(4)}${separator}${1000 + (i % 977)}`).join("\n");
+    expect(read(text).pattern.points).toHaveLength(300000);
+  });
+});
+
+describe("files that were read right are read the same", () => {
+  it("the bundled patterns, number for number as a plain split at spaces", () => {
+    for (const file of ["examples/mcp/mn3ga_30k_sim.xye", "src/examples/datasets/mn3ga_powgen_600k.dat", "examples/mcp/gata4se8_299k.gr"]) {
+      const text = readFileSync(file, "utf8");
+      const start = Math.max(0, text.split(/\r?\n/).findIndex((l) => /start data/i.test(l)));
+      const lines = numberedLines(text).slice(start);
+      const plain = lines.map((l) => l.text.trim()).filter((l) => /^[+-]?[.\d]/.test(l)).map((l) => l.split(/\s+/).map(Number));
+      const table = readNumberTable(lines);
+      expect(table.rows.map((r) => r.values), file).toEqual(plain);
+      expect(table.rows.every((r) => r.fits), file).toBe(true);
+    }
+  });
+});

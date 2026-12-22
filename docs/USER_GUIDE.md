@@ -97,7 +97,7 @@ Tablets and desktops keep the buttons in the parameter card.
 | Kind | Formats | Load with |
 | --- | --- | --- |
 | Structure | CIF, or mCIF for a magnetic structure | **Load CIF…** on the **Structure** card |
-| Powder pattern | Columns x, y and optional σ (`.xye`, `.xy`, `.dat`, `.txt`, `.csv`); GSAS histograms (`.gsa`, `.gss`, `.fxye`); ILL D1B/D20 numor files; FullProf `INSTRM=6` files | **Load data…** on the **Data** card |
+| Powder pattern | Columns x, y and optional σ (`.xye`, `.xy`, `.dat`, `.txt`, `.csv`), decimal commas where every number has one ([what is refused](./LIMITATIONS.md#input-and-output)); GSAS histograms (`.gsa`, `.gss`, `.fxye`); ILL D1B/D20 numor files; FullProf `INSTRM=6` files | **Load data…** on the **Data** card |
 | Powder, view only | A GSAS-II CSV export, drawn with GSAS-II's own fit | **Load data…** |
 | Instrument | GSAS-II `.instprm`, GSAS `.prm`, FullProf `.irf` | **Load instrument…** on the **Instrument** card |
 | Single-crystal reflections | SHELX `.hkl` (h k l F² σ); FullProf `.int`; a GSAS-II reflection list, filtered to the loaded cell | **Load data…** |

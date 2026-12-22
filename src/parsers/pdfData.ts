@@ -27,6 +27,7 @@
  */
 
 import type { PdfPattern, PdfPoint, PdfScatteringType, ReciprocalSpaceData } from "@/core/diffraction/types";
+import { numberedLines, readNumberTable, type LeftOutRow } from "@/parsers/numberTable";
 import { defaultTransformGrid, transformReciprocal } from "@/core/totalscattering/fourier";
 
 export interface ParsePdfOptions {
@@ -146,14 +147,11 @@ const SQ_NAME = /(^|[^a-z])(s_?of_?q|sq)([^a-z]|$)/i;
 
 /** Numeric rows (≥ 2 columns) of a text table, for content checks. */
 function numericRows(text: string): number[][] {
-  const rows: number[][] = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const t = raw.trim();
-    if (t === "" || /^[#!]/.test(t)) continue;
-    const nums = t.split(/[\s,]+/).map(Number);
-    if (nums.length >= 2 && nums.every(Number.isFinite)) rows.push(nums);
+  try {
+    return readNumberTable(numberedLines(text)).rows.flatMap((r) => (r.fits && r.values.length >= 2 && r.values.every((v) => v !== undefined) ? [r.values as number[]] : []));
+  } catch {
+    return []; // the reader of the file's format says why it is refused
   }
-  return rows;
 }
 
 /** True if `text`/`filename` looks like a reduced-PDF file (for format routing). */
@@ -193,12 +191,26 @@ function reciprocalFromPoints(kind: "sq" | "fq", points: readonly PdfPoint[]): R
   return usable ? { kind, q, y, sigma: sig as number[] } : { kind, q, y };
 }
 
-/** Parse a reduced-PDF file into a {@link PdfPattern}. Never throws on data rows. */
+/** The pattern alone (`readPdfData` says which rows were left out). */
 export function parsePdfData(text: string, opts: ParsePdfOptions = {}): PdfPattern {
+  return readPdfData(text, opts).pattern;
+}
+
+/**
+ * Parse a reduced-PDF file into a {@link PdfPattern}, with the rows of its
+ * table that gave no point. Throws where the columns or the commas of the
+ * table are not clear (./numberTable.ts).
+ */
+export function readPdfData(text: string, opts: ParsePdfOptions = {}): { readonly pattern: PdfPattern; readonly leftOut: readonly LeftOutRow[] } {
+  const leftOut: LeftOutRow[] = [];
+  return { pattern: patternOf(text, opts, leftOut), leftOut };
+}
+
+function patternOf(text: string, opts: ParsePdfOptions, leftOut: LeftOutRow[]): PdfPattern {
   const lines = text.split(/\r?\n/);
   const headerParts: string[] = [];
   let labelLine: string | undefined;
-  const rows: number[][] = [];
+  const dataLines: { line: number; text: string }[] = [];
   // Where the data begins, when the file says so (PDFgetN, PDFgetX3, Mantid). A
   // PDFgetN header holds tables whose rows start with a number — read as data,
   // its detector banks (`1  90.0  1.62  29.42`) put points at r = 1…6 Å with G
@@ -219,22 +231,24 @@ export function parsePdfData(text: string, opts: ParsePdfOptions = {}): PdfPatte
       headerParts.push(line);
       continue;
     }
-    const nums = line.split(/[\s,]+/).map(Number);
-    if (nums.length >= 2 && Number.isFinite(nums[0]!) && Number.isFinite(nums[1]!)) {
-      rows.push(nums);
-    }
+    dataLines.push({ line: i + 1, text: raw });
   }
+  const table = readNumberTable(dataLines);
+  const rows = table.rows.flatMap((r) => (r.fits && r.values[0] !== undefined && r.values[1] !== undefined ? [r.values.map((v) => v ?? NaN)] : []));
 
   const header = headerParts.join("\n");
-  const cols = resolveColumns(labelLine, rows[0]?.length ?? 2);
+  const cols = resolveColumns(labelLine, rows.length > 0 ? table.columns : 2);
 
   const points: PdfPoint[] = [];
-  for (const row of rows) {
-    const r = row[cols.r];
-    const g = row[cols.g];
-    if (r === undefined || g === undefined || !Number.isFinite(r) || !Number.isFinite(g)) continue;
+  for (const { line, text: said, values: row, fits } of table.rows) {
+    const r = fits ? row[cols.r] : undefined;
+    const g = fits ? row[cols.g] : undefined;
+    if (r === undefined || g === undefined) {
+      leftOut.push({ line, text: said });
+      continue;
+    }
     const s = cols.sigma >= 0 ? row[cols.sigma] : undefined;
-    points.push(s !== undefined && Number.isFinite(s) ? { r, gObs: g, sigma: s } : { r, gObs: g });
+    points.push(s !== undefined ? { r, gObs: g, sigma: s } : { r, gObs: g });
   }
 
   const name = opts.name ?? opts.filename?.replace(/\.[^.]+$/, "") ?? "PDF pattern";

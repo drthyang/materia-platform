@@ -17,6 +17,7 @@ import { powderParameters, singleCrystalParameters } from "@/examples/synthetic"
 import { powderCurves } from "@/core/workflow/powder";
 import { singleCrystalComparison } from "@/core/workflow/singleCrystal";
 import { parseHklRows } from "@/parsers/hkl";
+import type { LeftOutRow } from "@/parsers/numberTable";
 import { cifRadiation, embeddedHkl, isCifReflectionLoop, isRefinementListing, parseFcf, parseShelxHkl, type ShelxHklParse } from "@/parsers/shelxHkl";
 import { parseReflectionList } from "@/parsers/reflectionList";
 import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
@@ -112,6 +113,8 @@ export interface LoadedReflections {
   readonly format: "gsas" | "shelx" | "shelx-cif" | "fcf" | "fullprof" | "sns-tof" | "list";
   /** The radiation the file names (a CIF's), when it names one. */
   readonly radiationNamed?: string;
+  /** The rows of a plain list that gave no reflection, counted in `dropped` (the other formats give the number alone). */
+  readonly leftOut?: readonly LeftOutRow[];
 }
 
 export interface LoadReflectionOptions {
@@ -247,11 +250,12 @@ export function loadReflectionDataset(
       ...fromStructure,
     };
   }
-  const { reflections, forwardBeamSkipped } = parseHklRows(text, { skipForwardBeam });
+  const { reflections, forwardBeamSkipped, leftOut } = parseHklRows(text, { skipForwardBeam });
   return {
     dataset: { id: datasetId, name, radiation: unnamed, reflections },
     kept: reflections.length,
-    dropped: 0,
+    dropped: leftOut.length,
+    leftOut,
     forwardBeamSkipped,
     format: "list",
     ...fromStructure,
