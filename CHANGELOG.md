@@ -9,6 +9,7 @@ release fixes bugs.
 
 ### Added
 
+- **A warning when a refinement cycle moves an atom far.** After each accepted cycle the largest displacement of any atom is read (Cartesian, lattice translations removed, in the cell after the cycle; positions, mode amplitudes and riding groups all count). A cycle over 0.5 Å puts one line on the page's Result, in the Agent's refine output, in assess_refinement and in the reports: the atom, its displacement, the cycle. No step, status or number of a fit changes (THY-128).
 - **Classic GSAS `.prm` time-of-flight files read as GSAS-II reads them.**
   Every bank, chosen as an `.instprm`'s; the profile of functions 1, 3, 4 and 5
   held and evaluated with GSAS-II's function; the bank's 2θ and flight path;
@@ -459,6 +460,28 @@ release fixes bugs.
   whole-number k is refused: in a primitive cell it is a reciprocal lattice vector; in a
   centred one (I, k = (0, 0, 1)) it is an order the supercell fit does not model yet, and
   says so.
+- **Under a magnetic model, merging equivalents leaves the satellites as measured.**
+  They were merged by the nuclear Laue class, which averaged satellites the model makes
+  unequal (in an invented P 2₁ crystal, k = (0, ½, 0), the moment fell from 3.000 to
+  2.978 µB on data without noise), and left out as nuclear absences satellites the
+  model allows, such as (0, 1.5, 0). The nuclear reflections merge as before; the page,
+  the report and the Agent say so with both counts, and R_int, R_σ and the counts are
+  those of the nuclear reflections. Refine moments, the supercell panel and the exports
+  take the satellites as measured too, with a model or without. A project saved merged
+  under a model by an earlier version shows its fit only if its R factors are those of
+  the reflections fitted now. Without a model, and with merging off, the fit is as before.
+- **A moment given in Cartesian components is shown, reported and fitted as the
+  same vector as along the crystal axes.** On a hexagonal or monoclinic cell, a model
+  whose moments are in Cartesian components (a project written by hand or by an MCP
+  client; the app builds none) had its numbers read as along a, b, c: in the 3D views
+  of the powder and magnetic pages, the report's moment table and |m| (2.08 µB for
+  2.33 in an invented monoclinic crystal), the |m| range, the canonical sign, the
+  Agent's moment list and the mCIF's rounding; the magnetic group's mode rows were
+  written into it under the Cartesian label, so its intensities were wrong too.
+  `interpret_structure` took the norm of the numbers for |m| on any oblique cell,
+  along the axes too: the bundled Mn₃Ga example read 3.96 µB, which is now 2.83, as
+  the report and GSAS-II give it. A model along the axes is otherwise unchanged,
+  byte for byte.
 - **A FullProf `.int` file that lists F is read as F²**, not taken for F². With
   `Itypdata` = 1 on line 3 the file holds F and σ(F): F² is its square and
   σ(F²) = 2|F|σ(F), at least 2σ(F)² (MATERIA's own rule for a weak F), and the page,
@@ -779,6 +802,25 @@ release fixes bugs.
   Å (THY-70).** An atom listed many cells outside the unit cell lost its pairs
   in G(r) and the magnetic f(r); it now pairs as its image in the cell does.
   Every structure with its atoms near the cell is computed exactly as before.
+
+- **Decimal commas and empty fields are no longer read as other numbers.** A
+  comma was a column separator even beside spaces, and an empty field was
+  skipped: `10,02 1234 35` was read as x = 10, y = 2, σ = 1234, and `10.02,,35`
+  as an intensity of 35.
+  - Decimal commas are read where semicolons or tabs separate the columns
+    (`10,02;1234;35`), or spaces if every number has a comma. A file that can be
+    read two ways is refused, and the message names the line.
+  - Rows without a number they need are left out and counted, on the page (in
+    the notice bar) and in MCP (`summary.rowsLeftOut`, or `dropped` and
+    `problems` for an h k l list). They vanished before. In time-of-flight files
+    the bin before such a row keeps its centre.
+  - The same for reduced PDFs, PDFgui fits and plain h k l lists. Lists separated
+    by commas and patterns separated by semicolons are read now.
+  - A comma that closes each line no longer makes every error 0, and an empty
+    intensity in a GSAS-II CSV export is no longer 0 counts.
+  - **Load the data again** if they came from a file with decimal commas, a comma
+    at the end of each line, or empty fields: a saved project keeps the points as
+    they were read.
 
 ## [0.6.0] — 2026-12-10
 

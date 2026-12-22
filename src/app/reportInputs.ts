@@ -8,8 +8,9 @@
  * always saying which of the two it is.
  */
 
+import { centringTranslations } from "@/core/crystal/symmetry";
 import { squaredFromText } from "@/core/diffraction/squaredF";
-import { satellitesLeftOutText } from "@/core/diffraction/satellites";
+import { nuclearOnlyScopeText, satellitesLeftOutText } from "@/core/diffraction/satellites";
 import type { StructureModel } from "@/core/crystal/types";
 import { crystalSystem } from "@/core/crystal/cellConstraints";
 import { structureToCif, type CifRefinementMeta } from "@/core/export/cif";
@@ -44,7 +45,7 @@ import { formatMagneticSymbol } from "@/core/magnetic/bnsOg";
 import { identifyCandidate } from "@/core/magnetic/magneticCell";
 import { magneticOperationSignature } from "@/core/magnetic/operationSignature";
 import { latticeCandidateLabel, latticeRepresentatives, magneticSubgroupLattice } from "@/core/magnetic/subgroupLattice";
-import { crystalComponentsToCartesian } from "@/core/magnetic/moment";
+import { carriesMoment, isOverModulation, momentMagnitude, OVER_MODULATION } from "@/core/magnetic/moment";
 import { kLabel } from "@/core/magnetic/kSearch";
 import type { ReportBond, ReportBoxcar, ReportCorrelationLength, ReportTwoPhaseXi, ReportGroup, ReportIndex, ReportInput, ReportLimitation, ReportMagnetic, ReportModes, ReportPhase, ReportRow, ReportStat } from "@/core/export/report";
 import { pdfCaveats, pdfResultParagraph, powderCaveats, powderResultParagraph, singleCrystalCaveats, singleCrystalResultParagraph, type ReportAssessment } from "@/core/export/reportResult";
@@ -218,17 +219,17 @@ export function groupOfOperations(structure: StructureModel, model: MagneticMode
 }
 
 /** |m| range over the carried sublattices, e.g. "2.57 µB" or "1.8–2.6 µB". */
-function momentRange(structure: StructureModel, magnetic: MagneticModel): string | null {
-  const mags = magnetic.moments
-    .filter((m) => m.components.some((c) => c !== 0))
-    .map((m) => {
-      const c = crystalComponentsToCartesian(structure.cell, m.components);
-      return Math.hypot(c[0]!, c[1]!, c[2]!);
-    });
+export function momentRange(structure: StructureModel, magnetic: MagneticModel): string | null {
+  // The largest |m| over the modulation (a helix's sine part too), over every phase.
+  const k = magnetic.propagation[0];
+  const centrings = centringTranslations(structure.spaceGroup.operations);
+  const mags = magnetic.moments.filter((m) => carriesMoment(m, k, centrings)).map((m) => momentMagnitude(structure.cell, m, k, centrings));
   if (mags.length === 0) return null;
   const lo = Math.min(...mags);
   const hi = Math.max(...mags);
-  return hi - lo < 0.005 ? `${num(hi, 2)} µB` : `${num(lo, 2)}–${num(hi, 2)} µB`;
+  // |m| of a moment with a sine part that k keeps is the largest over the modulation: said so.
+  const over = magnetic.moments.some((m) => isOverModulation(m, k, centrings)) ? ` (${OVER_MODULATION})` : "";
+  return hi - lo < 0.005 ? `${num(hi, 2)} µB${over}` : `${num(lo, 2)}–${num(hi, 2)} µB${over}`;
 }
 
 /** Rows of the magnetic model and its terms, which a magnetic refinement frees with the nuclear model held. */
@@ -794,6 +795,10 @@ export function singleCrystalReportInput(o: {
   readonly totalReflections: number;
   /** Satellites left out while there is no magnetic model. */
   readonly satellitesLeftOut?: number;
+  /** Merged under a magnetic model: the satellites kept as measured, said with both counts (satellitesKeptText). */
+  readonly satellitesKept?: string;
+  /** Under a magnetic model, the satellites measured: R_int, R_σ, redundancy and the counts are of the nuclear reflections (nuclearOnlyScopeText). */
+  readonly mergeSatellitesBeside?: number;
   /** Under a magnetic model, the batches of satellites alone and what their scale is held at (satelliteBatchScale.ts). */
   readonly satelliteBatches?: readonly { readonly line: string; readonly details: string }[];
   readonly excluded: number;
@@ -819,6 +824,9 @@ export function singleCrystalReportInput(o: {
   /** The Validation view's checks (validationChecks.ts singleCrystalChecks), for the Result paragraph and the caveats. */
   readonly verdict?: ValidationVerdict | null;
 }): ReportInput {
+  // Under a magnetic model: R_int, R_σ, redundancy and the counts are of the nuclear reflections, the satellites beside.
+  const scope = o.mergeSatellitesBeside ? nuclearOnlyScopeText(o.mergeSatellitesBeside) : "";
+  const withScope = (text: string): string => (scope ? `${text} · ${scope}` : text);
   const params = withEsds(o.params, o.result);
   const free = params.filter((p) => !p.fixed && !p.expression).length;
   const ag = o.agreement;
@@ -855,7 +863,7 @@ export function singleCrystalReportInput(o: {
       : { label: "Unique", value: String(distinctReflections(st)), hint: `Laue-equivalent merge · redundancy ${num(st.redundancy, 2)}${byBatch(st)}` },
     // In an acentric group the Friedel mates stay apart: data holding each reflection once (merged, or a listing) have no R_int, whatever the Laue class would make of the Bijvoet pairs.
     (apart ?? st).redundancy > 1 + 1e-9
-      ? { label: "R int", value: pct((apart ?? st).rInt), ...(apart ? { hint: `the Friedel mates apart, as SHELXL reports it · ${pct(st.rInt)} in the Laue class` } : {}) }
+      ? { label: "R int", value: pct((apart ?? st).rInt), ...(apart || scope ? { hint: [apart ? `the Friedel mates apart, as SHELXL reports it · ${pct(st.rInt)} in the Laue class` : "", scope].filter(Boolean).join(" · ") } : {}) }
       : { label: "R int", value: "—", hint: st.batches !== undefined ? nothingTwice(st) : `${o.dataset.origin === "refinement-listing" ? "a refinement's listing" : "merged data"}: one value per reflection${apart ? ", the Friedel mates apart" : ""}` },
     { label: "Free parameters", value: String(free) },
   ];
@@ -865,6 +873,7 @@ export function singleCrystalReportInput(o: {
     { label: "Probe", value: probeLabel(o.dataset.radiation) },
     { label: "Reflections", value: `${o.totalReflections} ${o.dataset.origin === "refinement-listing" ? "listed" : o.dataset.merged && mergedOnlyAbsences(o.dataset.merged, o.dataset.reflections.length) ? `in the file, ${st.batches !== undefined ? "none measured twice in one batch" : `each once (merged by its data reduction${o.dataset.merged.friedelApart ? ", the Friedel opposites apart" : ""})`}${o.dataset.merged.absences ? ` · ${o.dataset.merged.absences} systematic absence${o.dataset.merged.absences === 1 ? "" : "s"} left out, as SHELXL's MERG 2 leaves them` : ""}` : `measured${o.dataset.merged ? ` · merged as SHELXL's MERG 2 (${o.dataset.merged.friedelApart ? "the Friedel opposites apart" : "the Friedel opposites merged"}${o.dataset.merged.absences ? `; ${absencesText(o.dataset.merged)}` : ""})` : ""}`} · ${o.dataset.reflections.length} used${satellites > 0 ? ` · ${satellites} satellite${satellites === 1 ? "" : "s"} left out` : ""}${omittedN > 0 ? ` · ${omittedN} omitted by hand` : ""}${outside > 0 && range ? ` · ${outside} outside ${range}` : ""}${o.excluded > 0 ? ` · ${o.excluded} rejected with ${filterRuleText(o, "|F_o² − F_c²|")}` : o.filterOn ? ` · the filter (${o.cutoffSigma > 0 || o.minExtinction ? filterRuleText(o, "|F_o² − F_c²|") : "no limit set"}) rejected none` : ""}` },
     ...(satellites > 0 ? [{ label: "Satellites", value: satellitesLeftOutText(satellites) }] : []),
+    ...(o.satellitesKept ? [{ label: "Satellites", value: o.satellitesKept }] : []),
     ...(omitted.length > 0 ? [{ label: "Omitted", value: omitted.map((m) => `${m.h} ${m.k} ${m.l}${m.batch !== undefined ? ` (batch ${m.batch})` : ""}${m.reason ? `: ${m.reason}` : ""}`).join("; ") }] : []),
     { label: "Extinction", value: !params.some((p) => p.kind === "extinction" && (!p.fixed || p.value !== 0)) ? (o.dataset.origin === "refinement-listing" ? "none refined: the listing's Fo² have the extinction of the refinement that wrote it divided out (SHELXL's LIST 4)" : "none refined (held at 0)") : EXTINCTION_MODEL_LABELS[o.dataset.extinctionModel ?? "shelx"] },
     ...(o.dataset.radiation.kind === "xray" ? [{ label: "Anomalous scattering", value: dispersionLine(o.dataset.radiation.wavelength) ? `f′ and f″ at ${dispersionLine(o.dataset.radiation.wavelength)!.name} (Cromer & Liberman, 1981)` : `none: no tabulated line at λ ${o.dataset.radiation.wavelength} Å` }] : []),
@@ -873,9 +882,9 @@ export function singleCrystalReportInput(o: {
     ...hydrogenRow(o.structure, params, o.bindings),
     ...disorderRow(o.structure, params, o.bindings),
     ...restraintsRow(o.structure, params, o.bindings),
-    { label: "Merging", value: apart && apart.redundancy <= 1 + 1e-9
+    { label: "Merging", value: withScope(apart && apart.redundancy <= 1 + 1e-9
       ? `${st.observations} reflections, each once with its Friedel mate apart (${o.dataset.origin === "refinement-listing" ? "a refinement's listing" : st.batches !== undefined ? nothingTwice(st) : "merged data"}): no R_int · R_σ ${pct(apart.rSigma)}${st.dMin !== undefined ? ` · d_min ${num(st.dMin, 3)} Å` : ""}`
-      : `${st.observations} observations → ${distinctReflections(st)} unique in the Laue class${byBatch(st)} · redundancy ${num(st.redundancy, 2)} · ${st.redundancy > 1 + 1e-9 ? `R_int ${pct(st.rInt)}` : `R_int n/a (${st.batches !== undefined ? nothingTwice(st) : "merged data"})`} · R_σ ${pct(st.rSigma)}${st.dMin !== undefined ? ` · d_min ${num(st.dMin, 3)} Å` : ""}${apart && apart.redundancy > 1 + 1e-9 ? `; with the Friedel mates apart and the absences left out, as SHELXL merges this group: ${distinctReflections(apart)} unique${byBatch(apart)} · R_int ${pct(apart.rInt)} · R_σ ${pct(apart.rSigma)}` : ""}` },
+      : `${st.observations} observations → ${distinctReflections(st)} unique in the Laue class${byBatch(st)} · redundancy ${num(st.redundancy, 2)} · ${st.redundancy > 1 + 1e-9 ? `R_int ${pct(st.rInt)}` : `R_int n/a (${st.batches !== undefined ? nothingTwice(st) : "merged data"})`} · R_σ ${pct(st.rSigma)}${st.dMin !== undefined ? ` · d_min ${num(st.dMin, 3)} Å` : ""}${apart && apart.redundancy > 1 + 1e-9 ? `; with the Friedel mates apart and the absences left out, as SHELXL merges this group: ${distinctReflections(apart)} unique${byBatch(apart)} · R_int ${pct(apart.rInt)} · R_σ ${pct(apart.rSigma)}` : ""}`) },
     ...(o.dataset.squaredFrom ? [{ label: "Intensities", value: squaredFromText(o.dataset.squaredFrom) }] : []),
     ...(o.dataset.origin === "refinement-listing" ? [{ label: "Source", value: "a refinement's listing (.fcf): Fo² on that refinement's scale, merged, the systematic absences left out, and in SHELXL's LIST 4 its extinction divided out" }] : []),
     { label: "Observed", value: `${ag.observed} of ${ag.total} reflections with F_o² > 2σ(F_o²)` },

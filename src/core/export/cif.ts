@@ -22,10 +22,10 @@
  */
 
 import type { AtomSite, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
-import type { MagneticModel, MagneticMoment } from "@/core/magnetic/types";
+import type { MagneticModel } from "@/core/magnetic/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { adpForOperation, uEquivalent } from "@/core/crystal/adp";
-import { cartesianToCrystalComponents } from "@/core/magnetic/moment";
+import { momentAlongAxes } from "@/core/magnetic/moment";
 import type { Vec3 } from "@/core/math/types";
 import { expandMagneticSupercell, magneticOrbitRepresentatives, momentAnchorPosition, type SupercellAtom } from "@/core/crystal/cellExpansion";
 import { magneticCellGroup, type MagneticCellGroup } from "@/core/magnetic/supercellGroup";
@@ -305,14 +305,10 @@ export function structureToCif(structure: StructureModel, opts: CifExportOptions
   return parts.join("\n\n") + "\n";
 }
 
-/** Crystal-axis moment components (μ_B), converting from Cartesian if needed. */
-function momentCrystalComponents(cell: UnitCell, m: MagneticMoment): Vec3 {
-  return m.frame === "cartesian" ? cartesianToCrystalComponents(cell, m.components) : m.components;
-}
 
 function momentLoop(structure: StructureModel, magnetic: MagneticModel): string {
   const rows = magnetic.moments.map((m) => {
-    const c = momentCrystalComponents(structure.cell, m);
+    const c = momentAlongAxes(structure.cell, m).components;
     return [m.siteLabel, c[0].toFixed(4), c[1].toFixed(4), c[2].toFixed(4)];
   });
   const main = loop(
@@ -332,9 +328,7 @@ function momentLoop(structure: StructureModel, magnetic: MagneticModel): string 
   const sinRows = magnetic.moments
     .filter((m) => m.sinComponents && m.sinComponents.some((c) => Math.abs(c) > 1e-9))
     .map((m) => {
-      const s = m.frame === "cartesian"
-        ? cartesianToCrystalComponents(structure.cell, m.sinComponents!)
-        : m.sinComponents!;
+      const s = momentAlongAxes(structure.cell, m).sinComponents!;
       return `#   ${m.siteLabel}  ${s[0].toFixed(4)}  ${s[1].toFixed(4)}  ${s[2].toFixed(4)}`;
     });
   if (sinRows.length === 0) return main;

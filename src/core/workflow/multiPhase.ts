@@ -13,6 +13,7 @@ import type { ProfilePeak, ProfileOptions } from "@/core/diffraction/profile";
 import type { FitRange, PowderProfile } from "@/core/workflow/powder";
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
+import { withAtomMove } from "@/core/workflow/atomMove";
 import { createPeakBuilder, createTofWidthGuard, modelledFitRange, powderPointWeights, startValues } from "@/core/workflow/powder";
 import { SHARED_CORRECTION_KINDS } from "@/core/diffraction/corrections";
 import { synthesizePattern } from "@/core/diffraction/profile";
@@ -118,7 +119,7 @@ export function buildMultiPhasePowderProblem(
     });
     return withRestraints;
   };
-  return { parameters, observations, weights, dataLength: xValues.length, calculate };
+  return { parameters, observations, weights, dataLength: xValues.length, calculate, ...withAtomMove(phaseBuilders.map((b) => ({ structure: b.phase.structure, bindings: b.phaseBindings })), parameters) };
 }
 
 export interface MultiPhaseCurves {

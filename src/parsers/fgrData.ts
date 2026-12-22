@@ -22,6 +22,7 @@
  */
 
 import type { PdfPattern, PdfPoint, PdfScatteringType } from "@/core/diffraction/types";
+import { isTableRow, readNumberTable, type LeftOutRow } from "@/parsers/numberTable";
 
 /** A parsed PDFgui fit export: refined-fit metadata plus the three curves. */
 export interface FgrFit {
@@ -44,6 +45,8 @@ export interface FgrFit {
   readonly gDiff: number[];
   /** Reconstructed observed curve: gCalc + gDiff. */
   readonly gObs: number[];
+  /** Rows of the table that gave no point: a field empty, missing or not a number. */
+  readonly leftOut: readonly LeftOutRow[];
 }
 
 /** Which curve {@link fgrToPattern} exposes as the pattern's `gObs`. */
@@ -63,48 +66,56 @@ function num(header: string, re: RegExp): number | undefined {
   return Number.isFinite(v) ? v : undefined;
 }
 
-/** Parse a PDFgui .fgr fit export. Tolerant of malformed rows (skipped). */
+/** Parse a PDFgui .fgr fit export. Malformed rows are left out and listed. */
 export function parseFgr(text: string): FgrFit {
   const lines = text.split(/\r?\n/);
   const headerParts: string[] = [];
   let labelLine: string | undefined;
-  const rows: number[][] = [];
+  const dataLines: { line: number; text: string }[] = [];
 
-  for (const raw of lines) {
+  for (const [i, raw] of lines.entries()) {
     const line = raw.trim();
     if (line === "") continue;
     if (/^#\s*l\b/i.test(line)) {
       labelLine = line;
       continue;
     }
-    const startsNumeric = /^[+-]?\.?\d/.test(line.split(/\s+/)[0] ?? "");
-    if (!startsNumeric || line.startsWith("#")) {
+    if (!isTableRow(line)) {
       headerParts.push(line);
+      if (dataLines.length > 0) dataLines.push({ line: i + 1, text: raw });
       continue;
     }
-    const nums = line.split(/\s+/).map(Number);
-    if (nums.length >= 2 && nums.every(Number.isFinite)) rows.push(nums);
+    dataLines.push({ line: i + 1, text: raw });
   }
   const header = headerParts.join("\n");
 
   // Column indices from the #L line when present, else the canonical layout.
   let cR = 0, cG = 1, cDiff = 4;
+  let labels: number | undefined;
   if (labelLine) {
     const toks = labelLine.replace(/^#\s*l\b/i, "").trim().split(/\s+/);
     const r = toks.findIndex((t) => /^r(\(|$)/i.test(t));
     const g = toks.findIndex((t) => /^g\s*\(/i.test(t) || /^g$/i.test(t));
     const d = toks.findIndex((t) => /^gdiff/i.test(t));
-    if (r >= 0 && g >= 0) { cR = r; cG = g; cDiff = d; }
+    if (r >= 0 && g >= 0) { cR = r; cG = g; cDiff = d; labels = toks.length; }
   }
 
   const r: number[] = [];
   const gCalc: number[] = [];
   const gDiff: number[] = [];
   const gObs: number[] = [];
-  for (const row of rows) {
+  const table = readNumberTable(dataLines, labels !== undefined ? { labels } : {});
+  // A Gdiff column the labels declare, or that the table has, is asked of every row.
+  const hasDiff = cDiff >= 0 && (labels !== undefined || cDiff < table.columns);
+  const leftOut: LeftOutRow[] = [];
+  for (const { line, text: said, values: row, fits } of table.rows) {
     const rv = row[cR];
     const gv = row[cG];
-    if (rv === undefined || gv === undefined) continue;
+    // The observed curve needs the residual of every point too.
+    if (!fits || rv === undefined || gv === undefined || (hasDiff && row[cDiff] === undefined)) {
+      leftOut.push({ line, text: said });
+      continue;
+    }
     // Without a Gdiff column the residual is 0 and "observed" degrades to the
     // calculated curve — parseable, but flagged by the zero gDiff.
     const dv = cDiff >= 0 ? row[cDiff] ?? 0 : 0;
@@ -133,7 +144,7 @@ export function parseFgr(text: string): FgrFit {
     ...(dscale !== undefined ? { dscale } : {}),
     ...(fitrmin !== undefined ? { fitrmin } : {}),
     ...(fitrmax !== undefined ? { fitrmax } : {}),
-    r, gCalc, gDiff, gObs,
+    r, gCalc, gDiff, gObs, leftOut,
   };
 }
 

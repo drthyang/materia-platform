@@ -12,7 +12,7 @@
  */
 
 import { distinctReflections } from "@/core/diffraction/merge";
-import { satellitesLeftOutText } from "@/core/diffraction/satellites";
+import { satellitesKeptText, satellitesLeftOutText } from "@/core/diffraction/satellites";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, useCallback } from "react";
 import type { HistoryBinding } from "@/app/historyBinding";
 import type { EngineExportsRef } from "@/app/workbenchEngine";
@@ -41,7 +41,7 @@ import {
   filterWarning, liveStateOf, magneticCifNote, momentFit, momentFitNote, nothingToFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
   twinStepLabel, withAdpModel, withDataset, withExtinctionModel, withFit, withFixed, withHand, withLoadedStructure, withMagneticModel, withMerged, withOmitted,
   withOutlierFilter, withParameter, withParameterTies, withRadiation, withReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting,
-  satelliteBatchScales, workspaceOf, type Probe,
+  measurementForShells, satelliteBatchScales, workspaceOf, type Probe,
 } from "@/app/singleCrystalPage";
 import { KSearchPanel } from "@/components/KSearchPanel";
 import type { MagneticFit } from "@/app/magneticStep";
@@ -167,6 +167,10 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
 
   // Anisotropic sites whose refined U is not positive-definite (validation).
   const nonPositiveDefinite = useMemo(() => nonPositiveDefiniteSites(refinedStructure), [refinedStructure]);
+  // Merged: the measurement as loaded, which each shell's R_int reads (measurementForShells).
+  const shellMeasurement = useMemo(() => measurementForShells(view.measurement), [view.measurement]);
+  // Merged under a magnetic model, the satellites kept as measured: said, with both counts.
+  const satellitesKept = satellitesKeptText(view.fittedSet.merged, view.fittedSet.reflections.length);
   // Under a magnetic model, a batch of satellites alone: its scale, held at the first nuclear batch's, and why (satelliteBatchScale.ts).
   const satelliteBatchWarnings = satelliteBatchScales(model).map((b) => ({ text: b.line, details: b.details }));
   const outliers = useMemo(
@@ -805,6 +809,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
           {qualityView === "refinement" && batchesCounted && <div style={{ fontSize: fz.small, color: color.secondary }}>{batchesCounted}</div>}
 
           {satellitesLeftOut > 0 && <div style={{ fontSize: fz.small, color: color.noteInk }}>{satellitesLeftOutText(satellitesLeftOut)}</div>}
+          {satellitesKept && <div style={{ fontSize: fz.small, color: color.noteInk }}>{satellitesKept}</div>}
 
           {/* Outlier (σ) reflection filter: here in the working view; in the
               validation view it sits in the Outliers panel, where it acts. */}
@@ -821,6 +826,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
               parameters={params}
               nonPositiveDefinite={nonPositiveDefinite}
               xray={probe === "xray"}
+              magnetic={model.magnetic !== null}
+              {...(model.merged ? { measurement: shellMeasurement } : {})}
               selected={selected}
               onSelect={setSelected}
               outlierFilter={outlierFilter}

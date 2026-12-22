@@ -36,7 +36,8 @@ import { snapNote, tiedNote } from "@/app/snapNote";
 import { snapProjectStructures } from "@/app/snapOnOpen";
 import { looksLikeShelxIns, parseShelxIns, shelxNotes } from "@/parsers/shelxIns";
 import { SpaceGroupSettingError, type SpaceGroupSettingInfo } from "@/core/crystal/spaceGroups";
-import { parsePowderData } from "@/parsers/powderData";
+import { readPowderData } from "@/parsers/powderData";
+import { leftOutNote, leftOutText, type LeftOutRow } from "@/parsers/numberTable";
 import { TOF_ABSCISSAE, tofAbscissaeOf, type TofAbscissae } from "@/parsers/tofBins";
 import { parseIllD1b, looksLikeIllD1b } from "@/parsers/illPowder";
 import { parseFullProfInstrm6, looksLikeInstrm6 } from "@/parsers/fullprofInstrm6";
@@ -44,7 +45,7 @@ import { parseGsasCsvPattern } from "@/parsers/gsasPattern";
 import { isGsasHistogram, parseGsasHistogramPattern } from "@/parsers/gsasHistogram";
 import { detectDataFormat, type DetectedFormat } from "@/parsers/detectFormat";
 import type { PowderXUnit } from "@/core/diffraction/types";
-import { parsePdfData } from "@/parsers/pdfData";
+import { readPdfData } from "@/parsers/pdfData";
 import { looksLikeFgr, parseFgr, fgrToPattern } from "@/parsers/fgrData";
 import { currentDataBank, dataBankRef, dataBanksOf, defaultDataBank } from "@/app/bankChoice";
 import { defaultInstrumentById, defaultStepLabel, defaultUncovered } from "@/app/defaultInstruments";
@@ -995,10 +996,15 @@ export function App(): JSX.Element {
    * change to the page is, so that a refused file leaves the page as it was.
    */
   function dataAccepted(): void {
-    setNotice((n) => (n?.startsWith(DATA_NOT_LOADED) || n?.startsWith(MAGNETIC_DATA_NOT_LOADED) || n?.startsWith(READ_NOTE) ? null : n));
+    setNotice((n) => (n?.startsWith(DATA_NOT_LOADED) || n?.startsWith(MAGNETIC_DATA_NOT_LOADED) || n?.startsWith(ROWS_LEFT_OUT) || n?.startsWith(READ_NOTE) ? null : n));
     setRadiationNotice(null);
     // Any data load is the user's own content — no longer the pristine demo.
     setDemoActive(false);
+  }
+
+  /** The rows of a data file that gave no point or reflection, said in the notice bar once the file is on the page. */
+  function sayLeftOut(name: string, rows: readonly LeftOutRow[]): void {
+    if (rows.length > 0) setNotice(`${ROWS_LEFT_OUT}${name}”: ${leftOutText(rows)}.`);
   }
 
   /** Powder data has been read: the page leaves the single-crystal or PDF mode. */
@@ -1031,11 +1037,14 @@ export function App(): JSX.Element {
         if (fmt.dataType === "pdf") {
           // PDFgui .fgr fit exports carry the CALCULATED curve in the G(r)
           // column — rebuild the observed one instead of mis-reading it.
-          const parsed = looksLikeFgr(text, file.name)
-            ? fgrToPattern(parseFgr(text), { id: `${structure.id}-pdf`, filename: file.name })
-            : parsePdfData(text, { id: `${structure.id}-pdf`, filename: file.name, ...(pdfRadiation ? { scatteringType: pdfRadiation } : {}) });
-          if (parsed.points.length < 3) throw new Error("fewer than 3 usable G(r) rows");
+          const fgr = looksLikeFgr(text, file.name) ? parseFgr(text) : null;
+          const read = fgr
+            ? { pattern: fgrToPattern(fgr, { id: `${structure.id}-pdf`, filename: file.name }), leftOut: fgr.leftOut }
+            : readPdfData(text, { id: `${structure.id}-pdf`, filename: file.name, ...(pdfRadiation ? { scatteringType: pdfRadiation } : {}) });
+          const parsed = read.pattern;
+          if (parsed.points.length < 3) throw new Error(`fewer than 3 usable G(r) rows${leftOutNote(read.leftOut)}`);
           dataAccepted();
+          sayLeftOut(file.name, read.leftOut);
           setScNuclearDataset(null);
           setPdfDataset(parsed);
           if (parsed.radiationAssumed) {
@@ -1071,6 +1080,7 @@ export function App(): JSX.Element {
           const loaded = loadReflectionDataset(text, structure, `${structure.id}-hkl`, file.name, structureFile ? { wavelength: structureFile.wavelength, ...(structureFile.hklf !== undefined ? { hklf: structureFile.hklf } : {}) } : {});
           if (loaded.kept < 1) throw new Error("no usable reflections in the file");
           dataAccepted();
+          sayLeftOut(file.name, loaded.leftOut ?? []);
           setPdfDataset(null);
           setScNuclearDataset(loaded.dataset);
           const read = readNote(loaded, file.name);
@@ -1084,8 +1094,9 @@ export function App(): JSX.Element {
           );
           return;
         }
-        applyPowder(text, file.name, fmt, tag);
+        const leftOut = applyPowder(text, file.name, fmt, tag);
         powderAccepted();
+        sayLeftOut(file.name, leftOut);
         setDetection(fmt);
       } catch (e) {
         sayNotLoaded(DATA_NOT_LOADED, e);
@@ -1103,6 +1114,7 @@ export function App(): JSX.Element {
         const loaded = loadReflectionDataset(text, structure, `${structure.id}-mag-hkl`, file.name, { role: "magnetic", ...(structureFile?.hklf !== undefined ? { hklf: structureFile.hklf } : {}) });
         if (loaded.kept < 1) throw new Error("no usable reflections in the magnetic file");
         dataAccepted();
+        sayLeftOut(file.name, loaded.leftOut ?? []);
         setScMagneticDataset(loaded.dataset);
         const read = readNote(loaded, file.name);
         if (read) setNotice(read);
@@ -1176,8 +1188,16 @@ export function App(): JSX.Element {
       override: { xUnit },
     });
     // The file is read again as it was read: a project saved before GSAS-II's reading of TOF abscissae keeps its own.
-    applyPowder(raw.text, raw.name, fmt, `[${fmt.source}/${fmt.confidence}]`, raw.bank, null, tofAbscissaeOf(raw));
+    // A saved project can hold a file that is refused now (parsers/numberTable.ts): the page stays as it is, and says why.
+    let leftOut: readonly LeftOutRow[];
+    try {
+      leftOut = applyPowder(raw.text, raw.name, fmt, `[${fmt.source}/${fmt.confidence}]`, raw.bank, null, tofAbscissaeOf(raw));
+    } catch (e) {
+      sayNotLoaded(DATA_NOT_LOADED, e);
+      return;
+    }
     powderAccepted();
+    sayLeftOut(raw.name, leftOut);
     setDetection(fmt);
   }
 
@@ -1245,9 +1265,10 @@ export function App(): JSX.Element {
    * in another unit leaves the instrument as it is. Another bank of the file
    * on the page, by either way, keeps every refinement value and state but
    * the scale and background, which are the bank's own (app/bankKeep.ts:
-   * "Data bank N → M, bank M's own scale and background").
+   * "Data bank N → M, bank M's own scale and background"). Gives back the
+   * rows of the file that gave no point, for the caller to say (sayLeftOut).
    */
-  function applyPowder(text: string, filename: string, fmt: DetectedFormat, tag: string, askedBank?: number, follow: "chooser" | "load" | null = "load", tofAbscissae: TofAbscissae = TOF_ABSCISSAE): void {
+  function applyPowder(text: string, filename: string, fmt: DetectedFormat, tag: string, askedBank?: number, follow: "chooser" | "load" | null = "load", tofAbscissae: TofAbscissae = TOF_ABSCISSAE): readonly LeftOutRow[] {
     const id = `${structure.id}-powder`;
     const isGsasCsv = /(^|,)\s*"?obs"?\s*,/i.test(text) && /calc/i.test(text);
     const isGsasHist = isGsasHistogram(text);
@@ -1271,12 +1292,14 @@ export function App(): JSX.Element {
     const file: LoadedFile = { name: filename, text, ...bankOpt, tofAbscissae };
     if (fmt.xUnit === "tof") {
       const overlay = isGsasCsv ? parseGsasCsvPattern(text, id, filename) : null;
+      const table = overlay || isGsasHist ? null : readPowderData(text, { id, name: filename, xUnit: "tof", radiation: { kind: "neutron-tof" }, tofAbscissae });
       const parsed = overlay
         ? overlay.pattern
-        : isGsasHist
-          ? parseGsasHistogramPattern(text, id, filename, { radiation: { kind: "neutron-tof" }, ...bankOpt, tofAbscissae })
-          : parsePowderData(text, { id, name: filename, xUnit: "tof", radiation: { kind: "neutron-tof" }, tofAbscissae });
-      if (parsed.points.length < 3) throw new Error("fewer than 3 usable data rows");
+        : table
+          ? table.pattern
+          : parseGsasHistogramPattern(text, id, filename, { radiation: { kind: "neutron-tof" }, ...bankOpt, tofAbscissae });
+      const leftOut = (overlay ?? table)?.leftOut ?? [];
+      if (parsed.points.length < 3) throw new Error(`fewer than 3 usable data rows${leftOutNote(leftOut)}`);
       // A GSAS-II CSV carries its own calc/background (shown as a reference
       // overlay), and without a TOF calibration (difC) peaks cannot be placed:
       // both stay view-only. A plain TOF pattern with a loaded TOF instrument is
@@ -1288,19 +1311,19 @@ export function App(): JSX.Element {
             ? `Loaded powder “${filename}” · ${parsed.points.length} pts · TOF ${tag} with GSAS-II calc overlay (reference). ${fmt.note}`
             : `Loaded powder “${filename}” · ${parsed.points.length} pts · TOF ${tag}. Load a TOF instrument (.instprm with difC) to refine. ${fmt.note}`,
         );
-        return;
+        return leftOut;
       }
       if (kept) {
         setMessage(`Loaded powder “${filename}”, bank ${kept.to} · ${parsed.points.length} pts · TOF ${tag}. ${note ?? ""} ${fmt.note}`);
-        return;
+        return leftOut;
       }
       setMessage(`Loaded powder “${filename}” · ${parsed.points.length} pts · TOF ${tag}. ${next.session.powderParams.length} parameters, back-to-back-exponential profile${carriedNote(structureCarried(next.session))} — click “Refine”. ${fmt.note}`);
-      return;
+      return leftOut;
     }
-    const parsed = isGsasHist
-      ? parseGsasHistogramPattern(text, id, filename, { radiation: fmt.radiation, ...bankOpt, tofAbscissae })
-      : parsePowderData(text, { id, name: filename, xUnit: fmt.xUnit, radiation: fmt.radiation, ...(fmt.radiation.kind !== "neutron-tof" ? { wavelength: fmt.radiation.wavelength } : {}) });
-    if (parsed.points.length < 3) throw new Error("fewer than 3 usable data rows");
+    const table = isGsasHist ? null : readPowderData(text, { id, name: filename, xUnit: fmt.xUnit, radiation: fmt.radiation, ...(fmt.radiation.kind !== "neutron-tof" ? { wavelength: fmt.radiation.wavelength } : {}) });
+    const parsed = table ? table.pattern : parseGsasHistogramPattern(text, id, filename, { radiation: fmt.radiation, ...bankOpt, tofAbscissae });
+    const leftOut = table?.leftOut ?? [];
+    if (parsed.points.length < 3) throw new Error(`fewer than 3 usable data rows${leftOutNote(leftOut)}`);
     // Constant-wavelength data: a still-selected TOF instrument (e.g. the
     // bundled demo's) doesn't apply, so the page goes back to the default
     // instrument (withPattern): loading a different dataset type switches the
@@ -1308,9 +1331,10 @@ export function App(): JSX.Element {
     const { page: next, kept, note } = land(withPattern(page, parsed, file));
     if (kept) {
       setMessage(`Loaded powder “${filename}”, bank ${kept.to} · ${parsed.points.length} pts · unit=${fmt.xUnit} ${tag}. ${note ?? ""} ${fmt.note}`);
-      return;
+      return leftOut;
     }
     setMessage(`Loaded powder “${filename}” · ${parsed.points.length} pts · unit=${fmt.xUnit} ${tag}. ${next.session.powderParams.length} symmetry-allowed parameters${carriedNote(structureCarried(next.session))}. Scale auto-estimated — click “Refine”. ${fmt.note}`);
+    return leftOut;
   }
 
   /**
@@ -1641,6 +1665,8 @@ const footerLink: React.CSSProperties = { color: theme.secondary, textDecoration
 /** How the notice of a data file that was refused starts; the next data load clears it. */
 const DATA_NOT_LOADED = "Data load failed";
 const MAGNETIC_DATA_NOT_LOADED = "Magnetic data load failed";
+/** How the notice of the rows a data file lost starts; the next data load clears it. */
+const ROWS_LEFT_OUT = "Not every row was read of “";
 /** How the notice of an instrument file that was refused starts; the next one that loads clears it. */
 const INSTRUMENT_NOT_LOADED = "Instrument file not loaded —";
 

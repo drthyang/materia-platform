@@ -217,7 +217,7 @@ function StructureScene({
   structure: StructureModel;
   /** Magnetic moment entries to overlay as arrows (one per site — or per split
    *  orbit when the magnetic group splits a site's crystallographic orbit).
-   *  Build with `momentEntriesFrom(magneticModel)`. */
+   *  Build with `momentEntriesFrom(magneticModel, cell)`: along the crystal axes, whichever frame the model gives. */
   moments?: readonly MomentEntry[];
   /** Propagation vector k — enables the magnetic-supercell view (moments modulated by cos 2π k·n). */
   propagation?: Vec3;
