@@ -95,6 +95,18 @@ non-count data: it did not):
   get limits alone): by design, so their `build_gpx.py` is not byte-identical to `main`'s; the
   examples' data files are byte-identical to round 1's.
 
+## After round 2 (2026-12-22)
+
+Codex: blocker; Claude: none. Reproduced first: the round's tests (`exportSpans.test.ts`, "pull
+request 294, after round 2", and round 1's item 5) fail at `825bf883`, four of them.
+
+| Item | Before (825bf883) | Now |
+|---|---|---|
+| 1 | the `.pcr`'s region edges, Thmin and Thmax at 4 decimals: on a 4·10⁻⁵, 2·10⁻⁶ or 2·10⁻⁹ grid an edge lands on or past a point | written in full (the shortest text that reads back as the same double); FullProf's rule on the serialized `.pcr` and `.dat` takes exactly the window's seven points on each grid |
+| 2 | "each halfway between a fitted point and the one beyond it" (README, build_gpx.py, CHANGELOG) | the docstring's: the low limit halfway between the first fitted point and the written point before it (half a step below it where there is none), the high limit halfway between the last fitted point and the written point before it, which GSAS-II's rule takes in |
+| 3 | a window with no fitted point (13.01–13.04 on a 0.05° grid) fell back to the whole span | refused: "no point the fit keeps lies in the fit window 13.01–13.04: there is nothing to fit, so the bundle is not written (set the window over the data, or reset it)" |
+| 4 | the `.pcr`'s regions unordered, a gap inside a tail written again (POWGEN's [131529, 131634] inside [113629.9, 136524.9]) | in order, a gap inside a tail dropped (`pcrRegions`) |
+
 ## What changes for users
 
 - **FullProf** no longer fits a mask, padding or the zeros MATERIA leaves out, and weighs a

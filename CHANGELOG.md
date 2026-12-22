@@ -453,10 +453,12 @@ release fixes bugs.
   files now hold the rows from the first kept point to the last, a point left out between kept
   ones at no weight, each with the fit's σ. `build_gpx.py` sets GSAS-II's values and weights to
   the file's, its fit limits for every powder pattern (a window or none; at full precision,
-  halfway between a fitted point and the one beyond it), each stretch left out between kept
+  each halfway between an end fitted point and the written point before it, or half a step
+  below the first where there is none), each stretch left out between kept
   points as an excluded region, and its background nodes over the points so taken: GSAS-II
   then fits and counts the points MATERIA fits. FullProf's `.pcr` excludes the window's tails
-  and each stretch left out, every edge halfway between two points
+  and each stretch left out (in order, none inside a tail), every edge halfway between two
+  points and written in full; a window that holds no fitted point is refused
   ([report](docs/reports/2026-12-22-export-fitted-points.md)).
 - **The twin test compares every pair of a three-, four- or six-fold law.** It took a
   pair (h, R·h) only where R·h sorted after h, which drops half the pairs of a law whose

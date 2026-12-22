@@ -121,7 +121,8 @@ describe("pull request 294, review round 1", () => {
     const at = ex.findIndex((l) => l.startsWith("! Excluded regions"));
     const regions = ex.slice(at + 1, at + 4).map((l) => l.trim().split(/\s+/).map(Number));
     // Each tail's edge halfway between the last point left out and the first kept (fix round 2, item 4): 11.5 and 26.5, not 12 and 26.
-    expect(regions).toEqual([[9, 11.5], [26.5, 31], [13.5, 18.5]]);
+    // In order since the small round after round 2.
+    expect(regions).toEqual([[9, 11.5], [13.5, 18.5], [26.5, 31]]);
     // FullProf's file: the rows from 10 to 30, the mask's at no weight.
     const dat = file(fullprofBundle(structure, pattern, { fitRange: { min: 12, max: 26 } }), ".dat");
     expect(dat).toContain("# Points: 21");
@@ -197,5 +198,45 @@ describe("pull request 294, fix round 2", () => {
     for (const [a, b] of regions) for (const v of [a!, b!]) if (v > 10 && v < 30) expect(halfway(v), `${a}–${b}`).toBe(true);
     const py = script(gsas2Bundle(structure, pattern, { fitRange: { min: 12, max: 26 } }));
     for (const v of [...limitsOf(py)!, ...excludedOf(py).flat()]) expect(halfway(v), String(v)).toBe(true);
+  });
+});
+
+/** FullProf's rule on the serialized .pcr: the points within [Thmin, Thmax] and outside every excluded region (inclusive edges), from the .dat's own abscissae. */
+function fpFitted(entries: { name: string; data: string | Uint8Array }[]): number[] {
+  const pcr = file(entries, ".pcr").split("\n");
+  const th = pcr[pcr.findIndex((l) => l.startsWith("!NCY")) + 1]!.trim().split(/\s+/);
+  const [tmin, tmax] = [Number(th[6]), Number(th[8])];
+  const at = pcr.findIndex((l) => l.startsWith("! Excluded regions"));
+  const regions: [number, number][] = [];
+  if (at >= 0) for (let i = at + 1; i < pcr.length && /^\s+[-\d.e+]+\s+[-\d.e+]+\s*$/.test(pcr[i]!); i++) regions.push(pcr[i]!.trim().split(/\s+/).map(Number) as [number, number]);
+  const dat = file(entries, ".dat").split("\n").filter((l) => /^\s*[-\d]/.test(l)).map((l) => l.trim().split(/\s+/).map(Number));
+  return dat.filter((r) => r.length >= 3 && r[0]! >= tmin && r[0]! <= tmax && r[2] !== NO_WEIGHT_ESD && !regions.some(([a, b]) => r[0]! >= a && r[0]! <= b)).map((r) => r[0]!);
+}
+
+describe("pull request 294, after round 2", () => {
+  it("1: the .pcr's edges and limits in full: on fine grids FullProf fits exactly the window's points (steps 4e-5, 2e-6, 2e-9)", () => {
+    for (const step of [4e-5, 2e-6, 2e-9]) {
+      const x = Array.from({ length: 11 }, (_, i) => 10 + step * i);
+      const fine: PowderPattern = { ...masked, points: x.map((v) => ({ x: v, yObs: 100 })) };
+      const e = fullprofBundle(structure, fine, { fitRange: { min: x[2]!, max: x[8]! } });
+      expect(fpFitted(e), String(step)).toEqual(x.slice(2, 9));
+    }
+  });
+
+  it("3: a window that holds no fitted point is refused, with the reason", () => {
+    const grid: PowderPattern = { ...masked, points: Array.from({ length: 300 }, (_, i) => ({ x: 10 + 0.05 * i, yObs: 100 })) };
+    for (const make of [fullprofBundle, gsas2Bundle]) {
+      expect(() => make(structure, grid, { fitRange: { min: 13.01, max: 13.04 } })).toThrow("no point the fit keeps lies in the fit window 13.01–13.04: there is nothing to fit, so the bundle is not written");
+    }
+  });
+
+  it("4: the .pcr's regions in order, a gap inside a tail dropped", () => {
+    const pattern: PowderPattern = { ...masked, points: [...masked.points.map((p) => p.yObs), ...Array(10).fill(100)].map((v, i) => ({ x: 10 + i, yObs: v })) };
+    const pcr = file(fullprofBundle(structure, pattern, { fitRange: { min: 20, max: 26 } }), ".pcr").split("\n");
+    const at = pcr.findIndex((l) => l.startsWith("! Excluded regions"));
+    const regions: number[][] = [];
+    for (let i = at + 1; i < pcr.length && /^\s+[-\d.e+]+\s+[-\d.e+]+\s*$/.test(pcr[i]!); i++) regions.push(pcr[i]!.trim().split(/\s+/).map(Number));
+    // The mask 14…18 lies inside the low tail: no region of its own.
+    expect(regions).toEqual([[9, 19.5], [26.5, 41]]);
   });
 });
