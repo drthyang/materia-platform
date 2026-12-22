@@ -44,6 +44,8 @@ export type { InstrumentBank, InstrumentFile, InstrumentFileExtras, UnreadInstru
  *    of the real ~6–10 m°, collapsing the scale so the calc never matched).
  */
 const FP_UVW_DEG2_TO_CENTIDEG2 = 1e4;
+/** FullProf's Lorentzian X, Y, Z (degrees) in the page's centidegrees. */
+const FP_XYZ_DEG_TO_CENTIDEG = 100;
 // GSAS_SIG2_TO_FWHM2 (σ² → FWHM², ≈ 5.545) is with the GSAS readers, core/diffraction/gsasPrm.ts.
 
 /** The blank-separated values of a FullProf line, up to a comment on it (`!` or `#`). */
@@ -355,8 +357,9 @@ function parseFullProfTofBanks(text: string): InstrumentFile {
 
 /**
  * Parse a constant-wavelength FullProf `.irf` (WAVE + a bare U V W X Y Z line,
- * e.g. D1B/D20) into a CW instrument with Caglioti U,V,W. TOF files go through
- * parseFullProfTofBanks.
+ * e.g. D1B/D20) into a CW instrument with Caglioti U,V,W and the Lorentzian
+ * X, Y (FullProf's Y and X: task 045), a Z other than 0 on the extras, read
+ * and not used. TOF files go through parseFullProfTofBanks.
  */
 function parseFullProfIrf(text: string): Pick<InstrumentBank, "parameters" | "extras"> {
   const lines = text.split(/\r\n|\r|\n/);
@@ -384,7 +387,13 @@ function parseFullProfIrf(text: string): Pick<InstrumentBank, "parameters" | "ex
   const zero = zer ? need(irfValue("ZER", "", zer[0])) : undefined;
   const line = irfWidthLine(lines);
   if (line && "fault" in line) notRead.profile.push(line.fault);
-  const uvw = line && "row" in line ? irfUvw(line.row, notRead) : undefined;
+  // The line's six values are one profile: one that cannot be read costs all six (U, V, W and the Lorentzian X, Y, Z).
+  const read = line && "row" in line ? { uvw: irfUvw(line.row, notRead), xyz: irfXyz(line.row, notRead) } : undefined;
+  const uvw = read?.uvw && read.xyz ? read.uvw : undefined;
+  // The same line's Lorentzian (the owner's decision, 2026-12-22, task 045): FullProf's X is the strain term (tanθ), GSAS-II's Y;
+  // its Y the size term (1/cosθ), GSAS-II's X; its Z a constant, which the page does not use (the "Not used" line).
+  const xyz = uvw ? read!.xyz : undefined;
+  const extras = notRead.extras();
   return {
     parameters: {
       kind: "constantWavelength",
@@ -397,9 +406,29 @@ function parseFullProfIrf(text: string): Pick<InstrumentBank, "parameters" | "ex
         v: uvw[1]!,
         w: uvw[2]!,
       } : {}),
+      ...(xyz?.x !== undefined ? { x: xyz.x } : {}),
+      ...(xyz?.y !== undefined ? { y: xyz.y } : {}),
     },
-    extras: notRead.extras(),
+    extras: { ...extras, ...(xyz?.z !== undefined && xyz.z !== 0 ? { lorentzZ: xyz.z } : {}) },
   };
+}
+
+/**
+ * The Lorentzian of the U V W line (its 4th to 6th values, degrees, absent
+ * when the line ends earlier), as the page names them: x = FullProf's Y (size,
+ * 1/cosθ), y = its X (strain, tanθ), z = its Z, each in centidegrees.
+ */
+function irfXyz(row: readonly string[], notRead: NotRead): { readonly x?: number; readonly y?: number; readonly z?: number } | undefined {
+  let failed = false;
+  const one = (i: number, name: string): number | undefined => {
+    if (row[i] === undefined) return undefined;
+    const v = notRead.take(prmScaled(prmValue(name, "", row[i]!), name, row[i]!, FP_XYZ_DEG_TO_CENTIDEG), "profile");
+    if (v === undefined) failed = true;
+    return v;
+  };
+  const [fx, fy, fz] = [one(3, "X"), one(4, "Y"), one(5, "Z")];
+  if (failed) return undefined;
+  return { ...(fy !== undefined ? { x: fy } : {}), ...(fx !== undefined ? { y: fx } : {}), ...(fz !== undefined ? { z: fz } : {}) };
 }
 
 /** U, V and W of their line (centidegrees²), which has no keyword: each is named by its own letter. */

@@ -445,6 +445,12 @@ release fixes bugs.
 
 ### Fixed
 
+- **A constant-wavelength FullProf `.irf`'s Lorentzian is read.** The reader took U, V and W
+  of the file's `U V W X Y Z` line and skipped the rest, so the page started from a Lorentzian
+  X = 1 of its own. FullProf's X (strain, × tanθ) and Y (size, × 1/cosθ) are now the page's Y
+  and X, × 100 (degrees to centidegrees); a Z other than 0 is named "Not used"
+  ([report](docs/reports/2026-12-22-irf-cw-lorentzian.md)).
+
 - **The magnetic file's k against the panel's.** A k typed in the magnetic panel that is
   not the one the magnetic file gives now refuses the supercell fit and the combined
   `_ALL_magcell.int`, saying both; they used the panel's, under a warning. An untyped

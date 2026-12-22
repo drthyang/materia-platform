@@ -281,7 +281,7 @@ describe("FullProf .irf, constant wavelength", () => {
     ["Resolution of a made-up diffractometer", `JOBT ${o.jobt ?? "XRAY"}`, `WAVE ${o.wave ?? "1.5 1.6 0.5"}`, ...(o.zer !== undefined ? [`ZER ${o.zer}`] : []), "!  U V W X Y Z", ` ${o.row ?? "0.004 -0.002 0.003 0 0 0"}`].join("\n") + "\n";
 
   it("as written: λ₁, λ₂, their ratio, and U, V, W in degrees² × 10⁴", () => {
-    expect(only(irf({ zer: "0.25" })).parameters).toEqual({ kind: "constantWavelength", radiationKind: "xray", wavelength: 1.5, zero: 0.25, kAlpha2: { wavelength: 1.6, ratio: 0.5 }, u: 0.004 * 1e4, v: -0.002 * 1e4, w: 0.003 * 1e4 });
+    expect(only(irf({ zer: "0.25" })).parameters).toEqual({ kind: "constantWavelength", radiationKind: "xray", wavelength: 1.5, zero: 0.25, kAlpha2: { wavelength: 1.6, ratio: 0.5 }, u: 0.004 * 1e4, v: -0.002 * 1e4, w: 0.003 * 1e4, x: 0, y: 0 });
   });
 
   it("WAVE and ZER: refused, never shifted (`1D0 1.6 0.5` was λ = 1.6)", () => {
@@ -299,7 +299,8 @@ describe("FullProf .irf, constant wavelength", () => {
     expect(n.extras.gsasNotRead).toEqual(['WAVE second wavelength "x" is not a number']);
   });
 
-  const GOOD = { kind: "constantWavelength", radiationKind: "xray", wavelength: 1.5, kAlpha2: { wavelength: 1.6, ratio: 0.5 }, u: 0.004 * 1e4, v: -0.002 * 1e4, w: 0.003 * 1e4 };
+  // X, Y (the row's 0 0) read since task 045: a Gaussian line.
+  const GOOD = { kind: "constantWavelength", radiationKind: "xray", wavelength: 1.5, kAlpha2: { wavelength: 1.6, ratio: 0.5 }, u: 0.004 * 1e4, v: -0.002 * 1e4, w: 0.003 * 1e4, x: 0, y: 0 };
   const CALIBRATION = { kind: "constantWavelength", radiationKind: "xray", wavelength: 1.5, kAlpha2: { wavelength: 1.6, ratio: 0.5 } };
   const ROW = "0.004 -0.002 0.003 0 0 0";
   const COLUMNS = "!  U V W X Y Z\n";
@@ -319,9 +320,11 @@ describe("FullProf .irf, constant wavelength", () => {
       ["remarks above WAVE", irf().replace("JOBT", "14 07 2025 my instrument\n3 T2 2 1.5 1.2\nJOBT")],
       ["three values, not six", bare("0.004 -0.002 0.003")],
     ];
+    // A row of three values has no Lorentzian to read.
+    const { x: _x, y: _y, ...threeOnly } = GOOD;
     for (const [what, text] of files) {
       const bank = only(text);
-      expect(bank.parameters, what).toEqual(GOOD);
+      expect(bank.parameters, what).toEqual(what === "three values, not six" ? threeOnly : GOOD);
       expect(bank.extras, what).toEqual({});
     }
   });
@@ -519,10 +522,12 @@ const FORMATS: readonly Format[] = [
   },
   {
     name: "a CW .irf", base: { kind: "constantWavelength", radiationKind: "xray" }, extras: {},
-    file: "made up\nJOBT XRAY\nWAVE 1.25 1.26 0.45\nZER 0.02\n!  U V W X Y Z\n 0.0031 -0.0015 0.0042 0 0 0\n",
+    file: "made up\nJOBT XRAY\nWAVE 1.25 1.26 0.45\nZER 0.02\n!  U V W X Y Z\n 0.0031 -0.0015 0.0042 0.011 0.013 0.017\n",
     fields: [
       { text: "1.25", costs: "bank", gives: { wavelength: 1.25 } }, { text: "1.26", costs: "bank", gives: { kAlpha2: { wavelength: 1.26, ratio: 0.45 } } }, { text: "0.45", costs: "bank" }, { text: "0.02", costs: "bank", gives: { zero: 0.02 } },
       { text: "0.0031", costs: "profile", gives: { u: 0.0031 * 1e4 } }, { text: "-0.0015", costs: "profile", gives: { v: -0.0015 * 1e4 } }, { text: "0.0042", costs: "profile", gives: { w: 0.0042 * 1e4 } },
+      // FullProf's Lorentzian, in centidegrees: its X (strain, tanθ) is the page's y, its Y (size, 1/cosθ) its x; its Z is not used (task 045).
+      { text: "0.011", costs: "profile", gives: { y: 0.011 * 100 } }, { text: "0.013", costs: "profile", gives: { x: 0.013 * 100 } }, { text: "0.017", costs: "profile", extra: { lorentzZ: 0.017 * 100 } },
     ],
   },
   {
