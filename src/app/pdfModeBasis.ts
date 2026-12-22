@@ -36,11 +36,13 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { PdfWorkspace, Workspace } from "@/core/project/types";
 import { ProjectFileError } from "@/core/project/validate";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
+import { momentBindingKey, type MagneticModel } from "@/core/magnetic/types";
+import { modelAlongAxes } from "@/core/magnetic/moment";
 import { buildSymmetryModes, positionShiftValuesFor } from "@/core/crystal/distortionModes";
 import { buildPdfSpec } from "@/core/workflow/pdf";
 import { applyParameters } from "@/core/workflow/apply";
 import { orthogonalizationMatrix } from "@/core/crystal/unitCell";
-import { tieReferences } from "@/core/refinement/constraints";
+import { resolveTies, withoutEsd, tieReferences } from "@/core/refinement/constraints";
 
 export type ModeBasisReopen =
   | { readonly kind: "unchanged" }
@@ -196,6 +198,44 @@ function atomicReopen(structure: StructureModel, ws: PdfWorkspace, saved: readon
  * ProjectFileError, with the plain reason, when it is refused.
  */
 export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace): { readonly workspace: Workspace; readonly note: string | null } {
+  const opened = reopenedByPage(structures, ws);
+  // A moment in Cartesian components that the magnetic modes drive (a project written by hand or by an MCP client): read along the
+  // crystal axes now, which changes its calculated intensities. The model is taken along the axes (so a save by this version stores it
+  // so, and says this no more), its saved fit is not shown and its esds go, the values stay. Said in one line, the page only.
+  const cartesian = cartesianModeMomentText(opened.workspace);
+  if (!cartesian) return opened;
+  const workspace = alongAxesWithoutFit(structures, opened.workspace);
+  return { workspace, note: opened.note ? `${opened.note} ${cartesian}` : cartesian };
+}
+
+/** The workspace with its magnetic models along the crystal axes of the cell at its values, and without its saved fit or esds. */
+function alongAxesWithoutFit(structures: readonly StructureModel[], ws: Workspace): Workspace {
+  const { lastResult: _r, ...refinement } = ws.refinement;
+  const values = Object.fromEntries(refinement.parameters.map((p) => [p.id, p.value]));
+  const cell = applyParameters(structures[0]!, refinement.bindings, resolveTies(refinement.parameters, values)).model.cell;
+  const cleared = { ...refinement, parameters: refinement.parameters.map(withoutEsd) };
+  const moved = {
+    ...ws,
+    refinement: cleared,
+    ...("magnetic" in ws && ws.magnetic ? { magnetic: modelAlongAxes(ws.magnetic, cell) } : {}),
+    ...("spinModel" in ws && ws.spinModel ? { spinModel: { ...ws.spinModel, magnetic: modelAlongAxes(ws.spinModel.magnetic, cell) } } : {}),
+  };
+  return moved as Workspace;
+}
+
+/** The one line for a project whose magnetic model has a moment in Cartesian components that its mode rows drive; null otherwise. */
+export function cartesianModeMomentText(ws: Workspace): string | null {
+  const pairs: { readonly magnetic: MagneticModel; readonly bindings: readonly ParameterBinding[] }[] = [];
+  if ("magnetic" in ws && ws.magnetic) pairs.push({ magnetic: ws.magnetic, bindings: ws.refinement.bindings });
+  if ("spinModel" in ws && ws.spinModel) pairs.push({ magnetic: ws.spinModel.magnetic, bindings: ws.spinModel.bindings });
+  const driven = pairs.some(({ magnetic, bindings }) => {
+    const keys = new Set(bindings.flatMap((b) => (b.kind === "momentMode" && b.targetKey ? [b.targetKey] : [])));
+    return magnetic.moments.some((m) => m.frame === "cartesian" && keys.has(momentBindingKey(m)));
+  });
+  return driven ? "This project's magnetic moments are given in Cartesian components; they are now read along the crystal axes, as its magnetic modes are, which changes its calculated intensities: the fit saved in it is not shown, and the values are as saved. Refine again." : null;
+}
+
+function reopenedByPage(structures: readonly StructureModel[], ws: Workspace): { readonly workspace: Workspace; readonly note: string | null } {
   if (ws.technique === "singleCrystal") {
     const merged = withoutCrossBatchFit(structures, ws);
     const satellites = withoutSatelliteFit(structures, merged.workspace);

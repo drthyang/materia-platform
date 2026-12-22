@@ -28,11 +28,12 @@
  * amplitude ("shift (frac.)") is not part of that approval and is as it was.
  */
 
+import { centringTranslations } from "@/core/crystal/symmetry";
 import type { StructureModel } from "@/core/crystal/types";
 import type { ParameterKind, RefinementParameter } from "@/core/refinement/types";
 import { buildEsdMap, cellEsdsOf, cellVolume, formatWithEsd } from "@/core/export/cif";
 import { spaceGroupSymbol } from "@/core/crystal/spaceGroups";
-import { crystalComponentsToCartesian } from "@/core/magnetic/moment";
+import { isOverModulation, momentAlongAxes, momentMagnitude, OVER_MODULATION } from "@/core/magnetic/moment";
 import { kLabel } from "@/core/magnetic/kSearch";
 import { magneticSupercell, momentAnchorPosition } from "@/core/crystal/cellExpansion";
 import { fobsFcalcSvg, patternFigureSvg } from "@/core/export/reportFigures";
@@ -509,7 +510,7 @@ function boxcarMarkdown(b: ReportBoxcar): string {
   return `${table(["r (Å)", "Rw (%)", ...b.columns], rows, ["r", "r", ...b.columns.map(() => "r" as const)])}\n\n*${boxcarNote(b)}*`;
 }
 
-function magneticMarkdown(m: ReportMagnetic, fallback: StructureModel | undefined): string {
+export function magneticMarkdown(m: ReportMagnetic, fallback: StructureModel | undefined): string {
   const structure = m.structure ?? fallback;
   if (!structure) return "";
   const supercell = magneticSupercell(m.k);
@@ -530,21 +531,23 @@ function magneticMarkdown(m: ReportMagnetic, fallback: StructureModel | undefine
       const pos = site
         ? momentAnchorPosition(structure.spaceGroup.operations, m.magnetic.operations ?? structure.spaceGroup.operations, site.position, mm.orbitIndex, mm.position)
         : mm.position ?? [0, 0, 0];
-      const cart = crystalComponentsToCartesian(structure.cell, mm.components);
+      const along = momentAlongAxes(structure.cell, mm).components;
       return [
         `${mm.siteLabel} · orbit ${mm.orbitIndex && mm.orbitIndex > 1 ? mm.orbitIndex : 1}`,
         `${fixed(pos[0]!, 4)}, ${fixed(pos[1]!, 4)}, ${fixed(pos[2]!, 4)}`,
-        `${fixed(mm.components[0]!, 3)}, ${fixed(mm.components[1]!, 3)}, ${fixed(mm.components[2]!, 3)}`,
-        fixed(Math.hypot(cart[0]!, cart[1]!, cart[2]!), 3),
+        `${fixed(along[0]!, 3)}, ${fixed(along[1]!, 3)}, ${fixed(along[2]!, 3)}`,
+        `${fixed(momentMagnitude(structure.cell, mm, m.magnetic.propagation[0], centringTranslations(structure.spaceGroup.operations)), 3)}${isOverModulation(mm, m.magnetic.propagation[0], centringTranslations(structure.spaceGroup.operations)) ? "*" : ""}`,
       ];
     }),
     ["l", "r", "r", "r"],
   );
+  const momentsNote = m.magnetic.moments.some((mm) => isOverModulation(mm, m.magnetic.propagation[0], centringTranslations(structure.spaceGroup.operations))) ? `\n\n\\* |m| ${OVER_MODULATION}, over every phase.` : "";
+
   const params = m.params.length > 0
     ? `\n\n${table(["Moment parameter", "Value (µB)", "Status"], m.params.map((p) => [p.label, formatParameterValue(p), parameterStatus(p)]), ["l", "r", "l"])}`
     : "";
   const limits = (m.limits ?? []).map((t) => `> ⚠ ${t}`).join("\n>\n");
-  return `*${m.status}*${limits ? `\n\n${limits}` : ""}\n\n${kvTable(facts)}${params}\n\n${moments}`;
+  return `*${m.status}*${limits ? `\n\n${limits}` : ""}\n\n${kvTable(facts)}${params}\n\n${moments}${momentsNote}`;
 }
 
 function parametersMarkdown(params: readonly RefinementParameter[], technique: ReportInput["technique"]): string {

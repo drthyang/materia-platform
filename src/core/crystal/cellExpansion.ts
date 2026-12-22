@@ -35,7 +35,7 @@ import type { AtomSite, StructureModel, SymmetryOperation, UnitCell } from "@/co
 import type { Mat3, Vec3 } from "@/core/math/types";
 import { momentBindingKey, type MagneticModel } from "@/core/magnetic/types";
 import { componentDenominator } from "@/core/magnetic/propagation";
-import { cartesianToCrystalComponents } from "@/core/magnetic/moment";
+import { momentAlongAxes } from "@/core/magnetic/moment";
 import { fractionalToCartesian, rotationOnUnitAxes } from "@/core/crystal/unitCell";
 import { applyOperation, centringOffsets } from "@/core/crystal/symmetry";
 import { determinant } from "@/core/math/mat3";
@@ -82,21 +82,23 @@ export interface MomentEntry {
 /**
  * The moment entries for a magnetic model (split orbits included), their
  * components along the crystal axes (â, b̂, ĉ), as the expansion rotates them.
- * A moment the model gives in Cartesian components is converted with `cell`;
- * without a cell its components are taken as they are, which is right only
- * for a model in crystal-axis components (every one this app builds).
+ * A moment the model gives in Cartesian components is converted with `cell`,
+ * the cell the view draws (the refined one); a crystal-axis moment's numbers
+ * are its own.
  */
-export function momentEntriesFrom(magnetic: MagneticModel, cell?: UnitCell): MomentEntry[] {
-  const crystal = (m: MagneticModel["moments"][number], comps: Vec3): Vec3 =>
-    m.frame === "cartesian" && cell ? cartesianToCrystalComponents(cell, comps) : ([...comps] as Vec3);
-  return magnetic.moments.map((m) => ({
-    key: momentBindingKey(m),
-    siteLabel: m.siteLabel,
-    ...(m.position ? { position: m.position } : {}),
-    ...(m.orbitIndex !== undefined ? { orbitIndex: m.orbitIndex } : {}),
-    components: crystal(m, m.components),
-    ...(m.sinComponents ? { sinComponents: crystal(m, m.sinComponents) } : {}),
-  }));
+export function momentEntriesFrom(magnetic: MagneticModel, cell: UnitCell): MomentEntry[] {
+  return magnetic.moments.map((m) => {
+    // Along the crystal axes, whichever frame the model gives (momentAlongAxes); copies, so an entry never aliases the model.
+    const along = momentAlongAxes(cell, m);
+    return {
+      key: momentBindingKey(m),
+      siteLabel: m.siteLabel,
+      ...(m.position ? { position: m.position } : {}),
+      ...(m.orbitIndex !== undefined ? { orbitIndex: m.orbitIndex } : {}),
+      components: [...along.components] as Vec3,
+      ...(along.sinComponents ? { sinComponents: [...along.sinComponents] as Vec3 } : {}),
+    };
+  });
 }
 
 /** One element's fractional share of a shared/doped crystallographic site. */

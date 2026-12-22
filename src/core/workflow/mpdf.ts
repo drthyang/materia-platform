@@ -275,7 +275,7 @@ export function buildMpdfProblem(
     for (const id of momentIds) fieldKey += `|${resolved[id]}`;
     for (const id of occupancyIds) fieldKey += `|${resolved[id]}`;
     if (fieldKey !== lastFieldKey) {
-      const appliedMag = applyMagneticMoments(magnetic, bindings, resolved);
+      const appliedMag = applyMagneticMoments(magnetic, bindings, resolved, applied.model.cell);
       cachedField = buildSpinField(applied.model, appliedMag);
       lastFieldKey = fieldKey;
     }
