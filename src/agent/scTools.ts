@@ -18,7 +18,7 @@ import { change, freePlan, goToPlan, nothing, refinePlan, resetPlan, type Plans 
 import type { RefinementResult } from "@/core/refinement/types";
 import type { ReportCheck } from "@/core/export/report";
 import { filterLimitsText, filterRuleText, filterWarningText } from "@/core/diagnostics/filterWarning";
-import { isSatelliteIndex } from "@/core/workflow/magnetic";
+import { isSatelliteIndex, satellitesLeftOutText } from "@/core/diffraction/satellites";
 import { singleCrystalValidation, type ScValidation } from "@/core/diagnostics/singleCrystalValidation";
 import { reflectionStatistics } from "@/core/diagnostics/reflectionStatistics";
 import { batchKeyOf, canonicalKey, distinctReflections, isCentrosymmetric, laueRotations, pointGroupRotations } from "@/core/diffraction/merge";
@@ -36,7 +36,7 @@ import { EXTINCTION_MODEL_LABELS, shelxWeights, suggestShelxWeighting, type Weig
 import { improper, inResolution, isOmitted, mergedDataset, parsonsOfModel } from "@/core/workflow/singleCrystalRefinement";
 import { INVERSION_TWIN, batchesCountedNote, batchesMergedNote, isInversion, keepsBatchesApart, mergedOnlyAbsences, type ExtinctionModel, type OmittedMeasurement, type ResolutionRange, type ShelxWeighting, type TwinLaw } from "@/core/diffraction/types";
 import { dispersionLine } from "@/core/scattering/dispersion";
-import { checkEqualTies, esdsWithTies, withCurrentTies, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { checkEqualTies, esdsForDerived, withCurrentTies, type EqualTieUpdate, editedSinceFit, fittedEsds, shownEsds } from "@/core/refinement/constraints";
 import { CORRELATION_LISTED, bondValenceCheck, boundsCheck, convergenceCheck, correlationsCheck, findingChecks, noResultCheck, verdictCheck } from "@/agent/reportChecks";
 import { disorderAssemblies } from "@/core/diagnostics/correlationGuard";
 import { COMPLETENESS_NOTE, EXTINCTION_LARGE, EXTINCTION_SEVERE, FLACK_U_DETERMINED, R_INT_NOTE } from "@/core/diagnostics/thresholds";
@@ -58,7 +58,7 @@ export function readSingleCrystalTool(name: string, input: Input, port: SingleCr
     case "assess_refinement":
       return assessment(s, keptMeasurements(host.record(singleCrystalAnalysis(s))));
     case "structure_table": {
-      const table = structureTable(s.refinedStructure, 0, s.parameters, s.bindings, esdsWithTies(s.parameters, s.result));
+      const table = structureTable(s.refinedStructure, 0, s.parameters, s.bindings, esdsForDerived(s.parameters, s.result));
       return {
         phases: [table],
         ...(input.against === "loaded" ? { againstLoaded: compareWithLoaded(table, s.refinedStructure, s.structure) } : {}),
@@ -68,7 +68,7 @@ export function readSingleCrystalTool(name: string, input: Input, port: SingleCr
     case "bond_geometry":
       // With the refined positions' esds, each length's esd (the cell is fixed input here).
       return bondsOf([s.refinedStructure], input, bond_geometry, s.result
-        ? () => bondEsds(s.structure, s.bindings, s.parameters, s.result!.esd, (st) => uniqueBonds(st, input, bond_geometry).bonds)
+        ? () => bondEsds(s.structure, s.bindings, s.parameters, esdsForDerived(s.parameters, s.result), (st) => uniqueBonds(st, input, bond_geometry).bonds)
         : undefined);
     default:
       throw new Error(`${name} is not a single-crystal read tool`);
@@ -81,7 +81,13 @@ export function readSingleCrystalTool(name: string, input: Input, port: SingleCr
  * own handler, with the note the model reads after it.
  */
 export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
-  set_free: freePlan,
+  // Freeing the scale of a batch of satellites alone is the user's to approve: the data cannot tell it from the moment's size.
+  set_free: (input, s, port) => {
+    const plan = freePlan(input, s, port);
+    if ("noOp" in plan) return plan;
+    const ids = matchIds(s.parameters, (input.free as string[] | undefined) ?? []);
+    return !s.satelliteUnties(ids) ? plan : { ...plan, alwaysAsk: true, preview: `${plan.preview}. Freeing these leaves no held scale between the satellites and the nuclear reflections: the data cannot tell the satellites' scale from the size of the moment, so the moment is not determined.` };
+  },
   set_adp_model: (input, s, port) => {
     if (s.adpModel === (input.anisotropic ? "anisotropic" : "isotropic")) return nothing(`the ADPs are already ${s.adpModel}`);
     return change(`ADPs ${s.adpModel} → ${input.anisotropic ? "anisotropic (U tensor per site, seeded from the refined B)" : "isotropic (one B per site)"}`, () => {
@@ -298,14 +304,14 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
     const on = !!s.dataset.merged;
     if (!!input.on === on) return nothing(on ? "the equivalents are merged already" : "every measurement is fitted already");
     if (!input.on) {
-      return change(`Fit every measurement again (${s.totalReflections}), not the merged equivalents`, () => {
+      return change(`Fit every measurement again (${s.measurement.length}), not the merged equivalents`, () => {
         port.setMerged(false);
-        return `Every measurement is fitted again: ${s.totalReflections} reflections. The omissions and the last fit are cleared.`;
+        return `Every measurement is fitted again: ${s.measurement.length} reflections. The omissions and the last fit are cleared.`;
       });
     }
     const m = mergedDataset(s.dataset, s.structure.spaceGroup.operations);
     const apartNote = batchesMergedNote(s.dataset);
-    return change(`Merge the equivalents as SHELXL's MERG 2: ${s.totalReflections} measurements → ${m.reflections.length} reflections, ${m.merged!.friedelApart ? "Friedel opposites apart" : "Friedel opposites merged (centrosymmetric)"}${apartNote ? `. ${apartNote}` : ""}`, () => {
+    return change(`Merge the equivalents as SHELXL's MERG 2: ${s.measurement.length} measurements → ${m.reflections.length} reflections, ${m.merged!.friedelApart ? "Friedel opposites apart" : "Friedel opposites merged (centrosymmetric)"}${apartNote ? `. ${apartNote}` : ""}`, () => {
       port.setMerged(true);
       const apart = s.merge.friedelApart;
       const absent = m.merged!.absences ? `, ${m.merged!.absences} systematic absence${m.merged!.absences === 1 ? "" : "s"} left out${m.merged!.absentMeasurements ? ` (${m.merged!.absentMeasurements} measurements)` : ""}` : "";
@@ -319,7 +325,7 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
       const rInt = apart && m.merged!.friedelApart
         ? `R_int ${pct(apart.rInt)} % for this merge, as SHELXL reports it (${pct(s.merge.rInt)} % in the Laue class, the mates merged)`
         : `R_int ${rIntOf(s)}${typeof rIntOf(s) === "number" ? " %" : ""}`;
-      return `${s.totalReflections} measurements merged into ${m.reflections.length} reflections, ${m.merged!.friedelApart ? "the Friedel opposites kept apart (a non-centrosymmetric group: they differ by the anomalous signal)" : "the Friedel opposites merged too (a centrosymmetric group)"}${absent}. ${rInt}; the data reading keeps the measurement as loaded. ${apartNote ? `${apartNote} ` : ""}The omissions and the last fit are cleared: refine again.`;
+      return `${s.measurement.length} measurements merged into ${m.reflections.length} reflections, ${m.merged!.friedelApart ? "the Friedel opposites kept apart (a non-centrosymmetric group: they differ by the anomalous signal)" : "the Friedel opposites merged too (a centrosymmetric group)"}${absent}. ${rInt}; the data reading keeps the measurement as loaded. ${apartNote ? `${apartNote} ` : ""}The omissions and the last fit are cleared: refine again.`;
     });
   },
   restrain_distances: (input, s, port) => {
@@ -572,7 +578,7 @@ function twinningView(s: SingleCrystalLiveState): Record<string, unknown> | null
   if (s.twinLaws.length === 0) return null;
   const fraction = (i: number): { x: number; esd?: number } => {
     const p = s.parameters.find((q) => q.kind === "twinFraction" && s.bindings.some((b) => b.parameterId === q.id && b.targetKey === String(i + 1)));
-    const esd = p && !p.fixed ? s.result?.esd[p.id] : undefined;
+    const esd = p && !p.fixed ? fittedEsds(s.parameters, s.result)[p.id] : undefined;
     return { x: p?.value ?? NaN, ...(esd !== undefined ? { esd } : {}) };
   };
   const laws = s.twinLaws.map((law, i) => {
@@ -590,7 +596,8 @@ function twinningView(s: SingleCrystalLiveState): Record<string, unknown> | null
     // The esd of the sum from the fit's covariance (the fractions trade against each other); else theirs in quadrature.
     const covariant = known ? s.result?.combinationEsd?.flack : undefined;
     const esd = covariant ?? (known ? Math.sqrt(parts.reduce((t, p) => t + p.esd! ** 2, 0)) : undefined);
-    const first = s.result?.combinationEsd?.twin_first;
+    // A fraction edited since the fit: the first domain's, from all of them, has no esd.
+    const first = s.parameters.some((p) => p.kind === "twinFraction" && editedSinceFit(s.parameters, s.result).has(p.id)) ? undefined : s.result?.combinationEsd?.twin_first;
     const firstX = 1 - s.twinLaws.reduce((t, _, i) => t + fraction(i).x, 0);
     return {
       laws,
@@ -1122,9 +1129,18 @@ function validationOf(s: SingleCrystalLiveState): ScValidation {
 
 /** What the magnetic page's Refine moments fits beside the refinement, when the filter cuts some of it here. */
 function momentsFitText({ outlierFilter: { moments } }: SingleCrystalLiveState): string {
-  if (!moments) return "";
-  const cut = [...(moments.misfit ? [`${moments.misfit} left out here for their misfit`] : []), ...(moments.satellites ? [`${moments.satellites} satellite${moments.satellites === 1 ? "" : "s"} left out here by an extinction factor, which a satellite does not have`] : [])];
-  return `; the magnetic page's Refine moments, which the user runs, fits ${moments.fitted}, among them ${cut.join(" and ")}`;
+  if (!moments?.misfit) return "";
+  return `; the magnetic page's Refine moments, which the user runs, fits ${moments.fitted}, among them ${moments.misfit} left out here for their misfit`;
+}
+
+/** Which of the satellites left out of the refinement the magnetic page's Refine moments fits. */
+function satellitesMomentFitText({ satellitesLeftOut: all, satellitesMomentSet: set, satellitesMomentFit: fitted }: SingleCrystalLiveState): string {
+  const runs = "The magnetic page's Refine moments, which the user runs,";
+  // Both counts on the set it takes: merged, the measurements of one reflection are one.
+  const merged = set !== all;
+  if (fitted === set) return `${runs} fits ${all === 1 ? "it" : "them"}${merged ? `, merged into ${set}` : ""}.`;
+  if (fitted === 0) return `${runs} does not fit ${all === 1 ? "it either: the resolution range or an omission leaves it out" : "them either: the resolution range and the omissions leave them all out"}.`;
+  return `${runs} fits ${fitted} of ${merged ? `the ${set} they merge into` : "them"}; the resolution range and the omissions leave out the other ${set - fitted}.`;
 }
 
 function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, select: readonly string[] | undefined): Record<string, unknown> {
@@ -1152,6 +1168,8 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
       ...(r.kind !== "neutron-tof" ? { wavelength: r.wavelength } : {}),
       reflectionsInFile: s.totalReflections,
       fitted: s.observationCount,
+      ...(s.satellitesLeftOut > 0 ? { satellites: `${satellitesLeftOutText(s.satellitesLeftOut)} ${satellitesMomentFitText(s)}` } : {}),
+      ...(s.satelliteBatchScales.length > 0 ? { satelliteBatchScale: s.satelliteBatchScales.map((b) => `${b.line} ${b.details}${b.free ? "" : ` Freeing ${b.rowIds.join(" or ")} needs the user's approval.`}`) } : {}),
       merging: {
         ...uniqueView(s),
         redundancy: sig(quotedMerge(s).redundancy, 3),
@@ -1174,7 +1192,7 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
     agreement: { R1: pct(ag.r1), wR2: pct(ag.wr2), GooF: sig(ag.goof, 4), observed: ag.observed, total: ag.total, note: `R1 over Fo² > 2σ; wR2 and GooF over every reflection fitted, ${s.weighting ? `weighted by WGHT ${s.weighting.a} ${s.weighting.b}` : "w = 1/σ²"}.${s.magnetic ? " Fc² is the nuclear and the magnetic part together; satellites count as the other reflections do." : ""}` },
     magneticModel: s.magnetic,
     lastRefinement: s.result ? { status: s.result.status, iterations: s.result.history.length, ...(s.result.diagnostics ? { maxShiftOverEsd: sig(s.result.diagnostics.maxShiftOverEsd, 3) } : {}) } : null,
-    ...parameterSummary(s.parameters, s.result ? esdsWithTies(s.parameters, s.result) : undefined, select),
+    ...parameterSummary(s.parameters, s.result ? shownEsds(s.parameters, s.result) : undefined, select),
     history: historyView(history),
   };
 }
@@ -1240,7 +1258,7 @@ function statisticsView(s: SingleCrystalLiveState): Record<string, unknown> {
   const quoted = quotedMerge(s);
   return {
     reflections: {
-      [s.dataset.origin === "refinement-listing" ? "listed" : "measured"]: s.dataset.merged ? s.totalReflections : s.observationCount,
+      [s.dataset.origin === "refinement-listing" ? "listed" : "measured"]: s.dataset.merged ? s.measurement.length : s.observationCount,
       // The merge SHELXL reports, as get_state and the report quote it; data holding each reflection once count each once.
       ...(s.merge.batches !== undefined ? uniqueView(s) : { unique: quoted.unique }),
       redundancy: sig(quoted.redundancy, 3),
@@ -1426,7 +1444,7 @@ export function singleCrystalReportChecks(s: SingleCrystalLiveState, probe: Refi
   }
   // Against a published refinement loaded with its su's: the shifts, the ADPs and the esds, in the report so the account can quote them.
   if (s.structure.sites.some((site) => site.su)) {
-    const cmp = compareWithLoaded(structureTable(s.refinedStructure, 0, s.parameters, s.bindings, esdsWithTies(s.parameters, s.result)), s.refinedStructure, s.structure) as { positions?: string; adps?: string; esds?: Record<string, string> };
+    const cmp = compareWithLoaded(structureTable(s.refinedStructure, 0, s.parameters, s.bindings, esdsForDerived(s.parameters, s.result)), s.refinedStructure, s.structure) as { positions?: string; adps?: string; esds?: Record<string, string> };
     const esds = cmp.esds ? Object.entries(cmp.esds).filter(([k]) => k !== "reading").map(([k, v]) => `${k === "uij" ? "U^ij" : k} ${v}`).join("; ") : "";
     if (cmp.positions) checks.push({ name: "Against the model loaded", status: "note", detail: `${cmp.positions}; ${cmp.adps ?? ""}${esds ? `. Refined esd / published su: ${esds}` : ""}.` });
   }

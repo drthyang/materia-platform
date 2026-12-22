@@ -258,7 +258,10 @@ describe("the counts, and a batch without a number", () => {
     const m = { ...m0, params: m0.params.map((p) => (values[p.id] !== undefined ? { ...p, value: values[p.id]!, fixed: false } : p)) };
     const fc = (x: SingleCrystalPageModel): number[] => pageView(x).comparison.rows.map((r) => r.fcSq);
     const on = withMerged(m, true);
-    expect(on.params.filter((p) => p.kind === "batchScale").map((p) => p.id)).toEqual(["bscale_3"]);
+    // Batch 1's scale is held, bound to nothing, while the merge leaves it no reflection: a saved project keeps it (#278).
+    expect(on.params.filter((p) => p.kind === "batchScale").map((p) => [p.id, p.fixed])).toEqual([["bscale_3", false], ["bscale_1", true]]);
+    expect(row(on, "bscale_1").value).toBeCloseTo(1 / 1.28, 10);
+    expect(pageView(on).bindings.some((b) => b.parameterId === "bscale_1")).toBe(false);
     // Batch 2 leads now, on the overall scale; the calculated intensities are those of before.
     expect(row(on, "scale").value).toBeCloseTo(38.4, 10);
     expect(row(on, "bscale_3").value).toBeCloseTo(1.5, 10);

@@ -12,6 +12,7 @@
  */
 
 import { distinctReflections } from "@/core/diffraction/merge";
+import { satellitesLeftOutText } from "@/core/diffraction/satellites";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, useCallback } from "react";
 import type { HistoryBinding } from "@/app/historyBinding";
 import type { EngineExportsRef } from "@/app/workbenchEngine";
@@ -34,13 +35,13 @@ import { dispersionLine } from "@/core/scattering/dispersion";
 import { EXTINCTION_MODELS, EXTINCTION_MODEL_LABELS } from "@/core/diffraction/singleCrystalFactors";
 import { nonPositiveDefiniteSites } from "@/core/crystal/adp";
 import { ridingStepLabel, type RidingOptions } from "@/core/crystal/riding";
-import { esdsWithTies, tieStepLabel, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { tieStepLabel, type EqualTieUpdate, editedSinceFit, fittedEsds, shownEsds } from "@/core/refinement/constraints";
 import type { MagneticModel } from "@/core/magnetic/types";
 import {
   filterWarning, liveStateOf, magneticCifNote, momentFit, momentFitNote, nothingToFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
   twinStepLabel, withAdpModel, withDataset, withExtinctionModel, withFit, withFixed, withHand, withLoadedStructure, withMagneticModel, withMerged, withOmitted,
   withOutlierFilter, withParameter, withParameterTies, withRadiation, withReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting,
-  workspaceOf, type Probe,
+  satelliteBatchScales, workspaceOf, type Probe,
 } from "@/app/singleCrystalPage";
 import { KSearchPanel } from "@/components/KSearchPanel";
 import type { MagneticFit } from "@/app/magneticStep";
@@ -145,7 +146,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   const view = useMemo(() => pageView(model), [model]);
   const { probe, extinctionModel, weighting, twinLaws, restraints, params, result, magnetic, omitted, resolution } = model;
   const { on: filterOn, cutoffSigma, minExtinction } = model.filter;
-  const { structure, handText, baseWavelength, radiation: effectiveRadiation, probedDataset, fitStructure, bindings, refinedStructure, activeDataset, omittedCount, outsideRange, excluded, merge, comparison, obsCalc } = view;
+  const { structure, handText, baseWavelength, radiation: effectiveRadiation, probedDataset, measuredDataset, satellitesLeftOut, fitStructure, bindings, refinedStructure, activeDataset, omittedCount, outsideRange, excluded, merge, comparison, obsCalc } = view;
   const [busy, setBusy] = useState(false);
   // Outcome of the last Prefit / Escape-min run, shown beside the refine actions.
   const [thoroughNote, setThoroughNote] = useState<string | null>(null);
@@ -164,6 +165,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
 
   // Anisotropic sites whose refined U is not positive-definite (validation).
   const nonPositiveDefinite = useMemo(() => nonPositiveDefiniteSites(refinedStructure), [refinedStructure]);
+  // Under a magnetic model, a batch of satellites alone: its scale, held at the first nuclear batch's, and why (satelliteBatchScale.ts).
+  const satelliteBatchWarnings = satelliteBatchScales(model).map((b) => ({ text: b.line, details: b.details }));
   const outliers = useMemo(
     () => [...comparison.rows].sort((a, b) => Math.abs(b.deltaOverSigma) - Math.abs(a.deltaOverSigma)).slice(0, 6),
     [comparison],
@@ -311,7 +314,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     const k = [parseKComponent(kText[0]), parseKComponent(kText[1]), parseKComponent(kText[2])] as Vec3;
     try {
       const wl = "wavelength" in effectiveRadiation ? effectiveRadiation.wavelength : 0;
-      const { dataset: merged } = mergeToMagneticSupercell(probedDataset, { ...magneticDataset, radiation: effectiveRadiation }, k);
+      const { dataset: merged } = mergeToMagneticSupercell(measuredDataset, { ...magneticDataset, radiation: effectiveRadiation }, k);
       downloadText(`${structure.id}_ALL_magcell.int`, writeFullProfInt(merged.reflections, { title: structure.name || structure.id, wavelength: wl }), "text/plain");
       setModError(null);
       sayBatchesLost(merged);
@@ -417,7 +420,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     const nextSet = pageView(next).fittedSet;
     // A file merged by its data reduction loses only its absences: say so, not "merged".
     const onlyAbsences = on && nextSet.merged ? mergedOnlyAbsences(nextSet.merged, nextSet.reflections.length) : false;
-    stepHistory?.requestStep("settings", on ? (onlyAbsences ? `${dataset.reflections.length - nextSet.reflections.length} absences left out: ${nextSet.reflections.length} reflections` : `Merged: ${dataset.reflections.length} → ${nextSet.reflections.length} reflections`) : "Every measurement");
+    stepHistory?.requestStep("settings", on ? (onlyAbsences ? `${dataset.reflections.length - satellitesLeftOut - nextSet.reflections.length} absences left out: ${nextSet.reflections.length} reflections` : `Merged: ${dataset.reflections.length - satellitesLeftOut} → ${nextSet.reflections.length} reflections`) : "Every measurement");
   }
 
   /** Another extinction model: its parameter is another quantity, so it restarts at 0 (none), as on load. */
@@ -458,12 +461,14 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     const fraction = (i: number) => params.find((p) => p.kind === "twinFraction" && bindings.some((b) => b.parameterId === p.id && b.targetKey === String(i + 1)));
     if (twinLaws.length === 1 && isInversion(twinLaws[0]!) && fraction(0)) {
       const p = fraction(0)!;
-      return { flack: withEsdText(p.value, result?.esd[p.id]), absStructureDetails: "Refined as an inversion twin." };
+      return { flack: withEsdText(p.value, fittedEsds(params, result)[p.id]), absStructureDetails: "Refined as an inversion twin." };
     }
     const inverted = twinLaws.flatMap((law, i) => (improper(law.matrix) ? [fraction(i)] : []));
     if (twinLaws.length > 1 && inverted.length > 0 && inverted.every((p) => p)) {
       const x = inverted.reduce((t, p) => t + p!.value, 0);
-      return { flack: withEsdText(x, result?.combinationEsd?.flack), absStructureDetails: `Refined as a ${twinLaws.length + 1}-component twin of both hands (SHELXL's TWIN with the inversion); the Flack x is the inverted domains' fractions together, its su from the full covariance.` };
+      // A fraction edited since the fit: the sum has no esd.
+      const edited = editedSinceFit(params, result);
+      return { flack: withEsdText(x, inverted.some((p) => edited.has(p!.id)) ? undefined : result?.combinationEsd?.flack), absStructureDetails: `Refined as a ${twinLaws.length + 1}-component twin of both hands (SHELXL's TWIN with the inversion); the Flack x is the inverted domains' fractions together, its su from the full covariance.` };
     }
     const r = effectiveRadiation;
     if (r.kind !== "xray" || !dispersionLine(r.wavelength)) return {};
@@ -472,7 +477,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   }
 
   function exportCif(): void {
-    const cifNote = magneticCifNote(model);
+    const cifNote = magneticCifNote(model) ?? (satellitesLeftOut > 0 ? satellitesLeftOutText(satellitesLeftOut) : null);
     const meta: CifRefinementMeta = {
       r1: comparison.agreement.r1,
       wr2: comparison.agreement.wr2,
@@ -499,12 +504,12 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     const emit = (ds: SingleCrystalDataset, suffix: string): void =>
       downloadText(`${structure.id}${suffix}.int`, writeFullProfInt(ds.reflections, { title: structure.name || structure.id, wavelength: wl }), "text/plain");
     if (magneticDataset) {
-      emit(probedDataset, "_nuc");
+      emit(measuredDataset, "_nuc");
       emit({ ...magneticDataset, radiation: effectiveRadiation }, "_mag");
     } else {
-      emit(probedDataset, "");
+      emit(measuredDataset, "");
     }
-    sayBatchesLost(probedDataset, ...(magneticDataset ? [magneticDataset] : []));
+    sayBatchesLost(measuredDataset, ...(magneticDataset ? [magneticDataset] : []));
   }
 
   // Tell the shell whether the model includes moments (the header's Magnetic
@@ -776,6 +781,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
           </div>}
           {qualityView === "refinement" && batchesCounted && <div style={{ fontSize: fz.small, color: color.secondary }}>{batchesCounted}</div>}
 
+          {satellitesLeftOut > 0 && <div style={{ fontSize: fz.small, color: color.noteInk }}>{satellitesLeftOutText(satellitesLeftOut)}</div>}
+
           {/* Outlier (σ) reflection filter: here in the working view; in the
               validation view it sits in the Outliers panel, where it acts. */}
           {qualityView === "refinement" && outlierFilter}
@@ -796,6 +803,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
               outlierFilter={outlierFilter}
               omitted={filterOn ? { count: excluded, rule: filterRuleText(model.filter) } : undefined}
               schemeInUse={weighting !== null}
+              cautions={satelliteBatchWarnings}
             />
           ) : (<>
           {/* Fo² vs Fc² beside the 3D structure model; stacks when the panel is narrow. */}
@@ -845,7 +853,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
         {/* Parameters — the shared collapsible panel, single-crystal actions. */}
         <ParameterPanel
           params={params}
-          esd={result ? esdsWithTies(params, result) : undefined}
+          esd={result ? shownEsds(params, result) : undefined}
+          {...(satelliteBatchWarnings.length > 0 ? { warnings: satelliteBatchWarnings } : {})}
           onChange={onParamChange}
           onRefine={() => runRefine(false)}
           onThorough={() => void runThorough()}

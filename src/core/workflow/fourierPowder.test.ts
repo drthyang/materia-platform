@@ -5,7 +5,8 @@ import type { Vec3 } from "@/core/math/types";
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
 import { buildMagneticModel } from "@/core/magnetic/momentModel";
 import { magneticPowderComponents, buildMagneticPowderProblem } from "@/core/workflow/magneticPowder";
-import { buildMagneticSingleCrystalProblem, magneticComparison, isSatelliteIndex } from "@/core/workflow/magnetic";
+import { buildMagneticSingleCrystalProblem, magneticComparison } from "@/core/workflow/magnetic";
+import { isSatelliteIndex } from "@/core/diffraction/satellites";
 import { refine } from "@/core/refinement/engine";
 
 /**

@@ -300,7 +300,17 @@ export interface SingleCrystalLiveState {
   readonly dataset: SingleCrystalDataset;
   /** Reflections in the file, before the filter. */
   readonly totalReflections: number;
-  /** The measurement as loaded, every equivalent apart: what the data reading reads when the fit runs on the merged set. */
+  /** The satellites (indices that are not whole) left out while there is no magnetic model; 0 with one, or without any. */
+  readonly satellitesLeftOut: number;
+  /** Those reflections as Refine moments takes them: merged, when the page merges the equivalents, before the omissions and the resolution range. */
+  readonly satellitesMomentSet: number;
+  /** Under a magnetic model, each batch of satellites alone: the row that ties its scale to the first nuclear batch's, whether it refines, and the warning (one line, and why). */
+  readonly satelliteBatchScales: readonly { readonly rowIds: readonly string[]; readonly free: boolean; readonly line: string; readonly details: string }[];
+  /** Whether freeing these rows leaves the moment undetermined, where the rows tie it now (satelliteBatchScale.ts): the user's to approve. */
+  readonly satelliteUnties: (ids: readonly string[]) => boolean;
+  /** Of `satellitesMomentSet`, how many the magnetic page's Refine moments fits: the omissions and the resolution range leave out the rest. */
+  readonly satellitesMomentFit: number;
+  /** The measurement as loaded, every equivalent apart, without those: what the data reading reads when the fit runs on the merged set. */
   readonly measurement: readonly SingleCrystalReflection[];
   /** A SHELX .ins/.res loaded as the structure: what it instructs a refinement to do (TWIN, BASF, EXTI, WGHT, the hydrogens' U), in a few lines. */
   readonly structureFile?: readonly string[];
@@ -323,7 +333,7 @@ export interface SingleCrystalLiveState {
   /** Every reflection in the file against the current model (with a magnetic model, the nuclear and magnetic intensity together), the ones the filter leaves out too. */
   readonly allRows: readonly SingleCrystalRow[];
   /** The SHELX-style OMIT filter: reflections beyond `cutoffSigma` left out while on (`excluded`: how many, the omitted ones apart). */
-  readonly outlierFilter: { readonly on: boolean; readonly cutoffSigma: number; readonly excluded: number; readonly minExtinction?: number; /** What it cuts too much of, or null. */ readonly warning?: string; /** What the magnetic page's Refine moments fits, when the filter cuts some of it here: how many, those cut here for their misfit, and satellites cut here by an extinction factor. */ readonly moments?: { readonly fitted: number; readonly misfit: number; readonly satellites: number } };
+  readonly outlierFilter: { readonly on: boolean; readonly cutoffSigma: number; readonly excluded: number; readonly minExtinction?: number; /** What it cuts too much of, or null. */ readonly warning?: string; /** What the magnetic page's Refine moments fits, when this page leaves some of it out: how many, those the filter cuts here for their misfit, and the satellites left out here without a magnetic model. */ readonly moments?: { readonly fitted: number; readonly misfit: number; readonly satellites: number } };
   /** Single measurements left out by hand (SHELXL's OMIT h k l), whatever the filter. */
   readonly omitted: readonly OmittedMeasurement[];
   /** The hydrogens riding on their parents (none: every atom refines on its own). */

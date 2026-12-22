@@ -444,6 +444,54 @@ release fixes bugs.
 
 ### Fixed
 
+- **A batch of satellites alone, under a magnetic model, has its scale held against a
+  nuclear batch's, with a warning, when that held scale alone ties the moment to the
+  nuclear reflections.** The data cannot tell such a scale from the size of the moment:
+  doubling the one and dividing every moment by √2 gives the same fit. A batch new to
+  the page starts held equal to the nuclear reflections' scale, which assumes both were
+  normalized alike; the parameter panel, the Validation view, the report and the Agent
+  say so and give the ratio, with why behind "?", and the user may type another ratio or
+  free it. When nothing ties them, the warning says the moment is not determined. The
+  Agent frees a row only on the user's card, even in auto mode, when freeing it would
+  leave the moment undetermined. When the satellites share a scale with nuclear
+  reflections (one batch of both, the overall scale, or another held batch), the data
+  fix the moment and the rest: nothing more is held or said.
+- **A value changed after a fit has no error bar until the next fit.** B edited from
+  0.388 to 2.8 read 2.80(3), and the CIF wrote `Uiso 0.0355(4)`. On the powder,
+  single-crystal and PDF pages, a value edited or reset by hand or by the Agent loses
+  its esd, and so does every row tied to it, through chains and combinations, and
+  what is computed from it (coordinates, U_eq, bond lengths, the cell volume, phase
+  fractions, the Flack x): in the panel, the Agent's tables, the report, the CIF and
+  the bundles. Rows that did not change keep theirs; set back to exactly its fitted
+  value, a row has its esd again, and Back gives each step's. A project saved with an
+  edited value is read the same way: its stored fit keeps the fitted values.
+- **A merged single-crystal project reopens by what its fit was of.** A fit made now
+  stays after a row was tied and released: its R and wR are compared with those it
+  stored, not the number of parameters counted. A project merged by an earlier version
+  from a time-of-flight file with batches no longer keeps the fit that merged them
+  together. The notice counts the reflections fitted, after the resolution range, not
+  the whole merge. The twin test says when its pairs were measured each side in another
+  batch, rather than that none was measured.
+- **Satellites are left out of a single-crystal fit without a magnetic model.** A
+  reflection such as (1, 0, 1.5) was fitted as (1, 0, 1), its index cut, and spoiled
+  the scale and the B factors. A nuclear structure has no intensity there, so such
+  reflections now take no part in the fit, the scale, the filter, the merge or any
+  statistic. The page, the report, the CIF and the Agent say how many and why. With a
+  magnetic model they are fitted as before, and the magnetic step's Refine moments
+  has them from the start.
+  - An index within 0.001 of a whole number is that number. The tolerance is on the
+    index: 33 × 0.3333 = 10.9989 is read as a satellite, and the page's count shows it.
+  - A batch of satellites alone has no scale row in the fit without a magnetic model,
+    and is not the reference. Its scale is held on its row, bound to nothing: Refine
+    moments and the supercell panel give its satellites that scale, a saved project
+    keeps it, and it comes back with the model. So does a batch of absences alone,
+    which a merge leaves without reflections: its scale was lost when the project was
+    saved.
+  - A project saved from such a file without a magnetic model opens without its fit
+    unless the fit's own R factors, worked out again, are those of the reflections
+    fitted now, and says so; a fit of those reflections, such as one whose satellites
+    were all outside its resolution range, stays. The values are kept: reset them, then refine again. The
+    file is not changed until you save it.
 - **A tie to a row that is itself tied is refined right.** With B = A and C = B,
   a PDF or single-crystal fit left C out of the derivative with respect to A,
   and could stop beside the minimum and say it had converged: B 0.435(30) for

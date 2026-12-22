@@ -8,6 +8,7 @@
  * always saying which of the two it is.
  */
 
+import { satellitesLeftOutText } from "@/core/diffraction/satellites";
 import type { StructureModel } from "@/core/crystal/types";
 import { crystalSystem } from "@/core/crystal/cellConstraints";
 import { structureToCif, type CifRefinementMeta } from "@/core/export/cif";
@@ -33,7 +34,7 @@ import { dispersionLine } from "@/core/scattering/dispersion";
 import { EXTINCTION_MODEL_LABELS } from "@/core/diffraction/singleCrystalFactors";
 import { FULLPROF_UNCHECKED, fileProfileNote } from "@/app/tofWidthNote";
 import { isMomentParameterKind, type ParameterBinding, type ParameterKind, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
-import { esdsWithTies, parseTie, resolveTies } from "@/core/refinement/constraints";
+import { esdsForDerived, parseTie, resolveTies, fittedEsds } from "@/core/refinement/constraints";
 import { siteSumConstraints, siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
 import { asymmetryDomainNote } from "@/core/workflow/asymmetryDomain";
 import type { PowderProfile } from "@/core/workflow/powder";
@@ -93,11 +94,12 @@ export function withEsds(params: readonly RefinementParameter[], result: Refinem
   }
   // A row tied linearly to a free one ("= f·leader + c") carries |f| times the leader's esd, one
   // tied to a sum of free ones (a shared site's last occupancy) the sum's, from the covariance.
-  const esds = esdsWithTies(params, result);
+  // A row edited since the fit gets NaN: no esd, and none for what the CIF and the report compute from it.
+  const esds = esdsForDerived(params, result);
   return params.map((p) => {
     const e = esds[p.id];
     const value = p.expression && resolved ? resolved[p.id] ?? p.value : p.value;
-    return { ...p, value, ...(e !== undefined && Number.isFinite(e) ? { esd: e } : {}) };
+    return { ...p, value, ...(e !== undefined && (Number.isFinite(e) || Number.isNaN(e)) ? { esd: e } : {}) };
   });
 }
 
@@ -162,10 +164,11 @@ function microstructureRows(params: readonly RefinementParameter[], result: Refi
   const px = params.find((p) => p.kind === "profileX");
   const py = params.find((p) => p.kind === "profileY");
   if (!px || !py || (px.fixed && py.fixed)) return [];
+  const esd = fittedEsds(params, result);
   const ss = extractSizeStrain({
     x: px.value, y: py.value, wavelength,
-    ...(result.esd[px.id] !== undefined ? { xEsd: result.esd[px.id]! } : {}),
-    ...(result.esd[py.id] !== undefined ? { yEsd: result.esd[py.id]! } : {}),
+    ...(esd[px.id] !== undefined ? { xEsd: esd[px.id]! } : {}),
+    ...(esd[py.id] !== undefined ? { yEsd: esd[py.id]! } : {}),
     instrument: { x: px.initialValue, y: py.initialValue },
   });
   const ref = `the instrument's X = ${px.initialValue}, Y = ${py.initialValue} subtracted`;
@@ -625,7 +628,7 @@ function zeroAdpLimitations(session: Session, params: readonly RefinementParamet
 function moleculeBonds(refined: StructureModel, base: StructureModel | undefined, params: readonly RefinementParameter[], bindings: readonly ParameterBinding[], result: RefinementResult | null): ReportBond[] {
   const bonds = covalentBonds(refined);
   const keys = bondKeys(bonds);
-  const esds = base && result ? bondEsds(base, bindings, params, result.esd, covalentBonds) : null;
+  const esds = base && result ? bondEsds(base, bindings, params, esdsForDerived(params, result), covalentBonds) : null;
   const pair = (a: string, b: string): string => [a, b].sort().join("–");
   const riding = new Set((refined.riding ?? []).filter((r) => r.geometry !== "free").map((r) => pair(r.site, r.parent)));
   return bonds.map((b, i) => ({
@@ -639,13 +642,16 @@ function moleculeBonds(refined: StructureModel, base: StructureModel | undefined
 /** The twin laws and their fractions with esds: an inversion twin's is the Flack x. */
 function twinRow(laws: readonly TwinLaw[], params: readonly RefinementParameter[], bindings: readonly ParameterBinding[], combined?: Readonly<Record<string, number>>): string {
   const fractionOf = (i: number): RefinementParameter | undefined => params.find((q) => q.kind === "twinFraction" && bindings.some((b) => b.parameterId === q.id && b.targetKey === String(i + 1)));
-  const text = (p: RefinementParameter | undefined): string => (p ? (p.esd !== undefined && !p.fixed ? withEsd(p.value, p.esd, 4) : p.value.toFixed(3)) : "?");
+  // A fraction edited since the fit carries NaN (withEsds): it has no esd, and nothing from it has one.
+  const known = (p: RefinementParameter | undefined): boolean => !!p && !p.fixed && p.esd !== undefined && Number.isFinite(p.esd) && p.esd > 0;
+  const text = (p: RefinementParameter | undefined): string => (p ? (known(p) ? withEsd(p.value, p.esd!, 4) : p.value.toFixed(3)) : "?");
   if (laws.length === 1 && isInversion(laws[0]!)) return `inversion twin: Flack x = ${text(fractionOf(0))}`;
   const all = laws.map((_, i) => fractionOf(i));
   const firstX = 1 - all.reduce((t, p) => t + (p?.value ?? 0), 0);
   // The first domain's fraction is what the laws leave: one law's esd is its own; with several, from the covariance.
-  const lone = laws.length === 1 && all[0] && !all[0].fixed ? all[0].esd : undefined;
-  const firstEsd = laws.length > 1 ? combined?.twin_first : lone;
+  const edited = all.some((p) => p?.esd !== undefined && Number.isNaN(p.esd));
+  const lone = laws.length === 1 && known(all[0]) ? all[0]!.esd : undefined;
+  const firstEsd = edited ? undefined : laws.length > 1 ? combined?.twin_first : lone;
   const first = firstEsd !== undefined ? withEsd(firstX, firstEsd, 4) : firstX.toFixed(3);
   const rows = [
     `the first domain (the model as given): fraction ${first}`,
@@ -655,7 +661,7 @@ function twinRow(laws: readonly TwinLaw[], params: readonly RefinementParameter[
   const inverted = laws.map((law, i) => ({ law, p: fractionOf(i) })).filter(({ law }) => improper(law.matrix));
   if (laws.length > 1 && inverted.length > 0 && inverted.every(({ p }) => p)) {
     const x = inverted.reduce((t, { p }) => t + p!.value, 0);
-    const esds = inverted.map(({ p }) => (p!.esd !== undefined && !p!.fixed ? p!.esd : undefined));
+    const esds = inverted.map(({ p }) => (known(p) ? p!.esd : undefined));
     const covariant = esds.every((e) => e !== undefined) ? combined?.flack : undefined;
     const esd = covariant ?? (esds.every((e) => e !== undefined) ? Math.sqrt(esds.reduce((t, e) => t + e! ** 2, 0)) : undefined);
     rows.push(`Flack x (the inverted domains together) = ${esd !== undefined ? withEsd(x, esd, 4) : x.toFixed(3)}${esd !== undefined ? (covariant !== undefined ? ", its esd from the covariance" : ", its esd from the fractions' in quadrature") : ""}`);
@@ -785,6 +791,10 @@ export function singleCrystalReportInput(o: {
   /** The reflections the fit used (after the σ filter), with the chosen radiation. */
   readonly dataset: SingleCrystalDataset;
   readonly totalReflections: number;
+  /** Satellites left out while there is no magnetic model. */
+  readonly satellitesLeftOut?: number;
+  /** Under a magnetic model, the batches of satellites alone and what their scale is held at (satelliteBatchScale.ts). */
+  readonly satelliteBatches?: readonly { readonly line: string; readonly details: string }[];
   readonly excluded: number;
   readonly filterOn: boolean;
   readonly cutoffSigma: number;
@@ -816,7 +826,8 @@ export function singleCrystalReportInput(o: {
   const omitted = o.omitted ?? [];
   const outside = o.resolution?.excluded ?? 0;
   // Merged, the measurement's equivalents became one reflection each: the merge is no omission.
-  const omittedN = o.dataset.merged ? omitted.length : o.totalReflections - o.dataset.reflections.length - o.excluded - outside;
+  const satellites = o.satellitesLeftOut ?? 0;
+  const omittedN = o.dataset.merged ? omitted.length : o.totalReflections - satellites - o.dataset.reflections.length - o.excluded - outside;
   const apart = st.friedelApart;
   const byBatch = (m: { readonly unique: number }): string => (st.batches !== undefined ? ` · ${m.unique} counted apart by batch` : "");
   const range = o.resolution && (o.resolution.dMin !== undefined || o.resolution.dMax !== undefined)
@@ -836,7 +847,7 @@ export function singleCrystalReportInput(o: {
     { label: "R1", value: pct(ag.r1), hint: `Σ||F_o| − |F_c|| / Σ|F_o| over the ${ag.observed} reflections with F_o² > 2σ` },
     { label: "wR2", value: pct(ag.wr2), hint: `√(Σ w (F_o² − F_c²)² / Σ w (F_o²)²), ${weightText}, all reflections` },
     { label: "GooF", value: num(ag.goof, 2), hint: "√(Σ w (F_o² − F_c²)² / (N − P))" },
-    { label: "Reflections", value: String(o.dataset.reflections.length), hint: o.excluded > 0 || omittedN > 0 ? [omittedN > 0 ? `${omittedN} omitted by hand` : "", o.excluded > 0 ? `${o.excluded} excluded by the filter` : ""].filter(Boolean).join(", ") : "All measured reflections" },
+    { label: "Reflections", value: String(o.dataset.reflections.length), hint: o.excluded > 0 || omittedN > 0 || satellites > 0 ? [satellites > 0 ? `${satellites} satellite${satellites === 1 ? "" : "s"} left out: no magnetic model` : "", omittedN > 0 ? `${omittedN} omitted by hand` : "", o.excluded > 0 ? `${o.excluded} excluded by the filter` : ""].filter(Boolean).join(", ") : "All measured reflections" },
     // A non-centrosymmetric group's figures as SHELXL gives them (the Friedel mates apart, the absences out), the Laue class's in the hint.
     apart
       ? { label: "Unique", value: String(distinctReflections(apart)), hint: `the Friedel mates apart and the systematic absences left out, as SHELXL merges this group (MERG 2) · ${distinctReflections(st)} in the Laue class · redundancy ${num(st.redundancy, 2)}${byBatch(apart)}` }
@@ -851,7 +862,8 @@ export function singleCrystalReportInput(o: {
     { label: "Data file", value: o.dataset.name },
     ...(o.structureFile?.length ? [{ label: "Structure file", value: `${o.structureFileName ? `${o.structureFileName}, ` : ""}a SHELX instruction file, whose refinement applied: ${o.structureFile.join("; ")}` }] : []),
     { label: "Probe", value: probeLabel(o.dataset.radiation) },
-    { label: "Reflections", value: `${o.totalReflections} ${o.dataset.origin === "refinement-listing" ? "listed" : o.dataset.merged && mergedOnlyAbsences(o.dataset.merged, o.dataset.reflections.length) ? `in the file, ${st.batches !== undefined ? "none measured twice in one batch" : `each once (merged by its data reduction${o.dataset.merged.friedelApart ? ", the Friedel opposites apart" : ""})`}${o.dataset.merged.absences ? ` · ${o.dataset.merged.absences} systematic absence${o.dataset.merged.absences === 1 ? "" : "s"} left out, as SHELXL's MERG 2 leaves them` : ""}` : `measured${o.dataset.merged ? ` · merged as SHELXL's MERG 2 (${o.dataset.merged.friedelApart ? "the Friedel opposites apart" : "the Friedel opposites merged"}${o.dataset.merged.absences ? `; ${absencesText(o.dataset.merged)}` : ""})` : ""}`} · ${o.dataset.reflections.length} used${omittedN > 0 ? ` · ${omittedN} omitted by hand` : ""}${outside > 0 && range ? ` · ${outside} outside ${range}` : ""}${o.excluded > 0 ? ` · ${o.excluded} rejected with ${filterRuleText(o, "|F_o² − F_c²|")}` : o.filterOn ? ` · the filter (${o.cutoffSigma > 0 || o.minExtinction ? filterRuleText(o, "|F_o² − F_c²|") : "no limit set"}) rejected none` : ""}` },
+    { label: "Reflections", value: `${o.totalReflections} ${o.dataset.origin === "refinement-listing" ? "listed" : o.dataset.merged && mergedOnlyAbsences(o.dataset.merged, o.dataset.reflections.length) ? `in the file, ${st.batches !== undefined ? "none measured twice in one batch" : `each once (merged by its data reduction${o.dataset.merged.friedelApart ? ", the Friedel opposites apart" : ""})`}${o.dataset.merged.absences ? ` · ${o.dataset.merged.absences} systematic absence${o.dataset.merged.absences === 1 ? "" : "s"} left out, as SHELXL's MERG 2 leaves them` : ""}` : `measured${o.dataset.merged ? ` · merged as SHELXL's MERG 2 (${o.dataset.merged.friedelApart ? "the Friedel opposites apart" : "the Friedel opposites merged"}${o.dataset.merged.absences ? `; ${absencesText(o.dataset.merged)}` : ""})` : ""}`} · ${o.dataset.reflections.length} used${satellites > 0 ? ` · ${satellites} satellite${satellites === 1 ? "" : "s"} left out` : ""}${omittedN > 0 ? ` · ${omittedN} omitted by hand` : ""}${outside > 0 && range ? ` · ${outside} outside ${range}` : ""}${o.excluded > 0 ? ` · ${o.excluded} rejected with ${filterRuleText(o, "|F_o² − F_c²|")}` : o.filterOn ? ` · the filter (${o.cutoffSigma > 0 || o.minExtinction ? filterRuleText(o, "|F_o² − F_c²|") : "no limit set"}) rejected none` : ""}` },
+    ...(satellites > 0 ? [{ label: "Satellites", value: satellitesLeftOutText(satellites) }] : []),
     ...(omitted.length > 0 ? [{ label: "Omitted", value: omitted.map((m) => `${m.h} ${m.k} ${m.l}${m.batch !== undefined ? ` (batch ${m.batch})` : ""}${m.reason ? `: ${m.reason}` : ""}`).join("; ") }] : []),
     { label: "Extinction", value: !params.some((p) => p.kind === "extinction" && (!p.fixed || p.value !== 0)) ? (o.dataset.origin === "refinement-listing" ? "none refined: the listing's Fo² have the extinction of the refinement that wrote it divided out (SHELXL's LIST 4)" : "none refined (held at 0)") : EXTINCTION_MODEL_LABELS[o.dataset.extinctionModel ?? "shelx"] },
     ...(o.dataset.radiation.kind === "xray" ? [{ label: "Anomalous scattering", value: dispersionLine(o.dataset.radiation.wavelength) ? `f′ and f″ at ${dispersionLine(o.dataset.radiation.wavelength)!.name} (Cromer & Liberman, 1981)` : `none: no tabulated line at λ ${o.dataset.radiation.wavelength} Å` }] : []),
@@ -870,7 +882,7 @@ export function singleCrystalReportInput(o: {
   ];
   const summary =
     `Single-crystal F² refinement of ${o.structure.name || o.structure.id}${o.structure.spaceGroup.hermannMauguin ? ` (${o.structure.spaceGroup.hermannMauguin})` : ""} against ${probeInSentence(o.dataset.radiation)} data: ` +
-    `R1 = ${pct(ag.r1)}, wR2 = ${pct(ag.wr2)}, GooF = ${num(ag.goof, 2)} with ${free} free parameter${free === 1 ? "" : "s"} over ${o.dataset.reflections.length} reflections (${o.dataset.merged ? mergedOnlyAbsences(o.dataset.merged, o.dataset.reflections.length) ? `${o.totalReflections} in the file, ${st.batches !== undefined ? "none measured twice in one batch" : "each once"}${o.dataset.merged.absences ? `, the ${o.dataset.merged.absences} systematic absences left out` : ""}` : `${o.totalReflections} measurements merged as SHELXL's MERG 2` : apart ? `${distinctReflections(apart)} unique, the Friedel mates apart` : `${distinctReflections(st)} unique`}). ` +
+    `R1 = ${pct(ag.r1)}, wR2 = ${pct(ag.wr2)}, GooF = ${num(ag.goof, 2)} with ${free} free parameter${free === 1 ? "" : "s"} over ${o.dataset.reflections.length} reflections (${o.dataset.merged ? mergedOnlyAbsences(o.dataset.merged, o.dataset.reflections.length) ? `${o.totalReflections - satellites} in the file, ${st.batches !== undefined ? "none measured twice in one batch" : "each once"}${o.dataset.merged.absences ? `, the ${o.dataset.merged.absences} systematic absences left out` : ""}` : `${o.totalReflections - satellites} measurements merged as SHELXL's MERG 2` : apart ? `${distinctReflections(apart)} unique, the Friedel mates apart` : `${distinctReflections(st)} unique`}). ` +
     magnetic.summary;
   const unique = distinctReflections(apart ?? st);
   const rIntShown = (apart ?? st).redundancy > 1 + 1e-9;
@@ -901,6 +913,7 @@ export function singleCrystalReportInput(o: {
     `R1 = Σ||F_o| − |F_c|| / Σ|F_o| over reflections with F_o² > 2σ(F_o²); wR2 = √(Σ w (F_o² − F_c²)² / Σ w (F_o²)²) and GooF = √(Σ w (F_o² − F_c²)² / (N − P)) over all reflections, ${weightText} (SHELX conventions).`,
     "R_int = Σ|F_o² − ⟨F_o²⟩| / Σ F_o² over Laue-equivalent groups with two or more members (in a non-centrosymmetric group, the Friedel mates apart and the systematic absences left out, as SHELXL merges it); R_σ = Σ σ(F_o²) / Σ F_o².",
     ...(counted ? [counted] : []),
+    ...(o.satelliteBatches ?? []).map((b) => `${b.line} ${b.details}`),
     ...(magnetic.section
       ? ["Magnetic reflections are computed from the moment component perpendicular to the scattering vector with the dipole ⟨j0⟩ form factor; with a magnetic model applied, the calculated intensity is nuclear + magnetic and one scale is shared."]
       : []),

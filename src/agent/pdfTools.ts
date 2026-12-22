@@ -24,7 +24,7 @@ import type { RefinementResult } from "@/core/refinement/types";
 import type { ReportCheck } from "@/core/export/report";
 import { coordinationShells, type ShellBond } from "@/core/crystal/geometry";
 import { pdfPhaseBindingsFor } from "@/core/workflow/pdf";
-import { esdsWithTies } from "@/core/refinement/constraints";
+import { esdsForDerived, fittedEsds, shownEsds } from "@/core/refinement/constraints";
 import { CORRELATION_LISTED, bondValenceCheck, boundsCheck, convergenceCheck, correlationsCheck, findingChecks, noResultCheck, siteSumChecks } from "@/agent/reportChecks";
 import type { ReferenceEntry } from "@/agent/references";
 import { clearSubgroupPlan, inForceLine, listSubgroupsView, lowerSymmetryPlan } from "@/agent/subgroupTools";
@@ -48,14 +48,14 @@ export function readPdfTool(name: string, input: Input, port: PdfAgentPort, host
       return { steps: suggest_next_steps({ assessment: assessment(s) }) };
     case "structure_table":
       if (input.against !== undefined) throw new Error("`against` is on the single-crystal page only, for now");
-      return { phases: s.refinedPhases.map((ph, k) => structureTable(ph, k, s.parameters, s.bindings, esdsWithTies(s.parameters, s.result))), ...(s.result ? {} : { note: "No refinement on screen: the values carry no esds." }) };
+      return { phases: s.refinedPhases.map((ph, k) => structureTable(ph, k, s.parameters, s.bindings, esdsForDerived(s.parameters, s.result))), ...(s.result ? {} : { note: "No refinement on screen: the values carry no esds." }) };
     case "bond_geometry":
       return bondsOf(s.refinedPhases, input, bond_geometry);
     case "interpret_structure":
       return interpret_structure({
         structure: s.refinedPhases[0]!,
         parameters: [...s.parameters],
-        ...(s.result ? { esd: { ...s.result.esd } } : {}),
+        ...(s.result ? { esd: fittedEsds(s.parameters, s.result) } : {}),
         magnetic: null,
       });
     case "list_subgroups":
@@ -173,7 +173,7 @@ function stateView(s: PdfLiveState, history: ProjectHistory | null, select: read
       : null,
     ...(s.warnings.length ? { warnings: s.warnings } : {}),
     convention: PDF_CONVENTION,
-    ...parameterSummary(s.parameters, s.result ? esdsWithTies(s.parameters, s.result) : undefined, select),
+    ...parameterSummary(s.parameters, s.result ? shownEsds(s.parameters, s.result) : undefined, select),
     history: historyView(history),
   };
 }
