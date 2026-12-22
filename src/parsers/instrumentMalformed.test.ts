@@ -656,3 +656,20 @@ describe("pull request 295, re-check of the small round", () => {
   });
 });
 
+
+describe("pull request 295, Codex on the final head", () => {
+  it("the report keeps the title notice where the page holds no profile from the file, and beside a profile not read", () => {
+    const noRow = ["! comment", "2026 12 22", "JOBT XRAY", "WAVE 1.5"].join("\n") + "\n";
+    const bank = parseInstrumentFile(noRow).banks[0]!;
+    expect(bank.extras.gsasNotRead).toEqual(["a line of numbers above JOBT/WAVE (line 2) is taken for the title"]);
+    expect(instrumentProfileRow(bank.parameters, true, bank, bank)).toEqual([{ label: "Instrument profile (file)", value: "Not read: a line of numbers above JOBT/WAVE (line 2) is taken for the title." }]);
+    const bad = ["2026 12 22", "JOBT XRAY", "WAVE 1.5", " oops -0.002 0.003 0 0 0"].join("\n") + "\n";
+    const b2 = parseInstrumentFile(bad).banks[0]!;
+    expect(instrumentProfileRow(b2.parameters, true, b2, b2)[0]!.value).toMatch(/^Not read: a line of numbers above JOBT\/WAVE \(line 1\) is taken for the title\. Not read: /);
+  });
+  it("the second wavelength's line follows the page's Kα₂ test", () => {
+    const two = (wave: string): string => ["A made-up X-ray diffractometer", "JOBT XRAY", `WAVE ${wave}`, " 0.004 -0.002 0.003 0.01 0.02 0", " 0.005 -0.003 0.004 0.01 0.02 0"].join("\n") + "\n";
+    for (const wave of ["1.5 -1.6 0.4", "1.5 1.5000001 0.4"]) expect(parseInstrumentFile(two(wave)).banks[0]!.extras.secondWavelengthRow, wave).toBeUndefined();
+    expect(parseInstrumentFile(two("1.5406 1.5444 0.5")).banks[0]!.extras.secondWavelengthRow).toBe(true);
+  });
+});

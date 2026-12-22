@@ -415,8 +415,8 @@ function parseFullProfIrf(text: string): Pick<InstrumentBank, "parameters" | "ex
   const read = line && "row" in line ? { uvw: irfUvw(line.row, notRead), xyz: irfXyz(line.row, notRead) } : undefined;
   // FullProf's manual writes one row for each wavelength; the second's is not used (task 047 decides more).
   // Only a real second wavelength: given, not 0, and not the first ("WAVE 2.4 2.4 0.0" is one wavelength).
-  // As the page models Kα₂: a second wavelength with a ratio above 0.
-  const secondRow = line !== null && "row" in line && line.below && lam2 !== undefined && lam2 !== 0 && lam2 !== lam1 && ratio !== undefined && ratio > 0;
+  // Only where the page models Kα₂ (kAlpha2Of, its one test: X-ray, λ₂ > 0 and apart from λ₁, a ratio above 0).
+  const secondRow = line !== null && "row" in line && line.below && "kAlpha2" in kAlpha2Of(radiationKind, lam1, lam2, ratio);
   const uvw = read?.uvw && read.xyz ? read.uvw : undefined;
   // The same line's Lorentzian (the owner's decision, 2026-12-22, task 045): FullProf's X is the strain term (tanθ), GSAS-II's Y;
   // its Y the size term (1/cosθ), GSAS-II's X; its Z a constant, which the page does not use (the "Not used" line).

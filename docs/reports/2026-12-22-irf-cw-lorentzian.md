@@ -17,7 +17,7 @@ Now (`parsers/instrument.ts` `parseFullProfIrf`, `irfXyz`):
   × 100, degrees to centidegrees.
 - A Z other than 0 is read onto the bank's extras (`lorentzZ`, centidegrees) and named as not
   used, in the file's own letter, value and unit: the card's line "Not used: FullProf's Z =
-  0.02°." and, on the card's detail, in the report, MCP and the Copilot, "FullProf's Z = 0.02°, a
+  0.02°." (the report's instrument row too) and, on the card's detail, in MCP and the Copilot, "FullProf's Z = 0.02°, a
   constant Lorentzian width, is read and not used: the page's Lorentzian has no constant term."
   A Z of 0 is not recorded.
 - The six values are one profile: one that cannot be read costs all six, as one of U, V, W did.
@@ -44,7 +44,7 @@ fail at `6306634f` (see the pull request).
 | 1 | A profile row ending in a comment, "0.25 -0.30 0.20 0.012 0.034 0 ! U V W X Y Z" (FullProf's manual writes it so) | "Profile not read" | the comment is not read, as FullProf ignores it; the row is read |
 | 2 | A row of four values, "0.21 -0.43 0.37 0.081" | y = 8.1 and no x: the page mixed its placeholder X = 1 with the file's strain term | no Lorentzian, as a row of three (the coordinator's decision) |
 | 3 | The words | "Z = 2 is read and left out", no unit; "the Lorentzian X and Y of the file" for a file whose letters swap | in the file's own letter, value and unit: "Not used: FullProf's Z = 0.02°." and "FullProf's Z = 0.02°, a constant Lorentzian width, is read and not used: the page's Lorentzian has no constant term." (an `.instprm`'s: "Z = 2 (centidegrees)"); where X and Y are shown, "GSAS-II's convention: FullProf's Y as X, its X as Y, × 100"; a project saved before this change shows no X, Y it never read |
-| 4 | Z left out, everywhere | the Instrument card alone said so | the same sentence in the report's instrument row, MCP's `parse_instrument` (`notUsed`) and the Copilot's `get_state` (`instrumentNotes.notUsed`) |
+| 4 | Z left out, everywhere | the Instrument card alone said so | the report's instrument row carries the card's short line, "Not used: FullProf's Z = 0.02°."; MCP's `parse_instrument` (`notUsed`) and the Copilot's `get_state` (`instrumentNotes.notUsed`) the full sentence, "FullProf's Z = 0.02°, a constant Lorentzian width, is read and not used: the page's Lorentzian has no constant term." |
 | 5 | Res | — | the Instrument card's line for a CW `.irf`: "Read as FullProf's Res = 1: the file's widths are the instrument's." (its detail's words are fix round 2's, below) |
 | 6 | What moves | — | below |
 
@@ -82,6 +82,14 @@ the reader takes for the title (or header under it) and `main` read as the row, 
 the card, in the report's instrument row and in MCP's `notRead`: "Not read: a line of numbers
 above JOBT/WAVE (line N) is taken for the title."; and the second wavelength's line only where the
 page models Kα₂ (a second wavelength with a ratio above 0). `main` 528e085f merged.
+
+## Codex on the final head (2026-12-22)
+
+The report keeps the title notice ("Not read: a line of numbers above JOBT/WAVE (line N) is taken
+for the title.") on every path: beside a profile that could not be read, and alone where the page
+holds no profile from the file. The second wavelength's line follows the page's own Kα₂ test,
+`kAlpha2Of` (X-ray, λ₂ above 0 and apart from λ₁, a ratio above 0): "WAVE 1.5 -1.6 0.4" and
+"WAVE 1.5 1.5000001 0.4" say nothing. The Z line is quoted as each place carries it (row 4 above).
 
 ## What changes for users (T2)
 

@@ -127,10 +127,12 @@ export function instrumentProfileRow(instrument: InstrumentParameters, loaded: b
   // A TOF file that gives the profile: the Instrument card's own line on it (app/tofWidthNote.ts); of a classic GSAS .prm, with its bank.
   const file = loaded ? fileProfileNote(instrument, prmBank) : null;
   if (file) return [{ label: "Instrument profile (file)", value: file.line }];
+  // A FullProf .irf's values not read (a line of numbers above JOBT/WAVE taken for the title), as the card says them, on every path below.
+  const irfNotRead = loaded && fileBank?.format === "irf" && fileBank.extras.gsasNotRead?.length ? `Not read: ${fileBank.extras.gsasNotRead.join("; ")}.` : "";
   // A file whose profile could not be read: said, since the fit ran on the page's own profile.
   const fault = loaded ? prmBank?.extras.gsasProfileNotRead : undefined;
-  if (fault !== undefined) return [{ label: "Instrument profile (file)", value: `Not read: ${fault}. The calibration (${instrument.kind === "tof" ? "difC, difA, Zero" : "the wavelength and Zero"}) is the file's; the peak shape is the page's own profile.` }];
-  if (!loaded || instrument.kind !== "constantWavelength" || instrument.u === undefined) return [];
+  if (fault !== undefined) return [{ label: "Instrument profile (file)", value: `${irfNotRead ? `${irfNotRead} ` : ""}Not read: ${fault}. The calibration (${instrument.kind === "tof" ? "difC, difA, Zero" : "the wavelength and Zero"}) is the file's; the peak shape is the page's own profile.` }];
+  if (!loaded || instrument.kind !== "constantWavelength" || instrument.u === undefined) return irfNotRead ? [{ label: "Instrument profile (file)", value: irfNotRead }] : [];
   const g = `U ${instrument.u.toFixed(3)}, V ${(instrument.v ?? 0).toFixed(3)}, W ${(instrument.w ?? 0).toFixed(3)} (Gaussian FWHM², centideg²)`;
   // A FullProf .irf's X and Y are held in GSAS-II's convention (its Y as X, its X as Y, × 100): said where they are shown.
   const irf = irfWords(fileBank, instrument);
@@ -138,8 +140,7 @@ export function instrumentProfileRow(instrument: InstrumentParameters, loaded: b
   const l = instrument.x !== undefined ? ` · X ${figures(instrument.x)}, Y ${figures(instrument.y ?? 0)} (Lorentzian, centideg${fromIrf ? "; GSAS-II's convention: FullProf's Y as X, its X as Y, × 100" : ""})` : "";
   const a = instrument.asymmetry ? ` · S/L ${instrument.asymmetry.sl}, H/L ${instrument.asymmetry.hl}` : "";
   const z = lorentzZUnused(fileBank);
-  // A FullProf .irf's values not read (a line of numbers above JOBT/WAVE taken for the title), as the card says them.
-  const notRead = fileBank?.format === "irf" && fileBank.extras.gsasNotRead?.length ? ` · Not read: ${fileBank.extras.gsasNotRead.join("; ")}.` : "";
+  const notRead = irfNotRead ? ` · ${irfNotRead}` : "";
   return [{ label: "Instrument profile (file)", value: `${g}${l}${a}${z ? ` · ${z.line}` : ""}${irf ? ` · ${irf.lines.join(" ")}` : ""}${notRead}` }];
 }
 
