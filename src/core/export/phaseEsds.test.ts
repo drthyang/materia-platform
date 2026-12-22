@@ -15,6 +15,8 @@ import type { PdfPattern, PowderPattern } from "@/core/diffraction/types";
 import type { ParameterBinding, ParameterKind, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
 import { refinementBundle } from "@/core/export/bundle";
+import { magneticStructureToMcif } from "@/core/export/cif";
+import type { MagneticModel } from "@/core/magnetic/types";
 import { atomTable, cellTerms } from "@/core/export/reportTables";
 import { export_bundle } from "@/mcp/tools";
 import { pageView, pdfguiBundleOf, pdfPage, phaseCifOf } from "@/app/pdfPage";
@@ -116,6 +118,126 @@ describe("a GSAS-II bundle of three phases", () => {
     expect(() => export_bundle({ target, structure: main, pattern, parameters: params, bindings, extraPhases: [second] })).toThrow(/the fit has rows of the phase “third”, which was not given/);
     // One phase under another id than its rows' is no second phase.
     expect(() => refinementBundle(target, main, pattern, { ...fitOf(["second"]) })).not.toThrow();
+  });
+
+  describe.each(["gsas2", "fullprof"] as const)("%s: a missing phase, however the main one is bound", (target) => {
+    const scaleOf = (targetId: string): ParameterBinding => ({ parameterId: `${targetId}_scale`, kind: "scale", targetId });
+    const scaleRow = (targetId: string): RefinementParameter => ({ id: `${targetId}_scale`, label: "scale", kind: "scale", value: 2, initialValue: 2, fixed: false, esd: 0.1 });
+    const run = (structure: StructureModel, ids: readonly Id[], scales: readonly string[], phases: readonly StructureModel[] = []) => () => {
+      const fit = fitOf(ids);
+      return refinementBundle(target, structure, pattern, { params: [...fit.params, ...scales.map(scaleRow)], bindings: [...fit.bindings, ...scales.map(scaleOf)], phases });
+    };
+
+    it("stops when the main phase has a scale and no other row (its cell held)", () => {
+      expect(run(main, ["second", "third"], ["main", "second", "third"])).toThrow(/phases “second”, “third”, which were not given/);
+      expect(run(main, ["second"], ["main"])).toThrow(/phase “second”, which was not given/);
+      expect(run(main, ["second", "third"], ["main"], [second])).toThrow(/phase “third”, which was not given/);
+    });
+
+    it("stops when the main phase was renamed beside other phases, or has no row at all", () => {
+      expect(run({ ...main, id: "renamed" }, ["main", "second", "third"], [])).toThrow(/“main”, “second”, “third”, which were not given/);
+      expect(run(main, ["second", "third"], [])).toThrow(/which were not given/);
+      expect(run(main, ["second", "third"], [], [second])).toThrow(/phase “third”, which was not given/);
+    });
+
+    it("stops when the other phase has a scale alone: it was written as the main phase's", () => {
+      expect(run(main, ["main"], ["main", "third"])).toThrow(/phase “third”, which was not given/);
+      expect(run(main, ["main"], [pattern.id, "third"])).toThrow(/phase “third”, which was not given/);
+    });
+
+    it("passes one phase under another id than its rows', its scale bound to the data or to that id", () => {
+      expect(run({ ...main, id: "renamed" }, ["main"], [])).not.toThrow();
+      expect(run({ ...main, id: "renamed" }, ["main"], [pattern.id])).not.toThrow();
+      expect(run({ ...main, id: "renamed" }, ["main"], ["main"])).not.toThrow();
+      expect(run(main, ["main", "second", "third"], ["main", "second", "third"], [second, third])).not.toThrow();
+      // The data read again under another id: the scale is still the one phase's.
+      expect(run(main, ["main"], ["an older pattern id"])).not.toThrow();
+    });
+  });
+
+  it("a tied row has its esd in the CIF: 2 × 0.01 for a cell that follows, the leader's for a complement and a shared B", () => {
+    const { params, bindings } = fitOf(["main", "second"]);
+    const rows = params.map((p): RefinementParameter => ({
+      ...p, ...({
+        main_a: { value: 4.45, esd: 0.01 }, main_occ: { value: 0.8, esd: 0.003 },
+        second_a: { value: 8.9, fixed: true, expression: "= 2*main_a" },
+        second_occ: { value: 0.2, fixed: true, expression: "= -1*main_occ+1" },
+        second_b: { value: 0.79, fixed: true, expression: "= main_b" },
+      } as Record<string, Partial<RefinementParameter>>)[p.id],
+    }));
+    const esd = Object.fromEntries(rows.filter((p) => !p.expression).map((p) => [p.id, p.esd!]));
+    const result = { status: "converged", parameters: Object.fromEntries(rows.map((p) => [p.id, p.value])), esd, agreement: { rFactor: 0.05 }, history: [] } as unknown as RefinementResult;
+    const out = (parameters: RefinementParameter[]) => cifsOf(export_bundle({ target: "gsas2", structure: main, pattern, parameters, bindings, result, extraPhases: [second] }).files);
+    const bare = rows.map(({ esd: _, ...p }) => p);
+    expect(out(bare).second).toMatchObject({ a: "8.90(2)", occ: "0.200(3)", u: CIF.main.u });
+    // The leader edited since the fit: neither has an esd.
+    const edited = out(bare.map((p) => (p.id === "main_a" ? { ...p, value: 4.46 } : p)));
+    expect([edited.main!.a, edited.second!.a]).toEqual(["4.46000", "8.92000"]);
+  });
+});
+
+/**
+ * A magnetic supercell's esds, by hand: a length n times the parent's has n
+ * times its esd, a coordinate along it an nth; an atom that the 4-fold
+ * (−y, x, z) places has x′ = −y, y′ = x, U′11 = U22, U′22 = U11, U′12 = −U12, and their esds.
+ */
+describe("the mCIF of a magnetic supercell", () => {
+  const p4 = ["x,y,z", "-x,-y,z", "-y,x,z", "y,-x,z"].map(parseSymmetryOperation);
+  const parent: StructureModel = {
+    id: "main", name: "main",
+    cell: { a: 4.45, b: 4.45, c: 5.2, alpha: 90, beta: 90, gamma: 90 },
+    spaceGroup: { hermannMauguin: "P 4", number: 75, operations: p4 },
+    sites: [
+      { label: "Mn1", element: "Mn", position: [0.2, 0.1, 0.3], occupancy: 0.9, adp: { kind: "anisotropic", uAniso: [0.01, 0.02, 0.015, 0.003, 0, 0] } },
+      { label: "O1", element: "O", position: [0, 0, 0.4], occupancy: 1, adp: { kind: "isotropic", bIso: 0.79 } },
+    ],
+  };
+  const rows: [string, ParameterKind, number, Partial<ParameterBinding>[]][] = [
+    ["a", "cellLength", 0.01, [{ targetKey: "a" }, { targetKey: "b" }]],
+    ["c", "cellLength", 0.004, [{ targetKey: "c" }]],
+    ["x", "positionShift", 0.002, [{ targetKey: "Mn1", axis: [1, 0, 0] }]],
+    ["y", "positionShift", 0.0005, [{ targetKey: "Mn1", axis: [0, 1, 0] }]],
+    ["z", "positionShift", 0.003, [{ targetKey: "O1", axis: [0, 0, 1] }]],
+    ["occ", "occupancy", 0.003, [{ targetKey: "Mn1" }]],
+    ["b", "bIso", 0.04, [{ targetKey: "O1" }]],
+    ["u11", "uAniso", 0.0004, [{ targetKey: "Mn1", uBasis: [1, 0, 0, 0, 0, 0] }]],
+    ["u22", "uAniso", 0.001, [{ targetKey: "Mn1", uBasis: [0, 1, 0, 0, 0, 0] }]],
+  ];
+  const params = rows.map(([id, kind, esd]): RefinementParameter => ({ id, label: id, kind, value: 0, initialValue: 0, fixed: false, esd }));
+  const bindings = rows.flatMap(([parameterId, kind, , to]) => to.map((t): ParameterBinding => ({ parameterId, kind, targetId: "main", ...t })));
+  /** One arm of the 4-fold's orbit has a moment, so the magnetic group keeps no 4-fold and the orbit splits. */
+  const model = (k: [number, number, number]): MagneticModel => ({ id: "m", parentStructureId: "main", propagation: [k], operations: [{ ...p4[0]!, timeReversal: 1 }], moments: [{ siteLabel: "Mn1", components: [0, 0, 3], frame: "crystallographic", formFactorId: "Mn2" }] } as unknown as MagneticModel);
+  const cell = (cif: string, key: string): string => cif.match(new RegExp(`_cell_${key}\\s+(\\S+)`))![1]!;
+  const atoms = (cif: string): Record<string, string[]> => Object.fromEntries([...cif.matchAll(/^ {2}((?:Mn1|O1)\S*) (?:Mn|O) (.*)$/gm)].map((m) => [m[1]!, m[2]!.split(" ")]));
+  const aniso = (cif: string): Record<string, string[]> => Object.fromEntries([...cif.matchAll(/^ {2}(Mn1\S*) (0\.\S+ .*)$/gm)].filter((m) => m[2]!.split(" ").length === 6).map((m) => [m[1]!, m[2]!.split(" ")]));
+
+  it("k = (0, 0, ½): the cell, the coordinates, the occupancy and the ADPs have the parent's esds, on the doubled axis scaled", () => {
+    const cif = magneticStructureToMcif(parent, model([0, 0, 0.5]), { params, bindings });
+    expect([cell(cif, "length_a"), cell(cif, "length_b"), cell(cif, "length_c"), cell(cif, "angle_alpha")]).toEqual(["4.450(10)", "4.450(10)", "10.400(8)", "90.0000"]);
+    // V = 2a²c: 2√((2ac·σa)² + (a²·σc)²) = 2√(0.4628² + 0.0792²) = 0.939, where a = b move together.
+    expect(cell(cif, "volume")).toBe("205.9(9)");
+    const at = atoms(cif);
+    // The atom as listed, and the one the 4-fold places at (−0.1, 0.2, 0.3): z halved.
+    const listed = Object.values(at).find((r) => r[0] === "0.200(2)")!;
+    expect(listed.slice(0, 4)).toEqual(["0.200(2)", "0.1000(5)", "0.15000", "0.900(3)"]);
+    const turned = Object.entries(at).find(([l, r]) => l.startsWith("Mn1") && r[1] === "0.200(2)")!;
+    expect(turned[1].slice(0, 4)).toEqual(["0.9000(5)", "0.200(2)", "0.15000", "0.900(3)"]);
+    expect(Object.entries(at).filter(([l]) => l.startsWith("O1")).map(([, r]) => [r[2], r[5]])).toContainEqual(["0.2000(15)", "0.0100(5)"]);
+    expect(Object.values(aniso(cif))).toContainEqual(["0.0100(4)", "0.0200(10)", "0.01500", "0.00300", "0.00000", "0.00000"]);
+    expect(aniso(cif)[turned[0]]).toEqual(["0.0200(10)", "0.0100(4)", "0.01500", "-0.00300", "0.00000", "0.00000"]);
+  });
+
+  it("a held cell keeps the esds the structure file gives it, scaled as well", () => {
+    const cif = magneticStructureToMcif({ ...parent, cellSu: { a: 0.01, b: 0.01, c: 0.004 } }, model([0, 0, 0.5]), {});
+    expect([cell(cif, "length_a"), cell(cif, "length_c"), cell(cif, "volume")]).toEqual(["4.450(10)", "10.400(8)", "205.9(9)"]);
+  });
+
+  it("k = 0: the rows of a split orbit have their site's esds, turned with it", () => {
+    const cif = magneticStructureToMcif(parent, model([0, 0, 0]), { params, bindings });
+    const at = atoms(cif);
+    const turned = Object.entries(at).find(([l, r]) => l.startsWith("Mn1_o") && r[1]!.startsWith("0.200"))!;
+    expect(turned[1].slice(0, 4)).toEqual([expect.stringMatching(/^-?0\.[19]000\(5\)$/), "0.200(2)", "0.30000", "0.900(3)"]);
+    expect(aniso(cif)[turned[0]]).toEqual(["0.0200(10)", "0.0100(4)", "0.01500", "-0.00300", "0.00000", "0.00000"]);
   });
 });
 

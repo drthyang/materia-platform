@@ -31,7 +31,7 @@ import { cellVolume } from "@/core/crystal/unitCell";
 import type { PowderProfile } from "@/core/workflow/powder";
 import { magneticComponentCurve } from "@/core/workflow/magneticPowder";
 import { pageInstrument } from "@/core/workflow/backgroundDefaults";
-import { type EqualTieUpdate, editedSinceFit, fittedEsds, esdsForDerived, shownEsds } from "@/core/refinement/constraints";
+import { type EqualTieUpdate, fittedEsds, esdsForDerived, shownEsds, withEsds } from "@/core/refinement/constraints";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { extractSizeStrain } from "@/core/diffraction/microstructure";
 import { PEAK_CORRECTION_IDS, type CorrectionsUpdate, type SiteTies, type MustrainModel, type SampleCorrections, type PeakCorrectionId } from "@/app/powderSpec";
@@ -1218,10 +1218,8 @@ export function PowderWorkbench({
   function writeBundle(target: "fullprof" | "gsas2"): void {
     // A reopened project's saved instrument values that its file does not give today are not written out as a
     // calibration: refinementBundle refuses them itself (core/diffraction/instrumentAgainstFile.ts), for every caller.
-    // A row edited since the fit carries NaN, as the page's CIF has it: it, and what it moves, are written without an esd.
-    const edited = editedSinceFit(powderParams, powderResult);
-    const esds = fittedEsds(powderParams, powderResult);
-    const withEsd = powderParams.map((p) => (edited.has(p.id) ? { ...p, esd: Number.NaN } : esds[p.id] !== undefined ? { ...p, esd: esds[p.id]! } : { ...p }));
+    // As the page's CIF: a tied row carries its tie's esd, and a row edited since the fit NaN, so that it, and what it moves, are written without one.
+    const withEsd = withEsds(powderParams, powderResult);
     const s = powderResult?.agreement.goodnessOfFit;
     const refinement: CifRefinementMeta | undefined = powderResult && wRpct !== ""
       ? { rwp: Number(wRpct), ...(s !== undefined ? { gof: s } : {}), nParam: withEsd.filter((p) => !p.fixed && !p.expression).length }

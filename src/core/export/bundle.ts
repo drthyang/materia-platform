@@ -254,7 +254,7 @@ export function refinementBundle(
 ): ZipEntry[] {
   refuseBeforeWriting(target, dataset, opts);
   const others = new Set([...(opts.otherPhaseIds ?? []), ...(opts.phases ?? []).map((p) => p.id)]);
-  refuseMissingPhase(target, structure, opts.bindings, others);
+  refuseMissingPhase(target, structure, dataset, opts.bindings, others);
   const values = resolveTies(opts.params, Object.fromEntries(opts.params.map((p) => [p.id, p.value])));
   const own = opts.bindings.filter((b) => !others.has(b.targetId));
   const primaryApplied = applyParameters(structure, own, values);
@@ -306,19 +306,33 @@ function refuseBeforeWriting(target: BundleTarget, dataset: DiffractionDataset, 
 }
 
 /** The kinds of a phase's own cell and atoms, bound to the phase's id. */
-const PHASE_MODEL_KINDS: ReadonlySet<ParameterKind> = new Set<ParameterKind>(["cellLength", "cellAngle", "atomX", "atomY", "atomZ", "positionShift", "occupancy", "bIso", "uAniso"]);
+const PHASE_MODEL_KINDS: ReadonlySet<ParameterKind> = new Set<ParameterKind>(["cellLength", "cellAngle", "atomX", "atomY", "atomZ", "positionShift", "occupancy", "bIso", "uAniso", "ridingTorsion"]);
+/** The other kinds each phase has its own row of; in a fit of one phase they are bound to the data's id instead. */
+const PHASE_OTHER_KINDS: readonly ParameterKind[] = ["scale", "poRatio", "stephensStrain", "anisoSizePerp", "anisoSizePar", "mustrainPerp", "mustrainPar"];
 
 /**
- * Rows of a second phase that the caller did not give: they would move the main
+ * Rows of a phase that the caller did not give: they would move the main
  * phase, whose cell and sites have the same keys, and write its CIF with the
- * other phase's cell. Rows of one phase alone, under another id, are the
- * structure's own (renamed since the fit).
+ * other phase's cell. Refused whenever a cell or an atom is bound to an id that
+ * is neither the structure's nor a given phase's, and whenever a scale (or
+ * another row each phase has one of) is, beside the main phase's own. One case
+ * is the structure itself, renamed since the fit: nothing is bound to its id,
+ * no other phase is given, and one other id is all there is.
  */
-function refuseMissingPhase(target: BundleTarget, structure: StructureModel, bindings: readonly ParameterBinding[], others: ReadonlySet<string>): void {
-  const moved = new Set(bindings.filter((b) => PHASE_MODEL_KINDS.has(b.kind) && !others.has(b.targetId)).map((b) => b.targetId));
-  if (!moved.delete(structure.id) || moved.size === 0) return;
-  const names = [...moved].map((id) => `“${id}”`).join(", ");
-  throw new Error(`${target === "fullprof" ? "FullProf" : "GSAS-II"} bundle: the fit has rows of the phase${moved.size > 1 ? "s" : ""} ${names}, which ${moved.size > 1 ? "were" : "was"} not given; the bundle is not written. Give every phase of the fit.`);
+function refuseMissingPhase(target: BundleTarget, structure: StructureModel, dataset: DiffractionDataset, bindings: readonly ParameterBinding[], others: ReadonlySet<string>): void {
+  const known = (id: string): boolean => id === structure.id || others.has(id);
+  const missing = new Set(bindings.filter((b) => PHASE_MODEL_KINDS.has(b.kind) && !known(b.targetId)).map((b) => b.targetId));
+  const model = missing.size;
+  for (const kind of PHASE_OTHER_KINDS) {
+    const bound = new Set(bindings.filter((b) => b.kind === kind && !others.has(b.targetId)).map((b) => b.targetId));
+    // One alone is the main phase's own, whatever id the data had at the fit.
+    if (bound.size > 1) for (const id of bound) if (id !== structure.id && id !== dataset.id) missing.add(id);
+  }
+  if (missing.size === 0) return;
+  const renamed = model === 1 && missing.size === 1 && !bindings.some((b) => known(b.targetId));
+  if (renamed) return;
+  const names = [...missing].map((id) => `“${id}”`).join(", ");
+  throw new Error(`${target === "fullprof" ? "FullProf" : "GSAS-II"} bundle: the fit has rows of the phase${missing.size > 1 ? "s" : ""} ${names}, which ${missing.size > 1 ? "were" : "was"} not given; the bundle is not written. Give every phase of the fit, each under the id its rows have.`);
 }
 
 /** A bundle's model is the nuclear structure, with no propagation vector: it cannot index satellites, and its `.hkl` has whole indices only. */

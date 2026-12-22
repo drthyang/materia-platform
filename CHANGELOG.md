@@ -604,8 +604,15 @@ release fixes bugs.
   and the reports were right. The values were right everywhere.
   - Over MCP, `export_bundle` stops when the fit has rows of a phase that was not
     passed: they moved the main phase, whose cell was then the other phase's.
-  - **Export again** a GSAS-II bundle, or a CIF from the PDF page, of a fit of
-    more than one phase.
+  - A row tied to another had no error in the GSAS-II bundle's CIFs (a cell of twice the
+    main phase's, a site's second occupancy, a shared B). It has the error its tie gives it.
+  - The mCIF of a magnetic supercell had no errors on the cell, the atoms and the ADPs.
+    It has them, scaled along an enlarged axis. Where the magnetic symmetry splits a site,
+    the anisotropic U of an atom that a rotation places was written unrotated there; it is
+    turned with the atom, as the page draws it.
+  - **Export again** a GSAS-II bundle of a fit of more than one phase or with tied rows, a
+    CIF from the PDF page of more than one phase, or an mCIF of a magnetic supercell with
+    anisotropic U.
 - **A value changed after a fit has no error bar until the next fit.** B edited from
   0.388 to 2.8 read 2.80(3), and the CIF wrote `Uiso 0.0355(4)`. On the powder,
   single-crystal and PDF pages, a value edited or reset by hand or by the Agent loses
