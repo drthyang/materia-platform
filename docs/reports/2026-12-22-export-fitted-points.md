@@ -59,7 +59,14 @@ non-count data: it did not):
     the centres' weights too, the left-out rows at 10⁻²⁰;
   - item 5: the `.pcr`'s Thmin 10 and Thmax 30 over a pattern written from 10 to 30, its
     excluded regions [9, 12], [26, 31] (the window's tails) and [13.5, 18.5] (the mask).
-- The examples' files against `main`: see the pull request.
+  Items 1, 2, 3 (the first) and 5 fail at `61709f50` (with `powderSpan` exported and the note's
+  text as stand-ins): GSAS-II took 10–13 and 19; B(19) read 14; no first line; no excluded
+  stretch. The time-of-flight weights test checks the port of `build_gpx.py`'s lines and passes
+  there too.
+- The examples' files against `main` 3a29bc76: the NOMAD bank, the synthetic pattern and the demo
+  session's, `.xye` and FullProf, byte-identical. The POWGEN example differs in one row: a zero
+  at 131 529 µs with an error of 19.39 (data that are not raw counts, so the fit leaves it out),
+  now written at an esd of 10¹⁰ in both files.
 
 ## What changes for users
 
