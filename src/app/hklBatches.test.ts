@@ -13,7 +13,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { StructureModel } from "@/core/crystal/types";
-import { batchesMergedNote, type SingleCrystalDataset } from "@/core/diffraction/types";
+import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
 import { mulberry32 } from "@/core/refinement/multiStart";
 import { parseShelxHkl } from "@/parsers/shelxHkl";
@@ -167,15 +167,15 @@ describe("the scale of a batch", () => {
   }, 60_000);
 });
 
-describe("what a batch scale does not survive: recorded for the owner, not chosen here", () => {
-  it("merging the equivalents averages the batches before their scale is known, and the rows go", () => {
+describe("a batch scale, a merge and an old project", () => {
+  it("merging the equivalents keeps the batches apart, and the row (the owner's decision, 2026-12-21; mergeWithinBatch.test.ts)", () => {
     // Every reflection measured in both batches.
     const text = [hkl([{ n: 1, k: 1 }]).split("\n").slice(0, -2), hkl([{ n: 2, k: 1.4 }]).split("\n")].flat().join("\n");
     const m = singleCrystalPage(structure, load(text));
     expect(batchRows(m)).toHaveLength(1);
     const merged = withMerged(m, true);
-    expect(batchRows(merged)).toEqual([]);
-    expect(pageView(merged).fittedSet.reflections).toHaveLength(HKL.length);
+    expect(batchRows(merged)).toEqual(batchRows(m));
+    expect(pageView(merged).fittedSet.reflections).toHaveLength(2 * HKL.length);
   });
 
   it("a project saved from a file read without the number of batch 1 opens as saved: no row, no value changed", () => {
@@ -191,23 +191,6 @@ describe("what a batch scale does not survive: recorded for the owner, not chose
 describe("what is said when batches are lost", () => {
   /** Every reflection in both batches, the second 1.4 times the first. */
   const both = (): SingleCrystalDataset => load([hkl([{ n: 1, k: 1 }]).split("\n").slice(0, -2), hkl([{ n: 2, k: 1.4 }]).split("\n")].flat().join("\n"));
-  const LOST = "The file has batches 1 and 2. Merging averages them as measured, before the scale of one against the other is known, and takes their scales out of the fit";
-
-  it("merging: on the Agent's card and in its result; the mean is neither batch's", async () => {
-    const { port } = singleCrystalPort(structure, both());
-    const seen: string[] = [];
-    const { ex } = executor(fakeHost(port).host, (entry) => { seen.push(entry.preview ?? ""); return true; });
-    const out = JSON.parse((await ex.run("merge_equivalents", { on: true })).text) as { note: string };
-    expect(seen.join("\n")).toContain(LOST);
-    expect(out.note).toContain(LOST);
-    const row = port.state().rows[0]!;
-    // Between 1 and 1.4, by the σ of the two.
-    expect(row.foSq / (SCALE * f2(row.h, row.k, row.l))).toBeGreaterThan(1.05);
-    expect(row.foSq / (SCALE * f2(row.h, row.k, row.l))).toBeLessThan(1.35);
-    // One batch: nothing to say.
-    expect(batchesMergedNote(load(hkl([{ n: 1, k: 1 }])))).toBeNull();
-  });
-
   it("the Agent reads one scale while every batch's is held at 1, and each batch's own once it is not", async () => {
     const { port } = singleCrystalPort(structure, atWavelength(load(hkl([{ n: 1, k: 1 }, { n: 2, k: 1.4 }, { n: 3, k: 0.7 }], 1))));
     const { ex } = executor(fakeHost(port).host, "auto");

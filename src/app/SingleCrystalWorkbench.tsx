@@ -11,6 +11,7 @@
  * single-crystal data is loaded.
  */
 
+import { distinctReflections } from "@/core/diffraction/merge";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, useCallback } from "react";
 import type { HistoryBinding } from "@/app/historyBinding";
 import type { EngineExportsRef } from "@/app/workbenchEngine";
@@ -22,7 +23,7 @@ import type { DistanceRestraint, StructureModel } from "@/core/crystal/types";
 import { restraintCount } from "@/core/crystal/restraints";
 import { withEsd as withEsdText } from "@/agent/structureTable";
 import type { AgentLink } from "@/agent/link";
-import { batchesMergedNote, isInversion, mergedOnlyAbsences, type ExtinctionModel, type OmittedMeasurement, type ResolutionRange, type ShelxWeighting, type SingleCrystalDataset, type TwinLaw } from "@/core/diffraction/types";
+import { batchesCountedNote, isInversion, mergedOnlyAbsences, type ExtinctionModel, type OmittedMeasurement, type ResolutionRange, type ShelxWeighting, type SingleCrystalDataset, type TwinLaw } from "@/core/diffraction/types";
 import type { Vec3 } from "@/core/math/types";
 import type { ReflectionObsCalc } from "@/core/workflow/obsCalc";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
@@ -413,8 +414,6 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     const next = withMerged(model, on);
     if (next === model) return;
     setModel(next);
-    const lost = on ? batchesMergedNote(dataset) : null;
-    if (lost) onNotice?.(lost);
     const nextSet = pageView(next).fittedSet;
     // A file merged by its data reduction loses only its absences: say so, not "merged".
     const onlyAbsences = on && nextSet.merged ? mergedOnlyAbsences(nextSet.merged, nextSet.reflections.length) : false;
@@ -621,6 +620,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     </div>
   );
   const st = merge.statistics;
+  const batchesCounted = batchesCountedNote(dataset);
   const cell = structure.cell;
   const probeLabel = probe === "xray" ? "X-ray · CW" : probe === "neutron" ? "Neutron · CW" : "Neutron · TOF";
   const wl = "wavelength" in effectiveRadiation ? ` · λ ${effectiveRadiation.wavelength} Å` : "";
@@ -644,7 +644,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
       chip: "✓ loaded",
       title: dataset.name,
       // A non-centrosymmetric group's merge as SHELXL reports it: the Friedel mates apart, the absences out.
-      meta: `${probeLabel}${wl} · ${st.observations} obs → ${st.friedelApart ? `${st.friedelApart.unique} unique (Friedel apart)` : `${st.unique} unique`} · ${(st.friedelApart ?? st).redundancy > 1 + 1e-9 ? `R_int ${pct((st.friedelApart ?? st).rInt)}` : "each reflection once"}${dataset.origin === "refinement-listing" ? " · a refinement's listing" : ""}`,
+      meta: `${probeLabel}${wl} · ${st.observations} obs → ${st.friedelApart ? `${distinctReflections(st.friedelApart)} unique (Friedel apart)` : `${distinctReflections(st)} unique`} · ${(st.friedelApart ?? st).redundancy > 1 + 1e-9 ? `R_int ${pct((st.friedelApart ?? st).rInt)}` : "each reflection once"}${dataset.origin === "refinement-listing" ? " · a refinement's listing" : ""}`,
     },
     {
       // The measurement's settings, out of the Data card so the row stays one
@@ -769,11 +769,12 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
               Laue class, a listing's Bijvoet pairs would read as an R_int that is only their anomalous difference. */}
           {qualityView === "refinement" && <div style={mergeStrip}>
             <Stat small value={`${st.observations}`} label={excluded > 0 ? "kept" : "observations"} />
-            <Stat small value={`${(st.friedelApart ?? st).unique}`} label={st.friedelApart ? "unique (Friedel apart)" : "unique"} />
+            <Stat small value={`${distinctReflections(st.friedelApart ?? st)}`} label={`${st.friedelApart ? "unique (Friedel apart)" : "unique"}${st.batches !== undefined ? ` · ${(st.friedelApart ?? st).unique} by batch` : ""}`} />
             <Stat small value={(st.friedelApart ?? st).redundancy.toFixed(2)} label="redundancy" />
             <Stat small value={(st.friedelApart ?? st).redundancy > 1 + 1e-9 ? pct((st.friedelApart ?? st).rInt) : "—"} label="R_int" />
             <Stat small value={pct((st.friedelApart ?? st).rSigma)} label="R_sigma" />
           </div>}
+          {qualityView === "refinement" && batchesCounted && <div style={{ fontSize: fz.small, color: color.secondary }}>{batchesCounted}</div>}
 
           {/* Outlier (σ) reflection filter: here in the working view; in the
               validation view it sits in the Outliers panel, where it acts. */}

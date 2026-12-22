@@ -17,7 +17,7 @@
 import type { SpaceGroup, UnitCell } from "@/core/crystal/types";
 import type { Mat3 } from "@/core/math/types";
 import { reciprocalMetricTensor } from "@/core/crystal/unitCell";
-import { canonicalKey, isCentrosymmetric, laueRotations, pointGroupRotations } from "@/core/diffraction/merge";
+import { batchKeyOf, canonicalKey, isCentrosymmetric, laueRotations, pointGroupRotations } from "@/core/diffraction/merge";
 
 export interface TwinLawTest {
   /** The law, h′ = R·h (rows), as `set_twin` and SHELXL's TWIN take it. */
@@ -44,6 +44,8 @@ export interface TwinLawRow {
   readonly l: number;
   readonly intensity: number;
   readonly sigma: number;
+  /** The batch it was measured in: the test's pairs are each of one batch. */
+  readonly batch?: number;
 }
 
 type M = number[][];
@@ -125,12 +127,14 @@ export function merohedralTwinLaws(rows: readonly TwinLawRow[], cell: UnitCell, 
   }
   if (laws.length === 0) return [];
 
-  // The intensities merged in the Laue class (the Friedel mates too: the test reads intensities, not their anomalous difference).
+  // The intensities merged in the Laue class (the Friedel mates too: the test reads intensities, not their anomalous difference), within
+  // a batch: a pair is of one, or the difference of two scales would read as less twinning.
+  const batchKey = batchKeyOf(rows);
   const laueKeyRotations = laueRotations(ops);
   const merged = new Map<string, { h: number; k: number; l: number; sum: number; var: number; n: number }>();
   for (const r of rows) {
     if (!(r.sigma > 0) || !Number.isFinite(r.intensity)) continue;
-    const key = canonicalKey(laueKeyRotations, r.h, r.k, r.l);
+    const key = canonicalKey(laueKeyRotations, r.h, r.k, r.l) + batchKey(r);
     const m = merged.get(key);
     if (m) {
       m.sum += r.intensity;
@@ -157,8 +161,9 @@ export function merohedralTwinLaws(rows: readonly TwinLawRow[], cell: UnitCell, 
     let sum = 0;
     let pairs = 0;
     for (const [key, i1] of strong) {
-      const [h, k, l] = key.split(",").map(Number) as [number, number, number];
-      const partner = canonicalKey(laueKeyRotations, ...apply(law as unknown as M, h, k, l));
+      const [indices, batch] = key.split("|") as [string, string | undefined];
+      const [h, k, l] = indices.split(",").map(Number) as [number, number, number];
+      const partner = canonicalKey(laueKeyRotations, ...apply(law as unknown as M, h, k, l)) + (batch !== undefined ? `|${batch}` : "");
       // Each pair once; a reflection the law maps onto its own equivalent carries no test.
       if (partner <= key) continue;
       const i2 = strong.get(partner);
