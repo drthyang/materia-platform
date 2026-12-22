@@ -134,7 +134,8 @@ export function instrumentProfileRow(instrument: InstrumentParameters, loaded: b
   const g = `U ${instrument.u.toFixed(3)}, V ${(instrument.v ?? 0).toFixed(3)}, W ${(instrument.w ?? 0).toFixed(3)} (Gaussian FWHM², centideg²)`;
   // A FullProf .irf's X and Y are held in GSAS-II's convention (its Y as X, its X as Y, × 100): said where they are shown.
   const irf = fileBank?.format === "irf";
-  const l = instrument.x !== undefined ? ` · X ${instrument.x}, Y ${instrument.y ?? 0} (Lorentzian, centideg${irf ? "; GSAS-II's convention: FullProf's Y as X, its X as Y, × 100" : ""})` : "";
+  const g10 = (v: number): number => Number(v.toPrecision(10));
+  const l = instrument.x !== undefined ? ` · X ${g10(instrument.x)}, Y ${g10(instrument.y ?? 0)} (Lorentzian, centideg${irf ? "; GSAS-II's convention: FullProf's Y as X, its X as Y, × 100" : ""})` : "";
   const a = instrument.asymmetry ? ` · S/L ${instrument.asymmetry.sl}, H/L ${instrument.asymmetry.hl}` : "";
   const z = lorentzZUnused(fileBank);
   return [{ label: "Instrument profile (file)", value: `${g}${l}${a}${z ? ` · ${z.line}` : ""}${irf ? ` · ${IRF_RES_LINE}` : ""}` }];
