@@ -445,6 +445,26 @@ release fixes bugs.
 
 ### Fixed
 
+- **Zero counts are fitted.** In a powder pattern a value of 0 that occurred five
+  times or more was taken for a mask and left out of the fit, wR, GoF and the
+  point count, unsaid: of Poisson counts of mean 1, more than a third of the
+  points. In raw counts a zero now counts with the error of one count, or with
+  the error the file gives it.
+  - Left out, and now said above the plot with the number and the reason:
+    a repeated negative value (GSAS's −3); zeros judged padding, far too many for
+    the counts beside them; zeros in data that are not raw counts, where the
+    size of one count is not known.
+  - The Le Bail step of the Prefit and MCP's cell check leave out the same
+    points; they fitted them all. With no point left the Prefit says "no data to
+    fit"; it returned a cell as if it had fitted one.
+  - MCP's `evaluate_pattern` and the Copilot's diagnosis use the fit's weights,
+    also for intensities below 1 without errors and for points with an error of 0.
+  - A pattern without zeros is fitted as before, to the last bit. **Refine again**
+    a saved project whose pattern has zero counts: its wR, GoF and values are of
+    the fit without them.
+  - Fits of a few counts per point still read low (docs/LIMITATIONS.md, "Low
+    counts").
+
 - **The fitted curve follows a direct coordinate, a riding torsion, a magnetic site's occupancy and orbit, and a site's symmetry images.** With an `atomX`, `atomY` or
   `atomZ` row, or a riding group's torsion, free, the powder and magnetic powder problems
   reused the curve of the last evaluation when only that row had moved; the PDF and

@@ -148,9 +148,10 @@ export function inspectDataRange(input: DataRangeInput): DataRangeReading {
       findings.push({ cause, from: pos(0), to: pos(last), points: last + 1, detail });
     };
 
-    // No counts at the very end.
+    // No data at the very end: the points the fit leaves out (a mask, padding); a zero that is fitted is a count.
+    // Without the fit's selection (`excluded`), the points without counts.
     let dead = 0;
-    while (dead < mE && (!valid[at(dead)] || yObs[at(dead)]! <= 0)) dead++;
+    while (dead < mE && (!valid[at(dead)] || (!input.excluded && yObs[at(dead)]! <= 0))) dead++;
     if (dead >= 3) add("no-counts", dead - 1, `${dead} points with no counts`);
 
     // A step: the counts jump up near the end and stay there, flat, to the
