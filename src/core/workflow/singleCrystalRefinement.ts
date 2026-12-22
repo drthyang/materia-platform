@@ -39,13 +39,14 @@ import type { AtomSite, RidingRule, StructureModel, SymmetryOperation, UnitCell 
 import { isCentrosymmetric, mergeEquivalents } from "@/core/diffraction/merge";
 import { isReflectionAbsent } from "@/core/crystal/symmetry";
 import { isInversion, type OmittedMeasurement, type ResolutionRange, type SingleCrystalDataset, type SingleCrystalReflection, type TwinLaw } from "@/core/diffraction/types";
-import type { ParameterBinding, ParameterKind, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
+import type { LargeAtomMove, ParameterBinding, ParameterKind, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { refine, type RefinementProblem } from "@/core/refinement/engine";
 import { allowedPositionShifts } from "@/core/crystal/siteConstraints";
 import { allowedAnisotropicAdpModes } from "@/core/crystal/adpConstraints";
 import { weightsFromSigma } from "@/core/refinement/factors";
 import { resolveTies, tieDependence } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
+import { withAtomMove } from "@/core/workflow/atomMove";
 import { scPlan, scStructureFactors, type ScDerivative, type ScKernelResult, type ScPlan } from "@/core/diffraction/scKernel";
 import {
   EXTINCTION_PARAMETER_LABELS,
@@ -338,7 +339,25 @@ export function isOmitted(r: Pick<SingleCrystalReflection, "h" | "k" | "l" | "ba
  * more: their scales are the refinement's to find. Each measurement's own
  * wavelength does not survive a merge.
  */
-export function mergedDataset(dataset: SingleCrystalDataset, operations: readonly SymmetryOperation[]): SingleCrystalDataset {
+/** The one batch number every reflection carries, if they all carry the same one. */
+export function loneBatch(reflections: readonly { readonly batch?: number }[]): number | undefined {
+  const batches = new Set(reflections.map((r) => r.batch));
+  return batches.size === 1 ? [...batches][0] : undefined;
+}
+
+export function mergedDataset(dataset: SingleCrystalDataset, operations: readonly SymmetryOperation[], opts: { readonly satellitesApart?: boolean } = {}): SingleCrystalDataset {
+  // Under a magnetic model the satellites stay as measured: the nuclear Laue class and absences are not the magnetic ones (one equivalent
+  // of a satellite can differ from another under the model, and a satellite at an index the nuclear group forbids is measured).
+  if (opts.satellitesApart && dataset.reflections.some((r) => isSatelliteIndex(r.h, r.k, r.l))) {
+    const satellites = dataset.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l));
+    const nuclearRows = dataset.reflections.filter((r) => !isSatelliteIndex(r.h, r.k, r.l));
+    const nuclear = mergedDataset({ ...dataset, reflections: nuclearRows }, operations);
+    // The merge keeps batch labels where its reflections hold two batches or more: nuclear reflections of one batch, beside satellites
+    // of another, keep theirs, which their scale row needs.
+    const lone = loneBatch(nuclearRows);
+    const labelled = lone === undefined ? nuclear.reflections : nuclear.reflections.map((r) => (r.batch === undefined ? { ...r, batch: lone } : r));
+    return { ...nuclear, reflections: [...labelled, ...satellites], merged: { ...nuclear.merged!, from: dataset.reflections.length, satellites: satellites.length } };
+  }
   const centric = isCentrosymmetric(operations);
   const merged = mergeEquivalents(dataset.reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0, ...(r.batch !== undefined ? { batch: r.batch } : {}) })), operations, { friedel: centric });
   const allowed = merged.reflections.filter((r) => !isReflectionAbsent(operations, r.h, r.k, r.l));
@@ -617,11 +636,15 @@ export function refineReweighted(
   let result = refine(problemAt(parameters), options);
   if (!weighted(dataset) || dataset.fitSigma) return result;
   let history = [...result.history];
+  // The far atom moves of every pass, each with its pass (1 the first): the last pass's own say nothing of an earlier one's (THY-128).
+  const movesOf = (r: RefinementResult, pass: number): LargeAtomMove[] => (r.diagnostics?.largeAtomMoves ?? []).map((m) => ({ ...m, pass }));
+  let moves = movesOf(result, 1);
   let passes = 0;
   for (; passes < 4 && (result.status === "converged" || result.status === "maxIterations"); passes++) {
     const start = parameters.map((p) => ({ ...p, value: result.parameters[p.id] ?? p.value }));
     const again = refine(problemAt(start), options);
     history = [...history, ...again.history];
+    moves = [...moves, ...movesOf(again, passes + 2)];
     const moved = Math.max(0, ...parameters.filter((p) => !p.fixed && !p.expression).map((p) => {
       const e = again.esd[p.id];
       return e && e > 0 ? Math.abs((again.parameters[p.id] ?? p.value) - (result.parameters[p.id] ?? p.value)) / e : 0;
@@ -634,7 +657,11 @@ export function refineReweighted(
   }
   // The message counts every cycle, as `history` does, not the last pass's alone.
   const how = result.status === "converged" ? "converged" : `stopped (${result.status})`;
-  return { ...result, history, message: `${how} after ${history.length} iteration(s), the weights re-evaluated at the fit's own Fc² ${passes} time${passes === 1 ? "" : "s"}` };
+  // A pass is named only where more than one ran.
+  if (passes === 0) moves = moves.map(({ pass: _p, ...m }) => m);
+  const diagnostics = result.diagnostics ? (moves.length > 0 ? { ...result.diagnostics, largeAtomMoves: moves } : (({ largeAtomMoves: _m, ...rest }) => rest)(result.diagnostics)) : result.diagnostics;
+  const out = { ...result, history, ...(diagnostics ? { diagnostics } : {}), message: `${how} after ${history.length} iteration(s), the weights re-evaluated at the fit's own Fc² ${passes} time${passes === 1 ? "" : "s"}` };
+  return out;
 }
 
 /**
@@ -858,7 +885,7 @@ export function buildSingleCrystalRefinementProblem(
         { id: "twin_first", terms: fractionIds.map((id) => ({ id: id!, coefficient: -1 })) },
       ]
     : [];
-  return { parameters, observations, weights, dataLength: nData, calculate, ...(total ? {} : { analyticColumns }), ...(combinations.length ? { combinations } : {}) };
+  return { parameters, observations, weights, dataLength: nData, calculate, ...(total ? {} : { analyticColumns }), ...(combinations.length ? { combinations } : {}), ...withAtomMove([{ structure, bindings }], parameters) };
 }
 
 export interface SingleCrystalRefinementComparison {

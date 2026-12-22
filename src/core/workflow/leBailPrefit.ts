@@ -34,6 +34,7 @@ import { minMax } from "@/core/math/extent";
 import { LE_BAIL_UNSETTLED } from "@/core/diagnostics/thresholds";
 import { resolveTies } from "@/core/refinement/constraints";
 import { weightsFromSigma, applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
+import { fitSigma, selectPoints } from "@/core/refinement/pointSelection";
 import { refine, type RefinementProblem } from "@/core/refinement/engine";
 
 const FWHM_ID = "__leBail_fwhm";
@@ -123,6 +124,8 @@ export interface LeBailPrefitOptions {
   /** Le Bail intensity-extraction cycles per evaluation. Default 6. */
   readonly cycles?: number;
   readonly fitRange?: FitRange;
+  /** The pattern holds only points a fit counts: a caller that cropped it selected them on the whole pattern first (pointSelection.ts). */
+  readonly selected?: boolean;
   /** Iteration cap of each stage. Default `MAX_ITERATIONS` (50); the engine's stopping rule ends a stage first. */
   readonly maxIterations?: number;
   /** TOF diffractometer calibration — REQUIRED for a TOF pattern (else every
@@ -322,6 +325,45 @@ export function leBailCellPrefit(
   cellParameters: readonly RefinementParameter[],
   cellBindings: readonly ParameterBinding[],
   options: LeBailPrefitOptions = {},
+): LeBailPrefitResult {
+  // The points the refinement leaves out (a mask, zeros judged padding) are taken away before the
+  // fit: a weight of 0 alone would leave them in the partition of the intensities and in the d range.
+  // A caller that cropped the pattern made the selection on the whole of it and says so (`selected`).
+  const excluded = options.selected ? [] : selectPoints(pattern.points.map((p) => p.yObs), pattern.points).excluded;
+  const kept = pattern.points.filter((_, i) => !excluded[i]);
+  const { min = -Infinity, max = Infinity } = options.fitRange ?? {};
+  if (!kept.some((p) => p.x >= min && p.x <= max)) throw new Error(`no data to fit: ${pattern.points.length === 0 ? "the pattern has no points" : `every point ${options.fitRange ? "in the fit range " : ""}is left out (masks, padding, or zeros in data that are not raw counts)`}`);
+  const counted = kept.length === pattern.points.length ? pattern : { ...pattern, points: kept };
+  const result = settledCellFit(structure, counted, cellParameters, cellBindings, options);
+  return counted === pattern ? result : { ...result, backgroundCurve: backOnto(pattern, kept, result.backgroundCurve) };
+}
+
+/** A curve over the kept points on every point of the pattern: a straight line across a gap, its end value beyond the ends. */
+function backOnto(pattern: PowderPattern, kept: readonly { readonly x: number }[], curve: readonly number[]): number[] {
+  const on = kept.map((p, i) => ({ x: p.x, v: curve[i]! })).sort((a, b) => a.x - b.x);
+  return pattern.points.map(({ x }) => {
+    let lo = 0;
+    let hi = on.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (on[mid]!.x < x) lo = mid + 1;
+      else hi = mid;
+    }
+    const right = on[lo];
+    const left = on[lo - 1];
+    if (!right) return left!.v;
+    if (!left || right.x === x) return right.v;
+    return left.v + ((right.v - left.v) * (x - left.x)) / (right.x - left.x);
+  });
+}
+
+/** The fit from the start, or the low-angle ladder's where that does not settle (leBailCellPrefit). */
+function settledCellFit(
+  structure: StructureModel,
+  pattern: PowderPattern,
+  cellParameters: readonly RefinementParameter[],
+  cellBindings: readonly ParameterBinding[],
+  options: LeBailPrefitOptions,
 ): LeBailPrefitResult {
   const direct = leBailCellFit(structure, pattern, cellParameters, cellBindings, options);
   if (!options.lowAngleFirst || !direct.refined || !(direct.rWeighted >= LE_BAIL_UNSETTLED)) return direct;
@@ -526,7 +568,7 @@ function leBailCellFit(
 
 
   const weights = applyExclusionMask(
-    weightsFromSigma(pattern.points.map((p) => p.sigma ?? (p.yObs > 0 ? Math.sqrt(p.yObs) : 1))),
+    weightsFromSigma(pattern.points.map((p) => fitSigma(p.yObs, p.sigma))),
     fitRangeMask(x, options.fitRange),
   );
 

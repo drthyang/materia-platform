@@ -77,7 +77,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "parse_powder_data",
     title: "Parse powder pattern",
-    description: "Auto-detect and parse powder data (xye/xy/dat/GSAS/FullProf/ILL). Returns the pattern, a summary (points, unit, range, radiation), and how the format was detected (source + confidence). Pass the instrument from parse_instrument so the radiation is right: X-ray or neutron, the wavelength, the polarization, and a lab tube's Kα₂ line. Of a GSAS histogram file with several banks it reads the first unless `bank` names another; the summary gives the bank read and the banks in the file.",
+    description: "Auto-detect and parse powder data (xye/xy/dat/GSAS/FullProf/ILL). Returns the pattern, a summary (points, unit, range, radiation), and how the format was detected (source + confidence). Pass the instrument from parse_instrument so the radiation is right: X-ray or neutron, the wavelength, the polarization, and a lab tube's Kα₂ line. Of a GSAS histogram file with several banks it reads the first unless `bank` names another; the summary gives the bank read and the banks in the file. `summary.rowsLeftOut` counts the rows that gave no point (a field empty, missing or not a number) and lists the first line numbers: tell the user. A file that can be read two ways, such as one whose commas may be decimal commas or separators, is an error that names the line.",
     inputSchema: {
       text: z.string().describe("Powder data file text"),
       filename: z.string().optional(),
@@ -435,7 +435,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "parse_pdf_data",
     title: "Parse reduced PDF G(r)",
-    description: "Parse a reduced pair-distribution-function file (.gr/.sq/.fq — diffpy PDFgetX3, PDFgetN or Mantid dialect) or a PDFgui fit export (.fgr) into a PdfPattern with its total-scattering metadata (Qmax, Qdamp, composition). For .fgr, `signal` picks the curve: 'observed' (default, Gcalc+Gdiff) or 'difference' (the fit residual — the mPDF signal for a neutron nuclear fit). When the file names no radiation the summary says `radiationAssumed: true` (read as X-ray): ask, and parse again with `scatteringType` if it is neutron data. The real-space entry point: feed `pattern` to build_pdf_model / refine_pdf.",
+    description: "Parse a reduced pair-distribution-function file (.gr/.sq/.fq — diffpy PDFgetX3, PDFgetN or Mantid dialect) or a PDFgui fit export (.fgr) into a PdfPattern with its total-scattering metadata (Qmax, Qdamp, composition). For .fgr, `signal` picks the curve: 'observed' (default, Gcalc+Gdiff) or 'difference' (the fit residual — the mPDF signal for a neutron nuclear fit). When the file names no radiation the summary says `radiationAssumed: true` (read as X-ray): ask, and parse again with `scatteringType` if it is neutron data. The real-space entry point: feed `pattern` to build_pdf_model / refine_pdf. `summary.rowsLeftOut` counts the rows that gave no point (a field empty, missing or not a number) and lists the first line numbers: tell the user. A file that can be read two ways, such as one whose commas may be decimal commas or separators, is an error that names the line.",
     inputSchema: {
       text: z.string().describe("Reduced PDF file text"),
       filename: z.string().optional(),

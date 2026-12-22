@@ -74,7 +74,7 @@ export function asymmetryDomainCount(page: AsymmetryDomainPage): number {
     const magnetic = page.magnetic;
     if (magnetic && magnetic.moments.length > 0) {
       // The satellites as the pattern draws them (magneticPowder.ts), kept where they carry intensity.
-      const appliedMag = applyMagneticMoments(magnetic, multi ? magneticPhaseBindings(bindings, structure.id) : bindings, resolved);
+      const appliedMag = applyMagneticMoments(magnetic, multi ? magneticPhaseBindings(bindings, structure.id) : bindings, resolved, primary.model.cell);
       const range = magneticDRange(pattern, primary);
       const lines = satelliteIntensities(primary.model, appliedMag, range.dMin, range.dMax, primary.po);
       const strongest = lines.reduce((m, s) => (s.squared > m ? s.squared : m), 0);

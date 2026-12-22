@@ -23,6 +23,7 @@ import type { SpaceGroup, UnitCell } from "@/core/crystal/types";
 import { dSpacing } from "@/core/crystal/unitCell";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { canonicalKey, laueRotations, mergeEquivalents, pointGroupRotations } from "@/core/diffraction/merge";
+import { isSatelliteIndex } from "@/core/diffraction/satellites";
 import { EXTINCTION_K } from "@/core/diagnostics/thresholds";
 
 export interface ScValidationRow {
@@ -57,6 +58,8 @@ export interface ScValidationInput {
    * mate, whose difference is the anomalous signal, not the merging).
    */
   readonly measurement?: readonly { readonly h: number; readonly k: number; readonly l: number; readonly intensity: number; readonly sigma: number; readonly batch?: number }[];
+  /** Under a magnetic model: each shell's R_int of its nuclear reflections alone (satellites are not averaged by the nuclear class). */
+  readonly rIntNuclearOnly?: boolean;
 }
 
 export interface ResolutionShell {
@@ -254,8 +257,9 @@ export function singleCrystalValidation(input: ScValidationInput): ScValidation 
     const inShell = expected?.filter((e) => e.d < upper && e.d >= lower);
     const shellExpected = inShell ? new Set(inShell.map((e) => e.key)) : undefined;
     const seen = shellExpected ? [...keys].filter((k) => shellExpected.has(k)).length : 0;
+    const nuclear = (r: { readonly h: number; readonly k: number; readonly l: number }): boolean => !input.rIntNuclearOnly || !isSatelliteIndex(r.h, r.k, r.l);
     const merged = mergeEquivalents(
-      measured ? measured.filter((x) => x.d < upper && x.d >= lower).map((x) => x.m) : run.map((p) => ({ h: p.row.h, k: p.row.k, l: p.row.l, intensity: p.row.foSq, sigma: p.s, ...(p.row.batch !== undefined ? { batch: p.row.batch } : {}) })),
+      measured ? measured.filter((x) => x.d < upper && x.d >= lower && nuclear(x.m)).map((x) => x.m) : run.filter((p) => nuclear(p.row)).map((p) => ({ h: p.row.h, k: p.row.k, l: p.row.l, intensity: p.row.foSq, sigma: p.s, ...(p.row.batch !== undefined ? { batch: p.row.batch } : {}) })),
       spaceGroup.operations,
     );
     const st = binStats(run);

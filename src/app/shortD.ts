@@ -12,7 +12,7 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { PowderPattern } from "@/core/diffraction/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { resolveTies } from "@/core/refinement/constraints";
-import { excludedPointMask } from "@/core/refinement/factors";
+import { excludedPointMask } from "@/core/refinement/pointSelection";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { phaseBindingsFor } from "@/core/workflow/multiPhase";
 import { magneticDRange, modelledFitRange, reflectionDRange, reflectionRange, startValues, type PowderProfile, type ReflectionRange } from "@/core/workflow/powder";
@@ -98,7 +98,7 @@ export function shortDReading(p: ShortDPage, window: Window | null): ShortDReadi
   if (!tof && range.stop === "data") return null;
   // The points the scored window drops from the fit window.
   const scored = scoredWindow(p, window);
-  const excluded = excludedPointMask(pattern.points.map((pt) => pt.yObs));
+  const excluded = excludedPointMask(pattern.points.map((pt) => pt.yObs), pattern.points);
   let leftOut = 0;
   pattern.points.forEach((pt, i) => {
     if (excluded[i]) return;

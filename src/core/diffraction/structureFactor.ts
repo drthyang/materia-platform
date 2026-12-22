@@ -51,15 +51,6 @@ export function scatteringTableFor(radiation: Radiation): ScatteringTable {
   return radiation.kind === "xray" ? xrayTableAt(radiation.wavelength) : neutronTable;
 }
 
-function almostEqualMod1(a: Vec3, b: Vec3, tol = 1e-3): boolean {
-  for (let i = 0; i < 3; i++) {
-    let d = Math.abs(a[i]! - b[i]!);
-    d = Math.min(d, 1 - d);
-    if (d > tol) return false;
-  }
-  return true;
-}
-
 /**
  * The subset of space-group operations that generate a site's DISTINCT orbit
  * (one coset representative per equivalent position) — cached. We cache the
@@ -71,27 +62,80 @@ function almostEqualMod1(a: Vec3, b: Vec3, tol = 1e-3): boolean {
  * out the coordinate gradient. Keyed by the operation-list identity (stable
  * across a calc/refinement) then a coarse position key.
  */
-const cosetCache = new WeakMap<readonly SymmetryOperation[], Map<string, SymmetryOperation[]>>();
+const cosetCache = new WeakMap<readonly SymmetryOperation[], OrbitCache>();
+/** One operation list's orbits by coarse position, and how far an image difference can move per move of the position. */
+interface OrbitCache {
+  readonly byPos: Map<string, { readonly pos: Vec3; readonly reps: SymmetryOperation[]; readonly margin: number }>;
+  readonly shiftPerMove: number;
+}
+/** The coincidence tolerance of a site's images: two coincide when every component of their difference, modulo 1, is within it. */
+const IMAGE_TOL = 1e-3;
+/**
+ * The most orbits kept per operation list. A refinement moves each site
+ * through new coarse keys (the Jacobian's steps, each cycle's move); past this
+ * the oldest is dropped, and an orbit dropped is worked out again, to the
+ * same operations.
+ */
+export const ORBIT_CACHE_LIMIT = 4096;
+/**
+ * How far an image difference can move when the position moves by Δ in every
+ * component: |(Rᵢ − Rⱼ)·Δ| ≤ (‖Rᵢ‖∞ + ‖Rⱼ‖∞)·Δ, ‖R‖∞ the largest sum of a row's
+ * absolute values. From the operations themselves: 2 at most in a standard
+ * setting (hexagonal axes), more in a skewed one.
+ */
+function shiftPerMove(ops: readonly SymmetryOperation[]): number {
+  let row = 0;
+  for (const op of ops) for (const r of op.rotation) row = Math.max(row, Math.abs(r[0]) + Math.abs(r[1]) + Math.abs(r[2]));
+  return 2 * row;
+}
+/** How many orbits an operation list holds (tests). */
+export function orbitCacheSize(ops: readonly SymmetryOperation[]): number {
+  return cosetCache.get(ops)?.byPos.size ?? 0;
+}
 export function distinctSiteOps(ops: readonly SymmetryOperation[], pos: Vec3): readonly SymmetryOperation[] {
-  let byPos = cosetCache.get(ops);
-  if (!byPos) {
-    byPos = new Map();
-    cosetCache.set(ops, byPos);
+  let cache = cosetCache.get(ops);
+  if (!cache) {
+    cache = { byPos: new Map(), shiftPerMove: shiftPerMove(ops) };
+    cosetCache.set(ops, cache);
   }
+  const { byPos } = cache;
+  // The coarse key holds one entry per site's neighbourhood, with the orbit's margin: the smallest distance, over the comparisons that
+  // decided it, between an image difference and the coincidence tolerance. A position nearer than that margin allows decides every
+  // comparison the same way, so the orbit is exactly the one it would get fresh; another is worked out afresh (a position across the
+  // tolerance has another orbit).
   const key = `${Math.round(pos[0] * 1e4)},${Math.round(pos[1] * 1e4)},${Math.round(pos[2] * 1e4)}`;
-  let reps = byPos.get(key);
-  if (!reps) {
-    reps = [];
-    const seen: Vec3[] = [];
-    for (const op of ops) {
-      const p = wrapFractional(applyOperation(op, pos));
-      if (!seen.some((q) => almostEqualMod1(q, p))) {
-        seen.push(p);
-        reps.push(op);
+  const hit = byPos.get(key);
+  if (hit) {
+    const moved = Math.max(Math.abs(pos[0] - hit.pos[0]), Math.abs(pos[1] - hit.pos[1]), Math.abs(pos[2] - hit.pos[2]));
+    if (cache.shiftPerMove * moved < hit.margin) return hit.reps;
+  }
+  const reps: SymmetryOperation[] = [];
+  const seen: Vec3[] = [];
+  let margin = Number.POSITIVE_INFINITY;
+  for (const op of ops) {
+    const p = wrapFractional(applyOperation(op, pos));
+    let same = false;
+    for (const q of seen) {
+      // The largest component of the difference, modulo 1: the images coincide when it is within the tolerance.
+      let far = 0;
+      for (let c = 0; c < 3; c++) {
+        const d = Math.abs(q[c]! - p[c]!);
+        far = Math.max(far, Math.min(d, 1 - d));
+      }
+      margin = Math.min(margin, Math.abs(far - IMAGE_TOL));
+      if (far <= IMAGE_TOL) {
+        same = true;
+        break;
       }
     }
-    byPos.set(key, reps);
+    if (!same) {
+      seen.push(p);
+      reps.push(op);
+    }
   }
+  // The oldest orbit out first, past the limit (a key worked out again replaces its own entry).
+  if (!byPos.has(key) && byPos.size >= ORBIT_CACHE_LIMIT) byPos.delete(byPos.keys().next().value!);
+  byPos.set(key, { pos: [pos[0], pos[1], pos[2]], reps, margin });
   return reps;
 }
 

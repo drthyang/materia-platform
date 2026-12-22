@@ -11,6 +11,8 @@
  */
 
 import { tofAbscissaeOf } from "@/parsers/tofBins";
+import { modelAlongAxes } from "@/core/magnetic/moment";
+import { momentEntriesFrom, type MomentEntry } from "@/core/crystal/cellExpansion";
 import type { StructureModel } from "@/core/crystal/types";
 import type { ParameterBinding, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { isMagneticModelParameterKind, isMomentParameterKind } from "@/core/refinement/types";
@@ -19,12 +21,12 @@ import { buildMagneticPowderProblem, magneticComponentCurve } from "@/core/workf
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { multiPhaseCurves } from "@/core/workflow/multiPhase";
 import { applyParameters } from "@/core/workflow/apply";
-import { isUserTie, withCurrentTies, withEqualTies, type EqualTieUpdate, withoutMovedEsds, patchedRow, withoutTiedEsds } from "@/core/refinement/constraints";
+import { isUserTie, resolveTies, withCurrentTies, withEqualTies, type EqualTieUpdate, withoutMovedEsds, patchedRow, withoutTiedEsds } from "@/core/refinement/constraints";
 import { activeZeroAdpFixes, withFixRecorded, withZeroAdpProposal, zeroAdpFix, zeroAdpProposals, type ZeroAdpFix, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
 import type { PeakShape } from "@/core/diffraction/profile";
 import { evaluateBackground, interpAnchors, type BackgroundType } from "@/core/diffraction/background";
 import { instrumentBackgroundDefault } from "@/core/workflow/backgroundDefaults";
-import { excludedPointMask } from "@/core/refinement/factors";
+import { excludedPointMask, selectPoints } from "@/core/refinement/pointSelection";
 import { powderAgreement, type PowderAgreementSet } from "@/core/diagnostics/powderValidation";
 import { radiationOf, withConstants, type InstrumentConstants, type InstrumentParameters } from "@/core/diffraction/instrument";
 import { withAntisite } from "@/core/crystal/antisite";
@@ -621,7 +623,9 @@ export interface MagneticRows {
  * combination of the allowed modes (the model then stays on show without rows,
  * as before).
  */
-export function fileMomentRows(structure: StructureModel, magnetic: MagneticModel): MagneticRows | null {
+export function fileMomentRows(structure: StructureModel, given: MagneticModel): MagneticRows | null {
+  // The mode rows are along the crystal axes: a file's moments in Cartesian components are taken along them too (the same vectors).
+  const magnetic = modelAlongAxes(given, structure.cell);
   if (!magnetic.operations || magnetic.moments.length === 0) return null;
   const k = magnetic.propagation[0] ?? [0, 0, 0];
   const ions = [...new Set(magnetic.moments.map((m) => m.siteLabel))].filter((l) => structure.sites.some((site) => site.label === l));
@@ -840,6 +844,27 @@ export function restraintRequest(s: Session): { restraints?: ReturnType<typeof p
 const phaseListOf = (s: Session): { structure: StructureModel; id: string }[] => s.extraPhases.map((st) => ({ structure: st, id: st.id }));
 
 /** Every phase with the current parameter values applied, a tied row's as its tie gives it, primary first; each phase's bindings routed by phase. */
+/**
+ * The applied magnetic model at the session's current row values (moments and k): what the satellite ticks, the 3D arrows and the
+ * mCIF show between refinements. A moment in Cartesian components that the mode rows drive is taken along the axes of the cell at
+ * these values, the cell drawn. The model as it is when a tie cannot be resolved (the refinement reports that).
+ */
+export function liveMagneticOf(s: Session): MagneticModel | null {
+  const mag = s.magnetic;
+  if (!mag) return null;
+  const values: Record<string, number> = Object.fromEntries(s.powderParams.map((p) => [p.id, p.value]));
+  try {
+    return applyMagneticMoments(mag, s.powderBindings, resolveTies(s.powderParams, values), refinedPhasesOf(s)[0]!.cell);
+  } catch {
+    return mag;
+  }
+}
+
+/** The 3D view's moment arrows: along the axes of the cell it draws, the refined one. */
+export function powderMomentEntries(live: MagneticModel, refined: StructureModel): MomentEntry[] {
+  return momentEntriesFrom(live, refined.cell);
+}
+
 export function refinedPhasesOf(s: Session): StructureModel[] {
   const values: Record<string, number> = {};
   for (const p of withCurrentTies(s.powderParams)) values[p.id] = p.value;
@@ -881,14 +906,14 @@ export function powderPageCurves(s: Session, window?: FitWindow | null): { nucle
 
 /**
  * The weighted R_wp with the engine's definition and point selection (1/σ²
- * weights, the excluded-sentinel plateau, the fit window; for a TOF overlay
+ * weights, the points core/refinement/pointSelection.ts leaves out, the fit window; for a TOF overlay
  * only where the reference calc > 0), so it matches the refinement's at
  * convergence and stays live as parameters are edited.
  */
 export function weightedR(s: Session, c: { readonly x: readonly number[]; readonly yObs: readonly number[]; readonly yCalc: readonly number[] }, fitWindow: FitWindow | null): number {
   const tof = s.pattern.xUnit === "tof";
   const window = scoredWindow(s, fitWindow);
-  const excluded = excludedPointMask(c.yObs);
+  const { excluded, sigma } = selectPoints(c.yObs, s.pattern.points);
   let num = 0, den = 0;
   for (let i = 0; i < c.yObs.length; i++) {
     const calc = c.yCalc[i] ?? 0;
@@ -896,8 +921,7 @@ export function weightedR(s: Session, c: { readonly x: readonly number[]; readon
     if (tof && calc <= 0) continue;
     if (window && (c.x[i]! < window.min || c.x[i]! > window.max)) continue;
     const o = c.yObs[i]!;
-    const sigma = s.pattern.points[i]?.sigma ?? (o > 0 ? Math.sqrt(o) : 1);
-    const w = sigma > 0 ? 1 / (sigma * sigma) : 1;
+    const w = 1 / (sigma[i]! * sigma[i]!);
     num += w * (o - calc) * (o - calc);
     den += w * o * o;
   }
@@ -913,7 +937,7 @@ export function weightedR(s: Session, c: { readonly x: readonly number[]; readon
 export function curvesGoodnessOfFit(s: Session, c: { readonly x: readonly number[]; readonly yObs: readonly number[]; readonly yCalc: readonly number[] }, fitWindow: FitWindow | null): number {
   const tof = s.pattern.xUnit === "tof";
   const window = scoredWindow(s, fitWindow);
-  const excluded = excludedPointMask(c.yObs);
+  const { excluded, sigma } = selectPoints(c.yObs, s.pattern.points);
   let chi2 = 0, n = 0;
   for (let i = 0; i < c.yObs.length; i++) {
     const calc = c.yCalc[i] ?? 0;
@@ -921,9 +945,7 @@ export function curvesGoodnessOfFit(s: Session, c: { readonly x: readonly number
     if (tof && calc <= 0) continue;
     if (window && (c.x[i]! < window.min || c.x[i]! > window.max)) continue;
     const o = c.yObs[i]!;
-    const sigma = s.pattern.points[i]?.sigma ?? (o > 0 ? Math.sqrt(o) : 1);
-    if (!(sigma > 0)) continue;
-    chi2 += ((o - calc) * (o - calc)) / (sigma * sigma);
+    chi2 += ((o - calc) * (o - calc)) / (sigma[i]! * sigma[i]!);
     n++;
   }
   const free = s.powderParams.filter((p) => !p.fixed && !p.expression).length;
@@ -944,16 +966,12 @@ export function pageAgreement(
 ): PowderAgreementSet {
   const tof = s.pattern.xUnit === "tof";
   const window = scoredWindow(s, fitWindow);
-  const excluded = excludedPointMask(c.yObs);
+  // weightedR's weights and points.
+  const { excluded, sigma } = selectPoints(c.yObs, s.pattern.points);
   const include = c.yObs.map((_, i) =>
     !excluded[i] &&
     !(tof && (c.yCalc[i] ?? 0) <= 0) &&
     !(window && (c.x[i]! < window.min || c.x[i]! > window.max)));
-  // weightedR's weights: the file's σ, counting statistics without one, unit weight for a σ that is not positive.
-  const sigma = c.yObs.map((o, i) => {
-    const given = s.pattern.points[i]?.sigma ?? (o > 0 ? Math.sqrt(o) : 1);
-    return given > 0 ? given : 1;
-  });
   return powderAgreement({
     yObs: c.yObs,
     yCalc: c.yObs.map((_, i) => c.yCalc[i] ?? 0),
@@ -964,10 +982,10 @@ export function pageAgreement(
   });
 }
 
-/** The points a fit uses: not excluded, inside the window (with the session: the window the list reaches, scoredWindow). */
-export function observationsIn(c: { readonly x: readonly number[]; readonly yObs: readonly number[] }, fitWindow: FitWindow | null, s?: ShortDPage): number {
-  const window = s ? scoredWindow(s, fitWindow) : fitWindow;
-  const excluded = excludedPointMask(c.yObs);
+/** The points a fit uses: not left out (pointSelection.ts), inside the window the reflection list reaches (scoredWindow). */
+export function observationsIn(c: { readonly x: readonly number[]; readonly yObs: readonly number[] }, fitWindow: FitWindow | null, s: ShortDPage): number {
+  const window = scoredWindow(s, fitWindow);
+  const excluded = excludedPointMask(c.yObs, s.pattern.points);
   let n = 0;
   c.x.forEach((x, i) => {
     if (!excluded[i] && !(window && (x < window.min || x > window.max))) n++;
@@ -1027,7 +1045,7 @@ export function powderFit(client: PowderCompute, page: PowderPageModel, options:
 export function withFitResult(s: Session, result: RefinementResult): Session {
   const powderParams = s.powderParams.map((p) => ({ ...p, value: result.parameters[p.id] ?? p.value }));
   return magneticApplied(s)
-    ? { ...s, magnetic: applyMagneticMoments(s.magnetic!, s.powderBindings, result.parameters), powderParams }
+    ? { ...s, magnetic: applyMagneticMoments(s.magnetic!, s.powderBindings, result.parameters, refinedPhasesOf({ ...s, powderParams })[0]!.cell), powderParams }
     : { ...s, powderParams };
 }
 

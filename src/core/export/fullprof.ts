@@ -130,6 +130,11 @@ function num(x: number, decimals: number, width: number): string {
   return finiteOrStop(x, "FullProf control file (.pcr): a value").toFixed(decimals).padStart(width);
 }
 
+/** A value that sets which points are fitted (Thmin, Thmax, an excluded region's edge): in full, the shortest text that reads back as the same double, so that no edge rounds onto or past a point. */
+function exact(x: number, width: number): string {
+  return String(finiteOrStop(x, "FullProf control file (.pcr): a value")).padStart(width);
+}
+
 /** Left-justified token padded to a column width. */
 function pad(s: string, width: number): string {
   return s.length >= width ? s + " " : s.padEnd(width);
@@ -250,7 +255,7 @@ function pushCell(lines: string[], structure: StructureModel): void {
 function pushExcluded(lines: string[], excluded: readonly (readonly [number, number])[]): void {
   if (excluded.length === 0) return;
   lines.push(`! Excluded regions (LowT  HighT) for Pattern#  1`);
-  for (const [lo, hi] of excluded) lines.push(`  ${num(lo, 4, 12)} ${num(hi, 4, 12)}`);
+  for (const [lo, hi] of excluded) lines.push(`  ${exact(lo, 12)} ${exact(hi, 12)}`);
 }
 
 /** The neutron lengths of the isotopes (only when Nsc > 0), after the excluded regions: name (A4), b in 10⁻¹² cm, an imaginary part FullProf does not use for neutrons, ITY = 0 (a length alone). */
@@ -313,7 +318,7 @@ function cwPcr(structure: StructureModel, opts: PcrExportOptions): string {
   lines.push(` ${num(wavelength, 6, 8)} ${num(lambda2, 6, 8)}  ${num(k2?.ratio ?? 0, 5, 7)} ${num(thMin, 3, 8)}  8.0000  0.0000  0.0000  180.00    0.0000  0.0000`);
   lines.push(`!`);
   lines.push(`!NCY  Eps  R_at  R_an  R_pr  R_gl     Thmin       Step       Thmax    PSD    Sent0`);
-  lines.push(`  5  0.10  1.00  1.00  1.00  1.00   ${num(thMin, 4, 9)}   ${num(step, 6, 8)}   ${num(thMax, 4, 8)}   0.000   0.000`);
+  lines.push(`  5  0.10  1.00  1.00  1.00  1.00   ${exact(thMin, 9)}   ${num(step, 6, 8)}   ${exact(thMax, 8)}   0.000   0.000`);
   lines.push(`!`);
   lines.push(`!2Theta/TOF/E(Kev)   Background  for Pattern#  1`);
   for (const [x, bkg] of background) {
@@ -396,7 +401,7 @@ function tofPcr(structure: StructureModel, opts: PcrExportOptions, inst: Extract
   lines.push(`!  Bkpos        Wdt    Iabscor for Pattern#  1`);
   lines.push(`  ${num(tMin, 3, 10)}    6.00     0`);
   lines.push(`!NCY  Eps  R_at  R_an  R_pr  R_gl    TOF-min      <Step>       TOF-max `);
-  lines.push(` 10  0.10  1.00  1.00  1.00  1.00 ${num(tMin, 4, 12)} ${num(step, 4, 11)} ${num(tMax, 4, 12)}`);
+  lines.push(` 10  0.10  1.00  1.00  1.00  1.00 ${exact(tMin, 12)} ${num(step, 4, 11)} ${exact(tMax, 12)}`);
   lines.push(`!`);
   lines.push(`!2Theta/TOF/E(Kev)   Background  for Pattern#  1`);
   for (const [x, bkg] of background) {

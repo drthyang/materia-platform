@@ -178,6 +178,8 @@ export interface SingleCrystalDataset {
     /** Systematic absences left out (unique reflections), and how many measurements they had: SHELXL counts the measurement without them (_diffrn_reflns_number). */
     readonly absences: number;
     readonly absentMeasurements?: number;
+    /** Under a magnetic model, the satellites kept as measured: neither merged by the nuclear Laue class nor left out as its absences. Absent ⇒ none. */
+    readonly satellites?: number;
   };
   /** The fit's weighting scheme (SHELXL's WGHT); absent ⇒ w = 1/σ². */
   readonly weighting?: ShelxWeighting;

@@ -29,7 +29,8 @@ import { correctionCorrelation } from "@/core/diffraction/corrections";
 import type { StructureModel } from "@/core/crystal/types";
 import { structureChecks } from "@/core/diagnostics/structureChecks";
 import { zeroAdpFixText, type ZeroAdpFix, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
-import { CARRIED_BELOW, CARRIED_MAX, CORRELATION_LIMIT, CORRELATION_REPORTED, DATA_PER_PARAMETER, GOF_BANDS, GOOF_SINGLE_CRYSTAL_BANDS, SHIFT_SETTLED } from "@/core/diagnostics/thresholds";
+import { atomMoveReading } from "@/core/diagnostics/atomMoveReading";
+import { ATOM_MOVE_WARNING, CARRIED_BELOW, CARRIED_MAX, CORRELATION_LIMIT, CORRELATION_REPORTED, DATA_PER_PARAMETER, GOF_BANDS, GOOF_SINGLE_CRYSTAL_BANDS, SHIFT_SETTLED } from "@/core/diagnostics/thresholds";
 
 /**
  * The assembly of a twin's fractions when the twin has both hands (a
@@ -52,6 +53,8 @@ export type FindingCategory =
   | "conditioning"
   | "parameterization"
   | "convergence"
+  // A cycle that moved an atom far (atomMoveReading.ts).
+  | "atom-move"
   | "physical"
   | "residual"
   | "misfit";
@@ -570,6 +573,18 @@ export function assessRefinement(input: AssessmentInput): RefinementAssessment {
       severity: result.status === "diverged" ? "critical" : "warning",
       summary: `Refinement status: ${result.status}.`,
       ...(result.message ? { detail: result.message } : {}),
+    });
+  }
+
+  // --- a cycle that moved an atom far -------------------------------------
+  const atomMove = atomMoveReading(result);
+  if (atomMove) {
+    findings.push({
+      category: "atom-move",
+      severity: "warning",
+      summary: atomMove.summary,
+      detail: atomMove.detail,
+      evidence: { atom: atomMove.largest.atom, distance: atomMove.largest.distance, cycle: atomMove.largest.cycle, cycles: atomMove.cycles, limit: ATOM_MOVE_WARNING },
     });
   }
 
