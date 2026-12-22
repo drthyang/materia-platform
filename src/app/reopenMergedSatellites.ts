@@ -22,7 +22,8 @@ export function withoutMergedSatellitesFit(structures: readonly StructureModel[]
   if (satellites === 0) return same;
   // Without the stored fit, so that this page does not ask it again.
   const page = singleCrystalPage(structures[0]!, ws.dataset, { restore: { ...ws, refinement } });
-  if (storedFitDistanceOn(page, lastResult) <= SAME_FIT) return same;
+  // Fewer observations too: satellites at F² = 0 that it left out as absences add nothing to R and wR.
+  if (storedFitDistanceOn(page, lastResult, { fewerToo: true }) <= SAME_FIT) return same;
   return {
     workspace: { ...ws, refinement: { ...refinement, parameters: refinement.parameters.map(withoutEsd) } },
     note: `The fit saved in this project is not shown: its R factors are not those of its parameters on the reflections this page fits. Merged under the magnetic model, the ${satellites} satellite${satellites === 1 ? " is" : "s are"} kept as measured now; a version before 2026-12-22 merged them by the nuclear Laue class and left out those its absences forbid. The parameter values are as saved: refine again. The file is not changed until you save it.`,

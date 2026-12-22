@@ -801,6 +801,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
               parameters={params}
               nonPositiveDefinite={nonPositiveDefinite}
               xray={probe === "xray"}
+              magnetic={model.magnetic !== null}
               selected={selected}
               onSelect={setSelected}
               outlierFilter={outlierFilter}

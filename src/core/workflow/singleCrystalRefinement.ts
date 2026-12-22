@@ -343,8 +343,14 @@ export function mergedDataset(dataset: SingleCrystalDataset, operations: readonl
   // of a satellite can differ from another under the model, and a satellite at an index the nuclear group forbids is measured).
   if (opts.satellitesApart && dataset.reflections.some((r) => isSatelliteIndex(r.h, r.k, r.l))) {
     const satellites = dataset.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l));
-    const nuclear = mergedDataset({ ...dataset, reflections: dataset.reflections.filter((r) => !isSatelliteIndex(r.h, r.k, r.l)) }, operations);
-    return { ...nuclear, reflections: [...nuclear.reflections, ...satellites], merged: { ...nuclear.merged!, from: dataset.reflections.length, satellites: satellites.length } };
+    const nuclearRows = dataset.reflections.filter((r) => !isSatelliteIndex(r.h, r.k, r.l));
+    const nuclear = mergedDataset({ ...dataset, reflections: nuclearRows }, operations);
+    // The merge keeps batch labels where its reflections hold two batches or more: nuclear reflections of one batch, beside satellites
+    // of another, keep theirs, which their scale row needs.
+    const batches = new Set(nuclearRows.map((r) => r.batch));
+    const only = batches.size === 1 ? [...batches][0] : undefined;
+    const labelled = only === undefined ? nuclear.reflections : nuclear.reflections.map((r) => (r.batch === undefined ? { ...r, batch: only } : r));
+    return { ...nuclear, reflections: [...labelled, ...satellites], merged: { ...nuclear.merged!, from: dataset.reflections.length, satellites: satellites.length } };
   }
   const centric = isCentrosymmetric(operations);
   const merged = mergeEquivalents(dataset.reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0, ...(r.batch !== undefined ? { batch: r.batch } : {}) })), operations, { friedel: centric });

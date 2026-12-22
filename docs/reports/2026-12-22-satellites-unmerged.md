@@ -36,7 +36,11 @@ index included: nothing about satellites is averaged). The merge records the num
 | A saved project merged under a model | `reopenMergedSatellites.ts`: the stored fit is shown only if its R factors are those of its parameters on the reflections fitted now (the shared check of #275 and #278) |
 
 Without a model the fitted set is bit-identical (satellites take no part, #278); with
-merging off nothing changes.
+merging off nothing changes. Without a model and merged, the set with satellites (the
+exports, Refine moments, the supercell panel) does change, by the owner's decision that
+satellites are never averaged by the nuclear class: on this file's data main gave them 87
+merged satellites of the 180 measured, and now all 180 as measured; on the reviewers'
+file the `.int` export goes from 2 rows to 4.
 
 ## Model-visible text, word for word
 
@@ -97,6 +101,19 @@ owner: merge such data by the magnetic Laue class, or not at all.
 Whole-project `npx tsc -b --noEmit` 0 and `npm run lint` 0. 228 related test files
 (the Agent, satellites, merging, single crystal, reports, magnetic, workflow, diffraction,
 ui, and #281's and #283's): 1800 passed, 0 failed. The full suite runs on CI.
+
+## Review round 1
+
+Codex: BLOCKER; Claude: no blocker. Each item reproduced first: the four tests
+"review round 1" in `satellitesUnmerged.test.ts` all fail at `feb3c1d5`.
+
+| Item | Before (feb3c1d5) | Now |
+| --- | --- | --- |
+| 1. Satellites in batch 1, nuclear reflections in batch 2 at 3 times its scale, held | the merge dropped batch 2's labels: the moment 1.732 for 3 (√3 off) | the nuclear reflections of one batch keep its label; merged gives (3, 1, 0.5), as unmerged |
+| 2. A fit stored on fewer observations, with the same R and wR (zero-intensity satellites main left out as absences) | kept, without a note | not shown, with the note: the shared check counts the observations both ways (`storedFitDistance`'s `fewerToo`, used here only) |
+| 3. The Copilot's R_int and counts | `merge_equivalents` gave the R_int of the set before the merge, satellites in; `reflection_statistics` gave "measured" with the satellites beside nuclear unique and redundancy, its shells' n adding to both | with a model on, R_int, R_σ, redundancy and the counts are the nuclear reflections', before merging and after, the satellites counted beside ("satellites": N); `merge_equivalents`: "N nuclear measurements merged into M reflections …; the S satellites are kept as measured …" |
+| 4. The R_int by shell (the Validation view, its checks, the Copilot) | a shell of satellites alone showed an R_int (28.26 % in the reviewer's case) | of the nuclear reflections alone (`rIntNuclearOnly`) |
+| 5. Without a model, merged: the export and Refine moments | (as above) | accepted by the coordinator as the owner's decision; stated above, with the counts |
 
 ## Not done
 

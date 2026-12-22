@@ -41,11 +41,14 @@ export function moreObservations(problem: RefinementProblem, result: RefinementR
  * and wR need not show. R_exp is not compared as such: it moves with the number
  * of parameters counted, which a tie made or released after the fit changes.
  */
-export function storedFitDistance(problem: RefinementProblem, result: RefinementResult): number {
+export function storedFitDistance(problem: RefinementProblem, result: RefinementResult, opts: { readonly fewerToo?: boolean } = {}): number {
   const now = agreementAt(problem, result.parameters, Object.keys(result.esd).length);
   // Half an observation, and a weighting scheme's weights, taken at the start of the last cycle, a little more.
   const n = problem.dataLength ?? problem.observations.length;
-  if (moreObservations(problem, result) > 0.5 + 2e-3 * n) return Infinity;
+  const more = moreObservations(problem, result);
+  if (more > 0.5 + 2e-3 * n) return Infinity;
+  // With `fewerToo`, a fit on fewer observations than these too (reflections it left out that add nothing to R and wR, at F² = 0).
+  if (opts.fewerToo && -more > 0.5 + 2e-3 * n) return Infinity;
   const was = result.agreement;
   const off = (a: number | undefined, b: number | undefined): number => (a === undefined || b === undefined ? 0 : a === b ? 0 : Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b)));
   return Math.max(off(was.rFactor, now.rFactor), off(was.rWeighted, now.rWeighted));

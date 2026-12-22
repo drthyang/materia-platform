@@ -420,8 +420,9 @@ class View implements SingleCrystalPageView {
     const source = this.m.merged ? this.measurement : this.activeDataset;
     const ops = this.structure.spaceGroup.operations;
     const apart = keepsBatchesApart(this.probedDataset);
-    // Merged under a magnetic model, the satellites are kept as measured: the merge's statistics are of the nuclear reflections.
-    const nuclearOnly = this.m.merged && this.m.magnetic !== null;
+    // Under a magnetic model the satellites are never averaged by the nuclear class: the merge's statistics (R_int, R_σ, redundancy,
+    // the counts) are of the nuclear reflections, before merging and after.
+    const nuclearOnly = this.m.magnetic !== null;
     return this.memo("merge", [source, ops, nuclearOnly], () =>
       measurementMerge(source.reflections.filter((r) => !nuclearOnly || !isSatelliteIndex(r.h, r.k, r.l)).map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0, ...(apart && r.batch !== undefined ? { batch: r.batch } : {}) })), ops),
     );
@@ -923,12 +924,12 @@ function withSetNote(m: SingleCrystalPageModel, result: RefinementResult): Refin
  * the reflections this page fits (`storedFitDistance`): 0 when it was run on
  * them, as the page now reads the file and its settings.
  */
-export function storedFitDistanceOn(m: SingleCrystalPageModel, result: RefinementResult): number {
+export function storedFitDistanceOn(m: SingleCrystalPageModel, result: RefinementResult, opts: { readonly fewerToo?: boolean } = {}): number {
   const at = { ...m, params: m.params.map((p) => ({ ...p, value: result.parameters[p.id] ?? p.value })) };
   const v = pageView(at);
   const bindings = [...v.bindings, ...m.momentBindings];
   const problem = m.magnetic ? buildMagneticSingleCrystalProblem(v.fitStructure, m.magnetic, v.activeDataset, at.params, bindings) : buildSingleCrystalRefinementProblem(v.fitStructure, v.activeDataset, at.params, bindings);
-  return v.activeDataset.reflections.length === 0 ? Infinity : storedFitDistance(problem, result);
+  return v.activeDataset.reflections.length === 0 ? Infinity : storedFitDistance(problem, result, opts);
 }
 
 /** A refinement's outcome on the page. */
@@ -1187,6 +1188,21 @@ export function liveStateOf(m: SingleCrystalPageModel, extra: { readonly busy: b
   };
 }
 
+/** The statistics the Validation view reads (SingleCrystalValidation.tsx), built the same way: null with no reflection on screen. */
+export function pageValidationOf(m: SingleCrystalPageModel): ReturnType<typeof singleCrystalValidation> | null {
+  const v = pageView(m);
+  const rows = v.obsCalc;
+  if (rows.length === 0) return null;
+  const nParams = m.params.filter((p) => !p.fixed && !p.expression).length;
+  const structure = v.refinedStructure;
+  return singleCrystalValidation({
+    rows: rows.map((r) => ({ h: r.h, k: r.k, l: r.l, foSq: r.iObs, fcSq: r.iCalc, ...(r.sigma !== undefined ? { sigma: r.sigma } : {}), ...(r.batch !== undefined ? { batch: r.batch } : {}) })),
+    cell: structure.cell, spaceGroup: structure.spaceGroup, nParams,
+    // Under a magnetic model each shell's R_int is of its nuclear reflections, as the Validation view gives it.
+    rIntNuclearOnly: m.magnetic !== null,
+  });
+}
+
 /**
  * The Validation view's checks of the fit on screen (SingleCrystalValidation.tsx),
  * built the same way: the SHELX agreement and the statistics over the
@@ -1202,10 +1218,7 @@ export function validationVerdictOf(m: SingleCrystalPageModel): ValidationVerdic
   const sg = rows.map((r) => r.sigma ?? 0);
   const ag = singleCrystalAgreement(fo, fc, sg, shelxWeights(fo, fc, sg), nParams);
   const structure = v.refinedStructure;
-  const validation = singleCrystalValidation({
-    rows: rows.map((r) => ({ h: r.h, k: r.k, l: r.l, foSq: r.iObs, fcSq: r.iCalc, ...(r.sigma !== undefined ? { sigma: r.sigma } : {}), ...(r.batch !== undefined ? { batch: r.batch } : {}) })),
-    cell: structure.cell, spaceGroup: structure.spaceGroup, nParams,
-  });
+  const validation = pageValidationOf(m)!;
   return singleCrystalChecks({
     validation, goof: ag.goof, result: m.result, parameters: m.params,
     nonPositiveDefinite: nonPositiveDefiniteSites(structure),

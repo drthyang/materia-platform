@@ -18,7 +18,7 @@ import { ComputeClient } from "@/workers/computeClient";
 import { executor, fakeHost, singleCrystalPort } from "@/testSupport/agentHeadless";
 import { handoff } from "@/app/magneticStep";
 import { reopenedWorkspace } from "@/app/pdfModeBasis";
-import { liveStateOf, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, withFit, withMagneticModel, withMerged, workspaceOf, type SingleCrystalPageModel } from "@/app/singleCrystalPage";
+import { liveStateOf, pageValidationOf, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, withFit, withMagneticModel, withMerged, workspaceOf, type SingleCrystalPageModel } from "@/app/singleCrystalPage";
 
 const T = 120_000;
 /** P 2₁ (b unique), Mn on a general position, k = (0, ½, 0). */
@@ -145,3 +145,83 @@ describe("projects saved by main (045d8d33) with the magnetic model on, this fil
   });
 });
 
+
+describe("review round 1", () => {
+  /** Data from the model: nuclear and satellites, with the batches given, batch 2 at `ratio` times batch 1's scale. */
+  const made = (amps: Readonly<Record<string, number>>, batchOf: (satellite: boolean) => number | undefined, ratio = 1): SingleCrystalDataset => {
+    const rows: SingleCrystalReflection[] = [...hkl.map(([h, k, l]) => ({ h, k, l, iObs: 1, sigma: 1 })), ...hkl.map(([h, k, l]) => ({ h, k: k + 0.5, l, iObs: 1, sigma: 1 }))]
+      .map((r) => { const b = batchOf(isSatelliteIndex(r.h, r.k, r.l)); return b === undefined ? r : { ...r, batch: b }; });
+    const truth = withModel(singleCrystalPage(structure, set(rows)), amps);
+    const t = { ...truth, params: truth.params.map((p) => (p.kind === "scale" ? { ...p, value: 7 } : p.id === "bscale_2" ? { ...p, value: ratio } : p)) };
+    const fc = pageView(t).comparison.rows.map((r) => r.fcSq);
+    return set(rows.map((r, i) => ({ ...r, iObs: fc[i]!, sigma: 0.01 * fc[i]! + 0.01 })));
+  };
+  const fitOf = async (m: SingleCrystalPageModel) => withFit(m, await singleCrystalFit(client, m));
+
+  it("1: satellites in batch 1, nuclear reflections in batch 2 at 3 times its scale, held: merged, the moment as unmerged, (3, 1, 0.5)", async () => {
+    const data = made(truthAmps, (sat) => (sat ? 1 : 2), 3);
+    const start = (merged: boolean) => {
+      const m = free(withMerged(withModel(singleCrystalPage(structure, data), Object.fromEntries(build.params.map((p) => [p.id, 1]))), merged));
+      return { ...m, params: m.params.map((p) => (p.id === "bscale_2" ? { ...p, value: 3, fixed: true } : p)) };
+    };
+    const merged = start(true);
+    expect(pageView(merged).fittedSet.reflections.filter((r) => !isSatelliteIndex(r.h, r.k, r.l)).every((r) => r.batch === 2)).toBe(true);
+    const [a, b] = [await fitOf(start(false)), await fitOf(merged)];
+    moment(a).forEach((v, i) => expect(Math.abs(v)).toBeCloseTo([3, 1, 0.5][i] ?? 0, 4));
+    moment(b).forEach((v, i) => expect(v).toBeCloseTo(moment(a)[i]!, 4));
+  }, T);
+
+  it("2: a fit stored on fewer observations, with the same R and wR (zero satellites main left out as absences), is not shown", async () => {
+    // Moment along b: the 0k0 satellites, which P 2₁'s rule left out on main, have no intensity, so R and wR do not tell them.
+    const alongB = Object.fromEntries(build.params.map((p, i) => [p.id, [0, 2, 0][i] ?? 0]));
+    const data = made(alongB, () => undefined);
+    const zero = data.reflections.filter((r) => r.h === 0 && r.l === 0 && isSatelliteIndex(r.h, r.k, r.l));
+    expect(zero.length).toBeGreaterThan(0);
+    expect(zero.every((r) => Math.abs(r.iObs) < 1e-9)).toBe(true);
+    const without = set(data.reflections.filter((r) => !zero.includes(r)));
+    const old = await fitOf(free(withMerged(withModel(singleCrystalPage(structure, without), alongB), true)));
+    const now = withMerged(withModel(singleCrystalPage(structure, data), alongB), true);
+    const ws = JSON.parse(JSON.stringify(workspaceOf({ ...now, params: old.params, result: old.result }, { modulated: { kText: ["0", "1/2", "0"], ionState: {}, moment: 1, seed: 1, restarts: 1 } }))) as SingleCrystalWorkspace;
+    const { workspace, note } = reopenedWorkspace([structure], ws);
+    expect((workspace as SingleCrystalWorkspace).refinement.lastResult).toBeUndefined();
+    expect(note).toMatch(/kept as measured now/);
+    // A fit made on these reflections stays.
+    const fresh = await fitOf(free(now));
+    const ws2 = JSON.parse(JSON.stringify(workspaceOf(fresh, { modulated: { kText: ["0", "1/2", "0"], ionState: {}, moment: 1, seed: 1, restarts: 1 } }))) as SingleCrystalWorkspace;
+    expect(reopenedWorkspace([structure], ws2).note).toBeNull();
+  }, T);
+
+  it("3: with a model on, the Copilot's R_int and counts are of the nuclear reflections, before and after merging, with the satellites beside", async () => {
+    const nuclearOnly = set(DATA.reflections.filter((r) => !isSatelliteIndex(r.h, r.k, r.l)));
+    const ask = async (x: SingleCrystalPageModel, tool: string, input: Record<string, unknown> = {}) => {
+      const { port } = singleCrystalPort(structure, DATA);
+      const { ex } = executor(fakeHost({ ...port, state: () => liveStateOf(x, { busy: false }), setMerged: () => {} } as typeof port).host, "auto");
+      return (await ex.run(tool, input)).text;
+    };
+    const unmerged = withModel(singleCrystalPage(structure, DATA), truthAmps);
+    const merged = withMerged(unmerged, true);
+    const ref = pageView(withMerged(singleCrystalPage(structure, nuclearOnly), true)).merge.statistics;
+    // Before merging, the same statistics as after: the nuclear reflections'.
+    expect(pageView(unmerged).merge.statistics).toEqual(ref);
+    expect(pageView(merged).merge.statistics).toEqual(ref);
+    // Exact data: the nuclear equivalents agree, R_int 0 (the satellites, which the model makes unequal, gave 10.88 % before).
+    expect(ref.rInt).toBeLessThan(1e-12);
+    const said = await ask(unmerged, "merge_equivalents", { on: true });
+    expect(said).toContain(`${nuclearOnly.reflections.length} nuclear measurements merged into ${pageView(merged).fittedSet.reflections.length - 180} reflections`);
+    expect(said).toContain("R_int 0 % for this merge");
+    for (const x of [unmerged, merged]) {
+      const st = JSON.parse(await ask(x, "reflection_statistics")) as { reflections: { measured: number; satellites: number; unique: number }; shells: { n: number }[] };
+      expect(st.reflections.measured).toBe(nuclearOnly.reflections.length);
+      expect(st.reflections.satellites).toBe(DATA.reflections.length - nuclearOnly.reflections.length);
+      // The shells hold the nuclear reflections fitted: merged, those of the merge (the Friedel opposites apart, P 2₁ being acentric).
+      const fittedNuclear = pageView(x).fittedSet.reflections.filter((r) => !isSatelliteIndex(r.h, r.k, r.l)).length;
+      expect(st.shells.reduce((s, sh) => s + sh.n, 0)).toBe(fittedNuclear);
+    }
+  }, T);
+
+  it("4: the R_int by shell of the page and its report: nuclear only, no shell of satellites alone with an R_int", () => {
+    const m = withMerged(withModel(singleCrystalPage(structure, DATA), truthAmps), true);
+    const shells = pageValidationOf(m)!.shells;
+    expect(shells.every((sh) => sh.rInt === undefined || sh.rInt < 1e-9)).toBe(true);
+  });
+});
