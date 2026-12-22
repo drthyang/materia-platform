@@ -445,6 +445,21 @@ release fixes bugs.
 
 ### Fixed
 
+- **The magnetic file's k against the panel's.** A k typed in the magnetic panel that is
+  not the one the magnetic file gives now refuses the supercell fit and the combined
+  `_ALL_magcell.int`, saying both; they used the panel's, under a warning. An untyped
+  panel takes the file's. The merge itself, MCP's `merge_magnetic_supercell` too, refuses
+  a k that is not the file's: the file's reflections were placed at the other k's nodes.
+  It also reads the file's k list, and refuses a k not on it. A k written as a decimal is
+  read as the fraction (denominator up to 12) that rounds to it at the decimals it is written
+  with, wherever the supercell meets it (the panel, the file, the merge, a satellite's
+  indices): 0.1667 is 1/6, 0.333 and 0.3333 are ⅓; 0.50001, 50001/100000 and 1/10001 are
+  refused with the reason (they were taken as ½, ½ and 0; a file's 0.1667 was taken and the
+  fit then failed). The moments are modulated by that exact fraction, which moves numbers: a
+  written 0.3333 gives cos(2π/3) = −0.5 in the next cell, where −0.49982 was used. A
+  whole-number k is refused: in a primitive cell it is a reciprocal lattice vector; in a
+  centred one (I, k = (0, 0, 1)) it is an order the supercell fit does not model yet, and
+  says so.
 - **Zero counts are fitted.** In a powder pattern a value of 0 that occurred five
   times or more was taken for a mask and left out of the fit, wR, GoF and the
   point count, unsaid: of Poisson counts of mean 1, more than a third of the
