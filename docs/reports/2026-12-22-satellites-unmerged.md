@@ -71,7 +71,7 @@ The known answer: data made from the model itself (F² exactly as the model give
 | Without a model, the satellites the exports and moment fits take as measured | "without a model, the satellites …" | fails |
 | Without a model or merging off: the fitted set as before | "without a model, or merging off" | passes (the identity guard) |
 | A saved fit judged by its R factors | "a project saved merged …" | fails |
-| Real projects saved by `main` (`fixtures/satellitesUnmerged`) | "projects saved by main …" | — (files written by `main`) |
+| Two projects saved by `main` 045d8d33 with the model on (`fixtures/satellitesUnmerged`, written by this file's crystal and data): merged, its fit (wR 0.84 %, the satellites averaged) not shown, the values as saved; unmerged, its fit (wR 0.00 %) shown | "projects saved by main …" | — (files written by `main`) |
 
 One earlier expectation changed: `satellitesRound2.test.ts` item 5 expected Refine moments,
 merged, to fit "merged into 4"; it now fits the 8 satellites as measured.
@@ -91,6 +91,12 @@ Laue class. Invented crystals, data from the model, noise of σ = 3 % + 1 where 
 So merging by the nuclear class is exact while the magnetic group keeps every nuclear
 operation, and biased (by up to 1 µB here) when the model is of lower symmetry. For the
 owner: merge such data by the magnetic Laue class, or not at all.
+
+## Checks
+
+Whole-project `npx tsc -b --noEmit` 0 and `npm run lint` 0. 228 related test files
+(the Agent, satellites, merging, single crystal, reports, magnetic, workflow, diffraction,
+ui, and #281's and #283's): 1800 passed, 0 failed. The full suite runs on CI.
 
 ## Not done
 
