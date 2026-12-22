@@ -276,6 +276,8 @@ export function esdParts(params: readonly RefinementParameter[], esd: Readonly<R
   const free = new Set(params.filter((p) => !p.fixed && !p.expression).map((p) => p.id));
   const known = (e: number | undefined): e is number => e !== undefined && Number.isFinite(e) && e > 0;
   return (id) => {
+    // A row edited since the fit, or one it follows (NaN, `esdsForDerived`): what moves with it has no esd.
+    if (Number.isNaN(esd[id]) || (of.get(id) ?? []).some((t) => Number.isNaN(esd[t.id]))) return [{ from: id, esd: Number.NaN }];
     const parts = (of.get(id) ?? []).flatMap((t) => { const e = free.has(t.id) ? esd[t.id] : undefined; return known(e) ? [{ from: t.id, esd: t.factor * e }] : []; });
     const own = esd[id];
     if (parts.length === 1 || (parts.length > 1 && !known(own))) return parts;
@@ -287,13 +289,14 @@ export function esdParts(params: readonly RefinementParameter[], esd: Readonly<R
   };
 }
 
-/** The esds of a vector that rows move along their axes: Σ over the refined rows of (Σ axis·esd)², under the root; 0 where nothing moves it. */
+/** The esds of a vector that rows move along their axes: Σ over the refined rows of (Σ axis·esd)², under the root; 0 where nothing moves it, NaN where a row edited since the fit moves it (a NaN part): none. */
 export function vectorEsd(size: number, moves: readonly { readonly axis: readonly number[]; readonly parts: readonly { readonly from: string; readonly esd: number }[] }[]): number[] {
   const byRow = new Map<string, number[]>();
   for (const { axis, parts } of moves) {
     for (const p of parts) {
       const sum = byRow.get(p.from) ?? byRow.set(p.from, new Array<number>(size).fill(0)).get(p.from)!;
-      for (let i = 0; i < size; i++) sum[i]! += axis[i]! * p.esd;
+      // A component this axis does not reach is not this row's (0·NaN would poison it).
+      for (let i = 0; i < size; i++) if (axis[i] !== 0) sum[i]! += axis[i]! * p.esd;
     }
   }
   const variance = new Array<number>(size).fill(0);
@@ -308,7 +311,7 @@ export function vectorEsd(size: number, moves: readonly { readonly axis: readonl
  * follows several the combination's, which the engine works out from the full
  * covariance (`combinationEsd`, by the row's id). A row with none is absent.
  */
-export function esdsWithTies(params: readonly RefinementParameter[], result: Pick<RefinementResult, "esd" | "combinationEsd"> | null | undefined): Record<string, number> {
+export function esdsWithTies(params: readonly RefinementParameter[], result: (Pick<RefinementResult, "esd" | "combinationEsd"> & Partial<Pick<RefinementResult, "parameters">>) | null | undefined): Record<string, number> {
   const out: Record<string, number> = { ...(result?.esd ?? {}) };
   if (!result) return out;
   const { of } = tieDependence(params);
@@ -332,6 +335,91 @@ export function esdsWithTies(params: readonly RefinementParameter[], result: Pic
   }
   return out;
 }
+
+/** The esds a page shows beside its rows: `esdsWithTies`, less a row edited since the fit and every row that follows it (`editedSinceFit`). */
+export function shownEsds(params: readonly RefinementParameter[], result: (Pick<RefinementResult, "esd" | "combinationEsd"> & Partial<Pick<RefinementResult, "parameters">>) | null | undefined): Record<string, number> {
+  const out = esdsWithTies(params, result);
+  for (const id of editedSinceFit(params, result)) delete out[id];
+  return out;
+}
+
+const NONE: ReadonlySet<string> = new Set();
+
+/**
+ * The rows edited since a fit: the untied ones whose value is not the fitted
+ * one now (by hand, a reset, the Agent), and every row that follows one of
+ * them, through chains and combinations. None of them has an esd of that fit, and nothing
+ * computed from them has one. A row set back to exactly its fitted value is not
+ * edited. None without a fit, or a fit that does not give its values.
+ */
+export function editedSinceFit(params: readonly RefinementParameter[], result: Partial<Pick<RefinementResult, "parameters">> | null | undefined): ReadonlySet<string> {
+  const fitted = result?.parameters;
+  if (!fitted) return NONE;
+  // An untied row whose value moved. A tied row's value is its tie's: it is edited when a row it follows is (a tie made
+  // after the fit gives the leader's value and esd, and the engine's and the page's evaluation of a chain can part in the last digit).
+  const changed = params.filter((p) => !p.expression && fitted[p.id] !== undefined && fitted[p.id] !== p.value);
+  if (changed.length === 0) return NONE;
+  const { followers } = tieDependence(params);
+  const out = new Set<string>();
+  for (const p of changed) {
+    out.add(p.id);
+    for (const f of followers.get(p.id) ?? []) out.add(f.id);
+  }
+  return out;
+}
+
+/**
+ * The esds for quantities computed from the rows (coordinates, U and U_eq,
+ * bond lengths, the cell volume, phase fractions): `esdsWithTies`, and NaN for
+ * a row edited since the fit, so that what is computed from it has no esd
+ * rather than the esd of the rows that were not edited.
+ */
+export function esdsForDerived(params: readonly RefinementParameter[], result: (Pick<RefinementResult, "esd" | "combinationEsd"> & Partial<Pick<RefinementResult, "parameters">>) | null | undefined): Record<string, number> {
+  const out = esdsWithTies(params, result);
+  for (const id of editedSinceFit(params, result)) out[id] = Number.NaN;
+  return out;
+}
+
+/**
+ * A row edited by hand (the panel, a value patch): its esd goes when its value
+ * changes, unless the patch gives one. The rows that follow it take its esd, or
+ * none, when the ties are applied (`withCurrentTies`).
+ */
+export function patchedRow(p: RefinementParameter, patch: Partial<RefinementParameter>): RefinementParameter {
+  const next = { ...p, ...patch };
+  return patch.value !== undefined && patch.value !== p.value && patch.esd === undefined ? withoutEsd(next) : next;
+}
+
+/**
+ * The rows after values changed outside a fit (an edit, a reset, values
+ * adopted), their ties applied: a row whose value is not what it was before has
+ * no esd of its own any more (a saved project's, or one a tie copied).
+ */
+export function withoutMovedEsds(before: readonly RefinementParameter[], after: readonly RefinementParameter[]): RefinementParameter[] {
+  const was = new Map(before.map((p) => [p.id, p.value]));
+  return after.map((p) => (p.esd !== undefined && was.has(p.id) && was.get(p.id) !== p.value ? withoutEsd(p) : p));
+}
+
+/**
+ * The last fit less the esds that rows tied now had when they refined on their
+ * own, and those of rows released: a tied row's is its leader's (esdsWithTies),
+ * a released one has none until the next fit. The same fit when there is none.
+ */
+export function withoutTiedEsds<R extends Pick<RefinementResult, "esd">>(result: R | null, params: readonly RefinementParameter[], released: readonly string[] = []): R | null {
+  if (!result) return null;
+  const gone = new Set([...params.filter((p) => p.expression).map((p) => p.id), ...released].filter((id) => result.esd[id] !== undefined));
+  return gone.size === 0 ? result : { ...result, esd: Object.fromEntries(Object.entries(result.esd).filter(([id]) => !gone.has(id))) };
+}
+
+/** A fit's own esds (`result.esd`, a refined row's) less those of rows edited since it (`editedSinceFit`). */
+export function fittedEsds(params: readonly RefinementParameter[], result: Pick<RefinementResult, "esd" | "parameters"> | null | undefined): Record<string, number> {
+  if (!result) return {};
+  const edited = editedSinceFit(params, result);
+  return edited.size === 0 ? { ...result.esd } : Object.fromEntries(Object.entries(result.esd).filter(([id]) => !edited.has(id)));
+}
+
+/** An esd that can be shown: a number above 0. Absent, 0 and NaN (a row edited since the fit, `esdsForDerived`) are none. */
+export const shownEsd = (esd: number | undefined): esd is number => esd !== undefined && Number.isFinite(esd) && esd > 0;
 
 /**
  * Grouped (equal-value) refinement (Phase 8): within each named group the first

@@ -1865,7 +1865,7 @@ PDF page only. ✕ clear on the Subgroups view: back to the loaded structure's g
 
 ### reset_parameters
 
-Put parameters back to their starting values (the values the model was loaded with) and clear the result: `parameters` (ids or globs) for only those — e.g. a profile term that refined to an unphysical value — or every parameter when omitted (the Reset control). Recorded as a step, so it can be undone. It sets no value of your choosing.
+Put parameters back to their starting values (as loaded): `parameters` (ids or globs) for only those — e.g. a profile term that refined to an unphysical value — or all when omitted (the Reset control). Some: the fit stays, and they and the rows tied to them have no esd until the next fit. All: the fit is cleared. Recorded as a step, so it can be undone. It sets no value of your choosing.
 
 ```json
 {

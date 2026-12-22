@@ -13,6 +13,7 @@
  * it, the report and the answers kept by ref are the record (executorRecord.ts).
  */
 
+import { fittedEsds } from "@/core/refinement/constraints";
 import { siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
 import type { CardDecision, CardOptionGroup } from "@/agent/cardOptions";
 import { z } from "zod";
@@ -285,7 +286,7 @@ export class AgentExecutor implements ToolRunner {
     if (!port) return null;
     return onPage(port, (page, p) => {
       const s = page.state(p);
-      return { entries: page.references(s), parameters: s.parameters, esd: s.result?.esd ?? {} };
+      return { entries: page.references(s), parameters: s.parameters, esd: fittedEsds(s.parameters, s.result) };
     });
   }
 

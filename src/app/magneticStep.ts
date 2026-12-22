@@ -207,6 +207,20 @@ export interface FitOptions {
 }
 
 /** What a fit run as rounds adds to its moments (FitOptions.rounds). */
+/**
+ * The moments fit's rounds as the step shows them: no esd for an amplitude
+ * typed since the fit (not the value it ended at), nor for a row tied to one.
+ * Typed back to exactly that value, it has its esd again.
+ */
+function shownRounds(fit: { readonly rounds?: MomentRounds; readonly amps?: Readonly<Record<string, number>> }, amps: Readonly<Record<string, number>>, params: readonly { readonly id: string; readonly expression?: string }[]): MomentRounds | null {
+  const rounds = fit.rounds ?? null;
+  if (!rounds || !fit.amps) return rounds;
+  const typed = Object.keys(fit.amps).filter((id) => amps[id] !== undefined && amps[id] !== fit.amps![id]);
+  if (typed.length === 0) return rounds;
+  const gone = new Set([...typed, ...params.filter((p) => p.expression && typed.some((id) => new RegExp(`\\b${id}\\b`).test(p.expression!))).map((p) => p.id)]);
+  return { ...rounds, esd: Object.fromEntries(Object.entries(rounds.esd).filter(([k]) => !gone.has(k))) };
+}
+
 export interface MomentRounds {
   /** The nuclear rows the rounds refined (the scale and the background), by id, at the end: the page takes them. */
   readonly held: Readonly<Record<string, number>>;
@@ -637,7 +651,7 @@ export interface StepState {
   readonly refineK: boolean;
   readonly rank: StepRank;
   /** The chosen model's moments fit, for the model and data it was run on (fitKey), and its rounds where it ran as rounds. */
-  readonly fitWR: { readonly on: string; readonly wR: number | null; readonly rounds?: MomentRounds } | null;
+  readonly fitWR: { readonly on: string; readonly wR: number | null; readonly rounds?: MomentRounds; /** The amplitudes the fit ended at: a moment typed since has no esd of it. */ readonly amps?: Readonly<Record<string, number>> } | null;
   readonly refining: boolean;
   /** The round a running fit is in, of at most `max`; null before the first and when none runs. */
   readonly refineRound: { readonly round: number; readonly max: number } | null;
@@ -815,7 +829,7 @@ export function stepView(s: StepState, at: StepInputs, slots: StepSlots): StepVi
     rows, includedSignature, results, kClass, reps, lgSize, dims, irrepAnalysis, combo, comboRepIdx, chosenOps, options, build, kRows, canRefineK,
     resolvedAmps, applied, kUnsupported, canFit, canRefine, agreementLabel: at.fit?.agreementLabel ?? "wR", rankKey, fitKey, rankResults, best, noise, twins, maximal,
     fitWR: s.fitWR && s.fitWR.on === fitKey ? s.fitWR.wR : null,
-    fitRounds: s.fitWR && s.fitWR.on === fitKey ? s.fitWR.rounds ?? null : null,
+    fitRounds: s.fitWR && s.fitWR.on === fitKey ? shownRounds(s.fitWR, s.amps, build?.params ?? []) : null,
     baselineAgreement: s.nuclearOnly && s.nuclearOnly.on === at.fitContext && holdsRows(s.nuclearOnly.held, at.nuclearValues) ? s.nuclearOnly.wR : at.baselineAgreement,
   };
 }
@@ -1034,6 +1048,7 @@ export class MagneticStep {
   }
 
   setAmp(id: string, value: number): void {
+    // The fit's esds stay; the view shows none for a moment typed since, or a row tied to it (shownRounds).
     this.commit({ ...this.s, amps: { ...this.s.amps, [id]: value } });
   }
 
@@ -1165,7 +1180,7 @@ export class MagneticStep {
         now.onMomentFit!(held, { magnetic: applyMagneticMoments(build.magnetic, build.bindings, values), values });
       }
       const kept = held && now.onMomentFit && Object.keys(held).length > 0 && baseline != null ? { nuclearOnly: { wR: baseline, held, on: now.fitContext } } : {};
-      this.commit({ ...this.s, amps, fitWR: { on, wR: out.agreement, ...(out.rounds ? { rounds: out.rounds } : {}) }, ...kept });
+      this.commit({ ...this.s, amps, fitWR: { on, wR: out.agreement, ...(out.rounds ? { rounds: out.rounds } : {}), amps }, ...kept });
       return out.agreement;
     } finally {
       this.commit({ ...this.s, refining: false, refineRound: null });

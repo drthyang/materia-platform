@@ -256,7 +256,7 @@ export function ParameterPanel({ params, esd, onChange, onRefine, onThorough, th
               )}
               {open[g.name] &&
                 g.rows.map((p) => (
-                  <ParamRow key={p.id} param={p} esd={esd?.[p.id] ?? p.esd} onChange={onChange} disabled={disabled} resolvedValue={resolved?.[p.id]} highlighted={highlight?.rows.has(p.id) ?? false} />
+                  <ParamRow key={p.id} param={p} esd={esd ? esd[p.id] : p.esd} onChange={onChange} disabled={disabled} resolvedValue={resolved?.[p.id]} highlighted={highlight?.rows.has(p.id) ?? false} />
                 ))}
             </div>
           );
