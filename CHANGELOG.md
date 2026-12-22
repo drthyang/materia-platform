@@ -18,8 +18,10 @@ release fixes bugs.
   σ₀ σ₁ σ₂, X Y, then the standard's U_iso, alternating until settled) and
   offers the calibrated `.instprm`: one `#Bank N` block per bank, the starting
   file's other lines kept, the standard and the convention on each bank's
-  header line. Terms a bank cannot separate are held and named; a flagged bank
-  is left out of the file unless named. It asks for the measurement
+  header line. Terms a bank cannot separate are held and named; a term that
+  runs to its bound is held at the starting file's value and named, and its
+  bank flagged (the owner's choice); a flagged bank is left out of the file
+  unless named. It asks for the measurement
   temperature and, away from 22.5 °C, the standard's cell at it. Nothing on the
   page changes: difC, difA and the zero are still held in a sample refinement.
   Not yet: LaB₆ (SRM 660c), constant wavelength, the temperature correction,
