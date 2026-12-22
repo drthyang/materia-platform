@@ -46,7 +46,10 @@ export interface FitDiagnosisInput {
   readonly yObs: readonly number[];
   readonly yCalc: readonly number[];
   readonly yBackground?: readonly number[];
+  /** The fit's σ: what χ², its shares and the agreement factors are weighted with. */
   readonly sigma: readonly number[];
+  /** σ for asking whether something stands above the noise (powderResidual.ts `significanceSigma`). Default: `sigma`. */
+  readonly testSigma?: readonly number[];
   readonly include: readonly boolean[];
   readonly nParams: number;
   /** d (Å) of every point. */
@@ -187,9 +190,10 @@ export function diagnoseFit(input: FitDiagnosisInput): FitDiagnosis {
   let termsReading: BackgroundTermsReading | null = null;
   if (input.yBackground) {
     const yBackground = input.yBackground;
-    const base = input.x.map((_, i) => input.include[i]! && input.yCalc[i]! - yBackground[i]! <= BACKGROUND_ALONE_SIGMA * input.sigma[i]!
-      && !(reach && reach.envelope[i]! > 0.5 * input.sigma[i]!));
-    const points = { x: input.x, yObs: input.yObs, yCalc: input.yCalc, yBackground, sigma: input.sigma, include: input.include, d: input.d };
+    const testSigma = input.testSigma ?? input.sigma;
+    const base = input.x.map((_, i) => input.include[i]! && input.yCalc[i]! - yBackground[i]! <= BACKGROUND_ALONE_SIGMA * testSigma[i]!
+      && !(reach && reach.envelope[i]! > 0.5 * testSigma[i]!));
+    const points = { x: input.x, yObs: input.yObs, yCalc: input.yCalc, yBackground, sigma: testSigma, include: input.include, d: input.d };
     const excess = unexplainedExcess(points, base);
     unexplained = excess.features;
     let chi = 0, n = 0, nAll = 0, chiExcess = 0;

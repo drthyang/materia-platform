@@ -979,7 +979,8 @@ R_exp′ = √[(N − P) / Σ w(y_o − y_b)²]   R_wp′/R_exp′ = GoF
 
 - Code: `core/refinement/factors.ts` `computeAgreementFactors`, `chiSquared`;
   `core/refinement/engine.ts` `esdsFrom`.
-- N counts the points with a positive weight.
+- N counts the points with a positive weight. Which powder points have one,
+  and each one's σ: `core/refinement/pointSelection.ts` `selectPoints`.
 - Reference: Toby, Powder Diffr. 21 (2006) 67.
 - Copies: `app/powderPage.ts` `weightedR` and `curvesGoodnessOfFit` (the page,
   over its own window); `core/diagnostics/powderValidation.ts`
