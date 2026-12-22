@@ -825,7 +825,7 @@ const sameMeasurement = (a: OmittedMeasurement, b: OmittedMeasurement): boolean 
  * (the others stay). Throws, before the user is asked, on a measurement that
  * is not there.
  */
-function omitPlan(s: SingleCrystalLiveState, input: Input): { next: OmittedMeasurement[]; added: OmittedMeasurement[]; restored: OmittedMeasurement[] } {
+export function omitPlan(s: Pick<SingleCrystalLiveState, "dataset" | "omitted">, input: Input): { next: OmittedMeasurement[]; added: OmittedMeasurement[]; restored: OmittedMeasurement[] } {
   const named = (typed: { h: number; k: number; l: number; batch?: number }): OmittedMeasurement => {
     // A satellite as typed is the file's own (0.333 for 0.3333): its indices are taken from the file.
     const [h, k, l] = fileIndices(s.dataset.reflections, null, typed.h, typed.k, typed.l);
@@ -834,6 +834,7 @@ function omitPlan(s: SingleCrystalLiveState, input: Input): { next: OmittedMeasu
     const where = `${item.h} ${item.k} ${item.l}${item.batch !== undefined ? ` in batch ${item.batch}` : ""}`;
     if (matches.length === 0) {
       const batches = [...new Set(s.dataset.reflections.filter((r) => r.h === item.h && r.k === item.k && r.l === item.l).flatMap((r) => (r.batch !== undefined ? [r.batch] : [])))];
+      if (batches.length === 0 && isSatelliteIndex(item.h, item.k, item.l)) throw new Error(`no measurement ${where} in the fit: a satellite is in it only once a magnetic model is applied on the page, and its indices are the file's own`);
       throw new Error(`no measurement ${where} in the data${batches.length ? ` (it was measured in batch${batches.length === 1 ? "" : "es"} ${batches.join(", ")})` : " — the indices are the file's own, not an equivalent's"}`);
     }
     const batches = [...new Set(matches.flatMap((r) => (r.batch !== undefined ? [r.batch] : [])))];

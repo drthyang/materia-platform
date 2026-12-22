@@ -445,6 +445,11 @@ release fixes bugs.
 
 ### Fixed
 
+- **The Copilot can name a satellite** in `reflection_equivalents`, `omit_reflections` and
+  `keep_reflections` on the single-crystal page: they took whole indices only. A satellite is
+  named at its indices in the nuclear cell, as the file writes them; a typed index within 0.001
+  of the file's is it ([report](docs/reports/2026-12-22-satellite-reflection-tools.md)).
+
 - **The magnetic file's k against the panel's.** A k typed in the magnetic panel that is
   not the one the magnetic file gives now refuses the supercell fit and the combined
   `_ALL_magcell.int`, saying both; they used the panel's, under a warning. An untyped
