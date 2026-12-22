@@ -182,7 +182,7 @@ describe("pull request 288, review round 1", () => {
     // Round 2 (the owner's decision): every law listed, and the likely twin, the lowest ⟨H⟩, named; its α, or that it is withheld.
     expect(await summary(tetragonalMetric, twoFoldZ)).toMatch(/the likely twin, the lowest ⟨H⟩: \(h, k, l\) → \(−h, −k, l\), α ≈ 0\.[23]/);
     const four = await summary(tetragonalMetric, fourFoldZ);
-    expect(four).toMatch(/the likely twin, the lowest ⟨H⟩: \(h, k, l\) → \((k, −h|−k, h), l\), its α withheld: refine its fraction with set_twin/);
+    expect(four).toMatch(/the likely twin, the lowest ⟨H⟩: \(h, k, l\) → \((k, −h|−k, h), l\)( or [^;]*\(the H-test cannot tell them apart\))?, its α withheld: refine its fraction with set_twin/);
     expect(four).not.toMatch(/likely twin[^;]*α ≈/);
   });
 });

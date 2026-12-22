@@ -63,7 +63,7 @@ describe("pull request 288, after round 2: the likely twin only at 60 % of the u
       const v = view(laws);
       expect(v.likely).toBe(NO_TWIN);
       expect(v.laws).toHaveLength(laws.length);
-      expect(v.reading).toContain("No law shows twinning: the lowest ⟨H⟩, ");
+      expect(v.reading).toContain("No law shows twinning: the lowest ⟨H⟩ over 20 pairs or more, ");
       expect(v.reading).not.toContain("The likely twin");
       expect(await record(group, data(group, twoFoldZ, 0, centric))).toMatch(/lowest ⟨H⟩ first: [^]*; no law shows twinning(;|$)/);
 

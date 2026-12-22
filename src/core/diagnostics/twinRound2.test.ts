@@ -92,10 +92,12 @@ describe("pull request 288, review round 2", () => {
     expect(view.likely.indices).toBe(first.indices);
     expect(view.likely.alpha).toBe(TWIN_FRACTION_UNAVAILABLE);
     expect(view.laws.map((l) => l.indices)).toEqual(laws.map((l) => l.indices));
-    expect(view.reading).toContain(`The likely twin, the law with the lowest ⟨H⟩: ${name(first.indices)}, ⟨H⟩ `);
+    // The tie with the four-fold that pairs the same classes is named with it (the last round).
+    expect(view.reading).toContain(`The likely twin, the law with the lowest ⟨H⟩: ${name(first.indices)} or `);
     expect(view.reading).toContain("its α is not read (below), so refine its fraction with set_twin.");
     const line = await record("P 1 2/m 1", cell, rows);
-    expect(line).toContain(`the likely twin, the lowest ⟨H⟩: ${name(first.indices)}, its α withheld: refine its fraction with set_twin`);
+    expect(line).toContain(`the likely twin, the lowest ⟨H⟩: ${name(first.indices)} or `);
+    expect(line).toContain("(the H-test cannot tell them apart), its α withheld: refine its fraction with set_twin");
     expect(line).not.toMatch(/likely twin[^;]*h, −k, −l/);
     for (const l of laws) expect(line).toContain(name(l.indices));
   });
@@ -107,7 +109,7 @@ describe("pull request 288, review round 2", () => {
     expect(laws[0]!.notTwoDomain).toContain("order");
     expect(sameCoset(laws[0]!.matrix as unknown as M, three, "P -1", cubicMetric) || sameCoset(laws[0]!.matrix as unknown as M, [[0, 0, 1], [1, 0, 0], [0, 1, 0]], "P -1", cubicMetric)).toBe(true);
     const line = await record("P -1", cubicMetric, rows);
-    expect(line).toMatch(new RegExp(`the likely twin, the lowest ⟨H⟩: ${name(laws[0]!.indices).replace(/[()]/g, "\\$&")}, its α withheld`));
+    expect(line).toMatch(new RegExp(`the likely twin, the lowest ⟨H⟩: ${name(laws[0]!.indices).replace(/[()]/g, "\\$&")}( or [^;]*\\(the H-test cannot tell them apart\\))?, its α withheld`));
   });
 
   it("1: two reflections, (0, 1, −3) I 100 and (1, 0, 3) I 50 (P 1 2/m 1, tetragonal metric): every law in the record, the withheld ones too", async () => {
