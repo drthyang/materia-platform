@@ -46,7 +46,7 @@ const DATA: SingleCrystalDataset = (() => {
   const fc = pageView(truth).comparison.rows.map((r) => r.fcSq);
   return set(rows.map((r, i) => ({ ...r, iObs: fc[i]!, sigma: 0.01 * fc[i]! + 0.01 })));
 })();
-const HELD = (batch: number, nuclearBatch: number, how = "equal to") => `Batch ${batch} holds satellites alone: its scale is held ${how} batch ${nuclearBatch}'s, the first with nuclear reflections, since the data cannot tell it from the size of the moment.`;
+const HELD = (batch: number, nuclearBatch: number, how = "equal to") => `Batch ${batch} holds satellites alone: its scale is held ${how} that of batch ${nuclearBatch}, since the data cannot tell it from the size of the moment.`;
 const client = new ComputeClient();
 
 describe("held at the first nuclear batch's scale under a magnetic model", () => {
@@ -76,7 +76,7 @@ describe("held at the first nuclear batch's scale under a magnetic model", () =>
 
   it("freed by the user: the fit runs, and the warning says the moment is not determined", () => {
     const m = withFixed(withModel(singleCrystalPage(structure, DATA)), [{ id: "bscale_2", fixed: false }]);
-    expect(satelliteBatchScales(m)[0]!.line).toBe("Batch 1 holds satellites alone, and its scale is free against batch 2's, the first with nuclear reflections: the data cannot tell it from the size of the moment, so the moment is not determined.");
+    expect(satelliteBatchScales(m)[0]!.line).toBe("Batch 1 holds satellites alone, and no held scale ties it to the nuclear reflections: the data cannot tell its scale from the size of the moment, so the moment is not determined.");
   });
 
   it("a file without such a batch: nothing held, nothing said", () => {
@@ -104,7 +104,7 @@ describe("the report and the Copilot", () => {
     const s = liveStateOf(m, { busy: false });
     const plan = SC_PLANS.set_free!({ free: ["bscale_2"] } as never, s, port as never) as { alwaysAsk?: boolean; preview: string };
     expect(plan.alwaysAsk).toBe(true);
-    expect(plan.preview).toMatch(/freeing its scale leaves the moment not determined/);
+    expect(plan.preview).toMatch(/Freeing these leaves no held scale between the satellites and the nuclear reflections: the data cannot tell the satellites' scale from the size of the moment, so the moment is not determined\.$/);
     const other = SC_PLANS.set_free!({ free: ["B_O1"] } as never, s, port as never) as { alwaysAsk?: boolean };
     expect(other.alwaysAsk).toBeUndefined();
   });
@@ -152,12 +152,9 @@ describe("review round 1", () => {
   it("4: the words give the ratio; reflections without a number lead", () => {
     const typed = setting(withModel(singleCrystalPage(structure, set([...nuclear(1), ...satellites(3)]))), { bscale_3: 3 });
     expect(satelliteBatchScales(typed)[0]!.line).toBe(HELD(3, 1, "at 3 times"));
-    // Nuclear reflections without a batch number, satellites in batch 1: the unnumbered lead, batch 1's own row.
+    // Nuclear reflections without a batch number and satellites in batch 1 share the overall scale: the data tie them (round 2).
     const unnumbered = withModel(singleCrystalPage(structure, set([...nuclear(1).map(({ batch: _b, ...r }) => r), ...satellites(1)])));
-    // Batch 1 is the first numbered batch: it has no row, and shares its scale with the unnumbered ones. Held equal, by construction, and said.
-    const [u] = satelliteBatchScales(unnumbered);
-    expect([u!.rowIds, u!.free, u!.line]).toEqual([[], false, "Batch 1 holds satellites alone: its scale is held equal to the reflections without a batch number's, the first with nuclear reflections, since the data cannot tell it from the size of the moment."]);
-    expect(u!.details).toMatch(/no row: batch 1 and the reflections without a batch number share one scale/);
+    expect(satelliteBatchScales(unnumbered)).toEqual([]);
   });
 
   it("5: a batch new to the page starts held at the first nuclear batch's; Refine structure leaves it held", async () => {
@@ -174,3 +171,59 @@ describe("review round 1", () => {
     expect(row(fit, "bscale_2")!.fixed).toBe(true);
   }, T);
 });
+
+describe("review round 2", () => {
+  const momentId = build.params[0]!.id;
+  const made = (rows: readonly SingleCrystalReflection[], truth: Readonly<Record<string, number>>, moment: number): SingleCrystalDataset => {
+    const t = setting(withModel(singleCrystalPage(structure, set(rows)), moment), truth);
+    const fc = pageView(t).comparison.rows.map((r) => r.fcSq);
+    return set(rows.map((r, i) => ({ ...r, iObs: fc[i]!, sigma: 0.01 * fc[i]! + 0.01 })));
+  };
+
+  it("1: batch 2 held ties the moment; batch 3 freed is told by the data, said nothing of, and freed without a card", async () => {
+    const data = made([...nuclear(1), ...satellites(2), ...satellites(3)], { scale: 7, bscale_2: 1, bscale_3: 1.7 }, 3);
+    const m = withFixed(withModel(singleCrystalPage(structure, data), 2), [{ id: "bscale_3", fixed: false }]);
+    expect(satelliteBatchScales(m).map((b) => b.batch)).toEqual([2]);
+    const { port } = singleCrystalPort(structure, data);
+    expect((SC_PLANS.set_free!({ free: ["bscale_3"] } as never, liveStateOf(m, { busy: false }), port as never) as { alwaysAsk?: boolean }).alwaysAsk).toBeUndefined();
+    expect((SC_PLANS.set_free!({ free: ["bscale_2"] } as never, liveStateOf(m, { busy: false }), port as never) as { alwaysAsk?: boolean }).alwaysAsk).toBe(true);
+    const f = { ...m, params: m.params.map((p) => ({ ...p, fixed: !(p.kind === "scale" || p.id === "bscale_3" || p.id === momentId) })) };
+    const fit = withFit(f, await singleCrystalFit(client, f));
+    expect(row(fit, "bscale_3")!.value).toBeCloseTo(1.7, 5);
+    expect(Math.abs(row(fit, momentId)!.value)).toBeCloseTo(3, 5);
+  }, T);
+
+  it("1: nuclear reflections without a number and satellites in batches 1 and 2: the overall scale holds both; nothing said or asked", () => {
+    const m = withModel(singleCrystalPage(structure, set([...nuclear(1).map(({ batch: _b, ...r }) => r), ...satellites(1), ...satellites(2)])));
+    expect(satelliteBatchScales(m)).toEqual([]);
+    const { port } = singleCrystalPort(structure, m.dataset);
+    expect((SC_PLANS.set_free!({ free: ["bscale_2"] } as never, liveStateOf(m, { busy: false }), port as never) as { alwaysAsk?: boolean }).alwaysAsk).toBeUndefined();
+  });
+
+  it("2: the batch that leads omitted: the ratio against the nuclear batch the fit takes, the default at its scale, the card on its row", () => {
+    const rows = [...nuclear(1), ...nuclear(2), ...satellites(3)];
+    const omit = nuclear(1).map(({ h, k, l }) => ({ h, k, l, batch: 1 }));
+    const m = setting({ ...withModel(singleCrystalPage(structure, set(rows))), omitted: omit }, { bscale_2: 2.5, bscale_3: 4 });
+    expect(satelliteBatchScales(m).map((b) => b.line)).toEqual([HELD(3, 2, "at 1.6 times")]);
+    const later = withModel(setting({ ...singleCrystalPage(structure, set(rows)), omitted: omit }, { bscale_2: 2.5 }));
+    expect(row(later, "bscale_3")).toMatchObject({ fixed: true, value: 2.5 });
+    const { port } = singleCrystalPort(structure, set(rows));
+    expect((SC_PLANS.set_free!({ free: ["bscale_2"] } as never, liveStateOf(m, { busy: false }), port as never) as { alwaysAsk?: boolean }).alwaysAsk).toBe(true);
+  });
+
+  it("3: Refine structure on a plain two-batch nuclear file marks bscale_2 free, as main does", async () => {
+    const m = singleCrystalPage(structure, set([...nuclear(1), ...nuclear(2)]));
+    const fit = withFit(m, await singleCrystalFit(client, m, true));
+    expect(row(fit, "bscale_2")!.fixed).toBe(false);
+  }, T);
+
+  it("4: plain words with reflections without a number", () => {
+    // Satellites in batch 2, the first numbered batch, share the overall scale with the nuclear reflections without a number: the data tie them.
+    const shared = withModel(singleCrystalPage(structure, set([...nuclear(1).map(({ batch: _b, ...r }) => r), ...satellites(2), ...nuclear(3)])));
+    expect(satelliteBatchScales(shared)).toEqual([]);
+    // Satellites in batch 3, with a row of their own: said against the overall scale, plainly.
+    const own = withModel(singleCrystalPage(structure, set([...nuclear(1).map(({ batch: _b, ...r }) => r), ...nuclear(2), ...satellites(3)])));
+    expect(satelliteBatchScales(own).map((b) => b.line)).toEqual([HELD(3, 2)]);
+  });
+});
+

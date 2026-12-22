@@ -13,7 +13,7 @@
  */
 
 import { withoutSatelliteFit } from "@/app/reopenSatelliteFit";
-import { satelliteBatches, withSatelliteBatchDefaults, type SatelliteBatch } from "@/app/satelliteBatchScale";
+import { freeingUnties, satelliteBatches, withSatelliteBatchDefaults, type SatelliteBatch } from "@/app/satelliteBatchScale";
 import { isSatelliteIndex, satellitesLeftOutText, withoutSatellites, withWholeIndices } from "@/core/diffraction/satellites";
 import type { SingleCrystalWorkspace } from "@/core/project/types";
 import { restoreMomentBindings, restoreSingleCrystalParameters, singleCrystalWorkspaceFrom, type ModulatedInputs } from "@/app/projectIo";
@@ -814,7 +814,8 @@ export function withDataset(m: SingleCrystalPageModel, dataset: SingleCrystalDat
   if (dataset === m.dataset) return m;
   const next = { ...m, dataset, omitted: [], result: null };
   // A batch that holds satellites alone in the new file, and did not before, starts held (satelliteBatchScale.ts).
-  const known = new Set(satelliteBatchScales(m).flatMap((b) => b.rowIds));
+  const before = pageView(m).activeDataset.reflections;
+  const known = new Set(m.params.filter((p) => p.kind === "batchScale" && before.some((r) => `bscale_${r.batch}` === p.id) && before.filter((r) => `bscale_${r.batch}` === p.id).every((r) => isSatelliteIndex(r.h, r.k, r.l))).map((p) => p.id));
   return withSatelliteDefaults({ ...next, params: rebuiltRows(next, pageView(next).spec.params) }, known);
 }
 
@@ -898,6 +899,7 @@ export interface SingleCrystalFit {
  * when a magnetic model is applied. Throws CANCELLED or the engine's error.
  */
 export async function singleCrystalFit(client: SingleCrystalCompute, m: SingleCrystalPageModel, guided = false): Promise<SingleCrystalFit> {
+  const held = new Set(guided ? satelliteBatchScales(m).flatMap((b) => b.rowIds) : []);
   refuseNothing(m);
   const v = pageView(m);
   const start = guided ? guidedSingleCrystalParams(m.params) : [...m.params];
@@ -905,8 +907,8 @@ export async function singleCrystalFit(client: SingleCrystalCompute, m: SingleCr
     ? await client.refineMagneticParallel({ structure: v.fitStructure, magnetic: m.magnetic, dataset: v.activeDataset, parameters: start, bindings: [...v.bindings, ...m.momentBindings], options: SINGLE_CRYSTAL_REFINE_OPTIONS })
     : await client.refineSingleCrystalParallel({ structure: v.fitStructure, dataset: v.activeDataset, parameters: start, bindings: [...v.bindings], options: SINGLE_CRYSTAL_REFINE_OPTIONS });
   return {
-    // Refine structure frees what it refined; a batch's scale it did not (a held one stays held: satelliteBatchScale.ts).
-    params: start.map((p) => ({ ...p, value: res.parameters[p.id] ?? p.value, ...(guided && p.kind !== "batchScale" ? { fixed: false } : {}) })),
+    // Refine structure marks the rows free as main does, but for the held scale that alone ties a satellites batch's moment (satelliteBatchScale.ts).
+    params: start.map((p) => ({ ...p, value: res.parameters[p.id] ?? p.value, ...(guided && !held.has(p.id) ? { fixed: false } : {}) })),
     result: withSetNote(m, res),
     magnetic: m.magnetic ? applyMagneticMoments(m.magnetic, m.momentBindings, res.parameters) : null,
     label: guided ? "Guided refine" : m.magnetic ? "Refine nuclear + magnetic" : "Refine",
@@ -1139,9 +1141,8 @@ export function satelliteBatchScales(m: SingleCrystalPageModel): SatelliteBatch[
 
 /** Such a batch new to the page held at its default (withSatelliteBatchDefaults); `known`: rows the page had already, which stay. */
 function withSatelliteDefaults(m: SingleCrystalPageModel, known: ReadonlySet<string>): SingleCrystalPageModel {
-  const batches = satelliteBatchScales(m);
-  if (batches.length === 0) return m;
-  const params = withSatelliteBatchDefaults(m.params, batches, known);
+  if (!m.magnetic) return m;
+  const params = withSatelliteBatchDefaults(m.params, pageView(m).activeDataset, known);
   return params.every((p, i) => p === m.params[i]) ? m : { ...m, params };
 }
 
@@ -1158,6 +1159,7 @@ export function liveStateOf(m: SingleCrystalPageModel, extra: { readonly busy: b
     measurement: v.measurement.reflections,
     satellitesLeftOut: v.satellitesLeftOut,
     satelliteBatchScales: satelliteBatchScales(m).map(({ rowIds, free, line, details }) => ({ rowIds, free, line, details })),
+    satelliteUnties: (ids) => !!m.magnetic && freeingUnties(v.activeDataset, m.params, ids),
     satellitesMomentSet: v.measuredDataset.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l)).length,
     satellitesMomentFit: moments.satellites,
     ...(extra.structureFile ? { structureFile: extra.structureFile } : {}),

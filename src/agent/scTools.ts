@@ -84,11 +84,9 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
   // Freeing the scale of a batch of satellites alone is the user's to approve: the data cannot tell it from the moment's size.
   set_free: (input, s, port) => {
     const plan = freePlan(input, s, port);
-    const held = s.satelliteBatchScales.filter((b) => !b.free);
-    if ("noOp" in plan || held.length === 0) return plan;
-    const ids = new Set(matchIds(s.parameters, (input.free as string[] | undefined) ?? []));
-    const freed = held.filter((b) => b.rowIds.some((id) => ids.has(id)));
-    return freed.length === 0 ? plan : { ...plan, alwaysAsk: true, preview: `${plan.preview}. ${freed.map((b) => b.line.replace(/: (its|their) scale is held .*$/, ": freeing its scale leaves the moment not determined, since the data cannot tell the two apart.")).join(" ")}` };
+    if ("noOp" in plan) return plan;
+    const ids = matchIds(s.parameters, (input.free as string[] | undefined) ?? []);
+    return !s.satelliteUnties(ids) ? plan : { ...plan, alwaysAsk: true, preview: `${plan.preview}. Freeing these leaves no held scale between the satellites and the nuclear reflections: the data cannot tell the satellites' scale from the size of the moment, so the moment is not determined.` };
   },
   set_adp_model: (input, s, port) => {
     if (s.adpModel === (input.anisotropic ? "anisotropic" : "isotropic")) return nothing(`the ADPs are already ${s.adpModel}`);
