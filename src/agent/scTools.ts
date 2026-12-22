@@ -87,8 +87,8 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
     const held = s.satelliteBatchScales.filter((b) => !b.free);
     if ("noOp" in plan || held.length === 0) return plan;
     const ids = new Set(matchIds(s.parameters, (input.free as string[] | undefined) ?? []));
-    const freed = held.filter((b) => ids.has(b.rowId));
-    return freed.length === 0 ? plan : { ...plan, alwaysAsk: true, preview: `${plan.preview}. ${freed.map((b) => b.line.replace(/: its scale is held at.*$/, ": freeing its scale leaves the moment not determined, since the data cannot tell the two apart.")).join(" ")}` };
+    const freed = held.filter((b) => b.rowIds.some((id) => ids.has(id)));
+    return freed.length === 0 ? plan : { ...plan, alwaysAsk: true, preview: `${plan.preview}. ${freed.map((b) => b.line.replace(/: (its|their) scale is held .*$/, ": freeing its scale leaves the moment not determined, since the data cannot tell the two apart.")).join(" ")}` };
   },
   set_adp_model: (input, s, port) => {
     if (s.adpModel === (input.anisotropic ? "anisotropic" : "isotropic")) return nothing(`the ADPs are already ${s.adpModel}`);
@@ -1170,7 +1170,7 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
       reflectionsInFile: s.totalReflections,
       fitted: s.observationCount,
       ...(s.satellitesLeftOut > 0 ? { satellites: `${satellitesLeftOutText(s.satellitesLeftOut)} ${satellitesMomentFitText(s)}` } : {}),
-      ...(s.satelliteBatchScales.length > 0 ? { satelliteBatchScale: s.satelliteBatchScales.map((b) => `${b.line} ${b.details} Freeing ${b.rowId} needs the user's approval.`) } : {}),
+      ...(s.satelliteBatchScales.length > 0 ? { satelliteBatchScale: s.satelliteBatchScales.map((b) => `${b.line} ${b.details}${b.free ? "" : ` Freeing ${b.rowIds.join(" or ")} needs the user's approval.`}`) } : {}),
       merging: {
         ...uniqueView(s),
         redundancy: sig(quotedMerge(s).redundancy, 3),

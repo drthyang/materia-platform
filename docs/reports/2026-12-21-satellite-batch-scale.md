@@ -38,3 +38,14 @@ Nothing changes without a magnetic model, or for a file without such a batch.
 leading); the moment of the data, 2 µB, back with the ratio 3 typed, and 2·√(7/21) µB with
 it held at 1; the warning when freed; nothing for a file without such a batch; the report
 and `get_state`; the Agent's card; a project saved with it free.
+
+## Review round 1
+
+| Item | Before (reproduced) | Now |
+| --- | --- | --- |
+| 1. A fitted batch holds both | Held and "cannot tell", though that batch fixes the moment: 3.305 µB for 3 | Nothing held, said or asked; freed, the fit finds the ratio 2.5 and 3 µB |
+| 2. Judged on the reflections the fit takes | On the measurement: a batch whose one nuclear reflection was omitted was not flagged | On the fitted set (omissions, range, filter) |
+| 3. A deliberate choice | A row freed on purpose re-held on every open and on Back | No hold on open: a project carries no version this change could tell apart (`appVersion` is not bumped per change); a saved free row stays free, and the page says the moment is not determined. History restores what it recorded |
+| 4. The words | "at the first nuclear batch's" whatever the ratio; no row or warning for unnumbered nuclear reflections | The ratio given ("at 3 times"); every row of the relation; the first numbered batch and the unnumbered reflections share one scale, said, with no row to type a ratio in. No nuclear batch: nothing (the overall scale and the moment are then one question, not this one) |
+| 5. The default | A batch that became satellites alone kept a free scale; a new one started at 1, not at the first nuclear batch's; Refine structure freed it | A batch new to the page starts held at the first nuclear batch's; Refine structure leaves batch scales as they were |
+
