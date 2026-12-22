@@ -33,7 +33,7 @@ import type { AgentRecordFile } from "@/core/project/types";
 import type { AgentPage } from "@/agent/tools";
 import type { PdfLiveState, PowderLiveState, SingleCrystalLiveState } from "@/agent/port";
 import { PAGE_METHOD } from "@/agent/skills";
-import { parseTie } from "@/core/refinement/constraints";
+import { tieDependence } from "@/core/refinement/constraints";
 import { AT_MINIMUM_SHIFT_OVER_ESD } from "@/core/refinement/engine";
 import { lineage, type ProjectHistory } from "@/core/project/history";
 import { listOf } from "@/agent/liveCommon";
@@ -338,14 +338,14 @@ export function stagesLeft(page: AgentPage, record: AgentRecord, text: MethodTex
 export function ruleRefusal(page: AgentPage, free: readonly RefinementParameter[], restraints: readonly LinearRestraint[], record: AgentRecord, all: readonly RefinementParameter[] = free): RuleRefusal | null {
   const broken: { rule: MethodRule; line: string; why: string }[] = [];
   if (!hasException(record, "bare-occupancy")) {
-    const tied = new Set(restraints.flatMap((r) => r.terms.map((t) => t.parameterId)));
+    // Both through any chain of ties: the row that refines is the one held.
+    const { of } = tieDependence(all);
+    const tied = new Set(restraints.flatMap((r) => r.terms.flatMap((t) => [t.parameterId, ...(of.get(t.parameterId) ?? []).map((x) => x.id)])));
     // An occupancy whose complement follows it (a disorder's alternatives, one minus the other) holds the site's sum: their contrast measures the split.
     // So do the occupancies a shared site's last one follows (one minus their sum, the PDF page's).
     for (const q of all) {
       if (q.kind !== "occupancy" || !q.expression) continue;
-      const tie = parseTie(q.expression);
-      if (tie.kind === "linear" && tie.factor < 0) tied.add(tie.refId);
-      if (tie.kind === "sum" && tie.factor < 0) for (const id of tie.refIds) tied.add(id);
+      for (const t of of.get(q.id) ?? []) if (t.factor < 0) tied.add(t.id);
     }
     const bare = free.filter((p) => p.kind === "occupancy" && !tied.has(p.id));
     if (bare.length > 0) {

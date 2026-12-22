@@ -269,6 +269,8 @@ describe("ties that reach further than one row", () => {
     // A new tie: O's B is Mn's now, and so is its uncertainty.
     const tied = withParameterTies(fitted, { equal: ["B_Mn1", "B_O1"] });
     expect(row(tied, "B_O1")).toMatchObject({ value: 0.5, esd: 0.03 });
+    // Released, it is nobody's.
+    expect(row(withParameterTies(tied, { release: ["B_O1"] }), "B_O1").esd).toBeUndefined();
     // An edit keeps the leader's own esd on its row, as it always did: the two agree.
     const edited = withParameter(tied, "B_Mn1", { value: 2.5 });
     expect([row(edited, "B_Mn1").esd, row(edited, "B_O1").esd]).toEqual([0.03, 0.03]);

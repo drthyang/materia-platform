@@ -17,7 +17,7 @@ import type { PowderPattern, PowderPoint } from "@/core/diffraction/types";
 import { ModelDomainError, type CalculateOptions, type LinearRestraint, type ParameterBinding, type ParameterKind, type RefinementParameter } from "@/core/refinement/types";
 import type { RefinementProblem } from "@/core/refinement/engine";
 import { weightsFromSigma, excludedPointMask, applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
-import { resolveTies, tieReferences } from "@/core/refinement/constraints";
+import { resolveTies, tieDependence } from "@/core/refinement/constraints";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { familyMembers, powderPeakIntensities, lorentzPolarization, marchDollaseFamily } from "@/core/diffraction/intensity";
@@ -1380,10 +1380,10 @@ function occupancyAndBIsoColumns(
     };
     // Decide which columns are analytic before touching structure factors,
     // so a request with no occupancy/B_iso free skips the whole pass.
-    // A parameter another one follows (a tie "= p") moves the follower's
-    // sites too, which its own bindings do not name: finite differences,
+    // A parameter another one follows (a tie "= p"), directly or through
+    // other tied rows, moves the follower's sites too, which its own bindings do not name: finite differences,
     // which see the tie through calculate().
-    const followed = new Set(parameters.flatMap((q) => (q.expression ? tieReferences(q.expression) : [])));
+    const { followers: followed } = tieDependence(parameters);
     const kindOf = (p: RefinementParameter): "occupancy" | "bIso" | null => {
       if (followed.has(p.id)) return null;
       const bs = bindings.filter((b) => b.parameterId === p.id);

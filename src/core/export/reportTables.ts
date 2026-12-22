@@ -19,6 +19,7 @@ import { allowedPositionShifts } from "@/core/crystal/siteConstraints";
 import { assignWyckoff } from "@/core/crystal/wyckoff";
 import { coordinationShells } from "@/core/crystal/geometry";
 import { uEquivalent } from "@/core/crystal/adp";
+import { esdParts, vectorEsd } from "@/core/refinement/constraints";
 import { settingForOperations } from "@/core/crystal/spaceGroups";
 import { asFraction } from "@/core/export/reportTypeset";
 
@@ -107,11 +108,12 @@ export function displacementColumn(phase: TablePhase, technique: TableTechnique)
     };
   }
   const byId = new Map(phase.params.map((p) => [p.id, p]));
-  const variance = new Map<string, number>();
+  const partsOf = esdParts(phase.params, Object.fromEntries(phase.params.map((p) => [p.id, p.esd])));
+  const bends = new Map<string, { axis: readonly number[]; parts: ReturnType<typeof partsOf> }[]>();
   for (const b of phase.bindings) {
     const p = byId.get(b.parameterId);
     if (b.kind !== "uAniso" || !b.targetKey || !b.uBasis || !p || (p.fixed && !p.expression) || !(p.esd !== undefined && p.esd > 0)) continue;
-    variance.set(b.targetKey, (variance.get(b.targetKey) ?? 0) + (uEquivalent(b.uBasis as Parameters<typeof uEquivalent>[0], st.cell) * p.esd) ** 2);
+    (bends.get(b.targetKey) ?? bends.set(b.targetKey, []).get(b.targetKey)!).push({ axis: [uEquivalent(b.uBasis as Parameters<typeof uEquivalent>[0], st.cell)], parts: partsOf(p.id) });
   }
   return {
     symbol: "U", sub,
@@ -120,8 +122,8 @@ export function displacementColumn(phase: TablePhase, technique: TableTechnique)
         const e = esd.bIso.get(s.label);
         return formatWithEsd(s.adp.bIso / EIGHT_PI2, e !== undefined ? e / EIGHT_PI2 : undefined, 5);
       }
-      const v = variance.get(s.label);
-      return formatWithEsd(uEquivalent(s.adp.uAniso, st.cell), v !== undefined && v > 0 ? Math.sqrt(v) : undefined, 5);
+      const e = vectorEsd(1, bends.get(s.label) ?? [])[0]!;
+      return formatWithEsd(uEquivalent(s.adp.uAniso, st.cell), e > 0 ? e : undefined, 5);
     },
   };
 }

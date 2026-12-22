@@ -44,7 +44,7 @@ import { refine, type RefinementProblem } from "@/core/refinement/engine";
 import { allowedPositionShifts } from "@/core/crystal/siteConstraints";
 import { allowedAnisotropicAdpModes } from "@/core/crystal/adpConstraints";
 import { weightsFromSigma } from "@/core/refinement/factors";
-import { parseTie, resolveTies } from "@/core/refinement/constraints";
+import { resolveTies, tieDependence } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
 import { scPlan, scStructureFactors, type ScDerivative, type ScKernelResult, type ScPlan } from "@/core/diffraction/scKernel";
 import {
@@ -691,18 +691,12 @@ export function buildSingleCrystalRefinementProblem(
     return out;
   };
 
-  // The rows a parameter carries by a linear tie ("= f·p + c": the complement
-  // of a disorder's occupancy, an ADP held equal to another's): their bindings
-  // move with it, f times. A magnitude tie leaves the parameters it reads to
-  // finite differences, which see it through calculate().
-  const followersOf = new Map<string, { id: string; factor: number }[]>();
-  const readByNorm = new Set<string>();
-  for (const q of parameters) {
-    if (!q.expression) continue;
-    const tie = parseTie(q.expression);
-    if (tie.kind === "linear") followersOf.set(tie.refId, [...(followersOf.get(tie.refId) ?? []), { id: q.id, factor: tie.factor }]);
-    else for (const id of tie.refIds) readByNorm.add(id);
-  }
+  // The rows a parameter carries by linear ties ("= f·p + c": the complement of
+  // a disorder's occupancy, an ADP held equal to another's), directly or through
+  // other tied rows: their bindings move with it, f times. A parameter that a sum
+  // or a magnitude tie is on the way from is left to finite differences, which
+  // see it through calculate().
+  const { followers: followersOf } = tieDependence(parameters);
 
   const analyticColumns = (freeParams: readonly RefinementParameter[], freeValues: readonly number[]): (Float64Array | null)[] => {
     const values: Record<string, number> = {};
@@ -722,10 +716,10 @@ export function buildSingleCrystalRefinementProblem(
     // Each free parameter's kernel derivatives (one per binding), or why it has none.
     const requests: ScDerivative[] = [];
     const columnPlans = freeParams.map((p): { kind: "structural"; at: number[] } | { kind: "scale" } | { kind: "extinction" } | { kind: "batch"; batch: number } | { kind: "twin"; law: number } | null => {
-      if (readByNorm.has(p.id)) return null;
       const own = bindings.filter((b) => b.parameterId === p.id);
       if (own.length === 0) return null;
       const followers = followersOf.get(p.id) ?? [];
+      if (followers.some((f) => f.through !== "linear")) return null;
       if (followers.length === 0) {
         if (own.every((b) => b.kind === "scale")) return { kind: "scale" };
         if (own.every((b) => b.kind === "extinction")) return { kind: "extinction" };
