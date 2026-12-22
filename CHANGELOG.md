@@ -444,6 +444,10 @@ release fixes bugs.
 
 ### Fixed
 
+- **The powder curve follows a direct coordinate.** With an `atomX`, `atomY` or `atomZ`
+  row, or a riding group's torsion, free, the powder and magnetic powder problems reused
+  the curve of the last evaluation when only that row had moved, so such a fit ran on a
+  wrong curve. Every row that moves an atom now counts; a fit without such rows is as before.
 - **A batch of satellites alone, under a magnetic model, has its scale held against a
   nuclear batch's, with a warning, when that held scale alone ties the moment to the
   nuclear reflections.** The data cannot tell such a scale from the size of the moment:

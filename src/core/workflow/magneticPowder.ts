@@ -55,6 +55,8 @@ interface Peaks {
  *  magneticScale ratio are hoisted out as pure multipliers. */
 const MAGNETIC_GEOMETRY_KINDS = new Set<ParameterKind>([
   "cellLength", "cellAngle", "positionShift", "uAniso", "bIso", "occupancy", "poRatio",
+  // Every row that moves an atom: a direct coordinate, and a riding group's torsion (its hydrogens).
+  "atomX", "atomY", "atomZ", "ridingTorsion",
   "momentMode", "momentX", "momentY", "momentZ",
   // k moves every satellite: re-enumerate positions and |F_M⊥|².
   "propagationK",

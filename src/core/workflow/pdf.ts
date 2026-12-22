@@ -54,6 +54,8 @@ import { bandLimit, bandLimitWindow, extendGridForTermination, terminationActive
  */
 export const PAIR_GEOMETRY_KINDS: ReadonlySet<ParameterKind> = new Set<ParameterKind>([
   "cellLength", "cellAngle", "atomX", "atomY", "atomZ", "positionShift", "bIso", "uAniso",
+  // A riding group's torsion moves its hydrogens.
+  "ridingTorsion",
 ]);
 
 /** Neutral PDF parameter set when no PDF kind is bound (identity envelope). */
