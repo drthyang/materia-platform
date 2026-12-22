@@ -1,7 +1,7 @@
 # Reflections at short d follow the fit window (THY-90)
 
 The owner's decisions of 2026-11-26 on the study of the 0.5 Å limit
-(branch `study/short-d-reflections`, `docs/reports/2026-11-21-short-d-reflections.md`)
+([2026-11-21 · Reflections at short d: the 0.5 Å limit](./2026-11-21-short-d-reflections.md))
 are built here. Every decision is the owner's; this report says how each was
 built, what moved and what is left.
 
