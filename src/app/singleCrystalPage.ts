@@ -818,7 +818,8 @@ export function withMagneticModel(m: SingleCrystalPageModel, magnetic: MagneticM
 export function withLoadedStructure(m: SingleCrystalPageModel, loaded: StructureModel): SingleCrystalPageModel {
   if (loaded === m.loaded) return m;
   // The new structure's own riding rules and restraints, as on load.
-  const next = { ...m, loaded, adp: null, inverted: false, riding: loaded.riding?.length ? loaded.riding : null, restraints: loaded.restraints ?? [], result: null, magnetic: null, momentBindings: [] };
+  // The magnetic model goes, and with it the satellites' omissions (as when the model is removed: withMagneticModel).
+  const next = { ...m, loaded, adp: null, inverted: false, riding: loaded.riding?.length ? loaded.riding : null, restraints: loaded.restraints ?? [], result: null, magnetic: null, momentBindings: [], omitted: m.omitted.filter((o) => !isSatelliteIndex(o.h, o.k, o.l)) };
   return { ...next, params: pageView(next).spec.params };
 }
 

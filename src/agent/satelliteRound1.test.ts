@@ -11,10 +11,11 @@ import { buildMagneticModel } from "@/core/magnetic/momentModel";
 import { handoff } from "@/app/magneticStep";
 import { parseProject } from "@/core/project/io";
 import { projectFileFor } from "@/app/projectIo";
-import { liveStateOf, pageView, reportInputOf, singleCrystalPage, withMagneticModel, withMerged, withOmitted, workspaceOf, type SingleCrystalPageModel } from "@/app/singleCrystalPage";
-import { equivalenceKey, equivalentsView, fileIndices, omitPlan, SATELLITE_EQUIVALENTS_READING, SATELLITE_NOT_IN_DATA, SATELLITE_OUT_OF_FIT } from "@/agent/scTools";
+import { liveStateOf, pageView, reportInputOf, singleCrystalPage, withLoadedStructure, withMagneticModel, withMerged, withOmitted, workspaceOf, type SingleCrystalPageModel } from "@/app/singleCrystalPage";
+import { equivalenceKey, equivalentsView, failedMeasurements, fileIndices, matchFile, mateTakenText, omitPlan, SATELLITE_EQUIVALENTS_READING, SATELLITE_NOT_IN_DATA, SATELLITE_OUT_OF_FIT } from "@/agent/scTools";
 import { laueRotations } from "@/core/diffraction/merge";
 import { liveTool } from "@/agent/tools";
+import { satellitesKeptText } from "@/core/diffraction/satellites";
 
 const structure: StructureModel = {
   id: "s", name: "s", cell: { a: 5, b: 6, c: 7, alpha: 90, beta: 90, gamma: 90 },
@@ -93,7 +94,7 @@ describe("pull request 298, fix round 1", () => {
 
   it("4: the descriptions say what the tools give for a satellite", () => {
     expect(liveTool("reflection_equivalents")!.description).toContain("its equivalents are itself and its Friedel mate −H alone");
-    expect(liveTool("omit_reflections")!.description).toContain("a satellite is matched only to itself or its Friedel mate −H");
+    expect(liveTool("omit_reflections")!.description).toContain("a satellite is matched only to itself, or to its Friedel mate −H");
   });
 
   it("5: whole indices keep the label typed (main's): −1 1 4 is not renamed", () => {
@@ -107,5 +108,58 @@ describe("pull request 298, fix round 1", () => {
     const merged = withMagneticModel(withOmitted(withMerged(withModel(singleCrystalPage(structure, DATA)), true), [{ ...SAT }]), null);
     expect(merged.omitted).toEqual([]);
     expect(JSON.stringify(reportInputOf(merged))).not.toContain("omitted by hand");
+  });
+});
+
+describe("pull request 298, fix round 2", () => {
+  it("1: H and −H both in the file: H itself is taken; −H only where H is not, and said; a tie only between rows near the same image", () => {
+    const rows = [{ h: 1, k: 0.5, l: 1 }, { h: -1, k: -0.5, l: -1 }];
+    expect(matchFile(rows, 1, 0.5, 1)).toEqual({ hkl: [1, 0.5, 1], mate: false });
+    expect(matchFile(rows, -1, -0.5, -1)).toEqual({ hkl: [-1, -0.5, -1], mate: false });
+    expect(matchFile([{ h: -1, k: -0.5, l: -1 }], 1, 0.5, 1)).toEqual({ hkl: [-1, -0.5, -1], mate: true });
+    expect(mateTakenText({ h: 1, k: 0.5, l: 1 }, [-1, -0.5, -1])).toBe("1 0.5 1 is not in the file: its Friedel mate -1 -0.5 -1 is taken");
+    // On the page (both measured): read, omit and restore take H itself.
+    const m = withModel(singleCrystalPage(structure, DATA));
+    const s = liveStateOf(m, { busy: false });
+    expect(equivalentsView(s, 1, 0.5, 1)).toMatchObject({ reflection: "1 0.5 1", measured: 2 });
+    const plan = omitPlan(s, { omit: [SAT] });
+    expect(plan.added.map((o) => [o.h, o.k, o.l])).toEqual([[1, 0.5, 1]]);
+    expect(plan.notes).toEqual([]);
+    expect(omitPlan({ ...s, omitted: plan.next }, { restore: [SAT] }).restored).toHaveLength(1);
+    // The file without H: −H taken, said.
+    const noH = singleCrystalPage(structure, set(DATA.reflections.filter((r) => !(r.h === 1 && r.k === 0.5 && r.l === 1))));
+    const t = liveStateOf(withModel(noH), { busy: false });
+    const mate = omitPlan(t, { omit: [SAT] });
+    expect(mate.added.map((o) => [o.h, o.k, o.l])).toEqual([[-1, -0.5, -1]]);
+    expect(mate.notes).toEqual(["1 0.5 1 is not in the file: its Friedel mate -1 -0.5 -1 is taken"]);
+  });
+
+  it("2: loading another structure lets the satellites' omissions go with the model", () => {
+    const m = withOmitted(withModel(singleCrystalPage(structure, DATA)), [{ ...SAT }, { h: 1, k: 1, l: 1 }]);
+    expect(withLoadedStructure(m, { ...structure, id: "s2" }).omitted).toEqual([{ h: 1, k: 1, l: 1 }]);
+  });
+
+  it("3: a satellite that failed is compared with its Friedel mate, merged or not (H at Fo²/Fc² 0.001 in batch 1, −H on Fc² in batches 2 and 3)", () => {
+    const rows: SingleCrystalReflection[] = [...hkl.map(([h, k, l]) => ({ h, k, l, iObs: 1, sigma: 1, batch: 1 })), ...hkl.map(([h, k, l]) => ({ h, k: k + 0.5, l, iObs: 1, sigma: 1, batch: 1 }))];
+    const fc = pageView(withModel(singleCrystalPage(structure, set(rows)))).comparison.rows.map((r) => r.fcSq);
+    const exact = rows.map((r, i) => ({ ...r, iObs: fc[i]!, sigma: 0.05 * fc[i]! + 0.01 }));
+    const at = exact.findIndex((r) => r.h === 1 && r.k === 0.5 && r.l === 1);
+    const mates = [2, 3].map((batch) => ({ h: -1, k: -0.5, l: -1, iObs: fc[at]!, sigma: 0.05 * fc[at]! + 0.01, batch }));
+    const data = set([...exact.map((r, i) => (i === at ? { ...r, iObs: 0.001 * fc[at]! } : r)), ...mates]);
+    for (const merged of [false, true]) {
+      const s = liveStateOf(withMerged(withModel(singleCrystalPage(structure, data)), merged), { busy: false });
+      expect(failedMeasurements(s).map((r) => `${r.h} ${r.k} ${r.l} ${r.batch}`), `merged ${merged}`).toContain("1 0.5 1 1");
+    }
+    // With its mate measured once only: one other cannot settle which of the two failed.
+    const once = set([...exact.flatMap((r, i) => (i === at ? [{ ...r, iObs: 0.001 * fc[at]! }] : r.h === -1 && r.k === -0.5 && r.l === -1 ? [] : [r])), mates[0]!]);
+    const s = liveStateOf(withModel(singleCrystalPage(structure, once)), { busy: false });
+    expect(failedMeasurements(s).some((r) => r.h === 1 && r.k === 0.5 && r.l === 1)).toBe(false);
+  });
+
+  it("4: the words: a satellite's nuclear-class relatives; the tool descriptions say both decisions", () => {
+    expect(satellitesKeptText({ from: 10, satellites: 4 } as never, 8)).toContain("the model can make a satellite's nuclear-class relatives unequal");
+    expect(liveTool("reflection_equivalents")!.description).toContain("typed H that the file does not hold is taken as −H, and the answer says so");
+    expect(liveTool("reflection_equivalents")!.description).toContain("with only one other measurement, a disagreement does not say which of the two failed");
+    expect(liveTool("omit_reflections")!.description).toContain("or to its Friedel mate −H where the file holds no H, which the answer says");
   });
 });
