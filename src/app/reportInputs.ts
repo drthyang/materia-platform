@@ -39,7 +39,7 @@ import { isMomentParameterKind, type ParameterBinding, type ParameterKind, type 
 import { esdsForDerived, parseTie, resolveTies, fittedEsds } from "@/core/refinement/constraints";
 import { siteSumConstraints, siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
 import { asymmetryDomainNote } from "@/core/workflow/asymmetryDomain";
-import type { PowderProfile } from "@/core/workflow/powder";
+import { hasRawCounts, type PowderProfile } from "@/core/workflow/powder";
 import { backgroundLabel } from "@/core/diffraction/background";
 import { formatMagneticSymbol } from "@/core/magnetic/bnsOg";
 import { identifyCandidate } from "@/core/magnetic/magneticCell";
@@ -476,6 +476,9 @@ export function powderReportInput(o: {
       ? [{ label: "Instrument bank", value: coverage.startingPoint ? startingPointWarning(coverage.uncovered).report : holdNote(coverage.uncovered).line }]
       : [];
 
+  // The user's option (docs/LIMITATIONS.md, Low counts): without effect, and unsaid, on data that are not raw counts.
+  const byCurve = !!session.powderProfile.calculatedWeights && hasRawCounts(pattern);
+
   // wR with the background subtracted, over the same points: a background far above the peaks lowers wR, not this.
   const rwpBkg = o.agreement?.rwpBkg;
   const rwpBkgHint = "wR's misfit over Σ w (y_obs − y_bkg)², the intensity above the background";
@@ -504,6 +507,7 @@ export function powderReportInput(o: {
     ...(o.fitRange ? [{ label: "Fit window", value: `${num(o.fitRange.min, 3)} – ${num(o.fitRange.max, 3)} (${o.xLabel}) · ${o.pointsInWindow} points` }] : []),
     { label: "Background", value: capitalized(backgroundLabel(session.powderProfile.backgroundType, session.backgroundTerms)) },
     { label: "Peak shape", value: o.tofViewOnly ? "View only — GSAS-II's calculated curve is shown; MATERIA did not refine this TOF pattern" : `${peakShapeLabel(session.powderProfile, params, o.bindings)}${session.corrections?.asymmetry ? " · Finger–Cox–Jephcoat axial-divergence asymmetry (S/L, H/L)" : ""}` },
+    ...(byCurve ? [{ label: "Weights", value: "from the calculated curve (raw counts: σ² = y_calc; a point more than 5σ from the curve keeps σ² = y_obs)" }] : []),
     { label: "Lorentz factor", value: session.powderProfile.lorentz === false ? "off (pre-reduced intensities)" : "applied" },
     ...(session.mustrain && session.mustrain !== "isotropic" ? [{ label: "Microstrain model", value: session.mustrain }] : []),
     ...(multi ? [{ label: "Phases", value: o.refinedPhases.map((s) => s.name || s.id).join(" · ") }] : []),
@@ -557,6 +561,7 @@ export function powderReportInput(o: {
 
   const notes = [
     "wR = √(Σ w (y_obs − y_calc)² / Σ w y_obs²) with w = 1/σ² over the fit window; R_exp = √((N − P) / Σ w y_obs²); S = wR / R_exp (GSAS-II's GoF; reduced χ² = S²).",
+    ...(byCurve ? ["The data are raw counts, and the user switched on weights from the calculated curve: σ² = y_calc, not the usual σ² = y_obs, which reads low with few counts per point. A point more than 5σ from the curve keeps σ² = y_obs. wR and S are not comparable with those of a fit weighed by the observed counts."] : []),
     ...(rwpBkg !== undefined ? ["Rwp′ = √(Σ w (y_obs − y_calc)² / Σ w (y_obs − y_bkg)²) over the same points, y_bkg the background shown: a background or offset far above the peaks lowers wR, and leaves Rwp′ and S alone."] : []),
     `Background: ${backgroundLabel(session.powderProfile.backgroundType, session.backgroundTerms)}, refined with the model.`,
     `Peak shape: ${peakShapeLabel(session.powderProfile, params, o.bindings)}${pattern.xUnit === "tof" ? "; d = (TOF − zero) / difC." : "."}`,

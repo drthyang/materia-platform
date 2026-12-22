@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { pointSigma, powderResidual, significanceSigma } from "@/core/diagnostics/powderResidual";
 import { readFitRange } from "@/core/diagnostics/fitRangeReading";
-import { powderPointWeights, powderWeighting } from "@/core/workflow/powder";
+import { powderPointWeights } from "@/core/workflow/powder";
 import { MAGNETIC_TRUTH, mn3gaMagneticSession, mn3gaSession } from "@/agent/evals/pages";
 import { magneticSubgroupLattice, latticeRepresentatives } from "@/core/magnetic/subgroupLattice";
 import { buildMagneticModel } from "@/core/magnetic/momentModel";
@@ -48,16 +48,12 @@ describe("the powder residual", () => {
   });
 
   it("the diagnostics' χ² has the fit's weights; the test for significance has its own σ", () => {
-    // χ² against 10 by the observed values: 90² + 81 + 32 = 8213 with weight 1 for the error of 0; 81 + 81 + 32 = 194 with √100 for it.
-    // By the curve, as the fit of raw counts weighs them: 1 and 2 are counts of a mean of 10, σ² = 10: 90² + 8.1 + 6.4 = 8114.5.
+    // χ² against 10: 90² + 81 + 32 = 8213 with weight 1 for the error of 0; 81 + 81 + 32 = 194 with √100 for it.
     const y = [100, 1, 2];
     const points = [0, 1, Math.SQRT2].map((sigma, i) => ({ x: i, yObs: y[i]!, sigma }));
     const chi2 = (w: readonly number[]): number => y.reduce((t, v, i) => t + w[i]! * (v - 10) ** 2, 0);
-    const pattern = { id: "p", name: "p", xUnit: "twoTheta" as const, radiation: { kind: "xray" as const, wavelength: 1.54 }, points };
-    const curve = [10, 10, 10];
-    expect(chi2(pointSigma(y, points, curve).map((s) => 1 / (s * s)))).toBeCloseTo(8114.5, 8);
-    expect(chi2([...powderWeighting(pattern, undefined).weightsAt!(Float64Array.from(curve))])).toBeCloseTo(8114.5, 8);
-    expect(chi2([...powderPointWeights(pattern)])).toBeCloseTo(8213, 8);
+    expect(chi2(pointSigma(y, points, [10, 10, 10], false).map((s) => 1 / (s * s)))).toBeCloseTo(8213, 8);
+    expect(chi2([...powderPointWeights({ id: "p", name: "p", xUnit: "twoTheta", radiation: { kind: "xray", wavelength: 1.54 }, points })])).toBeCloseTo(8213, 8);
     expect(chi2(significanceSigma(y, points).map((s) => 1 / (s * s)))).toBeCloseTo(194, 8);
   });
 

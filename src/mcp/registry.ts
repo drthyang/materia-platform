@@ -61,6 +61,8 @@ const anyArr = z.array(z.any());
 /** `asymmetry` on the tools that build their own rows (tools.ts asymmetryCorrections): the app's rule on a load (app/powderSpec.ts loadedCorrections). */
 const ASYMMETRY = "Axial-divergence asymmetry (Finger–Cox–Jephcoat S/L, H/L) on constant-wavelength 2θ data. Left out: on when the instrument gives S/L and H/L (GSAS-II's SH/L, or a GSAS type-3 or type-4 profile), at the file's values, as the app's page loads the same files; off otherwise. true: on, at the file's values, or at S/L = H/L = 0.01 without them (it needs the instrument's U, V, W). false: off.";
 
+const CALCULATED_WEIGHTS = "The user's option, off when left out: set it only when the user asks for it. true: weigh raw counts (whole numbers with no σ, or with σ = √y; refused on other data) by the calculated curve, σ² = y_calc, instead of the observed counts, σ² = y_obs. With few counts per point the observed counts pull the background and the scale low; the calculated curve does not. The 5σ rule: a point more than 5σ from the curve (a peak the model lacks) keeps the σ of its observed count. It goes into `profile` as `calculatedWeights: true`, and every tool given that profile weighs by it. wR with it on and wR with it off have different weights: do not compare them.";
+
 export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "parse_structure",
@@ -110,6 +112,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
       backgroundType: z.enum(["chebyshev", "cosine", "powerSeries", "linInterpolate", "logInterpolate"]).optional().describe("Background basis (default chebyshev; logInterpolate on POWGEN TOF data)"),
       mustrain: z.enum(["isotropic", "uniaxial", "generalized"]).optional(),
       asymmetry: z.boolean().optional().describe(ASYMMETRY),
+      calculatedWeights: z.boolean().optional().describe(CALCULATED_WEIGHTS),
     },
     handler: tools.build_refinement,
   },

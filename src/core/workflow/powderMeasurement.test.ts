@@ -196,13 +196,15 @@ describe.each([
       expect(Math.abs(result.parameters[p.id]! / p.value - 1), p.id).toBeLessThan(1e-7);
     }
     expect(result.agreement.rWeighted).toBeLessThan(1e-6);
-    // The engine's wR is the drawn curve against the scored points, which these raw counts (σ = √y) weigh by that curve: the same numbers, so the same double.
+    // The engine's wR is the drawn curve against the scored points: the same numbers, so the same double.
     const final = { ...startValues(start), ...result.parameters };
     const free = start.filter((p) => !p.fixed && !p.expression).length;
-    const curve = Float64Array.from(measurement.curvesAt(final).yCalc);
-    const weights = measurement.problem.weightsAt!(curve);
-    expect(weights.map((w) => (w > 0 ? 1 : 0))).toEqual(measurement.scored(startValues(start)).weights.map((w) => (w > 0 ? 1 : 0)));
-    const agreement = computeAgreementFactors(Float64Array.from(model.pattern.points.map((p) => p.yObs)), curve, weights, free);
+    const agreement = computeAgreementFactors(
+      Float64Array.from(model.pattern.points.map((p) => p.yObs)),
+      Float64Array.from(measurement.curvesAt(final).yCalc),
+      measurement.scored(startValues(start)).weights,
+      free,
+    );
     expect(Object.is(agreement.rWeighted, result.agreement.rWeighted)).toBe(true);
     expect(Object.is(agreement.goodnessOfFit, result.agreement.goodnessOfFit)).toBe(true);
   });

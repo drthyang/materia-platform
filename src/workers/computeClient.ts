@@ -37,6 +37,7 @@ import { refineMagneticSingleCrystal, withMagneticFitWeights } from "@/core/work
 import { GPU_DIFFERENCE_STEPS, gpuServesPowderPattern } from "@/workers/gpuScope";
 import { runPowderRefinement, runPdfRefinement, runMpdfRefinement, buildProblemForSpec, type PowderProgress } from "@/workers/runPowder";
 import { refineStagedAsync } from "@/core/refinement/staged";
+import { profileFields } from "@/core/workflow/powder";
 import { stagesFromKindGroups } from "@/core/workflow/structureRefinement";
 import { refineMultiStart, type MultiStartOptions, type MultiStartResult } from "@/core/refinement/multiStart";
 import type { SequentialOptions, SequentialResult } from "@/core/refinement/sequential";
@@ -435,10 +436,7 @@ export class ComputeClient {
           parameters: req.parameters,
           bindings: req.bindings,
           ...(req.restraints ? { restraints: req.restraints } : {}),
-          shape: req.shape,
-          ...(req.eta !== undefined ? { eta: req.eta } : {}),
-          ...(req.lorentz !== undefined ? { lorentz: req.lorentz } : {}),
-          ...(req.backgroundType !== undefined ? { backgroundType: req.backgroundType } : {}),
+          ...profileFields(req),
           ...(req.fitRange ? { fitRange: req.fitRange } : {}),
         }
       : {
@@ -448,10 +446,7 @@ export class ComputeClient {
           parameters: req.parameters,
           bindings: req.bindings,
           ...(req.restraints ? { restraints: req.restraints } : {}),
-          shape: req.shape,
-          ...(req.eta !== undefined ? { eta: req.eta } : {}),
-          ...(req.lorentz !== undefined ? { lorentz: req.lorentz } : {}),
-          ...(req.backgroundType !== undefined ? { backgroundType: req.backgroundType } : {}),
+          ...profileFields(req),
           ...(req.fitRange ? { fitRange: req.fitRange } : {}),
         };
   }

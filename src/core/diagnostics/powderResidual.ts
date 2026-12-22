@@ -80,14 +80,14 @@ function positiveExtent(values: readonly number[]): [number, number] | null {
 const aligned = (yObs: readonly number[], points: readonly GivenSigma[] | null): readonly GivenSigma[] | null => (points && points.length === yObs.length ? points : null);
 
 /** Each point's σ beside the calculated curve, the fit's (pointSelection.ts `curveSigma`): what every agreement factor and χ² is weighted with. */
-export function pointSigma(yObs: readonly number[], points: readonly GivenSigma[] | null, yCalc: readonly number[]): number[] {
-  return [...curveSigma(selectPoints(yObs, aligned(yObs, points)), yObs, yCalc)];
+export function pointSigma(yObs: readonly number[], points: readonly GivenSigma[] | null, yCalc: readonly number[], calculated: boolean | undefined): number[] {
+  return [...curveSigma(selectPoints(yObs, aligned(yObs, points)), yObs, yCalc, calculated)];
 }
 
 /**
  * Each point's σ for asking whether a residual stands above the noise, never
  * for an agreement factor: that of the observed value (pointSelection.ts), also
- * in raw counts, which the fit weighs by its curve; except where the file gives an
+ * where the fit weighs raw counts by its curve; except where the file gives an
  * error that is not positive. The selection weighs such a point 1; read as σ = 1 a
  * strong one would be significant by that alone, so it has √max(y, 1) here.
  */

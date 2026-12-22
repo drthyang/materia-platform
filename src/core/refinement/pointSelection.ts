@@ -58,8 +58,9 @@
  * 1/max(Y_obs, 1); FullProf sets it to 1 for several INSTRM types; GSAS-II's
  * main readers give it weight 0, a few weight 1.
  *
- * **σ from the calculated curve, in raw counts** (`curveSigma`; the owner's
- * option C). σ² = y_obs gives a point that came out low by chance a small σ,
+ * **σ from the calculated curve, in raw counts** (`curveSigma`): an option the
+ * user switches on, off by default (the owner's decision of 2026-12-21; the
+ * profile's `calculatedWeights`). σ² = y_obs gives a point that came out low by chance a small σ,
  * so it pulls harder than one that came out high, and the fit reads low: a flat
  * background of 2 counts as 1.35, of 100 as 99. The variance of a count is its
  * expected value, which is the calculated curve's: σ² = y_calc. Each cycle
@@ -94,7 +95,7 @@ export interface PointSelection {
   readonly reason: readonly (LeftOutReason | undefined)[];
   /** The repeated negative value left out, if any. */
   readonly maskValue?: number;
-  /** The pattern reads as raw counts (rule 2): its σ is taken from a calculated curve where there is one (`curveSigma`). */
+  /** The pattern reads as raw counts (rule 2): with `calculatedWeights` on its σ is taken from the calculated curve (`curveSigma`). */
   readonly rawCounts: boolean;
 }
 
@@ -246,11 +247,12 @@ export function selectPoints(yObs: readonly number[], points: readonly GivenSigm
 
 /**
  * Each point's σ beside a calculated curve: what the fit weighs it with and
- * every agreement factor of that curve is made with. In raw counts √y_calc for a
- * point the curve accounts for; else, and in all other data, the selection's own σ.
+ * every agreement factor of that curve is made with. The selection's own σ;
+ * with `calculated` (the profile's `calculatedWeights`) on, in raw counts,
+ * √y_calc for a point the curve accounts for.
  */
-export function curveSigma(selection: PointSelection, yObs: ArrayLike<number>, yCalc: ArrayLike<number>): readonly number[] {
-  if (!selection.rawCounts) return selection.sigma;
+export function curveSigma(selection: PointSelection, yObs: ArrayLike<number>, yCalc: ArrayLike<number>, calculated: boolean | undefined): readonly number[] {
+  if (!calculated || !selection.rawCounts) return selection.sigma;
   return selection.sigma.map((observed, i) => {
     const calc = yCalc[i]!;
     // Also a curve with no value here (NaN).

@@ -264,7 +264,7 @@ export function buildMagneticPowderProblem(
   const primary = extraPhases.length > 0 ? magneticPhaseBindings(bindings, structure.id) : bindings;
   const start = resolveTies(parameters, startValues(parameters));
   const startApplied = [applyParameters(structure, primary, start), ...extraPhases.map((phase) => applyParameters(phase.structure, phaseBindingsFor(bindings, phase.id), start))];
-  const weighting = powderWeighting(pattern, modelledFitRange(pattern, startApplied, fitRange));
+  const weighting = powderWeighting(pattern, modelledFitRange(pattern, startApplied, fitRange), profile);
 
   // Multi-phase: the magnetic (primary) phase sees only its own + shared +
   // magnetic bindings, and each extra phase contributes its nuclear peaks

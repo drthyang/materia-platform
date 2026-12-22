@@ -1,6 +1,6 @@
 /**
  * Raw counts weighed by the calculated curve (pointSelection.ts `curveSigma`,
- * engine.ts `weightsAt`).
+ * engine.ts `weightsAt`): the user's switch, off by default.
  *
  * Known answers. With σ² = y_calc the fit solves Σ (y_o − y_c)/y_c · ∂y_c = 0, the
  * maximum of the Poisson likelihood: a constant is the plain mean of the
@@ -14,7 +14,7 @@ import { computeAgreementFactors } from "@/core/refinement/factors";
 import { mulberry32 } from "@/core/refinement/multiStart";
 import { curveSigma, selectPoints } from "@/core/refinement/pointSelection";
 import type { RefinementParameter } from "@/core/refinement/types";
-import { powderWeighting } from "@/core/workflow/powder";
+import { powderPointWeights, powderWeighting } from "@/core/workflow/powder";
 
 const N = 2000;
 const X = Array.from({ length: N }, (_, i) => i);
@@ -35,12 +35,14 @@ function poisson(u: () => number, mean: number): number {
 const counts = (seed: number, mean: (i: number) => number): number[] => { const u = mulberry32(seed); return X.map((_, i) => poisson(u, mean(i))); };
 const patternOf = (y: readonly number[], sigma?: (v: number) => number): PowderPattern => ({ id: "p", name: "p", xUnit: "twoTheta", radiation: { kind: "neutron", wavelength: 1.5 }, points: y.map((yObs, x) => ({ x, yObs, ...(sigma ? { sigma: sigma(yObs) } : {}) })) });
 const row = (id: string, value: number, fixed = false): RefinementParameter => ({ id, label: id, kind: "background", value, initialValue: value, fixed });
+/** The user's switch on (the profile's `calculatedWeights`); off is main's fit, tested last. */
+const ON = { calculatedWeights: true };
 /** A flat background and peaks of one height at known places. */
 function problemOf(pattern: PowderPattern, start: { bg: number; h?: number }): RefinementProblem {
   return {
     parameters: [row("bg", start.bg), row("h", start.h ?? 0, start.h === undefined)],
     observations: Float64Array.from(pattern.points.map((p) => p.yObs)),
-    ...powderWeighting(pattern, undefined),
+    ...powderWeighting(pattern, undefined, ON),
     calculate: (v) => Float64Array.from(LINES, (p) => v.bg! + v.h! * p),
   };
 }
@@ -51,7 +53,7 @@ describe("σ beside a calculated curve", () => {
   it("√y_calc in raw counts; the observed value's own more than 5σ from the curve; never below √0.1", () => {
     const y = [3, 0, 100, 151, 40, 0, 7, 1];
     const calc = [2, 2, 100, 100, 100, -0.5, 1, NaN];
-    const s = curveSigma(selectPoints(y, null), y, calc);
+    const s = curveSigma(selectPoints(y, null), y, calc, true);
     // 151 and 40 are 5.1σ and 6σ from 100, 7 is 6σ from 1. At −0.5 the least variance; with no curve, the observed.
     [2, 2, 100, 151, 40, 0.1, 7, 1].forEach((variance, i) => expect(s[i]! ** 2).toBeCloseTo(variance, 12));
   });
@@ -61,8 +63,8 @@ describe("σ beside a calculated curve", () => {
       const y = p.points.map((q) => q.yObs);
       const selection = selectPoints(y, p.points);
       expect(selection.rawCounts).toBe(false);
-      expect(curveSigma(selection, y, [9, 9, 9, 9])).toBe(selection.sigma);
-      expect(powderWeighting(p, undefined).weightsAt).toBeUndefined();
+      expect(curveSigma(selection, y, [9, 9, 9, 9], true)).toBe(selection.sigma);
+      expect(powderWeighting(p, undefined, ON).weightsAt).toBeUndefined();
     }
     // Counts with their √y, exact or rounded, are raw counts, and so are counts beside GSAS's mask.
     for (const p of [patternOf([4, 9, 16, 25], Math.sqrt), patternOf([4, 9, 16, 25]), patternOf([-3, -3, -3, -3, -3, 4, 9])]) expect(selectPoints(p.points.map((q) => q.yObs), p.points).rawCounts).toBe(true);
@@ -70,7 +72,7 @@ describe("σ beside a calculated curve", () => {
 
   it("weighs the same points: nothing left out, outside the window or masked comes in; restraint rows keep their weight", () => {
     const p = patternOf([-3, -3, -3, -3, -3, 4, 9, 5]);
-    const w = powderWeighting(p, { max: 6 }, [400]);
+    const w = powderWeighting(p, { max: 6 }, ON, [400]);
     expect([...w.weights]).toEqual([0, 0, 0, 0, 0, 1 / 4, 1 / 9, 0, 400].map((v) => expect.closeTo(v, 12)));
     expect([...w.weightsAt!(new Float64Array(9).fill(8))]).toEqual([0, 0, 0, 0, 0, 1 / 8, 1 / 8, 0, 400].map((v) => expect.closeTo(v, 12)));
   });
@@ -153,5 +155,20 @@ describe("the weights follow the fit", () => {
     const start = weightedAtStart(problem);
     expect(start.weightsAt).toBeUndefined();
     expect([...start.weights]).toEqual([...problem.weightsAt!(calc)]);
+  });
+});
+
+describe("the switch off, the default", () => {
+  it("raw counts have the weights of their observed values and no others: the problem is the one there was before the switch", () => {
+    const y = counts(3, (i) => 2 + 20 * LINES[i]!);
+    const pattern = patternOf(y);
+    for (const profile of [{}, { calculatedWeights: false }]) {
+      const w = powderWeighting(pattern, { max: 1500 }, profile);
+      expect(Object.keys(w)).toEqual(["weights"]);
+      expect(w.weights).toEqual(powderPointWeights(pattern, { max: 1500 }));
+    }
+    const selection = selectPoints(y, pattern.points);
+    expect(selection.rawCounts).toBe(true);
+    for (const off of [undefined, false]) expect(curveSigma(selection, y, y, off)).toBe(selection.sigma);
   });
 });

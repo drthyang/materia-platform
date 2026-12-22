@@ -36,7 +36,7 @@ export function onScreenVerdict(s: PowderLiveState): ValidationVerdict {
   const { x, yObs, yCalc, yBackground } = s.curves;
   const selection = selectPoints(yObs, s.pattern.points);
   const { excluded } = selection;
-  const sigma = curveSigma(selection, yObs, yCalc);
+  const sigma = curveSigma(selection, yObs, yCalc, s.profile.calculatedWeights);
   const include = x.map((v, i) => !excluded[i] && (!s.fitRange || (v >= s.fitRange.min && v <= s.fitRange.max)));
   const nParams = s.parameters.filter((p) => !p.fixed && !p.expression).length;
   const d = s.d ? [...s.d] : undefined;

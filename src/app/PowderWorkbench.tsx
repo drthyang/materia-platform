@@ -28,7 +28,7 @@ import type { PowderPattern, PowderXUnit } from "@/core/diffraction/types";
 import type { DetectedFormat, DetectionSource } from "@/parsers/detectFormat";
 import type { LinearRestraint, RefinementOptions, RefinementParameter, RefinementResult, ParameterBinding } from "@/core/refinement/types";
 import { cellVolume } from "@/core/crystal/unitCell";
-import type { PowderProfile } from "@/core/workflow/powder";
+import { hasRawCounts, type PowderProfile } from "@/core/workflow/powder";
 import { magneticComponentCurve } from "@/core/workflow/magneticPowder";
 import { pageInstrument } from "@/core/workflow/backgroundDefaults";
 import { type EqualTieUpdate, editedSinceFit, fittedEsds, esdsForDerived, shownEsds } from "@/core/refinement/constraints";
@@ -89,6 +89,7 @@ import {
 } from "@/visualization/reflectionTicks";
 import { SummaryCards, type SummaryCardData } from "@/app/ui/SummaryCards";
 import { InfoBadge } from "@/app/ui/InfoBadge";
+import { WeightsSwitch } from "@/app/ui/WeightsSwitch";
 import { WorkbenchPlot, type FitRangeSelection } from "@/app/ui/WorkbenchPlot";
 import { observedOnlyCurves, pageReflectionLimit, reflectionLimitSentence } from "@/app/reflectionLimit";
 import { ParameterPanel } from "@/app/ui/ParameterPanel";
@@ -111,7 +112,7 @@ import { type Session, SYNTHETIC_SOURCE, EMPTY_SOURCE } from "@/app/powderSessio
 import {
   BACKGROUND_TERMS, backgroundTermsEntry, curvesGoodnessOfFit, extentOf, pageAgreement, hasTensorAdp, magneticApplied as magneticAppliedOn, magneticProfileOf, momentRowsFree as momentRowsFreeOn, observationsIn, posteriorRun, powderFit as powderFitOn,
   liveMagneticOf, powderMomentEntries, powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR as weightedROf, withAnisotropicAdp, withAntisitePair, withBackgroundTerms,
-  withBackgroundType, withCorrections, withMagneticModelRows, withMagneticPreview, withMomentRoundRows, withMustrain, withPageParameterTies, withReset, withSiteTies, withSiteTotal, withParameter, pageAxis, powderMomentFit, residualPeaksOf, magneticModelSummary,
+  withBackgroundType, withCalculatedWeights, withCorrections, withMagneticModelRows, withMagneticPreview, withMomentRoundRows, withMustrain, withPageParameterTies, withReset, withSiteTies, withSiteTotal, withParameter, pageAxis, powderMomentFit, residualPeaksOf, magneticModelSummary,
   changed, snapshotHolds, specInstrumentOf, withFit, withFixed, withZeroAdpApplied, withZeroAdpPruned, withZeroAdpReleased, zeroAdpOf, type FittedMoments, type PowderPage, type PowderPageModel,
 } from "@/app/powderPage";
 import { zeroAdpStepLabel, type ZeroAdpChoice, type ZeroAdpFix, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
@@ -454,6 +455,7 @@ export function PowderWorkbench({
 
   const curves = pageCurves.curves;
   // Full pattern extent; the plot handles default to this until the user drags.
+  const rawCounts = useMemo(() => hasRawCounts(pattern), [pattern]);
   const patternExtent = useMemo<FitRangeSelection>(() => extentOf(curves.x), [curves.x]);
   const effectiveFitRange = fitRange ?? patternExtent;
   const fitRangeActive =
@@ -740,6 +742,12 @@ export function PowderWorkbench({
       : model === "uniaxial"
         ? "Microstrain: uniaxial — equatorial/axial Y about the c-axis added, seeded from the isotropic value. Free the Microstructure rows to refine them."
         : "Microstrain: generalized (Stephens) — one S-parameter per symmetry-allowed quartic invariant, seeded at zero. Free the Microstructure rows to refine them.");
+  }
+
+  /** Weigh raw counts by the calculated curve, or (off, the default) by the observed counts. */
+  function setCalculatedWeights(on: boolean): void {
+    change((s) => withCalculatedWeights(s, on));
+    stepHistory?.requestStep("settings", on ? "Weights from the calculated curve" : "Weights from the observed counts");
   }
 
   /**
@@ -1295,6 +1303,7 @@ export function PowderWorkbench({
         anisotropicAdp: hasTensorAdp(session.structure),
         siteTies: session.siteTies,
         corrections: session.corrections ?? {},
+        ...(session.powderProfile.calculatedWeights ? { calculatedWeights: true as const } : {}),
       },
       curves,
       d: displayUnits.includes("dSpacing")
@@ -1384,6 +1393,7 @@ export function PowderWorkbench({
       setAnisotropicAdp,
       setSiteTies,
       setCorrections,
+      setCalculatedWeights,
       addAntisite,
       ...(onAddStructure ? { addPhase: onAddStructure } : {}),
       setParameterTies,
@@ -2122,6 +2132,7 @@ export function PowderWorkbench({
                 shown={active && step === 0}
                 warnings={occupancyWarnings}
                 notice={<ZeroAdpNotice proposals={zeroAdp.proposals} applied={zeroAdp.applied} busy={busy} onApply={applyZeroAdp} onRelease={releaseZeroAdp} result={powderResult} parameters={powderParams} />}
+                frameworkControls={tofViewOnly ? undefined : <WeightsSwitch on={!!session.powderProfile.calculatedWeights} rawCounts={rawCounts} onChange={setCalculatedWeights} />}
                 groupControls={tofViewOnly ? undefined : {
                   "Instrument / profile": (
                     <CorrectionControls corrections={session.corrections} twoTheta={session.pattern.xUnit === "twoTheta"} onChange={setCorrections} />
@@ -2324,9 +2335,9 @@ function QualityPanel({
   openSections: ReadonlySet<EvidenceSection>;
   onToggleSection: (section: EvidenceSection) => void;
 }): JSX.Element {
-  // σ as the engine weights the points (data σ, else counting statistics; raw counts by the curve on screen).
+  // σ as the engine weights the points (data σ, else counting statistics; raw counts by the curve on screen with that switch on).
   const selection = useMemo(() => selectPoints(pattern.points.map((p) => p.yObs), pattern.points), [pattern]);
-  const sigma = useMemo(() => curveSigma(selection, curves.yObs, curves.yCalc), [selection, curves]);
+  const sigma = useMemo(() => curveSigma(selection, curves.yObs, curves.yCalc, profile.calculatedWeights), [selection, curves, profile.calculatedWeights]);
   // The Rietveld partition with the fit's χ² attributed to every reflection.
   // With impurity phases it splits each point among every phase's peaks.
   const phasesKey = (extraPhases ?? []).map((p) => p.id).join(",");

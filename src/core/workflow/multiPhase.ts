@@ -83,7 +83,7 @@ export function buildMultiPhasePowderProblem(
   // No point is fitted where a phase's reflection list stops short of it (a validity limit, reflectionRange).
   const start = resolveTies(parameters, startValues(parameters));
   const startApplied = phases.map((phase) => applyParameters(phase.structure, phaseBindingsFor(bindings, phase.id), start));
-  const weighting = powderWeighting(pattern, modelledFitRange(pattern, startApplied, fitRange), restraints.map((r) => 1 / Math.max(r.sigma, 1e-12) ** 2));
+  const weighting = powderWeighting(pattern, modelledFitRange(pattern, startApplied, fitRange), profile, restraints.map((r) => 1 / Math.max(r.sigma, 1e-12) ** 2));
   // Per-phase cached peak builders (see createPeakBuilder): each phase's
   // structure factors are reused whenever none of ITS geometry parameters
   // moved — a derivative column for phase A's cell leaves phase B's peaks

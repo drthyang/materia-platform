@@ -16,7 +16,7 @@ import { momentEntriesFrom, type MomentEntry } from "@/core/crystal/cellExpansio
 import type { StructureModel } from "@/core/crystal/types";
 import type { ParameterBinding, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { isMagneticModelParameterKind, isMomentParameterKind } from "@/core/refinement/types";
-import { powderCurves, type PowderCurves } from "@/core/workflow/powder";
+import { powderCurves, profileFields, type PowderCurves, type PowderProfile } from "@/core/workflow/powder";
 import { buildMagneticPowderProblem, magneticComponentCurve } from "@/core/workflow/magneticPowder";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { multiPhaseCurves } from "@/core/workflow/multiPhase";
@@ -152,6 +152,12 @@ export type PowderCompute = Pick<
 
 // ── what the controls do to the session ────────────────────────────────────
 
+/** A rebuilt spec's profile with the page's own settings on it: the background basis and the weighting. */
+function profileKept(profile: PowderProfile, s: Session): PowderProfile {
+  const { backgroundType, calculatedWeights } = s.powderProfile;
+  return { ...profile, ...(backgroundType ? { backgroundType } : {}), ...weightingOf(calculatedWeights) };
+}
+
 /** The spec rebuilt for a changed structure, ties or settings: every row keeps its value and state, new rows come in as the spec seeds them. */
 function rebuilt(s: Session, instrument: InstrumentParameters, change: { structure?: StructureModel; backgroundTerms?: number; siteTies?: SiteTies; mustrain?: MustrainModel }): Session {
   const structure = change.structure ?? s.structure;
@@ -167,8 +173,17 @@ function rebuilt(s: Session, instrument: InstrumentParameters, change: { structu
     ...(change.mustrain ? { mustrain: change.mustrain } : {}),
     powderParams: keptRows(spec.params, s.powderParams),
     powderBindings: keptBindings(spec.bindings, s.powderBindings),
-    powderProfile: { ...spec.profile, ...(s.powderProfile.backgroundType ? { backgroundType: s.powderProfile.backgroundType } : {}) },
+    powderProfile: profileKept(spec.profile, s),
   };
+}
+
+/** The profile's `calculatedWeights` as the page holds it: there when on, absent when off. */
+export const weightingOf = (on: boolean | undefined): Pick<PowderProfile, "calculatedWeights"> => (on ? { calculatedWeights: true } : {});
+
+/** Weigh raw counts by the calculated curve, or (off, the default) by the observed counts. */
+export function withCalculatedWeights(s: Session, on: boolean): Session {
+  const { calculatedWeights: _was, ...profile } = s.powderProfile;
+  return { ...s, powderProfile: { ...profile, ...weightingOf(on) } };
 }
 
 /** Change the smooth-background basis (reinterprets the same coefficients). */
@@ -270,7 +285,7 @@ export function withPhases(s: Session, extraPhases: readonly StructureModel[], i
     extraPhases: [...extraPhases],
     powderParams: keptRows(spec.params, rowsForPhases(s.powderParams, [s.structure, ...s.extraPhases], [s.structure, ...extraPhases])),
     powderBindings: keptBindings(spec.bindings, s.powderBindings),
-    powderProfile: { ...spec.profile, ...(s.powderProfile.backgroundType ? { backgroundType: s.powderProfile.backgroundType } : {}) },
+    powderProfile: profileKept(spec.profile, s),
   };
 }
 
@@ -354,7 +369,7 @@ export function withCorrections(s: Session, update: CorrectionsUpdate, instrumen
       return keptRow(p, old);
     }), s.powderParams)),
     powderBindings: keptBindings(spec.bindings, s.powderBindings),
-    powderProfile: { ...spec.profile, ...(s.powderProfile.backgroundType ? { backgroundType: s.powderProfile.backgroundType } : {}) },
+    powderProfile: profileKept(spec.profile, s),
   };
 }
 
@@ -387,7 +402,7 @@ export function withAnisotropicAdp(s: Session, on: boolean, instrument: Instrume
       return keptRow(p, previous.get(p.id));
     }), s.powderParams)),
     powderBindings: keptBindings(spec.bindings, s.powderBindings),
-    powderProfile: { ...spec.profile, ...(s.powderProfile.backgroundType ? { backgroundType: s.powderProfile.backgroundType } : {}) },
+    powderProfile: profileKept(spec.profile, s),
   };
 }
 
@@ -561,7 +576,7 @@ function startingBackground(pattern: PowderPattern, p: PowderPage, previous: { r
  * without, on a synthetic pattern of it. Either way the model starts afresh:
  * one phase, the default settings (the asymmetry on when the instrument
  * file gives S/L and H/L), its own magnetic model or none. The instrument
- * file stays with the instrument. The data stay, but not the scales and
+ * file stays with the instrument. The data stay, with their weighting (`calculatedWeights`), but not the scales and
  * backgrounds their banks stored for the model replaced.
  */
 export function withStructure(p: PowderPage, structure: StructureModel, magnetic?: MagneticModel): PowderPage {
@@ -586,7 +601,7 @@ export function withStructure(p: PowderPage, structure: StructureModel, magnetic
     pattern: s.pattern,
     powderParams: rows.params,
     powderBindings: rows.bindings,
-    powderProfile: rows.profile,
+    powderProfile: { ...rows.profile, ...weightingOf(s.powderProfile.calculatedWeights) },
     powderOverlay: s.powderOverlay ?? null,
     powderSource: s.powderSource,
     ...(s.rawData ? { rawData: dataWithoutBankScaleBackground(s.rawData) } : {}),
@@ -698,7 +713,7 @@ function primaryOnly(s: Session): Session {
 /**
  * New data on the page. The structure starts where the last fit left it (a
  * temperature series: carryRefinedStructure); the data's own scale,
- * background and profile start afresh, with Lorentz on. The added phases, the
+ * background and profile start afresh, with Lorentz on and the weights by the observed values. The added phases, the
  * corrections and the microstrain model go, and the asymmetry starts as the
  * page's instrument file gives it (on with S/L and H/L in the file, off
  * without: powderSpec.ts loadedCorrections); a magnetic model stays, its rows
@@ -758,7 +773,7 @@ export function withInstrument(p: PowderPage, instrument: InstrumentParameters, 
     pattern,
     powderParams: withMagneticRows(carryRefinedStructure(s, spec.params).params, s.powderParams),
     powderBindings: keptBindings(spec.bindings, s.powderBindings),
-    powderProfile: spec.profile,
+    powderProfile: { ...spec.profile, ...weightingOf(s.powderProfile.calculatedWeights) },
   });
 }
 
@@ -821,13 +836,8 @@ export function momentRowsFree(s: Session): boolean {
 }
 
 /** The profile a fit and the curves use. */
-export function profileRequest(s: Session): { shape: PeakShape; eta?: number; lorentz?: boolean; backgroundType?: BackgroundType } {
-  return {
-    shape: s.powderProfile.shape,
-    ...(s.powderProfile.eta !== undefined ? { eta: s.powderProfile.eta } : {}),
-    ...(s.powderProfile.lorentz !== undefined ? { lorentz: s.powderProfile.lorentz } : {}),
-    ...(s.powderProfile.backgroundType !== undefined ? { backgroundType: s.powderProfile.backgroundType } : {}),
-  };
+export function profileRequest(s: Session): PowderProfile {
+  return profileFields(s.powderProfile);
 }
 
 /** The profile the magnetic component is synthesized with (the background basis is the nuclear curve's business). */
@@ -906,7 +916,7 @@ export function powderPageCurves(s: Session, window?: FitWindow | null): { nucle
 
 /**
  * The weighted R_wp with the engine's definition and point selection (1/σ²
- * weights, σ of raw counts from these curves; the points core/refinement/pointSelection.ts leaves out, the fit window; for a TOF overlay
+ * weights, σ of raw counts from these curves where the page weighs by them; the points core/refinement/pointSelection.ts leaves out, the fit window; for a TOF overlay
  * only where the reference calc > 0), so it matches the refinement's at
  * convergence and stays live as parameters are edited.
  */
@@ -915,7 +925,7 @@ export function weightedR(s: Session, c: { readonly x: readonly number[]; readon
   const window = scoredWindow(s, fitWindow);
   const selection = selectPoints(c.yObs, s.pattern.points);
   const { excluded } = selection;
-  const sigma = curveSigma(selection, c.yObs, c.yCalc);
+  const sigma = curveSigma(selection, c.yObs, c.yCalc, s.powderProfile.calculatedWeights);
   let num = 0, den = 0;
   for (let i = 0; i < c.yObs.length; i++) {
     const calc = c.yCalc[i] ?? 0;
@@ -941,7 +951,7 @@ export function curvesGoodnessOfFit(s: Session, c: { readonly x: readonly number
   const window = scoredWindow(s, fitWindow);
   const selection = selectPoints(c.yObs, s.pattern.points);
   const { excluded } = selection;
-  const sigma = curveSigma(selection, c.yObs, c.yCalc);
+  const sigma = curveSigma(selection, c.yObs, c.yCalc, s.powderProfile.calculatedWeights);
   let chi2 = 0, n = 0;
   for (let i = 0; i < c.yObs.length; i++) {
     const calc = c.yCalc[i] ?? 0;
@@ -973,7 +983,7 @@ export function pageAgreement(
   // weightedR's weights and points.
   const selection = selectPoints(c.yObs, s.pattern.points);
   const { excluded } = selection;
-  const sigma = curveSigma(selection, c.yObs, c.yCalc);
+  const sigma = curveSigma(selection, c.yObs, c.yCalc, s.powderProfile.calculatedWeights);
   const include = c.yObs.map((_, i) =>
     !excluded[i] &&
     !(tof && (c.yCalc[i] ?? 0) <= 0) &&
