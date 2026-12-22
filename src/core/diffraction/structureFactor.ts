@@ -62,21 +62,43 @@ export function scatteringTableFor(radiation: Radiation): ScatteringTable {
  * out the coordinate gradient. Keyed by the operation-list identity (stable
  * across a calc/refinement) then a coarse position key.
  */
-const cosetCache = new WeakMap<readonly SymmetryOperation[], Map<string, { readonly pos: Vec3; readonly reps: SymmetryOperation[]; readonly margin: number }>>();
+const cosetCache = new WeakMap<readonly SymmetryOperation[], OrbitCache>();
+/** One operation list's orbits by coarse position, and how far an image difference can move per move of the position. */
+interface OrbitCache {
+  readonly byPos: Map<string, { readonly pos: Vec3; readonly reps: SymmetryOperation[]; readonly margin: number }>;
+  readonly shiftPerMove: number;
+}
 /** The coincidence tolerance of a site's images: two coincide when every component of their difference, modulo 1, is within it. */
 const IMAGE_TOL = 1e-3;
 /**
- * How far an image difference can move when the position moves by Δ in every
- * component: |(Rᵢ − Rⱼ)·Δ| ≤ (‖Rᵢ‖∞ + ‖Rⱼ‖∞)·Δ, a row of a crystallographic
- * rotation summing to 2 at most (hexagonal axes): 4, taken as 6.
+ * The most orbits kept per operation list. A refinement moves each site
+ * through new coarse keys (the Jacobian's steps, each cycle's move); past this
+ * the oldest is dropped, and an orbit dropped is worked out again, to the
+ * same operations.
  */
-const IMAGE_SHIFT_PER_MOVE = 6;
+export const ORBIT_CACHE_LIMIT = 4096;
+/**
+ * How far an image difference can move when the position moves by Δ in every
+ * component: |(Rᵢ − Rⱼ)·Δ| ≤ (‖Rᵢ‖∞ + ‖Rⱼ‖∞)·Δ, ‖R‖∞ the largest sum of a row's
+ * absolute values. From the operations themselves: 2 at most in a standard
+ * setting (hexagonal axes), more in a skewed one.
+ */
+function shiftPerMove(ops: readonly SymmetryOperation[]): number {
+  let row = 0;
+  for (const op of ops) for (const r of op.rotation) row = Math.max(row, Math.abs(r[0]) + Math.abs(r[1]) + Math.abs(r[2]));
+  return 2 * row;
+}
+/** How many orbits an operation list holds (tests). */
+export function orbitCacheSize(ops: readonly SymmetryOperation[]): number {
+  return cosetCache.get(ops)?.byPos.size ?? 0;
+}
 export function distinctSiteOps(ops: readonly SymmetryOperation[], pos: Vec3): readonly SymmetryOperation[] {
-  let byPos = cosetCache.get(ops);
-  if (!byPos) {
-    byPos = new Map();
-    cosetCache.set(ops, byPos);
+  let cache = cosetCache.get(ops);
+  if (!cache) {
+    cache = { byPos: new Map(), shiftPerMove: shiftPerMove(ops) };
+    cosetCache.set(ops, cache);
   }
+  const { byPos } = cache;
   // The coarse key holds one entry per site's neighbourhood, with the orbit's margin: the smallest distance, over the comparisons that
   // decided it, between an image difference and the coincidence tolerance. A position nearer than that margin allows decides every
   // comparison the same way, so the orbit is exactly the one it would get fresh; another is worked out afresh (a position across the
@@ -85,7 +107,7 @@ export function distinctSiteOps(ops: readonly SymmetryOperation[], pos: Vec3): r
   const hit = byPos.get(key);
   if (hit) {
     const moved = Math.max(Math.abs(pos[0] - hit.pos[0]), Math.abs(pos[1] - hit.pos[1]), Math.abs(pos[2] - hit.pos[2]));
-    if (IMAGE_SHIFT_PER_MOVE * moved < hit.margin) return hit.reps;
+    if (cache.shiftPerMove * moved < hit.margin) return hit.reps;
   }
   const reps: SymmetryOperation[] = [];
   const seen: Vec3[] = [];
@@ -111,6 +133,8 @@ export function distinctSiteOps(ops: readonly SymmetryOperation[], pos: Vec3): r
       reps.push(op);
     }
   }
+  // The oldest orbit out first, past the limit (a key worked out again replaces its own entry).
+  if (!byPos.has(key) && byPos.size >= ORBIT_CACHE_LIMIT) byPos.delete(byPos.keys().next().value!);
   byPos.set(key, { pos: [pos[0], pos[1], pos[2]], reps, margin });
   return reps;
 }
