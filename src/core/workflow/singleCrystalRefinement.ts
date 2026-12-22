@@ -39,7 +39,7 @@ import type { AtomSite, RidingRule, StructureModel, SymmetryOperation, UnitCell 
 import { isCentrosymmetric, mergeEquivalents } from "@/core/diffraction/merge";
 import { isReflectionAbsent } from "@/core/crystal/symmetry";
 import { isInversion, type OmittedMeasurement, type ResolutionRange, type SingleCrystalDataset, type SingleCrystalReflection, type TwinLaw } from "@/core/diffraction/types";
-import type { ParameterBinding, ParameterKind, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
+import type { LargeAtomMove, ParameterBinding, ParameterKind, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { refine, type RefinementProblem } from "@/core/refinement/engine";
 import { allowedPositionShifts } from "@/core/crystal/siteConstraints";
 import { allowedAnisotropicAdpModes } from "@/core/crystal/adpConstraints";
@@ -618,11 +618,15 @@ export function refineReweighted(
   let result = refine(problemAt(parameters), options);
   if (!weighted(dataset) || dataset.fitSigma) return result;
   let history = [...result.history];
+  // The far atom moves of every pass, each with its pass (1 the first): the last pass's own say nothing of an earlier one's (THY-128).
+  const movesOf = (r: RefinementResult, pass: number): LargeAtomMove[] => (r.diagnostics?.largeAtomMoves ?? []).map((m) => ({ ...m, pass }));
+  let moves = movesOf(result, 1);
   let passes = 0;
   for (; passes < 4 && (result.status === "converged" || result.status === "maxIterations"); passes++) {
     const start = parameters.map((p) => ({ ...p, value: result.parameters[p.id] ?? p.value }));
     const again = refine(problemAt(start), options);
     history = [...history, ...again.history];
+    moves = [...moves, ...movesOf(again, passes + 2)];
     const moved = Math.max(0, ...parameters.filter((p) => !p.fixed && !p.expression).map((p) => {
       const e = again.esd[p.id];
       return e && e > 0 ? Math.abs((again.parameters[p.id] ?? p.value) - (result.parameters[p.id] ?? p.value)) / e : 0;
@@ -635,7 +639,9 @@ export function refineReweighted(
   }
   // The message counts every cycle, as `history` does, not the last pass's alone.
   const how = result.status === "converged" ? "converged" : `stopped (${result.status})`;
-  return { ...result, history, message: `${how} after ${history.length} iteration(s), the weights re-evaluated at the fit's own Fc² ${passes} time${passes === 1 ? "" : "s"}` };
+  const diagnostics = result.diagnostics ? (moves.length > 0 ? { ...result.diagnostics, largeAtomMoves: moves } : (({ largeAtomMoves: _m, ...rest }) => rest)(result.diagnostics)) : result.diagnostics;
+  const out = { ...result, history, ...(diagnostics ? { diagnostics } : {}), message: `${how} after ${history.length} iteration(s), the weights re-evaluated at the fit's own Fc² ${passes} time${passes === 1 ? "" : "s"}` };
+  return out;
 }
 
 /**

@@ -20,11 +20,20 @@ export interface AtomMoveReading {
 }
 
 export const ATOM_MOVE_DETAIL =
-  "A cycle normally moves an atom by a small fraction of a bond length. A move this large means the step left the neighbourhood the fit started in: a start far from the minimum, or a row with no size of its own to limit its first step (a mode amplitude at 0). The warning changes no number of the fit. Check the refined positions and distances before using them; if they are wrong, go back to the values before this refinement and free fewer position rows at a time. The move is the distance between the atom's positions before and after the cycle, lattice translations removed.";
+  "A cycle normally moves an atom by a small fraction of a bond length. A move this large means the step left the neighbourhood the fit started in: a start far from the minimum, or a row with no size of its own to limit its first step (a mode amplitude at 0). The warning changes no number of the fit. Check the refined positions and distances before using them; if they are wrong, go back to the values before this refinement and free fewer position rows at a time. The move is the distance between the atom's positions before and after the cycle, lattice translations removed; in a Prefit or an Escape restart, a cycle is measured from that restart's own start.";
 
 /** What the Agent's refine output adds to the one line: the check to make, in a sentence. */
 export const ATOM_MOVE_ADVICE =
   "A step this large usually left the neighbourhood the fit started in: check the refined positions and distances before going on. The warning changes no number of the fit.";
+
+/** A distance over the limit with two decimals, or as many more as show that it is over it (0.5019 as 0.502, not 0.50). */
+function overLimit(distance: number): string {
+  for (let digits = 2; digits < 8; digits++) {
+    const text = distance.toFixed(digits);
+    if (Number(text) > ATOM_MOVE_WARNING) return text;
+  }
+  return distance.toPrecision(10);
+}
 
 /** The warning for a result, or undefined when no cycle moved an atom farther than the limit. */
 export function atomMoveReading(result: Pick<RefinementResult, "diagnostics"> | null | undefined): AtomMoveReading | undefined {
@@ -32,8 +41,8 @@ export function atomMoveReading(result: Pick<RefinementResult, "diagnostics"> | 
   if (moves.length === 0) return undefined;
   const largest = moves.reduce((a, b) => (b.distance > a.distance ? b : a));
   const atom = largest.phase ? `${largest.atom} (${largest.phase})` : largest.atom;
-  const cycle = `cycle ${largest.cycle}${largest.stage ? ` of stage ${largest.stage}` : ""}`;
-  const moved = `${atom} moved ${largest.distance.toFixed(2)} Å in ${cycle}`;
+  const cycle = `${largest.pass !== undefined ? `pass ${largest.pass}, ` : ""}cycle ${largest.cycle}${largest.stage ? ` of stage ${largest.stage}` : ""}`;
+  const moved = `${atom} moved ${overLimit(largest.distance)} Å in ${cycle}`;
   const summary = moves.length === 1
     ? `${moved}: more than ${ATOM_MOVE_WARNING} Å in one cycle.`
     : `${moved}, the largest of ${moves.length} cycles that each moved an atom more than ${ATOM_MOVE_WARNING} Å.`;

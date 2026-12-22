@@ -12,6 +12,8 @@ import type { ParameterBinding, ParameterKind, RefinementParameter } from "@/cor
 import type { RefinementProblem } from "@/core/refinement/engine";
 import { resolveTies } from "@/core/refinement/constraints";
 import { orthogonalizationMatrix } from "@/core/crystal/unitCell";
+import { inverse } from "@/core/math/mat3";
+import type { Mat3 } from "@/core/math/types";
 import { ATOM_MOVE_WARNING } from "@/core/diagnostics/thresholds";
 import { applyParameters } from "@/core/workflow/apply";
 
@@ -34,6 +36,13 @@ export interface AtomMovePhase {
  */
 export function largestAtomMove(before: StructureModel, after: StructureModel): { atom: string; distance: number } | undefined {
   const M = orthogonalizationMatrix(after.cell);
+  // The reciprocal axes' lengths |a*ᵢ| (the rows of M⁻¹): an image n within a distance R has |nᵢ + dᵢ| ≤ R·|a*ᵢ|, which bounds the search.
+  const Mi = inverse(M as unknown as Mat3);
+  const recip = [0, 1, 2].map((i) => Math.hypot(Mi[i]![0]!, Mi[i]![1]!, Mi[i]![2]!));
+  const length = (f: readonly number[]): number => {
+    const c = [0, 1, 2].map((r) => M[r]![0]! * f[0]! + M[r]![1]! * f[1]! + M[r]![2]! * f[2]!);
+    return Math.hypot(c[0]!, c[1]!, c[2]!);
+  };
   let worst: { atom: string; distance: number } | undefined;
   for (let i = 0; i < after.sites.length; i++) {
     const a = after.sites[i]!;
@@ -43,16 +52,13 @@ export function largestAtomMove(before: StructureModel, after: StructureModel): 
       const f = a.position[k]! - b.position[k]!;
       return f - Math.round(f);
     });
-    // The nearest lattice image: rounding each component finds it in a rectangular cell; an oblique one can have a neighbour closer.
+    // The nearest lattice image, exactly, in any cell: from the 27 nearest a bound R, then every image the metric allows within R.
     let distance = Number.POSITIVE_INFINITY;
-    for (let n0 = -1; n0 <= 1; n0++) {
-      for (let n1 = -1; n1 <= 1; n1++) {
-        for (let n2 = -1; n2 <= 1; n2++) {
-          const f = [d[0]! + n0, d[1]! + n1, d[2]! + n2];
-          const c = [0, 1, 2].map((r) => M[r]![0]! * f[0]! + M[r]![1]! * f[1]! + M[r]![2]! * f[2]!);
-          distance = Math.min(distance, Math.hypot(c[0]!, c[1]!, c[2]!));
-        }
-      }
+    for (let n0 = -1; n0 <= 1; n0++) for (let n1 = -1; n1 <= 1; n1++) for (let n2 = -1; n2 <= 1; n2++) distance = Math.min(distance, length([d[0]! + n0, d[1]! + n1, d[2]! + n2]));
+    if (Number.isFinite(distance)) {
+      const range = (k: number): [number, number] => [Math.ceil(-distance * recip[k]! - d[k]! - 1e-9), Math.floor(distance * recip[k]! - d[k]! + 1e-9)];
+      const [r0, r1, r2] = [range(0), range(1), range(2)];
+      for (let n0 = r0[0]; n0 <= r0[1]; n0++) for (let n1 = r1[0]; n1 <= r1[1]; n1++) for (let n2 = r2[0]; n2 <= r2[1]; n2++) distance = Math.min(distance, length([d[0]! + n0, d[1]! + n1, d[2]! + n2]));
     }
     // A position that is not a number (a failed step would not be accepted, but a reading must not throw): no reading for it.
     if (!Number.isFinite(distance)) continue;

@@ -308,6 +308,8 @@ export interface LargeAtomMove {
   readonly phase?: string;
   /** The stage of a staged refinement the cycle belongs to, when the result is a staged one's. */
   readonly stage?: string;
+  /** The pass of a fit refined again at its own weights (SHELXL's WGHT), 1 the first, when the result is such a fit's. */
+  readonly pass?: number;
 }
 
 /** Numerical diagnostics from the least-squares Hessian. */

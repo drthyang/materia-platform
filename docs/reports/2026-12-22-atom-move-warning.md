@@ -63,7 +63,8 @@ and a batch scale held (#283) are part of the problem the reading reads.
   the fit. Check the refined positions and distances before using them; if they are wrong,
   go back to the values before this refinement and free fewer position rows at a time. The
   move is the distance between the atom's positions before and after the cycle, lattice
-  translations removed."
+  translations removed; in a Prefit or an Escape restart, a cycle is measured from that
+  restart's own start."
 - The Agent's refine output, after the one line: "A step this large usually left the
   neighbourhood the fit started in: check the refined positions and distances before going
   on. The warning changes no number of the fit."
@@ -79,11 +80,29 @@ and a batch scale held (#283) are part of the problem the reading reads.
 | The branch's own: the distance, lattice translations, the cell after the cycle; recorded with the cycle; no number changed; staged; phases; modes; the words; the assessment; the report checks; the page's line; the Agent's output | `atomMove.test.ts`, `atomMoveReading.test.ts`, `atomMoveWarning.test.ts`, `resultAtomMove.dom.test.ts` (21 tests) | — |
 | Every fit bit-identical to `main` | a dump of five fits run on `main` 7142aad1 and here, compared byte for byte with `largeAtomMoves` left out: the single-crystal page fit above, a staged powder fit (Mn₃Ga synthetic), a PDF fit, the joint two-phase PDF fit, a magnetic single-crystal fit (Mn₃Ga) | identical |
 
+## Review round 1
+
+Codex and Claude: BLOCKER, both confirming the distance, the records, the atoms named,
+the fits bit-identical with the reading left out, saved projects and the one line. Each
+item reproduced first: the five tests of `atomMoveRound1.test.ts` all fail at `8511640d`.
+
+| Item | Case | Before (8511640d) | Now |
+| --- | --- | --- | --- |
+| 1 | A single-crystal fit under SHELXL's WGHT (0.01 0), refined again at its own weights; O1 started 1.5 Å off | the last pass's records only: the far move of pass 1 lost (the page's Refine, the Agent, the magnetic single-crystal fit) | every pass's records, each with its pass: "O1 moved 1.07 Å in pass 1, cycle 1: …" (`refineReweighted`); one pass, no pass named, as before |
+| 2 | The joint two-phase PDF fit, Fe1's shift started at 0.3 | no `largeAtomMoves`, no word | `largeAtomMoves` on the fit, and the one line among its warnings, which the ξ panel, the worker and `fit_two_phase_correlation_length` give |
+| 3 | Cell (1, 10, 5 Å; 90, 90, 5°), O1 displaced (0, 0.3, 0) | 2.0057 Å (the 27 images searched) | 0.2617 Å, as a brute force over 81 × 11 × 11 images finds: every image the metric allows within the best distance is searched (|nᵢ + dᵢ| ≤ R·|a*ᵢ|) |
+| 4 | 0.5019 Å | "moved 0.50 Å: more than 0.5 Å" | "moved 0.502 Å": two decimals, or as many more as show the move is over the limit |
+| 5 | The account behind "?" | — | ends "…; in a Prefit or an Escape restart, a cycle is measured from that restart's own start." |
+
+The five fits of the bit-identity dump are again byte-identical to `main` with
+`largeAtomMoves` left out. One expectation of the branch's own test changed: the account's
+new last clause.
+
 ## Checks
 
-Whole-project `npx tsc -b --noEmit` 0 and `npm run lint` 0. 342 related test files
-(refinement, workflow, diagnostics, export, the Agent, MCP, the pages, ui): 2864 passed,
-0 failed. The full suite runs on CI.
+Whole-project `npx tsc -b --noEmit` 0 and `npm run lint` 0. 343 related test files
+(refinement, workflow, diagnostics, export, the Agent, MCP, the pages, ui): 2869 passed,
+0 failed (round 1). The full suite runs on CI.
 
 ## Not done
 

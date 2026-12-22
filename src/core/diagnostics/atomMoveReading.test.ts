@@ -57,7 +57,7 @@ describe("the warning's words", () => {
 
   it("has the account and the Agent's sentence as written", () => {
     expect(ATOM_MOVE_DETAIL).toBe(
-      "A cycle normally moves an atom by a small fraction of a bond length. A move this large means the step left the neighbourhood the fit started in: a start far from the minimum, or a row with no size of its own to limit its first step (a mode amplitude at 0). The warning changes no number of the fit. Check the refined positions and distances before using them; if they are wrong, go back to the values before this refinement and free fewer position rows at a time. The move is the distance between the atom's positions before and after the cycle, lattice translations removed.",
+      "A cycle normally moves an atom by a small fraction of a bond length. A move this large means the step left the neighbourhood the fit started in: a start far from the minimum, or a row with no size of its own to limit its first step (a mode amplitude at 0). The warning changes no number of the fit. Check the refined positions and distances before using them; if they are wrong, go back to the values before this refinement and free fewer position rows at a time. The move is the distance between the atom's positions before and after the cycle, lattice translations removed; in a Prefit or an Escape restart, a cycle is measured from that restart's own start.",
     );
     expect(ATOM_MOVE_ADVICE).toBe(
       "A step this large usually left the neighbourhood the fit started in: check the refined positions and distances before going on. The warning changes no number of the fit.",
