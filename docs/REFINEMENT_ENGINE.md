@@ -41,17 +41,19 @@ Weights:
   (`core/refinement/pointSelection.ts`), serves the fit, the Le Bail pre-fit,
   the page, the diagnostics and MCP; the page says how many points are left out
   and why.
-- Raw counts are weighed by the calculated curve, σ² = y_calc, not by the
-  observed count: a count that came out low by chance would have too small a σ,
-  and the fit would read low. Each cycle takes the weights from the curve it
-  starts from and holds them through its trial steps, so the fit settles where
-  Σ (y_obs − y_calc)/y_calc · ∂y_calc/∂p = 0, the maximum of the Poisson
-  likelihood. wR, GoF, χ² and the esds are at the weights of the final curve, on
-  the page, in the diagnostics and in MCP alike (`curveSigma` in
-  `core/refinement/pointSelection.ts`; `weightsAt` of the problem). Two rules are
-  MATERIA's own: a point more than 5σ from the curve keeps the σ of its observed
-  value (an impurity's peak would otherwise pull the background up), and σ² is
-  0.1 at least. Data that are not raw counts keep the weights of their errors.
+- **An option, off by default** (`calculatedWeights` of the powder profile): raw
+  counts weighed by the calculated curve, σ² = y_calc. A count that came out
+  low by chance has too small a σ from its own count, and the fit reads low
+  ([LIMITATIONS.md](./LIMITATIONS.md), Low counts). Each cycle takes the
+  weights from the curve it starts from and holds them through its trial
+  steps, so the fit settles where Σ (y_obs − y_calc)/y_calc · ∂y_calc/∂p = 0,
+  the maximum of the Poisson likelihood. wR, GoF, χ² and the esds are at the
+  weights of the final curve, on the page, in the diagnostics and in MCP alike
+  (`curveSigma` in `core/refinement/pointSelection.ts`; `weightsAt` of the
+  problem). Two rules are MATERIA's own: a point more than 5σ from the curve
+  keeps the σ of its observed value (an impurity's peak would otherwise pull
+  the background up), and σ² is 0.1 at least. Without effect on data that are
+  not raw counts.
 - Restraints enter as extra pseudo-observation rows with `w = 1/σ²`.
 
 ## The problem interface
@@ -64,7 +66,7 @@ interface RefinementProblem {
   parameters: RefinementParameter[];      // values, bounds, fixed/free, ties
   observations: Float64Array;             // y_obs
   weights: Float64Array;                  // w_i
-  weightsAt?(yCalc: Float64Array): Float64Array;  // raw counts: w_i from the calculated curve
+  weightsAt?(yCalc: Float64Array): Float64Array;  // calculatedWeights: w_i from the calculated curve
   calculate(values: Record<string, number>): Float64Array;  // y_calc, aligned with observations
   analyticColumns?(freeParams, freeValues): (Float64Array | null)[];  // optional ∂y_calc/∂p
 }

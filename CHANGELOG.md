@@ -516,21 +516,25 @@ release fixes bugs.
   - A pattern without zeros is fitted as before, to the last bit. **Refine again**
     a saved project whose pattern has zero counts: its wR, GoF and values are of
     the fit without them.
+  - Fits of a few counts per point still read low (docs/LIMITATIONS.md, "Low
+    counts").
 
-- **Low counts are fitted without bias: raw counts are weighed by the calculated
-  curve.** The weights came from the observed counts, so a point that was low by chance
-  pulled harder than one that was high, and a background of 2 counts read about 32 % low,
-  one of 100 counts 1 % low. The weights now follow the curve as it is refined.
+- **A switch for low counts: weights from the calculated curve, off by default.** A
+  point's weight comes from its observed count, so one that was low by chance pulls harder
+  than one that was high: a background of 2 counts reads about 32 % low, one of 100 counts
+  1 % low. With the switch on, the weights follow the curve as it is refined, and the bias
+  is gone.
+  - On the powder page it is the box over the parameters; the Copilot sets it with
+    `set_weights`, on your card; MCP's `build_refinement` takes `calculatedWeights: true`.
+    A project keeps it.
+  - It is for raw counts only: whole numbers without errors, or errors of √y. On other
+    data the box is greyed.
   - A point more than 5σ from the curve keeps its old weight, so that a peak the
-    model lacks does not pull the background up with it.
-  - wR and GoF, on the page, in the report, for the Copilot and over MCP, are made
-    with the same weights. At low counts the GoF of a right model is now near 1; it read
-    down to 0.74.
-  - This holds for raw counts: whole numbers without errors, or errors of √y. All
-    other data, the bundled examples among them, are fitted as before, to the last bit.
-  - A saved project of raw counts shows another wR and GoF when it is opened.
-    **Refine it again**: at a few counts per point its background, and the scale
-    and B with it, can move by more than their errors.
+    model lacks does not pull the background up with it. This rule is MATERIA's own.
+  - wR and GoF are made with the same weights as the fit, so they cannot be compared with
+    those of a fit with the switch off.
+  - With the switch off every fit is as before, to the last bit: nothing to refine again.
+
 - **The fitted curve follows a direct coordinate, a riding torsion, a magnetic site's occupancy and orbit, and a site's symmetry images.** With an `atomX`, `atomY` or
   `atomZ` row, or a riding group's torsion, free, the powder and magnetic powder problems
   reused the curve of the last evaluation when only that row had moved; the PDF and
