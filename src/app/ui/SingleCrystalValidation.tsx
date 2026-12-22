@@ -57,6 +57,10 @@ export interface SingleCrystalValidationProps {
   /** Sites whose anisotropic U is not positive-definite. */
   readonly nonPositiveDefinite: readonly string[];
   readonly xray: boolean;
+  /** A magnetic model is applied: each shell's R_int of its nuclear reflections. */
+  readonly magnetic?: boolean;
+  /** Merged: the measurement as loaded, which each shell's R_int reads. */
+  readonly measurement?: readonly { readonly h: number; readonly k: number; readonly l: number; readonly intensity: number; readonly sigma: number; readonly batch?: number }[];
   readonly selected: Selection | null;
   readonly onSelect: (sel: Selection | null) => void;
   /** The σ-reject control, shown in the Outliers panel where it acts. */
@@ -88,8 +92,12 @@ export function SingleCrystalValidationView(props: SingleCrystalValidationProps)
     () => singleCrystalValidation({
       rows: rows.map((r) => ({ h: r.h, k: r.k, l: r.l, foSq: r.iObs, fcSq: r.iCalc, ...(r.sigma !== undefined ? { sigma: r.sigma } : {}), ...(r.batch !== undefined ? { batch: r.batch } : {}) })),
       cell, spaceGroup, nParams,
+      // Under a magnetic model each shell's R_int is of its nuclear reflections: satellites are not averaged by the nuclear class.
+      rIntNuclearOnly: props.magnetic === true,
+      // Merged, each shell's R_int reads the measurement as loaded, as the overall R_int does.
+      ...(props.measurement ? { measurement: props.measurement } : {}),
     }),
-    [rows, cell, spaceGroup, nParams],
+    [rows, cell, spaceGroup, nParams, props.magnetic, props.measurement],
   );
   const verdict = useMemo(
     () => singleCrystalChecks({ validation, goof: ag.goof, result, parameters, nonPositiveDefinite: props.nonPositiveDefinite, xray: props.xray, omitted: props.omitted, schemeInUse: props.schemeInUse === true }),
