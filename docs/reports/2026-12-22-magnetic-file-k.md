@@ -54,11 +54,42 @@ round 1" in `magneticFileK.test.ts` fail at `a05cf9bd`.
 | 5 | The merge's refusal at ⅓ | "(0, 0, 0.3333333333333333)" | the panel's formatting: "(0, 0, 0.3333333333)" |
 | 6 | Back on a reopened step with a blank k, or no panel saved, and a file's k | the page's own fill counted as an edit (history modelled the panel as (¼, 0, ¼) or blank) | history models the panel as the page opens it, the file's k filled into a blank k (`kTextOnFile`): the step, not an edit. And a second file's k replaces the panel's own untouched fill; a typed k stays |
 
+## Review round 2
+
+Codex: BLOCKER; Claude: BLOCKER. Each item reproduced first at `29340972`: the five tests
+"review round 2" in `magneticFileK.test.ts` fail there (the reading rule through a stand-in
+that reads as the old head did), and pass now.
+
+**One rule reads a written k** (`kFraction`, `readK` in `propagation.ts`), for the panel, the
+file, the merge and a satellite's indices: an exact fraction is itself; a decimal is the
+fraction p/q (q ≤ 12) that rounds to it at the decimals it is written with, a fraction equal
+to the decimal first (0.3 is 3/10); anything else is refused with the reason. A number is
+read as JavaScript writes it (its shortest form, the text a file's value was parsed from),
+with 10⁻¹² for arithmetic. Checked on every p/q with q ≤ 12 (numerators −q to 2q) written
+at 1 to 8 decimals, leaving out texts that are exactly another such fraction: 1,824 texts,
+each read back as itself, none refused, none ambiguous.
+
+| Item | Case | Before (29340972) | Now |
+| --- | --- | --- | --- |
+| 1 | A file's k (0, 0, 0.1667), blank panel | taken as 0.1667; the fit then threw "magneticSupercell: k component 0.1667 is not commensurate with a denominator ≤ 12" | 1/6, and the fit runs; a typed 1/6 is the same k |
+| 1 | 0.333, 0.3333, 0.33333, 0.1666667 | 0.333 and 0.1666667 matched no fraction | ⅓, ⅓, ⅓, 1/6 |
+| 1 | A typed 0.50001, 50001/100000, 1/10001 | taken as ½, ½ and 0 | refused: "k = (0, 0, 0.50001): 0.50001 is no fraction p/q with q ≤ 12 at the 5 decimals it is written with, and the magnetic supercell is built for a commensurate k." (for a fraction: "… is no fraction p/q with q ≤ 12, and …"); MCP's merge likewise |
+| 1 | The satellite (1, 0, 0.3333), k = ⅓ | "(1, 0, 0.3333) is not a satellite of k = …" | merged, at (1, 0, 1) of the 1×1×3 cell |
+| 2 | The moments for a written 0.3333 | cos(2π·0.3333) = −0.49982 in the next cell (the fit was given the k as written) | −0.5: the fit reads k first, and the supercell repeats only with the exact fraction. In the CHANGELOG with these numbers, the k-list check and the whole-number refusal |
+| 3 | Saved with the file's k filled in, reopened, a second file loaded | the fill counted as typed: the second file was refused | on opening, a panel that is the file's k (as read: "1/2" for a file's 0.5 too) counts as taken from it, and the second file's k replaces it; nothing new in the project file |
+| 3 | Filled 0.5, typed 0.25, typed 0.5, then a file of 0.25 | the typed 0.5 was overwritten (its text equalled the fill) | any edit makes the panel typed: the 0.5 stays, and the panel says they differ |
+| 4 | A whole-number k | "k = (0, 0, 1) is a reciprocal lattice vector: …" everywhere | where the cell is known (the page's fit and combined file, the supercell fit): k·t whole for every centring translation t, "k = (0, 0, 1) is a reciprocal lattice vector of this cell: its satellites fall on the nuclear reflections, and there is no magnetic supercell to build for it."; otherwise (I, (0, 0, 1); C, (1, 0, 0)) "k = (0, 0, 1) on this centred cell describes an order the supercell fit does not model yet: refused."; MCP's merge, which has no cell: "k = (0, 0, 1) is a whole-number k: refused." |
+| 5 | The satellites' refusals | k as "(0, 0, 0.3333333333333333)" | the panel's formatting: "(1, 0, 0.25) is not a satellite of k = (0, 0, 0.3333333333), and …" |
+
+Item 3 on the page: the fill now runs in an effect keyed on the file's k, not inside a
+state updater (StrictMode calls an updater twice), and the k inputs' edits clear the fill.
+Not opened in the app.
+
 ## Checks
 
-Whole-project `npx tsc -b --noEmit` 0, `npm run build` 0 and `npm run lint` 0. 118 related test
-files (supercell, FullProf `.int`, MCP, magnetic, single crystal, history): 1057 passed, 0
-failed (round 1). The full
+Whole-project `npx tsc -b --noEmit` 0, `npm run build` 0 and `npm run lint` 0. 121 related test
+files (supercell, FullProf `.int`, MCP, magnetic, single crystal, history, and every test of
+the k reading): 1105 passed, 0 failed (round 2). The full
 suite runs on CI.
 
 ## Not checked

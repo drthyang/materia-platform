@@ -30,7 +30,7 @@ import type { RefinementParameter, ParameterBinding } from "@/core/refinement/ty
 import type { MagneticModel, MagneticMoment } from "@/core/magnetic/types";
 import { adpForOperation } from "@/core/crystal/adp";
 import { parseSymmetryOperation, equivalentImages } from "@/core/crystal/symmetry";
-import { componentDenominator, kDenominators, sameK } from "@/core/magnetic/propagation";
+import { componentDenominator, kDenominators, kFraction, readK, sameK } from "@/core/magnetic/propagation";
 import { vectorText } from "@/core/export/fullprofInt";
 import { crystalComponentsToCartesian } from "@/core/magnetic/moment";
 import type { Vec3 } from "@/core/math/types";
@@ -78,6 +78,9 @@ function toSupercell(given: SingleCrystalReflection, cell: MagneticSupercell, sa
 
 const whole = (x: number): boolean => Math.abs(x - Math.round(x)) < 1e-6;
 
+/** One index of a satellite as the supercell reads it: the fraction it is written as (kFraction: 0.3333 is ⅓), or as it is. */
+const asFraction = (x: number): number => { const r = kFraction(x); return "value" in r ? r.value : x; };
+
 /**
  * The magnetic reflections as the fundamentals H of satellites at H + k. A row
  * of whole indices is one already, as a magnetic file of one k indexes it; a
@@ -93,13 +96,14 @@ function fundamentalsOf(reflections: readonly SingleCrystalReflection[], k: Vec3
   // k = 0, or of another vector of the file's list), and nothing tells them apart.
   const satellite = reflections.find((r) => ![r.h, r.k, r.l].every(whole));
   const fundamental = reflections.find((r) => [r.h, r.k, r.l].every(whole));
-  if (satellite && fundamental) throw new Error(`(${fundamental.h}, ${fundamental.k}, ${fundamental.l}) has whole indices beside satellites at their real indices, such as (${satellite.h}, ${satellite.k}, ${satellite.l}): it is a reflection at k = 0 or of another vector of the file's list, not a satellite of k = (${k.join(", ")}), and the supercell is built for that k. Load the satellites of one k at a time.`);
+  if (satellite && fundamental) throw new Error(`(${fundamental.h}, ${fundamental.k}, ${fundamental.l}) has whole indices beside satellites at their real indices, such as (${satellite.h}, ${satellite.k}, ${satellite.l}): it is a reflection at k = 0 or of another vector of the file's list, not a satellite of k = ${vectorText(k)}, and the supercell is built for that k. Load the satellites of one k at a time.`);
   return reflections.map((r) => {
     if ([r.h, r.k, r.l].every(whole)) return r;
-    const plus = [r.h - k[0], r.k - k[1], r.l - k[2]];
-    const minus = [-r.h - k[0], -r.k - k[1], -r.l - k[2]];
+    const q = [asFraction(r.h), asFraction(r.k), asFraction(r.l)] as const;
+    const plus = [q[0] - k[0], q[1] - k[1], q[2] - k[2]];
+    const minus = [-q[0] - k[0], -q[1] - k[1], -q[2] - k[2]];
     const H = plus.every(whole) ? plus : minus.every(whole) ? minus : null;
-    if (!H) throw new Error(`(${r.h}, ${r.k}, ${r.l}) is not a satellite of k = (${k.join(", ")}), and the supercell is built for that k. Load the satellites of one k at a time.`);
+    if (!H) throw new Error(`(${r.h}, ${r.k}, ${r.l}) is not a satellite of k = ${vectorText(k)}, and the supercell is built for that k. Load the satellites of one k at a time.`);
     return { ...r, h: Math.round(H[0]!) + 0, k: Math.round(H[1]!) + 0, l: Math.round(H[2]!) + 0 };
   });
 }
@@ -110,18 +114,32 @@ function fundamentalsOf(reflections: readonly SingleCrystalReflection[], k: Vec3
  * their supercell nodes, magnetic satellites mapped to `nuclear-node + K`. The
  * nuclear block precedes the magnetic block. The result is a plain single-crystal
  * `.int`-style dataset ready for a magnetic structure refinement in the supercell.
+ *
+ * k is read as the fraction each component is written as (kFraction: 0.3333 is
+ * ⅓, 0.50001 is refused), and so are the satellites' indices. `centrings`, the
+ * centring translations of the structure's cell where the caller knows them,
+ * only words the refusal of a whole-number k.
  */
 export function mergeToMagneticSupercell(
   nuclear: SingleCrystalDataset,
   magnetic: SingleCrystalDataset,
-  k: Vec3,
+  written: Vec3,
   id = `${nuclear.id}-magcell`,
   name = `${nuclear.name} (magnetic supercell)`,
+  centrings?: readonly Vec3[],
 ): { dataset: SingleCrystalDataset; supercell: MagneticSupercell } {
-  // An integer k is a reciprocal lattice vector: its satellites fall on the nuclear reflections, and their whole indices cannot be told
-  // from fundamentals.
-  if (k.every((c) => Math.abs(c - Math.round(c)) < 1e-6)) {
-    throw new Error(`k = ${vectorText(k)} is a reciprocal lattice vector: its satellites fall on the nuclear reflections, and there is no magnetic supercell to build for it.`);
+  const read = readK(written);
+  if ("refused" in read) throw new Error(`k = ${vectorText(written)}: ${read.refused}`);
+  const { k } = read;
+  // A whole-number k: its satellites' whole indices cannot be told from fundamentals. In a primitive cell, or where k·t is whole for
+  // every centring translation t, it is a reciprocal lattice vector of the cell; in a centred cell otherwise (I, (0, 0, 1)) it is an
+  // order of its own, which the supercell fit does not model yet. Refused either way.
+  if (k.every((c) => c === Math.round(c))) {
+    if (!centrings) throw new Error(`k = ${vectorText(k)} is a whole-number k: refused.`);
+    const lattice = centrings.every((t) => whole(k[0] * t[0]! + k[1] * t[1]! + k[2] * t[2]!));
+    throw new Error(lattice
+      ? `k = ${vectorText(k)} is a reciprocal lattice vector of this cell: its satellites fall on the nuclear reflections, and there is no magnetic supercell to build for it.`
+      : `k = ${vectorText(k)} on this centred cell describes an order the supercell fit does not model yet: refused.`);
   }
   // The magnetic file's own k is the one its reflections are satellites of (the owner's rule, 2026-12-22): its one k, or one of the
   // k list it gave (as the supercell reads them: 0.3333 is ⅓). Another is refused.

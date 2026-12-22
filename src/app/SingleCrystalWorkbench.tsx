@@ -56,6 +56,7 @@ import { batchesNotInInt, writeFullProfInt } from "@/core/export/fullprofInt";
 import { intFiles, kTextOnFile, otherK, supercellK } from "@/app/intExport";
 import { magneticIonCandidates } from "@/core/magnetic/magneticIons";
 import { mergeToMagneticSupercell, type ModulatedIon } from "@/core/magnetic/magneticSupercell";
+import { centringTranslations } from "@/core/crystal/symmetry";
 import type { MomentDegeneracy } from "@/core/magnetic/canonicalize";
 import { downloadText } from "@/app/download";
 import { guardExport } from "@/app/exportGuard";
@@ -252,16 +253,20 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // mutating App state (the shared structure/3D view stay in the base cell).
   const [kText, setKText] = useState<[string, string, string]>(() => { const [a, b, c] = (restoredModulated ?? NEW_MODULATED).kText; return [a, b, c]; });
   // A magnetic file that gives its k fills an empty panel, and replaces a k the panel filled in itself from an earlier file that
-  // nobody changed since (kTextOnFile); a k typed by the user stays, and the panel says that they differ.
+  // nobody changed since (kTextOnFile); a k typed by the user stays, and the panel says that they differ. Any edit makes the panel
+  // typed (the inputs' onChange); on opening, a panel that is the file's k counts as taken from it (nothing new in the project file).
   const fileK = magneticDataset?.propagation;
   const filledK = useRef<[string, string, string] | null>(null);
+  // The file's k the panel last answered, or "opening" before the first.
+  const answered = useRef<Vec3 | undefined | "opening">("opening");
   useEffect(() => {
-    setKText((t) => {
-      const next = kTextOnFile(t, filledK.current, fileK);
-      filledK.current = next.filled;
-      return next.text;
-    });
-  }, [fileK]);
+    if (answered.current === fileK) return;
+    const opening = answered.current === "opening";
+    answered.current = fileK;
+    const next = kTextOnFile(kText, filledK.current, fileK, opening);
+    filledK.current = next.filled;
+    if (next.text.some((c, i) => c !== kText[i])) setKText(next.text);
+  }, [fileK, kText]);
   const magIons = useMemo(() => magneticIonCandidates(structure), [structure]);
   // Per-candidate hypothesis: whether it carries a moment, its direction (crystal
   // axes), and the modulation phase (0 = node pattern, π/4 = equal-moment).
@@ -331,7 +336,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     const k = chosen.k;
     try {
       const wl = "wavelength" in effectiveRadiation ? effectiveRadiation.wavelength : 0;
-      const { dataset: merged } = mergeToMagneticSupercell(measuredDataset, { ...magneticDataset, radiation: effectiveRadiation }, k);
+      const { dataset: merged } = mergeToMagneticSupercell(measuredDataset, { ...magneticDataset, radiation: effectiveRadiation }, k, undefined, undefined, centringTranslations(structure.spaceGroup.operations));
       downloadText(`${structure.id}_ALL_magcell.int`, writeFullProfInt(merged.reflections, { title: structure.name || structure.id, wavelength: wl }), "text/plain");
       setModError(null);
       sayBatchesLost(merged);
@@ -925,7 +930,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
                 <span style={{ fontSize: fz.small, color: color.secondary, fontFamily: mono }}>k =</span>
                 {[0, 1, 2].map((i) => (
                   <input
-                    key={i} value={kText[i]} onChange={(e) => setKText((t) => { const n = [...t] as [string, string, string]; n[i] = e.target.value; return n; })}
+                    key={i} value={kText[i]} onChange={(e) => { filledK.current = null; const v = e.target.value; setKText((t) => { const n = [...t] as [string, string, string]; n[i] = v; return n; }); }}
                     style={{ ...numInput, width: 54 }} title="Fractions like 1/4 or decimals" placeholder={["k₁", "k₂", "k₃"][i]}
                   />
                 ))}
