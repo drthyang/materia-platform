@@ -101,6 +101,13 @@ describe("items 3 and 4: MCP places satellites, and merges them about one k", ()
     expect(readBack(write_single_crystal_data({ dataset: merged.dataset }).text).rows.map((r) => r.q)).toEqual([[1, 0, 2], [2, 0, 0], [1, 0, 3], [2, 0, 1]]);
   });
 
+  it("parse, then write with the vectors parse returned, as before: the same file", () => {
+    const mcp = parse_single_crystal_data({ text: one, name: "x.int" });
+    const back = readBack(write_single_crystal_data({ dataset: mcp.dataset, kVectors: mcp.kVectors }).text);
+    expect(back).toEqual(readBack(write_single_crystal_data({ dataset: mcp.dataset }).text));
+    expect(back.rows.map((r) => r.q)).toEqual([[1, 0, 1.5], [2, 0, 0.5]]);
+  });
+
   it("a magnetic file of two k is refused, not put at the first k's node", () => {
     const two = kFile(["1 0 0 0.5", "2 0.5 0 0"], [kRow(1, 0, 1, 1, "50.00", "1.00"), kRow(1, 0, 1, 2, "70.00", "1.00")]);
     const [nuc, mag] = [parse_single_crystal_data({ text: nuclear, name: "n.int" }), parse_single_crystal_data({ text: two, name: "m.int" })];

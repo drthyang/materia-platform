@@ -1444,7 +1444,10 @@ export function write_single_crystal_data(args: {
   const rad = args.dataset.radiation;
   const wavelength = args.wavelength ?? (rad.kind === "neutron-tof" ? 0 : rad.wavelength);
   // Given vectors as given; else the dataset's own list, or its one k (a magnetic file's fundamentals).
-  const rows = args.kVectors ? { reflections: args.dataset.reflections, kVectors: args.kVectors } : intRowsOf(args.dataset);
+  // Rows numbered for given vectors (kIndex) as given; rows at their real indices about the given vectors, else the dataset's own list, or its one k.
+  const numbered = args.dataset.reflections.some((r) => (r as { readonly kIndex?: number }).kIndex !== undefined);
+  const { propagation: _p, ...unlisted } = args.dataset;
+  const rows = args.kVectors && numbered ? { reflections: args.dataset.reflections, kVectors: args.kVectors } : intRowsOf(args.kVectors ? { ...unlisted, kVectors: args.kVectors } : args.dataset);
   const text = writeFullProfInt(rows.reflections, {
     ...(args.title !== undefined ? { title: args.title } : {}),
     wavelength,

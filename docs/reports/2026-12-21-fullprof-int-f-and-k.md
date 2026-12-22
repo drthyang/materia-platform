@@ -69,6 +69,45 @@ manual asks. H + k gives the index back to 1e-10.
    project file), so a project saved from now on knows it. A `.fcf` loop of F has the
    same words.
 
+## Review round 2 (the last)
+
+Each case of both reviewers and the coordinator, run again at this head with their own
+scripts (the coordinator's recreated from the copy read before it was removed):
+
+| Item | Case | Before (34ff7be6) | Now |
+| --- | --- | --- | --- |
+| 1 | `  1.5000  1  0` with `(3i4,…)`; `   1.5460   1   0` with `(3i5,…)` | Read as the reflections (1, 5000, 1) and (1, 5460, 1), λ lost, F kept as F | λ 1.5 and 1.546, F squared, every row as given; also for i3–i6, with and without an nv column, 0–6 blanks before line 3 |
+| 2 | `1.5,,1,0`; `1 0,,0.5,0`; `0x1`, `0b1`; `1.5 2*` | Read, the values shifted | Refused by name: "a field is left empty", "is not a number as Fortran reads one" |
+| 3 | MCP: H = (1, 0, 1), k = (0, 0, ½) | (1, 0, 1) with a k number | (1, 0, 1.5), as on the page and in a project; the dataset keeps the file's list |
+| 3 | `merge_magnetic_supercell` with a magnetic file of two k | Both at k1's nodes, said nothing | Refused: "(1.5, 0, 1) is not a satellite of k = (0, 0, 0.5) …" |
+| 4 | Parse, merge, write over MCP | Refused: the merged rows kept their k number | Written; the supercell's indices are whole and carry none |
+| 4 | Parse, then write with the vectors parse returned | Worked | Works: the rows at H + k are written about the given vectors |
+| 5 | The page's own data of k = (0.75, 0, 0), (0, 0, 1), (0, 0, −½), and a list in the order 2, 1 | (−0.25, 0, 0) with H moved; (0, 0, 1) as a whole reflection; (0, 0, ½) with l − 1; renumbered | Each list written as the file gave it, by the page's export, the bundle and `write_single_crystal_data` |
+| 5 | A magnetic partner at k = (0, 0, ½) by `write_single_crystal_data` and the bundle writer | A plain `1 0 0` | A satellite of k = (0, 0, ½) |
+| 6 | An old project's magnetic rows of two k | Written at the panel's k | Refused on export ("load the file again"); named when the project opens |
+| 7 | 5.00(0.0455); 0.2349(0.0911) | `5.00 0.05`; `0.23 0.09` | `5.00000 0.04550`; `0.23490 0.09110` |
+| 7 | 4000 random sets | σ off by up to 10 % | 3689 written: σ and F² within half a unit of σ's fourth figure, every index exact; 311 refused, a σ below ~1e-9 that 12 decimals cannot hold |
+| 7 | 3.2e21 | Written as `3.2e+21` in a fixed column | Refused: "too large to write in fixed columns" |
+| 8 | A k list longer than its count | Loaded, "2 dropped" | Refused: "this looks like one more: give the count of the whole list" |
+| 8 | NaN | "too small to write" | "not a number, which a file cannot hold" |
+| 8 | A row without σ | No rule stated | F² to four significant figures of its own (exactly, for 0); stated in the code, `SINGLE_CRYSTAL.md` and the tool's description |
+
+Of the reviewer's 90 load cases, each through the page's nuclear and magnetic roles and
+MCP (270), 195 read as before; the 75 that changed are the cases above, and MCP's
+satellites now at H + k.
+
+**Changed expectations** (four): three refusals now name the field ("F", "1/2",
+"not-a-count"), not only the line; and a whole-index file whose F² has more digits than
+f8.2 holds (100.256 with σ 2.5) is written to three decimals, where it was 100.26. A file
+whose σ are all 10 or more keeps f8.2.
+
+**Still open**:
+- A slash that ends a Fortran read (`1.5 1 0/`) is refused, as it was.
+- `cod` as the batch number, the calculated nuclear intensity at a satellite (#278), and
+  the Agent tools that take whole indices only: tasks of their own.
+- **For the owner**: `kVectors` is a third optional field of the project file (with
+  `propagation` and `squaredFrom`).
+
 ## Evidence
 
 - Round 1: 7 more tests in `src/app/fullprofIntFiles.test.ts`, with the review's inputs;
