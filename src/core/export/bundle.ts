@@ -48,6 +48,8 @@ export interface BundlePhase {
   readonly scale?: number;
   /** March–Dollase preferred orientation of this phase. */
   readonly po?: { readonly axis: readonly [number, number, number]; readonly ratio: number };
+  /** This phase's own bindings, for its CIF's value(su): rows are bound by "a" and by site label, which phases share. */
+  readonly bindings?: readonly ParameterBinding[];
 }
 
 export interface BundleOptions {
@@ -55,7 +57,7 @@ export interface BundleOptions {
   readonly name?: string;
   /** Full instrument parameters; derived from the dataset radiation if omitted. */
   readonly instrument?: InstrumentParameters;
-  /** Refined parameters + bindings (for CIF value(su) annotation). */
+  /** Refined parameters (every phase's) + the main phase's bindings, for CIF value(su) annotation. */
   readonly params?: readonly RefinementParameter[];
   readonly bindings?: readonly ParameterBinding[];
   /** Refinement agreement metadata for the CIF. */
@@ -73,7 +75,7 @@ export interface BundleOptions {
    *  re-serialized data so the exact input travels with the bundle. */
   readonly rawData?: { readonly name: string; readonly text: string };
   /** Main-phase scale + preferred orientation (refined values). */
-  readonly primary?: Omit<BundlePhase, "structure">;
+  readonly primary?: Omit<BundlePhase, "structure" | "bindings">;
   /** The other phases of a multi-phase fit (at their refined values). */
   readonly extraPhases?: readonly BundlePhase[];
   /** The refined instrument profile, in MATERIA's conventions. */
@@ -195,6 +197,7 @@ export type BundleTarget = "fullprof" | "gsas2";
 export interface RefinementBundleOptions extends BundleOptions {
   /** The refinement's parameters, carrying the refined values (and `esd`). */
   readonly params: readonly RefinementParameter[];
+  /** Every phase's bindings; each phase is written with its own. */
   readonly bindings: readonly ParameterBinding[];
   /** Ids of the other phases in a multi-phase fit, whose bindings are left out
    *  of the main phase. Pass the phases themselves as `phases` to export them. */
@@ -240,7 +243,8 @@ export const KIND_NAMES: Partial<Record<ParameterKind, string>> = {
  * shared instrument profile (zero, peak shape, TOF calibration), background and
  * fit range — so the files carry the refined model, not the starting one.
  * Bindings aimed at another phase are left out of the main phase, so a
- * multi-phase fit cannot cross-apply a cell.
+ * multi-phase fit cannot cross-apply a cell or its esd. Rows of a phase that
+ * was not given stop the bundle: nothing would keep them off the main phase.
  */
 export function refinementBundle(
   target: BundleTarget,
@@ -250,16 +254,20 @@ export function refinementBundle(
 ): ZipEntry[] {
   refuseBeforeWriting(target, dataset, opts);
   const others = new Set([...(opts.otherPhaseIds ?? []), ...(opts.phases ?? []).map((p) => p.id)]);
+  refuseMissingPhase(target, structure, opts.bindings, others);
   const values = resolveTies(opts.params, Object.fromEntries(opts.params.map((p) => [p.id, p.value])));
-  const primaryApplied = applyParameters(structure, opts.bindings.filter((b) => !others.has(b.targetId)), values);
+  const own = opts.bindings.filter((b) => !others.has(b.targetId));
+  const primaryApplied = applyParameters(structure, own, values);
   const extraPhases: BundlePhase[] = (opts.phases ?? []).map((ph) => {
-    const a = applyParameters(ph, phaseBindingsFor(opts.bindings, ph.id), values);
-    return { structure: a.model, ...phaseExtras(a, opts.bindings, ph.id) };
+    const bindings = phaseBindingsFor(opts.bindings, ph.id);
+    const a = applyParameters(ph, bindings, values);
+    return { structure: a.model, bindings, ...phaseExtras(a, opts.bindings, ph.id) };
   });
   const kinds = new Set(opts.bindings.map((b) => b.kind));
   const notExported = [...new Set([...kinds].filter((k) => !EXPORTED_KINDS.has(k)).map((k) => KIND_NAMES[k] ?? k))];
   const bundleOpts: BundleOptions = {
     ...opts,
+    bindings: own,
     primary: phaseExtras(primaryApplied, opts.bindings, undefined),
     extraPhases,
     ...(!isSingleCrystal(dataset) ? powderExtras(dataset, primaryApplied, kinds, opts.backgroundType ?? "chebyshev") : {}),
@@ -295,6 +303,22 @@ function refuseBeforeWriting(target: BundleTarget, dataset: DiffractionDataset, 
       for (const [what, v] of [["x", p.x], ["intensity", p.yObs], ["esd", p.sigma ?? 0]] as const) finiteOrStop(v, `${program} bundle: the ${what} of point ${i + 1} of the data`);
     });
   }
+}
+
+/** The kinds of a phase's own cell and atoms, bound to the phase's id. */
+const PHASE_MODEL_KINDS: ReadonlySet<ParameterKind> = new Set<ParameterKind>(["cellLength", "cellAngle", "atomX", "atomY", "atomZ", "positionShift", "occupancy", "bIso", "uAniso"]);
+
+/**
+ * Rows of a second phase that the caller did not give: they would move the main
+ * phase, whose cell and sites have the same keys, and write its CIF with the
+ * other phase's cell. Rows of one phase alone, under another id, are the
+ * structure's own (renamed since the fit).
+ */
+function refuseMissingPhase(target: BundleTarget, structure: StructureModel, bindings: readonly ParameterBinding[], others: ReadonlySet<string>): void {
+  const moved = new Set(bindings.filter((b) => PHASE_MODEL_KINDS.has(b.kind) && !others.has(b.targetId)).map((b) => b.targetId));
+  if (!moved.delete(structure.id) || moved.size === 0) return;
+  const names = [...moved].map((id) => `“${id}”`).join(", ");
+  throw new Error(`${target === "fullprof" ? "FullProf" : "GSAS-II"} bundle: the fit has rows of the phase${moved.size > 1 ? "s" : ""} ${names}, which ${moved.size > 1 ? "were" : "was"} not given; the bundle is not written. Give every phase of the fit.`);
 }
 
 /** A bundle's model is the nuclear structure, with no propagation vector: it cannot index satellites, and its `.hkl` has whole indices only. */
@@ -569,14 +593,14 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
   const entries: ZipEntry[] = [{ name: `${name}.cif`, data: cif }, { name: dataName, data }];
   const reserved = new Set([`${name}.cif`, dataName, `${name}.gpx`, `${name}.instprm`, "build_gpx.py", "README.txt"]);
 
-  // Further phases: one CIF each, at their refined values.
+  // Further phases: one CIF each, at their refined values, with their own esds.
   const extraCifs: { cifFile: string; phaseName: string }[] = [];
   (opts.extraPhases ?? []).forEach((ph, i) => {
     const phaseName = sanitize(ph.structure.name || `phase${i + 2}`);
     let cifFile = `${phaseName}.cif`;
     while (reserved.has(cifFile)) cifFile = `phase${i + 2}_${cifFile}`;
     reserved.add(cifFile);
-    entries.push({ name: cifFile, data: structureToCif(ph.structure, { blockName: phaseName }) });
+    entries.push({ name: cifFile, data: structureToCif(ph.structure, { blockName: phaseName, ...(opts.params && ph.bindings ? { params: opts.params, bindings: ph.bindings } : {}) }) });
     extraCifs.push({ cifFile, phaseName });
   });
 
