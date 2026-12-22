@@ -446,13 +446,14 @@ release fixes bugs.
 ### Fixed
 
 - **The exported data files hold the points MATERIA fits.** The bundles' `.xye` (GSAS-II) and
-  FullProf data files wrote every point: a GSAS mask (a repeated −3), padding zeros and the
-  zeros of data that are not raw counts, which FullProf and GSAS-II then fitted, and a point
-  without an error at σ = √max(y, 1). They hold the fit's points and σ now (the selection of
-  `refinement/pointSelection.ts`); a time-of-flight `.xye`, written as bin edges, keeps a
-  left-out point between kept ones as a row of no weight (esd 10¹⁰) so the bins after it do
-  not move ([report](docs/reports/2026-12-22-export-fitted-points.md)).
-
+  FullProf data files wrote every point at σ = √max(y, 1) where it had no error, and their data
+  span ran over all of them. FullProf fitted a GSAS mask (a repeated −3), padding zeros and the
+  zeros of data that are not raw counts; GSAS-II, whose `.xye` reader gives every y ≤ 0 weight
+  0, fitted none of them, nor the zeros of raw counts and the negative values MATERIA fits. The
+  files now hold the rows from the first kept point to the last, a point left out between kept
+  ones at no weight, each with the fit's σ; GSAS-II's fit limits and background nodes follow the
+  written points; `build_gpx.py` sets GSAS-II's values and weights to the file's; FullProf's
+  `.pcr` excludes each stretch left out ([report](docs/reports/2026-12-22-export-fitted-points.md)).
 - **The magnetic file's k against the panel's.** A k typed in the magnetic panel that is
   not the one the magnetic file gives now refuses the supercell fit and the combined
   `_ALL_magcell.int`, saying both; they used the panel's, under a warning. An untyped

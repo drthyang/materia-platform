@@ -465,6 +465,18 @@ export function buildGpxScript(opts: GpxScriptOptions): string {
   } else {
     const iparams = opts.instprmFile ? `, ${q(opts.instprmFile)}` : "";
     lines.push(`hist = gpx.add_powder_histogram(${q(opts.dataFile)}${iparams}, phases=[${phaseVars}]${hint})`);
+    lines.push(
+      "",
+      "# MATERIA fits every point of the data file at 1/esd^2, those at y <= 0 too (a zero of raw counts, a",
+      "# negative value of background-subtracted data); GSAS-II's .xye reader gives them weight 0 and y 0.",
+      "# GSAS-II's y and weights are set back to the file's (a TOF file's last row only closes the last bin).",
+      "import numpy as np",
+      `_rows = np.loadtxt(${q(opts.dataFile)}, ndmin=2)`,
+      "_d = hist.data['data'][1]",
+      "_n = len(_d[0])",
+      "_d[1][:] = _rows[:_n, 1]",
+      "_d[2][:] = 1.0 / _rows[:_n, 2] ** 2",
+    );
     if (opts.limits) {
       lines.push("", "# The fit range used in MATERIA.");
       lines.push(`hist.set_refinements({'Limits': [${py(opts.limits[0])}, ${py(opts.limits[1])}]})`);

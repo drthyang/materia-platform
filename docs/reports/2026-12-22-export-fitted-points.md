@@ -1,48 +1,80 @@
 # The data files hold the points MATERIA fits (task 029)
 
 Found by the cloud builder during task 024. The bundles' powder data files, `.xye` for GSAS-II
-and the FullProf XYDATA (`core/export/data.ts`), wrote every point of the pattern, the ones the
-fit leaves out too: a GSAS mask (a repeated −3 outside the fit range), zeros judged padding
-past the end of a scan, and zeros of data that are not raw counts. FullProf and GSAS-II fitted
-them. A point without an error was also written with σ = √max(y, 1), not the σ the fit gives it.
+and the FullProf XYDATA (`core/export/data.ts`), wrote every point of the pattern with σ =
+√max(y, 1) for a point without an error, and the bundles' data span (FullProf's Thmin and
+Thmax, GSAS-II's fit limits and background nodes) ran over every point.
+
+What each program did with that, read from its code or manual (review round 1 corrected this
+report's first version, which said GSAS-II fitted the mask, the padding and the zeros of
+non-count data: it did not):
+
+- **FullProf** weighs every point at 1/σ², y ≤ 0 too: it fitted a GSAS mask (a repeated −3),
+  zeros judged padding, and zeros of data that are not raw counts, which MATERIA leaves out.
+- **GSAS-II**'s `.xye` reader (`G2pwd_xye.py`) gives every point with y ≤ 0 the value 0 and
+  the weight 0, whatever its esd: masks, padding and non-count zeros were not fitted, but
+  neither were the zeros of raw counts and the negative values of background-subtracted data
+  that MATERIA fits (a Poisson pattern of mean 1, 400 points: MATERIA 400, GSAS-II 267).
 
 ## What changed
 
-- Both writers take the selection the fit makes on the whole pattern
-  (`core/refinement/pointSelection.ts` `selectPoints`, #280), and write each kept point with
-  the σ the fit weighs it by (`fitSigma`: the file's error, else √y, and 1 for y ≤ 0).
-- `.xye` for constant wavelength and FullProf's file: the points left out are not written;
-  FullProf's header counts the points written.
-- A time-of-flight `.xye` is bin edges (GSAS-II puts a point at its bin's centre): points left
-  out at either end are dropped, and the closing row is the last kept point's upper edge; a
-  point left out between kept ones keeps its row with an esd of 10¹⁰ (`NO_WEIGHT_ESD`, a weight
-  of 10⁻²⁰), so the bins after it do not move.
-- The bundle's data span for FullProf (Thmin, Thmax, the excluded tails) runs from the first
-  to the last point written.
+- **The rows.** Both files hold the rows from the first point the fit keeps to the last
+  (`core/refinement/pointSelection.ts` `selectPoints`, #280); points left out at either end are
+  not written. A point left out between kept ones keeps its row with an esd of 10¹⁰
+  (`NO_WEIGHT_ESD`, a weight of 10⁻²⁰), so the rows stay on the pattern's grid (a TOF `.xye` is
+  bin edges) and every limit or excluded region falls between written points. Each kept point
+  carries the σ the fit weighs it by (`fitSigma`: the file's error, else √y, 1 for y ≤ 0).
+- **GSAS-II's fit limits** (`bundle.ts` `powderSpan`, `gsasLimits`): GSAS-II takes the points
+  x[searchsorted(x, low) : searchsorted(x, high) + 1] (`GSASIIstrMath.py`), so a high limit that
+  is not a written abscissa took in the next point past it (review round 1, item 1: window
+  [10, 16] around a removed 14…18 took 19). Each limit is now set halfway between the window's
+  first (last) written point and the written point before it.
+- **GSAS-II's background nodes**: GSAS-II places its 'lin interpolate' nodes from the first to
+  the last point its limits take (`GSASIIpwd.py`); the bundle's coefficients are sampled over
+  the same span (item 2: window [14, 25], B(x) = x gave B(19) = 14; it is 19).
+- **GSAS-II's weights** (item 3, the coordinator's decision): `build_gpx.py` sets GSAS-II's y
+  and weights back to the file's after the histogram is read (`hist.data['data'][1]`: y and
+  1/esd² for every row; a TOF file's last row only closes the last bin), so GSAS-II fits the
+  points MATERIA fits, zeros and negatives included. A bare `.xye` whose kept points hold a
+  value at or below 0 says so in its first line: "# MATERIA fits every point here at 1/esd^2,
+  those at y <= 0 too; GSAS-II's .xye reader gives them weight 0 (and y 0). The bundle's
+  build_gpx.py sets GSAS-II's y and weights back to this file's."
+- **FullProf's `.pcr`**: Thmin and Thmax the written span; its excluded regions the fit
+  window's tails and each stretch left out between kept points (item 6: the rows are written,
+  so whether FullProf's Ins = 10 takes a gap in a constant-wavelength scan does not arise).
+  FullProf's "# Points:" counts the rows written.
 
 ## Evidence
 
-- `core/export/fittedPoints.test.ts`: three tests, all failing on `main` 3a29bc76:
-  - constant wavelength with a −3 mask of 30 points at each end: 260 rows written there,
-    200 now, each with √y;
-  - a value of 0.25 counts without an error: σ 1 there, 0.5 now, as the fit;
-  - time of flight with a dead stretch of 40 zeros inside and 60 zeros of padding at the end:
-    401 rows there, 341 now (the stretch's 40 at 10¹⁰); read back by MATERIA's GSAS-II-like
-    reader, every kept point at its abscissa to 10⁻¹².
-- The examples' files against `main`: the NOMAD bank, the synthetic pattern and the demo
-  session's, `.xye` and FullProf, byte-identical. The POWGEN example differs in one point: a
-  zero at 131 529 µs with an error of 19.39 (data that are not raw counts, so the fit leaves
-  it out), its `.xye` row now at no weight, and dropped from FullProf's file ("# Points:
-  4612" → 4611).
-- `npm run build` 0, `npx tsc -b --noEmit` 0, `npm run lint` 0 errors. The export tests and
-  the related ones: see the pull request.
+- `core/export/fittedPoints.test.ts` (three tests, all failing on `main` 3a29bc76): a −3 mask of
+  30 at each end not written; a value of 0.25 without an error at σ 0.5; TOF padding dropped, a
+  dead stretch inside at no weight, every kept point read back at its abscissa to 10⁻¹².
+- `core/export/exportSpans.test.ts` (review round 1), through a port of GSAS-II's own code
+  (`G2pwd_xye.py`'s reader, `GSASIIstrMath.py`'s index rule, `GSASIIpwd.py`'s 'lin interpolate'
+  nodes; read on GitHub, 2026-12-22) and `build_gpx.py`'s lines as written:
+  - item 1, window [10, 16] around the masked 14…18: GSAS-II weighs 10–13, as MATERIA;
+  - item 2, window [14, 25], B(x) = x: B(19) = 19, B(20.5) = 20.5, B(25) = 25;
+  - item 3: a Poisson pattern of mean 1 and a background-subtracted one (σ 2.5): GSAS-II's y
+    and weights after `build_gpx.py` equal MATERIA's, point by point (10⁻¹²); in time of flight
+    the centres' weights too, the left-out rows at 10⁻²⁰;
+  - item 5: the `.pcr`'s Thmin 10 and Thmax 30 over a pattern written from 10 to 30, its
+    excluded regions [9, 12], [26, 31] (the window's tails) and [13.5, 18.5] (the mask).
+- The examples' files against `main`: see the pull request.
 
 ## What changes for users
 
-An exported data file no longer holds a mask or padding for the other program to fit, and
-its σ are the fit's. Nothing on the page, in the fit or in the Copilot changes.
+- **FullProf** no longer fits a mask, padding or the zeros MATERIA leaves out, and weighs a
+  point below one count without an error at √y.
+- **GSAS-II**: the data span and fit limits are the written points' (a mask or padding at an
+  end is no longer in the file), the limits no longer take in a point past a removed stretch,
+  the background nodes sit where the coefficients were sampled, a point below one count
+  without an error is at √y, and, through `build_gpx.py`, the zeros and negative values MATERIA
+  fits are fitted. A `.xye` opened in GSAS-II by hand weighs y ≤ 0 at 0, as before (its first
+  line says so).
+
+Nothing on the page, in the fit or in the Copilot changes.
 
 ## Not done
 
-- A FullProf `.pcr` excluded region for a dead stretch inside the data (the stretch is not in
-  FullProf's file, so there is nothing to exclude).
+- GSAS-II itself was not run: no GSAS-II install is on this machine. Its behaviour is from its
+  code, ported in the tests.

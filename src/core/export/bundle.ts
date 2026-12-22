@@ -34,7 +34,7 @@ import { instrumentNotFromFile } from "@/core/diffraction/instrumentAgainstFile"
 import { finiteOrStop } from "@/core/export/finite";
 import { datasetHasSatellites } from "@/core/export/fullprofInt";
 import {
-  powderDataXye, powderDataFullProf, singleCrystalHkl, singleCrystalInt, radiationWavelength, hklf4ScaleFactor, writtenAbscissae,
+  powderDataXye, powderDataFullProf, singleCrystalHkl, singleCrystalInt, radiationWavelength, hklf4ScaleFactor, writtenAbscissae, writtenGaps,
 } from "@/core/export/data";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { phaseBindingsFor } from "@/core/workflow/multiPhase";
@@ -397,9 +397,20 @@ function linspace(lo: number, hi: number, n: number): number[] {
   return Array.from({ length: n }, (_, i) => lo + (i * (hi - lo)) / (n - 1));
 }
 
-/** Data span, fitted span and the excluded tails outside the fit range. */
-function powderSpan(pattern: PowderPattern, fitRange: BundleOptions["fitRange"]) {
-  // The span of the points the data file holds (a GSAS mask or padding at an end is not written: export/data.ts).
+/**
+ * Data span, fitted span and the excluded tails outside the fit range, over
+ * the rows the data file holds (export/data.ts: from the first point the fit
+ * keeps to the last; a mask or padding at an end is not written).
+ *
+ * `gsasLimits`: GSAS-II takes the points from searchsorted(x, low) to
+ * searchsorted(x, high) + 1 (GSASIIstrMath.py), so a high limit that is not a
+ * written abscissa takes in the next point past it. Each limit is set halfway
+ * between the window's first (last) written point and the written point
+ * before it, which GSAS-II's own TOF bin centres cannot move it across.
+ * GSAS-II then places its 'lin interpolate' background nodes from the first
+ * to the last point so taken (GSASIIpwd.py), `first` to `last`.
+ */
+export function powderSpan(pattern: PowderPattern, fitRange: BundleOptions["fitRange"]) {
   const written = writtenAbscissae(pattern);
   const xs = written.length > 0 ? written : pattern.points.map((p) => p.x);
   const { min: xMin, max: xMax } = minMax(xs);
@@ -407,11 +418,15 @@ function powderSpan(pattern: PowderPattern, fitRange: BundleOptions["fitRange"])
   const hi = fitRange?.max !== undefined && fitRange.max < xMax ? fitRange.max : xMax;
   const inFit = xs.filter((x) => x >= lo && x <= hi);
   const { min: first, max: last } = inFit.length ? minMax(inFit) : { min: xMin, max: xMax };
+  const sorted = [...xs].sort((a, b) => a - b);
+  const before = (x: number): number | undefined => { const i = sorted.indexOf(x); return i > 0 ? sorted[i - 1] : undefined; };
+  const [b1, b2] = [before(first), before(last)];
+  const gsasLimits: [number, number] = [b1 === undefined ? first : (b1 + first) / 2, b2 === undefined || b2 < first ? last : (b2 + last) / 2];
   const excluded: [number, number][] = [];
   const margin = Math.max(1, (xMax - xMin) * 0.01);
   if (lo > xMin) excluded.push([xMin - margin, lo]);
   if (hi < xMax) excluded.push([hi, xMax + margin]);
-  return { xMin, xMax, lo, hi, first, last, excluded, narrowed: excluded.length > 0 };
+  return { xMin, xMax, lo, hi, first, last, gsasLimits, excluded, narrowed: excluded.length > 0 };
 }
 
 /**
@@ -475,7 +490,8 @@ export function fullprofBundle(structure: StructureModel, dataset: DiffractionDa
       ...(instrument ? { instrument } : {}),
       dataRange: [span.xMin, span.xMax],
       background: fullprofBackground(dataset, opts, span),
-      ...(span.narrowed ? { excluded: span.excluded } : {}),
+      // The fit range's tails, and each stretch of written rows the fit leaves out between kept points (export/data.ts).
+      ...(span.narrowed || writtenGaps(dataset).length > 0 ? { excluded: [...span.excluded, ...writtenGaps(dataset)] } : {}),
       ...(prof?.zero !== undefined ? { zero: prof.zero } : {}),
       ...(caglioti ? { caglioti } : {}),
       ...(prof?.lorentzian ? { lorentzian: prof.lorentzian } : {}),
@@ -642,7 +658,7 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
   let background: number[] | undefined;
   if (!isSingleCrystal(dataset)) {
     const span = powderSpan(dataset, opts.fitRange);
-    if (span.narrowed) limits = [span.lo, span.hi];
+    if (span.narrowed) limits = span.gsasLimits;
     const curve = opts.backgroundCurve;
     if (curve) {
       const n = opts.backgroundAnchors && !span.narrowed ? opts.backgroundAnchors.length : 20;
@@ -909,6 +925,7 @@ function gsas2Readme(r: {
   if (!sc) {
     if (r.limits) lines.push(``, `Fit limits ${+r.limits[0].toPrecision(8)} – ${+r.limits[1].toPrecision(8)} are set by build_gpx.py.`);
     if (r.background) lines.push(``, `Background: the refined curve, as GSAS-II 'lin interpolate' points (set by build_gpx.py, not refined).`);
+    if (!sc) lines.push(``, `Weights: build_gpx.py sets GSAS-II's values and weights to the data file's, every point at 1/esd^2, as MATERIA`, `fits them: GSAS-II's .xye reader alone gives a point with y <= 0 the value 0 and the weight 0 (a zero of raw counts,`, `a negative value of background-subtracted data). A point the fit leaves out between kept ones has an esd of 1e10.`);
   }
   if (sc && r.hklScale !== 1) {
     lines.push(``, `Intensities in ${dataName} are multiplied by ${r.hklScale} to fit SHELX HKLF4's fixed F8.2 columns;`, `only the scale factor absorbs this.`);

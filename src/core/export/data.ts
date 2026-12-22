@@ -18,27 +18,76 @@ export function radiationWavelength(radiation: Radiation): number {
  * The points MATERIA fits, as another program should: the selection the fit
  * makes on the whole pattern (refinement/pointSelection.ts: a repeated negative
  * value is a mask, zeros of data that are not raw counts and zeros judged
- * padding are left out), each with the σ the fit weighs it by. A program that
- * reads the file fits what MATERIA fits.
+ * padding are left out), each with the σ the fit weighs it by.
+ *
+ * The files hold the rows from the first point kept to the last. Points left
+ * out at either end are not written; one left out between kept points keeps
+ * its row, with an esd of NO_WEIGHT_ESD (a weight of 10⁻²⁰): the rows stay on
+ * the pattern's grid (a TOF `.xye` is bin edges, whose bins would otherwise
+ * move), and a program's limits or excluded regions fall between written
+ * points (FullProf's `.pcr` excludes each such stretch: export/bundle.ts).
+ *
+ * What a file cannot carry: GSAS-II's `.xye` reader gives a point with y ≤ 0
+ * the weight 0, and the value 0, whatever its esd (G2pwd_xye.py), where
+ * MATERIA fits it at 1/σ² (a zero of raw counts, a negative value of
+ * background-subtracted data). The bundle's build_gpx.py sets GSAS-II's values
+ * and weights back to the file's; a bare `.xye` says so in its first line.
  */
 function fitted(pattern: PowderPattern): { readonly kept: readonly boolean[]; readonly sigma: readonly number[] } {
   const { excluded, sigma } = selectPoints(pattern.points.map((p) => p.yObs), pattern.points);
   return { kept: excluded.map((e) => !e), sigma };
 }
 
-/** The abscissae of the points the data files hold, from the first kept point to the last (a program's data span). */
-export function writtenAbscissae(pattern: PowderPattern): number[] {
-  const { kept } = fitted(pattern);
-  const [a, b] = [kept.indexOf(true), kept.lastIndexOf(true)];
-  return a < 0 ? [] : pattern.points.slice(a, b + 1).map((p) => p.x);
+/** The written rows: from the first kept point to the last, each with its esd (NO_WEIGHT_ESD where it is left out). */
+function writtenRows(pattern: PowderPattern): { readonly from: number; readonly to: number; readonly esd: (i: number) => number; readonly kept: readonly boolean[] } | null {
+  const { kept, sigma } = fitted(pattern);
+  const [from, to] = [kept.indexOf(true), kept.lastIndexOf(true)];
+  return from < 0 ? null : { from, to, kept, esd: (i) => (kept[i] ? sigma[i]! : NO_WEIGHT_ESD) };
 }
 
-/** An esd so large the point carries no weight (1/σ² = 10⁻²⁰): a point left out between two kept ones in a file of bin edges. */
+/** The abscissae of the rows the data files hold, from the first kept point to the last (a program's data span). */
+export function writtenAbscissae(pattern: PowderPattern): number[] {
+  const w = writtenRows(pattern);
+  return w ? pattern.points.slice(w.from, w.to + 1).map((p) => p.x) : [];
+}
+
+/**
+ * Each stretch of written rows the fit leaves out (between kept points), as
+ * an excluded region: from halfway between the last kept point before it and
+ * its first row to halfway between its last row and the next kept point.
+ */
+export function writtenGaps(pattern: PowderPattern): [number, number][] {
+  const w = writtenRows(pattern);
+  if (!w) return [];
+  const x = (i: number): number => pattern.points[i]!.x;
+  const gaps: [number, number][] = [];
+  for (let i = w.from + 1; i <= w.to; i++) {
+    if (w.kept[i]) continue;
+    const start = i;
+    while (!w.kept[i]) i++;
+    gaps.push([(x(start - 1) + x(start)) / 2, (x(i - 1) + x(i)) / 2]);
+  }
+  return gaps;
+}
+
+/** An esd so large the point carries no weight (1/σ² = 10⁻²⁰): a point left out between two kept ones. */
 export const NO_WEIGHT_ESD = 1e10;
 
+/** The first line of an `.xye` whose kept points have values at or below 0: what GSAS-II's reader does to them. */
+export const XYE_NONPOSITIVE_NOTE = "# MATERIA fits every point here at 1/esd^2, those at y <= 0 too; GSAS-II's .xye reader gives them weight 0 (and y 0). The bundle's build_gpx.py sets GSAS-II's y and weights back to this file's.";
+
 function xyeRows(pattern: PowderPattern): string[] {
-  const { kept, sigma } = fitted(pattern);
-  return pattern.points.flatMap((p, i) => (kept[i] ? [`${p.x} ${p.yObs} ${sigma[i]}`] : []));
+  const w = writtenRows(pattern);
+  if (!w) return [];
+  const rows: string[] = [];
+  for (let i = w.from; i <= w.to; i++) rows.push(`${pattern.points[i]!.x} ${pattern.points[i]!.yObs} ${w.esd(i)}`);
+  return rows;
+}
+
+/** The header an `.xye` needs: the note, where a kept point has y ≤ 0. */
+function xyeHeader(pattern: PowderPattern): string[] {
+  const w = writtenRows(pattern);
+  return w && pattern.points.some((p, i) => w.kept[i] && p.yObs <= 0) ? [XYE_NONPOSITIVE_NOTE] : [];
 }
 
 /**
@@ -55,40 +104,38 @@ function xyeRows(pattern: PowderPattern): string[] {
  * A file of this kind is not divided by the bin width, in GSAS-II or here.
  */
 export function powderDataXye(pattern: PowderPattern): string {
-  if (pattern.xUnit !== "tof" || pattern.points.length === 0) return xyeRows(pattern).join("\n") + "\n";
-  // The points the fit leaves out: dropped at either end; between kept ones a row stays (its bin keeps the next one's centre in
-  // place, as edges do), with no weight.
-  const { kept, sigma } = fitted(pattern);
-  const first = kept.indexOf(true);
-  if (first < 0) return "";
-  const last = kept.lastIndexOf(true);
+  const header = xyeHeader(pattern);
+  if (pattern.xUnit !== "tof" || pattern.points.length === 0) return [...header, ...xyeRows(pattern)].join("\n") + "\n";
+  const w = writtenRows(pattern);
+  if (!w) return "";
   const edges = tofEdgesForCentres(pattern.points.map((p) => p.x));
-  const esd = (i: number): number => (kept[i] ? sigma[i]! : NO_WEIGHT_ESD);
-  const rows: string[] = [];
-  for (let i = first; i <= last; i++) rows.push(`${edges[i]} ${pattern.points[i]!.yObs} ${esd(i)}`);
-  rows.push(`${edges[last + 1]} ${pattern.points[last]!.yObs} ${esd(last)}`);
+  const rows: string[] = [...header];
+  for (let i = w.from; i <= w.to; i++) rows.push(`${edges[i]} ${pattern.points[i]!.yObs} ${w.esd(i)}`);
+  rows.push(`${edges[w.to + 1]} ${pattern.points[w.to]!.yObs} ${w.esd(w.to)}`);
   return rows.join("\n") + "\n";
 }
 
 /**
  * FullProf X / Y / σ data (Ins = 10): the `XYDATA` keyword followed by exactly
  * five header lines, then the three columns — the layout of the POWGEN files
- * FullProf reads (`data/POWGEN_examples/FullProf`).
+ * FullProf reads (`data/POWGEN_examples/FullProf`). FullProf weighs every
+ * point at 1/σ², y ≤ 0 too.
  */
 export function powderDataFullProf(pattern: PowderPattern, title?: string): string {
   const unit = pattern.xUnit === "tof" ? "Time-of-flight (us)" : pattern.xUnit === "twoTheta" ? "2-theta (deg)" : pattern.xUnit;
   const rad = pattern.radiation.kind === "neutron-tof"
     ? "neutron TOF"
     : `${pattern.radiation.kind}, lambda = ${pattern.radiation.wavelength} A`;
+  const rows = xyeRows(pattern);
   const header = [
     "XYDATA",
     `# ${title ?? pattern.name} - exported by MATERIA Workbench`,
     `# Radiation: ${rad}`,
     `# X-axis: ${unit}`,
-    `# Points: ${fitted(pattern).kept.filter(Boolean).length}`,
+    `# Points: ${rows.length}`,
     `# X              Yobs              Sigma`,
   ];
-  return [...header, ...xyeRows(pattern)].join("\n") + "\n";
+  return [...header, ...rows].join("\n") + "\n";
 }
 
 /**
