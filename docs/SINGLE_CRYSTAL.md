@@ -79,6 +79,14 @@ Both paths then apply parameters with
   as no test for fewer than six independent sites or mostly special ones
   ([reflectionStatistics.ts](../src/core/diagnostics/reflectionStatistics.ts)).
 
+- **Satellites** (indices further than 0.001 from whole numbers,
+  [satellites.ts](../src/core/diffraction/satellites.ts)) have F = 0 in the nuclear
+  kernel. Without a magnetic model they are left out of everything the page fits
+  and counts, a batch of them alone with its scale; with one they are fitted. The
+  tolerance is on the index: an index from a rounded cell transformation that is
+  further off (33 × 0.3333 = 10.9989) is read as a satellite, and the count of
+  satellites the page gives shows it.
+
 ### 2.2 File input and output
 
 **Supported**

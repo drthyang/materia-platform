@@ -26,6 +26,8 @@ export interface TwinLawTest {
   readonly indices: string;
   /** The pairs (h, R·h) both measured above the cut, h not equivalent to R·h: the acentric ones, or every one in a centrosymmetric group. */
   readonly pairs: number;
+  /** The pairs both measured above the cut, but never in one batch: the test does not compare them, since their scales can differ. Absent when none. */
+  readonly pairsAcrossBatches?: number;
   /** ⟨|I₁ − I₂|/(I₁ + I₂)⟩ over them. */
   readonly meanH: number;
   /**
@@ -157,9 +159,22 @@ export function merohedralTwinLaws(rows: readonly TwinLawRow[], cell: UnitCell, 
     if (!centric && canonicalKey(pg, m.h, m.k, m.l) === canonicalKey(pg, -m.h, -m.k, -m.l)) continue;
     strong.set(key, i);
   }
+  // The strong reflections by their indices alone, with the batches they are strong in.
+  const strongBatches = new Map<string, Set<string>>();
+  for (const key of strong.keys()) {
+    const [indices, batch = ""] = key.split("|") as [string, string | undefined];
+    strongBatches.set(indices, (strongBatches.get(indices) ?? new Set()).add(batch));
+  }
   return laws.map((law) => {
     let sum = 0;
     let pairs = 0;
+    let across = 0;
+    for (const [indices, batches] of strongBatches) {
+      const partner = canonicalKey(laueKeyRotations, ...apply(law as unknown as M, ...(indices.split(",").map(Number) as [number, number, number])));
+      if (partner <= indices) continue;
+      const theirs = strongBatches.get(partner);
+      if (theirs && ![...batches].some((b) => theirs.has(b))) across++;
+    }
     for (const [key, i1] of strong) {
       const [indices, batch] = key.split("|") as [string, string | undefined];
       const [h, k, l] = indices.split(",").map(Number) as [number, number, number];
@@ -175,6 +190,6 @@ export function merohedralTwinLaws(rows: readonly TwinLawRow[], cell: UnitCell, 
     // Twinned, H_obs = (1 − 2α)·H: ⟨|H|⟩ = (1 − 2α)·½ for acentric pairs, (1 − 2α)·2/π for centric ones.
     const untwinned = centric ? 2 / Math.PI : 0.5;
     const alpha = Number.isFinite(meanH) ? Math.min(0.5, Math.max(0, 0.5 * (1 - meanH / untwinned))) : NaN;
-    return { matrix: law, indices: lawIndices(law), pairs, meanH, distribution: centric ? "centric" as const : "acentric" as const, alpha };
+    return { matrix: law, indices: lawIndices(law), pairs, ...(across > 0 ? { pairsAcrossBatches: across } : {}), meanH, distribution: centric ? "centric" as const : "acentric" as const, alpha };
   }).sort((a, b) => (Number.isFinite(b.alpha) ? b.alpha : -1) - (Number.isFinite(a.alpha) ? a.alpha : -1));
 }

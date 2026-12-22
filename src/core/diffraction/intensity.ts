@@ -18,6 +18,7 @@
  * Index of every equation: docs/EQUATIONS.md.
  */
 
+import { isSatelliteIndex } from "@/core/diffraction/satellites";
 import type { Radiation } from "@/core/diffraction/types";
 import type { SpaceGroup, StructureModel, UnitCell } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
@@ -277,7 +278,7 @@ export function powderPeakIntensities(
   return peaks;
 }
 
-/** Single-crystal calculated intensities aligned with an observed hkl list. */
+/** Single-crystal calculated intensities aligned with an observed hkl list; none at a satellite. */
 export function singleCrystalIntensity(
   model: StructureModel,
   radiation: Radiation,
@@ -286,5 +287,5 @@ export function singleCrystalIntensity(
   l: number,
   scale: number,
 ): number {
-  return scale * nuclearStructureFactorSquared(model, radiation, h, k, l);
+  return isSatelliteIndex(h, k, l) ? 0 : scale * nuclearStructureFactorSquared(model, radiation, h, k, l);
 }

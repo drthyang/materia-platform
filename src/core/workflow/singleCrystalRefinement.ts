@@ -34,6 +34,7 @@
  * the expert order scale → ADP → positions.
  */
 
+import { isSatelliteIndex, wholeIndices } from "@/core/diffraction/satellites";
 import type { AtomSite, RidingRule, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 import { isCentrosymmetric, mergeEquivalents } from "@/core/diffraction/merge";
 import { isReflectionAbsent } from "@/core/crystal/symmetry";
@@ -417,7 +418,8 @@ const onLattice = (r: Indices): boolean => [r.h, r.k, r.l].every((x) => Math.abs
 
 /** One twin domain's indices of every reflection, h′ = R·h; a lattice point's as the integers they are (D·R·D⁻¹·h gives 14.999999999999998, which the plan's integer arrays would cut to 14). */
 export function domainIndices({ matrix: R }: TwinLaw, reflections: readonly Indices[]): Indices[] {
-  return reflections.map((r) => {
+  return reflections.map((measured) => {
+    const r = wholeIndices(measured);
     const at = {
       h: R[0][0] * r.h + R[0][1] * r.k + R[0][2] * r.l,
       k: R[1][0] * r.h + R[1][1] * r.k + R[1][2] * r.l,
@@ -669,6 +671,8 @@ export function buildSingleCrystalRefinementProblem(
     ...restrained.rows.map((r) => 1 / (r.sigma * r.sigma)),
     ...origins.map(() => 1 / (ORIGIN_RESTRAINT_SIGMA * ORIGIN_RESTRAINT_SIGMA)),
   ]);
+  // Without a part beside the nuclear one a satellite has none to fit.
+  if (!total) dataset.reflections.forEach((r, i) => { if (isSatelliteIndex(r.h, r.k, r.l)) weights[i] = 0; });
   const plans = scPlans(structure, dataset);
   const plan = plans.components[0]!;
   const siteIndex = new Map(structure.sites.map((site, j) => [site.label, j]));
@@ -954,7 +958,11 @@ export function singleCrystalRefinementComparison(
 
   const nFree = parameters.filter((p) => !p.fixed && !p.expression).length;
   const weights = shelxWeights(foSq, fcSq, sigma, weightAB.a ?? 0, weightAB.b ?? 0, applied.scale);
-  const agreement = singleCrystalAgreement(foSq, fcSq, sigma, weights, nFree);
+  // A nuclear comparison is over the whole indices: a satellite is shown at Fc² = 0 and counts in no statistic.
+  const counted = (values: readonly number[] | Float64Array): number[] => Array.from(values).filter((_, i) => !isSatelliteIndex(rows[i]!.h, rows[i]!.k, rows[i]!.l));
+  const agreement = total || !rows.some((r) => isSatelliteIndex(r.h, r.k, r.l))
+    ? singleCrystalAgreement(foSq, fcSq, sigma, weights, nFree)
+    : singleCrystalAgreement(counted(foSq), counted(fcSq), counted(sigma), Float64Array.from(counted(weights)), nFree);
   const scheme = (weightAB.a ?? 0) > 0 || (weightAB.b ?? 0) > 0;
   return { rows: scheme ? rows.map((r, i) => ({ ...r, deltaOverEsd: (r.foSq - r.fcSq) * Math.sqrt(weights[i]!) })) : rows, agreement };
 }
