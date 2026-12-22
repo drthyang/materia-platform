@@ -448,7 +448,16 @@ release fixes bugs.
 - **The twin test compares every pair of a three-, four- or six-fold law.** It took a
   pair (h, R·h) only where R·h sorted after h, which drops half the pairs of a law whose
   square is not the identity (35 of 59 for a four-fold in one test); its counts, ⟨H⟩ and α
-  followed, and a law and its inverse disagreed. Two-fold laws are as before.
+  followed, and a law and its inverse disagreed. Where the law does not map the Laue class
+  onto itself (monoclinic or rhombohedral data in a tetragonal or cubic metric), a
+  reflection is paired over every member of its class, so the pairs no longer depend on
+  which equivalent the file stores. The twin fraction α is given only where the two-domain
+  H-test model holds (the law applied twice gives an equivalent reflection, and it maps
+  the Laue class onto itself: every two-fold law of such a class, and some of higher
+  order); elsewhere `reflection_statistics` gives the pairs and ⟨H⟩ with "Twin fraction
+  unavailable for this law under the two-domain H-test model.", and the data record and
+  the Agent's report name no twin by it. Two-fold laws of a class they map onto itself
+  are as before, to the last bit.
 - **The fitted curve follows a direct coordinate, a riding torsion, a magnetic site's occupancy and orbit, and a site's symmetry images.** With an `atomX`, `atomY` or
   `atomZ` row, or a riding group's torsion, free, the powder and magnetic powder problems
   reused the curve of the last evaluation when only that row had moved; the PDF and

@@ -77,7 +77,9 @@ describe("task 028: each pair (h, R·h) once, for a law of any order", () => {
           expect([inv!.pairs, inv!.pairsAcrossBatches]).toEqual([law.pairs, law.pairsAcrossBatches]);
           // The same pairs, summed in another order: equal to the last bits.
           expect(inv!.meanH).toBeCloseTo(law.meanH, 12);
-          expect(inv!.alpha).toBeCloseTo(law.alpha, 12);
+          // α where the two-domain model holds; withheld (NaN) for both where it does not (288's round 1, the owner's decision).
+          if (law.twoDomain) expect(inv!.alpha).toBeCloseTo(law.alpha, 12);
+          else expect([Number.isNaN(law.alpha), Number.isNaN(inv!.alpha), inv!.twoDomain]).toEqual([true, true, false]);
         }
       });
     }

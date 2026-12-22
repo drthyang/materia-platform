@@ -99,12 +99,27 @@ export interface TwinReadingTools {
   readonly twin?: string;
 }
 
+/** A law outside the two-domain H-test model: its fraction is withheld (the owner's decision, 2026-12-22). */
+export const TWIN_FRACTION_UNAVAILABLE = "Twin fraction unavailable for this law under the two-domain H-test model.";
+
+/** Why: a sentence beginning with the laws it is said of. */
+const TWO_DOMAIN_FAILS = (subject: string): string =>
+  `${subject}, the two-domain model does not hold (the law applied twice does not give an equivalent reflection, or it does not map the Laue class onto itself): a twin by it does not exchange h and R·h, so ⟨H⟩ is not ½ − α, and no fraction is read.`;
+
 /** The lattice's merohedral twin laws, each with the fraction Yeates' H-test reads for it from the data alone. */
 export function twinLawsView(laws: readonly TwinLawTest[], tools: TwinReadingTools = {}): Record<string, unknown> | string {
   if (laws.length === 0) return "none: the lattice holds no symmetry beyond the Laue class, so no merohedral twin (a pseudo-merohedral one needs a cell that nearly holds more)";
   const add = tools.twin ? `${tools.twin} with it` : "add it to the model";
+  const withheld = laws.filter((l) => !l.twoDomain);
+  if (withheld.length === laws.length) {
+    return {
+      laws: laws.map((l) => ({ law: l.matrix, indices: l.indices, pairs: l.pairs, ...(l.pairs > 0 ? { meanH: sig(l.meanH, 3) } : {}), alpha: TWIN_FRACTION_UNAVAILABLE })),
+      reading: `Yeates' H-test, before any model: over the pairs (h, R·h) both measured above 3σ, ⟨H⟩ = ⟨|I₁ − I₂|/(I₁ + I₂)⟩. ${TWO_DOMAIN_FAILS("For every law here")} Each law's pairs and ⟨H⟩ are given; a twin by one is told by refining it (${add}).`,
+    };
+  }
+  const also = withheld.length > 0 ? ` ${TWO_DOMAIN_FAILS(`For ${withheld.map((l) => l.indices.replace("h, k, l → ", "(h, k, l) → (") + ")").join(", ")}`)} Their pairs and ⟨H⟩ are given.` : "";
   return {
-    laws: laws.map((l) => ({ law: l.matrix, indices: l.indices, pairs: l.pairs, ...(l.pairs > 0 ? { meanH: sig(l.meanH, 3), alpha: sig(l.alpha, 3) } : { alpha: l.pairsAcrossBatches ? `no ${l.distribution} pair (h, R·h) measured above 3σ in one batch: ${l.pairsAcrossBatches} pair${l.pairsAcrossBatches === 1 ? " has its" : "s have their"} two sides in different batches, whose scales can differ, so the test does not compare them` : `no ${l.distribution} pair (h, R·h) measured above 3σ: the test has nothing to read for this law` }) })),
-    reading: `Yeates' H-test, before any model: over the pairs (h, R·h) both measured above 3σ, ⟨H⟩ = ⟨|I₁ − I₂|/(I₁ + I₂)⟩ = ${laws[0]!.distribution === "centric" ? "(2/π)(1 − 2α) — the group is centrosymmetric, so every reflection is centric and I₁/(I₁ + I₂) follows the arcsine law" : "½ − α over the acentric pairs"}. A law with α well above the others' twins the crystal: ${add}, and refine its fraction. The test's α is an estimate, and on weak data a high one: keeping only the pairs both above 3σ drops those with one weak member, which raises α, so with few pairs an untwinned crystal can read 0.1–0.3 (the refined fraction decides). A perfect twin by one law leaves the others near α ≈ 0.12 (each intensity then the mean of two), and pseudo-symmetry raises every α; all near 0: no merohedral twin.`,
+    laws: laws.map((l) => !l.twoDomain ? { law: l.matrix, indices: l.indices, pairs: l.pairs, ...(l.pairs > 0 ? { meanH: sig(l.meanH, 3) } : {}), alpha: TWIN_FRACTION_UNAVAILABLE } : ({ law: l.matrix, indices: l.indices, pairs: l.pairs, ...(l.pairs > 0 ? { meanH: sig(l.meanH, 3), alpha: sig(l.alpha, 3) } : { alpha: l.pairsAcrossBatches ? `no ${l.distribution} pair (h, R·h) measured above 3σ in one batch: ${l.pairsAcrossBatches} pair${l.pairsAcrossBatches === 1 ? " has its" : "s have their"} two sides in different batches, whose scales can differ, so the test does not compare them` : `no ${l.distribution} pair (h, R·h) measured above 3σ: the test has nothing to read for this law` }) })),
+    reading: `Yeates' H-test, before any model: over the pairs (h, R·h) both measured above 3σ, ⟨H⟩ = ⟨|I₁ − I₂|/(I₁ + I₂)⟩ = ${laws[0]!.distribution === "centric" ? "(2/π)(1 − 2α) — the group is centrosymmetric, so every reflection is centric and I₁/(I₁ + I₂) follows the arcsine law" : "½ − α over the acentric pairs"}. A law with α well above the others' twins the crystal: ${add}, and refine its fraction. The test's α is an estimate, and on weak data a high one: keeping only the pairs both above 3σ drops those with one weak member, which raises α, so with few pairs an untwinned crystal can read 0.1–0.3 (the refined fraction decides). A perfect twin by one law leaves the others near α ≈ 0.12 (each intensity then the mean of two), and pseudo-symmetry raises every α; all near 0: no merohedral twin.${also}`,
   };
 }

@@ -37,10 +37,42 @@ two batches), each law's numbers on `main` and now:
 | hexagonal, by k, h, −l (2) at 0.2 | every two-fold | identical | identical |
 | hexagonal, by the three-fold at 0.2 | the three-folds / six-folds | 150–177 → 315–327 | 0.172–0.202 → 0.172–0.184 |
 
-The only reader is the Copilot's `reflection_statistics` (`twinLaws`): its pairs, ⟨H⟩ and α
-are these. The page and the report do not show the twin test.
+Readers (corrected in review round 1): the Copilot's `reflection_statistics` (`twinLaws`)
+gives the pairs, ⟨H⟩ and α; the executor record's data check names the strongest law at
+α ≥ 0.2 with its pair count, and the Agent's report prints that record as its "Data
+reading". The page does not show the twin test.
+
+## Review round 1 (2026-12-22)
+
+Codex: BLOCKER; Claude: no blocker. Each item reproduced first: of the nine tests in
+`core/diagnostics/twinRound1.test.ts`, eight fail at `04790d9d` and pass now (Claude's
+P 1 2/m 1 case already passed there; it failed on `main`).
+
+| Item | Case | Before (04790d9d) | Now |
+| --- | --- | --- | --- |
+| 1 | R −3 on rhombohedral axes, a = 5, 90°: (3, −3, 2) I 124, (3, 3, −2) I 154 | law (−l, −h, k): 0 pairs, where its inverse and the brute force have 1 | 1 pair for every law the brute force pairs them by, the law and its inverse alike |
+| 1 | P 2, a = b = c = 5: (3, 3, −3) I 151, (3, 3, 3) I 169 | (l, h, k) 0 pairs; (k, l, h) 1 | 1 and 1 |
+| 1 | P 1 2/m 1, a = b = 5, c = 7: (0, 1, −3) I 100, (1, 0, 3) I 50, law (k, h, −l) | 1 pair (`main`: 0) | 1, also with another member of each class stored |
+| 2 | P −1 twinned by −h, −k, l at α = 0.3 (tetragonal metric) | α 0.355 | the same: a two-fold law of a class it normalises |
+| 2 | P −1 twinned at 0.3 by a four-fold (tetragonal), a three-fold (cubic), a six-fold (hexagonal) | α read for every law | the three-, four- and six-fold laws (and every law the class is not normal under): pairs and ⟨H⟩, `alpha`: "Twin fraction unavailable for this law under the two-domain H-test model."; listed after the laws with α |
+| 2 | The Copilot's reading | "⟨H⟩ = … = ½ − α over the acentric pairs" for every law | the same for the laws with α, then "For (h, k, l) → (k, −h, l), …, the two-domain model does not hold (the law applied twice does not give an equivalent reflection, or it does not map the Laue class onto itself): a twin by it does not exchange h and R·h, so ⟨H⟩ is not ½ − α, and no fraction is read. Their pairs and ⟨H⟩ are given."; with no law of the model at all: "Yeates' H-test, before any model: over the pairs (h, R·h) both measured above 3σ, ⟨H⟩ = ⟨\|I₁ − I₂\|/(I₁ + I₂)⟩. For every law here, the two-domain model does not hold (…), and no fraction is read. Each law's pairs and ⟨H⟩ are given; a twin by one is told by refining it (set_twin with it)." |
+| 2, 3 | The executor record and the Agent's report's "Data reading" | named the four-fold law at α ≥ 0.2 (the tetragonal case) | names only a law with α (the two-fold's "the H-test reads a twin by (h, k, l) → (−h, −k, l) at α ≈ 0.3…"); a withheld law never |
+| 3 | This report | "The page and the report do not show the twin test." | corrected above |
+
+The model's condition (`twoDomain` on each law): R² in the Laue class, and R·G·R⁻¹ = G.
+Both are checked on the law the test reports (for a class R normalises, R² in the class
+does not depend on the coset's member).
+
+**Two-fold laws unchanged.** Every law's pairs, pairs across batches, ⟨H⟩ and α, on
+`04790d9d` and now, over 18 groups and metrics (P −1, P 4/m, P 2/m 1 1, P 1 1 2/m, P mmm,
+P 1 2/m 1, P 4 and P 1 in a tetragonal metric; P −1, P −3, P 6/m, P −3 m 1, P 3 and
+P 1 1 2/m in a hexagonal one; P −1, P m −3, P mmm and P 4/m in a cubic one), three seeds
+each, two batches: the 150 laws with α are identical to the last bit; 102 are withheld.
 
 ## For the owner: laws of order 3, 4 and 6
+
+Decided 2026-12-22: α withheld where the two-domain model does not hold (review round 1,
+above). The question as it was put:
 
 Yeates' H-test (Yeates, Methods Enzymol. 276 (1997) 344; the H parameter from Acta Cryst.
 A44 (1988) 142) is derived for a two-domain twin by a two-fold law: the intensity at h mixes
@@ -54,10 +86,8 @@ approximate, since a law and its inverse now agree and the counts are right.
 
 ## Checks
 
-Whole-project `npx tsc -b --noEmit` 0 and `npm run lint` 0. The diagnostics and Agent test
-files: 120 files, 999 passed, 0 failed. The full suite runs on CI.
+Round 1, after merging `main` b9a836b6: see the pull request's description.
 
 ## Not checked
 
 - Real twinned data.
-- The approximation for laws of order above 2 (the owner's question).

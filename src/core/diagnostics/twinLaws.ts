@@ -36,7 +36,14 @@ export interface TwinLawTest {
    * I₁/(I₁ + I₂) follows the arcsine law, ⟨|H|⟩ = 2/π untwinned.
    */
   readonly distribution: "acentric" | "centric";
-  /** The twin fraction it reads, within [0, ½]: ½ − ⟨H⟩ (acentric), ½ − (π/4)·⟨H⟩ (centric). */
+  /**
+   * Whether the two-domain H-test model holds for the law: applying it twice
+   * gives an equivalent reflection (R² in the Laue class) and it maps the Laue
+   * class onto itself, so a twin by it exchanges the pair (h, R·h). Every
+   * two-fold law of a class it normalises; some of higher order.
+   */
+  readonly twoDomain: boolean;
+  /** The twin fraction it reads, within [0, ½]: ½ − ⟨H⟩ (acentric), ½ − (π/4)·⟨H⟩ (centric). NaN where the model does not hold (the owner's decision, 2026-12-22: withheld). */
   readonly alpha: number;
 }
 
@@ -56,6 +63,12 @@ const det = (r: M): number => r[0]![0]! * (r[1]![1]! * r[2]![2]! - r[1]![2]! * r
 const product = (a: M, b: M): M => a.map((row) => [0, 1, 2].map((j) => row.reduce((t, v, k) => t + v * b[k]![j]!, 0)));
 const transpose = (a: M): M => [0, 1, 2].map((i) => [0, 1, 2].map((j) => a[j]![i]!));
 const keyOf = (a: M): string => a.map((row) => row.map((v) => Math.round(v)).join(",")).join(";");
+/** The inverse of an integer matrix of determinant 1: its adjugate. */
+const inverse = (r: M): M => [0, 1, 2].map((i) => [0, 1, 2].map((j) => {
+  const [a, b] = [[0, 1, 2].filter((x) => x !== j), [0, 1, 2].filter((x) => x !== i)];
+  const minor = r[a[0]!]![b[0]!]! * r[a[1]!]![b[1]!]! - r[a[0]!]![b[1]!]! * r[a[1]!]![b[0]!]!;
+  return ((i + j) % 2 === 0 ? minor : -minor) + 0;
+}));
 const apply = (r: M, h: number, k: number, l: number): [number, number, number] => [r[0]![0]! * h + r[0]![1]! * k + r[0]![2]! * l, r[1]![0]! * h + r[1]![1]! * k + r[1]![2]! * l, r[2]![0]! * h + r[2]![1]! * k + r[2]![2]! * l];
 
 /** The proper rotations with entries −1, 0, 1 that keep the reciprocal metric: the lattice's rotations, h′ = R·h. */
@@ -166,36 +179,54 @@ export function merohedralTwinLaws(rows: readonly TwinLawRow[], cell: UnitCell, 
     strongBatches.set(indices, (strongBatches.get(indices) ?? new Set()).add(batch));
   }
   return laws.map((law) => {
+    const R = law as unknown as M;
     let sum = 0;
     let pairs = 0;
     let across = 0;
-    const partnerOf = (indices: string): string => canonicalKey(laueKeyRotations, ...apply(law as unknown as M, ...(indices.split(",").map(Number) as [number, number, number])));
-    // Each pair (h, R·h) once. For a law of order 2, R·(R·h) is h again: the pair is met from both ends and taken from the lesser. For a
-    // law of higher order (a three-, four- or six-fold), R·(R·h) is another reflection: the pair is met from h alone, and taken there.
-    // `suffix` is the batch's part of the keys, compared as the keys are (a law of order 2 takes each pair from the same end as before).
-    const once = (indices: string, partner: string, suffix = ""): boolean => partner + suffix > indices + suffix || (partner + suffix < indices + suffix && partnerOf(partner) !== indices);
+    // A reflection's partners: R·h′ for every member h′ of its Laue class, by class. Where the law maps the class onto itself that is one
+    // class, R·h's; where it does not (monoclinic or rhombohedral data in a higher metric), several, and the pairs then do not depend on
+    // which member of the class was stored, and a law and its inverse give the same pairs.
+    const partners = new Map<string, readonly string[]>();
+    const partnersOf = (indices: string): readonly string[] => {
+      let out = partners.get(indices);
+      if (!out) {
+        const h = indices.split(",").map(Number) as [number, number, number];
+        out = [...new Set(laue.map((m) => canonicalKey(laueKeyRotations, ...apply(R, ...apply(m, ...h)))))];
+        partners.set(indices, out);
+      }
+      return out;
+    };
+    // Each pair once. Met from both ends (a law of order 2, the class mapped onto itself): taken from the lesser. Met from one end only (a
+    // law of higher order, or a pair the law reaches from one class but not back): taken there. `suffix` is the batch's part of the keys,
+    // compared as the keys are (a law of order 2 takes each pair from the same end as before).
+    const once = (indices: string, partner: string, suffix = ""): boolean => partner + suffix > indices + suffix || (partner + suffix < indices + suffix && !partnersOf(partner).includes(indices));
     for (const [indices, batches] of strongBatches) {
-      const partner = partnerOf(indices);
-      if (!once(indices, partner)) continue;
-      const theirs = strongBatches.get(partner);
-      if (theirs && ![...batches].some((b) => theirs.has(b))) across++;
+      for (const partner of partnersOf(indices)) {
+        if (!once(indices, partner)) continue;
+        const theirs = strongBatches.get(partner);
+        if (theirs && ![...batches].some((b) => theirs.has(b))) across++;
+      }
     }
     for (const [key, i1] of strong) {
       const [indices, batch] = key.split("|") as [string, string | undefined];
-      const [h, k, l] = indices.split(",").map(Number) as [number, number, number];
-      const partnerIndices = canonicalKey(laueKeyRotations, ...apply(law as unknown as M, h, k, l));
-      const partner = partnerIndices + (batch !== undefined ? `|${batch}` : "");
-      // Each pair once (above); a reflection the law maps onto its own equivalent carries no test.
-      if (!once(indices, partnerIndices, batch !== undefined ? `|${batch}` : "")) continue;
-      const i2 = strong.get(partner);
-      if (i2 === undefined || !(i1 + i2 > 0)) continue;
-      sum += Math.abs(i1 - i2) / (i1 + i2);
-      pairs++;
+      for (const partnerIndices of partnersOf(indices)) {
+        const partner = partnerIndices + (batch !== undefined ? `|${batch}` : "");
+        // Each pair once (above); a reflection the law maps onto its own equivalent carries no test.
+        if (!once(indices, partnerIndices, batch !== undefined ? `|${batch}` : "")) continue;
+        const i2 = strong.get(partner);
+        if (i2 === undefined || !(i1 + i2 > 0)) continue;
+        sum += Math.abs(i1 - i2) / (i1 + i2);
+        pairs++;
+      }
     }
     const meanH = pairs > 0 ? sum / pairs : NaN;
+    // The two-domain model: a twin by R exchanges h and R·h only when R·R·h is h's equivalent and R maps the Laue class onto itself.
+    // Elsewhere ⟨H⟩ = ½ − α does not hold, and α is withheld (the owner's decision, 2026-12-22): the pairs and ⟨H⟩ stand.
+    const Rinv = inverse(R);
+    const twoDomain = inLaue.has(keyOf(product(R, R))) && laue.every((m) => inLaue.has(keyOf(product(product(R, m), Rinv))));
     // Twinned, H_obs = (1 − 2α)·H: ⟨|H|⟩ = (1 − 2α)·½ for acentric pairs, (1 − 2α)·2/π for centric ones.
     const untwinned = centric ? 2 / Math.PI : 0.5;
-    const alpha = Number.isFinite(meanH) ? Math.min(0.5, Math.max(0, 0.5 * (1 - meanH / untwinned))) : NaN;
-    return { matrix: law, indices: lawIndices(law), pairs, ...(across > 0 ? { pairsAcrossBatches: across } : {}), meanH, distribution: centric ? "centric" as const : "acentric" as const, alpha };
+    const alpha = twoDomain && Number.isFinite(meanH) ? Math.min(0.5, Math.max(0, 0.5 * (1 - meanH / untwinned))) : NaN;
+    return { matrix: law, indices: lawIndices(law), pairs, ...(across > 0 ? { pairsAcrossBatches: across } : {}), meanH, distribution: centric ? "centric" as const : "acentric" as const, twoDomain, alpha };
   }).sort((a, b) => (Number.isFinite(b.alpha) ? b.alpha : -1) - (Number.isFinite(a.alpha) ? a.alpha : -1));
 }
