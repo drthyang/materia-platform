@@ -714,6 +714,11 @@ approximate, however plausible its output looks.
   A version before 2026-12-21 with the σ filter on is one such case too. A flag in the
   project file saying which version merged it would settle all of them; there is none.
 - The FullProf `.int` k-vector header variant has not been checked in FullProf.
+- A FullProf `.int`'s `cod` column (the number of the scale factor, FullProf manual)
+  is kept with each reflection but not used: it gives no batch scale.
+- A project saved before 2026-12-21 keeps its reflections as they were read then:
+  the F of a `.int` with `Itypdata` 1 as if they were F², and the satellites of a
+  file with a k list at the fundamentals' indices. Load such a file again.
   Real files use the supercell merge instead.
 
 **Known issues**

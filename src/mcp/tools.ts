@@ -13,6 +13,7 @@
  * resolved tool calls (see docs/AGENT_TOOLS.md).
  */
 
+import { squaredFromText } from "@/core/diffraction/squaredF";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfPattern, PdfScatteringType, PowderPattern, SineTransformRecord } from "@/core/diffraction/types";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
@@ -94,9 +95,9 @@ import { XI_DEFAULT_STEP, correlationLengthEstimate, freeInstrumentCautions, qbr
 import { formDeltaChi2, formsNote, jointFromTwoStarts, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
 import { SHARED_KINDS, localModelParameters, twoPhaseCorrelationLength, type CrossoverFit } from "@/core/workflow/pdfTwoPhaseXi";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
-import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
+import { atSatellites, listedText, parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
 import { looksLikeSnsTofHkl, parseSnsTofHkl } from "@/parsers/snsTofHkl";
-import { batchesNotInInt, writeFullProfInt } from "@/core/export/fullprofInt";
+import { batchesNotInInt, intRowsOf, writeFullProfInt } from "@/core/export/fullprofInt";
 import { refinementBundle, type BundleTarget } from "@/core/export/bundle";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { instrumentBackgroundDefault } from "@/core/workflow/backgroundDefaults";
@@ -1270,6 +1271,8 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
   kVectors: [number, number, number][];
   /** Line-numbered {line, expected, found} diagnostics for skipped rows ([] when clean). */
   problems: { line: number; expected: string; found: string }[];
+  /** What the reader converted (a FullProf file of F). */
+  note?: string;
 } {
   const id = args.id ?? "sc-hkl";
   const name = args.name ?? "single crystal";
@@ -1280,14 +1283,18 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
   const skipForwardBeam = args.skipForwardBeam ?? true;
   if (looksLikeFullProfInt(args.text)) {
     const parsed = parseFullProfInt(args.text, { skipForwardBeam });
+    // Satellites at their real indices H + k, as the page, a project and the Agent have them; the file's list kept to write them back about.
+    const placed = atSatellites(parsed);
+    const said = [listedText(parsed), placed.said].filter((t) => t !== null).join("; ");
     return {
-      dataset: { id, name, radiation: { kind: "neutron", wavelength: parsed.wavelength ?? 1.0 }, reflections: parsed.reflections },
+      dataset: { id, name, radiation: { kind: "neutron", wavelength: parsed.wavelength ?? 1.0 }, reflections: placed.reflections, ...(placed.kVectors ? { kVectors: placed.kVectors } : {}), ...(parsed.fromF ? { squaredFrom: parsed.fromF } : {}) },
       kept: parsed.reflections.length,
       dropped: parsed.skipped - parsed.forwardBeamSkipped,
       forwardBeamSkipped: parsed.forwardBeamSkipped,
       format: "fullprof",
       kVectors: (parsed.kVectors ?? []).map((k) => [...k] as [number, number, number]),
       problems: parsed.problems.map((p) => ({ ...p })),
+      ...(said ? { note: `FullProf .int: ${said}.` } : {}),
     };
   }
   // A TOPAZ time-of-flight file before SHELX: its first 32 columns are HKLF 4,
@@ -1314,6 +1321,7 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
         id, name, radiation: { kind: "neutron", wavelength: 1.54 },
         reflections: parsed.reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, iObs: r.intensity, sigma: r.sigma, ...(parsed.hasBatches && r.batch !== undefined ? { batch: r.batch } : {}) })),
         ...(isRefinementListing(args.text) ? { origin: "refinement-listing" as const } : {}),
+        ...(parsed.fromF ? { squaredFrom: parsed.fromF } : {}),
       },
       kept: parsed.reflections.length,
       dropped: parsed.skipped,
@@ -1321,6 +1329,7 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
       format: isHkl && !isCifReflectionLoop(args.text) ? "shelx" : "fcf",
       kVectors: [],
       problems: [],
+      ...(parsed.fromF ? { note: `The .fcf file: ${squaredFromText(parsed.fromF)}.` } : {}),
     };
   }
   const { reflections, forwardBeamSkipped } = parseHklRows(args.text, { skipForwardBeam });
@@ -1419,9 +1428,9 @@ export function build_modulated_moment_model(args: {
 
 /**
  * Serialize a single-crystal dataset to a FullProf `.int` file (Phase 3). Writes
- * the plain nuclear variant (h k l F² σ cod) through the declared Fortran format;
- * pass `kVectors` + per-reflection `kIndex` for the propagation-vector variant
- * (satellite = H + k_nv). The k path is pending external FullProf validation.
+ * the plain nuclear variant (h k l F² σ cod) through the declared Fortran format,
+ * and the propagation-vector variant for satellites given by their real indices
+ * or by `kVectors` + per-reflection `kIndex` (satellite = H + k_nv). The k path is pending external FullProf validation.
  */
 export function write_single_crystal_data(args: {
   dataset: SingleCrystalDataset;
@@ -1432,11 +1441,19 @@ export function write_single_crystal_data(args: {
 }): { text: string; reflections: number; note?: string } {
   const rad = args.dataset.radiation;
   const wavelength = args.wavelength ?? (rad.kind === "neutron-tof" ? 0 : rad.wavelength);
-  const text = writeFullProfInt(args.dataset.reflections, {
+  // Given vectors as given; else the dataset's own list, or its one k (a magnetic file's fundamentals).
+  // Rows numbered for given vectors (kIndex) as given; rows at their real indices about the given vectors, else the dataset's own list, or its one k.
+  const numbered = args.dataset.reflections.some((r) => (r as { readonly kIndex?: number }).kIndex !== undefined);
+  const { propagation: _p, ...unlisted } = args.dataset;
+  // Fundamentals (every index whole) with the caller's vectors: each of the one vector given, nv = 1 (the FullProf single-k convention,
+  // as written before 2026-12-22); with several, the writer asks which. Rows at their real indices about the given vectors.
+  const fundamentals = args.kVectors !== undefined && args.dataset.reflections.every((r) => [r.h, r.k, r.l].every((x) => Number.isInteger(x)));
+  const rows = args.kVectors && (numbered || fundamentals) ? { reflections: args.dataset.reflections, kVectors: args.kVectors } : intRowsOf(args.kVectors ? { ...unlisted, kVectors: args.kVectors } : args.dataset, args.kVectors ? "caller" : "file");
+  const text = writeFullProfInt(rows.reflections, {
     ...(args.title !== undefined ? { title: args.title } : {}),
     wavelength,
     ...(args.format !== undefined ? { format: args.format } : {}),
-    ...(args.kVectors ? { kVectors: args.kVectors } : {}),
+    ...(rows.kVectors ? { kVectors: rows.kVectors } : {}),
   });
   const note = batchesNotInInt(args.dataset);
   return { text, reflections: args.dataset.reflections.length, ...(note ? { note } : {}) };
