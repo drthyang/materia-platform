@@ -20,6 +20,7 @@ import { weightsFromSigma, applyExclusionMask, fitRangeMask } from "@/core/refin
 import { selectPoints } from "@/core/refinement/pointSelection";
 import { resolveTies, tieDependence } from "@/core/refinement/constraints";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
+import { uRiders } from "@/core/crystal/riding";
 import { withAtomMove } from "@/core/workflow/atomMove";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { familyMembers, powderPeakIntensities, lorentzPolarization, marchDollaseFamily } from "@/core/diffraction/intensity";
@@ -1196,21 +1197,23 @@ function derivativeReflections(applied: AppliedModel, pattern: PowderPattern, ap
 function nuclearDerivativeIntensities(
   reflections: readonly DerivativeReflection[],
   kind: "occupancy" | "bIso",
-  siteLabels: readonly string[],
+  siteWeights: ReadonlyMap<string, number>,
 ): { d: number; intensity: number; h: number; k: number; l: number }[] {
-  const labels = new Set(siteLabels);
   const dF2Of = ({ f, s, perSite }: ReturnType<typeof nuclearStructureFactorPartials>): number => {
     // A parameter bound to several symmetry-equivalent sites (a shared-B ADP
-    // group) moves them together, so ∂|F|²/∂p sums the per-site contributions.
+    // group) moves them together, so ∂|F|²/∂p sums the per-site contributions,
+    // each times how far the site's value moves with p (1 for its own sites,
+    // uFactor for the hydrogens riding on them).
     let dF2 = 0;
     for (const site of perSite) {
-      if (!labels.has(site.label)) continue;
+      const weight = siteWeights.get(site.label);
+      if (weight === undefined) continue;
       // Re(conj(F)·unitSite), with unitSite = ∂F/∂occ (occupancy pulled out).
       const reDot = f.re * site.unitSite.re + f.im * site.unitSite.im;
       // ∂|F|²/∂occ = 2·Re(conj F·unitSite);  ∂F/∂B = −s²·occ·unitSite (isotropic)
       // ⇒ ∂|F|²/∂B = −2·s²·occ·Re(conj F·unitSite). Anisotropic sites ignore B_iso
       // (apply.ts leaves them untouched), so they contribute zero — matching FD.
-      dF2 += kind === "occupancy" ? 2 * reDot : site.isotropic ? -2 * s * s * site.occupancy * reDot : 0;
+      dF2 += weight * (kind === "occupancy" ? 2 * reDot : site.isotropic ? -2 * s * s * site.occupancy * reDot : 0);
     }
     return dF2;
   };
@@ -1397,15 +1400,33 @@ function occupancyAndBIsoColumns(
       if (kind !== "occupancy" && kind !== "bIso") return null;
       return bs.every((b) => b.kind === kind && b.targetKey) ? kind : null;
     };
-    const kinds = freeParams.map(kindOf);
+    // The riding hydrogens: a parent's B_iso moves theirs (uFactor·B, apply.ts writes B only onto an isotropic
+    // parent), and a B_iso row on such a hydrogen moves nothing (its B is its parent's): finite differences.
+    const riders = uRiders(applied.model);
+    const ridingU = new Set([...riders.values()].flatMap((rs) => rs.map((r) => r.site)));
+    const isotropic = new Set(applied.model.sites.filter((s) => s.adp.kind === "isotropic").map((s) => s.label));
+    const weightsOf = (p: RefinementParameter, kind: "occupancy" | "bIso"): Map<string, number> | null => {
+      const weights = new Map<string, number>();
+      const add = (label: string, w: number): void => void weights.set(label, (weights.get(label) ?? 0) + w);
+      for (const b of bindings) {
+        if (b.parameterId !== p.id) continue;
+        const label = b.targetKey!;
+        if (kind === "occupancy") { add(label, 1); continue; }
+        if (ridingU.has(label)) return null;
+        add(label, 1);
+        if (isotropic.has(label)) for (const r of riders.get(label) ?? []) add(r.site, r.uFactor);
+      }
+      return weights;
+    };
+    const named = freeParams.map(kindOf);
+    const siteWeights = freeParams.map((p, i) => (named[i] ? weightsOf(p, named[i]!) : null));
+    const kinds = named.map((k, i) => (siteWeights[i] ? k : null));
     if (kinds.every((k) => k === null)) return kinds.map(() => null);
     // One structure-factor pass shared by every analytic column.
     const refl = derivativeReflections(applied, pattern, applyLorentz, window);
-    return freeParams.map((p, i) => {
-      const kind = kinds[i];
+    return kinds.map((kind, i) => {
       if (!kind) return null;
-      const labels = bindings.filter((b) => b.parameterId === p.id).map((b) => b.targetKey!);
-      const derivPeaks = nuclearDerivativeIntensities(refl, kind, labels);
+      const derivPeaks = nuclearDerivativeIntensities(refl, kind, siteWeights[i]!);
       return synthesizePattern(xValues, placePeaks(pattern, applied, derivPeaks), opts);
     });
   };

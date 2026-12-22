@@ -445,6 +445,12 @@ release fixes bugs.
 
 ### Fixed
 
+- **The analytic Jacobian columns of powder and PDF fits carry the riding hydrogens**: a riding
+  parent's B_iso, U-mode and position-shift columns now include its hydrogens' moves (on `main` they
+  were off by 1 to 181 % against central differences); a row on a riding hydrogen's own value goes to
+  finite differences. No change without riding hydrogens
+  ([report](docs/reports/2026-12-22-riding-analytic-columns.md)).
+
 - **The twin test compares every pair of a three-, four- or six-fold law.** It took a
   pair (h, R·h) only where R·h sorted after h, which drops half the pairs of a law whose
   square is not the identity (35 of 59 for a four-fold in one test); its counts, ⟨H⟩ and α

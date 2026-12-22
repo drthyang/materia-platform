@@ -41,7 +41,9 @@ import {
 import { cartesianAdpTensor, colocatedGroups, pairSourceFor, type ColocatedGroups } from "@/core/pdf/pairEnumerator";
 import { computeGofR, computeUnscaledGofR, largestAdpNorm, pairReach, pairReachToBuild, scaleGofR, PAIR_REACH_MARGIN, type GridBlock, type PdfModelParams } from "@/core/pdf/forwardModel";
 import { computeGofRWithColumns, DUISO_DBISO, requestsUniformOver, type PdfColumnRequest } from "@/core/pdf/gradients";
-import { rotateUAniso, toIsotropic } from "@/core/crystal/adp";
+import { rotateUAniso, toIsotropic, uEquivalent } from "@/core/crystal/adp";
+import { ridingDependence, uRiders } from "@/core/crystal/riding";
+import type { Mat3, Vec3 } from "@/core/math/types";
 import { orthogonalizationMatrix } from "@/core/crystal/unitCell";
 import { mulVec } from "@/core/math/mat3";
 import { computePartialsGofR } from "@/core/pdf/partials";
@@ -437,6 +439,27 @@ export function buildPdfProblem(
     const siteIndexByLabel = new Map(applied.model.sites.map((s, i) => [s.label, i] as const));
     const orbit: number[][] = applied.model.sites.map(() => []);
     for (let a = 0; a < provenance.length; a++) orbit[provenance[a]!.siteIndex]!.push(a);
+    // The riding hydrogens (crystal/riding.ts), as the single-crystal columns carry them: a parent's B_iso or U
+    // mode moves their U_iso (uFactor·U_eq), and a position shift of a parent or of a neighbour that places
+    // them moves them (∂x_H/∂x at these values). A row on such a hydrogen's own U or position moves nothing:
+    // finite differences.
+    const riders = uRiders(applied.model);
+    const ridingU = new Set([...riders.values()].flatMap((rs) => rs.map((r) => r.site)));
+    const movers = new Map<string, { site: number; jacobian: Mat3 }[]>();
+    const placed = new Set<string>();
+    for (const dep of ridingDependence(applied.model)) {
+      const h = siteIndexByLabel.get(dep.site);
+      if (h === undefined) continue;
+      placed.add(dep.site);
+      for (const on of dep.on) movers.set(on.label, [...(movers.get(on.label) ?? []), { site: h, jacobian: on.jacobian }]);
+    }
+    /** Adds the U_iso of `label`'s riding hydrogens, each image, at `perParent`·uFactor. */
+    const addRiders = (constant: Float64Array, label: string, perParent: number): void => {
+      for (const r of riders.get(label) ?? []) {
+        const hi = siteIndexByLabel.get(r.site);
+        if (hi !== undefined) for (const a of orbit[hi]!) constant[a] = constant[a]! + r.uFactor * perParent;
+      }
+    };
 
     const requests: (PdfColumnRequest | null)[] = freeParams.map((p) => {
       if (tieReferencedIds.has(p.id)) return null;
@@ -478,11 +501,12 @@ export function buildPdfProblem(
           const constant = new Float64Array(atoms.length);
           for (const b of bs) {
             const si = b.targetKey !== undefined ? siteIndexByLabel.get(b.targetKey) : undefined;
-            if (si === undefined) return null;
+            if (si === undefined || ridingU.has(b.targetKey!)) return null;
             // apply.ts writes bIso only onto an isotropic site — an anisotropic
             // target is a no-op, so its derivative is exactly zero.
             if (applied.model.sites[si]!.adp.kind !== "isotropic") continue;
             for (const a of orbit[si]!) constant[a] = constant[a]! + DUISO_DBISO;
+            addRiders(constant, b.targetKey!, DUISO_DBISO);
           }
           return { kind: "msd", constant, tensors: atoms.map(() => null) };
         }
@@ -491,7 +515,9 @@ export function buildPdfProblem(
           const tensors: (Mat3Like | null)[] = atoms.map(() => null);
           for (const b of bs) {
             const si = b.targetKey !== undefined ? siteIndexByLabel.get(b.targetKey) : undefined;
-            if (si === undefined || !b.uBasis) return null;
+            if (si === undefined || !b.uBasis || ridingU.has(b.targetKey!)) return null;
+            // U_eq is linear in U and the same in every image.
+            addRiders(constant, b.targetKey!, uEquivalent(b.uBasis, cell));
             for (const a of orbit[si]!) {
               // The orbit image sees the mode basis through its operation:
               // dU_image = R·uBasis·Rᵀ, then to Cartesian (linear in U).
@@ -507,17 +533,15 @@ export function buildPdfProblem(
         }
         case "positionShift": {
           const velocity: ([number, number, number] | null)[] = atoms.map(() => null);
-          for (const b of bs) {
-            const si = b.targetKey !== undefined ? siteIndexByLabel.get(b.targetKey) : undefined;
-            if (si === undefined || !b.axis) return null;
+          const move = (si: number, axis: readonly number[]): void => {
             for (const a of orbit[si]!) {
               // du_image/dv = M·(R·axis): the fractional mode axis, carried to
               // the image by its operation's rotation, then to Cartesian.
               const R = provenance[a]!.rotation;
               const rAxis: [number, number, number] = [
-                R[0]![0]! * b.axis[0] + R[0]![1]! * b.axis[1] + R[0]![2]! * b.axis[2],
-                R[1]![0]! * b.axis[0] + R[1]![1]! * b.axis[1] + R[1]![2]! * b.axis[2],
-                R[2]![0]! * b.axis[0] + R[2]![1]! * b.axis[1] + R[2]![2]! * b.axis[2],
+                R[0]![0]! * axis[0]! + R[0]![1]! * axis[1]! + R[0]![2]! * axis[2]!,
+                R[1]![0]! * axis[0]! + R[1]![1]! * axis[1]! + R[1]![2]! * axis[2]!,
+                R[2]![0]! * axis[0]! + R[2]![1]! * axis[1]! + R[2]![2]! * axis[2]!,
               ];
               const cartV = mulVec(M, rAxis);
               const prev = velocity[a];
@@ -525,6 +549,13 @@ export function buildPdfProblem(
                 ? [prev[0] + cartV[0], prev[1] + cartV[1], prev[2] + cartV[2]]
                 : [cartV[0], cartV[1], cartV[2]];
             }
+          };
+          for (const b of bs) {
+            const si = b.targetKey !== undefined ? siteIndexByLabel.get(b.targetKey) : undefined;
+            if (si === undefined || !b.axis || placed.has(b.targetKey!)) return null;
+            move(si, b.axis);
+            // The riding hydrogens this atom places move by ∂x_H/∂x·axis.
+            for (const m of movers.get(b.targetKey!) ?? []) move(m.site, mulVec(m.jacobian, b.axis as Vec3));
           }
           return { kind: "position", velocity };
         }

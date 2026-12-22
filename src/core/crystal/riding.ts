@@ -477,6 +477,24 @@ export function ridingDependence(model: StructureModel): RidingDependence[] {
 }
 
 /**
+ * The riding hydrogens of each parent whose U_iso follows the parent's U_eq,
+ * by parent label, with the factor (U_iso(H) = uFactor·U_eq(parent), so
+ * B(H) = uFactor·B for an isotropic parent): as `applyRiding` sets them at
+ * these sites. A hydrogen whose U_iso is shared and refined is not one.
+ */
+export function uRiders(model: StructureModel): Map<string, { site: string; uFactor: number }[]> {
+  const byLabel = new Map(model.sites.map((s) => [s.label, s]));
+  const out = new Map<string, { site: string; uFactor: number }[]>();
+  for (const rule of model.riding ?? []) {
+    const h = byLabel.get(rule.site);
+    if (!h || !byLabel.has(rule.parent)) continue;
+    if (rule.uShared !== undefined && h.adp.kind === "isotropic") continue;
+    out.set(rule.parent, [...(out.get(rule.parent) ?? []), { site: rule.site, uFactor: rule.uFactor }]);
+  }
+  return out;
+}
+
+/**
  * Each rotating group's hydrogens' ∂x_H/∂torsion (fractional, per degree),
  * by parent label, at the model's current sites and torsions.
  */
