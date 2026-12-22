@@ -11,6 +11,7 @@
  */
 
 import { tofAbscissaeOf } from "@/parsers/tofBins";
+import { modelAlongAxes } from "@/core/magnetic/moment";
 import type { StructureModel } from "@/core/crystal/types";
 import type { ParameterBinding, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { isMagneticModelParameterKind, isMomentParameterKind } from "@/core/refinement/types";
@@ -621,7 +622,9 @@ export interface MagneticRows {
  * combination of the allowed modes (the model then stays on show without rows,
  * as before).
  */
-export function fileMomentRows(structure: StructureModel, magnetic: MagneticModel): MagneticRows | null {
+export function fileMomentRows(structure: StructureModel, given: MagneticModel): MagneticRows | null {
+  // The mode rows are along the crystal axes: a file's moments in Cartesian components are taken along them too (the same vectors).
+  const magnetic = modelAlongAxes(given, structure.cell);
   if (!magnetic.operations || magnetic.moments.length === 0) return null;
   const k = magnetic.propagation[0] ?? [0, 0, 0];
   const ions = [...new Set(magnetic.moments.map((m) => m.siteLabel))].filter((l) => structure.sites.some((site) => site.label === l));

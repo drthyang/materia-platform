@@ -66,6 +66,15 @@ export function applyMagneticMoments(
     if (b.kind !== "momentMode" || !b.targetKey) continue;
     (b.momentPart === "sin" ? drivenSin : drivenCos).add(b.targetKey);
   }
+  // A mode row is along the crystal axes. A moment given in Cartesian components that the rows drive is rebuilt along the axes, and
+  // said so; a part of it no row drives would stay in Cartesian numbers under that label, so it is refused.
+  for (const key of new Set([...drivenCos, ...drivenSin])) {
+    const m = byKey.get(key);
+    if (!m || m.frame !== "cartesian") continue;
+    const kept = !drivenCos.has(key) ? m.components : !drivenSin.has(key) ? m.sinComponents : undefined;
+    if (kept?.some((c) => c !== 0)) throw new Error(`The moment of ${key} is in Cartesian components, and the magnetic modes along the crystal axes drive only part of it: take the model along the crystal axes first (modelAlongAxes).`);
+    (m as { frame: MagneticMoment["frame"] }).frame = "crystallographic";
+  }
   for (const key of drivenCos) {
     const m = byKey.get(key);
     if (m) (m.components as [number, number, number]) = [0, 0, 0];

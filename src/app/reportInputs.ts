@@ -43,7 +43,7 @@ import { formatMagneticSymbol } from "@/core/magnetic/bnsOg";
 import { identifyCandidate } from "@/core/magnetic/magneticCell";
 import { magneticOperationSignature } from "@/core/magnetic/operationSignature";
 import { latticeCandidateLabel, latticeRepresentatives, magneticSubgroupLattice } from "@/core/magnetic/subgroupLattice";
-import { crystalComponentsToCartesian } from "@/core/magnetic/moment";
+import { momentCartesian } from "@/core/magnetic/moment";
 import { kLabel } from "@/core/magnetic/kSearch";
 import type { ReportBond, ReportBoxcar, ReportCorrelationLength, ReportTwoPhaseXi, ReportGroup, ReportIndex, ReportInput, ReportLimitation, ReportMagnetic, ReportModes, ReportPhase, ReportRow, ReportStat } from "@/core/export/report";
 import { pdfCaveats, pdfResultParagraph, powderCaveats, powderResultParagraph, singleCrystalCaveats, singleCrystalResultParagraph, type ReportAssessment } from "@/core/export/reportResult";
@@ -217,11 +217,11 @@ export function groupOfOperations(structure: StructureModel, model: MagneticMode
 }
 
 /** |m| range over the carried sublattices, e.g. "2.57 µB" or "1.8–2.6 µB". */
-function momentRange(structure: StructureModel, magnetic: MagneticModel): string | null {
+export function momentRange(structure: StructureModel, magnetic: MagneticModel): string | null {
   const mags = magnetic.moments
     .filter((m) => m.components.some((c) => c !== 0))
     .map((m) => {
-      const c = crystalComponentsToCartesian(structure.cell, m.components);
+      const c = momentCartesian(structure.cell, m);
       return Math.hypot(c[0]!, c[1]!, c[2]!);
     });
   if (mags.length === 0) return null;

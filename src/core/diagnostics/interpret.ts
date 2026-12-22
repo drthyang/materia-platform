@@ -17,6 +17,7 @@
 import type { StructureModel } from "@/core/crystal/types";
 import type { RefinementParameter } from "@/core/refinement/types";
 import type { MagneticModel } from "@/core/magnetic/types";
+import { momentCartesian } from "@/core/magnetic/moment";
 import { extractSizeStrain } from "@/core/diffraction/microstructure";
 import { bondLengths } from "@/core/crystal/geometry";
 
@@ -137,11 +138,13 @@ export function interpretStructure(input: InterpretationInput): StructureInterpr
 
   // --- magnetism: ordered moments ----------------------------------------
   if (magnetic && magnetic.moments.length > 0) {
-    const mags = magnetic.moments.map((m) => norm(m.components));
+    // In Cartesian µB, whichever frame the model gives (a crystal-axis vector's own norm is not |m| on oblique axes).
+    const carts = magnetic.moments.map((m) => momentCartesian(structure.cell, m));
+    const mags = carts.map((c) => norm(c));
     const maxMag = Math.max(...mags);
     // Net vs cancelling: sum the vectors. A near-zero resultant with non-zero
     // moments is antiferromagnetic-like; a large resultant is ferro/ferri-like.
-    const net = magnetic.moments.reduce<[number, number, number]>((acc, m) => [acc[0] + m.components[0], acc[1] + m.components[1], acc[2] + m.components[2]], [0, 0, 0]);
+    const net = carts.reduce<[number, number, number]>((acc, c) => [acc[0] + c[0], acc[1] + c[1], acc[2] + c[2]], [0, 0, 0]);
     const netMag = norm(net);
     const totalMag = mags.reduce((s, x) => s + x, 0);
     const order = totalMag > 1e-6 && netMag / totalMag < 0.1 ? "antiferromagnetic-like (moments largely cancel)" : netMag > 1e-6 ? "net-moment (ferro/ferrimagnetic-like)" : "no net moment";

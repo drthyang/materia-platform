@@ -235,7 +235,7 @@ function magneticSummary(v: unknown): Record<string, unknown> | null {
   return {
     propagation: v.propagation,
     moments: v.moments.map((m) =>
-      isPlainObject(m) && Array.isArray(m.components) ? `${String(m.siteLabel)}: [${m.components.map((c) => sig(c)).join(", ")}]` : null,
+      isPlainObject(m) && Array.isArray(m.components) ? `${String(m.siteLabel)}: [${m.components.map((c) => sig(c)).join(", ")}]${m.frame === "cartesian" ? " (Cartesian)" : ""}` : null,
     ),
     ...(Array.isArray(v.operations) ? { operations: v.operations.length } : {}),
   };

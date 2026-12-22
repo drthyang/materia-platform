@@ -444,6 +444,18 @@ release fixes bugs.
 
 ### Fixed
 
+- **A moment given in Cartesian components is shown, reported and fitted as the
+  same vector as along the crystal axes.** On a hexagonal or monoclinic cell, a model
+  whose moments are in Cartesian components (a project written by hand or by an MCP
+  client; the app builds none) had its numbers read as along a, b, c: in the 3D views
+  of the powder and magnetic pages, the report's moment table and |m| (2.08 µB for
+  2.33 in an invented monoclinic crystal), the |m| range, the canonical sign, the
+  Agent's moment list and the mCIF's rounding; the magnetic group's mode rows were
+  written into it under the Cartesian label, so its intensities were wrong too.
+  `interpret_structure` took the norm of the numbers for |m| on any oblique cell,
+  along the axes too: the bundled Mn₃Ga example read 3.96 µB, which is now 2.83, as
+  the report and GSAS-II give it. A model along the axes is otherwise unchanged,
+  byte for byte.
 - **A batch of satellites alone, under a magnetic model, has its scale held against a
   nuclear batch's, with a warning, when that held scale alone ties the moment to the
   nuclear reflections.** The data cannot tell such a scale from the size of the moment:

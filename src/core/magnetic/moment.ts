@@ -82,6 +82,33 @@ export function momentCartesian(cell: UnitCell, moment: MagneticMoment): Vec3 {
 }
 
 /**
+ * A moment along the crystal axes (â, b̂, ĉ), its cosine part and its sine part,
+ * whichever frame the model gives it in: the one conversion every reader of a
+ * moment's numbers goes through (the views, the report's table, the CIF). A
+ * crystal-axis moment's own numbers, unchanged.
+ */
+export function momentAlongAxes(cell: UnitCell, moment: Pick<MagneticMoment, "frame" | "components" | "sinComponents">): { readonly components: Vec3; readonly sinComponents?: Vec3 } {
+  // Converted, a component that is only the conversion's rounding (below 1e-12 of the moment's length) is 0, as it is along the axes.
+  const converted = (v: Vec3): Vec3 => {
+    const c = cartesianToCrystalComponents(cell, v);
+    const floor = 1e-12 * Math.hypot(v[0], v[1], v[2]);
+    return c.map((x) => (Math.abs(x) < floor ? 0 : x)) as unknown as Vec3;
+  };
+  const along = (v: Vec3): Vec3 => (moment.frame === "cartesian" ? converted(v) : v);
+  return { components: along(moment.components), ...(moment.sinComponents ? { sinComponents: along(moment.sinComponents) } : {}) };
+}
+
+/**
+ * The model with every moment along the crystal axes (momentAlongAxes): what
+ * the magnetic group's mode rows, which are along the axes, are fitted to and
+ * written into. The model itself when no moment is in Cartesian components.
+ */
+export function modelAlongAxes<M extends { readonly moments: readonly MagneticMoment[] }>(model: M, cell: UnitCell): M {
+  if (!model.moments.some((m) => m.frame === "cartesian")) return model;
+  return { ...model, moments: model.moments.map((m) => (m.frame === "cartesian" ? { ...m, frame: "crystallographic" as const, ...momentAlongAxes(cell, m) } : m)) };
+}
+
+/**
  * Perpendicular-moment projection: the component of M perpendicular to the
  * scattering direction q̂. Only M⊥ contributes to magnetic scattering.
  *   M⊥ = M − q̂ (M · q̂)        (= q̂ × (M × q̂))

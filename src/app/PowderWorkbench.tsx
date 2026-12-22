@@ -641,8 +641,8 @@ export function PowderWorkbench({
 
   // Refined moment entries (per site / split orbit) for the 3D structure view.
   const sessionMoments = useMemo(
-    () => (liveMagnetic ? momentEntriesFrom(liveMagnetic) : undefined),
-    [liveMagnetic],
+    () => (liveMagnetic ? momentEntriesFrom(liveMagnetic, session.structure.cell) : undefined),
+    [liveMagnetic, session.structure.cell],
   );
 
   function patchPowder(id: string, patch: Partial<RefinementParameter>): void {

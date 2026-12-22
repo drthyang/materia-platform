@@ -42,7 +42,7 @@ import type { ParameterBinding } from "@/core/refinement/types";
 import type { Vec3 } from "@/core/math/types";
 import { formatWithEsd } from "@/core/export/cif";
 import { spaceGroupSymbol } from "@/core/crystal/spaceGroups";
-import { crystalComponentsToCartesian } from "@/core/magnetic/moment";
+import { momentAlongAxes, momentCartesian } from "@/core/magnetic/moment";
 import { kLabel } from "@/core/magnetic/kSearch";
 import { magneticSupercell, momentAnchorPosition } from "@/core/crystal/cellExpansion";
 import { markNumbers } from "@/core/export/reportAudit";
@@ -819,14 +819,16 @@ export function momentRows(m: ReportMagnetic, structure: StructureModel): { key:
     const pos = site
       ? momentAnchorPosition(structure.spaceGroup.operations, m.magnetic.operations ?? structure.spaceGroup.operations, site.position, mm.orbitIndex, mm.position)
       : mm.position ?? [0, 0, 0];
-    const cart = crystalComponentsToCartesian(structure.cell, mm.components);
+    // Along the crystal axes for the table and in Cartesian µB for |m|, whichever frame the model gives.
+    const along = momentAlongAxes(structure.cell, mm).components;
+    const cart = momentCartesian(structure.cell, mm);
     const orbit = mm.orbitIndex && mm.orbitIndex > 1 ? mm.orbitIndex : 1;
     return {
       key: orbit > 1 ? `${mm.siteLabel}#${orbit}` : mm.siteLabel,
       site: mm.siteLabel,
       orbit,
       position: [pos[0]!, pos[1]!, pos[2]!] as const,
-      components: [mm.components[0]!, mm.components[1]!, mm.components[2]!] as const,
+      components: [along[0]!, along[1]!, along[2]!] as const,
       magnitude: Math.hypot(cart[0]!, cart[1]!, cart[2]!),
     };
   });

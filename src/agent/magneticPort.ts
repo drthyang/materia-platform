@@ -13,7 +13,7 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { RefinementParameter } from "@/core/refinement/types";
 import { latticeCandidateLabel, type LatticeCandidate } from "@/core/magnetic/subgroupLattice";
-import { momentCartesian } from "@/core/magnetic/moment";
+import { momentAlongAxes, momentCartesian } from "@/core/magnetic/moment";
 
 /** A residual peak the k-search may use (the panel's peak table row). */
 export interface MagneticPeakView {
@@ -70,7 +70,7 @@ export interface MomentView {
   readonly orbit?: number;
   /** |M| in µB (Cartesian). */
   readonly muB: number;
-  /** Components along the crystal axes (µB per axis-length unit, as stored). */
+  /** Components along the crystal axes (µB), whichever frame the model gives (momentAlongAxes). */
   readonly components: readonly number[];
 }
 
@@ -192,7 +192,7 @@ export function momentViews(structure: StructureModel, magnetic: MagneticModel):
     site: m.siteLabel,
     ...(m.orbitIndex !== undefined && m.orbitIndex > 1 ? { orbit: m.orbitIndex } : {}),
     muB: Math.hypot(...momentCartesian(structure.cell, m)),
-    components: [...m.components],
+    components: [...momentAlongAxes(structure.cell, m).components],
   }));
 }
 

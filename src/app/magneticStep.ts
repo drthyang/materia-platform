@@ -22,7 +22,7 @@ import { buildMagneticModel, momentFitRows, type MagneticModelBuild } from "@/co
 import { propagationKParameters } from "@/core/magnetic/refinableK";
 import { fitMomentsWithRestarts, RANK_RESTARTS, type MomentFit } from "@/core/magnetic/momentRestarts";
 import { ALTERNATION_MAX_ROUNDS, ALTERNATION_SHIFT_TOLERANCE, reportedFitLabel, zeroStartSentences, type UndeterminedFamily, type ZeroStartTest } from "@/core/magnetic/momentsFit";
-import { momentCartesian } from "@/core/magnetic/moment";
+import { modelAlongAxes, momentCartesian } from "@/core/magnetic/moment";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { resolveTies } from "@/core/refinement/constraints";
 import { RANK_TIE_WR } from "@/core/diagnostics/thresholds";
@@ -1097,7 +1097,8 @@ export class MagneticStep {
     }
     next = { ...next, chosen: idx, open: new Set([...next.open, reps[idx]!.index]) };
     const build = this.view(next).build;
-    this.commitModel(next, build ? fitAmplitudesToMoments(build, model).values : undefined);
+    // The mode rows are along the crystal axes: fitted to the model's moments along them, whichever frame it gives.
+    this.commitModel(next, build ? fitAmplitudesToMoments(build, modelAlongAxes(model, at.structure.cell)).values : undefined);
   }
 
   /** Stop a ranking after the group being fitted; the groups done stay. */
