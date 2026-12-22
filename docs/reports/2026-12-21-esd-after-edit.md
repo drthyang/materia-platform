@@ -80,3 +80,19 @@ page's values.
 2. **"Converged" after an edit.** The page's report says "edited" already (its outcome
    sentence); the Agent's report checks and `get_state` `lastRefinement` still give the
    last fit's status. Recommended: add "edited since" there too.
+
+## Review round 1
+
+| Item | Before (reproduced) | Now | Test |
+| --- | --- | --- | --- |
+| 1. Twin row of the report | With two laws, a fraction edited left "first domain 0.80(2)"-like esds; the inversion-only case printed none in my setup (not reproduced as reported) | No Flack x or first-domain esd when a fraction was edited; a NaN esd is not known | `esdAfterEditRound1.test.ts` |
+| 2. Cell volume | A NaN su was skipped, V kept the others' part | No su on V when any cell parameter behind it has none | same |
+| 3. Phase fractions | Only edited scales counted | Any edited scale, cell parameter or occupancy: no fraction esd | same |
+| 4. Edited x | y and z lost their esds too (0·NaN) | Only the components an edited row reaches; NaN, not 0, so a table can tell edited from held | same; `esdAfterEdit.test.ts` updated |
+| 5. MCP `export_bundle`, powder bundle | Edited rows stripped, so a coordinate of two rows kept the other's esd | Edited rows carry NaN, as the CIF has them: one reading | not reproduced by a test (a coordinate of one row writes alike before and after) |
+| 6. Selective reset | Cleared the whole fit | An edit of those rows: the fit stays, they and their followers lose their esds; a full reset clears it | same; `pdfJointXi.test.ts` test 2 rewritten |
+| 7. Magnetic step | A typed moment kept its Refine-moments esd | It, and the rows tied to it, lose it until the next fit; wR stays | `magneticStep.test.ts` |
+| 8. Powder microstrain readout | Read the raw esds | `fittedEsds`, as the report | not tested (a panel readout) |
+| 9. Atom table note | From any NaN row (the scale alone said "changed") | From the values the table shows | `esdAfterEditRound1.test.ts` |
+
+Of the new tests, 8 fail at `33cf09c9`.

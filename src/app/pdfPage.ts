@@ -652,10 +652,11 @@ export function withSiteTotal(m: PdfPageModel, key: string, total: number): PdfP
   return withSpecChange(m, { siteTotals: total === 1 ? rest : { ...rest, [key]: total } });
 }
 
-/** Values back to their starting values (these ids, or every one), every row and free choice kept; the last fit cleared. */
+/** Values back to their starting values (these ids, or every one), every row and free choice kept; the last fit cleared when every row is reset (a reset of some rows is an edit of those). */
 export function withReset(m: PdfPageModel, ids?: readonly string[]): PdfPageModel {
   const only = ids ? new Set(ids) : null;
-  return { ...m, params: withoutMovedEsds(m.params, withCurrentTies(m.params.map((p) => (only && !only.has(p.id) ? p : { ...p, value: p.initialValue })))), result: null };
+  // A reset of some rows is an edit of those rows: the fit stays, and they and their followers have no esd of it (editedSinceFit).
+  return { ...m, params: withoutMovedEsds(m.params, withCurrentTies(m.params.map((p) => (only && !only.has(p.id) ? p : { ...p, value: p.initialValue })))), ...(only ? {} : { result: null }) };
 }
 
 /** The fit window; null restores the page's default. */

@@ -528,14 +528,15 @@ export function withParameter(m: SingleCrystalPageModel, id: string, patch: Part
   return { ...m, params: withCurrentTies(m.params.map((p) => (p.id === id ? patchedRow(p, patch) : p))) };
 }
 
-/** Values back to their starting values (these ids, or every one), without their esds, every row kept; a tied row goes where its tie does; the last fit cleared. Tied rows alone: nothing to reset, and the page is as it was. */
+/** Values back to their starting values (these ids, or every one), without their esds, every row kept; a tied row goes where its tie does; the last fit cleared when every row is reset (a reset of some rows is an edit of those). Tied rows alone: nothing to reset, and the page is as it was. */
 export function withReset(m: SingleCrystalPageModel, ids?: readonly string[]): SingleCrystalPageModel {
   const only = ids ? new Set(ids) : null;
   if (only && !m.params.some((p) => only.has(p.id) && !p.expression)) return m;
   return {
     ...m,
     params: withCurrentTies(m.params.map((p) => (only && !only.has(p.id) ? p : { ...withoutEsd(p), value: p.initialValue }))),
-    result: null,
+    // A reset of some rows is an edit of those rows: the fit stays, and they and their followers have no esd of it (editedSinceFit).
+    ...(only ? {} : { result: null }),
   };
 }
 

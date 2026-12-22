@@ -289,18 +289,19 @@ export function esdParts(params: readonly RefinementParameter[], esd: Readonly<R
   };
 }
 
-/** The esds of a vector that rows move along their axes: Σ over the refined rows of (Σ axis·esd)², under the root; 0 where nothing moves it, and where a row edited since the fit moves it (a NaN part). */
+/** The esds of a vector that rows move along their axes: Σ over the refined rows of (Σ axis·esd)², under the root; 0 where nothing moves it, NaN where a row edited since the fit moves it (a NaN part): none. */
 export function vectorEsd(size: number, moves: readonly { readonly axis: readonly number[]; readonly parts: readonly { readonly from: string; readonly esd: number }[] }[]): number[] {
   const byRow = new Map<string, number[]>();
   for (const { axis, parts } of moves) {
     for (const p of parts) {
       const sum = byRow.get(p.from) ?? byRow.set(p.from, new Array<number>(size).fill(0)).get(p.from)!;
-      for (let i = 0; i < size; i++) sum[i]! += axis[i]! * p.esd;
+      // A component this axis does not reach is not this row's (0·NaN would poison it).
+      for (let i = 0; i < size; i++) if (axis[i] !== 0) sum[i]! += axis[i]! * p.esd;
     }
   }
   const variance = new Array<number>(size).fill(0);
   for (const sum of byRow.values()) for (let i = 0; i < size; i++) variance[i]! += sum[i]! ** 2;
-  return variance.map((v) => (Number.isNaN(v) ? 0 : Math.sqrt(v)));
+  return variance.map(Math.sqrt);
 }
 
 /**

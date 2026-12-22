@@ -156,7 +156,7 @@ export interface AtomTable {
   readonly symmetryFixed: boolean;
   /** Some free value was held (printed without an esd). */
   readonly held: boolean;
-  /** Some values were changed since the last fit (an esd of NaN, esdsForDerived): they have none. */
+  /** Some values the table shows were changed since the last fit (an esd of NaN, esdsForDerived): they have none. */
   readonly edited: boolean;
 }
 
@@ -181,6 +181,8 @@ export function atomTable(phase: TablePhase, technique: TableTechnique): AtomTab
   const ops = st.spaceGroup.operations;
   let symmetryFixed = false;
   let held = false;
+  // A value a row edited since the fit reaches (an esd of NaN, esdsForDerived): it has none, and it was not held.
+  let edited = false;
   const rows = st.sites.map((s): AtomRow => {
     const pe = esd.pos.get(s.label);
     const basis = ops.length > 0 ? allowedPositionShifts(ops, s.position).basis : [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
@@ -188,6 +190,10 @@ export function atomTable(phase: TablePhase, technique: TableTechnique): AtomTab
       const v = s.position[i];
       const e = pe?.[i];
       if (e !== undefined && e > 0) return formatWithEsd(v, e, 5);
+      if (e !== undefined && Number.isNaN(e)) {
+        edited = true;
+        return v.toFixed(4);
+      }
       if (basis.every((b) => Math.abs(b[i]!) < 1e-9)) {
         symmetryFixed = true;
         return asFraction(v) ?? trimZeros(v.toFixed(5));
@@ -197,8 +203,11 @@ export function atomTable(phase: TablePhase, technique: TableTechnique): AtomTab
     };
     const occE = esd.occ.get(s.label);
     if (occE === undefined) held = true;
+    else if (Number.isNaN(occE)) edited = true;
     const adpText = adp.value(s);
-    if (!adpText.includes("(")) held = true;
+    const adpEdited = s.adp.kind === "isotropic" ? Number.isNaN(esd.bIso.get(s.label) ?? 0) : (esd.uAniso.get(s.label) ?? []).some((e) => Number.isNaN(e));
+    if (adpEdited) edited = true;
+    else if (!adpText.includes("(")) held = true;
     return {
       label: s.label,
       type: ionLabel(s.element, s.oxidationState),
@@ -225,7 +234,7 @@ export function atomTable(phase: TablePhase, technique: TableTechnique): AtomTab
     aniso: st.sites.some((s) => s.adp.kind === "anisotropic"),
     symmetryFixed,
     held,
-    edited: phase.params.some((p) => p.esd !== undefined && Number.isNaN(p.esd)),
+    edited,
   };
 }
 

@@ -59,7 +59,8 @@ describe("the rule, on rows alone", () => {
     const moves = (esd: Record<string, number>) => vectorEsd(1, [{ axis: [1], parts: esdParts(rows, esd)("a") }, { axis: [1], parts: esdParts(rows, esd)("f") }])[0]!;
     expect(moves(esdsForDerived(rows, fit))).toBeCloseTo(Math.hypot(0.1, 0.3), 12);
     const edited = rows.map((p) => (p.id === "a" ? { ...p, value: 2.5 } : p));
-    expect(moves(esdsForDerived(edited, fit))).toBe(0);
+    // NaN: none (0 would read as held, not refined).
+    expect(moves(esdsForDerived(edited, fit))).toBeNaN();
   });
 });
 
@@ -146,7 +147,8 @@ describe("the single-crystal page", () => {
     expect(text(reportInputOf(moved))).not.toEqual(text(before));
     const table = ((await state(moved, "structure_table")) as { phases?: { sites?: { label: string; x?: string; y?: string; z?: string }[] }[] }).phases?.[0]?.sites ?? [];
     const o1 = table.find((s) => s.label === "O1");
-    expect([o1?.x, o1?.y, o1?.z].some((c) => /\(/.test(c ?? ""))).toBe(false);
+    // The row moved x: x has no esd; y and z, which it does not reach, keep theirs (#281 round 1).
+    expect([o1?.x, o1?.y, o1?.z].map((c) => /\(/.test(c ?? ""))).toEqual([false, true, true]);
   }, T);
 
   it("Back: the step before the edit has its esds, the edited one none; a project saved edited is recognised", async () => {

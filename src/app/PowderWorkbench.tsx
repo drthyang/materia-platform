@@ -32,7 +32,7 @@ import type { PowderProfile } from "@/core/workflow/powder";
 import { magneticComponentCurve } from "@/core/workflow/magneticPowder";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { pageInstrument } from "@/core/workflow/backgroundDefaults";
-import { resolveTies, type EqualTieUpdate, editedSinceFit, fittedEsds, withoutEsd, esdsForDerived, shownEsds } from "@/core/refinement/constraints";
+import { resolveTies, type EqualTieUpdate, editedSinceFit, fittedEsds, esdsForDerived, shownEsds } from "@/core/refinement/constraints";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { extractSizeStrain } from "@/core/diffraction/microstructure";
 import { PEAK_CORRECTION_IDS, type CorrectionsUpdate, type SiteTies, type MustrainModel, type SampleCorrections, type PeakCorrectionId } from "@/app/powderSpec";
@@ -780,7 +780,9 @@ export function PowderWorkbench({
   /** Reset every powder parameter to its initial value and clear the result. */
   function resetPowderParams(ids?: readonly string[]): void {
     const only = ids ? new Set(ids) : null;
-    change((s) => withReset(s, ids));
+    // A reset of some rows is an edit of those rows: the fit stays, and they and their followers have no esd of it (editedSinceFit).
+    if (only) editRows((s) => withReset(s, ids));
+    else change((s) => withReset(s, ids));
     setMessage(only ? `Reset ${[...only].join(", ")} to the starting value${only.size === 1 ? "" : "s"}.` : "Parameters reset to initial values.");
     stepHistory?.requestStep("edit", only ? `Reset ${[...only].join(", ")}` : "Reset to starting values");
   }
@@ -1219,12 +1221,10 @@ export function PowderWorkbench({
   function writeBundle(target: "fullprof" | "gsas2"): void {
     // A reopened project's saved instrument values that its file does not give today are not written out as a
     // calibration: refinementBundle refuses them itself (core/diffraction/instrumentAgainstFile.ts), for every caller.
-    // A row edited since the fit is written without an esd, its own or the fit's.
+    // A row edited since the fit carries NaN, as the page's CIF has it: it, and what it moves, are written without an esd.
     const edited = editedSinceFit(powderParams, powderResult);
-    const withEsd = powderParams.map((p) => {
-      const e = fittedEsds(powderParams, powderResult)[p.id];
-      return e !== undefined ? { ...p, esd: e } : edited.has(p.id) ? withoutEsd(p) : { ...p };
-    });
+    const esds = fittedEsds(powderParams, powderResult);
+    const withEsd = powderParams.map((p) => (edited.has(p.id) ? { ...p, esd: Number.NaN } : esds[p.id] !== undefined ? { ...p, esd: esds[p.id]! } : { ...p }));
     const s = powderResult?.agreement.goodnessOfFit;
     const refinement: CifRefinementMeta | undefined = powderResult && wRpct !== ""
       ? { rwp: Number(wRpct), ...(s !== undefined ? { gof: s } : {}), nParam: withEsd.filter((p) => !p.fixed && !p.expression).length }
@@ -1441,7 +1441,8 @@ export function PowderWorkbench({
       const pm = powderParams.find((p) => p.kind === "mustrainIso");
       if (!pm) return null;
       const muSample = Math.sqrt(Math.max(pm.value * pm.value - pm.initialValue * pm.initialValue, 0));
-      const esdMu = powderResult?.esd?.[pm.id];
+      // A row edited since the fit has no esd here either (fittedEsds), as in the report.
+      const esdMu = fittedEsds(powderParams, powderResult)[pm.id];
       const esdSample = esdMu !== undefined && muSample > 1e-9 ? esdMu * (pm.value / muSample) : undefined;
       return {
         sizeNm: { value: NaN }, sizeAngstrom: { value: NaN },
@@ -1456,8 +1457,9 @@ export function PowderWorkbench({
     const py = powderParams.find((p) => p.kind === "profileY");
     if (!px && !py) return null;
     const wavelength = pattern.radiation.wavelength;
-    const xEsd = powderResult?.esd?.[px?.id ?? ""];
-    const yEsd = powderResult?.esd?.[py?.id ?? ""];
+    const fitted = fittedEsds(powderParams, powderResult);
+    const xEsd = fitted[px?.id ?? ""];
+    const yEsd = fitted[py?.id ?? ""];
     return extractSizeStrain({
       x: px?.value ?? 0,
       y: py?.value ?? 0,

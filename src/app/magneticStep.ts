@@ -1034,7 +1034,16 @@ export class MagneticStep {
   }
 
   setAmp(id: string, value: number): void {
-    this.commit({ ...this.s, amps: { ...this.s.amps, [id]: value } });
+    // A moment typed by hand has no esd of the last moments fit, nor have the rows tied to it: until the next fit.
+    const rounds = this.s.fitWR?.rounds;
+    const moved = value !== this.s.amps[id];
+    if (!rounds || !moved) {
+      this.commit({ ...this.s, amps: { ...this.s.amps, [id]: value } });
+      return;
+    }
+    const followers = new Set((this.view().build?.params ?? []).filter((p) => p.expression && new RegExp(`\\b${id}\\b`).test(p.expression)).map((p) => p.id));
+    const esd = Object.fromEntries(Object.entries(rounds.esd).filter(([k]) => k !== id && !followers.has(k)));
+    this.commit({ ...this.s, amps: { ...this.s.amps, [id]: value }, fitWR: { ...this.s.fitWR!, rounds: { ...rounds, esd } } });
   }
 
   setTies(ties: Partial<Omit<StepTies, "flippedUnits">>): void {
