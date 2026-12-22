@@ -54,7 +54,8 @@ export function parameterSummary(
   const patterns = select?.map((f) => ({ f, test: idMatcher(params, f) }));
   const unmatched = patterns?.filter(({ test }) => !params.some((p) => test(p.id))).map(({ f }) => f) ?? [];
   const rows = (patterns ? params.filter((p) => patterns.some(({ test }) => test(p.id))) : params.filter(isFree))
-    .map((p) => parameterRow(p, esd?.[p.id] ?? (p.expression ? undefined : p.esd)));
+    // With a fit's esds, a row the fit gives none (one edited since) has none; a row's own is for a page without a fit.
+    .map((p) => parameterRow(p, esd ? esd[p.id] : p.expression ? undefined : p.esd));
   return { parameterGroups: [...groups.values()], parameterRows: rows, ...(unmatched.length ? { unmatched } : {}) };
 }
 

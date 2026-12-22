@@ -34,7 +34,7 @@ import { dispersionLine } from "@/core/scattering/dispersion";
 import { EXTINCTION_MODEL_LABELS } from "@/core/diffraction/singleCrystalFactors";
 import { FULLPROF_UNCHECKED, fileProfileNote } from "@/app/tofWidthNote";
 import { isMomentParameterKind, type ParameterBinding, type ParameterKind, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
-import { esdsWithTies, parseTie, resolveTies } from "@/core/refinement/constraints";
+import { esdsForDerived, parseTie, resolveTies, fittedEsds } from "@/core/refinement/constraints";
 import { siteSumConstraints, siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
 import { asymmetryDomainNote } from "@/core/workflow/asymmetryDomain";
 import type { PowderProfile } from "@/core/workflow/powder";
@@ -94,11 +94,12 @@ export function withEsds(params: readonly RefinementParameter[], result: Refinem
   }
   // A row tied linearly to a free one ("= f·leader + c") carries |f| times the leader's esd, one
   // tied to a sum of free ones (a shared site's last occupancy) the sum's, from the covariance.
-  const esds = esdsWithTies(params, result);
+  // A row edited since the fit gets NaN: no esd, and none for what the CIF and the report compute from it.
+  const esds = esdsForDerived(params, result);
   return params.map((p) => {
     const e = esds[p.id];
     const value = p.expression && resolved ? resolved[p.id] ?? p.value : p.value;
-    return { ...p, value, ...(e !== undefined && Number.isFinite(e) ? { esd: e } : {}) };
+    return { ...p, value, ...(e !== undefined && (Number.isFinite(e) || Number.isNaN(e)) ? { esd: e } : {}) };
   });
 }
 
@@ -163,10 +164,11 @@ function microstructureRows(params: readonly RefinementParameter[], result: Refi
   const px = params.find((p) => p.kind === "profileX");
   const py = params.find((p) => p.kind === "profileY");
   if (!px || !py || (px.fixed && py.fixed)) return [];
+  const esd = fittedEsds(params, result);
   const ss = extractSizeStrain({
     x: px.value, y: py.value, wavelength,
-    ...(result.esd[px.id] !== undefined ? { xEsd: result.esd[px.id]! } : {}),
-    ...(result.esd[py.id] !== undefined ? { yEsd: result.esd[py.id]! } : {}),
+    ...(esd[px.id] !== undefined ? { xEsd: esd[px.id]! } : {}),
+    ...(esd[py.id] !== undefined ? { yEsd: esd[py.id]! } : {}),
     instrument: { x: px.initialValue, y: py.initialValue },
   });
   const ref = `the instrument's X = ${px.initialValue}, Y = ${py.initialValue} subtracted`;
@@ -626,7 +628,7 @@ function zeroAdpLimitations(session: Session, params: readonly RefinementParamet
 function moleculeBonds(refined: StructureModel, base: StructureModel | undefined, params: readonly RefinementParameter[], bindings: readonly ParameterBinding[], result: RefinementResult | null): ReportBond[] {
   const bonds = covalentBonds(refined);
   const keys = bondKeys(bonds);
-  const esds = base && result ? bondEsds(base, bindings, params, result.esd, covalentBonds) : null;
+  const esds = base && result ? bondEsds(base, bindings, params, esdsForDerived(params, result), covalentBonds) : null;
   const pair = (a: string, b: string): string => [a, b].sort().join("–");
   const riding = new Set((refined.riding ?? []).filter((r) => r.geometry !== "free").map((r) => pair(r.site, r.parent)));
   return bonds.map((b, i) => ({
@@ -640,13 +642,16 @@ function moleculeBonds(refined: StructureModel, base: StructureModel | undefined
 /** The twin laws and their fractions with esds: an inversion twin's is the Flack x. */
 function twinRow(laws: readonly TwinLaw[], params: readonly RefinementParameter[], bindings: readonly ParameterBinding[], combined?: Readonly<Record<string, number>>): string {
   const fractionOf = (i: number): RefinementParameter | undefined => params.find((q) => q.kind === "twinFraction" && bindings.some((b) => b.parameterId === q.id && b.targetKey === String(i + 1)));
-  const text = (p: RefinementParameter | undefined): string => (p ? (p.esd !== undefined && !p.fixed ? withEsd(p.value, p.esd, 4) : p.value.toFixed(3)) : "?");
+  // A fraction edited since the fit carries NaN (withEsds): it has no esd, and nothing from it has one.
+  const known = (p: RefinementParameter | undefined): boolean => !!p && !p.fixed && p.esd !== undefined && Number.isFinite(p.esd) && p.esd > 0;
+  const text = (p: RefinementParameter | undefined): string => (p ? (known(p) ? withEsd(p.value, p.esd!, 4) : p.value.toFixed(3)) : "?");
   if (laws.length === 1 && isInversion(laws[0]!)) return `inversion twin: Flack x = ${text(fractionOf(0))}`;
   const all = laws.map((_, i) => fractionOf(i));
   const firstX = 1 - all.reduce((t, p) => t + (p?.value ?? 0), 0);
   // The first domain's fraction is what the laws leave: one law's esd is its own; with several, from the covariance.
-  const lone = laws.length === 1 && all[0] && !all[0].fixed ? all[0].esd : undefined;
-  const firstEsd = laws.length > 1 ? combined?.twin_first : lone;
+  const edited = all.some((p) => p?.esd !== undefined && Number.isNaN(p.esd));
+  const lone = laws.length === 1 && known(all[0]) ? all[0]!.esd : undefined;
+  const firstEsd = edited ? undefined : laws.length > 1 ? combined?.twin_first : lone;
   const first = firstEsd !== undefined ? withEsd(firstX, firstEsd, 4) : firstX.toFixed(3);
   const rows = [
     `the first domain (the model as given): fraction ${first}`,
@@ -656,7 +661,7 @@ function twinRow(laws: readonly TwinLaw[], params: readonly RefinementParameter[
   const inverted = laws.map((law, i) => ({ law, p: fractionOf(i) })).filter(({ law }) => improper(law.matrix));
   if (laws.length > 1 && inverted.length > 0 && inverted.every(({ p }) => p)) {
     const x = inverted.reduce((t, { p }) => t + p!.value, 0);
-    const esds = inverted.map(({ p }) => (p!.esd !== undefined && !p!.fixed ? p!.esd : undefined));
+    const esds = inverted.map(({ p }) => (known(p) ? p!.esd : undefined));
     const covariant = esds.every((e) => e !== undefined) ? combined?.flack : undefined;
     const esd = covariant ?? (esds.every((e) => e !== undefined) ? Math.sqrt(esds.reduce((t, e) => t + e! ** 2, 0)) : undefined);
     rows.push(`Flack x (the inverted domains together) = ${esd !== undefined ? withEsd(x, esd, 4) : x.toFixed(3)}${esd !== undefined ? (covariant !== undefined ? ", its esd from the covariance" : ", its esd from the fractions' in quadrature") : ""}`);

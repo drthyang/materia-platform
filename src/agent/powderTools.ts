@@ -38,7 +38,7 @@ import { identifyPeaks, identifyReading, knownPhaseNames, knownPhaseStructure } 
 import { withAntisite } from "@/core/crystal/antisite";
 import { structureTable } from "@/agent/structureTable";
 import { powderReflectionObsCalc } from "@/core/workflow/obsCalc";
-import { checkEqualTies, esdsWithTies, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { checkEqualTies, esdsForDerived, type EqualTieUpdate, fittedEsds, shownEsds } from "@/core/refinement/constraints";
 import { zeroAdpFixText, zeroAdpOptionIndex } from "@/core/diagnostics/zeroAdp";
 import type { CardOptionGroup } from "@/agent/cardOptions";
 import { bondsOf, cellOf, historyView, labelOf, matchIds, occupancyConstraintsView, parameterSummary, pct, sig, siteSumNotes, type LiveToolHost } from "@/agent/liveCommon";
@@ -269,7 +269,7 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
       return { ...fitDiagnosisOf(s), ...asymmetryDomainView(s) };
     case "structure_table":
       if (input.against !== undefined) throw new Error("`against` is on the single-crystal page only, for now");
-      return { phases: s.refinedPhases.map((ph, i) => structureTable(ph, i, s.parameters, s.bindings, esdsWithTies(s.parameters, s.result))), ...(s.result ? {} : { note: "No refinement on screen: the values carry no esds." }) };
+      return { phases: s.refinedPhases.map((ph, i) => structureTable(ph, i, s.parameters, s.bindings, esdsForDerived(s.parameters, s.result))), ...(s.result ? {} : { note: "No refinement on screen: the values carry no esds." }) };
     case "bond_geometry":
       return bondsOf(s.refinedPhases, input, bond_geometry);
     case "interpret_structure": {
@@ -277,7 +277,7 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
       return interpret_structure({
         structure: s.refinedPhases[0] ?? s.structure,
         parameters: [...s.parameters],
-        ...(s.result ? { esd: { ...s.result.esd } } : {}),
+        ...(s.result ? { esd: fittedEsds(s.parameters, s.result) } : {}),
         ...(wavelength !== undefined ? { wavelength } : {}),
         magnetic: s.magnetic,
       });
@@ -649,7 +649,7 @@ function stateView(s: PowderLiveState, history: ProjectHistory | null, select: r
       : null,
     ...zeroAdpView(s),
     ...occupancyConstraintsView(s.parameters),
-    ...parameterSummary(s.parameters, s.result ? esdsWithTies(s.parameters, s.result) : undefined, select),
+    ...parameterSummary(s.parameters, s.result ? shownEsds(s.parameters, s.result) : undefined, select),
     history: historyView(history),
   };
 }

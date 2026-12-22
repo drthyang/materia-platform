@@ -517,12 +517,14 @@ describe("second review (Claude, 5f996ba2)", () => {
     expect(jointXiOf(withParameter(freed, free.id, { min: (free.min ?? 0) - 1 })).current).toBe(false);
   });
 
-  it("2: the joint result is from an earlier fit whenever the last fit is cleared (a Reset of rows already at their start)", async () => {
+  it("2: the joint result is from an earlier fit whenever the last fit is cleared (a Reset of every row)", async () => {
     const { page } = withMatchingStructure();
     const m = withJointXi(withCorrelationLength(page), await pdfJointXi(fakeClient().client, page));
     expect(jointXiOf(m).current).toBe(true);
-    const reset = withReset(m, m.params.filter((p) => Object.is(p.value, p.initialValue)).map((p) => p.id));
-    expect(reset.params.map((p) => p.value)).toEqual(m.params.map((p) => p.value));
+    // A Reset of some rows is an edit of those rows (#281): rows already at their start change nothing, and the fit stays.
+    const some = withReset(m, m.params.filter((p) => Object.is(p.value, p.initialValue)).map((p) => p.id));
+    expect([some.result, jointXiOf(some).current]).toEqual([m.result, true]);
+    const reset = withReset(m);
     expect(reset.result).toBeNull();
     // One state: the two-step reading is blocked, so the joint row is not current and the report leaves it out.
     expect(twoPhaseXiOf(reset).blocked).toMatch(/Refine the average model/);
