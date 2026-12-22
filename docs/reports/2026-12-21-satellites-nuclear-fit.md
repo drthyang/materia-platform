@@ -119,7 +119,7 @@ bfa4b29f into `fixtures/satellitesFit`):
 | 3 | A fit made now whose R_exp says one more observation, R and wR the same | Kept | Not shown; with none more, kept |
 | 3 | 60 reflections and one satellite fitted by `main` | Not shown | Not shown. **Not reproduced as reported**: in my project, R moves by more than 0.1 % when the satellite leaves, so R and wR already tell it; the reported case (0.00055) is covered by the observation check above |
 | 4 | Batch 1 of 12 satellites, batch 2 their equivalents and 60 nuclear; merged, fitted now, saved, reopened | Deleted, "Free batch 2 scale" for a row that does not exist | Kept |
-| 4 | Three batches merged by `main` with 8 satellites | "(212, now 446)"-like counts of the whole merges; the satellites not said | "(123, now …)", 123 being what `main` fitted; then "Of the reflections in its range, 8 are satellites …" |
+| 4 | Three batches merged by `main` with 8 satellites | The counts of the whole merges (the reviewer's "(212, now 446)" where that version fitted 217); the satellites not said | "(123, now …)", 123 being what `main` fitted; then "Of the reflections in its range, 8 are satellites …" |
 | 5 | P −1, 8 satellites in 4 Friedel pairs, merged | "fits 4 of them; … leave out the other 4" | "fits them, merged into 4." |
 | 6 | `LIMITATIONS.md` | "within 0.001" | "to 0.1 % of their value (a relative difference of 0.001: a stored R of 5.000 % is matched by 4.995–5.005 %)" |
 
