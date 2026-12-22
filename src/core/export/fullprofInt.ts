@@ -140,6 +140,19 @@ const isWhole = (r: Pick<SingleCrystalReflection, "h" | "k" | "l">): boolean => 
 export const hasSatellites = (reflections: readonly FullProfIntReflection[]): boolean => reflections.some((r) => r.kIndex !== undefined || !isWhole(r));
 
 /**
+ * Whether a dataset holds satellites: indices that are not whole, or a row numbered for a vector of its list that is not k = 0. A row
+ * numbered with no list kept (a project an earlier version saved) was read at H, a nuclear reflection, as a file's k = 0 rows are.
+ */
+export const datasetHasSatellites = (dataset: Pick<SingleCrystalDataset, "reflections" | "kVectors" | "propagation">): boolean =>
+  (dataset.reflections as readonly FullProfIntReflection[]).some((r) => {
+    if (!isWhole(r)) return true;
+    if (r.kIndex === undefined) return false;
+    if (dataset.propagation) return true;
+    const k = dataset.kVectors?.[r.kIndex - 1];
+    return k !== undefined && k.some((c) => c !== 0);
+  });
+
+/**
  * Reflections by their real indices as fundamental + propagation vector, each
  * component of k in (−½, ½]. k and −k are two vectors, and so is k = 0 when
  * whole indices are there too; they are numbered as they first come. Every row
@@ -221,6 +234,9 @@ export function batchesNotInInt(dataset: Pick<SingleCrystalDataset, "reflections
 
 const indicesOf = (r: Pick<SingleCrystalReflection, "h" | "k" | "l">): string => [r.h, r.k, r.l].map((x) => String(tidy(x))).join(" ");
 
+/** A row without its number in a k list. */
+const withoutNumber = ({ kIndex: _n, ...r }: FullProfIntReflection): FullProfIntReflection => r;
+
 /** The numbers of the file's k list the rows carry (`kIndex`), of a project an earlier version saved. */
 const numbersOf = (rows: readonly FullProfIntReflection[]): number[] => [...new Set(rows.flatMap((r) => (r.kIndex === undefined ? [] : [r.kIndex])))].sort((a, b) => a - b);
 
@@ -237,18 +253,20 @@ export function severalKText(rows: readonly FullProfIntReflection[]): string | n
  * list, as it was: each row as H + k of the first vector it is a satellite of.
  * Others are given as they are, and the writer splits their satellites.
  */
-export function intRowsOf(dataset: Pick<SingleCrystalDataset, "reflections" | "propagation" | "kVectors">): { readonly reflections: readonly FullProfIntReflection[]; readonly kVectors?: readonly Vec3[] } {
+export function intRowsOf(dataset: Pick<SingleCrystalDataset, "reflections" | "propagation" | "kVectors">, listFrom: "file" | "caller" = "file"): { readonly reflections: readonly FullProfIntReflection[]; readonly kVectors?: readonly Vec3[] } {
   const rows = dataset.reflections as readonly FullProfIntReflection[];
   const several = severalKText(rows);
   if (several) throw new Error(`FullProf .int writer: ${several}, then write it.`);
   if (dataset.propagation) return { reflections: rows.map((r) => ({ ...r, kIndex: 1 })), kVectors: [dataset.propagation] };
   const list = dataset.kVectors;
-  if (!list || list.length === 0) return { reflections: rows };
+  // A project an earlier version saved: its rows carry the number of one vector of a list it did not keep, and were read and fitted at
+  // H (whole indices), as nuclear reflections; a file's k = 0 rows are that. Written so, without the number, as that version wrote them.
+  if (!list || list.length === 0) return { reflections: rows.map((r) => (r.kIndex !== undefined && isWhole(r) ? withoutNumber(r) : r)) };
   return {
     kVectors: list,
     reflections: rows.map((r) => {
       const nv = list.findIndex((k) => isWhole({ h: r.h - k[0], k: r.k - k[1], l: r.l - k[2] }));
-      if (nv < 0) throw new Error(`FullProf .int writer: ${indicesOf(r)} is not H + k for any vector of the list its file gave, ${list.map(vectorText).join(", ")}`);
+      if (nv < 0) throw new Error(`FullProf .int writer: ${indicesOf(r)} is not H + k for any vector of the list ${listFrom === "file" ? "its file gave" : "given (kVectors)"}, ${list.map(vectorText).join(", ")}`);
       const k = list[nv]!;
       return { ...r, h: Math.round(r.h - k[0]) + 0, k: Math.round(r.k - k[1]) + 0, l: Math.round(r.l - k[2]) + 0, kIndex: nv + 1 };
     }),

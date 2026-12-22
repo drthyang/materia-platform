@@ -32,7 +32,7 @@ import { readInstprmFile } from "@/core/diffraction/gsasInstprm";
 import type { InstrumentBank, InstrumentFile } from "@/core/diffraction/instrumentFile";
 import { instrumentNotFromFile } from "@/core/diffraction/instrumentAgainstFile";
 import { finiteOrStop } from "@/core/export/finite";
-import { hasSatellites } from "@/core/export/fullprofInt";
+import { datasetHasSatellites } from "@/core/export/fullprofInt";
 import {
   powderDataXye, powderDataFullProf, singleCrystalHkl, singleCrystalInt, radiationWavelength, hklf4ScaleFactor,
 } from "@/core/export/data";
@@ -299,7 +299,7 @@ function refuseBeforeWriting(target: BundleTarget, dataset: DiffractionDataset, 
 
 /** A bundle's model is the nuclear structure, with no propagation vector: it cannot index satellites, and its `.hkl` has whole indices only. */
 function refuseSatellites(program: string, dataset: DiffractionDataset): void {
-  if (isSingleCrystal(dataset) && hasSatellites(dataset.reflections)) throw new Error(`${program} bundle: the data have satellite reflections (indices that are not whole), and the bundle's model has no propagation vector to index them by; the bundle is not written. A FullProf .int alone holds them, with their k vectors.`);
+  if (isSingleCrystal(dataset) && datasetHasSatellites(dataset)) throw new Error(`${program} bundle: the data have satellite reflections (indices that are not whole), and the bundle's model has no propagation vector to index them by; the bundle is not written. A FullProf .int alone holds them, with their k vectors.`);
 }
 
 /** Scale + preferred orientation of one phase (only when actually bound). */

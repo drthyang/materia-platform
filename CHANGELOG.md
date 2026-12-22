@@ -467,8 +467,10 @@ release fixes bugs.
   satellite. A magnetic file's satellites are written at their k by the MCP and
   bundle writers too, which wrote them as nuclear reflections. Over MCP a `.int`'s
   satellites come back at H + k, as on the page; `merge_magnetic_supercell`
-  refuses satellites of another k, which it put at the first k's nodes, and its
-  result can be written. A project saved with rows of several k read at one is
+  refuses satellites of another k, which it put at the first k's nodes, and rows at
+  whole indices beside satellites at their real indices (a row at k = 0 was put at a
+  satellite's node); its result can be written. A project saved from a file whose one
+  vector is k = 0 is written as before. A project saved with rows of several k read at one is
   named when it opens, and is not exported at the panel's k.
 - **An exported `.int` keeps every σ.** Columns of two decimals wrote σ 0.002 as 0.00,
   and 0.0455 as 0.05; F² of 100000 and more did not fit. The columns are sized so

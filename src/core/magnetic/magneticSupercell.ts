@@ -88,6 +88,11 @@ const whole = (x: number): boolean => Math.abs(x - Math.round(x)) < 1e-6;
 function fundamentalsOf(reflections: readonly SingleCrystalReflection[], k: Vec3): SingleCrystalReflection[] {
   const numbers = new Set(reflections.flatMap((r) => { const n = (r as { readonly kIndex?: number }).kIndex; return n === undefined ? [] : [n]; }));
   if (numbers.size > 1) throw new Error(`The magnetic reflections are of ${numbers.size} propagation vectors (numbers ${[...numbers].sort((a, b) => a - b).join(", ")} of their file's list), and the supercell is built for one k. Load the satellites of one k at a time.`);
+  // Fundamentals (whole indices) and satellites at their real indices in one set: the whole rows are not of this k's indexing (a row at
+  // k = 0, or of another vector of the file's list), and nothing tells them apart.
+  const satellite = reflections.find((r) => ![r.h, r.k, r.l].every(whole));
+  const fundamental = reflections.find((r) => [r.h, r.k, r.l].every(whole));
+  if (satellite && fundamental) throw new Error(`(${fundamental.h}, ${fundamental.k}, ${fundamental.l}) has whole indices beside satellites at their real indices, such as (${satellite.h}, ${satellite.k}, ${satellite.l}): it is a reflection at k = 0 or of another vector of the file's list, not a satellite of k = (${k.join(", ")}), and the supercell is built for that k. Load the satellites of one k at a time.`);
   return reflections.map((r) => {
     if ([r.h, r.k, r.l].every(whole)) return r;
     const plus = [r.h - k[0], r.k - k[1], r.l - k[2]];

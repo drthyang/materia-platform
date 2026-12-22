@@ -1447,7 +1447,10 @@ export function write_single_crystal_data(args: {
   // Rows numbered for given vectors (kIndex) as given; rows at their real indices about the given vectors, else the dataset's own list, or its one k.
   const numbered = args.dataset.reflections.some((r) => (r as { readonly kIndex?: number }).kIndex !== undefined);
   const { propagation: _p, ...unlisted } = args.dataset;
-  const rows = args.kVectors && numbered ? { reflections: args.dataset.reflections, kVectors: args.kVectors } : intRowsOf(args.kVectors ? { ...unlisted, kVectors: args.kVectors } : args.dataset);
+  // Fundamentals (every index whole) with the caller's vectors: each of the one vector given, nv = 1 (the FullProf single-k convention,
+  // as written before 2026-12-22); with several, the writer asks which. Rows at their real indices about the given vectors.
+  const fundamentals = args.kVectors !== undefined && args.dataset.reflections.every((r) => [r.h, r.k, r.l].every((x) => Number.isInteger(x)));
+  const rows = args.kVectors && (numbered || fundamentals) ? { reflections: args.dataset.reflections, kVectors: args.kVectors } : intRowsOf(args.kVectors ? { ...unlisted, kVectors: args.kVectors } : args.dataset, args.kVectors ? "caller" : "file");
   const text = writeFullProfInt(rows.reflections, {
     ...(args.title !== undefined ? { title: args.title } : {}),
     wavelength,

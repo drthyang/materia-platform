@@ -108,6 +108,17 @@ whose σ are all 10 or more keeps f8.2.
 - **For the owner**: `kVectors` is a third optional field of the project file (with
   `propagation` and `squaredFrom`).
 
+## Fix round 3 (a fresh review)
+
+Three points, each reproduced on the head before this round (5024ecc9, with `main` 5710cf04)
+by the tests `review round 3` in `fullprofIntRound2.test.ts`, which CI runs.
+
+| Item | Before | Now |
+| --- | --- | --- |
+| 1. MCP: a magnetic file with k list (0, 0, 0) and (½, 0, 0), rows (1, 1, 0) at k = 0 (I = 100) and (1, 0, 0) at ½ | `merge_magnetic_supercell` at k = (½, 0, 0) took (1, 1, 0) for a fundamental and put I = 100 at the satellite node (3, 1, 0), silently | Refused: "(1, 1, 0) has whole indices beside satellites at their real indices, such as (1.5, 0, 0): it is a reflection at k = 0 or of another vector of the file's list, not a satellite of k = (0.5, 0, 0) …". Fundamentals alone merge as before |
+| 2. A project saved by `main` from a nuclear `.int` whose one vector is k = 0 (rows numbered 1, no list kept) | Every writer refused it: "is a satellite of propagation vector number 1" (page, data, MCP) or "the data have satellite reflections" (FullProf and GSAS-II bundles) | Written by all five, as `main` wrote it: the rows as read, without the number. A row numbered with no list kept was read and fitted at H on `main`; a k = 0 row is that. A dataset that keeps its list counts a row at k = 0 as no satellite |
+| 3. `write_single_crystal_data` with `kVectors: [[0.5, 0, 0]]` on fundamentals without `kIndex` | Refused: "not H + k for any vector of the list its file gave" | Written as `main` did, each at nv = 1; with several vectors given the writer asks which is each row's; rows at real indices about the caller's list are refused with "the list given (kVectors)" |
+
 ## Evidence
 
 - Round 1: 7 more tests in `src/app/fullprofIntFiles.test.ts`, with the review's inputs;
@@ -137,8 +148,9 @@ satellites is refused.
 **A project saved before from a file of F cannot be recognised for certain.** It keeps the
 reflections, not the file. Reflections with a `code` came from a `.int`; whether
 that listed F or F² is not saved, and F looks like the F² of a crystal with half the
-B. A project with satellites of a k list as its own data is recognised: its rows
-have a vector number and no vectors. Recommendation: no notice for F, a guess would
+B. A project with satellites of several vectors of a k list as its own data is
+recognised: its rows have several vector numbers and no vectors. Rows with one number
+and no vectors are written as read, at H, as `main` wrote them (a file's k = 0 rows). Recommendation: no notice for F, a guess would
 trouble every `.int` project; the changelog and `LIMITATIONS.md` say to load such
 files again. A notice for the second would be certain, if wanted.
 

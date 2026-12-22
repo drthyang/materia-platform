@@ -12,6 +12,7 @@ import type { SingleCrystalDataset, SingleCrystalReflection } from "@/core/diffr
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
 import { writeFullProfInt } from "@/core/export/fullprofInt";
 import { singleCrystalInt } from "@/core/export/data";
+import { fullprofBundle, gsas2Bundle } from "@/core/export/bundle";
 import { parseFullProfInt } from "@/parsers/fullprofInt";
 import { merge_magnetic_supercell, parse_single_crystal_data, write_single_crystal_data } from "@/mcp/tools";
 import { loadReflectionDataset } from "@/app/loadData";
@@ -220,3 +221,45 @@ describe("item 8: the smaller ones", () => {
     expect(error(() => writeFullProfInt([{ h: 1, k: 0, l: 0, iObs: NaN, sigma: 1 }], { wavelength: 1.5 }))).toBe("FullProf .int writer: 1 0 0 has F² NaN and σ 1: not a number, which a file cannot hold");
   });
 });
+
+describe("review round 3", () => {
+  const nuclearFile = ["Invented", "(3i4,2f8.2,i4)", "1.5000 0 0", ints(4, 1, 0, 0) + pad("40.00", 8) + pad("1.00", 8) + "   1", ints(4, 2, 0, 0) + pad("30.00", 8) + pad("1.00", 8) + "   1", ""].join("\n");
+
+  it("1: MCP: a k = 0 row beside satellites of another k is refused, not put at a satellite's node", () => {
+    const two = kFile(["1 0 0 0", "2 0.5 0 0"], [kRow(1, 1, 0, 1, "100.00", "1.00"), kRow(1, 0, 0, 2, "10.00", "1.00")]);
+    const mag = parse_single_crystal_data({ text: two, name: "m.int", skipForwardBeam: false });
+    expect(mag.dataset.reflections.map((r) => [r.h, r.k, r.l])).toEqual([[1, 1, 0], [1.5, 0, 0]]);
+    const nuc = parse_single_crystal_data({ text: nuclearFile, name: "n.int" });
+    expect(error(() => merge_magnetic_supercell({ nuclearDataset: nuc.dataset, magneticDataset: mag.dataset, k: [0.5, 0, 0] }))).toBe("(1, 1, 0) has whole indices beside satellites at their real indices, such as (1.5, 0, 0): it is a reflection at k = 0 or of another vector of the file's list, not a satellite of k = (0.5, 0, 0), and the supercell is built for that k. Load the satellites of one k at a time.");
+    // Fundamentals alone, the FullProf single-k convention, as before.
+    const fundamentals = set([{ h: 1, k: 1, l: 0, iObs: 100, sigma: 1 }]);
+    expect(merge_magnetic_supercell({ nuclearDataset: nuc.dataset, magneticDataset: fundamentals, k: [0.5, 0, 0] }).dataset.reflections.slice(-1).map((r) => [r.h, r.k, r.l])).toEqual([[3, 1, 0]]);
+  });
+
+  it("2: a project saved by main from a nuclear file whose one vector is k = 0 is written by every writer, as main wrote it", () => {
+    // As main kept it: each row numbered 1, the list not kept.
+    const old = set([{ h: 1, k: 0, l: 0, iObs: 40, sigma: 1, kIndex: 1 }, { h: 2, k: 0, l: 0, iObs: 30, sigma: 1, kIndex: 1 }] as unknown as SingleCrystalReflection[]);
+    const texts = [
+      intFiles({ name: "s", title: "s", wavelength: 1.5, nuclear: old, magnetic: null, k: ["", "", ""] }).files[0]!.text,
+      singleCrystalInt(old),
+      write_single_crystal_data({ dataset: old }).text,
+    ];
+    for (const text of texts) expect(readBack(text)).toMatchObject({ k: [], rows: [{ q: [1, 0, 0], g: 40 }, { q: [2, 0, 0], g: 30 }] });
+    expect(() => fullprofBundle(structure, old)).not.toThrow();
+    expect(() => gsas2Bundle(structure, old)).not.toThrow();
+    // Kept with its list (a project made now), k = 0 is no satellite either; a satellite still is.
+    expect(() => fullprofBundle(structure, { ...old, kVectors: [[0, 0, 0]] })).not.toThrow();
+    expect(() => fullprofBundle(structure, { ...old, kVectors: [[0, 0, 0.5]] })).toThrow(/satellite/);
+    expect(() => fullprofBundle(structure, set([{ h: 1, k: 0, l: 0.5, iObs: 1, sigma: 1 }]))).toThrow(/satellite/);
+  });
+
+  it("3: write_single_crystal_data with kVectors and no kIndex: fundamentals written at nv = 1, as main wrote them", () => {
+    const fundamentals = set([{ h: 1, k: 0, l: 0, iObs: 40, sigma: 1 }, { h: 0, k: 1, l: 0, iObs: 30, sigma: 1 }]);
+    const back = readBack(write_single_crystal_data({ dataset: fundamentals, kVectors: [[0.5, 0, 0]] }).text);
+    expect(back).toMatchObject({ k: [[0.5, 0, 0]], rows: [{ q: [1.5, 0, 0], g: 40 }, { q: [0.5, 1, 0], g: 30 }] });
+    // With two vectors given, the writer asks which is each row's; rows at their real indices about the caller's list are said to be so.
+    expect(error(() => write_single_crystal_data({ dataset: fundamentals, kVectors: [[0.5, 0, 0], [0, 0.5, 0]] }))).toBe("FullProf .int writer: 1 0 0 does not say which of the 2 propagation vectors is its own (kIndex)");
+    expect(error(() => write_single_crystal_data({ dataset: set([{ h: 1, k: 0, l: 0.25, iObs: 1, sigma: 1 }]), kVectors: [[0.5, 0, 0]] }))).toBe("FullProf .int writer: 1 0 0.25 is not H + k for any vector of the list given (kVectors), (0.5, 0, 0)");
+  });
+});
+
