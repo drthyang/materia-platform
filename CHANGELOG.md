@@ -445,6 +445,60 @@ release fixes bugs.
 
 ### Fixed
 
+- **The exported data files hold the points MATERIA fits.** The bundles' `.xye` (GSAS-II) and
+  FullProf data files wrote every point at σ = √max(y, 1) where it had no error, and their data
+  span ran over all of them. FullProf fitted a GSAS mask (a repeated −3), padding zeros and the
+  zeros of data that are not raw counts; GSAS-II, whose `.xye` reader gives every y ≤ 0 weight
+  0, fitted none of them, nor the zeros of raw counts and the negative values MATERIA fits. The
+  files now hold the rows from the first kept point to the last, a point left out between kept
+  ones at no weight, each with the fit's σ. `build_gpx.py` sets GSAS-II's values and weights to
+  the file's, its fit limits for every powder pattern (a window or none; at full precision,
+  each halfway between the window's first or last written point and the written point before
+  it: half a step below the first where there is none, on the last point when the window holds
+  one), each stretch left out between kept
+  points as an excluded region, and its background nodes over the points so taken: GSAS-II
+  then fits and counts the points MATERIA fits. FullProf's `.pcr` excludes the window's tails
+  and each stretch left out (in order, none inside a tail), every edge halfway between two
+  points and written in full, overlapping ones merged; a window or a pattern that holds no
+  fitted point is refused
+  ([report](docs/reports/2026-12-22-export-fitted-points.md)).
+- **A constant-wavelength FullProf `.irf`'s Lorentzian is read.** The reader took U, V and W
+  of the file's `U V W X Y Z` line and skipped the rest, so the page started from a Lorentzian
+  X = 1 of its own. FullProf's X (strain, × tanθ) and Y (size, × 1/cosθ) are now the page's Y
+  and X, × 100 (degrees to centidegrees); a Z other than 0 is named "Not used" (on the
+  Instrument card, in the report, MCP and the Copilot), and the card says the file is read as
+  FullProf's Res = 1. The size and microstrain readouts now subtract the file's X and Y, not
+  the placeholder X = 1: at λ 2.4 Å a refined X of 5 over a file's 0 reads 248 nm where it
+  read 309 nm ([report](docs/reports/2026-12-22-irf-cw-lorentzian.md)).
+
+- **The twin test compares every pair of a three-, four- or six-fold law.** It took a
+  pair (h, R·h) only where R·h sorted after h, which drops half the pairs of a law whose
+  square is not the identity (35 of 59 for a four-fold in one test); its counts, ⟨H⟩ and α
+  followed, and a law and its inverse disagreed. Where the law does not map the Laue class
+  onto itself (monoclinic or rhombohedral data in a tetragonal or cubic metric), a
+  reflection is paired over every member of its class, so the pairs no longer depend on
+  which equivalent the file stores. The twin fraction α is given only where the two-domain
+  H-test model holds (the law applied twice gives an equivalent reflection, and it maps
+  the Laue class onto itself: every two-fold law of such a class, and some of higher
+  order); elsewhere `reflection_statistics` gives the pairs and ⟨H⟩ with "Twin fraction
+  unavailable for this law under the two-domain H-test model.", and the data record and
+  the Agent's report name no twin by it. Two-fold laws of a class they map onto itself
+  are as before, to the last bit.
+- **The magnetic file's k against the panel's.** A k typed in the magnetic panel that is
+  not the one the magnetic file gives now refuses the supercell fit and the combined
+  `_ALL_magcell.int`, saying both; they used the panel's, under a warning. An untyped
+  panel takes the file's. The merge itself, MCP's `merge_magnetic_supercell` too, refuses
+  a k that is not the file's: the file's reflections were placed at the other k's nodes.
+  It also reads the file's k list, and refuses a k not on it. A k written as a decimal is
+  read as the fraction (denominator up to 12) that rounds to it at the decimals it is written
+  with, wherever the supercell meets it (the panel, the file, the merge, a satellite's
+  indices): 0.1667 is 1/6, 0.333 and 0.3333 are ⅓; 0.50001, 50001/100000 and 1/10001 are
+  refused with the reason (they were taken as ½, ½ and 0; a file's 0.1667 was taken and the
+  fit then failed). The moments are modulated by that exact fraction, which moves numbers: a
+  written 0.3333 gives cos(2π/3) = −0.5 in the next cell, where −0.49982 was used. A
+  whole-number k is refused: in a primitive cell it is a reciprocal lattice vector; in a
+  centred one (I, k = (0, 0, 1)) it is an order the supercell fit does not model yet, and
+  says so.
 - **Zero counts are fitted.** In a powder pattern a value of 0 that occurred five
   times or more was taken for a mask and left out of the fit, wR, GoF and the
   point count, unsaid: of Poisson counts of mean 1, more than a third of the

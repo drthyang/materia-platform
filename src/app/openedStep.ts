@@ -15,7 +15,8 @@ import { restoreHistoryStep } from "@/core/project/io";
 import type { Workspace } from "@/core/project/types";
 import { reopenedWorkspace } from "@/app/pdfModeBasis";
 import { pdfPage, workspaceOf as pdfWorkspaceOf } from "@/app/pdfPage";
-import { modulatedInputsFrom, powderWorkspaceFrom, sessionFromPowderWorkspace } from "@/app/projectIo";
+import { modulatedInputsFrom, NEW_MODULATED, powderWorkspaceFrom, sessionFromPowderWorkspace } from "@/app/projectIo";
+import { kTextOnFile } from "@/app/intExport";
 import { singleCrystalPage, workspaceOf as singleCrystalWorkspaceOf } from "@/app/singleCrystalPage";
 import { snapProjectStructures } from "@/app/snapOnOpen";
 
@@ -35,11 +36,16 @@ export function untouched(structures: readonly StructureModel[], ws: Workspace):
       const r = sessionFromPowderWorkspace(ws, structures);
       return powderWorkspaceFrom(r.session, r.result, r.instrument, r.instrumentLoaded, r.view);
     }
-    case "singleCrystal":
+    case "singleCrystal": {
+      // The panel as the page opens it: the step's inputs, or a new panel's; and the magnetic file's k filled into a blank k
+      // (kTextOnFile), which the page does itself and which is no change.
+      const modulated = ws.modulated ? modulatedInputsFrom(ws.modulated) : NEW_MODULATED;
+      const kText = kTextOnFile(modulated.kText, null, ws.magneticDataset?.propagation).text;
       return singleCrystalWorkspaceOf(singleCrystalPage(structures[0]!, ws.dataset, { restore: ws }), {
         magneticDataset: ws.magneticDataset ?? null,
-        modulated: ws.modulated ? modulatedInputsFrom(ws.modulated) : { kText: ["1/4", "0", "1/4"], ionState: {}, moment: 1, seed: 1, restarts: 8 },
+        modulated: { ...modulated, kText },
       });
+    }
     case "pdf":
       return pdfWorkspaceOf(pdfPage(structures[0]!, ws.pattern, { extraPhases: structures.slice(1), restore: ws }));
   }
