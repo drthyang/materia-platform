@@ -5,6 +5,7 @@
  * screen, so the Agent and a headless agent judge a fit the same way.
  */
 
+import { pointsLeftOutView } from "@/core/refinement/pointSelection";
 import type { InstrumentConstants, PowderAgentPort, PowderLiveState } from "@/agent/port";
 import { liveTool, type InputOf } from "@/agent/tools";
 import type { ProjectHistory } from "@/core/project/history";
@@ -601,6 +602,7 @@ function stateView(s: PowderLiveState, history: ProjectHistory | null, select: r
           }),
       ),
       observations: s.observationCount,
+      ...(s.reflectionLimit ? {} : pointsLeftOutView(xs, s.fitRange)),
       ...(s.reflectionLimit ? {} : shortDView(s)),
       radiation: s.pattern.radiation.kind,
       // X-ray constants the fit cannot determine (set_instrument_constants); a

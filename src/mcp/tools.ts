@@ -82,6 +82,7 @@ import { resolveTies, editedSinceFit, fittedEsds } from "@/core/refinement/const
 import { buildDistortionModes, buildSymmetryModes } from "@/core/crystal/distortionModes";
 import { refine, refineParallel, yCalcOfResult, type RefinementProblem } from "@/core/refinement/engine";
 import { refineStagedAsync } from "@/core/refinement/staged";
+import { pointsLeftOutView, type PointsLeftOut } from "@/core/refinement/pointSelection";
 import { stagesFromKindGroups } from "@/core/workflow/structureRefinement";
 import { boxcarScan, momentMultiStart, poolSolver } from "@/workers/strategy";
 import { momentKickFloor, type MomentDegeneracy } from "@/core/magnetic/canonicalize";
@@ -431,7 +432,7 @@ export async function refine_powder(args: {
   extraPhases?: StructureModel[];
   fitRange?: { min: number; max: number };
   maxIterations?: number;
-}): Promise<{ result: RefinementResult; parameters: RefinementParameter[]; observationCount: number; residual: PowderResidual; parallel: { workers: number } | null }> {
+}): Promise<{ result: RefinementResult; parameters: RefinementParameter[]; observationCount: number; pointsLeftOut?: PointsLeftOut; residual: PowderResidual; parallel: { workers: number } | null }> {
   const shape: PeakShape = args.profile.shape;
   // One set of options for both paths below. The Jacobian is finite differences
   // on both: the pool computes no closed-form powder columns, and the serial
@@ -489,7 +490,7 @@ export async function refine_powder(args: {
 
   const refined = args.parameters.map((p) => ({ ...p, value: result.parameters[p.id] ?? p.value }));
   const { residual, observationCount } = powderResidual(args, refined);
-  return { result, parameters: refined, observationCount, residual, parallel };
+  return { result, parameters: refined, observationCount, ...pointsLeftOutView(args.pattern.points, args.fitRange), residual, parallel };
 }
 
 /** The residual refine_powder hands assess_refinement: in d, inside the fit window, with σ and every line of the model. */
@@ -575,6 +576,7 @@ export function evaluate_pattern(args: {
   curves: { x: number[]; yObs: number[]; yCalc: number[]; diff: number[]; yNuclear?: number[]; yMagnetic?: number[] };
   agreement: { wR: number; rFactor: number; goodnessOfFit: number | null };
   observationCount: number;
+  pointsLeftOut?: PointsLeftOut;
 } {
   const curves = args.magnetic
     ? magneticPowderComponents(args.structure, args.magnetic, args.pattern, args.parameters, args.bindings, args.profile)
@@ -595,6 +597,7 @@ export function evaluate_pattern(args: {
     },
     agreement: { wR: 100 * (a.rWeighted ?? 0), rFactor: 100 * a.rFactor, goodnessOfFit: a.goodnessOfFit ?? null },
     observationCount: excluded.reduce((n, ex) => n + (ex ? 0 : 1), 0),
+    ...pointsLeftOutView(args.pattern.points, null),
   };
 }
 
@@ -969,6 +972,7 @@ function magneticPowderOutputs(args: MagneticPowderArgs, refined: RefinementPara
   parameters: RefinementParameter[];
   magnetic: MagneticModel;
   observationCount: number;
+  pointsLeftOut?: PointsLeftOut;
   components: { x: number[]; yObs: number[]; yNuclear: number[]; yMagnetic: number[]; yCalc: number[] };
 } {
   const phases = (args.extraPhases ?? []).map((s) => ({ structure: s, id: s.id }));
@@ -980,6 +984,7 @@ function magneticPowderOutputs(args: MagneticPowderArgs, refined: RefinementPara
     parameters: refined,
     magnetic: refinedMagnetic,
     observationCount: excluded.reduce((n, ex, i) => n + (ex || !inWindow(c.x[i]!) ? 0 : 1), 0),
+    ...pointsLeftOutView(args.pattern.points, args.fitRange),
     components: { x: c.x, yObs: c.yObs, yNuclear: c.yNuclear, yMagnetic: c.yMagnetic, yCalc: c.yCalc },
   };
 }
@@ -1037,6 +1042,7 @@ export async function refine_magnetic_powder(args: {
   parameters: RefinementParameter[];
   magnetic: MagneticModel;
   observationCount: number;
+  pointsLeftOut?: PointsLeftOut;
   components: { x: number[]; yObs: number[]; yNuclear: number[]; yMagnetic: number[]; yCalc: number[] };
   parallel: { workers: number } | null;
   /** What kind of fit this was, where that has to be said: a single moments step, or a joint fit run on request (then also `result.methodNote`). */
@@ -1165,6 +1171,7 @@ export async function refine_moments(args: MagneticPowderArgs & {
   parameters: RefinementParameter[];
   magnetic: MagneticModel;
   observationCount: number;
+  pointsLeftOut?: PointsLeftOut;
   components: { x: number[]; yObs: number[]; yNuclear: number[]; yMagnetic: number[]; yCalc: number[] };
   parallel: { workers: number } | null;
   /** The refined moment amplitudes, by row id. */

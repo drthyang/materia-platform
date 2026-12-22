@@ -38,6 +38,12 @@ release fixes bugs.
   holds every fit and the GSAS-II and FullProf bundles until the instrument
   file is loaded again.
 
+- **The Copilot and MCP say how many points a powder fit leaves out, and why**, in
+  the page's words: a repeated negative value taken for a mask, zeros judged
+  padding, zeros in data that are not raw counts. `pointsLeftOut` is in the
+  Copilot's `get_state` and in `refine_powder`, `evaluate_pattern`,
+  `refine_magnetic_powder` and `refine_moments`, where there are any.
+
 - **Validation arm E: the method's placeholder.** A research setting, off in
   the app, that runs the Agent exactly as arm B with the user's written method
   replaced by a neutral placeholder (`methodText: "placeholder"` on the chat and
