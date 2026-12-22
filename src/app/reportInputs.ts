@@ -8,7 +8,7 @@
  * always saying which of the two it is.
  */
 
-import { satellitesLeftOutText } from "@/core/diffraction/satellites";
+import { nuclearOnlyScopeText, satellitesLeftOutText } from "@/core/diffraction/satellites";
 import type { StructureModel } from "@/core/crystal/types";
 import { crystalSystem } from "@/core/crystal/cellConstraints";
 import { structureToCif, type CifRefinementMeta } from "@/core/export/cif";
@@ -795,6 +795,8 @@ export function singleCrystalReportInput(o: {
   readonly satellitesLeftOut?: number;
   /** Merged under a magnetic model: the satellites kept as measured, said with both counts (satellitesKeptText). */
   readonly satellitesKept?: string;
+  /** Under a magnetic model, the satellites measured: R_int, R_σ, redundancy and the counts are of the nuclear reflections (nuclearOnlyScopeText). */
+  readonly mergeSatellitesBeside?: number;
   /** Under a magnetic model, the batches of satellites alone and what their scale is held at (satelliteBatchScale.ts). */
   readonly satelliteBatches?: readonly { readonly line: string; readonly details: string }[];
   readonly excluded: number;
@@ -820,6 +822,9 @@ export function singleCrystalReportInput(o: {
   /** The Validation view's checks (validationChecks.ts singleCrystalChecks), for the Result paragraph and the caveats. */
   readonly verdict?: ValidationVerdict | null;
 }): ReportInput {
+  // Under a magnetic model: R_int, R_σ, redundancy and the counts are of the nuclear reflections, the satellites beside.
+  const scope = o.mergeSatellitesBeside ? nuclearOnlyScopeText(o.mergeSatellitesBeside) : "";
+  const withScope = (text: string): string => (scope ? `${text} · ${scope}` : text);
   const params = withEsds(o.params, o.result);
   const free = params.filter((p) => !p.fixed && !p.expression).length;
   const ag = o.agreement;
@@ -856,7 +861,7 @@ export function singleCrystalReportInput(o: {
       : { label: "Unique", value: String(distinctReflections(st)), hint: `Laue-equivalent merge · redundancy ${num(st.redundancy, 2)}${byBatch(st)}` },
     // In an acentric group the Friedel mates stay apart: data holding each reflection once (merged, or a listing) have no R_int, whatever the Laue class would make of the Bijvoet pairs.
     (apart ?? st).redundancy > 1 + 1e-9
-      ? { label: "R int", value: pct((apart ?? st).rInt), ...(apart ? { hint: `the Friedel mates apart, as SHELXL reports it · ${pct(st.rInt)} in the Laue class` } : {}) }
+      ? { label: "R int", value: pct((apart ?? st).rInt), ...(apart || scope ? { hint: [apart ? `the Friedel mates apart, as SHELXL reports it · ${pct(st.rInt)} in the Laue class` : "", scope].filter(Boolean).join(" · ") } : {}) }
       : { label: "R int", value: "—", hint: st.batches !== undefined ? nothingTwice(st) : `${o.dataset.origin === "refinement-listing" ? "a refinement's listing" : "merged data"}: one value per reflection${apart ? ", the Friedel mates apart" : ""}` },
     { label: "Free parameters", value: String(free) },
   ];
@@ -875,9 +880,9 @@ export function singleCrystalReportInput(o: {
     ...hydrogenRow(o.structure, params, o.bindings),
     ...disorderRow(o.structure, params, o.bindings),
     ...restraintsRow(o.structure, params, o.bindings),
-    { label: "Merging", value: apart && apart.redundancy <= 1 + 1e-9
+    { label: "Merging", value: withScope(apart && apart.redundancy <= 1 + 1e-9
       ? `${st.observations} reflections, each once with its Friedel mate apart (${o.dataset.origin === "refinement-listing" ? "a refinement's listing" : st.batches !== undefined ? nothingTwice(st) : "merged data"}): no R_int · R_σ ${pct(apart.rSigma)}${st.dMin !== undefined ? ` · d_min ${num(st.dMin, 3)} Å` : ""}`
-      : `${st.observations} observations → ${distinctReflections(st)} unique in the Laue class${byBatch(st)} · redundancy ${num(st.redundancy, 2)} · ${st.redundancy > 1 + 1e-9 ? `R_int ${pct(st.rInt)}` : `R_int n/a (${st.batches !== undefined ? nothingTwice(st) : "merged data"})`} · R_σ ${pct(st.rSigma)}${st.dMin !== undefined ? ` · d_min ${num(st.dMin, 3)} Å` : ""}${apart && apart.redundancy > 1 + 1e-9 ? `; with the Friedel mates apart and the absences left out, as SHELXL merges this group: ${distinctReflections(apart)} unique${byBatch(apart)} · R_int ${pct(apart.rInt)} · R_σ ${pct(apart.rSigma)}` : ""}` },
+      : `${st.observations} observations → ${distinctReflections(st)} unique in the Laue class${byBatch(st)} · redundancy ${num(st.redundancy, 2)} · ${st.redundancy > 1 + 1e-9 ? `R_int ${pct(st.rInt)}` : `R_int n/a (${st.batches !== undefined ? nothingTwice(st) : "merged data"})`} · R_σ ${pct(st.rSigma)}${st.dMin !== undefined ? ` · d_min ${num(st.dMin, 3)} Å` : ""}${apart && apart.redundancy > 1 + 1e-9 ? `; with the Friedel mates apart and the absences left out, as SHELXL merges this group: ${distinctReflections(apart)} unique${byBatch(apart)} · R_int ${pct(apart.rInt)} · R_σ ${pct(apart.rSigma)}` : ""}`) },
     ...(o.dataset.origin === "refinement-listing" ? [{ label: "Source", value: "a refinement's listing (.fcf): Fo² on that refinement's scale, merged, the systematic absences left out, and in SHELXL's LIST 4 its extinction divided out" }] : []),
     { label: "Observed", value: `${ag.observed} of ${ag.total} reflections with F_o² > 2σ(F_o²)` },
     { label: "Weights", value: scheme ? `${weightText} (SHELXL WGHT ${scheme.a} ${scheme.b})` : "w = 1/σ²(F_o²); unit weights where σ is absent" },

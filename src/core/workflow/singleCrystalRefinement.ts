@@ -338,6 +338,12 @@ export function isOmitted(r: Pick<SingleCrystalReflection, "h" | "k" | "l" | "ba
  * more: their scales are the refinement's to find. Each measurement's own
  * wavelength does not survive a merge.
  */
+/** The one batch number every reflection carries, if they all carry the same one. */
+export function loneBatch(reflections: readonly { readonly batch?: number }[]): number | undefined {
+  const batches = new Set(reflections.map((r) => r.batch));
+  return batches.size === 1 ? [...batches][0] : undefined;
+}
+
 export function mergedDataset(dataset: SingleCrystalDataset, operations: readonly SymmetryOperation[], opts: { readonly satellitesApart?: boolean } = {}): SingleCrystalDataset {
   // Under a magnetic model the satellites stay as measured: the nuclear Laue class and absences are not the magnetic ones (one equivalent
   // of a satellite can differ from another under the model, and a satellite at an index the nuclear group forbids is measured).
@@ -347,9 +353,8 @@ export function mergedDataset(dataset: SingleCrystalDataset, operations: readonl
     const nuclear = mergedDataset({ ...dataset, reflections: nuclearRows }, operations);
     // The merge keeps batch labels where its reflections hold two batches or more: nuclear reflections of one batch, beside satellites
     // of another, keep theirs, which their scale row needs.
-    const batches = new Set(nuclearRows.map((r) => r.batch));
-    const only = batches.size === 1 ? [...batches][0] : undefined;
-    const labelled = only === undefined ? nuclear.reflections : nuclear.reflections.map((r) => (r.batch === undefined ? { ...r, batch: only } : r));
+    const lone = loneBatch(nuclearRows);
+    const labelled = lone === undefined ? nuclear.reflections : nuclear.reflections.map((r) => (r.batch === undefined ? { ...r, batch: lone } : r));
     return { ...nuclear, reflections: [...labelled, ...satellites], merged: { ...nuclear.merged!, from: dataset.reflections.length, satellites: satellites.length } };
   }
   const centric = isCentrosymmetric(operations);

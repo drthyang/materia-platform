@@ -115,6 +115,38 @@ Codex: BLOCKER; Claude: no blocker. Each item reproduced first: the four tests
 | 4. The R_int by shell (the Validation view, its checks, the Copilot) | a shell of satellites alone showed an R_int (28.26 % in the reviewer's case) | of the nuclear reflections alone (`rIntNuclearOnly`) |
 | 5. Without a model, merged: the export and Refine moments | (as above) | accepted by the coordinator as the owner's decision; stated above, with the counts |
 
+## Review round 2, the last
+
+Codex: BLOCKER; Claude: no blocker. No reviewer sees this round: every case is listed
+with its result. The five tests "review round 2" in `satellitesUnmerged.test.ts` all
+fail at `0488ce38`.
+
+| Item | Case | Before (0488ce38) | Now |
+| --- | --- | --- | --- |
+| 1 | Satellites in batch 1, nuclear batch 2 held at 4; model off, merge, model on | `bscale_2` 1 and a stale `bscale_1` 0.25: the moment refits at half | `bscale_2` 4, held; the moment (2.7, 1.1, 0.6) refits |
+| 1 | The same in the orders merge → off → on; off → merge → on → unmerge; merge → off → unmerge → on; off → merge → unmerge → on → merge | (the same loss) | `bscale_2` 4, held, in each |
+| 2 | One zero-intensity satellite at 0k0 that main left out as an absence; same R and wR | the stored fit kept (the tolerance admitted one observation) | not shown: with σ weights the count is told exactly (half an observation); a weighting scheme keeps the tolerance |
+| 3 | A nuclear pair measured 100(2) and 120(2), merged | the page's shell R_int read the merged rows (17.1 % where the measurement gives 15.0 %) | each shell's R_int is that of the nuclear measurements as loaded in its d range, checked against an independent merge |
+| 4 | Model on, merging off: get_state, reflection_statistics, the report | the scope and the satellites missing from get_state and the report | all three: "of the nuclear reflections only: the S satellites are not averaged by the nuclear Laue class" |
+| 5 | `reflection_equivalents`' reading on a satellite under the model (the tool's schema takes whole indices, a task of its own) | median and scatter of satellites the model makes unequal (52.6 σ), "equivalents agree to their σ" | each against its own Fc², and the reading below |
+
+Item 1's cause: merging reflections all of one batch gives them no number (#275's rule
+for a file of one batch, kept), so the page's batch rows lost track of batch 2 when the
+model was off. The page's batch bookkeeping now takes a merged set's lone batch from the
+measurement it came from (`batchesNamed`); the fit is not given it.
+
+New strings, word for word:
+- Scope (get_state `merging.scope`, reflection_statistics `reflections.scope`, the
+  report's Merging row and R int hint): "of the nuclear reflections only: the S satellites
+  are not averaged by the nuclear Laue class".
+- `reflection_equivalents` on a satellite under a model: "A satellite under the magnetic
+  model: these are related by the nuclear Laue class, which the magnetic structure need not
+  keep, so they are not equivalents and are not compared with each other; each is compared
+  with its own Fc²."
+
+Checks: whole-project `npx tsc -b --noEmit` 0, `npm run lint` 0; 228 related test files,
+1809 passed, 0 failed (#275's `mergeWithinBatch.test.ts` among them). Full suite on CI.
+
 ## Not done
 
 - k = 0 is unchanged: a model that adds to the nuclear peaks still merges them by the

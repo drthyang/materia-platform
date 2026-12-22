@@ -26,7 +26,7 @@ import type { ComputeClient } from "@/workers/computeClient";
 import { measurementMerge } from "@/core/diffraction/merge";
 import { withoutCrossBatchFit } from "@/app/reopenMergedFit";
 import { storedFitDistance } from "@/core/refinement/storedFit";
-import {
+import { loneBatch,
   SINGLE_CRYSTAL_REFINE_OPTIONS, buildSingleCrystalRefinementProblem, buildSingleCrystalSpec, guidedSingleCrystalParams, improper, inResolution, isOmitted, mergedDataset, optimalScale,
   singleCrystalRefinementComparison, withinResolution, withoutOmitted, type SingleCrystalRefinementComparison,
 } from "@/core/workflow/singleCrystalRefinement";
@@ -680,8 +680,19 @@ export function withMerged(m: SingleCrystalPageModel, on: boolean): SingleCrysta
   const v = pageView(m);
   const set = on ? mergedDataset(v.measurement, v.structure.spaceGroup.operations, { satellitesApart: m.magnetic !== null }) : v.measurement;
   const fresh = buildSingleCrystalSpec(v.fitStructure, { ...v.probedDataset, reflections: set.reflections }, { extinction: 0 }).params;
-  const { params, aside } = withBatchesOf(m, rebuiltRows(m, fresh), v.fittedSet.reflections, set.reflections);
+  const { params, aside } = withBatchesOf(m, rebuiltRows(m, fresh), batchesNamed(v.fittedSet, v.measurement), batchesNamed(set, v.measurement));
   return { ...m, merged: on, params, omitted: [], result: null, batchesAside: aside };
+}
+
+/**
+ * A fitted set's reflections with their batches, for the batch rows' bookkeeping: a merge of reflections all of one batch gives them
+ * no number (as #275 merges a file of one batch), so a merged set without one takes that batch from the measurement it came from.
+ * The fit itself is not given these numbers: a lone batch has no scale row of its own.
+ */
+function batchesNamed(set: SingleCrystalDataset, measurement: SingleCrystalDataset): readonly SingleCrystalReflection[] {
+  if (!set.merged || set.reflections.some((r) => r.batch !== undefined)) return set.reflections;
+  const lone = loneBatch(measurement.reflections);
+  return lone === undefined ? set.reflections : set.reflections.map((r) => ({ ...r, batch: lone }));
 }
 
 /**
@@ -782,7 +793,7 @@ export function withMagneticModel(m: SingleCrystalPageModel, magnetic: MagneticM
   const otherSet = (m.magnetic === null) !== (magnetic === null) && m.dataset.reflections.some((r) => isSatelliteIndex(r.h, r.k, r.l));
   if (!otherSet) return next;
   // A batch of satellites alone comes and goes with them: its scale is set aside while it is not fitted, and the next batch leads.
-  const { params, aside } = withBatchesOf(next, rebuiltRows(next, pageView(next).spec.params), pageView(m).fittedSet.reflections, pageView(next).fittedSet.reflections);
+  const { params, aside } = withBatchesOf(next, rebuiltRows(next, pageView(next).spec.params), batchesNamed(pageView(m).fittedSet, pageView(m).measurement), batchesNamed(pageView(next).fittedSet, pageView(next).measurement));
   // A batch of satellites alone that the page did not have a row for starts held (satelliteBatchScale.ts); a row it had, or set aside, stays as it was.
   const known = new Set([...m.params, ...(m.batchesAside?.rows ?? [])].map((p) => p.id));
   return withSatelliteDefaults({ ...next, params, result: null, batchesAside: aside }, known);
@@ -924,7 +935,7 @@ function withSetNote(m: SingleCrystalPageModel, result: RefinementResult): Refin
  * the reflections this page fits (`storedFitDistance`): 0 when it was run on
  * them, as the page now reads the file and its settings.
  */
-export function storedFitDistanceOn(m: SingleCrystalPageModel, result: RefinementResult, opts: { readonly fewerToo?: boolean } = {}): number {
+export function storedFitDistanceOn(m: SingleCrystalPageModel, result: RefinementResult, opts: { readonly fewerToo?: boolean; readonly exact?: boolean } = {}): number {
   const at = { ...m, params: m.params.map((p) => ({ ...p, value: result.parameters[p.id] ?? p.value })) };
   const v = pageView(at);
   const bindings = [...v.bindings, ...m.momentBindings];
@@ -1200,7 +1211,14 @@ export function pageValidationOf(m: SingleCrystalPageModel): ReturnType<typeof s
     cell: structure.cell, spaceGroup: structure.spaceGroup, nParams,
     // Under a magnetic model each shell's R_int is of its nuclear reflections, as the Validation view gives it.
     rIntNuclearOnly: m.magnetic !== null,
+    // Merged, each shell's R_int reads the measurement as loaded, as the overall R_int and the Copilot do.
+    ...(m.merged ? { measurement: measurementForShells(v.measurement) } : {}),
   });
+}
+
+/** The measurement as loaded, for the R_int of each shell of a merged fit. */
+export function measurementForShells(measurement: SingleCrystalDataset): { h: number; k: number; l: number; intensity: number; sigma: number; batch?: number }[] {
+  return measurement.reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0, ...(r.batch !== undefined ? { batch: r.batch } : {}) }));
 }
 
 /**
@@ -1240,6 +1258,7 @@ export function reportInputOf(m: SingleCrystalPageModel, extra: { readonly explo
     dataset: v.activeDataset,
     totalReflections: m.dataset.reflections.length,
     satellitesLeftOut: v.satellitesLeftOut,
+    ...(m.magnetic && v.measurement.reflections.some((r) => isSatelliteIndex(r.h, r.k, r.l)) ? { mergeSatellitesBeside: v.measurement.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l)).length } : {}),
     ...(satellitesKeptText(v.fittedSet.merged, v.fittedSet.reflections.length) ? { satellitesKept: satellitesKeptText(v.fittedSet.merged, v.fittedSet.reflections.length)! } : {}),
     satelliteBatches: satelliteBatchScales(m).map(({ line, details }) => ({ line, details })),
     excluded: v.excluded,

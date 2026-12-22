@@ -61,3 +61,8 @@ export function satellitesKeptText(merged: SingleCrystalDataset["merged"], refle
   return `Merged under the magnetic model: the ${nuclear} nuclear measurement${nuclear === 1 ? " is" : "s are"} merged into ${reflections - kept} reflection${reflections - kept === 1 ? "" : "s"}, and the ${kept} satellite${kept === 1 ? " is" : "s are"} kept as measured, since the nuclear Laue class and absences are not theirs: the model can make one equivalent of a satellite unequal to another.`;
 }
 
+/** The scope of R_int, R_σ, redundancy and the counts under a magnetic model: the nuclear reflections, the satellites beside. */
+export function nuclearOnlyScopeText(satellites: number): string {
+  return `of the nuclear reflections only: the ${satellites} satellite${satellites === 1 ? " is" : "s are"} not averaged by the nuclear Laue class`;
+}
+

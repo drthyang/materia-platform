@@ -18,7 +18,7 @@ import { change, freePlan, goToPlan, nothing, refinePlan, resetPlan, type Plans 
 import type { RefinementResult } from "@/core/refinement/types";
 import type { ReportCheck } from "@/core/export/report";
 import { filterLimitsText, filterRuleText, filterWarningText } from "@/core/diagnostics/filterWarning";
-import { isSatelliteIndex, satellitesLeftOutText } from "@/core/diffraction/satellites";
+import { isSatelliteIndex, nuclearOnlyScopeText, satellitesLeftOutText } from "@/core/diffraction/satellites";
 import { singleCrystalValidation, type ScValidation } from "@/core/diagnostics/singleCrystalValidation";
 import { reflectionStatistics } from "@/core/diagnostics/reflectionStatistics";
 import { batchKeyOf, canonicalKey, distinctReflections, isCentrosymmetric, laueRotations, pointGroupRotations } from "@/core/diffraction/merge";
@@ -866,6 +866,12 @@ const measurementKey = (r: SingleCrystalRow): string => `${r.h},${r.k},${r.l},${
  * far from the rest, which agree, is a measurement that failed inside the
  * merge; all of them off together is the model's misfit.
  */
+/** Under a magnetic model with satellites: the scope of R_int, R_σ, redundancy and the counts (nuclearOnlyScopeText). Null otherwise. */
+function nuclearScope(s: SingleCrystalLiveState): string | null {
+  const n = s.magnetic ? s.measurement.filter((r) => isSatelliteIndex(r.h, r.k, r.l)).length : 0;
+  return n > 0 ? nuclearOnlyScopeText(n) : null;
+}
+
 /** The measurement as loaded that the merge averaged: under a magnetic model the satellites, kept as measured, are not of it. */
 function mergedMeasurement(s: SingleCrystalLiveState): SingleCrystalLiveState["measurement"] {
   return s.dataset.merged?.satellites ? s.measurement.filter((r) => !isSatelliteIndex(r.h, r.k, r.l)) : s.measurement;
@@ -1062,7 +1068,7 @@ function batchView(s: SingleCrystalLiveState): Record<string, unknown> | null {
  * reflection_equivalents: every measurement of h k l and its Laue equivalents,
  * against the model and against each other.
  */
-function equivalentsView(s: SingleCrystalLiveState, h: number, k: number, l: number): Record<string, unknown> {
+export function equivalentsView(s: SingleCrystalLiveState, h: number, k: number, l: number): Record<string, unknown> {
   const rotations = laueRotations(s.structure.spaceGroup.operations);
   const key = canonicalKey(rotations, h, k, l);
   const fitted = new Set(s.rows.map(measurementKey));
@@ -1076,6 +1082,15 @@ function equivalentsView(s: SingleCrystalLiveState, h: number, k: number, l: num
     return { ...r, foSq: r.foSq / k, sigma: r.sigma / k, fcSq: r.fcSq / k, kept: fitted.has(measurementKey(r)) };
   });
   if (matches.length === 0) return { reflection: `${h} ${k} ${l}`, measured: 0, note: "Neither it nor an equivalent is in the data." };
+  // Under a magnetic model a satellite's nuclear-class equivalents are not equivalents: the model can make their intensities unequal.
+  if (s.magnetic && isSatelliteIndex(h, k, l)) {
+    return {
+      reflection: `${h} ${k} ${l}`,
+      measured: matches.length,
+      measurements: matches.map((r) => [hklOf(r), ...(r.batch !== undefined ? [`batch ${r.batch}`] : []), `Fo² ${sig(r.foSq, 5)}(${sig(r.sigma, 3)})`, `Fc² ${sig(r.fcSq, 5)}`, `${sig(r.deltaOverSigma, 3)}σ from Fc²`].join(", ")),
+      reading: "A satellite under the magnetic model: these are related by the nuclear Laue class, which the magnetic structure need not keep, so they are not equivalents and are not compared with each other; each is compared with its own Fc².",
+    };
+  }
   // The median, not the weighted mean: one failed measurement with a small σ
   // (most of the peak missed, so few counts) drags a weighted mean to itself
   // (sapphire's 5 4 1 pulled its family's mean from ≈ 1400 to 340).
@@ -1184,6 +1199,8 @@ function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, se
       ...(s.satellitesKept ? { satellitesMerged: s.satellitesKept } : {}),
       ...(s.satelliteBatchScales.length > 0 ? { satelliteBatchScale: s.satelliteBatchScales.map((b) => `${b.line} ${b.details}${b.free ? "" : ` Freeing ${b.rowIds.join(" or ")} needs the user's approval.`}`) } : {}),
       merging: {
+        // Under a magnetic model: of the nuclear reflections only, the satellites counted beside (as reflection_statistics and the report say).
+        ...(nuclearScope(s) ? { scope: nuclearScope(s) } : {}),
         ...uniqueView(s),
         redundancy: sig(quotedMerge(s).redundancy, 3),
         rInt: rIntOf(s),
@@ -1276,7 +1293,7 @@ function statisticsView(s: SingleCrystalLiveState): Record<string, unknown> {
   return {
     reflections: {
       [s.dataset.origin === "refinement-listing" ? "listed" : "measured"]: s.dataset.merged ? mergedMeasurement(s).length : s.magnetic ? read.length : s.observationCount,
-      ...(satellitesBeside > 0 ? { satellites: satellitesBeside } : {}),
+      ...(satellitesBeside > 0 ? { satellites: satellitesBeside, scope: nuclearScope(s) } : {}),
       // The merge SHELXL reports, as get_state and the report quote it; data holding each reflection once count each once.
       ...(s.merge.batches !== undefined ? uniqueView(s) : { unique: quoted.unique }),
       redundancy: sig(quoted.redundancy, 3),

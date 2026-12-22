@@ -41,7 +41,7 @@ import {
   filterWarning, liveStateOf, magneticCifNote, momentFit, momentFitNote, nothingToFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
   twinStepLabel, withAdpModel, withDataset, withExtinctionModel, withFit, withFixed, withHand, withLoadedStructure, withMagneticModel, withMerged, withOmitted,
   withOutlierFilter, withParameter, withParameterTies, withRadiation, withReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting,
-  satelliteBatchScales, workspaceOf, type Probe,
+  measurementForShells, satelliteBatchScales, workspaceOf, type Probe,
 } from "@/app/singleCrystalPage";
 import { KSearchPanel } from "@/components/KSearchPanel";
 import type { MagneticFit } from "@/app/magneticStep";
@@ -165,6 +165,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
 
   // Anisotropic sites whose refined U is not positive-definite (validation).
   const nonPositiveDefinite = useMemo(() => nonPositiveDefiniteSites(refinedStructure), [refinedStructure]);
+  // Merged: the measurement as loaded, which each shell's R_int reads (measurementForShells).
+  const shellMeasurement = useMemo(() => measurementForShells(view.measurement), [view.measurement]);
   // Merged under a magnetic model, the satellites kept as measured: said, with both counts.
   const satellitesKept = satellitesKeptText(view.fittedSet.merged, view.fittedSet.reflections.length);
   // Under a magnetic model, a batch of satellites alone: its scale, held at the first nuclear batch's, and why (satelliteBatchScale.ts).
@@ -802,6 +804,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
               nonPositiveDefinite={nonPositiveDefinite}
               xray={probe === "xray"}
               magnetic={model.magnetic !== null}
+              {...(model.merged ? { measurement: shellMeasurement } : {})}
               selected={selected}
               onSelect={setSelected}
               outlierFilter={outlierFilter}
