@@ -289,6 +289,29 @@ export interface BoundActiveParameter {
   readonly value: number;
 }
 
+/**
+ * A cycle of a refinement that moved an atom farther than the warning limit
+ * (thresholds.ts ATOM_MOVE_WARNING): the atom that moved farthest in it.
+ */
+export interface LargeAtomMove {
+  /** The cycle, numbered as `history` numbers its iterations (1 is the first). */
+  readonly cycle: number;
+  /** The site's label. */
+  readonly atom: string;
+  /**
+   * Its displacement in that cycle (Å): Cartesian, between its positions
+   * before and after the cycle, lattice translations removed, in the cell
+   * after the cycle.
+   */
+  readonly distance: number;
+  /** The phase the atom belongs to, by its name, when the problem has several. */
+  readonly phase?: string;
+  /** The stage of a staged refinement the cycle belongs to, when the result is a staged one's. */
+  readonly stage?: string;
+  /** The pass of a fit refined again at its own weights (SHELXL's WGHT), 1 the first, when the result is such a fit's. */
+  readonly pass?: number;
+}
+
 /** Numerical diagnostics from the least-squares Hessian. */
 export interface RefinementDiagnostics {
   /**
@@ -352,6 +375,13 @@ export interface RefinementDiagnostics {
    * reported are those of the refined parameters alone.
    */
   readonly esdWithFailed?: string;
+  /**
+   * The cycles that moved an atom farther than ATOM_MOVE_WARNING, oldest
+   * first, each with the atom that moved farthest in it (THY-128). A warning
+   * only: the steps, the status and every number are those of the fit without
+   * it. Absent when no cycle did, and for a problem that places no atoms.
+   */
+  readonly largeAtomMoves?: readonly LargeAtomMove[];
 }
 
 /** Full result of a refinement run. */

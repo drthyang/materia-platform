@@ -9,6 +9,7 @@ release fixes bugs.
 
 ### Added
 
+- **A warning when a refinement cycle moves an atom far.** After each accepted cycle the largest displacement of any atom is read (Cartesian, lattice translations removed, in the cell after the cycle; positions, mode amplitudes and riding groups all count). A cycle over 0.5 Å puts one line on the page's Result, in the Agent's refine output, in assess_refinement and in the reports: the atom, its displacement, the cycle. No step, status or number of a fit changes (THY-128).
 - **Classic GSAS `.prm` time-of-flight files read as GSAS-II reads them.**
   Every bank, chosen as an `.instprm`'s; the profile of functions 1, 3, 4 and 5
   held and evaluated with GSAS-II's function; the bank's 2θ and flight path;
@@ -448,6 +449,71 @@ release fixes bugs.
   pair (h, R·h) only where R·h sorted after h, which drops half the pairs of a law whose
   square is not the identity (35 of 59 for a four-fold in one test); its counts, ⟨H⟩ and α
   followed, and a law and its inverse disagreed. Two-fold laws are as before.
+- **The fitted curve follows a direct coordinate, a riding torsion, a magnetic site's occupancy and orbit, and a site's symmetry images.** With an `atomX`, `atomY` or
+  `atomZ` row, or a riding group's torsion, free, the powder and magnetic powder problems
+  reused the curve of the last evaluation when only that row had moved; the PDF and
+  magnetic PDF did so for a torsion (a PDF fit of a methyl's torsion stayed where it
+  started). The magnetic PDF kept its form-factor envelope when an occupancy moved, and a
+  site's symmetry images were reused for a position within 10⁻⁴ of one on the other side
+  of the coincidence tolerance; the magnetic PDF's envelope also missed a magnetic site's
+  orbit changing size. Each is worked out again now; the fits checked without such rows are
+  byte-identical to before. A propagation vector the magnetic PDF or the single-crystal fit
+  holds is refused when a tie would move it.
+- **Under a magnetic model, merging equivalents leaves the satellites as measured.**
+  They were merged by the nuclear Laue class, which averaged satellites the model makes
+  unequal (in an invented P 2₁ crystal, k = (0, ½, 0), the moment fell from 3.000 to
+  2.978 µB on data without noise), and left out as nuclear absences satellites the
+  model allows, such as (0, 1.5, 0). The nuclear reflections merge as before; the page,
+  the report and the Agent say so with both counts, and R_int, R_σ and the counts are
+  those of the nuclear reflections. Refine moments, the supercell panel and the exports
+  take the satellites as measured too, with a model or without. A project saved merged
+  under a model by an earlier version shows its fit only if its R factors are those of
+  the reflections fitted now. Without a model, and with merging off, the fit is as before.
+- **A moment given in Cartesian components is shown, reported and fitted as the
+  same vector as along the crystal axes.** On a hexagonal or monoclinic cell, a model
+  whose moments are in Cartesian components (a project written by hand or by an MCP
+  client; the app builds none) had its numbers read as along a, b, c: in the 3D views
+  of the powder and magnetic pages, the report's moment table and |m| (2.08 µB for
+  2.33 in an invented monoclinic crystal), the |m| range, the canonical sign, the
+  Agent's moment list and the mCIF's rounding; the magnetic group's mode rows were
+  written into it under the Cartesian label, so its intensities were wrong too.
+  `interpret_structure` took the norm of the numbers for |m| on any oblique cell,
+  along the axes too: the bundled Mn₃Ga example read 3.96 µB, which is now 2.83, as
+  the report and GSAS-II give it. A model along the axes is otherwise unchanged,
+  byte for byte.
+- **A FullProf `.int` file that lists F is read as F²**, not taken for F². With
+  `Itypdata` = 1 on line 3 the file holds F and σ(F): F² is its square and
+  σ(F²) = 2|F|σ(F), at least 2σ(F)² (MATERIA's own rule for a weak F), and the page,
+  the report and the Agent say so. Before, F was fitted as an
+  intensity, which halves the B factors. Load such a file again: a project saved
+  from one does not know. A file of powder intensities (`Ipow` = 2), an
+  overlapped reflection of twinned data (`Ipow` = 1) and an unknown code are
+  refused by name; they were read as F². Line 3 is told from a reflection by its
+  numbers, whatever blanks lead it ("  1.5000  1  0" was read as the reflection
+  (1, 5000, 1)); a field left empty (`1.5,,1,0`) and what Fortran does not read
+  as a number (`0x1`) are refused by name, and so is a k list longer than its count.
+- **Satellites keep their indices in an exported `.int`.** (1, 0, ½) was written as
+  (1, 0, 1). It is written as fundamental + propagation vector, with every k, −k and
+  k = 0 in the file's list, and read back as itself; a file with a k list is loaded
+  at H + k, no longer at H. The `_mag` file of a pair has the k of the magnetic
+  file, which a project keeps, or else the panel's; the panel no longer starts at
+  (1/4, 0, 1/4), and says when its k is not the file's.
+  An index that cannot be written without rounding is refused, in the FullProf and
+  GSAS-II bundles too. A file's k list is written back as it was, in its order, by
+  every writer: (0.75, 0, 0) was written as (−0.25, 0, 0), and (0, 0, 1) not as a
+  satellite. A magnetic file's satellites are written at their k by the MCP and
+  bundle writers too, which wrote them as nuclear reflections. Over MCP a `.int`'s
+  satellites come back at H + k, as on the page; `merge_magnetic_supercell`
+  refuses satellites of another k, which it put at the first k's nodes, and rows at
+  whole indices beside satellites at their real indices (a row at k = 0 was put at a
+  satellite's node); its result can be written. A project saved from a file whose one
+  vector is k = 0 is written as before. A project saved with rows of several k read at one is
+  named when it opens, and is not exported at the panel's k.
+- **An exported `.int` keeps every σ.** Columns of two decimals wrote σ 0.002 as 0.00,
+  and 0.0455 as 0.05; F² of 100000 and more did not fit. The columns are sized so
+  that F² and σ read back as given to four significant figures of σ (of F² itself in
+  a row without σ), and what does not fit is refused by name: a file whose σ are all
+  10 or more keeps SHELX's f8.2 columns.
 - **A batch of satellites alone, under a magnetic model, has its scale held against a
   nuclear batch's, with a warning, when that held scale alone ties the moment to the
   nuclear reflections.** The data cannot tell such a scale from the size of the moment:
@@ -735,6 +801,25 @@ release fixes bugs.
   Å (THY-70).** An atom listed many cells outside the unit cell lost its pairs
   in G(r) and the magnetic f(r); it now pairs as its image in the cell does.
   Every structure with its atoms near the cell is computed exactly as before.
+
+- **Decimal commas and empty fields are no longer read as other numbers.** A
+  comma was a column separator even beside spaces, and an empty field was
+  skipped: `10,02 1234 35` was read as x = 10, y = 2, σ = 1234, and `10.02,,35`
+  as an intensity of 35.
+  - Decimal commas are read where semicolons or tabs separate the columns
+    (`10,02;1234;35`), or spaces if every number has a comma. A file that can be
+    read two ways is refused, and the message names the line.
+  - Rows without a number they need are left out and counted, on the page (in
+    the notice bar) and in MCP (`summary.rowsLeftOut`, or `dropped` and
+    `problems` for an h k l list). They vanished before. In time-of-flight files
+    the bin before such a row keeps its centre.
+  - The same for reduced PDFs, PDFgui fits and plain h k l lists. Lists separated
+    by commas and patterns separated by semicolons are read now.
+  - A comma that closes each line no longer makes every error 0, and an empty
+    intensity in a GSAS-II CSV export is no longer 0 counts.
+  - **Load the data again** if they came from a file with decimal commas, a comma
+    at the end of each line, or empty fields: a saved project keeps the points as
+    they were read.
 
 ## [0.6.0] — 2026-12-10
 

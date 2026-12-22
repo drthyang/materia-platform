@@ -19,6 +19,7 @@ import type { RefinementProblem } from "@/core/refinement/engine";
 import { weightsFromSigma, excludedPointMask, applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
 import { resolveTies, tieDependence } from "@/core/refinement/constraints";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
+import { withAtomMove } from "@/core/workflow/atomMove";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { familyMembers, powderPeakIntensities, lorentzPolarization, marchDollaseFamily } from "@/core/diffraction/intensity";
 import { correctionsForPattern } from "@/core/diffraction/corrections";
@@ -844,6 +845,8 @@ export function buildPeaks(pattern: PowderPattern, applied: AppliedModel, applyL
  */
 const GEOMETRY_BINDING_KINDS = new Set<ParameterKind>([
   "cellLength", "cellAngle", "positionShift", "uAniso", "bIso", "occupancy", "poRatio",
+  // Every row that moves an atom: a direct coordinate, and a riding group's torsion (its hydrogens).
+  "atomX", "atomY", "atomZ", "ridingTorsion",
 ]);
 
 /**
@@ -1561,7 +1564,7 @@ export function powderMeasurement(spec: PowderMeasurementSpec): PowderMeasuremen
       ? occupancyAndBIsoColumns(first, pattern, parameters, profile, applyLorentz, xValues, window)
       : undefined;
 
-    return { parameters, observations, weights, dataLength, calculate, ...(analyticColumns ? { analyticColumns } : {}) };
+    return { parameters, observations, weights, dataLength, calculate, ...(analyticColumns ? { analyticColumns } : {}), ...withAtomMove(phases, parameters) };
   };
 
   const curvesAt = (values: Readonly<Record<string, number>>): PowderCurves => {

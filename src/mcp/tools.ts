@@ -13,6 +13,7 @@
  * resolved tool calls (see docs/AGENT_TOOLS.md).
  */
 
+import { squaredFromText } from "@/core/diffraction/squaredF";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfPattern, PdfScatteringType, PowderPattern, SineTransformRecord } from "@/core/diffraction/types";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
@@ -20,8 +21,9 @@ import { isMagneticModelParameterKind, isMomentParameterKind, type LinearRestrai
 import type { FitRange, PowderProfile } from "@/core/workflow/powder";
 import type { MagneticModel } from "@/core/magnetic/types";
 import { parseMagneticCif } from "@/parsers/cif";
-import { parsePowderData } from "@/parsers/powderData";
-import { parsePdfData } from "@/parsers/pdfData";
+import { readPowderData } from "@/parsers/powderData";
+import { leftOutNote, rowsLeftOut, type RowsLeftOut } from "@/parsers/numberTable";
+import { readPdfData } from "@/parsers/pdfData";
 import { looksLikeFgr, parseFgr, fgrToPattern, type FgrSignal } from "@/parsers/fgrData";
 import { detectDataFormat } from "@/parsers/detectFormat";
 import { defaultInstrumentBank, instrumentBank, parseInstrumentFile, parseInstrumentParameters, unreadBankSentence } from "@/parsers/instrument";
@@ -93,9 +95,9 @@ import { XI_DEFAULT_STEP, correlationLengthEstimate, freeInstrumentCautions, qbr
 import { formDeltaChi2, formsNote, jointFromTwoStarts, jointTwoPhaseFit, localStructureParameters, type JointTwoPhaseFit, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
 import { SHARED_KINDS, localModelParameters, twoPhaseCorrelationLength, type CrossoverFit } from "@/core/workflow/pdfTwoPhaseXi";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
-import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
+import { atSatellites, listedText, parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
 import { looksLikeSnsTofHkl, parseSnsTofHkl } from "@/parsers/snsTofHkl";
-import { batchesNotInInt, writeFullProfInt } from "@/core/export/fullprofInt";
+import { batchesNotInInt, intRowsOf, writeFullProfInt } from "@/core/export/fullprofInt";
 import { refinementBundle, type BundleTarget } from "@/core/export/bundle";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { instrumentBackgroundDefault } from "@/core/workflow/backgroundDefaults";
@@ -151,7 +153,7 @@ export function parse_structure(args: { cif: string; id?: string; spaceGroupSett
 export function parse_powder_data(args: { text: string; filename?: string; instrument?: InstrumentParameters; bank?: number }): {
   detected: { dataType: string; xUnit?: string; source: string; confidence: string; note?: string };
   pattern: PowderPattern;
-  summary: { points: number; xUnit: string; xMin: number; xMax: number; radiation: string; bank?: number; banksInFile?: number[] };
+  summary: { points: number; xUnit: string; xMin: number; xMax: number; radiation: string; bank?: number; banksInFile?: number[]; rowsLeftOut?: RowsLeftOut };
 } {
   // The instrument sets the radiation: X-ray or neutron, λ, polarization, a lab tube's Kα₂.
   const fmt = detectDataFormat({ text: args.text, filename: args.filename ?? "data", ...(args.instrument ? { instrument: args.instrument } : {}) });
@@ -165,15 +167,16 @@ export function parse_powder_data(args: { text: string; filename?: string; instr
     throw new Error(banks ? `Bank ${args.bank} not found in the data file (it has bank${banksInFile.length === 1 ? "" : "s"} ${banksInFile.join(", ")})` : "`bank` selects a bank of a GSAS histogram file; this file has no banks");
   }
   const bankRead = args.bank ?? banks?.[0]?.bankNumber;
-  const pattern = isGsasHistogram(args.text)
-    ? parseGsasHistogramPattern(args.text, "data", args.filename ?? "data", { radiation: fmt.radiation, ...(args.bank !== undefined ? { bank: args.bank } : {}) })
-    : parsePowderData(args.text, {
+  const { pattern, leftOut } = isGsasHistogram(args.text)
+    ? { pattern: parseGsasHistogramPattern(args.text, "data", args.filename ?? "data", { radiation: fmt.radiation, ...(args.bank !== undefined ? { bank: args.bank } : {}) }), leftOut: [] }
+    : readPowderData(args.text, {
       id: "data",
       name: args.filename ?? "data",
       xUnit: fmt.xUnit,
       radiation: fmt.radiation,
       ...(fmt.radiation.kind !== "neutron-tof" ? { wavelength: fmt.radiation.wavelength } : {}),
     });
+  if (pattern.points.length < 3) throw new Error(`fewer than 3 usable data rows${leftOutNote(leftOut)}`);
   const xs = pattern.points.map((p) => p.x);
   return {
     detected: { dataType: fmt.dataType, ...(fmt.xUnit ? { xUnit: fmt.xUnit } : {}), source: fmt.source, confidence: fmt.confidence, ...(fmt.note ? { note: fmt.note } : {}) },
@@ -181,6 +184,7 @@ export function parse_powder_data(args: { text: string; filename?: string; instr
     summary: {
       points: pattern.points.length, xUnit: pattern.xUnit, xMin: minMax(xs).min, xMax: minMax(xs).max, radiation: pattern.radiation.kind,
       ...(bankRead !== undefined ? { bank: bankRead, banksInFile } : {}),
+      ...rowsLeftOut(leftOut),
     },
   };
 }
@@ -970,7 +974,7 @@ function magneticPowderOutputs(args: MagneticPowderArgs, refined: RefinementPara
   components: { x: number[]; yObs: number[]; yNuclear: number[]; yMagnetic: number[]; yCalc: number[] };
 } {
   const phases = (args.extraPhases ?? []).map((s) => ({ structure: s, id: s.id }));
-  const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])));
+  const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])), applyParameters(args.structure, args.bindings, resolveTies(refined, Object.fromEntries(refined.map((p) => [p.id, p.value])))).model.cell);
   const c = magneticPowderComponents(args.structure, refinedMagnetic, args.pattern, refined, args.bindings, args.profile, phases);
   const excluded = excludedPointMask(c.yObs);
   const inWindow = (x: number): boolean => !args.fitRange || (x >= args.fitRange.min && x <= args.fitRange.max);
@@ -1272,6 +1276,8 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
   kVectors: [number, number, number][];
   /** Line-numbered {line, expected, found} diagnostics for skipped rows ([] when clean). */
   problems: { line: number; expected: string; found: string }[];
+  /** What the reader converted (a FullProf file of F). */
+  note?: string;
 } {
   const id = args.id ?? "sc-hkl";
   const name = args.name ?? "single crystal";
@@ -1282,14 +1288,18 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
   const skipForwardBeam = args.skipForwardBeam ?? true;
   if (looksLikeFullProfInt(args.text)) {
     const parsed = parseFullProfInt(args.text, { skipForwardBeam });
+    // Satellites at their real indices H + k, as the page, a project and the Agent have them; the file's list kept to write them back about.
+    const placed = atSatellites(parsed);
+    const said = [listedText(parsed), placed.said].filter((t) => t !== null).join("; ");
     return {
-      dataset: { id, name, radiation: { kind: "neutron", wavelength: parsed.wavelength ?? 1.0 }, reflections: parsed.reflections },
+      dataset: { id, name, radiation: { kind: "neutron", wavelength: parsed.wavelength ?? 1.0 }, reflections: placed.reflections, ...(placed.kVectors ? { kVectors: placed.kVectors } : {}), ...(parsed.fromF ? { squaredFrom: parsed.fromF } : {}) },
       kept: parsed.reflections.length,
       dropped: parsed.skipped - parsed.forwardBeamSkipped,
       forwardBeamSkipped: parsed.forwardBeamSkipped,
       format: "fullprof",
       kVectors: (parsed.kVectors ?? []).map((k) => [...k] as [number, number, number]),
       problems: parsed.problems.map((p) => ({ ...p })),
+      ...(said ? { note: `FullProf .int: ${said}.` } : {}),
     };
   }
   // A TOPAZ time-of-flight file before SHELX: its first 32 columns are HKLF 4,
@@ -1316,6 +1326,7 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
         id, name, radiation: { kind: "neutron", wavelength: 1.54 },
         reflections: parsed.reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, iObs: r.intensity, sigma: r.sigma, ...(parsed.hasBatches && r.batch !== undefined ? { batch: r.batch } : {}) })),
         ...(isRefinementListing(args.text) ? { origin: "refinement-listing" as const } : {}),
+        ...(parsed.fromF ? { squaredFrom: parsed.fromF } : {}),
       },
       kept: parsed.reflections.length,
       dropped: parsed.skipped,
@@ -1323,17 +1334,18 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
       format: isHkl && !isCifReflectionLoop(args.text) ? "shelx" : "fcf",
       kVectors: [],
       problems: [],
+      ...(parsed.fromF ? { note: `The .fcf file: ${squaredFromText(parsed.fromF)}.` } : {}),
     };
   }
-  const { reflections, forwardBeamSkipped } = parseHklRows(args.text, { skipForwardBeam });
+  const { reflections, forwardBeamSkipped, leftOut } = parseHklRows(args.text, { skipForwardBeam });
   return {
     dataset: { id, name, radiation: { kind: "neutron", wavelength: 1.54 }, reflections },
     kept: reflections.length,
-    dropped: 0,
+    dropped: leftOut.length,
     forwardBeamSkipped,
     format: "list",
     kVectors: [],
-    problems: [],
+    problems: leftOut.map((r) => ({ line: r.line, expected: "h k l I σ", found: r.text })),
   };
 }
 
@@ -1421,9 +1433,9 @@ export function build_modulated_moment_model(args: {
 
 /**
  * Serialize a single-crystal dataset to a FullProf `.int` file (Phase 3). Writes
- * the plain nuclear variant (h k l F² σ cod) through the declared Fortran format;
- * pass `kVectors` + per-reflection `kIndex` for the propagation-vector variant
- * (satellite = H + k_nv). The k path is pending external FullProf validation.
+ * the plain nuclear variant (h k l F² σ cod) through the declared Fortran format,
+ * and the propagation-vector variant for satellites given by their real indices
+ * or by `kVectors` + per-reflection `kIndex` (satellite = H + k_nv). The k path is pending external FullProf validation.
  */
 export function write_single_crystal_data(args: {
   dataset: SingleCrystalDataset;
@@ -1434,11 +1446,19 @@ export function write_single_crystal_data(args: {
 }): { text: string; reflections: number; note?: string } {
   const rad = args.dataset.radiation;
   const wavelength = args.wavelength ?? (rad.kind === "neutron-tof" ? 0 : rad.wavelength);
-  const text = writeFullProfInt(args.dataset.reflections, {
+  // Given vectors as given; else the dataset's own list, or its one k (a magnetic file's fundamentals).
+  // Rows numbered for given vectors (kIndex) as given; rows at their real indices about the given vectors, else the dataset's own list, or its one k.
+  const numbered = args.dataset.reflections.some((r) => (r as { readonly kIndex?: number }).kIndex !== undefined);
+  const { propagation: _p, ...unlisted } = args.dataset;
+  // Fundamentals (every index whole) with the caller's vectors: each of the one vector given, nv = 1 (the FullProf single-k convention,
+  // as written before 2026-12-22); with several, the writer asks which. Rows at their real indices about the given vectors.
+  const fundamentals = args.kVectors !== undefined && args.dataset.reflections.every((r) => [r.h, r.k, r.l].every((x) => Number.isInteger(x)));
+  const rows = args.kVectors && (numbered || fundamentals) ? { reflections: args.dataset.reflections, kVectors: args.kVectors } : intRowsOf(args.kVectors ? { ...unlisted, kVectors: args.kVectors } : args.dataset, args.kVectors ? "caller" : "file");
+  const text = writeFullProfInt(rows.reflections, {
     ...(args.title !== undefined ? { title: args.title } : {}),
     wavelength,
     ...(args.format !== undefined ? { format: args.format } : {}),
-    ...(args.kVectors ? { kVectors: args.kVectors } : {}),
+    ...(rows.kVectors ? { kVectors: rows.kVectors } : {}),
   });
   const note = batchesNotInInt(args.dataset);
   return { text, reflections: args.dataset.reflections.length, ...(note ? { note } : {}) };
@@ -1524,7 +1544,7 @@ export function parse_pdf_data(args: { text: string; filename?: string; signal?:
     points: number; rMin: number; rMax: number; rStep?: number;
     scatteringType: string; radiationAssumed?: true; qmax?: number; qdamp?: number; composition?: string;
     dscale?: number; fitrmin?: number; fitrmax?: number;
-    sourceKind?: string; sigma?: string; transform?: SineTransformRecord;
+    sourceKind?: string; sigma?: string; transform?: SineTransformRecord; rowsLeftOut?: RowsLeftOut;
   };
 } {
   // PDFgui .fgr fit exports first: the generic reader's column heuristics
@@ -1533,7 +1553,7 @@ export function parse_pdf_data(args: { text: string; filename?: string; signal?:
     const fgr = parseFgr(args.text);
     const signal = args.signal ?? "observed";
     const pattern = fgrToPattern(fgr, { id: "pdf", signal, ...(args.filename ? { filename: args.filename } : {}) });
-    if (pattern.points.length < 3) throw new Error("fewer than 3 usable G(r) rows");
+    if (pattern.points.length < 3) throw new Error(`fewer than 3 usable G(r) rows${leftOutNote(fgr.leftOut)}`);
     const note = signal === "difference"
       ? "PDFgui fit export: pattern carries the fit RESIDUAL Gdiff (the mPDF signal), not a total G(r)"
       : "PDFgui fit export: observed rebuilt as Gcalc + Gdiff";
@@ -1549,14 +1569,15 @@ export function parse_pdf_data(args: { text: string; filename?: string; signal?:
         ...(fgr.dscale !== undefined ? { dscale: fgr.dscale } : {}),
         ...(fgr.fitrmin !== undefined ? { fitrmin: fgr.fitrmin } : {}),
         ...(fgr.fitrmax !== undefined ? { fitrmax: fgr.fitrmax } : {}),
+        ...rowsLeftOut(fgr.leftOut),
       },
     };
   }
   if (args.signal !== undefined) throw new Error("`signal` applies only to PDFgui .fgr fit exports");
   const fmt = detectDataFormat({ text: args.text, filename: args.filename ?? "data.gr" });
   if (fmt.dataType !== "pdf") throw new Error(`detected ${fmt.dataType} data, not a reduced PDF — use the powder/single-crystal path`);
-  const pattern = parsePdfData(args.text, { id: "pdf", ...(args.filename ? { filename: args.filename } : {}), ...(args.scatteringType ? { scatteringType: args.scatteringType } : {}) });
-  if (pattern.points.length < 3) throw new Error("fewer than 3 usable G(r) rows");
+  const { pattern, leftOut } = readPdfData(args.text, { id: "pdf", ...(args.filename ? { filename: args.filename } : {}), ...(args.scatteringType ? { scatteringType: args.scatteringType } : {}) });
+  if (pattern.points.length < 3) throw new Error(`fewer than 3 usable G(r) rows${leftOutNote(leftOut)}`);
   const rMin = pattern.points[0]!.r;
   const rMax = pattern.points[pattern.points.length - 1]!.r;
   return {
@@ -1578,6 +1599,7 @@ export function parse_pdf_data(args: { text: string; filename?: string; signal?:
         ? pattern.transform ? "propagated from the S(Q) error column" : "from the file's dG column"
         : "none",
       ...(pattern.transform ? { transform: pattern.transform } : {}),
+      ...rowsLeftOut(leftOut),
     },
   };
 }
@@ -2228,7 +2250,7 @@ export async function refine_mpdf(args: {
   const refined = args.parameters.map((p) => ({ ...p, value: result.parameters[p.id] ?? p.value }));
   // The protocol never carries the refined magnetic model back; every caller
   // reconstructs it from the converged values (the magnetic powder convention).
-  const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])));
+  const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])), applyParameters(args.structure, args.bindings, resolveTies(refined, Object.fromEntries(refined.map((p) => [p.id, p.value])))).model.cell);
   const c = mpdfComponents(args.structure, refinedMagnetic, args.pattern, refined, args.bindings, args.fitRange);
   const inRange = (r: number): boolean =>
     (args.fitRange?.min === undefined || r >= args.fitRange.min) &&

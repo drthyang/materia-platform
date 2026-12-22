@@ -662,6 +662,11 @@ approximate, however plausible its output looks.
   A version before 2026-12-21 with the σ filter on is one such case too. A flag in the
   project file saying which version merged it would settle all of them; there is none.
 - The FullProf `.int` k-vector header variant has not been checked in FullProf.
+- A FullProf `.int`'s `cod` column (the number of the scale factor, FullProf manual)
+  is kept with each reflection but not used: it gives no batch scale.
+- A project saved before 2026-12-21 keeps its reflections as they were read then:
+  the F of a `.int` with `Itypdata` 1 as if they were F², and the satellites of a
+  file with a k list at the fundamentals' indices. Load such a file again.
   Real files use the supercell merge instead.
 
 **Known issues**
@@ -826,6 +831,35 @@ Conventions are pinned in
   is an error.
 - Powder patterns: two- or three-column text (x y [σ]), the GSAS-II CSV export,
   ILL powder files, and GSAS standard histograms (`.gsa`, `.gss`, `.fxye`).
+- Columns of text (powder x y [σ], a reduced PDF, a plain h k l I [σ] list) may
+  be separated by spaces, tabs, semicolons or commas. A **decimal comma** is
+  read only where the file shows it without doubt: semicolons or tabs between
+  the columns, or spaces if every number has a comma (the indices of an h k l
+  list need none). So `10,02;1234;35` is read and `10,02 1234 35` is refused, as
+  is every file that can be read two ways; the message names the line. So is
+  `10,5` or `1,234` in every row, two columns of whole numbers or one of decimal
+  commas: a space after the comma, or another separator, says that there are two.
+  A comma that groups three digits (`1,234.0`) is read as a thousands separator
+  only in a file with decimal points whose columns are separated by semicolons
+  or tabs.
+- A row with a field empty, missing or not a number is left out, and the page
+  and MCP say how many and in which lines. So is a row without σ in a file
+  whose other rows give one, and a row with another number of columns than the
+  table; more than one such row in ten and the file is refused. An empty field
+  is one between two separators, at the start of a line too. A column that is
+  empty in every row is layout and is ignored (a tab before each line, two tabs
+  that line up the columns), so an intensity column with no value in any row
+  cannot be told from it: `10.02`, two tabs, `35` in every row is x and y = 35.
+  Two tabs in some rows only are a missing value, and those rows are left out.
+  Lines of words below the last row are a footer.
+- In a time-of-flight file one short row costs two points, its own and the one
+  before it: the first column is a bin's edge, and without it the bin before has
+  no upper edge. A row that lacks only its intensity costs one.
+- What no reader can tell: `9,50,535,231,25` in every row is five whole
+  numbers, or 9.50, 535.231 and 25. Such a file is refused as soon as one of its
+  numbers shows it ("10,02"), and otherwise read as more columns than it has. A
+  space as thousands separator (`9.50 21 812.225`) separates columns, as any
+  space does. Check the first points of such a file.
 - Instrument files: GSAS-II `.instprm`, classic GSAS `.prm`, and FullProf `.irf`
   (including the `INSTRM=6` variant). Every value must be a plain, finite number:
   a Fortran D exponent (`1D+0`) or a unit after the number is refused, and named.

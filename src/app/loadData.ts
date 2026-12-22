@@ -8,6 +8,7 @@
  * These are pure functions (no React) so they can be unit-tested directly.
  */
 
+import { squaredFromText } from "@/core/diffraction/squaredF";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PowderPattern, Radiation, SingleCrystalDataset, SingleCrystalReflection } from "@/core/diffraction/types";
 import { radiationOf, type InstrumentParameters } from "@/core/diffraction/instrument";
@@ -17,9 +18,10 @@ import { powderParameters, singleCrystalParameters } from "@/examples/synthetic"
 import { powderCurves } from "@/core/workflow/powder";
 import { singleCrystalComparison } from "@/core/workflow/singleCrystal";
 import { parseHklRows } from "@/parsers/hkl";
+import type { LeftOutRow } from "@/parsers/numberTable";
 import { cifRadiation, embeddedHkl, isCifReflectionLoop, isRefinementListing, parseFcf, parseShelxHkl, type ShelxHklParse } from "@/parsers/shelxHkl";
 import { parseReflectionList } from "@/parsers/reflectionList";
-import { parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
+import { aboutOneK, atSatellites, listedText, parseFullProfInt, looksLikeFullProfInt } from "@/parsers/fullprofInt";
 import { looksLikeSnsTofHkl, parseSnsTofHkl } from "@/parsers/snsTofHkl";
 import { dSpacing } from "@/core/crystal/unitCell";
 
@@ -112,6 +114,10 @@ export interface LoadedReflections {
   readonly format: "gsas" | "shelx" | "shelx-cif" | "fcf" | "fullprof" | "sns-tof" | "list";
   /** The radiation the file names (a CIF's), when it names one. */
   readonly radiationNamed?: string;
+  /** The rows of a plain list that gave no reflection, counted in `dropped` (the other formats give the number alone). */
+  readonly leftOut?: readonly LeftOutRow[];
+  /** What the reader did with the file that the user has to know: F squared, satellites placed. */
+  readonly remarks?: readonly string[];
 }
 
 export interface LoadReflectionOptions {
@@ -164,12 +170,16 @@ export function loadReflectionDataset(
   if (looksLikeFullProfInt(text)) {
     const parsed = parseFullProfInt(text, { skipForwardBeam });
     const wavelength = parsed.wavelength ?? 1.0;
+    // The page's own reflections have their real indices; the magnetic partner's are fundamentals about one k.
+    const placed = opts.role === "magnetic" ? aboutOneK(parsed) : atSatellites(parsed);
+    const remarks = [listedText(parsed), placed.said].filter((t) => t !== null);
     return {
-      dataset: { id: datasetId, name, radiation: { kind: "neutron", wavelength }, reflections: parsed.reflections },
+      dataset: { id: datasetId, name, radiation: { kind: "neutron", wavelength }, reflections: placed.reflections, ...(placed.k ? { propagation: placed.k } : {}), ...(placed.kVectors ? { kVectors: placed.kVectors } : {}), ...(parsed.fromF ? { squaredFrom: parsed.fromF } : {}) },
       kept: parsed.reflections.length,
       dropped: parsed.skipped - parsed.forwardBeamSkipped,
       forwardBeamSkipped: parsed.forwardBeamSkipped,
       format: "fullprof",
+      ...(remarks.length > 0 ? { remarks } : {}),
     };
   }
   if (isGsasReflectionList(text)) {
@@ -239,19 +249,21 @@ export function loadReflectionDataset(
       h: r.h, k: r.k, l: r.l, iObs: r.intensity, sigma: r.sigma, ...(shelx.parse.hasBatches && r.batch !== undefined ? { batch: r.batch } : {}),
     }));
     return {
-      dataset: { id: datasetId, name, radiation: unnamed, reflections, ...(isRefinementListing(text) ? { origin: "refinement-listing" as const } : {}) },
+      dataset: { id: datasetId, name, radiation: unnamed, reflections, ...(isRefinementListing(text) ? { origin: "refinement-listing" as const } : {}), ...(shelx.parse.fromF ? { squaredFrom: shelx.parse.fromF } : {}) },
       kept: reflections.length,
       dropped: shelx.parse.skipped,
       forwardBeamSkipped: shelx.parse.forwardBeamSkipped,
       format: shelx.format,
+      ...(shelx.parse.fromF ? { remarks: [squaredFromText(shelx.parse.fromF)] } : {}),
       ...fromStructure,
     };
   }
-  const { reflections, forwardBeamSkipped } = parseHklRows(text, { skipForwardBeam });
+  const { reflections, forwardBeamSkipped, leftOut } = parseHklRows(text, { skipForwardBeam });
   return {
     dataset: { id: datasetId, name, radiation: unnamed, reflections },
     kept: reflections.length,
-    dropped: 0,
+    dropped: leftOut.length,
+    leftOut,
     forwardBeamSkipped,
     format: "list",
     ...fromStructure,
@@ -262,6 +274,14 @@ export function loadReflectionDataset(
  * Status-message suffix naming what a reflection load left out, e.g.
  * " (1 dropped, 1 forward-beam 0 0 0 row skipped)" — "" when nothing was.
  */
+/** How the page's notice of the reader's remarks begins: the next data file replaces it. */
+export const READ_NOTE = "Read “";
+
+/** The page's notice of what the reader did with the file, or null when there is nothing to say. */
+export function readNote(loaded: Pick<LoadedReflections, "remarks">, fileName: string): string | null {
+  return loaded.remarks?.length ? `${READ_NOTE}${fileName}”: ${loaded.remarks.join(". ")}.` : null;
+}
+
 export function describeDrops(loaded: LoadedReflections): string {
   const parts: string[] = [];
   if (loaded.dropped > 0) parts.push(`${loaded.dropped} dropped`);

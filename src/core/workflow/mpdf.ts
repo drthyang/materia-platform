@@ -31,6 +31,7 @@
  * `fourierMoment.ts` complex-coefficient route (deferred).
  */
 
+import { movingPropagationRow } from "@/core/magnetic/refinableK";
 import type { StructureModel } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
 import type { PdfPattern } from "@/core/diffraction/types";
@@ -49,6 +50,7 @@ import type { MpdfSpin, SpinPair } from "@/core/magnetic/mpdf";
 import { applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
+import { withAtomMove } from "@/core/workflow/atomMove";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { expandStructureAtoms } from "@/core/diffraction/structureFactor";
 import { pairSourceFor } from "@/core/pdf/pairEnumerator";
@@ -239,8 +241,12 @@ export function buildMpdfProblem(
     if (unsupported) throw new Error(unsupported);
     // A moving k changes the spin box itself (and an off-rational value has no
     // box at all): the magnetic PDF keeps k fixed.
-    if (parameters.some((p) => p.kind === "propagationK" && !p.fixed)) {
-      throw new Error("The magnetic PDF keeps k fixed — refine k against Bragg satellites on the powder page.");
+    // A commensurate k is held: a free k row, or one tied to a free row, is refused by name.
+    const moving = movingPropagationRow(parameters);
+    if (moving) {
+      throw new Error(moving.by === moving.row
+        ? "The magnetic PDF keeps k fixed — refine k against Bragg satellites on the powder page."
+        : `The magnetic PDF keeps k fixed, and ${moving.row.label} is tied to ${moving.by.label}, which is free: hold ${moving.by.label} or remove the tie. Refine k against Bragg satellites on the powder page.`);
     }
   }
   const momentIds = [...new Set(bindings.filter((b) => MOMENT_KINDS.has(b.kind)).map((b) => b.parameterId))];
@@ -256,6 +262,7 @@ export function buildMpdfProblem(
   let lastSpinGeomKey: string | null = null;
   let cachedSpinPairs: SpinPair[] = [];
   let cachedEnvelope: ReturnType<typeof formFactorEnvelope> | null = null;
+  let lastEnvelopeKey: string | null = null;
 
   const magneticComponent = (
     resolved: Readonly<Record<string, number>>,
@@ -268,7 +275,7 @@ export function buildMpdfProblem(
     for (const id of momentIds) fieldKey += `|${resolved[id]}`;
     for (const id of occupancyIds) fieldKey += `|${resolved[id]}`;
     if (fieldKey !== lastFieldKey) {
-      const appliedMag = applyMagneticMoments(magnetic, bindings, resolved);
+      const appliedMag = applyMagneticMoments(magnetic, bindings, resolved, applied.model.cell);
       cachedField = buildSpinField(applied.model, appliedMag);
       lastFieldKey = fieldKey;
     }
@@ -283,9 +290,15 @@ export function buildMpdfProblem(
       lastSpinGeomKey = geomKey;
     }
     // The mean ⟨j0⟩ over the spins: each tabulated ion weighted by its number
-    // of spins (one envelope serves every pair, so two ions share their mean).
-    // Kept for the problem: the occupancies it is weighted by barely move it.
-    cachedEnvelope ??= formFactorEnvelope(j0Profile(field.ions.map((ion) => ion.id), 25, 0.01, field.ions.map((ion) => ion.spins)), 5, step);
+    // of spins, counted with their occupancies (one envelope serves every
+    // pair, so two ions share their mean). Keyed on those populations
+    // themselves: an occupancy, and a site's orbit (a position on or off a
+    // special position), both change them.
+    const envelopeKey = field.ions.map((ion) => `${ion.id}:${ion.spins}`).join("|");
+    if (cachedEnvelope === null || envelopeKey !== lastEnvelopeKey) {
+      cachedEnvelope = formFactorEnvelope(j0Profile(field.ions.map((ion) => ion.id), 25, 0.01, field.ions.map((ion) => ion.spins)), 5, step);
+      lastEnvelopeKey = envelopeKey;
+    }
 
     const mpdfParams = applied.mpdf ?? MPDF_DEFAULTS;
     const f = computeNormalizedMpdf(field.cell, field.spins, rMag, {
@@ -363,7 +376,7 @@ export function buildMpdfProblem(
     return out;
   };
 
-  return { parameters, observations, weights, dataLength: rValues.length, calculate };
+  return { parameters, observations, weights, dataLength: rValues.length, calculate, ...withAtomMove([{ structure, bindings }], parameters) };
 }
 
 /** Obs / nuclear / magnetic / total / difference G(r) curves for the current
