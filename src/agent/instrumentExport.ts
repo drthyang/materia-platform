@@ -17,6 +17,7 @@ import { tofFileProfileOf } from "@/app/powderSpec";
 import { dataBankRef, dataBanksOf, matchingInstrumentBank } from "@/app/bankChoice";
 import { parseInstrumentFile, type InstrumentBank } from "@/parsers/instrument";
 import { APP_VERSION } from "@/app/constants";
+import { tofAbscissaeOf } from "@/parsers/tofBins";
 
 export interface ExportInstrumentInput {
   readonly standard: CalibrationStandardId;
@@ -54,9 +55,8 @@ export function exportInstrument(s: PowderLiveState, input: ExportInstrumentInpu
     a = lattice.a;
     cellNote = lattice.note;
   }
-  const jobs = bankJobs(s);
-  const wanted = input.banks ? jobs.filter((j) => input.banks!.includes(j.bank)) : jobs;
-  if (wanted.length === 0) throw new Error(`no data bank ${input.banks?.join(", ")}: the data have bank${jobs.length > 1 ? "s" : ""} ${jobs.map((j) => j.bank).join(", ")}`);
+  // Only the banks named are built (a bank not named needs no starting instrument); a named one not in the data is refused by name.
+  const wanted = bankJobs(s, input.banks);
 
   const structure = standardStructure(standard, a);
   const results = wanted.map((j) => ({ job: j, result: calibrateTofBank({ structure, pattern: j.pattern, start: j.start, ...(j.fitRange ? { fitRange: j.fitRange } : {}) }) }));
@@ -84,12 +84,26 @@ export function exportInstrument(s: PowderLiveState, input: ExportInstrumentInpu
  * flagged), no low statistics, not stopped.
  */
 export function cleanBank(r: TofCalibrationResult): boolean {
-  return r.status === "calibrated" && r.separable && r.settled && !r.guardStops.some((g) => g.bound) && !r.flags.some((f) => f.startsWith("Low statistics") || f.startsWith("Stopped"));
+  return bankFlags(r).length === 0;
+}
+
+/** The flags that leave a bank out of the file unless `banks` names it: every flag but a term held for a correlation, which is named apart (`held`). */
+const FLAGGING = ["Not calibrated", "Not determined", "Not separable", "Not settled", "Low statistics", "Stopped", "Poor fit", "Held far"];
+
+/** A bank's flags, each with its reason: what leaves it out of the file unless named; empty for a clean bank. */
+export function bankFlags(r: TofCalibrationResult): string[] {
+  const bound = new Set(r.guardStops.filter((g) => g.bound).map((g) => g.why));
+  return [...(r.status === "calibrated" ? [] : r.flags.length ? [] : ["Not calibrated."]), ...r.flags.filter((f) => bound.has(f) || FLAGGING.some((k) => f.startsWith(k)))];
+}
+
+/** The terms held for a correlation or because the data cannot determine them, and why: named, and no flag by themselves. */
+function heldTerms(r: TofCalibrationResult): string[] {
+  return r.guardStops.filter((g) => !g.bound).map((g) => g.why);
 }
 
 /** What the model reads of one bank. */
 function bankView(bank: number, r: TofCalibrationResult, written: boolean): Record<string, unknown> {
-  if (r.status !== "calibrated") return { bank, written: false, flags: r.flags };
+  if (r.status !== "calibrated") return { bank, written: false, flags: bankFlags(r) };
   const terms: Record<string, unknown> = {};
   for (const t of CALIBRATED_TERMS) {
     const v = r.terms[t];
@@ -103,13 +117,16 @@ function bankView(bank: number, r: TofCalibrationResult, written: boolean): Reco
     wR: Number(r.wR.toFixed(2)), gof: Number(r.gof.toFixed(2)),
     terms,
     uiso: Object.fromEntries(Object.entries(r.uiso).map(([site, u]) => [site, { value: Number(u.value.toPrecision(4)), esd: Number(u.esd.toPrecision(2)) }])),
-    flags: r.flags,
+    ...(heldTerms(r).length ? { held: heldTerms(r) } : {}),
+    flags: bankFlags(r),
   };
 }
 
 /** Every bank of the loaded data, each with its starting instrument (paired as the Instrument card pairs them). */
-function bankJobs(s: PowderLiveState): BankJob[] {
+function bankJobs(s: PowderLiveState, only?: readonly number[]): BankJob[] {
   const file = s.files?.instrument ? parseInstrumentFile(s.files.instrument.text) : null;
+  // The calibrated file is a GSAS-II .instprm written over the starting one's lines: a classic GSAS .prm has none of its keys.
+  if (file?.banks.some((b) => b.format === "prm")) throw new Error("the starting instrument file is a classic GSAS .prm, whose records are not a GSAS-II .instprm's lines: the calibrated file cannot be written from it. Load the instrument's GSAS-II .instprm (GSAS-II writes one from a .prm) on the Instrument card");
   const pageBank = s.files?.data?.bank;
   const startOf = (bank: number, difC?: number): { start: TofInstrument; texts?: ReadonlyMap<string, string> } => {
     const chosen: InstrumentBank | null = file ? matchingInstrumentBank(file, { bank, ...(difC !== undefined ? { difC } : {}) }) : null;
@@ -119,12 +136,16 @@ function bankJobs(s: PowderLiveState): BankJob[] {
     }
     return { start, ...(chosen && chosen.texts.size > 0 ? { texts: chosen.texts } : {}) };
   };
-  const banks = dataBanksOf(s.files?.data?.text);
+  const banks = dataBanksOf(s.files?.data?.text, tofAbscissaeOf(s.files?.data));
+  const numbers = !banks || banks.length <= 1 ? [pageBank ?? banks?.[0]?.bankNumber ?? 1] : banks.filter((b) => b.xUnit === "tof").map((b) => b.bankNumber);
+  const missing = (only ?? []).filter((n) => !numbers.includes(n));
+  if (missing.length > 0) throw new Error(`no data bank ${missing.join(", ")}: the data have bank${numbers.length > 1 ? "s" : ""} ${numbers.join(", ")}`);
+  const wanted = (n: number): boolean => !only || only.includes(n);
   if (!banks || banks.length <= 1) {
-    const bank = pageBank ?? banks?.[0]?.bankNumber ?? 1;
+    const bank = numbers[0]!;
     return [{ bank, pattern: s.pattern, ...startOf(bank, banks?.[0]?.meta?.difC), ...(s.fitRange ? { fitRange: s.fitRange } : {}) }];
   }
-  return banks.filter((b) => b.xUnit === "tof").map((b) => {
+  return banks.filter((b) => b.xUnit === "tof" && wanted(b.bankNumber)).map((b) => {
     const page = b.bankNumber === (pageBank ?? banks[0]!.bankNumber);
     const pattern: PowderPattern = page ? s.pattern : { id: `bank${b.bankNumber}`, name: `bank ${b.bankNumber}`, xUnit: "tof", radiation: s.pattern.radiation, points: b.points };
     const ref = dataBankRef(b);

@@ -303,6 +303,8 @@ export function bundleInstrumentNote(rawInstrument: Session["rawInstrument"], in
 /** The files as the Agent's port gives them (port.ts `files`): the data and the instrument file, each with the bank the page reads. */
 export function agentFiles(rawData: Session["rawData"], rawInstrument: Session["rawInstrument"]): { files?: NonNullable<PowderLiveState["files"]> } {
   const file = (f: { name: string; text: string; bank?: number } | undefined) => (f ? { name: f.name, text: f.text, ...(f.bank !== undefined ? { bank: f.bank } : {}) } : undefined);
-  const data = file(rawData), instrument = file(rawInstrument);
+  // The data's time-of-flight reading goes with it, so that every bank is read as the page's was (tofAbscissaeOf).
+  const data = rawData ? { ...file(rawData)!, ...(rawData.tofAbscissae !== undefined ? { tofAbscissae: rawData.tofAbscissae } : {}) } : undefined;
+  const instrument = file(rawInstrument);
   return data || instrument ? { files: { ...(data ? { data } : {}), ...(instrument ? { instrument } : {}) } } : {};
 }

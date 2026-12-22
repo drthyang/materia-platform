@@ -12,6 +12,7 @@
  * The powder, PDF and single-crystal pages publish one.
  */
 
+import type { TofAbscissae } from "@/parsers/tofBins";
 import type { MagneticAgentHandle } from "@/agent/magneticPort";
 import type { TwoPhaseXiView } from "@/app/pdfPage";
 import type { XiMethod } from "@/core/workflow/pdfBoxcar";
@@ -123,7 +124,7 @@ export interface PowderLiveState {
    * demo or a pattern without a file.
    */
   readonly files?: {
-    readonly data?: { readonly name: string; readonly text: string; readonly bank?: number };
+    readonly data?: { readonly name: string; readonly text: string; readonly bank?: number; /** How its time-of-flight values were read (parsers/tofBins.ts): absent, GSAS-II's. */ readonly tofAbscissae?: TofAbscissae };
     readonly instrument?: { readonly name: string; readonly text: string; readonly bank?: number };
   };
   /**

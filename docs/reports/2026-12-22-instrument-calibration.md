@@ -60,6 +60,29 @@ held, leaves the calibration biased. Under (a) such a bank is flagged instead of
 `cleanBank` is tested on its own: a calibrated, separable, settled bank is clean; one with a
 term held for a correlation still is; one with a term at its bound is not.
 
+## Fix round 1 (2026-12-22)
+
+Codex: blocker; Claude: none. `agent/exportInstrument.test.ts`, "pull request 301, fix round 1":
+
+| Item | Now |
+|---|---|
+| 1 | A bank whose data determine none of difC, Zero and difA (600 points at y = 40) is flagged "Not determined: …" and left out |
+| 2 | Every bank is read with the data's own time-of-flight reading (`tofAbscissaeOf`, carried in the Copilot's `files.data`), as every other caller reads it: a project saved before 2026-11-30 reads its banks as written, all of them |
+| 3 | A pair still correlated at the end has the term freed later held at the starting file's value and named, and the instrument refined again: bank 2 holds β₀ and β₁ ("beta-0 held at 0.07125: at the end it correlates with difA at 0.998; …"); its difC then 3800.04 ± 0.11 |
+| 4 | Only the banks named are built (`banks: [3]` needs no starting instrument for bank 2); a named bank not in the data is refused: "no data bank 5: the data have banks 2, 3" |
+| 5 | A classic GSAS .prm as the starting file is refused with the reason |
+| 6 | The description says what is returned: `held` (terms held for a correlation or because the data cannot determine them, no flag by themselves) apart from `flags` (each with its reason), "one #Bank N block per bank written", GSAS-II's reader taking bank 1 unless told, the .prm refusal |
+| 7 | The owner's decision: every esd from one joint step over all the fitted terms. Over 12 noise draws of bank 3 (Poisson-like noise on its fitted curve), the scatter over the mean joint esd is 0.96 (difC), 1.07 (Zero), 0.91 (difA), 1.26 (α), 0.72 (β₀), 0.92 (β₁), 1.15, 0.95, 0.99 (σ₀, σ₁, σ₂), 1.28 (X), 1.03 (Y); the reviewers saw X and Y at 1.5–2.3 with the conditional esds |
+| 8 | The owner's decision, both gates: a GoF above 2 flags the bank ("Poor fit: GoF … is above 2."; the draws end at 1.01–1.02 on bank 3, 1.006–1.106 on bank 2); a held term whose free value, from one trial step, is more than 3 esd from the held one flags it ("Held far from the data: alpha is held at 0.065, and freed in one trial step the data put it at …") |
+
+**For the owner** (found with the draws, not fixed here): the two gates do not catch bank 2.
+Of its 12 draws, 8 pass every gate and would be written: their difA lies 1.8 to 5.8 esd from
+the truth, and one (draw 9, GoF 1.02) has difC 3807.93 ± 0.12 against 3800, 64 esd. Bank 2's
+silicon lines do not separate the decay terms from difA, and which terms each draw holds varies.
+Recommendation: a third gate for a bank where the held terms change difC, Zero or difA by more
+than their esd (refit with every held term at its trial value and compare), or hold difA at the
+starting file's value on a bank whose d-range does not separate it; the owner to choose.
+
 ## Not done
 
 - LaB₆ (SRM 660c), constant wavelength, the thermal-expansion correction, FullProf `.irf`.

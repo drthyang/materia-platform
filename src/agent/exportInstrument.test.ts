@@ -7,8 +7,9 @@ import { CALIBRATION_STANDARDS, standardStructure } from "@/core/diffraction/cal
 import { loadedSession, type Session } from "@/app/powderSession";
 import { executor, fakeHost, sessionPort } from "@/testSupport/agentHeadless";
 import { liveTool } from "@/agent/tools";
-import { cleanBank } from "@/agent/instrumentExport";
-import type { TofCalibrationResult } from "@/app/instrumentCalibration";
+import { bankFlags, cleanBank } from "@/agent/instrumentExport";
+import { calibrateTofBank, MAX_CALIBRATION_GOF, type TofCalibrationResult, type TofInstrument } from "@/app/instrumentCalibration";
+import { agentFiles } from "@/app/bankFollow";
 import { tofEdgesForCentres } from "@/core/diffraction/tofBinEdges";
 
 /**
@@ -38,17 +39,18 @@ const GSA = ["Synthetic SRM 640e, two banks", ...BANKS.flatMap((c) => {
     `${e[e.length - 1]} ${c.yNoisy[c.x.length - 1]} 1`,
   ];
 })].join("\n") + "\n";
-const INSTPRM = BANKS.map((c) => c.startInstprm).join("");
+const INSTPRM_BOTH = BANKS.map((c) => c.startInstprm).join("");
 
-function page(): { port: ReturnType<typeof sessionPort>["port"]; files: { name: string; text: string }[]; run: (input: Record<string, unknown>) => Promise<Record<string, unknown>> } {
-  const c = BANKS[0]!;
+function page(o: { instprm?: string; pageBank?: 0 | 1; rawInstrument?: string } = {}): { port: ReturnType<typeof sessionPort>["port"]; files: { name: string; text: string }[]; run: (input: Record<string, unknown>) => Promise<Record<string, unknown>> } {
+  const c = BANKS[o.pageBank ?? 0]!;
+  const INSTPRM = o.instprm ?? INSTPRM_BOTH;
   const instrument = parseInstrumentParameters(INSTPRM, c.bank);
   const pattern: PowderPattern = {
     id: "si", name: "si640e.gsa", xUnit: "tof", radiation: { kind: "neutron-tof" } as PowderPattern["radiation"],
     points: c.x.map((x, i) => ({ x, yObs: c.yNoisy[i]!, sigma: Math.sqrt(Math.max(c.yNoisy[i]!, 1)) })),
   };
   const structure = standardStructure(CALIBRATION_STANDARDS.si640e, 5.431179);
-  const session: Session = { ...loadedSession(structure, pattern, instrument), rawData: { name: "si640e.gsa", text: GSA, bank: c.bank }, rawInstrument: { name: "start.instprm", text: INSTPRM, bank: c.bank } };
+  const session: Session = { ...loadedSession(structure, pattern, instrument), rawData: { name: "si640e.gsa", text: GSA, bank: c.bank }, rawInstrument: { name: o.rawInstrument ? "start.prm" : "start.instprm", text: o.rawInstrument ?? INSTPRM, bank: c.bank } };
   const { port } = sessionPort(session, instrument, { instrumentOnPage: true });
   const { host, files } = fakeHost(port);
   const { ex } = executor(host, true);
@@ -82,12 +84,14 @@ describe("export_instrument", () => {
     expect(b3.flags).toEqual([]);
     for (const t of ["difC", "Zero", "difA"]) expect(Math.abs(b3.terms[t]!.value - BANKS[1]!.truth[t]!) / b3.terms[t]!.esd!, `bank 3 ${t}`).toBeLessThan(3);
     // Bank 2 (low resolution, silicon's 27 lines): the rise time α runs to its bound, so it is held at the starting
-    // file's value and named, and the decay and difA trade at |ρ| ≥ 0.95: the bank is flagged, not forced, and left out.
-    const b2 = banks[0]!;
+    // file's value and named, and the bank flagged and left out; the decay terms trade with difA at |ρ| ≥ 0.98 at the
+    // end, so they are held and named too (round 1, item 3), apart from the flags.
+    const b2 = banks[0]! as typeof banks[number] & { held?: string[] };
     expect(b2.written).toBe(false);
     expect(b2.terms.alpha).toEqual({ value: 1.43, held: true });
     expect(b2.flags).toContain("alpha held at 1.43: refined, it ran to its bound (the bank does not determine it).");
-    expect(b2.flags.some((f) => /^Not separable: at the end /.test(f))).toBe(true);
+    expect(b2.terms["beta-0"]).toEqual({ value: 0.07125, held: true });
+    expect(b2.held).toContain("beta-0 held at 0.07125: at the end it correlates with difA at 0.998; this bank does not tell them apart.");
     expect(answer.file).toBe("si640e_calibrated_si640e.instprm");
     expect(files.map((f) => f.name)).toEqual(["si640e_calibrated_si640e.instprm"]);
     expect(parseInstrumentFile(files[0]!.text).banks.map((b) => b.bank)).toEqual([3]);
@@ -116,3 +120,53 @@ describe("a bank whose term ran to its bound (the owner's decision, 2026-12-22)"
     expect(cleanBank(railed)).toBe(false);
   });
 });
+
+describe("pull request 301, fix round 1", () => {
+  const bank3 = BANKS[1]!;
+  const start3 = parseInstrumentParameters(bank3.startInstprm, bank3.bank) as TofInstrument;
+  const pattern3 = (scale = 1): PowderPattern => ({ id: "b3", name: "b3", xUnit: "tof", radiation: { kind: "neutron-tof" } as PowderPattern["radiation"], points: bank3.x.map((x, i) => ({ x, yObs: bank3.yNoisy[i]!, sigma: scale * Math.sqrt(Math.max(bank3.yNoisy[i]!, 1)) })) });
+  const si = standardStructure(CALIBRATION_STANDARDS.si640e, 5.431179);
+
+  it("1: a blank bank (600 points, y = 40) determines none of difC, Zero, difA: flagged, not clean", () => {
+    const flat: PowderPattern = { ...pattern3(), points: Array.from({ length: 600 }, (_, i) => ({ x: 3000 + 20 * i, yObs: 40, sigma: Math.sqrt(40) })) };
+    const r = calibrateTofBank({ structure: si, pattern: flat, start: start3 });
+    expect(bankFlags(r).join(" ")).toMatch(/Not (determined|calibrated)/);
+    expect(cleanBank(r)).toBe(false);
+  }, 600_000);
+
+  it("2: the Copilot's files carry the data's time-of-flight reading, which every bank is read with", () => {
+    const files = agentFiles({ name: "d.gsa", text: "x", tofAbscissae: "asWritten" } as never, undefined).files!;
+    expect(files.data).toMatchObject({ tofAbscissae: "asWritten" });
+  });
+
+  it("4: only the named banks are built (bank 2 needs no starting instrument for banks: [3]); a named bank not in the data is refused by name", async () => {
+    const { run } = page({ instprm: bank3.startInstprm, pageBank: 1 });
+    expect((await run({ standard: "si640e", temperatureK: 295.65, banks: [3, 5] })).error).toContain("no data bank 5: the data have banks 2, 3");
+    const answer = await run({ standard: "si640e", temperatureK: 295.65, banks: [3] });
+    expect((answer.banks as { bank: number }[]).map((b) => b.bank)).toEqual([3]);
+  }, 600_000);
+
+  it("5: a classic GSAS .prm as the starting file is refused with the reason", async () => {
+    const prm = readFileSync(fileURLToPath(new URL("../../scripts/tof-profile/fixtures/gsas-prm/f3_one_bank.prm", import.meta.url)), "utf8");
+    const file = parseInstrumentFile(prm);
+    expect(file.banks[0]!.format).toBe("prm");
+    const { run } = page({ rawInstrument: prm });
+    const out = await run({ standard: "si640e", temperatureK: 295.65 });
+    expect(String(out.error)).toContain("the starting instrument file is a classic GSAS .prm, whose records are not a GSAS-II .instprm's lines");
+  });
+
+  it("6: the description says what the tool returns, word for word", () => {
+    const d = liveTool("export_instrument")!.description;
+    expect(d).toContain("one #Bank N block per bank written");
+    expect(d).toContain("(`held`: no flag by themselves)");
+    expect(d).toContain("GSAS-II's reader takes a file's bank 1 unless told");
+  });
+
+  it("8: a poor fit (GoF above 2) and a held term far from the data each flag the bank, with the reason", () => {
+    const poor = calibrateTofBank({ structure: si, pattern: pattern3(0.4), start: start3 });
+    expect(bankFlags(poor).some((f) => f.startsWith(`Poor fit: GoF `) && f.includes(`is above ${MAX_CALIBRATION_GOF}.`))).toBe(true);
+    const far = calibrateTofBank({ structure: si, pattern: pattern3(), start: start3, hold: ["alpha"] });
+    expect(bankFlags(far).some((f) => /^Held far from the data: alpha is held at 0\.065, and freed in one trial step the data put it at /.test(f))).toBe(true);
+  }, 900_000);
+});
+

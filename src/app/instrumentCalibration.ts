@@ -72,6 +72,16 @@ export const MIN_REFLECTIONS = 8;
 /** A bank whose difC comes out with a relative esd above this is flagged as low-statistics (500 ppm: on the NOMAD 2023A Si data the good banks give 100–200 ppm; a threshold for the owner to confirm). */
 export const LOW_STATISTICS_DIFC = 5e-4;
 
+/**
+ * A bank whose fit's GoF ends above this is flagged (the owner's decision, 2026-12-22: a poor fit is
+ * no calibration). Twelve noise draws of each synthetic bank (Poisson-like noise on the fitted curve)
+ * end at GoF 1.01–1.02 (bank 3) and 1.006–1.106 (bank 2); 2 leaves a wide margin for real data's
+ * misfit of a standard while catching a fit like 4.4.
+ */
+export const MAX_CALIBRATION_GOF = 2;
+/** A held term whose free value, from one trial step with it freed, lies farther than this many esds from the held one flags the bank (the owner's decision, 2026-12-22). */
+export const HELD_FAR_ESD = 3;
+
 /** The zero's limits in a calibration (µs): a starting file can be tens of µs off. */
 const ZERO_BOUND = 500;
 
@@ -207,6 +217,18 @@ export function calibrateTofBank(input: TofCalibrationInput): TofCalibrationResu
       wR: 100 * (result.agreement.rWeighted ?? NaN), gof: result.agreement.goodnessOfFit ?? NaN, maxShiftEsd, correlations,
     });
     return result;
+  };
+  /** One refinement of these terms from the current values that changes nothing here: what the data want of them. */
+  const trialFree = (ids: readonly string[]): RefinementResult | null => {
+    const free = new Set(ids.filter(has));
+    const trialRows = params.map((p) => ({ ...p, fixed: !(p.kind === "scale" || p.kind === "background" || free.has(p.id)) }));
+    try {
+      const r = refine(buildPowderProblem(structure, pattern, trialRows, spec.bindings, spec.profile, [], window), { maxIterations: 40 });
+      return r.status === "failed" ? null : r;
+    } catch (e) {
+      if (e instanceof ModelDomainError) return null;
+      throw e;
+    }
   };
   const rows = (terms: readonly CalibratedTerm[]): string[] => terms.filter((t) => !held.has(t)).map((t) => ROW[t]).filter(has);
   const uisoRows = params.filter((p) => p.kind === "bIso").map((p) => p.id);
@@ -358,10 +380,56 @@ export function calibrateTofBank(input: TofCalibrationInput): TofCalibrationResu
     }
     settled = worst <= SETTLED_ESD;
   }
-  // The final check: the guard on the whole free instrument set at the end.
+  // The final check: the guard on the whole free instrument set at the end. A pair that correlates there has the one
+  // freed later held at the starting file's value and named, as during the pass (round 1, item 3), and the instrument
+  // refined again without it; a pair still left after that is flagged.
+  for (let round = 0; round < 3; round++) {
+    const pairs = guardPairs(instrumentRows).pairs.filter((c) => !(oneCurve.has(c.a) && oneCurve.has(c.b)));
+    if (pairs.length === 0) break;
+    const order = (id: string): number => instrumentRows.indexOf(id);
+    const hold = new Map<string, string>();
+    for (const c of pairs) {
+      const later = order(c.a) > order(c.b) ? c.a : c.b;
+      const other = later === c.a ? c.b : c.a;
+      if (hold.has(later) || hold.has(other)) continue;
+      hold.set(later, `${termOf(later)} held at ${shown(startValue[later]!)}: at the end it correlates with ${termOf(other)} at ${c.coefficient.toFixed(3)}; this bank does not tell them apart.`);
+    }
+    for (const [id, why] of hold) {
+      instrumentRows.splice(instrumentRows.indexOf(id), 1);
+      params = params.map((p) => (p.id === id ? { ...p, value: startValue[id]! } : p));
+      flags.push(why);
+      guardStops.push({ term: termOf(id), why });
+    }
+    if (!runHolding("instrument (after the final hold)", MAX_CYCLES + 1 + round)) break;
+  }
   const finalPairs = guardPairs(instrumentRows).pairs.map((c) => ({ a: termOf(c.a), b: termOf(c.b), coefficient: c.coefficient }));
   for (const c of finalPairs) flags.push(`Not separable: at the end ${c.a} and ${c.b} correlate at ${c.coefficient.toFixed(3)}; this bank does not tell them apart.`);
   if (!settled) flags.push(`Not settled: after ${MAX_CYCLES} cycles a block still moves by more than ${SETTLED_ESD} esd.`);
+
+  // Every esd from one joint step over all the fitted terms (the owner's decision, 2026-12-22): each includes its
+  // correlations with the other blocks, where the blocks' own steps gave esds conditional on the others held.
+  const jointIds = [...instrumentRows, ...uisoRows];
+  const joint = jointIds.length > 0 ? run("joint esds (every fitted term)", MAX_CYCLES + 9, jointIds, true) : null;
+  if (joint && Object.keys(joint.esd).length > 0) for (const id of jointIds) if ((joint.esd[id] ?? 0) > 0) esd[id] = joint.esd[id]!;
+
+  // A held term far from what the data want: one trial step with it freed beside the others; its free value more than
+  // HELD_FAR_ESD esd from the held one flags the bank (the owner's decision, 2026-12-22). A term the data cannot
+  // determine at all (no esd from the trial) is not judged so.
+  const heldFar: string[] = [];
+  const judged = [...guardStops.map((g) => g.term), ...[...held].map((t) => t as string)].filter((t, i, all) => all.indexOf(t) === i);
+  for (const term of judged) {
+    const g = { term };
+    const id = ROW[g.term as CalibratedTerm];
+    if (!id || !has(id) || instrumentRows.includes(id)) continue;
+    const trial = trialFree([...instrumentRows, id]);
+    const v = trial?.parameters[id];
+    const e = trial?.esd[id];
+    if (v === undefined || e === undefined || !(e > 0) || !Number.isFinite(v)) continue;
+    const held = params.find((p) => p.id === id)!.value;
+    const off = Math.abs(v - held) / e;
+    if (off > HELD_FAR_ESD) heldFar.push(`Held far from the data: ${g.term} is held at ${shown(held)}, and freed in one trial step the data put it at ${shown(v)} ± ${Number(e.toPrecision(2))}, ${off.toFixed(1)} esd away.`);
+  }
+  flags.push(...heldFar);
 
   const value = (id: string): number => params.find((p) => p.id === id)!.value;
   const terms: Partial<Record<CalibratedTerm, { value: number; esd: number; start: number; refined: boolean }>> = {};
@@ -371,10 +439,14 @@ export function calibrateTofBank(input: TofCalibrationInput): TofCalibrationResu
     terms[t] = { value: value(ROW[t]), esd: refined ? esd[ROW[t]] ?? 0 : 0, start: startValue[ROW[t]]!, refined };
   }
   const difC = terms.difC!;
+  // A bank whose data determine none of difC, the zero and difA calibrates nothing (a blank bank: round 1, item 1).
+  if (!(["difC", "Zero", "difA"] as const).some((t) => terms[t]?.refined)) flags.push("Not determined: the data determine none of difC, Zero and difA; each is the starting file's.");
   if (difC.esd / difC.value > LOW_STATISTICS_DIFC) flags.push(`Low statistics: difC's relative esd ${(1e6 * difC.esd / difC.value).toFixed(0)} ppm is above ${(1e6 * LOW_STATISTICS_DIFC).toFixed(0)} ppm.`);
   const uiso: Record<string, { value: number; esd: number }> = {};
   for (const p of params.filter((q) => q.kind === "bIso")) uiso[p.label.replace(/ B$/, "")] = { value: p.value / B_PER_U, esd: (esd[p.id] ?? 0) / B_PER_U };
-  const last = [...steps].reverse().find((q) => Number.isFinite(q.wR)) ?? steps[steps.length - 1]!;
+  const last = [...steps].reverse().find((q) => Number.isFinite(q.wR) && q.name !== "joint esds (every fitted term)") ?? steps[steps.length - 1]!;
+  // A poor fit is no calibration (the owner's decision, 2026-12-22).
+  if (Number.isFinite(last.gof) && last.gof > MAX_CALIBRATION_GOF) flags.push(`Poor fit: GoF ${last.gof.toFixed(2)} (wR ${last.wR.toFixed(1)} %) is above ${MAX_CALIBRATION_GOF}.`);
   const instrument: TofInstrument = {
     ...start,
     difC: difC.value,
