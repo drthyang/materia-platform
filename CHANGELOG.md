@@ -488,6 +488,18 @@ release fixes bugs.
   numbers, whatever blanks lead it ("  1.5000  1  0" was read as the reflection
   (1, 5000, 1)); a field left empty (`1.5,,1,0`) and what Fortran does not read
   as a number (`0x1`) are refused by name, and so is a k list longer than its count.
+- **A negative F in a list of F is read as a negative intensity, −F²** (a FullProf
+  `.int` with `Itypdata` = 1, a CIF loop of F). It was squared like the others, which
+  turned every reflection below background into a positive one: B came out low, and wR2
+  too good, by about 2 points with 20 % of the F negative.
+  - A list whose minus signs are phases is refused, with the reflection: one with a
+    negative F below −5σ(F²), which no measured intensity has, or with a negative F
+    that has no σ.
+  - The page, the report and MCP say that the σ(F²) of a weak F is rebuilt from σ(F)
+    and may be off.
+  - **Load the file again** if it lists F and has negative ones, then refine; a saved
+    project keeps them as they were, and its report says so. A file without a negative F
+    is read as before.
 - **Satellites keep their indices in an exported `.int`.** (1, 0, ½) was written as
   (1, 0, 1). It is written as fundamental + propagation vector, with every k, −k and
   k = 0 in the file's list, and read back as itself; a file with a k list is loaded

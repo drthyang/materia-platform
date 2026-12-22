@@ -32,7 +32,7 @@
  * (2008) 112; SHELX-2018 manual, HKLF instruction and .fcf LIST 4.
  */
 
-import { squaredF } from "@/core/diffraction/squaredF";
+import { refusePhaseSign, squaredF, squaredFromOf, type SquaredFrom } from "@/core/diffraction/squaredF";
 import type { Reflection2 } from "@/core/diffraction/merge";
 
 export interface ShelxParseOptions {
@@ -74,7 +74,7 @@ export interface ShelxHklParse {
   /** `0 0 0` rows dropped by `skipForwardBeam` (the all-zero terminator is not counted). */
   readonly forwardBeamSkipped: number;
   /** A loop of F, squared on reading: how many were negative. */
-  readonly fromF?: { readonly negative: number };
+  readonly fromF?: SquaredFrom;
 }
 
 /** True when the text is a CIF reflection loop (a SHELX `.fcf`, LIST 4/6). */
@@ -175,7 +175,7 @@ export function parseShelxHkl(text: string, opts: ShelxParseOptions = {}): Shelx
 /**
  * Parse a SHELX/CIF **.fcf** reflection loop (LIST 4/6): a `loop_` with
  * `_refln_index_h/k/l` and `_refln_F_squared_meas` + `_..._sigma` (or
- * `_refln_F_meas` for LIST 6, squared on read). Column order is taken from the
+ * `_refln_F_meas`, squared on read, a negative F as −F²: squaredF.ts). Column order is taken from the
  * loop header, so exports with reordered columns still load.
  */
 export function parseFcf(text: string, opts: ShelxParseOptions = {}): ShelxHklParse {
@@ -206,7 +206,7 @@ export function parseFcf(text: string, opts: ShelxParseOptions = {}): ShelxHklPa
     const iCol = squared ? fSqMeas : fMeas;
     const sCol = squared ? fSqSig : fSig;
     if (iCol < 0) continue;
-    let fromF = { negative: 0 };
+    let negative = 0;
 
     for (; j < lines.length; j++) {
       const t = lines[j]!.trim();
@@ -224,11 +224,14 @@ export function parseFcf(text: string, opts: ShelxParseOptions = {}): ShelxHklPa
       if (h === 0 && k === 0 && l === 0 && opts.skipForwardBeam) { forwardBeamSkipped++; continue; }
       // A loop of F and σ(F) is converted to F², as a FullProf file of F is.
       const s = Number.isFinite(rawS) ? rawS : 0;
-      if (!squared) fromF = { negative: fromF.negative + (rawI < 0 ? 1 : 0) };
+      if (!squared) {
+        refusePhaseSign(`.fcf: line ${j + 1}`, { h, k, l }, rawI, s);
+        if (rawI < 0) negative++;
+      }
       const { fSq: intensity, sigma } = squared ? { fSq: rawI, sigma: s } : squaredF(rawI, s);
       reflections.push({ h, k, l, intensity, sigma });
     }
-    if (reflections.length) return { reflections, hasBatches: false, skipped, forwardBeamSkipped, ...(squared ? {} : { fromF }) };
+    if (reflections.length) return { reflections, hasBatches: false, skipped, forwardBeamSkipped, ...(squared ? {} : { fromF: squaredFromOf(negative) }) };
   }
   return { reflections, hasBatches: false, skipped, forwardBeamSkipped };
 }

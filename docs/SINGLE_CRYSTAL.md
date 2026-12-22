@@ -97,7 +97,10 @@ Both paths then apply parameters with
   as its Friedel opposite; a second k is refused).
 - A `.int` that lists F (`Itypdata` 1, FullProf manual) is read as F², σ(F²) =
   2·max(|F|, σ)·σ ([squaredF.ts](../src/core/diffraction/squaredF.ts)); a `.fcf`
-  loop of F has the same rule. Refused by name: `Ipow` 2 (powder sums Σ j·Lp·F²),
+  loop of F has the same rule. A negative F is the negative intensity −F². A list
+  with a negative F below −5σ(F²) (F < −10σ(F)), or with one that has no σ, is
+  refused: its minus signs are phases, or cannot be told from them. The σ(F²) of a
+  weak F is rebuilt from σ(F) and may be off, which the page says. Refused by name: `Ipow` 2 (powder sums Σ j·Lp·F²),
   an overlapped row of twinned data (`Ipow` 1, Gobs < 0), any other flag.
 - The writer splits fractional indices into fundamental + k (k = 0 is listed too),
   24 vectors at most, and never rounds one. A dataset read from a `.int` with a k

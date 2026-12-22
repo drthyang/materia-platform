@@ -7,6 +7,7 @@
  * while keeping their domain-specific fields distinct.
  */
 
+import type { SquaredFrom } from "@/core/diffraction/squaredF";
 import type { Vec3 } from "@/core/math/types";
 
 /** Probe radiation. Determines which scattering table (b vs f) is used. */
@@ -170,7 +171,7 @@ export interface SingleCrystalDataset {
   /** The propagation vectors the reflections' file listed, in its order (a FullProf k list), the reflections at their real indices H + k: a writer writes them back about this list. */
   readonly kVectors?: readonly Vec3[];
   /** The file lists F and σ(F), squared on reading (squaredF.ts), and how many of its F were negative. */
-  readonly squaredFrom?: { readonly negative: number };
+  readonly squaredFrom?: SquaredFrom;
   /** The equivalents merged (SHELXL's MERG 2): how many measurements, whether the Friedel opposites stayed apart, and how many systematic absences were left out; absent ⇒ every measurement as loaded. */
   readonly merged?: {
     readonly from: number;

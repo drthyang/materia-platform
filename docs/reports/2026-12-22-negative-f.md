@@ -1,0 +1,78 @@
+# A negative F is a negative intensity
+
+2026-12-22 · single-crystal files that list F · the owner's decision T2 of 2026-12-22
+
+## What was wrong
+
+A weak reflection can be measured below its background: its intensity is negative, and a
+least-squares fit needs it so. A reduction that lists F has no root of it and writes −√|I|.
+MATERIA squared every F of such a list, so −3 with σ 1 was read as +9: a positive intensity
+where the crystal gave none. This replaces that rule of the report of 2026-12-21
+([FullProf `.int` files](./2026-12-21-fullprof-int-f-and-k.md)).
+
+## What it does now
+
+Both readers of F, FullProf's `.int` with `Itypdata` 1 and a CIF loop of `_refln_F_meas`,
+have one rule (`core/diffraction/squaredF.ts`):
+
+| In the file | Before | Now |
+| --- | --- | --- |
+| F = 10, σ 0.5 | 100, σ 10 | the same |
+| F = −3, σ 1 | 9, σ 6 | −9, σ 6 |
+| F = −0.2, σ 0.5 | 0.04, σ 0.5 | −0.04, σ 0.5 |
+| F = −10, σ 0.5 (−10σ(F²)) | 100, σ 10 | the file is refused |
+| F = −3, no σ | 9 | the file is refused |
+
+**Phase signs.** In a centrosymmetric crystal the phase of F is 0 or π, and a list of
+calculated F, or of measured |F| with calculated phases, prints it as a sign. Half of the F
+are negative then, the strong ones among them. A measured intensity is not below −5σ, so one
+F below that (F < −10σ(F)) shows what the signs are. The message names the reflection and
+says what to load.
+
+**A negative F without a σ** is refused too: nothing shows whether it is weak. This goes a
+step beyond the decision, which speaks of σ(F²) alone; a list of calculated F has no σ.
+
+**σ(F²) of a weak F** is 2σ(F)² below |F| = σ(F), as before. That is MATERIA's rule; the
+reduction may have formed its σ(F) by another. The page, the report, the Agent and MCP now
+say that it "is rebuilt from σ(F) and may be off".
+
+**Saved projects** hold the intensities, not the file. One saved before has its negative F as
+positive intensities; its report says so and asks for the file again. New ones carry a mark
+(`squaredFrom.signed`).
+
+## Evidence
+
+`app/negativeF.test.ts`, 9 tests; 7 fail on the code before.
+
+- **Known answer.** An invented P−1 crystal (Fe, 2 O, C), 1657 reflections with Gaussian
+  noise, written once as F² and once as F with the σ(F) that the rule turns back into the
+  same σ(F²). The two files are read as the same data and give the same scale, B and wR2 to
+  five decimals.
+- **A list of phase signs** (half of the F negative) is refused by all readers.
+- **A list without a negative F** gives the numbers of the old rule to the last bit.
+
+What the old reading did to the fit, the mean of 20 noise seeds (B is 0.80 Å² in truth, one B
+and the scale refined; run once, not in the suite):
+
+| Negative F | B before → now (Å²) | esd of B | Scale | wR2 |
+| --- | --- | --- | --- | --- |
+| 16 % | 0.796 → 0.801 | 0.016 | −0.02 % | +1.2 points |
+| 20 % | 0.790 → 0.802 | 0.025 | −0.05 % | +2.1 points |
+| 22 % | 0.780 → 0.802 | 0.033 | −0.12 % | +3.0 points |
+
+wR2 rises because it was too good: it is that of the F² file now. The team's research note
+expected, for 20 % negative, B +0.02–0.04 Å² (about 1 esd), the scale +0.3–0.5 % and wR2
++1.6–2.4 points. wR2 agrees. B moves the same way by about half an esd, and the scale does not
+move as expected. The size depends on the crystal and on where the weak reflections lie; the
+note's own data were not at hand to compare.
+
+## What changes for users
+
+**Load the file again** if it lists F and some are negative, then refine. A file without a
+negative F is read as before.
+
+## Not checked
+
+- A real file of F with negative values.
+- How a given reduction program writes a negative intensity as F: a program that writes 0 or
+  |F| for it has lost it already.
