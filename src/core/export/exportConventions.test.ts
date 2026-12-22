@@ -219,7 +219,9 @@ describe("refinementBundle carries the refined model, not just the structure", (
     expect(Number(inst.match(/^U:(.*)$/m)![1])).toBeCloseTo(100 / (8 * Math.log(2)), 8);
     expect(Number(inst.match(/^Zero:(.*)$/m)![1])).toBeCloseTo(0.05, 10);
     const py = e.find((x) => x.name === "build_gpx.py")!.data as string;
-    expect(py).toContain("'Limits': [20, 140]");
+    // The window [20, 140] as GSAS-II's limits halfway below its first and last written points (grid 0.75°), which its
+    // searchsorted(x, low) : searchsorted(x, high) + 1 takes as exactly 20 … 140 (pull request 294, round 1).
+    expect(py).toContain("'Limits': [19.625, 139.625]");
     expect(py).toContain("'lin interpolate'");
   });
 

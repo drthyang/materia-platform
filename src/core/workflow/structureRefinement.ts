@@ -13,6 +13,7 @@
 import type { AtomSite, StructureModel } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
 import type { PowderPattern } from "@/core/diffraction/types";
+import { LORENTZIAN_X_RANGE, LORENTZIAN_Y_RANGE } from "@/core/diffraction/instrument";
 import type { LinearRestraint, ParameterBinding, ParameterKind, RefinementParameter } from "@/core/refinement/types";
 import type { RefinementOptions } from "@/core/refinement/types";
 import { refineStaged, type RefinementStage, type StagedRefinementResult } from "@/core/refinement/staged";
@@ -459,12 +460,12 @@ export function buildStructureRefinement(
     // 1/cosθ), Y = isotropic microstrain (Mustrain, tanθ). Labelled and grouped
     // as microstructure (like GSAS-II's Size/Mustrain sample parameters), not as
     // instrument profile — the instrument's contribution is the U/V/W resolution.
-    const xy: [string, "profileX" | "profileY", string, number, number][] = [
-      ["profX", "profileX", "size (Lorentzian X)", lorentzian.x, 0],
-      ["profY", "profileY", "mustrain (Lorentzian Y)", lorentzian.y, -50],
+    const xy: [string, "profileX" | "profileY", string, number, readonly [number, number]][] = [
+      ["profX", "profileX", "size (Lorentzian X)", lorentzian.x, LORENTZIAN_X_RANGE],
+      ["profY", "profileY", "mustrain (Lorentzian Y)", lorentzian.y, LORENTZIAN_Y_RANGE],
     ];
-    for (const [id, kind, label, value, min] of xy) {
-      params.push({ id, label, kind, value, initialValue: value, min, max: 100, fixed: false });
+    for (const [id, kind, label, value, [min, max]] of xy) {
+      params.push({ id, label, kind, value, initialValue: value, min, max, fixed: false });
       bindings.push({ parameterId: id, kind, targetId: pattern.id });
     }
   }
