@@ -291,7 +291,19 @@ export function buildJointTwoPhaseProblem(avg: TwoPhaseAverageModel, local: TwoP
     return kept;
   };
 
+  // How far a cycle moved an atom (THY-128): the average's and the local structure's, whichever moved farther, by its phase.
+  const avgMove = base.atomMove;
+  const locMove = locProblem.atomMove;
+  const atomMove: RefinementProblem["atomMove"] = avgMove || locMove
+    ? (before, after) => {
+        const a = avgMove?.(before, after);
+        const l = locMove?.(localValuesOf(before), localValuesOf(after));
+        const named = [a && { ...a, phase: "average" }, l && { ...l, phase: "local" }].filter((m): m is NonNullable<typeof m> => !!m);
+        return named.reduce<(typeof named)[number] | undefined>((w, m) => (!w || m.distance > w.distance ? m : w), undefined);
+      }
+    : undefined;
   const problem: RefinementProblem = {
+    ...(atomMove ? { atomMove } : {}),
     parameters,
     observations: base.observations,
     weights: base.weights,
