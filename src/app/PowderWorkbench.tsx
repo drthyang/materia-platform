@@ -1527,7 +1527,7 @@ export function PowderWorkbench({
   // one line on how, and a warning only where the file gives no peak width inside the data's range.
   // Not while the page's values are a reopened project's that the file does not give today: no line then says what the file's profile is.
   const instProfile = instrumentLoaded && !instRejected ? fileProfileCardNote(instrument, instBank) : null;
-  const instUnused = instProfile || instRejected ? null : unusedNote(instBank, session.mustrain);
+  const instUnused = instProfile || instRejected ? null : unusedNote(instBank, session.mustrain, instrument);
   const instWidths = useMemo(
     () => tofWidthCardNote({ structure: session.structure, extraPhases: session.extraPhases, pattern, powderParams, powderBindings: session.powderBindings }),
     [session.structure, session.extraPhases, pattern, powderParams, session.powderBindings],

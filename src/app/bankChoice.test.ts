@@ -166,7 +166,7 @@ describe("what the file has that the calculation leaves out", () => {
   }, T);
 
   it("constant wavelength: Z alone, when it is not zero", () => {
-    expect(unusedNote(parseInstrumentFile(SEMICOLON_CW_INSTPRM).banks[0]!, undefined)!.line).toBe("Not used: Lorentzian Z.");
+    expect(unusedNote(parseInstrumentFile(SEMICOLON_CW_INSTPRM).banks[0]!, undefined)!.line).toBe("Not used: Z = 0.25 (centidegrees).");
     expect(unusedNote(parseInstrumentFile(SEMICOLON_CW_INSTPRM.replace("Z:0.25", "Z:0.0")).banks[0]!, undefined)).toBeNull();
     expect(unusedNote(null, undefined)).toBeNull();
   }, T);
