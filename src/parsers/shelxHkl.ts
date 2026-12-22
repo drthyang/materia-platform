@@ -32,6 +32,7 @@
  * (2008) 112; SHELX-2018 manual, HKLF instruction and .fcf LIST 4.
  */
 
+import { squaredF } from "@/core/diffraction/squaredF";
 import type { Reflection2 } from "@/core/diffraction/merge";
 
 export interface ShelxParseOptions {
@@ -72,6 +73,8 @@ export interface ShelxHklParse {
   readonly skipped: number;
   /** `0 0 0` rows dropped by `skipForwardBeam` (the all-zero terminator is not counted). */
   readonly forwardBeamSkipped: number;
+  /** A loop of F, squared on reading: how many were negative. */
+  readonly fromF?: { readonly negative: number };
 }
 
 /** True when the text is a CIF reflection loop (a SHELX `.fcf`, LIST 4/6). */
@@ -203,6 +206,7 @@ export function parseFcf(text: string, opts: ShelxParseOptions = {}): ShelxHklPa
     const iCol = squared ? fSqMeas : fMeas;
     const sCol = squared ? fSqSig : fSig;
     if (iCol < 0) continue;
+    let fromF = { negative: 0 };
 
     for (; j < lines.length; j++) {
       const t = lines[j]!.trim();
@@ -218,12 +222,13 @@ export function parseFcf(text: string, opts: ShelxParseOptions = {}): ShelxHklPa
       // A CIF loop has no terminator row, so every `0 0 0` here is a forward
       // beam (nuclear) or the satellite at k (fundamental-indexed magnetic).
       if (h === 0 && k === 0 && l === 0 && opts.skipForwardBeam) { forwardBeamSkipped++; continue; }
-      // LIST 6 gives F and σ(F); convert to F² with error propagation σ(F²)=2Fσ(F).
-      const intensity = squared ? rawI : rawI * rawI;
-      const sigma = squared ? (Number.isFinite(rawS) ? rawS : 0) : 2 * Math.abs(rawI) * (Number.isFinite(rawS) ? rawS : 0);
+      // A loop of F and σ(F) is converted to F², as a FullProf file of F is.
+      const s = Number.isFinite(rawS) ? rawS : 0;
+      if (!squared) fromF = { negative: fromF.negative + (rawI < 0 ? 1 : 0) };
+      const { fSq: intensity, sigma } = squared ? { fSq: rawI, sigma: s } : squaredF(rawI, s);
       reflections.push({ h, k, l, intensity, sigma });
     }
-    if (reflections.length) break;
+    if (reflections.length) return { reflections, hasBatches: false, skipped, forwardBeamSkipped, ...(squared ? {} : { fromF }) };
   }
   return { reflections, hasBatches: false, skipped, forwardBeamSkipped };
 }

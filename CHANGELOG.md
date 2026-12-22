@@ -445,6 +445,39 @@ release fixes bugs.
 
 ### Fixed
 
+- **A FullProf `.int` file that lists F is read as F²**, not taken for F². With
+  `Itypdata` = 1 on line 3 the file holds F and σ(F): F² is its square and
+  σ(F²) = 2|F|σ(F), at least 2σ(F)² (MATERIA's own rule for a weak F), and the page,
+  the report and the Agent say so. Before, F was fitted as an
+  intensity, which halves the B factors. Load such a file again: a project saved
+  from one does not know. A file of powder intensities (`Ipow` = 2), an
+  overlapped reflection of twinned data (`Ipow` = 1) and an unknown code are
+  refused by name; they were read as F². Line 3 is told from a reflection by its
+  numbers, whatever blanks lead it ("  1.5000  1  0" was read as the reflection
+  (1, 5000, 1)); a field left empty (`1.5,,1,0`) and what Fortran does not read
+  as a number (`0x1`) are refused by name, and so is a k list longer than its count.
+- **Satellites keep their indices in an exported `.int`.** (1, 0, ½) was written as
+  (1, 0, 1). It is written as fundamental + propagation vector, with every k, −k and
+  k = 0 in the file's list, and read back as itself; a file with a k list is loaded
+  at H + k, no longer at H. The `_mag` file of a pair has the k of the magnetic
+  file, which a project keeps, or else the panel's; the panel no longer starts at
+  (1/4, 0, 1/4), and says when its k is not the file's.
+  An index that cannot be written without rounding is refused, in the FullProf and
+  GSAS-II bundles too. A file's k list is written back as it was, in its order, by
+  every writer: (0.75, 0, 0) was written as (−0.25, 0, 0), and (0, 0, 1) not as a
+  satellite. A magnetic file's satellites are written at their k by the MCP and
+  bundle writers too, which wrote them as nuclear reflections. Over MCP a `.int`'s
+  satellites come back at H + k, as on the page; `merge_magnetic_supercell`
+  refuses satellites of another k, which it put at the first k's nodes, and rows at
+  whole indices beside satellites at their real indices (a row at k = 0 was put at a
+  satellite's node); its result can be written. A project saved from a file whose one
+  vector is k = 0 is written as before. A project saved with rows of several k read at one is
+  named when it opens, and is not exported at the panel's k.
+- **An exported `.int` keeps every σ.** Columns of two decimals wrote σ 0.002 as 0.00,
+  and 0.0455 as 0.05; F² of 100000 and more did not fit. The columns are sized so
+  that F² and σ read back as given to four significant figures of σ (of F² itself in
+  a row without σ), and what does not fit is refused by name: a file whose σ are all
+  10 or more keeps SHELX's f8.2 columns.
 - **A batch of satellites alone, under a magnetic model, has its scale held against a
   nuclear batch's, with a warning, when that held scale alone ties the moment to the
   nuclear reflections.** The data cannot tell such a scale from the size of the moment:
