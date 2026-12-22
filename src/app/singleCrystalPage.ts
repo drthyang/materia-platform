@@ -12,33 +12,44 @@
  * Nothing here touches React.
  */
 
+import { withoutSatelliteFit } from "@/app/reopenSatelliteFit";
+import { withoutMergedSatellitesFit } from "@/app/reopenMergedSatellites";
+import { freeingUnties, satelliteBatches, withSatelliteBatchDefaults, type SatelliteBatch } from "@/app/satelliteBatchScale";
+import { isSatelliteIndex, satellitesKeptText, satellitesLeftOutText, withoutSatellites, withWholeIndices } from "@/core/diffraction/satellites";
 import type { SingleCrystalWorkspace } from "@/core/project/types";
 import { restoreMomentBindings, restoreSingleCrystalParameters, singleCrystalWorkspaceFrom, type ModulatedInputs } from "@/app/projectIo";
 import type { AtomSite, DistanceRestraint, RidingRule, StructureModel } from "@/core/crystal/types";
-import { isInversion, type ExtinctionModel, type OmittedMeasurement, type Radiation, type ResolutionRange, type ShelxWeighting, type SingleCrystalDataset, type TwinLaw } from "@/core/diffraction/types";
+import { isInversion, keepsBatchesApart, type ExtinctionModel, type OmittedMeasurement, type Radiation, type ResolutionRange, type ShelxWeighting, type SingleCrystalDataset, type SingleCrystalReflection, type TwinLaw } from "@/core/diffraction/types";
 import type { ReflectionObsCalc } from "@/core/workflow/obsCalc";
 import { isMagneticModelParameterKind, type ParameterBinding, type RefinementOptions, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
 import type { ComputeClient } from "@/workers/computeClient";
 import { measurementMerge } from "@/core/diffraction/merge";
-import {
-  SINGLE_CRYSTAL_REFINE_OPTIONS, buildSingleCrystalSpec, guidedSingleCrystalParams, improper, inResolution, isOmitted, mergedDataset, optimalScale,
-  singleCrystalRefinementComparison, withinResolution, withoutOmitted,
+import { withoutCrossBatchFit } from "@/app/reopenMergedFit";
+import { storedFitDistance } from "@/core/refinement/storedFit";
+import { loneBatch,
+  SINGLE_CRYSTAL_REFINE_OPTIONS, buildSingleCrystalRefinementProblem, buildSingleCrystalSpec, guidedSingleCrystalParams, improper, inResolution, isOmitted, mergedDataset, optimalScale,
+  singleCrystalRefinementComparison, withinResolution, withoutOmitted, type SingleCrystalRefinementComparison,
 } from "@/core/workflow/singleCrystalRefinement";
 import { EXTINCTION_PARAMETER_LABELS, suggestShelxWeighting, type WeightingSuggestion } from "@/core/diffraction/singleCrystalFactors";
 import { isHydrogen, withAdpModel as structureWithAdpModel } from "@/core/crystal/adp";
 import { ridingRules, type RidingOptions } from "@/core/crystal/riding";
 import { inversionText, invertedModel, invertedRiding, invertedTwinFractions } from "@/core/crystal/inversion";
-import { withEqualTies, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { resolveTies, withCurrentTies, withEqualTies, withoutEsd, type EqualTieUpdate, patchedRow, withoutTiedEsds } from "@/core/refinement/constraints";
 import { keptRow, withValidUserTies } from "@/app/powderSession";
 import { dSpacing } from "@/core/crystal/unitCell";
 import type { MagneticModel } from "@/core/magnetic/types";
-import { applyMagneticMoments, magneticComparison } from "@/core/workflow/magnetic";
+import { applyMagneticMoments, buildMagneticSingleCrystalProblem, magneticRefinementComparison, optimalMagneticScale, type MagneticRefinementComparison } from "@/core/workflow/magnetic";
+import type { ModulatedIon } from "@/core/magnetic/magneticSupercell";
+import type { MomentDegeneracy } from "@/core/magnetic/canonicalize";
+import { magneticSupercellFit, type SupercellFit } from "@/core/workflow/magneticSupercellFit";
+import type { Vec3 } from "@/core/math/types";
 import { applyParameters } from "@/core/workflow/apply";
 import type { ReportInput } from "@/core/export/report";
 import { singleCrystalReportInput, type MagneticExploration } from "@/app/reportInputs";
 import { singleCrystalValidation } from "@/core/diagnostics/singleCrystalValidation";
 import { singleCrystalChecks, type ValidationVerdict } from "@/core/diagnostics/validationChecks";
 import { shelxWeights, singleCrystalAgreement } from "@/core/diffraction/singleCrystalFactors";
+import { filterRuleText, filterWarningText } from "@/core/diagnostics/filterWarning";
 import { nonPositiveDefiniteSites } from "@/core/crystal/adp";
 import type { SingleCrystalLiveState } from "@/agent/port";
 import type { FitOptions } from "@/app/magneticStep";
@@ -52,6 +63,12 @@ export interface AdpSwitch {
   readonly model: "isotropic" | "anisotropic";
   readonly seeds: Readonly<Record<string, AtomSite["adp"]>>;
   readonly hydrogensIsotropic: boolean;
+}
+
+/** Batches out of the fitted set: each one's scale against the first batch that is in it, and the scale rows gone with them. */
+interface BatchesAside {
+  readonly against: ReadonlyMap<number, number>;
+  readonly rows: readonly RefinementParameter[];
 }
 
 export interface SingleCrystalPageModel {
@@ -71,6 +88,8 @@ export interface SingleCrystalPageModel {
   readonly twinLaws: readonly TwinLaw[];
   /** The equivalents merged as SHELXL's MERG 2, or every measurement. */
   readonly merged: boolean;
+  /** The batches a merge left without reflections, to come back with their scales when it is undone; not saved. */
+  readonly batchesAside?: BatchesAside | null;
   readonly adp: AdpSwitch | null;
   /** Riding hydrogens (SHELXL's AFIX); null when every atom refines on its own. */
   readonly riding: readonly RidingRule[] | null;
@@ -100,7 +119,8 @@ export type SingleCrystalCompute = Pick<ComputeClient, "refineSingleCrystalParal
  * reopened, else what the files carry.
  */
 export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystalDataset, opts: { readonly instrumentProbe?: "xray" | "neutron"; readonly restore?: SingleCrystalWorkspace } = {}): SingleCrystalPageModel {
-  const r = opts.restore;
+  // Without a fit of other reflections: equivalents merged across batches, or satellites taken for nuclear reflections (the shell has taken it off already, with its note).
+  const r = opts.restore ? withoutMergedSatellitesFit([loaded], withoutSatelliteFit([loaded], withoutCrossBatchFit([loaded], opts.restore).workspace).workspace).workspace : undefined;
   const seed: SingleCrystalPageModel = {
     loaded,
     dataset,
@@ -124,7 +144,10 @@ export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystal
   };
   // Nuclear rows from the fresh spec, with a saved project's state overlaid by id; its moment rows, which no builder regenerates, appended.
   const fresh = pageView(seed).spec.params;
-  return { ...seed, params: r ? restoreSingleCrystalParameters(fresh, r) : fresh };
+  if (!r) return { ...seed, params: fresh };
+  // A row an earlier version left behind its tie is brought to what the tie gives, which the plot always had (the owner's decision, 2026-12-21).
+  const params = withCurrentTies(restoreSingleCrystalParameters(fresh, r));
+  return { ...seed, params, result: withoutTiedEsds(seed.result, params) };
 }
 
 /** The page as a project saves it; the magnetic dataset and the modulated-moment form are the workbench's. */
@@ -168,6 +191,12 @@ export interface SingleCrystalPageView {
   readonly radiation: Radiation;
   /** The reflections fitted: the measurement, or its merge. */
   readonly fittedSet: SingleCrystalDataset;
+  /** The measurement the fit may take, every equivalent apart: the file's, without its satellites while there is no magnetic model. */
+  readonly measurement: SingleCrystalDataset;
+  /** How many satellites that leaves out. */
+  readonly satellitesLeftOut: number;
+  /** `probedDataset` with the satellites, whether or not they are fitted: what the exports write, and what a moment fit takes. */
+  readonly measuredDataset: SingleCrystalDataset;
   /** What the physics runs against: the reflections fitted with the probe, the extinction model, the weights and the twin laws. */
   readonly probedDataset: SingleCrystalDataset;
   /** The structure the fit uses: the ADP model, the riding rules and the restraints applied. */
@@ -177,7 +206,7 @@ export interface SingleCrystalPageView {
   /** The structure with the current parameter values applied. */
   readonly refinedStructure: StructureModel;
   /** The comparison over every reflection: the residuals the filter reads. */
-  readonly fullComparison: ReturnType<typeof singleCrystalRefinementComparison>;
+  readonly fullComparison: PageComparison;
   readonly omittedDataset: SingleCrystalDataset;
   readonly keptDataset: SingleCrystalDataset;
   /** The reflections the fit runs on: less the omissions, outside the range, and what the filter cuts. */
@@ -188,10 +217,13 @@ export interface SingleCrystalPageView {
   /** R_int and the redundancy: on the active set, or the measurement as loaded when the fit runs on its merge. */
   readonly merge: ReturnType<typeof measurementMerge>;
   /** The comparison on the reflections fitted, with SHELX's agreement. */
-  readonly comparison: ReturnType<typeof singleCrystalRefinementComparison>;
+  readonly comparison: PageComparison;
   /** Observed against calculated per reflection; with a magnetic model, the total intensity. */
   readonly obsCalc: readonly ReflectionObsCalc[];
 }
+
+/** Observed against calculated, and SHELX's agreement: with a magnetic model, the total intensity, and its two parts. */
+type PageComparison = SingleCrystalRefinementComparison & Partial<Pick<MagneticRefinementComparison, "parts">>;
 
 const views = new WeakMap<SingleCrystalPageModel, View>();
 let lastView: View | null = null;
@@ -258,17 +290,45 @@ class View implements SingleCrystalPageView {
     return this.memo("radiation", [probe, wl], () => radiationOf(probe, wl));
   }
 
-  get fittedSet(): SingleCrystalDataset {
-    const { dataset, merged } = this.m;
+  get measurement(): SingleCrystalDataset {
+    const { dataset, magnetic } = this.m;
+    const nuclearOnly = magnetic === null;
+    return this.memo("measurement", [dataset, nuclearOnly], () => (nuclearOnly ? withoutSatellites(withWholeIndices(dataset)) : withWholeIndices(dataset)));
+  }
+
+  get satellitesLeftOut(): number {
+    return this.m.dataset.reflections.length - this.measurement.reflections.length;
+  }
+
+  /** These measurements, or their merged equivalents. */
+  private merged(name: string, data: SingleCrystalDataset): SingleCrystalDataset {
+    const { merged } = this.m;
     const ops = this.structure.spaceGroup.operations;
-    return this.memo("fittedSet", [dataset, merged, ops], () => (merged ? mergedDataset(dataset, ops) : dataset));
+    // Under a magnetic model the satellites stay as measured (mergedDataset's satellitesApart); and always in the set with them
+    // ("everySet": the exports, a moment fit, the supercell panel), whose satellites the nuclear fit does not take.
+    const apart = this.m.magnetic !== null || name === "everySet";
+    return this.memo(name, [data, merged, ops, apart], () => (merged ? mergedDataset(data, ops, { satellitesApart: apart }) : data));
+  }
+
+  get fittedSet(): SingleCrystalDataset {
+    return this.merged("fittedSet", this.measurement);
   }
 
   get probedDataset(): SingleCrystalDataset {
+    return this.probed("probed", this.fittedSet);
+  }
+
+  get measuredDataset(): SingleCrystalDataset {
+    if (this.satellitesLeftOut === 0) return this.probedDataset;
+    const { dataset } = this.m;
+    return this.probed("measured", this.merged("everySet", this.memo("every", [dataset], () => withWholeIndices(dataset))));
+  }
+
+  /** The set under the page's radiation, extinction model, weights and twin laws. */
+  private probed(name: string, fitted: SingleCrystalDataset): SingleCrystalDataset {
     const { extinctionModel, weighting, twinLaws } = this.m;
-    const fitted = this.fittedSet;
     const radiation = this.radiation;
-    return this.memo("probed", [fitted, radiation, extinctionModel, weighting, twinLaws], () => {
+    return this.memo(name, [fitted, radiation, extinctionModel, weighting, twinLaws], () => {
       // The page's weights and twin laws replace any the file carried.
       const { weighting: _w, twinLaws: _t, ...rest } = fitted;
       return { ...rest, radiation, extinctionModel, ...(weighting ? { weighting } : {}), ...(twinLaws.length ? { twinLaws } : {}) };
@@ -283,6 +343,7 @@ class View implements SingleCrystalPageView {
 
   get spec(): ReturnType<typeof buildSingleCrystalSpec> {
     const fit = this.fitStructure;
+    // The rows follow the reflections fitted: a batch of satellites alone has no scale while there is no magnetic model (withMagneticModel).
     const probed = this.probedDataset;
     return this.memo("spec", [fit, probed], () => buildSingleCrystalSpec(fit, probed, { extinction: 0 }));
   }
@@ -295,15 +356,22 @@ class View implements SingleCrystalPageView {
     const { params } = this.m;
     const fit = this.fitStructure;
     const bindings = this.bindings;
-    return this.memo("refined", [fit, params, bindings], () => applyParameters(fit, bindings, Object.fromEntries(params.map((p) => [p.id, p.value]))).model);
+    // A tied row at the value its tie gives, as the fit and the plot take it: its own is stale after its leader is edited, or a reset.
+    return this.memo("refined", [fit, params, bindings], () => applyParameters(fit, bindings, resolveTies(params, Object.fromEntries(params.map((p) => [p.id, p.value])))).model);
   }
 
-  get fullComparison(): ReturnType<typeof singleCrystalRefinementComparison> {
-    const { params } = this.m;
+  /** The comparison of these reflections with the page's model: the total intensity when it has a magnetic part. */
+  private compared(name: string, data: SingleCrystalDataset): PageComparison {
+    const { params, magnetic, momentBindings } = this.m;
     const fit = this.fitStructure;
-    const probed = this.probedDataset;
     const bindings = this.bindings;
-    return this.memo("fullComparison", [fit, probed, params, bindings], () => singleCrystalRefinementComparison(fit, probed, params, bindings));
+    return magnetic
+      ? this.memo(name, [fit, data, params, bindings, magnetic, momentBindings], () => magneticRefinementComparison(fit, magnetic, data, params, [...bindings, ...momentBindings]))
+      : this.memo(name, [fit, data, params, bindings, null, null], () => singleCrystalRefinementComparison(fit, data, params, bindings));
+  }
+
+  get fullComparison(): PageComparison {
+    return this.compared("fullComparison", this.probedDataset);
   }
 
   get omittedDataset(): SingleCrystalDataset {
@@ -349,48 +417,34 @@ class View implements SingleCrystalPageView {
   }
 
   get merge(): ReturnType<typeof measurementMerge> {
-    const { merged, dataset } = this.m;
-    const source = merged ? dataset : this.activeDataset;
+    const source = this.m.merged ? this.measurement : this.activeDataset;
     const ops = this.structure.spaceGroup.operations;
-    return this.memo("merge", [source, ops], () =>
-      measurementMerge(source.reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0 })), ops),
+    const apart = keepsBatchesApart(this.probedDataset);
+    // Under a magnetic model the satellites are never averaged by the nuclear class: the merge's statistics (R_int, R_σ, redundancy,
+    // the counts) are of the nuclear reflections, before merging and after.
+    const nuclearOnly = this.m.magnetic !== null;
+    return this.memo("merge", [source, ops, nuclearOnly], () =>
+      measurementMerge(source.reflections.filter((r) => !nuclearOnly || !isSatelliteIndex(r.h, r.k, r.l)).map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0, ...(apart && r.batch !== undefined ? { batch: r.batch } : {}) })), ops),
     );
   }
 
-  get comparison(): ReturnType<typeof singleCrystalRefinementComparison> {
-    const { params, filter } = this.m;
-    const cut = (filter.on && this.excluded > 0) || this.omittedCount > 0 || this.outsideRange > 0;
-    if (!cut) return this.fullComparison;
-    const fit = this.fitStructure;
-    const active = this.activeDataset;
-    const bindings = this.bindings;
-    return this.memo("comparison", [fit, active, params, bindings], () => singleCrystalRefinementComparison(fit, active, params, bindings));
+  get comparison(): PageComparison {
+    const cut = (this.m.filter.on && this.excluded > 0) || this.omittedCount > 0 || this.outsideRange > 0;
+    return cut ? this.compared("comparison", this.activeDataset) : this.fullComparison;
   }
 
   get obsCalc(): readonly ReflectionObsCalc[] {
-    const { magnetic, params, momentBindings } = this.m;
     const cell = this.structure.cell;
-    if (magnetic) {
-      const fit = this.fitStructure;
-      const active = this.activeDataset;
-      const bindings = this.bindings;
-      return this.memo("obsCalc", [magnetic, cell, fit, active, params, bindings, momentBindings], () =>
-        magneticComparison(fit, magnetic, active, params, [...bindings, ...momentBindings]).map((r) => ({
-          kind: r.iMagnetic > r.iNuclear ? ("magnetic" as const) : ("nuclear" as const),
-          h: r.h, k: r.k, l: r.l,
-          d: dSpacing(cell, r.h, r.k, r.l),
-          iObs: r.iObs, iCalc: r.iTotal,
-          ...(r.sigma !== undefined && r.sigma > 0 ? { sigma: r.sigma } : {}),
-        })),
-      );
-    }
     const comparison = this.comparison;
-    return this.memo("obsCalc", [null, cell, comparison], () =>
-      comparison.rows.map((r) => ({
-        kind: "nuclear" as const,
+    const apart = keepsBatchesApart(this.probedDataset);
+    return this.memo("obsCalc", [cell, comparison, apart], () =>
+      comparison.rows.map((r, i) => ({
+        kind: comparison.parts && comparison.parts.magnetic[i]! > comparison.parts.nuclear[i]! ? ("magnetic" as const) : ("nuclear" as const),
         h: r.h, k: r.k, l: r.l,
         d: dSpacing(cell, r.h, r.k, r.l),
         iObs: r.foSq, iCalc: r.fcSq,
+        // A time-of-flight run is not kept apart.
+        ...(apart && r.batch !== undefined ? { batch: r.batch } : {}),
         ...(r.sigma > 0 ? { sigma: r.sigma } : {}),
       })),
     );
@@ -426,10 +480,35 @@ function sameTwinLaw(a: TwinLaw | undefined, b: TwinLaw | undefined): boolean {
 /** The rows a rebuilt spec gives, each keeping its value and state where the old set had it (unless `fresh` says it starts anew); the moment rows kept. */
 function rebuiltRows(m: SingleCrystalPageModel, specParams: readonly RefinementParameter[], fresh: (p: RefinementParameter) => boolean = () => false, adjust: (row: RefinementParameter, p: RefinementParameter) => RefinementParameter = (row) => row): RefinementParameter[] {
   const kept = new Map(m.params.map((p) => [p.id, p]));
-  return withValidUserTies([
+  const ids = new Set(specParams.map((p) => p.id));
+  // Each tied row at its tie's value before a tie whose leader is gone is released at it.
+  return withValidUserTies(withCurrentTies([
     ...specParams.map((p) => adjust(keptRow(p, fresh(p) ? undefined : kept.get(p.id)), p)),
+    // The scale of a batch the fitted set does not hold now rides along, held (heldBatchRows).
+    ...heldBatchRows(m, ids),
     ...m.params.filter((p) => isMagneticModelParameterKind(p.kind)),
-  ]);
+  ]));
+}
+
+/** The batch a scale row is of. */
+const batchOfRow = (id: string): number | null => { const n = /^bscale_(\d+)$/.exec(id); return n ? Number(n[1]) : null; };
+
+/**
+ * The scale rows of batches of the file that the fitted set does not hold now
+ * (a batch of satellites alone without a magnetic model, of absences alone when
+ * merged), against the batch that leads: held and bound to nothing, so that a
+ * fit leaves them, a moment fit takes them (heldBatchBindings), and a project
+ * keeps them. `specIds` are the rows the fitted set has.
+ */
+function heldBatchRows(m: SingleCrystalPageModel, specIds: ReadonlySet<string>): RefinementParameter[] {
+  const inFile = new Set(m.dataset.reflections.flatMap((r) => (r.batch !== undefined ? [r.batch] : [])));
+  return m.params.filter((p) => p.kind === "batchScale" && !specIds.has(p.id) && inFile.has(batchOfRow(p.id) ?? Number.NaN));
+}
+
+/** The bindings of the held batch rows, for a fit that takes those batches' reflections: a moment fit, the supercell panel. */
+function heldBatchBindings(m: SingleCrystalPageModel, targetId: string): ParameterBinding[] {
+  const v = pageView(m);
+  return heldBatchRows(m, new Set(v.spec.params.map((p) => p.id))).map((p) => ({ parameterId: p.id, kind: "batchScale", targetId, targetKey: String(batchOfRow(p.id)) }));
 }
 
 // ── the changes ──────────────────────────────────────────────────────────────
@@ -440,15 +519,22 @@ export function withFixed(m: SingleCrystalPageModel, changes: readonly { readonl
   return { ...m, params: m.params.map((p) => (fixed.has(p.id) ? { ...p, fixed: fixed.get(p.id)! } : p)) };
 }
 
-/** One row edited in the parameter panel. */
+/** One row edited in the parameter panel; the rows tied to it follow. */
 export function withParameter(m: SingleCrystalPageModel, id: string, patch: Partial<RefinementParameter>): SingleCrystalPageModel {
-  return { ...m, params: m.params.map((p) => (p.id === id ? { ...p, ...patch } : p)) };
+  // A value edited, and those that follow it, lose an esd they carried; the fit's, on the page, goes with it (editedSinceFit).
+  return { ...m, params: withCurrentTies(m.params.map((p) => (p.id === id ? patchedRow(p, patch) : p))) };
 }
 
-/** Values back to their starting values (these ids, or every one), every row kept; the last fit cleared. */
+/** Values back to their starting values (these ids, or every one), without their esds, every row kept; a tied row goes where its tie does; the last fit cleared when every row is reset (a reset of some rows is an edit of those). Tied rows alone: nothing to reset, and the page is as it was. */
 export function withReset(m: SingleCrystalPageModel, ids?: readonly string[]): SingleCrystalPageModel {
   const only = ids ? new Set(ids) : null;
-  return { ...m, params: m.params.map((p) => (only && !only.has(p.id) ? p : { ...p, value: p.initialValue })), result: null };
+  if (only && !m.params.some((p) => only.has(p.id) && !p.expression)) return m;
+  return {
+    ...m,
+    params: withCurrentTies(m.params.map((p) => (only && !only.has(p.id) ? p : { ...withoutEsd(p), value: p.initialValue }))),
+    // A reset of some rows is an edit of those rows: the fit stays, and they and their followers have no esd of it (editedSinceFit).
+    ...(only ? {} : { result: null }),
+  };
 }
 
 /**
@@ -477,12 +563,13 @@ export function withRadiation(m: SingleCrystalPageModel, update: { readonly prob
   const probe = update.probe ?? m.probe;
   const wl = update.wavelength ?? v.baseWavelength;
   if (probe === m.probe && wl === v.baseWavelength) return m;
-  const k = optimalScale(v.fitStructure, { ...v.activeDataset, radiation: radiationOf(probe, wl) }, m.params, v.bindings);
+  const data = { ...v.activeDataset, radiation: radiationOf(probe, wl) };
+  const k = m.magnetic ? optimalMagneticScale(v.fitStructure, m.magnetic, data, m.params, [...v.bindings, ...m.momentBindings]) : optimalScale(v.fitStructure, data, m.params, v.bindings);
   return {
     ...m,
     probe,
     ...(update.wavelength !== undefined ? { wavelength: update.wavelength } : {}),
-    params: k !== null ? m.params.map((p) => (p.kind === "scale" ? { ...p, value: k } : p)) : m.params,
+    params: k !== null ? withCurrentTies(m.params.map((p) => (p.kind === "scale" ? { ...p, value: k } : p))) : m.params,
     result: null,
   };
 }
@@ -529,9 +616,14 @@ export function withTwinLaws(m: SingleCrystalPageModel, next: readonly TwinLaw[]
   return { ...m, twinLaws: next, params: rebuiltRows(m, fresh, (p) => p.kind === "twinFraction" && !stays(p.id)), result: null };
 }
 
-/** Ties: rows held to a leader's value, a disorder's second occupancy to one minus the first, or released. */
+/**
+ * Ties: rows held to a leader's value, a disorder's second occupancy to one
+ * minus the first, or released at the value the tie gave. The last fit stays,
+ * without the esds these rows had of their own.
+ */
 export function withParameterTies(m: SingleCrystalPageModel, update: EqualTieUpdate): SingleCrystalPageModel {
-  return { ...m, params: withValidUserTies(withEqualTies(m.params, update)) };
+  const params = withCurrentTies(withValidUserTies(withEqualTies(withCurrentTies(m.params), update)));
+  return { ...m, params, result: withoutTiedEsds(m.result, params, update.release) };
 }
 
 /**
@@ -576,16 +668,74 @@ export function withRestraints(m: SingleCrystalPageModel, next: readonly Distanc
 }
 
 /**
- * The merged equivalents (SHELXL's MERG 2) or every measurement. The
- * reflections change, so the batch rows follow them, the omissions (which
- * named the other set's reflections) are cleared, and so is the last fit.
+ * The merged equivalents (SHELXL's MERG 2, within a batch) or every
+ * measurement. The rows keep their values and states, a batch's scale too: when
+ * the first batch holds absences alone, which a merge leaves out, the next one
+ * leads, on the overall scale, and gives the lead back when the merge is
+ * undone. The omissions (which named the other set's reflections) are cleared, and so is
+ * the last fit.
  */
 export function withMerged(m: SingleCrystalPageModel, on: boolean): SingleCrystalPageModel {
   if (on === m.merged) return m;
   const v = pageView(m);
-  const set = on ? mergedDataset(m.dataset, v.structure.spaceGroup.operations) : m.dataset;
+  const set = on ? mergedDataset(v.measurement, v.structure.spaceGroup.operations, { satellitesApart: m.magnetic !== null }) : v.measurement;
   const fresh = buildSingleCrystalSpec(v.fitStructure, { ...v.probedDataset, reflections: set.reflections }, { extinction: 0 }).params;
-  return { ...m, merged: on, params: rebuiltRows(m, fresh), omitted: [], result: null };
+  const { params, aside } = withBatchesOf(m, rebuiltRows(m, fresh), batchesNamed(v.fittedSet, v.measurement), batchesNamed(set, v.measurement));
+  return { ...m, merged: on, params, omitted: [], result: null, batchesAside: aside };
+}
+
+/**
+ * A fitted set's reflections with their batches, for the batch rows' bookkeeping: a merge of reflections all of one batch gives them
+ * no number (as #275 merges a file of one batch), so a merged set without one takes that batch from the measurement it came from.
+ * The fit itself is not given these numbers: a lone batch has no scale row of its own.
+ */
+function batchesNamed(set: SingleCrystalDataset, measurement: SingleCrystalDataset): readonly SingleCrystalReflection[] {
+  if (!set.merged || set.reflections.some((r) => r.batch !== undefined)) return set.reflections;
+  const lone = loneBatch(measurement.reflections);
+  return lone === undefined ? set.reflections : set.reflections.map((r) => ({ ...r, batch: lone }));
+}
+
+/**
+ * The scale rows for a fitted set with other batches in it: every batch keeps
+ * its own scale k·k_b, k the overall one and k_b its row (1 for the first batch,
+ * which has none).
+ */
+function withBatchesOf(m: SingleCrystalPageModel, rows: readonly RefinementParameter[], before: readonly SingleCrystalReflection[], after: readonly SingleCrystalReflection[]): { readonly params: readonly RefinementParameter[]; readonly aside: BatchesAside | null } {
+  const batchesOf = (rs: readonly SingleCrystalReflection[]): number[] => [...new Set(rs.flatMap((r) => (r.batch !== undefined ? [r.batch] : [])))].sort((a, b) => a - b);
+  const [was, now] = [batchesOf(before), batchesOf(after)];
+  const held = m.batchesAside ?? null;
+  if (was.join() === now.join() || was.length === 0 || now.length === 0) return { params: rows, aside: held };
+  const id = (b: number): string => `bscale_${b}`;
+  const old = new Map(m.params.map((p) => [p.id, p]));
+  // Each batch's scale against the first one before: the held rows of batches not fitted then (a saved project keeps them), those set aside in this session, the rows of those fitted.
+  const heldRows = m.params.filter((p) => p.kind === "batchScale" && !was.includes(batchOfRow(p.id) ?? Number.NaN));
+  const against = new Map<number, number>([...heldRows.map((p) => [batchOfRow(p.id)!, p.value] as const), ...(held?.against ?? []), ...was.map((b) => [b, old.get(id(b))?.value ?? 1] as const)]);
+  const lead = against.get(now[0]!) ?? 1;
+  // A row's own state (free or held) as it was while its batch was fitted: what this session set aside wins over the held row.
+  const saved = new Map([...m.params.filter((p) => p.kind === "batchScale"), ...(held?.rows ?? [])].map((p) => [p.id, p]));
+  const inFile = new Set(m.dataset.reflections.flatMap((r) => (r.batch !== undefined ? [r.batch] : [])));
+  const gone = [...against.keys()].filter((b) => !now.includes(b));
+  const params = rows.flatMap((p) => {
+    if (p.expression) return [p];
+    if (p.kind === "scale" || p.kind === "magneticScale") return [{ ...p, value: p.value * lead }];
+    const b = p.kind === "batchScale" ? batchOfRow(p.id) : null;
+    // A batch not fitted now: held below.
+    if (b !== null && gone.includes(b)) return [];
+    if (b === null || !now.includes(b)) return [p];
+    // The batch that leads now has no row: the overall scale is its.
+    if (b === now[0]) return [];
+    const kept = saved.get(p.id);
+    // Its scale against the batch that leads now, where it is known; free or held as it was.
+    return [{ ...p, ...(kept ? { fixed: kept.fixed } : {}), value: against.has(b) ? against.get(b)! / lead : p.value }];
+  });
+  const template = (b: number): RefinementParameter => ({ id: id(b), label: `batch ${b} scale`, kind: "batchScale", value: 1, initialValue: 1, min: 0.2, max: 5, fixed: true });
+  const heldNow = gone.filter((b) => inFile.has(b)).map((b): RefinementParameter => {
+    const { esd: _e, expression: _x, group: _g, ...row } = old.get(id(b)) ?? template(b);
+    return { ...row, value: against.get(b)! / lead, fixed: true };
+  });
+  // What this session remembers of the rows that are no longer fitted (held now, or the batch that leads): whether they were free.
+  const remembered = [...saved.values()].filter((p) => !params.some((q) => q.id === p.id));
+  return { params: [...params, ...heldNow], aside: gone.length || remembered.length ? { against: new Map(gone.map((b) => [b, against.get(b)! / lead])), rows: remembered } : null };
 }
 
 /** Another extinction model: its parameter is another quantity, so it restarts at 0 (none), as on load. */
@@ -594,7 +744,7 @@ export function withExtinctionModel(m: SingleCrystalPageModel, model: Extinction
   return {
     ...m,
     extinctionModel: model,
-    params: m.params.map((p) => (p.kind === "extinction" ? { ...p, label: EXTINCTION_PARAMETER_LABELS[model], value: 0, initialValue: 0 } : p)),
+    params: withCurrentTies(m.params.map((p) => (p.kind === "extinction" ? { ...p, label: EXTINCTION_PARAMETER_LABELS[model], value: 0, initialValue: 0 } : p))),
     result: null,
   };
 }
@@ -628,16 +778,25 @@ export function withOutlierFilter(m: SingleCrystalPageModel, update: { readonly 
  * A magnetic model from the symmetry step, or none: its bindings kept and its
  * moment rows (free as the step's fit frees them: magneticStep.ts, handoff)
  * put in place of any earlier magnetic rows, so the fit and the parameter
- * panel carry them with the nuclear ones.
+ * panel carry them with the nuclear ones. A file with satellites is fitted
+ * with them under a model and without them under none: the last fit, of the
+ * other set, goes when a model comes or goes.
  */
 export function withMagneticModel(m: SingleCrystalPageModel, magnetic: MagneticModel | null, momentParams: readonly RefinementParameter[] = [], momentBindings: readonly ParameterBinding[] = []): SingleCrystalPageModel {
-  return {
+  const next: SingleCrystalPageModel = {
     ...m,
     magnetic,
     momentBindings: magnetic ? momentBindings : [],
     // The whole magnetic model is replaced — k rows included, never orphaned.
-    params: [...m.params.filter((p) => !isMagneticModelParameterKind(p.kind)), ...(magnetic ? momentParams : [])],
+    params: withCurrentTies([...m.params.filter((p) => !isMagneticModelParameterKind(p.kind)), ...(magnetic ? momentParams : [])]),
   };
+  const otherSet = (m.magnetic === null) !== (magnetic === null) && m.dataset.reflections.some((r) => isSatelliteIndex(r.h, r.k, r.l));
+  if (!otherSet) return next;
+  // A batch of satellites alone comes and goes with them: its scale is set aside while it is not fitted, and the next batch leads.
+  const { params, aside } = withBatchesOf(next, rebuiltRows(next, pageView(next).spec.params), batchesNamed(pageView(m).fittedSet, pageView(m).measurement), batchesNamed(pageView(next).fittedSet, pageView(next).measurement));
+  // A batch of satellites alone that the page did not have a row for starts held (satelliteBatchScale.ts); a row it had, or set aside, stays as it was.
+  const known = new Set([...m.params, ...(m.batchesAside?.rows ?? [])].map((p) => p.id));
+  return withSatelliteDefaults({ ...next, params, result: null, batchesAside: aside }, known);
 }
 
 /**
@@ -663,13 +822,73 @@ export function withLoadedStructure(m: SingleCrystalPageModel, loaded: Structure
 export function withDataset(m: SingleCrystalPageModel, dataset: SingleCrystalDataset): SingleCrystalPageModel {
   if (dataset === m.dataset) return m;
   const next = { ...m, dataset, omitted: [], result: null };
-  return { ...next, params: rebuiltRows(m, pageView(next).spec.params) };
+  // A batch that holds satellites alone in the new file, and did not before, starts held (satelliteBatchScale.ts).
+  const before = pageView(m).activeDataset.reflections;
+  const known = new Set(m.params.filter((p) => p.kind === "batchScale" && before.some((r) => `bscale_${r.batch}` === p.id) && before.filter((r) => `bscale_${r.batch}` === p.id).every((r) => isSatelliteIndex(r.h, r.k, r.l))).map((p) => p.id));
+  return withSatelliteDefaults({ ...next, params: rebuiltRows(next, pageView(next).spec.params) }, known);
 }
 
 /** The scheme SHELXL would suggest for the model as refined now (WGHT's b on the absolute scale). */
 export function suggestedWeighting(m: SingleCrystalPageModel): WeightingSuggestion {
   const rows = pageView(m).comparison.rows;
   return suggestShelxWeighting(rows.map((r) => r.foSq), rows.map((r) => r.fcSq), rows.map((r) => r.sigma), m.params.filter((p) => !p.fixed && !p.expression).length, 10, m.params.find((p) => p.kind === "scale")?.value ?? 1);
+}
+
+// ── what the filter leaves ───────────────────────────────────────────────────
+
+/** Why no fit can start, or null when there are reflections to fit. */
+export function nothingToFit(m: SingleCrystalPageModel): string | null {
+  const v = pageView(m);
+  if (v.activeDataset.reflections.length > 0) return null;
+  const n = v.satellitesLeftOut;
+  if (v.fittedSet.reflections.length === 0 && n > 0) return `There is nothing nuclear to fit: ${n === 1 ? "the one reflection is a satellite (its indices are not whole numbers), which needs" : `all ${n} reflections are satellites (their indices are not whole numbers), which need`} a magnetic model.`;
+  return filterWarning(m) ?? `There is no reflection to fit: the omissions and the resolution range leave out all ${v.probedDataset.reflections.length}.`;
+}
+
+/** What to know of a filter that cuts much of the measurement against the model as it is (`filterWarningText`), or null. */
+export function filterWarning(m: SingleCrystalPageModel): string | null {
+  const v = pageView(m);
+  if (!m.filter.on) return null;
+  const satellites = (d: SingleCrystalDataset): number => (m.magnetic ? d.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l)).length : 0);
+  const [of, kept] = [satellites(v.keptDataset), satellites(v.activeDataset)];
+  return filterWarningText({ all: v.keptDataset.reflections.length, cut: v.excluded, satellites: of, cutSatellites: of - kept });
+}
+
+/** Of the reflections the magnetic step's Refine moments fits (`momentDataset`), those the refinement page leaves out, by reason: its filter's cut for a misfit, or a satellite while the page has no magnetic model. */
+function momentCuts(m: SingleCrystalPageModel): { readonly fitted: number; readonly misfit: number; readonly satellites: number } {
+  const v = pageView(m);
+  const { reflections } = momentDataset(m);
+  const nuclear = v.satellitesLeftOut > 0 ? reflections.filter((r) => !isSatelliteIndex(r.h, r.k, r.l)) : reflections;
+  // The extinction cut is the same on both: what is left between them is the misfit's.
+  return { fitted: reflections.length, misfit: nuclear.length - v.activeDataset.reflections.length, satellites: reflections.length - nuclear.length };
+}
+
+/** What the magnetic step's Refine moments fits, where the refinement page's filter would leave some of it out; null where it would not. */
+export function momentFitNote(m: SingleCrystalPageModel): string | null {
+  const { fitted, misfit, satellites } = momentCuts(m);
+  if (fitted === 0) return nothingToFit(m);
+  if (misfit + satellites === 0) return null;
+  const extinguished = pageView(m).keptDataset.reflections.length - (fitted - satellites);
+  return [
+    `Refine moments and the ranking of the groups fit ${fitted} reflections.`,
+    ...(misfit ? [`Among them are ${misfit} that the refinement page's filter leaves out for their misfit: it judges by the model without the moments being fitted, so that cut is not applied here, and a bad measurement among them counts.`] : []),
+    ...(satellites ? [`Among them ${satellites === 1 ? "is 1 satellite" : `are ${satellites} satellites`}, which the refinement page leaves out while it has no magnetic model.`] : []),
+    ...(extinguished ? [`${extinguished} ${extinguished === 1 ? "is" : "are"} left out here too, for ${extinguished === 1 ? "its" : "their"} extinction.`] : []),
+  ].join(" ");
+}
+
+/** For the CIF of a page with a magnetic model, which the file does not hold: what its statistics are of. */
+export function magneticCifNote(m: SingleCrystalPageModel): string | null {
+  if (!m.magnetic) return null;
+  const { reflections } = pageView(m).activeDataset;
+  const satellites = reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l)).length;
+  return `The refinement includes a magnetic model that this file does not contain. The R factors, the goodness of fit and the numbers of reflections and parameters are those of the nuclear and magnetic model together, over ${reflections.length} reflections${satellites ? `, ${satellites} of them magnetic satellites` : ""}.`;
+}
+
+/** Throws the reason when there is no reflection to fit, before the engine meets an empty problem. */
+function refuseNothing(m: SingleCrystalPageModel): void {
+  const why = nothingToFit(m);
+  if (why) throw new Error(why);
 }
 
 // ── the fits ─────────────────────────────────────────────────────────────────
@@ -689,17 +908,39 @@ export interface SingleCrystalFit {
  * when a magnetic model is applied. Throws CANCELLED or the engine's error.
  */
 export async function singleCrystalFit(client: SingleCrystalCompute, m: SingleCrystalPageModel, guided = false): Promise<SingleCrystalFit> {
+  const held = new Set(guided ? satelliteBatchScales(m).flatMap((b) => b.rowIds) : []);
+  refuseNothing(m);
   const v = pageView(m);
   const start = guided ? guidedSingleCrystalParams(m.params) : [...m.params];
   const res = m.magnetic
     ? await client.refineMagneticParallel({ structure: v.fitStructure, magnetic: m.magnetic, dataset: v.activeDataset, parameters: start, bindings: [...v.bindings, ...m.momentBindings], options: SINGLE_CRYSTAL_REFINE_OPTIONS })
     : await client.refineSingleCrystalParallel({ structure: v.fitStructure, dataset: v.activeDataset, parameters: start, bindings: [...v.bindings], options: SINGLE_CRYSTAL_REFINE_OPTIONS });
   return {
-    params: start.map((p) => ({ ...p, value: res.parameters[p.id] ?? p.value, ...(guided ? { fixed: false } : {}) })),
-    result: res,
-    magnetic: m.magnetic ? applyMagneticMoments(m.magnetic, m.momentBindings, res.parameters) : null,
+    // Refine structure marks the rows free as main does, but for the held scale that alone ties a satellites batch's moment (satelliteBatchScale.ts).
+    params: start.map((p) => ({ ...p, value: res.parameters[p.id] ?? p.value, ...(guided && !held.has(p.id) ? { fixed: false } : {}) })),
+    result: withSetNote(m, res),
+    magnetic: m.magnetic ? applyMagneticMoments(m.magnetic, m.momentBindings, res.parameters, v.fitStructure.cell) : null,
     label: guided ? "Guided refine" : m.magnetic ? "Refine nuclear + magnetic" : "Refine",
   };
+}
+
+/** The result with a note of the satellites its fit did not take, which travels with it into the assessment, the CIF and a saved project. */
+function withSetNote(m: SingleCrystalPageModel, result: RefinementResult): RefinementResult {
+  const n = pageView(m).satellitesLeftOut;
+  return n > 0 ? { ...result, methodNote: satellitesLeftOutText(n) } : result;
+}
+
+/**
+ * How far a stored fit's agreement factors are from those of its parameters on
+ * the reflections this page fits (`storedFitDistance`): 0 when it was run on
+ * them, as the page now reads the file and its settings.
+ */
+export function storedFitDistanceOn(m: SingleCrystalPageModel, result: RefinementResult, opts: { readonly fewerToo?: boolean; readonly exact?: boolean } = {}): number {
+  const at = { ...m, params: m.params.map((p) => ({ ...p, value: result.parameters[p.id] ?? p.value })) };
+  const v = pageView(at);
+  const bindings = [...v.bindings, ...m.momentBindings];
+  const problem = m.magnetic ? buildMagneticSingleCrystalProblem(v.fitStructure, m.magnetic, v.activeDataset, at.params, bindings) : buildSingleCrystalRefinementProblem(v.fitStructure, v.activeDataset, at.params, bindings);
+  return v.activeDataset.reflections.length === 0 ? Infinity : storedFitDistance(problem, result, opts);
 }
 
 /** A refinement's outcome on the page. */
@@ -729,6 +970,7 @@ export interface SingleCrystalThorough {
  * frozen, the moments searched, then one joint fit.
  */
 export async function singleCrystalThorough(client: SingleCrystalCompute, m: SingleCrystalPageModel): Promise<SingleCrystalThorough> {
+  refuseNothing(m);
   const v = pageView(m);
   const mode: "prefit" | "escape" = m.result ? "escape" : "prefit";
   const wide = mode === "prefit";
@@ -772,8 +1014,8 @@ export async function singleCrystalThorough(client: SingleCrystalCompute, m: Sin
   return {
     mode,
     values: ms.final.parameters,
-    result: ms.final,
-    magnetic: m.magnetic ? applyMagneticMoments(m.magnetic, m.momentBindings, ms.final.parameters) : null,
+    result: withSetNote(m, ms.final),
+    magnetic: m.magnetic ? applyMagneticMoments(m.magnetic, m.momentBindings, ms.final.parameters, pageView(m).fitStructure.cell) : null,
     note,
     label: wide ? "Prefit" : "Escape minimum",
   };
@@ -781,7 +1023,9 @@ export async function singleCrystalThorough(client: SingleCrystalCompute, m: Sin
 
 /** A multi-start's outcome on the page as it is when the search lands. */
 export function withThorough(m: SingleCrystalPageModel, t: SingleCrystalThorough): SingleCrystalPageModel {
-  return { ...m, params: m.params.map((p) => ({ ...p, value: t.values[p.id] ?? p.value })), result: t.result, magnetic: t.magnetic ?? m.magnetic };
+  // A tie made while it searched holds, over what its row was found at.
+  const params = withCurrentTies(m.params.map((p) => ({ ...p, value: t.values[p.id] ?? p.value })));
+  return { ...m, params, result: withoutTiedEsds(t.result, params), magnetic: t.magnetic ?? m.magnetic };
 }
 
 /**
@@ -794,9 +1038,32 @@ export function singleCrystalProbe(client: SingleCrystalCompute, m: SingleCrysta
   const v = pageView(m);
   const yOf = cut ? new Map(v.probedDataset.reflections.map((r, i) => [r, v.fullComparison.rows[i]?.extinction ?? 1] as const)) : null;
   const data = yOf && cut ? { ...v.activeDataset, reflections: v.activeDataset.reflections.filter((r) => (yOf.get(r) ?? 1) >= cut.minExtinction) } : v.activeDataset;
+  if (data.reflections.length === 0) return Promise.reject(new Error(nothingToFit(m) ?? `Every reflection fitted has an extinction factor below ${cut!.minExtinction}: none is left to fit without them.`));
   return m.magnetic
     ? client.refineMagneticParallel({ structure: v.fitStructure, magnetic: m.magnetic, dataset: data, parameters: [...m.params], bindings: [...v.bindings, ...m.momentBindings], options })
     : client.refineSingleCrystalParallel({ structure: v.fitStructure, dataset: data, parameters: [...m.params], bindings: [...v.bindings], options: { analyticDerivatives: true, ...options } });
+}
+
+/**
+ * What the moment fit runs on: the reflections kept, less those the filter cuts
+ * for their extinction. Its σ cut reads the misfit of the model on the page,
+ * which has not the moments being fitted: it would leave out the reflections
+ * they show in.
+ */
+function momentDataset(m: SingleCrystalPageModel): SingleCrystalDataset {
+  const v = pageView(m);
+  const least = m.filter.on ? m.filter.minExtinction : null;
+  if (v.satellitesLeftOut > 0) {
+    // No model on the page yet, and one is being fitted here: with the satellites, in the file's order.
+    const every = withinResolution(withoutOmitted(v.measuredDataset, m.omitted), v.structure.cell, m.resolution);
+    if (least === null) return every;
+    const key = (r: SingleCrystalReflection): string => [r.h, r.k, r.l, r.batch, r.wavelength, r.twoTheta, r.tbar, r.iObs].join(",");
+    const y = new Map(v.probedDataset.reflections.map((r, i) => [key(r), v.fullComparison.rows[i]?.extinction ?? 1] as const));
+    return { ...every, reflections: every.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l) || (y.get(key(r)) ?? 1) >= least) };
+  }
+  if (least === null) return v.keptDataset;
+  const kept = new Set(v.keptDataset.reflections);
+  return { ...v.keptDataset, reflections: v.probedDataset.reflections.filter((r, i) => kept.has(r) && (isSatelliteIndex(r.h, r.k, r.l) || (v.fullComparison.rows[i]?.extinction ?? 1) >= least)) };
 }
 
 /**
@@ -809,13 +1076,15 @@ export function singleCrystalProbe(client: SingleCrystalCompute, m: SingleCrysta
  */
 export async function momentFit(client: SingleCrystalCompute, m: SingleCrystalPageModel, magnetic: MagneticModel, momentParams: readonly RefinementParameter[], momentBindings: readonly ParameterBinding[], options: FitOptions = {}): Promise<MomentFit> {
   const v = pageView(m);
+  const dataset = momentDataset(m);
+  if (dataset.reflections.length === 0) refuseNothing(m);
   // At k = 0 (options.freeScale) the scale refines with the moments; the magnetic scale follows it.
   const nuclearFixed = m.params.map((p) => ({ ...p, fixed: !(options.freeScale && p.kind === "scale" && !p.expression) }));
   const nuclearScale = m.params.find((p) => p.kind === "scale")?.value ?? 1;
   const scaleTie: RefinementParameter = { id: "magScale", label: "magnetic scale (= nuclear)", kind: "magneticScale", value: nuclearScale, initialValue: nuclearScale, fixed: true, expression: "= scale" };
-  const scaleTieBinding: ParameterBinding = { parameterId: "magScale", kind: "magneticScale", targetId: v.activeDataset.id };
+  const scaleTieBinding: ParameterBinding = { parameterId: "magScale", kind: "magneticScale", targetId: dataset.id };
   const ms = await client.refineMagneticSingleCrystalMultiStart(
-    { structure: v.fitStructure, magnetic, dataset: v.activeDataset, parameters: [...nuclearFixed, scaleTie, ...momentParams], bindings: [...v.bindings, scaleTieBinding, ...momentBindings] },
+    { structure: v.fitStructure, magnetic, dataset, parameters: [...nuclearFixed, scaleTie, ...momentParams], bindings: [...v.bindings, ...heldBatchBindings(m, dataset.id), scaleTieBinding, ...momentBindings] },
     { restarts: options.restarts ?? 8 }, { maxIterations: 20 },
   );
   const values: Record<string, number> = {};
@@ -825,15 +1094,84 @@ export async function momentFit(client: SingleCrystalCompute, m: SingleCrystalPa
 
 // ── what the page shows the Agent and the report ─────────────────────────────
 
+/** What the supercell panel asks: a commensurate k, the ions that carry a modulated moment, and where the search starts. */
+export interface SupercellHypothesis {
+  readonly k: Vec3;
+  readonly ions: readonly ModulatedIon[];
+  /** The amplitude each starts from (µB). */
+  readonly moment: number;
+  readonly restarts: number;
+  readonly seed: number;
+}
+
+/** The supercell panel's problem: the page's nuclear model as refined, held, and the satellites, in the magnetic supercell. */
+export function magneticSupercellOf(m: SingleCrystalPageModel, satellites: SingleCrystalDataset, { k, ions, moment }: Pick<SupercellHypothesis, "k" | "ions" | "moment">): SupercellFit {
+  const v = pageView(m);
+  return magneticSupercellFit({ structure: v.refinedStructure, nuclear: v.measuredDataset, magnetic: satellites, k, ions, moment, parameters: m.params, bindings: [...v.bindings, ...heldBatchBindings(m, v.measuredDataset.id)] });
+}
+
+export interface SupercellMoments {
+  /** Each ion's amplitude (µB), by its site. */
+  readonly amplitudes: readonly { readonly site: string; readonly amp: number }[];
+  readonly multiplicity: readonly [number, number, number];
+  readonly atoms: number;
+  readonly result: RefinementResult;
+  readonly degeneracies: readonly MomentDegeneracy[];
+}
+
+/**
+ * The supercell panel's fit: the moments searched from seeded starts, then
+ * refined with the scale. Under a weighting scheme the starts are compared on
+ * one set of weights, and the best one is refined again with the weights of
+ * its own Fc², as the page's Refine does.
+ */
+export async function supercellMoments(client: SingleCrystalCompute, m: SingleCrystalPageModel, satellites: SingleCrystalDataset, hypothesis: SupercellHypothesis): Promise<SupercellMoments> {
+  const fit = magneticSupercellOf(m, satellites, hypothesis);
+  const { expansion, magnetic, dataset } = fit;
+  const problem = { structure: expansion.structure, magnetic, dataset, bindings: [...fit.bindings] };
+  const options = { maxIterations: 30 };
+  const search = await client.refineMagneticSingleCrystalMultiStart({ ...problem, parameters: [...fit.parameters] }, { restarts: hypothesis.restarts, seed: hypothesis.seed }, options);
+  const result = dataset.weighting
+    ? await client.refineMagneticParallel({ ...problem, parameters: fit.parameters.map((p) => ({ ...p, value: search.final.parameters[p.id] ?? p.value })), options })
+    : search.final;
+  return {
+    amplitudes: hypothesis.ions.map((ion, i) => ({ site: ion.site, amp: Math.abs(result.parameters[fit.amplitudes[i]!]!) })),
+    multiplicity: expansion.supercell.multiplicity,
+    atoms: expansion.structure.sites.length,
+    result,
+    degeneracies: search.degeneracies,
+  };
+}
+
+/** Under a magnetic model, each batch of satellites alone in the reflections the fit takes, when none holds both, with the rows that tie its scale to the first nuclear batch's, and the warning (satelliteBatchScale.ts). None without a model. */
+export function satelliteBatchScales(m: SingleCrystalPageModel): SatelliteBatch[] {
+  return m.magnetic ? satelliteBatches(pageView(m).activeDataset, m.params) : [];
+}
+
+/** Such a batch new to the page held at its default (withSatelliteBatchDefaults); `known`: rows the page had already, which stay. */
+function withSatelliteDefaults(m: SingleCrystalPageModel, known: ReadonlySet<string>): SingleCrystalPageModel {
+  if (!m.magnetic) return m;
+  const params = withSatelliteBatchDefaults(m.params, pageView(m).activeDataset, known);
+  return params.every((p, i) => p === m.params[i]) ? m : { ...m, params };
+}
+
 /** The page as the Agent reads it (agent/port.ts). */
 export function liveStateOf(m: SingleCrystalPageModel, extra: { readonly busy: boolean; readonly structureFile?: readonly string[] }): SingleCrystalLiveState {
   const v = pageView(m);
+  const warning = filterWarning(m);
+  const moments = momentCuts(m);
   return {
     structure: v.fitStructure,
     refinedStructure: v.refinedStructure,
     dataset: v.probedDataset,
     totalReflections: m.dataset.reflections.length,
-    measurement: m.dataset.reflections,
+    measurement: v.measurement.reflections,
+    satellitesLeftOut: v.satellitesLeftOut,
+    satellitesKept: satellitesKeptText(v.fittedSet.merged, v.fittedSet.reflections.length),
+    satelliteBatchScales: satelliteBatchScales(m).map(({ rowIds, free, line, details }) => ({ rowIds, free, line, details })),
+    satelliteUnties: (ids) => !!m.magnetic && freeingUnties(v.activeDataset, m.params, ids),
+    satellitesMomentSet: v.measuredDataset.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l)).length,
+    satellitesMomentFit: moments.satellites,
     ...(extra.structureFile ? { structureFile: extra.structureFile } : {}),
     ...(v.handText ? { inverted: v.handText, loadedAs: m.loaded } : {}),
     probe: m.probe,
@@ -843,12 +1181,9 @@ export function liveStateOf(m: SingleCrystalPageModel, extra: { readonly busy: b
     busy: extra.busy,
     agreement: v.comparison.agreement,
     merge: v.merge.statistics,
-    // With a magnetic model, the total (nuclear + magnetic) intensity; else the comparison's rows, with y and the batch.
-    rows: m.magnetic
-      ? v.obsCalc.map((r) => ({ h: r.h, k: r.k, l: r.l, foSq: r.iObs, fcSq: r.iCalc, sigma: r.sigma ?? 0, deltaOverSigma: r.sigma ? (r.iObs - r.iCalc) / r.sigma : 0 }))
-      : v.comparison.rows,
+    rows: v.comparison.rows,
     allRows: v.fullComparison.rows,
-    outlierFilter: { on: m.filter.on, cutoffSigma: m.filter.cutoffSigma, excluded: v.excluded, ...(m.filter.minExtinction !== null ? { minExtinction: m.filter.minExtinction } : {}) },
+    outlierFilter: { on: m.filter.on, cutoffSigma: m.filter.cutoffSigma, excluded: v.excluded, ...(m.filter.minExtinction !== null ? { minExtinction: m.filter.minExtinction } : {}), ...(warning ? { warning } : {}), ...(m.probe !== "xray" && moments.misfit + moments.satellites > 0 ? { moments } : {}) },
     omitted: m.omitted,
     resolution: { ...m.resolution, excluded: v.outsideRange },
     riding: m.riding ?? [],
@@ -862,6 +1197,28 @@ export function liveStateOf(m: SingleCrystalPageModel, extra: { readonly busy: b
     source: m.dataset.name,
     restraints: [],
   };
+}
+
+/** The statistics the Validation view reads (SingleCrystalValidation.tsx), built the same way: null with no reflection on screen. */
+export function pageValidationOf(m: SingleCrystalPageModel): ReturnType<typeof singleCrystalValidation> | null {
+  const v = pageView(m);
+  const rows = v.obsCalc;
+  if (rows.length === 0) return null;
+  const nParams = m.params.filter((p) => !p.fixed && !p.expression).length;
+  const structure = v.refinedStructure;
+  return singleCrystalValidation({
+    rows: rows.map((r) => ({ h: r.h, k: r.k, l: r.l, foSq: r.iObs, fcSq: r.iCalc, ...(r.sigma !== undefined ? { sigma: r.sigma } : {}), ...(r.batch !== undefined ? { batch: r.batch } : {}) })),
+    cell: structure.cell, spaceGroup: structure.spaceGroup, nParams,
+    // Under a magnetic model each shell's R_int is of its nuclear reflections, as the Validation view gives it.
+    rIntNuclearOnly: m.magnetic !== null,
+    // Merged, each shell's R_int reads the measurement as loaded, as the overall R_int and the Copilot do.
+    ...(m.merged ? { measurement: measurementForShells(v.measurement) } : {}),
+  });
+}
+
+/** The measurement as loaded, for the R_int of each shell of a merged fit. */
+export function measurementForShells(measurement: SingleCrystalDataset): { h: number; k: number; l: number; intensity: number; sigma: number; batch?: number }[] {
+  return measurement.reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, intensity: r.iObs, sigma: r.sigma ?? 0, ...(r.batch !== undefined ? { batch: r.batch } : {}) }));
 }
 
 /**
@@ -879,15 +1236,13 @@ export function validationVerdictOf(m: SingleCrystalPageModel): ValidationVerdic
   const sg = rows.map((r) => r.sigma ?? 0);
   const ag = singleCrystalAgreement(fo, fc, sg, shelxWeights(fo, fc, sg), nParams);
   const structure = v.refinedStructure;
-  const validation = singleCrystalValidation({
-    rows: rows.map((r) => ({ h: r.h, k: r.k, l: r.l, foSq: r.iObs, fcSq: r.iCalc, ...(r.sigma !== undefined ? { sigma: r.sigma } : {}) })),
-    cell: structure.cell, spaceGroup: structure.spaceGroup, nParams,
-  });
+  const validation = pageValidationOf(m)!;
   return singleCrystalChecks({
     validation, goof: ag.goof, result: m.result, parameters: m.params,
     nonPositiveDefinite: nonPositiveDefiniteSites(structure),
     xray: v.activeDataset.radiation.kind === "xray",
-    omitted: m.filter.on ? { count: v.excluded, cutoff: m.filter.cutoffSigma } : undefined,
+    omitted: m.filter.on ? { count: v.excluded, rule: filterRuleText(m.filter) } : undefined,
+    schemeInUse: m.weighting !== null,
   });
 }
 
@@ -902,6 +1257,10 @@ export function reportInputOf(m: SingleCrystalPageModel, extra: { readonly explo
     result: m.result,
     dataset: v.activeDataset,
     totalReflections: m.dataset.reflections.length,
+    satellitesLeftOut: v.satellitesLeftOut,
+    ...(m.magnetic && v.measurement.reflections.some((r) => isSatelliteIndex(r.h, r.k, r.l)) ? { mergeSatellitesBeside: v.measurement.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l)).length } : {}),
+    ...(satellitesKeptText(v.fittedSet.merged, v.fittedSet.reflections.length) ? { satellitesKept: satellitesKeptText(v.fittedSet.merged, v.fittedSet.reflections.length)! } : {}),
+    satelliteBatches: satelliteBatchScales(m).map(({ line, details }) => ({ line, details })),
     excluded: v.excluded,
     filterOn: m.filter.on,
     cutoffSigma: m.filter.cutoffSigma,
@@ -911,7 +1270,8 @@ export function reportInputOf(m: SingleCrystalPageModel, extra: { readonly explo
     agreement: v.comparison.agreement,
     merge: v.merge.statistics,
     points: v.obsCalc.map((r) => ({ obs: r.iObs, calc: r.iCalc, ...(r.kind === "magnetic" ? { magnetic: true } : {}) })),
-    magnetic: m.magnetic,
+    // The moments the fit calculates: the model with its moment rows at their values, along the axes of the cell.
+    magnetic: m.magnetic ? applyMagneticMoments(m.magnetic, m.momentBindings, resolveTies(m.params, Object.fromEntries(m.params.map((p) => [p.id, p.value]))), v.fitStructure.cell) : null,
     explored: extra.explored ?? null,
     ...(v.handText ? { inverted: v.handText } : {}),
     ...(extra.structureFile?.length ? { structureFile: extra.structureFile, ...(extra.structureFileName ? { structureFileName: extra.structureFileName } : {}) } : {}),

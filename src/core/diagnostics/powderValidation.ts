@@ -64,6 +64,42 @@ export interface PowderAgreementSet {
   readonly rpBkg?: number;
   readonly rwpBkg?: number;
   readonly rexpBkg?: number;
+  /**
+   * Σw(y_o − y_b)² / Σw y_o² = (R_wp / R_wp′)²: how much of R_wp's denominator
+   * stands above the background (absent without a background).
+   */
+  readonly netToTotal?: number;
+}
+
+/** What the agreement set is formed from: the fitted points of the curves, their σ, and P. */
+export type PowderAgreementInput = Pick<PowderValidationInput, "yObs" | "yCalc" | "yBackground" | "sigma" | "include" | "nParams">;
+
+/**
+ * Below this `netToTotal` the background or a constant offset carries R_wp's
+ * denominator: R_wp is under a tenth of R_wp′, and reads low whatever the
+ * peaks do. The shipped TOF demos stand at 0.04 and 0.09, a pattern of peaks
+ * of 1 on an offset of 100 near 10⁻⁴.
+ */
+export const OFFSET_DOMINATED = 0.01;
+
+/** The background carries R_wp's denominator: read R_wp′ and the GoF, not R_wp. */
+export function offsetDominated(agreement: Pick<PowderAgreementSet, "netToTotal">): boolean {
+  return agreement.netToTotal !== undefined && agreement.netToTotal < OFFSET_DOMINATED;
+}
+
+/**
+ * What the page says when the background carries R_wp's denominator, and null
+ * when it does not. A calculated pattern that is the background alone
+ * (y_c = y_b) has R_wp = √netToTotal: the figure the detail gives.
+ */
+export function offsetNote(agreement: Pick<PowderAgreementSet, "netToTotal">): { line: string; detail: string } | null {
+  const share = agreement.netToTotal;
+  if (share === undefined || !offsetDominated(agreement)) return null;
+  const sharePct = 100 * share;
+  return {
+    line: "wR is low because of the background under the peaks, not because of the fit. Read Rwp′ and GoF.",
+    detail: `Σw(y_obs − y_bkg)² is ${sharePct >= 0.1 ? sharePct.toFixed(2) : sharePct.toPrecision(2)} % of Σw·y_obs², so wR's denominator is almost all background and wR is 1/${Math.round(1 / Math.sqrt(share))} of Rwp′. A calculated pattern with no peaks at all would read wR = ${(100 * Math.sqrt(share)).toFixed(2)} %. Rwp′ measures the same misfit against the intensity above the background, and the GoF does not depend on the background level.`,
+  };
 }
 
 export interface DurbinWatson {
@@ -126,18 +162,40 @@ export function durbinWatson(deltas: readonly number[]): number {
   return den > 0 ? num / den : 2;
 }
 
-/** Validation statistics for the current powder fit. */
-export function powderValidation(input: PowderValidationInput): PowderValidation {
-  const { x, yObs, yCalc, yBackground, sigma, include, nParams, d } = input;
-  const n = Math.min(x.length, yObs.length, yCalc.length, sigma.length, include.length);
-  const delta = new Float64Array(n).fill(Number.NaN);
-  const cumulative = new Float64Array(n);
+/**
+ * The Rietveld agreement set over the fitted points, and the same set with the
+ * background subtracted:
+ *   R_p = Σ|y_o − y_c| / Σ|y_o|          R_wp = √[Σ w (y_o − y_c)² / Σ w y_o²]
+ *   R_exp = √[(N − P) / Σ w y_o²]        GoF = R_wp / R_exp,  χ²_red = GoF²
+ *   R_p′ = Σ|y_o − y_c| / Σ|y_o − y_b|   R_wp′ = √[Σ w (y_o − y_c)² / Σ w (y_o − y_b)²]
+ *   R_exp′ = √[(N − P) / Σ w (y_o − y_b)²]
+ * The numerators are those of the plain set: only the denominators change, so
+ * R_wp′/R_exp′ is the same GoF. A constant offset B under the pattern grows
+ * Σ w y_o² as B² and leaves Σ w (y_o − y_b)² alone: R_wp falls as 1/B for the
+ * same misfit, R_wp′ and the GoF do not move.
+ * Symbols → code: y_o `yObs`, y_c `yCalc`, y_b `yBackground`; w = 1/σ² from
+ * `sigma` (a point with σ ≤ 0, or outside `include`, is left out of every
+ * sum); N `nUsed`; P `nParams`; N − P `dof` (at least 1). Fractions (× 100
+ * for %), GoF a ratio.
+ * Reference: Young, The Rietveld Method (1993), Ch. 1; Toby, Powder Diffr. 21
+ * (2006) 67.
+ * Also in: core/refinement/factors.ts `computeAgreementFactors` (the plain
+ * set, the reference); app/powderPage.ts `weightedR`, `curvesGoodnessOfFit`.
+ * The primed forms are here alone: the page's header reads them through
+ * app/powderPage.ts `pageAgreement` (docs/EQUATIONS.md).
+ */
+export function powderAgreement(input: PowderAgreementInput): PowderAgreementSet {
+  return agreementSums(input).agreement;
+}
 
+/** The agreement set and its χ² = Σ w (y_o − y_c)², in one pass over the fitted points. */
+function agreementSums(input: PowderAgreementInput): { agreement: PowderAgreementSet; chi2: number } {
+  const { yObs, yCalc, yBackground, sigma, include, nParams } = input;
+  const n = Math.min(yObs.length, yCalc.length, sigma.length, include.length);
   let nUsed = 0;
   let sumAbsObs = 0, sumAbsDiff = 0, sumWObs2 = 0, sumWDiff2 = 0;
   let sumAbsNet = 0, sumWNet2 = 0;
   const hasBkg = yBackground !== undefined && yBackground.length >= n;
-  const ordered: number[] = [];
   for (let i = 0; i < n; i++) {
     const s = sigma[i]!;
     if (!include[i] || !(s > 0)) continue;
@@ -154,9 +212,6 @@ export function powderValidation(input: PowderValidationInput): PowderValidation
       sumAbsNet += Math.abs(net);
       sumWNet2 += w * net * net;
     }
-    const dl = diff / s;
-    delta[i] = dl;
-    ordered.push(dl);
   }
 
   const dof = Math.max(nUsed - nParams, 1);
@@ -175,9 +230,38 @@ export function powderValidation(input: PowderValidationInput): PowderValidation
           rpBkg: sumAbsNet > 0 ? sumAbsDiff / sumAbsNet : 0,
           rwpBkg: Math.sqrt(sumWDiff2 / sumWNet2),
           rexpBkg: Math.sqrt(dof / sumWNet2),
+          ...(sumWObs2 > 0 ? { netToTotal: sumWNet2 / sumWObs2 } : {}),
         }
       : {}),
   };
+  return { agreement, chi2: sumWDiff2 };
+}
+
+/** Validation statistics for the current powder fit. */
+export function powderValidation(input: PowderValidationInput): PowderValidation {
+  const { x, yObs, yCalc, sigma, include, nParams, d } = input;
+  const n = Math.min(x.length, yObs.length, yCalc.length, sigma.length, include.length);
+  const delta = new Float64Array(n).fill(Number.NaN);
+  const cumulative = new Float64Array(n);
+
+  // The agreement set over the same n points (x may be the shorter array).
+  const { agreement, chi2: sumWDiff2 } = agreementSums({
+    yObs: n < yObs.length ? yObs.slice(0, n) : yObs,
+    yCalc,
+    ...(input.yBackground ? { yBackground: input.yBackground } : {}),
+    sigma,
+    include,
+    nParams,
+  });
+  const nUsed = agreement.n;
+  const ordered: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const s = sigma[i]!;
+    if (!include[i] || !(s > 0)) continue;
+    const dl = (yObs[i]! - yCalc[i]!) / s;
+    delta[i] = dl;
+    ordered.push(dl);
+  }
 
   let run = 0;
   for (let i = 0; i < n; i++) {

@@ -17,7 +17,7 @@
 import type { SpaceGroup, UnitCell } from "@/core/crystal/types";
 import type { Mat3 } from "@/core/math/types";
 import { reciprocalMetricTensor } from "@/core/crystal/unitCell";
-import { canonicalKey, isCentrosymmetric, laueRotations, pointGroupRotations } from "@/core/diffraction/merge";
+import { batchKeyOf, canonicalKey, isCentrosymmetric, laueRotations, pointGroupRotations } from "@/core/diffraction/merge";
 
 export interface TwinLawTest {
   /** The law, h′ = R·h (rows), as `set_twin` and SHELXL's TWIN take it. */
@@ -26,6 +26,8 @@ export interface TwinLawTest {
   readonly indices: string;
   /** The pairs (h, R·h) both measured above the cut, h not equivalent to R·h: the acentric ones, or every one in a centrosymmetric group. */
   readonly pairs: number;
+  /** The pairs both measured above the cut, but never in one batch: the test does not compare them, since their scales can differ. Absent when none. */
+  readonly pairsAcrossBatches?: number;
   /** ⟨|I₁ − I₂|/(I₁ + I₂)⟩ over them. */
   readonly meanH: number;
   /**
@@ -44,6 +46,8 @@ export interface TwinLawRow {
   readonly l: number;
   readonly intensity: number;
   readonly sigma: number;
+  /** The batch it was measured in: the test's pairs are each of one batch. */
+  readonly batch?: number;
 }
 
 type M = number[][];
@@ -125,12 +129,14 @@ export function merohedralTwinLaws(rows: readonly TwinLawRow[], cell: UnitCell, 
   }
   if (laws.length === 0) return [];
 
-  // The intensities merged in the Laue class (the Friedel mates too: the test reads intensities, not their anomalous difference).
+  // The intensities merged in the Laue class (the Friedel mates too: the test reads intensities, not their anomalous difference), within
+  // a batch: a pair is of one, or the difference of two scales would read as less twinning.
+  const batchKey = batchKeyOf(rows);
   const laueKeyRotations = laueRotations(ops);
   const merged = new Map<string, { h: number; k: number; l: number; sum: number; var: number; n: number }>();
   for (const r of rows) {
     if (!(r.sigma > 0) || !Number.isFinite(r.intensity)) continue;
-    const key = canonicalKey(laueKeyRotations, r.h, r.k, r.l);
+    const key = canonicalKey(laueKeyRotations, r.h, r.k, r.l) + batchKey(r);
     const m = merged.get(key);
     if (m) {
       m.sum += r.intensity;
@@ -153,12 +159,26 @@ export function merohedralTwinLaws(rows: readonly TwinLawRow[], cell: UnitCell, 
     if (!centric && canonicalKey(pg, m.h, m.k, m.l) === canonicalKey(pg, -m.h, -m.k, -m.l)) continue;
     strong.set(key, i);
   }
+  // The strong reflections by their indices alone, with the batches they are strong in.
+  const strongBatches = new Map<string, Set<string>>();
+  for (const key of strong.keys()) {
+    const [indices, batch = ""] = key.split("|") as [string, string | undefined];
+    strongBatches.set(indices, (strongBatches.get(indices) ?? new Set()).add(batch));
+  }
   return laws.map((law) => {
     let sum = 0;
     let pairs = 0;
+    let across = 0;
+    for (const [indices, batches] of strongBatches) {
+      const partner = canonicalKey(laueKeyRotations, ...apply(law as unknown as M, ...(indices.split(",").map(Number) as [number, number, number])));
+      if (partner <= indices) continue;
+      const theirs = strongBatches.get(partner);
+      if (theirs && ![...batches].some((b) => theirs.has(b))) across++;
+    }
     for (const [key, i1] of strong) {
-      const [h, k, l] = key.split(",").map(Number) as [number, number, number];
-      const partner = canonicalKey(laueKeyRotations, ...apply(law as unknown as M, h, k, l));
+      const [indices, batch] = key.split("|") as [string, string | undefined];
+      const [h, k, l] = indices.split(",").map(Number) as [number, number, number];
+      const partner = canonicalKey(laueKeyRotations, ...apply(law as unknown as M, h, k, l)) + (batch !== undefined ? `|${batch}` : "");
       // Each pair once; a reflection the law maps onto its own equivalent carries no test.
       if (partner <= key) continue;
       const i2 = strong.get(partner);
@@ -170,6 +190,6 @@ export function merohedralTwinLaws(rows: readonly TwinLawRow[], cell: UnitCell, 
     // Twinned, H_obs = (1 − 2α)·H: ⟨|H|⟩ = (1 − 2α)·½ for acentric pairs, (1 − 2α)·2/π for centric ones.
     const untwinned = centric ? 2 / Math.PI : 0.5;
     const alpha = Number.isFinite(meanH) ? Math.min(0.5, Math.max(0, 0.5 * (1 - meanH / untwinned))) : NaN;
-    return { matrix: law, indices: lawIndices(law), pairs, meanH, distribution: centric ? "centric" as const : "acentric" as const, alpha };
+    return { matrix: law, indices: lawIndices(law), pairs, ...(across > 0 ? { pairsAcrossBatches: across } : {}), meanH, distribution: centric ? "centric" as const : "acentric" as const, alpha };
   }).sort((a, b) => (Number.isFinite(b.alpha) ? b.alpha : -1) - (Number.isFinite(a.alpha) ? a.alpha : -1));
 }

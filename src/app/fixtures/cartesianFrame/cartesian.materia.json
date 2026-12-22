@@ -1,0 +1,165 @@
+{
+  "schemaVersion": 2,
+  "metadata": {
+    "title": "Invented monoclinic, k = 0",
+    "createdAt": "2026-12-22T00:00:00.000Z",
+    "modifiedAt": "2026-12-22T07:37:15.706Z",
+    "appVersion": "0.7.0-dev.0"
+  },
+  "structures": [
+    {
+      "id": "s",
+      "name": "Invented monoclinic",
+      "cell": {"a": 5.2, "b": 6.1, "c": 7.3, "alpha": 90, "beta": 104, "gamma": 90},
+      "spaceGroup": {
+        "number": 4,
+        "hermannMauguin": "P 1 21 1",
+        "operations": [
+          {"rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "translation": [0, 0, 0], "xyz": "x,y,z"},
+          {"rotation": [[-1, 0, 0], [0, 1, 0], [0, 0, -1]], "translation": [0, 0.5, 0], "xyz": "-x,y+1/2,-z"}
+        ]
+      },
+      "sites": [
+        {"label": "Mn1", "element": "Mn", "position": [0.12, 0.23, 0.31], "occupancy": 1, "adp": {"kind": "isotropic", "bIso": 0.5}},
+        {"label": "O1", "element": "O", "position": [0.41, 0.07, 0.66], "occupancy": 1, "adp": {"kind": "isotropic", "bIso": 0.8}}
+      ]
+    }
+  ],
+  "workspace": {
+    "technique": "singleCrystal",
+    "dataset": {
+      "id": "d",
+      "name": "d",
+      "radiation": {"kind": "neutron", "wavelength": 1.2},
+      "reflections": [
+        {"h": -2, "k": 0, "l": -2, "iObs": 136, "sigma": 2},
+        {"h": -2, "k": 0, "l": -1, "iObs": 131, "sigma": 2},
+        {"h": -2, "k": 0, "l": 0, "iObs": 106, "sigma": 2},
+        {"h": -2, "k": 0, "l": 1, "iObs": 121, "sigma": 2},
+        {"h": -2, "k": 0, "l": 2, "iObs": 116, "sigma": 2},
+        {"h": -2, "k": 1, "l": -2, "iObs": 99, "sigma": 2},
+        {"h": -2, "k": 1, "l": -1, "iObs": 94, "sigma": 2},
+        {"h": -2, "k": 1, "l": 0, "iObs": 129, "sigma": 2},
+        {"h": -2, "k": 1, "l": 1, "iObs": 84, "sigma": 2},
+        {"h": -2, "k": 1, "l": 2, "iObs": 79, "sigma": 2},
+        {"h": -2, "k": 2, "l": -2, "iObs": 122, "sigma": 2},
+        {"h": -2, "k": 2, "l": -1, "iObs": 117, "sigma": 2},
+        {"h": -2, "k": 2, "l": 0, "iObs": 92, "sigma": 2},
+        {"h": -2, "k": 2, "l": 1, "iObs": 107, "sigma": 2},
+        {"h": -2, "k": 2, "l": 2, "iObs": 102, "sigma": 2},
+        {"h": -1, "k": 0, "l": -2, "iObs": 143, "sigma": 2},
+        {"h": -1, "k": 0, "l": -1, "iObs": 138, "sigma": 2},
+        {"h": -1, "k": 0, "l": 0, "iObs": 113, "sigma": 2},
+        {"h": -1, "k": 0, "l": 1, "iObs": 128, "sigma": 2},
+        {"h": -1, "k": 0, "l": 2, "iObs": 123, "sigma": 2},
+        {"h": -1, "k": 1, "l": -2, "iObs": 106, "sigma": 2},
+        {"h": -1, "k": 1, "l": -1, "iObs": 101, "sigma": 2},
+        {"h": -1, "k": 1, "l": 0, "iObs": 136, "sigma": 2},
+        {"h": -1, "k": 1, "l": 1, "iObs": 91, "sigma": 2},
+        {"h": -1, "k": 1, "l": 2, "iObs": 86, "sigma": 2},
+        {"h": -1, "k": 2, "l": -2, "iObs": 129, "sigma": 2},
+        {"h": -1, "k": 2, "l": -1, "iObs": 124, "sigma": 2},
+        {"h": -1, "k": 2, "l": 0, "iObs": 99, "sigma": 2},
+        {"h": -1, "k": 2, "l": 1, "iObs": 114, "sigma": 2},
+        {"h": -1, "k": 2, "l": 2, "iObs": 109, "sigma": 2},
+        {"h": 0, "k": 0, "l": -2, "iObs": 130, "sigma": 2},
+        {"h": 0, "k": 0, "l": -1, "iObs": 125, "sigma": 2},
+        {"h": 0, "k": 0, "l": 1, "iObs": 115, "sigma": 2},
+        {"h": 0, "k": 0, "l": 2, "iObs": 110, "sigma": 2},
+        {"h": 0, "k": 1, "l": -2, "iObs": 153, "sigma": 2},
+        {"h": 0, "k": 1, "l": -1, "iObs": 148, "sigma": 2},
+        {"h": 0, "k": 1, "l": 0, "iObs": 123, "sigma": 2},
+        {"h": 0, "k": 1, "l": 1, "iObs": 138, "sigma": 2},
+        {"h": 0, "k": 1, "l": 2, "iObs": 133, "sigma": 2},
+        {"h": 0, "k": 2, "l": -2, "iObs": 116, "sigma": 2},
+        {"h": 0, "k": 2, "l": -1, "iObs": 111, "sigma": 2},
+        {"h": 0, "k": 2, "l": 0, "iObs": 146, "sigma": 2},
+        {"h": 0, "k": 2, "l": 1, "iObs": 101, "sigma": 2},
+        {"h": 0, "k": 2, "l": 2, "iObs": 96, "sigma": 2},
+        {"h": 1, "k": 0, "l": -2, "iObs": 157, "sigma": 2},
+        {"h": 1, "k": 0, "l": -1, "iObs": 152, "sigma": 2},
+        {"h": 1, "k": 0, "l": 0, "iObs": 127, "sigma": 2},
+        {"h": 1, "k": 0, "l": 1, "iObs": 142, "sigma": 2},
+        {"h": 1, "k": 0, "l": 2, "iObs": 137, "sigma": 2},
+        {"h": 1, "k": 1, "l": -2, "iObs": 120, "sigma": 2},
+        {"h": 1, "k": 1, "l": -1, "iObs": 115, "sigma": 2},
+        {"h": 1, "k": 1, "l": 0, "iObs": 150, "sigma": 2},
+        {"h": 1, "k": 1, "l": 1, "iObs": 105, "sigma": 2},
+        {"h": 1, "k": 1, "l": 2, "iObs": 100, "sigma": 2},
+        {"h": 1, "k": 2, "l": -2, "iObs": 143, "sigma": 2},
+        {"h": 1, "k": 2, "l": -1, "iObs": 138, "sigma": 2},
+        {"h": 1, "k": 2, "l": 0, "iObs": 113, "sigma": 2},
+        {"h": 1, "k": 2, "l": 1, "iObs": 128, "sigma": 2},
+        {"h": 1, "k": 2, "l": 2, "iObs": 123, "sigma": 2},
+        {"h": 2, "k": 0, "l": -2, "iObs": 164, "sigma": 2},
+        {"h": 2, "k": 0, "l": -1, "iObs": 159, "sigma": 2},
+        {"h": 2, "k": 0, "l": 0, "iObs": 134, "sigma": 2},
+        {"h": 2, "k": 0, "l": 1, "iObs": 149, "sigma": 2},
+        {"h": 2, "k": 0, "l": 2, "iObs": 144, "sigma": 2},
+        {"h": 2, "k": 1, "l": -2, "iObs": 127, "sigma": 2},
+        {"h": 2, "k": 1, "l": -1, "iObs": 122, "sigma": 2},
+        {"h": 2, "k": 1, "l": 0, "iObs": 157, "sigma": 2},
+        {"h": 2, "k": 1, "l": 1, "iObs": 112, "sigma": 2},
+        {"h": 2, "k": 1, "l": 2, "iObs": 107, "sigma": 2},
+        {"h": 2, "k": 2, "l": -2, "iObs": 150, "sigma": 2},
+        {"h": 2, "k": 2, "l": -1, "iObs": 145, "sigma": 2},
+        {"h": 2, "k": 2, "l": 0, "iObs": 120, "sigma": 2},
+        {"h": 2, "k": 2, "l": 1, "iObs": 135, "sigma": 2},
+        {"h": 2, "k": 2, "l": 2, "iObs": 130, "sigma": 2}
+      ]
+    },
+    "probe": "neutron",
+    "refinement": {
+      "parameters": [
+        {"id": "scale", "label": "scale k = OSF²", "kind": "scale", "value": 0.7087780766435272, "initialValue": 0.7087780766435272, "min": 0, "fixed": false},
+        {"id": "extinction", "label": "extinction (SHELXL x)", "kind": "extinction", "value": 0, "initialValue": 0, "min": 0, "max": 100, "fixed": false},
+        {"id": "B_Mn1", "label": "Mn1 B", "kind": "bIso", "value": 0.5, "initialValue": 0.5, "min": 0, "max": 10, "fixed": true},
+        {"id": "B_O1", "label": "O1 B", "kind": "bIso", "value": 0.8, "initialValue": 0.8, "min": 0, "max": 10, "fixed": true},
+        {"id": "pos_Mn1_0", "label": "Mn1 x", "kind": "positionShift", "value": 0, "initialValue": 0, "min": -0.2, "max": 0.2, "fixed": true},
+        {"id": "pos_Mn1_1", "label": "Mn1 y", "kind": "positionShift", "value": 0, "initialValue": 0, "min": -0.2, "max": 0.2, "fixed": true},
+        {"id": "pos_Mn1_2", "label": "Mn1 z", "kind": "positionShift", "value": 0, "initialValue": 0, "min": -0.2, "max": 0.2, "fixed": true},
+        {"id": "pos_O1_0", "label": "O1 x", "kind": "positionShift", "value": 0, "initialValue": 0, "min": -0.2, "max": 0.2, "fixed": true},
+        {"id": "pos_O1_1", "label": "O1 y", "kind": "positionShift", "value": 0, "initialValue": 0, "min": -0.2, "max": 0.2, "fixed": true},
+        {"id": "pos_O1_2", "label": "O1 z", "kind": "positionShift", "value": 0, "initialValue": 0, "min": -0.2, "max": 0.2, "fixed": true},
+        {"id": "mom_Mn1_0", "label": "Mn1 M 1 (Mx)", "kind": "momentMode", "value": 2.1, "initialValue": 2.1, "min": -12, "max": 12, "fixed": false},
+        {"id": "mom_Mn1_1", "label": "Mn1 M 2 (My)", "kind": "momentMode", "value": -0.8, "initialValue": -0.8, "min": -12, "max": 12, "fixed": false},
+        {"id": "mom_Mn1_2", "label": "Mn1 M 3 (Mz)", "kind": "momentMode", "value": 1.3, "initialValue": 1.3, "min": -12, "max": 12, "fixed": false}
+      ],
+      "bindings": [
+        {"parameterId": "scale", "kind": "scale", "targetId": "d"},
+        {"parameterId": "extinction", "kind": "extinction", "targetId": "d"},
+        {"parameterId": "B_Mn1", "kind": "bIso", "targetId": "s", "targetKey": "Mn1"},
+        {"parameterId": "B_O1", "kind": "bIso", "targetId": "s", "targetKey": "O1"},
+        {"parameterId": "pos_Mn1_0", "kind": "positionShift", "targetId": "s", "targetKey": "Mn1", "axis": [1, 0, 0]},
+        {"parameterId": "pos_Mn1_1", "kind": "positionShift", "targetId": "s", "targetKey": "Mn1", "axis": [0, 1, 0]},
+        {"parameterId": "pos_Mn1_2", "kind": "positionShift", "targetId": "s", "targetKey": "Mn1", "axis": [0, 0, 1]},
+        {"parameterId": "pos_O1_0", "kind": "positionShift", "targetId": "s", "targetKey": "O1", "axis": [1, 0, 0]},
+        {"parameterId": "pos_O1_1", "kind": "positionShift", "targetId": "s", "targetKey": "O1", "axis": [0, 1, 0]},
+        {"parameterId": "pos_O1_2", "kind": "positionShift", "targetId": "s", "targetKey": "O1", "axis": [0, 0, 1]},
+        {"parameterId": "mom_Mn1_0", "kind": "momentMode", "targetId": "s-mag", "targetKey": "Mn1", "momentBasis": [1, 0, 0]},
+        {"parameterId": "mom_Mn1_1", "kind": "momentMode", "targetId": "s-mag", "targetKey": "Mn1", "momentBasis": [0, 1, 0]},
+        {"parameterId": "mom_Mn1_2", "kind": "momentMode", "targetId": "s-mag", "targetKey": "Mn1", "momentBasis": [0, 0, 1.0000000000000002]}
+      ]
+    },
+    "magnetic": {
+      "id": "s-mag",
+      "structureId": "s",
+      "propagation": [[0, 0, 0]],
+      "moments": [
+        {"siteLabel": "Mn1", "frame": "cartesian", "components": [1.785501535720432, -0.7999999999999999, 1.2613844441587956], "formFactorId": "Mn2"}
+      ],
+      "operations": [
+        {"rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "translation": [0, 0, 0], "xyz": "x,y,z"},
+        {"rotation": [[-1, 0, 0], [0, 1, 0], [0, 0, -1]], "translation": [0, 0.5, 0], "xyz": "-x,y+1/2,-z"}
+      ]
+    },
+    "outlierFilter": {"on": false, "cutoffSigma": 6},
+    "modulated": {
+      "k": ["0", "0", "0"],
+      "ions": {},
+      "moment": 2,
+      "seed": 1,
+      "restarts": 1
+    }
+  }
+}

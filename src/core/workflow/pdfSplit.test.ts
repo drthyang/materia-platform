@@ -118,7 +118,7 @@ describe("a PDF evaluation split by grid block", () => {
           ref.forEach((col, j) => col && expectBitIdentical(cols[j]!, col, `${count} shards, set ${s}, ∂/∂${free[j]!.id}`));
         }
       }
-    });
+    }, 60_000); // Measured: 14.2 s at most on CI (median 10.8 s), 5.0 s locally, for the slower case (11-28 watch list; local on c5c2b0b2).
   }
 
   it("cuts the grid into contiguous blocks balanced by r³, and a shard holds a share of the pairs", () => {
@@ -149,7 +149,7 @@ describe("a PDF evaluation split by grid block", () => {
     for (const id of Object.keys(serial.parameters)) expect(Object.is(pooled.parameters[id], serial.parameters[id]), id).toBe(true);
     for (const id of Object.keys(serial.esd)) expect(Object.is(pooled.esd[id], serial.esd[id]), id).toBe(true);
     expect(Object.is(pooled.agreement.rWeighted, serial.agreement.rWeighted)).toBe(true);
-  });
+  }, 30_000); // Measured: 3.6 s at most on CI (median 2.3 s), 1.2 s locally (11-28 watch list; local on c5c2b0b2).
 
   it("bounds every pair's reach beyond the short pairs, at the widest set", () => {
     for (const c of [gataCase(), mixedSiteCase()]) {

@@ -26,6 +26,7 @@
  */
 
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
+import { finiteOrStop } from "@/core/export/finite";
 
 const INSTPRM_HEADER = "#GSAS-II instrument parameter file; do not add/delete items!";
 
@@ -35,14 +36,32 @@ export const GSAS_SIG2_TO_FWHM2 = 8 * Math.log(2);
 /** Instrument values keyed by their GSAS-II `.instprm` names (e.g. "U", "sig-1"). */
 export type InstprmValues = Readonly<Record<string, number>>;
 
+/**
+ * A time-of-flight bank's geometry, as its instrument file gives it: GSAS-II's
+ * `2-theta` (degrees), `fltPath` (m) and `Azimuth` (degrees). Not used in the
+ * app's calculation; written back so that GSAS-II reads the bank the file had.
+ */
+export interface TofBankGeometry {
+  readonly twoTheta?: number;
+  readonly flightPath?: number;
+  readonly azimuth?: number;
+}
+
+/** A value of an `.instprm` as it is written: a number that is not finite stops the file (core/export/finite.ts). */
+function instprmValue(key: string, v: number | string): number | string {
+  return typeof v === "number" ? finiteOrStop(v, `GSAS-II instrument file (.instprm): ${key}`) : v;
+}
+
 /** Serialize an instrument to a GSAS-II `.instprm`. `values` (GSAS-II keys,
  *  GSAS-II units — see {@link gsas2InstrumentValues}) override the defaults,
- *  e.g. with the refined profile. */
-export function instrumentToInstprm(inst: InstrumentParameters, values: InstprmValues = {}): string {
+ *  e.g. with the refined profile. `geometry`: a TOF bank's angle, flight path
+ *  and azimuth from the file it was read from (a classic GSAS `.prm`); without
+ *  it, a 90° bank. */
+export function instrumentToInstprm(inst: InstrumentParameters, values: InstprmValues = {}, geometry?: TofBankGeometry): string {
   const rows: Array<[string, number | string]> =
-    inst.kind === "tof" ? tofRows(inst) : cwRows(inst);
+    inst.kind === "tof" ? tofRows(inst, geometry) : cwRows(inst);
   const out = rows.map(([k, v]): [string, number | string] => [k, values[k] ?? v]);
-  return [INSTPRM_HEADER, ...out.map(([k, v]) => `${k}:${v}`)].join("\n") + "\n";
+  return [INSTPRM_HEADER, ...out.map(([k, v]) => `${k}:${instprmValue(k, v)}`)].join("\n") + "\n";
 }
 
 function cwRows(inst: Extract<InstrumentParameters, { kind: "constantWavelength" }>): Array<[string, number | string]> {
@@ -66,19 +85,21 @@ function cwRows(inst: Extract<InstrumentParameters, { kind: "constantWavelength"
     ["X", inst.x ?? 0],
     ["Y", inst.y ?? 0],
     ["Z", 0],
-    ["SH/L", 0.002],
+    // No asymmetry unless the fit's profile gives one (gsas2InstrumentValues): 0, not GSAS-II's own default 0.002.
+    ["SH/L", 0],
     ["Azimuth", 0.0],
   );
   if (xray) rows.push(["Source", ""]);
   return rows;
 }
 
-function tofRows(inst: Extract<InstrumentParameters, { kind: "tof" }>): Array<[string, number | string]> {
+function tofRows(inst: Extract<InstrumentParameters, { kind: "tof" }>, geometry?: TofBankGeometry): Array<[string, number | string]> {
   // PNT (neutron TOF): the full back-to-back-exponential + Gaussian σ key set
   // GSAS-II expects; the instrument's own calibration where it has one.
-  // fltPath is derived from difC for a 90° bank (difC = 252.816·2 sinθ·L).
-  const twoTheta = 90.0;
-  const fltPath = inst.difC / (252.816 * 2 * Math.sin((twoTheta / 2) * (Math.PI / 180)));
+  // The bank's angle and flight path from its file when it gives them; else a
+  // 90° bank, its fltPath derived from difC (difC = 252.816·2 sinθ·L).
+  const twoTheta = geometry?.twoTheta ?? 90.0;
+  const fltPath = geometry?.flightPath ?? Number((inst.difC / (252.816 * 2 * Math.sin((90.0 / 2) * (Math.PI / 180)))).toFixed(4));
   return [
     ["Type", "PNT"],
     ["Bank", 1.0],
@@ -98,8 +119,8 @@ function tofRows(inst: Extract<InstrumentParameters, { kind: "tof" }>): Array<[s
     ["Y", 0],
     ["Z", 0],
     ["2-theta", twoTheta],
-    ["fltPath", Number(fltPath.toFixed(4))],
-    ["Azimuth", 0.0],
+    ["fltPath", fltPath],
+    ["Azimuth", geometry?.azimuth ?? 0.0],
   ];
 }
 
@@ -135,17 +156,64 @@ export interface RefinedInstrumentProfile {
   readonly tofLorentzForm?: "gsas" | "fullprof";
 }
 
-/** GSAS-II's sample parameters for a phase on a TOF histogram (GSASIIstrMath.GetSampleSigGam). */
+/**
+ * GSAS-II's sample parameters for a phase on a powder histogram
+ * (GSASIIstrMath.GetSampleSigGam), which it adds to the instrument's widths.
+ */
 export interface Gsas2SampleTerms {
-  /** Mustrain (×10⁻⁶): FWHM 10⁻⁶·difC·d·Mustrain, its fraction `mustrainMix` Lorentzian and the rest Gaussian. */
+  /**
+   * Mustrain (×10⁻⁶), its fraction `mustrainMix` Lorentzian and the rest
+   * Gaussian. FWHM: TOF 10⁻⁶·difC·d·Mustrain (µs); CW 0.018·Mustrain·tanθ/π
+   * (centidegrees).
+   */
   readonly mustrain: number;
   readonly mustrainMix: number;
-  /** Size (µm), Lorentzian: FWHM 10⁻⁴·difC·d²/Size. */
+  /**
+   * Size (µm), Lorentzian. FWHM: TOF 10⁻⁴·difC·d²/Size (µs); CW
+   * 1.8·λ/(π·Size·cosθ) (centidegrees, λ in Å).
+   */
   readonly size: number;
 }
 
-/** A size GSAS-II takes as none: its width 10⁻⁴·difC·d²/Size is below 10⁻⁶ of any peak's. */
-const GSAS2_NO_SIZE = 1e6;
+/**
+ * The Size (µm) written for "no size broadening". GSAS-II has no switch for
+ * the term and divides by Size, so none is a large finite number, written
+ * explicitly (GSAS-II's own default for a new phase is 1 µm).
+ *
+ * Why 10⁶ µm (one metre):
+ *  - TOF: the width 10⁻⁴·difC·d²/Size is below 10⁻⁶ of any peak's.
+ *  - CW: the width is 1.8·λ/(π·10⁶·cosθ) = 5.73·10⁻⁷·λ/cosθ centidegrees:
+ *    1.3·10⁻⁸° at λ = 1.54 Å and 2θ = 90°, and below 10⁻⁷° for every λ ≤ 2.5 Å
+ *    and 2θ ≤ 160°. GSAS-II itself floors a CW peak's Lorentzian width at
+ *    0.001 centidegree = 10⁻⁵° (GetReflSigGamCW), a hundred times more.
+ *    Against the peak's own Lorentzian width Γ_L (centidegrees) it is
+ *    5.73·10⁻⁷·λ/(cosθ·Γ_L): below 10⁻⁶ wherever Γ_L > 0.57·λ/cosθ.
+ *  - GSAS-II's calculation takes the number as it is. Checked with a
+ *    zero-cycle GSAS-II run of two exported bundles (CeO₂ at 1.5406 Å, X, Y =
+ *    3.5, 7.25; CeO₂ + LaB₆ at 2.41 Å, X, Y = 2.2, 5.1): every reflection's
+ *    Lorentzian and total FWHM equal MATERIA's within 4·10⁻⁷ relative, and the
+ *    whole of that difference is this term.
+ *  - GSAS-II's window limits a typed Size to 0–10 µm (GSASIIddataGUI). Its
+ *    validator, run on its own, refuses a typed 10⁶ and keeps the stored
+ *    value; by its code the window shows a stored 10⁶ as out of range and
+ *    leaves it. The window itself was not opened.
+ *  - The term's derivative is zero in practice, so GSAS-II cannot refine Size
+ *    from here: the README says to enter a finite size first.
+ */
+export const GSAS2_NO_SIZE = 1e6;
+
+/**
+ * GSAS-II's sample terms for a constant-wavelength bundle: none. MATERIA's CW
+ * isotropic Lorentzian width is X/cosθ + Y·tanθ, so the refined X and Y hold
+ * the whole of it, instrument and sample together, and they go into the
+ * `.instprm` (a uniaxial size or microstrain model is apart from them, and
+ * the bundle names it as not carried). GSAS-II would add a new phase's
+ * defaults on top (Size 1 µm,
+ * Mustrain 1000, both Lorentzian: 1.8·λ/(π·cosθ) + (18/π)·tanθ centidegrees),
+ * so the bundle writes them off for every phase: Mustrain 0, Lorentzian
+ * fraction 1, Size {@link GSAS2_NO_SIZE}.
+ */
+export const GSAS2_CW_NO_SAMPLE_TERMS: Gsas2SampleTerms = { mustrain: 0, mustrainMix: 1, size: GSAS2_NO_SIZE };
 
 /**
  * The sample rows as GSAS-II's one Mustrain with a mixing coefficient and its
@@ -153,7 +221,8 @@ const GSAS2_NO_SIZE = 1e6;
  * fraction mx is a Lorentzian FWHM and (1 − mx) a Gaussian FWHM, so a
  * Lorentzian row M_L and a Gaussian row m_G (σ = 10⁻⁶·difC·d·m_G, FWHM
  * 2√(2 ln 2)·σ) are Mustrain = M_L + 2.3548·m_G with mx = M_L/Mustrain. Exact
- * when difA = difB = 0 (GSAS-II's sample terms use difC alone).
+ * for any calibration: the fit takes difC alone for both rows, as GSAS-II's
+ * sample terms do (diffraction/anisoStrain.ts `isotropicStrainSigmaTof`).
  */
 export function gsas2SampleTerms(sample: NonNullable<RefinedInstrumentProfile["tofSample"]>): Gsas2SampleTerms {
   const gaussianFwhm = 2 * Math.sqrt(2 * Math.LN2) * Math.max(sample.gauss, 0);
@@ -161,8 +230,25 @@ export function gsas2SampleTerms(sample: NonNullable<RefinedInstrumentProfile["t
   return {
     mustrain,
     mustrainMix: mustrain > 0 ? Math.max(sample.lorentz, 0) / mustrain : 1,
-    size: sample.size !== undefined && sample.size > 0 ? sample.size : GSAS2_NO_SIZE,
+    // No row, a row at 0 and an unbounded size all mean no size term; a number that is not finite never goes out.
+    size: sample.size !== undefined && Number.isFinite(sample.size) && sample.size > 0 ? sample.size : GSAS2_NO_SIZE,
   };
+}
+
+/** The SH/L below which GSAS-II's pattern calculation does not go (see gsas2ShlFloorNote). */
+export const GSAS2_SHL_FLOOR = 0.002;
+
+/**
+ * The README's note when the SH/L written is below what GSAS-II calculates
+ * with, or null at GSAS2_SHL_FLOOR and above. The file carries the fit's own
+ * value; GSAS-II floors it on its side. Checked in GSAS-II v5.11.0 (git
+ * 46b3d7b), GSASIIstrMath.py line 3954, in the powder profile:
+ *   shl = max(parmDict[hfx+'SH/L'],0.002)
+ * (and GSASIIstrIO.py line 3829 raises a stored value to 0.0005 on the way in).
+ */
+export function gsas2ShlFloorNote(shl: number, asymmetryOn: boolean): string | null {
+  if (!(shl < GSAS2_SHL_FLOOR)) return null;
+  return `SH/L is written as the fit has it, ${shl}${asymmetryOn ? "" : " (no axial asymmetry in the fit)"}. GSAS-II calculates the pattern with max(SH/L, 0.002) (v5.11.0, GSASIIstrMath.py: shl = max(parmDict[hfx+'SH/L'],0.002)), so its peaks carry the asymmetry of SH/L = 0.002 at least, which MATERIA's do not.`;
 }
 
 /**
@@ -190,7 +276,12 @@ export function gsas2InstrumentValues(kind: "cw" | "tof", p: RefinedInstrumentPr
       values.Y = p.lorentzian.y;
       values.Z = 0;
     }
-    if (p.axial) values["SH/L"] = Math.max(p.axial.sl + p.axial.hl, 0.002);
+    // SH/L as the fit has it: S/L + H/L with no floor, 0 with the asymmetry off.
+    const shl = p.axial ? p.axial.sl + p.axial.hl : 0;
+    values["SH/L"] = shl;
+    if (p.axial && p.axial.sl !== p.axial.hl) notes.push(`S/L ${p.axial.sl} and H/L ${p.axial.hl} are written as SH/L = ${shl}: GSAS-II has their sum only and takes the two as equal.`);
+    const floor = gsas2ShlFloorNote(shl, p.axial !== undefined);
+    if (floor) notes.push(floor);
     return { values, notes };
   }
   if (p.tof) {
@@ -235,7 +326,7 @@ export function patchInstprm(text: string, values: InstprmValues): string | unde
     const key = m[2]!;
     const v = values[key];
     if (v === undefined) return line;
-    return `${m[1]}${key}${m[3]}${v}`;
+    return `${m[1]}${key}${m[3]}${instprmValue(key, v)}`;
   });
   return out.join("\n");
 }
@@ -262,8 +353,14 @@ export interface GpxScriptOptions {
   /** Powder background as GSAS-II "lin interpolate" values (evenly spaced
    *  across the fitted data, first to last point). */
   readonly background?: readonly number[];
-  /** The sample's TOF broadening, set on every phase for this histogram. */
+  /**
+   * GSAS-II's sample terms, set on every phase for this histogram: the sample's
+   * TOF broadening as the fit used it, or {@link GSAS2_CW_NO_SAMPLE_TERMS} on a
+   * constant-wavelength histogram.
+   */
   readonly sample?: Gsas2SampleTerms;
+  /** True on a constant-wavelength histogram, where `sample` switches GSAS-II's terms off (the script's comment says why). */
+  readonly sampleOff?: boolean;
   /** March–Dollase preferred orientation per phase, in phase order (main phase
    *  first, then `extraPhases`); an absent entry leaves GSAS-II's default (none). */
   readonly preferredOrientation?: readonly (Gsas2MarchDollase | undefined)[];
@@ -283,9 +380,30 @@ export interface Gsas2MarchDollase {
   readonly ratio: number;
 }
 
-/** Python float literal (finite, compact). */
+/**
+ * Python float literal (compact). A number that is not finite stops the
+ * export: written as 0.0 it would be a fit limit, a background point or a
+ * preferred-orientation ratio that nobody set.
+ */
 function py(x: number): string {
-  return Number.isFinite(x) ? String(Number(x.toPrecision(10))) : "0.0";
+  return String(Number(finiteOrStop(x, "GSAS-II script (build_gpx.py): a value").toPrecision(10)));
+}
+
+/**
+ * The sample terms, checked before they are written, so that the message
+ * names the term. GSAS-II divides by Size: a Size of 0 is an infinite width (a
+ * division by zero), and a Mustrain of 0 in place of a lost value is a
+ * silently narrower peak. So a value GSAS-II cannot hold stops the export
+ * with a message instead.
+ */
+function checkedSampleTerms(s: Gsas2SampleTerms): Gsas2SampleTerms {
+  const bad = (what: string, value: number): never => {
+    throw new Error(`GSAS-II bundle: the sample's ${what} is ${value}, which GSAS-II cannot hold; the script is not written.`);
+  };
+  if (!Number.isFinite(s.size) || s.size <= 0) bad("Size (um, finite and above 0)", s.size);
+  if (!Number.isFinite(s.mustrain) || s.mustrain < 0) bad("Mustrain (finite, 0 or more)", s.mustrain);
+  if (!Number.isFinite(s.mustrainMix) || s.mustrainMix < 0 || s.mustrainMix > 1) bad("Mustrain Lorentzian fraction (0 to 1)", s.mustrainMix);
+  return s;
 }
 
 /**
@@ -366,11 +484,21 @@ export function buildGpxScript(opts: GpxScriptOptions): string {
     }
   }
   if (opts.histogramKind !== "single" && opts.sample) {
-    const s = opts.sample;
+    const s = checkedSampleTerms(opts.sample);
     lines.push(
       "",
-      "# The sample's broadening as MATERIA used it, in GSAS-II's own parameters: Mustrain (x 1e-6) with its",
-      "# Lorentzian fraction, and Size (um, Lorentzian). GSAS-II adds these to the instrument's widths.",
+      ...(opts.sampleOff
+        ? [
+            "# In MATERIA's constant-wavelength fit the Lorentzian X and Y hold the instrument's width and the sample's",
+            "# isotropic size and microstrain together, and they are in the .instprm. GSAS-II adds each phase's Size",
+            "# and Mustrain to X and Y (a new phase starts at Size 1 um and Mustrain 1000), so both are set to none",
+            "# here: Mustrain 0, and a Size of 1e6 um, whose width 1.8*lambda/(pi*Size*cos(theta)) is",
+            "# 5.7e-9*lambda/cos(theta) degrees (lambda in A).",
+          ]
+        : [
+            "# The sample's broadening as MATERIA used it, in GSAS-II's own parameters: Mustrain (x 1e-6) with its",
+            "# Lorentzian fraction, and Size (um, Lorentzian). GSAS-II adds these to the instrument's widths.",
+          ]),
       `for _phase in (${phaseVars},):`,
       "    _hap = _phase.data['Histograms'][hist.name]",
       `    _hap['Mustrain'][0] = 'isotropic'`,

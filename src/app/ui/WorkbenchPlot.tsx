@@ -30,7 +30,7 @@ import { PlotFooter, PlotHint, PlotZoomControls, plotReadoutBox, zoomControlsInl
 import { gripHitWidth, isMac, plotGestureDescription, trackPointerDrag, useCoarsePointer } from "@/app/ui/touchInput";
 import { tickCountFor, yTickCount } from "@/visualization/axisTicks";
 import {
-  decimalsForStep, decimateByColumn, formatReadoutValue, localStep, minimumSpan, nearestIndex, revealX, splitAxisLabel, ticksNear, visibleIndexRange,
+  autoYRange, decimalsForStep, decimateByColumn, formatReadoutValue, localStep, minimumSpan, nearestIndex, revealX, splitAxisLabel, ticksNear, visibleIndexRange,
 } from "@/visualization/plotView";
 
 export interface FitRangeSelection {
@@ -114,6 +114,8 @@ interface Props {
    * clamping at 0, and draw a zero line. For observables that oscillate about
    * zero — a reduced PDF G(r) has negative lobes that the default [0, yTop]
    * intensity scale would flatten. Default false (Rietveld intensity behaviour).
+   * Either way the axis leaves zero for data on an offset larger than their
+   * own spread (`plotView.autoYRange`).
    */
   readonly signedY?: boolean;
   /** y-axis caption; defaults to the Rietveld "Intensity (a.u.)". */
@@ -217,13 +219,16 @@ function niceNum(x: number, round: boolean): number {
   return nf * 10 ** exp;
 }
 
-function formatY(v: number, step = 1): string {
+export function formatY(v: number, step = 1): string {
   if (v === 0) return "0";
-  if (Math.abs(v) >= 1000) return `${+(v / 1000).toFixed(1)}k`;
+  // Thousands as "12.5k" while a tenth of a thousand tells adjacent ticks
+  // apart; a finer step on large values (data on a large offset, zoomed in y)
+  // prints the number in full.
+  if (Math.abs(v) >= 1000 && step >= 100) return `${+(v / 1000).toFixed(1)}k`;
   if (step >= 1) return String(Math.round(v));
   // Sub-unit tick spacing (signed G(r) scales are O(1)): show enough decimals
   // to distinguish adjacent ticks.
-  const decimals = Math.min(3, Math.max(1, -Math.floor(Math.log10(step))));
+  const decimals = Math.min(6, Math.max(1, -Math.floor(Math.log10(step) + 1e-9)));
   return v.toFixed(decimals);
 }
 
@@ -349,36 +354,34 @@ export function WorkbenchPlot({
         : [{ color: color.hkl, label: "hkl", shape: "tick" as const }]),
   ];
 
-  // y range of the observed data (±σ) over [lo, hi], padded as the axis shows it.
+  // y range of the observed data (±σ) over [lo, hi], padded as the axis shows
+  // it: from zero, or following data that sit on an offset (autoYRange).
   const yObs = curves.yObs;
   const yRangeOver = (lo: number, hi: number): { yTop: number; yLo: number } => {
-    let top = signedY ? -Infinity : 1;
-    let bot = 0;
+    let top = -Infinity;
+    let bot = Infinity;
     const [i0, i1] = visibleIndexRange(xs, lo, hi);
     for (let i = i0; i < i1; i++) {
       if (xs[i]! >= lo && xs[i]! <= hi) {
         const sd = obsSigma?.[i] ?? 0;
         top = Math.max(top, yObs[i]! + sd);
-        if (signedY) bot = Math.min(bot, yObs[i]! - sd);
+        bot = Math.min(bot, yObs[i]! - sd);
       }
     }
-    if (!Number.isFinite(top)) top = 1;
-    if (signedY) {
-      const pad = 0.06 * (top - bot || 1);
-      return { yTop: top + pad, yLo: bot - pad };
-    }
-    return { yTop: top * 1.06, yLo: bot };
+    const r = autoYRange(bot, top, signedY);
+    return { yTop: r.hi, yLo: r.lo };
   };
   // The whole-range y ticks fix the left margin's minimum, so zooming into a
   // region with shorter y labels does not shift the frame under the cursor.
-  const fullYChars = useMemo(() => {
+  const fullY = useMemo(() => {
     const { yTop: t, yLo: b } = yRangeOver(domain.min, domain.max);
     const step = niceNum((t - b) / 4, true);
     let n = 1;
     for (let v = Math.ceil(b / step) * step; v <= t + 1e-6 * step; v += step) n = Math.max(n, formatY(v, step).length);
-    return n;
+    return { chars: n, range: { lo: b, hi: t } };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- of the data only
   }, [xs, yObs, obsSigma, signedY, domain]);
+  const fullYChars = fullY.chars;
 
   // --- interaction (zoom / pan / cursor), shared with the other curve plots ---
   // The frame needs the y-label width, which needs the view's y range: the
@@ -400,6 +403,8 @@ export function WorkbenchPlot({
     xs,
     geometry: { boxW, x0: frame.x0, x1: frame.x1, yTop: TOP, yBottom: BASE },
     yAt: (uy) => yScaleRef.current.yLo + ((BASE - uy) / MAINH) * yScaleRef.current.ySpan,
+    yRange: () => ({ lo: yScaleRef.current.yLo, hi: yScaleRef.current.yLo + yScaleRef.current.ySpan }),
+    yFull: fullY.range,
     onTap: (tap) => onTapRef.current(tap),
   });
   const { view, setView } = ix;
@@ -443,7 +448,8 @@ export function WorkbenchPlot({
   // would make the axis (and every marker) rescale on every refinement cycle;
   // observed peaks dominate the height anyway, so this keeps the frame stable.
   // Signed mode (G(r)): the floor follows the data's minimum instead of 0.
-  // A y lock (a tall box zoom, or Lock y) holds the range instead.
+  // A fixed y (a y zoom or pan, a tall box zoom, or the y button) holds the
+  // range instead.
   const auto = useMemo(() => yRangeOver(vlo, vhi),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- of the data and the window
     [xs, yObs, obsSigma, signedY, vlo, vhi]);
@@ -452,6 +458,15 @@ export function WorkbenchPlot({
   const ySpan = yTop - yLo || 1;
   yScaleRef.current = { yLo, ySpan };
   const sy = (y: number): number => BASE - ((Math.min(Math.max(y, yLo), yTop) - yLo) / ySpan) * MAINH;
+  // The series' own mapping. With y automatic the range holds every observed
+  // point, and a curve beyond it (a calc far off the data) runs along the
+  // frame's edge, as it always has. With y fixed by the user the curves are
+  // not held at the edge: they leave the frame, which clips them (a peak
+  // zoomed past the top must not read as a plateau there).
+  const yFixed = ix.yLock !== null;
+  const syData = yFixed
+    ? (y: number): number => BASE - Math.min(1e5, Math.max(-1e5, ((y - yLo) / ySpan) * MAINH))
+    : sy;
 
   // Y nice ticks: four, fewer on a short panel (a phone on its side). The
   // signed scale starts at the first step at/above yLo.
@@ -477,16 +492,20 @@ export function WorkbenchPlot({
 
   // Difference band scaled to its own max in view (with headroom) so a poor fit
   // fills the band instead of clipping flat against its edge; a floor keeps a
-  // near-perfect fit from blowing up noise. It rescales as the fit converges,
-  // which reads as the residual shrinking — the intended Rietveld behaviour.
+  // near-perfect fit from blowing up noise: 2 % of the data's y range in view (of
+  // the tallest point on an axis from zero; of the data's own spread when they
+  // sit on an offset, where 2 % of the offset would hide a misfit as large as
+  // the peaks). The floor is of the automatic range, so a y zoom does not
+  // rescale the difference. It rescales as the fit converges, which reads as
+  // the residual shrinking — the intended Rietveld behaviour.
   const dm = useMemo(() => {
     let dPeak = 0;
     const [i0, i1] = visibleIndexRange(xs, vlo, vhi);
     for (let i = i0; i < i1; i++) {
       if (xs[i]! >= vlo && xs[i]! <= vhi) dPeak = Math.max(dPeak, Math.abs(curves.diff[i] ?? 0));
     }
-    return Math.max(dPeak * 1.1, yTop * 0.02, 1e-9);
-  }, [xs, curves.diff, vlo, vhi, yTop]);
+    return Math.max(dPeak * 1.1, (auto.yTop - Math.max(auto.yLo, 0)) * 0.02, 1e-9);
+  }, [xs, curves.diff, vlo, vhi, auto.yTop, auto.yLo]);
   const sdiff = (d: number): number => DIFF_Y - (Math.min(Math.max(d, -dm), dm) / dm) * DIFF_A;
 
   // Row geometry: rows that fit the band at the fixed spacing keep it (up to
@@ -504,7 +523,8 @@ export function WorkbenchPlot({
   // Same marks as the former SVG series: obs dots (every 2nd point, r 1.3,
   // 50 %), the ±σ ribbon, overlays, the dashed background, the calc line, the
   // difference line on its dashed zero. Clipped to the data area, so a zoomed
-  // line no longer runs under the y-axis labels.
+  // line no longer runs under the y-axis labels; the pattern's own series are
+  // clipped to the main band as well, so a fixed y range cuts them at its ends.
   const showBkg = showBackground && !!curves.yBackground && !observedOnly;
   useLayoutEffect(() => {
     const cv = canvasRef.current;
@@ -534,8 +554,15 @@ export function WorkbenchPlot({
     ctx.rect(X0, 0, XW, VB_H);
     ctx.clip();
 
+    // The pattern's series stay inside the main band (2 px of slack for a
+    // marker or a line's width on the frame's edge).
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(X0, BASE - MAINH - 2, XW, MAINH + 4);
+    ctx.clip();
+
     // zero line for a signed ordinate (G(r) oscillates about 0)
-    if (signedY && yLo < 0) {
+    if (signedY && yLo < 0 && yTop > 0) {
       ctx.strokeStyle = "#c9c0b0";
       ctx.globalAlpha = 0.6;
       ctx.lineWidth = 1;
@@ -556,8 +583,8 @@ export function WorkbenchPlot({
         ctx.fillStyle = color.obs;
         ctx.globalAlpha = 0.18;
         ctx.beginPath();
-        idx.forEach((i, k) => (k === 0 ? ctx!.moveTo(mx(xs[i]!), sy(yObs[i]! + (obsSigma[i] ?? 0))) : ctx!.lineTo(mx(xs[i]!), sy(yObs[i]! + (obsSigma[i] ?? 0)))));
-        for (let k = idx.length - 1; k >= 0; k--) ctx.lineTo(mx(xs[idx[k]!]!), sy(yObs[idx[k]!]! - (obsSigma[idx[k]!] ?? 0)));
+        idx.forEach((i, k) => (k === 0 ? ctx!.moveTo(mx(xs[i]!), syData(yObs[i]! + (obsSigma[i] ?? 0))) : ctx!.lineTo(mx(xs[i]!), syData(yObs[i]! + (obsSigma[i] ?? 0)))));
+        for (let k = idx.length - 1; k >= 0; k--) ctx.lineTo(mx(xs[idx[k]!]!), syData(yObs[idx[k]!]! - (obsSigma[idx[k]!] ?? 0)));
         ctx.closePath();
         ctx.fill();
         ctx.globalAlpha = 1;
@@ -573,7 +600,7 @@ export function WorkbenchPlot({
     if (nVisible / 2 <= 6 * XW) {
       for (let i = v0 + (v0 % 2); i < v1; i += 2) {
         ctx.beginPath();
-        ctx.arc(mx(xs[i]!), sy(yObs[i]!), 1.3, 0, 2 * Math.PI);
+        ctx.arc(mx(xs[i]!), syData(yObs[i]!), 1.3, 0, 2 * Math.PI);
         ctx.fill();
       }
     } else {
@@ -586,7 +613,7 @@ export function WorkbenchPlot({
       };
       for (let i = v0; i < v1; i++) {
         const c = Math.floor(mx(xs[i]!));
-        const y = sy(yObs[i]!);
+        const y = syData(yObs[i]!);
         if (c !== col) { bar(); col = c; a = b = y; } else { if (y < a) a = y; if (y > b) b = y; }
       }
       bar();
@@ -621,7 +648,7 @@ export function WorkbenchPlot({
       ctx!.strokeStyle = OVERLAY_COLORS[i % OVERLAY_COLORS.length]!;
       ctx!.lineWidth = 1;
       ctx!.globalAlpha = 0.85;
-      line(o.y, sy);
+      line(o.y, syData);
     });
     ctx.globalAlpha = 1;
     if (showBkg) {
@@ -629,15 +656,19 @@ export function WorkbenchPlot({
       ctx.lineWidth = 1.2;
       ctx.globalAlpha = 0.9;
       ctx.setLineDash([5, 3]);
-      line(curves.yBackground!, sy);
+      line(curves.yBackground!, syData);
       ctx.setLineDash([]);
       ctx.globalAlpha = 1;
     }
     if (!observedOnly) {
       ctx.strokeStyle = color.calc;
       ctx.lineWidth = 1.4;
-      line(curves.yCalc, sy);
-
+      line(curves.yCalc, syData);
+    }
+    ctx.restore(); // the main band's clip
+    ctx.globalAlpha = 1;
+    ctx.setLineDash([]);
+    if (!observedOnly) {
       // difference band: dashed zero line, then the difference
       ctx.strokeStyle = "#e0d8c9";
       ctx.lineWidth = 1;
@@ -673,7 +704,7 @@ export function WorkbenchPlot({
     ctx.globalAlpha = 1;
     ctx.restore();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the scales are derived from these
-  }, [xs, yObs, curves.yCalc, curves.diff, curves.yBackground, showBkg, observedOnly, overlays, obsSigma, vlo, vhi, yLo, yTop, dm, boxW, VB_H, X0, X1, BASE, MAINH, DIFF_Y, DIFF_A, fitLo, fitHi, signedY, phases, TICK_TOP, tickStep, tickH]);
+  }, [xs, yObs, curves.yCalc, curves.diff, curves.yBackground, showBkg, observedOnly, overlays, obsSigma, vlo, vhi, yLo, yTop, yFixed, dm, boxW, VB_H, X0, X1, BASE, MAINH, DIFF_Y, DIFF_A, fitLo, fitHi, signedY, phases, TICK_TOP, tickStep, tickH]);
 
   // The single selected reflection (from a scatter-point OR a Bragg-tick click):
   // locate its Bragg tick so we can spotlight that peak. Prefer the row whose
@@ -875,10 +906,10 @@ export function WorkbenchPlot({
         {...ix.handlers}
         {...{
           // The frame and the window, for the headless interaction checks.
-          "data-vmin": vlo, "data-vmax": vhi, "data-dmin": fullMin, "data-dmax": fullMax, "data-ylock": ix.yLock ? 1 : 0,
+          "data-vmin": vlo, "data-vmax": vhi, "data-dmin": fullMin, "data-dmax": fullMax, "data-ylock": ix.yLock ? 1 : 0, "data-ylo": yLo, "data-yhi": yTop,
           "data-frame": [X0, X1, boxW, VB_H, TOP, BASE, DIFF_Y, DIFF_A, TICK_TOP, tickStep, tickH].join(","),
         }}
-        style={{ position: "absolute", inset: 0, display: "block", width: "100%", height: "100%", touchAction: "pan-y", cursor: ix.panning ? "grabbing" : "crosshair", userSelect: "none", WebkitUserSelect: "none" }}
+        style={{ position: "absolute", inset: 0, display: "block", width: "100%", height: "100%", touchAction: "pan-y", cursor: ix.panning ? "grabbing" : ix.overYAxis ? "ns-resize" : "crosshair", userSelect: "none", WebkitUserSelect: "none" }}
       >
         {/* axes */}
         <line x1={X0} y1={TOP} x2={X0} y2={BASE} stroke="#c9c0b0" />

@@ -26,8 +26,21 @@ Weights:
   `y_obs,i ≤ 0`.
 - PDF: unit weights, even when σ is given, because G(r) point errors are
   correlated ([LIMITATIONS.md](./LIMITATIONS.md#real-space-pdf-and-magnetic-pdf)).
-- Masked points get weight 0: points outside the fit range, and a repeated
-  non-positive sentinel value in powder data.
+- In a powder pattern of raw counts a zero is a count and is fitted, with the
+  file's error or, without one, unit weight. Raw counts are a file whose errors
+  are √y (the median of σ²/y is 1 within 1 %, or every error is √y rounded to
+  one decimal or more), or a file of whole numbers without errors, with no
+  negative value but a mask in blocks. In other data the size of one count
+  is not known for a zero, and zeros are left out.
+- Points left out get weight 0: those outside the fit range and, in powder
+  data, such zeros, the most common negative value if it comes five times or more (GSAS writes −3 outside its fit
+  range), and zeros judged padding: run length × the lower median of the 20
+  points on each side above 20 counts, with or without a few stray counts
+  between them. The judgment on padding is MATERIA's own. One selection, made
+  on the whole pattern before any fit range
+  (`core/refinement/pointSelection.ts`), serves the fit, the Le Bail pre-fit,
+  the page, the diagnostics and MCP; the page says how many points are left out
+  and why.
 - Restraints enter as extra pseudo-observation rows with `w = 1/σ²`.
 
 ## The problem interface
@@ -73,7 +86,13 @@ where `r_i = √w_i · (y_obs,i − y_calc,i)` and `J_ij = ∂r_i/∂p_j`.
 - **Jacobian.** Linear parameters get an exact column from one extra
   evaluation: scale, magnetic scale, background, and the PDF and mPDF scales.
   Other parameters use central finite differences (FD) unless the problem
-  supplies an [analytic column](#analytic-derivatives).
+  supplies an [analytic column](#analytic-derivatives). The linear columns'
+  evaluations lead each batch, whatever the order of the parameters, so each
+  follows an evaluation of the point itself. The PDF problems use that: they
+  keep the curve before its scale at the last point evaluated, and a point
+  that differs by `pdfScale` alone is that curve times the new scale, the
+  product the model forms, with no pair sum (`scaleGofR`). The evaluations are
+  independent, so the Jacobian is the same in any order.
 - **Scaling.** Before each solve, column j is divided by `s_j = √(JᵀJ)_jj`, so
   the scaled normal matrix has a unit diagonal. Scale factors, cell lengths,
   ADPs and background coefficients then coexist without one unit system
@@ -111,6 +130,13 @@ where `r_i = √w_i · (y_obs,i − y_calc,i)` and `J_ij = ∂r_i/∂p_j`.
   ([`diagnostics/zeroAdp.ts`](../src/core/diagnostics/zeroAdp.ts)) proposes a
   tie or a held value with a warning, which the user applies
   ([USER_GUIDE.md](./USER_GUIDE.md#when-a-b-refines-to-0)).
+- **A step that can only gain round-off.** When the damped step is predicted to
+  lower χ² by less than 1e-12 of it, no trial is evaluated, since its round-off
+  would decide whether it is accepted, and the cycle ends as when every trial is
+  rejected (`stepPredictsRoundOff`). It applies only to a step that is the
+  damped solution itself: not one cut by a shift limit or a bound, whose
+  prediction can be negative where a smaller step still descends, and not while
+  a parameter at zero has a cap due on the next trial.
 - **A trial point the model cannot evaluate.** A trial step whose χ² is not
   finite, or whose `calculate` throws a `ModelDomainError`, is rejected like an
   uphill one and λ grows. A cell length driven to 0 or below is such a point:
@@ -140,12 +166,15 @@ driver always may (it runs in a worker in the browser, in-process under the MCP
 server); `refineParallel` may only when the caller declares its driver thread can
 afford the work (`analyticOnDriver`), since in the browser that thread is the UI
 thread — cheap for the fused PDF pass, ruinous for the powder template. An
-evaluator that splits every evaluation across its workers (the browser pool on a
-single-phase PDF problem, below) computes them itself: the core then yields an
+evaluator that splits every evaluation across its workers (the browser pool and
+MCP's, on a single-phase PDF problem, below) computes them itself: the core then yields an
 analytic request instead (`refineCore`'s remote mode) and receives the same
 columns. All of these remain gated behind `analyticDerivatives`, which the worker
-runners and the MCP server now set. An analytic-vs-FD
-agreement test gates every kind.
+runners and the MCP server now set, except in MCP's `refine_powder`: it holds
+the option off, so that a fit gives the same bits on the worker pool, which has
+no closed-form powder columns, and on a machine too small for one
+([`refinePowderJacobian.test.ts`](../src/mcp/refinePowderJacobian.test.ts)). An
+analytic-vs-FD agreement test gates every kind.
 
 The powder builder supplies occupancy and isotropic B columns when the problem
 has no restraints
@@ -171,18 +200,28 @@ The real-space PDF model supplies a much larger set through a fused pass
   list projected beyond `PAIR_STORE_BUDGET_BYTES` (64 MiB) is generated chunk by
   chunk on every read instead (`streamPairs`): the same arithmetic, memory one
   chunk.
-- **The split pool.** For a single-phase PDF problem the browser pool does not
-  replicate the problem: worker w of W computes block w of the model grid
+- **The split pool.** For a single-phase PDF problem a pool (the browser's Web
+  Workers, MCP's worker threads) does not replicate the problem: worker w of W
+  computes block w of the model grid
   (contiguous, balanced by r³) from only the pairs whose ±5σ window can reach
   it (`pairReachBound`: msd ≤ ‖U_i‖_F + ‖U_j‖_F and the width factor bounded
   over the range; pairs under 4 Å are kept by every shard), and the driver
-  joins the blocks and finishes them (termination, the window, the restraint
-  rows). Every grid point receives the same terms in the same order as in the
-  whole sum, so a split evaluation and its analytic columns are bit-identical
-  to the unsplit ones (`pdfSplit.test.ts`, 1–6 shards, with a mutation check
-  of the margin). Single evaluations and analytic columns go to the pool too,
-  so the UI thread holds no pairs and computes only the LM step and the
-  per-set termination.
+  joins the blocks. Every grid point receives the same terms in the same order
+  as in the whole sum, so a split evaluation and its analytic columns are
+  bit-identical to the unsplit ones (`pdfSplit.test.ts`, 1–6 shards, with a
+  mutation check of the margin). The joined curves' termination goes back to
+  the workers: each row of the exact sum is independent of the others
+  (`bandLimitWindow` sums the rows of a window and no others, the same
+  products in the same order), so each worker sums a run of the data window's
+  rows of every curve, and the driver joins the runs and places the window
+  and the restraint rows. A termination of under 5·10⁶ kernel products (a
+  single short curve) is summed by the driver, where a trip to the workers
+  would cost more. Single evaluations and analytic columns go to the pool
+  too, so the UI thread holds no pairs and computes only the LM step. The
+  driver's side is one module for both runtimes
+  ([`workers/pdfSplitPool.ts`](../src/workers/pdfSplitPool.ts)). A split pool
+  takes up to 16 workers (the cores less one); a pool of whole replicas stays
+  at 6, since each replica of a long-window problem holds a whole pair list.
 - **Geometry-aware pairs.** Each `PdfPair` carries the bond unit vector n̂.
   Atoms are expanded with provenance: the site index and the generating
   rotation `R` (`expandStructureAtomsWithProvenance`). A symmetry-mode
@@ -227,7 +266,9 @@ the weights only to skip masked points. Reference: Toby (2006), *Powder Diffr.*
 ## Uncertainty estimation
 
 After convergence, the engine computes the parameter covariance from the final
-Jacobian, with the same scaled pseudo-inverse:
+Jacobian, with the same scaled pseudo-inverse. When the last cycle accepted no
+step, that Jacobian is the cycle's own: the fit has not moved since it was
+evaluated, and evaluating it again would return the same matrix.
 
 ```
 C = pinv(JᵀJ) * reduced_χ²        # reduced_χ² = χ² / (N − P)
@@ -262,6 +303,24 @@ result also carries diagnostics:
   settled. Dividing by the esd, not by |p_j|, keeps it meaningful for
   parameters that refine near 0, such as position offsets. It is 0 for an exact
   fit (wR < 1e-6), whose esds are round-off.
+- `largeAtomMoves`: the accepted cycles that moved an atom by more than 0.5 Å
+  (`ATOM_MOVE_WARNING`), each with the atom that moved farthest, its
+  displacement and the cycle. Absent when no cycle did. The displacement is
+  Cartesian, between the atom's positions before and after the cycle, with
+  lattice translations removed, in the cell after the cycle: the nearest image
+  is found exactly in any cell, by a search bounded from an LLL-reduced basis.
+  Coordinates, mode amplitudes and riding groups all count. The engine does not
+  know what an atom is: each structural problem hands it the reading
+  (`RefinementProblem.atomMove`, `core/workflow/atomMove.ts`), and it is a
+  warning only. No step, status or number of a fit depends on it. A staged
+  refinement's final result lists the moves of every accepted stage, each with
+  its stage; a single-crystal fit refined again at its own weights (SHELXL's
+  WGHT) lists those of every pass, each with its pass, where more than one ran.
+  The line that states it (`core/diagnostics/atomMoveReading.ts`) names the atom,
+  "moved D Å", and the cycle ("cycle N", "pass P, cycle N" where several passes
+  ran, "cycle N of stage S" in a staged fit); D has two decimals where they read
+  above 0.50, three where those read above 0.500, and is "just over 0.5 Å"
+  otherwise.
 
 The χ² test alone bounds the last shift/esd only by about
 √(`convergenceTolerance`·N). So a long pattern can stop with a parameter still

@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { TOOL_REGISTRY } from "@/mcp/registry";
-import { createMateriaServer, defaultRoots } from "@/mcp/host";
+import { createMateriaServer, defaultRoots, withFree } from "@/mcp/host";
 import { RefStore, buildView, isRef, resolveRefs } from "@/mcp/refs";
 import { build_refinement, parse_powder_data, parse_structure, refine_powder } from "@/mcp/tools";
 import { MN3GA_CIF } from "@/examples/mn3ga";
@@ -172,7 +172,8 @@ describe("MCP host — an LLM-sized powder loop over a real client", () => {
   it("runs parse → build → refine → assess → suggest → read_ref with small messages, matching the by-value fit", async () => {
     const s = await call("parse_structure", { path: join(dir, "mn3ga.cif") });
     const p = await call("parse_powder_data", { path: MN3GA_DAT }); // relative to a data folder
-    expect(p.pattern).toMatchObject({ ref: `${p.ref}/pattern`, points: 4613, xUnit: "tof" });
+    // The file's 4613 TOF values read as bin edges (parsers/tofBins.ts): 4612 bins.
+    expect(p.pattern).toMatchObject({ ref: `${p.ref}/pattern`, points: 4612, xUnit: "tof" });
     expect(p.summary.xUnit).toBe("tof");
 
     const b = await call("build_refinement", { structure: { ref: s.structure.ref }, pattern: { ref: p.pattern.ref }, instrument: TOF });
@@ -212,12 +213,22 @@ describe("MCP host — an LLM-sized powder loop over a real client", () => {
       expect(m.response, `${m.name} response`).toBeLessThanOrEqual(RESPONSE_LIMIT);
       expect(m.request, `${m.name} request`).toBeLessThanOrEqual(REQUEST_LIMIT);
     }
-  });
+  }, 60_000); // Measured: 18.7 s at most on CI (median 10.5 s), 4.8 s locally (11-28 watch list; local on c5c2b0b2).
 
   it("export_bundle writes the refined model into outDir, safely", async () => {
     writeFileSync(join(dir, "powgen.prm"), "POWGEN instrument, verbatim\n");
+    // The bundled pattern from d = 1 Å up (TOF ≥ difC · 1 Å): the same file, header and name, less its short-d rows.
+    // build_refinement takes no window and works to the pattern's end (0.150 Å, THY-90); refine_powder lists
+    // reflections to the window's short-d edge, and part of its time still grows with the whole pattern. With the
+    // whole pattern this test took 2.5–5.2 s on CI, against vitest's 5 s limit. The export does not depend on
+    // short d, and the loop test above refines the whole pattern through the host.
+    mkdirSync(join(dir, "long-d"), { recursive: true });
+    const rows = readFileSync(join(DATASETS, MN3GA_DAT), "utf8").split("\n");
+    const fromOneAngstrom = rows.filter((row) => !/^\s*\d/.test(row) || Number(row.trim().split(/\s+/)[0]) >= TOF.difC);
+    writeFileSync(join(dir, "long-d", MN3GA_DAT), fromOneAngstrom.join("\n"));
     const s = await call("parse_structure", { path: join(dir, "mn3ga.cif") });
-    const p = await call("parse_powder_data", { path: MN3GA_DAT });
+    const p = await call("parse_powder_data", { path: join("long-d", MN3GA_DAT) });
+    expect(p.pattern).toMatchObject({ points: 2239, xUnit: "tof" }); // 2240 rows, as bin edges, of the file's 4613
     const b = await call("build_refinement", { structure: s.structure, pattern: p.pattern, instrument: TOF });
     const r = await call("refine_powder", {
       structure: s.structure, pattern: p.pattern, instrument: TOF, parameters: b.parameters, bindings: b.bindings, profile: b.profile,
@@ -245,7 +256,7 @@ describe("MCP host — an LLM-sized powder loop over a real client", () => {
 
     // Without outDir the files come back as text, over budget as refs.
     const inline = await call("export_bundle", { ...args, target: "fullprof", outDir: undefined });
-    expect(inline.files.ref ?? inline.files[0]).toBeDefined();
+    expect(inline.files.ref).toMatch(/^#\d+\/files$/); // these are over budget: a ref, not the text
     for (const m of log.filter((x) => x.name === "export_bundle")) expect(m.response).toBeLessThanOrEqual(RESPONSE_LIMIT);
   });
 
@@ -263,5 +274,19 @@ describe("MCP host — an LLM-sized powder loop over a real client", () => {
     await expect(call("refine_powder", {
       structure: s.structure, pattern: p.pattern, instrument: TOF, parameters: b.parameters, bindings: b.bindings, profile: b.profile, free: ["scael"],
     })).rejects.toThrow(/free: nothing matches "scael"\. Parameter ids: scale/);
+  });
+});
+
+describe("`free` and tied rows", () => {
+  it("a tied row stays held when a glob catches it: its value follows its tie", () => {
+    const out = withFree({
+      parameters: [
+        { id: "occ_A", fixed: true },
+        { id: "occ_B", fixed: true, expression: "= -1*occ_A+1" },
+        { id: "scale", fixed: false },
+      ],
+      free: ["occ_*"],
+    }) as { parameters: { id: string; fixed: boolean }[] };
+    expect(out.parameters.map((p) => [p.id, p.fixed])).toEqual([["occ_A", false], ["occ_B", true], ["scale", true]]);
   });
 });

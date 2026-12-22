@@ -7,6 +7,8 @@
  * while keeping their domain-specific fields distinct.
  */
 
+import type { Vec3 } from "@/core/math/types";
+
 /** Probe radiation. Determines which scattering table (b vs f) is used. */
 export type Radiation =
   | { readonly kind: "neutron"; readonly wavelength: number }
@@ -39,6 +41,20 @@ export interface KAlpha2 {
 
 /** Abscissa unit for a powder pattern point. */
 export type PowderXUnit = "twoTheta" | "dSpacing" | "q" | "tof";
+
+/**
+ * The reading of a time-of-flight data file's abscissae (parsers/tofBins.ts).
+ *
+ * - `"binEdges"`: GSAS-II's reading. Each value in the file is a bin edge; the
+ *   point sits at the bin's centre and the last channel is dropped. Every file
+ *   loaded now.
+ * - `"asWritten"`: each value is the point's abscissa, as MATERIA read every
+ *   file until 2026-11-30. Kept for the data of projects saved before that,
+ *   so that they reopen and re-read with the cell they were refined with, and
+ *   for a file whose values are known to be bin centres already (one written
+ *   from a GSAS-II project's own arrays, as the Mn₃Ga 350 K golden's is).
+ */
+export type TofAbscissae = "binEdges" | "asWritten";
 
 /** A single measured Bragg reflection (single-crystal). */
 export interface SingleCrystalReflection {
@@ -149,6 +165,12 @@ export interface SingleCrystalDataset {
    * its extinction divided out.
    */
   readonly origin?: "refinement-listing";
+  /** The propagation vector the reflections are indexed about, as their file gives it (a FullProf k list): each is the fundamental of a satellite at h + k. */
+  readonly propagation?: Vec3;
+  /** The propagation vectors the reflections' file listed, in its order (a FullProf k list), the reflections at their real indices H + k: a writer writes them back about this list. */
+  readonly kVectors?: readonly Vec3[];
+  /** The file lists F and σ(F), squared on reading (squaredF.ts), and how many of its F were negative. */
+  readonly squaredFrom?: { readonly negative: number };
   /** The equivalents merged (SHELXL's MERG 2): how many measurements, whether the Friedel opposites stayed apart, and how many systematic absences were left out; absent ⇒ every measurement as loaded. */
   readonly merged?: {
     readonly from: number;
@@ -156,6 +178,8 @@ export interface SingleCrystalDataset {
     /** Systematic absences left out (unique reflections), and how many measurements they had: SHELXL counts the measurement without them (_diffrn_reflns_number). */
     readonly absences: number;
     readonly absentMeasurements?: number;
+    /** Under a magnetic model, the satellites kept as measured: neither merged by the nuclear Laue class nor left out as its absences. Absent ⇒ none. */
+    readonly satellites?: number;
   };
   /** The fit's weighting scheme (SHELXL's WGHT); absent ⇒ w = 1/σ². */
   readonly weighting?: ShelxWeighting;
@@ -299,3 +323,34 @@ export interface PdfPattern {
 /** Any diffraction dataset the engine can refine against. */
 export type DiffractionDataset = SingleCrystalDataset | PowderPattern;
 
+/** The batches of a measurement in words, "batches 1 and 2", or null when it has fewer than two. */
+export function batchesText(dataset: Pick<SingleCrystalDataset, "reflections">): string | null {
+  const n = [...new Set(dataset.reflections.flatMap((r) => (r.batch !== undefined ? [r.batch] : [])))].sort((a, b) => a - b);
+  // A number beside reflections with none (a project from before batch 1 kept its own).
+  if (n.length > 0 && dataset.reflections.some((r) => r.batch === undefined)) return `${n.length === 1 ? `batch ${n[0]}` : n.length > 4 ? `${n.length} batches` : `batches ${n.join(", ")}`} and the reflections without a batch number`;
+  if (n.length < 2) return null;
+  return n.length > 4 ? `${n.length} batches` : `batches ${n.slice(0, -1).join(", ")} and ${n[n.length - 1]!}`;
+}
+
+/** What merging does to a measurement in batches, or null when it has fewer than two. */
+export function batchesMergedNote(dataset: Pick<SingleCrystalDataset, "reflections">): string | null {
+  const batches = batchesText(dataset);
+  if (!batches) return null;
+  const kept = `Equivalents are merged within a batch only (${batches}): a reflection measured in more than one stays one per batch`;
+  return dataset.reflections.some((r) => r.batch === undefined)
+    ? `${kept}. The file was read without the first batch's number, so there is no scale between them: load it again.`
+    : `${kept}, and the batch scales stay in the fit.`;
+}
+
+/**
+ * Whether equivalents of different batches are kept apart. Not in a
+ * time-of-flight measurement: its runs come from the data reduction on one
+ * scale, and are never merged for the fit.
+ */
+export const keepsBatchesApart = (dataset: Pick<SingleCrystalDataset, "radiation">): boolean => dataset.radiation.kind !== "neutron-tof";
+
+/** What R_int and the counts of a measurement in batches compare, or null when it has fewer than two (or is time of flight). */
+export function batchesCountedNote(dataset: Pick<SingleCrystalDataset, "reflections" | "radiation">): string | null {
+  const batches = keepsBatchesApart(dataset) ? batchesText(dataset) : null;
+  return batches && `R_int and the redundancy are of equivalents measured in the same batch (${batches}). Measurements in different batches are not compared: their scales can differ.`;
+}

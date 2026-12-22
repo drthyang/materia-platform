@@ -30,9 +30,10 @@ import { structuralSubgroupLattice } from "@/core/crystal/subgroupTree";
 import { parseCif } from "@/parsers/cif";
 import { parseModeCif } from "@/parsers/modeCif";
 import {
-  SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, reportInputOf, rwOf, specKeyOf,
-  withAdpModel, withBoxcarPlan, withBoxcarRange, withBoxcarRangeFromFit, withBoxcarRun, withBoxcarStart, withBoxcarStartReset, withBoxcarStep, withExtraPhases, withFit, withFitRange, withFixed, withLoadedStructure, withoutModes,
+  SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, twoPhaseXiOf, xiTabIssue, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, reportInputOf, rwOf, specKeyOf,
+  withAdpModel, withBoxcarPlan, withBoxcarRange, withBoxcarRangeFromFit, withBoxcarRun, withBoxcarStart, withBoxcarStartReset, withBoxcarStep, withCorrelationLength, withExtraPhases, withFit, withFitRange, withFixed, withLoadedStructure, withoutModes,
   withParameter, withParentModes, withModeCif, modeCifOf, withPattern, withPositionMode, withPosterior, withReset, withSiteTotal, withSpinModel, workspaceOf, type AgentBoxcarPlan,
+  csvCommentText, jointCsvComments, jointXiOf, pdfJointXi, pdfLocalStructureFit, withJointXi, withLocalStructure, withLocalStructureFit,
 } from "@/app/pdfPage";
 import { SiteTotals } from "@/app/ui/SiteTotals";
 import { DistortionModesPanel } from "@/app/ui/DistortionModesPanel";
@@ -51,7 +52,9 @@ import { ParameterPanel } from "@/app/ui/ParameterPanel";
 import { PosteriorPanel } from "@/app/ui/PosteriorPanel";
 import { runLock } from "@/app/ui/runLock";
 import { ReciprocalPanel } from "@/app/ui/ReciprocalPanel";
-import { BoxcarPanel, stepIndexFor, type BoxcarRun } from "@/app/ui/BoxcarPanel";
+import { BoxcarPanel, stepIndexFor, type BoxcarRun, type BoxcarView } from "@/app/ui/BoxcarPanel";
+import { xiMethodOf, xiStepOf } from "@/core/workflow/pdfCorrelationLength";
+import { crossover } from "@/core/workflow/pdfTwoPhaseXi";
 import { boxcarPlanIssue, boxcarScannedMax, boxcarWindows, type BoxcarDirection } from "@/core/workflow/pdfBoxcar";
 import type { SampleResult } from "@/core/refinement/bayes/sampler";
 import { SummaryCards, type SummaryCardData } from "@/app/ui/SummaryCards";
@@ -59,13 +62,14 @@ import { structureCardText } from "@/app/ui/structureCard";
 import { WorkbenchPlot } from "@/app/ui/WorkbenchPlot";
 import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
 import { downloadBlob, downloadText } from "@/app/download";
+import { guardExport } from "@/app/exportGuard";
 import { zipStore } from "@/core/export/zip";
 import { structureToCif, magneticStructureToMcif } from "@/core/export/cif";
 import { motifChoice, type MotifChoice } from "@/app/forMotif";
 import { momentModelPropagation } from "@/core/magnetic/momentModel";
 import { reportHtml, type ReportInput } from "@/core/export/report";
 import type { MagneticExploration } from "@/app/reportInputs";
-import { esdsWithTies } from "@/core/refinement/constraints";
+import { esdsForDerived, shownEsds } from "@/core/refinement/constraints";
 import { InfoBadge } from "@/app/ui/InfoBadge";
 import { card as themeCard, color, mono, secondaryButton, uppercaseLabel, fz, toolbarBtn, resetRangeBtn, space, cardHeadRow, cardHeadLead, cardHeadLabel, plotToolbar } from "@/app/theme";
 
@@ -87,7 +91,7 @@ function rwInk(rw: number): string {
   return color.warnInk;
 }
 
-export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructure = false, client, step = 0, onStep, onMagneticPresent, exportsRef, onLoadData, onLoadCif, onAddPhase, onRemovePhase, presetValues, presetFitRange, restore, stepHistory, agentLink }: {
+export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructure = false, client, step = 0, onStep, onMagneticPresent, onNotice, exportsRef, onLoadData, onLoadCif, onReplaceCif, onAddPhase, onRemovePhase, presetValues, presetFitRange, restore, stepHistory, agentLink }: {
   structure: StructureModel;
   pattern: PdfPattern;
   /** Active workflow step (0 = refinement, 1 = magnetic PDF analysis). */
@@ -96,6 +100,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   /** Report whether an mPDF spin model is part of the fit, so the shell's header
    *  can light the Magnetic chip from the nuclear page. */
   onMagneticPresent?: (present: boolean) => void;
+  /** Say a one-line notice in the shell's notice bar (an export the exporter refused). */
+  onNotice?: (text: string) => void;
   /** Additional crystallographic phases (multi-phase G(r) sum). */
   extraPhases?: readonly StructureModel[];
   /** True once the user replaced the bundled structure — the load button then
@@ -106,6 +112,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   exportsRef?: EngineExportsRef;
   onLoadData?: (file: File) => void;
   onLoadCif?: (file: File) => void;
+  /** Another structure file in place of the loaded one, as one History step (the Structure card's "Replace CIF…"). */
+  onReplaceCif?: (file: File) => void;
   onAddPhase?: (file: File) => void;
   onRemovePhase?: (id: string) => void;
   /** Converged parameter values to open with (bundled demo snapshots). Applied
@@ -344,8 +352,12 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   // minimum hands it to every box after it — restarts re-search each box
   // around its seed and keep the best, at (restarts + 1)× the cost.
   const [boxcarBusy, setBoxcarBusy] = useState(false);
-  // Refinement (or a boxcar scan) and sampling never run together (runLock.ts).
-  const lock = runLock({ refining: busy || boxcarBusy, sampling: sampleBusy });
+  // The ξ view's own runs: "Fit local structure" and "Refine jointly".
+  const [xiRun, setXiRun] = useState<"localFit" | "joint" | null>(null);
+  // The Boxcar tab's view: the per-box scan, or ξ from the fit's misfit.
+  const [boxcarView, setBoxcarView] = useState<BoxcarView>("scan");
+  // Refinement (or a boxcar scan, or a ξ run) and sampling never run together (runLock.ts).
+  const lock = runLock({ refining: busy || boxcarBusy || xiRun !== null, sampling: sampleBusy });
   const [boxcarProgress, setBoxcarProgress] = useState<{ done: number; total: number } | null>(null);
   // The tab scans its OWN r bounds (the fit window until it is edited or a
   // scan runs) and starts from the current fit with any edits made on the tab.
@@ -360,6 +372,25 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   // evenly, and silently ignoring the tail would misreport what was scanned.
   const boxcarScanned = useMemo(() => (boxcarIssue ? null : boxcarScannedMax(boxcarPlan)), [boxcarPlan, boxcarIssue]);
   const boxcarStart = useMemo(() => ({ rows: boxcarStartRows(model), current: boxcarStartIsCurrent(model) }), [model]);
+  // ξ follows the fit on screen: computed while its view is open (correlationLengthOf).
+  const xiMethod = xiMethodOf(boxcarPlanState);
+  const xiView = useMemo(() => (viewTab === "boxcar" && boxcarView === "xi" && xiMethod === "misfit" ? correlationLengthOf(model) : null), [model, viewTab, boxcarView, xiMethod]);
+  // The two-phase reading: the fit on screen as the average model, a box of the last scan as the local one (twoPhaseXiOf).
+  const twoPhaseView = useMemo(() => (viewTab === "boxcar" && boxcarView === "xi" && xiMethod === "twoPhase" ? twoPhaseXiOf(model) : null), [model, viewTab, boxcarView, xiMethod]);
+  // The joint fit beside it: its last result, and whether Refine jointly can run (jointXiOf).
+  const jointView = useMemo(() => (twoPhaseView ? jointXiOf(model, twoPhaseView) : null), [model, twoPhaseView]);
+  // The ξ view's boxes: the tab's range and width on the view's own step.
+  const xiStep = xiStepOf(boxcarPlanState);
+  const xiIssue = useMemo(() => xiTabIssue(model), [model]);
+  const xiPlanInfo = useMemo(() => {
+    const plan = { ...boxcarPlan, step: xiStep };
+    return { count: xiIssue ? 0 : boxcarWindows(plan).length, issue: xiIssue, range: plan.range, scannedMax: xiIssue ? null : boxcarScannedMax(plan) };
+  }, [boxcarPlan, xiStep, xiIssue]);
+  /** Open the ξ view; from then on the report carries ξ. */
+  function showXi(): void {
+    setBoxcarView("xi");
+    setModel((m) => (m.boxcarPlan.xi ? m : withCorrelationLength(m)));
+  }
   const boxcarBlocked =
     boxcarIssue ??
     (boxcarStart.rows.every((r) => !r.free)
@@ -430,6 +461,61 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     client.cancel();
   }
 
+  /** A CIF loaded as the two-phase fit's local structure (withLocalStructure): one History step. */
+  async function loadLocalStructure(file: File): Promise<void> {
+    try {
+      const parsed = parseCif(await file.text(), `local-${Date.now().toString(36)}`);
+      const name = parsed.name || file.name.replace(/\.[^.]+$/, "");
+      setModel(withLocalStructure(modelRef.current, parsed, name));
+      stepHistory?.requestStep("settings", `Local structure: ${name}`);
+      console.info(`[status] local structure: ${name} loaded — Fit local structure refines it over the lowest box`);
+    } catch (e) {
+      console.error(`[status] local structure CIF failed to load: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  /** "Fit local structure" (pdfLocalStructureFit): its rows refined over the lowest box; the page's rows untouched. */
+  async function fitLocalStructure(): Promise<void> {
+    stepHistory?.recordNow("edit");
+    setXiRun("localFit");
+    try {
+      const out = await pdfLocalStructureFit(client, modelRef.current);
+      setModel((m) => withLocalStructureFit(m, out));
+      stepHistory?.requestStep("refine", "Fit local structure");
+      const stuck = out.unmoved.length > 0 ? ` — ${out.unmoved.join(", ")} stayed at the CIF's value: a symmetric start can be a stationary point` : "";
+      console.info(`[status] local structure fitted over ${out.window.min.toFixed(2)}–${out.window.max.toFixed(2)} Å${out.rw !== null ? ` · Rw ${(100 * out.rw).toFixed(2)}%` : ""}${stuck}`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg === CANCELLED) console.info("[status] local structure fit cancelled");
+      else console.error(`[status] local structure fit failed: ${msg}`);
+    } finally {
+      setXiRun(null);
+    }
+  }
+
+  /** "Refine jointly" (pdfJointXi): both forms, serially in the worker; the result is kept beside the two-step reading, never on the rows. */
+  async function refineJointly(): Promise<void> {
+    stepHistory?.recordNow("edit");
+    setXiRun("joint");
+    try {
+      const out = await pdfJointXi(client, modelRef.current);
+      if (!landsOn(modelRef.current, out.key)) {
+        console.info("[status] joint fit discarded — the parameter spec changed while it ran");
+        return;
+      }
+      setModel((m) => withJointXi(m, out));
+      stepHistory?.requestStep("refine", "Refine jointly");
+      const f = out.joint.exp;
+      console.info(`[status] joint fit: ${f ? `ξ ${f.length.toPrecision(3)} Å` : "no ξ"}${out.joint.sphere ? ` · d ${out.joint.sphere.length.toPrecision(3)} Å` : ""} — the page's rows are unchanged`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg === CANCELLED) console.info("[status] joint fit cancelled");
+      else console.error(`[status] joint fit failed: ${msg}`);
+    } finally {
+      setXiRun(null);
+    }
+  }
+
   /** Load one box's refined values onto the parameter rows (withBoxcarStep): the last fit is cleared, its esds being the whole window's. */
   function adoptBoxcarStep(seriesIndex: number, windowIndex: number): void {
     const adopted = withBoxcarStep(model, seriesIndex, windowIndex);
@@ -470,6 +556,53 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
       return cells.join(",");
     });
     downloadText(`${pattern.id}_boxcar.csv`, `${header.join(",")}\n${rows.join("\n")}\n`, "text/csv");
+  }
+
+  /** The ξ view's boxes, one row each, with their esd (the data's σ, when known) and the model's value for the box as fitted; the model, the fit and what the esds are in the header comments. */
+  function exportXiCsv(): void {
+    const e = xiView?.estimate;
+    if (!e || e.boxes.length === 0) return;
+    const f = e.fit;
+    const q = e.envelope.qdamp;
+    const head = [
+      `# integrated |Gobs - Gcalc| in ${e.width} A boxes every ${e.step} A across ${e.range.min}-${e.range.max} A`,
+      q !== null
+        ? `# model y = mean over the box of E(r)*(a*exp(-r/xi) + c) + bk, E(r) = exp(-(Qdamp*r)^2/2), Qdamp ${q} 1/A${e.envelope.alone !== null ? `; the envelope alone reads as xi ${e.envelope.alone} A` : ""}`
+        : "# model y = a*exp(-rb/xi) + bk (no Qdamp envelope)",
+      f
+        ? `# fit: xi ${f.xi} (esd ${f.esd.xi}) A, a ${f.amplitude} (esd ${f.esd.amplitude})${f.envelope ? `, c ${f.envelope.damped} (esd ${f.envelope.dampedEsd})` : ""}, bk ${f.floor} (esd ${f.esd.floor})`
+        : `# no fit: ${e.issue ?? ""}`,
+      ...(e.plain ? [`# without the envelope, y = a*exp(-rb/xi) + bk gives xi ${e.plain.xi} (esd ${e.plain.esd}) A`] : []),
+      `# ${e.errorBars}`,
+      e.signal ? `# the same decay on each box's integrated |Gobs| (column signal): xi_signal ${e.signal.xi} (esd ${e.signal.esd}) A` : "# the same decay on each box's integrated |Gobs| (column signal) gives no fit",
+      "rCenter,rMin,rMax,points,integral,esd,fitted,signal",
+    ];
+    const rows = e.boxes.map((b, i) => [b.center.toFixed(4), b.min.toFixed(4), b.max.toFixed(4), b.points, b.integral, b.esd ?? "", e.fitted?.[i] ?? "", b.signal].join(","));
+    downloadText(`${pattern.id}_correlation_length.csv`, `${[...head, ...rows].join("\n")}\n`, "text/csv");
+  }
+
+  /** The two-phase reading's boxes, one row each: the projection γ_b and its esd, and both fitted crossovers at the box center; the fits, the local box and the gate in the header comments. */
+  function exportTwoPhaseCsv(): void {
+    const v = twoPhaseView;
+    const e = v?.estimate;
+    if (!v || !e || !e.fits) return;
+    const { exp, sphere } = e.fits;
+    const iv = (f: typeof exp): string => `${f.interval.lo}-${f.interval.hi ?? "unbounded"}`;
+    const ls = v.source === "structure" ? v.localStructure : null;
+    const j = jointView?.run && jointView.current ? jointView.run : null;
+    const head = [
+      ls
+        ? `# G(r) fitted as c*[G_avg + a*gamma(r)*(G_loc - G_avg)]; G_avg the fit, G_loc the local structure ${csvCommentText(ls.name)}${ls.window ? ` refined over ${ls.window.min}-${ls.window.max} A` : " as loaded"}`
+        : `# G(r) fitted as c*[G_avg + a*gamma(r)*(G_loc - G_avg)]; G_avg the fit, G_loc the structural values of the ${v.local ? `${v.local.min}-${v.local.max} A` : ""} boxcar box`,
+      `# exp(-r/xi): xi ${exp.length} A (1-sigma ${iv(exp)}), a ${exp.amplitude}, c ${exp.scale}, Rw ${exp.rw}`,
+      `# spheres of diameter d: d ${sphere.length} A (1-sigma ${iv(sphere)}), a ${sphere.amplitude}, c ${sphere.scale}, Rw ${sphere.rw}`,
+      e.gate ? `# the local model explains ${e.gate.fraction} of the average model's misfit in its box (beta ${e.gate.beta})` : "# no gate: the local box lies outside the range",
+      `# ${e.intervalNote}`,
+      ...(j ? jointCsvComments(j) : []),
+      "rCenter,rMin,rMax,gamma,esd,fittedExp,fittedSphere",
+    ];
+    const rows = e.boxes.map((b) => [b.center.toFixed(4), b.min.toFixed(4), b.max.toFixed(4), b.gamma ?? "", b.esd ?? "", exp.amplitude * crossover("exp", exp.length, b.center), sphere.amplitude * crossover("sphere", sphere.length, b.center)].join(","));
+    downloadText(`${pattern.id}_two_phase_xi.csv`, `${[...head, ...rows].join("\n")}\n`, "text/csv");
   }
 
   /**
@@ -651,6 +784,11 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     }
   }
 
+  /** A refused export from a button on this page, said in the shell's notice bar (exportGuard.ts). */
+  function reportExportStopped(text: string): void {
+    onNotice?.(text);
+  }
+
   /** The modes in force as an ISODISTORT mode CIF (modeCifOf), downloaded. */
   function exportModeCif(): void {
     const out = modeCifOf(modelRef.current);
@@ -693,6 +831,13 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
       refine: runRefine,
       thorough: runMultiStart,
       boxcar: (plan) => runBoxcar(plan),
+      // The Agent's ξ: its plan becomes the tab's, and the ξ view opens on it.
+      showCorrelationLength: (plan) => {
+        setModel((m) => withCorrelationLength(m, plan));
+        setBoxcarView("xi");
+        setViewTab("boxcar");
+      },
+      twoPhaseXi: (plan) => twoPhaseXiOf(modelRef.current, plan),
       samplePosterior: async ({ continue: continueRun, steps }) => {
         if (sampleBusy) return "a posterior run is already going";
         if (continueRun && !sample) return "there is no posterior run to continue: sample first";
@@ -742,8 +887,9 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   // once here for both flavours.
   const exportPhaseCifRef = useRef<(target: StructureModel, id: string, magnetic?: MagneticModel | null) => void>(() => {});
   exportPhaseCifRef.current = (target: StructureModel, id: string, magnetic?: MagneticModel | null): void => {
-    // A tied row (a shared site's last occupancy) carries its tie's esd, as the report does.
-    const esds = esdsWithTies(params, result);
+    // A tied row (a shared site's last occupancy) carries its tie's esd, as the report does; a row edited since the fit
+    // NaN, so that the CIF gives it, and what it computes from it, none.
+    const esds = esdsForDerived(params, result);
     const withEsd = params.map((p) => {
       const esd = esds[p.id] ?? p.esd;
       return esd !== undefined ? { ...p, esd } : { ...p };
@@ -803,6 +949,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
       downloadBlob(`${base}_pdfgui.zip`, zipStore(entries), "application/zip");
     } catch (e) {
       console.error(`[status] PDFgui / diffpy-CMI bundle failed: ${e instanceof Error ? e.message : String(e)}`);
+      throw e; // the shell's Export menu says it in the notice bar
     }
   };
   // The project snapshot reads the live state through a ref (like the exports
@@ -844,6 +991,9 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
       loadLabel: ownStructure && onAddPhase ? "Add CIF…" : "Load CIF…",
       accept: ".cif,.mcif,.ins,.res,text/plain",
       onFile: (ownStructure && onAddPhase ? onAddPhase : onLoadCif) ?? noop,
+      ...(ownStructure && onAddPhase && onReplaceCif
+        ? { secondaryLoad: { label: "Replace CIF…", title: "Replace the loaded structure with another file's (every phase goes; the new file's model starts from its own values). The data and instrument stay, and Back in History returns to the previous structure.", onFile: onReplaceCif } }
+        : {}),
       chip: multiPhase ? `✓ ${phases.length} phases` : "✓ parsed",
       title: multiPhase ? phases.map((p) => p.structure.name || p.id).join(" + ") : structureCard.title,
       meta: structureCard.meta,
@@ -989,7 +1139,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
       {/* `auto 1fr` hands the leftover height to the working row, the way the
           powder page's rows get it directly from `.wb-main`. */}
       <div style={{ display: step === 1 ? "none" : "grid", gap: space.gap, gridTemplateRows: "auto 1fr", gridTemplateColumns: "minmax(0, 1fr)", flex: 1, minHeight: 0 }}>
-      <SummaryCards cards={summaryCards} />
+      <SummaryCards cards={summaryCards} compact />
       <div className="wb-work2">
         <div data-agent-card="pattern" style={{ ...themeCard, padding: space.inset, display: "flex", flexDirection: "column", height: "100%" }}>
           {/* The title row: label, Rw, view tabs — the tabs sit here on every tab. */}
@@ -1140,7 +1290,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
                       return {
                         label: kind,
                         title: `Download ${viewStructure.name || viewStructure.id} as ${kind} — refined cell and sites${kind === "mCIF" ? " and moments" : ""}, with esds`,
-                        run: () => exportPhaseCifRef.current(viewStructure, shown.id, mag),
+                        run: guardExport(() => exportPhaseCifRef.current(viewStructure, shown.id, mag), reportExportStopped),
                       };
                     })()]}
                   />
@@ -1160,7 +1310,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
                     arrows={arrows}
                     onArrows={setArrows}
                     onOpenSubgroups={() => setViewTab("subgroups")}
-                    {...(modeCifAvailable ? { onExportModeCif: exportModeCif } : {})}
+                    {...(modeCifAvailable ? { onExportModeCif: guardExport(exportModeCif, reportExportStopped) } : {})}
                     onLoadParentCif={(file) => void onLoadParentCif(file)}
                     onLoadModeCif={(file) => void onLoadModeCif(file)}
                     busy={busy}
@@ -1203,8 +1353,21 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
               onStartChange={(id, patch) => setModel((m) => withBoxcarStart(m, id, patch))}
               onStartReset={() => setModel((m) => withBoxcarStartReset(m))}
               labels={new Map(params.map((p) => [p.id, p.label]))}
-              onExportCsv={exportBoxcarCsv}
+              onExportCsv={guardExport(exportBoxcarCsv, reportExportStopped)}
               onAdoptStep={adoptBoxcarStep}
+              view={boxcarView}
+              onViewChange={(v) => (v === "xi" ? showXi() : setBoxcarView("scan"))}
+              xi={xiView}
+              xiPlanInfo={xiPlanInfo}
+              onExportXiCsv={guardExport(exportXiCsv, reportExportStopped)}
+              twoPhase={twoPhaseView}
+              onExportTwoPhaseCsv={guardExport(exportTwoPhaseCsv, reportExportStopped)}
+              joint={jointView}
+              xiRun={xiRun}
+              xiRunBlocked={busy ? "A refinement is running — wait for it to finish." : boxcarBusy ? "A boxcar scan is running." : xiRun !== null ? null : lock.refine}
+              onLoadLocalStructure={(file) => void loadLocalStructure(file)}
+              onFitLocalStructure={() => void fitLocalStructure()}
+              onRefineJointly={() => void refineJointly()}
             />
           ) : viewTab === "posterior" ? (
             <PosteriorPanel
@@ -1255,7 +1418,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
 
         <ParameterPanel
           params={params}
-          esd={result ? esdsWithTies(params, result) : undefined}
+          esd={result ? shownEsds(params, result) : undefined}
           onChange={onParamChange}
           onRefine={() => void runRefine()}
           onThorough={() => void runMultiStart()}
@@ -1393,6 +1556,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
           </p>
         </div>
         <KSearchPanel
+          onNotice={reportExportStopped}
           structure={magneticStructure}
           magneticFit={magneticFit}
           // "Apply" is a PREVIEW: the model's own moment values drive the spin

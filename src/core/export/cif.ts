@@ -22,13 +22,11 @@
  */
 
 import type { AtomSite, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
-import type { MagneticModel, MagneticMoment } from "@/core/magnetic/types";
+import type { MagneticModel } from "@/core/magnetic/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
-import { orthogonalizationMatrix } from "@/core/crystal/unitCell";
 import { adpForOperation, uEquivalent } from "@/core/crystal/adp";
-import { inverse, transpose } from "@/core/math/mat3";
-import { normalize } from "@/core/math/vec3";
-import type { Mat3, Vec3 } from "@/core/math/types";
+import { momentAlongAxes } from "@/core/magnetic/moment";
+import type { Vec3 } from "@/core/math/types";
 import { expandMagneticSupercell, magneticOrbitRepresentatives, momentAnchorPosition, type SupercellAtom } from "@/core/crystal/cellExpansion";
 import { magneticCellGroup, type MagneticCellGroup } from "@/core/magnetic/supercellGroup";
 import { identifyMagneticGroupAnySetting, type TransformedIdentification } from "@/core/magnetic/bnsOg";
@@ -36,6 +34,7 @@ import { magneticTypeOf } from "@/core/magnetic/magneticCell";
 import { classifyPropagation, describePropagation } from "@/core/magnetic/propagation";
 import { applyOperation, centringTranslations } from "@/core/crystal/symmetry";
 import { cellVolumeEsd } from "@/core/crystal/cellEsd";
+import { esdParts, vectorEsd } from "@/core/refinement/constraints";
 
 const EIGHT_PI2 = 8 * Math.PI * Math.PI;
 
@@ -94,8 +93,9 @@ export interface EsdMap {
 /**
  * Recover per-field esds from the refined parameters + bindings. Direct bindings
  * (cell, B_iso, occupancy) map one-to-one; a `positionShift` mode contributes
- * σ_xi = |axis_i|·σ to each coordinate, summed in quadrature over the modes on a
- * site (cross-mode correlation ignored — the common single-mode-exact
+ * axis_i·σ to each coordinate. Modes that follow one refined row, by ties, add
+ * before they are squared; modes that refine on their own are summed in
+ * quadrature (their correlation ignored: the common single-mode-exact
  * approximation). Anisotropic-U component esds are not propagated (emitted
  * without su).
  */
@@ -104,13 +104,19 @@ export function buildEsdMap(params: readonly RefinementParameter[], bindings: re
   const cell: Partial<Record<keyof UnitCell, number>> = {};
   const bIso = new Map<string, number>();
   const occ = new Map<string, number>();
-  const posVar = new Map<string, [number, number, number]>();
-  const uVar = new Map<string, [number, number, number, number, number, number]>();
+  // Rows that follow one refined row move a site together: their parts add before they are squared (vectorEsd).
+  const partsOf = esdParts(params, Object.fromEntries(params.map((p) => [p.id, p.esd])));
+  type Moves = { axis: readonly number[]; parts: ReturnType<typeof partsOf> }[];
+  const moves = new Map<string, Moves>();
+  const bends = new Map<string, Moves>();
+  const push = (to: Map<string, Moves>, key: string, axis: readonly number[], id: string): void => { (to.get(key) ?? to.set(key, []).get(key)!).push({ axis, parts: partsOf(id) }); };
 
   for (const b of bindings) {
     const p = byId.get(b.parameterId);
     // A tied row that carries an esd (its leader's, scaled) gives its site one, as SHELXL's Ga1 occupancy 0.156(2) under 21/−21.
-    if (!p || (p.fixed && !p.expression) || p.esd === undefined || !(p.esd > 0)) continue;
+    // A row edited since the fit carries NaN (esdsForDerived): it, and what it moves, are written without an su.
+    // Held or free: an edited row is edited.
+    if (!p || p.esd === undefined || (!Number.isNaN(p.esd) && ((p.fixed && !p.expression) || !(p.esd > 0)))) continue;
     const e = p.esd;
     if (b.kind === "cellLength" || b.kind === "cellAngle") {
       if (b.targetKey) cell[b.targetKey as keyof UnitCell] = e;
@@ -119,19 +125,15 @@ export function buildEsdMap(params: readonly RefinementParameter[], bindings: re
     } else if (b.kind === "occupancy" && b.targetKey) {
       occ.set(b.targetKey, e);
     } else if (b.kind === "positionShift" && b.targetKey && b.axis) {
-      const v = posVar.get(b.targetKey) ?? [0, 0, 0];
-      for (let i = 0; i < 3; i++) v[i]! += (b.axis[i]! * e) ** 2;
-      posVar.set(b.targetKey, v);
+      push(moves, b.targetKey, b.axis, p.id);
     } else if (b.kind === "uAniso" && b.targetKey && b.uBasis) {
-      const v = uVar.get(b.targetKey) ?? [0, 0, 0, 0, 0, 0];
-      for (let i = 0; i < 6; i++) v[i]! += (b.uBasis[i]! * e) ** 2;
-      uVar.set(b.targetKey, v);
+      push(bends, b.targetKey, b.uBasis, p.id);
     }
   }
   const pos = new Map<string, [number, number, number]>();
-  for (const [k, v] of posVar) pos.set(k, [Math.sqrt(v[0]!), Math.sqrt(v[1]!), Math.sqrt(v[2]!)]);
+  for (const [k, v] of moves) pos.set(k, vectorEsd(3, v) as [number, number, number]);
   const uAniso = new Map<string, [number, number, number, number, number, number]>();
-  for (const [k, v] of uVar) uAniso.set(k, v.map(Math.sqrt) as [number, number, number, number, number, number]);
+  for (const [k, v] of bends) uAniso.set(k, vectorEsd(6, v) as [number, number, number, number, number, number]);
   return { cell, bIso, occ, pos, uAniso };
 }
 
@@ -303,28 +305,10 @@ export function structureToCif(structure: StructureModel, opts: CifExportOptions
   return parts.join("\n\n") + "\n";
 }
 
-/** Inverse of the (â, b̂, ĉ) direction matrix: Cartesian μ_B → crystal-axis μ_B. */
-function cartesianToCrystalComponents(cell: UnitCell, comps: Vec3): Vec3 {
-  const cols = transpose(orthogonalizationMatrix(cell));
-  const dirs: Mat3 = [normalize(cols[0]), normalize(cols[1]), normalize(cols[2])];
-  // dirs rows are â,b̂,ĉ; the matrix mapping crystal→cartesian has these as columns.
-  const m: Mat3 = transpose(dirs);
-  const inv = inverse(m);
-  return [
-    inv[0][0] * comps[0] + inv[0][1] * comps[1] + inv[0][2] * comps[2],
-    inv[1][0] * comps[0] + inv[1][1] * comps[1] + inv[1][2] * comps[2],
-    inv[2][0] * comps[0] + inv[2][1] * comps[1] + inv[2][2] * comps[2],
-  ];
-}
-
-/** Crystal-axis moment components (μ_B), converting from Cartesian if needed. */
-function momentCrystalComponents(cell: UnitCell, m: MagneticMoment): Vec3 {
-  return m.frame === "cartesian" ? cartesianToCrystalComponents(cell, m.components) : m.components;
-}
 
 function momentLoop(structure: StructureModel, magnetic: MagneticModel): string {
   const rows = magnetic.moments.map((m) => {
-    const c = momentCrystalComponents(structure.cell, m);
+    const c = momentAlongAxes(structure.cell, m).components;
     return [m.siteLabel, c[0].toFixed(4), c[1].toFixed(4), c[2].toFixed(4)];
   });
   const main = loop(
@@ -344,9 +328,7 @@ function momentLoop(structure: StructureModel, magnetic: MagneticModel): string 
   const sinRows = magnetic.moments
     .filter((m) => m.sinComponents && m.sinComponents.some((c) => Math.abs(c) > 1e-9))
     .map((m) => {
-      const s = m.frame === "cartesian"
-        ? cartesianToCrystalComponents(structure.cell, m.sinComponents!)
-        : m.sinComponents!;
+      const s = momentAlongAxes(structure.cell, m).sinComponents!;
       return `#   ${m.siteLabel}  ${s[0].toFixed(4)}  ${s[1].toFixed(4)}  ${s[2].toFixed(4)}`;
     });
   if (sinRows.length === 0) return main;
@@ -412,12 +394,12 @@ function magneticSymopBlock(structure: StructureModel, magnetic: MagneticModel, 
  * A position no parent operation reaches (a moment anchor stored off the orbit)
  * keeps the site's tensor as it is.
  */
-function orbitRow(base: AtomSite, label: string, position: Vec3, nuclearOps: readonly SymmetryOperation[]): AtomSite {
+function orbitRow(base: AtomSite, label: string, position: Vec3, nuclearOps: readonly SymmetryOperation[], cell: UnitCell): AtomSite {
   const op = nuclearOps.find((o) => applyOperation(o, base.position).every((x, i) => {
     const d = x - position[i]!;
     return Math.abs(d - Math.round(d)) < 1e-6;
   }));
-  return { ...base, label, position, ...(op ? { adp: adpForOperation(base.adp, op.rotation) } : {}) };
+  return { ...base, label, position, ...(op ? { adp: adpForOperation(base.adp, op.rotation, cell) } : {}) };
 }
 
 /**
@@ -453,7 +435,7 @@ function withOrbitSites(
     // Re-derived from the site as refined, so the exported orbit row sits where
     // the viewer draws it rather than where the model was first built.
     const position = momentAnchorPosition(nuclearOps, magneticOps, base.position, m.orbitIndex, m.position);
-    if (!extra.some((s) => s.label === label)) extra.push(orbitRow(base, label, position, nuclearOps));
+    if (!extra.some((s) => s.label === label)) extra.push(orbitRow(base, label, position, nuclearOps, structure.cell));
     return { ...m, siteLabel: label };
   });
   // Then the split orbits with no moment entry, site by site, after the rows
@@ -462,7 +444,7 @@ function withOrbitSites(
     magneticOrbitRepresentatives(nuclearOps, magneticOps, base.position).forEach((position, i) => {
       if (i === 0) return; // orbit 1 is the asymmetric-unit row itself
       const label = `${base.label}_o${i + 1}`;
-      if (!extra.some((s) => s.label === label)) extra.push(orbitRow(base, label, position, nuclearOps));
+      if (!extra.some((s) => s.label === label)) extra.push(orbitRow(base, label, position, nuclearOps, structure.cell));
     });
   }
   if (extra.length === 0) return { structure, magnetic };

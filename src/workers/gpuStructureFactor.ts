@@ -38,6 +38,18 @@
  * batch — valid for position/occupancy/ADP columns (fixed cell). Cell columns
  * (which change s/metric, and are few) stay on the CPU. Magnetic |F_M|² is a
  * separate future kernel.
+ *
+ * EQUATIONS written again in the WGSL below (a hot loop: nothing is shared
+ * with the CPU code, so each is a copy to keep in step by hand):
+ *  - the structure-factor sum of core/diffraction/structureFactor.ts
+ *    `nuclearStructureFactor` (WGSL `main`);
+ *  - the Debye–Waller factors, T = exp(−B_iso·s²) and
+ *    T = exp(−2π² Σ U^ij h_i h_j a*_i a*_j), of structureFactor.ts `debyeWaller`
+ *    and `anisotropicDebyeWaller` (WGSL `debyeWaller`);
+ *  - the Cromer–Mann form factor f0(s) = Σ a_i·exp(−b_i·s²) + c of
+ *    core/scattering/xray.ts `xrayFormFactor` (WGSL `scatter`).
+ * Units as on the CPU: s in Å⁻¹, B and U in Å², b in fm, f0 in electrons, so
+ * |F|² is in fm² or electrons². Index: docs/EQUATIONS.md.
  */
 
 import type { StructureModel } from "@/core/crystal/types";
@@ -46,6 +58,7 @@ import { expandStructureAtoms, type ExpandedAtom } from "@/core/diffraction/stru
 import { dSpacing, reciprocalMetricTensor } from "@/core/crystal/unitCell";
 import { neutronAmplitude } from "@/core/scattering/neutron";
 import { CROMER_MANN } from "@/core/scattering/xray";
+import { anomalousScattering, dispersionLine } from "@/core/scattering/dispersion";
 
 const WGSL = /* wgsl */ `
 struct Params {
@@ -69,8 +82,8 @@ struct Elem {                           // 16 f32 = 64 bytes, matching ELEM_STRI
   neutronB: f32,                        // Re of the neutron amplitude conj(b)
   a0: f32, a1: f32, a2: f32, a3: f32,   // Cromer-Mann a_i
   b0: f32, b1: f32, b2: f32, b3: f32,   // Cromer-Mann b_i
-  c: f32,
-  neutronBIm: f32,                      // Im of conj(b) = b″ ≥ 0 (absorbers)
+  c: f32,                               // Cromer-Mann c, plus f′ at a laboratory line
+  neutronBIm: f32,                      // Im of the amplitude: b″ ≥ 0 (absorbers), or the X-ray f″
   _e1: f32, _e2: f32, _e3: f32, _e4: f32, _e5: f32,
 }
 @group(0) @binding(0) var<uniform> params: Params;
@@ -88,7 +101,7 @@ fn scatter(elem: u32, s2: f32) -> vec2<f32> {
   let e = elems[elem];
   if (params.radiationKind == 0u) { return vec2<f32>(e.neutronB, e.neutronBIm); }
   return vec2<f32>(e.a0 * exp(-e.b0 * s2) + e.a1 * exp(-e.b1 * s2)
-       + e.a2 * exp(-e.b2 * s2) + e.a3 * exp(-e.b3 * s2) + e.c, 0.0);
+       + e.a2 * exp(-e.b2 * s2) + e.a3 * exp(-e.b3 * s2) + e.c, e.neutronBIm);
 }
 
 fn debyeWaller(a: Atom, h: f32, k: f32, l: f32, s2: f32) -> f32 {
@@ -154,7 +167,9 @@ export const STRUCTURE_FACTOR_WGSL = WGSL;
  * The kernel's element table: one ELEM_STRIDE row per element key
  * ("Fe", or "Pu-239" with an isotope), in the order given. Neutron rows carry
  * the complex amplitude conj(b) in slots 0 (re) and 10 (im); X-ray rows the
- * Cromer-Mann a (1–4), b (5–8) and c (9).
+ * Cromer-Mann a (1–4), b (5–8) and c (9), and at a laboratory line the
+ * anomalous terms of xray.ts `xrayTableAt`: f′ added to c (both are
+ * independent of s) and f″ in slot 10.
  */
 export function packElementTable(keys: readonly string[], radiation: Radiation): Float32Array {
   const elemData = new Float32Array(Math.max(keys.length, 1) * ELEM_STRIDE);
@@ -173,7 +188,10 @@ export function packElementTable(keys: readonly string[], radiation: Radiation):
         elemData[base + 1 + i] = cm.a[i]!;
         elemData[base + 5 + i] = cm.b[i]!;
       }
-      elemData[base + 9] = cm.c;
+      const line = dispersionLine(radiation.wavelength);
+      const extra = line ? anomalousScattering(element!, line) : { fp: 0, fpp: 0 };
+      elemData[base + 9] = cm.c + extra.fp;
+      elemData[base + 10] = extra.fpp;
     }
   });
   return elemData;
@@ -364,7 +382,7 @@ export async function gpuStructureFactorValidation(
     const t1 = performance.now();
     const cpu = hkls.map(({ h, k, l }) => cpuIntensity(h, k, l));
     const cpuMs = performance.now() - t1;
-    const scale = Math.max(...cpu.map(Math.abs), 1e-30);
+    const scale = cpu.reduce((m, v) => Math.max(m, Math.abs(v)), 1e-30);
     let maxRel = 0;
     for (let i = 0; i < hkls.length; i++) {
       const rel = Math.abs(gpuOut![i]! - cpu[i]!) / scale;

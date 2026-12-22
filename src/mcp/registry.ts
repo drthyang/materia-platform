@@ -58,6 +58,8 @@ export interface ToolDefinition {
 // as Zod would duplicate the source of truth. Primitives are typed precisely.
 const anyObj = z.record(z.string(), z.any());
 const anyArr = z.array(z.any());
+/** `asymmetry` on the tools that build their own rows (tools.ts asymmetryCorrections): the app's rule on a load (app/powderSpec.ts loadedCorrections). */
+const ASYMMETRY = "Axial-divergence asymmetry (Finger–Cox–Jephcoat S/L, H/L) on constant-wavelength 2θ data. Left out: on when the instrument gives S/L and H/L (GSAS-II's SH/L, or a GSAS type-3 or type-4 profile), at the file's values, as the app's page loads the same files; off otherwise. true: on, at the file's values, or at S/L = H/L = 0.01 without them (it needs the instrument's U, V, W). false: off.";
 
 export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
@@ -75,7 +77,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "parse_powder_data",
     title: "Parse powder pattern",
-    description: "Auto-detect and parse powder data (xye/xy/dat/GSAS/FullProf/ILL). Returns the pattern, a summary (points, unit, range, radiation), and how the format was detected (source + confidence). Pass the instrument from parse_instrument so the radiation is right: X-ray or neutron, the wavelength, the polarization, and a lab tube's Kα₂ line. Of a GSAS histogram file with several banks it reads the first unless `bank` names another; the summary gives the bank read and the banks in the file.",
+    description: "Auto-detect and parse powder data (xye/xy/dat/GSAS/FullProf/ILL). Returns the pattern, a summary (points, unit, range, radiation), and how the format was detected (source + confidence). Pass the instrument from parse_instrument so the radiation is right: X-ray or neutron, the wavelength, the polarization, and a lab tube's Kα₂ line. Of a GSAS histogram file with several banks it reads the first unless `bank` names another; the summary gives the bank read and the banks in the file. `summary.rowsLeftOut` counts the rows that gave no point (a field empty, missing or not a number) and lists the first line numbers: tell the user. A file that can be read two ways, such as one whose commas may be decimal commas or separators, is an error that names the line.",
     inputSchema: {
       text: z.string().describe("Powder data file text"),
       filename: z.string().optional(),
@@ -88,7 +90,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "parse_instrument",
     title: "Parse instrument file",
-    description: "Parse an instrument-parameter file (GSAS-II .instprm, classic GSAS .prm, FullProf .irf) into a CW or TOF calibration. Pass the result to build_refinement/refine_powder so the wavelength and profile are right. Of a file with several banks it reads the lowest-numbered one (as GSAS-II opens it) unless `bank` names another; `fileBanks` gives the bank read and the banks in the file. Take the bank of the data.",
+    description: "Parse an instrument-parameter file (GSAS-II .instprm, classic GSAS .prm, FullProf .irf) into a CW or TOF calibration. Pass the result to build_refinement/refine_powder so the wavelength and profile are right. Of a file with several banks it reads the lowest-numbered one (as GSAS-II opens it) unless `bank` names another; `fileBanks` gives the bank read and the banks in the file. Take the bank of the data. Every number it takes must be plain and finite (a Fortran D exponent such as 1D+0 is refused). `fileBanks.notRead` lists banks whose calibration could not be read, with the reason (asking for one is an error; a file with no readable bank is an error); `notRead` says what could not be read of the bank returned, such as a profile term, in which case the calibration alone is returned. A classic GSAS .prm: `warning` carries GSAS-II's own warning on the profile it reads (GSAS profile function 2 under the older PRCF header), whose terms are then not a calibration of the peak shape. The file is read as GSAS-II's scripting reader reads it: a line with a `#` anywhere is skipped, and a file without a final newline loses the last character of its last line.",
     inputSchema: {
       text: z.string().describe("Instrument-parameter file text"),
       bank: z.number().int().optional().describe("Bank number of a multi-bank file (default: its lowest-numbered bank)"),
@@ -99,7 +101,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "build_refinement",
     title: "Build refinement parameter set",
-    description: "Build the SYMMETRY-ALLOWED parameter set, bindings, and profile for a structure + pattern. Only symmetry-allowed parameters are created, so an agent cannot free a forbidden one. Feed `parameters`/`bindings`/`profile` to refine_powder. The background is Chebyshev with 4 terms, except on POWGEN time-of-flight data (an instrument file that names POWGEN or PG3, or a data file named PG3_… with an instrument file naming no instrument): log interpolation with 3 points; `profile.backgroundType` says which, so pass it on to export_bundle.",
+    description: "Build the SYMMETRY-ALLOWED parameter set, bindings, and profile for a structure + pattern. Only symmetry-allowed parameters are created, so an agent cannot free a forbidden one. Feed `parameters`/`bindings`/`profile` to refine_powder. The background is Chebyshev with 4 terms, except on POWGEN time-of-flight data (an instrument file that names POWGEN or PG3, or a data file named PG3_… with an instrument file naming no instrument): log interpolation with 3 points; `profile.backgroundType` says which, so pass it on to export_bundle. With an instrument that gives S/L and H/L the axial asymmetry is on, at the file's values, as on the app's page (`asymmetry: false` switches it off).",
     inputSchema: {
       structure: anyObj.describe("StructureModel from parse_structure"),
       pattern: anyObj.describe("PowderPattern from parse_powder_data"),
@@ -107,6 +109,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
       backgroundTerms: z.number().int().min(1).max(24).optional().describe("Number of background coefficients (default 4; 3 on POWGEN's log interpolation)"),
       backgroundType: z.enum(["chebyshev", "cosine", "powerSeries", "linInterpolate", "logInterpolate"]).optional().describe("Background basis (default chebyshev; logInterpolate on POWGEN TOF data)"),
       mustrain: z.enum(["isotropic", "uniaxial", "generalized"]).optional(),
+      asymmetry: z.boolean().optional().describe(ASYMMETRY),
     },
     handler: tools.build_refinement,
   },
@@ -124,13 +127,14 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
       profile: anyObj.optional(),
       result: anyObj.optional().describe("A converged RefinementResult for these parameters: its residual is read too"),
       fitRange: z.object({ min: z.number(), max: z.number() }).optional().describe("The current window on the pattern's own axis"),
+      asymmetry: z.boolean().optional().describe(`${ASYMMETRY} Read only when \`parameters\` are left out.`),
     },
     handler: tools.check_fit_range,
   },
   {
     name: "check_cell_symmetry",
     title: "Check cell & space group (Le Bail sanity check)",
-    description: "A sanity check at the START of a refinement, not a gate: does the cell index every peak, and does the data respect the space group's systematic absences? A Le Bail fit refines the cell from peak positions alone (free intensities), with back-to-back-exponential peaks that widen with d on time-of-flight data; then it reads the leftover (≥ `significance` σ counts). On 2θ data it also refines a zero shift and the axial-divergence asymmetry, and draws a lab tube's Kα₂. `reading` says what the check found in the app's words (first a wrong wavelength or difC, from the pattern's own peaks: one factor on every d, which the Le Bail fit cannot follow). `unindexedPeaks` mean a wrong cell or lattice, or a missing phase — settle these first; pass known impurities as `extraPhases`. `shoulders` are small bumps (≤ 3 %) within a few widths of a strong line: a profile tail the simple Le Bail shape misses, not a phase, and not counted against the cell. `absences.violated` is a FLAG, not a verdict: before the structure is refined, profile misfit or an impurity line reads the same way. Do not change the space group on it — note it, refine the structure to the best, and question the group last with review_symmetry on the refined residual. `absences.untestable` lists forbidden reflections too close to an allowed one to judge. Only d ≥ `dMin` (0.7 Å) is read. It cannot catch a too-LARGE cell (a supercell indexes anything) or a group with too FEW absences — read `limits`. `passed` and `cell` (the Le Bail cell) are the result.",
+    description: "A sanity check at the START of a refinement, not a gate: does the cell index every peak, and does the data respect the space group's systematic absences? A Le Bail fit refines the cell from peak positions alone (free intensities), with back-to-back-exponential peaks that widen with d on time-of-flight data; then it reads the leftover (≥ `significance` σ counts). On 2θ data it also refines a zero shift and the axial-divergence asymmetry, and draws a lab tube's Kα₂. `reading` says what the check found in the app's words (first a wrong wavelength or difC, from the pattern's own peaks: one factor on every d, which the Le Bail fit cannot follow). `unindexedPeaks` mean a wrong cell or lattice, or a missing phase — settle these first; pass known impurities as `extraPhases`. `shoulders` are small bumps (≤ 3 %) within a few widths of a strong line: a profile tail the simple Le Bail shape misses, not a phase, and not counted against the cell. `absences.violated` is a FLAG, not a verdict: before the structure is refined, profile misfit or an impurity line reads the same way. Do not change the space group on it — note it, refine the structure to the best, and question the group last with review_symmetry on the refined residual. `absences.untestable` lists forbidden reflections too close to an allowed one to judge. Only d ≥ `dMin` (0.7 Å) is read. It cannot catch a too-LARGE cell (a supercell indexes anything) or a group with too FEW absences — read `limits`. `passed` and `cell` (the Le Bail cell) are the result. `leBail.stages` lists how each Le Bail stage ended (status, iterations); the one whose values are returned has `kept: true`. `leBail.unfinished`, present only when that kept stage did not converge, says so (e.g. \"stalled (cell)\"): the cell and Rwp are then those of an unconverged fit.",
     inputSchema: {
       structure: anyObj.describe("StructureModel: its cell and space group are what is checked"),
       pattern: anyObj.describe("PowderPattern from parse_powder_data"),
@@ -152,7 +156,6 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
       bindings: anyArr, profile: anyObj,
       instrument: anyObj.optional(),
       extraPhases: anyArr.optional().describe("Additional crystallographic phases (multi-phase)"),
-      staged: z.boolean().optional(),
       fitRange: z.object({ min: z.number(), max: z.number() }).optional(),
       maxIterations: z.number().int().min(1).max(200).optional(),
     },
@@ -210,7 +213,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "simulate_pattern",
     title: "Simulate pattern (structure only)",
-    description: "Simulate the powder pattern of a structure on an instrument before any data exists — planning, phase identification by eye, generating a reference. Grid defaults: CW 5–120° 2θ; TOF the d = 0.6–6 Å band of the calibration. A TOF instrument file that gives the profile (a GSAS-II .instprm, a FullProf NPROF 9 .irf) is drawn as the page draws it: every term by its own program's function, Lorentzian part included, with the sample's rows at their starting values (a GSAS-II file: Lorentzian microstrain 1000, size 1 µm; a FullProf file: none, and that path is not yet checked against a FullProf run). Pass a magnetic model to include (and separate out) the magnetic contribution.",
+    description: "Simulate the powder pattern of a structure on an instrument before any data exists — planning, phase identification by eye, generating a reference. Grid defaults: CW 5–120° 2θ; TOF the d = 0.6–6 Å band of the calibration. A TOF instrument file that gives the profile (a GSAS-II .instprm, a FullProf NPROF 9 .irf) is drawn as the page draws it: every term by its own program's function, Lorentzian part included, with the sample's rows at their starting values (a GSAS-II file: Lorentzian microstrain 1000, size 1 µm; a FullProf file: none, and that path is not yet checked against a FullProf run). Pass a magnetic model to include (and separate out) the magnetic contribution. With an instrument that gives S/L and H/L the peaks are drawn with the axial asymmetry, at the file's values (`asymmetry: false` draws them symmetric).",
     inputSchema: {
       structure: anyObj,
       instrument: anyObj.optional().describe("CW or TOF calibration; defaults to CW λ=1.54 Å"),
@@ -218,6 +221,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
       points: z.number().int().min(100).max(20000).optional(),
       scale: z.number().positive().optional(),
       magnetic: anyObj.nullable().optional(),
+      asymmetry: z.boolean().optional().describe(ASYMMETRY),
     },
     handler: tools.simulate_pattern,
   },
@@ -372,7 +376,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "parse_single_crystal_data",
     title: "Parse single-crystal reflections",
-    description: "Parse single-crystal integrated intensities — a FullProf .int, a SHELX HKLF 4 .hkl, a .fcf CIF reflection loop, an SNS TOPAZ time-of-flight .hkl (each reflection with its own wavelength, 2θ, path length and run, detected from its columns), or a plain h k l I σ list — into a SingleCrystalDataset. The intensities are taken as corrected F² (Lorentz, polarization and absorption applied in data reduction), as every single-crystal program takes them. ALWAYS pass `name`: .int and .fcf are detected from the text, but HKLF 4 is fixed-column and looks exactly like a free-format list, so only the .hkl filename selects the column-exact reader (whitespace-splitting an HKLF 4 row reads σ as the intensity once F² ≥ 10000.00 fills its field). `format` reports which reader ran. Parse the nuclear and magnetic files, then merge_magnetic_supercell into one dataset for the magnetic refinement. A 0 0 0 row (the forward beam, not a Bragg reflection) is skipped by default — pass skipForwardBeam:false for a fundamental-indexed MAGNETIC file, where 0 0 0 is the satellite at k itself.",
+    description: "Parse single-crystal integrated intensities — a FullProf .int, a SHELX HKLF 4 .hkl, a .fcf CIF reflection loop, an SNS TOPAZ time-of-flight .hkl (each reflection with its own wavelength, 2θ, path length and run, detected from its columns), or a plain h k l I σ list — into a SingleCrystalDataset. The intensities are taken as corrected F² (Lorentz, polarization and absorption applied in data reduction), as every single-crystal program takes them; a FullProf .int that lists F (Itypdata = 1) is squared on reading, σ(F²) = 2|F|σ(F) but at least 2σ(F)² (MATERIA's own rule for a weak F), and `note` says so. Refused by name: a .int of powder intensities (Ipow = 2), one with overlapped twin reflections or several twin domains, and a third line or k list it cannot read. A satellite of a .int file's k list comes back at its real indices H + k, as (1, 0, 1.5) for H = (1, 0, 1) and k = (0, 0, ½), and the dataset keeps the file's list (kVectors), so that a write gives it back. ALWAYS pass `name`: .int and .fcf are detected from the text, but HKLF 4 is fixed-column and looks exactly like a free-format list, so only the .hkl filename selects the column-exact reader (whitespace-splitting an HKLF 4 row reads σ as the intensity once F² ≥ 10000.00 fills its field). `format` reports which reader ran. Parse the nuclear and magnetic files, then merge_magnetic_supercell into one dataset for the magnetic refinement. A 0 0 0 row (the forward beam, not a Bragg reflection) is skipped by default — pass skipForwardBeam:false for a fundamental-indexed MAGNETIC file, where 0 0 0 is the satellite at k itself.",
     inputSchema: {
       text: z.string().describe("FullProf .int, SHELX .hkl, .fcf, or plain h k l I σ file text"),
       name: z.string().optional().describe("The FILE NAME — required for a SHELX .hkl, which is only recognized by extension"),
@@ -385,12 +389,12 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "write_single_crystal_data",
     title: "Write single-crystal .int",
-    description: "Serialize a SingleCrystalDataset to a FullProf .int file (h k l F² σ cod through the declared Fortran format). Pass kVectors + per-reflection kIndex for the propagation-vector variant (satellite = H + k_nv; pending external FullProf validation). Round-trips with parse_single_crystal_data.",
+    description: "Serialize a SingleCrystalDataset to a FullProf .int file (h k l F² σ cod through the declared Fortran format). A satellite given by its real indices, such as 1 0 0.5, is written as fundamental + propagation vector: about the dataset's own k list when it has one (kVectors, kept from the .int it was read from), in that order; about its one k when it is a magnetic file's fundamentals (propagation); else about vectors with each component in (−½, ½]. Or pass kVectors + per-reflection kIndex (satellite = H + k_nv; pending external FullProf validation). Indices are never rounded. Without `format` the columns are sized so that F² and σ read back as given to four significant figures of σ (of F² itself, for a row without σ); a `format` too coarse for that is refused. Round-trips with parse_single_crystal_data.",
     inputSchema: {
       dataset: anyObj,
       wavelength: z.number().min(0).optional(),
       title: z.string().optional(),
-      format: z.string().optional().describe("Fortran format, e.g. (3i4,2f8.2,i4)"),
+      format: z.string().optional().describe("Fortran format, e.g. (3i4,2f8.2,i4); omit it to have one that holds the data"),
       kVectors: anyArr.optional().describe("Propagation vectors as [[k1,k2,k3],…]"),
     },
     handler: tools.write_single_crystal_data,
@@ -398,7 +402,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "expand_structure_supercell",
     title: "Expand structure to magnetic supercell",
-    description: "Expand a nuclear structure into the magnetic supercell of a commensurate k — an exact geometric regrouping (full orbits explicit, replicated per cell, P1; positions/occupancies/ADPs verbatim). Pair with merge_magnetic_supercell: the merged reflections refine against this structure with the nuclear scaffold frozen. The refined scale becomes k_base/N² (N = cells per supercell), identically for nuclear and magnetic intensities.",
+    description: "Expand a nuclear structure into the magnetic supercell of a commensurate k — an exact geometric regrouping (full orbits explicit, replicated per cell, P1; positions and occupancies copied, an anisotropic ADP turned by each image's operation). Pair with merge_magnetic_supercell: the merged reflections refine against this structure with the nuclear scaffold frozen. The refined scale becomes k_base/N² (N = cells per supercell), identically for nuclear and magnetic intensities.",
     inputSchema: {
       structure: anyObj,
       k: z.array(z.number()).length(3).describe("Propagation vector, e.g. [0.25, 0, 0.25]"),
@@ -420,7 +424,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "merge_magnetic_supercell",
     title: "Merge nuclear + magnetic to supercell",
-    description: "Merge a nuclear + magnetic single-crystal reflection pair (both indexed in the nuclear cell, the FullProf single-k convention where the magnetic file's h k l is the fundamental of a satellite at hkl+k) into one dataset in the magnetic supercell, where k becomes an integer reciprocal-lattice vector. Feed the result to a magnetic structure refinement. k must be commensurate and axis-diagonal.",
+    description: "Merge a nuclear + magnetic single-crystal reflection pair (both indexed in the nuclear cell: the magnetic reflections either at their real indices H + k, as parse_single_crystal_data gives a .int file's satellites, or as the fundamentals H, the FullProf single-k convention; a satellite at −k is taken as its Friedel opposite at +k. Satellites of another k are refused) into one dataset in the magnetic supercell, where k becomes an integer reciprocal-lattice vector. Feed the result to a magnetic structure refinement. k must be commensurate and axis-diagonal.",
     inputSchema: {
       nuclearDataset: anyObj,
       magneticDataset: anyObj,
@@ -431,7 +435,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "parse_pdf_data",
     title: "Parse reduced PDF G(r)",
-    description: "Parse a reduced pair-distribution-function file (.gr/.sq/.fq — diffpy PDFgetX3, PDFgetN or Mantid dialect) or a PDFgui fit export (.fgr) into a PdfPattern with its total-scattering metadata (Qmax, Qdamp, composition). For .fgr, `signal` picks the curve: 'observed' (default, Gcalc+Gdiff) or 'difference' (the fit residual — the mPDF signal for a neutron nuclear fit). When the file names no radiation the summary says `radiationAssumed: true` (read as X-ray): ask, and parse again with `scatteringType` if it is neutron data. The real-space entry point: feed `pattern` to build_pdf_model / refine_pdf.",
+    description: "Parse a reduced pair-distribution-function file (.gr/.sq/.fq — diffpy PDFgetX3, PDFgetN or Mantid dialect) or a PDFgui fit export (.fgr) into a PdfPattern with its total-scattering metadata (Qmax, Qdamp, composition). For .fgr, `signal` picks the curve: 'observed' (default, Gcalc+Gdiff) or 'difference' (the fit residual — the mPDF signal for a neutron nuclear fit). When the file names no radiation the summary says `radiationAssumed: true` (read as X-ray): ask, and parse again with `scatteringType` if it is neutron data. The real-space entry point: feed `pattern` to build_pdf_model / refine_pdf. `summary.rowsLeftOut` counts the rows that gave no point (a field empty, missing or not a number) and lists the first line numbers: tell the user. A file that can be read two ways, such as one whose commas may be decimal commas or separators, is an error that names the line.",
     inputSchema: {
       text: z.string().describe("Reduced PDF file text"),
       filename: z.string().optional(),
@@ -489,6 +493,43 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
     },
     selectsFree: true,
     handler: tools.refine_pdf_boxcar,
+  },
+  {
+    name: "estimate_correlation_length",
+    title: "Correlation length from the misfit (PDF)",
+    description: "How far a local distortion reaches, from the residual of an AVERAGE-model fit to G(r) (refine_pdf's `residual`, the whole window fitted in the average group). No refinement: |G_obs − G_calc| is integrated in a fixed-width box slid across r, and a decay is fitted to the box integrals against the box center r_b (unweighted least squares, every amplitude ≥ 0). With Q_damp (`qdamp`, else the pattern's header value) the instrument's envelope E(r) = exp(−(Q_damp·r)²/2) is inside the model, y = ⟨E(r)·(a·exp(−r/ξ) + c)⟩_box + bk: the data and the model both carry E and the noise does not, so a·exp(−r/ξ) is the local departure, c the average model's own misfit and bk the noise floor, and ξ is the decay past the instrument's. Without Q_damp it is y = a·exp(−r_b/ξ) + bk, which reads the instrument's damping as part of ξ. Where the local structure departs from the average one the misfit is large at low r and falls beyond the distance over which the departure is correlated: ξ is that length, the misfit's 1/e decay length — not a refined region size, and not comparable with a threshold read off a refined parameter or with fit_two_phase_correlation_length's ξ. `integral` is ∫|ΔG| dr in Å⁻¹. Returns the boxes (with `pattern`, each box's `esd` from the data's σ(G), enlarged for points correlated over π/Qmax; `errorBars` says which), `fit` (ξ, a, bk, and with the envelope c as `damped`, with esds from the residual variance, as scipy's curve_fit gives them; the fit is unweighted), or `issue` when no ξ can be read (a misfit that does not fall with r faster than the envelope), `fitted` (the model per box), `envelope` (Q_damp, `alone`: the ξ the envelope by itself reads as on these boxes, and a caption), `plain` (ξ without the envelope, to compare), `signal` (the same decay, with the same envelope, on each box's ∫|G_obs| dr, the box's `signal`: past the envelope the data's own amplitude still falls with the peak broadening), and `warnings` on how far to trust ξ: a misfit ξ not clearly shorter than the signal's (it may be the fading signal rather than a local structure), a misfit that has not levelled off inside the range (ξ over a third of the box centers' span), ξ shorter than two steps, and overlapping boxes, whose shared points make the esd an understatement. The range must lie where the model was calculated (refine_pdf's fit window, the default).",
+    inputSchema: {
+      residual: z.object({ r: z.array(z.number()), gObs: z.array(z.number()), gCalc: z.array(z.number()) }).describe("From refine_pdf: its residual, of the average model fitted over the whole window"),
+      pattern: anyObj.optional().describe("The PdfPattern from parse_pdf_data: each box then gets an esd from the data's sigma(G) and Qmax (no esds without sigma); the fit stays unweighted"),
+      range: z.object({ min: z.number(), max: z.number() }).optional().describe("r span to box (A); default: where the residual has a calculated G(r) — the window refine_pdf fitted"),
+      width: z.number().positive().optional().describe("Box width (A), default 5"),
+      step: z.number().positive().optional().describe("Advance between boxes (A), default 2.5 (half the width)"),
+      qdamp: z.number().nonnegative().optional().describe("Q_damp (1/A) of the fit, a standard's calibration held in it: its envelope goes inside the model. Default: the pattern's header value; 0 or none fits without the envelope"),
+    },
+    handler: tools.estimate_correlation_length,
+  },
+  {
+    name: "fit_two_phase_correlation_length",
+    title: "Correlation length from a two-phase fit (PDF)",
+    description: "How far a local distortion reaches, by a two-phase crossover fit of G(r): G(r) ≈ c·[G_avg + a·γ(r)·(G_loc − G_avg)]. G_avg is the AVERAGE model at `parameters` (refine_pdf's, fitted over the whole window); G_loc the same model with one boxcar box's structural values (`local.values`, e.g. refine_pdf_boxcar's `evolution` at its lowest-r box, and `local.window` that box), its scale, Qdamp, Qbroad and correlated-motion rows the average's — so both carry the same instrument damping and broadening, and the fading of G(r) is in the model, not in ξ. γ(r), the chance that two atoms r apart share a locally ordered region, is exp(−r/ξ) (`exp`) or the overlap of spherical regions of diameter d (`sphere`): ξ is γ's 1/e length and d the regions' diameter (a sphere of d = 8ξ/3 has the same ∫γ dr), neither a threshold read off a refined parameter, and the crossover model is MATERIA's own construction; the closest published precedent we found fits a spherical-domain form factor to refined bond lengths (Qiu et al., PRL 94, 177203 (2005)). ξ assumes a crossover form; it is not a domain or twin size. No refinement of the structure: for each length the model is linear in (c, c·a), and the length is found by a one-dimensional search. Returns each form's `length`, its `interval` (Δχ² ≤ 1, the points counted as (range)·Qmax/π independent ones; `hi` null = no upper end in the range) and `interval95`, `amplitude` a and `scale` c; `gate` (the share of the average model's misfit G_loc − G_avg explains inside the local box: low means ξ describes only that part); `support` (Δχ² of dropping the local term, and of a local structure that never fades); `boxes` (the residual projected on G_loc − G_avg box by box, ≈ a·γ(r_b)); `issue` when no crossover can be read; `forms` (Δχ² between the two forms fitted, sphere − exp, counted as `support` is on the better fit's residual variance: `twoStep` for the fits above, `joint` for the joint fits, null where both forms were not fitted; positive = exp(−r/ξ) fits better, negative = the spherical regions; `note` says it in a line under the caution); and `warnings`. The interval treats the residual, misfit included, as noise; it does not carry the models' bias. On G(r) of known ξ it held the truth as often as it should when both models were right, but an average model refined without the local term pulled ξ well outside it; the choice of local box and form moves ξ too. Joint fit (`joint: true`): `joint.exp` and `joint.sphere` refine the average model's free rows together with the length and a (G = G_avg(p) + a·γ(r)·(G_loc − G_avg(p))), from the two-step crossover and from twice its length (the lower Rw kept; a warning when the two ends disagree), since the two-step reading leaves the average fit as it was, which on G(r) of known ξ read ξ short. It takes about 1–2 min per form on a 60 Å window (two starts each). It applies no restraints: this tool takes none, so the average fit's (refine_pdf's `restraints`) are not carried into the joint fit, and a row they held in place refines without them. Each gives `length` with `esd` (the curvature's, times √(N/N_ind)) and `interval` (±esd) / `interval95` (±1.96 esd), `determined` (false when the data do not hold the length or a: `esd`, the intervals' ends and the amplitude's esd then arrive as null), `amplitude` a (≥ 0) with its scaled esd, `scale`, `rw`, `status`, the average's free rows at the joint fit (`average`, by id), the local rows that refined with them, at the joint fit (`local`, by id: by default the local structure's rows that are not fixed, see `localRows`; absent when none refined), and `warnings`. `joint.exp` and `joint.sphere` are null when the two-step fit gives no crossover to start from (`issue` says why). `localRows` and `rho0` apply to the joint fit only.",
+    inputSchema: {
+      structure: anyObj, pattern: anyObj,
+      parameters: anyArr.describe("RefinementParameter[] of the average fit (refine_pdf's `parameters`)"),
+      bindings: anyArr,
+      local: z.object({
+        values: z.record(z.string(), z.number()).optional().describe("Parameter id → value: one boxcar box's refined values (its structural rows are used; scale, Qdamp, Qbroad, δ1, δ2, sratio, rcut and spdiameter stay the average's). Required without `localStructure`; with it, optional values for its rows"),
+        free: z.array(z.string()).optional().describe("Without `localStructure`, for the joint fit with the local rows free (`localRows: \"free\"`, the default): the ids of the rows that box refined (the rows free in the `parameters` given to refine_pdf_boxcar). Only these are freed, never the scale, instrument or correlated-motion rows. `values` cannot say which they are (the boxcar's `evolution` holds every row), so without `free` no local row is freed"),
+        window: z.object({ min: z.number(), max: z.number() }).describe("The box those values were refined over (A): the gate is read there"),
+      }),
+      localStructure: z.object({ structure: anyObj, parameters: anyArr, bindings: anyArr }).optional().describe("A separate local structure (e.g. a subgroup CIF's, build_pdf_model's rows refined by refine_pdf over `local.window`): G_loc is computed from it, its scale, Qdamp, Qbroad and correlated-motion rows the average's. Absent: G_loc is the average's rows with `local.values`"),
+      joint: z.boolean().optional().describe("Also refine the average model's free rows together with the length and a (from this call's two-step fit, each form from two starts): `joint`. Takes about 1–2 min per form on a 60 Å window; default false"),
+      localRows: z.enum(["hold", "free"]).optional().describe("In the joint fit, refine the local structure's structural rows too (\"free\", the default): with `localStructure`, its rows that are not `fixed`; without it, the rows `local.free` names. \"hold\" keeps them all at their values"),
+      rho0: z.enum(["local", "average"]).optional().describe("G_loc's baseline density in the joint fit: the local structure's own (default) or the average's"),
+      range: z.object({ min: z.number(), max: z.number() }).optional().describe("r span to fit (A); default the whole pattern"),
+      width: z.number().positive().optional().describe("Projection box width (A), default 5"),
+      step: z.number().positive().optional().describe("Projection box step (A), default 2.5"),
+    },
+    handler: tools.fit_two_phase_correlation_length,
   },
   {
     name: "build_mpdf_model",
@@ -612,7 +653,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "export_bundle",
     title: "Export cross-check bundle (FullProf / GSAS-II)",
-    description: "Write a refinement as the files another program needs to re-run it — the external cross-check. `target: \"fullprof\"` gives a .pcr (every phase) + XYDATA/.int data + README; `\"gsas2\"` gives one CIF per phase + .instprm + data + a GSASIIscriptable build_gpx.py (sets fit limits + background) + README. Everything goes out at its REFINED values, applied from `parameters`: structures, zero, peak shape, TOF calibration, preferred orientation, the background curve (pass `backgroundType` if not Chebyshev) and `fitRange`. Pass `result` for the esds and agreement factors in the CIF, and `extraPhases` to include the other phases of a multi-phase fit. Pass the original instrument file as `rawInstrument`: a single-bank GSAS-II .instprm is then patched with the refined profile (all other lines kept) and shipped with the untouched original. Scale factors do not transfer between programs — refine them first. Returns `files` (name + text).",
+    description: "Write a refinement as the files another program needs to re-run it — the external cross-check. `target: \"fullprof\"` gives a .pcr (every phase) + XYDATA/.int data + README; `\"gsas2\"` gives one CIF per phase + .instprm + data + a GSASIIscriptable build_gpx.py (sets fit limits + background) + README. Everything goes out at its REFINED values, applied from `parameters`: structures, zero, peak shape, TOF calibration, preferred orientation, the background curve (pass `backgroundType` if not Chebyshev) and `fitRange`. Pass `result` for the esds and agreement factors in the CIF, and `extraPhases` to include the other phases of a multi-phase fit. Pass the original instrument file as `rawInstrument`: a single-bank GSAS-II .instprm is then patched with the refined profile (all other lines kept) and shipped with the untouched original. With a classic GSAS .prm as `rawInstrument`, a time-of-flight `instrument` must be what parse_instrument gives from that file now: values the file does not give (read from a record that is refused today) stop the export with the reason. A number that is not finite (in the instrument, the refined values or the data) stops it too, naming the value. Scale factors do not transfer between programs — refine them first. Returns `files` (name + text).",
     inputSchema: {
       target: z.enum(["fullprof", "gsas2"]),
       structure: anyObj.describe("StructureModel as parsed — the refined values come from `parameters`"),

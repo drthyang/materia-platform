@@ -3,7 +3,7 @@ import { bundledSession } from "@/app/powderSession";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
 import { changed, curvesGoodnessOfFit, powderPageCurves, snapshotHolds, snapshotOf, withFit, withFixed, withParameter, type PowderPage } from "@/app/powderPage";
 import { powderValidation } from "@/core/diagnostics/powderValidation";
-import { excludedPointMask } from "@/core/refinement/factors";
+import { excludedPointMask } from "@/core/refinement/pointSelection";
 import type { RefinementResult } from "@/core/refinement/types";
 
 /**
@@ -44,7 +44,7 @@ describe("the card's GoF with no refinement of its own", () => {
     const curves = powderPageCurves(session).curves;
     const gof = curvesGoodnessOfFit(session, curves, demo.fitRange);
     const sigma = session.pattern.points.map((p) => p.sigma ?? (p.yObs > 0 ? Math.sqrt(p.yObs) : 1));
-    const excluded = excludedPointMask(curves.yObs);
+    const excluded = excludedPointMask(curves.yObs, session.pattern.points);
     const include = curves.x.map((x, i) => !excluded[i] && curves.yCalc[i]! > 0 && x >= demo.fitRange.min && x <= demo.fitRange.max);
     const nParams = session.powderParams.filter((p) => !p.fixed && !p.expression).length;
     const view = powderValidation({ x: curves.x, yObs: curves.yObs, yCalc: curves.yCalc, sigma, include, nParams });
@@ -63,14 +63,14 @@ describe("the bundled Mn₃Ga + MnO fit the demo opens on", () => {
     expect(session.powderParams.filter((p) => !p.fixed).map((p) => p.id)).toEqual(["p0_scale", "bkg0", "bkg1", "bkg2", "p0_cell_a", "p0_cell_c", "p1_scale", "p1_cell_a"]);
     const curves = powderPageCurves(session).curves;
     const sigma = session.pattern.points.map((p) => p.sigma ?? (p.yObs > 0 ? Math.sqrt(p.yObs) : 1));
-    const excluded = excludedPointMask(curves.yObs);
+    const excluded = excludedPointMask(curves.yObs, session.pattern.points);
     const include = curves.x.map((x, i) => !excluded[i] && curves.yCalc[i]! > 0 && x >= demo.fitRange.min && x <= demo.fitRange.max);
     const view = powderValidation({ x: curves.x, yObs: curves.yObs, yCalc: curves.yCalc, sigma, include, nParams: 8 });
-    // The snapshot's last refinement (re-made under THY-90, mn3gaPowgen.ts) was Rwp 3.87773 %, Rp 6.18574 % over the same
-    // 3125 points, with the CIF's sites as printed; on their exact special positions (snapped on load) the same values give
-    // Rwp 3.87809 %, Rp 6.18580 %. (The 0.5.0 project's, with no reflection below 0.5 Å: Rwp 4.24345 %, Rp 6.26410 %.)
+    // The snapshot's last refinement (re-made 2026-11-30 on the bin-centre reading, mn3gaPowgen.ts) was Rwp 3.87664 %
+    // over the same 3125 points, Rp 6.18277 %. (Under THY-90, on the file read as written, on the sites' exact special
+    // positions: Rwp 3.87809 %, Rp 6.18580 %. The 0.5.0 project's, with no reflection below 0.5 Å: Rwp 4.24345 %, Rp 6.26410 %.)
     expect(view.agreement.n).toBe(3125);
-    expect(view.agreement.rwp).toBeCloseTo(0.038780876301104654, 9);
-    expect(view.agreement.rp).toBeCloseTo(0.06185799450958083, 9);
+    expect(view.agreement.rwp).toBeCloseTo(0.03876642172044887, 9);
+    expect(view.agreement.rp).toBeCloseTo(0.06182773596497545, 9);
   });
 });

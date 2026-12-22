@@ -14,7 +14,7 @@ import type { PowderPattern } from "@/core/diffraction/types";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { magneticLines } from "@/core/magnetic/magneticLines";
 import { magneticIonCandidates } from "@/core/magnetic/magneticIons";
-import { excludedPointMask } from "@/core/refinement/factors";
+import { excludedPointMask, selectPoints, type GivenSigma } from "@/core/refinement/pointSelection";
 import { relativeLineWidth } from "@/core/diagnostics/assessment";
 
 /** The residual as assess_refinement and residualPeaks take it. */
@@ -22,10 +22,11 @@ export interface PowderResidual {
   d: number[];
   yObs: number[];
   yCalc: number[];
+  /** For the significance of a residual (`significanceSigma`); an agreement factor takes `pointSigma`. */
   sigma: number[];
   /**
    * Where σ came from: the file's own for every point, or counting statistics
-   * (√y, at least 1) for points the file gave none. √y is right for raw counts
+   * (√y, 1 at y ≤ 0) for points the file gave none. √y is right for raw counts
    * and means nothing for normalized data, so a tool that tests significance
    * says which it had.
    */
@@ -76,34 +77,45 @@ function positiveExtent(values: readonly number[]): [number, number] | null {
   return lo <= hi ? [lo, hi] : null;
 }
 
-/** Each point's σ: the file's where it gives one, counting statistics (√max(y, 1)) where it does not. */
-export function pointSigma(yObs: readonly number[], points: readonly { readonly sigma?: number }[] | null): number[] {
-  const given = points && points.length === yObs.length ? points : null;
-  return yObs.map((y, i) => {
+const aligned = (yObs: readonly number[], points: readonly GivenSigma[] | null): readonly GivenSigma[] | null => (points && points.length === yObs.length ? points : null);
+
+/** Each point's σ, the fit's (pointSelection.ts): what every agreement factor and χ² is weighted with. */
+export function pointSigma(yObs: readonly number[], points: readonly GivenSigma[] | null): number[] {
+  return [...selectPoints(yObs, aligned(yObs, points)).sigma];
+}
+
+/**
+ * Each point's σ for asking whether a residual stands above the noise, never
+ * for an agreement factor: the fit's, except where the file gives an error
+ * that is not positive. The fit weighs such a point 1; read as σ = 1 a strong
+ * one would be significant by that alone, so it has √max(y, 1) here.
+ */
+export function significanceSigma(yObs: readonly number[], points: readonly GivenSigma[] | null): number[] {
+  const given = aligned(yObs, points);
+  return pointSigma(yObs, points).map((fit, i) => {
     const s = given?.[i]?.sigma;
-    return s !== undefined && s > 0 ? s : Math.sqrt(Math.max(y, 1));
+    return s !== undefined && s <= 0 ? Math.sqrt(Math.max(yObs[i]!, 1)) : fit;
   });
 }
 
-/** The points a refinement fits: inside the window and off the excluded plateau. */
-export function fittedPoints(x: readonly number[], yObs: readonly number[], window: { readonly min: number; readonly max: number } | null | undefined): boolean[] {
-  const plateau = excludedPointMask(yObs);
-  return x.map((v, i) => !plateau[i] && !(window && (v < window.min || v > window.max)));
+/** The points a refinement fits: inside the window and not left out (pointSelection.ts). `points` give each one's error. */
+export function fittedPoints(x: readonly number[], yObs: readonly number[], points: readonly GivenSigma[] | null, window: { readonly min: number; readonly max: number } | null | undefined): boolean[] {
+  const excluded = excludedPointMask(yObs, aligned(yObs, points));
+  return x.map((v, i) => !excluded[i] && !(window && (v < window.min || v > window.max)));
 }
 
-/** The residual of the points a refinement fits (inside the window, not on the excluded plateau), and how many there are. */
+/** The residual of the points a refinement fits (inside the window, not left out), and how many there are. */
 export function powderResidual(input: PowderResidualInput): { residual: PowderResidual; observationCount: number } {
   const { curves, pattern } = input;
-  const keep = fittedPoints(curves.x, curves.yObs, input.fitRange);
+  const keep = fittedPoints(curves.x, curves.yObs, pattern.points, input.fitRange);
   const pick = <T>(a: readonly T[]): T[] => a.filter((_, i) => keep[i]);
-  // Each point's own σ; counting statistics where the file gives none.
+  // Each point's own σ; counting statistics where the file gives none. A fitted
+  // zero given an error of 0 is one of a raw-count file (pointSelection.ts, rule 2): that file's errors stand.
   const points = pattern.points.length === curves.x.length ? pattern.points : null;
-  let fromFile = points !== null;
-  const sigma = curves.yObs.map((y, i) => {
-    const given = points?.[i]?.sigma;
-    if (given !== undefined && given > 0) return given;
-    if (keep[i]) fromFile = false;
-    return Math.sqrt(Math.max(y, 1));
+  const sigma = significanceSigma(curves.yObs, points);
+  const fromFile = points !== null && curves.yObs.every((y, i) => {
+    const given = points[i]!.sigma;
+    return !keep[i] || (given !== undefined && (given > 0 || y === 0));
   });
   const d = pick(input.d);
   const yCalc = pick(curves.yCalc);
@@ -112,7 +124,7 @@ export function powderResidual(input: PowderResidualInput): { residual: PowderRe
   if (extent) {
     const [dMin, dMax] = [extent[0] * 0.99, extent[1] * 1.01];
     for (const ph of input.phases) {
-      reflections.push(...generateReflections(ph.cell, ph.spaceGroup, dMin, dMax, { absences: true }).map((r) => ({ d: r.d, hkl: `${r.h} ${r.k} ${r.l}`, phaseLabel: ph.name || ph.id })));
+      for (const r of generateReflections(ph.cell, ph.spaceGroup, dMin, dMax, { absences: true })) reflections.push({ d: r.d, hkl: `${r.h} ${r.k} ${r.l}`, phaseLabel: ph.name || ph.id });
     }
     // An applied magnetic model's lines are lines of the model too, where the
     // calculated pattern has its intensity: a residual on one is its misfit,
@@ -123,7 +135,7 @@ export function powderResidual(input: PowderResidualInput): { residual: PowderRe
     if (magnetic) {
       const parent = input.phases.find((ph) => ph.id === magnetic.structureId) ?? input.phases[0];
       if (parent) {
-        reflections.push(...magneticLines(parent, magnetic, dMin, dMax).map((r) => ({ d: r.d, hkl: satelliteLabel([r.h, r.k, r.l], magnetic.propagation[0] ?? [0, 0, 0]), phaseLabel: `${parent.name || parent.id} magnetic` })));
+        for (const r of magneticLines(parent, magnetic, dMin, dMax)) reflections.push({ d: r.d, hkl: satelliteLabel([r.h, r.k, r.l], magnetic.propagation[0] ?? [0, 0, 0]), phaseLabel: `${parent.name || parent.id} magnetic` });
       }
     }
   }

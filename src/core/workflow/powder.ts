@@ -6,26 +6,33 @@
  * time-of-flight data with the back-to-back-exponential profile. `placePeaks`
  * factors out the abscissa placement + instrument profile so the magnetic path
  * (satellites at G±k) reuses the exact same positioning and resolution.
+ *
+ * The last section, `powderMeasurement`, is where a pattern is put together:
+ * the refinement problem, the drawn curves and the points that count all come
+ * from it. `buildPowderProblem` and `powderCurves` are thin callers of it.
  */
 
 import type { StructureModel } from "@/core/crystal/types";
-import type { PowderPattern } from "@/core/diffraction/types";
+import type { PowderPattern, PowderPoint } from "@/core/diffraction/types";
 import { ModelDomainError, type CalculateOptions, type LinearRestraint, type ParameterBinding, type ParameterKind, type RefinementParameter } from "@/core/refinement/types";
 import type { RefinementProblem } from "@/core/refinement/engine";
-import { weightsFromSigma, excludedPointMask, applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
-import { resolveTies, tieReferences } from "@/core/refinement/constraints";
+import { weightsFromSigma, applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
+import { selectPoints } from "@/core/refinement/pointSelection";
+import { resolveTies, tieDependence } from "@/core/refinement/constraints";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
+import { withAtomMove } from "@/core/workflow/atomMove";
 import { generateReflections } from "@/core/diffraction/reflections";
-import { powderPeakIntensities, lorentzPolarization, marchDollaseFamily } from "@/core/diffraction/intensity";
+import { familyMembers, powderPeakIntensities, lorentzPolarization, marchDollaseFamily } from "@/core/diffraction/intensity";
 import { correctionsForPattern } from "@/core/diffraction/corrections";
-import { nuclearStructureFactorPartials } from "@/core/diffraction/structureFactor";
+import { friedelPairsDiffer, nuclearStructureFactorPartials } from "@/core/diffraction/structureFactor";
 import { braggTheta } from "@/core/crystal/unitCell";
 import { dFromTof, secondLine, secondLineTwoTheta } from "@/core/diffraction/instrument";
-import { synthesizePattern, cagliotiFwhm, lorentzianFwhm, tchPseudoVoigt, fcjSubPeaks, tofLorentzSupport, PEAK_WINDOW_FWHM, type ProfilePeak, type ProfileOptions, type PeakShape } from "@/core/diffraction/profile";
+import { synthesizePattern, cagliotiFwhm, lorentzianFwhm, tchPseudoVoigt, fcjSubPeaks, fcjInAccurateDomain, tofBackToBack, tofLorentzSupport, PEAK_WINDOW_FWHM, type ProfilePeak, type ProfileOptions, type PeakShape } from "@/core/diffraction/profile";
 import { evaluateBackground, type BackgroundType } from "@/core/diffraction/background";
 import { quarticStrainInvariants, stephensStrainFwhmDeg, stephensStrainSigmaTof, isotropicStrainSigmaTof, uniaxialStrainFwhmDeg, type QuarticInvariant } from "@/core/diffraction/anisoStrain";
-import { uniaxialSizeFwhmDeg } from "@/core/diffraction/anisoSize";
+import { cos2Psi, uniaxialSizeFwhmDeg } from "@/core/diffraction/anisoSize";
 import { minMax } from "@/core/math/extent";
+import { bandStart } from "@/core/math/bandStart";
 
 /** Inclusive abscissa window that restricts refinement to a sub-range of the
  * pattern. Either bound may be omitted to leave that side unrestricted. */
@@ -112,6 +119,40 @@ function tofDataDRange(
   return { dMin: Math.min(dLo, dHi), dMax: Math.max(dLo, dHi) };
 }
 
+/** A width of a TOF peak: the Gaussian variance, the rise, the decay, the Lorentzian FWHM. */
+export type TofWidthName = "σ²" | "α" | "β" | "γ";
+
+/**
+ * The width that defines no peak at some d: not positive, or (`notFinite`)
+ * out of the range the peak function has a finite value in: not a finite
+ * number, or so large that the function overflows. γ is named only then.
+ */
+export interface TofWidthFault {
+  readonly which: TofWidthName;
+  readonly notFinite?: true;
+}
+
+/** σ², α or β that defines no peak: not positive, or not a finite number. */
+const noWidth = (v: number): boolean => !(v > 0) || !Number.isFinite(v);
+
+/** Whether the unit-area TOF peak of an instrument file's profile has a finite value at its centre with these widths. */
+function tofPeakFinite(alpha: number, beta: number, sig2: number, gamma: number, lorentzForm: "gsas" | "fullprof"): boolean {
+  return Number.isFinite(tofBackToBack(0, { alpha, beta, sigma: Math.sqrt(sig2), ...(gamma > 0 ? { gamma, lorentzForm } : {}) }));
+}
+
+/**
+ * Of widths that are finite numbers and give no finite peak: the one whose
+ * value alone keeps the peak from being finite (the first of σ², α, β, γ that,
+ * set to a plain value, gives a finite peak; σ² when no single one does).
+ */
+function tofRangeCulprit(alpha: number, beta: number, sig2: number, gamma: number, lorentzForm: "gsas" | "fullprof"): TofWidthName {
+  if (tofPeakFinite(alpha, beta, 1, gamma, lorentzForm)) return "σ²";
+  if (tofPeakFinite(1, beta, sig2, gamma, lorentzForm)) return "α";
+  if (tofPeakFinite(alpha, 1, sig2, gamma, lorentzForm)) return "β";
+  if (gamma > 0 && tofPeakFinite(alpha, beta, sig2, 0, lorentzForm)) return "γ";
+  return "σ²";
+}
+
 /** The widths of a TOF peak at one d-spacing, when the instrument file gives the profile. */
 export interface TofWidths {
   readonly alpha: number;
@@ -122,8 +163,18 @@ export interface TofWidths {
   readonly gamma: number;
   /** That sum as the terms give it, negative or not. */
   readonly gammaAsGiven: number;
-  /** Which width is not positive here, so that no peak is defined; null when all are. */
-  readonly invalid: "σ²" | "α" | "β" | null;
+  /**
+   * Which width defines no peak here; null when all do. σ², α or β that is
+   * not positive; any of the four that is out of the peak function's range
+   * (`notFinite`; a negative γ counts as none and is no fault).
+   */
+  readonly invalid: TofWidthName | null;
+  /**
+   * The width `invalid` names is out of range: not a finite number (the
+   * file's terms overflow at this d), or so large that the peak function has
+   * no finite value. No peak is defined, as where a width is not positive.
+   */
+  readonly notFinite?: true;
 }
 
 /**
@@ -137,7 +188,12 @@ export interface TofWidths {
  *   γ = X·d + Y·d² + Z  +  10⁻⁶·difC·d·M  +  10⁻⁴·difC·d²/S
  *
  * Nothing is floored. Where σ², α or β is not positive there is no peak, and
- * `invalid` names the first that fails. A negative γ counts as zero: GSAS-II
+ * `invalid` names the first that fails. Widths the peak function has no
+ * finite value for (σ², α, β or γ not a finite number, where the file's terms
+ * overflow at this d; or finite and too large to evaluate) give no peak
+ * either: `invalid` names the width and `notFinite` says so. Positive, finite
+ * widths are checked by evaluating the peak at its centre, which changes no
+ * number of a peak that is drawn. A negative γ counts as zero: GSAS-II
  * takes γ below 10⁻⁵ µs as 10⁻⁵ µs; FullProf's manual does not say what it
  * does, and zero is taken here until a FullProf run shows otherwise (the
  * Instrument card says where it happens: tofNegativeLorentzian).
@@ -159,8 +215,13 @@ export function tofWidthsAt(applied: AppliedModel, d: number): TofWidths {
   if (file.sampleSize !== undefined && file.sampleSize > 0) gamma += (1e-4 * cal.difC * d2) / file.sampleSize;
   const gammaAsGiven = gamma;
   if (!(gamma > 0)) gamma = 0;
-  const invalid = !(sig2 > 0) ? "σ²" : !(alpha > 0) ? "α" : !(beta > 0) ? "β" : null;
-  return { alpha, beta, sig2, gamma, gammaAsGiven, invalid };
+  let invalid: TofWidthName | null = noWidth(sig2) ? "σ²" : noWidth(alpha) ? "α" : noWidth(beta) ? "β" : !Number.isFinite(gammaAsGiven) ? "γ" : null;
+  let notFinite = invalid !== null && !Number.isFinite(invalid === "σ²" ? sig2 : invalid === "α" ? alpha : invalid === "β" ? beta : gammaAsGiven);
+  if (invalid === null && !tofPeakFinite(alpha, beta, sig2, gamma, file.lorentzForm)) {
+    invalid = tofRangeCulprit(alpha, beta, sig2, gamma, file.lorentzForm);
+    notFinite = true;
+  }
+  return { alpha, beta, sig2, gamma, gammaAsGiven, invalid, ...(notFinite ? { notFinite: true as const } : {}) };
 }
 
 /** The d-range (Å) the pattern's points cover, with the applied calibration on TOF. */
@@ -178,15 +239,18 @@ function tofWidthGrid(pattern: PowderPattern, applied: AppliedModel, n = 512): n
 
 /** A stretch of the data's d-range where an instrument file's profile gives no peak. */
 export interface TofWidthProblem {
-  /** The width that is not positive there. */
-  readonly which: "σ²" | "α" | "β";
+  /** The width that is not positive there, or out of range. */
+  readonly which: TofWidthName;
+  /** It is out of the peak function's range there (TofWidths.notFinite). */
+  readonly notFinite?: true;
   readonly dMin: number;
   readonly dMax: number;
 }
 
 /**
  * Where, over the d-range of the loaded data, an instrument file's profile
- * gives σ² ≤ 0, α ≤ 0 or β ≤ 0 (no peak is defined there, and none is drawn).
+ * gives σ² ≤ 0, α ≤ 0 or β ≤ 0, or a width out of the peak function's range
+ * (no peak is defined there, and none is drawn).
  * Empty when the file's widths are valid everywhere in the data, when the
  * profile is not an instrument file's, and off time of flight.
  */
@@ -194,16 +258,19 @@ export function tofWidthProblems(pattern: PowderPattern, applied: AppliedModel):
   if (pattern.xUnit !== "tof" || !applied.tof || !applied.tofFile) return [];
   const grid = tofWidthGrid(pattern, applied);
   const out: TofWidthProblem[] = [];
-  let open: { which: "σ²" | "α" | "β"; from: number; to: number } | null = null;
+  let open: { which: TofWidthName; notFinite: boolean; from: number; to: number } | null = null;
+  const close = (o: NonNullable<typeof open>): TofWidthProblem => ({ which: o.which, ...(o.notFinite ? { notFinite: true as const } : {}), dMin: o.from, dMax: o.to });
   for (const d of grid) {
-    const which = tofWidthsAt(applied, d).invalid;
-    if (open && which !== open.which) {
-      out.push({ which: open.which, dMin: open.from, dMax: open.to });
+    const w = tofWidthsAt(applied, d);
+    const which = w.invalid;
+    const notFinite = w.notFinite === true;
+    if (open && (which !== open.which || notFinite !== open.notFinite)) {
+      out.push(close(open));
       open = null;
     }
-    if (which) open = { which, from: open ? open.from : d, to: d };
+    if (which) open = { which, notFinite, from: open ? open.from : d, to: d };
   }
-  if (open) out.push({ which: open.which, dMin: open.from, dMax: open.to });
+  if (open) out.push(close(open));
   return out;
 }
 
@@ -222,10 +289,10 @@ export function tofNegativeLorentzian(pattern: PowderPattern, applied: AppliedMo
 }
 
 /** The reflections of the applied model that an instrument file's profile gives no peak for, in the data's range. */
-export function tofReflectionsLeftOut(pattern: PowderPattern, applied: AppliedModel): { h: number; k: number; l: number; d: number; which: "σ²" | "α" | "β" }[] {
+export function tofReflectionsLeftOut(pattern: PowderPattern, applied: AppliedModel): { h: number; k: number; l: number; d: number; which: TofWidthName }[] {
   if (pattern.xUnit !== "tof" || !applied.tof || !applied.tofFile) return [];
   const { dMin, dMax } = dataDRange(pattern, applied);
-  const out: { h: number; k: number; l: number; d: number; which: "σ²" | "α" | "β" }[] = [];
+  const out: { h: number; k: number; l: number; d: number; which: TofWidthName }[] = [];
   for (const r of generateReflections(applied.model.cell, applied.model.spaceGroup, dMin, dMax)) {
     const which = tofWidthsAt(applied, r.d).invalid;
     if (which) out.push({ h: r.h, k: r.k, l: r.l, d: r.d, which });
@@ -270,8 +337,8 @@ export function createTofWidthGuard(
     if (!applied.tof) return;
     for (let i = 0; i < grid.length; i++) {
       if (!validAtStart[i]) continue;
-      const which = tofWidthInvalidAt(applied, grid[i]!);
-      if (which) throw new ModelDomainError(`the TOF profile gives ${which} ≤ 0 at d = ${grid[i]!.toFixed(3)} Å, inside the data's range`);
+      const fault = tofWidthFaultAt(applied, grid[i]!);
+      if (fault) throw new ModelDomainError(`the TOF profile gives ${fault.notFinite ? `no finite peak (${fault.which} out of range)` : `${fault.which} ≤ 0`} at d = ${grid[i]!.toFixed(3)} Å, inside the data's range`);
     }
   };
 }
@@ -354,7 +421,7 @@ function buildTofPeaks(
 
 /** What ends a reflection list at short d. */
 export type ShortDStop =
-  /** TOF: the fit window's short-d edge less one peak support (the data's end when the window is the whole pattern). */
+  /** TOF: the fit window's short-d edge less one peak support (the data's end when the window is the whole pattern); SUPPORT_REACH_LIMIT × the edge's d where the support would reach further (ReflectionRange.capped). */
   | "window"
   /** TOF: below this d the peak terms give a non-positive width, so no peak is defined. */
   | "profile"
@@ -368,8 +435,10 @@ export interface ReflectionRange {
   readonly dMin: number;
   readonly dMax: number;
   readonly stop: ShortDStop;
-  /** With stop "profile": the width that is not positive just below dMin. */
-  readonly which?: "σ²" | "α" | "β";
+  /** With stop "profile": the width that is not positive just below dMin, or out of range there. */
+  readonly which?: TofWidthName;
+  /** With stop "profile": that width is out of the peak function's range just below dMin (TofWidths.notFinite). */
+  readonly notFinite?: true;
   /** The d (Å) of the fit window's short-d edge: the data's own end when the window is the whole pattern. */
   readonly windowD: number;
   /**
@@ -380,6 +449,14 @@ export interface ReflectionRange {
    * tails of all its lines. Absent when the list reaches the window.
    */
   readonly fittedFrom?: number;
+  /**
+   * With stop "window": SUPPORT_REACH_LIMIT ended the list, at that fraction
+   * of windowD (rounded down on the list's grid): the reflection at the limit
+   * itself still reaches the edge with one peak support, so the support
+   * would reach further (TofListStart.end "limit"). Absent when the list
+   * ends where a support just reaches the edge.
+   */
+  readonly capped?: true;
 }
 
 /** TOF at d with the applied calibration and zero. */
@@ -412,6 +489,23 @@ export function dAtPosition(pattern: PowderPattern, applied: AppliedModel, x: nu
 }
 
 /**
+ * The position on the pattern's axis of a d-spacing (Å), with the applied
+ * calibration and zero; NaN where it has none. The inverse of `dAtPosition`.
+ *
+ *   time of flight:       T(d) = difC·d + difA·d² + difB/d + Zero        (µs; `tofAt`)
+ *   constant wavelength:  2θ(d) = 2·asin(λ/2d) + zero                    (degrees)
+ *   a d or Q axis:        d + zero,  2π/d + zero                         (Å, Å⁻¹)
+ *
+ * It is the axis position alone: the sample's position corrections
+ * (displacement, transparency), which `placePeaks` adds to a peak's centre,
+ * are not in it.
+ */
+function positionAtD(pattern: PowderPattern, applied: AppliedModel, d: number): number {
+  if (pattern.xUnit === "tof") return applied.tof ? tofAt(applied, d) : NaN;
+  return dToX(pattern, d) + applied.zeroShift;
+}
+
+/**
  * The two ends, on the pattern's axis, of the support of one reflection at d:
  * PEAK_WINDOW_FWHM widths each side of every peak placePeaks draws for it
  * (sub-peaks and a Kα₂ line included). Null where no peak is defined.
@@ -433,11 +527,20 @@ function supportAt(pattern: PowderPattern, applied: AppliedModel, d: number): { 
  * An instrument file's profile: tofWidthsAt. The page's own refinable profile
  * (no file): the same widths before the 10⁻⁶ floor buildTofPeaks applies, a
  * rise or decay checked only when the model has terms for it, σ² only when it
- * is negative (zero is the limit of a pure exponential pair).
+ * is negative (zero is the limit of a pure exponential pair). A width that is
+ * out of range is no width either (tofWidthFaultAt says which case).
  */
-export function tofWidthInvalidAt(applied: AppliedModel, d: number): "σ²" | "α" | "β" | null {
+export function tofWidthInvalidAt(applied: AppliedModel, d: number): TofWidthName | null {
+  return tofWidthFaultAt(applied, d)?.which ?? null;
+}
+
+/** tofWidthInvalidAt, with whether the width is out of range (rather than not positive). */
+export function tofWidthFaultAt(applied: AppliedModel, d: number): TofWidthFault | null {
   if (!applied.tof) return null;
-  if (applied.tofFile) return tofWidthsAt(applied, d).invalid;
+  if (applied.tofFile) {
+    const w = tofWidthsAt(applied, d);
+    return w.invalid ? { which: w.invalid, ...(w.notFinite ? { notFinite: true as const } : {}) } : null;
+  }
   const tp = applied.tofProfile;
   if (!tp) return null;
   const d2 = d * d;
@@ -448,9 +551,12 @@ export function tofWidthInvalidAt(applied: AppliedModel, d: number): "σ²" | "�
   }
   const alphaGiven = tp.alpha0 !== 0 || tp.alpha1 !== 0;
   const betaGiven = tp.beta0 !== 0 || tp.beta1 !== 0 || tp.betaQ !== 0;
-  if (sig2 < 0) return "σ²";
-  if (alphaGiven && !(tp.alpha0 + tp.alpha1 / d > 0)) return "α";
-  if (betaGiven && !(tp.beta0 + tp.beta1 / (d2 * d2) + tp.betaQ / d2 > 0)) return "β";
+  const fault = (which: TofWidthName, v: number): TofWidthFault => ({ which, ...(Number.isFinite(v) ? {} : { notFinite: true as const }) });
+  if (sig2 < 0 || !Number.isFinite(sig2)) return fault("σ²", sig2);
+  const alpha = tp.alpha0 + tp.alpha1 / d;
+  if (alphaGiven && noWidth(alpha)) return fault("α", alpha);
+  const beta = tp.beta0 + tp.beta1 / (d2 * d2) + tp.betaQ / d2;
+  if (betaGiven && noWidth(beta)) return fault("β", beta);
   return null;
 }
 
@@ -461,43 +567,73 @@ export function tofWidthInvalidAt(applied: AppliedModel, d: number): "σ²" | "�
  * invalid widths that does not reach dLo is not this function's business
  * (buildTofFilePeaks leaves those reflections out; tofWidthProblems names them).
  */
-function profileValidFrom(applied: AppliedModel, dLo: number, dHi: number): { d: number; which: "σ²" | "α" | "β" } | null {
-  let which = tofWidthInvalidAt(applied, dLo);
-  if (!which || !(dHi > dLo)) return null;
+function profileValidFrom(applied: AppliedModel, dLo: number, dHi: number): ({ d: number } & TofWidthFault) | null {
+  let fault = tofWidthFaultAt(applied, dLo);
+  if (!fault || !(dHi > dLo)) return null;
   const n = 512;
   const step = Math.log(dHi / dLo) / (n - 1);
   let bad = dLo;
   let good = NaN;
   for (let i = 1; i < n; i++) {
     const d = dLo * Math.exp(i * step);
-    const w = tofWidthInvalidAt(applied, d);
+    const w = tofWidthFaultAt(applied, d);
     if (!w) {
       good = d;
       break;
     }
     bad = d;
-    which = w;
+    fault = w;
   }
-  if (Number.isNaN(good)) return { d: dHi, which };
+  if (Number.isNaN(good)) return { d: dHi, ...fault };
   for (let i = 0; i < 60 && good - bad > 1e-9 * good; i++) {
     const mid = 0.5 * (bad + good);
-    const w = tofWidthInvalidAt(applied, mid);
+    const w = tofWidthFaultAt(applied, mid);
     if (w) {
       bad = mid;
-      which = w;
+      fault = w;
     } else {
       good = mid;
     }
   }
-  return { d: good, which };
+  return { d: good, ...fault };
 }
 
 /**
  * The reflection list of a TOF pattern reaches no further below the window's
  * edge than this fraction of the edge's d, whatever the peak support says (a
- * decay rate that nears zero makes the support run away).
+ * decay rate that nears zero makes the support run away, and a support longer
+ * than the edge's own time of flight has no d to end at). Reflections below
+ * the limit whose support would still reach the edge are not listed; the
+ * limit is binding only when the run of reaching reflections that ends at
+ * the window goes down to it, so that the reflection at the limit itself
+ * still reaches the edge (TofListStart.end "limit").
  */
 const SUPPORT_REACH_LIMIT = 0.5;
+
+/**
+ * How far above its centre (µs) a reflection at d reaches for the list: one
+ * support of its peak, PEAK_WINDOW_FWHM widths of 2.3548σ + γ + 1/α + 1/β.
+ * That is the support every TOF peak is drawn with, but for the extension a
+ * Lorentzian tail gets (buildTofFilePeaks, tofLorentzSupport), which is left
+ * out here. The extension is a drawing range: it keeps the area a listed peak
+ * loses under 2×10⁻⁴ and runs to some 2000 Lorentzian widths, at short d more
+ * than the whole time of flight, so as a list margin it has no end (the list
+ * then started at the window's edge itself, and a reflection there dropped in
+ * and out of the model as the cell moved: a step in χ²). A reflection 20
+ * widths below the window puts under 1 % of its area into it (the Lorentzian
+ * share beyond X is ηΓ/2πX, and Γ is no more than one width), thinly spread.
+ * A peak without a Lorentzian width has the reach it had. Null where no peak
+ * is defined.
+ */
+function tofListReach(pattern: PowderPattern, applied: AppliedModel, d: number): number | null {
+  let hi = -Infinity;
+  for (const p of placePeaks(pattern, applied, [{ d, intensity: 1 }])) {
+    const t = p.tof;
+    const width = t ? 2.3548 * t.sigma + (t.gamma ?? 0) + 1 / t.alpha + 1 / t.beta : p.fwhm;
+    hi = Math.max(hi, p.center + PEAK_WINDOW_FWHM * width);
+  }
+  return Number.isFinite(hi) ? hi - tofAt(applied, d) : null;
+}
 
 /**
  * The list's short-d end on a grid of 10⁻⁴ in ln d, rounded outward (down for
@@ -509,45 +645,134 @@ const SNAP = 1e-4;
 const snapDown = (d: number): number => Math.exp(Math.floor(Math.log(d) / SNAP) * SNAP);
 const snapUp = (d: number): number => Math.exp(Math.ceil(Math.log(d) / SNAP) * SNAP);
 
-/** A TOF pattern's list: to the window's short-d edge less one peak support, stopped earlier where the peak terms give no peak. */
-function tofReflectionRange(pattern: PowderPattern, applied: AppliedModel, window?: FitRange): ReflectionRange {
-  const data = tofDataDRange(pattern, applied.tof!, applied.zeroShift);
+/** Where a TOF reflection list starts at short d by the support rule alone, before it is rounded onto the list's grid (tofListStart). */
+export interface TofListStart {
+  /** The shortest d (Å) of the list by the rule: the window edge's d when no reflection at the edge is defined. */
+  readonly d: number;
+  /** The d (Å) of the fit window's short-d edge. */
+  readonly windowD: number;
+  /**
+   * What ends the list there:
+   * - "support": the reflection at d just reaches the edge with one peak support, and the one just below does not;
+   * - "limit": d is SUPPORT_REACH_LIMIT × windowD: every reflection from the edge down to half its d reaches the edge,
+   *   the one at half its d included (the limit is binding);
+   * - "profile": the reflections from the edge down to d all reach it, and just below d the peak terms define no peak;
+   * - "edge": the peak terms define no peak at the edge itself, so nothing below it is listed.
+   */
+  readonly end: "support" | "limit" | "profile" | "edge";
+}
+
+/**
+ * The short-d start of a TOF reflection list.
+ *
+ * The rule, in plain words: start at the window's short-d edge and go down in
+ * d. Each reflection's own peak support (tofListReach: 20 peak widths) is
+ * asked whether it still reaches the edge. The list starts at the last d
+ * before the answer is first "no" (or before the peak terms stop defining a
+ * peak), and no lower than SUPPORT_REACH_LIMIT × the edge's d. So the list
+ * holds the one unbroken run of reaching reflections that ends at the window.
+ *
+ * With f(d) = TOF(d) + reach(d) − TOF(edge), that is the lower end of the
+ * band of f ≥ 0 that contains d_edge, within [0.5·d_edge, d_edge]. It is
+ * solved by bracketing and bisection (bandStart: a scan down from the edge on
+ * 256 cells in ln d, then bisection to 10⁻⁹ in d), never by an iteration
+ * that can stop short: the d returned reaches the edge itself, and the d
+ * 10⁻⁹ below it does not.
+ *
+ * Is f monotonic? TOF(d) + reach(d) rises with d wherever the widths are
+ * regular: checked on a 120 000-point grid from d 0.004 Å to the data's end
+ * for NOMAD banks 1–4, the POWGEN example and five of the six known-truth
+ * profiles. There f has one root and the reaching reflections are one band.
+ *
+ * It is NOT monotonic just above a d where β passes through zero: 1/β
+ * diverges there, so the support does, and by the support alone the
+ * reflections just above that d reach any window. They form a second band,
+ * below a stretch that does not reach. NOMAD bank 5 has it (β ≤ 0 below
+ * 0.2664 Å; TOF + reach falls from there to 0.2837 Å; at its stored window
+ * f ≥ 0 from the stop to about 0.269 Å, and again from 0.368 Å up), and so
+ * has the sixth known-truth profile, far below its data (β ≤ 0 below
+ * 0.0308 Å).
+ *
+ * That second band is NOT listed (the owner's decision of 2026-11-28). Its
+ * peaks are an artifact of the instrument file's β polynomial falling to
+ * zero past the range it was fitted on: decay lengths 1/β of 57 to 493 µs
+ * for the 47 families of bank 5 at its stored window, against 4.7 µs at the
+ * window's edge, an extrapolation and not a measured profile; GSAS-II does
+ * not draw them into the window either. The scan goes down from the edge and
+ * stops at the first d that does not reach, so it never arrives at that band.
+ *
+ * Continuity in the window's edge: the band's end moves continuously with
+ * the edge while the band that ends at the window stays apart from any
+ * other. One step is left, on a profile with the second band: where the two
+ * bands merge. On NOMAD bank 5 that is at a window edge of 3276.4 µs, d
+ * 0.331 Å. Above it the list starts at the upper band's end (0.284 Å there,
+ * the d where TOF + reach is lowest); at and below it every reflection from
+ * the β stop to the edge reaches, and the list starts at the stop
+ * (0.2664 Å): a step of 6 % in d. The reflections that come in at the step
+ * reach the window, so it is the support rule's own, not the solver's (the
+ * scan sees the gap between the bands once it is 0.27 % wide in d, 0.1 µs
+ * above the merge). Just above the merge the start is continuous but steep,
+ * a square root at the minimum of TOF + reach: d ln(start)/d ln(edge) is 17
+ * at 0.2 µs above it and under 3 from 10 µs on, as on main. No other bundled
+ * profile (NOMAD banks 1–4, POWGEN, the known-truth six over their data)
+ * has a step, and their slope stays between 1.0 and 2.2.
+ */
+export function tofListStart(pattern: PowderPattern, applied: AppliedModel, window?: FitRange): TofListStart {
   const xs = minMax(pattern.points.map((p) => p.x));
   const xEdge = Math.min(Math.max(window?.min ?? xs.min, xs.min), xs.max);
   const windowD = dAtTof(applied, xEdge);
-  // The shortest d whose support still reaches the edge: x(d) + reach above x(d) = xEdge, by fixed point.
-  // Converged: the reflection there just reaches the edge. Not converged in 20 steps: the shortest d tried.
-  let lowest = windowD;
-  let d = windowD;
-  let converged = false;
-  for (let i = 0; i < 20 && !converged; i++) {
-    const s = supportAt(pattern, applied, d);
-    if (!s) break;
-    const next = dAtTof(applied, xEdge - (s.hi - tofAt(applied, d)));
-    if (!(next > 0) || !Number.isFinite(next)) break;
-    lowest = Math.min(lowest, next);
-    converged = Math.abs(next - d) <= 1e-9 * d;
-    d = next;
-  }
-  let dList = converged ? d : lowest;
-  dList = snapDown(Math.max(dList, SUPPORT_REACH_LIMIT * windowD));
+  if (tofWidthInvalidAt(applied, windowD) !== null) return { d: windowD, windowD, end: "edge" };
+  // f(d): how far past the edge one support of a reflection at d reaches (µs); null where no peak is defined. An
+  // instrument file's profile places no peak there (tofListReach is null); the page's own profile places one with
+  // floored widths, so its validity is asked first.
+  const f = (d: number): number | null => {
+    if (!applied.tofFile && tofWidthInvalidAt(applied, d) !== null) return null;
+    const reach = tofListReach(pattern, applied, d);
+    return reach === null ? null : tofAt(applied, d) + reach - xEdge;
+  };
+  const start = bandStart(f, SUPPORT_REACH_LIMIT * windowD, windowD);
+  // No band: the edge's own reflection does not reach the edge by round-off alone (its reach is positive). The list starts at the edge.
+  if (!start) return { d: windowD, windowD, end: "support" };
+  return { d: start.x, windowD, end: start.below === "lo" ? "limit" : start.below === "undefined" ? "profile" : "support" };
+}
+
+/**
+ * A TOF pattern's list: the unbroken run of reflections whose peak support
+ * reaches the window's short-d edge, down from the edge (tofListStart),
+ * stopped earlier where the peak terms give no peak. The start is rounded onto the list's grid (SNAP): down
+ * for a support's reach, up for a profile stop, so a reflection within 10⁻⁴
+ * in d above a profile stop is not listed, as it never was.
+ */
+function tofReflectionRange(pattern: PowderPattern, applied: AppliedModel, window?: FitRange): ReflectionRange {
+  const data = tofDataDRange(pattern, applied.tof!, applied.zeroShift);
+  const start = tofListStart(pattern, applied, window);
+  const windowD = start.windowD;
+  const dList = snapDown(start.d);
+  // Where the profile gives no peak at the list's start (the start is a limit of the profile's validity, or the edge
+  // itself lies below it): the list starts at the first d that has one, and the points below it are left out.
   const valid = profileValidFrom(applied, dList, data.dMax);
   if (valid) {
     const from = snapUp(valid.d);
-    return { dMin: from, dMax: data.dMax, stop: "profile", which: valid.which, windowD, fittedFrom: from };
+    return { dMin: from, dMax: data.dMax, stop: "profile", which: valid.which, windowD, fittedFrom: from, ...(valid.notFinite ? { notFinite: true as const } : {}) };
   }
-  return { dMin: dList, dMax: data.dMax, stop: "window", windowD };
+  // The limit ends the list (TofListStart.end "limit"): said on the page (app/shortD.ts), no number follows it.
+  return { dMin: dList, dMax: data.dMax, stop: "window", windowD, ...(start.end === "limit" ? { capped: true as const } : {}) };
 }
 
 /**
  * The reflection list's d-range (THY-90, the owner's rule of 2026-11-26).
  *
- * - Time of flight: from the fit window's short-d edge less one peak support
- *   (the lines just outside the window are drawn, so every point in it has
- *   all its lines), stopped earlier only where the peak terms define no peak
- *   (a non-positive σ², α or β below some d: an instrument file's polynomials
- *   extrapolated past the range they were fitted on). No window: the whole
- *   pattern.
+ * - Time of flight: below the fit window's short-d edge, every reflection
+ *   whose own peak support still reaches the edge, in one unbroken run down
+ *   from it (tofListStart; the lines just outside the window are drawn, so
+ *   every point in it has all its lines; the support is 20 peak widths,
+ *   tofListReach, and a Lorentzian's far tail does not lengthen it; the
+ *   reflections just above a d where β falls to zero, whose support runs
+ *   away, are a separate band and are not counted), never lower than half
+ *   the edge's d (SUPPORT_REACH_LIMIT),
+ *   stopped earlier only where the peak terms define no peak (a non-positive
+ *   σ², α or β below some d: an instrument file's polynomials extrapolated
+ *   past the range they were fitted on). No window: the whole pattern.
  * - Constant wavelength: the data's range, to d = 0.25 Å at most for X-rays
  *   (XRAY_FORM_FACTOR_DMIN).
  *
@@ -597,15 +822,11 @@ export function modelledFitRange(pattern: PowderPattern, applied: readonly Appli
     if (r.fittedFrom !== undefined && r.fittedFrom > from) from = r.fittedFrom;
   }
   if (!(from > 0) || applied.length === 0) return window;
-  const a = applied[0]!;
-  // The cut on the pattern's own axis: short d is low TOF and low d, high 2θ and high Q.
-  if (pattern.xUnit === "tof" || pattern.xUnit === "dSpacing") {
-    const cut = pattern.xUnit === "tof" ? (a.tof ? tofAt(a, from) : NaN) : from + a.zeroShift;
-    if (!Number.isFinite(cut)) return window;
-    return { ...(window ?? {}), min: Math.max(window?.min ?? -Infinity, cut) };
-  }
-  const cut = dToX(pattern, from) + a.zeroShift;
+  // The cut on the pattern's own axis (positionAtD, with the first phase's calibration and zero).
+  const cut = positionAtD(pattern, applied[0]!, from);
   if (!Number.isFinite(cut)) return window;
+  // Short d is low TOF and low d, high 2θ and high Q.
+  if (pattern.xUnit === "tof" || pattern.xUnit === "dSpacing") return { ...(window ?? {}), min: Math.max(window?.min ?? -Infinity, cut) };
   return { ...(window ?? {}), max: Math.min(window?.max ?? Infinity, cut) };
 }
 
@@ -625,6 +846,8 @@ export function buildPeaks(pattern: PowderPattern, applied: AppliedModel, applyL
  */
 const GEOMETRY_BINDING_KINDS = new Set<ParameterKind>([
   "cellLength", "cellAngle", "positionShift", "uAniso", "bIso", "occupancy", "poRatio",
+  // Every row that moves an atom: a direct coordinate, and a riding group's torsion (its hydrogens).
+  "atomX", "atomY", "atomZ", "ridingTorsion",
 ]);
 
 /**
@@ -714,6 +937,60 @@ export function placePeaks(
 ): ProfilePeak[] {
   const isTof = pattern.xUnit === "tof" && applied.tof !== undefined;
   if (isTof) return buildTofPeaks(intensities, applied);
+  // Finger–Cox–Jephcoat axial-divergence asymmetry: each peak is expanded into a
+  // set of shifted sub-peaks with a low-angle tail (2θ patterns only).
+  const useFcj = applied.axial !== undefined && pattern.xUnit === "twoTheta";
+  const peaks: ProfilePeak[] = [];
+  forEachLine(pattern, applied, intensities, (center, intensity, fwhm, eta, second) => {
+    if (useFcj) {
+      for (const sub of fcjSubPeaks(center, applied.axial!, fwhm)) peaks.push(profilePeak(sub.center, intensity * sub.weight, fwhm, eta, second));
+    } else {
+      peaks.push(profilePeak(center, intensity, fwhm, eta, second));
+    }
+  });
+  return peaks;
+}
+
+/**
+ * How many of `lines` (reflections by their d, with h k l where the width
+ * depends on them) are drawn with the axial asymmetry on and lie outside
+ * the domain its accuracy is stated for (profile.ts fcjInAccurateDomain:
+ * 2θ < 90°, R ≤ 256 Γ, S/L and H/L ≤ 0.2, tan 2θ ≥ S/L + H/L), each line at
+ * the centre and width placePeaks draws it with. A line at 2θ ≥ 90°, where
+ * no tail is drawn, is outside. Counted: the lines inside the data and
+ * inside `window` when one is given; a reflection once (by its Kα₁ line, and
+ * once however many sub-families a uniaxial width splits it into). 0 with
+ * the asymmetry off, or on another axis than 2θ.
+ */
+export function asymmetryOutsideDomain(
+  pattern: PowderPattern,
+  applied: AppliedModel,
+  lines: readonly { d: number; h?: number; k?: number; l?: number }[],
+  window?: FitRange,
+): number {
+  if (applied.axial === undefined || pattern.xUnit !== "twoTheta" || pattern.points.length === 0) return 0;
+  const data = minMax(pattern.points.map((p) => p.x));
+  const lo = Math.max(data.min, window?.min ?? -Infinity);
+  const hi = Math.min(data.max, window?.max ?? Infinity);
+  const outside = new Set<number>();
+  forEachLine(pattern, applied, lines.map((l) => ({ ...l, intensity: 1 })), (center, _intensity, fwhm, _eta, second, index) => {
+    if (second || center < lo || center > hi) return;
+    if (!fcjInAccurateDomain(center, applied.axial!, fwhm)) outside.add(index);
+  });
+  return outside.size;
+}
+
+/**
+ * placePeaks on a 2θ, Q or d axis, before any asymmetry: `emit` once for each
+ * line drawn, with its centre, intensity, FWHM and η, whether it is the Kα₂
+ * line, and the index in `intensities` of the reflection it belongs to.
+ */
+function forEachLine(
+  pattern: PowderPattern,
+  applied: AppliedModel,
+  intensities: readonly { d: number; intensity: number; h?: number; k?: number; l?: number }[],
+  emit: (center: number, intensity: number, fwhm: number, eta: number | undefined, second: boolean, index: number) => void,
+): void {
   const constWidth = Math.max(applied.peakWidth, 1e-4);
   // Angle-dependent Caglioti width only makes sense on a 2θ abscissa (the form
   // is defined in 2θ). GSAS-II gives U,V,W in centidegrees², so the FWHM comes
@@ -723,9 +1000,6 @@ export function placePeaks(
   // X,Y, also centidegrees) combined with the Gaussian per peak into a per-peak
   // FWHM and η. This is the peak-shape model real synchrotron/CW data needs.
   const useTch = applied.lorentzian !== undefined && pattern.xUnit === "twoTheta";
-  // Finger–Cox–Jephcoat axial-divergence asymmetry: each peak is expanded into a
-  // set of shifted sub-peaks with a low-angle tail (2θ patterns only).
-  const useFcj = applied.axial !== undefined && pattern.xUnit === "twoTheta";
   // Sample-geometry + intensity corrections (displacement, transparency,
   // absorption, roughness) come from the registry: position shifts accumulate,
   // intensity factors multiply — in registry order, identity values are exact
@@ -763,15 +1037,9 @@ export function placePeaks(
     }
     return x + applied.zeroShift;
   };
-  const peaks: ProfilePeak[] = [];
-  const emit = (center: number, intensity: number, fwhm: number, eta: number | undefined, second: boolean): void => {
-    if (useFcj) {
-      for (const sub of fcjSubPeaks(center, applied.axial!)) peaks.push(profilePeak(sub.center, intensity * sub.weight, fwhm, eta, second));
-    } else {
-      peaks.push(profilePeak(center, intensity, fwhm, eta, second));
-    }
-  };
+  let index = -1;
   for (const p of intensities) {
+    index++;
     const bragg = dToX(pattern, p.d);
     if (Number.isNaN(bragg)) continue;
     const center = shifted(bragg);
@@ -782,40 +1050,98 @@ export function placePeaks(
       const gStrain = stephensStrainFwhmDeg(p.h!, p.k!, p.l!, applied.model.cell, wavelength, applied.stephensStrain!, invariants);
       if (gStrain > 0) gaussianFwhm = Math.sqrt(gaussianFwhm * gaussianFwhm + gStrain * gStrain);
     }
-    // Uniaxial anisotropic size → extra Lorentzian breadth (added to isotropic X,Y).
-    let gammaL = useTch ? lorentzianFwhm(center, applied.lorentzian!) / 100 : 0;
-    if (useUniaxial && hasHkl) {
-      gammaL += uniaxialSizeFwhmDeg(p.h!, p.k!, p.l!, applied.model.cell, wavelength, applied.uniaxialSize!);
-    }
-    // Uniaxial anisotropic microstrain → replaces the isotropic Y·tanθ Lorentzian
-    // strain with a direction-dependent one (net-zero at the isotropic seed).
-    if (useUniaxialStrain && hasHkl) {
-      const isoStrain = (applied.lorentzian!.y * Math.tan((center / 2) * (Math.PI / 180))) / 100;
-      gammaL += uniaxialStrainFwhmDeg(p.h!, p.k!, p.l!, applied.model.cell, wavelength, applied.uniaxialStrain!) - isoStrain;
-    }
-    let fwhm: number;
-    let eta: number | undefined;
-    if (useLorentzModel || gammaL > 0) {
-      const tch = tchPseudoVoigt(gaussianFwhm, gammaL);
-      fwhm = Math.max(tch.fwhm, 1e-4);
-      eta = tch.eta;
-    } else {
-      fwhm = Math.max(gaussianFwhm, 1e-4);
-    }
+    const isotropicGammaL = useTch ? lorentzianFwhm(center, applied.lorentzian!) / 100 : 0;
     // Intensity corrections that scale a peak (registry order: absorption then
     // roughness); each returns 1 at identity, so multiplying is a no-op when off.
     let intensity = p.intensity;
     for (const c of corr.intensity) intensity *= c.intensityFactor!(applied.corrections, center);
-    emit(center, intensity, fwhm, eta, false);
-    // Kα₂ with Kα₁'s width, shape and corrections, as GSAS-II draws it: over
-    // the ≤ 0.5° that separates the lines, the widths differ by far less than
-    // they are known.
-    if (line2) {
-      const bragg2 = secondLineTwoTheta(bragg, line2.lambdaRatio);
-      if (!Number.isNaN(bragg2)) emit(shifted(bragg2), intensity * line2.ratio, fwhm, eta, true);
-    }
+    // One peak of the line: the members of its family that make the angle of
+    // (h, k, l) with the uniaxial axis, `share` of the family (1 = all of it).
+    const place = (h: number | undefined, k: number | undefined, l: number | undefined, share: number): void => {
+      // Uniaxial anisotropic size → extra Lorentzian breadth (added to isotropic X,Y).
+      let gammaL = isotropicGammaL;
+      if (useUniaxial && hasHkl) {
+        gammaL += uniaxialSizeFwhmDeg(h!, k!, l!, applied.model.cell, wavelength, applied.uniaxialSize!);
+      }
+      // Uniaxial anisotropic microstrain → replaces the isotropic Y·tanθ Lorentzian
+      // strain with a direction-dependent one (net-zero at the isotropic seed).
+      if (useUniaxialStrain && hasHkl) {
+        const isoStrain = (applied.lorentzian!.y * Math.tan((center / 2) * (Math.PI / 180))) / 100;
+        gammaL += uniaxialStrainFwhmDeg(h!, k!, l!, applied.model.cell, wavelength, applied.uniaxialStrain!) - isoStrain;
+      }
+      let fwhm: number;
+      let eta: number | undefined;
+      if (useLorentzModel || gammaL > 0) {
+        const tch = tchPseudoVoigt(gaussianFwhm, gammaL);
+        fwhm = Math.max(tch.fwhm, 1e-4);
+        eta = tch.eta;
+      } else {
+        fwhm = Math.max(gaussianFwhm, 1e-4);
+      }
+      const part = share === 1 ? intensity : intensity * share;
+      emit(center, part, fwhm, eta, false, index);
+      // Kα₂ with Kα₁'s width, shape and corrections, as GSAS-II draws it: over
+      // the ≤ 0.5° that separates the lines, the widths differ by far less than
+      // they are known.
+      if (line2) {
+        const bragg2 = secondLineTwoTheta(bragg, line2.lambdaRatio);
+        if (!Number.isNaN(bragg2)) emit(shifted(bragg2), part * line2.ratio, fwhm, eta, true, index);
+      }
+    };
+    const subFamilies = hasHkl && (useUniaxial || useUniaxialStrain)
+      ? uniaxialSubFamilies(applied, p.h!, p.k!, p.l!, useUniaxial, useUniaxialStrain)
+      : null;
+    if (subFamilies) for (const sub of subFamilies) place(sub.h, sub.k, sub.l, sub.share);
+    else place(p.h, p.k, p.l, 1);
   }
-  return peaks;
+}
+
+/**
+ * A powder line's family split by its members' angle ψ to the uniaxial axis,
+ * or null when they all make the same one (then the line is one peak, at its
+ * representative, as it always was).
+ *
+ * A uniaxial width depends on cos²ψ between the reflection and the axis
+ * (anisoSize.ts, anisoStrain.ts). The members of a family share |cosψ| only
+ * when the Laue group leaves the axis on itself: c in a tetragonal, hexagonal
+ * or trigonal (hexagonal axes) cell, any axis of an orthorhombic one. A cubic
+ * family does not: of {100}'s six members two lie along [001] and four across
+ * it. The line is then the superposition of its sub-families, each with its
+ * own width and its share of the intensity — not six members at the width of
+ * the list's representative (1 0 0), across the axis, which left X_∥ with no
+ * effect on {100}, {110}, {200}, {210}, ….
+ *
+ *   I(line) → Σ_sub (n_sub/m) · I(line) · profile(Γ(cos²ψ_sub))
+ *
+ * Symbols → code: m `members.length`; n_sub `count`; n_sub/m `share`; cos²ψ
+ * to the size and the strain axis, to 10⁻⁶, the sub-family's key. Integer
+ * indices only: a magnetic satellite keeps the width of its own index.
+ */
+function uniaxialSubFamilies(
+  applied: AppliedModel,
+  h: number,
+  k: number,
+  l: number,
+  size: boolean,
+  strain: boolean,
+): { h: number; k: number; l: number; share: number }[] | null {
+  if (!Number.isInteger(h) || !Number.isInteger(k) || !Number.isInteger(l)) return null;
+  const members = familyMembers(applied.model.spaceGroup, h, k, l);
+  if (members.length <= 1) return null;
+  const cell = applied.model.cell;
+  // A width with equal coefficients along and across its axis does not depend on the angle: nothing to split by.
+  const sizeAxis = size && applied.uniaxialSize!.xPar !== applied.uniaxialSize!.xPerp ? applied.uniaxialSize!.axis : null;
+  const strainAxis = strain && applied.uniaxialStrain!.yPar !== applied.uniaxialStrain!.yPerp ? applied.uniaxialStrain!.axis : null;
+  if (!sizeAxis && !strainAxis) return null;
+  const subs = new Map<string, { h: number; k: number; l: number; count: number }>();
+  for (const [mh, mk, ml] of members) {
+    const key = `${sizeAxis ? Math.round(cos2Psi(cell, mh, mk, ml, sizeAxis) * 1e6) : ""}|${strainAxis ? Math.round(cos2Psi(cell, mh, mk, ml, strainAxis) * 1e6) : ""}`;
+    const sub = subs.get(key);
+    if (sub) sub.count++;
+    else subs.set(key, { h: mh, k: mk, l: ml, count: 1 });
+  }
+  if (subs.size <= 1) return null;
+  return [...subs.values()].map((sub) => ({ h: sub.h, k: sub.k, l: sub.l, share: sub.count / members.length }));
 }
 
 function profilePeak(center: number, intensity: number, fwhm: number, eta: number | undefined, second: boolean): ProfilePeak {
@@ -839,12 +1165,15 @@ interface DerivativeReflection {
   readonly l: number;
   readonly prefactor: number;
   readonly partials: ReturnType<typeof nuclearStructureFactorPartials>;
+  /** The same at (−h −k −l), where the Friedel pair differs: the line's |F|² is then the pair's mean (structureFactor.ts `powderStructureFactorSquared`), and so is its derivative. */
+  readonly mate?: ReturnType<typeof nuclearStructureFactorPartials>;
 }
 
 function derivativeReflections(applied: AppliedModel, pattern: PowderPattern, applyLorentz: boolean, window?: FitRange): DerivativeReflection[] {
   const { dMin, dMax } = reflectionDRange(pattern, applied, window);
   const reflections = generateReflections(applied.model.cell, applied.model.spaceGroup, dMin, dMax);
   const radiation = pattern.radiation;
+  const friedelDiffer = friedelPairsDiffer(applied.model, radiation);
   return reflections.map((r) => {
     const lp = applyLorentz ? lorentzPolarization(radiation, r.d) : 1;
     const poFactor = applied.po ? marchDollaseFamily(applied.model.cell, applied.model.spaceGroup, applied.po.axis, r.h, r.k, r.l, applied.po.ratio) : 1;
@@ -852,6 +1181,7 @@ function derivativeReflections(applied: AppliedModel, pattern: PowderPattern, ap
       d: r.d, h: r.h, k: r.k, l: r.l,
       prefactor: r.multiplicity * lp * poFactor * applied.scale,
       partials: nuclearStructureFactorPartials(applied.model, radiation, r.h, r.k, r.l),
+      ...(friedelDiffer ? { mate: nuclearStructureFactorPartials(applied.model, radiation, -r.h, -r.k, -r.l) } : {}),
     };
   });
 }
@@ -869,8 +1199,7 @@ function nuclearDerivativeIntensities(
   siteLabels: readonly string[],
 ): { d: number; intensity: number; h: number; k: number; l: number }[] {
   const labels = new Set(siteLabels);
-  return reflections.map((r) => {
-    const { f, s, perSite } = r.partials;
+  const dF2Of = ({ f, s, perSite }: ReturnType<typeof nuclearStructureFactorPartials>): number => {
     // A parameter bound to several symmetry-equivalent sites (a shared-B ADP
     // group) moves them together, so ∂|F|²/∂p sums the per-site contributions.
     let dF2 = 0;
@@ -883,6 +1212,11 @@ function nuclearDerivativeIntensities(
       // (apply.ts leaves them untouched), so they contribute zero — matching FD.
       dF2 += kind === "occupancy" ? 2 * reDot : site.isotropic ? -2 * s * s * site.occupancy * reDot : 0;
     }
+    return dF2;
+  };
+  return reflections.map((r) => {
+    // Where the Friedel pair differs the line's |F|² is the pair's mean, and its derivative the mean of the two.
+    const dF2 = r.mate ? 0.5 * (dF2Of(r.partials) + dF2Of(r.mate)) : dF2Of(r.partials);
     return { d: r.d, intensity: r.prefactor * dF2, h: r.h, k: r.k, l: r.l };
   });
 }
@@ -890,17 +1224,16 @@ function nuclearDerivativeIntensities(
 /**
  * The weights of a powder pattern's points, as every powder problem fits them
  * (single-phase, multi-phase, nuclear + magnetic): 1/σ², with σ = √y_obs where
- * the file gives none (1 at a count ≤ 0), and zero on an excluded sentinel
- * plateau (a GSAS export's constant −3 outside its fit range) and outside the
- * fit range. The page's wR and point count (powderPage.ts `weightedR`,
+ * the file gives none (1 at a count ≤ 0), and zero on the points
+ * core/refinement/pointSelection.ts leaves out (a GSAS export's constant −3
+ * outside its fit range, zeros that cannot be counts) and outside the fit
+ * range. The page's wR and point count (powderPage.ts `weightedR`,
  * `observationsIn`) select the same points.
  */
 export function powderPointWeights(pattern: PowderPattern, fitRange?: FitRange): Float64Array {
+  const { sigma, excluded } = selectPoints(pattern.points.map((p) => p.yObs), pattern.points);
   return applyExclusionMask(
-    applyExclusionMask(
-      weightsFromSigma(pattern.points.map((p) => p.sigma ?? (p.yObs > 0 ? Math.sqrt(p.yObs) : 1))),
-      excludedPointMask(pattern.points.map((p) => p.yObs)),
-    ),
+    applyExclusionMask(weightsFromSigma(sigma), excluded),
     fitRangeMask(pattern.points.map((p) => p.x), fitRange),
   );
 }
@@ -912,6 +1245,359 @@ export function startValues(parameters: readonly RefinementParameter[]): Record<
   return values;
 }
 
+// ── The powder pattern of a measurement ─────────────────────────────────────
+
+/** One crystal phase of a measurement: its structure, and the rows' bindings that act on it. */
+export interface MeasuredPhase {
+  readonly structure: StructureModel;
+  /**
+   * The bindings that act on this phase. The caller routes them, as before
+   * this module: a single phase takes every binding as given; each of several
+   * takes its own and the shared instrument rows (multiPhase.ts
+   * `phaseBindingsFor`).
+   */
+  readonly bindings: readonly ParameterBinding[];
+}
+
+/** What a powder measurement is made of. */
+export interface PowderMeasurementSpec {
+  /** The pattern: its points x_i, y_obs,i and σ_i, its axis and its radiation. */
+  readonly pattern: PowderPattern;
+  /** The phases that scatter into it, the primary first. Their peaks are summed in this order. */
+  readonly phases: readonly MeasuredPhase[];
+  /** The rows. Their values are the measurement's starting values. */
+  readonly parameters: readonly RefinementParameter[];
+  /** The peak shape, the Lorentz factor and the background basis. Default: Gaussian peaks. */
+  readonly profile?: PowderProfile;
+  /** Restraints: pseudo-observations after the pattern's points, each with its own weight 1/σ². */
+  readonly restraints?: readonly LinearRestraint[];
+  /** The fit window asked for, on the pattern's axis. Absent: the whole pattern. */
+  readonly window?: FitRange;
+  /**
+   * Offer the closed-form occupancy and B_iso Jacobian columns (one phase, no
+   * restraints). Only the single-phase builder asks for them: the multi-phase
+   * and the magnetic problems differentiate every row by finite differences,
+   * and the two Jacobians give a fit different last digits. Kept as it was.
+   */
+  readonly analyticColumns?: boolean;
+}
+
+/** The points of a pattern that count, at one set of values. */
+export interface ScoredPoints {
+  /**
+   * The window the points are weighted in: the fit window asked for, narrowed
+   * where a phase's reflection list stops short of it (`modelledFitRange`).
+   * Undefined: the whole pattern. A missing bound is the pattern's own end.
+   */
+  readonly window: FitRange | undefined;
+  /**
+   * w_i = 1/σ_i² for every point of the pattern (`powderPointWeights`): σ_i
+   * from the file, or √y_obs,i where the file gives none (1 at y_obs ≤ 0);
+   * zero on a point left out (pointSelection.ts) and outside `window`. A point counts when its
+   * weight is positive.
+   */
+  readonly weights: Float64Array;
+}
+
+/**
+ * One powder pattern of a measurement: what is fitted, what is drawn and which points count.
+ *
+ * `values`, wherever it is an argument, is every row's value by its id, as
+ * `problem.calculate` takes them. A row left out is not filled in from the
+ * spec's rows (a tied row is the exception: its value is worked out from the
+ * rows its tie names). `startValues(parameters)`, with the changed values
+ * written over it, is the usual argument.
+ */
+export interface PowderMeasurement {
+  /**
+   * The refinement problem. Its weights are `scored` at the starting values.
+   * Its `calculate` is the pattern `curvesAt` draws, with two things of the
+   * fit's own: it first runs the check on the TOF peak widths
+   * (`createTofWidthGuard`), so it throws where a step leaves the model's
+   * domain; and it takes the GPU evaluator's |F|² when it is given them
+   * (`CalculateOptions.structureFactors`). The restraint rows follow the
+   * pattern's points. Built when first read.
+   */
+  readonly problem: RefinementProblem;
+  /**
+   * The calculated pattern at `values`, with the observed points, the
+   * background alone and the difference y_obs − y_calc. It is the fitted
+   * pattern: the same synthesis as `problem.calculate(values)`, bit for bit,
+   * when both sum the structure factors on the CPU. They part in two cases,
+   * both `calculate`'s: given the GPU evaluator's |F|² (single precision) it
+   * returns the pattern of those, which this never takes; and where the
+   * width check rejects the values it throws, while this still draws.
+   */
+  curvesAt(values: Readonly<Record<string, number>>): PowderCurves;
+  /**
+   * The points that count at `values`. The reflection list's validity limits
+   * can depend on the values (a TOF profile row), so the caller says which it
+   * means: the fit takes them at its starting values (`problem.weights`).
+   */
+  scored(values: Readonly<Record<string, number>>): ScoredPoints;
+  /** The d-spacing (Å) at a position on the pattern's axis, with the first phase's calibration and zero at `values` (`dAtPosition`). */
+  dAt(x: number, values: Readonly<Record<string, number>>): number;
+  /** The position on the pattern's axis of a d-spacing (Å), the inverse of `dAt` (`positionAtD`). */
+  xAt(d: number, values: Readonly<Record<string, number>>): number;
+  /**
+   * The background: its basis, and the interval [x_min, x_max] the basis is
+   * defined on (the Chebyshev t = −1 at x_min, +1 at x_max). The interval is
+   * the smallest and the largest x of all of the pattern's points, inside the
+   * fit window or not (core/diffraction/background.ts).
+   */
+  readonly background: { readonly basis: BackgroundType; readonly domain: { readonly min: number; readonly max: number } };
+}
+
+/**
+ * The closed-form Jacobian columns of one phase (roadmap F1.1), for the
+ * coupling-free nuclear structural kinds: site occupancy and isotropic B_iso,
+ * whose derivative flows purely through |F|² (peak centers and widths are
+ * unaffected). A column is the peaks-only synthesis of ∂I/∂p, as long as the
+ * pattern, so it is offered only without restraints, and only for a parameter
+ * driven by a single such binding: that makes the target site unambiguous and
+ * mirrors apply's last-write-wins site assignment exactly. Every other
+ * parameter returns null and stays on the finite-difference path.
+ */
+function occupancyAndBIsoColumns(
+  phase: MeasuredPhase,
+  pattern: PowderPattern,
+  parameters: readonly RefinementParameter[],
+  profile: PowderProfile,
+  applyLorentz: boolean,
+  xValues: readonly number[],
+  window: FitRange | undefined,
+): NonNullable<RefinementProblem["analyticColumns"]> {
+  const { structure, bindings } = phase;
+  return (freeParams, freeValues) => {
+    const values: Record<string, number> = {};
+    for (const p of parameters) values[p.id] = p.value;
+    for (let j = 0; j < freeParams.length; j++) values[freeParams[j]!.id] = freeValues[j]!;
+    const resolved = resolveTies(parameters, values);
+    const applied = applyParameters(structure, bindings, resolved);
+    const opts: ProfileOptions = {
+      shape: profile.shape,
+      ...(profile.eta !== undefined ? { eta: profile.eta } : {}),
+      ...(profile.backgroundType !== undefined ? { backgroundType: profile.backgroundType } : {}),
+      // Background is independent of occupancy/B_iso, so it is deliberately
+      // omitted here: the derivative is the peaks-only synthesis.
+    };
+    // Decide which columns are analytic before touching structure factors,
+    // so a request with no occupancy/B_iso free skips the whole pass.
+    // A parameter another one follows (a tie "= p"), directly or through
+    // other tied rows, moves the follower's sites too, which its own bindings do not name: finite differences,
+    // which see the tie through calculate().
+    const { followers: followed } = tieDependence(parameters);
+    const kindOf = (p: RefinementParameter): "occupancy" | "bIso" | null => {
+      if (followed.has(p.id)) return null;
+      const bs = bindings.filter((b) => b.parameterId === p.id);
+      if (bs.length === 0) return null;
+      // Analytic only when every binding is the same coupling-free kind on a
+      // named site (e.g. a shared-B ADP group); mixed/other kinds → FD.
+      const kind = bs[0]!.kind;
+      if (kind !== "occupancy" && kind !== "bIso") return null;
+      return bs.every((b) => b.kind === kind && b.targetKey) ? kind : null;
+    };
+    const kinds = freeParams.map(kindOf);
+    if (kinds.every((k) => k === null)) return kinds.map(() => null);
+    // One structure-factor pass shared by every analytic column.
+    const refl = derivativeReflections(applied, pattern, applyLorentz, window);
+    return freeParams.map((p, i) => {
+      const kind = kinds[i];
+      if (!kind) return null;
+      const labels = bindings.filter((b) => b.parameterId === p.id).map((b) => b.targetKey!);
+      const derivPeaks = nuclearDerivativeIntensities(refl, kind, labels);
+      return synthesizePattern(xValues, placePeaks(pattern, applied, derivPeaks), opts);
+    });
+  };
+}
+
+/**
+ * ONE POWDER PATTERN OF A MEASUREMENT: the pattern that is fitted, the curves
+ * that are drawn and the points that count, put together in one place.
+ *
+ * The calculated pattern, at every point x_i of the pattern:
+ *
+ *   y_calc(x_i) = b(x_i) + Σ_phases Σ_hkl I_hkl · Φ_hkl(x_i − x_hkl)
+ *
+ * - b(x): the background, in the basis `background.basis` on the interval
+ *   `background.domain` (core/diffraction/background.ts). Its coefficients
+ *   are shared rows: every phase's model carries the same ones.
+ * - I_hkl: the integrated intensity of a reflection, scale·m·Lp·P·|F|²
+ *   (core/diffraction/intensity.ts `powderPeakIntensities`).
+ * - Φ_hkl: the peak profile, of unit area, at the reflection's position x_hkl
+ *   on the pattern's axis (`placePeaks`; core/diffraction/profile.ts).
+ * - Each phase's list of hkl follows the fit window (`reflectionRange`).
+ * - It is one synthesis (`synthesizePattern`) of all the peaks on the
+ *   background, the phases in the order given. The order is part of the
+ *   result: a floating-point sum depends on it in the last bit.
+ *
+ * Units: x in the pattern's own unit (2θ in degrees, time of flight in µs, d
+ * in Å or Q in Å⁻¹); y_calc, b and I·Φ in the units of y_obs (counts).
+ *
+ * The points that count (`scored`): w_i = 1/σ_i², and w_i = 0 on a point left
+ * out (core/refinement/pointSelection.ts) and outside the scored window, which is the fit window narrowed
+ * where a phase's reflection list stops short of it: no point is fitted where
+ * the model draws nothing. The agreement factors over those points are
+ * core/refinement/factors.ts's (R_wp = √[Σ w (y_obs − y_calc)² / Σ w·y_obs²];
+ * Toby, Powder Diffr. 21 (2006) 67).
+ *
+ * The same closure draws the curves and feeds the fit, so the pattern drawn
+ * at a set of values is the pattern fitted there, and `problem.weights` are
+ * the weights `scored` gives at the starting values. (The fit adds two things
+ * of its own, the width check and the GPU evaluator's structure factors:
+ * `PowderMeasurement.problem`.)
+ *
+ * The weights and the width check are made with `problem`, when it is first
+ * read: a reader that only draws does not pay for them.
+ */
+/**
+ * A pattern's abscissa, one array per list of points. The unit profiles of
+ * Lorentzian TOF peaks are kept per abscissa array (synthesizePattern), so two
+ * measurements of the same points must be given the same array to share them:
+ * the page draws its curves from a new measurement at every edit, and each one
+ * computed every profile again (0.3 s for the window's list and 0.5 s for the
+ * whole pattern's on the NOMAD example). A profile is keyed by every number it
+ * depends on, so a shared one is the one that would be computed, bit for bit.
+ * Points are never changed in place; another list has its own array.
+ *
+ * Only the latest list's array is remembered, and only while the list lives:
+ * the profiles live as long as the array, up to 96 MB, and the step History
+ * keeps every earlier session with its own points. Remembering them all kept
+ * 40–80 MB for each pattern the History held (five: 239 MB).
+ */
+const abscissae = new WeakMap<readonly PowderPoint[], readonly number[]>();
+let latestPoints: WeakRef<readonly PowderPoint[]> | null = null;
+function abscissaOf(pattern: PowderPattern): readonly number[] {
+  const points = pattern.points;
+  let x = abscissae.get(points);
+  if (x) return x;
+  const earlier = latestPoints?.deref();
+  if (earlier) abscissae.delete(earlier);
+  abscissae.set(points, (x = points.map((p) => p.x)));
+  latestPoints = new WeakRef(points);
+  return x;
+}
+
+export function powderMeasurement(spec: PowderMeasurementSpec): PowderMeasurement {
+  const { pattern, phases, parameters } = spec;
+  const profile: PowderProfile = spec.profile ?? { shape: "gaussian" };
+  const restraints = spec.restraints ?? [];
+  const window = spec.window;
+  const applyLorentz = profile.lorentz ?? true;
+  const xValues = abscissaOf(pattern);
+  const background = { basis: profile.backgroundType ?? "chebyshev", domain: minMax(xValues) } as const;
+  // The instrument's rows are shared, so the first phase's model carries the calibration, the zero and the profile.
+  const first = phases[0];
+  // Per-phase cached peak builders (createPeakBuilder): a phase's structure factors are reused while none of ITS
+  // geometry rows moved, so a derivative column for one phase's cell leaves the other phases' peaks cached.
+  const builders = phases.map((phase) => ({ phase, peaksFor: createPeakBuilder(pattern, phase.bindings, applyLorentz, window) }));
+
+  const synthesisOptions = (coefficients: readonly number[]): ProfileOptions => ({
+    shape: profile.shape,
+    ...(profile.eta !== undefined ? { eta: profile.eta } : {}),
+    ...(profile.backgroundType !== undefined ? { backgroundType: profile.backgroundType } : {}),
+    ...(coefficients.length ? { background: coefficients } : {}),
+  });
+
+  /**
+   * The calculated pattern at resolved values, and the background coefficients it stands on (those of the last phase
+   * that carries any: the rows are shared, so every phase carries the same). `guard` is the fit's check on the TOF
+   * peak widths, run on the first phase's model; `injected` the GPU evaluator's |F|², which only a measurement of
+   * one phase takes (workers/gpuPowderEvaluator.ts batches one phase).
+   */
+  const patternAt = (
+    resolved: Readonly<Record<string, number>>,
+    guard?: (applied: AppliedModel) => void,
+    injected?: InjectedStructureFactors,
+  ): { yCalc: Float64Array; coefficients: readonly number[] } => {
+    let peaks: ProfilePeak[] = [];
+    let coefficients: readonly number[] = [];
+    for (let i = 0; i < builders.length; i++) {
+      const { phase, peaksFor } = builders[i]!;
+      const applied = applyParameters(phase.structure, phase.bindings, resolved);
+      if (i === 0 && guard) guard(applied);
+      if (builders.length === 1) peaks = peaksFor(applied, resolved, injected);
+      else for (const peak of peaksFor(applied, resolved)) peaks.push(peak);
+      if (applied.background.length) coefficients = applied.background;
+    }
+    return { yCalc: synthesizePattern(xValues, peaks, synthesisOptions(coefficients)), coefficients };
+  };
+
+  const scored = (values: Readonly<Record<string, number>>): ScoredPoints => {
+    const resolved = resolveTies(parameters, values);
+    const applied = phases.map((phase) => applyParameters(phase.structure, phase.bindings, resolved));
+    const scoredWindow = modelledFitRange(pattern, applied, window);
+    return { window: scoredWindow, weights: powderPointWeights(pattern, scoredWindow) };
+  };
+
+  const buildProblem = (): RefinementProblem => {
+    const dataLength = xValues.length;
+    const observations = Float64Array.from([...pattern.points.map((p) => p.yObs), ...restraints.map((r) => r.target)]);
+    const weights = new Float64Array(observations.length);
+    // The points are chosen once, at the starting values; the width guard keeps the list from shrinking under them.
+    weights.set(scored(startValues(parameters)).weights, 0);
+    for (let i = 0; i < restraints.length; i++) {
+      const sigma = Math.max(restraints[i]!.sigma, 1e-12);
+      weights[dataLength + i] = 1 / (sigma * sigma);
+    }
+    const widthGuard = first
+      ? createTofWidthGuard(pattern, parameters, first.bindings, (v) => applyParameters(first.structure, first.bindings, resolveTies(parameters, v)))
+      : undefined;
+
+    const calculate = (values: Readonly<Record<string, number>>, options?: CalculateOptions): Float64Array => {
+      const resolved = resolveTies(parameters, values);
+      const { yCalc } = patternAt(resolved, widthGuard, options?.structureFactors);
+      if (restraints.length === 0) return yCalc;
+      // A restraint's row: the value of its linear combination of the rows, Σ c_k·p_k, against its target.
+      const withRestraints = new Float64Array(yCalc.length + restraints.length);
+      withRestraints.set(yCalc, 0);
+      for (let i = 0; i < restraints.length; i++) {
+        const restraint = restraints[i]!;
+        let value = 0;
+        for (const term of restraint.terms) value += term.coefficient * (resolved[term.parameterId] ?? 0);
+        withRestraints[yCalc.length + i] = value;
+      }
+      return withRestraints;
+    };
+
+    const analyticColumns = spec.analyticColumns && first && phases.length === 1 && restraints.length === 0
+      ? occupancyAndBIsoColumns(first, pattern, parameters, profile, applyLorentz, xValues, window)
+      : undefined;
+
+    return { parameters, observations, weights, dataLength, calculate, ...(analyticColumns ? { analyticColumns } : {}), ...withAtomMove(phases, parameters) };
+  };
+
+  const curvesAt = (values: Readonly<Record<string, number>>): PowderCurves => {
+    const { yCalc, coefficients } = patternAt(resolveTies(parameters, values));
+    const yObs = pattern.points.map((p) => p.yObs);
+    const yBackground = xValues.map((x) => evaluateBackground(x, coefficients, background.basis, background.domain.min, background.domain.max));
+    const diff = yObs.map((o, i) => o - (yCalc[i] ?? 0));
+    return { x: [...xValues], yObs, yCalc: Array.from(yCalc), yBackground, diff };
+  };
+
+  const firstAt = (values: Readonly<Record<string, number>>): AppliedModel => {
+    if (!first) throw new Error("powderMeasurement: a measurement with no phase has no calibration to convert d with");
+    return applyParameters(first.structure, first.bindings, resolveTies(parameters, values));
+  };
+
+  let problem: RefinementProblem | null = null;
+  return {
+    get problem(): RefinementProblem {
+      return (problem ??= buildProblem());
+    },
+    curvesAt,
+    scored,
+    dAt: (x, values) => dAtPosition(pattern, firstAt(values), x),
+    xAt: (d, values) => positionAtD(pattern, firstAt(values), d),
+    background,
+  };
+}
+
+/**
+ * The refinement problem of one phase on one pattern: `powderMeasurement`'s,
+ * with every binding acting on the structure as given and the closed-form
+ * occupancy and B_iso columns offered.
+ */
 export function buildPowderProblem(
   structure: StructureModel,
   pattern: PowderPattern,
@@ -921,98 +1607,7 @@ export function buildPowderProblem(
   restraints: readonly LinearRestraint[] = [],
   fitRange?: FitRange,
 ): RefinementProblem {
-  const xValues = pattern.points.map((p) => p.x);
-  const observations = Float64Array.from([...pattern.points.map((p) => p.yObs), ...restraints.map((r) => r.target)]);
-  const applyAt = (v: Readonly<Record<string, number>>): AppliedModel => applyParameters(structure, bindings, resolveTies(parameters, v));
-  const weights = new Float64Array(observations.length);
-  // No point is fitted where the reflection list stops short of it (a validity limit, reflectionRange).
-  weights.set(powderPointWeights(pattern, modelledFitRange(pattern, [applyAt(startValues(parameters))], fitRange)), 0);
-  for (let i = 0; i < restraints.length; i++) {
-    const sigma = Math.max(restraints[i]!.sigma, 1e-12);
-    weights[xValues.length + i] = 1 / (sigma * sigma);
-  }
-  const applyLorentz = profile.lorentz ?? true;
-  const peaksFor = createPeakBuilder(pattern, bindings, applyLorentz, fitRange);
-  const widthGuard = createTofWidthGuard(pattern, parameters, bindings, applyAt);
-
-  const calculate = (values: Readonly<Record<string, number>>, options?: CalculateOptions): Float64Array => {
-    const resolved = resolveTies(parameters, values);
-    const applied = applyParameters(structure, bindings, resolved);
-    widthGuard(applied);
-    const peaks = peaksFor(applied, resolved, options?.structureFactors);
-    const opts: ProfileOptions = {
-      shape: profile.shape,
-      ...(profile.eta !== undefined ? { eta: profile.eta } : {}),
-      ...(profile.backgroundType !== undefined ? { backgroundType: profile.backgroundType } : {}),
-      ...(applied.background.length ? { background: applied.background } : {}),
-    };
-    const yCalc = synthesizePattern(xValues, peaks, opts);
-    if (restraints.length === 0) return yCalc;
-    const withRestraints = new Float64Array(yCalc.length + restraints.length);
-    withRestraints.set(yCalc, 0);
-    for (let i = 0; i < restraints.length; i++) {
-      const restraint = restraints[i]!;
-      let value = 0;
-      for (const term of restraint.terms) value += term.coefficient * (resolved[term.parameterId] ?? 0);
-      withRestraints[yCalc.length + i] = value;
-    }
-    return withRestraints;
-  };
-
-  // Analytic Jacobian columns (roadmap F1.1) for the coupling-free nuclear
-  // structural kinds — site occupancy and isotropic B_iso — whose derivative
-  // flows purely through |F|² (peak centers and widths are unaffected). Offered
-  // only when there are no restraints (so a column's length is exactly the
-  // pattern) and only for a parameter driven by a single such binding — which
-  // makes the target site unambiguous and mirrors apply's last-write-wins site
-  // assignment exactly. Every other parameter returns null and stays on the
-  // finite-difference path.
-  const analyticColumns =
-    restraints.length === 0
-      ? (freeParams: readonly RefinementParameter[], freeValues: readonly number[]): (Float64Array | null)[] => {
-          const values: Record<string, number> = {};
-          for (const p of parameters) values[p.id] = p.value;
-          for (let j = 0; j < freeParams.length; j++) values[freeParams[j]!.id] = freeValues[j]!;
-          const resolved = resolveTies(parameters, values);
-          const applied = applyParameters(structure, bindings, resolved);
-          const opts: ProfileOptions = {
-            shape: profile.shape,
-            ...(profile.eta !== undefined ? { eta: profile.eta } : {}),
-            ...(profile.backgroundType !== undefined ? { backgroundType: profile.backgroundType } : {}),
-            // Background is independent of occupancy/B_iso, so it is deliberately
-            // omitted here: the derivative is the peaks-only synthesis.
-          };
-          // Decide which columns are analytic before touching structure factors,
-          // so a request with no occupancy/B_iso free skips the whole pass.
-          // A parameter another one follows (a tie "= p") moves the follower's
-          // sites too, which its own bindings do not name: finite differences,
-          // which see the tie through calculate().
-          const followed = new Set(parameters.flatMap((q) => (q.expression ? tieReferences(q.expression) : [])));
-          const kindOf = (p: RefinementParameter): "occupancy" | "bIso" | null => {
-            if (followed.has(p.id)) return null;
-            const bs = bindings.filter((b) => b.parameterId === p.id);
-            if (bs.length === 0) return null;
-            // Analytic only when every binding is the same coupling-free kind on a
-            // named site (e.g. a shared-B ADP group); mixed/other kinds → FD.
-            const kind = bs[0]!.kind;
-            if (kind !== "occupancy" && kind !== "bIso") return null;
-            return bs.every((b) => b.kind === kind && b.targetKey) ? kind : null;
-          };
-          const kinds = freeParams.map(kindOf);
-          if (kinds.every((k) => k === null)) return kinds.map(() => null);
-          // One structure-factor pass shared by every analytic column.
-          const refl = derivativeReflections(applied, pattern, applyLorentz, fitRange);
-          return freeParams.map((p, i) => {
-            const kind = kinds[i];
-            if (!kind) return null;
-            const labels = bindings.filter((b) => b.parameterId === p.id).map((b) => b.targetKey!);
-            const derivPeaks = nuclearDerivativeIntensities(refl, kind, labels);
-            return synthesizePattern(xValues, placePeaks(pattern, applied, derivPeaks), opts);
-          });
-        }
-      : undefined;
-
-  return { parameters, observations, weights, dataLength: xValues.length, calculate, ...(analyticColumns ? { analyticColumns } : {}) };
+  return powderMeasurement({ pattern, phases: [{ structure, bindings }], parameters, profile, restraints, ...(fitRange ? { window: fitRange } : {}), analyticColumns: true }).problem;
 }
 
 export interface PowderCurves {
@@ -1023,7 +1618,11 @@ export interface PowderCurves {
   readonly diff: number[];
 }
 
-/** Observed / calculated / difference curves for the current parameters. */
+/**
+ * Observed / calculated / difference curves for the current parameters: the
+ * measurement's pattern at the rows' own values (`powderMeasurement.curvesAt`).
+ * The list follows the window as the fit's does, so the curve drawn is the one fitted.
+ */
 export function powderCurves(
   structure: StructureModel,
   pattern: PowderPattern,
@@ -1032,18 +1631,5 @@ export function powderCurves(
   profile: PowderProfile = { shape: "gaussian" },
   fitRange?: FitRange,
 ): PowderCurves {
-  // The list follows the window as the fit's does, so the curve drawn is the one fitted.
-  const problem = buildPowderProblem(structure, pattern, parameters, bindings, profile, [], fitRange);
-  const values: Record<string, number> = {};
-  for (const p of parameters) values[p.id] = p.value;
-  const yCalc = problem.calculate(values);
-  const x = pattern.points.map((p) => p.x);
-  const yObs = pattern.points.map((p) => p.yObs);
-  const resolved = resolveTies(parameters, values);
-  const applied = applyParameters(structure, bindings, resolved);
-  const { min: xMin, max: xMax } = minMax(x);
-  const bgType = profile.backgroundType ?? "chebyshev";
-  const yBackground = x.map((xv) => evaluateBackground(xv, applied.background, bgType, xMin, xMax));
-  const diff = yObs.map((o, i) => o - (yCalc[i] ?? 0));
-  return { x, yObs, yCalc: Array.from(yCalc), yBackground, diff };
+  return powderMeasurement({ pattern, phases: [{ structure, bindings }], parameters, profile, ...(fitRange ? { window: fitRange } : {}) }).curvesAt(startValues(parameters));
 }

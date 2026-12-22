@@ -45,6 +45,13 @@ The start page shows the **Structure**, **Data** and **Instrument** cards above
   data, Mn₃Ga with a MnO impurity. At 600 K the sample is paramagnetic. It
   opens at wR 3.88 % (GoF 2.96) on a three-point log-interpolate background,
   with the scale, background and cell of both phases free.
+- **Rietveld · NOMAD TOF, bank 4** (GaTa₄Se₈ neutron TOF): a one-phase fit
+  of NOMAD bank 4 at 300 K with the bundled 2023A instrument file, over
+  3000–17067.65 µs. It opens at wR 2.48 % (GoF 6.38) with the scale,
+  background and cell free. The sample's Lorentzian microstrain sits at 0, on
+  its bound: the instrument file does not describe the bank's long time of
+  flight ([LIMITATIONS](./LIMITATIONS.md)). The Data card's bank chooser
+  reads the file's other banks, each with its own fit window.
 - **PDF · GaTa₄Se₈ X-ray G(r)**: a real-space fit of synchrotron
   total-scattering data at 299 K, with the cubic average structure.
 - A third, magnetic demo (local data) appears only in a local development build that
@@ -58,6 +65,7 @@ The start page shows the **Structure**, **Data** and **Instrument** cards above
 | **Nuclear** · **Magnetic** | Switch between the refinement page and the magnetic page |
 | **Save** · **Open** · **Close** | Save the session as a project file, open a saved one, or close the project and return to the start page. **Close** asks first when there are changes since the last **Save** or **Open** (or since a demo was loaded), and always for a project built from your own files that you have not saved: **Save** downloads the file and closes, **Discard** closes without saving, **Cancel** keeps working. A refinement that is still running is cancelled |
 | **Export ▾** | The report and the files for the active technique |
+| Memory pill (under **GPU**, e.g. `184 MB`) | The memory the app holds, and a bar for its share of the device's memory (orange past half, red past three quarters). In desktop Chrome it counts the page and the workers the fits run in, measured at the browser's next garbage collection, so it can be up to about 20 s old and may miss a short fit. Elsewhere in Chromium it counts the page alone and says **page**. Safari and Firefox report no memory, so the pill does not appear there. It is hidden where the header takes two rows (1100 px and narrower) and on touch screens. On the live site the full measurement starts from the second visit, once the page's service worker is installed |
 
 The data you load pick the page. A reflection list opens the single-crystal
 page, a G(r) file the PDF page, and any other pattern the powder page.
@@ -89,7 +97,7 @@ Tablets and desktops keep the buttons in the parameter card.
 | Kind | Formats | Load with |
 | --- | --- | --- |
 | Structure | CIF, or mCIF for a magnetic structure | **Load CIF…** on the **Structure** card |
-| Powder pattern | Columns x, y and optional σ (`.xye`, `.xy`, `.dat`, `.txt`, `.csv`); GSAS histograms (`.gsa`, `.gss`, `.fxye`); ILL D1B/D20 numor files; FullProf `INSTRM=6` files | **Load data…** on the **Data** card |
+| Powder pattern | Columns x, y and optional σ (`.xye`, `.xy`, `.dat`, `.txt`, `.csv`), decimal commas where semicolons or tabs separate the columns, or every number has one ([what is refused](./LIMITATIONS.md#input-and-output)); GSAS histograms (`.gsa`, `.gss`, `.fxye`); ILL D1B/D20 numor files; FullProf `INSTRM=6` files | **Load data…** on the **Data** card |
 | Powder, view only | A GSAS-II CSV export, drawn with GSAS-II's own fit | **Load data…** |
 | Instrument | GSAS-II `.instprm`, GSAS `.prm`, FullProf `.irf` | **Load instrument…** on the **Instrument** card |
 | Single-crystal reflections | SHELX `.hkl` (h k l F² σ); FullProf `.int`; a GSAS-II reflection list, filtered to the loaded cell | **Load data…** |
@@ -144,12 +152,36 @@ A refinement follows seven steps. This section covers steps 1–4, and
 
 Check the **Instrument** card first: it shows the beamline when known, and the
 wavelength or difC. A file with several banks (a GSAS-II `.instprm` saved
-with "Save all profile", a FullProf `.irf` with `END` between banks, a GSAS
-histogram with several `BANK` records) is read one bank at a time: pick the
+with "Save all profile", a classic GSAS `.prm` with several `INS bb` banks, a
+FullProf `.irf` with `END` between banks, a GSAS histogram with several `BANK`
+records) is read one bank at a time: pick the
 bank on the **Data** and **Instrument** cards. The instrument opens on the
 data's bank, and the card says when the two do not belong together and offers
 the right one. A line "Not used: …" names what the file has that the fit
-leaves out; its "?" gives the details. Time-of-flight data need a TOF instrument file with difC;
+leaves out; its "?" gives the details. A classic GSAS `.prm` record that is
+incomplete, or holds a value that is not a plain number (`1D+0`, with
+Fortran's D exponent, is one: write `1E+0`), is never completed with zeros.
+When it is a bank's ICONS record, the card says "Bank N not read: …", the bank
+is not offered, and the file's other banks are read; when it is the bank's
+profile set, the card says "Bank N profile not read: …" and the bank is its
+calibration alone, with the page's own profile. When the bank that was not
+read is the bank of the data, no other bank is taken for it, however close its
+difC: every fit is off until you load a corrected file or start from another
+bank's parameters, as below. A `.prm` is read as GSAS-II's scripting reader
+reads it, deliberately so in three places: a line with a `#` anywhere in it is
+skipped; a file that does not end with a newline loses the last character of
+its last line (end the file with a newline); and GSAS profile function 2
+under the older `PRCF` header gives the three terms GSAS-II takes, with
+GSAS-II's warning on the card that they are not valid profile coefficients:
+ask for a GSAS-II `.instprm`.
+
+A project keeps the instrument values as they were read and the file's text.
+When a project made with an earlier version holds values from a `.prm` record
+that is now refused, reopening it changes nothing on the page, and the card
+says "Refine is off: <file> is not read as this project saved it." with the
+reason behind "?". Every fit is off and the GSAS-II and FullProf bundles are
+not written until you load the instrument file again (**Load instrument…**),
+corrected where it is refused: the page then takes what the file gives. Time-of-flight data need a TOF instrument file with difC;
 without one, the pattern is view-only. On load, only the scale, the background
 and the cell are free, so the first **Refine** is safe.
 
@@ -218,6 +250,14 @@ Open a group for its model controls:
   converges.
 - **Microstructure**: set **model** to **isotropic**, **uniaxial** (2θ data
   only) or **generalized** ([MICROSTRUCTURE.md](./MICROSTRUCTURE.md)).
+- **Instrument / profile ▸ corrections ▸ asymmetry** (axial divergence, 2θ
+  data): on from the load when the instrument file gives S/L and H/L
+  (GSAS-II's SH/L), at the file's values, its rows held (H/L follows S/L
+  unless the file gives them different values). Untick it to switch
+  it off. A file without them leaves it off, and a saved project keeps the
+  setting it was saved with. With it on, the report says in one line how many
+  peaks lie outside the range the asymmetric peak is accurate in
+  ([LIMITATIONS.md](./LIMITATIONS.md)).
 - **Shared site**, under the plot when atoms share a site: **tie position**,
   **tie ADP** and **hold composition**. The site's occupancies always sum to
   its total: the last one follows the others ("= tied"). Set a total below 1
@@ -246,6 +286,13 @@ reasoning.
   temperature model for B.
 - **No value**, when there is none of these. The app has no documented table
   of typical B values, so it proposes none, and never an arbitrary floor.
+
+With two or more B's on their bound, **Apply all** in the notice's head
+applies each one's first option: the one marked preferred, otherwise option 1.
+Its tooltip lists the option it takes for each B. It is one History step, so
+one **Back** (⌘Z) undoes all of it. A single **Apply** changes the model, which
+drops the fit, so the other B's options go until you refine again: to take the
+first option for every B from one fit, use **Apply all**.
 
 Nothing changes until you choose. The Agent's `apply_adp_proposal` picks an
 option of this list: asking first, its card shows every option with its pick
@@ -304,11 +351,15 @@ magnetic model are steps too. Loading a new dataset starts a new history.
 
 - Drag the blue handles on the plot to set the fit window. **Reset range**
   returns to the whole pattern, and **optimize view** zooms onto the window.
-- On time-of-flight data the window's short-d edge is also where the
-  reflections stop: every reflection whose peak reaches a point in the window
-  is calculated, none below. The line under the plot toolbar says where they
-  stop and why ("Reflections down to d … Å, one peak support below the fit
-  window's edge"). A narrower window at short d fits faster and changes
+- On time-of-flight data the fit window also sets where the reflections
+  stop: every reflection down to one peak support (20 peak widths) below the
+  window's short-d edge is calculated, none below. A Lorentzian tail reaches
+  further than that; it is drawn only for the reflections in the list. The
+  line under the plot toolbar says where they stop and why ("Reflections down
+  to d … Å, one peak support below the fit window's edge"). Where one peak
+  support would reach below half the edge's d, the list stops at half, and
+  the line says so ("…, half the fit window's edge (… Å): a full peak support
+  would reach further"). A narrower window at short d fits faster and changes
   nothing above it.
 - The list stops earlier where the model is not valid: below a d where the
   instrument file's peak terms give no peak (σ², α or β not positive), and,
@@ -349,19 +400,35 @@ to check), and everything else works as usual.
   scrolls the page, and the plot shows "Use Ctrl + scroll to zoom". Where the
   plot fills a view that does not scroll, a plain scroll zooms. **+** and
   **−** under the plot zoom about the centre.
-- **y.** y follows the data in view. **Shift + drag** a box to zoom to it: a
-  flat box (under 20 px tall) zooms x only, a taller box also fixes y to the
-  box. **y auto** fixes the y range shown, and **y fixed** releases it.
+- **y.** y follows the data in view. An intensity axis starts at 0 as long as
+  the data then fill at least half its height. Data on an offset larger than
+  their own spread (a signal between 100.0 and 101.2, say) would be a flat
+  line at the top of such an axis, so the axis follows the data instead, from
+  just under the lowest point to just over the highest.
+- **y zoom.** Put the pointer on the y axis, left of the frame (it turns into
+  an up-down arrow). Ctrl + scroll (⌘ + scroll on a Mac), a pinch, or a plain
+  scroll where the page does not scroll, zooms y about the value under the
+  pointer. A drag there moves y up and down. Alt + scroll (⌥ + scroll on a
+  Mac) zooms y from anywhere on the plot. **Shift + drag** a box to zoom to
+  it: a flat box (under 20 px tall) zooms x only, a taller box also sets y to
+  the box. Each of these fixes y, and the button under the plot then reads
+  **y fixed**: the curves are cut at the ends of the range instead of
+  following the data. Click **y fixed**, or double-click the y axis, to let y
+  follow the data again; the x zoom stays. **y auto** fixes the range shown.
+  A y zoom stops at four times the data's range beyond either end.
 - **Pan.** Drag the plot, or scroll sideways on a trackpad (Shift + scroll
   with a mouse). Panning stops at the ends of the data.
-- **Reset.** **Reset**, a double-click, or the **0** key shows the whole
-  range with y automatic.
+- **Reset.** **Reset**, a double-click in the plot, or the **0** key shows
+  the whole range with y automatic.
 - **Keyboard.** Tab to the plot (it shows a blue focus ring). **+** and **−**
   zoom, **←** and **→** pan a tenth of the view, **Shift + ←/→** step the
-  cursor one data point, **0** resets and **Esc** hides the cursor. A screen
+  cursor one data point, **Shift + ↑/↓** zoom y about the baseline (zero, or
+  the bottom of the axis for data on an offset), **0** resets and **Esc**
+  hides the cursor. Plain **↑** and **↓** still scroll the page. A screen
   reader announces the readout.
 - **Touch.** One finger scrolls the page up and down and pans the plot
-  sideways. Two fingers pinch-zoom. A tap shows the readout there.
+  sideways. Two fingers pinch-zoom x. A tap shows the readout there. y
+  follows the data; **y auto** fixes it.
 - The zoom is kept through refinements and recalculations. It resets when
   you load other data or change the x unit. It is not saved in the project.
 
@@ -900,6 +967,146 @@ The scan itself changes neither the fit window nor the parameters, whatever
 the tab's range and starting point. With
 **both**, **The two directions agree** means the drift is in the data.
 
+#### Correlation length
+
+The Boxcar view's **Correlation length** toggle reads how far a local
+distortion reaches. It has two readings; neither changes the page's rows.
+
+**Two-phase fit** (the default). Inside a locally ordered region the atoms
+follow the local model; a pair whose atoms sit in different regions sees the
+average one. So G(r) is fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)], γ(r)
+the chance that two atoms r apart share a region. This crossover model is
+MATERIA's own construction; the closest published precedent we found fits a
+spherical-domain form factor to refined bond lengths (Qiu et al., PRL 94,
+177203 (2005)).
+
+1. Refine the average model over the whole window (for example 2–100 Å).
+2. Run **Refine per box** with a box wide enough to hold the local structure
+   (5–10 Å), with the local model's parameters free — for a symmetry-lowering
+   distortion, its subgroup's modes. Each box's refined values are a local
+   model.
+3. Click **Correlation length**; **Two-phase fit** is selected. Under **Local
+   model**, pick the box whose values are the local model: the lowest-r box
+   unless you pick another. Its positions or modes, cell, ADPs and
+   occupancies are used; the scale, Q_damp, Q_broad and correlated motion stay
+   the fit's, so G_loc and G_avg carry the same damping and broadening. Hold
+   Q_damp and Q_broad at a standard's calibration (Ni, Si): a caution says
+   when the fit refines either. Refined against the sample, Q_damp can take up
+   a crystallite size or part of the fading the crossover reads, and Q_broad a
+   microstrain, and with it part of a local strain distortion, which then
+   drops out of G_loc − G_avg.
+4. The reading gives **ξ**, the 1/e length of γ = exp(−r/ξ) (region
+   boundaries at random), and **d**, the diameter of spherical regions. One γ
+   gives different numbers in the two forms (a sphere of d = 8ξ/3 has the same
+   ∫γ dr), and neither is the threshold length many papers quote, the r where
+   a refined distortion first reaches zero within its error: compare like with
+   like. Each comes with the interval where
+   χ² rises by 1, the local fraction a, Rw against the average model's, and
+   how much of the average model's misfit the local model explains inside its
+   box. When that share is low, ξ describes only that part of the misfit:
+   refine a better local model first. The caption says what the interval
+   carries; it is narrower than the real uncertainty, and the local box and
+   the form usually move ξ more — try another box and quote both forms.
+5. The plot projects the residual on G_loc − G_avg in each box of the
+   **Boxes** plan (γ_b with its error bar) under both fitted curves a·γ(r):
+   where the model holds, the points follow the curves. **Export CSV** saves
+   them with the fits.
+
+**A separate local structure.** In place of a box of the scan, the local
+model can be a structure of its own, such as a subgroup CIF of the average.
+
+1. Under **Local model**, choose **Local structure…** and pick the CIF. It
+   becomes the local model; loading it is one History step. Choosing a box
+   again goes back to the scan's boxes, and the structure stays in the list.
+2. Click **Fit local structure**. Its scale, cell, positions and ADPs are
+   refined over the lowest box of the plan (the range's start, one box
+   width); its occupancies stay as loaded. Its Q_damp, Q_broad, δ and
+   spdiameter are held at the fit's values.
+   A free position that ends where the CIF put it is named in the status
+   line: a symmetric start can be a stationary point.
+3. ξ and d are read as above, with the local structure's G(r) as G_loc.
+
+**Refine jointly.** The reading above, the **two-step** one, holds the fit on
+screen as the average model. That fit was made without the local term, so it
+takes up part of the local structure and reads ξ short. **Refine jointly**
+refines the fit's free rows together with ξ (or d) and a, starting from the
+two-step values:
+
+- Both forms run, one after the other, each from two starts (the two-step
+  length and twice it); the lower Rw is kept, and a warning says when the two
+  end apart. It takes about a minute on a small cell; **Cancel** stops it.
+- With a box of the scan as the local model, **free** refines only the rows
+  that box refined.
+- **local rows**: **free**, the default, refines the local model's structural
+  rows too; **hold** keeps them at their values.
+- The joint ξ and d show under the two-step ones, each with its ±esd
+  interval (the curvature's, × √(N/N_ind)); the tooltip gives ±1.96 esd for
+  95 %.
+- The page's rows, fit window and last fit are not changed. The joint values
+  are kept with the result, in the report and in the saved project.
+- When the data do not determine ξ (or d) where the fit ended, it reads
+  "not determined", with no interval, and the warning under it says why. The
+  joint fit's warnings are listed under its row, each with the form that gave
+  it (ξ: or d:); past two lines the list scrolls.
+- Once a row, the local model or the range changes, the joint row fades and
+  says it is from an earlier fit: **Refine jointly** again. The report carries
+  the joint row only while it describes the page.
+
+ξ assumes a crossover form; it is not a domain or twin size. The view says so
+under the numbers, and the report under its ξ lines. Beside it, **Δχ² sphere −
+exp** compares the two forms on the same data, for the two-step fits and for
+the joint ones: positive means exp(−r/ξ) fits better, negative the spherical
+regions. A small Δχ² means the data do not tell the forms apart.
+
+**Misfit decay**: the decay of the average model's misfit, as the CoFeSn
+study measured it. It fits the Q_damp envelope, but its misfit also fades
+with the peak broadening, which the envelope does not hold, so prefer the
+two-phase fit; this reading stays for comparison.
+
+1. Refine the average model over the whole window (for example 2–100 Å).
+2. In the **Boxcar** view, click **Correlation length**. Set the **Range**
+   inside the fit window, and the box **width** and **step**. The range and
+   width are shared with the scan. The step is this view's own: 2.5 Å, half
+   the default 5 Å box, until you change it; the scan keeps its own.
+3. Each box's |G_obs − G_calc| is integrated (∫|ΔG| dr, Å⁻¹), and a decay is
+   fitted to the integrals. The instrument damps all of G(r) by
+   E(r) = exp(−(Q_damp·r)²/2), the misfit with it, so the fit's Q_damp goes
+   inside the model: y = ⟨E(r)·(a·exp(−r/ξ) + c)⟩ + bk, ⟨·⟩ the mean over each
+   box. ξ is then the misfit's 1/e decay length past the instrument's
+   damping (not the two-phase fit's ξ, nor a threshold length), c the
+   average model's own misfit (damped too), and bk the noise floor, which is
+   not. The view shows ξ ± esd, a, c and bk, the boxes with the fitted curve
+   and the floor E(r)·c + bk, and any caution: a misfit that has not levelled
+   off inside the range, ξ shorter than two steps, and overlapping boxes,
+   whose shared points make the esd an understatement. **Export CSV** saves
+   the boxes, the model's value for each, and the fit.
+4. The caption under the reading gives Q_damp and two numbers to compare: the
+   ξ of the plain decay a·exp(−r_b/ξ) + bk on the same boxes, which includes
+   the instrument's damping, and the ξ the envelope alone would read as on
+   them. A plain ξ near the envelope's is the instrument, not a local
+   structure. When the misfit falls no faster than the envelope, there is no
+   ξ to read, and the view says so. Q_damp must be the instrument's,
+   calibrated on a standard (Ni, Si) and held in the fit. A caution says when
+   the fit refines it: refined against the sample, it can take up the very
+   decay ξ measures. Another says when the fit refines Q_broad, which can
+   take up a microstrain, and with it part of the local distortion whose
+   misfit ξ reads. With Q_damp at 0 the view fits the plain decay.
+5. When the G(r) carries σ (a dG column, or σ propagated from S(Q)), each box
+   has an error bar: the data's σ summed over the box and enlarged for points
+   correlated over π/Qmax. A caption under the reading says what the bars
+   are, or why there are none. They show the data's noise only, not the
+   model's misfit, and ξ is fitted without them, as before.
+6. The reading also gives how fast the data's own amplitude falls: the same
+   decay, under the same envelope, fitted to each box's ∫|G_obs| dr ("signal
+   falls over …"). Past the instrument's envelope, the whole G(r) still
+   shrinks with r through the peak broadening, which the envelope does not
+   hold. When the misfit's ξ is not clearly shorter than the signal's, a
+   caution says ξ may measure the fading signal rather than a local
+   structure: compare the models box by box (**Refine per box**); the
+   two-phase fit puts that fading in the model.
+
+ξ follows the fit on screen. Once you open the view, the report carries ξ.
+
 ### Magnetic PDF
 
 1. Refine the nuclear PDF; a magnetic PDF needs neutron data and one phase.
@@ -921,10 +1128,28 @@ Never judge a fit by its R value alone. The definitions are in
 
 | Page | Readout | How to read it |
 | --- | --- | --- |
-| Powder | wR and GoF | GoF = wR / R_exp: the last refinement's while it describes the values on screen, else that of the curves on screen. Near 1 matches the uncertainties; below 1 is also a warning. |
+| Powder | wR, Rwp′ and GoF | GoF = wR / R_exp: the last refinement's while it describes the values on screen, else that of the curves on screen. Near 1 matches the uncertainties; below 1 is also a warning. Rwp′ is wR with the background subtracted from the observed intensity it is divided by (see below). |
 | Single crystal | R1, wR2, GooF | SHELX-style agreement factors on F² |
 | PDF | Rw | A relative measure: a PDF Rw runs higher than a Bragg wR for an equally good fit |
 
+- **wR on a high background.** wR divides the misfit by all the measured
+  intensity, Σw·y_obs². Where the background or a constant offset is far above
+  the peaks (peaks of 1 on a level of 100, say), that sum is nearly all
+  background and wR is small whatever the peaks do: a calculated pattern with
+  no peaks at all can read wR below 1 %. **Rwp′**, beside wR in the powder
+  plot's header, divides the same misfit by the intensity above the
+  background, Σw(y_obs − y_bkg)², so it does not move with the background
+  level, and neither does the GoF. Before a refinement the background is the
+  estimate made from the data when they were loaded (the figure's tooltip
+  says so); while a refinement runs the figure shows "…". When wR is under a
+  tenth of Rwp′, a line under the header says that wR is low because of the
+  background and that Rwp′ and GoF are the figures to read; its **?** gives
+  the share of Σw·y_obs² that stands above the background and the wR a
+  pattern with no peaks would have. The fit, wR itself and the refined values
+  are unchanged by any of this. The report gives Rwp′ beside wR in its
+  indices and its Result paragraph and, when the line shows, says the same in
+  the Result paragraph and under **Quality and caveats**. The Copilot reads
+  the same figure and the same line.
 - **Validation** is a view of the powder plot card and of the single-crystal
   quality card. On single crystal it opens with a **Verdict**: what needs a
   look or a fix comes first, one line each; passing checks follow as green
@@ -1039,6 +1264,7 @@ posterior samples, the single-crystal supercell result or view choices. See
 | **CIF** | yes | yes | yes | The refined structure with esds and agreement factors |
 | **mCIF** | with moments | — | — | The magnetic structure in its magnetic space group |
 | **CSV** | yes | — | yes | The observed, calculated and difference curves |
+| **Plot data (.json)** | yes | — | — | The fit for a plotting program: the curves with background and σ, the fit range, the agreement factors, and each phase's reflections with h k l, d, position and intensity ([PLOT_DATA_FORMAT.md](./PLOT_DATA_FORMAT.md)) |
 | **For a MOTIF figure…** | yes | yes | yes | One standard file for a figure in MOTIF: the mode CIF with a subgroup child active, else the mCIF with moments on, else the CIF (first phase; the **?** says which and what is left out) |
 | **.int** | — | yes | — | The reflections in FullProf format, as a `_nuc` and `_mag` pair when both are loaded |
 | **GSAS-II bundle (.zip)** | yes | — | — | CIF, `.instprm`, data, a script that builds the GSAS-II project, and a README |
@@ -1095,7 +1321,7 @@ nuclear part only.
 **Report** writes one HTML page that reads like a paper's results section:
 
 - **Result**: a short paragraph. It says what was refined against which data,
-  the outcome with its key numbers (Rwp and GoF; R1, wR2 and GooF; Rw), the
+  the outcome with its key numbers (Rwp, Rwp′ and GoF; R1, wR2 and GooF; Rw), the
   verdict against the acceptance bar and the main limitation. It is composed
   from the app's own checks (on a powder, the Validation tab's verdict and its
   causes of misfit), never by a model. A report the Copilot writes puts its

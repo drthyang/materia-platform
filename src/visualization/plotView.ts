@@ -1,6 +1,7 @@
 /**
  * Pure view maths for the interactive 1-D plots (the powder pattern, G(r), S(Q)):
- * the x window, cursor-anchored zoom, clamped pan, the wheel's zoom factor, the
+ * the x window, cursor-anchored zoom, clamped pan, the automatic y range and
+ * its manual zoom and pan, the wheel's zoom factor, the
  * data point under the cursor, the readout's precision, the reflection ticks
  * near the cursor, and the per-pixel-column decimation that keeps a redraw cheap
  * on a dense pattern. No DOM, no React: `usePlotInteraction` wires these to the
@@ -72,6 +73,79 @@ export function revealX(view: XView, x: number, domain: XView, margin = 0.1): XV
 export function isFullView(view: XView, domain: XView): boolean {
   const tol = 1e-9 * Math.abs(domain.max - domain.min || 1);
   return view.min <= domain.min + tol && view.max >= domain.max - tol;
+}
+
+/** A y range [lo, hi] in data units (lo < hi). */
+export interface YRange {
+  readonly lo: number;
+  readonly hi: number;
+}
+
+/** Headroom of the automatic y range, as a fraction of what it spans. */
+const Y_PAD = 0.06;
+
+/**
+ * The automatic y range for data spanning [min, max] (with their ±σ) in view.
+ *
+ * The axis keeps zero as long as the data then fill at least half its height:
+ * an intensity axis runs from 0 to the tallest point (plus headroom), a signed
+ * one (`signed`: a G(r)) from the lowest lobe to the tallest. Data sitting on
+ * an offset larger than their own spread (min ≥ max / 2, e.g. 100.0 to 101.2)
+ * would be a flat line at the top of such an axis, so the range follows the
+ * data instead, with the same headroom at both ends. The same holds for data
+ * all below zero on a signed axis.
+ *
+ * An intensity axis with nothing above zero shows [0, 1]; negative points
+ * there stay below the axis, as before.
+ */
+export function autoYRange(min: number, max: number, signed: boolean): YRange {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max < min) return { lo: signed ? -Y_PAD : 0, hi: 1 + Y_PAD };
+  const tight = (): YRange => {
+    const pad = Y_PAD * (max - min) || Y_PAD * Math.abs(max) || 1;
+    return { lo: min - pad, hi: max + pad };
+  };
+  if (min > 0 && min >= 0.5 * max) return tight();
+  if (signed) {
+    if (max < 0 && max <= 0.5 * min) return tight();
+    const lo = Math.min(0, min);
+    const pad = Y_PAD * (max - lo || 1);
+    return { lo: lo - pad, hi: max + pad };
+  }
+  return { lo: 0, hi: (max > 0 ? max : 1) * (1 + Y_PAD) };
+}
+
+/**
+ * How far a manual y zoom or pan may go: the whole data's automatic range with
+ * four of its spans added at each end, and no narrower than a millionth of it.
+ * Wide enough to bring a calculated curve that is far off the data into view,
+ * narrow enough that the data cannot be lost.
+ */
+export function yLimits(full: YRange): { readonly domain: XView; readonly minSpan: number } {
+  const span = full.hi - full.lo;
+  if (!(span > 0) || !Number.isFinite(span)) return { domain: { min: -1e300, max: 1e300 }, minSpan: 1e-300 };
+  return { domain: { min: full.lo - 4 * span, max: full.hi + 4 * span }, minSpan: span * 1e-6 };
+}
+
+/** Zoom a y range by `factor` (< 1 zooms in) about the value `anchor`, inside `full`'s limits (`yLimits`). */
+export function zoomYAt(range: YRange, anchor: number, factor: number, full: YRange): YRange {
+  const { domain, minSpan } = yLimits(full);
+  const v = zoomAt({ min: range.lo, max: range.hi }, anchor, factor, domain, minSpan);
+  return { lo: v.min, hi: v.max };
+}
+
+/** Shift a y range by `dy` data units, inside `full`'s limits (span unchanged). */
+export function panYBy(range: YRange, dy: number, full: YRange): YRange {
+  const v = panBy({ min: range.lo, max: range.hi }, dy, yLimits(full).domain);
+  return { lo: v.min, hi: v.max };
+}
+
+/**
+ * The value a keyboard y zoom holds still: zero where the axis shows it (peaks
+ * grow from the baseline, a G(r) about its zero line), else the end of the
+ * axis nearest zero (the floor of data on an offset).
+ */
+export function yZoomAnchor(range: YRange): number {
+  return Math.min(range.hi, Math.max(range.lo, 0));
 }
 
 /**

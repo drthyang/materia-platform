@@ -530,7 +530,7 @@ Single-crystal page only. The riding model for hydrogen, as SHELXL's AFIX and as
 
 ### merge_equivalents
 
-Single-crystal page only. Fit the measurement's equivalents merged, as SHELXL merges them before it refines (MERG 2): each set of symmetry-equivalent measurements becomes one reflection, their mean weighted by 1/σ², its σ the larger of the propagated one and the spread. In a non-centrosymmetric group the Friedel opposites stay apart — their difference is the anomalous signal the absolute structure (the Flack x) rests on — and in a centrosymmetric one they merge with the rest. R1, wR2 and GooF are then on unique reflections, comparable with SHELXL's; R_int and the redundancy still read the measurement as loaded. For monochromatic data with equivalents measured (a SHELX .hkl, a CIF's own measurement); not for a time-of-flight Laue file (each measurement has its own wavelength and extinction) or a refinement's listing (merged already). The fit and its outliers then read the reflections SHELXL would. `on: false` fits every measurement again. The omissions are cleared (they named the other set's reflections), and so is the last fit.
+Single-crystal page only. Fit the measurement's equivalents merged, as SHELXL merges them before it refines (MERG 2): each set of symmetry-equivalent measurements becomes one reflection (within a batch: measurements of different batches never merge, each reflection keeps its batch, and the batch scales stay in the fit), their mean weighted by 1/σ², its σ the larger of the propagated one and the spread. In a non-centrosymmetric group the Friedel opposites stay apart — their difference is the anomalous signal the absolute structure (the Flack x) rests on — and in a centrosymmetric one they merge with the rest. R1, wR2 and GooF are then on unique reflections, comparable with SHELXL's; R_int and the redundancy still read the measurement as loaded. For monochromatic data with equivalents measured (a SHELX .hkl, a CIF's own measurement); not for a time-of-flight Laue file (each measurement has its own wavelength and extinction) or a refinement's listing (merged already). The fit and its outliers then read the reflections SHELXL would. `on: false` fits every measurement again. The omissions are cleared (they named the other set's reflections), and so is the last fit.
 
 ```json
 {
@@ -762,7 +762,7 @@ Powder page only. For a fit refined to the best its space group allows that is s
 
 ### diagnose_fit
 
-Powder page only. Why the fit on screen is not good, cause by cause, each with the share of χ² it carries and what to do: background (misfit between the peaks, with the number of terms the points there justify), an unexplained peak (excess between the lines that no reflection explains: to explain, never to fit with the background), peak positions (residual on one side of every peak: zero, cell, displacement), asymmetry (one-sided residual at low angle), peak width/shape (± lobes everywhere), intensity falling off with angle wrongly (a Wilson-type ΔB: ADPs, absorption, roughness), texture (intensity misfit following the angle to a low-index direction: preferred orientation), and what is left for the structure. Also the background-subtracted Rwp′, the Durbin–Watson statistic, χ² by d shell, and the reflections that carry the most χ². Call it when assess_refinement says the fit is poor or fair and you need to know what to free next; it reads the curves on screen, refined or not.
+Powder page only. Why the fit on screen is not good, cause by cause, each with the share of χ² it carries and what to do: background (misfit between the peaks, with the number of terms the points there justify), an unexplained peak (excess between the lines that no reflection explains: to explain, never to fit with the background), peak positions (residual on one side of every peak: zero, cell, displacement), asymmetry (one-sided residual at low angle), peak width/shape (± lobes everywhere), intensity falling off with angle wrongly (a Wilson-type ΔB: ADPs, absorption, roughness), texture (intensity misfit following the angle to a low-index direction: preferred orientation), and what is left for the structure. Also the background-subtracted Rwp′, the Durbin–Watson statistic, χ² by d shell, and the reflections that carry the most χ². With the axial asymmetry on, `asymmetryDomain` says in one line how many peaks inside the fit window lie outside the range the asymmetric peak is accurate in (2θ < 90°, a tail up to 256 peak widths long, S/L and H/L ≤ 0.2, tan 2θ ≥ S/L + H/L; above 90° no tail is drawn); refine gives the same line, and it is absent when there are none. Call it when assess_refinement says the fit is poor or fair and you need to know what to free next; it reads the curves on screen, refined or not.
 
 ```json
 {
@@ -1656,7 +1656,7 @@ Restrict the refinement to a window, or pass whole:true to undo it: the whole pa
 
 ### refine
 
-Run the refinement of the free parameters, as the Refine button does, and wait for it. mode "thorough" is the Prefit / Escape-minimum button instead: with no fit yet, a multi-start search (on powder, after a Le Bail cell pre-fit); after a fit, a light multi-start nudge out of a local minimum. Correlated parameters are never refined together: before it runs (and before the user is asked), it measures the free set at the current values, and refuses when two free parameters correlate at |ρ| ≥ 0.95 or the data cannot determine a combination of them, naming them with the physical reason; fix one of each pair with set_free, or refine them in separate stages. Returns the outcome (status; wR and GoF on powder, Rw on PDF; iterations, free count; any pair that correlates at the refined values) and the step it recorded.
+Run the refinement of the free parameters, as the Refine button does, and wait for it. mode "thorough" is the Prefit / Escape-minimum button instead: with no fit yet, a multi-start search (on powder, after a Le Bail cell pre-fit); after a fit, a light multi-start nudge out of a local minimum. Correlated parameters are never refined together: before it runs (and before the user is asked), it measures the free set at the current values, and refuses when two free parameters correlate at |ρ| ≥ 0.95 or the data cannot determine a combination of them, naming them with the physical reason; fix one of each pair with set_free, or refine them in separate stages. Returns the outcome (status; wR and GoF on powder, Rw on PDF; iterations, free count; any pair that correlates at the refined values) and the step it recorded. On powder, `asymmetryDomain`, when present, counts the peaks outside the axial asymmetry's accurate range (diagnose_fit says what that range is).
 
 ```json
 {
@@ -1723,6 +1723,44 @@ PDF page only. The way to answer whether the local structure differs from the av
       "type": "integer",
       "minimum": 0,
       "maximum": 16
+    }
+  },
+  "additionalProperties": false
+}
+```
+
+### correlation_length
+
+PDF page only. How far a local distortion reaches, no refinement (the Boxcar view's Correlation length). Default: G(r) fitted as c·[G_avg + a·γ(r)·(G_loc − G_avg)], G_avg the fit on screen, G_loc the lowest-r box of the last boxcar scan, γ = exp(−r/ξ) or spheres of diameter d. `kind` misfit: a·exp(−r_b/ξ) + bk fitted to ∫|G_obs − G_calc| per box, under the fit's Q_damp envelope. Returns ξ, `warnings`, or `issue`.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": [
+        "twoPhase",
+        "misfit"
+      ]
+    },
+    "width": {
+      "description": "Box width in Å (default 5)",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "step": {
+      "description": "Advance between boxes in Å (default 2.5)",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "min": {
+      "description": "Lower r in Å (default: the fit window's)",
+      "type": "number"
+    },
+    "max": {
+      "description": "Upper r in Å (default: the fit window's)",
+      "type": "number"
     }
   },
   "additionalProperties": false
@@ -1827,7 +1865,7 @@ PDF page only. ✕ clear on the Subgroups view: back to the loaded structure's g
 
 ### reset_parameters
 
-Put parameters back to their starting values (the values the model was loaded with) and clear the result: `parameters` (ids or globs) for only those — e.g. a profile term that refined to an unphysical value — or every parameter when omitted (the Reset control). Recorded as a step, so it can be undone. It sets no value of your choosing.
+Put parameters back to their starting values (as loaded): `parameters` (ids or globs) for only those — e.g. a profile term that refined to an unphysical value — or all when omitted (the Reset control). Some: the fit stays, and they and the rows tied to them have no esd until the next fit. All: the fit is cleared. Recorded as a step, so it can be undone. It sets no value of your choosing.
 
 ```json
 {

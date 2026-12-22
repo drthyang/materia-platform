@@ -29,15 +29,21 @@
  * structure the gauge bug did not touch) is returned as it is.
  */
 
+import { withoutCrossBatchFit } from "@/app/reopenMergedFit";
+import { readOtherwiseText, withoutSatelliteFit } from "@/app/reopenSatelliteFit";
+import { withoutMergedSatellitesFit } from "@/app/reopenMergedSatellites";
+import { severalKText } from "@/core/export/fullprofInt";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfWorkspace, Workspace } from "@/core/project/types";
 import { ProjectFileError } from "@/core/project/validate";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
+import { momentBindingKey, type MagneticModel } from "@/core/magnetic/types";
+import { modelAlongAxes } from "@/core/magnetic/moment";
 import { buildSymmetryModes, positionShiftValuesFor } from "@/core/crystal/distortionModes";
 import { buildPdfSpec } from "@/core/workflow/pdf";
 import { applyParameters } from "@/core/workflow/apply";
 import { orthogonalizationMatrix } from "@/core/crystal/unitCell";
-import { tieReferences } from "@/core/refinement/constraints";
+import { resolveTies, withoutEsd, tieReferences } from "@/core/refinement/constraints";
 
 export type ModeBasisReopen =
   | { readonly kind: "unchanged" }
@@ -188,9 +194,64 @@ function atomicReopen(structure: StructureModel, ws: PdfWorkspace, saved: readon
 /**
  * A file's workspace as the app reopens it (a project, an autosave, a history
  * step): a PDF workspace on an earlier own-mode basis converted, with the note
- * to show; throws ProjectFileError, with the plain reason, when it is refused.
+ * to show; a single-crystal one without a fit of equivalents merged across
+ * batches, or of indices cut to whole numbers, with its note; throws
+ * ProjectFileError, with the plain reason, when it is refused.
  */
 export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace): { readonly workspace: Workspace; readonly note: string | null } {
+  const opened = reopenedByPage(structures, ws);
+  // A moment in Cartesian components that the magnetic modes drive (a project written by hand or by an MCP client): read along the
+  // crystal axes now, which changes its calculated intensities. The model is taken along the axes (so a save by this version stores it
+  // so, and says this no more), its saved fit is not shown and its esds go, the values stay. Said in one line, the page only.
+  const cartesian = cartesianModeMomentText(opened.workspace);
+  if (!cartesian) return opened;
+  const workspace = alongAxesWithoutFit(structures, opened.workspace);
+  return { workspace, note: opened.note ? `${opened.note} ${cartesian}` : cartesian };
+}
+
+/** The workspace with its magnetic models along the crystal axes of the cell at its values, and without its saved fit or esds. */
+function alongAxesWithoutFit(structures: readonly StructureModel[], ws: Workspace): Workspace {
+  const { lastResult: _r, ...refinement } = ws.refinement;
+  const values = Object.fromEntries(refinement.parameters.map((p) => [p.id, p.value]));
+  const cell = applyParameters(structures[0]!, refinement.bindings, resolveTies(refinement.parameters, values)).model.cell;
+  const cleared = { ...refinement, parameters: refinement.parameters.map(withoutEsd) };
+  const moved = {
+    ...ws,
+    refinement: cleared,
+    ...("magnetic" in ws && ws.magnetic ? { magnetic: modelAlongAxes(ws.magnetic, cell) } : {}),
+    ...("spinModel" in ws && ws.spinModel ? { spinModel: { ...ws.spinModel, magnetic: modelAlongAxes(ws.spinModel.magnetic, cell) } } : {}),
+  };
+  return moved as Workspace;
+}
+
+/** The one line for a project whose magnetic model has a moment in Cartesian components that its mode rows drive; null otherwise. */
+export function cartesianModeMomentText(ws: Workspace): string | null {
+  const pairs: { readonly magnetic: MagneticModel; readonly bindings: readonly ParameterBinding[] }[] = [];
+  if ("magnetic" in ws && ws.magnetic) pairs.push({ magnetic: ws.magnetic, bindings: ws.refinement.bindings });
+  if ("spinModel" in ws && ws.spinModel) pairs.push({ magnetic: ws.spinModel.magnetic, bindings: ws.spinModel.bindings });
+  const driven = pairs.some(({ magnetic, bindings }) => {
+    const keys = new Set(bindings.flatMap((b) => (b.kind === "momentMode" && b.targetKey ? [b.targetKey] : [])));
+    return magnetic.moments.some((m) => m.frame === "cartesian" && keys.has(momentBindingKey(m)));
+  });
+  return driven ? "This project's magnetic moments are given in Cartesian components; they are now read along the crystal axes, as its magnetic modes are, which changes its calculated intensities: the fit saved in it is not shown, and the values are as saved. Refine again." : null;
+}
+
+function reopenedByPage(structures: readonly StructureModel[], ws: Workspace): { readonly workspace: Workspace; readonly note: string | null } {
+  if (ws.technique === "singleCrystal") {
+    const merged = withoutCrossBatchFit(structures, ws);
+    const satellites = withoutSatelliteFit(structures, merged.workspace);
+    // A fit merged across batches by an earlier version took the satellites in too: said beside it.
+    const read = merged.note ? readOtherwiseText(structures, ws) : null;
+    // Merged under a magnetic model by an earlier version, the satellites merged with the nuclear reflections (reopenMergedSatellites.ts).
+    const magnetic = withoutMergedSatellitesFit(structures, satellites.workspace);
+    // Rows an earlier version read at one k, numbered for several of their file's list, which the project does not keep.
+    const several = ([["The reflections", ws.dataset], ["The magnetic data", ws.magneticDataset]] as const).flatMap(([what, d]) => {
+      const text = d ? severalKText(d.reflections) : null;
+      return text ? [`${what} of this project: ${text} before exporting or merging them.`] : [];
+    });
+    const first = merged.note ? (read ? `${merged.note} ${read}` : merged.note) : satellites.note;
+    return { workspace: magnetic.workspace, note: [first, magnetic.note, ...several].filter((t) => t !== null).join(" ") || null };
+  }
   if (ws.technique !== "pdf") return { workspace: ws, note: null };
   const r = reopenOwnModeBasis(structures, ws);
   if (r.kind === "refused") throw new ProjectFileError(r.message);

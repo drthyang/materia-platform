@@ -75,18 +75,25 @@ const BACKGROUND: { readonly type: BackgroundType; readonly terms: number } = { 
 // Re-made 2026-11-26 with every reflection the window reaches (THY-90), through
 // the page's own refine and with the same steps, from those values: the B_iso of
 // both phases and the Mn x with the eight rows, then the Mn₃Ga mustrain, then the
-// eight rows, three times over (the last cycle moved wR by under 10⁻⁶); the TOF
-// profile and the zero held at the first snapshot's values. The demo opens with
-// the rows the spec frees (scale, background, cell of both phases) free and the
-// rest held at these values. Keyed by parameter id so it is applied after the
-// spec is (deterministically) rebuilt from the model.
+// eight rows, three times over; the TOF profile and the zero held at the first
+// snapshot's values. Re-made 2026-11-30 the same way from those values, on the
+// file read as GSAS-II reads it (bin centres, parsers/tofBins.ts): Mn₃Ga a =
+// 5.41965 → 5.42182 Å, c = 4.37365 → 4.37540 Å, MnO a = 4.45618 → 4.45796 Å,
+// wR 3.878 → 3.877 % (the last cycle moved nothing by more than 10⁻⁴ esd).
+// GSAS-II v5.11.0 reading the same file, from these values, with a six-term
+// Chebyshev background and the phase scales, background and cells refined:
+// Mn₃Ga a = 5.42181(11), c = 4.37541(6) Å, MnO a = 4.45808(20) Å; MATERIA the
+// same way: 5.42182(4), 4.37540(6), 4.45800(14) Å.
+// The demo opens with the rows the spec frees (scale, background, cell of both
+// phases) free and the rest held at these values. Keyed by parameter id so it
+// is applied after the spec is (deterministically) rebuilt from the model.
 const REFINED_PARAMS: Record<string, number> = {
-  p0_scale: 1.355988698869731,
-  bkg0: 56.3859306230745,
-  bkg1: 41.89773685932163,
-  bkg2: 53.657611212512656,
-  p0_cell_a: 5.419653343426597,
-  p0_cell_c: 4.373648035563087,
+  p0_scale: 1.3544336710416842,
+  bkg0: 56.388447580812965,
+  bkg1: 41.89997781644825,
+  bkg2: 53.6318818147814,
+  p0_cell_a: 5.421820115043801,
+  p0_cell_c: 4.375397241090292,
   tof_difC: 22585.8,
   tof_difA: 0,
   tof_difB: 0,
@@ -99,16 +106,16 @@ const REFINED_PARAMS: Record<string, number> = {
   tof_sig2: 559.4307113995054,
   tof_sigQ: 0,
   zero: 0.10901248683627304,
-  p0_B_Mn1: 1.008448995885849,
-  p0_B_Ga1: 0.9222001866779753,
-  p0_pos_Mn1_0: 0.005018341684703461,
+  p0_B_Mn1: 1.009291602779649,
+  p0_B_Ga1: 0.922739233786128,
+  p0_pos_Mn1_0: 0.00502456939013445,
   p0_occ_Mn1: 0.978,
   p0_occ_Ga1: 1.005,
-  mustrainIso: 616.822856364343,
-  p1_scale: 0.09523639010707687,
-  p1_cell_a: 4.4561772088435845,
-  p1_B_Mn1: 1.0793499572385865,
-  p1_B_O1: 1.0675160231596907,
+  mustrainIso: 616.3249033556269,
+  p1_scale: 0.09511840171419485,
+  p1_cell_a: 4.457960292118704,
+  p1_B_Mn1: 1.0791526498410742,
+  p1_B_O1: 1.0682260368315328,
   p1_occ_Mn1: 1,
   p1_occ_O1: 1,
 };

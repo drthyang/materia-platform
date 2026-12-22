@@ -101,7 +101,7 @@ const phaseOwn = (p: RefinementParameter): boolean => !SHARED_KINDS.has(p.kind) 
  * by id (keptRows) keeps every phase's values, free states and ties when a
  * phase comes in or goes.
  */
-export function rowsForPhases(rows: readonly RefinementParameter[], from: readonly StructureModel[], to: readonly StructureModel[]): RefinementParameter[] {
+export function rowsForPhases(rows: readonly RefinementParameter[], from: readonly Pick<StructureModel, "id">[], to: readonly Pick<StructureModel, "id">[]): RefinementParameter[] {
   // Each phase's place in the new list (-1: gone); a repeated id is matched in order.
   const taken = new Set<number>();
   const place = from.map((f) => {

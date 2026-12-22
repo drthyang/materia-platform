@@ -12,7 +12,7 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { PowderPattern } from "@/core/diffraction/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { resolveTies } from "@/core/refinement/constraints";
-import { excludedPointMask } from "@/core/refinement/factors";
+import { excludedPointMask } from "@/core/refinement/pointSelection";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { phaseBindingsFor } from "@/core/workflow/multiPhase";
 import { magneticDRange, modelledFitRange, reflectionDRange, reflectionRange, startValues, type PowderProfile, type ReflectionRange } from "@/core/workflow/powder";
@@ -98,7 +98,7 @@ export function shortDReading(p: ShortDPage, window: Window | null): ShortDReadi
   if (!tof && range.stop === "data") return null;
   // The points the scored window drops from the fit window.
   const scored = scoredWindow(p, window);
-  const excluded = excludedPointMask(pattern.points.map((pt) => pt.yObs));
+  const excluded = excludedPointMask(pattern.points.map((pt) => pt.yObs), pattern.points);
   let leftOut = 0;
   pattern.points.forEach((pt, i) => {
     if (excluded[i]) return;
@@ -135,12 +135,13 @@ export function shortDNote(r: ShortDReading | null): { line: string; detail: str
     : "";
   if (range.stop === "profile") {
     return {
-      line: `Reflections stop at d ${fmtD(range.dMin)} Å: below it the profile gives ${range.which} ≤ 0, no peak.${left}${trim}`,
+      line: `Reflections stop at d ${fmtD(range.dMin)} Å: below it the profile gives ${range.notFinite ? `${range.which} out of range` : `${range.which} ≤ 0`}, no peak.${left}${trim}`,
       detail: [
-        `Below d ${fmtD(range.dMin)} Å the peak terms (the instrument file's, or the profile rows') give a non-positive ${range.which}: no peak is defined there, so no reflection is calculated below it.${leftDetail}`,
+        `Below d ${fmtD(range.dMin)} Å the peak terms (the instrument file's, or the profile rows') give ${range.notFinite ? `a ${range.which} the peak function has no finite value for` : `a non-positive ${range.which}`}: no peak is defined there, so no reflection is calculated below it.${leftDetail}`,
         "An instrument file is fitted over the d-range of its standard; below that its terms are an extrapolation.",
-        `To fit that part of the data, use an instrument file calibrated to shorter d; otherwise set the fit window above ${fmtD(range.dMin)} Å.${trimDetail}`,
-      ].join(" "),
+        // The advice only where points are left out: a window that starts above the stop has no such part of the data.
+        ...(r.leftOut > 0 ? [`To fit that part of the data, use an instrument file calibrated to shorter d; otherwise set the fit window above ${fmtD(range.dMin)} Å.`] : []),
+      ].join(" ") + trimDetail,
       warn: r.leftOut > 0,
     };
   }
@@ -151,9 +152,17 @@ export function shortDNote(r: ShortDReading | null): { line: string; detail: str
       warn: r.leftOut > 0,
     };
   }
+  // One peak support would reach below half the edge's d, or has no d to end at: the list stops at half (ReflectionRange.capped).
+  if (range.capped) {
+    return {
+      line: `Reflections down to d ${fmtD(range.dMin)} Å, half the fit window's edge (${fmtD(range.windowD)} Å): a full peak support would reach further.${trim}`,
+      detail: `The fit window sets the shortest d: every reflection down to half the d of the window's short-d edge is calculated, none below. One peak support (20 peak widths) would reach further; the list is capped at half the edge's d. A Lorentzian tail reaches further than a peak support; it is drawn only for the reflections in the list. A narrower window at short d calculates fewer.${trimDetail}`,
+      warn: false,
+    };
+  }
   return {
     line: `Reflections down to d ${fmtD(range.dMin)} Å, one peak support below the fit window's edge (${fmtD(range.windowD)} Å).${trim}`,
-    detail: `The fit window sets the shortest d: every reflection whose peak reaches a point in the window is calculated, none below. A narrower window at short d calculates fewer.${trimDetail}`,
+    detail: `The fit window sets the shortest d: every reflection down to one peak support (20 peak widths) below the window's short-d edge is calculated, none below. A Lorentzian tail reaches further than that; it is drawn only for the reflections in the list. A narrower window at short d calculates fewer.${trimDetail}`,
     warn: false,
   };
 }

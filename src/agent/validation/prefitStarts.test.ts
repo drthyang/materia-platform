@@ -82,7 +82,7 @@ describe("the Prefit's Le Bail stage, from a start further off than the plain fi
       start.dx = 0;
       start.snapped = false;
     }
-  });
+  }, 30_000); // Measured: 3.8 s at most on CI (median 2.7 s) for one start, 1.4 s locally (11-28 watch list; local on c5c2b0b2).
 
   it.each([
     // The case's own start first; then others up to 2 % off on either axis. On main's data the plain fit

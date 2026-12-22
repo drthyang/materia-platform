@@ -29,7 +29,7 @@ function gaussian(seed = 11): () => number {
 }
 
 /** Observed: the model with this correction (at these values) plus noise; calculated: the same model without it. */
-function judge(corrections: SampleCorrections, values: Record<string, number>, seed = 11) {
+function judge(corrections: SampleCorrections, values: Record<string, number>, seed = 11, page: { asymmetryOn?: boolean } = {}) {
   const truthSpec = buildPowderSpec(structure, grid, D1A, true, 4, {}, "isotropic", corrections);
   const set = (params: readonly RefinementParameter[], v: Record<string, number>): RefinementParameter[] => params.map((p) => (p.id in v ? { ...p, value: v[p.id]! } : p));
   const truth = set(truthSpec.params, { scale: 1, bkg0: 50, bkg1: 0, bkg2: 0, bkg3: 0, ...values });
@@ -52,6 +52,7 @@ function judge(corrections: SampleCorrections, values: Record<string, number>, s
     x: curves.x, yObs: curves.yObs, yCalc: curves.yCalc, ...(curves.yBackground ? { yBackground: curves.yBackground } : {}),
     sigma, include, nParams: 8, d, reflections, phases: [structure], twoTheta: true,
     xOf: (dd) => (2 * Math.asin(1.909 / (2 * dd)) * 180) / Math.PI,
+    ...page,
   });
 }
 
@@ -60,7 +61,20 @@ describe("the fit diagnosis", () => {
     const dx = judge({ asymmetry: true }, { asymSL: 0.06 });
     expect(dx.causes[0]?.id).toBe("asymmetry");
     expect(dx.causes[0]?.action).toMatch(/set_corrections asymmetry/);
+    expect(dx.causes[0]?.action).toBe("Axial-divergence asymmetry the symmetric profile cannot follow: add the asymmetry correction (set_corrections asymmetry) and refine S/L and H/L with the profile.");
     expect(dx.validation.durbinWatson?.correlated).toBe(true);
+  });
+
+  it("says to free S/L, not to switch the correction on, when the page has the asymmetry rows already", () => {
+    // The same residual, read on a page whose asymmetry is on (as a load with S/L and H/L in the instrument file leaves it).
+    const dx = judge({ asymmetry: true }, { asymSL: 0.06 }, 11, { asymmetryOn: true });
+    expect(dx.causes[0]?.id).toBe("asymmetry");
+    expect(dx.causes[0]?.action).toBe("Axial-divergence asymmetry that S/L and H/L at their present values do not follow: the correction is on already, so free S/L (set_free) and refine it with the profile; H/L follows it, or is freed with it where it is a row of its own.");
+    expect(dx.causes[0]?.action).not.toMatch(/set_corrections/);
+    // The evidence and the share are the residual's, the same either way.
+    const off = judge({ asymmetry: true }, { asymSL: 0.06 });
+    expect(dx.causes[0]?.evidence).toBe(off.causes[0]?.evidence);
+    expect(dx.causes[0]?.share).toBe(off.causes[0]?.share);
   });
 
   it("names texture along the axis it was simulated with", () => {

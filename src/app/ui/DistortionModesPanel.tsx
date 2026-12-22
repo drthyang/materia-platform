@@ -12,6 +12,7 @@
  * decomposed against (withParentModes) — the counterpart of Mode CIF ↓.
  */
 
+import { fittedEsds } from "@/core/refinement/constraints";
 import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ModesInForce } from "@/app/pdfPage";
 import { isodistortAmplitudes, type DistortionMode, type DistortionModeSet } from "@/core/crystal/distortionModes";
@@ -214,7 +215,8 @@ export function DistortionModesPanel({ modeSet, modes, params, result, spaceGrou
   const atomRow = (m: DistortionMode, indent: boolean): JSX.Element => {
     const i = modeSet.modes.indexOf(m);
     const p = params.find((q) => q.id === m.id);
-    const esd = result?.esd[m.id] ?? p?.esd;
+    // With a fit, its esd unless the row was edited since; without one, the row's own.
+    const esd = result ? fittedEsds(params, result)[m.id] : p?.esd;
     const shown = arrows?.kind === "mode" && arrows.id === m.id;
     return (
       <tr

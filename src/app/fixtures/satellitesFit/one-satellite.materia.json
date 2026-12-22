@@ -1,0 +1,177 @@
+{
+  "schemaVersion": 2,
+  "metadata": {
+    "title": "one-satellite (saved on main bfa4b29f)",
+    "createdAt": "2026-12-21T00:00:00.000Z",
+    "modifiedAt": "2026-12-21T00:00:00.000Z",
+    "appVersion": "main bfa4b29f"
+  },
+  "structures": [
+    {
+      "id": "s",
+      "name": "s",
+      "cell": {"a": 4, "b": 5, "c": 6, "alpha": 90, "beta": 90, "gamma": 90},
+      "spaceGroup": {
+        "hermannMauguin": "P 1",
+        "operations": [
+          {"rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "translation": [0, 0, 0], "xyz": "x,y,z"}
+        ]
+      },
+      "sites": [
+        {"label": "Mn1", "element": "Mn", "position": [0.1, 0.25, 0.2], "occupancy": 1, "adp": {"kind": "isotropic", "bIso": 0.5}},
+        {"label": "O1", "element": "O", "position": [0.3, 0.6, 0.4], "occupancy": 1, "adp": {"kind": "isotropic", "bIso": 0.8}}
+      ]
+    }
+  ],
+  "workspace": {
+    "technique": "singleCrystal",
+    "dataset": {
+      "id": "d",
+      "name": "d",
+      "radiation": {"kind": "neutron", "wavelength": 1.1},
+      "reflections": [
+        {"h": -3, "k": -3, "l": 0, "iObs": 1070.947157817299, "sigma": 32.91097836702311},
+        {"h": -3, "k": -3, "l": 1, "iObs": 1266.3492775488353, "sigma": 39.53768523500297},
+        {"h": -3, "k": -3, "l": 2, "iObs": 659.4116123223249, "sigma": 20.809697185847405},
+        {"h": -3, "k": -3, "l": 3, "iObs": 65.13126404620316, "sigma": 2.992093576542955},
+        {"h": -3, "k": -2, "l": 0, "iObs": 956.0337263156201, "sigma": 29.448657123068195},
+        {"h": -3, "k": -2, "l": 1, "iObs": 180.5459759822975, "sigma": 6.420003933217999},
+        {"h": -3, "k": -2, "l": 2, "iObs": 174.13908100208695, "sigma": 6.226651339421138},
+        {"h": -3, "k": -2, "l": 3, "iObs": 860.5389428115308, "sigma": 27.091033449232473},
+        {"h": -3, "k": -1, "l": 0, "iObs": 90.72509857294534, "sigma": 3.7483750863561878},
+        {"h": -3, "k": -1, "l": 1, "iObs": 762.359849875751, "sigma": 23.833181570230284},
+        {"h": -3, "k": -1, "l": 2, "iObs": 1378.9871958596907, "sigma": 42.76098633541085},
+        {"h": -3, "k": -1, "l": 3, "iObs": 1075.473188083095, "sigma": 33.68499580348596},
+        {"h": -3, "k": 0, "l": 0, "iObs": 1371.9321542766213, "sigma": 41.889302487505525},
+        {"h": -3, "k": 0, "l": 1, "iObs": 1349.1520676655998, "sigma": 41.50353809202447},
+        {"h": -3, "k": 0, "l": 2, "iObs": 539.6107331601637, "sigma": 17.038182185256993},
+        {"h": -3, "k": 0, "l": 3, "iObs": 49.787546940610916, "sigma": 2.465536063217497},
+        {"h": -3, "k": 1, "l": 0, "iObs": 764.3672557453422, "sigma": 24.05831720586812},
+        {"h": -3, "k": 1, "l": 1, "iObs": 90.89851515046217, "sigma": 3.705767941842114},
+        {"h": -3, "k": 1, "l": 2, "iObs": 333.1181209940354, "sigma": 11.064328645182487},
+        {"h": -3, "k": 1, "l": 3, "iObs": 1095.2984095652735, "sigma": 33.684995803486},
+        {"h": -3, "k": 2, "l": 0, "iObs": 183.04206713587965, "sigma": 6.486119446764113},
+        {"h": -3, "k": 2, "l": 1, "iObs": 948.8845192559842, "sigma": 29.17617384491874},
+        {"h": -3, "k": 2, "l": 2, "iObs": 1370.4494752321316, "sigma": 42.06307530074525},
+        {"h": -3, "k": 2, "l": 3, "iObs": 856.4700154566488, "sigma": 27.09103344923238},
+        {"h": -3, "k": 3, "l": 0, "iObs": 1311.8047089533304, "sigma": 39.90242068821491},
+        {"h": -3, "k": 3, "l": 1, "iObs": 1047.453090163781, "sigma": 32.609076052879566},
+        {"h": -3, "k": 3, "l": 2, "iObs": 300.9412611231611, "sigma": 9.898521136611237},
+        {"h": -3, "k": 3, "l": 3, "iObs": 67.20909715992599, "sigma": 2.992093576542972},
+        {"h": -2, "k": -3, "l": 0, "iObs": 1438.4117645764918, "sigma": 44.25780120544579},
+        {"h": -2, "k": -3, "l": 1, "iObs": 764.1965482006144, "sigma": 23.77278727615457},
+        {"h": -2, "k": -3, "l": 2, "iObs": 84.46157703685692, "sigma": 3.57087745738228},
+        {"h": -2, "k": -3, "l": 3, "iObs": 315.6816667744524, "sigma": 10.51210212037815},
+        {"h": -2, "k": -2, "l": 0, "iObs": 211.32891742489895, "sigma": 7.29115546170639},
+        {"h": -2, "k": -2, "l": 1, "iObs": 203.56362741595896, "sigma": 7.2148193031182695},
+        {"h": -2, "k": -2, "l": 2, "iObs": 1001.4202541612703, "sigma": 31.507319330484133},
+        {"h": -2, "k": -2, "l": 3, "iObs": 1450.852977680961, "sigma": 44.554582071700416},
+        {"h": -2, "k": -1, "l": 0, "iObs": 868.2443082301827, "sigma": 26.75589687429073},
+        {"h": -2, "k": -1, "l": 1, "iObs": 1597.7691768636812, "sigma": 48.78237928937616},
+        {"h": -2, "k": -1, "l": 2, "iObs": 1279.2082464423318, "sigma": 39.162344928050814},
+        {"h": -2, "k": -1, "l": 3, "iObs": 362.15250779622687, "sigma": 11.763533764416108},
+        {"h": -2, "k": 0, "l": 0, "iObs": 1520.5182392260253, "sigma": 46.49787014813494},
+        {"h": -2, "k": 0, "l": 1, "iObs": 619.4046927804345, "sigma": 19.534221301741745},
+        {"h": -2, "k": 0, "l": 2, "iObs": 65.9250939999565, "sigma": 3.0165835851179112},
+        {"h": -2, "k": 0, "l": 3, "iObs": 567.2429360676878, "sigma": 18.086580397535663},
+        {"h": -2, "k": 1, "l": 0, "iObs": 109.29356647028018, "sigma": 4.27484027347621},
+        {"h": -2, "k": 1, "l": 1, "iObs": 395.4499197173235, "sigma": 12.734174199880108},
+        {"h": -2, "k": 1, "l": 2, "iObs": 1268.670477035635, "sigma": 39.162344928050814},
+        {"h": -2, "k": 1, "l": 3, "iObs": 1475.0359674951012, "sigma": 45.300048951677},
+        {"h": -2, "k": 2, "l": 0, "iObs": 1056.8396348412248, "sigma": 32.708367690164195},
+        {"h": -2, "k": 2, "l": 1, "iObs": 1569.10451815812, "sigma": 47.97112784697454},
+        {"h": -2, "k": 2, "l": 2, "iObs": 1025.6092186092408, "sigma": 31.5073193304841},
+        {"h": -2, "k": 2, "l": 3, "iObs": 190.29292901448673, "sigma": 6.6380046148106135},
+        {"h": -2, "k": 3, "l": 0, "iObs": 1189.9771050894797, "sigma": 36.51898001042907},
+        {"h": -2, "k": 3, "l": 1, "iObs": 344.00359558857417, "sigma": 11.363645724560625},
+        {"h": -2, "k": 3, "l": 2, "iObs": 86.37065225887866, "sigma": 3.570877457382264},
+        {"h": -2, "k": 3, "l": 3, "iObs": 706.2955417423985, "sigma": 22.056625989811064},
+        {"h": -1, "k": -3, "l": 0, "iObs": 818.2774948669452, "sigma": 25.574184813074368},
+        {"h": -1, "k": -3, "l": 1, "iObs": 101.70134967209545, "sigma": 3.9936747725149706},
+        {"h": -1, "k": -3, "l": 2, "iObs": 364.16324918788007, "sigma": 11.790223832170184},
+        {"h": -1, "k": -3, "l": 3, "iObs": 1166.4454287617134, "sigma": 35.76523387860796},
+        {"h": -3, "k": 0, "l": 3.5, "iObs": 46.64927740381175, "sigma": 94.89794167376456}
+      ]
+    },
+    "probe": "neutron",
+    "refinement": {
+      "parameters": [
+        {"id": "scale", "label": "scale k = OSF²", "kind": "scale", "value": 20.101408855724554, "initialValue": 20.009467617499947, "min": 0, "fixed": false},
+        {"id": "extinction", "label": "extinction (SHELXL x)", "kind": "extinction", "value": 0, "initialValue": 0, "min": 0, "max": 100, "fixed": true},
+        {"id": "B_Mn1", "label": "Mn1 B", "kind": "bIso", "value": 0.5150945585696362, "initialValue": 0.5, "min": 0, "max": 10, "fixed": false},
+        {"id": "B_O1", "label": "O1 B", "kind": "bIso", "value": 0.8123593674007906, "initialValue": 0.8, "min": 0, "max": 10, "fixed": false},
+        {"id": "pos_Mn1_0", "label": "Mn1 x", "kind": "positionShift", "value": 0, "initialValue": 0, "min": -0.2, "max": 0.2, "fixed": true},
+        {"id": "pos_Mn1_1", "label": "Mn1 y", "kind": "positionShift", "value": 0, "initialValue": 0, "min": -0.2, "max": 0.2, "fixed": true},
+        {"id": "pos_Mn1_2", "label": "Mn1 z", "kind": "positionShift", "value": 0, "initialValue": 0, "min": -0.2, "max": 0.2, "fixed": true},
+        {"id": "pos_O1_0", "label": "O1 x", "kind": "positionShift", "value": 0, "initialValue": 0, "min": -0.2, "max": 0.2, "fixed": true},
+        {"id": "pos_O1_1", "label": "O1 y", "kind": "positionShift", "value": 0, "initialValue": 0, "min": -0.2, "max": 0.2, "fixed": true},
+        {"id": "pos_O1_2", "label": "O1 z", "kind": "positionShift", "value": 0, "initialValue": 0, "min": -0.2, "max": 0.2, "fixed": true}
+      ],
+      "bindings": [
+        {"parameterId": "scale", "kind": "scale", "targetId": "d"},
+        {"parameterId": "extinction", "kind": "extinction", "targetId": "d"},
+        {"parameterId": "B_Mn1", "kind": "bIso", "targetId": "s", "targetKey": "Mn1"},
+        {"parameterId": "B_O1", "kind": "bIso", "targetId": "s", "targetKey": "O1"},
+        {"parameterId": "pos_Mn1_0", "kind": "positionShift", "targetId": "s", "targetKey": "Mn1", "axis": [1, 0, 0]},
+        {"parameterId": "pos_Mn1_1", "kind": "positionShift", "targetId": "s", "targetKey": "Mn1", "axis": [0, 1, 0]},
+        {"parameterId": "pos_Mn1_2", "kind": "positionShift", "targetId": "s", "targetKey": "Mn1", "axis": [0, 0, 1]},
+        {"parameterId": "pos_O1_0", "kind": "positionShift", "targetId": "s", "targetKey": "O1", "axis": [1, 0, 0]},
+        {"parameterId": "pos_O1_1", "kind": "positionShift", "targetId": "s", "targetKey": "O1", "axis": [0, 1, 0]},
+        {"parameterId": "pos_O1_2", "kind": "positionShift", "targetId": "s", "targetKey": "O1", "axis": [0, 0, 1]}
+      ],
+      "lastResult": {
+        "status": "converged",
+        "parameters": {
+          "scale": 20.101408855724554,
+          "extinction": 0,
+          "B_Mn1": 0.5150945585696362,
+          "B_O1": 0.8123593674007906,
+          "pos_Mn1_0": 0,
+          "pos_Mn1_1": 0,
+          "pos_Mn1_2": 0,
+          "pos_O1_0": 0,
+          "pos_O1_1": 0,
+          "pos_O1_2": 0
+        },
+        "esd": {"scale": 0.07006331576910615, "B_Mn1": 0.011892019599188317, "B_O1": 0.010191241551311098},
+        "agreement": {"rFactor": 0.0058852970480709295, "rWeighted": 0.008572812358287047, "rExpected": 0.03236374225184059, "goodnessOfFit": 0.2648894028254564},
+        "history": [
+          {
+            "iteration": 1,
+            "chiSquared": 4.069709936179121,
+            "agreement": {"rFactor": 0.0058845754180527985, "rWeighted": 0.008572874483508974, "rExpected": 0.03236374225184059, "goodnessOfFit": 0.26489132241872976}
+          },
+          {
+            "iteration": 2,
+            "chiSquared": 4.069650952295162,
+            "agreement": {"rFactor": 0.0058852970480709295, "rWeighted": 0.008572812358287047, "rExpected": 0.03236374225184059, "goodnessOfFit": 0.2648894028254564}
+          }
+        ],
+        "diagnostics": {
+          "svdZeroCount": 0,
+          "singularParameterIds": [],
+          "conditionNumber": 39.91921113047089,
+          "highCorrelations": [],
+          "moderateCorrelations": [
+            {"parameterIdA": "scale", "parameterIdB": "B_O1", "coefficient": 0.9439788730520985, "conditional": 0.8136434980663001},
+            {"parameterIdA": "B_Mn1", "parameterIdB": "B_O1", "coefficient": 0.8421113327279279, "conditional": 0.31200782321892717},
+            {"parameterIdA": "scale", "parameterIdB": "B_Mn1", "coefficient": 0.8314919179963525, "conditional": 0.20540491039674974}
+          ],
+          "maxLambda": 0.001,
+          "atBounds": [],
+          "maxShiftOverEsd": 0.028664411610094472,
+          "maxShiftParameterId": "scale"
+        },
+        "message": "converged after 2 iteration(s)"
+      }
+    },
+    "outlierFilter": {"on": false, "cutoffSigma": 6},
+    "modulated": {
+      "k": ["0", "0", "1/2"],
+      "ions": {},
+      "moment": 1,
+      "seed": 1,
+      "restarts": 1
+    }
+  }
+}

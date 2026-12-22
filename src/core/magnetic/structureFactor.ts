@@ -10,6 +10,19 @@
  *
  * Nuclear and magnetic contributions are kept strictly separate: this module
  * never touches nuclear code.
+ *
+ * Symbols → code (in `magneticStructureFactorEvaluator`): p
+ * `MAGNETIC_PREFACTOR` (fm/μ_B); f_mag,j(s) `fMag` = ⟨j0⟩(s), s = sinθ/λ =
+ * 1/(2d) `s` (Å⁻¹); M⊥,j `mPerp` (μ_B, Cartesian), M⊥ = M − q̂(M·q̂) with q̂
+ * `qhat`; the phase `phase` (rad). The sum also carries the occupancy, the
+ * Debye–Waller factor and the two-arm factor: see that function.
+ * Units: F_M in fm; |F_M|² in fm², the scale of the nuclear |F_N|².
+ * References: Halpern & Johnson, Phys. Rev. 55 (1939) 898 (only M⊥ scatters);
+ * Squires, Introduction to the Theory of Thermal Neutron Scattering, ch. 7;
+ * Rodríguez-Carvajal, Physica B 192 (1993) 55 (the convention of FullProf).
+ * Also in: magnetic/fourierMoment.ts `fourierMagneticStructureFactor` (the
+ * same sum from explicit Fourier coefficients) and
+ * workers/gpuMagneticStructureFactor.ts (WGSL, f32). Index: docs/EQUATIONS.md.
  */
 
 import type { Complex, Vec3 } from "@/core/math/types";
@@ -17,19 +30,32 @@ import type { StructureModel, DisplacementParameters, SymmetryOperation } from "
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { MagneticFormFactorTable } from "@/core/scattering/types";
 import { ZERO } from "@/core/math/complex";
-import { reciprocalTensorA } from "@/core/crystal/unitCell";
+import { orthogonalizationMatrix, reciprocalTensorA, rotationOnUnitAxes } from "@/core/crystal/unitCell";
 import { applyOperation, centringOffsets, centringTranslations, isReciprocalLatticeVector } from "@/core/crystal/symmetry";
 import { momentAnchorPosition } from "@/core/crystal/cellExpansion";
 import { magneticTable } from "@/core/scattering/magnetic";
 import { crystalComponentsToCartesian, qCartesianFor } from "@/core/magnetic/moment";
 import { norm, normalize } from "@/core/math/vec3";
-import { determinant } from "@/core/math/mat3";
+import { determinant, inverse, mulMat } from "@/core/math/mat3";
 import { anisotropicDebyeWaller, debyeWaller } from "@/core/diffraction/structureFactor";
 import { rotateUAniso } from "@/core/crystal/adp";
 import { IDENTITY3 } from "@/core/math/mat3";
 import { fourierArmFactor } from "@/core/magnetic/propagation";
 
-/** Rotate crystal-axis moment components as an axial vector: axial·R·m. */
+/**
+ * An operation's rotation as it acts on CARTESIAN components: R_cart = M·R·M⁻¹
+ * (M the fractional → Cartesian matrix, R the fractional rotation). The
+ * fractional R is not an orthogonal matrix unless the axes are: applied to
+ * Cartesian components in a hexagonal cell it turned a 2 μ_B moment under the
+ * 3-fold into (−2, −2, 0), 2.83 μ_B. Built once per cell.
+ */
+function cartesianRotationFor(cell: StructureModel["cell"]): (r: SymmetryOperation["rotation"]) => SymmetryOperation["rotation"] {
+  const m = orthogonalizationMatrix(cell);
+  const mInv = inverse(m);
+  return (r) => mulMat(mulMat(m, r), mInv);
+}
+
+/** Rotate moment components as an axial vector: axial·R·m (R in the components' own frame). */
 function rotateAxial(r: readonly (readonly number[])[], axial: number, comps: Vec3): [number, number, number] {
   return [
     axial * (r[0]![0]! * comps[0] + r[0]![1]! * comps[1] + r[0]![2]! * comps[2]),
@@ -151,6 +177,7 @@ export function expandMagneticAtoms(structure: StructureModel, magnetic: Magneti
   const centrings = centringTranslations(structure.spaceGroup.operations);
   const offsets = centringOffsets(ops);
   const arm = fourierArmFactor(kVec, centrings);
+  const cartesianRotation = cartesianRotationFor(structure.cell);
   const out: ExpandedMagneticAtom[] = [];
   for (const moment of magnetic.moments) {
     const site = structure.sites.find((st) => st.label === moment.siteLabel);
@@ -162,7 +189,7 @@ export function expandMagneticAtoms(structure: StructureModel, magnetic: Magneti
     // Anisotropic ADP anchored at the orbit representative, rotated per image —
     // mirrors magneticStructureFactor exactly (the GPU kernel marshals this).
     const adpAtRep: DisplacementParameters = site.adp.kind === "anisotropic"
-      ? { kind: "anisotropic", uAniso: rotateUAniso(site.adp.uAniso, opToPosition(structure, site.position, basePos).rotation) }
+      ? { kind: "anisotropic", uAniso: rotateUAniso(site.adp.uAniso, opToPosition(structure, site.position, basePos).rotation, structure.cell) }
       : site.adp;
     for (let gi = 0; gi < ops.length; gi++) {
       const op = ops[gi]!;
@@ -182,13 +209,17 @@ export function expandMagneticAtoms(structure: StructureModel, magnetic: Magneti
       }
       const r = op.rotation;
       const axial = determinant(r) * (op.timeReversal ?? 1);
-      const rotatedComps = rotateAxial(r, axial, moment.components);
-      const cosCart = moment.frame === "cartesian" ? rotatedComps : crystalComponentsToCartesian(structure.cell, rotatedComps);
+      // Cartesian components turn by R_cart = M·R·M⁻¹; crystal-axis ones by R
+      // on the unit axes (R itself in a conventional setting), then go to Cartesian.
+      const cartesian = moment.frame === "cartesian";
+      const rComps = cartesian ? cartesianRotation(r) : rotationOnUnitAxes(structure.cell, r, "direct");
+      const rotatedComps = rotateAxial(rComps, axial, moment.components);
+      const cosCart = cartesian ? rotatedComps : crystalComponentsToCartesian(structure.cell, rotatedComps);
       let momentCart: Vec3 = arm === 1 ? cosCart : [cosCart[0] * arm, cosCart[1] * arm, cosCart[2] * arm];
       let sinMomentCart: Vec3 | undefined;
       if (sinComps) {
-        const rotatedSin = rotateAxial(r, axial, sinComps);
-        const sc = moment.frame === "cartesian" ? rotatedSin : crystalComponentsToCartesian(structure.cell, rotatedSin);
+        const rotatedSin = rotateAxial(rComps, axial, sinComps);
+        const sc = cartesian ? rotatedSin : crystalComponentsToCartesian(structure.cell, rotatedSin);
         sinMomentCart = [sc[0] * arm, sc[1] * arm, sc[2] * arm];
       }
       // The operation's centring part c is a lattice translation and multiplies
@@ -207,7 +238,7 @@ export function expandMagneticAtoms(structure: StructureModel, magnetic: Magneti
           : undefined;
       }
       const adp: DisplacementParameters = adpAtRep.kind === "anisotropic"
-        ? { kind: "anisotropic", uAniso: rotateUAniso(adpAtRep.uAniso, r) }
+        ? { kind: "anisotropic", uAniso: rotateUAniso(adpAtRep.uAniso, r, structure.cell) }
         : adpAtRep;
       out.push({
         position: p, momentCart, occupancy: site.occupancy, formFactorId: ffId, adp,
@@ -252,6 +283,20 @@ interface PreparedMoment {
  * expansion serves every member. The arithmetic per reflection is the same,
  * operation for operation, as it was when the expansion was redone per call,
  * so the result is bit-identical.
+ *
+ *   F_M(h) = p · Σ_moments occ · f(s) · Σ_images T · A · [M⊥^cos + i·a·M⊥^sin] · exp[2πi(h·r − a·k·c)]
+ *
+ * Symbols → code: p `MAGNETIC_PREFACTOR` (2.695 fm/μ_B); occ `pm.occupancy`;
+ * f(s) `fMag` = ⟨j0⟩(s) (spin-only; 1 when the ion is not tabulated); s
+ * `s` (Å⁻¹), from 1/d² = hᵀG*h `inv` (Å⁻²); T `dw`, the Debye–Waller factor of
+ * diffraction/structureFactor.ts; A `arm`, the two-arm factor (½ when
+ * −k ≢ k, else 1); a `armSign` (+1 for H + k, −1 for H − k); M^cos `im.mCart`,
+ * M^sin `im.sCart` (μ_B, Cartesian, already rotated as axial vectors
+ * θ·det(R)·R·m), M⊥ = M − q̂(M·q̂) `perp`, q̂ `qhat`; r `im.p` (fractional,
+ * unwrapped); k·c `im.kc`; the weight p·occ·f·T·A `w`; the six sums
+ * `xr` … `zi`.
+ * Units: F_M in fm (complex, Cartesian); |F_M|² `squared` in fm².
+ * References: the module header. The loop over `prepared` is a hot loop.
  */
 export function magneticStructureFactorEvaluator(
   structure: StructureModel,
@@ -282,6 +327,7 @@ export function magneticStructureFactorEvaluator(
   const offsets = centringOffsets(ops);
   const arm = fourierArmFactor(kVec, centrings);
   const isK0 = kVec[0] === 0 && kVec[1] === 0 && kVec[2] === 0;
+  const cartesianRotation = cartesianRotationFor(cell);
 
   const prepared: PreparedMoment[] = [];
   for (const moment of magnetic.moments) {
@@ -300,7 +346,7 @@ export function magneticStructureFactorEvaluator(
     // the moment sits on the asymmetric site itself). Each image below then
     // sees R·U₀·Rᵀ.
     const anisoU = site.adp.kind === "anisotropic"
-      ? rotateUAniso(site.adp.uAniso, opToPosition(structure, site.position, basePos).rotation)
+      ? rotateUAniso(site.adp.uAniso, opToPosition(structure, site.position, basePos).rotation, structure.cell)
       : null;
 
     const images: PreparedImage[] = [];
@@ -329,21 +375,25 @@ export function magneticStructureFactorEvaluator(
       // m' = θ · det(R) · R · m (θ = time-reversal flag ±1), then convert to
       // Cartesian; each reflection projects it perpendicular to its own Q.
       // Rotate-then-project matters: the two operations do not commute for a
-      // general Q.
+      // general Q. A moment given in Cartesian components turns by the
+      // rotation in that frame, R_cart = M·R·M⁻¹ (the fractional R is not
+      // orthogonal on oblique axes).
       const r = op.rotation;
       const axial = determinant(r) * (op.timeReversal ?? 1);
-      const rotatedComps = rotateAxial(r, axial, moment.components);
-      const mCart =
-        moment.frame === "cartesian"
-          ? rotatedComps
-          : crystalComponentsToCartesian(cell, rotatedComps);
+      const cartesian = moment.frame === "cartesian";
+      // Crystal-axis components (along â, b̂, ĉ) turn by R on the unit axes:
+      // R itself wherever the operation mixes only axes of equal length
+      // (every conventional setting; unitCell.ts `rotationOnUnitAxes`).
+      const rComps = cartesian ? cartesianRotation(r) : rotationOnUnitAxes(cell, r, "direct");
+      const rotatedComps = rotateAxial(rComps, axial, moment.components);
+      const mCart = cartesian ? rotatedComps : crystalComponentsToCartesian(cell, rotatedComps);
       let sCart: Vec3 | null = null;
       if (sinRaw) {
         // The sine part rotated by the same axial transform; a −k satellite
         // negates it (the conjugate coefficient), which is exact in floating
         // point, so the sign is applied per reflection.
-        const rotatedSin = rotateAxial(r, axial, sinRaw);
-        sCart = moment.frame === "cartesian" ? rotatedSin : crystalComponentsToCartesian(cell, rotatedSin);
+        const rotatedSin = rotateAxial(rComps, axial, sinRaw);
+        sCart = cartesian ? rotatedSin : crystalComponentsToCartesian(cell, rotatedSin);
       }
       // The operation's centring part c is a lattice translation of the
       // parent: the image's coefficient carries e^{−2πi k_arm·c} (k_arm = ±k
@@ -353,7 +403,7 @@ export function magneticStructureFactorEvaluator(
       // not (³⁄₂,½,½) for MnO. Zero for a primitive parent.
       const c = offsets[gi]!;
       const kc = kVec[0]! * c[0]! + kVec[1]! * c[1]! + kVec[2]! * c[2]!;
-      images.push({ p, mCart, sCart, kc, uAniso: anisoU ? rotateUAniso(anisoU, r) : null });
+      images.push({ p, mCart, sCart, kc, uAniso: anisoU ? rotateUAniso(anisoU, r, cell) : null });
     }
     // Thermal damping: the same Debye-Waller factor as the nuclear structure
     // factor — the magnetic scatterer is the same vibrating atom (GSAS-II and

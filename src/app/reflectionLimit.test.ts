@@ -104,17 +104,18 @@ describe("a held calibration whose list passes the limit", () => {
     { bank: 4, difC: 7755.5, tth: 110.5 }, { bank: 5, difC: 10240.5, tth: 160, points: 200 }, { bank: 6, difC: 640.5, tth: 10, start: 350, points: 200 },
   ]);
   const onFive = (): PowderPage => withInstrumentFile(dataPage(5, GSA6), "mine.instprm", FIVE_BANK_INSTPRM).page;
-  const SENTENCE = "Bank 6's data at this instrument calibration reach d 0.034 Å: 2.2×10⁸ hkl to scan, over the limit. Load the instrument file for bank 6, or narrow the window.";
+  const SENTENCE = "Bank 6's data at this instrument calibration reach d 0.034 Å: 3.5×10⁸ hkl to scan, over the limit. Load the instrument file for bank 6, or narrow the window.";
   const workspaceOf = (p: PowderPage): PowderWorkspace => powderWorkspaceFrom(p.session, p.result, p.instrument, p.instrumentLoaded, { fitRange: null, displayUnit: null, manualPeakD: [] });
 
   it("bank 5 → 6: the page lands (no throw), its list is past the limit, and the sentence says where and what to do", () => {
     const before = onFive();
     expect(pageReflectionLimit(before.session, null)).toBeNull();
     const l = landData(before, toDataBank(before, 6, GSA6), `Loaded data ${NAME}, bank 6`, "chooser");
-    expect(l.label).toBe("Data bank 5 → 6, refinement values kept");
+    expect(l.label).toBe("Data bank 5 → 6, bank 6's own scale and background");
     const over = pageReflectionLimit(l.page.session, null)!;
     expect(over).toMatchObject({ limit: "scan", max: 6e7 });
-    expect(over.dMin).toBeCloseTo(350 / 10250.5, 4);
+    // The first bin's centre, 350·(1 + 0.004/2) µs: the file's values read as bin edges (parsers/tofBins.ts).
+    expect(over.dMin).toBeCloseTo((350 * 1.002) / 10250.5, 4);
     expect(() => powderPageCurves(l.page.session, null)).toThrow(ReflectionLimitError);
     const c = bankCoverage(l.page.session, l.page.instrument, l.page.instrumentLoaded)!;
     expect(reflectionLimitSentence(over, { dataBank: 6, uncovered: !!c })).toBe(SENTENCE);
@@ -160,7 +161,7 @@ describe("a held calibration whose list passes the limit", () => {
     expect(Math.max(...powderPageCurves(back.session, null).curves.yCalc)).toBeGreaterThan(0);
     // Undo: the step before the switch, restored as App.goToStep does.
     let history = recordStep(null, { kind: "load", label: "Bank 5", structures: [structure], workspace: workspaceOf(before) });
-    history = recordStep(history, { kind: "load", label: "Data bank 5 → 6, refinement values kept", structures: [structure], workspace: workspaceOf(six) });
+    history = recordStep(history, { kind: "load", label: "Data bank 5 → 6, bank 6's own scale and background", structures: [structure], workspace: workspaceOf(six) });
     const step = restoreStep(history, undoTarget(history)!);
     const undone = sessionFromPowderWorkspace(step.workspace as PowderWorkspace, [...snapProjectStructures(step.structures, step.workspace).structures]);
     expect(undone.session.rawData!.bank).toBe(5);

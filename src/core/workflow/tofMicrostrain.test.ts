@@ -20,7 +20,7 @@ describe("TOF anisotropic microstrain (Stephens)", () => {
     const s = inv.map((_, i) => (i === 0 ? 1e-4 : 0));
     const sig = stephensStrainSigmaTof(1, 1, 0, structure.cell, inst, s, inv);
     expect(sig).toBeGreaterThan(0);
-    // Linear in difC (broadening maps through dT/dd ≈ difC).
+    // Linear in difC: the strain's width in d goes to time of flight with difC alone, as GSAS-II's sample terms.
     const sig2x = stephensStrainSigmaTof(1, 1, 0, structure.cell, { difC: 2 * inst.difC }, s, inv);
     expect(sig2x).toBeCloseTo(2 * sig, 6);
   });

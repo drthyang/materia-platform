@@ -9,6 +9,13 @@
  * Peak width follows the Caglioti form FWHM² = U·tan²θ + V·tanθ + W (Caglioti,
  * Paoletti & Ricci, *Nucl. Instrum.* 3 (1958) 223); the minimal engine exposes a
  * single width parameter and optional U,V,W.
+ *
+ * Units in this file: a shape function takes x, its centre and its FWHM in one
+ * common unit, the pattern's (degrees 2θ, µs, Å or Å⁻¹), and returns a
+ * density per that unit (unit area). The width functions `cagliotiFwhm` and
+ * `lorentzianFwhm` take 2θ in degrees and return CENTIDEGREES of 2θ (GSAS-II's
+ * unit for U, V, W, X, Y); the caller divides by 100. TOF widths are in µs.
+ * Index of every equation: docs/EQUATIONS.md.
  */
 
 import { evaluateBackground, type BackgroundType } from "@/core/diffraction/background";
@@ -16,18 +23,36 @@ import { evaluateBackground, type BackgroundType } from "@/core/diffraction/back
 const LN2 = Math.LN2;
 const SQRT_LN2_OVER_PI = Math.sqrt(LN2 / Math.PI);
 
+/**
+ * Unit-area Gaussian, written with its FWHM:
+ *   G(x) = (2/Γ)·√(ln2/π) · exp[−4 ln2 · (x − x₀)²/Γ²]
+ * Symbols → code: x `x`; x₀ `center`; Γ `fwhm` (FWHM = 2√(2 ln2)·σ). All three
+ * in the pattern's x unit; G is per that unit (∫G dx = 1).
+ */
 export function gaussian(x: number, center: number, fwhm: number): number {
   const sigmaFactor = (2 * SQRT_LN2_OVER_PI) / fwhm;
   const t = (x - center) / fwhm;
   return sigmaFactor * Math.exp(-4 * LN2 * t * t);
 }
 
+/**
+ * Unit-area Lorentzian:
+ *   L(x) = (Γ/2π) / [(x − x₀)² + (Γ/2)²]
+ * Symbols → code: x `x`; x₀ `center`; Γ `fwhm` (FWHM), Γ/2 `hwhm`. Units as
+ * {@link gaussian}.
+ */
 function lorentzian(x: number, center: number, fwhm: number): number {
   const hwhm = fwhm / 2;
   return (hwhm / Math.PI) / ((x - center) * (x - center) + hwhm * hwhm);
 }
 
-/** Pseudo-Voigt: η·L + (1−η)·G, η ∈ [0,1]. */
+/**
+ * Pseudo-Voigt: pV(x) = η·L(x) + (1−η)·G(x), η ∈ [0,1].
+ * Symbols → code: η `eta` (clamped to [0, 1], the Lorentzian fraction); L and
+ * G the unit-area {@link lorentzian} and {@link gaussian} of one common FWHM Γ
+ * `fwhm`. Units as {@link gaussian}; unit area. Γ and η from a Gaussian and a
+ * Lorentzian width: {@link tchPseudoVoigt}.
+ */
 export function pseudoVoigt(x: number, center: number, fwhm: number, eta: number): number {
   const e = Math.min(Math.max(eta, 0), 1);
   return e * lorentzian(x, center, fwhm) + (1 - e) * gaussian(x, center, fwhm);
@@ -39,7 +64,19 @@ export interface CagliotiParams {
   readonly w: number;
 }
 
-/** Gaussian FWHM(θ) from Caglioti U,V,W (θ in radians). Clamped to a small floor. */
+/**
+ * Gaussian FWHM from the Caglioti coefficients:
+ *   Γ_G² = U·tan²θ + V·tanθ + W
+ * Symbols → code: θ is half of `twoThetaDeg`, the argument, which is 2θ in
+ * DEGREES (the function converts to radians itself, `theta`); U, V, W `p.u`,
+ * `p.v`, `p.w`.
+ * Units: U, V, W in centidegrees² of 2θ, as this app holds them (FWHM², which
+ * is 8 ln 2 times the variances a GSAS-II file gives: see
+ * InstrumentParameters in instrument.ts). The result Γ_G is in CENTIDEGREES
+ * of 2θ; the caller divides by 100 for degrees (workflow/powder.ts). Γ_G² is
+ * floored at 10⁻⁶ centidegree².
+ * Reference: Caglioti, Paoletti & Ricci, Nucl. Instrum. 3 (1958) 223.
+ */
 export function cagliotiFwhm(twoThetaDeg: number, p: CagliotiParams): number {
   const theta = (twoThetaDeg / 2) * (Math.PI / 180);
   const t = Math.tan(theta);
@@ -55,7 +92,17 @@ export interface LorentzianParams {
   readonly y: number;
 }
 
-/** Lorentzian FWHM(θ) from GSAS-II X,Y: Γ_L = X/cosθ + Y·tanθ. Floored at 0. */
+/**
+ * Lorentzian FWHM from GSAS-II's X, Y:
+ *   Γ_L = X/cosθ + Y·tanθ        (floored at 0)
+ * Symbols → code: X `p.x` (size term), Y `p.y` (microstrain term); θ is half
+ * of `twoThetaDeg` (2θ in degrees).
+ * Units: X, Y and the result in centidegrees of 2θ; the caller divides by 100
+ * for degrees (workflow/powder.ts). X and Y convert to a crystallite size and
+ * a microstrain in microstructure.ts (D = 18000·K·λ/(π·X), ε = π·Y/72000).
+ * Reference: the Lorentzian width of the GSAS constant-wavelength profile
+ * (Larson & Von Dreele, GSAS manual, LAUR 86-748), as GSAS-II uses it.
+ */
 export function lorentzianFwhm(twoThetaDeg: number, p: LorentzianParams): number {
   const theta = (twoThetaDeg / 2) * (Math.PI / 180);
   return Math.max(p.x / Math.cos(theta) + p.y * Math.tan(theta), 0);
@@ -72,6 +119,10 @@ export function lorentzianFwhm(twoThetaDeg: number, p: LorentzianParams): number
  *        + 0.07842 Γ_G Γ_L⁴ + Γ_L⁵
  *   η  = 1.36603 (Γ_L/Γ) − 0.47719 (Γ_L/Γ)² + 0.11116 (Γ_L/Γ)³
  *
+ * Symbols → code: Γ_G `gammaG` (`g`, floored at 10⁻⁹); Γ_L `gammaL` (`l`,
+ * floored at 0); Γ `fwhm`; η `eta` (clamped to [0, 1]).
+ * Units: any one unit for the three widths (degrees 2θ on a CW pattern, µs
+ * on TOF); η is dimensionless.
  * Reference: Thompson, Cox & Hastings, *J. Appl. Cryst.* 20 (1987) 79.
  */
 export function tchPseudoVoigt(gammaG: number, gammaL: number): { fwhm: number; eta: number } {
@@ -147,19 +198,226 @@ function gaussLegendre(n: number): { nodes: number[]; weights: number[] } {
   return result;
 }
 
+/** Gauss–Legendre nodes in each panel of the FCJ integration ({@link fcjSubPeaks}). */
+export const FCJ_NODES_PER_PANEL = 8;
+/** Width of one panel of the FCJ integration, in FWHM of the symmetric peak. */
+export const FCJ_PANEL_FWHM = 1;
+/**
+ * The cap on the panel count: the panels are max(Γ, R/FCJ_MAX_PANELS) wide,
+ * so beyond R = 256 FWHM they widen (see {@link fcjSubPeaks}). The panel that
+ * holds 2φ_infl is integrated as two, so a peak has at most
+ * FCJ_MAX_PANELS + 1 sets of FCJ_NODES_PER_PANEL nodes.
+ */
+export const FCJ_MAX_PANELS = 256;
+/**
+ * A range R this small next to the peak width Γ draws the symmetric peak: the
+ * tail then moves the peak by about R/Γ of its height, 10⁻⁶ here, far under
+ * FCJ_TOLERANCE. The cutoff is never above 10⁻⁹°, the absolute one it
+ * replaces, so a peak with Γ ≥ 10⁻³° is cut where it always was.
+ */
+export const FCJ_NEGLIGIBLE_RANGE = 1e-6;
+/** The stated accuracy of {@link fcjSubPeaks}: max |Δy| as a fraction of the peak height. */
+export const FCJ_TOLERANCE = 1e-4;
+
 /**
  * Expand a Bragg peak at `center2Theta` (degrees) into Finger–Cox–Jephcoat
- * sub-peaks that reproduce axial-divergence asymmetry — a long low-angle tail for
- * 2θ < 90° (Finger, Cox & Jephcoat, J. Appl. Cryst. 27, 892, 1994). Each returned
- * sub-peak is the symmetric profile shifted to a quadrature node between 2θ_min
- * and 2θ, weighted by W/(h·cos2φ); weights are normalized to sum to 1 (intensity
- * preserved). Returns a single unit-weight peak when the asymmetry is negligible
- * or 2θ ≥ 90° (not modelled; irrelevant for the low-angle regime this targets).
+ * sub-peaks that reproduce axial-divergence asymmetry, a low-angle tail for
+ * 2θ < 90° (Finger, Cox & Jephcoat, J. Appl. Cryst. 27, 892, 1994). The peak
+ * is the symmetric profile P of FWHM Γ (`fwhm`, degrees) convolved with the
+ * distribution of 2φ that axial divergence gives, eq (6) of the paper:
+ *
+ *   y(x) = ∫ ρ(Δ)·P(x − 2θ + Δ) dΔ / ∫ ρ(Δ) dΔ,   Δ = 2θ − 2φ ∈ [0, R]
+ *   ρ(Δ) = W(Δ) / (h(Δ)·cos 2φ)
+ *   h²   = cos²2φ/cos²2θ − 1 = sin Δ · sin(2·2θ − Δ) / cos²2θ          eq (1)
+ *   W    = S/L + H/L − h  for 2φ < 2φ_infl,   2·min(S/L, H/L) above   eq (7)
+ *   R    = 2θ − 2φ_min,  cos 2φ_min  = cos 2θ·√(1 + (S/L + H/L)²)     eq (4)
+ *                        cos 2φ_infl = cos 2θ·√(1 + (H/L − S/L)²)    eq (5)
+ *
+ * Symbols → code: 2θ `center2Theta`; S/L, H/L `axial.sl`, `axial.hl` (the
+ * sample and detector-slit half-heights over the diffractometer radius,
+ * dimensionless); h is the height on the detector over L; Δ, R, Γ in degrees.
+ * Each returned sub-peak is P centred at a node 2φ = 2θ − Δ with weight ∝ ρ·dΔ;
+ * the weights sum to 1, so the integrated intensity is unchanged.
+ *
+ * The integral, and its accuracy. h vanishes like √Δ at Δ = 0, so ρ has an
+ * integrable 1/√Δ singularity at 2φ = 2θ, where the peak top is. And once the
+ * range R is wider than Γ, the integrand P(x − 2θ + Δ) varies on the scale Γ
+ * along Δ, so the nodes must be at most a fraction of Γ apart. The rule:
+ *  - panels in Δ of width Γ (FCJ_PANEL_FWHM), as many as R needs, so the node
+ *    count grows with R/Γ (at least 8 nodes, 8 per Γ of range);
+ *  - in the first panel, Δ = Δ₁·s²: ρ dΔ = 2Δ₁·s·ρ ds is smooth in s, which
+ *    removes the singularity;
+ *  - FCJ_NODES_PER_PANEL = 8 Gauss–Legendre nodes per panel, and a panel edge
+ *    at 2φ_infl, where W has a kink (only when S/L ≠ H/L).
+ * The rule changes continuously with S/L, H/L, 2θ and Γ: a new panel starts
+ * at zero width when R passes a multiple of Γ, so a finite-difference
+ * derivative never sees a step.
+ *
+ * Stated accuracy, FCJ_TOLERANCE: the peak y(x) within 1·10⁻⁴ of its peak
+ * height of the exact convolution, inside this domain only: 2θ below 90°,
+ * R ≤ FCJ_MAX_PANELS·Γ, S/L and H/L ≤ 0.2 (their refinement bounds), and
+ * tan 2θ ≥ S/L + H/L. Far past those bounds the geometry factor 1/(h·cos 2φ)
+ * can vary inside one panel, and 8 nodes miss the tolerance (2.1·10⁻⁴ at
+ * 2θ = 89.9°, S/L = H/L = 143, R ≈ Γ ≈ 30°). Below the last bound, eq (4)
+ * has no solution for 2φ_min, and cos 2φ_min is clamped to 1, as before this
+ * rule. With S/L and H/L up to their refinement bound of 0.2, that applies
+ * below 2θ ≈ 22°, so both edges of the domain are reachable in a fit.
+ * The evidence, against an independent integration converged to 10⁻⁸: at
+ * most 2.5·10⁻⁵ over 2θ = 2–89°, S/L and H/L 0.001–0.05 (equal and unequal),
+ * Γ = 0.005–0.3°, pseudo-Voigt η = 0, ½, 1 and R/Γ up to 256, and at most
+ * 2.5·10⁻⁵ again over 2θ = 60–89.99° with S/L and H/L up to 0.2 (worst for a
+ * pure Lorentzian; 1·10⁻⁵ at η = ½, 1·10⁻⁷ for a Gaussian). Beyond R = 256 Γ
+ * the panels widen to R/256, a cap on the cost, and the error grows (8.6·10⁻⁵
+ * at R = 300 Γ, 1.1·10⁻³ at 500 Γ, 4·10⁻² at 1000 Γ for a pure Lorentzian).
+ * Test: fcjAsymmetry.test.ts.
+ *
+ * S/L = 0 or H/L = 0, the other positive: the continuous limit (the owner's
+ * decision, 2026-12-12). As min(S/L, H/L) → 0⁺, 2φ_infl tends to 2φ_min, so
+ * W = 2·min(S/L, H/L) is one constant over the whole range [0, R] and
+ * cancels in the normalization:
+ *
+ *   y(x) = ∫₀ᴿ P(x − 2θ + Δ)/(h·cos 2φ) dΔ / ∫₀ᴿ dΔ/(h·cos 2φ),
+ *   cos 2φ_min = cos 2θ·√(1 + max(S/L, H/L)²)
+ *
+ * the full tail, not a symmetric peak. It is drawn so at 0 exactly, with the
+ * same panels and nodes, so the peak has no jump there: min = 0, 10⁻¹² and
+ * 10⁻⁹ agree to 10⁻⁷ of the peak height (tested). Before, the peak at 0 was
+ * symmetric, a step of 42 % of the peak height at 2θ = 10°, H/L = 0.02,
+ * Γ = 0.05°. S/L and H/L both 0 is no divergence: the symmetric peak.
+ *
+ * Returns a single unit-weight peak when S/L and H/L are both 0, when the
+ * range is negligible, or for 2θ ≥ 90° (high-angle asymmetry is not
+ * modelled: docs/LIMITATIONS.md; GSAS-II mirrors the tail there, so the two
+ * differ just above 90°). Sub-peaks are in ascending 2φ, the lowest first.
  */
 export function fcjSubPeaks(
   center2Theta: number,
   axial: AxialDivergence,
-  nQuad = 16,
+  fwhm: number,
+): { center: number; weight: number }[] {
+  const single = [{ center: center2Theta, weight: 1 }];
+  const { sl, hl } = axial;
+  const sum = sl + hl;
+  if (!(sum > 0) || center2Theta <= 0 || center2Theta >= 90) return single;
+
+  const rad = Math.PI / 180;
+  const t2 = center2Theta * rad;
+  const cos2T = Math.cos(t2);
+  const dif = Math.abs(hl - sl);
+  const clamp = (v: number) => Math.min(1, Math.max(-1, v));
+  // Eq (4)/(5): the ramp foot (2θ_min) and the inflection (2θ_infl), in degrees.
+  const twoThetaMin = Math.acos(clamp(cos2T * Math.sqrt(sum * sum + 1))) / rad;
+  // Negligible range: R ≤ min(10⁻⁹°, FCJ_NEGLIGIBLE_RANGE·Γ) draws the symmetric peak.
+  const negligible = fwhm > 0 && Number.isFinite(fwhm) ? Math.min(1e-9, FCJ_NEGLIGIBLE_RANGE * fwhm) : 1e-9;
+  if (!(twoThetaMin < center2Theta - negligible)) return single;
+  const range = center2Theta - twoThetaMin; // R
+  // Δ_infl: where W changes form; 0 when S/L = H/L (W = S/L + H/L − h throughout).
+  const dInfl = dif > 0 ? center2Theta - Math.acos(clamp(cos2T * Math.sqrt(dif * dif + 1))) / rad : 0;
+  const minSH = Math.min(sl, hl);
+  // Eq (7b), W between 2φ_infl and 2θ: 2·min(S/L, H/L). With min = 0 (or so far below the other
+  // that S/L + H/L and |H/L − S/L| are one number) 2φ_infl is 2φ_min, and W is that one constant
+  // over the whole range. It cancels in the normalization, so 1 stands for it: the limit as
+  // min → 0⁺, at 0 too, and no weight underflows however small min is.
+  const flatW = minSH >= 0 && !(sum > dif) ? 1 : 2 * minSH;
+  const cos2T2 = cos2T * cos2T;
+  // Panel width: Γ, or R/FCJ_MAX_PANELS where that is wider (a cap on the cost: at
+  // most FCJ_MAX_PANELS panels, one of them split at 2φ_infl, so FCJ_MAX_PANELS + 1 node sets).
+  const width = Math.max(fwhm > 0 ? FCJ_PANEL_FWHM * fwhm : 0, range / FCJ_MAX_PANELS);
+  const { nodes, weights } = gaussLegendre(FCJ_NODES_PER_PANEL);
+
+  const centers: number[] = [];
+  const g: number[] = [];
+  let norm = 0;
+  // One node at Δ (degrees) with quadrature weight q·(dΔ/ds); ρ(Δ) from eqs (1), (6), (7).
+  const node = (delta: number, q: number): void => {
+    const dr = delta * rad;
+    const h2 = (Math.sin(dr) * Math.sin(2 * t2 - dr)) / cos2T2;
+    if (!(h2 > 0)) return;
+    const h = Math.sqrt(h2);
+    const w = delta > dInfl ? sum - h : flatW; // eq (7a)/(7b)
+    if (!(w > 0)) return;
+    const v = (q * w) / (h * Math.cos(t2 - dr)); // L/2H cancels in the normalization
+    centers.push(center2Theta - delta);
+    g.push(v);
+    norm += v;
+  };
+  // First panel [0, Δ₁], Δ = Δ₁·s², s ∈ [0, 1]; split at s_infl when 2φ_infl falls inside.
+  const first = Math.min(width, range);
+  const sInfl = dInfl > 0 && dInfl < first ? Math.sqrt(dInfl / first) : 0;
+  const firstEdges = sInfl > 0 ? [0, sInfl, 1] : [0, 1];
+  for (let e = 0; e + 1 < firstEdges.length; e++) {
+    const a = firstEdges[e]!;
+    const half = 0.5 * (firstEdges[e + 1]! - a);
+    for (let k = 0; k < FCJ_NODES_PER_PANEL; k++) {
+      const s = a + half * (1 + nodes[k]!);
+      node(first * s * s, half * weights[k]! * 2 * first * s);
+    }
+  }
+  // Further panels [Δ₁ + jΓ, Δ₁ + (j+1)Γ] up to R, plain Gauss–Legendre in Δ.
+  for (let j = 0; first + j * width < range; j++) {
+    const lo = first + j * width;
+    const hi = Math.min(lo + width, range);
+    const edges = dInfl > lo && dInfl < hi ? [lo, dInfl, hi] : [lo, hi];
+    for (let e = 0; e + 1 < edges.length; e++) {
+      const a = edges[e]!;
+      const half = 0.5 * (edges[e + 1]! - a);
+      for (let k = 0; k < FCJ_NODES_PER_PANEL; k++) node(a + half * (1 + nodes[k]!), half * weights[k]!);
+    }
+  }
+  // A sum that overflows (S/L, H/L far past any physical value) gives ∞/∞ weights: draw the symmetric peak.
+  if (!(norm > 0) || !Number.isFinite(norm)) return single;
+  // Ascending 2φ: the nodes were made from 2θ down.
+  const subs: { center: number; weight: number }[] = new Array(centers.length);
+  for (let i = 0; i < centers.length; i++) subs[centers.length - 1 - i] = { center: centers[i]!, weight: g[i]! / norm };
+  return subs;
+}
+
+/** The largest S/L and H/L of the accurate domain ({@link fcjInAccurateDomain}): their refinement bound. */
+export const FCJ_MAX_AXIAL = 0.2;
+
+/**
+ * Whether a peak drawn by {@link fcjSubPeaks} lies inside the domain its
+ * stated accuracy (FCJ_TOLERANCE) holds in:
+ *
+ *   2θ < 90°,   R ≤ FCJ_MAX_PANELS·Γ,   S/L ≤ 0.2 and H/L ≤ 0.2,   tan 2θ ≥ S/L + H/L
+ *
+ * with R = 2θ − 2φ_min of eq (4), in degrees like Γ (`fwhm`). At 2θ ≥ 90° no
+ * tail is drawn at all (docs/LIMITATIONS.md), so a peak there is outside.
+ * With S/L and H/L both 0 there is no divergence and the symmetric peak is
+ * exact at every angle: inside. The fit report and the Agent count the
+ * peaks outside (core/workflow/asymmetryDomain.ts).
+ */
+export function fcjInAccurateDomain(center2Theta: number, axial: AxialDivergence, fwhm: number): boolean {
+  const { sl, hl } = axial;
+  const sum = sl + hl;
+  if (!(sum > 0)) return true;
+  if (!(center2Theta > 0 && center2Theta < 90)) return false;
+  if (!(sl <= FCJ_MAX_AXIAL && hl <= FCJ_MAX_AXIAL)) return false;
+  const rad = Math.PI / 180;
+  const t2 = center2Theta * rad;
+  if (!(Math.tan(t2) >= sum)) return false;
+  const range = center2Theta - Math.acos(Math.min(1, Math.cos(t2) * Math.sqrt(sum * sum + 1))) / rad; // R, as in fcjSubPeaks
+  return range <= FCJ_MAX_PANELS * fwhm;
+}
+
+/**
+ * The Le Bail cell check's axial-divergence tail (core/workflow/leBail.ts),
+ * kept as it was: `nQuad` Gauss–Legendre nodes over [2φ_min, 2θ], each a
+ * sub-peak weighted by W/(h·cos 2φ) (eqs (1), (4)–(7) of Finger, Cox &
+ * Jephcoat, as in {@link fcjSubPeaks}), normalized to 1. It neither treats
+ * the 1/√Δ singularity at 2φ = 2θ nor follows the peak width, so it has no
+ * stated accuracy: about 1 % of the peak height while the tail is shorter
+ * than the FWHM, and more beyond (docs/EQUATIONS.md). The cell check refines
+ * the asymmetry as a nuisance and reports no value of it; this rule leaves
+ * that check exactly as it was. The Rietveld peaks use {@link fcjSubPeaks}.
+ * Single unit-weight peak when S/L + H/L ≤ 10⁻⁷, when the range is under
+ * 10⁻⁹°, for 2θ ≥ 90°, and, unlike fcjSubPeaks, when S/L or H/L is 0 (the
+ * cell check refines one S/L = H/L, so it never has only one of them at 0).
+ */
+export function fcjSubPeaksFixedNodes(
+  center2Theta: number,
+  axial: AxialDivergence,
+  nQuad: number,
 ): { center: number; weight: number }[] {
   const single = [{ center: center2Theta, weight: 1 }];
   const { sl, hl } = axial;
@@ -351,6 +609,17 @@ export function imExpE1(x: number, y: number): number {
  * with u, v, y, z as above at σ = Γ/2√(2 ln 2), N = αβ/2(α+β), and p, q as
  * the file's program defines them ({@link TofLorentzForm}). Unit area. With
  * γ absent or ≤ 0 this is the Gaussian form above, unchanged.
+ *
+ * Symbols → code: Δ `delta` = t − t_hkl (µs), the time from the peak's
+ * centre; α `shape.alpha`, β `shape.beta` (µs⁻¹; floored at 10⁻⁹); σ
+ * `shape.sigma` (µs; floored at 10⁻⁶), σ² `s2`; γ `shape.gamma` (µs, FWHM);
+ * N `norm` (µs⁻¹); y, z `y`, `z` (dimensionless); Γ `fwhm`, η `eta` in
+ * `tofBackToBackPseudoVoigt`. H is in µs⁻¹ (∫H dΔ = 1).
+ * References: Von Dreele, Jorgensen & Windsor, J. Appl. Cryst. 15 (1982) 581;
+ * Larson & Von Dreele, GSAS manual (LAUR 86-748), TOF profile functions;
+ * Thompson, Cox & Hastings, J. Appl. Cryst. 20 (1987) 79; the FullProf manual
+ * (NPROF 9). α(d), β(d), σ²(d), γ(d) are formed in workflow/powder.ts
+ * (`tofWidthsAt`, `buildTofPeaks`): see docs/EQUATIONS.md.
  */
 export function tofBackToBack(delta: number, shape: TofShape): number {
   if (shape.gamma !== undefined && shape.gamma > 0) return tofBackToBackPseudoVoigt(delta, shape, shape.gamma);
@@ -372,16 +641,44 @@ export function tofBackToBack(delta: number, shape: TofShape): number {
 /** 2√(2 ln 2): Gaussian FWHM over its standard deviation. */
 const FWHM_PER_SIGMA = 2 * Math.sqrt(2 * LN2);
 
+/**
+ * The pseudo-Voigt branch of {@link tofBackToBack} (its second formula):
+ * Γ and η from 2√(2 ln 2)·σ and γ by {@link tchPseudoVoigt}; the Gaussian part
+ * is the closed form at σ = Γ/2√(2 ln 2), the Lorentzian part
+ * −(2N/π)·{Im[e^p E₁(p)] + Im[e^q E₁(q)]} with p = ∓αΔ + iαΓ/2 (`riseArgument`:
+ * − for "gsas", + for "fullprof") and q = −βΔ + iβΓ/2. Units as tofBackToBack.
+ */
 function tofBackToBackPseudoVoigt(delta: number, shape: TofShape, gamma: number): number {
+  return tofPseudoVoigtAt(delta, tofPseudoVoigtConstants(shape, gamma));
+}
+
+/** What every point of one peak with a Lorentzian part shares: formed once, where a point formed it again each time. */
+interface TofPseudoVoigtConstants {
+  readonly alpha: number;
+  readonly beta: number;
+  readonly fwhm: number;
+  readonly eta: number;
+  /** The Gaussian part: the closed form at σ = Γ/2√(2 ln 2). */
+  readonly gaussian: TofShape;
+  /** −2N/π, N = αβ/2(α+β). */
+  readonly factor: number;
+  readonly fullprof: boolean;
+}
+
+function tofPseudoVoigtConstants(shape: TofShape, gamma: number): TofPseudoVoigtConstants {
   const alpha = Math.max(shape.alpha, 1e-9);
   const beta = Math.max(shape.beta, 1e-9);
   const { fwhm, eta } = tchPseudoVoigt(FWHM_PER_SIGMA * Math.max(shape.sigma, 1e-6), gamma);
-  const gaussianPart = tofBackToBack(delta, { alpha, beta, sigma: fwhm / FWHM_PER_SIGMA });
-  if (eta <= 0) return gaussianPart;
   const norm = (alpha * beta) / (2 * (alpha + beta));
-  const riseArgument = shape.lorentzForm === "fullprof" ? alpha * delta : -alpha * delta;
-  const lorentzianPart = ((-2 * norm) / Math.PI) * (imExpE1(riseArgument, (alpha * fwhm) / 2) + imExpE1(-beta * delta, (beta * fwhm) / 2));
-  return (1 - eta) * gaussianPart + eta * lorentzianPart;
+  return { alpha, beta, fwhm, eta, gaussian: { alpha, beta, sigma: fwhm / FWHM_PER_SIGMA }, factor: (-2 * norm) / Math.PI, fullprof: shape.lorentzForm === "fullprof" };
+}
+
+function tofPseudoVoigtAt(delta: number, c: TofPseudoVoigtConstants): number {
+  const gaussianPart = tofBackToBack(delta, c.gaussian);
+  if (c.eta <= 0) return gaussianPart;
+  const riseArgument = c.fullprof ? c.alpha * delta : -c.alpha * delta;
+  const lorentzianPart = c.factor * (imExpE1(riseArgument, (c.alpha * c.fwhm) / 2) + imExpE1(-c.beta * delta, (c.beta * c.fwhm) / 2));
+  return (1 - c.eta) * gaussianPart + c.eta * lorentzianPart;
 }
 
 /**
@@ -486,6 +783,13 @@ export function synthesizePattern(
   opts: ProfileOptions,
 ): Float64Array {
   const y = new Float64Array(xValues.length);
+  // THE BACKGROUND DOMAIN. x_min and x_max of every background basis (the
+  // Chebyshev t ∈ [−1, 1], the cosine s ∈ [0, 1], the interpolation points) are
+  // the smallest and largest value of `xValues`, the abscissa array passed to
+  // this call, found here. The workflows pass every point of the pattern
+  // (`pattern.points`), inside the fit range or not. The domain is not stored
+  // with the coefficients: the same coefficients on another x array are another
+  // curve. See background.ts.
   // Chebyshev normalization needs the abscissa span; compute it once.
   const bgType = opts.backgroundType ?? "chebyshev";
   let xMin = Infinity;
@@ -546,9 +850,10 @@ export function synthesizePattern(
           while (end < n && !(ascending ? xValues[end]! > peak.center + half : xValues[end]! < peak.center - half)) end++;
           const shape = new Float64Array(end - start);
           const taper = new Float64Array(end - start);
+          const constants = tofPseudoVoigtConstants(tof, tof.gamma);
           for (let i = start; i < end; i++) {
             const x = xValues[i]!;
-            shape[i - start] = shapeAt(x, peak, opts);
+            shape[i - start] = tofPseudoVoigtAt(x - peak.center, constants);
             taper[i - start] = supportTaper(Math.abs(x - peak.center), half);
           }
           unit = { start, shape, taper };

@@ -25,7 +25,7 @@ import { unverifiedNumbers } from "@/core/export/reportAudit";
 import { lineage, type HistoryStep, type ProjectHistory } from "@/core/project/history";
 import type { ParameterBinding, ParameterKind, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { liveTool, type AgentPage } from "@/agent/tools";
-import { RULES, methodProgress, stagesCovered, stagesFor, stagesLeft, type AgentRecord } from "@/agent/method";
+import { RULES, methodProgress, stagesCovered, stagesFor, stagesLeft, type AgentRecord, type MethodText } from "@/agent/method";
 import { PAGES } from "@/agent/pages";
 import type { PosteriorRun } from "@/agent/posteriorTool";
 import { differenceSentences, readPosterior } from "@/core/diagnostics/posteriorReading";
@@ -103,11 +103,12 @@ function freeFixOnly(st: HistoryStep): boolean {
 /**
  * The steps on the path from the first step to the one on screen, as the
  * report lists them, and how many steps lie on branches the analysis left.
+ * A step's stages are named as the method's text names them (`text`).
  */
-export function historySteps(page: AgentPage, history: ProjectHistory | null, method = true): { steps: ReportStep[]; otherBranches: number; rowOf: Map<string, number> } {
+export function historySteps(page: AgentPage, history: ProjectHistory | null, method = true, text: MethodText = "user"): { steps: ReportStep[]; otherBranches: number; rowOf: Map<string, number> } {
   if (!history) return { steps: [], otherBranches: 0, rowOf: new Map() };
   const path = lineage(history);
-  const stageLabel = new Map(stagesFor(page).map((s) => [s.id, s.label]));
+  const stageLabel = new Map(stagesFor(page, text).map((s) => [s.id, s.label]));
   const shown = path.filter((st) => !freeFixOnly(st));
   const steps = shown.map((st): ReportStep => {
     const refine = st.kind === "refine";
@@ -411,17 +412,20 @@ export interface AgentReportArgs {
    * reason, and no stage left among the open issues.
    */
   readonly method?: boolean;
+  /** Whose words the method is in (default the user's); under the placeholder (arm E) its stages go by number. */
+  readonly methodText?: MethodText;
 }
 
 /** Build the report: its input, the Agent section, the HTML and the Markdown, and the audit. */
 export function buildAgentReport(a: AgentReportArgs): { input: ReportInput; agent: ReportAgent; html: string; markdown: string; markdownFile: string; unverified: string[]; audit: AgentReport["audit"] } {
   const method = a.method !== false;
-  const progress = methodProgress(a.page, a.record);
-  const { steps, otherBranches, rowOf } = historySteps(a.page, a.history, method);
+  const text = a.methodText ?? "user";
+  const progress = methodProgress(a.page, a.record, text);
+  const { steps, otherBranches, rowOf } = historySteps(a.page, a.history, method, text);
   const compared = a.page === "singleCrystal" && a.input.phases[0] ? comparedRefinements(a.history, a.input.phases[0].structure.cell, rowOf) : null;
   const diagnosed = earlierDiagnoses(a.record, a.history, rowOf, steps);
   const checks = [...a.checks, ...recordChecks(a.page, a.record), ...(diagnosed ? [diagnosed] : []), ...(compared ? [compared] : [])];
-  const left = method ? stagesLeft(a.page, a.record) : [];
+  const left = method ? stagesLeft(a.page, a.record, text) : [];
   // An earlier run is placed by its row in the steps table, the reader's own reference.
   const where = (id: string | null): string => {
     const row = id ? rowOf.get(id) : undefined;

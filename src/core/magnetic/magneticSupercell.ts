@@ -28,7 +28,8 @@ import type { SingleCrystalDataset, SingleCrystalReflection } from "@/core/diffr
 import type { AtomSite, StructureModel } from "@/core/crystal/types";
 import type { RefinementParameter, ParameterBinding } from "@/core/refinement/types";
 import type { MagneticModel, MagneticMoment } from "@/core/magnetic/types";
-import { parseSymmetryOperation, equivalentPositions } from "@/core/crystal/symmetry";
+import { adpForOperation } from "@/core/crystal/adp";
+import { parseSymmetryOperation, equivalentImages } from "@/core/crystal/symmetry";
 import { componentDenominator, kDenominators } from "@/core/magnetic/propagation";
 import { crystalComponentsToCartesian } from "@/core/magnetic/moment";
 import type { Vec3 } from "@/core/math/types";
@@ -61,8 +62,9 @@ export function magneticSupercell(k: Vec3, maxDenominator = 12, tol = 1e-4): Mag
   return { multiplicity: resolved.denominators, kInteger: resolved.kInteger };
 }
 
-/** Transform one nuclear-cell reflection into the supercell (optionally + K). */
-function toSupercell(r: SingleCrystalReflection, cell: MagneticSupercell, satellite: boolean): SingleCrystalReflection {
+/** Transform one nuclear-cell reflection into the supercell (optionally + K): whole indices, with no number of a propagation vector. */
+function toSupercell(given: SingleCrystalReflection, cell: MagneticSupercell, satellite: boolean): SingleCrystalReflection {
+  const { kIndex: _k, ...r } = given as SingleCrystalReflection & { readonly kIndex?: number };
   const [n1, n2, n3] = cell.multiplicity;
   const [k1, k2, k3] = satellite ? cell.kInteger : [0, 0, 0];
   return {
@@ -71,6 +73,34 @@ function toSupercell(r: SingleCrystalReflection, cell: MagneticSupercell, satell
     k: n2 * r.k + k2,
     l: n3 * r.l + k3,
   };
+}
+
+const whole = (x: number): boolean => Math.abs(x - Math.round(x)) < 1e-6;
+
+/**
+ * The magnetic reflections as the fundamentals H of satellites at H + k. A row
+ * of whole indices is one already, as a magnetic file of one k indexes it; a
+ * satellite at its real indices q gives H = q − k, or, at −k, its Friedel
+ * opposite −q at +k (the same magnetic intensity). Rows of another k, or
+ * numbered for several vectors of a file's list, are refused: the supercell is
+ * of one k.
+ */
+function fundamentalsOf(reflections: readonly SingleCrystalReflection[], k: Vec3): SingleCrystalReflection[] {
+  const numbers = new Set(reflections.flatMap((r) => { const n = (r as { readonly kIndex?: number }).kIndex; return n === undefined ? [] : [n]; }));
+  if (numbers.size > 1) throw new Error(`The magnetic reflections are of ${numbers.size} propagation vectors (numbers ${[...numbers].sort((a, b) => a - b).join(", ")} of their file's list), and the supercell is built for one k. Load the satellites of one k at a time.`);
+  // Fundamentals (whole indices) and satellites at their real indices in one set: the whole rows are not of this k's indexing (a row at
+  // k = 0, or of another vector of the file's list), and nothing tells them apart.
+  const satellite = reflections.find((r) => ![r.h, r.k, r.l].every(whole));
+  const fundamental = reflections.find((r) => [r.h, r.k, r.l].every(whole));
+  if (satellite && fundamental) throw new Error(`(${fundamental.h}, ${fundamental.k}, ${fundamental.l}) has whole indices beside satellites at their real indices, such as (${satellite.h}, ${satellite.k}, ${satellite.l}): it is a reflection at k = 0 or of another vector of the file's list, not a satellite of k = (${k.join(", ")}), and the supercell is built for that k. Load the satellites of one k at a time.`);
+  return reflections.map((r) => {
+    if ([r.h, r.k, r.l].every(whole)) return r;
+    const plus = [r.h - k[0], r.k - k[1], r.l - k[2]];
+    const minus = [-r.h - k[0], -r.k - k[1], -r.l - k[2]];
+    const H = plus.every(whole) ? plus : minus.every(whole) ? minus : null;
+    if (!H) throw new Error(`(${r.h}, ${r.k}, ${r.l}) is not a satellite of k = (${k.join(", ")}), and the supercell is built for that k. Load the satellites of one k at a time.`);
+    return { ...r, h: Math.round(H[0]!) + 0, k: Math.round(H[1]!) + 0, l: Math.round(H[2]!) + 0 };
+  });
 }
 
 /**
@@ -90,7 +120,7 @@ export function mergeToMagneticSupercell(
   const supercell = magneticSupercell(k);
   const reflections: SingleCrystalReflection[] = [
     ...nuclear.reflections.map((r) => toSupercell(r, supercell, false)),
-    ...magnetic.reflections.map((r) => toSupercell(r, supercell, true)),
+    ...fundamentalsOf(magnetic.reflections, k).map((r) => toSupercell(r, supercell, true)),
   ];
   return { dataset: { id, name, radiation: nuclear.radiation, reflections }, supercell };
 }
@@ -119,10 +149,16 @@ export interface SupercellExpansion {
  * ((r+L)ᵢ/nᵢ). The supercell is expressed in P1 (all atoms explicit) so the
  * structure-factor sum is literally the base-cell sum regrouped:
  * F_super(n₁h, n₂k, n₃l) = N·F_base(h,k,l) with N = n₁n₂n₃, and F_super vanishes
- * identically at satellite-only nodes (no nuclear superstructure). Positions,
- * occupancies, and ADPs are copied verbatim — the "magnetic ions exactly where
+ * identically at satellite-only nodes (no nuclear superstructure). Positions and
+ * occupancies are copied; an anisotropic ADP is turned by the operation of each
+ * image, as the base cell's sum turns it (its U^ij are the same numbers in the
+ * larger cell: a*ᵢ/nᵢ meets nᵢ·hᵢ) — the "magnetic ions exactly where
  * the nuclear structure has them" requirement of the two-phase practice, where
  * the nuclear scaffold stays frozen during the magnetic refinement.
+ *
+ * LABELS: site, orbit image, then the three offsets run together, each in as
+ * many digits as the largest needs ("Fe1_1_203"; "Fe1_1_000110" for (0,1,10)):
+ * no two replicas share one, so each has its own moment.
  *
  * SCALE: with |F_super|² = N²·|F_base|², a refinement against the merged
  * supercell dataset converges to scale k_super = k_base/N². The SAME factor N
@@ -135,14 +171,17 @@ export function expandStructureToSupercell(structure: StructureModel, k: Vec3): 
   const [n1, n2, n3] = supercell.multiplicity;
   const sites: AtomSite[] = [];
   const replicas: SupercellReplica[] = [];
+  const digits = String(Math.max(n1, n2, n3) - 1).length;
   for (const site of structure.sites) {
-    const orbit = equivalentPositions(structure.spaceGroup.operations, site.position);
-    orbit.forEach((pos, oi) => {
+    const orbit = equivalentImages(structure.spaceGroup.operations, site.position);
+    orbit.forEach(({ position: pos, operation }, oi) => {
+      const adp = adpForOperation(site.adp, operation.rotation, structure.cell);
       for (let l1 = 0; l1 < n1; l1++) for (let l2 = 0; l2 < n2; l2++) for (let l3 = 0; l3 < n3; l3++) {
-        const label = `${site.label}_${oi + 1}_${l1}${l2}${l3}`;
+        const label = `${site.label}_${oi + 1}_${[l1, l2, l3].map((l) => String(l).padStart(digits, "0")).join("")}`;
         sites.push({
           ...site,
           label,
+          adp,
           position: [(pos[0]! + l1) / n1, (pos[1]! + l2) / n2, (pos[2]! + l3) / n3],
           multiplicity: 1,
         });
@@ -150,9 +189,11 @@ export function expandStructureToSupercell(structure: StructureModel, k: Vec3): 
       }
     });
   }
+  // The riding rules and distance restraints name the base cell's atoms, which the supercell does not have under those labels.
+  const { riding: _riding, restraints: _restraints, ...rest } = structure;
   return {
     structure: {
-      ...structure,
+      ...rest,
       id: `${structure.id}-super`,
       name: `${structure.name || structure.id} (magnetic supercell ${n1}×${n2}×${n3})`,
       cell: { ...structure.cell, a: structure.cell.a * n1, b: structure.cell.b * n2, c: structure.cell.c * n3 },

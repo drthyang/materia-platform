@@ -16,7 +16,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { SpaceGroup, UnitCell } from "@/core/crystal/types";
 import type { RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import type { ReflectionObsCalc } from "@/core/workflow/obsCalc";
-import type { MergeStatistics } from "@/core/diffraction/merge";
+import { distinctReflections, type MergeStatistics } from "@/core/diffraction/merge";
 import { singleCrystalValidation, type ScOutlier, type ScValidation } from "@/core/diagnostics/singleCrystalValidation";
 import { singleCrystalChecks } from "@/core/diagnostics/validationChecks";
 import { shelxWeights, singleCrystalAgreement } from "@/core/diffraction/singleCrystalFactors";
@@ -57,12 +57,20 @@ export interface SingleCrystalValidationProps {
   /** Sites whose anisotropic U is not positive-definite. */
   readonly nonPositiveDefinite: readonly string[];
   readonly xray: boolean;
+  /** A magnetic model is applied: each shell's R_int of its nuclear reflections. */
+  readonly magnetic?: boolean;
+  /** Merged: the measurement as loaded, which each shell's R_int reads. */
+  readonly measurement?: readonly { readonly h: number; readonly k: number; readonly l: number; readonly intensity: number; readonly sigma: number; readonly batch?: number }[];
   readonly selected: Selection | null;
   readonly onSelect: (sel: Selection | null) => void;
   /** The σ-reject control, shown in the Outliers panel where it acts. */
   readonly outlierFilter?: ReactNode;
+  /** The refinement has a weighting scheme: the header's GooF is by it, the verdict's by 1/σ². */
+  readonly schemeInUse?: boolean;
   /** Reflections currently omitted by that control, flagged in the strip. */
-  readonly omitted?: { readonly count: number; readonly cutoff: number } | undefined;
+  readonly omitted?: { readonly count: number; readonly rule: string } | undefined;
+  /** Warnings about the model to read first (a batch of satellites alone, its scale held), each with why behind "?". */
+  readonly cautions?: readonly { readonly text: string; readonly details: string }[];
 }
 
 const pct = (v: number, digits = 2): string => (Number.isFinite(v) ? `${(100 * v).toFixed(digits)}%` : "—");
@@ -82,14 +90,18 @@ export function SingleCrystalValidationView(props: SingleCrystalValidationProps)
 
   const validation = useMemo(
     () => singleCrystalValidation({
-      rows: rows.map((r) => ({ h: r.h, k: r.k, l: r.l, foSq: r.iObs, fcSq: r.iCalc, ...(r.sigma !== undefined ? { sigma: r.sigma } : {}) })),
+      rows: rows.map((r) => ({ h: r.h, k: r.k, l: r.l, foSq: r.iObs, fcSq: r.iCalc, ...(r.sigma !== undefined ? { sigma: r.sigma } : {}), ...(r.batch !== undefined ? { batch: r.batch } : {}) })),
       cell, spaceGroup, nParams,
+      // Under a magnetic model each shell's R_int is of its nuclear reflections: satellites are not averaged by the nuclear class.
+      rIntNuclearOnly: props.magnetic === true,
+      // Merged, each shell's R_int reads the measurement as loaded, as the overall R_int does.
+      ...(props.measurement ? { measurement: props.measurement } : {}),
     }),
-    [rows, cell, spaceGroup, nParams],
+    [rows, cell, spaceGroup, nParams, props.magnetic, props.measurement],
   );
   const verdict = useMemo(
-    () => singleCrystalChecks({ validation, goof: ag.goof, result, parameters, nonPositiveDefinite: props.nonPositiveDefinite, xray: props.xray, omitted: props.omitted }),
-    [validation, ag.goof, result, parameters, props.nonPositiveDefinite, props.xray, props.omitted],
+    () => singleCrystalChecks({ validation, goof: ag.goof, result, parameters, nonPositiveDefinite: props.nonPositiveDefinite, xray: props.xray, omitted: props.omitted, schemeInUse: props.schemeInUse === true }),
+    [validation, ag.goof, result, parameters, props.nonPositiveDefinite, props.xray, props.omitted, props.schemeInUse],
   );
 
   const v = validation;
@@ -105,16 +117,21 @@ export function SingleCrystalValidationView(props: SingleCrystalValidationProps)
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      {props.cautions?.map((c) => (
+        <div key={c.text} role="alert" style={{ fontSize: 12, lineHeight: 1.4, color: color.warnInk }}>
+          ⚠ {c.text} <details style={{ display: "inline" }}><summary style={{ display: "inline", cursor: "pointer" }} aria-label="Why">?</summary> {c.details}</details>
+        </div>
+      ))}
       <MetricStrip>
         <Metric value={v.reflectionsPerParameter.toFixed(1)} label="refl / param" tone={v.reflectionsPerParameter >= need ? "ok" : "warn"} title={`${v.independent} independent reflections${v.independent > (v.uniqueAllowed ?? v.uniqueObserved) ? " (Friedel pairs apart)" : ""} / ${nParams} free parameters; checkCIF asks ≥ ${need}`} />
         {v.completeness !== undefined ? <Metric value={pct(v.completeness, 1)} label="complete" title={`to sinθ/λ ${v.sinThetaOverLambdaMax.toFixed(3)} Å⁻¹`} tone={v.completeness >= 0.95 ? "ok" : v.completeness >= 0.9 ? "note" : "warn"} /> : null}
         <Metric value={pct(ag.r1All)} label="R1 · all" title="R1 over every reflection; R1 (I > 2σ), wR2 and GooF are in the header" />
-        <Metric value={st.redundancy > 1 ? pct(st.rInt, 1) : "—"} label="R_int" title={st.redundancy > 1 ? undefined : "no redundant observations to merge"} />
+        <Metric value={st.redundancy > 1 ? pct(st.rInt, 1) : "—"} label="R_int" title={st.batches !== undefined ? "Of equivalents measured in the same batch" : st.redundancy > 1 ? undefined : "no redundant observations to merge"} />
         <Metric value={pct(st.rSigma, 1)} label="R_σ" />
-        <Metric value={`${st.observations} → ${st.unique}`} label={`obs → unique · ×${st.redundancy.toFixed(2)}`} />
+        <Metric value={`${st.observations} → ${distinctReflections(st)}`} label={`obs → unique${st.batches !== undefined ? ` (${st.unique} by batch)` : ""} · ×${st.redundancy.toFixed(2)}`} />
         <Metric value={Number.isFinite(v.dMin) ? `${v.dMin.toFixed(3)} Å` : "—"} label={`d_min · ${v.sinThetaOverLambdaMax.toFixed(2)} Å⁻¹`} />
         {props.omitted && props.omitted.count > 0 ? (
-          <Metric value={String(props.omitted.count)} label={`omitted · |Δ|/σ > ${props.omitted.cutoff}`} tone="note" title="Reflections rejected by the σ filter (Outliers panel); every number here is computed without them" />
+          <Metric value={String(props.omitted.count)} label={`omitted · ${props.omitted.rule}`} tone="note" title="Reflections rejected by the filter (Outliers panel); every number here is computed without them" />
         ) : null}
         <span style={{ alignSelf: "center" }}><InfoBadge text={DATA_INFO} width={300} align="right" /></span>
       </MetricStrip>

@@ -17,7 +17,7 @@ import type { EvaluatorSpec } from "@/workers/protocol";
 import type { RefinementProblem } from "@/core/refinement/engine";
 import type { GpuStructureFactor, SfReflection } from "@/workers/gpuStructureFactor";
 import { structureFactorInputs } from "@/workers/gpuStructureFactor";
-import { expandStructureAtoms, type ExpandedAtom } from "@/core/diffraction/structureFactor";
+import { expandStructureAtoms, friedelPairsDiffer, type ExpandedAtom } from "@/core/diffraction/structureFactor";
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
 import { reflectionDRange } from "@/core/workflow/powder";
@@ -29,6 +29,9 @@ interface ColumnInfo {
   readonly set: Record<string, number>;
   readonly atoms: ExpandedAtom[];
   readonly reflections: SfReflection[];
+  /** The powder lines: `reflections` holds them, then (where the Friedel pair differs) each one's mate (−h −k −l). */
+  readonly lineCount: number;
+  readonly friedelDiffer: boolean;
   readonly reciprocal: { as: number; bs: number; cs: number };
   readonly dMin: number;
   readonly dMax: number;
@@ -55,18 +58,26 @@ export async function evaluatePowderBatchOnGpu(
     const applied = applyParameters(spec.structure, spec.bindings, resolved);
     const { dMin, dMax } = reflectionDRange(spec.pattern, applied, spec.fitRange);
     const hkls = generateReflections(applied.model.cell, applied.model.spaceGroup, dMin, dMax).map((r) => ({ h: r.h, k: r.k, l: r.l }));
-    const { reflections, reciprocal } = structureFactorInputs(applied.model, hkls);
+    // A line's |F|² is its Friedel pair's mean where the pair differs (no
+    // inversion, a complex amplitude: structureFactor.ts
+    // `powderStructureFactorSquared`), so the kernel then computes the mates
+    // too and the two halves are averaged below — what the CPU sum injects.
+    const friedelDiffer = friedelPairsDiffer(applied.model, radiation);
+    const kernelHkls = friedelDiffer ? [...hkls, ...hkls.map(({ h, k, l }) => ({ h: -h, k: -k, l: -l }))] : hkls;
+    const { reflections, reciprocal } = structureFactorInputs(applied.model, kernelHkls);
     const c = applied.model.cell;
     return {
       set,
       atoms: expandStructureAtoms(applied.model),
       reflections,
+      lineCount: hkls.length,
+      friedelDiffer,
       reciprocal,
       dMin,
       dMax,
       // Columns share a GPU dispatch only when their reflection list is identical
-      // — i.e. same cell and same d-window.
-      groupKey: `${c.a},${c.b},${c.c},${c.alpha},${c.beta},${c.gamma}|${dMin}|${dMax}`,
+      // — i.e. same cell and same d-window (and the mates in it or not).
+      groupKey: `${c.a},${c.b},${c.c},${c.alpha},${c.beta},${c.gamma}|${dMin}|${dMax}|${friedelDiffer}`,
     };
   });
 
@@ -81,7 +92,12 @@ export async function evaluatePowderBatchOnGpu(
   for (const group of groups.values()) {
     const rep = group[0]!;
     const gpuOut = await gpu.computeIntensities(group.map((g) => g.atoms), rep.reflections, radiation, rep.reciprocal);
-    group.forEach((g, i) => f2ByColumn.set(g, Float64Array.from(gpuOut[i]!)));
+    group.forEach((g, i) => {
+      const out = gpuOut[i]!;
+      f2ByColumn.set(g, g.friedelDiffer
+        ? Float64Array.from({ length: g.lineCount }, (_, r) => 0.5 * (out[r]! + out[g.lineCount + r]!))
+        : Float64Array.from(out));
+    });
   }
 
   // Reassemble in input order, injecting each column's |F|² into the CPU model.

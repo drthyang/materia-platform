@@ -63,7 +63,7 @@ export type ParameterKind =
   | "mustrainPar"
   | "mustrainIso"
   // The sample's broadening beside an instrument file's TOF profile, each
-  // added to the instrument's term: a Gaussian microstrain (×10⁻⁶, σ = |dT/dd|·ε·d),
+  // added to the instrument's term: a Gaussian microstrain (×10⁻⁶, σ = difC·ε·d),
   // and GSAS-II's two Lorentzian sample terms, the microstrain (×10⁻⁶,
   // γ += 10⁻⁶·difC·d·M) and the size (µm, γ += 10⁻⁴·difC·d²/S).
   | "tofSampleGauss"
@@ -289,6 +289,29 @@ export interface BoundActiveParameter {
   readonly value: number;
 }
 
+/**
+ * A cycle of a refinement that moved an atom farther than the warning limit
+ * (thresholds.ts ATOM_MOVE_WARNING): the atom that moved farthest in it.
+ */
+export interface LargeAtomMove {
+  /** The cycle, numbered as `history` numbers its iterations (1 is the first). */
+  readonly cycle: number;
+  /** The site's label. */
+  readonly atom: string;
+  /**
+   * Its displacement in that cycle (Å): Cartesian, between its positions
+   * before and after the cycle, lattice translations removed, in the cell
+   * after the cycle.
+   */
+  readonly distance: number;
+  /** The phase the atom belongs to, by its name, when the problem has several. */
+  readonly phase?: string;
+  /** The stage of a staged refinement the cycle belongs to, when the result is a staged one's. */
+  readonly stage?: string;
+  /** The pass of a fit refined again at its own weights (SHELXL's WGHT), 1 the first, when the result is such a fit's. */
+  readonly pass?: number;
+}
+
 /** Numerical diagnostics from the least-squares Hessian. */
 export interface RefinementDiagnostics {
   /**
@@ -352,6 +375,13 @@ export interface RefinementDiagnostics {
    * reported are those of the refined parameters alone.
    */
   readonly esdWithFailed?: string;
+  /**
+   * The cycles that moved an atom farther than ATOM_MOVE_WARNING, oldest
+   * first, each with the atom that moved farthest in it (THY-128). A warning
+   * only: the steps, the status and every number are those of the fit without
+   * it. Absent when no cycle did, and for a problem that places no atoms.
+   */
+  readonly largeAtomMoves?: readonly LargeAtomMove[];
 }
 
 /** Full result of a refinement run. */
@@ -456,6 +486,15 @@ export interface RefinementOptions {
    * declaration.
    */
   readonly analyticDerivatives?: boolean;
+  /**
+   * Central-difference steps by parameter kind, in place of the engine's own
+   * h = max(1e-6, 1e-5·|p|): h = max(floor, relative·|p|). For an evaluator
+   * whose values carry more round-off than f64 — a column is the difference
+   * of two evaluations a step apart, so its error is the round-off divided by
+   * what the step moves. A kind not named keeps the engine's step. Linear
+   * parameters (one forward point, exact at any step) are not affected.
+   */
+  readonly differenceSteps?: Readonly<Partial<Record<ParameterKind, { readonly relative: number; readonly floor: number }>>>;
   /**
    * Held (fixed, untied) parameters, by id, whose uncertainty the reported
    * esds should include: the covariance is formed over the refined parameters

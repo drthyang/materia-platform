@@ -20,6 +20,8 @@ import { buildSingleCrystalSpec } from "@/core/workflow/singleCrystalRefinement"
 import { buildPdfSpec } from "@/core/workflow/pdf";
 import type { PdfPattern } from "@/core/diffraction/types";
 import type { MagneticModel } from "@/core/magnetic/types";
+import { parseGsasHistogramPattern } from "@/parsers/gsasHistogram";
+import { tofAbscissaeOf } from "@/parsers/tofBins";
 import type { ParameterBinding, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 
 const structure = exampleStructure();
@@ -339,5 +341,55 @@ describe("a new dataset of the same structure", () => {
     }
     // The demo's synthetic pattern carries nothing.
     expect(carryRefinedStructure({ ...fitted, powderSource: "synthetic (self-consistent demo)", powderParams: moved }, fresh).carried).toBe(0);
+  });
+});
+
+describe("the reading of time-of-flight abscissae in a project (parsers/tofBins.ts)", () => {
+  const GSA = ["t", "BANK 1 4 4 SLOG 1000 1400 0.1 0 FXYE", "1000 100 10", "1100 110 10.5", "1210 121 11", "1331 133 11.5",
+    "BANK 2 3 3 SLOG 2000 2500 0.1 0 FXYE", "2000 50 5", "2200 60 6", "2420 70 7"].join("\n");
+  const view = { fitRange: null, displayUnit: null, manualPeakD: [] };
+  const tofSession = (reading?: "binEdges" | "asWritten"): Session => {
+    const pattern = parseGsasHistogramPattern(GSA, "d", "d.gsa", { bank: 1, ...(reading ? { tofAbscissae: reading } : {}) });
+    return { ...newSession(structure, DEFAULT_INSTRUMENT), pattern, rawData: { name: "d.gsa", text: GSA, bank: 1, ...(reading ? { tofAbscissae: reading } : {}) } };
+  };
+  const reopen = (session: Session) => {
+    const file = roundTrip(projectFileFor({ structures: [session.structure], workspace: powderWorkspaceFrom(session, null, DEFAULT_INSTRUMENT, false, view), title: "t" }));
+    if (file.workspace.technique !== "powder") throw new Error("technique");
+    return { file, back: sessionFromPowderWorkspace(file.workspace, file.structures).session };
+  };
+
+  it("a file loaded now is saved with GSAS-II's reading, stated, and reopens with it", () => {
+    for (const s of [tofSession("binEdges"), tofSession()]) {
+      const { file, back } = reopen(s);
+      if (file.workspace.technique !== "powder") throw new Error("technique");
+      expect(file.workspace.rawData?.tofAbscissae).toBe("binEdges");
+      expect(back.rawData?.tofAbscissae).toBe("binEdges");
+      expect(back.pattern).toEqual(s.pattern);
+    }
+  });
+
+  it("a project saved before has no reading: it opens with the reading before, its pattern and cell untouched, and saves as it was", () => {
+    const old = tofSession("asWritten");
+    const ws = powderWorkspaceFrom(old, null, DEFAULT_INSTRUMENT, false, view);
+    // What a save before 2026-11-30 wrote: the record without the field.
+    expect(ws.rawData).toEqual({ name: "d.gsa", text: GSA, bank: 1 });
+    const { file, back } = reopen(old);
+    expect(back.rawData?.tofAbscissae).toBe("asWritten");
+    expect(back.pattern).toEqual(old.pattern);
+    expect(back.pattern.points.map((p) => p.x)).toEqual([1000, 1100, 1210, 1331]);
+    expect(back.powderParams).toEqual(old.powderParams);
+    // Saved again: the record is the old one, so the step history's copies of it are shared, not doubled.
+    if (file.workspace.technique !== "powder") throw new Error("technique");
+    expect(powderWorkspaceFrom(back, null, DEFAULT_INSTRUMENT, false, view).rawData).toEqual(file.workspace.rawData);
+    // Another bank of its file is read as its own was (App.onDataBank → applyPowder with tofAbscissaeOf(rawData)).
+    const bank2 = parseGsasHistogramPattern(GSA, "d", "d.gsa", { bank: 2, tofAbscissae: tofAbscissaeOf(back.rawData) });
+    expect(bank2.points.map((p) => p.x)).toEqual([2000, 2200, 2420]);
+  });
+
+  it("a hand-written reading the app does not know is refused by name", () => {
+    const { file } = reopen(tofSession("binEdges"));
+    const bad = JSON.parse(serializeProject(file as never));
+    bad.workspace.rawData.tofAbscissae = "centres";
+    expect(() => parseProject(JSON.stringify(bad))).toThrow(/rawData\.tofAbscissae/);
   });
 });

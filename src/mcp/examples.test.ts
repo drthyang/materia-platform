@@ -99,7 +99,9 @@ ${sites.join("\n")}
 function mn3ga30kPattern(): string {
   const truth = exampleMagnetic();
   const instrument = parse_instrument({ text: MN3GA_30K_INSTPRM });
-  const sim = simulate_pattern({ structure: truth.structure, magnetic: truth.magnetic, instrument, xMin: 5, xMax: 130, points: 6251 });
+  // Symmetric peaks: the file in examples/mcp was simulated before simulate_pattern drew the instrument's
+  // asymmetry by default (its SH/L 0.002 is a tail of about 10⁻³ of a peak width here), and stays as published.
+  const sim = simulate_pattern({ structure: truth.structure, magnetic: truth.magnetic, instrument, xMin: 5, xMax: 130, points: 6251, asymmetry: false });
   const top = Math.max(...sim.curves.yCalc);
   let seed = 4242;
   const rnd = (): number => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
@@ -300,10 +302,10 @@ describe("worked examples, replayed through an MCP client", () => {
       }
     }
     const final = await call("refine_pdf", { ...common, parameters, free: allBlocks, maxIterations: 40 });
-    expect(final.result.agreement.rWeighted).toBeLessThan(0.085); // 8.33 %, beside the demo's 8.12 %
+    expect(final.result.agreement.rWeighted).toBeLessThan(0.085); // 8.36 %, beside the demo's 8.14 %
     const values = (await call("read_ref", { ref: `${final.result.ref}/parameters` })).value as Record<string, number>;
     expect(values.qdamp).toBeCloseTo(0.0439, 3);
-    expect(values.delta1).toBeCloseTo(1.778, 2);
+    expect(values.delta1).toBeCloseTo(1.769, 2); // 1.778 before THY-130 (K(r + r′) on every row of the termination)
     parameters = final.parameters;
     // Local vs average: 6 Å boxes.
     const scan = (direction: "up" | "down") => call("refine_pdf_boxcar", {

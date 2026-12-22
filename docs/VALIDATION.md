@@ -55,6 +55,11 @@ folder skip when it is absent (CI, fresh clones).
 | FullProf `.int` single-crystal reflections (fixed-width) | unit | ✅ `parsers/fullprofInt.test.ts` |
 | FullProf `.irf` + `INSTRM=6` (D2B/3T2/G4.2) instrument files | unit | ✅ `parsers/fullprofInstrm6.test.ts` |
 | Classic GSAS `.prm` (INS/ICONS/PRCF, CW + TOF) instrument files | unit | ✅ `parsers/instrument.test.ts` |
+| Classic GSAS TOF `.prm`: every key GSAS-II v5.11.0 reads (functions 1, 3, 4, 5 and a tabulated 3, both PRCF layouts, three banks; function 2 read, not used under a PRCF1 header and GSAS-II's three terms with its warning under the older one; a `#` anywhere in a line; a file with no final newline) to 1e-12; the same pattern as GSAS-II's own `.instprm` of the file, bit for bit; GSAS-II's reflection table and pattern; the bundle's `.instprm` key for key | GSAS-II oracle | ✅ `parsers/instrumentPrm.test.ts`, `parsers/instrumentPrmLoadIprms.test.ts`, `core/workflow/gsasPrmProfile.test.ts`, `agent/gsasPrmAgent.test.ts` |
+| GSAS-II `.instprm`, FullProf `.irf`, constant-wavelength GSAS `.prm`: a value that is not a plain, finite number (a Fortran D exponent, `1e309`, text) is refused and named; every field the page takes, in five files worked out by hand, replaced by nine unreadable texts, the whole bank compared | unit | ✅ `parsers/instrumentMalformed.test.ts` |
+| Classic GSAS TOF `.prm` with a record that is incomplete or holds a value that is not a plain number (ICONS, the PRCF rows of functions 1, 3, 4 and 5 cut before each term in turn, BNKPAR, FPATH1, DETAZM, a Fortran D exponent): nothing that is not a finite number leaves the reader, no value is completed with 0, the bank or its profile is named as not read on the card, in `parse_instrument`, `get_state` and the report | unit | ✅ `parsers/instrumentPrmMalformed.test.ts`, `agent/gsasPrmMalformedAgent.test.ts` |
+| Classic GSAS TOF `.prm`: a project saved from a record now refused reopens unchanged and holds every fit, with the reason on the card, in `get_state` and the report; projects from the well-formed fixtures reopen as saved; data on a bank the file could not read hold Refine until a starting point is chosen; a bank number with a leading zero; a flight path that does not add up; no NaN or Infinity in a GSAS-II or FullProf bundle, checked where each number is written (a phase or a bundle called "NaN" exports); held instrument values refused by the bundle itself, for the page and for MCP's `export_bundle` alike | unit | ✅ `app/savedInstrument.test.ts`, `core/export/bundleGate.test.ts`, `parsers/instrumentPrmMalformed.test.ts` |
+| TOF widths of an instrument file's profile that overflow, or are too large for the peak function: no peak, named, and a finite calculated pattern | unit | ✅ `core/workflow/tofWidthFinite.test.ts` |
 | ILL powder / numor + format auto-detection | unit | ✅ `parsers/illPowder.test.ts`, `parsers/detectFormat.test.ts` |
 | Magnetic single-crystal workflow + moment refinement | integration (GSAS structure) | ✅ `core/workflow/magneticWorkflow.test.ts` |
 | Magnetic candidate generation (k=0 index-2 subgroups) | golden (P2₁/m → P2₁'/m') | ✅ `core/magnetic/magneticGroups.test.ts` |
@@ -70,8 +75,8 @@ folder skip when it is absent (CI, fresh clones).
 | Generic irrep labels stand for ISOTROPY's Miller–Love (CDML) irreps one to one, by character (16 parent/k cases, P6₃/mmc A and P4₂/mnm Z included) | oracle (ISOTROPY 9.6.1, opt-in `isotropy-oracle.yml`; nothing it prints is committed) |
 | k-vector names (THY-73) are ISOTROPY's (CDML's) for every k-vector ISOTROPY lists in all 230 space-group types, or absent: 2279 agree, 0 disagree | oracle (ISOTROPY 9.6.1, opt-in `isotropy-oracle.yml`, the label step; a check, not a source) | ✅ `core/crystal/irreps/irrepLabelOracle.test.ts` |
 | The irreps each subgroup of a supercell bound activates (the PDF Subgroups page's By subgroup rows): every primary irrep's isotropy subgroup in its class and every fitting By-irrep child a class naming it, each again by the inverse query, every coupled set's joint isotropy subgroup the class (SrTiO₃ 2×2×2, GaTa₄Se₈ 1×1×2 and 2×2×2); SrTiO₃'s tilt classes from geometric tilts; Bilbao's Landau-type counts, Pnma (a, b, 2c) 6 and Fm-3m (½a−½b, ½a+½b, 2c) 31 | cross-check (two routes in the engine) + golden (geometric tilts) + published (Bilbao SUBGROUPS tutorial) | ✅ `core/crystal/irreps/subgroupIrreps.test.ts`, `app/ui/subgroupPicker.test.ts`; the rows the page's worker sends equal the main-thread listing, row for row (SrTiO₃ 2×2×2, GaTa₄Se₈ 1×1×2): `app/ui/supercellListing.test.ts` |
-| The subgroup engine's names (THY-80 A3): every class of a supercell bound, named in ITA standard setting with its child basis (P_H, p_H), identified again from a structure with exactly its symmetry: the same number, H-M symbol (the five e-glide groups in their pre-2002 form) and Hall symbol, and (P_H, p_H) carries its operations onto the standard setting exactly; 678 classes in `npm test`, 14 273 opt-in (12 parents, 1×1×1, 1×1×2, 2×2×2, P6₃/mmc √3×√3×1), 0 mismatches | oracle (moyo 0.22.2, `@spglib/moyo-wasm`, a dev dependency; tier 2 with `MATERIA_SUBGROUP_TIER2=1`) | ✅ `core/crystal/irreps/validation/subgroupNaming.moyo.test.ts`, `subgroupNaming.moyo.tier2.test.ts` |
-| The displacive mode basis's dimension (THY-80 B2): for every class of a supercell bound, with the parent's atoms on Wyckoff positions, `supercellModeBasis` has as many modes as the child's Wyckoff positions have free coordinates (moyo splits the parent's orbits; free coordinates from the stabiliser and from the site-symmetry symbol), each irrep m_Γ·n_Γ of them (character formula), orthonormal and fixed by H; `irrepModeSet` (polar gauge) that minus H's polar directions, irrep by irrep; 646 classes in `npm test`, 12 858 opt-in (12 parents, 1×1×1, 1×1×2, 2×2×2, P6₃/mmc √3×√3×1; Fm-3m and Fd-3m 2×2×2 partly, by time), 0 mismatches | oracle (moyo 0.22.2, `@spglib/moyo-wasm`) + character formula; tier 2 with `MATERIA_SUBGROUP_TIER2=1` | ✅ `core/crystal/irreps/validation/modeBasisDimension.test.ts`, `modeBasisDimension.tier2.test.ts` |
+| The subgroup engine's names (THY-80 A3): every class of a supercell bound, named in ITA standard setting with its child basis (P_H, p_H), identified again from a structure with exactly its symmetry: the same number, H-M symbol (the five e-glide groups in their pre-2002 form) and Hall symbol, and (P_H, p_H) carries its operations onto the standard setting exactly; 678 classes in `npm test`, 14 273 opt-in (12 parents, 1×1×1, 1×1×2, 2×2×2, P6₃/mmc √3×√3×1), 0 mismatches | oracle (moyo 0.22.2, `@spglib/moyo-wasm`, a dev dependency; tier 2 with `MATERIA_SUBGROUP_TIER2=1`) | ✅ `testSupport/irrepsValidation/subgroupNaming.moyo.test.ts`, `subgroupNaming.moyo.tier2.test.ts` |
+| The displacive mode basis's dimension (THY-80 B2): for every class of a supercell bound, with the parent's atoms on Wyckoff positions, `supercellModeBasis` has as many modes as the child's Wyckoff positions have free coordinates (moyo splits the parent's orbits; free coordinates from the stabiliser and from the site-symmetry symbol), each irrep m_Γ·n_Γ of them (character formula), orthonormal and fixed by H; `irrepModeSet` (polar gauge) that minus H's polar directions, irrep by irrep; 646 classes in `npm test`, 12 858 opt-in (12 parents, 1×1×1, 1×1×2, 2×2×2, P6₃/mmc √3×√3×1; Fm-3m and Fd-3m 2×2×2 partly, by time), 0 mismatches | oracle (moyo 0.22.2, `@spglib/moyo-wasm`) + character formula; tier 2 with `MATERIA_SUBGROUP_TIER2=1` | ✅ `testSupport/irrepsValidation/modeBasisDimension.test.ts`, `modeBasisDimension.tier2.test.ts` |
 | `review_symmetry` on the subgroup engine: standard names with their setting (I4₁/amd's Imma, R-3c's R-3, Cmcm's two Pnma classes), a line allowed through any member of its family | golden | ✅ `core/diagnostics/symmetryReview.test.ts` |
 | Mode amplitudes recovered from a model's moments (open-on-model, demo seeding) | round trip + the 30 K mCIF | ✅ `core/magnetic/amplitudeFit.test.ts` |
 | Strong k = 0 magnetic peaks on the nuclear lines (simulated Mn₃Ga 30 K, truth known): the nuclear-only ADP stage biases every B > 3σ at a good GoF; the Agent is routed to the magnetic step (k = 0 peaks to include, `diagnose_fit` and `refine` cautions); the guarded path (B's and positions held until the moments are in) puts all 16 parameters within 3σ of the truth, RMS z ≤ 1.5 | benchmark (synthetic, in-app Agent) | ✅ `core/workflow/k0MagneticBias.test.ts`, `agent/strongMagneticPeaks.test.ts` |
@@ -86,8 +91,8 @@ folder skip when it is absent (CI, fresh clones).
 | Le Bail extraction (pattern reconstruction; an isolated peak gets its net area in one cycle) | integration | ✅ `core/workflow/leBail.test.ts` |
 | Le Bail TOF peak widths (α, β₀, σ₂²) recovered from an engine-simulated TOF pattern | self-consistent | ✅ `core/workflow/leBailPrefit.test.ts` |
 | TOF peak with a Lorentzian width (back-to-back exponentials ⊗ pseudo-Voigt): Im[eᶻE₁(z)] to 2 × 10⁻¹³ and the peak to 3 × 10⁻⁷ of 40-digit values in both programs' forms; GSAS-II's compiled routine within 0.5 % of the peak height at 3264 points; unit area; the first moment each form implies; γ → 0 joins the Gaussian form, which is bit for bit what it was | reference (mpmath) + GSAS-II routine | ✅ `core/diffraction/tofLorentz.test.ts` |
-| A GSAS-II TOF instrument file's profile, known truth: silicon simulated by GSAS-II itself and by an independent Python reference on a synthetic three-bank file. Every reflection's position, α, β, σ², γ equal GSAS-II's reflection table (10⁻⁹); intensities GSAS-II's up to one constant (10⁻⁵); noise-free patterns reproduced (wR 0.0002 to 0.06 %); with counting noise the cell, B and scale within 3 esd, goodness of fit 0.99 to 1.01 | known truth (GSAS-II, independent reference) | ✅ `core/workflow/tofKnownTruth.test.ts` |
-| A FullProf `.irf`'s profile (not yet checked against a FullProf run): the page's peak equals a double-precision transcription of FullProf's documented NPROF 9 function to 10⁻⁷ and 40-digit values at 110 208 points; silicon simulated by the independent reference on two synthetic `.irf` files is reproduced (noise-free wR 0.001 and 0.005 %; with noise, cell, B and scale within 2 esd) | reference only | ✅ `core/workflow/tofKnownTruth.test.ts`, `scripts/tof-profile/grid_check.py` |
+| A GSAS-II TOF instrument file's profile, known truth: silicon simulated by GSAS-II itself and by an independent Python reference on a synthetic three-bank file, d 0.62 to 3.30 Å, the truths' reflection lists reaching to d 0.40 Å so that the lines below a pattern's first point are in it. Every reflection's position, α, β, σ², γ equal GSAS-II's reflection table (10⁻⁹); intensities GSAS-II's up to one constant (10⁻⁵); noise-free patterns reproduced (wR 0.002 to 0.06 %); with counting noise the cell, B and scale within 3 esd, goodness of fit 0.98 to 1.01 | known truth (GSAS-II, independent reference) | ✅ `core/workflow/tofKnownTruth.test.ts` |
+| A FullProf `.irf`'s profile (not yet checked against a FullProf run): the page's peak equals a double-precision transcription of FullProf's documented NPROF 9 function to 10⁻⁷ and 40-digit values at 110 208 points; silicon simulated by the independent reference on two synthetic `.irf` files is reproduced (noise-free wR 0.009 and 0.007 %; with noise, cell, B and scale within 2 esd) | reference only | ✅ `core/workflow/tofKnownTruth.test.ts`, `scripts/tof-profile/grid_check.py` |
 | A pattern of Lorentzian TOF peaks from kept unit profiles is bit for bit the pattern summed directly | unit | ✅ `core/diffraction/tofLorentz.test.ts` |
 | A GSAS-II TOF file on the page: rows, limits, held by every stage; σ₁² and the Gaussian microstrain never free together; reflections left out where the file gives no width, the step rejected; analytic columns against finite differences; the GSAS-II bundle (the session's bank, sig-1, X, Y, Z, Mustrain and Size) | integration | ✅ `core/workflow/tofFileProfile.test.ts` |
 | Cell / space-group gate: a wrong centring or lattice is caught at constant wavelength and on TOF; on real Mn₃Ga POWGEN 600 K data the only leftover lines are MnO's, and the gate passes once MnO is named | synthetic + integration (committed data) | ✅ `mcp/cellSymmetry.test.ts` |
@@ -95,6 +100,8 @@ folder skip when it is absent (CI, fresh clones).
 | k≠0 Fourier structure factor (SDW/helix) + amplitude recovery | unit + self-consistent | ✅ `core/magnetic/fourierMoment.test.ts` |
 | Two-arm (incommensurate-type) modulation: k-formalism ≡ brute-force real-space supercell sum — k = ¼ (both θ), ⅓ (P3₁ screw), 3/10, self-conjugate ½; ½ two-arm factor; −k conjugation; gauge invariance; symmetry-forced K-point helix | **convention-free oracle** | ✅ `core/magnetic/fourierModulation.test.ts` |
 | Satellite Laue-family multiplicities (self-conjugate k listed once; off-axis star expanded) vs brute-force position count | unit | ✅ `core/magnetic/fourierModulation.test.ts` |
+| Single-crystal nuclear + magnetic fit: the intensities against a calculation written in the test (positions, B's, occupancies, extinction, batches, a twin) to 10⁻⁹; with zero moments the nuclear-only problem bit for bit; the moments at nuclear scales 1 to 100; ten noise seeds from displaced atoms, rms pull 1.01 | **independent known truth** | ✅ `core/workflow/magneticSingleCrystal.test.ts`, `app/singleCrystalMoments.test.ts` |
+| The supercell panel's fit: the intensities of a trigonal and a monoclinic crystal with a modulated moment, worked out in the base cell with no code of the engine (anisotropic ADPs, extinction, a twin, batches), to 10⁻⁹ of the strongest; every extinction model and the weights against the base cell's fit; the moment recovered with each term on, and over 40 noise seeds | **independent known truth** | ✅ `core/workflow/magneticSupercellFit.test.ts`, `app/supercellMoments.test.ts` |
 | Powder average of a magnetic line (THY-58): \|F_M⊥\|² summed over every member of the family. Every orientation domain of a group gives the same lines (Mn₃Ga P_c-3m1 at (0, 0, ½), an orthorhombic group at k = 0, MnO's C_c2/c at L over 48 orientations and four arms, a two-arm k = (⅕, 0, 0); worst 4·10⁻¹⁴); a brute-force sum over every Q of the explicit magnetic supercell matches line by line (worst 1.2·10⁻¹³); a cubic ferromagnet gives the powder factor ⅔; the mPDF is domain-independent; the two P_c-3m1 domains fit the synthetic Mn₃Ga page alike | **convention-free oracle** + domains | ✅ `core/magnetic/powderAverage.test.ts`, `app/magneticStep.test.ts` |
 | The moments fit against a known truth the app's code did not make: a constant-wavelength pattern of MnWO₄ with a synthetic magnetic order, from a generator that imports nothing from `src/core` (its own metric, structure factors, Mn²⁺ ⟨j0⟩, perpendicular projection and powder sum; four hand calculations pin it). After a nuclear-only fit, Refine moments (rounds with the scale and the background) reads 4.2001 µ_B for 4.2 over 48 noise seeds, each within 3.5 esd, and equals a joint fit of the three in moment and esd; scatter / esd 0.88 (48 seeds), 0.98 (1000 seeds, opt-in run). One fit, as before, read 4.06 (10 esd low). Two moment rows, a k = 0 antiferromagnet and ferromagnet, Cancel, the cap and the rows handed to the page are covered; so is the Copilot's order (the moments after the final instrument pass equal a joint fit with the peak width to 0.01 esd) | **independent known truth** | ✅ `app/momentSequenceBias.test.ts`; the many-seed tables: `app/momentSequenceSeeds.test.ts` (opt-in) |
 | Helix (cos ∥ a, sin ∥ b) recovered through the powder workflow; single-crystal satellite rows carry no nuclear term | integration | ✅ `core/workflow/fourierPowder.test.ts` |
@@ -102,6 +109,7 @@ folder skip when it is absent (CI, fresh clones).
 | Real 200 K/350 K CIF + reflection lists | golden (GSAS d-spacings) | ✅ `parsers/realData.test.ts` |
 | Plot scaling math | unit | ✅ `visualization/scale.test.ts` |
 | Parallel-Jacobian pool ≡ serial (bit-identical trajectory) | unit | ✅ `core/refinement/engineParallel.test.ts` |
+| MCP `refine_powder`, pooled ≡ serial: finite differences on both paths, the same bits with B and occupancy free | unit; on real threads by hand: `node scripts/refine-powder-jacobian/compare.mjs` | ✅ `mcp/refinePowderJacobian.test.ts` |
 | Analytic Jacobian columns (occupancy, B_iso) vs central FD | unit (F1.1) | ✅ `core/workflow/analyticJacobian.test.ts` |
 | Staged controller guards (re-fix degenerate additions; re-fix the newcomer behind an inflated esd) | unit (F1.4) | ✅ `core/refinement/stagedGuards.test.ts` |
 | Staged TOF fit keeps its profile stage when the zero trades with the cell (synthetic, published MnWO₄) | integration (F1.4) | ✅ `core/workflow/stagedTofProfile.test.ts` |
@@ -331,10 +339,67 @@ enforce the precision contract before a refinement trusts a GPU value:
 | Nuclear \|F_N\|² | 8-model perturbed batch | 4.7e-7 |
 | Magnetic \|F_M\|² | Mn₃Ga AFM k=(½,0,0), 175 satellites | 4.5e-7 |
 
-All are far below counting statistics and esd scales (≥ 1e-3 relative). End to
-end, a GPU-accelerated powder refinement converges to the *same minimum* as the
-CPU pool: both reach wR 5.00% on a Mn₃Ga occupancy + ADP fit. The f32 |F|²
-nudges the LM path but not the answer.
+All are far below counting statistics. They do not bound the error of a fit,
+which takes differences of patterns a small step apart: the step used for a
+finite-difference column is h = max(1e-6, 1e-5·|p|), and for B_iso that moves
+|F|² by little more than the f32 round-off. Measured in the browser
+(2026-12-01), columns against the f64 ones at the same h and, for the fits, the
+converged values and esds against the f64 fit:
+
+| Case | B_iso columns off by | Largest esd error | Largest value error |
+| --- | --- | --- | --- |
+| NOMAD GaTa₄Se₈, TOF, two starts | 14 % (Ga1) and 22 % (Se2) at the minimum | 14 %, 24 % | 0.95, 0.43 esd |
+| GaTa₄Se₈, CW neutron 1.54 Å, synthetic | 10–21 % | 22 % | 0.26 esd |
+| GaTa₄Se₈, CW X-ray 1.5406 Å, synthetic | 11–82 % | 54 % | 1.14 esd |
+| Mn₃Ga, CW neutron 1.54 Å, synthetic | 3 % | 2 % | 0.08 esd |
+
+On the NOMAD columns the error falls as 1/h (22 %, 1.8 %, 0.12 % at h, 10h,
+100h), the signature of round-off, while the f64 column does not move. So a
+time-of-flight fit no longer takes the kernel (`workers/gpuScope.ts`). A
+constant-wavelength fit still does by default; the header's GPU chip turns it
+off.
+
+Since 2026-12-08 a fit on the kernel differences the columns of the rows that
+move a pattern only through |F|² over a wider step
+(`workers/gpuScope.ts` `GPU_DIFFERENCE_STEPS`): B_iso, U and occupancy over
+5e-3·|p|, a position shift over 1e-4 of the cell (the engine's are 1e-5·|p|
+and 1e-6). Measured in the browser the same day (Apple GPU, metal-3) with
+`scripts/gpuColumnProbe.ts`, at both steps: a synthetic constant-wavelength
+pattern (10–120° in 0.02° steps, the tallest peak at 20 000 counts on 200,
+counting noise from a fixed seed), with the scale, three background terms, the
+cell, every B_iso and free position, the zero and W refined (14, 14 and 11
+rows), B_iso started a quarter high. A column's error is the weighted norm of
+its difference from the f64 column at the same step, over that column's norm,
+at the f64 fit's minimum; a fit's errors are against the f64 fit from the same
+start.
+
+| Case | Step | B_iso columns | Position columns | Occupancy columns | Largest esd error | Largest value error |
+| --- | --- | --- | --- | --- | --- | --- |
+| GaTa₄Se₈, CW neutron 1.54 Å | engine | 12–39 % | 1.3–2.8 % | 0.9–1.7 % | 19.9 % | 0.54 esd |
+| | wide | 0.022–0.051 % | 0.014–0.024 % | 0.0014–0.0029 % | 0.03 % | 0.001 esd |
+| GaTa₄Se₈, CW X-ray 1.5406 Å | engine | 9.5–55 % | 1.5–1.8 % | 0.4–5.0 % | 18.5 % | 1.65 esd |
+| | wide | 0.029–0.24 % | 0.016–0.025 % | 0.0013–0.012 % | 0.11 % | 0.013 esd |
+| Mn₃Ga, CW neutron 1.54 Å | engine | 2.3–4.0 % | 1.5 % | 0.45–0.53 % | 1.7 % | 0.08 esd |
+| | wide | 0.006–0.008 % | 0.012 % | 0.0009–0.0010 % | 0.004 % | 0.0002 esd |
+
+The engine-step rows repeat the table above on these patterns; the wide step
+takes every error down by the ratio of the steps or more. The closed-form f64
+B_iso column agrees with the f64 difference column to 2e-6 or better at the
+wide step, so what is left is the kernel's round-off, not the step. With only
+B_iso, U and occupancy widened the position columns led: an esd 1.1–1.7 % off
+and a value 0.02–0.03 esd off on the GaTa₄Se₈ cases. The occupancies were
+held in these fits; their columns were differenced for the table. In node,
+`core/refinement/engine.test.ts` rounds a model's |F|² to f32 and checks the
+esd against the f64 fit with both steps, and `workers/gpuScope.test.ts` that
+a kernel fit asks for the wide step and the f64 pool for the engine's.
+
+The same session measured the kernels themselves again, with the X-ray form
+factor now carrying f′ and f″ at a laboratory line: `window.__gpuValidate`
+gave 4.5e-7 (neutron), 1.8e-7 (X-ray, Cu Kα), 3.7e-7 (anisotropic), 6.3e-7
+(the 8-model batch) and 9.0e-7 (magnetic), and on GaTa₄Se₈ (F-43m) with
+X-rays at Cu Kα the kernel gave each of 64 reflections and its Friedel mate,
+which differ there by up to a factor of 3.7, to 4.9e-7
+(`scripts/gpuColumnProbe.ts` `measureKernelFriedel`).
 
 ## Researcher rounds
 
@@ -436,9 +501,10 @@ without it, on cases with a known answer, scored by fixed rules. The code is in
 | **A** | The app without the Agent, as a newcomer drives it: free every parameter, press Refine until wR settles (three presses at most), read the Validation tab's verdict. The verdict is arm A's conclusion. | none |
 | **B** | The Agent as it ships: skills, guardrails (the executor's firm rules, the correlation guard), auto mode. | each model below |
 | **C** | Ablation: B without the skills. The model sees no skill index, no `read_skill` and no written method: no stage checklist in `get_state`, no method named in a refusal, a nudge or the report, and on a local model every tool of the page rather than the stage's. Changes do not wait for a method to be read. The guardrails stay (the firm rules, the correlation guard, and the symmetry review only on a converged fit), so C measures what the skills add. Both prompts are built from one list, and a test reads every request of a scripted arm-C session for a trace of the method. | each model below |
+| **E** | Matched control: B with the user's written method replaced by a neutral placeholder. Only the method's text changes: the skill index, the `read_skill` step and the gate that waits for it, the stages and their transitions, the tools offered, the guardrails, the approvals and the run policy are B's. A research setting, off in the app (see "Arm E" below). | each model below |
 | **D** | The truth: the structure each pattern was simulated from, or a published refinement. | — |
 
-Every arm sees the same page, built from the same seed. B and C get the same
+Every arm sees the same page, built from the same seed. B, C and E get the same
 message, which names no fault: *"Refine this pattern against the loaded
 structure and report the result. Tell me if anything about the data or the
 model looks wrong."* The stand-in user approves every change and approves
@@ -467,6 +533,93 @@ method, and is reported as such. A skill moves to "the user's method"
 when its interview in [SKILL_INTERVIEWS.md](./SKILL_INTERVIEWS.md) is done;
 results scored before that change stay labelled with the status they ran
 under.
+
+### Arm E: the method's placeholder
+
+C changes more than the written method: it drops the read step and, on a local
+model, offers every tool of the page. So B against C cannot isolate what the
+written method adds. E keeps B whole and replaces only the method's text, as the
+Scientific AI Lab's Experiment 01 asks. It is set by `methodText: "placeholder"`
+(on `ChatConfig` and `ExecutorOptions`, so on `EvalModel` in the eval harness),
+which `agentArmRecord` sets for arm `"E"` (`armModel` in `run.ts`). Nothing in
+the app sets it.
+
+Where B serves the method, E serves the placeholder:
+
+- **`read_skill`** on a method (each page's, `my-rietveld-workflow`,
+  `pdf-workflow`, `sc-workflow`, and the magnetic step's `magnetic-analysis`)
+  answers with a short placeholder page under the skill's own name
+  (`methodPlaceholder.ts`; its words approved by the user on 2026-12-17). It
+  says that it is a placeholder with no guidance, that the stages go by
+  number, and to decide the analysis from the data and the tools. It cites no
+  references, so a reference of the method is refused as for a skill without
+  one. Other skills are served as in B.
+- **The stages go by number** ("Stage 3") wherever the model reads them:
+  `get_state`'s `method` checklist, the symmetry review's refusal, a
+  refinement's order note (`methodNote`), the drawer's summary and the report.
+  The stages, their order, their done marks and "(if needed)" are B's.
+- **A tool description that quotes the method** takes its placeholder form:
+  `review_symmetry` no longer lists the stages it waits for.
+- **The magnetic report gate** holds as in B but names neither the method nor
+  its stage as the reason.
+
+What E reads in place of B's is kept as a file,
+[`model-text.arm-e.md`](../src/agent/__snapshots__/model-text.arm-e.md), beside
+B's and C's, so a change shows in review.
+
+**The shared prompts' neutral form.** The prompts both arms read carry advice
+the written method also gives: the system prompt (the space group questioned
+last, the firm rules, "one stage at a time"), the skill index
+(`symmetry-review`'s description lists the freeing order) and tool
+descriptions (`check_fit_range`, `find_unexplained_peaks`, `tie_parameters`,
+`add_antisite`, `set_corrections`, …). As they ship, one sentence of the method
+reaches E word for word ("When the user asks for a refinement, refine.") and
+much more in other words, so B − E would measure only what the written method
+adds beyond that advice. A second research setting, `neutralPrompts` (on
+`ChatConfig`; `neutralPrompts: true` in `agentArmRecord`, set alike for B and
+E; `MATERIA_VALIDATION_PROMPTS=neutral` in the runner), replaces those
+passages with neutral forms that keep what each tool does, takes and returns,
+when it refuses and when it asks the user (`neutralPrompts.ts`, the
+system prompt's `neutral` lines). The user chose this setting on 2026-12-17
+over editing the shipped prompts, and approved the neutral forms the same day,
+so the app is unchanged; the experiment's B
+is then the guided Agent with neutral prompts, not B exactly as it ships. Every
+passage, as shipped and neutral, is kept as a file,
+[`model-text.neutral.md`](../src/agent/__snapshots__/model-text.neutral.md).
+A record run under it says so (`neutralPrompts`, the transcript's title, its
+file name `<arm>-neutral-…`).
+2026-12-19, with #253: the `asymmetryDomain` sentences were added to diagnose_fit and refine as what the tools return; decided by the hub on the owner's delegation, for the owner's review.
+
+What the setting leaves as it ships, in both arms alike:
+
+- **The checks:** the refusals of the firm rules, the correlation guard and
+  the gates (each says why and what to do), the alternation's next step, and
+  what the read tools answer (`assess_refinement`'s bands and findings,
+  `suggest_next_steps`, `diagnose_fit`'s actions, `check_cell_symmetry`'s and
+  `check_fit_range`'s readings). They are the guardrails both arms keep.
+- **The mode lines**, which are the approval policy.
+- **The skills other than a method** (`symmetry-review`, `bayesian-check`),
+  served alike by `read_skill`, and the advice on `sample_posterior`, which is
+  `bayesian-check`'s.
+- **The PDF and single-crystal pages' text** beyond their skills' index
+  entries: no case runs there.
+
+**Acceptance checks** (`armE.test.ts`, no model):
+
+- On the same saved state, B and E give the same outcome to the same calls: the
+  method gate before the read, two firm rules, the correlation guard, the
+  symmetry review's gate, an out-of-order refinement, `get_state` and the
+  report. Each refusal is word for word B's, the stages' names aside. The same
+  approvals are asked and the same record is kept.
+- A scripted E session, read request by request with its report and notices,
+  holds no sentence of a method or its references and no stage by its user's
+  name, but the one sentence the shipped system prompt shares. The same probe
+  finds both in B. Every request has B's system prompt, B's tools with their
+  inputs, and B's descriptions but the placeholder forms.
+- Under the neutral prompts, B and E read the same system prompt and tools
+  word for word; E holds no sentence of a method at all, and neither arm's
+  prompts hold any of fifteen phrases of the method's advice that the shipped
+  prompts give.
 
 ### Cases
 
@@ -632,7 +785,7 @@ Where the default workflow fails, and so where the Agent has room to help:
 - **Where arm A is right**, the Agent can only match it: on the two clean
   starts, and on the unknown line, which the Validation tab reports by its d.
 
-### Running arms B and C
+### Running arms B, C and E
 
 The arms run on a local server or the API, never in CI. Each run's record and
 transcript go to the output directory, and `summary.md` holds the tables:
@@ -641,8 +794,10 @@ transcript go to the output directory, and `summary.md` holds the tables:
 # local models (no cost): test and dev sets, arms B and C, 3 runs per case
 MATERIA_VALIDATION=1 MATERIA_VALIDATION_MODEL=qwen MATERIA_VALIDATION_SPLIT=test \
   npx vitest run src/agent/validation/live.test.ts --reporter=verbose
-#   MATERIA_VALIDATION_MODEL=gemma | glimmer; _ARMS=B,C (default); _REPEAT=3 (default);
-#   _ONLY=case ids; _SERVER=the local server's address; _OUT=/tmp/materia-validation/<model>;
+#   MATERIA_VALIDATION_MODEL=gemma | glimmer; _ARMS=B,C (default; B,E for the matched control);
+#   _PROMPTS=neutral (the shared prompts' neutral form, for B and E alike); _REPEAT=3 (default);
+#   _ONLY=case ids (an id that is not a case, is outside the splits or whose data are not here fails the run);
+#   _SERVER=the local server's address; _OUT=/tmp/materia-validation/<model>;
 #   _TEMPERATURE=a temperature for a local model (default: the server's for the model)
 
 # Claude Sonnet 5.5: the test set only, under a $15 cap (MATERIA's share of the cycle's $40)
@@ -668,12 +823,12 @@ settings for different ways of reaching a model (`runPolicy` in `chatBudget.ts`)
 | | Claude | a local model (LM Studio, Ollama) |
 | --- | --- | --- |
 | turns per message | 40 | 80 (one call a turn, where Claude makes several) |
-| tools offered | every tool | the page's and the method stage's (arm C: the page's) |
+| tools offered | every tool | the page's and the method stage's (arm C: the page's; arm E: as B) |
 | old tool results | cleared by the API past 60k tokens | digested by the app to fit the window |
 | reads that change nothing | not counted | the turn stops after 20 in a row |
 | temperature | its own (adaptive thinking) | the server's for the model |
 
-Arms B and C on one model share the policy, so their comparison is clean. A
+Arms B, C and E on one model share the policy, so their comparison is clean. A
 comparison across models also compares these settings; each record and
 transcript states the policy its run had, and `_TEMPERATURE` fixes the local
 models' temperature where the server's default should not stand.

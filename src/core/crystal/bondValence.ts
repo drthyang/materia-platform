@@ -11,6 +11,7 @@
 import type { StructureModel } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
 import { fractionalToCartesian } from "@/core/crystal/unitCell";
+import { wrappedImageCounts } from "@/core/crystal/geometry";
 import { equivalentPositions } from "@/core/crystal/symmetry";
 import { wrapFractional, sub, norm } from "@/core/math/vec3";
 
@@ -104,6 +105,8 @@ export function bondValenceSums(model: StructureModel, cutoff = 3.5): BondValenc
   // In a molecular structure (one with carbon) the non-metals' bonds are covalent: only its metals' sums describe cation–anion bonds.
   const molecular = model.sites.some((s) => s.element === "C");
   const out: BondValenceSum[] = [];
+  // Wrapped atoms about a wrapped origin: ±1 cell, or more where the cutoff spans a cell (geometry.wrappedImageCounts).
+  const [na, nb, nc] = wrappedImageCounts(model, cutoff);
   for (const site of model.sites) {
     if (site.element in ANIONS) continue;
     if (molecular && NON_METALS.has(site.element)) continue;
@@ -112,9 +115,9 @@ export function bondValenceSums(model: StructureModel, cutoff = 3.5): BondValenc
     const origin = fractionalToCartesian(model.cell, wrapFractional(site.position));
     const neighbours: { element: string; occupancy: number; distance: number }[] = [];
     for (const atom of atoms) {
-      for (let da = -1; da <= 1; da++) {
-        for (let db = -1; db <= 1; db++) {
-          for (let dc = -1; dc <= 1; dc++) {
+      for (let da = -na; da <= na; da++) {
+        for (let db = -nb; db <= nb; db++) {
+          for (let dc = -nc; dc <= nc; dc++) {
             const cart = fractionalToCartesian(model.cell, [atom.frac[0] + da, atom.frac[1] + db, atom.frac[2] + dc]);
             const distance = norm(sub(cart, origin));
             if (distance > 0.5 && distance <= cutoff) neighbours.push({ element: atom.element, occupancy: atom.occupancy, distance });

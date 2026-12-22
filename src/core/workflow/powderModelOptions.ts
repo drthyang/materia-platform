@@ -39,7 +39,9 @@ export type PeakCorrectionId = (typeof PEAK_CORRECTION_IDS)[number];
 /**
  * Sample and geometry corrections switched on for a pattern; each adds its
  * parameter rows, fixed on load (free them in the Corrections / profile
- * groups). Off by default: corrections are end-stage polish.
+ * groups). Off by default: corrections are end-stage polish. The one
+ * exception is the asymmetry, on from the load when the instrument file
+ * gives S/L and H/L (app/powderSpec.ts loadedCorrections).
  */
 export interface SampleCorrections {
   /** Finger–Cox–Jephcoat axial-divergence asymmetry (S/L, H/L); constant wavelength. */

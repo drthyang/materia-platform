@@ -90,7 +90,9 @@ describe("gesture wording", () => {
       const fine = gestureHint("plot", { coarse: false, mac });
       expect(fine.text).not.toMatch(/Shift|box|Keys|handle/);
       expect(fine.more.join(" ")).toMatch(/Shift \+ drag a box/);
-      expect(fine.more.join(" ")).toMatch(/\+ and − zoom, ← and → pan, 0 resets/);
+      expect(fine.more.join(" ")).toMatch(/\+ and − zoom, ← and → pan, Shift \+ ↑ and ↓ zoom y, 0 resets/);
+      expect(fine.more.join(" ")).toContain(`On the y axis, ${mac ? "⌘" : "Ctrl"} + scroll zooms y`);
+      expect(fine.more.join(" ")).toContain(`${mac ? "⌥" : "Alt"} + scroll zooms y anywhere`);
       expect(gestureHint("model-3d", { coarse: false, mac }).more.join(" ")).toMatch(/Right-drag or Shift \+ drag to pan/);
     }
   });
@@ -118,7 +120,8 @@ describe("gesture wording", () => {
     for (const mac of [true, false]) {
       const d = plotGestureDescription(mac);
       expect(d).toContain(`${mac ? "⌘" : "Ctrl"} + scroll or pinch to zoom`);
-      for (const part of ["Drag to pan", "Shift + drag to box-zoom", "double-click to reset", "plus and minus zoom", "arrows pan", "Shift + arrows step the cursor", "0 resets"]) {
+      expect(d).toContain(`${mac ? "Option" : "Alt"} + scroll zooms y anywhere`);
+      for (const part of ["Drag to pan", "Shift + drag to box-zoom", "double-click to reset", "On the y axis the same scroll zooms y and a drag moves it", "plus and minus zoom", "arrows pan", "Shift + left and right arrows step the cursor", "Shift + up and down arrows zoom y", "0 resets"]) {
         expect(d).toContain(part);
       }
     }

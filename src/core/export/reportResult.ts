@@ -28,9 +28,11 @@ import type { RefinementAssessment } from "@/core/diagnostics/assessment";
 import { readCorrelations } from "@/core/diagnostics/correlationGuard";
 import { oneCurve } from "@/core/diagnostics/assessment";
 import { findingLine } from "@/core/diagnostics/findingLines";
+import { atomMoveReading } from "@/core/diagnostics/atomMoveReading";
 import { CAUTION_SHORT } from "@/core/diagnostics/zeroAdpLines";
 import { CORRELATION_LIMIT, GOF_BANDS } from "@/core/diagnostics/thresholds";
 import { CROSS_CHECK } from "@/core/export/crossCheck";
+import { offsetDominated } from "@/core/diagnostics/powderValidation";
 
 /** How a caveat reads: met, worth a note, needing attention, a blocker, or context. */
 export type ReportTone = "ok" | "note" | "warn" | "bad" | "info";
@@ -168,6 +170,10 @@ export interface PowderResultInput {
   readonly free: number;
   readonly points: number;
   readonly rwp: number;
+  /** R_wp with the background subtracted (powderValidation.ts powderAgreement), over R_wp's points; absent without a background. */
+  readonly rwpBkg?: number | undefined;
+  /** Σ w (y_o − y_b)² / Σ w y_o²: the share of R_wp's denominator above the background. */
+  readonly netToTotal?: number | undefined;
   readonly rexp: number | null;
   readonly gof: number | null;
   readonly result: RefinementResult | null;
@@ -256,8 +262,23 @@ function esdClause(e: { readonly text: string; readonly detail?: string }): stri
 
 /** The agreement as the outcome sentence gives it. */
 function powderAgreement(i: PowderResultInput): string {
-  const extra = [i.rexp !== null ? `{{R_exp}} = ${pct(i.rexp)}` : "", i.gof !== null ? `GoF = ${i.gof.toFixed(2)}` : ""].filter(Boolean);
+  const extra = [
+    i.rwpBkg !== undefined ? `{{R_wp^′}} = ${pct(i.rwpBkg)} with the background subtracted` : "",
+    i.rexp !== null ? `{{R_exp}} = ${pct(i.rexp)}` : "",
+    i.gof !== null ? `GoF = ${i.gof.toFixed(2)}` : "",
+  ].filter(Boolean);
   return `{{R_wp}} = ${pct(i.rwp)}${extra.length ? ` (${extra.join(", ")})` : ""}`;
+}
+
+/**
+ * Why R_wp reads low, when the background carries its denominator
+ * (powderValidation.ts offsetDominated): the share above the background, and
+ * the R_wp a calculated pattern with no peaks would have, √share.
+ */
+function offsetSentence(i: PowderResultInput): string {
+  if (i.netToTotal === undefined || i.rwpBkg === undefined || !offsetDominated({ netToTotal: i.netToTotal })) return "";
+  const share = 100 * i.netToTotal;
+  return `{{R_wp}} is low because of the background, not the fit: the intensity above the background is ${share >= 0.1 ? share.toFixed(2) : share.toPrecision(2)} % of Σw·y_obs², so a calculated pattern with no peaks would give {{R_wp}} = ${pct(Math.sqrt(i.netToTotal))}; {{R_wp^′}} and the GoF are the figures that judge it.`;
 }
 
 /** The Result paragraph of a powder fit: what, the outcome, the verdict, the limitations, the magnetic model. */
@@ -275,10 +296,20 @@ export function powderResultParagraph(i: PowderResultInput): string {
   return [
     `Rietveld refinement of ${i.subject} against ${i.against}: ${plural(i.free, "free parameter")} over ${i.points} points.`,
     outcome,
+    offsetSentence(i),
     powderVerdict(i),
     powderLimitations(i),
     i.magnetic ?? "",
   ].filter(Boolean).join(" ");
+}
+
+/**
+ * A cycle of the refinement that moved an atom far (atomMoveReading.ts), as a caveat of each of the three
+ * lists: the one line, and its account for the appendix. Stated only off a result that describes the values.
+ */
+function atomMoveCaveats(result: RefinementResult): ReportCaveat[] {
+  const reading = atomMoveReading(result);
+  return reading ? [{ tone: "warn", label: "Atom move", text: reading.summary.replace(/\.$/, ""), detail: reading.detail }] : [];
 }
 
 /** The caveats of a powder fit: the bar's three checks, the fit state, the causes of misfit, the correlations. */
@@ -288,6 +319,7 @@ export function powderCaveats(i: PowderResultInput): ReportCaveat[] {
   const out: ReportCaveat[] = [];
   if (a.state.kind !== "converged") out.push({ tone: TONE[a.state.tone], label: "Fit", text: lowerFirst(a.state.detail ?? a.state.text) });
   out.push({ tone: TONE[gof.tone], label: "Goodness of fit", text: `${gof.value.replace(" · ", ", ")}${gof.sentence ? `: ${lowerFirst(reportVoice(gof.sentence))}` : ""}` });
+  if (offsetSentence(i)) out.push({ tone: "warn", label: "Agreement", text: `{{R_wp}} = ${pct(i.rwp)} is low because of the background; {{R_wp^′}} = ${pct(i.rwpBkg!)} and the GoF judge the fit` });
   const misfit: ReportTone = a.band === "poor" ? "bad" : a.band === "fair" ? "warn" : "note";
   for (const c of i.causes.filter((x) => x.share >= 0.05).slice(0, 3)) {
     out.push({ tone: misfit, label: c.title, text: `about ${Math.round(100 * c.share)} % of χ² — ${lowerFirst((c.summary ?? c.evidence).replace(/\.$/, ""))}${c.statistic ? ` (${c.statistic})` : ""}` });
@@ -320,6 +352,7 @@ export function powderCaveats(i: PowderResultInput): ReportCaveat[] {
     // The longer account (a pair list behind the moderate correlations' line) goes to the appendix.
     out.push({ tone: "warn", label: "Esds", text: m ? `likely too small (${symbols(m[1]!)})` : withoutAction(e.text), ...(e.detail ? { detail: e.detail } : {}) });
   }
+  if (i.result && a.state.current) out.push(...atomMoveCaveats(i.result));
   if (i.result && a.state.current) out.push(...correlationCaveats(meaningfulCorrelations(i.result, i.parameters, i.restraints)));
   out.push({ tone: TONE[cross.tone], label: "Cross-check", text: `${lowerFirst(cross.value)} (${lowerFirst(cross.sentence.replace(/ \/ /g, " and "))})` });
   return out;
@@ -354,7 +387,7 @@ export function stateOf(result: RefinementResult | null, changed: boolean): Acce
 
 /** The GooF line of the Validation view as a sentence: "At GooF = 1.01 the fit is close to the statistical floor." */
 function goofSentence(c: ValidationVerdict["checks"][number]): string {
-  const at = c.title.replace(/^GooF /, "GooF = ");
+  const at = c.title.replace(/^GooF( \(weights 1\/σ²\))? /, "GooF$1 = ");
   const detail = (c.detail ?? "").replace(/\.$/, "");
   if (/^below 1/.test(detail)) return sentence(`${at} is ${detail}`);
   return sentence(`At ${at} the fit ${c.status === "ok" ? "is" : "shows"} ${detail}`);
@@ -375,6 +408,7 @@ export function singleCrystalResultParagraph(i: SingleCrystalResultInput, change
 
 export function singleCrystalCaveats(i: SingleCrystalResultInput, changed = false, restraints: readonly LinearRestraint[] = []): ReportCaveat[] {
   const out: ReportCaveat[] = i.verdict.checks.map((c) => ({ tone: STATUS_TONE[c.status], label: c.title, text: c.detail ?? "" }));
+  if (i.result && !changed) out.push(...atomMoveCaveats(i.result));
   // The correlations of the refinement that describes the values on screen only, unless the view's checks list them.
   if (i.result && !changed && !i.verdict.checks.some((c) => /correlat/i.test(`${c.id} ${c.title}`))) out.push(...correlationCaveats(meaningfulCorrelations(i.result, i.parameters, restraints)));
   // The single-crystal programs, as the page banner names them.
@@ -430,8 +464,10 @@ function shortFinding(f: RefinementAssessment["findings"][number], parameters: r
 }
 
 export function pdfCaveats(i: PdfResultInput, restraints: readonly LinearRestraint[] = []): ReportCaveat[] {
-  const findings = (i.assessment?.findings ?? []).filter((f) => f.severity !== "info" && f.category !== "correlation");
+  const findings = (i.assessment?.findings ?? []).filter((f) => f.severity !== "info" && f.category !== "correlation" && f.category !== "atom-move");
   const out: ReportCaveat[] = findings.map((f) => ({ tone: SEVERITY_TONE[f.severity], label: CATEGORY_LABEL[f.category] ?? "Finding", ...shortFinding(f, i.parameters) }));
+  // A cycle that moved an atom far, as the powder and single-crystal lists state it (with its account for the appendix).
+  if (i.result && i.assessment) out.push(...atomMoveCaveats(i.result));
   // An assessment is read only off a refinement that describes the values on screen; so are its correlations.
   if (i.result && i.assessment) out.push(...correlationCaveats(meaningfulCorrelations(i.result, i.parameters, restraints)));
   out.push(pdfCrossCheckCaveat(!!i.magnetic));

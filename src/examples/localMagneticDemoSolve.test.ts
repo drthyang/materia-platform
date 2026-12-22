@@ -100,6 +100,9 @@ describe.skipIf(!has)("local magnetic demo — solve the magnetic structure with
       "positionShift", "bIso", "uAniso", "poRatio", ...CORRECTION_KINDS,
       "peakWidth", "profileV", "profileW", "profileX", "profileY", "asymSL", "asymHL", "zeroShift", "tofProfile",
       "stephensStrain", "anisoSizePerp", "anisoSizePar", "mustrainIso",
+      // An instrument file's profile is held as the instrument's (its rows tofFileProfile); the sample's
+      // Lorentzian rows beside it are what the profile stage refines (DEFAULT_STAGE_KINDS).
+      "tofSampleLorentz", "tofSampleSize",
     ]);
     const heldAtCalibration = new Set(["tof_sigQ"]);
     const t0 = Date.now();
@@ -181,6 +184,12 @@ describe.skipIf(!has)("local magnetic demo — solve the magnetic structure with
     }
     console.log(`[local] baseline nuclear wR ${(100 * nuclearWr).toFixed(2)}% · Hamilton at α = ${RANK_NOISE_ALPHA}, N = ${ranked[0]!.dof + ranked[0]!.parameters} points: ${equivalent.length} group(s) within the noise of the best (${equivalent.map((r) => r.label).join("; ")}) → top-down: ${chosen.label} (index ${chosen.index}, m = ${chosen.parameters})`);
     const best = chosen;
+    // The reference's group (data/local-references.json, the one the demo test checks): a maximal candidate. A
+    // nuclear fit that stops short hands the ranking a lower-symmetry group, so the solve stops here rather than
+    // write it.
+    const refDemo = LOCAL_REFERENCES!.magneticTof!.demo;
+    expect(chosen.index).toBe(refDemo.candidateIndex);
+    expect(chosen.label).toBe(`${refDemo.bnsSymbol} BNS ${refDemo.bnsNumber}`);
 
     // 4. The magnetic refinement of the chosen candidate, as the page's Refine
     //    moments runs it: rounds of the magnetic rows (every nuclear row held)

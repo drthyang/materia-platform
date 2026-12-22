@@ -29,8 +29,9 @@ import type { StageKinds } from "@/core/workflow/structureRefinement";
 import type { FitRange } from "@/core/workflow/powder";
 import type { PairShell, PairSource } from "@/core/pdf/pairEnumerator";
 import { applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
-import { parseTie, renamedTie, resolveTies } from "@/core/refinement/constraints";
+import { renamedTie, resolveTies, tieDependence } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
+import { withAtomMove } from "@/core/workflow/atomMove";
 import { buildStructureRefinement } from "@/core/workflow/structureRefinement";
 import {
   expandStructureAtoms,
@@ -38,13 +39,13 @@ import {
   type ExpandedAtom,
 } from "@/core/diffraction/structureFactor";
 import { cartesianAdpTensor, colocatedGroups, pairSourceFor, type ColocatedGroups } from "@/core/pdf/pairEnumerator";
-import { computeGofR, PAIR_REACH_MARGIN, type GridBlock, type PdfModelParams } from "@/core/pdf/forwardModel";
+import { computeGofR, computeUnscaledGofR, largestAdpNorm, pairReach, pairReachToBuild, scaleGofR, PAIR_REACH_MARGIN, type GridBlock, type PdfModelParams } from "@/core/pdf/forwardModel";
 import { computeGofRWithColumns, DUISO_DBISO, requestsUniformOver, type PdfColumnRequest } from "@/core/pdf/gradients";
 import { rotateUAniso, toIsotropic } from "@/core/crystal/adp";
 import { orthogonalizationMatrix } from "@/core/crystal/unitCell";
 import { mulVec } from "@/core/math/mat3";
 import { computePartialsGofR } from "@/core/pdf/partials";
-import { bandLimit, extendGridForTermination, terminationActive, uniformStep } from "@/core/pdf/termination";
+import { bandLimit, bandLimitWindow, extendGridForTermination, terminationActive, uniformStep } from "@/core/pdf/termination";
 
 /**
  * Parameter kinds whose value changes the pair list (positions/distances via
@@ -54,6 +55,8 @@ import { bandLimit, extendGridForTermination, terminationActive, uniformStep } f
  */
 export const PAIR_GEOMETRY_KINDS: ReadonlySet<ParameterKind> = new Set<ParameterKind>([
   "cellLength", "cellAngle", "atomX", "atomY", "atomZ", "positionShift", "bIso", "uAniso",
+  // A riding group's torsion moves its hydrogens.
+  "ridingTorsion",
 ]);
 
 /** Neutral PDF parameter set when no PDF kind is bound (identity envelope). */
@@ -127,6 +130,15 @@ export interface PdfShard {
 export interface PdfSplit {
   /** The model grid's length (the sum of the blocks'). */
   readonly gridLength: number;
+  /** The model grid's rows that are the fit window's points: [offset, offset + length). */
+  readonly window: { readonly offset: number; readonly length: number };
+  /**
+   * The termination a model curve takes before its window is cut
+   * (pdf/termination `bandLimitWindow`, on the model grid from `r0`); null
+   * when the problem does not terminate, and the window is cut from the model
+   * curve as it is.
+   */
+  readonly termination: { readonly r0: number; readonly step: number; readonly qmax: number } | null;
   /** Block `index` of `count`: contiguous, balanced by r³ (the pairs a block draws on grow as r²). */
   blockOf(index: number, count: number): GridBlock;
   /** This shard's block of the model curve at `values` (enveloped and scaled, not terminated). Only on a problem built with a shard. */
@@ -137,6 +149,14 @@ export interface PdfSplit {
   finish(values: Readonly<Record<string, number>>, model: Float64Array): Float64Array;
   /** The columns' model curves → the Jacobian columns (null stays null). */
   finishColumns(freeParams: readonly RefinementParameter[], model: readonly (Float64Array | null)[]): (Float64Array | null)[];
+  /**
+   * A model curve's window, already terminated (its rows `window`) → the
+   * calculated vector: `finish` without the termination, for a driver whose
+   * workers have summed it (workers/pdfSplitPool).
+   */
+  place(values: Readonly<Record<string, number>>, window: Float64Array): Float64Array;
+  /** The columns' windows, already terminated → the Jacobian columns (null stays null). */
+  placeColumns(freeParams: readonly RefinementParameter[], windows: readonly (Float64Array | null)[]): (Float64Array | null)[];
 }
 
 /** The shards' blocks of one model curve (shard w's at index w), joined into the whole grid. */
@@ -159,29 +179,45 @@ const SHARD_SHORT_PAIRS = 4;
  * pair only beyond this reach of its block.
  */
 export function pairReachBound(cell: UnitCell, atoms: readonly ExpandedAtom[], params: PdfModelParams, rTop: number, step: number): number {
-  let uMax = 0;
-  for (const a of atoms) {
-    const U = cartesianAdpTensor(cell, a.adp);
-    let frobenius = 0;
-    let gershgorin = 0;
-    for (let r = 0; r < 3; r++) {
-      let row = 0;
-      for (let c = 0; c < 3; c++) {
-        frobenius += U[r]![c]! * U[r]![c]!;
-        row += Math.abs(U[r]![c]!);
-      }
-      gershgorin = Math.max(gershgorin, row);
-    }
-    // Both bound the spectral norm; the rounding of either is far inside the (1 + 1e-9) and two-step slack below.
-    uMax = Math.max(uMax, Math.min(Math.sqrt(frobenius), gershgorin) * (1 + 1e-12));
-  }
-  const msdBound = 2 * uMax;
+  // The rounding of the norm bound is far inside the (1 + 1e-9) and two-step slack below.
+  const msdBound = 2 * largestAdpNorm(cell, atoms);
   const rLow = SHARD_SHORT_PAIRS;
   const broadBound = 1 + Math.abs(params.delta1) / rLow + Math.abs(params.delta2) / (rLow * rLow) + params.qbroad * params.qbroad * rTop * rTop;
   let sigma = Math.sqrt(Math.max(msdBound * broadBound, msdBound, 1e-8));
   if ((params.rcut ?? 0) > 0) sigma *= Math.max(1, Math.abs(params.sratio ?? 1));
   sigma = Math.max(sigma, 1e-4);
   return 5 * sigma * (1 + 1e-9) + 2 * step;
+}
+
+/**
+ * The ids whose values the model curve BEFORE its scale depends on, by
+ * exclusion: every parameter, and every id a binding reads, except those
+ * bound to `pdfScale` and to nothing else. `applyParameters` reads the values
+ * through the bindings only, so two points equal on these ids differ by the
+ * scale alone, and G at the second is the first's unscaled curve times its
+ * scale (forwardModel `scaleGofR`). A scale that another kind also binds, or
+ * a row tied to the scale and bound elsewhere, stays in the key: that point
+ * is computed afresh.
+ */
+export function unscaledCurveIds(parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[]): string[] {
+  const scaleOnly = new Map<string, boolean>();
+  for (const b of bindings) scaleOnly.set(b.parameterId, (scaleOnly.get(b.parameterId) ?? true) && b.kind === "pdfScale");
+  const ids = new Set<string>([...parameters.map((p) => p.id), ...bindings.map((b) => b.parameterId)]);
+  return [...ids].filter((id) => scaleOnly.get(id) !== true);
+}
+
+/** Whether two points are the same on a key's ids, value for value (`Object.is`: −0 is not 0). */
+function sameValues(a: readonly (number | undefined)[], b: readonly (number | undefined)[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false;
+  return true;
+}
+
+/** A model curve before its scale, and the point (on `unscaledCurveIds`) it was computed at. */
+interface KeptUnscaled {
+  readonly key: readonly (number | undefined)[];
+  readonly blockKey: string;
+  readonly curve: Float64Array;
 }
 
 export function buildPdfProblem(
@@ -216,8 +252,8 @@ export function buildPdfProblem(
   // Single-entry pair-list cache keyed on the exact values of every
   // geometry-bound parameter (the `createPeakBuilder` pattern). Amplitudes are
   // assembled per evaluation from the atoms (occupancy lives there), and the
-  // scale multiplies last inside `computeGofR`, so a cache hit is bit-identical
-  // to a fresh enumeration.
+  // scale multiplies last (forwardModel `scaleGofR`), so a cache hit is
+  // bit-identical to a fresh enumeration.
   const geomIds = [...new Set(bindings.filter((b) => PAIR_GEOMETRY_KINDS.has(b.kind)).map((b) => b.parameterId))];
 
   // Finite-Qmax termination (pdf/termination.ts): when the data carries a Qmax
@@ -226,7 +262,6 @@ export function buildPdfProblem(
   // the data grid. Otherwise the model grid IS the (windowed) data grid.
   const { modelGrid, sliceOffset, terminate, step, qmax } = terminationPlanFor(pattern, rWindow);
   const rMaxModel = modelGrid.length ? modelGrid[modelGrid.length - 1]! : 0;
-  const rReach = rMaxModel + PAIR_REACH_MARGIN;
   const gridStep = modelGrid.length > 1 ? modelGrid[1]! - modelGrid[0]! : 1;
 
   const blockOf = (index: number, count: number): GridBlock => {
@@ -246,7 +281,7 @@ export function buildPdfProblem(
   };
   // A shard's own block, and the r range of the pairs that can reach it.
   const ownBlock: GridBlock | undefined = shard && shard.count > 1 ? blockOf(shard.index, shard.count) : undefined;
-  const shellFor = (margin: number): PairShell | undefined => {
+  const shellFor = (margin: number, rReach: number): PairShell | undefined => {
     if (!ownBlock) return undefined;
     const n = modelGrid.length;
     // The block's edges on the lattice the pair windows are cut on (r0 + k·step, computeGofR's).
@@ -256,9 +291,12 @@ export function buildPdfProblem(
   };
 
   // The pairs: a compact list (pdf/pairEnumerator), or a stream beyond its
-  // storage budget. A shard keeps only those its block can see, with a margin
-  // checked against every evaluation's widths (`pairReachBound`).
-  interface CachedPairs { readonly key: string; readonly margin: number; readonly pairs: PairSource }
+  // storage budget, out to the grid's end plus the reach the widths need
+  // (`pairReach`): checked at every evaluation, as the list is kept while only
+  // the widths move (Qbroad, δ1, δ2, sratio are not in its key). A shard keeps
+  // only the pairs its block can see, with a margin checked the same way
+  // (`pairReachBound`).
+  interface CachedPairs { readonly key: string; readonly margin: number; readonly reach: number; readonly pairs: PairSource }
   let cached: CachedPairs | null = null;
   // A mixed site's species (same position, same ADP) pair once, through one
   // representative carrying their summed weight: about a third of the pairs
@@ -273,45 +311,80 @@ export function buildPdfProblem(
     for (const id of geomIds) key += `|${resolved[id]}`;
     return key;
   };
-  const marginNeeded = (cell: UnitCell, atoms: readonly ExpandedAtom[], params: PdfModelParams): number =>
+  const marginNeeded = (cell: UnitCell, atoms: readonly ExpandedAtom[], params: PdfModelParams, rReach: number): number =>
     ownBlock ? pairReachBound(cell, atoms, params, rReach, gridStep) : 0;
+  /** What a kept list must cover at this evaluation, and whether `kept` does: the reach beyond the grid, and a shard's margin out to that reach. */
+  const pairNeeds = (kept: CachedPairs | null, key: string, cell: UnitCell, atoms: readonly ExpandedAtom[], params: PdfModelParams): { reuse: boolean; reach: number; margin: number } => {
+    const needReach = pairReach(cell, atoms, params, rMaxModel);
+    const keepReach = kept !== null && kept.key === key && kept.reach >= needReach;
+    const reach = keepReach ? kept.reach : pairReachToBuild(needReach);
+    const need = marginNeeded(cell, atoms, params, rMaxModel + reach);
+    return { reuse: keepReach && kept.margin >= need, reach, margin: 1.5 * need };
+  };
   const pairsFor = (cell: UnitCell, atoms: readonly ExpandedAtom[], resolved: Readonly<Record<string, number>>, params: PdfModelParams): { pairs: PairSource; groups: ColocatedGroups | null } => {
     const key = geometryKey(resolved);
-    const need = marginNeeded(cell, atoms, params);
-    if (!cached || cached.key !== key || cached.margin < need) {
+    const { reuse, reach, margin } = pairNeeds(cached, key, cell, atoms, params);
+    if (!cached || !reuse) {
       cachedGroups = colocatedGroups(atoms);
-      const margin = 1.5 * need;
+      const rReach = rMaxModel + reach;
       cached = null; // let the old list go before the new one is built
-      cached = { key, margin, pairs: pairSourceFor(cell, atoms, rReach, cachedGroups, shellFor(margin)) };
+      cached = { key, margin, reach, pairs: pairSourceFor(cell, atoms, rReach, cachedGroups, shellFor(margin, rReach)) };
     }
     return { pairs: cached.pairs, groups: cachedGroups };
   };
   const perAtomPairsFor = (cell: UnitCell, atoms: readonly ExpandedAtom[], resolved: Readonly<Record<string, number>>, params: PdfModelParams): PairSource => {
     const key = geometryKey(resolved);
-    const need = marginNeeded(cell, atoms, params);
-    if (!atomPairs || atomPairs.key !== key || atomPairs.margin < need) {
-      const margin = 1.5 * need;
+    const { reuse, reach, margin } = pairNeeds(atomPairs, key, cell, atoms, params);
+    if (!atomPairs || !reuse) {
+      const rReach = rMaxModel + reach;
       atomPairs = null;
-      atomPairs = { key, margin, pairs: pairSourceFor(cell, atoms, rReach, null, shellFor(margin)) };
+      atomPairs = { key, margin, reach, pairs: pairSourceFor(cell, atoms, rReach, null, shellFor(margin, rReach)) };
     }
     return atomPairs.pairs;
   };
+
+  // The curve before its scale at the last point evaluated (one entry). A
+  // point that differs from it by `pdfScale` alone (the scale's column of
+  // every Jacobian: the engine evaluates scale + h straight after the point
+  // itself, refinement/engine `jacobianPlan`) is that curve times the new
+  // scale: the product `computeGofR` forms, on the same values, with no pair
+  // sum.
+  const unscaledIds = unscaledCurveIds(parameters, bindings);
+  let keptUnscaled: KeptUnscaled | null = null;
 
   /** The model curve (model grid, enveloped and scaled, not terminated), on `block` or the whole grid. */
   const modelCurve = (values: Readonly<Record<string, number>>, block?: GridBlock): Float64Array => {
     const resolved = resolveTies(parameters, values);
     const applied = applyParameters(structure, bindings, resolved);
-    const atoms = expandStructureAtoms(applied.model);
     const params: PdfModelParams = { scatteringType: pattern.scatteringType, ...(applied.pdf ?? PDF_DEFAULTS) };
+    const key = unscaledIds.map((id) => resolved[id]);
+    const blockKey = block ? `${block.k0}:${block.k1}` : "all";
+    if (keptUnscaled && keptUnscaled.blockKey === blockKey && sameValues(keptUnscaled.key, key)) {
+      return scaleGofR(keptUnscaled.curve, params.scale, block);
+    }
+    const atoms = expandStructureAtoms(applied.model);
     const { pairs, groups } = pairsFor(applied.model.cell, atoms, resolved, params);
-    return computeGofR(applied.model.cell, atoms, modelGrid, params, pairs, groups, block);
+    // No atoms or no grid: zeros at any scale, and nothing worth keeping.
+    if (atoms.length === 0 || modelGrid.length === 0) return computeGofR(applied.model.cell, atoms, modelGrid, params, pairs, groups, block);
+    keptUnscaled = null; // let the old curve go before the new one is computed
+    const curve = computeUnscaledGofR(applied.model.cell, atoms, modelGrid, params, pairs, groups, block);
+    keptUnscaled = { key, blockKey, curve };
+    return scaleGofR(curve, params.scale, block);
   };
 
-  const finish = (values: Readonly<Record<string, number>>, gModel: Float64Array): Float64Array => {
+  /**
+   * The fit window's rows of a model curve, terminated when the problem
+   * terminates. Only those rows are summed: the margins' rows, which the
+   * termination needs as input and the fit never reads, are not.
+   */
+  const windowOf = (model: Float64Array): Float64Array =>
+    terminate
+      ? bandLimitWindow(model, modelGrid[0]!, step, qmax, sliceOffset, rWindow.length)
+      : model.subarray(sliceOffset, sliceOffset + rWindow.length);
+
+  /** A model curve's window → the calculated vector: the window at its place on the data grid, then the restraint rows. */
+  const place = (values: Readonly<Record<string, number>>, gWindow: Float64Array): Float64Array => {
     const resolved = resolveTies(parameters, values);
-    const gWindow = terminate
-      ? bandLimit(gModel, modelGrid[0]!, step, qmax).subarray(sliceOffset, sliceOffset + rWindow.length)
-      : gModel;
     const out = new Float64Array(rValues.length + restraints.length);
     out.set(gWindow.subarray(0, rWindow.length), i0);
     for (let i = 0; i < restraints.length; i++) {
@@ -323,36 +396,23 @@ export function buildPdfProblem(
     return out;
   };
 
+  const finish = (values: Readonly<Record<string, number>>, gModel: Float64Array): Float64Array => place(values, windowOf(gModel));
+
   const calculate = (values: Readonly<Record<string, number>>): Float64Array => {
     if (ownBlock) throw new Error("a PDF shard computes its block only (split.evaluateBlock)");
     return finish(values, modelCurve(values));
   };
 
-  // Free parameters referenced BY a tie expression: moving them moves the tied
-  // parameter too — an indirect model path the analytic columns don't carry, so
-  // those fall back to finite differences (null). Except an occupancy that an
-  // occupancy follows linearly (a shared site's last one, 1 − Σ the others):
-  // its column carries the follower's sites with the tie's factor, as the
-  // single-crystal problem's columns carry a complement.
-  const tieReferencedIds = new Set<string>();
-  const occupancyFollowers = new Map<string, { readonly id: string; readonly factor: number }[]>();
+  // Free parameters that tied rows follow, directly or through other tied rows:
+  // moving one moves them too — an indirect model path the analytic columns
+  // don't carry, so those fall back to finite differences (null). Except an
+  // occupancy that occupancies alone follow linearly (a shared site's last one,
+  // 1 − Σ the others): its column carries the followers' sites, each with its
+  // factor, as the single-crystal problem's columns carry a complement.
   const kindOf = new Map(parameters.map((p) => [p.id, p.kind] as const));
-  for (const p of parameters) {
-    if (!p.expression) continue;
-    try {
-      const tie = parseTie(p.expression);
-      const refs = tie.kind === "linear" ? [tie.refId] : tie.refIds;
-      for (const id of refs) {
-        if (tie.kind !== "norm" && p.kind === "occupancy" && kindOf.get(id) === "occupancy") {
-          occupancyFollowers.set(id, [...(occupancyFollowers.get(id) ?? []), { id: p.id, factor: tie.factor }]);
-        } else {
-          tieReferencedIds.add(id);
-        }
-      }
-    } catch {
-      // An unparsable tie fails loudly in resolveTies; nothing to guard here.
-    }
-  }
+  const { followers } = tieDependence(parameters);
+  const occupancyFollowers = new Map([...followers].filter(([id, rows]) => kindOf.get(id) === "occupancy" && rows.every((f) => f.through !== "norm" && kindOf.get(f.id) === "occupancy")));
+  const tieReferencedIds = new Set([...followers.keys()].filter((id) => !occupancyFollowers.has(id)));
 
   /** Analytic ∂(model curve)/∂p for every free parameter the fused gradient
    *  pass can differentiate, null (→ engine FD) elsewhere, on `block` or the
@@ -435,7 +495,7 @@ export function buildPdfProblem(
             for (const a of orbit[si]!) {
               // The orbit image sees the mode basis through its operation:
               // dU_image = R·uBasis·Rᵀ, then to Cartesian (linear in U).
-              const rotated = rotateUAniso(b.uBasis, provenance[a]!.rotation);
+              const rotated = rotateUAniso(b.uBasis, provenance[a]!.rotation, cell);
               const dU = cartesianAdpTensor(cell, { kind: "anisotropic", uAniso: rotated });
               const prev = tensors[a];
               tensors[a] = prev
@@ -502,22 +562,26 @@ export function buildPdfProblem(
    *  splice as the value path; restraint rows are affine in the parameters, so
    *  their entries are the term coefficients — restraints are supported, not
    *  refused (unlike the powder template). */
-  const finishColumns = (freeParams: readonly RefinementParameter[], model: readonly (Float64Array | null)[]): (Float64Array | null)[] =>
-    model.map((col, j) => {
-      if (!col) return null;
-      const colWindow = terminate
-        ? bandLimit(col, modelGrid[0]!, step, qmax).subarray(sliceOffset, sliceOffset + rWindow.length)
-        : col;
+  const placeColumns = (freeParams: readonly RefinementParameter[], windows: readonly (Float64Array | null)[]): (Float64Array | null)[] =>
+    windows.map((colWindow, j) => {
+      if (!colWindow) return null;
       const full = new Float64Array(rValues.length + restraints.length);
       full.set(colWindow.subarray(0, rWindow.length), i0);
       const pid = freeParams[j]!.id;
       for (let t = 0; t < restraints.length; t++) {
         let coeff = 0;
-        for (const term of restraints[t]!.terms) if (term.parameterId === pid) coeff += term.coefficient;
+        for (const term of restraints[t]!.terms) {
+          if (term.parameterId === pid) coeff += term.coefficient;
+          // A term on a row that follows this one moves with it.
+          for (const f of occupancyFollowers.get(pid) ?? []) if (term.parameterId === f.id) coeff += term.coefficient * f.factor;
+        }
         full[rValues.length + t] = coeff;
       }
       return full;
     });
+
+  const finishColumns = (freeParams: readonly RefinementParameter[], model: readonly (Float64Array | null)[]): (Float64Array | null)[] =>
+    placeColumns(freeParams, model.map((col) => (col ? windowOf(col) : null)));
 
   /** Analytic ∂calc/∂p for every free parameter the fused gradient pass can
    *  differentiate, null (→ engine FD) elsewhere. */
@@ -531,6 +595,8 @@ export function buildPdfProblem(
 
   const split: PdfSplit = {
     gridLength: modelGrid.length,
+    window: { offset: sliceOffset, length: rWindow.length },
+    termination: terminate ? { r0: modelGrid[0]!, step, qmax } : null,
     blockOf,
     evaluateBlock: (values) => {
       const b = ownBlock ?? { k0: 0, k1: modelGrid.length };
@@ -542,6 +608,8 @@ export function buildPdfProblem(
     },
     finish,
     finishColumns,
+    place,
+    placeColumns,
   };
 
   const gradChi2 = (
@@ -583,7 +651,7 @@ export function buildPdfProblem(
     return { chi2, grad };
   };
 
-  return { parameters, observations, weights, dataLength: rValues.length, calculate, analyticColumns: columnsFor, gradChi2, split };
+  return { parameters, observations, weights, dataLength: rValues.length, calculate, analyticColumns: columnsFor, gradChi2, split, ...withAtomMove([{ structure, bindings }], parameters) };
 }
 
 /** Structural alias for a 3×3 tensor built row-wise in the uAniso accumulation. */
@@ -666,11 +734,17 @@ export function buildMultiPhasePdfProblem(
 
   // One geometry-keyed pair cache per phase (same exactness argument as the
   // single-phase cache: amplitudes rebuild per evaluation, scale applies last).
-  const caches = new Map<string, { geomIds: string[]; lastKey: string | null; pairs: PairSource }>();
+  // A list is also rebuilt when the phase's widths come to reach further than it was built for (`pairReach`).
+  // Each phase also keeps its curve before its scale at the last point
+  // evaluated, keyed on the values its own bindings read except a scale-only
+  // one (`unscaledCurveIds`, on the phase's bindings: the phase's model reads
+  // nothing else). A set that moves this phase's scale, or another phase
+  // only, takes this phase's curve from it with no pair sum.
+  const caches = new Map<string, { geomIds: string[]; lastKey: string | null; reach: number; pairs: PairSource; unscaledIds: string[]; kept: KeptUnscaled | null }>();
   for (const phase of phases) {
     const phaseBindings = pdfPhaseBindingsFor(bindings, phase.id);
     const geomIds = [...new Set(phaseBindings.filter((b) => PAIR_GEOMETRY_KINDS.has(b.kind)).map((b) => b.parameterId))];
-    caches.set(phase.id, { geomIds, lastKey: null, pairs: { forEachChunk: () => {} } });
+    caches.set(phase.id, { geomIds, lastKey: null, reach: 0, pairs: { forEachChunk: () => {} }, unscaledIds: unscaledCurveIds([], phaseBindings), kept: null });
   }
 
   const calculate = (values: Readonly<Record<string, number>>): Float64Array => {
@@ -679,16 +753,32 @@ export function buildMultiPhasePdfProblem(
     for (const phase of phases) {
       const phaseBindings = pdfPhaseBindingsFor(bindings, phase.id);
       const applied = applyParameters(phase.structure, phaseBindings, resolved);
-      const atoms = expandStructureAtoms(applied.model);
       const cache = caches.get(phase.id)!;
-      let key = "";
-      for (const id of cache.geomIds) key += `|${resolved[id]}`;
-      if (key !== cache.lastKey) {
-        cache.pairs = pairSourceFor(applied.model.cell, atoms, rMaxModel + PAIR_REACH_MARGIN);
-        cache.lastKey = key;
-      }
       const params: PdfModelParams = { scatteringType: pattern.scatteringType, ...(applied.pdf ?? PDF_DEFAULTS) };
-      const g = computeGofR(applied.model.cell, atoms, modelGrid, params, cache.pairs);
+      const unscaledKey = cache.unscaledIds.map((id) => resolved[id]);
+      let g: Float64Array;
+      if (cache.kept && sameValues(cache.kept.key, unscaledKey)) {
+        g = scaleGofR(cache.kept.curve, params.scale);
+      } else {
+        const atoms = expandStructureAtoms(applied.model);
+        let key = "";
+        for (const id of cache.geomIds) key += `|${resolved[id]}`;
+        const needReach = pairReach(applied.model.cell, atoms, params, rMaxModel);
+        if (key !== cache.lastKey || cache.reach < needReach) {
+          cache.reach = pairReachToBuild(needReach);
+          cache.pairs = pairSourceFor(applied.model.cell, atoms, rMaxModel + cache.reach);
+          cache.lastKey = key;
+        }
+        if (atoms.length === 0 || modelGrid.length === 0) {
+          // No atoms or no grid: zeros at any scale, and nothing worth keeping.
+          g = computeGofR(applied.model.cell, atoms, modelGrid, params, cache.pairs);
+        } else {
+          cache.kept = null;
+          const curve = computeUnscaledGofR(applied.model.cell, atoms, modelGrid, params, cache.pairs);
+          cache.kept = { key: unscaledKey, blockKey: "all", curve };
+          g = scaleGofR(curve, params.scale);
+        }
+      }
       for (let k = 0; k < gSum.length; k++) gSum[k] = gSum[k]! + g[k]!;
     }
     const gWindow = terminate
@@ -705,7 +795,10 @@ export function buildMultiPhasePdfProblem(
     return out;
   };
 
-  return { parameters, observations, weights, dataLength: rValues.length, calculate };
+  return {
+    parameters, observations, weights, dataLength: rValues.length, calculate,
+    ...withAtomMove(phases.map((phase) => ({ structure: phase.structure, bindings: pdfPhaseBindingsFor(bindings, phase.id) })), parameters),
+  };
 }
 
 /** Obs/calc/difference curves for a multi-phase PDF at the current values. */
@@ -859,21 +952,31 @@ export function buildMultiDatasetPdfProblem(
   const rMaxAll = Math.max(0, ...plans.map((d) => (d.plan.modelGrid.length ? d.plan.modelGrid[d.plan.modelGrid.length - 1]! : 0)));
   let lastKey: string | null = null;
   let cachedPairs: PairSource = { forEachChunk: () => {} };
+  // How far (Å, from r = 0) the kept list goes: every dataset's grid end plus
+  // the reach its own widths need (`pairReach`: each dataset has its own
+  // Qbroad), worked out for all of them before the list is built.
+  let cachedReach = 0;
 
   const calculate = (values: Readonly<Record<string, number>>): Float64Array => {
     const resolved = resolveTies(parameters, values);
     const out = new Float64Array(nData + restraints.length);
     let cursor = 0;
-    for (const d of plans) {
+    const evaluations = plans.map((d) => {
       const applied = applyParameters(structure, pdfDatasetBindingsFor(bindings, d.pattern.id), resolved);
       const atoms = expandStructureAtoms(applied.model);
-      let key = "";
-      for (const id of geomIds) key += `|${resolved[id]}`;
-      if (key !== lastKey) {
-        cachedPairs = pairSourceFor(applied.model.cell, atoms, rMaxAll + PAIR_REACH_MARGIN);
-        lastKey = key;
-      }
       const params: PdfModelParams = { scatteringType: d.pattern.scatteringType, ...(applied.pdf ?? PDF_DEFAULTS) };
+      const rMaxGrid = d.plan.modelGrid.length ? d.plan.modelGrid[d.plan.modelGrid.length - 1]! : 0;
+      return { d, applied, atoms, params, rMaxGrid, reach: pairReach(applied.model.cell, atoms, params, rMaxGrid) };
+    });
+    let key = "";
+    for (const id of geomIds) key += `|${resolved[id]}`;
+    const needed = Math.max(0, ...evaluations.map((e) => e.rMaxGrid + e.reach));
+    if (evaluations.length > 0 && (key !== lastKey || cachedReach < needed)) {
+      cachedReach = Math.max(rMaxAll + PAIR_REACH_MARGIN, ...evaluations.map((e) => e.rMaxGrid + pairReachToBuild(e.reach)));
+      cachedPairs = pairSourceFor(evaluations[0]!.applied.model.cell, evaluations[0]!.atoms, cachedReach);
+      lastKey = key;
+    }
+    for (const { d, applied, atoms, params } of evaluations) {
       const g = computeGofR(applied.model.cell, atoms, d.plan.modelGrid, params, cachedPairs);
       const gWindow = d.plan.terminate
         ? bandLimit(g, d.plan.modelGrid[0]!, d.plan.step, d.plan.qmax).subarray(d.plan.sliceOffset, d.plan.sliceOffset + d.rWindow.length)
@@ -890,7 +993,8 @@ export function buildMultiDatasetPdfProblem(
     return out;
   };
 
-  return { parameters, observations, weights, dataLength: nData, calculate };
+  // The structure is shared by the datasets; a dataset's own rows (scale, envelope) place no atom.
+  return { parameters, observations, weights, dataLength: nData, calculate, ...withAtomMove([{ structure, bindings }], parameters) };
 }
 
 /**

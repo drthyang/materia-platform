@@ -24,7 +24,7 @@
 
 import type { StructureModel, UnitCell } from "@/core/crystal/types";
 import type { PowderPattern } from "@/core/diffraction/types";
-import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
+import type { ParameterBinding, RefinementParameter, RefinementResult, RefinementStatus } from "@/core/refinement/types";
 import type { AxialDivergence, PeakShape } from "@/core/diffraction/profile";
 import type { FitRange } from "@/core/workflow/powder";
 import { applyParameters } from "@/core/workflow/apply";
@@ -34,6 +34,7 @@ import { minMax } from "@/core/math/extent";
 import { LE_BAIL_UNSETTLED } from "@/core/diagnostics/thresholds";
 import { resolveTies } from "@/core/refinement/constraints";
 import { weightsFromSigma, applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
+import { fitSigma, selectPoints } from "@/core/refinement/pointSelection";
 import { refine, type RefinementProblem } from "@/core/refinement/engine";
 
 const FWHM_ID = "__leBail_fwhm";
@@ -50,6 +51,17 @@ const ZERO_ID = "__leBail_zero";
 const ASYM_ID = "__leBail_asym";
 /** Where the asymmetry starts: S/L = H/L = 0.01, a lab or CW-neutron value. */
 const ASYM_START = 0.01;
+/**
+ * Each Le Bail stage's iteration cap. The engine's own stopping rule is
+ * unchanged: a stage stops when χ² changes by less than its relative tolerance
+ * (1e-4) or when no step lowers χ². The cap only has to leave that rule room:
+ * at 12 it stopped stages with χ² still falling several per cent a step
+ * (Mn₃Ga loaded at a wrong wavelength: the cell check's first stage needs 27);
+ * the slowest stage on the examples and tests needs 34 (THY-127). A shift/esd
+ * stop (0.05) is not added: it ended a stage at a weighted R of 6.62 that the
+ * χ² rule takes to 4.20.
+ */
+const MAX_ITERATIONS = 50;
 /** Chebyshev background terms past the constant (`BKG_ID`). */
 const bkgTermId = (j: number): string => `__leBail_bkg${j}`;
 /** A TOF background follows the incident spectrum: four Chebyshev terms. */
@@ -62,7 +74,8 @@ const TOF_BACKGROUND_TERMS = 4;
  *  up the background (fluorapatite, Cu tube). */
 function cwBackgroundTerms(x: readonly number[], twoTheta: boolean): number {
   if (!twoTheta || x.length === 0) return 3;
-  const span = Math.max(...x) - Math.min(...x);
+  const { min, max } = minMax(x);
+  const span = max - min;
   return Math.min(8, Math.max(3, 3 + Math.floor((span - 60) / 20)));
 }
 
@@ -111,6 +124,9 @@ export interface LeBailPrefitOptions {
   /** Le Bail intensity-extraction cycles per evaluation. Default 6. */
   readonly cycles?: number;
   readonly fitRange?: FitRange;
+  /** The pattern holds only points a fit counts: a caller that cropped it selected them on the whole pattern first (pointSelection.ts). */
+  readonly selected?: boolean;
+  /** Iteration cap of each stage. Default `MAX_ITERATIONS` (50); the engine's stopping rule ends a stage first. */
   readonly maxIterations?: number;
   /** TOF diffractometer calibration — REQUIRED for a TOF pattern (else every
    *  reflection maps to a NaN position and the fit is degenerate). */
@@ -131,6 +147,63 @@ export interface LeBailPrefitOptions {
    * check reports the plain fit, as the Agent is told.
    */
   readonly lowAngleFirst?: boolean;
+  /**
+   * Asked before every pattern evaluation; true ends the fit there by throwing
+   * `LeBailStopped` (no result: a fit cut short is not reported as one). The
+   * caller owns the clock, so the fit itself stays a pure function.
+   */
+  readonly shouldStop?: () => boolean;
+}
+
+/** The fit was ended by the caller's `shouldStop` before it finished. */
+export class LeBailStopped extends Error {
+  constructor() {
+    super("the Le Bail fit was stopped before it finished");
+    this.name = "LeBailStopped";
+  }
+}
+
+/** How one stage of the Le Bail fit ended: the engine's own status and iteration count. */
+export interface LeBailStage {
+  /**
+   * Which stage: "cell" (with impurities, "cell, impurity cells held" then
+   * "cell and impurity cells"), then "zero shift and asymmetry" on 2θ data.
+   * The Prefit's ladder prefixes "window 1 (to 31.2°): " and "whole pattern: ".
+   */
+  readonly name: string;
+  readonly status: RefinementStatus;
+  readonly iterations: number;
+  /**
+   * True on the one stage whose values the fit returns: the cell stage, or the
+   * zero-and-asymmetry stage when it lowered Rwp; in the Prefit's ladder, the
+   * whole-pattern fit's kept stage. Absent on every other stage.
+   */
+  readonly kept?: boolean;
+}
+
+const STATUS_WORDS: Record<RefinementStatus, string> = {
+  converged: "converged",
+  stalled: "stalled",
+  maxIterations: "stopped at the cap",
+  diverged: "diverged",
+  failed: "failed",
+};
+
+/**
+ * How the KEPT stage ended, in words, when it did not converge: "stalled
+ * (cell)", "stopped at the cap (zero shift and asymmetry)"; null when it
+ * converged or no stage ran. Only the kept stage's values are returned, so
+ * only its status speaks for them: a stage that ran and was discarded, or a
+ * ladder window that only seeded the whole-pattern fit, is listed in `stages`
+ * but does not make the returned cell "unconverged".
+ */
+export function leBailUnfinished(stages: readonly LeBailStage[]): string | null {
+  const kept = stages.filter((s) => s.kept);
+  const parts = (["stalled", "maxIterations", "diverged", "failed"] as const).flatMap((status) => {
+    const names = kept.filter((s) => s.status === status).map((s) => s.name);
+    return names.length ? [`${STATUS_WORDS[status]} (${names.join("; ")})`] : [];
+  });
+  return parts.length ? parts.join(", ") : null;
 }
 
 export interface LeBailPrefitResult {
@@ -164,6 +237,14 @@ export interface LeBailPrefitResult {
   readonly rWeighted: number;
   /** Whether any free cell parameter was available to refine (else a no-op). */
   readonly refined: boolean;
+  /**
+   * How each stage of the returned fit ended, in the order run (empty when
+   * nothing was refined). A stage whose result was not kept (the zero and
+   * asymmetry stage when it did not lower Rwp) is listed too: it ran, and a
+   * capped one might have won. The one whose values are returned has
+   * `kept: true`. Status only: no value depends on it.
+   */
+  readonly stages: readonly LeBailStage[];
 }
 
 /**
@@ -245,6 +326,45 @@ export function leBailCellPrefit(
   cellBindings: readonly ParameterBinding[],
   options: LeBailPrefitOptions = {},
 ): LeBailPrefitResult {
+  // The points the refinement leaves out (a mask, zeros judged padding) are taken away before the
+  // fit: a weight of 0 alone would leave them in the partition of the intensities and in the d range.
+  // A caller that cropped the pattern made the selection on the whole of it and says so (`selected`).
+  const excluded = options.selected ? [] : selectPoints(pattern.points.map((p) => p.yObs), pattern.points).excluded;
+  const kept = pattern.points.filter((_, i) => !excluded[i]);
+  const { min = -Infinity, max = Infinity } = options.fitRange ?? {};
+  if (!kept.some((p) => p.x >= min && p.x <= max)) throw new Error(`no data to fit: ${pattern.points.length === 0 ? "the pattern has no points" : `every point ${options.fitRange ? "in the fit range " : ""}is left out (masks, padding, or zeros in data that are not raw counts)`}`);
+  const counted = kept.length === pattern.points.length ? pattern : { ...pattern, points: kept };
+  const result = settledCellFit(structure, counted, cellParameters, cellBindings, options);
+  return counted === pattern ? result : { ...result, backgroundCurve: backOnto(pattern, kept, result.backgroundCurve) };
+}
+
+/** A curve over the kept points on every point of the pattern: a straight line across a gap, its end value beyond the ends. */
+function backOnto(pattern: PowderPattern, kept: readonly { readonly x: number }[], curve: readonly number[]): number[] {
+  const on = kept.map((p, i) => ({ x: p.x, v: curve[i]! })).sort((a, b) => a.x - b.x);
+  return pattern.points.map(({ x }) => {
+    let lo = 0;
+    let hi = on.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (on[mid]!.x < x) lo = mid + 1;
+      else hi = mid;
+    }
+    const right = on[lo];
+    const left = on[lo - 1];
+    if (!right) return left!.v;
+    if (!left || right.x === x) return right.v;
+    return left.v + ((right.v - left.v) * (x - left.x)) / (right.x - left.x);
+  });
+}
+
+/** The fit from the start, or the low-angle ladder's where that does not settle (leBailCellPrefit). */
+function settledCellFit(
+  structure: StructureModel,
+  pattern: PowderPattern,
+  cellParameters: readonly RefinementParameter[],
+  cellBindings: readonly ParameterBinding[],
+  options: LeBailPrefitOptions,
+): LeBailPrefitResult {
   const direct = leBailCellFit(structure, pattern, cellParameters, cellBindings, options);
   if (!options.lowAngleFirst || !direct.refined || !(direct.rWeighted >= LE_BAIL_UNSETTLED)) return direct;
   const ladder = lowAngleLadder(structure, pattern, cellParameters, cellBindings, options);
@@ -292,6 +412,7 @@ function lowAngleLadder(
   let params: RefinementParameter[] = cellParameters.map((p) => ({ ...p }));
   let fwhm0 = options.fwhm0;
   let stages = 0;
+  const windowStages: LeBailStage[] = [];
   for (const f of LADDER_TAN_FRACTIONS) {
     const cell = applyParameters(structure, cellBindings, resolveTies(params, Object.fromEntries(params.map((p) => [p.id, p.value])))).model.cell;
     let lines: number[];
@@ -308,9 +429,12 @@ function lowAngleLadder(
     params = params.map((p) => (stage.cellValues[p.id] !== undefined ? { ...p, value: stage.cellValues[p.id]! } : p));
     fwhm0 = stage.fwhm;
     stages++;
+    // A window only seeds the next fit: none of its stages is the returned one.
+    windowStages.push(...stage.stages.map(({ kept: _kept, ...s }) => ({ ...s, name: `window ${stages} (to ${edge.toFixed(1)}°): ${s.name}` })));
   }
   if (stages === 0) return null;
-  return leBailCellFit(structure, pattern, params, cellBindings, { ...options, ...(fwhm0 !== undefined ? { fwhm0 } : {}) });
+  const whole = leBailCellFit(structure, pattern, params, cellBindings, { ...options, ...(fwhm0 !== undefined ? { fwhm0 } : {}) });
+  return { ...whole, stages: [...windowStages, ...whole.stages.map((s) => ({ ...s, name: `whole pattern: ${s.name}` }))] };
 }
 
 /** One Le Bail cell fit from the cell parameters' values (leBailCellPrefit without the ladder). */
@@ -340,7 +464,8 @@ function leBailCellFit(
   const extras = options.extraPhases ?? [];
   const tof = options.tof;
   const useTof = shape === "tof" && pattern.xUnit === "tof" && tof !== undefined;
-  const dSpan = useTof ? [(Math.min(...x) - tof.zero) / tof.difC, (Math.max(...x) - tof.zero) / tof.difC] : [];
+  const xExtent = minMax(x);
+  const dSpan = useTof ? [(xExtent.min - tof.zero) / tof.difC, (xExtent.max - tof.zero) / tof.difC] : [];
   const dMid = useTof ? Math.sqrt(Math.max(dSpan[0]!, 0.1) * dSpan[1]!) : 0;
   const tof0: LeBailTofProfile | undefined = useTof ? (options.tofProfile ?? tofSeed(x, yObs, bkg0, tof, dMid)) : undefined;
 
@@ -360,6 +485,7 @@ function leBailCellFit(
       backgroundCurve: x.map(() => bkg0),
       rWeighted: NaN,
       refined: false,
+      stages: [],
     };
   }
 
@@ -398,8 +524,10 @@ function leBailCellFit(
     ];
   const bkgTerms: number = useTof ? TOF_BACKGROUND_TERMS : cwBackgroundTerms(x, pattern.xUnit === "twoTheta");
   // Chebyshev polynomials over the pattern's own x span.
-  const xLo = Math.min(...x);
-  const xHi = Math.max(...x);
+  // u = 2(x − x_lo)/(x_hi − x_lo) − 1 ∈ [−1, 1]; T₀ = 1, T₁ = u, T_j = 2u·T_{j−1} − T_{j−2}.
+  // A copy of diffraction/background.ts `chebyshevBackground` (its own recurrence;
+  // the domain is this x array's extent, as there). See docs/EQUATIONS.md.
+  const { min: xLo, max: xHi } = xExtent;
   const cheb = x.map((xi) => {
     const u = xHi > xLo ? (2 * (xi - xLo)) / (xHi - xLo) - 1 : 0;
     const t = [1, u];
@@ -440,7 +568,7 @@ function leBailCellFit(
 
 
   const weights = applyExclusionMask(
-    weightsFromSigma(pattern.points.map((p) => p.sigma ?? (p.yObs > 0 ? Math.sqrt(p.yObs) : 1))),
+    weightsFromSigma(pattern.points.map((p) => fitSigma(p.yObs, p.sigma))),
     fitRangeMask(x, options.fitRange),
   );
 
@@ -449,6 +577,7 @@ function leBailCellFit(
     observations: Float64Array.from(yObs),
     weights,
     calculate: (values) => {
+      if (options.shouldStop?.()) throw new LeBailStopped();
       const resolved = resolveTies(allParams, values);
       const cell = applyParameters(structure, cellBindings, resolved).model.cell;
       const fwhm = Math.max(resolved[FWHM_ID] ?? fwhm0, 1e-4);
@@ -469,7 +598,7 @@ function leBailCellFit(
     },
   };
 
-  const maxIterations = options.maxIterations ?? 12;
+  const maxIterations = options.maxIterations ?? MAX_ITERATIONS;
   // The zero shift and the asymmetry are freed only once the cell has
   // converged without them: from a cell a few per cent off, a free zero lines
   // up some of the misplaced peaks and holds the cell in a false minimum.
@@ -488,13 +617,20 @@ function leBailCellFit(
   // pattern's air scatter, but where peaks overlap everywhere it rides on them.
   const flat = unstaged.map((p) => (p.id === BKG_ID ? { ...p, value: bkg0, initialValue: bkg0 } : bkgShapeParams.some((b) => b.id === p.id) ? { ...p, value: 0, initialValue: 0 } : p));
   const firstParams = seed && cost(valuesOf(flat)) < cost(valuesOf(unstaged)) ? flat : unstaged;
-  const first = extras.length === 0 ? refine({ ...problem, parameters: firstParams }, { maxIterations }) : (() => {
+  const stages: LeBailStage[] = [];
+  const stageOf = new Map<RefinementResult, number>();
+  const stage = (name: string, r: RefinementResult): RefinementResult => {
+    stageOf.set(r, stages.length);
+    stages.push({ name, status: r.status, iterations: r.history.length });
+    return r;
+  };
+  const first = extras.length === 0 ? stage("cell", refine({ ...problem, parameters: firstParams }, { maxIterations })) : (() => {
     // An impurity's lines can soak up misfit wherever they land, so its cell
     // has local minima a few line widths apart. Converge the rest with the
     // impurity cells held, scan each expansion in quarter-width steps, then
     // free everything from the best point. (Mn₃Ga 600 K: MnO's minimum is at
     // +0.25 %, its thermal expansion from the room-temperature CIF.)
-    const held = refine({ ...problem, parameters: firstParams.map((p) => (strainParams.includes(p) ? { ...p, fixed: true } : p)) }, { maxIterations });
+    const held = stage("cell, impurity cells held", refine({ ...problem, parameters: firstParams.map((p) => (strainParams.includes(p) ? { ...p, fixed: true } : p)) }, { maxIterations }));
     const values: Record<string, number> = { ...held.parameters };
     // The peak width as a relative d shift, at the middle of the pattern.
     const xMid = [...x].sort((a, b) => a - b)[x.length >> 1]!;
@@ -512,14 +648,17 @@ function leBailCellFit(
       }
       values[sp.id] = best.eps;
     }
-    return refine({ ...problem, parameters: firstParams.map((p) => ({ ...p, value: values[p.id] ?? p.value })) }, { maxIterations });
+    return stage("cell and impurity cells", refine({ ...problem, parameters: firstParams.map((p) => ({ ...p, value: values[p.id] ?? p.value })) }, { maxIterations }));
   })();
   // Then the zero and the asymmetry, from the converged point; kept only if
   // the fit improves.
   const second = hasStaged
-    ? refine({ ...problem, parameters: allParams.map((p) => ({ ...p, value: p.id === ASYM_ID ? ASYM_START : staged.has(p.id) ? 0 : first.parameters[p.id] ?? p.value })) }, { maxIterations })
+    ? stage("zero shift and asymmetry", refine({ ...problem, parameters: allParams.map((p) => ({ ...p, value: p.id === ASYM_ID ? ASYM_START : staged.has(p.id) ? 0 : first.parameters[p.id] ?? p.value })) }, { maxIterations }))
     : null;
   const result = second && (second.agreement.rWeighted ?? Infinity) < (first.agreement.rWeighted ?? Infinity) ? second : first;
+  // Mark the stage whose values are returned: its status, alone, speaks for them.
+  const keptAt = stageOf.get(result);
+  if (keptAt !== undefined) stages[keptAt] = { ...stages[keptAt]!, kept: true };
 
   const merged: Record<string, number> = {};
   for (const p of cellParameters) merged[p.id] = result.parameters[p.id] ?? p.value;
@@ -543,5 +682,6 @@ function leBailCellFit(
     backgroundCurve: ((b) => (typeof b === "number" ? x.map(() => b) : b))(backgroundAt(result.parameters)),
     rWeighted: result.agreement.rWeighted ?? NaN,
     refined: true,
+    stages,
   };
 }

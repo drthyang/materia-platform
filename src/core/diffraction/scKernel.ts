@@ -17,12 +17,27 @@
  *
  * with e = T·exp(iφ) per image. It reproduces `nuclearStructureFactor` to
  * round-off; one call with every derivative costs about two plain ones.
+ *
+ * Symbols → code: occ `site.occ`; a(s) `site.amp.re[i]`, `site.amp.im[i]` (fm
+ * for neutrons, electrons for X-rays, with f′ + i·f″ added at a laboratory
+ * line); s² `plan.s2[i]` (Å⁻²); h′ `hp`, `kp`, `lp`; h·t `ht`; φ `phase`
+ * (rad); T `t` (anisotropic) or `tIso` = exp(−B·s²) (isotropic), B `site.b`
+ * (Å²), U^ij `u` (Å²); a*, b*, c* `as`, `bs`, `cs` (Å⁻¹); w_k(h′) `w0…w5`.
+ * F is in fm (neutron) or electrons (X-ray).
+ * Reference: International Tables for Crystallography Vol. B, ch. 1.2; the
+ * displacement factors as Trueblood et al., Acta Cryst. A52 (1996) 770.
+ * Also in: the same sum is diffraction/structureFactor.ts
+ * `nuclearStructureFactor` (the named, readable form) and
+ * workers/gpuStructureFactor.ts (WGSL). The two Debye–Waller factors are
+ * written here again, inline, because this is a hot loop: the named ones are
+ * `debyeWaller` and `anisotropicDebyeWaller` in structureFactor.ts.
  */
 
 import type { StructureModel } from "@/core/crystal/types";
 import type { Radiation } from "@/core/diffraction/types";
 import type { ScatteringTable } from "@/core/scattering/types";
 import { distinctSiteOps } from "@/core/diffraction/structureFactor";
+import { isSatelliteIndex, wholeIndices } from "@/core/diffraction/satellites";
 import { dSpacing, reciprocalMetricTensor } from "@/core/crystal/unitCell";
 import { neutronTable } from "@/core/scattering/neutron";
 import { xrayTable } from "@/core/scattering/xray";
@@ -37,6 +52,8 @@ export interface ScPlan {
   readonly h: Int32Array;
   readonly k: Int32Array;
   readonly l: Int32Array;
+  /** 1 where the indices are a satellite's (satellites.ts): no nuclear intensity there, F = 0. */
+  readonly satellite: Uint8Array;
   readonly s2: Float64Array;
   /** a*, b*, c* of the (fixed) cell. */
   readonly as: number;
@@ -57,10 +74,12 @@ export function scPlan(model: StructureModel, radiation: Radiation, reflections:
   const h = new Int32Array(n);
   const k = new Int32Array(n);
   const l = new Int32Array(n);
+  const satellite = new Uint8Array(n);
   const s2 = new Float64Array(n);
   const s = new Float64Array(n);
   for (let i = 0; i < n; i++) {
-    const r = reflections[i]!;
+    const r = wholeIndices(reflections[i]!);
+    if (isSatelliteIndex(r.h, r.k, r.l)) satellite[i] = 1;
     h[i] = r.h;
     k[i] = r.k;
     l[i] = r.l;
@@ -85,7 +104,7 @@ export function scPlan(model: StructureModel, radiation: Radiation, reflections:
     amp.set(key, { re, im });
   }
   const g = reciprocalMetricTensor(model.cell);
-  return { n, h, k, l, s2, as: Math.sqrt(g[0][0]), bs: Math.sqrt(g[1][1]), cs: Math.sqrt(g[2][2]), amp, ...(line ? { dispersion: line.name } : {}) };
+  return { n, h, k, l, satellite, s2, as: Math.sqrt(g[0][0]), bs: Math.sqrt(g[1][1]), cs: Math.sqrt(g[2][2]), amp, ...(line ? { dispersion: line.name } : {}) };
 }
 
 /** One derivative the kernel returns: of F with respect to a structural parameter acting on one site, times `scale` (1 when absent). */
@@ -147,6 +166,8 @@ export function scStructureFactors(plan: ScPlan, model: StructureModel, derivati
   const sh = new Float64Array(6);
   const sw = new Float64Array(12);
   for (let i = 0; i < n; i++) {
+    // Whole indices only: the arrays hold a satellite's cut to one, which is another reflection.
+    if (plan.satellite[i]) continue;
     const h = plan.h[i]!;
     const k = plan.k[i]!;
     const l = plan.l[i]!;
@@ -171,6 +192,8 @@ export function scStructureFactors(plan: ScPlan, model: StructureModel, derivati
         let t = 1;
         let w0 = 0, w1 = 0, w2 = 0, w3 = 0, w4 = 0, w5 = 0;
         if (u) {
+          // Anisotropic Debye–Waller, T = exp(−2π² Σ U^ij h′_i h′_j a*_i a*_j): a copy
+          // of structureFactor.ts `anisotropicDebyeWaller`, inline (hot loop).
           w0 = hp * hp * as * as;
           w1 = kp * kp * bs * bs;
           w2 = lp * lp * cs * cs;
@@ -198,6 +221,7 @@ export function scStructureFactors(plan: ScPlan, model: StructureModel, derivati
         }
       }
       // q = occ·a·T_iso: the site's prefactor (complex amplitude).
+      // T_iso = exp(−B·s²): a copy of structureFactor.ts `debyeWaller`, inline (hot loop).
       const tIso = u ? 1 : Math.exp(-site.b * s2);
       const qRe = site.occ * site.amp.re[i]! * tIso;
       const qIm = site.occ * site.amp.im[i]! * tIso;

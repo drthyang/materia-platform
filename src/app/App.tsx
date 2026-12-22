@@ -18,13 +18,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { APP_VERSION } from "@/app/constants";
 import type { StructureModel } from "@/core/crystal/types";
 import { TECHNIQUE_LABEL, type PdfWorkspace, type ProjectFile, type SingleCrystalWorkspace, type Workspace } from "@/core/project/types";
-import { looksLikeProjectFile, parseProject, projectFileName, restoreHistoryStep, serializeProject } from "@/core/project/io";
+import { looksLikeProjectFile, parseProject, projectFileName, serializeProject } from "@/core/project/io";
 import { moveTo, recordStep, redoTarget, renameStep, undoTarget, type ProjectHistory, type Snapshot, type StepActor, type StepKind } from "@/core/project/history";
 import { clearAutosave, readAutosave, writeAutosave, type AutosaveEntry } from "@/app/autosave";
 import { recordOnLatest, type HistoryBinding } from "@/app/historyBinding";
+import { isCurrentStep, openStep } from "@/app/openedStep";
 import { defaultProjectTitle, projectFileFor, sessionFromPowderWorkspace, type PowderViewState } from "@/app/projectIo";
 import { reopenedWorkspace } from "@/app/pdfModeBasis";
 import { downloadText } from "@/app/download";
+import { guardExport, runExport } from "@/app/exportGuard";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { PdfPattern, PdfScatteringType, SingleCrystalDataset } from "@/core/diffraction/types";
 import type { InstrumentConstants } from "@/core/diffraction/instrument";
@@ -34,20 +36,22 @@ import { snapNote, tiedNote } from "@/app/snapNote";
 import { snapProjectStructures } from "@/app/snapOnOpen";
 import { looksLikeShelxIns, parseShelxIns, shelxNotes } from "@/parsers/shelxIns";
 import { SpaceGroupSettingError, type SpaceGroupSettingInfo } from "@/core/crystal/spaceGroups";
-import { parsePowderData } from "@/parsers/powderData";
+import { readPowderData } from "@/parsers/powderData";
+import { leftOutNote, leftOutText, type LeftOutRow } from "@/parsers/numberTable";
+import { TOF_ABSCISSAE, tofAbscissaeOf, type TofAbscissae } from "@/parsers/tofBins";
 import { parseIllD1b, looksLikeIllD1b } from "@/parsers/illPowder";
 import { parseFullProfInstrm6, looksLikeInstrm6 } from "@/parsers/fullprofInstrm6";
 import { parseGsasCsvPattern } from "@/parsers/gsasPattern";
 import { isGsasHistogram, parseGsasHistogramPattern } from "@/parsers/gsasHistogram";
 import { detectDataFormat, type DetectedFormat } from "@/parsers/detectFormat";
 import type { PowderXUnit } from "@/core/diffraction/types";
-import { parsePdfData } from "@/parsers/pdfData";
+import { readPdfData } from "@/parsers/pdfData";
 import { looksLikeFgr, parseFgr, fgrToPattern } from "@/parsers/fgrData";
 import { currentDataBank, dataBankRef, dataBanksOf, defaultDataBank } from "@/app/bankChoice";
 import { defaultInstrumentById, defaultStepLabel, defaultUncovered } from "@/app/defaultInstruments";
 import { bankCoverage, followNote, startingPointStepLabel, startingPointWarning, switchedRows, withStartingPoint } from "@/app/bankFollow";
-import { keptNote, landData, type DataBankSwitch, type DataLanding } from "@/app/bankKeep";
-import { loadReflectionDataset, describeDrops } from "@/app/loadData";
+import { landData, type DataBankSwitch, type DataLanding } from "@/app/bankKeep";
+import { loadReflectionDataset, describeDrops, readNote, READ_NOTE } from "@/app/loadData";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
 import { loadLocalDemoModule, localDemoAvailable } from "@/app/localDemoGate";
 import { DEMOS, type DemoId } from "@/app/demos";
@@ -58,12 +62,12 @@ import { ComputeClient } from "@/workers/computeClient";
 import { PowderWorkbench } from "@/app/PowderWorkbench";
 import { SingleCrystalWorkbench } from "@/app/SingleCrystalWorkbench";
 import { PdfWorkbench } from "@/app/PdfWorkbench";
-import { WorkbenchHeader, type Step, type ExportAction } from "@/app/ui/WorkbenchHeader";
+import { MemoryBadge, WorkbenchHeader, type Step, type ExportAction } from "@/app/ui/WorkbenchHeader";
 import { WorkbenchErrorBoundary } from "@/app/ui/WorkbenchErrorBoundary";
 import { color as theme, space } from "@/app/theme";
 import { newSession, loadedSession, bundledSession, emptySession, structureCarried, EMPTY_SOURCE, type BundledPowderExample, type Session } from "@/app/powderSession";
 import {
-  changed, emptyPage, snapshotOf, specInstrumentOf, withInstrumentConstants, withInstrumentFile, withPattern, withPhase, withPhases, withoutPhase, withStructure, type FitWindow, type PowderPage,
+  changed, emptyPage, snapshotOf, specInstrumentOf, withInstrumentConstants, withInstrumentFile, withPattern, withPhase, withPhases, withoutPhase, withStructure, type FitWindow, type LoadedFile, type PowderPage,
 } from "@/app/powderPage";
 import type { EngineExportsRef, WorkbenchExports } from "@/app/workbenchEngine";
 import { FOR_MOTIF_LABEL } from "@/app/forMotif";
@@ -327,11 +331,13 @@ export function App(): JSX.Element {
 
   /**
    * Record the live state now — before a refinement, before going back, before
-   * saving — so no change is ever lost. A no-op when nothing changed.
+   * saving — so no change is ever lost. A no-op when nothing changed, and what
+   * opening the step corrected is no change (openedStep.ts).
    */
   function recordNow(kind: StepKind, label?: string): ProjectHistory | null {
     const snap = liveSnapshot();
     if (!snap) return historyRef.current;
+    if (historyRef.current && isCurrentStep(historyRef.current, snap)) return historyRef.current;
     return recordOnLatest(historyRef, setHistory, { ...snap, kind, ...(label ? { label } : {}), ...(stepActor.current ? { actor: stepActor.current } : {}) });
   }
 
@@ -413,12 +419,7 @@ export function App(): JSX.Element {
     let snap: Snapshot;
     let reopenNote: string | null;
     try {
-      snap = restoreHistoryStep(history, id);
-      // A step's structures are read as a project's are (snapProjectStructures); the open said which sites moved.
-      snap = { ...snap, structures: snapProjectStructures(snap.structures, snap.workspace).structures };
-      const reopened = reopenedWorkspace(snap.structures, snap.workspace);
-      snap = { ...snap, workspace: reopened.workspace };
-      reopenNote = reopened.note;
+      ({ snapshot: snap, note: reopenNote } = openStep(history, id));
     } catch (e) {
       setNotice(`Could not go back to that step — ${e instanceof Error ? e.message : String(e)}`);
       return;
@@ -434,7 +435,7 @@ export function App(): JSX.Element {
   function stepBack(): void {
     if (!history) return;
     const snap = liveSnapshot();
-    const dirty = snap !== null && recordStep(history, { ...snap, kind: "edit" }) !== history;
+    const dirty = snap !== null && recordStep(history, { ...snap, kind: "edit" }) !== history && !isCurrentStep(history, snap);
     const target = dirty ? history.current : undoTarget(history);
     if (target) goToStep(target);
   }
@@ -594,7 +595,18 @@ export function App(): JSX.Element {
     return withStructure(demo ? { ...page, session: emptySession() } : page, structure, magnetic);
   }
 
-  function onLoadCif(file: File, spaceGroupSetting?: string): void {
+  /**
+   * A structure file as the page's model, on the data and instrument already
+   * loaded. A load starts a fresh History; a replace (the Structure card's
+   * "Replace CIF…", once a structure is loaded) is one more step on it, so
+   * Back returns to the model it replaced. Either way the new model's rows
+   * start from the file's values, and its phases are the file's alone.
+   */
+  function onLoadCif(file: File, spaceGroupSetting?: string, replace = false): void {
+    const recordLoad = (label: string): void => {
+      requestStep("load", replace ? `Replaced the structure with ${label}` : `Loaded ${label}`, !replace);
+    };
+    const replaced = replace ? " The data and instrument are kept; Back in History returns to the previous structure." : "";
     file.text().then((text) => {
       try {
         // A SHELX instruction file (.ins, or the .res SHELXL writes): the model, its λ and its refinement instructions.
@@ -602,16 +614,18 @@ export function App(): JSX.Element {
           const { structure: parsed, instructions, snapped, leftAsRead } = parseShelxIns(text, "loaded");
           clearCifNotice();
           showSnapNote(snapped, file.name, leftAsRead);
+          if (replace) recordNow("edit"); // unrecorded changes become a step first
           setStructureFile({ name: file.name, wavelength: instructions.wavelength, ...(instructions.hklf !== undefined ? { hklf: instructions.hklf } : {}), notes: shelxNotes(instructions) });
           setPage(structurePage({ ...parsed, id: "loaded" }));
           setOwnStructure(true);
           setDemoActive(false);
-          setMessage(`Loaded SHELX ${file.name}: ${parsed.name} (${parsed.sites.length} sites, ${parsed.spaceGroup.hermannMauguin ?? "the file's symmetry"}) · λ ${instructions.wavelength} Å${instructions.twin ? " · TWIN" : ""}. A reflection file without a radiation of its own is read as X-ray at this λ.`);
-          requestStep("load", `Loaded ${parsed.name}`, true);
+          setMessage(`Loaded SHELX ${file.name}: ${parsed.name} (${parsed.sites.length} sites, ${parsed.spaceGroup.hermannMauguin ?? "the file's symmetry"}) · λ ${instructions.wavelength} Å${instructions.twin ? " · TWIN" : ""}. A reflection file without a radiation of its own is read as X-ray at this λ.${replaced}`);
+          recordLoad(parsed.name);
           return;
         }
-        setStructureFile(null);
         const { structure: parsed, magnetic, snapped } = parseMagneticCif(text, "loaded", spaceGroupSetting ? { spaceGroupSetting } : {});
+        if (replace) recordNow("edit");
+        setStructureFile(null);
         clearCifNotice();
         showSnapNote(snapped, file.name);
         if (magnetic) {
@@ -621,19 +635,26 @@ export function App(): JSX.Element {
           setPage(structurePage(magStructure, { ...magnetic, structureId: "loaded" } as MagneticModel));
           setOwnStructure(true);
           setDemoActive(false);
-          setMessage(`Loaded magnetic CIF: ${parsed.name} · ${magnetic.moments.length} moments · ${parsed.spaceGroup.hermannMauguin ?? "BNS"}. Nuclear + magnetic pattern shown.`);
-          requestStep("load", `Loaded ${parsed.name} (magnetic CIF)`, true);
+          setMessage(`Loaded magnetic CIF: ${parsed.name} · ${magnetic.moments.length} moments · ${parsed.spaceGroup.hermannMauguin ?? "BNS"}. Nuclear + magnetic pattern shown.${replaced}`);
+          recordLoad(`${parsed.name} (magnetic CIF)`);
           return;
         }
         setPage(structurePage({ ...parsed, id: "loaded" }));
         setOwnStructure(true);
         setDemoActive(false);
-        setMessage(`Loaded CIF: ${parsed.name} (${parsed.sites.length} sites, ${parsed.spaceGroup.operations.length} symmetry ops). Load button is now "Add CIF…" to add impurity/secondary phases.`);
-        requestStep("load", `Loaded ${parsed.name}`, true);
+        setMessage(replace
+          ? `Replaced the structure with ${parsed.name} (${parsed.sites.length} sites, ${parsed.spaceGroup.operations.length} symmetry ops).${replaced}`
+          : `Loaded CIF: ${parsed.name} (${parsed.sites.length} sites, ${parsed.spaceGroup.operations.length} symmetry ops). Load button is now "Add CIF…" to add impurity/secondary phases.`);
+        recordLoad(parsed.name);
       } catch (e) {
-        reportCifError("CIF parse failed", e, (setting) => onLoadCif(file, setting));
+        reportCifError("CIF parse failed", e, (setting) => onLoadCif(file, setting, replace));
       }
     });
+  }
+
+  /** The Structure card's "Replace CIF…": another file's structure in place of the loaded one. */
+  function onReplaceCif(file: File): void {
+    onLoadCif(file, undefined, true);
   }
 
   /** Reset the workbench to the clean, data-less landing (drops the demo or any
@@ -851,7 +872,7 @@ export function App(): JSX.Element {
       return false;
     }
     const title = file.metadata.title;
-    downloadText(projectFileName(file), serializeProject(file), "application/json");
+    if (!runExport(() => downloadText(projectFileName(file), serializeProject(file), "application/json"), setNotice)) return false;
     savedMark.current = markOf(liveSnapshot(), historyRef.current, agentRecordsRef.current);
     if (!projectMeta) setProjectMeta({ title, createdAt: file.metadata.createdAt });
     setNotice(null);
@@ -962,6 +983,37 @@ export function App(): JSX.Element {
 
   // Unified, auto-detecting data loader: the resolver classifies the file
   // (powder vs single-crystal) and, for powder, its x-unit, then dispatches.
+  /** Why a data file was not loaded: on the page, until it is dismissed or another is. */
+  function sayNotLoaded(what: string, e: unknown): void {
+    const text = `${what}: ${e instanceof Error ? e.message : String(e)}`;
+    setMessage(text);
+    setNotice(text);
+  }
+
+  /**
+   * A data file has been read and is going on the page: why an earlier one was
+   * not goes. Called once nothing can refuse the file any more, as every other
+   * change to the page is, so that a refused file leaves the page as it was.
+   */
+  function dataAccepted(): void {
+    setNotice((n) => (n?.startsWith(DATA_NOT_LOADED) || n?.startsWith(MAGNETIC_DATA_NOT_LOADED) || n?.startsWith(ROWS_LEFT_OUT) || n?.startsWith(READ_NOTE) ? null : n));
+    setRadiationNotice(null);
+    // Any data load is the user's own content — no longer the pristine demo.
+    setDemoActive(false);
+  }
+
+  /** The rows of a data file that gave no point or reflection, said in the notice bar once the file is on the page. */
+  function sayLeftOut(name: string, rows: readonly LeftOutRow[]): void {
+    if (rows.length > 0) setNotice(`${ROWS_LEFT_OUT}${name}”: ${leftOutText(rows)}.`);
+  }
+
+  /** Powder data has been read: the page leaves the single-crystal or PDF mode. */
+  function powderAccepted(): void {
+    dataAccepted();
+    setScNuclearDataset(null);
+    setPdfDataset(null);
+  }
+
   function onLoadData(file: File, pdfRadiation?: PdfScatteringType): void {
     file.text().then((text) => {
       try {
@@ -970,9 +1022,6 @@ export function App(): JSX.Element {
           openProjectText(text, file.name);
           return;
         }
-        setRadiationNotice(null);
-        // Any data load is the user's own content — no longer the pristine demo.
-        setDemoActive(false);
         // FullProf's ILL `.dat` templates share the extension but differ in
         // header — route each to its own reader before the generic detector.
         if (looksLikeInstrm6(text)) {
@@ -988,10 +1037,14 @@ export function App(): JSX.Element {
         if (fmt.dataType === "pdf") {
           // PDFgui .fgr fit exports carry the CALCULATED curve in the G(r)
           // column — rebuild the observed one instead of mis-reading it.
-          const parsed = looksLikeFgr(text, file.name)
-            ? fgrToPattern(parseFgr(text), { id: `${structure.id}-pdf`, filename: file.name })
-            : parsePdfData(text, { id: `${structure.id}-pdf`, filename: file.name, ...(pdfRadiation ? { scatteringType: pdfRadiation } : {}) });
-          if (parsed.points.length < 3) throw new Error("fewer than 3 usable G(r) rows");
+          const fgr = looksLikeFgr(text, file.name) ? parseFgr(text) : null;
+          const read = fgr
+            ? { pattern: fgrToPattern(fgr, { id: `${structure.id}-pdf`, filename: file.name }), leftOut: fgr.leftOut }
+            : readPdfData(text, { id: `${structure.id}-pdf`, filename: file.name, ...(pdfRadiation ? { scatteringType: pdfRadiation } : {}) });
+          const parsed = read.pattern;
+          if (parsed.points.length < 3) throw new Error(`fewer than 3 usable G(r) rows${leftOutNote(read.leftOut)}`);
+          dataAccepted();
+          sayLeftOut(file.name, read.leftOut);
           setScNuclearDataset(null);
           setPdfDataset(parsed);
           if (parsed.radiationAssumed) {
@@ -1026,8 +1079,12 @@ export function App(): JSX.Element {
           }
           const loaded = loadReflectionDataset(text, structure, `${structure.id}-hkl`, file.name, structureFile ? { wavelength: structureFile.wavelength, ...(structureFile.hklf !== undefined ? { hklf: structureFile.hklf } : {}) } : {});
           if (loaded.kept < 1) throw new Error("no usable reflections in the file");
+          dataAccepted();
+          sayLeftOut(file.name, loaded.leftOut ?? []);
           setPdfDataset(null);
           setScNuclearDataset(loaded.dataset);
+          const read = readNote(loaded, file.name);
+          if (read) setNotice(read);
           setDetection(null);
           requestStep("load", `Loaded ${file.name}`, true);
           setMessage(
@@ -1037,12 +1094,12 @@ export function App(): JSX.Element {
           );
           return;
         }
-        setScNuclearDataset(null); // powder data → leave single-crystal mode
-        setPdfDataset(null); // …and PDF mode
-        applyPowder(text, file.name, fmt, tag);
+        const leftOut = applyPowder(text, file.name, fmt, tag);
+        powderAccepted();
+        sayLeftOut(file.name, leftOut);
         setDetection(fmt);
       } catch (e) {
-        setMessage(`Data load failed: ${e instanceof Error ? e.message : String(e)}`);
+        sayNotLoaded(DATA_NOT_LOADED, e);
       }
     });
   }
@@ -1054,16 +1111,20 @@ export function App(): JSX.Element {
     if (!scDataset) { setMessage("Load the nuclear reflections first, then add the magnetic file."); return; }
     file.text().then((text) => {
       try {
-        const loaded = loadReflectionDataset(text, structure, `${structure.id}-mag-hkl`, file.name, { role: "magnetic" });
+        const loaded = loadReflectionDataset(text, structure, `${structure.id}-mag-hkl`, file.name, { role: "magnetic", ...(structureFile?.hklf !== undefined ? { hklf: structureFile.hklf } : {}) });
         if (loaded.kept < 1) throw new Error("no usable reflections in the magnetic file");
+        dataAccepted();
+        sayLeftOut(file.name, loaded.leftOut ?? []);
         setScMagneticDataset(loaded.dataset);
+        const read = readNote(loaded, file.name);
+        if (read) setNotice(read);
         requestStep("load", `Loaded magnetic ${file.name}`);
         setMessage(
           `Loaded magnetic “${file.name}” · ${loaded.kept} reflections [${loaded.format}]` +
           `${describeDrops(loaded)}. Joint nuclear + magnetic co-refinement ready.`,
         );
       } catch (e) {
-        setMessage(`Magnetic data load failed: ${e instanceof Error ? e.message : String(e)}`);
+        sayNotLoaded(MAGNETIC_DATA_NOT_LOADED, e);
       }
     });
   }
@@ -1076,7 +1137,6 @@ export function App(): JSX.Element {
   // from the file header (or the loaded CW instrument, which then supplies the
   // Caglioti widths when its .irf is loaded).
   function applyInstrm6Powder(text: string, filename: string): void {
-    setDetection(null); // this reader knows the format from the header itself
     const cw = instrumentLoaded && instrument.kind === "constantWavelength" ? instrument : null;
     const parsed = parseFullProfInstrm6(text, {
       id: `${structure.id}-powder`, name: filename,
@@ -1084,10 +1144,10 @@ export function App(): JSX.Element {
       ...(cw ? { wavelength: cw.wavelength } : {}),
     });
     if (parsed.points.length < 3) throw new Error("fewer than 3 usable data rows");
-    setScNuclearDataset(null);
-    setPdfDataset(null);
     const wavelength = parsed.wavelength ?? cw?.wavelength ?? 2.5;
     const next = withPattern(page, parsed, { name: filename, text });
+    powderAccepted();
+    setDetection(null); // this reader knows the format from the header itself
     setPage(next);
     const last = parsed.points[parsed.points.length - 1]!;
     setMessage(`Loaded FullProf INSTRM=6 powder “${filename}” · ${parsed.points.length} pts · 2θ ${parsed.points[0]!.x.toFixed(2)}–${last.x.toFixed(2)}° · neutron λ=${wavelength} Å${carriedNote(structureCarried(next.session))}.`);
@@ -1095,14 +1155,13 @@ export function App(): JSX.Element {
   }
 
   function applyIllPowder(text: string, filename: string): void {
-    setDetection(null); // this reader knows the format from the header itself
     const cw = instrumentLoaded && instrument.kind === "constantWavelength" ? instrument : null;
     const wavelength = cw?.wavelength ?? 2.52; // D1B graphite λ
     const parsed = parseIllD1b(text, { id: `${structure.id}-powder`, name: filename, radiation: { kind: "neutron", wavelength }, wavelength });
     if (parsed.points.length < 3) throw new Error("fewer than 3 usable data rows");
-    setScNuclearDataset(null);
-    setPdfDataset(null);
     const next = withPattern(page, parsed, { name: filename, text });
+    powderAccepted();
+    setDetection(null); // this reader knows the format from the header itself
     setPage(next);
     const last = parsed.points[parsed.points.length - 1]!;
     setMessage(
@@ -1128,17 +1187,25 @@ export function App(): JSX.Element {
       instrument: instrumentLoaded ? instrument : undefined,
       override: { xUnit },
     });
-    setDemoActive(false);
-    setScNuclearDataset(null);
-    setPdfDataset(null);
-    applyPowder(raw.text, raw.name, fmt, `[${fmt.source}/${fmt.confidence}]`, raw.bank, null);
+    // The file is read again as it was read: a project saved before GSAS-II's reading of TOF abscissae keeps its own.
+    // A saved project can hold a file that is refused now (parsers/numberTable.ts): the page stays as it is, and says why.
+    let leftOut: readonly LeftOutRow[];
+    try {
+      leftOut = applyPowder(raw.text, raw.name, fmt, `[${fmt.source}/${fmt.confidence}]`, raw.bank, null, tofAbscissaeOf(raw));
+    } catch (e) {
+      sayNotLoaded(DATA_NOT_LOADED, e);
+      return;
+    }
+    powderAccepted();
+    sayLeftOut(raw.name, leftOut);
     setDetection(fmt);
   }
 
   /**
    * Data card bank chooser: read another bank of the loaded GSAS histogram
-   * file, every refinement value and state kept (app/bankKeep.ts), in one
-   * History step ("Data bank N → M, refinement values kept"). An instrument
+   * file, every refinement value and state kept but for the scale and
+   * background, the bank's own (app/bankKeep.ts), in one History step
+   * ("Data bank N → M, bank M's own scale and background"). An instrument
    * file with several banks follows (app/bankFollow.ts): when it has the new
    * data bank's bank, the instrument switches to it in the same step, its
    * rows taking that bank's values, and the cards and the switched rows say
@@ -1150,8 +1217,9 @@ export function App(): JSX.Element {
     if (!raw || raw.bank === bank) return;
     const fmt = detectDataFormat({ text: raw.text, filename: raw.name, instrument: instrumentLoaded ? instrument : undefined });
     if (fmt.dataType !== "powder") return;
+    // Another bank of the file is read as the bank on the page was (parsers/tofBins.ts), so the kept cell fits it.
+    applyPowder(raw.text, raw.name, fmt, `[${fmt.source}/${fmt.confidence}]`, bank, "chooser", tofAbscissaeOf(raw));
     setDemoActive(false);
-    applyPowder(raw.text, raw.name, fmt, `[${fmt.source}/${fmt.confidence}]`, bank, "chooser");
   }
 
   /**
@@ -1181,7 +1249,7 @@ export function App(): JSX.Element {
   function followed(before: PowderPage, next: PowderPage, dataLabel: string, how: "chooser" | "load"): DataLanding {
     const l = landData(before, next, dataLabel, how);
     if (l.follow) setBankFollowMark({ session: l.page.session, note: followNote(l.follow.bank), rows: new Set(switchedRows(before.session.powderParams, l.page.session.powderParams)) });
-    if (l.kept) setBankKeptMark({ session: l.page.session, note: keptNote(l.kept, l.window !== null) });
+    if (l.kept && l.note) setBankKeptMark({ session: l.page.session, note: l.note });
     // The data file's window for the new bank (app/bankKeep.ts), set in the same commit as the new
     // pattern, so the workbench's pattern-change reset gives way to it and the step records it.
     const window = l.window;
@@ -1195,70 +1263,78 @@ export function App(): JSX.Element {
    * "… · instrument bank N") and for the Data card's chooser ("chooser":
    * "Instrument bank N, following data bank N"); a re-read of the same bank
    * in another unit leaves the instrument as it is. Another bank of the file
-   * on the page, by either way, keeps every refinement value and state
-   * (app/bankKeep.ts: "Data bank N → M, refinement values kept").
+   * on the page, by either way, keeps every refinement value and state but
+   * the scale and background, which are the bank's own (app/bankKeep.ts:
+   * "Data bank N → M, bank M's own scale and background"). Gives back the
+   * rows of the file that gave no point, for the caller to say (sayLeftOut).
    */
-  function applyPowder(text: string, filename: string, fmt: DetectedFormat, tag: string, askedBank?: number, follow: "chooser" | "load" | null = "load"): void {
+  function applyPowder(text: string, filename: string, fmt: DetectedFormat, tag: string, askedBank?: number, follow: "chooser" | "load" | null = "load", tofAbscissae: TofAbscissae = TOF_ABSCISSAE): readonly LeftOutRow[] {
     const id = `${structure.id}-powder`;
     const isGsasCsv = /(^|,)\s*"?obs"?\s*,/i.test(text) && /calc/i.test(text);
     const isGsasHist = isGsasHistogram(text);
     // A GSAS histogram with several banks: one bank at a time. The bank asked
     // for (the Data card's chooser), else bank 1 (the file's first bank when it
     // has no bank 1); the bank read is kept with the file.
-    const banks = isGsasHist ? dataBanksOf(text) : null;
+    const banks = isGsasHist ? dataBanksOf(text, tofAbscissae) : null;
     const bank = banks && banks.length > 1 ? (banks.find((b) => b.bankNumber === askedBank) ?? defaultDataBank(banks)).bankNumber : undefined;
     const bankOpt = bank !== undefined ? { bank } : {};
     const dataLabel = bank !== undefined ? `Loaded data ${filename}, bank ${bank}` : `Loaded data ${filename}`;
     // The instrument follows the data's bank, and another bank of the file on the page keeps the refinement values (one step, its label says so).
-    const land = (next: PowderPage): { page: PowderPage; kept: DataBankSwitch | null } => {
-      const out = follow ? followed(page, next, dataLabel, follow) : { page: next, label: dataLabel, kept: null };
+    const land = (next: PowderPage): { page: PowderPage; kept: DataBankSwitch | null; note: string | null } => {
+      const out = follow ? followed(page, next, dataLabel, follow) : { page: next, label: dataLabel, kept: null, note: null };
       requestStep("load", out.label);
       setPage(out.page);
       return out;
     };
-    const file = { name: filename, text, ...bankOpt };
+    // Time-of-flight abscissae: GSAS-II's reading for a file loaded now, the record's own for a file read again (above);
+    // the record keeps it for the next re-read, whatever the unit now. (A GSAS-II CSV export holds GSAS-II's own bin
+    // centres and is taken as it is, whatever the record says.)
+    const file: LoadedFile = { name: filename, text, ...bankOpt, tofAbscissae };
     if (fmt.xUnit === "tof") {
       const overlay = isGsasCsv ? parseGsasCsvPattern(text, id, filename) : null;
+      const table = overlay || isGsasHist ? null : readPowderData(text, { id, name: filename, xUnit: "tof", radiation: { kind: "neutron-tof" }, tofAbscissae });
       const parsed = overlay
         ? overlay.pattern
-        : isGsasHist
-          ? parseGsasHistogramPattern(text, id, filename, { radiation: { kind: "neutron-tof" }, ...bankOpt })
-          : parsePowderData(text, { id, name: filename, xUnit: "tof", radiation: { kind: "neutron-tof" } });
-      if (parsed.points.length < 3) throw new Error("fewer than 3 usable data rows");
+        : table
+          ? table.pattern
+          : parseGsasHistogramPattern(text, id, filename, { radiation: { kind: "neutron-tof" }, ...bankOpt, tofAbscissae });
+      const leftOut = (overlay ?? table)?.leftOut ?? [];
+      if (parsed.points.length < 3) throw new Error(`fewer than 3 usable data rows${leftOutNote(leftOut)}`);
       // A GSAS-II CSV carries its own calc/background (shown as a reference
       // overlay), and without a TOF calibration (difC) peaks cannot be placed:
       // both stay view-only. A plain TOF pattern with a loaded TOF instrument is
       // refined with the back-to-back-exponential profile (withPattern).
-      const { page: next, kept } = land(withPattern(page, parsed, file, overlay ? { calc: overlay.calc, background: overlay.background } : undefined));
+      const { page: next, kept, note } = land(withPattern(page, parsed, file, overlay ? { calc: overlay.calc, background: overlay.background } : undefined));
       if (next.session.powderProfile.shape !== "tof") {
         setMessage(
           overlay
             ? `Loaded powder “${filename}” · ${parsed.points.length} pts · TOF ${tag} with GSAS-II calc overlay (reference). ${fmt.note}`
             : `Loaded powder “${filename}” · ${parsed.points.length} pts · TOF ${tag}. Load a TOF instrument (.instprm with difC) to refine. ${fmt.note}`,
         );
-        return;
+        return leftOut;
       }
       if (kept) {
-        setMessage(`Loaded powder “${filename}”, bank ${kept.to} · ${parsed.points.length} pts · TOF ${tag}. ${keptNote(kept, next.session.rawData?.bankWindows?.[String(kept.to)] !== undefined)} ${fmt.note}`);
-        return;
+        setMessage(`Loaded powder “${filename}”, bank ${kept.to} · ${parsed.points.length} pts · TOF ${tag}. ${note ?? ""} ${fmt.note}`);
+        return leftOut;
       }
       setMessage(`Loaded powder “${filename}” · ${parsed.points.length} pts · TOF ${tag}. ${next.session.powderParams.length} parameters, back-to-back-exponential profile${carriedNote(structureCarried(next.session))} — click “Refine”. ${fmt.note}`);
-      return;
+      return leftOut;
     }
-    const parsed = isGsasHist
-      ? parseGsasHistogramPattern(text, id, filename, { radiation: fmt.radiation, ...bankOpt })
-      : parsePowderData(text, { id, name: filename, xUnit: fmt.xUnit, radiation: fmt.radiation, ...(fmt.radiation.kind !== "neutron-tof" ? { wavelength: fmt.radiation.wavelength } : {}) });
-    if (parsed.points.length < 3) throw new Error("fewer than 3 usable data rows");
+    const table = isGsasHist ? null : readPowderData(text, { id, name: filename, xUnit: fmt.xUnit, radiation: fmt.radiation, ...(fmt.radiation.kind !== "neutron-tof" ? { wavelength: fmt.radiation.wavelength } : {}) });
+    const parsed = table ? table.pattern : parseGsasHistogramPattern(text, id, filename, { radiation: fmt.radiation, ...bankOpt, tofAbscissae });
+    const leftOut = table?.leftOut ?? [];
+    if (parsed.points.length < 3) throw new Error(`fewer than 3 usable data rows${leftOutNote(leftOut)}`);
     // Constant-wavelength data: a still-selected TOF instrument (e.g. the
     // bundled demo's) doesn't apply, so the page goes back to the default
     // instrument (withPattern): loading a different dataset type switches the
     // workbench into the matching mode instead of staying view-only.
-    const { page: next, kept } = land(withPattern(page, parsed, file));
+    const { page: next, kept, note } = land(withPattern(page, parsed, file));
     if (kept) {
-      setMessage(`Loaded powder “${filename}”, bank ${kept.to} · ${parsed.points.length} pts · unit=${fmt.xUnit} ${tag}. ${keptNote(kept, next.session.rawData?.bankWindows?.[String(kept.to)] !== undefined)} ${fmt.note}`);
-      return;
+      setMessage(`Loaded powder “${filename}”, bank ${kept.to} · ${parsed.points.length} pts · unit=${fmt.xUnit} ${tag}. ${note ?? ""} ${fmt.note}`);
+      return leftOut;
     }
     setMessage(`Loaded powder “${filename}” · ${parsed.points.length} pts · unit=${fmt.xUnit} ${tag}. ${next.session.powderParams.length} symmetry-allowed parameters${carriedNote(structureCarried(next.session))}. Scale auto-estimated — click “Refine”. ${fmt.note}`);
+    return leftOut;
   }
 
   /**
@@ -1275,6 +1351,7 @@ export function App(): JSX.Element {
       const { page: next, bank: chosen, banks, multi } = withInstrumentFile(page, name, text, opts);
       const parsed = chosen.parameters;
       setPage(next);
+      setNotice((n) => (n?.startsWith(INSTRUMENT_NOT_LOADED) ? null : n));
       const which = multi ? ` bank ${chosen.bank} of ${banks}` : "";
       const fromDefault = defaultInstrumentById(bundledDefault);
       const what = fromDefault ? `default ${fromDefault.instrument} (${fromDefault.cycle}) ` : "";
@@ -1286,7 +1363,10 @@ export function App(): JSX.Element {
       if (chosen.extras.reading) setMessage(`Instrument calibration line: ${chosen.extras.reading}.`);
       requestStep("load", fromDefault ? defaultStepLabel(fromDefault, multi ? chosen.bank : null) : multi ? `Loaded instrument ${name}, bank ${chosen.bank}` : `Loaded instrument ${name}`);
     } catch (e) {
-      setMessage(`Instrument parse failed: ${e instanceof Error ? e.message : String(e)}`);
+      // In the notice bar, as a structure file's: a refused file changes nothing on the page, so the reason has to be said.
+      const text = `${INSTRUMENT_NOT_LOADED} ${name}: ${e instanceof Error ? e.message : String(e)}`;
+      setMessage(text);
+      setNotice(text);
     }
   }
 
@@ -1312,7 +1392,7 @@ export function App(): JSX.Element {
     d.load().then(
       (text) => {
         // A data bank the file leaves out gets no other bank's parameters (the card offers nothing for it; this is the same rule).
-        const uncovered = defaultUncovered(d, text, dataBankRef(currentDataBank(dataBanksOf(session.rawData?.text), session.rawData)));
+        const uncovered = defaultUncovered(d, text, dataBankRef(currentDataBank(dataBanksOf(session.rawData?.text, tofAbscissaeOf(session.rawData)), session.rawData)));
         if (uncovered) setMessage(uncovered.line);
         else applyInstrument(d.fileName, text, undefined, d.id);
       },
@@ -1340,7 +1420,7 @@ export function App(): JSX.Element {
     onClick: () => ref.current?.forMotif?.write(),
   });
   const reportHint = "Self-contained HTML report: data and model, the fit figure and agreement factors, the refined atomic and magnetic structures with esds, every parameter, and the refinement's diagnostics";
-  const headerExports: ExportAction[] = pdfDataset
+  const engineExports: ExportAction[] = pdfDataset
     ? [
         { label: "Report", hint: reportHint, onClick: () => pdfExports.current?.report?.() },
         { label: "CIF", onClick: () => pdfExports.current?.cif?.() },
@@ -1366,10 +1446,13 @@ export function App(): JSX.Element {
           ? [{ label: "mCIF", hint: "Magnetic structure in its magnetic space group — the magnetic cell for k ≠ 0, with centering / anti-translations — plus the moment loop", onClick: () => powderExports.current?.mcif?.() }]
           : []),
         { label: "CSV", onClick: () => powderExports.current?.csv?.() },
+        { label: "Plot data (.json)", hint: "The fit for a plotting program, in one file: the curves, the fit range, the agreement factors, and each phase's reflections with their indices", onClick: () => powderExports.current?.plotData?.() },
         forMotifAction(powderExports),
         { label: "GSAS-II bundle (.zip)", onClick: () => powderExports.current?.gsas2Bundle?.() },
         { label: "FullProf bundle (.zip)", onClick: () => powderExports.current?.fullprofBundle?.() },
       ];
+  // An exporter that refuses the model throws; the notice bar says why, whichever item was clicked (exportGuard.ts).
+  const headerExports: ExportAction[] = engineExports.map((a) => ({ ...a, onClick: guardExport(a.onClick, setNotice) }));
 
   // The workbench opens clean: until the user loads the demo or their own CIF
   // (which replaces the empty session), the shell shows the landing view and
@@ -1378,7 +1461,7 @@ export function App(): JSX.Element {
 
   // GPU acceleration preference, owned by the shell because the header chip is
   // its control and the powder engine is its consumer. On by default where a
-  // WebGPU adapter exists (the kernel is validated far below esd and falls back
+  // WebGPU adapter exists (constant-wavelength single-phase fits only; it falls back
   // to the CPU pool wherever it does not apply); the chip turns it off for
   // anyone who wants the exact f64 CPU path as the reference, and the choice is
   // remembered per browser.
@@ -1477,9 +1560,11 @@ export function App(): JSX.Element {
         step={step}
         onStep={setStep}
         setMessage={setMessage}
+        onNotice={setNotice}
         exportsRef={powderExports}
         onLoadData={onLoadData}
         onLoadCif={onLoadCif}
+        onReplaceCif={onReplaceCif}
         onAddPhase={onAddPhase}
         onAddStructure={addPhaseStructure}
         onRemovePhase={onRemovePhase}
@@ -1509,7 +1594,7 @@ export function App(): JSX.Element {
         // id so a new file remounts with a fresh parameter set.
         <WorkbenchErrorBoundary resetKeys={[pdfDataset, structure, session.extraPhases, restore.token]} onClear={clearWorkbench}>
         <main className="wb-main" style={{ flex: 1 }}>
-          <PdfWorkbench onMagneticPresent={setPdfMagnetic} key={`${pdfDataset.id}#${restore.token}`} structure={structure} pattern={pdfDataset} extraPhases={session.extraPhases} ownStructure={ownStructure} client={client.current} step={step} onStep={setStep} exportsRef={pdfExports} onLoadData={onLoadData} onLoadCif={onLoadCif} onAddPhase={onAddPhase} onRemovePhase={onRemovePhase} {...(demo === "pdf" ? { presetValues: gata4se8PdfExample().refinedParams, presetFitRange: gata4se8PdfExample().fitRange } : {})} {...(restore.pdf ? { restore: restore.pdf } : {})} stepHistory={stepHistory} agentLink={agentLink} />
+          <PdfWorkbench onMagneticPresent={setPdfMagnetic} onNotice={setNotice} key={`${pdfDataset.id}#${restore.token}`} structure={structure} pattern={pdfDataset} extraPhases={session.extraPhases} ownStructure={ownStructure} client={client.current} step={step} onStep={setStep} exportsRef={pdfExports} onLoadData={onLoadData} onLoadCif={onLoadCif} onReplaceCif={onReplaceCif} onAddPhase={onAddPhase} onRemovePhase={onRemovePhase} {...(demo === "pdf" ? { presetValues: gata4se8PdfExample().refinedParams, presetFitRange: gata4se8PdfExample().fitRange } : {})} {...(restore.pdf ? { restore: restore.pdf } : {})} stepHistory={stepHistory} agentLink={agentLink} />
         </main>
         </WorkbenchErrorBoundary>
       )}
@@ -1518,20 +1603,27 @@ export function App(): JSX.Element {
         // the dataset id so a new file remounts with a fresh parameter set.
         <WorkbenchErrorBoundary resetKeys={[scDataset, scMagneticDataset, structure, restore.token]} onClear={clearWorkbench}>
         <main className="wb-main" style={{ flex: 1 }}>
-          <SingleCrystalWorkbench onMagneticPresent={setScMagnetic} key={`${scDataset.id}#${restore.token}`} structure={structure} dataset={scDataset} magneticDataset={scMagneticDataset} client={client.current} step={step} onStep={setStep} {...(instrumentLoaded && instrument.kind === "constantWavelength" && instrument.radiationKind ? { instrumentProbe: instrument.radiationKind } : {})} exportsRef={scExports} onLoadData={onLoadData} onLoadMagneticData={onLoadMagneticData} onLoadCif={onLoadCif} {...(restore.singleCrystal ? { restore: restore.singleCrystal } : {})} {...(structureFile ? { structureFileNotes: structureFile.notes, structureFileName: structureFile.name } : {})} stepHistory={stepHistory} agentLink={agentLink} />
+          <SingleCrystalWorkbench onMagneticPresent={setScMagnetic} onNotice={setNotice} key={`${scDataset.id}#${restore.token}`} structure={structure} dataset={scDataset} magneticDataset={scMagneticDataset} client={client.current} step={step} onStep={setStep} {...(instrumentLoaded && instrument.kind === "constantWavelength" && instrument.radiationKind ? { instrumentProbe: instrument.radiationKind } : {})} exportsRef={scExports} onLoadData={onLoadData} onLoadMagneticData={onLoadMagneticData} onLoadCif={onLoadCif} {...(restore.singleCrystal ? { restore: restore.singleCrystal } : {})} {...(structureFile ? { structureFileNotes: structureFile.notes, structureFileName: structureFile.name } : {})} stepHistory={stepHistory} agentLink={agentLink} />
         </main>
         </WorkbenchErrorBoundary>
       )}
+      {/* The memory pill in the left corner, the credits centred on the page:
+          the corner cells are equal, so the credits stay where they were. */}
       <footer className="wb-footer" style={copyrightBar}>
-        <span>© 2026 Tsung-Han Yang</span>
-        <span aria-hidden style={{ color: theme.faintest }}>·</span>
-        <a href="https://github.com/drthyang/materia-platform#readme" target="_blank" rel="noopener noreferrer" style={footerLink}>
-          About &amp; documentation
-        </a>
-        <span aria-hidden style={{ color: theme.faintest }}>·</span>
-        <a href="https://github.com/drthyang/materia-platform/blob/main/docs/LIMITATIONS.md" target="_blank" rel="noopener noreferrer" style={footerLink}>
-          Limitations
-        </a>
+        <span className="wb-footer-memory" style={{ display: "flex", minWidth: 0 }}>
+          <MemoryBadge />
+        </span>
+        <span className="wb-footer-credits" style={footerCredits}>
+          <span>© 2026 Tsung-Han Yang</span>
+          <span aria-hidden style={{ color: theme.faintest }}>·</span>
+          <a href="https://github.com/drthyang/materia-platform#readme" target="_blank" rel="noopener noreferrer" style={footerLink}>
+            About &amp; documentation
+          </a>
+          <span aria-hidden style={{ color: theme.faintest }}>·</span>
+          <a href="https://github.com/drthyang/materia-platform/blob/main/docs/LIMITATIONS.md" target="_blank" rel="noopener noreferrer" style={footerLink}>
+            Limitations
+          </a>
+        </span>
       </footer>
     </div>
     {closeAsk && (
@@ -1564,8 +1656,19 @@ const noticeAction: React.CSSProperties = { border: `1px solid ${theme.warnBorde
 const noticeClose: React.CSSProperties = { border: "none", background: "transparent", color: theme.warnInk, cursor: "pointer", fontSize: 13, padding: "0 4px" };
 const offerBar: React.CSSProperties = { display: "flex", alignItems: "center", gap: 10, padding: `8px ${space.edge}`, fontSize: 12.5, background: theme.noteBg, borderBottom: `1px solid ${theme.noteBorder}`, color: theme.noteInk, lineHeight: 1.45 };
 const offerButton: React.CSSProperties = { border: `1px solid ${theme.noteBorder}`, background: theme.surface, color: theme.ink, borderRadius: 7, padding: "3px 12px", fontSize: 12.5, cursor: "pointer" };
-const copyrightBar: React.CSSProperties = { display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "2px 8px", padding: `10px ${space.edge}`, fontSize: 11, color: theme.faint, borderTop: `1px solid ${theme.border}`, background: theme.raised };
+// Three columns: the memory pill's corner, the credits, an equal empty corner.
+// 7px above and below: with the 20px pill the bar keeps the text line's 35px.
+const copyrightBar: React.CSSProperties = { display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto minmax(0, 1fr)", alignItems: "center", columnGap: 8, padding: `7px ${space.edge}`, fontSize: 11, color: theme.faint, borderTop: `1px solid ${theme.border}`, background: theme.raised };
+const footerCredits: React.CSSProperties = { display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "2px 8px" };
 const footerLink: React.CSSProperties = { color: theme.secondary, textDecoration: "none" };
+
+/** How the notice of a data file that was refused starts; the next data load clears it. */
+const DATA_NOT_LOADED = "Data load failed";
+const MAGNETIC_DATA_NOT_LOADED = "Magnetic data load failed";
+/** How the notice of the rows a data file lost starts; the next data load clears it. */
+const ROWS_LEFT_OUT = "Not every row was read of “";
+/** How the notice of an instrument file that was refused starts; the next one that loads clears it. */
+const INSTRUMENT_NOT_LOADED = "Instrument file not loaded —";
 
 /** The load message's note on a structure carried from the previous fit. */
 function carriedNote(carried: number): string {

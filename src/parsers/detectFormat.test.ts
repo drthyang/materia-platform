@@ -83,8 +83,15 @@ describe("detectDataFormat — x-unit priority chain", () => {
     const d = detectDataFormat({ text, filename: "PG3_00000-3.dat" });
     expect(d).toMatchObject({ dataType: "powder", xUnit: "tof", source: "header", confidence: "high" });
     expect(d.radiation).toEqual({ kind: "neutron-tof" });
+    // The TOF values read as bin edges, as GSAS-II reads them (parsers/tofBins.ts): the points at the bins' centres,
+    // the last row dropped, Y and σ as written.
     const p = parsePowderData(text, { id: "p", name: "p", xUnit: d.xUnit, radiation: d.radiation });
     expect(p.points.map((q) => [q.x, q.yObs, q.sigma])).toEqual([
+      [20008, 100, 1],
+      [20024.0064, 102.5, 1.01],
+    ]);
+    const asWritten = parsePowderData(text, { id: "p", name: "p", xUnit: d.xUnit, radiation: d.radiation, tofAbscissae: "asWritten" });
+    expect(asWritten.points.map((q) => [q.x, q.yObs, q.sigma])).toEqual([
       [20000, 100, 1],
       [20016, 102.5, 1.01],
       [20032.0128, 180.25, 1.34],

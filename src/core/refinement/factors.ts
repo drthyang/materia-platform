@@ -8,7 +8,7 @@
  *
  * N is the number of observations that actually contribute — points with a
  * positive weight — not the raw array length: excluded/masked points (a fit
- * range, or a sentinel plateau) carry weight 0 and must not inflate N − P, or
+ * range, or a point pointSelection.ts leaves out) carry weight 0 and must not inflate N − P, or
  * R_exp, GoF and the ESDs derived from the reduced χ² come out optimistic.
  * Reference: Toby, B. H. (2006), "R factors in Rietveld analysis," *Powder
  * Diffr.* 21, 67; Young, *The Rietveld Method* (1993), Ch. 1.
@@ -24,21 +24,6 @@ export function weightsFromSigma(sigma: readonly (number | undefined)[]): Float6
     w[i] = s === undefined || s <= 0 ? 1 : 1 / (s * s);
   }
   return w;
-}
-
-/**
- * Detect a repeated non-positive "sentinel" plateau marking excluded/masked
- * points (e.g. GSAS exports a constant −3 outside the fit range) and return a
- * boolean mask (true = excluded). Only triggers when one non-positive value
- * repeats many times, so scattered near-zero noise in valid data is untouched.
- */
-export function excludedPointMask(yObs: readonly number[]): boolean[] {
-  const counts = new Map<number, number>();
-  for (const y of yObs) if (y <= 0) counts.set(y, (counts.get(y) ?? 0) + 1);
-  let sentinel: number | null = null;
-  let best = 4; // require ≥5 repeats to be considered a sentinel plateau
-  for (const [v, c] of counts) if (c > best) { best = c; sentinel = v; }
-  return yObs.map((y) => sentinel !== null && y === sentinel);
 }
 
 /** Apply an exclusion mask to a weight vector in place (masked → weight 0). */
@@ -64,6 +49,20 @@ export function fitRangeMask(
   return xValues.map((x) => x < min || x > max);
 }
 
+/**
+ * The agreement factors of the module header:
+ *   R = Σ|y_o − y_c| / Σ|y_o|        R_wp = √[Σ w (y_o − y_c)² / Σ w y_o²]
+ *   R_exp = √[(N − P) / Σ w y_o²]    GoF = R_wp / R_exp,   χ²_red = GoF²
+ * Symbols → code: y_o `yObs`, y_c `yCalc`; w `weights` (1/σ²; a point with
+ * w ≤ 0 is left out of every sum); N `nUsed`; P `nParams`; N − P `dof`
+ * (at least 1); the four sums `sumAbsDiff`, `sumAbsObs`, `sumWDiff2`,
+ * `sumWObs2`. All four results are fractions (× 100 for %), GoF a ratio.
+ * Reference: Toby, Powder Diffr. 21 (2006) 67.
+ * Also in: app/powderPage.ts `weightedR` and `curvesGoodnessOfFit` (the page
+ * forms R_wp and GoF again over its own window); core/diagnostics/
+ * powderValidation.ts `powderAgreement` (these again, and the one place their
+ * background-subtracted forms are written; docs/EQUATIONS.md).
+ */
 export function computeAgreementFactors(
   yObs: Float64Array,
   yCalc: Float64Array,
@@ -101,7 +100,8 @@ export function computeAgreementFactors(
   return { rFactor, rWeighted, rExpected, goodnessOfFit };
 }
 
-/** Weighted sum of squared residuals, χ² = Σ w (obs − calc)². */
+/** Weighted sum of squared residuals, χ² = Σ w (obs − calc)² (dimensionless
+ *  with w = 1/σ²; not divided by N − P). */
 export function chiSquared(
   yObs: Float64Array,
   yCalc: Float64Array,

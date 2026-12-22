@@ -12,15 +12,16 @@
  * the compute client and return what they found. Nothing here touches React.
  */
 
-import type { PdfWorkspace } from "@/core/project/types";
+import type { PdfJointXi, PdfLocalStructure, PdfWorkspace } from "@/core/project/types";
 import { overlaySavedParameters, pdfWorkspaceFrom } from "@/app/projectIo";
 import type { AtomSite, StructureModel, SymmetryOperation } from "@/core/crystal/types";
 import { withAdpModel as structureWithAdpModel } from "@/core/crystal/adp";
 import type { PdfPattern } from "@/core/diffraction/types";
 import { isMagneticModelParameterKind, type ParameterBinding, type RefinementOptions, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
+import { yCalcOfResult } from "@/core/refinement/engine";
 import { CANCELLED, type ComputeClient } from "@/workers/computeClient";
-import { withTieValues } from "@/core/refinement/constraints";
-import { siteSumConstraints, siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
+import { resolveTies, withCurrentTies, withTieValues, fittedEsds, withoutMovedEsds, patchedRow } from "@/core/refinement/constraints";
+import { siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
 import {
   buildMultiPhasePdfSpec, buildPdfSpec, correlatedMotionConflict, multiPhasePdfCurves, optimalPdfScale, pdfCurves, pdfPhaseBindingsFor, zeroAdpWarning,
 } from "@/core/workflow/pdf";
@@ -44,10 +45,14 @@ import type { ModeCif } from "@/parsers/modeCif";
 import { latticeCentring } from "@/core/crystal/standardSetting";
 import type { SubgroupNode } from "@/core/crystal/subgroupTree";
 import { applyParameters } from "@/core/workflow/apply";
-import { boxcarPlanIssue, boxcarRangeIssue, boxcarStepIndex, boxcarTable, boxcarWindows, type BoxcarDirection, type BoxcarPlan, type BoxcarRun, type BoxcarSeries, type BoxcarStart } from "@/core/workflow/pdfBoxcar";
+import { boxcarPlanIssue, boxcarRangeIssue, boxcarStepIndex, boxcarTable, boxcarWindows, isLocalStructureChoice, xiLocalChoiceOf, xiLocalPatch, type BoxcarDirection, type BoxcarPlan, type BoxcarRun, type BoxcarSeries, type BoxcarStart, type XiLocalChoice, type XiMethod } from "@/core/workflow/pdfBoxcar";
 import type { SequentialResult, SequentialStep } from "@/core/refinement/sequential";
 import type { SampleOptions, SampleResult } from "@/core/refinement/bayes/sampler";
-import type { ReportInput, ReportModes } from "@/core/export/report";
+import type { ReportCorrelationLength, ReportInput, ReportModes, ReportTwoPhaseXi } from "@/core/export/report";
+import { correlationLengthOfFit, freeInstrumentCautions, qbroadRowOf, qdampRowOf, withDataSigma, xiMethodOf, xiStepOf, type XiView } from "@/core/workflow/pdfCorrelationLength";
+import { SHARED_KINDS, localModelParameters, twoPhaseCorrelationLength, type TwoPhaseEstimate } from "@/core/workflow/pdfTwoPhaseXi";
+import { localStructureParameters, type TwoPhaseLocalModel } from "@/core/workflow/pdfTwoPhaseJoint";
+import { jointUncertainty, jointWarningLines, twoPhaseForms } from "@/core/workflow/pdfTwoPhaseJointReading";
 import { groupOfOperations, pdfReportInput, withEsds, type MagneticExploration } from "@/app/reportInputs";
 import { pdfguiBundle } from "@/core/export/pdfBundle";
 import { APP_VERSION } from "@/app/constants";
@@ -127,12 +132,16 @@ export interface PdfPageModel {
   readonly sample: PosteriorRun | null;
   /** Each shared site's total occupancy set below 1 (vacancies), by the site's key (its first member's label); absent: 1. */
   readonly siteTotals: Readonly<Record<string, number>>;
+  /** The two-phase ξ's separate local structure (e.g. a subgroup CIF), when one was loaded. */
+  readonly localStructure: PdfLocalStructure | null;
+  /** The last joint two-phase ξ fit ("Refine jointly"). It never writes to `params`. */
+  readonly jointXi: PdfJointXi | null;
 }
 
 /** The compute client's fits the page runs. */
 export type PdfCompute = Pick<
   ComputeClient,
-  "refinePdfParallel" | "refineMpdfParallel" | "refinePdfMultiStart" | "refineMpdfMultiStart" | "refinePdfBoxcar" | "samplePdfPosterior" | "sampleMpdfPosterior"
+  "refinePdfParallel" | "refineMpdfParallel" | "refinePdfMultiStart" | "refineMpdfMultiStart" | "refinePdfBoxcar" | "samplePdfPosterior" | "sampleMpdfPosterior" | "refinePdfTwoPhase"
 >;
 
 /** A refinement's streamed calculated curve, cycle by cycle. */
@@ -181,12 +190,22 @@ export function pdfPage(
     result: r?.refinement.lastResult ?? null,
     fitRange: defaultRange,
     defaultRange,
-    boxcarPlan: r?.boxcar?.plan ?? DEFAULT_BOXCAR_PLAN,
+    boxcarPlan: planFromFile(r?.boxcar?.plan) ?? DEFAULT_BOXCAR_PLAN,
     boxcarRun: r?.boxcar?.lastRun ?? null,
     sample: null,
     siteTotals: r?.siteTotals ?? {},
+    localStructure: r?.localStructure ?? null,
+    jointXi: r?.boxcar?.joint ?? null,
   };
   return { ...seed, params: freshRows(seed, r) };
+}
+
+/** A saved boxcar plan with its optional fields that a file may hold as null (accepted by the validator) dropped, so they read as absent. */
+function planFromFile(plan: BoxcarPlan | undefined): BoxcarPlan | undefined {
+  if (!plan) return plan;
+  const out: Record<string, unknown> = { ...plan };
+  for (const k of Object.keys(out)) if (out[k] === null) delete out[k];
+  return out as unknown as BoxcarPlan;
 }
 
 /** The page as a project saves it. */
@@ -204,6 +223,8 @@ export function workspaceOf(m: PdfPageModel): PdfWorkspace {
     boxcarRun: m.boxcarRun,
     adpModel: m.adp?.model ?? null,
     siteTotals: m.siteTotals,
+    jointXi: m.jointXi,
+    localStructure: m.localStructure,
   });
 }
 
@@ -242,6 +263,8 @@ function freshRows(m: PdfPageModel, restore?: PdfWorkspace): RefinementParameter
     const untiedInFile = new Set(saved.filter((p) => !p.expression).map((p) => p.id));
     const newlyTied = new Set(params.filter((p) => p.expression && untiedInFile.has(p.id)).map((p) => p.id));
     if (newlyTied.size > 0) params = withTieValues(params, newlyTied, true);
+    // And a row an earlier version left behind its tie is brought to what the tie gives, as on the powder page.
+    params = withCurrentTies(params);
   }
   return params;
 }
@@ -327,6 +350,25 @@ export function pageView(m: PdfPageModel): PdfPageView {
 
 const same = (a: readonly unknown[], b: readonly unknown[]): boolean => a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
 
+/** The page's spec on a fit structure: the rows and bindings of its phases, spin model, site totals and mode set. */
+function specFor(m: PdfPageModel, fit: StructureModel, set: DistortionModeSet | null, spin: SpinModel | null, multi: boolean): ReturnType<typeof buildPdfSpec> {
+  const { extraPhases, pattern, siteTotals: totals } = m;
+  const ties = Object.keys(totals).length > 0 ? { totals } : {};
+  const base = multi
+    ? buildMultiPhasePdfSpec([fit, ...extraPhases], pattern, ties)
+    : spin
+      // The magnetic build's rows join the nuclear ones.
+      ? buildMpdfSpec(fit, pattern, { magnetic: spin.magnetic, params: [...spin.params], bindings: [...spin.bindings] }, ties)
+      : buildPdfSpec(fit, pattern, ties);
+  // Mode amplitudes in place of the per-coordinate position rows.
+  return set ? { ...base, ...withDistortionModes({ params: base.params, bindings: base.bindings }, set) } : base;
+}
+
+/** The fit structure of a page: the loaded one (parentized under a mode set), in the ADP model switched to, over the seeds given. */
+function fitStructureFor(base: StructureModel, adp: PdfPageModel["adp"], seeds: Readonly<Record<string, AtomSite["adp"]>>): StructureModel {
+  return adp ? structureWithAdpModel({ ...base, sites: base.sites.map((site) => ({ ...site, adp: seeds[site.label] ?? site.adp })) }, adp.model) : base;
+}
+
 class View implements PdfPageView {
   private readonly slots = new Map<string, { readonly deps: readonly unknown[]; readonly value: unknown }>();
 
@@ -376,7 +418,7 @@ class View implements PdfPageView {
     const set = this.modeSet;
     // The mode parameters are anchored on the parentized structure.
     const base = set ? set.parentized : loaded;
-    return this.memo("fitStructure", [base, adp], () => (adp ? structureWithAdpModel({ ...base, sites: base.sites.map((site) => ({ ...site, adp: adp.seeds[site.label] ?? site.adp })) }, adp.model) : base));
+    return this.memo("fitStructure", [base, adp], () => fitStructureFor(base, adp, adp?.seeds ?? {}));
   }
 
   get adpModel(): "isotropic" | "anisotropic" | "mixed" {
@@ -397,17 +439,7 @@ class View implements PdfPageView {
     const spin = this.spinFit;
     const multi = this.multiPhase;
     const totals = this.m.siteTotals;
-    return this.memo("spec", [fit, set, extraPhases, pattern, spin, totals], () => {
-      const ties = Object.keys(totals).length > 0 ? { totals } : {};
-      const base = multi
-        ? buildMultiPhasePdfSpec([fit, ...extraPhases], pattern, ties)
-        : spin
-          // The magnetic build's rows join the nuclear ones.
-          ? buildMpdfSpec(fit, pattern, { magnetic: spin.magnetic, params: [...spin.params], bindings: [...spin.bindings] }, ties)
-          : buildPdfSpec(fit, pattern, ties);
-      // Mode amplitudes in place of the per-coordinate position rows.
-      return set ? { ...base, ...withDistortionModes({ params: base.params, bindings: base.bindings }, set) } : base;
-    });
+    return this.memo("spec", [fit, set, extraPhases, pattern, spin, totals], () => specFor(this.m, fit, set, spin, multi));
   }
 
   get bindings(): readonly ParameterBinding[] {
@@ -435,7 +467,7 @@ class View implements PdfPageView {
     if (!spin) return null;
     const { params } = this.m;
     const bindings = this.bindings;
-    return this.memo("refinedMagnetic", [spin, params, bindings], () => applyMagneticMoments(spin.magnetic, bindings, valuesOf(params)));
+    return this.memo("refinedMagnetic", [spin, params, bindings], () => applyMagneticMoments(spin.magnetic, bindings, valuesOf(params), this.refinedPhases[0]!.cell));
   }
 
   get mpdfCurves(): ReturnType<typeof mpdfComponents> | null {
@@ -458,7 +490,13 @@ class View implements PdfPageView {
       return this.memo("curves", [null, phases, pattern, params, bindings, fitRange], () => multiPhasePdfCurves(phases, pattern, params, bindings, fitRange));
     }
     const fit = this.fitStructure;
-    return this.memo("curves", [null, fit, pattern, params, bindings, fitRange], () => pdfCurves(fit, pattern, params, bindings, fitRange));
+    // The page still stands where its fit ended: the curve is the fit's own, not computed again.
+    const fitted = fittedCurve(this.m);
+    return this.memo("curves", [null, fit, pattern, params, bindings, fitRange, fitted], () => {
+      if (!fitted) return pdfCurves(fit, pattern, params, bindings, fitRange);
+      const yObs = pattern.points.map((p) => p.gObs);
+      return { x: pattern.points.map((p) => p.r), yObs, yCalc: Array.from(fitted), diff: yObs.map((o, i) => o - fitted[i]!) };
+    });
   }
 
   get rw(): number {
@@ -581,7 +619,7 @@ function withSpecChange(m: PdfPageModel, change: Partial<Pick<PdfPageModel, "pos
     return old ? { ...p, value: old.value, fixed: old.fixed } : p;
   });
   // A shared site's last occupancy follows the kept others (and a new total).
-  return { ...draft, params: withSiteSumValues(params) };
+  return { ...draft, params: withCurrentTies(params) };
 }
 
 /** The supercell child the page fits (ModesInForce.ownCell, its modes refining); null while the fit is in the loaded structure's cell. */
@@ -599,13 +637,8 @@ export function withFixed(m: PdfPageModel, changes: readonly { readonly id: stri
 
 /** One row edited in the parameter panel; the rows tied to it follow. */
 export function withParameter(m: PdfPageModel, id: string, patch: Partial<RefinementParameter>): PdfPageModel {
-  return { ...m, params: withSiteSumValues(m.params.map((p) => (p.id === id ? { ...p, ...patch } : p))) };
-}
-
-/** The rows with each shared site's last occupancy at what its tie gives from the others now. */
-function withSiteSumValues(params: RefinementParameter[]): RefinementParameter[] {
-  const followers = siteSumConstraints(params).map((c) => c.follower);
-  return followers.length > 0 ? withTieValues(params, new Set(followers)) : params;
+  // A value edited, and those that follow it, lose an esd they carried; the fit's, on the page, goes with it (editedSinceFit).
+  return { ...m, params: withCurrentTies(m.params.map((p) => (p.id === id ? patchedRow(p, patch) : p))) };
 }
 
 /**
@@ -619,10 +652,11 @@ export function withSiteTotal(m: PdfPageModel, key: string, total: number): PdfP
   return withSpecChange(m, { siteTotals: total === 1 ? rest : { ...rest, [key]: total } });
 }
 
-/** Values back to their starting values (these ids, or every one), every row and free choice kept; the last fit cleared. */
+/** Values back to their starting values (these ids, or every one), every row and free choice kept; the last fit cleared when every row is reset (a reset of some rows is an edit of those). */
 export function withReset(m: PdfPageModel, ids?: readonly string[]): PdfPageModel {
   const only = ids ? new Set(ids) : null;
-  return { ...m, params: m.params.map((p) => (only && !only.has(p.id) ? p : { ...p, value: p.initialValue })), result: null };
+  // A reset of some rows is an edit of those rows: the fit stays, and they and their followers have no esd of it (editedSinceFit).
+  return { ...m, params: withoutMovedEsds(m.params, withCurrentTies(m.params.map((p) => (only && !only.has(p.id) ? p : { ...p, value: p.initialValue })))), ...(only ? {} : { result: null }) };
 }
 
 /** The fit window; null restores the page's default. */
@@ -1014,7 +1048,7 @@ function reportModesOf(m: PdfPageModel, v: ReturnType<typeof pageView>): ReportM
     cells,
     rows: set.modes.map((mode) => {
       const a = m.params.find((p) => p.id === mode.id)?.value ?? 0;
-      const esd = m.result?.esd[mode.id];
+      const esd = fittedEsds(m.params, m.result)[mode.id];
       const { as, ap } = isodistortAmplitudes(a, cells);
       return { label: mode.label, a, ...(esd !== undefined ? { esd } : {}), as, ap };
     }),
@@ -1037,11 +1071,14 @@ export function withSpinModel(m: PdfPageModel, spin: SpinModel | null): { readon
  * Another structure loaded on the same data: the rows built afresh, and the
  * mode set, the ADP switch, the spin model, the last fit, the posterior and
  * the scan go with the old structure. A reopened project's window gives way
- * to the page's own default.
+ * to the page's own default. A demo's converged values go too: they are the
+ * demo structure's, and by id they would land on the new model's rows (its
+ * cubic cell_a on a hexagonal cell). The demo's window is the data's and stays.
  */
 export function withLoadedStructure(m: PdfPageModel, loaded: StructureModel): PdfPageModel {
   if (loaded === m.loaded) return m;
-  return rebuilt({ ...m, loaded, modes: null, adp: null, spinModel: null });
+  const { values: _demoValues, ...preset } = m.preset;
+  return rebuilt({ ...m, loaded, preset, modes: null, adp: null, spinModel: null });
 }
 
 /** Phases added or removed (a multi-phase G(r) sum): the rows built afresh, the scale split across the phases. */
@@ -1060,15 +1097,16 @@ export function withPattern(m: PdfPageModel, pattern: PdfPattern): PdfPageModel 
 function rebuilt(m: PdfPageModel, newDefault = true): PdfPageModel {
   const defaultRange = newDefault ? defaultRangeOf(m.pattern, m.preset.fitRange) : m.defaultRange;
   const moved = defaultRange.min !== m.defaultRange.min || defaultRange.max !== m.defaultRange.max;
-  const next: PdfPageModel = { ...m, defaultRange, fitRange: moved ? defaultRange : m.fitRange, params: [], result: null, sample: null, boxcarRun: null, boxcarPlan: boxcarSettingsOnly(m.boxcarPlan) };
+  const next: PdfPageModel = { ...m, defaultRange, fitRange: moved ? defaultRange : m.fitRange, params: [], result: null, sample: null, boxcarRun: null, boxcarPlan: boxcarSettingsOnly(m.boxcarPlan), localStructure: null, jointXi: null };
   return { ...next, params: freshRows(next) };
 }
 
-/** The boxcar plan without the tab's range and starting point: both belong to
- *  the data and rows they were set on, so new data or a new structure drops
- *  them (the tab then follows the fit window and the fit again). */
+/** The boxcar plan without the tab's range, starting point and ξ estimate: all
+ *  belong to the data and rows they were set on, so new data or a new structure
+ *  drops them (the tab then follows the fit window and the fit again), as it
+ *  drops the local structure and the joint ξ fit. */
 function boxcarSettingsOnly(plan: BoxcarPlan): BoxcarPlan {
-  const { range: _range, start: _start, ...rest } = plan;
+  const { range: _range, start: _start, xi: _xi, xiLocal: _xiLocal, xiLocalSource: _xiLocalSource, ...rest } = plan;
   return rest;
 }
 
@@ -1196,6 +1234,585 @@ export function boxcarTabScanPlan(m: PdfPageModel): BoxcarScanPlan {
   };
 }
 
+// ── the correlation length (the Boxcar tab's ξ view) ─────────────────────────
+// No refinement: the misfit the current fit leaves, integrated box by box on
+// the tab's plan, and the exponential decay fitted to it (pdfCorrelationLength.ts).
+
+/** The plan an estimate is made on: the tab's range and width and the ξ view's step, unless given. */
+export interface XiPlan {
+  readonly range?: FitWindow;
+  readonly width?: number;
+  readonly step?: number;
+  /** The reading: the two-phase fit or the misfit's decay (absent: the tab's). */
+  readonly method?: XiMethod;
+  /** The two-phase fit's local box (absent: the tab's, else the lowest-r box of the first pass). */
+  readonly local?: XiLocalChoice;
+}
+
+/** ξ from the misfit of the fit on screen, on the tab's plan (or the one given), with the fit's Q_damp envelope inside the model. */
+export function correlationLengthOf(m: PdfPageModel, plan: XiPlan = {}): XiView {
+  const range = plan.range ?? boxcarRangeOf(m);
+  const qdamp = qdampRowOf(m.params);
+  const qbroad = qbroadRowOf(m.params);
+  return correlationLengthOfFit(
+    { curves: withDataSigma(pageView(m).curves, m.pattern), fitRange: m.fitRange, refined: m.result !== null, edited: m.result !== null && parametersChangedSince(m.result, m.params), ...(qdamp ? { qdamp } : {}), ...(qbroad ? { qbroad } : {}) },
+    { range: { min: range.min, max: range.max }, width: plan.width ?? m.boxcarPlan.width, step: plan.step ?? xiStepOf(m.boxcarPlan), ...(m.pattern.qmax !== undefined ? { qmax: m.pattern.qmax } : {}) },
+  );
+}
+
+/** Why the ξ view's boxes cannot be laid out, as one plain line: the tab's bounds, then the boxes on the view's step — or null. */
+export function xiTabIssue(m: PdfPageModel): string | null {
+  const range = boxcarRangeOf(m);
+  return boxcarRangeIssue(range, boxcarDataRange(m)) ?? boxcarPlanIssue({ range, width: m.boxcarPlan.width, step: xiStepOf(m.boxcarPlan) }, "range");
+}
+
+/** Make the estimate the tab's: this range and width become the tab's, this step the ξ view's, and the report carries ξ. */
+export function withCorrelationLength(m: PdfPageModel, plan: XiPlan = {}): PdfPageModel {
+  return withBoxcarPlan(m, {
+    ...(plan.width !== undefined ? { width: plan.width } : {}),
+    ...(plan.step !== undefined ? { xiStep: plan.step } : {}),
+    ...(plan.range ? { range: { min: plan.range.min, max: plan.range.max } } : {}),
+    ...(plan.method ? { xiMethod: plan.method } : {}),
+    ...(plan.local ? xiLocalPatch(plan.local) : {}),
+    xi: true,
+  });
+}
+
+/** ξ as the report carries it, when it was estimated on the tab by the misfit's decay. */
+function reportXiOf(m: PdfPageModel): ReportCorrelationLength | null {
+  if (!m.boxcarPlan.xi || xiMethodOf(m.boxcarPlan) !== "misfit") return null;
+  const view = correlationLengthOf(m);
+  const e = view.estimate;
+  const range = boxcarRangeOf(m);
+  return {
+    width: m.boxcarPlan.width,
+    step: xiStepOf(m.boxcarPlan),
+    range: [range.min, range.max],
+    boxes: e?.boxes.length ?? 0,
+    fit: e?.fit
+      ? {
+          xi: e.fit.xi,
+          amplitude: e.fit.amplitude,
+          floor: e.fit.floor,
+          ...(e.fit.envelope ? { damped: e.fit.envelope.damped } : {}),
+          esd: { ...e.fit.esd, ...(e.fit.envelope ? { damped: e.fit.envelope.dampedEsd } : {}) },
+        }
+      : null,
+    issue: view.blocked ?? e?.issue ?? null,
+    warnings: [...view.notes, ...(e?.warnings ?? [])],
+    qdamp: e?.envelope.qdamp ?? null,
+    plain: e?.plain ?? null,
+  };
+}
+
+// ── the two-phase crossover fit (the ξ view's default reading) ───────────────
+// No refinement either: the average model is the fit on screen, the local model
+// the structural values one box of the last scan refined, and ξ the length
+// over which G(r) crosses from the one to the other (pdfTwoPhaseXi.ts).
+
+/** One box of the last scan, as a local model the two-phase fit can take. */
+export interface LocalBox {
+  readonly seriesIndex: number;
+  readonly direction: BoxcarDirection;
+  /** The box's index in the run's ascending window list. */
+  readonly window: number;
+  readonly min: number;
+  readonly max: number;
+  /** The box's own Rw (fraction), when its fit gave one. */
+  readonly rw: number | null;
+}
+
+/** Every box of the last scan holding a usable fit, pass by pass, ascending in r. */
+export function localBoxesOf(m: PdfPageModel): LocalBox[] {
+  const run = m.boxcarRun;
+  if (!run) return [];
+  const out: LocalBox[] = [];
+  run.series.forEach((s, si) => {
+    run.windows.forEach((w, wi) => {
+      const k = boxcarStepIndex(s.direction, wi, run.windows.length, s.result.steps.length);
+      const step = k >= 0 ? s.result.steps[k] : undefined;
+      if (!step || step.result.status === "failed" || step.result.status === "diverged") return;
+      out.push({ seriesIndex: si, direction: s.direction, window: wi, min: w.min, max: w.max, rw: step.result.agreement.rWeighted ?? null });
+    });
+  });
+  return out;
+}
+
+/** The local box asked for, else the tab's, else the lowest-r box of the first pass. */
+function localBoxOf(m: PdfPageModel, boxes: readonly LocalBox[], pick?: XiLocalChoice): LocalBox | null {
+  const asked = pick ?? xiLocalChoiceOf(m.boxcarPlan);
+  const want = asked && !isLocalStructureChoice(asked) ? asked : undefined;
+  return (want ? boxes.find((b) => b.direction === want.direction && b.window === want.window) : undefined) ?? boxes[0] ?? null;
+}
+
+/** Whether the two-phase fit takes the page's local structure (asked for, and loaded) rather than a box of the scan. */
+function usesLocalStructure(m: PdfPageModel, pick?: XiLocalChoice): m is PdfPageModel & { readonly localStructure: PdfLocalStructure } {
+  return m.localStructure !== null && isLocalStructureChoice(pick ?? xiLocalChoiceOf(m.boxcarPlan));
+}
+
+/** The page's local structure as the ξ view shows it: its name, and the box its rows were refined over (null: as loaded) with that fit's Rw. */
+export interface LocalStructureInfo {
+  readonly name: string;
+  readonly window: FitWindow | null;
+  readonly rw: number | null;
+  /** The box "Fit local structure" refines it over: the lowest box of the tab's plan. */
+  readonly fitWindow: FitWindow;
+}
+
+/** The two-phase estimate on a page, or why none can be made; with the box the local model came from and the boxes it could. */
+export interface TwoPhaseXiView {
+  readonly estimate: TwoPhaseEstimate | null;
+  readonly blocked: string | null;
+  readonly notes: readonly string[];
+  /** The box of the scan the local model came from; null with the local structure. */
+  readonly local: LocalBox | null;
+  readonly boxes: readonly LocalBox[];
+  /** Where G_loc comes from: a box of the scan, or the page's local structure. */
+  readonly source: "box" | "structure";
+  /** The page's local structure, when one is loaded (whichever the source). */
+  readonly localStructure: LocalStructureInfo | null;
+}
+
+/** The box "Fit local structure" refines over: the lowest box of the tab's plan (its range and width). */
+export function localStructureWindow(m: PdfPageModel): FitWindow {
+  const range = boxcarRangeOf(m);
+  return { min: range.min, max: Math.min(range.max, range.min + m.boxcarPlan.width) };
+}
+
+function localStructureInfo(m: PdfPageModel): LocalStructureInfo | null {
+  const ls = m.localStructure;
+  return ls ? { name: ls.name, window: ls.window ?? null, rw: ls.rw ?? null, fitWindow: localStructureWindow(m) } : null;
+}
+
+/**
+ * The local model G_loc is computed from: the page's local structure (its
+ * structural rows, the fit's scale, instrument and correlated-motion rows), or
+ * the fit's own rows with one box's structural values. Null without either.
+ */
+function localModelOf(m: PdfPageModel, pick?: XiLocalChoice): { readonly model: TwoPhaseLocalModel; readonly window: FitWindow; readonly choice: XiLocalChoice } | null {
+  if (usesLocalStructure(m, pick)) {
+    const ls = m.localStructure;
+    return {
+      model: { structure: ls.structure, parameters: localStructureParameters(m.params, ls.parameters), bindings: ls.bindings },
+      window: ls.window ?? localStructureWindow(m),
+      choice: { source: "structure" },
+    };
+  }
+  const run = m.boxcarRun;
+  const local = localBoxOf(m, localBoxesOf(m), pick);
+  if (!run || !local) return null;
+  const series = run.series[local.seriesIndex]!;
+  const step = series.result.steps[boxcarStepIndex(series.direction, local.window, run.windows.length, series.result.steps.length)]!;
+  const v = pageView(m);
+  // The rows the joint fit may free with "free" are the ones the box refined (the scan's free set), never the
+  // shared ones; the average's own flags say what the average fit refined, not the box (as the MCP tool's `local.free`).
+  const boxFree = new Set(run.freeIds);
+  return {
+    model: { structure: v.fitStructure, parameters: localModelParameters(m.params, step.result.parameters).map((p) => ({ ...p, fixed: SHARED_KINDS.has(p.kind) || !boxFree.has(p.id) })), bindings: v.bindings },
+    window: { min: local.min, max: local.max },
+    choice: { direction: local.direction, window: local.window },
+  };
+}
+
+/**
+ * ξ from the two-phase crossover fit on the tab's plan: the fit on screen is
+ * the average model; the local one is the page's local structure when it is
+ * chosen, else a box of the last scan — its structural values (positions or
+ * modes, cell, ADPs, occupancies) with the fit's scale, instrument and
+ * correlated-motion terms. Both are calculated over the fit window.
+ */
+export function twoPhaseXiOf(m: PdfPageModel, plan: XiPlan = {}): TwoPhaseXiView {
+  const boxes = localBoxesOf(m);
+  const structure = usesLocalStructure(m, plan.local);
+  const local = structure ? null : localBoxOf(m, boxes, plan.local);
+  const base = { local, boxes, source: structure ? ("structure" as const) : ("box" as const), localStructure: localStructureInfo(m) };
+  const none = (blocked: string): TwoPhaseXiView => ({ estimate: null, blocked, notes: [], ...base });
+  if (m.result === null) return none("Refine the average model over the whole window first: the two-phase fit takes G_avg from that fit.");
+  const v = pageView(m);
+  if (v.multiPhase || v.spinFit) return none("The two-phase fit reads a single-phase nuclear G(r): this page sums phases or fits a spin model.");
+  if (!structure) {
+    if (!m.boxcarRun) return none("Refine per box first: the local model is one box's refined values — the lowest-r box unless you pick another. A box wide enough to hold the local structure, 5–10 Å, works best.");
+    if (!local) return none("The last scan holds no box with a usable fit to take the local model from: run Refine per box again.");
+  }
+  const range = plan.range ?? boxcarRangeOf(m);
+  const w = m.fitRange;
+  if (range.min < w.min - 1e-6 || range.max > w.max + 1e-6) {
+    return none(`The two-phase fit compares the models' G(r), calculated only inside the fit window (${String(+w.min.toFixed(3))}–${String(+w.max.toFixed(3))} Å): set the range inside it.`);
+  }
+  const lm = localModelOf(m, plan.local)!;
+  const loc = pdfCurves(lm.model.structure, m.pattern, lm.model.parameters, lm.model.bindings, m.fitRange);
+  const cur = v.curves;
+  const estimate = twoPhaseCorrelationLength(
+    { x: cur.x, yObs: cur.yObs, yAvg: cur.yCalc, yLoc: loc.yCalc },
+    {
+      range: { min: range.min, max: range.max },
+      local: { min: lm.window.min, max: lm.window.max },
+      width: plan.width ?? m.boxcarPlan.width,
+      step: plan.step ?? xiStepOf(m.boxcarPlan),
+      ...(m.pattern.qmax !== undefined ? { qmax: m.pattern.qmax } : {}),
+    },
+  );
+  const qdamp = qdampRowOf(m.params);
+  const qbroad = qbroadRowOf(m.params);
+  const notes = [
+    ...(parametersChangedSince(m.result, m.params) ? ["The rows have changed since the last refinement: G_avg is the values on screen, not a converged fit."] : []),
+    ...(structure && !m.localStructure!.window ? ["The local structure's rows are the CIF's: Fit local structure refines them over the lowest box."] : []),
+    ...freeInstrumentCautions("twoPhase", { ...(qdamp ? { qdamp } : {}), ...(qbroad ? { qbroad } : {}) }),
+  ];
+  return { estimate, blocked: null, notes, ...base };
+}
+
+// ── the separate local structure and the joint fit ───────────────────────────
+// A CIF loaded as the two-phase fit's local model (a subgroup of the average,
+// say), fitted over the lowest box; and the joint fit, which refines the
+// average model's free rows with ξ and a (pdfTwoPhaseJoint.ts). Neither writes
+// to the page's rows, fit window or last fit.
+
+/** A structure's PDF rows as the page builds its own: the scale seeded by least squares over the fit window. */
+function seededRows(structure: StructureModel, m: PdfPageModel): { readonly params: RefinementParameter[]; readonly bindings: ParameterBinding[] } {
+  const spec = buildPdfSpec(structure, m.pattern);
+  const w = m.fitRange;
+  const start = pdfCurves(structure, m.pattern, spec.params, spec.bindings, w);
+  const inside = (i: number): boolean => start.x[i]! >= w.min && start.x[i]! <= w.max;
+  const kappa = optimalPdfScale(start.yObs.filter((_, i) => inside(i)), start.yCalc.filter((_, i) => inside(i)));
+  return { params: spec.params.map((p) => (p.kind === "pdfScale" ? { ...p, value: kappa, initialValue: kappa } : p)), bindings: spec.bindings };
+}
+
+/**
+ * A CIF loaded as the two-phase fit's local structure, and chosen as its local
+ * model. Its rows are built as the page builds its own; a structure loaded
+ * before is replaced. The joint fit's last result stays, marked as from before.
+ */
+export function withLocalStructure(m: PdfPageModel, structure: StructureModel, name: string): PdfPageModel {
+  const rows = seededRows(structure, m);
+  return {
+    ...m,
+    localStructure: { name, structure, parameters: rows.params, bindings: rows.bindings },
+    boxcarPlan: { ...m.boxcarPlan, xiLocalSource: "structure" },
+  };
+}
+
+/** The rows "Fit local structure" frees besides the scale: the cell, the positions and the ADPs (occupancies stay as loaded). */
+const LOCAL_FIT_KINDS: ReadonlySet<string> = new Set(["pdfScale", "cellLength", "cellAngle", "atomX", "atomY", "atomZ", "positionShift", "bIso", "uAniso"]);
+
+/**
+ * The local structure's rows as "Fit local structure" starts them: its scale,
+ * cell, positions and ADPs free (rows tied by symmetry follow their
+ * expression), every other row held; its instrument and correlated-motion rows
+ * at the fit's values.
+ */
+function localFitRows(m: PdfPageModel, ls: PdfLocalStructure): RefinementParameter[] {
+  const sharedOf = new Map<string, RefinementParameter>();
+  for (const p of m.params) if (SHARED_KINDS.has(p.kind) && p.kind !== "pdfScale" && p.kind !== "scale" && !sharedOf.has(p.kind)) sharedOf.set(p.kind, p);
+  return ls.parameters.map((p) => {
+    const shared = sharedOf.get(p.kind);
+    if (shared) return { ...p, value: shared.value, fixed: true };
+    return p.expression ? { ...p } : { ...p, fixed: !LOCAL_FIT_KINDS.has(p.kind) };
+  });
+}
+
+/** What "Fit local structure" found, to land on the page it ran on (`withLocalStructureFit`). */
+export interface LocalStructureFit {
+  readonly structure: StructureModel;
+  readonly parameters: readonly RefinementParameter[];
+  readonly window: FitWindow;
+  readonly rw: number | null;
+  /** Free rows that ended where they started: a symmetric start can be a stationary point. */
+  readonly unmoved: readonly string[];
+}
+
+/** Why "Fit local structure" cannot run, or null. */
+export function localStructureFitIssue(m: PdfPageModel): string | null {
+  if (!m.localStructure) return "Load a local structure first.";
+  if (pageView(m).multiPhase || m.spinModel) return "The two-phase fit reads a single-phase nuclear G(r).";
+  return xiTabIssue(m);
+}
+
+/**
+ * "Fit local structure": the local structure's scale, cell, positions and ADPs
+ * refined over the lowest box of the tab's plan, its instrument and
+ * correlated-motion rows held at the fit's values. Throws CANCELLED or the
+ * engine's error.
+ */
+export async function pdfLocalStructureFit(client: PdfCompute, m: PdfPageModel): Promise<LocalStructureFit> {
+  const issue = localStructureFitIssue(m);
+  if (issue) throw new Error(issue);
+  const ls = m.localStructure!;
+  const window = localStructureWindow(m);
+  const start = localFitRows(m, ls);
+  const spec = buildPdfSpec(ls.structure, m.pattern);
+  const res = await client.refinePdfParallel({ structure: ls.structure, pattern: m.pattern, parameters: start, bindings: [...ls.bindings], restraints: spec.restraints, fitRange: window, options: { maxIterations: 30 } });
+  const parameters = start.map((p) => ({ ...p, value: res.parameters[p.id] ?? p.value }));
+  const unmoved = start.filter((p) => !p.fixed && !p.expression && (p.kind === "atomX" || p.kind === "atomY" || p.kind === "atomZ" || p.kind === "positionShift") && Object.is(res.parameters[p.id] ?? p.value, p.value)).map((p) => p.label);
+  return { structure: ls.structure, parameters, window, rw: res.agreement.rWeighted ?? null, unmoved };
+}
+
+/** The local structure's fitted rows on the page, when it still holds that structure. */
+export function withLocalStructureFit(m: PdfPageModel, f: LocalStructureFit): PdfPageModel {
+  const ls = m.localStructure;
+  if (!ls || ls.structure !== f.structure) return m;
+  return { ...m, localStructure: { ...ls, parameters: f.parameters, window: f.window, ...(f.rw !== null ? { rw: f.rw } : {}) } };
+}
+
+/** The joint fit's local rows: refined too (the default, as pdfTwoPhaseJoint's and the MCP tool's), or held. */
+export function jointRowsOf(m: PdfPageModel): "hold" | "free" {
+  return m.boxcarPlan.xiJointRows ?? "free";
+}
+
+/** JSON with every object's keys sorted, so equal data give one string however it was built or reopened. */
+function canonicalJson(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) =>
+    x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x as object).sort().map((k) => [k, (x as Record<string, unknown>)[k]])) : x);
+}
+
+/** A 53-bit FNV-1a-style fingerprint of a string, as hex (two 32-bit lanes). */
+function fingerprint(s: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ c, 0x5bd1e995) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, "0")}${(h2 & 0x1fffff).toString(16).padStart(6, "0")}`;
+}
+
+type Bounds = readonly [number | null, number | null];
+const boundsOfRow = (p: RefinementParameter): Bounds => [p.min ?? null, p.max ?? null];
+
+/** Per spec (a page's, by identity): each row's bounds as that spec gives them, and as the spec of the same page reopened does. */
+const specBounds = new WeakMap<object, ReadonlyMap<string, { readonly own: Bounds; readonly reopened: Bounds }>>();
+
+/**
+ * A row's bounds as a reopened page holds them. The spec builds a tensor
+ * row's bounds around the fit structure's own U, and an ADP-model switch seeds
+ * that structure from the ADPs refined then; the seeds are not saved, so the
+ * reopened page builds the same row's bounds around the loaded structure's U
+ * (restore takes bounds from the spec, never from the file). A row still on
+ * its spec's bounds is therefore read at the bounds the unseeded spec gives,
+ * the same before and after a reopen; a row whose bounds were set otherwise
+ * (the Agent's route) keeps its own.
+ */
+function reopenedBounds(m: PdfPageModel): (p: RefinementParameter) => Bounds {
+  const v = pageView(m);
+  const adp = m.adp;
+  if (!adp || Object.keys(adp.seeds).length === 0) return boundsOfRow;
+  let map = specBounds.get(v.spec);
+  if (!map) {
+    const set = v.modeSet;
+    const unseeded = new Map(specFor(m, fitStructureFor(set ? set.parentized : m.loaded, adp, {}), set, v.spinFit, v.multiPhase).params.map((p) => [p.id, boundsOfRow(p)]));
+    map = new Map(v.spec.params.map((p) => [p.id, { own: boundsOfRow(p), reopened: unseeded.get(p.id) ?? boundsOfRow(p) }]));
+    specBounds.set(v.spec, map);
+  }
+  const known = map;
+  return (p) => {
+    const b = boundsOfRow(p);
+    const s = known.get(p.id);
+    return s && Object.is(b[0], s.own[0]) && Object.is(b[1], s.own[1]) ? s.reopened : b;
+  };
+}
+
+/**
+ * A model's rows as the fit reads them besides their values: fixed, tie,
+ * linear, and the bounds of the rows it can move (a fixed or tied row's bounds
+ * are not read), as `bounds` gives them.
+ */
+const rowShape = (rows: readonly RefinementParameter[], bounds: (p: RefinementParameter) => Bounds = boundsOfRow) =>
+  rows.map((p) => [p.id, p.fixed, p.expression ?? null, ...(p.fixed || p.expression ? [null, null] : bounds(p)), p.linear ?? false]);
+
+/**
+ * A structure as a fit computes it: its rows (ties resolved) applied over it.
+ * What the rows set replaces whatever the structure held there (an ADP switch
+ * seeds the structure from the refined ADPs, a reopened project does not), so
+ * this, not the raw structure, is what a fingerprint must see.
+ */
+function effectiveStructure(structure: StructureModel, rows: readonly RefinementParameter[], bindings: readonly ParameterBinding[]): StructureModel {
+  return applyParameters(structure, bindings, resolveTies(rows, valuesOf(rows))).model;
+}
+
+/**
+ * What a joint fit runs on: every row's value of the average and of the local
+ * model as the core takes it, which are free, the box the local model was
+ * refined over (none for a local structure as loaded: the box width then only
+ * says where "Fit local structure" would refine it), and
+ * fingerprints of the rest the fit reads that the app can change without
+ * clearing the result (the effective structures, ties, bounds, bindings,
+ * restraints). Of the bounds, those of the rows the fit can move, each as a
+ * reopened page holds it (`reopenedBounds`): the page's own rows, and a box's
+ * local model, which is those rows with the box's values.
+ */
+function jointBasis(m: PdfPageModel, lm: NonNullable<ReturnType<typeof localModelOf>>): PdfJointXi["basis"] {
+  const freeOf = (rows: readonly RefinementParameter[]): string[] => rows.filter((p) => !p.fixed && !p.expression).map((p) => p.id);
+  const v = pageView(m);
+  const bounds = reopenedBounds(m);
+  return {
+    average: Object.fromEntries(m.params.map((p) => [p.id, p.value])),
+    local: Object.fromEntries(lm.model.parameters.map((p) => [p.id, p.value])),
+    averageFree: freeOf(m.params),
+    localFree: freeOf(lm.model.parameters),
+    // A local structure left as loaded was refined over no box, and the joint request reads none: no window to compare.
+    ...(isLocalStructureChoice(lm.choice) && !m.localStructure?.window ? {} : { localWindow: { min: lm.window.min, max: lm.window.max } }),
+    averageModel: fingerprint(canonicalJson({ structure: effectiveStructure(v.fitStructure, m.params, v.bindings), rows: rowShape(m.params, bounds), bindings: v.bindings, restraints: v.spec.restraints })),
+    localModel: fingerprint(canonicalJson({ structure: effectiveStructure(lm.model.structure, lm.model.parameters, lm.model.bindings), rows: rowShape(lm.model.parameters, isLocalStructureChoice(lm.choice) ? boundsOfRow : bounds), bindings: lm.model.bindings })),
+  };
+}
+
+/** The basis a joint fit on this page would run on now, or null without a local model. */
+export function jointBasisOf(m: PdfPageModel): PdfJointXi["basis"] | null {
+  const lm = localModelOf(m);
+  return lm ? jointBasis(m, lm) : null;
+}
+
+const sameValues = (a: Readonly<Record<string, number>> | undefined, b: Readonly<Record<string, number>> | undefined): boolean => {
+  if (!a || !b) return a === b;
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => Object.is(a[k], b[k]));
+};
+
+// A field a project file holds as null (the validator accepts null for an optional field) counts as absent, and
+// an absent field as not matching: the result is taken as from before.
+// Free sets as sets: their order says nothing about the fit.
+const sameIds = (a: readonly string[] | null | undefined, b: readonly string[] | null | undefined): boolean => {
+  if (a == null || b == null) return false;
+  const sa = new Set(a);
+  const sb = new Set(b);
+  return sa.size === sb.size && [...sa].every((id) => sb.has(id));
+};
+
+/** Whether a joint fit ran on exactly this basis (a result saved without a field, or with it null, is taken as from before). */
+function sameBasis(a: PdfJointXi["basis"], b: PdfJointXi["basis"]): boolean {
+  const wa = a.localWindow;
+  const wb = b.localWindow;
+  return a.average != null && sameValues(a.average, b.average) && a.local != null && sameValues(a.local, b.local)
+    && sameIds(a.averageFree, b.averageFree) && sameIds(a.localFree, b.localFree)
+    // The page's basis (b) has no window for a local structure as loaded: the stored one must have none either (not null).
+    && (wb == null ? wa === undefined : wa != null && wa.min === wb.min && wa.max === wb.max)
+    && a.averageModel != null && a.averageModel === b.averageModel && a.localModel != null && a.localModel === b.localModel;
+}
+
+const sameChoice = (a: XiLocalChoice, b: XiLocalChoice): boolean =>
+  isLocalStructureChoice(a) || isLocalStructureChoice(b) ? isLocalStructureChoice(a) && isLocalStructureChoice(b) : a.direction === b.direction && a.window === b.window;
+
+/** The joint fit as the ξ view shows it: the last result, whether it still describes the page, and why a new one cannot run. */
+export interface JointXiView {
+  readonly run: PdfJointXi | null;
+  /** The last result was made on the page as it is: the same local model (its values, free rows and window), range, rows, free flags and hold/free, with the last fit it started from still standing. */
+  readonly current: boolean;
+  /** Why "Refine jointly" cannot run now, or null. */
+  readonly blocked: string | null;
+  /** The hold/free control's value. */
+  readonly localRows: "hold" | "free";
+}
+
+/** The joint fit on a page (the two-step view it starts from, when already made). */
+export function jointXiOf(m: PdfPageModel, two: TwoPhaseXiView = twoPhaseXiOf(m)): JointXiView {
+  const run = m.jointXi;
+  const lm = localModelOf(m);
+  const range = boxcarRangeOf(m);
+  // The two-step reading it starts from must stand too (the last fit cleared, by a Reset say, blocks it): one state for both rows.
+  const current = run !== null && lm !== null && two.blocked === null
+    && sameChoice(run.local, lm.choice)
+    && run.localRows === jointRowsOf(m)
+    && run.range.min === range.min && run.range.max === range.max
+    && sameBasis(run.basis, jointBasis(m, lm));
+  const blocked = two.blocked ?? two.estimate?.issue ?? (two.estimate?.fits ? null : "The two-step fit gives no crossover to start from.");
+  return { run, current, blocked, localRows: jointRowsOf(m) };
+}
+
+/** Text for one CSV comment line: line breaks (and the blanks around them) become one space, so no stored string can start a record of its own. */
+export function csvCommentText(s: string): string {
+  return s.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ");
+}
+
+/** The joint fit as the two-phase CSV's header comments carry it: each form's length with its esd and intervals, or "not determined" with none, and each warning. */
+export function jointCsvComments(run: PdfJointXi): string[] {
+  const num = (x: number | null): string | null => (x !== null && Number.isFinite(x) ? String(x) : null);
+  const line = (sym: string, f: NonNullable<PdfJointXi["exp"]>): string => {
+    const u = jointUncertainty(f);
+    const value = !u.determined
+      ? `${sym} ${f.length} A not determined (no esd or interval)`
+      : u.esd === null
+        ? `${sym} ${f.length} A (no esd)`
+        : `${sym} ${f.length} A (esd ${u.esd}${u.interval ? `; 1-sigma ${u.interval.lo}-${u.interval.hi}` : ""}${u.interval95 ? `; 95% ${u.interval95.lo}-${u.interval95.hi}` : ""})`;
+    return `# joint (the fit's free rows refined with ${sym} and a; local rows ${run.localRows === "free" ? "refined" : "held"}): ${value}, a ${f.amplitude}, Rw ${num(f.rw) ?? "none"}, ${csvCommentText(f.status)}`;
+  };
+  const warn = (sym: string, f: PdfJointXi["exp"]): string[] => (f?.warnings ?? []).map((w) => `# joint warning (${sym}): ${csvCommentText(w)}`);
+  return [...(run.exp ? [line("xi", run.exp)] : []), ...(run.sphere ? [line("d", run.sphere)] : []), ...warn("xi", run.exp), ...warn("d", run.sphere)];
+}
+
+/** What "Refine jointly" found, to land on the page it ran on (`withJointXi`). */
+export interface JointXiOutcome {
+  readonly joint: PdfJointXi;
+  readonly key: SpecKey;
+}
+
+/**
+ * "Refine jointly": the average model's free rows, ξ (or d) and a refined
+ * together for each form, from the two-step fit's crossover (its length, or
+ * the interval's lower end when it has no upper one, and its a). The forms run
+ * one after the other in the worker. Throws CANCELLED or the engine's error.
+ */
+export async function pdfJointXi(client: PdfCompute, m: PdfPageModel): Promise<JointXiOutcome> {
+  const two = twoPhaseXiOf(m);
+  const fits = two.estimate?.fits;
+  const lm = localModelOf(m);
+  if (!fits || !lm) throw new Error(jointXiOf(m, two).blocked ?? "The two-step fit gives no crossover to start from.");
+  const v = pageView(m);
+  const range = boxcarRangeOf(m);
+  const localRows = jointRowsOf(m);
+  const startOf = (f: NonNullable<TwoPhaseEstimate["fits"]>["exp"]) => ({ length: f.unbounded || f.interval.hi === null ? f.interval.lo : f.length, amplitude: f.amplitude });
+  const [exp, sphere] = await client.refinePdfTwoPhase({
+    average: { structure: v.fitStructure, pattern: m.pattern, parameters: [...m.params], bindings: [...v.bindings], restraints: v.spec.restraints },
+    local: lm.model,
+    range: { min: range.min, max: range.max },
+    fits: [{ form: "exp", start: startOf(fits.exp) }, { form: "sphere", start: startOf(fits.sphere) }],
+    localRows,
+  });
+  return {
+    joint: { localRows, range: { min: range.min, max: range.max }, local: lm.choice, basis: jointBasis(m, lm), exp: exp ?? null, sphere: sphere ?? null },
+    key: specKeyOf(m),
+  };
+}
+
+/** The joint fit's result kept on the page it ran on (nothing when the spec changed meanwhile); the rows are untouched. */
+export function withJointXi(m: PdfPageModel, out: JointXiOutcome): PdfPageModel {
+  if (!landsOn(m, out.key)) return m;
+  return { ...m, jointXi: out.joint };
+}
+
+/** The two-phase ξ as the report carries it, when it was estimated on the tab: the two-step reading, and the joint fit when it describes the page. */
+function reportTwoPhaseOf(m: PdfPageModel): ReportTwoPhaseXi | null {
+  if (!m.boxcarPlan.xi || xiMethodOf(m.boxcarPlan) !== "twoPhase") return null;
+  const view = twoPhaseXiOf(m);
+  const e = view.estimate;
+  const range = boxcarRangeOf(m);
+  const crossing = (f: NonNullable<TwoPhaseEstimate["fits"]>["exp"]) => ({ length: f.length, lo: f.interval.lo, hi: f.interval.hi, amplitude: f.amplitude, unbounded: f.unbounded });
+  const joint = jointXiOf(m, view);
+  const jointRow = (f: PdfJointXi["exp"]) => {
+    if (!f) return null;
+    const u = jointUncertainty(f);
+    return { length: f.length, esd: u.esd ?? NaN, lo: u.interval?.lo ?? NaN, hi: u.interval?.hi ?? NaN, lo95: u.interval95?.lo ?? NaN, hi95: u.interval95?.hi ?? NaN, amplitude: f.amplitude, rw: f.rw ?? NaN, status: f.status, determined: u.determined };
+  };
+  const localWindow = view.source === "structure" ? (view.localStructure?.window ?? view.localStructure?.fitWindow ?? null) : view.local;
+  // The joint fits' Δχ² only with the joint row the report carries.
+  const forms = view.blocked ? null : twoPhaseForms(e, joint.run && joint.current ? joint.run : null);
+  return {
+    range: [range.min, range.max],
+    local: localWindow ? [localWindow.min, localWindow.max] : null,
+    exp: e?.fits ? crossing(e.fits.exp) : null,
+    sphere: e?.fits ? crossing(e.fits.sphere) : null,
+    gate: e?.gate?.fraction ?? null,
+    issue: view.blocked ?? e?.issue ?? null,
+    warnings: [...view.notes, ...(e?.warnings ?? [])],
+    intervalNote: e?.intervalNote ?? "",
+    ...(view.source === "structure" && view.localStructure ? { localStructure: view.localStructure.name, localStructureFitted: view.localStructure.window !== null } : {}),
+    ...(forms ? { forms } : {}),
+    ...(joint.run && joint.current
+      ? { joint: { localRows: joint.run.localRows, exp: jointRow(joint.run.exp), sphere: jointRow(joint.run.sphere), warnings: jointWarningLines(joint.run.exp, joint.run.sphere) } }
+      : {}),
+  };
+}
+
 /**
  * One box's refined values on the rows (an explicit act: a scan never moves
  * them). The last fit is cleared rather than set to the box's: its esds belong
@@ -1210,7 +1827,7 @@ export function withBoxcarStep(m: PdfPageModel, seriesIndex: number, windowIndex
   const step = si >= 0 ? series.result.steps[si] : undefined;
   if (!step) return null;
   return {
-    model: { ...m, params: m.params.map((p) => ({ ...p, value: step.result.parameters[p.id] ?? p.value })), result: null },
+    model: { ...m, params: withoutMovedEsds(m.params, m.params.map((p) => ({ ...p, value: step.result.parameters[p.id] ?? p.value }))), result: null },
     center: w.center,
     note: `adopted the ${w.center.toFixed(2)} Å box's values from the ${series.direction === "up" ? "low → high r" : "high → low r"} pass (${w.min.toFixed(2)}–${w.max.toFixed(2)} Å, Rw ${(100 * (step.result.agreement.rWeighted ?? 0)).toFixed(2)}%) — the fit window is unchanged; refine to get esds for the full window`,
   };
@@ -1222,6 +1839,28 @@ export function withBoxcarStep(m: PdfPageModel, seriesIndex: number, windowIndex
 function refineRequest(m: PdfPageModel, start: readonly RefinementParameter[], options: Partial<RefinementOptions>) {
   const v = pageView(m);
   return { structure: v.fitStructure, pattern: m.pattern, parameters: [...start], bindings: [...v.bindings], restraints: v.spec.restraints, fitRange: m.fitRange, options };
+}
+
+/** The page a single-phase nuclear fit ran on: its spec and window, by the result it returned. */
+const fitRanOn = new WeakMap<RefinementResult, { readonly key: SpecKey; readonly min: number; readonly max: number }>();
+
+/**
+ * The calculated curve the page's fit ended on (engine `yCalcOfResult`), when
+ * the page still stands exactly there: the spec and window the fit ran on,
+ * and every row at the value the fit returned (`Object.is`: a fixed row
+ * edited since, or a value typed back to within rounding, is another point).
+ * `pdfCurves` there is that curve bit for bit, so it is not evaluated again
+ * (a whole pair sum, on the page's own thread). Null in every other case — a
+ * result read from a project, a multi-start's, a page edited since — and the
+ * curve is computed.
+ */
+function fittedCurve(m: PdfPageModel): Float64Array | null {
+  const result = m.result;
+  const ran = result ? fitRanOn.get(result) : undefined;
+  const yCalc = result ? yCalcOfResult(result) : undefined;
+  if (!result || !ran || !yCalc || yCalc.length !== m.pattern.points.length) return null;
+  if (!landsOn(m, ran.key) || ran.min !== m.fitRange.min || ran.max !== m.fitRange.max) return null;
+  return m.params.every((p) => Object.is(result.parameters[p.id], p.value)) ? yCalc : null;
 }
 
 /** What a fit found, to land on the page it ran on (`withFit`). */
@@ -1240,6 +1879,7 @@ export async function pdfFit(client: PdfCompute, m: PdfPageModel, onLive?: OnLiv
   const res = v.spinFit
     ? await client.refineMpdfParallel({ ...req, magnetic: v.spinFit.magnetic }, onLive)
     : await client.refinePdfParallel({ ...req, ...(v.multiPhase ? { extraPhases: [...m.extraPhases] } : {}) }, onLive);
+  if (!v.spinFit && !v.multiPhase) fitRanOn.set(res, { key: specKeyOf(m), min: m.fitRange.min, max: m.fitRange.max });
   return { values: res.parameters, result: res, label: v.spinFit ? "Refine nuclear + magnetic G(r)" : "Refine", key: specKeyOf(m) };
 }
 
@@ -1524,7 +2164,7 @@ export function liveStateOf(m: PdfPageModel, extra: { readonly busy: boolean; re
   };
 }
 
-/** The page's report (Export ▾ → Report): every phase as refined, the agreement, the spin model, the last boxcar scan. */
+/** The page's report (Export ▾ → Report): every phase as refined, the agreement, the spin model, the last boxcar scan, ξ once estimated. */
 export function reportInputOf(m: PdfPageModel, extra: { readonly explored?: MagneticExploration | null; readonly rw?: number } = {}): ReportInput {
   const v = pageView(m);
   return pdfReportInput({
@@ -1541,6 +2181,8 @@ export function reportInputOf(m: PdfPageModel, extra: { readonly explored?: Magn
     explored: extra.explored ?? null,
     ...(v.motionConflict || v.radiationWarning || siteSumRangeWarnings(m.params).length > 0 ? { warnings: [v.motionConflict, v.radiationWarning, ...siteSumRangeWarnings(m.params)].filter((w): w is string => w !== null) } : {}),
     boxcar: m.boxcarRun ? boxcarTable(m.boxcarRun, v.fitStructure, v.primaryBindings, m.params) : null,
+    correlationLength: reportXiOf(m),
+    twoPhaseXi: reportTwoPhaseOf(m),
     modes: reportModesOf(m, v),
     // assess_refinement in real space, as the Agent reads it (pdfTools.ts): only off a result that describes the values.
     ...findingsOf(m, v),

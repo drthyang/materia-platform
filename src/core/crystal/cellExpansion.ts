@@ -35,7 +35,8 @@ import type { AtomSite, StructureModel, SymmetryOperation, UnitCell } from "@/co
 import type { Mat3, Vec3 } from "@/core/math/types";
 import { momentBindingKey, type MagneticModel } from "@/core/magnetic/types";
 import { componentDenominator } from "@/core/magnetic/propagation";
-import { fractionalToCartesian } from "@/core/crystal/unitCell";
+import { momentAlongAxes } from "@/core/magnetic/moment";
+import { fractionalToCartesian, rotationOnUnitAxes } from "@/core/crystal/unitCell";
 import { applyOperation, centringOffsets } from "@/core/crystal/symmetry";
 import { determinant } from "@/core/math/mat3";
 
@@ -78,16 +79,26 @@ export interface MomentEntry {
   readonly sinComponents?: Vec3;
 }
 
-/** The moment entries for a magnetic model (split orbits included). */
-export function momentEntriesFrom(magnetic: MagneticModel): MomentEntry[] {
-  return magnetic.moments.map((m) => ({
-    key: momentBindingKey(m),
-    siteLabel: m.siteLabel,
-    ...(m.position ? { position: m.position } : {}),
-    ...(m.orbitIndex !== undefined ? { orbitIndex: m.orbitIndex } : {}),
-    components: [...m.components] as Vec3,
-    ...(m.sinComponents ? { sinComponents: [...m.sinComponents] as Vec3 } : {}),
-  }));
+/**
+ * The moment entries for a magnetic model (split orbits included), their
+ * components along the crystal axes (â, b̂, ĉ), as the expansion rotates them.
+ * A moment the model gives in Cartesian components is converted with `cell`,
+ * the cell the view draws (the refined one); a crystal-axis moment's numbers
+ * are its own.
+ */
+export function momentEntriesFrom(magnetic: MagneticModel, cell: UnitCell): MomentEntry[] {
+  return magnetic.moments.map((m) => {
+    // Along the crystal axes, whichever frame the model gives (momentAlongAxes); copies, so an entry never aliases the model.
+    const along = momentAlongAxes(cell, m);
+    return {
+      key: momentBindingKey(m),
+      siteLabel: m.siteLabel,
+      ...(m.position ? { position: m.position } : {}),
+      ...(m.orbitIndex !== undefined ? { orbitIndex: m.orbitIndex } : {}),
+      components: [...along.components] as Vec3,
+      ...(along.sinComponents ? { sinComponents: [...along.sinComponents] as Vec3 } : {}),
+    };
+  });
 }
 
 /** One element's fractional share of a shared/doped crystallographic site. */
@@ -679,7 +690,7 @@ function expandMagneticBox(
     b: structure.cell.b * n[1],
     c: structure.cell.c * n[2],
   };
-  const entries = momentEntriesFrom(magnetic);
+  const entries = momentEntriesFrom(magnetic, structure.cell);
   const ffById = new Map(magnetic.moments.map((m) => [momentBindingKey(m), m.formFactorId]));
   const ops = structure.spaceGroup.operations.length
     ? structure.spaceGroup.operations
@@ -700,6 +711,9 @@ function expandMagneticBox(
       for (const anchor of anchors) {
         placing = placingFor(magOps, anchor.pos, frac, anchor.key);
         if (placing) {
+          // The arrow's components lie along â, b̂, ĉ: the placing rotation as it
+          // acts on them (itself in a conventional setting; `rotationOnUnitAxes`).
+          placing = { ...placing, rot: rotationOnUnitAxes(structure.cell, placing.rot, "direct") as Mat3 };
           const entry = entries.find((e) => e.key === anchor.key);
           components = entry?.components;
           sinComponents = entry?.sinComponents;

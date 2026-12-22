@@ -20,7 +20,7 @@ import type { UnitCell } from "@/core/crystal/types";
 import type { ExpandedAtom } from "@/core/diffraction/structureFactor";
 import { compositionWeights, pairWeight } from "@/core/totalscattering/weights";
 import { asPairSource, streamPairs, type PairsInput } from "@/core/pdf/pairEnumerator";
-import { sphereEnvelope, PAIR_REACH_MARGIN, type PdfModelParams } from "@/core/pdf/forwardModel";
+import { sphereEnvelope, pairReach, type PdfModelParams } from "@/core/pdf/forwardModel";
 import { cellVolume } from "@/core/crystal/unitCell";
 
 const GAUSS_WINDOW = 5; // must mirror forwardModel
@@ -79,7 +79,7 @@ export function computePartialsGofR(
   }
 
   // Generated chunk by chunk when not given: the same pairs in the same order, never all held.
-  const source = pairs ? asPairSource(pairs) : streamPairs(cell, atoms, rMaxGrid + PAIR_REACH_MARGIN);
+  const source = pairs ? asPairSource(pairs) : streamPairs(cell, atoms, rMaxGrid + pairReach(cell, atoms, params, rMaxGrid));
   const INV_SQRT_2PI = 1 / Math.sqrt(2 * Math.PI);
   source.forEachChunk((c) => {
     for (let p = 0; p < c.length; p++) {

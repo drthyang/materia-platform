@@ -50,13 +50,15 @@
 import type { ZeroAdpFix } from "@/core/diagnostics/zeroAdp";
 import type { DistanceRestraint, RidingRule, StructureModel } from "@/core/crystal/types";
 import type { DistortionModeSet } from "@/core/crystal/distortionModes";
+import type { BackgroundType } from "@/core/diffraction/background";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
-import type { ExtinctionModel, OmittedMeasurement, PdfPattern, PowderPattern, PowderXUnit, ResolutionRange, ShelxWeighting, SingleCrystalDataset, TwinLaw } from "@/core/diffraction/types";
+import type { ExtinctionModel, OmittedMeasurement, PdfPattern, PowderPattern, PowderXUnit, ResolutionRange, ShelxWeighting, SingleCrystalDataset, TofAbscissae, TwinLaw } from "@/core/diffraction/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { ParameterBinding, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import type { PowderProfile } from "@/core/workflow/powder";
 import type { MustrainModel, SampleCorrections, SiteTies } from "@/core/workflow/powderModelOptions";
-import type { BoxcarPlan, BoxcarRun } from "@/core/workflow/pdfBoxcar";
+import type { BoxcarPlan, BoxcarRun, XiLocalChoice } from "@/core/workflow/pdfBoxcar";
+import type { JointTwoPhaseFit } from "@/core/workflow/pdfTwoPhaseJoint";
 import type { ProjectHistory } from "@/core/project/history";
 
 /** Current schema version. Bump on any breaking change and add a migration. */
@@ -133,6 +135,41 @@ export interface RawFile {
    * without one gets the whole data, as before. Absent in older projects.
    */
   readonly bankWindows?: Readonly<Record<string, FitWindow>>;
+  /**
+   * Data files of several banks only: each bank's own scale and background,
+   * keyed by the bank number ("4"), stored when the page switches away from
+   * that bank (app/bankKeep.ts). A switch back to a bank stored here gives it
+   * its own values again; a bank not stored starts them as a fresh load of
+   * it would. Absent in older projects and before the first switch.
+   */
+  readonly bankScaleBackground?: Readonly<Record<string, BankScaleBackground>>;
+  /**
+   * The reading version of the file's time-of-flight abscissae
+   * (parsers/tofBins.ts): how the workspace's `pattern` was read from `text`,
+   * and how the file is read again (another bank, another unit).
+   * `"binEdges"`: GSAS-II's reading, each value a bin edge and the point at the
+   * bin's centre; written by every save since 2026-11-30 whose file was loaded
+   * with it. Absent, or `"asWritten"`: the reading before, each value the
+   * point's abscissa; a project saved before has no field and opens with this
+   * reading. The stored `pattern` is never re-read on opening, so a project
+   * keeps its abscissae, and the cell refined on them, whichever it has.
+   */
+  readonly tofAbscissae?: TofAbscissae;
+}
+
+/**
+ * One data bank's own scale and background (RawFile.bankScaleBackground): the
+ * background's basis and number of terms, and the rows of the Scale and
+ * Background groups at their values and free, fixed or tied state, under
+ * the ids they had on the phases `phases` (structure ids, the primary first;
+ * a multi-phase page prefixes each phase's scale `p{i}_`).
+ */
+export interface BankScaleBackground {
+  /** Absent: Chebyshev, as `PowderProfile.backgroundType`. */
+  readonly backgroundType?: BackgroundType;
+  readonly backgroundTerms: number;
+  readonly phases: readonly string[];
+  readonly rows: readonly RefinementParameter[];
 }
 
 // ---------------------------------------------------------------------------
@@ -305,7 +342,65 @@ export interface PdfWorkspace {
   readonly boxcar?: {
     readonly plan: BoxcarPlan;
     readonly lastRun?: BoxcarRun;
+    /** The last joint two-phase ξ fit ("Refine jointly"), when one was run. */
+    readonly joint?: PdfJointXi;
   };
+  /**
+   * A separate local structure for the two-phase ξ (e.g. a subgroup CIF): its
+   * structure, rows and bindings, and the box its rows were refined over
+   * ("Fit local structure"); absent `window`: the rows as loaded.
+   */
+  readonly localStructure?: PdfLocalStructure;
+}
+
+/** The two-phase ξ's separate local structure, as a project saves it. */
+export interface PdfLocalStructure {
+  /** The name it was loaded under (the CIF's, else the file's). */
+  readonly name: string;
+  readonly structure: StructureModel;
+  readonly parameters: readonly RefinementParameter[];
+  readonly bindings: readonly ParameterBinding[];
+  /** The box (Å) its rows were refined over, and that fit's Rw (fraction); absent: not fitted. */
+  readonly window?: { readonly min: number; readonly max: number };
+  readonly rw?: number;
+}
+
+/**
+ * The joint two-phase ξ fit (pdfTwoPhaseJoint.ts): both forms' results, the
+ * plan it ran on, and the rows it started from. It never writes to the page's
+ * rows; `basis` says whether it still describes the page.
+ */
+export interface PdfJointXi {
+  /** The local structure's rows held at their values or refined too. */
+  readonly localRows: "hold" | "free";
+  /** The r span fitted (Å). */
+  readonly range: { readonly min: number; readonly max: number };
+  /** The local model it ran with. */
+  readonly local: XiLocalChoice;
+  /**
+   * What it ran on, so the page can tell when it no longer describes it: every
+   * row's value of the average model and of the local model (the local
+   * structure's, or the fit's rows with the box's values), which of them were
+   * free, and the box the local model was refined over (`localWindow`; absent
+   * for a local structure left as loaded).
+   */
+  readonly basis: {
+    readonly average: Readonly<Record<string, number>>;
+    readonly local?: Readonly<Record<string, number>>;
+    readonly averageFree?: readonly string[];
+    readonly localFree?: readonly string[];
+    readonly localWindow?: { readonly min: number; readonly max: number };
+    /**
+     * Fingerprints of what else the fit read that the app can change without
+     * clearing the result: the average's fit structure, its rows' fixed flags,
+     * ties and bounds, its bindings and restraints; the local model's
+     * structure, rows (the same) and bindings.
+     */
+    readonly averageModel?: string;
+    readonly localModel?: string;
+  };
+  readonly exp: JointTwoPhaseFit | null;
+  readonly sphere: JointTwoPhaseFit | null;
 }
 
 // ---------------------------------------------------------------------------
