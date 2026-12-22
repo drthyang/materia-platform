@@ -124,8 +124,9 @@ function withheldWords(withheld: readonly TwinLawTest[]): string {
 /** A law's entry: its pairs and ⟨H⟩ (where it has pairs), its α where the two-domain model holds, else the line that it is withheld. */
 function lawEntry(l: TwinLawTest): Record<string, unknown> {
   const base = { law: l.matrix, indices: l.indices, pairs: l.pairs, ...(l.pairs > 0 ? { meanH: sig(l.meanH, 3) } : {}) };
-  if (!l.twoDomain) return { ...base, alpha: TWIN_FRACTION_UNAVAILABLE };
-  if (l.pairs > 0) return { ...base, alpha: sig(l.alpha, 3) };
+  const few = l.pairs > 0 && l.pairs < MIN_TWIN_PAIRS ? { note: "too few pairs to tell" } : {};
+  if (!l.twoDomain) return { ...base, alpha: TWIN_FRACTION_UNAVAILABLE, ...few };
+  if (l.pairs > 0) return { ...base, alpha: sig(l.alpha, 3), ...few };
   return { ...base, alpha: l.pairsAcrossBatches ? `no ${l.distribution} pair (h, R·h) measured above 3σ in one batch: ${l.pairsAcrossBatches} pair${l.pairsAcrossBatches === 1 ? " has its" : "s have their"} two sides in different batches, whose scales can differ, so the test does not compare them` : `no ${l.distribution} pair (h, R·h) measured above 3σ: the test has nothing to read for this law` };
 }
 
@@ -140,23 +141,66 @@ export function twinLawsView(laws: readonly TwinLawTest[], tools: TwinReadingToo
   const twin = tools.twin ?? "a twin law in the model";
   const withheld = laws.filter((l) => !l.twoDomain);
   const kept = laws.filter((l) => l.twoDomain);
-  // The likely twin: the lowest ⟨H⟩, named only at 60 % of the untwinned value or below (the owner's decision, 2026-12-22).
-  const lowest = laws.find((l) => l.pairs > 0) ?? null;
   const untwinned = laws[0]!.distribution === "centric" ? 2 / Math.PI : 0.5;
-  const likely = lowest && lowest.meanH <= TWIN_LINE * untwinned ? lowest : null;
+  const line = TWIN_LINE * untwinned;
+  // The likely twin (the owner's decisions, 2026-12-22): the lowest ⟨H⟩ among the laws with MIN_TWIN_PAIRS pairs or more, named only
+  // at 60 % of the untwinned value or below; the laws tied with it (a law and its inverse pair the same classes) named with it.
+  const counted = laws.filter((l) => l.pairs >= MIN_TWIN_PAIRS);
+  const lowest = counted[0] ?? null;
+  const likelyLaws = lowest && lowest.meanH <= line ? counted.filter((l) => sameH(l.meanH, lowest.meanH)) : [];
+  const likely = likelyLaws[0] ?? null;
+  const both = likelyLaws.length > 1 ? `${likelyLaws.map(lawName).join(" or ")} (the H-test cannot tell them apart)` : likely ? lawName(likely) : "";
+  const pairsOf = (l: TwinLawTest): string => `${l.pairs} pair${l.pairs === 1 ? "" : "s"}`;
   const likelyWords = likely
     ? likely.twoDomain
-      ? ` The likely twin, the law with the lowest ⟨H⟩: ${lawName(likely)}, ⟨H⟩ ${sig(likely.meanH, 3)} over ${likely.pairs} pair${likely.pairs === 1 ? "" : "s"}, α ${sig(likely.alpha, 3)}.`
-      : ` The likely twin, the law with the lowest ⟨H⟩: ${lawName(likely)}, ⟨H⟩ ${sig(likely.meanH, 3)} over ${likely.pairs} pair${likely.pairs === 1 ? "" : "s"}; its α is not read (below), so refine its fraction with ${twin}.`
+      ? ` The likely twin, the law with the lowest ⟨H⟩: ${both}, ⟨H⟩ ${atLine(likely.meanH, line)[0]} over ${pairsOf(likely)}, α ${sig(likely.alpha, 3)}.`
+      : ` The likely twin, the law with the lowest ⟨H⟩: ${both}, ⟨H⟩ ${atLine(likely.meanH, line)[0]} over ${pairsOf(likely)}; its α is not read (below), so refine its fraction with ${twin}.`
     : lowest
-      ? ` No law shows twinning: the lowest ⟨H⟩, ${sig(lowest.meanH, 3)} for ${lawName(lowest)}, is above 60 % of the untwinned value (${sig(TWIN_LINE * untwinned, 3)}).`
-      : "";
+      ? ` No law shows twinning: the lowest ⟨H⟩ over ${MIN_TWIN_PAIRS} pairs or more, ${atLine(lowest.meanH, line)[0]} for ${lawName(lowest)}, is above 60 % of the untwinned value (${atLine(lowest.meanH, line)[1]}).`
+      : laws.some((l) => l.pairs > 0)
+        ? ` No law shows twinning: no law has the ${MIN_TWIN_PAIRS} pairs it takes to tell.`
+        : "";
+  const few = laws.filter((l) => l.pairs > 0 && l.pairs < MIN_TWIN_PAIRS);
+  const fewWords = few.length > 0 ? ` ${names(few)} ${few.length === 1 ? "has" : "have"} fewer than ${MIN_TWIN_PAIRS} pairs: too few pairs to tell.` : "";
+  const higher = laws.filter((l) => lawOrder(l.matrix) > 2);
+  const higherWords = higher.length > 0 ? ` ${HIGHER_ORDER_LINE(names(higher), higher.length)}` : "";
   const formula = kept.length === 0
     ? ""
     : ` For ${kept.length === laws.length ? "every law here" : names(kept)}, a twin of fraction α gives ⟨H⟩ = ${laws[0]!.distribution === "centric" ? "(2/π)(1 − 2α) — the group is centrosymmetric, so every reflection is centric and I₁/(I₁ + I₂) follows the arcsine law" : "½ − α over the acentric pairs"}.`;
   return {
     laws: laws.map(lawEntry),
-    ...(likely ? { likely: { indices: likely.indices, meanH: sig(likely.meanH, 3), pairs: likely.pairs, ...(likely.twoDomain ? { alpha: sig(likely.alpha, 3) } : { alpha: TWIN_FRACTION_UNAVAILABLE }) } } : lowest ? { likely: NO_TWIN } : {}),
-    reading: `Yeates' H-test, before any model: over the pairs (h, R·h) both measured above 3σ, ⟨H⟩ = ⟨|I₁ − I₂|/(I₁ + I₂)⟩, ${laws[0]!.distribution === "centric" ? "2/π" : "½"} untwinned and lower the more a law twins the crystal; the laws are listed by it, the lowest first.${formula}${likelyWords} A law with ⟨H⟩ well below the others' twins the crystal: ${tools.twin ? `${tools.twin} with it` : "add it to the model"}, and refine its fraction.${kept.length > 0 ? " The test's α is an estimate, and on weak data a high one: keeping only the pairs both above 3σ drops those with one weak member, which raises α, so with few pairs an untwinned crystal can read 0.1–0.3 (the refined fraction decides). A perfect twin by one law leaves the others near α ≈ 0.12 (each intensity then the mean of two), and pseudo-symmetry raises every α; all near 0: no merohedral twin." : ""}${withheld.length > 0 ? ` ${withheldWords(withheld)}` : ""}`,
+    ...(likely
+      ? { likely: { indices: likely.indices, ...(likelyLaws.length > 1 ? { tiedWith: likelyLaws.slice(1).map((l) => l.indices) } : {}), meanH: sig(likely.meanH, 3), pairs: likely.pairs, ...(likely.twoDomain ? { alpha: sig(likely.alpha, 3) } : { alpha: TWIN_FRACTION_UNAVAILABLE }) } }
+      : laws.some((l) => l.pairs > 0) ? { likely: NO_TWIN } : {}),
+    reading: `Yeates' H-test, before any model: over the pairs (h, R·h) both measured above 3σ, ⟨H⟩ = ⟨|I₁ − I₂|/(I₁ + I₂)⟩, ${laws[0]!.distribution === "centric" ? "2/π" : "½"} untwinned and lower the more a law twins the crystal; the laws are listed by it, the lowest first. A likely twin is named at 60 % of the untwinned value or below, from a law with ${MIN_TWIN_PAIRS} pairs or more.${formula}${likelyWords}${fewWords} A law with ⟨H⟩ well below the others' twins the crystal: ${tools.twin ? `${tools.twin} with it` : "add it to the model"}, and refine its fraction.${kept.length > 0 ? " The test's α is an estimate, and on weak data a high one: keeping only the pairs both above 3σ drops those with one weak member, which raises α, so with few pairs an untwinned crystal can read 0.1–0.3 (the refined fraction decides). A perfect twin by one law leaves the others near α ≈ 0.12 (each intensity then the mean of two), and pseudo-symmetry raises every α; all near 0: no merohedral twin." : ""}${higherWords}${withheld.length > 0 ? ` ${withheldWords(withheld)}` : ""}`,
   };
+}
+
+/** The fewest pairs a law needs for the H-test to name it the likely twin (the owner's decision, 2026-12-22); fewer: too few to tell. */
+export const MIN_TWIN_PAIRS = 20;
+
+/** Two ⟨H⟩ the same, within 10⁻⁹ relative: a law and its inverse pair the same classes, summed in another order. */
+const sameH = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
+
+/** A law's order: the least n with Rⁿ = 1. */
+function lawOrder(r: readonly (readonly number[])[]): number {
+  let p = r.map((row) => [...row]);
+  for (let n = 1; n <= 6; n++) {
+    if (p.every((row, i) => row.every((v, j) => v === (i === j ? 1 : 0)))) return n;
+    p = p.map((row) => [0, 1, 2].map((j) => row[0]! * r[0]![j]! + row[1]! * r[1]![j]! + row[2]! * r[2]![j]!));
+  }
+  return 7;
+}
+
+/** The line on laws of order 3, 4 or 6 (the owner's decision, 2026-12-22), wherever one is listed. */
+export const HIGHER_ORDER_LINE = (laws: string, n: number): string =>
+  `${laws} ${n === 1 ? "is a law" : "are laws"} of order 3, 4 or 6: ${n === 1 ? "its" : "their"} ⟨H⟩ is not on the two-fold scale, so a twin by ${n === 1 ? "it" : "one"} can read as weaker, or a two-fold can be named in its place; refining the candidate laws (set_twin) decides.`;
+
+/** ⟨H⟩ and the line, with figures enough that the comparison reads true (0.30004 is not "0.3 … above 0.3"). */
+function atLine(h: number, line: number): [string, string] {
+  for (let n = 3; n <= 12; n++) {
+    const [a, b] = [Number(h.toPrecision(n)), Number(line.toPrecision(n))];
+    if ((h > line) === (a > b) && (h === line) === (a === b)) return [String(a), String(b)];
+  }
+  return [String(h), String(line)];
 }

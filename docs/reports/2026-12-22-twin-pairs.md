@@ -127,6 +127,21 @@ law, in the view and the record; twinned at 0.25 by −h, −k, l, that law is n
 P 1 2/m 1 is named; ⟨H⟩ 10⁻⁶ below the line, and at it, named, 10⁻⁶ above not. Three of its
 four tests fail at `78bece09` (the withheld law's case passed there).
 
+## The last round (2026-12-22): ties, too few pairs, higher-order laws, the line's figures
+
+A fresh review of the last two changes found no blocker; the owner chose one small last round.
+Reproduced first: `core/diagnostics/twinFinal.test.ts` fails at `04d3eeff` (see the pull
+request for which of its tests).
+
+| Item | Case | Before (04d3eeff) | Now |
+| --- | --- | --- | --- |
+| 1 | P −1, tetragonal metric, twinned at 0.45 by (−k, h, l) | (k, −h, l) named, by summation-order rounding of an ⟨H⟩ it shares with its inverse | ⟨H⟩ compared within 10⁻⁹ relative; tied laws named together: "(h, k, l) → (k, −h, l) or (h, k, l) → (−k, h, l) (the H-test cannot tell them apart)", in the reading, `likely` (`tiedWith`) and the record |
+| 2 | The sc-workflow skill; set_twin's description | "each merohedral law with the fraction Yeates' H-test reads for it … A law whose α stands well above the others'"; "a law reflection_statistics' H-test reads a twin fraction for" | the skill: "…lists each merohedral law with Yeates' H-test from the intensities alone (`twinLaws`): its pairs and ⟨H⟩, lowest first, and its fraction α where the two-domain model holds. It names the likely twin, the lowest ⟨H⟩ over 20 pairs or more at 60 % of the untwinned value or below (laws it cannot tell apart together), or says no law shows twinning. A law whose ⟨H⟩ stands well below the others' (a near-perfect two-fold twin reads α ≈ 0.5, its sibling laws ≈ 0.12) twins the crystal: … A law of order 3, 4 or 6 is not on the two-fold scale: refining the candidate laws decides."; set_twin: "…a law reflection_statistics' H-test names the likely twin (`twinLaws`: the lowest ⟨H⟩; refining it gives its fraction where the test withholds one)…" |
+| 3 | reflection_statistics' description | "the lowest named the likely twin" | "…the laws listed by ⟨H⟩, the likely twin named (the lowest ⟨H⟩ over 20 pairs or more, at 60 % of the untwinned value or below; laws the test cannot tell apart named together), and its twin fraction where the two-domain model holds." |
+| 4 | Few pairs (the owner's decision) | a law of any count named | a likely twin only from a law with 20 pairs or more (`MIN_TWIN_PAIRS`): the lowest such below the line; a law with fewer is listed with "too few pairs to tell", and the reading says "(…) has fewer than 20 pairs: too few pairs to tell."; with none of 20: "No law shows twinning: no law has the 20 pairs it takes to tell." Sparse untwinned P −1 data (2 % kept, ten seeds): none named |
+| 5 | Laws of order 3, 4 or 6 (the owner's decision) | — | wherever one is listed: "(…) are laws of order 3, 4 or 6: their ⟨H⟩ is not on the two-fold scale, so a twin by one can read as weaker, or a two-fold can be named in its place; refining the candidate laws (set_twin) decides." (the record: "…of order 3, 4 or 6: not on the two-fold scale, refining the candidates (set_twin) decides") |
+| 6 | ⟨H⟩ 0.30004 against the line 0.3 | "0.3 … is above 60 % of the untwinned value (0.3)" | figures enough that the comparison reads true: "0.30004 … (0.3)"; 0.29996 named at "⟨H⟩ 0.29996" |
+
 ## For the owner: laws of order 3, 4 and 6
 
 Decided 2026-12-22: α withheld where the two-domain model does not hold (review round 1,

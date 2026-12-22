@@ -90,17 +90,34 @@ function noteRangeCheck(host: AgentHost, port: AgentPort, out: RangeAnswer): voi
 }
 
 /** The twin laws in the record: each with its ⟨H⟩ and pairs, α or that it is withheld, the lowest ⟨H⟩ first and named the likely twin. */
-export function twinLawsRecord(laws: NonNullable<Exclude<DataAnswer["twinLaws"], string>>["laws"], likely?: { readonly indices: string } | string): string {
-  const name = (l: { readonly indices: string }): string => `${l.indices.replace("h, k, l → ", "(h, k, l) → (")})`;
+export function twinLawsRecord(laws: NonNullable<Exclude<DataAnswer["twinLaws"], string>>["laws"], likely?: { readonly indices: string; readonly tiedWith?: readonly string[] } | string): string {
+  const name = (indices: string): string => `${indices.replace("h, k, l → ", "(h, k, l) → (")})`;
   const one = (l: (typeof laws)[number]): string =>
-    l.meanH === undefined ? `${name(l)} no pair` : `${name(l)} ⟨H⟩ ${l.meanH} over ${l.pairs} pair${l.pairs === 1 ? "" : "s"}, ${typeof l.alpha === "number" ? `α ${l.alpha}` : "α withheld (the two-domain model does not hold)"}`;
-  // The likely twin as reflection_statistics names it: the lowest ⟨H⟩ at 60 % of the untwinned value or below, else none.
+    l.meanH === undefined ? `${name(l.indices)} no pair` : `${name(l.indices)} ⟨H⟩ ${l.meanH} over ${l.pairs} pair${l.pairs === 1 ? "" : "s"}, ${typeof l.alpha === "number" ? `α ${l.alpha}` : "α withheld (the two-domain model does not hold)"}${l.note ? `, ${l.note}` : ""}`;
+  // The likely twin as reflection_statistics names it: the lowest ⟨H⟩ over 20 pairs or more at 60 % of the untwinned value or below,
+  // a tie named together, else none.
   const named = typeof likely === "string"
     ? `; ${likely}`
     : likely
-      ? ((l) => (l ? `; the likely twin, the lowest ⟨H⟩: ${name(l)}${typeof l.alpha === "number" ? `, α ≈ ${l.alpha}` : ", its α withheld: refine its fraction with set_twin"}` : ""))(laws.find((x) => x.indices === likely.indices))
+      ? ((l) => {
+          if (!l) return "";
+          const who = likely.tiedWith?.length ? `${[likely.indices, ...likely.tiedWith].map(name).join(" or ")} (the H-test cannot tell them apart)` : name(l.indices);
+          return `; the likely twin, the lowest ⟨H⟩: ${who}${typeof l.alpha === "number" ? `, α ≈ ${l.alpha}` : ", its α withheld: refine its fraction with set_twin"}`;
+        })(laws.find((x) => x.indices === likely.indices))
       : "";
-  return `the H-test's twin laws, lowest ⟨H⟩ first: ${laws.map(one).join("; ")}${named}`;
+  const higher = laws.filter((l) => l.law && order(l.law) > 2).map((l) => name(l.indices));
+  const higherWords = higher.length > 0 ? `; ${higher.join(", ")} of order 3, 4 or 6: not on the two-fold scale, refining the candidates (set_twin) decides` : "";
+  return `the H-test's twin laws, lowest ⟨H⟩ first: ${laws.map(one).join("; ")}${named}${higherWords}`;
+}
+
+/** A law's order: the least n with Rⁿ = 1. */
+function order(r: readonly (readonly number[])[]): number {
+  let p = r.map((row) => [...row]);
+  for (let n = 1; n <= 6; n++) {
+    if (p.every((row, i) => row.every((v, j) => v === (i === j ? 1 : 0)))) return n;
+    p = p.map((row) => [0, 1, 2].map((j) => row[0]! * r[0]![j]! + row[1]! * r[1]![j]! + row[2]! * r[2]![j]!));
+  }
+  return 7;
 }
 
 /** The data's reading before the model (single crystal), kept for the analysis. */
@@ -330,7 +347,7 @@ interface DataAnswer {
   readonly friedel: string;
   readonly absences: { readonly measured: number; readonly atThreeSigma: number; readonly strongest?: readonly string[] } | string;
   readonly intensityStatistics: { readonly meanAbsE2Minus1: number; readonly reading: string } | string;
-  readonly twinLaws?: { readonly laws: readonly { readonly indices: string; readonly alpha: number | string; readonly pairs: number; readonly meanH?: number }[]; readonly likely?: { readonly indices: string } | string } | string;
+  readonly twinLaws?: { readonly laws: readonly { readonly indices: string; readonly alpha: number | string; readonly pairs: number; readonly meanH?: number; readonly law?: readonly (readonly number[])[]; readonly note?: string }[]; readonly likely?: { readonly indices: string; readonly tiedWith?: readonly string[] } | string } | string;
 }
 
 /** check_cell_symmetry's answer, as the record reads it. */
