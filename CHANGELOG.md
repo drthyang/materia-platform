@@ -444,6 +444,10 @@ release fixes bugs.
 
 ### Fixed
 
+- **The twin test compares every pair of a three-, four- or six-fold law.** It took a
+  pair (h, R·h) only where R·h sorted after h, which drops half the pairs of a law whose
+  square is not the identity (35 of 59 for a four-fold in one test); its counts, ⟨H⟩ and α
+  followed, and a law and its inverse disagreed. Two-fold laws are as before.
 - **A batch of satellites alone, under a magnetic model, has its scale held against a
   nuclear batch's, with a warning, when that held scale alone ties the moment to the
   nuclear reflections.** The data cannot tell such a scale from the size of the moment:
