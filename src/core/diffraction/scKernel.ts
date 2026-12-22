@@ -37,6 +37,7 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { Radiation } from "@/core/diffraction/types";
 import type { ScatteringTable } from "@/core/scattering/types";
 import { distinctSiteOps } from "@/core/diffraction/structureFactor";
+import { isSatelliteIndex, wholeIndices } from "@/core/diffraction/satellites";
 import { dSpacing, reciprocalMetricTensor } from "@/core/crystal/unitCell";
 import { neutronTable } from "@/core/scattering/neutron";
 import { xrayTable } from "@/core/scattering/xray";
@@ -51,6 +52,8 @@ export interface ScPlan {
   readonly h: Int32Array;
   readonly k: Int32Array;
   readonly l: Int32Array;
+  /** 1 where the indices are a satellite's (satellites.ts): no nuclear intensity there, F = 0. */
+  readonly satellite: Uint8Array;
   readonly s2: Float64Array;
   /** a*, b*, c* of the (fixed) cell. */
   readonly as: number;
@@ -71,10 +74,12 @@ export function scPlan(model: StructureModel, radiation: Radiation, reflections:
   const h = new Int32Array(n);
   const k = new Int32Array(n);
   const l = new Int32Array(n);
+  const satellite = new Uint8Array(n);
   const s2 = new Float64Array(n);
   const s = new Float64Array(n);
   for (let i = 0; i < n; i++) {
-    const r = reflections[i]!;
+    const r = wholeIndices(reflections[i]!);
+    if (isSatelliteIndex(r.h, r.k, r.l)) satellite[i] = 1;
     h[i] = r.h;
     k[i] = r.k;
     l[i] = r.l;
@@ -99,7 +104,7 @@ export function scPlan(model: StructureModel, radiation: Radiation, reflections:
     amp.set(key, { re, im });
   }
   const g = reciprocalMetricTensor(model.cell);
-  return { n, h, k, l, s2, as: Math.sqrt(g[0][0]), bs: Math.sqrt(g[1][1]), cs: Math.sqrt(g[2][2]), amp, ...(line ? { dispersion: line.name } : {}) };
+  return { n, h, k, l, satellite, s2, as: Math.sqrt(g[0][0]), bs: Math.sqrt(g[1][1]), cs: Math.sqrt(g[2][2]), amp, ...(line ? { dispersion: line.name } : {}) };
 }
 
 /** One derivative the kernel returns: of F with respect to a structural parameter acting on one site, times `scale` (1 when absent). */
@@ -161,6 +166,8 @@ export function scStructureFactors(plan: ScPlan, model: StructureModel, derivati
   const sh = new Float64Array(6);
   const sw = new Float64Array(12);
   for (let i = 0; i < n; i++) {
+    // Whole indices only: the arrays hold a satellite's cut to one, which is another reflection.
+    if (plan.satellite[i]) continue;
     const h = plan.h[i]!;
     const k = plan.k[i]!;
     const l = plan.l[i]!;
