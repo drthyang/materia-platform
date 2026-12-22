@@ -215,8 +215,8 @@ const TOOLS = [
     name: "reflection_equivalents",
     title: "Compare a reflection's equivalents",
     description:
-      "Single-crystal page only. Every measurement of one reflection and of its symmetry equivalents (the Laue class): its batch (run, orientation) and wavelength when the file gives them, Fo² with σ, Fc², (Fo² − Fc²)/σ and the extinction factor y, and how far each lies from the equivalents' median (robust to the one that failed). Before leaving a reflection out, this tells a measurement that failed (one far from its equivalents, which agree with Fc²) from a misfit of the model (all of them off the same way).",
-    inputSchema: { h: z.number().int(), k: z.number().int(), l: z.number().int() },
+      "Single-crystal page only. Every measurement of one reflection (whole indices, or a satellite at its indices in the nuclear cell, as the file writes them (h + k: 1 0 0.3333), a typed index within 0.001 of the file's being it) and of its symmetry equivalents (the Laue class): its batch (run, orientation) and wavelength when the file gives them, Fo² with σ, Fc², (Fo² − Fc²)/σ and the extinction factor y, and how far each lies from the equivalents' median (robust to the one that failed). Before leaving a reflection out, this tells a measurement that failed (one far from its equivalents, which agree with Fc²) from a misfit of the model (all of them off the same way).",
+    inputSchema: { h: z.number().finite(), k: z.number().finite(), l: z.number().finite() },
     effect: "read",
     pages: ["singleCrystal"],
     cards: ["data", "result"],
@@ -242,7 +242,7 @@ const TOOLS = [
     description:
       "Single-crystal page only. Keep in the fit measurements assess_refinement lists as failed (`failedMeasurements`: off by themselves, their equivalents agreeing with the model), when the user wants them kept: write_report refuses while a listed failure is fitted and neither left out (omit_reflections) nor kept. Only when the user asks for it, never to get past the refusal. Always shows the user an approval card, even in Auto; only they can approve it. Give their reason in `reason`; the report lists what was kept and why. Lasts until the data change.",
     inputSchema: {
-      reflections: z.array(z.object({ h: z.number().int(), k: z.number().int(), l: z.number().int(), batch: z.number().int().optional() })).min(1),
+      reflections: z.array(z.object({ h: z.number().finite(), k: z.number().finite(), l: z.number().finite(), batch: z.number().int().optional() })).min(1).describe("The failed measurements to keep, by the indices failedMeasurements gives (a satellite's as the file writes them)"),
       reason: z.string().min(3).describe("Why the user keeps them, in their terms"),
     },
     effect: "change",
@@ -266,11 +266,11 @@ const TOOLS = [
     name: "omit_reflections",
     title: "Omit measurements",
     description:
-      "Single-crystal page only. Leaves single measurements out of the fit by their indices and batch, as SHELXL's OMIT h k l: for a measurement that failed (a detector edge or gap, a shadow), which its equivalents expose — assess_refinement marks each outlier whose equivalents fit as a failed measurement, and reflection_equivalents shows the family. Unlike the σ filter it takes only the measurements named, whatever their residual, so a failed one inside the misfit of an extinction-limited fit can go while the misfits stay. Give `batch` when the file has batches (the same indices measured in another batch stay); say why in `reason`, which goes into the report. `restore` puts measurements back (\"all\" for every one). Applies to the next refinement.",
+      "Single-crystal page only. Leaves single measurements out of the fit by their indices (whole, or a satellite at its indices in the nuclear cell, as the file writes them (h + k: 1 0 0.3333), a typed index within 0.001 of the file's being it) and batch, as SHELXL's OMIT h k l: for a measurement that failed (a detector edge or gap, a shadow), which its equivalents expose — assess_refinement marks each outlier whose equivalents fit as a failed measurement, and reflection_equivalents shows the family. Unlike the σ filter it takes only the measurements named, whatever their residual, so a failed one inside the misfit of an extinction-limited fit can go while the misfits stay. Give `batch` when the file has batches (the same indices measured in another batch stay); say why in `reason`, which goes into the report. `restore` puts measurements back (\"all\" for every one). Applies to the next refinement.",
     inputSchema: {
-      omit: z.array(z.object({ h: z.number().int(), k: z.number().int(), l: z.number().int(), batch: z.number().int().optional() })).optional().describe("Measurements to leave out, by the file's own indices"),
+      omit: z.array(z.object({ h: z.number().finite(), k: z.number().finite(), l: z.number().finite(), batch: z.number().int().optional() })).optional().describe("Measurements to leave out, by the file's own indices (a satellite's as the file writes them)"),
       reason: z.string().optional().describe("Why, for the report: what the equivalents show"),
-      restore: z.union([z.literal("all"), z.array(z.object({ h: z.number().int(), k: z.number().int(), l: z.number().int(), batch: z.number().int().optional() }))]).optional().describe("Omitted measurements to put back, or \"all\""),
+      restore: z.union([z.literal("all"), z.array(z.object({ h: z.number().finite(), k: z.number().finite(), l: z.number().finite(), batch: z.number().int().optional() }))]).optional().describe("Omitted measurements to put back, or \"all\""),
     },
     effect: "change",
     pages: ["singleCrystal"],

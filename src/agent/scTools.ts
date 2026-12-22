@@ -19,10 +19,10 @@ import { change, freePlan, goToPlan, nothing, refinePlan, resetPlan, type Plans 
 import type { RefinementResult } from "@/core/refinement/types";
 import type { ReportCheck } from "@/core/export/report";
 import { filterLimitsText, filterRuleText, filterWarningText } from "@/core/diagnostics/filterWarning";
-import { isSatelliteIndex, nuclearOnlyScopeText, satellitesLeftOutText } from "@/core/diffraction/satellites";
+import { INDEX_TOLERANCE, isSatelliteIndex, nuclearOnlyScopeText, satellitesLeftOutText } from "@/core/diffraction/satellites";
 import { singleCrystalValidation, type ScValidation } from "@/core/diagnostics/singleCrystalValidation";
 import { reflectionStatistics } from "@/core/diagnostics/reflectionStatistics";
-import { batchKeyOf, canonicalKey, distinctReflections, isCentrosymmetric, laueRotations, pointGroupRotations } from "@/core/diffraction/merge";
+import { batchKeyOf, canonicalKey, distinctReflections, isCentrosymmetric, laueRotations, pointGroupRotations, transformIndices } from "@/core/diffraction/merge";
 import { merohedralTwinLaws } from "@/core/diagnostics/twinLaws";
 import { absencesView, friedelSentence, hasRepeats, intensityView, nothingTwice, quotedMerge as quotedMergeOf, rIntLaue, rIntQuoted, twinLawsView, type QuotedMerge } from "@/core/diagnostics/statisticsReading";
 import { floatingOrigins, polarDirections } from "@/core/crystal/polarOrigin";
@@ -31,7 +31,7 @@ import { isHydrogen, nonPositiveDefiniteSites } from "@/core/crystal/adp";
 import { allowedPositionShifts } from "@/core/crystal/siteConstraints";
 import { dSpacing, reciprocalMetricTensor } from "@/core/crystal/unitCell";
 import { AFIX, applyRiding, isRotating, ridingDistances, ridingRules, ridingSummary, sharedUGroups, type RidingOptions } from "@/core/crystal/riding";
-import type { DistanceRestraint, RestrainedPair, RidingRule } from "@/core/crystal/types";
+import type { DistanceRestraint, RestrainedPair, RidingRule, SymmetryOperation } from "@/core/crystal/types";
 import { DEFAULT_RESTRAINT_SIGMA, nearestPair, restraintCount, restraintReport, restraintRows, restraintValues } from "@/core/crystal/restraints";
 import { EXTINCTION_MODEL_LABELS, shelxWeights, suggestShelxWeighting, type WeightingSuggestion } from "@/core/diffraction/singleCrystalFactors";
 import { improper, inResolution, isOmitted, mergedDataset, parsonsOfModel } from "@/core/workflow/singleCrystalRefinement";
@@ -54,8 +54,11 @@ export function readSingleCrystalTool(name: string, input: Input, port: SingleCr
       return stateView(s, host.history(), input.parameters);
     case "reflection_statistics":
       return statisticsView(s);
-    case "reflection_equivalents":
-      return equivalentsView(s, input.h, input.k, input.l);
+    case "reflection_equivalents": {
+      // A satellite as typed (0.333) is the file's (0.3333): its own indices, of the measurement or an equivalent of it.
+      const [h, k, l] = fileIndices(s.allRows, laueRotations(s.structure.spaceGroup.operations), input.h, input.k, input.l);
+      return equivalentsView(s, h, k, l);
+    }
     case "assess_refinement":
       return assessment(s, keptMeasurements(host.record(singleCrystalAnalysis(s))));
     case "structure_table": {
@@ -141,7 +144,8 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
   },
   keep_reflections: (input, s) => {
     const failed = failedMeasurements(s);
-    const asked = input.reflections as { h: number; k: number; l: number; batch?: number }[];
+    // A satellite as typed is the failed list's own (0.333 for 0.3333).
+    const asked = (input.reflections as { h: number; k: number; l: number; batch?: number }[]).map((r) => { const [h, k, l] = fileIndices(failed, null, r.h, r.k, r.l); return { ...r, h, k, l }; });
     const unknown = asked.filter((r) => !failed.some((f) => keptKey(f) === keptKey(r)));
     if (unknown.length) throw new Error(`${unknown.map(measurementName).join(", ")} ${unknown.length === 1 ? "is" : "are"} not on the failed list (assess_refinement \`failedMeasurements\`): only a listed failure needs keeping`);
     return change(`Keep in the fit, at your word, ${asked.map(measurementName).join(", ")} — read as failed measurements: ${String(input.reason)}`, (host) => {
@@ -822,7 +826,10 @@ const sameMeasurement = (a: OmittedMeasurement, b: OmittedMeasurement): boolean 
  * is not there.
  */
 function omitPlan(s: SingleCrystalLiveState, input: Input): { next: OmittedMeasurement[]; added: OmittedMeasurement[]; restored: OmittedMeasurement[] } {
-  const named = (item: { h: number; k: number; l: number; batch?: number }): OmittedMeasurement => {
+  const named = (typed: { h: number; k: number; l: number; batch?: number }): OmittedMeasurement => {
+    // A satellite as typed is the file's own (0.333 for 0.3333): its indices are taken from the file.
+    const [h, k, l] = fileIndices(s.dataset.reflections, null, typed.h, typed.k, typed.l);
+    const item = { ...typed, h, k, l };
     const matches = s.dataset.reflections.filter((r) => r.h === item.h && r.k === item.k && r.l === item.l && (item.batch === undefined || r.batch === item.batch));
     const where = `${item.h} ${item.k} ${item.l}${item.batch !== undefined ? ` in batch ${item.batch}` : ""}`;
     if (matches.length === 0) {
@@ -838,7 +845,7 @@ function omitPlan(s: SingleCrystalLiveState, input: Input): { next: OmittedMeasu
     .filter((o, i, all) => all.findIndex((x) => sameMeasurement(x, o)) === i && !s.omitted.some((x) => sameMeasurement(x, o)))
     .map((o) => ({ ...o, ...(reason ? { reason } : {}) }));
   const restoreAll = input.restore === "all";
-  const restoreList = Array.isArray(input.restore) ? (input.restore as { h: number; k: number; l: number; batch?: number }[]) : [];
+  const restoreList = Array.isArray(input.restore) ? (input.restore as { h: number; k: number; l: number; batch?: number }[]).map((r) => { const [h, k, l] = fileIndices(s.omitted, null, r.h, r.k, r.l); return { ...r, h, k, l }; }) : [];
   const restored = restoreAll ? [...s.omitted] : s.omitted.filter((o) => restoreList.some((r) => r.h === o.h && r.k === o.k && r.l === o.l && (r.batch === undefined || r.batch === o.batch)));
   if (!restoreAll) {
     for (const r of restoreList) {
@@ -979,6 +986,25 @@ function outliersView(s: SingleCrystalLiveState, count: number): string[] {
 }
 
 /** How a measurement is named to the user: its indices and batch. */
+/**
+ * The indices as the file writes them for those typed: a satellite's typed
+ * with fewer decimals (0.333 for 0.3333) is the measurement's within
+ * INDEX_TOLERANCE in each index, the tolerance that tells a satellite from a
+ * line (core/diffraction/satellites.ts); with `rotations`, of the measurement
+ * or of one of its Laue equivalents (h′ = Wᵀ·h). The typed indices where none
+ * is that near.
+ */
+export function fileIndices(rows: readonly { h: number; k: number; l: number }[], rotations: readonly SymmetryOperation["rotation"][] | null, h: number, k: number, l: number): [number, number, number] {
+  if (rows.some((r) => r.h === h && r.k === k && r.l === l)) return [h, k, l];
+  const images: [number, number, number][] = rotations ? rotations.map((R) => transformIndices(R, h, k, l) as [number, number, number]) : [[h, k, l]];
+  const near = (r: { h: number; k: number; l: number }, t: readonly number[]): boolean => Math.abs(r.h - t[0]!) <= INDEX_TOLERANCE && Math.abs(r.k - t[1]!) <= INDEX_TOLERANCE && Math.abs(r.l - t[2]!) <= INDEX_TOLERANCE;
+  for (const t of images) {
+    const r = rows.find((x) => near(x, t));
+    if (r) return [r.h, r.k, r.l];
+  }
+  return [h, k, l];
+}
+
 const measurementName = (r: { h: number; k: number; l: number; batch?: number }): string => `${r.h} ${r.k} ${r.l}${r.batch !== undefined ? ` (batch ${r.batch})` : ""}`;
 const keptKey = (r: { h: number; k: number; l: number; batch?: number }): string => `${r.h},${r.k},${r.l},${r.batch ?? ""}`;
 
