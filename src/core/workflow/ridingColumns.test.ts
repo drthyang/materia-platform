@@ -17,7 +17,9 @@ import { ridingRules } from "@/core/crystal/riding";
 import { buildPowderSpec } from "@/app/powderSpec";
 import { buildPowderProblem } from "@/core/workflow/powder";
 import { buildPdfProblem } from "@/core/workflow/pdf";
-import { build_pdf_model } from "@/mcp/tools";
+import { build_pdf_model, build_refinement } from "@/mcp/tools";
+import { withoutRiderRows } from "@/app/reopenRidingRows";
+import type { Workspace } from "@/core/project/types";
 import { hydrogenFragment } from "@/testSupport/scPages";
 
 const base = hydrogenFragment();
@@ -93,4 +95,99 @@ describe("task 036: the analytic columns of powder and PDF fits carry the riding
       for (const [id, e] of errors) expect(e, id).toBeLessThan(1e-5);
     });
   }
+});
+
+/** A powder pattern and its spec, the scale putting the tallest peak near 10⁴ counts: X-ray or neutron constant wavelength, or time of flight. */
+function powderCase(model: StructureModel, kind: "xray" | "neutron" | "tof") {
+  const pattern: PowderPattern = kind === "tof"
+    ? { id: "p", name: "p", xUnit: "tof", radiation: { kind: "neutron-tof" }, points: Array.from({ length: 900 }, (_, i) => ({ x: 3000 + i * 12, yObs: 10 })) }
+    : { id: "p", name: "p", xUnit: "twoTheta", radiation: kind === "xray" ? { kind: "xray", wavelength: 0.71073, polarization: 0.5 } : { kind: "neutron", wavelength: 1.2 }, points: Array.from({ length: 900 }, (_, i) => ({ x: 5 + i * 0.05, yObs: 10 })) };
+  const instrument = kind === "tof" ? { kind: "tof" as const, difC: 5000 } : { kind: "constantWavelength" as const, wavelength: kind === "xray" ? 0.71073 : 1.2, u: 0.01, v: -0.002, w: 0.003 };
+  const spec = buildPowderSpec(model, pattern, instrument);
+  const probe = buildPowderProblem(model, pattern, spec.params, spec.bindings, spec.profile);
+  const flat = probe.calculate(Object.fromEntries(spec.params.map((p) => [p.id, p.kind === "scale" ? 0 : p.value])));
+  const peaks = probe.calculate(Object.fromEntries(spec.params.map((p) => [p.id, p.value])));
+  const tallest = Math.max(...Array.from(peaks, (y, i) => y - flat[i]!));
+  const params = spec.params.map((p) => (p.kind === "scale" ? { ...p, value: (p.value * 1e4) / tallest } : p));
+  return { pattern, spec: { ...spec, params } };
+}
+
+const pdfPattern = { id: "g", name: "g", scatteringType: "neutron", qmax: 25, points: Array.from({ length: 300 }, (_, i) => ({ r: 0.8 + 0.02 * i, gObs: 0 })) } as unknown as PdfPattern;
+
+describe("pull request 300, fix round 1", () => {
+  // The methyl's hydrogens anisotropic, their U shared: before riding they are anisotropic, so they ride on C1 (applyRiding).
+  const shared = ridingRules(base, { sharedU: [["methyl"]] }).rules;
+  const anisoH = { ...base, riding: shared, sites: base.sites.map((s) => (/^H1/.test(s.label) ? { ...s, adp: toAnisotropic(s.adp, base.cell) } : s)) };
+  const isoShared = { ...base, riding: shared };
+
+  it("1: anisotropic hydrogens with a shared U ride: B_C1's column carries them (powder X-ray, neutron, TOF; PDF); a U-mode row on such a hydrogen goes to finite differences", () => {
+    for (const kind of ["xray", "neutron", "tof"] as const) {
+      const { pattern, spec } = powderCase(anisoH, kind);
+      const params = spec.params.map((p) => ({ ...p, fixed: p.kind !== "bIso" }));
+      const errors = worst(() => buildPowderProblem(anisoH, pattern, params, spec.bindings, spec.profile), params.filter((p) => !p.fixed));
+      expect(errors.has("B_C1"), kind).toBe(true);
+      for (const [id, e] of errors) expect(e, `${kind} ${id}`).toBeLessThan(1e-5);
+    }
+    const built = build_pdf_model({ structure: anisoH, pattern: pdfPattern });
+    // An MCP caller's row on H1A's own U modes, which rides: no analytic column (its true derivative is 0).
+    const h1a: RefinementParameter = { id: "U_H1A_0", label: "H1A U11", kind: "uAniso", value: 0.02, initialValue: 0.02, fixed: false };
+    const params = [...built.parameters.map((p) => ({ ...p, fixed: !(p.kind === "bIso" || p.kind === "uAniso") })), h1a];
+    const bindings = [...built.bindings, { parameterId: "U_H1A_0", kind: "uAniso" as const, targetId: anisoH.id, targetKey: "H1A", uBasis: [1, 0, 0, 0, 0, 0] as [number, number, number, number, number, number] }];
+    const problem = buildPdfProblem(anisoH, pdfPattern, params, bindings);
+    const free = params.filter((p) => !p.fixed);
+    expect(problem.analyticColumns!(free, free.map((p) => p.value))[free.findIndex((p) => p.id === "U_H1A_0")]).toBeNull();
+    const errors = worst(() => buildPdfProblem(anisoH, pdfPattern, params, bindings), free);
+    expect(errors.has("B_C1")).toBe(true);
+    for (const [id, e] of errors) expect(e, `PDF ${id}`).toBeLessThan(1e-5);
+  });
+
+  it("2: hydrogens sharing one refined U_iso have one row, bound to each; its column as a fresh problem's central difference", () => {
+    const { pattern, spec } = powderCase(isoShared, "xray");
+    const row = spec.params.filter((p) => p.id.startsWith("B_shared_"));
+    expect(row.map((p) => p.label)).toEqual(["H1A…H1C shared B (3 H)"]);
+    expect(spec.bindings.filter((b) => b.parameterId === row[0]!.id).map((b) => b.targetKey)).toEqual(["H1A", "H1B", "H1C"]);
+    const params = spec.params.map((p) => ({ ...p, fixed: p.kind !== "bIso" }));
+    const errors = worst(() => buildPowderProblem(isoShared, pattern, params, spec.bindings, spec.profile), params.filter((p) => !p.fixed));
+    expect(errors.has(row[0]!.id)).toBe(true);
+    for (const [id, e] of errors) expect(e, id).toBeLessThan(1e-5);
+    // Set once, the three follow.
+    expect(build_pdf_model({ structure: isoShared, pattern: pdfPattern }).parameters.filter((p) => p.id.startsWith("B_shared_"))).toHaveLength(1);
+  });
+
+  it("3: a riding hydrogen has no B, U or position row of its own on the powder and PDF pages, the Copilot and MCP; a free hydride keeps its position", () => {
+    const free = { ...base, riding: ridingRules(base, { refine: ["H3'"] }).rules };
+    for (const ids of [powderCase(free, "neutron").spec.params.map((p) => p.id), build_pdf_model({ structure: free, pattern: pdfPattern }).parameters.map((p) => p.id), build_refinement({ structure: free, pattern: powderCase(free, "neutron").pattern }).parameters.map((p) => p.id)]) {
+      expect(ids.filter((id) => /^(B|U|pos)_H1|^(B|U|pos)_H3[AB]/.test(id))).toEqual([]);
+      expect(ids.filter((id) => /^B_H3'/.test(id))).toEqual([]);
+      expect(ids.filter((id) => /^pos_H3'_/.test(id)).length).toBeGreaterThan(0);
+      expect(ids).toContain("B_C1");
+    }
+  });
+
+  it("3: a saved powder or PDF project holding such rows opens without them, said once", () => {
+    const old = buildPowderSpec(base, powderCase(base, "neutron").pattern, { kind: "constantWavelength", wavelength: 1.2 });
+    const ws = { technique: "powder", refinement: { parameters: old.params, bindings: old.bindings } } as unknown as Workspace;
+    const opened = withoutRiderRows([structure], ws);
+    const ids = (opened.workspace as unknown as { refinement: { parameters: RefinementParameter[] } }).refinement.parameters.map((p) => p.id);
+    expect(ids.filter((id) => /^(B|pos)_H/.test(id))).toEqual([]);
+    expect(ids).toContain("B_C1");
+    expect(opened.note).toMatch(/^\d+ rows on riding hydrogens' own B or position \(.*\) are not kept: a riding hydrogen's values follow its parent, as on the single-crystal page\.$/);
+    // Without riding hydrogens nothing is said.
+    expect(withoutRiderRows([base], ws).note).toBeNull();
+  });
+
+  it("4: the path: an MCP caller's structure carrying riding rules (MCP takes the structure object as given); build_refinement and build_pdf_model take it", () => {
+    const { pattern } = powderCase(structure, "neutron");
+    const r = build_refinement({ structure, pattern });
+    expect(r.parameters.some((p) => p.id === "B_C1")).toBe(true);
+    expect(r.parameters.some((p) => p.id === "B_H1A")).toBe(false);
+    // The scale that puts the tallest peak near 10⁴ counts (the central difference then sees the peaks, not rounding).
+    const probe = buildPowderProblem(structure, pattern, r.parameters, r.bindings, r.profile);
+    const flat = probe.calculate(Object.fromEntries(r.parameters.map((p) => [p.id, p.kind === "scale" ? 0 : p.value])));
+    const peaks = probe.calculate(Object.fromEntries(r.parameters.map((p) => [p.id, p.value])));
+    const tallest = Math.max(...Array.from(peaks, (y, i) => y - flat[i]!));
+    const params = r.parameters.map((p) => ({ ...p, ...(p.kind === "scale" ? { value: (p.value * 1e4) / tallest } : {}), fixed: p.kind !== "bIso" }));
+    const errors = worst(() => buildPowderProblem(structure, pattern, params, r.bindings, r.profile), params.filter((p) => !p.fixed));
+    for (const [id, e] of errors) expect(e, id).toBeLessThan(1e-5);
+  });
 });

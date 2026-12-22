@@ -42,7 +42,7 @@ import { cartesianAdpTensor, colocatedGroups, pairSourceFor, type ColocatedGroup
 import { computeGofR, computeUnscaledGofR, largestAdpNorm, pairReach, pairReachToBuild, scaleGofR, PAIR_REACH_MARGIN, type GridBlock, type PdfModelParams } from "@/core/pdf/forwardModel";
 import { computeGofRWithColumns, DUISO_DBISO, requestsUniformOver, type PdfColumnRequest } from "@/core/pdf/gradients";
 import { rotateUAniso, toIsotropic, uEquivalent } from "@/core/crystal/adp";
-import { ridingDependence, uRiders } from "@/core/crystal/riding";
+import { ridingDependence } from "@/core/crystal/riding";
 import type { Mat3, Vec3 } from "@/core/math/types";
 import { orthogonalizationMatrix } from "@/core/crystal/unitCell";
 import { mulVec } from "@/core/math/mat3";
@@ -443,7 +443,7 @@ export function buildPdfProblem(
     // mode moves their U_iso (uFactor·U_eq), and a position shift of a parent or of a neighbour that places
     // them moves them (∂x_H/∂x at these values). A row on such a hydrogen's own U or position moves nothing:
     // finite differences.
-    const riders = uRiders(applied.model);
+    const riders = applied.ridingU ?? new Map<string, readonly { readonly site: string; readonly uFactor: number }[]>();
     const ridingU = new Set([...riders.values()].flatMap((rs) => rs.map((r) => r.site)));
     const movers = new Map<string, { site: number; jacobian: Mat3 }[]>();
     const placed = new Set<string>();

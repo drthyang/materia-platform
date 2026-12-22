@@ -20,7 +20,6 @@ import { weightsFromSigma, applyExclusionMask, fitRangeMask } from "@/core/refin
 import { selectPoints } from "@/core/refinement/pointSelection";
 import { resolveTies, tieDependence } from "@/core/refinement/constraints";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
-import { uRiders } from "@/core/crystal/riding";
 import { withAtomMove } from "@/core/workflow/atomMove";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { familyMembers, powderPeakIntensities, lorentzPolarization, marchDollaseFamily } from "@/core/diffraction/intensity";
@@ -1402,7 +1401,7 @@ function occupancyAndBIsoColumns(
     };
     // The riding hydrogens: a parent's B_iso moves theirs (uFactor·B, apply.ts writes B only onto an isotropic
     // parent), and a B_iso row on such a hydrogen moves nothing (its B is its parent's): finite differences.
-    const riders = uRiders(applied.model);
+    const riders = applied.ridingU ?? new Map<string, readonly { readonly site: string; readonly uFactor: number }[]>();
     const ridingU = new Set([...riders.values()].flatMap((rs) => rs.map((r) => r.site)));
     const isotropic = new Set(applied.model.sites.filter((s) => s.adp.kind === "isotropic").map((s) => s.label));
     const weightsOf = (p: RefinementParameter, kind: "occupancy" | "bIso"): Map<string, number> | null => {

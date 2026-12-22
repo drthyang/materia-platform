@@ -52,6 +52,24 @@ the same position sum), and the 16 scripted Copilot evaluations and the fit dump
 two-phase PDF) are byte-identical to `main`. 43 test files that touch analytic columns, riding or the
 PDF fit pass.
 
+## Fix round 1 (2026-12-22)
+
+Codex: blocker; Claude: none. Reproduced first: the round's tests (`ridingColumns.test.ts`,
+"pull request 300, fix round 1") fail at `572575c7`, all four (B_C1 off by 38.6 % on the X-ray
+pattern with anisotropic, shared-U methyl hydrogens; no shared row; the riders' own rows made;
+`build_refinement` making B_H1A).
+
+| Item | Now |
+|---|---|
+| 1 | Who rides is decided from the sites before riding (`applyParameters` keeps it as `ridingU`, by `uRiders` on the pre-riding sites; `applyRiding` makes every hydrogen isotropic, so the applied model cannot tell an anisotropic hydrogen that rides from one whose shared U refines). B_C1's column with the methyl's hydrogens anisotropic and their U shared is within 5·10⁻⁷ on X-ray and neutron constant-wavelength and time-of-flight powder patterns and on the PDF; a U-mode row on such a hydrogen has no analytic column (its true derivative is 0) |
+| 2 | Hydrogens sharing one refined U_iso have one row ("H1A…H1C shared B (3 H)", `B_shared_<key>`), bound to each isotropic member, as on the single-crystal page; its column is within 5·10⁻⁷ |
+| 3 | The owner's decision: a riding hydrogen has no B, U or position row of its own on the powder and PDF pages, in the Copilot or in MCP (`structureRefinement.ts`); a hydrogen whose position refines ("free") keeps its position rows. A saved powder or PDF project holding such rows opens without them, said once: "N rows on riding hydrogens' own B or position (…) are not kept: a riding hydrogen's values follow its parent, as on the single-crystal page." (`app/reopenRidingRows.ts`) |
+| 4 | The path: riding rules live in the single-crystal workspace; on the powder and PDF side they arrive with a structure an MCP caller passes (MCP takes the structure object as given, `riding` included), or a project file's structure written so. Tested through MCP's `build_refinement` and `build_pdf_model` |
+
+Unchanged without riding hydrogens: the 16 scripted evals and the fit dumps are byte-identical to
+`main`. 120 test files that touch riding, reopening, the row builder or the analytic columns: 1162
+passed, 0 failed.
+
 ## What changes for users
 
 A powder or PDF fit of a structure with riding hydrogens now has the right Jacobian for the parents'
