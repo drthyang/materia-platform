@@ -11,6 +11,7 @@ import type { RefinementProblem } from "@/core/refinement/engine";
 import { weightsFromSigma } from "@/core/refinement/factors";
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
+import { withAtomMove } from "@/core/workflow/atomMove";
 import { singleCrystalIntensity } from "@/core/diffraction/intensity";
 
 export interface SingleCrystalCalc {
@@ -49,7 +50,7 @@ export function buildSingleCrystalProblem(
     return out;
   };
 
-  return { parameters, observations, weights, calculate };
+  return { parameters, observations, weights, calculate, ...withAtomMove([{ structure, bindings }], parameters) };
 }
 
 /** Observed vs calculated table for the current parameter values. */
