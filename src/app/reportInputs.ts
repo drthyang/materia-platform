@@ -60,7 +60,7 @@ import { APP_VERSION } from "@/app/constants";
 import { defaultInstrumentInUse } from "@/app/defaultInstruments";
 import { bankCoverage, holdNote, startingPointWarning } from "@/app/bankFollow";
 import { savedInstrumentRejected } from "@/app/savedInstrument";
-import { prmInstrumentBank } from "@/app/bankChoice";
+import { currentInstrumentBank, figures, instrumentFileOf, irfWords, lorentzZUnused, prmInstrumentBank } from "@/app/bankChoice";
 import type { InstrumentBank } from "@/parsers/instrument";
 import { minMax } from "@/core/math/extent";
 import { activeZeroAdpFixes, zeroAdpFixText, zeroAdpProposals, ZERO_ADP_BAYES } from "@/core/diagnostics/zeroAdp";
@@ -123,18 +123,25 @@ const capitalized = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1
  * in the parameter table: what a profile standard is measured against (round
  * 10, NAC against 11-BM's 2009 LaB₆ profile).
  */
-function instrumentProfileRow(instrument: InstrumentParameters, loaded: boolean, prmBank: InstrumentBank | null = null): ReportRow[] {
+export function instrumentProfileRow(instrument: InstrumentParameters, loaded: boolean, prmBank: InstrumentBank | null = null, fileBank: InstrumentBank | null = null): ReportRow[] {
   // A TOF file that gives the profile: the Instrument card's own line on it (app/tofWidthNote.ts); of a classic GSAS .prm, with its bank.
   const file = loaded ? fileProfileNote(instrument, prmBank) : null;
   if (file) return [{ label: "Instrument profile (file)", value: file.line }];
+  // A FullProf .irf's values not read (a line of numbers above JOBT/WAVE taken for the title), as the card says them, on every path below.
+  const irfNotRead = loaded && fileBank?.format === "irf" && fileBank.extras.gsasNotRead?.length ? `Not read: ${fileBank.extras.gsasNotRead.join("; ")}.` : "";
   // A file whose profile could not be read: said, since the fit ran on the page's own profile.
   const fault = loaded ? prmBank?.extras.gsasProfileNotRead : undefined;
-  if (fault !== undefined) return [{ label: "Instrument profile (file)", value: `Not read: ${fault}. The calibration (${instrument.kind === "tof" ? "difC, difA, Zero" : "the wavelength and Zero"}) is the file's; the peak shape is the page's own profile.` }];
-  if (!loaded || instrument.kind !== "constantWavelength" || instrument.u === undefined) return [];
+  if (fault !== undefined) return [{ label: "Instrument profile (file)", value: `${irfNotRead ? `${irfNotRead} ` : ""}Not read: ${fault}. The calibration (${instrument.kind === "tof" ? "difC, difA, Zero" : "the wavelength and Zero"}) is the file's; the peak shape is the page's own profile.` }];
+  if (!loaded || instrument.kind !== "constantWavelength" || instrument.u === undefined) return irfNotRead ? [{ label: "Instrument profile (file)", value: irfNotRead }] : [];
   const g = `U ${instrument.u.toFixed(3)}, V ${(instrument.v ?? 0).toFixed(3)}, W ${(instrument.w ?? 0).toFixed(3)} (Gaussian FWHM², centideg²)`;
-  const l = instrument.x !== undefined ? ` · X ${instrument.x}, Y ${instrument.y ?? 0} (Lorentzian, centideg)` : "";
+  // A FullProf .irf's X and Y are held in GSAS-II's convention (its Y as X, its X as Y, × 100): said where they are shown.
+  const irf = irfWords(fileBank, instrument);
+  const fromIrf = fileBank?.format === "irf" && fileBank.parameters.kind === "constantWavelength" && fileBank.parameters.x !== undefined;
+  const l = instrument.x !== undefined ? ` · X ${figures(instrument.x)}, Y ${figures(instrument.y ?? 0)} (Lorentzian, centideg${fromIrf ? "; GSAS-II's convention: FullProf's Y as X, its X as Y, × 100" : ""})` : "";
   const a = instrument.asymmetry ? ` · S/L ${instrument.asymmetry.sl}, H/L ${instrument.asymmetry.hl}` : "";
-  return [{ label: "Instrument profile (file)", value: `${g}${l}${a}` }];
+  const z = lorentzZUnused(fileBank);
+  const notRead = irfNotRead ? ` · ${irfNotRead}` : "";
+  return [{ label: "Instrument profile (file)", value: `${g}${l}${a}${z ? ` · ${z.line}` : ""}${irf ? ` · ${irf.lines.join(" ")}` : ""}${notRead}` }];
 }
 
 /** The cell's esds as the structure file gives them, in a few words: "a 12.7506(1), c 27.6245(3) Å", the lengths the lattice holds equal given once. */
@@ -162,7 +169,7 @@ function withEsdText(v: number, esd: number | undefined, decimals: number): stri
  * the instrument's (the starting values, from its file) subtracted — the
  * page's microstructure readout, as report rows.
  */
-function microstructureRows(params: readonly RefinementParameter[], result: RefinementResult, wavelength: number): ReportRow[] {
+export function microstructureRows(params: readonly RefinementParameter[], result: RefinementResult, wavelength: number): ReportRow[] {
   const px = params.find((p) => p.kind === "profileX");
   const py = params.find((p) => p.kind === "profileY");
   if (!px || !py || (px.fixed && py.fixed)) return [];
@@ -173,7 +180,7 @@ function microstructureRows(params: readonly RefinementParameter[], result: Refi
     ...(esd[py.id] !== undefined ? { yEsd: esd[py.id]! } : {}),
     instrument: { x: px.initialValue, y: py.initialValue },
   });
-  const ref = `the instrument's X = ${px.initialValue}, Y = ${py.initialValue} subtracted`;
+  const ref = `the instrument's X = ${figures(px.initialValue)}, Y = ${figures(py.initialValue)} subtracted`;
   return [
     { label: "Crystallite size", value: Number.isFinite(ss.sizeNm.value) ? `${withEsdText(ss.sizeNm.value, ss.sizeNm.esd, 0)} nm — Lorentzian X, Scherrer K 0.9, ${ref}` : `not resolved: X is not above the instrument's (${ref})` },
     { label: "Microstrain", value: `${withEsdText(ss.strainPpm.value, ss.strainPpm.esd, 1)} × 10⁻⁶ — Lorentzian Y, ${ref}` },
@@ -492,7 +499,7 @@ export function powderReportInput(o: {
     ...(defaultInstrument ? [{ label: "Instrument parameters", value: defaultInstrument.report }] : []),
     ...bankRow,
     // No line on what the file's profile is while the saved values are not the file's.
-    ...(rejected ? [] : instrumentProfileRow(o.instrument, o.instrumentLoaded, prmInstrumentBank(session.rawInstrument, o.instrument))),
+    ...(rejected ? [] : instrumentProfileRow(o.instrument, o.instrumentLoaded, prmInstrumentBank(session.rawInstrument, o.instrument), session.rawInstrument ? currentInstrumentBank(instrumentFileOf(session.rawInstrument.text), session.rawInstrument, o.instrument) : null)),
     { label: "Range", value: `${num(xmin, pattern.xUnit === "tof" ? 0 : 3)} – ${num(xmax, pattern.xUnit === "tof" ? 0 : 3)} ${unit} · ${pattern.points.length} points` },
     ...(o.fitRange ? [{ label: "Fit window", value: `${num(o.fitRange.min, 3)} – ${num(o.fitRange.max, 3)} (${o.xLabel}) · ${o.pointsInWindow} points` }] : []),
     { label: "Background", value: capitalized(backgroundLabel(session.powderProfile.backgroundType, session.backgroundTerms)) },

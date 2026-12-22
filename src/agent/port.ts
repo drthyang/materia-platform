@@ -114,6 +114,8 @@ export interface PowderLiveState {
     readonly refineHeld?: string;
     readonly startingPoint?: string;
     readonly banksNotRead?: string;
+    /** A term the instrument file gives that the page does not use (a constant-wavelength Lorentzian Z), in the file's own letter and unit. */
+    readonly notUsed?: string;
     /** `refineHeld` is a reopened project's hold on saved instrument values its file does not give today (app/savedInstrument.ts). */
     readonly savedValuesRejected?: true;
   };
