@@ -11,7 +11,7 @@ with the incommensurate stage.
   3/10). An incommensurate k (0.2317, 0.165) is not.
 - **Not offered** (`offeredKParameters`): the page's Continue with "Refine k" and MCP's
   `build_magnetic_model` with `refineK` get no k rows for a commensurate k, and the reason:
-  "k = (0, 0, 0.25) is commensurate (each component a fraction with denominator ≤ 12): it is
+  "k = (0, 0, 1/4) is commensurate (each component a fraction with denominator ≤ 12): it is
   held, never refined; k is refined only for an incommensurate k". The machinery's own reasons
   (a self-conjugate k, one the little group fixes) come first. On the page the "Refine k" box is
   not shown; "k held fixed" stands in its place with the reason as its tooltip; Continue with k
@@ -58,6 +58,25 @@ refused; the refusal printed 0.3333333333.
 
 Not checked in a browser: the button's line and click (the function behind them, `savedKOffModel`
 and the restore it returns, is tested).
+
+## Fix round 2 (2026-12-22)
+
+Both reviewers: blocker (item 1). Reproduced first at `e6cdcb9d` (`kHeld.test.ts`, "pull request
+299, fix round 2"): a project `main` saved after refining k (model and row 0.2486, the row built
+at ¼) showed no mismatch; a scale-only fit wrote a held row's 0.2503 into the model; a binding to
+another key was refused; 0.17 was refused without saying how it was read.
+
+| Item | Now |
+|---|---|
+| 1 | The commensurate k is the fraction each k row was built at (its initialValue, kept in the saved file) where it reads as one (`heldK`); the mismatch and the refusal judge against it, so `main`'s saved 0.2486 shows "Saved k₃ = 0.2486; the model's k₃ = ¼." and refining it is refused. A fit writes k into the model only from a k row it moved (`withFitResult`, `rowMovedBy`): a held row's value never goes into the model |
+| 2 | Restore removes a tie on the k row (the row it followed unchanged), holds it at the fraction, sets the model's k to it, and is a named History step; the line says so: "… Restore removes the tie on k₃; the row it followed is unchanged." |
+| 3 | The line and its button sit at the top of the parameter panel, whatever rows carry k (a cellLength row bound to k₃ included), not in the Propagation vector group |
+| 4 | A tied k row is judged by its value: each free row moved two ways; a tie that stays (factor 0) moves nothing. (The tie parser takes no "sum(lead, −lead)"; "= 0.25+0*sum(lead)" is the constant form it writes) |
+| 5 | A propagationK binding to a key other than k1–k3 moves no k; a row that reads as the same fraction (0.3333 for ⅓) is no mismatch; this report quotes "k = (0, 0, 1/4)" as the code prints it |
+| 6 | The coordinator's decision: a rough decimal is held as its fraction, and the refusal and the "k held fixed" tooltip name it: "k = (0, 0, 0.17), read as (0, 0, 1/6) (more decimals for an incommensurate k), is commensurate …" |
+
+Not checked in a browser: the line and the button's place and click (`withHeldModelK` and
+`savedKOffModel`, behind them, are tested).
 
 ## What changes for users
 

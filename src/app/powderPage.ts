@@ -10,7 +10,7 @@
  * Prefit was a plain refine (docs/AGENT_REVIEW.md).
  */
 
-import { rowMovedBy } from "@/core/magnetic/refinableK";
+import { rowMovedBy, type savedKOffModel } from "@/core/magnetic/refinableK";
 import { tofAbscissaeOf } from "@/parsers/tofBins";
 import { modelAlongAxes } from "@/core/magnetic/moment";
 import { momentEntriesFrom, type MomentEntry } from "@/core/crystal/cellExpansion";
@@ -1040,6 +1040,22 @@ function nuclearRequest(page: PowderPageModel, parameters: readonly RefinementPa
 export function powderFit(client: PowderCompute, page: PowderPageModel, options: Partial<RefinementOptions>, gpu = false, onProgress?: PowderProgress): Promise<RefinementResult> {
   if (magneticApplied(page.session)) return client.refineMagneticPowderParallel(magneticSpec(page), { ...options, ...momentsOnlyEsdOptions(page.session.powderParams) });
   return client.refinePowderParallel({ ...nuclearRequest(page), options, useGpu: gpu }, onProgress);
+}
+
+/**
+ * "Restore and hold" (savedKOffModel): each k row off its fraction back to it,
+ * held, a tie on it removed (the row it followed unchanged), and the model's k
+ * set to the commensurate k the rows were built at.
+ */
+export function withHeldModelK(s: Session, off: NonNullable<ReturnType<typeof savedKOffModel>>): Session {
+  const powderParams = s.powderParams.map((p) => {
+    const r = off.restore.find((x) => x.id === p.id);
+    if (!r) return p;
+    const { expression: _e, group: _g, ...rest } = p as RefinementParameter & { group?: unknown };
+    return { ...rest, value: r.value, fixed: true } as RefinementParameter;
+  });
+  const magnetic = s.magnetic ? { ...s.magnetic, propagation: [off.k, ...s.magnetic.propagation.slice(1)] } : s.magnetic;
+  return { ...s, powderParams, ...(magnetic ? { magnetic } : {}) };
 }
 
 /** A fit's values on the session, and with a magnetic model applied, its refined moments. */

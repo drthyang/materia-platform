@@ -110,7 +110,7 @@ import { offsetNote } from "@/core/diagnostics/powderValidation";
 import { secondLine, type InstrumentConstants, type InstrumentParameters } from "@/core/diffraction/instrument";
 import { type Session, SYNTHETIC_SOURCE, EMPTY_SOURCE } from "@/app/powderSession";
 import {
-  BACKGROUND_TERMS, backgroundTermsEntry, curvesGoodnessOfFit, extentOf, pageAgreement, hasTensorAdp, magneticApplied as magneticAppliedOn, magneticProfileOf, momentRowsFree as momentRowsFreeOn, observationsIn, posteriorRun, powderFit as powderFitOn,
+  BACKGROUND_TERMS, backgroundTermsEntry, withHeldModelK, curvesGoodnessOfFit, extentOf, pageAgreement, hasTensorAdp, magneticApplied as magneticAppliedOn, magneticProfileOf, momentRowsFree as momentRowsFreeOn, observationsIn, posteriorRun, powderFit as powderFitOn,
   liveMagneticOf, powderMomentEntries, powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR as weightedROf, withAnisotropicAdp, withAntisitePair, withBackgroundTerms,
   withBackgroundType, withCorrections, withMagneticModelRows, withMagneticPreview, withMomentRoundRows, withMustrain, withPageParameterTies, withReset, withSiteTies, withSiteTotal, withParameter, pageAxis, powderMomentFit, residualPeaksOf, magneticModelSummary,
   changed, snapshotHolds, specInstrumentOf, withFit, withFixed, withZeroAdpApplied, withZeroAdpPruned, withZeroAdpReleased, zeroAdpOf, type FittedMoments, type PowderPage, type PowderPageModel,
@@ -643,8 +643,9 @@ export function PowderWorkbench({
   }
 
   /** A saved k row off its model's commensurate k (savedKOffModel): back to the model's fraction, held, in one edit. */
-  function restoreModelK(restore: readonly { readonly id: string; readonly value: number }[]): void {
-    editRows((s) => restore.reduce((acc, r) => withParameter(acc, r.id, { value: r.value, fixed: true }), s));
+  function restoreModelK(off: NonNullable<ReturnType<typeof savedKOffModel>>): void {
+    editRows((s) => withHeldModelK(s, off));
+    stepHistory?.requestStep("settings", off.label);
   }
 
   /** Hand the magnetic model + moment parameters to the refinement page: add the
@@ -2129,16 +2130,17 @@ export function PowderWorkbench({
                 highlight={bankFollow}
                 shown={active && step === 0}
                 warnings={occupancyWarnings}
-                notice={<ZeroAdpNotice proposals={zeroAdp.proposals} applied={zeroAdp.applied} busy={busy} onApply={applyZeroAdp} onRelease={releaseZeroAdp} result={powderResult} parameters={powderParams} />}
+                notice={<>
+                  {/* A saved k row off its model's commensurate k: at the top of the panel, whatever rows carry k (task 041, round 2). */}
+                  {savedKOff && (
+                    <div data-testid="saved-k-off" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "4px 0" }}>
+                      <span style={themeLabel}>{savedKOff.line}</span>
+                      <button style={toolbarBtn} onClick={() => restoreModelK(savedKOff)} title="The row goes back to the commensurate k it was built at and is held: a commensurate k is held, never refined">{savedKOff.label}</button>
+                    </div>
+                  )}
+                  <ZeroAdpNotice proposals={zeroAdp.proposals} applied={zeroAdp.applied} busy={busy} onApply={applyZeroAdp} onRelease={releaseZeroAdp} result={powderResult} parameters={powderParams} />
+                </>}
                 groupControls={tofViewOnly ? undefined : {
-                  ...(savedKOff ? {
-                    "Propagation vector": (
-                      <>
-                        <span style={themeLabel}>{savedKOff.line}</span>
-                        <button style={toolbarBtn} onClick={() => restoreModelK(savedKOff.restore)} title="The row goes back to the model's commensurate k and is held: a commensurate k is held, never refined">{savedKOff.label}</button>
-                      </>
-                    ),
-                  } : {}),
                   "Instrument / profile": (
                     <CorrectionControls corrections={session.corrections} twoTheta={session.pattern.xUnit === "twoTheta"} onChange={setCorrections} />
                   ),

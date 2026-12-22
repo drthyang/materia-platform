@@ -18,6 +18,9 @@ import { buildMagneticSingleCrystalProblem } from "@/core/workflow/magnetic";
 import { buildMpdfProblem } from "@/core/workflow/mpdf";
 import { buildMagneticPowderProblem } from "@/core/workflow/magneticPowder";
 import * as tools from "@/mcp/tools";
+import { withFitResult, withHeldModelK } from "@/app/powderPage";
+import type { Session } from "@/app/powderSession";
+import type { RefinementResult } from "@/core/refinement/types";
 
 const structure: StructureModel = {
   id: "helix", name: "helix",
@@ -32,7 +35,8 @@ const HELD = "k = (0, 0, 1/4) is commensurate (each component a fraction with de
 describe("task 041: a commensurate k is held on the powder page", () => {
   it("which k are commensurate: as written, each component p/q with q ≤ 12", () => {
     expect(commensurateKText([0, 0, 0.25])).toBe(HELD);
-    expect(commensurateKText([0, 0, 0.3333])).toMatch(/^k = \(0, 0, 1\/3\) is commensurate/);
+    // Written 0.3333, read as ⅓: named since round 2 (item 6).
+    expect(commensurateKText([0, 0, 0.3333])).toMatch(/^k = \(0, 0, 0\.3333\), read as \(0, 0, 1\/3\) \(more decimals for an incommensurate k\), is commensurate/);
     expect(commensurateKText([0.1, 0.2, 0.3])).not.toBeNull();
     expect(commensurateKText([0, 0, 0.2317])).toBeNull();
     expect(commensurateKText([0, 0, 0.165])).toBeNull();
@@ -102,7 +106,7 @@ describe("pull request 299, fix round 1", () => {
     const saved = held.map((p) => (p.id === "prop_k3" ? { ...p, value: 0.2503 } : p));
     const bindings = [...m.bindings, ...rows.bindings];
     const off = savedKOffModel(m.magnetic, saved, bindings)!;
-    expect(off).toEqual({ line: "Saved k₃ = 0.2503; the model's k₃ = ¼.", label: "Restore and hold ¼", restore: [{ id: "prop_k3", value: 0.25 }] });
+    expect(off).toEqual({ line: "Saved k₃ = 0.2503; the model's k₃ = ¼.", label: "Restore and hold ¼", restore: [{ id: "prop_k3", value: 0.25, untie: false }], k: [0, 0, 0.25] });
     // Held, the saved calculation stands: the fit builds, at the row's k.
     expect(() => buildMagneticPowderProblem(structure, m.magnetic, pattern, [...m.params, ...saved], bindings)).not.toThrow();
     // Freed, refused, with the line and the button's words.
@@ -120,5 +124,67 @@ describe("pull request 299, fix round 1", () => {
   it("5: a mixed k ((1/4, 0, 0.2317)) is not held now: its rows are offered per symmetry, as on main", () => {
     const mixed = build([0.25, 0, 0.2317]);
     expect(offeredKParameters(structure, mixed.magnetic)).toEqual(propagationKParameters(structure, mixed.magnetic));
+  });
+});
+
+describe("pull request 299, fix round 2", () => {
+  const m = build([0, 0, 0.25]);
+  const rows = propagationKParameters(structure, m.magnetic);
+  const bindings = [...m.bindings, ...rows.bindings];
+  const held = rows.params.map((p) => ({ ...p, fixed: true })) as RefinementParameter[];
+  const scale: RefinementParameter = { id: "lead", label: "lead", kind: "scale", value: 17, initialValue: 17, fixed: false };
+
+  it("1: a project main saved after refining k (model and row 0.2486, the row built at ¼) shows the mismatch and refuses k", () => {
+    const mainSaved = { ...m.magnetic, propagation: [[0, 0, 0.2486]] as Vec3[] };
+    const saved = held.map((p) => (p.id === "prop_k3" ? { ...p, value: 0.2486 } : p));
+    const off = savedKOffModel(mainSaved, saved, bindings)!;
+    expect(off.line).toBe("Saved k₃ = 0.2486; the model's k₃ = ¼.");
+    expect(off.k).toEqual([0, 0, 0.25]);
+    const freed = saved.map((p) => (p.id === "prop_k3" ? { ...p, fixed: false } : p));
+    expect(() => buildMagneticPowderProblem(structure, mainSaved, pattern, [...m.params, ...freed], bindings)).toThrow(`is free, but ${HELD}. Hold it. Saved k₃ = 0.2486; the model's k₃ = ¼. Restore and hold ¼ first.`);
+  });
+
+  it("1: a fit that does not move k never writes a held row's value into the model", () => {
+    const saved = held.map((p) => (p.id === "prop_k3" ? { ...p, value: 0.2503 } : p));
+    const s = { structure, extraPhases: [], magnetic: m.magnetic, powderParams: [...m.params, scale, ...saved], powderBindings: bindings } as unknown as Session;
+    // A fit's result carries every row's value, the held k row's too.
+    const after = withFitResult(s, { parameters: { ...Object.fromEntries(s.powderParams.map((p) => [p.id, p.value])), lead: 20 } } as unknown as RefinementResult);
+    expect(after.magnetic!.propagation[0]).toEqual([0, 0, 0.25]);
+    // The notice stays, and Restore sets the row and the model.
+    expect(savedKOffModel(after.magnetic!, after.powderParams, bindings)!.line).toBe("Saved k₃ = 0.2503; the model's k₃ = ¼.");
+  });
+
+  it("2: Restore removes a tie on the k row (the row it followed unchanged), holds it at the fraction and sets the model's k", () => {
+    const tied = held.map((p) => (p.id === "prop_k3" ? { ...p, value: 0.2503, expression: "= lead" } : p));
+    const params = [...m.params, { ...scale, value: 0.2503 }, ...tied];
+    const off = savedKOffModel(m.magnetic, params, bindings)!;
+    expect(off.line).toBe("Saved k₃ = 0.2503; the model's k₃ = ¼. Restore removes the tie on k₃; the row it followed is unchanged.");
+    const s = { structure, extraPhases: [], magnetic: { ...m.magnetic, propagation: [[0, 0, 0.2503]] }, powderParams: params, powderBindings: bindings } as unknown as Session;
+    const back = withHeldModelK(s, off);
+    const k3 = back.powderParams.find((p) => p.id === "prop_k3")!;
+    expect([k3.value, k3.fixed, k3.expression]).toEqual([0.25, true, undefined]);
+    expect(back.powderParams.find((p) => p.id === "lead")!.value).toBe(0.2503);
+    expect(back.magnetic!.propagation[0]).toEqual([0, 0, 0.25]);
+    expect(savedKOffModel(back.magnetic!, back.powderParams, bindings)).toBeNull();
+  });
+
+  it("4: a tie judged by value: one that stays at 0.25 whatever lead does moves nothing; a real tie does", () => {
+    const tied = (expression: string) => held.map((p) => (p.id === "prop_k3" ? { ...p, expression } : p));
+    // (The tie parser takes no "sum(lead, −lead)"; a sum with factor 0 is the constant it can write.)
+    for (const constant of ["= 0.25+0*sum(lead)", "= 0*lead+0.25"]) expect(() => buildMagneticPowderProblem(structure, m.magnetic, pattern, [...m.params, scale, ...tied(constant)], bindings), constant).not.toThrow();
+    expect(() => buildMagneticPowderProblem(structure, m.magnetic, pattern, [...m.params, scale, ...tied("= 0.01*lead+0.08")], bindings)).toThrow("Hold lead or remove the tie");
+  });
+
+  it("5: a k binding to another key moves no k; a row reading as the same fraction (0.3333 for ⅓) is no mismatch", () => {
+    const other: RefinementParameter = { id: "other", label: "other", kind: "cellLength", value: 5, initialValue: 5, fixed: false };
+    expect(() => buildMagneticPowderProblem(structure, m.magnetic, pattern, [...m.params, ...held, other], [...bindings, { parameterId: "other", kind: "propagationK" as const, targetId: m.magnetic.id, targetKey: "k4" }])).not.toThrow();
+    const third = build([0, 0, 0.3333]);
+    const r3 = propagationKParameters(structure, third.magnetic);
+    expect(savedKOffModel(third.magnetic, r3.params.map((p) => ({ ...p, value: p.id === "prop_k3" ? 0.3333 : p.value })), r3.bindings)).toBeNull();
+  });
+
+  it("6: a rough decimal (0.17) is held as ⅙, and the refusal and the k-held tooltip name the fraction it was read as", () => {
+    expect(commensurateKText([0, 0, 0.17])).toBe("k = (0, 0, 0.17), read as (0, 0, 1/6) (more decimals for an incommensurate k), is commensurate (each component a fraction with denominator ≤ 12): it is held, never refined; k is refined only for an incommensurate k");
+    expect(offeredKParameters(structure, build([0, 0, 0.17]).magnetic).notes[0]).toContain("read as (0, 0, 1/6)");
   });
 });
