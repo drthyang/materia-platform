@@ -19,7 +19,7 @@ import { buildMagneticPowderProblem, magneticComponentCurve } from "@/core/workf
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { multiPhaseCurves } from "@/core/workflow/multiPhase";
 import { applyParameters } from "@/core/workflow/apply";
-import { isUserTie, withCurrentTies, withEqualTies, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { isUserTie, withCurrentTies, withEqualTies, type EqualTieUpdate, withoutMovedEsds, patchedRow, withoutTiedEsds } from "@/core/refinement/constraints";
 import { activeZeroAdpFixes, withFixRecorded, withZeroAdpProposal, zeroAdpFix, zeroAdpProposals, type ZeroAdpFix, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
 import type { PeakShape } from "@/core/diffraction/profile";
 import { evaluateBackground, interpAnchors, type BackgroundType } from "@/core/diffraction/background";
@@ -286,9 +286,21 @@ export function withParameterTies(s: Session, update: EqualTieUpdate): Session {
   return withZeroAdpPruned({ ...s, powderParams: withCurrentTies(withEqualTies(withCurrentTies(s.powderParams), update)) });
 }
 
+/**
+ * Ties made or released on the page after a fit, as on the single-crystal page:
+ * the fit stays, a follower takes its leader's value and esd, a released row
+ * has none until the next fit, and untouched rows keep theirs.
+ */
+export function withPageParameterTies(p: PowderPage, update: EqualTieUpdate): PowderPage {
+  const session = withParameterTies(p.session, update);
+  const { snapshot: _snapshot, ...rest } = p;
+  return { ...rest, session, result: withoutTiedEsds(p.result, session.powderParams, update.release) };
+}
+
 /** One row edited in the parameter panel; the rows tied to it follow. */
 export function withParameter(s: Session, id: string, patch: Partial<RefinementParameter>): Session {
-  return { ...s, powderParams: withCurrentTies(s.powderParams.map((p) => (p.id === id ? { ...p, ...patch } : p))) };
+  // A value edited, and those that follow it, lose an esd they carried; the fit's, on the page, goes with it (editedSinceFit).
+  return { ...s, powderParams: withCurrentTies(s.powderParams.map((p) => (p.id === id ? patchedRow(p, patch) : p))) };
 }
 
 /** Toggle tying position/ADP across shared (disordered) sites, or set the sites' totals (an empty set: every site full). */
@@ -406,7 +418,7 @@ export function zeroAdpOf(p: Pick<PowderPage, "session" | "result">): { proposal
 /** A B-at-0 option the user chose (the preferred one, 0, by default): its tie or held value on the row, and its record. Rule C has none to apply. */
 export function withZeroAdpApplied(s: Session, proposal: ZeroAdpProposal, option = 0, how: { readonly chosenBy?: "user" | "agent-auto"; readonly reason?: string } = {}): Session {
   const fix = zeroAdpFix(proposal, option, how);
-  return { ...s, powderParams: withCurrentTies(withZeroAdpProposal(s.powderParams, proposal, option)), zeroAdpFixes: withFixRecorded(activeZeroAdpFixes(s.powderParams, s.zeroAdpFixes), fix) };
+  return { ...s, powderParams: withoutMovedEsds(s.powderParams, withCurrentTies(withZeroAdpProposal(s.powderParams, proposal, option))), zeroAdpFixes: withFixRecorded(activeZeroAdpFixes(s.powderParams, s.zeroAdpFixes), fix) };
 }
 
 /** The B-at-0 records the rows still carry: one the user overrode (a tie released, the row freed or retyped) goes, so a later tie of their own is never claimed by the rule. */

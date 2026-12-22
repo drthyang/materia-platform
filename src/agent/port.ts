@@ -304,6 +304,10 @@ export interface SingleCrystalLiveState {
   readonly satellitesLeftOut: number;
   /** Those reflections as Refine moments takes them: merged, when the page merges the equivalents, before the omissions and the resolution range. */
   readonly satellitesMomentSet: number;
+  /** Under a magnetic model, each batch of satellites alone: the row that ties its scale to the first nuclear batch's, whether it refines, and the warning (one line, and why). */
+  readonly satelliteBatchScales: readonly { readonly rowIds: readonly string[]; readonly free: boolean; readonly line: string; readonly details: string }[];
+  /** Whether freeing these rows leaves the moment undetermined, where the rows tie it now (satelliteBatchScale.ts): the user's to approve. */
+  readonly satelliteUnties: (ids: readonly string[]) => boolean;
   /** Of `satellitesMomentSet`, how many the magnetic page's Refine moments fits: the omissions and the resolution range leave out the rest. */
   readonly satellitesMomentFit: number;
   /** The measurement as loaded, every equivalent apart, without those: what the data reading reads when the fit runs on the merged set. */
