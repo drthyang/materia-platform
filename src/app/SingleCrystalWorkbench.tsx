@@ -35,13 +35,13 @@ import { dispersionLine } from "@/core/scattering/dispersion";
 import { EXTINCTION_MODELS, EXTINCTION_MODEL_LABELS } from "@/core/diffraction/singleCrystalFactors";
 import { nonPositiveDefiniteSites } from "@/core/crystal/adp";
 import { ridingStepLabel, type RidingOptions } from "@/core/crystal/riding";
-import { esdsWithTies, tieStepLabel, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { tieStepLabel, type EqualTieUpdate, editedSinceFit, fittedEsds, shownEsds } from "@/core/refinement/constraints";
 import type { MagneticModel } from "@/core/magnetic/types";
 import {
   filterWarning, liveStateOf, magneticCifNote, momentFit, momentFitNote, nothingToFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
   twinStepLabel, withAdpModel, withDataset, withExtinctionModel, withFit, withFixed, withHand, withLoadedStructure, withMagneticModel, withMerged, withOmitted,
   withOutlierFilter, withParameter, withParameterTies, withRadiation, withReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting,
-  workspaceOf, type Probe,
+  satelliteBatchScales, workspaceOf, type Probe,
 } from "@/app/singleCrystalPage";
 import { KSearchPanel } from "@/components/KSearchPanel";
 import type { MagneticFit } from "@/app/magneticStep";
@@ -167,6 +167,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   const nonPositiveDefinite = useMemo(() => nonPositiveDefiniteSites(refinedStructure), [refinedStructure]);
   // Merged under a magnetic model, the satellites kept as measured: said, with both counts.
   const satellitesKept = satellitesKeptText(view.fittedSet.merged, view.fittedSet.reflections.length);
+  // Under a magnetic model, a batch of satellites alone: its scale, held at the first nuclear batch's, and why (satelliteBatchScale.ts).
+  const satelliteBatchWarnings = satelliteBatchScales(model).map((b) => ({ text: b.line, details: b.details }));
   const outliers = useMemo(
     () => [...comparison.rows].sort((a, b) => Math.abs(b.deltaOverSigma) - Math.abs(a.deltaOverSigma)).slice(0, 6),
     [comparison],
@@ -461,12 +463,14 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     const fraction = (i: number) => params.find((p) => p.kind === "twinFraction" && bindings.some((b) => b.parameterId === p.id && b.targetKey === String(i + 1)));
     if (twinLaws.length === 1 && isInversion(twinLaws[0]!) && fraction(0)) {
       const p = fraction(0)!;
-      return { flack: withEsdText(p.value, result?.esd[p.id]), absStructureDetails: "Refined as an inversion twin." };
+      return { flack: withEsdText(p.value, fittedEsds(params, result)[p.id]), absStructureDetails: "Refined as an inversion twin." };
     }
     const inverted = twinLaws.flatMap((law, i) => (improper(law.matrix) ? [fraction(i)] : []));
     if (twinLaws.length > 1 && inverted.length > 0 && inverted.every((p) => p)) {
       const x = inverted.reduce((t, p) => t + p!.value, 0);
-      return { flack: withEsdText(x, result?.combinationEsd?.flack), absStructureDetails: `Refined as a ${twinLaws.length + 1}-component twin of both hands (SHELXL's TWIN with the inversion); the Flack x is the inverted domains' fractions together, its su from the full covariance.` };
+      // A fraction edited since the fit: the sum has no esd.
+      const edited = editedSinceFit(params, result);
+      return { flack: withEsdText(x, inverted.some((p) => edited.has(p!.id)) ? undefined : result?.combinationEsd?.flack), absStructureDetails: `Refined as a ${twinLaws.length + 1}-component twin of both hands (SHELXL's TWIN with the inversion); the Flack x is the inverted domains' fractions together, its su from the full covariance.` };
     }
     const r = effectiveRadiation;
     if (r.kind !== "xray" || !dispersionLine(r.wavelength)) return {};
@@ -802,6 +806,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
               outlierFilter={outlierFilter}
               omitted={filterOn ? { count: excluded, rule: filterRuleText(model.filter) } : undefined}
               schemeInUse={weighting !== null}
+              cautions={satelliteBatchWarnings}
             />
           ) : (<>
           {/* Fo² vs Fc² beside the 3D structure model; stacks when the panel is narrow. */}
@@ -851,7 +856,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
         {/* Parameters — the shared collapsible panel, single-crystal actions. */}
         <ParameterPanel
           params={params}
-          esd={result ? esdsWithTies(params, result) : undefined}
+          esd={result ? shownEsds(params, result) : undefined}
+          {...(satelliteBatchWarnings.length > 0 ? { warnings: satelliteBatchWarnings } : {})}
           onChange={onParamChange}
           onRefine={() => runRefine(false)}
           onThorough={() => void runThorough()}

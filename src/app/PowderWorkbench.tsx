@@ -32,7 +32,7 @@ import type { PowderProfile } from "@/core/workflow/powder";
 import { magneticComponentCurve } from "@/core/workflow/magneticPowder";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { pageInstrument } from "@/core/workflow/backgroundDefaults";
-import { esdsWithTies, resolveTies, type EqualTieUpdate } from "@/core/refinement/constraints";
+import { resolveTies, type EqualTieUpdate, editedSinceFit, fittedEsds, esdsForDerived, shownEsds } from "@/core/refinement/constraints";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { extractSizeStrain } from "@/core/diffraction/microstructure";
 import { PEAK_CORRECTION_IDS, type CorrectionsUpdate, type SiteTies, type MustrainModel, type SampleCorrections, type PeakCorrectionId } from "@/app/powderSpec";
@@ -113,7 +113,7 @@ import { type Session, SYNTHETIC_SOURCE, EMPTY_SOURCE } from "@/app/powderSessio
 import {
   BACKGROUND_TERMS, backgroundTermsEntry, curvesGoodnessOfFit, extentOf, pageAgreement, hasTensorAdp, magneticApplied as magneticAppliedOn, magneticProfileOf, momentRowsFree as momentRowsFreeOn, observationsIn, posteriorRun, powderFit as powderFitOn,
   powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR as weightedROf, withAnisotropicAdp, withAntisitePair, withBackgroundTerms,
-  withBackgroundType, withCorrections, withMagneticModelRows, withMagneticPreview, withMomentRoundRows, withMustrain, withParameterTies, withReset, withSiteTies, withSiteTotal, withParameter, pageAxis, powderMomentFit, residualPeaksOf, magneticModelSummary,
+  withBackgroundType, withCorrections, withMagneticModelRows, withMagneticPreview, withMomentRoundRows, withMustrain, withPageParameterTies, withReset, withSiteTies, withSiteTotal, withParameter, pageAxis, powderMomentFit, residualPeaksOf, magneticModelSummary,
   changed, snapshotHolds, specInstrumentOf, withFit, withFixed, withZeroAdpApplied, withZeroAdpPruned, withZeroAdpReleased, zeroAdpOf, type FittedMoments, type PowderPage, type PowderPageModel,
 } from "@/app/powderPage";
 import { zeroAdpStepLabel, type ZeroAdpChoice, type ZeroAdpFix, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
@@ -703,7 +703,8 @@ export function PowderWorkbench({
    * release such ties (the rows come back fixed at their value).
    */
   function setParameterTies(update: EqualTieUpdate): void {
-    change((s) => withParameterTies(s, update));
+    // The fit stays: a follower takes its leader's value and esd (withPageParameterTies), as on the single-crystal page.
+    setPage((p) => withPageParameterTies(p, update));
     const label = update.equal
       ? `Tie ${update.equal.slice(1).join(", ")} = ${update.equal[0]}`
       : `Release ${(update.release ?? []).join(", ")}`;
@@ -780,7 +781,9 @@ export function PowderWorkbench({
   /** Reset every powder parameter to its initial value and clear the result. */
   function resetPowderParams(ids?: readonly string[]): void {
     const only = ids ? new Set(ids) : null;
-    change((s) => withReset(s, ids));
+    // A reset of some rows is an edit of those rows: the fit stays, and they and their followers have no esd of it (editedSinceFit).
+    if (only) editRows((s) => withReset(s, ids));
+    else change((s) => withReset(s, ids));
     setMessage(only ? `Reset ${[...only].join(", ")} to the starting value${only.size === 1 ? "" : "s"}.` : "Parameters reset to initial values.");
     stepHistory?.requestStep("edit", only ? `Reset ${[...only].join(", ")}` : "Reset to starting values");
   }
@@ -1137,8 +1140,9 @@ export function PowderWorkbench({
   // esds, so passing the starting model writes pre-refinement values annotated
   // with post-refinement uncertainties.
   function exportPhaseCif(target: StructureModel, withMoments: boolean): void {
-    // A tied row (a shared site's last occupancy) carries its tie's esd, as the report does.
-    const esds = esdsWithTies(powderParams, powderResult);
+    // A tied row (a shared site's last occupancy) carries its tie's esd, as the report does; a row edited since the fit
+    // NaN, so that the CIF gives it, and what it computes from it, none.
+    const esds = esdsForDerived(powderParams, powderResult);
     const withEsd = powderParams.map((p) => {
       const e = esds[p.id];
       return e !== undefined ? { ...p, esd: e } : { ...p };
@@ -1218,10 +1222,10 @@ export function PowderWorkbench({
   function writeBundle(target: "fullprof" | "gsas2"): void {
     // A reopened project's saved instrument values that its file does not give today are not written out as a
     // calibration: refinementBundle refuses them itself (core/diffraction/instrumentAgainstFile.ts), for every caller.
-    const withEsd = powderParams.map((p) => {
-      const e = powderResult?.esd[p.id];
-      return e !== undefined ? { ...p, esd: e } : { ...p };
-    });
+    // A row edited since the fit carries NaN, as the page's CIF has it: it, and what it moves, are written without an esd.
+    const edited = editedSinceFit(powderParams, powderResult);
+    const esds = fittedEsds(powderParams, powderResult);
+    const withEsd = powderParams.map((p) => (edited.has(p.id) ? { ...p, esd: Number.NaN } : esds[p.id] !== undefined ? { ...p, esd: esds[p.id]! } : { ...p }));
     const s = powderResult?.agreement.goodnessOfFit;
     const refinement: CifRefinementMeta | undefined = powderResult && wRpct !== ""
       ? { rwp: Number(wRpct), ...(s !== undefined ? { gof: s } : {}), nParam: withEsd.filter((p) => !p.fixed && !p.expression).length }
@@ -1438,7 +1442,8 @@ export function PowderWorkbench({
       const pm = powderParams.find((p) => p.kind === "mustrainIso");
       if (!pm) return null;
       const muSample = Math.sqrt(Math.max(pm.value * pm.value - pm.initialValue * pm.initialValue, 0));
-      const esdMu = powderResult?.esd?.[pm.id];
+      // A row edited since the fit has no esd here either (fittedEsds), as in the report.
+      const esdMu = fittedEsds(powderParams, powderResult)[pm.id];
       const esdSample = esdMu !== undefined && muSample > 1e-9 ? esdMu * (pm.value / muSample) : undefined;
       return {
         sizeNm: { value: NaN }, sizeAngstrom: { value: NaN },
@@ -1453,8 +1458,9 @@ export function PowderWorkbench({
     const py = powderParams.find((p) => p.kind === "profileY");
     if (!px && !py) return null;
     const wavelength = pattern.radiation.wavelength;
-    const xEsd = powderResult?.esd?.[px?.id ?? ""];
-    const yEsd = powderResult?.esd?.[py?.id ?? ""];
+    const fitted = fittedEsds(powderParams, powderResult);
+    const xEsd = fitted[px?.id ?? ""];
+    const yEsd = fitted[py?.id ?? ""];
     return extractSizeStrain({
       x: px?.value ?? 0,
       y: py?.value ?? 0,
@@ -2094,7 +2100,7 @@ export function PowderWorkbench({
                   the whole column. */}
               <ParameterPanel
                 params={powderParams}
-                esd={powderResult ? esdsWithTies(powderParams, powderResult) : undefined}
+                esd={powderResult ? shownEsds(powderParams, powderResult) : undefined}
                 reveal={revealGroup}
                 onChange={patchPowder}
                 onRefine={() => runPowder()}
