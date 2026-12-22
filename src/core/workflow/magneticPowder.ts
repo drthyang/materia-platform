@@ -33,7 +33,7 @@ import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { phaseBindingsFor, type PowderPhase } from "@/core/workflow/multiPhase";
 import { buildPeaks, createPeakBuilder, createTofWidthGuard, magneticDRange, modelledFitRange, placePeaks, powderPointWeights, startValues } from "@/core/workflow/powder";
 import { satelliteIntensities } from "@/core/magnetic/powderAverage";
-import { commensurateKText, movingPropagationRow, resolvePropagation, savedKOffModel } from "@/core/magnetic/refinableK";
+import { commensurateKText, heldK, movingPropagationRow, resolvePropagation, savedKOffModel } from "@/core/magnetic/refinableK";
 import { lorentzPolarization } from "@/core/diffraction/intensity";
 import { synthesizePattern } from "@/core/diffraction/profile";
 
@@ -260,7 +260,7 @@ export function buildMagneticPowderProblem(
   // The model's k decides (a saved row off its fraction is refused until restored: savedKOffModel); else the k the rows give.
   const moving = movingPropagationRow(parameters, bindings);
   const k = magnetic.propagation[0];
-  const held = moving && k ? commensurateKText(k) ?? commensurateKText(resolvePropagation(k, bindings, resolveTies(parameters, startValues(parameters))) ?? k) : null;
+  const held = moving && k ? commensurateKText(heldK(magnetic, parameters, bindings) ?? k) ?? commensurateKText(resolvePropagation(k, bindings, resolveTies(parameters, startValues(parameters))) ?? k) : null;
   if (moving && held) {
     const off = savedKOffModel(magnetic, parameters, bindings);
     const restore = off ? ` ${off.line} ${off.label} first.` : "";

@@ -10,6 +10,7 @@
  * Prefit was a plain refine (docs/AGENT_REVIEW.md).
  */
 
+import { rowMovedBy } from "@/core/magnetic/refinableK";
 import { tofAbscissaeOf } from "@/parsers/tofBins";
 import { modelAlongAxes } from "@/core/magnetic/moment";
 import { momentEntriesFrom, type MomentEntry } from "@/core/crystal/cellExpansion";
@@ -1044,9 +1045,12 @@ export function powderFit(client: PowderCompute, page: PowderPageModel, options:
 /** A fit's values on the session, and with a magnetic model applied, its refined moments. */
 export function withFitResult(s: Session, result: RefinementResult): Session {
   const powderParams = s.powderParams.map((p) => ({ ...p, value: result.parameters[p.id] ?? p.value }));
-  return magneticApplied(s)
-    ? { ...s, magnetic: applyMagneticMoments(s.magnetic!, s.powderBindings, result.parameters, refinedPhasesOf({ ...s, powderParams })[0]!.cell), powderParams }
-    : { ...s, powderParams };
+  if (!magneticApplied(s)) return { ...s, powderParams };
+  // k goes into the model only from a k row the fit moved: a held row's value never does (the model keeps its
+  // commensurate k across fits that do not move k: task 041, round 2).
+  const moved = (id: string): boolean => { const row = s.powderParams.find((p) => p.id === id); return !!row && rowMovedBy(s.powderParams, row) !== null; };
+  const bindings = s.powderBindings.filter((b) => b.kind !== "propagationK" || moved(b.parameterId));
+  return { ...s, magnetic: applyMagneticMoments(s.magnetic!, bindings, result.parameters, refinedPhasesOf({ ...s, powderParams })[0]!.cell), powderParams };
 }
 
 /** What Prefit or Escape-minimum found: the session with it applied, its result, and the page's message. */
