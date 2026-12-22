@@ -451,9 +451,26 @@ release fixes bugs.
   zeros of data that are not raw counts; GSAS-II, whose `.xye` reader gives every y ≤ 0 weight
   0, fitted none of them, nor the zeros of raw counts and the negative values MATERIA fits. The
   files now hold the rows from the first kept point to the last, a point left out between kept
-  ones at no weight, each with the fit's σ; GSAS-II's fit limits and background nodes follow the
-  written points; `build_gpx.py` sets GSAS-II's values and weights to the file's; FullProf's
-  `.pcr` excludes each stretch left out ([report](docs/reports/2026-12-22-export-fitted-points.md)).
+  ones at no weight, each with the fit's σ. `build_gpx.py` sets GSAS-II's values and weights to
+  the file's, its fit limits for every powder pattern (a window or none; at full precision,
+  halfway between a fitted point and the one beyond it), each stretch left out between kept
+  points as an excluded region, and its background nodes over the points so taken: GSAS-II
+  then fits and counts the points MATERIA fits. FullProf's `.pcr` excludes the window's tails
+  and each stretch left out, every edge halfway between two points
+  ([report](docs/reports/2026-12-22-export-fitted-points.md)).
+- **The twin test compares every pair of a three-, four- or six-fold law.** It took a
+  pair (h, R·h) only where R·h sorted after h, which drops half the pairs of a law whose
+  square is not the identity (35 of 59 for a four-fold in one test); its counts, ⟨H⟩ and α
+  followed, and a law and its inverse disagreed. Where the law does not map the Laue class
+  onto itself (monoclinic or rhombohedral data in a tetragonal or cubic metric), a
+  reflection is paired over every member of its class, so the pairs no longer depend on
+  which equivalent the file stores. The twin fraction α is given only where the two-domain
+  H-test model holds (the law applied twice gives an equivalent reflection, and it maps
+  the Laue class onto itself: every two-fold law of such a class, and some of higher
+  order); elsewhere `reflection_statistics` gives the pairs and ⟨H⟩ with "Twin fraction
+  unavailable for this law under the two-domain H-test model.", and the data record and
+  the Agent's report name no twin by it. Two-fold laws of a class they map onto itself
+  are as before, to the last bit.
 - **The magnetic file's k against the panel's.** A k typed in the magnetic panel that is
   not the one the magnetic file gives now refuses the supercell fit and the combined
   `_ALL_magcell.int`, saying both; they used the panel's, under a warning. An untyped

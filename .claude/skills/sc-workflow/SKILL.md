@@ -79,11 +79,15 @@ numbers, before the first refinement:
    the model is refined.
    **Twinning by merohedry.** When the lattice holds more symmetry than the Laue class
    (a trigonal, tetragonal, hexagonal or cubic crystal of lower Laue symmetry),
-   `reflection_statistics` lists each merohedral law with the fraction Yeates' H-test
-   reads for it from the intensities alone (`twinLaws`). A law whose α stands well above
-   the others' (a near-perfect twin reads ≈ 0.5, its sibling laws ≈ 0.12) twins the
-   crystal: set it (`set_twin`) before the first refinement, as SHELXL's TWIN, and refine
-   its fraction with the scale. A model refined without it cannot fit: R1 stays high and
+   `reflection_statistics` lists each merohedral law with Yeates' H-test from the
+   intensities alone (`twinLaws`): its pairs and ⟨H⟩, lowest first, and its fraction α where
+   the two-domain model holds. It names the likely twin, the lowest ⟨H⟩ over 20 pairs or
+   more at 60 % of the untwinned value or below (laws it cannot tell apart together), or
+   says no law shows twinning. A law whose ⟨H⟩ stands well below the others' (a
+   near-perfect two-fold twin reads α ≈ 0.5, its sibling laws ≈ 0.12) twins the crystal:
+   set it (`set_twin`) before the first refinement, as SHELXL's TWIN, and refine its
+   fraction with the scale. A law of order 3, 4 or 6 is not on the two-fold scale:
+   refining the candidate laws decides. A model refined without it cannot fit: R1 stays high and
    the GooF several times 1, however long it runs. A structure file whose TWIN was taken
    out, or never there, is no evidence against the data.
 4. **Friedel pairs** (non-centrosymmetric groups). The absolute structure needs the
