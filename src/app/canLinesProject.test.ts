@@ -25,12 +25,14 @@ const resave = (text: string): string => {
 };
 
 describe("the Can lines field: old and newer projects on opening", () => {
-  it("an old project (saved by main) opens with the can lines off and every d-scale 1, and saves back without the field, byte for byte", () => {
+  it("an old project (saved by main) opens with the can lines off and every d-scale 1, and saves back without the field, byte for byte but for the time of the save", () => {
     const old = read("powder-main");
     const { back } = open(old);
     expect(back.view.canLines).toBeUndefined();
     expect(canLinesFromSaved(back.view.canLines)).toEqual({ on: false, scales: {} });
-    expect(resave(old)).toBe(old);
+    // Byte for byte but for the time of the save, which every save writes.
+    const timeless = (text: string): string => text.replace(/"modifiedAt": "[^"]*"/, '"modifiedAt": "…"');
+    expect(timeless(resave(old))).toBe(timeless(old));
   });
 
   it("a newer project opens with its can lines on and its d-scales", () => {
