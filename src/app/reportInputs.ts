@@ -8,6 +8,7 @@
  * always saying which of the two it is.
  */
 
+import { satellitesLeftOutText } from "@/core/diffraction/satellites";
 import type { StructureModel } from "@/core/crystal/types";
 import { crystalSystem } from "@/core/crystal/cellConstraints";
 import { structureToCif, type CifRefinementMeta } from "@/core/export/cif";
@@ -787,6 +788,8 @@ export function singleCrystalReportInput(o: {
   /** The reflections the fit used (after the σ filter), with the chosen radiation. */
   readonly dataset: SingleCrystalDataset;
   readonly totalReflections: number;
+  /** Satellites left out while there is no magnetic model. */
+  readonly satellitesLeftOut?: number;
   readonly excluded: number;
   readonly filterOn: boolean;
   readonly cutoffSigma: number;
@@ -818,7 +821,8 @@ export function singleCrystalReportInput(o: {
   const omitted = o.omitted ?? [];
   const outside = o.resolution?.excluded ?? 0;
   // Merged, the measurement's equivalents became one reflection each: the merge is no omission.
-  const omittedN = o.dataset.merged ? omitted.length : o.totalReflections - o.dataset.reflections.length - o.excluded - outside;
+  const satellites = o.satellitesLeftOut ?? 0;
+  const omittedN = o.dataset.merged ? omitted.length : o.totalReflections - satellites - o.dataset.reflections.length - o.excluded - outside;
   const apart = st.friedelApart;
   const byBatch = (m: { readonly unique: number }): string => (st.batches !== undefined ? ` · ${m.unique} counted apart by batch` : "");
   const range = o.resolution && (o.resolution.dMin !== undefined || o.resolution.dMax !== undefined)
@@ -838,7 +842,7 @@ export function singleCrystalReportInput(o: {
     { label: "R1", value: pct(ag.r1), hint: `Σ||F_o| − |F_c|| / Σ|F_o| over the ${ag.observed} reflections with F_o² > 2σ` },
     { label: "wR2", value: pct(ag.wr2), hint: `√(Σ w (F_o² − F_c²)² / Σ w (F_o²)²), ${weightText}, all reflections` },
     { label: "GooF", value: num(ag.goof, 2), hint: "√(Σ w (F_o² − F_c²)² / (N − P))" },
-    { label: "Reflections", value: String(o.dataset.reflections.length), hint: o.excluded > 0 || omittedN > 0 ? [omittedN > 0 ? `${omittedN} omitted by hand` : "", o.excluded > 0 ? `${o.excluded} excluded by the filter` : ""].filter(Boolean).join(", ") : "All measured reflections" },
+    { label: "Reflections", value: String(o.dataset.reflections.length), hint: o.excluded > 0 || omittedN > 0 || satellites > 0 ? [satellites > 0 ? `${satellites} satellite${satellites === 1 ? "" : "s"} left out: no magnetic model` : "", omittedN > 0 ? `${omittedN} omitted by hand` : "", o.excluded > 0 ? `${o.excluded} excluded by the filter` : ""].filter(Boolean).join(", ") : "All measured reflections" },
     // A non-centrosymmetric group's figures as SHELXL gives them (the Friedel mates apart, the absences out), the Laue class's in the hint.
     apart
       ? { label: "Unique", value: String(distinctReflections(apart)), hint: `the Friedel mates apart and the systematic absences left out, as SHELXL merges this group (MERG 2) · ${distinctReflections(st)} in the Laue class · redundancy ${num(st.redundancy, 2)}${byBatch(apart)}` }
@@ -853,7 +857,8 @@ export function singleCrystalReportInput(o: {
     { label: "Data file", value: o.dataset.name },
     ...(o.structureFile?.length ? [{ label: "Structure file", value: `${o.structureFileName ? `${o.structureFileName}, ` : ""}a SHELX instruction file, whose refinement applied: ${o.structureFile.join("; ")}` }] : []),
     { label: "Probe", value: probeLabel(o.dataset.radiation) },
-    { label: "Reflections", value: `${o.totalReflections} ${o.dataset.origin === "refinement-listing" ? "listed" : o.dataset.merged && mergedOnlyAbsences(o.dataset.merged, o.dataset.reflections.length) ? `in the file, ${st.batches !== undefined ? "none measured twice in one batch" : `each once (merged by its data reduction${o.dataset.merged.friedelApart ? ", the Friedel opposites apart" : ""})`}${o.dataset.merged.absences ? ` · ${o.dataset.merged.absences} systematic absence${o.dataset.merged.absences === 1 ? "" : "s"} left out, as SHELXL's MERG 2 leaves them` : ""}` : `measured${o.dataset.merged ? ` · merged as SHELXL's MERG 2 (${o.dataset.merged.friedelApart ? "the Friedel opposites apart" : "the Friedel opposites merged"}${o.dataset.merged.absences ? `; ${absencesText(o.dataset.merged)}` : ""})` : ""}`} · ${o.dataset.reflections.length} used${omittedN > 0 ? ` · ${omittedN} omitted by hand` : ""}${outside > 0 && range ? ` · ${outside} outside ${range}` : ""}${o.excluded > 0 ? ` · ${o.excluded} rejected with ${filterRuleText(o, "|F_o² − F_c²|")}` : o.filterOn ? ` · the filter (${o.cutoffSigma > 0 || o.minExtinction ? filterRuleText(o, "|F_o² − F_c²|") : "no limit set"}) rejected none` : ""}` },
+    { label: "Reflections", value: `${o.totalReflections} ${o.dataset.origin === "refinement-listing" ? "listed" : o.dataset.merged && mergedOnlyAbsences(o.dataset.merged, o.dataset.reflections.length) ? `in the file, ${st.batches !== undefined ? "none measured twice in one batch" : `each once (merged by its data reduction${o.dataset.merged.friedelApart ? ", the Friedel opposites apart" : ""})`}${o.dataset.merged.absences ? ` · ${o.dataset.merged.absences} systematic absence${o.dataset.merged.absences === 1 ? "" : "s"} left out, as SHELXL's MERG 2 leaves them` : ""}` : `measured${o.dataset.merged ? ` · merged as SHELXL's MERG 2 (${o.dataset.merged.friedelApart ? "the Friedel opposites apart" : "the Friedel opposites merged"}${o.dataset.merged.absences ? `; ${absencesText(o.dataset.merged)}` : ""})` : ""}`} · ${o.dataset.reflections.length} used${satellites > 0 ? ` · ${satellites} satellite${satellites === 1 ? "" : "s"} left out` : ""}${omittedN > 0 ? ` · ${omittedN} omitted by hand` : ""}${outside > 0 && range ? ` · ${outside} outside ${range}` : ""}${o.excluded > 0 ? ` · ${o.excluded} rejected with ${filterRuleText(o, "|F_o² − F_c²|")}` : o.filterOn ? ` · the filter (${o.cutoffSigma > 0 || o.minExtinction ? filterRuleText(o, "|F_o² − F_c²|") : "no limit set"}) rejected none` : ""}` },
+    ...(satellites > 0 ? [{ label: "Satellites", value: satellitesLeftOutText(satellites) }] : []),
     ...(omitted.length > 0 ? [{ label: "Omitted", value: omitted.map((m) => `${m.h} ${m.k} ${m.l}${m.batch !== undefined ? ` (batch ${m.batch})` : ""}${m.reason ? `: ${m.reason}` : ""}`).join("; ") }] : []),
     { label: "Extinction", value: !params.some((p) => p.kind === "extinction" && (!p.fixed || p.value !== 0)) ? (o.dataset.origin === "refinement-listing" ? "none refined: the listing's Fo² have the extinction of the refinement that wrote it divided out (SHELXL's LIST 4)" : "none refined (held at 0)") : EXTINCTION_MODEL_LABELS[o.dataset.extinctionModel ?? "shelx"] },
     ...(o.dataset.radiation.kind === "xray" ? [{ label: "Anomalous scattering", value: dispersionLine(o.dataset.radiation.wavelength) ? `f′ and f″ at ${dispersionLine(o.dataset.radiation.wavelength)!.name} (Cromer & Liberman, 1981)` : `none: no tabulated line at λ ${o.dataset.radiation.wavelength} Å` }] : []),
@@ -872,7 +877,7 @@ export function singleCrystalReportInput(o: {
   ];
   const summary =
     `Single-crystal F² refinement of ${o.structure.name || o.structure.id}${o.structure.spaceGroup.hermannMauguin ? ` (${o.structure.spaceGroup.hermannMauguin})` : ""} against ${probeInSentence(o.dataset.radiation)} data: ` +
-    `R1 = ${pct(ag.r1)}, wR2 = ${pct(ag.wr2)}, GooF = ${num(ag.goof, 2)} with ${free} free parameter${free === 1 ? "" : "s"} over ${o.dataset.reflections.length} reflections (${o.dataset.merged ? mergedOnlyAbsences(o.dataset.merged, o.dataset.reflections.length) ? `${o.totalReflections} in the file, ${st.batches !== undefined ? "none measured twice in one batch" : "each once"}${o.dataset.merged.absences ? `, the ${o.dataset.merged.absences} systematic absences left out` : ""}` : `${o.totalReflections} measurements merged as SHELXL's MERG 2` : apart ? `${distinctReflections(apart)} unique, the Friedel mates apart` : `${distinctReflections(st)} unique`}). ` +
+    `R1 = ${pct(ag.r1)}, wR2 = ${pct(ag.wr2)}, GooF = ${num(ag.goof, 2)} with ${free} free parameter${free === 1 ? "" : "s"} over ${o.dataset.reflections.length} reflections (${o.dataset.merged ? mergedOnlyAbsences(o.dataset.merged, o.dataset.reflections.length) ? `${o.totalReflections - satellites} in the file, ${st.batches !== undefined ? "none measured twice in one batch" : "each once"}${o.dataset.merged.absences ? `, the ${o.dataset.merged.absences} systematic absences left out` : ""}` : `${o.totalReflections - satellites} measurements merged as SHELXL's MERG 2` : apart ? `${distinctReflections(apart)} unique, the Friedel mates apart` : `${distinctReflections(st)} unique`}). ` +
     magnetic.summary;
   const unique = distinctReflections(apart ?? st);
   const rIntShown = (apart ?? st).redundancy > 1 + 1e-9;

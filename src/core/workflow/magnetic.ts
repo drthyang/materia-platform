@@ -26,6 +26,7 @@ import { momentBindingKey, type MagneticModel, type MagneticMoment } from "@/cor
 import type { Vec3 } from "@/core/math/types";
 import type { ParameterBinding, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import type { RefinementProblem } from "@/core/refinement/engine";
+import { isSatelliteIndex } from "@/core/diffraction/satellites";
 import { magneticStructureFactorEvaluator } from "@/core/magnetic/structureFactor";
 import { resolvePropagation } from "@/core/magnetic/refinableK";
 import { buildSingleCrystalRefinementProblem, domainIndices, nuclearIntensities, optimalScale, refineReweighted, scatters, singleCrystalRefinementComparison, withFitWeights, type ScIntensityState, type SingleCrystalRefinementComparison } from "@/core/workflow/singleCrystalRefinement";
@@ -95,12 +96,6 @@ export function applyMagneticMoments(
   const k0 = magnetic.propagation[0];
   const k = k0 ? resolvePropagation(k0, bindings, values) : null;
   return k ? { ...magnetic, moments, propagation: [k, ...magnetic.propagation.slice(1)] } : { ...magnetic, moments };
-}
-
-/** True when (h, k, l) is not an integer triple — a magnetic satellite H + k
- *  (indexed in the nuclear cell) rather than a nuclear Bragg reflection. */
-export function isSatelliteIndex(h: number, k: number, l: number, tol = 1e-6): boolean {
-  return [h, k, l].some((x) => Math.abs(x - Math.round(x)) > tol);
 }
 
 export interface MagneticReflectionCalc {

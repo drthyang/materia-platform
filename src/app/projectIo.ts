@@ -347,7 +347,9 @@ export function modulatedInputsFrom(h: ModulatedHypothesis): ModulatedInputs {
 
 /** Nuclear rows from the fresh spec with saved state; saved moment rows appended. */
 export function restoreSingleCrystalParameters(spec: readonly RefinementParameter[], ws: SingleCrystalWorkspace): RefinementParameter[] {
-  return overlaySavedParameters(spec, ws.refinement.parameters, (p) => ws.magnetic !== undefined && isMomentParameterKind(p.kind));
+  // A batch's scale held while the fitted set does not hold it (a batch of satellites alone without a magnetic model) is kept too.
+  const batches = new Set(ws.dataset.reflections.flatMap((r) => (r.batch !== undefined ? [`bscale_${r.batch}`] : [])));
+  return overlaySavedParameters(spec, ws.refinement.parameters, (p) => (ws.magnetic !== undefined && isMomentParameterKind(p.kind)) || (p.kind === "batchScale" && p.fixed && batches.has(p.id)));
 }
 
 /** The applied moment bindings a saved single-crystal workspace carries. */
