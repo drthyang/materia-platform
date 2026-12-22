@@ -34,6 +34,21 @@ export function otherK(magnetic: Pick<SingleCrystalDataset, "propagation"> | nul
   return file && typed && !same(file, typed) ? `The magnetic file gives k = ${vectorText(file)}; the panel has ${vectorText(typed)}.` : null;
 }
 
+/** What the panel asks for when no k is typed and the magnetic file gives none. */
+export const NO_K = "Type the three components of the propagation vector k, as fractions (1/4) or decimals.";
+
+/**
+ * The k the supercell fit and the combined file are built for (the owner's rule,
+ * 2026-12-22): the panel's when it is typed, the magnetic file's when it is not;
+ * refused, with the reason, when a typed k is not the file's.
+ */
+export function supercellK(magnetic: Pick<SingleCrystalDataset, "propagation"> | null | undefined, text: readonly [string, string, string]): { readonly k: Vec3 } | { readonly refused: string } {
+  const other = otherK(magnetic, text);
+  if (other) return { refused: `${other} The fit and the combined file need one k: type the file's in the panel, or clear the panel to take it.` };
+  const k = panelK(text) ?? magnetic?.propagation ?? null;
+  return k ? { k } : { refused: NO_K };
+}
+
 export function intFiles({ name, title, wavelength, nuclear, magnetic, k }: {
   /** The files' name, without its ending. */
   readonly name: string;

@@ -117,6 +117,11 @@ export function mergeToMagneticSupercell(
   id = `${nuclear.id}-magcell`,
   name = `${nuclear.name} (magnetic supercell)`,
 ): { dataset: SingleCrystalDataset; supercell: MagneticSupercell } {
+  // The magnetic file's own k is the one its reflections are satellites of: another is refused (the owner's rule, 2026-12-22).
+  const own = magnetic.propagation;
+  if (own && !own.every((c, i) => Math.abs(c - k[i]!) < 1e-6)) {
+    throw new Error(`The magnetic file gives k = (${own.join(", ")}), and the supercell was asked for k = (${k.join(", ")}): its reflections are satellites of the file's k. Build the supercell for that k.`);
+  }
   const supercell = magneticSupercell(k);
   const reflections: SingleCrystalReflection[] = [
     ...nuclear.reflections.map((r) => toSupercell(r, supercell, false)),

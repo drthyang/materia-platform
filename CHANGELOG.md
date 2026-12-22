@@ -444,6 +444,11 @@ release fixes bugs.
 
 ### Fixed
 
+- **The magnetic file's k against the panel's.** A k typed in the magnetic panel that is
+  not the one the magnetic file gives now refuses the supercell fit and the combined
+  `_ALL_magcell.int`, saying both; they used the panel's, under a warning. An untyped
+  panel takes the file's. The merge itself, MCP's `merge_magnetic_supercell` too, refuses
+  a k that is not the file's: the file's reflections were placed at the other k's nodes.
 - **A FullProf `.int` file that lists F is read as F²**, not taken for F². With
   `Itypdata` = 1 on line 3 the file holds F and σ(F): F² is its square and
   σ(F²) = 2|F|σ(F), at least 2σ(F)² (MATERIA's own rule for a weak F), and the page,
