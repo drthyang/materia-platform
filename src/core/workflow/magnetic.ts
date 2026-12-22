@@ -29,7 +29,7 @@ import type { ParameterBinding, RefinementOptions, RefinementParameter, Refineme
 import type { RefinementProblem } from "@/core/refinement/engine";
 import { isSatelliteIndex } from "@/core/diffraction/satellites";
 import { magneticStructureFactorEvaluator } from "@/core/magnetic/structureFactor";
-import { resolvePropagation } from "@/core/magnetic/refinableK";
+import { movingPropagationRow, resolvePropagation } from "@/core/magnetic/refinableK";
 import { buildSingleCrystalRefinementProblem, domainIndices, nuclearIntensities, optimalScale, refineReweighted, scatters, singleCrystalRefinementComparison, withFitWeights, type ScIntensityState, type SingleCrystalRefinementComparison } from "@/core/workflow/singleCrystalRefinement";
 
 /**
@@ -175,8 +175,12 @@ export function buildMagneticSingleCrystalProblem(
   // The satellite indices H ± k are read from the reflection file, so k is
   // fixed by the data here: a moved k would leave every satellite row off its
   // arm and silently zero its magnetic intensity.
-  if (parameters.some((p) => p.kind === "propagationK" && !p.fixed)) {
-    throw new Error("Single-crystal refinement keeps k fixed — satellite indices come from the reflection file.");
+  // A free k row, or one tied to a free row, is refused by name.
+  const moving = movingPropagationRow(parameters);
+  if (moving) {
+    throw new Error(moving.by === moving.row
+      ? "Single-crystal refinement keeps k fixed — satellite indices come from the reflection file."
+      : `Single-crystal refinement keeps k fixed, and ${moving.row.label} is tied to ${moving.by.label}, which is free: hold ${moving.by.label} or remove the tie. Satellite indices come from the reflection file.`);
   }
   return buildSingleCrystalRefinementProblem(structure, dataset, parameters, bindings, magneticTotal(magnetic, dataset, bindings));
 }

@@ -2,6 +2,7 @@
  * The single-crystal page's FullProf `.int` export: the reflections as one
  * file, or the `_nuc` + `_mag` pair a joint session loads back.
  */
+import { readK, sameK } from "@/core/magnetic/propagation";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import { intRowsOf, severalKText, vectorText, writeFullProfInt } from "@/core/export/fullprofInt";
 import type { Vec3 } from "@/core/math/types";
@@ -26,12 +27,58 @@ export function panelK(text: readonly [string, string, string]): Vec3 | null {
   return k.some((c) => c === null) ? null : (k as unknown as Vec3);
 }
 
-const same = (a: Vec3, b: Vec3): boolean => a.every((c, i) => Math.abs(c - b[i]!) < 1e-6);
-
-/** That the panel's k is not the one the magnetic file gives, or null. */
+/** That the panel's k is not the one the magnetic file gives (as the supercell reads them: 0.3333 is ⅓), or null. */
 export function otherK(magnetic: Pick<SingleCrystalDataset, "propagation"> | null | undefined, text: readonly [string, string, string]): string | null {
   const [file, typed] = [magnetic?.propagation, panelK(text)];
-  return file && typed && !same(file, typed) ? `The magnetic file gives k = ${vectorText(file)}; the panel has ${vectorText(typed)}.` : null;
+  return file && typed && !sameK(file, typed) ? `The magnetic file gives k = ${vectorText(file)}; the panel has ${vectorText(typed)}.` : null;
+}
+
+/** The panel's text for a k, as it fills itself in from a magnetic file. */
+export const kTextOf = (k: Vec3): [string, string, string] => [String(k[0]), String(k[1]), String(k[2])];
+
+/**
+ * The panel's k text when a magnetic file is loaded: the file's k fills a blank
+ * panel, and replaces one the panel filled in itself from an earlier file and
+ * nobody changed since (`filled`, that text); a k the user typed stays. On
+ * `opening` a page (a project or a step), where the panel's own history is not
+ * kept, a panel that is the file's k counts as filled from it: a later file
+ * replaces it.
+ */
+export function kTextOnFile(text: readonly [string, string, string], filled: readonly [string, string, string] | null, fileK: Vec3 | undefined, opening = false): { readonly text: [string, string, string]; readonly filled: [string, string, string] | null } {
+  const blank = text.every((c) => c.trim() === "");
+  if (opening && !blank) {
+    const typed = panelK(text);
+    return { text: [text[0], text[1], text[2]], filled: fileK && typed && sameK(fileK, typed) ? [text[0], text[1], text[2]] : null };
+  }
+  const untouchedFill = filled !== null && text.every((c, i) => c === filled[i]);
+  if (fileK && (blank || untouchedFill)) return { text: kTextOf(fileK), filled: kTextOf(fileK) };
+  return { text: [text[0], text[1], text[2]], filled: untouchedFill ? [filled[0], filled[1], filled[2]] : null };
+}
+
+/** What the panel asks for when no k is typed and the magnetic file gives none. */
+export const NO_K = "Type the three components of the propagation vector k, as fractions (1/4) or decimals.";
+
+/**
+ * The k the supercell fit and the combined file are built for (the owner's rule,
+ * 2026-12-22): the panel's when it is typed, the magnetic file's when it is not;
+ * refused, with the reason, when a typed k is not the file's.
+ */
+export function supercellK(magnetic: Pick<SingleCrystalDataset, "propagation"> | null | undefined, text: readonly [string, string, string]): { readonly k: Vec3 } | { readonly refused: string } {
+  const file = magnetic?.propagation;
+  const typed = panelK(text);
+  // The file's k only for a panel wholly blank: one partly typed, or not a number, is asked again.
+  if (!typed && !text.every((c) => c.trim() === "")) return { refused: file ? `${NO_K} Or clear the panel to take the magnetic file's, k = ${vectorText(file)}.` : NO_K };
+  // Each component the fraction it is written as (0.3333 is ⅓; 0.50001 is none), as the supercell reads it: the panel's as typed.
+  if (typed) {
+    const read = readK(text);
+    if ("refused" in read) return { refused: `k = ${vectorText(typed)}: ${read.refused}` };
+  }
+  const other = otherK(magnetic, text);
+  if (other) return { refused: `${other} The fit and the combined file need one k: type the file's in the panel, or clear the panel to take it.` };
+  if (typed) return { k: (readK(text) as { readonly k: Vec3 }).k };
+  if (!file) return { refused: NO_K };
+  const read = readK(file);
+  return "refused" in read ? { refused: `The magnetic file gives k = ${vectorText(file)}: ${read.refused}` } : { k: read.k };
 }
 
 export function intFiles({ name, title, wavelength, nuclear, magnetic, k }: {

@@ -98,6 +98,62 @@ export function componentDenominator(v: number, options: ClassifyOptions = {}): 
   return null;
 }
 
+/** The largest denominator of a written k the magnetic supercell reads (kFraction). */
+export const K_MAX_DENOMINATOR = 12;
+
+/** A component of k as written: an exact fraction ("1/4"), or a decimal with the decimals it is written with. */
+const FRACTION = /^(-?\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/;
+const DECIMAL = /^[+-]?(?:\d+(?:\.(\d*))?|\.(\d+))(?:e([+-]?\d+))?$/i;
+
+/**
+ * The fraction p/q (q ≤ 12) one written component of k stands for, as the
+ * magnetic supercell reads it (the coordinator's rule, 2026-12-22): an exact
+ * fraction is itself ("1/4"); a decimal is the fraction that rounds to it at the
+ * decimals it is written with (0.1667 is 1/6, 0.333 and 0.3333 are ⅓, 0.5 is ½).
+ * A number is read as JavaScript writes it, its shortest form, which is the text
+ * a file's value was parsed from (a file's 0.3333 stays "0.3333"); 10⁻¹² is
+ * allowed for the arithmetic of a computed one. A fraction that equals the
+ * decimal comes first (0.3 is 3/10, not ⅓). Anything else is refused, with the
+ * reason: no such fraction (0.50001, 50001/100000, 1/10001), or two that round
+ * to it (then the fraction, or more decimals, decides).
+ */
+export function kFraction(written: string | number): { readonly value: number } | { readonly refused: string } {
+  const text = String(written).trim();
+  const fraction = text.match(FRACTION);
+  const decimal = fraction ? null : text.match(DECIMAL);
+  const value = fraction ? Number(fraction[1]) / Number(fraction[2]) : decimal ? Number(text) : NaN;
+  if (!Number.isFinite(value)) return { refused: `${text || "(blank)"} is not a number, as a fraction (1/4) or a decimal.` };
+  // How far a fraction may be from the text: half the last decimal written (none for an exact fraction).
+  const decimals = decimal ? (decimal[1] ?? decimal[2] ?? "").length - Number(decimal[3] ?? 0) : null;
+  const reach = (decimals === null ? 0 : 0.5 * 10 ** -decimals) + 1e-12;
+  const found: { p: number; q: number; off: number }[] = [];
+  for (let q = 1; q <= K_MAX_DENOMINATOR; q++) {
+    const p = Math.round(value * q);
+    const off = Math.abs(p / q - value);
+    // Each fraction once, in lowest terms (2/6 is ⅓, found at q = 3).
+    if (off <= reach && !found.some((f) => f.p * q === p * f.q)) found.push({ p, q, off });
+  }
+  const exact = found.filter((f) => f.off <= 1e-12);
+  const [one, two] = exact.length > 0 ? exact : found;
+  if (!one) return { refused: `${text} is no fraction p/q with q ≤ ${K_MAX_DENOMINATOR}${decimals === null ? "" : ` at the ${decimals} decimals it is written with`}, and the magnetic supercell is built for a commensurate k.` };
+  if (two) return { refused: `${text} rounds from ${one.p}/${one.q} and from ${two.p}/${two.q}: write the fraction, or more decimals.` };
+  return { value: one.p / one.q + 0 };
+}
+
+/** k read component by component as kFraction reads it, or the first component's reason it is not one. */
+export function readK(k: readonly (string | number)[]): { readonly k: Vec3 } | { readonly refused: string } {
+  const read = k.map(kFraction);
+  const bad = read.find((r): r is { readonly refused: string } => "refused" in r);
+  return bad ? bad : { k: read.map((r) => (r as { readonly value: number }).value) as unknown as Vec3 };
+}
+
+/** Whether two k are the same: read as fractions (kFraction), equal; where either is not one, within 10⁻⁶ as they are. */
+export function sameK(a: Vec3, b: Vec3): boolean {
+  const [x, y] = [readK(a), readK(b)];
+  const [u, v] = "k" in x && "k" in y ? [x.k, y.k] : [a, b];
+  return u.every((c, i) => Math.abs(c - v[i]!) < 1e-6);
+}
+
 /** Finite magnetic supercell of a commensurate k. */
 export interface KSupercell {
   /** Per-axis multiplier Nᵢ: the supercell is (N₁a, N₂b, N₃c). */
