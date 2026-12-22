@@ -34,7 +34,7 @@ import { centringTranslations } from "@/core/crystal/symmetry";
 import { momentAnchorPosition } from "@/core/crystal/cellExpansion";
 import type { Vec3 } from "@/core/math/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
-import { resolveTies } from "@/core/refinement/constraints";
+import { resolveTies, tieReferences } from "@/core/refinement/constraints";
 import { littleGroup } from "@/core/magnetic/magneticGroups";
 import { allowedFourierModes, nullSpace, quadratureOf } from "@/core/magnetic/allowedMoments";
 import { classifyPropagation, kFraction, readK } from "@/core/magnetic/propagation";
@@ -279,8 +279,8 @@ export function heldK(magnetic: MagneticModel | null, parameters: readonly Refin
     const i = (K_COMPONENT_KEYS as readonly string[]).indexOf(b.targetKey);
     const row = parameters.find((p) => p.id === b.parameterId);
     if (i < 0 || !row) continue;
-    const f = kFraction(row.initialValue);
-    if ("value" in f) out[i] = f.value;
+    // As written (0.17), so that the refusal says how it was read (⅙).
+    if ("value" in kFraction(row.initialValue)) out[i] = row.initialValue;
   }
   // As written (0.17 stays 0.17, which commensurateKText names as read as ⅙); null where it does not read as a fraction.
   return "k" in readK(out) ? out : null;
@@ -326,12 +326,23 @@ export function savedKOffModel(magnetic: MagneticModel | null, parameters: reado
     if (!("value" in own) || Math.abs(own.value - k[i]!) > 1e-12) off.push({ id: row.id, i, saved: row.value, model: k[i]!, untie: !!row.expression });
   }
   if (off.length === 0) return null;
+  // A tie between k rows (a symmetry line's "= prop_k1") stays where the row it follows is restored too (the coordinator's decision).
+  const restored = new Set(off.map((o) => o.id));
+  for (const o of off) {
+    const row = parameters.find((p) => p.id === o.id)!;
+    if (o.untie && row.expression) {
+      try {
+        if (tieReferences(row.expression).every((id) => restored.has(id))) o.untie = false;
+      } catch { /* an unreadable tie goes */ }
+    }
+  }
   const savedText = off.map((o) => `k${SUBSCRIPT[o.i]} = ${String(Number(o.saved.toPrecision(10))).replace(/^-/, "−")}`).join(", ");
   const modelText = off.map((o) => `k${SUBSCRIPT[o.i]} = ${fractionText(o.model, true)}`).join(", ");
   const tied = off.filter((o) => o.untie).map((o) => `k${SUBSCRIPT[o.i]}`);
   return {
-    line: `Saved ${savedText}; the model's ${modelText}.${tied.length ? ` Restore removes the tie on ${tied.join(", ")}; the row it followed is unchanged.` : ""}`,
-    label: `Restore and hold ${off.map((o) => fractionText(o.model, true)).join(", ")}`,
+    line: `Saved ${savedText}; the model's ${modelText}.${tied.length ? ` Restore removes the tie on ${tied.join(", ")}; the row${tied.length === 1 ? "" : "s"} ${tied.length === 1 ? "it" : "they"} followed ${tied.length === 1 ? "is" : "are"} unchanged.` : ""}`,
+    // One component: the owner's words ("Restore and hold ¼"); several, each named (the coordinator's decision).
+    label: off.length === 1 ? `Restore and hold ${fractionText(off[0]!.model, true)}` : `Restore and hold ${modelText}`,
     restore: off.map((o) => ({ id: o.id, value: o.model, untie: o.untie })),
     k,
   };

@@ -1051,6 +1051,8 @@ export function withHeldModelK(s: Session, off: NonNullable<ReturnType<typeof sa
   const powderParams = s.powderParams.map((p) => {
     const r = off.restore.find((x) => x.id === p.id);
     if (!r) return p;
+    // A tie kept between restored k rows follows its leader's restored value; else the tie goes.
+    if (!r.untie && p.expression) return { ...p, value: r.value };
     const { expression: _e, group: _g, ...rest } = p as RefinementParameter & { group?: unknown };
     return { ...rest, value: r.value, fixed: true } as RefinementParameter;
   });

@@ -68,7 +68,7 @@ another key was refused; 0.17 was refused without saying how it was read.
 
 | Item | Now |
 |---|---|
-| 1 | The commensurate k is the fraction each k row was built at (its initialValue, kept in the saved file) where it reads as one (`heldK`); the mismatch and the refusal judge against it, so `main`'s saved 0.2486 shows "Saved k₃ = 0.2486; the model's k₃ = ¼." and refining it is refused. A fit writes k into the model only from a k row it moved (`withFitResult`, `rowMovedBy`): a held row's value never goes into the model |
+| 1 | The commensurate k is the fraction each k row was built at (its initialValue, kept in the saved file) where it reads as one (`heldK`); the mismatch and the refusal judge against it, so a project `main` saved after refining k shows "Saved k₃ = 0.2486447473; the model's k₃ = ¼." (main's refined value, to 10 figures) and refining it is refused. A fit writes k into the model only from a k row it moved (`withFitResult`, `rowMovedBy`): a held row's value never goes into the model |
 | 2 | Restore removes a tie on the k row (the row it followed unchanged), holds it at the fraction, sets the model's k to it, and is a named History step; the line says so: "… Restore removes the tie on k₃; the row it followed is unchanged." |
 | 3 | The line and its button sit at the top of the parameter panel, whatever rows carry k (a cellLength row bound to k₃ included), not in the Propagation vector group |
 | 4 | A tied k row is judged by its value: each free row moved two ways; a tie that stays (factor 0) moves nothing. (The tie parser takes no "sum(lead, −lead)"; "= 0.25+0*sum(lead)" is the constant form it writes) |
@@ -77,6 +77,16 @@ another key was refused; 0.17 was refused without saying how it was read.
 
 Not checked in a browser: the line and the button's place and click (`withHeldModelK` and
 `savedKOffModel`, behind them, are tested).
+
+## Re-checks of round 2 (2026-12-22)
+
+The refusal says how a written decimal was read, from the fit: a free k₃ row built at 0.17 gives
+"… is free, but k = (0, 0, 0.17), read as (0, 0, 1/6) (more decimals for an incommensurate k), is
+commensurate …" (`heldK` keeps the written value). Restore keeps a tie between k rows when the
+row it follows is restored too (P4mm-like, "prop_k2 = prop_k1", both at 0.2503: no tie removed,
+k₂ follows k₁'s ¼), says "the row it followed is unchanged" only where true, and names each
+component when there are several: "Restore and hold k₁ = ¼, k₂ = ¼" (one component keeps the
+owner's "Restore and hold ¼"). Both fail at `6d939c8f`.
 
 ## What changes for users
 

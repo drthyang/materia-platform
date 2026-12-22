@@ -188,3 +188,28 @@ describe("pull request 299, fix round 2", () => {
     expect(offeredKParameters(structure, build([0, 0, 0.17]).magnetic).notes[0]).toContain("read as (0, 0, 1/6)");
   });
 });
+
+describe("pull request 299, re-checks of round 2", () => {
+  it("1: a free k row built at 0.17 is refused by the fit saying how it was read", () => {
+    const m = build([0, 0, 0.17]);
+    const rows = propagationKParameters(structure, m.magnetic);
+    const free = rows.params.map((p) => ({ ...p, fixed: p.id !== "prop_k3" })) as RefinementParameter[];
+    expect(() => buildMagneticPowderProblem(structure, m.magnetic, pattern, [...m.params, ...free], [...m.bindings, ...rows.bindings]))
+      .toThrow("is free, but k = (0, 0, 0.17), read as (0, 0, 1/6) (more decimals for an incommensurate k), is commensurate");
+  });
+
+  it("2: Restore keeps a tie between k rows when the row it follows is restored too, and the button names each component", () => {
+    const m = build([0.25, 0.25, 0]);
+    const k1: RefinementParameter = { id: "prop_k1", label: "k1 (r.l.u.)", kind: "propagationK", value: 0.2503, initialValue: 0.25, fixed: false };
+    const k2: RefinementParameter = { id: "prop_k2", label: "k2 (r.l.u.)", kind: "propagationK", value: 0.2503, initialValue: 0.25, fixed: true, expression: "= prop_k1" };
+    const bindings = [...m.bindings, { parameterId: "prop_k1", kind: "propagationK" as const, targetId: m.magnetic.id, targetKey: "k1" }, { parameterId: "prop_k2", kind: "propagationK" as const, targetId: m.magnetic.id, targetKey: "k2" }];
+    const off = savedKOffModel(m.magnetic, [...m.params, k1, k2], bindings)!;
+    expect(off.line).toBe("Saved k₁ = 0.2503, k₂ = 0.2503; the model's k₁ = ¼, k₂ = ¼.");
+    expect(off.label).toBe("Restore and hold k₁ = ¼, k₂ = ¼");
+    const s = { structure, extraPhases: [], magnetic: m.magnetic, powderParams: [...m.params, k1, k2], powderBindings: bindings } as unknown as Session;
+    const back = withHeldModelK(s, off).powderParams;
+    expect(back.find((p) => p.id === "prop_k2")!.expression).toBe("= prop_k1");
+    expect(back.find((p) => p.id === "prop_k1")).toMatchObject({ value: 0.25, fixed: true });
+    expect(savedKOffModel(m.magnetic, back, bindings)).toBeNull();
+  });
+});
