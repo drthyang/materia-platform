@@ -6,7 +6,7 @@
  * they are beside aluminium's).
  */
 
-import type { CanPhaseLines } from "@/core/diagnostics/canLines";
+import type { CanLine, CanPhaseLines } from "@/core/diagnostics/canLines";
 import type { PhaseTicks, ReflectionTick } from "@/visualization/reflectionTicks";
 
 /** Can colours by library phase; a can without one takes the fallback. */
@@ -16,11 +16,11 @@ const CAN_FALLBACK = "#7a6a58";
 /** The row id of a can phase: never a model phase's id. */
 export const canRowId = (phase: string): string => `can-${phase}`;
 
-export function canPhaseTicks(phases: readonly CanPhaseLines[], toX: (d: number) => number): PhaseTicks[] {
+export function canPhaseTicks(phases: readonly CanPhaseLines[], toX: (line: CanLine) => number): PhaseTicks[] {
   return phases.map((p) => {
     const ticks: ReflectionTick[] = [];
     for (const l of p.lines) {
-      const x = toX(l.d);
+      const x = toX(l);
       if (Number.isFinite(x)) ticks.push({ x, hkl: l.hkl, d: l.d, height: l.height });
     }
     return { id: canRowId(p.can.phase), label: p.can.label, color: CAN_COLORS[p.can.phase] ?? CAN_FALLBACK, kind: "nuclear", ticks };

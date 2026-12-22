@@ -131,6 +131,8 @@ export interface FitDiagnosis {
   readonly betweenPeaks?: { readonly share: number; readonly chi2PerPoint: number; readonly points: number };
   /** Excess between the lines that no reflection explains, left out of the background's points (backgroundTerms.ts). */
   readonly unexplained?: readonly BackgroundExcess[];
+  /** Whether that excess was looked for (a background curve, a line width read, 20 background points): absent `unexplained` is then none found. */
+  readonly excessSearched?: boolean;
   /** The background count the points between the lines justify (with `background` in the input). */
   readonly backgroundTerms?: BackgroundTermsReading;
   readonly width?: WidthRatio;
@@ -184,6 +186,7 @@ export function diagnoseFit(input: FitDiagnosisInput): FitDiagnosis {
   // would absorb it (backgroundTerms.ts).
   let betweenPeaks: FitDiagnosis["betweenPeaks"];
   let unexplained: BackgroundExcess[] = [];
+  let excessSearched = false;
   let termsReading: BackgroundTermsReading | null = null;
   if (input.yBackground) {
     const yBackground = input.yBackground;
@@ -192,6 +195,7 @@ export function diagnoseFit(input: FitDiagnosisInput): FitDiagnosis {
     const points = { x: input.x, yObs: input.yObs, yCalc: input.yCalc, yBackground, sigma: input.sigma, include: input.include, d: input.d };
     const excess = unexplainedExcess(points, base);
     unexplained = excess.features;
+    excessSearched = excess.searched;
     let chi = 0, n = 0, nAll = 0, chiExcess = 0;
     input.x.forEach((_, i) => {
       if (!input.include[i]) return;
@@ -390,7 +394,7 @@ export function diagnoseFit(input: FitDiagnosisInput): FitDiagnosis {
       : `Most of the misfit: ${causes.slice(0, 3).map((c) => `${c.id} (~${(100 * c.share).toFixed(0)}% of χ²)`).join(", ")}. Address the largest first.`,
   ].join(" ");
   return {
-    validation, ...(betweenPeaks ? { betweenPeaks } : {}), ...(unexplained.length > 0 ? { unexplained } : {}), ...(termsReading ? { backgroundTerms: termsReading } : {}),
+    validation, ...(betweenPeaks ? { betweenPeaks } : {}), ...(unexplained.length > 0 ? { unexplained } : {}), ...(excessSearched ? { excessSearched } : {}), ...(termsReading ? { backgroundTerms: termsReading } : {}),
     ...(width ? { width } : {}), worst, ...(wilson ? { wilson } : {}), ...(texture ? { texture } : {}), causes, reading,
   };
 }

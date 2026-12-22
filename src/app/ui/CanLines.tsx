@@ -20,7 +20,8 @@
  * Agent (core/diagnostics/canLines.ts holds the physics).
  */
 
-import { withinReflectionLimit } from "@/app/reflectionLimit";
+import { readWithinLimit, withinReflectionLimit } from "@/app/reflectionLimit";
+import { canScaleAccepted } from "@/core/diagnostics/canScale";
 import { Fragment, useCallback, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type { SavedCanLines } from "@/core/project/types";
 import type { PowderXUnit } from "@/core/diffraction/types";
@@ -83,6 +84,8 @@ export interface CanLinesState {
   readonly temperature: TemperatureReading;
   /** The page's model and profile the lines are placed with; null where no peak can be placed (no calibration). */
   readonly ctx: CanLineContext | null;
+  /** The can lines' own reflection lists pass the engine's limit: none are read. */
+  readonly overLimit: boolean;
   readonly phases: readonly CanPhaseLines[];
   /** The extra peaks, each with the can line it lines up with; null where the page's extra peaks cannot be read. */
   readonly extra: readonly ExtraPeakMatch<BackgroundExcess>[] | null;
@@ -106,11 +109,14 @@ const fmtScale = (s: number): string => s.toFixed(5);
 /**
  * The page's extra peaks as the Validation view reads them: diagnose_fit's
  * unexplained excess (none found: an empty list). Null where it is not read:
- * no d-spacing, or no background curve to tell the background points.
+ * no d-spacing, no background curve to tell the background points, or no
+ * search (fewer than three resolved lines, or fewer than 20 background points).
  */
 export function pageExtraPeaks(judged: JudgedPage): readonly BackgroundExcess[] | null {
   const dx = pageFitDiagnosis(judged);
   if (!dx || !judged.curves.yBackground || judged.curves.yBackground.length !== judged.curves.x.length) return null;
+  // Not looked for (fewer than three resolved lines to read a line width, or fewer than 20 background points): not "none found".
+  if (!dx.diagnosis.excessSearched) return null;
   return dx.diagnosis.unexplained ?? [];
 }
 
@@ -126,15 +132,19 @@ export function useCanLines(page: CanLinesPage): CanLinesState {
     () => (needed ? withinReflectionLimit(() => canLineContext({ structure, extraPhases, pattern, parameters, bindings, profile })) : null),
     [needed, structure, extraPhases, pattern, parameters, bindings, profile],
   );
-  const phases = useMemo(() => (ctx ? canLines(ctx, scales) : []), [ctx, scales]);
+  // The can lines' own lists pass the limit too (a short-wavelength range, a large scale): then the card reads nothing, and says so.
+  const read = useMemo(() => (ctx ? readWithinLimit(() => canLines(ctx, scales)) : null), [ctx, scales]);
+  const overLimit = read !== null && "error" in read;
+  const phases = useMemo(() => (read && "value" in read ? read.value : []), [read]);
   // The Validation view's extra peaks (diagnose_fit's unexplained excess), read on the same page.
   const excess = useMemo(() => (needed && ctx && judged ? withinReflectionLimit(() => pageExtraPeaks(judged)) : null), [needed, ctx, judged]);
   const extra = useMemo(() => (excess ? matchExtraPeaks(phases, excess) : null), [excess, phases]);
   const { displayUnit, axis } = page;
   const toDisplay = useCallback((x: number) => convertAxisValue(x, pattern.xUnit, displayUnit, axis), [pattern.xUnit, displayUnit, axis]);
   const ticks = useMemo(
-    () => (on && phases.length > 0 ? canPhaseTicks(phases, (d) => convertAxisValue(d, "dSpacing", displayUnit, axis)) : []),
-    [on, phases, displayUnit, axis],
+    // Each tick where the line is matched: its apex on the page, with the page's corrections (zero, displacement), in the display unit.
+    () => (on && phases.length > 0 ? canPhaseTicks(phases, (line) => toDisplay(line.x)) : []),
+    [on, phases, toDisplay],
   );
   const marks = useMemo<CanDiffMark[]>(
     () => (on && extra ? extra.flatMap((m) => (m.line ? [{ x: toDisplay(m.peak.x), d: m.peak.d, label: `${m.line.phase} ${compactHkl(m.line.hkl)}`, color: CAN_COLORS[m.line.phase] ?? color.secondary }] : [])) : []),
@@ -156,6 +166,7 @@ export function useCanLines(page: CanLinesPage): CanLinesState {
     setScale: (phase, scale) => setScales((s) => ({ ...s, [phase]: scale })),
     temperature,
     ctx,
+    overLimit,
     phases,
     extra,
     ticks,
@@ -197,7 +208,7 @@ function ScaleControl({ can, phase }: { can: CanLinesState; phase: CanPhaseLines
   const cooledShift = can.ctx && cooled !== null ? scaleShift(can.ctx, phase, cooled) : null;
   const commit = (text: string): void => {
     const v = Number(text);
-    if (Number.isFinite(v) && v > 0.9 && v < 1.1) can.setScale(name, v);
+    if (canScaleAccepted(v)) can.setScale(name, v);
     setDraft(null);
   };
   return (
@@ -329,8 +340,10 @@ export function CanLinesSection({
       </div>
       {!can.ctx ? (
         <p style={{ margin: 0, fontSize: fz.small, color: color.ink }}>Needs a calibrated pattern: load the instrument that places the peaks.</p>
+      ) : can.overLimit ? (
+        <p data-testid="can-lines-limit" style={{ margin: 0, fontSize: fz.small, color: color.ink }}>The can lines in this range pass the engine's reflection limit: none are drawn or matched.</p>
       ) : extra === null ? (
-        <p style={{ margin: 0, fontSize: fz.small, color: color.ink }}>Extra peaks cannot be read on this pattern (no d-spacing, or fewer than three resolved lines to measure a line width).</p>
+        <p style={{ margin: 0, fontSize: fz.small, color: color.ink }}>Extra peaks cannot be read on this pattern (no d-spacing, fewer than three resolved lines to measure a line width, or fewer than 20 background points).</p>
       ) : (
         <>
           <p data-testid="can-lines-result" style={{ margin: 0, fontSize: fz.small, color: color.ink, lineHeight: 1.5 }}>

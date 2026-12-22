@@ -5,7 +5,9 @@
  *
  * Nothing is guessed: a number with no unit, a sample name ("…_at_300K") or a
  * value at or below 0 K (a reduction's placeholder, as in "at temperature
- * 0.0 K") does not count. Two different temperatures in one file give none.
+ * 0.0 K") does not count, nor a line that states something else about the
+ * temperature ("Temperature stability: ±0.05 K", "ΔT = 0.5 K", "Temperature
+ * range 10 K to 300 K"). Two different temperatures in one file give none.
  */
 
 export interface StatedTemperature {
@@ -21,11 +23,14 @@ export type TemperatureReading =
   | { readonly kind: "conflicting"; readonly values: readonly StatedTemperature[] };
 
 const NUM = String.raw`([-+]?\d+(?:\.\d+)?)`;
+/** An uncertainty after the value ("10 ± 0.05 K", "10(1) K"): the value is read, the uncertainty left. */
+const UNCERTAINTY = String.raw`(?:\s*(?:±|\+/-)\s*\d+(?:\.\d+)?|\(\d+\))?`;
 const PATTERNS: readonly { re: RegExp; unit?: "K" }[] = [
-  // "temperature 10 K", "Temp: 4.2 K", "TEMP 25 C", "temperature = 300.0K"
-  { re: new RegExp(String.raw`\btemp(?:erature)?\b[^0-9+\-\n]{0,20}?${NUM}\s*(K|°\s*C|deg\s*C|C)\b`, "gi") },
-  // "T = 300 K"
-  { re: new RegExp(String.raw`\bT\s*=\s*${NUM}\s*(K)\b`, "g") },
+  // "temperature 10 K", "Temp: 4.2 K", "TEMP 25 C", "temperature = 300.0K": the value right after the word (a colon or = between),
+  // so "Temperature stability: ±0.05 K" or "Temperature range 10 K to 300 K" state no temperature of the sample.
+  { re: new RegExp(String.raw`\btemp(?:erature)?\b[ \t]*[:=]?[ \t]*${NUM}${UNCERTAINTY}\s*(K|°\s*C|deg\s*C|C)\b(?![ \t]*(?:to|-|–)[ \t]*\d)`, "gi") },
+  // "T = 300 K"; not "ΔT = 0.5 K", a step
+  { re: new RegExp(String.raw`(?<![ΔδΔ∆])\bT\s*=\s*${NUM}${UNCERTAINTY}\s*(K)\b`, "g") },
   // CIF, always kelvin
   { re: new RegExp(String.raw`_diffrn_ambient_temperature\s+${NUM}`, "g"), unit: "K" },
 ];

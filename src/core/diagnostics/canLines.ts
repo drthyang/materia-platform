@@ -120,6 +120,8 @@ export const V_EXPANSION: ExpansionTable = {
   ],
 };
 
+export { CAN_SCALE_RANGE, canScaleAccepted } from "@/core/diagnostics/canScale";
+
 /** The cans shown, in this order. A further can is one more entry (its phase in the known-phase library). */
 export const CAN_PHASES: readonly CanPhase[] = [
   { phase: "V", label: "V can", expansion: V_EXPANSION },
@@ -130,7 +132,8 @@ export const CAN_PHASES: readonly CanPhase[] = [
  * a(T)/a(293 K) from an expansion table: 1 + ΔL/L₀ at T, interpolated as a
  * cubic Hermite between the table's rows with α as the slope (dΔL/L₀/dT = α,
  * to the 10⁻⁵ of α the difference between L₀ and L(T) makes), the slopes
- * limited where needed to keep the curve monotonic. Null outside
+ * limited where needed so the curve never turns back between two rows (flat
+ * between two equal rows, as V's 5, 20 and 25 K are). Null outside
  * the table's range: no value is extrapolated. Below the table's first row
  * (5 K) the contraction no longer changes, and its value there is taken.
  *
@@ -153,11 +156,17 @@ export function expansionScale(table: ExpansionTable, T: number): number | null 
   const t2 = t * t;
   const t3 = t2 * t;
   // Slopes in % per K: α·10⁻⁶ K⁻¹ × 100, limited as Fritsch & Carlson (1980) do so the curve
-  // never turns back between two rows (from 5 to 50 K the α of the rows would make Al dip).
+  // never turns back between two rows (from 5 to 50 K the α of the rows would make Al dip): none
+  // between two equal rows, none against the rows' own direction, and no more than 3× the secant.
   let ma = a.alpha * 1e-4;
   let mb = b.alpha * 1e-4;
   const secant = (b.dLL - a.dLL) / h;
-  if (secant > 0) {
+  if (secant === 0) {
+    ma = 0;
+    mb = 0;
+  } else {
+    if (ma / secant < 0) ma = 0;
+    if (mb / secant < 0) mb = 0;
     const p = ma / secant;
     const q = mb / secant;
     const norm = p * p + q * q;
@@ -355,7 +364,15 @@ export function canLines(ctx: CanLineContext, scales: Readonly<Record<string, nu
       if (!prof) return;
       // The page's intensity corrections (absorption, roughness) as placePeaks applies them.
       const placed = peaksAt(ctx, r.d, intensities[i]!.intensity).reduce((a, p) => a + p.intensity, 0);
-      lines.push({ phase: can.phase, label: can.label, hkl: `${r.h} ${r.k} ${r.l}`, d: r.d, d293: r.d / s, x: prof.x, fwhm: prof.fwhm });
+      const hkl = `${r.h} ${r.k} ${r.l}`;
+      // Reflections at one d (Al 5 1 1 and 3 3 3) are one line: both indices named, the intensities summed.
+      const same = lines.findIndex((l) => Math.abs(l.d - r.d) <= 1e-9 * r.d);
+      if (same >= 0) {
+        lines[same] = { ...lines[same]!, hkl: `${lines[same]!.hkl}/${hkl}` };
+        I[same] = I[same]! + placed;
+        return;
+      }
+      lines.push({ phase: can.phase, label: can.label, hkl, d: r.d, d293: r.d / s, x: prof.x, fwhm: prof.fwhm });
       I.push(placed);
     });
     const v = cellVolume(model.cell) * s * s * s;
@@ -393,11 +410,8 @@ export interface SampleOverlap {
 
 /** Within one FWHM: the overlap rule. */
 export const OVERLAP_FWHM = 1;
-/**
- * Separations are shown to 0.01 FWHM, and one shown as 1.00 counts as within:
- * a peak's apex read off the data is not known better than that.
- */
-const within = (sep: number): boolean => sep < OVERLAP_FWHM + 0.005;
+/** Within one FWHM, as the page says it (the coordinator's decision, 2026-12-22): 1.004 FWHM is not. */
+const within = (sep: number): boolean => sep <= OVERLAP_FWHM;
 
 /** The strongest can lines first (per volume of metal, across the cans), then the closest. */
 const byStrength = (a: { line: CanLine; separation: number }, b: { line: CanLine; separation: number }): number =>

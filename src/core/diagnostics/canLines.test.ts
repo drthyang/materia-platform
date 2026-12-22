@@ -16,7 +16,6 @@ import { applyParameters } from "@/core/workflow/apply";
 import { reflectionDRange } from "@/core/workflow/powder";
 import type { PowderPattern } from "@/core/diffraction/types";
 import { canPhaseTicks } from "@/visualization/canTicks";
-import { convertAxisValue } from "@/visualization/axisUnits";
 
 /**
  * The can lines checked against calculations written here, not the engine's:
@@ -99,13 +98,12 @@ describe("can lines: positions against an independent d-spacing calculation", ()
           expect(got.length).toBeGreaterThan(5);
           expect(got).toEqual(want);
           for (const l of p.lines) expect(l.d293 * scale).toBeCloseTo(l.d, 12);
-          // The plot's ticks at the display unit's position of each d.
-          const axis = ctx.pattern.xUnit === "tof"
-            ? { native: "tof" as const, tof: { difC: DIFC, difA: 0, difB: 0, zero: 0 } }
-            : { native: "twoTheta" as const, wavelength: LAMBDA, zero: 0 };
-          const ticks = canPhaseTicks([p], (d) => convertAxisValue(d, "dSpacing", ctx.pattern.xUnit, axis))[0]!;
+          // The plot's ticks at each line's apex, where it is matched (review round 1, item 3).
+          const ticks = canPhaseTicks([p], (l) => l.x)[0]!;
           expect(ticks.ticks).toHaveLength(p.lines.length);
-          ticks.ticks.forEach((t, i) => expect(t.x).toBeCloseTo(toX(p.lines[i]!.d), 8));
+          ticks.ticks.forEach((t, i) => expect(t.x).toBe(p.lines[i]!.x));
+          // On constant wavelength (a symmetric line, no zero) that apex is the independent 2θ of its d.
+          if (ctx.pattern.xUnit === "twoTheta") ticks.ticks.forEach((t, i) => expect(t.x).toBeCloseTo(toX(p.lines[i]!.d), 6));
           for (const l of p.lines) {
             if (ctx.pattern.xUnit === "twoTheta") {
               // A symmetric Gaussian peaks at its Bragg angle.
@@ -215,9 +213,10 @@ describe("can lines: V against Al intensities", () => {
     const [v, al] = canLines(ctx);
     const B = 8 * Math.PI * Math.PI * 0.006;
     const perAtom = (p: typeof v, atoms: number): number[] => p!.lines.map((l) => {
-      const [h, k, ll] = l.hkl.split(" ").map(Number) as [number, number, number];
+      // A line of several reflections at one d ("4 1 1/3 3 0") holds their multiplicities together.
+      const m = l.hkl.split("/").reduce((sum, one) => { const [h, k, ll] = one.trim().split(/\s+/).map(Number) as [number, number, number]; return sum + multiplicity(h, k, ll); }, 0);
       const dw = Math.exp(-B / (2 * l.d * l.d));
-      return l.intensity / (multiplicity(h, k, ll) * l.d ** 4 * dw * atoms * atoms);
+      return l.intensity / (m * l.d ** 4 * dw * atoms * atoms);
     });
     const pv = perAtom(v, 2);
     const pal = perAtom(al, 4);
