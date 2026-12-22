@@ -90,12 +90,16 @@ function noteRangeCheck(host: AgentHost, port: AgentPort, out: RangeAnswer): voi
 }
 
 /** The twin laws in the record: each with its ⟨H⟩ and pairs, α or that it is withheld, the lowest ⟨H⟩ first and named the likely twin. */
-export function twinLawsRecord(laws: NonNullable<Exclude<DataAnswer["twinLaws"], string>>["laws"]): string {
-  const name = (l: (typeof laws)[number]): string => `${l.indices.replace("h, k, l → ", "(h, k, l) → (")})`;
+export function twinLawsRecord(laws: NonNullable<Exclude<DataAnswer["twinLaws"], string>>["laws"], likely?: { readonly indices: string } | string): string {
+  const name = (l: { readonly indices: string }): string => `${l.indices.replace("h, k, l → ", "(h, k, l) → (")})`;
   const one = (l: (typeof laws)[number]): string =>
     l.meanH === undefined ? `${name(l)} no pair` : `${name(l)} ⟨H⟩ ${l.meanH} over ${l.pairs} pair${l.pairs === 1 ? "" : "s"}, ${typeof l.alpha === "number" ? `α ${l.alpha}` : "α withheld (the two-domain model does not hold)"}`;
-  const likely = laws.find((l) => l.meanH !== undefined);
-  const named = likely ? `; the likely twin, the lowest ⟨H⟩: ${name(likely)}${typeof likely.alpha === "number" ? `, α ≈ ${likely.alpha}` : ", its α withheld: refine its fraction with set_twin"}` : "";
+  // The likely twin as reflection_statistics names it: the lowest ⟨H⟩ at 60 % of the untwinned value or below, else none.
+  const named = typeof likely === "string"
+    ? `; ${likely}`
+    : likely
+      ? ((l) => (l ? `; the likely twin, the lowest ⟨H⟩: ${name(l)}${typeof l.alpha === "number" ? `, α ≈ ${l.alpha}` : ", its α withheld: refine its fraction with set_twin"}` : ""))(laws.find((x) => x.indices === likely.indices))
+      : "";
   return `the H-test's twin laws, lowest ⟨H⟩ first: ${laws.map(one).join("; ")}${named}`;
 }
 
@@ -110,7 +114,7 @@ function noteDataCheck(host: AgentHost, port: AgentPort, out: DataAnswer): void 
     `d_min ${out.resolution.dMin} Å${out.resolution.sinThetaOverLambdaMax !== undefined ? ` (sinθ/λ ${out.resolution.sinThetaOverLambdaMax} Å⁻¹)` : ""}${out.resolution.completeness !== undefined ? `, completeness ${out.resolution.completeness} %` : ""}`,
     ...(typeof e === "object" ? [`⟨|E²−1|⟩ ${e.meanAbsE2Minus1}: ${e.reading}`] : []),
     // Every merohedral law the H-test reads, by ⟨H⟩, and the likely twin, the lowest (the owner's decision, 2026-12-22).
-    ...(typeof out.twinLaws === "object" && out.twinLaws.laws.length > 0 ? [twinLawsRecord(out.twinLaws.laws)] : []),
+    ...(typeof out.twinLaws === "object" && out.twinLaws.laws.length > 0 ? [twinLawsRecord(out.twinLaws.laws, out.twinLaws.likely)] : []),
     ...(typeof out.absences === "object" ? [`${out.absences.atThreeSigma} of ${out.absences.measured} forbidden reflections at ≥ 3σ${out.absences.strongest?.[0] ? `, the strongest ${out.absences.strongest[0]}` : ""}`] : []),
     ...(out.friedel.startsWith("centrosymmetric") ? [] : [out.friedel.split(":")[0]!]),
   ];
@@ -326,7 +330,7 @@ interface DataAnswer {
   readonly friedel: string;
   readonly absences: { readonly measured: number; readonly atThreeSigma: number; readonly strongest?: readonly string[] } | string;
   readonly intensityStatistics: { readonly meanAbsE2Minus1: number; readonly reading: string } | string;
-  readonly twinLaws?: { readonly laws: readonly { readonly indices: string; readonly alpha: number | string; readonly pairs: number; readonly meanH?: number }[] } | string;
+  readonly twinLaws?: { readonly laws: readonly { readonly indices: string; readonly alpha: number | string; readonly pairs: number; readonly meanH?: number }[]; readonly likely?: { readonly indices: string } | string } | string;
 }
 
 /** check_cell_symmetry's answer, as the record reads it. */

@@ -102,6 +102,11 @@ export interface TwinReadingTools {
 /** A law outside the two-domain H-test model: its fraction is withheld (the owner's decision, 2026-12-22). */
 export const TWIN_FRACTION_UNAVAILABLE = "Twin fraction unavailable for this law under the two-domain H-test model.";
 
+/** The likely twin is named only where its ⟨H⟩ is at most this share of the untwinned value: 0.30 acentric, 0.6·2/π ≈ 0.382 centric. */
+export const TWIN_LINE = 0.6;
+/** What reflection_statistics' `likely`, the record and the report say where no law reaches that line. */
+export const NO_TWIN = "no law shows twinning";
+
 /** A law's indices as the reading names it: "(h, k, l) → (k, h, −l)". */
 const lawName = (l: TwinLawTest): string => `${l.indices.replace("h, k, l → ", "(h, k, l) → (")})`;
 const names = (ls: readonly TwinLawTest[]): string => ls.map(lawName).join(", ");
@@ -135,18 +140,23 @@ export function twinLawsView(laws: readonly TwinLawTest[], tools: TwinReadingToo
   const twin = tools.twin ?? "a twin law in the model";
   const withheld = laws.filter((l) => !l.twoDomain);
   const kept = laws.filter((l) => l.twoDomain);
-  const likely = laws.find((l) => l.pairs > 0) ?? null;
+  // The likely twin: the lowest ⟨H⟩, named only at 60 % of the untwinned value or below (the owner's decision, 2026-12-22).
+  const lowest = laws.find((l) => l.pairs > 0) ?? null;
+  const untwinned = laws[0]!.distribution === "centric" ? 2 / Math.PI : 0.5;
+  const likely = lowest && lowest.meanH <= TWIN_LINE * untwinned ? lowest : null;
   const likelyWords = likely
     ? likely.twoDomain
       ? ` The likely twin, the law with the lowest ⟨H⟩: ${lawName(likely)}, ⟨H⟩ ${sig(likely.meanH, 3)} over ${likely.pairs} pair${likely.pairs === 1 ? "" : "s"}, α ${sig(likely.alpha, 3)}.`
       : ` The likely twin, the law with the lowest ⟨H⟩: ${lawName(likely)}, ⟨H⟩ ${sig(likely.meanH, 3)} over ${likely.pairs} pair${likely.pairs === 1 ? "" : "s"}; its α is not read (below), so refine its fraction with ${twin}.`
-    : "";
+    : lowest
+      ? ` No law shows twinning: the lowest ⟨H⟩, ${sig(lowest.meanH, 3)} for ${lawName(lowest)}, is above 60 % of the untwinned value (${sig(TWIN_LINE * untwinned, 3)}).`
+      : "";
   const formula = kept.length === 0
     ? ""
     : ` For ${kept.length === laws.length ? "every law here" : names(kept)}, a twin of fraction α gives ⟨H⟩ = ${laws[0]!.distribution === "centric" ? "(2/π)(1 − 2α) — the group is centrosymmetric, so every reflection is centric and I₁/(I₁ + I₂) follows the arcsine law" : "½ − α over the acentric pairs"}.`;
   return {
     laws: laws.map(lawEntry),
-    ...(likely ? { likely: { indices: likely.indices, meanH: sig(likely.meanH, 3), pairs: likely.pairs, ...(likely.twoDomain ? { alpha: sig(likely.alpha, 3) } : { alpha: TWIN_FRACTION_UNAVAILABLE }) } } : {}),
+    ...(likely ? { likely: { indices: likely.indices, meanH: sig(likely.meanH, 3), pairs: likely.pairs, ...(likely.twoDomain ? { alpha: sig(likely.alpha, 3) } : { alpha: TWIN_FRACTION_UNAVAILABLE }) } } : lowest ? { likely: NO_TWIN } : {}),
     reading: `Yeates' H-test, before any model: over the pairs (h, R·h) both measured above 3σ, ⟨H⟩ = ⟨|I₁ − I₂|/(I₁ + I₂)⟩, ${laws[0]!.distribution === "centric" ? "2/π" : "½"} untwinned and lower the more a law twins the crystal; the laws are listed by it, the lowest first.${formula}${likelyWords} A law with ⟨H⟩ well below the others' twins the crystal: ${tools.twin ? `${tools.twin} with it` : "add it to the model"}, and refine its fraction.${kept.length > 0 ? " The test's α is an estimate, and on weak data a high one: keeping only the pairs both above 3σ drops those with one weak member, which raises α, so with few pairs an untwinned crystal can read 0.1–0.3 (the refined fraction decides). A perfect twin by one law leaves the others near α ≈ 0.12 (each intensity then the mean of two), and pseudo-symmetry raises every α; all near 0: no merohedral twin." : ""}${withheld.length > 0 ? ` ${withheldWords(withheld)}` : ""}`,
   };
 }

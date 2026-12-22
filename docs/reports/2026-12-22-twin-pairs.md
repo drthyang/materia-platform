@@ -106,6 +106,27 @@ Codex: BLOCKER; Claude: no blocker. Reproduced first: the four tests of
 and now, the 18 groups and metrics × 3 seeds of round 1 (252 laws): identical; the order
 changed in 20 of the 54 cases (by ⟨H⟩ now, by α before; laws at α 0 or ½ tied).
 
+## After round 2 (2026-12-22): the line for naming a twin
+
+The coordinator's check found that at `78bece09` the reading and the record named "the likely
+twin" for every crystal, untwinned ones too (some law always has the lowest ⟨H⟩); before
+round 2 a twin was named only at α ≥ 0.2. The owner's decision: name the lowest-⟨H⟩ law only
+where its ⟨H⟩ is at most 60 % of the untwinned value (`TWIN_LINE`: 0.30 for acentric pairs,
+0.6 × 2/π ≈ 0.382 for centric), withheld laws included; otherwise "no law shows twinning".
+Every law is still listed by ⟨H⟩.
+
+- `reflection_statistics`' `likely`: the law, or "no law shows twinning".
+- The reading: "No law shows twinning: the lowest ⟨H⟩, x for (h, k, l) → (…), is above 60 % of
+  the untwinned value (0.3)." in place of the likely twin.
+- The executor record (the Agent's report's "Data reading") takes the verdict from `likely`:
+  "…; no law shows twinning".
+
+`core/diagnostics/twinLine.test.ts`: untwinned P 1 (acentric) and P −1 (centric) data name no
+law, in the view and the record; twinned at 0.25 by −h, −k, l, that law is named in both
+(⟨H⟩ 0.25 and 0.32 below lines 0.30 and 0.382); a twin by the withheld (k, h, −l) at 0.4 in
+P 1 2/m 1 is named; ⟨H⟩ 10⁻⁶ below the line, and at it, named, 10⁻⁶ above not. Three of its
+four tests fail at `78bece09` (the withheld law's case passed there).
+
 ## For the owner: laws of order 3, 4 and 6
 
 Decided 2026-12-22: α withheld where the two-domain model does not hold (review round 1,
