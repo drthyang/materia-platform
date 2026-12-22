@@ -33,7 +33,7 @@ import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { phaseBindingsFor, type PowderPhase } from "@/core/workflow/multiPhase";
 import { buildPeaks, createPeakBuilder, createTofWidthGuard, magneticDRange, modelledFitRange, placePeaks, powderPointWeights, startValues } from "@/core/workflow/powder";
 import { satelliteIntensities } from "@/core/magnetic/powderAverage";
-import { commensurateKText, movingPropagationRow, resolvePropagation } from "@/core/magnetic/refinableK";
+import { commensurateKText, movingPropagationRow, resolvePropagation, savedKOffModel } from "@/core/magnetic/refinableK";
 import { lorentzPolarization } from "@/core/diffraction/intensity";
 import { synthesizePattern } from "@/core/diffraction/profile";
 
@@ -257,13 +257,16 @@ export function buildMagneticPowderProblem(
   extraPhases: readonly PowderPhase[] = [],
 ): RefinementProblem {
   // A commensurate k is held, never refined (the owner's decision, 2026-12-22): a k row the fit would move is refused by name.
-  const moving = movingPropagationRow(parameters);
+  // The model's k decides (a saved row off its fraction is refused until restored: savedKOffModel); else the k the rows give.
+  const moving = movingPropagationRow(parameters, bindings);
   const k = magnetic.propagation[0];
-  const held = moving && k ? commensurateKText(resolvePropagation(k, bindings, resolveTies(parameters, startValues(parameters))) ?? k) : null;
+  const held = moving && k ? commensurateKText(k) ?? commensurateKText(resolvePropagation(k, bindings, resolveTies(parameters, startValues(parameters))) ?? k) : null;
   if (moving && held) {
+    const off = savedKOffModel(magnetic, parameters, bindings);
+    const restore = off ? ` ${off.line} ${off.label} first.` : "";
     throw new Error(moving.by === moving.row
-      ? `${moving.row.label} is free, but ${held}. Hold it.`
-      : `${moving.row.label} is tied to ${moving.by.label}, which is free, but ${held}. Hold ${moving.by.label} or remove the tie.`);
+      ? `${moving.row.label} is free, but ${held}. Hold it.${restore}`
+      : `${moving.row.label} is tied to ${moving.by.label}, which is free, but ${held}. Hold ${moving.by.label} or remove the tie.${restore}`);
   }
   const xValues = pattern.points.map((p) => p.x);
   const observations = Float64Array.from(pattern.points.map((p) => p.yObs));

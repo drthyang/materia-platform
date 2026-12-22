@@ -43,6 +43,7 @@ import { powderWorkspaceFrom, type PowderViewState } from "@/app/projectIo";
 import { structureToCif, magneticStructureToMcif, type CifRefinementMeta } from "@/core/export/cif";
 import { motifChoice } from "@/app/forMotif";
 import { momentModelPropagation } from "@/core/magnetic/momentModel";
+import { savedKOffModel } from "@/core/magnetic/refinableK";
 import { reportHtml, type ReportInput } from "@/core/export/report";
 import { powderReportInput, reportFileName, type MagneticExploration } from "@/app/reportInputs";
 import { powderJudgment } from "@/app/reportJudgment";
@@ -391,6 +392,8 @@ export function PowderWorkbench({
   // refined model is idempotent (moment modes and k rows are absolute).
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the model, its rows and their values are what it reads
   const liveMagnetic = useMemo(() => liveMagneticOf(session), [session.magnetic, powderParams, pBindings]);
+  // A project saved before k was held, its k row off the model's fraction: said in the Propagation vector group, with one click to restore it.
+  const savedKOff = useMemo(() => savedKOffModel(session.magnetic ?? null, powderParams, pBindings), [session.magnetic, powderParams, pBindings]);
   /** Moment rows are present, i.e. the moments themselves are being refined. */
   const momentRowsFree = (): boolean => momentRowsFreeOn(session);
 
@@ -637,6 +640,11 @@ export function PowderWorkbench({
 
   function patchPowder(id: string, patch: Partial<RefinementParameter>): void {
     editRows((s) => withZeroAdpPruned(withParameter(s, id, patch)));
+  }
+
+  /** A saved k row off its model's commensurate k (savedKOffModel): back to the model's fraction, held, in one edit. */
+  function restoreModelK(restore: readonly { readonly id: string; readonly value: number }[]): void {
+    editRows((s) => restore.reduce((acc, r) => withParameter(acc, r.id, { value: r.value, fixed: true }), s));
   }
 
   /** Hand the magnetic model + moment parameters to the refinement page: add the
@@ -2123,6 +2131,14 @@ export function PowderWorkbench({
                 warnings={occupancyWarnings}
                 notice={<ZeroAdpNotice proposals={zeroAdp.proposals} applied={zeroAdp.applied} busy={busy} onApply={applyZeroAdp} onRelease={releaseZeroAdp} result={powderResult} parameters={powderParams} />}
                 groupControls={tofViewOnly ? undefined : {
+                  ...(savedKOff ? {
+                    "Propagation vector": (
+                      <>
+                        <span style={themeLabel}>{savedKOff.line}</span>
+                        <button style={toolbarBtn} onClick={() => restoreModelK(savedKOff.restore)} title="The row goes back to the model's commensurate k and is held: a commensurate k is held, never refined">{savedKOff.label}</button>
+                      </>
+                    ),
+                  } : {}),
                   "Instrument / profile": (
                     <CorrectionControls corrections={session.corrections} twoTheta={session.pattern.xUnit === "twoTheta"} onChange={setCorrections} />
                   ),

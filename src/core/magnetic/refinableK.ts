@@ -38,7 +38,6 @@ import { parseTie } from "@/core/refinement/constraints";
 import { littleGroup } from "@/core/magnetic/magneticGroups";
 import { allowedFourierModes, nullSpace, quadratureOf } from "@/core/magnetic/allowedMoments";
 import { classifyPropagation, readK } from "@/core/magnetic/propagation";
-import { vectorText } from "@/core/export/fullprofInt";
 import type { MagneticModel } from "@/core/magnetic/types";
 
 /** Binding target keys of the three k components (reciprocal-lattice units). */
@@ -255,7 +254,53 @@ export function offeredKParameters(structure: StructureModel, magnetic: Magnetic
  */
 export function commensurateKText(k: Vec3): string | null {
   const read = readK(k);
-  return "k" in read ? `k = ${vectorText(read.k)} is commensurate (each component a fraction with denominator ≤ 12): it is held, never refined; k is refined only for an incommensurate k` : null;
+  return "k" in read ? `k = (${read.k.map((v) => fractionText(v)).join(", ")}) is commensurate (each component a fraction with denominator ≤ 12): it is held, never refined; k is refined only for an incommensurate k` : null;
+}
+
+const GLYPHS: Readonly<Record<string, string>> = { "1/2": "½", "1/3": "⅓", "2/3": "⅔", "1/4": "¼", "3/4": "¾", "1/5": "⅕", "2/5": "⅖", "3/5": "⅗", "4/5": "⅘", "1/6": "⅙", "5/6": "⅚", "1/8": "⅛", "3/8": "⅜", "5/8": "⅝", "7/8": "⅞" };
+
+/** A component of a commensurate k as read (kFraction's p/q, q ≤ 12): "1/3", "-1/4", "0"; `glyph`: "⅓" where one exists. Its decimals where it is no such fraction. */
+export function fractionText(v: number, glyph = false): string {
+  for (let q = 1; q <= 12; q++) {
+    const p = Math.round(v * q);
+    if (Math.abs(p / q - v) > 1e-9) continue;
+    if (q === 1) return String(p);
+    const text = `${Math.abs(p)}/${q}`;
+    return `${p < 0 ? "−" : ""}${glyph ? GLYPHS[text] ?? text : text}`;
+  }
+  return String(Number(v.toPrecision(10)));
+}
+
+const SUBSCRIPT = ["₁", "₂", "₃"] as const;
+
+/**
+ * A saved k row whose value is off its model's commensurate k (the owner's
+ * decision, 2026-12-22): a project saved before k was held keeps its saved
+ * calculation on opening (a bound k row overrides the model's k, held or not:
+ * core/workflow/magnetic.ts), and the page says so with one click that
+ * restores the row to the model's fraction and holds it. Null where every k row
+ * is at its model's value, or the model's k is not commensurate.
+ */
+export function savedKOffModel(magnetic: MagneticModel | null, parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[]): { readonly line: string; readonly label: string; readonly restore: readonly { readonly id: string; readonly value: number }[] } | null {
+  const k = magnetic?.propagation[0];
+  const read = k ? readK(k) : null;
+  if (!read || !("k" in read)) return null;
+  const off: { id: string; i: number; saved: number; model: number }[] = [];
+  for (const b of bindings) {
+    if (b.kind !== "propagationK" || !b.targetKey) continue;
+    const i = (K_COMPONENT_KEYS as readonly string[]).indexOf(b.targetKey);
+    const row = parameters.find((p) => p.id === b.parameterId);
+    if (i < 0 || !row || off.some((o) => o.id === row.id)) continue;
+    if (Math.abs(row.value - read.k[i]!) > 1e-12) off.push({ id: row.id, i, saved: row.value, model: read.k[i]! });
+  }
+  if (off.length === 0) return null;
+  const savedText = off.map((o) => `k${SUBSCRIPT[o.i]} = ${String(Number(o.saved.toPrecision(10))).replace(/^-/, "−")}`).join(", ");
+  const modelText = off.map((o) => `k${SUBSCRIPT[o.i]} = ${fractionText(o.model, true)}`).join(", ");
+  return {
+    line: `Saved ${savedText}; the model's ${modelText}.`,
+    label: `Restore and hold ${off.map((o) => fractionText(o.model, true)).join(", ")}`,
+    restore: off.map((o) => ({ id: o.id, value: o.model })),
+  };
 }
 
 /**
@@ -264,8 +309,10 @@ export function commensurateKText(k: Vec3): string | null {
  * is fixed by the method (the magnetic PDF, the single-crystal fit) it is refused
  * by name.
  */
-export function movingPropagationRow(parameters: readonly RefinementParameter[]): { readonly row: RefinementParameter; readonly by: RefinementParameter } | null {
+export function movingPropagationRow(parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[] = []): { readonly row: RefinementParameter; readonly by: RefinementParameter } | null {
   const byId = new Map(parameters.map((p) => [p.id, p]));
+  // A row moves k when it is bound to k, whatever its own kind (a cellLength or momentMode row bound as propagationK moves it too).
+  const boundToK = new Set(bindings.filter((b) => b.kind === "propagationK").map((b) => b.parameterId));
   const freeLeader = (p: RefinementParameter, seen: Set<string>): RefinementParameter | null => {
     if (seen.has(p.id)) return null;
     seen.add(p.id);
@@ -273,7 +320,8 @@ export function movingPropagationRow(parameters: readonly RefinementParameter[])
     let refs: readonly string[];
     try {
       const t = parseTie(p.expression);
-      refs = t.kind === "linear" ? [t.refId] : t.refIds;
+      // A constant tie ("= 0*scale+0.25") depends on no row: its value is the same whatever the free row does.
+      refs = t.factor === 0 ? [] : t.kind === "linear" ? [t.refId] : t.refIds;
     } catch {
       return null;
     }
@@ -285,7 +333,7 @@ export function movingPropagationRow(parameters: readonly RefinementParameter[])
     return null;
   };
   for (const row of parameters) {
-    if (row.kind !== "propagationK") continue;
+    if (row.kind !== "propagationK" && !boundToK.has(row.id)) continue;
     const by = freeLeader(row, new Set());
     if (by) return { row, by };
   }

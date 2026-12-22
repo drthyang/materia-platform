@@ -537,7 +537,12 @@ approximate, however plausible its output looks.
   of k leaves free become parameters, a component on the same symmetry line
   follows as a tie, and the step is capped at 0.005 r.l.u. per cycle. Checked
   against FullProf on DyMn₆Ge₆ (γ = 0.1648(7) vs 0.16509(43)). Single-crystal
-  and magnetic-PDF refinements keep k fixed.
+  and magnetic-PDF refinements keep k fixed. A commensurate k (each component a
+  fraction p/q with q ≤ 12) is held, never refined: its rows are not offered,
+  and a fit refuses a k row it would move. A project saved with a k row off its
+  model's fraction keeps its saved calculation and offers "Restore and hold".
+  Not yet: a mixed k ((¼, 0, 0.2317)) refines per symmetry as before; holding
+  its rational components is decided with the incommensurate stage.
 - mCIF (BNS) import and export. Moment components are given along the
   normalized crystal axes. The older magCIF spellings Jana2006 writes
   (`_space_group_symop.magn_operation_xyz`, `_atom_site_moment_label`) read

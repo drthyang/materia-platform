@@ -447,7 +447,9 @@ release fixes bugs.
 
 - **A commensurate k is held on the powder page, never refined** (the owner's rule): its k rows
   are not offered ("Refine k" gives way to "k held fixed", with the reason; MCP's `refineK` says
-  why), and a fit refuses a k row it would move, by name. An incommensurate k still refines
+  why), and a fit refuses a k row it would move (a row of any kind bound to k), by name. A
+  project saved with a k row off its model's fraction keeps its calculation and offers "Restore
+  and hold". An incommensurate k, and for now a mixed one, still refines
   ([report](docs/reports/2026-12-22-powder-commensurate-k.md)).
 
 - **The twin test compares every pair of a three-, four- or six-fold law.** It took a

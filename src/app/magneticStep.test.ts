@@ -140,7 +140,7 @@ describe("the magnetic step on the Agent's page, as on the app's", () => {
     const h = (): NonNullable<ReturnType<NonNullable<typeof port.magnetic>>> => port.magnetic!()!;
     h().setK(TWO_ARM);
     h().choose(h().state().candidates.find((c) => c.momentParameters > 0)!.id);
-    expect(() => h().continueToRefinement(true)).toThrow("k = (0, 0, 0.25) is commensurate (each component a fraction with denominator ≤ 12): it is held, never refined; k is refined only for an incommensurate k");
+    expect(() => h().continueToRefinement(true)).toThrow("k = (0, 0, 1/4) is commensurate (each component a fraction with denominator ≤ 12): it is held, never refined; k is refined only for an incommensurate k");
     h().continueToRefinement(false);
     expect(session().powderParams.some((p) => p.kind === "propagationK")).toBe(false);
   }, 30000);
