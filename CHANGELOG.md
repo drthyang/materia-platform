@@ -460,8 +460,12 @@ release fixes bugs.
   has them from the start.
   - An index within 0.001 of a whole number is that number. The tolerance is on the
     index: 33 × 0.3333 = 10.9989 is read as a satellite, and the page's count shows it.
-  - A batch of satellites alone has no scale row without a magnetic model, and is not
-    the reference; its scale comes back with the model.
+  - A batch of satellites alone has no scale row in the fit without a magnetic model,
+    and is not the reference. Its scale is held on its row, bound to nothing: Refine
+    moments and the supercell panel give its satellites that scale, a saved project
+    keeps it, and it comes back with the model. So does a batch of absences alone,
+    which a merge leaves without reflections: its scale was lost when the project was
+    saved.
   - A project saved from such a file without a magnetic model opens without its fit
     unless the fit's own R factors, worked out again, are those of the reflections
     fitted now, and says so; a fit of those reflections, such as one whose satellites

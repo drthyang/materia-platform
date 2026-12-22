@@ -151,7 +151,9 @@ describe("with a magnetic model", () => {
     expect(pageView(on).satellitesLeftOut).toBe(0);
     expect(pageView(on).comparison.parts!.nuclear.filter((_, i) => !Number.isInteger(data.reflections[i]!.l)).every((v) => v === 0)).toBe(true);
     const off = withMagneticModel(on, null);
-    expect(off.params).toEqual(m.params);
+    // Batch 2's scale is held while its satellites are not fitted (satellitesRound2.test.ts).
+    expect(off.params.filter((p) => p.id !== "bscale_2")).toEqual(m.params);
+    expect(off.params.find((p) => p.id === "bscale_2")).toMatchObject({ fixed: true, value: 1 });
     expect(pageView(off).activeDataset.reflections).toEqual(pageView(m).activeDataset.reflections);
     expect([m.params.some((p) => p.id === "bscale_2"), on.params.some((p) => p.id === "bscale_2")]).toEqual([false, true]);
   });

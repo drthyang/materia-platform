@@ -203,7 +203,8 @@ describe("a batch that holds satellites alone", () => {
   const [m2, m3] = [nuclear(2, 1), nuclear(3, 1.3)];
   const s1 = satellites(1);
   const s3 = satellites(3);
-  const ids = (m: SingleCrystalPageModel): string[] => m.params.filter((p) => p.kind === "batchScale").map((p) => p.id);
+  // The batch scale rows the fit binds; a batch not fitted keeps its row, held and bound to nothing (round 2).
+  const ids = (m: SingleCrystalPageModel): string[] => pageView(m).bindings.filter((b) => b.kind === "batchScale").map((b) => b.parameterId);
 
   it("first: without a model it has no row and is not the reference; the fit is that of the file without it", async () => {
     const page = (rs: readonly SingleCrystalReflection[]) => free(singleCrystalPage(structure, set(rs)), ["scale", "batchScale", "bIso"]);

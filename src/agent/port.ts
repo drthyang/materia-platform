@@ -302,7 +302,9 @@ export interface SingleCrystalLiveState {
   readonly totalReflections: number;
   /** The satellites (indices that are not whole) left out while there is no magnetic model; 0 with one, or without any. */
   readonly satellitesLeftOut: number;
-  /** Of those, how many the magnetic page's Refine moments fits: the omissions and the resolution range leave out the rest. */
+  /** Those reflections as Refine moments takes them: merged, when the page merges the equivalents, before the omissions and the resolution range. */
+  readonly satellitesMomentSet: number;
+  /** Of `satellitesMomentSet`, how many the magnetic page's Refine moments fits: the omissions and the resolution range leave out the rest. */
   readonly satellitesMomentFit: number;
   /** The measurement as loaded, every equivalent apart, without those: what the data reading reads when the fit runs on the merged set. */
   readonly measurement: readonly SingleCrystalReflection[];

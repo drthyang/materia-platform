@@ -17,13 +17,35 @@ export function agreementAt(problem: RefinementProblem, values: Readonly<Record<
 }
 
 /**
+ * How many more observations, at least, a stored fit had than `problem` gives.
+ * Its R_exp is √((N − P)/Σw·y²): on these data's Σw·y² it gives the fit's N − P,
+ * to set against N − P here with P its esds now. A tie made or released after
+ * the fit drops an esd and never adds one, so P here is at most the fit's: a
+ * positive excess is observations the fit had and these data lack (a satellite
+ * an earlier version cut onto a whole index, one with F² = 0 among them).
+ */
+export function moreObservations(problem: RefinementProblem, result: RefinementResult): number {
+  const was = result.agreement.rExpected;
+  if (was === undefined) return 0;
+  const n = problem.dataLength ?? problem.observations.length;
+  let sum = 0;
+  for (let i = 0; i < n; i++) if (problem.weights[i]! > 0) sum += problem.weights[i]! * problem.observations[i]! ** 2;
+  const now = agreementAt(problem, result.parameters, Object.keys(result.esd).length).rExpected ?? 0;
+  return (was * was - now * now) * sum;
+}
+
+/**
  * The larger relative difference of R and wR between a fit's stored factors and
- * those of its parameters on `problem`: 0 where it was run on these data.
- * R_exp is left out: it moves with the number of parameters counted, which a
- * tie made or released after the fit changes, the reflections being the same.
+ * those of its parameters on `problem`: 0 where it was run on these data; and
+ * Infinity where the fit had more observations (`moreObservations`), which R
+ * and wR need not show. R_exp is not compared as such: it moves with the number
+ * of parameters counted, which a tie made or released after the fit changes.
  */
 export function storedFitDistance(problem: RefinementProblem, result: RefinementResult): number {
   const now = agreementAt(problem, result.parameters, Object.keys(result.esd).length);
+  // Half an observation, and a weighting scheme's weights, taken at the start of the last cycle, a little more.
+  const n = problem.dataLength ?? problem.observations.length;
+  if (moreObservations(problem, result) > 0.5 + 2e-3 * n) return Infinity;
   const was = result.agreement;
   const off = (a: number | undefined, b: number | undefined): number => (a === undefined || b === undefined ? 0 : a === b ? 0 : Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b)));
   return Math.max(off(was.rFactor, now.rFactor), off(was.rWeighted, now.rWeighted));

@@ -72,7 +72,9 @@ reflections the page fits now is told by its own R factors (`storedFit.ts`, as f
 project merged across batches, #275): its parameters are put on the page's reflections,
 and R, wR and R_exp are worked out again.
 
-- **Within 0.001 of the stored ones**: the fit stays, whatever the file holds. A project
+- **Within 0.1 % of the stored ones** (a relative difference of 0.001: a stored R of
+  5.000 % is matched by 4.995–5.005 %), **and no more observations** than the page
+  fits, read from its R_exp: the fit stays, whatever the file holds. A project
   whose satellites were all outside its resolution range is one.
 - **Otherwise** it is not shown. The notice says that its R factors are not those of its
   parameters on the reflections the page fits, which is what was found. It counts the
@@ -100,6 +102,36 @@ with a step as it opens.
 | 3. The Agent's "Refine moments fits them" | Said of satellites the resolution range leaves out | Counts those Refine moments fits | same file |
 | 4. The tolerance at large indices | Not stated | Stated here, in `LIMITATIONS.md` and in `satellites.ts` | same file |
 | 5. This report | "Recognised for certain"; merging "right" | As built; merging under a model is not right | — |
+
+## Review round 2 (the last)
+
+Every case of both reviewers, with what it gives now (`satellitesRound2.test.ts`, 16
+tests, 13 fail at `efcb7118`; the projects of the old version were written by `main`
+bfa4b29f into `fixtures/satellitesFit`):
+
+| Item | Case | Before | Now |
+| --- | --- | --- | --- |
+| 1 | Satellites-only batch 1, nuclear batch 2; scale 7, batch 2 at 3, moment 2 µB; model off, then Refine moments | 1.15470 µB = 2·√(7/21): the satellites at scale 21 | 2 µB to 1e-6, after: model off; off then merged; merged then off; off, merged, unmerged; off, on, off |
+| 1 | The supercell panel, after the model went | 1.15470 µB | 2 µB |
+| 2 | Saved without the model, opened, the model applied | (21, 1) for (7, 3) | (7, 3): the batch's scale is a held row, bound to nothing, which a project keeps. No new field |
+| 2 | A batch of absences alone, merged, saved, opened, unmerged (#275's limitation) | Its scale lost | (30, 1.28, 1.92) as before the merge |
+| 3 | 50 satellites at F² = 0 that `main` cut onto absences of P 2₁: R and wR bit-identical, GooF 0.255 | Kept | Not shown: its R_exp shows 50 observations the page does not fit |
+| 3 | A fit made now whose R_exp says one more observation, R and wR the same | Kept | Not shown; with none more, kept |
+| 3 | 60 reflections and one satellite fitted by `main` | Not shown | Not shown. **Not reproduced as reported**: in my project, R moves by more than 0.1 % when the satellite leaves, so R and wR already tell it; the reported case (0.00055) is covered by the observation check above |
+| 4 | Batch 1 of 12 satellites, batch 2 their equivalents and 60 nuclear; merged, fitted now, saved, reopened | Deleted, "Free batch 2 scale" for a row that does not exist | Kept |
+| 4 | Three batches merged by `main` with 8 satellites | "(212, now 446)"-like counts of the whole merges; the satellites not said | "(123, now …)", 123 being what `main` fitted; then "Of the reflections in its range, 8 are satellites …" |
+| 5 | P −1, 8 satellites in 4 Friedel pairs, merged | "fits 4 of them; … leave out the other 4" | "fits them, merged into 4." |
+| 6 | `LIMITATIONS.md` | "within 0.001" | "to 0.1 % of their value (a relative difference of 0.001: a stored R of 5.000 % is matched by 4.995–5.005 %)" |
+
+**How a stored fit is judged now** (`storedFit.ts`): R and wR to 0.1 % of their stored
+values, and no more observations than the page fits. The count is read from its R_exp,
+√((N − P)/Σw·y²), on the page's Σw·y²: a tie made or released after the fit only drops an
+esd, so P now is at most the fit's, and an excess of N − P is observations the fit had.
+R_exp is not compared as such.
+
+**Still open**: whether a satellites-only batch's scale should be held by default, since
+it trades against the moment size (asked of the owner); a project-file flag naming the
+version that fitted (asked).
 
 ## The re-check of #275, carried here
 

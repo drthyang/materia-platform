@@ -483,11 +483,35 @@ function sameTwinLaw(a: TwinLaw | undefined, b: TwinLaw | undefined): boolean {
 /** The rows a rebuilt spec gives, each keeping its value and state where the old set had it (unless `fresh` says it starts anew); the moment rows kept. */
 function rebuiltRows(m: SingleCrystalPageModel, specParams: readonly RefinementParameter[], fresh: (p: RefinementParameter) => boolean = () => false, adjust: (row: RefinementParameter, p: RefinementParameter) => RefinementParameter = (row) => row): RefinementParameter[] {
   const kept = new Map(m.params.map((p) => [p.id, p]));
+  const ids = new Set(specParams.map((p) => p.id));
   // Each tied row at its tie's value before a tie whose leader is gone is released at it.
   return withValidUserTies(withCurrentTies([
     ...specParams.map((p) => adjust(keptRow(p, fresh(p) ? undefined : kept.get(p.id)), p)),
+    // The scale of a batch the fitted set does not hold now rides along, held (heldBatchRows).
+    ...heldBatchRows(m, ids),
     ...m.params.filter((p) => isMagneticModelParameterKind(p.kind)),
   ]));
+}
+
+/** The batch a scale row is of. */
+const batchOfRow = (id: string): number | null => { const n = /^bscale_(\d+)$/.exec(id); return n ? Number(n[1]) : null; };
+
+/**
+ * The scale rows of batches of the file that the fitted set does not hold now
+ * (a batch of satellites alone without a magnetic model, of absences alone when
+ * merged), against the batch that leads: held and bound to nothing, so that a
+ * fit leaves them, a moment fit takes them (heldBatchBindings), and a project
+ * keeps them. `specIds` are the rows the fitted set has.
+ */
+function heldBatchRows(m: SingleCrystalPageModel, specIds: ReadonlySet<string>): RefinementParameter[] {
+  const inFile = new Set(m.dataset.reflections.flatMap((r) => (r.batch !== undefined ? [r.batch] : [])));
+  return m.params.filter((p) => p.kind === "batchScale" && !specIds.has(p.id) && inFile.has(batchOfRow(p.id) ?? Number.NaN));
+}
+
+/** The bindings of the held batch rows, for a fit that takes those batches' reflections: a moment fit, the supercell panel. */
+function heldBatchBindings(m: SingleCrystalPageModel, targetId: string): ParameterBinding[] {
+  const v = pageView(m);
+  return heldBatchRows(m, new Set(v.spec.params.map((p) => p.id))).map((p) => ({ parameterId: p.id, kind: "batchScale", targetId, targetKey: String(batchOfRow(p.id)) }));
 }
 
 // ── the changes ──────────────────────────────────────────────────────────────
@@ -673,20 +697,35 @@ function withBatchesOf(m: SingleCrystalPageModel, rows: readonly RefinementParam
   if (was.join() === now.join() || was.length === 0 || now.length === 0) return { params: rows, aside: held };
   const id = (b: number): string => `bscale_${b}`;
   const old = new Map(m.params.map((p) => [p.id, p]));
-  // Each batch's scale against the first one before.
-  const against = new Map<number, number>([...(held?.against ?? []), ...was.map((b) => [b, old.get(id(b))?.value ?? 1] as const)]);
+  // Each batch's scale against the first one before: the held rows of batches not fitted then (a saved project keeps them), those set aside in this session, the rows of those fitted.
+  const heldRows = m.params.filter((p) => p.kind === "batchScale" && !was.includes(batchOfRow(p.id) ?? Number.NaN));
+  const against = new Map<number, number>([...heldRows.map((p) => [batchOfRow(p.id)!, p.value] as const), ...(held?.against ?? []), ...was.map((b) => [b, old.get(id(b))?.value ?? 1] as const)]);
   const lead = against.get(now[0]!) ?? 1;
-  const saved = new Map([...(held?.rows ?? []), ...m.params.filter((p) => p.kind === "batchScale")].map((p) => [p.id, p]));
-  const params = rows.map((p) => {
-    if (p.expression) return p;
-    if (p.kind === "scale" || p.kind === "magneticScale") return { ...p, value: p.value * lead };
-    const b = p.kind === "batchScale" ? now.find((x) => id(x) === p.id) : undefined;
-    const kept = b === undefined ? undefined : saved.get(p.id);
-    return b === undefined || !kept ? p : { ...p, fixed: kept.fixed, value: (against.get(b) ?? 1) / lead };
-  });
+  // A row's own state (free or held) as it was while its batch was fitted: what this session set aside wins over the held row.
+  const saved = new Map([...m.params.filter((p) => p.kind === "batchScale"), ...(held?.rows ?? [])].map((p) => [p.id, p]));
+  const inFile = new Set(m.dataset.reflections.flatMap((r) => (r.batch !== undefined ? [r.batch] : [])));
   const gone = [...against.keys()].filter((b) => !now.includes(b));
-  const kept = [...saved.values()].filter((p) => !params.some((q) => q.id === p.id));
-  return { params, aside: gone.length || kept.length ? { against: new Map(gone.map((b) => [b, against.get(b)! / lead])), rows: kept } : null };
+  const params = rows.flatMap((p) => {
+    if (p.expression) return [p];
+    if (p.kind === "scale" || p.kind === "magneticScale") return [{ ...p, value: p.value * lead }];
+    const b = p.kind === "batchScale" ? batchOfRow(p.id) : null;
+    // A batch not fitted now: held below.
+    if (b !== null && gone.includes(b)) return [];
+    if (b === null || !now.includes(b)) return [p];
+    // The batch that leads now has no row: the overall scale is its.
+    if (b === now[0]) return [];
+    const kept = saved.get(p.id);
+    // Its scale against the batch that leads now, where it is known; free or held as it was.
+    return [{ ...p, ...(kept ? { fixed: kept.fixed } : {}), value: against.has(b) ? against.get(b)! / lead : p.value }];
+  });
+  const template = (b: number): RefinementParameter => ({ id: id(b), label: `batch ${b} scale`, kind: "batchScale", value: 1, initialValue: 1, min: 0.2, max: 5, fixed: true });
+  const heldNow = gone.filter((b) => inFile.has(b)).map((b): RefinementParameter => {
+    const { esd: _e, expression: _x, group: _g, ...row } = old.get(id(b)) ?? template(b);
+    return { ...row, value: against.get(b)! / lead, fixed: true };
+  });
+  // What this session remembers of the rows that are no longer fitted (held now, or the batch that leads): whether they were free.
+  const remembered = [...saved.values()].filter((p) => !params.some((q) => q.id === p.id));
+  return { params: [...params, ...heldNow], aside: gone.length || remembered.length ? { against: new Map(gone.map((b) => [b, against.get(b)! / lead])), rows: remembered } : null };
 }
 
 /** Another extinction model: its parameter is another quantity, so it restarts at 0 (none), as on load. */
@@ -771,7 +810,7 @@ export function withLoadedStructure(m: SingleCrystalPageModel, loaded: Structure
 export function withDataset(m: SingleCrystalPageModel, dataset: SingleCrystalDataset): SingleCrystalPageModel {
   if (dataset === m.dataset) return m;
   const next = { ...m, dataset, omitted: [], result: null };
-  return { ...next, params: rebuiltRows(m, pageView(next).spec.params) };
+  return { ...next, params: rebuiltRows(next, pageView(next).spec.params) };
 }
 
 /** The scheme SHELXL would suggest for the model as refined now (WGHT's b on the absolute scale). */
@@ -1028,7 +1067,7 @@ export async function momentFit(client: SingleCrystalCompute, m: SingleCrystalPa
   const scaleTie: RefinementParameter = { id: "magScale", label: "magnetic scale (= nuclear)", kind: "magneticScale", value: nuclearScale, initialValue: nuclearScale, fixed: true, expression: "= scale" };
   const scaleTieBinding: ParameterBinding = { parameterId: "magScale", kind: "magneticScale", targetId: dataset.id };
   const ms = await client.refineMagneticSingleCrystalMultiStart(
-    { structure: v.fitStructure, magnetic, dataset, parameters: [...nuclearFixed, scaleTie, ...momentParams], bindings: [...v.bindings, scaleTieBinding, ...momentBindings] },
+    { structure: v.fitStructure, magnetic, dataset, parameters: [...nuclearFixed, scaleTie, ...momentParams], bindings: [...v.bindings, ...heldBatchBindings(m, dataset.id), scaleTieBinding, ...momentBindings] },
     { restarts: options.restarts ?? 8 }, { maxIterations: 20 },
   );
   const values: Record<string, number> = {};
@@ -1051,7 +1090,7 @@ export interface SupercellHypothesis {
 /** The supercell panel's problem: the page's nuclear model as refined, held, and the satellites, in the magnetic supercell. */
 export function magneticSupercellOf(m: SingleCrystalPageModel, satellites: SingleCrystalDataset, { k, ions, moment }: Pick<SupercellHypothesis, "k" | "ions" | "moment">): SupercellFit {
   const v = pageView(m);
-  return magneticSupercellFit({ structure: v.refinedStructure, nuclear: v.measuredDataset, magnetic: satellites, k, ions, moment, parameters: m.params, bindings: v.bindings });
+  return magneticSupercellFit({ structure: v.refinedStructure, nuclear: v.measuredDataset, magnetic: satellites, k, ions, moment, parameters: m.params, bindings: [...v.bindings, ...heldBatchBindings(m, v.measuredDataset.id)] });
 }
 
 export interface SupercellMoments {
@@ -1099,6 +1138,7 @@ export function liveStateOf(m: SingleCrystalPageModel, extra: { readonly busy: b
     totalReflections: m.dataset.reflections.length,
     measurement: v.measurement.reflections,
     satellitesLeftOut: v.satellitesLeftOut,
+    satellitesMomentSet: v.measuredDataset.reflections.filter((r) => isSatelliteIndex(r.h, r.k, r.l)).length,
     satellitesMomentFit: moments.satellites,
     ...(extra.structureFile ? { structureFile: extra.structureFile } : {}),
     ...(v.handText ? { inverted: v.handText, loadedAs: m.loaded } : {}),

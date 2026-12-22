@@ -1127,11 +1127,13 @@ function momentsFitText({ outlierFilter: { moments } }: SingleCrystalLiveState):
 }
 
 /** Which of the satellites left out of the refinement the magnetic page's Refine moments fits. */
-function satellitesMomentFitText({ satellitesLeftOut: all, satellitesMomentFit: fitted }: SingleCrystalLiveState): string {
+function satellitesMomentFitText({ satellitesLeftOut: all, satellitesMomentSet: set, satellitesMomentFit: fitted }: SingleCrystalLiveState): string {
   const runs = "The magnetic page's Refine moments, which the user runs,";
-  if (fitted === all) return `${runs} fits ${all === 1 ? "it" : "them"}.`;
+  // Both counts on the set it takes: merged, the measurements of one reflection are one.
+  const merged = set !== all;
+  if (fitted === set) return `${runs} fits ${all === 1 ? "it" : "them"}${merged ? `, merged into ${set}` : ""}.`;
   if (fitted === 0) return `${runs} does not fit ${all === 1 ? "it either: the resolution range or an omission leaves it out" : "them either: the resolution range and the omissions leave them all out"}.`;
-  return `${runs} fits ${fitted} of them; the resolution range and the omissions leave out the other ${all - fitted}.`;
+  return `${runs} fits ${fitted} of ${merged ? `the ${set} they merge into` : "them"}; the resolution range and the omissions leave out the other ${set - fitted}.`;
 }
 
 function stateView(s: SingleCrystalLiveState, history: ProjectHistory | null, select: readonly string[] | undefined): Record<string, unknown> {

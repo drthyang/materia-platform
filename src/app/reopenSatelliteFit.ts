@@ -27,6 +27,25 @@ const indicesText = (r: Pick<SingleCrystalReflection, "h" | "k" | "l">): string 
 const cut = (r: Pick<SingleCrystalReflection, "h" | "k" | "l">) => ({ h: Math.trunc(r.h) + 0, k: Math.trunc(r.k) + 0, l: Math.trunc(r.l) + 0 });
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
+/**
+ * What the page reads otherwise than a version before 2026-12-21 did, among the
+ * reflections in a saved fit's omissions and range, with an example: null when
+ * nothing. Said beside another notice that a saved fit is not shown.
+ */
+export function readOtherwiseText(structures: readonly StructureModel[], ws: SingleCrystalWorkspace): string | null {
+  if (ws.magnetic || ws.dataset.reflections.every(isWhole)) return null;
+  const structure = structures[0]!;
+  const written = withinResolution(withoutOmitted(ws.merged ? mergedDataset(ws.dataset, structure.spaceGroup.operations) : ws.dataset, ws.omitted ?? []), structure.cell, ws.resolution ?? {}).reflections.filter((r) => !isWhole(r));
+  const satellites = written.filter((r) => isSatelliteIndex(r.h, r.k, r.l));
+  const nearlyWhole = written.filter((r) => !isSatelliteIndex(r.h, r.k, r.l));
+  const read = [
+    ...(satellites.length ? [`${count(satellites.length, "is a satellite", "are satellites")} (indices that are not whole numbers), left out while there is no magnetic model`] : []),
+    ...(nearlyWhole.length ? [`${count(nearlyWhole.length, "has indices", "have indices")} within 0.001 of whole numbers, read as those numbers`] : []),
+  ];
+  const example = satellites[0] ?? nearlyWhole[0];
+  return example ? `Of the reflections in its range, ${read.join(", and ")}. A version before 2026-12-21 fitted such reflections with each index cut to the whole number toward zero, ${indicesText(example)} as ${indicesText(cut(example))}.` : null;
+}
+
 export function withoutSatelliteFit(structures: readonly StructureModel[], ws: SingleCrystalWorkspace): { readonly workspace: SingleCrystalWorkspace; readonly note: string | null } {
   const same = { workspace: ws, note: null };
   const { lastResult, ...refinement } = ws.refinement;
@@ -38,21 +57,11 @@ export function withoutSatelliteFit(structures: readonly StructureModel[], ws: S
   // Without the stored fit, so that this page does not ask it again.
   const page = singleCrystalPage(structure, ws.dataset, { restore: { ...ws, refinement } });
   if (storedFitDistanceOn(page, lastResult) <= SAME_FIT) return same;
-  // The file's reflections that the page reads otherwise than cut, within the fit's omissions and range, as written.
-  const written = withinResolution(withoutOmitted(ws.merged ? mergedDataset(ws.dataset, structure.spaceGroup.operations) : ws.dataset, ws.omitted ?? []), structure.cell, ws.resolution ?? {}).reflections.filter((r) => !isWhole(r));
-  const satellites = written.filter((r) => isSatelliteIndex(r.h, r.k, r.l));
-  const nearlyWhole = written.filter((r) => !isSatelliteIndex(r.h, r.k, r.l));
-  const read = [
-    ...(satellites.length ? [`${count(satellites.length, "is a satellite", "are satellites")} (indices that are not whole numbers), left out while there is no magnetic model`] : []),
-    ...(nearlyWhole.length ? [`${count(nearlyWhole.length, "has indices", "have indices")} within 0.001 of whole numbers, read as those numbers`] : []),
-  ];
-  const example = satellites[0] ?? nearlyWhole[0];
+  const read = readOtherwiseText(structures, ws);
   return {
     workspace: { ...ws, refinement: { ...refinement, parameters: refinement.parameters.map(withoutEsd) } },
     note: `The fit saved in this project is not shown: its R factors are not those of its parameters on the reflections this page fits, so its values, R factors and error bars are not of them. ${
-      example
-        ? `Of the reflections in its range, ${read.join(", and ")}. A version before 2026-12-21 fitted such reflections with each index cut to the whole number toward zero, ${indicesText(example)} as ${indicesText(cut(example))}. The parameter values are as saved: reset them, then refine again.`
-        : "The parameter values are as saved. Refine again."
+      read ? `${read} The parameter values are as saved: reset them, then refine again.` : "The parameter values are as saved. Refine again."
     } The file is not changed until you save it.`,
   };
 }

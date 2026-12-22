@@ -650,7 +650,10 @@ approximate, however plausible its output looks.
   absences too, and leaves some out: (0, 1.5, 0) in P 2₁.
 - A single-crystal project saved merged, whose file has a batch without a number beside
   numbered ones, is opened with its fit only when the fit's R and wR, worked out again
-  from its parameters on the page's reflections, are within 0.001 of those it stored.
+  from its parameters on the page's reflections, are those it stored to 0.1 % of
+  their value (a relative difference of 0.001: a stored R of 5.000 % is matched by
+  4.995–5.005 %), and its R_exp shows no more observations than the page fits. The
+  same holds for a project from a file with indices that are not whole numbers.
   A fit that was right can then be dropped, with a notice that says only what was found:
   - with the σ filter on, when the last Refine moved the filter's cut: the cut was
     chosen against the model that Refine started from, which the project does not keep;
@@ -658,8 +661,6 @@ approximate, however plausible its output looks.
     without clearing it.
   A version before 2026-12-21 with the σ filter on is one such case too. A flag in the
   project file saying which version merged it would settle all of them; there is none.
-- A batch that holds only absences loses its scale when the equivalents are merged,
-  saved and opened, then unmerged: the scale set aside is not saved.
 - The FullProf `.int` k-vector header variant has not been checked in FullProf.
   Real files use the supercell merge instead.
 

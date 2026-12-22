@@ -30,7 +30,7 @@
  */
 
 import { withoutCrossBatchFit } from "@/app/reopenMergedFit";
-import { withoutSatelliteFit } from "@/app/reopenSatelliteFit";
+import { readOtherwiseText, withoutSatelliteFit } from "@/app/reopenSatelliteFit";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfWorkspace, Workspace } from "@/core/project/types";
 import { ProjectFileError } from "@/core/project/validate";
@@ -198,7 +198,9 @@ export function reopenedWorkspace(structures: readonly StructureModel[], ws: Wor
   if (ws.technique === "singleCrystal") {
     const merged = withoutCrossBatchFit(structures, ws);
     const satellites = withoutSatelliteFit(structures, merged.workspace);
-    return { workspace: satellites.workspace, note: merged.note ?? satellites.note };
+    // A fit merged across batches by an earlier version took the satellites in too: said beside it.
+    const read = merged.note ? readOtherwiseText(structures, ws) : null;
+    return { workspace: satellites.workspace, note: merged.note ? (read ? `${merged.note} ${read}` : merged.note) : satellites.note };
   }
   if (ws.technique !== "pdf") return { workspace: ws, note: null };
   const r = reopenOwnModeBasis(structures, ws);
