@@ -34,6 +34,7 @@ import { centringTranslations } from "@/core/crystal/symmetry";
 import { momentAnchorPosition } from "@/core/crystal/cellExpansion";
 import type { Vec3 } from "@/core/math/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
+import { parseTie } from "@/core/refinement/constraints";
 import { littleGroup } from "@/core/magnetic/magneticGroups";
 import { allowedFourierModes, nullSpace, quadratureOf } from "@/core/magnetic/allowedMoments";
 import { classifyPropagation } from "@/core/magnetic/propagation";
@@ -231,3 +232,38 @@ export function resolvePropagation(
   }
   return out;
 }
+
+/**
+ * A propagation-vector row a fit would move: one free, or one tied (through any
+ * chain of ties) to a free row; with that free row. Null when k is held. Where k
+ * is fixed by the method (the magnetic PDF, the single-crystal fit) it is refused
+ * by name.
+ */
+export function movingPropagationRow(parameters: readonly RefinementParameter[]): { readonly row: RefinementParameter; readonly by: RefinementParameter } | null {
+  const byId = new Map(parameters.map((p) => [p.id, p]));
+  const freeLeader = (p: RefinementParameter, seen: Set<string>): RefinementParameter | null => {
+    if (seen.has(p.id)) return null;
+    seen.add(p.id);
+    if (!p.expression) return p.fixed ? null : p;
+    let refs: readonly string[];
+    try {
+      const t = parseTie(p.expression);
+      refs = t.kind === "linear" ? [t.refId] : t.refIds;
+    } catch {
+      return null;
+    }
+    for (const id of refs) {
+      const ref = byId.get(id);
+      const found = ref ? freeLeader(ref, seen) : null;
+      if (found) return found;
+    }
+    return null;
+  };
+  for (const row of parameters) {
+    if (row.kind !== "propagationK") continue;
+    const by = freeLeader(row, new Set());
+    if (by) return { row, by };
+  }
+  return null;
+}
+

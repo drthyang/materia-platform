@@ -18,6 +18,7 @@ import { buildPowderSpec } from "@/app/powderSpec";
 import { buildPowderProblem } from "@/core/workflow/powder";
 import { buildMpdfProblem } from "@/core/workflow/mpdf";
 import { buildPdfProblem } from "@/core/workflow/pdf";
+import { buildMagneticSingleCrystalProblem } from "@/core/workflow/magnetic";
 import { refine } from "@/core/refinement/engine";
 import { build_mpdf_model, build_pdf_model } from "@/mcp/tools";
 import { hydrogenFragment } from "@/testSupport/scPages";
@@ -90,3 +91,49 @@ describe("task 035, review round 1", () => {
     expect(result.parameters.rot_C1).toBeCloseTo(40, 3);
   });
 });
+
+describe("task 035, review round 2", () => {
+  const CELL2: UnitCell = { a: 5.1, b: 5.6, c: 6.2, alpha: 90, beta: 97, gamma: 90 };
+  const p1bar = { id: "s", name: "s", cell: CELL2, spaceGroup: buildSpaceGroup("P -1", CELL2), sites: [
+    { label: "Mn", element: "Mn", position: [0, 0, 0], occupancy: 1, adp: { kind: "isotropic", bIso: 0.4 } },
+    { label: "Fe", element: "Fe", position: [0.31, 0.27, 0.19], occupancy: 1, adp: { kind: "isotropic", bIso: 0.5 } },
+  ] } as StructureModel;
+  const spins: MagneticModel = { id: "m", structureId: "s", propagation: [[0, 0, 0]], moments: [
+    { siteLabel: "Mn", formFactorId: "Mn2", frame: "crystallographic", components: [3, 1, 0] },
+    { siteLabel: "Fe", formFactorId: "Fe3", frame: "crystallographic", components: [-1, 0, 2] },
+  ] };
+
+  it("1: the magnetic PDF's envelope follows the ions' populations: Mn on and off the inversion centre (x 0 → 0.02, 0.0004 → 0.0006)", () => {
+    const pattern = pdfPattern(180, 0.04, 0.5);
+    const nuclear = build_pdf_model({ structure: p1bar, pattern });
+    const built = build_mpdf_model({ structure: p1bar, pattern, magnetic: spins, parameters: nuclear.parameters, bindings: nuclear.bindings });
+    const row: RefinementParameter = { id: "mn_x", label: "Mn x", kind: "atomX", value: 0, initialValue: 0, fixed: false };
+    const parameters = [...built.parameters, row];
+    const bindings = [...built.bindings, { parameterId: "mn_x", kind: "atomX", targetId: "s", targetKey: "Mn" } as ParameterBinding];
+    const at = (x: number): Record<string, number> => ({ ...Object.fromEntries(parameters.map((p) => [p.id, p.value])), mn_x: x });
+    for (const [from, to] of [[0, 0.02], [0.0004, 0.0006]] as const) {
+      const problem = buildMpdfProblem(p1bar, built.magnetic, pattern, parameters, bindings);
+      problem.calculate(at(from));
+      const moved = Array.from(problem.calculate(at(to)));
+      const fresh = Array.from(buildMpdfProblem(p1bar, built.magnetic, pattern, parameters, bindings).calculate(at(to)));
+      expect(moved, `${from} → ${to}`).toEqual(fresh);
+    }
+  });
+
+  it("2: a k row tied to a free row is refused by the magnetic PDF and the single-crystal fit; tied to a held one, accepted", () => {
+    const k: Vec3Row[] = [
+      { id: "lead", label: "lead", kind: "occupancy", value: 0.25, initialValue: 0.25, fixed: false },
+      { id: "k_3", label: "k3 (r.l.u.)", kind: "propagationK", value: 0.25, initialValue: 0.25, fixed: true, expression: "= lead" },
+    ];
+    const pattern = pdfPattern(60, 0.05, 0.5);
+    const structure = crystal("P 1", [0.11, 0.21, 0.31]);
+    const magnetic: MagneticModel = { ...spins, propagation: [[0, 0, 0.25]] };
+    const nuclear = build_pdf_model({ structure, pattern });
+    expect(() => buildMpdfProblem(structure, magnetic, pattern, [...nuclear.parameters, ...k], nuclear.bindings)).toThrow("The magnetic PDF keeps k fixed, and k3 (r.l.u.) is tied to lead, which is free: hold lead or remove the tie. Refine k against Bragg satellites on the powder page.");
+    const dataset = { id: "d", name: "d", radiation: { kind: "neutron" as const, wavelength: 1.2 }, reflections: [{ h: 1, k: 0, l: 0.25, iObs: 1, sigma: 1 }] };
+    expect(() => buildMagneticSingleCrystalProblem(structure, magnetic, dataset, k, [])).toThrow("Single-crystal refinement keeps k fixed, and k3 (r.l.u.) is tied to lead, which is free: hold lead or remove the tie. Satellite indices come from the reflection file.");
+    const held = k.map((p) => (p.id === "lead" ? { ...p, fixed: true } : p));
+    expect(() => buildMpdfProblem(structure, magnetic, pattern, [...nuclear.parameters, ...held], nuclear.bindings)).not.toThrow();
+  });
+});
+type Vec3Row = RefinementParameter;

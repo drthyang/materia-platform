@@ -31,6 +31,7 @@
  * `fourierMoment.ts` complex-coefficient route (deferred).
  */
 
+import { movingPropagationRow } from "@/core/magnetic/refinableK";
 import type { StructureModel } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
 import type { PdfPattern } from "@/core/diffraction/types";
@@ -239,8 +240,12 @@ export function buildMpdfProblem(
     if (unsupported) throw new Error(unsupported);
     // A moving k changes the spin box itself (and an off-rational value has no
     // box at all): the magnetic PDF keeps k fixed.
-    if (parameters.some((p) => p.kind === "propagationK" && !p.fixed)) {
-      throw new Error("The magnetic PDF keeps k fixed — refine k against Bragg satellites on the powder page.");
+    // A commensurate k is held: a free k row, or one tied to a free row, is refused by name.
+    const moving = movingPropagationRow(parameters);
+    if (moving) {
+      throw new Error(moving.by === moving.row
+        ? "The magnetic PDF keeps k fixed — refine k against Bragg satellites on the powder page."
+        : `The magnetic PDF keeps k fixed, and ${moving.row.label} is tied to ${moving.by.label}, which is free: hold ${moving.by.label} or remove the tie. Refine k against Bragg satellites on the powder page.`);
     }
   }
   const momentIds = [...new Set(bindings.filter((b) => MOMENT_KINDS.has(b.kind)).map((b) => b.parameterId))];
@@ -285,9 +290,10 @@ export function buildMpdfProblem(
     }
     // The mean ⟨j0⟩ over the spins: each tabulated ion weighted by its number
     // of spins, counted with their occupancies (one envelope serves every
-    // pair, so two ions share their mean). Worked out again when an occupancy moves.
-    let envelopeKey = "";
-    for (const id of occupancyIds) envelopeKey += `|${resolved[id]}`;
+    // pair, so two ions share their mean). Keyed on those populations
+    // themselves: an occupancy, and a site's orbit (a position on or off a
+    // special position), both change them.
+    const envelopeKey = field.ions.map((ion) => `${ion.id}:${ion.spins}`).join("|");
     if (cachedEnvelope === null || envelopeKey !== lastEnvelopeKey) {
       cachedEnvelope = formFactorEnvelope(j0Profile(field.ions.map((ion) => ion.id), 25, 0.01, field.ions.map((ion) => ion.spins)), 5, step);
       lastEnvelopeKey = envelopeKey;
