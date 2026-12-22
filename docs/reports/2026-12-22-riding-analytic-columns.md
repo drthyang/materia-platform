@@ -70,6 +70,21 @@ Unchanged without riding hydrogens: the 16 scripted evals and the fit dumps are 
 `main`. 120 test files that touch riding, reopening, the row builder or the analytic columns: 1162
 passed, 0 failed.
 
+## Fix round 2 (2026-12-22)
+
+Codex: blocker; Claude: none; the columns confirmed, the rest in reopening old projects.
+Reproduced first: the round's tests ("pull request 300, fix round 2") fail at `b50f3510`, all
+five. `app/reopenRidingRows.ts`:
+
+| Item | Now |
+|---|---|
+| 1 | A tie on a row that goes follows what the hydrogen now takes: its parent's B row times uFactor ("= B_H3A" reads "= 1.2*B_C3"), or its group's shared row; where that cannot be a tie (a position), the row is held at the value its tie gave it. Said in the note |
+| 2 | The coordinator's decision: an old shared-U group's separate rows become the group's one row, at their value where they agree (2.75 stays 2.75, where the PDF page gave the structure's 6.47) and else at their mean, said, with the saved fit and its esds cleared |
+| 3 | The PDF page's Irreps make no mode of riding hydrogens alone and no binding on them; reopened, nothing is said |
+| 4 | The note says what was removed: "N rows on riding hydrogens' own B, U or position (…) are not kept …"; a row bound to a parent and a rider: "<row> no longer moves the riding hydrogen H1A, which follows its parent." |
+| 5 | The CHANGELOG and this report say what users see: no rider rows on the powder and PDF pages, the shared-B row, the reopen note |
+| 6 | An anisotropic member of a shared group rides on its parent, and the row's label says so: "H1B…H1C shared B (2 H; H1A, anisotropic, rides on C1)" |
+
 ## What changes for users
 
 A powder or PDF fit of a structure with riding hydrogens now has the right Jacobian for the parents'

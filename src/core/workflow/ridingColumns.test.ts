@@ -9,7 +9,10 @@
  */
 import { describe, expect, it } from "vitest";
 import type { PdfPattern, PowderPattern } from "@/core/diffraction/types";
-import type { RefinementParameter } from "@/core/refinement/types";
+import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
+import { resolveTies } from "@/core/refinement/constraints";
+import { overlaySavedParameters } from "@/app/projectIo";
+import { pageView, pdfPage, withPositionMode } from "@/app/pdfPage";
 import type { StructureModel } from "@/core/crystal/types";
 import { toAnisotropic } from "@/core/crystal/adp";
 import type { RefinementProblem } from "@/core/refinement/engine";
@@ -171,7 +174,8 @@ describe("pull request 300, fix round 1", () => {
     const ids = (opened.workspace as unknown as { refinement: { parameters: RefinementParameter[] } }).refinement.parameters.map((p) => p.id);
     expect(ids.filter((id) => /^(B|pos)_H/.test(id))).toEqual([]);
     expect(ids).toContain("B_C1");
-    expect(opened.note).toMatch(/^\d+ rows on riding hydrogens' own B or position \(.*\) are not kept: a riding hydrogen's values follow its parent, as on the single-crystal page\.$/);
+    // The words since round 2 (item 4): "B, U or position".
+    expect(opened.note).toMatch(/^\d+ rows on riding hydrogens' own B, U or position \(.*\) are not kept: a riding hydrogen's values follow its parent, as on the single-crystal page\./);
     // Without riding hydrogens nothing is said.
     expect(withoutRiderRows([base], ws).note).toBeNull();
   });
@@ -189,5 +193,74 @@ describe("pull request 300, fix round 1", () => {
     const params = r.parameters.map((p) => ({ ...p, ...(p.kind === "scale" ? { value: (p.value * 1e4) / tallest } : {}), fixed: p.kind !== "bIso" }));
     const errors = worst(() => buildPowderProblem(structure, pattern, params, r.bindings, r.profile), params.filter((p) => !p.fixed));
     for (const [id, e] of errors) expect(e, id).toBeLessThan(1e-5);
+  });
+});
+
+describe("pull request 300, fix round 2", () => {
+  const shared = ridingRules(base, { sharedU: [["methyl"]] }).rules;
+  const isoShared = { ...base, riding: shared };
+  const anisoOne = { ...base, riding: shared, sites: base.sites.map((s) => (s.label === "H1A" ? { ...s, adp: toAnisotropic(s.adp, base.cell) } : s)) };
+  /** A powder workspace as an earlier version saved it: every site its own B row. */
+  const oldWorkspace = (model: StructureModel, edit: (p: RefinementParameter) => RefinementParameter = (p) => p, extra: { lastResult?: unknown } = {}) => {
+    const old = buildPowderSpec(base, powderCase(base, "neutron").pattern, { kind: "constantWavelength", wavelength: 1.2 });
+    void model;
+    return { technique: "powder", refinement: { parameters: old.params.map(edit), bindings: old.bindings, ...extra } } as unknown as Workspace;
+  };
+  const rowsOf = (ws: Workspace) => (ws as unknown as { refinement: { parameters: RefinementParameter[]; bindings: ParameterBinding[]; lastResult?: unknown } }).refinement;
+
+  it("1: a tie on a dropped row follows what the hydrogen now takes (its parent's B × uFactor), and resolves", () => {
+    const ws = oldWorkspace(structure, (p) => (p.id === "B_C2" ? { ...p, expression: "= B_H3A", fixed: true } : p));
+    const opened = withoutRiderRows([structure], ws);
+    const r = rowsOf(opened.workspace);
+    expect(r.parameters.find((p) => p.id === "B_C2")!.expression).toBe("= 1.2*B_C3");
+    expect(() => resolveTies(r.parameters, Object.fromEntries(r.parameters.map((p) => [p.id, p.value])))).not.toThrow();
+    expect(opened.note).toContain(`B_C2's tie now reads "= 1.2*B_C3": the riding hydrogen it followed takes its B so.`.replace("B_C2", r.parameters.find((p) => p.id === "B_C2")!.label));
+    // A tie on a dropped position row cannot be written so: held at its value.
+    const pos = withoutRiderRows([structure], oldWorkspace(structure, (p) => (p.id === "pos_C2_0" ? { ...p, expression: "= pos_H3A_0", fixed: true } : p)));
+    const held = rowsOf(pos.workspace).parameters.find((p) => p.id === "pos_C2_0")!;
+    expect([held.expression, held.fixed]).toEqual([undefined, true]);
+  });
+
+  it("2: an old shared-U group's separate rows become its one row: equal values kept exactly; unequal, their mean, said, the fit cleared", () => {
+    const equal = withoutRiderRows([isoShared], oldWorkspace(isoShared, (p) => (/^B_H1[ABC]$/.test(p.id) ? { ...p, value: 2.75 } : p)));
+    const row = rowsOf(equal.workspace).parameters.find((p) => p.id === "B_shared_1")!;
+    expect(row.value).toBe(2.75);
+    expect(rowsOf(equal.workspace).parameters.some((p) => /^B_H1/.test(p.id))).toBe(false);
+    expect(rowsOf(equal.workspace).bindings.filter((b) => b.parameterId === "B_shared_1").map((b) => b.targetKey)).toEqual(["H1A", "H1B", "H1C"]);
+    const vals: Record<string, number> = { B_H1A: 2.5, B_H1B: 2.75, B_H1C: 3.0 };
+    const unequal = withoutRiderRows([isoShared], oldWorkspace(isoShared, (p) => (vals[p.id] !== undefined ? { ...p, value: vals[p.id]!, esd: 0.1 } : p), { lastResult: { status: "converged" } }));
+    expect(rowsOf(unequal.workspace).parameters.find((p) => p.id === "B_shared_1")!.value).toBeCloseTo(2.75, 12);
+    expect(rowsOf(unequal.workspace).lastResult).toBeUndefined();
+    expect(rowsOf(unequal.workspace).parameters.some((p) => p.esd !== undefined)).toBe(false);
+    expect(unequal.note).toMatch(/are one shared row now, "H1A…H1C shared B \(3 H\)", at their mean 2\.75; the saved fit and its esds are cleared\./);
+    // The PDF page's spec takes the saved value, not the structure's mean (6.47 before).
+    const spec = build_pdf_model({ structure: isoShared, pattern: pdfPattern });
+    expect(overlaySavedParameters(spec.parameters, rowsOf(equal.workspace).parameters).find((p) => p.id === "B_shared_1")!.value).toBe(2.75);
+  });
+
+  it("3: PDF Irreps make no position mode of riding hydrogens alone, and no binding on them", () => {
+    const m = withPositionMode(pdfPage(structure, pdfPattern), "irreps");
+    const v = pageView(m);
+    const onRider = v.spec.bindings.filter((b) => b.kind === "positionShift" && /^H(1|3[AB])/.test(b.targetKey ?? ""));
+    expect(onRider).toEqual([]);
+    expect(v.spec.params.some((p) => p.id.startsWith("mode_"))).toBe(true);
+    // Reopened, nothing to say: the rows are the spec's.
+    const ws = { technique: "pdf", refinement: { parameters: m.params, bindings: v.spec.bindings } } as unknown as Workspace;
+    expect(withoutRiderRows([structure], ws).note).toBeNull();
+  });
+
+  it("4: the note says what was removed: U rows too; a row bound to a parent and a rider loses only the rider", () => {
+    const old = buildPowderSpec(base, powderCase(base, "neutron").pattern, { kind: "constantWavelength", wavelength: 1.2 });
+    const bindings = [...old.bindings, { parameterId: "B_C1", kind: "bIso" as const, targetId: base.id, targetKey: "H1A" }];
+    const ws = { technique: "powder", refinement: { parameters: old.params, bindings } } as unknown as Workspace;
+    const opened = withoutRiderRows([structure], ws);
+    expect(opened.note).toMatch(/rows on riding hydrogens' own B, U or position/);
+    expect(opened.note).toContain(`${old.params.find((p) => p.id === "B_C1")!.label} no longer moves the riding hydrogen H1A, which follows its parent.`);
+    expect(rowsOf(opened.workspace).bindings.filter((b) => b.parameterId === "B_C1").map((b) => b.targetKey)).toEqual(["C1"]);
+  });
+
+  it("6: an anisotropic member of a shared-U group rides on its parent, and the row's label says so", () => {
+    const { spec } = powderCase(anisoOne, "neutron");
+    expect(spec.params.find((p) => p.id === "B_shared_1")!.label).toBe("H1B…H1C shared B (2 H; H1A, anisotropic, rides on C1)");
   });
 });

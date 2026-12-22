@@ -520,16 +520,10 @@ export function buildStructureRefinement(
   // column): one B for each group, over its isotropic members (an anisotropic
   // one rides on its parent: applyRiding), starting at their mean.
   if (refineAdp) {
-    for (const [key, labels] of sharedUGroups(structure.riding ?? [])) {
-      const iso = labels.flatMap((label) => {
-        const adp = structure.sites.find((site) => site.label === label)?.adp;
-        return adp?.kind === "isotropic" ? [{ label, b: adp.bIso }] : [];
-      });
-      if (iso.length === 0) continue;
-      const b0 = startB ?? iso.reduce((t, x) => t + x.b, 0) / iso.length;
-      const id = `B_shared_${key}`;
-      params.push({ id, label: `${iso[0]!.label}${iso.length > 1 ? `…${iso[iso.length - 1]!.label}` : ""} shared B (${iso.length} H)`, kind: "bIso", value: b0, initialValue: b0, min: 0, max: 20, fixed: false });
-      for (const { label } of iso) bindings.push({ parameterId: id, kind: "bIso", targetId: structure.id, targetKey: label });
+    for (const group of sharedBGroups(structure)) {
+      const b0 = startB ?? group.iso.reduce((t, x) => t + x.b, 0) / group.iso.length;
+      params.push({ id: group.id, label: group.label, kind: "bIso", value: b0, initialValue: b0, min: 0, max: 20, fixed: false });
+      for (const { label } of group.iso) bindings.push({ parameterId: group.id, kind: "bIso", targetId: structure.id, targetKey: label });
     }
   }
   if (refineAnisotropicAdp) {
@@ -929,3 +923,27 @@ export function stagesFromKindGroups(groups: readonly StageKinds[]): RefinementS
 function defaultStages(): RefinementStage[] {
   return stagesFromKindGroups(DEFAULT_STAGE_KINDS);
 }
+
+/**
+ * The groups of riding hydrogens that share one refined U_iso (SHELXL's free
+ * variable on the U column), each with its row's id and label: its isotropic
+ * members (with their B), the row bound to them; an anisotropic member rides on
+ * its parent (applyRiding) and the label says so ("H1B…H1C shared B (2 H; H1A,
+ * anisotropic, rides on C1)"). A group with no isotropic member has no row.
+ */
+export function sharedBGroups(structure: StructureModel): { readonly key: string; readonly id: string; readonly label: string; readonly iso: readonly { readonly label: string; readonly b: number }[] }[] {
+  const rules = structure.riding ?? [];
+  return [...sharedUGroups(rules)].flatMap(([key, labels]) => {
+    const iso: { label: string; b: number }[] = [];
+    const aniso: string[] = [];
+    for (const label of labels) {
+      const adp = structure.sites.find((site) => site.label === label)?.adp;
+      if (adp?.kind === "isotropic") iso.push({ label, b: adp.bIso });
+      else if (adp) aniso.push(`${label}, anisotropic, rides on ${rules.find((r) => r.site === label)?.parent ?? "its parent"}`);
+    }
+    if (iso.length === 0) return [];
+    const names = `${iso[0]!.label}${iso.length > 1 ? `…${iso[iso.length - 1]!.label}` : ""}`;
+    return [{ key, id: `B_shared_${key}`, label: `${names} shared B (${iso.length} H${aniso.length ? `; ${aniso.join("; ")}` : ""})`, iso }];
+  });
+}
+
