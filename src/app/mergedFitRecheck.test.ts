@@ -56,6 +56,8 @@ function measured(seed = 3): SingleCrystalDataset {
 const client = new ComputeClient();
 const fit = async (m: SingleCrystalPageModel): Promise<SingleCrystalPageModel> => withFit(m, await singleCrystalFit(client, m));
 const free = (m: SingleCrystalPageModel): SingleCrystalPageModel => ({ ...m, params: m.params.map((p) => ({ ...p, fixed: !(p.id === "scale" || p.id.startsWith("B_")) })) });
+/** The refinement state without its last fit: the key left out, as the project file leaves it. */
+const withoutFit = ({ lastResult: _r, ...rest }: SingleCrystalWorkspace["refinement"]): SingleCrystalWorkspace["refinement"] => rest;
 const save = (m: SingleCrystalPageModel): SingleCrystalWorkspace => JSON.parse(JSON.stringify(workspaceOf(m, { modulated: { kText: ["0", "0", "0"], ionState: {}, moment: 1, seed: 1, restarts: 1 } }))) as SingleCrystalWorkspace;
 
 describe("a fit made now, merged, the first batch without a number", () => {
@@ -73,7 +75,7 @@ describe("a fit made now, merged, the first batch without a number", () => {
     const converged = await fit(await fit(free(withMerged(singleCrystalPage(CENTRIC, measured()), true))));
     const once = await fit(withOutlierFilter(converged, { on: true, cutoffSigma: 6 }));
     const ws = save(once);
-    const page = singleCrystalPage(CENTRIC, ws.dataset, { restore: { ...ws, refinement: { ...ws.refinement, lastResult: undefined } } });
+    const page = singleCrystalPage(CENTRIC, ws.dataset, { restore: { ...ws, refinement: withoutFit(ws.refinement) } });
     const at = { ...page, params: page.params.map((p) => ({ ...p, value: once.result!.parameters[p.id] ?? p.value })) };
     const { r1, wr2 } = pageView(at).comparison.agreement;
     const off = Math.max(Math.abs(r1 / once.result!.agreement.rFactor! - 1), Math.abs(wr2 / once.result!.agreement.rWeighted! - 1));
@@ -113,7 +115,7 @@ describe("a project main saved merged", () => {
     const f = file("unnum_b2_resolution");
     const ws = f.workspace as SingleCrystalWorkspace;
     expect(ws.resolution).toEqual({ dMin: 1.45 });
-    const now = singleCrystalPage(f.structures[0]!, ws.dataset, { restore: { ...ws, refinement: { ...ws.refinement, lastResult: undefined } } });
+    const now = singleCrystalPage(f.structures[0]!, ws.dataset, { restore: { ...ws, refinement: withoutFit(ws.refinement) } });
     expect(pageView(now).activeDataset.reflections).toHaveLength(113);
     const { note } = reopenedWorkspace(f.structures, ws);
     expect(note).toContain("(85, now 113)");
