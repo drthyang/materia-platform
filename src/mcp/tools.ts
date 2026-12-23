@@ -73,14 +73,14 @@ import { allowedMomentDirections } from "@/core/magnetic/allowedMoments";
 import { magneticOrbitRepresentatives } from "@/core/crystal/cellExpansion";
 import { buildMagneticModel, momentFitRows, momentModelPropagation } from "@/core/magnetic/momentModel";
 import { describePropagation } from "@/core/magnetic/propagation";
-import { propagationKParameters } from "@/core/magnetic/refinableK";
+import { offeredKParameters } from "@/core/magnetic/refinableK";
 import { buildMagneticPowderProblem, magneticPowderComponents, magneticStage1Parameters } from "@/core/workflow/magneticPowder";
 import { rankNextParameterGroups } from "@/core/workflow/nextParameters";
 import { buildPowderProblem } from "@/core/workflow/powder";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { multiPhaseCurves, phaseBindingsFor } from "@/core/workflow/multiPhase";
 import { applyParameters } from "@/core/workflow/apply";
-import { resolveTies, editedSinceFit, fittedEsds } from "@/core/refinement/constraints";
+import { resolveTies, withEsds } from "@/core/refinement/constraints";
 import { buildDistortionModes, buildSymmetryModes } from "@/core/crystal/distortionModes";
 import { refine, refineParallel, yCalcOfResult, type RefinementProblem } from "@/core/refinement/engine";
 import { refineStagedAsync } from "@/core/refinement/staged";
@@ -909,7 +909,7 @@ export function build_magnetic_model(args: {
     },
   );
   const cls = build.propagation;
-  const kRows = args.refineK ? propagationKParameters(args.structure, build.magnetic) : null;
+  const kRows = args.refineK ? offeredKParameters(args.structure, build.magnetic) : null;
   const kParams = (kRows?.params ?? []).map((p) => ({ ...p, fixed: !!p.expression }));
   return {
     magnetic: build.magnetic,
@@ -2694,10 +2694,9 @@ export function export_bundle(args: {
   if (!data || (args.pattern && args.dataset)) {
     throw new Error("export_bundle: pass `pattern` (powder) or `dataset` (single crystal), not both");
   }
-  // A row whose value is not the fitted one (edited since) carries NaN, as the page's CIF has it: it, and what it moves, are written without an esd.
-  const esd = fittedEsds(args.parameters, args.result);
-  const edited = editedSinceFit(args.parameters, args.result);
-  const params = args.parameters.map((p) => (edited.has(p.id) ? { ...p, esd: Number.NaN } : esd[p.id] !== undefined ? { ...p, esd: esd[p.id]! } : p));
+  // As the page's CIF: a tied row carries its tie's esd, and a row whose value is not the fitted one (edited since)
+  // NaN, so that it, and what it moves, are written without an esd.
+  const params = withEsds(args.parameters, args.result);
   const a = args.result?.agreement;
   const nParam = params.filter((p) => !p.fixed && !p.expression).length;
   const refinement: CifRefinementMeta | undefined = !a ? undefined : {

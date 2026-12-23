@@ -234,8 +234,11 @@ Implemented conventions (single k, first harmonic only):
   global sign (time reversal) are invisible to unpolarized data
 - gate: k-formalism ≡ brute-force real-space sum over the magnetic supercell, both arms, both θ
   (src/core/magnetic/fourierModulation.test.ts); helix recovery through the powder workflow
-- refining k: done for powder (src/core/magnetic/refinableK.ts) — two-arm k only, along the
-  little-group-free directions; single-crystal and mPDF keep k fixed
+- refining k: for powder (src/core/magnetic/refinableK.ts) — an incommensurate two-arm k only,
+  along the little-group-free directions; a commensurate k (each component p/q, q ≤ 12) is held,
+  never refined (the owner's rule, 2026-12-22); single-crystal and mPDF keep k fixed. A mixed k
+  ((¼, 0, 0.2317)) still refines per symmetry: holding its rational components is decided at the
+  incommensurate stage
 - still missing: harmonics (3k, 5k), (3+1)D superspace symmetry, multi-k
 ```
 
