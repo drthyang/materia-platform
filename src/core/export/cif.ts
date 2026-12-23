@@ -24,7 +24,7 @@
 import type { AtomSite, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
-import { adpForOperation, uEquivalent } from "@/core/crystal/adp";
+import { adpForOperation, rotateUAniso, uEquivalent } from "@/core/crystal/adp";
 import { momentAlongAxes } from "@/core/magnetic/moment";
 import type { Vec3 } from "@/core/math/types";
 import { expandMagneticSupercell, magneticOrbitRepresentatives, momentAnchorPosition, type SupercellAtom } from "@/core/crystal/cellExpansion";
@@ -137,6 +137,31 @@ export function buildEsdMap(params: readonly RefinementParameter[], bindings: re
   return { cell, bIso, occ, pos, uAniso };
 }
 
+/** An atom row that is a copy of a parent site: placed by a parent operation's rotation, in a cell of `n` parent cells (1, 1, 1: the parent cell). */
+interface SiteCopy {
+  readonly label: string;
+  readonly parent: string;
+  readonly rotation?: SymmetryOperation["rotation"];
+}
+
+/** The parent sites' bindings as they move their copies: a shift R·axis/n, a U tensor R·U·Rᵀ, the occupancy and B as they are. */
+function copyBindings(bindings: readonly ParameterBinding[], copies: readonly SiteCopy[], cell: UnitCell, n: Vec3 = [1, 1, 1]): ParameterBinding[] {
+  return copies.flatMap(({ label, parent, rotation: R }) => bindings.filter((b) => b.targetKey === parent && b.kind !== "cellLength" && b.kind !== "cellAngle").map((b) => ({
+    ...b,
+    targetKey: label,
+    ...(b.axis ? { axis: [0, 1, 2].map((i) => (R ? R[i]![0]! * b.axis![0]! + R[i]![1]! * b.axis![1]! + R[i]![2]! * b.axis![2]! : b.axis![i]!) / n[i]!) as unknown as Vec3 } : {}),
+    ...(b.uBasis && R ? { uBasis: rotateUAniso(b.uBasis, R, cell) } : {}),
+  })));
+}
+
+/** The parent operation that places a site at `position` (fractional, modulo a cell); undefined when none does. */
+function placingOperation(ops: readonly SymmetryOperation[], from: Vec3, position: Vec3): SymmetryOperation | undefined {
+  return ops.find((o) => applyOperation(o, from).every((x, i) => {
+    const d = x - position[i]!;
+    return Math.abs(d - Math.round(d)) < 1e-6;
+  }));
+}
+
 /**
  * Format `value(su)` in the IUCr convention: the su to two significant figures,
  * the value to the same decimal place. Falls back to fixed decimals when no
@@ -243,9 +268,7 @@ export function cellEsdsOf(structure: StructureModel, esd: EsdMap): { readonly c
   return { cell, ...(volume !== undefined ? { volume } : {}) };
 }
 
-function cellBlock(structure: StructureModel, esd: EsdMap): string {
-  const cell = structure.cell;
-  const e = cellEsdsOf(structure, esd);
+function cellBlock(cell: UnitCell, e: ReturnType<typeof cellEsdsOf>): string {
   return [
     `_cell_length_a    ${formatWithEsd(cell.a, e.cell.a, 5)}`,
     `_cell_length_b    ${formatWithEsd(cell.b, e.cell.b, 5)}`,
@@ -297,7 +320,7 @@ export function structureToCif(structure: StructureModel, opts: CifExportOptions
     HEADER,
     `data_${block}`,
     `_pd_phase_name  '${structure.name}'`,
-    cellBlock(structure, esd),
+    cellBlock(structure.cell, cellEsdsOf(structure, esd)),
     symmetryBlock(structure),
     refinementBlock(opts.refinement),
     atomSiteBlocks(structure, esd),
@@ -395,10 +418,7 @@ function magneticSymopBlock(structure: StructureModel, magnetic: MagneticModel, 
  * keeps the site's tensor as it is.
  */
 function orbitRow(base: AtomSite, label: string, position: Vec3, nuclearOps: readonly SymmetryOperation[], cell: UnitCell): AtomSite {
-  const op = nuclearOps.find((o) => applyOperation(o, base.position).every((x, i) => {
-    const d = x - position[i]!;
-    return Math.abs(d - Math.round(d)) < 1e-6;
-  }));
+  const op = placingOperation(nuclearOps, base.position, position);
   return { ...base, label, position, ...(op ? { adp: adpForOperation(base.adp, op.rotation, cell) } : {}) };
 }
 
@@ -423,10 +443,17 @@ function orbitRow(base: AtomSite, label: string, position: Vec3, nuclearOps: rea
 function withOrbitSites(
   structure: StructureModel,
   magnetic: MagneticModel,
-): { structure: StructureModel; magnetic: MagneticModel } {
+): { structure: StructureModel; magnetic: MagneticModel; copies: readonly SiteCopy[] } {
   const nuclearOps = structure.spaceGroup.operations;
   const magneticOps = magnetic.operations ?? structure.spaceGroup.operations;
   const extra: AtomSite[] = [];
+  const copies: SiteCopy[] = [];
+  const add = (base: AtomSite, label: string, position: Vec3): void => {
+    if (extra.some((s) => s.label === label)) return;
+    extra.push(orbitRow(base, label, position, nuclearOps, structure.cell));
+    const op = placingOperation(nuclearOps, base.position, position);
+    copies.push({ label, parent: base.label, ...(op ? { rotation: op.rotation } : {}) });
+  };
   const moments = magnetic.moments.map((m) => {
     if (!m.orbitIndex || m.orbitIndex <= 1) return m;
     const base = structure.sites.find((s) => s.label === m.siteLabel);
@@ -435,7 +462,7 @@ function withOrbitSites(
     // Re-derived from the site as refined, so the exported orbit row sits where
     // the viewer draws it rather than where the model was first built.
     const position = momentAnchorPosition(nuclearOps, magneticOps, base.position, m.orbitIndex, m.position);
-    if (!extra.some((s) => s.label === label)) extra.push(orbitRow(base, label, position, nuclearOps, structure.cell));
+    add(base, label, position);
     return { ...m, siteLabel: label };
   });
   // Then the split orbits with no moment entry, site by site, after the rows
@@ -443,14 +470,14 @@ function withOrbitSites(
   for (const base of structure.sites) {
     magneticOrbitRepresentatives(nuclearOps, magneticOps, base.position).forEach((position, i) => {
       if (i === 0) return; // orbit 1 is the asymmetric-unit row itself
-      const label = `${base.label}_o${i + 1}`;
-      if (!extra.some((s) => s.label === label)) extra.push(orbitRow(base, label, position, nuclearOps, structure.cell));
+      add(base, `${base.label}_o${i + 1}`, position);
     });
   }
-  if (extra.length === 0) return { structure, magnetic };
+  if (extra.length === 0) return { structure, magnetic, copies };
   return {
     structure: { ...structure, sites: [...structure.sites, ...extra] },
     magnetic: { ...magnetic, moments },
+    copies,
   };
 }
 
@@ -585,7 +612,6 @@ function mcifSupercell(
   block: string,
   opts: CifExportOptions,
 ): string {
-  const noEsd = buildEsdMap([], []); // esds are on the parent params — not the derived supercell
   const group = magneticCellGroup(structure, sup);
   // Labels: an orbit that is the only one from its parent site keeps the site's
   // label; a parent orbit the magnetic group splits gets _1, _2, … (the
@@ -599,12 +625,28 @@ function mcifSupercell(
   }
   const labelOf = new Map<SupercellAtom, string>();
   for (const [parent, list] of byParent) list.forEach((a, i) => labelOf.set(a, list.length === 1 ? parent : `${parent}_${i + 1}`));
-  // The parent cell's esds do not carry to the supercell's lengths as given.
+  // The file's esds of the parent cell are the parent's: scaled below, not written as given.
   const { cellSu: _parentSu, ...parent } = structure;
+  // Each atom of the cell is a parent site's copy: its U turned with it, and the parent rows' esds turned and, along an enlarged axis, divided.
+  const site = new Map(structure.sites.map((s) => [s.label, s]));
+  const copies = group.asymmetricUnit.map((a): SiteCopy => {
+    const from = a.parentLabel ?? a.site.label;
+    const op = placingOperation(structure.spaceGroup.operations, site.get(from)!.position, a.site.position.map((x, i) => x * sup.n[i]!) as unknown as Vec3);
+    return { label: labelOf.get(a)!, parent: from, ...(op ? { rotation: op.rotation } : {}) };
+  });
+  const bindings = opts.bindings ?? [];
+  const esd = buildEsdMap(opts.params ?? [], copyBindings(bindings, copies, structure.cell, sup.n));
+  // n parent lengths have n times the esd; the volume's comes from the parent, whose lattice says which lengths move together.
+  const parentCell = cellEsdsOf(structure, buildEsdMap(opts.params ?? [], bindings));
+  const scaled = { a: sup.n[0], b: sup.n[1], c: sup.n[2], alpha: 1, beta: 1, gamma: 1 };
+  const cellEsds: ReturnType<typeof cellEsdsOf> = {
+    cell: Object.fromEntries((Object.entries(parentCell.cell) as [keyof UnitCell, number][]).map(([key, e]) => [key, e * scaled[key]])),
+    ...(parentCell.volume !== undefined ? { volume: parentCell.volume * sup.n[0] * sup.n[1] * sup.n[2] } : {}),
+  };
   const supStructure: StructureModel = {
     ...parent,
     cell: sup.cell,
-    sites: group.asymmetricUnit.map((a) => ({ ...a.site, label: labelOf.get(a)! })),
+    sites: group.asymmetricUnit.map((a, i) => ({ ...a.site, label: labelOf.get(a)!, adp: copies[i]!.rotation ? adpForOperation(a.site.adp, copies[i]!.rotation!, structure.cell) : a.site.adp })),
     spaceGroup: { operations: group.operations },
   };
   const supMagnetic: MagneticModel = {
@@ -625,10 +667,10 @@ function mcifSupercell(
     `data_${block}`,
     `_pd_phase_name  '${structure.name}'`,
     supercellProvenance(structure, k, sup.n),
-    cellBlock(supStructure, noEsd),
+    cellBlock(supStructure.cell, cellEsds),
     magneticCellSymmetryBlock(group, sup.n),
     refinementBlock(opts.refinement),
-    atomSiteBlocks(supStructure, noEsd),
+    atomSiteBlocks(supStructure, esd),
     momentLoop(supStructure, supMagnetic),
   ].filter((s) => s.length > 0);
   return parts.join("\n\n") + "\n";
@@ -655,7 +697,6 @@ export function magneticStructureToMcif(
   magnetic: MagneticModel,
   opts: CifExportOptions = {},
 ): string {
-  const esd = buildEsdMap(opts.params ?? [], opts.bindings ?? []);
   const block = sanitizeBlock(opts.blockName ?? structure.name);
   const k = magnetic.propagation[0] ?? [0, 0, 0];
 
@@ -669,6 +710,8 @@ export function magneticStructureToMcif(
   if (sup) return mcifSupercell(structure, magnetic, sup, k, block, opts);
 
   const aug = withOrbitSites(structure, magnetic);
+  const bindings = opts.bindings ?? [];
+  const esd = buildEsdMap(opts.params ?? [], [...bindings, ...copyBindings(bindings, aug.copies, structure.cell)]);
   const parts = [
     HEADER,
     `# propagation vector k = (${k[0]}, ${k[1]}, ${k[2]}) — ${describePropagation(cls)}`,
@@ -679,7 +722,7 @@ export function magneticStructureToMcif(
     `data_${block}`,
     `_pd_phase_name  '${structure.name}'`,
     incommensurate ? incommensurateProvenance(structure, k) : "",
-    cellBlock(structure, esd),
+    cellBlock(structure.cell, cellEsdsOf(structure, esd)),
     // The incommensurate provenance above already names the parent group.
     magneticSymopBlock(structure, magnetic, opts.magneticLabel, cls.kind === "zero", !incommensurate),
     refinementBlock(opts.refinement),
