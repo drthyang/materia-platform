@@ -119,6 +119,45 @@ exponent; in each the ties resolve, every name exists, the calculated curve is u
 of its largest value), the note is true, and a second reopen says nothing. Claude's P3s: a held
 merged-row tie names the row it followed, and equal merged rows keep their esd. `main` merged.
 
+## Hold, never rewrite (2026-12-22, the owner's decision D-42)
+
+After four rounds that each found a new way for a rewritten tie to fail, the rewrite goes (the
+owner: "A · Hold, never rewrite"). Superseded: the rewrite of round 2 and the last touch's check
+of rewritten ties.
+
+- On reopen, a row whose saved tie names a row that goes (a riding hydrogen's own B, U or
+  position row, or a shared group's member row merged into the group's one row) is held at the
+  value its tie gave it, its tie removed. The note names the row, its old tie, the row it named
+  and the value: "B_C2 B was tied "= B_H3A" to H3A's B (H3A now follows C3); held at 2.4, its
+  saved value." No tie expression is written anywhere.
+- A row tied to a held row keeps its tie: the row it follows keeps its value bit for bit.
+- The saved ties are worked out as the page works them out (`tiedValues`; `tieFaults`, new in
+  `constraints.ts`, names the rows `resolveTies` would refuse). A tie it cannot work out (stale,
+  a loop, unparsable) is left as saved, for the page to treat as it does on `main`, and the
+  project opens; at `d4c30955` `reopenRidingRows.ts:43` threw and such a project did not open.
+
+Tests (`ridingColumns.test.ts`, "the owner's D-42"), through `reopenedWorkspace` (the project-open
+path), on powder and PDF, on projects as `main` writes them. All 25 fail at `d4c30955`:
+
+| Case | Held |
+|---|---|
+| Codex P1: N1, N2, C2 "= B_H3A"; C3 "= B_C2-0.4" | N1, N2, C2 |
+| Codex P2: B_H3A 2.4000000000001, C2 "= B_H3A", N1 "= 10000000000000*B_C2-24000000000000.0" | C2 (N1 keeps its tie; its B stays 1, not 0) |
+| Claude P3: the parent's row itself tied (C3 "= B_N1"), C2 "= B_H3A" | C2 |
+| C2 "= B_H3A", C3 "= B_C2-0.4" | C2 |
+| C3 "= B_C2", C2 "= 0.8333333333333334*B_H3A" | C2 |
+| C2 "= B_H3A-1.0000000000001" | C2 |
+| C2 "= 1000000000000000000000*B_H3A+2" | C2 |
+| a position row: C2's "= pos_H3A_0" | pos_C2_0 |
+
+In each: every row kept has its saved evaluated value bit for bit; every tie kept is the saved one
+and names a row that is there; exactly the rows listed are held, untied, fixed, at that value; the
+note gives each one's old tie and value; the calculated curve is bit-identical; a second reopen
+says nothing. A stale tie (N1 "= B_GONE"), a loop (N1↔N2), an unparsable tie ("= B_N2*B_N2") and a
+loop through a dropped row (C2 "= B_H3A", H3A "= B_C2"): the project opens, the tie is left as
+saved, the rider rows go, and a second reopen says nothing. A row tied to a merged member row
+(C2 "= B_H1B+0.5") is held at 3.25, the note naming H1B and the group; equal merged rows keep their esd.
+
 ## What changes for users
 
 A powder or PDF fit of a structure with riding hydrogens now has the right Jacobian for the parents'

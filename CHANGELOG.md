@@ -450,7 +450,9 @@ release fixes bugs.
   the single-crystal page; hydrogens that share one refined U_iso have one "shared B" row; the
   analytic Jacobian columns of the parents' B, U and position rows carry the hydrogens (on `main`
   off by 1 to 181 %). A saved project with the old rows opens without them, says what it changed,
-  and merges a shared group's separate rows into its one row
+  and merges a shared group's separate rows into its one row; a row whose tie named a row that
+  goes is held at its saved value, said with its old tie (no tie is rewritten), and a saved tie
+  the page cannot work out no longer stops such a project opening
   ([report](docs/reports/2026-12-22-riding-analytic-columns.md)).
 - **The exported data files hold the points MATERIA fits.** The bundles' `.xye` (GSAS-II) and
   FullProf data files wrote every point at σ = √max(y, 1) where it had no error, and their data

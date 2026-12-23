@@ -23,7 +23,7 @@ import { buildPdfProblem } from "@/core/workflow/pdf";
 import { build_pdf_model, build_refinement } from "@/mcp/tools";
 import { withoutRiderRows } from "@/app/reopenRidingRows";
 import type { PdfWorkspace, Workspace } from "@/core/project/types";
-import { reopenOwnModeBasis } from "@/app/pdfModeBasis";
+import { reopenedWorkspace, reopenOwnModeBasis } from "@/app/pdfModeBasis";
 import { hydrogenFragment } from "@/testSupport/scPages";
 
 const base = hydrogenFragment();
@@ -209,33 +209,6 @@ describe("pull request 300, fix round 2", () => {
   };
   const rowsOf = (ws: Workspace) => (ws as unknown as { refinement: { parameters: RefinementParameter[]; bindings: ParameterBinding[]; lastResult?: unknown } }).refinement;
 
-  it("1: a tie on a dropped row: the value is kept; the row held at its saved value, said (the rewrite only where it gives that value)", () => {
-    const ws = oldWorkspace(structure, (p) => (p.id === "B_C2" ? { ...p, expression: "= B_H3A", fixed: true } : p));
-    const saved = rowsOf(ws).parameters.find((p) => p.id === "B_H3A")!.value;
-    const opened = withoutRiderRows([structure], ws);
-    const r = rowsOf(opened.workspace);
-    const c2 = r.parameters.find((p) => p.id === "B_C2")!;
-    expect([c2.expression, c2.fixed, c2.value]).toEqual([undefined, true, saved]);
-    expect(() => resolveTies(r.parameters, Object.fromEntries(r.parameters.map((p) => [p.id, p.value])))).not.toThrow();
-    expect(opened.note).toContain(`${c2.label} was tied to H3A's B; held at ${Number(saved.toPrecision(6))} (H3A now follows C3).`);
-    // Where 1.2·B_C3 is the saved value, the tie follows it.
-    const same = withoutRiderRows([structure], oldWorkspace(structure, (p) => (p.id === "B_C3" ? { ...p, value: 2 } : p.id === "B_H3A" ? { ...p, value: 2.4 } : p.id === "B_C2" ? { ...p, expression: "= B_H3A", fixed: true } : p)));
-    expect(rowsOf(same.workspace).parameters.find((p) => p.id === "B_C2")!.expression).toBe("= 1.2*B_C3");
-    // A tie on a dropped position row: held at its value.
-    const pos = withoutRiderRows([structure], oldWorkspace(structure, (p) => (p.id === "pos_C2_0" ? { ...p, expression: "= pos_H3A_0", fixed: true } : p)));
-    const held = rowsOf(pos.workspace).parameters.find((p) => p.id === "pos_C2_0")!;
-    expect([held.expression, held.fixed]).toEqual([undefined, true]);
-  });
-
-  it("2, 5: a tie that would follow itself, or need an exponent, is held at its value or written in plain decimals", () => {
-    const self = withoutRiderRows([structure], oldWorkspace(structure, (p) => (p.id === "B_C3" ? { ...p, expression: "= B_H3A", fixed: true } : p)));
-    const c3 = rowsOf(self.workspace).parameters.find((p) => p.id === "B_C3")!;
-    expect([c3.expression, c3.fixed]).toEqual([undefined, true]);
-    expect(() => resolveTies(rowsOf(self.workspace).parameters, Object.fromEntries(rowsOf(self.workspace).parameters.map((p) => [p.id, p.value])))).not.toThrow();
-    const tiny = withoutRiderRows([structure], oldWorkspace(structure, (p) => (p.id === "B_C3" ? { ...p, value: 2 } : p.id === "B_H3A" ? { ...p, value: 2.4 } : p.id === "B_C2" ? { ...p, expression: "= B_H3A+0.0000001", fixed: true } : p)));
-    expect(rowsOf(tiny.workspace).parameters.find((p) => p.id === "B_C2")!.expression).toBe("= 1.2*B_C3+0.0000001");
-  });
-
   it("2: an old shared-U group's separate rows become its one row: equal values kept exactly; unequal, their mean, said, the fit cleared", () => {
     const equal = withoutRiderRows([isoShared], oldWorkspace(isoShared, (p) => (/^B_H1[ABC]$/.test(p.id) ? { ...p, value: 2.75 } : p)));
     const row = rowsOf(equal.workspace).parameters.find((p) => p.id === "B_shared_1")!;
@@ -306,7 +279,7 @@ describe("pull request 300, re-checks of round 2", () => {
 });
 
 
-describe("pull request 300, last touch: every rewritten tie checked over the whole tie set", () => {
+describe("pull request 300, the owner's D-42: a row tied to a row that goes is held, never rewritten; every project opens", () => {
   const rowsOf = (ws: Workspace) => (ws as unknown as { refinement: { parameters: RefinementParameter[]; bindings: ParameterBinding[] } }).refinement;
   /** A project main wrote (every site its own row), on powder or PDF, its rows edited. */
   const written = (technique: "powder" | "pdf", edit: Record<string, Partial<RefinementParameter>>) => {
@@ -326,36 +299,81 @@ describe("pull request 300, last touch: every rewritten tie checked over the who
     }
     return buildPdfProblem(structure, pdfPattern, r.parameters, r.bindings).calculate(values);
   };
-  const cases: [string, Record<string, Partial<RefinementParameter>>, RegExp][] = [
-    ["a rewrite that would make a cycle (Codex): C2 = H3A, C3 = C2 − 0.4", { B_H3A: { value: 2.4 }, B_C3: { value: 2, expression: "= B_C2-0.4" }, B_C2: { expression: "= B_H3A" } }, /tie "= B_H3A" would not hold once the riding hydrogens' rows go; held at 2\.4, its saved value\./],
-    ["a rewrite that would make a cycle (Claude): C3 = C2, C2 = H3A / 1.2", { B_H3A: { value: 2.4 }, B_C3: { expression: "= B_C2" }, B_C2: { expression: "= 0.8333333333333334*B_H3A" } }, /(would not hold once the riding hydrogens' rows go|was tied to H3A's B); held at /],
-    ["a constant that rounds to a whole number", { B_H3A: { value: 2.4 }, B_C3: { value: 2 }, B_C2: { expression: "= B_H3A-1.0000000000001" } }, /tie now reads "= 1\.2\*B_C3-1\.0000000000001"/],
-    ["a factor that String writes with an exponent", { B_H3A: { value: 2.4 }, B_C3: { value: 2 }, B_C2: { expression: "= 1000000000000000000000*B_H3A+2" } }, /tie now reads "= 1200000000000000000000\*B_C3\+2\.0"/],
+  const resolved = (ws: Workspace) => { const r = rowsOf(ws); return resolveTies(r.parameters, Object.fromEntries(r.parameters.map((p) => [p.id, p.value]))); };
+  // [name, the rows' edits, the rows held]
+  const cases: [string, Record<string, Partial<RefinementParameter>>, string[]][] = [
+    ["Codex P1: N1, N2, C2 = H3A; C3 = C2 − 0.4", { B_H3A: { value: 2.4 }, B_C3: { value: 2, expression: "= B_C2-0.4" }, B_N1: { expression: "= B_H3A" }, B_N2: { expression: "= B_H3A" }, B_C2: { expression: "= B_H3A" } }, ["B_N1", "B_N2", "B_C2"]],
+    ["Codex P2: C2 = H3A at 2.4000000000001; N1 = 10¹³·C2 − 2.4·10¹³", { B_H3A: { value: 2.4000000000001 }, B_C3: { value: 2 }, B_C2: { expression: "= B_H3A" }, B_N1: { expression: "= 10000000000000*B_C2-24000000000000.0" } }, ["B_C2"]],
+    ["Claude P3: the parent's row is itself tied (C3 = N1)", { B_H3A: { value: 2.4 }, B_N1: { value: 2 }, B_C3: { expression: "= B_N1" }, B_C2: { expression: "= B_H3A" } }, ["B_C2"]],
+    ["C2 = H3A, C3 = C2 − 0.4", { B_H3A: { value: 2.4 }, B_C3: { value: 2, expression: "= B_C2-0.4" }, B_C2: { expression: "= B_H3A" } }, ["B_C2"]],
+    ["C3 = C2, C2 = H3A / 1.2", { B_H3A: { value: 2.4 }, B_C3: { expression: "= B_C2" }, B_C2: { expression: "= 0.8333333333333334*B_H3A" } }, ["B_C2"]],
+    ["C2 = H3A − 1.0000000000001", { B_H3A: { value: 2.4 }, B_C3: { value: 2 }, B_C2: { expression: "= B_H3A-1.0000000000001" } }, ["B_C2"]],
+    ["C2 = 10²¹·H3A + 2", { B_H3A: { value: 2.4 }, B_C3: { value: 2 }, B_C2: { expression: "= 1000000000000000000000*B_H3A+2" } }, ["B_C2"]],
+    ["a tie on a dropped position row", { pos_C2_0: { expression: "= pos_H3A_0" } }, ["pos_C2_0"]],
   ];
   for (const technique of ["powder", "pdf"] as const) {
-    for (const [name, edit, said] of cases) {
-      it(`${technique}, ${name}: the ties resolve, the curve is unchanged, the note is true, a second reopen is silent`, () => {
+    for (const [name, edit, heldIds] of cases) {
+      it(`${technique}, ${name}: held at the saved values, no tie written, the curve unchanged, the note true, a second reopen silent`, () => {
         const ws = written(technique, edit);
-        const opened = withoutRiderRows([structure], ws);
+        for (const id of heldIds) expect(rowsOf(ws).parameters.some((p) => p.id === id), `${technique} makes ${id}`).toBe(true);
+        const opened = reopenedWorkspace([structure], ws);
         const r = rowsOf(opened.workspace);
-        expect(() => resolveTies(r.parameters, Object.fromEntries(r.parameters.map((p) => [p.id, p.value])))).not.toThrow();
-        for (const p of r.parameters) if (p.expression) expect(tieReferences(p.expression).every((id) => r.parameters.some((q) => q.id === id)), p.expression).toBe(true);
-        const [before, after] = [curve(technique, ws), curve(technique, opened.workspace)];
-        const scale = Math.max(...Array.from(before, Math.abs));
-        for (let i = 0; i < before.length; i++) expect(Math.abs(after[i]! - before[i]!), `${i}`).toBeLessThanOrEqual(1e-9 * scale);
-        expect(opened.note).toMatch(said);
-        expect(withoutRiderRows([structure], opened.workspace).note).toBeNull();
+        const [before, after] = [resolved(ws), resolved(opened.workspace)];
+        // Every row kept has the value it had, bit for bit.
+        for (const p of r.parameters) expect(after[p.id], p.id).toBe(before[p.id]);
+        // No tie is written: every tie kept is the saved one, and names a row that is there.
+        const savedTie = new Map(rowsOf(ws).parameters.map((p) => [p.id, p.expression]));
+        for (const p of r.parameters) if (p.expression) {
+          expect(p.expression).toBe(savedTie.get(p.id));
+          expect(tieReferences(p.expression).every((id) => r.parameters.some((q) => q.id === id)), p.expression).toBe(true);
+        }
+        // The held rows: untied, fixed, at their saved value; said with their old tie and that value.
+        for (const id of heldIds) {
+          const p = r.parameters.find((q) => q.id === id)!;
+          expect([p.expression, p.fixed, p.value]).toEqual([undefined, true, before[id]]);
+          expect(opened.note).toContain(`${p.label} was tied "${savedTie.get(id)}" to `);
+          expect(opened.note).toContain(`; held at ${String(before[id])}, its saved value.`);
+        }
+        expect(r.parameters.filter((p) => !p.expression && savedTie.get(p.id)).map((p) => p.id).sort()).toEqual([...heldIds].sort());
+        const [y0, y1] = [curve(technique, ws), curve(technique, opened.workspace)];
+        expect(Array.from(y1)).toEqual(Array.from(y0));
+        expect(reopenedWorkspace([structure], opened.workspace).note).toBeNull();
       });
     }
   }
 
-  it("Claude's P3s: a held merged-row tie names the row it followed; equal merged rows keep their esd", () => {
+  // A tie the page cannot work out (Claude's P3 at d4c30955: reopenRidingRows.ts:43 threw): left as it is, as main leaves it; the project opens.
+  const broken: [string, Record<string, Partial<RefinementParameter>>, string[]][] = [
+    ["a stale tie (N1 = B_GONE)", { B_N1: { expression: "= B_GONE" } }, ["B_N1"]],
+    ["a loop (N1 = N2, N2 = N1)", { B_N1: { expression: "= B_N2" }, B_N2: { expression: "= B_N1" } }, ["B_N1", "B_N2"]],
+    ["an unparsable tie (N1 = N2·N2)", { B_N1: { expression: "= B_N2*B_N2" } }, ["B_N1"]],
+    ["a loop through a dropped row (C2 = H3A, H3A = C2)", { B_C2: { expression: "= B_H3A" }, B_H3A: { expression: "= B_C2" } }, ["B_C2"]],
+  ];
+  for (const technique of ["powder", "pdf"] as const) {
+    for (const [name, edit, kept] of broken) {
+      it(`${technique}, ${name}: the project opens; that tie is left as saved; the riding hydrogens' rows go`, () => {
+        const ws = written(technique, edit);
+        let opened: ReturnType<typeof reopenedWorkspace> | undefined;
+        expect(() => { opened = reopenedWorkspace([structure], ws); }).not.toThrow();
+        const r = rowsOf(opened!.workspace);
+        for (const id of kept) expect(r.parameters.find((p) => p.id === id)!.expression, id).toBe(edit[id]!.expression);
+        expect(r.parameters.some((p) => p.id === "B_H1A")).toBe(false);
+        expect(reopenedWorkspace([structure], opened!.workspace).note).toBeNull();
+      });
+    }
+  }
+
+  it("a row tied to a merged shared-group row is held too, its note naming the row and the group; equal merged rows keep their esd", () => {
     const shared = { ...base, riding: ridingRules(base, { sharedU: [["methyl"]] }).rules };
     const old = buildPowderSpec(base, powderCase(base, "neutron").pattern, { kind: "constantWavelength", wavelength: 1.2 });
     const ws = { technique: "powder", refinement: { parameters: old.params.map((p) => (/^B_H1[ABC]$/.test(p.id) ? { ...p, value: 2.75, esd: 0.1 } : p.id === "B_C2" ? { ...p, expression: "= B_H1B+0.5", fixed: true } : p)), bindings: old.bindings } } as unknown as Workspace;
-    const opened = withoutRiderRows([shared], ws);
-    expect(rowsOf(opened.workspace).parameters.find((p) => p.id === "B_shared_1")!.esd).toBe(0.1);
+    const opened = reopenedWorkspace([shared], ws);
+    const r = rowsOf(opened.workspace);
+    expect(r.parameters.find((p) => p.id === "B_shared_1")!.esd).toBe(0.1);
+    const c2 = r.parameters.find((p) => p.id === "B_C2")!;
+    expect([c2.expression, c2.value]).toEqual([undefined, 3.25]);
     const label = old.params.find((p) => p.id === "B_H1B")!.label;
-    expect(opened.note).toContain(`: ${label} is the shared row now.`);
+    expect(opened.note).toContain(`${c2.label} was tied "= B_H1B+0.5" to ${label} (one shared row now, "`);
+    expect(opened.note).toContain("held at 3.25, its saved value.");
   });
 });
