@@ -176,7 +176,7 @@ export function buildMagneticSingleCrystalProblem(
   // fixed by the data here: a moved k would leave every satellite row off its
   // arm and silently zero its magnetic intensity.
   // A free k row, or one tied to a free row, is refused by name.
-  const moving = movingPropagationRow(parameters);
+  const moving = movingPropagationRow(parameters, bindings);
   if (moving) {
     throw new Error(moving.by === moving.row
       ? "Single-crystal refinement keeps k fixed — satellite indices come from the reflection file."

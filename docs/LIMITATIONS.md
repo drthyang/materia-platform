@@ -260,7 +260,8 @@ approximate, however plausible its output looks.
   `build_refinement`; off by default) takes σ² = max(y_calc, 1). A
   background of 1 to 100 counts then comes out within 1 to 2 % where the model
   is right. It is for raw counts only: whole numbers with no σ, or with σ = √y
-  at every point (as the file rounds it); other data are refused with the
+  at every point (to half a unit of the last decimal the file prints; whole σ
+  must be √y exactly); other data are refused with the
   reason. With it on:
   - **The 5σ rule, MATERIA's own**: a point more than 5 × √max(y_calc, 1) from
     the curve keeps the σ of its observed count. Without it two unmodelled peaks pulled a
@@ -563,7 +564,12 @@ approximate, however plausible its output looks.
   of k leaves free become parameters, a component on the same symmetry line
   follows as a tie, and the step is capped at 0.005 r.l.u. per cycle. Checked
   against FullProf on DyMn₆Ge₆ (γ = 0.1648(7) vs 0.16509(43)). Single-crystal
-  and magnetic-PDF refinements keep k fixed.
+  and magnetic-PDF refinements keep k fixed. A commensurate k (each component a
+  fraction p/q with q ≤ 12) is held, never refined: its rows are not offered,
+  and a fit refuses a k row it would move. A project saved with a k row off its
+  model's fraction keeps its saved calculation and offers "Restore and hold".
+  Not yet: a mixed k ((¼, 0, 0.2317)) refines per symmetry as before; holding
+  its rational components is decided with the incommensurate stage.
 - mCIF (BNS) import and export. Moment components are given along the
   normalized crystal axes. The older magCIF spellings Jana2006 writes
   (`_space_group_symop.magn_operation_xyz`, `_atom_site_moment_label`) read

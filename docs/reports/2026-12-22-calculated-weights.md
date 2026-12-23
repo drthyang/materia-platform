@@ -94,7 +94,8 @@ GoF, R_wp′, the ranking and, for the two that could be sampled, the posterior.
 ## Where it applies
 
 **Raw counts only**: whole numbers without errors, or errors of √y at every point, to the
-rounding of the file. `pointSelection.ts` reads a pattern as counts for its zeros by the median
+rounding of the file: half a unit in the last decimal it prints, read from the σ column.
+A column of whole σ does not tell its rounding, so each must be √y exactly. `pointSelection.ts` reads a pattern as counts for its zeros by the median
 of σ²/y, which one odd σ passes: five points of 100 counts with σ 10, 10, 10, 10 and 100 were
 taken, and the last would have weighed 100 times more than its file says. Elsewhere, in a pattern divided by a spectrum or with its
 background taken off, y_calc is not the variance, and the
@@ -120,7 +121,7 @@ cycle the same fit takes 24, and the replay 104 s.
 ## Evidence
 
 `core/refinement/calculatedWeights.test.ts` (12 tests) for the weights,
-`core/refinement/calculatedWeightsGuards.test.ts` (22) for the choice between two fits and what raw counts are,
+`core/refinement/calculatedWeightsGuards.test.ts` (35) for the choice between two fits and what raw counts are,
 `app/calculatedWeightsSwitch.test.ts` (14) for the switch on each surface. Known answers that need none of this
 code: a constant fitted to counts is their plain mean; with a free scale the calculated counts sum
 to the observed ones; the means the counts were drawn from.

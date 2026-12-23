@@ -195,8 +195,13 @@ const figures = (v: number): number => String(Math.abs(v)).replace(/e.*$/i, "").
 
 /**
  * Why a pattern rule 2 reads as counts, or not (`counts`), is not raw counts at
- * every point; undefined when it is. σ = √y to the file's rounding: to the most
- * decimals, or the most figures, any of its σ has. A 0 has σ 0, 1 or none.
+ * every point; undefined when it is. A σ is √y where it is no further from it than
+ * half a unit in the last decimal place the file prints for it. A number does not
+ * keep its trailing zeros, so that place is read from the whole column: the same
+ * decimals for every σ (the most any has), or the same figures (the most any has,
+ * counted from this σ's own first digit), and one of the two fits every point. A
+ * column of whole σ says nothing of its rounding (2 for √5, or an error of 2), so
+ * each is √y exactly there. A 0 has σ 0, 1 or none.
  */
 function whyNotRawCounts(yObs: readonly number[], given: readonly GivenSigma[], counts: boolean, masked: readonly (LeftOutReason | undefined)[]): string | undefined {
   const at = yObs.flatMap((y, i) => (masked[i] === "mask" || !Number.isFinite(y) ? [] : [i]));
@@ -206,16 +211,17 @@ function whyNotRawCounts(yObs: readonly number[], given: readonly GivenSigma[], 
   if (part !== undefined) return `a value is not a whole number (${yObs[part]!})`;
   const withSigma = at.filter((i) => given[i]?.sigma !== undefined);
   const s = (i: number): number => given[i]!.sigma!;
-  const decimal = 0.5 * 10 ** -withSigma.reduce((d, i) => Math.max(d, decimals(s(i))), 0);
+  const places = withSigma.reduce((d, i) => Math.max(d, decimals(s(i))), 0);
   const most = withSigma.reduce((d, i) => Math.max(d, figures(s(i))), 0);
   // 2·10⁻⁷: a σ kept in 32 bits.
-  const off = (i: number, half: (root: number) => number): boolean => {
+  const off = (i: number, half: number): boolean => {
     if (yObs[i] === 0) return s(i) !== 0 && s(i) !== 1;
     const root = Math.sqrt(yObs[i]!);
-    return !(Math.abs(s(i) - root) <= half(root) * (1 + 1e-9) + 2e-7 * root);
+    return !(Math.abs(s(i) - root) <= half * (1 + 1e-9) + 2e-7 * root);
   };
-  const byDecimals = withSigma.filter((i) => off(i, () => decimal));
-  const byFigures = withSigma.filter((i) => off(i, (root) => 0.5 * 10 ** (Math.floor(Math.log10(root)) + 1 - most)));
+  const firstDigit = (v: number): number => Number(v.toExponential().split("e")[1]);
+  const byDecimals = withSigma.filter((i) => off(i, places > 0 ? 0.5 * 10 ** -places : 0));
+  const byFigures = places > 0 ? withSigma.filter((i) => off(i, 0.5 * 10 ** (firstDigit(s(i)) + 1 - most))) : byDecimals;
   const wrong = byDecimals.length <= byFigures.length ? byDecimals : byFigures;
   if (wrong.length > 0) {
     const i = wrong[0]!;

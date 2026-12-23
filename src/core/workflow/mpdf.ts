@@ -242,7 +242,7 @@ export function buildMpdfProblem(
     // A moving k changes the spin box itself (and an off-rational value has no
     // box at all): the magnetic PDF keeps k fixed.
     // A commensurate k is held: a free k row, or one tied to a free row, is refused by name.
-    const moving = movingPropagationRow(parameters);
+    const moving = movingPropagationRow(parameters, bindings);
     if (moving) {
       throw new Error(moving.by === moving.row
         ? "The magnetic PDF keeps k fixed — refine k against Bragg satellites on the powder page."

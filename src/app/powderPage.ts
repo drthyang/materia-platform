@@ -10,6 +10,7 @@
  * Prefit was a plain refine (docs/AGENT_REVIEW.md).
  */
 
+import { rowMovedBy, type savedKOffModel } from "@/core/magnetic/refinableK";
 import { tofAbscissaeOf } from "@/parsers/tofBins";
 import { modelAlongAxes } from "@/core/magnetic/moment";
 import { momentEntriesFrom, type MomentEntry } from "@/core/crystal/cellExpansion";
@@ -1057,12 +1058,33 @@ export function powderFit(client: PowderCompute, page: PowderPageModel, options:
   return client.refinePowderParallel({ ...nuclearRequest(page), options, useGpu: gpu }, onProgress);
 }
 
+/**
+ * "Restore and hold" (savedKOffModel): each k row off its fraction back to it,
+ * held, a tie on it removed (the row it followed unchanged), and the model's k
+ * set to the commensurate k the rows were built at.
+ */
+export function withHeldModelK(s: Session, off: NonNullable<ReturnType<typeof savedKOffModel>>): Session {
+  const powderParams = s.powderParams.map((p) => {
+    const r = off.restore.find((x) => x.id === p.id);
+    if (!r) return p;
+    // A tie kept between restored k rows follows its leader's restored value; else the tie goes.
+    if (!r.untie && p.expression) return { ...p, value: r.value };
+    const { expression: _e, group: _g, ...rest } = p as RefinementParameter & { group?: unknown };
+    return { ...rest, value: r.value, fixed: true } as RefinementParameter;
+  });
+  const magnetic = s.magnetic ? { ...s.magnetic, propagation: [off.k, ...s.magnetic.propagation.slice(1)] } : s.magnetic;
+  return { ...s, powderParams, ...(magnetic ? { magnetic } : {}) };
+}
+
 /** A fit's values on the session, and with a magnetic model applied, its refined moments. */
 export function withFitResult(s: Session, result: RefinementResult): Session {
   const powderParams = s.powderParams.map((p) => ({ ...p, value: result.parameters[p.id] ?? p.value }));
-  return magneticApplied(s)
-    ? { ...s, magnetic: applyMagneticMoments(s.magnetic!, s.powderBindings, result.parameters, refinedPhasesOf({ ...s, powderParams })[0]!.cell), powderParams }
-    : { ...s, powderParams };
+  if (!magneticApplied(s)) return { ...s, powderParams };
+  // k goes into the model only from a k row the fit moved: a held row's value never does (the model keeps its
+  // commensurate k across fits that do not move k: task 041, round 2).
+  const moved = (id: string): boolean => { const row = s.powderParams.find((p) => p.id === id); return !!row && rowMovedBy(s.powderParams, row) !== null; };
+  const bindings = s.powderBindings.filter((b) => b.kind !== "propagationK" || moved(b.parameterId));
+  return { ...s, magnetic: applyMagneticMoments(s.magnetic!, bindings, result.parameters, refinedPhasesOf({ ...s, powderParams })[0]!.cell), powderParams };
 }
 
 /** What Prefit or Escape-minimum found: the session with it applied, its result, and the page's message. */

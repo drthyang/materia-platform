@@ -467,6 +467,12 @@ release fixes bugs.
 
 ### Fixed
 
+- **A commensurate k is held on the powder page, never refined** (the owner's rule): its k rows
+  are not offered ("Refine k" gives way to "k held fixed", with the reason; MCP's `refineK` says
+  why), and a fit refuses a k row it would move (a row of any kind bound to k), by name. A
+  project saved with a k row off its model's fraction keeps its calculation and offers "Restore
+  and hold". An incommensurate k, and for now a mixed one, still refines
+  ([report](docs/reports/2026-12-22-powder-commensurate-k.md)).
 - **The Copilot can name a satellite** in `reflection_equivalents`, `omit_reflections` and
   `keep_reflections` on the single-crystal page: they took whole indices only. A satellite typed
   to fewer decimals is the nearest of the file's within 0.001, in the batch given first; it

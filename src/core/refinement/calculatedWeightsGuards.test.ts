@@ -126,7 +126,7 @@ describe("raw counts: every σ is √y as the file writes it, or there is none",
     ["one below 0", put(3, -1)],
     ["all 2 % off", root.map((s) => 1.02 * s)],
     ["all 1", Y.map(() => 1)],
-    // Whole σ do not tell counts from other data (rule 2: the pattern's zeros are left out), so they are refused too.
+    // Whole σ say nothing of their rounding: √y exactly, or refused.
     ["√y rounded to whole numbers", written((s) => s.toFixed(0))],
   ])("%s: no", (_, sigma) => expect(hasRawCounts(patternOf(Y, sigma))).toBe(false));
 
@@ -137,6 +137,36 @@ describe("raw counts: every σ is √y as the file writes it, or there is none",
     expect(w.weightsAt).toBeUndefined();
     expect([...w.weights]).toEqual([0.01, 0.01, 0.01, 0.01, 0.0001].map((v) => expect.closeTo(v, 12)));
   });
+
+  it("a σ that no rounding of √y gives, in a column of whole ones: 0.5 for 1 count; the constant stays where the file's weights put it", () => {
+    const p = patternOf([1, 1, 4, 4, 1], [1, 1, 2, 2, 0.5]);
+    expect(notRawCounts(p)).toBe("σ is not √y at one point (y = 1 with σ = 0.5)");
+    const constant = refine({ parameters: [row("b", 2)], observations: Float64Array.from([1, 1, 4, 4, 1]), ...powderWeighting(p, undefined, { calculatedWeights: true }), calculate: (v) => new Float64Array(5).fill(v.b!) });
+    // Σ y/σ² / Σ 1/σ² = (1 + 1 + 1 + 1 + 4)/(1 + 1 + ¼ + ¼ + 4) = 8/6.5; the plain mean is 2.2.
+    expect(constant.parameters.b!).toBeCloseTo(8 / 6.5, 5);
+  });
+
+  it.each([
+    ["2 for √5 = 2.236 in whole σ", [1, 1, 4, 4, 5], [1, 1, 2, 2, 2]],
+    ["9 for √90 = 9.487 in whole σ", [100, 100, 100, 400, 90], [10, 10, 10, 20, 9]],
+    ["1.5 for 1 count", [1, 1, 4, 4, 1], [1, 1, 2, 2, 1.5]],
+    ["0.9 for 1 count", [1, 1, 4, 4, 1], [1, 1, 2, 2, 0.9]],
+    ["2.3 for √5 = 2.236 to 1 decimal", [1, 4, 9, 9, 5], [1, 2, 3, 3, 2.3]],
+    ["2 for √5 beside σ of 2 decimals", [1, 2, 3, 9, 5], [1, 1.41, 1.73, 3, 2]],
+    ["31.7 for √1000 = 31.62 to 3 figures", [100, 90, 110, 12, 1000], [10, 9.49, 10.5, 3.46, 31.7]],
+  ] as [string, number[], number[]][])("%s: no", (_, y, sigma) => expect(hasRawCounts(patternOf(y, sigma))).toBe(false));
+
+  it.each([
+    ["2 decimals", (s: number) => Number(s.toFixed(2))],
+    ["3 figures", (s: number) => Number(s.toPrecision(3))],
+    ["3 figures, some left out", (s: number, i: number) => (i % 3 === 0 ? undefined : Number(s.toPrecision(3)))],
+    ["exact, some left out", (s: number, i: number) => (i % 3 === 0 ? undefined : s)],
+  ] as [string, (s: number, i: number) => number | undefined][])("√y to %s, of every count from 1 to 3000: yes", (_, f) => {
+    const y = Array.from({ length: 3000 }, (_, i) => i + 1);
+    expect(notRawCounts(patternOf(y, y.map((v, i) => f(Math.sqrt(v), i))))).toBeUndefined();
+  });
+
+  it("whole σ that are √y exactly: yes", () => expect(hasRawCounts(patternOf([1, 1, 4, 4, 100], [1, 1, 2, 2, 10]))).toBe(true));
 
   it("a point of 0 counts has σ 0 or 1 or none; any other is no raw count's", () => {
     for (const s of [0, 1, undefined]) expect(hasRawCounts(patternOf([...Y, 0], [...root, s]))).toBe(true);
