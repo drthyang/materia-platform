@@ -21,7 +21,7 @@
  * matching `_atom_site_moment.crystalaxis_x/y/z`.
  */
 
-import { cifSymbols, cifTypeSymbol, lengthRows, LENGTH_TAGS, speciesRows, SPECIES_TAGS } from "@/core/export/species";
+import { cifSymbols, cifTypeSymbol, lengthRows, LENGTH_TAGS, NEUTRAL_SYMBOLS_TAG, speciesRows, SPECIES_TAGS } from "@/core/export/species";
 import type { AtomSite, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
@@ -337,6 +337,7 @@ export function structureToCif(structure: StructureModel, opts: CifExportOptions
     cellBlock(structure.cell, cellEsdsOf(structure, esd)),
     symmetryBlock(structure),
     refinementBlock(opts.refinement),
+    ...(opts.xray ? [`_${NEUTRAL_SYMBOLS_TAG}  yes`] : []),
     atomSiteBlocks(structure, esd, opts.xray),
   ].filter((s) => s.length > 0);
   return parts.join("\n\n") + "\n";

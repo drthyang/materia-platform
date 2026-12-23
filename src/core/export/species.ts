@@ -60,6 +60,13 @@ const speciesText = (s: Species): string => `${s.isotope ?? ""}${s.element}${cha
 const notSaid = (sites: readonly AtomSite[], rule: SymbolRule): AtomSite[] =>
   sites.filter((s) => s.isotope !== undefined || (!rule.charge && chargeText(s) !== "") || (!rule.deuterium && isDeuterium(s)));
 
+/**
+ * Said by every file MATERIA writes with neutral type symbols (a CIF of X-ray
+ * data, a mode CIF), and by no other: there alone the charge of MATERIA's own
+ * loop is believed beside a type symbol without one (the owner's decision D-90).
+ */
+export const NEUTRAL_SYMBOLS_TAG = "materia_species_symbols_neutral";
+
 export const SPECIES_TAGS = ["materia_site_label", "materia_site_type_symbol", "materia_site_species"] as const;
 /** The rows of MATERIA's own loop: the site, its type symbol as written here (changed since, the symbol wins), and what it is ("7Li1+"). */
 export function speciesRows(sites: readonly AtomSite[], rule: SymbolRule): string[][] {
@@ -107,7 +114,9 @@ function cifNote(subject: string, structure: Pick<StructureModel, "sites">, rule
   if (rule.charge && left.length > 0) {
     const more = left.length > 1;
     const given = new Set(lengthRows(structure.sites, rule).filter((r) => r[1] !== "?").map((r) => r[0]));
-    const length = left.every((s) => given.has(cifTypeSymbol(s, rule))) ? `, unless it takes the length in _${LENGTH_TAGS[1]}` : "";
+    const [some, none] = [true, false].map((has) => left.filter((s) => given.has(cifTypeSymbol(s, rule)) === has).map((s) => s.label).join(", "));
+    const unless = `unless it takes the length in _${LENGTH_TAGS[1]}`;
+    const length = !some ? "" : !none ? `, ${unless}` : ` for ${none}; for ${some} too, ${unless}`;
     out.push(`${subject} ${more ? "isotopes" : "an isotope"}: ${named(left)}. CIF has no item for ${more ? "them, so they are" : "it, so it is"} in MATERIA's own (_materia_site_species): another program reads the natural element${length}.`);
   } else if (left.length > 0) {
     out.push(`${subject} the neutral element alone for ${named(left, speciesText)}. The rest is in MATERIA's own item (_materia_site_species), which another program does not read.`);

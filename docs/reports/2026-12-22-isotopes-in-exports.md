@@ -49,9 +49,11 @@ item says 57Fe2+, the type symbol Fe3+; read by the type symbol." (the notice ba
 MCP's `parse_structure`). "?" and "." say nothing.
 
 One charge is the loop's to say: beside X-ray data and in a mode CIF the symbol is neutral
-**by our own writing** (D-36), and no other place in the file has the charge. The loop repeats
-the symbol as written, so MATERIA knows that such a file is unchanged and takes the charge; when
-the symbol was changed, it decides alone.
+**by our own writing** (D-36), and no other place in the file has the charge. Such a file says so
+in one line, `_materia_species_symbols_neutral yes` (the owner's decision D-90, 2026-12-23), and
+only there is the loop's charge believed, beside a symbol without one. No neutron CIF and no mCIF
+has the line: ⁵⁷Fe with its item changed to `57Fe3+` stays without a charge, and the load says so.
+A file of X-ray data without the line reads as neutral too.
 
 **Who is told.** The notice bar of the page, for a CIF: "“x.cif” names an isotope: Li1 (7Li).
 CIF has no item for it, so it is in MATERIA's own (_materia_site_species): another program
@@ -82,7 +84,7 @@ and in `notes` of MCP's `export_bundle`.
 
 ## Evidence
 
-- `core/export/isotopes.test.ts`, 63 tests, and one in `modeCif.test.ts`: every row of the first
+- `core/export/isotopes.test.ts`, 65 tests, and one in `modeCif.test.ts`: every row of the first
   table, both bundles, the mCIF at k = 0 and (½, 0, 0), and natural elements, whose bundles
   carry no word of isotopes.
 - The isotope lines of `build_gpx.py` were run once on a phase shaped as GSAS-II's: they set ⁷Li,

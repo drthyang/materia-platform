@@ -297,5 +297,9 @@ describe("isotopes and charges", () => {
     expect(species(marked).some((s) => s[2] === 88) && species(marked).some((s) => s[3] === -2)).toBe(true);
     expect(species(parseModeCif(text, child.id).structure)).toEqual(species(marked));
     expect(text).toMatch(/\sD\s+\d/);
+    // Its symbols have no charge, so it says so; without the line the charges are not believed.
+    expect(text.split("\n_materia_species_symbols_neutral  yes\n")).toHaveLength(2);
+    const without = species(parseModeCif(text.replace("_materia_species_symbols_neutral  yes\n", ""), child.id).structure);
+    expect(without).toEqual(species(marked).map(([label, element, isotope]) => [label, element, isotope, undefined]));
   });
 });

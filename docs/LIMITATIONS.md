@@ -935,8 +935,9 @@ Conventions are pinned in
   take the ion's. What the symbols leave out is in MATERIA's own
   `_materia_site_species`, which MATERIA reads back and another program does not;
   the type symbol always decides the element and the charge, that item adds an
-  isotope of the same element, and a load says where the two disagree. (Beside a
-  symbol MATERIA wrote neutral, the item has the charge.) The GSAS-II bundle sets the
+  isotope of the same element, and a load says where the two disagree. (In a
+  file whose symbols MATERIA wrote neutral, which has the line
+  `_materia_species_symbols_neutral yes`, the item has the charge.) The GSAS-II bundle sets the
   isotope in `build_gpx.py`: GSAS-II holds one for each atom type of a phase,
   lacks many heavier ones, and takes the length from its own table (⁶Li 2.27 fm
   where the fit has 2.0), which a project cannot change. That is accepted, and the

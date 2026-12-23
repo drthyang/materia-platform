@@ -479,12 +479,12 @@ const nuclide = (s: TypedSpecies): string => (s.element === "D" ? "2H" : `${s.is
 /**
  * The species a type symbol and MATERIA's own loop give together. The type
  * symbol always decides the element and the charge; the loop adds the isotope,
- * where it names the same element. One charge is the loop's to say: beside a
- * symbol that MATERIA wrote neutral (a CIF of X-ray data, a mode CIF: the loop
- * repeats the symbol as written, and it is still that), where no other place in
- * the file has it. `ignored`: the loop says something else than was read.
+ * where it names the same element. The loop's charge is believed in one place:
+ * beside a symbol without a charge in a file that says its symbols are neutral
+ * (`neutral`: a CIF of X-ray data, a mode CIF; export/species.ts), which holds
+ * the charge nowhere else. `ignored`: the loop says something else than was read.
  */
-function withSpecies(symbol: string, own: OwnSpecies | undefined): { readonly species: TypedSpecies; readonly ignored: boolean } {
+function withSpecies(symbol: string, own: OwnSpecies | undefined, neutral: boolean): { readonly species: TypedSpecies; readonly ignored: boolean } {
   const typed = parseTypeSymbol(symbol);
   if (own === undefined) return { species: typed, ignored: false };
   const s = readSpecies(own.species);
@@ -495,8 +495,7 @@ function withSpecies(symbol: string, own: OwnSpecies | undefined): { readonly sp
     ? nuclide(s) === nuclide(typed)
     : (s.element === "D" ? "H" : s.element) === typed.element && (own.symbol === undefined || readSpecies(own.symbol)?.element === typed.element);
   const { element, isotope } = same ? s : typed;
-  const neutralAsWritten = same && typed.oxidationState === undefined && symbol.trim() === own.symbol;
-  const charge = neutralAsWritten ? s.oxidationState : typed.oxidationState;
+  const charge = neutral && same && typed.oxidationState === undefined ? s.oxidationState : typed.oxidationState;
   return {
     species: { element, ...(isotope !== undefined ? { isotope } : {}), ...(charge !== undefined ? { oxidationState: charge } : {}) },
     ignored: !same || (s.oxidationState !== undefined && s.oxidationState !== charge),
@@ -552,6 +551,7 @@ function parseSites(items: Map<string, string>, loops: Loop[]): { readonly sites
   };
 
   const species = speciesOfSites(loops);
+  const neutralSymbols = cifText(items.get("_materia_species_symbols_neutral"))?.toLowerCase() === "yes";
   const notFollowed: { label: string; own: string; symbol: string }[] = [];
   const sites = nameUnnamedDisorders(atomLoop.rows.map((row) => {
     // Per row, not per column: a mixed loop can leave U_iso as `?` on the sites
@@ -563,7 +563,7 @@ function parseSites(items: Map<string, string>, loops: Loop[]): { readonly sites
     // A `?`/`.` type symbol is as good as none: fall back to the label.
     const typeText = iType >= 0 ? cifText(row[iType]) : undefined;
     const own = iLabel >= 0 ? species.get(row[iLabel]!) : undefined;
-    const read = typeText !== undefined ? withSpecies(typeText, own) : undefined;
+    const read = typeText !== undefined ? withSpecies(typeText, own, neutralSymbols) : undefined;
     if (read?.ignored) notFollowed.push({ label: row[iLabel]!, own: own!.species, symbol: typeText! });
     const typed: TypedSpecies = read?.species ?? { element: elementFromLabel(row[iLabel] ?? "", labelContext) };
     const element = typed.element;
