@@ -58,7 +58,7 @@ export function satellitesKeptText(merged: SingleCrystalDataset["merged"], refle
   const kept = merged?.satellites;
   if (!merged || !kept) return null;
   const nuclear = merged.from - kept;
-  return `Merged under the magnetic model: the ${nuclear} nuclear measurement${nuclear === 1 ? " is" : "s are"} merged into ${reflections - kept} reflection${reflections - kept === 1 ? "" : "s"}, and the ${kept} satellite${kept === 1 ? " is" : "s are"} kept as measured, since the nuclear Laue class and absences are not theirs: the model can make one equivalent of a satellite unequal to another.`;
+  return `Merged under the magnetic model: the ${nuclear} nuclear measurement${nuclear === 1 ? " is" : "s are"} merged into ${reflections - kept} reflection${reflections - kept === 1 ? "" : "s"}, and the ${kept} satellite${kept === 1 ? " is" : "s are"} kept as measured, since the nuclear Laue class and absences are not theirs: the model can make a satellite's nuclear-class relatives unequal.`;
 }
 
 /** The scope of R_int, R_σ, redundancy and the counts under a magnetic model: the nuclear reflections, the satellites beside. */

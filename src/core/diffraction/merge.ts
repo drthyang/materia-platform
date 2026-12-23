@@ -85,7 +85,7 @@ export interface MergeResult {
 }
 
 /** hᵀ transformed by a rotation: h' = Rᵀ·h (integer for integer h and R). */
-function transformIndices(R: SymmetryOperation["rotation"], h: number, k: number, l: number): Vec3 {
+export function transformIndices(R: SymmetryOperation["rotation"], h: number, k: number, l: number): Vec3 {
   return [
     R[0]![0]! * h + R[1]![0]! * k + R[2]![0]! * l,
     R[0]![1]! * h + R[1]![1]! * k + R[2]![1]! * l,
