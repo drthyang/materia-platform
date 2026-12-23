@@ -30,9 +30,10 @@ import { detectDataFormat } from "@/parsers/detectFormat";
 import { defaultInstrumentBank, instrumentBank, parseInstrumentFile, parseInstrumentParameters, unreadBankSentence } from "@/parsers/instrument";
 import { buildPowderSpec, loadedCorrections, type MustrainModel, type SampleCorrections } from "@/app/powderSpec";
 import { irfNotices, lorentzZUnused } from "@/app/bankChoice";
+import { observationsIn, pageLeftOut, scoredWindow, type ShortDPage, type Window } from "@/app/shortD";
 import { runPowderRefinement, runPdfRefinement, runMpdfRefinement } from "@/workers/runPowder";
-import { powderCurves } from "@/core/workflow/powder";
-import { checkCellSymmetry, type CellSymmetryCheck } from "@/core/workflow/cellSymmetryCheck";
+import { powderCurves, powderWeighting } from "@/core/workflow/powder";
+import { cellCheckWindow, checkCellSymmetry, type CellSymmetryCheck } from "@/core/workflow/cellSymmetryCheck";
 import {
   buildPdfSpec,
   buildMultiPhasePdfSpec,
@@ -47,8 +48,7 @@ import {
   PDF_STAGE_KINDS,
 } from "@/core/workflow/pdf";
 import { buildMpdfSpec, mpdfComponents, unsupportedMpdfModel, MPDF_STAGE_KINDS } from "@/core/workflow/mpdf";
-import { applyExclusionMask, computeAgreementFactors, weightsFromSigma } from "@/core/refinement/factors";
-import { curveSigma, excludedPointMask, selectPoints } from "@/core/refinement/pointSelection";
+import { computeAgreementFactors } from "@/core/refinement/factors";
 import { axisContext, convertAxisArray, convertAxisValue, tofCalibrationOf } from "@/visualization/axisUnits";
 import { posteriorReading, type ParameterReading } from "@/core/diagnostics/posteriorReading";
 import { cellCheckReading, dScaleReading } from "@/core/diagnostics/cellReading";
@@ -84,6 +84,7 @@ import { resolveTies, withEsds } from "@/core/refinement/constraints";
 import { buildDistortionModes, buildSymmetryModes } from "@/core/crystal/distortionModes";
 import { refine, refineParallel, yCalcOfResult, type RefinementProblem } from "@/core/refinement/engine";
 import { refineStagedAsync } from "@/core/refinement/staged";
+import { pointsLeftOutView, type PointsLeftOut } from "@/core/refinement/pointSelection";
 import { stagesFromKindGroups } from "@/core/workflow/structureRefinement";
 import { boxcarScan, momentMultiStart, poolSolver } from "@/workers/strategy";
 import { momentKickFloor, type MomentDegeneracy } from "@/core/magnetic/canonicalize";
@@ -378,7 +379,7 @@ export function check_cell_symmetry(args: {
   significance?: number;
   /** Not a tool input: the app's time limit on the Le Bail fit (throws `LeBailStopped` when it returns true). */
   shouldStop?: () => boolean;
-}): CellSymmetryCheck & { reading: string } {
+}): CellSymmetryCheck & { reading: string; pointsLeftOut?: PointsLeftOut } {
   const instrument = args.instrument ?? DEFAULT_INSTRUMENT;
   if (args.pattern.xUnit === "tof" && instrument.kind !== "tof") {
     throw new Error("check_cell_symmetry: a time-of-flight pattern needs its TOF instrument (difC) to place reflections");
@@ -422,7 +423,7 @@ export function check_cell_symmetry(args: {
   const ctx = axisContext(args.pattern, args.instrument);
   const d = args.pattern.points.map((p) => convertAxisValue(p.x, args.pattern.xUnit, "dSpacing", ctx));
   const scale = dScaleReading(d, args.pattern, args.structure, args.instrument);
-  return { ...check, reading: cellCheckReading(check, { loaded: args.structure.cell, unit: args.pattern.xUnit, scale, tools: { review: "review_symmetry" } }) };
+  return { ...check, ...pointsLeftOutView(args.pattern.points, cellCheckWindow(args.pattern, args.dMin, args.fitRange, tof)), reading: cellCheckReading(check, { loaded: args.structure.cell, unit: args.pattern.xUnit, scale, tools: { review: "review_symmetry" } }) };
 }
 
 /**
@@ -444,7 +445,7 @@ export async function refine_powder(args: {
   extraPhases?: StructureModel[];
   fitRange?: { min: number; max: number };
   maxIterations?: number;
-}): Promise<{ result: RefinementResult; parameters: RefinementParameter[]; observationCount: number; residual: PowderResidual; parallel: { workers: number } | null }> {
+}): Promise<{ result: RefinementResult; parameters: RefinementParameter[]; observationCount: number; pointsLeftOut?: PointsLeftOut; residual: PowderResidual; parallel: { workers: number } | null }> {
   refuseUnreadWeights("refine_powder", args.profile, args.pattern);
   // One set of options for both paths below. The Jacobian is finite differences
   // on both: the pool computes no closed-form powder columns, and the serial
@@ -495,8 +496,8 @@ export async function refine_powder(args: {
   }
 
   const refined = args.parameters.map((p) => ({ ...p, value: result.parameters[p.id] ?? p.value }));
-  const { residual, observationCount } = powderResidual(args, refined);
-  return { result, parameters: refined, observationCount, residual, parallel };
+  // The points are those the fit was built with, at the rows' starting values.
+  return { result, parameters: refined, ...fitPoints(args), residual: powderResidual(args, refined), parallel };
 }
 
 /** The residual refine_powder hands assess_refinement: in d, inside the fit window, with σ and every line of the model. */
@@ -511,7 +512,7 @@ export type PowderResidual = CorePowderResidual;
 function powderResidual(
   args: { structure: StructureModel; pattern: PowderPattern; bindings: ParameterBinding[]; profile: PowderProfile; instrument?: InstrumentParameters; extraPhases?: StructureModel[]; fitRange?: { min: number; max: number } },
   refined: readonly RefinementParameter[],
-): { residual: PowderResidual; observationCount: number } {
+): PowderResidual {
   const phases = [{ structure: args.structure, id: args.structure.id }, ...(args.extraPhases ?? []).map((s) => ({ structure: s, id: s.id }))];
   const curves = phases.length > 1
     ? multiPhaseCurves(phases, args.pattern, refined, args.bindings, args.profile)
@@ -520,8 +521,37 @@ function powderResidual(
   const d = args.pattern.xUnit === "dSpacing" ? [...curves.x] : convertAxisArray(curves.x, args.pattern.xUnit, "dSpacing", ctx);
   const values = resolveTies(refined, Object.fromEntries(refined.map((p) => [p.id, p.value])));
   const refinedPhases = phases.map((ph) => applyParameters(ph.structure, phaseBindingsFor(args.bindings, ph.id), values).model);
-  return corePowderResidual({ curves, d, pattern: args.pattern, phases: refinedPhases, fitRange: args.fitRange ?? null });
+  return corePowderResidual({ curves, d, pattern: args.pattern, phases: refinedPhases, fitRange: args.fitRange ?? null }).residual;
 }
+
+/** What a powder tool was given, as far as its points are concerned. */
+interface PointsArgs {
+  readonly structure: StructureModel;
+  readonly extraPhases?: readonly StructureModel[];
+  readonly pattern: PowderPattern;
+  readonly parameters: readonly RefinementParameter[];
+  readonly bindings: readonly ParameterBinding[];
+  readonly profile: PowderProfile;
+  readonly fitRange?: FitRange;
+}
+const pointsPage = (args: PointsArgs): ShortDPage => ({ structure: args.structure, extraPhases: args.extraPhases ?? [], pattern: args.pattern, powderParams: args.parameters, powderBindings: args.bindings, powderProfile: args.profile });
+/** The call's fit range as a window; an end it leaves open is the pattern's. */
+function windowOf(args: PointsArgs): Window | null {
+  if (!args.fitRange) return null;
+  const extent = minMax(args.pattern.points.map((p) => p.x));
+  return { min: args.fitRange.min ?? extent.min, max: args.fitRange.max ?? extent.max };
+}
+
+/** `pointsLeftOut` of a fit of these rows, counted as the page and the Copilot count them (app/shortD.ts): inside the call's window, as far as the reflection list reaches. */
+function leftOutOfFit(args: PointsArgs): { pointsLeftOut?: PointsLeftOut } {
+  const note = pageLeftOut(pointsPage(args), windowOf(args));
+  return note ? { pointsLeftOut: { count: note.count, why: note.why, meaning: note.detail } } : {};
+}
+/** The points a fit of these rows uses, and those left out, over that one window. */
+const fitPoints = (args: PointsArgs): { observationCount: number; pointsLeftOut?: PointsLeftOut } => ({
+  observationCount: observationsIn({ x: args.pattern.points.map((p) => p.x), yObs: args.pattern.points.map((p) => p.yObs) }, windowOf(args), pointsPage(args)),
+  ...leftOutOfFit(args),
+});
 
 /**
  * The judgment tool: turn a refinement result into the structured "what matters"
@@ -582,15 +612,17 @@ export function evaluate_pattern(args: {
   curves: { x: number[]; yObs: number[]; yCalc: number[]; diff: number[]; yNuclear?: number[]; yMagnetic?: number[] };
   agreement: { wR: number; rFactor: number; goodnessOfFit: number | null };
   observationCount: number;
+  pointsLeftOut?: PointsLeftOut;
 } {
   refuseUnreadWeights("evaluate_pattern", args.profile, args.pattern);
   const curves = args.magnetic
     ? magneticPowderComponents(args.structure, args.magnetic, args.pattern, args.parameters, args.bindings, args.profile)
     : powderCurves(args.structure, args.pattern, args.parameters, args.bindings, args.profile);
   // The refinement's own weights and points (pointSelection.ts): the wR here is the one a fit of these points reports.
-  const selection = selectPoints(curves.yObs, args.pattern.points);
-  const { excluded } = selection;
-  const weights = applyExclusionMask(weightsFromSigma(curveSigma(selection, curves.yObs, curves.yCalc, args.profile.calculatedWeights)), excluded);
+  // On the whole pattern, as far as the reflection list reaches: this tool takes no fit range.
+  const whole: PointsArgs = { structure: args.structure, pattern: args.pattern, parameters: args.parameters, bindings: args.bindings, profile: args.profile };
+  const weighting = powderWeighting(args.pattern, scoredWindow(pointsPage(whole), null) ?? undefined, args.profile);
+  const weights = weighting.weightsAt?.(Float64Array.from(curves.yCalc)) ?? weighting.weights;
   const nFree = args.parameters.filter((p) => !p.fixed && !p.expression).length;
   const a = computeAgreementFactors(Float64Array.from(curves.yObs), Float64Array.from(curves.yCalc), weights, nFree);
   return {
@@ -603,7 +635,7 @@ export function evaluate_pattern(args: {
       ...("yMagnetic" in curves ? { yMagnetic: [...curves.yMagnetic] } : {}),
     },
     agreement: { wR: 100 * (a.rWeighted ?? 0), rFactor: 100 * a.rFactor, goodnessOfFit: a.goodnessOfFit ?? null },
-    observationCount: excluded.reduce((n, ex) => n + (ex ? 0 : 1), 0),
+    ...fitPoints(whole),
   };
 }
 
@@ -975,17 +1007,16 @@ function magneticPowderOutputs(args: MagneticPowderArgs, refined: RefinementPara
   parameters: RefinementParameter[];
   magnetic: MagneticModel;
   observationCount: number;
+  pointsLeftOut?: PointsLeftOut;
   components: { x: number[]; yObs: number[]; yNuclear: number[]; yMagnetic: number[]; yCalc: number[] };
 } {
   const phases = (args.extraPhases ?? []).map((s) => ({ structure: s, id: s.id }));
   const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])), applyParameters(args.structure, args.bindings, resolveTies(refined, Object.fromEntries(refined.map((p) => [p.id, p.value])))).model.cell);
   const c = magneticPowderComponents(args.structure, refinedMagnetic, args.pattern, refined, args.bindings, args.profile, phases);
-  const excluded = excludedPointMask(c.yObs, args.pattern.points);
-  const inWindow = (x: number): boolean => !args.fitRange || (x >= args.fitRange.min && x <= args.fitRange.max);
   return {
     parameters: refined,
     magnetic: refinedMagnetic,
-    observationCount: excluded.reduce((n, ex, i) => n + (ex || !inWindow(c.x[i]!) ? 0 : 1), 0),
+    ...fitPoints(args),
     components: { x: c.x, yObs: c.yObs, yNuclear: c.yNuclear, yMagnetic: c.yMagnetic, yCalc: c.yCalc },
   };
 }
@@ -1043,6 +1074,7 @@ export async function refine_magnetic_powder(args: {
   parameters: RefinementParameter[];
   magnetic: MagneticModel;
   observationCount: number;
+  pointsLeftOut?: PointsLeftOut;
   components: { x: number[]; yObs: number[]; yNuclear: number[]; yMagnetic: number[]; yCalc: number[] };
   parallel: { workers: number } | null;
   /** What kind of fit this was, where that has to be said: a single moments step, or a joint fit run on request (then also `result.methodNote`). */
@@ -1172,6 +1204,7 @@ export async function refine_moments(args: MagneticPowderArgs & {
   parameters: RefinementParameter[];
   magnetic: MagneticModel;
   observationCount: number;
+  pointsLeftOut?: PointsLeftOut;
   components: { x: number[]; yObs: number[]; yNuclear: number[]; yMagnetic: number[]; yCalc: number[] };
   parallel: { workers: number } | null;
   /** The refined moment amplitudes, by row id. */
@@ -1490,6 +1523,7 @@ export function rank_next_parameters(args: {
   fitRange?: FitRange;
 }): {
   wrNow: number;
+  pointsLeftOut?: PointsLeftOut;
   chiSquared: number;
   groups: {
     group: string;
@@ -1505,6 +1539,7 @@ export function rank_next_parameters(args: {
   const ranking = rankNextParameterGroups(problem);
   return {
     wrNow: ranking.wrNow,
+    ...leftOutOfFit(args),
     chiSquared: ranking.chiSquared,
     groups: ranking.groups.map((g) => ({
       group: g.group,

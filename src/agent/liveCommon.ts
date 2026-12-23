@@ -5,6 +5,9 @@
  * sees the same shapes whichever page is open.
  */
 
+import type { PointsLeftOut } from "@/core/refinement/pointSelection";
+import { pageLeftOut, type ShortDPage } from "@/app/shortD";
+import type { PowderLiveState } from "@/agent/port";
 import { pct, sig } from "@/core/math/precision";
 import type { RefinementParameter } from "@/core/refinement/types";
 import { movingRows } from "@/core/refinement/constraints";
@@ -346,3 +349,18 @@ export function listOf(items: readonly string[], max = 8): string {
 }
 
 export { pct, sig };
+
+/** The page's model as app/shortD.ts reads it. */
+export const shortDPage = (s: PowderLiveState): ShortDPage => ({ structure: s.structure, extraPhases: s.extraPhases, pattern: s.pattern, powderParams: s.parameters, powderBindings: s.bindings, powderProfile: s.profile });
+
+/** The points of the page's window its fits leave out, as the page's line counts them (app/shortD.ts pageLeftOut): their number, why, and what the reasons mean. */
+export function leftOutMeaningView(s: PowderLiveState): { pointsLeftOut?: PointsLeftOut } {
+  const note = s.reflectionLimit ? null : pageLeftOut(shortDPage(s), s.fitRange);
+  return note ? { pointsLeftOut: { count: note.count, why: note.why, meaning: note.detail } } : {};
+}
+
+/** The same for an answer that gives a wR: their number and why; what the reasons mean is get_state's. */
+export function leftOutView(s: PowderLiveState): { pointsLeftOut?: Pick<PointsLeftOut, "count" | "why"> } {
+  const { pointsLeftOut: p } = leftOutMeaningView(s);
+  return p ? { pointsLeftOut: { count: p.count, why: p.why } } : {};
+}

@@ -99,7 +99,7 @@ import { ParameterPanel } from "@/app/ui/ParameterPanel";
 import { fileProfileCardNote, tofNegativeGammaNote, tofWidthCardNote, prmWarningLine } from "@/app/tofWidthNote";
 import { calNumber } from "@/app/calibrationText";
 import { MICROSTRAIN_TITLE_CW, MICROSTRAIN_TITLE_TOF } from "@/app/microstructureText";
-import { scoredWindow, shortDNote, shortDReading, tickDRanges } from "@/app/shortD";
+import { pageLeftOut, scoredWindow, shortDNote, shortDReading, tickDRanges } from "@/app/shortD";
 import { defaultInstrumentInUse, defaultInstrumentOffer, defaultOfferDetail, defaultOfferLabel, defaultUncovered, instrumentCardChip } from "@/app/defaultInstruments";
 import { tofAbscissaeOf } from "@/parsers/tofBins";
 import { bankAdvice, currentDataBank, currentInstrumentBank, dataBankOptions, dataBankRef, dataBanksOf, instrumentBankOptions, instrumentFileOf, prmInstrumentBank, unreadBanksNote, unusedNote, type BankOption } from "@/app/bankChoice";
@@ -108,7 +108,7 @@ import { savedInstrumentRejected } from "@/app/savedInstrument";
 import type { InstrumentNote } from "@/app/ui/PowderValidation";
 import { color as theme, card as themeCard, uppercaseLabel as themeLabel, mono as themeMono, fz, toolbarBtn, resetRangeBtn, space, cardHeadRow, cardHeadLead, cardHeadLabel, plotToolbar } from "@/app/theme";
 import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
-import { curveSigma, excludedPointMask, leftOutNote, selectPoints } from "@/core/refinement/pointSelection";
+import { curveSigma, excludedPointMask, selectPoints } from "@/core/refinement/pointSelection";
 import { offsetNote } from "@/core/diagnostics/powderValidation";
 import { secondLine, type InstrumentConstants, type InstrumentParameters } from "@/core/diffraction/instrument";
 import { type Session, SYNTHETIC_SOURCE, EMPTY_SOURCE } from "@/app/powderSession";
@@ -1002,9 +1002,9 @@ export function PowderWorkbench({
   );
   // The points of the window left out of the fit whatever the model: a masked stretch, zeros that cannot be counts.
   const leftOut = useMemo(
-    () => (reflectionOver ? null : leftOutNote(selectPoints(pattern.points.map((p) => p.yObs), pattern.points), pattern.points.map((p) => p.x), activeWindow)),
+    () => (reflectionOver ? null : pageLeftOut(session, activeWindow)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the window's ends stand for activeWindow
-    [pattern, reflectionOver, activeWindow?.min, activeWindow?.max],
+    [session, reflectionOver, activeWindow?.min, activeWindow?.max],
   );
   // The page's single wR readout.
   const wRpct = reflectionOver ? "" : (100 * weightedR(curves)).toFixed(2);
@@ -1358,7 +1358,6 @@ export function PowderWorkbench({
   // the refined phases with esds, the magnetic structure (applied model, or
   // the candidate under exploration, labelled), every parameter, diagnostics.
   function reportInputNow(): ReportInput {
-    const inWindow = curves.x.filter((x) => x >= effectiveFitRange.min && x <= effectiveFitRange.max).length;
     return powderReportInput({
       session,
       refinedPhases,
@@ -1375,7 +1374,8 @@ export function PowderWorkbench({
       xLabel: displayXLabel,
       ticks: phaseTicks.map((t) => ({ label: t.label, color: t.color, x: t.ticks.map((tk) => tk.x) })),
       fitRange: fitRangeActive ? displayFitRange : null,
-      pointsInWindow: inWindow,
+      pointsInWindow: observationsIn(curves, activeWindow, session),
+      pointsLeftOut: leftOut,
       tofViewOnly,
       explored: exploredMagnetic.current,
       // The Validation tab's verdict and causes, for the Result paragraph and the caveats.

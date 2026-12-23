@@ -12,7 +12,7 @@ import { powderAnalysis } from "@/agent/method";
 import type { PageAdapter } from "@/agent/pages/types";
 import { planFrom } from "@/agent/pages/plans";
 import { stampOf } from "@/agent/pages/stamp";
-import { sig } from "@/agent/liveCommon";
+import { leftOutView, sig } from "@/agent/liveCommon";
 
 /** The magnetic step's settings: k, the ions, the moment ties, the group chosen and its moments. */
 function stepSettings(step: MagneticPanelState | null): unknown {
@@ -39,7 +39,7 @@ export const POWDER_PAGE: PageAdapter<PowderAgentPort> = {
   }),
   agreementKey: "wR",
   agreement: (s) => s.wR,
-  figures: (_before, after, r) => ({ gof: r.agreement.goodnessOfFit !== undefined ? Number(r.agreement.goodnessOfFit.toPrecision(4)) : null, ...asymmetryDomainView(after) }),
+  figures: (_before, after, r) => ({ gof: r.agreement.goodnessOfFit !== undefined ? Number(r.agreement.goodnessOfFit.toPrecision(4)) : null, ...asymmetryDomainView(after), ...leftOutView(after) }),
   start: () => ({}),
   references: powderReferences,
   reportable: (s) => requireStructure("refine", s),

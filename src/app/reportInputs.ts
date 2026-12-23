@@ -8,6 +8,7 @@
  * always saying which of the two it is.
  */
 
+import type { PointsLeftOut } from "@/core/refinement/pointSelection";
 import { centringTranslations } from "@/core/crystal/symmetry";
 import { squaredFromText } from "@/core/diffraction/squaredF";
 import { nuclearOnlyScopeText, satellitesLeftOutText } from "@/core/diffraction/satellites";
@@ -406,7 +407,10 @@ export function powderReportInput(o: {
   readonly xLabel: string;
   readonly ticks: readonly FigureTickRow[];
   readonly fitRange: { readonly min: number; readonly max: number } | null;
+  /** The points the fit uses: inside the window, less those left out. */
   readonly pointsInWindow: number;
+  /** The points of the window left out of the fit and wR, in the page's words (pointSelection.ts leftOutNote). */
+  readonly pointsLeftOut?: Pick<PointsLeftOut, "count" | "why"> | null;
   readonly tofViewOnly: boolean;
   readonly explored: MagneticExploration | null;
   /** The Validation tab's verdict and causes of misfit (reportJudgment.ts), for the Result paragraph and the caveats. */
@@ -463,12 +467,15 @@ export function powderReportInput(o: {
   // wR with the background subtracted, over the same points: a background far above the peaks lowers wR, not this.
   const rwpBkg = o.agreement?.rwpBkg;
   const rwpBkgHint = "wR's misfit over Σ w (y_obs − y_bkg)², the intensity above the background";
+  // "120 points", or "111 points fitted, 9 left out of the fit and wR (7 at the repeated value −3 (a mask), …)".
+  const out = o.pointsLeftOut;
+  const leftOutText = out ? `, ${out.count} left out of the fit and wR: ${out.why}` : "";
   const stats: ReportStat[] = [
     { label: "wR", value: pct(o.wR), hint: "Weighted profile R over the fit window, w = 1/σ²" },
     ...(rwpBkg !== undefined ? [{ label: "Rwp′", value: pct(rwpBkg), hint: rwpBkgHint }] : []),
     ...(o.rExp !== null ? [{ label: "R exp", value: pct(o.rExp), hint: "Expected R: the statistical floor √((N − P) / Σ w y²)" }] : []),
     ...(o.gof !== null ? [{ label: "GoF (S)", value: num(o.gof, 2), hint: "S = wR / R_exp; reduced χ² = S²" }] : []),
-    { label: "Points", value: String(o.pointsInWindow), hint: "Data points inside the fit window" },
+    { label: "Points", value: String(o.pointsInWindow), hint: `Data points fitted, inside the fit window${leftOutText}` },
     { label: "Free parameters", value: String(free) },
     ...(result ? [{ label: "Cycles", value: `${result.history.length}`, hint: `Engine status: ${result.status}` }] : []),
     ...(multi ? [{ label: "Phases", value: String(o.refinedPhases.length) }] : []),
@@ -485,7 +492,8 @@ export function powderReportInput(o: {
     // No line on what the file's profile is while the saved values are not the file's.
     ...(rejected ? [] : instrumentProfileRow(o.instrument, o.instrumentLoaded, prmInstrumentBank(session.rawInstrument, o.instrument), session.rawInstrument ? currentInstrumentBank(instrumentFileOf(session.rawInstrument.text), session.rawInstrument, o.instrument) : null)),
     { label: "Range", value: `${num(xmin, pattern.xUnit === "tof" ? 0 : 3)} – ${num(xmax, pattern.xUnit === "tof" ? 0 : 3)} ${unit} · ${pattern.points.length} points` },
-    ...(o.fitRange ? [{ label: "Fit window", value: `${num(o.fitRange.min, 3)} – ${num(o.fitRange.max, 3)} (${o.xLabel}) · ${o.pointsInWindow} points` }] : []),
+    ...(o.fitRange ? [{ label: "Fit window", value: `${num(o.fitRange.min, 3)} – ${num(o.fitRange.max, 3)} (${o.xLabel}) · ${o.pointsInWindow} points${out ? " fitted" : ""}` }] : []),
+    ...(out ? [{ label: "Points", value: `${o.pointsInWindow} fitted${leftOutText}` }] : []),
     { label: "Background", value: capitalized(backgroundLabel(session.powderProfile.backgroundType, session.backgroundTerms)) },
     { label: "Peak shape", value: o.tofViewOnly ? "View only — GSAS-II's calculated curve is shown; MATERIA did not refine this TOF pattern" : `${peakShapeLabel(session.powderProfile, params, o.bindings)}${session.corrections?.asymmetry ? " · Finger–Cox–Jephcoat axial-divergence asymmetry (S/L, H/L)" : ""}` },
     ...(byCurve ? [{ label: "Weights", value: "from the calculated curve (raw counts: σ² = max(y_calc, 1); a point more than 5 × √max(y_calc, 1) from the curve keeps the σ of its observed count)" }] : []),
@@ -530,7 +538,7 @@ export function powderReportInput(o: {
     `wR = ${pct(o.wR)}${(() => {
       const beside = [rwpBkg !== undefined ? `Rwp′ = ${pct(rwpBkg)}` : "", o.gof !== null ? `S = ${num(o.gof, 2)}` : ""].filter(Boolean);
       return beside.length ? ` (${beside.join(", ")})` : "";
-    })()} with ${free} free parameter${free === 1 ? "" : "s"} over ${o.pointsInWindow} points. ` +
+    })()} with ${free} free parameter${free === 1 ? "" : "s"} over ${o.pointsInWindow} points${out ? ` (${out.count} more left out: ${out.why})` : ""}. ` +
     magnetic.summary;
 
   // "N peaks lie outside the accurate asymmetry domain", as the Agent's refine and diagnose_fit give it (core/workflow/asymmetryDomain.ts).

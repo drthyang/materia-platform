@@ -13,7 +13,7 @@ import type { Vec3 } from "@/core/math/types";
 import type { PowderAgentPort } from "@/agent/port";
 import { liveTool, type MagneticChangeTool } from "@/agent/tools";
 import type { MagneticAgentHandle, MagneticCandidateView, MagneticPanelState } from "@/agent/magneticPort";
-import { pct, sig, type ChangeResult } from "@/agent/liveCommon";
+import { leftOutView, pct, sig, type ChangeResult } from "@/agent/liveCommon";
 import { change, nothing, type Plans } from "@/agent/pages/plans";
 import { PEAK_CRITERIA } from "@/app/magneticStep";
 import { k0MagneticHint } from "@/core/diagnostics/assessment";
@@ -197,7 +197,7 @@ export async function readMagneticTool(name: string, input: Input, port: PowderA
   const h = handleOf(port);
   switch (name) {
     case "magnetic_state":
-      return magneticView(h.state());
+      return { ...magneticView(h.state()), ...leftOutView(port.state()) };
     case "search_propagation_vector": {
       const found = h.searchK({
         ...(Array.isArray(input.exclude) ? { exclude: input.exclude as number[] } : {}),
@@ -225,7 +225,7 @@ export async function readMagneticTool(name: string, input: Input, port: PowderA
       port.openStep?.(1);
       const restarts = typeof input.restarts === "number" ? input.restarts : RANK_RESTARTS;
       await h.rank(scope, restarts);
-      return { ranked: scope, restarts, ...rankView(h.state()) };
+      return { ranked: scope, restarts, ...rankView(h.state()), ...leftOutView(port.state()) };
     }
     default:
       throw new Error(`${name} is not a magnetic read tool`);
@@ -365,11 +365,16 @@ export const MAGNETIC_PLANS: Pick<Plans<PowderAgentPort>, MagneticChangeTool> = 
   },
 };
 
-/** What the step shows after a change, for the outcome. */
+/** What the step shows after a change, for the outcome, with the points left out of the fit where the tool's definition asks for them. */
 export function magneticOutcome(name: string, port: PowderAgentPort): Record<string, unknown> {
   const h = port.magnetic?.();
-  if (!h || name === "continue_magnetic_refinement") return {};
-  const v = magneticView(h.state());
+  if (!h) return {};
+  return { ...stepOutcome(name, h.state()), ...(liveTool(name)?.saysPointsLeftOut ? leftOutView(port.state()) : {}) };
+}
+
+function stepOutcome(name: string, state: MagneticPanelState): Record<string, unknown> {
+  if (name === "continue_magnetic_refinement") return {};
+  const v = magneticView(state);
   if (name === "refine_moments" || name === "choose_magnetic_group") return { chosen: v.chosen ?? null, ...(v.nuclearOnlyWR !== undefined ? { nuclearOnlyWR: v.nuclearOnlyWR } : {}) };
   if (name === "set_propagation_vector" || name === "select_magnetic_ions" || name === "set_moment_ties") return { k: v.k, kKind: v.kKind, candidates: v.candidates, groups: v.groups };
   return {};
