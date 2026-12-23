@@ -25,6 +25,8 @@ export interface MomentFit {
   /** Its χ² and degrees of freedom, where the fit is weighted by the data's σ (powder, single crystal): the ranking's noise. */
   readonly chi2?: number;
   readonly dof?: number;
+  /** Of a fit whose weights follow its curve (RefinementResult.minimised), and of no other: what it minimised, which `chi2` then is too. The choices between fits compare it, not their agreements, each at its own curve's weights. */
+  readonly misfit?: number;
 }
 
 export interface MomentSearch extends MomentFit {
@@ -41,7 +43,10 @@ export const RANK_RESTARTS = 12;
 /** The MCP path's default seed (multiStart.ts), so the two searches draw alike. */
 const SEED = 0xc0ffee;
 
-const score = (f: MomentFit): number => (f.agreement !== null && Number.isFinite(f.agreement) ? f.agreement : Infinity);
+const score = (f: MomentFit): number => {
+  const by = f.agreement !== null && f.misfit !== undefined ? f.misfit : f.agreement;
+  return by !== null && Number.isFinite(by) ? by : Infinity;
+};
 
 /**
  * Fit from the seeds, then `restarts` kicked starts; return the best. `params`
@@ -82,11 +87,19 @@ export async function fitMomentsWithRestarts(
       bestStart = k;
     }
   }
-  return { values: best.values, agreement: best.agreement, ...(best.chi2 !== undefined ? { chi2: best.chi2 } : {}), ...(best.dof !== undefined ? { dof: best.dof } : {}), restartsRun: run, bestStart, agreements };
+  return { values: best.values, agreement: best.agreement, ...(best.chi2 !== undefined ? { chi2: best.chi2 } : {}), ...(best.dof !== undefined ? { dof: best.dof } : {}), ...(best.misfit !== undefined ? { misfit: best.misfit } : {}), restartsRun: run, bestStart, agreements };
 }
 
-/** A refinement's χ² and degrees of freedom (from its last iteration and its GoF, √(χ²/ν)), where it has them. */
-export function noiseOf(result: { readonly history?: readonly { readonly chiSquared: number }[]; readonly agreement: { readonly goodnessOfFit?: number } }): { chi2?: number; dof?: number } {
+/**
+ * A refinement's χ² and degrees of freedom (from its last iteration and its GoF, √(χ²/ν)), where it has them. Of a fit whose
+ * weights follow its curve, what it minimised in place of χ², which the tests between two fits (Hamilton's) then compare: the
+ * Poisson deviance, distributed as χ² but for counts of a few or fewer.
+ */
+export function noiseOf(result: { readonly minimised?: { readonly misfit: number; readonly dof: number }; readonly history?: readonly { readonly chiSquared: number }[]; readonly agreement: { readonly goodnessOfFit?: number } }): { chi2?: number; dof?: number; misfit?: number } {
+  if (result.minimised) {
+    const { misfit, dof } = result.minimised;
+    return misfit > 0 && Number.isFinite(misfit) ? { chi2: misfit, dof, misfit } : {};
+  }
   const chi2 = result.history?.at(-1)?.chiSquared;
   const gof = result.agreement.goodnessOfFit;
   if (chi2 === undefined || !(chi2 > 0) || gof === undefined || !(gof > 0)) return {};

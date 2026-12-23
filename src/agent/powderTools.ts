@@ -29,7 +29,7 @@ import { k0MagneticHint, oneCurve, physicalFindings, residualPeaks } from "@/cor
 import { structureChecks } from "@/core/diagnostics/structureChecks";
 import { reviewSymmetry } from "@/core/diagnostics/symmetryReview";
 import { formatWt, fractionsOf } from "@/core/diagnostics/phaseFractions";
-import { hasRawCounts } from "@/core/workflow/powder";
+import { requireRawCounts } from "@/core/workflow/powder";
 import { fittedPoints, pointSigma, powderResidual, significanceSigma, type PowderResidual } from "@/core/diagnostics/powderResidual";
 import { unexplainedPeaks, type PeakReading } from "@/core/diagnostics/unexplainedPeaks";
 import { diagnoseFit, diagnosisText, durbinWatsonSentence, fitDiagnosisView } from "@/core/diagnostics/fitDiagnosis";
@@ -369,9 +369,9 @@ export const POWDER_PLANS: Plans<PowderAgentPort> = {
   set_weights: (input, s, port) => {
     const now = !!s.settings.calculatedWeights;
     if (now === input.calculated) return nothing(`the weights are already from the ${now ? "calculated curve" : "observed counts"}`);
-    if (input.calculated && !hasRawCounts(s.pattern)) throw new Error("weights from the calculated curve are for raw counts (whole numbers with no σ, or with σ = √y); these data do not read as raw counts, and their fit would not change");
+    if (input.calculated) requireRawCounts("weights from the calculated curve are", s.pattern);
     const set = handler(port.setCalculatedWeights, "this page has no weighting to set");
-    return change(input.calculated ? "Weights from the calculated curve (σ² = y_calc; a point more than 5σ from it keeps its own)" : "Weights from the observed counts (the default)", () => {
+    return change(input.calculated ? "Weights from the calculated curve (σ² = max(y_calc, 1); a point more than 5 × √max(y_calc, 1) from the curve keeps the σ of its observed count)" : "Weights from the observed counts (the default)", () => {
       set(input.calculated);
       return undefined;
     });

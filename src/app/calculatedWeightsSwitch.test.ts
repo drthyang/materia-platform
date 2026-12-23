@@ -17,7 +17,14 @@ import { WeightsSwitch } from "@/app/ui/WeightsSwitch";
 import type { PowderPattern } from "@/core/diffraction/types";
 import { parseProject, serializeProject } from "@/core/project/io";
 import { mulberry32 } from "@/core/refinement/multiStart";
-import { build_refinement, evaluate_pattern, refine_powder } from "@/mcp/tools";
+import type { MagneticModel } from "@/core/magnetic/types";
+import type { RefinementResult } from "@/core/refinement/types";
+import { refineStaged } from "@/core/refinement/staged";
+import { buildPowderProblem } from "@/core/workflow/powder";
+import { DEFAULT_STAGE_KINDS, stagesFromKindGroups } from "@/core/workflow/structureRefinement";
+import {
+  build_refinement, check_fit_range, evaluate_pattern, export_bundle, parse_structure, rank_next_parameters, refine_magnetic_powder, refine_moments, refine_powder, sample_posterior,
+} from "@/mcp/tools";
 import { buildProblemForSpec } from "@/workers/runPowder";
 import type { EvaluatorSpec } from "@/workers/protocol";
 
@@ -30,24 +37,25 @@ import type { EvaluatorSpec } from "@/workers/protocol";
  * core/refinement/calculatedWeights.test.ts.
  */
 const BACKGROUND = 1;
-function lowCounts(seed = 5): Session {
+function lowCounts(seed = 5, strongest = 300, background = BACKGROUND): Session {
   const s = mn3gaSession();
   const calc = powderPageCurves(s).curves.yCalc;
-  const f = 300 / Math.max(...calc);
+  const f = strongest / Math.max(...calc);
   const u = mulberry32(seed);
   const draw = (mean: number): number => {
     let k = -1;
     for (let p = 1; p > Math.exp(-mean); p *= u()) k++;
     return k;
   };
-  const start = (p: Session["powderParams"][number]): number | undefined => (p.kind === "scale" ? p.value * f : p.id === "bkg0" ? BACKGROUND : p.kind === "background" ? 0 : undefined);
+  const start = (p: Session["powderParams"][number]): number | undefined => (p.kind === "scale" ? p.value * f : p.id === "bkg0" ? background : p.kind === "background" ? 0 : undefined);
   return {
     ...s,
     powderParams: s.powderParams.map((p) => ({ ...p, value: start(p) ?? p.value, initialValue: start(p) ?? p.initialValue })),
-    pattern: { ...s.pattern, points: s.pattern.points.map((p, i) => ({ x: p.x, yObs: draw(Math.max(calc[i]! * f, 0) + BACKGROUND) })) },
+    pattern: { ...s.pattern, points: s.pattern.points.map((p, i) => ({ x: p.x, yObs: draw(Math.max(calc[i]! * f, 0) + background) })) },
   };
 }
 const pageOf = (session: Session): PowderPage => ({ session, instrument: DEFAULT_INSTRUMENT, instrumentLoaded: true, result: null });
+const MAGNETIC: MagneticModel = { id: "m", parentStructureId: "s", propagation: [[0, 0, 0]], moments: [] } as never;
 const isOn = (s: Session): boolean | undefined => s.powderProfile.calculatedWeights;
 const mcpArgs = (s: Session) => ({ structure: s.structure, pattern: s.pattern, parameters: [...s.powderParams], bindings: [...s.powderBindings], profile: s.powderProfile });
 
@@ -105,12 +113,12 @@ describe("weights from the calculated curve: the page's switch", () => {
   });
 
   it("the box: off and usable on raw counts, greyed with the reason on other data, the 5σ rule behind its \"?\"", () => {
-    const html = (on: boolean, rawCounts: boolean): string => renderToStaticMarkup(createElement(WeightsSwitch, { on, rawCounts, onChange: () => undefined }));
+    const html = (on: boolean, rawCounts: boolean): string => renderToStaticMarkup(createElement(WeightsSwitch, { on, notRawCounts: rawCounts ? undefined : "a value is negative (-3)", onChange: () => undefined }));
     expect(html(false, true)).not.toMatch(/checked|disabled/);
     expect(html(true, true)).toContain("checked");
     expect(html(false, false)).toContain("disabled");
-    expect(html(false, false)).toContain("These data are not raw counts, so the switch would change nothing.");
-    expect(html(false, true)).toContain("The 5σ rule: a point more than 5σ from the curve");
+    expect(html(false, false)).toContain("These data are not raw counts: a value is negative (-3). The switch would change nothing.");
+    expect(html(false, true)).toContain("The 5σ rule: a point more than 5 × √max(y_calc, 1) from the curve keeps the σ of its observed count");
     expect(html(false, true)).toContain("Raw counts only");
   });
 });
@@ -148,9 +156,67 @@ describe("weights from the calculated curve: with the switch on", () => {
       instrument: DEFAULT_INSTRUMENT, instrumentLoaded: false, wR, rExp: null, gof: null, curves: { x: [1, 2], yObs: [1, 1], yCalc: [1, 1] },
       xLabel: "2θ", ticks: [], fitRange: null, pointsInWindow: 2, tofViewOnly: false, explored: null, judgment: null,
     } as unknown as Parameters<typeof powderReportInput>[0]));
-    expect(report(s)).toContain("from the calculated curve (raw counts: σ² = y_calc");
+    expect(report(s)).toContain("from the calculated curve (raw counts: σ² = max(y_calc, 1); a point more than 5 × √max(y_calc, 1) from the curve keeps the σ of its observed count)");
     expect(report(withCalculatedWeights(s, false))).not.toContain("calculated curve");
   }, 120_000);
+});
+
+describe("weights from the calculated curve: staged fits", () => {
+  it("no stage that lowers what the fit minimises is thrown away because its wR rose", () => {
+    let wrRose = 0;
+    for (let seed = 1; seed <= 6; seed++) {
+      const s = withCalculatedWeights(lowCounts(seed, 5, 0.1), true);
+      const start = s.powderParams.map((p) => (p.kind === "bIso" || p.kind === "background" ? { ...p, fixed: false } : p));
+      const out = refineStaged(start, (rows) => buildPowderProblem(s.structure, s.pattern, rows, s.powderBindings, profileRequest(s)), stagesFromKindGroups(DEFAULT_STAGE_KINDS), { maxIterations: 20 });
+      expect(out.stages.filter((g) => g.rejected).map((g) => g.rejected!.reason)).toEqual([]);
+      const fits = out.stages.filter((g) => g.result.minimised).map((g) => ({ misfit: g.result.minimised!.misfit, wR: g.result.agreement.rWeighted! }));
+      // Each stage is the last one and more: lower, to the 10⁻³ a stage may cost.
+      fits.slice(1).forEach((f, i) => expect(f.misfit).toBeLessThanOrEqual(fits[i]!.misfit * 1.001));
+      // By more than the 10⁻³ of wR that rejected it.
+      if (fits.slice(1).some((f, i) => f.misfit < fits[i]!.misfit && f.wR > fits[i]!.wR * 1.001)) wrRose++;
+    }
+    expect(wrRose).toBeGreaterThanOrEqual(3);
+  }, 120_000);
+});
+
+/** One σ of a pattern of √y that is not: the file marks the point down. */
+const oneOddSigma = (s: Session): Session => {
+  const at = s.pattern.points.findIndex((p) => p.yObs > 20);
+  return { ...s, pattern: { ...s.pattern, points: s.pattern.points.map((p, i) => ({ ...p, sigma: (i === at ? 10 : 1) * Math.sqrt(p.yObs) })) } };
+};
+
+describe("weights from the calculated curve: files for other programs", () => {
+  const files = (s: Session, target: "fullprof" | "gsas2", minimised: boolean): Record<string, string> => {
+    const result: RefinementResult = { status: "converged", parameters: Object.fromEntries(s.powderParams.map((p) => [p.id, p.value])), esd: {}, agreement: { rFactor: 0.1, rWeighted: 0.2, goodnessOfFit: 1 }, history: [], ...(minimised ? { minimised: { misfit: 1, dof: 1 } } : {}) };
+    return Object.fromEntries(export_bundle({ target, structure: s.structure, pattern: s.pattern, parameters: [...s.powderParams], bindings: [...s.powderBindings], instrument: DEFAULT_INSTRUMENT, result }).files.map((f) => [f.name.replace(/^.*\./, ""), f.text]));
+  };
+  const flat = (text: string): string => text.replace(/\s+/g, " ");
+
+  it.each(["fullprof", "gsas2"] as const)("%s: the README says what the fit was weighed by and that the files carry the observed σ", (target) => {
+    const s = lowCounts();
+    const on = files(s, target, true);
+    const off = files(s, target, false);
+    expect(flat(on.txt!)).toContain("MATERIA fitted these data with weights from the calculated curve, σ² = max(y_calc, 1); a point more than 5 × √max(y_calc, 1) from the curve keeps the σ of its observed count.");
+    expect(flat(on.txt!)).toMatch(/carries the observed σ, and (FullProf|GSAS-II) weighs by it/);
+    for (const text of Object.values(on)) expect(flat(text)).not.toMatch(/as MATERIA fits them|MATERIA fits every point/);
+    for (const text of Object.values(off)) expect(text).not.toContain("calculated curve");
+    if (target === "gsas2") {
+      expect(flat(off.txt!)).toContain("every point at 1/esd^2, as MATERIA fits them");
+      // The data are the same: only the line above them differs.
+      const rows = (t: string): string => t.split("\n").filter((l) => !l.startsWith("#")).join("\n");
+      expect(rows(on.xye!)).toBe(rows(off.xye!));
+    }
+  });
+
+  it("the CIF names the weights of its wR and GoF, and says nothing with the switch off", () => {
+    const s = lowCounts();
+    const cif = files(s, "gsas2", true).cif!;
+    expect(cif).toContain("_refine_ls_weighting_scheme   calc");
+    expect(flat(cif)).toContain("w = 1/max(y_calc, 1), in counts; a point more than 5 x sqrt(max(y_calc, 1)) from the curve has w = 1/sigma^2 of its observed count.");
+    expect(files(s, "gsas2", false).cif!).not.toContain("weighting");
+    // The project's own reader takes it.
+    expect(parse_structure({ cif }).structure.sites).toHaveLength(s.structure.sites.length);
+  });
 });
 
 describe("weights from the calculated curve: the Copilot", () => {
@@ -163,7 +229,7 @@ describe("weights from the calculated curve: the Copilot", () => {
     expect((await ex.run("set_weights", { calculated: false })).text).toContain("the weights are already from the observed counts");
     expect(asked).toHaveLength(0);
     expect((await ex.run("set_weights", { calculated: true })).isError).toBeFalsy();
-    expect(asked[0]).toMatchObject({ tool: "set_weights", alwaysAsk: true, preview: "Weights from the calculated curve (σ² = y_calc; a point more than 5σ from it keeps its own)" });
+    expect(asked[0]).toMatchObject({ tool: "set_weights", alwaysAsk: true, preview: "Weights from the calculated curve (σ² = max(y_calc, 1); a point more than 5 × √max(y_calc, 1) from the curve keeps the σ of its observed count)" });
     expect(isOn(session())).toBe(true);
     expect(read((await ex.run("get_state", {})).text).settings.calculatedWeights).toBe(true);
     await ex.run("set_weights", { calculated: false });
@@ -175,7 +241,7 @@ describe("weights from the calculated curve: the Copilot", () => {
     const { ex, asked } = executor(fakeHost(port).host, "auto");
     const out = await ex.run("set_weights", { calculated: true });
     expect(out.isError).toBe(true);
-    expect(out.text).toContain("these data do not read as raw counts");
+    expect(out.text).toContain("weights from the calculated curve are for raw counts (whole numbers with no σ, or with σ = √y at every point); this pattern is not: a value is not a whole number (");
     expect(asked).toHaveLength(0);
     expect(isOn(session())).toBeUndefined();
   });
@@ -198,5 +264,23 @@ describe("weights from the calculated curve: MCP", () => {
     expect("calculatedWeights" in build_refinement({ ...args, calculatedWeights: false }).profile).toBe(false);
     expect(build_refinement({ ...args, calculatedWeights: true })).toEqual({ ...build_refinement(args), profile: { ...build_refinement(args).profile, calculatedWeights: true } });
     expect(() => build_refinement({ ...args, pattern: fractional(s).pattern, calculatedWeights: true })).toThrow("calculatedWeights is for raw counts");
+    expect(() => build_refinement({ ...args, pattern: oneOddSigma(s).pattern, calculatedWeights: true })).toThrow(/^build_refinement: calculatedWeights is for raw counts \(whole numbers with no σ, or with σ = √y at every point\); this pattern is not: σ is not √y at one point \(y = \d+ with σ = [\d.]+\)$/);
+  });
+
+  it("every tool given the profile refuses it on data that are not raw counts, and without the switch does not", async () => {
+    for (const odd of [fractional(lowCounts()), oneOddSigma(lowCounts())]) {
+      const on = mcpArgs(withCalculatedWeights(odd, true));
+      const calls: Record<string, () => unknown> = {
+        refine_powder: () => refine_powder({ ...on, maxIterations: 1 }),
+        evaluate_pattern: () => evaluate_pattern(on),
+        rank_next_parameters: () => rank_next_parameters(on),
+        check_fit_range: () => check_fit_range({ ...on, instrument: DEFAULT_INSTRUMENT }),
+        sample_posterior: () => sample_posterior({ ...on, nSteps: 1 }),
+        refine_magnetic_powder: () => refine_magnetic_powder({ ...on, magnetic: MAGNETIC, maxIterations: 1 }),
+        refine_moments: () => refine_moments({ ...on, magnetic: MAGNETIC }),
+      };
+      for (const [tool, call] of Object.entries(calls)) await expect((async () => call())(), tool).rejects.toThrow(`${tool}: calculatedWeights is for raw counts`);
+      expect(evaluate_pattern(mcpArgs(odd)).agreement.wR).toBeGreaterThan(0);
+    }
   });
 });

@@ -50,29 +50,29 @@ const byObserved = ({ weightsAt: _curve, ...problem }: RefinementProblem): Refin
 const mean = (v: readonly number[]): number => v.reduce((a, b) => a + b, 0) / v.length;
 
 describe("σ beside a calculated curve", () => {
-  it("√y_calc in raw counts; the observed value's own more than 5σ from the curve; never below √0.1", () => {
+  it("√y_calc in raw counts; the observed value's own more than 5σ from the curve; never below 1", () => {
     const y = [3, 0, 100, 151, 40, 0, 7, 1];
     const calc = [2, 2, 100, 100, 100, -0.5, 1, NaN];
     const s = curveSigma(selectPoints(y, null), y, calc, true);
-    // 151 and 40 are 5.1σ and 6σ from 100, 7 is 6σ from 1. At −0.5 the least variance; with no curve, the observed.
-    [2, 2, 100, 151, 40, 0.1, 7, 1].forEach((variance, i) => expect(s[i]! ** 2).toBeCloseTo(variance, 12));
+    // 151 and 40 are 5.1σ and 6σ from 100, 7 is 6σ from 1. At −0.5 the floor, 1; with no curve, the observed.
+    [2, 2, 100, 151, 40, 1, 7, 1].forEach((variance, i) => expect(s[i]! ** 2).toBeCloseTo(variance, 12));
   });
 
   it("leaves data that are not raw counts, and their fit, as they were", () => {
     for (const p of [patternOf([1.5, 2, 0.5, 3]), patternOf([10, 20, 30, 40], () => 1), patternOf([5, -1, 4, 3])]) {
       const y = p.points.map((q) => q.yObs);
       const selection = selectPoints(y, p.points);
-      expect(selection.rawCounts).toBe(false);
+      expect(selection.notRawCounts).toBeTruthy();
       expect(curveSigma(selection, y, [9, 9, 9, 9], true)).toBe(selection.sigma);
       expect(powderWeighting(p, undefined, ON).weightsAt).toBeUndefined();
     }
     // Counts with their √y, exact or rounded, are raw counts, and so are counts beside GSAS's mask.
-    for (const p of [patternOf([4, 9, 16, 25], Math.sqrt), patternOf([4, 9, 16, 25]), patternOf([-3, -3, -3, -3, -3, 4, 9])]) expect(selectPoints(p.points.map((q) => q.yObs), p.points).rawCounts).toBe(true);
+    for (const p of [patternOf([4, 9, 16, 25], Math.sqrt), patternOf([4, 9, 16, 25]), patternOf([-3, -3, -3, -3, -3, 4, 9])]) expect(selectPoints(p.points.map((q) => q.yObs), p.points).notRawCounts).toBeUndefined();
   });
 
   it("weighs the same points: nothing left out, outside the window or masked comes in; restraint rows keep their weight", () => {
     const p = patternOf([-3, -3, -3, -3, -3, 4, 9, 5]);
-    const w = powderWeighting(p, { max: 6 }, ON, [400]);
+    const w = powderWeighting(p, { max: 6 }, ON, [{ target: 1, weight: 400 }]);
     expect([...w.weights]).toEqual([0, 0, 0, 0, 0, 1 / 4, 1 / 9, 0, 400].map((v) => expect.closeTo(v, 12)));
     expect([...w.weightsAt!(new Float64Array(9).fill(8))]).toEqual([0, 0, 0, 0, 0, 1 / 8, 1 / 8, 0, 400].map((v) => expect.closeTo(v, 12)));
   });
@@ -107,7 +107,7 @@ describe("a fit of raw counts", () => {
     const bg = 100;
     const problem = problemOf(patternOf(counts(7, (i) => bg + 1000 * LINES[i]! + 2000 * FOREIGN[i]!)), { bg, h: 1000 });
     const { weightsAt: _ours, ...rest } = problem;
-    const plain = refine({ ...rest, weightsAt: (calc) => calc.map((v) => 1 / Math.max(v, 0.1)) });
+    const plain = refine({ ...rest, weightsAt: (calc) => calc.map((v) => 1 / Math.max(v, 1)) });
     // σ² = y_calc for every point: 35 % high. With the rule: 3 to 4 %, as near as by the observed counts.
     expect(plain.parameters.bg!).toBeGreaterThan(1.3 * bg);
     expect(refine(problem).parameters.bg!).toBeLessThan(1.05 * bg);
@@ -168,7 +168,7 @@ describe("the switch off, the default", () => {
       expect(w.weights).toEqual(powderPointWeights(pattern, { max: 1500 }));
     }
     const selection = selectPoints(y, pattern.points);
-    expect(selection.rawCounts).toBe(true);
+    expect(selection.notRawCounts).toBeUndefined();
     for (const off of [undefined, false]) expect(curveSigma(selection, y, y, off)).toBe(selection.sigma);
   });
 });

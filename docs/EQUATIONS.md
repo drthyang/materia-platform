@@ -945,8 +945,15 @@ R_exp = √[(N − P) / Σ w·y_o²]    GoF = R_wp/R_exp        χ²_red = GoF²
 
 In a powder pattern w = 1/σ², σ the file's error or √y_o (1 at y_o ≤ 0). With
 the option `calculatedWeights` on (off by default), raw counts have
-σ² = max(y_c, 0.1) where |y_o − y_c| ≤ 5·√max(y_c, 1), and the observed value's
-σ² beyond (`core/refinement/pointSelection.ts` `curveSigma`).
+σ² = max(y_c, 1) where |y_o − y_c| ≤ 5·√max(y_c, 1), and the observed count's
+σ² beyond (`core/refinement/pointSelection.ts` `curveSigma`). Two fits are then
+compared by what they minimise (`curveMisfit`), not by χ² or R_wp:
+
+```
+D = Σ d(y_o, y_c),   ∂d/∂y_c = −2 (y_o − y_c)/σ²
+d = 2[y_o ln(y_o/y_c) − (y_o − y_c)]   (Poisson deviance) at y_c ≥ 1 within the 5σ rule;
+    continued without a jump at σ² = 1 below 1 count, and at the observed σ² beyond the rule
+```
 
 With the background y_b subtracted in the denominators (the numerators are
 those above):

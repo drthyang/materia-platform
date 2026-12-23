@@ -47,6 +47,8 @@ export interface RefinementProblem {
    * has no curve. A weight is 0 in both or in neither.
    */
   readonly weightsAt?: (yCalc: Float64Array) => Float64Array;
+  /** With `weightsAt`: what a fit with those weights minimises, at a calculated pattern (pointSelection.ts `curveMisfit`), its restraint rows' χ² included. Two curves' χ² have two sets of weights; this compares them. */
+  readonly misfitAt?: (yCalc: Float64Array) => number;
   readonly calculate: (values: Readonly<Record<string, number>>, options?: CalculateOptions) => Float64Array;
   /**
    * Optional analytic derivatives (roadmap F1.1). Given the current free
@@ -751,7 +753,7 @@ type CoreRequest = Record<string, number>[] | AnalyticRequest;
 /** `problem` with the weights of the curve at its parameters' values: for a reader that takes no steps, or holds the weights while it does (a sampler). */
 export function weightedAtStart(problem: RefinementProblem): RefinementProblem {
   if (!problem.weightsAt) return problem;
-  const { weightsAt, ...fixed } = problem;
+  const { weightsAt, misfitAt: _ofCurves, ...fixed } = problem;
   return { ...fixed, weights: weightsAt(problem.calculate(Object.fromEntries(problem.parameters.map((p) => [p.id, p.value])))) };
 }
 
@@ -833,6 +835,8 @@ function* refineCore(
     yCalc,
     chi: chiSquared(problem.observations, yCalc, problem.weights),
   });
+  /** What the fit minimised, at the curve it ends on, where its χ² has that curve's own weights. */
+  const minimised = (yCalc: Float64Array): Pick<RefinementResult, "minimised"> => (given.misfitAt ? { minimised: { misfit: given.misfitAt(yCalc), dof } } : {});
   /** The point `at`, scored by the weights of its own curve from here on. */
   const reweighted = (at: { yCalc: Float64Array; chi: number }): { yCalc: Float64Array; chi: number } => {
     if (!given.weightsAt) return at;
@@ -850,6 +854,7 @@ function* refineCore(
       esd: {},
       agreement,
       history: [{ iteration: 0, chiSquared: chi, agreement }],
+      ...minimised(yCalc),
       message: "No free parameters; evaluated current model.",
     }, yCalc.slice(0, dataLength));
   }
@@ -1152,6 +1157,7 @@ function* refineCore(
     ...(Object.keys(combinationEsd).length > 0 ? { combinationEsd } : {}),
     agreement,
     history,
+    ...minimised(current.yCalc),
     diagnostics,
     message: `${status} after ${history.length} iteration(s)${atMinimumUnchanged ? ", no change: already at the minimum" : ""}${
       diagnostics.svdZeroCount > 0 ? `; SVD dropped ${diagnostics.svdZeroCount} near-null direction(s)` : ""

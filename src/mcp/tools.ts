@@ -18,7 +18,7 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { PdfPattern, PdfScatteringType, PowderPattern, SineTransformRecord } from "@/core/diffraction/types";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import { isMagneticModelParameterKind, isMomentParameterKind, type LinearRestraint, type ParameterBinding, type RefinementOptions, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
-import { hasRawCounts, profileFields, type FitRange, type PowderProfile } from "@/core/workflow/powder";
+import { profileFields, requireRawCounts, type FitRange, type PowderProfile } from "@/core/workflow/powder";
 import type { MagneticModel } from "@/core/magnetic/types";
 import { parseMagneticCif } from "@/parsers/cif";
 import { readPowderData } from "@/parsers/powderData";
@@ -248,6 +248,11 @@ function asymmetryCorrections(tool: string, instrument: InstrumentParameters, pa
   return { asymmetry: true };
 }
 
+/** `calculatedWeights` weighs raw counts alone: on other data a tool given it, by itself or in a profile, would not weigh as asked, and refuses it with the reason. */
+function refuseUnreadWeights(tool: string, asked: { readonly calculatedWeights?: boolean } | undefined, pattern: PowderPattern): void {
+  if (asked?.calculatedWeights) requireRawCounts(`${tool}: calculatedWeights is`, pattern);
+}
+
 /**
  * Build the symmetry-allowed refinement parameter set + bindings + profile for a
  * structure/pattern. Only symmetry-allowed parameters are created, so the agent
@@ -263,9 +268,7 @@ export function build_refinement(args: {
   asymmetry?: boolean;
   calculatedWeights?: boolean;
 }): { parameters: RefinementParameter[]; bindings: ParameterBinding[]; profile: PowderProfile; freeCount: number } {
-  if (args.calculatedWeights && !hasRawCounts(args.pattern)) {
-    throw new Error("build_refinement: calculatedWeights is for raw counts (whole numbers with no σ, or with σ = √y); this pattern does not read as raw counts, and its fit would not change");
-  }
+  refuseUnreadWeights("build_refinement", args, args.pattern);
   const instrument = args.instrument ?? DEFAULT_INSTRUMENT;
   // The instrument's default background (POWGEN TOF: log interpolate, 3
   // points) for what the call leaves out; the count follows the basis.
@@ -323,6 +326,7 @@ export function check_fit_range(args: {
     throw new Error("check_fit_range: a time-of-flight pattern needs its TOF instrument (difC) to place reflections");
   }
   if (args.extraPhases?.length && args.parameters) throw new Error("check_fit_range: pass parameters only for a single phase; for several, leave them out and the instrument's profile is used");
+  refuseUnreadWeights("check_fit_range", args.profile, args.pattern);
   const spec = args.parameters && args.bindings && args.profile
     ? null
     : buildPowderSpec(args.structure, args.pattern, instrument, true, 4, {}, "isotropic", asymmetryCorrections("check_fit_range", instrument, args.pattern, args.asymmetry));
@@ -440,6 +444,7 @@ export async function refine_powder(args: {
   fitRange?: { min: number; max: number };
   maxIterations?: number;
 }): Promise<{ result: RefinementResult; parameters: RefinementParameter[]; observationCount: number; residual: PowderResidual; parallel: { workers: number } | null }> {
+  refuseUnreadWeights("refine_powder", args.profile, args.pattern);
   // One set of options for both paths below. The Jacobian is finite differences
   // on both: the pool computes no closed-form powder columns, and the serial
   // runner's own default would (occupancy, B_iso), moving the last digits.
@@ -577,6 +582,7 @@ export function evaluate_pattern(args: {
   agreement: { wR: number; rFactor: number; goodnessOfFit: number | null };
   observationCount: number;
 } {
+  refuseUnreadWeights("evaluate_pattern", args.profile, args.pattern);
   const curves = args.magnetic
     ? magneticPowderComponents(args.structure, args.magnetic, args.pattern, args.parameters, args.bindings, args.profile)
     : powderCurves(args.structure, args.pattern, args.parameters, args.bindings, args.profile);
@@ -1042,6 +1048,7 @@ export async function refine_magnetic_powder(args: {
   note?: string;
   multiStart?: { restartsRun: number; bestStartIndex: number; improved: boolean; costByStart: number[]; degeneracies: MomentDegeneracy[] };
 }> {
+  refuseUnreadWeights("refine_magnetic_powder", args.profile, args.pattern);
   const maxIterations = args.maxIterations ?? 25;
   let params = args.parameters.map((p) => ({ ...p }));
   // The rule (docs/adr/0006): moments refine with the nuclear model held. A free set with both sides in it is
@@ -1197,6 +1204,7 @@ export async function refine_moments(args: MagneticPowderArgs & {
   /** The outcome in one line. */
   reading: string;
 }> {
+  refuseUnreadWeights("refine_moments", args.profile, args.pattern);
   const isMoment = (p: RefinementParameter): boolean => isMomentParameterKind(p.kind);
   // The phase gauge: a two-arm model has one (the builder's own condition), and the caller names it.
   const gauge = args.phaseGaugeParameterId;
@@ -1489,6 +1497,7 @@ export function rank_next_parameters(args: {
     predictedWr: number;
   }[];
 } {
+  refuseUnreadWeights("rank_next_parameters", args.profile, args.pattern);
   const problem = args.magnetic
     ? buildMagneticPowderProblem(args.structure, args.magnetic, args.pattern, args.parameters, args.bindings, args.profile, args.fitRange)
     : buildPowderProblem(args.structure, args.pattern, args.parameters, args.bindings, args.profile, args.restraints ?? [], args.fitRange);
@@ -2350,6 +2359,7 @@ function powderSampleSpec(args: {
 }): EvaluatorSpec {
   if (!args.profile) throw new Error("sample_posterior: a powder pattern needs the `profile` build_refinement returned");
   const profile = args.profile;
+  refuseUnreadWeights("sample_posterior", profile, args.pattern);
   const shared = {
     pattern: args.pattern,
     parameters: args.parameters,
@@ -2694,6 +2704,7 @@ export function export_bundle(args: {
     ...(a.rWeighted !== undefined ? (args.dataset ? { wr2: a.rWeighted } : { rwp: 100 * a.rWeighted }) : {}),
     ...(a.goodnessOfFit !== undefined ? { gof: a.goodnessOfFit } : {}),
     nParam,
+    ...(args.result?.minimised ? { calculatedWeights: true as const } : {}),
     // How the fit was run, where the result says so (a joint nuclear + magnetic fit): into the CIF and the README.
     ...(args.result?.methodNote ? { specialDetails: args.result.methodNote } : {}),
   };
@@ -2703,6 +2714,7 @@ export function export_bundle(args: {
     otherPhaseIds: (args.extraPhases ?? []).map((s) => s.id),
     phases: args.extraPhases ?? [],
     ...(args.backgroundType ? { backgroundType: args.backgroundType } : {}),
+    ...(args.result?.minimised ? { calculatedWeights: true } : {}),
     ...(args.fitRange ? { fitRange: args.fitRange } : {}),
     ...(args.name ? { name: args.name } : {}),
     ...(args.instrument ? { instrument: args.instrument } : {}),

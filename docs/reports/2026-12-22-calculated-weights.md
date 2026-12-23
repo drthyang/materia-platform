@@ -15,16 +15,19 @@ any count: a flat background of 2 counts as 1.37, of 100 as 99. The errors did n
 ## What changed
 
 The variance of a count is its expected value, which is what the calculated curve gives. With
-the switch on, raw counts have σ² = y_calc. Each cycle of a fit takes the weights from the curve it starts
-from and holds them through its trial steps. Where it settles,
-Σ (y_obs − y_calc)/y_calc · ∂y_calc/∂p = 0: the maximum of the Poisson likelihood.
+the switch on, raw counts have σ² = max(y_calc, 1). Each cycle of a fit takes the weights from the curve it starts
+from and holds them through its trial steps. Where it settles on a curve above 1 count,
+Σ (y_obs − y_calc)/y_calc · ∂y_calc/∂p = 0, the condition of the Poisson best fit. Two rules
+keep it from being exactly that everywhere: a point more than 5 × √max(y_calc, 1) from the
+curve keeps the σ of its observed count, and below about 1 count per point the weights are
+floored at 1. There the fit is close to, not exactly at, the Poisson best fit.
 
 The Mn₃Ga demo's model, its counts drawn anew (mean of 12 seeds; scale, one background
 term, a, c and the B refined; run once, not in the suite):
 
 | Strongest point, background | Background over the true one (off → on) | GoF | Scale over the true one (its esd) |
 | --- | --- | --- | --- |
-| 30, 1 count | 0.74 → 0.99 | 0.74 → 0.99 | 1.04 → 1.03 (0.15) |
+| 30, 1 count | 0.73 → 0.99 | 0.74 → 0.98 | 1.04 → 1.03 (0.15) |
 | 300, 2 counts | 0.69 → 1.01 | 0.93 → 1.00 | 1.00 → 1.00 (0.04) |
 | 10,000, 100 counts | 0.990 → 1.000 | 1.01 → 1.01 | 1.00 → 1.00 (0.01) |
 
@@ -36,19 +39,41 @@ background of 100 weighs 20 times more than before, and drags the background wit
 fits incomplete models on purpose and then looks at what is left, so three rules were compared
 on peaks of known height on a flat background, 2000 points:
 
-| | Observed counts | y_calc for every point | y_calc within 5σ |
+| | Observed counts | max(y_calc, 1) for every point | The same within the 5σ rule |
 | --- | --- | --- | --- |
-| Background of 2, right model | 33 % low | 0.1 % off | 0.0 % off |
+| Background of 2, right model | 32 % low | 0.4 % off | 0.4 % off |
 | Background of 100, right model | 1.0 % low | 0.0 % off | 0.0 % off |
 | Background of 2, two unmodelled peaks | 30 % low | **35 % high** | 5 % high |
 | Background of 100, two unmodelled peaks | 2 % high | **35 % high**, GoF 17.6 for 5.3 | 3.5 % high, GoF 5.3 |
 
-So a point more than 5·√max(y_calc, 1) from the curve is taken for something the model lacks,
-not for noise, and keeps the σ of its observed value. **This rule and its 5 are a method choice
-of MATERIA's own, for the owner to confirm.** Its price: at a mean of 1 count, one true count in 10,000 lies beyond it.
+So a point more than 5 × √max(y_calc, 1) from the curve is taken for something the model lacks,
+not for noise, and keeps the σ of its observed count. **This rule and its 5 are a method choice
+of MATERIA's own; the owner kept it on 2026-12-22 (D-41).** Its price: at a mean of 1 count, one true count in 10,000 lies beyond it.
 
-σ² is at least 0.1. A least variance of 1 gave the same values, but errors 40 % too small for
-peaks on a background of 0.3 counts.
+**The floor, σ² = max(y_calc, 1), is of the same decision.** The first version had 0.1. The floor
+costs nothing in the values: a background of 0.3 counts and peaks of 5 on it come out within 1 % (40 seeds).
+It costs in the errors there: the esd of a peak's height is 0.64 of its scatter, and the GoF of
+the right model 0.63. At 2 counts and more it does not act.
+
+## Which of two fits is better
+
+Two fits with the switch on have the weights of two curves, so the better one can have the
+higher wR. Counts of 0, 0, 0, 4, 2, 2, 2, 2: freeing a step at the fifth point lowers −ln L from
+7.134 to 6.455, and wR rises from 66 to 71 %. The staged fit read wR, called that worse and
+threw the step away; it would have done so with a stage in 8 of 36 staged fits of the Mn₃Ga model, at the lowest counts.
+
+With the switch on, every such choice now compares what the fit minimises: the function of the
+curve whose slope at each point is −2 (y_obs − y_calc)/σ². It is the Poisson deviance above
+1 count and within the 5σ rule, and goes on without a jump past either.
+
+| Choice | Switch on, before → now |
+| --- | --- |
+| A stage kept or reverted; a re-fixed parameter kept free | wR → the misfit |
+| Best of restarts: Prefit, Escape, the magnetic search | χ² → the misfit |
+| Magnetic ranking: best start, groups within the noise, the zero-start test, the upper limit of a moment | wR and χ² → the misfit |
+
+The page's notes that compare a group's wR with the nuclear-only fit's are not shown with the
+switch on. With it off, wR and χ² decide as before.
 
 ## The switch
 
@@ -56,7 +81,7 @@ peaks on a background of 0.3 counts.
 | --- | --- |
 | Powder page | the box "weights from the calculated curve", over the parameters, with a "?" (the 5σ rule, raw counts only). Greyed on data that are not raw counts. The last result goes when it changes; the History records it |
 | Copilot | `set_weights`, which always asks the user; `get_state` names it while it is on |
-| MCP | `calculatedWeights: true` in `build_refinement`, which puts it in `profile`; refused on data that are not raw counts |
+| MCP | `calculatedWeights: true` in `build_refinement`, which puts it in `profile`; it and every tool given that profile refuse it, with the reason, on data that are not raw counts |
 | Project file | `profile.calculatedWeights`; absent is off, so an old project opens as it was |
 | Report | a row "Weights" and a note, while it is on |
 
@@ -68,10 +93,12 @@ GoF, R_wp′, the ranking and, for the two that could be sampled, the posterior.
 
 ## Where it applies
 
-**Raw counts only**, as `pointSelection.ts` already reads them for zeros: whole numbers
-without errors, or errors of √y. Elsewhere, in a pattern divided by a spectrum or with its
+**Raw counts only**: whole numbers without errors, or errors of √y at every point, to the
+rounding of the file. `pointSelection.ts` reads a pattern as counts for its zeros by the median
+of σ²/y, which one odd σ passes: five points of 100 counts with σ 10, 10, 10, 10 and 100 were
+taken, and the last would have weighed 100 times more than its file says. Elsewhere, in a pattern divided by a spectrum or with its
 background taken off, y_calc is not the variance, and the
-switch does nothing. No bundled example is raw counts.
+switch is refused. No bundled example is raw counts.
 
 One function, `curveSigma`, gives the σ for a curve, and every reader has it. With the switch on:
 
@@ -93,7 +120,8 @@ cycle the same fit takes 24, and the replay 104 s.
 ## Evidence
 
 `core/refinement/calculatedWeights.test.ts` (12 tests) for the weights,
-`app/calculatedWeightsSwitch.test.ts` (9) for the switch on each surface. Known answers that need none of this
+`core/refinement/calculatedWeightsGuards.test.ts` (22) for the choice between two fits and what raw counts are,
+`app/calculatedWeightsSwitch.test.ts` (14) for the switch on each surface. Known answers that need none of this
 code: a constant fitted to counts is their plain mean; with a free scale the calculated counts sum
 to the observed ones; the means the counts were drawn from.
 
@@ -107,13 +135,13 @@ main's, and no pinned value of the suite is changed.
 
 - Nothing, until the switch is on. Then refine again: at a few counts per point the
   background, and the scale and B with it, can move by more than their errors.
-- With it on, the GoF of a right model at low counts is near 1; it reads 0.74 at 1 count
+- With it on, the GoF of a right model at 1 count and more is near 1; it reads 0.74 at 1 count
   with it off. A wR with it on and one with it off cannot be compared.
 - FullProf and GSAS-II weigh by the observed counts, also in the bundles MATERIA writes. The
-  bundle does not say that the switch was on.
+  bundle's README says that MATERIA did not, and its CIF names the weights of its wR and GoF.
 
 ## Not checked
 
 - A real low-count pattern.
-- With the switch on, the staged refinement rejects a stage whose wR rises by more than 0.1 %. With weights that
-  follow the curve a stage could rise by a little while it improves; none did in the tests.
+- Hamilton's test on the deviance in place of χ². The two are distributed alike but for counts of a few or fewer.
+- The MnWO₄ suite again since the floor became 1; its background is far above 1 count.

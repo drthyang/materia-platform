@@ -370,6 +370,8 @@ export interface RankEntry {
   /** The fit's χ² and degrees of freedom, where it is weighted by the data's σ: Hamilton's test reads them. */
   readonly chi2?: number;
   readonly dof?: number;
+  /** Of fits weighed by their own curves (MomentFit.misfit): what the fit minimised, which `chi2` then is too. The order goes by it: their wR have different weights. */
+  readonly misfit?: number;
   /** The fitted model's magnetic lines (`powderLines`): what an exact powder tie compares. */
   readonly lines?: readonly number[];
   /** The chosen ions carrying a fitted moment, of all of them (`momentCoverage`): an exact tie's preference. */
@@ -419,7 +421,7 @@ export async function rankCandidates(run: RankRun): Promise<Record<string, RankE
         results[id] = { status: "forbidden", wR: null, values: {}, magnitudes: [] };
       } else {
         const once = { ...(run.fit.nestedStarts ? {} : { restarts: 0 }), ...(run.freeScale ? { freeScale: true } : {}) };
-        const { values, agreement, chi2, dof } = await fitMomentsWithRestarts(fitRows(build), (start) => fitMoments(run.fit, build, start, once), {
+        const { values, agreement, chi2, dof, misfit } = await fitMomentsWithRestarts(fitRows(build), (start) => fitMoments(run.fit, build, start, once), {
           restarts: run.restarts ?? RANK_RESTARTS,
           ...(run.cancelled ? { cancelled: run.cancelled } : {}),
         });
@@ -435,7 +437,7 @@ export async function rankCandidates(run: RankRun): Promise<Record<string, RankE
         } catch {
           tie = {};
         }
-        results[id] = { status: "ok", wR: agreement, values, magnitudes, ...(chi2 !== undefined && dof !== undefined ? { chi2, dof } : {}), ...tie };
+        results[id] = { status: "ok", wR: agreement, values, magnitudes, ...(chi2 !== undefined && dof !== undefined ? { chi2, dof } : {}), ...(misfit !== undefined ? { misfit } : {}), ...tie };
       }
     } catch {
       results[id] = { status: "failed", wR: null, values: {}, magnitudes: [] };
@@ -465,6 +467,9 @@ export function withinNoise(results: Readonly<Record<string, RankEntry>>, reps: 
   return ok.filter(([, e]) => e.wR! <= bw + RANK_TIE_WR).map(([id]) => id);
 }
 
+/** What a fitted group is ordered by beside another: wR, or what the fits minimised where each is weighed by its own curve. */
+export const orderOf = (e: RankEntry): number => e.misfit ?? e.wR ?? Infinity;
+
 /**
  * The groups within the noise of the best fit (withinNoise), in the order the
  * ★ takes them, top-down: a group no other of them contains first (a group
@@ -483,7 +488,7 @@ export function rankWithinNoise(results: Readonly<Record<string, RankEntry>>, re
     below(a) - below(b) ||
     (meta.get(a)?.rep.index ?? 99) - (meta.get(b)?.rep.index ?? 99) ||
     (meta.get(a)?.dof ?? 99) - (meta.get(b)?.dof ?? 99) ||
-    results[a]!.wR! - results[b]!.wR!,
+    orderOf(results[a]!) - orderOf(results[b]!),
   );
   // An exact powder tie (the same calculated pattern and wR to 1e-9, powderTies.ts) that the top-down rule
   // cannot split is not ordered by the last digits of wR: the group with a moment on more of the chosen

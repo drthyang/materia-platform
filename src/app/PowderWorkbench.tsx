@@ -28,7 +28,7 @@ import type { PowderPattern, PowderXUnit } from "@/core/diffraction/types";
 import type { DetectedFormat, DetectionSource } from "@/parsers/detectFormat";
 import type { LinearRestraint, RefinementOptions, RefinementParameter, RefinementResult, ParameterBinding } from "@/core/refinement/types";
 import { cellVolume } from "@/core/crystal/unitCell";
-import { hasRawCounts, type PowderProfile } from "@/core/workflow/powder";
+import { notRawCounts, type PowderProfile } from "@/core/workflow/powder";
 import { magneticComponentCurve } from "@/core/workflow/magneticPowder";
 import { pageInstrument } from "@/core/workflow/backgroundDefaults";
 import { type EqualTieUpdate, editedSinceFit, fittedEsds, esdsForDerived, shownEsds } from "@/core/refinement/constraints";
@@ -456,7 +456,7 @@ export function PowderWorkbench({
 
   const curves = pageCurves.curves;
   // Full pattern extent; the plot handles default to this until the user drags.
-  const rawCounts = useMemo(() => hasRawCounts(pattern), [pattern]);
+  const weightsRefused = useMemo(() => notRawCounts(pattern), [pattern]);
   const patternExtent = useMemo<FitRangeSelection>(() => extentOf(curves.x), [curves.x]);
   const effectiveFitRange = fitRange ?? patternExtent;
   const fitRangeActive =
@@ -1160,6 +1160,8 @@ export function PowderWorkbench({
   // and cell straight off the model and takes the parameters only for their
   // esds, so passing the starting model writes pre-refinement values annotated
   // with post-refinement uncertainties.
+  // The page's wR and GoF have the weights of the calculated curve: every file that states them, or the data's σ, says so.
+  const byCurve = !!session.powderProfile.calculatedWeights && weightsRefused === undefined;
   function exportPhaseCif(target: StructureModel, withMoments: boolean): void {
     // A tied row (a shared site's last occupancy) carries its tie's esd, as the report does; a row edited since the fit
     // NaN, so that the CIF gives it, and what it computes from it, none.
@@ -1170,7 +1172,7 @@ export function PowderWorkbench({
     });
     const s = powderResult?.agreement.goodnessOfFit;
     const refinement: CifRefinementMeta | undefined = powderResult && wRpct !== ""
-      ? { rwp: Number(wRpct), ...(s !== undefined ? { gof: s } : {}), nParam: withEsd.filter((p) => !p.fixed && !p.expression).length }
+      ? { rwp: Number(wRpct), ...(s !== undefined ? { gof: s } : {}), nParam: withEsd.filter((p) => !p.fixed && !p.expression).length, ...(byCurve ? { calculatedWeights: true as const } : {}) }
       : undefined;
     // Route the bindings by phase exactly as `refinedPhases` does: in a
     // multi-phase session two phases can carry the same site label, so the
@@ -1249,7 +1251,7 @@ export function PowderWorkbench({
     const withEsd = powderParams.map((p) => (edited.has(p.id) ? { ...p, esd: Number.NaN } : esds[p.id] !== undefined ? { ...p, esd: esds[p.id]! } : { ...p }));
     const s = powderResult?.agreement.goodnessOfFit;
     const refinement: CifRefinementMeta | undefined = powderResult && wRpct !== ""
-      ? { rwp: Number(wRpct), ...(s !== undefined ? { gof: s } : {}), nParam: withEsd.filter((p) => !p.fixed && !p.expression).length }
+      ? { rwp: Number(wRpct), ...(s !== undefined ? { gof: s } : {}), nParam: withEsd.filter((p) => !p.fixed && !p.expression).length, ...(byCurve ? { calculatedWeights: true as const } : {}) }
       : undefined;
     const opts: RefinementBundleOptions = {
       name: structure.name || structure.id,
@@ -1260,6 +1262,7 @@ export function PowderWorkbench({
       // other program starts from the whole refined model, not just phase 0.
       phases: session.extraPhases,
       ...(session.powderProfile.backgroundType !== undefined ? { backgroundType: session.powderProfile.backgroundType } : {}),
+      ...(byCurve ? { calculatedWeights: true } : {}),
       ...(fitRangeActive ? { fitRange: { min: fitRange!.min, max: fitRange!.max } } : {}),
       ...(instrumentLoaded ? { instrument } : {}),
       ...(refinement ? { refinement } : {}),
@@ -2161,7 +2164,7 @@ export function PowderWorkbench({
                 shown={active && step === 0}
                 warnings={occupancyWarnings}
                 notice={<ZeroAdpNotice proposals={zeroAdp.proposals} applied={zeroAdp.applied} busy={busy} onApply={applyZeroAdp} onRelease={releaseZeroAdp} result={powderResult} parameters={powderParams} />}
-                frameworkControls={tofViewOnly ? undefined : <WeightsSwitch on={!!session.powderProfile.calculatedWeights} rawCounts={rawCounts} onChange={setCalculatedWeights} />}
+                frameworkControls={tofViewOnly ? undefined : <WeightsSwitch on={!!session.powderProfile.calculatedWeights} notRawCounts={weightsRefused} onChange={setCalculatedWeights} />}
                 groupControls={tofViewOnly ? undefined : {
                   "Instrument / profile": (
                     <CorrectionControls corrections={session.corrections} twoTheta={session.pattern.xUnit === "twoTheta"} onChange={setCorrections} />

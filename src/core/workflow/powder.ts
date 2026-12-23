@@ -17,7 +17,7 @@ import type { PowderPattern, PowderPoint } from "@/core/diffraction/types";
 import { ModelDomainError, type CalculateOptions, type LinearRestraint, type ParameterBinding, type ParameterKind, type RefinementParameter } from "@/core/refinement/types";
 import type { RefinementProblem } from "@/core/refinement/engine";
 import { weightsFromSigma, applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
-import { curveSigma, selectPoints } from "@/core/refinement/pointSelection";
+import { curveMisfit, curveSigma, selectPoints } from "@/core/refinement/pointSelection";
 import { resolveTies, tieDependence } from "@/core/refinement/constraints";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { withAtomMove } from "@/core/workflow/atomMove";
@@ -1255,34 +1255,45 @@ export function powderPointWeights(pattern: PowderPattern, fitRange?: FitRange):
   );
 }
 
-/** The pattern reads as raw counts (pointSelection.ts): the only data `calculatedWeights` changes a fit of. */
-export function hasRawCounts(pattern: PowderPattern): boolean {
-  return selectPoints(pattern.points.map((p) => p.yObs), pattern.points).rawCounts;
+/** Why the pattern is not raw counts at every point (pointSelection.ts `notRawCounts`), or undefined when it is: the only data `calculatedWeights` can weigh by the curve. */
+export function notRawCounts(pattern: PowderPattern): string | undefined {
+  return selectPoints(pattern.points.map((p) => p.yObs), pattern.points).notRawCounts;
+}
+
+/** The reason `calculatedWeights` is refused on these data, after `who`; every surface that is asked for it throws this. */
+export function requireRawCounts(who: string, pattern: PowderPattern): void {
+  const why = notRawCounts(pattern);
+  if (why !== undefined) throw new Error(`${who} for raw counts (whole numbers with no σ, or with σ = √y at every point); this pattern is not: ${why}`);
 }
 
 /**
  * The weights of a powder problem of `length` observations, the pattern's points
- * first and the restraint rows' own weights (`tail`) after them: by the observed
+ * first and the restraint rows (`tail`, each with its own weight) after them: by the observed
  * values and, for raw counts with the profile's `calculatedWeights` on, by a
  * calculated curve too (`weightsAt`: pointSelection.ts `curveSigma`), on the
- * same points. One recipe for every powder problem.
+ * same points, with what such a fit minimises (`misfitAt`). One recipe for every powder problem.
  */
-export function powderWeighting(pattern: PowderPattern, fitRange: FitRange | undefined, profile: Pick<PowderProfile, "calculatedWeights">, tail: readonly number[] = []): Pick<RefinementProblem, "weights" | "weightsAt"> {
+export function powderWeighting(pattern: PowderPattern, fitRange: FitRange | undefined, profile: Pick<PowderProfile, "calculatedWeights">, tail: readonly { readonly target: number; readonly weight: number }[] = []): Pick<RefinementProblem, "weights" | "weightsAt" | "misfitAt"> {
   const n = pattern.points.length;
   const observed = powderPointWeights(pattern, fitRange);
   const whole = (points: Float64Array): Float64Array => {
     if (tail.length === 0) return points;
     const out = new Float64Array(n + tail.length);
     out.set(points, 0);
-    out.set(tail, n);
+    out.set(tail.map((r) => r.weight), n);
     return out;
   };
   const weights = whole(observed);
   if (!profile.calculatedWeights) return { weights };
   const yObs = pattern.points.map((p) => p.yObs);
   const selection = selectPoints(yObs, pattern.points);
-  if (!selection.rawCounts) return { weights };
-  return { weights, weightsAt: (yCalc) => whole(weightsFromSigma(curveSigma(selection, yObs, yCalc, true)).map((w, i) => (observed[i]! > 0 ? w : 0))) };
+  if (selection.notRawCounts !== undefined) return { weights };
+  const included = Array.from(observed, (w) => w > 0);
+  return {
+    weights,
+    weightsAt: (yCalc) => whole(weightsFromSigma(curveSigma(selection, yObs, yCalc, true)).map((w, i) => (included[i] ? w : 0))),
+    misfitAt: (yCalc) => tail.reduce((sum, r, i) => sum + r.weight * (r.target - yCalc[n + i]!) ** 2, curveMisfit(selection, yObs, yCalc, included)),
+  };
 }
 
 /** Every parameter at its current value (id → value). */
@@ -1584,7 +1595,7 @@ export function powderMeasurement(spec: PowderMeasurementSpec): PowderMeasuremen
     // The points are chosen once, at the starting values; the width guard keeps the list from shrinking under them.
     const weighting = powderWeighting(pattern, scored(startValues(parameters)).window, profile, restraints.map((r) => {
       const sigma = Math.max(r.sigma, 1e-12);
-      return 1 / (sigma * sigma);
+      return { target: r.target, weight: 1 / (sigma * sigma) };
     }));
     const widthGuard = first
       ? createTofWidthGuard(pattern, parameters, first.bindings, (v) => applyParameters(first.structure, first.bindings, resolveTies(parameters, v)))

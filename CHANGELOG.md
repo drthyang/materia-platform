@@ -551,14 +551,18 @@ release fixes bugs.
   point's weight comes from its observed count, so one that was low by chance pulls harder
   than one that was high: a background of 2 counts reads about 32 % low, one of 100 counts
   1 % low. With the switch on, the weights follow the curve as it is refined, and the bias
-  is gone.
+  is gone at 1 count per point and more.
   - On the powder page it is the box over the parameters; the Copilot sets it with
     `set_weights`, on your card; MCP's `build_refinement` takes `calculatedWeights: true`.
     A project keeps it.
-  - It is for raw counts only: whole numbers without errors, or errors of √y. On other
-    data the box is greyed.
-  - A point more than 5σ from the curve keeps its old weight, so that a peak the
-    model lacks does not pull the background up with it. This rule is MATERIA's own.
+  - It is for raw counts only: whole numbers without errors, or errors of √y at every
+    point. On other data the box is greyed and the tools refuse it, with the reason.
+  - A point more than 5 × √max(y_calc, 1) from the curve keeps the σ of its observed
+    count, so that a peak the model lacks does not pull the background up with it. This rule is MATERIA's own.
+  - Below about 1 count per point the weights are floored at 1, so the fit is close to, not
+    exactly at, the Poisson best fit.
+  - The README and the CIF of a bundle for FullProf or GSAS-II say that the fit had these
+    weights; the files carry the observed errors.
   - wR and GoF are made with the same weights as the fit, so they cannot be compared with
     those of a fit with the switch off.
   - With the switch off every fit is as before, to the last bit: nothing to refine again.

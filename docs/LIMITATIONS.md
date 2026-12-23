@@ -257,20 +257,29 @@ approximate, however plausible its output looks.
   trusting intensities (scale, B, occupancy, moments) there.
 - **The switch "weights from the calculated curve"** (over the parameters;
   `set_weights` for the Copilot, `calculatedWeights` of MCP's
-  `build_refinement`; off by default, raw counts only) takes σ² = y_calc. A
+  `build_refinement`; off by default) takes σ² = max(y_calc, 1). A
   background of 1 to 100 counts then comes out within 1 to 2 % where the model
-  is right. With it on:
-  - **The 5σ rule, MATERIA's own**: a point more than 5σ from the curve keeps
-    the σ of its observed count. Without it two unmodelled peaks pulled a
+  is right. It is for raw counts only: whole numbers with no σ, or with σ = √y
+  at every point (as the file rounds it); other data are refused with the
+  reason. With it on:
+  - **The 5σ rule, MATERIA's own**: a point more than 5 × √max(y_calc, 1) from
+    the curve keeps the σ of its observed count. Without it two unmodelled peaks pulled a
     background 35 % up; with it 3 to 5 %, where the observed counts gave 2 % at
     100 counts and hid it under their own bias at a few.
+  - **The floor of 1**: below about 1 count per point the weights are floored at
+    1, so the fit is close to, not exactly at, the Poisson best fit. Values stay
+    right; on a background of 0.3 counts the esd of a peak's height is about a
+    third too small, and the GoF of a right model 0.6.
   - **wR and GoF are of the curve they belong to**: two models of one low-count
     pattern are scored with slightly different weights, and neither can be
-    compared with a wR by the observed counts.
+    compared with a wR by the observed counts. A better fit can have a higher wR:
+    staged fits, restarts and the magnetic ranking compare the misfit the fit
+    minimises (the Poisson deviance, but for the two rules above) instead.
   - The Le Bail step of the Prefit and MCP's cell check, which refine the cell
     from peak positions, still weigh by the observed counts.
   - The files for FullProf and GSAS-II carry √y_obs, and those programs weigh by
-    it: at low counts they read lower than a fit with the switch on.
+    it: at low counts they read lower than a fit with the switch on. The
+    bundle's README and its CIF say which weights MATERIA used.
   - Data that are not raw counts keep the bias: the calculated curve alone does
     not give the variance of a point divided by a spectrum.
 - Zeros of raw counts are fitted. Before 2026-12-22 zeros were left out of the

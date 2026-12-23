@@ -42,18 +42,24 @@ Weights:
   the page, the diagnostics and MCP; the page says how many points are left out
   and why.
 - **An option, off by default** (`calculatedWeights` of the powder profile): raw
-  counts weighed by the calculated curve, σ² = y_calc. A count that came out
+  counts weighed by the calculated curve, σ² = max(y_calc, 1). A count that came out
   low by chance has too small a σ from its own count, and the fit reads low
   ([LIMITATIONS.md](./LIMITATIONS.md), Low counts). Each cycle takes the
   weights from the curve it starts from and holds them through its trial
-  steps, so the fit settles where Σ (y_obs − y_calc)/y_calc · ∂y_calc/∂p = 0,
-  the maximum of the Poisson likelihood. wR, GoF, χ² and the esds are at the
+  steps, so where the curve is above 1 count and no point is beyond the 5σ rule
+  the fit settles at Σ (y_obs − y_calc)/y_calc · ∂y_calc/∂p = 0, the Poisson best
+  fit. wR, GoF, χ² and the esds are at the
   weights of the final curve, on the page, in the diagnostics and in MCP alike
   (`curveSigma` in `core/refinement/pointSelection.ts`; `weightsAt` of the
-  problem). Two rules are MATERIA's own: a point more than 5σ from the curve
-  keeps the σ of its observed value (an impurity's peak would otherwise pull
-  the background up), and σ² is 0.1 at least. Without effect on data that are
-  not raw counts.
+  problem). Two rules are MATERIA's own: a point more than 5 × √max(y_calc, 1)
+  from the curve keeps the σ of its observed count (an impurity's peak would
+  otherwise pull the background up), and below about 1 count per point the
+  weights are floored at 1, so the fit is close to, not exactly at, the Poisson
+  best fit. Refused on data that are not raw counts at every point.
+- Two such fits have two sets of weights, so their χ² and wR cannot be compared.
+  A stage's guard, the best of restarts and the magnetic tests compare what the
+  fit minimises (`misfitAt` of the problem, `minimised` of the result:
+  `curveMisfit`), the function of the curve whose slope is −2 (y_obs − y_calc)/σ².
 - Restraints enter as extra pseudo-observation rows with `w = 1/σ²`.
 
 ## The problem interface
@@ -67,6 +73,7 @@ interface RefinementProblem {
   observations: Float64Array;             // y_obs
   weights: Float64Array;                  // w_i
   weightsAt?(yCalc: Float64Array): Float64Array;  // calculatedWeights: w_i from the calculated curve
+  misfitAt?(yCalc: Float64Array): number;  // … and what such a fit minimises
   calculate(values: Record<string, number>): Float64Array;  // y_calc, aligned with observations
   analyticColumns?(freeParams, freeValues): (Float64Array | null)[];  // optional ∂y_calc/∂p
 }

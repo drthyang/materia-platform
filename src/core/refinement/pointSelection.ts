@@ -66,16 +66,27 @@
  * expected value, which is the calculated curve's: σ² = y_calc. Each cycle
  * of the fit takes the weights from the curve it starts from (engine.ts
  * `weightsAt`), so that where it settles it solves Σ (y_obs − y_calc)/y_calc · ∂y_calc = 0,
- * the maximum of the Poisson likelihood. Two rules of MATERIA's own beside it:
+ * the condition of the greatest Poisson likelihood. Two rules of MATERIA's own
+ * beside it (the owner's decision D-41 of 2026-12-22 keeps both), for which the
+ * fit is close to that best fit and not always exactly at it:
  *
- *  - A point more than `NOISE_SIGMA` = 5 σ from the curve is not noise about it but
- *    something the model lacks (an impurity's peak, a magnetic one), or has too
- *    much of. It keeps the σ of its observed value. With σ² = y_calc an unmodelled
- *    peak of 2000 counts on a background of 100 would weigh 20 times more, and
- *    pull the background 35 % up (3.5 % with this rule, 2.3 % with σ² = y_obs).
- *  - σ² is not below `LEAST_VARIANCE` = 0.1 counts, for a curve near or below 0. A weight
- *    that does not depend on the point's own noise gives no bias, so this costs
- *    precision only, below 0.1 counts.
+ *  - A point more than 5 × √max(y_calc, 1) from the curve keeps the σ of its observed
+ *    count: it is not noise about the curve but something the model lacks (an
+ *    impurity's peak, a magnetic one), or has too much of. With σ² = y_calc an
+ *    unmodelled peak of 2000 counts on a background of 100 would weigh 20 times
+ *    more, and pull the background 35 % up (3.5 % with this rule, 2.3 % with σ² = y_obs).
+ *  - The floor: σ² = max(y_calc, 1), so below 1 count the curve's points weigh alike.
+ *    A weight that does not depend on the point's own noise gives no bias, but
+ *    the fit is not the likelihood's there, and the esds are those of a variance of 1.
+ *
+ * What the fit minimises with both rules is `curveMisfit`; every choice between
+ * two fits (a stage kept or not, the best of restarts) compares that, since χ²
+ * and wR of two curves have two sets of weights.
+ *
+ * Raw counts, for this, means every point: a whole number with no σ, or with
+ * σ = √y as the file rounds it (`notRawCounts`). Rule 2's reading, by the median,
+ * is enough to know what a 0 is, but would weigh a point by the curve against
+ * the σ its file gives it.
  */
 
 /** A point's error as its file gives it, if it does. */
@@ -95,8 +106,8 @@ export interface PointSelection {
   readonly reason: readonly (LeftOutReason | undefined)[];
   /** The repeated negative value left out, if any. */
   readonly maskValue?: number;
-  /** The pattern reads as raw counts (rule 2): with `calculatedWeights` on its σ is taken from the calculated curve (`curveSigma`). */
-  readonly rawCounts: boolean;
+  /** Why the pattern's σ cannot be taken from the calculated curve (`curveSigma`), for the user; absent for raw counts, point by point. */
+  readonly notRawCounts?: string;
 }
 
 /** The most common negative value is a mask where it comes at least this often. */
@@ -114,10 +125,10 @@ const STEP_ZEROS = 3;
 /** …and at most this fraction of it is stray counts. */
 const STRAY = 0.1;
 
-/** A point further from the calculated curve than this many √(its counts) is no noise about it. */
+/** A point further from the calculated curve than this many √max(y_calc, `LEAST_VARIANCE`) is no noise about it (D-41). */
 const NOISE_SIGMA = 5;
-/** The least variance of a point, in counts², where the calculated curve is near or below 0. */
-const LEAST_VARIANCE = 0.1;
+/** The least variance taken from the calculated curve, in counts² (D-41). */
+const LEAST_VARIANCE = 1;
 
 function median(values: readonly number[]): number {
   const v = [...values].sort((a, b) => a - b);
@@ -177,6 +188,40 @@ function isRawCounts(yObs: readonly number[], given: readonly GivenSigma[]): boo
   const written = s.reduce((d, v) => Math.max(d, decimals(v)), 0);
   const half = 0.5 * 10 ** -written * (1 + 1e-9);
   return written >= 1 && y.every((v, i) => Math.abs(s[i]! - Math.sqrt(v)) <= half);
+}
+
+/** The significant figures a number is written with. */
+const figures = (v: number): number => String(Math.abs(v)).replace(/e.*$/i, "").replace(".", "").replace(/^0+/, "").length;
+
+/**
+ * Why a pattern rule 2 reads as counts, or not (`counts`), is not raw counts at
+ * every point; undefined when it is. σ = √y to the file's rounding: to the most
+ * decimals, or the most figures, any of its σ has. A 0 has σ 0, 1 or none.
+ */
+function whyNotRawCounts(yObs: readonly number[], given: readonly GivenSigma[], counts: boolean, masked: readonly (LeftOutReason | undefined)[]): string | undefined {
+  const at = yObs.flatMap((y, i) => (masked[i] === "mask" || !Number.isFinite(y) ? [] : [i]));
+  const negative = at.find((i) => yObs[i]! < 0);
+  if (negative !== undefined) return `a value is negative (${yObs[negative]!})`;
+  const part = at.find((i) => !Number.isInteger(yObs[i]!));
+  if (part !== undefined) return `a value is not a whole number (${yObs[part]!})`;
+  const withSigma = at.filter((i) => given[i]?.sigma !== undefined);
+  const s = (i: number): number => given[i]!.sigma!;
+  const decimal = 0.5 * 10 ** -withSigma.reduce((d, i) => Math.max(d, decimals(s(i))), 0);
+  const most = withSigma.reduce((d, i) => Math.max(d, figures(s(i))), 0);
+  // 2·10⁻⁷: a σ kept in 32 bits.
+  const off = (i: number, half: (root: number) => number): boolean => {
+    if (yObs[i] === 0) return s(i) !== 0 && s(i) !== 1;
+    const root = Math.sqrt(yObs[i]!);
+    return !(Math.abs(s(i) - root) <= half(root) * (1 + 1e-9) + 2e-7 * root);
+  };
+  const byDecimals = withSigma.filter((i) => off(i, () => decimal));
+  const byFigures = withSigma.filter((i) => off(i, (root) => 0.5 * 10 ** (Math.floor(Math.log10(root)) + 1 - most)));
+  const wrong = byDecimals.length <= byFigures.length ? byDecimals : byFigures;
+  if (wrong.length > 0) {
+    const i = wrong[0]!;
+    return `σ is not √y at ${wrong.length === 1 ? "one point" : `${wrong.length} points`} (y = ${yObs[i]!} with σ = ${Number(s(i).toPrecision(6))})`;
+  }
+  return counts ? undefined : "its σ do not tell counts from other data";
 }
 
 /** Rule 4: the runs of zeros too long for the points beside them. `zero` and `y` are the pattern's without its masks. */
@@ -242,23 +287,63 @@ export function selectPoints(yObs: readonly number[], points: readonly GivenSigm
       for (const k of [...paddingRuns(y, z), ...paddingBetweenSteps(y, z)]) reason[at[k]!] = "padding";
     }
   }
-  return { excluded: reason.map((r) => r !== undefined), sigma, reason, rawCounts, ...(mask !== undefined ? { maskValue: mask } : {}) };
+  const notRawCounts = whyNotRawCounts(yObs, given, rawCounts, reason);
+  return { excluded: reason.map((r) => r !== undefined), sigma, reason, ...(notRawCounts !== undefined ? { notRawCounts } : {}), ...(mask !== undefined ? { maskValue: mask } : {}) };
 }
+
+/** The curve accounts for the count: it is not more than 5 × √max(y_calc, 1) from it. Not for a curve with no finite value here. */
+const accounted = (y: number, calc: number): boolean => Number.isFinite(calc) && Math.abs(y - calc) <= NOISE_SIGMA * Math.sqrt(Math.max(calc, LEAST_VARIANCE));
 
 /**
  * Each point's σ beside a calculated curve: what the fit weighs it with and
  * every agreement factor of that curve is made with. The selection's own σ;
  * with `calculated` (the profile's `calculatedWeights`) on, in raw counts,
- * √y_calc for a point the curve accounts for.
+ * √max(y_calc, 1) for a point the curve accounts for.
  */
 export function curveSigma(selection: PointSelection, yObs: ArrayLike<number>, yCalc: ArrayLike<number>, calculated: boolean | undefined): readonly number[] {
-  if (!calculated || !selection.rawCounts) return selection.sigma;
-  return selection.sigma.map((observed, i) => {
-    const calc = yCalc[i]!;
-    // Also a curve with no value here (NaN).
-    if (!(Math.abs(yObs[i]! - calc) <= NOISE_SIGMA * Math.sqrt(Math.max(calc, 1)))) return observed;
-    return Math.sqrt(Math.max(calc, LEAST_VARIANCE));
-  });
+  if (!calculated || selection.notRawCounts !== undefined) return selection.sigma;
+  return selection.sigma.map((observed, i) => (accounted(yObs[i]!, yCalc[i]!) ? Math.sqrt(Math.max(yCalc[i]!, LEAST_VARIANCE)) : observed));
+}
+
+/** y·(t − ln(1 + t)) for t = (c − y)/y, exact near c = y: half the Poisson deviance of a count y about c > 0. */
+function halfDeviance(y: number, c: number): number {
+  if (y === 0) return c;
+  const t = (c - y) / y;
+  return y * (t - Math.log1p(t));
+}
+
+/** −2 Σ over the way from the count to the curve of (y − c)/σ²: the misfit of one point whose curve accounts for it. */
+function accountedMisfit(y: number, c: number): number {
+  if (c >= LEAST_VARIANCE) return 2 * halfDeviance(y, c);
+  return 2 * halfDeviance(y, LEAST_VARIANCE) + ((y - c) ** 2 - (y - LEAST_VARIANCE) ** 2) / LEAST_VARIANCE;
+}
+
+/**
+ * What a fit weighed by `curveSigma` minimises over the `included` points: the
+ * function of the curve whose slope at each point is −2 (y_obs − y_calc)/σ², σ
+ * that of the curve itself. It is the Poisson deviance, 2 Σ [y ln(y/c) − (y − c)],
+ * where the curve is at 1 count or more and within the 5σ rule; below 1 count
+ * and beyond the rule it goes on with the weight in force there, without a jump.
+ * Each cycle's χ² has the weights of its own curve, and so two curves' cannot be
+ * compared; this can.
+ */
+export function curveMisfit(selection: PointSelection, yObs: ArrayLike<number>, yCalc: ArrayLike<number>, included: ArrayLike<boolean>): number {
+  let sum = 0;
+  for (let i = 0; i < yObs.length; i++) {
+    if (!included[i]) continue;
+    const y = yObs[i]!;
+    const c = yCalc[i]!;
+    if (accounted(y, c)) {
+      sum += accountedMisfit(y, c);
+      continue;
+    }
+    // The curve where the rule ends: c ∓ 5 √c = y, or y − 5 below 1 count.
+    const root = Math.sqrt(NOISE_SIGMA ** 2 + 4 * y);
+    const low = (root - NOISE_SIGMA) / 2;
+    const edge = c > y ? ((root + NOISE_SIGMA) / 2) ** 2 : low ** 2 >= LEAST_VARIANCE ? low ** 2 : y - NOISE_SIGMA * Math.sqrt(LEAST_VARIANCE);
+    sum += accountedMisfit(y, edge) + ((y - c) ** 2 - (y - edge) ** 2) / selection.sigma[i]! ** 2;
+  }
+  return sum;
 }
 
 /** The mask of `selectPoints` alone: true where the point is left out. */

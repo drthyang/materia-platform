@@ -89,9 +89,10 @@ export function mulberry32(seed: number): () => number {
   };
 }
 
-/** χ² of a converged result (the LM objective), for comparing starts. Falls back
- *  to the weighted/plain R factor when no χ² history is present. */
+/** χ² of a converged result (the LM objective), for comparing starts; of a fit whose weights follow its curve, what
+ *  that fit minimised (two curves' χ² have two sets of weights). Falls back to the weighted/plain R factor when no χ² history is present. */
 export function refinementCost(result: RefinementResult): number {
+  if (result.minimised) return Number.isFinite(result.minimised.misfit) ? result.minimised.misfit : Number.POSITIVE_INFINITY;
   const last = result.history[result.history.length - 1];
   if (last && Number.isFinite(last.chiSquared)) return last.chiSquared;
   const { rWeighted, rFactor } = result.agreement;
