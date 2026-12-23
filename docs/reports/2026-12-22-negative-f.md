@@ -63,9 +63,21 @@ positive intensities; its report says so and asks for the file again. New ones c
 - **F = −10.000001σ(F)** was refused as "5σ(F²) below zero", which is the limit itself. It says
   "more than 5σ(F²)".
 
+## Found in review (round 2)
+
+- **A reflection loop was still read by lines in one case**: where every line had the same number
+  of values, more than the loop has tags, each line was a row and its extra values were dropped.
+  Six reflections of five values, wrapped six to a line, came in as five wrong ones, without a
+  word. That reading is for MAGNDATA's operation loops, and stays there. A reflection loop is one
+  stream of values, cut by the number of its tags; it is refused only when the count does not divide.
+  The price: a file that lacks one column everywhere, and whose count happens to divide, cannot be
+  told from a wrapped one.
+- **A σ of an HKLF 4 file that two decimals make 0.00** stops the file: 10⁹ with σ = 1 is
+  written after a factor of 10⁻⁵, and the σ was then 0.00.
+
 ## Evidence
 
-`app/negativeF.test.ts`, 26 tests. Each item of the review has one that failed before its fix.
+`app/negativeF.test.ts`, 31 tests. Each item of the review has one that failed before its fix.
 
 - **Known answer.** An invented P−1 crystal (Fe, 2 O, C), 1657 reflections with Gaussian
   noise, written once as F² and once as F with the σ(F) that the rule turns back into the

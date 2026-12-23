@@ -620,7 +620,8 @@ release fixes bugs.
     line; that held for F² too. A loop whose values fill no whole rows is refused. σ may
     be named `_refln_F_meas_su` or `_refln_F_squared_meas_su`: it was read as none.
   - The SHELX `.hkl` of a GSAS-II bundle holds large negative intensities: one below
-    −9999.99 ran into the next column, and GSAS-II read a wrong σ.
+    −9999.99 ran into the next column, and GSAS-II read a wrong σ. A σ so small that it would be
+    written 0.00 stops the file.
   - The page, the report and MCP say that the σ(F²) of a weak F is rebuilt from σ(F)
     and may be off.
   - **Load the file again** if it lists F and has negative ones, then refine; a saved

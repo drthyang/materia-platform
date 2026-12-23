@@ -187,6 +187,18 @@ interface Loop {
 function loopRows(headers: string[], values: CifToken[]): Pick<Loop, "rows" | "malformed"> {
   const n = headers.length;
   if (values.length === 0) return { rows: [] };
+  const perLine = byLine(values);
+  const width = perLine[0]!.length;
+  const uniform = perLine.every((r) => r.length === width);
+  if (n > 0 && uniform && width > n && width % n !== 0) return { rows: perLine };
+  // Every line short by the same count, and not a clean wrap of a row over
+  // several lines: a column is missing, so cutting rows would misalign them.
+  const missingColumn = uniform && width < n && n % width !== 0;
+  return missingColumn ? { rows: [], malformed: unfilled(headers, values) } : streamRows(headers, values);
+}
+
+/** The values of each line that has any. */
+function byLine(values: readonly CifToken[]): string[][] {
   const perLine: string[][] = [];
   let last = -1;
   for (const v of values) {
@@ -194,23 +206,21 @@ function loopRows(headers: string[], values: CifToken[]): Pick<Loop, "rows" | "m
     perLine[perLine.length - 1]!.push(v.text);
     last = v.line;
   }
-  const width = perLine[0]!.length;
-  const uniform = perLine.every((r) => r.length === width);
-  if (n > 0 && uniform && width > n && width % n !== 0) return { rows: perLine };
-  // Every line short by the same count, and not a clean wrap of a row over
-  // several lines: a column is missing, so cutting rows would misalign them.
-  const missingColumn = uniform && width < n && n % width !== 0;
-  if (n > 0 && !missingColumn && values.length % n === 0) {
-    const rows: string[][] = [];
-    for (let i = 0; i < values.length; i += n) rows.push(values.slice(i, i + n).map((v) => v.text));
-    return { rows };
-  }
-  return {
-    rows: [],
-    malformed:
-      `CIF loop ${headers[0] ?? "(no tags)"} (line ${values[0]!.line}): ${values.length} values ` +
-      `in lines of ${[...new Set(perLine.map((r) => r.length))].join("/")} do not fill rows of ${n} columns`,
-  };
+  return perLine;
+}
+
+const unfilled = (headers: readonly string[], values: readonly CifToken[]): string =>
+  `CIF loop ${headers[0] ?? "(no tags)"} (line ${values[0]!.line}): ${values.length} values ` +
+  `in lines of ${[...new Set(byLine(values).map((r) => r.length))].join("/")} do not fill rows of ${headers.length} columns`;
+
+/** Rows of a loop as CIF has them: one stream of values, cut by the number of tags. A line break says nothing. Malformed only when the count does not divide. */
+function streamRows(headers: readonly string[], values: readonly CifToken[]): Pick<Loop, "rows" | "malformed"> {
+  const n = headers.length;
+  if (values.length === 0) return { rows: [] };
+  if (n === 0 || values.length % n !== 0) return { rows: [], malformed: unfilled(headers, values) };
+  const rows: string[][] = [];
+  for (let i = 0; i < values.length; i += n) rows.push(values.slice(i, i + n).map((v) => v.text));
+  return { rows };
 }
 
 interface ParsedCif {
@@ -253,7 +263,7 @@ export interface CifLoop {
   readonly malformed?: string;
 }
 
-/** Every loop of a CIF, in every data block, read by its values wherever its lines end: for a reflection loop (parsers/shelxHkl.ts). */
+/** Every loop of a CIF, in every data block, as one stream of values wherever its lines end (`streamRows`, without the exception `loopRows` makes): for a reflection loop (parsers/shelxHkl.ts). */
 export function cifLoops(text: string): CifLoop[] {
   const tokens = tokenizeCif(text);
   const out: CifLoop[] = [];
@@ -263,9 +273,8 @@ export function cifLoops(text: string): CifLoop[] {
     while (i < tokens.length && isTag(tokens[i]!)) headers.push(tokens[i++]!.text.toLowerCase());
     const values: CifToken[] = [];
     while (i < tokens.length && !isTag(tokens[i]!) && reservedWord(tokens[i]!) === undefined) values.push(tokens[i++]!);
-    const cut = loopRows(headers, values);
-    const lines = cut.rows.length * headers.length === values.length ? cut.rows.map((_, r) => values[r * headers.length]!.line) : [...new Set(values.map((v) => v.line))];
-    out.push({ headers, lines, ...cut });
+    const cut = streamRows(headers, values);
+    out.push({ headers, lines: cut.rows.map((_, r) => values[r * headers.length]!.line), ...cut });
   }
   return out;
 }

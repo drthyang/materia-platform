@@ -206,6 +206,43 @@ describe("a CIF loop of F is read by its values, wherever its lines end", () => 
     expect(read(...rows).skipped).toBe(0);
   });
 
+  /** Five columns, the values of these reflections wrapped `n` to a line (or by these counts in turn). */
+  const wrapped = (rows: readonly (readonly number[])[], ...n: number[]): string => {
+    const values = rows.flat().map(String);
+    const lines: string[] = [];
+    for (let k = 0; values.length > 0; k++) lines.push(values.splice(0, n[k % n.length]!).join(" "));
+    return [tags.join(" "), ...lines, ""].join("\n");
+  };
+  const SIX = [[1, 0, 0, 10, 1], [2, 0, 0, -30, 1], [3, 0, 0, 8, 1], [4, 0, 0, 8, 1], [5, 0, 0, 8, 1], [6, 0, 0, 8, 1]];
+  const FINE = SIX.map((r) => (r[3] === -30 ? [2, 0, 0, -3, 1] : r));
+  const FINE_I = [[1, 0, 0, 100, 20], [2, 0, 0, -9, 6], ...[3, 4, 5, 6].map((h) => [h, 0, 0, 64, 16])];
+
+  it("six values a line under five tags are six reflections, not five of the first five values of each line", () => {
+    const file = wrapped(SIX, 6);
+    // Codex's file, line for line.
+    expect(file.split("\n").slice(1, 6)).toEqual(["1 0 0 10 1 2", "0 0 -30 1 3 0", "0 8 1 4 0 0", "8 1 5 0 0 8", "1 6 0 0 8 1"]);
+    for (const read of [() => load(file, "x.fcf"), () => parse_single_crystal_data({ text: file, name: "x.fcf" })]) expect(read).toThrow(".fcf: line 2: 2 0 0 has F = -30 with σ(F) = 1, which as an intensity, −F², is 15σ(F²) below zero");
+    const fine = wrapped(FINE, 6);
+    expect(got(parseFcf(fine))).toEqual(FINE_I);
+    expect(parseFcf(fine).skipped).toBe(0);
+    for (const d of [load(fine, "x.fcf").dataset, parse_single_crystal_data({ text: fine, name: "x.fcf" }).dataset]) expect(d.reflections.map((r) => [r.h, r.k, r.l, r.iObs, r.sigma])).toEqual(FINE_I);
+  });
+
+  it("however the lines are wrapped: 1 to 31 to a line, and mixes", () => {
+    for (let n = 1; n <= 31; n++) expect(got(parseFcf(wrapped(FINE, n))), `${n} to a line`).toEqual(FINE_I);
+    for (const mix of [[3, 7], [6, 6, 3], [1, 9, 5], [4, 6]]) expect(got(parseFcf(wrapped(FINE, ...mix))), mix.join()).toEqual(FINE_I);
+  });
+
+  it("a quoted value with spaces, a text field and a comment are one value, one value and none", () => {
+    const six = [...tags, "_refln_observed_status"];
+    expect(got(parseFcf([...six, "1 0 0 10 1 'o k' 2 0", "0 -3 1 \"a 'b' c\" # 9 9 9", "3 0 0 8 1", ";two", "lines 4 0 0", ";", ""].join("\n")))).toEqual(GOOD);
+  });
+
+  it("a count that does not divide is refused, also where every line has the same", () => {
+    expect(() => parseFcf([tags.join(" "), "1 0 0 10 1 0", "2 0 0 -3 1 0", "3 0 0 8 1 0", ""].join("\n"))).toThrow("CIF loop _refln_index_h (line 2): 18 values in lines of 6 do not fill rows of 5 columns");
+    expect(() => parseFcf([tags.join(" "), "1 0 0 10", "2 0 0 -3", "3 0 0 8", ""].join("\n"))).toThrow("12 values in lines of 4 do not fill rows of 5 columns");
+  });
+
   it("so a phase sign after a comment, or second on a line, is not missed", () => {
     expect(() => read("1 0 0 10 1", "# comment", "2 0 0 -30 1")).toThrow(".fcf: line 9: 2 0 0 has F = -30 with σ(F) = 1");
     expect(() => read("1 0 0 10 1 2 0 0 -30 1")).toThrow(".fcf: line 7: 2 0 0 has F = -30");
@@ -251,6 +288,13 @@ describe("a large negative intensity in an HKLF 4 file (GSAS-II bundle)", () => 
       expect(hklf4ScaleFactor(data([[i, s]])), String(i)).toBe(f);
       expect(singleCrystalHkl(data([[i, s]])).split("\n")[0]).toHaveLength(28);
     }
+  });
+
+  it("a σ that the two decimals would make 0.00 stops it, with the reflection; a σ of 0 and one of 0.01 do not", () => {
+    // 10⁹ needs the factor 10⁻⁵ to fit, and σ = 1 is then 0.00001.
+    expect(() => singleCrystalHkl(data([[1e9, 1]]))).toThrow("SHELX .hkl: σ = 1 of 1 0 1 would be written 0.00: the intensities are multiplied by 0.00001 to fit the format's columns, which have two decimals; the file is not written.");
+    expect(() => singleCrystalHkl(data([[500, 0.004]]))).toThrow("SHELX .hkl: σ = 0.004 of 1 0 1 would be written 0.00: the format's columns have two decimals; the file is not written.");
+    for (const s of [0, 1000]) expect(() => singleCrystalHkl(data([[1e9, s]]))).not.toThrow();
   });
 
   it("an index of more than four characters stops it, with the reflection", () => {
