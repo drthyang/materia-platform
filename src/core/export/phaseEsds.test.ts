@@ -150,8 +150,45 @@ describe("a GSAS-II bundle of three phases", () => {
       expect(run({ ...main, id: "renamed" }, ["main"], [pattern.id])).not.toThrow();
       expect(run({ ...main, id: "renamed" }, ["main"], ["main"])).not.toThrow();
       expect(run(main, ["main", "second", "third"], ["main", "second", "third"], [second, third])).not.toThrow();
-      // The data read again under another id: the scale is still the one phase's.
-      expect(run(main, ["main"], ["an older pattern id"])).not.toThrow();
+    });
+
+    /** A row of a kind each phase has one of, bound to a phase's id; its value is written as the main phase's when the phase is not given. */
+    const other = (kind: ParameterKind, targetId: string, value: number): { params: RefinementParameter[]; bindings: ParameterBinding[] } => ({
+      params: [{ id: `${targetId}_${kind}`, label: kind, kind, value, initialValue: value, fixed: false, esd: 0.1 }],
+      bindings: [{ parameterId: `${targetId}_${kind}`, kind, targetId, ...(kind === "stephensStrain" ? { targetKey: "0" } : {}), ...(/^(poRatio|.*Par)$/.test(kind) ? { axis: [0, 0, 1] as [number, number, number] } : {}) }],
+    });
+    const write = (structure: StructureModel, parts: readonly { params: RefinementParameter[]; bindings: ParameterBinding[] }[], given: { phases?: StructureModel[]; otherPhaseIds?: string[] } = {}) => () =>
+      refinementBundle(target, structure, pattern, { params: parts.flatMap((q) => q.params), bindings: parts.flatMap((q) => q.bindings), ...given });
+    const cellOf = (targetId: string, value: number): { params: RefinementParameter[]; bindings: ParameterBinding[] } => ({
+      params: [{ id: `${targetId}_a`, label: "a", kind: "cellLength", value, initialValue: 4, fixed: false, esd: 0.01 }],
+      bindings: [{ parameterId: `${targetId}_a`, kind: "cellLength", targetId, targetKey: "a" }],
+    });
+    const OTHER: ParameterKind[] = ["scale", "poRatio", "stephensStrain", "anisoSizePerp", "anisoSizePar", "mustrainPerp", "mustrainPar"];
+
+    it("stops at two ids it does not know, though the structure's own has no row: they are no rename", () => {
+      expect(write({ ...main, id: "renamed" }, [other("scale", "old-main", 2), cellOf("missing", 8.8)])).toThrow(/phases “old-main”, “missing”, which were not given/);
+    });
+
+    it("stops at an id it does not know beside a phase that is given and has no row", () => {
+      expect(write(main, [cellOf("unknown", 8.8)], { phases: [second] })).toThrow(/phase “unknown”, which was not given/);
+      expect(write(main, [cellOf("unknown", 8.8)], { otherPhaseIds: ["second"] })).toThrow(/phase “unknown”, which was not given/);
+      expect(write(main, [other("scale", "unknown", 7.5)], { phases: [second] })).toThrow(/phase “unknown”, which was not given/);
+    });
+
+    it.each(OTHER)("stops at one %s row of a phase not given, beside the main phase's own rows", (kind) => {
+      const row = other(kind, "second", 7.5);
+      expect(write(main, [rowsOf("main"), row])).toThrow(/phase “second”, which was not given/);
+      expect(write(main, [other("scale", "main", 2), row])).toThrow(/phase “second”, which was not given/);
+      // Given, by itself or by its id, it passes; so does the data's id, a fit of one phase.
+      expect(write(main, [rowsOf("main"), row], { phases: [second] })).not.toThrow();
+      expect(write(main, [rowsOf("main"), row], { otherPhaseIds: ["second"] })).not.toThrow();
+      expect(write(main, [rowsOf("main"), other(kind, pattern.id, 7.5)])).not.toThrow();
+      // One phase alone under another id: the structure, renamed since the fit.
+      expect(write(main, [rowsOf("second"), row])).not.toThrow();
+    });
+
+    it("stops at a scale bound to an id the data no longer have, beside the main phase's rows: it cannot be told from a phase's", () => {
+      expect(run(main, ["main"], ["an older pattern id"])).toThrow(/phase “an older pattern id”, which was not given; .* Give every phase of the fit, and the data, each under the id its rows have\./);
     });
   });
 

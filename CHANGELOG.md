@@ -631,7 +631,7 @@ release fixes bugs.
   the PDF page had the same error; the powder page's CIF button, the PDFgui bundle
   and the reports were right. The values were right everywhere.
   - Over MCP, `export_bundle` stops when the fit has rows of a phase that was not
-    passed: they moved the main phase, whose cell was then the other phase's.
+    passed: they moved the main phase, whose cell or scale was then the other phase's.
   - A row tied to another had no error in the GSAS-II bundle's CIFs (a cell of twice the
     main phase's, a site's second occupancy, a shared B). It has the error its tie gives it.
   - The mCIF of a magnetic supercell had no errors on the cell, the atoms and the ADPs.

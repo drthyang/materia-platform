@@ -38,11 +38,14 @@ phases were written without any. The values were right in every file.
 
 `export_bundle` takes the other phases as `extraPhases`. Without them, their rows moved the
 main phase: its CIF and `.pcr` had the cell of the last phase, 5.06 Å in place of 4.45 in
-the example, and nothing said so. It is refused now, and the message names the phase:
-whenever a cell or an atom is bound to an id that is neither the structure's nor a passed
-phase's, also when the main phase has a scale alone, or no row. A fit of one phase whose
-rows carry another id (renamed since) is exported as before: nothing is bound to the
-structure's own id, no other phase is passed, and there is one other id.
+the example, and nothing said so. It is refused now, and the message names the phase.
+
+The rule: a row each phase has its own of (cell, atoms, scale, preferred orientation,
+anisotropic size and strain) may be bound to the structure's id, the data's, or that of a phase
+passed. Any other id is refused. One exception, a single phase renamed since its fit: nothing
+is bound to the structure's own id, no other phase is passed, and there is exactly one other id.
+A main phase with no row at all beside one phase not passed looks the same, and passes; the
+app always names its other phases.
 
 ## Found in review (round 1)
 
@@ -61,9 +64,23 @@ The last row is a wrong **value**, found while giving the supercell its esds: wh
 magnetic group splits a site's orbit, an atom placed by a rotation had the U tensor of the
 listed atom, not turned. The mCIF at k = 0 turned it already.
 
+## Found in review (round 2)
+
+The first guard judged the cell and atoms, and the scale and the like, by two rules, and three cases came through.
+
+| | Before | Now |
+| --- | --- | --- |
+| Structure renamed; a scale of "old-main", a cell of "missing" (8.8) | main a = 8.80000 | refused: two ids |
+| A cell of an unknown id, beside a phase passed that has no row | exported | refused |
+| Main with its cell rows and no scale; one scale row of "second" (7.5), not passed | main's scale 7.5 in the `.pcr`; so with preferred orientation, and the other five kinds were let through | refused |
+
+Stricter: a scale bound to an id the data had before they were read again is refused beside the
+main phase's own rows. It cannot be told from another phase's. The app binds its rows anew whenever
+data are loaded.
+
 ## Evidence
 
-`core/export/phaseEsds.test.ts`, 22 tests. Every value and esd is typed in the test, and so
+`core/export/phaseEsds.test.ts`, 42 tests. Every value and esd is typed in the test, and so
 is what a CIF writes of them. The supercell's are worked out by hand: a length n times the
 parent's has n times its esd, a coordinate along it an nth, and the 4-fold (−y, x, z)
 exchanges x with y and U₁₁ with U₂₂. The report's tables and the PDFgui bundle were right
