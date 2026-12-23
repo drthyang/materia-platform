@@ -12,7 +12,12 @@
  *  - a row whose saved tie names a row that goes (or is merged) is held at the
  *    value its tie gave it, its tie removed, said with its old tie (the owner's
  *    decision D-42, 2026-12-22: "Hold, never rewrite"). No tie is written. A
- *    row tied to a held row keeps its tie: the row it follows keeps its value.
+ *    row tied to a held row keeps its tie: the row it follows keeps its value;
+ *  - and then the end result (the owner's decision D-56, 2026-12-23): every
+ *    kept row's value is worked out again from the rows that are left, as the
+ *    pages work out ties, and a row whose tie no longer gives its saved value
+ *    (beyond 1e-12 relative) is held at that value the same way. No kept row
+ *    changes value without a word.
  * A saved tie that cannot be worked out (stale, a loop, unparsable) is left as
  * it is, as the page leaves it, and the project opens.
  * A hydrogen whose position refines ("free") keeps its position rows.
@@ -39,6 +44,9 @@ export function riderOwnBinding(structures: readonly StructureModel[]): (b: Para
 
 const fig = (v: number): string => String(Number(v.toPrecision(6)));
 
+/** Equal to 1e-12 relative: a tie's value worked out again in another order may differ in its last bits. */
+const same = (a: number, b: number): boolean => a === b || Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b));
+
 /** The rows a tie reads; none where it does not parse (such a tie is left as it is). */
 const readsOf = (expression: string): string[] => {
   try {
@@ -58,6 +66,8 @@ export function withoutRiderRows(structures: readonly StructureModel[], ws: Work
   const faults = tieFaults(saved, given);
   const said: string[] = [];
   let clearFit = false;
+  /** Whether a row took a group's id (a one-member group says nothing else, and still changes the rows). */
+  let renamed = false;
   /** Each row that goes or is merged, in words for a held tie's note. */
   const gone = new Map<string, string>();
 
@@ -82,8 +92,9 @@ export function withoutRiderRows(structures: readonly StructureModel[], ws: Work
       } else if (rows.length > 1) {
         said.push(`${rows.map((p) => p.label).join(", ")} are one shared row now, "${group.label}", at their value ${fig(value)}.`);
       }
+      for (const p of rows) if (p.expression) said.push(`${p.label}'s own tie, "${p.expression}", went with it.`);
       const ids = new Set(rows.map((p) => p.id));
-      for (const p of rows) if (p.id !== group.id) gone.set(p.id, `${p.label} (one shared row now, "${group.label}")`);
+      for (const p of rows) if (p.id !== group.id) { renamed = true; gone.set(p.id, `${p.label} (one shared row now, "${group.label}")`); }
       // Equal saved rows keep their esd (the fit stays); a mean has none.
       const esd = agree && rows.every((p) => p.esd === rows[0]!.esd) && rows[0]!.esd !== undefined ? { esd: rows[0]!.esd } : {};
       const row: RefinementParameter = { id: group.id, label: group.label, kind: "bIso", value, initialValue: value, min: 0, max: 20, fixed: rows.every((p) => p.fixed), ...esd };
@@ -103,8 +114,11 @@ export function withoutRiderRows(structures: readonly StructureModel[], ws: Work
   const riderOf = (id: string): string => {
     const b = savedBindings.find((x) => x.parameterId === id && x.targetKey !== undefined);
     if (!b) return "a riding hydrogen's row";
-    const parent = structures.find((x) => x.id === b.targetId)?.riding?.find((r) => r.site === b.targetKey)?.parent;
-    return `${b.targetKey}'s ${ADP_KINDS.has(b.kind) ? "B" : "position"}${parent ? ` (${b.targetKey} now follows ${parent})` : ""}`;
+    const s = structures.find((x) => x.id === b.targetId);
+    const parent = s?.riding?.find((r) => r.site === b.targetKey)?.parent;
+    // A project of several phases names the phase, as its rows' labels do.
+    const phase = structures.length > 1 && s ? `${s.name || s.id}: ` : "";
+    return `${phase}${b.targetKey}'s ${ADP_KINDS.has(b.kind) ? "B" : "position"}${parent ? ` (${b.targetKey} now follows ${parent})` : ""}`;
   };
   for (const p of dropped) gone.set(p.id, riderOf(p.id));
   const droppedIds = new Set(dropped.map((p) => p.id));
@@ -123,7 +137,23 @@ export function withoutRiderRows(structures: readonly StructureModel[], ws: Work
     return { ...rest, value: v, fixed: true } as RefinementParameter;
   });
 
-  if (lost.length === 0 && said.length === 0 && held.length === 0) return { workspace: ws, note: null };
+  // The end result (D-56): every kept row's value as the pages work out ties, from the rows left, against its saved
+  // value. A tie that no longer gives it (a loop through a row that went now reads that row's stale value, say) is
+  // held there the same way, until none moves: no kept row changes value without a word.
+  for (;;) {
+    const now = tiedValues(parameters, Object.fromEntries(parameters.map((p) => [p.id, p.value])));
+    const moved = new Set(parameters.filter((p) => p.expression && values[p.id] !== undefined && now[p.id] !== undefined && !same(now[p.id]!, values[p.id]!)).map((p) => p.id));
+    if (moved.size === 0) break;
+    parameters = parameters.map((p) => {
+      if (!moved.has(p.id)) return p;
+      const v = values[p.id]!;
+      held.push(`${p.label} was tied "${p.expression}", which would give ${String(now[p.id])} without the rows that went; held at ${String(v)}, its saved value.`);
+      const { expression: _x, group: _g, ...rest } = p as RefinementParameter & { group?: unknown };
+      return { ...rest, value: v, fixed: true } as RefinementParameter;
+    });
+  }
+
+  if (lost.length === 0 && said.length === 0 && held.length === 0 && !renamed) return { workspace: ws, note: null };
   if (dropped.length > 0) {
     const names = dropped.map((p) => p.label);
     said.unshift(`${dropped.length} row${dropped.length === 1 ? "" : "s"} on riding hydrogens' own B, U or position (${names.slice(0, 4).join(", ")}${names.length > 4 ? ", …" : ""}) ${dropped.length === 1 ? "is" : "are"} not kept: a riding hydrogen's values follow its parent, as on the single-crystal page.`);

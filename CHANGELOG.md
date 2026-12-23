@@ -474,7 +474,9 @@ release fixes bugs.
   off by 1 to 181 %). A saved project with the old rows opens without them, says what it changed,
   and merges a shared group's separate rows into its one row; a row whose tie named a row that
   goes is held at its saved value, said with its old tie (no tie is rewritten), and a saved tie
-  the page cannot work out no longer stops such a project opening
+  the page cannot work out no longer stops such a project opening. No kept row changes value on
+  reopen without a word: a tie that would give another value once those rows are gone is held the
+  same way
   ([report](docs/reports/2026-12-22-riding-analytic-columns.md)).
 - **A commensurate k is held on the powder page, never refined** (the owner's rule): its k rows
   are not offered ("Refine k" gives way to "k held fixed", with the reason; MCP's `refineK` says

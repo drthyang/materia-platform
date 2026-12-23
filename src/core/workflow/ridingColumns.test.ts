@@ -10,9 +10,10 @@
 import { describe, expect, it } from "vitest";
 import type { PdfPattern, PowderPattern } from "@/core/diffraction/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
-import { resolveTies, tieReferences } from "@/core/refinement/constraints";
-import { overlaySavedParameters } from "@/app/projectIo";
-import { pageView, pdfPage, withPositionMode } from "@/app/pdfPage";
+import { resolveTies, tiedValues, tieReferences } from "@/core/refinement/constraints";
+import { overlaySavedParameters, sessionFromPowderWorkspace } from "@/app/projectIo";
+import { keptRows } from "@/app/powderSession";
+import { pageView, pdfPage, withPositionMode, workspaceOf } from "@/app/pdfPage";
 import type { StructureModel } from "@/core/crystal/types";
 import { toAnisotropic } from "@/core/crystal/adp";
 import type { RefinementProblem } from "@/core/refinement/engine";
@@ -22,7 +23,7 @@ import { buildPowderProblem } from "@/core/workflow/powder";
 import { buildPdfProblem } from "@/core/workflow/pdf";
 import { build_pdf_model, build_refinement } from "@/mcp/tools";
 import { withoutRiderRows } from "@/app/reopenRidingRows";
-import type { PdfWorkspace, Workspace } from "@/core/project/types";
+import type { PdfWorkspace, PowderWorkspace, Workspace } from "@/core/project/types";
 import { reopenedWorkspace, reopenOwnModeBasis } from "@/app/pdfModeBasis";
 import { hydrogenFragment } from "@/testSupport/scPages";
 
@@ -375,5 +376,103 @@ describe("pull request 300, the owner's D-42: a row tied to a row that goes is h
     const label = old.params.find((p) => p.id === "B_H1B")!.label;
     expect(opened.note).toContain(`${c2.label} was tied "= B_H1B+0.5" to ${label} (one shared row now, "`);
     expect(opened.note).toContain("held at 3.25, its saved value.");
+  });
+});
+
+describe("pull request 300, the owner's D-56: no kept row changes value on reopen, through the pages' own restore", () => {
+  type Rows = { readonly parameters: RefinementParameter[]; readonly bindings: ParameterBinding[]; readonly lastResult?: unknown };
+  const rowsOf = (ws: Workspace) => (ws as unknown as { refinement: Rows }).refinement;
+  const neutron = powderCase(base, "neutron");
+  const instrument = { kind: "constantWavelength" as const, wavelength: 1.2, u: 0.01, v: -0.002, w: 0.003 };
+  /** A project as main wrote it (every site its own row, by the pages' own writers), its rows edited, a converged fit. */
+  const written = (technique: "powder" | "pdf", edit: Record<string, Partial<RefinementParameter>>): Workspace => {
+    const change = (p: RefinementParameter): RefinementParameter => (edit[p.id] ? { ...p, ...edit[p.id], ...(edit[p.id]!.expression ? { fixed: true } : {}) } : p);
+    if (technique === "pdf") {
+      const ws = workspaceOf(pdfPage(base, pdfPattern));
+      const parameters = ws.refinement.parameters.map((p) => change(p.kind === "pdfScale" ? { ...p, value: 1 } : p));
+      return { ...ws, refinement: { ...ws.refinement, parameters, lastResult: { status: "converged" } } } as unknown as Workspace;
+    }
+    const spec = buildPowderSpec(base, neutron.pattern, instrument);
+    const ws = { technique: "powder", pattern: neutron.pattern, instrument, instrumentLoaded: false, profile: spec.profile, backgroundTerms: 6, siteTies: {}, source: "p", refinement: { parameters: neutron.spec.params.map(change), bindings: spec.bindings, lastResult: { status: "converged" } } };
+    return ws as unknown as Workspace;
+  };
+  /** Reopened as the app does (reopenedWorkspace), then restored by the page: the PDF page's restore, or the powder session and its next rebuild. */
+  const restored = (technique: "powder" | "pdf", model: StructureModel, ws: Workspace) => {
+    const opened = reopenedWorkspace([model], ws);
+    if (technique === "pdf") {
+      const rows = workspaceOf(pdfPage(model, pdfPattern, { restore: opened.workspace as PdfWorkspace })).refinement;
+      return { opened, rows: { parameters: [...rows.parameters], bindings: [...rows.bindings] } as Rows };
+    }
+    const session = sessionFromPowderWorkspace(opened.workspace as PowderWorkspace, [model]).session;
+    const spec = buildPowderSpec(model, neutron.pattern, instrument);
+    return { opened, session, rows: { parameters: keptRows(spec.params, session.powderParams), bindings: spec.bindings } as Rows };
+  };
+  const worked = (rows: readonly RefinementParameter[]) => tiedValues(rows, Object.fromEntries(rows.map((p) => [p.id, p.value])));
+  const curve = (technique: "powder" | "pdf", model: StructureModel, rows: Rows): number[] => {
+    const values = resolveTies(rows.parameters, Object.fromEntries(rows.parameters.map((p) => [p.id, p.value])));
+    return Array.from(technique === "powder"
+      ? buildPowderProblem(model, neutron.pattern, rows.parameters, rows.bindings, neutron.spec.profile).calculate(values)
+      : buildPdfProblem(model, pdfPattern, rows.parameters, rows.bindings).calculate(values));
+  };
+
+  for (const technique of ["powder", "pdf"] as const) {
+    it(`${technique}, Codex P1: a free hydrogen alone in a shared-U group, the only riding one: its row becomes the group's at its saved value, the curve unchanged`, () => {
+      const alone = { ...base, riding: ridingRules(base, { refine: ["H1A"], sharedU: [["H1A"]] }).rules.filter((r) => r.site === "H1A") };
+      const ws = written(technique, { B_H1A: { value: 2.75 } });
+      const { opened, rows } = restored(technique, alone, ws);
+      expect(rows.parameters.find((p) => p.id === "B_shared_1")!.value).toBe(2.75);
+      expect(rows.parameters.some((p) => p.id === "B_H1A")).toBe(false);
+      expect(rows.bindings.filter((b) => b.targetKey === "H1A" && b.kind === "bIso").map((b) => b.parameterId)).toEqual(["B_shared_1"]);
+      // Every other row the page restores has its saved value, bit for bit.
+      const [before, after] = [worked(rowsOf(ws).parameters), worked(rows.parameters)];
+      for (const p of rows.parameters) if (p.id !== "B_shared_1") expect(after[p.id], p.id).toBe(before[p.id]);
+      expect(curve(technique, alone, rows)).toEqual(curve(technique, alone, rowsOf(ws)));
+      expect(reopenedWorkspace([alone], opened.workspace).note).toBeNull();
+    });
+
+    it(`${technique}, Codex P2: a tie loop through a rider (N1 ↔ H3A) with N2 = 2·N1 and C2 = N2 + 0.5 saved at 5 and 7: N2 and C2 are held there, said with their ties`, () => {
+      const ws = written(technique, { B_N1: { value: 2, expression: "= B_H3A" }, B_H3A: { value: 2.4, expression: "= B_N1" }, B_N2: { value: 5, expression: "= 2*B_N1" }, B_C2: { value: 7, expression: "= B_N2+0.5" } });
+      const { opened, rows } = restored(technique, structure, ws);
+      const after = worked(rows.parameters);
+      const before = worked(rowsOf(ws).parameters);
+      expect([after.B_N1, after.B_N2, after.B_C2]).toEqual([2, 5, 7]);
+      // Every row kept has its saved value, bit for bit.
+      for (const p of rows.parameters) if (before[p.id] !== undefined) expect(after[p.id], p.id).toBe(before[p.id]);
+      const label = (id: string) => rowsOf(ws).parameters.find((p) => p.id === id)!.label;
+      for (const [id, tie, v] of [["B_N2", "= 2*B_N1", 5], ["B_C2", "= B_N2+0.5", 7]] as const) {
+        const p = rows.parameters.find((q) => q.id === id)!;
+        expect([p.expression, p.fixed, p.value]).toEqual([undefined, true, v]);
+        expect(opened.note).toContain(`${label(id)} was tied "${tie}"`);
+        expect(opened.note).toContain(`held at ${v}, its saved value.`);
+      }
+      // N1's tie is left as saved (the page cannot work it out); the project opens.
+      expect(rowsOf(opened.workspace).parameters.find((p) => p.id === "B_N1")!.expression).toBe("= B_H3A");
+      expect(reopenedWorkspace([structure], opened.workspace).note).toBeNull();
+    });
+  }
+
+  it("Claude P3: a shared group's member whose own tie goes with the merge is said", () => {
+    const shared = { ...base, riding: ridingRules(base, { sharedU: [["methyl"]] }).rules };
+    const ws = written("powder", { B_C3: { value: 2.75 }, B_H1A: { expression: "= B_C3" }, B_H1B: { value: 2.75 }, B_H1C: { value: 2.75 } });
+    const opened = reopenedWorkspace([shared], ws);
+    const r = rowsOf(opened.workspace);
+    expect(r.parameters.find((p) => p.id === "B_shared_1")!.value).toBe(2.75);
+    const label = rowsOf(ws).parameters.find((p) => p.id === "B_H1A")!.label;
+    expect(opened.note).toContain(`${label}'s own tie, "= B_C3", went with it.`);
+    expect(reopenedWorkspace([shared], opened.workspace).note).toBeNull();
+  });
+
+  it("Claude P3: in a project of two phases a held row's note names the phase of the row that went", () => {
+    const a = { ...base, id: "a", name: "alpha", riding: rules };
+    const b = { ...base, id: "b", name: "beta", riding: rules };
+    const old = buildPowderSpec(base, neutron.pattern, instrument);
+    const phase = (i: number, id: string) => ({
+      params: old.params.map((p) => ({ ...p, id: `p${i}_${p.id}`, label: `${i === 0 ? "alpha" : "beta"}: ${p.label}`, ...(i === 1 && p.id === "B_C2" ? { expression: "= p1_B_H3A", fixed: true } : {}) })),
+      bindings: old.bindings.filter((x) => x.targetId === base.id).map((x) => ({ ...x, parameterId: `p${i}_${x.parameterId}`, targetId: id })),
+    });
+    const [p0, p1] = [phase(0, "a"), phase(1, "b")];
+    const ws = { technique: "powder", refinement: { parameters: [...p0.params, ...p1.params], bindings: [...p0.bindings, ...p1.bindings] } } as unknown as Workspace;
+    const opened = withoutRiderRows([a, b], ws);
+    expect(opened.note).toContain(`beta: ${old.params.find((p) => p.id === "B_C2")!.label} was tied "= p1_B_H3A" to beta: H3A's B (H3A now follows C3);`);
   });
 });

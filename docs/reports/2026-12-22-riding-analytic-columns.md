@@ -158,6 +158,38 @@ loop through a dropped row (C2 "= B_H3A", H3A "= B_C2"): the project opens, the 
 saved, the rider rows go, and a second reopen says nothing. A row tied to a merged member row
 (C2 "= B_H1B+0.5") is held at 3.25, the note naming H1B and the group; equal merged rows keep their esd.
 
+## The end result (2026-12-23, the owner's decision D-56)
+
+Codex's check of 88786a87 found two ways a reopen still moved a value without a word; both were
+reproduced (projects written by main's own page code, opened at c1383ef0, d4c30955 and 88786a87):
+
+- **A hydrogen alone in a shared-U group.** In a project whose only riding hydrogen, H1A, is free and
+  alone in group 1 (saved B_H1A 2.75, a converged fit), the one-member merge said nothing, so the
+  early return handed back the saved rows and the page built B_shared_1 at the CIF's B,
+  8π²·0.082 = 6.474460487114619: every point of the curve moved and the fit was kept. A row that takes
+  a group's id now counts as a change.
+- **A loop through a rider.** B_N1 "= B_H3A" and B_H3A "= B_N1" (2, 2.4), B_N2 "= 2*B_N1" (5),
+  B_C2 "= B_N2+0.5" (7): the loop leaves all four as saved. With H3A's row gone, N1's tie names a row
+  that is not there, and the ties that read N1 work out from its stored 2: N2 4, C2 4.5.
+
+One rule now closes the reopen: every kept row's value is worked out again from the rows that are left,
+as the pages work out ties (`tiedValues`), and a row whose tie no longer gives its saved value (beyond
+1e-12 relative) is held at that value, untied and fixed, said with its old tie and what it would give.
+This repeats until no row moves. N2 and C2 are held at 5 and 7; N1's tie, which the page cannot work
+out, is left as saved. The fit is cleared only where a shared group's mean moved a value, as before.
+`workOutTies` is unchanged: a tie that reads a row with a bad tie still reads its stored value
+elsewhere, which goes to the audit with Codex's two findings on main (powderSession.ts:179-180).
+
+Claude's two wordings: a shared group's member that had its own tie is said ("H1A B's own tie,
+"= B_C3", went with it."), and in a project of several phases the row that went is named with its
+phase ("beta: H3A's B (H3A now follows C3)").
+
+Tests (`ridingColumns.test.ts`, "the owner's D-56"), through the pages' own restore (the PDF page's
+`pdfPage` with `restore`; the powder session and its next rebuild, `keptRows`), on projects written
+by the pages' own code: both of Codex's cases on powder and on PDF, with every kept value bit-identical,
+the curve bit-identical where it can be calculated, the note true and a second reopen silent; and the
+two wordings. All six fail at 88786a87; the earlier D-42 cases pass unchanged.
+
 ## What changes for users
 
 A powder or PDF fit of a structure with riding hydrogens now has the right Jacobian for the parents'
