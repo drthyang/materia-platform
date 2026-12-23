@@ -29,7 +29,7 @@ import { isMomentParameterKind } from "@/core/refinement/types";
 import { KSearchPanel } from "@/components/KSearchPanel";
 import type { MagneticFit } from "@/app/magneticStep";
 import { structuralSubgroupLattice } from "@/core/crystal/subgroupTree";
-import { parseCif, parseCifWithSnaps } from "@/parsers/cif";
+import { parseCifWithSnaps } from "@/parsers/cif";
 import { parseModeCif } from "@/parsers/modeCif";
 import {
   SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, twoPhaseXiOf, xiTabIssue, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, phaseCifOf, reportInputOf, rwOf, specKeyOf,
@@ -751,13 +751,14 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   async function onLoadParentCif(file: File): Promise<void> {
     try {
       const text = await file.text();
-      const parent = parseCif(text, `parent-${Date.now().toString(36)}`);
+      const { structure: parent, symbolNote } = parseCifWithSnaps(text, `parent-${Date.now().toString(36)}`);
       const decomposed = withParentModes(modelRef.current, parent, parent.name || file.name.replace(/\.[^.]+$/, ""));
       if (decomposed.model === modelRef.current) {
         console.error(`[status] distortion modes: ${decomposed.message}.`);
         return;
       }
       setModel(decomposed.model);
+      sayNotes([symbolNote]);
       setLive(null);
       stepHistory?.requestStep("settings", `Distortion modes against ${parent.name || file.name}`);
       console.info(`[status] distortion modes: ${decomposed.message}`);
@@ -778,6 +779,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
         return;
       }
       setModel(loadedModes.model);
+      sayNotes([parsed.symbolNote]);
       setLive(null);
       stepHistory?.requestStep("settings", `Mode CIF: ${loadedModes.label}`);
       console.info(`[status] mode CIF: ${loadedModes.message}`);

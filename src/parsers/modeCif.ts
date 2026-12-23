@@ -22,7 +22,7 @@ import type { Mat3, Vec3 } from "@/core/math/types";
 import type { StructureModel } from "@/core/crystal/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import type { DistortionMode, DistortionModeSet, ModeSetParent } from "@/core/crystal/distortionModes";
-import { parseCif, readCifBlock } from "@/parsers/cif";
+import { parseCifWithSnaps, readCifBlock } from "@/parsers/cif";
 import { latticeCentring } from "@/core/crystal/standardSetting";
 
 export interface ModeCif {
@@ -37,6 +37,8 @@ export interface ModeCif {
   readonly ignored: readonly string[];
   /** Written by MATERIA (its `_materia_*` items present). */
   readonly materia: boolean;
+  /** The sites where MATERIA's own loop and the type symbol disagree (parseCifWithSnaps), for the user, or null. */
+  readonly symbolNote: string | null;
 }
 
 /** MATERIA's \uXXXX escapes back to text. */
@@ -140,7 +142,7 @@ function parseIsoLabel(label: string): { parent?: string; k?: Vec3; irrep?: stri
  * holds no displacive modes or their tags do not fit together.
  */
 export function parseModeCif(text: string, id = "mode-cif"): ModeCif {
-  const structure = parseCif(text, id);
+  const { structure, symbolNote } = parseCifWithSnaps(text, id);
   const { items, loops } = readCifBlock(text);
   const loopWith = (tag: string) => {
     const l = loops.find((x) => x.headers.includes(tag));
@@ -338,5 +340,6 @@ export function parseModeCif(text: string, id = "mode-cif"): ModeCif {
     ...(parentNumber !== undefined && Number.isFinite(parentNumber) ? { parentNumber } : {}),
     ignored,
     materia,
+    symbolNote,
   };
 }

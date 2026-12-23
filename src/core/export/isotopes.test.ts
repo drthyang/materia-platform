@@ -172,6 +172,20 @@ describe("a CIF read back is the same site", () => {
       expect(read.symbolNote).toBe(ignored("62Ni2+", "Fe"));
     });
 
+    it("a charge of 0 written in the type symbol is a charge: it decides, in a marked file as in any other", () => {
+      const cif = structureToCif(crystal(atom("Fe1", { element: "Fe", isotope: 57, oxidationState: 3 })), { xray: true });
+      // A bare symbol, as MATERIA writes it, leaves the charge to the item.
+      expect(parseCifWithSnaps(cif.replace("Fe1 Fe 0", "Fe1 FE 0"))).toMatchObject({ structure: { sites: [{ element: "Fe", isotope: 57, oxidationState: 3 }] }, symbolNote: null });
+      for (const symbol of ["Fe0+", "Fe0-", "Fe0", "Fe+0", "Fe2.5+"]) {
+        for (const read of [parseCifWithSnaps, parseMagneticCif]) {
+          const { structure, symbolNote } = read(cif.replace("Fe1 Fe 0", `Fe1 ${symbol} 0`));
+          expect(speciesOf(structure), symbol).toEqual([{ element: "Fe", isotope: 57 }]);
+          expect(siteIonId(structure.sites[0]!), symbol).toBe("Fe2");
+          expect(symbolNote, symbol).toBe(ignored("57Fe3+", symbol));
+        }
+      }
+    });
+
     it("the line is in every CIF of X-ray data and in no other: not in a neutron CIF, nor in an mCIF, beside whatever data", () => {
       const model = crystal(atom("Fe1", { element: "Fe", isotope: 57, oxidationState: 3 }));
       const natural = crystal(atom("Ni1", { element: "Ni" }));

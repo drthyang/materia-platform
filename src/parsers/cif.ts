@@ -515,7 +515,7 @@ const nuclide = (s: TypedSpecies): string => (s.element === "D" ? "2H" : `${s.is
  * The species a type symbol and MATERIA's own loop give together. The type
  * symbol always decides the element and the charge; the loop adds the isotope,
  * where it names the same element. The loop's charge is believed in one place:
- * beside a symbol without a charge in a file that says its symbols are neutral
+ * beside a bare symbol (no charge written, not even 0) in a file that says its symbols are neutral
  * (`neutral`: a CIF of X-ray data, a mode CIF; export/species.ts), which holds
  * the charge nowhere else. `ignored`: the loop says something else than was read.
  */
@@ -530,7 +530,9 @@ function withSpecies(symbol: string, own: OwnSpecies | undefined, neutral: boole
     ? nuclide(s) === nuclide(typed)
     : (s.element === "D" ? "H" : s.element) === typed.element && (own.symbol === undefined || readSpecies(own.symbol)?.element === typed.element);
   const { element, isotope } = same ? s : typed;
-  const charge = neutral && same && typed.oxidationState === undefined ? s.oxidationState : typed.oxidationState;
+  // Bare: the element's letters alone. A written charge decides, and "Fe0+" is one, though it reads as none.
+  const bare = /^\d*[A-Za-z]+$/.test(symbol.trim());
+  const charge = neutral && same && bare ? s.oxidationState : typed.oxidationState;
   return {
     species: { element, ...(isotope !== undefined ? { isotope } : {}), ...(charge !== undefined ? { oxidationState: charge } : {}) },
     ignored: !same || (s.oxidationState !== undefined && s.oxidationState !== charge),
