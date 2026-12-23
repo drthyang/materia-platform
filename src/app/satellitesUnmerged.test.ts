@@ -7,7 +7,7 @@
  */
 import { readFileSync } from "node:fs";
 import { reportMarkdown } from "@/core/export/reportMarkdown";
-import { equivalentsView } from "@/agent/scTools";
+import { equivalentsView, SATELLITE_EQUIVALENTS_READING } from "@/agent/scTools";
 import { dSpacing } from "@/core/crystal/unitCell";
 import { mergeEquivalents } from "@/core/diffraction/merge";
 import { describe, expect, it } from "vitest";
@@ -316,6 +316,9 @@ describe("review round 2", () => {
     const out = equivalentsView(liveStateOf(m, { busy: false }), 1, 0.5, 1) as { scatterInSigma?: unknown; reading: string; measured: number };
     expect(out.measured).toBeGreaterThan(1);
     expect(out.scatterInSigma).toBeUndefined();
-    expect(out.reading).toMatch(/^A satellite under the magnetic model: these are related by the nuclear Laue class, which the magnetic structure need not keep, so they are not equivalents/);
+    // The owner's decision (2026-12-22, pull request 298 round 1): its equivalents are itself and its Friedel mate alone; the nuclear-class relatives are listed apart.
+    expect(out.measured).toBe(2);
+    expect(out.reading).toBe(SATELLITE_EQUIVALENTS_READING);
+    expect((out as unknown as { relatedNotEquivalent: string[] }).relatedNotEquivalent.length).toBeGreaterThan(0);
   });
 });
