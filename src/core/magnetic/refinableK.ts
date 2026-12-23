@@ -326,24 +326,61 @@ export function savedKOffModel(magnetic: MagneticModel | null, parameters: reado
     if (!("value" in own) || Math.abs(own.value - k[i]!) > 1e-12) off.push({ id: row.id, i, saved: row.value, model: k[i]!, untie: !!row.expression });
   }
   if (off.length === 0) return null;
-  // A tie on a k row stays only where, after Restore, it gives that component's restored fraction (a symmetry line's
-  // "= prop_k1" with k₁ restored too); otherwise it goes (the coordinator's rule: "= 2*prop_k1" would make k₂ ½).
-  const restored = new Set(off.map((o) => o.id));
-  const after: Record<string, number> = { ...Object.fromEntries(parameters.map((p) => [p.id, p.value])), ...Object.fromEntries(off.map((o) => [o.id, o.model])) };
-  let resolvedAfter: Record<string, number> = {};
-  try {
-    resolvedAfter = resolveTies(parameters.map((p) => (restored.has(p.id) && !p.expression ? { ...p, value: after[p.id]! } : p)), after);
-  } catch { /* an unreadable tie goes */ }
-  const unchangedRefs = new Map<string, boolean>();
-  for (const o of off) {
-    const row = parameters.find((p) => p.id === o.id)!;
-    if (!o.untie || !row.expression) continue;
-    const v = resolvedAfter[o.id];
-    if (v !== undefined && Math.abs(v - o.model) <= 1e-12) { o.untie = false; continue; }
-    try {
-      unchangedRefs.set(o.id, tieReferences(row.expression).every((id) => !restored.has(id)));
-    } catch { unchangedRefs.set(o.id, false); }
+  // One rule on the end result (the owner's D-33): Restore sets each k row off its fraction to it; then the whole tie
+  // set is resolved with the page's resolver, and any k row whose value is not its fraction loses its tie and is held
+  // at the fraction; again until every k row lands. Every other tie stays (a symmetry line's "= prop_k1" with k₁
+  // restored too gives ¼; "= 2*prop_k1" would give ½ and goes; a chain is followed to its end).
+  const kRows: { id: string; i: number; target: number }[] = [];
+  for (const b of bindings) {
+    if (b.kind !== "propagationK" || !b.targetKey) continue;
+    const i = (K_COMPONENT_KEYS as readonly string[]).indexOf(b.targetKey);
+    if (i >= 0 && parameters.some((p) => p.id === b.parameterId) && !kRows.some((r) => r.id === b.parameterId)) kRows.push({ id: b.parameterId, i, target: k[i]! });
   }
+  const restoredIds = new Set(off.map((o) => o.id));
+  const untie = new Set<string>();
+  const resolveWith = (rows: readonly RefinementParameter[]): Record<string, number> | null => {
+    try { return resolveTies(rows, Object.fromEntries(rows.map((p) => [p.id, p.value]))); } catch { return null; }
+  };
+  const restoredRows = (): RefinementParameter[] => parameters.map((p) => {
+    const r = kRows.find((x) => x.id === p.id);
+    if (!r || !restoredIds.has(p.id)) return p;
+    if (untie.has(p.id) || !p.expression) {
+      const { expression: _x, ...rest } = p;
+      return { ...rest, value: r.target } as RefinementParameter;
+    }
+    return { ...p, value: r.target };
+  });
+  let after = resolveWith(restoredRows());
+  for (let pass = 0; pass <= kRows.length; pass++) {
+    const bad = kRows.filter((r) => !(Math.abs((after?.[r.id] ?? NaN) - r.target) <= 1e-12));
+    if (bad.length === 0) break;
+    let changed = false;
+    for (const r of bad) if (!restoredIds.has(r.id)) { restoredIds.add(r.id); changed = true; }
+    // A row that misses its fraction only through another k row that misses it keeps its tie for now: the cause goes
+    // first (k₁ "= lead" goes, k₂ "= prop_k1" then lands); where none is the cause alone (a loop), every one goes.
+    const badIds = new Set(bad.map((r) => r.id));
+    const refsOf = (id: string): string[] => { try { return tieReferences(parameters.find((p) => p.id === id)!.expression ?? ""); } catch { return []; } };
+    const tied = bad.filter((r) => parameters.find((p) => p.id === r.id)!.expression && !untie.has(r.id));
+    const causes = tied.filter((r) => !refsOf(r.id).some((ref) => badIds.has(ref) && !untie.has(ref)));
+    for (const r of causes.length ? causes : tied) { untie.add(r.id); changed = true; }
+    if (!changed) break;
+    after = resolveWith(restoredRows());
+  }
+  for (const r of kRows) {
+    if (!restoredIds.has(r.id) || off.some((o) => o.id === r.id)) continue;
+    off.push({ id: r.id, i: r.i, saved: parameters.find((p) => p.id === r.id)!.value, model: r.target, untie: false });
+  }
+  for (const o of off) o.untie = untie.has(o.id);
+  // "Unchanged" by the resolved values: every row the tie named, before Restore and after.
+  const before = resolveWith(parameters);
+  const unchangedRefs = new Map<string, boolean>();
+  for (const id of untie) {
+    const row = parameters.find((p) => p.id === id)!;
+    try {
+      unchangedRefs.set(id, tieReferences(row.expression!).every((ref) => before && after && Math.abs((before[ref] ?? NaN) - (after[ref] ?? NaN)) <= 1e-12));
+    } catch { unchangedRefs.set(id, false); }
+  }
+  off.sort((x, y) => x.i - y.i);
   const savedText = off.map((o) => `k${SUBSCRIPT[o.i]} = ${String(Number(o.saved.toPrecision(10))).replace(/^-/, "−")}`).join(", ");
   const modelText = off.map((o) => `k${SUBSCRIPT[o.i]} = ${fractionText(o.model, true)}`).join(", ");
   // "Unchanged" only where every row the tie names is left as it is.

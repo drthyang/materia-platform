@@ -13,11 +13,12 @@ import type { RefinementParameter } from "@/core/refinement/types";
 import type { Vec3 } from "@/core/math/types";
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
 import { buildMagneticModel } from "@/core/magnetic/momentModel";
-import { commensurateKText, offeredKParameters, propagationKParameters, savedKOffModel } from "@/core/magnetic/refinableK";
+import { commensurateKText, offeredKParameters, propagationKParameters, resolvePropagation, savedKOffModel } from "@/core/magnetic/refinableK";
 import { buildMagneticSingleCrystalProblem } from "@/core/workflow/magnetic";
 import { buildMpdfProblem } from "@/core/workflow/mpdf";
 import { buildMagneticPowderProblem } from "@/core/workflow/magneticPowder";
 import * as tools from "@/mcp/tools";
+import { resolveTies } from "@/core/refinement/constraints";
 import { withFitResult, withHeldModelK } from "@/app/powderPage";
 import type { Session } from "@/app/powderSession";
 import type { RefinementResult } from "@/core/refinement/types";
@@ -237,5 +238,52 @@ describe("pull request 299, Codex's check of the last touch", () => {
     const k2b: RefinementParameter = { ...k2, value: 0.2503, expression: "= lead" };
     const offB = savedKOffModel(m.magnetic, [...m.params, k1, { ...lead, value: 0.2503 }, k2b], bindings)!;
     expect(offB.line).toContain("Restore removes the tie on k₂; the row it followed is unchanged.");
+  });
+});
+
+describe("pull request 299, the last fix: Restore checked on the end result", () => {
+  const bind = (m: ReturnType<typeof build>, ids: readonly string[]) => [...m.bindings, ...ids.map((id, i) => ({ parameterId: id, kind: "propagationK" as const, targetId: m.magnetic.id, targetKey: `k${i + 1}` }))];
+  const row = (id: string, value: number, expression?: string): RefinementParameter => ({ id, label: id, kind: id.startsWith("prop_") ? "propagationK" : "scale", value, initialValue: id.startsWith("prop_") ? 0.25 : value, fixed: !!expression || !id.startsWith("prop_"), ...(expression ? { expression } : {}) });
+  /** The live k after Restore: the model's k with its rows resolved. */
+  const restoreAndRead = (m: ReturnType<typeof build>, params: RefinementParameter[], bindings: ReturnType<typeof bind>) => {
+    const off = savedKOffModel(m.magnetic, [...m.params, ...params], bindings)!;
+    const s = { structure, extraPhases: [], magnetic: m.magnetic, powderParams: [...m.params, ...params], powderBindings: bindings } as unknown as Session;
+    const back = withHeldModelK(s, off);
+    const values = resolveTies(back.powderParams, Object.fromEntries(back.powderParams.map((p) => [p.id, p.value])));
+    return { off, back, k: resolvePropagation(back.magnetic!.propagation[0]!, bindings, values) };
+  };
+
+  it("1: a chain, k₂ = 2·k₁ and k₃ = 0.5·k₂: both ties go, and k is (¼, ¼, ¼)", () => {
+    const m = build([0.25, 0.25, 0.25]);
+    const { off, k } = restoreAndRead(m, [row("prop_k1", 0.2503), row("prop_k2", 0.5006, "= 2*prop_k1"), row("prop_k3", 0.2503, "= 0.5*prop_k2")], bind(m, ["prop_k1", "prop_k2", "prop_k3"]));
+    expect(k).toEqual([0.25, 0.25, 0.25]);
+    expect(off.line).toContain("Restore removes the tie on k₂, k₃, which would not give the restored fraction.");
+  });
+
+  it("2: k₁ = lead (an outside row) and k₂ = k₁ (a symmetry tie): k₁'s tie goes, k₂'s stays; k is (¼, ¼, 0)", () => {
+    const m = build([0.25, 0.25, 0]);
+    const lead: RefinementParameter = { id: "lead", label: "lead", kind: "scale", value: 0.2503, initialValue: 0.2503, fixed: false };
+    const { off, back, k } = restoreAndRead(m, [lead, row("prop_k1", 0.2503, "= lead"), row("prop_k2", 0.2503, "= prop_k1")], bind(m, ["prop_k1", "prop_k2"]));
+    expect(k).toEqual([0.25, 0.25, 0]);
+    expect(back.powderParams.find((p) => p.id === "prop_k2")!.expression).toBe("= prop_k1");
+    expect(back.powderParams.find((p) => p.id === "prop_k1")!.expression).toBeUndefined();
+    expect(off.line).toContain("Restore removes the tie on k₁; the row it followed is unchanged.");
+  });
+
+  it("3: through a row that moves (middle = k₁, k₂ = 2·middle): k₂'s tie goes, and the notice does not call middle unchanged", () => {
+    const m = build([0.25, 0.25, 0]);
+    const { off, k } = restoreAndRead(m, [row("prop_k1", 0.2503), row("middle", 0.2503, "= prop_k1"), row("prop_k2", 0.5006, "= 2*middle")], bind(m, ["prop_k1", "prop_k2"]));
+    expect(k).toEqual([0.25, 0.25, 0]);
+    expect(off.line).not.toContain("unchanged");
+    expect(off.line).toContain("Restore removes the tie on k₂, which would not give the restored fraction.");
+  });
+
+  it("the earlier cases on the same rule: P4mm's = prop_k1 kept, = 2*prop_k1 dropped, sum(prop_k1, lead) dropped; k lands each time", () => {
+    const m = build([0.25, 0.25, 0]);
+    const ids = ["prop_k1", "prop_k2"];
+    expect(restoreAndRead(m, [row("prop_k1", 0.2503), row("prop_k2", 0.2503, "= prop_k1")], bind(m, ids)).k).toEqual([0.25, 0.25, 0]);
+    expect(restoreAndRead(m, [row("prop_k1", 0.2503), row("prop_k2", 0.5006, "= 2*prop_k1")], bind(m, ids)).k).toEqual([0.25, 0.25, 0]);
+    const lead: RefinementParameter = { id: "lead", label: "lead", kind: "scale", value: 0.1, initialValue: 0.1, fixed: false };
+    expect(restoreAndRead(m, [lead, row("prop_k1", 0.2503), row("prop_k2", 0.3503, "= sum(prop_k1,lead)")], bind(m, ids)).k).toEqual([0.25, 0.25, 0]);
   });
 });
