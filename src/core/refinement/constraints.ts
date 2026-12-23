@@ -174,6 +174,14 @@ export function tiedValues(params: readonly RefinementParameter[], values: Reado
 }
 
 /**
+ * The tied rows whose tie cannot be worked out, as resolveTies would refuse them: it does not parse, reads a row that
+ * is not there, or follows itself (or reads a row that does).
+ */
+export function tieFaults(params: readonly RefinementParameter[], values: Readonly<Record<string, number>>): ReadonlySet<string> {
+  return new Set(workOutTies(params, values).faults.keys());
+}
+
+/**
  * Resolve tie expressions: return an id→value record where every tied parameter
  * takes its computed value, a tie to a tied parameter after the one it reads.
  * Throws on the first tie, in the rows' order, that cannot be worked out.

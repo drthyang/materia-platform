@@ -467,6 +467,17 @@ release fixes bugs.
 
 ### Fixed
 
+- **Riding hydrogens on the powder and PDF pages** (a structure that carries them, from an MCP
+  caller or a project): a riding hydrogen has no B, U or position row of its own there, as on
+  the single-crystal page; hydrogens that share one refined U_iso have one "shared B" row; the
+  analytic Jacobian columns of the parents' B, U and position rows carry the hydrogens (on `main`
+  off by 1 to 181 %). A saved project with the old rows opens without them, says what it changed,
+  and merges a shared group's separate rows into its one row; a row whose tie named a row that
+  goes is held at its saved value, said with its old tie (no tie is rewritten), and a saved tie
+  the page cannot work out no longer stops such a project opening. No kept row changes value on
+  reopen without a word: a tie that would give another value once those rows are gone is held the
+  same way
+  ([report](docs/reports/2026-12-22-riding-analytic-columns.md)).
 - **A commensurate k is held on the powder page, never refined** (the owner's rule): its k rows
   are not offered ("Refine k" gives way to "k held fixed", with the reason; MCP's `refineK` says
   why), and a fit refuses a k row it would move (a row of any kind bound to k), by name. A

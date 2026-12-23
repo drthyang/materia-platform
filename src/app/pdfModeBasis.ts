@@ -32,6 +32,7 @@
 import { withoutCrossBatchFit } from "@/app/reopenMergedFit";
 import { readOtherwiseText, withoutSatelliteFit } from "@/app/reopenSatelliteFit";
 import { withoutMergedSatellitesFit } from "@/app/reopenMergedSatellites";
+import { riderOwnBinding, withoutRiderRows } from "@/app/reopenRidingRows";
 import { severalKText } from "@/core/export/fullprofInt";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfWorkspace, Workspace } from "@/core/project/types";
@@ -95,7 +96,9 @@ export function reopenOwnModeBasis(structures: readonly StructureModel[], ws: Pd
   const set = buildSymmetryModes(structure);
   if (set.modes.length === 0) return { kind: "unchanged" };
   const saved = shiftBindings(ws.refinement.bindings);
-  const now = set.bindings;
+  // The riding hydrogens' modes are left out, as the page's spec leaves them (pdfPage.ts specFor): their positions follow their parents.
+  const isOwn = riderOwnBinding([structure]);
+  const now = set.bindings.filter((b) => !isOwn(b));
   if (saved.length === now.length && saved.every((b, i) => sameBinding(b, now[i]!))) return { kind: "unchanged" };
 
   const refuse = (why: string): ModeBasisReopen => ({
@@ -252,8 +255,10 @@ function reopenedByPage(structures: readonly StructureModel[], ws: Workspace): {
     const first = merged.note ? (read ? `${merged.note} ${read}` : merged.note) : satellites.note;
     return { workspace: magnetic.workspace, note: [first, magnetic.note, ...several].filter((t) => t !== null).join(" ") || null };
   }
-  if (ws.technique !== "pdf") return { workspace: ws, note: null };
-  const r = reopenOwnModeBasis(structures, ws);
+  // A riding hydrogen's own rows, which an earlier version made on these pages: not kept (reopenRidingRows.ts).
+  const riders = withoutRiderRows(structures, ws);
+  if (ws.technique !== "pdf") return riders;
+  const r = reopenOwnModeBasis(structures, riders.workspace as typeof ws);
   if (r.kind === "refused") throw new ProjectFileError(r.message);
-  return r.kind === "converted" ? { workspace: r.workspace, note: r.note } : { workspace: ws, note: null };
+  return r.kind === "converted" ? { workspace: r.workspace, note: [riders.note, r.note].filter((t) => t !== null).join(" ") || null } : riders;
 }

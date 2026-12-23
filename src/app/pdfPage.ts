@@ -12,6 +12,7 @@
  * the compute client and return what they found. Nothing here touches React.
  */
 
+import { riderOwnBinding } from "@/app/reopenRidingRows";
 import type { PdfJointXi, PdfLocalStructure, PdfWorkspace } from "@/core/project/types";
 import { overlaySavedParameters, pdfWorkspaceFrom } from "@/app/projectIo";
 import type { AtomSite, StructureModel, SymmetryOperation } from "@/core/crystal/types";
@@ -360,8 +361,15 @@ function specFor(m: PdfPageModel, fit: StructureModel, set: DistortionModeSet | 
       // The magnetic build's rows join the nuclear ones.
       ? buildMpdfSpec(fit, pattern, { magnetic: spin.magnetic, params: [...spin.params], bindings: [...spin.bindings] }, ties)
       : buildPdfSpec(fit, pattern, ties);
-  // Mode amplitudes in place of the per-coordinate position rows.
-  return set ? { ...base, ...withDistortionModes({ params: base.params, bindings: base.bindings }, set) } : base;
+  // Mode amplitudes in place of the per-coordinate position rows; a mode's binding on a riding hydrogen's position goes
+  // (its position follows its parent), and a mode that moved riding hydrogens alone goes with it (task 036, round 2).
+  if (!set) return base;
+  const modes = withDistortionModes({ params: base.params, bindings: base.bindings }, set);
+  const isOwn = riderOwnBinding([fit, ...extraPhases]);
+  const bindings = modes.bindings.filter((b) => !isOwn(b));
+  const bound = new Set(bindings.map((b) => b.parameterId));
+  const lostAll = new Set(modes.bindings.filter(isOwn).map((b) => b.parameterId).filter((id) => !bound.has(id)));
+  return { ...base, params: modes.params.filter((p) => !lostAll.has(p.id)), bindings };
 }
 
 /** The fit structure of a page: the loaded one (parentized under a mode set), in the ADP model switched to, over the seeds given. */
