@@ -247,15 +247,49 @@ approximate, however plausible its output looks.
 ## Powder diffraction
 
 **Low counts**
-- **A fit of few counts per point reads low, and this is not fixed.** The
+- **A fit of few counts per point reads low, unless you turn on the switch below.** The
   weights are 1/σ² with σ² the observed count (1 at zero counts), so a point
   that happened to come out low pulls harder than one that came out high. A
   flat background of 1 count reads 26 % low, of 2 counts 32 %, of 5 counts
-  24 %; on a background of 1 count the area of a peak 5 counts high reads 25 %
-  low, and of one 1 count high 38 %. The esds do not show it. Bin the data, or
-  count longer, before trusting intensities (scale, B, occupancy, moments)
-  there. Weights taken from the calculated curve would remove the bias; they
-  are not implemented.
+  24 %, of 100 counts 1 %; on a background of 1 count the area of a peak 5
+  counts high reads 25 % low, and of one 1 count high 38 %. The esds do not
+  show it. Bin the data, count longer, or use the switch below, before
+  trusting intensities (scale, B, occupancy, moments) there.
+- **The switch "weights from the calculated curve"** (over the parameters;
+  `set_weights` for the Copilot, `calculatedWeights` of MCP's
+  `build_refinement`; off by default) takes σ² = max(y_calc, 1). A
+  background of 1 to 100 counts then comes out within 1 to 2 % where the model
+  is right. It is for raw counts only: whole numbers with no σ, or with σ = √y
+  at every point; other data are refused with the reason.
+  √y is judged to half a unit in the last decimal of the σ values, and whole σ
+  must be √y exactly. The precision is read from the σ values themselves, as
+  the most decimals any σ in the column shows. A σ column whose values all end
+  in 0 at the last printed place is therefore judged one decimal coarser. A
+  tiny file (counts 1, 1, 4, 4, 2 with σ 1.00, 1.00, 2.00, 2.00, 1.40) can
+  then pass as raw counts, and a column printed 100.00… is read as whole
+  numbers and refused. Real files of hundreds of points show their full
+  precision. Keeping the printed decimals is left for the MATERIA audit.
+  With it on:
+  - **The 5σ rule, MATERIA's own**: a point more than 5 × √max(y_calc, 1) from
+    the curve keeps the σ of its observed count. Without it two unmodelled peaks pulled a
+    background 35 % up; with it 3 to 5 %, where the observed counts gave 2 % at
+    100 counts and hid it under their own bias at a few.
+  - **The floor of 1**: below about 1 count per point the weights are floored at
+    1, so the fit is close to, not exactly at, the Poisson best fit. Values stay
+    right; on a background of 0.3 counts the esd of a peak's height is about a
+    third too small, and the GoF of a right model 0.6.
+  - **wR and GoF are of the curve they belong to**: two models of one low-count
+    pattern are scored with slightly different weights, and neither can be
+    compared with a wR by the observed counts. A better fit can have a higher wR:
+    staged fits, restarts and the magnetic ranking compare the misfit the fit
+    minimises (the Poisson deviance, but for the two rules above) instead.
+  - The Le Bail step of the Prefit and MCP's cell check, which refine the cell
+    from peak positions, still weigh by the observed counts.
+  - The files for FullProf and GSAS-II carry √y_obs, and those programs weigh by
+    it: at low counts they read lower than a fit with the switch on. The
+    bundle's README and its CIF say which weights MATERIA used.
+  - Data that are not raw counts keep the bias: the calculated curve alone does
+    not give the variance of a point divided by a spectrum.
 - Zeros of raw counts are fitted. Before 2026-12-22 zeros were left out of the
   fit, wR, GoF and the point count where there were five or more of them and 0
   was the commonest value at or below 0, which kept the high side of the noise

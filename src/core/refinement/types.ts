@@ -400,6 +400,12 @@ export interface RefinementResult {
   readonly agreement: AgreementFactors;
   /** Per-iteration history, oldest first. */
   readonly history: readonly RefinementIteration[];
+  /**
+   * Of a fit whose weights follow its curve (RefinementProblem.weightsAt), and
+   * of no other: what it minimised, at the curve it ends on, and the degrees of
+   * freedom. Its χ² and wR have that curve's own weights, so a choice between two such fits compares this.
+   */
+  readonly minimised?: { readonly misfit: number; readonly dof: number };
   /** SVD/correlation diagnostics for judging whether the fit is well-posed. */
   readonly diagnostics?: RefinementDiagnostics;
   /** Human-readable notes, warnings, or failure reason. */

@@ -62,10 +62,11 @@ export interface StagedRefinementResult {
  * WORSE are rejected rather than carried forward — at the right granularity.
  *
  * STAGE-level rejection (revert everything the stage did) only for genuine
- * divergence: the wR worsened (freeing parameters can only ever lower χ² at
- * the optimum), or freeing the new group INFLATED the esd of a previously
- * determined parameter with no newcomer to blame (the classic "adding X
- * destabilizes everything").
+ * divergence: the fit worsened (freeing parameters can only ever lower χ² at
+ * the optimum), read off wR, or off what the fit minimises where its weights
+ * follow its curve (`measureOf`); or freeing the new group INFLATED the esd of
+ * a previously determined parameter with no newcomer to blame (the classic
+ * "adding X destabilizes everything").
  *
  * PARAMETER-level refixing (keep the stage, re-fix the culprit at its
  * pre-stage value) for pathologies of individual newly-freed parameters: a
@@ -134,6 +135,23 @@ const wholeStage = (stageReason: string | null): StageGuardVerdict => ({ stageRe
  *  take part in it. */
 const PARTICIPATION = 1e-2;
 
+/** The quantity two fits of the stages are compared by, on wR's scale (a square root of a sum of squares): wR; of a fit whose
+ *  weights follow its curve (RefinementResult.minimised) the square root of what it minimised, since two such wR have two sets of weights. */
+interface FitMeasure {
+  readonly value: number | undefined;
+  /** Of `value`: a difference this small is round-off, not a change of the fit. */
+  readonly roundOff: number;
+  readonly text: string;
+}
+const measureOf = (r: RefinementResult, roundOff: number): FitMeasure =>
+  r.minimised
+    ? { value: Number.isNaN(r.minimised.misfit) ? Infinity : Math.sqrt(r.minimised.misfit), roundOff: MISFIT_ROUND_OFF, text: r.minimised.misfit.toPrecision(5) }
+    : { value: r.agreement.rWeighted, roundOff, text: pct(r.agreement.rWeighted) };
+/** What `measureOf` reads, for the reasons. */
+const measureName = (r: RefinementResult): string => (r.minimised ? "the misfit the fit minimises (the Poisson deviance)" : "wR");
+/** The square root of a deviance is about √(points): a difference of 10⁻³ in it is no change of the fit. */
+const MISFIT_ROUND_OFF = 1e-3;
+
 /** A wR this small is an exact fit to noise-free data, whose differences are
  *  round-off (the engine's exact-fit threshold). */
 const EXACT_FIT_RWP = 1e-6;
@@ -141,7 +159,7 @@ const EXACT_FIT_RWP = 1e-6;
 const pct = (wr: number | undefined): string => (wr === undefined ? "?" : `${(100 * wr).toFixed(3)}%`);
 
 function stageGuardVerdict(
-  prev: { wr: number | undefined; esd: ReadonlyMap<string, number> },
+  prev: { fit: FitMeasure | undefined; esd: ReadonlyMap<string, number> },
   result: RefinementResult,
   previouslyFree: readonly string[],
   newcomers: readonly string[],
@@ -150,10 +168,10 @@ function stageGuardVerdict(
 ): StageGuardVerdict {
   if (guards.enabled === false) return wholeStage(null);
 
-  const wr = result.agreement.rWeighted;
+  const fit = measureOf(result, 1e-12);
   const maxInc = guards.maxWrIncrease ?? 1e-3;
-  if (prev.wr !== undefined && wr !== undefined && wr > prev.wr * (1 + maxInc) + 1e-12) {
-    return wholeStage(`wR worsened: ${pct(prev.wr)} → ${pct(wr)}`);
+  if (prev.fit?.value !== undefined && fit.value !== undefined && fit.value > prev.fit.value * (1 + maxInc) + fit.roundOff) {
+    return wholeStage(`${measureName(result)} worsened: ${prev.fit.text} → ${fit.text}`);
   }
 
   const candidates = newcomers.filter((id) => !keptFree.has(id));
@@ -274,9 +292,9 @@ function degenerateNewcomers(
 /** Whether a re-run without some newcomers fits worse than the run with them,
  *  beyond the stage tolerance — the data does use them. */
 function refixCostsFit(rerun: RefinementResult, withThem: RefinementResult, guards: StageGuardOptions): boolean {
-  const a = rerun.agreement.rWeighted;
-  const b = withThem.agreement.rWeighted;
-  return a !== undefined && b !== undefined && a > b * (1 + (guards.maxWrIncrease ?? 1e-3)) + EXACT_FIT_RWP;
+  const a = measureOf(rerun, EXACT_FIT_RWP);
+  const b = measureOf(withThem, EXACT_FIT_RWP).value;
+  return a.value !== undefined && b !== undefined && a.value > b * (1 + (guards.maxWrIncrease ?? 1e-3)) + a.roundOff;
 }
 
 /**
@@ -298,7 +316,7 @@ function* stagedCore(
   const stageResults: StageResult[] = [];
   let final: RefinementResult | undefined;
 
-  let lastAcceptedWr: number | undefined;
+  let lastAcceptedFit: FitMeasure | undefined;
   const earlierAtomMoves: LargeAtomMove[] = [];
   let lastAcceptedEsd: ReadonlyMap<string, number> = new Map();
   for (const stage of stages) {
@@ -336,7 +354,7 @@ function* stagedCore(
     for (;;) {
       const newcomers = newlyFreed.filter((id) => freed.has(id));
       const verdict = stageGuardVerdict(
-        { wr: lastAcceptedWr, esd: lastAcceptedEsd }, result, previouslyFree, newcomers,
+        { fit: lastAcceptedFit, esd: lastAcceptedEsd }, result, previouslyFree, newcomers,
         new Set(kept.map((k) => k.id)), guards,
       );
       if (verdict.stageReason !== null) {
@@ -349,7 +367,7 @@ function* stagedCore(
         if (refixCostsFit(rerun, result, guards)) {
           for (const r of verdict.singular) {
             freed.add(r.id);
-            kept.push({ id: r.id, reason: `${r.reason}; re-fixing raised wR ${pct(result.agreement.rWeighted)} → ${pct(rerun.agreement.rWeighted)}` });
+            kept.push({ id: r.id, reason: `${r.reason}; re-fixing raised ${measureName(result)} ${measureOf(result, 0).text} → ${measureOf(rerun, 0).text}` });
           }
           continue;
         }
@@ -413,7 +431,8 @@ function* stagedCore(
       final = result;
     }
     earlierAtomMoves.push(...moved);
-    lastAcceptedWr = result.agreement.rWeighted ?? lastAcceptedWr;
+    const fit = measureOf(result, 0);
+    if (fit.value !== undefined) lastAcceptedFit = fit;
     lastAcceptedEsd = new Map(runFree.map((id) => [id, result.esd[id] ?? 0]));
   }
 

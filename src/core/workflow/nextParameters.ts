@@ -20,7 +20,7 @@
  */
 
 import type { ParameterKind, RefinementParameter } from "@/core/refinement/types";
-import type { RefinementProblem } from "@/core/refinement/engine";
+import { weightedAtStart, type RefinementProblem } from "@/core/refinement/engine";
 import { chiSquared } from "@/core/refinement/factors";
 import { solveSymmetricPseudoInverse, type Matrix } from "@/core/math/linalg";
 import { DEFAULT_STAGE_KINDS, type StageKinds } from "@/core/workflow/structureRefinement";
@@ -60,9 +60,10 @@ export interface NextParameterRanking {
  * are probed. Groups default to the staged-refinement kind groups.
  */
 export function rankNextParameterGroups(
-  problem: RefinementProblem,
+  given: RefinementProblem,
   groups: readonly StageKinds[] = DEFAULT_STAGE_KINDS,
 ): NextParameterRanking {
+  const problem = weightedAtStart(given);
   const values: Record<string, number> = {};
   for (const p of problem.parameters) values[p.id] = p.value;
   const baseline = problem.calculate(values);

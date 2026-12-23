@@ -14,7 +14,7 @@ import type { PowderPattern } from "@/core/diffraction/types";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { magneticLines } from "@/core/magnetic/magneticLines";
 import { magneticIonCandidates } from "@/core/magnetic/magneticIons";
-import { excludedPointMask, selectPoints, type GivenSigma } from "@/core/refinement/pointSelection";
+import { curveSigma, excludedPointMask, selectPoints, type GivenSigma } from "@/core/refinement/pointSelection";
 import { relativeLineWidth } from "@/core/diagnostics/assessment";
 
 /** The residual as assess_refinement and residualPeaks take it. */
@@ -79,20 +79,21 @@ function positiveExtent(values: readonly number[]): [number, number] | null {
 
 const aligned = (yObs: readonly number[], points: readonly GivenSigma[] | null): readonly GivenSigma[] | null => (points && points.length === yObs.length ? points : null);
 
-/** Each point's σ, the fit's (pointSelection.ts): what every agreement factor and χ² is weighted with. */
-export function pointSigma(yObs: readonly number[], points: readonly GivenSigma[] | null): number[] {
-  return [...selectPoints(yObs, aligned(yObs, points)).sigma];
+/** Each point's σ beside the calculated curve, the fit's (pointSelection.ts `curveSigma`): what every agreement factor and χ² is weighted with. */
+export function pointSigma(yObs: readonly number[], points: readonly GivenSigma[] | null, yCalc: readonly number[], calculated: boolean | undefined): number[] {
+  return [...curveSigma(selectPoints(yObs, aligned(yObs, points)), yObs, yCalc, calculated)];
 }
 
 /**
  * Each point's σ for asking whether a residual stands above the noise, never
- * for an agreement factor: the fit's, except where the file gives an error
- * that is not positive. The fit weighs such a point 1; read as σ = 1 a strong
- * one would be significant by that alone, so it has √max(y, 1) here.
+ * for an agreement factor: that of the observed value (pointSelection.ts), also
+ * where the fit weighs raw counts by its curve; except where the file gives an
+ * error that is not positive. The selection weighs such a point 1; read as σ = 1 a
+ * strong one would be significant by that alone, so it has √max(y, 1) here.
  */
 export function significanceSigma(yObs: readonly number[], points: readonly GivenSigma[] | null): number[] {
   const given = aligned(yObs, points);
-  return pointSigma(yObs, points).map((fit, i) => {
+  return selectPoints(yObs, given).sigma.map((fit, i) => {
     const s = given?.[i]?.sigma;
     return s !== undefined && s <= 0 ? Math.sqrt(Math.max(yObs[i]!, 1)) : fit;
   });

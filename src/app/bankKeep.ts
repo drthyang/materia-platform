@@ -32,7 +32,7 @@ import type { RefinementParameter } from "@/core/refinement/types";
 import type { Session } from "@/app/powderSession";
 import { buildPowderSpec } from "@/app/powderSpec";
 import { buildSpecFor, keptBindings, keptRows } from "@/app/powderSession";
-import { changed, firstVisitBackground, type FitWindow, type PowderPage } from "@/app/powderPage";
+import { changed, firstVisitBackground, weightingOf, type FitWindow, type PowderPage } from "@/app/powderPage";
 import { followDataBank, followStepLabel, loadFollowStepLabel, type BankFollow } from "@/app/bankFollow";
 import { parameterGroupOf } from "@/app/ui/parameterGroups";
 import { rowsForPhases } from "@/app/multiPhaseSpec";
@@ -156,7 +156,7 @@ export function withRefinementKept(before: PowderPage, after: PowderPage, own: B
     ...(b.corrections !== undefined ? { corrections: b.corrections } : {}),
     powderParams: rows,
     powderBindings: keptBindings(spec.bindings, b.powderBindings),
-    powderProfile: { ...spec.profile, ...(backgroundType ? { backgroundType } : {}) },
+    powderProfile: { ...spec.profile, ...(backgroundType ? { backgroundType } : {}), ...weightingOf(b.powderProfile.calculatedWeights) },
   });
 }
 

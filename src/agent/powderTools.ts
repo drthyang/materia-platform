@@ -29,6 +29,7 @@ import { k0MagneticHint, oneCurve, physicalFindings, residualPeaks } from "@/cor
 import { structureChecks } from "@/core/diagnostics/structureChecks";
 import { reviewSymmetry } from "@/core/diagnostics/symmetryReview";
 import { formatWt, fractionsOf } from "@/core/diagnostics/phaseFractions";
+import { requireRawCounts } from "@/core/workflow/powder";
 import { fittedPoints, pointSigma, powderResidual, significanceSigma, type PowderResidual } from "@/core/diagnostics/powderResidual";
 import { unexplainedPeaks, type PeakReading } from "@/core/diagnostics/unexplainedPeaks";
 import { diagnoseFit, diagnosisText, durbinWatsonSentence, fitDiagnosisView } from "@/core/diagnostics/fitDiagnosis";
@@ -362,6 +363,16 @@ export const POWDER_PLANS: Plans<PowderAgentPort> = {
     ].join(" · ");
     return change(preview, () => {
       set(update);
+      return undefined;
+    });
+  },
+  set_weights: (input, s, port) => {
+    const now = !!s.settings.calculatedWeights;
+    if (now === input.calculated) return nothing(`the weights are already from the ${now ? "calculated curve" : "observed counts"}`);
+    if (input.calculated) requireRawCounts("weights from the calculated curve are", s.pattern);
+    const set = handler(port.setCalculatedWeights, "this page has no weighting to set");
+    return change(input.calculated ? "Weights from the calculated curve (σ² = max(y_calc, 1); a point more than 5 × √max(y_calc, 1) from the curve keeps the σ of its observed count)" : "Weights from the observed counts (the default)", () => {
+      set(input.calculated);
       return undefined;
     });
   },
@@ -973,7 +984,7 @@ const WIDTH_KINDS = ["profileU", "profileV", "profileW", "profileX"] as const;
 function fitDiagnosisOf(s: PowderLiveState): ReturnType<typeof fitDiagnosisView> {
   if (!s.d) throw new Error("this pattern's axis cannot be converted to d-spacing (no wavelength or TOF calibration)");
   const curves = s.curves;
-  const sigma = pointSigma(curves.yObs, s.pattern.points);
+  const sigma = pointSigma(curves.yObs, s.pattern.points, curves.yCalc, s.profile.calculatedWeights);
   const include = fittedPoints(curves.x, curves.yObs, s.pattern.points, s.fitRange);
   const reflections = powderReflectionObsCalc(s.structure, s.pattern, [...s.parameters], [...s.bindings], s.profile, s.magnetic, s.fitRange, s.extraPhases, "rietveld", {
     yCalc: [...curves.yCalc], sigma, include,
@@ -1034,7 +1045,7 @@ export function powderReportChecks(s: PowderLiveState, probe: RefinementResult |
         : { name: "Residual peaks", status: "pass", detail: "No residual peak stands 5σ above its own noise." });
   }
   // The serial correlation of the residual: a systematic misfit makes the esds optimistic.
-  const sigma = pointSigma(s.curves.yObs, s.pattern.points);
+  const sigma = pointSigma(s.curves.yObs, s.pattern.points, s.curves.yCalc, s.profile.calculatedWeights);
   const include = fittedPoints(s.curves.x, s.curves.yObs, s.pattern.points, s.fitRange);
   const v = powderValidation({ x: s.curves.x, yObs: s.curves.yObs, yCalc: s.curves.yCalc, sigma, include, nParams: s.parameters.filter((p) => !p.fixed && !p.expression).length });
   if (v.durbinWatson) {

@@ -45,7 +45,7 @@ export type AgentCard = "structure" | "data" | "instrument" | "pattern" | "param
 export type PowderStageId = "range" | "check" | "base" | "positions" | "profile" | "adp" | "occupancy" | "corrections" | "symmetry";
 
 /** What the user's words may ask for, each a set of phrases (toolScope.ts). */
-export type AskTopic = "magnetic" | "impurity" | "symmetry" | "occupancy" | "posterior" | "geometry" | "report" | "background" | "strain" | "adp" | "corrections" | "xray" | "tie" | "cellCheck";
+export type AskTopic = "magnetic" | "impurity" | "symmetry" | "occupancy" | "posterior" | "geometry" | "report" | "background" | "strain" | "adp" | "corrections" | "xray" | "tie" | "weights" | "cellCheck";
 
 /** Where a local model is offered a tool (toolScope.ts); every tool is offered on its pages once it has been called. */
 export interface ToolOffer {
@@ -466,6 +466,18 @@ const TOOLS = [
     pages: ["powder"],
     cards: ["parameters"],
     offer: { powder: ["profile", "corrections", "finish"], asked: ["corrections"] },
+  },
+  {
+    name: "set_weights",
+    title: "Change the weights",
+    description:
+      "Powder page only, raw counts only (whole numbers with no σ, or with σ = √y at every point; refused on other data, with the reason). The user's option, off by default: call it only when the user asks for it. `calculated: true` weighs each point by the calculated curve, σ² = max(y_calc, 1), instead of its observed count, σ² = y_obs: with few counts per point the observed counts pull the background and the scale low, and the calculated curve does not. The 5σ rule: a point more than 5 × √max(y_calc, 1) from the curve keeps the σ of its observed count (a peak the model lacks). Below about 1 count per point the weights are floored at 1, so the fit is close to, not exactly at, the Poisson best fit. Clears the last result: refine again. wR with it on and wR with it off have different weights: do not compare them. get_state's settings have `calculatedWeights: true` while it is on.",
+    inputSchema: { calculated: z.boolean().describe("true: weights from the calculated curve; false: from the observed counts (the default)") },
+    effect: "change",
+    pages: ["powder"],
+    cards: ["parameters", "result"],
+    offer: { powder: ["finish"], asked: ["weights"] },
+    alwaysAsk: true,
   },
   {
     name: "add_antisite",
