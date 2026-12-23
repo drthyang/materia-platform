@@ -96,6 +96,19 @@ would make k₂ ½: "… Restore removes the tie on k₂, which would not give t
 "The row it followed is unchanged" is said only where every row the tie names is unchanged ("=
 sum(prop_k1, lead)" is not). Both fail at `5a87507b`.
 
+## The last fix (2026-12-22, the owner's D-33)
+
+One rule on the end result, not case by case: Restore sets each k row off its fraction to it; the
+whole tie set is then resolved with the page's resolver, and a k row whose value is not its
+fraction (10⁻¹²) loses its tie and is held at the fraction, the cause first (a row that misses only
+through another k row that misses keeps its tie for that pass; in a loop every one goes); again
+until every k row lands. Every other tie stays. The notice says "unchanged" only where each row
+the dropped tie named has the same resolved value before and after Restore. Tests (each checks the
+live k after Restore and the notice), the first three failing at `7ea28767`: a chain k₂ = 2·k₁,
+k₃ = 0.5·k₂ (both ties go; k (¼, ¼, ¼)); k₁ = lead with k₂ = k₁ (k₁'s tie goes, k₂'s stays; k (¼,
+¼, 0)); middle = k₁, k₂ = 2·middle (k₂'s tie goes, middle not called unchanged); and the earlier
+cases on the same rule ("= prop_k1" kept, "= 2*prop_k1" and "sum(prop_k1, lead)" dropped).
+
 ## What changes for users
 
 A magnetic powder refinement with a commensurate k no longer moves k; "Refine k" is not offered
