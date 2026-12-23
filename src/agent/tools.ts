@@ -107,6 +107,8 @@ export interface LiveToolSpec {
   readonly keep?: true;
   /** A tool of the powder page's magnetic analysis step (magneticTools.ts). */
   readonly magneticStep?: true;
+  /** A magnetic change whose outcome has a model's wR, or puts that model on the page: it says the points left out of the fit too (`pointsLeftOut`). */
+  readonly saysPointsLeftOut?: true;
   /** What it gives a final answer, when it answered (evidence.ts). */
   readonly evidence?: readonly Evidence[];
   /** A call that answered ends the model's turn: the user answers in their next message (chat.ts). */
@@ -689,6 +691,7 @@ const TOOLS = [
     cards: [],
     offer: { magnetic: true, asked: ["magnetic"] },
     magneticStep: true,
+    saysPointsLeftOut: true,
     skill: "magnetic-analysis",
   },
   {
@@ -702,6 +705,7 @@ const TOOLS = [
     cards: [],
     offer: { magnetic: true, asked: ["magnetic"] },
     magneticStep: true,
+    saysPointsLeftOut: true,
     skill: "magnetic-analysis",
   },
   {
@@ -732,6 +736,7 @@ const TOOLS = [
     cards: ["parameters"],
     offer: { magnetic: true, asked: ["magnetic"] },
     magneticStep: true,
+    saysPointsLeftOut: true,
     skill: "magnetic-analysis",
   },
   {
