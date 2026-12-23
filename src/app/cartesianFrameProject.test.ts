@@ -20,7 +20,8 @@ const dir = "src/app/fixtures/cartesianFrame";
 const reportOf = (name: string): string => {
   const f = parseProject(readFileSync(`${dir}/${name}.materia.json`, "utf8"));
   const ws = f.workspace as SingleCrystalWorkspace;
-  return reportMarkdown(reportInputOf(singleCrystalPage(f.structures[0]!, ws.dataset, { restore: ws })));
+  // The fixture's "Report written" date: without it the report takes today's, and the test passes on one day only.
+  return reportMarkdown({ ...reportInputOf(singleCrystalPage(f.structures[0]!, ws.dataset, { restore: ws })), date: new Date("2026-12-22T12:00:00Z") });
 };
 
 describe("task 008: projects saved by main", () => {
