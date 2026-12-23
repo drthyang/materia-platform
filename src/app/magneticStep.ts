@@ -19,7 +19,7 @@ import { searchPropagationVector, type KCandidate } from "@/core/magnetic/kSearc
 import { centringTranslations } from "@/core/crystal/symmetry";
 import { magneticSubgroupLattice, latticeRepresentatives, maximalWithMoment, type LatticeCandidate } from "@/core/magnetic/subgroupLattice";
 import { buildMagneticModel, momentFitRows, type MagneticModelBuild } from "@/core/magnetic/momentModel";
-import { propagationKParameters } from "@/core/magnetic/refinableK";
+import { offeredKParameters } from "@/core/magnetic/refinableK";
 import { fitMomentsWithRestarts, RANK_RESTARTS, type MomentFit } from "@/core/magnetic/momentRestarts";
 import { ALTERNATION_MAX_ROUNDS, ALTERNATION_SHIFT_TOLERANCE, reportedFitLabel, zeroStartSentences, type UndeterminedFamily, type ZeroStartTest } from "@/core/magnetic/momentsFit";
 import { isOverModulation, modelAlongAxes, momentMagnitude, OVER_MODULATION } from "@/core/magnetic/moment";
@@ -540,7 +540,7 @@ export interface Handoff {
  * the phase gauge and a derived row held) and, with k, the k components the
  * little group leaves free.
  */
-export function handoff(build: MagneticModelBuild, amps: Readonly<Record<string, number>>, kRows: ReturnType<typeof propagationKParameters> | null): Handoff {
+export function handoff(build: MagneticModelBuild, amps: Readonly<Record<string, number>>, kRows: ReturnType<typeof offeredKParameters> | null): Handoff {
   return {
     magnetic: applyMagneticMoments(build.magnetic, build.bindings, amps),
     params: [...fitRows(build, amps), ...(kRows ? kRows.params.map((p) => ({ ...p, fixed: !!p.expression })) : [])],
@@ -695,7 +695,7 @@ export interface StepView {
   readonly options: ModelOptions;
   /** The chosen group's moment model. */
   readonly build: MagneticModelBuild | null;
-  readonly kRows: ReturnType<typeof propagationKParameters> | null;
+  readonly kRows: ReturnType<typeof offeredKParameters> | null;
   readonly canRefineK: boolean;
   readonly resolvedAmps: Readonly<Record<string, number>>;
   readonly applied: MagneticModel | null;
@@ -810,7 +810,7 @@ export function stepView(s: StepState, at: StepInputs, slots: StepSlots): StepVi
   });
   const chosenOps = s.framework === "msg" ? (s.chosen != null ? reps[s.chosen]?.candidate.operations ?? null : null) : combo && !("failure" in combo) ? combo.operations : null;
   const build = memo("build", [chosenOps, structure, s.ions, options, ...s.k], () => (chosenOps ? buildFor(structure, s.k, s.ions, chosenOps, options) : null));
-  const kRows = memo("kRows", [structure, build], () => (build ? propagationKParameters(structure, build.magnetic) : null));
+  const kRows = memo("kRows", [structure, build], () => (build ? offeredKParameters(structure, build.magnetic) : null));
   const canRefineK = at.allowRefineK && !!kRows && kRows.params.length > 0;
   const resolvedAmps = memo("amps", [build, s.amps], () => (build ? resolvedAmplitudes(build, s.amps) : s.amps));
   const applied = memo("applied", [build, resolvedAmps], () => (build ? applyMagneticMoments(build.magnetic, build.bindings, resolvedAmps) : null));

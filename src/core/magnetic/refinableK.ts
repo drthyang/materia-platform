@@ -34,10 +34,10 @@ import { centringTranslations } from "@/core/crystal/symmetry";
 import { momentAnchorPosition } from "@/core/crystal/cellExpansion";
 import type { Vec3 } from "@/core/math/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
-import { parseTie } from "@/core/refinement/constraints";
+import { resolveTies, tieReferences } from "@/core/refinement/constraints";
 import { littleGroup } from "@/core/magnetic/magneticGroups";
 import { allowedFourierModes, nullSpace, quadratureOf } from "@/core/magnetic/allowedMoments";
-import { classifyPropagation } from "@/core/magnetic/propagation";
+import { classifyPropagation, kFraction, readK } from "@/core/magnetic/propagation";
 import type { MagneticModel } from "@/core/magnetic/types";
 
 /** Binding target keys of the three k components (reciprocal-lattice units). */
@@ -234,35 +234,214 @@ export function resolvePropagation(
 }
 
 /**
+ * The k rows a powder page or MCP offers (the owner's decision, 2026-12-22, "a
+ * commensurate k is held, never refined"): propagationKParameters' rows, none
+ * for a commensurate k, with the reason. Its own reasons (a self-conjugate k,
+ * one fixed by the little group) come first.
+ */
+export function offeredKParameters(structure: StructureModel, magnetic: MagneticModel): PropagationKParameters {
+  const rows = propagationKParameters(structure, magnetic);
+  const k = magnetic.propagation[0];
+  const held = rows.params.length > 0 && k ? commensurateKText(k) : null;
+  return held ? { params: [], bindings: [], directions: [], notes: [held] } : rows;
+}
+
+/**
+ * Why a commensurate k is held, or null for an incommensurate one: each
+ * component the fraction p/q (q ≤ 12) it is written as (kFraction, the reading
+ * the supercell uses). The owner's decision of 2026-12-22, "a commensurate k is
+ * held, never refined", on the powder page.
+ */
+export function commensurateKText(k: Vec3): string | null {
+  const read = readK(k);
+  if (!("k" in read)) return null;
+  // A rough decimal (0.17) reads as its fraction (⅙): named, so that one who means an incommensurate k writes more decimals.
+  const rough = k.some((v, i) => Math.abs(v - read.k[i]!) > 1e-12);
+  const asRead = `(${read.k.map((v) => fractionText(v)).join(", ")})`;
+  const written = `(${k.map((v) => String(Number(v.toPrecision(10))).replace(/^-/, "−")).join(", ")})`;
+  return `k = ${rough ? `${written}, read as ${asRead} (more decimals for an incommensurate k),` : asRead} is commensurate (each component a fraction with denominator ≤ 12): it is held, never refined; k is refined only for an incommensurate k`;
+}
+
+/**
+ * The commensurate k a model's k rows hold (the owner's rule, 2026-12-22): each
+ * component with a k row is the fraction the row was built at (its
+ * initialValue, kept in the saved file) where that reads as one (kFraction);
+ * the others the model's; as written (readK gives the fractions). A fit that writes a refined k into the model (main's
+ * Refine did) leaves the rows' initialValue as built. Null where it is not
+ * commensurate.
+ */
+export function heldK(magnetic: MagneticModel | null, parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[]): Vec3 | null {
+  const k = magnetic?.propagation[0];
+  if (!k) return null;
+  const out: [number, number, number] = [k[0], k[1], k[2]];
+  for (const b of bindings) {
+    if (b.kind !== "propagationK" || !b.targetKey) continue;
+    const i = (K_COMPONENT_KEYS as readonly string[]).indexOf(b.targetKey);
+    const row = parameters.find((p) => p.id === b.parameterId);
+    if (i < 0 || !row) continue;
+    // As written (0.17), so that the refusal says how it was read (⅙).
+    if ("value" in kFraction(row.initialValue)) out[i] = row.initialValue;
+  }
+  // As written (0.17 stays 0.17, which commensurateKText names as read as ⅙); null where it does not read as a fraction.
+  return "k" in readK(out) ? out : null;
+}
+
+const GLYPHS: Readonly<Record<string, string>> = { "1/2": "½", "1/3": "⅓", "2/3": "⅔", "1/4": "¼", "3/4": "¾", "1/5": "⅕", "2/5": "⅖", "3/5": "⅗", "4/5": "⅘", "1/6": "⅙", "5/6": "⅚", "1/8": "⅛", "3/8": "⅜", "5/8": "⅝", "7/8": "⅞" };
+
+/** A component of a commensurate k as read (kFraction's p/q, q ≤ 12): "1/3", "-1/4", "0"; `glyph`: "⅓" where one exists. Its decimals where it is no such fraction. */
+export function fractionText(v: number, glyph = false): string {
+  for (let q = 1; q <= 12; q++) {
+    const p = Math.round(v * q);
+    if (Math.abs(p / q - v) > 1e-9) continue;
+    if (q === 1) return String(p);
+    const text = `${Math.abs(p)}/${q}`;
+    return `${p < 0 ? "−" : ""}${glyph ? GLYPHS[text] ?? text : text}`;
+  }
+  return String(Number(v.toPrecision(10)));
+}
+
+const SUBSCRIPT = ["₁", "₂", "₃"] as const;
+
+/**
+ * A saved k row whose value is off its model's commensurate k (the owner's
+ * decision, 2026-12-22): a project saved before k was held keeps its saved
+ * calculation on opening (a bound k row overrides the model's k, held or not:
+ * core/workflow/magnetic.ts), and the page says so with one click that
+ * restores the row to the model's fraction and holds it. Null where every k row
+ * is at its model's value, or the model's k is not commensurate.
+ */
+export function savedKOffModel(magnetic: MagneticModel | null, parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[]): { readonly line: string; readonly label: string; readonly restore: readonly { readonly id: string; readonly value: number; readonly untie: boolean }[]; readonly k: Vec3 } | null {
+  const written = heldK(magnetic, parameters, bindings);
+  const read = written ? readK(written) : null;
+  if (!read || !("k" in read)) return null;
+  const k = read.k;
+  const off: { id: string; i: number; saved: number; model: number; untie: boolean }[] = [];
+  for (const b of bindings) {
+    if (b.kind !== "propagationK" || !b.targetKey) continue;
+    const i = (K_COMPONENT_KEYS as readonly string[]).indexOf(b.targetKey);
+    const row = parameters.find((p) => p.id === b.parameterId);
+    if (i < 0 || !row || off.some((o) => o.id === row.id)) continue;
+    // A row that reads as the same fraction (0.3333 for ⅓) is no mismatch.
+    const own = kFraction(row.value);
+    if (!("value" in own) || Math.abs(own.value - k[i]!) > 1e-12) off.push({ id: row.id, i, saved: row.value, model: k[i]!, untie: !!row.expression });
+  }
+  if (off.length === 0) return null;
+  // One rule on the end result (the owner's D-33): Restore sets each k row off its fraction to it; then the whole tie
+  // set is resolved with the page's resolver, and any k row whose value is not its fraction loses its tie and is held
+  // at the fraction; again until every k row lands. Every other tie stays (a symmetry line's "= prop_k1" with k₁
+  // restored too gives ¼; "= 2*prop_k1" would give ½ and goes; a chain is followed to its end).
+  const kRows: { id: string; i: number; target: number }[] = [];
+  for (const b of bindings) {
+    if (b.kind !== "propagationK" || !b.targetKey) continue;
+    const i = (K_COMPONENT_KEYS as readonly string[]).indexOf(b.targetKey);
+    if (i >= 0 && parameters.some((p) => p.id === b.parameterId) && !kRows.some((r) => r.id === b.parameterId)) kRows.push({ id: b.parameterId, i, target: k[i]! });
+  }
+  const restoredIds = new Set(off.map((o) => o.id));
+  const untie = new Set<string>();
+  const resolveWith = (rows: readonly RefinementParameter[]): Record<string, number> | null => {
+    try { return resolveTies(rows, Object.fromEntries(rows.map((p) => [p.id, p.value]))); } catch { return null; }
+  };
+  const restoredRows = (): RefinementParameter[] => parameters.map((p) => {
+    const r = kRows.find((x) => x.id === p.id);
+    if (!r || !restoredIds.has(p.id)) return p;
+    if (untie.has(p.id) || !p.expression) {
+      const { expression: _x, ...rest } = p;
+      return { ...rest, value: r.target } as RefinementParameter;
+    }
+    return { ...p, value: r.target };
+  });
+  let after = resolveWith(restoredRows());
+  for (let pass = 0; pass <= kRows.length; pass++) {
+    const bad = kRows.filter((r) => !(Math.abs((after?.[r.id] ?? NaN) - r.target) <= 1e-12));
+    if (bad.length === 0) break;
+    let changed = false;
+    for (const r of bad) if (!restoredIds.has(r.id)) { restoredIds.add(r.id); changed = true; }
+    // A row that misses its fraction only through another k row that misses it keeps its tie for now: the cause goes
+    // first (k₁ "= lead" goes, k₂ "= prop_k1" then lands); where none is the cause alone (a loop), every one goes.
+    const badIds = new Set(bad.map((r) => r.id));
+    const refsOf = (id: string): string[] => { try { return tieReferences(parameters.find((p) => p.id === id)!.expression ?? ""); } catch { return []; } };
+    const tied = bad.filter((r) => parameters.find((p) => p.id === r.id)!.expression && !untie.has(r.id));
+    const causes = tied.filter((r) => !refsOf(r.id).some((ref) => badIds.has(ref) && !untie.has(ref)));
+    for (const r of causes.length ? causes : tied) { untie.add(r.id); changed = true; }
+    if (!changed) break;
+    after = resolveWith(restoredRows());
+  }
+  for (const r of kRows) {
+    if (!restoredIds.has(r.id) || off.some((o) => o.id === r.id)) continue;
+    off.push({ id: r.id, i: r.i, saved: parameters.find((p) => p.id === r.id)!.value, model: r.target, untie: false });
+  }
+  for (const o of off) o.untie = untie.has(o.id);
+  // "Unchanged" by the resolved values: every row the tie named, before Restore and after.
+  const before = resolveWith(parameters);
+  const unchangedRefs = new Map<string, boolean>();
+  for (const id of untie) {
+    const row = parameters.find((p) => p.id === id)!;
+    try {
+      unchangedRefs.set(id, tieReferences(row.expression!).every((ref) => before && after && Math.abs((before[ref] ?? NaN) - (after[ref] ?? NaN)) <= 1e-12));
+    } catch { unchangedRefs.set(id, false); }
+  }
+  off.sort((x, y) => x.i - y.i);
+  const savedText = off.map((o) => `k${SUBSCRIPT[o.i]} = ${String(Number(o.saved.toPrecision(10))).replace(/^-/, "−")}`).join(", ");
+  const modelText = off.map((o) => `k${SUBSCRIPT[o.i]} = ${fractionText(o.model, true)}`).join(", ");
+  // "Unchanged" only where every row the tie names is left as it is.
+  const tiedText = (rows: typeof off): string => rows.map((o) => `k${SUBSCRIPT[o.i]}`).join(", ");
+  const keepsRefs = off.filter((o) => o.untie && unchangedRefs.get(o.id) === true);
+  const movesRefs = off.filter((o) => o.untie && unchangedRefs.get(o.id) !== true);
+  const untieText = [
+    ...(keepsRefs.length ? [` Restore removes the tie on ${tiedText(keepsRefs)}; the row${keepsRefs.length === 1 ? "" : "s"} ${keepsRefs.length === 1 ? "it" : "they"} followed ${keepsRefs.length === 1 ? "is" : "are"} unchanged.`] : []),
+    ...(movesRefs.length ? [` Restore removes the tie on ${tiedText(movesRefs)}, which would not give the restored fraction.`] : []),
+  ].join("");
+  return {
+    line: `Saved ${savedText}; the model's ${modelText}.${untieText}`,
+    // One component: the owner's words ("Restore and hold ¼"); several, each named (the coordinator's decision).
+    label: off.length === 1 ? `Restore and hold ${fractionText(off[0]!.model, true)}` : `Restore and hold ${modelText}`,
+    restore: off.map((o) => ({ id: o.id, value: o.model, untie: o.untie })),
+    k,
+  };
+}
+
+/**
  * A propagation-vector row a fit would move: one free, or one tied (through any
  * chain of ties) to a free row; with that free row. Null when k is held. Where k
  * is fixed by the method (the magnetic PDF, the single-crystal fit) it is refused
  * by name.
  */
-export function movingPropagationRow(parameters: readonly RefinementParameter[]): { readonly row: RefinementParameter; readonly by: RefinementParameter } | null {
-  const byId = new Map(parameters.map((p) => [p.id, p]));
-  const freeLeader = (p: RefinementParameter, seen: Set<string>): RefinementParameter | null => {
-    if (seen.has(p.id)) return null;
-    seen.add(p.id);
-    if (!p.expression) return p.fixed ? null : p;
-    let refs: readonly string[];
-    try {
-      const t = parseTie(p.expression);
-      refs = t.kind === "linear" ? [t.refId] : t.refIds;
-    } catch {
-      return null;
-    }
-    for (const id of refs) {
-      const ref = byId.get(id);
-      const found = ref ? freeLeader(ref, seen) : null;
-      if (found) return found;
-    }
-    return null;
+export function movingPropagationRow(parameters: readonly RefinementParameter[], bindings: readonly ParameterBinding[] = []): { readonly row: RefinementParameter; readonly by: RefinementParameter } | null {
+  // A row moves k when it is bound to a component of k (k1–k3), whatever its own kind (a cellLength or momentMode
+  // row bound as propagationK moves it too); a propagationK row with no binding is taken as k; a binding to another
+  // key moves nothing.
+  const kBindings = bindings.filter((b) => b.kind === "propagationK");
+  const valid = (b: ParameterBinding): boolean => b.targetKey !== undefined && (K_COMPONENT_KEYS as readonly string[]).includes(b.targetKey);
+  const isK = (p: RefinementParameter): boolean => {
+    const own = kBindings.filter((b) => b.parameterId === p.id);
+    return own.some(valid) || (p.kind === "propagationK" && own.length === 0);
   };
   for (const row of parameters) {
-    if (row.kind !== "propagationK") continue;
-    const by = freeLeader(row, new Set());
+    if (!isK(row)) continue;
+    const by = rowMovedBy(parameters, row);
     if (by) return { row, by };
+  }
+  return null;
+}
+
+/**
+ * The free row that moves `row` in a fit: itself when free; for a tied row,
+ * judged by value, the first free row whose move (two ways) changes it (a
+ * constant tie, "= 0*lead+0.25" or "= 0.25+sum(lead,-lead)", moves nothing).
+ * Null when it stays.
+ */
+export function rowMovedBy(parameters: readonly RefinementParameter[], row: RefinementParameter): RefinementParameter | null {
+  if (!row.expression) return row.fixed ? null : row;
+  const base: Record<string, number> = Object.fromEntries(parameters.map((p) => [p.id, p.value]));
+  const at = (values: Readonly<Record<string, number>>): number => resolveTies(parameters, values)[row.id] ?? NaN;
+  const v0 = at(base);
+  for (const p of parameters) {
+    if (p.fixed || p.expression) continue;
+    const moved = [1, -1.7].some((d) => {
+      const v = at({ ...base, [p.id]: p.value + d * Math.max(1, Math.abs(p.value)) });
+      return !(Math.abs(v - v0) <= 1e-12 * Math.max(1, Math.abs(v0)));
+    });
+    if (moved) return p;
   }
   return null;
 }

@@ -12,6 +12,7 @@
  * the compute client and return what they found. Nothing here touches React.
  */
 
+import { riderOwnBinding } from "@/app/reopenRidingRows";
 import type { PdfJointXi, PdfLocalStructure, PdfWorkspace } from "@/core/project/types";
 import { overlaySavedParameters, pdfWorkspaceFrom } from "@/app/projectIo";
 import type { AtomSite, StructureModel, SymmetryOperation } from "@/core/crystal/types";
@@ -20,7 +21,7 @@ import type { PdfPattern } from "@/core/diffraction/types";
 import { isMagneticModelParameterKind, type ParameterBinding, type RefinementOptions, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
 import { yCalcOfResult } from "@/core/refinement/engine";
 import { CANCELLED, type ComputeClient } from "@/workers/computeClient";
-import { resolveTies, withCurrentTies, withTieValues, fittedEsds, withoutMovedEsds, patchedRow } from "@/core/refinement/constraints";
+import { resolveTies, withCurrentTies, withTieValues, esdsForDerived, fittedEsds, withoutMovedEsds, patchedRow } from "@/core/refinement/constraints";
 import { siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
 import {
   buildMultiPhasePdfSpec, buildPdfSpec, correlatedMotionConflict, multiPhasePdfCurves, optimalPdfScale, pdfCurves, pdfPhaseBindingsFor, zeroAdpWarning,
@@ -56,7 +57,7 @@ import { jointUncertainty, jointWarningLines, twoPhaseForms } from "@/core/workf
 import { groupOfOperations, pdfReportInput, withEsds, type MagneticExploration } from "@/app/reportInputs";
 import { pdfguiBundle } from "@/core/export/pdfBundle";
 import { APP_VERSION } from "@/app/constants";
-import { magneticStructureToMcif } from "@/core/export/cif";
+import { magneticStructureToMcif, structureToCif, type CifRefinementMeta } from "@/core/export/cif";
 import type { ZipEntry } from "@/core/export/zip";
 import { kLabel } from "@/core/magnetic/kSearch";
 import type { Vec3 } from "@/core/math/types";
@@ -360,8 +361,15 @@ function specFor(m: PdfPageModel, fit: StructureModel, set: DistortionModeSet | 
       // The magnetic build's rows join the nuclear ones.
       ? buildMpdfSpec(fit, pattern, { magnetic: spin.magnetic, params: [...spin.params], bindings: [...spin.bindings] }, ties)
       : buildPdfSpec(fit, pattern, ties);
-  // Mode amplitudes in place of the per-coordinate position rows.
-  return set ? { ...base, ...withDistortionModes({ params: base.params, bindings: base.bindings }, set) } : base;
+  // Mode amplitudes in place of the per-coordinate position rows; a mode's binding on a riding hydrogen's position goes
+  // (its position follows its parent), and a mode that moved riding hydrogens alone goes with it (task 036, round 2).
+  if (!set) return base;
+  const modes = withDistortionModes({ params: base.params, bindings: base.bindings }, set);
+  const isOwn = riderOwnBinding([fit, ...extraPhases]);
+  const bindings = modes.bindings.filter((b) => !isOwn(b));
+  const bound = new Set(bindings.map((b) => b.parameterId));
+  const lostAll = new Set(modes.bindings.filter(isOwn).map((b) => b.parameterId).filter((id) => !bound.has(id)));
+  return { ...base, params: modes.params.filter((p) => !lostAll.has(p.id)), bindings };
 }
 
 /** The fit structure of a page: the loaded one (parentized under a mode set), in the ADP model switched to, over the seeds given. */
@@ -2198,6 +2206,29 @@ function findingsOf(m: PdfPageModel, v: ReturnType<typeof pageView>): { findings
   } catch {
     return { findings: null, current };
   }
+}
+
+/**
+ * One phase's CIF, by its place among the phases: the phase as refined, with
+ * the esds of its own rows; with `magnetic` (the spin-fit phase alone has one)
+ * an mCIF, since a plain CIF cannot hold the moments.
+ */
+export function phaseCifOf(m: PdfPageModel, index: number, refinement: CifRefinementMeta, magnetic?: MagneticModel | null): { readonly name: string; readonly text: string } {
+  const v = pageView(m);
+  const target = v.refinedPhases[index]!;
+  const id = v.phases[index]!.id;
+  // A tied row (a shared site's last occupancy) carries its tie's esd, as the report does; a row edited since the fit
+  // NaN, so that the CIF gives it, and what it computes from it, none.
+  const esds = esdsForDerived(m.params, m.result);
+  const params = m.params.map((p) => {
+    const esd = esds[p.id] ?? p.esd;
+    return esd !== undefined ? { ...p, esd } : { ...p };
+  });
+  // The phase's own rows: another phase's cell and sites are bound by the same names.
+  const opts = { params, bindings: v.multiPhase ? pdfPhaseBindingsFor(v.bindings, id) : [...v.bindings], refinement };
+  return magnetic && magnetic.moments.length > 0
+    ? { name: `${target.name || id}_mpdf.mcif`, text: magneticStructureToMcif(target, magnetic, opts) }
+    : { name: `${target.name || id}_pdf.cif`, text: structureToCif(target, opts) };
 }
 
 /**
