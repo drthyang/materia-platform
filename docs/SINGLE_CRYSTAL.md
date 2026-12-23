@@ -86,6 +86,9 @@ Both paths then apply parameters with
   tolerance is on the index: an index from a rounded cell transformation that is
   further off (33 × 0.3333 = 10.9989) is read as a satellite, and the count of
   satellites the page gives shows it.
+  **A CIF reflection loop (`.fcf`) with an index further than 0.001 from a whole
+  number is refused**: such an index is also what a missing column gives. Load
+  satellites as a plain h k l list, or as a FullProf `.int` with its k vectors.
 
 ### 2.2 File input and output
 
@@ -97,7 +100,12 @@ Both paths then apply parameters with
   as its Friedel opposite; a second k is refused).
 - A `.int` that lists F (`Itypdata` 1, FullProf manual) is read as F², σ(F²) =
   2·max(|F|, σ)·σ ([squaredF.ts](../src/core/diffraction/squaredF.ts)); a `.fcf`
-  loop of F has the same rule. Refused by name: `Ipow` 2 (powder sums Σ j·Lp·F²),
+  loop of F has the same rule. A negative F is the negative intensity −F². A list
+  with a negative F below −5σ(F²) (F < −10σ(F)), or with one that has no σ, is
+  refused: its minus signs are phases, or cannot be told from them. So is a list
+  with more than 40 % of its F negative (phase signs are about half); above 30 %
+  the page and MCP warn. The σ(F²) of a
+  weak F is rebuilt from σ(F) and may be off, which the page says. Refused by name: `Ipow` 2 (powder sums Σ j·Lp·F²),
   an overlapped row of twinned data (`Ipow` 1, Gobs < 0), any other flag.
 - The writer splits fractional indices into fundamental + k (k = 0 is listed too),
   24 vectors at most, and never rounds one. A dataset read from a `.int` with a k
