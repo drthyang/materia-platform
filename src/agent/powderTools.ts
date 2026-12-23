@@ -696,6 +696,7 @@ function instrumentNotesView(s: PowderLiveState): Record<string, unknown> {
     ...(n.refineHeld ? { refineHeld: n.refineHeld } : {}),
     ...(n.startingPoint ? { startingPoint: n.startingPoint } : {}),
     ...(n.banksNotRead ? { banksNotRead: n.banksNotRead } : {}),
+    ...(n.notUsed ? { notUsed: n.notUsed } : {}),
   };
 }
 

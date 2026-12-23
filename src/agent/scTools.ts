@@ -19,10 +19,10 @@ import { change, freePlan, goToPlan, nothing, refinePlan, resetPlan, type Plans 
 import type { RefinementResult } from "@/core/refinement/types";
 import type { ReportCheck } from "@/core/export/report";
 import { filterLimitsText, filterRuleText, filterWarningText } from "@/core/diagnostics/filterWarning";
-import { isSatelliteIndex, nuclearOnlyScopeText, satellitesLeftOutText } from "@/core/diffraction/satellites";
+import { INDEX_TOLERANCE, isSatelliteIndex, nuclearOnlyScopeText, satellitesLeftOutText } from "@/core/diffraction/satellites";
 import { singleCrystalValidation, type ScValidation } from "@/core/diagnostics/singleCrystalValidation";
 import { reflectionStatistics } from "@/core/diagnostics/reflectionStatistics";
-import { batchKeyOf, canonicalKey, distinctReflections, isCentrosymmetric, laueRotations, pointGroupRotations } from "@/core/diffraction/merge";
+import { batchKeyOf, canonicalKey, distinctReflections, isCentrosymmetric, laueRotations, pointGroupRotations, transformIndices } from "@/core/diffraction/merge";
 import { merohedralTwinLaws } from "@/core/diagnostics/twinLaws";
 import { absencesView, friedelSentence, hasRepeats, intensityView, nothingTwice, quotedMerge as quotedMergeOf, rIntLaue, rIntQuoted, twinLawsView, type QuotedMerge } from "@/core/diagnostics/statisticsReading";
 import { floatingOrigins, polarDirections } from "@/core/crystal/polarOrigin";
@@ -31,7 +31,7 @@ import { isHydrogen, nonPositiveDefiniteSites } from "@/core/crystal/adp";
 import { allowedPositionShifts } from "@/core/crystal/siteConstraints";
 import { dSpacing, reciprocalMetricTensor } from "@/core/crystal/unitCell";
 import { AFIX, applyRiding, isRotating, ridingDistances, ridingRules, ridingSummary, sharedUGroups, type RidingOptions } from "@/core/crystal/riding";
-import type { DistanceRestraint, RestrainedPair, RidingRule } from "@/core/crystal/types";
+import type { DistanceRestraint, RestrainedPair, RidingRule, SymmetryOperation } from "@/core/crystal/types";
 import { DEFAULT_RESTRAINT_SIGMA, nearestPair, restraintCount, restraintReport, restraintRows, restraintValues } from "@/core/crystal/restraints";
 import { EXTINCTION_MODEL_LABELS, shelxWeights, suggestShelxWeighting, type WeightingSuggestion } from "@/core/diffraction/singleCrystalFactors";
 import { improper, inResolution, isOmitted, mergedDataset, parsonsOfModel } from "@/core/workflow/singleCrystalRefinement";
@@ -54,8 +54,12 @@ export function readSingleCrystalTool(name: string, input: Input, port: SingleCr
       return stateView(s, host.history(), input.parameters);
     case "reflection_statistics":
       return statisticsView(s);
-    case "reflection_equivalents":
-      return equivalentsView(s, input.h, input.k, input.l);
+    case "reflection_equivalents": {
+      // A satellite as typed (0.333) is the file's (0.3333), or where the file has no H its Friedel mate's (said): in the fit or not.
+      const m = matchFile([...s.allRows, ...s.satellitesInFile], input.h, input.k, input.l);
+      const view = equivalentsView(s, ...m.hkl);
+      return m.mate ? { matched: mateTakenText(input, m.hkl), ...view } : view;
+    }
     case "assess_refinement":
       return assessment(s, keptMeasurements(host.record(singleCrystalAnalysis(s))));
     case "structure_table": {
@@ -130,7 +134,7 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
       ...(plan.added.length ? [`Omit ${plan.added.map(omittedText).join(", ")}${input.reason ? ` (${String(input.reason)})` : ""}`] : []),
       ...(plan.restored.length ? [`restore ${plan.restored.map(omittedText).join(", ")}`] : []),
     ];
-    return change(`${parts.join("; ")} — ${plan.next.length} measurement${plan.next.length === 1 ? "" : "s"} omitted in all`, () => {
+    return change(`${parts.join("; ")} — ${plan.next.length} measurement${plan.next.length === 1 ? "" : "s"} omitted in all${plan.notes.length ? ` (${plan.notes.join("; ")})` : ""}`, () => {
       port.setOmitted(plan.next);
       return undefined;
     });
@@ -141,10 +145,13 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
   },
   keep_reflections: (input, s) => {
     const failed = failedMeasurements(s);
-    const asked = input.reflections as { h: number; k: number; l: number; batch?: number }[];
+    // A satellite as typed is the failed list's own (0.333 for 0.3333).
+    const mates: string[] = [];
+    // H or −H decided on the file, then looked for among the failed.
+    const asked = (input.reflections as { h: number; k: number; l: number; batch?: number }[]).map((r) => { const m = matchFile([...s.allRows, ...s.satellitesInFile], r.h, r.k, r.l, r.batch); if (m.mate) mates.push(mateTakenText(r, m.hkl)); const [h, k, l] = m.hkl; return { ...r, h, k, l }; });
     const unknown = asked.filter((r) => !failed.some((f) => keptKey(f) === keptKey(r)));
-    if (unknown.length) throw new Error(`${unknown.map(measurementName).join(", ")} ${unknown.length === 1 ? "is" : "are"} not on the failed list (assess_refinement \`failedMeasurements\`): only a listed failure needs keeping`);
-    return change(`Keep in the fit, at your word, ${asked.map(measurementName).join(", ")} — read as failed measurements: ${String(input.reason)}`, (host) => {
+    if (unknown.length) throw new Error(`${unknown.map(measurementName).join(", ")} ${unknown.length === 1 ? "is" : "are"} not on the failed list (assess_refinement \`failedMeasurements\`): only a listed failure needs keeping${mates.length ? ` (${mates.join("; ")})` : ""}`);
+    return change(`Keep in the fit, at your word, ${asked.map(measurementName).join(", ")} — read as failed measurements: ${String(input.reason)}${mates.length ? ` (${mates.join("; ")})` : ""}`, (host) => {
       const at = Date.now();
       host.updateRecord(singleCrystalAnalysis(s), (rec) => {
         const kept = new Map((rec.kept ?? []).map((k) => [k.measurement, k]));
@@ -821,16 +828,33 @@ const sameMeasurement = (a: OmittedMeasurement, b: OmittedMeasurement): boolean 
  * (the others stay). Throws, before the user is asked, on a measurement that
  * is not there.
  */
-function omitPlan(s: SingleCrystalLiveState, input: Input): { next: OmittedMeasurement[]; added: OmittedMeasurement[]; restored: OmittedMeasurement[] } {
-  const named = (item: { h: number; k: number; l: number; batch?: number }): OmittedMeasurement => {
+export function omitPlan(s: Pick<SingleCrystalLiveState, "dataset" | "omitted" | "magnetic" | "satellitesInFile">, input: Input): { next: OmittedMeasurement[]; added: OmittedMeasurement[]; restored: OmittedMeasurement[]; notes: string[] } {
+  const notes: string[] = [];
+  // The file's reflections (H or −H is decided on them): the fitted set, and without a magnetic model the satellites it leaves out.
+  const fileRows = s.magnetic ? s.dataset.reflections : [...s.dataset.reflections, ...s.satellitesInFile];
+  const named = (typed: { h: number; k: number; l: number; batch?: number }): OmittedMeasurement => {
+    // A satellite as typed is the file's own (0.333 for 0.3333), or its Friedel mate's: its indices are taken from the file.
+    // Without a magnetic model the file's satellites are not in the fit: matched there, so that the answer says so.
+    const m = matchFile(fileRows, typed.h, typed.k, typed.l, typed.batch);
+    if (m.mate) notes.push(mateTakenText(typed, m.hkl));
+    // A refusal after the mate was taken says so, as a success does.
+    const mateSaid = m.mate ? ` (${mateTakenText(typed, m.hkl)})` : "";
+    const [h, k, l] = m.hkl;
+    const item = { ...typed, h, k, l };
     const matches = s.dataset.reflections.filter((r) => r.h === item.h && r.k === item.k && r.l === item.l && (item.batch === undefined || r.batch === item.batch));
     const where = `${item.h} ${item.k} ${item.l}${item.batch !== undefined ? ` in batch ${item.batch}` : ""}`;
     if (matches.length === 0) {
       const batches = [...new Set(s.dataset.reflections.filter((r) => r.h === item.h && r.k === item.k && r.l === item.l).flatMap((r) => (r.batch !== undefined ? [r.batch] : [])))];
-      throw new Error(`no measurement ${where} in the data${batches.length ? ` (it was measured in batch${batches.length === 1 ? "" : "es"} ${batches.join(", ")})` : " — the indices are the file's own, not an equivalent's"}`);
+      if (batches.length === 0 && isSatelliteIndex(item.h, item.k, item.l)) {
+        const inFile = s.satellitesInFile.some((r) => r.h === item.h && r.k === item.k && r.l === item.l);
+        throw new Error((inFile && !s.magnetic
+          ? `no measurement ${where} in the fit: the satellite is in the data, and in the fit only once a magnetic model is applied on the page`
+          : `no measurement ${where} in the data: the file has no such satellite, nor its Friedel mate (a satellite is matched only to itself and to −H, never to a reflection the nuclear symmetry relates)`) + mateSaid);
+      }
+      throw new Error(`no measurement ${where} in the data${batches.length ? ` (it was measured in batch${batches.length === 1 ? "" : "es"} ${batches.join(", ")})` : " — the indices are the file's own, not an equivalent's"}${mateSaid}`);
     }
     const batches = [...new Set(matches.flatMap((r) => (r.batch !== undefined ? [r.batch] : [])))];
-    if (item.batch === undefined && batches.length > 1) throw new Error(`${where} was measured in batches ${batches.join(", ")}: name the batch of the one that failed`);
+    if (item.batch === undefined && batches.length > 1) throw new Error(`${where} was measured in batches ${batches.join(", ")}: name the batch of the one that failed${mateSaid}`);
     return { h: item.h, k: item.k, l: item.l, ...(item.batch !== undefined ? { batch: item.batch } : batches.length === 1 ? { batch: batches[0]! } : {}) };
   };
   const reason = typeof input.reason === "string" && input.reason.trim() ? input.reason.trim() : undefined;
@@ -838,17 +862,18 @@ function omitPlan(s: SingleCrystalLiveState, input: Input): { next: OmittedMeasu
     .filter((o, i, all) => all.findIndex((x) => sameMeasurement(x, o)) === i && !s.omitted.some((x) => sameMeasurement(x, o)))
     .map((o) => ({ ...o, ...(reason ? { reason } : {}) }));
   const restoreAll = input.restore === "all";
-  const restoreList = Array.isArray(input.restore) ? (input.restore as { h: number; k: number; l: number; batch?: number }[]) : [];
+  const restoreList = Array.isArray(input.restore) ? (input.restore as { h: number; k: number; l: number; batch?: number }[]).map((r) => { const m = matchFile(fileRows, r.h, r.k, r.l, r.batch); if (m.mate) notes.push(mateTakenText(r, m.hkl)); const [h, k, l] = m.hkl; return { ...r, h, k, l, ...(m.mate ? { typed: r } : {}) }; }) : [];
   const restored = restoreAll ? [...s.omitted] : s.omitted.filter((o) => restoreList.some((r) => r.h === o.h && r.k === o.k && r.l === o.l && (r.batch === undefined || r.batch === o.batch)));
   if (!restoreAll) {
     for (const r of restoreList) {
       if (!s.omitted.some((o) => r.h === o.h && r.k === o.k && r.l === o.l && (r.batch === undefined || r.batch === o.batch))) {
-        throw new Error(`${r.h} ${r.k} ${r.l}${r.batch !== undefined ? ` (batch ${r.batch})` : ""} is not omitted${s.omitted.length ? ` — omitted: ${s.omitted.map(omittedText).join(", ")}` : ""}`);
+        const typed = (r as { typed?: { h: number; k: number; l: number } }).typed;
+        throw new Error(`${r.h} ${r.k} ${r.l}${r.batch !== undefined ? ` (batch ${r.batch})` : ""} is not omitted${s.omitted.length ? ` — omitted: ${s.omitted.map(omittedText).join(", ")}` : ""}${typed ? ` (${mateTakenText(typed, [r.h, r.k, r.l])})` : ""}`);
       }
     }
   }
   const next = [...s.omitted.filter((o) => !restored.includes(o)), ...added];
-  return { next, added, restored };
+  return { next, added, restored, notes };
 }
 
 // ── views ───────────────────────────────────────────────────────────────────
@@ -879,7 +904,8 @@ function mergedMeasurement(s: SingleCrystalLiveState): SingleCrystalLiveState["m
 }
 
 function mergedReading(s: SingleCrystalLiveState, row: SingleCrystalRow): string {
-  if (s.dataset.merged?.satellites && isSatelliteIndex(row.h, row.k, row.l)) return "a satellite, kept as measured under the magnetic model";
+  // A satellite, kept as measured under the magnetic model: against its Friedel mate (and its other batches), as unmerged.
+  if (s.dataset.merged?.satellites && isSatelliteIndex(row.h, row.k, row.l)) return againstOthers(s, row, (r) => equivalenceKey(laueRotations(s.structure.spaceGroup.operations), r), "a satellite, kept as measured under the magnetic model, with no other measurement of it or its Friedel mate");
   const ops = s.structure.spaceGroup.operations;
   const rotations = s.dataset.merged?.friedelApart ? pointGroupRotations(ops) : laueRotations(ops);
   const key = canonicalKey(rotations, row.h, row.k, row.l);
@@ -889,7 +915,7 @@ function mergedReading(s: SingleCrystalLiveState, row: SingleCrystalRow): string
   // Measured once (a file its data reduction merged): what the reflection's Laue-class equivalents — its Friedel mate — say instead.
   if (members.length === 1 && row.fcSq > 0) {
     const laue = laueRotations(ops);
-    return againstOthers(s, row, (r) => canonicalKey(laue, r.h, r.k, r.l), "measured once");
+    return againstOthers(s, row, (r) => equivalenceKey(laue, r), "measured once");
   }
   if (members.length < 2 || !(row.fcSq > 0)) return members.length === 1 ? "measured once" : "no measurement behind it";
   const ratio = (m: (typeof members)[number]): number => Math.max(m.iObs, m.sigma ?? 0, 1e-9 * row.fcSq) / row.fcSq;
@@ -941,7 +967,13 @@ function againstOthers(s: SingleCrystalLiveState, row: SingleCrystalRow, keyOf: 
   const lq = Math.log(ratio(row));
   const apart = Math.abs(lq - lm);
   // Three digits: near 1 a few per cent is several σ.
-  const what = mates ? (others.length === 1 ? "its Friedel mate" : `${others.length} equivalents of its Friedel mate`) : `${others.length} equivalent${others.length === 1 ? "" : "s"}`;
+  // A satellite is compared with its Friedel mate alone (equivalenceKey): its measurements, other batches' of itself too.
+  const satellite = isSatelliteIndex(row.h, row.k, row.l);
+  const ofItself = others.filter((r) => r.h === row.h && r.k === row.k && r.l === row.l).length;
+  const ofMate = others.length - ofItself;
+  const what = satellite
+    ? [ofItself ? `${ofItself === 1 ? "its other measurement" : `${ofItself} other measurements of it`}` : "", ofMate ? (ofMate === 1 ? "its Friedel mate" : `${ofMate} measurements of its Friedel mate`) : ""].filter(Boolean).join(" and ")
+    : mates ? (others.length === 1 ? "its Friedel mate" : `${others.length} equivalents of its Friedel mate`) : `${others.length} equivalent${others.length === 1 ? "" : "s"}`;
   // A floored ratio is a bound: the measurement's Fo² lies below its σ (negative, perhaps), the ratio below σ/Fc².
   const floored = (r: SingleCrystalRow): boolean => r.foSq < r.sigma;
   const bound = (r: SingleCrystalRow, v: number): string => (floored(r) ? `below ${sig(v, 3)} (Fo² under its σ)` : String(sig(v, 3)));
@@ -949,6 +981,8 @@ function againstOthers(s: SingleCrystalLiveState, row: SingleCrystalRow, keyOf: 
   const n = `${what} at Fo²/Fc² ${mateRatio}${others.length > 1 ? ` (median${others.length > 2 ? `, scatter ${sig(Math.exp(spread) - 1, 2)}` : ""})` : ""}, this one ${bound(row, Math.exp(lq))}`;
   // Failed: off by itself — its equivalents agree among themselves and roughly with the model (within ×1.8, so a
   // fit that one failure drags still counts), and it lies farther from the model than they do.
+  // A satellite with one other measurement (its Friedel mate, say): one other cannot settle which of the two failed (the coordinator's decision).
+  if (satellite && others.length === 1 && Math.abs(row.deltaOverSigma) >= 6 && apart >= 0.5) return `${n}: they disagree, and one other measurement cannot settle which of the two failed`;
   if (Math.abs(row.deltaOverSigma) >= 6 && Math.abs(lm) <= 0.6 && Math.abs(lq) > Math.abs(lm) && apart >= Math.max(0.5, 4 * spread)) {
     return `${n}: ${others.length >= 2 && (apart >= 1 || Math.abs(row.deltaOverSigma) >= 10) ? "a failed measurement" : "possibly a failed measurement"}`;
   }
@@ -968,7 +1002,7 @@ function againstOthers(s: SingleCrystalLiveState, row: SingleCrystalRow, keyOf: 
  */
 function outliersView(s: SingleCrystalLiveState, count: number): string[] {
   const rotations = laueRotations(s.structure.spaceGroup.operations);
-  const keyOf = (r: { h: number; k: number; l: number }): string => canonicalKey(rotations, r.h, r.k, r.l);
+  const keyOf = (r: { h: number; k: number; l: number }): string => equivalenceKey(rotations, r);
   const misfit = (r: SingleCrystalRow): number => Math.abs(r.deltaOverEsd ?? r.deltaOverSigma);
   const residual = (r: SingleCrystalRow): string => (r.deltaOverEsd !== undefined ? `Δ/esd ${sig(r.deltaOverEsd, 3)} by the weights (${sig(r.deltaOverSigma, 3)}σ by the file's σ)` : `${sig(r.deltaOverSigma, 3)}σ`);
   return [...s.rows]
@@ -979,6 +1013,61 @@ function outliersView(s: SingleCrystalLiveState, count: number): string[] {
 }
 
 /** How a measurement is named to the user: its indices and batch. */
+/**
+ * The file's indices for a typed reflection. Whole indices: as typed (the
+ * tools match them through the Laue class as before). A satellite (the
+ * owner's decision, 2026-12-22): only itself or its Friedel mate −H, since
+ * under a magnetic model its nuclear-class relatives are not equivalents. H
+ * itself where the file holds it (the nearest row within INDEX_TOLERANCE in
+ * each index, inclusive with 10⁻¹² for the binary); −H only where it holds no
+ * H, and then `mate` says so; decided on the whole file (`rows`), then the
+ * nearest row to that image in the requested batch first; the typed indices
+ * where neither is that near. Two rows equally near the same image are refused,
+ * naming both. A caller looks for the result in its own list (the omitted, the
+ * failed, a batch) and refuses with the true reason.
+ */
+export function matchFile(rows: readonly { h: number; k: number; l: number; batch?: number }[], h: number, k: number, l: number, batch?: number): { readonly hkl: [number, number, number]; readonly mate: boolean } {
+  if (!isSatelliteIndex(h, k, l)) return { hkl: [h, k, l], mate: false };
+  const near = (pool: readonly { h: number; k: number; l: number }[], t: readonly [number, number, number]): [number, number, number] | null => {
+    const far = (r: { h: number; k: number; l: number }): number => Math.max(Math.abs(r.h - t[0]), Math.abs(r.k - t[1]), Math.abs(r.l - t[2]));
+    const within = pool.filter((r) => far(r) <= INDEX_TOLERANCE + 1e-12);
+    if (within.length === 0) return null;
+    const best = Math.min(...within.map(far));
+    // Equally near within the binary's 10⁻¹² (0.3336 between 0.3333 and 0.3339).
+    const at = [...new Map(within.filter((r) => far(r) <= best + 1e-12).map((r) => [`${r.h},${r.k},${r.l}`, r] as const)).values()];
+    if (at.length > 1) throw new Error(`${h} ${k} ${l} is as near to ${at.map((r) => `${r.h} ${r.k} ${r.l}`).join(" as to ")} in the file: name the one meant by the file's own indices`);
+    return [at[0]!.h, at[0]!.k, at[0]!.l];
+  };
+  // H or −H is decided on the whole file (`rows` is the file's reflections, never a list searched in, such as the
+  // omitted or the failed); then the nearest row to that image, in the requested batch first.
+  const own: [number, number, number] = [h, k, l];
+  const mate: [number, number, number] = [-h + 0, -k + 0, -l + 0];
+  // Which image is in the file is a question of presence, not of the nearest row: no tie is refused here.
+  const holds = (t: readonly number[]): boolean => rows.some((r) => Math.max(Math.abs(r.h - t[0]!), Math.abs(r.k - t[1]!), Math.abs(r.l - t[2]!)) <= INDEX_TOLERANCE + 1e-12);
+  const image = holds(own) ? { t: own, mate: false } : holds(mate) ? { t: mate, mate: true } : null;
+  if (!image) return { hkl: [h, k, l], mate: false };
+  // The nearest row within the requested batch first (a tie refused only between rows of the batch searched), then the file's.
+  const hkl = (batch !== undefined ? near(rows.filter((r) => r.batch === batch), image.t) : null) ?? near(rows, image.t)!;
+  return { hkl, mate: image.mate };
+}
+
+/** matchFile's indices alone. */
+export function fileIndices(rows: readonly { h: number; k: number; l: number; batch?: number }[], h: number, k: number, l: number, batch?: number): [number, number, number] {
+  return matchFile(rows, h, k, l, batch).hkl;
+}
+
+/** What a tool says where a typed satellite was taken as its Friedel mate. */
+export const mateTakenText = (typed: { h: number; k: number; l: number }, hkl: readonly number[]): string => `${typed.h} ${typed.k} ${typed.l} is not in the file: its Friedel mate ${hkl.join(" ")} is taken`;
+
+/** A reflection's key among its equivalents: the Laue class for whole indices; for a satellite, itself and its Friedel mate alone (the owner's decision, 2026-12-22). */
+export function equivalenceKey(rotations: readonly SymmetryOperation["rotation"][], r: { h: number; k: number; l: number }): string {
+  if (!isSatelliteIndex(r.h, r.k, r.l)) return canonicalKey(rotations, r.h, r.k, r.l);
+  const a = [r.h, r.k, r.l].map((v) => v + 0);
+  const b = a.map((v) => -v + 0);
+  const sa = a.join(","), sb = b.join(",");
+  return `satellite ${sa < sb ? sa : sb}`;
+}
+
 const measurementName = (r: { h: number; k: number; l: number; batch?: number }): string => `${r.h} ${r.k} ${r.l}${r.batch !== undefined ? ` (batch ${r.batch})` : ""}`;
 const keptKey = (r: { h: number; k: number; l: number; batch?: number }): string => `${r.h},${r.k},${r.l},${r.batch ?? ""}`;
 
@@ -999,10 +1088,11 @@ export function keptMeasurements(record: AgentRecord): ReadonlyMap<string, strin
  * judged: the list write_report refuses on while one is fitted and not kept.
  */
 export function failedMeasurements(s: SingleCrystalLiveState): SingleCrystalRow[] {
-  if (s.dataset.merged) return [];
+  // Merged, a reflection is the merge's; the satellites kept as measured under a magnetic model are still measurements.
+  if (s.dataset.merged && !s.dataset.merged.satellites) return [];
   const rotations = laueRotations(s.structure.spaceGroup.operations);
-  const keyOf = (r: { h: number; k: number; l: number }): string => canonicalKey(rotations, r.h, r.k, r.l);
-  return s.rows.filter((r) => r.sigma > 0 && Math.abs(r.deltaOverSigma) >= 6 && /: a failed measurement$/.test(equivalentsReading(s, r, keyOf)));
+  const keyOf = (r: { h: number; k: number; l: number }): string => equivalenceKey(rotations, r);
+  return s.rows.filter((r) => (!s.dataset.merged || isSatelliteIndex(r.h, r.k, r.l)) && r.sigma > 0 && Math.abs(r.deltaOverSigma) >= 6 && /: a failed measurement$/.test(equivalentsReading(s, r, keyOf)));
 }
 
 /** How the reflections were measured, when the file says: each at its own wavelength (TOF Laue), in batches. */
@@ -1070,6 +1160,7 @@ function batchView(s: SingleCrystalLiveState): Record<string, unknown> | null {
  * against the model and against each other.
  */
 export function equivalentsView(s: SingleCrystalLiveState, h: number, k: number, l: number): Record<string, unknown> {
+  if (isSatelliteIndex(h, k, l)) return satelliteView(s, h, k, l);
   const rotations = laueRotations(s.structure.spaceGroup.operations);
   const key = canonicalKey(rotations, h, k, l);
   const fitted = new Set(s.rows.map(measurementKey));
@@ -1083,15 +1174,6 @@ export function equivalentsView(s: SingleCrystalLiveState, h: number, k: number,
     return { ...r, foSq: r.foSq / k, sigma: r.sigma / k, fcSq: r.fcSq / k, kept: fitted.has(measurementKey(r)) };
   });
   if (matches.length === 0) return { reflection: `${h} ${k} ${l}`, measured: 0, note: "Neither it nor an equivalent is in the data." };
-  // Under a magnetic model a satellite's nuclear-class equivalents are not equivalents: the model can make their intensities unequal.
-  if (s.magnetic && isSatelliteIndex(h, k, l)) {
-    return {
-      reflection: `${h} ${k} ${l}`,
-      measured: matches.length,
-      measurements: matches.map((r) => [hklOf(r), ...(r.batch !== undefined ? [`batch ${r.batch}`] : []), `Fo² ${sig(r.foSq, 5)}(${sig(r.sigma, 3)})`, `Fc² ${sig(r.fcSq, 5)}`, `${sig(r.deltaOverSigma, 3)}σ from Fc²`].join(", ")),
-      reading: "A satellite under the magnetic model: these are related by the nuclear Laue class, which the magnetic structure need not keep, so they are not equivalents and are not compared with each other; each is compared with its own Fc².",
-    };
-  }
   // The median, not the weighted mean: one failed measurement with a small σ
   // (most of the peak missed, so few counts) drags a weighted mean to itself
   // (sapphire's 5 4 1 pulled its family's mean from ≈ 1400 to 340).
@@ -1119,6 +1201,63 @@ export function equivalentsView(s: SingleCrystalLiveState, h: number, k: number,
       ...(r.kept ? [] : [isOmitted(r, s.omitted) ? "omitted" : !inResolution(r, s.structure.cell, s.resolution) ? "outside the resolution range" : "left out by the filter"]),
     ].join(", ")),
     reading: "Equivalents agree to their σ (scatter ≈ 1) when each was measured well. One far from the others, which agree with Fc², failed (a detector edge, a gap, a shadow); all off the same way is the model's misfit, or a correction (extinction, absorption) that differs with wavelength.",
+  };
+}
+
+/** The reading of reflection_equivalents on a satellite. */
+export const SATELLITE_EQUIVALENTS_READING = "A satellite: its equivalents are itself and its Friedel mate −H alone (the same intensity to unpolarized neutrons), each measurement compared with its own Fc² and, where both were measured, with the other. Its relatives in the nuclear Laue class are listed apart as related, not equivalent: the magnetic structure need not keep that symmetry, so their intensities may differ, and they are not compared.";
+/** reflection_equivalents on a satellite in the data while no magnetic model is applied. */
+export const SATELLITE_OUT_OF_FIT = "In the data, and out of the fit until a magnetic model is applied on the page: without one a satellite has no calculated intensity and is not fitted.";
+/** reflection_equivalents on a satellite the file does not hold. */
+export const SATELLITE_NOT_IN_DATA = "Neither it nor its Friedel mate −H is in the data (a satellite is matched to nothing else).";
+
+/**
+ * reflection_equivalents on a satellite (the owner's decision, 2026-12-22): its
+ * measurements and its Friedel mate's, each with Fo² and σ (under a magnetic
+ * model with Fc² and its distance from it, and where both are measured each
+ * from the other); and its nuclear-class relatives in the data, as related,
+ * not equivalent, never compared.
+ */
+function satelliteView(s: SingleCrystalLiveState, h: number, k: number, l: number): Record<string, unknown> {
+  const reflection = `${h} ${k} ${l}`;
+  const pair = (r: { h: number; k: number; l: number }): boolean => (r.h === h && r.k === k && r.l === l) || (r.h === -h && r.k === -k && r.l === -l);
+  const rotations = laueRotations(s.structure.spaceGroup.operations);
+  const near = (r: { h: number; k: number; l: number }, t: readonly number[]): boolean => Math.abs(r.h - t[0]!) <= INDEX_TOLERANCE + 1e-12 && Math.abs(r.k - t[1]!) <= INDEX_TOLERANCE + 1e-12 && Math.abs(r.l - t[2]!) <= INDEX_TOLERANCE + 1e-12;
+  const images = rotations.flatMap((R) => {
+    const t = transformIndices(R, h, k, l);
+    return [t, t.map((v) => -v)];
+  });
+  const relatedOf = <T extends { h: number; k: number; l: number }>(rows: readonly T[]): T[] => rows.filter((r) => !pair(r) && images.some((t) => near(r, t)));
+  const batchText = (r: { batch?: number }): string[] => (r.batch !== undefined ? [`batch ${r.batch}`] : []);
+  if (!s.magnetic) {
+    const inFile = s.satellitesInFile.filter(pair);
+    const related = relatedOf(s.satellitesInFile).map((r) => [hklOf(r), ...batchText(r), `Fo² ${sig(r.iObs, 5)}(${sig(r.sigma ?? 0, 3)})`].join(", "));
+    if (inFile.length === 0) return { reflection, measured: 0, note: SATELLITE_NOT_IN_DATA, ...(related.length ? { relatedNotEquivalent: related } : {}) };
+    return {
+      reflection, measured: inFile.length, note: SATELLITE_OUT_OF_FIT,
+      measurements: inFile.map((r) => [hklOf(r), ...batchText(r), `Fo² ${sig(r.iObs, 5)}(${sig(r.sigma ?? 0, 3)})`].join(", ")),
+      ...(related.length ? { relatedNotEquivalent: related } : {}),
+    };
+  }
+  const fitted = new Set(s.rows.map(measurementKey));
+  const found = s.allRows.filter(pair);
+  const related = relatedOf(s.allRows).map((r) => [hklOf(r), ...batchText(r), `Fo² ${sig(r.foSq, 5)}(${sig(r.sigma, 3)})`, `Fc² ${sig(r.fcSq, 5)}`].join(", "));
+  if (found.length === 0) return { reflection, measured: 0, note: SATELLITE_NOT_IN_DATA, ...(related.length ? { relatedNotEquivalent: related } : {}) };
+  return {
+    reflection,
+    measured: found.length,
+    measurements: found.map((r) => {
+      const others = found.filter((o) => o !== r && o.sigma > 0);
+      const mean = others.length ? others.reduce((a, o) => a + o.foSq, 0) / others.length : undefined;
+      return [
+        hklOf(r), ...batchText(r),
+        `Fo² ${sig(r.foSq, 5)}(${sig(r.sigma, 3)})`, `Fc² ${sig(r.fcSq, 5)}`, `${sig(r.deltaOverSigma, 3)}σ from Fc²`,
+        ...(mean !== undefined && r.sigma > 0 ? [`${sig((r.foSq - mean) / r.sigma, 3)}σ from ${others.length === 1 ? "the other" : "the others' mean"}`] : []),
+        ...(fitted.has(measurementKey(r)) ? [] : [isOmitted(r, s.omitted) ? "omitted" : !inResolution(r, s.structure.cell, s.resolution) ? "outside the resolution range" : "left out by the filter"]),
+      ].join(", ");
+    }),
+    ...(related.length ? { relatedNotEquivalent: related } : {}),
+    reading: SATELLITE_EQUIVALENTS_READING,
   };
 }
 
