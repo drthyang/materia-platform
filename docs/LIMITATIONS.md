@@ -260,9 +260,16 @@ approximate, however plausible its output looks.
   `build_refinement`; off by default) takes σ² = max(y_calc, 1). A
   background of 1 to 100 counts then comes out within 1 to 2 % where the model
   is right. It is for raw counts only: whole numbers with no σ, or with σ = √y
-  at every point (to half a unit of the last decimal the file prints; whole σ
-  must be √y exactly); other data are refused with the
-  reason. With it on:
+  at every point; other data are refused with the reason.
+  √y is judged to half a unit in the last decimal of the σ values, and whole σ
+  must be √y exactly. The precision is read from the σ values themselves, as
+  the most decimals any σ in the column shows. A σ column whose values all end
+  in 0 at the last printed place is therefore judged one decimal coarser. A
+  tiny file (counts 1, 1, 4, 4, 2 with σ 1.00, 1.00, 2.00, 2.00, 1.40) can
+  then pass as raw counts, and a column printed 100.00… is read as whole
+  numbers and refused. Real files of hundreds of points show their full
+  precision. Keeping the printed decimals is left for the MATERIA audit.
+  With it on:
   - **The 5σ rule, MATERIA's own**: a point more than 5 × √max(y_calc, 1) from
     the curve keeps the σ of its observed count. Without it two unmodelled peaks pulled a
     background 35 % up; with it 3 to 5 %, where the observed counts gave 2 % at

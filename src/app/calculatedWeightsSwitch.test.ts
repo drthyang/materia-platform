@@ -120,6 +120,8 @@ describe("weights from the calculated curve: the page's switch", () => {
     expect(html(false, false)).toContain("These data are not raw counts: a value is negative (-3). The switch would change nothing.");
     expect(html(false, true)).toContain("The 5σ rule: a point more than 5 × √max(y_calc, 1) from the curve keeps the σ of its observed count");
     expect(html(false, true)).toContain("Raw counts only");
+    // The limit of that reading (D-92).
+    expect(html(false, true)).toContain("The precision is read from the σ values themselves, as the most decimals any σ in the column shows.");
   });
 });
 

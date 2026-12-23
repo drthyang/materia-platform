@@ -93,9 +93,17 @@ GoF, R_wp′, the ranking and, for the two that could be sampled, the posterior.
 
 ## Where it applies
 
-**Raw counts only**: whole numbers without errors, or errors of √y at every point, to the
-rounding of the file: half a unit in the last decimal it prints, read from the σ column.
-A column of whole σ does not tell its rounding, so each must be √y exactly. `pointSelection.ts` reads a pattern as counts for its zeros by the median
+**Raw counts only**: whole numbers without errors, or errors of √y at every point.
+√y is judged to half a unit in the last decimal of the σ values, and whole σ must be √y exactly.
+The precision is read from the σ values themselves, as the most decimals any σ in the column
+shows. A σ column whose values all end in 0 at the last printed place is therefore judged one
+decimal coarser. A tiny file (counts 1, 1, 4, 4, 2 with σ 1.00, 1.00, 2.00, 2.00, 1.40) can then
+pass as raw counts, and a column printed 100.00… is read as whole numbers and refused. Real
+files of hundreds of points show their full precision. Keeping the printed decimals is left for
+the MATERIA audit. That is accepted as a limit (the
+owner's decision D-92, 2026-12-23).
+
+`pointSelection.ts` reads a pattern as counts for its zeros by the median
 of σ²/y, which one odd σ passes: five points of 100 counts with σ 10, 10, 10, 10 and 100 were
 taken, and the last would have weighed 100 times more than its file says. Elsewhere, in a pattern divided by a spectrum or with its
 background taken off, y_calc is not the variance, and the
