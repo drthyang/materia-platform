@@ -31,7 +31,7 @@ import { cellVolume } from "@/core/crystal/unitCell";
 import type { PowderProfile } from "@/core/workflow/powder";
 import { magneticComponentCurve } from "@/core/workflow/magneticPowder";
 import { pageInstrument } from "@/core/workflow/backgroundDefaults";
-import { type EqualTieUpdate, editedSinceFit, fittedEsds, esdsForDerived, shownEsds } from "@/core/refinement/constraints";
+import { type EqualTieUpdate, fittedEsds, esdsForDerived, shownEsds, withEsds } from "@/core/refinement/constraints";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { extractSizeStrain } from "@/core/diffraction/microstructure";
 import { PEAK_CORRECTION_IDS, type CorrectionsUpdate, type SiteTies, type MustrainModel, type SampleCorrections, type PeakCorrectionId } from "@/app/powderSpec";
@@ -43,6 +43,7 @@ import { powderWorkspaceFrom, type PowderViewState } from "@/app/projectIo";
 import { structureToCif, magneticStructureToMcif, type CifRefinementMeta } from "@/core/export/cif";
 import { motifChoice } from "@/app/forMotif";
 import { momentModelPropagation } from "@/core/magnetic/momentModel";
+import { savedKOffModel } from "@/core/magnetic/refinableK";
 import { reportHtml, type ReportInput } from "@/core/export/report";
 import { powderReportInput, reportFileName, type MagneticExploration } from "@/app/reportInputs";
 import { powderJudgment } from "@/app/reportJudgment";
@@ -110,7 +111,7 @@ import { offsetNote } from "@/core/diagnostics/powderValidation";
 import { secondLine, type InstrumentConstants, type InstrumentParameters } from "@/core/diffraction/instrument";
 import { type Session, SYNTHETIC_SOURCE, EMPTY_SOURCE } from "@/app/powderSession";
 import {
-  BACKGROUND_TERMS, backgroundTermsEntry, curvesGoodnessOfFit, extentOf, pageAgreement, hasTensorAdp, magneticApplied as magneticAppliedOn, magneticProfileOf, momentRowsFree as momentRowsFreeOn, observationsIn, posteriorRun, powderFit as powderFitOn,
+  BACKGROUND_TERMS, backgroundTermsEntry, withHeldModelK, curvesGoodnessOfFit, extentOf, pageAgreement, hasTensorAdp, magneticApplied as magneticAppliedOn, magneticProfileOf, momentRowsFree as momentRowsFreeOn, observationsIn, posteriorRun, powderFit as powderFitOn,
   liveMagneticOf, powderMomentEntries, powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR as weightedROf, withAnisotropicAdp, withAntisitePair, withBackgroundTerms,
   withBackgroundType, withCorrections, withMagneticModelRows, withMagneticPreview, withMomentRoundRows, withMustrain, withPageParameterTies, withReset, withSiteTies, withSiteTotal, withParameter, pageAxis, powderMomentFit, residualPeaksOf, magneticModelSummary,
   changed, snapshotHolds, specInstrumentOf, withFit, withFixed, withZeroAdpApplied, withZeroAdpPruned, withZeroAdpReleased, zeroAdpOf, type FittedMoments, type PowderPage, type PowderPageModel,
@@ -392,6 +393,8 @@ export function PowderWorkbench({
   // refined model is idempotent (moment modes and k rows are absolute).
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the model, its rows and their values are what it reads
   const liveMagnetic = useMemo(() => liveMagneticOf(session), [session.magnetic, powderParams, pBindings]);
+  // A project saved before k was held, its k row off the model's fraction: said in the Propagation vector group, with one click to restore it.
+  const savedKOff = useMemo(() => savedKOffModel(session.magnetic ?? null, powderParams, pBindings), [session.magnetic, powderParams, pBindings]);
   /** Moment rows are present, i.e. the moments themselves are being refined. */
   const momentRowsFree = (): boolean => momentRowsFreeOn(session);
 
@@ -654,6 +657,12 @@ export function PowderWorkbench({
 
   function patchPowder(id: string, patch: Partial<RefinementParameter>): void {
     editRows((s) => withZeroAdpPruned(withParameter(s, id, patch)));
+  }
+
+  /** A saved k row off its model's commensurate k (savedKOffModel): back to the model's fraction, held, in one edit. */
+  function restoreModelK(off: NonNullable<ReturnType<typeof savedKOffModel>>): void {
+    editRows((s) => withHeldModelK(s, off));
+    stepHistory?.requestStep("settings", off.label);
   }
 
   /** Hand the magnetic model + moment parameters to the refinement page: add the
@@ -1235,10 +1244,8 @@ export function PowderWorkbench({
   function writeBundle(target: "fullprof" | "gsas2"): void {
     // A reopened project's saved instrument values that its file does not give today are not written out as a
     // calibration: refinementBundle refuses them itself (core/diffraction/instrumentAgainstFile.ts), for every caller.
-    // A row edited since the fit carries NaN, as the page's CIF has it: it, and what it moves, are written without an esd.
-    const edited = editedSinceFit(powderParams, powderResult);
-    const esds = fittedEsds(powderParams, powderResult);
-    const withEsd = powderParams.map((p) => (edited.has(p.id) ? { ...p, esd: Number.NaN } : esds[p.id] !== undefined ? { ...p, esd: esds[p.id]! } : { ...p }));
+    // As the page's CIF: a tied row carries its tie's esd, and a row edited since the fit NaN, so that it, and what it moves, are written without one.
+    const withEsd = withEsds(powderParams, powderResult);
     const s = powderResult?.agreement.goodnessOfFit;
     const refinement: CifRefinementMeta | undefined = powderResult && wRpct !== ""
       ? { rwp: Number(wRpct), ...(s !== undefined ? { gof: s } : {}), nParam: withEsd.filter((p) => !p.fixed && !p.expression).length }
@@ -2150,7 +2157,16 @@ export function PowderWorkbench({
                 highlight={bankFollow}
                 shown={active && step === 0}
                 warnings={occupancyWarnings}
-                notice={<ZeroAdpNotice proposals={zeroAdp.proposals} applied={zeroAdp.applied} busy={busy} onApply={applyZeroAdp} onRelease={releaseZeroAdp} result={powderResult} parameters={powderParams} />}
+                notice={<>
+                  {/* A saved k row off its model's commensurate k: at the top of the panel, whatever rows carry k (task 041, round 2). */}
+                  {savedKOff && (
+                    <div data-testid="saved-k-off" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "4px 0" }}>
+                      <span style={themeLabel}>{savedKOff.line}</span>
+                      <button style={toolbarBtn} onClick={() => restoreModelK(savedKOff)} title="The row goes back to the commensurate k it was built at and is held: a commensurate k is held, never refined">{savedKOff.label}</button>
+                    </div>
+                  )}
+                  <ZeroAdpNotice proposals={zeroAdp.proposals} applied={zeroAdp.applied} busy={busy} onApply={applyZeroAdp} onRelease={releaseZeroAdp} result={powderResult} parameters={powderParams} />
+                </>}
                 groupControls={tofViewOnly ? undefined : {
                   "Instrument / profile": (
                     <CorrectionControls corrections={session.corrections} twoTheta={session.pattern.xUnit === "twoTheta"} onChange={setCorrections} />

@@ -30,7 +30,7 @@ import { structuralSubgroupLattice } from "@/core/crystal/subgroupTree";
 import { parseCif } from "@/parsers/cif";
 import { parseModeCif } from "@/parsers/modeCif";
 import {
-  SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, twoPhaseXiOf, xiTabIssue, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, reportInputOf, rwOf, specKeyOf,
+  SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, twoPhaseXiOf, xiTabIssue, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, phaseCifOf, reportInputOf, rwOf, specKeyOf,
   withAdpModel, withBoxcarPlan, withBoxcarRange, withBoxcarRangeFromFit, withBoxcarRun, withBoxcarStart, withBoxcarStartReset, withBoxcarStep, withCorrelationLength, withExtraPhases, withFit, withFitRange, withFixed, withLoadedStructure, withoutModes,
   withParameter, withParentModes, withModeCif, modeCifOf, withPattern, withPositionMode, withPosterior, withReset, withSiteTotal, withSpinModel, workspaceOf, type AgentBoxcarPlan,
   csvCommentText, jointCsvComments, jointXiOf, pdfJointXi, pdfLocalStructureFit, withJointXi, withLocalStructure, withLocalStructureFit,
@@ -64,12 +64,11 @@ import { SegmentedToggle } from "@/app/ui/SegmentedToggle";
 import { downloadBlob, downloadText } from "@/app/download";
 import { guardExport } from "@/app/exportGuard";
 import { zipStore } from "@/core/export/zip";
-import { structureToCif, magneticStructureToMcif } from "@/core/export/cif";
 import { motifChoice, type MotifChoice } from "@/app/forMotif";
 import { momentModelPropagation } from "@/core/magnetic/momentModel";
 import { reportHtml, type ReportInput } from "@/core/export/report";
 import type { MagneticExploration } from "@/app/reportInputs";
-import { esdsForDerived, shownEsds } from "@/core/refinement/constraints";
+import { shownEsds } from "@/core/refinement/constraints";
 import { InfoBadge } from "@/app/ui/InfoBadge";
 import { card as themeCard, color, mono, secondaryButton, uppercaseLabel, fz, toolbarBtn, resetRangeBtn, space, cardHeadRow, cardHeadLead, cardHeadLabel, plotToolbar } from "@/app/theme";
 
@@ -874,46 +873,24 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     const rows = curves.x.map((r, i) => `${r},${curves.yObs[i]},${curves.yCalc[i]},${curves.diff[i]}`);
     downloadText(`${pattern.id}.csv`, `r,Gobs,Gcalc,diff\n${rows.join("\n")}\n`, "text/csv");
   };
-  // CIF for one phase. `target` MUST already have the parameters applied (as
-  // `viewStructure` does), never `phase.structure`: structureToCif reads the
-  // coordinates and cell straight off the model and takes the parameters only
-  // for their esds, so the starting model would be written with pre-refinement
-  // values annotated by post-refinement uncertainties.
-  //
-  // A refined spin model makes the output an mCIF (as on the powder page): a
-  // plain CIF cannot carry moments, so exporting one would silently drop the
-  // magnetic half of the refinement. The caller decides which phase carries the
-  // moments — only the spin-fit phase does — and the esd/Rw metadata is built
-  // once here for both flavours.
-  const exportPhaseCifRef = useRef<(target: StructureModel, id: string, magnetic?: MagneticModel | null) => void>(() => {});
-  exportPhaseCifRef.current = (target: StructureModel, id: string, magnetic?: MagneticModel | null): void => {
-    // A tied row (a shared site's last occupancy) carries its tie's esd, as the report does; a row edited since the fit
-    // NaN, so that the CIF gives it, and what it computes from it, none.
-    const esds = esdsForDerived(params, result);
-    const withEsd = params.map((p) => {
-      const esd = esds[p.id] ?? p.esd;
-      return esd !== undefined ? { ...p, esd } : { ...p };
-    });
-    const meta = {
+  // CIF for one phase, by its place among the phases (app/pdfPage.ts phaseCifOf). The caller decides which phase
+  // carries the moments — only the spin-fit phase does — and with them the file is an mCIF.
+  const exportPhaseCifRef = useRef<(index: number, magnetic?: MagneticModel | null) => void>(() => {});
+  exportPhaseCifRef.current = (index: number, magnetic?: MagneticModel | null): void => {
+    const file = phaseCifOf(model, index, {
       rwp: rw * 100,
       nRef: curves.x.filter((r) => r >= fitRange.min && r <= fitRange.max).length,
       nParam: nFree,
-    };
-    const opts = { params: withEsd, bindings: spec.bindings, refinement: meta };
-    if (magnetic && magnetic.moments.length > 0) {
-      downloadText(`${target.name || id}_mpdf.mcif`, magneticStructureToMcif(target, magnetic, opts), "chemical/x-cif");
-      return;
-    }
-    downloadText(`${target.name || id}_pdf.cif`, structureToCif(target, opts), "chemical/x-cif");
+    }, magnetic);
+    downloadText(file.name, file.text, "chemical/x-cif");
   };
   /** The moments to write with a phase, or null when it is purely nuclear. */
   const phaseMagnetic = (phaseStructure: StructureModel): MagneticModel | null =>
     spinFit && phaseStructure === fitStructure ? refinedMagnetic ?? spinFit.magnetic : null;
   const exportCifRef = useRef<() => void>(noop);
   exportCifRef.current = (): void => {
-    // The header export writes every phase; each one needs its own bindings so
-    // a multi-phase fit does not cross-apply another phase's cell.
-    phases.forEach((phase, i) => exportPhaseCifRef.current(view.refinedPhases[i]!, phase.id, phaseMagnetic(phase.structure)));
+    // The header export writes every phase.
+    phases.forEach((phase, i) => exportPhaseCifRef.current(i, phaseMagnetic(phase.structure)));
   };
   // Export ▾ → For a MOTIF figure…: the mode CIF with a subgroup child in force,
   // else the first phase's mCIF with a spin model on, else its CIF (forMotif.ts).
@@ -932,7 +909,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   exportForMotifRef.current = (): void => {
     const kind = motifChoiceRef.current().kind;
     if (kind === "modeCif") exportModeCif();
-    else exportPhaseCifRef.current(view.refinedPhases[0]!, phases[0]!.id, kind === "mcif" ? phaseMagnetic(phases[0]!.structure) : null);
+    else exportPhaseCifRef.current(0, kind === "mcif" ? phaseMagnetic(phases[0]!.structure) : null);
   };
   const exportReportRef = useRef<() => void>(noop);
   exportReportRef.current = (): void => {
@@ -1282,15 +1259,15 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
                       // The phase on screen, not every phase (that is the
                       // header export). Displacement modes are not in the file
                       // yet; they land here as mCIF when the writer supports them.
-                      const shown = phases[Math.min(viewPhase, phases.length - 1)]!;
-                      const mag = phaseMagnetic(shown.structure);
+                      const shown = Math.min(viewPhase, phases.length - 1);
+                      const mag = phaseMagnetic(phases[shown]!.structure);
                       // The label tracks the CONTENT: a spin fit writes an mCIF,
                       // so calling the button "CIF" would misname the download.
                       const kind = mag && mag.moments.length > 0 ? "mCIF" : "CIF";
                       return {
                         label: kind,
                         title: `Download ${viewStructure.name || viewStructure.id} as ${kind} — refined cell and sites${kind === "mCIF" ? " and moments" : ""}, with esds`,
-                        run: guardExport(() => exportPhaseCifRef.current(viewStructure, shown.id, mag), reportExportStopped),
+                        run: guardExport(() => exportPhaseCifRef.current(shown, mag), reportExportStopped),
                       };
                     })()]}
                   />

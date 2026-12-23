@@ -174,6 +174,14 @@ export function tiedValues(params: readonly RefinementParameter[], values: Reado
 }
 
 /**
+ * The tied rows whose tie cannot be worked out, as resolveTies would refuse them: it does not parse, reads a row that
+ * is not there, or follows itself (or reads a row that does).
+ */
+export function tieFaults(params: readonly RefinementParameter[], values: Readonly<Record<string, number>>): ReadonlySet<string> {
+  return new Set(workOutTies(params, values).faults.keys());
+}
+
+/**
  * Resolve tie expressions: return an id→value record where every tied parameter
  * takes its computed value, a tie to a tied parameter after the one it reads.
  * Throws on the first tie, in the rows' order, that cannot be worked out.
@@ -378,6 +386,26 @@ export function esdsForDerived(params: readonly RefinementParameter[], result: (
   const out = esdsWithTies(params, result);
   for (const id of editedSinceFit(params, result)) out[id] = Number.NaN;
   return out;
+}
+
+/** Parameters with the last result's esds merged in, a tied row's from its leader's: what the CIF exports, the bundles and the report print. */
+export function withEsds(params: readonly RefinementParameter[], result: RefinementResult | null | undefined): RefinementParameter[] {
+  // A tied row (e.g. "= hypot(…)") reports what its tie evaluates to.
+  let resolved: Record<string, number> | null = null;
+  if (params.some((p) => p.expression)) {
+    const values: Record<string, number> = {};
+    for (const p of params) values[p.id] = p.value;
+    try { resolved = resolveTies(params, values); } catch { resolved = null; }
+  }
+  // A row tied linearly to a free one ("= f·leader + c") carries |f| times the leader's esd, one
+  // tied to a sum of free ones (a shared site's last occupancy) the sum's, from the covariance.
+  // A row edited since the fit gets NaN: no esd, and none for what the CIF and the report compute from it.
+  const esds = esdsForDerived(params, result);
+  return params.map((p) => {
+    const e = esds[p.id];
+    const value = p.expression && resolved ? resolved[p.id] ?? p.value : p.value;
+    return { ...p, value, ...(e !== undefined && (Number.isFinite(e) || Number.isNaN(e)) ? { esd: e } : {}) };
+  });
 }
 
 /**

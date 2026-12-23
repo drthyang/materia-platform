@@ -37,7 +37,8 @@ import { dispersionLine } from "@/core/scattering/dispersion";
 import { EXTINCTION_MODEL_LABELS } from "@/core/diffraction/singleCrystalFactors";
 import { FULLPROF_UNCHECKED, fileProfileNote } from "@/app/tofWidthNote";
 import { isMomentParameterKind, type ParameterBinding, type ParameterKind, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
-import { esdsForDerived, parseTie, resolveTies, fittedEsds } from "@/core/refinement/constraints";
+import { esdsForDerived, parseTie, fittedEsds, withEsds } from "@/core/refinement/constraints";
+export { withEsds };
 import { siteSumConstraints, siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
 import { asymmetryDomainNote } from "@/core/workflow/asymmetryDomain";
 import type { PowderProfile } from "@/core/workflow/powder";
@@ -84,26 +85,6 @@ export interface MagneticExploration {
 export function reportFileName(structure: StructureModel): string {
   const token = (structure.name || structure.id).normalize("NFKD").replace(/[^A-Za-z0-9.-]+/g, "_").replace(/^_+|_+$/g, "");
   return `${token.length >= 2 ? token : structure.id}_report.html`;
-}
-
-/** Parameters with the last result's esds merged in, a tied row's from its leader's: what the CIF exports and the report prints. */
-export function withEsds(params: readonly RefinementParameter[], result: RefinementResult | null | undefined): RefinementParameter[] {
-  // A tied row (e.g. "= hypot(…)") reports what its tie evaluates to.
-  let resolved: Record<string, number> | null = null;
-  if (params.some((p) => p.expression)) {
-    const values: Record<string, number> = {};
-    for (const p of params) values[p.id] = p.value;
-    try { resolved = resolveTies(params, values); } catch { resolved = null; }
-  }
-  // A row tied linearly to a free one ("= f·leader + c") carries |f| times the leader's esd, one
-  // tied to a sum of free ones (a shared site's last occupancy) the sum's, from the covariance.
-  // A row edited since the fit gets NaN: no esd, and none for what the CIF and the report compute from it.
-  const esds = esdsForDerived(params, result);
-  return params.map((p) => {
-    const e = esds[p.id];
-    const value = p.expression && resolved ? resolved[p.id] ?? p.value : p.value;
-    return { ...p, value, ...(e !== undefined && (Number.isFinite(e) || Number.isNaN(e)) ? { esd: e } : {}) };
-  });
 }
 
 /**
