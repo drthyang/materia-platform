@@ -7,7 +7,7 @@
 import type { EvaluatorSpec, RefineMpdfRequest, RefinePdfRequest, RefinePowderRequest } from "@/workers/protocol";
 import type { AgreementFactors, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { refine, type RefinementProblem } from "@/core/refinement/engine";
-import { buildPowderProblem, type PowderProfile } from "@/core/workflow/powder";
+import { buildPowderProblem, profileFields } from "@/core/workflow/powder";
 import { buildPdfProblem, buildMultiPhasePdfProblem, type PdfShard } from "@/core/workflow/pdf";
 import { buildMpdfProblem } from "@/core/workflow/mpdf";
 import { buildMagneticPowderProblem } from "@/core/workflow/magneticPowder";
@@ -16,16 +16,6 @@ import { buildMagneticSingleCrystalProblem } from "@/core/workflow/magnetic";
 import { buildMultiPhasePowderProblem } from "@/core/workflow/multiPhase";
 import { refineStaged } from "@/core/refinement/staged";
 import { stagesFromKindGroups } from "@/core/workflow/structureRefinement";
-
-/** The powder profile a request or spec carries (shape, η, Lorentz flag, background basis). */
-function powderProfileOf(r: PowderProfile): PowderProfile {
-  return {
-    shape: r.shape,
-    ...(r.eta !== undefined ? { eta: r.eta } : {}),
-    ...(r.lorentz !== undefined ? { lorentz: r.lorentz } : {}),
-    ...(r.backgroundType !== undefined ? { backgroundType: r.backgroundType } : {}),
-  };
-}
 
 /**
  * Build the refinement problem an evaluator spec describes. Used by BOTH the
@@ -48,7 +38,7 @@ export function buildProblemForSpec(spec: EvaluatorSpec, shard?: PdfShard): Refi
     return buildMpdfProblem(spec.structure, spec.magnetic, spec.pattern, spec.parameters, spec.bindings, spec.restraints ?? [], spec.fitRange);
   }
   if (spec.kind === "multiPhasePowder") {
-    return buildMultiPhasePowderProblem([...spec.phases], spec.pattern, spec.parameters, spec.bindings, powderProfileOf(spec), spec.fitRange, spec.restraints ?? []);
+    return buildMultiPhasePowderProblem([...spec.phases], spec.pattern, spec.parameters, spec.bindings, profileFields(spec), spec.fitRange, spec.restraints ?? []);
   }
   if (spec.kind === "singleCrystal") {
     return buildSingleCrystalRefinementProblem(spec.structure, spec.dataset, spec.parameters, spec.bindings);
@@ -57,9 +47,9 @@ export function buildProblemForSpec(spec: EvaluatorSpec, shard?: PdfShard): Refi
     return buildMagneticSingleCrystalProblem(spec.structure, spec.magnetic, spec.dataset, spec.parameters, spec.bindings);
   }
   if (spec.kind === "magneticPowder") {
-    return buildMagneticPowderProblem(spec.structure, spec.magnetic, spec.pattern, spec.parameters, spec.bindings, powderProfileOf(spec), spec.fitRange, spec.extraPhases ?? []);
+    return buildMagneticPowderProblem(spec.structure, spec.magnetic, spec.pattern, spec.parameters, spec.bindings, profileFields(spec), spec.fitRange, spec.extraPhases ?? []);
   }
-  return buildPowderProblem(spec.structure, spec.pattern, spec.parameters, spec.bindings, powderProfileOf(spec), spec.restraints ?? [], spec.fitRange);
+  return buildPowderProblem(spec.structure, spec.pattern, spec.parameters, spec.bindings, profileFields(spec), spec.restraints ?? [], spec.fitRange);
 }
 
 /**
@@ -76,7 +66,7 @@ const SERIAL_DEFAULTS: Partial<RefinementOptions> = { analyticDerivatives: true 
 export type PowderProgress = (yCalc: number[], rWeighted: number) => void;
 
 export function runPowderRefinement(req: RefinePowderRequest, onProgress?: PowderProgress): RefinementResult {
-  const profile = powderProfileOf(req);
+  const profile = profileFields(req);
   const phases = req.extraPhases && req.extraPhases.length > 0
     ? [{ structure: req.structure, id: req.structure.id }, ...req.extraPhases.map((s) => ({ structure: s, id: s.id }))]
     : null;

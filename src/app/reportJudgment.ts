@@ -51,7 +51,7 @@ export function powderJudgment(page: JudgedPage, o: { readonly gof: number | nul
   const validation = powderValidation({
     x: c.x, yObs: c.yObs, yCalc: c.yCalc,
     ...(c.yBackground && c.yBackground.length === c.x.length ? { yBackground: c.yBackground } : {}),
-    sigma: pointSigma(c.yObs, page.pattern.points),
+    sigma: pointSigma(c.yObs, page.pattern.points, c.yCalc, page.profile.calculatedWeights),
     include: fittedPoints(c.x, c.yObs, page.pattern.points, page.fitRange),
     nParams: page.parameters.filter((p) => !p.fixed && !p.expression).length,
     ...(page.d ? { d: page.d } : {}),

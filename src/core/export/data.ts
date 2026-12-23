@@ -82,6 +82,9 @@ export const NO_WEIGHT_ESD = 1e10;
 /** The first line of an `.xye` whose kept points have values at or below 0: what GSAS-II's reader does to them. */
 export const XYE_NONPOSITIVE_NOTE = "# MATERIA fits every point here at 1/esd^2, those at y <= 0 too; GSAS-II's .xye reader gives them weight 0 (and y 0). The bundle's build_gpx.py sets GSAS-II's y and weights back to this file's.";
 
+/** The same line of a fit with weights from the calculated curve: the file's esds are not the ones it was fitted with. */
+export const XYE_NONPOSITIVE_NOTE_CURVE = "# The esds are those of the observed counts; MATERIA fitted these data with weights from the calculated curve (README.txt). GSAS-II's .xye reader gives the points at y <= 0 weight 0 (and y 0); the bundle's build_gpx.py sets GSAS-II's y and weights back to this file's.";
+
 function xyeRows(pattern: PowderPattern): string[] {
   const w = writtenRows(pattern);
   if (!w) return [];
@@ -91,9 +94,9 @@ function xyeRows(pattern: PowderPattern): string[] {
 }
 
 /** The header an `.xye` needs: the note, where a kept point has y ≤ 0. */
-function xyeHeader(pattern: PowderPattern): string[] {
+function xyeHeader(pattern: PowderPattern, byCurve: boolean): string[] {
   const w = writtenRows(pattern);
-  return w && pattern.points.some((p, i) => w.kept[i] && p.yObs <= 0) ? [XYE_NONPOSITIVE_NOTE] : [];
+  return w && pattern.points.some((p, i) => w.kept[i] && p.yObs <= 0) ? [byCurve ? XYE_NONPOSITIVE_NOTE_CURVE : XYE_NONPOSITIVE_NOTE] : [];
 }
 
 /**
@@ -108,9 +111,11 @@ function xyeHeader(pattern: PowderPattern): string[] {
  * again (GSAS-II drops that row's intensity). GSAS-II then has the points at
  * the pattern's abscissae, and MATERIA reading the file back has the pattern.
  * A file of this kind is not divided by the bin width, in GSAS-II or here.
+ *
+ * `byCurve`: the fit had weights from the calculated curve, which the header then says; the esds are the observed counts' either way.
  */
-export function powderDataXye(pattern: PowderPattern): string {
-  const header = xyeHeader(pattern);
+export function powderDataXye(pattern: PowderPattern, byCurve = false): string {
+  const header = xyeHeader(pattern, byCurve);
   if (pattern.xUnit !== "tof" || pattern.points.length === 0) return [...header, ...xyeRows(pattern)].join("\n") + "\n";
   const w = writtenRows(pattern);
   if (!w) return "";

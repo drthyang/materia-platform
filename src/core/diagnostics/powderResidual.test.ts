@@ -52,7 +52,7 @@ describe("the powder residual", () => {
     const y = [100, 1, 2];
     const points = [0, 1, Math.SQRT2].map((sigma, i) => ({ x: i, yObs: y[i]!, sigma }));
     const chi2 = (w: readonly number[]): number => y.reduce((t, v, i) => t + w[i]! * (v - 10) ** 2, 0);
-    expect(chi2(pointSigma(y, points).map((s) => 1 / (s * s)))).toBeCloseTo(8213, 8);
+    expect(chi2(pointSigma(y, points, [10, 10, 10], false).map((s) => 1 / (s * s)))).toBeCloseTo(8213, 8);
     expect(chi2([...powderPointWeights({ id: "p", name: "p", xUnit: "twoTheta", radiation: { kind: "xray", wavelength: 1.54 }, points })])).toBeCloseTo(8213, 8);
     expect(chi2(significanceSigma(y, points).map((s) => 1 / (s * s)))).toBeCloseTo(194, 8);
   });

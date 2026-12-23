@@ -18,7 +18,7 @@ import type { PowderAgentPort, PowderLiveState } from "@/agent/port";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { powderValidation, unindexedPeaks } from "@/core/diagnostics/powderValidation";
 import { powderChecks, type ValidationVerdict } from "@/core/diagnostics/validationChecks";
-import { selectPoints } from "@/core/refinement/pointSelection";
+import { curveSigma, selectPoints } from "@/core/refinement/pointSelection";
 import type { Decision } from "@/agent/validation/record";
 import { minMax } from "@/core/math/extent";
 
@@ -34,7 +34,9 @@ export interface ArmARun {
 /** The Validation tab's verdict on the page as it stands. */
 export function onScreenVerdict(s: PowderLiveState): ValidationVerdict {
   const { x, yObs, yCalc, yBackground } = s.curves;
-  const { sigma, excluded } = selectPoints(yObs, s.pattern.points);
+  const selection = selectPoints(yObs, s.pattern.points);
+  const { excluded } = selection;
+  const sigma = curveSigma(selection, yObs, yCalc, s.profile.calculatedWeights);
   const include = x.map((v, i) => !excluded[i] && (!s.fitRange || (v >= s.fitRange.min && v <= s.fitRange.max)));
   const nParams = s.parameters.filter((p) => !p.fixed && !p.expression).length;
   const d = s.d ? [...s.d] : undefined;

@@ -86,6 +86,8 @@ export interface PowderLiveState {
     readonly siteTies: SiteTies;
     /** Sample and geometry corrections switched on. */
     readonly corrections: SampleCorrections;
+    /** Raw counts weighed by the calculated curve (the switch over the parameters); absent when off, the default. */
+    readonly calculatedWeights?: true;
   };
   /** The plotted curves (nuclear + any applied magnetic model), as fitted, with the background when known. */
   readonly curves: { readonly x: readonly number[]; readonly yObs: readonly number[]; readonly yCalc: readonly number[]; readonly yBackground?: readonly number[] };
@@ -141,6 +143,8 @@ export interface PowderAgentPort {
   readonly setSiteTies: (update: Partial<SiteTies>) => void;
   /** The profile group's corrections boxes (asymmetry, texture axis, displacement, …). */
   readonly setCorrections?: (update: CorrectionsUpdate) => void;
+  /** The switch over the parameters: raw counts weighed by the calculated curve. */
+  readonly setCalculatedWeights?: (on: boolean) => void;
   /** Let two sites exchange their atoms (antisite disorder): each element added
    *  on the other site at occupancy 0 (each site's occupancies summing to its total), with hold composition on. */
   readonly addAntisite?: (siteA: string, siteB: string) => void;

@@ -31,7 +31,7 @@ import { applyParameters } from "@/core/workflow/apply";
 import { withAtomMove } from "@/core/workflow/atomMove";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { phaseBindingsFor, type PowderPhase } from "@/core/workflow/multiPhase";
-import { buildPeaks, createPeakBuilder, createTofWidthGuard, magneticDRange, modelledFitRange, placePeaks, powderPointWeights, startValues } from "@/core/workflow/powder";
+import { buildPeaks, createPeakBuilder, createTofWidthGuard, magneticDRange, modelledFitRange, placePeaks, powderWeighting, startValues } from "@/core/workflow/powder";
 import { satelliteIntensities } from "@/core/magnetic/powderAverage";
 import { commensurateKText, heldK, movingPropagationRow, resolvePropagation, savedKOffModel } from "@/core/magnetic/refinableK";
 import { lorentzPolarization } from "@/core/diffraction/intensity";
@@ -277,7 +277,7 @@ export function buildMagneticPowderProblem(
   const primary = extraPhases.length > 0 ? magneticPhaseBindings(bindings, structure.id) : bindings;
   const start = resolveTies(parameters, startValues(parameters));
   const startApplied = [applyParameters(structure, primary, start), ...extraPhases.map((phase) => applyParameters(phase.structure, phaseBindingsFor(bindings, phase.id), start))];
-  const weights = powderPointWeights(pattern, modelledFitRange(pattern, startApplied, fitRange));
+  const weighting = powderWeighting(pattern, modelledFitRange(pattern, startApplied, fitRange), profile);
 
   // Multi-phase: the magnetic (primary) phase sees only its own + shared +
   // magnetic bindings, and each extra phase contributes its nuclear peaks
@@ -313,7 +313,7 @@ export function buildMagneticPowderProblem(
     return synthesizePattern(xValues, allPeaks, opts);
   };
   return {
-    parameters, observations, weights, calculate,
+    parameters, observations, ...weighting, calculate,
     ...withAtomMove([{ structure, bindings: primary }, ...extraPhases.map((phase) => ({ structure: phase.structure, bindings: phaseBindingsFor(bindings, phase.id) }))], parameters),
   };
 }
