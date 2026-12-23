@@ -29,6 +29,7 @@ import {
 } from "@/core/project/types";
 import { isSiteTotal, MUSTRAIN_MODELS, PEAK_CORRECTION_IDS } from "@/core/workflow/powderModelOptions";
 import { EXTINCTION_MODELS } from "@/core/diffraction/singleCrystalFactors";
+import { CAN_SCALE_RANGE, canScaleAccepted } from "@/core/diagnostics/canScale";
 
 export class ProjectFileError extends Error {
   constructor(message: string, readonly path?: string) {
@@ -392,7 +393,20 @@ function checkPowderWorkspace(ws: Rec, path: string, ctx: PhaseContext): void {
   opt(ws.fitRange, `${path}.fitRange`, checkWindow);
   opt(ws.displayUnit, `${path}.displayUnit`, oneOf(X_UNITS));
   if (ws.manualPeaks !== undefined && ws.manualPeaks !== null) each(ws.manualPeaks, `${path}.manualPeaks`, (d, p) => num(d, p));
+  opt(ws.canLines, `${path}.canLines`, checkCanLines);
   if (ws.zeroAdpFixes !== undefined && ws.zeroAdpFixes !== null) each(ws.zeroAdpFixes, `${path}.zeroAdpFixes`, checkZeroAdpFix);
+}
+
+/** The Can lines view: the toggle, and each can's d-scale (by can phase), in the range its box takes. */
+function checkCanLines(v: unknown, path: string): void {
+  const c = rec(v, path);
+  bool(c.on, `${path}.on`);
+  if (c.scales !== undefined && c.scales !== null) {
+    const scales = rec(c.scales, `${path}.scales`);
+    for (const [k, s] of Object.entries(scales)) {
+      if (!canScaleAccepted(num(s, `${path}.scales.${k}`))) fail(`${path}.scales.${k}`, `a d-scale must lie between ${CAN_SCALE_RANGE.min} and ${CAN_SCALE_RANGE.max}, as its box takes it`);
+    }
+  }
 }
 
 /** A B-at-0 fix the user applied (core/diagnostics/zeroAdp.ts): its row, the B it reached, rule A's leader or rule B's value, the source. */
