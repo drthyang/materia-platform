@@ -29,7 +29,7 @@
 
 import type { AtomSite, StructureModel } from "@/core/crystal/types";
 import type { Radiation } from "@/core/diffraction/types";
-import { boundCoherentLength } from "@/core/scattering/neutron";
+import { boundCoherentLength, tabulatedIsotopes } from "@/core/scattering/neutron";
 
 type Species = Pick<AtomSite, "element" | "isotope" | "oxidationState">;
 
@@ -98,24 +98,28 @@ function brokenCharges(sites: readonly AtomSite[]): string[] {
 }
 
 /** What the user has to know of a CIF: what its type symbols leave out, which another program does not read. Null when they say all. */
-export function cifSpeciesNote(fileName: string, structure: Pick<StructureModel, "sites">, rule: SymbolRule): string | null {
+export const cifSpeciesNote = (fileName: string, structure: Pick<StructureModel, "sites">, rule: SymbolRule): string | null => cifNote(`“${fileName}” names`, structure, rule);
+
+/** `cifSpeciesNote` of what `subject` says ("“a.cif” names", "The bundle's CIFs name"). */
+function cifNote(subject: string, structure: Pick<StructureModel, "sites">, rule: SymbolRule): string | null {
   const out: string[] = [];
-  const quoted = `“${fileName}”`;
   const left = notSaid(structure.sites, rule).filter((s) => !(rule.deuterium && isDeuterium(s) && (rule.charge || chargeText(s) === "")));
   if (rule.charge && left.length > 0) {
     const more = left.length > 1;
-    out.push(`${quoted} names ${more ? "isotopes" : "an isotope"}: ${named(left)}. CIF has no item for ${more ? "them, so they are" : "it, so it is"} in MATERIA's own (_materia_site_species): another program reads the natural element.`);
+    const given = new Set(lengthRows(structure.sites, rule).filter((r) => r[1] !== "?").map((r) => r[0]));
+    const length = left.every((s) => given.has(cifTypeSymbol(s, rule))) ? `, unless it takes the length in _${LENGTH_TAGS[1]}` : "";
+    out.push(`${subject} ${more ? "isotopes" : "an isotope"}: ${named(left)}. CIF has no item for ${more ? "them, so they are" : "it, so it is"} in MATERIA's own (_materia_site_species): another program reads the natural element${length}.`);
   } else if (left.length > 0) {
-    out.push(`${quoted} names the neutral element alone for ${named(left, speciesText)}. The rest is in MATERIA's own item (_materia_site_species), which another program does not read.`);
+    out.push(`${subject} the neutral element alone for ${named(left, speciesText)}. The rest is in MATERIA's own item (_materia_site_species), which another program does not read.`);
   }
   out.push(...brokenCharges(structure.sites));
   return out.length > 0 ? out.join(" ") : null;
 }
 
-/** What the files of a PDFgui bundle cannot hold, for its README and the page: PDFgui's and PDFfit2's name the element alone; the CIFs and the mCIF as every CIF. */
+/** What the files of a PDFgui bundle cannot hold, for its README and the page: PDFgui's and PDFfit2's name the element alone; the CIFs as every CIF. The mCIF beside them has every charge, and is not spoken of. */
 export function pdfBundleSpeciesNotes(phases: readonly StructureModel[], xray: boolean): string[] {
   const sites = phases.flatMap((p) => p.sites);
-  const cif = cifSpeciesNote("*.cif, *.mcif", { sites: sites.map(({ oxidationState, ...s }) => (oxidationState !== undefined && Number.isInteger(oxidationState) ? { ...s, oxidationState } : s)) }, cifSymbols(xray));
+  const cif = cifNote("The bundle's CIFs name", { sites: sites.map(({ oxidationState, ...s }) => (oxidationState !== undefined && Number.isInteger(oxidationState) ? { ...s, oxidationState } : s)) }, cifSymbols(xray));
   const isotopes = sites.filter((s) => s.isotope !== undefined || s.element === "D");
   const charged = sites.filter((s) => chargeText(s) !== "");
   return [
@@ -137,6 +141,14 @@ const GSAS2_ISOTOPES: Readonly<Record<string, readonly number[]>> = {
   Sm: [149, 152, 154], Ta: [181], Tb: [159], Tc: [99], Th: [232], Ti: [46, 47, 48, 49, 50], Tm: [169], U: [235, 238], V: [51], Yb: [168], Zn: [64, 66,
   67, 68],
 };
+
+/** Stops a bundle of neutron data whose site names an isotope without a tabulated length: the fit has none for it either. */
+export function refuseUnknownLength(program: string, phases: readonly StructureModel[], radiation: Radiation): void {
+  if (radiation.kind === "xray") return;
+  const unknown = phases.flatMap((p) => p.sites).filter((s) => s.isotope !== undefined && !isDeuterium(s) && !tabulatedIsotopes(s.element).includes(s.isotope));
+  if (unknown.length === 0) return;
+  throw new Error(`${program} bundle: ${named(unknown)} ${unknown.length > 1 ? "have" : "has"} no neutron scattering length in MATERIA's table (Sears 1992); the bundle is not written. Take the mass number off for the natural element.`);
+}
 
 /** The isotopes build_gpx.py sets in a phase: site label, mass number and the fit's length (fm, real part). None for X-ray data. */
 export function gsas2Isotopes(structure: StructureModel, radiation: Radiation): [string, string, number][] {
@@ -210,8 +222,8 @@ export function speciesReadme(target: "fullprof" | "gsas2", phases: readonly Str
         `GSAS-II names deuterium by the atom type D; build_gpx.py sets the others in the phase (General, Isotope).`,
         `Without the script they are the natural element. GSAS-II's fit takes every length from its own table, whatever`,
         `the project says, so the script cannot give it the fit's: it prints the two where they differ by more than 1 %`,
-        `(6Li 2.27 for 2.0 fm). It computes a strong absorber's (113Cd, 149Sm, 151Eu, 155Gd, 157Gd, 168Yb, 176Lu, 239Pu)`,
-        `from the wavelength.`,
+        `(6Li 2.27 for 2.0 fm). It computes a strong absorber's (113Cd, 149Sm, 151Eu, 155Gd, 157Gd, 167Er, 168Yb, 176Lu,`,
+        `239Pu, 240Pu) from the wavelength.`,
       );
     } else {
       const { typeOf } = pcrSpecies(phases, true);

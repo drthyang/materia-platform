@@ -42,13 +42,20 @@ MATERIA's form factors are of neutral atoms. GSAS-II has form factors of ions an
 for `Fe3+`, which the fit did not: 20.61 for 21.21 electrons at sinθ/λ = 1/6 (the review's
 numbers). No X-ray intensity of MATERIA changes.
 
-**The file changed by hand.** MATERIA's loop repeats the type symbol as it was written. Where
-the two are no longer the same, the type symbol wins: its element, its charge or none; the
-isotope stays only where the element does. "?" and "." say nothing.
+**The file changed by hand.** The type symbol always decides the element and the charge.
+MATERIA's loop adds the isotope, only where it names the same element. Where it says another
+element or charge it is ignored for those, and the load says so in one line: "Fe1: MATERIA's own
+item says 57Fe2+, the type symbol Fe3+; read by the type symbol." (the notice bar; `notes` of
+MCP's `parse_structure`). "?" and "." say nothing.
+
+One charge is the loop's to say: beside X-ray data and in a mode CIF the symbol is neutral
+**by our own writing** (D-36), and no other place in the file has the charge. The loop repeats
+the symbol as written, so MATERIA knows that such a file is unchanged and takes the charge; when
+the symbol was changed, it decides alone.
 
 **Who is told.** The notice bar of the page, for a CIF: "“x.cif” names an isotope: Li1 (7Li).
 CIF has no item for it, so it is in MATERIA's own (_materia_site_species): another program
-reads the natural element." For a bundle, what the program cannot hold, also in the README
+reads the natural element, unless it takes the length in _atom_type_scat_length_neutron." For a bundle, what the program cannot hold, also in the README
 and in `notes` of MCP's `export_bundle`.
 
 ## Sources
@@ -58,10 +65,11 @@ and in `notes` of MCP's `export_bundle`.
   (`FixValence`, `GetAtomInfo`, `SetupGeneral`, `GetBLtable`), `atmdata.py`. Its lengths are
   its own: ⁷Li −2.28 fm where Sears gives −2.22, ⁶Li 2.27 for 2.0, ²H 6.681 for 6.671. **They
   cannot be set from outside**: `GetBLtable`, which the fit calls, reads `atmdata.AtmBlens`, not
-  the project's `General['Isotopes']` (the same on GitHub's main, 2026-12-22). Seven isotopes
-  and more (¹¹³Cd, ¹⁴⁹Sm, ¹⁵¹Eu, ¹⁵⁵Gd, ¹⁵⁷Gd, ¹⁶⁸Yb, ²³⁹Pu) have `SL` 0 there beside a
+  the project's `General['Isotopes']` (the same on GitHub's main, 2026-12-22). Ten isotopes
+  (¹¹³Cd, ¹⁴⁹Sm, ¹⁵¹Eu, ¹⁵⁵Gd, ¹⁵⁷Gd, ¹⁶⁷Er, ¹⁶⁸Yb, ¹⁷⁶Lu, ²³⁹Pu, ²⁴⁰Pu) have `SL` 0 there beside a
   resonance formula, `BW-LS`; by `BlenResCW` ¹⁵¹Eu is 5.99 + 1.95i fm at 1.5 Å (Sears 6.13,
   2.53), not 0. A length written into `SL` would be added to it.
+  **The owner's decision D-66 (2026-12-23): accept GSAS-II's own lengths, and note the differences.**
 - FullProf: the manual could not be opened from the machine this was written on. The line
   (NAM, DFP, DFPP, ITY; `Nsc` of them; b in DFP; DFPP not used for neutrons; ITY = 0 for a
   length alone) and its place are from excerpts of it that a web search gave, and the unit,
@@ -74,7 +82,7 @@ and in `notes` of MCP's `export_bundle`.
 
 ## Evidence
 
-- `core/export/isotopes.test.ts`, 49 tests, and one in `modeCif.test.ts`: every row of the first
+- `core/export/isotopes.test.ts`, 63 tests, and one in `modeCif.test.ts`: every row of the first
   table, both bundles, the mCIF at k = 0 and (½, 0, 0), and natural elements, whose bundles
   carry no word of isotopes.
 - The isotope lines of `build_gpx.py` were run once on a phase shaped as GSAS-II's: they set ⁷Li,

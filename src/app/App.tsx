@@ -576,9 +576,9 @@ export function App(): JSX.Element {
         : null,
     );
   }
-  /** The sites a structure file's load placed exactly on their special positions, said in the notice bar. */
-  function showSnapNote(snapped: readonly SiteSnap[], file: string, leftAsRead: readonly string[] = []): void {
-    const note = [snapNote(snapped, file), tiedNote(leftAsRead)].filter((n): n is string => n !== null).join(" ") || null;
+  /** The sites a structure file's load placed exactly on their special positions, and those whose type symbol overrode MATERIA's own item, said in the notice bar. */
+  function showSnapNote(snapped: readonly SiteSnap[], file: string, leftAsRead: readonly string[] = [], symbolNote: string | null = null): void {
+    const note = [snapNote(snapped, file), tiedNote(leftAsRead), symbolNote].filter((n): n is string => n !== null).join(" ") || null;
     if (note) {
       setNotice(note);
       setMessage(note);
@@ -623,11 +623,11 @@ export function App(): JSX.Element {
           recordLoad(parsed.name);
           return;
         }
-        const { structure: parsed, magnetic, snapped } = parseMagneticCif(text, "loaded", spaceGroupSetting ? { spaceGroupSetting } : {});
+        const { structure: parsed, magnetic, snapped, symbolNote } = parseMagneticCif(text, "loaded", spaceGroupSetting ? { spaceGroupSetting } : {});
         if (replace) recordNow("edit");
         setStructureFile(null);
         clearCifNotice();
-        showSnapNote(snapped, file.name);
+        showSnapNote(snapped, file.name, [], symbolNote);
         if (magnetic) {
           // Drive the powder view from the magnetic structure so the plot shows
           // the nuclear + magnetic pattern and reflection ticks.
@@ -809,9 +809,9 @@ export function App(): JSX.Element {
   function onAddPhase(file: File, spaceGroupSetting?: string): void {
     file.text().then((text) => {
       try {
-        const { structure: raw, snapped } = parseCifWithSnaps(text, `phase-${Date.now().toString(36)}`, spaceGroupSetting ? { spaceGroupSetting } : {});
+        const { structure: raw, snapped, symbolNote } = parseCifWithSnaps(text, `phase-${Date.now().toString(36)}`, spaceGroupSetting ? { spaceGroupSetting } : {});
         clearCifNotice();
-        showSnapNote(snapped, file.name);
+        showSnapNote(snapped, file.name, [], symbolNote);
         // Fall back to a composition name (e.g. "MnO") when the CIF omits _pd_phase_name.
         const name = raw.name && raw.name !== "structure"
           ? raw.name

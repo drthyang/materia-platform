@@ -662,7 +662,8 @@ release fixes bugs.
   without its charge, which gives it the magnetic form factor of Fe²⁺.
   - A CIF beside neutron data names ²H `D` and an ion `Fe3+`. CIF cannot name other
     isotopes: it gives their scattering length, and MATERIA reads them back from its
-    own item.
+    own item. Where that item and the type symbol disagree, the type symbol is read, and the
+    load says so.
   - A CIF beside X-ray data names neutral atoms, `Fe` and `H`, as the fit has them:
     `Fe3+` would make GSAS-II take the ion's form factor. MATERIA reads the charge and
     the isotope back.

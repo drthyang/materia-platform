@@ -22,7 +22,7 @@ import type { ZipEntry } from "@/core/export/zip";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { evaluateBackground } from "@/core/diffraction/background";
 import { structureToCif, type CifRefinementMeta } from "@/core/export/cif";
-import { gsas2Isotopes, speciesReadme } from "@/core/export/species";
+import { gsas2Isotopes, refuseUnknownLength, speciesReadme } from "@/core/export/species";
 import { structureToPcr, type PcrExportOptions, type PcrPhase } from "@/core/export/fullprof";
 import {
   instrumentToInstprm, buildGpxScript, gsas2InstrumentValues, gsas2SampleTerms, gsas2ShlFloorNote, patchInstprm, GSAS2_CW_NO_SAMPLE_TERMS,
@@ -530,6 +530,7 @@ function pcrTofShape(prof: RefinedInstrumentProfile | undefined, instrument: Ins
 /** FullProf bundle: `.pcr` + data + README (+ verbatim originals when present). */
 export function fullprofBundle(structure: StructureModel, dataset: DiffractionDataset, opts: BundleOptions = {}): ZipEntry[] {
   refuseSatellites("FullProf", dataset);
+  refuseUnknownLength("FullProf", [structure, ...(opts.extraPhases ?? []).map((p) => p.structure)], dataset.radiation);
   const name = sanitize(opts.name ?? structure.name);
   const sc = isSingleCrystal(dataset);
   const dataName = `${name}.${sc ? "int" : "dat"}`;
@@ -640,6 +641,7 @@ function addVerbatim(
 /** GSAS-II bundle: a `.cif` per phase + `.instprm` (powder) + data + build_gpx.py + README. */
 export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDataset, opts: BundleOptions = {}): ZipEntry[] {
   refuseSatellites("GSAS-II", dataset);
+  refuseUnknownLength("GSAS-II", [structure, ...(opts.extraPhases ?? []).map((p) => p.structure)], dataset.radiation);
   const name = sanitize(opts.name ?? structure.name);
   const sc = isSingleCrystal(dataset);
   // Neutral types on X-ray data: GSAS-II would take the ion's form factor, which the fit did not (species.ts).

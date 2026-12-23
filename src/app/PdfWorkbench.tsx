@@ -29,7 +29,7 @@ import { isMomentParameterKind } from "@/core/refinement/types";
 import { KSearchPanel } from "@/components/KSearchPanel";
 import type { MagneticFit } from "@/app/magneticStep";
 import { structuralSubgroupLattice } from "@/core/crystal/subgroupTree";
-import { parseCif } from "@/parsers/cif";
+import { parseCif, parseCifWithSnaps } from "@/parsers/cif";
 import { parseModeCif } from "@/parsers/modeCif";
 import {
   SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, twoPhaseXiOf, xiTabIssue, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, phaseCifOf, reportInputOf, rwOf, specKeyOf,
@@ -465,7 +465,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   /** A CIF loaded as the two-phase fit's local structure (withLocalStructure): one History step. */
   async function loadLocalStructure(file: File): Promise<void> {
     try {
-      const parsed = parseCif(await file.text(), `local-${Date.now().toString(36)}`);
+      const { structure: parsed, symbolNote } = parseCifWithSnaps(await file.text(), `local-${Date.now().toString(36)}`);
+      sayNotes([symbolNote]);
       const name = parsed.name || file.name.replace(/\.[^.]+$/, "");
       setModel(withLocalStructure(modelRef.current, parsed, name));
       stepHistory?.requestStep("settings", `Local structure: ${name}`);

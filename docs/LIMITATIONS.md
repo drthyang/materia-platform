@@ -934,11 +934,13 @@ Conventions are pinned in
   form factors of a fit are of neutral atoms, and `Fe3+` would make GSAS-II
   take the ion's. What the symbols leave out is in MATERIA's own
   `_materia_site_species`, which MATERIA reads back and another program does not;
-  a type symbol changed by hand wins over it. The GSAS-II bundle sets the
+  the type symbol always decides the element and the charge, that item adds an
+  isotope of the same element, and a load says where the two disagree. (Beside a
+  symbol MATERIA wrote neutral, the item has the charge.) The GSAS-II bundle sets the
   isotope in `build_gpx.py`: GSAS-II holds one for each atom type of a phase,
   lacks many heavier ones, and takes the length from its own table (⁶Li 2.27 fm
-  where the fit has 2.0), which a project cannot change; the script prints where
-  the two differ. The FullProf bundle gives the fit's length of each isotope,
+  where the fit has 2.0), which a project cannot change. That is accepted, and the
+  script prints where the two differ by more than 1 %. The FullProf bundle gives the fit's length of each isotope,
   the real part alone, and no charge. A charge that is not a whole number is
   written nowhere. The page, the README and MCP say what was left out.
 - Refined CIF with esds, and mCIF. For a commensurate k ≠ 0 the mCIF is the

@@ -18,8 +18,8 @@ import { magneticStructureToMcif, structureToCif } from "@/core/export/cif";
 import { fullprofBundle, gsas2Bundle } from "@/core/export/bundle";
 import { bundleSpeciesNotes, cifSpeciesNote, cifSymbols, pdfBundleSpeciesNotes } from "@/core/export/species";
 import { modeCifSymbols } from "@/core/export/modeCif";
-import { parseCif, parseMagneticCif } from "@/parsers/cif";
-import { export_bundle } from "@/mcp/tools";
+import { parseCif, parseCifWithSnaps, parseMagneticCif } from "@/parsers/cif";
+import { export_bundle, parse_structure } from "@/mcp/tools";
 
 type Species = Pick<AtomSite, "element" | "isotope" | "oxidationState">;
 const atom = (label: string, s: Species, x = 0): AtomSite => ({ label, ...s, position: [x, 0, 0], occupancy: 1, adp: { kind: "isotropic", bIso: 0 } });
@@ -91,6 +91,63 @@ describe("a CIF read back is the same site", () => {
     const cif = structureToCif(crystal(atom("X1", species)), { xray });
     expect(cif).toContain(`X1 ${from} 0`);
     expect(speciesOf(parseCif(cif.replace(`X1 ${from} 0`, `X1 ${to} 0`)))).toEqual([now]);
+  });
+
+  describe("MATERIA's own loop changed by hand: the type symbol decides the element and the charge, the loop adds an isotope of that element", () => {
+    const fe = structureToCif(crystal(atom("Fe1", { element: "Fe", isotope: 57, oxidationState: 3 })));
+    const ignored = (own: string, symbol: string): string => `Fe1: MATERIA's own item says ${own}, the type symbol ${symbol}; read by the type symbol.`;
+
+    it.each<[string, string, Species, string | null]>([
+      ["agreeing: the isotope", "57Fe3+", { element: "Fe", isotope: 57, oxidationState: 3 }, null],
+      ["agreeing, another isotope", "56Fe3+", { element: "Fe", isotope: 56, oxidationState: 3 }, null],
+      ["another charge", "57Fe2+", { element: "Fe", isotope: 57, oxidationState: 3 }, "57Fe2+"],
+      ["another element", "62Ni2+", { element: "Fe", oxidationState: 3 }, "62Ni2+"],
+      ["another element of the same charge", "59Co3+", { element: "Fe", oxidationState: 3 }, "59Co3+"],
+      ["deuterium", "2H", { element: "Fe", oxidationState: 3 }, "2H"],
+    ])("%s", (_, own, now, said) => {
+      expect(fe).toContain("Fe1 Fe3+ 57Fe3+");
+      const cif = fe.replace("Fe1 Fe3+ 57Fe3+", `Fe1 Fe3+ ${own}`);
+      const read = parseCifWithSnaps(cif);
+      expect(speciesOf(read.structure)).toEqual([now]);
+      expect(read.symbolNote).toBe(said === null ? null : ignored(said, "Fe3+"));
+      expect(speciesOf(parseMagneticCif(cif).structure)).toEqual([now]);
+      const mcp = parse_structure({ cif });
+      expect(mcp.notes).toEqual(said === null ? undefined : [ignored(said, "Fe3+")]);
+    });
+
+    it("the type symbol changed to Fe: no charge, the isotope kept, and said", () => {
+      const read = parseCifWithSnaps(fe.replace("Fe1 Fe3+ 0", "Fe1 Fe 0"));
+      expect(speciesOf(read.structure)).toEqual([{ element: "Fe", isotope: 57 }]);
+      expect(read.symbolNote).toBe(ignored("57Fe3+", "Fe"));
+    });
+
+    it("both D: another isotope or element in the loop does not change it", () => {
+      const d = structureToCif(crystal(atom("Fe1", { element: "H", isotope: 2 })));
+      for (const own of ["1H", "7Li", "H"]) {
+        const read = parseCifWithSnaps(d.replace("Fe1 D 2H", `Fe1 D ${own}`));
+        expect(f2(read.structure, NEUTRON)).toBeCloseTo(6.671 ** 2, 6);
+        expect(read.symbolNote).toBe(ignored(own, "D"));
+      }
+    });
+
+    it("a file without the column of written symbols: the same rule", () => {
+      const cif = fe.replace("_materia_site_type_symbol\n", "").replace("Fe1 Fe3+ 57Fe3+", "Fe1 57Fe2+");
+      expect(speciesOf(parseCif(cif))).toEqual([{ element: "Fe", isotope: 57, oxidationState: 3 }]);
+    });
+
+    it("beside X-ray data the symbols are neutral as written, so the loop has the charge; another element in it is ignored", () => {
+      const cif = structureToCif(crystal(atom("Fe1", { element: "Fe", isotope: 57, oxidationState: 3 })), { xray: true });
+      expect(parseCifWithSnaps(cif).symbolNote).toBeNull();
+      const read = parseCifWithSnaps(cif.replace("Fe1 Fe 57Fe3+", "Fe1 Fe 62Ni2+"));
+      expect(speciesOf(read.structure)).toEqual([{ element: "Fe" }]);
+      expect(read.symbolNote).toBe(ignored("62Ni2+", "Fe"));
+    });
+
+    it("several sites in one line, and no line for files as written", () => {
+      const cif = structureToCif(crystal(atom("Fe1", { element: "Fe", isotope: 57, oxidationState: 3 }), atom("Li1", { element: "Li", isotope: 7 }, 0.5)));
+      expect(parseCifWithSnaps(cif).symbolNote).toBeNull();
+      expect(parseCifWithSnaps(cif.replace("57Fe3+", "57Fe2+").replace("7Li", "23Na")).symbolNote).toBe("Fe1, Li1: MATERIA's own item says 57Fe2+, 23Na, the type symbol Fe3+, Li; read by the type symbol.");
+    });
   });
 
   it("“?” and “.” in MATERIA's own loop say nothing: the file is read, by its type symbols", () => {
@@ -210,9 +267,24 @@ describe("a FullProf bundle", () => {
   });
 });
 
+it.each(["gsas2", "fullprof"] as const)("%s: an isotope without a neutron length stops the bundle, naming the site; X-ray data do not need one", (target) => {
+  const model = crystal(atom("Na1", { element: "Na", isotope: 23 }), atom("O1", { element: "O" }, 0.5));
+  const run = (radiation: Radiation) => () => (target === "gsas2" ? gsas2Bundle : fullprofBundle)(model, powder(radiation));
+  expect(run(NEUTRON)).toThrow(`${target === "gsas2" ? "GSAS-II" : "FullProf"} bundle: Na1 (23Na) has no neutron scattering length in MATERIA's table (Sears 1992); the bundle is not written. Take the mass number off for the natural element.`);
+  expect(run(XRAY)).not.toThrow();
+});
+
+it("the GSAS-II README names every isotope whose length GSAS-II computes from the wavelength", () => {
+  const readme = text(gsas2Bundle(crystal(atom("Li1", { element: "Li", isotope: 7 })), powder(NEUTRON)), "README.txt").replace(/\s+/g, " ");
+  // atmdata.AtmBlens, the entries with BW-LS that Sears lists too.
+  expect(readme).toContain("(113Cd, 149Sm, 151Eu, 155Gd, 157Gd, 167Er, 168Yb, 176Lu, 239Pu, 240Pu)");
+});
+
 describe("what a format cannot hold is said", () => {
   it("a CIF: isotopes other than ²H are read by MATERIA alone", () => {
-    expect(cifSpeciesNote("a.cif", crystal(atom("Li1", { element: "Li", isotope: 7 }), atom("D1", { element: "H", isotope: 2 })), cifSymbols(false))).toBe("“a.cif” names an isotope: Li1 (7Li). CIF has no item for it, so it is in MATERIA's own (_materia_site_species): another program reads the natural element.");
+    expect(cifSpeciesNote("a.cif", crystal(atom("Li1", { element: "Li", isotope: 7 }), atom("D1", { element: "H", isotope: 2 })), cifSymbols(false))).toBe("“a.cif” names an isotope: Li1 (7Li). CIF has no item for it, so it is in MATERIA's own (_materia_site_species): another program reads the natural element, unless it takes the length in _atom_type_scat_length_neutron.");
+    // Two isotopes of one symbol have no length there.
+    expect(cifSpeciesNote("a.cif", crystal(atom("Li1", { element: "Li", isotope: 6 }), atom("Li2", { element: "Li", isotope: 7 }, 0.5)), cifSymbols(false))).toBe("“a.cif” names isotopes: Li1 (6Li), Li2 (7Li). CIF has no item for them, so they are in MATERIA's own (_materia_site_species): another program reads the natural element.");
     expect(cifSpeciesNote("a.cif", crystal(atom("D1", { element: "H", isotope: 2 }), atom("Fe1", { element: "Fe", oxidationState: 3 })), cifSymbols(false))).toBeNull();
   });
 
@@ -259,7 +331,9 @@ describe("what a format cannot hold is said", () => {
     const [stru, charges, cif] = pdfBundleSpeciesNotes([model], false);
     expect(stru).toBe("The .stru and PDFgui's project name the element alone: Li1 (7Li). The PDFfit2 script sets the isotopes' scattering lengths; PDFgui takes the natural element's from its own table.");
     expect(charges).toBe("The .stru names neutral atoms: the charges of Li1 (7Li1+) are left out.");
-    expect(cif).toContain("“*.cif, *.mcif” names an isotope: Li1 (7Li).");
+    expect(cif).toBe("The bundle's CIFs name an isotope: Li1 (7Li). CIF has no item for it, so it is in MATERIA's own (_materia_site_species): another program reads the natural element, unless it takes the length in _atom_type_scat_length_neutron.");
+    // X-ray data: the CIFs are neutral; an mCIF beside them writes Fe3+, and nothing is said of it.
+    expect(pdfBundleSpeciesNotes([crystal(atom("Fe1", { element: "Fe", oxidationState: 3 }))], true)[1]).toBe("The bundle's CIFs name the neutral element alone for Fe1 (Fe3+). The rest is in MATERIA's own item (_materia_site_species), which another program does not read.");
     expect(pdfBundleSpeciesNotes([crystal(atom("Ni1", { element: "Ni" }))], false)).toEqual([]);
   });
 });

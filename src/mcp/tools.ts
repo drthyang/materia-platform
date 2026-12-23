@@ -143,13 +143,13 @@ const DEFAULT_INSTRUMENT: InstrumentParameters = { kind: "constantWavelength", w
  *  CIF without symmetry operations whose space group fits several settings is
  *  an error naming them; `spaceGroupSetting` picks one. A CIF with no symmetry
  *  at all needs `spaceGroupSetting: "P 1"`. */
-export function parse_structure(args: { cif: string; id?: string; spaceGroupSetting?: string }): { structure: StructureModel; magnetic: MagneticModel | null } {
-  const { structure, magnetic } = parseMagneticCif(
+export function parse_structure(args: { cif: string; id?: string; spaceGroupSetting?: string }): { structure: StructureModel; magnetic: MagneticModel | null; notes?: string[] } {
+  const { structure, magnetic, symbolNote } = parseMagneticCif(
     args.cif,
     args.id ?? "loaded",
     args.spaceGroupSetting !== undefined ? { spaceGroupSetting: args.spaceGroupSetting } : {},
   );
-  return { structure, magnetic: magnetic ?? null };
+  return { structure, magnetic: magnetic ?? null, ...(symbolNote !== null ? { notes: [symbolNote] } : {}) };
 }
 
 /** Classify + parse powder data; returns the pattern and how the format was detected. */
