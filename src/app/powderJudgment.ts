@@ -13,7 +13,7 @@ import type { PowderLiveState } from "@/agent/port";
 import { assess_refinement } from "@/mcp/tools";
 import { diagnoseFit, type FitDiagnosis } from "@/core/diagnostics/fitDiagnosis";
 import { k0MagneticHint, residualPeaks, type RefinementAssessment } from "@/core/diagnostics/assessment";
-import { fittedPoints, pointSigma, powderResidual, type PowderResidual } from "@/core/diagnostics/powderResidual";
+import { fittedPoints, pointSigma, powderResidual, significanceSigma, type PowderResidual } from "@/core/diagnostics/powderResidual";
 import type { ParameterKind } from "@/core/refinement/types";
 import { powderReflectionObsCalc } from "@/core/workflow/obsCalc";
 import { convertAxisValue } from "@/visualization/axisUnits";
@@ -54,7 +54,7 @@ export function pageFitDiagnosis(s: JudgedPage): PageDiagnosis | null {
   if (!s.d) return null;
   const curves = s.curves;
   const sigma = pointSigma(curves.yObs, s.pattern.points);
-  const include = fittedPoints(curves.x, curves.yObs, s.fitRange);
+  const include = fittedPoints(curves.x, curves.yObs, s.pattern.points, s.fitRange);
   const reflections = powderReflectionObsCalc(s.structure, s.pattern, [...s.parameters], [...s.bindings], s.profile, s.magnetic, s.fitRange, s.extraPhases, "rietveld", {
     yCalc: [...curves.yCalc], sigma, include,
   });
@@ -66,7 +66,7 @@ export function pageFitDiagnosis(s: JudgedPage): PageDiagnosis | null {
   const diagnosis = diagnoseFit({
     x: curves.x, yObs: curves.yObs, yCalc: curves.yCalc,
     ...(curves.yBackground && curves.yBackground.length === curves.x.length ? { yBackground: curves.yBackground } : {}),
-    sigma, include,
+    sigma, testSigma: significanceSigma(curves.yObs, s.pattern.points), include,
     nParams: s.parameters.filter((p) => !p.fixed && !p.expression).length,
     d: s.d,
     reflections,

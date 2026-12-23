@@ -28,6 +28,7 @@ import { looksLikeFgr, parseFgr, fgrToPattern, type FgrSignal } from "@/parsers/
 import { detectDataFormat } from "@/parsers/detectFormat";
 import { defaultInstrumentBank, instrumentBank, parseInstrumentFile, parseInstrumentParameters, unreadBankSentence } from "@/parsers/instrument";
 import { buildPowderSpec, loadedCorrections, type MustrainModel, type SampleCorrections } from "@/app/powderSpec";
+import { irfNotices, lorentzZUnused } from "@/app/bankChoice";
 import { runPowderRefinement, runPdfRefinement, runMpdfRefinement } from "@/workers/runPowder";
 import { powderCurves } from "@/core/workflow/powder";
 import { checkCellSymmetry, type CellSymmetryCheck } from "@/core/workflow/cellSymmetryCheck";
@@ -45,7 +46,8 @@ import {
   PDF_STAGE_KINDS,
 } from "@/core/workflow/pdf";
 import { buildMpdfSpec, mpdfComponents, unsupportedMpdfModel, MPDF_STAGE_KINDS } from "@/core/workflow/mpdf";
-import { applyExclusionMask, computeAgreementFactors, excludedPointMask, weightsFromSigma } from "@/core/refinement/factors";
+import { applyExclusionMask, computeAgreementFactors, weightsFromSigma } from "@/core/refinement/factors";
+import { excludedPointMask, selectPoints } from "@/core/refinement/pointSelection";
 import { axisContext, convertAxisArray, convertAxisValue, tofCalibrationOf } from "@/visualization/axisUnits";
 import { posteriorReading, type ParameterReading } from "@/core/diagnostics/posteriorReading";
 import { cellCheckReading, dScaleReading } from "@/core/diagnostics/cellReading";
@@ -53,7 +55,7 @@ import type { DataRangeReading } from "@/core/diagnostics/dataRange";
 import { fitRangeSentence, readFitRange } from "@/core/diagnostics/fitRangeReading";
 import { axisPlausibility } from "@/core/diagnostics/axisReading";
 import { generateReflections } from "@/core/diffraction/reflections";
-import { pointSigma, powderResidual as corePowderResidual, type PowderResidual as CorePowderResidual } from "@/core/diagnostics/powderResidual";
+import { powderResidual as corePowderResidual, type PowderResidual as CorePowderResidual } from "@/core/diagnostics/powderResidual";
 import { unexplainedPeaks, type PeakReading } from "@/core/diagnostics/unexplainedPeaks";
 import { abscissaFromD, radiationOf } from "@/core/diffraction/instrument";
 import { bondLengths } from "@/core/crystal/geometry";
@@ -219,7 +221,11 @@ export function parse_instrument(args: { text: string; bank?: number }): Instrum
     ...(read === null || inFile.length === 0 ? (file.unread ?? []).map(unreadBankSentence) : []),
   ];
   // GSAS-II's own warning on the profile it reads from this bank (function 2 under the older PRCF header).
-  const said = { ...(notRead.length > 0 ? { notRead } : {}), ...(bank.extras.gsasWarning !== undefined ? { warning: `GSAS-II warns: "${bank.extras.gsasWarning}". The profile terms are GSAS-II's reading of the file and are not a calibration of the peak shape.` } : {}) };
+  // A constant-wavelength Lorentzian Z the page does not use, in the file's own letter and unit (as the Instrument card says it).
+  const z = lorentzZUnused(bank);
+  // A FullProf .irf's value started at the page's bound, its second wavelength's row: said with the Z.
+  const notUsed = [...(z ? [z.sentence] : []), ...irfNotices(bank, bank.parameters)];
+  const said = { ...(notRead.length > 0 ? { notRead } : {}), ...(notUsed.length > 0 ? { notUsed: notUsed.join(" ") } : {}), ...(bank.extras.gsasWarning !== undefined ? { warning: `GSAS-II warns: "${bank.extras.gsasWarning}". The profile terms are GSAS-II's reading of the file and are not a calibration of the peak shape.` } : {}) };
   if (read === null || inFile.length === 0) return { ...parameters, ...said };
   return { ...parameters, fileBanks: { read, inFile, ...(file.unread ? { notRead: file.unread.map((u) => ({ bank: u.bank, reason: u.reason })) } : {}) }, ...said };
 }
@@ -328,7 +334,7 @@ export function check_fit_range(args: {
     unit,
     x,
     yObs,
-    sigma: pointSigma(yObs, args.pattern.points),
+    points: args.pattern.points,
     yCalc: curves.yCalc,
     ...(curves.yBackground ? { yBackground: curves.yBackground } : {}),
     // The residual is a fit's only when the curve is drawn at the refined values.
@@ -578,12 +584,9 @@ export function evaluate_pattern(args: {
   const curves = args.magnetic
     ? magneticPowderComponents(args.structure, args.magnetic, args.pattern, args.parameters, args.bindings, args.profile)
     : powderCurves(args.structure, args.pattern, args.parameters, args.bindings, args.profile);
-  // Poisson fallback with the standard 1-count floor: σ = √max(N, 1). Without
-  // the floor a near-zero intensity (e.g. the background of a simulated
-  // pattern) gets an exploding weight and poisons the agreement sums. An
-  // excluded plateau scores nothing, as in a refinement and observationCount.
-  const excluded = excludedPointMask(curves.yObs);
-  const weights = applyExclusionMask(weightsFromSigma(args.pattern.points.map((p) => p.sigma ?? Math.sqrt(Math.max(p.yObs, 1)))), excluded);
+  // The refinement's own weights and points (pointSelection.ts): the wR here is the one a fit of these points reports.
+  const { sigma, excluded } = selectPoints(curves.yObs, args.pattern.points);
+  const weights = applyExclusionMask(weightsFromSigma(sigma), excluded);
   const nFree = args.parameters.filter((p) => !p.fixed && !p.expression).length;
   const a = computeAgreementFactors(Float64Array.from(curves.yObs), Float64Array.from(curves.yCalc), weights, nFree);
   return {
@@ -976,7 +979,7 @@ function magneticPowderOutputs(args: MagneticPowderArgs, refined: RefinementPara
   const phases = (args.extraPhases ?? []).map((s) => ({ structure: s, id: s.id }));
   const refinedMagnetic = applyMagneticMoments(args.magnetic, args.bindings, Object.fromEntries(refined.map((p) => [p.id, p.value])), applyParameters(args.structure, args.bindings, resolveTies(refined, Object.fromEntries(refined.map((p) => [p.id, p.value])))).model.cell);
   const c = magneticPowderComponents(args.structure, refinedMagnetic, args.pattern, refined, args.bindings, args.profile, phases);
-  const excluded = excludedPointMask(c.yObs);
+  const excluded = excludedPointMask(c.yObs, args.pattern.points);
   const inWindow = (x: number): boolean => !args.fitRange || (x >= args.fitRange.min && x <= args.fitRange.max);
   return {
     parameters: refined,

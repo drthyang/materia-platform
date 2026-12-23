@@ -348,8 +348,10 @@ export interface GpxScriptOptions {
   readonly histogramKind: "powder" | "single";
   /** Optional importer format hint for the data file (else GSAS-II auto-detects). */
   readonly dataFmthint?: string;
-  /** Powder fit limits [low, high] in the data unit (2θ° or TOF µs). */
+  /** Powder fit limits [low, high] in the data unit (2θ° or TOF µs), written at full precision. */
   readonly limits?: readonly [number, number];
+  /** Powder excluded regions [low, high] inside the limits (GSAS-II's Limits[2:]), written at full precision. */
+  readonly excluded?: readonly (readonly [number, number])[];
   /** Powder background as GSAS-II "lin interpolate" values (evenly spaced
    *  across the fitted data, first to last point). */
   readonly background?: readonly number[];
@@ -387,6 +389,11 @@ export interface Gsas2MarchDollase {
  */
 function py(x: number): string {
   return String(Number(finiteOrStop(x, "GSAS-II script (build_gpx.py): a value").toPrecision(10)));
+}
+
+/** A value at full precision: the shortest text that reads back as the same double (Python's float() does). For limits, where 10 figures can move a limit across a point. */
+function pyExact(x: number): string {
+  return String(finiteOrStop(x, "GSAS-II script (build_gpx.py): a value"));
 }
 
 /**
@@ -465,9 +472,27 @@ export function buildGpxScript(opts: GpxScriptOptions): string {
   } else {
     const iparams = opts.instprmFile ? `, ${q(opts.instprmFile)}` : "";
     lines.push(`hist = gpx.add_powder_histogram(${q(opts.dataFile)}${iparams}, phases=[${phaseVars}]${hint})`);
+    lines.push(
+      "",
+      "# MATERIA fits every point of the data file at 1/esd^2, those at y <= 0 too (a zero of raw counts, a",
+      "# negative value of background-subtracted data); GSAS-II's .xye reader gives them weight 0 and y 0.",
+      "# GSAS-II's y and weights are set back to the file's (a TOF file's last row only closes the last bin).",
+      "import numpy as np",
+      `_rows = np.loadtxt(${q(opts.dataFile)}, ndmin=2)`,
+      "_d = hist.data['data'][1]",
+      "_n = len(_d[0])",
+      "_d[1][:] = _rows[:_n, 1]",
+      "_d[2][:] = 1.0 / _rows[:_n, 2] ** 2",
+    );
     if (opts.limits) {
-      lines.push("", "# The fit range used in MATERIA.");
-      lines.push(`hist.set_refinements({'Limits': [${py(opts.limits[0])}, ${py(opts.limits[1])}]})`);
+      lines.push("", "# The fit range used in MATERIA: the low limit halfway between the window's first written point and the point",
+        "# before it (half a step below the first where there is none), the high limit halfway between the window's last",
+        "# written point and the point before it (on the last point when the window holds one), which GSAS-II's rule takes in.");
+      lines.push(`hist.set_refinements({'Limits': [${pyExact(opts.limits[0])}, ${pyExact(opts.limits[1])}]})`);
+    }
+    if (opts.excluded?.length) {
+      lines.push("", "# The points MATERIA's fit leaves out between kept ones: excluded, so GSAS-II neither fits nor counts them.");
+      lines.push(`hist.Excluded([${opts.excluded.map(([a, b]) => `[${pyExact(a)}, ${pyExact(b)}]`).join(", ")}])`);
     }
     if (opts.background && opts.background.length >= 3) {
       const coeffs = opts.background.map(py).join(", ");
