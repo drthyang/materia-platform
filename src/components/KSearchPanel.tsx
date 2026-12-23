@@ -12,6 +12,7 @@
  * the pure core's. This panel renders the store and calls its changes.
  */
 
+import { cifSpeciesNote, cifSymbols } from "@/core/export/species";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { StructureModel } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
@@ -165,7 +166,10 @@ export function KSearchPanel({
   onMomentFit,
   preselect = null, onReportModel, onNotice,
   agentHandleRef,
+  xray = false,
 }: {
+  /** The page's data are X-ray: the CIF names neutral atoms (core/export/species.ts). */
+  xray?: boolean;
   structure: StructureModel;
   /** Candidate magnetic peaks auto-detected from the pattern residual (permissive
    *  base cut), annotated with significance and nearby nuclear reflections —
@@ -435,11 +439,13 @@ export function KSearchPanel({
         if (mag) {
           downloadText(`${structure.id}.mcif`, magneticStructureToMcif(structure, mag), "chemical/x-cif");
         } else {
-          downloadText(`${structure.id}.cif`, structureToCif(structure), "chemical/x-cif");
+          downloadText(`${structure.id}.cif`, structureToCif(structure, { xray }), "chemical/x-cif");
         }
+        const note = cifSpeciesNote(`${structure.id}.${mag ? "mcif" : "cif"}`, structure, cifSymbols(!mag && xray));
+        if (note) onNotice?.(note);
       }, (text) => onNotice?.(text)),
     };
-  }, [appliedMagnetic, structure, onNotice]);
+  }, [appliedMagnetic, structure, onNotice, xray]);
 
   // Tick rows for the pattern preview: every crystallographic phase (from the
   // refinement page, so impurity peaks index correctly), then where this k CAN

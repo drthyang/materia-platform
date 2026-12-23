@@ -13,6 +13,7 @@
  * resolved tool calls (see docs/AGENT_TOOLS.md).
  */
 
+import { bundleSpeciesNotes } from "@/core/export/species";
 import { squaredFromText } from "@/core/diffraction/squaredF";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfPattern, PdfScatteringType, PowderPattern, SineTransformRecord } from "@/core/diffraction/types";
@@ -142,13 +143,13 @@ const DEFAULT_INSTRUMENT: InstrumentParameters = { kind: "constantWavelength", w
  *  CIF without symmetry operations whose space group fits several settings is
  *  an error naming them; `spaceGroupSetting` picks one. A CIF with no symmetry
  *  at all needs `spaceGroupSetting: "P 1"`. */
-export function parse_structure(args: { cif: string; id?: string; spaceGroupSetting?: string }): { structure: StructureModel; magnetic: MagneticModel | null } {
-  const { structure, magnetic } = parseMagneticCif(
+export function parse_structure(args: { cif: string; id?: string; spaceGroupSetting?: string }): { structure: StructureModel; magnetic: MagneticModel | null; notes?: string[] } {
+  const { structure, magnetic, symbolNote } = parseMagneticCif(
     args.cif,
     args.id ?? "loaded",
     args.spaceGroupSetting !== undefined ? { spaceGroupSetting: args.spaceGroupSetting } : {},
   );
-  return { structure, magnetic: magnetic ?? null };
+  return { structure, magnetic: magnetic ?? null, ...(symbolNote !== null ? { notes: [symbolNote] } : {}) };
 }
 
 /** Classify + parse powder data; returns the pattern and how the format was detected. */
@@ -2724,7 +2725,7 @@ export function export_bundle(args: {
   name?: string;
   backgroundType?: BackgroundType;
   fitRange?: { min?: number; max?: number };
-}): { target: BundleTarget; files: { name: string; text: string }[] } {
+}): { target: BundleTarget; files: { name: string; text: string }[]; notes?: string[] } {
   const data = args.pattern ?? args.dataset;
   if (!data || (args.pattern && args.dataset)) {
     throw new Error("export_bundle: pass `pattern` (powder) or `dataset` (single crystal), not both");
@@ -2756,8 +2757,10 @@ export function export_bundle(args: {
     ...(args.rawInstrument ? { rawInstrument: args.rawInstrument } : {}),
     ...(args.rawData ? { rawData: args.rawData } : {}),
   });
+  const notes = bundleSpeciesNotes(args.target, [args.structure, ...(args.extraPhases ?? [])], data.radiation);
   return {
     target: args.target,
+    ...(notes.length > 0 ? { notes } : {}),
     files: entries.map((e) => ({ name: e.name, text: typeof e.data === "string" ? e.data : new TextDecoder().decode(e.data) })),
   };
 }

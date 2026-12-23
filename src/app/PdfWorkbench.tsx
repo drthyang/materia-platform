@@ -10,6 +10,8 @@
  * it (keyed on the dataset) whenever a reduced `.gr` PDF is loaded.
  */
 
+import { cifSpeciesNote, pdfBundleSpeciesNotes } from "@/core/export/species";
+import { modeCifSymbols } from "@/core/export/modeCif";
 import type { HistoryBinding } from "@/app/historyBinding";
 import type { AgentLink } from "@/agent/link";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -27,7 +29,7 @@ import { isMomentParameterKind } from "@/core/refinement/types";
 import { KSearchPanel } from "@/components/KSearchPanel";
 import type { MagneticFit } from "@/app/magneticStep";
 import { structuralSubgroupLattice } from "@/core/crystal/subgroupTree";
-import { parseCif } from "@/parsers/cif";
+import { parseCifWithSnaps } from "@/parsers/cif";
 import { parseModeCif } from "@/parsers/modeCif";
 import {
   SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, twoPhaseXiOf, xiTabIssue, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, phaseCifOf, reportInputOf, rwOf, specKeyOf,
@@ -463,7 +465,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   /** A CIF loaded as the two-phase fit's local structure (withLocalStructure): one History step. */
   async function loadLocalStructure(file: File): Promise<void> {
     try {
-      const parsed = parseCif(await file.text(), `local-${Date.now().toString(36)}`);
+      const { structure: parsed, symbolNote } = parseCifWithSnaps(await file.text(), `local-${Date.now().toString(36)}`);
+      sayNotes([symbolNote]);
       const name = parsed.name || file.name.replace(/\.[^.]+$/, "");
       setModel(withLocalStructure(modelRef.current, parsed, name));
       stepHistory?.requestStep("settings", `Local structure: ${name}`);
@@ -748,13 +751,14 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   async function onLoadParentCif(file: File): Promise<void> {
     try {
       const text = await file.text();
-      const parent = parseCif(text, `parent-${Date.now().toString(36)}`);
+      const { structure: parent, symbolNote } = parseCifWithSnaps(text, `parent-${Date.now().toString(36)}`);
       const decomposed = withParentModes(modelRef.current, parent, parent.name || file.name.replace(/\.[^.]+$/, ""));
       if (decomposed.model === modelRef.current) {
         console.error(`[status] distortion modes: ${decomposed.message}.`);
         return;
       }
       setModel(decomposed.model);
+      sayNotes([symbolNote]);
       setLive(null);
       stepHistory?.requestStep("settings", `Distortion modes against ${parent.name || file.name}`);
       console.info(`[status] distortion modes: ${decomposed.message}`);
@@ -775,6 +779,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
         return;
       }
       setModel(loadedModes.model);
+      sayNotes([parsed.symbolNote]);
       setLive(null);
       stepHistory?.requestStep("settings", `Mode CIF: ${loadedModes.label}`);
       console.info(`[status] mode CIF: ${loadedModes.message}`);
@@ -788,11 +793,18 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     onNotice?.(text);
   }
 
+  const xray = pattern.scatteringType === "xray";
+  /** What an export's files cannot hold, in one notice: a second notice takes the first one's place. */
+  const sayNotes = (notes: readonly (string | null)[]): void => {
+    const said = notes.filter((n) => n !== null);
+    if (said.length > 0) onNotice?.(said.join(" "));
+  };
   /** The modes in force as an ISODISTORT mode CIF (modeCifOf), downloaded. */
   function exportModeCif(): void {
     const out = modeCifOf(modelRef.current);
     if (!out) return;
     downloadText(out.fileName, out.text, "chemical/x-cif");
+    sayNotes([cifSpeciesNote(out.fileName, view.refinedPhases[0]!, modeCifSymbols(xray))]);
   }
 
   /** Values back to their starting values, every row and free/fixed choice kept — as on the powder page. */
@@ -875,14 +887,16 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   };
   // CIF for one phase, by its place among the phases (app/pdfPage.ts phaseCifOf). The caller decides which phase
   // carries the moments — only the spin-fit phase does — and with them the file is an mCIF.
-  const exportPhaseCifRef = useRef<(index: number, magnetic?: MagneticModel | null) => void>(() => {});
-  exportPhaseCifRef.current = (index: number, magnetic?: MagneticModel | null): void => {
+  // Returns what the file cannot hold, for the caller to say: an export of several phases says it in one notice.
+  const exportPhaseCifRef = useRef<(index: number, magnetic?: MagneticModel | null) => string | null>(() => null);
+  exportPhaseCifRef.current = (index: number, magnetic?: MagneticModel | null): string | null => {
     const file = phaseCifOf(model, index, {
       rwp: rw * 100,
       nRef: curves.x.filter((r) => r >= fitRange.min && r <= fitRange.max).length,
       nParam: nFree,
     }, magnetic);
     downloadText(file.name, file.text, "chemical/x-cif");
+    return file.note;
   };
   /** The moments to write with a phase, or null when it is purely nuclear. */
   const phaseMagnetic = (phaseStructure: StructureModel): MagneticModel | null =>
@@ -890,7 +904,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   const exportCifRef = useRef<() => void>(noop);
   exportCifRef.current = (): void => {
     // The header export writes every phase.
-    phases.forEach((phase, i) => exportPhaseCifRef.current(i, phaseMagnetic(phase.structure)));
+    sayNotes(phases.map((phase, i) => exportPhaseCifRef.current(i, phaseMagnetic(phase.structure))));
   };
   // Export ▾ → For a MOTIF figure…: the mode CIF with a subgroup child in force,
   // else the first phase's mCIF with a spin model on, else its CIF (forMotif.ts).
@@ -909,7 +923,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   exportForMotifRef.current = (): void => {
     const kind = motifChoiceRef.current().kind;
     if (kind === "modeCif") exportModeCif();
-    else exportPhaseCifRef.current(0, kind === "mcif" ? phaseMagnetic(phases[0]!.structure) : null);
+    else sayNotes([exportPhaseCifRef.current(0, kind === "mcif" ? phaseMagnetic(phases[0]!.structure) : null)]);
   };
   const exportReportRef = useRef<() => void>(noop);
   exportReportRef.current = (): void => {
@@ -924,6 +938,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
       const entries = pdfguiBundleOf(model, { rw });
       const base = (structure.name || structure.id).normalize("NFKD").replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "structure";
       downloadBlob(`${base}_pdfgui.zip`, zipStore(entries), "application/zip");
+      sayNotes(pdfBundleSpeciesNotes(view.refinedPhases, xray));
     } catch (e) {
       console.error(`[status] PDFgui / diffpy-CMI bundle failed: ${e instanceof Error ? e.message : String(e)}`);
       throw e; // the shell's Export menu says it in the notice bar
@@ -1267,7 +1282,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
                       return {
                         label: kind,
                         title: `Download ${viewStructure.name || viewStructure.id} as ${kind} — refined cell and sites${kind === "mCIF" ? " and moments" : ""}, with esds`,
-                        run: guardExport(() => exportPhaseCifRef.current(shown, mag), reportExportStopped),
+                        run: guardExport(() => sayNotes([exportPhaseCifRef.current(shown, mag)]), reportExportStopped),
                       };
                     })()]}
                   />
@@ -1533,6 +1548,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
           </p>
         </div>
         <KSearchPanel
+          xray={xray}
           onNotice={reportExportStopped}
           structure={magneticStructure}
           magneticFit={magneticFit}

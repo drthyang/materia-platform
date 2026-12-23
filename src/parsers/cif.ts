@@ -488,9 +488,70 @@ function disorderOf(group: string | undefined, assembly: string | undefined): { 
   return Number.isFinite(g) && g !== 0 ? { disorder: { assembly: assembly ?? "", group: g } } : {};
 }
 
-function parseSites(items: Map<string, string>, loops: Loop[]): AtomSite[] {
+/** MATERIA's own loop, by site label: what the site is, in parseTypeSymbol's form ("7Li1+"; core/export/species.ts), and the type symbol written beside it. */
+interface OwnSpecies { readonly species: string; readonly symbol: string | undefined }
+function speciesOfSites(loops: Loop[]): Map<string, OwnSpecies> {
+  const own = findLoop(loops, (h) => h.includes("_materia_site_species"));
+  const headers = own?.headers.map((h) => h.toLowerCase()) ?? [];
+  const iLabel = headers.indexOf("_materia_site_label");
+  const iSpecies = headers.indexOf("_materia_site_species");
+  const iSymbol = headers.indexOf("_materia_site_type_symbol");
+  if (!own || iLabel < 0) return new Map();
+  return new Map(own.rows.flatMap((r) => {
+    // "?" or "." says nothing: the type symbol alone.
+    const species = cifText(r[iSpecies]);
+    return species === undefined ? [] : [[r[iLabel]!, { species, symbol: iSymbol >= 0 ? cifText(r[iSymbol]) : undefined }] as const];
+  }));
+}
+
+type TypedSpecies = ReturnType<typeof parseTypeSymbol>;
+const readSpecies = (text: string): TypedSpecies | undefined => {
+  try { return parseTypeSymbol(text); } catch { return undefined; }
+};
+/** Element and isotope: "7Li", "Li"; "2H" for D. */
+const nuclide = (s: TypedSpecies): string => (s.element === "D" ? "2H" : `${s.isotope ?? ""}${s.element}`);
+
+/**
+ * The species a type symbol and MATERIA's own loop give together. The type
+ * symbol always decides the element and the charge; the loop adds the isotope,
+ * where it names the same element. The loop's charge is believed in one place:
+ * beside a bare symbol (no charge written, not even 0) in a file that says its symbols are neutral
+ * (`neutral`: a CIF of X-ray data, a mode CIF; export/species.ts), which holds
+ * the charge nowhere else. `ignored`: the loop says something else than was read.
+ */
+function withSpecies(symbol: string, own: OwnSpecies | undefined, neutral: boolean): { readonly species: TypedSpecies; readonly ignored: boolean } {
+  const typed = parseTypeSymbol(symbol);
+  if (own === undefined) return { species: typed, ignored: false };
+  const s = readSpecies(own.species);
+  if (s === undefined) return { species: typed, ignored: true };
+  // A symbol that names its nuclide itself (D, "6Li"); else the element, not one changed since from another (D made H is hydrogen).
+  const named = typed.element === "D" || typed.isotope !== undefined;
+  const same = named
+    ? nuclide(s) === nuclide(typed)
+    : (s.element === "D" ? "H" : s.element) === typed.element && (own.symbol === undefined || readSpecies(own.symbol)?.element === typed.element);
+  const { element, isotope } = same ? s : typed;
+  // Bare: the element's letters alone. A written charge decides, and "Fe0+" is one, though it reads as none.
+  const bare = /^\d*[A-Za-z]+$/.test(symbol.trim());
+  const charge = neutral && same && bare ? s.oxidationState : typed.oxidationState;
+  return {
+    species: { element, ...(isotope !== undefined ? { isotope } : {}), ...(charge !== undefined ? { oxidationState: charge } : {}) },
+    ignored: !same || (s.oxidationState !== undefined && s.oxidationState !== charge),
+  };
+}
+
+/** How many sites `symbolNote` names before "and N more". */
+const NOTED_SITES = 6;
+/** The line for the sites whose own loop was not followed, or null. */
+function symbolNoteOf(sites: readonly { readonly label: string; readonly own: string; readonly symbol: string }[]): string | null {
+  if (sites.length === 0) return null;
+  const list = (of: (s: (typeof sites)[number]) => string): string => sites.slice(0, NOTED_SITES).map(of).join(", ");
+  const more = sites.length > NOTED_SITES ? ` and ${sites.length - NOTED_SITES} more` : "";
+  return `${list((s) => s.label)}${more}: MATERIA's own item says ${list((s) => s.own)}, the type symbol ${list((s) => s.symbol)}; read by the type symbol.`;
+}
+
+function parseSites(items: Map<string, string>, loops: Loop[]): { readonly sites: AtomSite[]; readonly symbolNote: string | null } {
   const atomLoop = findLoop(loops, (h) => h.some((k) => k.includes("atom_site_fract_x")));
-  if (!atomLoop) return [];
+  if (!atomLoop) return { sites: [], symbolNote: null };
   const anisoAdps = parseAnisotropicAdps(loops);
   const anisoSus = parseAnisotropicSus(loops);
 
@@ -526,7 +587,10 @@ function parseSites(items: Map<string, string>, loops: Loop[]): AtomSite[] {
     ...(formula !== undefined ? { formula: formulaElements(formula) } : {}),
   };
 
-  return nameUnnamedDisorders(atomLoop.rows.map((row) => {
+  const species = speciesOfSites(loops);
+  const neutralSymbols = cifText(items.get("_materia_species_symbols_neutral"))?.toLowerCase() === "yes";
+  const notFollowed: { label: string; own: string; symbol: string }[] = [];
+  const sites = nameUnnamedDisorders(atomLoop.rows.map((row) => {
     // Per row, not per column: a mixed loop can leave U_iso as `?` on the sites
     // whose value sits in the B column (and vice versa).
     const uIso = iU >= 0 ? parseCifNumberOr(row[iU], NaN) : NaN;
@@ -535,8 +599,10 @@ function parseSites(items: Map<string, string>, loops: Loop[]): AtomSite[] {
     const position: Vec3 = [parseCifNumber(row[iX]!), parseCifNumber(row[iY]!), parseCifNumber(row[iZ]!)];
     // A `?`/`.` type symbol is as good as none: fall back to the label.
     const typeText = iType >= 0 ? cifText(row[iType]) : undefined;
-    const typed: ReturnType<typeof parseTypeSymbol> =
-      typeText !== undefined ? parseTypeSymbol(typeText) : { element: elementFromLabel(row[iLabel] ?? "", labelContext) };
+    const own = iLabel >= 0 ? species.get(row[iLabel]!) : undefined;
+    const read = typeText !== undefined ? withSpecies(typeText, own, neutralSymbols) : undefined;
+    if (read?.ignored) notFollowed.push({ label: row[iLabel]!, own: own!.species, symbol: typeText! });
+    const typed: TypedSpecies = read?.species ?? { element: elementFromLabel(row[iLabel] ?? "", labelContext) };
     const element = typed.element;
     const label = iLabel >= 0 ? row[iLabel]! : element;
     const adpType = iAdpType >= 0 ? row[iAdpType]?.toLowerCase() : undefined;
@@ -563,6 +629,7 @@ function parseSites(items: Map<string, string>, loops: Loop[]): AtomSite[] {
     };
     return site;
   }));
+  return { sites, symbolNote: symbolNoteOf(notFollowed) };
 }
 
 /**
@@ -601,20 +668,22 @@ export function parseCif(text: string, id = "structure", options: CifParseOption
  * parseCif, with the sites it moved onto their special positions: a site the
  * engine reads as special (within 1e-3) is placed on it exactly, so a file's
  * rounded 0.3333 is 1/3 for every path that reads it (specialPositions.ts).
+ * `symbolNote`: the sites where MATERIA's own loop and the type symbol disagree, for the user; null for none.
  */
-export function parseCifWithSnaps(text: string, id = "structure", options: CifParseOptions = {}): { readonly structure: StructureModel; readonly snapped: readonly SiteSnap[] } {
+export function parseCifWithSnaps(text: string, id = "structure", options: CifParseOptions = {}): { readonly structure: StructureModel; readonly snapped: readonly SiteSnap[]; readonly symbolNote: string | null } {
   const { items, loops } = parseCifBlocks(text);
   const name = phaseName(items);
   const cell = parseCell(items);
   const cellSu = parseCellSu(items);
-  return snapToSpecialPositions({
+  const { sites, symbolNote } = parseSites(items, loops);
+  return { symbolNote, ...snapToSpecialPositions({
     id,
     name,
     cell,
     ...(cellSu ? { cellSu } : {}),
     spaceGroup: parseSpaceGroup(items, loops, cell, options.spaceGroupSetting),
-    sites: parseSites(items, loops),
-  });
+    sites,
+  }) };
 }
 
 /**
@@ -717,6 +786,8 @@ export interface MagneticCifResult {
   readonly magnetic: MagneticModel | null;
   /** The sites moved onto their special positions (parseCifWithSnaps). */
   readonly snapped: readonly SiteSnap[];
+  /** The sites where MATERIA's own loop and the type symbol disagree (parseCifWithSnaps), or null. */
+  readonly symbolNote: string | null;
 }
 
 /**
@@ -730,13 +801,14 @@ export function parseMagneticCif(text: string, id = "structure", options: CifPar
   const name = phaseName(items);
   const magSg = parseMagneticSpaceGroup(items, loops);
   const cell = parseCell(items);
+  const { sites, symbolNote } = parseSites(items, loops);
   // The sites on their special positions under the group the structure carries (the BNS group's spatial parts for an mCIF).
   const { structure, snapped } = snapToSpecialPositions({
     id,
     name,
     cell,
     spaceGroup: magSg ?? parseSpaceGroup(items, loops, cell, options.spaceGroupSetting),
-    sites: parseSites(items, loops),
+    sites,
   });
   // Moments are only used with the BNS operations below, so a file without
   // them never has its moment loop read. diffpy's explicit-P1 mCIFs declare a
@@ -752,7 +824,7 @@ export function parseMagneticCif(text: string, id = "structure", options: CifPar
     magSg && moments.length > 0
       ? { id: `${id}-mag`, structureId: id, propagation: [[0, 0, 0]], moments, operations: magSg.operations }
       : null;
-  return { structure, magnetic, snapped };
+  return { structure, magnetic, snapped, symbolNote };
 }
 
 /**

@@ -286,3 +286,26 @@ describe("irrep tokens (THY-73)", () => {
     expect(irrepToken("k = (1/3, 0, 0) irrep 1 of 2", "k = (1/3, 0, 0)")).toBe("k_irrep1of2");
   });
 });
+
+describe("isotopes and charges", () => {
+  it("a mode CIF read back has the same species on every site; its type symbols name D and the elements", () => {
+    const { set, child, values } = activated(167, (n) => n > 0);
+    const as = { Sr: { isotope: 88, oxidationState: 2 }, O: { oxidationState: -2 }, Ti: { element: "H", isotope: 2 } } as Record<string, Partial<StructureModel["sites"][number]>>;
+    const marked: StructureModel = { ...child, sites: child.sites.map((s) => ({ ...s, ...as[s.element] })) };
+    const text = modeCif({ set, child: marked, values, free: {}, version: "test" });
+    const species = (m: StructureModel) => m.sites.map((s) => [s.label, s.element, s.isotope, s.oxidationState]);
+    expect(species(marked).some((s) => s[2] === 88) && species(marked).some((s) => s[3] === -2)).toBe(true);
+    expect(species(parseModeCif(text, child.id).structure)).toEqual(species(marked));
+    expect(text).toMatch(/\sD\s+\d/);
+    // Changed by hand, the type symbol decides, and the load says so as of any CIF.
+    expect(parseModeCif(text, child.id).symbolNote).toBeNull();
+    const o = marked.sites.find((s) => s.element === "O")!.label;
+    const edited = parseModeCif(text.replace(new RegExp(`^${o}(\\s+)O(\\s+\\d)`, "m"), `${o}$1O1-$2`), child.id);
+    expect(edited.structure.sites.find((s) => s.label === o)!.oxidationState).toBe(-1);
+    expect(edited.symbolNote).toBe(`${o}: MATERIA's own item says O2-, the type symbol O1-; read by the type symbol.`);
+    // Its symbols have no charge, so it says so; without the line the charges are not believed.
+    expect(text.split("\n_materia_species_symbols_neutral  yes\n")).toHaveLength(2);
+    const without = species(parseModeCif(text.replace("_materia_species_symbols_neutral  yes\n", ""), child.id).structure);
+    expect(without).toEqual(species(marked).map(([label, element, isotope]) => [label, element, isotope, undefined]));
+  });
+});

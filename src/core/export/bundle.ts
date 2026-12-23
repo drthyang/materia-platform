@@ -22,6 +22,7 @@ import type { ZipEntry } from "@/core/export/zip";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { evaluateBackground } from "@/core/diffraction/background";
 import { structureToCif, type CifRefinementMeta } from "@/core/export/cif";
+import { gsas2Isotopes, refuseUnknownLength, speciesReadme } from "@/core/export/species";
 import { structureToPcr, type PcrExportOptions, type PcrPhase } from "@/core/export/fullprof";
 import {
   instrumentToInstprm, buildGpxScript, gsas2InstrumentValues, gsas2SampleTerms, gsas2ShlFloorNote, patchInstprm, GSAS2_CW_NO_SAMPLE_TERMS,
@@ -531,6 +532,7 @@ function pcrTofShape(prof: RefinedInstrumentProfile | undefined, instrument: Ins
 /** FullProf bundle: `.pcr` + data + README (+ verbatim originals when present). */
 export function fullprofBundle(structure: StructureModel, dataset: DiffractionDataset, opts: BundleOptions = {}): ZipEntry[] {
   refuseSatellites("FullProf", dataset);
+  refuseUnknownLength("FullProf", [structure, ...(opts.extraPhases ?? []).map((p) => p.structure)], dataset.radiation);
   const name = sanitize(opts.name ?? structure.name);
   const sc = isSingleCrystal(dataset);
   const dataName = `${name}.${sc ? "int" : "dat"}`;
@@ -579,7 +581,7 @@ export function fullprofBundle(structure: StructureModel, dataset: DiffractionDa
   const rawDataName = addVerbatim(entries, opts.rawData, reserved);
   entries.push({
     name: "README.txt",
-    data: fullprofReadme({ name, sc, dataName, phases, opts, narrowed, rawInstrName, rawDataName }),
+    data: fullprofReadme({ name, sc, dataName, phases, opts, narrowed, rawInstrName, rawDataName, species: speciesReadme("fullprof", phases.map((p) => p.structure), dataset.radiation) }),
   });
   return entries;
 }
@@ -641,10 +643,14 @@ function addVerbatim(
 /** GSAS-II bundle: a `.cif` per phase + `.instprm` (powder) + data + build_gpx.py + README. */
 export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDataset, opts: BundleOptions = {}): ZipEntry[] {
   refuseSatellites("GSAS-II", dataset);
+  refuseUnknownLength("GSAS-II", [structure, ...(opts.extraPhases ?? []).map((p) => p.structure)], dataset.radiation);
   const name = sanitize(opts.name ?? structure.name);
   const sc = isSingleCrystal(dataset);
+  // Neutral types on X-ray data: GSAS-II would take the ion's form factor, which the fit did not (species.ts).
+  const xray = dataset.radiation.kind === "xray";
   const cif = structureToCif(structure, {
     blockName: name,
+    xray,
     ...(opts.params ? { params: opts.params } : {}),
     ...(opts.bindings ? { bindings: opts.bindings } : {}),
     ...(opts.refinement ? { refinement: opts.refinement } : {}),
@@ -662,7 +668,7 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
     let cifFile = `${phaseName}.cif`;
     while (reserved.has(cifFile)) cifFile = `phase${i + 2}_${cifFile}`;
     reserved.add(cifFile);
-    entries.push({ name: cifFile, data: structureToCif(ph.structure, { blockName: phaseName, ...(opts.params && ph.bindings ? { params: opts.params, bindings: ph.bindings } : {}) }) });
+    entries.push({ name: cifFile, data: structureToCif(ph.structure, { blockName: phaseName, xray, ...(opts.params && ph.bindings ? { params: opts.params, bindings: ph.bindings } : {}) }) });
     extraCifs.push({ cifFile, phaseName });
   });
 
@@ -749,6 +755,7 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
   const textured = poPhases.filter((p): p is { phaseName: string; po: NonNullable<BundlePhase["po"]> } => p.po !== undefined);
   const notExported = [...(opts.notExported ?? []), ...(sc && textured.length ? ["preferred orientation"] : [])];
 
+  const allPhases = [structure, ...(opts.extraPhases ?? []).map((p) => p.structure)];
   entries.push({
     name: "build_gpx.py",
     data: buildGpxScript({
@@ -759,6 +766,7 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
       dataFile: dataName,
       histogramKind: sc ? "single" : "powder",
       ...(extraCifs.length ? { extraPhases: extraCifs } : {}),
+      isotopes: allPhases.map((p) => gsas2Isotopes(p, dataset.radiation)),
       ...(instprmFile ? { instprmFile } : {}),
       ...(sc ? { dataFmthint: "HKLF" } : {}),
       ...(limits ? { limits } : {}),
@@ -781,6 +789,7 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
       ...(!isSingleCrystal(dataset) && dataset.xUnit === "tof" && dataset.points.length > 0 ? { tofEdges: true } : {}),
       notExported, magnetic: opts.magneticLabel !== undefined,
       refinementNote: opts.refinement?.specialDetails,
+      species: speciesReadme("gsas2", allPhases, dataset.radiation),
       ...(opts.calculatedWeights ? { calculatedWeights: true } : {}),
     }),
   });
@@ -818,6 +827,8 @@ function fullprofReadme(r: {
   narrowed: boolean;
   rawInstrName: string | undefined;
   rawDataName: string | undefined;
+  /** The lines on isotopes and charges. */
+  species: readonly string[];
 }): string {
   const { name, sc, dataName, phases, opts } = r;
   const lines = [
@@ -898,6 +909,7 @@ function fullprofReadme(r: {
   if (opts.notExported && opts.notExported.length) {
     lines.push(``, `Not carried by this file (re-add in FullProf if needed): ${opts.notExported.join(", ")}.`);
   }
+  lines.push(...r.species);
   if (phases.some((p) => hasSettingSuffix(p.structure))) {
     lines.push(``, `Space-group setting: a symbol with an origin/setting suffix (e.g. ":2") was written as-is;`, `confirm FullProf picks the same origin choice as the CIF.`);
   }
@@ -933,6 +945,8 @@ function gsas2Readme(r: {
   magnetic: boolean;
   /** A statement about how the fit was run (the result's `methodNote`). */
   refinementNote?: string | undefined;
+  /** The lines on isotopes and charges. */
+  species: readonly string[];
   /** The fit had weights from the calculated curve. */
   calculatedWeights?: boolean;
   /** The data are a time-of-flight pattern, written with bin edges (export/data.ts `powderDataXye`). */
@@ -1025,6 +1039,7 @@ function gsas2Readme(r: {
   if (r.instrumentNote) lines.push(``, `Instrument file: ${r.instrumentNote}`);
   lines.push(``, `Refine first in GSAS-II: the histogram scale / phase fractions (not transferred).`);
   if (r.notExported.length) lines.push(``, `Not carried by these files (re-add in GSAS-II if needed): ${r.notExported.join(", ")}.`);
+  lines.push(...r.species);
   if (r.magnetic) lines.push(``, `${name}.cif is a magnetic CIF: import it as a magnetic phase in GSAS-II.`);
   if (r.rawDataName) lines.push(``, `Your original data file is included verbatim as ${r.rawDataName} (the exact input;`, `${dataName} is the portable re-serialization the script imports).`);
   lines.push(``);

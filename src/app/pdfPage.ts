@@ -58,6 +58,7 @@ import { groupOfOperations, pdfReportInput, withEsds, type MagneticExploration }
 import { pdfguiBundle } from "@/core/export/pdfBundle";
 import { APP_VERSION } from "@/app/constants";
 import { magneticStructureToMcif, structureToCif, type CifRefinementMeta } from "@/core/export/cif";
+import { cifSpeciesNote, cifSymbols } from "@/core/export/species";
 import type { ZipEntry } from "@/core/export/zip";
 import { kLabel } from "@/core/magnetic/kSearch";
 import type { Vec3 } from "@/core/math/types";
@@ -798,7 +799,7 @@ export function modeCifOf(m: PdfPageModel): { readonly fileName: string; readonl
   const child = applyParameters(v.fitStructure, v.bindings, values).model;
   const free = Object.fromEntries(m.params.map((p) => [p.id, !p.fixed]));
   const base = (child.name || "child").replace(/[^A-Za-z0-9_-]+/g, "_");
-  return { fileName: `${base}_modes.cif`, text: modeCif({ set, child, values, free, version: APP_VERSION }) };
+  return { fileName: `${base}_modes.cif`, text: modeCif({ set, child, values, free, version: APP_VERSION, xray: m.pattern.scatteringType === "xray" }) };
 }
 
 /** The child basis in words: "a′ = −a+c, b′ = −a−c, c′ = −2b, origin (0, 0, ½)". */
@@ -2211,9 +2212,10 @@ function findingsOf(m: PdfPageModel, v: ReturnType<typeof pageView>): { findings
 /**
  * One phase's CIF, by its place among the phases: the phase as refined, with
  * the esds of its own rows; with `magnetic` (the spin-fit phase alone has one)
- * an mCIF, since a plain CIF cannot hold the moments.
+ * an mCIF, since a plain CIF cannot hold the moments. `note`: what the file
+ * cannot hold of the sites' isotopes and charges, or null.
  */
-export function phaseCifOf(m: PdfPageModel, index: number, refinement: CifRefinementMeta, magnetic?: MagneticModel | null): { readonly name: string; readonly text: string } {
+export function phaseCifOf(m: PdfPageModel, index: number, refinement: CifRefinementMeta, magnetic?: MagneticModel | null): { readonly name: string; readonly text: string; readonly note: string | null } {
   const v = pageView(m);
   const target = v.refinedPhases[index]!;
   const id = v.phases[index]!.id;
@@ -2226,9 +2228,14 @@ export function phaseCifOf(m: PdfPageModel, index: number, refinement: CifRefine
   });
   // The phase's own rows: another phase's cell and sites are bound by the same names.
   const opts = { params, bindings: v.multiPhase ? pdfPhaseBindingsFor(v.bindings, id) : [...v.bindings], refinement };
-  return magnetic && magnetic.moments.length > 0
-    ? { name: `${target.name || id}_mpdf.mcif`, text: magneticStructureToMcif(target, magnetic, opts) }
-    : { name: `${target.name || id}_pdf.cif`, text: structureToCif(target, opts) };
+  const moments = magnetic && magnetic.moments.length > 0 ? magnetic : null;
+  const xray = m.pattern.scatteringType === "xray";
+  const name = `${target.name || id}_${moments ? "mpdf.mcif" : "pdf.cif"}`;
+  return {
+    name,
+    text: moments ? magneticStructureToMcif(target, moments, opts) : structureToCif(target, { ...opts, xray }),
+    note: cifSpeciesNote(name, target, cifSymbols(!moments && xray)),
+  };
 }
 
 /**

@@ -33,6 +33,7 @@
  * name in place of a CDML one, which MATERIA does not compute.
  */
 
+import { cifTypeSymbol, lengthRows, LENGTH_TAGS, NEUTRAL_SYMBOLS_TAG, speciesRows, SPECIES_TAGS, type SymbolRule } from "@/core/export/species";
 import type { Mat3, Vec3 } from "@/core/math/types";
 import type { StructureModel } from "@/core/crystal/types";
 import type { DistortionModeSet } from "@/core/crystal/distortionModes";
@@ -139,10 +140,16 @@ export interface ModeCifInput {
   /** Which modes are free, by id. */
   readonly free?: Readonly<Record<string, boolean>>;
   readonly version: string;
+  /** The data are X-ray: H for ²H (species.ts). */
+  readonly xray?: boolean;
 }
 
+/** A mode CIF's type symbols name the element, as ISODISTORT's do, and D for ²H beside neutron data. */
+export const modeCifSymbols = (xray: boolean): SymbolRule => ({ charge: false, deuterium: !xray });
+
 /** The mode CIF (see the module comment). Throws when the set's modes carry no parent irrep. */
-export function modeCif({ set, child, values, free = {}, version }: ModeCifInput): string {
+export function modeCif({ set, child, values, free = {}, version, xray = false }: ModeCifInput): string {
+  const rule = modeCifSymbols(xray);
   const parent = set.parent;
   if (!parent || set.modes.some((m) => !m.irrep)) throw new Error("modeCif: the mode set is not one by parent irrep (activate a supercell child, decompose against a parent, or import a mode CIF)");
   const ref = set.parentized;
@@ -208,14 +215,21 @@ export function modeCif({ set, child, values, free = {}, version }: ModeCifInput
   lines.push("");
   lines.push(loop(["space_group_symop_id", "space_group_symop_operation_xyz"], ops.map((op, i) => [String(i + 1), op.xyz])));
   lines.push("");
+  lines.push(`_${NEUTRAL_SYMBOLS_TAG}  yes`);
+  lines.push("");
   lines.push(loop(
     ["atom_site_label", "atom_site_type_symbol", "atom_site_symmetry_multiplicity", "atom_site_fract_x", "atom_site_fract_y", "atom_site_fract_z", "atom_site_occupancy", "atom_site_adp_type", "atom_site_B_iso_or_equiv"],
     child.sites.map((s) => [
-      s.label, s.element, String(siteMultiplicity(ops, s.position)), ...s.position.map(full), full(s.occupancy),
+      s.label, cifTypeSymbol(s, rule), String(siteMultiplicity(ops, s.position)), ...s.position.map(full), full(s.occupancy),
       s.adp.kind === "isotropic" ? "Biso" : "Uani",
       s.adp.kind === "isotropic" ? full(s.adp.bIso) : "?",
     ]),
   ));
+  // ISODISTORT's files name the element alone: the rest in MATERIA's own item, as in every CIF of the app (species.ts).
+  const species = speciesRows(child.sites, rule);
+  if (species.length > 0) lines.push("", loop(SPECIES_TAGS, species));
+  const lengths = xray ? [] : lengthRows(child.sites, rule);
+  if (lengths.length > 0) lines.push("", loop(LENGTH_TAGS, lengths));
   const aniso = child.sites.filter((s) => s.adp.kind === "anisotropic");
   if (aniso.length > 0) {
     lines.push("");

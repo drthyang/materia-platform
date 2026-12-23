@@ -960,6 +960,24 @@ Conventions are pinned in
 - The whole session as a `.materia.json` project
   ([PROJECT_FORMAT.md](./PROJECT_FORMAT.md)), with its step history. Between
   saves, the browser keeps the last session.
+- Isotopes and oxidation states in the exports. Beside neutron data a CIF or
+  mCIF names deuterium `D` and a charge in the type symbol (`Fe3+`); CIF has no
+  item for another isotope, so ⁷Li is `Li` there, with its scattering length in
+  `_atom_type_scat_length_neutron` where the type holds one species. Beside
+  X-ray data every type symbol is the neutral element, `H` for deuterium: the
+  form factors of a fit are of neutral atoms, and `Fe3+` would make GSAS-II
+  take the ion's. What the symbols leave out is in MATERIA's own
+  `_materia_site_species`, which MATERIA reads back and another program does not;
+  the type symbol always decides the element and the charge, that item adds an
+  isotope of the same element, and a load says where the two disagree. (In a
+  file whose symbols MATERIA wrote neutral, which has the line
+  `_materia_species_symbols_neutral yes`, the item has the charge.) The GSAS-II bundle sets the
+  isotope in `build_gpx.py`: GSAS-II holds one for each atom type of a phase,
+  lacks many heavier ones, and takes the length from its own table (⁶Li 2.27 fm
+  where the fit has 2.0), which a project cannot change. That is accepted, and the
+  script prints where the two differ by more than 1 %. The FullProf bundle gives the fit's length of each isotope,
+  the real part alone, and no charge. A charge that is not a whole number is
+  written nowhere. The page, the README and MCP say what was left out.
 - Refined CIF with esds, and mCIF. For a commensurate k ≠ 0 the mCIF is the
   magnetic supercell in its own magnetic space group.
 - An HTML refinement report (Export ▾ → Report).

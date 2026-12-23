@@ -338,6 +338,8 @@ export interface GpxScriptOptions {
   readonly cifFile: string;
   /** Phase name for GSAS-II. */
   readonly phaseName: string;
+  /** The isotopes of each phase, in phase order (main phase first): site label, mass number, the fit's length (fm). */
+  readonly isotopes?: readonly (readonly (readonly [string, string, number])[])[];
   /** Further phases (multi-phase fit): CIF file + phase name each. */
   readonly extraPhases?: readonly { readonly cifFile: string; readonly phaseName: string }[];
   /** Data file in the bundle. */
@@ -469,6 +471,38 @@ export function buildGpxScript(opts: GpxScriptOptions): string {
   });
   const phaseVarList = ["phase", ...extras.map((_, i) => `phase${i + 2}`)];
   const phaseVars = phaseVarList.join(", ");
+  const isotopes = (opts.isotopes ?? []).flatMap((sites, i) => (sites.length > 0 ? [`(${phaseVarList[i]}, {${sites.map(([label, mass, b]) => `${q(label)}: (${q(mass)}, ${b})`).join(", ")}}),`] : []));
+  if (isotopes.length > 0) {
+    lines.push(
+      "",
+      "# Isotopes: a CIF's type symbols cannot name them (D apart), so they are set here, one for each atom type.",
+      "for _phase, _sites in (",
+      ...isotopes.map((t) => `        ${t}`),
+      "):",
+      "    _general = _phase.data['General']",
+      "    _ct = _general['AtomPtrs'][1]",
+      "    _found = {}",
+      "    for _atom in _phase.data['Atoms']:",
+      "        _found.setdefault(_atom[_ct], set()).add(_sites.get(_atom[_ct - 1], ('Nat. Abund.', None)))",
+      "    for _type, _species in _found.items():",
+      "        _masses = {_m for _m, _b in _species}",
+      "        if _masses == {'Nat. Abund.'}:",
+      "            continue",
+      "        _mass, _b = min(_species, key=lambda _s: _s[0])",
+      "        if len(_masses) > 1 or _mass not in _general['Isotopes'][_type]:",
+      "            print('WARNING: ' + _type + ' is left the natural element: GSAS-II cannot hold ' + ', '.join(sorted(_masses)))",
+      "            continue",
+      "        _general['Isotope'][_type] = _mass",
+      "        _own = _general['Isotopes'][_type][_mass]",
+      "        _general['AtomMass'][_general['AtomTypes'].index(_type)] = _own['Mass']",
+      "        # GSAS-II's fit reads the length from its own table (10^-12 cm), not from the project: say where the two differ.",
+      "        if 'BW-LS' in _own:",
+      "            print('NOTE: ' + _mass + _type + ': GSAS-II computes the scattering length from the wavelength; the fit used %g fm' % _b)",
+      "        elif abs(10 * _own['SL'][0] - _b) > 0.01 * abs(_b):",
+      "            print('NOTE: ' + _mass + _type + ': GSAS-II takes a scattering length of %g fm, the fit %g fm' % (10 * _own['SL'][0], _b))",
+      "",
+    );
+  }
   if (opts.histogramKind === "single") {
     lines.push(`hist = gpx.add_single_histogram(${q(opts.dataFile)}, phase=phase${hint})`);
   } else {

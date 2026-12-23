@@ -92,8 +92,8 @@ export function reportFileName(structure: StructureModel): string {
  * a tied row's from its leader's (withEsds). The workbench's Export CIF writes
  * exactly this.
  */
-export function singleCrystalCifText(o: { structure: StructureModel; params: readonly RefinementParameter[]; result: RefinementResult | null | undefined; bindings: readonly ParameterBinding[]; refinement: CifRefinementMeta }): string {
-  return structureToCif(o.structure, { params: withEsds(o.params, o.result), bindings: o.bindings, refinement: o.refinement });
+export function singleCrystalCifText(o: { structure: StructureModel; params: readonly RefinementParameter[]; result: RefinementResult | null | undefined; bindings: readonly ParameterBinding[]; refinement: CifRefinementMeta; /** The data are X-ray (cif.ts `xray`). */ xray?: boolean }): string {
+  return structureToCif(o.structure, { params: withEsds(o.params, o.result), bindings: o.bindings, refinement: o.refinement, ...(o.xray ? { xray: true } : {}) });
 }
 
 const pct = (v: number | null | undefined, d = 2): string => (v === null || v === undefined || !Number.isFinite(v) ? "—" : `${(100 * v).toFixed(d)} %`);
