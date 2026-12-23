@@ -25,7 +25,7 @@ import { magneticHandle } from "@/testSupport/magneticHeadless";
 import { ComputeClient } from "@/workers/computeClient";
 import {
   extentOf, hasTensorAdp, observationsIn, pageAgreement, pageAxis, posteriorRun, powderFit, powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR,
-  withAnisotropicAdp, withAntisitePair, withBackgroundTerms, withBackgroundType, withCorrections, withFit as withPowderFit, withFixed, withInstrumentConstants,
+  withAnisotropicAdp, withAntisitePair, withBackgroundTerms, withBackgroundType, withCalculatedWeights, withCorrections, withFit as withPowderFit, withFixed, withInstrumentConstants,
   withMustrain, withParameterTies, withPhase, withReset, withSiteTies, withZeroAdpApplied, zeroAdpOf, changed, specInstrumentOf, type FitWindow, type PowderCompute, type PowderPage, type PowderPageModel,
 } from "@/app/powderPage";
 import { moveTo, recordStep, restoreStep, type ProjectHistory, type Snapshot, type StepActor, type StepKind } from "@/core/project/history";
@@ -121,6 +121,7 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
         anisotropicAdp: hasTensorAdp(s.structure),
         siteTies: s.siteTies,
         corrections: s.corrections ?? {},
+        ...(s.powderProfile.calculatedWeights ? { calculatedWeights: true as const } : {}),
       },
       curves,
       d: s.pattern.xUnit === "dSpacing" ? curves.x : convertAxisArray(curves.x, s.pattern.xUnit, "dSpacing", pageAxis(s, shown)),
@@ -189,6 +190,10 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
     setInstrumentConstants: (update) => {
       calls.push(`constants ${JSON.stringify(update)}`);
       held = withInstrumentConstants(held, update);
+    },
+    setCalculatedWeights: (on) => {
+      calls.push(`calculated weights ${on}`);
+      change((s) => withCalculatedWeights(s, on));
     },
     setCorrections: (update) => {
       calls.push(`corrections ${JSON.stringify(update)}`);

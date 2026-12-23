@@ -342,6 +342,8 @@ export interface GpxScriptOptions {
   readonly extraPhases?: readonly { readonly cifFile: string; readonly phaseName: string }[];
   /** Data file in the bundle. */
   readonly dataFile: string;
+  /** The fit had weights from the calculated curve, not the data file's esds. */
+  readonly calculatedWeights?: boolean;
   /** `.instprm` file (powder only). */
   readonly instprmFile?: string;
   /** Powder or single-crystal histogram. */
@@ -474,8 +476,15 @@ export function buildGpxScript(opts: GpxScriptOptions): string {
     lines.push(`hist = gpx.add_powder_histogram(${q(opts.dataFile)}${iparams}, phases=[${phaseVars}]${hint})`);
     lines.push(
       "",
-      "# MATERIA fits every point of the data file at 1/esd^2, those at y <= 0 too (a zero of raw counts, a",
-      "# negative value of background-subtracted data); GSAS-II's .xye reader gives them weight 0 and y 0.",
+      ...(opts.calculatedWeights
+        ? [
+          "# MATERIA fitted these data with weights from the calculated curve (README.txt); GSAS-II gets those of",
+          "# the data file's esds, at every point. Its .xye reader gives those at y <= 0 weight 0 and y 0.",
+        ]
+        : [
+          "# MATERIA fits every point of the data file at 1/esd^2, those at y <= 0 too (a zero of raw counts, a",
+          "# negative value of background-subtracted data); GSAS-II's .xye reader gives them weight 0 and y 0.",
+        ]),
       "# GSAS-II's y and weights are set back to the file's (a TOF file's last row only closes the last bin).",
       "import numpy as np",
       `_rows = np.loadtxt(${q(opts.dataFile)}, ndmin=2)`,

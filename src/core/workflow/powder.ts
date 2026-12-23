@@ -17,7 +17,7 @@ import type { PowderPattern, PowderPoint } from "@/core/diffraction/types";
 import { ModelDomainError, type CalculateOptions, type LinearRestraint, type ParameterBinding, type ParameterKind, type RefinementParameter } from "@/core/refinement/types";
 import type { RefinementProblem } from "@/core/refinement/engine";
 import { weightsFromSigma, applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
-import { selectPoints } from "@/core/refinement/pointSelection";
+import { curveMisfit, curveSigma, selectPoints } from "@/core/refinement/pointSelection";
 import { resolveTies, tieDependence } from "@/core/refinement/constraints";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { withAtomMove } from "@/core/workflow/atomMove";
@@ -50,6 +50,23 @@ export interface PowderProfile {
   readonly lorentz?: boolean;
   /** Background model. Default Chebyshev. */
   readonly backgroundType?: BackgroundType;
+  /**
+   * Weigh raw counts by the calculated curve, not the observed counts
+   * (pointSelection.ts `curveSigma`): an option the user switches on, off by
+   * default. No effect on data that do not read as raw counts.
+   */
+  readonly calculatedWeights?: boolean;
+}
+
+/** The profile's fields alone, of a profile or of a request or spec that carries them: every copy is made here, so no path drops a field. */
+export function profileFields(p: PowderProfile): PowderProfile {
+  return {
+    shape: p.shape,
+    ...(p.eta !== undefined ? { eta: p.eta } : {}),
+    ...(p.lorentz !== undefined ? { lorentz: p.lorentz } : {}),
+    ...(p.backgroundType !== undefined ? { backgroundType: p.backgroundType } : {}),
+    ...(p.calculatedWeights !== undefined ? { calculatedWeights: p.calculatedWeights } : {}),
+  };
 }
 
 /** Convert a d-spacing to the pattern's abscissa unit. Returns NaN if undefined. */
@@ -1240,6 +1257,47 @@ export function powderPointWeights(pattern: PowderPattern, fitRange?: FitRange):
   );
 }
 
+/** Why the pattern is not raw counts at every point (pointSelection.ts `notRawCounts`), or undefined when it is: the only data `calculatedWeights` can weigh by the curve. */
+export function notRawCounts(pattern: PowderPattern): string | undefined {
+  return selectPoints(pattern.points.map((p) => p.yObs), pattern.points).notRawCounts;
+}
+
+/** The reason `calculatedWeights` is refused on these data, after `who`; every surface that is asked for it throws this. */
+export function requireRawCounts(who: string, pattern: PowderPattern): void {
+  const why = notRawCounts(pattern);
+  if (why !== undefined) throw new Error(`${who} for raw counts (whole numbers with no σ, or with σ = √y at every point); this pattern is not: ${why}`);
+}
+
+/**
+ * The weights of a powder problem of `length` observations, the pattern's points
+ * first and the restraint rows (`tail`, each with its own weight) after them: by the observed
+ * values and, for raw counts with the profile's `calculatedWeights` on, by a
+ * calculated curve too (`weightsAt`: pointSelection.ts `curveSigma`), on the
+ * same points, with what such a fit minimises (`misfitAt`). One recipe for every powder problem.
+ */
+export function powderWeighting(pattern: PowderPattern, fitRange: FitRange | undefined, profile: Pick<PowderProfile, "calculatedWeights">, tail: readonly { readonly target: number; readonly weight: number }[] = []): Pick<RefinementProblem, "weights" | "weightsAt" | "misfitAt"> {
+  const n = pattern.points.length;
+  const observed = powderPointWeights(pattern, fitRange);
+  const whole = (points: Float64Array): Float64Array => {
+    if (tail.length === 0) return points;
+    const out = new Float64Array(n + tail.length);
+    out.set(points, 0);
+    out.set(tail.map((r) => r.weight), n);
+    return out;
+  };
+  const weights = whole(observed);
+  if (!profile.calculatedWeights) return { weights };
+  const yObs = pattern.points.map((p) => p.yObs);
+  const selection = selectPoints(yObs, pattern.points);
+  if (selection.notRawCounts !== undefined) return { weights };
+  const included = Array.from(observed, (w) => w > 0);
+  return {
+    weights,
+    weightsAt: (yCalc) => whole(weightsFromSigma(curveSigma(selection, yObs, yCalc, true)).map((w, i) => (included[i] ? w : 0))),
+    misfitAt: (yCalc) => tail.reduce((sum, r, i) => sum + r.weight * (r.target - yCalc[n + i]!) ** 2, curveMisfit(selection, yObs, yCalc, included)),
+  };
+}
+
 /** Every parameter at its current value (id → value). */
 export function startValues(parameters: readonly RefinementParameter[]): Record<string, number> {
   const values: Record<string, number> = {};
@@ -1296,7 +1354,8 @@ export interface ScoredPoints {
    * w_i = 1/σ_i² for every point of the pattern (`powderPointWeights`): σ_i
    * from the file, or √y_obs,i where the file gives none (1 at y_obs ≤ 0);
    * zero on a point left out (pointSelection.ts) and outside `window`. A point counts when its
-   * weight is positive.
+   * weight is positive. With `calculatedWeights` on, the fit of raw counts weighs the
+   * same points by its calculated curve (`problem.weightsAt`).
    */
   readonly weights: Float64Array;
 }
@@ -1312,7 +1371,7 @@ export interface ScoredPoints {
  */
 export interface PowderMeasurement {
   /**
-   * The refinement problem. Its weights are `scored` at the starting values.
+   * The refinement problem. Its weights are `scored` at the starting values; raw counts have `weightsAt` too with `calculatedWeights` on, on the same points.
    * Its `calculate` is the pattern `curvesAt` draws, with two things of the
    * fit's own: it first runs the check on the TOF peak widths
    * (`createTofWidthGuard`), so it throws where a step leaves the model's
@@ -1553,13 +1612,11 @@ export function powderMeasurement(spec: PowderMeasurementSpec): PowderMeasuremen
   const buildProblem = (): RefinementProblem => {
     const dataLength = xValues.length;
     const observations = Float64Array.from([...pattern.points.map((p) => p.yObs), ...restraints.map((r) => r.target)]);
-    const weights = new Float64Array(observations.length);
     // The points are chosen once, at the starting values; the width guard keeps the list from shrinking under them.
-    weights.set(scored(startValues(parameters)).weights, 0);
-    for (let i = 0; i < restraints.length; i++) {
-      const sigma = Math.max(restraints[i]!.sigma, 1e-12);
-      weights[dataLength + i] = 1 / (sigma * sigma);
-    }
+    const weighting = powderWeighting(pattern, scored(startValues(parameters)).window, profile, restraints.map((r) => {
+      const sigma = Math.max(r.sigma, 1e-12);
+      return { target: r.target, weight: 1 / (sigma * sigma) };
+    }));
     const widthGuard = first
       ? createTofWidthGuard(pattern, parameters, first.bindings, (v) => applyParameters(first.structure, first.bindings, resolveTies(parameters, v)))
       : undefined;
@@ -1584,7 +1641,7 @@ export function powderMeasurement(spec: PowderMeasurementSpec): PowderMeasuremen
       ? occupancyAndBIsoColumns(first, pattern, parameters, profile, applyLorentz, xValues, window)
       : undefined;
 
-    return { parameters, observations, weights, dataLength, calculate, ...(analyticColumns ? { analyticColumns } : {}), ...withAtomMove(phases, parameters) };
+    return { parameters, observations, ...weighting, dataLength, calculate, ...(analyticColumns ? { analyticColumns } : {}), ...withAtomMove(phases, parameters) };
   };
 
   const curvesAt = (values: Readonly<Record<string, number>>): PowderCurves => {

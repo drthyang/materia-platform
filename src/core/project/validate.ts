@@ -361,6 +361,7 @@ function checkPowderWorkspace(ws: Rec, path: string, ctx: PhaseContext): void {
   opt(prof.eta, `${path}.profile.eta`, num);
   opt(prof.lorentz, `${path}.profile.lorentz`, bool);
   opt(prof.backgroundType, `${path}.profile.backgroundType`, oneOf(BACKGROUND_TYPES));
+  opt(prof.calculatedWeights, `${path}.profile.calculatedWeights`, bool);
   if (int(ws.backgroundTerms, `${path}.backgroundTerms`) < 1) fail(`${path}.backgroundTerms`, "needs at least one background term");
   const ties = rec(ws.siteTies, `${path}.siteTies`);
   // `occupancyToUnity` is read and ignored: a file saved before the shared site's Σ became a tie (to `totals`) has it.

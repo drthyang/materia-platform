@@ -81,7 +81,7 @@ own. Bindings must reference parameters present in the file; ids must be unique.
 | `pattern` | `PowderPattern` | `xUnit` ∈ twoTheta · dSpacing · q · tof; points `{x, yObs, sigma?}`. |
 | `instrument` | `InstrumentParameters` | Constant-wavelength (λ, Caglioti U/V/W, X/Y…) or TOF (difC/difA/difB, α/β/σ). |
 | `instrumentLoaded` | boolean | Whether `instrument` came from a user file (vs. the built-in default). |
-| `profile` | `PowderProfile` | `shape` ∈ gaussian · pseudoVoigt · tof; `eta?`, `lorentz?`, `backgroundType?`. |
+| `profile` | `PowderProfile` | `shape` ∈ gaussian · pseudoVoigt · tof; `eta?`, `lorentz?`, `backgroundType?`, `calculatedWeights?` (raw counts weighed by the calculated curve; absent: off). |
 | `backgroundTerms` | integer ≥ 1 | Number of background coefficients. |
 | `siteTies` | `SiteTies` | Shared-site position / ADP ties, hold composition, and `totals?` `{[siteKey]: number}` (a shared site's total occupancy below 1, 0.001–1, by its first member's label; absent: 1). A shared site's last occupancy row carries its tie to the total; a file saved before the tie opens with it, that row then following the others. An old file's `occupancyToUnity` is read and dropped. |
 | `anisotropicAdp?` | boolean | U-tensor ADPs instead of B_iso. |

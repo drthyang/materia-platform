@@ -195,6 +195,12 @@ describe("points left out of a powder fit", () => {
     expect(scored.agreement.goodnessOfFit!).toBeCloseTo(fit.result.agreement.goodnessOfFit!, 12);
     // The curves are still the whole pattern's.
     expect(scored.curves.x).toHaveLength(241);
+    // The same with weights from the calculated curve (raw counts: whole numbers, no σ).
+    const counts = { ...args, profile: { ...args.profile, calculatedWeights: true }, pattern: { ...args.pattern, points: args.pattern.points.map((p) => ({ x: p.x, yObs: Math.max(p.yObs, 600) })) } };
+    const byCurve = await refine_powder({ ...counts, maxIterations: 3 });
+    const read = evaluate_pattern({ ...counts, parameters: byCurve.parameters });
+    expect([read.observationCount, byCurve.observationCount]).toEqual([104, 104]);
+    expect(read.agreement.wR / 100).toBeCloseTo(byCurve.result.agreement.rWeighted!, 12);
     // A window that ends before the list: its own points.
     const inner = await refine_powder({ ...args, fitRange: { min: 6, max: 20 }, maxIterations: 1 });
     expect([inner.observationCount, inner.pointsLeftOut]).toMatchObject([40, { count: 7, why: "7 at the repeated value −3 (a mask)" }]);

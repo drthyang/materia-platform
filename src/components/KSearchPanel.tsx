@@ -47,7 +47,7 @@ import { downloadText } from "@/app/download";
 import { guardExport } from "@/app/exportGuard";
 import { card as themeCard, color as theme, mono as themeMono, uppercaseLabel as themeLabel, resetRangeBtn, space, toolbarBtn } from "@/app/theme";
 import type { MagneticAgentHandle } from "@/agent/magneticPort";
-import { MagneticStep, NO_RANK, RANK_SINGLE_FIT_NOTE, handoff, momentFitReadout, peakKey, stepPeaks, type AppliedModelView, type MagneticFit, type ResidualPeak, type StepInputs } from "@/app/magneticStep";
+import { MagneticStep, NO_RANK, RANK_SINGLE_FIT_NOTE, handoff, momentFitReadout, orderOf, peakKey, stepPeaks, type AppliedModelView, type MagneticFit, type ResidualPeak, type StepInputs } from "@/app/magneticStep";
 
 // Lazy so three.js stays in its own chunk (only loaded when a group is previewed).
 const StructureView = lazy(() => import("@/app/ui/StructureView").then((m) => ({ default: m.StructureView })));
@@ -1273,7 +1273,7 @@ export function KSearchPanel({
                       </span>
                     );
                   })()}
-                  {!rank.running && rank.total > 0 && bestRanked && baselineAgreement != null && bestRanked.wR > baselineAgreement - 5e-4 && (
+                  {!rank.running && rank.total > 0 && bestRanked && baselineAgreement != null && rank.results[bestRanked.id]?.misfit === undefined /* each wR at its own curve's weights: their difference says nothing */ && bestRanked.wR > baselineAgreement - 5e-4 && (
                     <span style={{ ...kZeroNote, marginTop: 0, flexBasis: "100%" }}>
                       <b>No candidate improves on the nuclear-only fit</b> (best Δ{agreementLabel}{" "}
                       {(100 * (bestRanked.wR - baselineAgreement)).toFixed(2)} %). At this k the data carry no
@@ -1308,7 +1308,7 @@ export function KSearchPanel({
                     // Ranked rows lead, best fit first; unranked keep the BNS order after them.
                     const wrOf = (c: { r: LatticeCandidate }): number => {
                       const e = rank.results[c.r.candidate.id];
-                      return e?.status === "ok" && e.wR != null ? e.wR : Infinity;
+                      return e?.status === "ok" && e.wR != null ? orderOf(e) : Infinity;
                     };
                     // The fits within the noise of the best (Hamilton's test) lead, in the ★'s
                     // order; the rest follow by fit.
@@ -1350,7 +1350,7 @@ export function KSearchPanel({
                         const isBest = r.candidate.id === bestRankedId;
                         const isTie = !isBest && noiseRank.has(r.candidate.id);
                         const isTwin = view.twins.includes(r.candidate.id);
-                        const delta = entry?.status === "ok" && entry.wR != null && baselineAgreement != null ? entry.wR - baselineAgreement : null;
+                        const delta = entry?.status === "ok" && entry.wR != null && entry.misfit === undefined && baselineAgreement != null ? entry.wR - baselineAgreement : null;
                         return (
                           <button
                             key={r.candidate.id}

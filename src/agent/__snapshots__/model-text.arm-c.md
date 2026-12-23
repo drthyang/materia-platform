@@ -796,6 +796,26 @@ Powder page only. Switch sample and geometry corrections on or off, as the profi
 }
 ```
 
+### set_weights
+
+Powder page only, raw counts only (whole numbers with no σ, or with σ = √y at every point; refused on other data, with the reason). The user's option, off by default: call it only when the user asks for it. `calculated: true` weighs each point by the calculated curve, σ² = max(y_calc, 1), instead of its observed count, σ² = y_obs: with few counts per point the observed counts pull the background and the scale low, and the calculated curve does not. The 5σ rule: a point more than 5 × √max(y_calc, 1) from the curve keeps the σ of its observed count (a peak the model lacks). Below about 1 count per point the weights are floored at 1, so the fit is close to, not exactly at, the Poisson best fit. Clears the last result: refine again. wR with it on and wR with it off have different weights: do not compare them. get_state's settings have `calculatedWeights: true` while it is on.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "calculated": {
+      "type": "boolean",
+      "description": "true: weights from the calculated curve; false: from the observed counts (the default)"
+    }
+  },
+  "required": [
+    "calculated"
+  ],
+  "additionalProperties": false
+}
+```
+
 ### add_antisite
 
 Powder page only. Let two sites of different elements exchange their atoms: site B's element is added on site A and A's on B, at occupancy 0, each sharing its host's position and ADP (each site's occupancies then sum to its total by the shared-site constraint), with hold composition switched on — so the exchange refines as one fraction while the formula stays. For when the refined ADPs point at it (one site's B rails toward 0 while the other's is high: the first scatters more, the second less, than the ordered model has), on data with contrast between the two elements. Then free the occupancies of both sites (set_free with the occ_ ids; each site's added one follows its host and is skipped) and refine; report the exchange fraction with its esd, and how the ADPs moved. On data to a modest Q the exchange trades with the two sites' B values (both scale a site's scattering): the esd is then large, and further cycles drift along that valley — report the esd and the correlation, not just the value. Always asks the user.

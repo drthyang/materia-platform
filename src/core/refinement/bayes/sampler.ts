@@ -25,7 +25,7 @@
  */
 
 import type { RefinementParameter } from "@/core/refinement/types";
-import type { BatchEvaluator, RefinementProblem } from "@/core/refinement/engine";
+import { weightedAtStart, type BatchEvaluator, type RefinementProblem } from "@/core/refinement/engine";
 import { refines } from "@/core/refinement/constraints";
 import {
   DEFAULT_STUDENT_NU,
@@ -247,9 +247,11 @@ function logPostOf(
  * batch (fresh start only), then per step two half-ensemble batches.
  */
 export function* sampleCore(
-  problem: RefinementProblem,
+  given: RefinementProblem,
   options: SampleOptions,
 ): Generator<Record<string, number>[], SampleResult, Float64Array[]> {
+  // The weights of the curve the sampling starts from, held: a likelihood whose σ moved with the walker would be another one.
+  const problem = weightedAtStart(given);
   const prep = prepare(problem, options);
   const { freeParams, freeIds, transforms } = prep;
   const nFree = freeParams.length;

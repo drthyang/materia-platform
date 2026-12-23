@@ -14,7 +14,7 @@ import type { FitRange, PowderProfile } from "@/core/workflow/powder";
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
 import { withAtomMove } from "@/core/workflow/atomMove";
-import { createPeakBuilder, createTofWidthGuard, modelledFitRange, powderPointWeights, startValues } from "@/core/workflow/powder";
+import { createPeakBuilder, createTofWidthGuard, modelledFitRange, powderWeighting, startValues } from "@/core/workflow/powder";
 import { SHARED_CORRECTION_KINDS } from "@/core/diffraction/corrections";
 import { synthesizePattern } from "@/core/diffraction/profile";
 
@@ -80,12 +80,10 @@ export function buildMultiPhasePowderProblem(
   // The pattern's points weighted as in the single-phase problem: none on an
   // excluded plateau or outside the fit range, so a multi-phase refinement
   // optimizes the points the page scores.
-  const weights = new Float64Array(observations.length);
   // No point is fitted where a phase's reflection list stops short of it (a validity limit, reflectionRange).
   const start = resolveTies(parameters, startValues(parameters));
   const startApplied = phases.map((phase) => applyParameters(phase.structure, phaseBindingsFor(bindings, phase.id), start));
-  weights.set(powderPointWeights(pattern, modelledFitRange(pattern, startApplied, fitRange)), 0);
-  restraints.forEach((r, i) => { weights[xValues.length + i] = 1 / Math.max(r.sigma, 1e-12) ** 2; });
+  const weighting = powderWeighting(pattern, modelledFitRange(pattern, startApplied, fitRange), profile, restraints.map((r) => ({ target: r.target, weight: 1 / Math.max(r.sigma, 1e-12) ** 2 })));
   // Per-phase cached peak builders (see createPeakBuilder): each phase's
   // structure factors are reused whenever none of ITS geometry parameters
   // moved — a derivative column for phase A's cell leaves phase B's peaks
@@ -119,7 +117,7 @@ export function buildMultiPhasePowderProblem(
     });
     return withRestraints;
   };
-  return { parameters, observations, weights, dataLength: xValues.length, calculate, ...withAtomMove(phaseBuilders.map((b) => ({ structure: b.phase.structure, bindings: b.phaseBindings })), parameters) };
+  return { parameters, observations, ...weighting, dataLength: xValues.length, calculate, ...withAtomMove(phaseBuilders.map((b) => ({ structure: b.phase.structure, bindings: b.phaseBindings })), parameters) };
 }
 
 export interface MultiPhaseCurves {
