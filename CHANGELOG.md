@@ -9,6 +9,28 @@ release fixes bugs.
 
 ### Added
 
+- **Can lines** (neutron powder, constant wavelength and time of flight):
+  is an extra peak the fit does not capture a vanadium or aluminium can line?
+  - A toggle beside the phase ticks draws the V and Al can lines at their
+    relative strength, and labels the matching extra peaks on the difference
+    curve.
+  - The Validation view's card says in one line which of its extra peaks
+    (those of "What limits the fit") line up with a can line.
+  - Each can has a d-scale, with a one-click cooled value when the data file
+    states the sample temperature. The sample reflections the can lines sit
+    under are behind one collapsed line.
+  - The toggle and the scales are saved with the project (an optional
+    `canLines` field; older projects open with the defaults).
+  - Each can line is as sharp as the instrument file's resolution, without the
+    sample's broadening; with no file, the page's profile, an upper bound. The
+    card says which. Each metal's thermal motion is its own at the stated
+    temperature, else 293 K: a Debye model fitted to Peng, Ren, Dudarev &
+    Whelan (1996), Al Θ = 406.9 K (U = 0.0100 Å² at 293 K), V Θ = 344.3 K
+    (U = 0.0073 Å²).
+  - A range with more than 1000 lines of one can is said so, with the count,
+    and the fit window narrows it.
+  - Nothing is fitted or excluded; nothing reaches the Copilot
+    ([report](docs/reports/2026-11-26-can-lines.md)).
 - **A warning when a refinement cycle moves an atom far.** After each accepted cycle the largest displacement of any atom is read (Cartesian, lattice translations removed, in the cell after the cycle; positions, mode amplitudes and riding groups all count). A cycle over 0.5 Å puts one line on the page's Result, in the Agent's refine output, in assess_refinement and in the reports: the atom, its displacement, the cycle. No step, status or number of a fit changes (THY-128).
 - **Classic GSAS `.prm` time-of-flight files read as GSAS-II reads them.**
   Every bank, chosen as an `.instprm`'s; the profile of functions 1, 3, 4 and 5
@@ -454,6 +476,12 @@ release fixes bugs.
   goes is held at its saved value, said with its old tie (no tie is rewritten), and a saved tie
   the page cannot work out no longer stops such a project opening
   ([report](docs/reports/2026-12-22-riding-analytic-columns.md)).
+- **The Copilot can name a satellite** in `reflection_equivalents`, `omit_reflections` and
+  `keep_reflections` on the single-crystal page: they took whole indices only. A satellite typed
+  to fewer decimals is the nearest of the file's within 0.001, in the batch given first; it
+  matches only itself and its Friedel mate (the owner's rule: under a magnetic model its
+  nuclear-class relatives are not equivalents, and the tools list them apart). A project with an
+  omitted satellite saves and reopens ([report](docs/reports/2026-12-22-satellite-reflection-tools.md)).
 - **The exported data files hold the points MATERIA fits.** The bundles' `.xye` (GSAS-II) and
   FullProf data files wrote every point at σ = √max(y, 1) where it had no error, and their data
   span ran over all of them. FullProf fitted a GSAS mask (a repeated −3), padding zeros and the
