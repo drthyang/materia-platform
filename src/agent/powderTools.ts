@@ -42,7 +42,7 @@ import { powderReflectionObsCalc } from "@/core/workflow/obsCalc";
 import { checkEqualTies, esdsForDerived, type EqualTieUpdate, fittedEsds, shownEsds } from "@/core/refinement/constraints";
 import { zeroAdpFixText, zeroAdpOptionIndex } from "@/core/diagnostics/zeroAdp";
 import type { CardOptionGroup } from "@/agent/cardOptions";
-import { bondsOf, cellOf, historyView, labelOf, matchIds, occupancyConstraintsView, parameterSummary, pct, sig, siteSumNotes, type LiveToolHost } from "@/agent/liveCommon";
+import { bondsOf, cellOf, historyView, labelOf, leftOutView, matchIds, occupancyConstraintsView, parameterSummary, pct, sig, siteSumNotes, type LiveToolHost } from "@/agent/liveCommon";
 import { sharedSites } from "@/core/workflow/structureRefinement";
 import { isSiteTotal } from "@/core/workflow/powderModelOptions";
 import { change, freePlan, goToPlan, nothing, refinePlan, resetPlan, type Plans } from "@/agent/pages/plans";
@@ -99,7 +99,7 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
     case "assess_refinement": {
       // wR read against a background that carries its denominator: said beside the verdict, which judges by the GoF.
       const note = s.agreement ? offsetNote(s.agreement) : null;
-      return note ? { ...assessment(s), wRBelowBackground: `${note.line} ${note.detail}` } : assessment(s);
+      return { ...assessment(s), ...(note ? { wRBelowBackground: `${note.line} ${note.detail}` } : {}), ...leftOutView(s) };
     }
     case "suggest_next_steps":
       return { steps: suggest_next_steps({ assessment: assessment(s) }) };
@@ -127,6 +127,7 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
       };
       return {
         wrNow: pct(ranked.wrNow),
+        ...leftOutView(s),
         groups: ranked.groups.slice(0, 12).map((g) => {
           const rule = clash(g.parameterIds);
           return {
@@ -187,6 +188,7 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
         cell: rounded(check.cell as unknown as Record<string, number>),
         cellValues: rounded(check.cellValues),
         leBail: { Rwp: pct(check.leBail.rWeighted), fwhm: sig(check.leBail.fwhm, 4), background: sig(check.leBail.background, 4), ...(check.leBail.unfinished ? { unfinished: check.leBail.unfinished } : {}) },
+        ...leftOutView(s),
         absences: { ...check.absences, violated: check.absences.violated.map(hklAt), untestable: check.absences.untestable.map(hklAt) },
         unindexedPeaks: unindexed,
         shoulders,
@@ -267,7 +269,7 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
       };
     }
     case "diagnose_fit":
-      return { ...fitDiagnosisOf(s), ...asymmetryDomainView(s) };
+      return { ...fitDiagnosisOf(s), ...asymmetryDomainView(s), ...leftOutView(s) };
     case "structure_table":
       if (input.against !== undefined) throw new Error("`against` is on the single-crystal page only, for now");
       return { phases: s.refinedPhases.map((ph, i) => structureTable(ph, i, s.parameters, s.bindings, esdsForDerived(s.parameters, s.result))), ...(s.result ? {} : { note: "No refinement on screen: the values carry no esds." }) };

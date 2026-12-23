@@ -13,7 +13,7 @@ import type { Vec3 } from "@/core/math/types";
 import type { PowderAgentPort } from "@/agent/port";
 import { liveTool, type MagneticChangeTool } from "@/agent/tools";
 import type { MagneticAgentHandle, MagneticCandidateView, MagneticPanelState } from "@/agent/magneticPort";
-import { pct, sig, type ChangeResult } from "@/agent/liveCommon";
+import { leftOutView, pct, sig, type ChangeResult } from "@/agent/liveCommon";
 import { change, nothing, type Plans } from "@/agent/pages/plans";
 import { PEAK_CRITERIA } from "@/app/magneticStep";
 import { k0MagneticHint } from "@/core/diagnostics/assessment";
@@ -197,7 +197,7 @@ export async function readMagneticTool(name: string, input: Input, port: PowderA
   const h = handleOf(port);
   switch (name) {
     case "magnetic_state":
-      return magneticView(h.state());
+      return { ...magneticView(h.state()), ...leftOutView(port.state()) };
     case "search_propagation_vector": {
       const found = h.searchK({
         ...(Array.isArray(input.exclude) ? { exclude: input.exclude as number[] } : {}),
@@ -225,7 +225,7 @@ export async function readMagneticTool(name: string, input: Input, port: PowderA
       port.openStep?.(1);
       const restarts = typeof input.restarts === "number" ? input.restarts : RANK_RESTARTS;
       await h.rank(scope, restarts);
-      return { ranked: scope, restarts, ...rankView(h.state()) };
+      return { ranked: scope, restarts, ...rankView(h.state()), ...leftOutView(port.state()) };
     }
     default:
       throw new Error(`${name} is not a magnetic read tool`);

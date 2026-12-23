@@ -371,7 +371,7 @@ export function check_cell_symmetry(args: {
   significance?: number;
   /** Not a tool input: the app's time limit on the Le Bail fit (throws `LeBailStopped` when it returns true). */
   shouldStop?: () => boolean;
-}): CellSymmetryCheck & { reading: string } {
+}): CellSymmetryCheck & { reading: string; pointsLeftOut?: PointsLeftOut } {
   const instrument = args.instrument ?? DEFAULT_INSTRUMENT;
   if (args.pattern.xUnit === "tof" && instrument.kind !== "tof") {
     throw new Error("check_cell_symmetry: a time-of-flight pattern needs its TOF instrument (difC) to place reflections");
@@ -415,7 +415,7 @@ export function check_cell_symmetry(args: {
   const ctx = axisContext(args.pattern, args.instrument);
   const d = args.pattern.points.map((p) => convertAxisValue(p.x, args.pattern.xUnit, "dSpacing", ctx));
   const scale = dScaleReading(d, args.pattern, args.structure, args.instrument);
-  return { ...check, reading: cellCheckReading(check, { loaded: args.structure.cell, unit: args.pattern.xUnit, scale, tools: { review: "review_symmetry" } }) };
+  return { ...check, ...pointsLeftOutView(args.pattern.points, args.fitRange), reading: cellCheckReading(check, { loaded: args.structure.cell, unit: args.pattern.xUnit, scale, tools: { review: "review_symmetry" } }) };
 }
 
 /**
@@ -1494,6 +1494,7 @@ export function rank_next_parameters(args: {
   fitRange?: FitRange;
 }): {
   wrNow: number;
+  pointsLeftOut?: PointsLeftOut;
   chiSquared: number;
   groups: {
     group: string;
@@ -1508,6 +1509,7 @@ export function rank_next_parameters(args: {
   const ranking = rankNextParameterGroups(problem);
   return {
     wrNow: ranking.wrNow,
+    ...pointsLeftOutView(args.pattern.points, args.fitRange),
     chiSquared: ranking.chiSquared,
     groups: ranking.groups.map((g) => ({
       group: g.group,

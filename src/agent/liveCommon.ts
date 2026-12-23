@@ -5,6 +5,8 @@
  * sees the same shapes whichever page is open.
  */
 
+import { pointsLeftOutView, type PointsLeftOut } from "@/core/refinement/pointSelection";
+import type { PowderLiveState } from "@/agent/port";
 import { pct, sig } from "@/core/math/precision";
 import type { RefinementParameter } from "@/core/refinement/types";
 import { movingRows } from "@/core/refinement/constraints";
@@ -346,3 +348,9 @@ export function listOf(items: readonly string[], max = 8): string {
 }
 
 export { pct, sig };
+
+/** The points of the page's window its fits leave out, for an answer that gives a wR: their number and why; what the reasons mean is get_state's. */
+export function leftOutView(s: PowderLiveState): { pointsLeftOut?: Pick<PointsLeftOut, "count" | "why"> } {
+  const { pointsLeftOut: p } = s.reflectionLimit ? {} : pointsLeftOutView(s.pattern.points, s.fitRange);
+  return p ? { pointsLeftOut: { count: p.count, why: p.why } } : {};
+}

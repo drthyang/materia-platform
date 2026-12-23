@@ -1318,7 +1318,6 @@ export function PowderWorkbench({
   // the refined phases with esds, the magnetic structure (applied model, or
   // the candidate under exploration, labelled), every parameter, diagnostics.
   function reportInputNow(): ReportInput {
-    const inWindow = curves.x.filter((x) => x >= effectiveFitRange.min && x <= effectiveFitRange.max).length;
     return powderReportInput({
       session,
       refinedPhases,
@@ -1335,7 +1334,8 @@ export function PowderWorkbench({
       xLabel: displayXLabel,
       ticks: phaseTicks.map((t) => ({ label: t.label, color: t.color, x: t.ticks.map((tk) => tk.x) })),
       fitRange: fitRangeActive ? displayFitRange : null,
-      pointsInWindow: inWindow,
+      pointsInWindow: observationsIn(curves, activeWindow, session),
+      pointsLeftOut: leftOut,
       tofViewOnly,
       explored: exploredMagnetic.current,
       // The Validation tab's verdict and causes, for the Result paragraph and the caveats.

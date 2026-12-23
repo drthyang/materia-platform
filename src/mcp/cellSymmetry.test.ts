@@ -78,7 +78,9 @@ describe("check_cell_symmetry — synthetic failures", () => {
   it("a stretch of −3 outside the data changes nothing", () => {
     const last = pattern.points.at(-1)!.x;
     const masked = { ...pattern, points: [...pattern.points, ...Array.from({ length: 200 }, (_, i) => ({ x: last + 0.02 * (i + 1), yObs: -3 }))] };
-    expect(check_cell_symmetry({ structure: cscl, pattern: masked })).toEqual(check_cell_symmetry({ structure: cscl, pattern }));
+    const { pointsLeftOut, ...check } = check_cell_symmetry({ structure: cscl, pattern: masked });
+    expect(check).toEqual(check_cell_symmetry({ structure: cscl, pattern }));
+    expect(pointsLeftOut).toMatchObject({ count: 200, why: "200 at the repeated value −3 (a mask)" });
   }, 60_000);
 
   it("a centring the crystal lacks: CsCl declared body-centred violates h+k+l odd, 100 strongest", () => {

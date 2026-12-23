@@ -7,8 +7,12 @@ import { describe, expect, it } from "vitest";
 import { MAGNETIC_TRUTH, mn3gaMagneticSession, mn3gaSession } from "@/agent/evals/pages";
 import { magneticSubgroupLattice, latticeRepresentatives } from "@/core/magnetic/subgroupLattice";
 import type { Session } from "@/app/powderSession";
-import { leftOutNote, selectPoints } from "@/core/refinement/pointSelection";
-import { build_magnetic_model, evaluate_pattern, refine_magnetic_powder, refine_moments, refine_powder } from "@/mcp/tools";
+import { leftOutNote, pointsLeftOutView, selectPoints } from "@/core/refinement/pointSelection";
+import { reportHtml } from "@/core/export/report";
+import { reportMarkdown } from "@/core/export/reportMarkdown";
+import { frozenReportMarkdown } from "@/core/export/reportMarkdownFrozen";
+import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
+import { build_magnetic_model, check_cell_symmetry, evaluate_pattern, rank_next_parameters, refine_magnetic_powder, refine_moments, refine_powder } from "@/mcp/tools";
 import { executor, fakeHost, sessionPort } from "@/testSupport/agentHeadless";
 
 type Point = Session["pattern"]["points"][number];
@@ -65,6 +69,67 @@ describe("points left out of a powder fit", () => {
     expect(note.line).toBe(`9 points are left out of the fit and wR: ${why}.`);
     expect(data.observations).toBe(n - 9);
   }, 60_000);
+
+  const answers = (s: Session) => {
+    const { port } = sessionPort(s);
+    const { ex } = executor(fakeHost(port).host, "auto");
+    return { port, ex, ask: async (name: string, input: object = {}): Promise<Record<string, unknown>> => {
+      const out = await ex.run(name, input);
+      if (out.isError) throw new Error(`${name}: ${out.text}`);
+      return JSON.parse(out.text) as Record<string, unknown>;
+    } };
+  };
+
+  it("every answer of the Copilot that gives a wR has them, not get_state alone: the refinement, the Prefit, the checks", async () => {
+    const { ask } = answers(page);
+    for (const [name, input, wR] of [["refine", {}, "wR"], ["assess_refinement", {}, "verdict"], ["diagnose_fit", {}, "agreement"], ["rank_next_parameters", {}, "wrNow"], ["check_cell_symmetry", {}, "leBail"], ["refine", { mode: "thorough" }, "wR"]] as const) {
+      const out = await ask(name, input);
+      expect(out, name).toHaveProperty(wR);
+      // The number and why; what the reasons mean is get_state's.
+      expect(out.pointsLeftOut, name).toEqual({ count: 9, why });
+    }
+  }, 120_000);
+
+  it("the magnetic step's readings too: its state, the ranking, the moments fit", async () => {
+    const { ask, ex } = answers(marked(whole(mn3gaMagneticSession())));
+    await ex.run("read_skill", { name: "magnetic-analysis" });
+    expect((await ask("magnetic_state")).pointsLeftOut).toEqual({ count: 9, why });
+    await ask("set_propagation_vector", { k: [0, 0, "1/2"] });
+    const ranked = await ask("rank_magnetic_groups");
+    expect(ranked.pointsLeftOut).toEqual({ count: 9, why });
+    await ask("choose_magnetic_group", { id: ranked.best });
+    const fitted = await ask("refine_moments");
+    expect(String(fitted.note)).toContain("Moments fitted");
+    expect(fitted.pointsLeftOut).toEqual({ count: 9, why });
+  }, 120_000);
+
+  it("MCP's cell check and next-parameter ranking", () => {
+    expect(rank_next_parameters(held(page)).pointsLeftOut).toMatchObject({ count: 9, why });
+    expect(check_cell_symmetry({ structure: page.structure, pattern: page.pattern }).pointsLeftOut).toMatchObject({ count: 9, why });
+  }, 60_000);
+
+  it("the reports count the points fitted, and say how many are left out and why: HTML and both Markdown", async () => {
+    const { port, ask } = answers(page);
+    await ask("refine");
+    const input = port.reportInput!();
+    expect(input.stats.find((r) => r.label === "Points")!.value).toBe(String(n - 9));
+    expect(input.indices!.find((r) => r.symbol.startsWith("point"))!.value).toBe(String(n - 9));
+    expect(input.summary).toContain(`over ${n - 9} points (9 more left out: ${why}).`);
+    expect(input.assessment!.result).toContain(`over ${n - 9} points.`);
+    for (const text of [reportHtml(input), reportMarkdown(input), frozenReportMarkdown(input)]) {
+      expect(text).toContain(`${n - 9} fitted, 9 left out of the fit and wR: ${why}`);
+      expect(text).not.toMatch(new RegExp(`over ${n} points`));
+    }
+    const all = answers(whole(mn3gaSession())).port.reportInput!();
+    expect(all.summary).toContain(`over ${n} points.`);
+    expect(reportHtml(all)).not.toContain("left out of the fit and wR");
+  }, 60_000);
+
+  it("the POWGEN demo has one, outside the window it opens with: said only when the window is widened", () => {
+    const { pattern, fitRange } = mn3gaPowgenExample();
+    expect(pointsLeftOutView(pattern.points, fitRange)).toEqual({});
+    expect(pointsLeftOutView(pattern.points, null).pointsLeftOut).toMatchObject({ count: 1, why: "1 zero in data that are not raw counts" });
+  });
 
   it("says nothing where every point is fitted", async () => {
     const s = whole(mn3gaSession());
