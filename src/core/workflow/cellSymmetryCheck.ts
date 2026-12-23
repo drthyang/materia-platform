@@ -61,6 +61,9 @@ import { cwWidth, dRange, dToX, leBailExtract, tofFwhmAt, type Caglioti, type Le
 import { leBailCellPrefit, leBailUnfinished, type LeBailStage } from "@/core/workflow/leBailPrefit";
 import { secondLine, secondLineTwoTheta } from "@/core/diffraction/instrument";
 
+/** The smallest d-spacing (Å) the check reads, when the caller gives none. */
+const CELL_CHECK_D_MIN = 0.7;
+
 export interface CellSymmetryCheckOptions {
   readonly shape?: PeakShape;
   readonly eta?: number;
@@ -215,7 +218,7 @@ export function checkCellSymmetry(
   /** Half-width of the window a forbidden reflection is tested in, in peak widths. */
   const testWidths = 0.5;
   const tof = options.tof;
-  const dMinRead = options.dMin ?? 0.7;
+  const dMinRead = options.dMin ?? CELL_CHECK_D_MIN;
   const pattern = readWindow(fullPattern, dMinRead, options.fitRange, tof);
   if (pattern.points.length < 20) {
     throw new Error(`only ${pattern.points.length} points lie at d ≥ ${dMinRead} Å inside the fit range — widen the range or lower dMin`);
@@ -436,17 +439,24 @@ export function checkCellSymmetry(
   };
 }
 
-/** The part of a pattern the check reads: inside the fit range, and at d ≥ `dMin`. */
-function readWindow(pattern: PowderPattern, dMin: number, fitRange: FitRange | undefined, tof: TofCalibration | undefined): PowderPattern {
+/** The window, on the pattern's own axis, that the check reads: inside the fit range, and at d ≥ `dMin`. */
+export function cellCheckWindow(pattern: PowderPattern, dMin: number = CELL_CHECK_D_MIN, fitRange?: FitRange, tof?: TofCalibration): { readonly min: number; readonly max: number } {
   const xAt = dToX(pattern, dMin, tof);
   // Which side of `xAt` holds the larger d-spacings depends on the axis (2θ and Q fall as d grows).
   const largerDUp = dToX(pattern, dMin * 1.5, tof) > xAt;
+  const at = Number.isFinite(xAt);
+  return {
+    min: Math.max(fitRange?.min ?? -Infinity, at && largerDUp ? xAt : -Infinity),
+    max: Math.min(fitRange?.max ?? Infinity, at && !largerDUp ? xAt : Infinity),
+  };
+}
+
+/** The part of a pattern the check reads: inside the fit range, and at d ≥ `dMin`. */
+function readWindow(pattern: PowderPattern, dMin: number, fitRange: FitRange | undefined, tof: TofCalibration | undefined): PowderPattern {
+  const { min, max } = cellCheckWindow(pattern, dMin, fitRange, tof);
   // Nor the points no fit takes (a mask, zeros judged padding), selected on the whole pattern.
   const excluded = excludedPointMask(pattern.points.map((p) => p.yObs), pattern.points);
   const points = pattern.points.filter((p, i) =>
-    !excluded[i] &&
-    (!Number.isFinite(xAt) || (largerDUp ? p.x >= xAt : p.x <= xAt)) &&
-    (fitRange?.min === undefined || p.x >= fitRange.min) &&
-    (fitRange?.max === undefined || p.x <= fitRange.max));
+    !excluded[i] && p.x >= min && p.x <= max);
   return { ...pattern, points };
 }

@@ -107,6 +107,8 @@ export interface LiveToolSpec {
   readonly keep?: true;
   /** A tool of the powder page's magnetic analysis step (magneticTools.ts). */
   readonly magneticStep?: true;
+  /** A magnetic change whose outcome has a model's wR, or puts that model on the page: it says the points left out of the fit too (`pointsLeftOut`). */
+  readonly saysPointsLeftOut?: true;
   /** What it gives a final answer, when it answered (evidence.ts). */
   readonly evidence?: readonly Evidence[];
   /** A call that answered ends the model's turn: the user answers in their next message (chat.ts). */
@@ -127,7 +129,7 @@ const TOOLS = [
     name: "get_state",
     title: "Read the analysis",
     description:
-      "The live analysis on the page the user has open — `technique` says which: \"powder\" (Rietveld), \"pdf\" (a real-space fit of G(r)) or \"singleCrystal\" (F² from integrated reflections). Phases (space group, cell), data (points, axis, fit window), the page's settings (powder: instrument, background, microstrain, ADP model, any magnetic model; PDF: position parameterization, any spin model, warnings), the last refinement (status and agreement: wR and GoF on powder, Rw on PDF; iterations), the parameter groups with how many are free, and the recent steps of the history. Lists the free parameters with values and esds; pass `parameters` (ids or globs, [\"*\"] for all) to list others. Call it first, and again whenever you are unsure what changed.",
+      "The live analysis on the page the user has open — `technique` says which: \"powder\" (Rietveld), \"pdf\" (a real-space fit of G(r)) or \"singleCrystal\" (F² from integrated reflections). Phases (space group, cell), data (points, axis, fit window), the page's settings (powder: instrument, background, microstrain, ADP model, any magnetic model; PDF: position parameterization, any spin model, warnings), the last refinement (status and agreement: wR and GoF on powder, Rw on PDF; iterations), the parameter groups with how many are free, and the recent steps of the history. Lists the free parameters with values and esds; pass `parameters` (ids or globs, [\"*\"] for all) to list others. `pointsLeftOut` (powder), present when points inside the window are left out of the fit and of wR (a repeated negative value taken for a mask, zeros judged padding, zeros in data that are not raw counts), gives their number and why: tell the user. Call it first, and again whenever you are unsure what changed.",
     inputSchema: {
       parameters: ids.optional().describe("Which parameters to list in full (ids or globs, [\"*\"] for every one). Default: the free ones."),
     },
@@ -701,6 +703,7 @@ const TOOLS = [
     cards: [],
     offer: { magnetic: true, asked: ["magnetic"] },
     magneticStep: true,
+    saysPointsLeftOut: true,
     skill: "magnetic-analysis",
   },
   {
@@ -714,6 +717,7 @@ const TOOLS = [
     cards: [],
     offer: { magnetic: true, asked: ["magnetic"] },
     magneticStep: true,
+    saysPointsLeftOut: true,
     skill: "magnetic-analysis",
   },
   {
@@ -744,6 +748,7 @@ const TOOLS = [
     cards: ["parameters"],
     offer: { magnetic: true, asked: ["magnetic"] },
     magneticStep: true,
+    saysPointsLeftOut: true,
     skill: "magnetic-analysis",
   },
   {

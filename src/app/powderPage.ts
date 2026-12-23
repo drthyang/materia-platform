@@ -27,7 +27,7 @@ import { activeZeroAdpFixes, withFixRecorded, withZeroAdpProposal, zeroAdpFix, z
 import type { PeakShape } from "@/core/diffraction/profile";
 import { evaluateBackground, interpAnchors, type BackgroundType } from "@/core/diffraction/background";
 import { instrumentBackgroundDefault } from "@/core/workflow/backgroundDefaults";
-import { curveSigma, excludedPointMask, selectPoints } from "@/core/refinement/pointSelection";
+import { curveSigma, selectPoints } from "@/core/refinement/pointSelection";
 import { powderAgreement, type PowderAgreementSet } from "@/core/diagnostics/powderValidation";
 import { radiationOf, withConstants, type InstrumentConstants, type InstrumentParameters } from "@/core/diffraction/instrument";
 import { withAntisite } from "@/core/crystal/antisite";
@@ -64,7 +64,9 @@ import { annotateExtraPeaks, detectExtraPeaks } from "@/core/magnetic/extraPeaks
 import { markResolvedPeaks } from "@/core/diagnostics/assessment";
 import { axisContext, availableDisplayUnits, convertAxisArray, convertAxisValue, tofCalibrationOf, type AxisContext } from "@/visualization/axisUnits";
 import { minMax } from "@/core/math/extent";
-import { scoredWindow, type ShortDPage } from "@/app/shortD";
+import { scoredWindow } from "@/app/shortD";
+// The points a fit uses: one count for the page, the Copilot and MCP (app/shortD.ts).
+export { observationsIn } from "@/app/shortD";
 import { leBailUnfinished } from "@/core/workflow/leBailPrefit";
 
 /** The fit window on the pattern's own axis. */
@@ -997,17 +999,6 @@ export function pageAgreement(
     include,
     nParams: s.powderParams.filter((p) => !p.fixed && !p.expression).length,
   });
-}
-
-/** The points a fit uses: not left out (pointSelection.ts), inside the window the reflection list reaches (scoredWindow). */
-export function observationsIn(c: { readonly x: readonly number[]; readonly yObs: readonly number[] }, fitWindow: FitWindow | null, s: ShortDPage): number {
-  const window = scoredWindow(s, fitWindow);
-  const excluded = excludedPointMask(c.yObs, s.pattern.points);
-  let n = 0;
-  c.x.forEach((x, i) => {
-    if (!excluded[i] && !(window && (x < window.min || x > window.max))) n++;
-  });
-  return n;
 }
 
 /** The pattern's full extent on its own axis (0–0 with no points). */

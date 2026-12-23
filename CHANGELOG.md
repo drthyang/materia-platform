@@ -60,6 +60,18 @@ release fixes bugs.
   holds every fit and the GSAS-II and FullProf bundles until the instrument
   file is loaded again.
 
+- **The Copilot and MCP say how many points a powder fit leaves out, and why**, in
+  the page's words: a repeated negative value taken for a mask, zeros judged
+  padding, zeros in data that are not raw counts. `pointsLeftOut` is beside every reading and
+  refinement of the Copilot that reports a wR (the state, a refinement, the Prefit, the checks, the magnetic step) and in
+  MCP's `refine_powder`, `evaluate_pattern`, `refine_magnetic_powder`, `refine_moments`,
+  `check_cell_symmetry` and `rank_next_parameters`, where there are any.
+  - The report says it too, and its number of points is that of the points fitted; it
+    counted those left out, and those past the reflection list's end, as if they were fitted.
+  - MCP's `observationCount` counted points past the reflection list's end as fitted, and
+    `evaluate_pattern` had them in its wR and GoF (short-wavelength X-rays, time of flight past the
+    reach of the profile). Both are of the points the fit uses now.
+
 - **Validation arm E: the method's placeholder.** A research setting, off in
   the app, that runs the Agent exactly as arm B with the user's written method
   replaced by a neutral placeholder (`methodText: "placeholder"` on the chat and

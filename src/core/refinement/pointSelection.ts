@@ -357,12 +357,12 @@ export function excludedPointMask(yObs: readonly number[], points: readonly Give
   return selectPoints(yObs, points).excluded;
 }
 
-/** The points left out inside a window, in words: the page's line and its "?". Null where none is. */
+/** The points left out inside a window, in words: the page's line and its "?", and their number and the reasons alone. Null where none is. */
 export function leftOutNote(
   selection: PointSelection,
   x: readonly number[],
   window: { readonly min?: number; readonly max?: number } | null | undefined,
-): { line: string; detail: string } | null {
+): { count: number; why: string; line: string; detail: string } | null {
   const n: Record<LeftOutReason, number> = { mask: 0, unknownCount: 0, padding: 0 };
   selection.reason.forEach((r, i) => {
     if (r === undefined || x[i]! < (window?.min ?? -Infinity) || x[i]! > (window?.max ?? Infinity)) return;
@@ -382,5 +382,23 @@ export function leftOutNote(
     ...(n.padding > 0 ? [`Zeros are judged padding (past the end of a scan, or a dead stretch of the detector) where the points beside them have so many counts that more than ${PADDING_COUNTS} were due in their place. This is a rule of thumb, and it can take true zeros beside a steep rise. Every other zero is fitted as a count. There is no way yet to keep the zeros left out here; changing the fit range does not bring them back.`] : []),
     ...(n.unknownCount > 0 ? ["The data are not raw counts as far as the file shows: its errors are not √y, or it has no errors and its values are not whole numbers, or it has negative values. The size of one count is then not known for a zero, so zeros are left out, also those with an error of their own. To fit them, load the raw counts."] : []),
   ];
-  return { line: `${total} point${total === 1 ? " is" : "s are"} left out of the fit and wR: ${why.join(", ")}.`, detail: detail.join(" ") };
+  return { count: total, why: why.join(", "), line: `${total} point${total === 1 ? " is" : "s are"} left out of the fit and wR: ${why.join(", ")}.`, detail: detail.join(" ") };
+}
+
+/** What the Copilot and MCP say of the points a fit in this window leaves out: the page's own words. */
+export interface PointsLeftOut {
+  readonly count: number;
+  /** How many for each reason. */
+  readonly why: string;
+  /** What the reasons mean, and what the user can do. */
+  readonly meaning: string;
+}
+
+/** `{ pointsLeftOut }` for a tool's answer; `{}` where every point of the window is fitted. */
+export function pointsLeftOutView(
+  points: readonly { readonly x: number; readonly yObs: number; readonly sigma?: number | undefined }[],
+  window: { readonly min?: number; readonly max?: number } | null | undefined,
+): { pointsLeftOut?: PointsLeftOut } {
+  const note = leftOutNote(selectPoints(points.map((p) => p.yObs), points), points.map((p) => p.x), window);
+  return note ? { pointsLeftOut: { count: note.count, why: note.why, meaning: note.detail } } : {};
 }
