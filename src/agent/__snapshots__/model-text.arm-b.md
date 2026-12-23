@@ -160,26 +160,20 @@ Single-crystal page only. The data before the model, as a crystallographer reads
 
 ### reflection_equivalents
 
-Single-crystal page only. Every measurement of one reflection and of its symmetry equivalents (the Laue class): its batch (run, orientation) and wavelength when the file gives them, Fo² with σ, Fc², (Fo² − Fc²)/σ and the extinction factor y, and how far each lies from the equivalents' median (robust to the one that failed). Before leaving a reflection out, this tells a measurement that failed (one far from its equivalents, which agree with Fc²) from a misfit of the model (all of them off the same way).
+Single-crystal page only. Whole indices: every measurement of the reflection and of its symmetry equivalents (the Laue class): its batch (run, orientation) and wavelength when the file gives them, Fo² with σ, Fc², (Fo² − Fc²)/σ and the extinction factor y, and how far each lies from the equivalents' median (robust to the one that failed). Before leaving a reflection out, this tells a measurement that failed (one far from its equivalents, which agree with Fc²) from a misfit of the model (all of them off the same way). A satellite, at its indices in the nuclear cell as the file writes them (h + k: 1 0 0.3333; typed to fewer decimals, the nearest of the file's within 0.001): its equivalents are itself and its Friedel mate −H alone (typed H that the file does not hold is taken as −H, and the answer says so); each measurement with Fo² and σ, under a magnetic model with Fc², its distance from Fc² and, where both are measured, from the other (with only one other measurement, a disagreement does not say which of the two failed); its nuclear-class relatives in the data listed apart as related, not equivalent, and not compared (the magnetic structure need not keep that symmetry). Without a magnetic model a satellite in the data is said to be out of the fit.
 
 ```json
 {
   "type": "object",
   "properties": {
     "h": {
-      "type": "integer",
-      "minimum": -9007199254740991,
-      "maximum": 9007199254740991
+      "type": "number"
     },
     "k": {
-      "type": "integer",
-      "minimum": -9007199254740991,
-      "maximum": 9007199254740991
+      "type": "number"
     },
     "l": {
-      "type": "integer",
-      "minimum": -9007199254740991,
-      "maximum": 9007199254740991
+      "type": "number"
     }
   },
   "required": [
@@ -240,19 +234,13 @@ Single-crystal page only. Keep in the fit measurements assess_refinement lists a
         "type": "object",
         "properties": {
           "h": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
+            "type": "number"
           },
           "k": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
+            "type": "number"
           },
           "l": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
+            "type": "number"
           },
           "batch": {
             "type": "integer",
@@ -266,7 +254,8 @@ Single-crystal page only. Keep in the fit measurements assess_refinement lists a
           "l"
         ],
         "additionalProperties": false
-      }
+      },
+      "description": "The failed measurements to keep, by the indices failedMeasurements gives (a satellite's as the file writes them)"
     },
     "reason": {
       "type": "string",
@@ -303,32 +292,26 @@ Single-crystal page only. The extinction test, with the page left as it is: the 
 
 ### omit_reflections
 
-Single-crystal page only. Leaves single measurements out of the fit by their indices and batch, as SHELXL's OMIT h k l: for a measurement that failed (a detector edge or gap, a shadow), which its equivalents expose — assess_refinement marks each outlier whose equivalents fit as a failed measurement, and reflection_equivalents shows the family. Unlike the σ filter it takes only the measurements named, whatever their residual, so a failed one inside the misfit of an extinction-limited fit can go while the misfits stay. Give `batch` when the file has batches (the same indices measured in another batch stay); say why in `reason`, which goes into the report. `restore` puts measurements back ("all" for every one). Applies to the next refinement.
+Single-crystal page only. Leaves single measurements out of the fit by their indices (whole, or a satellite at its indices in the nuclear cell, as the file writes them (h + k: 1 0 0.3333): typed to fewer decimals, the nearest of the file's within 0.001, in the batch given first; a satellite is matched only to itself, or to its Friedel mate −H where the file holds no H, which the answer says) and batch, as SHELXL's OMIT h k l: for a measurement that failed (a detector edge or gap, a shadow), which its equivalents expose — assess_refinement marks each outlier whose equivalents fit as a failed measurement, and reflection_equivalents shows the family. Unlike the σ filter it takes only the measurements named, whatever their residual, so a failed one inside the misfit of an extinction-limited fit can go while the misfits stay. Give `batch` when the file has batches (the same indices measured in another batch stay); say why in `reason`, which goes into the report. `restore` puts measurements back ("all" for every one). Applies to the next refinement.
 
 ```json
 {
   "type": "object",
   "properties": {
     "omit": {
-      "description": "Measurements to leave out, by the file's own indices",
+      "description": "Measurements to leave out, by the file's own indices (a satellite's as the file writes them)",
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
           "h": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
+            "type": "number"
           },
           "k": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
+            "type": "number"
           },
           "l": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
+            "type": "number"
           },
           "batch": {
             "type": "integer",
@@ -361,19 +344,13 @@ Single-crystal page only. Leaves single measurements out of the fit by their ind
             "type": "object",
             "properties": {
               "h": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
+                "type": "number"
               },
               "k": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
+                "type": "number"
               },
               "l": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
+                "type": "number"
               },
               "batch": {
                 "type": "integer",

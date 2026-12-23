@@ -103,18 +103,19 @@ function upperQuantile(p: number): number {
 /**
  * The excess between the lines that no reflection explains (see the module
  * note), and the points it covers. `lineWidth` is the lines' FWHM over d, read
- * from the calculated curve when not given; none found, nothing is looked for.
+ * from the calculated curve when not given; none found, or fewer than 20
+ * background points, nothing is looked for (`searched` false).
  */
-export function unexplainedExcess(input: BackgroundPointsInput, base?: readonly boolean[], lineWidth?: number): { readonly features: BackgroundExcess[]; readonly mask: boolean[]; readonly lineWidth?: number } {
+export function unexplainedExcess(input: BackgroundPointsInput, base?: readonly boolean[], lineWidth?: number): { readonly features: BackgroundExcess[]; readonly mask: boolean[]; readonly lineWidth?: number; readonly searched: boolean } {
   const n = input.x.length;
   const mask = new Array<boolean>(n).fill(false);
   const w = lineWidth ?? relativeLineWidth(input.d, input.yCalc);
   const on = base ?? backgroundPoints(input);
-  if (w === undefined || !(w > 0)) return { features: [], mask };
+  if (w === undefined || !(w > 0)) return { features: [], mask, searched: false };
   const idx: number[] = [];
   for (let i = 0; i < n; i++) if (on[i] && input.d[i]! > 0 && input.sigma[i]! > 0) idx.push(i);
   const m = idx.length;
-  if (m < 20) return { features: [], mask };
+  if (m < 20) return { features: [], mask, searched: false };
   // Order by d, so a window in d is a run of positions (a 2θ axis runs the other way).
   idx.sort((a, b) => input.d[a]! - input.d[b]!);
   const dd = idx.map((i) => input.d[i]!);
@@ -191,7 +192,7 @@ export function unexplainedExcess(input: BackgroundPointsInput, base?: readonly 
     const at = idx[u.at]!;
     features.push({ d: input.d[at]!, x: input.x[at]!, significance: u.best, xFrom, xTo, netIntensity: net });
   }
-  return { features: features.sort((p, q) => q.significance - p.significance), mask, lineWidth: w };
+  return { features: features.sort((p, q) => q.significance - p.significance), mask, lineWidth: w, searched: true };
 }
 
 export interface BackgroundTermsReading {
@@ -216,7 +217,7 @@ export function backgroundTermsReading(
   /** The background points, when the caller reads them more narrowly (default backgroundPoints). */
   points?: readonly boolean[],
   /** unexplainedExcess on those points, when the caller has it. */
-  found?: ReturnType<typeof unexplainedExcess>,
+  found?: Pick<ReturnType<typeof unexplainedExcess>, "features" | "mask">,
 ): BackgroundTermsReading | null {
   const base = points ?? backgroundPoints(input);
   const excess = found ?? unexplainedExcess(input, base);
