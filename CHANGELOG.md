@@ -62,9 +62,12 @@ release fixes bugs.
 
 - **The Copilot and MCP say how many points a powder fit leaves out, and why**, in
   the page's words: a repeated negative value taken for a mask, zeros judged
-  padding, zeros in data that are not raw counts. `pointsLeftOut` is in the
-  Copilot's `get_state` and in `refine_powder`, `evaluate_pattern`,
-  `refine_magnetic_powder` and `refine_moments`, where there are any.
+  padding, zeros in data that are not raw counts. `pointsLeftOut` is beside every wR the
+  Copilot reads (the state, a refinement, the Prefit, the checks, the magnetic step) and in
+  MCP's `refine_powder`, `evaluate_pattern`, `refine_magnetic_powder`, `refine_moments`,
+  `check_cell_symmetry` and `rank_next_parameters`, where there are any.
+  - The report says it too, and its number of points is that of the points fitted; it
+    counted those left out, and those past the reflection list's end, as if they were fitted.
 
 - **Validation arm E: the method's placeholder.** A research setting, off in
   the app, that runs the Agent exactly as arm B with the user's written method
