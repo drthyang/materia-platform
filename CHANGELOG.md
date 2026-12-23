@@ -467,6 +467,12 @@ release fixes bugs.
 
 ### Fixed
 
+- **The Copilot can name a satellite** in `reflection_equivalents`, `omit_reflections` and
+  `keep_reflections` on the single-crystal page: they took whole indices only. A satellite typed
+  to fewer decimals is the nearest of the file's within 0.001, in the batch given first; it
+  matches only itself and its Friedel mate (the owner's rule: under a magnetic model its
+  nuclear-class relatives are not equivalents, and the tools list them apart). A project with an
+  omitted satellite saves and reopens ([report](docs/reports/2026-12-22-satellite-reflection-tools.md)).
 - **The exported data files hold the points MATERIA fits.** The bundles' `.xye` (GSAS-II) and
   FullProf data files wrote every point at σ = √max(y, 1) where it had no error, and their data
   span ran over all of them. FullProf fitted a GSAS mask (a repeated −3), padding zeros and the
