@@ -68,6 +68,9 @@ release fixes bugs.
   `check_cell_symmetry` and `rank_next_parameters`, where there are any.
   - The report says it too, and its number of points is that of the points fitted; it
     counted those left out, and those past the reflection list's end, as if they were fitted.
+  - MCP's `observationCount` counted points past the reflection list's end as fitted, and
+    `evaluate_pattern` had them in its wR and GoF (short-wavelength X-rays, time of flight past the
+    reach of the profile). Both are of the points the fit uses now.
 
 - **Validation arm E: the method's placeholder.** A research setting, off in
   the app, that runs the Agent exactly as arm B with the user's written method

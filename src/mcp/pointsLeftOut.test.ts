@@ -6,13 +6,17 @@
 import { describe, expect, it } from "vitest";
 import { MAGNETIC_TRUTH, mn3gaMagneticSession, mn3gaSession } from "@/agent/evals/pages";
 import { magneticSubgroupLattice, latticeRepresentatives } from "@/core/magnetic/subgroupLattice";
-import type { Session } from "@/app/powderSession";
 import { leftOutNote, pointsLeftOutView, selectPoints } from "@/core/refinement/pointSelection";
 import { reportHtml } from "@/core/export/report";
 import { reportMarkdown } from "@/core/export/reportMarkdown";
 import { frozenReportMarkdown } from "@/core/export/reportMarkdownFrozen";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
 import { build_magnetic_model, check_cell_symmetry, evaluate_pattern, rank_next_parameters, refine_magnetic_powder, refine_moments, refine_powder } from "@/mcp/tools";
+import { bundledSession, type Session } from "@/app/powderSession";
+import { scoredWindow } from "@/app/shortD";
+import { buildMagneticPowderProblem } from "@/core/workflow/magneticPowder";
+import { buildPowderProblem } from "@/core/workflow/powder";
+import { gata4se8NomadExample } from "@/examples/gata4se8Nomad";
 import { executor, fakeHost, sessionPort } from "@/testSupport/agentHeadless";
 
 type Point = Session["pattern"]["points"][number];
@@ -158,6 +162,90 @@ describe("points left out of a powder fit", () => {
     const all = answers(whole(mn3gaSession())).port.reportInput!();
     expect(all.summary).toContain(`over ${n} points.`);
     expect(reportHtml(all)).not.toContain("left out of the fit and wR");
+  }, 60_000);
+
+  /** The review's pattern: X-rays of 0.2 Å on Mn₃Ga, whose reflection list ends at 37.156° of 78°. */
+  const reviewed = (): Session => {
+    const s = mn3gaSession();
+    const zeros = new Set([55, 220]);
+    return {
+      ...s,
+      powderParams: s.powderParams.map((p) => ({ ...p, fixed: p.kind !== "scale", ...(p.kind === "peakWidth" ? { value: 0.5, initialValue: 0.5 } : {}) })),
+      pattern: { id: "x", name: "x", xUnit: "twoTheta", radiation: { kind: "xray", wavelength: 0.2 }, points: Array.from({ length: 241 }, (_, i): Point => ({ x: 6 + 0.3 * i, yObs: i < 7 ? -3 : zeros.has(i) ? 0 : 620 + 13 * (i % 7), sigma: 30 })) },
+    };
+  };
+  const eightX = "7 at the repeated value −3 (a mask), 1 zero in data that are not raw counts";
+  const mcpArgs = (s: Session) => ({ structure: s.structure, pattern: s.pattern, parameters: [...s.powderParams], bindings: [...s.powderBindings], profile: s.powderProfile });
+  /** The points the engine weighs, and the Copilot's two counts. */
+  const engineCount = (s: Session): number => buildPowderProblem(s.structure, s.pattern, s.powderParams, s.powderBindings, s.powderProfile).weights.slice(0, s.pattern.points.length).filter((w) => w > 0).length;
+
+  it("MCP counts what the fit uses, where the reflection list ends inside the window: the engine's number, and the Copilot's", async () => {
+    const s = reviewed();
+    const args = mcpArgs(s);
+    expect(engineCount(s)).toBe(96);
+    const copilot = await dataOf(s);
+    expect([copilot.observations, copilot.pointsLeftOut]).toMatchObject([96, { count: 8, why: eightX }]);
+    const fit = await refine_powder({ ...args, maxIterations: 1 });
+    expect([fit.observationCount, fit.pointsLeftOut]).toMatchObject([96, { count: 8, why: eightX }]);
+    expect(rank_next_parameters(args).pointsLeftOut).toMatchObject({ count: 8, why: eightX });
+    // evaluate_pattern: the counts, and the wR over those points, which is the fit's own of the same curve.
+    const scored = evaluate_pattern({ ...args, parameters: fit.parameters });
+    expect([scored.observationCount, scored.pointsLeftOut]).toMatchObject([96, { count: 8, why: eightX }]);
+    expect(scored.agreement.wR / 100).toBeCloseTo(fit.result.agreement.rWeighted!, 12);
+    expect(scored.agreement.goodnessOfFit!).toBeCloseTo(fit.result.agreement.goodnessOfFit!, 12);
+    // The curves are still the whole pattern's.
+    expect(scored.curves.x).toHaveLength(241);
+    // A window that ends before the list: its own points.
+    const inner = await refine_powder({ ...args, fitRange: { min: 6, max: 20 }, maxIterations: 1 });
+    expect([inner.observationCount, inner.pointsLeftOut]).toMatchObject([40, { count: 7, why: "7 at the repeated value −3 (a mask)" }]);
+  }, 60_000);
+
+  it("the magnetic tools too", async () => {
+    const m = mn3gaMagneticSession();
+    const s = { ...reviewed(), structure: m.structure, powderBindings: m.powderBindings, powderParams: m.powderParams.map((p) => ({ ...p, fixed: p.kind !== "scale" })) };
+    const truth = latticeRepresentatives(magneticSubgroupLattice(s.structure.spaceGroup.operations, MAGNETIC_TRUTH.k))[Number(MAGNETIC_TRUTH.id.slice(1)) - 1]!;
+    const mm = build_magnetic_model({ structure: s.structure, ionLabels: ["Mn1"], operations: [...truth.candidate.operations], k: [...MAGNETIC_TRUTH.k], moment: 2 });
+    const args = { ...mcpArgs(s), magnetic: mm.magnetic, bindings: [...s.powderBindings, ...mm.bindings], parameters: [...mcpArgs(s).parameters, ...mm.parameters] };
+    const engine = buildMagneticPowderProblem(s.structure, mm.magnetic, s.pattern, args.parameters, args.bindings, s.powderProfile).weights.filter((w) => w > 0).length;
+    expect(engine).toBeLessThan(150);
+    const fit = await refine_magnetic_powder({ ...args, staged: false, maxIterations: 1 });
+    expect([fit.observationCount, fit.pointsLeftOut]).toMatchObject([engine, { count: 8, why: eightX }]);
+    expect(rank_next_parameters(args).pointsLeftOut).toMatchObject({ count: 8, why: eightX });
+    expect(evaluate_pattern(args).observationCount).toBe(engine);
+    const moments = await refine_moments(args);
+    expect([moments.observationCount, moments.pointsLeftOut]).toMatchObject([engine, { count: 8, why: eightX }]);
+  }, 60_000);
+
+  it("on time of flight, where the instrument file's profile stops giving a peak: a zero on either side of the reach", async () => {
+    const demo = gata4se8NomadExample();
+    const base = bundledSession(demo);
+    const reach = scoredWindow(base, null)!.min;
+    const xs = base.pattern.points.map((p) => p.x);
+    const inside = xs.findIndex((v) => v > reach) + 5;
+    expect(xs.filter((v) => v < reach).length).toBeGreaterThan(500);
+    const s: Session = { ...base, powderParams: base.powderParams.map((p) => ({ ...p, fixed: p.kind !== "scale" })), pattern: { ...base.pattern, points: base.pattern.points.map((p, i): Point => (i === 10 || i === inside ? { ...p, yObs: 0 } : p.yObs === 0 ? { ...p, yObs: 1e-3 } : p)) } };
+    const fit = await refine_powder({ ...mcpArgs(s), maxIterations: 1 });
+    expect(fit.observationCount).toBe(engineCount(s));
+    expect(fit.observationCount + 1).toBe(xs.filter((v) => v >= reach).length);
+    expect(fit.pointsLeftOut).toMatchObject({ count: 1, why: "1 zero in data that are not raw counts" });
+    const copilot = await dataOf(s);
+    expect(copilot.observations).toBe(fit.observationCount);
+    expect(copilot.pointsLeftOut).toEqual(fit.pointsLeftOut);
+  }, 120_000);
+
+  it("the cell check counts over the points it reads, d ≥ 0.7 Å: MCP and the Copilot the same", async () => {
+    // At a wavelength of 0.6 Å d = 0.7 Å is at 2θ = 2·asin(0.6/1.4) = 50.75°: past the zero at 33.6°, before that at 55.2°.
+    const d07 = (360 / Math.PI) * Math.asin(0.6 / 1.4);
+    const s = marked(whole(mn3gaSession()));
+    const short: Session = { ...s, pattern: { ...s.pattern, wavelength: 0.6, radiation: { kind: "neutron", wavelength: 0.6 } } };
+    const zerosRead = [100, 200].filter((i) => short.pattern.points[i]!.x <= d07).length;
+    const past = short.pattern.points.length - 1;
+    const withPast: Session = { ...short, pattern: { ...short.pattern, points: short.pattern.points.map((p, i): Point => (i === past ? { ...p, yObs: 0 } : p)) } };
+    expect(short.pattern.points[past]!.x).toBeGreaterThan(d07);
+    const instrument = { kind: "constantWavelength" as const, wavelength: 0.6 };
+    const check = check_cell_symmetry({ structure: withPast.structure, pattern: withPast.pattern, instrument });
+    expect(check.pointsLeftOut!.count).toBe(7 + zerosRead);
+    expect((await answers(withPast).ask("check_cell_symmetry")).pointsLeftOut).toEqual({ count: 7 + zerosRead, why: check.pointsLeftOut!.why });
   }, 60_000);
 
   it("the POWGEN demo has one, outside the window it opens with: said only when the window is widened", () => {

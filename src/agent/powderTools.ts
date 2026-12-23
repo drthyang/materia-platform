@@ -187,7 +187,8 @@ export function readPowderTool(name: string, input: Input, port: PowderAgentPort
         cell: rounded(check.cell as unknown as Record<string, number>),
         cellValues: rounded(check.cellValues),
         leBail: { Rwp: pct(check.leBail.rWeighted), fwhm: sig(check.leBail.fwhm, 4), background: sig(check.leBail.background, 4), ...(check.leBail.unfinished ? { unfinished: check.leBail.unfinished } : {}) },
-        ...leftOutView(s),
+        // Of the points this check reads, not the page's fits.
+        ...(check.pointsLeftOut ? { pointsLeftOut: { count: check.pointsLeftOut.count, why: check.pointsLeftOut.why } } : {}),
         absences: { ...check.absences, violated: check.absences.violated.map(hklAt), untestable: check.absences.untestable.map(hklAt) },
         unindexedPeaks: unindexed,
         shoulders,

@@ -60,6 +60,17 @@ export function scoredWindow(p: ShortDPage, window: Window | null): Window | nul
   return { min: r.min ?? extent.min, max: r.max ?? extent.max };
 }
 
+/** The points a fit uses: not left out (pointSelection.ts), inside the window the reflection list reaches (`scoredWindow`): one count for the page, the Copilot and MCP. */
+export function observationsIn(c: { readonly x: readonly number[]; readonly yObs: readonly number[] }, fitWindow: Window | null, s: ShortDPage): number {
+  const window = scoredWindow(s, fitWindow);
+  const excluded = excludedPointMask(c.yObs, s.pattern.points);
+  let n = 0;
+  c.x.forEach((x, i) => {
+    if (!excluded[i] && !(window && (x < window.min || x > window.max))) n++;
+  });
+  return n;
+}
+
 /**
  * The points left out of the fit whatever the model (a mask, zeros that cannot
  * be counts), inside the window the page counts the points fitted in

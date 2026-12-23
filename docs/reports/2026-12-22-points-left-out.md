@@ -24,8 +24,9 @@ the function that writes the page's line and its "?" (`leftOutNote`):
 | --- | --- |
 | The Copilot's `get_state`, under `data`, beside `observations` | the page's fit window, as far as the reflection list reaches |
 | Its answers that give a wR: `refine` (the Prefit too), `assess_refinement`, `diagnose_fit`, `rank_next_parameters`, `check_cell_symmetry`; in the magnetic step `magnetic_state`, `rank_magnetic_groups`, `choose_magnetic_group`, `refine_moments`, `continue_magnetic_refinement`. `count` and `why` alone: what the reasons mean is in `get_state` | the same |
-| MCP `refine_powder`, `refine_magnetic_powder`, `refine_moments`, `check_cell_symmetry`, `rank_next_parameters` | the call's `fitRange` |
-| MCP `evaluate_pattern` | the whole pattern, as its wR |
+| MCP `refine_powder`, `refine_magnetic_powder`, `refine_moments`, `rank_next_parameters` | the call's `fitRange`, as far as the reflection list reaches |
+| MCP `evaluate_pattern` | the whole pattern, as far as the list reaches, as its wR |
+| The cell check, the Copilot's and MCP's | the points it reads: d ≥ 0.7 Å inside the window |
 | The report, HTML and both Markdown: "111 fitted, 9 left out of the fit and wR: 7 at the repeated value −3 (a mask), …" | the same |
 
 **The report's number of points was wrong.** "wR = … over N points", its "Points" and its "Fit
@@ -44,14 +45,17 @@ about the fit changes.
 form-factor table's end, a time-of-flight profile's), the points past it are not fitted, and
 "fitted" did not count them, while "left out" did count a mask or a zero among them. The page, the
 report and the Copilot now count both up to the list's end, so that the two add up; the points
-past it have their own line. MCP counts both over the call's `fitRange`, as before: its
-`observationCount` does not stop at the list's end.
+past it have their own line. MCP does the same, by the same functions (`observationsIn` and
+`pageLeftOut` in `app/shortD.ts`). **Its number of fitted points was wrong before, on main too:** on
+X-rays of 0.2 Å it said 232 fitted where the fit used 96 (and 9 left out for 8). `evaluate_pattern`
+also made its wR and GoF over the points past the list's end, where the model draws nothing; they
+are of the points a fit uses now, so they agree with `refine_powder`'s.
 
 A change that only repeats the wR on the page (`set_background`, `set_fit_range` and the like) does not carry the field.
 
 ## Evidence
 
-`mcp/pointsLeftOut.test.ts`, 12 tests: seven −3 and two zeros are written into the demo's pattern,
+`mcp/pointsLeftOut.test.ts`, 16 tests: seven −3 and two zeros are written into the demo's pattern,
 and each answer names the nine, a window with three of them the three, and a pattern without
 any nothing. The count and `observationCount` add up to the points.
 
