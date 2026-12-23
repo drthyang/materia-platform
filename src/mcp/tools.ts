@@ -72,7 +72,7 @@ import { allowedMomentDirections } from "@/core/magnetic/allowedMoments";
 import { magneticOrbitRepresentatives } from "@/core/crystal/cellExpansion";
 import { buildMagneticModel, momentFitRows, momentModelPropagation } from "@/core/magnetic/momentModel";
 import { describePropagation } from "@/core/magnetic/propagation";
-import { propagationKParameters } from "@/core/magnetic/refinableK";
+import { offeredKParameters } from "@/core/magnetic/refinableK";
 import { buildMagneticPowderProblem, magneticPowderComponents, magneticStage1Parameters } from "@/core/workflow/magneticPowder";
 import { rankNextParameterGroups } from "@/core/workflow/nextParameters";
 import { buildPowderProblem } from "@/core/workflow/powder";
@@ -908,7 +908,7 @@ export function build_magnetic_model(args: {
     },
   );
   const cls = build.propagation;
-  const kRows = args.refineK ? propagationKParameters(args.structure, build.magnetic) : null;
+  const kRows = args.refineK ? offeredKParameters(args.structure, build.magnetic) : null;
   const kParams = (kRows?.params ?? []).map((p) => ({ ...p, fixed: !!p.expression }));
   return {
     magnetic: build.magnetic,
