@@ -109,6 +109,14 @@ export interface TofCalibrationInput {
   readonly difAGuard?: "pairwise" | "determined";
   /** Terms held at their starting value whatever the order says (e.g. a term the user keeps). */
   readonly hold?: readonly CalibratedTerm[];
+  /**
+   * How difC, the zero and difA are found (the owner's decision D-40, 2026-12-22). "peaks" (default):
+   * GSAS-II's route (Operations/Calibrate): each isolated peak of the standard fitted for its position,
+   * then difC, Zero and difA by weighted least squares of those positions against the standard's d, the
+   * profile terms after with the three held; the positions fitted again with the profile so found. "pattern":
+   * the whole-pattern fit of round 1, the three freed in blocks with the profile.
+   */
+  readonly route?: "peaks" | "pattern";
 }
 
 export interface CalibrationStep {
@@ -344,12 +352,101 @@ export function calibrateTofBank(input: TofCalibrationInput): TofCalibrationResu
     Object.assign(esd, b.esd);
   };
 
-  // 1–4: scale + background; difC; the zero; difA when the d-range supports it.
+  // 1–4: scale + background; then difC, the zero and difA: from the peaks' positions (GSAS-II's route), or freed in
+  // blocks in the whole-pattern fit.
   run("scale + background", 0, []);
+  const route = input.route ?? "peaks";
+  /** The calibration terms the peaks' positions gave (route "peaks"), with their esds in `esd`. */
+  const fromPositions = new Set<string>();
+  /** The instrument as the rows now hold it. */
+  const instrumentNow = (): TofInstrument => {
+    const v = (t: CalibratedTerm): number | undefined => (has(ROW[t]) ? params.find((p) => p.id === ROW[t])!.value : undefined);
+    const pick = (t: CalibratedTerm, key: keyof TofInstrument): Partial<TofInstrument> => (v(t) !== undefined ? { [key]: v(t) } as Partial<TofInstrument> : {});
+    return { ...start, ...pick("difC", "difC"), ...pick("Zero", "zero"), ...pick("difA", "difA"), ...pick("alpha", "alpha"), ...pick("beta-0", "beta0"), ...pick("beta-1", "beta1"), ...pick("sig-0", "sig0"), ...pick("sig-1", "sig1"), ...pick("sig-2", "sig2"), ...pick("X", "gamX"), ...pick("Y", "gamY") } as TofInstrument;
+  };
+  /**
+   * GSAS-II's route: each isolated reflection of the standard (no other within three peak widths, its window inside the
+   * fit range), searched for near its predicted position and fitted alone in a window of ±3 widths, its position (the
+   * zero shift that places it), intensity, Gaussian width and local background free, its rise and decay the profile's; then TOF = Zero + difC·d + difA·d² (+ difB/d, the file's) by weighted least
+   * squares of the positions against the standard's d, the esds from that fit's covariance (scaled up by √χ²ν where
+   * above 1). difA where six positions or more allow it, the zero with three or more, difC always.
+   */
+  const fitPositions = (cycle: number): number => {
+    const inst = instrumentNow();
+    const valuesNow = Object.fromEntries(params.map((p) => [p.id, p.value]));
+    const applied = applyParameters(structure, spec.bindings, resolveTies(params, valuesNow));
+    const ds = [...new Set(generateReflections(applied.model.cell, applied.model.spaceGroup, window.dMin * 0.98, window.dMax * 1.02).map((r) => Number(r.d.toFixed(6))))].sort((a, b) => a - b);
+    const at = ds.map((d) => ({ d, tof: tofFromD(inst, d), w: tofFwhm(inst, d) }));
+    const zeroId = ROW.Zero, sigId = ROW["sig-0"];
+    const background = params.filter((p) => p.kind === "background").slice(0, 2).map((p) => p.id);
+    const points: { d: number; tof: number; esd: number }[] = [];
+    at.forEach((pk, i) => {
+      const half = 3 * pk.w;
+      const crowded = at.some((o, j) => j !== i && Math.abs(o.tof - pk.tof) < 3 * Math.max(o.w, pk.w));
+      if (crowded || pk.tof - half < window.min || pk.tof + half > window.max) return;
+      // The peak searched for first, as GSAS-II's peak pick does: the data's highest point within reach of the predicted
+      // position (the starting file can be several widths off on a high-resolution bank), short of a neighbour.
+      const gap = Math.min(...at.filter((_, j) => j !== i).map((o) => Math.abs(o.tof - pk.tof)));
+      const reach = Math.min(5 * pk.w + 1e-3 * pk.tof, 0.5 * gap);
+      let top = -Infinity, found = pk.tof;
+      for (const q of pattern.points) if (Math.abs(q.x - pk.tof) <= reach && q.yObs > top) { top = q.yObs; found = q.x; }
+      const centre = found;
+      if (centre - half < window.min || centre + half > window.max) return;
+      const free = new Set([zeroId, sigId, ...background].filter(has));
+      const startZero = (inst.zero ?? 0) + (centre - pk.tof);
+      const rowsHere = params.map((p) => ({ ...p, ...(p.id === zeroId ? { value: startZero } : {}), fixed: !(p.kind === "scale" || free.has(p.id)) }));
+      let r: RefinementResult;
+      try {
+        r = refine(buildPowderProblem(structure, pattern, rowsHere, spec.bindings, spec.profile, [], { min: centre - half, max: centre + half }), { maxIterations: 40 });
+      } catch (e) {
+        if (e instanceof ModelDomainError) return;
+        throw e;
+      }
+      const z = r.parameters[zeroId], e = r.esd[zeroId];
+      if (r.status === "failed" || z === undefined || !(e !== undefined && e > 0) || !Number.isFinite(z)) return;
+      points.push({ d: pk.d, tof: tofFromD({ ...inst, zero: z }, pk.d), esd: e });
+      if (process.env.PEAK_DEBUG) console.log(`PEAKPT d ${pk.d} pred ${pk.tof.toFixed(2)} found ${centre.toFixed(2)} fit ${tofFromD({ ...inst, zero: z }, pk.d).toFixed(3)} ± ${e.toPrecision(2)} w ${pk.w.toFixed(2)} status ${r.status}`);
+    });
+    const difB = start.difB ?? 0;
+    const terms: CalibratedTerm[] = points.length >= 6 ? ["Zero", "difC", "difA"] : points.length >= 3 ? ["Zero", "difC"] : points.length >= 1 ? ["difC"] : [];
+    if (terms.length === 0) return 0;
+    const fixedPart = (d: number): number => difB / d + (terms.includes("Zero") ? 0 : inst.zero ?? 0) + (terms.includes("difA") ? 0 : (inst.difA ?? 0) * d * d);
+    const col = (t: CalibratedTerm, d: number): number => (t === "Zero" ? 1 : t === "difC" ? d : d * d);
+    const n = terms.length;
+    const ata = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+    const atb = new Array<number>(n).fill(0);
+    for (const q of points) {
+      const w = 1 / (q.esd * q.esd);
+      const y = q.tof - fixedPart(q.d);
+      for (let a = 0; a < n; a++) {
+        atb[a]! += w * col(terms[a]!, q.d) * y;
+        for (let b = 0; b < n; b++) ata[a]![b]! += w * col(terms[a]!, q.d) * col(terms[b]!, q.d);
+      }
+    }
+    const inv = invertSymmetric(ata);
+    if (!inv) return 0;
+    const x = inv.map((row) => row.reduce((t, v, b) => t + v * atb[b]!, 0));
+    let chi2 = 0;
+    for (const q of points) {
+      const pred = fixedPart(q.d) + terms.reduce((t, term, a) => t + x[a]! * col(term, q.d), 0);
+      chi2 += ((q.tof - pred) / q.esd) ** 2;
+    }
+    const scale = points.length > n ? Math.max(1, chi2 / (points.length - n)) : 1;
+    terms.forEach((t, a) => {
+      if (!has(ROW[t])) return;
+      params = params.map((p) => (p.id === ROW[t] ? { ...p, value: x[a]! } : p));
+      esd[ROW[t]] = Math.sqrt(inv[a]![a]! * scale);
+      fromPositions.add(ROW[t]);
+    });
+    steps.push({ name: `peak positions → ${terms.join(", ")} (${points.length} peaks)`, cycle, free: terms.map((t) => ROW[t]), status: "converged", wR: steps[steps.length - 1]?.wR ?? NaN, gof: Math.sqrt(chi2 / Math.max(1, points.length - n)), maxShiftEsd: 0, correlations: [] });
+    return points.length;
+  };
+  // Both routes start from the whole-pattern blocks: the peaks' shapes (rise, decay, widths) come from that first pass,
+  // and the peaks' positions, fitted with them, then give difC, the zero and difA (route "peaks").
   addBlock("difC", rows(["difC"]));
   addBlock("difC + zero", rows(["Zero"]));
   addBlock("difC + zero + difA", rows(["difA"]));
-  const difARefined = instrumentRows.includes(ROW.difA);
+  const difARefined = instrumentRows.includes(ROW.difA) || fromPositions.has(ROW.difA);
   // 5–7: the profile, each block added to the terms already free.
   // The rise and the decay: freed together (the brief's order), and again with the decay first and
   // the rise after it; the first pass that fits better at its end is kept. On a bank whose rise time
@@ -366,6 +463,18 @@ export function calibrateTofBank(input: TofCalibrationInput): TofCalibrationResu
     () => { addBlock("+ α, β₀, β₁", rows(["alpha", "beta-0", "beta-1"])); rest(); },
     () => { addBlock("+ β₀, β₁", rows(["beta-0", "beta-1"])); addBlock("+ α", rows(["alpha"])); rest(); },
   ]);
+  // GSAS-II's route: the peaks' positions with the profile now found, difC, the zero and difA from them and held; the
+  // profile refined again with them held; and the positions once more.
+  if (route === "peaks") {
+    for (const id of [ROW.difC, ROW.Zero, ROW.difA]) if (instrumentRows.includes(id)) instrumentRows.splice(instrumentRows.indexOf(id), 1);
+    for (let pass = 0; pass < 2; pass++) {
+      fitPositions(pass);
+      run("scale + background (the positions' calibration)", pass, []);
+      if (!runHolding("profile (difC, zero, difA held at the positions')", pass)) break;
+    }
+    fitPositions(2);
+    run("scale + background (the positions' calibration)", 2, []);
+  }
   // Then the instrument's terms and U_iso alternate.
   let settled = false;
   for (let cycle = 1; cycle <= MAX_CYCLES && !settled; cycle++) {
@@ -435,7 +544,7 @@ export function calibrateTofBank(input: TofCalibrationInput): TofCalibrationResu
   const terms: Partial<Record<CalibratedTerm, { value: number; esd: number; start: number; refined: boolean }>> = {};
   for (const t of CALIBRATED_TERMS) {
     if (!has(ROW[t])) continue;
-    const refined = instrumentRows.includes(ROW[t]);
+    const refined = instrumentRows.includes(ROW[t]) || fromPositions.has(ROW[t]);
     terms[t] = { value: value(ROW[t]), esd: refined ? esd[ROW[t]] ?? 0 : 0, start: startValue[ROW[t]]!, refined };
   }
   const difC = terms.difC!;
@@ -527,3 +636,24 @@ function countReflections(structure: StructureModel, pattern: PowderPattern, par
   const ds = new Set(generateReflections(applied.model.cell, applied.model.spaceGroup, dMin, dMax).map((r) => r.d.toFixed(5)));
   return ds.size;
 }
+
+/** The inverse of a small symmetric positive matrix (Gauss–Jordan), or null when singular. */
+function invertSymmetric(m: readonly (readonly number[])[]): number[][] | null {
+  const n = m.length;
+  const a = m.map((row, i) => [...row, ...Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))]);
+  for (let c = 0; c < n; c++) {
+    let piv = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(a[r]![c]!) > Math.abs(a[piv]![c]!)) piv = r;
+    if (!(Math.abs(a[piv]![c]!) > 1e-300)) return null;
+    [a[c], a[piv]] = [a[piv]!, a[c]!];
+    const d = a[c]![c]!;
+    for (let k = 0; k < 2 * n; k++) a[c]![k]! /= d;
+    for (let r = 0; r < n; r++) {
+      if (r === c) continue;
+      const f = a[r]![c]!;
+      if (f !== 0) for (let k = 0; k < 2 * n; k++) a[r]![k]! -= f * a[c]![k]!;
+    }
+  }
+  return a.map((row) => row.slice(n));
+}
+
