@@ -73,7 +73,10 @@ positive intensities; its report says so and asks for the file again. New ones c
   The price: a file that lacks one column everywhere, and whose count happens to divide, is cut
   into wrong rows. Such a file is refused where an index comes out that is not a whole number
   (round 3, the owner's decision D-91): four values a row under five tags, F = 10.5, 11.5, …
-  gives (0, 0, 11.5). **Known limit:** where the shift happens to land on whole numbers (F = 10,
+  gives (0, 0, 11.5). Within 0.001 of a whole number counts as whole, as on the page (0.9999 of a
+  rounded cell transformation). A CIF loop of satellites at fractional indices is refused with it,
+  and the message says how they load: as a plain h k l list or a FullProf `.int` (round 4, D-113).
+  **Known limit:** where the shift happens to land on whole numbers (F = 10,
   11, 9, 8, 7 in the same file) wrong reflections still load, since one stream of values cannot
   tell that file from a wrapped one.
 - **A σ of an HKLF 4 file that two decimals make 0.00** stops the file: 10⁹ with σ = 1 is
@@ -81,7 +84,7 @@ positive intensities; its report says so and asks for the file again. New ones c
 
 ## Evidence
 
-`app/negativeF.test.ts`, 32 tests. Each item of the review has one that failed before its fix.
+`app/negativeF.test.ts`, 36 tests. Each item of the review has one that failed before its fix.
 
 - **Known answer.** An invented P−1 crystal (Fe, 2 O, C), 1657 reflections with Gaussian
   noise, written once as F² and once as F with the σ(F) that the rule turns back into the

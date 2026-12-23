@@ -243,13 +243,36 @@ describe("a CIF loop of F is read by its values, wherever its lines end", () => 
     expect(() => parseFcf([tags.join(" "), "1 0 0 10", "2 0 0 -3", "3 0 0 8", ""].join("\n"))).toThrow("12 values in lines of 4 do not fill rows of 5 columns");
   });
 
+  const NOT_WHOLE = "are not whole numbers. Either a column is missing (the loop's tags do not match its values), or these are satellites: load satellites as a plain h k l list or as a FullProf .int file; a CIF loop of satellites is not read.";
+  const everyReader = (file: string): (() => unknown)[] => [() => parseFcf(file), () => load(file, "x.fcf"), () => load(file, "x.hkl"), () => parse_single_crystal_data({ text: file, name: "x.fcf" })];
+  const asF2 = (file: string): string => file.replace("_refln_F_meas", "_refln_F_squared_meas").replace("_refln_F_sigma", "_refln_F_squared_sigma");
+
+  it.each([
+    ["(½, 0, 0)", ["0.5 0 0 20 3", "1.5 0 1 18 3", "0 0.5 0.5 12 2"], "0.5 0 0"],
+    ["(0.3333, 0, 0)", ["1 0 0 20 3", "0.3333 0 0 18 3"], "0.3333 0 0"],
+    ["just past the tolerance of 0.001", ["1.0011 0 0 20 3"], "1.0011 0 0"],
+  ])("satellites at fractional indices, %s: refused, saying how they load, for F and F²; as a plain list they load", (_, rows, index) => {
+    const file = [...tags, ...rows, ""].join("\n");
+    const line = 7 + rows.findIndex((r) => r.startsWith(index));
+    for (const f of [file, asF2(file)]) for (const read of everyReader(f)) expect(read).toThrow(`.fcf: line ${line}: the indices ${index} ${NOT_WHOLE}`);
+    // What the message says to do instead.
+    const list = load(`${rows.join("\n")}\n`, "x.txt").dataset.reflections;
+    expect(list.map((r) => [r.h, r.k, r.l])).toEqual(rows.map((r) => r.split(" ").slice(0, 3).map(Number)));
+  });
+
+  it("indices within 0.001 of whole numbers, from a rounded cell transformation, are read, as on the page", () => {
+    const file = [...tags, "0.9999 0 0 10 1", "2.0001 1 0 8 1", "3.001 0 -0.9995 6 1", ""].join("\n");
+    for (const f of [file, asF2(file)]) {
+      expect(parseFcf(f).reflections.map((r) => [r.h, r.k, r.l])).toEqual([[0.9999, 0, 0], [2.0001, 1, 0], [3.001, 0, -0.9995]]);
+      for (const read of everyReader(f)) expect(read).not.toThrow();
+    }
+  });
+
   it("a column missing in every row, the count dividing all the same: the indices come out as no whole numbers, and every reader refuses it", () => {
     // Four values a row under five tags, five rows: 20 values are four rows of five, the second (0, 0, 11.5).
     const file = [...tags, "1 0 0 10.5", "2 0 0 11.5", "3 1 0 9.5", "4 0 2 8.5", "5 0 0 7.5", ""].join("\n");
-    const said = ".fcf: line 8: the indices 0 0 11.5 are not whole numbers. Most likely a column is missing, or the loop's tags do not match its values; the file is not read.";
-    for (const read of [() => parseFcf(file), () => load(file, "x.fcf"), () => load(file, "x.hkl"), () => parse_single_crystal_data({ text: file, name: "x.fcf" })]) expect(read).toThrow(said);
-    // Of F² too.
-    expect(() => parseFcf(file.replace("_refln_F_meas", "_refln_F_squared_meas").replace("_refln_F_sigma", "_refln_F_squared_sigma"))).toThrow(said);
+    const said = `.fcf: line 8: the indices 0 0 11.5 ${NOT_WHOLE}`;
+    for (const f of [file, asF2(file)]) for (const read of everyReader(f)) expect(read).toThrow(said);
     // The limit: a shift that lands on whole numbers cannot be told from a wrapped loop.
     expect(parseFcf(file.replace(/(\d+)\.5/g, "$1")).reflections).toHaveLength(4);
   });

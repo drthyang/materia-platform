@@ -86,6 +86,9 @@ Both paths then apply parameters with
   tolerance is on the index: an index from a rounded cell transformation that is
   further off (33 × 0.3333 = 10.9989) is read as a satellite, and the count of
   satellites the page gives shows it.
+  **A CIF reflection loop (`.fcf`) with an index further than 0.001 from a whole
+  number is refused**: such an index is also what a missing column gives. Load
+  satellites as a plain h k l list, or as a FullProf `.int` with its k vectors.
 
 ### 2.2 File input and output
 
