@@ -43,7 +43,9 @@ describe("a local model's tools", () => {
     const every = chars(new Set(LIVE_TOOLS.map((t) => t.name)));
     for (const stage of ["range", "check", "base", "positions", "profile", "adp"]) expect(chars(at("powder", stage)) / every, stage).toBeLessThan(0.36);
     expect(chars(at("powder", null)) / every).toBeLessThan(0.45);
-    expect(chars(at("pdf", "base")) / every).toBeLessThan(0.35);
+    // 0.3502 since task 034: the PDF scope is as it was; every tool's text shrank (three single-crystal schemas lost their integer
+    // bounds), so the share rose. The same bound as the powder stages'.
+    expect(chars(at("pdf", "base")) / every).toBeLessThan(0.36);
   });
 
   it("adds what the user asks for and what the model has used, whatever the stage", () => {

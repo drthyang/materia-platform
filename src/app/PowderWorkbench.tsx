@@ -90,6 +90,7 @@ import {
 import { SummaryCards, type SummaryCardData } from "@/app/ui/SummaryCards";
 import { InfoBadge } from "@/app/ui/InfoBadge";
 import { WorkbenchPlot, type FitRangeSelection } from "@/app/ui/WorkbenchPlot";
+import { CanLinesSection, CanLinesToggle, CanScaleRow, useCanLines } from "@/app/ui/CanLines";
 import { observedOnlyCurves, pageReflectionLimit, reflectionLimitSentence } from "@/app/reflectionLimit";
 import { ParameterPanel } from "@/app/ui/ParameterPanel";
 import { fileProfileCardNote, tofNegativeGammaNote, tofWidthCardNote, prmWarningLine } from "@/app/tofWidthNote";
@@ -584,6 +585,21 @@ export function PowderWorkbench({
     }
     return phases;
   }, [reflectionOver, refinedPhases, structure, session.extraPhases, liveMagnetic, patternExtent, pattern.xUnit, effectiveUnit, axisCtx, tickRanges]);
+  // Can lines (neutron data): the V and Al can's ticks beside the phase ticks, the extra peaks that line up
+  // with them, and the Validation view's card. The page is read as the Validation view reads it (QualityPanel).
+  const canJudged = useMemo<JudgedPage>(() => ({
+    structure, extraPhases: session.extraPhases, refinedPhases, pattern, parameters: powderParams, bindings: pBindings, profile: session.powderProfile,
+    magnetic: session.magnetic ?? null, result: powderResult, fitRange: fitRangeActive ? { min: fitRange!.min, max: fitRange!.max } : null,
+    curves, d: curvesD ?? null, axis: axisCtx, observationCount: observationsIn(curves, fitRangeActive ? fitRange : null, session),
+    restraints: restraintReq.restraints ?? NO_RESTRAINTS, zeroAdp,
+    settings: { backgroundTerms: session.backgroundTerms, backgroundType: session.powderProfile.backgroundType ?? "chebyshev" },
+  }), [structure, session, refinedPhases, pattern, powderParams, pBindings, powderResult, fitRangeActive, fitRange, curves, curvesD, axisCtx, restraintReq, zeroAdp]);
+  const can = useCanLines({
+    structure, extraPhases: session.extraPhases, pattern, parameters: powderParams, bindings: pBindings, profile: session.powderProfile,
+    judged: canJudged, rawText: session.rawData?.text, displayUnit: effectiveUnit, axis: axisCtx, wanted: plotMode === "validation",
+    window: fitRangeActive ? fitRange : null, instrumentFile: instrumentLoaded && session.rawInstrument ? instrument : null,
+  });
+  const restoreCanLines = can.restore;
 
   // Manually added residual peaks (clicked on the magnetic page's pattern):
   // stored as d-spacings; height/significance are sampled from the residual at
@@ -602,7 +618,8 @@ export function PowderWorkbench({
     setDisplayUnit(viewRestore.displayUnit);
     setManualPeakD([...viewRestore.manualPeakD]);
     stepView.current = { fitRange: viewRestore.fitRange, displayUnit: viewRestore.displayUnit, manualPeakD: [...viewRestore.manualPeakD] };
-  }, [viewRestore]);
+    restoreCanLines(viewRestore.canLines);
+  }, [viewRestore, restoreCanLines]);
   const addManualPeak = useCallback((d: number): void => {
     if (!Number.isFinite(d) || d <= 0) return;
     setManualPeakD((list) => (list.some((v) => Math.abs(v - d) < 0.005) ? list : [...list, d]));
@@ -1356,7 +1373,7 @@ export function PowderWorkbench({
       csv: exportCsv,
       plotData: exportPlotData,
       forMotif: { write: exportForMotif, choice: motifState },
-      projectWorkspace: () => powderWorkspaceFrom(session, powderResult, instrument, instrumentLoaded, stepView.current),
+      projectWorkspace: () => powderWorkspaceFrom(session, powderResult, instrument, instrumentLoaded, { ...stepView.current, canLines: can.saved }),
       fullprofBundle: () => exportBundle("fullprof"),
       gsas2Bundle: () => exportBundle("gsas2"),
     };
@@ -1837,6 +1854,7 @@ export function PowderWorkbench({
                 {plotMode === "curves" && (
                   <div className="wb-plot-toolbar" style={plotToolbar}>
                     <AxisUnitToggle units={displayUnits} value={effectiveUnit} onChange={setDisplayUnit} />
+                    <CanLinesToggle can={can} />
                     {!tofViewOnly && (
                       <button
                         style={{ ...toolbarBtn, display: "inline-flex", alignItems: "center", gap: 5, ...(fitRangeActive ? {} : { opacity: 0.45, cursor: "default" }) }}
@@ -2002,6 +2020,15 @@ export function PowderWorkbench({
                         return next;
                       })}
                     />
+                    <CanLinesSection
+                      can={can}
+                      phaseTicks={phaseTicks}
+                      onLocateX={(x) => {
+                        can.setOn(true);
+                        setFocusPoint((f) => ({ x: toDisplayX(x), token: (f?.token ?? 0) + 1 }));
+                        setPlotMode("curves");
+                      }}
+                    />
                   </div>
                 ) : plotMode === "posterior" ? (
                   <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
@@ -2027,7 +2054,8 @@ export function PowderWorkbench({
                       viewKey={plotViewKey}
                       ariaLabel="Powder pattern: observed, calculated and difference"
                       fitRange={displayFitRange}
-                      phases={phaseTicks}
+                      phases={can.ticks.length > 0 ? [...phaseTicks, ...can.ticks] : phaseTicks}
+                      {...(can.marks.length > 0 ? { diffMarks: can.marks } : {})}
                       focusFitToken={focusFitToken}
                       focusPeakToken={focusPeakToken}
                       focusPoint={focusPoint}
@@ -2036,6 +2064,7 @@ export function PowderWorkbench({
                       {...(agentPeakMarks.length > 0 ? { foundPeaks: agentPeakMarks, foundStyle: { label: agentPeakMarks.some((p) => !p.near) ? "unexplained" : "residual peak", color: theme.flag, guides: true } } : {})}
                       {...(tofViewOnly ? {} : { onFitRangeChange: setFitRangeFromDisplay })}
                     />
+                    {can.on && <div style={{ marginTop: 6 }}><CanScaleRow can={can} /></div>}
                     {agentPeakMarks.length > 0 && (
                       <div style={{ display: "flex", alignItems: "center", gap: 6, rowGap: 4, marginTop: 6, fontSize: 12, color: theme.secondary, flexWrap: "wrap" }}>
                         <span style={{ color: theme.flag, fontWeight: 600 }} title="Residual peaks the Agent found (find_unexplained_peaks). Filled ▽: between every phase's reflections — intensity no phase explains. Hollow ▽: on a known reflection — a misfit of that reflection. Cleared at the next refinement.">
