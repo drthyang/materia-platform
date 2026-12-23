@@ -8,10 +8,17 @@ import type { AtomSite, StructureModel, UnitCell } from "@/core/crystal/types";
 import type { ParameterBinding } from "@/core/refinement/types";
 import type { UAniso } from "@/core/crystal/adpConstraints";
 import { isCorrectionKind, type CorrectionValues } from "@/core/diffraction/corrections";
-import { applyRiding, withTorsions } from "@/core/crystal/riding";
+import { applyRiding, uRiders, withTorsions } from "@/core/crystal/riding";
 
 export interface AppliedModel {
   readonly model: StructureModel;
+  /**
+   * The riding hydrogens whose U_iso follows their parent's, by parent label,
+   * decided from the sites before riding (applyRiding makes every hydrogen
+   * isotropic, so the applied model can no longer tell an anisotropic
+   * hydrogen that rides from one whose shared U refines). Absent without riding.
+   */
+  readonly ridingU?: ReadonlyMap<string, readonly { readonly site: string; readonly uFactor: number }[]>;
   readonly scale: number;
   readonly magneticScale: number;
   /** Background polynomial coefficients by ascending power. */
@@ -404,6 +411,7 @@ export function applyParameters(
   }
   // Riding hydrogens follow their parents' positions and ADPs as now refined, and the rotating groups their torsions.
   const riding = model.riding && torsions.size > 0 ? withTorsions(model.riding, torsions) : model.riding;
+  const ridingU = riding?.length ? uRiders({ ...model, cell, sites: sites.map((s) => ({ ...s })), riding }) : undefined;
   applyRiding({ ...model, cell, ...(riding ? { riding } : {}) }, sites);
 
   const appliedModel: StructureModel = { ...model, cell, sites, ...(riding ? { riding } : {}) };
@@ -463,6 +471,7 @@ export function applyParameters(
 
   return {
     model: appliedModel,
+    ...(ridingU ? { ridingU } : {}),
     scale,
     magneticScale,
     momentScale,

@@ -22,6 +22,7 @@ import { independentCellParameters } from "@/core/crystal/cellConstraints";
 import { allowedPositionShifts } from "@/core/crystal/siteConstraints";
 import { allowedAnisotropicAdpModes } from "@/core/crystal/adpConstraints";
 import { siteMultiplicity } from "@/core/crystal/symmetry";
+import { sharedUGroups } from "@/core/crystal/riding";
 import { quarticStrainInvariants } from "@/core/diffraction/anisoStrain";
 import { correctionById, CORRECTION_KINDS, type CorrectionRequest } from "@/core/diffraction/corrections";
 import { parseTie, remainderOf } from "@/core/refinement/constraints";
@@ -494,10 +495,19 @@ export function buildStructureRefinement(
   // gate, so this stays one loop no matter how many corrections exist.
   emitCorrections(pattern, corrections, params, bindings);
 
+  // Riding hydrogens (crystal/riding.ts) follow their parents and carry no B, U
+  // or position row of their own, as on the single-crystal page (the owner's
+  // decision, 2026-12-22): a hydrogen whose position refines ("free") keeps its
+  // position rows; hydrogens that share one refined U_iso have one B row.
+  const riding = new Set(structure.riding?.map((r) => r.site) ?? []);
+  const placed = new Set(structure.riding?.filter((r) => r.geometry !== "free").map((r) => r.site) ?? []);
+  const adpSites = structure.sites.filter((s) => !riding.has(s.label));
+  const positionSites = structure.sites.filter((s) => !placed.has(s.label));
+
   // Per-site ADP. Isotropic sites refine B_iso; anisotropic sites refine the
   // symmetry-adapted U tensor modes allowed by site symmetry.
   if (refineAdp) {
-    for (const g of siteGroups(structure.sites, tieSharedAdp)) {
+    for (const g of siteGroups(adpSites, tieSharedAdp)) {
       if (g.rep.adp.kind !== "isotropic") continue;
       const id = `B_${g.key}`;
       const b0 = startB ?? g.rep.adp.bIso;
@@ -507,8 +517,18 @@ export function buildStructureRefinement(
       }
     }
   }
+  // Hydrogens whose U_iso refines in common (SHELXL's free variable on the U
+  // column): one B for each group, over its isotropic members (an anisotropic
+  // one rides on its parent: applyRiding), starting at their mean.
+  if (refineAdp) {
+    for (const group of sharedBGroups(structure)) {
+      const b0 = startB ?? group.iso.reduce((t, x) => t + x.b, 0) / group.iso.length;
+      params.push({ id: group.id, label: group.label, kind: "bIso", value: b0, initialValue: b0, min: 0, max: 20, fixed: false });
+      for (const { label } of group.iso) bindings.push({ parameterId: group.id, kind: "bIso", targetId: structure.id, targetKey: label });
+    }
+  }
   if (refineAnisotropicAdp) {
-    for (const g of siteGroups(structure.sites, tieSharedAdp)) {
+    for (const g of siteGroups(adpSites, tieSharedAdp)) {
       if (g.rep.adp.kind !== "anisotropic") continue;
       const allowed = allowedAnisotropicAdpModes(structure.spaceGroup.operations, g.rep.position, g.rep.adp.uAniso, structure.cell);
       allowed.modes.forEach((mode, i) => {
@@ -536,7 +556,7 @@ export function buildStructureRefinement(
   // starting at 0 (no shift from the model position). Fully fixed sites (e.g.
   // the origin) emit nothing.
   if (refinePositions) {
-    for (const g of siteGroups(structure.sites, tieSharedPositions)) {
+    for (const g of siteGroups(positionSites, tieSharedPositions)) {
       const { basis } = allowedPositionShifts(structure.spaceGroup.operations, g.rep.position);
       basis.forEach((axis, i) => {
         const id = `pos_${g.key}_${i}`;
@@ -904,3 +924,27 @@ export function stagesFromKindGroups(groups: readonly StageKinds[]): RefinementS
 function defaultStages(): RefinementStage[] {
   return stagesFromKindGroups(DEFAULT_STAGE_KINDS);
 }
+
+/**
+ * The groups of riding hydrogens that share one refined U_iso (SHELXL's free
+ * variable on the U column), each with its row's id and label: its isotropic
+ * members (with their B), the row bound to them; an anisotropic member rides on
+ * its parent (applyRiding) and the label says so ("H1B…H1C shared B (2 H; H1A,
+ * anisotropic, rides on C1)"). A group with no isotropic member has no row.
+ */
+export function sharedBGroups(structure: StructureModel): { readonly key: string; readonly id: string; readonly label: string; readonly iso: readonly { readonly label: string; readonly b: number }[] }[] {
+  const rules = structure.riding ?? [];
+  return [...sharedUGroups(rules)].flatMap(([key, labels]) => {
+    const iso: { label: string; b: number }[] = [];
+    const aniso: string[] = [];
+    for (const label of labels) {
+      const adp = structure.sites.find((site) => site.label === label)?.adp;
+      if (adp?.kind === "isotropic") iso.push({ label, b: adp.bIso });
+      else if (adp) aniso.push(`${label}, anisotropic, rides on ${rules.find((r) => r.site === label)?.parent ?? "its parent"}`);
+    }
+    if (iso.length === 0) return [];
+    const names = `${iso[0]!.label}${iso.length > 1 ? `…${iso[iso.length - 1]!.label}` : ""}`;
+    return [{ key, id: `B_shared_${key}`, label: `${names} shared B (${iso.length} H${aniso.length ? `; ${aniso.join("; ")}` : ""})`, iso }];
+  });
+}
+
