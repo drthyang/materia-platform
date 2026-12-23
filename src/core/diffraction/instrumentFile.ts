@@ -29,6 +29,14 @@ export interface InstrumentFileExtras {
   readonly lorentzX?: number;
   readonly lorentzY?: number;
   readonly lorentzZ?: number;
+  /**
+   * A FullProf `.irf`'s Lorentzian value outside the page's range
+   * (LORENTZIAN_X_RANGE, LORENTZIAN_Y_RANGE): its letter and value (degrees),
+   * and the page's term that starts at the nearest bound instead (centidegrees).
+   */
+  readonly lorentzStart?: readonly { readonly fullprof: "X" | "Y"; readonly value: number; readonly page: "X" | "Y"; readonly start: number }[];
+  /** A FullProf `.irf` with two wavelengths whose second profile row (the λ₂ row, below the first) is not used. */
+  readonly secondWavelengthRow?: true;
   /** The file carries a tabulated TOF profile (GSAS-II `pdabc`), which is not read. */
   readonly pdabc?: true;
   /** A FullProf `.irf`: its TOFRG line (TOF min, step, max, µs). */
