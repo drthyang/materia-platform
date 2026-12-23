@@ -135,10 +135,20 @@ describe("the magnetic step on the Agent's page, as on the app's", () => {
     expect(port.magnetic!()!.state().baselineAgreement).toBeCloseTo(weightedR(session(), powderPageCurves(session()).nuclear, window), 9);
   }, 30000);
 
-  it("hands Continue's rows over with k free and the phase gauge held", () => {
+  it("a commensurate k is held, never refined: Continue with k is refused with the reason, and goes on with k held (task 041)", () => {
     const { port, session } = sessionPort(mn3gaMagneticSession());
     const h = (): NonNullable<ReturnType<NonNullable<typeof port.magnetic>>> => port.magnetic!()!;
     h().setK(TWO_ARM);
+    h().choose(h().state().candidates.find((c) => c.momentParameters > 0)!.id);
+    expect(() => h().continueToRefinement(true)).toThrow("k = (0, 0, 1/4) is commensurate (each component a fraction with denominator ≤ 12): it is held, never refined; k is refined only for an incommensurate k");
+    h().continueToRefinement(false);
+    expect(session().powderParams.some((p) => p.kind === "propagationK")).toBe(false);
+  }, 30000);
+
+  it("hands Continue's rows over with an incommensurate k free and the phase gauge held", () => {
+    const { port, session } = sessionPort(mn3gaMagneticSession());
+    const h = (): NonNullable<ReturnType<NonNullable<typeof port.magnetic>>> => port.magnetic!()!;
+    h().setK([0, 0, 0.2317]);
     h().choose(h().state().candidates.find((c) => c.momentParameters > 0)!.id);
     h().continueToRefinement(true);
     const rows = session().powderParams.filter((p) => p.kind === "momentMode" || p.kind === "propagationK");
