@@ -16,7 +16,8 @@ import { NEW_MODULATED, projectFileFor } from "@/app/projectIo";
 import { reportInputOf, singleCrystalPage, workspaceOf } from "@/app/singleCrystalPage";
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
 import type { StructureModel } from "@/core/crystal/types";
-import { squaredFromText } from "@/core/diffraction/squaredF";
+import { squaredF, squaredFromText } from "@/core/diffraction/squaredF";
+import { hklf4ScaleFactor, singleCrystalHkl } from "@/core/export/data";
 import { nuclearStructureFactorSquared } from "@/core/diffraction/structureFactor";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import { mulberry32 } from "@/core/refinement/multiStart";
@@ -26,7 +27,7 @@ import type { ParameterBinding, RefinementParameter } from "@/core/refinement/ty
 import { buildSingleCrystalRefinementProblem } from "@/core/workflow/singleCrystalRefinement";
 import { parse_single_crystal_data } from "@/mcp/tools";
 import { parseFullProfInt } from "@/parsers/fullprofInt";
-import { parseFcf } from "@/parsers/shelxHkl";
+import { parseFcf, parseShelxHkl } from "@/parsers/shelxHkl";
 
 const B = 0.8;
 const crystal: StructureModel = {
@@ -39,6 +40,8 @@ const NEUTRON = { kind: "neutron", wavelength: 1.5 } as const;
 type Row = readonly [h: number, k: number, l: number, g: number, s: number];
 const text = (itypdata: 0 | 1, rows: readonly Row[]): string => ["Invented", "(3i4,2f16.8,i4)", `1.5000 ${itypdata} 0`, ...rows.map(([h, k, l, g, s]) => [h, k, l].map((x) => String(x).padStart(4)).join("") + g.toFixed(8).padStart(16) + s.toFixed(8).padStart(16) + "   1"), ""].join("\n");
 const fcf = (rows: readonly Row[]): string => ["loop_", "_refln_index_h", "_refln_index_k", "_refln_index_l", "_refln_F_meas", "_refln_F_sigma", ...rows.map((r) => r.join(" ")), ""].join("\n");
+/** Two more reflections, so that one negative F is a third of the list. */
+const POSITIVE: Row[] = [[1, 0, 0, 10, 0.5], [1, 1, 0, 8, 0.5]];
 const load = (t: string, name = "x.int") => loadReflectionDataset(t, crystal, "d", name);
 
 /** F with its sign, and the σ(F) from which 2·max(|F|, σ)·σ is σ(F²). */
@@ -73,9 +76,9 @@ describe("a list of F with negative F", () => {
   const negative = rows.filter((r) => r[3] < 0).length;
 
   it("is read as the intensities it stands for: F² = −F², σ(F²) as before", () => {
-    const r = load(text(1, [[1, 0, 0, 10, 0.5], [0, 0, 1, -3, 1], [0, 1, 0, -0.2, 0.5], [1, 1, 0, 0, 0.5]])).dataset.reflections;
-    expect(r.map((x) => [x.iObs, x.sigma])).toEqual([[100, 10], [-9, 6], [-(0.2 ** 2), 0.5], [0, 0.5]]);
-    expect(parseFcf(fcf([[0, 0, 1, -3, 1]])).reflections[0]).toMatchObject({ intensity: -9, sigma: 6 });
+    const r = load(text(1, [[1, 0, 0, 10, 0.5], [0, 0, 1, -3, 1], [0, 1, 0, -0.2, 0.5], [1, 1, 0, 0, 0.5], [1, 1, 1, 2, 0.5]])).dataset.reflections;
+    expect(r.map((x) => [x.iObs, x.sigma])).toEqual([[100, 10], [-9, 6], [-(0.2 ** 2), 0.5], [0, 0.5], [4, 2]]);
+    expect(parseFcf(fcf([[0, 0, 1, -3, 1], ...POSITIVE])).reflections[0]).toMatchObject({ intensity: -9, sigma: 6 });
   });
 
   it("is the same data as its F² file, in every reader, and the same fit", () => {
@@ -83,7 +86,7 @@ describe("a list of F with negative F", () => {
     const f2 = load(text(0, rows)).dataset;
     const files = [load(text(1, listOfF(rows))).dataset, parse_single_crystal_data({ text: text(1, listOfF(rows)) }).dataset, load(fcf(listOfF(rows)), "x.fcf").dataset, parse_single_crystal_data({ text: fcf(listOfF(rows)), name: "x.fcf" }).dataset];
     for (const d of files) {
-      expect(d.squaredFrom).toEqual({ negative, signed: true });
+      expect(d.squaredFrom).toEqual({ negative, of: rows.length, signed: true });
       d.reflections.forEach((r, i) => {
         expect(r.iObs).toBeCloseTo(f2.reflections[i]!.iObs, 4);
         expect(r.sigma!).toBeCloseTo(f2.reflections[i]!.sigma!, 4);
@@ -100,7 +103,7 @@ describe("a list of F with negative F", () => {
   it("a list without a negative F is read to the last bit as before, with nothing about signs", () => {
     const list = listOfF(rows).map(([h, k, l, f, s]): Row => [h, k, l, Math.abs(f), s]);
     for (const d of [load(text(1, [...list, [9, 0, 0, -0, 0.5]])).dataset, load(fcf([...list, [9, 0, 0, -0, 0.5]]), "x.fcf").dataset]) {
-      expect(d.squaredFrom).toEqual({ negative: 0 });
+      expect(d.squaredFrom).toEqual({ negative: 0, of: list.length + 1 });
       expect(Object.is(d.reflections.at(-1)!.iObs, 0)).toBe(true);
     }
     // The reader's rule before this change, on the numbers as the file prints them.
@@ -137,9 +140,12 @@ describe("a list of F with phase signs", () => {
   });
 
   it("the limit is −5σ(F²), which is F = −10σ(F); one reflection below it is enough", () => {
-    const one = (f: number, s: number) => () => load(text(1, [[1, 0, 0, 40, 0.5], [0, 1, 0, f, s]]));
+    const one = (f: number, s: number) => () => load(text(1, [[1, 0, 0, 40, 0.5], [0, 1, 0, f, s], [1, 1, 0, 8, 0.5]]));
     for (const s of [0.1, 0.3, 0.31, 0.7]) expect(one(-10 * s, s)).not.toThrow();
     expect(one(-5.01, 0.5)).toThrow("FullProf .int: line 5: 0 1 0 has F = -5.01 with σ(F) = 0.5, which as an intensity, −F², is 5.01σ(F²) below zero. A measured intensity is not below −5σ, so the minus signs of this file are phase signs, not weak intensities. Load the F² of your data reduction, or this list with every F positive.");
+    // A shade over the limit is not said to be on it.
+    expect(one(-10.000001, 1)).toThrow("has F = -10.000001 with σ(F) = 1, which as an intensity, −F², is more than 5σ(F²) below zero. A measured");
+    expect(one(-10.02, 1)).toThrow("is 5.01σ(F²) below zero");
     // Refused only among F: an F² of −25.1 is what it says.
     expect(() => load(text(0, [[0, 1, 0, -25.1, 5]]))).not.toThrow();
   });
@@ -150,10 +156,112 @@ describe("a list of F with phase signs", () => {
   });
 });
 
+describe("the share of negative F (the owner's decision D-37: refused above 40 %, warned of above 30 %)", () => {
+  /** `negative` of 100 F, each within its −5σ(F²): σ(F) is a quarter of |F|, so one reflection says nothing. */
+  const list = (negative: number, of = 100): Row[] => Array.from({ length: of }, (_, i): Row => [1 + Math.floor(i / 20), i % 20, 1, (i < negative ? -1 : 1) * (4 + (i % 7)), (4 + (i % 7)) / 4]);
+  const warning = "are negative: more than weak intensities usually are, and phase signs are about half. Check that the list holds measured F";
+  const readers: [string, (rows: readonly Row[]) => { negative: number; said: string }][] = [
+    [".int on the page", (r) => { const d = load(text(1, r)); return { negative: d.dataset.reflections.filter((x) => x.iObs < 0).length, said: d.remarks!.join() }; }],
+    [".int over MCP", (r) => { const d = parse_single_crystal_data({ text: text(1, r) }); return { negative: d.dataset.reflections.filter((x) => x.iObs < 0).length, said: d.note! }; }],
+    [".fcf on the page", (r) => { const d = load(fcf(r), "x.fcf"); return { negative: d.dataset.reflections.filter((x) => x.iObs < 0).length, said: d.remarks!.join() }; }],
+    [".fcf over MCP", (r) => { const d = parse_single_crystal_data({ text: fcf(r), name: "x.fcf" }); return { negative: d.dataset.reflections.filter((x) => x.iObs < 0).length, said: d.note! }; }],
+  ];
+
+  it.each(readers)("%s: 29 and 30 % read, 31, 39 and 40 % read with a warning, 41 % and a phase list of 155 in 300 refused", (_, read) => {
+    for (const n of [29, 30]) {
+      expect(read(list(n)).negative).toBe(n);
+      expect(read(list(n)).said).not.toContain("Check that");
+    }
+    for (const n of [31, 39, 40]) {
+      expect(read(list(n)).negative).toBe(n);
+      expect(read(list(n)).said).toContain(`${n} of 100 F (${n} %) ${warning}`);
+    }
+    expect(() => read(list(41))).toThrow(/^(FullProf \.int|\.fcf): 41 of 100 F \(41 %\) are negative\. Of measured F few are, the weak ones below background; phase signs are about half\. Above 40 % the minus signs are taken for phase signs, and the file is not read\. Load the F² of your data reduction, or this list with every F positive\.$/);
+    expect(() => read(list(155, 300))).toThrow("155 of 300 F (51.7 %) are negative");
+  });
+
+  it("the warning stays with a project, and is in the report", () => {
+    const d = load(text(1, list(31))).dataset;
+    const page = singleCrystalPage(crystal, d);
+    expect(JSON.stringify(reportInputOf(page))).toContain(`31 of 100 F (31 %) ${warning}`);
+    const back = parseProject(serializeProject(projectFileFor({ structures: [crystal], title: "p", workspace: workspaceOf(page, { modulated: NEW_MODULATED }) }))) as { workspace: { dataset: SingleCrystalDataset } };
+    expect(squaredFromText(back.workspace.dataset.squaredFrom!)).toContain(`31 of 100 F (31 %) ${warning}`);
+  });
+});
+
+describe("a CIF loop of F is read by its values, wherever its lines end", () => {
+  const tags = ["loop_", "_refln_index_h", "_refln_index_k", "_refln_index_l", "_refln_F_meas", "_refln_F_sigma"];
+  const read = (...rows: string[]) => parseFcf([...tags, ...rows, ""].join("\n"));
+  const GOOD = [[1, 0, 0, 100, 20], [2, 0, 0, -9, 6], [3, 0, 0, 64, 16]];
+  const got = (p: ReturnType<typeof parseFcf>) => p.reflections.map((r) => [r.h, r.k, r.l, r.intensity, r.sigma]);
+
+  it.each([
+    ["one row a line", ["1 0 0 10 1", "2 0 0 -3 1", "3 0 0 8 1"]],
+    ["a comment between", ["1 0 0 10 1", "# comment", "2 0 0 -3 1", "3 0 0 8 1 # the last"]],
+    ["an empty line between", ["1 0 0 10 1", "", "2 0 0 -3 1", "3 0 0 8 1"]],
+    ["two rows on a line", ["1 0 0 10 1 2 0 0 -3 1", "3 0 0 8 1"]],
+    ["a row over two lines", ["1 0 0", "10 1 2 0 0 -3 1", "3 0 0 8 1"]],
+  ])("%s", (_, rows) => {
+    expect(got(read(...rows))).toEqual(GOOD);
+    expect(read(...rows).skipped).toBe(0);
+  });
+
+  it("so a phase sign after a comment, or second on a line, is not missed", () => {
+    expect(() => read("1 0 0 10 1", "# comment", "2 0 0 -30 1")).toThrow(".fcf: line 9: 2 0 0 has F = -30 with σ(F) = 1");
+    expect(() => read("1 0 0 10 1 2 0 0 -30 1")).toThrow(".fcf: line 7: 2 0 0 has F = -30");
+  });
+
+  it("the tags on the loop_ line, and the dictionary's newer spelling with a full stop", () => {
+    const one = "loop_ _refln.index_h _refln.index_k _refln.index_l _refln.F_meas _refln.F_meas_su 1 0 0 10 1 2 0 0 -3 1 3 0 0 8 1\n";
+    expect(got(parseFcf(one))).toEqual(GOOD);
+    expect(load(one, "x.fcf").dataset.reflections).toHaveLength(3);
+  });
+
+  it("values that fill no whole rows stop it, naming the loop: cut into rows they would shift every later one", () => {
+    expect(() => read("1 0 0 10 1", "2 0 0 -3", "3 0 0 8 1")).toThrow(/_refln_index_h \(line 7\): 14 values in lines of 5\/4 do not fill rows of 5 columns/);
+  });
+
+  it("σ named _refln_F_meas_su, or _refln_F_squared_meas_su, is read", () => {
+    const su = [...tags.slice(0, 5), "_refln_F_meas_su", "1 0 0 10 1", "2 0 0 -3 1", "3 0 0 8 1", ""].join("\n");
+    expect(got(parseFcf(su))).toEqual(GOOD);
+    const squared = [...tags.slice(0, 4), "_refln_F_squared_meas", "_refln_F_squared_meas_su", "1 0 0 100 20", ""].join("\n");
+    expect(got(parseFcf(squared))).toEqual([GOOD[0]]);
+  });
+});
+
+describe("a large negative intensity in an HKLF 4 file (GSAS-II bundle)", () => {
+  const data = (rows: readonly (readonly [number, number])[], h = 1): SingleCrystalDataset => ({ id: "d", name: "d", radiation: NEUTRON, reflections: rows.map(([iObs, sigma], i) => ({ h, k: 0, l: i + 1, iObs, sigma })) });
+
+  it("F = −150.0001, σ(F) = 15.001: −22500.03 and 4500.30 fit their eight characters after a factor, and read back", () => {
+    const { fSq, sigma } = squaredF(-150.0001, 15.001);
+    const d = data([[fSq, sigma], [80000, 90], [-9999.99, 1]]);
+    const f = hklf4ScaleFactor(d);
+    expect(f).toBe(0.1);
+    const file = singleCrystalHkl(d);
+    for (const line of file.trimEnd().split("\n")) expect(line).toHaveLength(28);
+    const back = parseShelxHkl(file).reflections;
+    d.reflections.forEach((r, i) => {
+      expect(Math.abs(back[i]!.intensity / f - r.iObs)).toBeLessThan(0.05 + 1e-6);
+      expect(Math.abs(back[i]!.sigma / f - r.sigma!)).toBeLessThan(0.05 + 1e-6);
+    });
+  });
+
+  it("each value alone: what fits is not scaled, what does not is", () => {
+    for (const [i, s, f] of [[-9999.99, 1, 1], [-9999.996, 1, 0.1], [99999.99, 1, 1], [99999.996, 1, 0.1], [-99999.9, 1, 0.1], [-99999.99, 1, 0.01], [-123456, 1, 0.01], [-0.18, 0.02, 1e4], [0.18, 0.02, 1e5]] as const) {
+      expect(hklf4ScaleFactor(data([[i, s]])), String(i)).toBe(f);
+      expect(singleCrystalHkl(data([[i, s]])).split("\n")[0]).toHaveLength(28);
+    }
+  });
+
+  it("an index of more than four characters stops it, with the reflection", () => {
+    expect(() => singleCrystalHkl(data([[10, 1]], -1000))).toThrow("SHELX .hkl: the index -1000 of -1000 0 1 does not fit the format's four characters; the file is not written.");
+  });
+});
+
 describe("what is said", () => {
   const rule = "the file lists F, not F²: read as F² with σ(F²) = 2|F|σ(F), but at least 2σ(F)², MATERIA's own rule for a weak F: its σ(F²) is rebuilt from σ(F) and may be off";
   it("on the page, over MCP and in the report", () => {
-    const t = text(1, [[1, 0, 0, 10, 0.5], [0, 0, 1, -3, 1]]);
+    const t = text(1, [[0, 0, 1, -3, 1], ...POSITIVE, [2, 0, 0, 5, 0.5]]);
     const said = `${rule}; 1 negative F read as a negative intensity, −F²`;
     expect(load(t).remarks).toEqual([said]);
     expect(parse_single_crystal_data({ text: t }).note).toBe(`FullProf .int: ${said}.`);
@@ -165,6 +273,6 @@ describe("what is said", () => {
     const old: SingleCrystalDataset = { ...load(text(1, [[1, 0, 0, 10, 0.5]])).dataset, squaredFrom: { negative: 2 } };
     const reopen = (dataset: SingleCrystalDataset) => (parseProject(serializeProject(projectFileFor({ structures: [crystal], title: "p", workspace: workspaceOf(singleCrystalPage(crystal, dataset), { modulated: NEW_MODULATED }) }))) as { workspace: { dataset: SingleCrystalDataset } }).workspace.dataset;
     expect(squaredFromText(reopen(old).squaredFrom!)).toBe(`${rule}; 2 negative F squared like the others, as MATERIA read them before: load the file again to have them as negative intensities, −F²`);
-    expect(reopen({ ...old, squaredFrom: { negative: 2, signed: true } }).squaredFrom).toEqual({ negative: 2, signed: true });
+    expect(reopen({ ...old, squaredFrom: { negative: 2, of: 9, signed: true } }).squaredFrom).toEqual({ negative: 2, of: 9, signed: true });
   });
 });

@@ -29,6 +29,13 @@ are negative then, the strong ones among them. A measured intensity is not below
 F below that (F < −10σ(F)) shows what the signs are. The message names the reflection and
 says what to load.
 
+**The share of negative F** (the owner's decision D-37). Where every σ(F) is 10 % of |F| or
+more, no F is below −5σ(F²), and 155 phase signs in 300 F were read as −F². So a list with more
+than 40 % of its F negative is refused, with the share and the reason; above 30 % it is read, and
+the page, the report, the Agent and MCP say to check it. A list of only a few F meets the limit
+easily, one negative in two is 50 %, and so does a list of reflections that are all absent, where
+noise alone makes half negative: load the F² there.
+
 **A negative F without a σ** is refused too: nothing shows whether it is weak. This goes a
 step beyond the decision, which speaks of σ(F²) alone; a list of calculated F has no σ.
 
@@ -40,9 +47,25 @@ say that it "is rebuilt from σ(F) and may be off".
 positive intensities; its report says so and asks for the file again. New ones carry a mark
 (`squaredFrom.signed`).
 
+## Found in review (round 1)
+
+- **A CIF loop was read by lines.** `parseFcf` stopped at a comment or an empty line and took one
+  row from a line, for F and F² alike, and said nothing. Of `1 0 0 10 1`, `# comment`,
+  `2 0 0 -30 1` it loaded the first reflection, and the second's phase sign was never seen. It
+  reads the values now, as CIF has them. A loop whose values fill no whole rows is refused: cut
+  into rows they would shift.
+- **`_refln_F_meas_su`**, the dictionary's newer name of σ(F), was read as no σ. It and
+  `_refln_F_squared_meas_su` are read, and the spelling with a full stop (`_refln.F_meas`).
+- **The SHELX `.hkl` of a GSAS-II bundle.** The format gives an intensity eight characters.
+  −22500.03 has nine, so "-22500.03 4500.30" was read back as −22500 and 34500.3. The power of ten
+  that fits large data to the format counts the minus sign now: −9999.99 is the lowest value
+  written, 99999.99 the highest. An index of more than four characters stops the file.
+- **F = −10.000001σ(F)** was refused as "5σ(F²) below zero", which is the limit itself. It says
+  "more than 5σ(F²)".
+
 ## Evidence
 
-`app/negativeF.test.ts`, 9 tests; 7 fail on the code before.
+`app/negativeF.test.ts`, 26 tests. Each item of the review has one that failed before its fix.
 
 - **Known answer.** An invented P−1 crystal (Fe, 2 O, C), 1657 reflections with Gaussian
   noise, written once as F² and once as F with the σ(F) that the rule turns back into the

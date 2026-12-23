@@ -392,7 +392,7 @@ export function parseFullProfInt(text: string, opts: FullProfIntParseOptions = {
     ...(wavelength !== undefined ? { wavelength } : {}),
     ...(itypdata !== undefined ? { itypdata } : {}),
     ...(ipow !== undefined ? { ipow } : {}),
-    ...(itypdata === 1 ? { fromF: squaredFromOf(negative) } : {}),
+    ...(itypdata === 1 ? { fromF: squaredFromOf("FullProf .int", negative, reflections.length) } : {}),
     format,
     title,
     skipped,

@@ -141,9 +141,9 @@ describe("a .int file that lists F", () => {
   it("an .fcf loop of F has the same rule for a weak F", () => {
     const r = parseFcf(["loop_", "_refln_index_h", "_refln_index_k", "_refln_index_l", "_refln_F_meas", "_refln_F_sigma", "1 0 0 10 0.5", "0 1 0 0 0.5", ""].join("\n")).reflections;
     expect(r.map((x) => [x.intensity, x.sigma])).toEqual([[100, 10], [0, 0.5]]);
-    const text = ["loop_", "_refln_index_h", "_refln_index_k", "_refln_index_l", "_refln_F_meas", "_refln_F_sigma", "1 0 0 -4 0.5", ""].join("\n");
+    const text = ["loop_", "_refln_index_h", "_refln_index_k", "_refln_index_l", "_refln_F_meas", "_refln_F_sigma", "1 0 0 -4 0.5", "0 1 0 4 0.5", "0 0 1 4 0.5", ""].join("\n");
     const loaded = loadReflectionDataset(text, structure, "d", "a.fcf");
-    expect([loaded.dataset.squaredFrom, loaded.remarks![0]]).toEqual([{ negative: 1, signed: true }, expect.stringContaining("the file lists F, not F²")]);
+    expect([loaded.dataset.squaredFrom, loaded.remarks![0]]).toEqual([{ negative: 1, of: 3, signed: true }, expect.stringContaining("the file lists F, not F²")]);
     expect(parse_single_crystal_data({ text }).note).toMatch(/^The \.fcf file: the file lists F/);
   });
 });
@@ -218,9 +218,9 @@ describe("satellites in an exported .int", () => {
     }
     // Neither the file nor the panel has one.
     expect(() => out(data([{ h: 1, k: 0, l: 0, iObs: 1, sigma: 1 }]), NEW_MODULATED.kText)).toThrow(/did not give one, and k is not typed/);
-    const file = projectFileFor({ structures: [structure], title: "p", workspace: workspaceOf(singleCrystalPage(structure, load(int("1.5000 1 0", [row(1, 0, 0, -4, 0.5)])).dataset), { magneticDataset: dataset, modulated: NEW_MODULATED }) });
+    const file = projectFileFor({ structures: [structure], title: "p", workspace: workspaceOf(singleCrystalPage(structure, load(int("1.5000 1 0", [row(1, 0, 0, -4, 0.5), row(0, 1, 0, 4, 0.5), row(0, 0, 1, 4, 0.5)])).dataset), { magneticDataset: dataset, modulated: NEW_MODULATED }) });
     const { workspace } = parseProject(serializeProject(file)) as { workspace: { dataset: SingleCrystalDataset; magneticDataset: SingleCrystalDataset } };
-    expect([workspace.magneticDataset.propagation, workspace.dataset.squaredFrom]).toEqual([[0, 0, 0.5], { negative: 1, signed: true }]);
+    expect([workspace.magneticDataset.propagation, workspace.dataset.squaredFrom]).toEqual([[0, 0, 0.5], { negative: 1, of: 3, signed: true }]);
   });
 
   it("σ and intensity are never written away: the format has the decimals they need, or the file is refused", () => {

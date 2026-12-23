@@ -244,6 +244,32 @@ function phaseName(items: ReadonlyMap<string, string>): string {
   return value("_pd_phase_name") ?? value("_chemical_name_common") ?? value("_chemical_name_mineral") ?? formula ?? usableBlock ?? "structure";
 }
 
+/** One loop as its values stand: tags in lower case, rows, and the line each starts on. */
+export interface CifLoop {
+  readonly headers: readonly string[];
+  readonly rows: readonly (readonly string[])[];
+  readonly lines: readonly number[];
+  /** Set when the values do not fill whole rows (`rows` is then empty). */
+  readonly malformed?: string;
+}
+
+/** Every loop of a CIF, in every data block, read by its values wherever its lines end: for a reflection loop (parsers/shelxHkl.ts). */
+export function cifLoops(text: string): CifLoop[] {
+  const tokens = tokenizeCif(text);
+  const out: CifLoop[] = [];
+  for (let i = 0; i < tokens.length;) {
+    if (reservedWord(tokens[i++]!) !== "loop_") continue;
+    const headers: string[] = [];
+    while (i < tokens.length && isTag(tokens[i]!)) headers.push(tokens[i++]!.text.toLowerCase());
+    const values: CifToken[] = [];
+    while (i < tokens.length && !isTag(tokens[i]!) && reservedWord(tokens[i]!) === undefined) values.push(tokens[i++]!);
+    const cut = loopRows(headers, values);
+    const lines = cut.rows.length * headers.length === values.length ? cut.rows.map((_, r) => values[r * headers.length]!.line) : [...new Set(values.map((v) => v.line))];
+    out.push({ headers, lines, ...cut });
+  }
+  return out;
+}
+
 function parseCifBlocks(text: string): ParsedCif {
   const blocks: ParsedCif[] = [];
   let items = new Map<string, string>();
