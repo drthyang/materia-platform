@@ -12,7 +12,7 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { PowderPattern } from "@/core/diffraction/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { resolveTies } from "@/core/refinement/constraints";
-import { excludedPointMask } from "@/core/refinement/pointSelection";
+import { excludedPointMask, leftOutNote, selectPoints } from "@/core/refinement/pointSelection";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { phaseBindingsFor } from "@/core/workflow/multiPhase";
 import { magneticDRange, modelledFitRange, reflectionDRange, reflectionRange, startValues, type PowderProfile, type ReflectionRange } from "@/core/workflow/powder";
@@ -58,6 +58,17 @@ export function scoredWindow(p: ShortDPage, window: Window | null): Window | nul
   if (window && r.min === window.min && r.max === window.max) return window;
   const extent = minMax(p.pattern.points.map((pt) => pt.x));
   return { min: r.min ?? extent.min, max: r.max ?? extent.max };
+}
+
+/**
+ * The points left out of the fit whatever the model (a mask, zeros that cannot
+ * be counts), inside the window the page counts the points fitted in
+ * (`scoredWindow`): fitted and left out add up to that window's points. Those
+ * past the reflection list's end are in neither; `shortDReading` counts them.
+ */
+export function pageLeftOut(p: ShortDPage, window: Window | null): ReturnType<typeof leftOutNote> {
+  const { points } = p.pattern;
+  return leftOutNote(selectPoints(points.map((pt) => pt.yObs), points), points.map((pt) => pt.x), scoredWindow(p, window));
 }
 
 /**

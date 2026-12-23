@@ -62,8 +62,8 @@ release fixes bugs.
 
 - **The Copilot and MCP say how many points a powder fit leaves out, and why**, in
   the page's words: a repeated negative value taken for a mask, zeros judged
-  padding, zeros in data that are not raw counts. `pointsLeftOut` is beside every wR the
-  Copilot reads (the state, a refinement, the Prefit, the checks, the magnetic step) and in
+  padding, zeros in data that are not raw counts. `pointsLeftOut` is beside every reading and
+  refinement of the Copilot that reports a wR (the state, a refinement, the Prefit, the checks, the magnetic step) and in
   MCP's `refine_powder`, `evaluate_pattern`, `refine_magnetic_powder`, `refine_moments`,
   `check_cell_symmetry` and `rank_next_parameters`, where there are any.
   - The report says it too, and its number of points is that of the points fitted; it

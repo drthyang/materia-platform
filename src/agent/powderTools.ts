@@ -5,7 +5,6 @@
  * screen, so the Agent and a headless agent judge a fit the same way.
  */
 
-import { pointsLeftOutView } from "@/core/refinement/pointSelection";
 import type { InstrumentConstants, PowderAgentPort, PowderLiveState } from "@/agent/port";
 import { liveTool, type InputOf } from "@/agent/tools";
 import type { ProjectHistory } from "@/core/project/history";
@@ -23,7 +22,7 @@ import type { CorrectionsUpdate, SiteTies } from "@/app/powderSpec";
 import { fileProfileNote, tofNegativeGammaNote, tofWidthNote } from "@/app/tofWidthNote";
 import { asymmetryDomainNote } from "@/core/workflow/asymmetryDomain";
 import { prmNotReadSentence, prmProfileNotReadSentence } from "@/app/bankChoice";
-import { shortDReading, shortDText, type ShortDPage } from "@/app/shortD";
+import { shortDReading, shortDText } from "@/app/shortD";
 import { SIG1_OR_GAUSS, tofFilePassTerms, tofFileRows, tofFileShapeAdvice } from "@/core/diagnostics/tofFileProfile";
 import { availableDisplayUnits, convertAxisValue, convertInterval } from "@/visualization/axisUnits";
 import { k0MagneticHint, oneCurve, physicalFindings, residualPeaks } from "@/core/diagnostics/assessment";
@@ -42,7 +41,7 @@ import { powderReflectionObsCalc } from "@/core/workflow/obsCalc";
 import { checkEqualTies, esdsForDerived, type EqualTieUpdate, fittedEsds, shownEsds } from "@/core/refinement/constraints";
 import { zeroAdpFixText, zeroAdpOptionIndex } from "@/core/diagnostics/zeroAdp";
 import type { CardOptionGroup } from "@/agent/cardOptions";
-import { bondsOf, cellOf, historyView, labelOf, leftOutView, matchIds, occupancyConstraintsView, parameterSummary, pct, sig, siteSumNotes, type LiveToolHost } from "@/agent/liveCommon";
+import { bondsOf, cellOf, historyView, labelOf, leftOutMeaningView, leftOutView, matchIds, occupancyConstraintsView, parameterSummary, pct, shortDPage, sig, siteSumNotes, type LiveToolHost } from "@/agent/liveCommon";
 import { sharedSites } from "@/core/workflow/structureRefinement";
 import { isSiteTotal } from "@/core/workflow/powderModelOptions";
 import { change, freePlan, goToPlan, nothing, refinePlan, resetPlan, type Plans } from "@/agent/pages/plans";
@@ -604,7 +603,7 @@ function stateView(s: PowderLiveState, history: ProjectHistory | null, select: r
           }),
       ),
       observations: s.observationCount,
-      ...(s.reflectionLimit ? {} : pointsLeftOutView(xs, s.fitRange)),
+      ...leftOutMeaningView(s),
       ...(s.reflectionLimit ? {} : shortDView(s)),
       radiation: s.pattern.radiation.kind,
       // X-ray constants the fit cannot determine (set_instrument_constants); a
@@ -776,9 +775,6 @@ function phaseFractionView(s: PowderLiveState): Record<string, unknown> {
 }
 
 const UNIT = X_UNIT_LABEL;
-
-/** The page's model as app/shortD.ts reads it. */
-const shortDPage = (s: PowderLiveState): ShortDPage => ({ structure: s.structure, extraPhases: s.extraPhases, pattern: s.pattern, powderParams: s.parameters, powderBindings: s.bindings, powderProfile: s.profile });
 
 /** Where the reflection list stops at short d and why, the points it leaves out, a trim worth making (app/shortD.ts): the page's line and its "?". */
 function shortDView(s: PowderLiveState): Record<string, unknown> {

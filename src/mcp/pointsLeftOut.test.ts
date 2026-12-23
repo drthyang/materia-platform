@@ -97,11 +97,46 @@ describe("points left out of a powder fit", () => {
     await ask("set_propagation_vector", { k: [0, 0, "1/2"] });
     const ranked = await ask("rank_magnetic_groups");
     expect(ranked.pointsLeftOut).toEqual({ count: 9, why });
-    await ask("choose_magnetic_group", { id: ranked.best });
+    const chosen = await ask("choose_magnetic_group", { id: ranked.best });
+    expect(chosen).toHaveProperty("chosen");
+    expect(chosen.pointsLeftOut, "choose_magnetic_group").toEqual({ count: 9, why });
     const fitted = await ask("refine_moments");
     expect(String(fitted.note)).toContain("Moments fitted");
     expect(fitted.pointsLeftOut).toEqual({ count: 9, why });
+    expect((await ask("continue_magnetic_refinement")).pointsLeftOut, "continue_magnetic_refinement").toEqual({ count: 9, why });
   }, 120_000);
+
+  it("a review's case: 120 invented points, seven −3 and zeros at 40 and 80, σ 30; the group chosen after a ranking at k = (0, 0, ½)", async () => {
+    const s = mn3gaMagneticSession();
+    const all = s.pattern.points;
+    const points = Array.from({ length: 120 }, (_, i): Point => ({ x: all[Math.floor((i * (all.length - 1)) / 119)]!.x, yObs: i < 7 ? -3 : i === 40 || i === 80 ? 0 : 500 + 40 * (i % 9), sigma: 30 }));
+    const { ask, ex } = answers({ ...s, pattern: { ...s.pattern, points } });
+    await ex.run("read_skill", { name: "magnetic-analysis" });
+    await ask("set_propagation_vector", { k: [0, 0, "1/2"] });
+    await ask("rank_magnetic_groups");
+    const out = await ask("choose_magnetic_group", { id: "G1" });
+    expect(out).toHaveProperty("nuclearOnlyWR");
+    expect(out.pointsLeftOut).toEqual({ count: 9, why });
+  }, 120_000);
+
+  it("counted over the window the points fitted are counted over: where the reflection list ends inside the fit window, a point past it is in neither", async () => {
+    // X-rays of 0.2 Å: the form factors end at d = 0.25 Å, 2θ = 2·asin(0.2/0.5) = 47.2°, inside the pattern.
+    const s = whole(mn3gaSession());
+    const at = (i: number): number => 5 + (75 * i) / 299;
+    const xray: Session = { ...s, pattern: { id: "x", name: "x", xUnit: "twoTheta", radiation: { kind: "xray", wavelength: 0.2 }, points: Array.from({ length: 300 }, (_, i): Point => ({ x: at(i), yObs: i < 7 ? -3 : i === 100 || i === 299 ? 0 : 500, sigma: 30 })) } };
+    const reached = xray.pattern.points.filter((p) => p.x <= (360 / Math.PI) * Math.asin(0.2 / 0.5)).length;
+    const eight = "7 at the repeated value −3 (a mask), 1 zero in data that are not raw counts";
+    const data = await dataOf(xray);
+    expect(data.reflectionsTo).toContain("the end of the X-ray form-factor table");
+    expect(data.pointsLeftOut).toMatchObject({ count: 8, why: eight });
+    // The peak at the last d reaches a little to lower angles, so the list's reach ends just below 47.2°.
+    expect(Number(data.observations) + 8).toBeLessThanOrEqual(reached);
+    expect(Number(data.observations) + 8).toBeGreaterThan(0.8 * reached);
+    const { port, ask } = answers(xray);
+    expect((await ask("diagnose_fit")).pointsLeftOut).toEqual({ count: 8, why: eight });
+    const report = port.reportInput!();
+    expect(report.summary).toContain(`over ${data.observations as number} points (8 more left out: ${eight}).`);
+  }, 60_000);
 
   it("MCP's cell check and next-parameter ranking", () => {
     expect(rank_next_parameters(held(page)).pointsLeftOut).toMatchObject({ count: 9, why });

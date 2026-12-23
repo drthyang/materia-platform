@@ -5,7 +5,7 @@
  * records in memory, and an executor that has read the pages' methods.
  */
 
-import { pointsLeftOutView } from "@/core/refinement/pointSelection";
+import { pageLeftOut } from "@/app/shortD";
 import { agentInstrumentNotes, bankCoverage } from "@/app/bankFollow";
 import { prmInstrumentBank } from "@/app/bankChoice";
 import { observedOnlyCurves, pageLimitLine } from "@/app/reflectionLimit";
@@ -245,7 +245,7 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
         ticks: [],
         fitRange: st.fitRange,
         pointsInWindow: st.observationCount,
-        pointsLeftOut: pointsLeftOutView(s.pattern.points, st.fitRange).pointsLeftOut ?? null,
+        pointsLeftOut: pageLeftOut(s, st.fitRange),
         tofViewOnly: false,
         explored: null,
         // The Validation tab's verdict and causes, as the workbench passes them.

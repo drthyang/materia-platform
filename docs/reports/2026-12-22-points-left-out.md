@@ -22,11 +22,11 @@ the function that writes the page's line and its "?" (`leftOutNote`):
 
 | Where | Window |
 | --- | --- |
-| The Copilot's `get_state`, under `data`, beside `observations` | the page's fit window |
-| Its answers that give a wR: `refine` (the Prefit too), `assess_refinement`, `diagnose_fit`, `rank_next_parameters`, `check_cell_symmetry`; in the magnetic step `magnetic_state`, `rank_magnetic_groups`, `refine_moments`. `count` and `why` alone: what the reasons mean is in `get_state` | the same |
+| The Copilot's `get_state`, under `data`, beside `observations` | the page's fit window, as far as the reflection list reaches |
+| Its answers that give a wR: `refine` (the Prefit too), `assess_refinement`, `diagnose_fit`, `rank_next_parameters`, `check_cell_symmetry`; in the magnetic step `magnetic_state`, `rank_magnetic_groups`, `choose_magnetic_group`, `refine_moments`, `continue_magnetic_refinement`. `count` and `why` alone: what the reasons mean is in `get_state` | the same |
 | MCP `refine_powder`, `refine_magnetic_powder`, `refine_moments`, `check_cell_symmetry`, `rank_next_parameters` | the call's `fitRange` |
 | MCP `evaluate_pattern` | the whole pattern, as its wR |
-| The report, HTML and both Markdown: "111 fitted, 9 left out of the fit and wR: 7 at the repeated value −3 (a mask), …" | the page's fit window |
+| The report, HTML and both Markdown: "111 fitted, 9 left out of the fit and wR: 7 at the repeated value −3 (a mask), …" | the same |
 
 **The report's number of points was wrong.** "wR = … over N points", its "Points" and its "Fit
 window" row counted every point of the window, also those left out and, on the app's page, those
@@ -40,9 +40,18 @@ It is absent where nothing is left out, and past the page's reflection limit, wh
 is fitted. Points outside the window are not counted: the user left those out. Nothing
 about the fit changes.
 
+**One window for both counts.** Where the reflection list ends inside the fit window (the X-ray
+form-factor table's end, a time-of-flight profile's), the points past it are not fitted, and
+"fitted" did not count them, while "left out" did count a mask or a zero among them. The page, the
+report and the Copilot now count both up to the list's end, so that the two add up; the points
+past it have their own line. MCP counts both over the call's `fitRange`, as before: its
+`observationCount` does not stop at the list's end.
+
+A change that only repeats the wR on the page (`set_background`, `set_fit_range` and the like) does not carry the field.
+
 ## Evidence
 
-`mcp/pointsLeftOut.test.ts`, 10 tests: seven −3 and two zeros are written into the demo's pattern,
+`mcp/pointsLeftOut.test.ts`, 12 tests: seven −3 and two zeros are written into the demo's pattern,
 and each answer names the nine, a window with three of them the three, and a pattern without
 any nothing. The count and `observationCount` add up to the points.
 
