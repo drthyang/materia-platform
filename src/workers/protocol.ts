@@ -36,6 +36,7 @@ export interface RefinePowderRequest {
   /** Apply the 2θ Lorentz factor. Default true; false for pre-reduced I(Q). */
   readonly lorentz?: boolean;
   readonly backgroundType?: BackgroundType;
+  readonly calculatedWeights?: boolean;
   /**
    * When present, run a staged (guided) refinement unlocking these kind-groups
    * in order instead of a single co-refinement of all free parameters.
@@ -151,6 +152,7 @@ export type EvaluatorSpec =
       readonly eta?: number;
       readonly lorentz?: boolean;
       readonly backgroundType?: BackgroundType;
+      readonly calculatedWeights?: boolean;
       readonly fitRange?: { readonly min?: number; readonly max?: number };
     }
   | {
@@ -167,6 +169,7 @@ export type EvaluatorSpec =
       readonly eta?: number;
       readonly lorentz?: boolean;
       readonly backgroundType?: BackgroundType;
+      readonly calculatedWeights?: boolean;
       readonly fitRange?: { readonly min?: number; readonly max?: number };
     }
   | {
@@ -180,6 +183,7 @@ export type EvaluatorSpec =
       readonly eta?: number;
       readonly lorentz?: boolean;
       readonly backgroundType?: BackgroundType;
+      readonly calculatedWeights?: boolean;
       readonly fitRange?: { readonly min?: number; readonly max?: number };
     }
   | {

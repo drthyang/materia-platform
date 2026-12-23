@@ -64,6 +64,7 @@ const POWDER: Table<PowderAgentPort> = {
   setAnisotropicAdp: { act: (p) => p.setAnisotropicAdp(true) },
   setSiteTies: { act: (p) => p.setSiteTies({ composition: true }) },
   setCorrections: { act: (p) => p.setCorrections!({ asymmetry: true }) },
+  setCalculatedWeights: { act: (p) => p.setCalculatedWeights!(true) },
   addAntisite: { act: (p) => p.addAntisite!("Mn1", "Ga1") },
   addPhase: { act: (p) => p.addPhase!({ ...p.state().structure, id: "second", name: "second" }) },
   setParameterTies: {

@@ -544,6 +544,7 @@ is an MCP tool, and an MCP client asks its user in its own UI.
 | `review_symmetry` | at once | Review the space group (last step) |
 | `diagnose_fit` | at once | Diagnose the fit |
 | `set_corrections` | asks first | Set the corrections |
+| `set_weights` | always asks | Change the weights |
 | `add_antisite` | always asks | Add antisite disorder |
 | `apply_adp_proposal` | asks first | Hold a B that refined to 0 |
 | `identify_peaks` | at once | Identify extra peaks |

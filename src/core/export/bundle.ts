@@ -63,6 +63,8 @@ export interface BundleOptions {
   readonly bindings?: readonly ParameterBinding[];
   /** Refinement agreement metadata for the CIF. */
   readonly refinement?: CifRefinementMeta;
+  /** The fit had weights from the calculated curve (the profile's `calculatedWeights`, on raw counts): the README says so, since the files carry the observed σ. */
+  readonly calculatedWeights?: boolean;
   /** Standard BNS label for a magnetic phase. */
   readonly magneticLabel?: string;
   /** The user's original instrument file (verbatim). When it is a single-bank
@@ -655,7 +657,7 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
     ...(opts.magneticLabel ? { magneticLabel: opts.magneticLabel } : {}),
   });
   const dataName = `${name}.${sc ? "hkl" : "xye"}`;
-  const data = isSingleCrystal(dataset) ? singleCrystalHkl(dataset) : powderDataXye(dataset);
+  const data = isSingleCrystal(dataset) ? singleCrystalHkl(dataset) : powderDataXye(dataset, opts.calculatedWeights);
   const entries: ZipEntry[] = [{ name: `${name}.cif`, data: cif }, { name: dataName, data }];
   const reserved = new Set([`${name}.cif`, dataName, `${name}.gpx`, `${name}.instprm`, "build_gpx.py", "README.txt"]);
 
@@ -757,6 +759,7 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
   entries.push({
     name: "build_gpx.py",
     data: buildGpxScript({
+      ...(opts.calculatedWeights ? { calculatedWeights: true } : {}),
       gpxName: `${name}.gpx`,
       cifFile: `${name}.cif`,
       phaseName: name,
@@ -787,6 +790,7 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
       notExported, magnetic: opts.magneticLabel !== undefined,
       refinementNote: opts.refinement?.specialDetails,
       species: speciesReadme("gsas2", allPhases, dataset.radiation),
+      ...(opts.calculatedWeights ? { calculatedWeights: true } : {}),
     }),
   });
   return entries;
@@ -802,6 +806,16 @@ function hasSettingSuffix(structure: StructureModel): boolean {
 /** A README's lines for a statement about how the fit was run (RefinementResult.methodNote); none without one. */
 function refinementNoteLines(note: string | undefined): string[] {
   return note ? [`How the fit behind these values was run: ${note}`, ``] : [];
+}
+
+/** A README's lines on a fit with weights from the calculated curve; `program` weighs by the data file's σ, the observed counts'. */
+function calculatedWeightsLines(program: string, dataName: string): string[] {
+  return [
+    `Weights: MATERIA fitted these data with weights from the calculated curve, σ² = max(y_calc, 1); a point more`,
+    `than 5 × √max(y_calc, 1) from the curve keeps the σ of its observed count. ${dataName} carries the observed σ,`,
+    `and ${program} weighs by it: its wR and goodness of fit are not comparable with MATERIA's, and with few counts per`,
+    `point its background and scale refine lower.`,
+  ];
 }
 
 function fullprofReadme(r: {
@@ -890,6 +904,7 @@ function fullprofReadme(r: {
       );
     }
   }
+  if (opts.calculatedWeights) lines.push(``, ...calculatedWeightsLines("FullProf", dataName));
   if (opts.instrumentNote) lines.push(``, `Instrument file: ${opts.instrumentNote}`);
   if (opts.notExported && opts.notExported.length) {
     lines.push(``, `Not carried by this file (re-add in FullProf if needed): ${opts.notExported.join(", ")}.`);
@@ -932,6 +947,8 @@ function gsas2Readme(r: {
   refinementNote?: string | undefined;
   /** The lines on isotopes and charges. */
   species: readonly string[];
+  /** The fit had weights from the calculated curve. */
+  calculatedWeights?: boolean;
   /** The data are a time-of-flight pattern, written with bin edges (export/data.ts `powderDataXye`). */
   tofEdges?: boolean;
 }): string {
@@ -1013,7 +1030,8 @@ function gsas2Readme(r: {
     if (r.limits) lines.push(``, `Fit limits ${+r.limits[0].toPrecision(8)} – ${+r.limits[1].toPrecision(8)} are set by build_gpx.py (at full precision there): the low one halfway between the window's first written point and the written point before it (half a step below the first where there is none), the high one halfway between the window's last written point and the written point before it (on the last point when the window holds one), which GSAS-II's rule (up to the point past the limit) takes in.`);
     if (r.excluded > 0) lines.push(`${r.excluded === 1 ? "One excluded region is" : `${r.excluded} excluded regions are`} set too: the points the fit leaves out between kept ones, which GSAS-II then neither fits nor counts.`);
     if (r.background) lines.push(``, `Background: the refined curve, as GSAS-II 'lin interpolate' points (set by build_gpx.py, not refined).`);
-    if (!sc) lines.push(``, `Weights: build_gpx.py sets GSAS-II's values and weights to the data file's, every point at 1/esd^2, as MATERIA`, `fits them: GSAS-II's .xye reader alone gives a point with y <= 0 the value 0 and the weight 0 (a zero of raw counts,`, `a negative value of background-subtracted data). A point the fit leaves out between kept ones has an esd of 1e10.`);
+    if (r.calculatedWeights) lines.push(``, ...calculatedWeightsLines("GSAS-II", dataName), `build_gpx.py sets GSAS-II's values and weights to the data file's at every point: GSAS-II's .xye reader alone gives`, `a point with y <= 0 the value 0 and the weight 0. A point the fit leaves out between kept ones has an esd of 1e10.`);
+    else lines.push(``, `Weights: build_gpx.py sets GSAS-II's values and weights to the data file's, every point at 1/esd^2, as MATERIA`, `fits them: GSAS-II's .xye reader alone gives a point with y <= 0 the value 0 and the weight 0 (a zero of raw counts,`, `a negative value of background-subtracted data). A point the fit leaves out between kept ones has an esd of 1e10.`);
   }
   if (sc && r.hklScale !== 1) {
     lines.push(``, `Intensities in ${dataName} are multiplied by ${r.hklScale} to fit SHELX HKLF4's fixed F8.2 columns;`, `only the scale factor absorbs this.`);

@@ -55,6 +55,8 @@ export interface CifRefinementMeta {
   readonly nParam?: number;
   /** Restraint count, as SHELXL counts them, → `_refine_ls_number_restraints`. */
   readonly nRestraints?: number;
+  /** rwp and gof are at weights from the calculated curve (the profile's `calculatedWeights`), → `_refine_ls_weighting_scheme` and `_details`. */
+  readonly calculatedWeights?: true;
   /** A statement about how the fit was run (the result's `methodNote`), → `_refine_special_details`. */
   readonly specialDetails?: string;
   /** The Flack parameter with its esd, as printed (e.g. "0.435(15)"), → `_refine_ls_abs_structure_Flack`. */
@@ -304,6 +306,13 @@ function symmetryBlock(structure: StructureModel): string {
   return [...head, symLoop].join("\n");
 }
 
+/** Which weights the agreement factors above it have, with the profile's `calculatedWeights` on (pointSelection.ts `curveSigma`). */
+const CALCULATED_WEIGHTS_DETAILS = [
+  "The wR factor and the goodness of fit above have weights from the calculated",
+  "curve, as the fit had: w = 1/max(y_calc, 1), in counts; a point more than",
+  "5 x sqrt(max(y_calc, 1)) from the curve has w = 1/sigma^2 of its observed count.",
+].join("\n");
+
 function refinementBlock(meta: CifRefinementMeta | undefined): string {
   if (!meta) return "";
   const lines: string[] = [];
@@ -316,6 +325,7 @@ function refinementBlock(meta: CifRefinementMeta | undefined): string {
   if (meta.r1 !== undefined) lines.push(`_refine_ls_R_factor_gt        ${meta.r1.toFixed(4)}`);
   if (meta.wr2 !== undefined) lines.push(`_refine_ls_wR_factor_ref      ${meta.wr2.toFixed(4)}`);
   if (meta.gof !== undefined) lines.push(`_refine_ls_goodness_of_fit_all ${meta.gof.toFixed(3)}`);
+  if (meta.calculatedWeights) lines.push(`_refine_ls_weighting_scheme   calc\n_refine_ls_weighting_details\n;\n${CALCULATED_WEIGHTS_DETAILS}\n;`);
   if (meta.specialDetails !== undefined) lines.push(`_refine_special_details\n;\n${meta.specialDetails}\n;`);
   return lines.join("\n");
 }

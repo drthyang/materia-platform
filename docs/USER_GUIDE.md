@@ -236,6 +236,11 @@ whole group. A **= tied** row follows another parameter, and a **calib** row
 holds the instrument calibration. **Reset** restores every starting value and
 keeps every row and its free or fixed choice (on every page).
 
+The box **weights from the calculated curve**, over the parameters, is for raw
+counts with few counts per point. It is off by default; the **?** beside it says
+what it does ([LIMITATIONS.md](./LIMITATIONS.md#powder-diffraction)). Refine again
+after you change it.
+
 Open a group for its model controls:
 
 - **Background**: the **function** (such as **Chebyshev**) and its **terms**.

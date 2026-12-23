@@ -69,6 +69,7 @@ const ASK_TOPICS: Readonly<Record<AskTopic, RegExp>> = {
   corrections: /texture|preferred orientation|absorption|asymmetr|sample displacement|transparency|correction|extinction/i,
   xray: /x-?ray|polari[sz]ation|k-?alpha|kα|monochromat/i,
   tie: /\btie\b|\btied\b|constrain|equal|same value/i,
+  weights: /\bweights?\b|weighting|poisson|(low|few|raw) counts/i,
   cellCheck: /cell check|check(ing)? (the )?cell|le ?bail|\bindex/i,
 };
 
