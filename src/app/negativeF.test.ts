@@ -243,6 +243,17 @@ describe("a CIF loop of F is read by its values, wherever its lines end", () => 
     expect(() => parseFcf([tags.join(" "), "1 0 0 10", "2 0 0 -3", "3 0 0 8", ""].join("\n"))).toThrow("12 values in lines of 4 do not fill rows of 5 columns");
   });
 
+  it("a column missing in every row, the count dividing all the same: the indices come out as no whole numbers, and every reader refuses it", () => {
+    // Four values a row under five tags, five rows: 20 values are four rows of five, the second (0, 0, 11.5).
+    const file = [...tags, "1 0 0 10.5", "2 0 0 11.5", "3 1 0 9.5", "4 0 2 8.5", "5 0 0 7.5", ""].join("\n");
+    const said = ".fcf: line 8: the indices 0 0 11.5 are not whole numbers. Most likely a column is missing, or the loop's tags do not match its values; the file is not read.";
+    for (const read of [() => parseFcf(file), () => load(file, "x.fcf"), () => load(file, "x.hkl"), () => parse_single_crystal_data({ text: file, name: "x.fcf" })]) expect(read).toThrow(said);
+    // Of F² too.
+    expect(() => parseFcf(file.replace("_refln_F_meas", "_refln_F_squared_meas").replace("_refln_F_sigma", "_refln_F_squared_sigma"))).toThrow(said);
+    // The limit: a shift that lands on whole numbers cannot be told from a wrapped loop.
+    expect(parseFcf(file.replace(/(\d+)\.5/g, "$1")).reflections).toHaveLength(4);
+  });
+
   it("so a phase sign after a comment, or second on a line, is not missed", () => {
     expect(() => read("1 0 0 10 1", "# comment", "2 0 0 -30 1")).toThrow(".fcf: line 9: 2 0 0 has F = -30 with σ(F) = 1");
     expect(() => read("1 0 0 10 1 2 0 0 -30 1")).toThrow(".fcf: line 7: 2 0 0 has F = -30");

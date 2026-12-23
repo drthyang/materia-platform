@@ -617,7 +617,8 @@ release fixes bugs.
     and MCP warn.
   - A CIF reflection loop is read by its values, wherever its lines end. It stopped,
     without a word, at a comment or an empty line, and read the first of two rows on a
-    line; that held for F² too. A loop whose values fill no whole rows is refused. σ may
+    line; that held for F² too. A loop whose values fill no whole rows, or give
+    an index that is not a whole number, is refused. σ may
     be named `_refln_F_meas_su` or `_refln_F_squared_meas_su`: it was read as none.
   - The SHELX `.hkl` of a GSAS-II bundle holds large negative intensities: one below
     −9999.99 ran into the next column, and GSAS-II read a wrong σ. A σ so small that it would be

@@ -70,14 +70,18 @@ positive intensities; its report says so and asks for the file again. New ones c
   Six reflections of five values, wrapped six to a line, came in as five wrong ones, without a
   word. That reading is for MAGNDATA's operation loops, and stays there. A reflection loop is one
   stream of values, cut by the number of its tags; it is refused only when the count does not divide.
-  The price: a file that lacks one column everywhere, and whose count happens to divide, cannot be
-  told from a wrapped one.
+  The price: a file that lacks one column everywhere, and whose count happens to divide, is cut
+  into wrong rows. Such a file is refused where an index comes out that is not a whole number
+  (round 3, the owner's decision D-91): four values a row under five tags, F = 10.5, 11.5, …
+  gives (0, 0, 11.5). **Known limit:** where the shift happens to land on whole numbers (F = 10,
+  11, 9, 8, 7 in the same file) wrong reflections still load, since one stream of values cannot
+  tell that file from a wrapped one.
 - **A σ of an HKLF 4 file that two decimals make 0.00** stops the file: 10⁹ with σ = 1 is
   written after a factor of 10⁻⁵, and the σ was then 0.00.
 
 ## Evidence
 
-`app/negativeF.test.ts`, 31 tests. Each item of the review has one that failed before its fix.
+`app/negativeF.test.ts`, 32 tests. Each item of the review has one that failed before its fix.
 
 - **Known answer.** An invented P−1 crystal (Fe, 2 O, C), 1657 reflections with Gaussian
   noise, written once as F² and once as F with the σ(F) that the rule turns back into the

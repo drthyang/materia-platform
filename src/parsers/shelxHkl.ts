@@ -208,6 +208,8 @@ export function parseFcf(text: string, opts: ShelxParseOptions = {}): ShelxHklPa
       const rawI = Number(row[iCol]);
       const rawS = sCol >= 0 ? Number(row[sCol]) : 0;
       if (![h, k, l, rawI].every(Number.isFinite)) { skipped++; return; }
+      // The loop is one stream of values, so a column missing in every row shifts them when the count still divides: the indices show it, unless they land on whole numbers.
+      if (![h, k, l].every(Number.isInteger)) throw new Error(`.fcf: line ${loop.lines[r]!}: the indices ${h} ${k} ${l} are not whole numbers. Most likely a column is missing, or the loop's tags do not match its values; the file is not read.`);
       // A CIF loop has no terminator row, so every `0 0 0` here is a forward
       // beam (nuclear) or the satellite at k (fundamental-indexed magnetic).
       if (h === 0 && k === 0 && l === 0 && opts.skipForwardBeam) { forwardBeamSkipped++; return; }
