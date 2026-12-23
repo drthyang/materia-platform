@@ -609,12 +609,17 @@ release fixes bugs.
   `.pcr` wrote the element alone. A deuterated structure read back was hydrogen:
   its neutron |F|² of 44.5 fm² for one ²H came back as 14.0. Fe³⁺ came back
   without its charge, which gives it the magnetic form factor of Fe²⁺.
-  - A CIF names ²H `D` and an ion `Fe3+`. CIF cannot name other isotopes: MATERIA
-    reads them back from its own item, and the page says that other programs read
-    the natural element.
+  - A CIF beside neutron data names ²H `D` and an ion `Fe3+`. CIF cannot name other
+    isotopes: it gives their scattering length, and MATERIA reads them back from its
+    own item.
+  - A CIF beside X-ray data names neutral atoms, `Fe` and `H`, as the fit has them:
+    `Fe3+` would make GSAS-II take the ion's form factor. MATERIA reads the charge and
+    the isotope back.
   - The GSAS-II bundle's script sets the isotopes of each phase; the FullProf
-    bundle gives their scattering lengths as the fit used them. What either cannot
-    hold is said on the page, in the README and over MCP (`notes`).
+    bundle gives their scattering lengths as the fit used them. GSAS-II's own lengths
+    can differ from the fit's; the script prints where they do.
+  - What a file cannot hold of an isotope or a charge is said on the page, in the
+    bundles' READMEs and over MCP (`notes`).
   - X-ray intensities do not change.
   - **Export again** the CIF or bundle of a structure with isotopes or charges,
     and load the new file where the old one was read back.

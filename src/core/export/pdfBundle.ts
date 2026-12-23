@@ -18,6 +18,7 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import type { ZipEntry } from "@/core/export/zip";
 import type { PdfPattern } from "@/core/diffraction/types";
+import { pdfBundleSpeciesNotes } from "@/core/export/species";
 import { structureToCif } from "@/core/export/cif";
 import { pdfPhaseBindingsFor } from "@/core/workflow/pdf";
 import { pdffitModel, pdffitNumber, pdffitStru, type PdffitExportInput, type PdffitModel, type PdffitParameter } from "@/core/export/pdffit2";
@@ -81,6 +82,7 @@ export function pdfguiBundle(input: PdfguiBundleInput): ZipEntry[] {
       name: files[i]!.cif,
       data: structureToCif(input.refinedPhases[i]!, {
         blockName: sanitize(ph.name),
+        xray: input.pattern.scatteringType === "xray",
         params: input.params as RefinementParameter[],
         bindings: own as ParameterBinding[],
         refinement: { rwp: input.rw * 100, nRef: model.points, nParam: free },
@@ -576,7 +578,7 @@ function pdfguiReadme(
       ...(model.qmaxIgnored !== undefined ? [`The data's Qmax (${pdffitNumber(model.qmaxIgnored)} Å⁻¹) is at or above the grid's Nyquist limit π/Δr, where the termination does nothing; MATERIA skips it, so the bundle sets Qmax 0.`] : []),
     ]),
   );
-  const notes = [...model.notes];
+  const notes = [...model.notes, ...pdfBundleSpeciesNotes(input.refinedPhases, input.pattern.scatteringType === "xray")];
   if (input.pattern.sourceKind === "sq" || input.pattern.sourceKind === "fq") notes.push(`The G(r) is MATERIA's sine transform of the ${input.pattern.sourceKind === "sq" ? "S(Q)" : "F(Q)"} you loaded; PDFgui and PDFfit2 take it as G(r).`);
   if (input.pattern.sourceKind === "fgr-diff") notes.push("The data are a PDFgui fit residual (the magnetic signal), not a total G(r): a nuclear PDFfit2 fit of it means nothing.");
   if (input.pattern.sourceKind === "fgr") notes.push("The data were rebuilt from a PDFgui fit file (G_obs = G_calc + G_diff).");

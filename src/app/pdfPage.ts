@@ -790,7 +790,7 @@ export function modeCifOf(m: PdfPageModel): { readonly fileName: string; readonl
   const child = applyParameters(v.fitStructure, v.bindings, values).model;
   const free = Object.fromEntries(m.params.map((p) => [p.id, !p.fixed]));
   const base = (child.name || "child").replace(/[^A-Za-z0-9_-]+/g, "_");
-  return { fileName: `${base}_modes.cif`, text: modeCif({ set, child, values, free, version: APP_VERSION }) };
+  return { fileName: `${base}_modes.cif`, text: modeCif({ set, child, values, free, version: APP_VERSION, xray: m.pattern.scatteringType === "xray" }) };
 }
 
 /** The child basis in words: "a′ = −a+c, b′ = −a−c, c′ = −2b, origin (0, 0, ½)". */

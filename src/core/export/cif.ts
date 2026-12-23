@@ -21,7 +21,7 @@
  * matching `_atom_site_moment.crystalaxis_x/y/z`.
  */
 
-import { cifTypeSymbol, speciesRows } from "@/core/export/species";
+import { cifSymbols, cifTypeSymbol, lengthRows, LENGTH_TAGS, speciesRows, SPECIES_TAGS } from "@/core/export/species";
 import type { AtomSite, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
@@ -70,8 +70,8 @@ export interface CifExportOptions {
   readonly bindings?: readonly ParameterBinding[];
   /** Refinement agreement metadata written as `_refine_ls_*` tags. */
   readonly refinement?: CifRefinementMeta;
-  /** Type symbols without the charge, for a program that would take an ion's X-ray form factor (species.ts). */
-  readonly neutralTypes?: boolean;
+  /** The file goes with X-ray data: its type symbols name neutral atoms (species.ts). An mCIF's never do. */
+  readonly xray?: boolean;
   /** `data_` block name. Defaults to a sanitized structure name. */
   readonly blockName?: string;
   /**
@@ -178,10 +178,12 @@ function loop(headers: readonly string[], rows: readonly (readonly string[])[]):
   return lines.join("\n");
 }
 
-const SPECIES_COMMENT = "# What the type symbols above cannot say (isotopes); read by MATERIA.";
+const SPECIES_COMMENT = "# What the type symbols above do not say (isotopes, or the charges of X-ray data); read by MATERIA.";
+const tags = (names: readonly string[]): string[] => names.map((n) => `_${n}`);
 
 /** The atom-site loop, the species its type symbols leave out and, when any site is anisotropic, the aniso-U loop. */
-function atomSiteBlocks(structure: StructureModel, esd: EsdMap, neutralTypes = false): string {
+function atomSiteBlocks(structure: StructureModel, esd: EsdMap, xray = false): string {
+  const rule = cifSymbols(xray);
   const disordered = structure.sites.some((s) => s.disorder);
   const siteRows = structure.sites.map((s) => {
     const pe = esd.pos.get(s.label);
@@ -190,7 +192,7 @@ function atomSiteBlocks(structure: StructureModel, esd: EsdMap, neutralTypes = f
     const bEsd = s.adp.kind === "isotropic" ? esd.bIso.get(s.label) : undefined;
     return [
       s.label,
-      cifTypeSymbol(s, neutralTypes),
+      cifTypeSymbol(s, rule),
       formatWithEsd(s.position[0], pe?.[0], 5),
       formatWithEsd(s.position[1], pe?.[1], 5),
       formatWithEsd(s.position[2], pe?.[2], 5),
@@ -215,8 +217,13 @@ function atomSiteBlocks(structure: StructureModel, esd: EsdMap, neutralTypes = f
     ],
     siteRows,
   );
-  const species = speciesRows(structure.sites, neutralTypes);
-  const atomLoop = species.length === 0 ? sites : `${sites}\n\n${SPECIES_COMMENT}\n${loop(["_materia_site_label", "_materia_site_species"], species)}`;
+  const species = speciesRows(structure.sites, rule);
+  const lengths = xray ? [] : lengthRows(structure.sites, rule);
+  const atomLoop = [
+    sites,
+    ...(species.length > 0 ? [`${SPECIES_COMMENT}\n${loop(tags(SPECIES_TAGS), species)}`] : []),
+    ...(lengths.length > 0 ? [loop(tags(LENGTH_TAGS), lengths)] : []),
+  ].join("\n\n");
 
   const aniso = structure.sites.filter((s) => s.adp.kind === "anisotropic");
   if (aniso.length === 0) return atomLoop;
@@ -307,7 +314,7 @@ export function structureToCif(structure: StructureModel, opts: CifExportOptions
     cellBlock(structure, esd),
     symmetryBlock(structure),
     refinementBlock(opts.refinement),
-    atomSiteBlocks(structure, esd, opts.neutralTypes),
+    atomSiteBlocks(structure, esd, opts.xray),
   ].filter((s) => s.length > 0);
   return parts.join("\n\n") + "\n";
 }

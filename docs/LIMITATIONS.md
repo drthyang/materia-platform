@@ -921,15 +921,21 @@ Conventions are pinned in
 - The whole session as a `.materia.json` project
   ([PROJECT_FORMAT.md](./PROJECT_FORMAT.md)), with its step history. Between
   saves, the browser keeps the last session.
-- Isotopes and oxidation states in the exports. A CIF or mCIF names deuterium `D`
-  and a charge in the type symbol (`Fe3+`); CIF has no item for another isotope,
-  so ⁷Li is `Li` there with MATERIA's own `_materia_site_species` beside it, which
-  MATERIA reads back and another program does not. The GSAS-II bundle sets the
-  isotope in `build_gpx.py`: GSAS-II holds one for each atom type of a phase, and
-  takes its length from its own table. The FullProf bundle gives the fit's length
-  of each isotope, the real part alone. The bundles of X-ray data name neutral
-  atoms, as the fit has them, and the `.pcr` never has an oxidation state. The
-  page, the README and MCP say what was left out of an isotope.
+- Isotopes and oxidation states in the exports. Beside neutron data a CIF or
+  mCIF names deuterium `D` and a charge in the type symbol (`Fe3+`); CIF has no
+  item for another isotope, so ⁷Li is `Li` there, with its scattering length in
+  `_atom_type_scat_length_neutron` where the type holds one species. Beside
+  X-ray data every type symbol is the neutral element, `H` for deuterium: the
+  form factors of a fit are of neutral atoms, and `Fe3+` would make GSAS-II
+  take the ion's. What the symbols leave out is in MATERIA's own
+  `_materia_site_species`, which MATERIA reads back and another program does not;
+  a type symbol changed by hand wins over it. The GSAS-II bundle sets the
+  isotope in `build_gpx.py`: GSAS-II holds one for each atom type of a phase,
+  lacks many heavier ones, and takes the length from its own table (⁶Li 2.27 fm
+  where the fit has 2.0), which a project cannot change; the script prints where
+  the two differ. The FullProf bundle gives the fit's length of each isotope,
+  the real part alone, and no charge. A charge that is not a whole number is
+  written nowhere. The page, the README and MCP say what was left out.
 - Refined CIF with esds, and mCIF. For a commensurate k ≠ 0 the mCIF is the
   magnetic supercell in its own magnetic space group.
 - An HTML refinement report (Export ▾ → Report).

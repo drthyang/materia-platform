@@ -10,7 +10,8 @@
  * it (keyed on the dataset) whenever a reduced `.gr` PDF is loaded.
  */
 
-import { cifSpeciesNote } from "@/core/export/species";
+import { cifSpeciesNote, cifSymbols, pdfBundleSpeciesNotes } from "@/core/export/species";
+import { modeCifSymbols } from "@/core/export/modeCif";
 import type { HistoryBinding } from "@/app/historyBinding";
 import type { AgentLink } from "@/agent/link";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -790,13 +791,18 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     onNotice?.(text);
   }
 
+  const xray = pattern.scatteringType === "xray";
+  /** What an export's files cannot hold, in one notice: a second notice takes the first one's place. */
+  const sayNotes = (notes: readonly (string | null)[]): void => {
+    const said = notes.filter((n) => n !== null);
+    if (said.length > 0) onNotice?.(said.join(" "));
+  };
   /** The modes in force as an ISODISTORT mode CIF (modeCifOf), downloaded. */
   function exportModeCif(): void {
     const out = modeCifOf(modelRef.current);
     if (!out) return;
     downloadText(out.fileName, out.text, "chemical/x-cif");
-    const note = cifSpeciesNote(out.fileName, view.refinedPhases[0]!);
-    if (note) onNotice?.(note);
+    sayNotes([cifSpeciesNote(out.fileName, view.refinedPhases[0]!, modeCifSymbols(xray))]);
   }
 
   /** Values back to their starting values, every row and free/fixed choice kept — as on the powder page. */
@@ -888,8 +894,9 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   // magnetic half of the refinement. The caller decides which phase carries the
   // moments — only the spin-fit phase does — and the esd/Rw metadata is built
   // once here for both flavours.
-  const exportPhaseCifRef = useRef<(target: StructureModel, id: string, magnetic?: MagneticModel | null) => void>(() => {});
-  exportPhaseCifRef.current = (target: StructureModel, id: string, magnetic?: MagneticModel | null): void => {
+  // Returns what the file cannot hold (cifSpeciesNote), for the caller to say: an export of several phases says it in one notice.
+  const exportPhaseCifRef = useRef<(target: StructureModel, id: string, magnetic?: MagneticModel | null) => string | null>(() => null);
+  exportPhaseCifRef.current = (target: StructureModel, id: string, magnetic?: MagneticModel | null): string | null => {
     // A tied row (a shared site's last occupancy) carries its tie's esd, as the report does; a row edited since the fit
     // NaN, so that the CIF gives it, and what it computes from it, none.
     const esds = esdsForDerived(params, result);
@@ -905,9 +912,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     const opts = { params: withEsd, bindings: spec.bindings, refinement: meta };
     const moments = magnetic && magnetic.moments.length > 0 ? magnetic : null;
     const file = `${target.name || id}_${moments ? "mpdf.mcif" : "pdf.cif"}`;
-    downloadText(file, moments ? magneticStructureToMcif(target, moments, opts) : structureToCif(target, opts), "chemical/x-cif");
-    const note = cifSpeciesNote(file, target);
-    if (note) onNotice?.(note);
+    downloadText(file, moments ? magneticStructureToMcif(target, moments, opts) : structureToCif(target, { ...opts, xray }), "chemical/x-cif");
+    return cifSpeciesNote(file, target, cifSymbols(!moments && xray));
   };
   /** The moments to write with a phase, or null when it is purely nuclear. */
   const phaseMagnetic = (phaseStructure: StructureModel): MagneticModel | null =>
@@ -916,7 +922,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   exportCifRef.current = (): void => {
     // The header export writes every phase; each one needs its own bindings so
     // a multi-phase fit does not cross-apply another phase's cell.
-    phases.forEach((phase, i) => exportPhaseCifRef.current(view.refinedPhases[i]!, phase.id, phaseMagnetic(phase.structure)));
+    sayNotes(phases.map((phase, i) => exportPhaseCifRef.current(view.refinedPhases[i]!, phase.id, phaseMagnetic(phase.structure))));
   };
   // Export ▾ → For a MOTIF figure…: the mode CIF with a subgroup child in force,
   // else the first phase's mCIF with a spin model on, else its CIF (forMotif.ts).
@@ -935,7 +941,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   exportForMotifRef.current = (): void => {
     const kind = motifChoiceRef.current().kind;
     if (kind === "modeCif") exportModeCif();
-    else exportPhaseCifRef.current(view.refinedPhases[0]!, phases[0]!.id, kind === "mcif" ? phaseMagnetic(phases[0]!.structure) : null);
+    else sayNotes([exportPhaseCifRef.current(view.refinedPhases[0]!, phases[0]!.id, kind === "mcif" ? phaseMagnetic(phases[0]!.structure) : null)]);
   };
   const exportReportRef = useRef<() => void>(noop);
   exportReportRef.current = (): void => {
@@ -950,6 +956,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
       const entries = pdfguiBundleOf(model, { rw });
       const base = (structure.name || structure.id).normalize("NFKD").replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "structure";
       downloadBlob(`${base}_pdfgui.zip`, zipStore(entries), "application/zip");
+      sayNotes(pdfBundleSpeciesNotes(view.refinedPhases, xray));
     } catch (e) {
       console.error(`[status] PDFgui / diffpy-CMI bundle failed: ${e instanceof Error ? e.message : String(e)}`);
       throw e; // the shell's Export menu says it in the notice bar
@@ -1293,7 +1300,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
                       return {
                         label: kind,
                         title: `Download ${viewStructure.name || viewStructure.id} as ${kind} — refined cell and sites${kind === "mCIF" ? " and moments" : ""}, with esds`,
-                        run: guardExport(() => exportPhaseCifRef.current(viewStructure, shown.id, mag), reportExportStopped),
+                        run: guardExport(() => sayNotes([exportPhaseCifRef.current(viewStructure, shown.id, mag)]), reportExportStopped),
                       };
                     })()]}
                   />
@@ -1559,6 +1566,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
           </p>
         </div>
         <KSearchPanel
+          xray={xray}
           onNotice={reportExportStopped}
           structure={magneticStructure}
           magneticFit={magneticFit}

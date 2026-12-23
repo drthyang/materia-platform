@@ -453,21 +453,37 @@ function disorderOf(group: string | undefined, assembly: string | undefined): { 
   return Number.isFinite(g) && g !== 0 ? { disorder: { assembly: assembly ?? "", group: g } } : {};
 }
 
-/** `_materia_site_species`, by site label: what a type symbol cannot say, in parseTypeSymbol's form ("7Li1+"; core/export/species.ts). */
-function speciesOfSites(loops: Loop[]): Map<string, string> {
+/** MATERIA's own loop, by site label: what the site is, in parseTypeSymbol's form ("7Li1+"; core/export/species.ts), and the type symbol written beside it. */
+interface OwnSpecies { readonly species: string; readonly symbol: string | undefined }
+function speciesOfSites(loops: Loop[]): Map<string, OwnSpecies> {
   const own = findLoop(loops, (h) => h.includes("_materia_site_species"));
   const headers = own?.headers.map((h) => h.toLowerCase()) ?? [];
   const iLabel = headers.indexOf("_materia_site_label");
   const iSpecies = headers.indexOf("_materia_site_species");
-  return new Map(own && iLabel >= 0 ? own.rows.map((r) => [r[iLabel]!, r[iSpecies]!]) : []);
+  const iSymbol = headers.indexOf("_materia_site_type_symbol");
+  if (!own || iLabel < 0) return new Map();
+  return new Map(own.rows.flatMap((r) => {
+    // "?" or "." says nothing: the type symbol alone.
+    const species = cifText(r[iSpecies]);
+    return species === undefined ? [] : [[r[iLabel]!, { species, symbol: iSymbol >= 0 ? cifText(r[iSymbol]) : undefined }] as const];
+  }));
 }
 
-/** The species a type symbol and MATERIA's own item give together. The symbol wins where they differ: the file was changed since. */
-function withSpecies(typed: ReturnType<typeof parseTypeSymbol>, own: string | undefined): ReturnType<typeof parseTypeSymbol> {
+/**
+ * The species a type symbol and MATERIA's own loop give together. The symbol as
+ * written, or the element alone in a file that does not say it: MATERIA's.
+ * Else the file was changed since, and the symbol wins: its element, its charge
+ * or none, and the isotope only where the element is still the same (D and H
+ * are two here).
+ */
+function withSpecies(symbol: string, own: OwnSpecies | undefined): ReturnType<typeof parseTypeSymbol> {
+  const typed = parseTypeSymbol(symbol);
   if (own === undefined) return typed;
-  const s = parseTypeSymbol(own);
-  const sameElement = s.element === typed.element ? s.element !== "H" || s.isotope !== 2 : typed.element === "D" && s.element === "H" && s.isotope === 2;
-  return sameElement ? { ...s, ...typed, element: s.element } : typed;
+  const s = parseTypeSymbol(own.species);
+  const written = own.symbol ?? s.element;
+  if (symbol.trim() === written) return s;
+  if (typed.isotope !== undefined || typed.element !== parseTypeSymbol(written).element) return typed;
+  return { element: s.element, ...(s.isotope !== undefined ? { isotope: s.isotope } : {}), ...(typed.oxidationState !== undefined ? { oxidationState: typed.oxidationState } : {}) };
 }
 
 function parseSites(items: Map<string, string>, loops: Loop[]): AtomSite[] {
@@ -519,7 +535,7 @@ function parseSites(items: Map<string, string>, loops: Loop[]): AtomSite[] {
     // A `?`/`.` type symbol is as good as none: fall back to the label.
     const typeText = iType >= 0 ? cifText(row[iType]) : undefined;
     const typed: ReturnType<typeof parseTypeSymbol> =
-      typeText !== undefined ? withSpecies(parseTypeSymbol(typeText), iLabel >= 0 ? species.get(row[iLabel]!) : undefined) : { element: elementFromLabel(row[iLabel] ?? "", labelContext) };
+      typeText !== undefined ? withSpecies(typeText, iLabel >= 0 ? species.get(row[iLabel]!) : undefined) : { element: elementFromLabel(row[iLabel] ?? "", labelContext) };
     const element = typed.element;
     const label = iLabel >= 0 ? row[iLabel]! : element;
     const adpType = iAdpType >= 0 ? row[iAdpType]?.toLowerCase() : undefined;

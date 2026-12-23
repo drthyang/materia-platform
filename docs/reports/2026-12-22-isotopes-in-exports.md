@@ -21,22 +21,30 @@ Fe³⁺ came back as an iron without a charge, which gets Fe²⁺'s form factor.
 
 ## How each format names them now
 
-| Format | Isotope | Charge | Not held |
+| Format | Isotope | Charge | Not held, and said |
 | --- | --- | --- | --- |
-| CIF, mCIF | `D` for ²H; the others in `_materia_site_species` ("7Li1+"), with the element in the type symbol | `Fe3+` | another program reads the natural element |
-| Mode CIF | the same | in `_materia_site_species` | the same |
-| GSAS-II bundle | `D`; the others set by `build_gpx.py` in the phase's `General['Isotope']` | `Fe3+` in the CIF; X-ray data: `Fe` | two isotopes of one atom type in a phase |
-| FullProf bundle | an additional scattering factor with the fit's length: `LI7 -0.22200 0.00000 0` | no: a `.pcr` of the nuclear structure has no place for it | the imaginary part of an absorbing isotope |
-| PDFgui bundle | was right: the fit's lengths; its CIF as above | as above | unchanged |
+| CIF, mCIF of neutron data | `D` for ²H; the others in `_materia_site_species` ("7Li1+"), with the element in the type symbol and the length in `_atom_type_scat_length_neutron` | `Fe3+` | another program reads the natural element, unless it takes the length |
+| CIF of X-ray data | in `_materia_site_species`; ²H is `H` | the same; `Fe` in the type symbol | another program reads the neutral element |
+| Mode CIF | as in a CIF | in `_materia_site_species` | the same |
+| GSAS-II bundle | `D`; the others set by `build_gpx.py` in the phase's `General['Isotope']` | as in a CIF | two isotopes of one atom type in a phase; an isotope GSAS-II has no length for (²⁰⁸Pb); its own length where it differs |
+| FullProf bundle | an additional scattering factor with the fit's length: `LI7 -0.22200 0.00000 0` | no | the charges; the imaginary part of an absorbing isotope |
+| PDFgui bundle | the fit's lengths in the PDFfit2 script; its CIFs as above | its CIFs as above | the `.stru` and PDFgui's project name the element alone |
+
+A charge that is not a whole number is written in none of them, and that is said too.
 
 **Why not "7Li" in the type symbol**, which MATERIA reads. The CIF core dictionary allows any
 character "with the additional proviso that digits designate an oxidation state and must be
 followed by a + or - character", and has no item for a mass number. GSAS-II's reader looks the
 symbol up in its table of elements and takes what it does not find for hydrogen.
 
-**X-ray data.** X-rays see the element, and MATERIA's form factors are of neutral atoms.
-GSAS-II has form factors of ions and would take Fe³⁺'s for `Fe3+`, which the fit did not; so
-the bundles of X-ray data name neutral atoms. No X-ray number changes.
+**X-ray data: neutral atoms** (the owner's decision D-36). X-rays see the element, and
+MATERIA's form factors are of neutral atoms. GSAS-II has form factors of ions and takes Fe³⁺'s
+for `Fe3+`, which the fit did not: 20.61 for 21.21 electrons at sinθ/λ = 1/6 (the review's
+numbers). No X-ray intensity of MATERIA changes.
+
+**The file changed by hand.** MATERIA's loop repeats the type symbol as it was written. Where
+the two are no longer the same, the type symbol wins: its element, its charge or none; the
+isotope stays only where the element does. "?" and "." say nothing.
 
 **Who is told.** The notice bar of the page, for a CIF: "“x.cif” names an isotope: Li1 (7Li).
 CIF has no item for it, so it is in MATERIA's own (_materia_site_species): another program
@@ -48,18 +56,29 @@ and in `notes` of MCP's `export_bundle`.
 - CIF: the core dictionary, `_atom_type_symbol`.
 - GSAS-II: its package (gsas2main 5851), read, not run: `G2phase_CIF.py`, `GSASIIElem.py`
   (`FixValence`, `GetAtomInfo`, `SetupGeneral`, `GetBLtable`), `atmdata.py`. Its lengths are
-  its own: ⁷Li −2.28 fm where Sears gives −2.22, ²H 6.681 for 6.671.
+  its own: ⁷Li −2.28 fm where Sears gives −2.22, ⁶Li 2.27 for 2.0, ²H 6.681 for 6.671. **They
+  cannot be set from outside**: `GetBLtable`, which the fit calls, reads `atmdata.AtmBlens`, not
+  the project's `General['Isotopes']` (the same on GitHub's main, 2026-12-22). Seven isotopes
+  and more (¹¹³Cd, ¹⁴⁹Sm, ¹⁵¹Eu, ¹⁵⁵Gd, ¹⁵⁷Gd, ¹⁶⁸Yb, ²³⁹Pu) have `SL` 0 there beside a
+  resonance formula, `BW-LS`; by `BlenResCW` ¹⁵¹Eu is 5.99 + 1.95i fm at 1.5 Å (Sears 6.13,
+  2.53), not 0. A length written into `SL` would be added to it.
 - FullProf: the manual could not be opened from the machine this was written on. The line
   (NAM, DFP, DFPP, ITY; `Nsc` of them; b in DFP; DFPP not used for neutrons; ITY = 0 for a
   length alone) and its place are from excerpts of it that a web search gave, and the unit,
-  10⁻¹² cm, from another program's documentation (rietx, "LI7 -0.222 0.0 0").
+  10⁻¹² cm, from another program's documentation (rietx, "LI7 -0.222 0.0 0"). Its pull
+  request 568 reports runs of FullProf 8.20: that line works; `LI7` without the line is the
+  natural element, silently; a name of five characters stops it. So a shortened name starts
+  with Q, X, Z or J, which begin no one-letter symbol: ¹⁶⁰Gd is `Q160`, not `G160`, ¹¹³Cd is
+  not `C113`, and the README says which is which. The manual's own rule for these names could
+  not be read from here.
 
 ## Evidence
 
-- `core/export/isotopes.test.ts`, 24 tests, and one in `modeCif.test.ts`: every row of the first
+- `core/export/isotopes.test.ts`, 49 tests, and one in `modeCif.test.ts`: every row of the first
   table, both bundles, the mCIF at k = 0 and (½, 0, 0), and natural elements, whose bundles
   carry no word of isotopes.
-- The isotope lines of `build_gpx.py` were run once on a phase shaped as GSAS-II's.
+- The isotope lines of `build_gpx.py` were run once on a phase shaped as GSAS-II's: they set ⁷Li,
+  ¹⁵¹Eu and ⁶²Ni, printed the first two lengths, and warned on ²⁰⁸Pb and on ¹⁰B with ¹¹B.
 
 **Not checked: a run of GSAS-II or FullProf.** The first `.pcr` with an isotope should be opened
 in FullProf, and the b it prints compared with the README's.

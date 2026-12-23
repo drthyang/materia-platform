@@ -11,7 +11,7 @@
  * single-crystal data is loaded.
  */
 
-import { cifSpeciesNote } from "@/core/export/species";
+import { cifSpeciesNote, cifSymbols } from "@/core/export/species";
 import { distinctReflections } from "@/core/diffraction/merge";
 import { satellitesKeptText, satellitesLeftOutText } from "@/core/diffraction/satellites";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, useCallback } from "react";
@@ -520,8 +520,9 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     // cell off the model and takes the parameters only for their esds, so the
     // starting model would export pre-refinement values with refined esds.
     // A tied row (a complement occupancy, an EADP follower) carries its leader's esd, as the report does.
-    downloadText(`${structure.id}.cif`, singleCrystalCifText({ structure: refinedStructure, params, result, bindings, refinement: meta }), "chemical/x-cif");
-    const note = cifSpeciesNote(`${structure.id}.cif`, refinedStructure);
+    const xray = effectiveRadiation.kind === "xray";
+    downloadText(`${structure.id}.cif`, singleCrystalCifText({ structure: refinedStructure, params, result, bindings, refinement: meta, xray }), "chemical/x-cif");
+    const note = cifSpeciesNote(`${structure.id}.cif`, refinedStructure, cifSymbols(xray));
     if (note) onNotice?.(note);
   }
 
@@ -1047,6 +1048,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
           </p>
         </div>
         <KSearchPanel
+          xray={effectiveRadiation.kind === "xray"}
           {...(onNotice ? { onNotice } : {})}
           structure={structure}
           magneticFit={magneticFit}

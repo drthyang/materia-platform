@@ -17,7 +17,7 @@
  * single-crystal engine's R1/wR2/GooF.
  */
 
-import { bundleSpeciesNotes, cifSpeciesNote } from "@/core/export/species";
+import { bundleSpeciesNotes, cifSpeciesNote, cifSymbols } from "@/core/export/species";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { downloadText, downloadBlob } from "@/app/download";
 import { guardExport, runExport } from "@/app/exportGuard";
@@ -1155,9 +1155,10 @@ export function PowderWorkbench({
     const opts = { params: withEsd, bindings, ...(refinement ? { refinement } : {}) };
     const mag = liveMagnetic;
     const moments = withMoments && mag && mag.moments.length > 0 ? mag : null;
+    const xray = !moments && pattern.radiation.kind === "xray";
     const file = `${target.id}.${moments ? "mcif" : "cif"}`;
-    downloadText(file, moments ? magneticStructureToMcif(target, moments, opts) : structureToCif(target, opts), "chemical/x-cif");
-    const note = cifSpeciesNote(file, target);
+    downloadText(file, moments ? magneticStructureToMcif(target, moments, opts) : structureToCif(target, { ...opts, xray }), "chemical/x-cif");
+    const note = cifSpeciesNote(file, target, cifSymbols(xray));
     if (note) onNotice?.(note);
   }
 
@@ -2196,6 +2197,7 @@ export function PowderWorkbench({
               />
             </div>
             <KSearchPanel
+              xray={pattern.radiation.kind === "xray"}
               key={structureGeneration}
               onNotice={reportExportStopped}
               structure={refinedStructure}

@@ -16,7 +16,8 @@ import { nuclearStructureFactorSquared } from "@/core/diffraction/structureFacto
 import { siteIonId } from "@/core/magnetic/magneticIons";
 import { magneticStructureToMcif, structureToCif } from "@/core/export/cif";
 import { fullprofBundle, gsas2Bundle } from "@/core/export/bundle";
-import { bundleSpeciesNotes, cifSpeciesNote } from "@/core/export/species";
+import { bundleSpeciesNotes, cifSpeciesNote, cifSymbols, pdfBundleSpeciesNotes } from "@/core/export/species";
+import { modeCifSymbols } from "@/core/export/modeCif";
 import { parseCif, parseMagneticCif } from "@/parsers/cif";
 import { export_bundle } from "@/mcp/tools";
 
@@ -78,6 +79,51 @@ describe("a CIF read back is the same site", () => {
     expect(speciesOf(parseCif(cif.replace("X1 Li 0", "X1 6Li1+ 0")))).toEqual([{ element: "Li", isotope: 6, oxidationState: 1 }]);
   });
 
+  it.each<[string, Species, boolean, string, string, Species]>([
+    ["a charge taken off", { element: "Fe", isotope: 57, oxidationState: 3 }, false, "Fe3+", "Fe", { element: "Fe", isotope: 57 }],
+    ["another charge", { element: "Fe", isotope: 57, oxidationState: 3 }, false, "Fe3+", "Fe2+", { element: "Fe", isotope: 57, oxidationState: 2 }],
+    ["another element", { element: "Li", isotope: 7, oxidationState: 1 }, false, "Li1+", "Na", { element: "Na" }],
+    ["D made H", { element: "H", isotope: 2, oxidationState: 1 }, false, "D1+", "H1+", { element: "H", oxidationState: 1 }],
+    ["D made H, no charge", { element: "H", isotope: 2 }, false, "D", "H", { element: "H" }],
+    ["a charge in an X-ray file", { element: "Fe", oxidationState: 3 }, true, "Fe", "Fe2+", { element: "Fe", oxidationState: 2 }],
+    ["another element in an X-ray file", { element: "Fe", oxidationState: 3 }, true, "Fe", "Mn", { element: "Mn" }],
+  ])("%s by hand: the type symbol says what the site is", (_, species, xray, from, to, now) => {
+    const cif = structureToCif(crystal(atom("X1", species)), { xray });
+    expect(cif).toContain(`X1 ${from} 0`);
+    expect(speciesOf(parseCif(cif.replace(`X1 ${from} 0`, `X1 ${to} 0`)))).toEqual([now]);
+  });
+
+  it("“?” and “.” in MATERIA's own loop say nothing: the file is read, by its type symbols", () => {
+    const cif = structureToCif(crystal(atom("X1", { element: "Fe", isotope: 57, oxidationState: 3 }), atom("X2", { element: "Li", isotope: 7 }, 0.5)));
+    for (const nothing of ["?", "."]) {
+      const back = parseCif(cif.replace("X1 Fe3+ 57Fe3+", `X1 ${nothing} ${nothing}`));
+      expect(speciesOf(back)).toEqual([{ element: "Fe", oxidationState: 3 }, { element: "Li", isotope: 7 }]);
+    }
+  });
+
+  it("the length of an isotope is there for another program: _atom_type_scat_length_neutron, fm, one for each type symbol", () => {
+    const lengths = (cif: string): Record<string, string> => {
+      const at = cif.indexOf("_atom_type_scat_source");
+      return at < 0 ? {} : Object.fromEntries(cif.slice(at).split("\n").slice(1).filter((l) => /^ {2}\S/.test(l)).map((l) => l.trim().split(/\s+/).slice(0, 2) as [string, string]));
+    };
+    const ni = structureToCif(crystal(atom("Ni1", { element: "Ni", isotope: 62, oxidationState: 2 }), atom("O1", { element: "O" }, 0.5)));
+    // |F|² of 62Ni by the item is 8.7² = 75.69; by the natural element 10.3² = 106.09.
+    expect(lengths(ni)).toEqual({ "Ni2+": "-8.7", O: "5.803" });
+    // Two species under one symbol have no one length.
+    expect(lengths(structureToCif(crystal(atom("Li1", { element: "Li", isotope: 6 }), atom("Li2", { element: "Li", isotope: 7 }, 0.5), atom("D1", { element: "H", isotope: 2 }, 0.3))))).toEqual({ Li: "?", D: "6.671" });
+    expect(speciesOf(parseCif(ni))).toEqual([{ element: "Ni", isotope: 62, oxidationState: 2 }, { element: "O" }]);
+    // X-ray data have none, and neither has a file whose symbols say all.
+    expect(lengths(structureToCif(crystal(atom("Ni1", { element: "Ni", isotope: 62 })), { xray: true }))).toEqual({});
+    expect(lengths(structureToCif(crystal(atom("D1", { element: "H", isotope: 2 }), atom("Fe1", { element: "Fe", oxidationState: 3 }, 0.5))))).toEqual({});
+  });
+
+  it.each(CASES)("beside X-ray data the symbol is the neutral element, H for ²H, and the file reads back whole: %s", (_, species) => {
+    const model = crystal(atom("X1", species));
+    const cif = structureToCif(model, { xray: true });
+    expect(cif).toMatch(new RegExp(`^  X1 ${species.element === "D" ? "H" : species.element} 0\\.0`, "m"));
+    expect(speciesOf(parseCif(cif))).toEqual([species]);
+  });
+
   it("an mCIF too, in the magnetic cell of k = (½, 0, 0) as at k = 0: Fe3+ keeps its magnetic ion", () => {
     const model = crystal(atom("Fe1", { element: "Fe", isotope: 57, oxidationState: 3 }), atom("D1", { element: "H", isotope: 2 }, 0.3));
     for (const k of [[0, 0, 0], [0.5, 0, 0]] as const) {
@@ -100,9 +146,12 @@ describe("a GSAS-II bundle", () => {
     expect(cif).toMatch(/^ {2}Li1 Li1\+ 0/m);
     expect(speciesOf(parseCif(cif))).toEqual(speciesOf(model));
     const script = text(files, "build_gpx.py");
-    expect(script).toContain("(phase, {'Li1': '7'}),");
+    expect(script).toContain("(phase, {'Li1': ('7', -2.22)}),");
     expect(script).toContain("_general['Isotope'][_type] = _mass");
-    expect(text(files, "README.txt")).toContain("Li1 (7Li)");
+    // Its fit reads the length from its own table: said, with the fit's, and the script prints where they differ.
+    expect(text(files, "README.txt")).toContain("Li1 (7Li) -2.22 fm");
+    expect(text(files, "README.txt")).toContain("GSAS-II's fit takes every length from its own table");
+    expect(script).toContain("elif abs(10 * _own['SL'][0] - _b) > 0.01 * abs(_b):");
   });
 
   it("on X-ray data keeps the neutral atoms of the fit, and the species for MATERIA", () => {
@@ -132,7 +181,7 @@ describe("a FullProf bundle", () => {
     const b = new Map(given.map((g) => [g.name, g.rest[0]! * 10]));
     return Object.fromEntries(lines.flatMap((l) => { const m = /^([A-Z][A-Za-z]*\d) +(\S+) +-?\d\.\d{5} /.exec(l); return m ? [[m[1]!, b.get(m[2]!)]] : []; }));
   };
-  const model = crystal(atom("D1", { element: "H", isotope: 2 }), atom("Li1", { element: "Li", isotope: 7 }, 0.5), atom("B1", { element: "B", isotope: 11 }, 0.2), atom("Ni1", { element: "Ni", isotope: 62 }, 0.3), atom("Ni2", { element: "Ni" }, 0.4), atom("Gd1", { element: "Gd", isotope: 160 }, 0.6));
+  const model = crystal(atom("D1", { element: "H", isotope: 2 }), atom("Li1", { element: "Li", isotope: 7 }, 0.5), atom("B1", { element: "B", isotope: 11 }, 0.2), atom("Ni1", { element: "Ni", isotope: 62 }, 0.3), atom("Ni2", { element: "Ni" }, 0.4), atom("Gd1", { element: "Gd", isotope: 160 }, 0.6), atom("Dy1", { element: "Dy", isotope: 160 }, 0.7), atom("Cd1", { element: "Cd", isotope: 113 }, 0.8));
 
   it.each([["powder", powder(NEUTRON)], ["time of flight", { ...powder({ kind: "neutron-tof" }), xUnit: "tof" as const }], ["single crystal", single]] as const)("gives FullProf the length of each isotope the fit used: %s", (_, data) => {
     const files = fullprofBundle(model, data, data.radiation.kind === "neutron-tof" ? { instrument: { kind: "tof", difC: 20000 } } : {});
@@ -142,7 +191,13 @@ describe("a FullProf bundle", () => {
     expect(b.B1).toBeCloseTo(6.65, 6);
     expect(b.Ni1).toBeCloseTo(-8.7, 6);
     expect(b.Gd1).toBeCloseTo(9.15, 6); // Sears: 160Gd 9.15
+    expect(b.Dy1).toBeCloseTo(6.7, 6);
+    expect(b.Cd1).toBeCloseTo(-8, 6);
     expect(b.Ni2).toBeUndefined();
+    // A name too long for four characters starts with no element's symbol: C113 would be a carbon, D160 a deuterium.
+    const pcr = text(files, "m.pcr");
+    for (const label of ["Gd1", "Dy1", "Cd1"]) expect(new RegExp(`^${label} +(\\S+) `, "m").exec(pcr)![1]).toMatch(/^[QXZJ]\d{3}$/);
+    expect(text(files, "README.txt")).toMatch(/Gd1 \(160Gd\) is [QXZJ]160, 9\.15 fm/);
     // Names of at most four characters, and the list after the excluded regions.
     expect(text(files, "m.pcr")).toMatch(/^LI7 {2}/m);
   });
@@ -157,18 +212,54 @@ describe("a FullProf bundle", () => {
 
 describe("what a format cannot hold is said", () => {
   it("a CIF: isotopes other than ²H are read by MATERIA alone", () => {
-    expect(cifSpeciesNote("a.cif", crystal(atom("Li1", { element: "Li", isotope: 7 }), atom("D1", { element: "H", isotope: 2 })))).toBe("“a.cif” names an isotope: Li1 (7Li). CIF has no item for it, so it is in MATERIA's own (_materia_site_species): another program reads the natural element.");
-    expect(cifSpeciesNote("a.cif", crystal(atom("D1", { element: "H", isotope: 2 }), atom("Fe1", { element: "Fe", oxidationState: 3 })))).toBeNull();
+    expect(cifSpeciesNote("a.cif", crystal(atom("Li1", { element: "Li", isotope: 7 }), atom("D1", { element: "H", isotope: 2 })), cifSymbols(false))).toBe("“a.cif” names an isotope: Li1 (7Li). CIF has no item for it, so it is in MATERIA's own (_materia_site_species): another program reads the natural element.");
+    expect(cifSpeciesNote("a.cif", crystal(atom("D1", { element: "H", isotope: 2 }), atom("Fe1", { element: "Fe", oxidationState: 3 })), cifSymbols(false))).toBeNull();
   });
 
-  it("GSAS-II: two isotopes of one atom type in a phase; FullProf: an imaginary part", () => {
+  it("a CIF of X-ray data, and a mode CIF: the charges too", () => {
+    const model = crystal(atom("Fe1", { element: "Fe", oxidationState: 3 }), atom("D1", { element: "H", isotope: 2 }, 0.5), atom("O1", { element: "O" }, 0.3));
+    expect(cifSpeciesNote("a.cif", model, cifSymbols(true))).toBe("“a.cif” names the neutral element alone for Fe1 (Fe3+), D1 (2H). The rest is in MATERIA's own item (_materia_site_species), which another program does not read.");
+    expect(cifSpeciesNote("a_modes.cif", model, modeCifSymbols(false))).toBe("“a_modes.cif” names the neutral element alone for Fe1 (Fe3+). The rest is in MATERIA's own item (_materia_site_species), which another program does not read.");
+    expect(cifSpeciesNote("a.cif", crystal(atom("O1", { element: "O" })), cifSymbols(true))).toBeNull();
+  });
+
+  it("an oxidation state that is not a whole number, in every format", () => {
+    const model = crystal(atom("Fe1", { element: "Fe", oxidationState: 2.5 }));
+    const said = "An oxidation state that is not a whole number is not written: Fe1 (Fe 2.5).";
+    expect(structureToCif(model)).toMatch(/^ {2}Fe1 Fe 0/m);
+    for (const xray of [true, false]) {
+      expect(cifSpeciesNote("a.cif", model, cifSymbols(xray))).toBe(said);
+      expect(pdfBundleSpeciesNotes([model], xray)).toEqual([said]);
+      for (const t of ["gsas2", "fullprof"] as const) expect(bundleSpeciesNotes(t, [model], xray ? XRAY : NEUTRON)).toEqual([said]);
+    }
+  });
+
+  it("GSAS-II: two isotopes of one atom type in a phase, and one it has no length for; the charges of X-ray data", () => {
     const mixed = crystal(atom("Li1", { element: "Li", isotope: 6 }), atom("Li2", { element: "Li", isotope: 7 }, 0.5));
     expect(bundleSpeciesNotes("gsas2", [mixed], NEUTRON)).toEqual(["GSAS-II holds one isotope for each atom type of a phase, and m has more of Li: Li1 (6Li), Li2 (7Li). They are written as the natural element."]);
-    expect(bundleSpeciesNotes("gsas2", [crystal(atom("Li1", { element: "Li", isotope: 7 }))], NEUTRON)).toEqual([]);
-    expect(bundleSpeciesNotes("fullprof", [mixed], NEUTRON)).toEqual(["FullProf takes the real part of a neutron scattering length alone: the imaginary part of Li1 (6Li), 0.261 fm, is left out."]);
-    for (const t of ["gsas2", "fullprof"] as const) expect(bundleSpeciesNotes(t, [mixed], XRAY)).toEqual([]);
+    expect(bundleSpeciesNotes("gsas2", [crystal(atom("Li1", { element: "Li", isotope: 7 }), atom("Fe1", { element: "Fe", oxidationState: 3 }, 0.5))], NEUTRON)).toEqual([]);
+    expect(bundleSpeciesNotes("gsas2", [crystal(atom("Pb1", { element: "Pb", isotope: 208 }))], NEUTRON)).toEqual(["GSAS-II has no scattering length for Pb1 (208Pb): written as the natural element."]);
+    expect(bundleSpeciesNotes("gsas2", [crystal(atom("Fe1", { element: "Fe", oxidationState: 3 }))], XRAY)).toEqual(["The CIFs of X-ray data name the neutral element alone, as the fit has it, for Fe1 (Fe3+). The rest is in MATERIA's own item (_materia_site_species), which GSAS-II does not read."]);
     const out = export_bundle({ target: "gsas2", structure: mixed, pattern: powder(NEUTRON), parameters: [], bindings: [] });
     expect(out.notes).toEqual(bundleSpeciesNotes("gsas2", [mixed], NEUTRON));
+    expect(text(gsas2Bundle(mixed, powder(NEUTRON)), "README.txt")).toContain(out.notes![0]);
     expect(export_bundle({ target: "gsas2", structure: crystal(atom("Ni1", { element: "Ni" })), pattern: powder(NEUTRON), parameters: [], bindings: [] })).not.toHaveProperty("notes");
+  });
+
+  it("FullProf: an imaginary part, and every charge", () => {
+    const model = crystal(atom("Li1", { element: "Li", isotope: 6 }), atom("Fe1", { element: "Fe", oxidationState: 3 }, 0.5));
+    const charge = "The .pcr names neutral atoms, and leaves out the charges of Fe1 (Fe3+). A magnetic phase needs the ion, to choose its form factor.";
+    expect(bundleSpeciesNotes("fullprof", [model], NEUTRON)).toEqual(["FullProf takes the real part of a neutron scattering length alone: the imaginary part of Li1 (6Li), 0.261 fm, is left out.", charge]);
+    expect(export_bundle({ target: "fullprof", structure: model, pattern: powder(NEUTRON), parameters: [], bindings: [] }).notes).toContain(charge);
+    expect(bundleSpeciesNotes("fullprof", [model], XRAY)).toEqual(["The .pcr names the neutral element of Li1 (6Li), Fe1 (Fe3+). A magnetic phase needs the ion, to choose its form factor."]);
+  });
+
+  it("the PDFgui bundle: the .stru, and its CIFs", () => {
+    const model = crystal(atom("Li1", { element: "Li", isotope: 7, oxidationState: 1 }));
+    const [stru, charges, cif] = pdfBundleSpeciesNotes([model], false);
+    expect(stru).toBe("The .stru and PDFgui's project name the element alone: Li1 (7Li). The PDFfit2 script sets the isotopes' scattering lengths; PDFgui takes the natural element's from its own table.");
+    expect(charges).toBe("The .stru names neutral atoms: the charges of Li1 (7Li1+) are left out.");
+    expect(cif).toContain("“*.cif, *.mcif” names an isotope: Li1 (7Li).");
+    expect(pdfBundleSpeciesNotes([crystal(atom("Ni1", { element: "Ni" }))], false)).toEqual([]);
   });
 });

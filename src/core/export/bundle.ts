@@ -607,11 +607,11 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
   refuseSatellites("GSAS-II", dataset);
   const name = sanitize(opts.name ?? structure.name);
   const sc = isSingleCrystal(dataset);
-  // Neutral types on X-ray data: GSAS-II would take the ion's form factor, which the fit did not.
-  const neutralTypes = dataset.radiation.kind === "xray";
+  // Neutral types on X-ray data: GSAS-II would take the ion's form factor, which the fit did not (species.ts).
+  const xray = dataset.radiation.kind === "xray";
   const cif = structureToCif(structure, {
     blockName: name,
-    neutralTypes,
+    xray,
     ...(opts.params ? { params: opts.params } : {}),
     ...(opts.bindings ? { bindings: opts.bindings } : {}),
     ...(opts.refinement ? { refinement: opts.refinement } : {}),
@@ -629,7 +629,7 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
     let cifFile = `${phaseName}.cif`;
     while (reserved.has(cifFile)) cifFile = `phase${i + 2}_${cifFile}`;
     reserved.add(cifFile);
-    entries.push({ name: cifFile, data: structureToCif(ph.structure, { blockName: phaseName, neutralTypes }) });
+    entries.push({ name: cifFile, data: structureToCif(ph.structure, { blockName: phaseName, xray }) });
     extraCifs.push({ cifFile, phaseName });
   });
 
