@@ -41,15 +41,15 @@ describe("a .int file that lists F", () => {
 
   it("is read as F², σ(F²) = 2|F|σ(F), and 2σ(F)² where |F| is below σ(F)", () => {
     const r = load(F).dataset.reflections;
-    expect(r.map((x) => x.iObs)).toEqual([100, 0.2 ** 2, 9, 0, 16]);
+    expect(r.map((x) => x.iObs)).toEqual([100, 0.2 ** 2, -9, 0, 16]);
     expect(r.map((x) => x.sigma)).toEqual([10, 0.5, 6, 0.5, undefined]);
     // Every reader of the format: the companion magnetic file and the MCP tool.
     expect(load(F, "magnetic").dataset.reflections).toEqual(r);
     expect(parse_single_crystal_data({ text: F }).dataset.reflections).toEqual(r);
   });
 
-  it("says so, with the negative F it squared", () => {
-    const said = "the file lists F, not F²: read as F² with σ(F²) = 2|F|σ(F), but at least 2σ(F)², MATERIA's own rule for a weak F; 1 negative F squared like the others";
+  it("says so, with the negative F it read as −F²", () => {
+    const said = "the file lists F, not F²: read as F² with σ(F²) = 2|F|σ(F), but at least 2σ(F)², MATERIA's own rule for a weak F: its σ(F²) is rebuilt from σ(F) and may be off; 1 negative F read as a negative intensity, −F²";
     expect(load(F).remarks).toEqual([said]);
     expect(readNote(load(F), "a.int")).toBe(`Read “a.int”: ${said}.`);
     expect(parse_single_crystal_data({ text: F }).note).toBe(`FullProf .int: ${said}.`);
@@ -132,7 +132,7 @@ describe("a .int file that lists F", () => {
   it("the report and the Agent say that the file listed F, and whose rule the errors follow", async () => {
     const { dataset } = load(F);
     const page = singleCrystalPage(structure, dataset);
-    const said = "MATERIA's own rule for a weak F; 1 negative F squared like the others";
+    const said = "MATERIA's own rule for a weak F: its σ(F²) is rebuilt from σ(F) and may be off; 1 negative F read as a negative intensity, −F²";
     expect(JSON.stringify(reportInputOf(page))).toContain(said);
     const { port } = singleCrystalPort(structure, dataset);
     expect((JSON.parse((await executor(fakeHost(port).host, "auto").ex.run("get_state", {})).text) as { data: { intensities: string } }).data.intensities).toContain(said);
@@ -141,9 +141,9 @@ describe("a .int file that lists F", () => {
   it("an .fcf loop of F has the same rule for a weak F", () => {
     const r = parseFcf(["loop_", "_refln_index_h", "_refln_index_k", "_refln_index_l", "_refln_F_meas", "_refln_F_sigma", "1 0 0 10 0.5", "0 1 0 0 0.5", ""].join("\n")).reflections;
     expect(r.map((x) => [x.intensity, x.sigma])).toEqual([[100, 10], [0, 0.5]]);
-    const text = ["loop_", "_refln_index_h", "_refln_index_k", "_refln_index_l", "_refln_F_meas", "_refln_F_sigma", "1 0 0 -10 0.5", ""].join("\n");
+    const text = ["loop_", "_refln_index_h", "_refln_index_k", "_refln_index_l", "_refln_F_meas", "_refln_F_sigma", "1 0 0 -4 0.5", "0 1 0 4 0.5", "0 0 1 4 0.5", ""].join("\n");
     const loaded = loadReflectionDataset(text, structure, "d", "a.fcf");
-    expect([loaded.dataset.squaredFrom, loaded.remarks![0]]).toEqual([{ negative: 1 }, expect.stringContaining("the file lists F, not F²")]);
+    expect([loaded.dataset.squaredFrom, loaded.remarks![0]]).toEqual([{ negative: 1, of: 3, signed: true }, expect.stringContaining("the file lists F, not F²")]);
     expect(parse_single_crystal_data({ text }).note).toMatch(/^The \.fcf file: the file lists F/);
   });
 });
@@ -218,9 +218,9 @@ describe("satellites in an exported .int", () => {
     }
     // Neither the file nor the panel has one.
     expect(() => out(data([{ h: 1, k: 0, l: 0, iObs: 1, sigma: 1 }]), NEW_MODULATED.kText)).toThrow(/did not give one, and k is not typed/);
-    const file = projectFileFor({ structures: [structure], title: "p", workspace: workspaceOf(singleCrystalPage(structure, load(int("1.5000 1 0", [row(1, 0, 0, -10, 0.5)])).dataset), { magneticDataset: dataset, modulated: NEW_MODULATED }) });
+    const file = projectFileFor({ structures: [structure], title: "p", workspace: workspaceOf(singleCrystalPage(structure, load(int("1.5000 1 0", [row(1, 0, 0, -4, 0.5), row(0, 1, 0, 4, 0.5), row(0, 0, 1, 4, 0.5)])).dataset), { magneticDataset: dataset, modulated: NEW_MODULATED }) });
     const { workspace } = parseProject(serializeProject(file)) as { workspace: { dataset: SingleCrystalDataset; magneticDataset: SingleCrystalDataset } };
-    expect([workspace.magneticDataset.propagation, workspace.dataset.squaredFrom]).toEqual([[0, 0, 0.5], { negative: 1 }]);
+    expect([workspace.magneticDataset.propagation, workspace.dataset.squaredFrom]).toEqual([[0, 0, 0.5], { negative: 1, of: 3, signed: true }]);
   });
 
   it("σ and intensity are never written away: the format has the decimals they need, or the file is refused", () => {

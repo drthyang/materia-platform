@@ -13,6 +13,8 @@
  *   line 3 : R_lambda  Itypdata  Ipow      (free format)
  *            Itypdata: 0 = F²/σ(F²) input, 1 = F/σ(F), which "are transformed
  *            internally" to F²: so here (`squaredF`), and `iObs` is F² always.
+ *            A negative F is the negative intensity −F²; a list of F with phase
+ *            signs is refused.
  *            Ipow: 0 = single crystal; 1 = twinned, where a row with Gobs < 0
  *            adds to the next positive observation: refused when there is one,
  *            as HKLF 5 is, and so are rows of several codes (one per domain in
@@ -47,7 +49,7 @@ import {
   type FullProfIntField,
   type FullProfIntReflection,
 } from "@/core/export/fullprofInt";
-import { squaredF, squaredFromText } from "@/core/diffraction/squaredF";
+import { refusePhaseSign, squaredF, squaredFromOf, squaredFromText, type SquaredFrom } from "@/core/diffraction/squaredF";
 import type { Vec3 } from "@/core/math/types";
 
 /** One malformed-input diagnostic: where, what was expected, what was found. */
@@ -73,7 +75,7 @@ export interface FullProfIntParse {
   /** Ipow flag from the wavelength line (0/1/2), if present. */
   readonly ipow?: number;
   /** The file lists F (Itypdata 1), squared on reading: how many of the F were negative. */
-  readonly fromF?: { readonly negative: number };
+  readonly fromF?: SquaredFrom;
   /** The declared Fortran format line, verbatim (for round-trip re-emission). */
   readonly format: string;
   readonly title: string;
@@ -368,6 +370,7 @@ export function parseFullProfInt(text: string, opts: FullProfIntParseOptions = {
       throw new Error(`FullProf .int: line ${i + 1}: ${h} ${k} ${l} has ${iObs} in twinned data (Ipow = 1): it overlaps with the next reflection of positive intensity, which is the sum of both. MATERIA reads each row as one reflection. Load data of one twin domain, or detwinned, and describe the twin with TWIN/BASF.`);
     }
     if (ipow === 1 && code != null) domains.add(code);
+    if (itypdata === 1) refusePhaseSign(`FullProf .int: line ${i + 1}`, { h, k, l }, iObs, sigma ?? 0);
     const f2 = itypdata === 1 ? squaredF(iObs, sigma ?? 0) : null;
     if (f2 && iObs < 0) negative++;
     reflections.push({
@@ -389,7 +392,7 @@ export function parseFullProfInt(text: string, opts: FullProfIntParseOptions = {
     ...(wavelength !== undefined ? { wavelength } : {}),
     ...(itypdata !== undefined ? { itypdata } : {}),
     ...(ipow !== undefined ? { ipow } : {}),
-    ...(itypdata === 1 ? { fromF: { negative } } : {}),
+    ...(itypdata === 1 ? { fromF: squaredFromOf("FullProf .int", negative, reflections.length) } : {}),
     format,
     title,
     skipped,

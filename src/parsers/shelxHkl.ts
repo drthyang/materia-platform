@@ -32,8 +32,10 @@
  * (2008) 112; SHELX-2018 manual, HKLF instruction and .fcf LIST 4.
  */
 
-import { squaredF } from "@/core/diffraction/squaredF";
+import { refusePhaseSign, squaredF, squaredFromOf, type SquaredFrom } from "@/core/diffraction/squaredF";
 import type { Reflection2 } from "@/core/diffraction/merge";
+import { cifLoops } from "@/parsers/cif";
+import { isSatelliteIndex } from "@/core/diffraction/satellites";
 
 export interface ShelxParseOptions {
   /** Drop `0 0 0` rows that carry an intensity (the forward beam). Default false. */
@@ -74,12 +76,12 @@ export interface ShelxHklParse {
   /** `0 0 0` rows dropped by `skipForwardBeam` (the all-zero terminator is not counted). */
   readonly forwardBeamSkipped: number;
   /** A loop of F, squared on reading: how many were negative. */
-  readonly fromF?: { readonly negative: number };
+  readonly fromF?: SquaredFrom;
 }
 
 /** True when the text is a CIF reflection loop (a SHELX `.fcf`, LIST 4/6). */
 export function isCifReflectionLoop(text: string): boolean {
-  return /^\s*_refln[_.]index_h\b/im.test(text);
+  return /^(?:[^#\n]*\s)?_refln[_.]index_h\b/im.test(text);
 }
 
 /**
@@ -107,7 +109,7 @@ export function cifRadiation(text: string): { kind: "xray" | "neutron"; waveleng
 
 /** True when the reflection loop carries calculated values: a refinement's listing, not data reduction's output. */
 export function isRefinementListing(text: string): boolean {
-  return isCifReflectionLoop(text) && /^\s*_refln[_.]F_(squared_)?calc\b/im.test(text);
+  return isCifReflectionLoop(text) && /^(?:[^#\n]*\s)?_refln[_.]F_(squared_)?calc\b/im.test(text);
 }
 
 function fixedField(line: string, start: number, width: number): number | null {
@@ -175,60 +177,54 @@ export function parseShelxHkl(text: string, opts: ShelxParseOptions = {}): Shelx
 /**
  * Parse a SHELX/CIF **.fcf** reflection loop (LIST 4/6): a `loop_` with
  * `_refln_index_h/k/l` and `_refln_F_squared_meas` + `_..._sigma` (or
- * `_refln_F_meas` for LIST 6, squared on read). Column order is taken from the
- * loop header, so exports with reordered columns still load.
+ * `_refln_F_meas`, squared on read, a negative F as −F²: squaredF.ts), σ also as `_…_meas_su`. Column order is
+ * taken from the loop header, so exports with reordered columns still load; the
+ * rows from the values, as CIF has them, wherever the lines end.
  */
 export function parseFcf(text: string, opts: ShelxParseOptions = {}): ShelxHklParse {
-  const lines = text.split(/\r?\n/);
-  const reflections: Reflection2[] = [];
   let skipped = 0;
   let forwardBeamSkipped = 0;
 
-  // Find a loop_ whose headers include the reflection index tags.
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i]!.trim() !== "loop_") continue;
-    const tags: string[] = [];
-    let j = i + 1;
-    while (j < lines.length && lines[j]!.trim().startsWith("_")) {
-      tags.push(lines[j]!.trim().toLowerCase());
-      j++;
-    }
-    const col = (name: string): number => tags.indexOf(name);
+  // The first loop with the reflection's indices and a measured value.
+  for (const loop of cifLoops(text)) {
+    // The dictionary's newer spelling is _refln.F_meas.
+    const tags = loop.headers.map((h) => h.replace(".", "_"));
+    const col = (...names: string[]): number => tags.findIndex((t) => names.includes(t));
     const hi = col("_refln_index_h");
     const ki = col("_refln_index_k");
     const li = col("_refln_index_l");
     if (hi < 0 || ki < 0 || li < 0) continue;
     const fSqMeas = col("_refln_f_squared_meas");
-    const fSqSig = col("_refln_f_squared_sigma");
-    const fMeas = col("_refln_f_meas");
-    const fSig = col("_refln_f_sigma");
     const squared = fSqMeas >= 0;
-    const iCol = squared ? fSqMeas : fMeas;
-    const sCol = squared ? fSqSig : fSig;
+    const iCol = squared ? fSqMeas : col("_refln_f_meas");
+    const sCol = squared ? col("_refln_f_squared_sigma", "_refln_f_squared_meas_su") : col("_refln_f_sigma", "_refln_f_meas_su");
     if (iCol < 0) continue;
-    let fromF = { negative: 0 };
-
-    for (; j < lines.length; j++) {
-      const t = lines[j]!.trim();
-      if (t === "" || t === "loop_" || t.startsWith("_") || t.startsWith("#")) break;
-      const parts = t.split(/\s+/);
-      if (parts.length < tags.length) { if (t.length) skipped++; continue; }
-      const h = Number(parts[hi]);
-      const k = Number(parts[ki]);
-      const l = Number(parts[li]);
-      const rawI = Number(parts[iCol]);
-      const rawS = sCol >= 0 ? Number(parts[sCol]) : 0;
-      if (![h, k, l, rawI].every(Number.isFinite)) { skipped++; continue; }
+    if (loop.malformed) throw new Error(loop.malformed);
+    const reflections: Reflection2[] = [];
+    let negative = 0;
+    loop.rows.forEach((row, r) => {
+      const h = Number(row[hi]);
+      const k = Number(row[ki]);
+      const l = Number(row[li]);
+      const rawI = Number(row[iCol]);
+      const rawS = sCol >= 0 ? Number(row[sCol]) : 0;
+      if (![h, k, l, rawI].every(Number.isFinite)) { skipped++; return; }
+      // The loop is one stream of values, so a column missing in every row shifts them when the count still divides: the indices show it,
+      // unless they land on whole numbers. Whole is what the page takes for whole (satellites.ts): 0.9999 of a rounded cell transformation is 1.
+      if (isSatelliteIndex(h, k, l)) throw new Error(`.fcf: line ${loop.lines[r]!}: the indices ${h} ${k} ${l} are not whole numbers. Either a column is missing (the loop's tags do not match its values), or these are satellites: load satellites as a plain h k l list or as a FullProf .int file; a CIF loop of satellites is not read.`);
       // A CIF loop has no terminator row, so every `0 0 0` here is a forward
       // beam (nuclear) or the satellite at k (fundamental-indexed magnetic).
-      if (h === 0 && k === 0 && l === 0 && opts.skipForwardBeam) { forwardBeamSkipped++; continue; }
+      if (h === 0 && k === 0 && l === 0 && opts.skipForwardBeam) { forwardBeamSkipped++; return; }
       // A loop of F and σ(F) is converted to F², as a FullProf file of F is.
       const s = Number.isFinite(rawS) ? rawS : 0;
-      if (!squared) fromF = { negative: fromF.negative + (rawI < 0 ? 1 : 0) };
+      if (!squared) {
+        refusePhaseSign(`.fcf: line ${loop.lines[r]!}`, { h, k, l }, rawI, s);
+        if (rawI < 0) negative++;
+      }
       const { fSq: intensity, sigma } = squared ? { fSq: rawI, sigma: s } : squaredF(rawI, s);
       reflections.push({ h, k, l, intensity, sigma });
-    }
-    if (reflections.length) return { reflections, hasBatches: false, skipped, forwardBeamSkipped, ...(squared ? {} : { fromF }) };
+    });
+    if (reflections.length) return { reflections, hasBatches: false, skipped, forwardBeamSkipped, ...(squared ? {} : { fromF: squaredFromOf(".fcf", negative, reflections.length) }) };
   }
-  return { reflections, hasBatches: false, skipped, forwardBeamSkipped };
+  return { reflections: [], hasBatches: false, skipped, forwardBeamSkipped };
 }
