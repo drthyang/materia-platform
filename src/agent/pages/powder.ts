@@ -23,9 +23,6 @@ function stepSettings(step: MagneticPanelState | null): unknown {
 
 const powderPlan = planFrom(POWDER_PLANS);
 
-/** The magnetic changes whose outcome has the wR of a model, or puts that model on the page: each says the points left out of it. */
-const MODEL_FITS: ReadonlySet<string> = new Set(["choose_magnetic_group", "refine_moments", "continue_magnetic_refinement"]);
-
 export const POWDER_PAGE: PageAdapter<PowderAgentPort> = {
   page: "powder",
   own: (port) => (port.technique === "powder" ? port : null),
@@ -56,5 +53,5 @@ export const POWDER_PAGE: PageAdapter<PowderAgentPort> = {
     requireStructure(spec.name, s);
     return powderPlan(spec, input, s, port);
   },
-  outcome: (name, port) => (isMagneticTool(name) ? { ...magneticOutcome(name, port), ...(MODEL_FITS.has(name) ? leftOutView(port.state()) : {}) } : name === "refine" ? refineChecks(port.state()) : {}),
+  outcome: (name, port) => (isMagneticTool(name) ? magneticOutcome(name, port) : name === "refine" ? refineChecks(port.state()) : {}),
 };

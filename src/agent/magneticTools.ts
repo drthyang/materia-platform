@@ -365,12 +365,13 @@ export const MAGNETIC_PLANS: Pick<Plans<PowderAgentPort>, MagneticChangeTool> = 
   },
 };
 
-/** What the step shows after a change, for the outcome. */
+/** What the step shows after a change, for the outcome; with the chosen model's wR, or that model put on the page, the points left out of it. */
 export function magneticOutcome(name: string, port: PowderAgentPort): Record<string, unknown> {
   const h = port.magnetic?.();
-  if (!h || name === "continue_magnetic_refinement") return {};
+  if (!h) return {};
+  if (name === "continue_magnetic_refinement") return leftOutView(port.state());
   const v = magneticView(h.state());
-  if (name === "refine_moments" || name === "choose_magnetic_group") return { chosen: v.chosen ?? null, ...(v.nuclearOnlyWR !== undefined ? { nuclearOnlyWR: v.nuclearOnlyWR } : {}) };
+  if (name === "refine_moments" || name === "choose_magnetic_group") return { chosen: v.chosen ?? null, ...(v.nuclearOnlyWR !== undefined ? { nuclearOnlyWR: v.nuclearOnlyWR } : {}), ...leftOutView(port.state()) };
   if (name === "set_propagation_vector" || name === "select_magnetic_ions" || name === "set_moment_ties") return { k: v.k, kKind: v.kKind, candidates: v.candidates, groups: v.groups };
   return {};
 }
