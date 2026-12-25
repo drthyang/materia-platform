@@ -13,11 +13,12 @@ Three ways the CIF reader changed a structure and said nothing:
 
 The owner chose "read what is clear, refuse the rest" (2026-12-25).
 
-- A fraction (`1/3`, `-1/3`) or a Fortran exponent (`1.5D-2`) is read in full, and the page says so: "Read Fe1 1/3 as 0.33333."
+- Fractions (`1/3`, `-1/3`) and Fortran exponents (`1.5D-2`) are read in full. The note lists only values used in the structure. Unused values are still checked.
 - Anything else that is not a CIF number is refused by name: `_cell_length_a "5,431" is not a CIF number`. This covers `1.234,5`, `0.25x`, `1/0`, `2/3(1)`, `Infinity`, `0x10` and `1e400`.
 - Values with brackets read as before, including `0.25(?)` and `5.431(0.002)`.
-- U without a type is used. B is converted, U = B/8π², also under type `Uani` when the atom has no U row. U is preferred where both are given.
-- A row of zeros without a type is taken as a placeholder, and the atom keeps its U_iso. An atom typed isotropic stays isotropic.
+- Six missing cells (`?` or `.`) count as no tensor. With no tensor the atom keeps its U_iso or B_iso. An atom typed isotropic stays isotropic.
+- B is converted to U by dividing by 8π². When both tensors are complete, U is preferred unless U is all zero and B is nonzero.
+- Without a type, only a complete, nonzero tensor is used. A site typed `Uani` or `Bani` keeps a lone zero tensor.
 
 ## What moves
 
@@ -39,12 +40,13 @@ A file with a value like `5,431` used to load with a wrong number and is now ref
 
 ## Evidence
 
-- 42 of the 111 tests in the three test files fail on main. Here 101 pass and 10 are skipped, because they need data files that are not in the repository.
-- All 8 CIF and mCIF files in the repository give the same result as on main, through both readers.
-- Type check passes. Lint gives no error on the changed folders. The full test suite was not run locally; CI runs it.
+- 54 of the 123 tests in the three test files fail on main. Here 113 pass and 10 are skipped, because they need data files that are not in the repository.
+- All 8 CIF and mCIF files match `9a559af8` exactly through both readers. For two magnetic files the ordinary reader still asks for a space group. The results also match with P 1 selected.
+- Type checking and lint on the changed source files pass. The full suite was not run locally.
 - Validation: its pinned results were not rerun for this change.
 
 ## Not done
 
+- An anisotropic row with only some of its six cells missing is read as on main: under type `Uani` a missing cell becomes 0, otherwise the row is not used. Beta tensors are still not read. The owner decides on both separately.
 - A project saved from such a CIF keeps the old values. It does not hold the CIF, so MATERIA cannot detect this. The changelog says to load the CIF again.
 - Whole-number fields (space-group number, disorder group, multiplicity, ids in mode CIFs) are still read up to the first odd character. That is not part of this change.

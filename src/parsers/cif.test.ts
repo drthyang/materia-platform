@@ -54,6 +54,10 @@ describe("CIF number fields", () => {
     expect(() => parseCif(iron.replace("Fe1 0", `Fe1 ${raw}`))).toThrow(`Fe1 _atom_site_fract_x "${raw}" is not a CIF number`);
   });
 
+  it("refuses a fraction whose denominator overflows", () => {
+    expect(() => parseCifNumber(`1/${"9".repeat(309)}`)).toThrow("is not a CIF number");
+  });
+
   it("names the cell item and the value", () => {
     expect(() => parseCif(iron.replace("_a 5", "_a 5,431"))).toThrow('_cell_length_a "5,431" is not a CIF number');
     const read = parseCifWithSnaps(iron.replace("_a 5", "_a 10/2").replace("Fe1 0 0", "Fe1 -1/3 1.5D-2"));
@@ -81,6 +85,10 @@ describe("CIF number fields", () => {
     expect(read.numberNote).toContain("Mn1 +2/3 as 0.66667");
     expect(() => parseMagneticCif(text.replace("+2/3", "3x"))).toThrow('Mn1 _atom_site_moment.crystalaxis_z "3x"');
     expect(() => parseMagneticCif(text.replace("1/2 4d", "1/0 4d"))).toThrow('Mn1 _atom_site_occupancy "1/0"');
+  });
+
+  it("omits skipped zero moments from the note", () => {
+    expect(parseMagneticCif(syntheticMcif().replace("Mn1 0 0 3", "Mn1 0 0 0D0")).numberNote).toBeNull();
   });
 
   it("gives Mg the same neutron intensities from fractions and decimals", () => {
@@ -122,7 +130,8 @@ Fe1 ${row}
   const typed = (type: string): string => type ? iron.replace("Fe1 0 0 0", `_atom_site_adp_type\nFe1 0 0 0 ${type}`) : iron;
   const u = tensor("U", "0.05 0.02 0.01 0 0 0");
   // Bii = 8π² Uii, rounded to eight decimal places.
-  const b = tensor("B", "3.94784176(12) 1.57913670 0.78956835 0 0 0");
+  const bValues = "3.94784176(12) 1.57913670 0.78956835 0 0 0";
+  const b = tensor("B", bValues);
 
   it.each([["", u], ["?", u], [".", u], ["Bani", b], ["", b]] as const)("uses the tensor with type '%s'", (type, loop) => {
     const model = parseCif(typed(type) + loop);
@@ -138,12 +147,53 @@ Fe1 ${row}
     const zero = tensor(unit, "0 0 0 0 0 0");
     const iso = iron.replace("Fe1 0 0 0", "_atom_site_U_iso_or_equiv\nFe1 0 0 0 0.03");
     expect(parseCif(iso + zero).sites[0]!.adp).toEqual({ kind: "isotropic", bIso: EIGHT_PI_SQUARED * 0.03 });
-    expect(parseCif(typed(unit + "ani") + zero).sites[0]!.adp.kind).toBe("anisotropic");
+    expect(parseCif(typed(unit + "ani") + zero).sites[0]!.adp).toEqual({ kind: "anisotropic", uAniso: [0, 0, 0, 0, 0, 0] });
   });
 
-  it("uses a nonzero B tensor when an untyped U row is all zero", () => {
-    const model = parseCif(iron + tensor("U", "0 0 0 0 0 0") + b);
-    expect(model.sites[0]!.adp).toEqual(parseCif(iron + b).sites[0]!.adp);
+  it.each(["U", "B"])("keeps the isotropic value when every %s cell is missing", (unit) => {
+    const site = iron.replace("Fe1 0 0 0", `_atom_site_adp_type\n_atom_site_${unit}_iso_or_equiv\nFe1 0 0 0 ${unit}ani 0.03`);
+    const model = parseCif(site + tensor(unit, "? . ? . ? ."));
+    expect(model.sites[0]!.adp).toEqual({ kind: "isotropic", bIso: unit === "U" ? EIGHT_PI_SQUARED * 0.03 : 0.03 });
+  });
+
+  it.each([
+    ["", "0 0 0 0 0 0"], ["Uani", "? ? ? ? ? ?"], ["Uani", "0 0 0 0 0 0"], ["Bani", "0 0 0 0 0 0"],
+  ])("uses nonzero B for type '%s' and U row '%s'", (type, values) => {
+    const model = parseCif(typed(type) + `loop_
+_atom_site_aniso_label
+${columns("U")}
+${columns("B")}
+Fe1 ${values} ${bValues}
+`);
+    expect(model.sites[0]!.adp).toEqual({
+      kind: "anisotropic",
+      uAniso: [expect.closeTo(0.05, 9), expect.closeTo(0.02, 9), expect.closeTo(0.01, 9), 0, 0, 0],
+    });
+  });
+
+  it("uses an untyped tensor with a nonzero last component", () => {
+    expect(parseCif(iron + tensor("U", "0 0 0 0 0 0.01")).sites[0]!.adp).toEqual({
+      kind: "anisotropic", uAniso: [0, 0, 0, 0, 0, 0.01],
+    });
+  });
+
+  it("checks unused anisotropic values without listing them", () => {
+    const text = typed("Uiso") + tensor("U", "5D-2 2D-2 1D-2 0 0 0");
+    expect(() => parseCif(text.replace("5D-2", "5x"))).toThrow('Fe1 _atom_site_aniso_U_11 "5x"');
+    expect(parseCifWithSnaps(text).numberNote).toBeNull();
+  });
+
+  it("checks both isotropic columns but notes only the chosen values", () => {
+    const text = iron.replace("Fe1 0 0 0", "_atom_site_U_iso_or_equiv\n_atom_site_B_iso_or_equiv\nFe1 0 0 0 0.02 1.5D0");
+    expect(() => parseCif(text.replace("1.5D0", "1x"))).toThrow('Fe1 _atom_site_B_iso_or_equiv "1x"');
+    expect(parseCifWithSnaps(text).numberNote).toBeNull();
+    expect(parseCifWithSnaps(text.replace("0.02", "?")).numberNote).toBe("Read Fe1 1.5D0 as 1.5.");
+  });
+
+  it("notes the selected tensor alone", () => {
+    const site = iron.replace("Fe1 0 0 0", "_atom_site_U_iso_or_equiv\nFe1 0 0 0 2D-2");
+    const text = site + u.replace("0.05", "5D-2") + tensor("B", "4D0 2 1 0 0 0");
+    expect(parseCifWithSnaps(text).numberNote).toBe("Read Fe1 5D-2 as 0.05.");
   });
 
   it("converts B for Uani when the site has no U row", () => {
@@ -151,8 +201,8 @@ Fe1 ${row}
     expect(site.adp).toEqual({ kind: "anisotropic", uAniso: [4, 2, 1, 0, 0, 0].map((x) => x / EIGHT_PI_SQUARED) });
   });
 
-  it("prefers U and its uncertainties to B, even for Bani", () => {
-    const site = parseCif(typed("Bani") + b + u.replace("0.05", "0.04(2)")).sites[0]!;
+  it.each(["Uani", "Bani"])("prefers U and its uncertainties to B for %s", (type) => {
+    const site = parseCif(typed(type) + b + u.replace("0.05", "0.04(2)")).sites[0]!;
     expect(site.adp).toEqual({ kind: "anisotropic", uAniso: [0.04, 0.02, 0.01, 0, 0, 0] });
     expect(site.su!.uAniso).toEqual([0.02, 0, 0, 0, 0, 0]);
   });
@@ -187,6 +237,7 @@ describe("the su's a CIF gives", () => {
     expect(cifSu("-0.0094(15)")).toBeCloseTo(0.0015, 12);
     expect(cifSu("125(12)")).toBe(12);
     expect(cifSu("1.2e-3(4)")).toBeCloseTo(0.0004, 12);
+    expect(cifSu("1.2D-3(4)")).toBeCloseTo(0.0004, 12);
     expect(cifSu("0.5")).toBe(0);
     expect(cifSu("?")).toBe(0);
     expect(cifSu(undefined)).toBe(0);

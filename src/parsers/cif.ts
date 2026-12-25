@@ -50,10 +50,10 @@ export function cifSu(raw: string | undefined): number {
 
 /** Only optional columns have a fallback for missing values, "?" and ".". */
 function rowNumber(loop: Loop, row: string[], label: string, readings: string[]) {
-  return (column: number, fallback?: number): number => {
+  return (column: number, fallback?: number, used = true): number => {
     const raw = row[column]?.trim() ?? "";
     if (fallback !== undefined && (raw === "" || raw === "?" || raw === ".")) return fallback;
-    return parseCifNumber(raw, loop.headers[column], readings, label);
+    return parseCifNumber(raw, loop.headers[column], used ? readings : undefined, label);
   };
 }
 
@@ -445,10 +445,15 @@ interface AnisoAdp {
   readonly uAniso: Tensor;
   readonly su: Tensor | undefined;
   readonly complete: boolean;
+  readonly readings: string[];
+}
+
+function nonzeroTensor(row: AnisoAdp | undefined): boolean {
+  return row?.complete === true && row.uAniso.some((v) => v !== 0);
 }
 
 /** Keep each tensor and its uncertainties together, both in U units. */
-function parseAnisotropicAdps(loops: Loop[], unit: "u" | "b", readings: string[]): Map<string, AnisoAdp> {
+function parseAnisotropicAdps(loops: Loop[], unit: "u" | "b"): Map<string, AnisoAdp> {
   const prefix = `_atom_site_aniso_${unit}_`;
   const loop = findLoop(loops, (h) => h.includes(prefix + "11"));
   const adps = new Map<string, AnisoAdp>();
@@ -461,10 +466,13 @@ function parseAnisotropicAdps(loops: Loop[], unit: "u" | "b", readings: string[]
   const divisor = unit === "b" ? EIGHT_PI_SQUARED : 1;
   for (const row of loop.rows) {
     const label = row[iLabel]!;
+    const readings: string[] = [];
     const read = rowNumber(loop, row, label, readings);
     const values = columns.map((i) => read(i, NaN) / divisor);
+    if (values.every(Number.isNaN)) continue;
     const su = columns.map((i) => cifSu(row[i]) / divisor) as Tensor;
     adps.set(label, {
+      readings,
       complete: values.every(Number.isFinite),
       uAniso: values.map((v) => Number.isNaN(v) ? 0 : v) as Tensor,
       su: su.some((x) => x > 0) ? su : undefined,
@@ -550,8 +558,8 @@ function symbolNoteOf(sites: readonly { readonly label: string; readonly own: st
 function parseSites(items: Map<string, string>, loops: Loop[], readings: string[]): { readonly sites: AtomSite[]; readonly symbolNote: string | null } {
   const atomLoop = findLoop(loops, (h) => h.some((k) => k.includes("atom_site_fract_x")));
   if (!atomLoop) return { sites: [], symbolNote: null };
-  const anisoU = parseAnisotropicAdps(loops, "u", readings);
-  const anisoB = parseAnisotropicAdps(loops, "b", readings);
+  const anisoU = parseAnisotropicAdps(loops, "u");
+  const anisoB = parseAnisotropicAdps(loops, "b");
 
   const col = (name: string): number =>
     atomLoop.headers.findIndex((h) => h.toLowerCase() === name);
@@ -599,20 +607,23 @@ function parseSites(items: Map<string, string>, loops: Loop[], readings: string[
     const label = iLabel >= 0 ? row[iLabel]! : element;
     const number = rowNumber(atomLoop, row, label, readings);
     const position: Vec3 = [number(iX), number(iY), number(iZ)];
-    // A mixed loop may give U for one site and B for another.
-    const uIso = number(iU, NaN);
-    const bIsoRead = number(iB, 0);
-    const bIso = Number.isNaN(uIso) ? bIsoRead : EIGHT_PI_SQUARED * uIso;
     const adpType = cifText(row[iAdpType])?.toLowerCase();
     const u = anisoU.get(label);
     const b = anisoB.get(label);
     let aniso: AnisoAdp | undefined;
-    if (adpType === "uani") aniso = u ?? b;
-    else if (adpType === "bani") aniso = u?.complete ? u : b;
-    else if (adpType === undefined) {
+    if (adpType === "uani" || adpType === "bani") {
+      if (u?.complete && b?.complete) aniso = [u, b].find(nonzeroTensor) ?? u;
+      else if (adpType === "uani") aniso = u ?? b;
+      else aniso = u?.complete ? u : b;
+    } else if (adpType === undefined) {
       // Without a type, an all-zero row is a placeholder.
-      aniso = [u, b].find((row) => row?.complete && row.uAniso.some((v) => v !== 0));
+      aniso = [u, b].find(nonzeroTensor);
     }
+    // Check both columns, but only report the values used.
+    if (aniso) readings.push(...aniso.readings);
+    const uIso = number(iU, NaN, !aniso);
+    const bIsoRead = number(iB, 0, !aniso && Number.isNaN(uIso));
+    const bIso = Number.isNaN(uIso) ? bIsoRead : EIGHT_PI_SQUARED * uIso;
     const adp = aniso ? { kind: "anisotropic" as const, uAniso: aniso.uAniso } : { kind: "isotropic" as const, bIso };
     // The published su's, kept beside the values for comparing a re-refinement's esds (U from B: su/8π²).
     const suPosition: [number, number, number] = [cifSu(row[iX]), cifSu(row[iY]), cifSu(row[iZ])];
@@ -776,7 +787,8 @@ function parseMoments(loops: Loop[], readings: string[]): MagneticMoment[] {
 
   const moments: MagneticMoment[] = [];
   for (const row of momLoop.rows) {
-    const number = rowNumber(momLoop, row, row[iLabel]!, readings);
+    const momentReadings: string[] = [];
+    const number = rowNumber(momLoop, row, row[iLabel]!, momentReadings);
     const components: Vec3 = [
       iX >= 0 ? number(iX) : 0,
       iY >= 0 ? number(iY) : 0,
@@ -784,6 +796,7 @@ function parseMoments(loops: Loop[], readings: string[]): MagneticMoment[] {
     ];
     // Skip zero moments (e.g. non-magnetic atoms listed with 0,0,0).
     if (components[0] === 0 && components[1] === 0 && components[2] === 0) continue;
+    readings.push(...momentReadings);
     moments.push({ siteLabel: iLabel >= 0 ? row[iLabel]! : "", frame: "crystallographic", components });
   }
   return moments;
