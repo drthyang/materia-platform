@@ -43,7 +43,9 @@ jobs:
   # "CI passed" checks that. Refresh the times now and then (stale ones make CI
   # slower, never incomplete):
   #   node scripts/ci/test-shards.mjs refresh <run id> [<run id> ...]
-  # The number of shards is the length of the matrix list, written once.
+  # The number of shards is the length of the matrix list, written once. With 16
+  # and the build, a run takes 17 of the 20 jobs GitHub runs at a time for this
+  # account; two runs at once share the 20, so the later one waits for machines.
   test:
     name: test (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
