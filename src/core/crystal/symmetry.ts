@@ -41,8 +41,10 @@ function parseComponent(raw: string): { row: Vec3; translation: number } {
       } else {
         // CIF and magnetic CIF often round thirds and sixths. Restore them
         // before h·t amplifies the error and hides allowed reflections.
+        // Quarters end as decimals, so 0.2508 is an origin shift, not a rounded 1/4.
         const value = parseFloat(token);
-        translation += /\.\d{3}/.test(token) ? snap12(value) : value;
+        const rounded = /\.\d{3}/.test(token) && Math.round(value * 12) % 3 !== 0;
+        translation += rounded ? snap12(value) : value;
       }
     }
   }

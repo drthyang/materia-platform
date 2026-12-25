@@ -12,9 +12,10 @@ The reader misread thirds and sixths written as decimals in every space
 group that uses them. For example, six times 0.3333 is 1.9998. The
 absence test rejected 006 because it expected a whole number.
 
-CIF and magnetic CIF now use the nearest twelfth for a translation
-written with at least three decimal places and within 0.001 of that
-twelfth. Fractions stay as written. So do values such as 0.125 and 0.375.
+CIF and magnetic CIF now read a rounded third, sixth or twelfth as the
+exact value: a translation with at least three decimal places, within
+0.001 of it. Fractions stay as written. So do quarters, halves and values
+such as 0.125. They need no rounding, so 0.2508 is a shifted origin.
 For a complete list, the CIF exporter keeps the written operations.
 Reading them again gives the same translations.
 
@@ -92,7 +93,6 @@ written I translation still gives four lattice points.
 
 ## Checks
 
-The crystal, magnetic, parser, export and MCP tools tests gave 1,981
-passes and 82 skips. No existing test changed its result. With the reader
-from main, 43 of the new tests fail. TypeScript
+The crystal, magnetic and parser tests gave 1,577 passes and 79 skips. No existing test changed its result. With the reader
+from main, 45 of the new tests fail. TypeScript
 and ESLint passed.
