@@ -71,6 +71,12 @@ describe("CIF number fields", () => {
     expect(read.numberNote).toBe("Read Fe1 1/1000000 as 0.000001, Fe1 -2D-6 as -0.000002.");
   });
 
+  it("keeps distinct small coordinates in the note", () => {
+    const read = parseCifWithSnaps(iron.replace("Fe1 0 0", "Fe1 4D-6 5D-6"));
+    expect(read.structure.sites[0]!.position).toEqual([4e-6, 5e-6, 0]);
+    expect(read.numberNote).toBe("Read Fe1 4D-6 as 0.000004, Fe1 5D-6 as 0.000005.");
+  });
+
   it("gives one short note for many values", () => {
     const rows = ["Fe1", "Fe2", "Fe3"].map((label) => `${label} 1/3 2/3 1/4`).join("\n");
     const { numberNote } = parseCifWithSnaps(iron.replace("Fe1 0 0 0", rows));
@@ -150,6 +156,12 @@ Fe1 ${row}
     expect(parseCif(typed(unit + "ani") + zero).sites[0]!.adp).toEqual({ kind: "anisotropic", uAniso: [0, 0, 0, 0, 0, 0] });
   });
 
+  it.each(["Uani", "Bani"])("keeps a zero tensor for %s when both rows are zero", (type) => {
+    const zero = "0 0 0 0 0 0";
+    const model = parseCif(typed(type) + tensor("U", zero) + tensor("B", zero));
+    expect(model.sites[0]!.adp).toEqual({ kind: "anisotropic", uAniso: [0, 0, 0, 0, 0, 0] });
+  });
+
   it.each(["U", "B"])("keeps the isotropic value when every %s cell is missing", (unit) => {
     const site = iron.replace("Fe1 0 0 0", `_atom_site_adp_type\n_atom_site_${unit}_iso_or_equiv\nFe1 0 0 0 ${unit}ani 0.03`);
     const model = parseCif(site + tensor(unit, "? . ? . ? ."));
@@ -190,15 +202,18 @@ Fe1 ${values} ${bValues}
     expect(parseCifWithSnaps(text.replace("0.02", "?")).numberNote).toBe("Read Fe1 1.5D0 as 1.5.");
   });
 
-  it("notes the selected tensor alone", () => {
-    const site = iron.replace("Fe1 0 0 0", "_atom_site_U_iso_or_equiv\nFe1 0 0 0 2D-2");
+  it.each([["U", "2D-2"], ["B", "4D0"]])("notes the selected tensor alone and checks unused %s_iso", (unit, value) => {
+    const site = iron.replace("Fe1 0 0 0", `_atom_site_${unit}_iso_or_equiv\nFe1 0 0 0 ${value}`);
+    expect(() => parseCif(site.replace(value, "4x") + u)).toThrow(`Fe1 _atom_site_${unit}_iso_or_equiv "4x"`);
     const text = site + u.replace("0.05", "5D-2") + tensor("B", "4D0 2 1 0 0 0");
     expect(parseCifWithSnaps(text).numberNote).toBe("Read Fe1 5D-2 as 0.05.");
   });
 
-  it("converts B for Uani when the site has no U row", () => {
-    const site = parseCif(typed("Uani") + tensor("B", "4 2 1 0 0 0")).sites[0]!;
-    expect(site.adp).toEqual({ kind: "anisotropic", uAniso: [4, 2, 1, 0, 0, 0].map((x) => x / EIGHT_PI_SQUARED) });
+  it.each([
+    ["Uani", tensor("B", "4 2 1 0 0 0"), [4, 2, 1, 0, 0, 0].map((x) => x / EIGHT_PI_SQUARED)],
+    ["Bani", u, [0.05, 0.02, 0.01, 0, 0, 0]],
+  ] as const)("uses the other tensor when %s has no matching row", (type, loop, uAniso) => {
+    expect(parseCif(typed(type) + loop).sites[0]!.adp).toEqual({ kind: "anisotropic", uAniso });
   });
 
   it.each(["Uani", "Bani"])("prefers U and its uncertainties to B for %s", (type) => {

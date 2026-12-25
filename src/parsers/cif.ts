@@ -33,8 +33,8 @@ export function parseCifNumber(raw: string, item = "", readings?: string[], labe
     throw new Error(`${where} "${raw}" is not a CIF number`.trim());
   }
   if (fraction || /[dD]/.test(decimal?.[1] ?? "")) {
-    const rounded = Number(value.toFixed(5));
-    readings?.push(`${label ?? item} ${text} as ${rounded || value}`);
+    const rounded = Number(value.toPrecision(5));
+    readings?.push(`${label ?? item} ${text} as ${Number.isFinite(rounded) ? rounded : value}`);
   }
   return value;
 }
