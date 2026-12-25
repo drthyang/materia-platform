@@ -57,7 +57,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - run: npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=default --reporter=json --outputFile.json=test-report/report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-report-${{ matrix.shard }}-of-${{ strategy.job-total }}
+          path: test-report/report.json
 
   # The one check to require in branch protection: green only when the build
   # and every shard are green. It runs even when one of them failed or was
