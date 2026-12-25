@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   parseSymmetryOperation,
   parseMagneticSymmetryOperation,
+  operationKey,
   applyOperation,
   siteMultiplicity,
   isReflectionAbsent,
@@ -17,6 +18,23 @@ const P63MMC_XYZ = [
 const P63MMC = P63MMC_XYZ.map(parseSymmetryOperation);
 
 describe("symmetry — parsing", () => {
+  it.each([
+    ["0.333", 1 / 3], [".6667", 2 / 3], ["-0.1667", -1 / 6], ["0.8333", 5 / 6], ["0.0833", 1 / 12],
+    ["0.125", 0.125], ["0.375", 0.375], ["0.0625", 0.0625], ["0.2", 0.2], ["0.332", 0.332],
+    ["1/2+1/3", 1 / 2 + 1 / 3], ["333/1000", 0.333],
+  ])("reads the translation %s in both kinds of operation", (shift, expected) => {
+    const xyz = `x,y,${shift}+z`;
+    expect(parseSymmetryOperation(xyz).translation[2]).toBe(expected);
+    expect(parseMagneticSymmetryOperation(`${xyz},-1`).translation[2]).toBe(expected);
+  });
+
+  it.each([[0.9999999999999999, true], [0.9999, true], [31 / 32, false]])(
+    "compares a shift of %s with zero before rounding to twelfths", (shift, same) => {
+      const id = parseSymmetryOperation("x,y,z");
+      expect(operationKey({ ...id, translation: [shift, 0, 0] }) === operationKey(id)).toBe(same);
+    },
+  );
+
   it("parses a rotation+translation operation", () => {
     const op = parseSymmetryOperation("x-y,x,1/2+z");
     // First component x-y → row [1, -1, 0].

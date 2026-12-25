@@ -39,7 +39,10 @@ function parseComponent(raw: string): { row: Vec3; translation: number } {
         const [num, den] = token.split("/");
         translation += parseFloat(num!) / parseFloat(den!);
       } else {
-        translation += parseFloat(token);
+        // CIF and magnetic CIF often round thirds and sixths. Restore them
+        // before h·t amplifies the error and hides allowed reflections.
+        const value = parseFloat(token);
+        translation += /\.\d{3}/.test(token) ? snap12(value) : value;
       }
     }
   }
@@ -98,9 +101,9 @@ export function composeOperations(a: SymmetryOperation, b: SymmetryOperation): S
 
 /** A canonical key (rotation + wrapped translation) for comparing operations mod lattice. */
 export function operationKey(op: SymmetryOperation): string {
-  const t = wrapFractional(op.translation);
   const r = op.rotation.map((row) => row.map((v) => Math.round(v)).join(",")).join(";");
-  const tt = t.map((v) => Math.round(((v % 1) + 1) % 1 === 0 ? 0 : v * 12) / 12).join(",");
+  // Wrap near-integers before rounding the key. Rounding first would turn 31/32 into zero.
+  const tt = op.translation.map((v) => Math.round(snapWrap(v) * 12) / 12).join(",");
   return `${r}|${tt}`;
 }
 

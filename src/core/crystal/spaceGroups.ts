@@ -27,8 +27,7 @@ import type { SpaceGroup, SymmetryOperation, UnitCell } from "@/core/crystal/typ
 import type { Vec3 } from "@/core/math/types";
 import { SPACE_GROUP_DATA, type SpaceGroupData } from "@/core/crystal/spaceGroupData";
 import {
-  centringTranslations, composeOperations, formatOperationXyz, isLatticeVector,
-  operationKey, parseSymmetryOperation, snapLatticeVector,
+  centringTranslations, composeOperations, isLatticeVector, operationKey, parseSymmetryOperation,
 } from "@/core/crystal/symmetry";
 import { wrapFractional } from "@/core/math/vec3";
 
@@ -506,7 +505,7 @@ function rhombohedralHexCenteringOps(hermannMauguin: string, cell: UnitCell): Sy
  * - If it already carries operations, close them with any missing centring
  *   implied by the Hermann–Mauguin lattice letter (a CIF may list only the
  *   primitive general positions, or only a generating subset). Returns the input
- *   unchanged when already complete, so the original objects/ordering are kept.
+ *   unchanged when complete and duplicate-free, preserving the original order.
  *   Explicit operations are authoritative: they fix the setting.
  * - Otherwise build it from the setting table via
  *   {@link resolveSpaceGroupSetting} (number, symbol, optional Hall symbol, and
@@ -524,23 +523,16 @@ export function completeSpaceGroup(
   if (sg.operations.length > 0) {
     const hm = sg.hermannMauguin ?? "";
     const obverse = cell ? rhombohedralHexCenteringOps(hm, cell) : [];
-    if (obverse.length) {
-      // The reverse translation may appear only after closing the written generators.
-      const written = expandGenerators(sg.operations);
-      if (isLatticeVector([1 / 3, 2 / 3, 1 / 3], centringTranslations(written))) {
-        // Sums of thirds just below 1 must share a key with zero.
-        const distinct = new Map<string, SymmetryOperation>();
-        for (const op of written) {
-          const translation = wrapFractional(snapLatticeVector(op.translation));
-          const key = operationKey({ ...op, translation });
-          if (!distinct.has(key)) distinct.set(key, { ...op, translation, xyz: formatOperationXyz(op.rotation, translation) });
-        }
-        return distinct.size === sg.operations.length ? sg : { ...sg, operations: [...distinct.values()] };
-      }
+    let closed = expandGenerators([...sg.operations, ...centeringOperations(hm)]);
+    // The reverse translation may appear only after closing the written generators.
+    if (obverse.length && !isLatticeVector([1 / 3, 2 / 3, 1 / 3], centringTranslations(closed))) {
+      // Start from the written rows to preserve the order of obverse subsets.
+      closed = expandGenerators([...sg.operations, ...obverse]);
     }
-    // Keep the original generator order for obverse subsets and implicit centring.
-    const closed = expandGenerators([...sg.operations, ...centeringOperations(hm), ...obverse]);
-    return closed.length === sg.operations.length ? sg : { ...sg, operations: closed };
+    if (closed.length === sg.operations.length && new Set(sg.operations.map(operationKey)).size === closed.length) {
+      return sg;
+    }
+    return { ...sg, operations: closed };
   }
   return spaceGroupFromSetting(
     resolveSpaceGroupSetting(

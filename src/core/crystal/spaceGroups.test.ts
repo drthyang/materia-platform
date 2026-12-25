@@ -24,7 +24,9 @@ import {
   siteMultiplicity,
 } from "@/core/crystal/symmetry";
 import { parseCif } from "@/parsers/cif";
+import { generateReflections } from "@/core/diffraction/reflections";
 import { nuclearStructureFactorSquared } from "@/core/diffraction/structureFactor";
+import { structureToCif } from "@/core/export/cif";
 import { classifyPointGroup } from "@/core/crystal/pointGroup";
 import { exampleStructure } from "@/examples/mn3ga";
 import { dataExists, readData, LOCAL_DATA } from "@/testSupport/data";
@@ -307,6 +309,74 @@ _atom_site_fract_y
 _atom_site_fract_z
 _atom_site_U_iso_or_equiv
 Fe1 Fe ${position} 0.01`, "iron", setting ? { spaceGroupSetting: setting } : {});
+
+  describe.each([
+    { setting: "obverse", ops: obverse }, { setting: "reverse", ops: reverse },
+  ])("$setting R 3", ({ setting, ops }) => {
+    // One index per threefold rotation and Friedel family: −h < k ≤ 0, or positive 00l.
+    const expected = new Set(["0,0,3", "0,0,6", "0,0,9", "0,0,12"]);
+    for (let h = 1; h <= 5; h++) for (let k = 1 - h; k <= 0; k++) for (let l = -12; l <= 12; l++) {
+      const invD2 = 4 * (h * h + h * k + k * k) / (3 * 5 ** 2) + l * l / 12 ** 2;
+      const phase = setting === "obverse" ? -h + k + l : h - k + l;
+      if (invD2 <= 1 && phase % 3 === 0) expected.add([h, k, l].join(","));
+    }
+
+    describe.each([
+      { list: "full", rows: ops }, { list: "generators", rows: [ops[1]!, ops[3]!] },
+    ])("$list", ({ rows }) => {
+      it.each([
+        ["1/3", "2/3"], ["0.333333", "0.666667"], ["0.33333", "0.66667"], ["0.3333", "0.6667"], ["0.333", "0.667"],
+      ])("gives the allowed families for %s", (one, two) => {
+        const written = rows.map((op) => op.replaceAll("1/3", one).replaceAll("2/3", two));
+        const { cell, spaceGroup } = iron(written, { position: "0.13 0.27 0.19" });
+        const families = generateReflections(cell, spaceGroup, 1, 12);
+        expect.soft(spaceGroup.operations).toHaveLength(9);
+        expect(new Set(families.map(({ h, k, l }) => [h, k, l].join(",")))).toEqual(expected);
+      });
+    });
+
+    it("replaces a second identity with the missing operation", () => {
+      const sg = iron([...ops.slice(0, -1), "x,y,z"]).spaceGroup;
+      expect(sg.operations).toHaveLength(9);
+      expect(keySet(sg)).toEqual(new Set(ops.map(parseSymmetryOperation).map(operationKey)));
+    });
+  });
+
+  it.each([
+    ["P 31", [3, 6, 9, 12]], ["P 61", [6, 12]], ["P 62", [3, 6, 9, 12]],
+  ] as const)("keeps the allowed 00l for %s with decimal screw translations", (symbol, allowed) => {
+    const ops = buildSpaceGroup(symbol).operations.map(({ xyz }) =>
+      xyz.replace(/[12]\/3|[15]\/6/g, (f) => (Number(f[0]) / Number(f[2])).toFixed(4)));
+    const { cell, spaceGroup } = iron(ops, { symbol });
+    const families = generateReflections(cell, spaceGroup, 1, 12);
+    expect(families.filter(({ h, k }) => !h && !k).map(({ l }) => l)).toEqual(allowed);
+  });
+
+  it("keeps 36 obverse R -3 c operations when glide shifts are sums", () => {
+    const ops = buildSpaceGroup("R -3 c:H").operations.map(({ xyz }) =>
+      xyz.replace("5/6", "1/2+1/3").replace("1/6", "1/2+2/3"));
+    expect(iron(ops, { symbol: "R -3 c" }).spaceGroup.operations).toHaveLength(36);
+  });
+
+  it.each(["-y+1/3,x-y,z", "-y+0.333,x-y,z", "x+1/2,y+1/2,z+1/2", "x+1/2,y+1/2,z"])(
+    "still adds obverse centring when %s gives no reverse translation", (op) => {
+      const sg = iron(["x,y,z", op]).spaceGroup;
+      expect(keySet(sg)).toContain(operationKey(parseSymmetryOperation("x+2/3,y+1/3,z+1/3")));
+    },
+  );
+
+  it("reads the same reverse operations back from a decimal CIF", () => {
+    const model = iron(decimals);
+    const back = parseCif(structureToCif(model));
+    expect(back.spaceGroup.operations).toEqual(model.spaceGroup.operations);
+    expect(back.spaceGroup.operations.map((op) => op.translation))
+      .toEqual(reverse.map((xyz) => parseSymmetryOperation(xyz).translation));
+  });
+
+  it("recognises reverse centring written in sixths", () => {
+    const sg = iron(["-y,x-y,z", "x+2/6,y+4/6,z+2/6"]).spaceGroup;
+    expect(keySet(sg)).toEqual(new Set(reverse.map(parseSymmetryOperation).map(operationKey)));
+  });
 
   // The three rotations fix Fe. The three lattice points give phases 1, w, w²
   // with w = exp(2πi(h−k+l)/3) in reverse. Replace h−k+l by −h+k+l in obverse.

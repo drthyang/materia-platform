@@ -1,101 +1,98 @@
 # Reverse R centring in a hexagonal CIF
 
-The written operations fix the setting. For an R group in a hexagonal
-cell, the reader first closes the operations in the file. Two generators
-can produce the reverse translation (⅓, ⅔, ⅓) even when neither lists it
-directly. If the group contains that translation, the reader keeps the
-reverse lattice. A Hall symbol, a suffix or a chosen setting cannot
-override it. With only the primitive rotations, the reader still adds
+The written operations set the R centring. The reader combines the
+generators first. If they give the translation (⅓, ⅔, ⅓), the cell is
+reverse. A Hall symbol, a suffix or a chosen setting cannot override
+that translation. With only the primitive rotations, the reader adds
 the obverse points.
 
-## Reverse files
+## Decimal translations
 
-Ten of the 12 tests in this group fail on 9a559af8, and all 12 pass now.
-R 3 gave 27 operations, whether the file has the plain symbol, Hall `R 3`,
-`R 3 :H`, `R 3 :R`, `R 3 r`, decimals such as `x+0.3333,y+0.6667,z+0.3333`
-or a chosen setting of `R 3:R`. Each now gives the nine operations in file
-order. R −3 c with Hall `-R 3 2"c` gave 252 operations. It now keeps all 36
-in order.
+The reader misread thirds and sixths written as decimals in every space
+group that uses them. For example, six times 0.3333 is 1.9998. The
+absence test rejected 006 because it expected a whole number.
 
-For Fe at the origin of R 3, a = b = 5 Å, c = 12 Å and Uiso = 0.01 Å²,
-the three lattice phases cancel unless h − k + l is a multiple of three.
-The neutron F² values below use a scattering length of 9.45 fm.
+CIF and magnetic CIF now use the nearest twelfth for a translation
+written with at least three decimal places and within 0.001 of that
+twelfth. Fractions stay as written. So do values such as 0.125 and 0.375.
+For a complete list, the CIF exporter keeps the written operations.
+Reading them again gives the same translations.
 
-| R 3 with Hall R 3 | Operations | 101 | 011 | 110 | 003 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Before | 27 | 0 | 0 | 6790.7 | 7057.2 |
-| After | 9 | 0 | 784.8 | 754.5 | 784.1 |
+The test cell has a = b = 5 Å, c = 12 Å and γ = 120°. Fe is at
+(0.13, 0.27, 0.19). The table counts powder families from d = 1 to 12 Å
+for full operation lists.
 
-Two generators also give nine operations. A general R −3 m site has 36
-images. Its intensities agree with the obverse structure after reversing
-a and b and changing (h, k, l) to (−h, −k, l).
+| Space group | Written third | Before (main) | Now |
+| --- | --- | ---: | ---: |
+| R 3 obverse | 1/3 | 59 | 59 |
+| R 3 obverse | 0.3333 | 3 | 59 |
+| R 3 obverse | 0.333 | 0 | 59 |
+| R 3 reverse | 1/3 | 21 | 59 |
+| R 3 reverse | 0.3333 | 0 | 59 |
+| R 3 reverse | 0.333 | 0 | 59 |
+| P 31 | 0.3333 | 171 | 174 |
 
-## Comparison with 9a559af8
+Obverse R 3 requires −h + k + l to be a multiple of three. Reverse R 3
+requires h − k + l to be a multiple of three. Full lists and two
+generators give the same 59 families for each setting. The tests cover
+exact thirds and decimals with three to six places. All 20 cases kept
+the operation order and reflection families after CIF export and import.
 
-All eight repository CIF and mCIF files gave the same operations in the
-same order. So did all 564 tabulated settings, both with full lists and
-with one operation per rotation. All 511 nonempty subsets of obverse R 3
-matched, including the 44 that already produced extra rows. Each comparison
-ran with and without a Hall symbol. The subset check also covered `R 3 :H`,
-`R 3 :R` and `R 3 r`.
+With four decimal places, P 31 and P 62 gave only l = 3 along 00l.
+Both now give l = 3, 6, 9 and 12. P 61 gave none. It now gives l = 6
+and 12.
 
-## Six extra rows in obverse R −3 c
+## Operation counts
 
-Both versions read 36 operations when the z shifts are written as `5/6`
-and `1/6`. Writing the same shifts as `1/2+1/3` and `1/2+2/3` gives 42,
-with or without Hall. Rounding puts some sums just below one. The reader
-counts six operations twice. The load message shows 42. This behaviour
-is unchanged.
+Adding thirds can give a number just below one. The reader now treats
+a translation within 0.001 of a whole number as zero when comparing
+operations. A shift of 31/32 stays distinct from zero.
 
-The run used the same cell and Fe site as above. To isolate the effect of
-the six rows, the comparison removed only those rows from a copy of the
-parsed model. All 32 powder families from d = 1 to 6 Å and all their neutron
-F² values matched exactly. The neutron PDF used a scale of one, zero damping
-and broadening, and a 0.01 Å step from 0.5 to 12 Å. All 1,151 points matched
-exactly.
-
-| Quantity | 36 rows | 42 rows |
+| Input | Before | Now |
 | --- | ---: | ---: |
-| Fe multiplicity at (0, 0, 0) | 6 | 6 |
-| Multiplicity at (0.13, 0.27, 0.19) | 36 | 36 |
-| Neutron F² (1 0 4), fm² | 3012.809638 | 3012.809638 |
-| Powder multiplicities (1 0 4), (2 −1 3), (0 0 6) | 6, 12, 2 | 6, 12, 2 |
-| Number density, atoms/Å³ | 0.02309401 | 0.02309401 |
-| Mass density from 55.845 g/mol, g/cm³ | 2.141572 | 2.141572 |
-| G(3.50 Å), Å⁻² | 3.786830 | 3.786830 |
+| R 3 obverse, full list with 0.3333 | 30 | 9 |
+| R 3 obverse, two generators with exact thirds | 18 | 9 |
+| R −3 c obverse, shifts written as `1/2+1/3` and `1/2+2/3` | 42 | 36 |
 
-The number of rows fixing the origin rises from 6 to 12. The site symmetry
-still has order 6. The atom and reflection counts use distinct positions
-and indices.
+If an R 3 list repeats the identity and omits one operation, the reader
+restores all nine distinct operations in either setting.
 
-The CIF, the GSAS-II bundle's CIF and the magnetic CIF each wrote 42 rows
-instead of 36. One extra row was `x,y,z+1.000`. Both CIFs read back as 42.
-The magnetic CIF with k = 0 read back as 36. The FullProf `.pcr` files were
-byte-for-byte identical, including the Fe occupancy of 0.16667. The PDFfit2
-`.stru` files were identical and listed six atoms.
+All 564 complete lists in the space group table kept their order.
+With one operation per rotation, only two results changed. R 3 c went
+from 21 to 18 operations and R −3 c from 42 to 36. Of the 511 nonempty
+obverse R 3 subsets, 44 lost extra rows. The other 467 kept their order.
 
-## Imports and saved projects
+## Reverse intensities
 
-New imports on the single-crystal, powder and PDF pages and through the
-client use the reverse reflection condition. The output fields stay the
-same. Validation arm A keeps its recorded values. Arms B and C use the
-corrected intensities for reverse input.
+Adding obverse points to a reverse list gave 27 operations for R 3 and
+252 for R −3 c. The reader now keeps 9 and 36 respectively.
 
-Old single-crystal, powder and PDF projects retain all 27 saved operations.
-A translation such as (0, 0, ⅓) fits neither conventional R lattice.
-It cannot tell us which setting the file originally used.
+For Fe at the origin in the same cell, Uiso = 0.01 Å². These neutron F²
+values use a scattering length of 9.45 fm.
 
-## Left open
+| Reverse R 3 with Hall R 3 | Operations | 101 | 011 | 110 | 003 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| With extra obverse points | 27 | 0 | 0 | 6790.7 | 7057.2 |
+| Reverse only | 9 | 0 | 784.8 | 754.5 | 784.1 |
 
-For reverse R 3, CIF, magnetic CIF and the bundle's CIF keep the nine
-operations on rereading. The `.pcr` gives only R 3, which defaults to obverse.
-Page labels also say only R 3. The lost-centring message quotes the obverse
-rule. An explicit R supercell bound assumes obverse and child decomposition
-rejects reverse. A C symbol with a written I translation still gives four
-lattice points.
+A general R −3 m site has 36 images. Its intensities agree with the
+obverse structure after reversing a and b and changing (h, k, l) to
+(−h, −k, l).
+
+## Saved projects and limits
+
+Saved projects retain their stored operations, also those with decimal
+thirds. Reload the original CIF to correct them. A list with both sets of
+lattice points cannot tell us which setting the file used.
+
+The FullProf `.pcr` and page labels still say only R 3. The lost-centring
+message quotes the obverse rule. An explicit R supercell bound assumes
+obverse and child decomposition rejects reverse. A C symbol with a
+written I translation still gives four lattice points.
 
 ## Checks
 
-The 13 targeted test files gave 237 passes. Ten tests needed unavailable
-local data. Type checking and lint on the two TypeScript files passed.
-The full suite and the validation runs were not repeated.
+The crystal, magnetic, parser, export and MCP tools tests gave 1,981
+passes and 82 skips. No existing test changed its result. With the reader
+from main, 43 of the new tests fail. TypeScript
+and ESLint passed.
