@@ -61,7 +61,7 @@ jobs:
           --reporter=default --reporter=github-actions
           --reporter=json --outputFile.json=test-report/report.json
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard != 3 }}
         with:
           name: test-report-${{ matrix.shard }}-of-${{ strategy.job-total }}
           path: test-report/report.json
