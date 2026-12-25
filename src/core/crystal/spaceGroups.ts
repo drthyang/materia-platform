@@ -26,7 +26,10 @@
 import type { SpaceGroup, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
 import { SPACE_GROUP_DATA, type SpaceGroupData } from "@/core/crystal/spaceGroupData";
-import { composeOperations, operationKey, parseSymmetryOperation } from "@/core/crystal/symmetry";
+import {
+  centringTranslations, composeOperations, formatOperationXyz, isLatticeVector,
+  operationKey, parseSymmetryOperation, snapLatticeVector,
+} from "@/core/crystal/symmetry";
 import { wrapFractional } from "@/core/math/vec3";
 
 /** A hard cap on closure size: no standard space group exceeds 192 general
@@ -500,7 +503,7 @@ function rhombohedralHexCenteringOps(hermannMauguin: string, cell: UnitCell): Sy
 /**
  * Ensure a space group has a complete operation list.
  *
- * - If it already carries operations, close them together with the centring
+ * - If it already carries operations, close them with any missing centring
  *   implied by the Hermann–Mauguin lattice letter (a CIF may list only the
  *   primitive general positions, or only a generating subset). Returns the input
  *   unchanged when already complete, so the original objects/ordering are kept.
@@ -519,13 +522,24 @@ export function completeSpaceGroup(
   options: { readonly hall?: string; readonly setting?: string } = {},
 ): SpaceGroup {
   if (sg.operations.length > 0) {
-    const centering = sg.hermannMauguin
-      ? [
-          ...centeringOperations(sg.hermannMauguin),
-          ...(cell ? rhombohedralHexCenteringOps(sg.hermannMauguin, cell) : []),
-        ]
-      : [];
-    const closed = expandGenerators([...sg.operations, ...centering]);
+    const hm = sg.hermannMauguin ?? "";
+    const obverse = cell ? rhombohedralHexCenteringOps(hm, cell) : [];
+    if (obverse.length) {
+      // The reverse translation may appear only after closing the written generators.
+      const written = expandGenerators(sg.operations);
+      if (isLatticeVector([1 / 3, 2 / 3, 1 / 3], centringTranslations(written))) {
+        // Sums of thirds just below 1 must share a key with zero.
+        const distinct = new Map<string, SymmetryOperation>();
+        for (const op of written) {
+          const translation = wrapFractional(snapLatticeVector(op.translation));
+          const key = operationKey({ ...op, translation });
+          if (!distinct.has(key)) distinct.set(key, { ...op, translation, xyz: formatOperationXyz(op.rotation, translation) });
+        }
+        return distinct.size === sg.operations.length ? sg : { ...sg, operations: [...distinct.values()] };
+      }
+    }
+    // Keep the original generator order for obverse subsets and implicit centring.
+    const closed = expandGenerators([...sg.operations, ...centeringOperations(hm), ...obverse]);
     return closed.length === sg.operations.length ? sg : { ...sg, operations: closed };
   }
   return spaceGroupFromSetting(

@@ -479,6 +479,9 @@ release fixes bugs.
 
 ### Fixed
 
+- A hexagonal CIF whose operations give reverse R centring now keeps that setting.
+  For R 3 this restores the nine operations and the correct reflection intensities.
+  A project saved from such a file keeps the wrong operations: load the CIF again.
 - **Riding hydrogens on the powder and PDF pages** (a structure that carries them, from an MCP
   caller or a project): a riding hydrogen has no B, U or position row of its own there, as on
   the single-crystal page; hydrogens that share one refined U_iso have one "shared B" row; the
