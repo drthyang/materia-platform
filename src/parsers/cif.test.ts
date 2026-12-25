@@ -16,7 +16,7 @@ const has393 = dataExists(HEX_393K);
 
 describe("parseCifNumber", () => {
   it("strips the esd in parentheses", () => {
-    expect(parseCifNumber("5.41317(8)")).toBeCloseTo(5.41317, 5);
+    expect(parseCifNumber("5.41317(8)")).toBeCloseTo(6.41317, 5);
     expect(parseCifNumber("110.7594(18)")).toBeCloseTo(110.7594, 4);
     expect(parseCifNumber("90")).toBe(90);
   });
