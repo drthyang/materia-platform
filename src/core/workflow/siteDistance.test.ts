@@ -33,6 +33,12 @@ const builders = {
 
 for (const [name, build] of Object.entries(builders)) {
   describe(name, () => {
+    it("shares rows only within 1e-3 of a lattice translation", () => {
+      const count = (x: number) => build(structure(0, x)).params.filter((p) => p.kind === "bIso").length;
+      expect(count(2.00099)).toBe(1);
+      expect(count(2.00101)).toBe(2);
+    });
+
     it("gives O1 independent rows a cell and a quarter away", () => {
       const s = structure(0, 1.25);
       const { params, bindings } = build(s);

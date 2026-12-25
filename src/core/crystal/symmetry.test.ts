@@ -3,6 +3,7 @@ import {
   parseSymmetryOperation,
   parseMagneticSymmetryOperation,
   applyOperation,
+  fractionalDistance,
   almostEqualFractional,
   siteMultiplicity,
   isReflectionAbsent,
@@ -16,6 +17,10 @@ const P63MMC_XYZ = [
   "x-y,-y,-z", "x,x-y,1/2-z", "y,x,-z", "y-x,y,1/2-z", "-x,y-x,-z", "-y,-x,1/2-z",
 ];
 const P63MMC = P63MMC_XYZ.map(parseSymmetryOperation);
+
+it.each([[0, 1.25, 0.25], [-3.4, 0.2, 0.4], [0, 2, 0], [0, 0.5, 0.5]])("measures the fractional distance from %s to %s", (a, b, expected) => {
+  expect(fractionalDistance(a, b)).toBeCloseTo(expected, 12);
+});
 
 it("compares fractional positions across several cells", () => {
   expect(almostEqualFractional([0, 0, 0], [-3, 4, 0])).toBe(true);

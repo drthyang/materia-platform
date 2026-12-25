@@ -25,7 +25,7 @@ export function openStep(history: ProjectHistory, id: string): { readonly snapsh
   const step = restoreHistoryStep(history, id);
   // A step's structures are read as a project's are; the open said which sites moved.
   const { structures } = snapProjectStructures(step.structures, step.workspace);
-  const { workspace, note } = reopenedWorkspace(structures, step.workspace);
+  const { workspace, note } = reopenedWorkspace(structures, step.workspace, step.structures);
   return { snapshot: { structures, workspace }, note };
 }
 

@@ -897,11 +897,9 @@ export function App(): JSX.Element {
       file = parseProject(text);
       // Sites on their exact special positions, as a structure file's are on load (snapOnOpen.ts).
       const snap = snapProjectStructures(file.structures, file.workspace);
-      file = { ...file, structures: snap.structures };
       snapped = snap.snapped;
-      // A PDF workspace on an earlier own-mode basis is converted (positions kept) or refused.
-      const reopened = reopenedWorkspace(file.structures, file.workspace);
-      file = { ...file, workspace: reopened.workspace };
+      const reopened = reopenedWorkspace(snap.structures, file.workspace, file.structures);
+      file = { ...file, structures: snap.structures, workspace: reopened.workspace };
       reopenNote = reopened.note;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

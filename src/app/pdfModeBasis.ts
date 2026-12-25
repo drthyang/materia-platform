@@ -33,6 +33,7 @@ import { withoutCrossBatchFit } from "@/app/reopenMergedFit";
 import { readOtherwiseText, withoutSatelliteFit } from "@/app/reopenSatelliteFit";
 import { withoutMergedSatellitesFit } from "@/app/reopenMergedSatellites";
 import { riderOwnBinding, withoutRiderRows } from "@/app/reopenRidingRows";
+import { sharedSiteNote } from "@/app/reopenSharedSites";
 import { severalKText } from "@/core/export/fullprofInt";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfWorkspace, Workspace } from "@/core/project/types";
@@ -201,15 +202,22 @@ function atomicReopen(structure: StructureModel, ws: PdfWorkspace, saved: readon
  * batches, or of indices cut to whole numbers, with its note; throws
  * ProjectFileError, with the plain reason, when it is refused.
  */
-export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace): { readonly workspace: Workspace; readonly note: string | null } {
+export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace, saved = structures): { readonly workspace: Workspace; readonly note: string | null } {
+  const sites = sharedSiteNote(saved, ws);
   const opened = reopenedByPage(structures, ws);
   // A moment in Cartesian components that the magnetic modes drive (a project written by hand or by an MCP client): read along the
   // crystal axes now, which changes its calculated intensities. The model is taken along the axes (so a save by this version stores it
   // so, and says this no more), its saved fit is not shown and its esds go, the values stay. Said in one line, the page only.
   const cartesian = cartesianModeMomentText(opened.workspace);
-  if (!cartesian) return opened;
-  const workspace = alongAxesWithoutFit(structures, opened.workspace);
-  return { workspace, note: opened.note ? `${opened.note} ${cartesian}` : cartesian };
+  if (!sites && !cartesian) return opened;
+  let workspace = opened.workspace;
+  if (cartesian) workspace = alongAxesWithoutFit(structures, workspace);
+  // Powder keeps its saved rows. The other pages rebuild them with separate sites.
+  if (sites && workspace.technique !== "powder" && workspace.refinement.lastResult) {
+    const { lastResult: _r, ...refinement } = workspace.refinement;
+    workspace = { ...workspace, refinement: { ...refinement, parameters: refinement.parameters.map(withoutEsd) } };
+  }
+  return { workspace, note: [opened.note, cartesian, sites].filter((n) => n !== null).join(" ") };
 }
 
 /** The workspace with its magnetic models along the crystal axes of the cell at its values, and without its saved fit or esds. */
