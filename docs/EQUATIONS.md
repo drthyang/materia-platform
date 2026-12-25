@@ -931,7 +931,8 @@ forms:  Δχ² = (Rw_sphere² − Rw_exp²) / min(Rw²) · max(1, N − P) · N_
   `sphereEnvelope`.
 - Test: `core/workflow/pdfTwoPhaseJoint.test.ts` (the analytic columns
   against finite differences; a G(r) made with exp(−r/6 Å) read back),
-  `core/workflow/xiBenchmark.test.ts` (independent: an atomistic G(r) of
+  `core/workflow/xiBenchmark.test.ts` and `xiBenchmarkOwnAverage.test.ts`
+  (independent: an atomistic G(r) of
   ξ = 10 Å from an engine of its own, checked against diffpy.srreal; the
   readings are pinned beside the truth).
 

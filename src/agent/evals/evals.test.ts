@@ -27,5 +27,14 @@ describe("Agent evals, scripted", () => {
     expect(replayed.sort()).toEqual([...new Set(SCENARIOS.map((s) => evalGroup(s)))].sort());
   });
 
+  // The slow group's file replays its good case alone; each other case has a file of its own.
+  it("replays each other case of the slow scenarios in exactly one test file", () => {
+    const dir = resolve(__dirname);
+    const replayed = readdirSync(dir)
+      .filter((f) => /^evals.*\.test\.ts$/.test(f))
+      .flatMap((f) => [...readFileSync(resolve(dir, f), "utf8").matchAll(/slowScenarioReplays\("([^"]+)"\)/g)].map((m) => m[1]!));
+    expect(replayed.sort()).toEqual(["bad", "stage"]);
+  });
+
   scenarioReplays("powder");
 });

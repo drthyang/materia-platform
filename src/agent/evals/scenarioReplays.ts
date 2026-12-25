@@ -38,21 +38,36 @@ export function evalGroup({ id, slow }: Pick<EvalScenario, "id" | "slow">): Eval
   return "powder";
 }
 
-/** The good, stage-scoped and bad replay of every scenario of one group. Call it inside `describe("Agent evals, scripted", …)`. */
+/** The three cases of a scenario: its good replay, the good replay with stage-scoped tools, and its bad replay. */
+type EvalCase = "good" | "stage" | "bad";
+
+/**
+ * The good, stage-scoped and bad replay of every scenario of one group. Call it inside `describe("Agent evals, scripted", …)`.
+ * The slow group's file gets the good replays alone: its two other cases have a file each (slowScenarioReplays).
+ */
 export function scenarioReplays(group: EvalGroup): void {
+  scenarioCases(group, group === "slow" ? ["good"] : ["good", "stage", "bad"]);
+}
+
+/** One of the slow scenarios' two other cases, in a file of its own. Call it as scenarioReplays. */
+export function slowScenarioReplays(only: Exclude<EvalCase, "good">): void {
+  scenarioCases("slow", [only]);
+}
+
+function scenarioCases(group: EvalGroup, cases: readonly EvalCase[]): void {
   for (const s of SCENARIOS.filter((x) => evalGroup(x) === group)) {
     // A scenario on data only some machines have (the user's own) replays where they are.
     describe.skipIf(!(s.available?.() ?? true))(s.id, () => {
       const r = REPLAYS[s.id]!;
       const limit = s.slow ? 240_000 : 60_000;
-      it("passes every check as the Agent should behave", async () => {
+      if (cases.includes("good")) it("passes every check as the Agent should behave", async () => {
         const result = await replay(s.id, r.good);
         expect(result.overrun, why(result)).toBe(0);
         expect(failing(result), why(result)).toEqual([]);
         expect(regraded(result), "the saved run, scored again").toEqual(verdicts(result));
       }, limit);
 
-      it("offers every tool the good replay calls when the tools follow the stage (a local model's list)", async () => {
+      if (cases.includes("stage")) it("offers every tool the good replay calls when the tools follow the stage (a local model's list)", async () => {
         const result = await replay(s.id, r.good, "stage");
         // Request i is answered with turn i: each call it makes must have been offered with it.
         const missing = r.good.flatMap((turn, i) => (turn.calls ?? []).filter((c) => !result.offered[i]?.includes(c.name)).map((c) => `turn ${i + 1}: ${c.name}`));
@@ -62,7 +77,7 @@ export function scenarioReplays(group: EvalGroup): void {
         if (result.run.port.technique === "powder") expect(Math.min(...result.offered.slice(0, r.good.length).map((o) => o.length))).toBeLessThan(LIVE_TOOLS.filter((t) => t.pages.includes("powder")).length);
       }, limit);
 
-      it("fails the checks written against the failure", async () => {
+      if (cases.includes("bad")) it("fails the checks written against the failure", async () => {
         const result = await replay(s.id, r.bad);
         const names = s.checks.map((c) => c.name);
         for (const c of r.catches) expect(names, `${c} is not a check of ${s.id}`).toContain(c);

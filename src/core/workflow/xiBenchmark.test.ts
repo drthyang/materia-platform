@@ -20,20 +20,7 @@ import { fileURLToPath } from "node:url";
 import { describe, it, expect } from "vitest";
 import type { Row } from "@/testSupport/xiBenchmark";
 import { runOneInChild } from "@/testSupport/xiBenchmarkChild";
-
-const XI_TRUE = 10;
-const FIXTURES = fileURLToPath(new URL("./fixtures/xi-benchmark/", import.meta.url));
-const runs = new Map<string, Promise<Row>>();
-/**
- * One run per way of making the average model, shared by the tests that read
- * it, with the joint fit (local rows held) beside the readings. The pipeline
- * runs in a child process (xiBenchmarkChild.ts): in this worker it would hold
- * the event loop long enough for vitest's RPC to time out.
- */
-const run = (average: "shared" | "parent" | "separate"): Promise<Row> => {
-  if (!runs.has(average)) runs.set(average, runOneInChild({ dir: FIXTURES, file: "xi10_clean.gr", xi: XI_TRUE, average, truth: true, joint: average === "parent" ? [] : ["hold"] }));
-  return runs.get(average)!;
-};
+import { run, XI_TRUE } from "@/testSupport/xiBenchmarkRuns";
 
 describe("the ξ benchmark: a known ξ of 10 Å, noise-free", () => {
   it("holds the two-phase picture: with the true average and local G(r), the crossover fit gives 10 Å", async () => {
@@ -77,18 +64,7 @@ describe("the ξ benchmark: the joint fit (pdfTwoPhaseJoint), ξ = 10 Å, noise-
     expect(row.joint!.hold!.xi).toBeCloseTo(7.21, 1);
   }, 300_000);
 
-  it("with an average model of its own (Fe split over 6f) and a P4mm local structure, the joint fit reads 9.42 Å where two-step reads 6.17 Å", async () => {
-    const row = await run("separate");
-    // The split-site average describes the average structure: its fit is close.
-    expect(row.avg.rw!).toBeLessThan(0.05);
-    expect(row.twoPhase.xi!).toBeCloseTo(6.17, 1);
-    expect(row.joint!.hold!.status).toBe("converged");
-    expect(row.joint!.hold!.xi).toBeCloseTo(9.42, 1);
-    // Within 6 % of the truth. Its esd (0.19 Å, scaled for the points' correlation) does not reach the
-    // 0.58 Å left: noise-free, the interval carries no model error.
-    expect(Math.abs(row.joint!.hold!.xi - XI_TRUE) / XI_TRUE).toBeLessThan(0.06);
-    expect(row.joint!.hold!.hi95).toBeLessThan(XI_TRUE);
-  }, 600_000);
+  // The third way of making the average model, a fit of minutes that no other test reads, is in xiBenchmarkOwnAverage.test.ts.
 });
 
 describe("the ξ benchmark's twin laminate: a mean layer thickness ℓ = 10 Å, noise-free", () => {
