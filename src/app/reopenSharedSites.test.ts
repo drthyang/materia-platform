@@ -181,6 +181,44 @@ it("distinguishes a literal +1 in a magnitude partner's name from a group size",
   expect(tiedMoments(sites, grouped)).toContain("Fe1 and Fe1+1 were treated as one site");
 });
 
+const iron = (label: string) => ({ ...atom("Fe", 0.5), label });
+
+it("keeps a single-crystal fit when Fe+2 is a separate iron site", () => {
+  const file = makeExampleSingleCrystalProject();
+  const sites = [iron("Fe+2"), atom("Fe", 0), atom("Ni1", 0), atom("Fe2", 1.25)];
+  const s = { ...structure, sites };
+  const mag = buildMagneticModel(s, [0, 0, 0], sites.map((a) => a.label), s.spaceGroup.operations, { tieEqualMagnitude: true });
+  const refinement = { parameters: mag.params, bindings: mag.bindings, lastResult };
+  const workspace = { ...file.workspace, magnetic: mag.magnetic, refinement };
+  const opened = open({ ...file, structures: [s], workspace });
+  expect(opened.note).toBeNull();
+  expect(opened.workspace.refinement.lastResult).toEqual(lastResult);
+});
+
+it.each([
+  ["Fe+2", 1.25, 0.75, "Fe and Ni1 were treated as one site"],
+  ["Fe+1", 0, 1.25, "Fe, Ni1, and Co1 were grouped into shared sites"],
+] as const)("distinguishes %s from the shared Fe group", (label, ni, co, expected) => {
+  const sites = [iron(label), atom("Fe", 0), atom("Ni1", ni), atom("Co1", co)];
+  const model = sites.map((site) => site.position[0] === 1.25 ? atom(site.label, 0) : site);
+  expect(tiedMoments(sites, model)).toBe(`${expected} by mistake when this project was saved. ${reload}`);
+});
+
+it.each(["Fe M1", "Fe orbit 2"])("keeps the full reference name %s", (label) => {
+  const sites = [iron(label), atom("Ni1", 0), atom("Co1", 1.25)];
+  expect(tiedMoments(sites, [iron(label), atom("Ni1", 0), atom("Co1", 0)])).toBe(`${warning.replace("C1 and O1", "Ni1 and Co1")} ${reload}`);
+});
+
+it("recognises a shared pair split into two magnetic orbits from P -1 to P 1", () => {
+  const s = { ...structure, spaceGroup: buildSpaceGroup(2), sites: [atom("Ni1", 0.2), atom("Co1", 1.45)] };
+  const model = { ...s, sites: [atom("Ni1", 0.2), atom("Co1", 0.2)] };
+  const mag = buildMagneticModel(model, [0, 0, 0], ["Ni1", "Co1"], structure.spaceGroup.operations, { tieEqualMagnitude: "all" });
+  expect(mag.params[0]!.label).toContain("=|M| Ni1+1 orbit 2");
+  const refinement = { parameters: mag.params, bindings: mag.bindings };
+  const workspace = { ...powder.workspace, magnetic: mag.magnetic, refinement };
+  expect(open({ ...powder, structures: [s], workspace }).note).toBe(`${warning.replace("C1 and O1", "Ni1 and Co1")} ${reload}`);
+});
+
 const pdf = makeExamplePdfProject();
 const pdfWs = pdf.workspace as PdfWorkspace;
 const modes = buildSymmetryModes(structure);
@@ -217,6 +255,18 @@ it("clears PDF spin errors and the boxcar run, keeping the plan", () => {
   const opened = open({ ...pdf, structures: [structure], workspace }).workspace as PdfWorkspace;
   expect(opened.spinModel?.parameters.map((p) => [p.value, p.esd])).toEqual([[1, undefined], [0, undefined], [0, undefined]]);
   expect(opened.boxcar).toEqual(pdfWs.boxcar);
+});
+
+it.each([
+  ["lastRun", { lastRun: { windows: [], width: 5, restarts: 0, freeIds: ["B_C1"], series: [] } }],
+  ["joint", { joint: { localRows: "hold", range: { min: 1, max: 5 }, local: { source: "structure" }, basis: { average: {} }, exp: null, sphere: null } }],
+] as const)("reports clearing boxcar.%s without a refinement result", (_, run) => {
+  const spec = rows(pdfWs, together);
+  const refinement = { parameters: spec.params, bindings: spec.bindings };
+  const workspace = { ...pdfWs, boxcar: { ...pdfWs.boxcar!, ...run }, refinement };
+  const opened = open({ ...pdf, structures: [structure], workspace });
+  expect(opened.note).toBe(`${warning} Its last fit was cleared. ${reload}`);
+  expect((opened.workspace as PdfWorkspace).boxcar).toEqual(pdfWs.boxcar);
 });
 
 it("recognises a shared U alone, with no fit to clear", () => {

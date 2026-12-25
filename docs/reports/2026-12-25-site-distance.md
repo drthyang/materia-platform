@@ -27,11 +27,11 @@ On the powder and PDF pages the second atom also got occupancy 0 (the site's tot
 
 Opening a project or returning to a history step checks the saved rows. If a pair was grouped by mistake, one note names the whole group. It lists up to six atoms and counts the rest. The last atom can be affected even if it shares the first atom's position. Its occupancy depends on all the others.
 
-A moment row can tie several sites to the same magnitude. For example, in `Fe1+1 M 1 (Mx) =|M| Co1`, the first two bindings name the atoms sharing Fe1's site. Co1 shares only the magnitude. Equal magnitudes alone give no warning.
+A moment row can tie several sites to the same magnitude. In `Fe1+1 M 1 (Mx) =|M| Co1`, `Fe1+1` can mean Fe1 and one more atom or a single atom named Fe1+1. Co1 shares only the magnitude. Equal magnitudes alone give no warning. When the labels of the file's atoms do not settle which is meant, the row gives no note. This needs labels such as Fe, Fe+1 and Fe+1+1 in one structure.
 
 The warning changes no parameter values. On the powder page the rows and fit stay as saved. The note reads “C1 and O1 were treated as one site by mistake when this project was saved. Load the structure again and refit.”
 
-The single-crystal and PDF pages rebuild the rows. If the file held a fit result, they clear it and add “Its last fit was cleared.” They remove error bars even when the file has no fit result. The PDF page also removes spin parameter errors and the last boxcar run. It keeps the scan plan.
+The single-crystal and PDF pages rebuild the rows. If a fit was saved, they clear it and add “Its last fit was cleared.” This also applies when the only saved fit is a PDF boxcar run. They remove error bars even when the file has no fit result. The PDF page also removes spin parameter errors and the last boxcar run. It keeps the scan plan.
 
 One limit remains. If the user saves the project again without loading the structure again, the single-crystal and PDF pages give no note the next time, because the saved rows are now separate. The values from the old fit are still there, for example an occupancy of 0. The powder page keeps giving the note.
 

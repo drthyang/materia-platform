@@ -16,19 +16,31 @@ function mistakenPair(a: AtomSite, b: AtomSite): boolean {
 /** momentModel writes each unit as "Fe1+2" (Fe1 and two more), optionally
  * followed by an orbit number. Its bindings are consecutive, even when the
  * amplitude belongs to another unit. A magnitude tie alone is not a site. */
-function tiedMomentGroups(label: string, bound: AtomSite[]): AtomSite[][] {
+function tiedMomentGroups(label: string, bound: AtomSite[], sites: ReadonlyMap<string, AtomSite>): AtomSite[][] {
   const [head, partners] = label.split(" =|M| ");
   if (!head || !partners) return [];
-  const units = [head.split(" M")[0]!, ...partners.split(", ")].map((name) => name.replace(/ orbit \d+$/, ""));
-  // If both Fe1 and Fe1+1 are listed, they are separate units.
-  const sizes = new Map(units.map((name) => [name, 1]));
+  const reference = head.replace(/ M(?: \d+)?(?: cos| amp)? \([^()]*\)$/, "");
+  const units = new Set([reference, ...partners.split(", ")].map((name) =>
+    sites.has(name) ? name : name.replace(/ orbit \d+$/, ""),
+  ));
+  // A generated name takes precedence over a literal label. A name that
+  // could be either only decides the size if it is the sole candidate.
+  const generated = new Map<string, number>();
+  const possible = new Map<string, number>();
   for (const name of units) {
     const extra = /^(.*)\+(\d+)$/.exec(name);
-    if (extra && !sizes.has(extra[1]!)) sizes.set(extra[1]!, 1 + Number(extra[2]));
+    if (!extra || !sites.has(extra[1]!)) {
+      if (!sites.has(name)) return [];
+      continue;
+    }
+    const sizes = sites.has(name) ? possible : generated;
+    const base = extra[1]!;
+    sizes.set(base, sizes.has(base) ? 0 : 1 + Number(extra[2]));
   }
   const groups: AtomSite[][] = [];
   for (let i = 0; i < bound.length;) {
-    const size = sizes.get(bound[i]!.label);
+    const base = bound[i]!.label;
+    const size = generated.get(base) ?? (units.has(base) ? 1 : possible.get(base));
     if (!size || i + size > bound.length) return [];
     if (size > 1) groups.push(bound.slice(i, i + size));
     i += size;
@@ -90,7 +102,7 @@ export function sharedSiteNote(structures: readonly StructureModel[], ws: Worksp
       if (bound.size < 2) continue;
       const tie = equal.get(id);
       const members = [...bound];
-      for (const group of tie ? tiedMomentGroups(tie, members) : [members]) {
+      for (const group of tie ? tiedMomentGroups(tie, members, sites) : [members]) {
         // The builders compare each site with the first member of its group.
         if (group.some((site) => mistakenPair(group[0]!, site))) {
           for (const member of group) affected.add(member.label);
@@ -102,6 +114,7 @@ export function sharedSiteNote(structures: readonly StructureModel[], ws: Worksp
   if (!names.length) return null;
   const who = names.length > 6 ? `${names.slice(0, 6).join(", ")}, and ${names.length - 6} more` : new Intl.ListFormat("en").format(names);
   const what = names.length === 2 ? "treated as one site" : "grouped into shared sites";
-  const cleared = ws.technique !== "powder" && ws.refinement.lastResult ? " Its last fit was cleared." : "";
+  const boxcar = ws.technique === "pdf" ? ws.boxcar : undefined;
+  const cleared = ws.technique !== "powder" && (ws.refinement.lastResult || boxcar?.lastRun || boxcar?.joint) ? " Its last fit was cleared." : "";
   return `${who} were ${what} by mistake when this project was saved.${cleared} Load the structure again and refit.`;
 }
