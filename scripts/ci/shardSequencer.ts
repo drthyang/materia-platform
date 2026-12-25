@@ -67,7 +67,7 @@ export class ShardSequencer implements TestSequencer {
   async shard(specs: Specs): Promise<Specs> {
     const { index, count } = this.ctx.config.shard!;
     const mine = new Set(planShards(specs.map((s) => this.path(s)), this.times, count)[index - 1]);
-    return specs.filter((s) => mine.has(this.path(s)) && this.path(s) !== "src/core/math/fft.test.ts");
+    return specs.filter((s) => mine.has(this.path(s)) || (index <= 2 && this.path(s) === "src/core/math/fft.test.ts"));
   }
 
   async sort(specs: Specs): Promise<Specs> {
