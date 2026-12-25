@@ -8,6 +8,7 @@ import { normalize, resolve, sep } from "node:path";
 import { anthropicProxy } from "./src/agent/proxy";
 import { crossOriginIsolationHeaders } from "./src/app/crossOriginIsolation";
 import { runRecorder, type RunRecorder } from "./src/agent/replay/recorder";
+import { ShardSequencer } from "./scripts/ci/shardSequencer";
 
 /** The recorder, saying where each turn went. */
 function announced(recorder: RunRecorder, say: (id: string) => void): RunRecorder {
@@ -134,6 +135,9 @@ export default defineConfig(({ mode }) => ({
   test: {
     globals: true,
     environment: "node",
+    // The pattern is written again in scripts/ci/test-shards.mjs, which checks that CI ran every test file.
     include: ["src/**/*.{test,spec}.ts"],
+    // CI's machines (--shard) share the files by measured time.
+    sequence: { sequencer: ShardSequencer },
   },
 }));

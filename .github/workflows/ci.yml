@@ -31,16 +31,18 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/install
         with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
+          save: "true"
       - run: npm run build
       - run: npm run lint
 
-  # The test suite in shards, each on its own runner. vitest assigns every
-  # test file to exactly one shard, so together they run the whole suite.
+  # The test suite in shards, each on its own runner. The files are shared out
+  # by measured time (scripts/ci/shardSequencer.ts), each to exactly one shard,
+  # so together they run the whole suite; each shard reports what it ran, and
+  # "CI passed" checks that. Refresh the times now and then (stale ones make CI
+  # slower, never incomplete):
+  #   node scripts/ci/test-shards.mjs refresh <run id> [<run id> ...]
   # The number of shards is the length of the matrix list, written once.
   test:
     name: test (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -49,18 +51,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/install
+      # The first two reporters are vitest's own choice on GitHub; json is the report.
+      - run: >-
+          npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          --reporter=default --reporter=github-actions
+          --reporter=json --outputFile.json=test-report/report.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          name: test-report-${{ matrix.shard }}-of-${{ strategy.job-total }}
+          path: test-report/report.json
+          if-no-files-found: error
+          overwrite: true # a re-run of the job replaces its report
+          retention-days: 30
 
   # The one check to require in branch protection: green only when the build
-  # and every shard are green. It runs even when one of them failed or was
+  # and every shard are green, and the shards' reports show that every test file
+  # ran on exactly one of them. It runs even when one of them failed or was
   # cancelled (always(): keep it), so it reports a failure instead of staying
   # "skipped" (a skipped required check counts as passing).
   ci:
@@ -77,3 +88,14 @@ jobs:
         run: |
           echo "build: $BUILD, test shards: $TEST"
           test "$BUILD" = success && test "$TEST" = success
+      # Also after a failure above, to say which file or shard it was.
+      - uses: actions/checkout@v4
+        if: always()
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          pattern: test-report-*
+          path: test-reports
+      - name: Every test file ran on exactly one shard
+        if: always()
+        run: node scripts/ci/test-shards.mjs check test-reports
