@@ -40,7 +40,7 @@ A file with a value like `5,431` used to load with a wrong number and is now ref
 
 ## Evidence
 
-- 54 of the 123 tests in the three test files fail on main. Here 113 pass and 10 are skipped, because they need data files that are not in the repository.
+- 58 of the 128 tests in the three test files fail on main. Here 118 pass and 10 are skipped, because they need data files that are not in the repository.
 - All 8 CIF and mCIF files match `9a559af8` exactly through both readers. For two magnetic files the ordinary reader still asks for a space group. The results also match with P 1 selected.
 - Type checking and lint on the changed source files pass. The full suite was not run locally.
 - Validation: its pinned results were not rerun for this change.
