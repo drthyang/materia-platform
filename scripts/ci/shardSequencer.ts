@@ -76,7 +76,11 @@ export class ShardSequencer implements TestSequencer {
       return new BaseSequencer(this.ctx).sort(specs);
     }
     // Longest first, as planned: a long file started last would be what the machine waits for.
+    // vitest then runs the files environment by environment, in the order the environments first
+    // appear here. The few files on a DOM go first: after the long queue of the others, a slow one
+    // of them would be that last file.
     const order = new Map(longestFirst(specs.map((s) => this.path(s)), this.times).map((f, i) => [f, i]));
-    return [...specs].sort((a, b) => order.get(this.path(a))! - order.get(this.path(b))!);
+    const first = new Set(specs.filter((s) => /@vitest-environment\s/.test(readFileSync(s.moduleId, "utf8"))));
+    return [...specs].sort((a, b) => Number(first.has(b)) - Number(first.has(a)) || order.get(this.path(a))! - order.get(this.path(b))!);
   }
 }
