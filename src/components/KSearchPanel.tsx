@@ -15,6 +15,7 @@
 import { cifSpeciesNote, cifSymbols } from "@/core/export/species";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { StructureModel } from "@/core/crystal/types";
+import { fractionalDistance } from "@/core/crystal/symmetry";
 import type { Vec3 } from "@/core/math/types";
 import type { PowderPattern } from "@/core/diffraction/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
@@ -378,7 +379,7 @@ export function KSearchPanel({
       .map((l) => structure.sites.find((s) => s.label === l))
       .filter((s): s is NonNullable<typeof s> => s !== undefined);
     const coincide = (a: Vec3, b: Vec3): boolean =>
-      [0, 1, 2].every((i) => { const d = Math.abs(a[i]! - b[i]!); return Math.min(d, 1 - d) < 1e-3; });
+      [0, 1, 2].every((i) => fractionalDistance(a[i]!, b[i]!) < 1e-3);
     for (let i = 0; i < sel.length; i++) for (let j = i + 1; j < sel.length; j++) {
       if (coincide(sel[i]!.position, sel[j]!.position)) return true;
     }

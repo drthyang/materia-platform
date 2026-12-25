@@ -37,7 +37,7 @@
 import { isSatelliteIndex, wholeIndices } from "@/core/diffraction/satellites";
 import type { AtomSite, RidingRule, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 import { isCentrosymmetric, mergeEquivalents } from "@/core/diffraction/merge";
-import { isReflectionAbsent } from "@/core/crystal/symmetry";
+import { fractionalDistance, isReflectionAbsent } from "@/core/crystal/symmetry";
 import { isInversion, type OmittedMeasurement, type ResolutionRange, type SingleCrystalDataset, type SingleCrystalReflection, type TwinLaw } from "@/core/diffraction/types";
 import type { LargeAtomMove, ParameterBinding, ParameterKind, RefinementOptions, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { refine, type RefinementProblem } from "@/core/refinement/engine";
@@ -105,9 +105,7 @@ function groupSites(sites: readonly AtomSite[], tie: boolean): { key: string; re
     const g = groups.find((grp) => {
       const p = grp.rep.position;
       for (let i = 0; i < 3; i++) {
-        let d = Math.abs(p[i]! - s.position[i]!);
-        d = Math.min(d, 1 - d);
-        if (d > 1e-3) return false;
+        if (fractionalDistance(p[i]!, s.position[i]!) > 1e-3) return false;
       }
       return true;
     });

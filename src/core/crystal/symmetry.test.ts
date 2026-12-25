@@ -3,6 +3,7 @@ import {
   parseSymmetryOperation,
   parseMagneticSymmetryOperation,
   applyOperation,
+  almostEqualFractional,
   siteMultiplicity,
   isReflectionAbsent,
 } from "@/core/crystal/symmetry";
@@ -15,6 +16,11 @@ const P63MMC_XYZ = [
   "x-y,-y,-z", "x,x-y,1/2-z", "y,x,-z", "y-x,y,1/2-z", "-x,y-x,-z", "-y,-x,1/2-z",
 ];
 const P63MMC = P63MMC_XYZ.map(parseSymmetryOperation);
+
+it("compares fractional positions across several cells", () => {
+  expect(almostEqualFractional([0, 0, 0], [-3, 4, 0])).toBe(true);
+  expect(almostEqualFractional([0, 0, 0], [-3, 4, -2.25])).toBe(false);
+});
 
 describe("symmetry — parsing", () => {
   it("parses a rotation+translation operation", () => {
