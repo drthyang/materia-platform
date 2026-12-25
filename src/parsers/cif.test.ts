@@ -1,13 +1,14 @@
 import { describe, it, expect } from "vitest";
 import type { StructureModel } from "@/core/crystal/types";
-import { cifSu, parseCif, parseCifNumber, parseMagneticCif, parseTypeSymbol } from "@/parsers/cif";
+import { cifSu, parseCif, parseCifNumber, parseCifWithSnaps, parseMagneticCif, parseTypeSymbol } from "@/parsers/cif";
 import { siteIonId } from "@/core/magnetic/magneticIons";
-import { nuclearStructureFactor } from "@/core/diffraction/structureFactor";
+import { nuclearStructureFactor, nuclearStructureFactorSquared } from "@/core/diffraction/structureFactor";
 import { EIGHT_PI_SQUARED } from "@/core/crystal/adp";
 import { cellVolume } from "@/core/crystal/unitCell";
 import { siteMultiplicity } from "@/core/crystal/symmetry";
 import { buildSpaceGroup, SpaceGroupSettingError } from "@/core/crystal/spaceGroups";
 import { dataExists, readData } from "@/testSupport/data";
+import { syntheticMcif } from "@/testSupport/syntheticMcif";
 
 const HEX_600K = "Mn3GaHexagonal_structure_600K_Final.cif";
 const HEX_393K = "isothermal_hex/cifs/PG3_59283_393K.cif";
@@ -19,6 +20,163 @@ describe("parseCifNumber", () => {
     expect(parseCifNumber("5.41317(8)")).toBeCloseTo(5.41317, 5);
     expect(parseCifNumber("110.7594(18)")).toBeCloseTo(110.7594, 4);
     expect(parseCifNumber("90")).toBe(90);
+  });
+});
+
+const neutron = { kind: "neutron", wavelength: 1.5 } as const;
+const iron = `data_Fe
+_cell_length_a 5
+_cell_length_b 5
+_cell_length_c 5
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+_space_group_name_H-M_alt 'P 1'
+loop_
+_atom_site_label
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+Fe1 0 0 0
+`;
+
+describe("CIF number fields", () => {
+  it.each([
+    ["0.2398(12)", 0.2398], [".5", 0.5], ["5.", 5], ["+0.25", 0.25],
+    ["1.5E-2", 0.015], ["2.5e-1(3)", 0.25], ["0.333 (2)", 0.333],
+    ["5.431(0.002)", 5.431], ["0.25(?)", 0.25], ["0.25()", 0.25], ["1(foo)", 1], ["1(old)", 1],
+  ] as const)("reads %s unchanged and without a note", (raw, value) => {
+    expect(parseCifNumber(raw)).toBe(value);
+    expect(parseCifWithSnaps(iron.replace("Fe1 0", `Fe1 "${raw}"`)).numberNote).toBeNull();
+  });
+
+  it.each(["1.234,5", "0.25x", "1/0", "1/3x", "Infinity", "1e309", "1/2/3", "2/3(1)", "1(2)(3)", "1(2)3", "0x10", "?", "."])("refuses %s in a coordinate", (raw) => {
+    expect(() => parseCif(iron.replace("Fe1 0", `Fe1 ${raw}`))).toThrow(`Fe1 _atom_site_fract_x "${raw}" is not a CIF number`);
+  });
+
+  it("names the cell item and the value", () => {
+    expect(() => parseCif(iron.replace("_a 5", "_a 5,431"))).toThrow('_cell_length_a "5,431" is not a CIF number');
+    const read = parseCifWithSnaps(iron.replace("_a 5", "_a 10/2").replace("Fe1 0 0", "Fe1 -1/3 1.5D-2"));
+    expect(read.structure.cell.a).toBe(5);
+    expect(read.structure.sites[0]!.position).toEqual([-1 / 3, 0.015, 0]);
+    expect(read.numberNote).toBe("Read _cell_length_a 10/2 as 5, Fe1 -1/3 as -0.33333, Fe1 1.5D-2 as 0.015.");
+  });
+
+  it("keeps small nonzero values in the note", () => {
+    const read = parseCifWithSnaps(iron.replace("Fe1 0 0", "Fe1 1/1000000 -2D-6"));
+    expect(read.numberNote).toBe("Read Fe1 1/1000000 as 0.000001, Fe1 -2D-6 as -0.000002.");
+  });
+
+  it("gives one short note for many values", () => {
+    const rows = ["Fe1", "Fe2", "Fe3"].map((label) => `${label} 1/3 2/3 1/4`).join("\n");
+    const { numberNote } = parseCifWithSnaps(iron.replace("Fe1 0 0 0", rows));
+    expect(numberNote).toMatch(/^Read Fe1 1\/3 as 0\.333.*Fe2 1\/4 as 0\.25 and 3 more\.$/);
+  });
+
+  it("reads optional numbers and magnetic moments with their site labels", () => {
+    const text = syntheticMcif().replace("1 0.4", "1/2 4d-1").replace("Mn1 0 0 3", "Mn1 0 0 +2/3");
+    const read = parseMagneticCif(text);
+    expect(read.structure.sites[0]).toMatchObject({ occupancy: 0.5, adp: { bIso: 0.4 } });
+    expect(read.magnetic!.moments[0]!.components).toEqual([0, 0, 2 / 3]);
+    expect(read.numberNote).toContain("Mn1 +2/3 as 0.66667");
+    expect(() => parseMagneticCif(text.replace("+2/3", "3x"))).toThrow('Mn1 _atom_site_moment.crystalaxis_z "3x"');
+    expect(() => parseMagneticCif(text.replace("1/2 4d", "1/0 4d"))).toThrow('Mn1 _atom_site_occupancy "1/0"');
+  });
+
+  it("gives Mg the same neutron intensities from fractions and decimals", () => {
+    const mg = `data_Mg
+_cell_length_a 3.209
+_cell_length_b 3.209
+_cell_length_c 5.211
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 120
+_space_group_name_H-M_alt 'P 63/m m c'
+loop_
+_atom_site_label
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+Mg1 1/3 2/3 1/4
+`;
+    const { structure: fractions, numberNote } = parseCifWithSnaps(mg);
+    expect(numberNote).toBe("Read Mg1 1/3 as 0.33333, Mg1 2/3 as 0.66667, Mg1 1/4 as 0.25.");
+    const decimals = parseCif(mg.replace("1/3 2/3 1/4", "0.3333333 0.6666667 0.25"));
+    // (1/3,2/3,1/4) and (2/3,1/3,3/4): phase difference 2π(1/3 + l/2).
+    // |F(10l)|²/b² = 2 + 2 cos(2π(1/3 + l/2)) = 1, 3 for l = 0, 1.
+    for (const l of [0, 1]) {
+      const f2 = nuclearStructureFactorSquared(fractions, neutron, 1, 0, l);
+      expect(f2).toBeCloseTo(5.375 ** 2 * (l === 0 ? 1 : 3), 10);
+      expect(f2).toBeCloseTo(nuclearStructureFactorSquared(decimals, neutron, 1, 0, l), 10);
+    }
+  });
+});
+
+describe("anisotropic Fe in P 1", () => {
+  const columns = (unit: string) => ["11", "22", "33", "12", "13", "23"].map((ij) => `_atom_site_aniso_${unit}_${ij}`).join("\n");
+  const tensor = (unit: string, row: string): string => `loop_
+_atom_site_aniso_label
+${columns(unit)}
+Fe1 ${row}
+`;
+  const typed = (type: string): string => type ? iron.replace("Fe1 0 0 0", `_atom_site_adp_type\nFe1 0 0 0 ${type}`) : iron;
+  const u = tensor("U", "0.05 0.02 0.01 0 0 0");
+  // Bii = 8π² Uii, rounded to eight decimal places.
+  const b = tensor("B", "3.94784176(12) 1.57913670 0.78956835 0 0 0");
+
+  it.each([["", u], ["?", u], [".", u], ["Bani", b], ["", b]] as const)("uses the tensor with type '%s'", (type, loop) => {
+    const model = parseCif(typed(type) + loop);
+    // One Fe at the origin, |Q|/(2π) = 3/5 Å⁻¹ along each axis.
+    // F² = 9.45² exp(−4π² × 0.36 × Uii) for Uii = 0.05, 0.02, 0.01 Å².
+    expect(nuclearStructureFactorSquared(model, neutron, 3, 0, 0)).toBeCloseTo(43.88, 2);
+    expect(nuclearStructureFactorSquared(model, neutron, 0, 3, 0)).toBeCloseTo(67.21, 2);
+    expect(nuclearStructureFactorSquared(model, neutron, 0, 0, 3)).toBeCloseTo(77.47, 2);
+    if (loop === b) expect(model.sites[0]!.su!.uAniso![0]).toBeCloseTo(12e-8 / (8 * Math.PI ** 2), 16);
+  });
+
+  it.each(["U", "B"])("keeps U_iso for an untyped zero %s tensor", (unit) => {
+    const zero = tensor(unit, "0 0 0 0 0 0");
+    const iso = iron.replace("Fe1 0 0 0", "_atom_site_U_iso_or_equiv\nFe1 0 0 0 0.03");
+    expect(parseCif(iso + zero).sites[0]!.adp).toEqual({ kind: "isotropic", bIso: EIGHT_PI_SQUARED * 0.03 });
+    expect(parseCif(typed(unit + "ani") + zero).sites[0]!.adp.kind).toBe("anisotropic");
+  });
+
+  it("uses a nonzero B tensor when an untyped U row is all zero", () => {
+    const model = parseCif(iron + tensor("U", "0 0 0 0 0 0") + b);
+    expect(model.sites[0]!.adp).toEqual(parseCif(iron + b).sites[0]!.adp);
+  });
+
+  it("converts B for Uani when the site has no U row", () => {
+    const site = parseCif(typed("Uani") + tensor("B", "4 2 1 0 0 0")).sites[0]!;
+    expect(site.adp).toEqual({ kind: "anisotropic", uAniso: [4, 2, 1, 0, 0, 0].map((x) => x / EIGHT_PI_SQUARED) });
+  });
+
+  it("prefers U and its uncertainties to B, even for Bani", () => {
+    const site = parseCif(typed("Bani") + b + u.replace("0.05", "0.04(2)")).sites[0]!;
+    expect(site.adp).toEqual({ kind: "anisotropic", uAniso: [0.04, 0.02, 0.01, 0, 0, 0] });
+    expect(site.su!.uAniso).toEqual([0.02, 0, 0, 0, 0, 0]);
+  });
+
+  it("chooses a complete tensor per site in a mixed loop", () => {
+    const sites = iron + "Fe2 0.5 0.5 0.5\n";
+    const [one, two] = parseCif(sites + `loop_
+_atom_site_aniso_label
+${columns("U")}
+${columns("B")}
+Fe1 0.05 0.02 0.01 0 0 0  9 9 9 0 0 0
+Fe2 ? ? ? ? ? ?  1 2 3 4 5 6(2)
+`).sites;
+    expect(one!.adp).toEqual({ kind: "anisotropic", uAniso: [0.05, 0.02, 0.01, 0, 0, 0] });
+    expect(two!.adp).toEqual({ kind: "anisotropic", uAniso: [1, 2, 3, 4, 5, 6].map((x) => x / (8 * Math.PI ** 2)) });
+    expect(two!.su!.uAniso![5]).toBeCloseTo(2 / (8 * Math.PI ** 2), 12);
+  });
+
+  it("respects an isotropic type and only infers a complete tensor", () => {
+    for (const type of ["Uiso", "Biso", "other"]) expect(parseCif(typed(type) + u).sites[0]!.adp.kind).toBe("isotropic");
+    for (const loop of [u, b]) {
+      expect(parseCif(iron + loop.replace("0 0 0", "0 ? .")).sites[0]!.adp.kind).toBe("isotropic");
+      expect(() => parseCif(iron + loop.replace("0 0 0", "0 0x 0"))).toThrow(/Fe1 _atom_site_aniso_[UB]_13 "0x"/);
+    }
   });
 });
 
