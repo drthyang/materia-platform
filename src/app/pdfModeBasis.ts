@@ -213,9 +213,18 @@ export function reopenedWorkspace(structures: readonly StructureModel[], ws: Wor
   let workspace = opened.workspace;
   if (cartesian) workspace = alongAxesWithoutFit(structures, workspace);
   // Powder keeps its saved rows. The other pages rebuild them with separate sites.
-  if (sites && workspace.technique !== "powder" && workspace.refinement.lastResult) {
+  if (sites && workspace.technique !== "powder") {
+    // A basis conversion can already have dropped the result but left its errors.
     const { lastResult: _r, ...refinement } = workspace.refinement;
     workspace = { ...workspace, refinement: { ...refinement, parameters: refinement.parameters.map(withoutEsd) } };
+    if (workspace.technique === "pdf") {
+      const { spinModel, boxcar } = workspace;
+      workspace = {
+        ...workspace,
+        ...(spinModel ? { spinModel: { ...spinModel, parameters: spinModel.parameters.map(withoutEsd) } } : {}),
+        ...(boxcar ? { boxcar: { plan: boxcar.plan } } : {}),
+      };
+    }
   }
   return { workspace, note: [opened.note, cartesian, sites].filter((n) => n !== null).join(" ") };
 }

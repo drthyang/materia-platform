@@ -13,6 +13,29 @@ function mistakenPair(a: AtomSite, b: AtomSite): boolean {
   }) && !almostEqualFractional(a.position, b.position, 1e-3);
 }
 
+/** momentModel writes each unit as "Fe1+2" (Fe1 and two more), optionally
+ * followed by an orbit number. Its bindings are consecutive, even when the
+ * amplitude belongs to another unit. A magnitude tie alone is not a site. */
+function tiedMomentGroups(label: string, bound: AtomSite[]): AtomSite[][] {
+  const [head, partners] = label.split(" =|M| ");
+  if (!head || !partners) return [];
+  const units = [head.split(" M")[0]!, ...partners.split(", ")].map((name) => name.replace(/ orbit \d+$/, ""));
+  // If both Fe1 and Fe1+1 are listed, they are separate units.
+  const sizes = new Map(units.map((name) => [name, 1]));
+  for (const name of units) {
+    const extra = /^(.*)\+(\d+)$/.exec(name);
+    if (extra && !sizes.has(extra[1]!)) sizes.set(extra[1]!, 1 + Number(extra[2]));
+  }
+  const groups: AtomSite[][] = [];
+  for (let i = 0; i < bound.length;) {
+    const size = sizes.get(bound[i]!.label);
+    if (!size || i + size > bound.length) return [];
+    if (size > 1) groups.push(bound.slice(i, i + size));
+    i += size;
+  }
+  return groups;
+}
+
 /** Read the file's bindings before the page builds its own rows. */
 export function sharedSiteNote(structures: readonly StructureModel[], ws: Workspace): string | null {
   const { parameters, bindings } = ws.refinement;
@@ -28,9 +51,12 @@ export function sharedSiteNote(structures: readonly StructureModel[], ws: Worksp
   const magnetic = ws.technique === "pdf" ? spin?.magnetic : ws.magnetic;
   const moments = new Map(magnetic?.moments.map((m) => [momentBindingKey(m), m.siteLabel]));
   // Equal magnitudes also share amplitudes, including the quadrature rows.
-  const equal = new Set((spin?.parameters ?? parameters)
-    .filter((p) => p.kind === "momentMode" && p.label.includes("=|M|"))
-    .flatMap((p) => [p.id, `${p.id}q`]));
+  const equal = new Map<string, string>();
+  for (const p of spin?.parameters ?? parameters) {
+    if (p.kind !== "momentMode" || !p.label.includes("=|M|")) continue;
+    equal.set(p.id, p.label);
+    equal.set(`${p.id}q`, p.label);
+  }
 
   const saved = spin ? [...bindings, ...spin.bindings] : bindings;
   const names: string[] = [];
@@ -38,13 +64,13 @@ export function sharedSiteNote(structures: readonly StructureModel[], ws: Worksp
     const sites = new Map(s.sites.map((a) => [a.label, a]));
     const riding = ws.technique === "singleCrystal" ? ws.riding ?? s.riding : s.riding;
     const sharedU = new Set(riding?.filter((r) => r.uShared !== undefined).map((r) => r.site));
-    const first = new Map<string, AtomSite>();
+    const groups = new Map<string, Set<AtomSite>>();
     const affected = new Set<string>();
     for (const b of saved) {
       if (b.targetKey === undefined) continue;
       let label = b.targetKey;
       if (b.kind === "momentMode") {
-        if (magnetic?.structureId !== s.id || b.targetId !== magnetic.id || equal.has(b.parameterId)) continue;
+        if (magnetic?.structureId !== s.id || b.targetId !== magnetic.id) continue;
         label = moments.get(label) ?? label;
       } else {
         if (b.targetId !== s.id) continue;
@@ -57,12 +83,18 @@ export function sharedSiteNote(structures: readonly StructureModel[], ws: Worksp
       const site = sites.get(label);
       if (!site) continue;
       const id = sums.get(b.parameterId) ?? b.parameterId;
-      // The builders compare each site with the first member of its group.
-      const rep = first.get(id);
-      if (!rep) first.set(id, site);
-      else if (mistakenPair(rep, site)) {
-        affected.add(rep.label);
-        affected.add(label);
+      if (!groups.has(id)) groups.set(id, new Set());
+      groups.get(id)!.add(site);
+    }
+    for (const [id, bound] of groups) {
+      if (bound.size < 2) continue;
+      const tie = equal.get(id);
+      const members = [...bound];
+      for (const group of tie ? tiedMomentGroups(tie, members) : [members]) {
+        // The builders compare each site with the first member of its group.
+        if (group.some((site) => mistakenPair(group[0]!, site))) {
+          for (const member of group) affected.add(member.label);
+        }
       }
     }
     for (const label of affected) names.push(structures.length > 1 ? `${s.name || s.id}: ${label}` : label);

@@ -25,18 +25,21 @@ On the powder and PDF pages the second atom also got occupancy 0 (the site's tot
 
 ## Projects saved with the error
 
-(the owner chose "say so on opening", 2026-12-25)
+Opening a project or returning to a history step checks the saved rows. If a pair was grouped by mistake, one note names the whole group. It lists up to six atoms and counts the rest. The last atom can be affected even if it shares the first atom's position. Its occupancy depends on all the others.
 
-When such a project is opened, or the user goes back to such a step in its history, one note names the atoms. No parameter value is changed.
-- Powder: "C1 and O1 were treated as one site by mistake when this project was saved. Load the structure again and refit." The saved fit stays, because the rows open as they were fitted.
-- Single crystal and PDF: the note also says "Its last fit was cleared." These pages build separate rows on opening, so the saved fit no longer belongs to the model on the page. The fit result and the parameter errors are taken off, as the program already does in similar cases.
+A moment row can tie several sites to the same magnitude. For example, in `Fe1+1 M 1 (Mx) =|M| Co1`, the first two bindings name the atoms sharing Fe1's site. Co1 shares only the magnitude. Equal magnitudes alone give no warning.
+
+The warning changes no parameter values. On the powder page the rows and fit stay as saved. The note reads “C1 and O1 were treated as one site by mistake when this project was saved. Load the structure again and refit.”
+
+The single-crystal and PDF pages rebuild the rows. If the file held a fit result, they clear it and add “Its last fit was cleared.” They remove error bars even when the file has no fit result. The PDF page also removes spin parameter errors and the last boxcar run. It keeps the scan plan.
+
+One limit remains. If the user saves the project again without loading the structure again, the single-crystal and PDF pages give no note the next time, because the saved rows are now separate. The values from the old fit are still there, for example an occupancy of 0. The powder page keeps giving the note.
 
 ## Evidence
 
-- Round 1: 10 of the 52 tests in the four test files fail on main and pass here.
 - 300,000 random pairs agree with a brute-force nearest image; for differences up to 1 the result is bit-identical to the old one.
 - Of the 8 CIF and mCIF files in the repository, 6 can be read here; none has two coordinates more than 1 apart. The other two are refused before this code (no space group in the file).
-- The note: with the three source files of the opening path put back, 10 of 62 tests fail; here all pass, and 171 with the other opening and project tests.
+- Opening tests read serialized projects. They check shared moments, occupancy groups and fit errors. A PDF symmetry mode or a shared quadrature amplitude alone gives no warning.
 - Powder, PDF and single-crystal projects really saved by main give the note. Projects with a pair 0.25 apart, or with a real shared site written one cell away, give none and keep their fit.
 - The three example projects open and save byte for byte as before.
 - The full test suite was not run locally; CI runs it. The validation's pinned results were not rerun.
