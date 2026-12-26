@@ -416,18 +416,17 @@ export function App(): JSX.Element {
   /** Go back (or forward) to a step: restored as opening its project would, history kept. */
   function goToStep(id: string): void {
     if (!history) return;
-    let snap: Snapshot;
-    let reopenNote: string | null;
+    let opened: ReturnType<typeof openStep>;
     try {
-      ({ snapshot: snap, note: reopenNote } = openStep(history, id));
+      opened = openStep(history, id);
     } catch (e) {
       setNotice(`Could not go back to that step — ${e instanceof Error ? e.message : String(e)}`);
       return;
     }
     const withLive = recordNow("edit") ?? history; // unrecorded changes become a step first
     setHistory(moveTo(withLive, id));
-    applyWorkspace(snap.structures, snap.workspace);
-    if (reopenNote) setNotice(reopenNote);
+    applyWorkspace(opened.snapshot.structures, opened.snapshot.workspace, opened.keepPowderRows);
+    if (opened.note) setNotice(opened.note);
     setMessage(`Went to step ${id}.`);
   }
 
@@ -891,23 +890,22 @@ export function App(): JSX.Element {
    */
   function openProjectText(text: string, sourceName: string, fromFile = true): void {
     let file: ProjectFile;
-    let reopenNote: string | null;
+    let reopened: ReturnType<typeof reopenedWorkspace>;
     let snapped: readonly SiteSnap[];
     try {
       file = parseProject(text);
       // Sites on their exact special positions, as a structure file's are on load (snapOnOpen.ts).
       const snap = snapProjectStructures(file.structures, file.workspace);
       snapped = snap.snapped;
-      const reopened = reopenedWorkspace(snap.structures, file.workspace, file.structures);
+      reopened = reopenedWorkspace(snap.structures, file.workspace, file.structures);
       file = { ...file, structures: snap.structures, workspace: reopened.workspace };
-      reopenNote = reopened.note;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setNotice(`Could not open “${sourceName}” — ${msg}`);
       setMessage(`Project open failed: ${msg}`);
       return;
     }
-    applyWorkspace(file.structures, file.workspace);
+    applyWorkspace(file.structures, file.workspace, reopened.keepPowderRows);
     const structures = file.structures;
     const ws = file.workspace;
     setOwnStructure(true);
@@ -921,7 +919,7 @@ export function App(): JSX.Element {
     // The sites the open placed on their special positions: the same line a structure file's load shows.
     const placed = snapNote(snapped, sourceName);
     if (placed) setMessage(placed);
-    setNotice([reopenNote, placed].filter((x) => x !== null).join(" ") || null);
+    setNotice([reopened.note, placed].filter((x) => x !== null).join(" ") || null);
     // A project stores the resolved pattern, not the detector's reasoning.
     setDetection(null);
     // The file's own history, or a new one that starts at this open.
@@ -944,11 +942,11 @@ export function App(): JSX.Element {
    * a history step. The technique tag decides which mode the app enters; the
    * engine gets its block as a `restore` prop (powder: the session itself).
    */
-  function applyWorkspace(structures: readonly StructureModel[], ws: Workspace): void {
+  function applyWorkspace(structures: readonly StructureModel[], ws: Workspace, keepPowderRows?: boolean): void {
     const primary = structures[0]!;
     switch (ws.technique) {
       case "powder": {
-        const r = sessionFromPowderWorkspace(ws, structures);
+        const r = sessionFromPowderWorkspace(ws, structures, keepPowderRows);
         setPage({ session: r.session, instrument: r.instrument, instrumentLoaded: r.instrumentLoaded, result: r.result });
         setScNuclearDataset(null);
         setPdfDataset(null);

@@ -11,9 +11,10 @@ import { USER_TIE_GROUP } from "@/core/refinement/constraints";
 import type { RefinementResult } from "@/core/refinement/types";
 import { buildPdfSpec } from "@/core/workflow/pdf";
 import { buildSingleCrystalSpec } from "@/core/workflow/singleCrystalRefinement";
-import { openStep, untouched } from "@/app/openedStep";
+import { isCurrentStep, openStep, untouched } from "@/app/openedStep";
 import { reopenedWorkspace } from "@/app/pdfModeBasis";
 import { buildSpecFor } from "@/app/powderSession";
+import { sessionFromPowderWorkspace } from "@/app/projectIo";
 import { snapProjectStructures } from "@/app/snapOnOpen";
 
 const atom = (label: string, x: number, bIso = 1): AtomSite => ({
@@ -88,6 +89,44 @@ for (const file of makeExampleProjects()) {
 const powder = makeExamplePowderProject();
 const { params, bindings } = rows(powder.workspace, together);
 const shared = { ...powder, structures: [structure], workspace: { ...powder.workspace, refinement: { parameters: params, bindings } } };
+
+const alloys = {
+  ...structure, id: "alloys", name: "Alloys", cell: { ...structure.cell, a: 4 },
+  sites: [atom("Fe1", 0), atom("Co1", 0), atom("Ni2", 1.5), atom("Mn2", 1.5)]
+    .map((site, i) => ({ ...site, occupancy: [0.6, 0.4, 0.7, 0.3][i]! })),
+};
+const oneSite = { ...alloys, sites: alloys.sites.map((site) => ({ ...site, position: [0, 0, 0] as const })) };
+
+it.each([false, true])("keeps the saved powder rows and fit when one site was really two (second phase = %s)", (second) => {
+  const spec = second ? rows(powder.workspace, structure, [oneSite]) : rows(powder.workspace, oneSite);
+  const parameters = spec.params.map((p) => p.id.endsWith("occ_Co1") ? { ...p, fixed: false } : p);
+  const workspace = { ...powder.workspace, refinement: { parameters, bindings: spec.bindings, lastResult } };
+  const opened = open({ ...powder, structures: second ? [structure, alloys] : [alloys], workspace });
+  const { session, result } = sessionFromPowderWorkspace(opened.workspace as PowderWorkspace, opened.structures, opened.keepPowderRows);
+  expect(opened.note).toContain("Mn2");
+  expect(session.powderParams).toEqual(parameters);
+  expect(result).toEqual(lastResult);
+});
+
+it("adds the missing powder tie only for a genuine shared site, even when a step snaps the atoms together", () => {
+  const parameters = params.map((p) => {
+    if (p.id !== "occ_O1") return p;
+    const { expression: _tie, ...row } = p;
+    return { ...row, fixed: false, value: 1, initialValue: 1 };
+  });
+  const workspace = { ...powder.workspace, refinement: { parameters, bindings } };
+  const opened = open({ ...powder, structures: [together], workspace });
+  expect(opened.note).toBeNull();
+  expect(untouched(opened.structures, opened.workspace, opened.keepPowderRows).refinement.parameters).toEqual(params);
+
+  const s = { ...structure, spaceGroup: buildSpaceGroup(2), sites: [atom("C1", -0.0004), atom("O1", 1.0008)] };
+  const history = recordStep(null, { ...powder, structures: [s], workspace, kind: "open" });
+  const { snapshot, note, keepPowderRows } = openStep(history, history.current);
+  expect(note).toBe(`${warning} ${reload}`);
+  const page = untouched(snapshot.structures, snapshot.workspace, keepPowderRows);
+  expect(page.refinement.parameters).toEqual(parameters);
+  expect(isCurrentStep(history, { ...snapshot, workspace: page })).toBe(true);
+});
 
 it("names the whole occupancy group, including N1 whose occupancy follows C1 and O1", () => {
   const spec = rows(powder.workspace, { ...together, sites: [...together.sites, atom("N1", 0)] });
@@ -183,6 +222,11 @@ it("distinguishes a literal +1 in a magnitude partner's name from a group size",
 
 const iron = (label: string) => ({ ...atom("Fe", 0.5), label });
 
+it("stays silent when Fe+2 and Fe+1 could both give the size of the Fe group", () => {
+  const sites = (x: number) => [iron("Fe+2"), atom("Fe", 0), { ...atom("Fe", x), label: "Fe+1" }];
+  expect(tiedMoments(sites(1.25), sites(0))).toBeNull();
+});
+
 it("keeps a single-crystal fit when Fe+2 is a separate iron site", () => {
   const file = makeExampleSingleCrystalProject();
   const sites = [iron("Fe+2"), atom("Fe", 0), atom("Ni1", 0), atom("Fe2", 1.25)];
@@ -222,6 +266,20 @@ it("recognises a shared pair split into two magnetic orbits from P -1 to P 1", (
 const pdf = makeExamplePdfProject();
 const pdfWs = pdf.workspace as PdfWorkspace;
 const modes = buildSymmetryModes(structure);
+
+it.each([false, true])("warns about the PDF local structure and keeps its fit (main structure affected = %s)", (both) => {
+  const local = rows(pdfWs, together);
+  const localStructure = { name: "CO", structure, parameters: local.params, bindings: local.bindings, window: { min: 1, max: 3 }, rw: 0.12 };
+  const main = rows(pdfWs, both ? oneSite : alloys);
+  const workspace = { ...pdfWs, localStructure, refinement: { parameters: main.params, bindings: main.bindings, lastResult } };
+  const opened = open({ ...pdf, structures: [alloys], workspace });
+  expect(opened.note).toContain("In the local structure, C1 and O1");
+  expect(opened.note).toContain(both ? "Load both structures again" : "Load the local structure again");
+  expect(opened.note?.includes("Mn2")).toBe(both);
+  const page = untouched(opened.structures, opened.workspace) as PdfWorkspace;
+  expect(page.localStructure).toEqual(localStructure);
+  expect(page.refinement.lastResult).toEqual(both ? undefined : lastResult);
+});
 
 it("ignores a PDF symmetry mode that shifts both sites", () => {
   const refinement = { parameters: modes.parameters, bindings: modes.bindings, lastResult };

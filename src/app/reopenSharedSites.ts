@@ -1,7 +1,7 @@
 import type { AtomSite, StructureModel } from "@/core/crystal/types";
 import { almostEqualFractional } from "@/core/crystal/symmetry";
 import { momentBindingKey } from "@/core/magnetic/types";
-import type { Workspace } from "@/core/project/types";
+import type { RefinementState, Workspace } from "@/core/project/types";
 import { isUserTie } from "@/core/refinement/constraints";
 import { siteSumConstraints } from "@/core/workflow/structureRefinement";
 
@@ -48,9 +48,8 @@ function tiedMomentGroups(label: string, bound: AtomSite[], sites: ReadonlyMap<s
   return groups;
 }
 
-/** Read the file's bindings before the page builds its own rows. */
-export function sharedSiteNote(structures: readonly StructureModel[], ws: Workspace): string | null {
-  const { parameters, bindings } = ws.refinement;
+/** The local PDF structure has its own atomic rows, independent of the main model and its modes. */
+function affectedSites(structures: readonly StructureModel[], { parameters, bindings }: RefinementState, ws?: Workspace): string[] {
   // The last occupancy follows the site's total minus the others.
   const userTies = new Set(parameters.filter(isUserTie).map((p) => p.id));
   const sums = new Map<string, string>();
@@ -59,8 +58,8 @@ export function sharedSiteNote(structures: readonly StructureModel[], ws: Worksp
     for (const id of leaders) sums.set(id, follower);
   }
 
-  const spin = ws.technique === "pdf" ? ws.spinModel : undefined;
-  const magnetic = ws.technique === "pdf" ? spin?.magnetic : ws.magnetic;
+  const spin = ws?.technique === "pdf" ? ws.spinModel : undefined;
+  const magnetic = ws?.technique === "pdf" ? spin?.magnetic : ws?.magnetic;
   const moments = new Map(magnetic?.moments.map((m) => [momentBindingKey(m), m.siteLabel]));
   // Equal magnitudes also share amplitudes, including the quadrature rows.
   const equal = new Map<string, string>();
@@ -74,7 +73,7 @@ export function sharedSiteNote(structures: readonly StructureModel[], ws: Worksp
   const names: string[] = [];
   for (const s of structures) {
     const sites = new Map(s.sites.map((a) => [a.label, a]));
-    const riding = ws.technique === "singleCrystal" ? ws.riding ?? s.riding : s.riding;
+    const riding = ws?.technique === "singleCrystal" ? ws.riding ?? s.riding : s.riding;
     const sharedU = new Set(riding?.filter((r) => r.uShared !== undefined).map((r) => r.site));
     const groups = new Map<string, Set<AtomSite>>();
     const affected = new Set<string>();
@@ -89,7 +88,7 @@ export function sharedSiteNote(structures: readonly StructureModel[], ws: Worksp
         if (b.kind === "bIso" || b.kind === "uAniso") {
           if (sharedU.has(label)) continue;
         } else if (b.kind === "positionShift") {
-          if (ws.technique === "pdf" && ws.positionMode === "irreps") continue;
+          if (ws?.technique === "pdf" && ws.positionMode === "irreps") continue;
         } else if (b.kind !== "occupancy" && b.kind !== "atomX" && b.kind !== "atomY" && b.kind !== "atomZ") continue;
       }
       const site = sites.get(label);
@@ -111,10 +110,30 @@ export function sharedSiteNote(structures: readonly StructureModel[], ws: Worksp
     }
     for (const label of affected) names.push(structures.length > 1 ? `${s.name || s.id}: ${label}` : label);
   }
-  if (!names.length) return null;
+  return names;
+}
+
+function grouping(names: string[]): string {
   const who = names.length > 6 ? `${names.slice(0, 6).join(", ")}, and ${names.length - 6} more` : new Intl.ListFormat("en").format(names);
   const what = names.length === 2 ? "treated as one site" : "grouped into shared sites";
+  return `${who} were ${what} by mistake when this project was saved.`;
+}
+
+/** Read the file's bindings before the page builds its own rows. Only the main model can lose its fit. */
+export function sharedSiteNote(structures: readonly StructureModel[], ws: Workspace): { note: string; main: boolean } | null {
+  const main = affectedSites(structures, ws.refinement, ws);
+  const model = ws.technique === "pdf" ? ws.localStructure : undefined;
+  const local = model ? affectedSites([model.structure], model) : [];
+  if (!main.length && !local.length) return null;
   const boxcar = ws.technique === "pdf" ? ws.boxcar : undefined;
-  const cleared = ws.technique !== "powder" && (ws.refinement.lastResult || boxcar?.lastRun || boxcar?.joint) ? " Its last fit was cleared." : "";
-  return `${who} were ${what} by mistake when this project was saved.${cleared} Load the structure again and refit.`;
+  const cleared = ws.technique !== "powder" && (ws.refinement.lastResult || boxcar?.lastRun || boxcar?.joint);
+  const parts: string[] = [];
+  if (main.length) {
+    parts.push((local.length ? "In the main structure, " : "") + grouping(main));
+    if (cleared) parts.push("Its last fit was cleared.");
+  }
+  if (local.length) parts.push(`In the local structure, ${grouping(local)}`);
+  const which = local.length ? (main.length ? "both structures" : "the local structure") : "the structure";
+  parts.push(`Load ${which} again and refit.`);
+  return { note: parts.join(" "), main: main.length > 0 };
 }

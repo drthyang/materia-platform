@@ -4,7 +4,7 @@
 
 ## What was wrong
 
-Two atoms were taken as one shared site when their coordinates differ by more than 1 along an axis and agree along the others, for example x = 0 and x = 1.25. The second atom then had no B, position or occupancy of its own, and nothing said so. Coordinates outside 0 to 1 are legal in a CIF.
+Two atoms could be taken as one shared site when their coordinates differed by more than 1 along an axis and agreed along the others, for example x = 0 and x = 1.25. The second atom then shared the first atom's B and position shifts without warning. Coordinates outside 0 to 1 are legal in a CIF.
 
 The cause: The periodic distance was `min(d, 1 - d)`, which is negative for d > 1.
 
@@ -21,19 +21,27 @@ One shared function, `fractionalDistance`, wraps the difference into the cell fi
 | B(C) = 0 | 77.84 | 64.59 | 64.59 |
 | B(C) = 1 | 68.70 | 59.40 | 59.40 |
 
-On the powder and PDF pages the second atom also got occupancy 0 (the site's total minus the first atom), so it was missing from the calculation. It now keeps its own.
+On the powder and PDF pages O1 also got occupancy 0 (the site's total minus C1's occupancy), so it was missing from the calculation. Loading the structure now gives O1 its own occupancy.
 
 ## Projects saved with the error
 
-Opening a project or returning to a history step checks the saved rows. If a pair was grouped by mistake, one note names the whole group. It lists up to six atoms and counts the rest. The last atom can be affected even if it shares the first atom's position. Its occupancy depends on all the others.
+Opening a project or returning to a history step checks the saved rows. It uses the coordinates as saved, before any snap to special positions. One note names up to six affected atoms per model and counts the rest. The last atom in an occupancy sum can be affected even if it shares the first atom's position. Its occupancy depends on all the others.
 
-A moment row can tie several sites to the same magnitude. In `Fe1+1 M 1 (Mx) =|M| Co1`, `Fe1+1` can mean Fe1 and one more atom or a single atom named Fe1+1. Co1 shares only the magnitude. Equal magnitudes alone give no warning. When the labels of the file's atoms do not settle which is meant, the row gives no note. This needs labels such as Fe, Fe+1 and Fe+1+1 in one structure.
+A moment row can tie several sites to the same magnitude. In `Fe1+1 M 1 (Mx) =|M| Co1`, `Fe1+1` can mean Fe1 and one more atom or a single atom named Fe1+1. Co1 shares only the magnitude. Equal magnitudes alone give no warning. If both Fe+1 and Fe+2 could give the size of the Fe group, the row gives no note.
 
-The warning changes no parameter values. On the powder page the rows and fit stay as saved. The note reads “C1 and O1 were treated as one site by mistake when this project was saved. Load the structure again and refit.”
+On the powder page the values, ties, free or held settings and fit stay as saved. The note reads “C1 and O1 were treated as one site by mistake when this project was saved. Load the structure again and refit.”
 
-The single-crystal and PDF pages rebuild the rows. If a fit was saved, they clear it and add “Its last fit was cleared.” This also applies when the only saved fit is a PDF boxcar run. They remove error bars even when the file has no fit result. The PDF page also removes spin parameter errors and the last boxcar run. It keeps the scan plan.
+The single-crystal and PDF pages rebuild the main structure's rows. If its grouping was wrong, they clear its saved fit. They remove error bars even when the file has no fit result. The PDF page also removes spin parameter errors and the last boxcar run. It keeps the scan plan.
 
-One limit remains. If the user saves the project again without loading the structure again, the single-crystal and PDF pages give no note the next time, because the saved rows are now separate. The values from the old fit are still there, for example an occupancy of 0. The powder page keeps giving the note.
+An occupancy that followed the wrong sum can change when the rows are rebuilt. With Fe1 and Co1 at x = 0 and Ni2 and Mn2 at x = 1.5, Mn2 went from −0.7 to 0.3 on the PDF page. On the powder page it stayed at −0.7. The single-crystal page had no automatic occupancy sum. Mn2 stayed at 0.3 there.
+
+The PDF page keeps the local structure's rows, fit window and Rw. If only the local structure was affected, the main fit stays. The note says which structure to load again, or asks for both.
+
+## Limits
+
+The note cannot recover the original values. Once the rebuilt rows are saved, they no longer show the mistaken grouping. On the single-crystal and PDF pages this can happen just by saving after opening.
+
+On the powder page, changing the number of background terms rebuilds the rows. In the C1 and O1 example, changing the count from two to three, saving and opening again left O1 at occupancy 0 with no note. Load the affected structure again and refit.
 
 ## Evidence
 
@@ -43,7 +51,3 @@ One limit remains. If the user saves the project again without loading the struc
 - Powder, PDF and single-crystal projects really saved by main give the note. Projects with a pair 0.25 apart, or with a real shared site written one cell away, give none and keep their fit.
 - The three example projects open and save byte for byte as before.
 - The full test suite was not run locally; CI runs it. The validation's pinned results were not rerun.
-
-## Not done
-
-- The note does not repair the project. On the powder and PDF pages the second atom keeps occupancy 0 until the structure is loaded again.

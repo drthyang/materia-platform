@@ -223,16 +223,16 @@ export interface RestoredPowder {
  * not as a memo), so they are taken as saved; the engine's own controls
  * rebuild the spec from them on the next change, preserving values by id.
  */
-export function sessionFromPowderWorkspace(ws: PowderWorkspace, structures: readonly StructureModel[]): RestoredPowder {
+export function sessionFromPowderWorkspace(ws: PowderWorkspace, structures: readonly StructureModel[], keepPowderRows = false): RestoredPowder {
   const structure = structures[0];
   if (!structure) throw new Error("project has no primary phase");
+  const rows = ws.refinement.parameters.map(cloneParameter);
   const session: Session = {
     structure,
     extraPhases: structures.slice(1),
     pattern: ws.pattern,
-    // A project saved before a shared site's Σ became a tie: the last occupancy now follows the others.
-    // A row an earlier version left behind its tie is brought to what the tie gives, which the curve always had (the owner's decision, 2026-12-21).
-    powderParams: withCurrentTies(withSiteSumTies(ws.refinement.parameters.map(cloneParameter), structures, ws.siteTies)),
+    // Keep a mistaken group's rows with its saved fit. Otherwise add missing site ties and update tied values.
+    powderParams: keepPowderRows ? rows : withCurrentTies(withSiteSumTies(rows, structures, ws.siteTies)),
     powderBindings: [...ws.refinement.bindings],
     powderProfile: ws.profile,
     backgroundTerms: ws.backgroundTerms,

@@ -202,7 +202,7 @@ function atomicReopen(structure: StructureModel, ws: PdfWorkspace, saved: readon
  * batches, or of indices cut to whole numbers, with its note; throws
  * ProjectFileError, with the plain reason, when it is refused.
  */
-export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace, saved = structures): { readonly workspace: Workspace; readonly note: string | null } {
+export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace, saved = structures): { readonly workspace: Workspace; readonly note: string | null; readonly keepPowderRows?: boolean } {
   const sites = sharedSiteNote(saved, ws);
   const opened = reopenedByPage(structures, ws);
   // A moment in Cartesian components that the magnetic modes drive (a project written by hand or by an MCP client): read along the
@@ -213,7 +213,7 @@ export function reopenedWorkspace(structures: readonly StructureModel[], ws: Wor
   let workspace = opened.workspace;
   if (cartesian) workspace = alongAxesWithoutFit(structures, workspace);
   // Powder keeps its saved rows. The other pages rebuild them with separate sites.
-  if (sites && workspace.technique !== "powder") {
+  if (sites?.main && workspace.technique !== "powder") {
     // A basis conversion can already have dropped the result but left its errors.
     const { lastResult: _r, ...refinement } = workspace.refinement;
     workspace = { ...workspace, refinement: { ...refinement, parameters: refinement.parameters.map(withoutEsd) } };
@@ -226,7 +226,8 @@ export function reopenedWorkspace(structures: readonly StructureModel[], ws: Wor
       };
     }
   }
-  return { workspace, note: [opened.note, cartesian, sites].filter((n) => n !== null).join(" ") };
+  const note = [opened.note, cartesian, sites?.note].filter(Boolean).join(" ");
+  return { workspace, note, ...(sites && workspace.technique === "powder" ? { keepPowderRows: true } : {}) };
 }
 
 /** The workspace with its magnetic models along the crystal axes of the cell at its values, and without its saved fit or esds. */
