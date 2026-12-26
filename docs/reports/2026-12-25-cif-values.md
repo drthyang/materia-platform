@@ -16,9 +16,9 @@ The owner chose "read what is clear, refuse the rest" (2026-12-25).
 - Fractions (`1/3`, `-1/3`) and Fortran exponents (`1.5D-2`) are read in full. The note lists only values used in the structure. Unused values are still checked.
 - Anything else that is not a CIF number is refused by name: `_cell_length_a "5,431" is not a CIF number`. This covers `1.234,5`, `0.25x`, `1/0`, `2/3(1)`, `Infinity`, `0x10` and `1e400`.
 - Values with brackets read as before, including `0.25(?)` and `5.431(0.002)`.
-- Six missing cells (`?` or `.`) count as no tensor. With no tensor the atom keeps its U_iso or B_iso. An atom typed isotropic stays isotropic.
-- B is converted to U by dividing by 8π². When both tensors are complete, U is preferred unless U is all zero and B is nonzero.
-- Without a type, only a complete, nonzero tensor is used. A site typed `Uani` or `Bani` keeps a lone zero tensor.
+- An atom typed isotropic stays isotropic. Six missing cells (`?` or `.`) count as no row.
+- For `Uani`, `Bani` or no type, the reader takes the first complete tensor with at least one nonzero value. It tries U before B and divides B by 8π² to get U.
+- If neither qualifies, only `Uani` can still use its U row. It keeps an all-zero U row and fills missing cells with zero. If no row is used, the atom keeps its U_iso or B_iso.
 
 ## What moves
 
@@ -40,13 +40,14 @@ A file with a value like `5,431` used to load with a wrong number and is now ref
 
 ## Evidence
 
-- 58 of the 128 tests in the three test files fail on main. Here 118 pass and 10 are skipped, because they need data files that are not in the repository.
+- On main, 58 of the original 128 tests failed. Here 125 tests pass in `cif.test.ts`, `modeCif.test.ts` and `tools.test.ts`. Ten are skipped because they need data files outside the repository.
 - All 8 CIF and mCIF files match `9a559af8` exactly through both readers. For two magnetic files the ordinary reader still asks for a space group. The results also match with P 1 selected.
 - Type checking and lint on the changed source files pass. The full suite was not run locally.
 - Validation: its pinned results were not rerun for this change.
 
 ## Not done
 
-- An anisotropic row with only some of its six cells missing is read as on main: under type `Uani` a missing cell becomes 0, otherwise the row is not used. Beta tensors are still not read. The owner decides on both separately.
+- A partial U row is used only for `Uani` when there is no complete, nonzero B row. Partial and all-zero B rows are never used. Beta tensors are still not read.
+- ISODISTORT mode amplitudes and formulas use their own number reader (`num` in `src/parsers/modeCif.ts`). It reads `1/2/3` as 0.5.
 - A project saved from such a CIF keeps the old values. It does not hold the CIF, so MATERIA cannot detect this. The changelog says to load the CIF again.
 - Whole-number fields (space-group number, disorder group, multiplicity, ids in mode CIFs) are still read up to the first odd character. That is not part of this change.

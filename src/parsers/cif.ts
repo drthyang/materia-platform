@@ -610,15 +610,10 @@ function parseSites(items: Map<string, string>, loops: Loop[], readings: string[
     const adpType = cifText(row[iAdpType])?.toLowerCase();
     const u = anisoU.get(label);
     const b = anisoB.get(label);
-    let aniso: AnisoAdp | undefined;
-    if (adpType === "uani" || adpType === "bani") {
-      if (u?.complete && b?.complete) aniso = [u, b].find(nonzeroTensor) ?? u;
-      else if (adpType === "uani") aniso = u ?? b;
-      else aniso = u?.complete ? u : b;
-    } else if (adpType === undefined) {
-      // Without a type, an all-zero row is a placeholder.
-      aniso = [u, b].find(nonzeroTensor);
-    }
+    // Only Uani can fall back to a partial or all-zero U row.
+    const aniso = adpType === undefined || adpType === "uani" || adpType === "bani"
+      ? [u, b].find(nonzeroTensor) ?? (adpType === "uani" ? u : undefined)
+      : undefined;
     // Check both columns, but only report the values used.
     if (aniso) readings.push(...aniso.readings);
     const uIso = number(iU, NaN, !aniso);

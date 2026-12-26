@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "@/app/App";
+import { GATA4SE8_CIF } from "@/examples/gata4se8PdfData";
 
 const downloadText = vi.hoisted(() => vi.fn());
 vi.mock("@/app/download", async (original) => ({ ...(await original<typeof import("@/app/download")>()), downloadText }));
@@ -40,7 +41,8 @@ async function app(): Promise<{ load: (label: string, name: string, text: string
   await act(async () => root!.render(createElement(App)));
   return {
     load: async (label, name, text) => {
-      const input = [...host!.querySelectorAll("label")].find((l) => l.textContent?.trim().startsWith(label))?.querySelector<HTMLInputElement>("input[type=file]");
+      const input = host!.querySelector<HTMLInputElement>(`input[type=file][aria-label="${label}"]`)
+        ?? [...host!.querySelectorAll("label")].find((l) => l.textContent?.trim().startsWith(label))?.querySelector<HTMLInputElement>("input[type=file]");
       expect(input, `${label} in ${[...host!.querySelectorAll("label")].map((l) => l.textContent).join(" | ")}`).toBeTruthy();
       Object.defineProperty(input!, "files", { value: [new File([text], name)], configurable: true });
       await act(async () => { input!.dispatchEvent(new Event("change", { bubbles: true })); await new Promise((r) => setTimeout(r, 60)); });
@@ -118,6 +120,18 @@ describe("a data file that is refused leaves the page as it was", () => {
     expect(a.notice()).not.toMatch(/load failed/);
     expect(host!.textContent).not.toMatch(single);
     expect(host!.textContent).toMatch(/50 points/);
+  });
+
+  it("a local CIF with no notes clears the PDF page's refusal", async () => {
+    const a = await app();
+    await act(async () => { [...host!.querySelectorAll("button")].find((b) => b.textContent!.includes("X-ray G(r)"))!.click(); });
+    await a.click("Boxcar");
+    await a.click("Correlation length Beta");
+    const label = "Load a local structure (CIF)";
+    await a.load(label, "bad.cif", GATA4SE8_CIF.replace("10.3631", "10,3631"));
+    expect(a.notice()).toContain("local structure CIF failed to load");
+    await a.load(label, "good.cif", GATA4SE8_CIF);
+    expect(a.notice()).not.toContain("local structure CIF failed to load");
   });
 
   it("the PDF demo, then a powder file of two points: the demo's G(r) and its values stay", async () => {

@@ -101,8 +101,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   /** Report whether an mPDF spin model is part of the fit, so the shell's header
    *  can light the Magnetic chip from the nuclear page. */
   onMagneticPresent?: (present: boolean) => void;
-  /** Say a one-line notice in the shell's notice bar (an export the exporter refused). */
-  onNotice?: (text: string) => void;
+  /** Show a notice in the shell or clear it after a successful CIF load. */
+  onNotice?: (text: string | null) => void;
   /** Additional crystallographic phases (multi-phase G(r) sum). */
   extraPhases?: readonly StructureModel[];
   /** True once the user replaced the bundled structure — the load button then
@@ -468,11 +468,15 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     console.error(`[status] ${message}`);
   }
 
+  function showCifNotes(symbolNote: string | null, numberNote: string | null): void {
+    onNotice?.([symbolNote, numberNote].filter(Boolean).join(" ") || null);
+  }
+
   /** A CIF loaded as the two-phase fit's local structure (withLocalStructure): one History step. */
   async function loadLocalStructure(file: File): Promise<void> {
     try {
       const { structure: parsed, symbolNote, numberNote } = parseCifWithSnaps(await file.text(), `local-${Date.now().toString(36)}`);
-      sayNotes([symbolNote, numberNote]);
+      showCifNotes(symbolNote, numberNote);
       const name = parsed.name || file.name.replace(/\.[^.]+$/, "");
       setModel(withLocalStructure(modelRef.current, parsed, name));
       stepHistory?.requestStep("settings", `Local structure: ${name}`);
@@ -764,7 +768,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
         return;
       }
       setModel(decomposed.model);
-      sayNotes([symbolNote, numberNote]);
+      showCifNotes(symbolNote, numberNote);
       setLive(null);
       stepHistory?.requestStep("settings", `Distortion modes against ${parent.name || file.name}`);
       console.info(`[status] distortion modes: ${decomposed.message}`);
@@ -785,7 +789,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
         return;
       }
       setModel(loadedModes.model);
-      sayNotes([parsed.symbolNote, parsed.numberNote]);
+      showCifNotes(parsed.symbolNote, parsed.numberNote);
       setLive(null);
       stepHistory?.requestStep("settings", `Mode CIF: ${loadedModes.label}`);
       console.info(`[status] mode CIF: ${loadedModes.message}`);

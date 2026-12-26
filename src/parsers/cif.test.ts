@@ -153,13 +153,29 @@ Fe1 ${row}
     const zero = tensor(unit, "0 0 0 0 0 0");
     const iso = iron.replace("Fe1 0 0 0", "_atom_site_U_iso_or_equiv\nFe1 0 0 0 0.03");
     expect(parseCif(iso + zero).sites[0]!.adp).toEqual({ kind: "isotropic", bIso: EIGHT_PI_SQUARED * 0.03 });
-    expect(parseCif(typed(unit + "ani") + zero).sites[0]!.adp).toEqual({ kind: "anisotropic", uAniso: [0, 0, 0, 0, 0, 0] });
   });
 
-  it.each(["Uani", "Bani"])("keeps a zero tensor for %s when both rows are zero", (type) => {
-    const zero = "0 0 0 0 0 0";
-    const model = parseCif(typed(type) + tensor("U", zero) + tensor("B", zero));
-    expect(model.sites[0]!.adp).toEqual({ kind: "anisotropic", uAniso: [0, 0, 0, 0, 0, 0] });
+  const zero = "0 0 0 0 0 0";
+  const partialB = "1.5791 1.5791 1.5791 ? ? ?";
+  const partialU = "0.04 0.02 0.01 ? . ?";
+  it.each([
+    ["Bani", "", partialB], ["Bani", "", zero], ["Bani", zero, partialB], ["Bani", zero, zero],
+    ["Uani", "", partialB],
+  ])("keeps B_iso for %s with U '%s' and B '%s'", (type, uRow, bRow) => {
+    const hex = iron.replace("_a 5", "_a 3.2").replace("_b 5", "_b 3.2").replace("_c 5", "_c 5.2").replace("gamma 90", "gamma 120");
+    const site = hex.replace("Fe1 0 0 0", `_atom_site_adp_type\n_atom_site_B_iso_or_equiv\nFe1 0 0 0 ${type} 1.5791`);
+    const model = parseCif(site + (uRow ? tensor("U", uRow) : "") + tensor("B", bRow));
+    // On hexagonal axes B12 = B11/2 for a sphere. F²(110) = 9.45² exp(−2B/a²).
+    expect(nuclearStructureFactorSquared(model, neutron, 1, 1, 0)).toBeCloseTo(65.60, 2);
+    expect(model.sites[0]!.adp).toEqual({ kind: "isotropic", bIso: 1.5791 });
+  });
+
+  it.each([
+    [zero, "", [0, 0, 0, 0, 0, 0]], [zero, zero, [0, 0, 0, 0, 0, 0]],
+    [partialU, "", [0.04, 0.02, 0.01, 0, 0, 0]],
+  ] as const)("keeps the Uani U row '%s' with B '%s'", (uRow, bRow, uAniso) => {
+    const model = parseCif(typed("Uani") + tensor("U", uRow) + (bRow ? tensor("B", bRow) : ""));
+    expect(model.sites[0]!.adp).toEqual({ kind: "anisotropic", uAniso });
   });
 
   it.each(["U", "B"])("keeps the isotropic value when every %s cell is missing", (unit) => {
@@ -169,7 +185,7 @@ Fe1 ${row}
   });
 
   it.each([
-    ["", "0 0 0 0 0 0"], ["Uani", "? ? ? ? ? ?"], ["Uani", "0 0 0 0 0 0"], ["Bani", "0 0 0 0 0 0"],
+    ["", zero], ["Uani", "? ? ? ? ? ?"], ["Uani", zero], ["Bani", zero], ["Uani", partialU],
   ])("uses nonzero B for type '%s' and U row '%s'", (type, values) => {
     const model = parseCif(typed(type) + `loop_
 _atom_site_aniso_label
