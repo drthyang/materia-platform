@@ -202,9 +202,10 @@ function atomicReopen(structure: StructureModel, ws: PdfWorkspace, saved: readon
  * batches, or of indices cut to whole numbers, with its note; throws
  * ProjectFileError, with the plain reason, when it is refused. `saved` are the
  * file's structures before the snap; the result's `structures`, when given,
- * take the place of `structures` (a mark of atoms taken as one site).
+ * take the place of `structures` (a mark of atoms taken as one site). `reminder` is the
+ * warning that only the mark gives, with nothing wrong in this file: for the opening of a project, not of each step.
  */
-export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace, saved = structures): { readonly workspace: Workspace; readonly note: string | null; readonly structures?: readonly StructureModel[]; readonly keepPowderRows?: boolean } {
+export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace, saved = structures): { readonly workspace: Workspace; readonly note: string | null; readonly reminder?: string; readonly structures?: readonly StructureModel[]; readonly keepPowderRows?: boolean } {
   const sites = sharedSitesOf(saved, structures, ws);
   const opened = reopenedByPage(structures, ws);
   // A moment in Cartesian components that the magnetic modes drive (a project written by hand or by an MCP client): read along the
@@ -231,7 +232,7 @@ export function reopenedWorkspace(structures: readonly StructureModel[], ws: Wor
     }
   }
   const note = [opened.note, cartesian, sites?.note].filter(Boolean).join(" ") || null;
-  return { workspace, note, ...(sites?.structures ? { structures: sites.structures } : {}), ...(sites?.found && workspace.technique === "powder" ? { keepPowderRows: true } : {}) };
+  return { workspace, note, ...(sites?.reminder ? { reminder: sites.reminder } : {}), ...(sites?.structures ? { structures: sites.structures } : {}), ...(sites?.found && workspace.technique === "powder" ? { keepPowderRows: true } : {}) };
 }
 
 /** The workspace with its magnetic models along the crystal axes of the cell at its values, and without its saved fit or esds. */

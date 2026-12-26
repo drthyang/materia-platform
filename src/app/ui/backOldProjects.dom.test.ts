@@ -8,7 +8,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "@/app/App";
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
-import { recordStep, type ProjectHistory, type Snapshot } from "@/core/project/history";
+import { recordStep, restoreStep, type ProjectHistory, type Snapshot } from "@/core/project/history";
 import { serializeProject } from "@/core/project/io";
 import type { Workspace } from "@/core/project/types";
 import type { RefinementParameter } from "@/core/refinement/types";
@@ -128,5 +128,22 @@ describe.each([["powder", powder], ["single crystal", crystal], ["PDF", pdf]] as
     expect(isCurrentStep(history, live)).toBe(true);
     const edited = { ...live.workspace, refinement: { ...live.workspace.refinement, parameters: live.workspace.refinement.parameters.map((p) => (p.id === "B_Mn1" ? { ...p, value: 3 } : p)) } } as Workspace;
     expect(isCurrentStep(history, { structures, workspace: edited })).toBe(false);
+  });
+});
+
+describe("the warning about atoms taken as one site", () => {
+  it("shows when a project that carries the mark is opened, not again at each step", async () => {
+    const { history } = powder();
+    const workspace = history.steps.map((x) => restoreStep(history, x.id).workspace);
+    const marked = { ...structure, takenAsOneSite: [{ labels: ["Mn1", "O1"], kinds: ["bIso"] }] };
+    let h: ProjectHistory | null = null;
+    for (const ws of workspace) h = recordStep(h, { structures: [marked], workspace: ws, kind: "edit" });
+    const { host, pressAll } = await open(serializeProject(projectFileFor({ structures: [marked], workspace: workspace.at(-1)!, title: "old", history: h! })));
+    const warned = () => host.textContent!.includes("Mn1 and O1 were treated as one site by mistake in an earlier save of this project.");
+    expect(warned()).toBe(true);
+    await act(async () => host.querySelector<HTMLButtonElement>("button[title=Dismiss]")!.click());
+    expect(warned()).toBe(false);
+    expect(await pressAll()).toEqual(["s3", "s2", "s1"]);
+    expect(warned()).toBe(false);
   });
 });

@@ -914,7 +914,7 @@ export function App(): JSX.Element {
     // The sites the open placed on their special positions: the same line a structure file's load shows.
     const placed = snapNote(snapped, sourceName);
     if (placed) setMessage(placed);
-    setNotice([reopened.note, placed].filter((x) => x !== null).join(" ") || null);
+    setNotice([reopened.note, reopened.reminder, placed].filter(Boolean).join(" ") || null);
     // A project stores the resolved pattern, not the detector's reasoning.
     setDetection(null);
     // The file's own history, or a new one that starts at this open.
