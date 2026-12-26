@@ -166,7 +166,7 @@ const LINE_END = "(?![a-z])";
 /** An element alone names an X-ray tube; inside other words ("Cu (111) monochromator") it needs its K line. "in K" is a temperature. */
 const X_RAYS = new RegExp([
   String.raw`x[-\s–]?ray|gamma|synchr?otr?on|storage ring|undulator|wiggler|bending magnet|rotating anode|sealed tube|\bX?FEL\b|free[-\s]*electron`,
-  String.raw`\b${TUBE}[-\s_]*K[-_\s]?(\(?\\*(a|b|alpha|beta)|[αβ]|L)${LINE_END}`,
+  String.raw`\b${TUBE}[-\s_]*K[-_\s]?(\(?\\*(a|b|alpha|beta)|[αβLMN])${LINE_END}`,
   String.raw`\b(?!in[-\s_])${TUBE}[-\s_]*K${LINE_END}`,
   String.raw`K[-_\s]?(\\+[ab](?![a-z])|[αβ])`,
   `^${TUBE}([-\\s]*(radiation|anode|target|tube))?$`,
@@ -175,7 +175,7 @@ const X_RAYS = new RegExp([
 /** The tube whose Kα line (or K line, unsaid which) a type names. */
 const K_ALPHA = new RegExp([
   String.raw`\b${TUBE}[-\s_]*K[-_\s]?(\(?\\*(a|alpha)|α|L)${LINE_END}`,
-  String.raw`\b(?!in[-\s_])${TUBE}[-\s_]*K${LINE_END}(?![-_\s]?(\(?\\*(b|beta)${LINE_END}|β))`,
+  String.raw`\b(?!in[-\s_])${TUBE}[-\s_]*K${LINE_END}(?![-_\s]?(\(?\\*(b|beta)${LINE_END}|β|[MN]${LINE_END}))`,
   `^${TUBE}([-\\s]*(radiation|anode|target|tube))?$`,
 ].join("|"), "i");
 function tubeOf(value: string): string | undefined {
@@ -186,7 +186,7 @@ function tubeOf(value: string): string | undefined {
 /** A free-electron laser gives X-rays, a proton ring none. A type that says none of the three ("spallation source") names no probe. */
 function kindOf(value: string): Probe | undefined {
   if (/neutron/i.test(value)) return "neutron";
-  if (/electron/i.test(value.replace(/free[-\s]*electron|electron storage ring/gi, ""))) return "electron";
+  if (/electron/i.test(value.replace(/free[-\s]*electron|electron[-\s]+(synchr?otr?on|storage ring)/gi, ""))) return "electron";
   return X_RAYS.test(value.replace(/proton[-\s]*(synchr?otr?on|storage ring)/gi, "")) ? "xray" : undefined;
 }
 
@@ -197,6 +197,9 @@ function probeOf(block: ReflectionBlock): { kinds: Probe[]; name?: string; tube?
   const probes = kindsOf(valuesOf([block], "_diffrn_radiation_probe", "_diffrn_radiation.probe", "_diffrn_radiation.pdbx_scattering_type"));
   const byType = kindsOf(types);
   const strict = byType.filter((k) => k !== "xray");
+  if (probes.length === 1 && strict.length === 1 && probes[0] !== "xray" && probes[0] !== strict[0]) {
+    return { kinds: ["neutron", "electron"] };
+  }
   const kinds = !probes.length ? byType : probes.length === 1 && strict.length === 1 ? strict : probes;
   const tubes = new Set(types.map(tubeOf));
   const tube = tubes.size === 1 ? [...tubes][0] : undefined;

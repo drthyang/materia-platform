@@ -8,7 +8,7 @@ The page and `parse_single_crystal_data` now read the full CIF wavelength.
 For example, `7.1073e-1` gives 0.71073 Å. The reader rejects `1,54`, nonpositive values and conflicting wavelengths. Equal values can repeat.
 
 The measurement block takes priority. What it does not name, the wavelength or the probe, comes from the blocks without measurements that do not contradict it. If those name both X-rays and neutrons, or one block does, no probe is chosen and a remark says what was assumed. A radiation type that names no probe, such as "spallation source" or "Cu (111) monochromator", counts as none.
-A probe item goes before the type. The one exception: a type of neutrons, or of electrons, replaces a single probe item that says something else.
+A probe item takes priority over the type. A neutron or electron type overrides a single X-ray probe. If one item names neutrons and the other names electrons, the reader reports both and assumes neutrons.
 A reflection loop or a text field containing embedded HKL counts as a measurement.
 A placeholder such as `_shelx_hkl_file ?` does not count. The reader ignores listings inside text fields.
 
@@ -29,7 +29,7 @@ The detector classifies the test profile as powder even with a reflection list p
 ## Structure files
 
 The reader treats `beta` and `betaani` like an omitted displacement type.
-It prefers complete nonzero tensors in U, B, beta order, then partial nonzero tensors in the same order. A row of zeros does not replace U_iso or B_iso, unless the atom's type says that it is anisotropic.
+It prefers complete nonzero tensors in U, B, beta order, then partial nonzero tensors in the same order. Only `Uani` keeps an all-zero U row in place of U_iso or B_iso.
 It divides beta and its uncertainty by 2π² a*ᵢ a*ⱼ to obtain U and its uncertainty.
 
 Columns of the same tensor kind in separate loops stop the read, also when the loops repeat each other.
