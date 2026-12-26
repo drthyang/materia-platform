@@ -9,7 +9,7 @@
 import type { AtomSite, DisplacementParameters, SpaceGroup, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 import type { MagneticModel, MagneticMoment } from "@/core/magnetic/types";
 import type { Vec3 } from "@/core/math/types";
-import { composeOperations, operationKey, parseMagneticSymmetryOperation, parseSymmetryOperation } from "@/core/crystal/symmetry";
+import { composeOperations, operationKey, parseSymmetryOperations } from "@/core/crystal/symmetry";
 import { IDENTITY3 } from "@/core/math/mat3";
 import { completeSpaceGroup, SpaceGroupSettingError } from "@/core/crystal/spaceGroups";
 import { EIGHT_PI_SQUARED } from "@/core/crystal/adp";
@@ -382,18 +382,17 @@ export interface CifParseOptions {
   readonly spaceGroupSetting?: string;
 }
 
+function operationRows(loop: Loop | undefined, column: string): string[] {
+  if (!loop) return [];
+  const idx = loop.headers.findIndex((h) => magTag(h).includes(column));
+  return loop.rows.map((row) => row[idx >= 0 ? idx : row.length - 1]!);
+}
+
 function parseSpaceGroup(items: Map<string, string>, loops: Loop[], cell?: UnitCell, setting?: string): SpaceGroup {
   const symLoop = findLoop(loops, (h) =>
     h.some((k) => k.includes("space_group_symop_operation_xyz") || k.includes("symmetry_equiv_pos_as_xyz")),
   );
-  const explicitOps = symLoop
-    ? symLoop.rows.map((row) => {
-        const idx = symLoop.headers.findIndex((h) =>
-          h.toLowerCase().includes("xyz"),
-        );
-        return parseSymmetryOperation(row[idx >= 0 ? idx : row.length - 1]!);
-      })
-    : [];
+  const explicitOps = parseSymmetryOperations(operationRows(symLoop, "xyz"));
 
   const hm = cifText(items.get("_symmetry_space_group_name_h-m") ?? items.get("_space_group_name_h-m_alt"));
   const hall = cifText(items.get("_symmetry_space_group_name_hall") ?? items.get("_space_group_name_hall"));
@@ -718,20 +717,14 @@ function parseMagneticSpaceGroup(items: Map<string, string>, loops: Loop[]): Spa
     h.some((k) => magTag(k).includes("space_group_symop_magn_operation_xyz")),
   );
   if (!magLoop) return null;
-  const idx = magLoop.headers.findIndex((h) => magTag(h).includes("magn_operation_xyz"));
-  const representatives = magLoop.rows.map((row) =>
-    parseMagneticSymmetryOperation(row[idx >= 0 ? idx : row.length - 1]!),
-  );
-
   const centLoop = findLoop(loops, (h) =>
     h.some((k) => magTag(k).includes("space_group_symop_magn_centering_xyz")),
   );
-  const centerings = centLoop
-    ? centLoop.rows.map((row) => {
-        const ci = centLoop.headers.findIndex((h) => magTag(h).includes("magn_centering_xyz"));
-        return parseMagneticSymmetryOperation(row[ci >= 0 ? ci : row.length - 1]!);
-      })
-    : [];
+  const reps = operationRows(magLoop, "magn_operation_xyz");
+  const centres = operationRows(centLoop, "magn_centering_xyz");
+  const listed = parseSymmetryOperations([...reps, ...centres], true);
+  const representatives = listed.slice(0, reps.length);
+  const centerings = listed.slice(reps.length);
 
   // The full group, deduped mod lattice. θ must be part of the key: an
   // operation and its anti-operation share a rotation and translation and would

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   parseSymmetryOperation,
+  parseSymmetryOperations,
   parseMagneticSymmetryOperation,
   operationKey,
   applyOperation,
@@ -18,6 +19,11 @@ const P63MMC_XYZ = [
 const P63MMC = P63MMC_XYZ.map(parseSymmetryOperation);
 
 describe("symmetry — parsing", () => {
+  it("reads a single operation literally without a list", () => {
+    expect(parseSymmetryOperation("x,y,z+0.3333").translation[2]).toBe(0.3333);
+    expect(parseMagneticSymmetryOperation("x,y,z+0.083,-1").translation[2]).toBe(0.083);
+  });
+
   it.each([
     ["0.333", 1 / 3], [".6667", 2 / 3], ["-0.1667", -1 / 6], ["0.8333", 5 / 6], ["0.0833", 1 / 12],
     ["0.125", 0.125], ["0.375", 0.375], ["0.0625", 0.0625], ["0.2", 0.2], ["0.332", 0.332],
@@ -25,8 +31,8 @@ describe("symmetry — parsing", () => {
     ["1/2+1/3", 1 / 2 + 1 / 3], ["333/1000", 0.333],
   ])("reads the translation %s in both kinds of operation", (shift, expected) => {
     const xyz = `x,y,${shift}+z`;
-    expect(parseSymmetryOperation(xyz).translation[2]).toBe(expected);
-    expect(parseMagneticSymmetryOperation(`${xyz},-1`).translation[2]).toBe(expected);
+    expect(parseSymmetryOperations([xyz])[0]!.translation[2]).toBe(expected);
+    expect(parseSymmetryOperations([`${xyz},-1`], true)[0]!.translation[2]).toBe(expected);
   });
 
   it.each([[0.9999999999999999, true], [0.9999, true], [31 / 32, false]])(

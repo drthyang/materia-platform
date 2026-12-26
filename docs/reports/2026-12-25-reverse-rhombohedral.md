@@ -8,16 +8,23 @@ the obverse points.
 
 ## Decimal translations
 
-The reader misread thirds and sixths written as decimals in every space
-group that uses them. For example, six times 0.3333 is 1.9998. The
-absence test rejected 006 because it expected a whole number.
+A rounded third can hide an allowed reflection. Six times 0.3333 is
+1.9998. The absence test rejected 006 because it expected a whole number.
 
-CIF and magnetic CIF now read a rounded third, sixth or twelfth as the
-exact value: a translation with at least three decimal places, within
-0.001 of it. Fractions stay as written. So do quarters, halves and values
-such as 0.125. They need no rounding, so 0.2508 is a shifted origin.
-For a complete list, the CIF exporter keeps the written operations.
-Reading them again gives the same translations.
+The reader checks the whole list of operations. In a magnetic CIF it
+checks the operation and centring loops together. The SHELX reader is not
+changed: it matches its SYMM lines to the space group table.
+
+Every shift must fit the grid of twelfths. A decimal third, sixth or
+twelfth must have at least three decimal places and differ from the
+exact value by less than 0.001. Quarters, halves and whole numbers must
+be exact. Fractions stay as written.
+
+If every shift fits, the reader restores the rounded values. If even one
+shift falls outside the grid, such as 0.2508, it keeps every number as
+written. This preserves cancellations such as 2 × 0.084 − 0.168 = 0.
+For a complete list without duplicates, the CIF exporter keeps the
+written operations. Reading them again gives the same translations.
 
 The test cell has a = b = 5 Å, c = 12 Å and γ = 120°. Fe is at
 (0.13, 0.27, 0.19). The table counts powder families from d = 1 to 12 Å
@@ -86,6 +93,15 @@ Saved projects retain their stored operations, also those with decimal
 thirds. Reload the original CIF to correct them. A list with both sets of
 lattice points cannot tell us which setting the file used.
 
+A file with both rounded thirds and a shifted origin is ambiguous.
+The reader keeps the numbers as written, as on main. Some allowed
+reflections can still appear absent.
+
+A shifted origin can still give the wrong operation count in rare cases.
+The reader compares operations on a grid of twelfths. For I 2 3 with
+origin (0.76, 0.2, 0.261), it counts 26 operations. Main counts the
+correct 24.
+
 The FullProf `.pcr` and page labels still say only R 3. The lost-centring
 message quotes the obverse rule. An explicit R supercell bound assumes
 obverse and child decomposition rejects reverse. A C symbol with a
@@ -93,6 +109,11 @@ written I translation still gives four lattice points.
 
 ## Checks
 
-The crystal, magnetic and parser tests gave 1,577 passes and 79 skips. No existing test changed its result. With the reader
-from main, 45 of the new tests fail. TypeScript
-and ESLint passed.
+The shifted lists for obverse and reverse R 3, P 31, P 61, P 63/m and
+R −3 c kept the operation counts and allowed reflections of the unshifted
+lists written with fractions. The 18 cases used origins with three,
+four and five decimal places.
+
+The crystal, magnetic and parser tests gave 1,603 passes and 79 skips.
+With the reader from main, 46 of the new tests fail.
+TypeScript and ESLint passed.

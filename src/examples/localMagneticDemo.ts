@@ -33,8 +33,8 @@ import { parseCif } from "@/parsers/cif";
 import { parseInstrumentParameters } from "@/parsers/instrument";
 import { withoutProfileProgram } from "@/core/diffraction/instrument";
 import { parseGsasHistogramPattern } from "@/parsers/gsasHistogram";
-import { parseSymmetryOperation } from "@/core/crystal/symmetry";
-import type { StructureModel, SymmetryOperation } from "@/core/crystal/types";
+import { parseSymmetryOperations } from "@/core/crystal/symmetry";
+import type { StructureModel } from "@/core/crystal/types";
 import type { PowderPattern } from "@/core/diffraction/types";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import type { MagneticModel } from "@/core/magnetic/types";
@@ -122,7 +122,7 @@ export function buildLocalMagneticExample(files: { structure: string; data: stri
   const parsed = parseInstrumentParameters(files.instrument);
   const instrument = "mustrainIso" in solution.params ? withoutProfileProgram(parsed) : parsed;
   const pattern = parseGsasHistogramPattern(files.data, PATTERN_ID, PATTERN_NAME, { radiation: { kind: "neutron-tof" } });
-  const ops: SymmetryOperation[] = solution.ops.map((o) => ({ ...parseSymmetryOperation(o.xyz), timeReversal: o.timeReversal }));
+  const ops = parseSymmetryOperations(solution.ops.map((o) => `${o.xyz},${o.timeReversal}`), true);
   const build = buildMagneticModel(structure, solution.k, solution.ions, ops, { moment: 2, tieSameSite: true });
   const momentParams = build.params.map((p) => {
     const v = solution.params[p.id] ?? p.value;

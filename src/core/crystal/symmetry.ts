@@ -12,8 +12,14 @@ import { wrapFractional } from "@/core/math/vec3";
 
 const AXES = ["x", "y", "z"] as const;
 
+function parseShift(token: string): number {
+  if (!token.includes("/")) return parseFloat(token);
+  const [num, den] = token.split("/");
+  return parseFloat(num!) / parseFloat(den!);
+}
+
 /** Parse a single component like "1/2+x-y" into a row [cx, cy, cz] and translation. */
-function parseComponent(raw: string): { row: Vec3; translation: number } {
+function parseComponent(raw: string, readShift: typeof parseShift): { row: Vec3; translation: number } {
   // Normalize: remove spaces, ensure leading sign for tokenization.
   const s = raw.replace(/\s+/g, "").toLowerCase();
   const tokens = s.match(/[+-]?[^+-]+/g);
@@ -34,57 +40,56 @@ function parseComponent(raw: string): { row: Vec3; translation: number } {
       else coeff = parseFloat(coeffStr);
       row[axisIndex] = row[axisIndex]! + coeff;
     } else {
-      // Pure translation, possibly a fraction like "1/2" or "-1/3".
-      if (token.includes("/")) {
-        const [num, den] = token.split("/");
-        translation += parseFloat(num!) / parseFloat(den!);
-      } else {
-        // CIF and magnetic CIF often round thirds and sixths. Restore them
-        // before h·t amplifies the error and hides allowed reflections.
-        // Quarters end as decimals, so 0.2508 is an origin shift, not a rounded 1/4.
-        const value = parseFloat(token);
-        const rounded = /\.\d{3}/.test(token) && Math.round(value * 12) % 3 !== 0;
-        translation += rounded ? snap12(value) : value;
-      }
+      translation += readShift(token);
     }
   }
   return { row, translation };
 }
 
-/** Parse a Jones-Faithful string such as "x-y,x,1/2+z" into a SymmetryOperation. */
-export function parseSymmetryOperation(xyz: string): SymmetryOperation {
+function parseOperation(xyz: string, magnetic: boolean, readShift = parseShift): SymmetryOperation {
   const parts = xyz.split(",");
+  if (magnetic && parts.length !== 4) {
+    throw new Error(`Magnetic symmetry op must have 4 fields (x,y,z,±1): "${xyz}"`);
+  }
+  const flag = magnetic ? parts.pop() : undefined;
   if (parts.length !== 3) {
     throw new Error(`Symmetry op must have 3 components: "${xyz}"`);
   }
-  const parsed = parts.map(parseComponent);
+  const parsed = parts.map((part) => parseComponent(part, readShift));
   const rotation: Mat3 = [parsed[0]!.row, parsed[1]!.row, parsed[2]!.row];
-  const translation: Vec3 = [
-    parsed[0]!.translation,
-    parsed[1]!.translation,
-    parsed[2]!.translation,
-  ];
-  return { rotation, translation, xyz: xyz.replace(/\s+/g, "") };
+  const translation: Vec3 = [parsed[0]!.translation, parsed[1]!.translation, parsed[2]!.translation];
+  // Keep only the spatial string in xyz. The mCIF exporter appends the flag.
+  const spatial = { rotation, translation, xyz: parts.join(",").replace(/\s+/g, "") };
+  return flag === undefined ? spatial : { ...spatial, timeReversal: flag.trim().startsWith("-") ? -1 : 1 };
+}
+
+/** Read a single Jones-Faithful operation exactly as written. */
+export function parseSymmetryOperation(xyz: string): SymmetryOperation {
+  return parseOperation(xyz, false);
+}
+
+/** Read a single BNS operation including its trailing time-reversal flag. */
+export function parseMagneticSymmetryOperation(xyz: string): SymmetryOperation {
+  return parseOperation(xyz, true);
 }
 
 /**
- * Parse a magnetic (BNS) operation string such as "-x,1/2+y,-z,-1": the first
- * three components are the spatial operation, the trailing ±1 is the
- * time-reversal flag.
+ * Restore rounded twelfths only if every shift fits the grid. An off-grid
+ * shift suggests a different origin, where rounding can break cancellations.
  */
-export function parseMagneticSymmetryOperation(xyz: string): SymmetryOperation {
-  const parts = xyz.split(",");
-  if (parts.length !== 4) {
-    throw new Error(`Magnetic symmetry op must have 4 fields (x,y,z,±1): "${xyz}"`);
+export function parseSymmetryOperations(rows: readonly string[], magnetic = false): SymmetryOperation[] {
+  let onGrid = true;
+  function readShift(token: string): number {
+    const value = parseShift(token);
+    const n = Math.round(value * 12);
+    // Fractions are exact. So are quarters, halves and integers in decimal.
+    const rounded = n % 3 !== 0 && !token.includes("/") && /\.\d{3}/.test(token);
+    const shift = rounded ? snap12(value) : value;
+    if (shift !== n / 12) onGrid = false;
+    return shift;
   }
-  const spatial = parseSymmetryOperation(parts.slice(0, 3).join(","));
-  const flag = parts[3]!.trim();
-  const timeReversal: 1 | -1 = flag.startsWith("-") ? -1 : 1;
-  // `xyz` keeps the SPATIAL string only — the flag lives in `timeReversal`,
-  // matching generated ops (formatOperationXyz). Storing the 4-field string
-  // here made the mCIF exporter (which appends the flag) emit "x,y,z,+1,+1"
-  // and leaked ",+1" into nuclear symop loops.
-  return { ...spatial, timeReversal };
+  const proposed = rows.map((xyz) => parseOperation(xyz, magnetic, readShift));
+  return onGrid ? proposed : rows.map((xyz) => parseOperation(xyz, magnetic));
 }
 
 /** Compose two operations: (a∘b)(x) = a(b(x)). Translations wrapped into [0,1). */

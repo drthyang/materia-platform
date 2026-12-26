@@ -480,7 +480,8 @@ release fixes bugs.
 ### Fixed
 
 - Written CIF operations now set the R centring in a hexagonal cell.
-  Decimal thirds and sixths no longer hide allowed reflections in any space group.
+  The reader restores rounded thirds and sixths when all shifts in the
+  list fit the grid of twelfths.
   The reader also removes duplicate operations and fills gaps in the list.
   Reload the CIF to correct a project saved with the wrong operations.
 - **Riding hydrogens on the powder and PDF pages** (a structure that carries them, from an MCP
