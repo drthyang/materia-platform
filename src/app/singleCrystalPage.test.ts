@@ -2,8 +2,10 @@ import { describe, it, expect } from "vitest";
 import { ComputeClient } from "@/workers/computeClient";
 import { headlessHistory, singleCrystalPort } from "@/testSupport/agentHeadless";
 import { chiralPage, corundumPage, pyridylPage } from "@/testSupport/scPages";
+import { isCurrentStep, openStep } from "@/app/openedStep";
 import type { DistanceRestraint } from "@/core/crystal/types";
 import type { MagneticModel } from "@/core/magnetic/types";
+import { recordStep } from "@/core/project/history";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import {
   pageView, singleCrystalFit, singleCrystalPage, withAdpModel, withDataset, withExtinctionModel, withFit, withFixed, withHand, withMagneticModel, withMerged,
@@ -105,6 +107,62 @@ describe("the single-crystal page's changes", () => {
 });
 
 describe("the single-crystal page saved and reopened", () => {
+  // What the files bring, each switched off on the page. Absent from the saved file, it is off: not the file's again.
+  const pyridyl = pyridylPage();
+  const withRules = withRiding(singleCrystalPage(pyridyl.structure, pyridyl.dataset), true).model;
+  const bond: DistanceRestraint = { ...GA_N, pairs: [{ ...GA_N.pairs[0]!, from: pyridyl.structure.sites[0]!.label, to: pyridyl.structure.sites[1]!.label }] };
+  const files = {
+    structure: { ...pyridyl.structure, riding: withRules.riding!, restraints: [bond] },
+    dataset: { ...pyridyl.dataset, weighting: { a: 0.2, b: 3 }, extinctionModel: "bc-1-lorentzian" as const, twinLaws: [{ matrix: [[-1, 0, 0], [0, -1, 0], [0, 0, -1]] as const }] },
+  };
+  const read = {
+    weighting: (m: SingleCrystalPageModel) => m.weighting,
+    "extinction model": (m: SingleCrystalPageModel) => m.extinctionModel,
+    "twin laws": (m: SingleCrystalPageModel) => m.twinLaws,
+    restraints: (m: SingleCrystalPageModel) => m.restraints,
+    "riding rules": (m: SingleCrystalPageModel) => m.riding,
+  };
+  const off: Record<keyof typeof read, { readonly how: (m: SingleCrystalPageModel) => SingleCrystalPageModel; readonly value: unknown }> = {
+    weighting: { how: (m) => withWeighting(m, null), value: null },
+    "extinction model": { how: (m) => withExtinctionModel(m, "shelx"), value: "shelx" },
+    "twin laws": { how: (m) => withTwinLaws(m, []), value: [] },
+    restraints: { how: (m) => withRestraints(m, []), value: [] },
+    "riding rules": { how: (m) => withRiding(m, false).model, value: null },
+  };
+  const names = Object.keys(off) as (keyof typeof read)[];
+  const reopen = (m: SingleCrystalPageModel): SingleCrystalPageModel => {
+    const saved = JSON.parse(JSON.stringify(workspaceOf(m, { modulated: MODULATED })));
+    return singleCrystalPage(m.loaded, saved.dataset, { restore: saved });
+  };
+
+  it.each(names)("%s that came with the file and was switched off stays off, and the others stay on", (name) => {
+    const loaded = singleCrystalPage(files.structure, files.dataset);
+    expect(read[name](loaded)).not.toEqual(off[name].value);
+    const m = off[name].how(loaded);
+    const back = reopen(m);
+    expect(read[name](back)).toEqual(off[name].value);
+    for (const other of names) expect(read[other](back), other).toEqual(read[other](m));
+    expect(back.params.map((p) => p.id)).toEqual(m.params.map((p) => p.id));
+  });
+
+  it("all five switched off: the fit after reopening is the fit before", () => {
+    const m = names.reduce((page, name) => off[name].how(page), singleCrystalPage(files.structure, files.dataset));
+    const before = pageView(m).comparison.agreement;
+    expect(before.wr2).toBeGreaterThan(0);
+    expect(pageView(reopen(m)).comparison.agreement).toEqual(before);
+  });
+
+  it("undo, redo and a history step keep all five switched off, and the step opened is no change to record", () => {
+    const m = names.reduce((page, name) => off[name].how(page), singleCrystalPage(files.structure, files.dataset));
+    const live = { structures: [m.loaded], workspace: workspaceOf(m, { modulated: MODULATED }) };
+    const history = recordStep(null, { ...live, kind: "settings" });
+    const { workspace } = openStep(history, history.current).snapshot;
+    if (workspace.technique !== "singleCrystal") throw new Error("not a single-crystal step");
+    const back = singleCrystalPage(m.loaded, workspace.dataset, { restore: workspace });
+    for (const name of names) expect(read[name](back), name).toEqual(off[name].value);
+    expect(isCurrentStep(history, live)).toBe(true);
+  });
+
   it("comes back as it was saved: every setting, every row, the last fit and the agreement", async () => {
     const chiral = chiralPage({ equivalents: 2 });
     let m = singleCrystalPage(chiral.structure, chiral.dataset, { instrumentProbe: "xray" });

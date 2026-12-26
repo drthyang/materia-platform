@@ -479,6 +479,8 @@ release fixes bugs.
 
 ### Fixed
 
+- Single crystal: weights, extinction model, twin laws, restraints and riding hydrogens that came with the file and were
+  switched off stay off when the project is opened again and after undo or redo. They came back on without a message.
 - The CIF reader could cut numbers short and miss anisotropic U without a type or anisotropic B.
   Projects saved from such a CIF keep the old values. Load the CIF again to correct them.
 - Two atoms whose coordinates in a CIF differ by more than 1 along an axis are no longer taken as one

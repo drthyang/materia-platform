@@ -121,19 +121,21 @@ export type SingleCrystalCompute = Pick<ComputeClient, "refineSingleCrystalParal
 export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystalDataset, opts: { readonly instrumentProbe?: "xray" | "neutron"; readonly restore?: SingleCrystalWorkspace } = {}): SingleCrystalPageModel {
   // Without a fit of other reflections: equivalents merged across batches, or satellites taken for nuclear reflections (the shell has taken it off already, with its note).
   const r = opts.restore ? withoutMergedSatellitesFit([loaded], withoutSatelliteFit([loaded], withoutCrossBatchFit([loaded], opts.restore).workspace).workspace).workspace : undefined;
+  // What the files bring. A saved page wrote each one that was on, in every version that reads them: one it does not have was switched off.
+  const brought = r ?? { ...dataset, ...(loaded.riding?.length ? { riding: loaded.riding } : {}), restraints: loaded.restraints };
   const seed: SingleCrystalPageModel = {
     loaded,
     dataset,
     inverted: r?.inverted ?? false,
     wavelength: r?.wavelength ?? null,
     probe: r?.probe ?? opts.instrumentProbe ?? dataset.radiation.kind,
-    extinctionModel: r?.extinctionModel ?? dataset.extinctionModel ?? "shelx",
-    weighting: r?.weighting ?? dataset.weighting ?? null,
-    twinLaws: r?.twinLaws ?? dataset.twinLaws ?? [],
+    extinctionModel: brought.extinctionModel ?? "shelx",
+    weighting: brought.weighting ?? null,
+    twinLaws: brought.twinLaws ?? [],
     merged: r?.merged ?? false,
     adp: r?.adpModel ? { model: r.adpModel, seeds: {}, hydrogensIsotropic: r.probe === "xray" } : null,
-    riding: r?.riding ?? (loaded.riding?.length ? loaded.riding : null),
-    restraints: r?.restraints ?? loaded.restraints ?? [],
+    riding: brought.riding ?? null,
+    restraints: brought.restraints ?? [],
     params: [],
     result: r?.refinement.lastResult ?? null,
     magnetic: r?.magnetic ?? null,
