@@ -35,7 +35,7 @@ A file with a value like `5,431` used to load with a wrong number and is now ref
 
 ## What users see besides
 
-- On the PDF page, a local structure, parent or mode CIF that is refused now says so in the notice bar. Before, only the console had it.
+- On the PDF page, a local structure, parent or mode CIF that cannot be read now says so in the notice bar. Before, only the console had it. A parent or mode CIF that is read but does not fit the loaded structure still speaks only in the console. A good load clears the notice bar.
 - The MCP tool `parse_structure` returns the reading note in `notes`.
 
 ## Evidence
