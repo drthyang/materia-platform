@@ -13,7 +13,7 @@
  */
 
 import type { SpaceGroup } from "@/core/crystal/types";
-import { centringTranslations, isReciprocalLatticeVector } from "@/core/crystal/symmetry";
+import { centringTranslations, isLatticeVector, isReciprocalLatticeVector } from "@/core/crystal/symmetry";
 import { LOST_CENTRING_MIN } from "@/core/diagnostics/thresholds";
 
 export interface LostCentring {
@@ -41,5 +41,6 @@ export function lostCentring(spaceGroup: SpaceGroup, forbidden: readonly (readon
   if (centrings.length === 0) return null;
   if (forbidden.some((hkl) => isReciprocalLatticeVector([hkl[0], hkl[1], hkl[2]], centrings))) return null;
   const letter = (spaceGroup.hermannMauguin ?? "").trim().charAt(0).toUpperCase();
-  return { centring: letter in CONDITION ? letter : "centred", condition: CONDITION[letter] ?? "the reflections the centring forbids", count: forbidden.length };
+  const reverse = letter === "R" && isLatticeVector([1 / 3, 2 / 3, 1 / 3], centrings);
+  return { centring: letter in CONDITION ? letter : "centred", condition: reverse ? "h−k+l not a multiple of 3" : CONDITION[letter] ?? "the reflections the centring forbids", count: forbidden.length };
 }
