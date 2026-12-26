@@ -11,7 +11,8 @@ import { pdfFit, pdfPage } from "@/app/pdfPage";
  * A G(r) file whose rows run from high r to low r was read in that order, and
  * every place that takes the first point as the lowest r and the last as the
  * highest was wrong: the page opened on a window of one point. The reader
- * puts the rows in rising r.
+ * turns such a file over: r strictly falling from the first row to the last.
+ * A file in any other order is read as it stands.
  */
 
 /** The file with the rows below `start data` in another order. */
@@ -23,14 +24,6 @@ function reordered(text: string, order: (rows: string[]) => string[]): string {
   return [...head, ...order(lines.slice(from).filter(isRow)), ""].join("\n");
 }
 const falling = (rows: string[]): string[] => [...rows].reverse();
-/** Each row moved by a step that shares no factor with the row count: no row keeps its neighbours. */
-function shuffled(rows: string[]): string[] {
-  const n = rows.length;
-  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
-  let step = Math.floor(n * 0.382) + 1;
-  while (gcd(step, n) !== 1) step++;
-  return rows.map((_, i) => rows[(i * step + 3) % n]!);
-}
 
 /** The demo's PDFgetX3 G(r) up to 6 Å. */
 const DEMO_6A = reordered(GATA4SE8_GR, (rows) => rows.filter((l) => Number(l.trim().split(/\s+/)[0]) <= 6));
@@ -55,27 +48,30 @@ qmax=25.00
 `;
 
 describe("the row order of a G(r) file", () => {
-  it.each([["falling", falling], ["shuffled", shuffled]] as const)("%s rows give the pattern of the rising file", (_, order) => {
+  it("falling rows give the pattern of the rising file", () => {
     for (const text of [DEMO_6A, WITH_SIGMA]) {
       const rising = parsePdfData(text, { filename: "a.gr" });
-      const other = reordered(text, order);
+      const other = reordered(text, falling);
       expect(other).not.toBe(text);
       // The whole pattern: r step, and each row's own G and sigma.
       expect(parsePdfData(other, { filename: "a.gr" })).toEqual(rising);
     }
-    expect(parsePdfData(reordered(WITH_SIGMA, order), { filename: "a.gr" }).points[10]).toEqual({ r: 1.05, gObs: Number((Math.sin(10) * 3).toFixed(6)), sigma: 0.02 });
+    expect(parsePdfData(reordered(WITH_SIGMA, falling), { filename: "a.gr" }).points[10]).toEqual({ r: 1.05, gObs: Number((Math.sin(10) * 3).toFixed(6)), sigma: 0.02 });
   });
 
-  it.each([["falling", falling], ["shuffled", shuffled]] as const)("%s rows of a PDFgui fit export give the rising file's two curves", (_, order) => {
+  it("falling rows of a PDFgui fit export give the rising file's two curves", () => {
     for (const signal of ["observed", "difference"] as const) {
       const read = (text: string) => fgrToPattern(parseFgr(text), { filename: "a.fgr", signal });
-      expect(read(reordered(FGR, order))).toEqual(read(FGR));
+      expect(read(reordered(FGR, falling))).toEqual(read(FGR));
     }
   });
 
-  it("rows with equal r all stay, in the file's order", () => {
-    const p = parsePdfData("#### start data\n#L r G(r)\n3 30\n2 21\n2 20\n2 22\n1 10\n", { filename: "a.gr" });
-    expect(p.points).toEqual([{ r: 1, gObs: 10 }, { r: 2, gObs: 21 }, { r: 2, gObs: 20 }, { r: 2, gObs: 22 }, { r: 3, gObs: 30 }]);
+  it("the column the file names says whether r falls, not the first one", () => {
+    // Column 1 falls here and r rises, then the reverse.
+    const rises = parsePdfData("#### start data\n#L G(r) r\n30 1\n20 2\n10 3\n", { filename: "a.gr" });
+    expect(rises.points).toEqual([{ r: 1, gObs: 30 }, { r: 2, gObs: 20 }, { r: 3, gObs: 10 }]);
+    const falls = parsePdfData("#### start data\n#L G(r) r\n10 3\n20 2\n30 1\n", { filename: "a.gr" });
+    expect(falls).toEqual(rises);
   });
 
   it("the rows left out are named in the file's order", () => {
@@ -100,6 +96,37 @@ describe("the row order of a G(r) file", () => {
   }, 120_000);
 });
 
+describe("a file in any other order is read as it stands", () => {
+  const points = (rows: string[]) => rows.map((l) => l.trim().split(/\s+/).map(Number)).map(([r, g]) => ({ r, gObs: g }));
+
+  it("two scans one after the other keep their order and the step of 0.01 Å", () => {
+    const scan = GATA4SE8_GR.split("\n").filter((l) => /^\d/.test(l) && Number(l.split(" ")[0]) >= 1.5 && Number(l.split(" ")[0]) <= 6);
+    const rows = [...scan, ...scan];
+    const p = parsePdfData(`#### start data\n#L r G(r)\n${rows.join("\n")}\n`, { filename: "a.gr" });
+    expect(rows).toHaveLength(902);
+    expect(p.rstep).toBe(0.01);
+    expect(p.points).toEqual(points(rows));
+  });
+
+  it("a stray row at the end stays there, and the step is the table's 0.02 Å", () => {
+    const rows = [...Array.from({ length: 951 }, (_, i) => `${(1 + 0.02 * i).toFixed(2)} ${Math.sin(i).toFixed(5)}`), "0.5 3"];
+    const p = parsePdfData(`#### start data\n#L r G(r)\n${rows.join("\n")}\n`, { filename: "a.gr" });
+    expect(p.rstep).toBe(0.02);
+    expect(p.points).toEqual(points(rows));
+  });
+
+  it("shuffled rows, and falling rows with an r given twice", () => {
+    for (const [rows, step] of [[["2 20", "4 40", "1 10", "3 30"], 2], [["3 30", "2 21", "2 20", "1 10"], -1]] as const) {
+      const p = parsePdfData(`#### start data\n#L r G(r)\n${rows.join("\n")}\n`, { filename: "a.gr" });
+      expect(p.points).toEqual(points([...rows]));
+      expect(p.rstep).toBe(step);
+      const fit = fgrToPattern(parseFgr(`#### start data\n#L r(A) G(r) Gdiff\n${rows.map((l) => `${l} 0`).join("\n")}\n`));
+      expect(fit.points).toEqual(points([...rows]));
+      expect(fit.rstep).toBe(step);
+    }
+  });
+});
+
 describe("the row order of an S(Q) file", () => {
   // S(Q) settles at 1 at high Q: the tail that says which function a file holds is its high-Q end.
   const rows = Array.from({ length: 400 }, (_, i) => {
@@ -108,7 +135,8 @@ describe("the row order of an S(Q) file", () => {
   });
   const text = (order: (r: string[]) => string[]): string => `# X Y\n${order(rows).join("\n")}\n`;
 
-  it.each([["falling", falling], ["shuffled", shuffled]] as const)("%s rows are taken for the function the rising file holds", (_, order) => {
+  it("falling rows are taken for the function the rising file holds", () => {
+    const order = falling;
     // StoG writes S(Q) to `.fq`; Mantid writes it to a `.dat` named for it.
     for (const filename of ["stog.fq", "PG3_1_SQ.dat"]) {
       expect(looksLikePdf(text(order), filename), filename).toBe(true);
@@ -116,6 +144,20 @@ describe("the row order of an S(Q) file", () => {
     }
     expect(parsePdfData(text(order), { filename: "stog.fq" }).sourceKind).toBe("sq");
     expect(classifyReducedKind(text((r) => r), "stog.fq", rows.map((l) => l.split(" ").map(Number)))).toBe("sq");
+  });
+
+  it("a row of numbers above `start data` is not one of the table's", () => {
+    // Mantid's four columns, Q 0.5 to 30, under a header row of numbers.
+    const table = Array.from({ length: 591 }, (_, i) => {
+      const q = 0.5 + 0.05 * i;
+      return `${q.toFixed(3)} ${(1 + 2 * Math.exp(-q / 2) * Math.sin(2.5 * q)).toFixed(8)} 0 0.01`;
+    });
+    const file = (rows: string[]) => `2000 300 0.5 30\n#### start data\n${rows.join("\n")}\n`;
+    const read = (rows: string[]) => parsePdfData(file(rows), { filename: "PG3_1_SQ.dat" });
+    expect(looksLikePdf(file(table), "PG3_1_SQ.dat")).toBe(true);
+    expect(read(table).sourceKind).toBe("sq");
+    expect(looksLikePdf(file(falling(table)), "PG3_1_SQ.dat")).toBe(true);
+    expect(read(falling(table))).toEqual(read(table));
   });
 });
 

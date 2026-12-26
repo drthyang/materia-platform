@@ -289,6 +289,11 @@ export function numberedLines(text: string): { line: number; text: string }[] {
   return text.split(/\r?\n/).map((t, i) => ({ line: i + 1, text: t }));
 }
 
+/** True when the abscissa strictly falls from the first row to the last: the file is written from its high end down. */
+export function strictlyFalls(x: readonly number[]): boolean {
+  return x.length >= 2 && x.every((v, i) => i === 0 || v < x[i - 1]!);
+}
+
 /** "3 rows left out (lines 17, 40 and 52)"; "" when none is. */
 export function leftOutText(rows: readonly LeftOutRow[]): string {
   if (rows.length === 0) return "";
