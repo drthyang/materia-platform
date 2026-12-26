@@ -14,7 +14,6 @@
  */
 
 import { bundleSpeciesNotes } from "@/core/export/species";
-import { squaredFromText } from "@/core/diffraction/squaredF";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfPattern, PdfScatteringType, PowderPattern, SineTransformRecord } from "@/core/diffraction/types";
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
@@ -107,7 +106,7 @@ import type { BackgroundType } from "@/core/diffraction/background";
 import { instrumentBackgroundDefault } from "@/core/workflow/backgroundDefaults";
 import type { CifRefinementMeta } from "@/core/export/cif";
 import { parseHklRows } from "@/parsers/hkl";
-import { isCifReflectionLoop, isRefinementListing, parseFcf, parseShelxHkl } from "@/parsers/shelxHkl";
+import { loadShelxDataset } from "@/app/loadData";
 import {
   mergeToMagneticSupercell,
   expandStructureToSupercell,
@@ -1290,7 +1289,7 @@ export async function refine_moments(args: MagneticPowderArgs & {
 
 /**
  * Parse single-crystal integrated intensities (FullProf `.int`, SHELX HKLF 4
- * `.hkl`, a `.fcf` CIF reflection loop, or a plain `h k l I σ` list) into a
+ * `.hkl` (also embedded in a CIF), a `.fcf` reflection loop, or a plain `h k l I σ` list) into a
  * SingleCrystalDataset — the entry point for the single-crystal and joint
  * co-refinement paths. GSAS reflection lists (which need a cell to d-filter)
  * are out of scope here.
@@ -1311,12 +1310,12 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
   dropped: number;
   /** `0 0 0` forward-beam rows dropped (the all-zero SHELX terminator is never counted). */
   forwardBeamSkipped: number;
-  format: "fullprof" | "shelx" | "fcf" | "sns-tof" | "list";
+  format: "fullprof" | "shelx" | "shelx-cif" | "fcf" | "sns-tof" | "list";
   /** Propagation vectors declared in the file ([] for a plain nuclear file). */
   kVectors: [number, number, number][];
   /** Line-numbered {line, expected, found} diagnostics for skipped rows ([] when clean). */
   problems: { line: number; expected: string; found: string }[];
-  /** What the reader converted (a FullProf file of F). */
+  /** A reading note for F, satellites or a CIF wavelength. */
   note?: string;
 } {
   const id = args.id ?? "sc-hkl";
@@ -1356,25 +1355,14 @@ export function parse_single_crystal_data(args: { text: string; name?: string; i
       problems: [],
     };
   }
-  const isHkl = /\.hkl$/i.test(args.name ?? "");
-  if (isHkl || isCifReflectionLoop(args.text)) {
-    const parsed = isHkl && !isCifReflectionLoop(args.text)
-      ? parseShelxHkl(args.text, { skipForwardBeam })
-      : parseFcf(args.text, { skipForwardBeam });
+  const shelx = loadShelxDataset(args.text, id, name, skipForwardBeam);
+  if (shelx) {
+    const { dataset, kept, dropped, forwardBeamSkipped, format, remarks } = shelx;
     return {
-      dataset: {
-        id, name, radiation: { kind: "neutron", wavelength: 1.54 },
-        reflections: parsed.reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, iObs: r.intensity, sigma: r.sigma, ...(parsed.hasBatches && r.batch !== undefined ? { batch: r.batch } : {}) })),
-        ...(isRefinementListing(args.text) ? { origin: "refinement-listing" as const } : {}),
-        ...(parsed.fromF ? { squaredFrom: parsed.fromF } : {}),
-      },
-      kept: parsed.reflections.length,
-      dropped: parsed.skipped,
-      forwardBeamSkipped: parsed.forwardBeamSkipped,
-      format: isHkl && !isCifReflectionLoop(args.text) ? "shelx" : "fcf",
+      dataset, kept, dropped, forwardBeamSkipped, format,
       kVectors: [],
       problems: [],
-      ...(parsed.fromF ? { note: `The .fcf file: ${squaredFromText(parsed.fromF)}.` } : {}),
+      ...(remarks ? { note: `The ${format === "fcf" ? ".fcf" : "CIF"} file: ${remarks.join(". ")}.` } : {}),
     };
   }
   const { reflections, forwardBeamSkipped, leftOut } = parseHklRows(args.text, { skipForwardBeam });
