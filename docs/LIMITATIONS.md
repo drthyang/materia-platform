@@ -359,7 +359,8 @@ approximate, however plausible its output looks.
   as the window's edge moves). The list is stopped earlier only where the peak terms give no
   peak (σ², α or β not positive below some d: an instrument file's
   polynomials past the range its standard covered); at constant wavelength,
-  the data's end and the lines past it whose peaks reach in; for X-rays never
+  the data's end and the lines past it whose peaks reach in, to 170° at most;
+  for X-rays never
   below 0.25 Å (sin θ/λ = 2.0 Å⁻¹, the range the four-Gaussian form factors
   are valid over). The points a list does not reach are left out of the fit and
   of wR, GoF and the point count, and the page says where the list stops and
@@ -488,7 +489,10 @@ approximate, however plausible its output looks.
   (each phase's lines at their calculated intensities and the profile's
   widths), not from the data's noise.
 - A constant-wavelength pattern draws the nuclear lines just beyond the data
-  whose peaks reach into them. The tick marks and the reflection tables list
+  whose peaks reach into them, but none past 2θ = 170° (the Bragg angle at the
+  main wavelength), because the width formulas grow without limit near 180°.
+  Data that end near or past 170° gain little or nothing: such a line's part
+  inside them is missing. The tick marks and the reflection tables list
   the data's own range only. Magnetic satellites, the Le Bail fit and the cell
   check still take their lines from the data's own range: one just beyond it
   whose tail reaches in is not drawn there. At k = 0, where a magnetic line

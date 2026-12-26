@@ -9,7 +9,10 @@ import { applyParameters } from "@/core/workflow/apply";
 import { multiPhaseCurves } from "@/core/workflow/multiPhase";
 import { powderReflectionObsCalc } from "@/core/workflow/obsCalc";
 import { asymmetryDomainCount } from "@/core/workflow/asymmetryDomain";
-import { buildPowderProblem, powderCurves, reflectionRange, startValues, type PowderProfile } from "@/core/workflow/powder";
+import { buildPowderProblem, placePeaks, powderCurves, reflectionRange, startValues, type PowderProfile } from "@/core/workflow/powder";
+import { dRange } from "@/core/workflow/leBail";
+import { powderPeakIntensities } from "@/core/diffraction/intensity";
+import { synthesizePattern } from "@/core/diffraction/profile";
 import { tickDRanges } from "@/app/shortD";
 import { bundledSession } from "@/app/powderSession";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
@@ -244,6 +247,112 @@ describe("two phases, a fit, and the derivatives at the edge", () => {
       expect(largest).toBeGreaterThan(1000);
       numeric.forEach((v, i) => expect(Math.abs(analytic[k]![i]! - v) / largest).toBeLessThan(1e-7));
     });
+  });
+});
+
+/**
+ * The owner's rule of 2026-12-26 for constant wavelength: a line past the data's end is drawn only up to 2θ = 170°,
+ * read as the Bragg angle of the main wavelength. The truth here is the sum of the peaks of a chosen list of lines.
+ */
+describe("no line past 170° is added to the data", () => {
+  /** Widths that grow with tan θ, as an instrument file gives them. */
+  const WIDTHS: Row[] = [["scale", 1], ["profileU", 40], ["profileV", -20], ["profileW", 60], ["profileX", 5], ["profileY", 8]];
+  /** A cubic cell whose last line, h² + k² + l² = 35, lies at this angle; the one before it, 34, is 9° or more below. */
+  const cellWith35At = (angle: number): StructureModel => iron((Math.sqrt(35) * WL) / 2 / Math.sin((angle * Math.PI) / 360));
+  /** The peaks of the lines whose h² + k² + l² is at most `last`, summed. */
+  function sumTo(last: number, structure: StructureModel, p: PowderPattern, list: readonly Row[], profile: PowderProfile): number[] {
+    const { params, bindings } = rows(list);
+    const applied = applyParameters(structure, bindings, startValues(params));
+    const lines = generateReflections(structure.cell, structure.spaceGroup, structure.cell.a / Math.sqrt(last + 0.5), structure.cell.a * 1.01);
+    const peaks = powderPeakIntensities(applied.model, p.radiation, lines, 1, applied.po, true);
+    return Array.from(synthesizePattern(p.points.map((q) => q.x), placePeaks(p, applied, peaks), { shape: profile.shape }));
+  }
+  const largestGap = (y: readonly number[], z: readonly number[]): number => Math.max(...y.map((v, i) => Math.abs(v - z[i]!))) / Math.max(...z);
+
+  it("data from 30° to 150°, a line at 179.98°: the curve is the one without it", () => {
+    const p = pattern(NEUTRONS, 30, 150);
+    const s = cellWith35At(179.98);
+    const y = curve(s, p, WIDTHS, PSEUDO_VOIGT);
+    expect(y[0]!).toBeLessThan(2); // it was 10 978
+    expect(largestGap(y, sumTo(34, s, p, WIDTHS, PSEUDO_VOIGT))).toBeLessThan(1e-12);
+  });
+
+  it("data to 165°: lines at 169.9° and 170° are drawn, one at 170.1° is not", () => {
+    const p = pattern(NEUTRONS, 30, 165);
+    for (const [angle, last] of [[169.9, 35], [170, 35], [170.1, 34]] as const) {
+      const s = cellWith35At(angle);
+      const [without, whole] = [sumTo(34, s, p, WIDTHS, PSEUDO_VOIGT), sumTo(35, s, p, WIDTHS, PSEUDO_VOIGT)];
+      expect(largestGap(whole, without), `${angle}`).toBeGreaterThan(1e-3); // it reaches the data
+      expect(largestGap(curve(s, p, WIDTHS, PSEUDO_VOIGT), last === 35 ? whole : without), `${angle}`).toBeLessThan(1e-12);
+    }
+  });
+
+  it("the same lines on a d and a Q axis", () => {
+    const at = (angle: number): number => WL / 2 / Math.sin((angle * Math.PI) / 360);
+    const list: Row[] = [["scale", 1], ["peakWidth", 0.01]];
+    const D: Axis = { xUnit: "dSpacing", radiation: NEUTRONS.radiation, step: 0.001 };
+    const Q: Axis = { xUnit: "q", radiation: NEUTRONS.radiation, step: 0.001 };
+    for (const p of [pattern(D, 0.78, 3), pattern(Q, 2, 8.05)]) for (const [angle, last] of [[169.9, 35], [170, 35], [170.1, 34]] as const) {
+      expect(p.xUnit === "q" || p.points[0]!.x > at(angle)).toBe(true);
+      const s = cellWith35At(angle);
+      expect(largestGap(curve(s, p, list), sumTo(last, s, p, list, GAUSS)), `${p.xUnit} ${angle}`).toBeLessThan(1e-12);
+    }
+  });
+
+  it("data to 175°: the lines inside are drawn past 170° too, none past the end is, and the list ends where the data end", () => {
+    const p = pattern(NEUTRONS, 30, 175);
+    const { params, bindings } = rows(WIDTHS);
+    for (const [angle, last] of [[172, 35], [178, 34]] as const) {
+      const s = cellWith35At(angle);
+      expect(reflectionRange(p, applyParameters(s, bindings, startValues(params))).dMin).toBe(dRange(p).dMin);
+      expect(largestGap(curve(s, p, WIDTHS, PSEUDO_VOIGT), sumTo(last, s, p, WIDTHS, PSEUDO_VOIGT)), `${angle}`).toBeLessThan(1e-12);
+    }
+  });
+
+  it("a doublet is drawn whole or not at all, by its first line: Kα₁ at 169.5° with Kα₂ at 173°, and Kα₁ at 170.5°", () => {
+    const p = pattern(LAB_TUBE, 30, 165);
+    expect(twoTheta(WL / 2 / Math.sin((169.5 * Math.PI) / 360), 1.54439)).toBeGreaterThan(173);
+    for (const [angle, last] of [[169.5, 35], [170.5, 34]] as const) {
+      const s = cellWith35At(angle);
+      expect(largestGap(sumTo(35, s, p, WIDTHS, PSEUDO_VOIGT), sumTo(34, s, p, WIDTHS, PSEUDO_VOIGT))).toBeGreaterThan(1e-3);
+      expect(largestGap(curve(s, p, WIDTHS, PSEUDO_VOIGT), sumTo(last, s, p, WIDTHS, PSEUDO_VOIGT)), `${angle}`).toBeLessThan(1e-12);
+    }
+  });
+
+  it("a zero shift does not change which lines are drawn", () => {
+    const p = pattern(NEUTRONS, 30, 165);
+    for (const zero of [0.3, -0.3]) for (const [angle, last] of [[169.9, 35], [170.1, 34]] as const) {
+      const s = cellWith35At(angle);
+      const list: Row[] = [...WIDTHS, ["zeroShift", zero]];
+      expect(largestGap(curve(s, p, list, PSEUDO_VOIGT), sumTo(last, s, p, list, PSEUDO_VOIGT)), `${angle} ${zero}`).toBeLessThan(1e-12);
+    }
+  });
+
+  it("a fit whose cell takes a line across 170° goes on, and ends at the known cell when the line is not at 170° itself", () => {
+    // The last point (169°) moves by 6 % of the strongest peak when the line passes 170°.
+    const wide = pattern(NEUTRONS, 30, 169);
+    for (const [truth, from] of [[170.1, 169.8], [169.9, 170.2], [170.02, 169.98], [169.98, 170.02]] as const) {
+      const s = cellWith35At(truth);
+      const y = curve(s, wide, WIDTHS, PSEUDO_VOIGT);
+      const data = { ...wide, points: wide.points.map((q, i) => ({ x: q.x, yObs: y[i]!, sigma: Math.sqrt(y[i]! + 100) })) };
+      const { params, bindings } = rows([...WIDTHS, ["zeroShift", 0], ["cellLength", s.cell.a, "a"]]);
+      const cell = bindings.length - 1;
+      bindings[cell] = { ...bindings[cell]!, targetId: "s" };
+      for (const key of ["b", "c"]) bindings.push({ parameterId: "cellLengtha", kind: "cellLength", targetId: "s", targetKey: key });
+      const start = cellWith35At(from);
+      const free = params.map((q) => (q.kind === "cellLength" ? { ...q, fixed: false, value: start.cell.a, initialValue: start.cell.a } : { ...q, fixed: q.kind !== "scale" && q.kind !== "zeroShift" }));
+      const fit = refine(buildPowderProblem(start, data, free, bindings, PSEUDO_VOIGT), { maxIterations: 40 });
+      const off = Math.abs(fit.parameters.cellLengtha! - s.cell.a);
+      if (Math.abs(truth - 170) > 0.05) {
+        expect(fit.status, `${from} to ${truth}`).toBe("converged");
+        expect(off, `${from} to ${truth}`).toBeLessThan(1e-7);
+      } else {
+        // The best fit lies 0.02° from the jump. The fit may rest beside it, the line within 0.03° of its place.
+        expect(["converged", "stalled", "maxIterations"], `${from} to ${truth}`).toContain(fit.status);
+        expect(off, `${from} to ${truth}`).toBeLessThan(1e-4);
+        expect(fit.agreement.rWeighted!, `${from} to ${truth}`).toBeLessThan(0.01);
+      }
+    }
   });
 });
 

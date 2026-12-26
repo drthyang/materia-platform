@@ -14,6 +14,7 @@ Every measured point now gets every nuclear reflection whose drawn peak reaches 
 
 - **Long d (low angle).** The list goes up to the longest d-spacing the cell has. This adds a few reflections only.
 - **Short d (high angle).** The list goes past the data as far as the peaks reach in one unbroken run, and at most to half the d-spacing of the last point. This is the time-of-flight rule.
+- **None past 170°.** A line outside the measured range is added only up to 2θ = 170°, because the width formulas grow without limit near 180°. Lines inside the range are always listed. The angle is the Bragg angle of the main wavelength, without the zero shift: the end of the data is read the same way, and a Kα doublet is drawn whole or not at all. On d and Q axes the same reflections are left out.
 - The end of the list moves in small fixed steps, so that a fit does not rebuild it at every step.
 
 A listed reflection that does not reach the data adds exactly nothing.
@@ -49,14 +50,15 @@ The demo patterns the page makes itself contain the new peaks near their last po
 - **A peak moved inside by a correction.** A reflection outside the data's Bragg range can now have its drawn maximum inside the data, through a zero shift for example. It is drawn, but has no tick mark and no table row.
 - **Satellites.** Bundled 30 K magnetic model, strongest satellite at 28.137°, data from 28.16°: the magnetic curve at the first point is 0. With data from 23.16° it is 204 550 there.
 - **Le Bail and cell check.** An iron-like cell of 4.5 Å, data from 19.74°, just past a line: the Le Bail curve has only the background, 100, at the first point, where the data have 81 689. wR goes from 0 to 32 %. The cell check still passes.
-- **Near 180°.** Widths grow with tan θ. A line near 175° can reach back into the data when the lines between do not. It is not listed, as on time of flight. With ordinary widths and data to 125° it is about 1e-5 of the strongest peak.
-- **Near 180°, data that end high.** The width and the Lorentz factor have no limit at 180°. When the data end near 150° or later, or the peaks are broad, a line within a degree or so of 180° is drawn over the whole pattern: with data from 30° to 150° and a line at 179.98°, the first point is 10 978 where the strongest peak is 90 410. Before this change that happened only when the data themselves reached such a line. Where to stop the list is an open question.
+- **Data that end near or past 170°** gain little or nothing: a line past 170° whose peak reaches in is left out, as before this change. With data to 170°, a line just past the end loses 43 % of its peak height at the last point.
+- **A line that crosses 170° in a fit.** The curve jumps there: at the last point of data to 169°, by 6 % of the strongest peak; to 165°, by 0.4 %. The fit goes on. When the true line lies 0.1° or more from 170° and the data follow the rule, it finds the known cell. When a real line lies just past 170° and reaches into the data, the fit can stop with that line at 170.00°: true angle 170.02°, cell 0.00007 Å too long (of 4.57 Å), with a far smaller esd; from a start 1° away, 0.0017 Å too long. The same can happen where a line crosses the end of the data in a list that stops there.
+- **Lines that reach over a gap.** Widths grow with tan θ, so a line near 170° can reach back into the data when the lines between do not. It is not listed, as on time of flight.
 - **Very large cells.** The list can pass the program's limit on its size where the shorter one did not (cubic, 170 Å, FWHM 3°, data to 90°). The page then says so and does not calculate, as on time of flight.
 - **X-ray data.** Reflections below d = 0.25 Å are still not calculated, also when their peak reaches in.
 
 ## Evidence
 
-- 29 tests in `src/core/workflow/edgePeaks.test.ts`: 25 fail on the old code. The truth is the same calculation with data 10° wider, and one height worked by hand. They cover both edges, 2θ, Q and d, Kα₂, asymmetry, displacement, transparency, direction-dependent widths, two phases, a fit whose zero shift takes a peak across the edge, and the derivatives.
+- 36 tests in `src/core/workflow/edgePeaks.test.ts`: NN fail on the old code. Six of the seven on the 170° limit failed before it was added; the seventh is the fit across it. Data from 30° to 150° with a line at 179.98° had 10 978 at the first point, and have 1.1 now, the curve without that line. The truth is the same calculation with data 10° wider, and one height worked by hand. They cover both edges, 2θ, Q and d, Kα₂, asymmetry, displacement, transparency, direction-dependent widths, two phases, a fit whose zero shift takes a peak across the edge, and the derivatives.
 - The GPU evaluator gives the same curve as the CPU for a peak just outside the data.
 - The page's calculation takes as long as before (Mn₃Ga 30 K: 5.70 → 5.99 ms, best of 25).
 - One test's limit changed. The scale of a phase that is not in the data ends at 0.0013 ± 0.069, where it was below 0.00022. The test now asks for less than its esd and less than 1 % of the start.

@@ -796,16 +796,34 @@ function directionalWidthLimit(pattern: PowderPattern, applied: AppliedModel, d:
 /** Cells of the scan for the short-d end of a constant-wavelength list: 1.1 % in d. A gap it steps over adds reflections, it drops none. */
 const EDGE_SCAN_CELLS = 64;
 
+/** The highest 2θ (degrees) at which a line outside the data is added (the owner's rule of 2026-12-26): near 180° the width formulas grow without limit. */
+const ADDED_LINE_MAX_TWO_THETA = 170;
+
+/**
+ * d (Å) of the reflection whose Bragg angle is ADDED_LINE_MAX_TWO_THETA at the
+ * pattern's wavelength, whatever its axis; 0 where it has none. The Bragg angle
+ * of the main line, without the zero shift and the sample's position
+ * corrections: the data's end is read as a d the same way (dRange), so the
+ * list does not follow a refined shift, and a doublet, which takes the width
+ * of its first line, is drawn whole or not at all.
+ */
+function addedLineDMin(pattern: PowderPattern): number {
+  const wl = pattern.wavelength ?? (pattern.radiation.kind !== "neutron-tof" ? pattern.radiation.wavelength : 0);
+  // The margin covers rounding: the line at the limit itself counts.
+  return (wl / (2 * Math.sin((ADDED_LINE_MAX_TWO_THETA / 2) * (Math.PI / 180)))) * (1 - 1e-9);
+}
+
 /**
  * The short-d end of a constant-wavelength list, by the rule of tofListStart:
  * from the data's edge down in d, the one unbroken run of reflections whose
  * own peak support still reaches the data, no lower than SUPPORT_REACH_LIMIT ×
  * the edge's d (nor than 0.25 Å for X-rays), rounded onto the list's grid;
- * never above the edge itself, `dataDMin`. No 2θ peak lies past 180° (d = λ/2).
+ * never above the edge itself, `dataDMin`, nor past 2θ = 170° (addedLineDMin).
  */
 function shortDEnd(pattern: PowderPattern, applied: AppliedModel, dataDMin: number): number {
   const { min: xMin, max: xMax } = minMax(pattern.points.map((p) => p.x));
-  const floor = pattern.radiation.kind === "xray" ? XRAY_FORM_FACTOR_DMIN : 0;
+  const floor = Math.max(pattern.radiation.kind === "xray" ? XRAY_FORM_FACTOR_DMIN : 0, addedLineDMin(pattern));
+  if (floor >= dataDMin) return dataDMin;
   // How far one support of a reflection at d reaches into the data, on the pattern's axis; null where no peak is defined.
   const f = (d: number): number | null => {
     const s = supportAt(pattern, applied, d);
@@ -813,7 +831,7 @@ function shortDEnd(pattern: PowderPattern, applied: AppliedModel, dataDMin: numb
     const more = PEAK_WINDOW_FWHM * directionalWidthLimit(pattern, applied, d);
     return (pattern.xUnit === "dSpacing" ? s.hi - xMin : xMax - s.lo) + more;
   };
-  const start = bandStart(f, SUPPORT_REACH_LIMIT * dataDMin, dataDMin, { cells: EDGE_SCAN_CELLS });
+  const start = bandStart(f, Math.max(SUPPORT_REACH_LIMIT * dataDMin, floor), dataDMin, { cells: EDGE_SCAN_CELLS });
   return start ? Math.min(dataDMin, Math.max(snapDown(start.x), floor)) : dataDMin;
 }
 
@@ -852,7 +870,7 @@ const xrayLimited = (pattern: PowderPattern, data: { dMin: number; dMax: number 
  *   reflections whose drawn peak reaches in. At long d that is every
  *   reflection there is (d is at most the longest cell axis; they are few,
  *   and one that does not reach draws nothing). At short d: shortDEnd, to
- *   d = 0.25 Å at most for X-rays (XRAY_FORM_FACTOR_DMIN).
+ *   2θ = 170° at most, and for X-rays to d = 0.25 Å (XRAY_FORM_FACTOR_DMIN).
  *
  * Points the list does not reach are left out of the fit (modelledFitRange).
  */
