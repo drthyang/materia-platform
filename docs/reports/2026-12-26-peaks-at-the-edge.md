@@ -58,7 +58,7 @@ The demo patterns the page makes itself contain the new peaks near their last po
 
 ## Evidence
 
-- 36 tests in `src/core/workflow/edgePeaks.test.ts`: NN fail on the old code. Six of the seven on the 170° limit failed before it was added; the seventh is the fit across it. Data from 30° to 150° with a line at 179.98° had 10 978 at the first point, and have 1.1 now, the curve without that line. The truth is the same calculation with data 10° wider, and one height worked by hand. They cover both edges, 2θ, Q and d, Kα₂, asymmetry, displacement, transparency, direction-dependent widths, two phases, a fit whose zero shift takes a peak across the edge, and the derivatives.
+- 36 tests in `src/core/workflow/edgePeaks.test.ts`: 31 fail on the old code. Six of the seven on the 170° limit failed before it was added; the seventh is the fit across it. Data from 30° to 150° with a line at 179.98° had 10 978 at the first point, and have 1.1 now, the curve without that line. The truth is the same calculation with data 10° wider, and one height worked by hand. They cover both edges, 2θ, Q and d, Kα₂, asymmetry, displacement, transparency, direction-dependent widths, two phases, a fit whose zero shift takes a peak across the edge, and the derivatives.
 - The GPU evaluator gives the same curve as the CPU for a peak just outside the data.
 - The page's calculation takes as long as before (Mn₃Ga 30 K: 5.70 → 5.99 ms, best of 25).
 - One test's limit changed. The scale of a phase that is not in the data ends at 0.0013 ± 0.069, where it was below 0.00022. The test now asks for less than its esd and less than 1 % of the start.
