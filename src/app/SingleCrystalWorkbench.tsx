@@ -92,7 +92,7 @@ function r1Ink(r1: number): string {
  *  QualityPlots' FobsFcalc so a click there highlights the matching list row). */
 type Selection = { hkl: string; kind: ReflectionObsCalc["kind"]; phaseId?: string };
 
-export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, magneticDataset, client, step, onStep, onMagneticPresent, onNotice, instrumentProbe, exportsRef, onLoadData, onLoadMagneticData, onLoadCif, restore, structureFileNotes, structureFileName, stepHistory, agentLink }: {
+export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, magneticDataset, client, step, onStep, onMagneticPresent, onNotice, instrumentProbe, namedRadiation = false, exportsRef, onLoadData, onLoadMagneticData, onLoadCif, restore, structureFileNotes, structureFileName, stepHistory, agentLink }: {
   structure: StructureModel;
   /** A SHELX .ins/.res loaded as the structure: its refinement instructions in a few lines (TWIN, BASF, EXTI, WGHT, FVAR, the hydrogens' U), for the Agent to read. */
   structureFileNotes?: readonly string[];
@@ -117,6 +117,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   /** Radiation of the loaded instrument, if any — seeds the probe default so a
    *  loaded X-ray instrument selects X-ray scattering without the user asking. */
   instrumentProbe?: "xray" | "neutron";
+  /** The reflection file itself names probe and wavelength: they hold, whatever the page or an instrument file had. */
+  namedRadiation?: boolean;
   /** Shell-owned ref this engine publishes its header exports into
    *  (WorkbenchEngine contract) — so "Export CIF" acts on this mode's
    *  structure/params (this workbench owns them), not the powder exporter. */
@@ -145,7 +147,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // whose operations the Agent's headless page runs too). The probe is seeded
   // from the loaded instrument when there is one: a bare reflection file
   // cannot say what measured it.
-  const [model, setModel] = useState(() => singleCrystalPage(loadedStructure, dataset, { ...(instrumentProbe ? { instrumentProbe } : {}), ...(restoring ? { restore: restoring } : {}) }));
+  const [model, setModel] = useState(() => singleCrystalPage(loadedStructure, dataset, { namedRadiation, ...(instrumentProbe ? { instrumentProbe } : {}), ...(restoring ? { restore: restoring } : {}) }));
   const view = useMemo(() => pageView(model), [model]);
   const { probe, extinctionModel, weighting, twinLaws, restraints, params, result, magnetic, omitted, resolution } = model;
   const { on: filterOn, cutoffSigma, minExtinction } = model.filter;
@@ -164,7 +166,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // follows (withLoadedStructure, withDataset). On change only — the mount
   // render may carry a restored state.
   useOnChange(loadedStructure, () => setModel((m) => withLoadedStructure(m, loadedStructure)));
-  useOnChange(dataset, () => setModel((m) => withDataset(m, dataset)));
+  useOnChange(dataset, () => setModel((m) => withDataset(m, dataset, namedRadiation)));
 
   // Anisotropic sites whose refined U is not positive-definite (validation).
   const nonPositiveDefinite = useMemo(() => nonPositiveDefiniteSites(refinedStructure), [refinedStructure]);

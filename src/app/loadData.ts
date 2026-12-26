@@ -116,6 +116,8 @@ export interface LoadedReflections {
   readonly radiationNamed?: string;
   /** The reflection file itself names probe and wavelength, so nothing loaded beside it overrules them. */
   readonly ownRadiation?: true;
+  /** A remark says what was assumed for the probe or the wavelength. */
+  readonly radiationAssumed?: true;
   /** The rows of a plain list that gave no reflection, counted in `dropped` (the other formats give the number alone). */
   readonly leftOut?: readonly LeftOutRow[];
   /** What the reader did with the file that the user has to know: F squared, satellites placed. */
@@ -143,7 +145,7 @@ function extensionOf(name: string): string {
   return dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
 }
 
-function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifReflections>, remarks: string[] = []): { radiation: Radiation; radiationNamed?: string; ownRadiation?: true } {
+function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifReflections>, remarks: string[] = []): { radiation: Radiation; radiationNamed?: string; ownRadiation?: true; radiationAssumed?: true } {
   const named = cif?.named;
   const embedded = cif?.format === "shelx-cif";
   const several = named?.kinds?.map((k) => ({ xray: "X-rays", neutron: "neutrons", electron: "electrons" })[k]).join(" and ");
@@ -153,16 +155,17 @@ function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifRefl
     const radiation: Radiation = xray ? { kind: "xray", wavelength, polarization: 0.5 } : { kind: "neutron", wavelength };
     if (!kind) {
       remarks.push(`The CIF gives λ ${wavelength} Å but ${several ? `names ${several}` : "names no probe"}. MATERIA assumed ${xray ? "X-rays" : "neutrons"}. Change the probe if that is wrong`);
-      return { radiation };
+      return { radiation, radiationAssumed: true };
     }
     return { radiation, radiationNamed: `${xray ? "X-ray" : "neutron"}${name ? ` ${name}` : ""}, λ ${wavelength} Å, as the CIF names it`, ownRadiation: true };
   }
   // Embedded HKL without a wavelength keeps its own default, even with CELL.
   const useCell = !embedded && cell !== undefined;
   if (named) remarks.push(`The CIF names ${several ?? (named.kind === "xray" ? "X-rays" : "neutrons")} but gives no wavelength. MATERIA used ${useCell ? `X-rays at ${cell} Å` : "neutrons at 1.54 Å"}`);
+  const assumed = named ? { radiationAssumed: true as const } : {};
   return useCell
-    ? { radiation: { kind: "xray", wavelength: cell, polarization: 0.5 }, radiationNamed: `X-ray, λ ${cell} Å, as the structure file's CELL gives it` }
-    : { radiation: { kind: "neutron", wavelength: 1.54 } };
+    ? { ...assumed, radiation: { kind: "xray", wavelength: cell, polarization: 0.5 }, radiationNamed: `X-ray, λ ${cell} Å, as the structure file's CELL gives it` }
+    : { ...assumed, radiation: { kind: "neutron", wavelength: 1.54 } };
 }
 
 /** The page and the single-crystal tool use the same measurement, radiation and reading notes. */

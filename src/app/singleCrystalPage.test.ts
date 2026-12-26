@@ -93,6 +93,23 @@ describe("the single-crystal page's changes", () => {
     expect(m.momentBindings).toEqual([]);
   });
 
+  it("a file's own radiation lasts for that file; what the user sets lasts", () => {
+    const { structure, dataset } = corundumPage();
+    const file = (kind: "xray" | "neutron", wavelength: number, id: string) => ({ ...dataset, id, radiation: { kind, wavelength } }) as typeof dataset;
+    const at = (m: SingleCrystalPageModel) => [m.probe, pageView(m).baseWavelength];
+    const opened = singleCrystalPage(structure, file("xray", 0.71, "a"), { instrumentProbe: "neutron", namedRadiation: true });
+    expect(at(opened)).toEqual(["xray", 0.71]);
+    expect(at(withDataset(opened, file("neutron", 1.54, "b")))).toEqual(["neutron", 1.54]);
+    // Two such files in a row, then one without: the page's own setting from before both.
+    const page = withRadiation(singleCrystalPage(structure, file("neutron", 1.54, "c")), { probe: "xray", wavelength: 1.2 });
+    const two = withDataset(withDataset(page, file("neutron", 2.5, "d"), true), file("neutron", 1.1, "e"), true);
+    expect(at(two)).toEqual(["neutron", 1.1]);
+    expect(at(withDataset(two, file("neutron", 1.54, "f")))).toEqual(["xray", 1.2]);
+    // Changed by the user on the named file: kept for the next, each on its own.
+    expect(at(withDataset(withRadiation(two, { probe: "xray" }), file("neutron", 1.54, "g")))).toEqual(["xray", 1.2]);
+    expect(at(withDataset(withRadiation(two, { wavelength: 0.9 }), file("neutron", 1.54, "h")))).toEqual(["xray", 0.9]);
+  });
+
   it("keeps a twin law's fraction when the law stays, and starts a new law's at 0.1", () => {
     const chiral = chiralPage();
     const inversion = { matrix: [[-1, 0, 0], [0, -1, 0], [0, 0, -1]] } as const;

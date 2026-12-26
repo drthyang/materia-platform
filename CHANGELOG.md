@@ -481,7 +481,8 @@ release fixes bugs.
 
 - New reflections or a new G(r), loaded after a project was opened and another page was used in between, no longer
   take over the project's fit, omissions, weights, probe and range. They did so without a message.
-- A reflection CIF that names its radiation keeps it when an instrument file of another radiation is loaded.
+- A reflection CIF that names probe and wavelength is calculated with them, whatever instrument file is loaded and
+  whatever the open single-crystal page had before. The next file that names none gets the page's earlier setting back.
 - Reflection CIFs now use the full wavelength and report probe assumptions.
   The structure reader converts beta to U and summarizes missing cross terms set to zero.
   It rejects missing diagonals in selected tensors and tensor columns split across loops.

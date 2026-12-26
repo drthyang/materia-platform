@@ -220,3 +220,47 @@ it("reflections, then their structure, then a CIF that names X-rays: X-rays", as
   await a.reflections(await xrayCif());
   expect(own((await a.save()).workspace)).toMatchObject({ data: "xray.cif", probe: "xray" });
 });
+
+/** A reflection CIF with these radiation items. */
+const named = async (name: string, ...items: string[]): Promise<File> => new File([(await (await xrayCif()).text()).replace("_diffrn_radiation_wavelength 0.71073\n_diffrn_radiation_type MoK\\a", items.join("\n"))], name);
+const PROBE = "_diffrn_radiation_probe", WAVE = "_diffrn_radiation_wavelength";
+const radiation = async (a: Awaited<ReturnType<typeof app>>): Promise<unknown[]> => {
+  const ws = (await a.save()).workspace;
+  if (ws.technique !== "singleCrystal") throw new Error("not the crystal page");
+  return [ws.dataset.name, ws.probe ?? ws.dataset.radiation.kind, ws.wavelength ?? ("wavelength" in ws.dataset.radiation && ws.dataset.radiation.wavelength)];
+};
+
+it.each([true, false])("on the open crystal page each file that names its radiation sets it, and the next that names none gets what the page had (instrument: %s)", async (instrument) => {
+  const a = await app();
+  await a.cif(new File([CIF], "s.cif"));
+  await a.load("powder");
+  if (instrument) await a.instrument(new File([NEUTRON], "d1b.irf"));
+  await a.load("crystal");
+  expect(await radiation(a)).toEqual(["new.hkl", "neutron", 1.54]);
+  await a.reflections(await xrayCif());
+  expect(await radiation(a)).toEqual(["xray.cif", "xray", 0.71073]);
+  await a.load("crystal");
+  expect(await radiation(a)).toEqual(["new.hkl", "neutron", 1.54]);
+});
+
+it("a page opened on an X-ray CIF beside a neutron instrument: the next file gets its own radiation, or the instrument's", async () => {
+  const a = await app();
+  await a.cif(new File([CIF], "s.cif"));
+  await a.load("powder");
+  await a.instrument(new File([NEUTRON], "d1b.irf"));
+  await a.reflections(await xrayCif());
+  await a.reflections(await named("n.cif", `${WAVE} 2.524`, `${PROBE} neutron`));
+  expect(await radiation(a)).toEqual(["n.cif", "neutron", 2.524]);
+  await a.reflections(await xrayCif());
+  await a.load("crystal");
+  expect(await radiation(a)).toEqual(["new.hkl", "neutron", 1.54]);
+});
+
+it("where a file names half of its radiation, the notice says that the page or the instrument goes first", async () => {
+  const a = await app();
+  await a.cif(new File([CIF], "s.cif"));
+  await a.reflections(await named("half.cif", `${WAVE} 1.3`));
+  expect(document.body.textContent).toMatch(/assumed X-rays. Change the probe if that is wrong\.(?! The open page)/);
+  await a.reflections(await named("half.cif", `${WAVE} 1.4`));
+  expect(document.body.textContent).toContain("The open page or a loaded instrument file goes before that: check the probe on the page.");
+});
