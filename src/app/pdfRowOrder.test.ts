@@ -150,6 +150,28 @@ describe("which file is taken for what does not depend on the reversal", () => {
     expect(at.sigma).toBeCloseTo(0.08804307, 8);
   });
 
+  it("a StoG S(Q) in a `.fq` file, falling, is still taken for F(Q)", () => {
+    const rows = Array.from({ length: 400 }, (_, i) => {
+      const q = 0.5 + 0.05 * i;
+      return `${q.toFixed(3)} ${(1 + 2 * Math.exp(-q / 2) * Math.sin(2.5 * q) - 0.9 * Math.exp(-q)).toFixed(8)}`;
+    });
+    const p = parsePdfData(`# X Y\n${falling(rows).join("\n")}\n`, { filename: "stog.fq" });
+    expect(p.sourceKind).toBe("fq");
+    [1.3203463195, 2.6130544405, 3.8512541384].forEach((g, i) => expect(p.points[i]!.gObs).toBeCloseTo(g, 9));
+  });
+
+  it.each(["x.sq", "x.fq"])("%s with too few rows to transform keeps them as written", (filename) => {
+    const label = filename === "x.sq" ? "#L Q S(Q)" : "#L Q F(Q)";
+    const rows = [[7, 2], [6, 1], [5, 1], [4, 1], [3, 1], [2, 1], [1, 1]] as const;
+    for (const unreadable of [[], ["4.5 --"]]) {
+      const lines = rows.flatMap(([q, y]) => [...(q === 4 ? unreadable : []), `${q} ${y}`]);
+      const { pattern, leftOut } = readPdfData(`# rstep = 0.01\n${label}\n${lines.join("\n")}\n`, { filename });
+      expect(leftOut).toHaveLength(unreadable.length);
+      expect(pattern.points).toEqual(rows.map(([r, gObs]) => ({ r, gObs })));
+      expect(pattern.rstep).toBe(0.01);
+    }
+  });
+
   it("a G(r) whose first column is G stays G(r), its points in rising r", () => {
     const text = `# PDF from Mantid\n#L G(r) r dG(r)\n${NINE.map((r) => `${flat(r)} ${r} 0.1`).join("\n")}\n`;
     expect(looksLikePdf(text, "G.dat")).toBe(true);
