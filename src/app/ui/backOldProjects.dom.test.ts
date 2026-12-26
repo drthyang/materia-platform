@@ -146,4 +146,21 @@ describe("the warning about atoms taken as one site", () => {
     expect(await pressAll()).toEqual(["s3", "s2", "s1"]);
     expect(warned()).toBe(false);
   });
+
+  it("says only what the local structure has at a step, and both once at the opening", async () => {
+    const { history } = pdf();
+    const apart = { ...structure, sites: [structure.sites[0]!, { ...structure.sites[1]!, position: [1.37, 0.2, 0.31] as const }] };
+    const spec = Pdf.pageView(Pdf.pdfPage({ ...structure, sites: structure.sites.map((x) => ({ ...x, position: [0.12, 0.2, 0.31] as const })) }, gr)).spec;
+    const localStructure = { name: "Invented", structure: apart, parameters: spec.params, bindings: spec.bindings, window: { min: 1, max: 3 }, rw: 0.12 };
+    const marked = { ...structure, takenAsOneSite: [{ labels: ["Mn1", "O1"], kinds: ["bIso"] }] };
+    const workspace = history.steps.map((x) => ({ ...restoreStep(history, x.id).workspace, localStructure }) as Workspace);
+    let h: ProjectHistory | null = null;
+    for (const ws of workspace) h = recordStep(h, { structures: [marked], workspace: ws, kind: "edit" });
+    const { host, pressAll } = await open(serializeProject(projectFileFor({ structures: [marked], workspace: workspace.at(-1)!, title: "old", history: h! })));
+    const said = (where: string) => host.textContent!.split(`In the ${where} structure, Mn1 and O1 were treated as one site by mistake`).length - 1;
+    expect([said("main"), said("local")]).toEqual([1, 1]);
+    await act(async () => host.querySelector<HTMLButtonElement>("button[title=Dismiss]")!.click());
+    expect(await pressAll()).toEqual(["s3", "s2", "s1"]);
+    expect([said("main"), said("local")]).toEqual([0, 1]);
+  });
 });

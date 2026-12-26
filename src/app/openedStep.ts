@@ -26,7 +26,7 @@ interface OpenedSnapshot {
   /** The sites placed on their special positions. */
   readonly snapped: readonly SiteSnap[];
   readonly note: string | null;
-  /** A warning of an earlier save that this one's own rows do not give: shown when a project is opened. */
+  /** The note with the warning of an earlier save, which its own rows do not give: shown in place of the note when a project is opened. */
   readonly reminder?: string;
   readonly keepPowderRows?: boolean;
 }

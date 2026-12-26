@@ -131,14 +131,14 @@ for (const file of makeExampleProjects()) {
       const clean = { ...file, structures: [structure] };
       const spec = rows(ws, structure);
       const workspace = { ...ws, refinement: { parameters: spec.params, bindings: spec.bindings, lastResult } };
-      for (const damaged of [null, 7, "C1", {}, [], [null], ["C1"], [{ labels: "C1" }], [{ labels: ["C1", 2], kinds: [] }], [{ labels: ["C1", "O1"] }]]) {
+      for (const damaged of [null, 7, "C1", {}, [], [null], ["C1"], [{ labels: "C1" }], [{ labels: ["C1", 2], kinds: [] }], [{ labels: ["C1", "O1"] }], [{ labels: ["C1", "O1"], kinds: [] }], [{ labels: ["C1", "O1"], kinds: ["bISO", "?"] }]]) {
         const s = { ...structure, takenAsOneSite: damaged as unknown as TakenAsOneSite[] };
         const opened = open({ ...clean, structures: [s], workspace });
         expect([opened.note, opened.reminder], JSON.stringify(damaged)).toEqual([null, undefined]);
         expect(opened.workspace.refinement.lastResult).toEqual(lastResult);
         expect(opened.structures[0]!.takenAsOneSite ?? []).toEqual([]);
       }
-      const good = { labels: ["C1", "O1"], kinds: ["bIso"] };
+      const good = { labels: ["C1", "O1"], kinds: ["later", "bIso"] };
       const opened = open({ ...clean, structures: [{ ...structure, takenAsOneSite: [null as unknown as TakenAsOneSite, good] }], workspace });
       expect(opened.reminder).toBe(`${later} ${reload}`);
       expect(opened.structures[0]!.takenAsOneSite).toEqual([good]);
@@ -341,6 +341,19 @@ it.each([false, true])("warns about the PDF local structure and keeps its fit (m
   expect(page.refinement.lastResult).toEqual(both ? undefined : lastResult);
 });
 
+it("does not repeat the main structure's reminder at a step whose local structure alone is wrong", () => {
+  const local = rows(pdfWs, together);
+  const localStructure = { name: "CO", structure, parameters: local.params, bindings: local.bindings, window: { min: 1, max: 3 }, rw: 0.12 };
+  const main = rows(pdfWs, structure);
+  const marked = { ...structure, takenAsOneSite: [{ labels: ["C1", "O1"], kinds: ["bIso"] }] };
+  const project = { structures: [marked], workspace: { ...pdfWs, localStructure, refinement: { parameters: main.params, bindings: main.bindings } } };
+  const { note, reminder } = open({ ...pdf, ...project });
+  expect(note).toBe(`In the local structure, ${warning} Load the local structure again and refit.`);
+  expect(reminder).toBe(`In the main structure, ${later} In the local structure, ${warning} Load both structures again and refit.`);
+  const history = recordStep(null, { ...project, kind: "open" });
+  expect(openStep(history, history.current).note).toBe(note);
+});
+
 it("judges the PDF local structure at its saved positions, which the page does not snap", () => {
   const s = { ...structure, spaceGroup: buildSpaceGroup(2), sites: [atom("C1", -0.0004), atom("O1", 1.0008)] };
   const local = rows(pdfWs, together);
@@ -359,7 +372,9 @@ it("tells the pairs apart, those found now from those of an earlier save", () =>
     return open({ ...file, structures: [at(1.75)], workspace: { ...file.workspace, refinement: { parameters: spec.params, bindings: spec.bindings, lastResult } } });
   };
   const iron = "Fe1 and Ni1 were treated as one site by mistake when this project was saved. Its last fit was cleared.";
-  expect(opening(at(0.5)).note).toBe(`${iron} ${later} ${reload}`);
+  // A step says only what is wrong in it; the opening of the project adds the earlier save.
+  const mixed = opening(at(0.5));
+  expect([mixed.note, mixed.reminder]).toEqual([`${iron} ${reload}`, `${iron} ${later} ${reload}`]);
   // Both pairs in the file: two pairs, not a group of four; the mark of the first adds nothing.
   const both = opening({ ...at(0.5), sites: [atom("C1", 0), atom("O1", 0), atom("Fe1", 0.5), atom("Ni1", 0.5)] });
   expect(both.note).toBe(`C1 and O1, and Fe1 and Ni1 were grouped into shared sites by mistake when this project was saved. Its last fit was cleared. ${reload}`);
@@ -661,10 +676,181 @@ describe("moments shared by mistake", () => {
       const { workspace, again } = openedWith(parent, mag);
       const own = Object.entries(labels(workspace)).filter(([id]) => id.startsWith("mom_Co1"));
       expect(own.slice(0, 4).map(([id, label]) => `${id}: ${label}`)).toEqual([
-        "mom_Co1_0: Co1 M 1 (Mx)", "mom_Co1_1: Co1 M 2 (My)", "mom_Co1_2: Co1 M 3 (Mz)",
+        ...["mom_Co1_0: Co1 M 1 (Mx)", "mom_Co1_1: Co1 M 2 (My)", "mom_Co1_2: Co1 M 3 (Mz)"].map((l) => (tieEqualMagnitude ? `${l} =|M| Co1 orbit 2` : l)),
         ...(tieEqualMagnitude ? [] : ["mom_Co1_o2_0: Co1 orbit 2 M 1 (Mx)"]),
       ]);
       expect(again.workspace.refinement.lastResult).toEqual(fit);
+    }
+    const arms = labels(openedWith(parent, buildMagneticModel(model, [0.25, 0, 0], ["Ni1", "Co1"], structure.spaceGroup.operations, { tieEqualMagnitude: "all" })).workspace);
+    expect(arms).toMatchObject({ mom_Co1_0: "Co1 M 1 cos (Mx) =|M| Co1 orbit 2", mom_Co1_0q: "Co1 M 1 sin (Mx)" });
+  });
+
+  it("renames the group Fe1+1, not an atom of that name", () => {
+    const literal = (x: number) => ({ ...atom("Fe1", x), label: "Fe1+1" });
+    const three = { ...s, sites: [atom("Fe1", 0.1), atom("Ni1", 1.35), literal(0.7), atom("Co1", 0.5)] };
+    const model = { ...three, sites: three.sites.map((a) => (a.label === "Ni1" ? atom("Ni1", 0.1) : a)) };
+    const label = (order: string[]) => {
+      const { workspace } = openedWith(three, buildMagneticModel(model, [0, 0, 0], order, s.spaceGroup.operations, { tieEqualMagnitude: "all" }));
+      expect(workspace.refinement.bindings.some((b) => b.parameterId === "mom_Ni1_0")).toBe(true);
+      return workspace.refinement.parameters.find((p) => / M 1 .*=/.test(p.label))!.label;
+    };
+    expect(label(["Fe1", "Ni1", "Fe1+1"])).toBe("Fe1 M 1 (Mx) =|M| Fe1+1");
+    expect(label(["Fe1+1", "Fe1", "Ni1"])).toBe("Fe1+1 M 1 (Mx) =|M| Fe1");
+    expect(label(["Co1", "Fe1", "Ni1", "Fe1+1"])).toBe("Co1 M 1 (Mx) =|M| Fe1, Fe1+1");
+    expect(label(["Co1", "Fe1+1", "Fe1", "Ni1"])).toBe("Co1 M 1 (Mx) =|M| Fe1+1, Fe1");
+  });
+
+  it("renames the group Fe1+1 where a size follows it, or follows an atom of that name", () => {
+    // The mirror leaves one direction at z = 0 and two at z = 0.3, whose size the others follow.
+    const operations = [...s.spaceGroup.operations, { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, -1]], translation: [0, 0, 0], xyz: "x,y,-z" }] as const;
+    const at = (label: string, x: number, z: number): AtomSite => ({ ...atom("Fe1", x), label, position: [x, 0, z] });
+    const names = (group: number, literal: number) => {
+      const three = { ...s, spaceGroup: { operations }, sites: [at("Fe1", 0, group), at("Ni1", 1.25, group), at("Fe1+1", 0.7, literal)] } as StructureModel;
+      const model = { ...three, sites: [three.sites[0]!, at("Ni1", 0, group), three.sites[2]!] };
+      return labels(openedWith(three, buildMagneticModel(model, [0, 0, 0], ["Fe1", "Ni1", "Fe1+1"], operations, { tieEqualMagnitude: "all" })).workspace);
+    };
+    expect(names(0.3, 0)).toMatchObject({ mom_Fe1_0: "Fe1 M 1 (Mx) =|M| Fe1+1", "mom_Fe1+1_0": "Fe1+1 M (Mz) = |M(Fe1)|" });
+    expect(names(0, 0.3)).toMatchObject({ mom_Fe1_0: "Fe1 M (Mz) = |M(Fe1+1)|", "mom_Fe1+1_0": "Fe1+1 M 1 (Mx) =|M| Fe1" });
+  });
+
+  describe("judged at the positions the model was built from", () => {
+    const at = (label: string, x: number, y: number): AtomSite => ({ ...atom(label, x), occupancy: 0.5, position: [x, y, 0.2] });
+    const neutron = { ...pdfWs, pattern: { ...pdfWs.pattern, scatteringType: "neutron" as const } };
+    /** A project whose moments were built by an older version, in which each gap over one cell counted as none. */
+    const project = (technique: "pdf" | "powder", loaded: AtomSite[], shifts: Record<string, number>, extra: Partial<PdfWorkspace> = {}): ProjectFile => {
+      const model = { ...structure, sites: loaded };
+      const ws = technique === "pdf" ? neutron : powder.workspace;
+      const spec = rows(ws, model);
+      const own = spec.params.map((p) => (p.id in shifts ? { ...p, value: shifts[p.id]! } : p));
+      expect(Object.keys(shifts).every((id) => own.some((p) => p.id === id))).toBe(true);
+      const one = { ...model, sites: [loaded[0]!, { ...loaded[1]!, position: loaded[0]!.position }] };
+      const mag = buildMagneticModel(one, [0, 0, 0], ["Fe1", "Ni1"], model.spaceGroup.operations);
+      expect(mag.params).toHaveLength(3);
+      const refinement = { parameters: [...own, ...mag.params], bindings: [...spec.bindings, ...mag.bindings], lastResult };
+      const workspace = technique === "pdf"
+        ? { ...neutron, spinModel: { magnetic: mag.magnetic, parameters: mag.params, bindings: mag.bindings }, refinement, ...extra }
+        : { ...ws, magnetic: mag.magnetic, refinement };
+      return { ...(technique === "pdf" ? pdf : powder), structures: [model], workspace: workspace as Workspace };
+    };
+    const ties = (ws: Workspace) => [...new Set(ws.refinement.bindings.filter((b) => b.kind === "momentMode").map((b) => b.parameterId))];
+    const right = [at("Fe1", 0.1, 0.12), at("Ni1", 1.11, 0.12)];
+
+    it.each(["pdf", "powder"] as const)("keeps a right tie of atoms that the refined shifts bring together: %s", (technique) => {
+      const file = project(technique, right, { pos_Ni1_0: -0.01 });
+      const opened = open(file);
+      expect([opened.note, opened.reminder, opened.structures[0]!.takenAsOneSite]).toEqual([null, undefined, undefined]);
+      expect(ties(opened.workspace)).toEqual(["mom_Fe1_0", "mom_Fe1_1", "mom_Fe1_2"]);
+      expect(opened.workspace.refinement.lastResult).toEqual(lastResult);
+      if (technique === "powder") return;
+      // The shared row still drives both atoms.
+      const curve = (ws: Workspace) => {
+        const refinement = { ...ws.refinement, parameters: ws.refinement.parameters.map((p) => (p.id === "mom_Fe1_0" ? { ...p, value: 3 } : p)) };
+        return pdfView(pdfPage(file.structures[0]!, neutron.pattern, { restore: { ...ws, refinement } as PdfWorkspace })).curves.yCalc;
+      };
+      expect(curve(opened.workspace)).toEqual(curve(file.workspace));
+    });
+
+    it("keeps a right tie of atoms that refined apart after it was made", () => {
+      const file = project("pdf", [at("Fe1", 0.1, 0.12), at("Ni1", 1.1, 0.12)], { pos_Fe1_0: -0.15 });
+      const refinement = { ...file.workspace.refinement, bindings: file.workspace.refinement.bindings.filter((b) => b.kind !== "positionShift" || b.targetKey === "Fe1") };
+      const opened = open({ ...file, workspace: { ...file.workspace, refinement } as Workspace });
+      expect(opened.note).toBeNull();
+      expect(ties(opened.workspace)).toEqual(["mom_Fe1_0", "mom_Fe1_1", "mom_Fe1_2"]);
+    });
+
+    it("keeps a right tie at the positions of a mode set's own structure", () => {
+      const parent = { ...structure, sites: [right[0]!, at("Ni1", 1.1, 0.12)] };
+      const set = buildSymmetryModes(parent);
+      const file = project("pdf", right, {}, { positionMode: "irreps", distortionModes: { set, parentName: "parent" } });
+      const { parameters, bindings } = file.workspace.refinement;
+      const refinement = { parameters: [...parameters.filter((p) => p.kind !== "positionShift"), ...set.parameters], bindings: [...bindings.filter((b) => b.kind !== "positionShift"), ...set.bindings] };
+      const opened = open({ ...file, workspace: { ...file.workspace, refinement } as Workspace });
+      expect(opened.note).toBeNull();
+      expect(ties(opened.workspace)).toEqual(["mom_Fe1_0", "mom_Fe1_1", "mom_Fe1_2"]);
+    });
+
+    it.each(["pdf", "powder"] as const)("finds a wrong tie that only the refined shifts made: %s", (technique) => {
+      const file = project(technique, [at("Fe1", 0.1, 0.12), at("Ni1", 1.35, 0.13)], { pos_Ni1_1: -0.01 });
+      const opened = open(file);
+      expect(opened.note).toContain("Fe1 and Ni1 were treated as one site by mistake when this project was saved.");
+      expect(opened.structures[0]!.takenAsOneSite).toEqual([{ labels: ["Fe1", "Ni1"], kinds: [technique === "pdf" ? "spin" : "moment"] }]);
+      const three = ["mom_Fe1_0", "mom_Fe1_1", "mom_Fe1_2"];
+      expect(ties(opened.workspace)).toEqual(technique === "pdf" ? ["mom_Fe1_0", "mom_Ni1_0", "mom_Fe1_1", "mom_Ni1_1", "mom_Fe1_2", "mom_Ni1_2"] : three);
+    });
+
+    it("reads the shifts of the phase with the moments, not those of another phase with the same labels", () => {
+      const first = { ...structure, sites: right };
+      const second = { ...structure, id: "second", name: "Second", sites: [right[0]!, at("Ni1", 1.6, 0.4)] };
+      const spec = rows(powder.workspace, first, [second]);
+      const mag = buildMagneticModel({ ...first, sites: [right[0]!, at("Ni1", 0.1, 0.12)] }, [0, 0, 0], ["Fe1", "Ni1"], structure.spaceGroup.operations);
+      const shift = (id: string) => spec.bindings.find((b) => b.kind === "positionShift" && b.targetId === id && b.targetKey === "Ni1" && b.axis?.[0] === 1)!.parameterId;
+      const parameters = spec.params.map((p) => (p.id === shift(first.id) ? { ...p, value: -0.01 } : p.id === shift(second.id) ? { ...p, value: 0.2 } : p));
+      const workspace = { ...powder.workspace, magnetic: mag.magnetic, refinement: { parameters: [...parameters, ...mag.params], bindings: [...spec.bindings, ...mag.bindings] } } as Workspace;
+      expect(open({ ...powder, structures: [first, second], workspace }).note).toBeNull();
+    });
+
+    it("splits without a word a right tie of the refined positions that the snap parts", () => {
+      const model: StructureModel = { ...structure, spaceGroup: buildSpaceGroup(2), sites: [atom("Fe1", 0.0004), atom("Ni1", 1.35)] };
+      const spec = rows(neutron, model);
+      const row = spec.bindings.find((b) => b.kind === "positionShift" && b.targetKey === "Ni1" && b.axis?.[0] === 1)!.parameterId;
+      const mag = buildMagneticModel({ ...model, sites: [atom("Fe1", 0), atom("Ni1", 0)] }, [0, 0, 0], ["Fe1", "Ni1"], model.spaceGroup.operations);
+      const refinement = { parameters: [...spec.params.map((p) => (p.id === row ? { ...p, value: 1.0013 - 1.35 } : p)), ...mag.params], bindings: [...spec.bindings, ...mag.bindings], lastResult };
+      const opened = open({ ...pdf, structures: [model], workspace: { ...neutron, spinModel: { magnetic: mag.magnetic, parameters: mag.params, bindings: mag.bindings }, refinement } });
+      expect([opened.note, opened.workspace.refinement.lastResult]).toEqual([null, lastResult]);
+      expect(ties(opened.workspace)).toContain("mom_Ni1_0");
+    });
+
+    it("judges a nuclear tie at the loaded positions alone", () => {
+      const model = { ...structure, sites: [at("Fe1", 0.1, 0.12), at("Ni1", 1.35, 0.12)] };
+      const file = project("powder", model.sites, { pos_Ni1_0: -0.25 });
+      const shared = rows(powder.workspace, { ...model, sites: [model.sites[0]!, at("Ni1", 0.1, 0.12)] }).bindings.filter((b) => b.kind === "bIso");
+      const refinement = { ...file.workspace.refinement, bindings: [...file.workspace.refinement.bindings.filter((b) => b.kind !== "bIso"), ...shared] };
+      expect(open({ ...file, workspace: { ...file.workspace, refinement } as Workspace }).structures[0]!.takenAsOneSite).toEqual([{ labels: ["Fe1", "Ni1"], kinds: ["bIso"] }]);
+    });
+  });
+
+  it("keeps the row of the atoms that stay together when the snap parts a third from them", () => {
+    const three: StructureModel = { ...structure, spaceGroup: buildSpaceGroup(2), sites: [atom("Fe1", 0.0004), atom("Co1", 1.0002), atom("Ni1", 1.0013)] };
+    const one = { ...three, sites: three.sites.map((a) => atom(a.label, 0)) };
+    const { note, workspace, again } = openedWith(three, buildMagneticModel(one, [0, 0, 0], ["Fe1", "Co1", "Ni1"], three.spaceGroup.operations));
+    expect(note).toBeNull();
+    expect(labels(workspace)).toMatchObject({ mom_Fe1_0: "Fe1+1 M 1 (Mx)", mom_Ni1_0: "Ni1 M 1 (Mx)" });
+    expect([again.note, again.workspace.refinement.lastResult]).toEqual([null, fit]);
+  });
+
+  it.each(["singleCrystal", "pdf"] as const)("gives a pair that the snap parts rows of its own, silently, and keeps every later fit: %s", (technique) => {
+    const model: StructureModel = { ...structure, spaceGroup: buildSpaceGroup(2), sites: [atom("Fe1", 0.0004), atom("Ni1", 1.0013)] };
+    const one = { ...model, sites: [atom("Fe1", 0), atom("Ni1", 0)] };
+    const example = makeExampleProjects().find((f) => f.workspace.technique === technique)!;
+    const ws = technique === "pdf" ? { ...example.workspace, pattern: { ...pdfWs.pattern, scatteringType: "neutron" } } as PdfWorkspace : example.workspace;
+    const spec = rows(ws, one);
+    const mag = buildMagneticModel(one, [0, 0, 0], ["Fe1", "Ni1"], model.spaceGroup.operations);
+    const refinement = { parameters: [...spec.params, ...mag.params], bindings: [...spec.bindings, ...mag.bindings], lastResult };
+    const spin = { magnetic: mag.magnetic, parameters: mag.params, bindings: mag.bindings };
+    const saved = { ...example, structures: [model], workspace: { ...ws, refinement, ...(technique === "pdf" ? { spinModel: spin } : { magnetic: mag.magnetic }) } as Workspace };
+    const opened = open(saved);
+    expect(opened.structures[0]!.sites.map((a) => a.position[0])).toEqual([0, 1.0013]);
+    expect([opened.note, opened.reminder, opened.structures[0]!.takenAsOneSite]).toEqual([null, undefined, undefined]);
+    expect(opened.workspace.refinement.lastResult).toEqual(lastResult);
+    const drives = (w: Workspace) => mag.params.map((p) => {
+      const own = p.id.replace("Fe1", "Ni1");
+      return [w.refinement.bindings.find((b) => b.parameterId === own)?.targetKey, w.refinement.parameters.find((q) => q.id === own)?.value];
+    });
+    expect(drives(opened.workspace)).toEqual(mag.params.map((p) => ["Ni1", p.value]));
+    // Nothing calculated changes: the same rows with the moment still shared give the same numbers.
+    const { parameters, bindings } = opened.workspace.refinement;
+    const shared = { ...opened.workspace, refinement: { parameters, bindings: bindings.map((b) => ({ ...b, parameterId: b.parameterId.replace("mom_Ni1", "mom_Fe1") })) } } as Workspace;
+    const calculated = (restore: Workspace) => restore.technique === "singleCrystal"
+      ? singleCrystalView(singleCrystalPage(opened.structures[0]!, restore.dataset, { restore })).obsCalc.map((o) => o.iCalc)
+      : pdfView(pdfPage(opened.structures[0]!, (restore as PdfWorkspace).pattern, { restore: restore as PdfWorkspace })).curves.yCalc;
+    expect(calculated(opened.workspace)).toEqual(calculated(shared));
+    let next = savedAgain(saved, fit);
+    for (let opening = 0; opening < 3; opening++) {
+      const again = open(next);
+      expect([again.note, again.reminder, again.structures[0]!.takenAsOneSite]).toEqual([null, undefined, undefined]);
+      expect(again.workspace.refinement.lastResult).toEqual(fit);
+      expect(drives(again.workspace)).toEqual(drives(opened.workspace));
+      next = savedAgain(next);
     }
   });
 });

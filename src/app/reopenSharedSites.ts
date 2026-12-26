@@ -1,12 +1,13 @@
 import type { AtomSite, StructureModel, TakenAsOneSite } from "@/core/crystal/types";
 import { almostEqualFractional } from "@/core/crystal/symmetry";
 import type { Vec3 } from "@/core/math/types";
-import { groupByPosition, momentGroupLabel, momentRowId, momentRowLabel } from "@/core/magnetic/momentModel";
+import { momentGroupLabel, momentRowId, momentRowLabel } from "@/core/magnetic/momentModel";
 import { momentBindingKey, type MagneticModel } from "@/core/magnetic/types";
 import type { RefinementState, Workspace } from "@/core/project/types";
 import { isRecord } from "@/core/project/validate";
-import { isUserTie, tieReferences, withCurrentTies } from "@/core/refinement/constraints";
+import { isUserTie, withCurrentTies } from "@/core/refinement/constraints";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
+import { applyParameters } from "@/core/workflow/apply";
 import { siteSumConstraints } from "@/core/workflow/structureRefinement";
 
 /** The old test accepted every gap over one cell, even a cell and a quarter. */
@@ -59,11 +60,13 @@ function withTied(groups: readonly TakenAsOneSite[], labels: readonly string[], 
   return same.kinds.includes(kind) ? groups : groups.map((g) => (g === same ? { ...g, kinds: [...g.kinds, kind] } : g));
 }
 
-/** The groups the structure carries from an earlier opening; a damaged entry is ignored. */
+const KINDS: readonly string[] = ["position", "bIso", "uAniso", "occupancy", "moment", "spin"];
+
+/** The groups the structure carries from an earlier opening; a damaged entry, or one without a known kind, is ignored. */
 function markOf(s: StructureModel): readonly TakenAsOneSite[] {
   const raw: unknown = s.takenAsOneSite;
   const strings = (v: unknown): boolean => Array.isArray(v) && v.every((x) => typeof x === "string");
-  return Array.isArray(raw) ? raw.filter((g: unknown): g is TakenAsOneSite => isRecord(g) && strings(g.labels) && strings(g.kinds)) : [];
+  return Array.isArray(raw) ? raw.filter((g: unknown): g is TakenAsOneSite => isRecord(g) && strings(g.labels) && strings(g.kinds) && (g.kinds as string[]).some((k) => KINDS.includes(k))) : [];
 }
 
 /** A moment group taken apart: the atoms that keep the shared row, and those that get their own. */
@@ -73,15 +76,26 @@ interface MomentSplit {
   readonly apart: readonly (readonly string[])[];
 }
 
-function splitOf(group: readonly AtomSite[]): MomentSplit {
-  const [kept, ...apart] = groupByPosition(group, true).map((p) => p.map((a) => a.label));
-  return { from: momentGroupLabel(group.map((a) => a.label)), to: momentGroupLabel(kept!), apart };
+/** The structures' sites at one geometry each, by label. */
+type Places = readonly ReadonlyMap<string, AtomSite>[];
+const anyPlace = (places: Places, a: string, b: string, test: (a: AtomSite, b: AtomSite) => boolean): boolean =>
+  places.some((sites) => sites.has(a) && sites.has(b) && test(sites.get(a)!, sites.get(b)!));
+const together = (a: AtomSite, b: AtomSite): boolean => almostEqualFractional(a.position, b.position, 1e-3);
+
+function splitOf(group: readonly string[], opened: Places): MomentSplit {
+  const parts: string[][] = [];
+  for (const label of group) {
+    const part = parts.find(([first]) => anyPlace(opened, first!, label, together));
+    if (part) part.push(label); else parts.push([label]);
+  }
+  return { from: momentGroupLabel(group), to: momentGroupLabel(parts[0]!), apart: parts.slice(1) };
 }
 
 /**
  * The mistaken groups of each structure, with the marks they carry, and the
  * splits of each moment row. `opened` has the sites as the page reads them:
- * two atoms the snap puts on one position are no mistake.
+ * two atoms the snap puts on one position are no mistake. Atoms of one moment
+ * row that only the snap parts are split without being named.
  */
 function mistakenGroups(structures: readonly StructureModel[], opened: readonly StructureModel[], { parameters, bindings }: RefinementState, ws?: Workspace): { readonly groups: (readonly TakenAsOneSite[])[]; readonly moments: ReadonlyMap<string, readonly MomentSplit[]> } {
   // The last occupancy follows the site's total minus the others.
@@ -104,10 +118,22 @@ function mistakenGroups(structures: readonly StructureModel[], opened: readonly 
   }
 
   const saved = spin ? [...bindings, ...spin.bindings] : bindings;
+  // A nuclear tie was made at the loaded positions. The PDF and powder pages build their moments on the refined structure, the
+  // single-crystal page on the loaded one, and the file does not say where the atoms then stood: for a moment both count.
+  // Atoms that are together at either are a right tie.
+  const places = (s: StructureModel, refined: boolean): Places => {
+    const models = [s];
+    if (refined) {
+      const base = ws?.technique === "pdf" && ws.positionMode === "irreps" ? ws.distortionModes?.set.parentized ?? s : s;
+      models.push(applyParameters(base, bindings.filter((b) => b.targetId === s.id), Object.fromEntries(withCurrentTies(parameters).map((p) => [p.id, p.value]))).model);
+    }
+    return models.map((m) => new Map(m.sites.map((a) => [a.label, a])));
+  };
   const moved = new Map<string, MomentSplit[]>();
   const groupsOf = structures.map((s, index) => {
-    const now = new Map(opened[index]!.sites.map((a) => [a.label, a]));
-    const sites = new Map(s.sites.map((a) => [a.label, a]));
+    const hasMoments = magnetic?.structureId === s.id;
+    const [before, now] = [places(s, hasMoments), places(opened[index]!, hasMoments)];
+    const sites = before[0]!;
     const riding = ws?.technique === "singleCrystal" ? ws.riding ?? s.riding : s.riding;
     const sharedU = new Set(riding?.filter((r) => r.uShared !== undefined).map((r) => r.site));
     const groups = new Map<string, Set<AtomSite>>();
@@ -140,12 +166,14 @@ function mistakenGroups(structures: readonly StructureModel[], opened: readonly 
       const members = [...bound];
       for (const group of tie ? tiedMomentGroups(tie, members, sites) : [members]) {
         // The builders compare each site with the first member of its group.
-        const first = group[0]!;
-        const here = (site: AtomSite): AtomSite => now.get(site.label) ?? site;
-        if (!group.some((site) => mistakenPair(first, site) && !almostEqualFractional(here(first).position, here(site).position, 1e-3))) continue;
+        const labels = group.map((site) => site.label);
         const kind = kinds.get(id)!;
-        found = withTied(found, group.map((site) => site.label), kind);
-        if (kind === "moment" || kind === "spin") moved.set(id, [...(moved.get(id) ?? []), splitOf(group.map(here))]);
+        const moment = kind === "moment" || kind === "spin";
+        const [saved, open] = moment ? [before, now] : [before.slice(0, 1), now.slice(0, 1)];
+        const parted = labels.filter((l) => !anyPlace(open, labels[0]!, l, together));
+        const wrong = parted.some((l) => !anyPlace(saved, labels[0]!, l, together) && anyPlace(saved, labels[0]!, l, mistakenPair));
+        if (wrong) found = withTied(found, labels, kind);
+        if (moment && (wrong || parted.some((l) => anyPlace(saved, labels[0]!, l, together)))) moved.set(id, [...(moved.get(id) ?? []), splitOf(labels, open)]);
       }
     }
     return found;
@@ -199,16 +227,35 @@ export function withOwnMoments(ws: Workspace, splits: ReadonlyMap<string, readon
       let id = mode ? momentRowId(sites[0]!, orbit, mode) : `${from}_${sites[0]!}`;
       while (taken.has(id)) id += "_";
       taken.add(id);
-      own.push({ from, id, sites, label: momentRowLabel(momentGroupLabel(sites), orbit, part, { cos: basis(false), sin: basis(true) }) });
+      // The row of a site split into magnetic orbits of equal size drives them all, and names the others as momentModel does.
+      const others = [...new Set(bound.filter((b) => b.parameterId === from && b.targetKey !== key && siteOf(b) === sites[0]).map((b) => moments.get(b.targetKey!)?.orbitIndex ?? 1))];
+      const tie = others.length && !/ (?:sin|quad)$/.test(part) ? ` =|M| ${others.map((n) => `${momentGroupLabel(sites)} orbit ${n}`).join(", ")}` : "";
+      own.push({ from, id, sites, label: `${momentRowLabel(momentGroupLabel(sites), orbit, part, { cos: basis(false), sin: basis(true) })}${tie}` });
     }
   }
   // "Fe1+1" is now "Fe1", also where an equal |M| names it: in a row that follows it, or that it follows.
-  const refs = (p: RefinementParameter): readonly string[] => (p.expression ? tieReferences(p.expression) : []);
+  // Read as text: a tie to a row of an atom named "Fe1+1" is one the page cannot work out, and must not stop the opening.
+  const refs = (p: RefinementParameter): readonly string[] => /hypot\((.*)\)/.exec(p.expression ?? "")?.[1]!.split(",") ?? [];
+  const place = (site: string): number => magnetic.moments.findIndex((m) => m.siteLabel === site);
   const renamed = (p: RefinementParameter): RefinementParameter => {
     const followers = rows.filter((r) => splits.has(r.id) && refs(r).includes(p.id)).map((r) => r.id);
-    const changes = [p.id, ...refs(p), ...followers].flatMap((id) => splits.get(id) ?? []);
-    const label = changes.reduce((text, { from, to }) => text.split(/( =\|M\| |, |\|M\()/).map((piece) =>
-      piece === from || [" M", " orbit ", ")|"].some((next) => piece.startsWith(`${from}${next}`)) ? `${to}${piece.slice(from.length)}` : piece).join(""), p.label);
+    const changes = new Map([p.id, ...refs(p), ...followers].flatMap((id) => splits.get(id) ?? []).map((c) => [c.from, c.to]));
+    const pieces = p.label.split(/( =\|M\| |, |\|M\()/);
+    for (const [from, to] of changes) {
+      const named = pieces.flatMap((piece, i) => (piece === from || [" M", " orbit ", ")|"].some((next) => piece.startsWith(`${from}${next}`)) ? [i] : []));
+      const first = from.replace(/\+\d+$/, "");
+      // An atom can bear that very name. The ids of the rows tell whose the first name and |M(…)| are; the equal ones come in the order of the moments.
+      const isGroup = (i: number): boolean => {
+        const row = i === 0 ? p.id : pieces[i - 1] === "|M(" ? refs(p)[0]! : undefined;
+        if (row !== undefined) return row.startsWith(momentRowId(first, 1, ""));
+        const same = named.filter((j) => j > 0 && pieces[j] === pieces[i]);
+        if (same.length > 1) return (i === same[0]) === (place(first) < place(from));
+        return !(pieces[0]!.startsWith(`${pieces[i]!} M`) && isGroup(0));
+      };
+      const group = place(from) < 0 ? named : named.filter(isGroup);
+      for (const i of group) pieces[i] = `${to}${pieces[i]!.slice(from.length)}`;
+    }
+    const label = pieces.join("");
     return label === p.label ? p : { ...p, label };
   };
   const apart = ({ parameters, bindings }: { readonly parameters: readonly RefinementParameter[]; readonly bindings: readonly ParameterBinding[] }): { parameters: RefinementParameter[]; bindings: ParameterBinding[] } => {
@@ -247,15 +294,15 @@ function grouping(groups: readonly (readonly string[])[], found: boolean): strin
 }
 
 export interface SharedSitesOpening {
-  /** The warning where wrong ties are in the file; else null. */
+  /** The warning of the wrong ties in the file; else null. */
   readonly note: string | null;
-  /** The warning that only the mark still gives. */
+  /** The same with what only the mark still tells, when there is any. */
   readonly reminder?: string;
   /** Wrong ties of the main model are in the file: its fit goes where the rows are rebuilt. */
   readonly found: boolean;
   /** The opened structures with their marks, when those changed. */
   readonly structures?: readonly StructureModel[];
-  /** The moment rows that wrong ties share, for `withOwnMoments`. */
+  /** The moment rows that atoms now apart share, by a wrong tie or since the snap, for `withOwnMoments`. */
   readonly moments: ReadonlyMap<string, readonly MomentSplit[]>;
 }
 
@@ -273,24 +320,26 @@ export function sharedSitesOf(structures: readonly StructureModel[], opened: rea
   const changed = opened.some((s, i) => groups[i]!.length > 0 || (s.takenAsOneSite !== undefined && s.takenAsOneSite?.length !== marks[i]!.length));
   const now = namesOf(opened, groups);
   const earlier = namesOf(opened, marks, now);
-  const main = [...now, ...earlier];
   const model = ws.technique === "pdf" ? ws.localStructure : undefined;
   const local = model ? namesOf([model.structure], mistakenGroups([model.structure], [model.structure], model).groups) : [];
-  if (!main.length && !local.length && !changed) return null;
+  if (!now.length && !earlier.length && !local.length && !changed && moments.size === 0) return null;
   const boxcar = ws.technique === "pdf" ? ws.boxcar : undefined;
   const cleared = found && ws.technique !== "powder" && (ws.refinement.lastResult || boxcar?.lastRun || boxcar?.joint);
-  const parts: string[] = [];
-  const where = local.length ? "In the main structure, " : "";
-  if (now.length) parts.push(where + grouping(now, true));
-  if (cleared) parts.push("Its last fit was cleared.");
-  if (earlier.length) parts.push(where + grouping(earlier, false));
-  if (local.length) parts.push(`In the local structure, ${grouping(local, true)}`);
-  const which = local.length ? (main.length ? "both structures" : "the local structure") : "the structure";
-  parts.push(`Load ${which} again and refit.`);
-  const text = parts.join(" ");
+  const text = (before: readonly (readonly string[])[]): string => {
+    const main = now.length + before.length > 0;
+    const where = local.length ? "In the main structure, " : "";
+    const which = local.length ? (main ? "both structures" : "the local structure") : "the structure";
+    return [
+      ...(now.length ? [where + grouping(now, true)] : []),
+      ...(cleared ? ["Its last fit was cleared."] : []),
+      ...(before.length ? [where + grouping(before, false)] : []),
+      ...(local.length ? [`In the local structure, ${grouping(local, true)}`] : []),
+      `Load ${which} again and refit.`,
+    ].join(" ");
+  };
   return {
-    note: now.length || local.length ? text : null,
-    ...(!now.length && !local.length && earlier.length ? { reminder: text } : {}),
+    note: now.length || local.length ? text([]) : null,
+    ...(earlier.length ? { reminder: text(earlier) } : {}),
     found,
     ...(changed ? { structures: opened.map((s, i) => {
       const { takenAsOneSite: _old, ...rest } = s;

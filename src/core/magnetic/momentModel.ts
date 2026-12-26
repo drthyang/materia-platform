@@ -196,7 +196,7 @@ export const momentRowId = (label: string, orbitIndex: number, mode: string | nu
 export const momentRowLabel = (group: string, orbitIndex: number, part: string, mode: FourierMode): string => `${group}${orbitTag(orbitIndex)} M${part} (${describeFourierMode(mode)})`;
 
 /** Group sites that share a fractional position (periodic, per-component). */
-export function groupByPosition(sites: readonly AtomSite[], tie: boolean): AtomSite[][] {
+function groupByPosition(sites: readonly AtomSite[], tie: boolean): AtomSite[][] {
   if (!tie) return sites.map((s) => [s]);
   const groups: AtomSite[][] = [];
   for (const s of sites) {

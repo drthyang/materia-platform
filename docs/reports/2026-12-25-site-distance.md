@@ -25,7 +25,7 @@ On the powder and PDF pages O1 also got occupancy 0 (the site's total minus C1's
 
 ## Projects saved with the error
 
-Opening a project or returning to a history step checks the saved rows. Two atoms that are one site after the snap to special positions are no mistake (until 2026-12-26 the check used the coordinates as saved). The PDF local structure is not snapped and is judged as saved. One note names up to six affected atoms per model and counts the rest. The last atom in an occupancy sum can be affected even if it shares the first atom's position. Its occupancy depends on all the others.
+Opening a project or returning to a history step checks the saved rows. Two atoms that are one site after the snap to special positions are no mistake (until 2026-12-26 the check used the coordinates as saved). A shared moment is judged at the refined positions too ([report](./2026-12-26-one-site-warning.md)). The PDF local structure is not snapped and is judged as saved. One note names up to six affected atoms per model and counts the rest. The last atom in an occupancy sum can be affected even if it shares the first atom's position. Its occupancy depends on all the others.
 
 A moment row can tie several sites to the same magnitude. In `Fe1+1 M 1 (Mx) =|M| Co1`, `Fe1+1` can mean Fe1 and one more atom or a single atom named Fe1+1. Co1 shares only the magnitude. Equal magnitudes alone give no warning. If both Fe+1 and Fe+2 could give the size of the Fe group, the row gives no note.
 

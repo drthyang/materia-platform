@@ -203,7 +203,7 @@ function atomicReopen(structure: StructureModel, ws: PdfWorkspace, saved: readon
  * ProjectFileError, with the plain reason, when it is refused. `saved` are the
  * file's structures before the snap; the result's `structures`, when given,
  * take the place of `structures` (a mark of atoms taken as one site). `reminder` is the
- * warning that only the mark gives, with nothing wrong in this file: for the opening of a project, not of each step.
+ * note with what only the mark still tells: for the opening of a project, in place of the note, not of each step.
  */
 export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace, saved = structures): { readonly workspace: Workspace; readonly note: string | null; readonly reminder?: string; readonly structures?: readonly StructureModel[]; readonly keepPowderRows?: boolean } {
   const sites = sharedSitesOf(saved, structures, ws);
@@ -216,9 +216,10 @@ export function reopenedWorkspace(structures: readonly StructureModel[], ws: Wor
   let workspace = opened.workspace;
   if (cartesian) workspace = alongAxesWithoutFit(structures, workspace);
   // Powder keeps its saved rows and fit. The other pages rebuild the atoms' rows with separate sites; the moment rows,
-  // which no page rebuilds, are taken apart here, so the wrong ties are gone and the next fit is kept.
+  // which no page rebuilds, are taken apart here, so the wrong ties are gone and the next fit is kept. Those of atoms that
+  // only the snap parted are too, without a word: the next opening would take them for a wrong tie.
+  if (sites && workspace.technique !== "powder") workspace = withOwnMoments(workspace, sites.moments);
   if (sites?.found && workspace.technique !== "powder") {
-    workspace = withOwnMoments(workspace, sites.moments);
     // A basis conversion can already have dropped the result but left its errors.
     const { lastResult: _r, ...refinement } = workspace.refinement;
     workspace = { ...workspace, refinement: { ...refinement, parameters: refinement.parameters.map(withoutEsd) } };
@@ -231,8 +232,8 @@ export function reopenedWorkspace(structures: readonly StructureModel[], ws: Wor
       };
     }
   }
-  const note = [opened.note, cartesian, sites?.note].filter(Boolean).join(" ") || null;
-  return { workspace, note, ...(sites?.reminder ? { reminder: sites.reminder } : {}), ...(sites?.structures ? { structures: sites.structures } : {}), ...(sites?.found && workspace.technique === "powder" ? { keepPowderRows: true } : {}) };
+  const said = (text?: string | null): string | null => [opened.note, cartesian, text].filter(Boolean).join(" ") || null;
+  return { workspace, note: said(sites?.note), ...(sites?.reminder ? { reminder: said(sites.reminder)! } : {}), ...(sites?.structures ? { structures: sites.structures } : {}), ...(sites?.found && workspace.technique === "powder" ? { keepPowderRows: true } : {}) };
 }
 
 /** The workspace with its magnetic models along the crystal axes of the cell at its values, and without its saved fit or esds. */
