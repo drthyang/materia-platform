@@ -153,6 +153,42 @@ function coefficientsForModes(modes: readonly UAniso[], u: UAniso): number[] {
   }
 }
 
+/**
+ * U with its missing components (indices in [U11,U22,U33,U12,U13,U23]) read
+ * from the given ones where the site symmetry fixes them, as U12 = U22/2 on a
+ * threefold axis along c; a component the symmetry leaves open stays as it is.
+ */
+export function withMissingBySymmetry(
+  operations: readonly SymmetryOperation[],
+  position: Vec3,
+  u: UAniso,
+  missing: readonly number[],
+  cell?: UnitCell,
+): UAniso {
+  // The allowed tensors, reduced over the given components first: a row that starts at a missing one is what stays open.
+  const rows = allowedAnisotropicAdpModes(operations, position, u, cell).modes.map((m) => [...m.basis]);
+  const out: [number, number, number, number, number, number] = [...u];
+  const given: { readonly row: number[]; readonly col: number }[] = [];
+  for (const col of [0, 1, 2, 3, 4, 5].filter((c) => !missing.includes(c))) {
+    const row = rows.reduce<number[] | undefined>((best, r) => (Math.abs(r[col]!) > Math.max(1e-8, Math.abs(best?.[col] ?? 0)) ? r : best), undefined);
+    if (!row) continue;
+    rows.splice(rows.indexOf(row), 1);
+    const lead = row[col]!;
+    for (let c = 0; c < 6; c++) row[c]! /= lead;
+    for (const r of [...rows, ...given.map((g) => g.row)]) {
+      const f = r[col]!;
+      for (let c = 0; c < 6; c++) r[c]! -= f * row[c]!;
+    }
+    given.push({ row, col });
+  }
+  for (const m of missing) {
+    if (rows.some((r) => Math.abs(r[m]!) > 1e-8)) continue;
+    const value = given.reduce((sum, { row, col }) => sum + u[col]! * row[m]!, 0);
+    out[m] = Math.abs(value) < 1e-12 ? 0 : value;
+  }
+  return out;
+}
+
 export interface AllowedAnisotropicAdp {
   readonly modes: readonly {
     readonly label: string;

@@ -62,3 +62,24 @@ it("says it for a rounded magnetic centring", () => {
   const centring = "loop_\n_space_group_symop_magn_centering.xyz\n'x,y,z,+1'\n'x+0.333,y+0.667,z+0.667,+1'\n";
   expect(parseMagneticCif(cif(["x,y,z,+1"], "_space_group_symop_magn_operation.xyz") + centring).numberNote).toContain("(0.333)");
 });
+
+const betaRow = "loop_\n_atom_site_aniso_label\n_atom_site_aniso_beta_11\n_atom_site_aniso_beta_22\n_atom_site_aniso_beta_33\n_atom_site_aniso_beta_12\n_atom_site_aniso_beta_13\n_atom_site_aniso_beta_23\nFe1 0.01 0.02 0.03 ? 0.001 0.002\n";
+
+it("gives the number, tensor and shift notes together, for both readers", () => {
+  const expected = "Read Fe1 1/8 as 0.125. Converted beta to U for Fe1. Read Fe1 beta_12 as 0. The symmetry list writes shifts as decimals (0.333), and MATERIA can then count wrong. It reads 3 operations. Check that number, or write fractions such as 1/3.";
+  const rows = ["x,y,z", "-y,x-y,z+0.333", "-x+y,-x,z+0.667"];
+  const text = (tag: string, end = "") => cif(rows.map((r) => r + end), tag).replace("0.13 0.27", "1/8 0.27") + betaRow;
+  expect(parseCifWithSnaps(text("_space_group_symop_operation_xyz")).numberNote).toBe(expected);
+  expect(parseMagneticCif(text("_space_group_symop_operation_xyz")).numberNote).toBe(expected);
+  expect(parseMagneticCif(text("_space_group_symop_magn_operation.xyz", ",+1")).numberNote).toBe(expected);
+});
+
+it("fills missing cross terms from the 9 operations of a reverse R group", () => {
+  const rows = ["", "+1/3,+2/3,+1/3", "+2/3,+1/3,+2/3"].map((t) => t.split(",")).flatMap((t) => ["x,y,z", "-y,x-y,z", "-x+y,-x,z"].map((r) => r.split(",").map((p, i) => p + (t[i] ?? "")).join(",")));
+  // Fe2 is a general position, but would lie on a threefold axis if the obverse centring were added (27 operations).
+  const text = cif(rows, undefined, "R 3").replace("Fe1 Fe 0.13 0.27 0.19", "Fe1 Fe 0 0 0.19\nFe2 Fe 2/3 0 0.19")
+    + "loop_\n_atom_site_aniso_label\n_atom_site_aniso_U_11\n_atom_site_aniso_U_22\n_atom_site_aniso_U_33\n_atom_site_aniso_U_12\n_atom_site_aniso_U_13\n_atom_site_aniso_U_23\nFe1 0.03 0.03 0.02 ? 0 0\nFe2 0.03 0.03 0.02 ? 0 0\n";
+  const { structure, numberNote } = parseCifWithSnaps(text);
+  expect(structure.spaceGroup.operations).toHaveLength(9);
+  expect(numberNote).toContain("Read Fe2 U_12 as 0. Fe1 U_12 is missing: read as 0.015, as the site's symmetry asks.");
+});

@@ -1,5 +1,95 @@
 import { describe, it, expect } from "vitest";
-import { parseShelxHkl, parseFcf } from "@/parsers/shelxHkl";
+import { cifRadiation, parseShelxHkl, parseFcf } from "@/parsers/shelxHkl";
+
+describe("CIF radiation", () => {
+  const tag = "_diffrn_radiation_wavelength";
+  it.each([
+    ["7.1073e-1", 0.71073], ["'3/2'", 1.5], ['\n"7.1073D-1(2)"', 0.71073], ["1.5418(2)", 1.5418],
+  ] as const)("reads the whole value %s", (raw, wavelength) => {
+    expect(cifRadiation(`${tag} ${raw} # comment`)).toEqual({ wavelength });
+  });
+
+  it.each(["1,54", "1.5x", "1/0", "1e400"])("refuses %s by name", (raw) => {
+    expect(() => cifRadiation(`${tag} ${raw}`)).toThrow(`${tag} "${raw}" is not a CIF number`);
+  });
+
+  it.each(["0", "-1/2"])("refuses nonpositive %s", (raw) => {
+    expect(() => cifRadiation(`${tag} ${raw}`)).toThrow(`${tag} "${raw}"`);
+  });
+
+  it("ignores unknowns and tags inside embedded files", () => {
+    for (const value of ["", `${tag} ?`, `${tag} .`]) {
+      expect(cifRadiation(`_shelx_hkl_file\n;\n${tag} 9\n;\n${value}`)).toBeNull();
+    }
+    expect(cifRadiation(`_shelx_res_file
+;
+${tag} 9
+_diffrn_radiation_probe neutron
+;
+${tag} 1.25
+_diffrn_radiation_type
+'Mo K\\a' # label`)).toEqual({ kind: "xray", wavelength: 1.25, name: "Mo Kα" });
+  });
+
+  it("reads a loop with one distinct wavelength, the type and the probe", () => {
+    const loop = `loop_\n_diffrn_radiation_type\n${tag.toUpperCase()}\n_diffrn_radiation_probe\n'beam A' '3/2'\n'neutron'`;
+    for (const extra of ["", "\n'beam A' 1.50 neutron", "\n? . ?"]) {
+      expect(cifRadiation(loop + extra)).toEqual({ kind: "neutron", name: "beam A", wavelength: 1.5 });
+    }
+  });
+
+  it("takes radiation from the reflection block", () => {
+    const text = `data_other\n${tag} 9\ndata_run\n${tag} 1.25\nloop_\n_refln_index_h _refln_index_k _refln_index_l _refln_F_squared_meas\n1 0 0 123`;
+    expect(cifRadiation(text)?.wavelength).toBe(1.25);
+  });
+
+  it("checks repeated wavelength items in one block", () => {
+    const text = `${tag} 0.71\n${tag} `;
+    expect(() => cifRadiation(text + "1.54")).toThrow(/_diffrn_radiation_wavelength.*0\.71.*1\.54/);
+    expect(cifRadiation(text + "0.710")?.wavelength).toBe(0.71);
+  });
+
+  it("refuses electrons by probe or type and treats gamma as X-rays", () => {
+    for (const item of ["_diffrn_radiation_probe", "_diffrn_radiation_type"]) {
+      expect(() => cifRadiation(`${tag} 1\n${item} electron`)).toThrow(/electron/i);
+      expect(() => cifRadiation(`${item} electron`)).toThrow(/electron/i);
+      expect(cifRadiation(`${tag} 1\n${item} gamma`)?.kind).toBe("xray");
+    }
+  });
+
+  it("distinguishes electron rings from electron measurements", () => {
+    const read = (type: string) => cifRadiation(`_diffrn_radiation_type '${type}'`);
+    for (const type of ["electron-synchrotron", "electron-storage ring", "DESY electron synchrotron, Hamburg",
+      "Electron Synchrotron, beamline P24", "electron synchroton", "electron synchotron", "electron synchoton"]) {
+      expect(read(type)).toEqual({ kind: "xray", name: type });
+    }
+    for (const type of ["electron diffraction", "electron beam", "electrons, 200 kV", "electron diffraction, not a synchrotron"]) {
+      expect(() => read(type)).toThrow(/electron radiation/);
+    }
+    expect(read("proton synchrotron")).toBeNull();
+    expect(read("neutrons from an electron synchrotron")?.kind).toBe("neutron");
+  });
+
+  it("uses a tube for K-L and unspecified K lines but not K-M or K-N", () => {
+    for (const name of ["Cu K-M3", "Cu K-M2,3", "CuK-N3", "In K-M3"]) {
+      expect(cifRadiation(`_diffrn_radiation_type '${name}'`)).toEqual({ kind: "xray", name });
+    }
+    for (const type of ["Cu K-L3", "Cu K-L2,3", "Cu K", "Cu K radiation", "Cu K\\a"]) {
+      expect(cifRadiation(`_diffrn_radiation_type '${type}'`)?.tube).toBe("Cu");
+    }
+  });
+
+  it("reads dotted radiation items and loop columns", () => {
+    const text = "loop_\n_diffrn_radiation_wavelength.value _diffrn_radiation.probe\n1.25 neutron\n_diffrn_radiation.type 'beam A'";
+    expect(cifRadiation(text)).toEqual({ kind: "neutron", wavelength: 1.25, name: "beam A" });
+  });
+
+  it("checks every loop row and names distinct wavelengths", () => {
+    const loop = `loop_\n_id\n${tag}\n1 0.71 2 `;
+    expect(() => cifRadiation(loop + "1.54")).toThrow(/_diffrn_radiation_wavelength.*0\.71.*1\.54/);
+    expect(() => cifRadiation(loop + "1,54")).toThrow(`${tag} "1,54" is not a CIF number`);
+  });
+});
 
 describe("parseShelxHkl (HKLF 4)", () => {
   it("reads fixed-column 3I4,2F8 rows and stops at the 0 0 0 terminator", () => {
