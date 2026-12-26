@@ -161,12 +161,19 @@ function wavelengthOf(blocks: ReflectionBlock[], readings?: string[]): number | 
 }
 
 type Probe = "xray" | "neutron" | "electron";
-const X_RAYS = /x[- ]?ray|gamma|synchrotron|undulator|wiggler|bending magnet|free[- ]electron|fel\b|\b[a-z]{0,2}[ -]?K[- _]?(\\?[ab]|α|β|L)|^(Ag|Mo|Cu|Co|Fe|Cr|Ga|In|W|Ti|Mn|Ni|Zn|Rh|Pd)\b/i;
+const TUBE = "(Ag|Al|Au|Co|Cr|Cu|Fe|Ga|In|Mg|Mn|Mo|Ni|Pd|Pt|Rh|Ta|Ti|W|Zn)";
+/** An element alone names an X-ray tube; inside other words ("Cu (111) monochromator") it needs its K line. */
+const X_RAYS = new RegExp([
+  String.raw`x[-\s–]?ray|gamma|synchr?otr?on|storage ring|undulator|wiggler|bending magnet|rotating anode|sealed tube|\bX?FEL\b|free[-\s]*electron`,
+  String.raw`\b${TUBE}[-\s_]*K([-_\s]?(\(?\\*(a|b|alpha|beta)|[αβ]|L))?(?![a-z])`,
+  String.raw`K[-_\s]?(\\+[ab](?![a-z])|[αβ])`,
+  `^${TUBE}([-\\s]*(radiation|anode|target|tube))?$`,
+].join("|"), "i");
 
 /** A free-electron laser gives X-rays. A type that says none of the three ("spallation source") names no probe. */
 function kindOf(value: string): Probe | undefined {
   if (/neutron/i.test(value)) return "neutron";
-  if (/electron/i.test(value.replace(/free[- ]electron/gi, ""))) return "electron";
+  if (/electron/i.test(value.replace(/free[-\s]*electron|electron storage ring/gi, ""))) return "electron";
   return X_RAYS.test(value) ? "xray" : undefined;
 }
 
@@ -177,7 +184,7 @@ function probeOf(block: ReflectionBlock): { kinds: Probe[]; name?: string } {
   const probes = kindsOf(valuesOf([block], "_diffrn_radiation_probe", "_diffrn_radiation.probe", "_diffrn_radiation.pdbx_scattering_type"));
   const byType = kindsOf(types);
   const strict = byType.filter((k) => k !== "xray");
-  const kinds = probes.length > 1 ? probes : strict.length === 1 ? strict : probes.length ? probes : byType;
+  const kinds = !probes.length ? byType : probes.length === 1 && strict.length === 1 ? strict : probes;
   return { kinds, ...(types[0] ? { name: types[0].replace(/\\a/g, "α") } : {}) };
 }
 

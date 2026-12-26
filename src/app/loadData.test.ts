@@ -319,16 +319,25 @@ describe("loadReflectionDataset — fixed-column .hkl and header-ordered .fcf", 
     expect(at(`${xray}${hkl}${probe("x-ray")}`)).toMatchObject({ kind: "xray", wavelength: 0.71073, named: expect.stringContaining("MoKα") });
     // One block that names both.
     expect(at(`data_m\n${wave} 1.54\nloop_\n_diffrn_radiation.pdbx_scattering_type\nx-ray\nneutron\n${loop}`)).toMatchObject({ kind: "neutron", named: undefined, said: expect.stringMatching(/names X-rays and neutrons/) });
+    // The same in two types; two probes beside a neutron type; a probe and another type; no neutrons among the two named.
+    const types = (...v: string[]) => `loop_\n_diffrn_radiation_type\n${v.join("\n")}\n`;
+    const probes = (...v: string[]) => `loop_\n_diffrn_radiation_probe\n${v.join("\n")}\n`;
+    expect(at(`data_m\n${wave} 1.54\n${types("MoK\\a", "neutron")}${loop}`)).toMatchObject({ kind: "neutron", named: undefined, said: expect.stringMatching(/names X-rays and neutrons.*assumed neutrons/) });
+    expect(at(`${hkl}${wave} 1.54\n${types("MoK\\a", "neutron")}`)).toMatchObject({ kind: "xray", named: undefined, said: expect.stringMatching(/names X-rays and neutrons.*assumed X-rays/) });
+    expect(at(`data_m\n${wave} 1.54\n_diffrn_radiation.type neutron\n${probes("x-ray", "neutron")}${loop}`)).toMatchObject({ named: undefined, said: expect.stringMatching(/names X-rays and neutrons/) });
+    expect(at(`data_m\n${wave} 1.54\n${probe("x-ray")}_diffrn_radiation_type neutron\n${loop}`)).toMatchObject({ kind: "neutron", said: undefined });
+    expect(at(`data_m\n${wave} 1.54\n${probes("x-ray", "electron")}${loop}`)).toMatchObject({ kind: "xray", named: undefined, said: expect.stringMatching(/names X-rays and electrons.*assumed X-rays/) });
+    expect(at(`data_m\n${probes("x-ray", "neutron")}${loop}`)).toMatchObject({ kind: "neutron", wavelength: 1.54, said: expect.stringMatching(/names X-rays and neutrons but gives no wavelength/) });
   });
 
-  it.each(["'spallation source'", "reactor", "time-of-flight", "unknown", "n/a"])("a type that says no probe names none: %s", (type) => {
+  it.each(["'spallation source'", "reactor", "time-of-flight", "unknown", "n/a", "'Cu(220) monochromator'", "'Cu (111)'", "'In-house reactor'", "in-pile", "'10 K beam'", "'Ni filter'", "KBr", "KAPPA", "'Felix beam'"])("a type that says no probe names none: %s", (type) => {
     const r = load(`data_m\n${wave} 1.3\n_diffrn_radiation_type ${type}\n${loop}`);
     expect(r.dataset.radiation).toEqual({ kind: "neutron", wavelength: 1.3 });
     expect(r.radiationNamed).toBeUndefined();
     expect(r.remarks?.join()).toMatch(/no probe/);
   });
 
-  it.each(["MoK\\a", "'Mo K\\a'", "MoK\\a~1~", "CuKa1", "'Cu K\\b'", "'Ag K-L~3~'", "Mo", "synchrotron", "gamma", "'X-ray free-electron laser'", "xfel", "x-ray", "Xray"])("a type of X-rays: %s", (type) => {
+  it.each(["MoK\\a", "'Mo K\\a'", "MoK\\a~1~", "CuKa1", "'Cu K\\b'", "'Ag K-L~3~'", "Mo", "synchrotron", "gamma", "'X-ray free-electron laser'", "xfel", "x-ray", "Xray", "MoK\\\\a", "MoK~\\a~", "MoK<i>\\a</i>", "MoK(alpha)", "Mo_K\\a", "MoK", "'Cu radiation'", "X–ray", "Synchroton", "'rotating anode'", "'free  electron laser'", "'electron storage ring'", "'SnK\\a'"])("a type of X-rays: %s", (type) => {
     expect(load(`data_m\n${wave} 1.3\n_diffrn_radiation_type ${type}\n${loop}`).dataset.radiation.kind).toBe("xray");
   });
 

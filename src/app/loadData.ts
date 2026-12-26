@@ -147,7 +147,7 @@ function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifRefl
   const several = named?.kinds?.map((k) => ({ xray: "X-rays", neutron: "neutrons", electron: "electrons" })[k]).join(" and ");
   if (named?.wavelength !== undefined) {
     const { wavelength, kind, name } = named;
-    const xray = kind ? kind === "xray" : embedded || cell !== undefined;
+    const xray = kind ? kind === "xray" : embedded || cell !== undefined || (several !== undefined && !named.kinds!.includes("neutron"));
     const radiation: Radiation = xray ? { kind: "xray", wavelength, polarization: 0.5 } : { kind: "neutron", wavelength };
     if (!kind) {
       remarks.push(`The CIF gives λ ${wavelength} Å but ${several ? `names ${several}` : "names no probe"}. MATERIA assumed ${xray ? "X-rays" : "neutrons"}. Change the probe if that is wrong`);
