@@ -7,31 +7,37 @@
  * constraints), but a coordinate that is only close to the special position
  * leaves the operations mapping the atom onto a point 1e-4 away, and code that
  * needs exact geometry (the supercell mode basis matches images at 1e-6) finds
- * no atom there. Snapping once, when the file is read, gives every path one
- * exact geometry.
+ * no atom there. With three decimals (0.333, 0.667) the images lie 1e-3 or more
+ * away and the engine counts the atom several times. Snapping once, when the
+ * file is read, gives every path one exact geometry.
  *
- * The site symmetry is the operations that fix the site within SNAP_TOLERANCE,
- * the engine's own 1e-3 (fractional, per coordinate, modulo the lattice); the
- * snapped position is their average (each image taken at the lattice copy
- * nearest the site), which is the point of the special position nearest the
- * printed one (the average of a finite group of isometries is the orthogonal
- * projection onto its fixed set). So a site is snapped exactly when the
- * engine already counts it as special: a free site whose images all lie 1e-3
- * or more away (one that only lies near a special position) is left as
- * printed, as is a site the average would move by more than the tolerance or
- * whose images would not then fix it. The coordinates the site symmetry fixes
+ * The site symmetry is the operations that fix the site within the limit its
+ * coordinates were written to (writtenLimit; fractional, per coordinate, modulo
+ * the lattice): with four decimals or more SNAP_TOLERANCE, the engine's own
+ * 1e-3; with three, what one unit of the last digit on each coordinate can
+ * move the image; two decimals or fewer are read as three. The snapped position is
+ * their average (each image taken at the lattice copy nearest the site), which
+ * is the point of the special position nearest the printed one (the average of
+ * a finite group of isometries is the orthogonal projection onto its fixed
+ * set). A free site whose images all lie beyond the limit (one that only lies
+ * near a special position) is left as printed, as is a site the average would
+ * move by more than the limit or whose images would not then fix it; the page
+ * names it when a copy of it lies within NEAR_ANGSTROM (nearSpecialPositions).
+ * The coordinates the site symmetry fixes
  * or ties are written from its exact constraints (x = ¼, y = 2x, y = x + ½), so
  * the snapped point is on the special position in floating point, not only to
  * round-off. A site the snap would change by less than EXACT, and a free
  * coordinate the average leaves within EXACT, keep their printed bits, so a
  * file already exact is read as before, bit for bit.
  */
-import { applyOperation } from "@/core/crystal/symmetry";
+import { applyOperation, siteMultiplicity } from "@/core/crystal/symmetry";
 import type { Vec3 } from "@/core/math/types";
 import type { AtomSite, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 
-/** The engine's special-position tolerance (fractional, per coordinate): equivalentPositions', siteIsFixed's. */
+/** The engine's special-position tolerance (fractional, per coordinate): equivalentPositions', siteIsFixed's. The least limit of the snap. */
 export const SNAP_TOLERANCE = 1e-3;
+/** A site left as read is named when a copy of it lies this near (Å). */
+const NEAR_ANGSTROM = 0.1;
 /** A coordinate the snap would change by less than this (fractional) is already exact and keeps its printed bits. */
 const EXACT = 1e-9;
 
@@ -46,16 +52,39 @@ export interface SiteSnap {
   readonly shiftAngstrom: number;
 }
 
-/** The operations' images of `x` that lie within `tol` of it, each at the lattice copy nearest `x`. */
-function nearImages(ops: readonly SymmetryOperation[], x: Vec3, tol: number): Vec3[] {
+/** How far from a site an operation's image may lie, per coordinate, for the operation to fix the site. */
+type Limit = (op: SymmetryOperation) => Vec3;
+const everywhere = (tol: number): Limit => () => [tol, tol, tol];
+
+/** The decimals a coordinate was written with, trailing zeros aside. The number is all that is kept, so 0.3330 has three. */
+const decimals = (v: number): number => v.toFixed(12).replace(/0+$/, "").split(".")[1]?.length ?? 0;
+
+/**
+ * The limit for a site as its coordinates were written. The longest of them
+ * says to how many decimals, three at least; one with at most one decimal (0,
+ * 0.5) is exact. With three, each other coordinate may be off by one unit of
+ * the last digit (rounded or cut), h, and coordinate i of the image x' = Rx + t
+ * by h_i + Σ_j |R_ij| h_j. With more, that is below `tol`, which holds.
+ */
+function writtenLimit(position: Vec3, tol: number): Limit {
+  const written = position.map(decimals);
+  if (Math.max(...written) > 3) return everywhere(tol);
+  const h = written.map((n) => (n <= 1 ? 0 : 1e-3));
+  // 1e-9: 0.333 and 1 − 0.667 differ by a little more than 0.001 in floating point.
+  return (op) => [0, 1, 2].map((i) => Math.max(tol, h[i]! + [0, 1, 2].reduce((s, j) => s + Math.abs(op.rotation[i]![j]!) * h[j]!, 0) + 1e-9)) as unknown as Vec3;
+}
+
+/** The operations' images of `x` that lie within the limit of it, each at the lattice copy nearest `x`. */
+function nearImages(ops: readonly SymmetryOperation[], x: Vec3, limit: Limit): Vec3[] {
   const out: Vec3[] = [];
   for (const op of ops) {
     const y = applyOperation(op, x);
+    const most = limit(op);
     const lifted: [number, number, number] = [0, 0, 0];
     let ok = true;
     for (let i = 0; i < 3; i++) {
       const v = y[i]! + Math.round(x[i]! - y[i]!);
-      if (Math.abs(v - x[i]!) > tol) { ok = false; break; }
+      if (Math.abs(v - x[i]!) > most[i]!) { ok = false; break; }
       lifted[i] = v;
     }
     if (ok) out.push(lifted);
@@ -92,18 +121,19 @@ const DENOMINATOR = 48;
 
 /**
  * The site's special position as exact relations, x_i = c_i + Σ_j a_ij x_j over
- * the free coordinates j: the operations that fix `x` (within `tol`, each with
+ * the free coordinates j: the operations that fix `x` (within the limit, each with
  * the lattice shift that brings its image back) give (R − I)·x = −(t + n), solved
  * in rationals. A coordinate the stabilizer fixes is a constant (¼, ⅓ …); a tied
  * one (y = 2x, y = x + ½) is written through a free one. Null when a translation
  * is not a multiple of 1/48 or the constraints disagree (left to the average).
  */
-function constraintsAt(ops: readonly SymmetryOperation[], x: Vec3, tol: number): { readonly free: readonly boolean[]; readonly rows: ReadonlyArray<{ readonly pivot: number; readonly c: Q; readonly a: readonly Q[] }> } | null {
+function constraintsAt(ops: readonly SymmetryOperation[], x: Vec3, limit: Limit): { readonly free: readonly boolean[]; readonly rows: ReadonlyArray<{ readonly pivot: number; readonly c: Q; readonly a: readonly Q[] }> } | null {
   const rows: Q[][] = [];
   for (const op of ops) {
     const y = applyOperation(op, x);
     const n = [0, 1, 2].map((i) => Math.round(x[i]! - y[i]!));
-    if ([0, 1, 2].some((i) => Math.abs(y[i]! + n[i]! - x[i]!) > tol)) continue;
+    const most = limit(op);
+    if ([0, 1, 2].some((i) => Math.abs(y[i]! + n[i]! - x[i]!) > most[i]!)) continue;
     for (let i = 0; i < 3; i++) {
       const coef = [0, 1, 2].map((j) => op.rotation[i]![j]! - (i === j ? 1 : 0));
       const t = (op.translation[i]! + n[i]!) * DENOMINATOR;
@@ -129,7 +159,7 @@ function constraintsAt(ops: readonly SymmetryOperation[], x: Vec3, tol: number):
     pivots.push(col);
     r++;
   }
-  // A row 0 = c ≠ 0: the images that fix x within the tolerance fix no common point.
+  // A row 0 = c ≠ 0: the images that fix x within the limit fix no common point.
   if (rows.slice(r).some((row) => row[3]![0] !== 0)) return null;
   const free = [0, 1, 2].map((j) => !pivots.includes(j));
   return {
@@ -141,24 +171,31 @@ function constraintsAt(ops: readonly SymmetryOperation[], x: Vec3, tol: number):
 /**
  * One site's special position: the average of the images that fix it, repeated
  * while the site symmetry grows (a point near a high-symmetry position can
- * first show only part of its site symmetry within the tolerance); null when
+ * first show only part of its site symmetry within the limit); null when
  * the site is left as printed. The average gives the free coordinates; the
  * coordinates the site symmetry fixes or ties are then written from the exact
  * constraints, so ¼ is 0.25, ⅓ is the double nearest ⅓, and y = x + ½ holds
  * as computed in floating point, not to the average's last-bit round-off.
+ * The limit is that of the coordinates as read, in every round. Where the
+ * copies within it share no one special position (0.005, 0.004, 0.5 by a
+ * sixfold axis), `tol` alone decides, as for a longer coordinate.
  */
 export function specialPositionOf(ops: readonly SymmetryOperation[], position: Vec3, tol = SNAP_TOLERANCE): Vec3 | null {
+  return placedWithin(ops, position, writtenLimit(position, tol)) ?? placedWithin(ops, position, everywhere(tol));
+}
+
+function placedWithin(ops: readonly SymmetryOperation[], position: Vec3, limit: Limit): Vec3 | null {
   let x = position;
   let count = 0;
   for (let round = 0; round < 6; round++) {
-    const images = nearImages(ops, x, tol);
+    const images = nearImages(ops, x, limit);
     const next = mean(images);
     const settled = images.length === count && Math.max(...next.map((v, i) => Math.abs(v - x[i]!))) < 1e-15;
     count = images.length;
     x = next;
     if (settled) break;
   }
-  const exact = constraintsAt(ops, x, tol);
+  const exact = constraintsAt(ops, x, limit);
   if (!exact) return null;
   // A free coordinate the average leaves where it was (a free z) keeps its printed bits.
   const out = x.map((v, i) => (exact.free[i] && Math.abs(v - position[i]!) < EXACT ? position[i]! : v)) as [number, number, number];
@@ -169,9 +206,13 @@ export function specialPositionOf(ops: readonly SymmetryOperation[], position: V
   }
   const shift = Math.max(...out.map((v, i) => Math.abs(v - position[i]!)));
   // A site the snap would move by less than EXACT is already exact: its printed bits are kept.
-  if (shift < EXACT || shift > tol) return null;
-  // The images that fixed it within the tolerance fix the snapped point.
-  if (nearImages(ops, out, 1e-8).length !== nearImages(ops, out, tol).length) return null;
+  if (shift < EXACT) return null;
+  // The images that fixed it within the limit fix the snapped point.
+  const fixing = ops.filter((op) => nearImages([op], out, everywhere(1e-8)).length === 1);
+  if (fixing.length !== nearImages(ops, out, limit).length) return null;
+  // No coordinate moved further than those operations' limits.
+  const most = fixing.map(limit);
+  if (out.some((v, i) => Math.abs(v - position[i]!) > Math.max(...most.map((m) => m[i]!)))) return null;
   return out;
 }
 
@@ -187,6 +228,42 @@ export function specialPositionOf(ops: readonly SymmetryOperation[], position: V
  */
 export function exactSitePosition(ops: readonly SymmetryOperation[], position: Vec3): Vec3 {
   return specialPositionOf(ops, position) ?? position;
+}
+
+/** A site that is not on a special position but has a copy of itself close by. */
+export interface NearSpecial {
+  readonly label: string;
+  /** To its nearest copy (Å). */
+  readonly distance: number;
+  /** How often the site is counted in the cell, and how often its special position would be. */
+  readonly times: number;
+  readonly special: number;
+}
+
+/**
+ * The sites with a copy of themselves, apart from them for the engine, within
+ * NEAR_ANGSTROM: a site written with too few decimals, or an atom truly split
+ * about a special position. Which of the two is the user's to say; nothing is moved.
+ */
+export function nearSpecialPositions(structure: StructureModel): NearSpecial[] {
+  const ops = structure.spaceGroup.operations;
+  // The site itself and its copies within NEAR_ANGSTROM, each at the lattice copy nearest `x`.
+  const about = (x: Vec3): { readonly image: Vec3; readonly distance: number; readonly apart: boolean }[] =>
+    ops.flatMap((op) => {
+      const y = applyOperation(op, x);
+      const d = [0, 1, 2].map((i) => y[i]! - x[i]! - Math.round(y[i]! - x[i]!)) as unknown as Vec3;
+      const distance = angstrom(structure.cell, d);
+      const apart = d.some((v) => Math.abs(v) > SNAP_TOLERANCE);
+      return apart && distance > NEAR_ANGSTROM ? [] : [{ image: [x[0] + d[0], x[1] + d[1], x[2] + d[2]] as Vec3, distance, apart }];
+    });
+  return structure.sites.flatMap((site) => {
+    const copies = about(site.position).filter((c) => c.apart);
+    if (copies.length === 0) return [];
+    // The special position: the average of the copies, repeated while more of them come near.
+    let x = site.position;
+    for (let round = 0; round < 6; round++) x = mean(about(x).map((c) => c.image));
+    return [{ label: site.label, distance: Math.min(...copies.map((c) => c.distance)), times: siteMultiplicity(ops, site.position), special: siteMultiplicity(ops, x) }];
+  });
 }
 
 /** The structure with each site on its exact special position, and the sites moved. */

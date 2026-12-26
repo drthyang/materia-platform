@@ -1,9 +1,8 @@
 /**
  * A saved project's structures read by the rule every structure file is read
- * with (specialPositions.ts): a site the engine reads as special (within 1e-3)
- * is placed on its special position exactly, so a project saved from a
- * rounded CIF before the snap opens on the same geometry as that CIF loaded
- * now. The project stores the structure as JSON and every positional
+ * with (specialPositions.ts): a site on a special position as far as its
+ * decimals say is placed on it exactly, so a project saved from a rounded CIF
+ * before the snap opens on the same geometry as that CIF loaded now. The project stores the structure as JSON and every positional
  * parameter as a shift from the stored position along the site's allowed
  * directions, so a saved fit keeps its meaning on the snapped anchor.
  *

@@ -117,4 +117,42 @@ describe("snap on load", () => {
     };
     expect(snapToSpecialPositions(s).structure).toBe(s);
   });
+
+  it("three decimals: every kind of special position, rounded and cut, is placed exactly; four decimals keep the 1e-3 limit", () => {
+    const cases: [string, [number, number, number], number][] = [
+      ["P 63/m m c", [1 / 3, 2 / 3, 0.25], 2],
+      ["P 63/m m c", [1 / 6, 1 / 3, 0.25], 6],
+      ["P 63/m m c", [0.1557, 0.3114, 0.25], 6], // x, 2x
+      ["P 63/m m c", [0.1557, 0.3114, 0.1234], 12],
+      ["P -3 m 1", [0.1557, -0.1557, 0.1234], 6], // x, -x
+      ["R -3 m:H", [1 / 3, 2 / 3, 1 / 6], 3],
+      ["R -3 c:H", [1 / 6, 1 / 3, 1 / 12], 18],
+      ["P 4/m m m", [0.1557, 0.1557, 0.1234], 8], // x, x
+      ["P 4/m b m", [0.1557, 0.6557, 0], 4], // x, x + 1/2
+      ["F d -3 m:2", [1 / 8, 1 / 8, 1 / 8], 8],
+      ["F d -3 m:2", [0.2557, 0.2557, 0.2557], 32],
+      ["I 41 3 2", [1 / 8, 0.1557, 0.4057], 24], // 1/8, y, y + 1/4
+    ];
+    for (const [group, exact, times] of cases) {
+      const ops = buildSpaceGroup(group).operations;
+      for (const write of [(v: number) => Number(v.toFixed(3)), (v: number) => Math.trunc(v * 1000 + 1e-9) / 1000]) {
+        const read = exact.map(write) as [number, number, number];
+        const placed = specialPositionOf(ops, read) ?? read;
+        // Exactly on it: as special at 1e-12 as at the engine's 1e-3.
+        expect([group, read, equivalentPositions(ops, placed, 1e-12).length]).toEqual([group, read, times]);
+        expect([group, read, equivalentPositions(ops, placed).length]).toEqual([group, read, times]);
+        for (let i = 0; i < 3; i++) expect(Math.abs(placed[i]! - read[i]!)).toBeLessThanOrEqual(0.0021);
+      }
+    }
+    // By a sixfold axis the wider limit takes in copies that share no one point: the mirror 1e-3 gives is kept.
+    const six = specialPositionOf(buildSpaceGroup("P 6/m m m").operations, [0.005, 0.004, 0.5])!;
+    expect([six[0], six[1]]).toEqual([six[0], six[0]]);
+    expect(six[0]).toBeCloseTo(0.0045, 12);
+    // A free coordinate keeps its printed bits.
+    expect(specialPositionOf(buildSpaceGroup("P 63 m c").operations, [0.333, 0.667, 0.381])![2]).toBe(0.381);
+    // Written with four decimals or more, the same gap of 0.0012 leaves the atom where it is.
+    const h = buildSpaceGroup("P 63/m m c").operations;
+    expect(specialPositionOf(h, [0.3329, 0.6671, 0.25])).toBeNull();
+    specialPositionOf(h, [0.333, 0.667, 0.2496])!.forEach((v, i) => expect(v).toBeCloseTo([0.333, 0.667, 0.25][i]!, 12));
+  });
 });

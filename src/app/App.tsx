@@ -31,8 +31,8 @@ import type { MagneticModel } from "@/core/magnetic/types";
 import type { PdfPattern, PdfScatteringType, SingleCrystalDataset } from "@/core/diffraction/types";
 import type { InstrumentConstants } from "@/core/diffraction/instrument";
 import { parseMagneticCif, parseCifWithSnaps } from "@/parsers/cif";
-import type { SiteSnap } from "@/core/crystal/specialPositions";
-import { snapNote, tiedNote } from "@/app/snapNote";
+import { nearSpecialPositions, type SiteSnap } from "@/core/crystal/specialPositions";
+import { nearNote, snapNote, tiedNote } from "@/app/snapNote";
 import { snapProjectStructures } from "@/app/snapOnOpen";
 import { looksLikeShelxIns, parseShelxIns, shelxNotes } from "@/parsers/shelxIns";
 import { SpaceGroupSettingError, type SpaceGroupSettingInfo } from "@/core/crystal/spaceGroups";
@@ -612,7 +612,7 @@ export function App(): JSX.Element {
         if (/\.(ins|res)$/i.test(file.name) || looksLikeShelxIns(text)) {
           const { structure: parsed, instructions, snapped, leftAsRead } = parseShelxIns(text, "loaded");
           clearCifNotice();
-          showSnapNote(snapped, file.name, leftAsRead);
+          showSnapNote(snapped, file.name, leftAsRead, nearNote(nearSpecialPositions(parsed)));
           if (replace) recordNow("edit"); // unrecorded changes become a step first
           setStructureFile({ name: file.name, wavelength: instructions.wavelength, ...(instructions.hklf !== undefined ? { hklf: instructions.hklf } : {}), notes: shelxNotes(instructions) });
           setPage(structurePage({ ...parsed, id: "loaded" }));
@@ -626,7 +626,7 @@ export function App(): JSX.Element {
         if (replace) recordNow("edit");
         setStructureFile(null);
         clearCifNotice();
-        showSnapNote(snapped, file.name, [], symbolNote, numberNote);
+        showSnapNote(snapped, file.name, [], nearNote(nearSpecialPositions(parsed)), symbolNote, numberNote);
         if (magnetic) {
           // Drive the powder view from the magnetic structure so the plot shows
           // the nuclear + magnetic pattern and reflection ticks.
@@ -810,7 +810,7 @@ export function App(): JSX.Element {
       try {
         const { structure: raw, snapped, symbolNote, numberNote } = parseCifWithSnaps(text, `phase-${Date.now().toString(36)}`, spaceGroupSetting ? { spaceGroupSetting } : {});
         clearCifNotice();
-        showSnapNote(snapped, file.name, [], symbolNote, numberNote);
+        showSnapNote(snapped, file.name, [], nearNote(nearSpecialPositions(raw)), symbolNote, numberNote);
         // Fall back to a composition name (e.g. "MnO") when the CIF omits _pd_phase_name.
         const name = raw.name && raw.name !== "structure"
           ? raw.name
@@ -918,8 +918,9 @@ export function App(): JSX.Element {
     setProjectMeta({ title: file.metadata.title, createdAt: file.metadata.createdAt, ...(file.metadata.notes !== undefined ? { notes: file.metadata.notes } : {}) });
     // The sites the open placed on their special positions: the same line a structure file's load shows.
     const placed = snapNote(snapped, sourceName);
+    const near = nearNote(file.structures.flatMap(nearSpecialPositions));
     if (placed) setMessage(placed);
-    setNotice([reopened.note, placed].filter((x) => x !== null).join(" ") || null);
+    setNotice([reopened.note, placed, near].filter((x) => x !== null).join(" ") || null);
     // A project stores the resolved pattern, not the detector's reasoning.
     setDetection(null);
     // The file's own history, or a new one that starts at this open.

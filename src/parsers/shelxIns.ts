@@ -17,8 +17,8 @@
  *   instructions, for the page to apply or the Agent to read.
  *
  * Everything after END is ignored (a .res lists its difference-map peaks
- * there). A site the engine reads as special (within 1e-3) is placed on its
- * special position exactly, as a CIF's is (specialPositions.ts).
+ * there). A site on a special position as far as its decimals say is placed on
+ * it exactly, as a CIF's is (specialPositions.ts).
  * Reference: the SHELXL manual (Sheldrick, 2008 and later).
  */
 
@@ -28,7 +28,7 @@ import { EIGHT_PI_SQUARED, uEquivalent } from "@/core/crystal/adp";
 import { elementFromLetters } from "@/core/crystal/elements";
 import { expandGenerators, settingForOperations, spaceGroupFromSetting } from "@/core/crystal/spaceGroups";
 import { parseSymmetryOperation, siteMultiplicity } from "@/core/crystal/symmetry";
-import { snapToSpecialPositions, type SiteSnap } from "@/core/crystal/specialPositions";
+import { exactSitePosition, snapToSpecialPositions, type SiteSnap } from "@/core/crystal/specialPositions";
 
 /** What the file asks of a refinement, beyond the structure. */
 export interface ShelxInstructions {
@@ -320,7 +320,9 @@ export function parseShelxIns(text: string, id = "shelx"): ShelxModel {
     const sofValue = shelxValue(values[3] ?? 11, fv);
     const sof = sofValue.value;
     // The sof carries the site's symmetry: an atom on a twofold axis has 0.5 for a full site.
-    const share = siteMultiplicity(operations, position) / operations.length;
+    // The site's share is that of the position the atom ends on: where the snap below puts it, or as read when a free variable ties it.
+    const tied = coords.some((c) => c.variable !== undefined);
+    const share = siteMultiplicity(operations, tied ? position : exactSitePosition(spaceGroup.operations, position)) / operations.length;
     const occupancy = sof / share;
     const hydrogen = element === "H" || element === "D";
     let adp: AtomSite["adp"];
@@ -356,7 +358,7 @@ export function parseShelxIns(text: string, id = "shelx"): ShelxModel {
       ...(group !== 0 ? { disorder: { assembly: assemblyOf(sofValue.variable !== undefined ? `fv${sofValue.variable}` : `run${run}`), group } } : {}),
     };
     sites.push(site);
-    if (coords.some((c) => c.variable !== undefined)) tiedByVariable.add(label);
+    if (tied) tiedByVariable.add(label);
     afixOf.set(label, code);
     if (!hydrogen) lastHeavy = site;
   }
@@ -364,8 +366,8 @@ export function parseShelxIns(text: string, id = "shelx"): ShelxModel {
 
   const name = title.split(/\s+in\s+/i)[0]!.trim() || id;
   // The sites on their exact special positions, by the rule every structure file is read with (parseCif's):
-  // the file's coordinates are plain numbers here (a free-variable code is resolved above); the occupancy's
-  // site share is the same at 1e-3 before and after.
+  // the file's coordinates are plain numbers here (a free-variable code is resolved above); the occupancies
+  // were divided by the share of these positions.
   // A site whose coordinate a free variable ties (perhaps to another atom's) is left as read: snapping one
   // of a tied pair would pull the pair apart, so the person is told instead.
   const all = snapToSpecialPositions({ id, name, cell, ...(cellSu ? { cellSu } : {}), spaceGroup, sites });
