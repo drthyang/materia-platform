@@ -8,7 +8,7 @@ A G(r) file whose rows run from high r to low r was read in that order. The page
 
 ## What changed
 
-- When r, in the column the file names, strictly falls from the first row to the last, the rows are reversed. Each row keeps its own G and sigma. Every other file is read exactly as before.
+- When r, in the column the file names, strictly falls from the first row to the last, the rows are reversed. Each row keeps its own G and sigma. Every other file is read exactly as before. The order is judged over the rows that give a point, so a row left out as unreadable does not count.
 - One helper (`strictlyFalls` in `src/parsers/numberTable.ts`) serves the `.gr` reader (`pdfData.ts`) and the reader of PDFgui fit exports (`fgrData.ts`).
 - S(Q) and F(Q) rows were already sorted before the transform. But S(Q) is told from F(Q) by the high-Q end of the table, and that was looked for in the last rows of the file. For a falling table the same reversal now applies, to the table's own rows and by the named columns. For any other file that check still reads the first two columns, as before.
 
@@ -31,7 +31,7 @@ A file in rising order, or in any order that is not strictly falling, gives the 
 
 - `src/app/pdfRowOrder.test.ts`: 18 tests pass; 6 of them fail when the reversal is taken out. The falling file's fit equals the rising file's bit for bit.
 - A first version of this change sorted every file. That did harm in three cases, each now a test with the values from before the change: a header row of numbers above an S(Q) table (no longer recognised), two scans one after the other (r step 0 in place of 0.01 Å), and one stray row at the end (r step 0.5 in place of 0.02 Å).
-- Generated files that do not strictly fall (shuffled, repeated r, two scans, a stray last row) were read by the old and the new reader with equal results.
+- 2000 generated files (rising, shuffled, repeated r, two scans, a stray last row; some with unreadable rows or a header row of numbers), under four file names and as `.fgr`: the old and the new reader agreed in all 9783 readings where r does not strictly fall.
 - The seven `.gr` files in the repository and the demo's own data parse to the same bytes as before (SHA-256 of the whole pattern).
 
 ## Not done
