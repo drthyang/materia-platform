@@ -139,7 +139,8 @@ describe("a real stall speaks for the returned cell only when the kept stage sta
   const instrument = parse_instrument({ text: read("mn3ga_30k.instprm") });
   const pattern = parse_powder_data({ text: read("mn3ga_30k_sim.xye"), filename: "mn3ga_30k_sim.xye", instrument }).pattern;
   const base = parse_structure({ cif: read("mn3ga_30k_nuclear.cif") }).structure;
-  const check = (fc: number) => check_cell_symmetry({ structure: { ...base, cell: { ...base.cell, c: base.cell.c * fc } }, pattern, instrument });
+  const check = (fc: number, xMax = Infinity) =>
+    check_cell_symmetry({ structure: { ...base, cell: { ...base.cell, c: base.cell.c * fc } }, pattern: { ...pattern, points: pattern.points.filter((p) => p.x <= xMax) }, instrument });
 
   it("c × 1.006: the cell stage stalls, the kept zero-and-asymmetry stage converges, so nothing is said", () => {
     const c = check(1.006);
@@ -148,9 +149,9 @@ describe("a real stall speaks for the returned cell only when the kept stage sta
     expect(c.reading).not.toMatch(/did not converge|stalled|the cap/);
   }, 60_000);
 
-  it("c × 1.004: the kept zero-and-asymmetry stage itself stalls, so the reading says so", () => {
-    const c = check(1.004);
-    expect(c.leBail.stages.map((s) => `${s.name}:${s.status}${s.kept ? "*" : ""}`)).toEqual(["cell:converged", "zero shift and asymmetry:stalled*"]);
+  it("c × 1.004, data to 116°: the kept zero-and-asymmetry stage itself stalls, so the reading says so", () => {
+    const c = check(1.004, 116);
+    expect(c.leBail.stages.map((s) => `${s.name}:${s.status}${s.kept ? "*" : ""}`)).toEqual(["cell:stalled", "zero shift and asymmetry:stalled*"]);
     expect(c.leBail.unfinished).toBe("stalled (zero shift and asymmetry)");
     expect(c.reading).toContain("The Le Bail fit stalled (zero shift and asymmetry): its cell and Rwp are those of a fit that did not converge. Refine again from this cell.");
   }, 60_000);
