@@ -21,14 +21,14 @@ A listed reflection that does not reach the data adds exactly nothing.
 ## What stays
 
 - Time of flight: every number.
-- The X-ray limit at d = 0.25 Å.
+- The X-ray limit at d = 0.25 Å. It now also holds for data that begin below 0°, where it was passed over.
 - The magnetic satellites' range, by an earlier decision.
 - The Le Bail fit and the cell check, which read their own range.
-- The tick marks and the rows of the reflection tables: they list the data's own range.
+- The tick marks and the rows of the reflection tables: they list the data's own range. For data that begin below 0° or end above 180° that range is no longer cut short: a cell of 4.5 Å with data from −30° to 60° has 46 rows, not 37, as with data from 10°.
 
 ## What moves
 
-Bundled examples at the same data (the 30 K file as it was) and the same parameters:
+Bundled examples at the same data and the same parameters:
 
 | example | points that move | wR old → new (%) |
 |---|---|---|
@@ -40,7 +40,7 @@ Bundled examples at the same data (the 30 K file as it was) and the same paramet
 
 The largest change in the 30 K simulation is at its last point, 130.00°: 268.45 → 299.72, where the strongest peak has 24 200. In its reflection table F_obs of the lines near d = 0.85 to 0.87 Å moves by up to 1.9 %. F_calc does not move.
 
-That file, `examples/mcp/mn3ga_30k_sim.xye`, was simulated by the old code and lacked the peak. It is made again: 273 of its 6251 values change, all above 124.5°, 47 of them by more than 0.05σ and the last by 1.3σ (264.70 → 285.66).
+That file, `examples/mcp/mn3ga_30k_sim.xye`, was simulated by the old code and stays as it is. Made again it would differ at 273 of its 6251 points, all above 124.5°: by 1.3σ at the last point (264.70, would be 285.66), 0.7σ at 129.90°, 0.2σ at 129.50° and under 0.05σ below 129°.
 
 The demo patterns the page makes itself contain the new peaks near their last point, 120°. The curve calculated from the old demo data at the page's own widths is bit-identical.
 
@@ -50,13 +50,16 @@ The demo patterns the page makes itself contain the new peaks near their last po
 - **Satellites.** Bundled 30 K magnetic model, strongest satellite at 28.137°, data from 28.16°: the magnetic curve at the first point is 0. With data from 23.16° it is 204 550 there.
 - **Le Bail and cell check.** An iron-like cell of 4.5 Å, data from 19.74°, just past a line: the Le Bail curve has only the background, 100, at the first point, where the data have 81 689. wR goes from 0 to 32 %. The cell check still passes.
 - **Near 180°.** Widths grow with tan θ. A line near 175° can reach back into the data when the lines between do not. It is not listed, as on time of flight. With ordinary widths and data to 125° it is about 1e-5 of the strongest peak.
+- **Near 180°, data that end high.** The width and the Lorentz factor have no limit at 180°. When the data end near 150° or later, or the peaks are broad, a line within a degree or so of 180° is drawn over the whole pattern: with data from 30° to 150° and a line at 179.98°, the first point is 10 978 where the strongest peak is 90 410. Before this change that happened only when the data themselves reached such a line. Where to stop the list is an open question.
+- **Very large cells.** The list can pass the program's limit on its size where the shorter one did not (cubic, 170 Å, FWHM 3°, data to 90°). The page then says so and does not calculate, as on time of flight.
 - **X-ray data.** Reflections below d = 0.25 Å are still not calculated, also when their peak reaches in.
 
 ## Evidence
 
-- 28 tests in `src/core/workflow/edgePeaks.test.ts`: 23 fail on the old code. The truth is the same calculation with data 10° wider, and one height worked by hand. They cover both edges, 2θ, Q and d, Kα₂, asymmetry, displacement, transparency, direction-dependent widths, two phases, a fit whose zero shift takes a peak across the edge, and the derivatives.
+- 29 tests in `src/core/workflow/edgePeaks.test.ts`: 24 fail on the old code. The truth is the same calculation with data 10° wider, and one height worked by hand. They cover both edges, 2θ, Q and d, Kα₂, asymmetry, displacement, transparency, direction-dependent widths, two phases, a fit whose zero shift takes a peak across the edge, and the derivatives.
 - The GPU evaluator gives the same curve as the CPU for a peak just outside the data.
-- The page's calculation takes as long as before (Mn₃Ga 30 K: 5.70 → 5.78 ms, best of 25).
+- The page's calculation takes as long as before (Mn₃Ga 30 K: 5.70 → 5.99 ms, best of 25).
+- Two tests still fail and wait for a decision. The 30 K file is no longer the simulation it claims to be (0.051σ at 129.08°, limit 0.05σ). The scale of a phase that is not in the data ends at 0.0013 ± 0.069, where the test asks for less than 0.0002.
 - The full test suite was not run locally; CI runs it. The validation's pinned results were not rerun.
 
 ## For the validation
