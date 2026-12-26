@@ -161,14 +161,21 @@ describe("X-rays: the list stops at sin θ/λ = 2.0 Å⁻¹", () => {
     const structure = parseCif(SI, "si");
     const points = [];
     for (let q = 2; q <= 30; q += 0.01) points.push({ x: q, yObs: 100, sigma: 10 });
-    const pattern = { id: "si-n", name: "si-n", xUnit: "q", radiation: { kind: "neutron", wavelength: 0.5 }, points } as PowderPattern;
-    const spec = buildPowderSpec(structure, pattern, { kind: "constantWavelength", wavelength: 0.5 }, false, 2);
-    const applied = applyParameters(structure, spec.bindings, resolveTies(spec.params, startValues(spec.params)));
-    const r = reflectionRange(pattern, applied);
-    expect(r.stop).toBe("data");
-    const edge = (2 * Math.PI) / points[points.length - 1]!.x;
-    expect(listedDRange(pattern, applied).dMin).toBeCloseTo(edge, 12);
-    expect(r.dMin).toBeLessThan(edge);
-    expect(r.dMin).toBeGreaterThan(0.5 * edge);
+    const edge = (2 * Math.PI) / points[points.length - 1]!.x; // 0.2095 Å
+    for (const wavelength of [0.3, 0.5]) {
+      const pattern = { id: "si-n", name: "si-n", xUnit: "q", radiation: { kind: "neutron", wavelength }, points } as PowderPattern;
+      const spec = buildPowderSpec(structure, pattern, { kind: "constantWavelength", wavelength }, false, 2);
+      const applied = applyParameters(structure, spec.bindings, resolveTies(spec.params, startValues(spec.params)));
+      const r = reflectionRange(pattern, applied);
+      expect(r.stop).toBe("data");
+      expect(listedDRange(pattern, applied).dMin).toBeCloseTo(edge, 12);
+      if (wavelength === 0.3) {
+        expect(r.dMin).toBeLessThan(edge);
+        expect(r.dMin).toBeGreaterThan(0.5 * edge);
+      } else {
+        // The data's end lies past 170° at this wavelength (d < λ/2 has no angle at all): no line is added.
+        expect(r.dMin).toBeCloseTo(edge, 12);
+      }
+    }
   });
 });
