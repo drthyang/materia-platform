@@ -394,6 +394,15 @@ Fe1 Fe ${position} 0.01`, "iron", setting ? { spaceGroupSetting: setting } : {})
     expect(model.spaceGroup.operations.map((op) => op.xyz)).toEqual(ops);
   });
 
+  // Rounded this much, the written rows alone do not close; with the obverse points they do.
+  it.each([
+    { symbol: "R 3", number: 9, ops: ["x+0.67,y+0.33,z+0.33", "-y+0.33,x-y+0.67,z+0.67"] },
+    { symbol: "R -3", number: 18, ops: ["x+0.67,y+0.33,z+0.33", "x-y,x,-z"] },
+  ])("still reads two obverse rows of $symbol with two decimals", ({ symbol, number, ops }) => {
+    const sg = completeSpaceGroup({ hermannMauguin: symbol, operations: ops.map(parseSymmetryOperation) }, { a: 5, b: 5, c: 12, alpha: 90, beta: 90, gamma: 120 });
+    expect(sg.operations).toHaveLength(number);
+  });
+
   it("finds the reverse translation from two operations with the same rotation", () => {
     // The second times the inverse of the first translates by (1,2,1)/3.
     const sg = iron(["-y,x-y,z", "-y+1/3,x-y+2/3,z+1/3"]).spaceGroup;

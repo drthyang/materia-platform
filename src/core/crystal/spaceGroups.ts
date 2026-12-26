@@ -523,9 +523,15 @@ export function completeSpaceGroup(
   if (sg.operations.length > 0) {
     const hm = sg.hermannMauguin ?? "";
     const obverse = cell ? rhombohedralHexCenteringOps(hm, cell) : [];
-    let closed = expandGenerators([...sg.operations, ...centeringOperations(hm)]);
+    let closed: SymmetryOperation[] | undefined;
+    try {
+      closed = expandGenerators([...sg.operations, ...centeringOperations(hm)]);
+    } catch (e) {
+      // Rows rounded to 0.67 can fail to close alone; the exact obverse points can still close them.
+      if (!obverse.length) throw e;
+    }
     // The reverse translation may appear only after closing the written generators.
-    if (obverse.length && !isLatticeVector([1 / 3, 2 / 3, 1 / 3], centringTranslations(closed))) {
+    if (!closed || (obverse.length && !isLatticeVector([1 / 3, 2 / 3, 1 / 3], centringTranslations(closed)))) {
       // Start from the written rows to preserve the order of obverse subsets.
       closed = expandGenerators([...sg.operations, ...obverse]);
     }

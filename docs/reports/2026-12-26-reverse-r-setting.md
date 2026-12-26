@@ -28,20 +28,21 @@ Fe at the origin, a = b = 5 Å, c = 12 Å, U_iso = 0.01 Å², neutron F² (b = 9
 
 By hand: the three lattice points add up only when h − k + l is a multiple of three, then F² = (3 × 9.45)² exp(−4π² × 0.01/d²).
 
-R −3 c in the reverse setting had 252 operations and now has 36.
+R −3 c in the reverse setting had 126 operations (written in fractions) and now has 36.
 
 A saved project keeps the operations it was saved with. Load the CIF again to correct it.
 
 ## Not solved here
 
-A list with rounded decimal shifts can still be counted wrong. The number can differ from before: reverse R 3 with 0.3333 gave 72 operations and now gives 18, where 9 is right. The note says to check it; a new way to compare shifts is planned.
+A list with rounded decimal shifts can still be counted wrong. The number can differ from before: reverse R 3 with 0.3333 gave 72 operations and now gives 18, where 9 is right. The common (obverse) setting is as before: R 3 written in full with 0.6667 and 0.3333 gives 30 operations, not 9. The note says to check it; a new way to compare shifts is planned.
 A FullProf `.pcr` export and the page still write only R 3, without the setting. FullProf then builds the obverse operations, which are wrong for this cell.
 The SHELX reader has its own rule for decimals and gives no such note.
 
 ## Evidence
 
 - In 36,000 invented lists with a shifted origin and three or four decimals (15 groups, two series), main counted 24,610 right and this version 24,940. None that main counted right is wrong now.
+- In 1,750 invented obverse lists of two to six operations with two decimals (0.67), and 1,750 with three, main counted 210 right in each and this version the same ones.
 - The seven R groups in the reverse setting, written in full as fractions: main 0 right, now 7. Written as decimals: 0 in both.
 - The eight CIF and mCIF files in the repository read the same as on main, digit by digit.
-- 20 of the new tests fail on main.
+- 23 of the new tests fail on main.
 - 2,223 tests pass and 84 are skipped in the parser, crystal, magnetic, export and tool folders.
