@@ -271,9 +271,9 @@ it("where a file names half of its radiation, the notice says that the page or t
   const a = await app();
   await a.cif(new File([CIF], "s.cif"));
   await a.reflections(await named("half.cif", `${WAVE} 1.3`));
-  expect(document.body.textContent).toMatch(/assumed X-rays. Change the probe if that is wrong\.(?! The open page)/);
+  expect(document.body.textContent).toMatch(/assumed X-rays. Change the probe if that is wrong\.(?! The page's own)/);
   await a.reflections(await named("half.cif", `${WAVE} 1.4`));
-  expect(document.body.textContent).toContain("The open page or a loaded instrument file goes before that: check the probe on the page.");
+  expect(document.body.textContent).toContain("The page's own setting or a loaded instrument file goes before that: check the probe on the page.");
 });
 
 it("a page opened on a neutron CIF beside a SHELX .ins: the next file that names nothing is X-ray data at the .ins wavelength", async () => {
@@ -291,7 +291,7 @@ it("no word of the page going first where the page opens anew", async () => {
   await a.load("crystal");
   await a.cif(new File([CIF], "s.cif"));
   await a.reflections(await named("half.cif", `${WAVE} 1.3`));
-  expect(document.body.textContent).toMatch(/assumed X-rays. Change the probe if that is wrong\.(?! The open page)/);
+  expect(document.body.textContent).toMatch(/assumed X-rays. Change the probe if that is wrong\.(?! The page's own)/);
 });
 
 /** Reflections, then a CIF that names X-rays: the page keeps what it had before for the next file. */
@@ -323,4 +323,69 @@ it.each([{ steps: ["Back"] }, { steps: ["Back", "Forward"] }] as const)("after $
   expect(ws.technique === "singleCrystal" && ws.weighting?.a).toBe(steps.length === 2 ? 0.05 : undefined);
   await a.load("crystal");
   expect(await radiation(a)).toEqual(["new.hkl", "neutron", 1.54]);
+});
+
+it("a CIF that names neutrons without a wavelength is neutron data, after another neutron CIF beside a SHELX .ins", async () => {
+  const a = await app();
+  await a.cif(new File([INS], "s.ins"));
+  await a.reflections(await named("n.cif", `${WAVE} 2.524`, `${PROBE} neutron`));
+  await a.reflections(await named("half.cif", `${PROBE} neutron`));
+  expect(await radiation(a)).toEqual(["half.cif", "neutron", 1.54]);
+});
+
+it("a CIF that names X-rays without a wavelength is X-ray data beside a neutron instrument, and the notice says so", async () => {
+  const a = await app();
+  await a.cif(new File([CIF], "s.cif"));
+  await a.load("powder");
+  await a.instrument(new File([NEUTRON], "d1b.irf"));
+  await a.reflections(await named("half.cif", `${PROBE} x-ray`));
+  expect(document.body.textContent).toMatch(/assumed X-rays at 0.71073 Å \(Mo Kα\)\. Change it if that is wrong\.(?! A wavelength| The page's own)/);
+  expect(await radiation(a)).toEqual(["half.cif", "xray", 0.71073]);
+  await a.load("crystal");
+  expect(await radiation(a)).toEqual(["new.hkl", "neutron", 1.54]);
+});
+
+const INT = `invented\n(3i4,2f8.2,i4,3f8.2)\n 1.0000 0 0\n${reflections.map((r) => [r.h, r.k, r.l].map((v) => String(v).padStart(4)).join("") + (300 - 11 * r.h + 5 * r.l).toFixed(2).padStart(8) + "2.00".padStart(8) + "   1").join("\n")}\n`;
+it.each([
+  { then: "a FullProf .int", saved: false, ins: true, file: async () => new File([INT], "new.int"), right: ["new.int", "neutron", 1] },
+  { then: "a FullProf .int", saved: true, ins: false, file: async () => new File([INT], "new.int"), right: ["new.int", "neutron", 1] },
+  { then: "a file that names nothing", saved: false, ins: true, file: async () => files.crystal(), right: ["new.hkl", "xray", 0.71073] },
+  { then: "a file that names nothing, the .ins gone", saved: false, ins: false, file: async () => files.crystal(), right: ["new.hkl", "neutron", 1.54] },
+  { then: "a file that names nothing, the .ins gone", saved: true, ins: false, file: async () => files.crystal(), right: ["new.hkl", "neutron", 1.54] },
+])("a neutron CIF beside a SHELX .ins, then $then (saved and opened: $saved): its own radiation", async ({ saved, ins, file, right }) => {
+  let a = await app();
+  await a.cif(new File([INS], "s.ins"));
+  await a.reflections(await named("n.cif", `${WAVE} 2.524`, `${PROBE} neutron`));
+  if (saved) {
+    const project = await a.save();
+    await act(async () => root?.unmount());
+    document.body.innerHTML = "";
+    a = await app();
+    await a.openFile(project);
+  } else if (!ins) await a.cif(new File([CIF], "s.cif"));
+  await a.reflections(await file());
+  expect(await radiation(a)).toEqual(right);
+});
+
+it("two neutron CIFs beside a SHELX .ins, the second without a wavelength, then a file that names nothing: X-rays at the .ins wavelength", async () => {
+  const a = await app();
+  await a.cif(new File([INS], "s.ins"));
+  await a.reflections(await named("n.cif", `${WAVE} 2.524`, `${PROBE} neutron`));
+  await a.reflections(await named("half.cif", `${PROBE} neutron`));
+  await a.load("crystal");
+  expect(await radiation(a)).toEqual(["new.hkl", "xray", 0.71073]);
+});
+
+it("the notice names the page's setting beside an instrument, and for a magnetic partner file", async () => {
+  const a = await app();
+  await a.cif(new File([CIF], "s.cif"));
+  await a.load("powder");
+  await a.instrument(new File([NEUTRON], "d1b.irf"));
+  await a.reflections(await named("half.cif", `${WAVE} 1.3`));
+  const first = "The page's own setting or a loaded instrument file goes before that";
+  expect(document.body.textContent).toContain(first);
+  await a.reflections(await named("full.cif", `${WAVE} 1.3`, `${PROBE} neutron`));
+  expect(document.body.textContent).not.toContain(first);
+  await a.reflections(await named("half_mag.cif", `${WAVE} 1.3`));
+  expect(document.body.textContent).toContain(first);
 });

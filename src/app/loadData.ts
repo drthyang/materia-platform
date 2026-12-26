@@ -115,8 +115,8 @@ export interface LoadedReflections {
   readonly format: "gsas" | "shelx" | "shelx-cif" | "fcf" | "fullprof" | "sns-tof" | "list";
   /** The radiation the file names (a CIF's), when it names one. */
   readonly radiationNamed?: string;
-  /** The reflection file itself names probe and wavelength, so nothing loaded beside it overrules them. */
-  readonly ownRadiation?: true;
+  /** The reflection file itself names probe and wavelength ("full"), or its probe alone: nothing loaded beside it overrules what it names. */
+  readonly ownRadiation?: "full" | "probe";
   /** A remark says what was assumed for the probe or the wavelength. */
   readonly radiationAssumed?: true;
   /** The rows of a plain list that gave no reflection, counted in `dropped` (the other formats give the number alone). */
@@ -146,7 +146,7 @@ function extensionOf(name: string): string {
   return dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
 }
 
-function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifReflections>, remarks: string[] = []): { radiation: Radiation; radiationNamed?: string; ownRadiation?: true; radiationAssumed?: true } {
+function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifReflections>, remarks: string[] = []): { radiation: Radiation; radiationNamed?: string; ownRadiation?: "full" | "probe"; radiationAssumed?: true } {
   const named = cif?.named;
   const embedded = cif?.format === "shelx-cif";
   const several = named?.kinds?.map((k) => ({ xray: "X-rays", neutron: "neutrons", electron: "electrons" })[k]).join(" and ");
@@ -161,8 +161,9 @@ function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifRefl
       remarks.push(`The CIF gives λ ${wavelength} Å but ${several ? `names ${several}` : "names no probe"}. MATERIA assumed ${xray ? "X-rays" : "neutrons"}. Change the probe if that is wrong`);
       return { radiation, radiationAssumed: true };
     }
-    return { radiation, radiationNamed: `${xray ? "X-ray" : "neutron"}${name ? ` ${name}` : ""}, λ ${wavelength} Å, as the CIF names it`, ownRadiation: true };
+    return { radiation, radiationNamed: `${xray ? "X-ray" : "neutron"}${name ? ` ${name}` : ""}, λ ${wavelength} Å, as the CIF names it`, ownRadiation: "full" };
   }
+  const assumed = named ? { radiationAssumed: true as const, ...(named.kind ? { ownRadiation: "probe" as const } : {}) } : {};
   // Embedded HKL without a wavelength keeps its own default, even with CELL; so does a file that names neutrons.
   const useCell = !embedded && cell !== undefined && probe !== "neutron";
   if (named) {
@@ -170,11 +171,10 @@ function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifRefl
     if (probe === "xray" && !useCell) {
       const line = DISPERSION_LINES.find((l) => l.name === `${named.tube} Kα`) ?? DISPERSION_LINES.find((l) => l.name === "Mo Kα")!;
       remarks.push(`${says} MATERIA assumed X-rays at ${line.wavelength} Å (${line.name}). Change it if that is wrong`);
-      return { radiationAssumed: true, radiation: { kind: "xray", wavelength: line.wavelength, polarization: 0.5 } };
+      return { ...assumed, radiation: { kind: "xray", wavelength: line.wavelength, polarization: 0.5 } };
     }
     remarks.push(`${says} MATERIA used ${useCell ? `X-rays at ${cell} Å` : "neutrons at 1.54 Å"}`);
   }
-  const assumed = named ? { radiationAssumed: true as const } : {};
   return useCell
     ? { ...assumed, radiation: { kind: "xray", wavelength: cell, polarization: 0.5 }, radiationNamed: `X-ray, λ ${cell} Å, as the structure file's CELL gives it` }
     : { ...assumed, radiation: { kind: "neutron", wavelength: 1.54 } };

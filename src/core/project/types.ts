@@ -288,9 +288,9 @@ export interface SingleCrystalWorkspace {
   readonly wavelength?: number;
   /**
    * What the page had before a CIF that names its radiation set it, for the next file that names none.
-   * A field is absent where the user has set it since; wavelength null: the file's own. Absent ⇒ no such CIF.
+   * A field is absent where the user has set it since; null: the file's own. Absent ⇒ no such CIF.
    */
-  readonly beforeNamed?: { readonly probe?: SingleCrystalProbe | undefined; readonly wavelength?: number | null | undefined };
+  readonly beforeNamed?: { readonly probe?: SingleCrystalProbe | null | undefined; readonly wavelength?: number | null | undefined };
   /** Hydrogens riding on their parents; absent ⇒ none. */
   readonly riding?: readonly RidingRule[];
   /** SHELXL's weighting scheme (WGHT a b); absent ⇒ w = 1/σ². */

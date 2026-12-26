@@ -97,12 +97,12 @@ describe("the single-crystal page's changes", () => {
     const { structure, dataset } = corundumPage();
     const file = (kind: "xray" | "neutron", wavelength: number, id: string) => ({ ...dataset, id, radiation: { kind, wavelength } }) as typeof dataset;
     const at = (m: SingleCrystalPageModel) => [m.probe, pageView(m).baseWavelength];
-    const opened = singleCrystalPage(structure, file("xray", 0.71, "a"), { instrumentProbe: "neutron", namedRadiation: true });
+    const opened = singleCrystalPage(structure, file("xray", 0.71, "a"), { instrumentProbe: "neutron", namedRadiation: "full" });
     expect(at(opened)).toEqual(["xray", 0.71]);
     expect(at(withDataset(opened, file("neutron", 1.54, "b")))).toEqual(["neutron", 1.54]);
     // Two such files in a row, then one without: the page's own setting from before both.
     const page = withRadiation(singleCrystalPage(structure, file("neutron", 1.54, "c")), { probe: "xray", wavelength: 1.2 });
-    const two = withDataset(withDataset(page, file("neutron", 2.5, "d"), true), file("neutron", 1.1, "e"), true);
+    const two = withDataset(withDataset(page, file("neutron", 2.5, "d"), "full"), file("neutron", 1.1, "e"), "full");
     expect(at(two)).toEqual(["neutron", 1.1]);
     expect(at(withDataset(two, file("neutron", 1.54, "f")))).toEqual(["xray", 1.2]);
     // Changed by the user on the named file: kept for the next, each on its own.
@@ -117,7 +117,7 @@ describe("the single-crystal page's changes", () => {
     const saved = (m: SingleCrystalPageModel) => JSON.parse(JSON.stringify(workspaceOf(m, { modulated: MODULATED }))) as ReturnType<typeof workspaceOf>;
     const page = singleCrystalPage(structure, file("xray", 1.2, "a"));
     expect(saved(page)).not.toHaveProperty("beforeNamed");
-    const named = withDataset(page, file("neutron", 2.5, "b"), true);
+    const named = withDataset(page, file("neutron", 2.5, "b"), "full");
     const next = (ws: ReturnType<typeof workspaceOf>) => at(withDataset(singleCrystalPage(structure, ws.dataset, { restore: ws }), file("neutron", 1.54, "c")));
     // The wavelength was the file's own, so the next file's own counts.
     expect(saved(named).beforeNamed).toEqual({ probe: "xray", wavelength: null });
@@ -134,6 +134,48 @@ describe("the single-crystal page's changes", () => {
       expect(next(ws), JSON.stringify(bad)).toEqual(plain);
       expect(saved(singleCrystalPage(structure, ws.dataset, { restore: ws }))).not.toHaveProperty("beforeNamed");
     }
+  });
+
+  it("a file that names its probe alone sets the probe; a wavelength of the page's for that probe stays", () => {
+    const { structure, dataset } = corundumPage();
+    const file = (kind: "xray" | "neutron", wavelength: number, id: string) => ({ ...dataset, id, radiation: { kind, wavelength } }) as typeof dataset;
+    const at = (m: SingleCrystalPageModel) => [m.probe, pageView(m).baseWavelength];
+    expect(at(singleCrystalPage(structure, file("xray", 0.71, "a"), { instrumentProbe: "neutron", namedRadiation: "probe" }))).toEqual(["xray", 0.71]);
+    const bare = singleCrystalPage(structure, file("neutron", 1.54, "b"));
+    const set = withDataset(bare, file("xray", 0.71, "c"), "probe");
+    expect(at(set)).toEqual(["xray", 0.71]);
+    expect(at(withDataset(set, file("neutron", 1.54, "d")))).toEqual(["neutron", 1.54]);
+    const own = withRadiation(bare, { probe: "xray", wavelength: 1.23 });
+    expect(at(withDataset(own, file("xray", 0.71, "e"), "probe"))).toEqual(["xray", 1.23]);
+    expect(at(withDataset(own, file("neutron", 1.54, "f"), "probe"))).toEqual(["neutron", 1.54]);
+    // Time of flight is neutrons too.
+    expect(withDataset(withRadiation(bare, { probe: "neutron-tof" }), file("neutron", 1.54, "g"), "probe").probe).toBe("neutron-tof");
+  });
+
+  it("a scale held by the user stays when a file changes the radiation and the next one changes it back", () => {
+    const { structure, dataset } = corundumPage();
+    const file = (kind: "xray" | "neutron", id: string) => ({ ...dataset, id, radiation: { kind, wavelength: 0.8 } }) as typeof dataset;
+    const page = singleCrystalPage(structure, file("neutron", "a"));
+    const held = { ...page, params: page.params.map((p) => (p.id === "scale" ? { ...p, value: 7, fixed: true } : p)) };
+    const scale = (m: SingleCrystalPageModel) => m.params.find((p) => p.id === "scale")!.value;
+    const named = withDataset(held, file("xray", "b"), "full");
+    expect([named.probe, scale(named), scale(withDataset(named, file("neutron", "c")))]).toEqual(["xray", 7, 7]);
+    // A free scale starts from its best value.
+    expect(scale(withDataset(page, file("xray", "d"), "full"))).not.toBe(scale(page));
+  });
+
+  it.each(["xray", "neutron"] as const)("hydrogens keep their rows on opening after a file changed the probe from %s", (from) => {
+    const { structure, dataset } = pyridylPage();
+    const to = from === "xray" ? "neutron" : "xray";
+    const file = (kind: "xray" | "neutron", id: string) => ({ ...dataset, id, radiation: { kind, wavelength: 0.8 } }) as typeof dataset;
+    const named = withDataset(withAdpModel(singleCrystalPage(structure, file(from, "a")), true), file(to, "b"), "full");
+    const isH = (p: RefinementParameter) => (p.kind === "bIso" || p.kind === "uAniso") && /_H/.test(p.id);
+    const m = { ...named, params: named.params.map((p) => (isH(p) ? { ...p, value: p.value + 0.001 } : p)) };
+    expect(m.params.some((p) => isH(p) && p.kind === (from === "xray" ? "bIso" : "uAniso"))).toBe(true);
+    const saved = JSON.parse(JSON.stringify(workspaceOf(m, { modulated: MODULATED }))) as ReturnType<typeof workspaceOf>;
+    const back = singleCrystalPage(structure, saved.dataset, { restore: saved });
+    const rows = (x: SingleCrystalPageModel) => x.params.map((p) => ({ id: p.id, value: p.value + 0, fixed: p.fixed }));
+    expect(rows(back)).toEqual(rows(m));
   });
 
   it("keeps a twin law's fraction when the law stays, and starts a new law's at 0.1", () => {

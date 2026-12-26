@@ -92,7 +92,7 @@ function r1Ink(r1: number): string {
  *  QualityPlots' FobsFcalc so a click there highlights the matching list row). */
 type Selection = { hkl: string; kind: ReflectionObsCalc["kind"]; phaseId?: string };
 
-export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, magneticDataset, client, step, onStep, onMagneticPresent, onNotice, instrumentProbe, namedRadiation = false, exportsRef, onLoadData, onLoadMagneticData, onLoadCif, restore, structureFileNotes, structureFileName, stepHistory, agentLink }: {
+export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, magneticDataset, client, step, onStep, onMagneticPresent, onNotice, instrumentProbe, namedRadiation, exportsRef, onLoadData, onLoadMagneticData, onLoadCif, restore, structureFileNotes, structureFileName, stepHistory, agentLink }: {
   structure: StructureModel;
   /** A SHELX .ins/.res loaded as the structure: its refinement instructions in a few lines (TWIN, BASF, EXTI, WGHT, FVAR, the hydrogens' U), for the Agent to read. */
   structureFileNotes?: readonly string[];
@@ -118,7 +118,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
    *  loaded X-ray instrument selects X-ray scattering without the user asking. */
   instrumentProbe?: "xray" | "neutron";
   /** The reflection file itself names probe and wavelength: they hold, whatever the page or an instrument file had. */
-  namedRadiation?: boolean;
+  namedRadiation?: "full" | "probe" | undefined;
   /** Shell-owned ref this engine publishes its header exports into
    *  (WorkbenchEngine contract) — so "Export CIF" acts on this mode's
    *  structure/params (this workbench owns them), not the powder exporter. */
@@ -147,7 +147,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // whose operations the Agent's headless page runs too). The probe is seeded
   // from the loaded instrument when there is one: a bare reflection file
   // cannot say what measured it.
-  const [model, setModel] = useState(() => singleCrystalPage(loadedStructure, dataset, { namedRadiation, ...(instrumentProbe ? { instrumentProbe } : {}), structureProbe: structureFileName ? "xray" : undefined, ...(restoring ? { restore: restoring } : {}) }));
+  const [model, setModel] = useState(() => singleCrystalPage(loadedStructure, dataset, { namedRadiation, ...(instrumentProbe ? { instrumentProbe } : {}), besideIns: structureFileName !== undefined, ...(restoring ? { restore: restoring } : {}) }));
   const view = useMemo(() => pageView(model), [model]);
   const { probe, extinctionModel, weighting, twinLaws, restraints, params, result, magnetic, omitted, resolution } = model;
   const { on: filterOn, cutoffSigma, minExtinction } = model.filter;
@@ -699,7 +699,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
         <div style={{ display: "flex", alignItems: "center", gap: "6px 12px", flexWrap: "wrap" }}>
           <ProbeToggle probe={probe} onChange={(p) => changeRadiation({ probe: p })} />
           {probe !== "neutron-tof" && (
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }} title="Check the wavelength used here. A plain SHELX .hkl gives none: it takes the λ of a SHELX .ins loaded before it, else 1.54 Å. An .fcf or CIF can give both probe and wavelength. Mo Kα 0.71073 Å, Cu Kα 1.54184 Å, Ag Kα 0.56087 Å. It enters the extinction correction, not |F|².">
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }} title="Check the wavelength used here. A plain SHELX .hkl gives none: it takes the λ of a SHELX .ins loaded before it, else 1.54 Å. An .fcf or CIF can give both probe and wavelength. Mo Kα 0.71073 Å, Cu Kα 1.54184 Å, Ag Kα 0.56087 Å. It enters the extinction correction and, for X-rays, the anomalous scattering f′, f″.">
               <span style={{ fontSize: fz.micro, color: color.faint }}>λ</span>
               <input
                 type="number" min={0.1} max={5} step={0.0001} defaultValue={baseWavelength} key={baseWavelength}
@@ -1083,7 +1083,7 @@ function ProbeToggle({ probe, onChange }: { probe: Probe; onChange: (p: Probe) =
     <div style={{ display: "inline-flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
       <ProbeSegment
         label="source"
-        hint="The reflection file cannot report its own radiation. X-ray uses atomic form factors f(Q); neutron uses scattering lengths b — the choice changes every F_calc."
+        hint="Set from the reflection file when it names its radiation (a CIF can); most files name none: check it. X-ray uses atomic form factors f(Q); neutron uses scattering lengths b — the choice changes every F_calc."
         options={[{ value: "xray", label: "X-ray" }, { value: "neutron", label: "Neutron" }]}
         value={source}
         onChange={setSource}

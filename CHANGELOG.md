@@ -481,7 +481,7 @@ release fixes bugs.
 
 - New reflections or a new G(r), loaded after a project was opened and another page was used in between, no longer
   take over the project's fit, omissions, weights, probe and range. They did so without a message.
-- A reflection CIF that names probe and wavelength is calculated with them, whatever instrument file is loaded and
+- A reflection CIF that names its radiation is calculated with it, whatever instrument file is loaded and
   whatever the open single-crystal page had before. The next file that names none gets the page's earlier setting back.
   A project keeps that setting, so it also holds after saving, opening and going back a step.
 - Reflection CIFs now use the full wavelength and report probe assumptions. One that names X-rays

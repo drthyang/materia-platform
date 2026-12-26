@@ -318,7 +318,7 @@ export function savedBeforeNamed(v: unknown): Pick<SingleCrystalWorkspace, "befo
   if (typeof v !== "object" || v === null) return {};
   const { probe, wavelength } = v as { probe?: unknown; wavelength?: unknown };
   const known = {
-    ...(PROBES.includes(probe) ? { probe: probe as SingleCrystalProbe } : {}),
+    ...(probe === null || PROBES.includes(probe) ? { probe: probe as SingleCrystalProbe | null } : {}),
     ...(wavelength === null || (typeof wavelength === "number" && Number.isFinite(wavelength) && wavelength > 0) ? { wavelength } : {}),
   };
   return Object.keys(known).length > 0 ? { beforeNamed: known } : {};
