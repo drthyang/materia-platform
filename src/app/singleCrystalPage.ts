@@ -17,7 +17,7 @@ import { withoutMergedSatellitesFit } from "@/app/reopenMergedSatellites";
 import { freeingUnties, satelliteBatches, withSatelliteBatchDefaults, type SatelliteBatch } from "@/app/satelliteBatchScale";
 import { isSatelliteIndex, satellitesKeptText, satellitesLeftOutText, withoutSatellites, withWholeIndices } from "@/core/diffraction/satellites";
 import type { SingleCrystalWorkspace } from "@/core/project/types";
-import { restoreMomentBindings, restoreSingleCrystalParameters, singleCrystalWorkspaceFrom, type ModulatedInputs } from "@/app/projectIo";
+import { restoreMomentBindings, restoreSingleCrystalParameters, savedBeforeNamed, singleCrystalWorkspaceFrom, type ModulatedInputs } from "@/app/projectIo";
 import type { AtomSite, DistanceRestraint, RidingRule, StructureModel } from "@/core/crystal/types";
 import { isInversion, keepsBatchesApart, type ExtinctionModel, type OmittedMeasurement, type Radiation, type ResolutionRange, type ShelxWeighting, type SingleCrystalDataset, type SingleCrystalReflection, type TwinLaw } from "@/core/diffraction/types";
 import type { ReflectionObsCalc } from "@/core/workflow/obsCalc";
@@ -81,6 +81,8 @@ export interface SingleCrystalPageModel {
   /** The wavelength set on the page; null: the file's, else 1.54 Å. */
   readonly wavelength: number | null;
   readonly probe: Probe;
+  /** What the page had before a file that names its radiation set it; the next file that names none gets it back; null: that file's own. */
+  readonly beforeNamed?: { readonly probe?: Probe | null | undefined; readonly wavelength?: number | null | undefined };
   readonly extinctionModel: ExtinctionModel;
   /** SHELXL's WGHT a b; null for w = 1/σ². */
   readonly weighting: ShelxWeighting | null;
@@ -114,24 +116,28 @@ export type SingleCrystalCompute = Pick<ComputeClient, "refineSingleCrystalParal
 // ── the page as loaded, or as saved ──────────────────────────────────────────
 
 /**
- * The page on a structure and a measurement: the probe from the loaded
- * instrument when there is one, a saved workspace's settings when one is
+ * The page on a structure and a measurement: the probe from the reflection
+ * file when it names one, else from the loaded instrument when there is one, a saved workspace's settings when one is
  * reopened, else what the files carry.
  */
-export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystalDataset, opts: { readonly instrumentProbe?: "xray" | "neutron"; readonly restore?: SingleCrystalWorkspace } = {}): SingleCrystalPageModel {
+export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystalDataset, opts: { readonly instrumentProbe?: "xray" | "neutron"; readonly namedRadiation?: "full" | "probe" | undefined; /** A SHELX .ins gives the radiation of a file that names none. */ readonly besideIns?: boolean; readonly restore?: SingleCrystalWorkspace } = {}): SingleCrystalPageModel {
   // Without a fit of other reflections: equivalents merged across batches, or satellites taken for nuclear reflections (the shell has taken it off already, with its note).
   const r = opts.restore ? withoutMergedSatellitesFit([loaded], withoutSatelliteFit([loaded], withoutCrossBatchFit([loaded], opts.restore).workspace).workspace).workspace : undefined;
+  // Beside a SHELX .ins a file that names none is read as X-rays, another kind of file as what it is: the next file's own.
+  const unnamed = opts.instrumentProbe ?? (opts.besideIns ? null : undefined);
   const seed: SingleCrystalPageModel = {
     loaded,
     dataset,
     inverted: r?.inverted ?? false,
     wavelength: r?.wavelength ?? null,
-    probe: r?.probe ?? opts.instrumentProbe ?? dataset.radiation.kind,
+    probe: r?.probe ?? (opts.namedRadiation ? undefined : opts.instrumentProbe) ?? dataset.radiation.kind,
+    ...savedBeforeNamed(r?.beforeNamed),
+    ...(!r && opts.namedRadiation && unnamed !== undefined ? { beforeNamed: { probe: unnamed } } : {}),
     extinctionModel: r?.extinctionModel ?? dataset.extinctionModel ?? "shelx",
     weighting: r?.weighting ?? dataset.weighting ?? null,
     twinLaws: r?.twinLaws ?? dataset.twinLaws ?? [],
     merged: r?.merged ?? false,
-    adp: r?.adpModel ? { model: r.adpModel, seeds: {}, hydrogensIsotropic: r.probe === "xray" } : null,
+    adp: r?.adpModel ? { model: r.adpModel, seeds: {}, hydrogensIsotropic: savedHydrogensIsotropic(loaded, r) } : null,
     riding: r?.riding ?? (loaded.riding?.length ? loaded.riding : null),
     restraints: r?.restraints ?? loaded.restraints ?? [],
     params: [],
@@ -148,6 +154,13 @@ export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystal
   // A row an earlier version left behind its tie is brought to what the tie gives, which the plot always had (the owner's decision, 2026-12-21).
   const params = withCurrentTies(restoreSingleCrystalParameters(fresh, r));
   return { ...seed, params, result: withoutTiedEsds(seed.result, params) };
+}
+
+/** Whether the saved rows keep the hydrogens isotropic: a file's radiation can have changed the probe since the ADP model was chosen, so the probe decides only where no row tells. */
+function savedHydrogensIsotropic(loaded: StructureModel, r: SingleCrystalWorkspace): boolean {
+  const hydrogens = new Set(loaded.sites.filter(isHydrogen).map((s) => s.label));
+  const kinds = new Set(r.refinement.bindings.filter((b) => b.targetKey !== undefined && hydrogens.has(b.targetKey)).map((b) => b.kind));
+  return kinds.has("uAniso") ? false : kinds.has("bIso") || r.probe === "xray";
 }
 
 /** The page as a project saves it; the magnetic dataset and the modulated-moment form are the workbench's. */
@@ -167,6 +180,7 @@ export function workspaceOf(m: SingleCrystalPageModel, extra: { readonly magneti
     extinctionModel: m.extinctionModel,
     resolution: m.resolution,
     ...(m.wavelength !== null ? { wavelength: m.wavelength } : {}),
+    ...(m.beforeNamed ? { beforeNamed: m.beforeNamed } : {}),
     ...(m.riding ? { riding: m.riding } : {}),
     ...(m.weighting ? { weighting: m.weighting } : {}),
     ...(m.twinLaws.length ? { twinLaws: m.twinLaws } : {}),
@@ -576,6 +590,8 @@ export function withRadiation(m: SingleCrystalPageModel, update: { readonly prob
     ...m,
     probe,
     ...(update.wavelength !== undefined ? { wavelength: update.wavelength } : {}),
+    // What the user sets stays for the next file.
+    ...(m.beforeNamed ? { beforeNamed: { ...m.beforeNamed, ...(update.probe !== undefined ? { probe: undefined } : {}), ...(update.wavelength !== undefined ? { wavelength: undefined } : {}) } } : {}),
     params: k !== null ? withCurrentTies(m.params.map((p) => (p.kind === "scale" ? { ...p, value: k } : p))) : m.params,
     result: null,
   };
@@ -828,9 +844,24 @@ export function withLoadedStructure(m: SingleCrystalPageModel, loaded: Structure
  * keyed on the structure's dataset id): the rows follow the new reflections
  * (a batch's scale comes or goes) keeping their values, and the omissions,
  * which named the old file's measurements, and the last fit are cleared.
+ * A file that names its radiation (`named`) sets it; the next one that names
+ * none gets back what the page had before. One that names its probe alone
+ * sets the probe, and takes its assumed wavelength only where the page had
+ * another probe. A scale held by the user stays.
  */
-export function withDataset(m: SingleCrystalPageModel, dataset: SingleCrystalDataset): SingleCrystalPageModel {
+export function withDataset(m: SingleCrystalPageModel, dataset: SingleCrystalDataset, names?: "full" | "probe"): SingleCrystalPageModel {
   if (dataset === m.dataset) return m;
+  if (names || m.beforeNamed) {
+    const { beforeNamed: before, ...rest } = m;
+    const had = { probe: before?.probe !== undefined ? before.probe : m.probe, wavelength: before?.wavelength !== undefined ? before.wavelength : m.wavelength };
+    const own = had.probe === null;
+    const named = names === "full" || (names === "probe" && ((had.probe ?? m.probe) === "xray") !== (dataset.radiation.kind === "xray"));
+    const next = withDataset({ ...rest, wavelength: named ? null : had.wavelength }, dataset);
+    const page = withRadiation(next, { probe: named || had.probe === null ? dataset.radiation.kind : had.probe });
+    const held = new Map(m.params.filter((p) => p.kind === "scale" && p.fixed).map((p) => [p.id, p.value]));
+    const kept = held.size > 0 ? { ...page, params: withCurrentTies(page.params.map((p) => (held.has(p.id) ? { ...p, value: held.get(p.id)! } : p))) } : page;
+    return named || (names && own) ? { ...kept, beforeNamed: had } : kept;
+  }
   const next = { ...m, dataset, omitted: [], result: null };
   // A batch that holds satellites alone in the new file, and did not before, starts held (satelliteBatchScale.ts).
   const before = pageView(m).activeDataset.reflections;

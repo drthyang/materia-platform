@@ -42,6 +42,8 @@ describe("recordStep", () => {
     // Nor is the Can lines view (its toggle and d-scales): no History step, as the axis unit.
     expect(recordStep(h, { ...start, workspace: { ...powderWs, canLines: { on: true, scales: { Al: 0.99629 } } }, kind: "edit" })).toBe(h);
     expect(describeChange(powderWs as unknown as Record<string, unknown>, { ...powderWs, canLines: { on: true } } as unknown as Record<string, unknown>)).not.toMatch(/can/i);
+    // Nor is what a crystal page keeps from before a CIF that names its radiation: loading such a file is a step by itself.
+    expect(describeChange(powderWs as unknown as Record<string, unknown>, { ...powderWs, beforeNamed: { probe: "xray" } } as unknown as Record<string, unknown>)).toBe("No change");
 
     h = recordStep(h, { ...withParams((p) => (p.id === firstId ? { ...p, fixed: !p.fixed } : p)), kind: "edit" });
     expect(h.steps).toHaveLength(2);

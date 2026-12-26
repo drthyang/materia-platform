@@ -130,6 +130,8 @@ function withMagneticPresent(steps: readonly Step[], present: boolean, hint: str
  * What a just-opened project asks the engines to restore. `token` changes per
  * open and is part of the keyed engines' mount keys, so their initializers
  * run against the workspace; each engine reads its block once, at mount.
+ * A block is for the data it was saved with: a page that opens on other data
+ * later (the user went to another page and loaded a new file) does not get it.
  */
 interface ProjectRestore {
   readonly token: number;
@@ -197,10 +199,14 @@ export function App(): JSX.Element {
   // parses files and routes them there.
   const [page, setPage] = useState<PowderPage>(() => emptyPage());
   const { session, instrument, instrumentLoaded } = page;
+  /** The probe a loaded instrument file gives the crystal page. */
+  const instrumentProbe = instrumentLoaded && instrument.kind === "constantWavelength" ? instrument.radiationKind : undefined;
   // Single-crystal mode: set when hkl/fcf reflection data is loaded; the app
   // then renders the single-crystal workbench instead of the powder panels.
   // Cleared when powder data is loaded (auto-switch back).
   const [scDataset, setScDataset] = useState<SingleCrystalDataset | null>(null);
+  // The reflections whose own file named their radiation: neither an instrument file, loaded for other data, nor the open page overrules it.
+  const scNamed = useRef(new WeakMap<SingleCrystalDataset, "full" | "probe">()).current;
   // Phase 2: an optional companion magnetic .int paired with scDataset for joint
   // nuclear+magnetic co-refinement. Set ONLY by onLoadMagneticData; every change
   // to the nuclear dataset (below) routes through setScNuclearDataset, which
@@ -977,6 +983,19 @@ export function App(): JSX.Element {
     }
   }
 
+  /** How a reflection file was read; `pageFirst`: the open page or the instrument sets the radiation where the file does not name it in full. */
+  function sayRead(loaded: ReturnType<typeof loadReflectionDataset>, name: string, pageFirst: boolean): void {
+    const read = readNote(loaded, name);
+    if (read) setNotice(loaded.radiationAssumed && pageFirst ? `${read} The page's own setting or a loaded instrument file goes before that: check the probe on the page.` : read);
+  }
+  /** The same for the page's own reflections, whose probe counts when the file names it. */
+  function sayReadOwn(loaded: ReturnType<typeof loadReflectionDataset>, name: string): void {
+    const open = scDataset?.id === loaded.dataset.id;
+    if (loaded.ownRadiation !== "probe") return sayRead(loaded, name, open || instrumentProbe !== undefined);
+    const read = readNote(loaded, name);
+    if (read) setNotice(open ? `${read} A wavelength set on the page before, for the same probe, goes before that: check it on the page.` : read);
+  }
+
   // Unified, auto-detecting data loader: the resolver classifies the file
   // (powder vs single-crystal) and, for powder, its x-unit, then dispatches.
   /** Why a data file was not loaded: on the page, until it is dismissed or another is. */
@@ -1079,8 +1098,8 @@ export function App(): JSX.Element {
           sayLeftOut(file.name, loaded.leftOut ?? []);
           setPdfDataset(null);
           setScNuclearDataset(loaded.dataset);
-          const read = readNote(loaded, file.name);
-          if (read) setNotice(read);
+          if (loaded.ownRadiation) scNamed.set(loaded.dataset, loaded.ownRadiation);
+          sayReadOwn(loaded, file.name);
           setDetection(null);
           requestStep("load", `Loaded ${file.name}`, true);
           setMessage(
@@ -1112,8 +1131,7 @@ export function App(): JSX.Element {
         dataAccepted();
         sayLeftOut(file.name, loaded.leftOut ?? []);
         setScMagneticDataset(loaded.dataset);
-        const read = readNote(loaded, file.name);
-        if (read) setNotice(read);
+        sayRead(loaded, file.name, true);
         requestStep("load", `Loaded magnetic ${file.name}`);
         setMessage(
           `Loaded magnetic “${file.name}” · ${loaded.kept} reflections [${loaded.format}]` +
@@ -1590,7 +1608,7 @@ export function App(): JSX.Element {
         // id so a new file remounts with a fresh parameter set.
         <WorkbenchErrorBoundary resetKeys={[pdfDataset, structure, session.extraPhases, restore.token]} onClear={clearWorkbench}>
         <main className="wb-main" style={{ flex: 1 }}>
-          <PdfWorkbench onMagneticPresent={setPdfMagnetic} onNotice={setNotice} key={`${pdfDataset.id}#${restore.token}`} structure={structure} pattern={pdfDataset} extraPhases={session.extraPhases} ownStructure={ownStructure} client={client.current} step={step} onStep={setStep} exportsRef={pdfExports} onLoadData={onLoadData} onLoadCif={onLoadCif} onReplaceCif={onReplaceCif} onAddPhase={onAddPhase} onRemovePhase={onRemovePhase} {...(demo === "pdf" ? { presetValues: gata4se8PdfExample().refinedParams, presetFitRange: gata4se8PdfExample().fitRange } : {})} {...(restore.pdf ? { restore: restore.pdf } : {})} stepHistory={stepHistory} agentLink={agentLink} />
+          <PdfWorkbench onMagneticPresent={setPdfMagnetic} onNotice={setNotice} key={`${pdfDataset.id}#${restore.token}`} structure={structure} pattern={pdfDataset} extraPhases={session.extraPhases} ownStructure={ownStructure} client={client.current} step={step} onStep={setStep} exportsRef={pdfExports} onLoadData={onLoadData} onLoadCif={onLoadCif} onReplaceCif={onReplaceCif} onAddPhase={onAddPhase} onRemovePhase={onRemovePhase} {...(demo === "pdf" ? { presetValues: gata4se8PdfExample().refinedParams, presetFitRange: gata4se8PdfExample().fitRange } : {})} {...(restore.pdf?.pattern === pdfDataset ? { restore: restore.pdf } : {})} stepHistory={stepHistory} agentLink={agentLink} />
         </main>
         </WorkbenchErrorBoundary>
       )}
@@ -1599,7 +1617,7 @@ export function App(): JSX.Element {
         // the dataset id so a new file remounts with a fresh parameter set.
         <WorkbenchErrorBoundary resetKeys={[scDataset, scMagneticDataset, structure, restore.token]} onClear={clearWorkbench}>
         <main className="wb-main" style={{ flex: 1 }}>
-          <SingleCrystalWorkbench onMagneticPresent={setScMagnetic} onNotice={setNotice} key={`${scDataset.id}#${restore.token}`} structure={structure} dataset={scDataset} magneticDataset={scMagneticDataset} client={client.current} step={step} onStep={setStep} {...(instrumentLoaded && instrument.kind === "constantWavelength" && instrument.radiationKind ? { instrumentProbe: instrument.radiationKind } : {})} exportsRef={scExports} onLoadData={onLoadData} onLoadMagneticData={onLoadMagneticData} onLoadCif={onLoadCif} {...(restore.singleCrystal ? { restore: restore.singleCrystal } : {})} {...(structureFile ? { structureFileNotes: structureFile.notes, structureFileName: structureFile.name } : {})} stepHistory={stepHistory} agentLink={agentLink} />
+          <SingleCrystalWorkbench onMagneticPresent={setScMagnetic} onNotice={setNotice} key={`${scDataset.id}#${restore.token}`} structure={structure} dataset={scDataset} magneticDataset={scMagneticDataset} client={client.current} step={step} onStep={setStep} namedRadiation={scNamed.get(scDataset)} {...(instrumentProbe ? { instrumentProbe } : {})} exportsRef={scExports} onLoadData={onLoadData} onLoadMagneticData={onLoadMagneticData} onLoadCif={onLoadCif} {...(restore.singleCrystal?.dataset === scDataset ? { restore: restore.singleCrystal } : {})} {...(structureFile ? { structureFileNotes: structureFile.notes, structureFileName: structureFile.name } : {})} stepHistory={stepHistory} agentLink={agentLink} />
         </main>
         </WorkbenchErrorBoundary>
       )}
