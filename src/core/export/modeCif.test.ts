@@ -88,6 +88,11 @@ function expectRoundTrip(set: DistortionModeSet, child: StructureModel, values: 
 }
 
 describe("mode CIF: export and import", () => {
+  it("carries the child's number note into the mode CIF", () => {
+    const read = parseModeCif(STO_SUBGROUP_ISODISTORT.replace("0.74093", "7.4093D-1"));
+    expect(read.numberNote).toBe("Read sr_1 7.4093D-1 as 0.74093.");
+  });
+
   it("round trip, exact: R-3c and Pnma children of SrTiO₃ (strained, amplitudes set)", () => {
     for (const [number, pick] of [[167, (n: number) => n === 1], [62, (n: number) => n === 7]] as const) {
       const { set, child, values } = activated(number, pick);
