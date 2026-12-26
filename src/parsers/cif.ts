@@ -395,13 +395,13 @@ export interface CifParseOptions {
  * What to check when the symmetry list writes shifts as rounded decimals:
  * operations are compared on a grid of twelfths, so a list with 0.333 can be
  * read with too many or too few of them. Decimals that are whole
- * twenty-fourths (0.5, 0.25, 0.125) are exact.
+ * twenty-fourths (0.5, 0.25, 0.125) are exact. `lists`: the loops the
+ * operations were read from, not another list the file also has.
  */
-function shiftNoteOf(loops: Loop[], count: number): string | null {
-  for (const loop of loops) {
-    const column = loop.headers.findIndex((h) => /(symop_(magn_)?(operation|centering)|symmetry_equiv_pos_as)_xyz/.test(magTag(h)));
-    if (column < 0) continue;
-    for (const row of loop.rows) {
+function shiftNoteOf(lists: readonly (Loop | undefined)[], count: number): string | null {
+  for (const loop of lists) {
+    const column = loop?.headers.findIndex((h) => h.toLowerCase().includes("xyz")) ?? -1;
+    for (const row of loop?.rows ?? []) {
       const rounded = row[column]?.match(/\d*\.\d+/g)?.find((v) => Math.abs(Number(v) * 24 - Math.round(Number(v) * 24)) > 1e-9);
       if (rounded) return `The symmetry list writes shifts as decimals (${rounded}), and MATERIA can then count wrong. It reads ${count} operation${count === 1 ? "" : "s"}. Check that number, or write fractions such as 1/3.`;
     }
@@ -409,12 +409,17 @@ function shiftNoteOf(loops: Loop[], count: number): string | null {
   return null;
 }
 
+/** The loop the operations of a structure CIF are read from. */
+const symmetryLoop = (loops: Loop[]): Loop | undefined => findLoop(loops, (h) =>
+  h.some((k) => k.includes("space_group_symop_operation_xyz") || k.includes("symmetry_equiv_pos_as_xyz")));
+/** The loops a magnetic CIF's operations and centrings are read from. */
+const magneticLoop = (loops: Loop[], list: "operation" | "centering"): Loop | undefined => findLoop(loops, (h) =>
+  h.some((k) => magTag(k).includes(`space_group_symop_magn_${list}_xyz`)));
+
 const joinNotes = (...notes: readonly (string | null)[]): string | null => notes.filter((n) => n !== null).join(" ") || null;
 
 function parseSpaceGroup(items: Map<string, string>, loops: Loop[], cell?: UnitCell, setting?: string): SpaceGroup {
-  const symLoop = findLoop(loops, (h) =>
-    h.some((k) => k.includes("space_group_symop_operation_xyz") || k.includes("symmetry_equiv_pos_as_xyz")),
-  );
+  const symLoop = symmetryLoop(loops);
   const explicitOps = symLoop
     ? symLoop.rows.map((row) => {
         const idx = symLoop.headers.findIndex((h) =>
@@ -710,7 +715,7 @@ export function parseCifWithSnaps(text: string, id = "structure", options: CifPa
   const cellSu = parseCellSu(items);
   const { sites, symbolNote } = parseSites(items, loops, readings);
   const spaceGroup = parseSpaceGroup(items, loops, cell, options.spaceGroupSetting);
-  const numberNote = joinNotes(numberNoteOf(readings), shiftNoteOf(loops, spaceGroup.operations.length));
+  const numberNote = joinNotes(numberNoteOf(readings), shiftNoteOf([symmetryLoop(loops)], spaceGroup.operations.length));
   return { symbolNote, numberNote, ...snapToSpecialPositions({ id, name, cell, ...(cellSu ? { cellSu } : {}), spaceGroup, sites }) };
 }
 
@@ -742,18 +747,14 @@ const IDENTITY_OPERATION: SymmetryOperation = {
 const magTag = (tag: string): string => tag.toLowerCase().replace(/\./g, "_");
 
 function parseMagneticSpaceGroup(items: Map<string, string>, loops: Loop[]): SpaceGroup | null {
-  const magLoop = findLoop(loops, (h) =>
-    h.some((k) => magTag(k).includes("space_group_symop_magn_operation_xyz")),
-  );
+  const magLoop = magneticLoop(loops, "operation");
   if (!magLoop) return null;
   const idx = magLoop.headers.findIndex((h) => magTag(h).includes("magn_operation_xyz"));
   const representatives = magLoop.rows.map((row) =>
     parseMagneticSymmetryOperation(row[idx >= 0 ? idx : row.length - 1]!),
   );
 
-  const centLoop = findLoop(loops, (h) =>
-    h.some((k) => magTag(k).includes("space_group_symop_magn_centering_xyz")),
-  );
+  const centLoop = magneticLoop(loops, "centering");
   const centerings = centLoop
     ? centLoop.rows.map((row) => {
         const ci = centLoop.headers.findIndex((h) => magTag(h).includes("magn_centering_xyz"));
@@ -857,7 +858,7 @@ export function parseMagneticCif(text: string, id = "structure", options: CifPar
     magSg && moments.length > 0
       ? { id: `${id}-mag`, structureId: id, propagation: [[0, 0, 0]], moments, operations: magSg.operations }
       : null;
-  const numberNote = joinNotes(numberNoteOf(readings), shiftNoteOf(loops, structure.spaceGroup.operations.length));
+  const numberNote = joinNotes(numberNoteOf(readings), shiftNoteOf(magSg ? [magneticLoop(loops, "operation"), magneticLoop(loops, "centering")] : [symmetryLoop(loops)], structure.spaceGroup.operations.length));
   return { structure, magnetic, snapped, symbolNote, numberNote };
 }
 

@@ -13,6 +13,7 @@ Allowed reflections such as 011 came out as zero.
 - The written operations decide. If together they give the translation (⅓, ⅔, ⅓), the cell is reverse and no obverse points are added. A Hall symbol, a suffix or a chosen setting does not overrule this. With only the primitive rotations, the reader still adds the obverse points.
 - Two shifts that differ from a whole number only by the computer's rounding (1/3 + 2/3) now count as the same operation. Before, a list given by a few generators could get double rows.
 - A list with a repeated operation loses the copy, and a missing operation is filled in.
+- The hint about a lost centring names the reflections that the reverse cell forbids (h − k + l not a multiple of 3).
 - A symmetry list that writes shifts as rounded decimals, such as 0.333, now gives a note: MATERIA can then count wrong, how many operations it reads, and to check that number or write fractions. Exact decimals (0.5, 0.25, 0.125) give no note.
 
 ## What users see differently
@@ -33,8 +34,8 @@ A saved project keeps the operations it was saved with. Load the CIF again to co
 
 ## Not solved here
 
-A list with rounded decimal shifts is counted as before, right or wrong. The note says so; a new way to compare shifts is planned.
-A FullProf `.pcr` export and the page still write only R 3, without the setting.
+A list with rounded decimal shifts can still be counted wrong. The number can differ from before: reverse R 3 with 0.3333 gave 72 operations and now gives 18, where 9 is right. The note says to check it; a new way to compare shifts is planned.
+A FullProf `.pcr` export and the page still write only R 3, without the setting. FullProf then builds the obverse operations, which are wrong for this cell.
 The SHELX reader has its own rule for decimals and gives no such note.
 
 ## Evidence

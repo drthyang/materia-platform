@@ -47,3 +47,18 @@ it.each([
 ])("says nothing for fractions and exact decimals (%#)", (rows) => {
   expect(parseCifWithSnaps(cif(rows, undefined, "P 1")).numberNote).toBeNull();
 });
+
+it("says nothing about a list that was not read", () => {
+  const other = (tag: string, end = "") => `loop_\n${tag}\n'x,y,z${end}'\n'-y,x-y,z+0.333${end}'\n'-x+y,-x,z+0.667${end}'\n`;
+  const magnetic = "_space_group_symop_magn_operation.xyz";
+  // An exact magnetic list is used, the rounded one of the structure is not; and the other way round.
+  expect(parseMagneticCif(cif(["x,y,z,+1", "-x,-y,-z,-1"], magnetic) + other("_space_group_symop_operation_xyz")).numberNote).toBeNull();
+  expect(parseCifWithSnaps(cif(["x,y,z", "-y,x-y,z+1/3", "-x+y,-x,z+2/3"]) + other(magnetic, ",+1")).numberNote).toBeNull();
+  // A tag the reader does not know: the group comes from the symbol.
+  expect(parseCifWithSnaps(cif(["x,y,z", "x,y,z+0.333"], "_space_group_symop.operation_xyz", "P 1")).numberNote).toBeNull();
+});
+
+it("says it for a rounded magnetic centring", () => {
+  const centring = "loop_\n_space_group_symop_magn_centering.xyz\n'x,y,z,+1'\n'x+0.333,y+0.667,z+0.667,+1'\n";
+  expect(parseMagneticCif(cif(["x,y,z,+1"], "_space_group_symop_magn_operation.xyz") + centring).numberNote).toContain("(0.333)");
+});

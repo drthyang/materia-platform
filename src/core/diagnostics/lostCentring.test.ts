@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { lostCentring } from "@/core/diagnostics/lostCentring";
 import { parseCif } from "@/parsers/cif";
+import { parseSymmetryOperation } from "@/core/crystal/symmetry";
 
 /** A cubic group by its Hermann–Mauguin symbol, as a CIF gives it. */
 function group(symbol: string) {
@@ -23,5 +24,12 @@ describe("a lost centring in the flagged absences", () => {
   it("names the F centring's class, and reads nothing on a primitive model", () => {
     expect(lostCentring(group("F m -3 m"), [[1, 0, 0], [1, 1, 0], [2, 1, 0]])).toMatchObject({ centring: "F", condition: "h, k, l of mixed parity" });
     expect(lostCentring(group("P m -3 m"), [[1, 0, 0], [2, 1, 0], [1, 1, 1]])).toBeNull();
+  });
+
+  it("names the class of the R setting the operations are in", () => {
+    const r3 = (centring: string[]) => ({ hermannMauguin: "R 3", operations: ["x,y,z", "-y,x-y,z", "-x+y,-x,z"].flatMap((r) => ["0,0,0", ...centring].map((t) => parseSymmetryOperation(r.split(",").map((v, i) => `${v}+${t.split(",")[i]}`).join(",")))) });
+    // 101, 104 and 021 have h−k+l = 1, 5 and −1, and −h+k+l = 0, 3 and 3.
+    expect(lostCentring(r3(["1/3,2/3,1/3", "2/3,1/3,2/3"]), [[1, 0, 1], [1, 0, 4], [0, 2, 1]])).toMatchObject({ centring: "R", condition: "h−k+l not a multiple of 3" });
+    expect(lostCentring(r3(["2/3,1/3,1/3", "1/3,2/3,2/3"]), [[0, 1, 1], [0, 1, 4], [2, 0, 1]])).toMatchObject({ centring: "R", condition: "−h+k+l not a multiple of 3" });
   });
 });
