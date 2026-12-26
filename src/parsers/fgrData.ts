@@ -156,15 +156,15 @@ export interface FgrToPatternOptions {
   readonly signal?: FgrSignal;
 }
 
-/** Materialize one of the .fgr curves as a fittable {@link PdfPattern}. */
+/** Materialize one of the .fgr curves as a fittable {@link PdfPattern}, in rising r. */
 export function fgrToPattern(fgr: FgrFit, opts: FgrToPatternOptions = {}): PdfPattern {
   const signal: FgrSignal = opts.signal ?? "observed";
   const y = signal === "difference" ? fgr.gDiff : fgr.gObs;
-  const points: PdfPoint[] = fgr.r.map((r, i) => ({ r, gObs: y[i]! }));
+  const points: PdfPoint[] = fgr.r.map((r, i) => ({ r, gObs: y[i]! })).sort((a, b) => a.r - b.r);
   const stem = opts.name ?? opts.filename?.replace(/\.[^.]+$/, "") ?? "PDFgui fit";
   const name = signal === "difference" ? `${stem} (Gdiff)` : stem;
   const id = opts.id ?? name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  const rstep = fgr.r.length >= 2 ? Number((fgr.r[1]! - fgr.r[0]!).toFixed(6)) : undefined;
+  const rstep = points.length >= 2 ? Number((points[1]!.r - points[0]!.r).toFixed(6)) : undefined;
   return {
     id,
     name,

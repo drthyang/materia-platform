@@ -22,6 +22,8 @@
  * are data (col 0 = r, col 1 = G, optional dG column), and a `#L` column-label
  * line — when present — names the columns authoritatively. A `start data` line,
  * when there is one, ends the header: numeric rows above it are the header's own.
+ * The points are in rising r whatever the order of the rows in the file: the
+ * page and the tools take the first as the lowest r and the last as the highest.
  *
  * Pure `string → PdfPattern`; no DOM, no side effects.
  */
@@ -145,10 +147,10 @@ function flatUnitTail(rows: readonly (readonly number[])[]): boolean {
 /** An S(Q) export named for its content: `PG3_55526_SQ.dat`, `sample_SofQ.txt`, `nom.s_of_q`. */
 const SQ_NAME = /(^|[^a-z])(s_?of_?q|sq)([^a-z]|$)/i;
 
-/** Numeric rows (≥ 2 columns) of a text table, for content checks. */
+/** Numeric rows (≥ 2 columns) of a text table, in rising abscissa, for content checks. */
 function numericRows(text: string): number[][] {
   try {
-    return readNumberTable(numberedLines(text)).rows.flatMap((r) => (r.fits && r.values.length >= 2 && r.values.every((v) => v !== undefined) ? [r.values as number[]] : []));
+    return readNumberTable(numberedLines(text)).rows.flatMap((r) => (r.fits && r.values.length >= 2 && r.values.every((v) => v !== undefined) ? [r.values as number[]] : [])).sort((a, b) => a[0]! - b[0]!);
   } catch {
     return []; // the reader of the file's format says why it is refused
   }
@@ -238,6 +240,8 @@ function patternOf(text: string, opts: ParsePdfOptions, leftOut: LeftOutRow[]): 
   const named = labels.some((t) => /^[rq](\(|$|\b)/i.test(t)) && labels.some((t) => /^[gsf]/i.test(t));
   const table = readNumberTable(dataLines, named ? { labels: labels.length } : {});
   const rows = table.rows.flatMap((r) => (r.fits && r.values[0] !== undefined && r.values[1] !== undefined ? [r.values.map((v) => v ?? NaN)] : []));
+  // What the file holds is told by the high-Q end of its table.
+  rows.sort((a, b) => a[0]! - b[0]!);
 
   const header = headerParts.join("\n");
   const cols = resolveColumns(labelLine, rows.length > 0 ? table.columns : 2);
@@ -253,6 +257,8 @@ function patternOf(text: string, opts: ParsePdfOptions, leftOut: LeftOutRow[]): 
     const s = cols.sigma >= 0 ? row[cols.sigma] : undefined;
     points.push(s !== undefined ? { r, gObs: g, sigma: s } : { r, gObs: g });
   }
+  // Rows with equal r keep the file's order (the sort is stable).
+  points.sort((a, b) => a.r - b.r);
 
   const name = opts.name ?? opts.filename?.replace(/\.[^.]+$/, "") ?? "PDF pattern";
   const id = opts.id ?? name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
