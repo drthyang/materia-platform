@@ -127,6 +127,6 @@ operations correctly in 12,776 lists. The reader now does so in 13,556.
 No list that main counted correctly is now wrong. The SHELX reader went
 from 12,749 to 13,549, also with none lost.
 
-The crystal, magnetic and parser tests gave 1,624 passes and 79 skips.
+The crystal, magnetic and parser tests gave 1,700 passes and 79 skips.
 With the reader from main, 56 of the tests fail.
 TypeScript and ESLint passed.
