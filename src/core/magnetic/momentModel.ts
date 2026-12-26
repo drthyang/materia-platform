@@ -184,6 +184,17 @@ function describeFourierMode(m: FourierMode): string {
 
 const negate = (v: Vec3): Vec3 => [-v[0]!, -v[1]!, -v[2]!];
 
+/** The name of the atoms that share one moment: "Fe1", or "Fe1+1" for Fe1 and one more. */
+export const momentGroupLabel = (labels: readonly string[]): string => (labels.length > 1 ? `${labels[0]!}+${labels.length - 1}` : labels[0]!);
+
+const orbitTag = (orbitIndex: number): string => (orbitIndex > 1 ? ` orbit ${orbitIndex}` : "");
+
+/** The id of a moment row: its first atom, its orbit, its mode ("0", or "0q" for the quadrature row). */
+export const momentRowId = (label: string, orbitIndex: number, mode: string | number): string => `mom_${label}_${orbitIndex > 1 ? `o${orbitIndex}_` : ""}${mode}`;
+
+/** The label of a moment row: "Fe1+1 orbit 2 M 1 cos (Mx)", `part` being " 1 cos". */
+export const momentRowLabel = (group: string, orbitIndex: number, part: string, mode: FourierMode): string => `${group}${orbitTag(orbitIndex)} M${part} (${describeFourierMode(mode)})`;
+
 /** Group sites that share a fractional position (periodic, per-component). */
 function groupByPosition(sites: readonly AtomSite[], tie: boolean): AtomSite[][] {
   if (!tie) return sites.map((s) => [s]);
@@ -300,8 +311,6 @@ export function buildMagneticModel(
     readonly rep: AtomSite;
     readonly groupLabel: string;
     readonly orbitIndex: number;
-    readonly orbitId: string;
-    readonly orbitTag: string;
     readonly orbitPos: Vec3;
     /** Unit-length (cos, sin) mode pairs; sin ≡ 0 for a self-conjugate k. */
     readonly basis: FourierMode[];
@@ -313,7 +322,7 @@ export function buildMagneticModel(
   for (const group of groupByPosition(ionSites, tieSameSite)) {
     const rep = group[0]!;
     const orbitReps = magneticOrbitRepresentatives(structure.spaceGroup.operations, subgroupOps, rep.position);
-    const groupLabel = group.length > 1 ? `${rep.label}+${group.length - 1}` : rep.label;
+    const groupLabel = momentGroupLabel(group.map((s) => s.label));
     orbitReps.forEach((orbitPos, oi) => {
       const orbitIndex = oi + 1;
       // Self-conjugate k: the classic real allowed-direction basis (the sine
@@ -325,13 +334,10 @@ export function buildMagneticModel(
       // Unit-µ_B modes: 1 unit of amplitude = 1 µ_B along the mode, so seeds
       // and refined amplitudes compare honestly across orbits and cells.
       const basis = raw.map((b) => unitMode(structure.cell, b));
-      const orbitTag = orbitIndex > 1 ? ` orbit ${orbitIndex}` : "";
       units.push({
         group, rep, groupLabel, orbitIndex, orbitPos, basis,
-        orbitId: orbitIndex > 1 ? `o${orbitIndex}_` : "",
-        orbitTag,
         key: momentBindingKey({ siteLabel: rep.label, orbitIndex }),
-        displayLabel: `${groupLabel}${orbitTag}`,
+        displayLabel: `${groupLabel}${orbitTag(orbitIndex)}`,
       });
     });
   }
@@ -386,7 +392,7 @@ export function buildMagneticModel(
     }
   }
   const basisOf = (u: Unit): FourierMode[] => (orthonormal.has(u.key) ? orthonormalModes(structure.cell, u.basis) : u.basis);
-  const paramId = (owner: Unit, i: number): string => `mom_${owner.rep.label}_${owner.orbitId}${i}`;
+  const paramId = (owner: Unit, i: number): string => momentRowId(owner.rep.label, owner.orbitIndex, i);
 
   // Phase 3 — emit parameters, bindings, and moment entries.
   for (const u of units) {
@@ -452,35 +458,34 @@ export function buildMagneticModel(
       const own = reference === undefined;
       const tie = own ? magnitudeTies.find((t) => t.reference === u.displayLabel && t.members.length > 0) : undefined;
       const tieTag = tie ? ` =|M| ${tie.members.map((m) => m.label).join(", ")}` : "";
-      const modeName = describeFourierMode(b);
       const suffix = basis.length > 1 ? ` ${i + 1}` : "";
-      const head = `${u.groupLabel}${u.orbitTag} M${suffix}`;
+      const label = (tag: string): string => momentRowLabel(u.groupLabel, u.orbitIndex, `${suffix}${tag}`, b);
       if (!fourier) {
         if (normRef) {
           // Derived |M| tie: this unit's single amplitude equals ±|M| of the
           // reference — hypot over the reference's (orthonormal) amplitudes.
           const refIds = basisOf(normRef).map((_, j) => paramId(normRef, j));
           const expression = `= ${valueSign < 0 ? "-" : ""}hypot(${refIds.join(",")})`;
-          emitMode(id, `${head} (${modeName}) = ${valueSign < 0 ? "−" : ""}|M(${normRef.displayLabel})|`, amps[i]!, b, true, true, expression);
+          emitMode(id, `${label("")} = ${valueSign < 0 ? "−" : ""}|M(${normRef.displayLabel})|`, amps[i]!, b, true, true, expression);
           return;
         }
-        emitMode(id, `${head} (${modeName})${tieTag}`, amps[i]!, b, own, true);
+        emitMode(id, `${label("")}${tieTag}`, amps[i]!, b, own, true);
         return;
       }
       // Two-arm k: cosine amplitude + sine (quadrature) amplitude per mode. A
       // symmetry-forced helical mode (nonzero sin part) is labelled amp/quad
       // rather than cos/sin, since neither parameter is a pure cosine.
       const forced = !isZero3(b.sin);
-      const cosTag = forced ? "amp" : "cos";
-      const sinTag = forced ? "quad" : "sin";
-      emitMode(id, `${head} ${cosTag} (${modeName})${tieTag}`, amps[i]!, b, own, true);
+      const cosTag = forced ? " amp" : " cos";
+      const sinTag = forced ? " quad" : " sin";
+      emitMode(id, `${label(cosTag)}${tieTag}`, amps[i]!, b, own, true);
       const qid = `${id}q`;
       // The first quadrature amplitude of the whole model is the modulation
       // phase gauge: unobservable, held fixed, flagged in the label.
       const isGauge = own && phaseGauge === undefined;
       if (isGauge) phaseGauge = { parameterId: qid };
       const gaugeTag = isGauge ? " [phase gauge]" : "";
-      emitMode(qid, `${head} ${sinTag} (${modeName})${gaugeTag}`, 0, quadratureOf(b), own, true);
+      emitMode(qid, `${label(sinTag)}${gaugeTag}`, 0, quadratureOf(b), own, true);
     });
 
     for (const m of u.group) {

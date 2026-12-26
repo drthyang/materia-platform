@@ -231,8 +231,8 @@ export function sessionFromPowderWorkspace(ws: PowderWorkspace, structures: read
     structure,
     extraPhases: structures.slice(1),
     pattern: ws.pattern,
-    // Keep a mistaken group's rows with its saved fit. Otherwise add missing site ties and update tied values.
-    powderParams: keepPowderRows ? rows : withCurrentTies(withSiteSumTies(rows, structures, ws.siteTies)),
+    // Tied values are brought up to date. Missing site ties are added, but not beside a mistaken group's rows, which stay with their saved fit.
+    powderParams: withCurrentTies(keepPowderRows ? rows : withSiteSumTies(rows, structures, ws.siteTies)),
     powderBindings: [...ws.refinement.bindings],
     powderProfile: ws.profile,
     backgroundTerms: ws.backgroundTerms,

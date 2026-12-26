@@ -22,9 +22,8 @@ import { looksLikeProjectFile, parseProject, projectFileName, serializeProject }
 import { moveTo, recordStep, redoTarget, renameStep, undoTarget, type ProjectHistory, type Snapshot, type StepActor, type StepKind } from "@/core/project/history";
 import { clearAutosave, readAutosave, writeAutosave, type AutosaveEntry } from "@/app/autosave";
 import { recordOnLatest, type HistoryBinding } from "@/app/historyBinding";
-import { isCurrentStep, openStep } from "@/app/openedStep";
+import { isCurrentStep, openSnapshot, openStep } from "@/app/openedStep";
 import { defaultProjectTitle, projectFileFor, sessionFromPowderWorkspace, type PowderViewState } from "@/app/projectIo";
-import { reopenedWorkspace } from "@/app/pdfModeBasis";
 import { downloadText } from "@/app/download";
 import { guardExport, runExport } from "@/app/exportGuard";
 import type { MagneticModel } from "@/core/magnetic/types";
@@ -33,7 +32,6 @@ import type { InstrumentConstants } from "@/core/diffraction/instrument";
 import { parseMagneticCif, parseCifWithSnaps } from "@/parsers/cif";
 import type { SiteSnap } from "@/core/crystal/specialPositions";
 import { snapNote, tiedNote } from "@/app/snapNote";
-import { snapProjectStructures } from "@/app/snapOnOpen";
 import { looksLikeShelxIns, parseShelxIns, shelxNotes } from "@/parsers/shelxIns";
 import { SpaceGroupSettingError, type SpaceGroupSettingInfo } from "@/core/crystal/spaceGroups";
 import { readPowderData } from "@/parsers/powderData";
@@ -890,21 +888,18 @@ export function App(): JSX.Element {
    */
   function openProjectText(text: string, sourceName: string, fromFile = true): void {
     let file: ProjectFile;
-    let reopened: ReturnType<typeof reopenedWorkspace>;
-    let snapped: readonly SiteSnap[];
+    let reopened: ReturnType<typeof openSnapshot>;
     try {
       file = parseProject(text);
-      // Sites on their exact special positions, as a structure file's are on load (snapOnOpen.ts).
-      const snap = snapProjectStructures(file.structures, file.workspace);
-      snapped = snap.snapped;
-      reopened = reopenedWorkspace(snap.structures, file.workspace, file.structures);
-      file = { ...file, structures: snap.structures, workspace: reopened.workspace };
+      reopened = openSnapshot(file);
+      file = { ...file, ...reopened.snapshot };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setNotice(`Could not open “${sourceName}” — ${msg}`);
       setMessage(`Project open failed: ${msg}`);
       return;
     }
+    const { snapped } = reopened;
     applyWorkspace(file.structures, file.workspace, reopened.keepPowderRows);
     const structures = file.structures;
     const ws = file.workspace;
@@ -919,7 +914,7 @@ export function App(): JSX.Element {
     // The sites the open placed on their special positions: the same line a structure file's load shows.
     const placed = snapNote(snapped, sourceName);
     if (placed) setMessage(placed);
-    setNotice([reopened.note, placed].filter((x) => x !== null).join(" ") || null);
+    setNotice([reopened.reminder ?? reopened.note, placed].filter(Boolean).join(" ") || null);
     // A project stores the resolved pattern, not the detector's reasoning.
     setDetection(null);
     // The file's own history, or a new one that starts at this open.
