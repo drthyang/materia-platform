@@ -480,8 +480,7 @@ release fixes bugs.
 ### Fixed
 
 - New reflections or a new G(r), loaded after a project was opened and another page was used in between, no longer
-  take over the project's fit, omissions, weights, probe and range. The wavelength of a SHELX .ins no longer stays
-  after a project or a demo is opened. Both came without a message.
+  take over the project's fit, omissions, weights, probe and range. They did so without a message.
 - The CIF reader could cut numbers short and miss anisotropic U without a type or anisotropic B.
   Projects saved from such a CIF keep the old values. Load the CIF again to correct them.
 - Two atoms whose coordinates in a CIF differ by more than 1 along an axis are no longer taken as one

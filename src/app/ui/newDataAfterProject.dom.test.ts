@@ -62,7 +62,8 @@ afterEach(async () => { await act(async () => root?.unmount()); root = null; doc
 
 async function app() {
   vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("no network"))));
-  vi.spyOn(console, "info").mockImplementation(() => {});
+  const said: string[] = [];
+  vi.spyOn(console, "info").mockImplementation((t: unknown) => { said.push(String(t)); });
   const saved: Blob[] = [];
   vi.spyOn(URL, "createObjectURL").mockImplementation((b) => { saved.push(b as Blob); return "blob:x"; });
   const host = document.createElement("div");
@@ -72,8 +73,12 @@ async function app() {
   const put = async (accept: RegExp, file: File): Promise<void> => {
     const input = [...host.querySelectorAll<HTMLInputElement>("input[type=file]")].find((i) => accept.test(i.accept))!;
     Object.defineProperty(input, "files", { value: [file], configurable: true });
+    said.length = 0;
     await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
-    await act(async () => { await new Promise((r) => setTimeout(r, 700)); });
+    const pause = (): Promise<void> => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    for (let i = 0; i < 500 && !said.some((t) => /Loaded|Opened project/.test(t)); i++) await pause();
+    expect(said.join("\n")).toMatch(/Loaded|Opened project/);
+    await pause();
   };
   return {
     open: (ws: Workspace) => put(/json/, new File([serializeProject(projectFileFor({ structures: [structure], workspace: ws, title: "old" }))], "old.materia.json")),
@@ -150,11 +155,12 @@ it.each(pages)("a %s project opens with its fit and settings", async (of) => {
   expect(own((await a.save()).workspace)).toEqual(own(projects[of]));
 });
 
-it("the wavelength of an .ins loaded before a project was opened does not go to reflections loaded after it", async () => {
+it("a crystal project whose data were loaded before its structure (another id): new data on the open page start a fresh page, without the old fit and omissions", async () => {
   const right = await freshly("crystal");
+  const ws = projects.crystal;
+  if (ws.technique !== "singleCrystal") throw new Error("not a crystal project");
   const a = await app();
-  await a.cif(new File(["TITL x\nCELL 0.71073 5.1 6.2 7.4 90 90 90\nLATT -1\nSFAC MN O\nUNIT 1 1\nMN1 1 0.12 0.2 0.31 11 0.006\nHKLF 4\nEND\n"], "x.ins"));
-  await a.open(projects.pdf);
+  await a.open({ ...ws, dataset: { ...ws.dataset, id: "empty-hkl" } });
   await a.load("crystal");
   expect(own((await a.save()).workspace)).toEqual(right);
 });

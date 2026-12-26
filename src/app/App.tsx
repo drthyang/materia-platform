@@ -689,7 +689,6 @@ export function App(): JSX.Element {
   function onLoadDemo(kind: DemoId): void {
     // A demo is the bundled snapshot, not the user's project.
     setProjectMeta(null);
-    setStructureFile(null);
     setDetection(null);
     setRestore((r) => ({ token: r.token }));
     if (kind === "magnetic") {
@@ -911,8 +910,6 @@ export function App(): JSX.Element {
     applyWorkspace(file.structures, file.workspace, reopened.keepPowderRows);
     const structures = file.structures;
     const ws = file.workspace;
-    // A structure file's λ and HKLF belong to the structure it brought.
-    setStructureFile(null);
     setOwnStructure(true);
     setDemo(null);
     // The magnetic page exists for every technique except a PDF that cannot
