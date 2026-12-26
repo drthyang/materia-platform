@@ -67,7 +67,7 @@ export const TOOL_REGISTRY: readonly ToolDefinition[] = [
   {
     name: "parse_structure",
     title: "Parse structure (CIF/mCIF)",
-    description: "Parse CIF/mCIF text into a StructureModel (cell, sites, space group) and any magnetic model. The entry point: feed its `structure` to build_refinement / interpret_structure. The setting is never guessed: a CIF with no symmetry operations whose symbol or number fits several settings (e.g. \"F d -3 m\", origin choice 1 or 2) is an error listing them — pass the right one as `spaceGroupSetting`. A CIF with no symmetry at all is an error too; pass \"P 1\" only if it lists every atom in the cell (diffpy writes such files). Returns `notes` when a type symbol and MATERIA's own item for the site disagree, and the type symbol was followed: tell the user.",
+    description: "Parse CIF/mCIF text into a StructureModel (cell, sites, space group) and any magnetic model. The entry point: feed its `structure` to build_refinement / interpret_structure. The setting is never guessed: a CIF with no symmetry operations whose symbol or number fits several settings (e.g. \"F d -3 m\", origin choice 1 or 2) is an error listing them — pass the right one as `spaceGroupSetting`. A CIF with no symmetry at all is an error too; pass \"P 1\" only if it lists every atom in the cell (diffpy writes such files). Returns `notes` to tell the user when a type symbol overrides MATERIA's own site item or what value was read for a fraction or a number with a Fortran D exponent.",
     inputSchema: {
       cif: z.string().describe("CIF or mCIF file text"),
       id: z.string().optional(),

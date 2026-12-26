@@ -6,7 +6,7 @@
  * "5.41317(8)", the esd is dropped). Unknown items are ignored.
  */
 
-import type { AtomSite, DisplacementParameters, SpaceGroup, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
+import type { AtomSite, SpaceGroup, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 import type { MagneticModel, MagneticMoment } from "@/core/magnetic/types";
 import type { Vec3 } from "@/core/math/types";
 import { composeOperations, operationKey, parseSymmetryOperations } from "@/core/crystal/symmetry";
@@ -16,36 +16,45 @@ import { EIGHT_PI_SQUARED } from "@/core/crystal/adp";
 import { snapToSpecialPositions, type SiteSnap } from "@/core/crystal/specialPositions";
 import { elementFromLetters, elementsForLabel, formulaElements, labelUsesCase, type LabelContext } from "@/core/crystal/elements";
 
-/** Strip the parenthetical esd and parse: "5.41317(8)" → 5.41317. */
-export function parseCifNumber(raw: string): number {
-  const cleaned = raw.replace(/\([^)]*\)/g, "").trim();
-  const value = parseFloat(cleaned);
-  if (Number.isNaN(value)) {
-    throw new Error(`Cannot parse CIF number: "${raw}"`);
+/** Read the whole value. Keep a note of each fraction or Fortran exponent. */
+export function parseCifNumber(raw: string, item = "", readings?: string[], label?: string): number {
+  const text = raw.trim();
+  const decimal = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eEdD][+-]?\d+)?)(?:\s*\([^()]*\))?$/.exec(text);
+  const fraction = /^([+-]?\d+)\/(\d+)$/.exec(text);
+  let value = NaN;
+  if (decimal) {
+    value = Number(decimal[1]!.replace(/[dD]/, "e"));
+  } else if (fraction) {
+    const denominator = Number(fraction[2]);
+    if (denominator !== 0 && Number.isFinite(denominator)) value = Number(fraction[1]) / denominator;
+  }
+  if (!Number.isFinite(value)) {
+    const where = label ? `${label} ${item}` : item;
+    throw new Error(`${where} "${raw}" is not a CIF number`.trim());
+  }
+  if (fraction || /[dD]/.test(decimal?.[1] ?? "")) {
+    const rounded = Number(value.toPrecision(5));
+    readings?.push(`${label ?? item} ${text} as ${Number.isFinite(rounded) ? rounded : value}`);
   }
   return value;
 }
 
 /** The standard uncertainty a CIF number carries, in its own units: "0.2398(12)" → 0.0012, "125(12)" → 12; 0 for none. */
 export function cifSu(raw: string | undefined): number {
-  const m = raw?.trim().match(/^[-+]?(\d*)(?:\.(\d*))?(?:[eE]([-+]?\d+))?\((\d+)\)$/);
+  const m = raw?.trim().match(/^[-+]?(\d*)(?:\.(\d*))?(?:[eEdD]([-+]?\d+))?\((\d+)\)$/);
   if (!m) return 0;
   const decimals = m[2]?.length ?? 0;
   const exponent = m[3] !== undefined ? Number(m[3]) : 0;
   return Number(m[4]) * 10 ** (exponent - decimals);
 }
 
-/**
- * Parse an *optional* numeric CIF field, returning `fallback` for CIF null
- * markers — `?` (unknown) and `.` (inapplicable) — and for empty/missing values.
- * These appear legitimately, e.g. `_atom_site_U_iso_or_equiv = ?` on a purely
- * anisotropic site (its U_iso is undefined; the real ADP is in the aniso loop).
- */
-function parseCifNumberOr(raw: string | undefined, fallback: number): number {
-  if (raw === undefined) return fallback;
-  const t = raw.trim();
-  if (t === "" || t === "?" || t === ".") return fallback;
-  return parseCifNumber(t);
+/** Only optional columns have a fallback for missing values, "?" and ".". */
+function rowNumber(loop: Loop, row: string[], label: string, readings: string[]) {
+  return (column: number, fallback?: number, used = true): number => {
+    const raw = row[column]?.trim() ?? "";
+    if (fallback !== undefined && (raw === "" || raw === "?" || raw === ".")) return fallback;
+    return parseCifNumber(raw, loop.headers[column], used ? readings : undefined, label);
+  };
 }
 
 /**
@@ -347,11 +356,11 @@ function findLoop(loops: Loop[], predicate: (headers: string[]) => boolean): Loo
   return loop;
 }
 
-function parseCell(items: Map<string, string>): UnitCell {
+function parseCell(items: Map<string, string>, readings: string[]): UnitCell {
   const get = (key: string): number => {
     const v = items.get(key);
     if (v === undefined) throw new Error(`CIF missing ${key}`);
-    return parseCifNumber(v);
+    return parseCifNumber(v, key, readings);
   };
   return {
     a: get("_cell_length_a"),
@@ -430,52 +439,42 @@ function cifText(raw: string | undefined): string | undefined {
   return t === undefined || t === "" || t === "?" || t === "." ? undefined : t;
 }
 
-/** Each anisotropic site's U11 … U23 su, as the CIF gives them (0 where none). */
-function parseAnisotropicSus(loops: Loop[]): Map<string, readonly [number, number, number, number, number, number]> {
-  const anisoLoop = findLoop(loops, (h) => h.some((k) => k.includes("atom_site_aniso_u_11")));
-  if (!anisoLoop) return new Map();
-  const col = (name: string): number => anisoLoop.headers.findIndex((h) => h.toLowerCase() === name);
-  const iLabel = col("_atom_site_aniso_label");
-  const columns = ["_atom_site_aniso_u_11", "_atom_site_aniso_u_22", "_atom_site_aniso_u_33", "_atom_site_aniso_u_12", "_atom_site_aniso_u_13", "_atom_site_aniso_u_23"].map(col);
-  if (iLabel < 0 || columns.some((i) => i < 0)) return new Map();
-  const sus = new Map<string, readonly [number, number, number, number, number, number]>();
-  for (const row of anisoLoop.rows) {
-    const label = row[iLabel];
-    if (label === undefined) continue;
-    const su = columns.map((i) => cifSu(row[i])) as [number, number, number, number, number, number];
-    if (su.some((x) => x > 0)) sus.set(label, su);
-  }
-  return sus;
+type Tensor = [number, number, number, number, number, number];
+interface AnisoAdp {
+  readonly uAniso: Tensor;
+  readonly su: Tensor | undefined;
+  readonly complete: boolean;
+  readonly readings: string[];
 }
 
-function parseAnisotropicAdps(loops: Loop[]): Map<string, DisplacementParameters> {
-  const anisoLoop = findLoop(loops, (h) => h.some((k) => k.includes("atom_site_aniso_u_11")));
-  if (!anisoLoop) return new Map();
-  const col = (name: string): number =>
-    anisoLoop.headers.findIndex((h) => h.toLowerCase() === name);
-  const iLabel = col("_atom_site_aniso_label");
-  const iU11 = col("_atom_site_aniso_u_11");
-  const iU22 = col("_atom_site_aniso_u_22");
-  const iU33 = col("_atom_site_aniso_u_33");
-  const iU12 = col("_atom_site_aniso_u_12");
-  const iU13 = col("_atom_site_aniso_u_13");
-  const iU23 = col("_atom_site_aniso_u_23");
-  if ([iLabel, iU11, iU22, iU33, iU12, iU13, iU23].some((i) => i < 0)) return new Map();
+function nonzeroTensor(row: AnisoAdp | undefined): boolean {
+  return row?.complete === true && row.uAniso.some((v) => v !== 0);
+}
 
-  const adps = new Map<string, DisplacementParameters>();
-  for (const row of anisoLoop.rows) {
-    const label = row[iLabel];
-    if (label === undefined) continue;
+/** Keep each tensor and its uncertainties together, both in U units. */
+function parseAnisotropicAdps(loops: Loop[], unit: "u" | "b"): Map<string, AnisoAdp> {
+  const prefix = `_atom_site_aniso_${unit}_`;
+  const loop = findLoop(loops, (h) => h.includes(prefix + "11"));
+  const adps = new Map<string, AnisoAdp>();
+  if (!loop) return adps;
+  const headers = loop.headers.map((h) => h.toLowerCase());
+  const iLabel = headers.indexOf("_atom_site_aniso_label");
+  const columns = ["11", "22", "33", "12", "13", "23"].map((ij) => headers.indexOf(prefix + ij));
+  if (iLabel < 0 || columns.some((i) => i < 0)) return adps;
+
+  const divisor = unit === "b" ? EIGHT_PI_SQUARED : 1;
+  for (const row of loop.rows) {
+    const label = row[iLabel]!;
+    const readings: string[] = [];
+    const read = rowNumber(loop, row, label, readings);
+    const values = columns.map((i) => read(i, NaN) / divisor);
+    if (values.every(Number.isNaN)) continue;
+    const su = columns.map((i) => cifSu(row[i]) / divisor) as Tensor;
     adps.set(label, {
-      kind: "anisotropic",
-      uAniso: [
-        parseCifNumberOr(row[iU11], 0),
-        parseCifNumberOr(row[iU22], 0),
-        parseCifNumberOr(row[iU33], 0),
-        parseCifNumberOr(row[iU12], 0),
-        parseCifNumberOr(row[iU13], 0),
-        parseCifNumberOr(row[iU23], 0),
-      ],
+      readings,
+      complete: values.every(Number.isFinite),
+      uAniso: values.map((v) => Number.isNaN(v) ? 0 : v) as Tensor,
+      su: su.some((x) => x > 0) ? su : undefined,
     });
   }
   return adps;
@@ -538,8 +537,15 @@ function withSpecies(symbol: string, own: OwnSpecies | undefined, neutral: boole
   };
 }
 
-/** How many sites `symbolNote` names before "and N more". */
+/** How many entries to show before "and N more". */
 const NOTED_SITES = 6;
+
+function numberNoteOf(readings: string[]): string | null {
+  if (readings.length === 0) return null;
+  const more = readings.length > NOTED_SITES ? ` and ${readings.length - NOTED_SITES} more` : "";
+  return `Read ${readings.slice(0, NOTED_SITES).join(", ")}${more}.`;
+}
+
 /** The line for the sites whose own loop was not followed, or null. */
 function symbolNoteOf(sites: readonly { readonly label: string; readonly own: string; readonly symbol: string }[]): string | null {
   if (sites.length === 0) return null;
@@ -548,11 +554,11 @@ function symbolNoteOf(sites: readonly { readonly label: string; readonly own: st
   return `${list((s) => s.label)}${more}: MATERIA's own item says ${list((s) => s.own)}, the type symbol ${list((s) => s.symbol)}; read by the type symbol.`;
 }
 
-function parseSites(items: Map<string, string>, loops: Loop[]): { readonly sites: AtomSite[]; readonly symbolNote: string | null } {
+function parseSites(items: Map<string, string>, loops: Loop[], readings: string[]): { readonly sites: AtomSite[]; readonly symbolNote: string | null } {
   const atomLoop = findLoop(loops, (h) => h.some((k) => k.includes("atom_site_fract_x")));
   if (!atomLoop) return { sites: [], symbolNote: null };
-  const anisoAdps = parseAnisotropicAdps(loops);
-  const anisoSus = parseAnisotropicSus(loops);
+  const anisoU = parseAnisotropicAdps(loops, "u");
+  const anisoB = parseAnisotropicAdps(loops, "b");
 
   const col = (name: string): number =>
     atomLoop.headers.findIndex((h) => h.toLowerCase() === name);
@@ -590,12 +596,6 @@ function parseSites(items: Map<string, string>, loops: Loop[]): { readonly sites
   const neutralSymbols = cifText(items.get("_materia_species_symbols_neutral"))?.toLowerCase() === "yes";
   const notFollowed: { label: string; own: string; symbol: string }[] = [];
   const sites = nameUnnamedDisorders(atomLoop.rows.map((row) => {
-    // Per row, not per column: a mixed loop can leave U_iso as `?` on the sites
-    // whose value sits in the B column (and vice versa).
-    const uIso = iU >= 0 ? parseCifNumberOr(row[iU], NaN) : NaN;
-    const bIsoRead = iB >= 0 ? parseCifNumberOr(row[iB], NaN) : NaN;
-    const bIso = !Number.isNaN(uIso) ? EIGHT_PI_SQUARED * uIso : !Number.isNaN(bIsoRead) ? bIsoRead : 0;
-    const position: Vec3 = [parseCifNumber(row[iX]!), parseCifNumber(row[iY]!), parseCifNumber(row[iZ]!)];
     // A `?`/`.` type symbol is as good as none: fall back to the label.
     const typeText = iType >= 0 ? cifText(row[iType]) : undefined;
     const own = iLabel >= 0 ? species.get(row[iLabel]!) : undefined;
@@ -604,15 +604,26 @@ function parseSites(items: Map<string, string>, loops: Loop[]): { readonly sites
     const typed: TypedSpecies = read?.species ?? { element: elementFromLabel(row[iLabel] ?? "", labelContext) };
     const element = typed.element;
     const label = iLabel >= 0 ? row[iLabel]! : element;
-    const adpType = iAdpType >= 0 ? row[iAdpType]?.toLowerCase() : undefined;
-    const adp = adpType === "uani" && anisoAdps.has(label)
-      ? anisoAdps.get(label)!
-      : { kind: "isotropic" as const, bIso };
+    const number = rowNumber(atomLoop, row, label, readings);
+    const position: Vec3 = [number(iX), number(iY), number(iZ)];
+    const adpType = cifText(row[iAdpType])?.toLowerCase();
+    const u = anisoU.get(label);
+    const b = anisoB.get(label);
+    // Only Uani can fall back to a partial or all-zero U row.
+    const aniso = adpType === undefined || adpType === "uani" || adpType === "bani"
+      ? [u, b].find(nonzeroTensor) ?? (adpType === "uani" ? u : undefined)
+      : undefined;
+    // Check both columns, but only report the values used.
+    if (aniso) readings.push(...aniso.readings);
+    const uIso = number(iU, NaN, !aniso);
+    const bIsoRead = number(iB, 0, !aniso && Number.isNaN(uIso));
+    const bIso = Number.isNaN(uIso) ? bIsoRead : EIGHT_PI_SQUARED * uIso;
+    const adp = aniso ? { kind: "anisotropic" as const, uAniso: aniso.uAniso } : { kind: "isotropic" as const, bIso };
     // The published su's, kept beside the values for comparing a re-refinement's esds (U from B: su/8π²).
     const suPosition: [number, number, number] = [cifSu(row[iX]), cifSu(row[iY]), cifSu(row[iZ])];
     const suOcc = iOcc >= 0 ? cifSu(row[iOcc]) : 0;
     const suU = iU >= 0 && cifSu(row[iU]) > 0 ? cifSu(row[iU]) : iB >= 0 ? cifSu(row[iB]) / EIGHT_PI_SQUARED : 0;
-    const suAniso = adp.kind === "anisotropic" ? anisoSus.get(label) : undefined;
+    const suAniso = aniso?.su;
     const hasSu = suPosition.some((x) => x > 0) || suOcc > 0 || suU > 0 || suAniso !== undefined;
     const site: AtomSite = {
       label,
@@ -620,7 +631,7 @@ function parseSites(items: Map<string, string>, loops: Loop[]): { readonly sites
       ...(typed.isotope !== undefined ? { isotope: typed.isotope } : {}),
       ...(typed.oxidationState !== undefined ? { oxidationState: typed.oxidationState } : {}),
       position,
-      occupancy: iOcc >= 0 ? parseCifNumberOr(row[iOcc], 1) : 1,
+      occupancy: number(iOcc, 1),
       adp,
       ...(iMult >= 0 && row[iMult] !== undefined ? { multiplicity: parseInt(row[iMult]!, 10) } : {}),
       ...disorderOf(iGroup >= 0 ? cifText(row[iGroup]) : undefined, iAssembly >= 0 ? cifText(row[iAssembly]) : undefined),
@@ -667,15 +678,17 @@ export function parseCif(text: string, id = "structure", options: CifParseOption
  * parseCif, with the sites it moved onto their special positions: a site the
  * engine reads as special (within 1e-3) is placed on it exactly, so a file's
  * rounded 0.3333 is 1/3 for every path that reads it (specialPositions.ts).
+ * `numberNote`: fractions and Fortran exponents read, or null.
  * `symbolNote`: the sites where MATERIA's own loop and the type symbol disagree, for the user; null for none.
  */
-export function parseCifWithSnaps(text: string, id = "structure", options: CifParseOptions = {}): { readonly structure: StructureModel; readonly snapped: readonly SiteSnap[]; readonly symbolNote: string | null } {
+export function parseCifWithSnaps(text: string, id = "structure", options: CifParseOptions = {}): { readonly structure: StructureModel; readonly snapped: readonly SiteSnap[]; readonly symbolNote: string | null; readonly numberNote: string | null } {
   const { items, loops } = parseCifBlocks(text);
   const name = phaseName(items);
-  const cell = parseCell(items);
+  const readings: string[] = [];
+  const cell = parseCell(items, readings);
   const cellSu = parseCellSu(items);
-  const { sites, symbolNote } = parseSites(items, loops);
-  return { symbolNote, ...snapToSpecialPositions({
+  const { sites, symbolNote } = parseSites(items, loops, readings);
+  return { symbolNote, numberNote: numberNoteOf(readings), ...snapToSpecialPositions({
     id,
     name,
     cell,
@@ -750,7 +763,7 @@ function parseMagneticSpaceGroup(items: Map<string, string>, loops: Loop[]): Spa
 }
 
 /** Parse the `_atom_site_moment` loop into magnetic moments (μ_B, crystal axes). */
-function parseMoments(loops: Loop[]): MagneticMoment[] {
+function parseMoments(loops: Loop[], readings: string[]): MagneticMoment[] {
   const momLoop = findLoop(loops, (h) => h.some((k) => magTag(k).includes("atom_site_moment_label")));
   if (!momLoop) return [];
   const col = (needle: string): number =>
@@ -762,13 +775,16 @@ function parseMoments(loops: Loop[]): MagneticMoment[] {
 
   const moments: MagneticMoment[] = [];
   for (const row of momLoop.rows) {
+    const momentReadings: string[] = [];
+    const number = rowNumber(momLoop, row, row[iLabel]!, momentReadings);
     const components: Vec3 = [
-      iX >= 0 ? parseCifNumber(row[iX]!) : 0,
-      iY >= 0 ? parseCifNumber(row[iY]!) : 0,
-      iZ >= 0 ? parseCifNumber(row[iZ]!) : 0,
+      iX >= 0 ? number(iX) : 0,
+      iY >= 0 ? number(iY) : 0,
+      iZ >= 0 ? number(iZ) : 0,
     ];
     // Skip zero moments (e.g. non-magnetic atoms listed with 0,0,0).
     if (components[0] === 0 && components[1] === 0 && components[2] === 0) continue;
+    readings.push(...momentReadings);
     moments.push({ siteLabel: iLabel >= 0 ? row[iLabel]! : "", frame: "crystallographic", components });
   }
   return moments;
@@ -781,6 +797,7 @@ export interface MagneticCifResult {
   readonly snapped: readonly SiteSnap[];
   /** The sites where MATERIA's own loop and the type symbol disagree (parseCifWithSnaps), or null. */
   readonly symbolNote: string | null;
+  readonly numberNote: string | null;
 }
 
 /**
@@ -793,8 +810,9 @@ export function parseMagneticCif(text: string, id = "structure", options: CifPar
   const { items, loops } = parseCifBlocks(text);
   const name = phaseName(items);
   const magSg = parseMagneticSpaceGroup(items, loops);
-  const cell = parseCell(items);
-  const { sites, symbolNote } = parseSites(items, loops);
+  const readings: string[] = [];
+  const cell = parseCell(items, readings);
+  const { sites, symbolNote } = parseSites(items, loops, readings);
   // The sites on their special positions under the group the structure carries (the BNS group's spatial parts for an mCIF).
   const { structure, snapped } = snapToSpecialPositions({
     id,
@@ -806,7 +824,7 @@ export function parseMagneticCif(text: string, id = "structure", options: CifPar
   // Moments are only used with the BNS operations below, so a file without
   // them never has its moment loop read. diffpy's explicit-P1 mCIFs declare a
   // symmform column that no row fills; their structure reads, as before.
-  const moments = magSg ? parseMoments(loops) : [];
+  const moments = magSg ? parseMoments(loops, readings) : [];
   // Carry the BNS operations on the magnetic model: the structure factor then
   // expands each moment over the magnetic group with position deduplication.
   // Without them it falls back to the legacy no-dedup expansion, which
@@ -817,7 +835,7 @@ export function parseMagneticCif(text: string, id = "structure", options: CifPar
     magSg && moments.length > 0
       ? { id: `${id}-mag`, structureId: id, propagation: [[0, 0, 0]], moments, operations: magSg.operations }
       : null;
-  return { structure, magnetic, snapped, symbolNote };
+  return { structure, magnetic, snapped, symbolNote, numberNote: numberNoteOf(readings) };
 }
 
 /**

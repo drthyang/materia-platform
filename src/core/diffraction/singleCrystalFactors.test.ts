@@ -88,6 +88,27 @@ describe("SHELX F² weights and agreement", () => {
     expect(ag.total).toBe(2);
   });
 
+  it("excludes I = 2σ from observed R1", () => {
+    // docs/USER_GUIDE.md says I > 2σ. Only 9 passes, giving R1 = |3 − 2|/3.
+    const ag = singleCrystalAgreement([9, 4], [4, 1], [2, 2], Float64Array.of(0.25, 0.25), 1);
+    expect(ag.observed).toBe(1);
+    expect(ag.total).toBe(2);
+    expect(ag.r1).toBeCloseTo(1 / 3, 12);
+    // All amplitudes give (1 + 1)/(3 + 2). Intensity residuals are 5 and 3 with one degree of freedom.
+    expect(ag.r1All).toBeCloseTo(2 / 5, 12);
+    expect(ag.wr2).toBeCloseTo(Math.sqrt((5 ** 2 + 3 ** 2) / (9 ** 2 + 4 ** 2)), 12);
+    expect(ag.goof).toBeCloseTo(Math.sqrt((5 ** 2 + 3 ** 2) / 4), 12);
+  });
+
+  it("includes weak amplitudes in both sums of R1 all", () => {
+    // Only 16 > 2σ. The weak row adds |1 − 3| to the numerator and 1 to the denominator.
+    const ag = singleCrystalAgreement([16, 1], [9, 9], [1, 1], Float64Array.of(1, 1), 1);
+    expect(ag.observed).toBe(1);
+    expect(ag.total).toBe(2);
+    expect(ag.r1).toBeCloseTo((4 - 3) / 4, 12);
+    expect(ag.r1All).toBeCloseTo((1 + 2) / (4 + 1), 12);
+  });
+
   it("wR2 matches its definition on a mismatched fit", () => {
     const fo = [100, 40];
     const fc = [90, 44];

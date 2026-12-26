@@ -20,7 +20,9 @@ import type { StructureModel } from "@/core/crystal/types";
 import { buildSpaceGroup } from "@/core/crystal/spaceGroups";
 import { applyParameters } from "@/core/workflow/apply";
 import { factorGroup } from "@/core/crystal/irreps/factorGroup";
-import { supercellSubgroups } from "@/core/crystal/irreps/supercellLattice";
+import { supercellSubgroups, type SupercellLattice } from "@/core/crystal/irreps/supercellLattice";
+import { irrepsOfStar } from "@/core/crystal/irreps/spaceGroupIrreps";
+import { isotropySubgroups } from "@/core/crystal/irreps/isotropy";
 import { DEFAULT_SUPERCELL } from "@/core/crystal/irreps/supercell";
 import { realiseChild } from "@/core/crystal/irreps/realisation";
 import { supercellModeBasis } from "@/core/crystal/irreps/supercellModes";
@@ -29,16 +31,18 @@ import { irrepToken } from "@/core/export/modeCif";
 import { decomposeChild } from "@/core/crystal/irreps/decompose";
 import type { DistortionModeSet } from "@/core/crystal/distortionModes";
 import { modeCif } from "@/core/export/modeCif";
+import { cifLoops } from "@/parsers/cif";
 import { parseModeCif } from "@/parsers/modeCif";
 import { srtio3 } from "@/testSupport/perovskiteTilts";
 
 const PARENT = srtio3();
 const GROUP = factorGroup(PARENT.spaceGroup.operations, DEFAULT_SUPERCELL);
-const LATTICE = supercellSubgroups(GROUP, { maxIndex: 48 });
+let lattice: SupercellLattice | undefined;
 
 /** A supercell child's mode set, its amplitudes set, and the child they give (the cell strained, B changed, as a fit leaves them). */
 function activated(number: number, pick: (n: number) => boolean): { set: DistortionModeSet; child: StructureModel; values: Record<string, number> } {
-  for (const cls of LATTICE.classes.filter((c) => c.identity?.number === number)) {
+  lattice ??= supercellSubgroups(GROUP, { maxIndex: 48 });
+  for (const cls of lattice.classes.filter((c) => c.identity?.number === number)) {
     const r = realiseChild(PARENT, GROUP, cls.elements, cls.identity);
     const b = supercellModeBasis(PARENT, GROUP, cls.elements, r);
     if (!pick(b.modes.length)) continue;
@@ -84,6 +88,11 @@ function expectRoundTrip(set: DistortionModeSet, child: StructureModel, values: 
 }
 
 describe("mode CIF: export and import", () => {
+  it("carries the child's number note into the mode CIF", () => {
+    const read = parseModeCif(STO_SUBGROUP_ISODISTORT.replace("0.74093", "7.4093D-1"));
+    expect(read.numberNote).toBe("Read sr_1 7.4093D-1 as 0.74093.");
+  });
+
   it("round trip, exact: R-3c and Pnma children of SrTiO₃ (strained, amplitudes set)", () => {
     for (const [number, pick] of [[167, (n: number) => n === 1], [62, (n: number) => n === 7]] as const) {
       const { set, child, values } = activated(number, pick);
@@ -137,6 +146,30 @@ describe("mode CIF: export and import", () => {
     const { parent } = stoSubgroup();
     const d = decomposeChild(parent, parsed.structure);
     expect(d.amplitudes.map((a) => Math.abs(a.as)).sort()).toEqual([expect.closeTo(0.1, 3), expect.closeTo(0.3, 3)]);
+  });
+
+  it("writes the signed primitive amplitude for R-3c", () => {
+    const parent: StructureModel = {
+      id: "p", name: "P", cell: { a: 5, b: 5, c: 5, alpha: 90, beta: 90, gamma: 90 }, spaceGroup: buildSpaceGroup(221),
+      sites: [
+        { label: "Na1", element: "Na", position: [0, 0.5, 0.5], occupancy: 1, adp: { kind: "isotropic", bIso: 1 } },
+        { label: "F1", element: "F", position: [0.5, 0, 0], occupancy: 1, adp: { kind: "isotropic", bIso: 1 } },
+      ],
+    };
+    const star = irrepsOfStar(GROUP, [0.5, 0.5, 0.5]);
+    const cls = star.physical.flatMap((p) => isotropySubgroups(GROUP, p).subgroups).find((s) => s.identity.number === 167)!;
+    const r = realiseChild(parent, GROUP, cls.elements, cls.identity);
+    const set = irrepModeSet(parent, r, supercellModeBasis(parent, GROUP, cls.elements, r));
+    const values = { mode_1: -0.21 };
+    const child = applyParameters(set.parentized, set.bindings, values).model;
+    const cif = modeCif({ set, child, values, version: "test" });
+    const loop = cifLoops(cif).find((l) => l.headers.includes("_iso_displacivemode_value"))!;
+    expect(loop.headers).toEqual(["_iso_displacivemode_id", "_iso_displacivemode_label", "_iso_displacivemode_value"]);
+    // ADR 0003. The hexagonal R cell holds 6 parent cells and 3 primitive children.
+    // A² = 6 A_p² and A_s² = 2 A_p², so signed A_s = A/√3.
+    expect(loop.rows.map(([id, label, a]) => [id, label, Number(a)])).toEqual([
+      ["1", expect.stringContaining("Pm-3m[1/2,1/2,1/2]"), expect.closeTo(-0.21 / Math.sqrt(3), 12)],
+    ]);
   });
 });
 

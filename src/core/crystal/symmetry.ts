@@ -168,12 +168,17 @@ export function applyOperation(op: SymmetryOperation, pos: Vec3): Vec3 {
   ];
 }
 
+/** Shortest distance along one fractional axis, in cell units. */
+export function fractionalDistance(a: number, b: number): number {
+  let d = Math.abs(a - b);
+  if (d > 1) d -= Math.floor(d);
+  return Math.min(d, 1 - d);
+}
+
 /** Whether two fractional positions are one point of the lattice, coordinate by coordinate, within `tol`. */
 export function almostEqualFractional(a: Vec3, b: Vec3, tol = 1e-5): boolean {
   for (let i = 0; i < 3; i++) {
-    let diff = Math.abs(a[i]! - b[i]!);
-    diff = Math.min(diff, 1 - diff); // periodic distance
-    if (diff > tol) return false;
+    if (fractionalDistance(a[i]!, b[i]!) > tol) return false;
   }
   return true;
 }

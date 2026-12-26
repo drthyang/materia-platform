@@ -64,6 +64,22 @@ describe("structureToPcr", () => {
     expect(pcr).toMatch(/4\.445000\s+4\.445000\s+4\.445000\s+90\.000000\s+90\.000000\s+90\.000000/);
   });
 
+  it("writes all six monoclinic betas", () => {
+    const u = [0.012, 0.023, 0.034, 0.001, 0.002, 0.003] as const;
+    const rows = structureToPcr({
+      id: "m", name: "M", spaceGroup: buildSpaceGroup(1),
+      cell: { a: 4, b: 5, c: 7, alpha: 90, beta: 120, gamma: 90 },
+      sites: [{ label: "C1", element: "C", position: [0, 0, 0], occupancy: 1, adp: { kind: "anisotropic", uAniso: u } }],
+    }).split("\n");
+    // Only a and c tilt. Reciprocal lengths are inverse perpendicular heights.
+    const sinBeta = Math.sqrt(3) / 2;
+    const a = 1 / (4 * sinBeta), b = 1 / 5, c = 1 / (7 * sinBeta);
+    // FullProf βij = 2π² a*i a*j Uij in 11, 22, 33, 12, 13, 23 order.
+    const products = [a * a, b * b, c * c, a * b, a * c, b * c];
+    const betas = rows[rows.findIndex((l) => l.startsWith("C1 ")) + 2]!.trim().split(/\s+/).map(Number);
+    expect(betas).toEqual(products.map((p, i) => expect.closeTo(2 * Math.PI ** 2 * p * u[i]!, 6)));
+  });
+
   it("writes an anisotropic ADP as FullProf betas (N_t = 2, Biso 0)", () => {
     const aniso = structureToPcr({
       ...structure,

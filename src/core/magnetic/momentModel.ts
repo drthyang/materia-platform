@@ -37,7 +37,7 @@ import { allowedMomentDirections, allowedFourierModes, quadratureOf, type Fourie
 import { magneticOrbitRepresentatives } from "@/core/crystal/cellExpansion";
 import { crystalComponentsToCartesian } from "@/core/magnetic/moment";
 import { classifyPropagation, type PropagationClass } from "@/core/magnetic/propagation";
-import { centringTranslations } from "@/core/crystal/symmetry";
+import { centringTranslations, fractionalDistance } from "@/core/crystal/symmetry";
 
 export interface MagneticModelBuild {
   readonly magnetic: MagneticModel;
@@ -192,9 +192,7 @@ function groupByPosition(sites: readonly AtomSite[], tie: boolean): AtomSite[][]
     const g = groups.find((grp) => {
       const p = grp[0]!.position;
       for (let i = 0; i < 3; i++) {
-        let d = Math.abs(p[i]! - s.position[i]!);
-        d = Math.min(d, 1 - d);
-        if (d > 1e-3) return false;
+        if (fractionalDistance(p[i]!, s.position[i]!) > 1e-3) return false;
       }
       return true;
     });

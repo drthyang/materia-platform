@@ -152,6 +152,30 @@ describe("FullProf TOF peak-shape carries the refined profile", () => {
 });
 
 describe("refinementBundle", () => {
+  it("spans the pattern with background anchors", () => {
+    const phase: StructureModel = {
+      id: "a", name: "A", cell: { a: 4, b: 5, c: 6, alpha: 90, beta: 90, gamma: 90 },
+      spaceGroup: { hermannMauguin: "P 1", operations: [parseSymmetryOperation("x,y,z")] },
+      sites: [{ label: "Si1", element: "Si", position: [0, 0, 0], occupancy: 1, adp: { kind: "isotropic", bIso: 1 } }],
+    };
+    const pattern = { ...powder, points: [10, 20, 30, 40].map((x) => ({ x, yObs: 90 })) };
+    const heights: RefinementParameter[] = [7, 13, 9].map((value, i) => ({
+      id: `b${i}`, label: `B${i}`, kind: "background", value, initialValue: 0, fixed: false,
+    }));
+    // docs/reports/2026-10-24-powgen-background.md. Midpoints (10 + 40)/2 = 25 and √(10·40) = 20.
+    for (const [backgroundType, mid] of [["linInterpolate", 25], ["logInterpolate", 20]] as const) {
+      const files = refinementBundle("fullprof", phase, pattern, {
+        backgroundType, params: heights,
+        bindings: heights.map(({ id, kind }, i) => ({ parameterId: id, kind, targetId: pattern.id, targetKey: String(i) })),
+      });
+      const pcr = files.find((f) => f.name.endsWith(".pcr"))!.data as string;
+      const block = pcr.split(/Background\s+for Pattern.*\n/)[1]!.split("!")[0]!;
+      // Position, height and refinement code (all codes zero per the bundle README).
+      expect(block.trim().split("\n").map((l) => l.trim().split(/\s+/).map(Number)), backgroundType)
+        .toEqual([[10, 7, 0], [mid, 13, 0], [40, 9, 0]]);
+    }
+  });
+
   // The loaded model says a = 4.445 Å, B = 0.5; the fit moved them. The bundlers
   // write whatever the structure holds, so the refined values must be applied
   // first — exporting the as-loaded structure (the old app behavior) shipped the

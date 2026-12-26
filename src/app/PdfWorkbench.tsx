@@ -101,8 +101,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   /** Report whether an mPDF spin model is part of the fit, so the shell's header
    *  can light the Magnetic chip from the nuclear page. */
   onMagneticPresent?: (present: boolean) => void;
-  /** Say a one-line notice in the shell's notice bar (an export the exporter refused). */
-  onNotice?: (text: string) => void;
+  /** Show a notice in the shell or clear it after a successful CIF load. */
+  onNotice?: (text: string | null) => void;
   /** Additional crystallographic phases (multi-phase G(r) sum). */
   extraPhases?: readonly StructureModel[];
   /** True once the user replaced the bundled structure — the load button then
@@ -462,17 +462,27 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     client.cancel();
   }
 
+  function reportCifError(what: string, error: unknown): void {
+    const message = `${what}: ${error instanceof Error ? error.message : String(error)}`;
+    onNotice?.(message);
+    console.error(`[status] ${message}`);
+  }
+
+  function showCifNotes(symbolNote: string | null, numberNote: string | null): void {
+    onNotice?.([symbolNote, numberNote].filter(Boolean).join(" ") || null);
+  }
+
   /** A CIF loaded as the two-phase fit's local structure (withLocalStructure): one History step. */
   async function loadLocalStructure(file: File): Promise<void> {
     try {
-      const { structure: parsed, symbolNote } = parseCifWithSnaps(await file.text(), `local-${Date.now().toString(36)}`);
-      sayNotes([symbolNote]);
+      const { structure: parsed, symbolNote, numberNote } = parseCifWithSnaps(await file.text(), `local-${Date.now().toString(36)}`);
+      showCifNotes(symbolNote, numberNote);
       const name = parsed.name || file.name.replace(/\.[^.]+$/, "");
       setModel(withLocalStructure(modelRef.current, parsed, name));
       stepHistory?.requestStep("settings", `Local structure: ${name}`);
       console.info(`[status] local structure: ${name} loaded — Fit local structure refines it over the lowest box`);
     } catch (e) {
-      console.error(`[status] local structure CIF failed to load: ${e instanceof Error ? e.message : String(e)}`);
+      reportCifError("local structure CIF failed to load", e);
     }
   }
 
@@ -751,19 +761,19 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   async function onLoadParentCif(file: File): Promise<void> {
     try {
       const text = await file.text();
-      const { structure: parent, symbolNote } = parseCifWithSnaps(text, `parent-${Date.now().toString(36)}`);
+      const { structure: parent, symbolNote, numberNote } = parseCifWithSnaps(text, `parent-${Date.now().toString(36)}`);
       const decomposed = withParentModes(modelRef.current, parent, parent.name || file.name.replace(/\.[^.]+$/, ""));
       if (decomposed.model === modelRef.current) {
         console.error(`[status] distortion modes: ${decomposed.message}.`);
         return;
       }
       setModel(decomposed.model);
-      sayNotes([symbolNote]);
+      showCifNotes(symbolNote, numberNote);
       setLive(null);
       stepHistory?.requestStep("settings", `Distortion modes against ${parent.name || file.name}`);
       console.info(`[status] distortion modes: ${decomposed.message}`);
     } catch (e) {
-      console.error(`[status] parent CIF failed to parse: ${e instanceof Error ? e.message : String(e)}`);
+      reportCifError("parent CIF failed to parse", e);
     }
   }
 
@@ -779,12 +789,12 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
         return;
       }
       setModel(loadedModes.model);
-      sayNotes([parsed.symbolNote]);
+      showCifNotes(parsed.symbolNote, parsed.numberNote);
       setLive(null);
       stepHistory?.requestStep("settings", `Mode CIF: ${loadedModes.label}`);
       console.info(`[status] mode CIF: ${loadedModes.message}`);
     } catch (e) {
-      console.error(`[status] mode CIF failed to read: ${e instanceof Error ? e.message : String(e)}`);
+      reportCifError("mode CIF failed to read", e);
     }
   }
 

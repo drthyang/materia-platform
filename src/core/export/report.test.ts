@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { LinearRestraint, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import type { StructureModel } from "@/core/crystal/types";
 import { exampleStructure } from "@/examples/mn3ga";
-import { reportHtml, formatParameterValue, parameterUnit, qualityItems, type ReportInput } from "@/core/export/report";
+import { reportHtml, formatParameterValue, parameterUnit, qualityItems, statisticsRows, type ReportInput } from "@/core/export/report";
 import { reportMarkdown } from "@/core/export/reportMarkdown";
 import { frozenReportMarkdown } from "@/core/export/reportMarkdownFrozen";
 import { formatWithEsd } from "@/core/export/cif";
@@ -423,6 +423,22 @@ describe("the Result paragraph per verdict state", () => {
 });
 
 describe("report helpers", () => {
+  it("shows R percentages and dimensionless goodness of fit", () => {
+    const rows = statisticsRows({
+      technique: "powder", title: "Scan", stats: [], data: [], phases: [], parameters: [],
+      result: {
+        status: "converged", parameters: {}, esd: {}, history: [],
+        agreement: { rFactor: 0.09, rWeighted: 0.09351, rExpected: 0.08312, goodnessOfFit: 1.125 },
+      },
+    });
+    // 100 × 0.09351 = 9.351, 100 × 0.08312 = 8.312. S = 9.351 / 8.312 = 1.125.
+    expect(rows.filter((r) => ["Weighted R", "Expected R", "Goodness of fit S"].includes(r.label))).toEqual([
+      { label: "Weighted R", value: "9.351 %" },
+      { label: "Expected R", value: "8.312 %" },
+      { label: "Goodness of fit S", value: "1.125" },
+    ]);
+  });
+
   it("formats parameter values by kind, with esds when present", () => {
     const p = (kind: RefinementParameter["kind"], value: number, esd?: number): RefinementParameter =>
       ({ id: "x", label: "x", kind, value, initialValue: value, fixed: false, ...(esd !== undefined ? { esd } : {}) });
@@ -650,6 +666,27 @@ describe("magnetic report section (reportInputs)", () => {
 });
 
 describe("PDF report (reportInputs)", () => {
+  it("shows boxcar Rw percentages in Markdown", () => {
+    const md = reportMarkdown({
+      technique: "pdf", title: "Scan", stats: [], data: [], phases: [], parameters: [],
+      boxcar: {
+        width: 3, free: ["a", "b"], columns: ["a (Å)", "b (Å)"], decimals: 3,
+        rows: [
+          { r: [1.25, 4.25], rw: 0.1234, values: [4.123, 5.234] },
+          { r: [4.25, 7.25], rw: 0.0567, values: [4.321, 5.432] },
+        ],
+      },
+    });
+    // Only Rw changes units. 100 × 0.1234 = 12.34 and 100 × 0.0567 = 5.67.
+    const table = md.split("\n\n").find((part) => part.includes("Rw (%)"))!;
+    const [header, , ...rows] = table.split("\n");
+    expect([header, ...rows]).toEqual([
+      "| r (Å) | Rw (%) | a (Å) | b (Å) |",
+      "| 1.25–4.25 | 12.34 | 4.123 | 5.234 |",
+      "| 4.25–7.25 | 5.67 | 4.321 | 5.432 |",
+    ]);
+  });
+
   it("carries the mPDF page's candidate, labelled as under exploration, its indices and its boxcar scan", () => {
     const input = pdfCandidateInput();
     expect(input.magnetic?.status).toContain("Candidate under exploration");
