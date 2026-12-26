@@ -22,12 +22,14 @@
  * are data (col 0 = r, col 1 = G, optional dG column), and a `#L` column-label
  * line — when present — names the columns authoritatively. A `start data` line,
  * when there is one, ends the header: numeric rows above it are the header's own.
+ * G(r) points whose r strictly falls from the first to the last are turned over: the
+ * page and the tools take the first as the lowest r and the last as the highest.
  *
  * Pure `string → PdfPattern`; no DOM, no side effects.
  */
 
 import type { PdfPattern, PdfPoint, PdfScatteringType, ReciprocalSpaceData } from "@/core/diffraction/types";
-import { isTableRow, numberedLines, readNumberTable, type LeftOutRow } from "@/parsers/numberTable";
+import { isTableRow, numberedLines, readNumberTable, strictlyFalls, type LeftOutRow } from "@/parsers/numberTable";
 import { defaultTransformGrid, transformReciprocal } from "@/core/totalscattering/fourier";
 
 export interface ParsePdfOptions {
@@ -253,6 +255,8 @@ function patternOf(text: string, opts: ParsePdfOptions, leftOut: LeftOutRow[]): 
     const s = cols.sigma >= 0 ? row[cols.sigma] : undefined;
     points.push(s !== undefined ? { r, gObs: g, sigma: s } : { r, gObs: g });
   }
+  const kind = classifyReducedKind(text, opts.filename ?? "", rows);
+  if (kind === "gr" && strictlyFalls(points.map((p) => p.r))) points.reverse();
 
   const name = opts.name ?? opts.filename?.replace(/\.[^.]+$/, "") ?? "PDF pattern";
   const id = opts.id ?? name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -286,7 +290,6 @@ function patternOf(text: string, opts: ParsePdfOptions, leftOut: LeftOutRow[]): 
   // the qmax it would itself transform with). The ORIGINAL S(Q)/F(Q) — with its
   // error column, when the reduction wrote one — is retained on the pattern, and
   // σ_G(r) is propagated exactly through the same operator (fourier.ts).
-  const kind = classifyReducedKind(text, opts.filename ?? "", rows);
   if (kind !== "gr" && points.length >= 8) {
     const reciprocal = reciprocalFromPoints(kind, points);
     const qLast = reciprocal.q[reciprocal.q.length - 1]!;
