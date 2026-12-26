@@ -12,6 +12,7 @@ import type { Vec3 } from "@/core/math/types";
 import { composeOperations, operationKey, parseMagneticSymmetryOperation, parseSymmetryOperation } from "@/core/crystal/symmetry";
 import { IDENTITY3 } from "@/core/math/mat3";
 import { completeSpaceGroup, SpaceGroupSettingError } from "@/core/crystal/spaceGroups";
+import { reciprocalMetricTensor } from "@/core/crystal/unitCell";
 import { EIGHT_PI_SQUARED } from "@/core/crystal/adp";
 import { snapToSpecialPositions, type SiteSnap } from "@/core/crystal/specialPositions";
 import { elementFromLetters, elementsForLabel, formulaElements, labelUsesCase, type LabelContext } from "@/core/crystal/elements";
@@ -232,18 +233,11 @@ function streamRows(headers: readonly string[], values: readonly CifToken[]): Pi
   return { rows };
 }
 
-interface ParsedCif {
+interface ParsedCif<T = Loop> {
   readonly items: Map<string, string>;
-  readonly loops: Loop[];
+  readonly loops: T[];
 }
 
-/**
- * Split a (possibly multi-block) CIF into its `data_` blocks, parsing each into
- * its own items + loops. A single-block file yields one block. Keeping blocks
- * separate avoids cross-contamination — e.g. a file with X-ray, neutron, and
- * refined-XRD blocks must not take its cell from one block and its atoms from
- * another.
- */
 /** Where a block's `data_` name is kept among its items (no CIF tag starts with a space). */
 const BLOCK_NAME = " data_block";
 
@@ -274,24 +268,29 @@ export interface CifLoop {
 
 /** Every loop of a CIF, in every data block, as one stream of values wherever its lines end (`streamRows`, without the exception `loopRows` makes): for a reflection loop (parsers/shelxHkl.ts). */
 export function cifLoops(text: string): CifLoop[] {
-  const tokens = tokenizeCif(text);
-  const out: CifLoop[] = [];
-  for (let i = 0; i < tokens.length;) {
-    if (reservedWord(tokens[i++]!) !== "loop_") continue;
-    const headers: string[] = [];
-    while (i < tokens.length && isTag(tokens[i]!)) headers.push(tokens[i++]!.text.toLowerCase());
-    const values: CifToken[] = [];
-    while (i < tokens.length && !isTag(tokens[i]!) && reservedWord(tokens[i]!) === undefined) values.push(tokens[i++]!);
-    const cut = streamRows(headers, values);
-    out.push({ headers, lines: cut.rows.map((_, r) => values[r * headers.length]!.line), ...cut });
-  }
-  return out;
+  return cifReflectionBlocks(text).flatMap((block) => block.loops);
 }
 
-function parseCifBlocks(text: string): ParsedCif {
-  const blocks: ParsedCif[] = [];
+/** Keep radiation items with their reflection loop. Unlike structure loops these always use strict stream rows. */
+export function cifReflectionBlocks(text: string): ParsedCif<CifLoop>[] {
+  return readBlocks(text, (tags, values) => {
+    const headers = tags.map((h) => h.toLowerCase());
+    const cut = streamRows(headers, values);
+    return { headers, lines: cut.rows.map((_, r) => values[r * headers.length]!.line), ...cut };
+  });
+}
+
+/**
+ * Split a (possibly multi-block) CIF into its `data_` blocks, parsing each into
+ * its own items + loops. A single-block file yields one block. Keeping blocks
+ * separate avoids cross-contamination — e.g. a file with X-ray, neutron, and
+ * refined-XRD blocks must not take its cell from one block and its atoms from
+ * another.
+ */
+function readBlocks<T>(text: string, readLoop: (headers: string[], values: CifToken[]) => T): ParsedCif<T>[] {
+  const blocks: ParsedCif<T>[] = [];
   let items = new Map<string, string>();
-  let loops: Loop[] = [];
+  let loops: T[] = [];
   const flush = (): void => {
     if (items.size > (items.has(BLOCK_NAME) ? 1 : 0) || loops.length > 0) blocks.push({ items, loops });
   };
@@ -317,7 +316,7 @@ function parseCifBlocks(text: string): ParsedCif {
       while (i < tokens.length && isTag(tokens[i]!)) headers.push(tokens[i++]!.text);
       const values: CifToken[] = [];
       while (isValue(tokens[i])) values.push(tokens[i++]!);
-      loops.push({ headers, ...loopRows(headers, values) });
+      loops.push(readLoop(headers, values));
       continue;
     }
     if (isTag(t)) {
@@ -339,7 +338,11 @@ function parseCifBlocks(text: string): ParsedCif {
     i++; // global_, save_, stop_, or a stray value
   }
   flush();
+  return blocks;
+}
 
+function parseCifBlocks(text: string): ParsedCif {
+  const blocks = readBlocks(text, (headers, values) => ({ headers, ...loopRows(headers, values) }));
   if (blocks.length === 0) return { items: new Map(), loops: [] };
   // Prefer the first block that actually carries atom sites, so a leading
   // metadata-only (global) block or a non-structural block is skipped.
@@ -441,39 +444,46 @@ function cifText(raw: string | undefined): string | undefined {
 }
 
 type Tensor = [number, number, number, number, number, number];
+const anisoComponents = ["11", "22", "33", "12", "13", "23"];
 interface AnisoAdp {
   readonly uAniso: Tensor;
   readonly su: Tensor | undefined;
-  readonly complete: boolean;
+  readonly missing: { item: string; diagonal: boolean }[];
   readonly readings: string[];
 }
 
-function nonzeroTensor(row: AnisoAdp | undefined): boolean {
-  return row?.complete === true && row.uAniso.some((v) => v !== 0);
+/** beta_ij = 2π² a*_i a*_j U_ij. The reciprocal lengths are in Å⁻¹, also for oblique cells. */
+function betaDivisors(cell: UnitCell): Tensor {
+  const g = reciprocalMetricTensor(cell);
+  const a = Math.sqrt(g[0][0]), b = Math.sqrt(g[1][1]), c = Math.sqrt(g[2][2]);
+  return [a * a, b * b, c * c, a * b, a * c, b * c].map((v) => 2 * Math.PI ** 2 * v) as Tensor;
 }
 
-/** Keep each tensor and its uncertainties together, both in U units. */
-function parseAnisotropicAdps(loops: Loop[], unit: "u" | "b"): Map<string, AnisoAdp> {
+/** Keep each tensor and its uncertainties together, both in U units. Decide about missing cells only on selection. */
+function parseAnisotropicAdps(loops: Loop[], unit: "U" | "B" | "beta", cell: UnitCell): Map<string, AnisoAdp> {
   const prefix = `_atom_site_aniso_${unit}_`;
-  const loop = findLoop(loops, (h) => h.includes(prefix + "11"));
+  const tags = anisoComponents.map((ij) => prefix.toLowerCase() + ij);
+  const normalize = (h: string) => h.toLowerCase().replace("_aniso.", "_aniso_");
+  const loop = findLoop(loops, (h) => h.some((tag) => tags.includes(normalize(tag))));
   const adps = new Map<string, AnisoAdp>();
   if (!loop) return adps;
-  const headers = loop.headers.map((h) => h.toLowerCase());
+  const headers = loop.headers.map(normalize);
   const iLabel = headers.indexOf("_atom_site_aniso_label");
-  const columns = ["11", "22", "33", "12", "13", "23"].map((ij) => headers.indexOf(prefix + ij));
-  if (iLabel < 0 || columns.some((i) => i < 0)) return adps;
-
-  const divisor = unit === "b" ? EIGHT_PI_SQUARED : 1;
+  if (iLabel < 0) return adps;
+  const columns = tags.map((tag) => headers.indexOf(tag));
+  const divisors = unit === "beta" ? betaDivisors(cell) : columns.map(() => unit === "B" ? EIGHT_PI_SQUARED : 1);
   for (const row of loop.rows) {
     const label = row[iLabel]!;
     const readings: string[] = [];
     const read = rowNumber(loop, row, label, readings);
-    const values = columns.map((i) => read(i, NaN) / divisor);
+    const values = columns.map((i, j) => read(i, NaN) / divisors[j]!);
     if (values.every(Number.isNaN)) continue;
-    const su = columns.map((i) => cifSu(row[i]) / divisor) as Tensor;
+    const missing = values.flatMap((v, j) => Number.isNaN(v)
+      ? [{ item: loop.headers[columns[j]!] ?? prefix + anisoComponents[j], diagonal: j < 3 }]
+      : []);
+    const su = columns.map((i, j) => cifSu(row[i]) / divisors[j]!) as Tensor;
     adps.set(label, {
-      readings,
-      complete: values.every(Number.isFinite),
+      readings, missing,
       uAniso: values.map((v) => Number.isNaN(v) ? 0 : v) as Tensor,
       su: su.some((x) => x > 0) ? su : undefined,
     });
@@ -541,10 +551,10 @@ function withSpecies(symbol: string, own: OwnSpecies | undefined, neutral: boole
 /** How many entries to show before "and N more". */
 const NOTED_SITES = 6;
 
-function numberNoteOf(readings: string[]): string | null {
-  if (readings.length === 0) return null;
+function numberNoteOf(readings: string[], adpNote: string): string | null {
+  if (readings.length === 0) return adpNote || null;
   const more = readings.length > NOTED_SITES ? ` and ${readings.length - NOTED_SITES} more` : "";
-  return `Read ${readings.slice(0, NOTED_SITES).join(", ")}${more}.`;
+  return `Read ${readings.slice(0, NOTED_SITES).join(", ")}${more}. ${adpNote}`.trim();
 }
 
 /** The line for the sites whose own loop was not followed, or null. */
@@ -555,11 +565,14 @@ function symbolNoteOf(sites: readonly { readonly label: string; readonly own: st
   return `${list((s) => s.label)}${more}: MATERIA's own item says ${list((s) => s.own)}, the type symbol ${list((s) => s.symbol)}; read by the type symbol.`;
 }
 
-function parseSites(items: Map<string, string>, loops: Loop[], readings: string[]): { readonly sites: AtomSite[]; readonly symbolNote: string | null } {
+function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, readings: string[]) {
   const atomLoop = findLoop(loops, (h) => h.some((k) => k.includes("atom_site_fract_x")));
-  if (!atomLoop) return { sites: [], symbolNote: null };
-  const anisoU = parseAnisotropicAdps(loops, "u");
-  const anisoB = parseAnisotropicAdps(loops, "b");
+  if (!atomLoop) return { sites: [], symbolNote: null, adpNote: "" };
+  const anisoU = parseAnisotropicAdps(loops, "U", cell);
+  const anisoB = parseAnisotropicAdps(loops, "B", cell);
+  const anisoBeta = parseAnisotropicAdps(loops, "beta", cell);
+  const converted: string[] = [];
+  const filled: string[] = [];
 
   const col = (name: string): number =>
     atomLoop.headers.findIndex((h) => h.toLowerCase() === name);
@@ -608,14 +621,25 @@ function parseSites(items: Map<string, string>, loops: Loop[], readings: string[
     const number = rowNumber(atomLoop, row, label, readings);
     const position: Vec3 = [number(iX), number(iY), number(iZ)];
     const adpType = cifText(row[iAdpType])?.toLowerCase();
-    const u = anisoU.get(label);
-    const b = anisoB.get(label);
-    // Only Uani can fall back to a partial or all-zero U row.
-    const aniso = adpType === undefined || adpType === "uani" || adpType === "bani"
-      ? [u, b].find(nonzeroTensor) ?? (adpType === "uani" ? u : undefined)
-      : undefined;
+    let aniso: AnisoAdp | undefined;
+    if (adpType === undefined || adpType === "uani" || adpType === "bani") {
+      const u = anisoU.get(label);
+      const beta = anisoBeta.get(label);
+      const rows = [u, anisoB.get(label), beta];
+      // Complete nonzero rows win. Only Uani retains an all-zero U row.
+      aniso = rows.find((r) => r?.missing.length === 0 && r.uAniso.some((v) => v !== 0))
+        ?? rows.find((r) => r?.missing.length)
+        ?? (adpType === "uani" ? u : undefined);
+      if (aniso) {
+        for (const { item, diagonal } of aniso.missing) {
+          if (diagonal) throw new Error(`${label} ${item} is missing`);
+          filled.push(`${label} ${item} as 0`);
+        }
+        if (aniso === beta) converted.push(label);
+        readings.push(...aniso.readings);
+      }
+    }
     // Check both columns, but only report the values used.
-    if (aniso) readings.push(...aniso.readings);
     const uIso = number(iU, NaN, !aniso);
     const bIsoRead = number(iB, 0, !aniso && Number.isNaN(uIso));
     const bIso = Number.isNaN(uIso) ? bIsoRead : EIGHT_PI_SQUARED * uIso;
@@ -640,7 +664,11 @@ function parseSites(items: Map<string, string>, loops: Loop[], readings: string[
     };
     return site;
   }));
-  return { sites, symbolNote: symbolNoteOf(notFollowed) };
+  const adpNote = [
+    converted.length ? `Converted beta to U for ${converted.join(", ")}.` : "",
+    filled.length ? `Read ${filled.join(", ")}.` : "",
+  ].filter(Boolean).join(" ");
+  return { sites, symbolNote: symbolNoteOf(notFollowed), adpNote };
 }
 
 /**
@@ -679,7 +707,7 @@ export function parseCif(text: string, id = "structure", options: CifParseOption
  * parseCif, with the sites it moved onto their special positions: a site the
  * engine reads as special (within 1e-3) is placed on it exactly, so a file's
  * rounded 0.3333 is 1/3 for every path that reads it (specialPositions.ts).
- * `numberNote`: fractions and Fortran exponents read, or null.
+ * `numberNote`: fractions, Fortran exponents, beta conversions and missing cross terms, or null.
  * `symbolNote`: the sites where MATERIA's own loop and the type symbol disagree, for the user; null for none.
  */
 export function parseCifWithSnaps(text: string, id = "structure", options: CifParseOptions = {}): { readonly structure: StructureModel; readonly snapped: readonly SiteSnap[]; readonly symbolNote: string | null; readonly numberNote: string | null } {
@@ -688,8 +716,8 @@ export function parseCifWithSnaps(text: string, id = "structure", options: CifPa
   const readings: string[] = [];
   const cell = parseCell(items, readings);
   const cellSu = parseCellSu(items);
-  const { sites, symbolNote } = parseSites(items, loops, readings);
-  return { symbolNote, numberNote: numberNoteOf(readings), ...snapToSpecialPositions({
+  const { sites, symbolNote, adpNote } = parseSites(items, loops, cell, readings);
+  return { symbolNote, numberNote: numberNoteOf(readings, adpNote), ...snapToSpecialPositions({
     id,
     name,
     cell,
@@ -819,7 +847,7 @@ export function parseMagneticCif(text: string, id = "structure", options: CifPar
   const magSg = parseMagneticSpaceGroup(items, loops);
   const readings: string[] = [];
   const cell = parseCell(items, readings);
-  const { sites, symbolNote } = parseSites(items, loops, readings);
+  const { sites, symbolNote, adpNote } = parseSites(items, loops, cell, readings);
   // The sites on their special positions under the group the structure carries (the BNS group's spatial parts for an mCIF).
   const { structure, snapped } = snapToSpecialPositions({
     id,
@@ -842,7 +870,7 @@ export function parseMagneticCif(text: string, id = "structure", options: CifPar
     magSg && moments.length > 0
       ? { id: `${id}-mag`, structureId: id, propagation: [[0, 0, 0]], moments, operations: magSg.operations }
       : null;
-  return { structure, magnetic, snapped, symbolNote, numberNote: numberNoteOf(readings) };
+  return { structure, magnetic, snapped, symbolNote, numberNote: numberNoteOf(readings, adpNote) };
 }
 
 /**

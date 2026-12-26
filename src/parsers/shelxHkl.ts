@@ -34,7 +34,7 @@
 
 import { refusePhaseSign, squaredF, squaredFromOf, type SquaredFrom } from "@/core/diffraction/squaredF";
 import type { Reflection2 } from "@/core/diffraction/merge";
-import { cifLoops } from "@/parsers/cif";
+import { cifReflectionBlocks, parseCifNumber } from "@/parsers/cif";
 import { isSatelliteIndex } from "@/core/diffraction/satellites";
 
 export interface ShelxParseOptions {
@@ -77,6 +77,8 @@ export interface ShelxHklParse {
   readonly forwardBeamSkipped: number;
   /** A loop of F, squared on reading: how many were negative. */
   readonly fromF?: SquaredFrom;
+  /** The radiation named in the block that supplied these reflections. */
+  readonly named?: CifRadiation;
 }
 
 /** True when the text is a CIF reflection loop (a SHELX `.fcf`, LIST 4/6). */
@@ -97,14 +99,41 @@ export function embeddedHkl(text: string): string | null {
   return m ? m[1]! : null;
 }
 
-/** The radiation a CIF names (`_diffrn_radiation_wavelength`, `_diffrn_radiation_type` or `_probe`), or null. */
-export function cifRadiation(text: string): { kind: "xray" | "neutron"; wavelength: number; name?: string } | null {
-  const wl = Number(text.match(/^_diffrn_radiation_wavelength[ \t]+([0-9.]+)/m)?.[1]);
-  if (!(wl > 0)) return null;
-  const type = text.match(/^_diffrn_radiation_type[ \t]+(.+)$/m)?.[1]?.trim().replace(/^['"]|['"]$/g, "");
-  const probe = text.match(/^_diffrn_radiation_probe[ \t]+(.+)$/m)?.[1]?.trim();
+type CifRadiation = { kind: "xray" | "neutron"; wavelength: number; name?: string };
+type ReflectionBlock = ReturnType<typeof cifReflectionBlocks>[number];
+
+/** The radiation the measurement names. Read only items and loop columns in its own block. */
+export function cifRadiation(source: string | ReflectionBlock, readings?: string[]): CifRadiation | null {
+  if (typeof source === "string") {
+    const blocks = cifReflectionBlocks(source);
+    const block = blocks.find((b) => b.items.has("_shelx_hkl_file") ||
+      b.loops.some((l) => l.headers.some((h) => h.replace(".", "_") === "_refln_index_h"))) ?? blocks[0];
+    return block ? cifRadiation(block, readings) : null;
+  }
+  const values = (tag: string): string[] => {
+    const raw = [source.items.get(tag)];
+    for (const loop of source.loops) {
+      const col = loop.headers.indexOf(tag);
+      if (col < 0) continue;
+      if (loop.malformed) throw new Error(loop.malformed);
+      for (const row of loop.rows) raw.push(row[col]);
+    }
+    return raw.map((v) => v?.trim()).filter((v): v is string => v !== undefined && v !== "?" && v !== ".");
+  };
+  const tag = "_diffrn_radiation_wavelength";
+  const wavelengths = new Map<number, string>();
+  for (const raw of new Set(values(tag))) {
+    const wavelength = parseCifNumber(raw, tag, readings);
+    if (wavelength <= 0) throw new Error(`${tag} "${raw}" must be positive`);
+    if (!wavelengths.has(wavelength)) wavelengths.set(wavelength, raw);
+  }
+  if (wavelengths.size > 1) throw new Error(`${tag} has different wavelengths ${[...wavelengths.values()].join(", ")}`);
+  const [wavelength] = wavelengths.keys();
+  if (wavelength === undefined) return null;
+  const [type] = values("_diffrn_radiation_type");
+  const [probe] = values("_diffrn_radiation_probe");
   const neutron = /neutron/i.test(probe ?? "") || /neutron/i.test(type ?? "");
-  return { kind: neutron ? "neutron" : "xray", wavelength: wl, ...(type ? { name: type.replace(/\\a/g, "α") } : {}) };
+  return { kind: neutron ? "neutron" : "xray", wavelength, ...(type ? { name: type.replace(/\\a/g, "α") } : {}) };
 }
 
 /** True when the reflection loop carries calculated values: a refinement's listing, not data reduction's output. */
@@ -181,12 +210,12 @@ export function parseShelxHkl(text: string, opts: ShelxParseOptions = {}): Shelx
  * taken from the loop header, so exports with reordered columns still load; the
  * rows from the values, as CIF has them, wherever the lines end.
  */
-export function parseFcf(text: string, opts: ShelxParseOptions = {}): ShelxHklParse {
+export function parseFcf(text: string, opts: ShelxParseOptions = {}, readings?: string[]): ShelxHklParse {
   let skipped = 0;
   let forwardBeamSkipped = 0;
 
   // The first loop with the reflection's indices and a measured value.
-  for (const loop of cifLoops(text)) {
+  for (const block of cifReflectionBlocks(text)) for (const loop of block.loops) {
     // The dictionary's newer spelling is _refln.F_meas.
     const tags = loop.headers.map((h) => h.replace(".", "_"));
     const col = (...names: string[]): number => tags.findIndex((t) => names.includes(t));
@@ -224,7 +253,10 @@ export function parseFcf(text: string, opts: ShelxParseOptions = {}): ShelxHklPa
       const { fSq: intensity, sigma } = squared ? { fSq: rawI, sigma: s } : squaredF(rawI, s);
       reflections.push({ h, k, l, intensity, sigma });
     });
-    if (reflections.length) return { reflections, hasBatches: false, skipped, forwardBeamSkipped, ...(squared ? {} : { fromF: squaredFromOf(".fcf", negative, reflections.length) }) };
+    if (reflections.length) {
+      const named = cifRadiation(block, readings);
+      return { reflections, hasBatches: false, skipped, forwardBeamSkipped, ...(named ? { named } : {}), ...(squared ? {} : { fromF: squaredFromOf(".fcf", negative, reflections.length) }) };
+    }
   }
   return { reflections: [], hasBatches: false, skipped, forwardBeamSkipped };
 }

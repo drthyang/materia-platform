@@ -149,7 +149,7 @@ Fe1 ${row}
     if (loop === b) expect(model.sites[0]!.su!.uAniso![0]).toBeCloseTo(12e-8 / (8 * Math.PI ** 2), 16);
   });
 
-  it.each(["U", "B"])("keeps U_iso for an untyped zero %s tensor", (unit) => {
+  it.each(["U", "B", "beta"])("keeps U_iso for an untyped zero %s tensor", (unit) => {
     const zero = tensor(unit, "0 0 0 0 0 0");
     const iso = iron.replace("Fe1 0 0 0", "_atom_site_U_iso_or_equiv\nFe1 0 0 0 0.03");
     expect(parseCif(iso + zero).sites[0]!.adp).toEqual({ kind: "isotropic", bIso: EIGHT_PI_SQUARED * 0.03 });
@@ -159,8 +159,7 @@ Fe1 ${row}
   const partialB = "1.5791 1.5791 1.5791 ? ? ?";
   const partialU = "0.04 0.02 0.01 ? . ?";
   it.each([
-    ["Bani", "", partialB], ["Bani", "", zero], ["Bani", zero, partialB], ["Bani", zero, zero],
-    ["Uani", "", partialB],
+    ["Bani", "", zero], ["Bani", zero, zero],
   ])("keeps B_iso for %s with U '%s' and B '%s'", (type, uRow, bRow) => {
     const hex = iron.replace("_a 5", "_a 3.2").replace("_b 5", "_b 3.2").replace("_c 5", "_c 5.2").replace("gamma 90", "gamma 120");
     const site = hex.replace("Fe1 0 0 0", `_atom_site_adp_type\n_atom_site_B_iso_or_equiv\nFe1 0 0 0 ${type} 1.5791`);
@@ -168,6 +167,102 @@ Fe1 ${row}
     // On hexagonal axes B12 = B11/2 for a sphere. F²(110) = 9.45² exp(−2B/a²).
     expect(nuclearStructureFactorSquared(model, neutron, 1, 1, 0)).toBeCloseTo(65.60, 2);
     expect(model.sites[0]!.adp).toEqual({ kind: "isotropic", bIso: 1.5791 });
+  });
+
+  it.each([["Bani", ""], ["Bani", zero], ["Uani", ""]])("uses partial B for %s with U '%s'", (type, uRow) => {
+    const site = typed(type).replace("_atom_site_adp_type", "_atom_site_B_iso_or_equiv\n_atom_site_adp_type").replace("Fe1 0 0 0", "Fe1 0 0 0 1.5791");
+    const { structure, numberNote } = parseCifWithSnaps(site + (uRow ? tensor("U", uRow) : "") + tensor("B", partialB));
+    const d = 1.5791 / (8 * Math.PI ** 2);
+    expect(structure.sites[0]!.adp).toEqual({ kind: "anisotropic", uAniso: [d, d, d, 0, 0, 0] });
+    expect(numberNote).toContain("Fe1 _atom_site_aniso_B_12");
+  });
+
+  const beta = tensor("BeTa", "0.030(1) 0.020(2) 0.010(3) -0.004(1) 0.002(2) 0.003(1)");
+  it("converts triclinic beta and its uncertainties and gives the direct neutron F²", () => {
+    const triclinic = iron.replace("_b 5", "_b 6").replace("_c 5", "_c 7")
+      .replace("alpha 90", "alpha 75").replace("beta 90", "beta 103").replace("gamma 90", "gamma 112");
+    const { structure, numberNote } = parseCifWithSnaps(triclinic + beta);
+    const site = structure.sites[0]!;
+    if (site.adp.kind !== "anisotropic") throw new Error("missing tensor");
+    // Reciprocal lengths from face area / volume, independent of the reader.
+    const a = 75 * Math.PI / 180, b = 103 * Math.PI / 180, g = 112 * Math.PI / 180;
+    const volume = 5 * 6 * 7 * Math.sqrt(1 - Math.cos(a) ** 2 - Math.cos(b) ** 2 - Math.cos(g) ** 2
+      + 2 * Math.cos(a) * Math.cos(b) * Math.cos(g));
+    const x = 6 * 7 * Math.sin(a) / volume, y = 5 * 7 * Math.sin(b) / volume, z = 5 * 6 * Math.sin(g) / volume;
+    const values = [0.03, 0.02, 0.01, -0.004, 0.002, 0.003];
+    const errors = [0.001, 0.002, 0.003, 0.001, 0.002, 0.001];
+    for (const [i, product] of [x * x, y * y, z * z, x * y, x * z, y * z].entries()) {
+      const divisor = 2 * Math.PI ** 2 * product;
+      expect(site.adp.uAniso[i]).toBeCloseTo(values[i]! / divisor, 13);
+      expect(site.su!.uAniso![i]).toBeCloseTo(errors[i]! / divisor, 13);
+    }
+    // A single Fe at the origin. No U or cell enters the expected F².
+    for (const [h, k, l] of [[3, 0, 0], [1, 2, -1], [-2, 1, 3], [1, 1, 1]] as const) {
+      const t = Math.exp(-(0.03 * h ** 2 + 0.02 * k ** 2 + 0.01 * l ** 2
+        + 2 * (-0.004 * h * k + 0.002 * h * l + 0.003 * k * l)));
+      expect(nuclearStructureFactorSquared(structure, neutron, h, k, l)).toBeCloseTo((9.45 * t) ** 2, 10);
+    }
+    expect(numberNote).toMatch(/beta/i);
+    expect(numberNote).toContain("Fe1");
+  });
+
+  it("names every selected beta and zero even after several readings", () => {
+    const sites = iron.replace("Fe1 0 0 0", "Fe1 1/3 1/3 1/3\nFe2 1/3 1/3 1/3");
+    const rows = tensor("beta", partialU) + "Fe2 1 2 3 ? ? ?\n";
+    const { numberNote } = parseCifWithSnaps(sites + rows);
+    expect(numberNote).toMatch(/converted beta.*Fe1.*Fe2/i);
+    expect(numberNote).toContain("Fe2 _atom_site_aniso_beta_23 as 0");
+  });
+
+  it("prefers complete U then B then beta before partial rows", () => {
+    for (const complete of [u + b, b]) {
+      const { structure, numberNote } = parseCifWithSnaps(iron + beta + complete);
+      expect(structure.sites[0]!.adp).toMatchObject({ kind: "anisotropic", uAniso: [expect.closeTo(0.05, 9), expect.closeTo(0.02, 9), expect.closeTo(0.01, 9), 0, 0, 0] });
+      expect(numberNote).toBeNull();
+    }
+    const read = parseCifWithSnaps(typed("Uani") + tensor("U", "? 2 3 0 0 0") + tensor("B", partialB) + beta);
+    expect(read.numberNote).toMatch(/beta/i);
+    expect(read.numberNote).not.toContain("_atom_site_aniso_");
+  });
+
+  it("selects partial rows in U, B, beta order and keeps the supplied cross terms", () => {
+    const rows = tensor("beta", "? 2 3 4 5 6") + tensor("B", partialB) + tensor("U", ".01 .02 .03 ? -.001(2) .003");
+    const { structure, numberNote } = parseCifWithSnaps(iron + rows);
+    expect(structure.sites[0]!.adp).toEqual({ kind: "anisotropic", uAniso: [0.01, 0.02, 0.03, 0, -0.001, 0.003] });
+    expect(structure.sites[0]!.su!.uAniso![4]).toBeCloseTo(0.002, 13);
+    expect(numberNote).toBe("Read Fe1 _atom_site_aniso_U_12 as 0.");
+  });
+
+  it("converts dotted beta in a magnetic CIF only for the atoms using it", () => {
+    const rows = beta.replaceAll("_aniso_", "_aniso.").replace("Fe1", "Mn1");
+    const read = parseMagneticCif(syntheticMcif() + rows + "O1 ? . ? . ? .\n");
+    expect(read.structure.sites[0]!.adp.kind).toBe("anisotropic");
+    expect(read.structure.sites[1]!.adp).toEqual({ kind: "isotropic", bIso: 0.6 });
+    expect(read.numberNote).toContain("Mn1");
+    expect(read.numberNote).not.toContain("O1");
+  });
+
+  it.each(["U", "B", "beta"])("refuses a missing %s diagonal by atom and item", (unit) => {
+    for (const type of ["", "Uani", "Bani"]) {
+      const loop = tensor(unit, "1 2 3 0 0 0");
+      const absent = loop.replace(`_atom_site_aniso_${unit}_11\n`, "").replace("Fe1 1 ", "Fe1 ");
+      for (const [text, ij] of [[absent, "11"], [loop.replace(" 2 ", " ? "), "22"], [loop.replace(" 3 ", " . "), "33"]] as const) {
+        expect(() => parseCif(typed(type) + text)).toThrow(`Fe1 _atom_site_aniso_${unit}_${ij}`);
+        expect(parseCifWithSnaps(typed("Biso") + text).numberNote).toBeNull();
+      }
+    }
+  });
+
+  it.each(["U", "B", "beta"])("fills missing %s cross terms and names each one", (unit) => {
+    const loop = tensor(unit, "1 2 3 ? .").replace(`_atom_site_aniso_${unit}_23\n`, "");
+    const divisor = unit === "U" ? 1 : unit === "B" ? 8 * Math.PI ** 2 : 2 * Math.PI ** 2 / 25;
+    for (const type of ["", "Uani", "Bani"]) {
+      const { structure, numberNote } = parseCifWithSnaps(typed(type) + loop);
+      expect(structure.sites[0]!.adp).toEqual({ kind: "anisotropic", uAniso: [
+        expect.closeTo(1 / divisor, 12), expect.closeTo(2 / divisor, 12), expect.closeTo(3 / divisor, 12), 0, 0, 0,
+      ] });
+      for (const ij of ["12", "13", "23"]) expect(numberNote).toContain(`Fe1 _atom_site_aniso_${unit}_${ij} as 0`);
+    }
   });
 
   it.each([
@@ -252,10 +347,10 @@ Fe2 ? ? ? ? ? ?  1 2 3 4 5 6(2)
     expect(two!.su!.uAniso![5]).toBeCloseTo(2 / (8 * Math.PI ** 2), 12);
   });
 
-  it("respects an isotropic type and only infers a complete tensor", () => {
+  it("respects an isotropic type and checks bad numbers", () => {
     for (const type of ["Uiso", "Biso", "other"]) expect(parseCif(typed(type) + u).sites[0]!.adp.kind).toBe("isotropic");
     for (const loop of [u, b]) {
-      expect(parseCif(iron + loop.replace("0 0 0", "0 ? .")).sites[0]!.adp.kind).toBe("isotropic");
+      expect(parseCif(typed("Uiso") + loop.replace("0 0 0", "? ? .")).sites[0]!.adp.kind).toBe("isotropic");
       expect(() => parseCif(iron + loop.replace("0 0 0", "0 0x 0"))).toThrow(/Fe1 _atom_site_aniso_[UB]_13 "0x"/);
     }
   });

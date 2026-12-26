@@ -19,6 +19,18 @@ describe("parse_single_crystal_data — the 0 0 0 forward-beam row", () => {
 });
 
 describe("parse_single_crystal_data — format routing", () => {
+  it.each([
+    ["x.cif", "_shelx_hkl_file\n;\n   1   2   3  100.00    2.00\n;"],
+    ["x.fcf", "loop_\n_refln_index_h _refln_index_k _refln_index_l _refln_F_squared_meas _refln_F_squared_sigma\n1 2 3 100 2"],
+  ])("reads or refuses the wavelength in %s", (name, rows) => {
+    const read = (value: string) => parse_single_crystal_data({ name, text: `data_x\n_diffrn_radiation_wavelength ${value}\n${rows}\n` });
+    expect(() => read("1,54")).toThrow('_diffrn_radiation_wavelength "1,54" is not a CIF number');
+    const out = read("7.1073D-1");
+    expect(out.dataset.radiation).toEqual({ kind: "xray", wavelength: 0.71073, polarization: 0.5 });
+    expect(out.dataset.reflections).toEqual([{ h: 1, k: 2, l: 3, iObs: 100, sigma: 2 }]);
+    expect(out.note).toContain("7.1073D-1 as 0.71073");
+  });
+
   it("reads a named .hkl by fixed column, so a wide intensity is not split into l", () => {
     const row = "   1   2   310000.00  100.00   1" + "\n";
     const out = parse_single_crystal_data({ text: row, name: "x.hkl" });

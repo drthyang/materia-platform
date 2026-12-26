@@ -1,5 +1,54 @@
 import { describe, it, expect } from "vitest";
-import { parseShelxHkl, parseFcf } from "@/parsers/shelxHkl";
+import { cifRadiation, parseShelxHkl, parseFcf } from "@/parsers/shelxHkl";
+
+describe("CIF radiation", () => {
+  const tag = "_diffrn_radiation_wavelength";
+  it.each([
+    ["7.1073e-1", 0.71073], ["'3/2'", 1.5], ['\n"7.1073D-1(2)"', 0.71073], ["1.5418(2)", 1.5418],
+  ] as const)("reads the whole value %s", (raw, wavelength) => {
+    expect(cifRadiation(`${tag} ${raw} # comment`)).toEqual({ kind: "xray", wavelength });
+  });
+
+  it.each(["1,54", "1.5x", "1/0", "1e400"])("refuses %s by name", (raw) => {
+    expect(() => cifRadiation(`${tag} ${raw}`)).toThrow(`${tag} "${raw}" is not a CIF number`);
+  });
+
+  it.each(["0", "-1/2"])("refuses nonpositive %s", (raw) => {
+    expect(() => cifRadiation(`${tag} ${raw}`)).toThrow(`${tag} "${raw}"`);
+  });
+
+  it("ignores unknowns and tags inside embedded files", () => {
+    for (const value of ["", `${tag} ?`, `${tag} .`]) {
+      expect(cifRadiation(`_shelx_hkl_file\n;\n${tag} 9\n;\n${value}`)).toBeNull();
+    }
+    expect(cifRadiation(`_shelx_res_file
+;
+${tag} 9
+_diffrn_radiation_probe neutron
+;
+${tag} 1.25
+_diffrn_radiation_type
+'Mo K\\a' # label`)).toEqual({ kind: "xray", wavelength: 1.25, name: "Mo Kα" });
+  });
+
+  it("reads a loop with one distinct wavelength, the type and the probe", () => {
+    const loop = `loop_\n_diffrn_radiation_type\n${tag.toUpperCase()}\n_diffrn_radiation_probe\n'beam A' '3/2'\n'neutron'`;
+    for (const extra of ["", "\n'beam A' 1.50 neutron", "\n? . ?"]) {
+      expect(cifRadiation(loop + extra)).toEqual({ kind: "neutron", name: "beam A", wavelength: 1.5 });
+    }
+  });
+
+  it("takes radiation from the reflection block", () => {
+    const text = `data_other\n${tag} 9\ndata_run\n${tag} 1.25\nloop_\n_refln_index_h _refln_index_k _refln_index_l _refln_F_squared_meas\n1 0 0 123`;
+    expect(cifRadiation(text)?.wavelength).toBe(1.25);
+  });
+
+  it("checks every loop row and names distinct wavelengths", () => {
+    const loop = `loop_\n_id\n${tag}\n1 0.71 2 `;
+    expect(() => cifRadiation(loop + "1.54")).toThrow(/_diffrn_radiation_wavelength.*0\.71.*1\.54/);
+    expect(() => cifRadiation(loop + "1,54")).toThrow(`${tag} "1,54" is not a CIF number`);
+  });
+});
 
 describe("parseShelxHkl (HKLF 4)", () => {
   it("reads fixed-column 3I4,2F8 rows and stops at the 0 0 0 terminator", () => {

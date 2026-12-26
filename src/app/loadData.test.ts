@@ -239,8 +239,16 @@ describe("loadReflectionDataset — fixed-column .hkl and header-ordered .fcf", 
     expect(loaded.dataset.reflections[0]).toEqual({ h: 1, k: 2, l: 3, iObs: 1000, sigma: 20 });
   });
 
+  it("takes a reflection loop's own wavelength before CELL, and keeps CELL if it is unknown", () => {
+    const rows = "loop_\n_refln_index_h _refln_index_k _refln_index_l _refln_F_squared_meas _refln_F_squared_sigma\n1 2 3 100 2";
+    const read = (v: string) => loadReflectionDataset(`data_x\n_diffrn_radiation_wavelength ${v}\n_diffrn_radiation_probe neutron\n${rows}`, structure, "ds", "x.fcf", { wavelength: 0.71 });
+    expect(read("3/2").dataset.radiation).toEqual({ kind: "neutron", wavelength: 1.5 });
+    expect(read("?").dataset.radiation).toEqual({ kind: "xray", wavelength: 0.71, polarization: 0.5 });
+    expect(() => read("1,54")).toThrow('_diffrn_radiation_wavelength "1,54" is not a CIF number');
+  });
+
   it("measures a SHELX file at the wavelength its structure file's CELL gives, as X-rays", () => {
-    // A .hkl or .fcf carries no radiation; a SHELX .ins/.res loaded as the structure does (CELL λ a b c …).
+    // This .hkl carries no radiation; a SHELX .ins/.res loaded as the structure does (CELL λ a b c …).
     const loaded = loadReflectionDataset("   1   2   3  100.00    2.00   1\n", structure, "ds", "x.hkl", { wavelength: 0.71073 });
     expect(loaded.dataset.radiation).toEqual({ kind: "xray", wavelength: 0.71073, polarization: 0.5 });
     expect(loaded.radiationNamed).toBe("X-ray, λ 0.71073 Å, as the structure file's CELL gives it");

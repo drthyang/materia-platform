@@ -38,6 +38,14 @@ const read = (f: string): string => readFileSync(resolve(DATA, f), "utf8");
 const HAVE_DATA = existsSync(resolve(DATA, LOCAL_DATA.xrd.structure));
 
 describe("MCP tool handlers", () => {
+  it("parse_structure reports a missing diagonal and names beta conversions", () => {
+    const cif = NO_ADP_CIF + "loop_\n_atom_site_aniso_label _atom_site_aniso_beta_11 _atom_site_aniso_beta_22 _atom_site_aniso_beta_33\nMn .01 .02 .03\n";
+    expect(() => parse_structure({ cif: cif.replace("Mn .01", "Mn .") })).toThrow("Mn _atom_site_aniso_beta_11");
+    const note = parse_structure({ cif }).notes?.join(" ");
+    expect(note).toMatch(/converted beta/i);
+    expect(note).toContain("Mn _atom_site_aniso_beta_23 as 0");
+  });
+
   it("parse_structure refuses to guess an origin choice, and takes spaceGroupSetting", () => {
     const cif = `data_si
 _cell_length_a 5.431
