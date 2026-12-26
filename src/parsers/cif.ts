@@ -15,7 +15,7 @@ import { completeSpaceGroup, SpaceGroupSettingError } from "@/core/crystal/space
 import { reciprocalMetricTensor } from "@/core/crystal/unitCell";
 import { EIGHT_PI_SQUARED } from "@/core/crystal/adp";
 import { withMissingBySymmetry } from "@/core/crystal/adpConstraints";
-import { snapToSpecialPositions, type SiteSnap } from "@/core/crystal/specialPositions";
+import { snapToSpecialPositions, type SiteSnap, type WrittenDecimals } from "@/core/crystal/specialPositions";
 import { elementFromLetters, elementsForLabel, formulaElements, labelUsesCase, type LabelContext } from "@/core/crystal/elements";
 
 /** Read the whole value. Keep a note of each fraction or Fortran exponent. */
@@ -41,13 +41,16 @@ export function parseCifNumber(raw: string, item = "", readings?: string[], labe
   return value;
 }
 
+/** A CIF number's uncertainty as its digits give it, and the decimals the last of them stands at: "0.2398(12)" → 12 at 4; null for none. */
+function suDigits(raw: string | undefined): { readonly digits: number; readonly decimals: number } | null {
+  const m = raw?.trim().match(/^[-+]?(\d*)(?:\.(\d*))?(?:[eEdD]([-+]?\d+))?\((\d+)\)$/);
+  return m ? { digits: Number(m[4]), decimals: (m[2]?.length ?? 0) - (m[3] !== undefined ? Number(m[3]) : 0) } : null;
+}
+
 /** The standard uncertainty a CIF number carries, in its own units: "0.2398(12)" → 0.0012, "125(12)" → 12; 0 for none. */
 export function cifSu(raw: string | undefined): number {
-  const m = raw?.trim().match(/^[-+]?(\d*)(?:\.(\d*))?(?:[eEdD]([-+]?\d+))?\((\d+)\)$/);
-  if (!m) return 0;
-  const decimals = m[2]?.length ?? 0;
-  const exponent = m[3] !== undefined ? Number(m[3]) : 0;
-  return Number(m[4]) * 10 ** (exponent - decimals);
+  const su = suDigits(raw);
+  return su ? su.digits * 10 ** -su.decimals : 0;
 }
 
 /** Only optional columns have a fallback for missing values, "?" and ".". */
@@ -611,7 +614,7 @@ function symbolNoteOf(sites: readonly { readonly label: string; readonly own: st
 
 function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, readings: string[]) {
   const atomLoop = findLoop(loops, (h) => h.some((k) => k.includes("atom_site_fract_x")));
-  if (!atomLoop) return { sites: [], symbolNote: null, converted: [], partial: [] };
+  if (!atomLoop) return { sites: [], symbolNote: null, converted: [], partial: [], written: [] };
   const anisoU = parseAnisotropicAdps(loops, "U", cell);
   const anisoB = parseAnisotropicAdps(loops, "B", cell);
   const anisoBeta = parseAnisotropicAdps(loops, "beta", cell);
@@ -708,7 +711,9 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
     };
     return site;
   }));
-  return { sites, symbolNote: symbolNoteOf(notFollowed), converted, partial };
+  // A coordinate with an uncertainty was refined, so its last zeros count: 0.0010(2) has four decimals. Without one, programs pad with zeros.
+  const written = atomLoop.rows.map((row) => [iX, iY, iZ].map((i) => suDigits(row[i])?.decimals));
+  return { sites, symbolNote: symbolNoteOf(notFollowed), converted, partial, written };
 }
 
 /** A site, by its place in the list, whose tensor lacks cross terms. */
@@ -718,8 +723,8 @@ interface PartialAdp { readonly index: number; readonly adp: AnisoAdp }
  * The sites on their special positions, their missing cross terms as the site
  * symmetry asks where it fixes them, else 0, and the line that says so.
  */
-function placedSites(structure: StructureModel, converted: string[], partial: readonly PartialAdp[]) {
-  const placed = snapToSpecialPositions(structure);
+function placedSites(structure: StructureModel, converted: string[], partial: readonly PartialAdp[], written: readonly WrittenDecimals[]) {
+  const placed = snapToSpecialPositions(structure, written);
   const zero: string[] = [];
   const bySymmetry: string[] = [];
   const sites = [...placed.structure.sites];
@@ -788,7 +793,7 @@ export function parseCifWithSnaps(text: string, id = "structure", options: CifPa
   const readings: string[] = [];
   const cell = parseCell(items, readings);
   const cellSu = parseCellSu(items);
-  const { sites, symbolNote, converted, partial } = parseSites(items, loops, cell, readings);
+  const { sites, symbolNote, converted, partial, written } = parseSites(items, loops, cell, readings);
   const spaceGroup = parseSpaceGroup(items, loops, cell, options.spaceGroupSetting);
   const { structure, snapped, adpNote } = placedSites({
     id,
@@ -797,7 +802,7 @@ export function parseCifWithSnaps(text: string, id = "structure", options: CifPa
     ...(cellSu ? { cellSu } : {}),
     spaceGroup,
     sites,
-  }, converted, partial);
+  }, converted, partial, written);
   const numberNote = joinNotes(numberNoteOf(readings, adpNote), shiftNoteOf([symmetryLoop(loops)], spaceGroup.operations.length));
   return { structure, snapped, symbolNote, numberNote };
 }
@@ -918,7 +923,7 @@ export function parseMagneticCif(text: string, id = "structure", options: CifPar
   const magSg = parseMagneticSpaceGroup(items, loops);
   const readings: string[] = [];
   const cell = parseCell(items, readings);
-  const { sites, symbolNote, converted, partial } = parseSites(items, loops, cell, readings);
+  const { sites, symbolNote, converted, partial, written } = parseSites(items, loops, cell, readings);
   // The sites on their special positions under the group the structure carries (the BNS group's spatial parts for an mCIF).
   const { structure, snapped, adpNote } = placedSites({
     id,
@@ -926,7 +931,7 @@ export function parseMagneticCif(text: string, id = "structure", options: CifPar
     cell,
     spaceGroup: magSg ?? parseSpaceGroup(items, loops, cell, options.spaceGroupSetting),
     sites,
-  }, converted, partial);
+  }, converted, partial, written);
   // Moments are only used with the BNS operations below, so a file without
   // them never has its moment loop read. diffpy's explicit-P1 mCIFs declare a
   // symmform column that no row fills; their structure reads, as before.

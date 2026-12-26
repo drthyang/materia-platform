@@ -28,7 +28,7 @@ import { EIGHT_PI_SQUARED, uEquivalent } from "@/core/crystal/adp";
 import { elementFromLetters } from "@/core/crystal/elements";
 import { expandGenerators, settingForOperations, spaceGroupFromSetting } from "@/core/crystal/spaceGroups";
 import { parseSymmetryOperation, siteMultiplicity } from "@/core/crystal/symmetry";
-import { snapToSpecialPositions, specialPositionOf, type SiteSnap } from "@/core/crystal/specialPositions";
+import { siteSnap, specialPositionOf, type SiteSnap } from "@/core/crystal/specialPositions";
 
 /** What the file asks of a refinement, beyond the structure. */
 export interface ShelxInstructions {
@@ -295,8 +295,9 @@ export function parseShelxIns(text: string, id = "shelx"): ShelxModel {
   const spaceGroup = setting ? spaceGroupFromSetting(setting) : { operations };
 
   const sites: AtomSite[] = [];
-  // The sites whose coordinates a free variable gives (m ≥ 2): left as read by the snap below.
-  const tiedByVariable = new Set<string>();
+  const snapped: SiteSnap[] = [];
+  // The sites whose coordinates a free variable gives (m ≥ 2), where the snap would move them.
+  const leftAsRead: string[] = [];
   const afixOf = new Map<string, number>();
   const ridingU = new Map<string, number>();
   const shared = new Map<number, { value: number; labels: string[] }>();
@@ -316,13 +317,19 @@ export function parseShelxIns(text: string, id = "shelx"): ShelxModel {
     if (values.length < 3 || values.slice(0, 3).some((v) => !Number.isFinite(v))) throw new Error(`atom ${tokens[0]}: x y z expected`);
     const label = labelOf(tokens[0]!, element);
     const coords = [0, 1, 2].map((i) => shelxValue(values[i]!, fv));
-    const position: Vec3 = [coords[0]!.value, coords[1]!.value, coords[2]!.value];
+    const read: Vec3 = [coords[0]!.value, coords[1]!.value, coords[2]!.value];
     const sofValue = shelxValue(values[3] ?? 11, fv);
     const sof = sofValue.value;
     // The sof carries the site's symmetry: an atom on a twofold axis has 0.5 for a full site.
-    // The site's share is that of the position the atom ends on: where the snap below puts it, or as read when a free variable ties it.
+    // The site's share is that of the position the atom ends on: its exact special position, by the rule every structure file is
+    // read with (parseCif's; the coordinates are plain numbers here). An atom a free variable ties, perhaps to another atom, stays
+    // as read: moving one of a tied pair would pull the pair apart, so the person is told instead.
+    const special = specialPositionOf(spaceGroup.operations, read);
     const tied = coords.some((c) => c.variable !== undefined);
-    const share = siteMultiplicity(operations, (tied ? null : specialPositionOf(spaceGroup.operations, position)) ?? position) / operations.length;
+    if (special && tied) leftAsRead.push(label);
+    if (special && !tied) snapped.push(siteSnap(cell, label, read, special));
+    const position = tied ? read : special ?? read;
+    const share = siteMultiplicity(operations, position) / operations.length;
     const occupancy = sof / share;
     const hydrogen = element === "H" || element === "D";
     let adp: AtomSite["adp"];
@@ -358,24 +365,14 @@ export function parseShelxIns(text: string, id = "shelx"): ShelxModel {
       ...(group !== 0 ? { disorder: { assembly: assemblyOf(sofValue.variable !== undefined ? `fv${sofValue.variable}` : `run${run}`), group } } : {}),
     };
     sites.push(site);
-    if (tied) tiedByVariable.add(label);
     afixOf.set(label, code);
     if (!hydrogen) lastHeavy = site;
   }
   if (sites.length === 0) throw new Error("no atoms in the file");
 
   const name = title.split(/\s+in\s+/i)[0]!.trim() || id;
-  // The sites on their exact special positions, by the rule every structure file is read with (parseCif's):
-  // the file's coordinates are plain numbers here (a free-variable code is resolved above); the occupancies
-  // were divided by the share of these positions.
-  // A site whose coordinate a free variable ties (perhaps to another atom's) is left as read: snapping one
-  // of a tied pair would pull the pair apart, so the person is told instead.
-  const all = snapToSpecialPositions({ id, name, cell, ...(cellSu ? { cellSu } : {}), spaceGroup, sites });
-  const leftAsRead = all.snapped.filter((s) => tiedByVariable.has(s.label)).map((s) => s.label);
-  const snapped = all.snapped.filter((s) => !tiedByVariable.has(s.label));
-  const structure = leftAsRead.length === 0 ? all.structure : { ...all.structure, sites: all.structure.sites.map((site, i) => (tiedByVariable.has(site.label) ? sites[i]! : site)) };
   return {
-    structure,
+    structure: { id, name, cell, ...(cellSu ? { cellSu } : {}), spaceGroup, sites },
     snapped,
     leftAsRead,
     instructions: {

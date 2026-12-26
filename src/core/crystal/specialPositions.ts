@@ -13,9 +13,9 @@
  *
  * The site symmetry is the operations that fix the site within the limit its
  * coordinates were written to (writtenLimit; fractional, per coordinate, modulo
- * the lattice): with four decimals or more SNAP_TOLERANCE, the engine's own
- * 1e-3; with three, what one unit of the last digit on each coordinate can
- * move the image; two decimals or fewer are read as three. The snapped position is
+ * the lattice): SNAP_TOLERANCE, the engine's own 1e-3, for coordinates with four
+ * decimals or more; what one unit of the last digit can move the image, for each
+ * that has three; two decimals are read as three. The snapped position is
  * their average (each image taken at the lattice copy nearest the site), which
  * is the point of the special position nearest the printed one (the average of
  * a finite group of isometries is the orthogonal projection onto its fixed
@@ -64,19 +64,20 @@ const everywhere = (tol: number): Limit => () => [tol, tol, tol];
 /** The decimals a coordinate was written with, trailing zeros aside. The number is all that is kept, so 0.3330 has three. */
 const decimals = (v: number): number => v.toFixed(12).replace(/0+$/, "").split(".")[1]?.length ?? 0;
 
+/** The decimals of each coordinate where the file's text says more than the number (0.0010(2) has four); undefined: the number's own. */
+export type WrittenDecimals = readonly (number | undefined)[];
+
 /**
- * The limit for a site as its coordinates were written. The longest of them
- * says to how many decimals, three at least; one with at most one decimal (0,
- * 0.5) is exact. With three, each other coordinate may be off by one unit of
- * the last digit (rounded or cut), h, and coordinate i of the image x' = Rx + t
- * by h_i + Σ_j |R_ij| h_j. With more, that is below `tol`, which holds.
+ * The limit for a site as its coordinates were written, each by its own
+ * decimals. With three (or two) it may be off by one unit of the third (rounded
+ * or cut), h; with at most one (0, 0.5) it is exact, and with four or more what
+ * it is off by is below SNAP_TOLERANCE: h = 0. Coordinate i of the image
+ * x' = Rx + t may then be off by h_i + Σ_j |R_ij| h_j, SNAP_TOLERANCE at least.
  */
-function writtenLimit(position: Vec3, tol: number): Limit {
-  const written = position.map(decimals);
-  if (Math.max(...written) > 3) return everywhere(tol);
-  const h = written.map((n) => (n <= 1 ? 0 : 1e-3));
+function writtenLimit(written: readonly number[]): Limit {
+  const h = written.map((n) => (n === 2 || n === 3 ? 1e-3 : 0));
   // 1e-9: 0.333 and 1 − 0.667 differ by a little more than 0.001 in floating point.
-  return (op) => [0, 1, 2].map((i) => Math.max(tol, h[i]! + [0, 1, 2].reduce((s, j) => s + Math.abs(op.rotation[i]![j]!) * h[j]!, 0) + 1e-9)) as unknown as Vec3;
+  return (op) => [0, 1, 2].map((i) => Math.max(SNAP_TOLERANCE, h[i]! + [0, 1, 2].reduce((s, j) => s + Math.abs(op.rotation[i]![j]!) * h[j]!, 0) + 1e-9)) as unknown as Vec3;
 }
 
 /** The operations' images of `x` that lie within the limit of it, each at the lattice copy nearest `x`. */
@@ -181,12 +182,15 @@ function constraintsAt(ops: readonly SymmetryOperation[], x: Vec3, limit: Limit)
  * coordinates the site symmetry fixes or ties are then written from the exact
  * constraints, so ¼ is 0.25, ⅓ is the double nearest ⅓, and y = x + ½ holds
  * as computed in floating point, not to the average's last-bit round-off.
- * The limit is that of the coordinates as read, in every round. Where the
- * copies within it share no one special position (0.005, 0.004, 0.5 by a
- * sixfold axis), `tol` alone decides, as for a longer coordinate.
+ * The limit is that of the coordinates as read, in every round, and one with
+ * four decimals or more moves by SNAP_TOLERANCE at most. Where the copies within
+ * the limit share no one special position (0.005, 0.004, 0.5 by a sixfold axis),
+ * SNAP_TOLERANCE alone decides, as for a longer coordinate.
  */
-export function specialPositionOf(ops: readonly SymmetryOperation[], position: Vec3, tol = SNAP_TOLERANCE): Vec3 | null {
-  return placedWithin(ops, position, writtenLimit(position, tol)) ?? placedWithin(ops, position, everywhere(tol));
+export function specialPositionOf(ops: readonly SymmetryOperation[], position: Vec3, text?: WrittenDecimals): Vec3 | null {
+  const written = position.map((v, i) => text?.[i] ?? decimals(v));
+  const furthest = written.map((n) => (n > 3 ? SNAP_TOLERANCE : Infinity));
+  return placedWithin(ops, position, writtenLimit(written), furthest) ?? storedPositionOf(ops, position);
 }
 
 /** The special position of a site of a stored structure, by SNAP_TOLERANCE whatever its decimals; null when it is left as stored. */
@@ -194,7 +198,7 @@ export function storedPositionOf(ops: readonly SymmetryOperation[], position: Ve
   return placedWithin(ops, position, everywhere(SNAP_TOLERANCE));
 }
 
-function placedWithin(ops: readonly SymmetryOperation[], position: Vec3, limit: Limit): Vec3 | null {
+function placedWithin(ops: readonly SymmetryOperation[], position: Vec3, limit: Limit, furthest?: readonly number[]): Vec3 | null {
   let x = position;
   let count = 0;
   for (let round = 0; round < 6; round++) {
@@ -220,9 +224,9 @@ function placedWithin(ops: readonly SymmetryOperation[], position: Vec3, limit: 
   // The images that fixed it within the limit fix the snapped point.
   const fixing = ops.filter((op) => nearImages([op], out, everywhere(1e-8)).length === 1);
   if (fixing.length !== nearImages(ops, out, limit).length) return null;
-  // No coordinate moved further than those operations' limits.
+  // No coordinate moved further than those operations' limits, or its own.
   const most = fixing.map(limit);
-  if (out.some((v, i) => Math.abs(v - position[i]!) > Math.max(...most.map((m) => m[i]!)))) return null;
+  if (out.some((v, i) => Math.abs(v - position[i]!) > Math.min(furthest?.[i] ?? Infinity, Math.max(...most.map((m) => m[i]!))))) return null;
   return out;
 }
 
@@ -256,9 +260,11 @@ export interface KeptPosition {
 export function keptPositions(structure: StructureModel): KeptPosition[] {
   const ops = structure.spaceGroup.operations;
   return structure.sites.flatMap((site, index) => {
-    const to = storedPositionOf(ops, site.position) ? null : specialPositionOf(ops, site.position);
+    const to = specialPositionOf(ops, site.position);
     if (!to) return [];
-    return [{ label: site.label, index, times: siteMultiplicity(ops, site.position), special: siteMultiplicity(ops, to) }];
+    // As the project opens: of 0.333 0.667 0.2496 the stored rule places z alone.
+    const times = siteMultiplicity(ops, storedPositionOf(ops, site.position) ?? site.position), special = siteMultiplicity(ops, to);
+    return times > special ? [{ label: site.label, index, times, special }] : [];
   });
 }
 
@@ -298,16 +304,30 @@ export function nearSpecialPositions(structure: StructureModel): NearSpecial[] {
   });
 }
 
-/** The structure with each site on its exact special position, and the sites moved: a structure file's by default, a stored one's with storedPositionOf. */
-export function snapToSpecialPositions(structure: StructureModel, positionOf: typeof storedPositionOf = specialPositionOf): { readonly structure: StructureModel; readonly snapped: readonly SiteSnap[] } {
+/** The record of a site moved onto its special position. */
+export function siteSnap(cell: UnitCell, label: string, from: Vec3, to: Vec3): SiteSnap {
+  const d: Vec3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+  return { label, from, to, shift: Math.max(...d.map(Math.abs)), shiftAngstrom: angstrom(cell, d) };
+}
+
+/** The structure with each site on its exact special position, and the sites moved: a structure file's (`written`, site by site, where its text says more than the numbers). */
+export function snapToSpecialPositions(structure: StructureModel, written: readonly WrittenDecimals[] = []): ReturnType<typeof snapWith> {
+  return snapWith(structure, (ops, position, i) => specialPositionOf(ops, position, written[i]));
+}
+
+/** The same for a stored structure, by storedPositionOf. */
+export function snapStoredStructure(structure: StructureModel): ReturnType<typeof snapWith> {
+  return snapWith(structure, storedPositionOf);
+}
+
+function snapWith(structure: StructureModel, positionOf: (ops: readonly SymmetryOperation[], position: Vec3, index: number) => Vec3 | null): { readonly structure: StructureModel; readonly snapped: readonly SiteSnap[] } {
   const ops = structure.spaceGroup.operations;
   if (ops.length <= 1) return { structure, snapped: [] };
   const snapped: SiteSnap[] = [];
-  const sites = structure.sites.map((site): AtomSite => {
-    const to = positionOf(ops, site.position);
+  const sites = structure.sites.map((site, i): AtomSite => {
+    const to = positionOf(ops, site.position, i);
     if (!to) return site;
-    const d: Vec3 = [to[0] - site.position[0], to[1] - site.position[1], to[2] - site.position[2]];
-    snapped.push({ label: site.label, from: site.position, to, shift: Math.max(...d.map(Math.abs)), shiftAngstrom: angstrom(structure.cell, d) });
+    snapped.push(siteSnap(structure.cell, site.label, site.position, to));
     return { ...site, position: to };
   });
   return snapped.length === 0 ? { structure, snapped } : { structure: { ...structure, sites }, snapped };

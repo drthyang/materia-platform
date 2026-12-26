@@ -86,6 +86,58 @@ describe("an atom at 1/3 2/3 written with three decimals counts once", () => {
   });
 });
 
+describe("each coordinate counts by its own decimals", () => {
+  it.each([["0.0621", 4], ["0.2496", 2], ["0.621", 4], ["0.06213", 4]] as const)("0.333 0.667 %s is counted as 1/3 2/3 is, from each kind of file", (z, n) => {
+    const { structure, snapped } = parseCifWithSnaps(cif("P 63/m m c", ["0.333", "0.667", z]));
+    expect(structure.sites[0]!.position.slice(0, 2)).toEqual([1 / 3, 2 / 3]);
+    expect([times(structure), snapped.length]).toEqual([n, 1]);
+    const inP3m1 = [parseMagneticCif(mcif(["0.333", "0.667", z])).structure, parseShelxIns(ins("0.333", "0.667", "10.166667").replace(" 0.25 ", ` ${z} `)).structure];
+    expect(inP3m1.map((s) => [times(s), s.sites[0]!.position[2]])).toEqual([[2, Number(z)], [2, Number(z)]]);
+    expect(inP3m1[1]!.sites[0]!.occupancy).toBeCloseTo(1, 5);
+  });
+});
+
+describe("a coordinate with an uncertainty counts by its text", () => {
+  const split = (xyz: XYZ) => parseCifWithSnaps(cif("P -1", xyz, 20, 20, 90));
+  it("0.0010(2) has four decimals: the atom split about the inversion centre stays split", () => {
+    for (const xyz of [["0.0010(2)", "0.0010(2)", "0.0010(2)"], ["0.0011(2)", "0.0010(2)", "0.0010(2)"], ["1.0E-3(2)", "0.0010(2)", "0.0010(2)"]] as const) {
+      const { structure, snapped } = split(xyz);
+      expect(snapped).toEqual([]);
+      expect(times(structure)).toBe(2);
+      expect(nearSpecialPositions(structure).map((n) => n.label)).toEqual(["Mg1"]);
+    }
+    // In a magnetic CIF too: 0.3330(2) is not a rounded third.
+    expect(times(parseMagneticCif(mcif(["0.3330(2)", "0.6670(2)", "0.25"])).structure)).toBe(6);
+  });
+
+  it("with three decimals, or written without an uncertainty, it is placed as before", () => {
+    for (const xyz of [["0.001(1)", "0.001(1)", "0.001(1)"], ["0.0010", "0.0010", "0.0010"], ["0.001000", "0.001000", "0.001000"]] as const) expect(times(split(xyz).structure)).toBe(1);
+    expect(times(parseCifWithSnaps(cif("P 63/m m c", ["0.333(1)", "0.667(1)", "0.25"])).structure)).toBe(2);
+    expect(times(parseCifWithSnaps(cif("P 63/m m c", ["0.333000", "0.667000", "0.25"])).structure)).toBe(2);
+  });
+});
+
+describe("two SHELX atoms of one name, one of them tied by a free variable", () => {
+  const both = (first: string, second: string) => parseShelxIns(ins("X", "X", "S", "1.0 0.333").replace("MG1 1 X X 0.25 S 0", `RESI 1\nMG1 1 ${first} 0\nRESI 2\nMG1 1 ${second} 0\nRESI 0`));
+  const placed = "0.333 0.667 0.25 10.166667", tied = "21.0 0.667 0.75 10.166667", general = "21.0 0.1 0.4 11";
+  const atoms = (s: StructureModel) => s.sites.map((q) => siteMultiplicity(s.spaceGroup.operations, q.position) * q.occupancy);
+
+  it.each([["first", [placed, general], 0], ["second", [general, placed], 1]] as const)("the other, %s in the file, is placed and counted twice", (_where, [a, b], i) => {
+    const { structure, snapped, leftAsRead } = both(a, b);
+    expect(structure.sites[i]!.position).toEqual([1 / 3, 2 / 3, 0.25]);
+    expect(atoms(structure)[i]).toBeCloseTo(2, 5);
+    expect(atoms(structure)[1 - i]).toBeCloseTo(12, 5);
+    expect([snapped.map((s) => s.label), leftAsRead]).toEqual([["Mg1"], []]);
+  });
+
+  it("a tied one near its special position stays and is named, once", () => {
+    const { structure, snapped, leftAsRead } = both(placed, tied);
+    expect(structure.sites.map((s) => s.position)).toEqual([[1 / 3, 2 / 3, 0.25], [0.333, 0.667, 0.75]]);
+    atoms(structure).forEach((n) => expect(n).toBeCloseTo(2, 5));
+    expect([snapped.map((s) => s.label), leftAsRead]).toEqual([["Mg1"], ["Mg1"]]);
+  });
+});
+
 describe("the warning for an atom left near a special position", () => {
   it("names an atom written with two decimals, which is not moved", () => {
     const { structure, snapped } = parseCifWithSnaps(cif("P 63/m m c", ["0.33", "0.67", "0.25"]));
@@ -107,8 +159,8 @@ describe("the warning for an atom left near a special position", () => {
     }
   });
 
-  it("names an atom moved on one coordinate and still off the position on the others: 0.2496 says four decimals, so 0.333 and 0.667 are not rounded thirds", () => {
-    const { structure, snapped } = parseCifWithSnaps(cif("P 63/m m c", ["0.333", "0.667", "0.2496"]));
+  it("names an atom moved on one coordinate and still off the position on the others", () => {
+    const { structure, snapped } = parseCifWithSnaps(cif("P 63/m m c", ["0.3329", "0.6671", "0.2496"]));
     expect(snapped).toHaveLength(1);
     expect(structure.sites[0]!.position[2]).toBe(0.25);
     expect(nearSpecialPositions(structure).map((n) => [n.times, n.special])).toEqual([[6, 2]]);

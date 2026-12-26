@@ -153,6 +153,13 @@ describe("snap on load", () => {
     // Written with four decimals or more, the same gap of 0.0012 leaves the atom where it is.
     const h = buildSpaceGroup("P 63/m m c").operations;
     expect(specialPositionOf(h, [0.3329, 0.6671, 0.25])).toBeNull();
-    specialPositionOf(h, [0.333, 0.667, 0.2496])!.forEach((v, i) => expect(v).toBeCloseTo([0.333, 0.667, 0.25][i]!, 12));
+    // Each coordinate by its own decimals: beside three, one with four is moved as far as it was, and no further.
+    expect(specialPositionOf(h, [0.333, 0.667, 0.0621])).toEqual([1 / 3, 2 / 3, 0.0621]);
+    expect(specialPositionOf(h, [0.333, 0.667, 0.2496])).toEqual([1 / 3, 2 / 3, 0.25]);
+    expect(specialPositionOf(h, [0.333, 0.667, 0.2489])).toEqual([1 / 3, 2 / 3, 0.2489]);
+    // x, 2x with x = 0.3114 / 2: 0.156 is a rounded x and may move, 0.3114 by 1e-3 at most.
+    const tied = specialPositionOf(h, [0.156, 0.3114, 0.25])!;
+    expect(tied[1]).toBeCloseTo(2 * tied[0], 15);
+    expect(Math.abs(tied[1] - 0.3114)).toBeLessThanOrEqual(1e-3);
   });
 });

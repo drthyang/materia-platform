@@ -21,30 +21,38 @@
  */
 import type { StructureModel } from "@/core/crystal/types";
 import type { Workspace } from "@/core/project/types";
-import { keptPositions, nearSpecialPositions, snapToSpecialPositions, storedPositionOf, type KeptPosition, type NearSpecial, type SiteSnap } from "@/core/crystal/specialPositions";
+import { keptPositions, nearSpecialPositions, snapStoredStructure, type KeptPosition, type NearSpecial, type SiteSnap } from "@/core/crystal/specialPositions";
 
 /** The structures with their sites on their exact special positions, and the sites moved (all phases, in order). */
 export function snapProjectStructures(structures: readonly StructureModel[], workspace: Workspace): { readonly structures: readonly StructureModel[]; readonly snapped: readonly SiteSnap[] } {
   const snapped: SiteSnap[] = [];
   const out = structures.map((s, i) => {
     if (i === 0 && workspace.technique === "pdf" && workspace.distortionModes) return s;
-    const r = snapToSpecialPositions(s, storedPositionOf);
+    const r = snapStoredStructure(s);
     snapped.push(...r.snapped);
     return r.structure;
   });
   return snapped.length === 0 ? { structures, snapped } : { structures: out, snapped };
 }
 
+/** The labels as the lines name a PDF's local structure's atoms, which share the page's own atoms' labels. */
+export const inLocalStructure = <T extends { readonly label: string }>(atoms: readonly T[]): T[] => atoms.map((a) => ({ ...a, label: `${a.label} (local structure)` }));
+
 /**
  * The atoms left near a special position in a project whose `saved` structures
  * opened as `opened`: those that stay as saved though a structure file's load
- * would place them (a PDF's local structure's among them), and the others.
+ * would place them, and the others. A PDF's local structure comes last.
  */
 export function leftNearSpecial(saved: readonly StructureModel[], opened: readonly StructureModel[], workspace: Workspace): { readonly kept: readonly KeptPosition[]; readonly near: readonly NearSpecial[] } {
-  const kept = saved.map(keptPositions);
-  const local = workspace.technique === "pdf" && workspace.localStructure ? keptPositions(workspace.localStructure.structure) : [];
+  const left = (before: StructureModel, after: StructureModel): { kept: KeptPosition[]; near: NearSpecial[] } => {
+    const kept = keptPositions(before);
+    return { kept, near: nearSpecialPositions({ ...after, sites: after.sites.filter((_, j) => !kept.some((k) => k.index === j)) }) };
+  };
+  const phases = saved.map((s, i) => left(s, opened[i]!));
+  const local = workspace.technique === "pdf" ? workspace.localStructure?.structure : undefined;
+  const own = local ? left(local, local) : { kept: [], near: [] };
   return {
-    kept: [...kept.flat(), ...local.map((k) => ({ ...k, label: `${k.label} (local structure)` }))],
-    near: opened.flatMap((s, i) => nearSpecialPositions({ ...s, sites: s.sites.filter((_, j) => !kept[i]!.some((k) => k.index === j)) })),
+    kept: [...phases.flatMap((p) => p.kept), ...inLocalStructure(own.kept)],
+    near: [...phases.flatMap((p) => p.near), ...inLocalStructure(own.near)],
   };
 }
