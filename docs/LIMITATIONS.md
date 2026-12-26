@@ -337,7 +337,11 @@ approximate, however plausible its output looks.
   per-axis index bounds (|h| ≤ a/d_min). A list is never truncated; a cell and
   range needing more than 300 000 reflection families (or 6×10⁷ index triples,
   or an index above 2047) is an error naming the cell, as a typo'd or diverged
-  cell usually is.
+  cell usually is. The lines just past the data's end whose peaks reach in count
+  too, so a very large cell can be refused although the data's own range fits:
+  F m -3 m with a = 170 Å at 1.54 Å, data to 90° and peaks 3° wide (7.8×10⁷
+  triples), or P -1 with a = 56.7 Å at a width of 0.1° (295 607 families in the
+  data's own range).
 - Where d_min is: on time of flight, below the fit window's short-d edge the
   list holds every reflection whose own peak support still reaches the edge,
   in one unbroken run down from it (the lines just outside the window are
