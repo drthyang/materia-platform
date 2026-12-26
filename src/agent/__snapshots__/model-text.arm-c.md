@@ -362,7 +362,7 @@ Single-crystal page only. Leaves single measurements out of the fit by their ind
 
 ### set_radiation
 
-Single-crystal page only. The probe and the wavelength the data were measured with, which a reflection file cannot say (a SHELX .hkl or .fcf loads as neutron at 1.54 Å): "xray" (atomic form factors f(s)), "neutron" (scattering lengths, one wavelength) or "neutron-tof" (a Laue measurement, each reflection at its own wavelength). `wavelength` in Å for X-ray and constant-wavelength neutrons: Mo Kα 0.71073, Cu Kα 1.54184, Ag Kα 0.56087. The probe changes every Fc; the wavelength enters the extinction correction (not |F|²). The scale restarts from its best value under the new physics and the last fit is cleared: refine again. For when get_state's probe or wavelength is not what the user says the data are.
+Single-crystal page only. A plain SHELX .hkl gives neither probe nor wavelength. An .fcf or CIF can give both. Check get_state for the values in use. Set the probe to "xray" (atomic form factors f(s)), "neutron" (scattering lengths, one wavelength) or "neutron-tof" (a Laue measurement, each reflection at its own wavelength). For X-rays and constant-wavelength neutrons, give `wavelength` in Å (Mo Kα 0.71073, Cu Kα 1.54184, Ag Kα 0.56087). The probe changes every Fc. The wavelength enters the extinction correction (not |F|²). Change the settings if they differ from the user's measurement. The scale restarts from its best value and the last fit is cleared. Refine again.
 
 ```json
 {

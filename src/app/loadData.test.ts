@@ -239,11 +239,50 @@ describe("loadReflectionDataset — fixed-column .hkl and header-ordered .fcf", 
     expect(loaded.dataset.reflections[0]).toEqual({ h: 1, k: 2, l: 3, iObs: 1000, sigma: 20 });
   });
 
+  const loop = "loop_\n_refln_index_h _refln_index_k _refln_index_l _refln_F_squared_meas\n1 2 3 100";
+  const embedded = "_shelx_hkl_file\n;\n   1   2   310000.00  100.00   1\n;";
+  const wave = "_diffrn_radiation_wavelength";
+  const load = (text: string, wavelength?: number) =>
+    loadReflectionDataset(text, structure, "ds", "x.fcf", wavelength === undefined ? {} : { wavelength });
+
+  it("uses shared radiation only when the measurement names none", () => {
+    const shared = `data_global\n${wave} 0.71073\n`;
+    for (const rows of [embedded, loop]) {
+      const data = `data_I\n${rows}\n`;
+      const other = `data_other\n${wave} 9\n${rows}`;
+      expect(load(shared + data + other).dataset.radiation).toMatchObject({
+        kind: rows === embedded ? "xray" : "neutron", wavelength: 0.71073,
+      });
+      expect(() => load(shared + data + `data_meta\n${wave} 2`)).toThrow(/0\.71073.*2/);
+      expect(load(shared + data + "_diffrn_radiation_probe neutron").dataset.radiation).toEqual({ kind: "neutron", wavelength: 1.54 });
+    }
+  });
+
+  it("skips a placeholder before the embedded measurement", () => {
+    const text = `data_empty\n_shelx_hkl_file ?\n${wave} 9\ndata_I\n${wave} 1.25\n${embedded}`;
+    expect(load(text).dataset.radiation).toMatchObject({ kind: "xray", wavelength: 1.25 });
+  });
+
+  it("keeps embedded HKL when a listing is inside a text field", () => {
+    const listing = loop.replace("_meas", "_meas _refln_F_squared_calc") + " 90";
+    const out = load(`data_I\n_note\n;\n${listing}\n;\n${embedded}`);
+    expect(out.format).toBe("shelx-cif");
+    expect(out.dataset.reflections).toEqual([{ h: 1, k: 2, l: 3, iObs: 10000, sigma: 100 }]);
+    expect(out.dataset.origin).toBeUndefined();
+    const real = load(`data_I\n${listing}\n${embedded}`);
+    expect(real.format).toBe("fcf");
+    expect(real.dataset.origin).toBe("refinement-listing");
+  });
+
   it("takes a reflection loop's own wavelength before CELL, and keeps CELL if it is unknown", () => {
-    const rows = "loop_\n_refln_index_h _refln_index_k _refln_index_l _refln_F_squared_meas _refln_F_squared_sigma\n1 2 3 100 2";
-    const read = (v: string) => loadReflectionDataset(`data_x\n_diffrn_radiation_wavelength ${v}\n_diffrn_radiation_probe neutron\n${rows}`, structure, "ds", "x.fcf", { wavelength: 0.71 });
+    const read = (v: string) => load(`data_x\n${wave} ${v}\n_diffrn_radiation_probe neutron\n${loop}`, 0.71);
     expect(read("3/2").dataset.radiation).toEqual({ kind: "neutron", wavelength: 1.5 });
     expect(read("?").dataset.radiation).toEqual({ kind: "xray", wavelength: 0.71, polarization: 0.5 });
+    expect(read("?").remarks?.join()).toMatch(/neutrons.*no wavelength.*X-rays.*0\.71/);
+    const assumed = load(`data_x\n${wave} 1.25\n${loop}`, 0.71);
+    expect(assumed.dataset.radiation).toEqual({ kind: "xray", wavelength: 1.25, polarization: 0.5 });
+    expect(assumed.remarks?.join()).toMatch(/no probe.*assumed X-rays/);
+    expect(assumed.radiationNamed).toBeUndefined();
     expect(() => read("1,54")).toThrow('_diffrn_radiation_wavelength "1,54" is not a CIF number');
   });
 

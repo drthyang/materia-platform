@@ -109,6 +109,8 @@ function elementFromLabel(label: string, context: LabelContext): string {
 interface CifToken {
   readonly text: string;
   readonly quoted: boolean;
+  /** Untrimmed semicolon field for fixed-column HKL data. */
+  readonly field?: string;
   /** 1-based line the token starts on. */
   readonly line: number;
 }
@@ -160,7 +162,8 @@ function tokenizeCif(text: string): CifToken[] {
     let end = n + 1;
     while (end < lines.length && !lines[end]!.startsWith(";")) body.push(lines[end++]!);
     if (end === lines.length) throw new Error(`CIF line ${n + 1}: the text field opened by ";" is never closed`);
-    tokens.push({ text: body.join("\n").trim(), quoted: true, line: n + 1 });
+    const field = body.join("\n");
+    tokens.push({ text: field.trim(), field, quoted: true, line: n + 1 });
     tokenizeLine(lines[end]!.slice(1), end + 1, tokens);
     n = end;
   }
@@ -236,6 +239,7 @@ function streamRows(headers: readonly string[], values: readonly CifToken[]): Pi
 interface ParsedCif<T = Loop> {
   readonly items: Map<string, string>;
   readonly loops: T[];
+  readonly repeated?: [string, string][];
 }
 
 /** Where a block's `data_` name is kept among its items (no CIF tag starts with a space). */
@@ -277,7 +281,7 @@ export function cifReflectionBlocks(text: string): ParsedCif<CifLoop>[] {
     const headers = tags.map((h) => h.toLowerCase());
     const cut = streamRows(headers, values);
     return { headers, lines: cut.rows.map((_, r) => values[r * headers.length]!.line), ...cut };
-  });
+  }, true);
 }
 
 /**
@@ -287,12 +291,13 @@ export function cifReflectionBlocks(text: string): ParsedCif<CifLoop>[] {
  * refined-XRD blocks must not take its cell from one block and its atoms from
  * another.
  */
-function readBlocks<T>(text: string, readLoop: (headers: string[], values: CifToken[]) => T): ParsedCif<T>[] {
+function readBlocks<T>(text: string, readLoop: (headers: string[], values: CifToken[]) => T, reflections = false): ParsedCif<T>[] {
   const blocks: ParsedCif<T>[] = [];
   let items = new Map<string, string>();
   let loops: T[] = [];
+  let repeated: [string, string][] = [];
   const flush = (): void => {
-    if (items.size > (items.has(BLOCK_NAME) ? 1 : 0) || loops.length > 0) blocks.push({ items, loops });
+    if (items.size > (items.has(BLOCK_NAME) ? 1 : 0) || loops.length > 0) blocks.push({ items, loops, repeated });
   };
 
   const tokens = tokenizeCif(text);
@@ -307,6 +312,7 @@ function readBlocks<T>(text: string, readLoop: (headers: string[], values: CifTo
       flush();
       items = new Map<string, string>([[BLOCK_NAME, t.text.slice(5)]]);
       loops = [];
+      repeated = [];
       i++;
       continue;
     }
@@ -331,6 +337,11 @@ function readBlocks<T>(text: string, readLoop: (headers: string[], values: CifTo
         while (!value.quoted && isValue(tokens[i]) && !tokens[i]!.quoted && tokens[i]!.line === value.line) {
           text += ` ${tokens[i++]!.text}`;
         }
+        if (reflections && key === "_shelx_hkl_file") {
+          if (value.field && text && text !== "?" && text !== ".") items.set(key, value.field);
+          continue;
+        }
+        if (reflections && items.has(key)) repeated.push([key, items.get(key)!]);
         items.set(key, text);
       }
       continue;
@@ -464,7 +475,9 @@ function parseAnisotropicAdps(loops: Loop[], unit: "U" | "B" | "beta", cell: Uni
   const prefix = `_atom_site_aniso_${unit}_`;
   const tags = anisoComponents.map((ij) => prefix.toLowerCase() + ij);
   const normalize = (h: string) => h.toLowerCase().replace("_aniso.", "_aniso_");
-  const loop = findLoop(loops, (h) => h.some((tag) => tags.includes(normalize(tag))));
+  const [loop, second] = loops.filter((l) => l.headers.some((tag) => tags.includes(normalize(tag))));
+  if (second) throw new Error(`_atom_site_aniso_${unit} columns occur in multiple loops`);
+  if (loop?.malformed) throw new Error(loop.malformed);
   const adps = new Map<string, AnisoAdp>();
   if (!loop) return adps;
   const headers = loop.headers.map(normalize);
@@ -551,10 +564,13 @@ function withSpecies(symbol: string, own: OwnSpecies | undefined, neutral: boole
 /** How many entries to show before "and N more". */
 const NOTED_SITES = 6;
 
-function numberNoteOf(readings: string[], adpNote: string): string | null {
-  if (readings.length === 0) return adpNote || null;
+function notedList(readings: string[]): string {
   const more = readings.length > NOTED_SITES ? ` and ${readings.length - NOTED_SITES} more` : "";
-  return `Read ${readings.slice(0, NOTED_SITES).join(", ")}${more}. ${adpNote}`.trim();
+  return readings.slice(0, NOTED_SITES).join(", ") + more;
+}
+
+function numberNoteOf(readings: string[], adpNote: string): string | null {
+  return readings.length ? `Read ${notedList(readings)}. ${adpNote}`.trim() : adpNote || null;
 }
 
 /** The line for the sites whose own loop was not followed, or null. */
@@ -622,7 +638,7 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
     const position: Vec3 = [number(iX), number(iY), number(iZ)];
     const adpType = cifText(row[iAdpType])?.toLowerCase();
     let aniso: AnisoAdp | undefined;
-    if (adpType === undefined || adpType === "uani" || adpType === "bani") {
+    if (adpType === undefined || ["uani", "bani", "beta", "betaani"].includes(adpType)) {
       const u = anisoU.get(label);
       const beta = anisoBeta.get(label);
       const rows = [u, anisoB.get(label), beta];
@@ -631,10 +647,10 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
         ?? rows.find((r) => r?.missing.length)
         ?? (adpType === "uani" ? u : undefined);
       if (aniso) {
-        for (const { item, diagonal } of aniso.missing) {
-          if (diagonal) throw new Error(`${label} ${item} is missing`);
-          filled.push(`${label} ${item} as 0`);
-        }
+        const diagonal = aniso.missing.find((m) => m.diagonal);
+        if (diagonal) throw new Error(`${label} ${diagonal.item} is missing`);
+        const terms = aniso.missing.map(({ item }) => item.replace(/^_atom_site_aniso[._]/i, ""));
+        if (terms.length) filled.push(`${label} ${terms.join(", ")} as 0`);
         if (aniso === beta) converted.push(label);
         readings.push(...aniso.readings);
       }
@@ -665,8 +681,8 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
     return site;
   }));
   const adpNote = [
-    converted.length ? `Converted beta to U for ${converted.join(", ")}.` : "",
-    filled.length ? `Read ${filled.join(", ")}.` : "",
+    converted.length ? `Converted beta to U for ${notedList(converted)}.` : "",
+    filled.length ? `Read ${notedList(filled)}.` : "",
   ].filter(Boolean).join(" ");
   return { sites, symbolNote: symbolNoteOf(notFollowed), adpNote };
 }

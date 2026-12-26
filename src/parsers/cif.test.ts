@@ -174,10 +174,36 @@ Fe1 ${row}
     const { structure, numberNote } = parseCifWithSnaps(site + (uRow ? tensor("U", uRow) : "") + tensor("B", partialB));
     const d = 1.5791 / (8 * Math.PI ** 2);
     expect(structure.sites[0]!.adp).toEqual({ kind: "anisotropic", uAniso: [d, d, d, 0, 0, 0] });
-    expect(numberNote).toContain("Fe1 _atom_site_aniso_B_12");
+    expect(numberNote).toContain("Fe1 B_12");
   });
 
   const beta = tensor("BeTa", "0.030(1) 0.020(2) 0.010(3) -0.004(1) 0.002(2) 0.003(1)");
+  it("treats beta and betaani as untyped sites", () => {
+    for (const type of ["beta", "BeTaAnI"]) {
+      expect(parseCif(typed(type) + beta).sites[0]!.adp).toEqual(parseCif(iron + beta).sites[0]!.adp);
+    }
+  });
+
+  it("refuses tensor columns of one kind split across loops", () => {
+    for (const unit of ["U", "B", "beta"]) {
+      const prefix = `_atom_site_aniso_${unit}_`;
+      const header = "loop_\n_atom_site_aniso_label\n";
+      const diag = `${header}${prefix}11 ${prefix}22 ${prefix}33\nFe1 1 2 3\n`;
+      const cross = `${header}${prefix}12\nFe1 .01\n`;
+      expect(() => parseCif(iron + diag + cross)).toThrow(new RegExp(`${unit}.*loops`));
+    }
+  });
+
+  it("groups missing terms by atom and limits both notes to six atoms", () => {
+    const labels = Array.from({ length: 8 }, (_, i) => `Fe${i + 1}`);
+    const sites = iron.replace("Fe1 0 0 0", labels.map((l) => `${l} 0 0 0`).join("\n"));
+    const rows = tensor("beta", "").replace("Fe1 ", labels.map((l) => `${l} 1 2 3 ? ? 0`).join("\n"));
+    const { numberNote } = parseCifWithSnaps(sites + rows);
+    expect(numberNote).toContain("Fe1 beta_12, beta_13 as 0");
+    expect(numberNote?.match(/and 2 more/g)).toHaveLength(2);
+    expect(numberNote).not.toMatch(/Fe[78]/);
+  });
+
   it("converts triclinic beta and its uncertainties and gives the direct neutron F²", () => {
     const triclinic = iron.replace("_b 5", "_b 6").replace("_c 5", "_c 7")
       .replace("alpha 90", "alpha 75").replace("beta 90", "beta 103").replace("gamma 90", "gamma 112");
@@ -211,7 +237,7 @@ Fe1 ${row}
     const rows = tensor("beta", partialU) + "Fe2 1 2 3 ? ? ?\n";
     const { numberNote } = parseCifWithSnaps(sites + rows);
     expect(numberNote).toMatch(/converted beta.*Fe1.*Fe2/i);
-    expect(numberNote).toContain("Fe2 _atom_site_aniso_beta_23 as 0");
+    expect(numberNote).toContain("Fe2 beta_12, beta_13, beta_23 as 0");
   });
 
   it("prefers complete U then B then beta before partial rows", () => {
@@ -230,7 +256,7 @@ Fe1 ${row}
     const { structure, numberNote } = parseCifWithSnaps(iron + rows);
     expect(structure.sites[0]!.adp).toEqual({ kind: "anisotropic", uAniso: [0.01, 0.02, 0.03, 0, -0.001, 0.003] });
     expect(structure.sites[0]!.su!.uAniso![4]).toBeCloseTo(0.002, 13);
-    expect(numberNote).toBe("Read Fe1 _atom_site_aniso_U_12 as 0.");
+    expect(numberNote).toBe("Read Fe1 U_12 as 0.");
   });
 
   it("converts dotted beta in a magnetic CIF only for the atoms using it", () => {
@@ -261,7 +287,7 @@ Fe1 ${row}
       expect(structure.sites[0]!.adp).toEqual({ kind: "anisotropic", uAniso: [
         expect.closeTo(1 / divisor, 12), expect.closeTo(2 / divisor, 12), expect.closeTo(3 / divisor, 12), 0, 0, 0,
       ] });
-      for (const ij of ["12", "13", "23"]) expect(numberNote).toContain(`Fe1 _atom_site_aniso_${unit}_${ij} as 0`);
+      expect(numberNote).toContain(`Fe1 ${unit}_12, ${unit}_13, ${unit}_23 as 0`);
     }
   });
 

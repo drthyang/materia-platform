@@ -63,10 +63,10 @@ describe("a reflection file the app does not take", () => {
     expect(a.notice()).toContain("Ga1 _atom_site_aniso_U_11");
   });
 
-  it("shows a bad wavelength in a short reflection loop named .cif", async () => {
+  it("shows a bad wavelength in a short .fcf reflection loop", async () => {
     const a = await app();
     await a.load("Load CIF", "s.ins", ins(4));
-    await a.load("Load data", "short.cif", `data_short
+    await a.load("Load data", "short.fcf", `data_short
 _diffrn_radiation_wavelength 1,54
 loop_
 _refln_index_h _refln_index_k _refln_index_l _refln_F_squared_meas

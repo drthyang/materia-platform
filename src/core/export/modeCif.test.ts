@@ -98,7 +98,7 @@ _atom_site_aniso_beta_33
 sr_1 .01 .02 .03
 `;
     expect(() => parseModeCif(child.replace("sr_1 .01", "sr_1 ?"))).toThrow("sr_1 _atom_site_aniso_beta_11");
-    expect(parseModeCif(child).numberNote).toContain("sr_1 _atom_site_aniso_beta_12 as 0");
+    expect(parseModeCif(child).numberNote).toContain("sr_1 beta_12, beta_13, beta_23 as 0");
   });
 
   it("carries the child's number note into the mode CIF", () => {

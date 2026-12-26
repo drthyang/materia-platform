@@ -479,7 +479,10 @@ release fixes bugs.
 
 ### Fixed
 
-- Reflection CIFs now use the full wavelength or say why it cannot be used. The structure reader converts beta to U, refuses missing diagonals and names missing cross terms set to zero. Reload affected files to correct saved values.
+- Reflection CIFs now use the full wavelength and report probe assumptions.
+  The structure reader converts beta to U and summarizes missing cross terms set to zero.
+  It rejects missing diagonals in selected tensors and tensor columns split across loops.
+  Reload affected files to correct saved values.
 - The CIF reader could cut numbers short and miss anisotropic U without a type or anisotropic B.
   Projects saved from such a CIF keep the old values. Load the CIF again to correct them.
 - Two atoms whose coordinates in a CIF differ by more than 1 along an axis are no longer taken as one

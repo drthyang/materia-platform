@@ -43,7 +43,7 @@ describe("MCP tool handlers", () => {
     expect(() => parse_structure({ cif: cif.replace("Mn .01", "Mn .") })).toThrow("Mn _atom_site_aniso_beta_11");
     const note = parse_structure({ cif }).notes?.join(" ");
     expect(note).toMatch(/converted beta/i);
-    expect(note).toContain("Mn _atom_site_aniso_beta_23 as 0");
+    expect(note).toContain("Mn beta_12, beta_13, beta_23 as 0");
   });
 
   it("parse_structure refuses to guess an origin choice, and takes spaceGroupSetting", () => {

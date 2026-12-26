@@ -6,7 +6,7 @@ describe("CIF radiation", () => {
   it.each([
     ["7.1073e-1", 0.71073], ["'3/2'", 1.5], ['\n"7.1073D-1(2)"', 0.71073], ["1.5418(2)", 1.5418],
   ] as const)("reads the whole value %s", (raw, wavelength) => {
-    expect(cifRadiation(`${tag} ${raw} # comment`)).toEqual({ kind: "xray", wavelength });
+    expect(cifRadiation(`${tag} ${raw} # comment`)).toEqual({ wavelength });
   });
 
   it.each(["1,54", "1.5x", "1/0", "1e400"])("refuses %s by name", (raw) => {
@@ -41,6 +41,25 @@ _diffrn_radiation_type
   it("takes radiation from the reflection block", () => {
     const text = `data_other\n${tag} 9\ndata_run\n${tag} 1.25\nloop_\n_refln_index_h _refln_index_k _refln_index_l _refln_F_squared_meas\n1 0 0 123`;
     expect(cifRadiation(text)?.wavelength).toBe(1.25);
+  });
+
+  it("checks repeated wavelength items in one block", () => {
+    const text = `${tag} 0.71\n${tag} `;
+    expect(() => cifRadiation(text + "1.54")).toThrow(/_diffrn_radiation_wavelength.*0\.71.*1\.54/);
+    expect(cifRadiation(text + "0.710")?.wavelength).toBe(0.71);
+  });
+
+  it("refuses electrons by probe or type and treats gamma as X-rays", () => {
+    for (const item of ["_diffrn_radiation_probe", "_diffrn_radiation_type"]) {
+      expect(() => cifRadiation(`${tag} 1\n${item} electron`)).toThrow(/electron/i);
+      expect(() => cifRadiation(`${item} electron`)).toThrow(/electron/i);
+      expect(cifRadiation(`${tag} 1\n${item} gamma`)?.kind).toBe("xray");
+    }
+  });
+
+  it("reads dotted radiation items and loop columns", () => {
+    const text = "loop_\n_diffrn_radiation_wavelength.value _diffrn_radiation.probe\n1.25 neutron\n_diffrn_radiation.type 'beam A'";
+    expect(cifRadiation(text)).toEqual({ kind: "neutron", wavelength: 1.25, name: "beam A" });
   });
 
   it("checks every loop row and names distinct wavelengths", () => {

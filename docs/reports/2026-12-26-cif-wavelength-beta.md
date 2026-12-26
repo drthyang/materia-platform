@@ -2,45 +2,43 @@
 
 2026-12-26
 
-## What was wrong
+## Reflection files
 
-A reflection CIF could give a wavelength of `7.1073e-1` and MATERIA would use 7.1073 Å. It read `1,54` as 1 Å.
-The structure reader skipped beta tensors. It could drop a partial tensor or put zero on a missing diagonal.
+The page and `parse_single_crystal_data` now read the full CIF wavelength.
+For example, `7.1073e-1` gives 0.71073 Å. The reader rejects `1,54`, nonpositive values and conflicting wavelengths. Equal values can repeat.
 
-## What changed
+The measurement block takes priority. If it gives no wavelength, type or probe, the reader checks all blocks without measurements.
+A reflection loop or a text field containing embedded HKL counts as a measurement.
+A placeholder such as `_shelx_hkl_file ?` does not count. The reader ignores listings inside text fields.
 
-- The reader takes the wavelength, radiation type and probe from CIF items or loops in the measurement's block. It skips tags inside text fields. It reads quotes, fractions, exponents and uncertainties as for the cell.
-- A wavelength must be positive. Several different wavelengths stop the read and the error lists them. Repeats are fine. A missing item, `?` or `.` names no wavelength.
-- For each anisotropic or untyped atom, the reader tries complete nonzero rows in order of U, B, beta. Then it tries partial rows in that order. Six missing values count as no row. The rules for isotropic atoms and all-zero rows stay the same.
-- The reader divides beta and its uncertainty by 2π² a*ᵢ a*ⱼ to get U and its uncertainty. The reciprocal lengths are in Å⁻¹.
-- In the chosen row a missing 11, 22 or 33 stops the read. A missing 12, 13 or 23 becomes zero. This also holds when a whole column is absent.
+With a wavelength, the type or probe selects the scattering factors.
+Gamma uses X-ray scattering. The reader refuses electron radiation.
+Without a type or probe, embedded HKL assumes X-rays. A loop assumes neutrons unless the structure supplies a CELL wavelength. Then it assumes X-rays.
+Both routes keep the CIF wavelength.
 
-## What moves
+Without a wavelength, a loop uses X-rays at the CELL wavelength if available.
+Otherwise it uses neutrons at 1.54 Å. Embedded HKL without a wavelength uses neutrons at 1.54 Å.
+When only the probe or only the wavelength is known, the page and the MCP tool’s `note` explain what was used.
 
-One Fe at the origin in a triclinic cell, measured with neutrons. For (1 2 −1) the beta exponent is −0.088. The test uses (9.45 exp(−0.088))² directly.
+`src/parsers/detectFormat.ts` is unchanged from `61643cd3`.
+The detector classifies the test profile as powder even with a reflection list present.
 
-| | old | new | by hand |
-|---|---:|---:|---:|
-| F²(3 0 0) | 89.30 | 52.04 | 52.04 |
-| F²(1 2 −1) | 89.30 | 74.89 | 74.89 |
-| F²(−2 1 3) | 89.30 | 55.26 | 55.26 |
-| F²(1 1 1) | 89.30 | 78.89 | 78.89 |
+## Structure files
 
-A reflection loop (`.fcf`, or a `.cif` with one) that names its wavelength used to load as neutron at 1.54 Å, or as X-ray at the structure file's CELL wavelength. It now loads with its own radiation and wavelength. A fit of such a file therefore changes: the scattering factors are those of X-rays when the file says X-rays. A CIF that names a wavelength and neither type nor probe is taken as X-ray, as embedded data were before.
+The reader treats `beta` and `betaani` like an omitted displacement type.
+It prefers complete nonzero tensors in U, B, beta order, then partial tensors in the same order.
+It divides beta and its uncertainty by 2π² a*ᵢ a*ⱼ to obtain U and its uncertainty.
 
-## What users see besides
+Columns of the same tensor kind in separate loops stop the read.
+A missing diagonal in the selected tensor also stops the read.
+Missing cross terms become zero. The notes group them by atom.
+The beta conversion list and the cross-term list each show up to six atoms and count the rest.
 
-The page notice and the MCP error name the item and, for a tensor, the atom. Notes name the atoms converted from beta and each value set to zero.
-The page and `parse_single_crystal_data` read both reflection loops and embedded HKL data. The tool reports `shelx-cif` for the latter.
+Saved projects keep their values. Reload affected files to apply the corrections.
 
-## Evidence
+## Checks
 
-- On `61643cd3`, 35 tests failed in the seven changed test files. With the fix, 368 passed in 13 files. Ten needed local data and were skipped.
-- All eight bundled CIF and mCIF files gave identical results through the ordinary and magnetic readers, with default settings and with P 1 requested. The same space-group errors remain.
-- Type checking and lint on the changed source files passed. The full suite and pinned validation were not run.
-
-## Not done
-
-A file that lists Cu Kα1 and Kα2 as two wavelengths is refused, since MATERIA takes one wavelength for a crystal. Keep one of them, or the weighted mean, in the file.
-
-Saved projects keep their old values. Load the files again to correct them.
+- On `0f578400`, all 12 new tests failed. They pass now.
+- 1,977 tests pass and 178 are skipped, in the parser, export, tool and Copilot folders and the two page loaders' tests. TypeScript and ESLint pass.
+- Every CIF, mCIF and reflection file in the repository gives the same structure, dataset and notes as on `61643cd3`, digit by digit.
+- The two updated agent snapshots cover `set_radiation`.
