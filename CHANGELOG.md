@@ -484,6 +484,9 @@ release fixes bugs.
 - Two atoms whose coordinates in a CIF differ by more than 1 along an axis are no longer taken as one
   shared site (they had one B, one position and one occupancy total between them). A project saved
   with this error names the affected atoms when it opens.
+- The warning about atoms that an older version took as one site returns at each opening until the
+  structure is loaded again. A fit made after it is kept, also when the atoms shared a moment.
+  Atoms that a special position joins no longer give the warning.
 - **Riding hydrogens on the powder and PDF pages** (a structure that carries them, from an MCP
   caller or a project): a riding hydrogen has no B, U or position row of its own there, as on
   the single-crystal page; hydrogens that share one refined U_iso have one "shared B" row; the

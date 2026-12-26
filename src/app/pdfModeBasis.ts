@@ -33,7 +33,7 @@ import { withoutCrossBatchFit } from "@/app/reopenMergedFit";
 import { readOtherwiseText, withoutSatelliteFit } from "@/app/reopenSatelliteFit";
 import { withoutMergedSatellitesFit } from "@/app/reopenMergedSatellites";
 import { riderOwnBinding, withoutRiderRows } from "@/app/reopenRidingRows";
-import { sharedSiteNote } from "@/app/reopenSharedSites";
+import { sharedSitesOf, withOwnMoments } from "@/app/reopenSharedSites";
 import { severalKText } from "@/core/export/fullprofInt";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfWorkspace, Workspace } from "@/core/project/types";
@@ -200,10 +200,12 @@ function atomicReopen(structure: StructureModel, ws: PdfWorkspace, saved: readon
  * step): a PDF workspace on an earlier own-mode basis converted, with the note
  * to show; a single-crystal one without a fit of equivalents merged across
  * batches, or of indices cut to whole numbers, with its note; throws
- * ProjectFileError, with the plain reason, when it is refused.
+ * ProjectFileError, with the plain reason, when it is refused. `saved` are the
+ * file's structures before the snap; the result's `structures`, when given,
+ * take the place of `structures` (a mark of atoms taken as one site).
  */
-export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace, saved = structures): { readonly workspace: Workspace; readonly note: string | null; readonly keepPowderRows?: boolean } {
-  const sites = sharedSiteNote(saved, ws);
+export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace, saved = structures): { readonly workspace: Workspace; readonly note: string | null; readonly structures?: readonly StructureModel[]; readonly keepPowderRows?: boolean } {
+  const sites = sharedSitesOf(saved, structures, ws);
   const opened = reopenedByPage(structures, ws);
   // A moment in Cartesian components that the magnetic modes drive (a project written by hand or by an MCP client): read along the
   // crystal axes now, which changes its calculated intensities. The model is taken along the axes (so a save by this version stores it
@@ -212,8 +214,10 @@ export function reopenedWorkspace(structures: readonly StructureModel[], ws: Wor
   if (!sites && !cartesian) return opened;
   let workspace = opened.workspace;
   if (cartesian) workspace = alongAxesWithoutFit(structures, workspace);
-  // Powder keeps its saved rows. The other pages rebuild them with separate sites.
-  if (sites?.main && workspace.technique !== "powder") {
+  // Powder keeps its saved rows and fit. The other pages rebuild the atoms' rows with separate sites; the moment rows,
+  // which no page rebuilds, are taken apart here, so the wrong ties are gone and the next fit is kept.
+  if (sites?.found && workspace.technique !== "powder") {
+    workspace = withOwnMoments(workspace, sites.moments);
     // A basis conversion can already have dropped the result but left its errors.
     const { lastResult: _r, ...refinement } = workspace.refinement;
     workspace = { ...workspace, refinement: { ...refinement, parameters: refinement.parameters.map(withoutEsd) } };
@@ -226,8 +230,8 @@ export function reopenedWorkspace(structures: readonly StructureModel[], ws: Wor
       };
     }
   }
-  const note = [opened.note, cartesian, sites?.note].filter(Boolean).join(" ");
-  return { workspace, note, ...(sites && workspace.technique === "powder" ? { keepPowderRows: true } : {}) };
+  const note = [opened.note, cartesian, sites?.note].filter(Boolean).join(" ") || null;
+  return { workspace, note, ...(sites?.structures ? { structures: sites.structures } : {}), ...(sites?.found && workspace.technique === "powder" ? { keepPowderRows: true } : {}) };
 }
 
 /** The workspace with its magnetic models along the crystal axes of the cell at its values, and without its saved fit or esds. */

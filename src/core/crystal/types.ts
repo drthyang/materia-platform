@@ -203,6 +203,13 @@ export interface DistanceRestraint {
   readonly pairs: readonly RestrainedPair[];
 }
 
+/** Atoms on different positions that an older version tied as one site. */
+export interface TakenAsOneSite {
+  readonly labels: readonly string[];
+  /** What was tied: "position", "bIso", "uAniso", "occupancy", "moment" or "spin". */
+  readonly kinds: readonly string[];
+}
+
 export interface StructureModel {
   readonly id: string;
   readonly name: string;
@@ -220,4 +227,6 @@ export interface StructureModel {
   readonly riding?: readonly RidingRule[];
   /** Distance restraints (SHELXL's DFIX and SADI) the fit carries beside the data. */
   readonly restraints?: readonly DistanceRestraint[];
+  /** Written on opening a project with such ties, and kept until the structure is loaded again, for the warning alone (app/reopenSharedSites.ts). */
+  readonly takenAsOneSite?: readonly TakenAsOneSite[];
 }

@@ -176,7 +176,7 @@ function orthonormalModes(cell: UnitCell, modes: readonly FourierMode[]): Fourie
 
 /** Label a (cos, sin) mode: "Mx" for a pure direction, "Mx + i·My" for a
  *  symmetry-forced helical/elliptical coupling. */
-function describeFourierMode(m: FourierMode): string {
+export function describeFourierMode(m: FourierMode): string {
   if (isZero3(m.sin)) return describeMomentMode(m.cos);
   if (isZero3(m.cos)) return `i·${describeMomentMode(m.sin)}`;
   return `${describeMomentMode(m.cos)} + i·${describeMomentMode(m.sin)}`;

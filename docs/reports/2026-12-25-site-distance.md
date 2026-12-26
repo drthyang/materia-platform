@@ -25,11 +25,11 @@ On the powder and PDF pages O1 also got occupancy 0 (the site's total minus C1's
 
 ## Projects saved with the error
 
-Opening a project or returning to a history step checks the saved rows. It uses the coordinates as saved, before any snap to special positions. One note names up to six affected atoms per model and counts the rest. The last atom in an occupancy sum can be affected even if it shares the first atom's position. Its occupancy depends on all the others.
+Opening a project or returning to a history step checks the saved rows. Two atoms that are one site after the snap to special positions are no mistake (until 2026-12-26 the check used the coordinates as saved). One note names up to six affected atoms per model and counts the rest. The last atom in an occupancy sum can be affected even if it shares the first atom's position. Its occupancy depends on all the others.
 
 A moment row can tie several sites to the same magnitude. In `Fe1+1 M 1 (Mx) =|M| Co1`, `Fe1+1` can mean Fe1 and one more atom or a single atom named Fe1+1. Co1 shares only the magnitude. Equal magnitudes alone give no warning. If both Fe+1 and Fe+2 could give the size of the Fe group, the row gives no note.
 
-On the powder page the values, ties, free or held settings and fit stay as saved. The note reads “C1 and O1 were treated as one site by mistake when this project was saved. Load the structure again and refit.”
+On the powder page the ties, free or held settings and fit stay as saved, and so do the values, except that a tied row shows the value its tie gives. The note reads “C1 and O1 were treated as one site by mistake when this project was saved. Load the structure again and refit.”
 
 The single-crystal and PDF pages rebuild the main structure's rows. If its grouping was wrong, they clear its saved fit. They remove error bars even when the file has no fit result. The PDF page also removes spin parameter errors and the last boxcar run. It keeps the scan plan.
 
@@ -39,9 +39,9 @@ The PDF page keeps the local structure's rows, fit window and Rw. If only the lo
 
 ## Limits
 
-The note cannot recover the original values. Once the rebuilt rows are saved, they no longer show the mistaken grouping. On the single-crystal and PDF pages this can happen just by saving after opening.
+The note cannot recover the original values. Since 2026-12-26 it returns at each opening until the structure is loaded again ([report](./2026-12-26-one-site-warning.md)). Before that, it was gone once the rebuilt rows were saved. On the single-crystal and PDF pages saving after opening was enough.
 
-On the powder page, changing the number of background terms rebuilds the rows. In the C1 and O1 example, changing the count from two to three, saving and opening again left O1 at occupancy 0 with no note. Load the affected structure again and refit.
+On the powder page, changing the number of background terms rebuilds the rows. In the C1 and O1 example, changing the count from two to three left O1 at occupancy 0. It still does, but the note now stays. Load the affected structure again and refit.
 
 In an affected powder project saved before 2026-10-25, a real shared site has no occupancy tie either, and it stays without one, because every row opens as saved. Its occupancies can then refine to a sum other than 1. Load the structure again before refitting.
 
