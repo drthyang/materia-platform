@@ -22,9 +22,8 @@
  * are data (col 0 = r, col 1 = G, optional dG column), and a `#L` column-label
  * line — when present — names the columns authoritatively. A `start data` line,
  * when there is one, ends the header: numeric rows above it are the header's own.
- * A table whose r (or Q) strictly falls from its first row to its last is turned
- * over: the page and the tools take the first point as the lowest r and the last
- * as the highest. Rows in any other order stay as the file has them.
+ * Points whose r strictly falls from the first to the last are turned over: the
+ * page and the tools take the first as the lowest r and the last as the highest.
  *
  * Pure `string → PdfPattern`; no DOM, no side effects.
  */
@@ -157,17 +156,6 @@ function numericRows(text: string): number[][] {
   }
 }
 
-/** The rows whose end tells S(Q) by name: the file's, or the table's own turned over where Q strictly falls. */
-function rowsUpToHighQ(text: string): readonly (readonly number[])[] {
-  try {
-    const table = readPdfTable(text, []);
-    if (table.fell) return table.rows;
-  } catch {
-    // the reader of the file's format says why it is refused
-  }
-  return numericRows(text);
-}
-
 /** True if `text`/`filename` looks like a reduced-PDF file (for format routing). */
 export function looksLikePdf(text: string, filename = ""): boolean {
   if (/\.(gr|sgr|sq|fq)$/i.test(filename)) return true;
@@ -175,7 +163,7 @@ export function looksLikePdf(text: string, filename = ""): boolean {
   // route them by a name that SAYS S(Q) and an ordinate that settles flat at 1
   // — both, so neither a powder file called "SQ" nor a stray baseline-1 table
   // is captured.
-  if (SQ_NAME.test(filename.replace(/\.[^.]+$/, "")) && flatUnitTail(rowsUpToHighQ(text))) return true;
+  if (SQ_NAME.test(filename.replace(/\.[^.]+$/, "")) && flatUnitTail(numericRows(text))) return true;
   const head = text.slice(0, 800);
   return (
     /diffpy\.pdfgetx/i.test(head) ||
@@ -220,12 +208,7 @@ export function readPdfData(text: string, opts: ParsePdfOptions = {}): { readonl
   return { pattern: patternOf(text, opts, leftOut), leftOut };
 }
 
-/**
- * The header, the points and the rows `classifyReducedKind` reads. Where the
- * abscissa strictly falls (`fell`) the points are turned over, and the rows are
- * theirs, by the named columns; else the rows are the file's, columns as written.
- */
-function readPdfTable(text: string, leftOut: LeftOutRow[]): { header: string; points: PdfPoint[]; rows: readonly (readonly number[])[]; fell: boolean } {
+function patternOf(text: string, opts: ParsePdfOptions, leftOut: LeftOutRow[]): PdfPattern {
   const lines = text.split(/\r?\n/);
   const headerParts: string[] = [];
   let labelLine: string | undefined;
@@ -272,13 +255,8 @@ function readPdfTable(text: string, leftOut: LeftOutRow[]): { header: string; po
     const s = cols.sigma >= 0 ? row[cols.sigma] : undefined;
     points.push(s !== undefined ? { r, gObs: g, sigma: s } : { r, gObs: g });
   }
-  const fell = strictlyFalls(points.map((p) => p.r));
-  if (fell) points.reverse();
-  return { header, points, rows: fell ? points.map((p) => [p.r, p.gObs]) : rows, fell };
-}
+  if (strictlyFalls(points.map((p) => p.r))) points.reverse();
 
-function patternOf(text: string, opts: ParsePdfOptions, leftOut: LeftOutRow[]): PdfPattern {
-  const { header, points, rows } = readPdfTable(text, leftOut);
   const name = opts.name ?? opts.filename?.replace(/\.[^.]+$/, "") ?? "PDF pattern";
   const id = opts.id ?? name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   const composition = header.match(/composition\s*=\s*([^\n#]+)/i)?.[1]?.trim();

@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { classifyReducedKind, looksLikePdf, parsePdfData, readPdfData } from "@/parsers/pdfData";
+import { detectDataFormat } from "@/parsers/detectFormat";
+import { looksLikePdf, parsePdfData, readPdfData } from "@/parsers/pdfData";
+import { parsePowderData } from "@/parsers/powderData";
 import { fgrToPattern, parseFgr } from "@/parsers/fgrData";
 import { ComputeClient } from "@/workers/computeClient";
 import { GATA4SE8_GR } from "@/examples/gata4se8PdfData";
@@ -74,9 +76,14 @@ describe("the row order of a G(r) file", () => {
     expect(falls).toEqual(rises);
   });
 
-  it("the rows left out are named in the file's order", () => {
-    const { leftOut } = readPdfData("#### start data\n#L r G(r)\n4 40\n3 --\n2 20\n1 --\n0 0\n", { filename: "a.gr" });
+  it("a falling file with rows left out is turned over, and they are named in the file's order", () => {
+    const { pattern, leftOut } = readPdfData("#### start data\n#L r G(r)\n4 40\n3 --\n2 20\n1 --\n0 0\n", { filename: "a.gr" });
     expect(leftOut.map((l) => l.line)).toEqual([4, 6]);
+    expect(pattern.points).toEqual([{ r: 0, gObs: 0 }, { r: 2, gObs: 20 }, { r: 4, gObs: 40 }]);
+    expect(pattern.rstep).toBe(2);
+    const fgr = parseFgr("#### start data\n#L r(A) G(r) Gdiff\n4 40 1\n3 -- 1\n2 20 1\n0 0 1\n");
+    expect(fgr.leftOut.map((l) => l.line)).toEqual([4]);
+    expect(fgrToPattern(fgr).points).toEqual([{ r: 0, gObs: 1 }, { r: 2, gObs: 21 }, { r: 4, gObs: 41 }]);
   });
 
   it("the page opens the falling file on the rising file's window and fits the same points, bit for bit", async () => {
@@ -127,37 +134,57 @@ describe("a file in any other order is read as it stands", () => {
   });
 });
 
-describe("the row order of an S(Q) file", () => {
-  // S(Q) settles at 1 at high Q: the tail that says which function a file holds is its high-Q end.
-  const rows = Array.from({ length: 400 }, (_, i) => {
-    const q = 0.5 + 0.05 * i;
-    return `${q.toFixed(3)} ${(1 + 2 * Math.exp(-q / 2) * Math.sin(2.5 * q) - 0.9 * Math.exp(-q)).toFixed(8)}`;
-  });
-  const text = (order: (r: string[]) => string[]): string => `# X Y\n${order(rows).join("\n")}\n`;
+describe("which file is taken for what does not depend on the reversal", () => {
+  // The expected values are those of the reader before it. Each table falls.
+  const NINE = [9, 8, 7, 6, 5, 4, 3, 2, 1];
+  const flat = (x: number): number => (x >= 7 ? 1 : 0);
 
-  it("falling rows are taken for the function the rising file holds", () => {
-    const order = falling;
-    // StoG writes S(Q) to `.fq`; Mantid writes it to a `.dat` named for it.
-    for (const filename of ["stog.fq", "PG3_1_SQ.dat"]) {
-      expect(looksLikePdf(text(order), filename), filename).toBe(true);
-      expect(parsePdfData(text(order), { filename }), filename).toEqual(parsePdfData(text((r) => r), { filename }));
-    }
-    expect(parsePdfData(text(order), { filename: "stog.fq" }).sourceKind).toBe("sq");
-    expect(classifyReducedKind(text((r) => r), "stog.fq", rows.map((l) => l.split(" ").map(Number)))).toBe("sq");
+  it.each([["", []], [" with a damaged row", ["7 0.1 --"]]] as const)("an F(Q) file that is 1 at high Q stays F(Q)%s", (_, damaged) => {
+    const rows = NINE.flatMap((q) => [...(q === 7 ? damaged : []), `${q} 0.1 ${flat(q)}`]);
+    const { pattern, leftOut } = readPdfData(`#L Q dF(Q) F(Q)\n${rows.join("\n")}\n`, { filename: "test.fq" });
+    expect(leftOut).toHaveLength(damaged.length);
+    expect(pattern.sourceKind).toBe("fq");
+    const at = pattern.points[9]!;
+    expect(at.r).toBeCloseTo(0.1, 12);
+    expect(at.gObs).toBeCloseTo(1.11614549, 8);
+    expect(at.sigma).toBeCloseTo(0.08804307, 8);
   });
 
-  it("a row of numbers above `start data` is not one of the table's", () => {
-    // Mantid's four columns, Q 0.5 to 30, under a header row of numbers.
+  it("a G(r) whose first column is G stays G(r), its points in rising r", () => {
+    const text = `# PDF from Mantid\n#L G(r) r dG(r)\n${NINE.map((r) => `${flat(r)} ${r} 0.1`).join("\n")}\n`;
+    expect(looksLikePdf(text, "G.dat")).toBe(true);
+    const p = parsePdfData(text, { filename: "G.dat" });
+    expect(p.sourceKind).toBe("gr");
+    expect(p.points).toEqual([...NINE].reverse().map((r) => ({ r, gObs: flat(r), sigma: 0.1 })));
+  });
+
+  it("powder and reflection files named SQ stay what they are", () => {
+    const lab6 = `# 2theta I sigma\n${[1, 1, 1, 60, 50, 40, 30, 20, 10].map((y, i) => `${29 - i} ${y} 1`).join("\n")}\n`;
+    expect(looksLikePdf(lab6, "LaB6_SQ.xy")).toBe(false);
+    expect(detectDataFormat({ text: lab6, filename: "LaB6_SQ.xy" })).toMatchObject({ dataType: "powder", xUnit: "twoTheta" });
+    expect(parsePowderData(lab6, { id: "a", name: "a", xUnit: "twoTheta", radiation: { kind: "neutron", wavelength: 1.54 } }).points).toHaveLength(9);
+    const dSpacing = `# d-spacing (Angstrom) Intensity sigma\n${[1, 1, 1, 60, 50, 40, 30, 20, 10].map((y, i) => `${(4.5 - 0.5 * i).toFixed(1)} ${y} 1`).join("\n")}\n`;
+    expect(detectDataFormat({ text: dSpacing, filename: "LaMnO3_SQ.xye" })).toMatchObject({ dataType: "powder", xUnit: "dSpacing" });
+    const pad = (v: number | string, w: number): string => String(v).padStart(w);
+    const hkl = `${NINE.map((h, i) => `${pad(h, 4)}${pad(i < 3 ? 1 : 2, 4)}${pad(0, 4)}${pad("100.00", 8)}${pad("1.00", 8)}`).join("\n")}\n`;
+    expect(detectDataFormat({ text: hkl, filename: "run_SQ.hkl" }).dataType).toBe("single-crystal");
+  });
+
+  it("an S(Q) whose highest Q has no error is recognised", () => {
+    const rows = [10, ...NINE].map((q) => (q === 10 ? "10 1.12 NaN" : `${q} 1 0.01`));
+    const text = `# Q S(Q) E\n${rows.join("\n")}\n`;
+    expect(looksLikePdf(text, "PG3_1_SQ.dat")).toBe(true);
+    expect(parsePdfData(text, { filename: "PG3_1_SQ.dat" }).sourceKind).toBe("sq");
+  });
+
+  it("a row of numbers above `start data` counts as it did", () => {
     const table = Array.from({ length: 591 }, (_, i) => {
       const q = 0.5 + 0.05 * i;
       return `${q.toFixed(3)} ${(1 + 2 * Math.exp(-q / 2) * Math.sin(2.5 * q)).toFixed(8)} 0 0.01`;
     });
-    const file = (rows: string[]) => `2000 300 0.5 30\n#### start data\n${rows.join("\n")}\n`;
-    const read = (rows: string[]) => parsePdfData(file(rows), { filename: "PG3_1_SQ.dat" });
-    expect(looksLikePdf(file(table), "PG3_1_SQ.dat")).toBe(true);
-    expect(read(table).sourceKind).toBe("sq");
-    expect(looksLikePdf(file(falling(table)), "PG3_1_SQ.dat")).toBe(true);
-    expect(read(falling(table))).toEqual(read(table));
+    const text = `2000 300 0.5 30\n#### start data\n${table.join("\n")}\n`;
+    expect(looksLikePdf(text, "PG3_1_SQ.dat")).toBe(true);
+    expect(parsePdfData(text, { filename: "PG3_1_SQ.dat" }).sourceKind).toBe("sq");
   });
 });
 
