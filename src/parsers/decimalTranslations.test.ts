@@ -88,6 +88,26 @@ describe.each([
   });
 });
 
+// Sums of these shifts reach 0.999 by two routes that differ in the last bit.
+it.each([
+  { group: "P 3 2 1", places: 4, origin: [4995, 0, 833], count: 6 },
+  { group: "I 2 3", places: 3, origin: [760, 200, 261], count: 24 },
+] as const)("keeps the $count operations of $group when a shift is 0.999", ({ group, places, origin, count }) => {
+  expect(iron(shifted(fractional(group), origin, places)).spaceGroup.operations).toHaveLength(count);
+});
+
+it("keeps six operations and a full site in SHELX P 3 2 1 at origin (0.824,0.649,0.397)", () => {
+  const [, ...symm] = shifted(fractional("P 3 2 1"), [824, 649, 397], 3);
+  const { spaceGroup, sites } = parseShelxIns(`CELL 0.71 5 5 12 90 90 120
+LATT -1
+${symm.map((xyz) => "SYMM " + xyz).join("\n")}
+SFAC FE
+FE1 1 0.13 0.27 0.19 11 0.01
+END`).structure;
+  expect.soft(spaceGroup.operations).toHaveLength(6);
+  expect(sites[0]!.occupancy).toBeCloseTo(1, 10);
+});
+
 describe("magnetic CIF centring and operations", () => {
   const centring = ["x,y,z", "x+0.3333,y+0.6667,z+0.3333", "x+0.6667,y+0.3333,z+0.6667"];
 

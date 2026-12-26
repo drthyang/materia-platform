@@ -73,6 +73,14 @@ export function parseMagneticSymmetryOperation(xyz: string): SymmetryOperation {
   return parseOperation(xyz, true);
 }
 
+/** Whether `written` is `exact` rounded or cut at `places` decimal places. */
+function isRoundedOrCut(written: number, exact: number, places: number): boolean {
+  // The floor on the unit allows for float error when all digits are written.
+  const unit = Math.max(10 ** -places, 1e-14);
+  const excess = (Math.abs(written) - Math.abs(exact)) / unit;
+  return excess > -1 && excess < 0.5;
+}
+
 /**
  * Restore rounded twelfths only if every shift fits the grid. An off-grid
  * shift suggests a different origin, where rounding can break cancellations.
@@ -83,8 +91,8 @@ export function parseSymmetryOperations(rows: readonly string[], magnetic = fals
     const value = parseShift(token);
     const n = Math.round(value * 12);
     // Fractions are exact. So are quarters, halves and integers in decimal.
-    const rounded = n % 3 !== 0 && !token.includes("/") && /\.\d{3}/.test(token);
-    const shift = rounded ? snap12(value) : value;
+    const places = token.includes("/") ? 0 : (/\.(\d+)/.exec(token)?.[1]!.length ?? 0);
+    const shift = n % 3 !== 0 && places >= 3 && isRoundedOrCut(value, n / 12, places) ? n / 12 : value;
     if (shift !== n / 12) onGrid = false;
     return shift;
   }
@@ -106,11 +114,20 @@ export function composeOperations(a: SymmetryOperation, b: SymmetryOperation): S
   return { rotation, translation, xyz: formatOperationXyz(rotation, translation), timeReversal };
 }
 
+/**
+ * How close below a whole number a shift counts as zero in a key. A little over
+ * 0.001, so that 0.999 is on one side whichever way a sum reached it.
+ */
+const KEY_ZERO_TOL = 1e-3 + 1e-9;
+
 /** A canonical key (rotation + wrapped translation) for comparing operations mod lattice. */
 export function operationKey(op: SymmetryOperation): string {
   const r = op.rotation.map((row) => row.map((v) => Math.round(v)).join(",")).join(";");
   // Wrap near-integers before rounding the key. Rounding first would turn 31/32 into zero.
-  const tt = op.translation.map((v) => Math.round(snapWrap(v) * 12) / 12).join(",");
+  const tt = op.translation.map((v) => {
+    const w = v - Math.floor(v);
+    return w > 1 - KEY_ZERO_TOL ? 0 : Math.round(w * 12) / 12;
+  }).join(",");
   return `${r}|${tt}`;
 }
 

@@ -29,13 +29,19 @@ describe("symmetry — parsing", () => {
     ["0.125", 0.125], ["0.375", 0.375], ["0.0625", 0.0625], ["0.2", 0.2], ["0.332", 0.332],
     ["0.0008", 0.0008], ["0.2508", 0.2508], ["0.5008", 0.5008], ["0.7492", 0.7492], ["1.3333", 4 / 3], ["0.4167", 5 / 12],
     ["1/2+1/3", 1 / 2 + 1 / 3], ["333/1000", 0.333],
+    // Rounded or cut at its own number of places.
+    ["0.167", 1 / 6], ["0.166", 1 / 6], ["0.6666", 2 / 3], ["-0.08333", -1 / 12], ["0.916667", 11 / 12],
+    ["0.8333333333333333", 5 / 6], ["0.0833333333333333", 1 / 12],
+    // Close to a twelfth, but neither.
+    ["0.084", 0.084], ["0.334", 0.334], ["0.0837", 0.0837], ["0.1676", 0.1676], ["0.1665", 0.1665],
+    ["0.3334", 0.3334], ["-0.3334", -0.3334], ["0.66700", 0.667],
   ])("reads the translation %s in both kinds of operation", (shift, expected) => {
     const xyz = `x,y,${shift}+z`;
     expect(parseSymmetryOperations([xyz])[0]!.translation[2]).toBe(expected);
     expect(parseSymmetryOperations([`${xyz},-1`], true)[0]!.translation[2]).toBe(expected);
   });
 
-  it.each([[0.9999999999999999, true], [0.9999, true], [31 / 32, false]])(
+  it.each([[0.9999999999999999, true], [0.9999, true], [0.999, true], [0.9990000000000001, true], [0.9989999999999999, true], [31 / 32, false]])(
     "compares a shift of %s with zero before rounding to twelfths", (shift, same) => {
       const id = parseSymmetryOperation("x,y,z");
       expect(operationKey({ ...id, translation: [shift, 0, 0] }) === operationKey(id)).toBe(same);

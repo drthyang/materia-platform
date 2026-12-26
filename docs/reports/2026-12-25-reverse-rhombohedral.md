@@ -12,12 +12,13 @@ A rounded third can hide an allowed reflection. Six times 0.3333 is
 1.9998. The absence test rejected 006 because it expected a whole number.
 
 The reader checks the whole list of operations. In a magnetic CIF it
-checks the operation and centring loops together. The SHELX reader is not
-changed: it matches its SYMM lines to the space group table.
+checks the operation and centring loops together. The SHELX reader still
+reads its SYMM lines one by one, with its own rule for rounded fractions.
 
 Every shift must fit the grid of twelfths. A decimal third, sixth or
-twelfth must have at least three decimal places and differ from the
-exact value by less than 0.001. Quarters, halves and whole numbers must
+twelfth must have at least three decimal places and be the exact value
+rounded or cut at that many places. So 0.167 and 0.1666 are sixths, and
+0.1676 and 0.084 are not. Quarters, halves and whole numbers must
 be exact. Fractions stay as written.
 
 If every shift fits, the reader restores the rounded values. If even one
@@ -54,7 +55,9 @@ and 12.
 
 Adding thirds can give a number just below one. The reader now treats
 a translation within 0.001 of a whole number as zero when comparing
-operations. A shift of 31/32 stays distinct from zero.
+operations. This also holds for 0.999 itself, whichever way a sum reached
+it. A shift of 31/32 stays distinct from zero. The SHELX reader compares
+operations in the same way.
 
 | Input | Before | Now |
 | --- | ---: | ---: |
@@ -95,12 +98,16 @@ lattice points cannot tell us which setting the file used.
 
 A file with both rounded thirds and a shifted origin is ambiguous.
 The reader keeps the numbers as written, as on main. Some allowed
-reflections can still appear absent.
+reflections can still appear absent. The same holds for a list with
+decimal thirds beside shifts such as 1/8 or 1/16.
 
-A shifted origin can still give the wrong operation count in rare cases.
-The reader compares operations on a grid of twelfths. For I 2 3 with
-origin (0.76, 0.2, 0.261), it counts 26 operations. Main counts the
-correct 24.
+A shifted origin can give a shift that is exactly a rounded twelfth, such
+as 0.583. If all the other shifts also fit the grid, the reader takes it
+as 7/12.
+
+A shifted origin can still give the wrong operation count in rare cases,
+because the reader compares operations on a grid of twelfths. P 3 2 1
+with origin (0.6176, 0.4926, 0) gives 7 operations instead of 6.
 
 The FullProf `.pcr` and page labels still say only R 3. The lost-centring
 message quotes the obverse rule. An explicit R supercell bound assumes
@@ -114,6 +121,12 @@ R −3 c kept the operation counts and allowed reflections of the unshifted
 lists written with fractions. The 18 cases used origins with three,
 four and five decimal places.
 
-The crystal, magnetic and parser tests gave 1,603 passes and 79 skips.
-With the reader from main, 46 of the new tests fail.
+A wider check used 20 space groups and 13,590 lists with random shifted
+origins, written with three to five decimal places. Main counted the
+operations correctly in 12,776 lists. The reader now does so in 13,556.
+No list that main counted correctly is now wrong. The SHELX reader went
+from 12,749 to 13,549, also with none lost.
+
+The crystal, magnetic and parser tests gave 1,624 passes and 79 skips.
+With the reader from main, 3 of the tests fail.
 TypeScript and ESLint passed.
