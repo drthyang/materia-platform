@@ -642,9 +642,10 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
       const u = anisoU.get(label);
       const beta = anisoBeta.get(label);
       const rows = [u, anisoB.get(label), beta];
-      // Complete nonzero rows win. Only Uani retains an all-zero U row.
-      aniso = rows.find((r) => r?.missing.length === 0 && r.uAniso.some((v) => v !== 0))
-        ?? rows.find((r) => r?.missing.length)
+      // Complete rows win over partial ones. A row of zeros is no tensor, but Uani keeps its U row.
+      const nonzero = rows.filter((r) => r?.uAniso.some((v) => v !== 0));
+      aniso = nonzero.find((r) => r!.missing.length === 0)
+        ?? nonzero[0]
         ?? (adpType === "uani" ? u : undefined);
       if (aniso) {
         const diagonal = aniso.missing.find((m) => m.diagonal);

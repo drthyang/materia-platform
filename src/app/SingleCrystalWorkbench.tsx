@@ -697,7 +697,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
         <div style={{ display: "flex", alignItems: "center", gap: "6px 12px", flexWrap: "wrap" }}>
           <ProbeToggle probe={probe} onChange={(p) => changeRadiation({ probe: p })} />
           {probe !== "neutron-tof" && (
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }} title="Check the wavelength used here. A plain SHELX .hkl gives none. An .fcf or CIF can give both probe and wavelength. Mo Kα 0.71073 Å, Cu Kα 1.54184 Å, Ag Kα 0.56087 Å. It enters the extinction correction, not |F|².">
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }} title="Check the wavelength used here. A plain SHELX .hkl gives none, and 1.54 Å is assumed. An .fcf or CIF can give both probe and wavelength. Mo Kα 0.71073 Å, Cu Kα 1.54184 Å, Ag Kα 0.56087 Å. It enters the extinction correction, not |F|².">
               <span style={{ fontSize: fz.micro, color: color.faint }}>λ</span>
               <input
                 type="number" min={0.1} max={5} step={0.0001} defaultValue={baseWavelength} key={baseWavelength}

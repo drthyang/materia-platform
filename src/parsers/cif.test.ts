@@ -152,7 +152,9 @@ Fe1 ${row}
   it.each(["U", "B", "beta"])("keeps U_iso for an untyped zero %s tensor", (unit) => {
     const zero = tensor(unit, "0 0 0 0 0 0");
     const iso = iron.replace("Fe1 0 0 0", "_atom_site_U_iso_or_equiv\nFe1 0 0 0 0.03");
-    expect(parseCif(iso + zero).sites[0]!.adp).toEqual({ kind: "isotropic", bIso: EIGHT_PI_SQUARED * 0.03 });
+    for (const loop of [zero, tensor(unit, "0 0 0 ? ? ?"), tensor(unit, "0 ? 0 0 . 0")]) {
+      expect(parseCif(iso + loop).sites[0]!.adp).toEqual({ kind: "isotropic", bIso: EIGHT_PI_SQUARED * 0.03 });
+    }
   });
 
   const zero = "0 0 0 0 0 0";

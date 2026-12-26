@@ -101,45 +101,53 @@ export function parseCifReflections(text: string, opts: ShelxParseOptions, readi
   return { ...parseShelxHkl(block.items.get("_shelx_hkl_file")!, opts), format: "shelx-cif", ...(named ? { named } : {}) };
 }
 
-/** A measurement can inherit radiation only as a whole, and only from blocks without measurements. */
+/** The measurement's own block first. What it does not name comes from the blocks without a measurement: the wavelength and the probe each on their own. */
 export function cifRadiation(source: string | ReflectionBlock[], readings?: string[], measurement?: ReflectionBlock): CifRadiation | null {
   const blocks = typeof source === "string" ? cifReflectionBlocks(source) : source;
   const own = measurement ?? blocks.find(hasMeasurement);
-  return (own && readRadiation([own], readings)) ?? readRadiation(blocks.filter((b) => !hasMeasurement(b)), readings);
+  const shared = blocks.filter((b) => !hasMeasurement(b));
+  const wavelength = (own && wavelengthOf([own], readings)) ?? wavelengthOf(shared, readings);
+  const probe = (own && probeOf([own])) ?? probeOf(shared);
+  return wavelength === undefined && !probe ? null : { ...probe, ...(wavelength !== undefined ? { wavelength } : {}) };
 }
 
-function readRadiation(blocks: ReflectionBlock[], readings?: string[]): CifRadiation | null {
-  const values = (...tags: string[]): string[] => {
-    const raw: string[] = [];
-    for (const block of blocks) {
-      for (const [key, value] of block.repeated ?? []) if (tags.includes(key)) raw.push(value);
-      for (const key of tags) if (block.items.has(key)) raw.push(block.items.get(key)!);
-      for (const loop of block.loops) {
-        for (const [col, h] of loop.headers.entries()) {
-          if (!tags.includes(h)) continue;
-          if (loop.malformed) throw new Error(loop.malformed);
-          for (const row of loop.rows) raw.push(row[col]!);
-        }
+/** What the items and loop columns of these tags hold, `?` and `.` left out. */
+function valuesOf(blocks: ReflectionBlock[], ...tags: string[]): string[] {
+  const raw: string[] = [];
+  for (const block of blocks) {
+    for (const [key, value] of block.repeated ?? []) if (tags.includes(key)) raw.push(value);
+    for (const key of tags) if (block.items.has(key)) raw.push(block.items.get(key)!);
+    for (const loop of block.loops) {
+      for (const [col, h] of loop.headers.entries()) {
+        if (!tags.includes(h)) continue;
+        if (loop.malformed) throw new Error(loop.malformed);
+        for (const row of loop.rows) raw.push(row[col]!);
       }
     }
-    return raw.map((v) => v.trim()).filter((v) => v && v !== "?" && v !== ".");
-  };
+  }
+  return raw.map((v) => v.trim()).filter((v) => v && v !== "?" && v !== ".");
+}
+
+function wavelengthOf(blocks: ReflectionBlock[], readings?: string[]): number | undefined {
   const tag = "_diffrn_radiation_wavelength";
   const wavelengths = new Map<number, string>();
-  for (const raw of new Set(values(tag, tag + ".value", tag + ".wavelength"))) {
+  for (const raw of new Set(valuesOf(blocks, tag, tag + ".value", tag + ".wavelength"))) {
     const wavelength = parseCifNumber(raw, tag, readings);
     if (wavelength <= 0) throw new Error(`${tag} "${raw}" must be positive`);
     if (!wavelengths.has(wavelength)) wavelengths.set(wavelength, raw);
   }
   if (wavelengths.size > 1) throw new Error(`${tag} has different wavelengths ${[...wavelengths.values()].join(", ")}`);
-  const [wavelength] = wavelengths.keys();
-  const types = values("_diffrn_radiation_type", "_diffrn_radiation.type");
-  const probes = values("_diffrn_radiation_probe", "_diffrn_radiation.probe");
-  const names = [...probes, ...types];
-  if (!names.length) return wavelength === undefined ? null : { wavelength };
-  if (names.some((v) => /electron/i.test(v))) throw new Error("The CIF names electron radiation. MATERIA supports only X-rays and neutrons.");
+  return [...wavelengths.keys()][0];
+}
+
+function probeOf(blocks: ReflectionBlock[]): Pick<CifRadiation, "kind" | "name"> | undefined {
+  const types = valuesOf(blocks, "_diffrn_radiation_type", "_diffrn_radiation.type");
+  const names = [...valuesOf(blocks, "_diffrn_radiation_probe", "_diffrn_radiation.probe", "_diffrn_radiation.pdbx_scattering_type"), ...types];
+  if (!names.length) return undefined;
+  // A free-electron laser gives X-rays.
+  if (names.some((v) => /electron/i.test(v.replace(/free[- ]electron/gi, "")))) throw new Error("The CIF names electron radiation. MATERIA supports only X-rays and neutrons.");
   const kind = names.some((v) => /neutron/i.test(v)) ? "neutron" : "xray";
-  return { kind, ...(wavelength !== undefined ? { wavelength } : {}), ...(types[0] ? { name: types[0].replace(/\\a/g, "α") } : {}) };
+  return { kind, ...(types[0] ? { name: types[0].replace(/\\a/g, "α") } : {}) };
 }
 
 function fixedField(line: string, start: number, width: number): number | null {

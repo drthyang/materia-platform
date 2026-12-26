@@ -254,8 +254,21 @@ describe("loadReflectionDataset — fixed-column .hkl and header-ordered .fcf", 
         kind: rows === embedded ? "xray" : "neutron", wavelength: 0.71073,
       });
       expect(() => load(shared + data + `data_meta\n${wave} 2`)).toThrow(/0\.71073.*2/);
-      expect(load(shared + data + "_diffrn_radiation_probe neutron").dataset.radiation).toEqual({ kind: "neutron", wavelength: 1.54 });
+      // The wavelength and the probe each on their own: a block that names one of them does not hide the other.
+      const named = load(shared + data + "_diffrn_radiation_probe neutron");
+      expect(named.dataset.radiation).toEqual({ kind: "neutron", wavelength: 0.71073 });
+      expect(named.radiationNamed).toContain("0.71073");
+      expect(named.remarks).toBeUndefined();
+      expect(load(`data_global\n${wave} 0.71073\n_diffrn_radiation_type 'MoK\\a'\n${data}_diffrn_radiation_probe x-ray`).dataset.radiation).toMatchObject({ kind: "xray", wavelength: 0.71073 });
+      expect(load(`data_global\n${wave} 9\n_diffrn_radiation_probe neutron\n${data}${wave} 1.2`).dataset.radiation).toEqual({ kind: "neutron", wavelength: 1.2 });
     }
+  });
+
+  it("reads mmCIF's scattering type, and a free-electron laser as X-rays", () => {
+    const item = (text: string): string => `data_I\n${wave} 1.3\n${text}\n${loop}\n`;
+    expect(load(item("_diffrn_radiation.pdbx_scattering_type x-ray")).dataset.radiation).toMatchObject({ kind: "xray", wavelength: 1.3 });
+    expect(() => load(item("_diffrn_radiation.pdbx_scattering_type electron"))).toThrow(/electron/);
+    expect(load(item("_diffrn_radiation_type 'X-ray free electron laser'")).dataset.radiation).toMatchObject({ kind: "xray", wavelength: 1.3 });
   });
 
   it("skips a placeholder before the embedded measurement", () => {
