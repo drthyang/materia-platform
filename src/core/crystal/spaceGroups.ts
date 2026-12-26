@@ -26,7 +26,9 @@
 import type { SpaceGroup, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
 import { SPACE_GROUP_DATA, type SpaceGroupData } from "@/core/crystal/spaceGroupData";
-import { composeOperations, operationKey, parseSymmetryOperation } from "@/core/crystal/symmetry";
+import {
+  centringTranslations, composeOperations, isLatticeVector, operationKey, parseSymmetryOperation,
+} from "@/core/crystal/symmetry";
 import { wrapFractional } from "@/core/math/vec3";
 
 /** A hard cap on closure size: no standard space group exceeds 192 general
@@ -500,10 +502,10 @@ function rhombohedralHexCenteringOps(hermannMauguin: string, cell: UnitCell): Sy
 /**
  * Ensure a space group has a complete operation list.
  *
- * - If it already carries operations, close them together with the centring
+ * - If it already carries operations, close them with any missing centring
  *   implied by the Hermann–Mauguin lattice letter (a CIF may list only the
  *   primitive general positions, or only a generating subset). Returns the input
- *   unchanged when already complete, so the original objects/ordering are kept.
+ *   unchanged when complete and duplicate-free, preserving the original order.
  *   Explicit operations are authoritative: they fix the setting.
  * - Otherwise build it from the setting table via
  *   {@link resolveSpaceGroupSetting} (number, symbol, optional Hall symbol, and
@@ -519,14 +521,24 @@ export function completeSpaceGroup(
   options: { readonly hall?: string; readonly setting?: string } = {},
 ): SpaceGroup {
   if (sg.operations.length > 0) {
-    const centering = sg.hermannMauguin
-      ? [
-          ...centeringOperations(sg.hermannMauguin),
-          ...(cell ? rhombohedralHexCenteringOps(sg.hermannMauguin, cell) : []),
-        ]
-      : [];
-    const closed = expandGenerators([...sg.operations, ...centering]);
-    return closed.length === sg.operations.length ? sg : { ...sg, operations: closed };
+    const hm = sg.hermannMauguin ?? "";
+    const obverse = cell ? rhombohedralHexCenteringOps(hm, cell) : [];
+    let closed: SymmetryOperation[] | undefined;
+    try {
+      closed = expandGenerators([...sg.operations, ...centeringOperations(hm)]);
+    } catch (e) {
+      // Rows rounded to 0.67 can fail to close alone; the exact obverse points can still close them.
+      if (!obverse.length) throw e;
+    }
+    // The reverse translation may appear only after closing the written generators.
+    if (!closed || (obverse.length && !isLatticeVector([1 / 3, 2 / 3, 1 / 3], centringTranslations(closed)))) {
+      // Start from the written rows to preserve the order of obverse subsets.
+      closed = expandGenerators([...sg.operations, ...obverse]);
+    }
+    if (closed.length === sg.operations.length && new Set(sg.operations.map(operationKey)).size === closed.length) {
+      return sg;
+    }
+    return { ...sg, operations: closed };
   }
   return spaceGroupFromSetting(
     resolveSpaceGroupSetting(

@@ -482,6 +482,9 @@ release fixes bugs.
 - An atom written with three decimals in a structure file (0.333 0.667 for 1/3 2/3) is placed on its special position; it was counted several times.
   An atom left almost on one is named, with its distance in Å and both counts.
   A saved project with such an atom opens as saved, and the page names it.
+- A CIF that lists the operations of an R group in the reverse setting no longer gets the obverse centring as well
+  (27 operations instead of 9 for R 3). Projects saved from such a CIF keep the old operations. Load the CIF again.
+- A symmetry list with rounded decimal shifts, such as 0.333, gives a note with the number of operations read.
 - The CIF reader could cut numbers short and miss anisotropic U without a type or anisotropic B.
   Projects saved from such a CIF keep the old values. Load the CIF again to correct them.
 - Two atoms whose coordinates in a CIF differ by more than 1 along an axis are no longer taken as one
