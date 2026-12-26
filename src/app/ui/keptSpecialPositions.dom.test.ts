@@ -55,7 +55,7 @@ const workspaces: Record<string, (s: StructureModel) => Workspace> = {
   "single crystal": (s) => Crystal.workspaceOf(Crystal.singleCrystalPage(s, { id: "d", name: "d", radiation: { kind: "neutron", wavelength: 1.1 }, reflections }), { modulated: { kText: ["0", "0", "0"], ionState: {}, moment: 1, seed: 1, restarts: 8 } }),
   PDF: (s) => Pdf.workspaceOf(Pdf.pdfPage(s, gr)),
 };
-const NOTE = "1 atom in this project is almost on a special position and stays as saved: Fe1 is counted 6 times in the cell (on the special position: 2). Replacing the structure with its file can place it, but the fit starts again.";
+const NOTE = "1 atom in this project is almost on a special position and stays as saved: Fe1 is counted 6 times in the cell (on the special position: 2). Replacing the structure with its file can place it, but the model then starts again from that file.";
 
 let root: Root | null = null;
 afterEach(async () => { await act(async () => root?.unmount()); root = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -92,7 +92,7 @@ const withB = (ws: Workspace): Workspace => ({ ...ws, refinement: { ...ws.refine
 const row = (f: ProjectFile, id: string): number | undefined => f.workspace.refinement.parameters.find((p) => p.id === id)?.value;
 
 describe.each(Object.keys(workspaces))("a %s project with an atom at 0.333, 0.667", (page) => {
-  it.each([["a CIF", 1], ["a SHELX file", 1 / 3]] as const)("from %s: opens as saved and says so; its file in its place puts the atom on 1/3, 2/3 with the file's occupancy and starts the fit again", async (_from, occupancy) => {
+  it.each([["a CIF", 1], ["a SHELX file", 1 / 3]] as const)("from %s: opens as saved and says so; its file in its place puts the atom on 1/3, 2/3 with the file's occupancy and starts the model again", async (_from, occupancy) => {
     const s = asWritten(occupancy);
     const { host, inputs, save } = await open(s, withB(workspaces[page]!(s)));
     expect(host.textContent).toContain(NOTE);

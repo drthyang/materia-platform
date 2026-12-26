@@ -165,7 +165,7 @@ describe("the line for the atoms that stay as saved", () => {
   it("names the atom and both counts, and no atom gets two lines", () => {
     const s = saved();
     const { kept, near } = leftNearSpecial([s], [s], powderWorkspace(powderSession(s)));
-    expect(keptNote(kept)).toBe("1 atom in this project is almost on a special position and stays as saved: Fe1 is counted 6 times in the cell (on the special position: 2). Replacing the structure with its file can place it, but the fit starts again.");
+    expect(keptNote(kept)).toBe("1 atom in this project is almost on a special position and stays as saved: Fe1 is counted 6 times in the cell (on the special position: 2). Replacing the structure with its file can place it, but the model then starts again from that file.");
     expect(nearNote(near)).toBeNull();
   });
 
@@ -173,7 +173,7 @@ describe("the line for the atoms that stay as saved", () => {
     const s = saved();
     const local = { localStructure: { name: "l", structure: s, parameters: [], bindings: [] } };
     const two = leftNearSpecial([s, s], [s, s], { ...Pdf.workspaceOf(Pdf.pdfPage(s, gr)), ...local });
-    expect(keptNote(two.kept)).toBe("3 atoms in this project are almost on a special position and stay as saved: Fe1 is counted 6 times in the cell (on the special position: 2); Fe1 6 (2); Fe1 (local structure) 6 (2). Replacing the structure with its file can place them, but the fit starts again.");
+    expect(keptNote(two.kept)).toBe("3 atoms in this project are almost on a special position and stay as saved: Fe1 is counted 6 times in the cell (on the special position: 2); Fe1 6 (2); Fe1 (local structure) 6 (2). Replacing the structure with its file can place them, but the model then starts again from that file.");
     expect(keptNote(Array.from({ length: 8 }, (_, i) => ({ label: `O${i + 1}`, index: i, times: 12, special: 6 })))).toContain("; O6 12 (6); and 2 more. Replacing");
     expect(keptNote([])).toBeNull();
   });

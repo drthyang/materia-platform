@@ -41,8 +41,8 @@ export function keptNote(kept: readonly KeptPosition[]): string | null {
   const listed = kept.slice(0, LISTED).map((s, i) => (i === 0 ? `${s.label} is counted ${s.times} times in the cell (on the special position: ${s.special})` : `${s.label} ${s.times} (${s.special})`));
   const more = n > LISTED ? `; and ${n - LISTED} more` : "";
   return n === 1
-    ? `1 atom in this project is almost on a special position and stays as saved: ${listed[0]}. Replacing the structure with its file can place it, but the fit starts again.`
-    : `${n} atoms in this project are almost on a special position and stay as saved: ${listed.join("; ")}${more}. Replacing the structure with its file can place them, but the fit starts again.`;
+    ? `1 atom in this project is almost on a special position and stays as saved: ${listed[0]}. Replacing the structure with its file can place it, but the model then starts again from that file.`
+    : `${n} atoms in this project are almost on a special position and stay as saved: ${listed.join("; ")}${more}. Replacing the structure with its file can place them, but the model then starts again from that file.`;
 }
 
 /** The notice for sites a SHELX file ties by a free variable, which the snap leaves as read (shelxIns.ts), or null. */
