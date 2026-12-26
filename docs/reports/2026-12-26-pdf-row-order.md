@@ -10,7 +10,7 @@ A G(r) file whose rows run from high r to low r was read in that order. The page
 
 - When r, in the column the file names, strictly falls from the first row to the last, the rows are reversed. Each row keeps its own G and sigma. Every other file is read exactly as before. The order is judged over the rows that give a point, so a row left out as unreadable does not count.
 - One helper (`strictlyFalls` in `src/parsers/numberTable.ts`) serves the `.gr` reader (`pdfData.ts`) and the reader of PDFgui fit exports (`fgrData.ts`).
-- S(Q) and F(Q) rows were already sorted before the transform. But S(Q) is told from F(Q) by the high-Q end of the table, and that was looked for in the last rows of the file. For a falling table the same reversal now applies, to the table's own rows and by the named columns. For any other file that check still reads the first two columns, as before.
+- Which file is taken for a PDF file, and for G(r), S(Q) or F(Q), is decided exactly as before, on the rows in the file's own order. S(Q) and F(Q) rows were already sorted before the transform.
 
 ## What moves
 
@@ -23,20 +23,18 @@ GaTa4Se8 demo data (PDFgetX3, X-ray) cut at 6 Å:
 | fit on 1.5 to 6 Å set by hand: a | 10.357 Å | 19.299 Å | 10.357 Å |
 | same: Rw | 0.243 | 0.983 | 0.243 |
 
-A falling S(Q) file named `.fq` (as StoG writes it) was transformed as F(Q). A falling S(Q) `.dat` was not recognised and went to the powder reader. Both now give the result of the rising file.
-
 A file in rising order, or in any order that is not strictly falling, gives the same result as before.
 
 ## Evidence
 
-- `src/app/pdfRowOrder.test.ts`: 18 tests pass; 6 of them fail when the reversal is taken out. The falling file's fit equals the rising file's bit for bit.
-- A first version of this change sorted every file. That did harm in three cases, each now a test with the values from before the change: a header row of numbers above an S(Q) table (no longer recognised), two scans one after the other (r step 0 in place of 0.01 Å), and one stray row at the end (r step 0.5 in place of 0.02 Å).
-- 2000 generated files (rising, shuffled, repeated r, two scans, a stray last row; some with unreadable rows or a header row of numbers), under four file names and as `.fgr`: the old and the new reader agreed in all 9783 readings where r does not strictly fall.
-- The seven `.gr` files in the repository and the demo's own data parse to the same bytes as before (SHA-256 of the whole pattern).
+- `src/app/pdfRowOrder.test.ts`: 22 tests pass; 6 of them fail with the parsers as they were. The falling file's fit equals the rising file's bit for bit.
+- Two earlier versions of this change did more, and did harm. One sorted every file: two scans one after the other got an r step of 0, and one stray last row changed the step. The next also turned the rows over before telling what a file holds: an F(Q) file became S(Q), and powder and reflection files named `SQ` became PDF files. Each case is now a test with the values from before the change.
+- Every row of the seven `.gr` files in the repository and of the demo's own data gives its point, in the file's order.
 
 ## Not done
 
-- **Files in any other order** (shuffled, an r given twice, two scans in one file) are still read as they stand, and nothing is said. What to do with them is a choice, and not part of this change.
+- **Files in any other order** (shuffled, two scans in one file, or a falling file with one r given twice) are still read as they stand, and nothing is said. What to do with them is a choice, and not part of this change.
+- **A falling S(Q) or F(Q) file** can still be taken for the other, or for a powder file, as before: the high-Q end is looked for in the last rows of the file.
 - **A project saved with falling points** opens with its points as saved; nothing checks their order. Its window comes out empty (min 30 Å, max 0 Å in a run on the demo data). Load the data file again to correct it.
 - **A G(r) passed straight to an MCP tool** as points, not read from a file, keeps the caller's order.
 - **Constant-wavelength powder data** do not have this error: a falling 2θ file (Mn3Ga example) gives the same fit, a = 5.41987 Å and Rw = 0.12503 both ways, equal to about 10 digits.
