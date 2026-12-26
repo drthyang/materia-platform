@@ -21,19 +21,19 @@ import { singleCrystalPage, workspaceOf as singleCrystalWorkspaceOf } from "@/ap
 import { snapProjectStructures } from "@/app/snapOnOpen";
 
 /** What a step puts on the page, read as a project file is, and the note its reading gives. Throws for a step that cannot be opened. */
-export function openStep(history: ProjectHistory, id: string): { readonly snapshot: Snapshot; readonly note: string | null } {
+export function openStep(history: ProjectHistory, id: string): { readonly snapshot: Snapshot; readonly note: string | null; readonly keepPowderRows?: boolean } {
   const step = restoreHistoryStep(history, id);
   // A step's structures are read as a project's are; the open said which sites moved.
   const { structures } = snapProjectStructures(step.structures, step.workspace);
-  const { workspace, note } = reopenedWorkspace(structures, step.workspace);
-  return { snapshot: { structures, workspace }, note };
+  const { workspace, ...opening } = reopenedWorkspace(structures, step.workspace, step.structures);
+  return { snapshot: { structures, workspace }, ...opening };
 }
 
 /** The workspace the page writes when `ws` was just opened on it and nothing was changed. */
-export function untouched(structures: readonly StructureModel[], ws: Workspace): Workspace {
+export function untouched(structures: readonly StructureModel[], ws: Workspace, keepPowderRows?: boolean): Workspace {
   switch (ws.technique) {
     case "powder": {
-      const r = sessionFromPowderWorkspace(ws, structures);
+      const r = sessionFromPowderWorkspace(ws, structures, keepPowderRows);
       return powderWorkspaceFrom(r.session, r.result, r.instrument, r.instrumentLoaded, r.view);
     }
     case "singleCrystal": {
@@ -61,8 +61,8 @@ function openedKey(history: ProjectHistory): string | null {
   if (known !== undefined) return known;
   let key: string | null = null;
   try {
-    const { snapshot: { structures, workspace } } = openStep(history, step.id);
-    key = snapshotKey({ structures, workspace: untouched(structures, workspace) });
+    const { snapshot: { structures, workspace }, keepPowderRows } = openStep(history, step.id);
+    key = snapshotKey({ structures, workspace: untouched(structures, workspace, keepPowderRows) });
   } catch {
     // A step that cannot be opened is not what the page shows.
   }
