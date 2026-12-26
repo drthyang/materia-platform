@@ -7,7 +7,7 @@ import { applyParameters } from "@/core/workflow/apply";
 import { resolveTies } from "@/core/refinement/constraints";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { PEAK_WINDOW_FWHM } from "@/core/diffraction/profile";
-import { buildPowderProblem, magneticDRange, modelledFitRange, placePeaks, reflectionRange, startValues, TOF_DMIN_FLOOR, XRAY_FORM_FACTOR_DMIN } from "@/core/workflow/powder";
+import { buildPowderProblem, listedDRange, magneticDRange, modelledFitRange, placePeaks, reflectionRange, startValues, TOF_DMIN_FLOOR, XRAY_FORM_FACTOR_DMIN } from "@/core/workflow/powder";
 
 /**
  * THY-90: the reflection list reaches the fit window's short-d edge less one
@@ -157,7 +157,7 @@ describe("X-rays: the list stops at sin θ/λ = 2.0 Å⁻¹", () => {
     pattern.points.forEach((p, i) => expect(weights[i]! > 0).toBe(p.x <= fitted.max!));
   });
 
-  it("is the data's own range for neutrons at constant wavelength", () => {
+  it("goes past the data by the peaks' reach for neutrons at constant wavelength; what is listed stays the data's own range", () => {
     const structure = parseCif(SI, "si");
     const points = [];
     for (let q = 2; q <= 30; q += 0.01) points.push({ x: q, yObs: 100, sigma: 10 });
@@ -166,6 +166,9 @@ describe("X-rays: the list stops at sin θ/λ = 2.0 Å⁻¹", () => {
     const applied = applyParameters(structure, spec.bindings, resolveTies(spec.params, startValues(spec.params)));
     const r = reflectionRange(pattern, applied);
     expect(r.stop).toBe("data");
-    expect(r.dMin).toBeCloseTo((2 * Math.PI) / points[points.length - 1]!.x, 12);
+    const edge = (2 * Math.PI) / points[points.length - 1]!.x;
+    expect(listedDRange(pattern, applied).dMin).toBeCloseTo(edge, 12);
+    expect(r.dMin).toBeLessThan(edge);
+    expect(r.dMin).toBeGreaterThan(0.5 * edge);
   });
 });

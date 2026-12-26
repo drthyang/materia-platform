@@ -13,7 +13,7 @@ import {
 } from "@/core/diagnostics/canLines";
 import { knownPhaseStructure } from "@/core/diagnostics/knownPhases";
 import { applyParameters } from "@/core/workflow/apply";
-import { reflectionDRange } from "@/core/workflow/powder";
+import { listedDRange } from "@/core/workflow/powder";
 import type { PowderPattern } from "@/core/diffraction/types";
 import { canPhaseTicks } from "@/visualization/canTicks";
 import { debyeB } from "@/core/diagnostics/canLines";
@@ -89,7 +89,7 @@ describe("can lines: positions against an independent d-spacing calculation", ()
   ] as const) {
     for (const scale of [1, 0.9958]) {
       it(`${name}, d × ${scale}: every V and Al line, and only those, at a/√N × the scale`, () => {
-        const { dMin, dMax } = reflectionDRange(ctx.pattern, ctx.applied);
+        const { dMin, dMax } = listedDRange(ctx.pattern, ctx.applied);
         const phases = canLines(ctx, { V: scale, Al: scale });
         expect(phases.map((p) => p.can.phase)).toEqual(["V", "Al"]);
         for (const p of phases) {
