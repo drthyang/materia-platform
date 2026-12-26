@@ -260,7 +260,10 @@ describe("loadReflectionDataset — fixed-column .hkl and header-ordered .fcf", 
       expect(named.radiationNamed).toContain("0.71073");
       expect(named.remarks).toBeUndefined();
       expect(load(`data_global\n${wave} 0.71073\n_diffrn_radiation_type 'MoK\\a'\n${data}_diffrn_radiation_probe x-ray`).dataset.radiation).toMatchObject({ kind: "xray", wavelength: 0.71073 });
-      expect(load(`data_global\n${wave} 9\n_diffrn_radiation_probe neutron\n${data}${wave} 1.2`).dataset.radiation).toEqual({ kind: "neutron", wavelength: 1.2 });
+      // Another wavelength is another measurement: its probe is not taken, and the page says what it assumed.
+      const apart = load(`data_global\n${wave} 9\n_diffrn_radiation_probe neutron\n${data}${wave} 1.2`);
+      expect(apart.dataset.radiation).toMatchObject({ kind: rows === embedded ? "xray" : "neutron", wavelength: 1.2 });
+      expect(apart.remarks?.join()).toMatch(/names no probe/);
     }
   });
 
@@ -297,6 +300,36 @@ describe("loadReflectionDataset — fixed-column .hkl and header-ordered .fcf", 
     expect(assumed.remarks?.join()).toMatch(/no probe.*assumed X-rays/);
     expect(assumed.radiationNamed).toBeUndefined();
     expect(() => read("1,54")).toThrow('_diffrn_radiation_wavelength "1,54" is not a CIF number');
+  });
+
+  it("combines wavelength and probe only from blocks that do not contradict each other", () => {
+    const probe = (v: string) => `_diffrn_radiation_probe ${v}\n`;
+    const xray = `data_xray\n${wave} 0.71073\n${probe("x-ray")}_diffrn_radiation_type MoK\\a\n`;
+    const hkl = "data_m\n_shelx_hkl_file\n;\n   1   0   0  100.00    2.00\n   0   0   0    0.00    0.00\n;\n";
+    const at = (text: string) => { const r = load(text); return { ...r.dataset.radiation, named: r.radiationNamed, said: r.remarks?.join() }; };
+    // Two probes, one wavelength: none is chosen, and the page says so.
+    expect(at(`${xray}data_n\n${probe("neutron")}${wave} ?\n${hkl}`)).toMatchObject({ kind: "xray", wavelength: 0.71073, named: undefined, said: expect.stringMatching(/names X-rays and neutrons.*assumed X-rays/) });
+    // The measurement's own wavelength, or its own probe, does not go with another measurement's.
+    expect(at(`${xray}data_m\n${wave} 1.2\n${loop}`)).toMatchObject({ kind: "neutron", wavelength: 1.2, named: undefined, said: expect.stringMatching(/names no probe/) });
+    expect(at(`${xray}${hkl}${probe("neutron")}${wave} ?\n`)).toMatchObject({ kind: "neutron", wavelength: 1.54, named: undefined, said: expect.stringMatching(/names neutrons but gives no wavelength/) });
+    // What the measurement names stands, whatever another block says.
+    expect(at(`${xray}${hkl}${probe("neutron")}${wave} 0.71073\n`)).toMatchObject({ kind: "neutron", wavelength: 0.71073 });
+    expect(at(`data_o\n${wave} 1,5\n${probe("electron")}${hkl}${wave} 0.71073\n${probe("x-ray")}`)).toMatchObject({ kind: "xray", wavelength: 0.71073 });
+    // Blocks that agree still complete each other.
+    expect(at(`${xray}${hkl}${probe("x-ray")}`)).toMatchObject({ kind: "xray", wavelength: 0.71073, named: expect.stringContaining("MoKα") });
+    // One block that names both.
+    expect(at(`data_m\n${wave} 1.54\nloop_\n_diffrn_radiation.pdbx_scattering_type\nx-ray\nneutron\n${loop}`)).toMatchObject({ kind: "neutron", named: undefined, said: expect.stringMatching(/names X-rays and neutrons/) });
+  });
+
+  it.each(["'spallation source'", "reactor", "time-of-flight", "unknown", "n/a"])("a type that says no probe names none: %s", (type) => {
+    const r = load(`data_m\n${wave} 1.3\n_diffrn_radiation_type ${type}\n${loop}`);
+    expect(r.dataset.radiation).toEqual({ kind: "neutron", wavelength: 1.3 });
+    expect(r.radiationNamed).toBeUndefined();
+    expect(r.remarks?.join()).toMatch(/no probe/);
+  });
+
+  it.each(["MoK\\a", "'Mo K\\a'", "MoK\\a~1~", "CuKa1", "'Cu K\\b'", "'Ag K-L~3~'", "Mo", "synchrotron", "gamma", "'X-ray free-electron laser'", "xfel", "x-ray", "Xray"])("a type of X-rays: %s", (type) => {
+    expect(load(`data_m\n${wave} 1.3\n_diffrn_radiation_type ${type}\n${loop}`).dataset.radiation.kind).toBe("xray");
   });
 
   it("measures a SHELX file at the wavelength its structure file's CELL gives, as X-rays", () => {

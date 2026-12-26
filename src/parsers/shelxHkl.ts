@@ -81,7 +81,8 @@ export interface ShelxHklParse {
   readonly named?: CifRadiation;
 }
 
-type CifRadiation = { kind?: "xray" | "neutron"; wavelength?: number; name?: string };
+/** `kinds`: the CIF names more than one probe, so none is chosen. */
+type CifRadiation = { kind?: "xray" | "neutron"; kinds?: readonly Probe[]; wavelength?: number; name?: string };
 type ReflectionBlock = ReturnType<typeof cifReflectionBlocks>[number];
 
 const hasReflectionLoop = (b: ReflectionBlock) => b.loops.some((l) => l.headers.some((h) => /^_refln[_.]index_h$/.test(h)));
@@ -101,14 +102,33 @@ export function parseCifReflections(text: string, opts: ShelxParseOptions, readi
   return { ...parseShelxHkl(block.items.get("_shelx_hkl_file")!, opts), format: "shelx-cif", ...(named ? { named } : {}) };
 }
 
-/** The measurement's own block first. What it does not name comes from the blocks without a measurement: the wavelength and the probe each on their own. */
+/** The measurement's own block first. What it does not name comes from the blocks without a measurement that do not contradict it: the wavelength and the probe each on their own. */
 export function cifRadiation(source: string | ReflectionBlock[], readings?: string[], measurement?: ReflectionBlock): CifRadiation | null {
   const blocks = typeof source === "string" ? cifReflectionBlocks(source) : source;
-  const own = measurement ?? blocks.find(hasMeasurement);
-  const shared = blocks.filter((b) => !hasMeasurement(b));
-  const wavelength = (own && wavelengthOf([own], readings)) ?? wavelengthOf(shared, readings);
-  const probe = (own && probeOf([own])) ?? probeOf(shared);
-  return wavelength === undefined && !probe ? null : { ...probe, ...(wavelength !== undefined ? { wavelength } : {}) };
+  const ownBlock = measurement ?? blocks.find(hasMeasurement);
+  const own = { wavelength: ownBlock && wavelengthOf([ownBlock], readings), ...(ownBlock ? probeOf(ownBlock) : {}) };
+  const lenders = own.wavelength !== undefined && own.kinds?.length ? [] : blocks.filter((b) => !hasMeasurement(b))
+    .filter((b) => own.wavelength === undefined || agrees(b, own.wavelength))
+    .map((block) => ({ block, ...probeOf(block) }))
+    .filter((b) => !own.kinds?.length || !b.kinds.length || b.kinds.some((k) => own.kinds!.includes(k)));
+  const wavelength = own.wavelength ?? wavelengthOf(lenders.map((b) => b.block), readings);
+  const kinds = own.kinds?.length ? own.kinds : [...new Set(lenders.flatMap((b) => b.kinds))];
+  const name = own.name ?? lenders.find((b) => b.name && b.kinds.some((k) => k === kinds[0]))?.name;
+  if (kinds.length === 1 && kinds[0] === "electron") throw new Error("The CIF names electron radiation. MATERIA supports only X-rays and neutrons.");
+  if (wavelength === undefined && !kinds.length) return null;
+  return {
+    ...(kinds.length > 1 ? { kinds } : kinds[0] ? { kind: kinds[0] as "xray" | "neutron", ...(name ? { name } : {}) } : {}),
+    ...(wavelength !== undefined ? { wavelength } : {}),
+  };
+}
+
+/** Whether a block names this wavelength or none; one that cannot be read lends nothing. */
+function agrees(block: ReflectionBlock, wavelength: number): boolean {
+  try {
+    return [undefined, wavelength].includes(wavelengthOf([block]));
+  } catch {
+    return false;
+  }
 }
 
 /** What the items and loop columns of these tags hold, `?` and `.` left out. */
@@ -140,14 +160,25 @@ function wavelengthOf(blocks: ReflectionBlock[], readings?: string[]): number | 
   return [...wavelengths.keys()][0];
 }
 
-function probeOf(blocks: ReflectionBlock[]): Pick<CifRadiation, "kind" | "name"> | undefined {
-  const types = valuesOf(blocks, "_diffrn_radiation_type", "_diffrn_radiation.type");
-  const names = [...valuesOf(blocks, "_diffrn_radiation_probe", "_diffrn_radiation.probe", "_diffrn_radiation.pdbx_scattering_type"), ...types];
-  if (!names.length) return undefined;
-  // A free-electron laser gives X-rays.
-  if (names.some((v) => /electron/i.test(v.replace(/free[- ]electron/gi, "")))) throw new Error("The CIF names electron radiation. MATERIA supports only X-rays and neutrons.");
-  const kind = names.some((v) => /neutron/i.test(v)) ? "neutron" : "xray";
-  return { kind, ...(types[0] ? { name: types[0].replace(/\\a/g, "α") } : {}) };
+type Probe = "xray" | "neutron" | "electron";
+const X_RAYS = /x[- ]?ray|gamma|synchrotron|undulator|wiggler|bending magnet|free[- ]electron|fel\b|\b[a-z]{0,2}[ -]?K[- _]?(\\?[ab]|α|β|L)|^(Ag|Mo|Cu|Co|Fe|Cr|Ga|In|W|Ti|Mn|Ni|Zn|Rh|Pd)\b/i;
+
+/** A free-electron laser gives X-rays. A type that says none of the three ("spallation source") names no probe. */
+function kindOf(value: string): Probe | undefined {
+  if (/neutron/i.test(value)) return "neutron";
+  if (/electron/i.test(value.replace(/free[- ]electron/gi, ""))) return "electron";
+  return X_RAYS.test(value) ? "xray" : undefined;
+}
+
+/** The probes a block names. A type beside a probe item only gives the name, except that a type of electrons or neutrons counts. */
+function probeOf(block: ReflectionBlock): { kinds: Probe[]; name?: string } {
+  const kindsOf = (values: string[]): Probe[] => [...new Set(values.map(kindOf).filter((k) => k !== undefined))];
+  const types = valuesOf([block], "_diffrn_radiation_type", "_diffrn_radiation.type");
+  const probes = kindsOf(valuesOf([block], "_diffrn_radiation_probe", "_diffrn_radiation.probe", "_diffrn_radiation.pdbx_scattering_type"));
+  const byType = kindsOf(types);
+  const strict = byType.filter((k) => k !== "xray");
+  const kinds = probes.length > 1 ? probes : strict.length === 1 ? strict : probes.length ? probes : byType;
+  return { kinds, ...(types[0] ? { name: types[0].replace(/\\a/g, "α") } : {}) };
 }
 
 function fixedField(line: string, start: number, width: number): number | null {

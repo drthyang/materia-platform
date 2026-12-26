@@ -144,19 +144,20 @@ function extensionOf(name: string): string {
 function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifReflections>, remarks: string[] = []): { radiation: Radiation; radiationNamed?: string } {
   const named = cif?.named;
   const embedded = cif?.format === "shelx-cif";
+  const several = named?.kinds?.map((k) => ({ xray: "X-rays", neutron: "neutrons", electron: "electrons" })[k]).join(" and ");
   if (named?.wavelength !== undefined) {
     const { wavelength, kind, name } = named;
     const xray = kind ? kind === "xray" : embedded || cell !== undefined;
     const radiation: Radiation = xray ? { kind: "xray", wavelength, polarization: 0.5 } : { kind: "neutron", wavelength };
     if (!kind) {
-      remarks.push(`The CIF gives λ ${wavelength} Å but names no probe. MATERIA assumed ${xray ? "X-rays" : "neutrons"}. Change the probe if that is wrong`);
+      remarks.push(`The CIF gives λ ${wavelength} Å but ${several ? `names ${several}` : "names no probe"}. MATERIA assumed ${xray ? "X-rays" : "neutrons"}. Change the probe if that is wrong`);
       return { radiation };
     }
     return { radiation, radiationNamed: `${xray ? "X-ray" : "neutron"}${name ? ` ${name}` : ""}, λ ${wavelength} Å, as the CIF names it` };
   }
   // Embedded HKL without a wavelength keeps its own default, even with CELL.
   const useCell = !embedded && cell !== undefined;
-  if (named?.kind) remarks.push(`The CIF names ${named.kind === "xray" ? "X-rays" : "neutrons"} but gives no wavelength. MATERIA used ${useCell ? `X-rays at ${cell} Å` : "neutrons at 1.54 Å"}`);
+  if (named) remarks.push(`The CIF names ${several ?? (named.kind === "xray" ? "X-rays" : "neutrons")} but gives no wavelength. MATERIA used ${useCell ? `X-rays at ${cell} Å` : "neutrons at 1.54 Å"}`);
   return useCell
     ? { radiation: { kind: "xray", wavelength: cell, polarization: 0.5 }, radiationNamed: `X-ray, λ ${cell} Å, as the structure file's CELL gives it` }
     : { radiation: { kind: "neutron", wavelength: 1.54 } };
