@@ -88,6 +88,19 @@ function expectRoundTrip(set: DistortionModeSet, child: StructureModel, values: 
 }
 
 describe("mode CIF: export and import", () => {
+  it("passes on a child's missing diagonal and its beta conversion note", () => {
+    const child = STO_SUBGROUP_ISODISTORT + `
+loop_
+_atom_site_aniso_label
+_atom_site_aniso_beta_11
+_atom_site_aniso_beta_22
+_atom_site_aniso_beta_33
+sr_1 .01 .02 .03
+`;
+    expect(() => parseModeCif(child.replace("sr_1 .01", "sr_1 ?"))).toThrow("sr_1 _atom_site_aniso_beta_11");
+    expect(parseModeCif(child).numberNote).toContain("sr_1 beta_12, beta_13, beta_23 as 0");
+  });
+
   it("carries the child's number note into the mode CIF", () => {
     const read = parseModeCif(STO_SUBGROUP_ISODISTORT.replace("0.74093", "7.4093D-1"));
     expect(read.numberNote).toBe("Read sr_1 7.4093D-1 as 0.74093.");

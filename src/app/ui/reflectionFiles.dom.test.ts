@@ -57,6 +57,34 @@ async function app(): Promise<{ load: (label: string, name: string, text: string
 }
 
 describe("a reflection file the app does not take", () => {
+  it("shows a missing diagonal by name", async () => {
+    const a = await app();
+    await a.load("Load CIF", "bad.cif", GATA4SE8_CIF.replace("Ga1\t 0.00280", "Ga1\t ?"));
+    expect(a.notice()).toContain("Ga1 _atom_site_aniso_U_11");
+  });
+
+  it("shows a bad wavelength in a short .fcf reflection loop", async () => {
+    const a = await app();
+    await a.load("Load CIF", "s.ins", ins(4));
+    await a.load("Load data", "short.fcf", `data_short
+_diffrn_radiation_wavelength 1,54
+loop_
+_refln_index_h _refln_index_k _refln_index_l _refln_F_squared_meas
+1 2 3 100
+`);
+    expect(a.notice()).toContain('_diffrn_radiation_wavelength "1,54" is not a CIF number');
+  });
+
+  it("shows a bad wavelength and then the fraction it read", async () => {
+    const a = await app();
+    await a.load("Load CIF", "s.ins", ins(4));
+    const file = `data_x\n_diffrn_radiation_wavelength 1,54\n_shelx_hkl_file\n;\n${shelx(() => 1)};\n`;
+    await a.load("Load data", "bad.cif", file);
+    expect(a.notice()).toContain('_diffrn_radiation_wavelength "1,54" is not a CIF number');
+    await a.load("Load data", "good.cif", file.replace("1,54", "3/2"));
+    expect(a.notice()).toContain("_diffrn_radiation_wavelength 3/2 as 1.5");
+  });
+
   it("HKLF 5 as the satellite file is refused as the main file is, and the page says why", async () => {
     const a = await app();
     await a.load("Load CIF", "s.ins", ins(5));

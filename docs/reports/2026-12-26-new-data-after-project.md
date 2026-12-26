@@ -14,8 +14,9 @@ No detour was needed when the project's data had been loaded before its structur
 ## What changed
 
 - A saved page goes only to the data it was saved with. After a detour, new data open the page as they do without a project.
-- New data loaded on the open page keep the page, whether the data or the structure came first. The crystal page keeps the refined values, weights, resolution limits and probe, and clears the fit and the omissions. The PDF page keeps its settings and builds its rows afresh. Before, a page whose data came before its structure lost all of this, also without a project.
-- Reflections whose CIF names their radiation are calculated with it when the page opens, also when an instrument file of another radiation is loaded. Before, the instrument file won. The kept project had hidden this error in some cases.
+- Reflections whose CIF names probe and wavelength are calculated with them when the page opens, also when an instrument file of another radiation is loaded. Before, the instrument file won. The kept project had hidden this error in some cases.
+
+Data loaded before their structure stay as they were: the next file opens a fresh crystal or PDF page, now without the old fit. The refined values, weights and other settings of a project saved that way go with it, as they already did without a project.
 
 ## What users see differently
 
@@ -24,7 +25,7 @@ A reflection CIF that names X-rays, loaded while a neutron powder instrument is 
 
 ## Not solved here
 
-- On the open crystal page a new file keeps the page's probe, also when the file names another one. The data page shows which probe is in use.
+- On the open crystal page a new file keeps the page's probe, weights and resolution limits, also when it names another probe. The open PDF page keeps its distortion modes.
 - What was loaded before a project is opened can still reach data loaded after it: the wavelength of a SHELX .ins and the probe of an instrument file, for data that name no radiation themselves. This needs a rule of its own, since a project can also come from that very .ins.
 - The powder page keeps a magnetic model and the switch for the can lines, with its scale, when new powder data are loaded.
 
@@ -32,7 +33,7 @@ A reflection CIF that names X-rays, loaded while a neutron powder instrument is 
 
 The whole app is run in a test: open a project, go over another page, load new data, save, and compare the saved project with one from a page that never saw a project.
 
-- 17 tests: three pages, each with no detour and with each of the other two pages in between; each project still opens with its own fit and settings; projects whose data came before their structure; the radiation a CIF names against a loaded instrument.
-- Seven of them fail on main. All pass here.
+- 21 tests: three pages, each with no detour and with each of the other two pages in between; each project still opens with its own fit and settings; data loaded before their structure; the radiation a CIF names against a loaded instrument.
+- Six of them fail with main's app and pass here.
 - Each test loads its file through the page that is open.
 - Detours over two pages gave the same results, on main and here.

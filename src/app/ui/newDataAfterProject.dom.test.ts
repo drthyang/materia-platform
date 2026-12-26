@@ -18,7 +18,6 @@ import * as Powder from "@/app/powderPage";
 import * as Crystal from "@/app/singleCrystalPage";
 import * as Pdf from "@/app/pdfPage";
 import { DEFAULT_INSTRUMENT } from "@/app/powderSession";
-import { gata4se8PdfExample } from "@/examples/gata4se8Pdf";
 
 vi.setConfig({ testTimeout: 60_000 });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -87,7 +86,6 @@ async function app() {
   return {
     open: (ws: Workspace) => put(/json/, new File([serializeProject(projectFileFor({ structures: [structure], workspace: ws, title: "old" }))], "old.materia.json")),
     cif: (file: File) => put(/cif/, file),
-    demo: () => act(async () => { [...host.querySelectorAll("button")].find((b) => b.textContent!.includes("X-ray G(r)"))!.click(); }),
     instrument: (file: File) => put(/instprm/, file),
     reflections: (file: File) => put(/[.]dat/, file),
     load: (page: Page) => put(/[.]dat/, files[page]()),
@@ -162,29 +160,14 @@ it.each(pages)("a %s project opens with its fit and settings", async (of) => {
   expect(own((await a.save()).workspace)).toEqual(own(projects[of]));
 });
 
-it.each(["crystal", "pdf"] as const)("a %s project whose data were loaded before its structure (another id): new data on the open page do as after any project, without the old fit", async (of) => {
-  const ws = projects[of];
-  const refined = ws.refinement.parameters.find((p) => p.id.startsWith("B_"))!.id;
-  // The PDF page's own setting that new data keep: one U per site, or the tensor.
-  const settings = of === "pdf" ? { adpModel: "anisotropic" as const } : {};
-  const refinement = { ...ws.refinement, parameters: ws.refinement.parameters.map((p) => (p.id === refined ? { ...p, value: 0.777 } : p)) };
-  const saved = async (id: string): Promise<Workspace> => {
-    const a = await app();
-    await a.open(ws.technique === "singleCrystal" ? { ...ws, refinement, dataset: { ...ws.dataset, id } } : ws.technique === "pdf" ? { ...ws, ...settings, refinement, pattern: { ...ws.pattern, id } } : ws);
-    await a.load(of);
-    const after = (await a.save()).workspace;
-    await act(async () => root?.unmount());
-    document.body.innerHTML = "";
-    return after;
-  };
-  const before = await saved(of === "crystal" ? "empty-hkl" : "empty-pdf");
-  // The PDF page builds its rows afresh for new data and keeps its settings; the crystal page keeps the refined values too.
-  if (of === "crystal") expect(before.refinement.parameters.find((p) => p.id === refined)?.value).toBe(0.777);
-  expect(before.refinement.lastResult).toBeUndefined();
-  const usual = await saved(of === "crystal" ? "s-hkl" : "s-pdf");
-  expect(own(before)).toEqual(own(usual));
-  expect(before).toMatchObject(settings);
-  expect(before.refinement.parameters).toEqual(usual.refinement.parameters);
+it("a crystal project whose data were loaded before its structure (another id): new data on the open page start a fresh page, without the old fit and omissions", async () => {
+  const right = await freshly("crystal");
+  const ws = projects.crystal;
+  if (ws.technique !== "singleCrystal") throw new Error("not a crystal project");
+  const a = await app();
+  await a.open({ ...ws, dataset: { ...ws.dataset, id: "empty-hkl" } });
+  await a.load("crystal");
+  expect(own((await a.save()).workspace)).toEqual(right);
 });
 
 const NEUTRON = "! invented\nJOBT NEUT\nPROF     7         0.0354      0.0000      0.0000\nWAVE       2.5240      2.5240      1.0000\nGEOM DEBY\nTHRG      10.0000      0.2000     90.0000\n!    U-inst      V-inst      W-inst      X-inst     Y-inst     Z-inst\n     1.61421    -1.07738     0.36345     0.00000     0.00000     0.00000\n";
@@ -202,6 +185,15 @@ it.each([true, false])("reflections whose CIF names X-rays are X-ray data althou
   expect(own(ws)).toMatchObject({ data: "xray.cif", probe: "xray" });
 });
 
+it.each(["  _diffrn_radiation_probe neutron", "_DIFFRN_RADIATION_PROBE neutron", "_diffrn_radiation_probe\nneutron"])("a CIF that names neutrons beside a neutron instrument stays neutron data: %j", async (probe) => {
+  const a = await app();
+  await a.cif(new File([CIF], "s.cif"));
+  await a.load("powder");
+  await a.instrument(new File([NEUTRON], "d1b.irf"));
+  await a.reflections(new File([(await (await xrayCif()).text()).replace("_diffrn_radiation_type MoK\\a", probe)], "n.cif"));
+  expect(own((await a.save()).workspace)).toMatchObject({ data: "n.cif", probe: "neutron" });
+});
+
 it("reflections that name no radiation take the loaded instrument's", async () => {
   const a = await app();
   await a.cif(new File([CIF], "s.cif"));
@@ -209,15 +201,6 @@ it("reflections that name no radiation take the loaded instrument's", async () =
   await a.instrument(new File([NEUTRON.replace("NEUT", "XR")], "tube.irf"));
   await a.load("crystal");
   expect(own((await a.save()).workspace)).toMatchObject({ probe: "xray" });
-});
-
-it("the PDF demo's values do not go to a G(r) loaded on its page", async () => {
-  const a = await app();
-  await a.demo();
-  await a.load("pdf");
-  const { pattern, refinement } = (await a.save()).workspace as Extract<Workspace, { technique: "pdf" }>;
-  expect(pattern.name).toBe("new");
-  expect(refinement.parameters).toEqual(Pdf.pdfPage(gata4se8PdfExample().structure, pattern).params);
 });
 
 const INS = "TITL invented\nCELL 0.71073 5.1 6.2 7.4 90 90 90\nZERR 1 0 0 0 0 0 0\nLATT -1\nSFAC Mn O\nUNIT 1 1\nFVAR 1\nMN1 1 0.12 0.2 0.31 11 0.01\nO1 2 0.31 0.62 0.4 11 0.01\nHKLF 4\nEND\n";
