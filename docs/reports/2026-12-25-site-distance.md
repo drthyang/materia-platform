@@ -43,6 +43,8 @@ The note cannot recover the original values. Once the rebuilt rows are saved, th
 
 On the powder page, changing the number of background terms rebuilds the rows. In the C1 and O1 example, changing the count from two to three, saving and opening again left O1 at occupancy 0 with no note. Load the affected structure again and refit.
 
+In an affected powder project saved before 2026-10-25, a real shared site has no occupancy tie either, and it stays without one, because every row opens as saved. Its occupancies can then refine to a sum other than 1. Load the structure again before refitting.
+
 ## Evidence
 
 - 300,000 random pairs agree with a brute-force nearest image; for differences up to 1 the result is bit-identical to the old one.
