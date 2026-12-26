@@ -481,6 +481,9 @@ release fixes bugs.
 
 - New reflections or a new G(r), loaded after a project was opened and another page was used in between, no longer
   take over the project's fit, omissions, weights, probe and range. They did so without a message.
+- New data loaded on an open crystal or PDF page keep the page's model also when the data had been loaded before the
+  structure. The page started afresh before, without a message.
+- A reflection CIF that names its radiation keeps it when an instrument file of another radiation is loaded.
 - The CIF reader could cut numbers short and miss anisotropic U without a type or anisotropic B.
   Projects saved from such a CIF keep the old values. Load the CIF again to correct them.
 - Two atoms whose coordinates in a CIF differ by more than 1 along an axis are no longer taken as one

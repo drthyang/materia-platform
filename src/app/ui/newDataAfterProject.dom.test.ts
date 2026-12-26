@@ -57,6 +57,9 @@ const files = {
 };
 type Page = keyof typeof files;
 
+/** On the open page: the powder page stays mounted, hidden, beside the others. */
+const shown = (e: HTMLElement | null): boolean => e === null || (e.style.display !== "none" && shown(e.parentElement));
+
 let root: Root | null = null;
 afterEach(async () => { await act(async () => root?.unmount()); root = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -71,7 +74,7 @@ async function app() {
   root = createRoot(host);
   await act(async () => root!.render(createElement(App)));
   const put = async (accept: RegExp, file: File): Promise<void> => {
-    const input = [...host.querySelectorAll<HTMLInputElement>("input[type=file]")].find((i) => accept.test(i.accept))!;
+    const input = [...host.querySelectorAll<HTMLInputElement>("input[type=file]")].find((i) => accept.test(i.accept) && shown(i.parentElement))!;
     Object.defineProperty(input, "files", { value: [file], configurable: true });
     said.length = 0;
     await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
@@ -83,7 +86,9 @@ async function app() {
   return {
     open: (ws: Workspace) => put(/json/, new File([serializeProject(projectFileFor({ structures: [structure], workspace: ws, title: "old" }))], "old.materia.json")),
     cif: (file: File) => put(/cif/, file),
-    load: (page: Page) => put(/hkl/, files[page]()),
+    instrument: (file: File) => put(/instprm/, file),
+    reflections: (file: File) => put(/[.]dat/, file),
+    load: (page: Page) => put(/[.]dat/, files[page]()),
     save: async (): Promise<ProjectFile> => {
       saved.length = 0;
       await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => /save project/i.test(`${b.title} ${b.getAttribute("aria-label") ?? ""}`))!.click());
@@ -155,12 +160,48 @@ it.each(pages)("a %s project opens with its fit and settings", async (of) => {
   expect(own((await a.save()).workspace)).toEqual(own(projects[of]));
 });
 
-it("a crystal project whose data were loaded before its structure (another id): new data on the open page start a fresh page, without the old fit and omissions", async () => {
-  const right = await freshly("crystal");
-  const ws = projects.crystal;
-  if (ws.technique !== "singleCrystal") throw new Error("not a crystal project");
+it.each(["crystal", "pdf"] as const)("a %s project whose data were loaded before its structure (another id): new data on the open page do as after any project, without the old fit", async (of) => {
+  const ws = projects[of];
+  const refined = ws.refinement.parameters.find((p) => p.id.startsWith("B_"))!.id;
+  const refinement = { ...ws.refinement, parameters: ws.refinement.parameters.map((p) => (p.id === refined ? { ...p, value: 0.777 } : p)) };
+  const saved = async (id: string): Promise<Workspace> => {
+    const a = await app();
+    await a.open(ws.technique === "singleCrystal" ? { ...ws, refinement, dataset: { ...ws.dataset, id } } : ws.technique === "pdf" ? { ...ws, refinement, pattern: { ...ws.pattern, id } } : ws);
+    await a.load(of);
+    const after = (await a.save()).workspace;
+    await act(async () => root?.unmount());
+    document.body.innerHTML = "";
+    return after;
+  };
+  const before = await saved(of === "crystal" ? "empty-hkl" : "empty-pdf");
+  // The PDF page builds its rows afresh for new data and keeps its settings; the crystal page keeps the refined values too.
+  if (of === "crystal") expect(before.refinement.parameters.find((p) => p.id === refined)?.value).toBe(0.777);
+  expect(before.refinement.lastResult).toBeUndefined();
+  const usual = await saved(of === "crystal" ? "s-hkl" : "s-pdf");
+  expect(own(before)).toEqual(own(usual));
+  expect(before.refinement.parameters).toEqual(usual.refinement.parameters);
+});
+
+const NEUTRON = "! invented\nJOBT NEUT\nPROF     7         0.0354      0.0000      0.0000\nWAVE       2.5240      2.5240      1.0000\nGEOM DEBY\nTHRG      10.0000      0.2000     90.0000\n!    U-inst      V-inst      W-inst      X-inst     Y-inst     Z-inst\n     1.61421    -1.07738     0.36345     0.00000     0.00000     0.00000\n";
+const xrayCif = async (): Promise<File> => new File([`data_new\n_diffrn_radiation_wavelength 0.71073\n_diffrn_radiation_type MoK\\a\n_shelx_hkl_file\n;\n${await files.crystal().text()};\n`], "xray.cif");
+
+it.each([true, false])("reflections whose CIF names X-rays are X-ray data although a neutron powder instrument is loaded (after a project: %s)", async (project) => {
   const a = await app();
-  await a.open({ ...ws, dataset: { ...ws.dataset, id: "empty-hkl" } });
+  if (project) await a.open(projects.crystal);
+  else await a.cif(new File([CIF], "s.cif"));
+  await a.load("powder");
+  await a.instrument(new File([NEUTRON], "d1b.irf"));
+  await a.reflections(await xrayCif());
+  const ws = (await a.save()).workspace;
+  expect(ws.technique === "singleCrystal" && ws.dataset.radiation).toMatchObject({ kind: "xray", wavelength: 0.71073 });
+  expect(own(ws)).toMatchObject({ data: "xray.cif", probe: "xray" });
+});
+
+it("reflections that name no radiation take the loaded instrument's", async () => {
+  const a = await app();
+  await a.cif(new File([CIF], "s.cif"));
+  await a.load("powder");
+  await a.instrument(new File([NEUTRON.replace("NEUT", "XR")], "tube.irf"));
   await a.load("crystal");
-  expect(own((await a.save()).workspace)).toEqual(right);
+  expect(own((await a.save()).workspace)).toMatchObject({ probe: "xray" });
 });
