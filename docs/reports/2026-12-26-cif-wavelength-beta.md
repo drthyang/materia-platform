@@ -7,7 +7,8 @@
 The page and `parse_single_crystal_data` now read the full CIF wavelength.
 For example, `7.1073e-1` gives 0.71073 Å. The reader rejects `1,54`, nonpositive values and conflicting wavelengths. Equal values can repeat.
 
-The measurement block takes priority. What it does not name, the wavelength or the probe, comes from the blocks without measurements that do not contradict it. If those name both X-rays and neutrons, or one block does, no probe is chosen and a remark says what was assumed. A radiation type that names no probe, such as "spallation source", counts as none.
+The measurement block takes priority. What it does not name, the wavelength or the probe, comes from the blocks without measurements that do not contradict it. If those name both X-rays and neutrons, or one block does, no probe is chosen and a remark says what was assumed. A radiation type that names no probe, such as "spallation source" or "Cu (111) monochromator", counts as none.
+A probe item goes before the type, except that a type of neutrons or electrons counts beside a probe item of X-rays.
 A reflection loop or a text field containing embedded HKL counts as a measurement.
 A placeholder such as `_shelx_hkl_file ?` does not count. The reader ignores listings inside text fields.
 
