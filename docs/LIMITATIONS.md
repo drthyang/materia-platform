@@ -355,15 +355,16 @@ approximate, however plausible its output looks.
   as the window's edge moves). The list is stopped earlier only where the peak terms give no
   peak (σ², α or β not positive below some d: an instrument file's
   polynomials past the range its standard covered); at constant wavelength,
-  the data's own range; for X-rays never below 0.25 Å (sin θ/λ = 2.0 Å⁻¹, the
-  range the four-Gaussian form factors are valid over). The points a list does
-  not reach are left out of the fit and of wR, GoF and the point count, and the
-  page says where the list stops and why. Magnetic satellites keep d ≥ 0.5 Å on
+  the data's end and the lines past it whose peaks reach in; for X-rays never
+  below 0.25 Å (sin θ/λ = 2.0 Å⁻¹, the range the four-Gaussian form factors
+  are valid over). The points a list does not reach are left out of the fit and
+  of wR, GoF and the point count, and the page says where the list stops and
+  why. Magnetic satellites keep d ≥ 0.5 Å on
   time of flight. A fresh page fits the whole pattern; when the window reaches
   well below the last resolved lines (spacing under one line width, binning
   included), the page and `check_fit_range` suggest trimming it there, which
-  is faster and changes nothing above. The Prefit's Le Bail list and the tick
-  rows take the same range.
+  is faster and changes nothing above. On time of flight the Prefit's Le Bail
+  list and the tick rows take the same range.
 - Constant-wavelength peaks: Gaussian or pseudo-Voigt, with Caglioti U/V/W
   widths, a Thompson–Cox–Hastings Lorentzian size/strain term, and
   Finger–Cox–Jephcoat axial asymmetry.
@@ -486,7 +487,9 @@ approximate, however plausible its output looks.
   whose peaks reach into them. The tick marks and the reflection tables list
   the data's own range only. Magnetic satellites, the Le Bail fit and the cell
   check still take their lines from the data's own range: one just beyond it
-  whose tail reaches in is not drawn there.
+  whose tail reaches in is not drawn there. At k = 0, where a magnetic line
+  falls on a nuclear one, a line just beyond the data is drawn with its
+  nuclear part only.
 - NOMAD bank 4 at long time of flight: the bundled NOMAD 2023A instrument
   file's profile does not describe the bank past about 15000 µs. Its Si
   standard has no usable bank-4 line beyond 14785 µs, so the widths there are

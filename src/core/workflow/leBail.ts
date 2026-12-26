@@ -205,7 +205,7 @@ export function dToX(pattern: PowderPattern, d: number, tof?: TofCalibration): n
 export function dRange(pattern: PowderPattern, tof?: TofCalibration, window?: { readonly min?: number; readonly max?: number }): { dMin: number; dMax: number } {
   const span = minMax(pattern.points.map((p) => p.x));
   const xMax = span.max;
-  // On TOF the window's short-d edge starts the list (THY-90); elsewhere the data's range, as the Rietveld list.
+  // On TOF the window's short-d edge starts the list (THY-90); elsewhere the data's range; the Rietveld list goes past it (powder.ts shortDEnd), this one does not.
   const xMin = pattern.xUnit === "tof" && window?.min !== undefined ? Math.min(Math.max(span.min, window.min), span.max) : span.min;
   const wl = pattern.wavelength ?? (pattern.radiation.kind !== "neutron-tof" ? pattern.radiation.wavelength : 1.54);
   switch (pattern.xUnit) {
