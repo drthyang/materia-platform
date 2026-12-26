@@ -32,8 +32,8 @@ import type { PdfPattern, PdfScatteringType, SingleCrystalDataset } from "@/core
 import type { InstrumentConstants } from "@/core/diffraction/instrument";
 import { parseMagneticCif, parseCifWithSnaps } from "@/parsers/cif";
 import { nearSpecialPositions, type SiteSnap } from "@/core/crystal/specialPositions";
-import { nearNote, snapNote, tiedNote } from "@/app/snapNote";
-import { snapProjectStructures } from "@/app/snapOnOpen";
+import { keptNote, nearNote, snapNote, tiedNote } from "@/app/snapNote";
+import { leftNearSpecial, snapProjectStructures } from "@/app/snapOnOpen";
 import { looksLikeShelxIns, parseShelxIns, shelxNotes } from "@/parsers/shelxIns";
 import { SpaceGroupSettingError, type SpaceGroupSettingInfo } from "@/core/crystal/spaceGroups";
 import { readPowderData } from "@/parsers/powderData";
@@ -892,11 +892,13 @@ export function App(): JSX.Element {
     let file: ProjectFile;
     let reopened: ReturnType<typeof reopenedWorkspace>;
     let snapped: readonly SiteSnap[];
+    let left: ReturnType<typeof leftNearSpecial>;
     try {
       file = parseProject(text);
-      // Sites on their exact special positions, as a structure file's are on load (snapOnOpen.ts).
+      // Sites on their exact special positions, or left as saved and named (snapOnOpen.ts).
       const snap = snapProjectStructures(file.structures, file.workspace);
       snapped = snap.snapped;
+      left = leftNearSpecial(file.structures, snap.structures, file.workspace);
       reopened = reopenedWorkspace(snap.structures, file.workspace, file.structures);
       file = { ...file, structures: snap.structures, workspace: reopened.workspace };
     } catch (e) {
@@ -918,9 +920,8 @@ export function App(): JSX.Element {
     setProjectMeta({ title: file.metadata.title, createdAt: file.metadata.createdAt, ...(file.metadata.notes !== undefined ? { notes: file.metadata.notes } : {}) });
     // The sites the open placed on their special positions: the same line a structure file's load shows.
     const placed = snapNote(snapped, sourceName);
-    const near = nearNote(file.structures.flatMap(nearSpecialPositions));
     if (placed) setMessage(placed);
-    setNotice([reopened.note, placed, near].filter((x) => x !== null).join(" ") || null);
+    setNotice([reopened.note, placed, keptNote(left.kept), nearNote(left.near)].filter((x) => x !== null).join(" ") || null);
     // A project stores the resolved pattern, not the detector's reasoning.
     setDetection(null);
     // The file's own history, or a new one that starts at this open.

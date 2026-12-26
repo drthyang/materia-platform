@@ -29,6 +29,11 @@
  * round-off. A site the snap would change by less than EXACT, and a free
  * coordinate the average leaves within EXACT, keep their printed bits, so a
  * file already exact is read as before, bit for bit.
+ *
+ * A structure already in a project is another matter: its occupancies, rows and
+ * fit belong to the positions as stored. There the limit is SNAP_TOLERANCE for
+ * every site (storedPositionOf), and a site only the limit for three decimals
+ * would move is left and named (keptPositions).
  */
 import { applyOperation, siteMultiplicity } from "@/core/crystal/symmetry";
 import type { Vec3 } from "@/core/math/types";
@@ -184,6 +189,11 @@ export function specialPositionOf(ops: readonly SymmetryOperation[], position: V
   return placedWithin(ops, position, writtenLimit(position, tol)) ?? placedWithin(ops, position, everywhere(tol));
 }
 
+/** The special position of a site of a stored structure, by SNAP_TOLERANCE whatever its decimals; null when it is left as stored. */
+export function storedPositionOf(ops: readonly SymmetryOperation[], position: Vec3): Vec3 | null {
+  return placedWithin(ops, position, everywhere(SNAP_TOLERANCE));
+}
+
 function placedWithin(ops: readonly SymmetryOperation[], position: Vec3, limit: Limit): Vec3 | null {
   let x = position;
   let count = 0;
@@ -217,17 +227,39 @@ function placedWithin(ops: readonly SymmetryOperation[], position: Vec3, limit: 
 }
 
 /**
- * The exact special position a site's coordinates stand for, by the same rule
- * as the snap on load (specialPositionOf): a rounded coordinate (GaTa4Se8's Se
- * at 0.384737, 0.884736, 0.884736 on 16e) is put exactly on its special
- * position; a general position, an exact special one, or a site the snap leaves
- * as printed comes back unchanged, bit for bit. The subgroup engine calls it on
- * each parent site (coreCell, realiseChild), so a structure built or restored
- * without the snap still gives one exact geometry to the T″ cell, the realised
- * child and its modes, which match atoms at 1e-6.
+ * The exact special position a site of a structure in use stands for: a
+ * coordinate within SNAP_TOLERANCE of it (GaTa4Se8's Se at 0.384737, 0.884736,
+ * 0.884736 on 16e) is put exactly on its special position; a general position,
+ * an exact special one, or a site left as stored comes back unchanged, bit for
+ * bit. The subgroup engine calls it on each parent site (coreCell,
+ * realiseChild), so a structure built or restored without the snap still gives
+ * one exact geometry to the T″ cell, the realised child and its modes, which
+ * match atoms at 1e-6. A structure file's sites are on their positions before
+ * they get here; one written 0.333, 0.667 is a site left as read or as saved,
+ * whose occupancy goes with its count, so it is not moved here either.
  */
 export function exactSitePosition(ops: readonly SymmetryOperation[], position: Vec3): Vec3 {
-  return specialPositionOf(ops, position) ?? position;
+  return storedPositionOf(ops, position) ?? position;
+}
+
+/** A site of a stored structure that a structure file's load would place, and its store does not. */
+export interface KeptPosition {
+  readonly label: string;
+  /** Its place in the structure's sites. */
+  readonly index: number;
+  /** How often the site is counted in the cell, and how often its special position would be. */
+  readonly times: number;
+  readonly special: number;
+}
+
+/** The sites of a stored structure that only the limit for three decimals would place. */
+export function keptPositions(structure: StructureModel): KeptPosition[] {
+  const ops = structure.spaceGroup.operations;
+  return structure.sites.flatMap((site, index) => {
+    const to = storedPositionOf(ops, site.position) ? null : specialPositionOf(ops, site.position);
+    if (!to) return [];
+    return [{ label: site.label, index, times: siteMultiplicity(ops, site.position), special: siteMultiplicity(ops, to) }];
+  });
 }
 
 /** A site that is not on a special position but has a copy of itself close by. */
@@ -266,13 +298,13 @@ export function nearSpecialPositions(structure: StructureModel): NearSpecial[] {
   });
 }
 
-/** The structure with each site on its exact special position, and the sites moved. */
-export function snapToSpecialPositions(structure: StructureModel, tol = SNAP_TOLERANCE): { readonly structure: StructureModel; readonly snapped: readonly SiteSnap[] } {
+/** The structure with each site on its exact special position, and the sites moved: a structure file's by default, a stored one's with storedPositionOf. */
+export function snapToSpecialPositions(structure: StructureModel, positionOf: typeof storedPositionOf = specialPositionOf): { readonly structure: StructureModel; readonly snapped: readonly SiteSnap[] } {
   const ops = structure.spaceGroup.operations;
   if (ops.length <= 1) return { structure, snapped: [] };
   const snapped: SiteSnap[] = [];
   const sites = structure.sites.map((site): AtomSite => {
-    const to = specialPositionOf(ops, site.position, tol);
+    const to = positionOf(ops, site.position);
     if (!to) return site;
     const d: Vec3 = [to[0] - site.position[0], to[1] - site.position[1], to[2] - site.position[2]];
     snapped.push({ label: site.label, from: site.position, to, shift: Math.max(...d.map(Math.abs)), shiftAngstrom: angstrom(structure.cell, d) });

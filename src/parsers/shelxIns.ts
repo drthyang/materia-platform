@@ -28,7 +28,7 @@ import { EIGHT_PI_SQUARED, uEquivalent } from "@/core/crystal/adp";
 import { elementFromLetters } from "@/core/crystal/elements";
 import { expandGenerators, settingForOperations, spaceGroupFromSetting } from "@/core/crystal/spaceGroups";
 import { parseSymmetryOperation, siteMultiplicity } from "@/core/crystal/symmetry";
-import { exactSitePosition, snapToSpecialPositions, type SiteSnap } from "@/core/crystal/specialPositions";
+import { snapToSpecialPositions, specialPositionOf, type SiteSnap } from "@/core/crystal/specialPositions";
 
 /** What the file asks of a refinement, beyond the structure. */
 export interface ShelxInstructions {
@@ -322,7 +322,7 @@ export function parseShelxIns(text: string, id = "shelx"): ShelxModel {
     // The sof carries the site's symmetry: an atom on a twofold axis has 0.5 for a full site.
     // The site's share is that of the position the atom ends on: where the snap below puts it, or as read when a free variable ties it.
     const tied = coords.some((c) => c.variable !== undefined);
-    const share = siteMultiplicity(operations, tied ? position : exactSitePosition(spaceGroup.operations, position)) / operations.length;
+    const share = siteMultiplicity(operations, (tied ? null : specialPositionOf(spaceGroup.operations, position)) ?? position) / operations.length;
     const occupancy = sof / share;
     const hydrogen = element === "H" || element === "D";
     let adp: AtomSite["adp"];

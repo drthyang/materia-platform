@@ -1,17 +1,16 @@
 /**
  * Coordinates written with three decimals (specialPositions.ts): an atom at
  * 0.333 0.667, or at x, 2x written 0.156 0.311, is placed on its special
- * position whichever file it comes from, and counted as often as the exact
- * atom. An atom left near a special position is named in a warning.
+ * position whichever structure file it comes from, and counted as often as the
+ * exact atom. An atom left near a special position is named in a warning. What a
+ * saved project does: keptSpecialPositions.test.ts.
  */
 import { describe, expect, it } from "vitest";
 import { nearNote, snapNote } from "@/app/snapNote";
-import { snapProjectStructures } from "@/app/snapOnOpen";
 import { nearSpecialPositions } from "@/core/crystal/specialPositions";
 import { siteMultiplicity } from "@/core/crystal/symmetry";
 import type { StructureModel } from "@/core/crystal/types";
 import { nuclearStructureFactorSquared } from "@/core/diffraction/structureFactor";
-import type { Workspace } from "@/core/project/types";
 import { parseCifWithSnaps, parseMagneticCif } from "@/parsers/cif";
 import { parseShelxIns } from "@/parsers/shelxIns";
 
@@ -84,16 +83,6 @@ describe("an atom at 1/3 2/3 written with three decimals counts once", () => {
     expect(times(structure)).toBe(6);
     expect(structure.sites[0]!.occupancy).toBeCloseTo(1 / 3, 5);
     expect(count(structure)).toBeCloseTo(2, 5);
-  });
-
-  it("in a saved project", () => {
-    const exact = parseCifWithSnaps(cif("P -3 m 1", ["1/3", "2/3", "0.25"])).structure;
-    for (const [x, y] of written) {
-      const saved: StructureModel = { ...exact, sites: [{ ...exact.sites[0]!, position: [Number(x), Number(y), 0.25] }] };
-      const open = snapProjectStructures([saved], { technique: "powder" } as Workspace);
-      expect(open.snapped).toHaveLength(1);
-      expectSameAs(open.structures[0]!, exact);
-    }
   });
 });
 
