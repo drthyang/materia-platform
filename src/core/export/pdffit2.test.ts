@@ -281,6 +281,29 @@ describe("PDFfit2 export: what PDFfit2 cannot carry is said", () => {
 });
 
 describe("PDFfit2 files", () => {
+  it("writes both tensor rows in .stru order", () => {
+    const u = [0.011, 0.022, 0.033, -0.001, 0.002, -0.003] as const;
+    const stru = pdffitStru({
+      name: "A", spaceGroup: "P1", cell: triclinic().cell, pscale: 1, delta1: 0, delta2: 0, sratio: 1, rcut: 0, spdiameter: 0,
+      constraints: [], scattering: {}, sites: [],
+      atoms: [{ element: "Fe", site: "Fe1", image: 1, xyz: [0.1, 0.2, 0.3], occupancy: 1, u }],
+    });
+    // PDFfit2 stru.cc reads U11 U22 U33 on line 3 and U12 U13 U23 on line 5, each followed by esds.
+    const atom = stru.split("\natoms\n")[1]!.trim().split("\n");
+    expect([atom[2]!, atom[4]!].map((line) => line.trim().split(/\s+/).map(Number))).toEqual([u.slice(0, 3), u.slice(3)]);
+  });
+
+  it("keeps CIF and README Rw consistent", () => {
+    const phase = triclinic();
+    const { input } = caseOf([phase], pattern("scan", "xray"), []);
+    // Gcalc = 7/8 Gobs, so √(ΣΔ²/ΣGobs²) = 1/8 = 12.5 %. CIF wR is a fraction.
+    const calc = input.pattern.points.map((p) => 7 * p.gObs / 8);
+    const files = pdfguiBundle({ ...input, refinedPhases: [phase], rw: 1 / 8, calc, current: true });
+    const cif = files.find((f) => f.name.endsWith(".cif"))!.data as string;
+    expect(Number(cif.match(/^_refine_ls_wR_factor_obs\s+(\S+)/m)![1])).toBe(0.125);
+    expect(files.find((f) => f.name === "README.txt")!.data).toMatch(/Rw\s*=\s*12\.50*\s*%/);
+  });
+
   it("writes the .stru as diffpy.structure and PDFfit2 read it: the header, then six lines per atom of the cell", () => {
     const model = pdffitModel(cases()["cubic F-43m, anisotropic U modes"]!.input);
     const ph = model.phases[0]!;

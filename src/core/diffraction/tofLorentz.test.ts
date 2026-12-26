@@ -62,7 +62,7 @@ describe("Im[eᶻE₁(z)]", () => {
     let where = "";
     for (const [x, y, value] of REFERENCE.e1) {
       const err = Math.abs(imExpE1(x, y) - value) / Math.abs(value);
-      if (err > worst) { worst = err; where = `z = ${x} + ${y}i`; }
+      if (!Number.isFinite(err) || err > worst) { worst = err; where = `z = ${x} + ${y}i`; }
     }
     expect(worst, where).toBeLessThan(2e-13);
   });
@@ -104,7 +104,7 @@ describe("TOF peak with a Lorentzian width", () => {
           const ref = row[form][i]!;
           const got = tofBackToBack(dt, { alpha: row.alpha, beta: row.beta, sigma: row.sigma, gamma: row.gamma, lorentzForm: form });
           const err = Math.abs(got - ref) / (Math.abs(ref) + 1e-13 * height);
-          if (err > worst) { worst = err; where = `${form} α=${row.alpha} β=${row.beta} σ=${row.sigma} γ=${row.gamma} Δ=${dt}`; }
+          if (!Number.isFinite(err) || err > worst) { worst = err; where = `${form} α=${row.alpha} β=${row.beta} σ=${row.sigma} γ=${row.gamma} Δ=${dt}`; }
         });
       }
       expect(worst, where).toBeLessThan(3e-7);
@@ -124,7 +124,7 @@ describe("TOF peak with a Lorentzian width", () => {
         compared++;
         const got = tofBackToBack(dt, { alpha: row.alpha, beta: row.beta, sigma: row.sigma, gamma: row.gamma, lorentzForm: "gsas" });
         const err = Math.abs(got - routine) / height;
-        if (err > worst) { worst = err; where = `α=${row.alpha} β=${row.beta} σ=${row.sigma} γ=${row.gamma} Δ=${dt}`; }
+        if (!Number.isFinite(err) || err > worst) { worst = err; where = `α=${row.alpha} β=${row.beta} σ=${row.sigma} γ=${row.gamma} Δ=${dt}`; }
       });
     }
     expect(compared).toBeGreaterThan(3000);

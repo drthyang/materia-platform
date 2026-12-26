@@ -1,9 +1,18 @@
 import { describe, it, expect } from "vitest";
-import { cylinderAbsorption, marchDollase, marchDollaseFamily, powderPeakIntensities, surfaceRoughness } from "@/core/diffraction/intensity";
+import { cylinderAbsorption, lorentzPolarization, marchDollase, marchDollaseFamily, powderPeakIntensities, surfaceRoughness } from "@/core/diffraction/intensity";
 import type { StructureModel, UnitCell } from "@/core/crystal/types";
 import { buildSpaceGroup } from "@/core/crystal/spaceGroups";
 import { generateReflections, lauEquivalents, type Reflection } from "@/core/diffraction/reflections";
 import { nuclearStructureFactorSquared } from "@/core/diffraction/structureFactor";
+
+describe("lorentzPolarization", () => {
+  it("weights the perpendicular X-ray component by P", () => {
+    // docs/EQUATIONS.md, Lorentz and polarization. λ = d gives θ = 30°.
+    // P + (1 − P) cos²60° = 3/4 + 1/16. Divide by sin²30° cos30° = √3/8.
+    const lp = lorentzPolarization({ kind: "xray", wavelength: 1.5, polarization: 0.75 }, 1.5);
+    expect(lp).toBeCloseTo(13 / (2 * Math.sqrt(3)), 12);
+  });
+});
 
 describe("cylinderAbsorption (GSAS-II Debye–Scherrer)", () => {
   it("is unity with no absorber and decreases as μR grows", () => {

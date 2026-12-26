@@ -50,7 +50,7 @@ import type { Mat3, Vec3 } from "@/core/math/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { allowedPositionShifts } from "@/core/crystal/siteConstraints";
 import { expandStructureAtoms } from "@/core/diffraction/structureFactor";
-import { applyOperation, siteMultiplicity } from "@/core/crystal/symmetry";
+import { applyOperation, fractionalDistance, siteMultiplicity } from "@/core/crystal/symmetry";
 import { orthogonalizationMatrix } from "@/core/crystal/unitCell";
 import { inverse, mulVec, transpose } from "@/core/math/mat3";
 
@@ -866,9 +866,7 @@ function wrapFrac(v: Vec3): Vec3 {
 /** Periodic fractional-position equality (tolerance matches the pairing). */
 function sameFrac(a: Vec3, b: Vec3): boolean {
   for (let i = 0; i < 3; i++) {
-    let d = Math.abs(a[i]! - b[i]!);
-    d = Math.min(d, 1 - d);
-    if (d > 1e-3) return false;
+    if (fractionalDistance(a[i]!, b[i]!) > 1e-3) return false;
   }
   return true;
 }

@@ -125,6 +125,18 @@ describe("parsePdfData — Mantid (neutron) dialect", () => {
     expect(p.qmax).toBeCloseTo(31.25, 4);
   });
 
+  it("reads dG from an unlabelled four-column .gr", () => {
+    // Mantid order is r, G(r), dr, dG(r). Only dG measures the error in G.
+    const text = `1.1  2.5  0.011  0.21
+1.2 -3.5  0.012  0.32
+1.3  4.5  0.013  0.43`;
+    expect(parsePdfData(text, { filename: "sample.gr" }).points).toEqual([
+      { r: 1.1, gObs: 2.5, sigma: 0.21 },
+      { r: 1.2, gObs: -3.5, sigma: 0.32 },
+      { r: 1.3, gObs: 4.5, sigma: 0.43 },
+    ]);
+  });
+
   it("maps the 4-column #L header so sigma comes from dG(r), not dr", () => {
     expect(p.points).toHaveLength(3);
     expect(p.points[0]!.r).toBeCloseTo(0.015, 6);

@@ -81,6 +81,17 @@ function bruteForceCount(c: UnitCell, dMin: number, dMax: number, n: number): nu
 describe("reflection generation is complete (never truncated)", () => {
   const p1: SpaceGroup = { operations: [parseSymmetryOperation("x,y,z")] };
 
+  it("includes the Friedel pair exactly at d_min", () => {
+    // docs/LIMITATIONS.md includes d ≥ d_min. Only h00 can reach 4 Å.
+    // d = 8/|h|, q = 2π/d. Each pair counts twice in P1.
+    const box: UnitCell = { a: 8, b: 2, c: 2, alpha: 90, beta: 90, gamma: 90 };
+    const pairs = generateReflections(box, p1, 4, 9);
+    expect(pairs.map(({ h, k, l, d, q, multiplicity }) => [Math.abs(h), k, l, d, q, multiplicity])).toEqual([
+      [1, 0, 0, 8, Math.PI / 4, 2],
+      [2, 0, 0, 4, Math.PI / 2, 2],
+    ]);
+  });
+
   it("returns every family of a large low-symmetry cell, beyond the old 12000 cap", () => {
     // P1, 15 × 16 × 17 Å: ≈ 33 000 (hkl) to d = 0.8 Å, i.e. ≈ 16 700 Friedel
     // pairs — the old loop stopped at 12000 in loop order (low h first), so the

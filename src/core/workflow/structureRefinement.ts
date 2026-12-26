@@ -21,7 +21,7 @@ import { buildPowderProblem, type PowderProfile } from "@/core/workflow/powder";
 import { independentCellParameters } from "@/core/crystal/cellConstraints";
 import { allowedPositionShifts } from "@/core/crystal/siteConstraints";
 import { allowedAnisotropicAdpModes } from "@/core/crystal/adpConstraints";
-import { siteMultiplicity } from "@/core/crystal/symmetry";
+import { fractionalDistance, siteMultiplicity } from "@/core/crystal/symmetry";
 import { sharedUGroups } from "@/core/crystal/riding";
 import { quarticStrainInvariants } from "@/core/diffraction/anisoStrain";
 import { correctionById, CORRECTION_KINDS, type CorrectionRequest } from "@/core/diffraction/corrections";
@@ -689,9 +689,7 @@ interface SiteGroup {
 /** True if two fractional positions coincide (periodic, per-component). */
 function positionsCoincide(a: Vec3, b: Vec3, tol = 1e-3): boolean {
   for (let i = 0; i < 3; i++) {
-    let d = Math.abs(a[i]! - b[i]!);
-    d = Math.min(d, 1 - d); // wrap across the cell boundary
-    if (d > tol) return false;
+    if (fractionalDistance(a[i]!, b[i]!) > tol) return false;
   }
   return true;
 }

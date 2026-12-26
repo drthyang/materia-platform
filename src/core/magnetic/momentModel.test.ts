@@ -78,6 +78,12 @@ describe("buildMagneticModel — same-site moment tie (occupancy disorder)", () 
     expect(ni).toEqual(fe); // same moment on the shared site
   });
 
+  it("keeps moments independent a cell and a quarter apart", () => {
+    const sites = [disordered.sites[0]!, { ...disordered.sites[1]!, position: [1.35, 0.2, 0.3] as const }];
+    const build = buildMagneticModel({ ...disordered, sites }, [0, 0, 0], ["Fe1", "Ni1"], [identity]);
+    expect(build.params.filter((p) => p.kind === "momentMode")).toHaveLength(6);
+  });
+
   it("untying gives an independent moment per site", () => {
     const build = buildMagneticModel(disordered, [0, 0, 0], ["Fe1", "Ni1"], [identity], { tieSameSite: false });
     expect(build.params.filter((p) => p.kind === "momentMode")).toHaveLength(6); // 3 per site

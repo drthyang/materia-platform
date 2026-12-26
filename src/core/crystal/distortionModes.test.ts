@@ -161,6 +161,18 @@ describe("Brillouin-zone star labels (same-cell F → P)", () => {
     for (const m of set.modes) expect(m.star).toBe("Γ");
     expect(set.modes[0]!.label).toContain("@ Γ");
   });
+
+  it("rejects a half-translation that maps the Ni sites but misses the O sites", () => {
+    const p: StructureModel = {
+      ...child(),
+      sites: [
+        site("Ni1", "Ni", [0, 0, 0]), site("Ni2", "Ni", [0.5, 0, 0]),
+        site("O1", "O", [1.625, 0.25, 0]), site("O2", "O", [1.625, 0.75, 0]),
+      ],
+    };
+    const set = buildDistortionModes(p, p);
+    expect(set.modes.map((m) => m.star)).toEqual(Array(12).fill("Γ"));
+  });
 });
 
 describe("mode-amplitude refinement ≡ coordinate refinement", () => {

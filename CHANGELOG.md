@@ -481,6 +481,9 @@ release fixes bugs.
 
 - The CIF reader could cut numbers short and miss anisotropic U without a type or anisotropic B.
   Projects saved from such a CIF keep the old values. Load the CIF again to correct them.
+- Two atoms whose coordinates in a CIF differ by more than 1 along an axis are no longer taken as one
+  shared site (they had one B, one position and one occupancy total between them). A project saved
+  with this error names the affected atoms when it opens.
 - **Riding hydrogens on the powder and PDF pages** (a structure that carries them, from an MCP
   caller or a project): a riding hydrogen has no B, U or position row of its own there, as on
   the single-crystal page; hydrogens that share one refined U_iso have one "shared B" row; the
