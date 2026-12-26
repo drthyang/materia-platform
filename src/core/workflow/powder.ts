@@ -444,7 +444,7 @@ export type ShortDStop =
   | "profile"
   /** X-rays: the form-factor table's range ends here (XRAY_FORM_FACTOR_DMIN). */
   | "xray"
-  /** Constant wavelength (and a TOF pattern with no calibration): the data's own range. */
+  /** Constant wavelength: the data's end, and past it the reflections whose drawn peak reaches in (shortDEnd). A TOF pattern with no calibration: a fixed range. */
   | "data";
 
 /** The d-range (Å) a pattern's reflection list covers, and why it ends where it does. */
@@ -801,8 +801,7 @@ const EDGE_SCAN_CELLS = 64;
  * from the data's edge down in d, the one unbroken run of reflections whose
  * own peak support still reaches the data, no lower than SUPPORT_REACH_LIMIT ×
  * the edge's d (nor than 0.25 Å for X-rays), rounded onto the list's grid;
- * never above the edge itself, `dataDMin`. No 2θ peak lies past 180° (d = λ/2),
- * so data that end beyond it get every reflection down to there.
+ * never above the edge itself, `dataDMin`. No 2θ peak lies past 180° (d = λ/2).
  */
 function shortDEnd(pattern: PowderPattern, applied: AppliedModel, dataDMin: number): number {
   const { min: xMin, max: xMax } = minMax(pattern.points.map((p) => p.x));
@@ -817,6 +816,23 @@ function shortDEnd(pattern: PowderPattern, applied: AppliedModel, dataDMin: numb
   const start = bandStart(f, SUPPORT_REACH_LIMIT * dataDMin, dataDMin, { cells: EDGE_SCAN_CELLS });
   return start ? Math.min(dataDMin, Math.max(snapDown(start.x), floor)) : dataDMin;
 }
+
+/**
+ * The d-range a constant-wavelength pattern's points cover. Points at or below
+ * 0 (2θ, Q) have no d, so the range is open at long d; no 2θ lies past 180°
+ * (d = λ/2). dRange folds back there.
+ */
+function dataRangeUnfolded(pattern: PowderPattern): { dMin: number; dMax: number } {
+  const data = dRange(pattern);
+  if (pattern.xUnit !== "twoTheta" && pattern.xUnit !== "q") return data;
+  const { min: xMin, max: xMax } = minMax(pattern.points.map((p) => p.x));
+  const dMax = xMin > 0 ? data.dMax : Infinity;
+  return { dMin: pattern.xUnit === "twoTheta" && xMax > 180 ? dAtX(pattern, 180) : data.dMin, dMax };
+}
+
+/** Whether the X-ray limit ends a constant-wavelength list inside the data's d-range. */
+const xrayLimited = (pattern: PowderPattern, data: { dMin: number; dMax: number }): boolean =>
+  pattern.radiation.kind === "xray" && data.dMin < XRAY_FORM_FACTOR_DMIN && data.dMax > XRAY_FORM_FACTOR_DMIN;
 
 /**
  * The reflection list's d-range (THY-90, the owner's rule of 2026-11-26).
@@ -842,13 +858,16 @@ function shortDEnd(pattern: PowderPattern, applied: AppliedModel, dataDMin: numb
  */
 export function reflectionRange(pattern: PowderPattern, applied: AppliedModel, window?: FitRange): ReflectionRange {
   if (pattern.xUnit === "tof" && applied.tof !== undefined && pattern.points.length > 0) return tofReflectionRange(pattern, applied, window);
-  const data = dRange(pattern);
-  if (pattern.xUnit === "tof" || pattern.points.length === 0) return { ...data, stop: "data", windowD: data.dMin };
-  // The margin covers rounding. Data from at or below 0 (2θ, Q) have no d there, and the cell's bound stands in for it.
+  if (pattern.xUnit === "tof" || pattern.points.length === 0) {
+    const data = dRange(pattern);
+    return { ...data, stop: "data", windowD: data.dMin };
+  }
+  const data = dataRangeUnfolded(pattern);
+  // The margin covers rounding.
   const { a, b, c } = applied.model.cell;
   const longest = Math.max(a, b, c) * (1 + 1e-6);
-  const dMax = data.dMax >= longest ? data.dMax : longest;
-  if (pattern.radiation.kind === "xray" && data.dMin < XRAY_FORM_FACTOR_DMIN && data.dMax > XRAY_FORM_FACTOR_DMIN) {
+  const dMax = Math.max(data.dMax, longest);
+  if (xrayLimited(pattern, data)) {
     const s = supportAt(pattern, applied, XRAY_FORM_FACTOR_DMIN);
     // The long-d end of the support: low 2θ or low Q, high d on a d axis.
     const reach = s ? dAtX(pattern, (pattern.xUnit === "dSpacing" ? s.hi : s.lo) - applied.zeroShift) : XRAY_FORM_FACTOR_DMIN;
@@ -871,10 +890,9 @@ export function reflectionDRange(pattern: PowderPattern, applied: AppliedModel, 
  * reflectionRange adds for their drawn peaks.
  */
 export function listedDRange(pattern: PowderPattern, applied: AppliedModel, window?: FitRange): { dMin: number; dMax: number } {
-  const r = reflectionRange(pattern, applied, window);
-  if (pattern.xUnit === "tof") return { dMin: r.dMin, dMax: r.dMax };
-  const data = dRange(pattern);
-  return { dMin: r.stop === "xray" ? r.dMin : data.dMin, dMax: data.dMax };
+  if (pattern.xUnit === "tof") return reflectionDRange(pattern, applied, window);
+  const data = dataRangeUnfolded(pattern);
+  return xrayLimited(pattern, data) ? { dMin: XRAY_FORM_FACTOR_DMIN, dMax: data.dMax } : data;
 }
 
 /**

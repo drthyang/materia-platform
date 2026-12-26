@@ -4,6 +4,7 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { PowderPattern } from "@/core/diffraction/types";
 import type { ParameterBinding, ParameterKind, RefinementParameter } from "@/core/refinement/types";
 import { refine } from "@/core/refinement/engine";
+import { generateReflections } from "@/core/diffraction/reflections";
 import { applyParameters } from "@/core/workflow/apply";
 import { multiPhaseCurves } from "@/core/workflow/multiPhase";
 import { powderReflectionObsCalc } from "@/core/workflow/obsCalc";
@@ -278,6 +279,8 @@ describe("what stays as it was", () => {
     expect(past).toMatchObject({ dMin: 0.25, stop: "xray" });
     // d at 2θ(0.25 Å) − 20 × 0.1°.
     expect(past.fittedFrom!).toBeCloseTo(0.3 / (2 * Math.sin(((twoTheta(0.25, 0.3) - 2) * Math.PI) / 360)), 9);
+    // Data that begin at or below 0° end there too.
+    for (const from of [-2, 0]) expect(reflectionRange(pattern(hard, from, 90), applied([["scale", 1], ["peakWidth", 0.1]]))).toMatchObject({ dMin: 0.25, stop: "xray", fittedFrom: past.fittedFrom });
     // Data that end just above 0.25 Å: the peaks past their edge are drawn down to 0.25 Å, and no point is left out.
     const near = reflectionRange(pattern(hard, 2, 73), applied([["scale", 1], ["peakWidth", 0.1]]));
     expect(near.stop).toBe("data");
@@ -306,6 +309,28 @@ describe("what stays as it was", () => {
     expect(table).toHaveLength(37);
     expect(new Set(table.map((r) => r.h ** 2 + r.k ** 2 + r.l ** 2))).toEqual(new Set([2, 3, 4, 5, 6]));
     expect(asymmetryDomainCount({ structure: cubic, pattern: p, parameters: params, bindings })).toBe(0);
+  });
+
+  it("data from below 0° or to above 180° list the reflections inside them, as data that stay within", () => {
+    const { params, bindings } = rows(model());
+    const listed = (structure: StructureModel, axis: Axis, lo: number, hi: number): string[] => {
+      const p = pattern(axis, lo, hi);
+      const ticks = tickDRanges({ structure, pattern: p, powderParams: params, powderBindings: bindings }, null)!.nuclear[0]!;
+      const table = powderReflectionObsCalc(structure, p, params, bindings, GAUSS);
+      const marks = generateReflections(structure.cell, structure.spaceGroup, ticks.dMin, ticks.dMax);
+      expect(table.map((r) => r.d)).toEqual(marks.map((r) => r.d));
+      return table.map((r) => `${r.h}${r.k}${r.l}`);
+    };
+    const q: Axis = { xUnit: "q", radiation: NEUTRONS.radiation, step: 0.01 };
+    const low = listed(cubic, NEUTRONS, 10, 60);
+    expect(low).toHaveLength(46);
+    expect(listed(cubic, NEUTRONS, -30, 60)).toEqual(low);
+    expect(listed(cubic, NEUTRONS, 0, 60)).toEqual(low);
+    expect(listed(cubic, q, -2, 4)).toEqual(listed(cubic, q, 1, 4));
+    // a = 1.5406 Å: {111} at 120° and {200} at 179.4°.
+    const high = listed(iron(1.5406), NEUTRONS, 100, 179.9);
+    expect(high).toHaveLength(7);
+    expect(listed(iron(1.5406), NEUTRONS, 100, 185)).toEqual(high);
   });
 
   it("the reflection table of exact data gives F_obs = F_calc for the peaks beside the edge", () => {
