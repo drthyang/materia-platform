@@ -479,6 +479,8 @@ release fixes bugs.
 
 ### Fixed
 
+- An atom written with three decimals (0.333 0.667 for 1/3 2/3) is placed on its special position; it was counted several times.
+  An atom left almost on one is named, with its distance in Å and both counts.
 - The CIF reader could cut numbers short and miss anisotropic U without a type or anisotropic B.
   Projects saved from such a CIF keep the old values. Load the CIF again to correct them.
 - Two atoms whose coordinates in a CIF differ by more than 1 along an axis are no longer taken as one

@@ -16,6 +16,7 @@ import { supercellSubgroups } from "@/core/crystal/irreps/supercellLattice";
 import { DEFAULT_SUPERCELL } from "@/core/crystal/irreps/supercell";
 import { realiseChild } from "@/core/crystal/irreps/realisation";
 import { displacementCharacters, supercellModeBasis } from "@/core/crystal/irreps/supercellModes";
+import { parseCif } from "@/parsers/cif";
 import { gata4se8PdfExample } from "@/examples/gata4se8Pdf";
 
 const EXACT = gata4se8PdfExample().structure;
@@ -52,5 +53,30 @@ describe("a parent with rounded special positions", () => {
       const b = supercellModeBasis(ROUNDED, group, cls.elements, rounded, { arms: "bound" });
       expect(b.modes.map((m) => m.label)).toEqual(a.modes.map((m) => m.label));
     }
+  });
+
+  it("realises the children of a parent written with three decimals, 0.333 0.667 for 1/3 2/3, with the parent's atoms", () => {
+    const parent = parseCif(`data_p
+_cell_length_a 4
+_cell_length_b 4
+_cell_length_c 6
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 120
+_space_group_name_H-M_alt 'P -3 m 1'
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+Fe1 Fe 1/3 2/3 0.25
+`);
+    const asWritten: StructureModel = { ...parent, sites: parent.sites.map((s) => ({ ...s, position: [0.333, 0.667, 0.25] })) };
+    const g = factorGroup(parent.spaceGroup.operations, DEFAULT_SUPERCELL);
+    const classes = supercellSubgroups(g, { maxIndex: 4 }).classes.filter((c) => c.identity);
+    expect(classes.some((c) => c.index.k > 1)).toBe(true);
+    // Before, each child had three atoms at every atom's place: 6 for 2 in the parent's cell, 12 for 4 in the doubled one.
+    for (const c of classes) expect(realiseChild(asWritten, g, c.elements, c.identity!).atoms).toHaveLength(realiseChild(parent, g, c.elements, c.identity!).atoms.length);
   });
 });
