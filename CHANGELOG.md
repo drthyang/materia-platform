@@ -479,7 +479,8 @@ release fixes bugs.
 
 ### Fixed
 
-- A G(r) file whose rows run from high r down to low is read as the same file in rising order.
+- A file recognised as G(r) whose rows run from high r down to low is read as the same file in rising
+  order. A falling G(r) file that is taken for S(Q) is still misread.
 - The CIF reader could cut numbers short and miss anisotropic U without a type or anisotropic B.
   Projects saved from such a CIF keep the old values. Load the CIF again to correct them.
 - Two atoms whose coordinates in a CIF differ by more than 1 along an axis are no longer taken as one
