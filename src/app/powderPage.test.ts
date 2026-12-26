@@ -199,8 +199,8 @@ describe("a phase the data do not contain, its cell free", () => {
     const result = port.state().result!;
     expect(result.message).toMatch(/trial step\(s\) rejected outside the model's domain \(Cell length a = -[\d.]+ Å is not a positive, finite length/);
     expect(result.parameters.p1_cell_a).toBeGreaterThan(0);
-    // The fit says what the data say: no CaF₂ (a scale within its esd of 0), and the demo's own fit.
-    expect(result.parameters.p1_scale).toBeLessThan(1e-2 * seed);
+    // The fit says what the data say: no CaF₂, and the demo's own fit.
+    expect(result.parameters.p1_scale).toBeLessThan(1e-3 * seed);
     const { port: alone } = sessionPort(mn3gaSession());
     alone.setFitRange({ min: 20, max: 100 });
     await alone.refine();
