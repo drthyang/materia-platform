@@ -482,6 +482,8 @@ release fixes bugs.
 - An atom written with three decimals in a structure file (0.333 0.667 for 1/3 2/3) is placed on its special position; it was counted several times.
   An atom left almost on one is named, with its distance in Å and both counts.
   A saved project with such an atom opens as saved, and the page names it.
+- A file recognised as G(r) whose rows run from high r down to low is read as the same file in rising
+  order. A falling G(r) file that is taken for S(Q) is still misread.
 - A CIF that lists the operations of an R group in the reverse setting no longer gets the obverse centring as well
   (27 operations instead of 9 for R 3). Projects saved from such a CIF keep the old operations. Load the CIF again.
 - A symmetry list with rounded decimal shifts, such as 0.333, gives a note with the number of operations read.
