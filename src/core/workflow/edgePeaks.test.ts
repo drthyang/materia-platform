@@ -48,7 +48,7 @@ function pattern(axis: Axis, lo: number, hi: number): PowderPattern {
   };
 }
 
-type Row = [kind: ParameterKind, value: number, targetKey?: string, axis?: readonly [number, number, number]];
+type Row = [kind: ParameterKind, value: number, targetKey?: string | undefined, axis?: readonly [number, number, number]];
 
 function rows(list: readonly Row[], targetId = "p", prefix = ""): { params: RefinementParameter[]; bindings: ParameterBinding[] } {
   const params: RefinementParameter[] = [];
@@ -150,7 +150,7 @@ describe("a peak whose reflection lies just outside the data, 2θ axis", () => {
 
   it("Caglioti and Lorentzian widths, with the axial asymmetry's tail across the high edge", () => {
     const widths: Row[] = [["scale", 1], ["profileU", 40], ["profileV", -20], ["profileW", 60], ["profileX", 5], ["profileY", 8]];
-    expectSame(NEUTRONS, cubic, [30, 125], [30, 150], widths, PSEUDO_VOIGT);
+    expectSame(NEUTRONS, cubic, [30, 125], [30, 133], widths, PSEUDO_VOIGT);
     expectSame(NEUTRONS, cubic, [12, 19.6], [12, 40], [...widths, ["asymSL", 0.03], ["asymHL", 0.03]], PSEUDO_VOIGT);
   });
 
@@ -158,10 +158,10 @@ describe("a peak whose reflection lies just outside the data, 2θ axis", () => {
     const widths: Row[] = [["scale", 1], ["profileU", 0], ["profileV", 0], ["profileW", 4], ["profileX", 0], ["profileY", 0]];
     const long = iron(4.5, "s", 6);
     // The (00l) reflections are broad, the others sharp: the reach is the broad ones'.
-    expectSame(NEUTRONS, long, [30, 118], [30, 170], [...widths, ["anisoSizePerp", 0], ["anisoSizePar", 40, undefined, [0, 0, 1]]], PSEUDO_VOIGT);
-    expectSame(NEUTRONS, long, [30, 118], [30, 170], [...widths, ["mustrainPerp", 0], ["mustrainPar", 40, undefined, [0, 0, 1]]], PSEUDO_VOIGT);
+    expectSame(NEUTRONS, long, [30, 100], [30, 110], [...widths, ["anisoSizePerp", 0], ["anisoSizePar", 40, undefined, [0, 0, 1]]], PSEUDO_VOIGT);
+    expectSame(NEUTRONS, long, [30, 100], [30, 110], [...widths, ["mustrainPerp", 0], ["mustrainPar", 40, undefined, [0, 0, 1]]], PSEUDO_VOIGT);
     // Stephens, triclinic: the third term is S004.
-    expectSame(NEUTRONS, long, [30, 118], [30, 170], [...widths, ["stephensStrain", 0, "0"], ["stephensStrain", 0, "1"], ["stephensStrain", 1e-8, "2"]], PSEUDO_VOIGT);
+    expectSame(NEUTRONS, long, [30, 100], [30, 110], [...widths, ["stephensStrain", 0, "0"], ["stephensStrain", 0, "1"], ["stephensStrain", 1e-8, "2"]], PSEUDO_VOIGT);
   });
 
   it("data that start at or below 0°, or end at or above 180°", () => {
@@ -262,6 +262,14 @@ describe("what stays as it was", () => {
       expect(r.dMax).toBeLessThan(cubic.cell.a * 1.0001 + 7.2);
       expect(r.stop).toBe("data");
     }
+  });
+
+  it("a broad peak near 180° beyond a gap that does not reach the data is not listed, as on time of flight", () => {
+    // Widths grow as tan θ, so far past the edge a peak at 173° (N = 34) can reach back over sharper ones that do not.
+    const list: Row[] = [["scale", 1], ["profileU", 40], ["profileV", -20], ["profileW", 60], ["profileX", 5], ["profileY", 8]];
+    const r = reflectionRange(pattern(NEUTRONS, 30, 125), applied(list));
+    expect(twoTheta(r.dMin)).toBeGreaterThan(130);
+    expect(twoTheta(r.dMin)).toBeLessThan(135);
   });
 
   it("the X-ray list ends at 0.25 Å, and the points it does not reach are left out as before", () => {

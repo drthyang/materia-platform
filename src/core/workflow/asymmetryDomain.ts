@@ -23,7 +23,7 @@ import type { ParameterBinding, RefinementParameter } from "@/core/refinement/ty
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
-import { asymmetryOutsideDomain, magneticDRange, reflectionDRange, type FitRange } from "@/core/workflow/powder";
+import { asymmetryOutsideDomain, listedDRange, magneticDRange, type FitRange } from "@/core/workflow/powder";
 import { phaseBindingsFor } from "@/core/workflow/multiPhase";
 import { magneticPhaseBindings } from "@/core/workflow/magneticPowder";
 import { generateReflections, ReflectionLimitError } from "@/core/diffraction/reflections";
@@ -44,7 +44,7 @@ export interface AsymmetryDomainPage {
 /**
  * The number of peaks drawn with the asymmetry on that lie outside its
  * accurate domain, inside the fit window: every phase's reflections over the
- * range the fit lists them (reflectionDRange), and the magnetic satellites a
+ * range the page lists them (listedDRange), and the magnetic satellites a
  * model on the page draws (those with |F_M⊥|² above 10⁻⁴ of the strongest)
  * that fall on no nuclear reflection of their phase: at k = 0 a magnetic line
  * on a nuclear one is the same peak, counted once. 0 with the
@@ -66,7 +66,7 @@ export function asymmetryDomainCount(page: AsymmetryDomainPage): number {
     let primaryD: readonly number[] = [];
     for (const phase of [structure, ...extra]) {
       const applied = phase === structure ? primary : applyParameters(phase, phaseBindingsFor(bindings, phase.id), resolved);
-      const { dMin, dMax } = reflectionDRange(pattern, applied, window);
+      const { dMin, dMax } = listedDRange(pattern, applied, window);
       const reflections = generateReflections(applied.model.cell, applied.model.spaceGroup, dMin, dMax);
       if (phase === structure) primaryD = reflections.map((r) => r.d);
       count += asymmetryOutsideDomain(pattern, applied, reflections, window);

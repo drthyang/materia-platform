@@ -15,7 +15,7 @@ import { resolveTies } from "@/core/refinement/constraints";
 import { excludedPointMask, leftOutNote, selectPoints } from "@/core/refinement/pointSelection";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { phaseBindingsFor } from "@/core/workflow/multiPhase";
-import { magneticDRange, modelledFitRange, reflectionDRange, reflectionRange, startValues, type PowderProfile, type ReflectionRange } from "@/core/workflow/powder";
+import { listedDRange, magneticDRange, modelledFitRange, reflectionRange, startValues, type PowderProfile, type ReflectionRange } from "@/core/workflow/powder";
 import { resolvedDown } from "@/core/workflow/lineResolution";
 import { minMax } from "@/core/math/extent";
 
@@ -83,8 +83,8 @@ export function pageLeftOut(p: ShortDPage, window: Window | null): ReturnType<ty
 }
 
 /**
- * The tick rows' d-ranges: each nuclear row the list its phase draws (it
- * follows the window), the magnetic row the satellites' range. Null when the
+ * The tick rows' d-ranges: each nuclear row its phase's listed range (on time
+ * of flight it follows the window), the magnetic row the satellites' range. Null when the
  * axis does not convert to d (a TOF pattern with no calibration).
  */
 export function tickDRanges(p: ShortDPage, window: Window | null): { nuclear: { dMin: number; dMax: number }[]; magnetic: { dMin: number; dMax: number } } | null {
@@ -92,7 +92,7 @@ export function tickDRanges(p: ShortDPage, window: Window | null): { nuclear: { 
   const phases = appliedPhases(p);
   if (p.pattern.xUnit === "tof" && phases[0]!.tof === undefined) return null;
   return {
-    nuclear: phases.map((a) => reflectionDRange(p.pattern, a, window ?? undefined)),
+    nuclear: phases.map((a) => listedDRange(p.pattern, a, window ?? undefined)),
     magnetic: magneticDRange(p.pattern, phases[0]!),
   };
 }

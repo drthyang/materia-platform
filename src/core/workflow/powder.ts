@@ -29,7 +29,7 @@ import { braggTheta } from "@/core/crystal/unitCell";
 import { dFromTof, secondLine, secondLineTwoTheta } from "@/core/diffraction/instrument";
 import { synthesizePattern, cagliotiFwhm, lorentzianFwhm, tchPseudoVoigt, fcjSubPeaks, fcjInAccurateDomain, tofBackToBack, tofLorentzSupport, PEAK_WINDOW_FWHM, type ProfilePeak, type ProfileOptions, type PeakShape } from "@/core/diffraction/profile";
 import { evaluateBackground, type BackgroundType } from "@/core/diffraction/background";
-import { quarticStrainInvariants, stephensStrainFwhmDeg, stephensStrainSigmaTof, isotropicStrainSigmaTof, uniaxialStrainFwhmDeg, type QuarticInvariant } from "@/core/diffraction/anisoStrain";
+import { quarticStrainInvariants, stephensStrainFwhmDeg, stephensStrainFwhmLimitDeg, stephensStrainSigmaTof, isotropicStrainSigmaTof, uniaxialStrainFwhmDeg, type QuarticInvariant } from "@/core/diffraction/anisoStrain";
 import { cos2Psi, uniaxialSizeFwhmDeg } from "@/core/diffraction/anisoSize";
 import { minMax } from "@/core/math/extent";
 import { bandStart } from "@/core/math/bandStart";
@@ -777,6 +777,48 @@ function tofReflectionRange(pattern: PowderPattern, applied: AppliedModel, windo
 }
 
 /**
+ * The most a 2θ peak's width at d can exceed the one supportAt reads (degrees),
+ * whatever the reflection's direction: the anisotropic size and strain widths
+ * forEachLine adds for its h k l. A combined width grows by no more than the
+ * widths added to its two parts.
+ */
+function directionalWidthLimit(pattern: PowderPattern, applied: AppliedModel, d: number): number {
+  const { stephensStrain, uniaxialSize, uniaxialStrain, lorentzian } = applied;
+  if (pattern.xUnit !== "twoTheta" || pattern.radiation.kind === "neutron-tof") return 0;
+  if (!stephensStrain && !uniaxialSize && !uniaxialStrain) return 0;
+  const theta = braggTheta(d, pattern.radiation.wavelength);
+  let width = stephensStrain ? stephensStrainFwhmLimitDeg(theta, applied.model.cell, stephensStrain, strainInvariantsFor(applied)) : 0;
+  if (uniaxialSize) width += Math.max(uniaxialSize.xPerp, uniaxialSize.xPar, 0) / (100 * Math.cos(theta));
+  if (uniaxialStrain && lorentzian) width += (Math.max(uniaxialStrain.yPerp - lorentzian.y, uniaxialStrain.yPar - lorentzian.y, 0) * Math.tan(theta)) / 100;
+  return width;
+}
+
+/** Cells of the scan for the short-d end of a constant-wavelength list: 1.1 % in d. A gap it steps over adds reflections, it drops none. */
+const EDGE_SCAN_CELLS = 64;
+
+/**
+ * The short-d end of a constant-wavelength list, by the rule of tofListStart:
+ * from the data's edge down in d, the one unbroken run of reflections whose
+ * own peak support still reaches the data, no lower than SUPPORT_REACH_LIMIT ×
+ * the edge's d (nor than 0.25 Å for X-rays), rounded onto the list's grid;
+ * never above the edge itself, `dataDMin`. No 2θ peak lies past 180° (d = λ/2),
+ * so data that end beyond it get every reflection down to there.
+ */
+function shortDEnd(pattern: PowderPattern, applied: AppliedModel, dataDMin: number): number {
+  const { min: xMin, max: xMax } = minMax(pattern.points.map((p) => p.x));
+  const floor = pattern.radiation.kind === "xray" ? XRAY_FORM_FACTOR_DMIN : 0;
+  // How far one support of a reflection at d reaches into the data, on the pattern's axis; null where no peak is defined.
+  const f = (d: number): number | null => {
+    const s = supportAt(pattern, applied, d);
+    if (!s) return null;
+    const more = PEAK_WINDOW_FWHM * directionalWidthLimit(pattern, applied, d);
+    return (pattern.xUnit === "dSpacing" ? s.hi - xMin : xMax - s.lo) + more;
+  };
+  const start = bandStart(f, SUPPORT_REACH_LIMIT * dataDMin, dataDMin, { cells: EDGE_SCAN_CELLS });
+  return start ? Math.min(dataDMin, Math.max(snapDown(start.x), floor)) : dataDMin;
+}
+
+/**
  * The reflection list's d-range (THY-90, the owner's rule of 2026-11-26).
  *
  * - Time of flight: below the fit window's short-d edge, every reflection
@@ -790,28 +832,49 @@ function tofReflectionRange(pattern: PowderPattern, applied: AppliedModel, windo
  *   stopped earlier only where the peak terms define no peak (a non-positive
  *   σ², α or β below some d: an instrument file's polynomials extrapolated
  *   past the range they were fitted on). No window: the whole pattern.
- * - Constant wavelength: the data's range, to d = 0.25 Å at most for X-rays
- *   (XRAY_FORM_FACTOR_DMIN).
+ * - Constant wavelength: the data's range, and past each end of it the
+ *   reflections whose drawn peak reaches in. At long d that is every
+ *   reflection there is (d is at most the longest cell axis; they are few,
+ *   and one that does not reach draws nothing). At short d: shortDEnd, to
+ *   d = 0.25 Å at most for X-rays (XRAY_FORM_FACTOR_DMIN).
  *
  * Points the list does not reach are left out of the fit (modelledFitRange).
  */
 export function reflectionRange(pattern: PowderPattern, applied: AppliedModel, window?: FitRange): ReflectionRange {
   if (pattern.xUnit === "tof" && applied.tof !== undefined && pattern.points.length > 0) return tofReflectionRange(pattern, applied, window);
   const data = dRange(pattern);
+  if (pattern.xUnit === "tof" || pattern.points.length === 0) return { ...data, stop: "data", windowD: data.dMin };
+  // The margin covers rounding. Data from at or below 0 (2θ, Q) have no d there, and the cell's bound stands in for it.
+  const { a, b, c } = applied.model.cell;
+  const longest = Math.max(a, b, c) * (1 + 1e-6);
+  const dMax = data.dMax >= longest ? data.dMax : longest;
   if (pattern.radiation.kind === "xray" && data.dMin < XRAY_FORM_FACTOR_DMIN && data.dMax > XRAY_FORM_FACTOR_DMIN) {
     const s = supportAt(pattern, applied, XRAY_FORM_FACTOR_DMIN);
     // The long-d end of the support: low 2θ or low Q, high d on a d axis.
     const reach = s ? dAtX(pattern, (pattern.xUnit === "dSpacing" ? s.hi : s.lo) - applied.zeroShift) : XRAY_FORM_FACTOR_DMIN;
     const fittedFrom = Number.isFinite(reach) && reach > XRAY_FORM_FACTOR_DMIN ? reach : XRAY_FORM_FACTOR_DMIN;
-    return { dMin: XRAY_FORM_FACTOR_DMIN, dMax: data.dMax, stop: "xray", windowD: data.dMin, fittedFrom };
+    return { dMin: XRAY_FORM_FACTOR_DMIN, dMax, stop: "xray", windowD: data.dMin, fittedFrom };
   }
-  return { ...data, stop: "data", windowD: data.dMin };
+  return { dMin: shortDEnd(pattern, applied, data.dMin), dMax, stop: "data", windowD: data.dMin };
 }
 
 /** The reflection list's d-range (reflectionRange without the reasons). */
 export function reflectionDRange(pattern: PowderPattern, applied: AppliedModel, window?: FitRange): { dMin: number; dMax: number } {
   const r = reflectionRange(pattern, applied, window);
   return { dMin: r.dMin, dMax: r.dMax };
+}
+
+/**
+ * The d-range the page and the tools list reflections over (tick marks,
+ * reflection table, counts). Time of flight: the list drawn. Constant
+ * wavelength: the data's own range, without the reflections outside it that
+ * reflectionRange adds for their drawn peaks.
+ */
+export function listedDRange(pattern: PowderPattern, applied: AppliedModel, window?: FitRange): { dMin: number; dMax: number } {
+  const r = reflectionRange(pattern, applied, window);
+  if (pattern.xUnit === "tof") return { dMin: r.dMin, dMax: r.dMax };
+  const data = dRange(pattern);
+  return { dMin: r.stop === "xray" ? r.dMin : data.dMin, dMax: data.dMax };
 }
 
 /**

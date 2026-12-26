@@ -45,8 +45,8 @@ describe("evaluatePowderBatchOnGpu (plumbing, stub GPU)", () => {
       Promise.resolve(models.map((atoms) => Float32Array.from(reflections.map((r) => stubF2(atoms, r))))),
   } as unknown as GpuStructureFactor;
 
-  function makeSpec(): { spec: Extract<EvaluatorSpec, { kind: "powder" }>; params: ReturnType<typeof buildPowderSpec>["params"] } {
-    const grid = Array.from({ length: 900 }, (_, i) => 10 + (i * 80) / 899);
+  function makeSpec(from = 10): { spec: Extract<EvaluatorSpec, { kind: "powder" }>; params: ReturnType<typeof buildPowderSpec>["params"] } {
+    const grid = Array.from({ length: 900 }, (_, i) => from + (i * (90 - from)) / 899);
     let pattern: PowderPattern = { id: "p", name: "s", xUnit: "twoTheta", radiation: { kind: "neutron", wavelength: 1.54 }, points: grid.map((x) => ({ x, yObs: 0 })) };
     const spec0 = buildPowderSpec(structure, pattern, inst, true, 3, {});
     const sim = powderCurves(structure, pattern, spec0.params.map((p) => (p.kind === "scale" ? { ...p, value: 4 } : p)), spec0.bindings, spec0.profile);
@@ -86,6 +86,26 @@ describe("evaluatePowderBatchOnGpu (plumbing, stub GPU)", () => {
       let maxRel = 0;
       for (let i = 0; i < cpuOut[c]!.length; i++) maxRel = Math.max(maxRel, Math.abs(gpuOut[c]![i]! - cpuOut[c]![i]!) / scale);
       expect(maxRel, `column ${c}`).toBeLessThan(1e-4);
+    }
+  });
+
+  it("draws the peak of a reflection just outside the data, as the CPU does", async () => {
+    // (110) of Mn₃Ga lies at 33.1° here; the data start 0.1° above it, and the zero shift moves it.
+    const d110 = structure.cell.a / 2;
+    const from = (2 * Math.asin(1.54 / (2 * d110)) * 180) / Math.PI + 0.1;
+    const { spec, params } = makeSpec(from);
+    const problem = buildProblemForSpec(spec);
+    const base: Record<string, number> = {};
+    for (const p of params) base[p.id] = p.value;
+    const zero = params.find((p) => p.kind === "zeroShift")!.id;
+    for (const shift of [0, 0.2]) {
+      const set = { ...base, [zero]: shift };
+      const [gpu] = await evaluatePowderBatchOnGpu(spec, problem, stubGpu, [set]);
+      const cpu = problem.calculate(set);
+      const top = Math.max(...cpu);
+      cpu.forEach((v, i) => expect(Math.abs(gpu![i]! - v) / top).toBeLessThan(1e-4));
+      // Not the background alone at the first point.
+      expect(cpu[0]!).toBeGreaterThan(0.01 * top);
     }
   });
 });
