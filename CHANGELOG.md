@@ -479,6 +479,7 @@ release fixes bugs.
 
 ### Fixed
 
+- A PDF file whose rows do not run from low r (or Q) to high is read as the same file in rising order.
 - The CIF reader could cut numbers short and miss anisotropic U without a type or anisotropic B.
   Projects saved from such a CIF keep the old values. Load the CIF again to correct them.
 - Two atoms whose coordinates in a CIF differ by more than 1 along an axis are no longer taken as one
