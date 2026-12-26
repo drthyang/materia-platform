@@ -29,10 +29,10 @@ describe("parse_single_crystal_data — format routing", () => {
     expect(read("_shelx_hkl_file\n;\n1 0 0 10 2\n;").note).toMatch(/no probe.*assum.*X-ray/i);
   });
 
-  it("reports the named probe and fallback when the wavelength is absent", () => {
+  it("keeps the named probe and says the wavelength it assumed", () => {
     const out = parse_single_crystal_data({ text: `data_I\n_diffrn_radiation_type MoK\\a\n${rows}` });
-    expect(out.dataset.radiation).toEqual({ kind: "neutron", wavelength: 1.54 });
-    expect(out.note).toMatch(/X-ray.*no wavelength.*neutron.*1\.54/i);
+    expect(out.dataset.radiation).toEqual({ kind: "xray", wavelength: 0.71073, polarization: 0.5 });
+    expect(out.note).toMatch(/X-rays.*no wavelength.*assumed X-rays at 0\.71073 Å \(Mo Kα\)/);
   });
 
   it.each([

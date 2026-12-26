@@ -1149,3 +1149,67 @@ describe("disorders a CIF groups without naming their assemblies", () => {
     expect(sites.get("Fe1")!.disorder).toBeUndefined();
   });
 });
+
+describe("missing cross terms on a special position", () => {
+  const hexagonal = (group: string, atoms: string) => `data_x
+_cell_length_a 4
+_cell_length_b 4
+_cell_length_c 6
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 120
+_space_group_name_H-M_alt '${group}'
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+${atoms}
+loop_
+_atom_site_aniso_label
+`;
+  const columns = (unit: string, ...ij: string[]) => ij.map((x) => `_atom_site_aniso_${unit}_${x}\n`).join("");
+  const read = (text: string) => { const { structure, numberNote } = parseCifWithSnaps(text); return { structure, numberNote, u: structure.sites.map((s) => (s.adp.kind === "anisotropic" ? s.adp.uAniso : null)) }; };
+
+  it("reads U12 as half of U22 on a sixfold axis, so equal reflections stay equal", () => {
+    const { structure, numberNote, u } = read(`${hexagonal("P 6/m m m", "Fe1 Fe 0 0 0")}${columns("U", "11", "22", "33")}Fe1 0.03 0.03 0.03\n`);
+    expect(u).toEqual([[0.03, 0.03, 0.03, 0.015, 0, 0]]);
+    expect(numberNote).toBe("Read Fe1 U_13, U_23 as 0. Fe1 U_12 is missing: read as 0.015, as the site's symmetry asks.");
+    // A sphere of U = 0.03 Å²: 9.45² exp(−4π² × 0.03/d²), 1/d² = 9 × 4/(3 × 16).
+    for (const [h, k] of [[3, 0], [0, 3], [3, -3]] as const) expect(nuclearStructureFactorSquared(structure, neutron, h, k, 0)).toBeCloseTo(9.45 ** 2 * Math.exp(-4 * Math.PI ** 2 * 0.03 * 0.75), 10);
+  });
+
+  it("says B12 and beta12 in the file's own unit", () => {
+    const at = (unit: string, row: string) => read(`${hexagonal("P 6/m m m", "Fe1 Fe 0 0 0")}${columns(unit, "11", "22", "33")}Fe1 ${row}\n`);
+    const b = at("B", "2 2 2");
+    expect(b.u[0]![3]).toBeCloseTo(1 / EIGHT_PI_SQUARED, 14);
+    expect(b.numberNote).toContain("Fe1 B_12 is missing: read as 1, as the site's symmetry asks.");
+    const beta = at("beta", "0.02 0.02 0.01");
+    expect(beta.u[0]![3]).toBeCloseTo(beta.u[0]![0]! / 2, 14);
+    expect(beta.numberNote).toContain("Fe1 beta_12 is missing: read as 0.01, as the site's symmetry asks.");
+  });
+
+  it("uses the site symmetry of each atom, after a rounded position is placed", () => {
+    // P -3 m 1: the threefold axis at 1/3 2/3; x 0 0 on a twofold axis (U12 = U22/2, U13 = U23/2); a general position.
+    const { u, numberNote } = read(`${hexagonal("P -3 m 1", "A1 Fe 0.3333 0.6667 0.2\nA2 Fe 0.2 0 0\nA3 Fe 0.1 0.3 0.15")}${columns("U", "11", "22", "33", "12", "13", "23")}A1 0.02 0.02 0.03 ? ? ?\nA2 0.02 0.03 0.04 ? ? 0.004\nA3 0.02 0.03 0.04 ? 0.001 ?\n`);
+    expect(u[0]).toEqual([0.02, 0.02, 0.03, 0.01, 0, 0]);
+    expect(u[1]!.map((v) => Number(v.toFixed(12)))).toEqual([0.02, 0.03, 0.04, 0.015, 0.002, 0.004]);
+    expect(u[2]).toEqual([0.02, 0.03, 0.04, 0, 0.001, 0]);
+    expect(numberNote).toBe("Read A1 U_13, U_23 as 0, A3 U_12, U_23 as 0. A1 U_12 is missing: read as 0.01; A2 U_12, U_13 are missing: read as 0.015, 0.002, as the site's symmetry asks.");
+  });
+
+  it("does the same in a magnetic CIF", () => {
+    const text = `${hexagonal("P 6/m m m", "Fe1 Fe 0 0 0")}${columns("U", "11", "22", "33")}Fe1 0.03 0.03 0.03
+loop_
+_space_group_symop_magn_operation.id
+_space_group_symop_magn_operation.xyz
+1 x,y,z,+1
+2 -y,x-y,z,+1
+3 -x+y,-x,z,+1
+`;
+    const { structure, numberNote } = parseMagneticCif(text);
+    expect(structure.sites[0]!.adp).toEqual({ kind: "anisotropic", uAniso: [0.03, 0.03, 0.03, 0.015, 0, 0] });
+    expect(numberNote).toContain("Fe1 U_12 is missing: read as 0.015");
+  });
+});
