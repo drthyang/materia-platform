@@ -41,6 +41,24 @@ describe("refinement engine (Levenberg–Marquardt)", () => {
     expect(result.combinationEsd?.absent).toBeUndefined();
   });
 
+  it("propagates covariance into the esd of 2a − b", () => {
+    // At a = 3, b = 2 the residual (1, −2, 1) is orthogonal to both 1 and x.
+    const result = refine({
+      parameters: [
+        { id: "a", label: "a", kind: "scale", value: 3, initialValue: 3, fixed: false },
+        { id: "b", label: "b", kind: "scale", value: 2, initialValue: 2, fixed: false },
+      ],
+      observations: Float64Array.of(4, 3, 8),
+      weights: Float64Array.of(1, 1, 1),
+      calculate: (p) => Float64Array.from([0, 1, 2], (x) => p.a! + p.b! * x),
+      combinations: [{ id: "contrast", terms: [{ id: "a", coefficient: 2 }, { id: "b", coefficient: -1 }] }],
+    }, { maxIterations: 0 });
+    // χ²/(3 − 2) = 6, so C = 6 [[3, 3], [3, 5]]⁻¹ = [[5, −3], [−3, 3]].
+    expect(result.esd.a).toBeCloseTo(Math.sqrt(5), 8);
+    expect(result.esd.b).toBeCloseTo(Math.sqrt(3), 8);
+    expect(result.combinationEsd?.contrast).toBeCloseTo(Math.sqrt(4 * 5 - 4 * (-3) + 3), 8);
+  });
+
   describe("esdWith: the esd with held parameters' uncertainty included", () => {
     // y = a·u + b·v, u and v alike enough that a and b trade off.
     const u = [1, 2, 3, 4, 5, 6, 7, 8];

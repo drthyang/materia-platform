@@ -19,6 +19,23 @@ describe("parseGsasCsvPattern", () => {
     expect(background).toEqual([5.0, 5.0, 5.0]);
   });
 
+  it("uses counting errors when the CSV has no errors", () => {
+    const csv = `"masked X","X","obs","calc","bkg","diff"
+--,2100,16,13,2,3
+--,2200,81,86,5,-5
+--,2300,25,24,7,1`;
+    const { pattern, calc, background, leftOut } = parseGsasCsvPattern(csv, "id", "counts.csv");
+    // docs/REFINEMENT_ENGINE.md gives σ = √obs for Poisson counts.
+    expect(pattern.points).toEqual([
+      { x: 2100, yObs: 16, sigma: 4 },
+      { x: 2200, yObs: 81, sigma: 9 },
+      { x: 2300, yObs: 25, sigma: 5 },
+    ]);
+    expect(calc).toEqual([13, 86, 24]);
+    expect(background).toEqual([2, 5, 7]);
+    expect(leftOut).toEqual([]);
+  });
+
   it("rejects non-GSAS text", () => {
     expect(() => parseGsasCsvPattern("1 2 3\n4 5 6", "id", "n")).toThrow();
   });

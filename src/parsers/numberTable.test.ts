@@ -161,6 +161,8 @@ describe("a row without a number it needs is left out and counted", () => {
 
 describe("files whose commas are clear are read", () => {
   it.each([
+    // docs/LIMITATIONS.md allows grouped thousands with semicolons and decimal points. 1,234.5 = 1000 + 234.5.
+    ["two columns with thousands separators", "2.5;1,234.5\n3.5;960.5\n4.5;6,789.5", [[2.5, 1234.5], [3.5, 960.5], [4.5, 6789.5]]],
     ["tabs, a number with a leading zero", "10\t001\t2\n11\t002\t3\n12\t003\t4", [[10, 1, 2], [11, 2, 3], [12, 3, 4]]],
     ["spaces, a first column that repeats", "10 100 2\n10 110 3\n10 120 4", [[10, 100, 2], [10, 110, 3], [10, 120, 4]]],
     ["a comma with and without a space from line to line, decimal points", "10.02, 1234, 35\n10.04,1300,36\n10.06, 1250, 35", [[10.02, 1234, 35], [10.04, 1300, 36], [10.06, 1250, 35]]],
