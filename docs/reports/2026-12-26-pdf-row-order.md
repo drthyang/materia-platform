@@ -1,4 +1,4 @@
-# A G(r) file is read in rising r
+# A falling G(r) file is read in rising r
 
 2026-12-26
 
@@ -8,9 +8,9 @@ A G(r) file whose rows run from high r to low r was read in that order. The page
 
 ## What changed
 
-- `src/parsers/pdfData.ts` puts the points in rising r. Each row keeps its own G and sigma. Rows with equal r all stay, in the file's order.
-- `src/parsers/fgrData.ts` does the same for a PDFgui fit export (`.fgr`).
-- S(Q) and F(Q) rows were already sorted before the transform. But S(Q) is told from F(Q) by the high-Q end of the table, and that was looked for in the last rows of the file. It is now the last quarter in rising Q.
+- When r, in the column the file names, strictly falls from the first row to the last, the rows are reversed. Each row keeps its own G and sigma. Every other file is read exactly as before.
+- One helper (`strictlyFalls` in `src/parsers/numberTable.ts`) serves the `.gr` reader (`pdfData.ts`) and the reader of PDFgui fit exports (`fgrData.ts`).
+- S(Q) and F(Q) rows were already sorted before the transform. But S(Q) is told from F(Q) by the high-Q end of the table, and that was looked for in the last rows of the file. For a falling table the same reversal now applies, to the table's own rows and by the named columns. For any other file that check still reads the first two columns, as before.
 
 ## What moves
 
@@ -25,15 +25,18 @@ GaTa4Se8 demo data (PDFgetX3, X-ray) cut at 6 Å:
 
 A falling S(Q) file named `.fq` (as StoG writes it) was transformed as F(Q). A falling S(Q) `.dat` was not recognised and went to the powder reader. Both now give the result of the rising file.
 
-A file already in rising order gives the same result as before.
+A file in rising order, or in any order that is not strictly falling, gives the same result as before.
 
 ## Evidence
 
-- `src/app/pdfRowOrder.test.ts`: 7 of 17 tests failed before the change, all pass after. The falling file's fit equals the rising file's bit for bit.
+- `src/app/pdfRowOrder.test.ts`: 18 tests pass; 6 of them fail when the reversal is taken out. The falling file's fit equals the rising file's bit for bit.
+- A first version of this change sorted every file. That did harm in three cases, each now a test with the values from before the change: a header row of numbers above an S(Q) table (no longer recognised), two scans one after the other (r step 0 in place of 0.01 Å), and one stray row at the end (r step 0.5 in place of 0.02 Å).
+- Generated files that do not strictly fall (shuffled, repeated r, two scans, a stray last row) were read by the old and the new reader with equal results.
 - The seven `.gr` files in the repository and the demo's own data parse to the same bytes as before (SHA-256 of the whole pattern).
 
 ## Not done
 
+- **Files in any other order** (shuffled, an r given twice, two scans in one file) are still read as they stand, and nothing is said. What to do with them is a choice, and not part of this change.
 - **A project saved with falling points** opens with its points as saved; nothing checks their order. Its window comes out empty (min 30 Å, max 0 Å in a run on the demo data). Load the data file again to correct it.
 - **A G(r) passed straight to an MCP tool** as points, not read from a file, keeps the caller's order.
 - **Constant-wavelength powder data** do not have this error: a falling 2θ file (Mn3Ga example) gives the same fit, a = 5.41987 Å and Rw = 0.12503 both ways, equal to about 10 digits.
