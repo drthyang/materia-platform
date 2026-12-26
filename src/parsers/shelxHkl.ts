@@ -81,8 +81,8 @@ export interface ShelxHklParse {
   readonly named?: CifRadiation;
 }
 
-/** `kinds`: the CIF names more than one probe, so none is chosen. */
-type CifRadiation = { kind?: "xray" | "neutron"; kinds?: readonly Probe[]; wavelength?: number; name?: string };
+/** `kinds`: the CIF names more than one probe, so none is chosen. `tube`: with no wavelength, the element of the one tube whose Kα line it names. */
+type CifRadiation = { kind?: "xray" | "neutron"; kinds?: readonly Probe[]; wavelength?: number; name?: string; tube?: string };
 type ReflectionBlock = ReturnType<typeof cifReflectionBlocks>[number];
 
 const hasReflectionLoop = (b: ReflectionBlock) => b.loops.some((l) => l.headers.some((h) => /^_refln[_.]index_h$/.test(h)));
@@ -113,11 +113,11 @@ export function cifRadiation(source: string | ReflectionBlock[], readings?: stri
     .filter((b) => !own.kinds?.length || !b.kinds.length || b.kinds.some((k) => own.kinds!.includes(k)));
   const wavelength = own.wavelength ?? wavelengthOf(lenders.map((b) => b.block), readings);
   const kinds = own.kinds?.length ? own.kinds : [...new Set(lenders.flatMap((b) => b.kinds))];
-  const name = own.name ?? lenders.find((b) => b.name && b.kinds.some((k) => k === kinds[0]))?.name;
+  const { name, tube } = own.name ? own : lenders.find((b) => b.name && b.kinds.some((k) => k === kinds[0])) ?? {};
   if (kinds.length === 1 && kinds[0] === "electron") throw new Error("The CIF names electron radiation. MATERIA supports only X-rays and neutrons.");
   if (wavelength === undefined && !kinds.length) return null;
   return {
-    ...(kinds.length > 1 ? { kinds } : kinds[0] ? { kind: kinds[0] as "xray" | "neutron", ...(name ? { name } : {}) } : {}),
+    ...(kinds.length > 1 ? { kinds } : kinds[0] ? { kind: kinds[0] as "xray" | "neutron", ...(name ? { name } : {}), ...(tube && wavelength === undefined ? { tube } : {}) } : {}),
     ...(wavelength !== undefined ? { wavelength } : {}),
   };
 }
@@ -162,30 +162,45 @@ function wavelengthOf(blocks: ReflectionBlock[], readings?: string[]): number | 
 
 type Probe = "xray" | "neutron" | "electron";
 const TUBE = "(Ag|Al|Au|Co|Cr|Cu|Fe|Ga|In|Mg|Mn|Mo|Ni|Pd|Pt|Rh|Ta|Ti|W|Zn)";
-/** An element alone names an X-ray tube; inside other words ("Cu (111) monochromator") it needs its K line. */
+const LINE_END = "(?![a-z])";
+/** An element alone names an X-ray tube; inside other words ("Cu (111) monochromator") it needs its K line. "in K" is a temperature. */
 const X_RAYS = new RegExp([
   String.raw`x[-\s–]?ray|gamma|synchr?otr?on|storage ring|undulator|wiggler|bending magnet|rotating anode|sealed tube|\bX?FEL\b|free[-\s]*electron`,
-  String.raw`\b${TUBE}[-\s_]*K([-_\s]?(\(?\\*(a|b|alpha|beta)|[αβ]|L))?(?![a-z])`,
+  String.raw`\b${TUBE}[-\s_]*K[-_\s]?(\(?\\*(a|b|alpha|beta)|[αβ]|L)${LINE_END}`,
+  String.raw`\b(?!in[-\s_])${TUBE}[-\s_]*K${LINE_END}`,
   String.raw`K[-_\s]?(\\+[ab](?![a-z])|[αβ])`,
   `^${TUBE}([-\\s]*(radiation|anode|target|tube))?$`,
 ].join("|"), "i");
 
-/** A free-electron laser gives X-rays. A type that says none of the three ("spallation source") names no probe. */
+/** The tube whose Kα line (or K line, unsaid which) a type names. */
+const K_ALPHA = new RegExp([
+  String.raw`\b${TUBE}[-\s_]*K[-_\s]?(\(?\\*(a|alpha)|α|L)${LINE_END}`,
+  String.raw`\b(?!in[-\s_])${TUBE}[-\s_]*K${LINE_END}(?![-_\s]?(\(?\\*(b|beta)${LINE_END}|β))`,
+  `^${TUBE}([-\\s]*(radiation|anode|target|tube))?$`,
+].join("|"), "i");
+function tubeOf(value: string): string | undefined {
+  const found = K_ALPHA.exec(value)?.slice(1).find((g) => g && new RegExp(`^${TUBE}$`, "i").test(g));
+  return found && found[0]!.toUpperCase() + found.slice(1).toLowerCase();
+}
+
+/** A free-electron laser gives X-rays, a proton ring none. A type that says none of the three ("spallation source") names no probe. */
 function kindOf(value: string): Probe | undefined {
   if (/neutron/i.test(value)) return "neutron";
   if (/electron/i.test(value.replace(/free[-\s]*electron|electron storage ring/gi, ""))) return "electron";
-  return X_RAYS.test(value) ? "xray" : undefined;
+  return X_RAYS.test(value.replace(/proton[-\s]*(synchr?otr?on|storage ring)/gi, "")) ? "xray" : undefined;
 }
 
 /** The probes a block names. A type beside a probe item only gives the name, except that a type of electrons or neutrons counts. */
-function probeOf(block: ReflectionBlock): { kinds: Probe[]; name?: string } {
+function probeOf(block: ReflectionBlock): { kinds: Probe[]; name?: string; tube?: string } {
   const kindsOf = (values: string[]): Probe[] => [...new Set(values.map(kindOf).filter((k) => k !== undefined))];
   const types = valuesOf([block], "_diffrn_radiation_type", "_diffrn_radiation.type");
   const probes = kindsOf(valuesOf([block], "_diffrn_radiation_probe", "_diffrn_radiation.probe", "_diffrn_radiation.pdbx_scattering_type"));
   const byType = kindsOf(types);
   const strict = byType.filter((k) => k !== "xray");
   const kinds = !probes.length ? byType : probes.length === 1 && strict.length === 1 ? strict : probes;
-  return { kinds, ...(types[0] ? { name: types[0].replace(/\\a/g, "α") } : {}) };
+  const tubes = new Set(types.map(tubeOf));
+  const tube = tubes.size === 1 ? [...tubes][0] : undefined;
+  return { kinds, ...(types[0] ? { name: types[0].replace(/\\a/g, "α") } : {}), ...(tube ? { tube } : {}) };
 }
 
 function fixedField(line: string, start: number, width: number): number | null {

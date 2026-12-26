@@ -14,6 +14,7 @@ import { IDENTITY3 } from "@/core/math/mat3";
 import { completeSpaceGroup, SpaceGroupSettingError } from "@/core/crystal/spaceGroups";
 import { reciprocalMetricTensor } from "@/core/crystal/unitCell";
 import { EIGHT_PI_SQUARED } from "@/core/crystal/adp";
+import { withMissingBySymmetry } from "@/core/crystal/adpConstraints";
 import { snapToSpecialPositions, type SiteSnap } from "@/core/crystal/specialPositions";
 import { elementFromLetters, elementsForLabel, formulaElements, labelUsesCase, type LabelContext } from "@/core/crystal/elements";
 
@@ -459,7 +460,9 @@ const anisoComponents = ["11", "22", "33", "12", "13", "23"];
 interface AnisoAdp {
   readonly uAniso: Tensor;
   readonly su: Tensor | undefined;
-  readonly missing: { item: string; diagonal: boolean }[];
+  readonly missing: { item: string; component: number }[];
+  /** U = the file's value / divisor. */
+  readonly divisors: readonly number[];
   readonly readings: string[];
 }
 
@@ -492,11 +495,11 @@ function parseAnisotropicAdps(loops: Loop[], unit: "U" | "B" | "beta", cell: Uni
     const values = columns.map((i, j) => read(i, NaN) / divisors[j]!);
     if (values.every(Number.isNaN)) continue;
     const missing = values.flatMap((v, j) => Number.isNaN(v)
-      ? [{ item: loop.headers[columns[j]!] ?? prefix + anisoComponents[j], diagonal: j < 3 }]
+      ? [{ item: loop.headers[columns[j]!] ?? prefix + anisoComponents[j]!, component: j }]
       : []);
     const su = columns.map((i, j) => cifSu(row[i]) / divisors[j]!) as Tensor;
     adps.set(label, {
-      readings, missing,
+      readings, missing, divisors,
       uAniso: values.map((v) => Number.isNaN(v) ? 0 : v) as Tensor,
       su: su.some((x) => x > 0) ? su : undefined,
     });
@@ -564,9 +567,9 @@ function withSpecies(symbol: string, own: OwnSpecies | undefined, neutral: boole
 /** How many entries to show before "and N more". */
 const NOTED_SITES = 6;
 
-function notedList(readings: string[]): string {
+function notedList(readings: string[], between = ", "): string {
   const more = readings.length > NOTED_SITES ? ` and ${readings.length - NOTED_SITES} more` : "";
-  return readings.slice(0, NOTED_SITES).join(", ") + more;
+  return readings.slice(0, NOTED_SITES).join(between) + more;
 }
 
 function numberNoteOf(readings: string[], adpNote: string): string | null {
@@ -583,12 +586,12 @@ function symbolNoteOf(sites: readonly { readonly label: string; readonly own: st
 
 function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, readings: string[]) {
   const atomLoop = findLoop(loops, (h) => h.some((k) => k.includes("atom_site_fract_x")));
-  if (!atomLoop) return { sites: [], symbolNote: null, adpNote: "" };
+  if (!atomLoop) return { sites: [], symbolNote: null, converted: [], partial: [] };
   const anisoU = parseAnisotropicAdps(loops, "U", cell);
   const anisoB = parseAnisotropicAdps(loops, "B", cell);
   const anisoBeta = parseAnisotropicAdps(loops, "beta", cell);
   const converted: string[] = [];
-  const filled: string[] = [];
+  const partial: PartialAdp[] = [];
 
   const col = (name: string): number =>
     atomLoop.headers.findIndex((h) => h.toLowerCase() === name);
@@ -625,7 +628,7 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
   const species = speciesOfSites(loops);
   const neutralSymbols = cifText(items.get("_materia_species_symbols_neutral"))?.toLowerCase() === "yes";
   const notFollowed: { label: string; own: string; symbol: string }[] = [];
-  const sites = nameUnnamedDisorders(atomLoop.rows.map((row) => {
+  const sites = nameUnnamedDisorders(atomLoop.rows.map((row, index) => {
     // A `?`/`.` type symbol is as good as none: fall back to the label.
     const typeText = iType >= 0 ? cifText(row[iType]) : undefined;
     const own = iLabel >= 0 ? species.get(row[iLabel]!) : undefined;
@@ -648,10 +651,9 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
         ?? nonzero[0]
         ?? (adpType === "uani" ? u : undefined);
       if (aniso) {
-        const diagonal = aniso.missing.find((m) => m.diagonal);
+        const diagonal = aniso.missing.find((m) => m.component < 3);
         if (diagonal) throw new Error(`${label} ${diagonal.item} is missing`);
-        const terms = aniso.missing.map(({ item }) => item.replace(/^_atom_site_aniso[._]/i, ""));
-        if (terms.length) filled.push(`${label} ${terms.join(", ")} as 0`);
+        if (aniso.missing.length) partial.push({ index, adp: aniso });
         if (aniso === beta) converted.push(label);
         readings.push(...aniso.readings);
       }
@@ -681,11 +683,38 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
     };
     return site;
   }));
+  return { sites, symbolNote: symbolNoteOf(notFollowed), converted, partial };
+}
+
+/** A site, by its place in the list, whose tensor lacks cross terms. */
+interface PartialAdp { readonly index: number; readonly adp: AnisoAdp }
+
+/**
+ * The sites on their special positions, their missing cross terms as the site
+ * symmetry asks where it fixes them, else 0, and the line that says so.
+ */
+function placedSites(structure: StructureModel, converted: string[], partial: readonly PartialAdp[]) {
+  const placed = snapToSpecialPositions(structure);
+  const zero: string[] = [];
+  const bySymmetry: string[] = [];
+  const sites = [...placed.structure.sites];
+  for (const { index, adp } of partial) {
+    const site = sites[index]!;
+    const uAniso = withMissingBySymmetry(structure.spaceGroup.operations, site.position, adp.uAniso, adp.missing.map((m) => m.component), structure.cell);
+    const terms = adp.missing.map(({ item, component }) => ({ name: item.replace(/^_atom_site_aniso[._]/i, ""), value: uAniso[component]! * adp.divisors[component]! }));
+    const zeros = terms.filter((t) => t.value === 0).map((t) => t.name);
+    const fixed = terms.filter((t) => t.value !== 0);
+    if (zeros.length) zero.push(`${site.label} ${zeros.join(", ")} as 0`);
+    if (!fixed.length) continue;
+    bySymmetry.push(`${site.label} ${fixed.map((t) => t.name).join(", ")} ${fixed.length > 1 ? "are" : "is"} missing: read as ${fixed.map((t) => Number(t.value.toPrecision(4))).join(", ")}`);
+    sites[index] = { ...site, adp: { kind: "anisotropic", uAniso } };
+  }
   const adpNote = [
     converted.length ? `Converted beta to U for ${notedList(converted)}.` : "",
-    filled.length ? `Read ${notedList(filled)}.` : "",
+    zero.length ? `Read ${notedList(zero)}.` : "",
+    bySymmetry.length ? `${notedList(bySymmetry, "; ")}, as the site's symmetry asks.` : "",
   ].filter(Boolean).join(" ");
-  return { sites, symbolNote: symbolNoteOf(notFollowed), adpNote };
+  return { structure: bySymmetry.length ? { ...placed.structure, sites } : placed.structure, snapped: placed.snapped, adpNote };
 }
 
 /**
@@ -733,15 +762,16 @@ export function parseCifWithSnaps(text: string, id = "structure", options: CifPa
   const readings: string[] = [];
   const cell = parseCell(items, readings);
   const cellSu = parseCellSu(items);
-  const { sites, symbolNote, adpNote } = parseSites(items, loops, cell, readings);
-  return { symbolNote, numberNote: numberNoteOf(readings, adpNote), ...snapToSpecialPositions({
+  const { sites, symbolNote, converted, partial } = parseSites(items, loops, cell, readings);
+  const { structure, snapped, adpNote } = placedSites({
     id,
     name,
     cell,
     ...(cellSu ? { cellSu } : {}),
     spaceGroup: parseSpaceGroup(items, loops, cell, options.spaceGroupSetting),
     sites,
-  }) };
+  }, converted, partial);
+  return { structure, snapped, symbolNote, numberNote: numberNoteOf(readings, adpNote) };
 }
 
 /**
@@ -864,15 +894,15 @@ export function parseMagneticCif(text: string, id = "structure", options: CifPar
   const magSg = parseMagneticSpaceGroup(items, loops);
   const readings: string[] = [];
   const cell = parseCell(items, readings);
-  const { sites, symbolNote, adpNote } = parseSites(items, loops, cell, readings);
+  const { sites, symbolNote, converted, partial } = parseSites(items, loops, cell, readings);
   // The sites on their special positions under the group the structure carries (the BNS group's spatial parts for an mCIF).
-  const { structure, snapped } = snapToSpecialPositions({
+  const { structure, snapped, adpNote } = placedSites({
     id,
     name,
     cell,
     spaceGroup: magSg ?? parseSpaceGroup(items, loops, cell, options.spaceGroupSetting),
     sites,
-  });
+  }, converted, partial);
   // Moments are only used with the BNS operations below, so a file without
   // them never has its moment loop read. diffpy's explicit-P1 mCIFs declare a
   // symmform column that no row fills; their structure reads, as before.

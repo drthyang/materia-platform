@@ -483,8 +483,10 @@ release fixes bugs.
   take over the project's fit, omissions, weights, probe and range. They did so without a message.
 - A reflection CIF that names probe and wavelength is calculated with them, whatever instrument file is loaded and
   whatever the open single-crystal page had before. The next file that names none gets the page's earlier setting back.
-- Reflection CIFs now use the full wavelength and report probe assumptions.
-  The structure reader converts beta to U and summarizes missing cross terms set to zero.
+- Reflection CIFs now use the full wavelength and report probe assumptions. One that names X-rays
+  but no wavelength opens as X-rays, at the named tube's Kα or 0.71073 Å, not as neutrons at 1.54 Å.
+  The structure reader converts beta to U and reads missing cross terms (U12, U13, U23) as the
+  site's symmetry asks, or as zero where it leaves them open. A note says so.
   It rejects missing diagonals in selected tensors and tensor columns split across loops.
   Reload affected files to correct saved values.
 - The CIF reader could cut numbers short and miss anisotropic U without a type or anisotropic B.
