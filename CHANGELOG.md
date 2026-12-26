@@ -487,7 +487,8 @@ release fixes bugs.
 - The warning about atoms that an older version took as one site returns each time the project is
   opened, until the structure is loaded again. It names separate pairs separately. A fit made after
   it is kept, also when the atoms shared a moment. Atoms that a special position joins no longer give
-  the warning, nor do atoms that share a moment where the refined shifts bring them together.
+  the warning, nor do atoms that share a moment where the refined shifts bring them together. Atoms that share a
+  moment or spin and lie within 0.2 Å stay joined, without a warning, and the fit stays.
 - **Riding hydrogens on the powder and PDF pages** (a structure that carries them, from an MCP
   caller or a project): a riding hydrogen has no B, U or position row of its own there, as on
   the single-crystal page; hydrogens that share one refined U_iso have one "shared B" row; the

@@ -204,10 +204,13 @@ function atomicReopen(structure: StructureModel, ws: PdfWorkspace, saved: readon
  * file's structures before the snap; the result's `structures`, when given,
  * take the place of `structures` (a mark of atoms taken as one site). `reminder` is the
  * note with what only the mark still tells: for the opening of a project, in place of the note, not of each step.
+ * `onPage` gives the structures as the page shows them on a workspace (`openSnapshot` has the pages, which import this
+ * file); without it, atoms that share a moment are not judged by their distance.
  */
-export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace, saved = structures): { readonly workspace: Workspace; readonly note: string | null; readonly reminder?: string; readonly structures?: readonly StructureModel[]; readonly keepPowderRows?: boolean } {
-  const sites = sharedSitesOf(saved, structures, ws);
+export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace, saved = structures, onPage?: (structures: readonly StructureModel[], ws: Workspace) => readonly StructureModel[]): { readonly workspace: Workspace; readonly note: string | null; readonly reminder?: string; readonly structures?: readonly StructureModel[]; readonly keepPowderRows?: boolean } {
   const opened = reopenedByPage(structures, ws);
+  let page: readonly StructureModel[] | undefined;
+  const sites = sharedSitesOf(saved, structures, ws, onPage && (() => (page ??= onPage(structures, opened.workspace))));
   // A moment in Cartesian components that the magnetic modes drive (a project written by hand or by an MCP client): read along the
   // crystal axes now, which changes its calculated intensities. The model is taken along the axes (so a save by this version stores it
   // so, and says this no more), its saved fit is not shown and its esds go, the values stay. Said in one line, the page only.

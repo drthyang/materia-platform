@@ -183,7 +183,8 @@ after saving, until the structure is loaded again.
   `{ labels, kinds }`: the atoms, and what was tied (position, B, anisotropic
   U, occupancy, moment, PDF spin).
 - **Found from the saved ties**, after the positions are snapped: two atoms
-  that are one site after the snap are no mistake. History entries are
+  that are one site after the snap are no mistake, nor are atoms within 0.2 Å
+  that share a moment or spin (owner, 2026-12-26). History entries are
   unpacked first and judged one by one. (Today it looks before the snap; the
   test in `reopenSharedSites.test.ts` that expects this is turned round.)
 - **Whenever wrong ties are found, they are handled as on the first opening:**

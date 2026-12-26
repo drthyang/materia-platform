@@ -51,6 +51,28 @@ export function fractionalReach(cell: UnitCell, distance: number): [number, numb
 }
 
 /**
+ * Whether two fractional positions, up to whole lattice translations, are at
+ * most `distance` (Å) apart. Every translation that can bring them that close
+ * is tried (`fractionalReach`): in an oblique cell the nearest image need not
+ * be the one with each coordinate rounded. The 1e-9 Å is for rounding, so
+ * `distance` itself counts.
+ */
+export function withinDistance(cell: UnitCell, a: Vec3, b: Vec3, distance: number): boolean {
+  const limit = distance + 1e-9;
+  const g = metricTensor(cell);
+  const [us, vs, ws] = fractionalReach(cell, limit).map((reach, k) => {
+    const d = b[k]! - a[k]!;
+    const images: number[] = [];
+    for (let n = Math.ceil(-d - reach); n <= -d + reach; n++) images.push(d + n);
+    return images;
+  }) as [number[], number[], number[]];
+  return us.some((u) => vs.some((v) => ws.some((w) => {
+    const gd = mulVec(g, [u, v, w]);
+    return u * gd[0] + v * gd[1] + w * gd[2] <= limit * limit;
+  })));
+}
+
+/**
  * GSAS-II-style reciprocal tensor coefficients A such that
  * 1/d² = A11·h² + A22·k² + A33·l² + A12·h·k + A13·h·l + A23·k·l.
  * Note A12 = 2·G*12 etc. (the off-diagonal factor of 2 is folded in).

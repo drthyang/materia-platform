@@ -6,6 +6,7 @@ import {
   dSpacing,
   qMagnitude,
   orthogonalizationMatrix,
+  withinDistance,
 } from "@/core/crystal/unitCell";
 
 /**
@@ -63,5 +64,40 @@ describe("unitCell — internal consistency", () => {
     expect(m[0][0]).toBeCloseTo(4.450147, 5);
     expect(m[1][1]).toBeCloseTo(4.450147, 5);
     expect(m[2][2]).toBeCloseTo(4.450147, 5);
+  });
+});
+
+describe("withinDistance", () => {
+  it("agrees with every image in the neighbouring cells, in oblique cells too", () => {
+    // A small deterministic generator (mulberry32).
+    let seed = 318;
+    const random = (): number => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    let [near, notRounded] = [0, 0];
+    for (let n = 0; n < 3000; n++) {
+      // Short, strongly oblique cells against a long distance: there the nearest image is often not the rounded one.
+      const cell: UnitCell = { a: 3 + 5 * random(), b: 3 + 5 * random(), c: 3 + 5 * random(), alpha: 65 + 20 * random(), beta: 65 + 20 * random(), gamma: 30 + 120 * random() };
+      if (!(cellVolume(cell) > 5)) continue;
+      const m = orthogonalizationMatrix(cell);
+      const length = (f: readonly number[]): number => Math.hypot(...m.map((row) => row[0]! * f[0]! + row[1]! * f[1]! + row[2]! * f[2]!));
+      const [a, b] = [0, 1].map(() => [0, 1, 2].map(() => 4 * random() - 2) as [number, number, number]) as [[number, number, number], [number, number, number]];
+      const d = b.map((x, i) => x - a[i]!);
+      const rounded = d.map((x) => x - Math.round(x));
+      let shortest = Infinity;
+      for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) for (let k = -4; k <= 4; k++) shortest = Math.min(shortest, length([rounded[0]! + i, rounded[1]! + j, rounded[2]! + k]));
+      const limit = 0.2 + 2.3 * random();
+      if (Math.abs(shortest - limit) < 1e-6) continue;
+      expect(withinDistance(cell, a, b, limit), JSON.stringify({ cell, a, b, limit, shortest })).toBe(shortest < limit);
+      if (shortest < limit) near++;
+      if (shortest < limit && length(rounded) > limit) notRounded++;
+      expect(withinDistance(cell, a, b, shortest)).toBe(true);
+      expect(withinDistance(cell, a, b, shortest - 1e-6)).toBe(false);
+    }
+    expect(near).toBeGreaterThan(300);
+    expect(notRounded).toBeGreaterThan(5);
   });
 });

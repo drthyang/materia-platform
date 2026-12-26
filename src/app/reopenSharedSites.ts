@@ -1,5 +1,6 @@
 import type { AtomSite, StructureModel, TakenAsOneSite } from "@/core/crystal/types";
 import { almostEqualFractional } from "@/core/crystal/symmetry";
+import { withinDistance } from "@/core/crystal/unitCell";
 import type { Vec3 } from "@/core/math/types";
 import { momentGroupLabel, momentRowId, momentRowLabel } from "@/core/magnetic/momentModel";
 import { momentBindingKey, type MagneticModel } from "@/core/magnetic/types";
@@ -9,6 +10,10 @@ import { isUserTie, withCurrentTies } from "@/core/refinement/constraints";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { applyParameters } from "@/core/workflow/apply";
 import { siteSumConstraints } from "@/core/workflow/structureRefinement";
+
+/** Atoms this close (Å) keep a shared moment or spin. The owner's judgment (2026-12-26): two whole atoms cannot sit so close.
+ * A split site is the exception, and is then not reported. */
+const ONE_MOMENT_DISTANCE = 0.2;
 
 /** The old test accepted every gap over one cell, even a cell and a quarter. */
 function mistakenPair(a: AtomSite, b: AtomSite): boolean {
@@ -95,9 +100,11 @@ function splitOf(group: readonly string[], opened: Places): MomentSplit {
  * The mistaken groups of each structure, with the marks they carry, and the
  * splits of each moment row. `opened` has the sites as the page reads them:
  * two atoms the snap puts on one position are no mistake. Atoms of one moment
- * row that only the snap parts are split without being named.
+ * row that only the snap parts are split without being named. `onPage` gives
+ * the structures as the page shows them, the fitted values applied: atoms of a
+ * moment row that are all within ONE_MOMENT_DISTANCE there stay as they are.
  */
-function mistakenGroups(structures: readonly StructureModel[], opened: readonly StructureModel[], { parameters, bindings }: RefinementState, ws?: Workspace): { readonly groups: (readonly TakenAsOneSite[])[]; readonly moments: ReadonlyMap<string, readonly MomentSplit[]> } {
+function mistakenGroups(structures: readonly StructureModel[], opened: readonly StructureModel[], { parameters, bindings }: RefinementState, ws?: Workspace, onPage?: () => readonly StructureModel[]): { readonly groups: (readonly TakenAsOneSite[])[]; readonly moments: ReadonlyMap<string, readonly MomentSplit[]> } {
   // The last occupancy follows the site's total minus the others.
   const userTies = new Set(parameters.filter(isUserTie).map((p) => p.id));
   const sums = new Map<string, string>();
@@ -128,6 +135,11 @@ function mistakenGroups(structures: readonly StructureModel[], opened: readonly 
       models.push(applyParameters(base, bindings.filter((b) => b.targetId === s.id), Object.fromEntries(withCurrentTies(parameters).map((p) => [p.id, p.value]))).model);
     }
     return models.map((m) => new Map(m.sites.map((a) => [a.label, a])));
+  };
+  const closeOnPage = (index: number, labels: readonly string[]): boolean => {
+    const page = onPage?.()[index];
+    const at = labels.map((l) => page?.sites.find((a) => a.label === l)?.position);
+    return page !== undefined && at.every((a, i) => at.slice(0, i).every((b) => a && b && withinDistance(page.cell, a, b, ONE_MOMENT_DISTANCE)));
   };
   const moved = new Map<string, MomentSplit[]>();
   const groupsOf = structures.map((s, index) => {
@@ -172,8 +184,10 @@ function mistakenGroups(structures: readonly StructureModel[], opened: readonly 
         const [saved, open] = moment ? [before, now] : [before.slice(0, 1), now.slice(0, 1)];
         const parted = labels.filter((l) => !anyPlace(open, labels[0]!, l, together));
         const wrong = parted.some((l) => !anyPlace(saved, labels[0]!, l, together) && anyPlace(saved, labels[0]!, l, mistakenPair));
+        const split = moment && (wrong || parted.some((l) => anyPlace(saved, labels[0]!, l, together)));
+        if (split && closeOnPage(index, labels)) continue;
         if (wrong) found = withTied(found, labels, kind);
-        if (moment && (wrong || parted.some((l) => anyPlace(saved, labels[0]!, l, together)))) moved.set(id, [...(moved.get(id) ?? []), splitOf(labels, open)]);
+        if (split) moved.set(id, [...(moved.get(id) ?? []), splitOf(labels, open)]);
       }
     }
     return found;
@@ -311,10 +325,11 @@ export interface SharedSitesOpening {
  * from the file's bindings, before the page builds its own rows, or known from
  * the mark the structure keeps until it is loaded again. Only the main model
  * can lose its fit. The local PDF structure is judged where it stands (the page
- * does not snap it); its rows stay tied, and so need no mark.
+ * does not snap it); its rows stay tied, and so need no mark. `onPage`: see
+ * `mistakenGroups`; it is asked only when a moment row's atoms are apart.
  */
-export function sharedSitesOf(structures: readonly StructureModel[], opened: readonly StructureModel[], ws: Workspace): SharedSitesOpening | null {
-  const { groups, moments } = mistakenGroups(structures, opened, ws.refinement, ws);
+export function sharedSitesOf(structures: readonly StructureModel[], opened: readonly StructureModel[], ws: Workspace, onPage?: () => readonly StructureModel[]): SharedSitesOpening | null {
+  const { groups, moments } = mistakenGroups(structures, opened, ws.refinement, ws, onPage);
   const found = groups.some((g) => g.length > 0);
   const marks = opened.map((s, i) => groups[i]!.reduce((all, g) => g.kinds.reduce((m, kind) => withTied(m, g.labels, kind), all), markOf(s)));
   const changed = opened.some((s, i) => groups[i]!.length > 0 || (s.takenAsOneSite !== undefined && s.takenAsOneSite?.length !== marks[i]!.length));

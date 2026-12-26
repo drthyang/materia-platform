@@ -14,11 +14,13 @@ import type { StructureModel } from "@/core/crystal/types";
 import { snapshotKey, stepById, type HistoryStep, type ProjectHistory, type Snapshot } from "@/core/project/history";
 import { restoreHistoryStep } from "@/core/project/io";
 import type { Workspace } from "@/core/project/types";
+import { applyParameters } from "@/core/workflow/apply";
 import { reopenedWorkspace } from "@/app/pdfModeBasis";
-import { pdfPage, workspaceOf as pdfWorkspaceOf } from "@/app/pdfPage";
+import { pageView as pdfView, pdfPage, workspaceOf as pdfWorkspaceOf } from "@/app/pdfPage";
+import { refinedPhasesOf } from "@/app/powderPage";
 import { modulatedInputsFrom, NEW_MODULATED, powderWorkspaceFrom, sessionFromPowderWorkspace } from "@/app/projectIo";
 import { kTextOnFile } from "@/app/intExport";
-import { singleCrystalPage, workspaceOf as singleCrystalWorkspaceOf } from "@/app/singleCrystalPage";
+import { pageView as singleCrystalView, singleCrystalPage, workspaceOf as singleCrystalWorkspaceOf } from "@/app/singleCrystalPage";
 import { snapProjectStructures } from "@/app/snapOnOpen";
 
 interface OpenedSnapshot {
@@ -31,10 +33,31 @@ interface OpenedSnapshot {
   readonly keepPowderRows?: boolean;
 }
 
+/**
+ * The structures as the page shows them when `ws` is opened: on the rows the
+ * page has then, which are not always the file's (a shift that two atoms
+ * shared by mistake stays with the first alone, except on the powder page),
+ * with every fitted value applied.
+ */
+function asShown(structures: readonly StructureModel[], ws: Workspace): readonly StructureModel[] {
+  switch (ws.technique) {
+    case "powder":
+      return refinedPhasesOf(sessionFromPowderWorkspace(ws, structures, true).session);
+    case "singleCrystal": {
+      // Not `refinedStructure`: it throws on a tie that cannot be worked out, and the rows have their ties' values already.
+      const page = singleCrystalPage(structures[0]!, ws.dataset, { restore: ws });
+      const { fitStructure, bindings } = singleCrystalView(page);
+      return [applyParameters(fitStructure, bindings, Object.fromEntries(page.params.map((p) => [p.id, p.value]))).model];
+    }
+    case "pdf":
+      return pdfView(pdfPage(structures[0]!, ws.pattern, { extraPhases: structures.slice(1), restore: ws })).refinedPhases;
+  }
+}
+
 /** What a project file or a history step puts on the page, and the note its reading gives. Throws for one that cannot be opened. */
 export function openSnapshot(saved: Snapshot): OpenedSnapshot {
   const { structures: placed, snapped } = snapProjectStructures(saved.structures, saved.workspace);
-  const { workspace, structures = placed, ...opening } = reopenedWorkspace(placed, saved.workspace, saved.structures);
+  const { workspace, structures = placed, ...opening } = reopenedWorkspace(placed, saved.workspace, saved.structures, asShown);
   return { snapshot: { structures, workspace }, snapped, ...opening };
 }
 
