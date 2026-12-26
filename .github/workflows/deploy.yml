@@ -1,16 +1,13 @@
 name: Deploy to GitHub Pages
 
-# Deploys only a main commit whose CI run passed: the test suite runs once,
-# in CI (ci.yml), and this workflow builds and publishes that exact commit.
-# A red or cancelled CI never deploys. "Run workflow" deploys main by hand.
+# Publishes main, by hand only: Actions > this workflow > "Run workflow". A merge
+# does not publish. The run stops if it is not on main or if CI (ci.yml) has not
+# passed on that exact commit. The test suite runs once, in CI, not again here.
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -21,16 +18,17 @@ concurrency:
 
 jobs:
   build:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     steps:
+      - name: CI passed on this main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Run this on main."; exit 1; }
+          passed=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push \
+            --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          [ "$passed" -gt 0 ] || { echo "::error::CI has not passed on $GITHUB_SHA."; exit 1; }
       - uses: actions/checkout@v4
-        with:
-          # The commit CI passed (workflow_run), or main (manual run).
-          ref: ${{ github.event.workflow_run.head_sha || github.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22

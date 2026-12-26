@@ -1,8 +1,8 @@
 name: CI
 
 # One run per change: a pull request runs once (pull_request), and main runs
-# once per push. deploy.yml follows this workflow by its name, "CI", and
-# publishes a main commit only when the whole run succeeded: keep the name.
+# once per push. deploy.yml, started by hand, looks this workflow up by its file
+# name and publishes a main commit only when its whole run succeeded: keep the name.
 #
 # What does not run, or looks odd:
 # - A branch pushed without a pull request does not run.
@@ -12,8 +12,6 @@ name: CI
 # - A run that a newer commit cancelled shows "CI passed" as failed. That job
 #   runs with always() so that it reports a failure, not "skipped": a skipped
 #   required check counts as passing.
-# - Re-running a failed job of an older main run makes that run succeed, and
-#   deploy.yml then publishes that older commit. Re-run the newest main run.
 on:
   push:
     branches: [main]

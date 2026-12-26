@@ -878,7 +878,7 @@ needs a version.
 - **One switch.** A short-lived branch `format-v3` collects the three page
   switches, one pull request each, each reviewed and checked against that
   branch. The branch merges to `main` once, with `PROJECT_SCHEMA_VERSION = 3`
-  and the three sub-steps registered. `main` is deployed as it is merged, so
+  and the three sub-steps registered. Any commit of `main` can be published, so
   it must never save a version-3 file that a later version-3 build would read
   differently. One merge guarantees that.
 - **Order on the branch:** the PDF mode vectors (small, no powder code); the
