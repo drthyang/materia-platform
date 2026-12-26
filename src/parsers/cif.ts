@@ -391,6 +391,26 @@ export interface CifParseOptions {
   readonly spaceGroupSetting?: string;
 }
 
+/**
+ * What to check when the symmetry list writes shifts as rounded decimals:
+ * operations are compared on a grid of twelfths, so a list with 0.333 can be
+ * read with too many or too few of them. Decimals that are whole
+ * twenty-fourths (0.5, 0.25, 0.125) are exact.
+ */
+function shiftNoteOf(loops: Loop[], count: number): string | null {
+  for (const loop of loops) {
+    const column = loop.headers.findIndex((h) => /(symop_(magn_)?(operation|centering)|symmetry_equiv_pos_as)_xyz/.test(magTag(h)));
+    if (column < 0) continue;
+    for (const row of loop.rows) {
+      const rounded = row[column]?.match(/\d*\.\d+/g)?.find((v) => Math.abs(Number(v) * 24 - Math.round(Number(v) * 24)) > 1e-9);
+      if (rounded) return `The symmetry list writes shifts as decimals (${rounded}), and MATERIA can then count wrong. It reads ${count} operation${count === 1 ? "" : "s"}. Check that number, or write fractions such as 1/3.`;
+    }
+  }
+  return null;
+}
+
+const joinNotes = (...notes: readonly (string | null)[]): string | null => notes.filter((n) => n !== null).join(" ") || null;
+
 function parseSpaceGroup(items: Map<string, string>, loops: Loop[], cell?: UnitCell, setting?: string): SpaceGroup {
   const symLoop = findLoop(loops, (h) =>
     h.some((k) => k.includes("space_group_symop_operation_xyz") || k.includes("symmetry_equiv_pos_as_xyz")),
@@ -679,7 +699,7 @@ export function parseCif(text: string, id = "structure", options: CifParseOption
  * parseCif, with the sites it moved onto their special positions: a site the
  * engine reads as special (within 1e-3) is placed on it exactly, so a file's
  * rounded 0.3333 is 1/3 for every path that reads it (specialPositions.ts).
- * `numberNote`: fractions and Fortran exponents read, or null.
+ * `numberNote`: fractions and Fortran exponents read, and a symmetry list with rounded decimal shifts, or null.
  * `symbolNote`: the sites where MATERIA's own loop and the type symbol disagree, for the user; null for none.
  */
 export function parseCifWithSnaps(text: string, id = "structure", options: CifParseOptions = {}): { readonly structure: StructureModel; readonly snapped: readonly SiteSnap[]; readonly symbolNote: string | null; readonly numberNote: string | null } {
@@ -689,14 +709,9 @@ export function parseCifWithSnaps(text: string, id = "structure", options: CifPa
   const cell = parseCell(items, readings);
   const cellSu = parseCellSu(items);
   const { sites, symbolNote } = parseSites(items, loops, readings);
-  return { symbolNote, numberNote: numberNoteOf(readings), ...snapToSpecialPositions({
-    id,
-    name,
-    cell,
-    ...(cellSu ? { cellSu } : {}),
-    spaceGroup: parseSpaceGroup(items, loops, cell, options.spaceGroupSetting),
-    sites,
-  }) };
+  const spaceGroup = parseSpaceGroup(items, loops, cell, options.spaceGroupSetting);
+  const numberNote = joinNotes(numberNoteOf(readings), shiftNoteOf(loops, spaceGroup.operations.length));
+  return { symbolNote, numberNote, ...snapToSpecialPositions({ id, name, cell, ...(cellSu ? { cellSu } : {}), spaceGroup, sites }) };
 }
 
 /**
@@ -842,7 +857,8 @@ export function parseMagneticCif(text: string, id = "structure", options: CifPar
     magSg && moments.length > 0
       ? { id: `${id}-mag`, structureId: id, propagation: [[0, 0, 0]], moments, operations: magSg.operations }
       : null;
-  return { structure, magnetic, snapped, symbolNote, numberNote: numberNoteOf(readings) };
+  const numberNote = joinNotes(numberNoteOf(readings), shiftNoteOf(loops, structure.spaceGroup.operations.length));
+  return { structure, magnetic, snapped, symbolNote, numberNote };
 }
 
 /**

@@ -98,9 +98,12 @@ export function composeOperations(a: SymmetryOperation, b: SymmetryOperation): S
 
 /** A canonical key (rotation + wrapped translation) for comparing operations mod lattice. */
 export function operationKey(op: SymmetryOperation): string {
-  const t = wrapFractional(op.translation);
   const r = op.rotation.map((row) => row.map((v) => Math.round(v)).join(",")).join(";");
-  const tt = t.map((v) => Math.round(((v % 1) + 1) % 1 === 0 ? 0 : v * 12) / 12).join(",");
+  // Float error only: 1/3 + 2/3 may come out just below one.
+  const tt = op.translation.map((v) => {
+    const w = v - Math.floor(v);
+    return w > 1 - 1e-9 ? 0 : Math.round(w * 12) / 12;
+  }).join(",");
   return `${r}|${tt}`;
 }
 

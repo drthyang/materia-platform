@@ -24,6 +24,8 @@ import {
   siteMultiplicity,
 } from "@/core/crystal/symmetry";
 import { parseCif } from "@/parsers/cif";
+import { generateReflections } from "@/core/diffraction/reflections";
+import { nuclearStructureFactorSquared } from "@/core/diffraction/structureFactor";
 import { classifyPointGroup } from "@/core/crystal/pointGroup";
 import { exampleStructure } from "@/examples/mn3ga";
 import { dataExists, readData, LOCAL_DATA } from "@/testSupport/data";
@@ -269,6 +271,156 @@ describe("R-lattice centring is setting-aware (F2.4)", () => {
     const sg = completeSpaceGroup({ operations: identity, hermannMauguin: "R -3 m" }, rhombCell);
     expect(sg.operations.length).toBe(1); // primitive → no centring
     expect(isReflectionAbsent(sg.operations, 1, 0, 0)).toBe(false);
+  });
+});
+
+describe("R centring from the operations in a hexagonal CIF", () => {
+  const primitive = ["x,y,z", "-y,x-y,z", "-x+y,-x,z"];
+  const reverse = [
+    ...primitive,
+    "x+1/3,y+2/3,z+1/3", "-y+1/3,x-y+2/3,z+1/3", "-x+y+1/3,-x+2/3,z+1/3",
+    "x+2/3,y+1/3,z+2/3", "-y+2/3,x-y+1/3,z+2/3", "-x+y+2/3,-x+1/3,z+2/3",
+  ];
+  const obverse = [
+    ...primitive,
+    "x+2/3,y+1/3,z+1/3", "-y+2/3,x-y+1/3,z+1/3", "-x+y+2/3,-x+1/3,z+1/3",
+    "x+1/3,y+2/3,z+2/3", "-y+1/3,x-y+2/3,z+2/3", "-x+y+1/3,-x+2/3,z+2/3",
+  ];
+  const neutron = { kind: "neutron", wavelength: 1.54 } as const;
+  const iron = (ops: string[], { symbol = "R 3", position = "0 0 0", hall = "", setting = "" } = {}) => parseCif(`data_Fe
+_cell_length_a 5
+_cell_length_b 5
+_cell_length_c 12
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 120
+_space_group_name_H-M_alt '${symbol}'
+${hall && `_space_group_name_Hall '${hall}'`}
+loop_
+_space_group_symop_operation_xyz
+${ops.join("\n")}
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+_atom_site_U_iso_or_equiv
+Fe1 Fe ${position} 0.01`, "iron", setting ? { spaceGroupSetting: setting } : {});
+
+  describe.each([
+    { setting: "obverse", ops: obverse }, { setting: "reverse", ops: reverse },
+  ])("$setting R 3", ({ setting, ops }) => {
+    // One index per threefold rotation and Friedel family: −h < k ≤ 0, or positive 00l.
+    const expected = new Set(["0,0,3", "0,0,6", "0,0,9", "0,0,12"]);
+    for (let h = 1; h <= 5; h++) for (let k = 1 - h; k <= 0; k++) for (let l = -12; l <= 12; l++) {
+      const invD2 = 4 * (h * h + h * k + k * k) / (3 * 5 ** 2) + l * l / 12 ** 2;
+      const phase = setting === "obverse" ? -h + k + l : h - k + l;
+      if (invD2 <= 1 && phase % 3 === 0) expected.add([h, k, l].join(","));
+    }
+
+    describe.each([
+      { list: "full", rows: ops }, { list: "generators", rows: [ops[1]!, ops[3]!] },
+    ])("$list", ({ rows }) => {
+      it("gives the allowed families", () => {
+        const { cell, spaceGroup } = iron(rows, { position: "0.13 0.27 0.19" });
+        const families = generateReflections(cell, spaceGroup, 1, 12);
+        expect.soft(spaceGroup.operations).toHaveLength(9);
+        expect(new Set(families.map(({ h, k, l }) => [h, k, l].join(",")))).toEqual(expected);
+      });
+    });
+
+    it("replaces a second identity with the missing operation", () => {
+      const sg = iron([...ops.slice(0, -1), "x,y,z"]).spaceGroup;
+      expect(sg.operations).toHaveLength(9);
+      expect(keySet(sg)).toEqual(new Set(ops.map(parseSymmetryOperation).map(operationKey)));
+    });
+  });
+
+  it("keeps 36 obverse R -3 c operations when glide shifts are sums", () => {
+    const ops = buildSpaceGroup("R -3 c:H").operations.map(({ xyz }) =>
+      xyz.replace("5/6", "1/2+1/3").replace("1/6", "1/2+2/3"));
+    expect(iron(ops, { symbol: "R -3 c" }).spaceGroup.operations).toHaveLength(36);
+  });
+
+  it.each(["-y+1/3,x-y,z", "x+1/2,y+1/2,z+1/2", "x+1/2,y+1/2,z"])(
+    "still adds obverse centring when %s gives no reverse translation", (op) => {
+      const sg = iron(["x,y,z", op]).spaceGroup;
+      expect(keySet(sg)).toContain(operationKey(parseSymmetryOperation("x+2/3,y+1/3,z+1/3")));
+    },
+  );
+
+  it("recognises reverse centring written in sixths", () => {
+    const sg = iron(["-y,x-y,z", "x+2/6,y+4/6,z+2/6"]).spaceGroup;
+    expect(keySet(sg)).toEqual(new Set(reverse.map(parseSymmetryOperation).map(operationKey)));
+  });
+
+  // The three rotations fix Fe. The three lattice points give phases 1, w, w²
+  // with w = exp(2πi(h−k+l)/3) in reverse. Replace h−k+l by −h+k+l in obverse.
+  // They cancel unless w = 1. Then F² = (3 × 9.45)² exp(−4π² × 0.01/d²),
+  // with 1/d² = 4(h²+hk+k²)/(3 × 5²) + l²/12².
+  const rev = { ops: reverse, symbol: "R 3", f101: 0, f011: 784.8 };
+  it.each([
+    { name: "reverse", ...rev },
+    { name: "reverse with Hall R 3", ...rev, hall: "R 3" },
+    { name: "reverse with :H", ...rev, symbol: "R 3 :H" },
+    { name: "reverse with :R", ...rev, symbol: "R 3 :R" },
+    { name: "reverse with trailing r", ...rev, symbol: "R 3 r" },
+    { name: "reverse with a chosen setting", ...rev, setting: "R 3:R" },
+    { name: "obverse", ops: obverse, symbol: "R 3", f101: 784.8, f011: 0 },
+  ])("keeps the nine operations in order and gives the Fe intensities ($name)", ({ ops, f101, f011, ...options }) => {
+    const model = iron(ops, options);
+    expect.soft(model.spaceGroup.operations).toHaveLength(9);
+    expect.soft(model.spaceGroup.operations.map((op) => op.xyz)).toEqual(ops);
+    expect.soft(isReflectionAbsent(model.spaceGroup.operations, 1, 0, 1)).toBe(f101 === 0);
+    expect.soft(isReflectionAbsent(model.spaceGroup.operations, 0, 1, 1)).toBe(f011 === 0);
+    expect.soft(nuclearStructureFactorSquared(model, neutron, 1, 0, 1)).toBeCloseTo(f101, 1);
+    expect.soft(nuclearStructureFactorSquared(model, neutron, 0, 1, 1)).toBeCloseTo(f011, 1);
+    expect.soft(nuclearStructureFactorSquared(model, neutron, 1, 1, 0)).toBeCloseTo(754.5, 1);
+    expect.soft(nuclearStructureFactorSquared(model, neutron, 0, 0, 3)).toBeCloseTo(784.1, 1);
+  });
+
+  it('keeps the 36 reverse R -3 c operations with Hall -R 3 2"c', () => {
+    // Twelve operations at each of the three reverse lattice points.
+    const positions = [
+      ...primitive, "y,x,-z+1/2", "x-y,-y,-z+1/2", "-x,-x+y,-z+1/2",
+      "-x,-y,-z", "y,-x+y,-z", "x-y,x,-z", "-y,-x,z+1/2", "-x+y,y,z+1/2", "x,x-y,z+1/2",
+    ];
+    const shifts = [["", "", ""], ["+1/3", "+2/3", "+1/3"], ["+2/3", "+1/3", "+2/3"]];
+    const ops = shifts.flatMap((shift) =>
+      positions.map((op) => op.split(",").map((axis, i) => axis + shift[i]).join(",")));
+    const model = iron(ops, { symbol: "R -3 c", hall: '-R 3 2"c' });
+    expect(model.spaceGroup.operations).toHaveLength(36);
+    expect(model.spaceGroup.operations.map((op) => op.xyz)).toEqual(ops);
+  });
+
+  it("finds the reverse translation from two operations with the same rotation", () => {
+    // The second times the inverse of the first translates by (1,2,1)/3.
+    const sg = iron(["-y,x-y,z", "-y+1/3,x-y+2/3,z+1/3"]).spaceGroup;
+    expect(sg.operations).toHaveLength(9);
+    expect(isClosed(sg)).toBe(true);
+    expect(keySet(sg)).toEqual(new Set(reverse.map(parseSymmetryOperation).map(operationKey)));
+  });
+
+  it("adds the obverse points when only the three rotations are given", () => {
+    expect(keySet(iron(primitive).spaceGroup)).toEqual(new Set(obverse.map(parseSymmetryOperation).map(operationKey)));
+  });
+
+  it("gives the same general R -3 m orbit and intensities after reversing a and b", () => {
+    const extra = ["y,x,-z", "-x,-y,-z"];
+    const rev = iron([...reverse, ...extra], { symbol: "R -3 m", position: "0.13 0.27 0.19" });
+    const obv = iron([...obverse, ...extra], { symbol: "R -3 m", position: "-0.13 -0.27 0.19" });
+    // The threefold gives 3 images, the twofold doubles them and inversion doubles them again.
+    // No images coincide at this site, so 3 lattice points give 3 × 2 × 2 × 3 = 36 Fe.
+    for (const m of [rev, obv]) {
+      expect(m.spaceGroup.operations).toHaveLength(36);
+      expect(siteMultiplicity(m.spaceGroup.operations, m.sites[0]!.position)).toBe(36);
+    }
+    // Negating x,y and h,k together preserves h·r and d for every image.
+    for (const [h, k, l] of [[0, 1, 1], [1, 2, 1], [1, 1, 0]] as const) {
+      expect(nuclearStructureFactorSquared(rev, neutron, h, k, l))
+        .toBeCloseTo(nuclearStructureFactorSquared(obv, neutron, -h, -k, l), 6);
+    }
   });
 });
 
