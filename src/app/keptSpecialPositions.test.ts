@@ -165,7 +165,7 @@ describe("the line for the atoms that stay as saved", () => {
   it("names the atom and both counts, and no atom gets two lines", () => {
     const s = saved();
     const { kept, near } = leftNearSpecial([s], [s], powderWorkspace(powderSession(s)));
-    expect(keptNote(kept)).toBe("1 atom in this project is almost on a special position and stays as saved: Fe1 is counted 6 times in the cell (on the special position: 2). Replacing the structure with its file can place it, but the model then starts again from that file.");
+    expect(keptNote(kept)).toBe("1 atom in this project is almost on a special position and stays as saved: Fe1 is counted 6 times in the cell (on the special position: 2). Replacing the structure with its file may place it, but the model then starts again from that file.");
     expect(nearNote(near)).toBeNull();
   });
 
@@ -173,9 +173,34 @@ describe("the line for the atoms that stay as saved", () => {
     const s = saved();
     const local = { localStructure: { name: "l", structure: s, parameters: [], bindings: [] } };
     const two = leftNearSpecial([s, s], [s, s], { ...Pdf.workspaceOf(Pdf.pdfPage(s, gr)), ...local });
-    expect(keptNote(two.kept)).toBe("3 atoms in this project are almost on a special position and stay as saved: Fe1 is counted 6 times in the cell (on the special position: 2); Fe1 6 (2); Fe1 (local structure) 6 (2). Replacing the structure with its file can place them, but the model then starts again from that file.");
+    expect(keptNote(two.kept)).toBe("3 atoms in this project are almost on a special position and stay as saved: Fe1 is counted 6 times in the cell (on the special position: 2); Fe1 6 (2); Fe1 (local structure) 6 (2). Replacing the structure with its file may place them, but the model then starts again from that file.");
     expect(keptNote(Array.from({ length: 8 }, (_, i) => ({ label: `O${i + 1}`, index: i, times: 12, special: 6 })))).toContain("; O6 12 (6); and 2 more. Replacing");
     expect(keptNote([])).toBeNull();
+  });
+});
+
+describe("beside a coordinate with four decimals", () => {
+  const h = parseCifWithSnaps(cif("1/3", "2/3", "0.25", "P 63/m m c"), "h").structure;
+  const at = (position: Vec3): StructureModel => ({ ...h, sites: h.sites.map((s, i) => (i === 0 ? { ...s, position } : s)) });
+
+  it.each([[[0.333, 0.667, 0.0621], [0.333, 0.667, 0.0621], 12, 4], [[0.333, 0.667, 0.2496], [0.333, 0.667, 0.25], 6, 2]] as [Vec3, Vec3, number, number][])("%j opens as main opens it, and the line names it", (from, to, times, special) => {
+    const s = at(from);
+    const open = reopen(s, powderWorkspace(powderSession(s)));
+    open.structures[0]!.sites[0]!.position.forEach((v, i) => expect(v).toBeCloseTo(to[i]!, 12));
+    const left = leftNearSpecial([s], open.structures, open.workspace);
+    expect(left.kept).toEqual([{ label: "Fe1", index: 0, times, special }]);
+    expect(left.near).toEqual([]);
+  });
+});
+
+describe("the 0.1 Å warning for a PDF's local structure", () => {
+  it("is given after the phases', and not twice for one atom", () => {
+    const s = saved();
+    const structure = { ...s, sites: [s.sites[0]!, { ...s.sites[1]!, position: [0.33, 0.67, 0.75] as Vec3 }] };
+    const ws = { ...Pdf.workspaceOf(Pdf.pdfPage(exact, gr)), localStructure: { name: "l", structure, parameters: [], bindings: [] } };
+    const left = leftNearSpecial([exact], [exact], ws);
+    expect(left.kept.map((k) => k.label)).toEqual(["Fe1 (local structure)"]);
+    expect(left.near.map((n) => [n.label, n.times, n.special])).toEqual([["Mg1 (local structure)", 6, 2]]);
   });
 });
 

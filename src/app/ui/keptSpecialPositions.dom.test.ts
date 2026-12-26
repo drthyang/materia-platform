@@ -2,7 +2,8 @@
 /**
  * A project whose atom stands at 0.333, 0.667 for 1/3, 2/3 opens as it was
  * saved on every page, and the page says so; saved again it holds the same
- * model; its structure file in its place puts the atom there.
+ * model; its structure file in its place puts the atom there. The PDF page's
+ * own loads, a local structure's and a parent's, say what the others say.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
@@ -55,7 +56,7 @@ const workspaces: Record<string, (s: StructureModel) => Workspace> = {
   "single crystal": (s) => Crystal.workspaceOf(Crystal.singleCrystalPage(s, { id: "d", name: "d", radiation: { kind: "neutron", wavelength: 1.1 }, reflections }), { modulated: { kText: ["0", "0", "0"], ionState: {}, moment: 1, seed: 1, restarts: 8 } }),
   PDF: (s) => Pdf.workspaceOf(Pdf.pdfPage(s, gr)),
 };
-const NOTE = "1 atom in this project is almost on a special position and stays as saved: Fe1 is counted 6 times in the cell (on the special position: 2). Replacing the structure with its file can place it, but the model then starts again from that file.";
+const NOTE = "1 atom in this project is almost on a special position and stays as saved: Fe1 is counted 6 times in the cell (on the special position: 2). Replacing the structure with its file may place it, but the model then starts again from that file.";
 
 let root: Root | null = null;
 afterEach(async () => { await act(async () => root?.unmount()); root = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -110,5 +111,44 @@ describe.each(Object.keys(workspaces))("a %s project with an atom at 0.333, 0.66
     expect(placed.structures[0]!.sites[0]!.position).toEqual([1 / 3, 2 / 3, 0.25]);
     expect(placed.structures[0]!.sites[0]!.occupancy).toBeCloseTo(1, 5);
     expect(row(placed, "B_Fe1")).toBeCloseTo(8 * Math.PI ** 2 * 0.005, 10);
+  });
+});
+
+describe("the PDF page's own structure loads", () => {
+  /** Fe1 to place; Al1, with two decimals, to warn about. */
+  const two = cif("0.333", "0.667").replace(/O1 O.*\n/, "Al1 Al 0.33 0.67 0.75 0.005\n");
+  const placed = (of = "") => `Placed 1 site exactly on its special position (x.cif rounds it): Fe1${of} moved 0.0023 Å.`;
+  const near = (of = "") => `1 atom is almost on a special position: Al1${of}, 0.0400 Å from its own symmetry copy, is counted 6 times in the cell (on the special position: 2). Write its coordinates with more decimals, or ignore this if the atom is truly split.`;
+  const click = async (host: HTMLElement, text: RegExp): Promise<void> => {
+    const b = [...host.querySelectorAll<HTMLButtonElement>("button")].filter((x) => text.test((x.textContent ?? "").trim())).pop();
+    expect(b, String(text)).toBeDefined();
+    await act(async () => b!.click());
+    await wait(50);
+  };
+
+  it("a local structure's: both lines, each atom marked as its", async () => {
+    const { host, inputs, save } = await open(exact, workspaces.PDF!(exact));
+    await click(host, /^Boxcar$/);
+    await click(host, /^Correlation length/);
+    await put(inputs().find((i) => /local|load cif/i.test(`${i.getAttribute("aria-label")} ${i.closest("label")?.textContent}`))!, two, "x.cif");
+    expect(host.textContent).toContain(`${placed(" (local structure)")} ${near(" (local structure)")}`);
+    const ws = (await save()).workspace;
+    expect(ws.technique === "pdf" && ws.localStructure?.structure.sites[0]!.position).toEqual([1 / 3, 2 / 3, 0.25]);
+  });
+
+  it("a parent structure's: both lines", async () => {
+    // The page's structure is the parent with Fe1 moved along z.
+    const child = parseCif(two.replace("0.333 0.667 0.25", "1/3 2/3 0.26").replace("0.33 0.67", "1/3 2/3"), "child");
+    const { host, inputs } = await open(child, workspaces.PDF!(child));
+    await click(host, /^(3D|Structure)/);
+    await click(host, /^Import/);
+    await put(inputs().find((i) => i.getAttribute("aria-label") === "parent CIF file")!, two, "x.cif");
+    expect(host.textContent).toContain(`${placed()} ${near()}`);
+  });
+
+  it("an opened project's local structure gets the warning too", async () => {
+    const ws = { ...workspaces.PDF!(exact), localStructure: { name: "l", structure: parseCif(two, "l"), parameters: [], bindings: [] } } as Workspace;
+    const { host } = await open(exact, ws);
+    expect(host.textContent).toContain(near(" (local structure)"));
   });
 });

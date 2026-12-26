@@ -30,6 +30,9 @@ import { KSearchPanel } from "@/components/KSearchPanel";
 import type { MagneticFit } from "@/app/magneticStep";
 import { structuralSubgroupLattice } from "@/core/crystal/subgroupTree";
 import { parseCifWithSnaps } from "@/parsers/cif";
+import { nearSpecialPositions } from "@/core/crystal/specialPositions";
+import { nearNote, snapNote } from "@/app/snapNote";
+import { inLocalStructure } from "@/app/snapOnOpen";
 import { parseModeCif } from "@/parsers/modeCif";
 import {
   SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, twoPhaseXiOf, xiTabIssue, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, phaseCifOf, reportInputOf, rwOf, specKeyOf,
@@ -468,15 +471,16 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     console.error(`[status] ${message}`);
   }
 
-  function showCifNotes(symbolNote: string | null, numberNote: string | null): void {
-    onNotice?.([symbolNote, numberNote].filter(Boolean).join(" ") || null);
+  /** The notes of a CIF this page loads, in the order App.showSnapNote gives a structure's. */
+  function showCifNotes(...notes: (string | null)[]): void {
+    onNotice?.(notes.filter(Boolean).join(" ") || null);
   }
 
   /** A CIF loaded as the two-phase fit's local structure (withLocalStructure): one History step. */
   async function loadLocalStructure(file: File): Promise<void> {
     try {
-      const { structure: parsed, symbolNote, numberNote } = parseCifWithSnaps(await file.text(), `local-${Date.now().toString(36)}`);
-      showCifNotes(symbolNote, numberNote);
+      const { structure: parsed, snapped, symbolNote, numberNote } = parseCifWithSnaps(await file.text(), `local-${Date.now().toString(36)}`);
+      showCifNotes(snapNote(inLocalStructure(snapped), file.name), nearNote(inLocalStructure(nearSpecialPositions(parsed))), symbolNote, numberNote);
       const name = parsed.name || file.name.replace(/\.[^.]+$/, "");
       setModel(withLocalStructure(modelRef.current, parsed, name));
       stepHistory?.requestStep("settings", `Local structure: ${name}`);
@@ -761,14 +765,14 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   async function onLoadParentCif(file: File): Promise<void> {
     try {
       const text = await file.text();
-      const { structure: parent, symbolNote, numberNote } = parseCifWithSnaps(text, `parent-${Date.now().toString(36)}`);
+      const { structure: parent, snapped, symbolNote, numberNote } = parseCifWithSnaps(text, `parent-${Date.now().toString(36)}`);
       const decomposed = withParentModes(modelRef.current, parent, parent.name || file.name.replace(/\.[^.]+$/, ""));
       if (decomposed.model === modelRef.current) {
         console.error(`[status] distortion modes: ${decomposed.message}.`);
         return;
       }
       setModel(decomposed.model);
-      showCifNotes(symbolNote, numberNote);
+      showCifNotes(snapNote(snapped, file.name), nearNote(nearSpecialPositions(parent)), symbolNote, numberNote);
       setLive(null);
       stepHistory?.requestStep("settings", `Distortion modes against ${parent.name || file.name}`);
       console.info(`[status] distortion modes: ${decomposed.message}`);
