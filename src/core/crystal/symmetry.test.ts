@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   parseSymmetryOperation,
   parseMagneticSymmetryOperation,
+  operationKey,
   applyOperation,
   fractionalDistance,
   almostEqualFractional,
@@ -28,6 +29,11 @@ it("compares fractional positions across several cells", () => {
 });
 
 describe("symmetry — parsing", () => {
+  it.each([[1 / 3 + 2 / 3 - 1e-16, true], [1 - 1e-12, true], [0.999, false], [31 / 32, false]])("compares a shift of %s with zero by float error only", (shift, same) => {
+    const id = parseSymmetryOperation("x,y,z");
+    expect(operationKey({ ...id, translation: [shift, 0, 0] }) === operationKey(id)).toBe(same);
+  });
+
   it("parses a rotation+translation operation", () => {
     const op = parseSymmetryOperation("x-y,x,1/2+z");
     // First component x-y → row [1, -1, 0].
