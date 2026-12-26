@@ -483,6 +483,7 @@ release fixes bugs.
   take over the project's fit, omissions, weights, probe and range. They did so without a message.
 - A reflection CIF that names probe and wavelength is calculated with them, whatever instrument file is loaded and
   whatever the open single-crystal page had before. The next file that names none gets the page's earlier setting back.
+  A project keeps that setting, so it also holds after saving, opening and going back a step.
 - Reflection CIFs now use the full wavelength and report probe assumptions. One that names X-rays
   but no wavelength opens as X-rays, at the named tube's Kα or 0.71073 Å, not as neutrons at 1.54 Å.
   The structure reader converts beta to U and reads missing cross terms (U12, U13, U23) as the

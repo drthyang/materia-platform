@@ -147,7 +147,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // whose operations the Agent's headless page runs too). The probe is seeded
   // from the loaded instrument when there is one: a bare reflection file
   // cannot say what measured it.
-  const [model, setModel] = useState(() => singleCrystalPage(loadedStructure, dataset, { namedRadiation, ...(instrumentProbe ? { instrumentProbe } : {}), ...(restoring ? { restore: restoring } : {}) }));
+  const [model, setModel] = useState(() => singleCrystalPage(loadedStructure, dataset, { namedRadiation, ...(instrumentProbe ? { instrumentProbe } : {}), structureProbe: structureFileName ? "xray" : undefined, ...(restoring ? { restore: restoring } : {}) }));
   const view = useMemo(() => pageView(model), [model]);
   const { probe, extinctionModel, weighting, twinLaws, restraints, params, result, magnetic, omitted, resolution } = model;
   const { on: filterOn, cutoffSigma, minExtinction } = model.filter;

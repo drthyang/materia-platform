@@ -110,6 +110,32 @@ describe("the single-crystal page's changes", () => {
     expect(at(withDataset(withRadiation(two, { wavelength: 0.9 }), file("neutron", 1.54, "h")))).toEqual(["xray", 0.9]);
   });
 
+  it("the page's radiation from before such a file is saved with the page, and a damaged entry is left out", () => {
+    const { structure, dataset } = corundumPage();
+    const file = (kind: "xray" | "neutron", wavelength: number, id: string) => ({ ...dataset, id, radiation: { kind, wavelength } }) as typeof dataset;
+    const at = (m: SingleCrystalPageModel) => [m.probe, pageView(m).baseWavelength];
+    const saved = (m: SingleCrystalPageModel) => JSON.parse(JSON.stringify(workspaceOf(m, { modulated: MODULATED }))) as ReturnType<typeof workspaceOf>;
+    const page = singleCrystalPage(structure, file("xray", 1.2, "a"));
+    expect(saved(page)).not.toHaveProperty("beforeNamed");
+    const named = withDataset(page, file("neutron", 2.5, "b"), true);
+    const next = (ws: ReturnType<typeof workspaceOf>) => at(withDataset(singleCrystalPage(structure, ws.dataset, { restore: ws }), file("neutron", 1.54, "c")));
+    // The wavelength was the file's own, so the next file's own counts.
+    expect(saved(named).beforeNamed).toEqual({ probe: "xray", wavelength: null });
+    expect(next(saved(named))).toEqual(["xray", 1.54]);
+    // Set by the user since: the page's, after opening too.
+    expect(next(saved(withRadiation(named, { wavelength: 0.9 })))).toEqual(["xray", 0.9]);
+    expect(saved(withRadiation(named, { probe: "xray", wavelength: 0.9 }))).not.toHaveProperty("beforeNamed");
+    // Damaged: as in a project without the entry.
+    const without: Record<string, unknown> = { ...saved(named) };
+    delete without.beforeNamed;
+    const plain = next(without as unknown as ReturnType<typeof workspaceOf>);
+    for (const bad of [null, 3, "xray", [], { probe: "electron", wavelength: -1 }, { wavelength: "1.5" }]) {
+      const ws = { ...without, beforeNamed: bad } as unknown as ReturnType<typeof workspaceOf>;
+      expect(next(ws), JSON.stringify(bad)).toEqual(plain);
+      expect(saved(singleCrystalPage(structure, ws.dataset, { restore: ws }))).not.toHaveProperty("beforeNamed");
+    }
+  });
+
   it("keeps a twin law's fraction when the law stays, and starts a new law's at 0.1", () => {
     const chiral = chiralPage();
     const inversion = { matrix: [[-1, 0, 0], [0, -1, 0], [0, 0, -1]] } as const;

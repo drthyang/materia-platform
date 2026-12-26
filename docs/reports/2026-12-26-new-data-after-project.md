@@ -15,8 +15,11 @@ No detour was needed when the project's data had been loaded before its structur
 
 - A saved page goes only to the data it was saved with. After a detour, new data open the page as they do without a project.
 - Reflections whose CIF names probe and wavelength are calculated with them, also when an instrument file of another radiation is loaded, and also on a crystal page that is already open. Before, the instrument file or the page won. The kept project had hidden this error in some cases.
-- The next file that names no radiation gets back what the page had before such a CIF: its probe and wavelength, or the instrument's probe. What you set by hand stays.
+- The next file that names no radiation gets back what the page had before such a CIF: its probe and wavelength, or the instrument's probe, or X-rays beside a SHELX .ins. What you set by hand stays.
+  The project file keeps this too, so it also holds after saving and opening, and after a step back or forward.
 - Where a CIF names only half of its radiation, the notice now says that the open page or a loaded instrument file goes before what was assumed.
+
+The project file has one new optional entry for this, `beforeNamed`, in the single-crystal page and in each of its history steps. It is written only after a CIF that names its radiation was loaded; all other projects are saved as before. Older versions of MATERIA ignore it. A damaged entry is left out.
 
 Data loaded before their structure stay as they were: the next file opens a fresh crystal or PDF page, now without the old fit. The refined values, weights and other settings of a project saved that way go with it, as they already did without a project.
 
@@ -36,7 +39,7 @@ A probe you switched by hand on the open page no longer stays for a CIF that nam
 
 The whole app is run in a test: open a project, go over another page, load new data, save, and compare the saved project with one from a page that never saw a project.
 
-- 25 tests of the app and one of the page's model: three pages, each with no detour and with each of the other two pages in between; each project still opens with its own fit and settings; data loaded before their structure; the radiation a CIF names against a loaded instrument and on the open page.
-- Nine of the 25 fail with main's app; all pass here.
+- 30 tests of the app and two of the page's model: three pages, each with no detour and with each of the other two pages in between; each project still opens with its own fit and settings; data loaded before their structure; the radiation a CIF names against a loaded instrument and on the open page; the same after saving and opening, and after a step back and forward.
+- Nine of the first 25 fail with main's app. Without the saved entry, three of the app's tests and one of the page's model fail. All pass here.
 - Each test loads its file through the page that is open.
 - Detours over two pages gave the same results, on main and here.

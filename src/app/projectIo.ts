@@ -298,6 +298,8 @@ export interface SingleCrystalSnapshot {
   readonly resolution?: ResolutionRange;
   /** The wavelength set on the page, in place of the file's. */
   readonly wavelength?: number;
+  /** What the page had before a CIF that names its radiation set it. */
+  readonly beforeNamed?: SingleCrystalWorkspace["beforeNamed"];
   readonly riding?: readonly RidingRule[];
   readonly weighting?: ShelxWeighting;
   readonly twinLaws?: readonly TwinLaw[];
@@ -307,6 +309,19 @@ export interface SingleCrystalSnapshot {
   readonly inverted?: boolean;
   readonly modulated: ModulatedInputs;
   readonly adpModel?: "isotropic" | "anisotropic" | null;
+}
+
+const PROBES: readonly unknown[] = ["xray", "neutron", "neutron-tof"] satisfies readonly SingleCrystalProbe[];
+
+/** The entry `beforeNamed` with its usable fields alone, for writing and reading; nothing when none is left. */
+export function savedBeforeNamed(v: unknown): Pick<SingleCrystalWorkspace, "beforeNamed"> {
+  if (typeof v !== "object" || v === null) return {};
+  const { probe, wavelength } = v as { probe?: unknown; wavelength?: unknown };
+  const known = {
+    ...(PROBES.includes(probe) ? { probe: probe as SingleCrystalProbe } : {}),
+    ...(wavelength === null || (typeof wavelength === "number" && Number.isFinite(wavelength) && wavelength > 0) ? { wavelength } : {}),
+  };
+  return Object.keys(known).length > 0 ? { beforeNamed: known } : {};
 }
 
 export function singleCrystalWorkspaceFrom(s: SingleCrystalSnapshot): SingleCrystalWorkspace {
@@ -326,6 +341,7 @@ export function singleCrystalWorkspaceFrom(s: SingleCrystalSnapshot): SingleCrys
     ...(s.extinctionModel && s.extinctionModel !== "shelx" ? { extinctionModel: s.extinctionModel } : {}),
     ...(s.resolution && (s.resolution.dMin !== undefined || s.resolution.dMax !== undefined) ? { resolution: { ...s.resolution } } : {}),
     ...(s.wavelength !== undefined ? { wavelength: s.wavelength } : {}),
+    ...savedBeforeNamed(s.beforeNamed),
     ...(s.riding && s.riding.length > 0 ? { riding: s.riding.map((r) => ({ ...r })) } : {}),
     ...(s.weighting && (s.weighting.a > 0 || s.weighting.b > 0) ? { weighting: { a: s.weighting.a, b: s.weighting.b } } : {}),
     ...(s.twinLaws && s.twinLaws.length > 0 ? { twinLaws: s.twinLaws.map((l) => ({ matrix: l.matrix })) } : {}),

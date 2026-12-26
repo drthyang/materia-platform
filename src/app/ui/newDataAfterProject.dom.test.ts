@@ -89,6 +89,17 @@ async function app() {
     instrument: (file: File) => put(/instprm/, file),
     reflections: (file: File) => put(/[.]dat/, file),
     load: (page: Page) => put(/[.]dat/, files[page]()),
+    openFile: (p: unknown) => put(/json/, new File([JSON.stringify(p)], "again.materia.json")),
+    step: async (dir: "Back" | "Forward"): Promise<void> => {
+      const button = [...host.querySelectorAll<HTMLButtonElement>(`button[title^="${dir} one step"]`)].find((b) => !b.disabled);
+      expect(button, `${dir} one step`).toBeDefined();
+      await act(async () => { button!.click(); await new Promise((r) => setTimeout(r, 50)); });
+    },
+    weight: async (value: string): Promise<void> => {
+      const input = host.querySelector<HTMLInputElement>('input[aria-label="WGHT a"]')!;
+      await act(async () => { input.focus(); input.value = value; input.blur(); });
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    },
     save: async (): Promise<ProjectFile> => {
       saved.length = 0;
       await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => /save project/i.test(`${b.title} ${b.getAttribute("aria-label") ?? ""}`))!.click());
@@ -263,4 +274,53 @@ it("where a file names half of its radiation, the notice says that the page or t
   expect(document.body.textContent).toMatch(/assumed X-rays. Change the probe if that is wrong\.(?! The open page)/);
   await a.reflections(await named("half.cif", `${WAVE} 1.4`));
   expect(document.body.textContent).toContain("The open page or a loaded instrument file goes before that: check the probe on the page.");
+});
+
+it("a page opened on a neutron CIF beside a SHELX .ins: the next file that names nothing is X-ray data at the .ins wavelength", async () => {
+  const a = await app();
+  await a.cif(new File([INS], "s.ins"));
+  await a.reflections(await named("n.cif", `${WAVE} 2.524`, `${PROBE} neutron`));
+  expect(await radiation(a)).toEqual(["n.cif", "neutron", 2.524]);
+  await a.load("crystal");
+  const [name, probe] = await radiation(a);
+  expect([name, probe]).toEqual(["new.hkl", "xray"]);
+});
+
+it("no word of the page going first where the page opens anew", async () => {
+  const a = await app();
+  await a.load("crystal");
+  await a.cif(new File([CIF], "s.cif"));
+  await a.reflections(await named("half.cif", `${WAVE} 1.3`));
+  expect(document.body.textContent).toMatch(/assumed X-rays. Change the probe if that is wrong\.(?! The open page)/);
+});
+
+/** Reflections, then a CIF that names X-rays: the page keeps what it had before for the next file. */
+const namedAfterBare = async (): Promise<Awaited<ReturnType<typeof app>>> => {
+  const a = await app();
+  await a.cif(new File([CIF], "s.cif"));
+  await a.load("crystal");
+  await a.reflections(await xrayCif());
+  expect(await radiation(a)).toEqual(["xray.cif", "xray", 0.71073]);
+  return a;
+};
+
+it("after saving and opening, the next file that names none still gets what the page had", async () => {
+  const project = await (await namedAfterBare()).save();
+  await act(async () => root?.unmount());
+  document.body.innerHTML = "";
+  const a = await app();
+  await a.openFile(project);
+  expect(await radiation(a)).toEqual(["xray.cif", "xray", 0.71073]);
+  await a.load("crystal");
+  expect(await radiation(a)).toEqual(["new.hkl", "neutron", 1.54]);
+});
+
+it.each([{ steps: ["Back"] }, { steps: ["Back", "Forward"] }] as const)("after $steps, the next file that names none still gets what the page had", async ({ steps }) => {
+  const a = await namedAfterBare();
+  await a.weight("0.05");
+  for (const step of steps) await a.step(step);
+  const ws = (await a.save()).workspace;
+  expect(ws.technique === "singleCrystal" && ws.weighting?.a).toBe(steps.length === 2 ? 0.05 : undefined);
+  await a.load("crystal");
+  expect(await radiation(a)).toEqual(["new.hkl", "neutron", 1.54]);
 });

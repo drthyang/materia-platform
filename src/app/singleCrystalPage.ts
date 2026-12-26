@@ -17,7 +17,7 @@ import { withoutMergedSatellitesFit } from "@/app/reopenMergedSatellites";
 import { freeingUnties, satelliteBatches, withSatelliteBatchDefaults, type SatelliteBatch } from "@/app/satelliteBatchScale";
 import { isSatelliteIndex, satellitesKeptText, satellitesLeftOutText, withoutSatellites, withWholeIndices } from "@/core/diffraction/satellites";
 import type { SingleCrystalWorkspace } from "@/core/project/types";
-import { restoreMomentBindings, restoreSingleCrystalParameters, singleCrystalWorkspaceFrom, type ModulatedInputs } from "@/app/projectIo";
+import { restoreMomentBindings, restoreSingleCrystalParameters, savedBeforeNamed, singleCrystalWorkspaceFrom, type ModulatedInputs } from "@/app/projectIo";
 import type { AtomSite, DistanceRestraint, RidingRule, StructureModel } from "@/core/crystal/types";
 import { isInversion, keepsBatchesApart, type ExtinctionModel, type OmittedMeasurement, type Radiation, type ResolutionRange, type ShelxWeighting, type SingleCrystalDataset, type SingleCrystalReflection, type TwinLaw } from "@/core/diffraction/types";
 import type { ReflectionObsCalc } from "@/core/workflow/obsCalc";
@@ -81,7 +81,7 @@ export interface SingleCrystalPageModel {
   /** The wavelength set on the page; null: the file's, else 1.54 Å. */
   readonly wavelength: number | null;
   readonly probe: Probe;
-  /** What the page had before a file that names its radiation set it; the next file that names none gets it back. Not saved. */
+  /** What the page had before a file that names its radiation set it; the next file that names none gets it back. */
   readonly beforeNamed?: { readonly probe?: Probe | undefined; readonly wavelength?: number | null | undefined };
   readonly extinctionModel: ExtinctionModel;
   /** SHELXL's WGHT a b; null for w = 1/σ². */
@@ -120,16 +120,18 @@ export type SingleCrystalCompute = Pick<ComputeClient, "refineSingleCrystalParal
  * file when it names one, else from the loaded instrument when there is one, a saved workspace's settings when one is
  * reopened, else what the files carry.
  */
-export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystalDataset, opts: { readonly instrumentProbe?: "xray" | "neutron"; readonly namedRadiation?: boolean; readonly restore?: SingleCrystalWorkspace } = {}): SingleCrystalPageModel {
+export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystalDataset, opts: { readonly instrumentProbe?: "xray" | "neutron"; readonly namedRadiation?: boolean; /** What a SHELX .ins with a wavelength gives a file that names no radiation. */ readonly structureProbe?: "xray" | undefined; readonly restore?: SingleCrystalWorkspace } = {}): SingleCrystalPageModel {
   // Without a fit of other reflections: equivalents merged across batches, or satellites taken for nuclear reflections (the shell has taken it off already, with its note).
   const r = opts.restore ? withoutMergedSatellitesFit([loaded], withoutSatelliteFit([loaded], withoutCrossBatchFit([loaded], opts.restore).workspace).workspace).workspace : undefined;
+  const unnamed = opts.instrumentProbe ?? opts.structureProbe;
   const seed: SingleCrystalPageModel = {
     loaded,
     dataset,
     inverted: r?.inverted ?? false,
     wavelength: r?.wavelength ?? null,
     probe: r?.probe ?? (opts.namedRadiation ? undefined : opts.instrumentProbe) ?? dataset.radiation.kind,
-    ...(!r && opts.namedRadiation && opts.instrumentProbe ? { beforeNamed: { probe: opts.instrumentProbe } } : {}),
+    ...savedBeforeNamed(r?.beforeNamed),
+    ...(!r && opts.namedRadiation && unnamed ? { beforeNamed: { probe: unnamed } } : {}),
     extinctionModel: r?.extinctionModel ?? dataset.extinctionModel ?? "shelx",
     weighting: r?.weighting ?? dataset.weighting ?? null,
     twinLaws: r?.twinLaws ?? dataset.twinLaws ?? [],
@@ -170,6 +172,7 @@ export function workspaceOf(m: SingleCrystalPageModel, extra: { readonly magneti
     extinctionModel: m.extinctionModel,
     resolution: m.resolution,
     ...(m.wavelength !== null ? { wavelength: m.wavelength } : {}),
+    ...(m.beforeNamed ? { beforeNamed: m.beforeNamed } : {}),
     ...(m.riding ? { riding: m.riding } : {}),
     ...(m.weighting ? { weighting: m.weighting } : {}),
     ...(m.twinLaws.length ? { twinLaws: m.twinLaws } : {}),
