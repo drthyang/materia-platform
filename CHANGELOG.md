@@ -479,6 +479,9 @@ release fixes bugs.
 
 ### Fixed
 
+- On constant-wavelength data, a nuclear reflection just outside the measured range is now drawn when
+  part of its peak lies inside the range. It was left out, so the first and last points of a pattern
+  could be calculated too low (`docs/reports/2026-12-26-peaks-at-the-edge.md`).
 - The CIF reader could cut numbers short and miss anisotropic U without a type or anisotropic B.
   Projects saved from such a CIF keep the old values. Load the CIF again to correct them.
 - Two atoms whose coordinates in a CIF differ by more than 1 along an axis are no longer taken as one

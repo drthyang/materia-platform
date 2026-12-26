@@ -482,8 +482,11 @@ approximate, however plausible its output looks.
 - The "last resolved lines" a trim is suggested at are read from the model
   (each phase's lines at their calculated intensities and the profile's
   widths), not from the data's noise.
-- A constant-wavelength list is the data's range: a line just beyond the
-  data's last point whose tail reaches into it is not drawn.
+- A constant-wavelength pattern draws the nuclear lines just beyond the data
+  whose peaks reach into them. The tick marks and the reflection tables list
+  the data's own range only. Magnetic satellites, the Le Bail fit and the cell
+  check still take their lines from the data's own range: one just beyond it
+  whose tail reaches in is not drawn there.
 - NOMAD bank 4 at long time of flight: the bundled NOMAD 2023A instrument
   file's profile does not describe the bank past about 15000 µs. Its Si
   standard has no usable bank-4 line beyond 14785 µs, so the widths there are
