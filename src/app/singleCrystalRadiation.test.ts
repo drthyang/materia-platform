@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
+import type { RefinementParameter } from "@/core/refinement/types";
 import type { FileSays } from "@/app/pageRadiation";
-import { corundumPage } from "@/testSupport/scPages";
-import { pageView, singleCrystalPage, withDataset, withRadiation, workspaceOf, type SingleCrystalPageModel as Page } from "@/app/singleCrystalPage";
+import { corundumPage, pyridylPage } from "@/testSupport/scPages";
+import { pageView, singleCrystalPage, withAdpModel, withDataset, withRadiation, withRiding, workspaceOf, type SingleCrystalPageModel as Page } from "@/app/singleCrystalPage";
 
 /**
  * Another radiation on the single-crystal page, by file or by hand: the probe
@@ -112,5 +113,42 @@ describe("the page's own radiation in a project (R8)", () => {
     const plain = next(without);
     for (const bad of [null, 3, "xray", [], {}, { probe: "electron", typed: { xray: 0.5 } }]) expect(next({ ...without, pageRadiation: bad }), JSON.stringify(bad)).toEqual(plain);
     expect(next({ ...without, pageRadiation: { probe: "neutron", from: 3, wavelength: "x", typed: { neutron: -1, xray: null }, fileWavelength: 7 } })).toEqual(["neutron", 1.54]);
+  });
+});
+
+describe("hydrogens after a change of radiation, saved and opened (R5)", () => {
+  const { structure: pyridyl, dataset: measured } = pyridylPage({ dMin: 1 });
+  const on = (kind: "xray" | "neutron") => file(kind, 0.8, "full", measured);
+  const start = (from: "xray" | "neutron"): Page => { const f = on(from); return singleCrystalPage(pyridyl, f.data, { fileSays: f.says }); };
+  const rows = (m: Page) => m.params.map((p) => ({ id: p.id, value: p.value + 0, fixed: p.fixed }));
+  const fc = (m: Page) => pageView(m).comparison.rows.map((r) => r.fcSq);
+  const isH = (p: RefinementParameter) => (p.kind === "bIso" || p.kind === "uAniso") && /_H/.test(p.id);
+  const same = (m: Page) => { expect(rows(again(m))).toEqual(rows(m)); expect(fc(again(m))).toEqual(fc(m)); expect(fc(again(again(m)))).toEqual(fc(m)); };
+
+  it.each(["xray", "neutron"] as const)("their rows and the intensities stay, the ADPs chosen on %s", (from) => {
+    const to = from === "xray" ? "neutron" : "xray";
+    for (const change of [(m: Page) => load(m, on(to)), (m: Page) => withRadiation(m, { probe: to })]) {
+      const chosen = change(withAdpModel(start(from), true));
+      const m = { ...chosen, params: chosen.params.map((p) => (isH(p) ? { ...p, value: p.value + 0.001 } : p)) };
+      expect(m.params.some((p) => isH(p) && p.kind === (from === "xray" ? "bIso" : "uAniso"))).toBe(true);
+      same(m);
+      // Riding, then on their own again after opening: the same kind of rows.
+      const riding = withRiding(m, true).model;
+      same(riding);
+      const back = (x: Page) => withRiding(x, false).model.params.filter(isH).map((p) => p.id);
+      expect(back(again(riding))).toEqual(back(riding));
+      expect(saved(m).pageRadiation).toMatchObject({ hydrogensIsotropic: from === "xray" });
+    }
+  });
+
+  it.each([["xray", "neutron"], ["neutron", "xray"], ["neutron", "neutron"], ["xray", "xray"]] as const)("one shared U: the same intensities (ADPs chosen on %s, then %s)", (from, to) => {
+    const shared = withRiding(withAdpModel(start(from), true), true, { sharedU: [["H7A", "H7B", "H7C"]] }).model;
+    const at0 = { ...shared, params: shared.params.map((p) => (p.id === "B_shared_1" ? { ...p, value: 0.6 } : p)) };
+    same(at0);
+    same(withRadiation(at0, { probe: to }));
+  });
+
+  it("a project without a change of radiation is written as before", () => {
+    for (const from of ["xray", "neutron"] as const) expect(saved(withAdpModel(start(from), true))).not.toHaveProperty("pageRadiation");
   });
 });

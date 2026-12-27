@@ -107,4 +107,10 @@ export function readPageRadiation(ws: SingleCrystalWorkspace, probe: Probe): Pag
   };
 }
 
+/** The saved choice of the ADP model for the hydrogens; undefined: none. */
+export function savedHydrogensIsotropic(ws: SingleCrystalWorkspace): boolean | undefined {
+  const { hydrogensIsotropic } = record(ws.pageRadiation);
+  return typeof hydrogensIsotropic === "boolean" ? hydrogensIsotropic : undefined;
+}
+
 const record = (v: unknown): Readonly<Record<string, unknown>> => (typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {});

@@ -17,7 +17,7 @@ import { withoutMergedSatellitesFit } from "@/app/reopenMergedSatellites";
 import { freeingUnties, satelliteBatches, withSatelliteBatchDefaults, type SatelliteBatch } from "@/app/satelliteBatchScale";
 import { isSatelliteIndex, satellitesKeptText, satellitesLeftOutText, withoutSatellites, withWholeIndices } from "@/core/diffraction/satellites";
 import type { PageRadiation, SingleCrystalWorkspace } from "@/core/project/types";
-import { afterFile, afterHand, openedOn, readPageRadiation, savedPageRadiation, wavelengthFor, type FileSays } from "@/app/pageRadiation";
+import { afterFile, afterHand, openedOn, readPageRadiation, savedHydrogensIsotropic, savedPageRadiation, wavelengthFor, type FileSays } from "@/app/pageRadiation";
 import { restoreMomentBindings, restoreSingleCrystalParameters, singleCrystalWorkspaceFrom, type ModulatedInputs } from "@/app/projectIo";
 import type { AtomSite, DistanceRestraint, RidingRule, StructureModel } from "@/core/crystal/types";
 import { isInversion, keepsBatchesApart, type ExtinctionModel, type OmittedMeasurement, type Radiation, type ResolutionRange, type ShelxWeighting, type SingleCrystalDataset, type SingleCrystalReflection, type TwinLaw } from "@/core/diffraction/types";
@@ -135,7 +135,7 @@ export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystal
     weighting: r?.weighting ?? dataset.weighting ?? null,
     twinLaws: r?.twinLaws ?? dataset.twinLaws ?? [],
     merged: r?.merged ?? false,
-    adp: r?.adpModel ? { model: r.adpModel, seeds: {}, hydrogensIsotropic: savedHydrogensIsotropic(loaded, r) } : null,
+    adp: r?.adpModel ? { model: r.adpModel, seeds: {}, hydrogensIsotropic: savedHydrogensIsotropic(r) ?? r.probe === "xray" } : null,
     riding: r?.riding ?? (loaded.riding?.length ? loaded.riding : null),
     restraints: r?.restraints ?? loaded.restraints ?? [],
     params: [],
@@ -154,16 +154,11 @@ export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystal
   return { ...seed, params, result: withoutTiedEsds(seed.result, params) };
 }
 
-/** Whether the saved rows keep the hydrogens isotropic: a file's radiation can have changed the probe since the ADP model was chosen, so the probe decides only where no row tells. */
-function savedHydrogensIsotropic(loaded: StructureModel, r: SingleCrystalWorkspace): boolean {
-  const hydrogens = new Set(loaded.sites.filter(isHydrogen).map((s) => s.label));
-  const kinds = new Set(r.refinement.bindings.filter((b) => b.targetKey !== undefined && hydrogens.has(b.targetKey)).map((b) => b.kind));
-  return kinds.has("uAniso") ? false : kinds.has("bIso") || r.probe === "xray";
-}
-
 /** The page as a project saves it; the magnetic dataset and the modulated-moment form are the workbench's. */
 export function workspaceOf(m: SingleCrystalPageModel, extra: { readonly magneticDataset?: SingleCrystalDataset | null; readonly modulated: ModulatedInputs }): SingleCrystalWorkspace {
-  const pageRadiation = savedPageRadiation(m.own, m.probe, m.wavelength, m.dataset);
+  // The hydrogens' ADP choice goes by the probe it was made on, which a project without it takes for the present one.
+  const hydrogens = m.adp?.model === "anisotropic" && m.adp.hydrogensIsotropic !== (m.probe === "xray") ? { hydrogensIsotropic: m.adp.hydrogensIsotropic } : null;
+  const radiation = savedPageRadiation(m.own, m.probe, m.wavelength, m.dataset);
   return singleCrystalWorkspaceFrom({
     dataset: m.dataset,
     magneticDataset: extra.magneticDataset ?? null,
@@ -179,7 +174,7 @@ export function workspaceOf(m: SingleCrystalPageModel, extra: { readonly magneti
     extinctionModel: m.extinctionModel,
     resolution: m.resolution,
     ...(m.wavelength !== null ? { wavelength: m.wavelength } : {}),
-    ...(pageRadiation ? { pageRadiation } : {}),
+    ...(radiation || hydrogens ? { pageRadiation: { ...radiation, ...hydrogens } } : {}),
     ...(m.riding ? { riding: m.riding } : {}),
     ...(m.weighting ? { weighting: m.weighting } : {}),
     ...(m.twinLaws.length ? { twinLaws: m.twinLaws } : {}),

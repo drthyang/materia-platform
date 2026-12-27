@@ -299,8 +299,11 @@ export interface SingleCrystalWorkspace {
   readonly resolution?: ResolutionRange;
   /** The wavelength set on the page (Å), in place of the file's; absent ⇒ the file's, or 1.54 Å. */
   readonly wavelength?: number;
-  /** The page's own radiation, beside that of the file on it. Absent ⇒ told by `probe`, `wavelength` and `dataset`. */
-  readonly pageRadiation?: PageRadiation;
+  /**
+   * The page's own radiation, beside that of the file on it, and whether an anisotropic model keeps the hydrogens isotropic.
+   * Absent ⇒ told by `probe`, `wavelength` and `dataset`; hydrogens isotropic on X-rays.
+   */
+  readonly pageRadiation?: Partial<PageRadiation> & { readonly hydrogensIsotropic?: boolean };
   /** Hydrogens riding on their parents; absent ⇒ none. */
   readonly riding?: readonly RidingRule[];
   /** SHELXL's weighting scheme (WGHT a b); absent ⇒ w = 1/σ². */
