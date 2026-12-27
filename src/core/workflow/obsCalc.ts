@@ -28,14 +28,14 @@ import type { ParameterBinding, RefinementParameter } from "@/core/refinement/ty
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
-import { listedDRange, magneticDRange, placePeaks, reflectionDRange, type PowderProfile } from "@/core/workflow/powder";
+import { listedDRange, magneticDRange, placePeaks, reflectionDRange, reflectionsOf, type PowderProfile } from "@/core/workflow/powder";
 import { phaseBindingsFor } from "@/core/workflow/multiPhase";
 import { magneticPhaseBindings } from "@/core/workflow/magneticPowder";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { powderPeakIntensities, lorentzPolarization } from "@/core/diffraction/intensity";
 import { satelliteIntensities } from "@/core/magnetic/powderAverage";
 import { evaluateBackground } from "@/core/diffraction/background";
-import { gaussian, pseudoVoigt, tofBackToBack, PEAK_WINDOW_FWHM, type ProfilePeak } from "@/core/diffraction/profile";
+import { gaussian, pseudoVoigt, supportTaper, tofBackToBack, PEAK_WINDOW_FWHM, type ProfilePeak } from "@/core/diffraction/profile";
 import { minMax } from "@/core/math/extent";
 
 export interface ReflectionObsCalc {
@@ -198,9 +198,8 @@ export function powderReflectionObsCalc(
     const reflections = generateReflections(applied.model.cell, applied.model.spaceGroup, dMin, dMax);
     // Constant wavelength: the reflections outside the data that the fit draws for the part of their peaks inside it.
     // They take their share of the observed intensity there and get no row.
-    const drawn = method === "rietveld" ? reflectionDRange(pattern, applied, fitRange ?? undefined) : { dMin, dMax };
     const listed = new Set(reflections.map((r) => r.d));
-    const outside = generateReflections(applied.model.cell, applied.model.spaceGroup, drawn.dMin, drawn.dMax).filter((r) => !listed.has(r.d));
+    const outside = method === "rietveld" ? reflectionsOf(applied, reflectionDRange(pattern, applied, fitRange ?? undefined)).filter((r) => !listed.has(r.d)) : [];
     const all = [...reflections, ...outside];
     const intensities = powderPeakIntensities(applied.model, pattern.radiation, all, applied.scale, applied.po, applyLorentz);
     all.forEach((r, i) => {
@@ -270,7 +269,9 @@ export function powderReflectionObsCalc(
     let lo = x.length, hi = -1;
     for (let i = 0; i < x.length; i++) {
       let s = 0;
-      for (const pk of cmp.sub) s += pk.intensity * peakValue(pk, x[i]!);
+      // An unlisted line's peak ends and fades as the pattern draws it; a listed one's is taken whole.
+      if (cmp.unlisted) for (const pk of cmp.sub) s += pk.intensity * peakValue(pk, x[i]!) * supportTaper(Math.abs(x[i]! - pk.center), PEAK_WINDOW_FWHM * pk.fwhm);
+      else for (const pk of cmp.sub) s += pk.intensity * peakValue(pk, x[i]!);
       if (shp) {
         shp[i] = s;
         if (s > 0) { if (i < lo) lo = i; hi = i; }

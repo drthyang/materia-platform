@@ -6,7 +6,9 @@ import type { GpuStructureFactor, SfReflection } from "@/workers/gpuStructureFac
 import type { ExpandedAtom } from "@/core/diffraction/structureFactor";
 import { buildPowderSpec } from "@/app/powderSpec";
 import { exampleStructure } from "@/examples/mn3ga";
-import { powderCurves } from "@/core/workflow/powder";
+import { applyParameters } from "@/core/workflow/apply";
+import { powderCurves, reflectionDRange, reflectionsOf } from "@/core/workflow/powder";
+import { generateReflections } from "@/core/diffraction/reflections";
 import { neutronAmplitude } from "@/core/scattering/neutron";
 import type { PowderPattern } from "@/core/diffraction/types";
 
@@ -45,16 +47,16 @@ describe("evaluatePowderBatchOnGpu (plumbing, stub GPU)", () => {
       Promise.resolve(models.map((atoms) => Float32Array.from(reflections.map((r) => stubF2(atoms, r))))),
   } as unknown as GpuStructureFactor;
 
-  function makeSpec(from = 10): { spec: Extract<EvaluatorSpec, { kind: "powder" }>; params: ReturnType<typeof buildPowderSpec>["params"] } {
-    const grid = Array.from({ length: 900 }, (_, i) => from + (i * (90 - from)) / 899);
+  function makeSpec(from = 10, to = 90, model = structure): { spec: Extract<EvaluatorSpec, { kind: "powder" }>; params: ReturnType<typeof buildPowderSpec>["params"] } {
+    const grid = Array.from({ length: 900 }, (_, i) => from + (i * (to - from)) / 899);
     let pattern: PowderPattern = { id: "p", name: "s", xUnit: "twoTheta", radiation: { kind: "neutron", wavelength: 1.54 }, points: grid.map((x) => ({ x, yObs: 0 })) };
-    const spec0 = buildPowderSpec(structure, pattern, inst, true, 3, {});
-    const sim = powderCurves(structure, pattern, spec0.params.map((p) => (p.kind === "scale" ? { ...p, value: 4 } : p)), spec0.bindings, spec0.profile);
+    const spec0 = buildPowderSpec(model, pattern, inst, true, 3, {});
+    const sim = powderCurves(model, pattern, spec0.params.map((p) => (p.kind === "scale" ? { ...p, value: 4 } : p)), spec0.bindings, spec0.profile);
     pattern = { ...pattern, points: grid.map((x, i) => ({ x, yObs: (sim.yCalc[i] ?? 0) + 15 })) };
-    const spec = buildPowderSpec(structure, pattern, inst, true, 3, {});
+    const spec = buildPowderSpec(model, pattern, inst, true, 3, {});
     const params = spec.params.map((p) => ({ ...p, value: p.kind === "scale" ? 4 : p.value }));
     const evalSpec: Extract<EvaluatorSpec, { kind: "powder" }> = {
-      kind: "powder", structure, pattern, parameters: params, bindings: spec.bindings, shape: spec.profile.shape,
+      kind: "powder", structure: model, pattern, parameters: params, bindings: spec.bindings, shape: spec.profile.shape,
       ...(spec.profile.eta !== undefined ? { eta: spec.profile.eta } : {}),
     };
     return { spec: evalSpec, params };
@@ -107,5 +109,24 @@ describe("evaluatePowderBatchOnGpu (plumbing, stub GPU)", () => {
       // Not the background alone at the first point.
       expect(cpu[0]!).toBeGreaterThan(0.01 * top);
     }
+  });
+
+  it("lines up with the CPU's list where that has a gap: data from 171.5°, without the lines between 170° and them", async () => {
+    // (006) at 170.7°, between the 170° limit and the data.
+    const model = { ...structure, cell: { ...structure.cell, c: (6 * 1.54) / (2 * Math.sin((170.7 * Math.PI) / 360)) } };
+    const { spec, params } = makeSpec(171.5, 175, model);
+    const set: Record<string, number> = {};
+    for (const p of params) set[p.id] = p.kind === "background" ? 0 : p.value;
+    const applied = applyParameters(model, spec.bindings, set);
+    const range = reflectionDRange(spec.pattern, applied);
+    expect(reflectionsOf(applied, range).length).toBeLessThan(generateReflections(applied.model.cell, model.spaceGroup, range.dMin, range.dMax).length);
+    const problem = buildProblemForSpec(spec);
+    // Twice the |F|², so that a list of another length, which the CPU then computes itself, shows.
+    const twice = { computeIntensities: async (...args: Parameters<GpuStructureFactor["computeIntensities"]>) => (await stubGpu.computeIntensities(...args)).map((f) => f.map((v) => 2 * v)) } as unknown as GpuStructureFactor;
+    const [gpu] = await evaluatePowderBatchOnGpu(spec, problem, twice, [set]);
+    const cpu = problem.calculate(set);
+    const top = Math.max(...cpu);
+    expect(top).toBeGreaterThan(0);
+    cpu.forEach((v, i) => expect(Math.abs(gpu![i]! / 2 - v) / top).toBeLessThan(1e-4));
   });
 });

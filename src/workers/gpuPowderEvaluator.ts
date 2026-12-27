@@ -20,8 +20,7 @@ import { structureFactorInputs } from "@/workers/gpuStructureFactor";
 import { expandStructureAtoms, friedelPairsDiffer, type ExpandedAtom } from "@/core/diffraction/structureFactor";
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters } from "@/core/workflow/apply";
-import { reflectionDRange } from "@/core/workflow/powder";
-import { generateReflections } from "@/core/diffraction/reflections";
+import { reflectionDRange, reflectionsOf } from "@/core/workflow/powder";
 
 type PowderSpec = Extract<EvaluatorSpec, { kind: "powder" }>;
 
@@ -52,12 +51,13 @@ export async function evaluatePowderBatchOnGpu(
   const radiation = spec.pattern.radiation;
   // Per column: apply the parameters, then derive the reflection list, atom list
   // and reciprocal metric the kernel needs — the SAME reflectionDRange +
-  // generateReflections the injected calculate re-runs, so the |F|² order aligns.
+  // reflectionsOf the injected calculate re-runs, so the |F|² order aligns.
   const infos: ColumnInfo[] = sets.map((set) => {
     const resolved = resolveTies(spec.parameters, set);
     const applied = applyParameters(spec.structure, spec.bindings, resolved);
-    const { dMin, dMax } = reflectionDRange(spec.pattern, applied, spec.fitRange);
-    const hkls = generateReflections(applied.model.cell, applied.model.spaceGroup, dMin, dMax).map((r) => ({ h: r.h, k: r.k, l: r.l }));
+    const range = reflectionDRange(spec.pattern, applied, spec.fitRange);
+    const { dMin, dMax } = range;
+    const hkls = reflectionsOf(applied, range).map((r) => ({ h: r.h, k: r.k, l: r.l }));
     // A line's |F|² is its Friedel pair's mean where the pair differs (no
     // inversion, a complex amplitude: structureFactor.ts
     // `powderStructureFactorSquared`), so the kernel then computes the mates

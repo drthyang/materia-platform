@@ -164,6 +164,11 @@ describe("a peak whose reflection lies just outside the data, 2θ axis", () => {
     // The (00l) reflections are broad, the others sharp: the reach is the broad ones'.
     expectSame(NEUTRONS, long, [30, 100], [30, 110], [...widths, ["anisoSizePerp", 0], ["anisoSizePar", 40, undefined, [0, 0, 1]]], PSEUDO_VOIGT);
     expectSame(NEUTRONS, long, [30, 100], [30, 110], [...widths, ["mustrainPerp", 0], ["mustrainPar", 40, undefined, [0, 0, 1]]], PSEUDO_VOIGT);
+    // The strain width is put on at the Bragg angle and taken off at the shifted one: (200) at 90°, zero −1° and +1°.
+    const right = iron(2 * WL * Math.SQRT1_2);
+    const strained: Row[] = [["scale", 1], ["profileU", 0], ["profileV", 0], ["profileW", 0.01], ["profileX", 0], ["profileY", 40], ["mustrainPerp", 40], ["mustrainPar", 40, undefined, [0, 0, 1]]];
+    expectSame(NEUTRONS, right, [70, 81.05], [70, 100], [...strained, ["zeroShift", -1]], PSEUDO_VOIGT);
+    expectSame(NEUTRONS, right, [98.9, 110], [80, 110], [...strained, ["zeroShift", 1]], PSEUDO_VOIGT);
     // Stephens, triclinic: the third term is S004.
     expectSame(NEUTRONS, long, [30, 100], [30, 110], [...widths, ["stephensStrain", 0, "0"], ["stephensStrain", 0, "1"], ["stephensStrain", 1e-8, "2"]], PSEUDO_VOIGT);
   });
@@ -356,6 +361,79 @@ describe("no line past 170° is added to the data", () => {
   });
 });
 
+/**
+ * The long-d end follows the rule of the short-d end: only lines whose drawn peak reaches the data, none that lies
+ * outside the data and past 170°, and for X-rays none below 0.25 Å. The truth is the sum of the peaks of chosen lines.
+ */
+describe("a line at longer d than the data", () => {
+  const atAngle = (angle: number): number => WL / 2 / Math.sin((angle * Math.PI) / 360);
+  const D: Axis = { xUnit: "dSpacing", radiation: NEUTRONS.radiation, step: 0.0001 };
+  const Q: Axis = { xUnit: "q", radiation: NEUTRONS.radiation, step: 0.001 };
+  /** The peaks of the lines `keep` takes, summed on the pattern's points. */
+  function sumOf(keep: (d: number) => boolean, dMin: number, structure: StructureModel, p: PowderPattern, list: readonly Row[], dMax = 1000): number[] {
+    const { params, bindings } = rows(list);
+    const applied = applyParameters(structure, bindings, startValues(params));
+    const lines = generateReflections(structure.cell, structure.spaceGroup, dMin, dMax).filter((r) => keep(r.d));
+    const peaks = powderPeakIntensities(applied.model, p.radiation, lines, 1, applied.po, true);
+    return Array.from(synthesizePattern(p.points.map((q) => q.x), placePeaks(p, applied, peaks), GAUSS));
+  }
+  const gap = (y: readonly number[], z: readonly number[]): number => Math.max(...y.map((v, i) => Math.abs(v - z[i]!))) / Math.max(...z);
+
+  it("a line at 171° is not drawn into data from 172° to 174°, on 2θ, d and Q", () => {
+    const s = iron(2 * atAngle(171));
+    for (const [p, width] of [[pattern(NEUTRONS, 172, 174), 1], [pattern(D, 0.7714, 0.7721), 0.0005], [pattern(Q, 8.138, 8.146), 0.005]] as const) {
+      expect(Math.max(...sumOf((d) => d > 0.77, 0.77, s, p, [["scale", 1], ["peakWidth", width]])), p.xUnit).toBeGreaterThan(1); // it would reach
+      expect(Math.max(...curve(s, p, [["scale", 1], ["peakWidth", width]])), p.xUnit).toBe(0);
+    }
+    expect(Math.max(...curve(iron(2 * atAngle(170.9)), pattern(NEUTRONS, 171, 175), [["scale", 1], ["peakWidth", 0.5]]))).toBe(0);
+  });
+
+  it("data from 171°: a line at 169.5° that reaches in is drawn, one at 170.5° is not, one inside is", () => {
+    const p = pattern(NEUTRONS, 171, 175);
+    const list: Row[] = [["scale", 1], ["peakWidth", 1.5]];
+    for (const other of [170.5, 173]) {
+      const s = iron(2 * atAngle(other), "s", 2 * atAngle(169.5));
+      const inside = other > 171;
+      const y = curve(s, p, list);
+      const all = sumOf((d) => d > 0.77, 0.77, s, p, list);
+      const truth = sumOf((d) => d >= atAngle(170) || (inside && d > 0.77), 0.77, s, p, list);
+      expect(gap(y, truth), `${other}`).toBeLessThan(1e-12);
+      if (!inside) expect(gap(all, truth)).toBeGreaterThan(0.1);
+    }
+  });
+
+  it("X-rays with all data below 0.25 Å: the lines inside are drawn, and past the data only those from 0.25 Å on", () => {
+    const axis: Axis = { xUnit: "dSpacing", radiation: { kind: "xray", wavelength: 0.3 }, step: 0.0001 };
+    const sharp: Row[] = [["scale", 1], ["peakWidth", 0.0001]];
+    expect(curve(iron(2.3), pattern(axis, 0.2298, 0.2299), sharp)).toEqual([0, 0]);
+    const s = iron(2.498, "s", 2.502); // (10 0 0) at 0.2498 Å, (0 0 10) at 0.2502 Å
+    const p = pattern(axis, 0.2494, 0.2496);
+    const list: Row[] = [["scale", 1], ["peakWidth", 0.0005]];
+    const y = curve(s, p, list);
+    expect(gap(y, sumOf((d) => d >= 0.25 || (d >= 0.2494 && d <= 0.2496), 0.2494, s, p, list))).toBeLessThan(1e-12);
+    expect(gap(sumOf(() => true, 0.2494, s, p, list), y)).toBeGreaterThan(0.01);
+  });
+
+  it("a cell of 58 Å with data from 89° to 90° at a width of 0.01° is calculated: only the lines that reach are listed", () => {
+    const s = iron(58);
+    const p = pattern(NEUTRONS, 89, 90);
+    const list: Row[] = [["scale", 1], ["peakWidth", 0.01]];
+    expect(gap(curve(s, p, list), sumOf(() => true, atAngle(90.3), s, p, list, atAngle(88.7)))).toBeLessThan(1e-12);
+  });
+
+  it("a line that reaches over lines that do not is drawn at this end", () => {
+    // Γ² = 100·tan²θ − 80·tanθ + 16.0001 (centidegrees² × 10⁻⁴): broad at low angle, sharp near 43.6°, where it does not reach data from 45°.
+    const list: Row[] = [["scale", 1], ["profileU", 1000000], ["profileV", -800000], ["profileW", 160001], ["profileX", 0], ["profileY", 0]];
+    const s = iron(4.5, "s", WL / 2 / Math.sin((43.6 * Math.PI) / 360)); // (100) at 19.7°, (001) at 43.6°
+    expectSame(NEUTRONS, s, [45, 50], [10, 50], list);
+    const { params, bindings } = rows(list);
+    const applied = applyParameters(s, bindings, startValues(params));
+    const reach = (d: number): number => { const [q] = placePeaks(pattern(NEUTRONS, 45, 50), applied, [{ d, intensity: 1 }]); return q!.center + 20 * q!.fwhm; };
+    expect(reach(4.5)).toBeGreaterThan(45);
+    expect(reach(s.cell.c)).toBeLessThan(45);
+  });
+});
+
 describe("what stays as it was", () => {
   const applied = (list: readonly Row[], structure = cubic) => {
     const { params, bindings } = rows(list);
@@ -449,5 +527,14 @@ describe("what stays as it was", () => {
     const y = powderCurves(cubic, wide, params, bindings, GAUSS).yCalc;
     const data = { ...wide, points: wide.points.map((q, i) => ({ x: q.x, yObs: y[i]! })).filter((q) => q.x >= 20) };
     for (const r of powderReflectionObsCalc(cubic, data, params, bindings, GAUSS)) expect(r.iObs / r.iCalc, `${r.h}${r.k}${r.l}`).toBeCloseTo(1, 9);
+  });
+
+  it("a line outside the data takes no intensity where its peak is not drawn: past 20 widths, and less from 16", () => {
+    const { params, bindings } = rows([["scale", 1], ["peakWidth", 0.0001], ["profileX", 25], ["profileY", 0]]);
+    const p = pattern(NEUTRONS, 24.7, 28.1); // (100) at 19.712°, 0.25° wide: its peak ends at 24.79°
+    const y = powderCurves(cubic, p, params, bindings, PSEUDO_VOIGT).yCalc;
+    const table = powderReflectionObsCalc(cubic, { ...p, points: p.points.map((q, i) => ({ ...q, yObs: y[i]! })) }, params, bindings, PSEUDO_VOIGT);
+    expect(table.length).toBeGreaterThan(0);
+    for (const r of table) expect(Math.abs(r.iObs / r.iCalc - 1), `${r.h}${r.k}${r.l}`).toBeLessThan(1e-6);
   });
 });
