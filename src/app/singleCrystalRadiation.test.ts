@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import type { RefinementParameter } from "@/core/refinement/types";
 import type { FileSays } from "@/app/pageRadiation";
-import { corundumPage, pyridylPage } from "@/testSupport/scPages";
-import { pageView, singleCrystalPage, withAdpModel, withDataset, withRadiation, withRiding, workspaceOf, type SingleCrystalPageModel as Page } from "@/app/singleCrystalPage";
+import { chiralPage, corundumPage, pyridylPage } from "@/testSupport/scPages";
+import { pageView, singleCrystalPage, withAdpModel, withDataset, withFixed, withHand, withMerged, withOmitted, withOutlierFilter, withRadiation, withResolution, withRiding, withTwinLaws, withWeighting, workspaceOf, type SingleCrystalPageModel as Page } from "@/app/singleCrystalPage";
 
 /**
  * Another radiation on the single-crystal page, by file or by hand: the probe
@@ -150,5 +150,101 @@ describe("hydrogens after a change of radiation, saved and opened (R5)", () => {
 
   it("a project without a change of radiation is written as before", () => {
     for (const from of ["xray", "neutron"] as const) expect(saved(withAdpModel(start(from), true))).not.toHaveProperty("pageRadiation");
+  });
+});
+
+describe("the overall scale after a change of radiation (R3), the refined values (R4)", () => {
+  const at0 = (kind: "xray" | "neutron", says: FileSays = "full", d = dataset) => file(kind, 0.8, says, d);
+  /** Reflections as this radiation would give them at the scale `k`, one in 40 of them wrong. */
+  const made = (kind: "xray" | "neutron", k: number, bad = 1.3, d = dataset): SingleCrystalDataset => {
+    const m = singleCrystalPage(structure, at0(kind, "full", d).data, { fileSays: "full" });
+    const { rows } = pageView(m).comparison;
+    const k0 = value(m, "scale");
+    return { ...d, reflections: d.reflections.map((r, i) => { const iObs = (k * rows[i]!.fcSq) / k0; const sigma = 0.02 * iObs + 0.1 * k; return { ...r, sigma, iObs: iObs * (i % 40 === 0 ? bad : 1) + sigma * Math.sin(7 * i) }; }) };
+  };
+  const value = (m: Page, id: string): number => m.params.find((p) => p.id === id)!.value;
+  /** Σw·Fo²·c / Σw·c² over these reflections, written out. */
+  const best = (m: Page, over: SingleCrystalDataset): number => {
+    const kept = new Set(over.reflections);
+    let [num, den] = [0, 0];
+    pageView(m).probedDataset.reflections.forEach((r, i) => {
+      if (!kept.has(r)) return;
+      const c = pageView(m).fullComparison.rows[i]!.fcSq / value(m, "scale"), w = 1 / r.sigma! ** 2;
+      num += w * r.iObs * c; den += w * c * c;
+    });
+    return num / den;
+  };
+  const scaled = (m: Page, k: number): Page => ({ ...m, params: m.params.map((p) => (p.id === "scale" ? { ...p, value: k } : p)) });
+  const [neutrons, xrays] = [made("neutron", 5), made("xray", 0.02)];
+  const change = { "by hand": (m: Page) => withRadiation(m, { probe: "xray" }), "by file": (m: Page) => load(m, at0("xray", "full", xrays)) } as const;
+
+  it.each(["by hand", "by file"] as const)("%s, free: the best value of what the filter leaves at the best value of all", (how) => {
+    for (const cutoffSigma of [0, 2, 3, 6]) {
+      for (const setUp of [(m: Page) => m, (m: Page) => withMerged(m, true), (m: Page) => withResolution(m, { dMin: 1.2 }), (m: Page) => withTwinLaws(m, [{ matrix: [[0, 1, 0], [1, 0, 0], [0, 0, -1]] }]), (m: Page) => withWeighting(m, { a: 0.05, b: 0 })]) {
+        const page = withOutlierFilter(setUp(singleCrystalPage(structure, at0("neutron", "full", neutrons).data)), { on: cutoffSigma > 0, cutoffSigma });
+        // By hand the wavelength, which these neutron data still fit.
+        const m = how === "by hand" ? withRadiation(page, { wavelength: 1.1 }) : change[how](page);
+        const all = scaled(m, best(m, pageView(m).keptDataset));
+        expect(value(m, "scale") / best(all, pageView(all).activeDataset)).toBeCloseTo(1, 10);
+        expect(pageView(m).activeDataset.reflections.length).toBeGreaterThan(0.8 * pageView(m).keptDataset.reflections.length);
+        expect(m.result).toBeNull();
+      }
+    }
+  });
+
+  it.each([2, 3])("X-rays and back by hand, the filter at %s σ: the same reflections as before", (cutoffSigma) => {
+    const page = withOutlierFilter(scaled(singleCrystalPage(structure, at0("neutron", "full", neutrons).data), 5), { on: true, cutoffSigma });
+    const back = withRadiation(withRadiation(page, { probe: "xray" }), { probe: "neutron" });
+    expect(value(back, "scale") / 5).toBeCloseTo(1, 1);
+    expect(pageView(back).activeDataset.reflections.length).toBeGreaterThan(0.9 * pageView(page).activeDataset.reflections.length);
+  });
+
+  it("where bad measurements pull the best value of all so far that the filter leaves nothing, it is that of the reflections it left before", () => {
+    const page = withOutlierFilter(scaled(singleCrystalPage(structure, at0("neutron", "full", made("neutron", 5, 6)).data), 5), { on: true, cutoffSigma: 2 });
+    const [all, m] = [scaled(page, best(page, pageView(page).keptDataset)), withRadiation(page, { wavelength: 1.1 })];
+    expect(pageView(all).activeDataset.reflections).toHaveLength(0);
+    expect(pageView(m).activeDataset.reflections.length).toBeGreaterThan(0.8 * pageView(m).keptDataset.reflections.length);
+    expect(value(m, "scale") / 5).toBeCloseTo(1, 1);
+  });
+
+  it.each(["by hand", "by file"] as const)("%s, held: it stays, there and back", (how) => {
+    for (const page of [singleCrystalPage(structure, at0("neutron", "full", neutrons).data), withMerged(singleCrystalPage(structure, at0("neutron", "full", neutrons).data), true)]) {
+      const held = withFixed(scaled(page, 7), [{ id: "scale", fixed: true }]);
+      const there = change[how](held);
+      expect(there.probe).toBe("xray");
+      expect(value(there, "scale")).toBe(7);
+      expect(value(withRadiation(there, { probe: "neutron" }), "scale")).toBe(7);
+      expect(value(load(there, at0("neutron", "full", neutrons)), "scale")).toBe(7);
+    }
+  });
+
+  it("the same radiation leaves the scale alone, by file and by hand", () => {
+    const page = scaled(singleCrystalPage(structure, at0("neutron", "full", neutrons).data), 1.7);
+    expect(value(load(page, at0("neutron", "full", made("neutron", 9))), "scale")).toBe(1.7);
+    expect(withRadiation(page, { probe: "neutron" })).toBe(page);
+    expect(withRadiation(page, { wavelength: 0.8 })).toBe(page);
+  });
+
+  it("batch scales stay, and the refined values with them", () => {
+    const c = corundumPage({ dMin: 1, batches: [1, 0.5] });
+    const page = singleCrystalPage(c.structure, at0("neutron", "full", c.dataset).data);
+    const m = { ...page, params: page.params.map((p) => ({ ...p, value: p.kind === "batchScale" ? 0.5 : p.value * 1.01 + (p.kind === "extinction" ? 0.3 : 0) })) };
+    for (const there of [withRadiation(m, { probe: "xray" }), load(m, at0("xray", "full", c.dataset))]) {
+      const others = (x: Page) => x.params.filter((p) => p.id !== "scale").map(({ id, value: v, fixed }) => ({ id, v, fixed }));
+      expect(others(there)).toEqual(others(m));
+      expect(others(withRadiation(there, { probe: "neutron" }))).toEqual(others(m));
+      expect(value(withRadiation(m, { probe: "xray" }), "scale")).not.toBe(value(m, "scale"));
+    }
+  });
+
+  it("omitted reflections stay out, and an inverted model stays inverted", () => {
+    const [first] = neutrons.reflections;
+    const page = withOmitted(singleCrystalPage(structure, at0("neutron", "full", neutrons).data), [{ h: first!.h, k: first!.k, l: first!.l }]);
+    const there = withRadiation(page, { probe: "xray" });
+    expect(there.omitted).toEqual(page.omitted);
+    expect(value(there, "scale") / best(there, pageView(there).keptDataset)).toBeCloseTo(1, 10);
+    const chiral = chiralPage();
+    const turned = withHand(singleCrystalPage(chiral.structure, at0("xray", "full", chiral.dataset).data)).model;
+    expect(withRadiation(turned, { probe: "neutron" }).inverted).toBe(turned.inverted);
   });
 });

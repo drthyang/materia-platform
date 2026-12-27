@@ -583,14 +583,32 @@ function atRadiation(m: SingleCrystalPageModel, own: PageRadiation, probe: Probe
   const next = { ...m, own, probe, wavelength: wavelengthFor(own, probe, m.dataset) };
   const now = pageView(next).radiation;
   if (now.kind === was.kind && ("wavelength" in now ? now.wavelength : null) === ("wavelength" in was ? was.wavelength : null)) return next;
-  return { ...withBestScale(next), result: null };
+  return { ...withBestScale(next, pageView(m).activeDataset), result: null };
 }
 
-/** The overall scale at its best value for the model as it is. */
-function withBestScale(m: SingleCrystalPageModel): SingleCrystalPageModel {
-  const v = pageView(m);
-  const k = m.magnetic ? optimalMagneticScale(v.fitStructure, m.magnetic, v.activeDataset, m.params, [...v.bindings, ...m.momentBindings]) : optimalScale(v.fitStructure, v.activeDataset, m.params, v.bindings);
-  return k === null ? m : { ...m, params: withCurrentTies(m.params.map((p) => (p.kind === "scale" ? { ...p, value: k } : p))) };
+/**
+ * A free overall scale at its best value for the model as it is: over what the
+ * omissions and the range leave, then over what the filter leaves at that
+ * value. The filter judges by the scale: at the one of the radiation before it
+ * would cut what fits, down to every reflection. Where bad measurements pull
+ * the first value so far that the filter leaves nothing, the value is that of
+ * `before`, the reflections it left before the change. A held scale stays.
+ */
+function withBestScale(m: SingleCrystalPageModel, before: SingleCrystalDataset): SingleCrystalPageModel {
+  const free = (p: RefinementParameter): boolean => p.kind === "scale" && !p.fixed && !p.expression;
+  if (!m.params.some(free)) return m;
+  const { fitStructure, bindings, radiation, keptDataset } = pageView(m);
+  const over = (d: SingleCrystalDataset): SingleCrystalPageModel => {
+    const data = { ...d, radiation };
+    const k = m.magnetic ? optimalMagneticScale(fitStructure, m.magnetic, data, m.params, [...bindings, ...m.momentBindings]) : optimalScale(fitStructure, data, m.params, bindings);
+    return k === null ? m : { ...m, params: withCurrentTies(m.params.map((p) => (free(p) ? { ...p, value: k } : p))) };
+  };
+  const all = over(keptDataset);
+  if (!m.filter.on) return all;
+  const { activeDataset } = pageView(all);
+  if (activeDataset.reflections.length > 0) return over(activeDataset);
+  const as = over(before);
+  return pageView(as).activeDataset.reflections.length > 0 ? as : all;
 }
 
 /**
