@@ -298,6 +298,8 @@ export interface SingleCrystalSnapshot {
   readonly resolution?: ResolutionRange;
   /** The wavelength set on the page, in place of the file's. */
   readonly wavelength?: number;
+  /** The page's own radiation, where the rest does not tell it (pageRadiation.ts). */
+  readonly pageRadiation?: SingleCrystalWorkspace["pageRadiation"];
   readonly riding?: readonly RidingRule[];
   readonly weighting?: ShelxWeighting;
   readonly twinLaws?: readonly TwinLaw[];
@@ -326,6 +328,7 @@ export function singleCrystalWorkspaceFrom(s: SingleCrystalSnapshot): SingleCrys
     ...(s.extinctionModel && s.extinctionModel !== "shelx" ? { extinctionModel: s.extinctionModel } : {}),
     ...(s.resolution && (s.resolution.dMin !== undefined || s.resolution.dMax !== undefined) ? { resolution: { ...s.resolution } } : {}),
     ...(s.wavelength !== undefined ? { wavelength: s.wavelength } : {}),
+    ...(s.pageRadiation ? { pageRadiation: s.pageRadiation } : {}),
     ...(s.riding && s.riding.length > 0 ? { riding: s.riding.map((r) => ({ ...r })) } : {}),
     ...(s.weighting && (s.weighting.a > 0 || s.weighting.b > 0) ? { weighting: { a: s.weighting.a, b: s.weighting.b } } : {}),
     ...(s.twinLaws && s.twinLaws.length > 0 ? { twinLaws: s.twinLaws.map((l) => ({ matrix: l.matrix })) } : {}),

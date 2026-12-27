@@ -353,6 +353,7 @@ describe("loadReflectionDataset — fixed-column .hkl and header-ordered .fcf", 
       const r = load(`data_m\n_diffrn_radiation_${item}\n${rows}`);
       expect(r.dataset.radiation).toEqual({ kind: "xray", wavelength, polarization: 0.5 });
       expect(r.radiationNamed).toBeUndefined();
+      expect(r).toMatchObject({ ownRadiation: "probe", radiationAssumed: true });
       expect(r.remarks).toEqual([`The CIF names X-rays but gives no wavelength. MATERIA assumed X-rays at ${wavelength} Å (${line}). Change it if that is wrong`]);
     }
   });

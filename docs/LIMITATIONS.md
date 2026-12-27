@@ -761,6 +761,22 @@ approximate, however plausible its output looks.
   Real files use the supercell merge instead.
 
 **Known issues**
+- After a change of probe or wavelength:
+  - a fit that is still running lands on the page afterwards;
+  - the k search, the group ranking and the moments fit can still be used on X-rays,
+    where the magnetic model is not in the calculation, and their old numbers stay shown;
+  - a free scale is worked out from the present model. Where that model is still far
+    from precise data, the outlier filter keeps few reflections: fit once with the
+    filter off, or raise its limit.
+- Merged Laue reflections taken to time of flight lose their extinction correction.
+- The shared U of riding hydrogens shows a value the model does not use until the
+  project is opened again.
+- With an inversion twin the report has a Flack line on neutron data too, where the
+  fraction is not a Flack x.
+- X-ray data written with the MCP tool as a FullProf `.int` are read back as neutron
+  data: the format does not name the probe.
+- The Copilot's report compares with the agreement at its start, also when the
+  radiation was changed since.
 - The page reads `.hkl` and `.fcf` files as whitespace-separated
   `h k l I σ` rows. In a SHELX HKLF 4 file, an intensity of 10000.00 or more
   fills its field and merges with the l index. In a `.fcf` file, F²(calc) is

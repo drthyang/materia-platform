@@ -479,12 +479,27 @@ release fixes bugs.
 
 ### Fixed
 
+- New reflections or a new G(r), loaded after a project was opened and another page was used in between, no longer
+  take over the project's fit, omissions, weights, probe and range. They did so without a message.
+- A change of probe or wavelength on the single-crystal page, by a file or by hand
+  ([rules and numbers](docs/reports/2026-12-26-new-data-after-project.md)):
+  - A reflection CIF that names its radiation is calculated with it, whatever instrument is loaded. The next
+    file that names none gets the page's own probe and wavelength back, also after saving and opening. A
+    wavelength you type is kept for each probe.
+  - A free scale is worked out afresh, so the outlier filter no longer empties the page. A held scale stays.
+  - On X-rays the magnetic model is left out of the calculation, the R factors and the counts, and the page says
+    so. It is kept, and is back on neutrons.
+  - D is calculated as H on X-rays. A radiation that an element has no value for is refused by name before
+    anything changes.
+  - Anisotropic hydrogens give the same intensities after saving and opening.
 - Reflection CIFs now use the full wavelength and report probe assumptions. One that names X-rays
   but no wavelength opens as X-rays, at the named tube's Kα or 0.71073 Å, not as neutrons at 1.54 Å.
   The structure reader converts beta to U and reads missing cross terms (U12, U13, U23) as the
   site's symmetry asks, or as zero where it leaves them open. A note says so.
   It rejects missing diagonals in selected tensors and tensor columns split across loops.
   Reload affected files to correct saved values.
+- A file recognised as G(r) whose rows run from high r down to low is read as the same file in rising
+  order. A falling G(r) file that is taken for S(Q) is still misread.
 - A CIF that lists the operations of an R group in the reverse setting no longer gets the obverse centring as well
   (27 operations instead of 9 for R 3). Projects saved from such a CIF keep the old operations. Load the CIF again.
 - A symmetry list with rounded decimal shifts, such as 0.333, gives a note with the number of operations read.

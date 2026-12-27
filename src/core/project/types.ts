@@ -261,6 +261,19 @@ export interface ModulatedHypothesis {
   readonly restarts: number;
 }
 
+/** The radiation of the page itself, for a reflection file that says nothing (app/pageRadiation.ts). */
+export interface PageRadiation {
+  readonly probe: SingleCrystalProbe;
+  /** Set by hand, by a loaded instrument, or by the file the page was opened on. */
+  readonly from: "user" | "instrument" | "file";
+  /** The wavelength of the X-ray file the page was opened on (Å). */
+  readonly wavelength?: number;
+  /** The wavelength typed on the page for each probe (Å); time of flight counts as neutrons. */
+  readonly typed: { readonly xray?: number; readonly neutron?: number };
+  /** The file on the page gives a wavelength: with its probe, before a typed one ("first"); or alone, before the page's own. */
+  readonly fileWavelength?: "first" | "given";
+}
+
 export interface SingleCrystalWorkspace {
   readonly technique: "singleCrystal";
   /** The nuclear reflection set, as loaded (radiation as the file gave it). */
@@ -286,6 +299,11 @@ export interface SingleCrystalWorkspace {
   readonly resolution?: ResolutionRange;
   /** The wavelength set on the page (Å), in place of the file's; absent ⇒ the file's, or 1.54 Å. */
   readonly wavelength?: number;
+  /**
+   * The page's own radiation, beside that of the file on it, and whether an anisotropic model keeps the hydrogens isotropic.
+   * Absent ⇒ told by `probe`, `wavelength` and `dataset`; hydrogens isotropic on X-rays.
+   */
+  readonly pageRadiation?: Partial<PageRadiation> & { readonly hydrogensIsotropic?: boolean };
   /** Hydrogens riding on their parents; absent ⇒ none. */
   readonly riding?: readonly RidingRule[];
   /** SHELXL's weighting scheme (WGHT a b); absent ⇒ w = 1/σ². */

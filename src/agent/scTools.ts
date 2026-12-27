@@ -176,7 +176,7 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
     if (probe === "neutron-tof" && input.wavelength !== undefined) throw new Error("a time-of-flight measurement has no single wavelength: each reflection has its own");
     const was = "wavelength" in s.dataset.radiation ? s.dataset.radiation.wavelength : undefined;
     if (probe === s.probe && (input.wavelength === undefined || input.wavelength === was)) return nothing(`the radiation is already ${radiationText(probe, was)}`);
-    const wl = input.wavelength ?? was;
+    const wl = input.wavelength ?? s.wavelengthOn?.(probe) ?? was;
     return change(`Radiation: ${radiationText(probe, wl)}, in place of ${radiationText(s.probe, was)} — every Fc changes; the scale restarts from its best value`, () => {
       port.setRadiation({ ...(input.probe !== undefined ? { probe: input.probe } : {}), ...(input.wavelength !== undefined ? { wavelength: input.wavelength } : {}) });
       return "Every Fc changed with the radiation: the scale restarted from its best value and the last fit is cleared. Refine the scale (and what was free) again before comparing.";

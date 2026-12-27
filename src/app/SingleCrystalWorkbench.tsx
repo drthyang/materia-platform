@@ -39,11 +39,12 @@ import { ridingStepLabel, type RidingOptions } from "@/core/crystal/riding";
 import { tieStepLabel, type EqualTieUpdate, editedSinceFit, fittedEsds, shownEsds } from "@/core/refinement/constraints";
 import type { MagneticModel } from "@/core/magnetic/types";
 import {
-  filterWarning, liveStateOf, magneticCifNote, momentFit, momentFitNote, nothingToFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
+  fileRefusal, filterWarning, liveStateOf, magneticCifNote, momentFit, momentFitNote, nothingToFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
   twinStepLabel, withAdpModel, withDataset, withExtinctionModel, withFit, withFixed, withHand, withLoadedStructure, withMagneticModel, withMerged, withOmitted,
   withOutlierFilter, withParameter, withParameterTies, withRadiation, withReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting,
-  measurementForShells, satelliteBatchScales, workspaceOf, type Probe,
+  inUse, magneticModelIdleText, measurementForShells, satelliteBatchScales, workspaceOf, type Probe,
 } from "@/app/singleCrystalPage";
+import type { FileSays } from "@/app/pageRadiation";
 import { KSearchPanel } from "@/components/KSearchPanel";
 import type { MagneticFit } from "@/app/magneticStep";
 import { FobsFcalc } from "@/app/ui/QualityPlots";
@@ -92,7 +93,7 @@ function r1Ink(r1: number): string {
  *  QualityPlots' FobsFcalc so a click there highlights the matching list row). */
 type Selection = { hkl: string; kind: ReflectionObsCalc["kind"]; phaseId?: string };
 
-export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, magneticDataset, client, step, onStep, onMagneticPresent, onNotice, instrumentProbe, exportsRef, onLoadData, onLoadMagneticData, onLoadCif, restore, structureFileNotes, structureFileName, stepHistory, agentLink }: {
+export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, magneticDataset, client, step, onStep, onMagneticPresent, onNotice, instrumentProbe, fileSays, exportsRef, onLoadData, onLoadMagneticData, onLoadCif, restore, structureFileNotes, structureFileName, stepHistory, agentLink }: {
   structure: StructureModel;
   /** A SHELX .ins/.res loaded as the structure: its refinement instructions in a few lines (TWIN, BASF, EXTI, WGHT, FVAR, the hydrogens' U), for the Agent to read. */
   structureFileNotes?: readonly string[];
@@ -117,6 +118,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   /** Radiation of the loaded instrument, if any — seeds the probe default so a
    *  loaded X-ray instrument selects X-ray scattering without the user asking. */
   instrumentProbe?: "xray" | "neutron";
+  /** What the reflection file itself says of its radiation (pageRadiation.ts). */
+  fileSays?: FileSays | undefined;
   /** Shell-owned ref this engine publishes its header exports into
    *  (WorkbenchEngine contract) — so "Export CIF" acts on this mode's
    *  structure/params (this workbench owns them), not the powder exporter. */
@@ -145,9 +148,10 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // whose operations the Agent's headless page runs too). The probe is seeded
   // from the loaded instrument when there is one: a bare reflection file
   // cannot say what measured it.
-  const [model, setModel] = useState(() => singleCrystalPage(loadedStructure, dataset, { ...(instrumentProbe ? { instrumentProbe } : {}), ...(restoring ? { restore: restoring } : {}) }));
+  const [model, setModel] = useState(() => singleCrystalPage(loadedStructure, dataset, { fileSays, instrumentProbe, ...(restoring ? { restore: restoring } : {}) }));
   const view = useMemo(() => pageView(model), [model]);
-  const { probe, extinctionModel, weighting, twinLaws, restraints, params, result, magnetic, omitted, resolution } = model;
+  // On X-rays without the magnetic model the page keeps (inUse).
+  const { probe, extinctionModel, weighting, twinLaws, restraints, params, result, magnetic, omitted, resolution } = inUse(model);
   const { on: filterOn, cutoffSigma, minExtinction } = model.filter;
   const { structure, handText, baseWavelength, radiation: effectiveRadiation, probedDataset, measuredDataset, satellitesLeftOut, fitStructure, bindings, refinedStructure, activeDataset, omittedCount, outsideRange, excluded, merge, comparison, obsCalc } = view;
   const [busy, setBusy] = useState(false);
@@ -164,7 +168,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // follows (withLoadedStructure, withDataset). On change only — the mount
   // render may carry a restored state.
   useOnChange(loadedStructure, () => setModel((m) => withLoadedStructure(m, loadedStructure)));
-  useOnChange(dataset, () => setModel((m) => withDataset(m, dataset)));
+  useOnChange(dataset, () => setModel((m) => withDataset(m, dataset, fileSays, instrumentProbe)));
 
   // Anisotropic sites whose refined U is not positive-definite (validation).
   const nonPositiveDefinite = useMemo(() => nonPositiveDefiniteSites(refinedStructure), [refinedStructure]);
@@ -172,6 +176,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   const shellMeasurement = useMemo(() => measurementForShells(view.measurement), [view.measurement]);
   // Merged under a magnetic model, the satellites kept as measured: said, with both counts.
   const satellitesKept = satellitesKeptText(view.fittedSet.merged, view.fittedSet.reflections.length);
+  const modelIdle = magneticModelIdleText(model);
   // Under a magnetic model, a batch of satellites alone: its scale, held at the first nuclear batch's, and why (satelliteBatchScale.ts).
   const satelliteBatchWarnings = satelliteBatchScales(model).map((b) => ({ text: b.line, details: b.details }));
   const outliers = useMemo(
@@ -382,7 +387,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     stepHistory?.requestStep("settings", anisotropic ? "Anisotropic ADPs" : "Isotropic ADPs");
   }
 
-  /** Another probe or wavelength (withRadiation): the scale restarts from its best value under the new physics. */
+  /** Another probe or wavelength (withRadiation, which throws when an element has no value for it). */
   function changeRadiation(update: { readonly probe?: Probe; readonly wavelength?: number }): void {
     const next = withRadiation(model, update);
     if (next === model) return;
@@ -546,8 +551,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // Tell the shell whether the model includes moments (the header's Magnetic
   // chip lights up from the F² page); withdrawn when this engine unmounts.
   useEffect(() => {
-    onMagneticPresent?.(!!magnetic && magnetic.moments.length > 0);
-  }, [onMagneticPresent, magnetic]);
+    onMagneticPresent?.(!!model.magnetic && model.magnetic.moments.length > 0);
+  }, [onMagneticPresent, model.magnetic]);
   useEffect(() => () => onMagneticPresent?.(false), [onMagneticPresent]);
 
   // The magnetic page's current candidate, for the report (published by KSearchPanel).
@@ -610,6 +615,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
       report: exportReport,
       cif: exportCif,
       scInt: exportInt,
+      refusesData: (next, says) => fileRefusal(model, next, says, instrumentProbe),
       // Export ▾ → For a MOTIF figure…: this page writes the CIF only (no mCIF exporter here; forMotif.ts).
       forMotif: { write: exportCif, choice: () => motifChoice({ magnetic: false, modeChild: false, momentsNotExported: !!magnetic && magnetic.moments.length > 0 }) },
       projectWorkspace: () => workspaceOf(model, {
@@ -695,9 +701,9 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
       compactMeta: `${probeLabel}${wl} · ${EXTINCTION_MODEL_LABELS[extinctionModel]} · WGHT ${String(weighting?.a ?? 0)} ${String(weighting?.b ?? 0)}`,
       control: (
         <div style={{ display: "flex", alignItems: "center", gap: "6px 12px", flexWrap: "wrap" }}>
-          <ProbeToggle probe={probe} onChange={(p) => changeRadiation({ probe: p })} />
+          <ProbeToggle probe={probe} onChange={(p) => { try { changeRadiation({ probe: p }); } catch (e) { onNotice?.(e instanceof Error ? `${e.message}.` : String(e)); } }} />
           {probe !== "neutron-tof" && (
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }} title="Check the wavelength used here. A plain SHELX .hkl gives none: it takes the λ of a SHELX .ins loaded before it, else 1.54 Å. An .fcf or CIF can give both probe and wavelength. Mo Kα 0.71073 Å, Cu Kα 1.54184 Å, Ag Kα 0.56087 Å. It enters the extinction correction, not |F|².">
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }} title="Check the wavelength used here. A plain SHELX .hkl gives none: it takes the λ of a SHELX .ins loaded before it, else the page's, else 1.54 Å. An .fcf or CIF can give both probe and wavelength. Mo Kα 0.71073 Å, Cu Kα 1.54184 Å, Ag Kα 0.56087 Å. It enters the extinction correction and, for X-rays, the anomalous scattering f′, f″.">
               <span style={{ fontSize: fz.micro, color: color.faint }}>λ</span>
               <input
                 type="number" min={0.1} max={5} step={0.0001} defaultValue={baseWavelength} key={baseWavelength}
@@ -812,6 +818,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
           </div>}
           {qualityView === "refinement" && batchesCounted && <div style={{ fontSize: fz.small, color: color.secondary }}>{batchesCounted}</div>}
 
+          {modelIdle && <div style={{ fontSize: fz.small, color: color.noteInk }}>{modelIdle}</div>}
           {satellitesLeftOut > 0 && <div style={{ fontSize: fz.small, color: color.noteInk }}>{satellitesLeftOutText(satellitesLeftOut)}</div>}
           {satellitesKept && <div style={{ fontSize: fz.small, color: color.noteInk }}>{satellitesKept}</div>}
 
@@ -830,7 +837,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
               parameters={params}
               nonPositiveDefinite={nonPositiveDefinite}
               xray={probe === "xray"}
-              magnetic={model.magnetic !== null}
+              magnetic={magnetic !== null}
               {...(model.merged ? { measurement: shellMeasurement } : {})}
               selected={selected}
               onSelect={setSelected}
@@ -1081,7 +1088,7 @@ function ProbeToggle({ probe, onChange }: { probe: Probe; onChange: (p: Probe) =
     <div style={{ display: "inline-flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
       <ProbeSegment
         label="source"
-        hint="The reflection file cannot report its own radiation. X-ray uses atomic form factors f(Q); neutron uses scattering lengths b — the choice changes every F_calc."
+        hint="Set from the reflection file when it names its radiation (a CIF can); most files name none: check it. X-ray uses atomic form factors f(Q); neutron uses scattering lengths b — the choice changes every F_calc."
         options={[{ value: "xray", label: "X-ray" }, { value: "neutron", label: "Neutron" }]}
         value={source}
         onChange={setSource}
