@@ -200,12 +200,28 @@ describe("the overall scale after a change of radiation (R3), the refined values
     expect(pageView(back).activeDataset.reflections.length).toBeGreaterThan(0.9 * pageView(page).activeDataset.reflections.length);
   });
 
-  it("where bad measurements pull the best value of all so far that the filter leaves nothing, it is that of the reflections it left before", () => {
-    const page = withOutlierFilter(scaled(singleCrystalPage(structure, at0("neutron", "full", made("neutron", 5, 6)).data), 5), { on: true, cutoffSigma: 2 });
-    const [all, m] = [scaled(page, best(page, pageView(page).keptDataset)), withRadiation(page, { wavelength: 1.1 })];
-    expect(pageView(all).activeDataset.reflections).toHaveLength(0);
-    expect(pageView(m).activeDataset.reflections.length).toBeGreaterThan(0.8 * pageView(m).keptDataset.reflections.length);
-    expect(value(m, "scale") / 5).toBeCloseTo(1, 1);
+  describe("a few grossly wrong measurements pull the best value of all so far that the filter leaves less than half", () => {
+    // Every 30th measurement is five times too strong, as a file has it: 7 of 181.
+    const wrong = (kind: "xray" | "neutron", k: number): SingleCrystalDataset => {
+      const d = made(kind, k);
+      return { ...d, reflections: d.reflections.map((r, i) => (i % 30 === 0 ? { ...r, iObs: 5 * r.iObs } : r)) };
+    };
+    const start = (setUp: (m: Page) => Page = (m) => m): Page => withOutlierFilter(scaled(setUp(singleCrystalPage(structure, at0("neutron", "full", wrong("neutron", 5)).data)), 5), { on: true, cutoffSigma: 2 });
+    const left = (m: Page): number => pageView(m).activeDataset.reflections.length / pageView(m).keptDataset.reflections.length;
+
+    it.each([
+      ["another wavelength", 5, (m: Page) => withRadiation(m, { wavelength: 1.1 })],
+      ["X-rays and back by hand", 5, (m: Page) => withRadiation(withRadiation(m, { probe: "xray" }), { probe: "neutron" })],
+      ["an X-ray file", 0.02, (m: Page) => load(m, at0("xray", "full", wrong("xray", 0.02)))],
+      ["an X-ray file, and the neutron file again", 5, (m: Page) => load(load(m, at0("xray", "full", wrong("xray", 0.02))), at0("neutron", "full", wrong("neutron", 5)))],
+    ] as const)("%s: the middle ratio of observed to calculated starts the filter, then the best value of what it leaves", (_, k, step) => {
+      for (const setUp of [(m: Page) => m, (m: Page) => withTwinLaws(m, [{ matrix: [[0, 1, 0], [1, 0, 0], [0, 0, -1]] }])]) {
+        const m = step(start(setUp));
+        expect(left(scaled(m, best(m, pageView(m).keptDataset)))).toBeLessThan(0.5);
+        expect(left(m)).toBeGreaterThan(0.8);
+        expect(value(m, "scale") / k).toBeCloseTo(1, 1);
+      }
+    });
   });
 
   it.each(["by hand", "by file"] as const)("%s, held: it stays, there and back", (how) => {

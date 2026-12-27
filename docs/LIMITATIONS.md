@@ -765,9 +765,9 @@ approximate, however plausible its output looks.
   - a fit that is still running lands on the page afterwards;
   - the k search, the group ranking and the moments fit can still be used on X-rays,
     where the magnetic model is not in the calculation, and their old numbers stay shown;
-  - a free scale starts at the best value of all reflections. A few grossly wrong
-    measurements can pull it so far that the outlier filter keeps few reflections or
-    none: fit once with the filter off, or raise its limit.
+  - a free scale is worked out from the present model. Where that model is still far
+    from precise data, the outlier filter keeps few reflections: fit once with the
+    filter off, or raise its limit.
 - Merged Laue reflections taken to time of flight lose their extinction correction.
 - The shared U of riding hydrogens shows a value the model does not use until the
   project is opened again.

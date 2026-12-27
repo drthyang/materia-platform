@@ -633,33 +633,46 @@ function atRadiation(m: SingleCrystalPageModel, own: PageRadiation, probe: Probe
   const next = withSatellitesOf(m, { ...m, own, probe, wavelength: wavelengthFor(own, probe, m.dataset) });
   const now = pageView(next).radiation;
   if (now.kind === was.kind && ("wavelength" in now ? now.wavelength : null) === ("wavelength" in was ? was.wavelength : null)) return next;
-  return { ...withBestScale(next, pageView(m).activeDataset), result: null };
+  return { ...withBestScale(next), result: null };
 }
 
 /**
  * A free overall scale at its best value for the model as it is: over what the
  * omissions and the range leave, then over what the filter leaves at that
  * value. The filter judges by the scale: at the one of the radiation before it
- * would cut what fits, down to every reflection. Where bad measurements pull
- * the first value so far that the filter leaves nothing, the value is that of
- * `before`, the reflections it left before the change. A held scale stays.
+ * would cut what fits, down to every reflection. A few grossly wrong
+ * measurements can pull the first value far off; where the filter leaves less
+ * than half at it, the middle ratio of observed to calculated is the first
+ * value if the filter leaves more there. A held scale stays.
  */
-function withBestScale(m: SingleCrystalPageModel, before: SingleCrystalDataset): SingleCrystalPageModel {
+function withBestScale(m: SingleCrystalPageModel): SingleCrystalPageModel {
   const free = (p: RefinementParameter): boolean => p.kind === "scale" && !p.fixed && !p.expression;
-  if (!m.params.some(free)) return m;
+  const row = m.params.find(free);
+  if (!row) return m;
   const { magnetic, momentBindings, params } = inUse(m);
-  const { fitStructure, bindings, radiation, keptDataset } = pageView(m);
-  const over = (d: SingleCrystalDataset): SingleCrystalPageModel => {
-    const data = { ...(magnetic ? d : withoutSatellites(d)), radiation };
-    const k = magnetic ? optimalMagneticScale(fitStructure, magnetic, data, params, [...bindings, ...momentBindings]) : optimalScale(fitStructure, data, params, bindings);
-    return k === null ? m : { ...m, params: withCurrentTies(m.params.map((p) => (free(p) ? { ...p, value: k } : p))) };
-  };
-  const all = over(keptDataset);
-  if (!m.filter.on) return all;
-  const { activeDataset } = pageView(all);
-  if (activeDataset.reflections.length > 0) return over(activeDataset);
-  const as = over(before);
-  return pageView(as).activeDataset.reflections.length > 0 ? as : all;
+  const { fitStructure, bindings, keptDataset } = pageView(m);
+  const at = (k: number | null): SingleCrystalPageModel => (k === null ? m : { ...m, params: withCurrentTies(m.params.map((p) => (free(p) ? { ...p, value: k } : p))) });
+  const over = (data: SingleCrystalDataset): SingleCrystalPageModel =>
+    at(magnetic ? optimalMagneticScale(fitStructure, magnetic, data, params, [...bindings, ...momentBindings]) : optimalScale(fitStructure, data, params, bindings));
+  const left = (page: SingleCrystalPageModel): SingleCrystalDataset => pageView(page).activeDataset;
+  let first = over(keptDataset);
+  if (!m.filter.on) return first;
+  if (left(first).reflections.length < keptDataset.reflections.length / 2) {
+    const middle = middleRatio(first);
+    const other = middle > 0 ? at(middle * first.params.find((p) => p.id === row.id)!.value) : first;
+    if (left(other).reflections.length > left(first).reflections.length) first = other;
+  }
+  return left(first).reflections.length > 0 ? over(left(first)) : first;
+}
+
+/** The median of observed over calculated intensity in the fit, weak reflections (calculated below a tenth of the mean) aside; 0 without any. */
+function middleRatio(m: SingleCrystalPageModel): number {
+  const { probedDataset, keptDataset, fullComparison } = pageView(m);
+  const kept = new Set(keptDataset.reflections);
+  const rows = probedDataset.reflections.flatMap((r, i) => (kept.has(r) ? [{ iObs: r.iObs, calc: fullComparison.rows[i]!.fcSq }] : []));
+  const mean = rows.reduce((sum, r) => sum + r.calc, 0) / rows.length;
+  const ratios = rows.filter((r) => r.calc > 0 && r.calc >= 0.1 * mean).map((r) => r.iObs / r.calc).sort((a, b) => a - b);
+  return ratios[Math.floor(ratios.length / 2)] ?? 0;
 }
 
 /**

@@ -20,7 +20,7 @@ The single-crystal page follows these rules when a file or your own switch chang
 
 - **R1, probe.** A CIF that names a probe sets it, for that file. FullProf .int, TOPAZ and GSAS files are neutron data, unless you or an instrument set the page to X-rays. A file that says nothing gets the page's own probe: the last one set by hand, else the instrument's, else that of the file the page was opened on.
 - **R2, wavelength.** First the λ of a file that also names its probe, then the one typed for that probe, then a λ the file gives without a probe. A page opened on an X-ray CIF keeps that CIF's λ for a bare file. A typed λ is kept for each probe apart, and no file replaces it.
-- **R3, scale.** A free scale is worked out afresh: the best value of all reflections in use, then the outlier filter, then the best value of those left. A held scale stays. The same radiation leaves both alone.
+- **R3, scale.** A free scale is worked out afresh: the best value of all reflections in use, then the outlier filter, then the best value of those left. If the filter leaves less than half, it also tries the middle ratio of observed to calculated as the first value, and takes it if more reflections stay. A held scale stays. The same radiation leaves both alone.
 - **R4, refined values** stay: positions, displacement values, occupancies, extinction, twin fractions. The last fit's result and esds are cleared.
 - **R5, hydrogens.** Whether hydrogens are isotropic is saved with the project, so a model gives the same intensities after opening.
 - **R6, magnetic model.** X-rays leave it out: its intensity, its satellites and its rows. It is kept with its values, ties, omissions and batch scales, and is back on neutrons. The page says: "The magnetic model is not used with X-rays: it is kept as it is, left out of the calculation, and used again when the page is on neutrons."
@@ -46,7 +46,12 @@ A project saved on X-rays with a magnetic model holds a fit that included the mo
 
 ## Not solved here
 
-- Where a few measurements are grossly wrong, the best scale of all reflections can be far off, and the filter then keeps few reflections or none. If it keeps none, the scale is taken from the reflections the filter had left before. In 1200 invented files with 3 to 6 % of such measurements, the filter was still empty in 30 cases where it was not before. Fit once with the filter off, or raise its limit.
+- Where the model itself is still far from precise data, the filter keeps few reflections at any scale. Fit once with the filter off, or raise its limit.
+- Neutron intensities switched to X-rays by hand fit at no scale. In 4 of 1200 invented files the filter then leaves none, where the page before kept 7 to 12 at R1 above 80 %.
+- An instrument loaded after the page was opened sets the page's own probe at the next file, unless you set it by hand.
+- An X-ray instrument beside an X-ray file is not saved in the project. Opened without that instrument, the page reads a FullProf .int as neutron data.
+- A page opened on X-ray data beside a SHELX .ins, saved and opened without the .ins, still gives a bare file the .ins wavelength (before: 1.54 Å).
+- As before: with a scale row for the leading batch, the other batch scales can get a wrong ratio when a magnetic model is applied or removed, or when equivalents are merged.
 - What is left on the page around a change of radiation is in [LIMITATIONS.md](../LIMITATIONS.md), under Single crystal.
 - What was loaded before a project is opened can still reach data loaded after it: the wavelength of a SHELX .ins and the probe of an instrument file, for data that name no radiation.
 - `NEUT` in a SHELX .ins is not read: a plain .hkl beside it is taken as X-ray data.
@@ -57,5 +62,6 @@ A project saved on X-rays with a magnetic model holds a fit that included the mo
 
 - The whole app is run in tests: open a project, go over another page, load new data, save, and compare with a page that never saw a project. Three pages, with and without a detour.
 - Each rule has tests in `src/app/singleCrystalRadiation.test.ts`, `src/app/singleCrystalMagneticXray.test.ts` and `src/app/ui/newDataAfterProject.dom.test.ts`. Those for a changed behaviour were seen failing first.
+- 1200 invented files, a quarter of them without wrong measurements, each through five changes of radiation. Where the radiation suits the data, the filter never left none if it had left some before this change; without the middle ratio it did in 20 cases.
 - 12,000 random steps on the page without a change of radiation: saved project, R factors and calculated F² are the same as before, digit by digit.
 - 20,000 random steps with changes of radiation: opening a saved page gives the same F²; X-rays give what the page without a magnetic model gives; a held scale and the omissions are the same after going there and back.
