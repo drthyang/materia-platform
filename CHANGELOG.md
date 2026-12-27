@@ -482,8 +482,9 @@ release fixes bugs.
 - On constant-wavelength data, a nuclear reflection just outside the measured range is now drawn when
   part of its peak lies inside the range. It was left out, so the first and last points of a pattern
   could be calculated too low. No line past 2θ = 170° is added, so data that end near or past 170° gain
-  little or nothing. For data that begin below 0° or end above 180°, reflections inside the data
-  are no longer missing from the curve, the tick marks and the tables (`docs/reports/2026-12-26-peaks-at-the-edge.md`).
+  little or nothing. For data that begin below 0° or end above 180°, nuclear reflections inside the data
+  are no longer missing from the curve, the tick marks and the tables; magnetic satellites still are
+  (`docs/reports/2026-12-26-peaks-at-the-edge.md`).
 - A file recognised as G(r) whose rows run from high r down to low is read as the same file in rising
   order. A falling G(r) file that is taken for S(Q) is still misread.
 - A CIF that lists the operations of an R group in the reverse setting no longer gets the obverse centring as well

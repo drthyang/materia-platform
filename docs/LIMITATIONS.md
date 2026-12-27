@@ -492,12 +492,24 @@ approximate, however plausible its output looks.
   whose peaks reach into them, but none past 2θ = 170° (the Bragg angle at the
   main wavelength), because the width formulas grow without limit near 180°.
   Data that end near or past 170° gain little or nothing: such a line's part
-  inside them is missing. The tick marks and the reflection tables list
+  inside them is missing. Two more lines past the data's short-d end are not
+  drawn although their peaks reach in, as on time of flight: one below half the
+  d of the last point (broad peaks on data that end at low angle: a cell of
+  4.5 Å, data from 2° to 8°, pseudo-Voigt peaks 0.8° wide), and one whose peak
+  reaches over others that do not (a broad line near 170°). The tick marks and the reflection tables list
   the data's own range only. Magnetic satellites, the Le Bail fit and the cell
   check still take their lines from the data's own range: one just beyond it
   whose tail reaches in is not drawn there. At k = 0, where a magnetic line
   falls on a nuclear one, a line just beyond the data is drawn with its
   nuclear part only.
+- A constant-wavelength fit's cell esd can be far too small when a line lies
+  within about 0.02° of 2θ = 170°, or of an end of the data that lies past
+  170°, on either side of it, inside the data too. The step the derivative is
+  taken with (10⁻⁵ of the cell length) then takes the line into or out of the
+  list, and the curve jumps. Seen: 3 to 130 times too small on data from 30°,
+  and more on data from 171° to 175°. At the data's end this is as it was
+  before the lines beyond it were drawn; an end below 170° no longer has it,
+  except for the magnetic satellites, whose list stops there.
 - NOMAD bank 4 at long time of flight: the bundled NOMAD 2023A instrument
   file's profile does not describe the bank past about 15000 µs. Its Si
   standard has no usable bank-4 line beyond 14785 µs, so the widths there are
