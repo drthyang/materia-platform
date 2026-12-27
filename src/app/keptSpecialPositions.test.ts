@@ -27,7 +27,7 @@ import * as Powder from "@/app/powderPage";
 import { DEFAULT_INSTRUMENT } from "@/app/powderSession";
 import { powderWorkspaceFrom, projectFileFor, sessionFromPowderWorkspace } from "@/app/projectIo";
 import * as Crystal from "@/app/singleCrystalPage";
-import { keptNote, nearNote } from "@/app/snapNote";
+import { keptNote, nearNote, noticeAtStep, siteNotes } from "@/app/snapNote";
 import { leftNearSpecial, snapProjectStructures } from "@/app/snapOnOpen";
 
 const cif = (x: string, y: string, z = "0.25", group = "P -3 m 1"): string => `data_x
@@ -152,7 +152,8 @@ describe("a project saved with an atom at 0.333, 0.667", () => {
     const open = reopen(s, powderWorkspace(powderSession(s)));
     expect(open.snapped.map((x) => x.label)).toEqual(["Fe1"]);
     expect(open.structures[0]!.sites[0]!.position).toEqual([1 / 3, 2 / 3, 0.25]);
-    expect(leftNearSpecial([s], open.structures, open.workspace)).toEqual({ kept: [], near: [] });
+    const { placed, ...left1 } = leftNearSpecial([s], open.structures, open.workspace);
+    expect([placed, left1]).toEqual([open.snapped, { kept: [], near: [] }]);
     // Written with two decimals: only the 0.1 Å warning covers it.
     const two = { ...s, sites: s.sites.map((q, i) => (i === 0 ? { ...q, position: [0.33, 0.67, 0.25] as Vec3 } : q)) };
     const left = leftNearSpecial([two], [two], open.workspace);
@@ -190,6 +191,40 @@ describe("beside a coordinate with four decimals", () => {
     const left = leftNearSpecial([s], open.structures, open.workspace);
     expect(left.kept).toEqual([{ label: "Fe1", index: 0, times, special }]);
     expect(left.near).toEqual([]);
+    // z alone may have moved: the atom is not said to be placed as well.
+    expect(left.placed).toEqual([]);
+  });
+
+  it("an atom still off the position after its z moved gets the 0.1 Å warning alone, the others are placed", () => {
+    const s = { ...at([0.33, 0.67, 0.2496]), sites: [at([0.33, 0.67, 0.2496]).sites[0]!, { ...h.sites[1]!, position: [0.3333, 0.6667, 0.75] as Vec3 }] };
+    const open = reopen(s, powderWorkspace(powderSession(s)));
+    expect(open.snapped.map((x) => x.label)).toEqual(["Fe1", "Mg1"]);
+    const left = leftNearSpecial([s, s], [open.structures[0]!, open.structures[0]!], open.workspace);
+    expect([left.kept, left.near, left.placed].map((l) => l.map((x) => x.label))).toEqual([[], ["Fe1", "Fe1"], ["Mg1", "Mg1"]]);
+  });
+});
+
+describe("the line of a structure file's load", () => {
+  it("one for an atom: warned about, or left as read, it is not called placed", () => {
+    const read = parseCifWithSnaps(cif("0.33", "0.67", "0.2496", "P 63/m m c").replace("Mg1 Mg 0 0 0", "Mg1 Mg 0.3333 0.6667 0.75"));
+    expect(read.snapped.map((s) => s.label)).toEqual(["Fe1", "Mg1"]);
+    expect(siteNotes(read.structure, read.snapped, "x.cif")).toBe("Placed 1 site exactly on its special position (x.cif rounds it): Mg1 moved 0.00023 Å. 1 atom is almost on a special position: Fe1, 0.0400 Å from its own symmetry copy, is counted 6 times in the cell (on the special position: 2). Write its coordinates with more decimals, or ignore this if the atom is truly split.");
+    const { structure, snapped, ...tied } = parseShelxIns(ins("21.0", "1 0.333"));
+    expect(siteNotes(structure, snapped, "x.ins", tied)).toBe("Fe1 left as read: its coordinates are tied by a free variable.");
+  });
+});
+
+describe("the notice at another step of the history", () => {
+  it.each([
+    ["the line of the replacement gives way to the step's", "OLD", "OLD", "NOW", "NOW"],
+    ["the notes beside it stay", "Before. OLD After.", "OLD", "NOW", "Before. NOW After."],
+    ["and stay alone where nothing holds", "OLD After.", "OLD", null, "After."],
+    ["nothing holds, nothing else said", "OLD", "OLD", null, null],
+    ["a line comes back beside another notice", "Else.", null, "NOW", "Else. NOW"],
+    ["a dismissed line that still holds stays away", null, "OLD NOW", "NOW", null],
+    ["another notice alone is left", "Else.", "OLD", null, "Else."],
+  ])("%s", (_what, notice, shown, now, then) => {
+    expect(noticeAtStep(notice, shown, now)).toBe(then);
   });
 });
 

@@ -2,10 +2,12 @@
  * The notice a structure file's load shows when sites were placed exactly on
  * their special positions (specialPositions.ts): which, and by how much; the
  * warning beside it for atoms left almost on one; and the line of an opened
- * project for those that stay as saved. User-facing lines only; nothing the
- * Agent reads.
+ * project for those that stay as saved. One line for an atom: one that moved on
+ * a coordinate and is still off its special position is not called placed.
+ * User-facing lines only; nothing the Agent reads.
  */
-import type { KeptPosition, NearSpecial, SiteSnap } from "@/core/crystal/specialPositions";
+import { nearSpecialPositions, type KeptPosition, type NearSpecial, type SiteSnap } from "@/core/crystal/specialPositions";
+import type { StructureModel } from "@/core/crystal/types";
 
 /** How many sites a line names before "and N more". */
 const LISTED = 6;
@@ -51,4 +53,29 @@ export function tiedNote(labels: readonly string[]): string | null {
   return labels.length === 1
     ? `${labels[0]} left as read: its coordinates are tied by a free variable.`
     : `${labels.join(", ")} left as read: their coordinates are tied by free variables.`;
+}
+
+/** Notes side by side in one notice, or null when there is none. */
+export const joinedNotes = (...notes: readonly (string | null | undefined)[]): string | null => notes.filter(Boolean).join(" ") || null;
+
+/** The atoms that moved and are not among those `left` off their special positions. */
+export const placedOf = (snapped: readonly SiteSnap[], left: readonly { readonly index: number }[]): SiteSnap[] => snapped.filter((s) => !left.some((l) => l.index === s.index));
+
+/** What a structure file's load says of its atoms' places: those placed, those a free variable ties (SHELX) and those left almost on a special position. */
+export function siteNotes(structure: StructureModel, snapped: readonly SiteSnap[], file: string, tied: { readonly leftAsRead: readonly string[]; readonly leftAsReadAt: readonly number[] } = { leftAsRead: [], leftAsReadAt: [] }): string | null {
+  const near = nearSpecialPositions(structure).filter((n) => !tied.leftAsReadAt.includes(n.index));
+  return joinedNotes(snapNote(placedOf(snapped, near), file), tiedNote(tied.leftAsRead), nearNote(near));
+}
+
+/**
+ * The notice once the page goes to another step of the history: what the notice
+ * said of the atoms' places (`shown`) gives way to what holds there (`now`), and
+ * its other notes stay. A line that still holds and was dismissed stays away.
+ */
+export function noticeAtStep(notice: string | null, shown: string | null, now: string | null): string | null {
+  if (shown && notice?.includes(shown)) {
+    const [before, after] = [notice.slice(0, notice.indexOf(shown)), notice.slice(notice.indexOf(shown) + shown.length)];
+    return joinedNotes(before.trim(), now, after.trim());
+  }
+  return now && shown?.includes(now) ? notice : joinedNotes(notice, now);
 }

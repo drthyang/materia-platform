@@ -21,7 +21,8 @@
  */
 import type { StructureModel } from "@/core/crystal/types";
 import type { Workspace } from "@/core/project/types";
-import { keptPositions, nearSpecialPositions, snapStoredStructure, type KeptPosition, type NearSpecial, type SiteSnap } from "@/core/crystal/specialPositions";
+import { keptPositions, nearSpecialPositions, siteSnap, snapStoredStructure, type KeptPosition, type NearSpecial, type SiteSnap } from "@/core/crystal/specialPositions";
+import { placedOf } from "@/app/snapNote";
 
 /** The structures with their sites on their exact special positions, and the sites moved (all phases, in order). */
 export function snapProjectStructures(structures: readonly StructureModel[], workspace: Workspace): { readonly structures: readonly StructureModel[]; readonly snapped: readonly SiteSnap[] } {
@@ -41,18 +42,26 @@ export const inLocalStructure = <T extends { readonly label: string }>(atoms: re
 /**
  * The atoms left near a special position in a project whose `saved` structures
  * opened as `opened`: those that stay as saved though a structure file's load
- * would place them, and the others. A PDF's local structure comes last.
+ * would place them, and the others. A PDF's local structure comes last. `placed`:
+ * the atoms the opening moved that are in neither list (of 0.333, 0.667, 0.2496
+ * it moves z alone).
  */
-export function leftNearSpecial(saved: readonly StructureModel[], opened: readonly StructureModel[], workspace: Workspace): { readonly kept: readonly KeptPosition[]; readonly near: readonly NearSpecial[] } {
-  const left = (before: StructureModel, after: StructureModel): { kept: KeptPosition[]; near: NearSpecial[] } => {
+export function leftNearSpecial(saved: readonly StructureModel[], opened: readonly StructureModel[], workspace: Workspace): { readonly kept: readonly KeptPosition[]; readonly near: readonly NearSpecial[]; readonly placed: readonly SiteSnap[] } {
+  const left = (before: StructureModel, after: StructureModel): { kept: KeptPosition[]; near: NearSpecial[]; placed: SiteSnap[] } => {
     const kept = keptPositions(before);
-    return { kept, near: nearSpecialPositions({ ...after, sites: after.sites.filter((_, j) => !kept.some((k) => k.index === j)) }) };
+    const near = nearSpecialPositions(after).filter((n) => !kept.some((k) => k.index === n.index));
+    const moved = after.sites.flatMap((site, j) => {
+      const from = before.sites[j]!.position;
+      return from.every((v, k) => v === site.position[k]) ? [] : [siteSnap(after.cell, site.label, j, from, site.position)];
+    });
+    return { kept, near, placed: placedOf(moved, [...kept, ...near]) };
   };
   const phases = saved.map((s, i) => left(s, opened[i]!));
   const local = workspace.technique === "pdf" ? workspace.localStructure?.structure : undefined;
-  const own = local ? left(local, local) : { kept: [], near: [] };
+  const own = local ? left(local, local) : { kept: [], near: [], placed: [] };
   return {
     kept: [...phases.flatMap((p) => p.kept), ...inLocalStructure(own.kept)],
     near: [...phases.flatMap((p) => p.near), ...inLocalStructure(own.near)],
+    placed: phases.flatMap((p) => p.placed),
   };
 }

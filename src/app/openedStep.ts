@@ -18,15 +18,15 @@ import { pdfPage, workspaceOf as pdfWorkspaceOf } from "@/app/pdfPage";
 import { modulatedInputsFrom, NEW_MODULATED, powderWorkspaceFrom, sessionFromPowderWorkspace } from "@/app/projectIo";
 import { kTextOnFile } from "@/app/intExport";
 import { singleCrystalPage, workspaceOf as singleCrystalWorkspaceOf } from "@/app/singleCrystalPage";
-import { snapProjectStructures } from "@/app/snapOnOpen";
+import { leftNearSpecial, snapProjectStructures } from "@/app/snapOnOpen";
 
-/** What a step puts on the page, read as a project file is, and the note its reading gives. Throws for a step that cannot be opened. */
-export function openStep(history: ProjectHistory, id: string): { readonly snapshot: Snapshot; readonly note: string | null; readonly keepPowderRows?: boolean } {
+/** What a step puts on the page, read as a project file is, the note its reading gives and its atoms left near a special position. Throws for a step that cannot be opened. */
+export function openStep(history: ProjectHistory, id: string): { readonly snapshot: Snapshot; readonly note: string | null; readonly left: ReturnType<typeof leftNearSpecial>; readonly keepPowderRows?: boolean } {
   const step = restoreHistoryStep(history, id);
   // A step's structures are read as a project's are; the open said which sites moved.
   const { structures } = snapProjectStructures(step.structures, step.workspace);
   const { workspace, ...opening } = reopenedWorkspace(structures, step.workspace, step.structures);
-  return { snapshot: { structures, workspace }, ...opening };
+  return { snapshot: { structures, workspace }, left: leftNearSpecial(step.structures, structures, step.workspace), ...opening };
 }
 
 /** The workspace the page writes when `ws` was just opened on it and nothing was changed. */

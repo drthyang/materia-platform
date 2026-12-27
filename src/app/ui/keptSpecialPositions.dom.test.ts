@@ -3,7 +3,8 @@
  * A project whose atom stands at 0.333, 0.667 for 1/3, 2/3 opens as it was
  * saved on every page, and the page says so; saved again it holds the same
  * model; its structure file in its place puts the atom there. The PDF page's
- * own loads, a local structure's and a parent's, say what the others say.
+ * own loads, a local structure's and a parent's, say what the others say. Back
+ * and Forward say what holds at the step they go to, and no atom gets two lines.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
@@ -17,6 +18,7 @@ import { powderWorkspaceFrom, projectFileFor } from "@/app/projectIo";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfPattern, PowderPattern } from "@/core/diffraction/types";
 import { parseProject, serializeProject } from "@/core/project/io";
+import { recordStep, type ProjectHistory } from "@/core/project/history";
 import type { ProjectFile, Workspace } from "@/core/project/types";
 import { parseCif } from "@/parsers/cif";
 
@@ -68,7 +70,7 @@ async function put(input: HTMLInputElement, text: string, name: string): Promise
   await wait(400);
 }
 
-async function open(structure: StructureModel, ws: Workspace) {
+async function open(structure: StructureModel, ws: Workspace, history?: ProjectHistory) {
   vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("no network"))));
   vi.spyOn(console, "info").mockImplementation(() => {});
   const saved: Blob[] = [];
@@ -78,7 +80,7 @@ async function open(structure: StructureModel, ws: Workspace) {
   root = createRoot(host);
   await act(async () => root!.render(createElement(App)));
   const inputs = () => [...host.querySelectorAll<HTMLInputElement>("input[type=file]")];
-  await put(inputs().find((i) => /json/.test(i.accept))!, serializeProject(projectFileFor({ structures: [structure], workspace: ws, title: "old" })), "old.json");
+  await put(inputs().find((i) => /json/.test(i.accept))!, serializeProject(projectFileFor({ structures: [structure], workspace: ws, title: "old", ...(history ? { history } : {}) })), "old.json");
   const save = async (): Promise<ProjectFile> => {
     saved.length = 0;
     const b = [...host.querySelectorAll<HTMLButtonElement>("button")].find((x) => /^Save/.test((x.getAttribute("aria-label") ?? x.textContent ?? "").trim()))!;
@@ -114,6 +116,61 @@ describe.each(Object.keys(workspaces))("a %s project with an atom at 0.333, 0.66
   });
 });
 
+describe.each(Object.keys(workspaces))("on the %s page", (page) => {
+  /** Fe1 at 2c of P6₃/mmc as an earlier version stored it, z on its mirror but for 0.0004: the opening moves z alone. */
+  const h = parseCif(cif("1/3", "2/3").replace("P -3 m 1", "P 63/m m c"), "loaded");
+  const s: StructureModel = { ...h, sites: h.sites.map((q, i) => (i === 0 ? { ...q, position: [0.333, 0.667, 0.2496] } : q)) };
+  const load = (inputs: () => HTMLInputElement[]) => inputs().filter((i) => new RegExp(page === "single crystal" ? "^Load CIF" : "^Replace CIF").test(i.closest("label")?.textContent ?? "")).pop()!;
+  const press = async (host: HTMLElement, name: RegExp): Promise<void> => {
+    const b = [...host.querySelectorAll<HTMLButtonElement>("button")].find((x) => name.test(x.getAttribute("aria-label") ?? x.title ?? ""));
+    expect(b, String(name)).toBeDefined();
+    await act(async () => b!.click());
+    await wait(300);
+  };
+  const lines = (host: HTMLElement) => ["Placed", "stays as saved", "from its own symmetry copy"].map((t) => host.textContent!.split(t).length - 1);
+
+  it("an atom moved on z and still off the position stays as saved, and is not called placed", async () => {
+    const { host, save } = await open(s, workspaces[page]!(s));
+    expect(host.textContent).toContain(NOTE);
+    expect(lines(host)).toEqual([0, 1, 0]);
+    const steps = (await save()).history!.steps;
+    expect(steps.map((x) => x.label)).toEqual(["Opened old.json"]);
+  });
+
+  it("nor by the step recorded for a move at the opening of a project with a history", async () => {
+    const history = recordStep(null, { structures: [s], workspace: workspaces[page]!(s), kind: "load", label: "Loaded" });
+    const { host, save } = await open(s, workspaces[page]!(s), history);
+    expect(lines(host)).toEqual([0, 1, 0]);
+    expect((await save()).history!.steps.map((x) => x.label)).toEqual(["Loaded", "Opened old.json"]);
+  });
+
+  it("nor by a file's load, which warns", async () => {
+    const { host, inputs } = await open(h, workspaces[page]!(h));
+    expect(lines(host)).toEqual([0, 0, 0]);
+    await put(load(inputs), cif("0.33", "0.67").replace("P -3 m 1", "P 63/m m c").replace(" 0.25 ", " 0.2496 "), "x.cif");
+    expect(lines(host)).toEqual([0, 0, 1]);
+  });
+
+  // A single crystal's "Load CIF" starts a history of its own.
+  it.skipIf(page === "single crystal")("Back shows what holds at the step, and Forward again what holds there", async () => {
+    const { host, inputs } = await open(s, workspaces[page]!(s));
+    await put(load(inputs), cif("0.33", "0.67"), "x.cif");
+    expect(lines(host)).toEqual([0, 0, 1]);
+    await press(host, /^(Back one step|Step back|Undo)/i);
+    expect(host.textContent).toContain(NOTE);
+    expect(lines(host)).toEqual([0, 1, 0]);
+    await press(host, /^(Forward one step|Step forward|Redo)/i);
+    expect(lines(host)).toEqual([0, 0, 1]);
+    // A file that says nothing in its place: Back says it again, Forward takes it away.
+    await put(load(inputs), cif("1/3", "2/3"), "y.cif");
+    expect(lines(host)).toEqual([0, 0, 0]);
+    await press(host, /^(Back one step|Step back|Undo)/i);
+    expect(lines(host)).toEqual([0, 0, 1]);
+    await press(host, /^(Forward one step|Step forward|Redo)/i);
+    expect(lines(host)).toEqual([0, 0, 0]);
+  });
+});
+
 describe("the PDF page's own structure loads", () => {
   /** Fe1 to place; Al1, with two decimals, to warn about. */
   const two = cif("0.333", "0.667").replace(/O1 O.*\n/, "Al1 Al 0.33 0.67 0.75 0.005\n");
@@ -134,6 +191,15 @@ describe("the PDF page's own structure loads", () => {
     expect(host.textContent).toContain(`${placed(" (local structure)")} ${near(" (local structure)")}`);
     const ws = (await save()).workspace;
     expect(ws.technique === "pdf" && ws.localStructure?.structure.sites[0]!.position).toEqual([1 / 3, 2 / 3, 0.25]);
+    // Back to the step without it: neither line is left; Forward warns again.
+    const press = async (name: RegExp): Promise<void> => {
+      await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button")].find((x) => name.test(x.getAttribute("aria-label") ?? x.title ?? ""))!.click());
+      await wait(300);
+    };
+    await press(/^(Back one step|Step back|Undo)/i);
+    expect(host.textContent).not.toContain("(local structure)");
+    await press(/^(Forward one step|Step forward|Redo)/i);
+    expect(host.textContent).toContain(near(" (local structure)"));
   });
 
   it("a parent structure's: both lines", async () => {

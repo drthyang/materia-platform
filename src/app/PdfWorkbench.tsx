@@ -30,8 +30,7 @@ import { KSearchPanel } from "@/components/KSearchPanel";
 import type { MagneticFit } from "@/app/magneticStep";
 import { structuralSubgroupLattice } from "@/core/crystal/subgroupTree";
 import { parseCifWithSnaps } from "@/parsers/cif";
-import { nearSpecialPositions } from "@/core/crystal/specialPositions";
-import { nearNote, snapNote } from "@/app/snapNote";
+import { siteNotes } from "@/app/snapNote";
 import { inLocalStructure } from "@/app/snapOnOpen";
 import { parseModeCif } from "@/parsers/modeCif";
 import {
@@ -95,7 +94,7 @@ function rwInk(rw: number): string {
   return color.warnInk;
 }
 
-export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructure = false, client, step = 0, onStep, onMagneticPresent, onNotice, exportsRef, onLoadData, onLoadCif, onReplaceCif, onAddPhase, onRemovePhase, presetValues, presetFitRange, restore, stepHistory, agentLink }: {
+export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructure = false, client, step = 0, onStep, onMagneticPresent, onNotice, onLoadNotes, exportsRef, onLoadData, onLoadCif, onReplaceCif, onAddPhase, onRemovePhase, presetValues, presetFitRange, restore, stepHistory, agentLink }: {
   structure: StructureModel;
   pattern: PdfPattern;
   /** Active workflow step (0 = refinement, 1 = magnetic PDF analysis). */
@@ -106,6 +105,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   onMagneticPresent?: (present: boolean) => void;
   /** Show a notice in the shell or clear it after a successful CIF load. */
   onNotice?: (text: string | null) => void;
+  /** The notes of a CIF this page loads: of its atoms' places (siteNotes), then the file's others. */
+  onLoadNotes?: (places: string | null, ...cifNotes: (string | null)[]) => void;
   /** Additional crystallographic phases (multi-phase G(r) sum). */
   extraPhases?: readonly StructureModel[];
   /** True once the user replaced the bundled structure — the load button then
@@ -471,16 +472,11 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     console.error(`[status] ${message}`);
   }
 
-  /** The notes of a CIF this page loads, in the order App.showSnapNote gives a structure's. */
-  function showCifNotes(...notes: (string | null)[]): void {
-    onNotice?.(notes.filter(Boolean).join(" ") || null);
-  }
-
   /** A CIF loaded as the two-phase fit's local structure (withLocalStructure): one History step. */
   async function loadLocalStructure(file: File): Promise<void> {
     try {
       const { structure: parsed, snapped, symbolNote, numberNote } = parseCifWithSnaps(await file.text(), `local-${Date.now().toString(36)}`);
-      showCifNotes(snapNote(inLocalStructure(snapped), file.name), nearNote(inLocalStructure(nearSpecialPositions(parsed))), symbolNote, numberNote);
+      onLoadNotes?.(siteNotes({ ...parsed, sites: inLocalStructure(parsed.sites) }, inLocalStructure(snapped), file.name), symbolNote, numberNote);
       const name = parsed.name || file.name.replace(/\.[^.]+$/, "");
       setModel(withLocalStructure(modelRef.current, parsed, name));
       stepHistory?.requestStep("settings", `Local structure: ${name}`);
@@ -772,7 +768,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
         return;
       }
       setModel(decomposed.model);
-      showCifNotes(snapNote(snapped, file.name), nearNote(nearSpecialPositions(parent)), symbolNote, numberNote);
+      onLoadNotes?.(siteNotes(parent, snapped, file.name), symbolNote, numberNote);
       setLive(null);
       stepHistory?.requestStep("settings", `Distortion modes against ${parent.name || file.name}`);
       console.info(`[status] distortion modes: ${decomposed.message}`);
@@ -793,7 +789,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
         return;
       }
       setModel(loadedModes.model);
-      showCifNotes(parsed.symbolNote, parsed.numberNote);
+      onLoadNotes?.(null, parsed.symbolNote, parsed.numberNote);
       setLive(null);
       stepHistory?.requestStep("settings", `Mode CIF: ${loadedModes.label}`);
       console.info(`[status] mode CIF: ${loadedModes.message}`);
