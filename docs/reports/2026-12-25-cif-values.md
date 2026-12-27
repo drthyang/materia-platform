@@ -47,7 +47,7 @@ A file with a value like `5,431` used to load with a wrong number and is now ref
 
 ## Not done
 
-- A partial U row is used only for `Uani` when there is no complete, nonzero B row. Partial and all-zero B rows are never used. Beta tensors are still not read.
+- A partial U row is used only for `Uani` when there is no complete, nonzero B row. Partial and all-zero B rows are never used. See [the next day's change to partial rows and beta tensors](./2026-12-26-cif-wavelength-beta.md).
 - ISODISTORT mode amplitudes and formulas use their own number reader (`num` in `src/parsers/modeCif.ts`). It reads `1/2/3` as 0.5.
 - A project saved from such a CIF keeps the old values. It does not hold the CIF, so MATERIA cannot detect this. The changelog says to load the CIF again.
 - Whole-number fields (space-group number, disorder group, multiplicity, ids in mode CIFs) are still read up to the first odd character. That is not part of this change.
