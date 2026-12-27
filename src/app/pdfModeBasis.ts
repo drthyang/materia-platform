@@ -210,7 +210,14 @@ function atomicReopen(structure: StructureModel, ws: PdfWorkspace, saved: readon
 export function reopenedWorkspace(structures: readonly StructureModel[], ws: Workspace, saved = structures, onPage?: (structures: readonly StructureModel[], ws: Workspace) => readonly StructureModel[]): { readonly workspace: Workspace; readonly note: string | null; readonly reminder?: string; readonly structures?: readonly StructureModel[]; readonly keepPowderRows?: boolean } {
   const opened = reopenedByPage(structures, ws);
   let page: readonly StructureModel[] | undefined;
-  const sites = sharedSitesOf(saved, structures, ws, onPage && (() => (page ??= onPage(structures, opened.workspace))));
+  const sites = sharedSitesOf(saved, structures, ws, onPage && (() => {
+    try {
+      page ??= onPage(structures, opened.workspace);
+    } catch {
+      page = []; // A damaged project's page cannot be built: no distance is known, and the opening goes on.
+    }
+    return page;
+  }));
   // A moment in Cartesian components that the magnetic modes drive (a project written by hand or by an MCP client): read along the
   // crystal axes now, which changes its calculated intensities. The model is taken along the axes (so a save by this version stores it
   // so, and says this no more), its saved fit is not shown and its esds go, the values stay. Said in one line, the page only.
@@ -236,7 +243,7 @@ export function reopenedWorkspace(structures: readonly StructureModel[], ws: Wor
     }
   }
   const said = (text?: string | null): string | null => [opened.note, cartesian, text].filter(Boolean).join(" ") || null;
-  return { workspace, note: said(sites?.note), ...(sites?.reminder ? { reminder: said(sites.reminder)! } : {}), ...(sites?.structures ? { structures: sites.structures } : {}), ...(sites?.found && workspace.technique === "powder" ? { keepPowderRows: true } : {}) };
+  return { workspace, note: said(sites?.note), ...(sites?.reminder ? { reminder: said(sites.reminder)! } : {}), ...(sites?.structures ? { structures: sites.structures } : {}), ...(sites?.keepRows && workspace.technique === "powder" ? { keepPowderRows: true } : {}) };
 }
 
 /** The workspace with its magnetic models along the crystal axes of the cell at its values, and without its saved fit or esds. */

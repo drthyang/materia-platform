@@ -264,6 +264,8 @@ export function App(): JSX.Element {
   // A user-facing problem from the last project open. The app has no status
   // bar (status goes to the console), but a refused file must be seen.
   const [notice, setNotice] = useState<string | null>(null);
+  /** The warning of an earlier save as the opened project or step has it, which can stand first in the notice. */
+  const reminder = useRef<string | undefined>(undefined);
   // When a CIF names a space group that fits several settings (e.g. "F d -3 m",
   // origin choice 1 or 2) and lists no operations, the user picks one here —
   // the setting is never guessed. A CIF with no symmetry at all is offered P 1.
@@ -424,7 +426,11 @@ export function App(): JSX.Element {
     const withLive = recordNow("edit") ?? history; // unrecorded changes become a step first
     setHistory(moveTo(withLive, id));
     applyWorkspace(opened.snapshot.structures, opened.snapshot.workspace, opened.keepPowderRows);
+    const shown = reminder.current;
+    reminder.current = opened.reminder;
     if (opened.note) setNotice(opened.note);
+    // The project's reminder gives way to what still holds at this step; any other notice stays.
+    else if (shown) setNotice((n) => (n?.startsWith(shown) ? `${opened.reminder ?? ""}${n.slice(shown.length)}`.trim() || null : n));
     setMessage(`Went to step ${id}.`);
   }
 
@@ -914,6 +920,7 @@ export function App(): JSX.Element {
     // The sites the open placed on their special positions: the same line a structure file's load shows.
     const placed = snapNote(snapped, sourceName);
     if (placed) setMessage(placed);
+    reminder.current = reopened.reminder;
     setNotice([reopened.reminder ?? reopened.note, placed].filter(Boolean).join(" ") || null);
     // A project stores the resolved pattern, not the detector's reasoning.
     setDetection(null);

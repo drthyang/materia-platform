@@ -100,4 +100,22 @@ describe("withinDistance", () => {
     expect(near).toBeGreaterThan(300);
     expect(notRounded).toBeGreaterThan(5);
   });
+
+  const cube: UnitCell = { a: 6, b: 6, c: 6, alpha: 90, beta: 90, gamma: 90 };
+  it.each<[string, Partial<UnitCell>]>([
+    ["no length", { a: 0 }],
+    ["flat", { alpha: 120, beta: 120, gamma: 120 }],
+    ["almost flat", { alpha: 120, beta: 120, gamma: 120 - 1e-9 }],
+    ["impossible angles", { alpha: 150, beta: 150, gamma: 150 }],
+    ["not a number", { b: NaN }],
+    ["infinite", { c: Infinity }],
+  ])("finds nothing close in a cell that is none, and ends: %s", (_, damage) => {
+    expect(withinDistance({ ...cube, ...damage }, [0.1, 0.2, 0.3], [0.1, 0.2, 0.3], 0.2)).toBe(false);
+  });
+
+  it("ends for coordinates of any size", () => {
+    expect(withinDistance(cube, [0, 0.1, 0], [1e17, 0, 0], 0.2)).toBe(false);
+    expect(withinDistance(cube, [0, 0, 0], [1e17, 0, 0], 0.2)).toBe(true);
+    expect(withinDistance(cube, [0, 0, 0], [Infinity, 0, 0], 0.2)).toBe(false);
+  });
 });

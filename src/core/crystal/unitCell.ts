@@ -9,7 +9,7 @@
 
 import type { Mat3, Vec3 } from "@/core/math/types";
 import type { UnitCell } from "@/core/crystal/types";
-import { inverse, mulVec } from "@/core/math/mat3";
+import { determinant, inverse, mulVec } from "@/core/math/mat3";
 
 const DEG = Math.PI / 180;
 
@@ -55,13 +55,18 @@ export function fractionalReach(cell: UnitCell, distance: number): [number, numb
  * most `distance` (Å) apart. Every translation that can bring them that close
  * is tried (`fractionalReach`): in an oblique cell the nearest image need not
  * be the one with each coordinate rounded. The 1e-9 Å is for rounding, so
- * `distance` itself counts.
+ * `distance` itself counts. False in what is no cell: one without a volume, or
+ * with lattice planes closer than distance/50, where the search would not end.
  */
 export function withinDistance(cell: UnitCell, a: Vec3, b: Vec3, distance: number): boolean {
   const limit = distance + 1e-9;
   const g = metricTensor(cell);
-  const [us, vs, ws] = fractionalReach(cell, limit).map((reach, k) => {
-    const d = b[k]! - a[k]!;
+  if (!(determinant(g) > 1e-300)) return false;
+  const reaches = fractionalReach(cell, limit);
+  if (!reaches.every((reach) => reach <= 50)) return false;
+  const [us, vs, ws] = reaches.map((reach, k) => {
+    const whole = b[k]! - a[k]!;
+    const d = whole - Math.round(whole);
     const images: number[] = [];
     for (let n = Math.ceil(-d - reach); n <= -d + reach; n++) images.push(d + n);
     return images;

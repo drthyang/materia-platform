@@ -168,7 +168,7 @@ it.each([false, true])("keeps the saved powder rows and fit when one site was re
   expect(result).toEqual(lastResult);
 });
 
-it("adds the missing powder tie for a genuine shared site, and for atoms a step snaps together", () => {
+it("adds the missing powder tie only for a genuine shared site, even when a step snaps the atoms together", () => {
   const parameters = params.map((p) => {
     if (p.id !== "occ_O1") return p;
     const { expression: _tie, ...row } = p;
@@ -184,7 +184,7 @@ it("adds the missing powder tie for a genuine shared site, and for atoms a step 
   const { snapshot, note, keepPowderRows } = openStep(history, history.current);
   expect(note).toBeNull();
   const page = untouched(snapshot.structures, snapshot.workspace, keepPowderRows);
-  expect(page.refinement.parameters).toEqual(params);
+  expect(page.refinement.parameters).toEqual(parameters);
   expect(isCurrentStep(history, { ...snapshot, workspace: page })).toBe(true);
 });
 
@@ -920,11 +920,23 @@ describe("atoms that share one moment within 0.2 Å", () => {
       expect(shown(project(technique, [at("Fe1", fe), at("Ni1", ni)], {}))).toEqual(joined());
     });
 
-    it("are three only when each two of them are that close", () => {
+    it("are a group of three where those that are that close stay joined", () => {
       const three = (ni: number, co: number) => shown(project(technique, [at("Fe1", 0.1), at("Ni1", 1.1 + ni / 6), at("Co1", -0.9 + co / 6)], {}));
       expect(three(0.15, 0.05)).toEqual(joined("Fe1+2"));
-      // Ni1 and Co1 are 0.3 Å apart, each 0.15 Å from Fe1.
-      expect(three(0.15, -0.15)).toMatchObject(parted(technique, ["Fe1", "Ni1", "Co1"]));
+      const named = (names: readonly string[]) => ({ ...parted(technique, names), ...(technique === "powder" ? { names: ["Fe1+2"] } : {}), note: expect.stringContaining("Fe1, Ni1, and Co1 were grouped into shared sites by mistake when this project was saved.") });
+      // Ni1 and Co1 are 0.3 Å apart, each 0.15 Å from Fe1: the first of them stays with it.
+      expect(three(0.15, -0.15)).toMatchObject(named(["Fe1+1", "Co1"]));
+      expect(three(0.5, 0.1)).toMatchObject(named(["Fe1+1", "Ni1"]));
+      expect(three(0.5, 0.6)).toMatchObject(named(["Fe1", "Ni1+1"]));
+      expect(three(0.5, 1)).toMatchObject(named(["Fe1", "Ni1", "Co1"]));
+    });
+
+    it("are left as they are at the next opening, and a new fit stays, when a third was separated", () => {
+      const file = project(technique, [at("Fe1", 0.1), at("Ni1", 1.1 + 0.5 / 6), at("Co1", -0.9 + 0.1 / 6)], {});
+      const next = shown(savedAgain(file, lastResult));
+      expect(next).toMatchObject({ names: technique === "powder" ? ["Fe1+2"] : ["Fe1+1", "Ni1"], fit: true });
+      expect(next.note === null).toBe(technique !== "powder");
+      expect(next.reminder === undefined).toBe(technique === "powder");
     });
 
     it("keep the moment while a B shared by mistake is named and separated", () => {
@@ -973,6 +985,26 @@ describe("atoms that share one moment within 0.2 Å", () => {
       expect(shown({ ...file, workspace: { ...file.workspace, refinement: { ...file.workspace.refinement, parameters } } as Workspace })).toMatchObject(parted(technique));
     });
 
+    it.each<[string, Partial<StructureModel["cell"]>, number]>([
+      ["a refined length of 0", {}, 0],
+      ["a refined length that is not finite", {}, Infinity],
+      ["a flat cell", { alpha: 120, beta: 120, gamma: 120 }, 6],
+      ["an impossible cell", { alpha: 150, beta: 150, gamma: 150 }, 6],
+      ["a loaded length of 0", { a: 0 }, 0],
+    ])("are not close in a damaged cell, which opens as before: %s", (_, cell, refined) => {
+      const file = project(technique, [at("Fe1", 0.1), at("Ni1", 1.11)], {});
+      const model = { ...file.structures[0]!, cell: { ...file.structures[0]!.cell, ...cell } };
+      const a = file.workspace.refinement.bindings.find((b) => b.kind === "cellLength")?.parameterId;
+      const parameters = file.workspace.refinement.parameters.map((p) => (p.id === a ? { ...p, value: refined } : p));
+      const damaged = { ...file, structures: [model], workspace: { ...file.workspace, refinement: { ...file.workspace.refinement, parameters } } as Workspace };
+      // The single-crystal page refines no cell: only the loaded one can be damaged there.
+      const whole = a === undefined && Object.keys(cell).length === 0;
+      const { note, snapshot: { workspace } } = openSnapshot(damaged);
+      if (whole) return expect(note).toBeNull();
+      expect(note).toContain("Fe1 and Ni1 were treated as one site by mistake when this project was saved.");
+      expect(workspace.refinement.lastResult !== undefined).toBe(technique === "powder");
+    });
+
     it.each([6, 200])("stay joined when only a special position parts them, unless by over 0.2 Å: a = %s Å", (a) => {
       const file = project(technique, [atom("Fe1", 0.0004), atom("Ni1", 1.0013)], {}, { cell: { a } });
       const opened = shown({ ...file, structures: [{ ...file.structures[0]!, spaceGroup: buildSpaceGroup(2) }] });
@@ -985,6 +1017,40 @@ describe("atoms that share one moment within 0.2 Å", () => {
     const file = (inverted: boolean) => project("singleCrystal", [at("Fe1", 0.1), at("Ni1", 1.13)], { pos_Ni1_0: 0.01 }, { extra: { inverted } });
     expect(shown(file(true))).toEqual(joined());
     expect(shown(file(false))).toMatchObject(parted("singleCrystal"));
+  });
+
+  it.each([[1.14, -0.04, 0.48], [1.135, -0.035, 0.42]])("are not one site for a shift that would join them on the other hand: Ni1 at %s, moved by %s, %s Å apart", (x, shift) => {
+    const file = (inverted: boolean) => project("singleCrystal", [at("Fe1", 0.1), at("Ni1", x)], { pos_Ni1_0: shift }, { extra: { inverted } });
+    expect(shown(file(true))).toMatchObject(parted("singleCrystal"));
+    expect(shown(savedAgain(file(true), lastResult))).toMatchObject({ note: null, names: ["Fe1", "Ni1"], fit: true });
+    expect(shown(file(false))).toEqual(joined());
+  });
+
+  it("are not close on a page that cannot be built: inverted in P -1", () => {
+    const file = project("singleCrystal", [at("Fe1", 0.1), at("Ni1", 1.11)], {}, { extra: { inverted: true } });
+    const { note, snapshot: { workspace } } = openSnapshot({ ...file, structures: [{ ...file.structures[0]!, spaceGroup: buildSpaceGroup(2) }] });
+    expect(note).toContain("Fe1 and Ni1 were treated as one site by mistake when this project was saved.");
+    expect(workspace.refinement.lastResult).toBeUndefined();
+  });
+
+  it.each<[string, number, readonly [string, number, number][], readonly string[]]>([
+    ["two", 2, [["Fe1", -0.0004, 0.5], ["Ni1", 1.0008, 0.18]], ["Fe1", "Ni1"]],
+    ["three", 2, [["Fe1", 0.0011, 1 / 3], ["Ni1", -0.9998, 1 / 3], ["Co1", 0.0013, 1 / 3]], ["Co1", "Ni1", "Fe1"]],
+  ])("leave the powder occupancies as saved beside the kept fit when a special position joins them: %s", (_, group, atoms, order) => {
+    const loaded = atoms.map(([label, x, occupancy]) => ({ ...atom(label, x), occupancy }));
+    const file = project("powder", loaded, {});
+    const model = { ...file.structures[0]!, spaceGroup: buildSpaceGroup(group) };
+    const spec = rows(file.workspace, model);
+    const one = { ...model, sites: order.map((l) => ({ ...loaded.find((a) => a.label === l)!, position: [0, 0, 0] as const })) };
+    const mag = buildMagneticModel(one, [0, 0, 0], order, model.spaceGroup.operations);
+    const refinement = { parameters: [...spec.params, ...mag.params], bindings: [...spec.bindings, ...mag.bindings], lastResult };
+    const saved = { ...file, structures: [model], workspace: { ...file.workspace, magnetic: mag.magnetic, refinement } as Workspace };
+    const { note, structures, workspace, keepPowderRows } = open(saved);
+    expect(note).toBeNull();
+    const page = untouched(structures, workspace, keepPowderRows).refinement;
+    const occupancies = (r: { readonly parameters: readonly RefinementParameter[] }) => r.parameters.filter((p) => p.kind === "occupancy").map((p) => [p.id, p.value, p.expression]);
+    expect(occupancies(page)).toEqual(occupancies(refinement));
+    expect(page.lastResult).toEqual(lastResult);
   });
 
   // Moments sit on the first phase alone: a project with them on another is refused.

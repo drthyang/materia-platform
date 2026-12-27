@@ -1,5 +1,6 @@
 import type { AtomSite, StructureModel, TakenAsOneSite } from "@/core/crystal/types";
 import { almostEqualFractional } from "@/core/crystal/symmetry";
+import { invertedModel } from "@/core/crystal/inversion";
 import { withinDistance } from "@/core/crystal/unitCell";
 import type { Vec3 } from "@/core/math/types";
 import { momentGroupLabel, momentRowId, momentRowLabel } from "@/core/magnetic/momentModel";
@@ -87,10 +88,11 @@ const anyPlace = (places: Places, a: string, b: string, test: (a: AtomSite, b: A
   places.some((sites) => sites.has(a) && sites.has(b) && test(sites.get(a)!, sites.get(b)!));
 const together = (a: AtomSite, b: AtomSite): boolean => almostEqualFractional(a.position, b.position, 1e-3);
 
-function splitOf(group: readonly string[], opened: Places): MomentSplit {
+/** Each atom, in order, joins the first part where it is together with the first atom, or close to every one. */
+function splitOf(group: readonly string[], opened: Places, close: (a: string, b: string) => boolean): MomentSplit {
   const parts: string[][] = [];
   for (const label of group) {
-    const part = parts.find(([first]) => anyPlace(opened, first!, label, together));
+    const part = parts.find((p) => anyPlace(opened, p[0]!, label, together) || p.every((l) => close(l, label)));
     if (part) part.push(label); else parts.push([label]);
   }
   return { from: momentGroupLabel(group), to: momentGroupLabel(parts[0]!), apart: parts.slice(1) };
@@ -102,9 +104,11 @@ function splitOf(group: readonly string[], opened: Places): MomentSplit {
  * two atoms the snap puts on one position are no mistake. Atoms of one moment
  * row that only the snap parts are split without being named. `onPage` gives
  * the structures as the page shows them, the fitted values applied: atoms of a
- * moment row that are all within ONE_MOMENT_DISTANCE there stay as they are.
+ * moment row that are within ONE_MOMENT_DISTANCE of each other there stay
+ * joined, and a row whose atoms all are is no mistake. `asSaved`: a tie is
+ * wrong at the positions in the file, whatever the snap or the distance says.
  */
-function mistakenGroups(structures: readonly StructureModel[], opened: readonly StructureModel[], { parameters, bindings }: RefinementState, ws?: Workspace, onPage?: () => readonly StructureModel[]): { readonly groups: (readonly TakenAsOneSite[])[]; readonly moments: ReadonlyMap<string, readonly MomentSplit[]> } {
+function mistakenGroups(structures: readonly StructureModel[], opened: readonly StructureModel[], { parameters, bindings }: RefinementState, ws?: Workspace, onPage?: () => readonly StructureModel[]): { readonly groups: (readonly TakenAsOneSite[])[]; readonly moments: ReadonlyMap<string, readonly MomentSplit[]>; readonly asSaved: boolean } {
   // The last occupancy follows the site's total minus the others.
   const userTies = new Set(parameters.filter(isUserTie).map((p) => p.id));
   const sums = new Map<string, string>();
@@ -131,16 +135,22 @@ function mistakenGroups(structures: readonly StructureModel[], opened: readonly 
   const places = (s: StructureModel, refined: boolean): Places => {
     const models = [s];
     if (refined) {
-      const base = ws?.technique === "pdf" && ws.positionMode === "irreps" ? ws.distortionModes?.set.parentized ?? s : s;
-      models.push(applyParameters(base, bindings.filter((b) => b.targetId === s.id), Object.fromEntries(withCurrentTies(parameters).map((p) => [p.id, p.value]))).model);
+      try {
+        const base = ws?.technique === "pdf" && ws.positionMode === "irreps" ? ws.distortionModes?.set.parentized ?? s
+          : ws?.technique === "singleCrystal" && ws.inverted ? invertedModel(s).structure : s;
+        models.push(applyParameters(base, bindings.filter((b) => b.targetId === s.id), Object.fromEntries(withCurrentTies(parameters).map((p) => [p.id, p.value]))).model);
+      } catch {
+        // A damaged project has no refined structure: judged as loaded.
+      }
     }
     return models.map((m) => new Map(m.sites.map((a) => [a.label, a])));
   };
-  const closeOnPage = (index: number, labels: readonly string[]): boolean => {
+  const closeOnPage = (index: number) => (...labels: [string, string]): boolean => {
     const page = onPage?.()[index];
-    const at = labels.map((l) => page?.sites.find((a) => a.label === l)?.position);
-    return page !== undefined && at.every((a, i) => at.slice(0, i).every((b) => a && b && withinDistance(page.cell, a, b, ONE_MOMENT_DISTANCE)));
+    const [a, b] = labels.map((l) => page?.sites.find((x) => x.label === l)?.position);
+    return page !== undefined && a !== undefined && b !== undefined && withinDistance(page.cell, a, b, ONE_MOMENT_DISTANCE);
   };
+  let asSaved = false;
   const moved = new Map<string, MomentSplit[]>();
   const groupsOf = structures.map((s, index) => {
     const hasMoments = magnetic?.structureId === s.id;
@@ -182,17 +192,18 @@ function mistakenGroups(structures: readonly StructureModel[], opened: readonly 
         const kind = kinds.get(id)!;
         const moment = kind === "moment" || kind === "spin";
         const [saved, open] = moment ? [before, now] : [before.slice(0, 1), now.slice(0, 1)];
+        if (labels.some((l) => anyPlace(before.slice(0, 1), labels[0]!, l, mistakenPair))) asSaved = true;
         const parted = labels.filter((l) => !anyPlace(open, labels[0]!, l, together));
         const wrong = parted.some((l) => !anyPlace(saved, labels[0]!, l, together) && anyPlace(saved, labels[0]!, l, mistakenPair));
-        const split = moment && (wrong || parted.some((l) => anyPlace(saved, labels[0]!, l, together)));
-        if (split && closeOnPage(index, labels)) continue;
+        const split = moment && (wrong || parted.some((l) => anyPlace(saved, labels[0]!, l, together))) ? splitOf(labels, open, closeOnPage(index)) : undefined;
+        if (split?.apart.length === 0) continue;
         if (wrong) found = withTied(found, labels, kind);
-        if (split) moved.set(id, [...(moved.get(id) ?? []), splitOf(labels, open)]);
+        if (split) moved.set(id, [...(moved.get(id) ?? []), split]);
       }
     }
     return found;
   });
-  return { groups: groupsOf, moments: moved };
+  return { groups: groupsOf, moments: moved, asSaved };
 }
 
 /** The groups the warning names, those with an atom in common as one: their atoms still there, at least two. Those that are in one of `but` are left out. */
@@ -314,6 +325,8 @@ export interface SharedSitesOpening {
   readonly reminder?: string;
   /** Wrong ties of the main model are in the file: its fit goes where the rows are rebuilt. */
   readonly found: boolean;
+  /** Powder rows stay as saved beside their fit: a tie is wrong, or was as loaded, though the snap or the distance excuses it. */
+  readonly keepRows: boolean;
   /** The opened structures with their marks, when those changed. */
   readonly structures?: readonly StructureModel[];
   /** The moment rows that atoms now apart share, by a wrong tie or since the snap, for `withOwnMoments`. */
@@ -329,7 +342,7 @@ export interface SharedSitesOpening {
  * `mistakenGroups`; it is asked only when a moment row's atoms are apart.
  */
 export function sharedSitesOf(structures: readonly StructureModel[], opened: readonly StructureModel[], ws: Workspace, onPage?: () => readonly StructureModel[]): SharedSitesOpening | null {
-  const { groups, moments } = mistakenGroups(structures, opened, ws.refinement, ws, onPage);
+  const { groups, moments, asSaved } = mistakenGroups(structures, opened, ws.refinement, ws, onPage);
   const found = groups.some((g) => g.length > 0);
   const marks = opened.map((s, i) => groups[i]!.reduce((all, g) => g.kinds.reduce((m, kind) => withTied(m, g.labels, kind), all), markOf(s)));
   const changed = opened.some((s, i) => groups[i]!.length > 0 || (s.takenAsOneSite !== undefined && s.takenAsOneSite?.length !== marks[i]!.length));
@@ -337,7 +350,7 @@ export function sharedSitesOf(structures: readonly StructureModel[], opened: rea
   const earlier = namesOf(opened, marks, now);
   const model = ws.technique === "pdf" ? ws.localStructure : undefined;
   const local = model ? namesOf([model.structure], mistakenGroups([model.structure], [model.structure], model).groups) : [];
-  if (!now.length && !earlier.length && !local.length && !changed && moments.size === 0) return null;
+  if (!now.length && !earlier.length && !local.length && !changed && moments.size === 0 && !asSaved) return null;
   const boxcar = ws.technique === "pdf" ? ws.boxcar : undefined;
   const cleared = found && ws.technique !== "powder" && (ws.refinement.lastResult || boxcar?.lastRun || boxcar?.joint);
   const text = (before: readonly (readonly string[])[]): string => {
@@ -356,6 +369,7 @@ export function sharedSitesOf(structures: readonly StructureModel[], opened: rea
     note: now.length || local.length ? text([]) : null,
     ...(earlier.length ? { reminder: text(earlier) } : {}),
     found,
+    keepRows: found || asSaved,
     ...(changed ? { structures: opened.map((s, i) => {
       const { takenAsOneSite: _old, ...rest } = s;
       return marks[i]!.length ? { ...rest, takenAsOneSite: marks[i]! } : rest;
