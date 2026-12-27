@@ -496,6 +496,9 @@ release fixes bugs.
   the warning, nor do atoms that share a moment where the refined shifts bring them together. Atoms that share a
   moment or spin and lie within 0.2 Å stay joined, without a warning, and the fit stays;
   in a larger group, those that close stay joined and the others are separated.
+  As before, opening a powder project can change an occupancy and keep the old fit, when a special
+  position changes which atoms share a site: at the first opening, or at the second for atoms that
+  an older version had tied by mistake.
 - **Riding hydrogens on the powder and PDF pages** (a structure that carries them, from an MCP
   caller or a project): a riding hydrogen has no B, U or position row of its own there, as on
   the single-crystal page; hydrogens that share one refined U_iso have one "shared B" row; the
