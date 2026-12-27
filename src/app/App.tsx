@@ -427,10 +427,9 @@ export function App(): JSX.Element {
     const withLive = recordNow("edit") ?? history; // unrecorded changes become a step first
     setHistory(moveTo(withLive, id));
     applyWorkspace(opened.snapshot.structures, opened.snapshot.workspace, opened.keepPowderRows);
-    if (opened.note) setNotice(opened.note);
     const shown = placesShown.current, now = joinedNotes(keptNote(opened.left.kept), nearNote(opened.left.near));
     placesShown.current = now;
-    setNotice((n) => noticeAtStep(n, shown, now));
+    setNotice((n) => (opened.note ? joinedNotes(opened.note, now) : noticeAtStep(n, shown, now)));
     setMessage(`Went to step ${id}.`);
   }
 

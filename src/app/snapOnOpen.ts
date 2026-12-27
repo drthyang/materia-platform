@@ -8,7 +8,7 @@
  * meaning on the snapped anchor.
  *
  * A site written with three decimals (0.333, 0.667) that only a file's load
- * would place stays as saved, and the page names it. Its occupancy, U, shifts,
+ * would place is not moved there, and the page names it. Its occupancy, U, shifts,
  * mode rows and moments were made for the position as saved: a third of an atom
  * counted three times (from a SHELX file), a row x − y the special position does
  * not have. A project says neither how its coordinates were written nor where
@@ -41,8 +41,8 @@ export const inLocalStructure = <T extends { readonly label: string }>(atoms: re
 
 /**
  * The atoms left near a special position in a project whose `saved` structures
- * opened as `opened`: those that stay as saved though a structure file's load
- * would place them, and the others. A PDF's local structure comes last. `placed`:
+ * opened as `opened`: those not moved there though a structure file's load would
+ * place them, and the others. A PDF's local structure comes last. `placed`:
  * the atoms the opening moved that are in neither list (of 0.333, 0.667, 0.2496
  * it moves z alone).
  */

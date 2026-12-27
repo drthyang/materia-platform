@@ -58,7 +58,7 @@ const workspaces: Record<string, (s: StructureModel) => Workspace> = {
   "single crystal": (s) => Crystal.workspaceOf(Crystal.singleCrystalPage(s, { id: "d", name: "d", radiation: { kind: "neutron", wavelength: 1.1 }, reflections }), { modulated: { kText: ["0", "0", "0"], ionState: {}, moment: 1, seed: 1, restarts: 8 } }),
   PDF: (s) => Pdf.workspaceOf(Pdf.pdfPage(s, gr)),
 };
-const NOTE = "1 atom in this project is almost on a special position and stays as saved: Fe1 is counted 6 times in the cell (on the special position: 2). Replacing the structure with its file may place it, but the model then starts again from that file.";
+const NOTE = "1 atom in this project is almost on a special position and is not moved onto it: Fe1 is counted 6 times in the cell (on the special position: 2). Replacing the structure with its file may place it, but the model then starts again from that file.";
 
 let root: Root | null = null;
 afterEach(async () => { await act(async () => root?.unmount()); root = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -107,7 +107,7 @@ describe.each(Object.keys(workspaces))("a %s project with an atom at 0.333, 0.66
     const load = inputs().filter((i) => new RegExp(page === "single crystal" ? "^Load CIF" : "^Replace CIF").test(i.closest("label")?.textContent ?? "")).pop()!;
     await put(load, occupancy === 1 ? cif("0.333", "0.667") : INS, occupancy === 1 ? "x.cif" : "x.ins");
     expect(host.textContent).toContain("Placed 1 site exactly on its special position");
-    expect(host.textContent).not.toContain("stays as saved");
+    expect(host.textContent).not.toContain("is not moved onto it");
     const placed = await save();
     expect(placed.structures).toHaveLength(1);
     expect(placed.structures[0]!.sites[0]!.position).toEqual([1 / 3, 2 / 3, 0.25]);
@@ -127,7 +127,7 @@ describe.each(Object.keys(workspaces))("on the %s page", (page) => {
     await act(async () => b!.click());
     await wait(300);
   };
-  const lines = (host: HTMLElement) => ["Placed", "stays as saved", "from its own symmetry copy"].map((t) => host.textContent!.split(t).length - 1);
+  const lines = (host: HTMLElement) => ["Placed", "is not moved onto it", "from its own symmetry copy"].map((t) => host.textContent!.split(t).length - 1);
 
   it("an atom moved on z and still off the position stays as saved, and is not called placed", async () => {
     const { host, save } = await open(s, workspaces[page]!(s));
@@ -149,6 +149,34 @@ describe.each(Object.keys(workspaces))("on the %s page", (page) => {
     expect(lines(host)).toEqual([0, 0, 0]);
     await put(load(inputs), cif("0.33", "0.67").replace("P -3 m 1", "P 63/m m c").replace(" 0.25 ", " 0.2496 "), "x.cif");
     expect(lines(host)).toEqual([0, 0, 1]);
+  });
+
+  it("Back shows it beside a note of the step's own, and takes away the one the opening showed", async () => {
+    // O1 and O2 on one B row, half a cell and more apart: the step has a note of its own, too.
+    const pair: StructureModel = { ...s, sites: [...s.sites, { ...s.sites[1]!, label: "O2", position: [1.25, 0, 0] }] };
+    const built = workspaces[page]!(pair);
+    const shared = { ...built, refinement: { ...built.refinement, bindings: built.refinement.bindings.map((b) => (b.parameterId === "B_O2" ? { ...b, parameterId: "B_O1" } : b)), parameters: built.refinement.parameters.filter((p) => p.id !== "B_O2") } } as Workspace;
+    const first = { structures: [pair], workspace: shared, kind: "load", label: "First" } as const;
+    const second = { structures: [h], workspace: workspaces[page]!(h), kind: "load", label: "Second" } as const;
+    const { host } = await open(h, second.workspace, recordStep(recordStep(null, first), second));
+    expect(lines(host)).toEqual([0, 0, 0]);
+    await press(host, /^(Back one step|Step back|Undo)/i);
+    expect(host.textContent).toContain("O1 and O2 were treated as one site by mistake when this project was saved.");
+    expect(host.textContent).toContain(NOTE);
+    expect(lines(host)).toEqual([0, 1, 0]);
+    await press(host, /^(Forward one step|Step forward|Redo)/i);
+    expect(lines(host)).toEqual([0, 0, 0]);
+    // Opened at a step that has the line, which stays through the ones that have it too, beside the note of the one that has one.
+    await act(async () => root!.unmount());
+    document.body.innerHTML = "";
+    const plain = { ...first, structures: [s], workspace: workspaces[page]!(s) };
+    const again = await open(s, plain.workspace, recordStep(recordStep(recordStep(null, second), first), plain));
+    expect(lines(again.host)).toEqual([0, 1, 0]);
+    // The opening moved z, a step of its own; then the plain one, the one with the note, the exact one.
+    for (const [noted, line] of [[false, 1], [true, 1], [true, 0]] as const) {
+      await press(again.host, /^(Back one step|Step back|Undo)/i);
+      expect([again.host.textContent!.includes("O1 and O2 were treated as one site"), lines(again.host)]).toEqual([noted, [0, line, 0]]);
+    }
   });
 
   // A single crystal's "Load CIF" starts a history of its own.

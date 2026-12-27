@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { buildMagneticModel } from "@/core/magnetic/momentModel";
 import { magneticStructureFactor } from "@/core/magnetic/structureFactor";
+import { keptPositions } from "@/core/crystal/specialPositions";
 import type { StructureModel } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
 import { nuclearStructureFactorSquared } from "@/core/diffraction/structureFactor";
@@ -162,19 +163,32 @@ describe("a project saved with an atom at 0.333, 0.667", () => {
   });
 });
 
-describe("the line for the atoms that stay as saved", () => {
+describe("the line for the atoms that are not moved", () => {
   it("names the atom and both counts, and no atom gets two lines", () => {
     const s = saved();
     const { kept, near } = leftNearSpecial([s], [s], powderWorkspace(powderSession(s)));
-    expect(keptNote(kept)).toBe("1 atom in this project is almost on a special position and stays as saved: Fe1 is counted 6 times in the cell (on the special position: 2). Replacing the structure with its file may place it, but the model then starts again from that file.");
+    expect(keptNote(kept)).toBe("1 atom in this project is almost on a special position and is not moved onto it: Fe1 is counted 6 times in the cell (on the special position: 2). Replacing the structure with its file may place it, but the model then starts again from that file.");
     expect(nearNote(near)).toBeNull();
+  });
+
+  it("says how often the place it would go to is counted, and names no atom that would not be counted less often there", () => {
+    const at = (group: string, position: Vec3): StructureModel => {
+      const s = parseCifWithSnaps(cif("0", "0", "0", group), "s").structure;
+      return { ...s, sites: [{ ...s.sites[0]!, position }] };
+    };
+    const counts = (group: string, position: Vec3) => keptPositions(at(group, position)).map((k) => [k.times, k.special]);
+    // By the threefold axis of P3 no operation fixes a place in reach; in P6₃/mmc a mirror as good as the one it is near.
+    for (const group of ["P 3", "P -3", "P 63/m", "R -3:H", "P 63/m m c"]) expect([group, counts(group, [0.3321, 0.667, 0.123])]).toEqual([group, []]);
+    expect(counts("P 3", [0.333, 0.667, 0.123])).toEqual([[3, 1]]);
+    expect(counts("P 6 m m", [0.998, 0.999, 0.123])).toEqual([]);
+    expect(counts("P 6 m m", [0.001, 0.999, 0.123])).toEqual([[6, 1]]);
   });
 
   it("names at most six, phases and a PDF's local structure in order", () => {
     const s = saved();
     const local = { localStructure: { name: "l", structure: s, parameters: [], bindings: [] } };
     const two = leftNearSpecial([s, s], [s, s], { ...Pdf.workspaceOf(Pdf.pdfPage(s, gr)), ...local });
-    expect(keptNote(two.kept)).toBe("3 atoms in this project are almost on a special position and stay as saved: Fe1 is counted 6 times in the cell (on the special position: 2); Fe1 6 (2); Fe1 (local structure) 6 (2). Replacing the structure with its file may place them, but the model then starts again from that file.");
+    expect(keptNote(two.kept)).toBe("3 atoms in this project are almost on a special position and are not moved onto it: Fe1 is counted 6 times in the cell (on the special position: 2); Fe1 6 (2); Fe1 (local structure) 6 (2). Replacing the structure with its file may place them, but the model then starts again from that file.");
     expect(keptNote(Array.from({ length: 8 }, (_, i) => ({ label: `O${i + 1}`, index: i, times: 12, special: 6 })))).toContain("; O6 12 (6); and 2 more. Replacing");
     expect(keptNote([])).toBeNull();
   });

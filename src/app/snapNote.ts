@@ -2,7 +2,7 @@
  * The notice a structure file's load shows when sites were placed exactly on
  * their special positions (specialPositions.ts): which, and by how much; the
  * warning beside it for atoms left almost on one; and the line of an opened
- * project for those that stay as saved. One line for an atom: one that moved on
+ * project for those that are not moved onto one. One line for an atom: one that moved on
  * a coordinate and is still off its special position is not called placed.
  * User-facing lines only; nothing the Agent reads.
  */
@@ -43,8 +43,8 @@ export function keptNote(kept: readonly KeptPosition[]): string | null {
   const listed = kept.slice(0, LISTED).map((s, i) => (i === 0 ? `${s.label} is counted ${s.times} times in the cell (on the special position: ${s.special})` : `${s.label} ${s.times} (${s.special})`));
   const more = n > LISTED ? `; and ${n - LISTED} more` : "";
   return n === 1
-    ? `1 atom in this project is almost on a special position and stays as saved: ${listed[0]}. Replacing the structure with its file may place it, but the model then starts again from that file.`
-    : `${n} atoms in this project are almost on a special position and stay as saved: ${listed.join("; ")}${more}. Replacing the structure with its file may place them, but the model then starts again from that file.`;
+    ? `1 atom in this project is almost on a special position and is not moved onto it: ${listed[0]}. Replacing the structure with its file may place it, but the model then starts again from that file.`
+    : `${n} atoms in this project are almost on a special position and are not moved onto it: ${listed.join("; ")}${more}. Replacing the structure with its file may place them, but the model then starts again from that file.`;
 }
 
 /** The notice for sites a SHELX file ties by a free variable, which the snap leaves as read (shelxIns.ts), or null. */
