@@ -479,6 +479,12 @@ release fixes bugs.
 
 ### Fixed
 
+- Reflection CIFs now use the full wavelength and report probe assumptions. One that names X-rays
+  but no wavelength opens as X-rays, at the named tube's Kα or 0.71073 Å, not as neutrons at 1.54 Å.
+  The structure reader converts beta to U and reads missing cross terms (U12, U13, U23) as the
+  site's symmetry asks, or as zero where it leaves them open. A note says so.
+  It rejects missing diagonals in selected tensors and tensor columns split across loops.
+  Reload affected files to correct saved values.
 - A file recognised as G(r) whose rows run from high r down to low is read as the same file in rising
   order. A falling G(r) file that is taken for S(Q) is still misread.
 - A CIF that lists the operations of an R group in the reverse setting no longer gets the obverse centring as well

@@ -19,6 +19,18 @@ describe("detectDataFormat — data type", () => {
     const d = detectDataFormat({ text: "1 0 0 5 0.2\n1 1 0 3 0.1\n2 0 0 1 0.1", filename: "x.hkl" });
     expect(d.dataType).toBe("single-crystal");
   });
+  it("keeps a powder profile with a reflection list as powder", () => {
+    const text = `data_p
+loop_
+_pd_meas_2theta_scan _pd_meas_counts_total
+10.1 120
+10.2 130
+10.3 110
+loop_
+_refln_index_h _refln_index_k _refln_index_l _refln_F_squared_meas
+1 0 0 120`;
+    expect(detectDataFormat({ text, filename: "p.cif" }).dataType).toBe("powder");
+  });
   it("classifies xy data as powder", () => {
     const d = detectDataFormat({ text: "10 100\n10.1 110\n10.2 108", filename: "x.xy" });
     expect(d.dataType).toBe("powder");
