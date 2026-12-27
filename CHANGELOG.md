@@ -481,9 +481,17 @@ release fixes bugs.
 
 - New reflections or a new G(r), loaded after a project was opened and another page was used in between, no longer
   take over the project's fit, omissions, weights, probe and range. They did so without a message.
-- A reflection CIF that names its radiation is calculated with it, whatever instrument file is loaded and
-  whatever the open single-crystal page had before. The next file that names none gets the page's earlier setting back.
-  A project keeps that setting, so it also holds after saving, opening and going back a step.
+- A change of probe or wavelength on the single-crystal page, by a file or by hand
+  ([rules and numbers](docs/reports/2026-12-26-new-data-after-project.md)):
+  - A reflection CIF that names its radiation is calculated with it, whatever instrument is loaded. The next
+    file that names none gets the page's own probe and wavelength back, also after saving and opening. A
+    wavelength you type is kept for each probe.
+  - A free scale is worked out afresh, so the outlier filter no longer empties the page. A held scale stays.
+  - On X-rays the magnetic model is left out of the calculation, the R factors and the counts, and the page says
+    so. It is kept, and is back on neutrons.
+  - D is calculated as H on X-rays. A radiation that an element has no value for is refused by name before
+    anything changes.
+  - Anisotropic hydrogens give the same intensities after saving and opening.
 - Reflection CIFs now use the full wavelength and report probe assumptions. One that names X-rays
   but no wavelength opens as X-rays, at the named tube's Kα or 0.71073 Å, not as neutrons at 1.54 Å.
   The structure reader converts beta to U and reads missing cross terms (U12, U13, U23) as the

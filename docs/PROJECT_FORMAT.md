@@ -107,7 +107,24 @@ own. Bindings must reference parameters present in the file; ids must be unique.
 | `refinement` | see above | Nuclear rows **plus** applied moment rows; bindings likewise. |
 | `magnetic?` | `MagneticModel` | Model applied from the symmetry analysis. |
 | `outlierFilter?` | `{on, cutoffSigma}` | SHELX-style OMIT on \|Fo²−Fc²\|/σ. |
+| `wavelength?` | number | The wavelength set on the page (Å), in place of the file's. Absent ⇒ the file's, or 1.54 Å. |
+| `pageRadiation?` | see below | The page's own radiation, beside that of the file on it, and the hydrogens' ADP choice. Absent ⇒ told by `probe`, `wavelength` and `dataset`. |
 | `modulated?` | `ModulatedHypothesis` | The single-k supercell panel's inputs: `k` (three strings, so "1/4" survives), per-ion `{on, direction, phase}`, starting moment, seed, restarts. |
+
+`pageRadiation` says what a reflection file gets that names no radiation. History
+steps hold it too. It is optional, with no schema bump, and is written only where the
+other fields do not tell the same; files written before it open unchanged. A
+damaged field is told from the rest. The rules are in the
+[report](./reports/2026-12-26-new-data-after-project.md).
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `probe?` | xray · neutron · neutron-tof | The page's own probe. `probe` of the workspace is the one in use, which a CIF can set for its own file. Without it, only `hydrogensIsotropic` of this entry is read. |
+| `from?` | user · instrument · file | Where that probe came from: set by hand, a loaded instrument, or the file the page was opened on. |
+| `wavelength?` | number | The wavelength (Å) of the X-ray file the page was opened on, as named or as assumed. |
+| `typed?` | `{xray?, neutron?}` | The wavelength (Å) typed on the page for each probe; time of flight counts as neutrons. |
+| `fileWavelength?` | first · given | The file on the page gives a wavelength. `first`: with its probe, so it goes before a typed one. `given`: alone, so it goes after a typed one and before `wavelength`. Written only where that order matters. |
+| `hydrogensIsotropic?` | boolean | Whether the anisotropic model (`adpModel`) keeps the hydrogens isotropic. Absent ⇒ yes on X-rays, no on neutrons. |
 
 ### `"pdf"` — pair distribution function (real space)
 

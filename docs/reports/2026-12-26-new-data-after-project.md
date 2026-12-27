@@ -6,46 +6,56 @@
 
 Open a single-crystal project, load a PDF or a powder pattern, then load new reflections.
 The new reflections came with the old project's fit, omitted reflections, weights and probe, without a message.
-The PDF page did the same with the fit and the range, so a finished fit stood beside data it was never made with.
+The PDF page did the same with the fit and the range.
+The app kept the opened project's page and gave it to whichever data opened that page next.
 
-The App kept the opened project's page and gave it to whichever data opened that page next.
-No detour was needed when the project's data had been loaded before its structure: then any new file opened the page anew, with the old fit.
+On an open single-crystal page, new reflections could also be calculated with the wrong radiation. A loaded instrument file, or what the page had before, went before the probe and wavelength the CIF names. After a change of radiation the old scale stayed, and the outlier filter could then leave no reflection at all.
 
 ## What changed
 
-- A saved page goes only to the data it was saved with. After a detour, new data open the page as they do without a project.
-- Reflections whose CIF names probe and wavelength are calculated with them, also when an instrument file of another radiation is loaded, and also on a crystal page that is already open. Before, the instrument file or the page won. The kept project had hidden this error in some cases.
-- The next file that names no radiation gets back what the page had before such a CIF: its probe and wavelength, or the instrument's probe. Beside a SHELX .ins it is read as on a new page: a plain .hkl as X-rays at the .ins wavelength, a FullProf .int as neutrons. What you set by hand stays.
-  The project file keeps this too, so it also holds after saving and opening, and after a step back or forward.
-- A CIF that names its probe but no wavelength sets the probe in the same way. Its assumed wavelength counts, unless the page already had that probe: then the page's wavelength stays, and the notice says so.
-- Where a CIF gives a wavelength but does not name one probe, the notice now says that the page's own setting or a loaded instrument file goes before what was assumed.
-- When a file changes the radiation, a scale you hold fixed stays. Hydrogens keep the displacement values they have, also after saving and opening; before, opening could give them other rows when the probe had changed since.
+A saved page goes only to the data it was saved with. After a detour, new data open the page as they do without a project.
+Data loaded before their structure open a fresh page with the next file, now without the old fit.
 
-The project file has one new optional entry for this, `beforeNamed`, in the single-crystal page and in each of its history steps. It is written only after a CIF that names its radiation was loaded; all other projects are saved as before. Older versions of MATERIA calculate as if it were not there; their list of history steps can show its name. A damaged entry is not used.
+The single-crystal page follows these rules when a file or your own switch changes probe or wavelength (λ):
 
-Data loaded before their structure stay as they were: the next file opens a fresh crystal or PDF page, now without the old fit. The refined values, weights and other settings of a project saved that way go with it, as they already did without a project.
+- **R1, probe.** A CIF that names a probe sets it, for that file. FullProf .int, TOPAZ and GSAS files are neutron data, unless you or an instrument set the page to X-rays. A file that says nothing gets the page's own probe: the last one set by hand, else the instrument's, else that of the file the page was opened on.
+- **R2, wavelength.** First the λ of a file that also names its probe, then the one typed for that probe, then a λ the file gives without a probe. A page opened on an X-ray CIF keeps that CIF's λ for a bare file. A typed λ is kept for each probe apart, and no file replaces it.
+- **R3, scale.** A free scale is worked out afresh: the best value of all reflections in use, then the outlier filter, then the best value of those left. A held scale stays. The same radiation leaves both alone.
+- **R4, refined values** stay: positions, displacement values, occupancies, extinction, twin fractions. The last fit's result and esds are cleared.
+- **R5, hydrogens.** Whether hydrogens are isotropic is saved with the project, so a model gives the same intensities after opening.
+- **R6, magnetic model.** X-rays leave it out: its intensity, its satellites and its rows. It is kept with its values, ties, omissions and batch scales, and is back on neutrons. The page says: "The magnetic model is not used with X-rays: it is kept as it is, left out of the calculation, and used again when the page is on neutrons."
+- **R7, elements.** D counts as H for X-rays and stays D in the model. Where another element or isotope has no value for the new radiation, the change is refused before anything on the page changes: "MATERIA has no neutron scattering length for Pu, so neutrons cannot be used for this structure. Nothing on the page was changed".
+- **R8, project file.** One optional entry, `pageRadiation`, keeps the page's own probe and λ, the typed ones and the hydrogen choice ([PROJECT_FORMAT.md](../PROJECT_FORMAT.md)). It is written only where the rest of the project does not tell them. A project without it opens as before, and a project without a change of radiation is saved as before.
 
 ## What users see differently
 
-Fits made on data loaded after a detour should be made again: look at the omissions, the weights, the probe and the range.
-A reflection CIF that names X-rays, with or without a wavelength, loaded while a neutron powder instrument is loaded, now gives X-ray intensities.
-A probe you switched by hand on the open page no longer stays for a CIF that names another one; it comes back with the next file that names none.
+Corundum with invented intensities, 181 reflections, outlier filter at 2σ. "Kept" is what the filter leaves.
+
+| Case | Before | Now |
+| --- | --- | --- |
+| Free scale 5, to X-rays and back by hand | 0 kept, scale 0.0058 | 174 kept, scale 5.008 |
+| Scale held at 7, to X-rays and back by hand | 0 kept, scale 0.0082 | 174 kept, scale 7 |
+| Free scale 5 on neutrons, λ typed 0.8 → 1.1 Å | 174 kept, scale 5.005 | 174 kept, scale 5.008 |
+| Neutron page at scale 5, then an X-ray CIF | neutrons, 0 kept, scale 5.000 | X-rays, 174 kept, scale 0.0501, R1 0.7 % |
+| Page opened on an X-ray CIF at 0.56 Å, then a bare .hkl | X-rays at 1.54 Å | X-rays at 0.56 Å |
+| Neutron page at a typed 1.1 Å, an X-ray CIF without λ, 0.5 Å typed, then a bare .hkl | 0.5 Å | neutrons at 1.1 Å |
+
+Make fits again that were made on data loaded after a detour: look at the omissions, the weights, the probe and the range.
+
+A project saved on X-rays with a magnetic model holds a fit that included the model. If its R factors are not those of its parameters without the model, it opens without that fit, with a notice.
 
 ## Not solved here
 
-- On the open crystal page a new file keeps the page's weights and resolution limits, and also its probe unless the file names one. The open PDF page keeps its distortion modes.
-- What was loaded before a project is opened can still reach data loaded after it: the wavelength of a SHELX .ins and the probe of an instrument file, for data that name no radiation themselves. This needs a rule of its own, since a project can also come from that very .ins.
-- A page opened on a CIF that names its radiation, with no instrument and no .ins, had nothing before it: the next file that names none keeps the CIF's probe, as before.
+- Where a few measurements are grossly wrong, the best scale of all reflections can be far off, and the filter then keeps few reflections or none. If it keeps none, the scale is taken from the reflections the filter had left before. In 1200 invented files with 3 to 6 % of such measurements, the filter was still empty in 30 cases where it was not before. Fit once with the filter off, or raise its limit.
+- What is left on the page around a change of radiation is in [LIMITATIONS.md](../LIMITATIONS.md), under Single crystal.
+- What was loaded before a project is opened can still reach data loaded after it: the wavelength of a SHELX .ins and the probe of an instrument file, for data that name no radiation.
 - `NEUT` in a SHELX .ins is not read: a plain .hkl beside it is taken as X-ray data.
 - A magnetic partner file is calculated with the page's radiation, also when its CIF names another wavelength.
-- The powder page keeps a magnetic model and the switch for the can lines, with its scale, when new powder data are loaded.
+- The powder page keeps a magnetic model and the can lines when new powder data are loaded.
 
 ## Evidence
 
-The whole app is run in a test: open a project, go over another page, load new data, save, and compare the saved project with one from a page that never saw a project.
-
-- 39 tests of the app and six of the page's model: three pages, each with no detour and with each of the other two pages in between; each project still opens with its own fit and settings; data loaded before their structure; the radiation a CIF names against a loaded instrument and on the open page; the same after saving and opening, and after a step back and forward.
-- Nine of the first 25 fail with main's app. Without the saved entry, three of the app's tests and one of the page's model fail. All pass here.
-- Every order of up to four files and hand settings on one crystal page, with and without an instrument or a SHELX .ins (24,600 cases): a file that names its radiation always gets it, saving and opening after each step changes nothing, and, where nothing was set by hand, a file that names none gets what it would have got without the CIFs before it (2,246 cases; a page opened on such a CIF alone is the exception named above).
-- Each test loads its file through the page that is open.
-- Detours over two pages gave the same results, on main and here.
+- The whole app is run in tests: open a project, go over another page, load new data, save, and compare with a page that never saw a project. Three pages, with and without a detour.
+- Each rule has tests in `src/app/singleCrystalRadiation.test.ts`, `src/app/singleCrystalMagneticXray.test.ts` and `src/app/ui/newDataAfterProject.dom.test.ts`. Those for a changed behaviour were seen failing first.
+- 12,000 random steps on the page without a change of radiation: saved project, R factors and calculated F² are the same as before, digit by digit.
+- 20,000 random steps with changes of radiation: opening a saved page gives the same F²; X-rays give what the page without a magnetic model gives; a held scale and the omissions are the same after going there and back.
