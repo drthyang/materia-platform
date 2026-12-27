@@ -483,8 +483,6 @@ release fixes bugs.
   Each coordinate counts by its own decimals, and one with an uncertainty by its written zeros: 0.0010(2) has four.
   An atom left almost on one is named, with its distance in Å and both counts.
   A saved project with such an atom opens as saved, and the page names it.
-- A file recognised as G(r) whose rows run from high r down to low is read as the same file in rising
-  order. A falling G(r) file that is taken for S(Q) is still misread.
 - Reflection CIFs now use the full wavelength and report probe assumptions. One that names X-rays
   but no wavelength opens as X-rays, at the named tube's Kα or 0.71073 Å, not as neutrons at 1.54 Å.
   The structure reader converts beta to U and reads missing cross terms (U12, U13, U23) as the
