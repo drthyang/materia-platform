@@ -261,6 +261,19 @@ export interface ModulatedHypothesis {
   readonly restarts: number;
 }
 
+/** The radiation of the page itself, for a reflection file that says nothing (app/pageRadiation.ts). */
+export interface PageRadiation {
+  readonly probe: SingleCrystalProbe;
+  /** Set by hand, by a loaded instrument, or by the file the page was opened on. */
+  readonly from: "user" | "instrument" | "file";
+  /** The wavelength of the X-ray file the page was opened on (Å). */
+  readonly wavelength?: number;
+  /** The wavelength typed on the page for each probe (Å); time of flight counts as neutrons. */
+  readonly typed: { readonly xray?: number; readonly neutron?: number };
+  /** The file on the page gives a wavelength: with its probe, before a typed one ("first"); or alone, before the page's own. */
+  readonly fileWavelength?: "first" | "given";
+}
+
 export interface SingleCrystalWorkspace {
   readonly technique: "singleCrystal";
   /** The nuclear reflection set, as loaded (radiation as the file gave it). */
@@ -286,11 +299,8 @@ export interface SingleCrystalWorkspace {
   readonly resolution?: ResolutionRange;
   /** The wavelength set on the page (Å), in place of the file's; absent ⇒ the file's, or 1.54 Å. */
   readonly wavelength?: number;
-  /**
-   * What the page had before a CIF that names its radiation set it, for the next file that names none.
-   * A field is absent where the user has set it since; null: the file's own. Absent ⇒ no such CIF.
-   */
-  readonly beforeNamed?: { readonly probe?: SingleCrystalProbe | null | undefined; readonly wavelength?: number | null | undefined };
+  /** The page's own radiation, beside that of the file on it. Absent ⇒ told by `probe`, `wavelength` and `dataset`. */
+  readonly pageRadiation?: PageRadiation;
   /** Hydrogens riding on their parents; absent ⇒ none. */
   readonly riding?: readonly RidingRule[];
   /** SHELXL's weighting scheme (WGHT a b); absent ⇒ w = 1/σ². */

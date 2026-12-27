@@ -44,6 +44,7 @@ import {
   withOutlierFilter, withParameter, withParameterTies, withRadiation, withReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting,
   measurementForShells, satelliteBatchScales, workspaceOf, type Probe,
 } from "@/app/singleCrystalPage";
+import type { FileSays } from "@/app/pageRadiation";
 import { KSearchPanel } from "@/components/KSearchPanel";
 import type { MagneticFit } from "@/app/magneticStep";
 import { FobsFcalc } from "@/app/ui/QualityPlots";
@@ -92,7 +93,7 @@ function r1Ink(r1: number): string {
  *  QualityPlots' FobsFcalc so a click there highlights the matching list row). */
 type Selection = { hkl: string; kind: ReflectionObsCalc["kind"]; phaseId?: string };
 
-export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, magneticDataset, client, step, onStep, onMagneticPresent, onNotice, instrumentProbe, namedRadiation, exportsRef, onLoadData, onLoadMagneticData, onLoadCif, restore, structureFileNotes, structureFileName, stepHistory, agentLink }: {
+export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, magneticDataset, client, step, onStep, onMagneticPresent, onNotice, instrumentProbe, fileSays, exportsRef, onLoadData, onLoadMagneticData, onLoadCif, restore, structureFileNotes, structureFileName, stepHistory, agentLink }: {
   structure: StructureModel;
   /** A SHELX .ins/.res loaded as the structure: its refinement instructions in a few lines (TWIN, BASF, EXTI, WGHT, FVAR, the hydrogens' U), for the Agent to read. */
   structureFileNotes?: readonly string[];
@@ -117,8 +118,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   /** Radiation of the loaded instrument, if any — seeds the probe default so a
    *  loaded X-ray instrument selects X-ray scattering without the user asking. */
   instrumentProbe?: "xray" | "neutron";
-  /** The reflection file itself names probe and wavelength: they hold, whatever the page or an instrument file had. */
-  namedRadiation?: "full" | "probe" | undefined;
+  /** What the reflection file itself says of its radiation (pageRadiation.ts). */
+  fileSays?: FileSays | undefined;
   /** Shell-owned ref this engine publishes its header exports into
    *  (WorkbenchEngine contract) — so "Export CIF" acts on this mode's
    *  structure/params (this workbench owns them), not the powder exporter. */
@@ -147,7 +148,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // whose operations the Agent's headless page runs too). The probe is seeded
   // from the loaded instrument when there is one: a bare reflection file
   // cannot say what measured it.
-  const [model, setModel] = useState(() => singleCrystalPage(loadedStructure, dataset, { namedRadiation, ...(instrumentProbe ? { instrumentProbe } : {}), besideIns: structureFileName !== undefined, ...(restoring ? { restore: restoring } : {}) }));
+  const [model, setModel] = useState(() => singleCrystalPage(loadedStructure, dataset, { fileSays, instrumentProbe, ...(restoring ? { restore: restoring } : {}) }));
   const view = useMemo(() => pageView(model), [model]);
   const { probe, extinctionModel, weighting, twinLaws, restraints, params, result, magnetic, omitted, resolution } = model;
   const { on: filterOn, cutoffSigma, minExtinction } = model.filter;
@@ -166,7 +167,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // follows (withLoadedStructure, withDataset). On change only — the mount
   // render may carry a restored state.
   useOnChange(loadedStructure, () => setModel((m) => withLoadedStructure(m, loadedStructure)));
-  useOnChange(dataset, () => setModel((m) => withDataset(m, dataset, namedRadiation)));
+  useOnChange(dataset, () => setModel((m) => withDataset(m, dataset, fileSays, instrumentProbe)));
 
   // Anisotropic sites whose refined U is not positive-definite (validation).
   const nonPositiveDefinite = useMemo(() => nonPositiveDefiniteSites(refinedStructure), [refinedStructure]);
@@ -699,7 +700,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
         <div style={{ display: "flex", alignItems: "center", gap: "6px 12px", flexWrap: "wrap" }}>
           <ProbeToggle probe={probe} onChange={(p) => changeRadiation({ probe: p })} />
           {probe !== "neutron-tof" && (
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }} title="Check the wavelength used here. A plain SHELX .hkl gives none: it takes the λ of a SHELX .ins loaded before it, else 1.54 Å. An .fcf or CIF can give both probe and wavelength. Mo Kα 0.71073 Å, Cu Kα 1.54184 Å, Ag Kα 0.56087 Å. It enters the extinction correction and, for X-rays, the anomalous scattering f′, f″.">
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }} title="Check the wavelength used here. A plain SHELX .hkl gives none: it takes the λ of a SHELX .ins loaded before it, else the page's, else 1.54 Å. An .fcf or CIF can give both probe and wavelength. Mo Kα 0.71073 Å, Cu Kα 1.54184 Å, Ag Kα 0.56087 Å. It enters the extinction correction and, for X-rays, the anomalous scattering f′, f″.">
               <span style={{ fontSize: fz.micro, color: color.faint }}>λ</span>
               <input
                 type="number" min={0.1} max={5} step={0.0001} defaultValue={baseWavelength} key={baseWavelength}

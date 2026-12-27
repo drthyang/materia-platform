@@ -51,6 +51,7 @@ import { currentDataBank, dataBankRef, dataBanksOf, defaultDataBank } from "@/ap
 import { defaultInstrumentById, defaultStepLabel, defaultUncovered } from "@/app/defaultInstruments";
 import { bankCoverage, followNote, startingPointStepLabel, startingPointWarning, switchedRows, withStartingPoint } from "@/app/bankFollow";
 import { landData, type DataBankSwitch, type DataLanding } from "@/app/bankKeep";
+import type { FileSays } from "@/app/pageRadiation";
 import { loadReflectionDataset, describeDrops, readNote, READ_NOTE } from "@/app/loadData";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
 import { loadLocalDemoModule, localDemoAvailable } from "@/app/localDemoGate";
@@ -205,8 +206,8 @@ export function App(): JSX.Element {
   // then renders the single-crystal workbench instead of the powder panels.
   // Cleared when powder data is loaded (auto-switch back).
   const [scDataset, setScDataset] = useState<SingleCrystalDataset | null>(null);
-  // The reflections whose own file named their radiation: neither an instrument file, loaded for other data, nor the open page overrules it.
-  const scNamed = useRef(new WeakMap<SingleCrystalDataset, "full" | "probe">()).current;
+  // What each reflection file said of its radiation (pageRadiation.ts).
+  const scSays = useRef(new WeakMap<SingleCrystalDataset, FileSays>()).current;
   // Phase 2: an optional companion magnetic .int paired with scDataset for joint
   // nuclear+magnetic co-refinement. Set ONLY by onLoadMagneticData; every change
   // to the nuclear dataset (below) routes through setScNuclearDataset, which
@@ -1098,7 +1099,7 @@ export function App(): JSX.Element {
           sayLeftOut(file.name, loaded.leftOut ?? []);
           setPdfDataset(null);
           setScNuclearDataset(loaded.dataset);
-          if (loaded.ownRadiation) scNamed.set(loaded.dataset, loaded.ownRadiation);
+          if (loaded.ownRadiation) scSays.set(loaded.dataset, loaded.ownRadiation);
           sayReadOwn(loaded, file.name);
           setDetection(null);
           requestStep("load", `Loaded ${file.name}`, true);
@@ -1617,7 +1618,7 @@ export function App(): JSX.Element {
         // the dataset id so a new file remounts with a fresh parameter set.
         <WorkbenchErrorBoundary resetKeys={[scDataset, scMagneticDataset, structure, restore.token]} onClear={clearWorkbench}>
         <main className="wb-main" style={{ flex: 1 }}>
-          <SingleCrystalWorkbench onMagneticPresent={setScMagnetic} onNotice={setNotice} key={`${scDataset.id}#${restore.token}`} structure={structure} dataset={scDataset} magneticDataset={scMagneticDataset} client={client.current} step={step} onStep={setStep} namedRadiation={scNamed.get(scDataset)} {...(instrumentProbe ? { instrumentProbe } : {})} exportsRef={scExports} onLoadData={onLoadData} onLoadMagneticData={onLoadMagneticData} onLoadCif={onLoadCif} {...(restore.singleCrystal?.dataset === scDataset ? { restore: restore.singleCrystal } : {})} {...(structureFile ? { structureFileNotes: structureFile.notes, structureFileName: structureFile.name } : {})} stepHistory={stepHistory} agentLink={agentLink} />
+          <SingleCrystalWorkbench onMagneticPresent={setScMagnetic} onNotice={setNotice} key={`${scDataset.id}#${restore.token}`} structure={structure} dataset={scDataset} magneticDataset={scMagneticDataset} client={client.current} step={step} onStep={setStep} fileSays={scSays.get(scDataset)} {...(instrumentProbe ? { instrumentProbe } : {})} exportsRef={scExports} onLoadData={onLoadData} onLoadMagneticData={onLoadMagneticData} onLoadCif={onLoadCif} {...(restore.singleCrystal?.dataset === scDataset ? { restore: restore.singleCrystal } : {})} {...(structureFile ? { structureFileNotes: structureFile.notes, structureFileName: structureFile.name } : {})} stepHistory={stepHistory} agentLink={agentLink} />
         </main>
         </WorkbenchErrorBoundary>
       )}

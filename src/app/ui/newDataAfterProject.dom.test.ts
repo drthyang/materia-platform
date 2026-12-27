@@ -276,14 +276,13 @@ it("where a file names half of its radiation, the notice says that the page or t
   expect(document.body.textContent).toContain("The page's own setting or a loaded instrument file goes before that: check the probe on the page.");
 });
 
-it("a page opened on a neutron CIF beside a SHELX .ins: the next file that names nothing is X-ray data at the .ins wavelength", async () => {
+it("a page opened on a neutron CIF beside a SHELX .ins: the next file that names nothing is neutron data at the .ins wavelength", async () => {
   const a = await app();
   await a.cif(new File([INS], "s.ins"));
   await a.reflections(await named("n.cif", `${WAVE} 2.524`, `${PROBE} neutron`));
   expect(await radiation(a)).toEqual(["n.cif", "neutron", 2.524]);
   await a.load("crystal");
-  const [name, probe] = await radiation(a);
-  expect([name, probe]).toEqual(["new.hkl", "xray"]);
+  expect(await radiation(a)).toEqual(["new.hkl", "neutron", 0.71073]);
 });
 
 it("no word of the page going first where the page opens anew", async () => {
@@ -349,7 +348,7 @@ const INT = `invented\n(3i4,2f8.2,i4,3f8.2)\n 1.0000 0 0\n${reflections.map((r) 
 it.each([
   { then: "a FullProf .int", saved: false, ins: true, file: async () => new File([INT], "new.int"), right: ["new.int", "neutron", 1] },
   { then: "a FullProf .int", saved: true, ins: false, file: async () => new File([INT], "new.int"), right: ["new.int", "neutron", 1] },
-  { then: "a file that names nothing", saved: false, ins: true, file: async () => files.crystal(), right: ["new.hkl", "xray", 0.71073] },
+  { then: "a file that names nothing", saved: false, ins: true, file: async () => files.crystal(), right: ["new.hkl", "neutron", 0.71073] },
   { then: "a file that names nothing, the .ins gone", saved: false, ins: false, file: async () => files.crystal(), right: ["new.hkl", "neutron", 1.54] },
   { then: "a file that names nothing, the .ins gone", saved: true, ins: false, file: async () => files.crystal(), right: ["new.hkl", "neutron", 1.54] },
 ])("a neutron CIF beside a SHELX .ins, then $then (saved and opened: $saved): its own radiation", async ({ saved, ins, file, right }) => {
@@ -367,13 +366,13 @@ it.each([
   expect(await radiation(a)).toEqual(right);
 });
 
-it("two neutron CIFs beside a SHELX .ins, the second without a wavelength, then a file that names nothing: X-rays at the .ins wavelength", async () => {
+it("two neutron CIFs beside a SHELX .ins, the second without a wavelength, then a file that names nothing: neutrons at the .ins wavelength", async () => {
   const a = await app();
   await a.cif(new File([INS], "s.ins"));
   await a.reflections(await named("n.cif", `${WAVE} 2.524`, `${PROBE} neutron`));
   await a.reflections(await named("half.cif", `${PROBE} neutron`));
   await a.load("crystal");
-  expect(await radiation(a)).toEqual(["new.hkl", "xray", 0.71073]);
+  expect(await radiation(a)).toEqual(["new.hkl", "neutron", 0.71073]);
 });
 
 it("the notice names the page's setting beside an instrument, and for a magnetic partner file", async () => {
@@ -388,4 +387,58 @@ it("the notice names the page's setting beside an instrument, and for a magnetic
   expect(document.body.textContent).not.toContain(first);
   await a.reflections(await named("half_mag.cif", `${WAVE} 1.3`));
   expect(document.body.textContent).toContain(first);
+});
+
+/** The page's own switch and wavelength box. */
+const press = async (label: string): Promise<void> => {
+  const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label && shown(b))!;
+  await act(async () => { button.click(); await new Promise((r) => setTimeout(r, 50)); });
+};
+const type = async (value: string): Promise<void> => {
+  const input = [...document.querySelectorAll<HTMLInputElement>("label input")].find((i) => i.parentElement!.textContent === "λÅ" && shown(i))!;
+  await act(async () => { input.focus(); input.value = value; input.blur(); await new Promise((r) => setTimeout(r, 50)); });
+};
+
+it.each([false, true])("a wavelength typed for X-rays stays with X-rays, one typed for neutrons with neutrons (saved and opened between the steps: %s)", async (between) => {
+  let a = await app();
+  const on = async (): Promise<unknown[]> => {
+    const now = await radiation(a);
+    if (between) {
+      const project = await a.save();
+      await act(async () => root?.unmount());
+      document.body.innerHTML = "";
+      a = await app();
+      await a.openFile(project);
+      expect(await radiation(a)).toEqual(now);
+    }
+    return now;
+  };
+  await a.cif(new File([CIF], "s.cif"));
+  await a.load("crystal");
+  await type("1.1");
+  expect(await on()).toEqual(["new.hkl", "neutron", 1.1]);
+  await a.reflections(await named("half.cif", `${PROBE} x-ray`));
+  expect(await on()).toEqual(["half.cif", "xray", 0.71073]);
+  await type("0.5");
+  expect(await on()).toEqual(["half.cif", "xray", 0.5]);
+  await a.reflections(await named("half.cif", `${PROBE} x-ray`));
+  expect(await on()).toEqual(["half.cif", "xray", 0.5]);
+  await a.load("crystal");
+  expect(await on()).toEqual(["new.hkl", "neutron", 1.1]);
+  await press("X-ray");
+  expect(await on()).toEqual(["new.hkl", "xray", 0.5]);
+  await press("Neutron");
+  expect(await on()).toEqual(["new.hkl", "neutron", 1.1]);
+});
+
+it.each([[`${WAVE} 0.56`, 0.56], ["", 0.71073]])("a page opened on an X-ray CIF (%s): a bare file is X-ray data at that wavelength, a FullProf .int neutron data", async (wave, right) => {
+  const a = await app();
+  await a.cif(new File([CIF], "s.cif"));
+  await a.reflections(await named("x.cif", wave, `${PROBE} x-ray`));
+  await a.load("crystal");
+  expect(await radiation(a)).toEqual(["new.hkl", "xray", right]);
+  await a.reflections(new File([INT], "new.int"));
+  expect(await radiation(a)).toEqual(["new.int", "neutron", 1]);
+  await a.load("crystal");
+  expect(await radiation(a)).toEqual(["new.hkl", "xray", right]);
 });
