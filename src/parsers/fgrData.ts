@@ -22,7 +22,7 @@
  */
 
 import type { PdfPattern, PdfPoint, PdfScatteringType } from "@/core/diffraction/types";
-import { isTableRow, readNumberTable, type LeftOutRow } from "@/parsers/numberTable";
+import { isTableRow, readNumberTable, strictlyFalls, type LeftOutRow } from "@/parsers/numberTable";
 
 /** A parsed PDFgui fit export: refined-fit metadata plus the three curves. */
 export interface FgrFit {
@@ -156,15 +156,16 @@ export interface FgrToPatternOptions {
   readonly signal?: FgrSignal;
 }
 
-/** Materialize one of the .fgr curves as a fittable {@link PdfPattern}. */
+/** Materialize one of the .fgr curves as a fittable {@link PdfPattern}; a file whose r strictly falls is turned over. */
 export function fgrToPattern(fgr: FgrFit, opts: FgrToPatternOptions = {}): PdfPattern {
   const signal: FgrSignal = opts.signal ?? "observed";
   const y = signal === "difference" ? fgr.gDiff : fgr.gObs;
   const points: PdfPoint[] = fgr.r.map((r, i) => ({ r, gObs: y[i]! }));
+  if (strictlyFalls(fgr.r)) points.reverse();
   const stem = opts.name ?? opts.filename?.replace(/\.[^.]+$/, "") ?? "PDFgui fit";
   const name = signal === "difference" ? `${stem} (Gdiff)` : stem;
   const id = opts.id ?? name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  const rstep = fgr.r.length >= 2 ? Number((fgr.r[1]! - fgr.r[0]!).toFixed(6)) : undefined;
+  const rstep = points.length >= 2 ? Number((points[1]!.r - points[0]!.r).toFixed(6)) : undefined;
   return {
     id,
     name,
