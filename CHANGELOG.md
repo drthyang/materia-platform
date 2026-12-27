@@ -480,6 +480,7 @@ release fixes bugs.
 ### Fixed
 
 - An atom written with three decimals in a structure file (0.333 0.667 for 1/3 2/3) is placed on its special position; it was counted several times.
+  Each coordinate counts by its own decimals, and one with an uncertainty by its written zeros: 0.0010(2) has four.
   An atom left almost on one is named, with its distance in Å and both counts.
   A saved project with such an atom opens as saved, and the page names it.
 - A file recognised as G(r) whose rows run from high r down to low is read as the same file in rising
