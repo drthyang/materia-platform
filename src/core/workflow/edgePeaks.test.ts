@@ -6,6 +6,7 @@ import type { ParameterBinding, ParameterKind, RefinementParameter } from "@/cor
 import { refine } from "@/core/refinement/engine";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { applyParameters } from "@/core/workflow/apply";
+import { buildMagneticPowderProblem, magneticPowderComponents } from "@/core/workflow/magneticPowder";
 import { multiPhaseCurves } from "@/core/workflow/multiPhase";
 import { powderReflectionObsCalc } from "@/core/workflow/obsCalc";
 import { asymmetryDomainCount } from "@/core/workflow/asymmetryDomain";
@@ -13,6 +14,7 @@ import { buildPowderProblem, placePeaks, powderCurves, reflectionRange, startVal
 import { dRange } from "@/core/workflow/leBail";
 import { powderPeakIntensities } from "@/core/diffraction/intensity";
 import { synthesizePattern } from "@/core/diffraction/profile";
+import { pageReflectionLimit } from "@/app/reflectionLimit";
 import { tickDRanges } from "@/app/shortD";
 import { bundledSession } from "@/app/powderSession";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
@@ -419,6 +421,36 @@ describe("a line at longer d than the data", () => {
     const p = pattern(NEUTRONS, 89, 90);
     const list: Row[] = [["scale", 1], ["peakWidth", 0.01]];
     expect(gap(curve(s, p, list), sumOf(() => true, atAngle(90.3), s, p, list, atAngle(88.7)))).toBeLessThan(1e-12);
+  });
+
+  it("a second phase beside a magnetic one: the returned curve is the fit's, without the line at 171.2°, or below 0.25 Å", () => {
+    const primary = iron(3, "a");
+    const magnetic = { id: "a-mag", structureId: "a", propagation: [], moments: [{ siteLabel: "Fe1", frame: "cartesian" as const, components: [0, 0, 1] as const }] };
+    const hard: Axis = { xUnit: "q", radiation: { kind: "xray", wavelength: 0.2 }, step: 0.01 };
+    for (const [p, a, width] of [[pattern(NEUTRONS, 172, 178), 2 * atAngle(171.2), 0.4], [pattern(hard, 25.5, 30), (20 * Math.PI) / 25.3, 0.05]] as const) {
+      const extra = iron(a, "b");
+      const all = [rows([["peakWidth", width], ["background", 100, "0"]]), rows([["scale", 1]], "a", "a"), rows([["scale", 1]], "b", "b")];
+      const params = all.flatMap((r) => r.params);
+      const bindings = all.flatMap((r) => r.bindings);
+      const phases = [{ structure: extra, id: "b" }];
+      const fit = buildMagneticPowderProblem(primary, magnetic, p, params, bindings, PSEUDO_VOIGT, undefined, phases).calculate(startValues(params));
+      const shown = magneticPowderComponents(primary, magnetic, p, params, bindings, PSEUDO_VOIGT, phases).yCalc;
+      expect(fit[0]!, p.xUnit).toBeGreaterThanOrEqual(100);
+      expect(gap(shown, Array.from(fit)), p.xUnit).toBeLessThan(1e-12);
+    }
+  });
+
+  it("the lines left out between the data and 0.25 Å do not count towards the limit on the list's size", () => {
+    const axis: Axis = { xUnit: "dSpacing", radiation: { kind: "xray", wavelength: 0.35 }, step: 0.0005 };
+    const s = iron(14);
+    const p = pattern(axis, 0.2, 0.205);
+    const list: Row[] = [["scale", 1], ["peakWidth", 0.0025]];
+    expect(() => generateReflections(s.cell, s.spaceGroup, 0.2, 0.255)).toThrow(/reflection families/);
+    const inside = sumOf(() => true, 0.2, s, p, list, 0.205);
+    const past = sumOf(() => true, 0.25, s, p, list, 0.256);
+    expect(gap(curve(s, p, list), inside.map((v, i) => v + past[i]!))).toBeLessThan(1e-9);
+    const { params, bindings } = rows(list);
+    expect(pageReflectionLimit({ structure: s, pattern: p, extraPhases: [], powderParams: params, powderBindings: bindings }, null)).toBeNull();
   });
 
   it("a line that reaches over lines that do not is drawn at this end", () => {

@@ -106,10 +106,10 @@ function operationsId(operations: readonly SymmetryOperation[]): number {
   return id;
 }
 
-function reflectionCacheKey(cell: UnitCell, sg: SpaceGroup, dMin: number, dMax: number, absences: boolean): string {
+function reflectionCacheKey(cell: UnitCell, sg: SpaceGroup, dMin: number, dMax: number, absences: boolean, without?: { readonly from: number; readonly to: number }): string {
   // Full-precision cell values so cell-derivative Jacobian columns don't collide
   // with the base cell; other (non-cell) parameters reuse the same key → hits.
-  return `${cell.a},${cell.b},${cell.c},${cell.alpha},${cell.beta},${cell.gamma}|${dMin},${dMax}|${operationsId(sg.operations)}|${absences ? "" : "noabs"}`;
+  return `${cell.a},${cell.b},${cell.c},${cell.alpha},${cell.beta},${cell.gamma}|${dMin},${dMax}|${operationsId(sg.operations)}|${absences ? "" : "noabs"}${without ? `|${without.from},${without.to}` : ""}`;
 }
 
 /** Upper limit on the Miller-index box the enumeration scans (cells). */
@@ -172,6 +172,9 @@ export interface ReflectionLimitOver {
  * magnetic satellite lives exactly at those l-odd "absent" positions —
  * filtering them silently deletes the entire magnetic signal.
  *
+ * `options.without` leaves out the families strictly between two d (a list with
+ * a gap): they are not listed, so they do not count towards the limit below.
+ *
  * Completeness: the index search is exact — h = a·g with |g| ≤ 1/dMin, so
  * |h| ≤ ⌊a/dMin⌋ (and likewise k, l). The list is never truncated: a cell and
  * range needing more than {@link MAX_INDEX_BOX} index cells, an index of 2048
@@ -184,10 +187,10 @@ export function generateReflections(
   sg: SpaceGroup,
   dMin: number,
   dMax: number,
-  options: { readonly absences?: boolean } = {},
+  options: { readonly absences?: boolean; readonly without?: { readonly from: number; readonly to: number } } = {},
 ): Reflection[] {
   const absences = options.absences ?? true;
-  const cacheKey = reflectionCacheKey(cell, sg, dMin, dMax, absences);
+  const cacheKey = reflectionCacheKey(cell, sg, dMin, dMax, absences, options.without);
   const cached = reflCache.get(cacheKey);
   if (cached) return cached;
 
@@ -203,6 +206,8 @@ export function generateReflections(
   const A = reciprocalTensorA(cell);
   const invDMax2 = 1 / (dMax * dMax); // lower bound on 1/d²
   const invDMin2 = 1 / (dMin * dMin); // upper bound on 1/d²
+  // The gap's bounds on 1/d²; none leaves nothing out.
+  const gap = options.without ? { lo: 1 / (options.without.to * options.without.to), hi: 1 / (options.without.from * options.without.from) } : null;
 
   // Exact Miller-index half-widths: h = a·g and |g| ≤ 1/dMin ⇒ |h| ≤ a/dMin.
   const nH = Math.floor(cell.a / dMin + 1e-9);
@@ -237,6 +242,7 @@ export function generateReflections(
         if (seen[idx >> 3]! & (1 << (idx & 7))) continue; // family already emitted — cheap skip
         const invd2 = A.a11 * h * h + A.a22 * k * k + A.a33 * l * l + A.a12 * h * k + A.a13 * h * l + A.a23 * k * l;
         if (invd2 < invDMax2 || invd2 > invDMin2) continue;
+        if (gap && invd2 > gap.lo && invd2 < gap.hi) continue;
 
         // First time we meet this family: expand once, mark all members seen.
         const family = equivalentPacked(sg, h, k, l);

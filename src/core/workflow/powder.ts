@@ -800,7 +800,7 @@ function directionalWidthLimit(pattern: PowderPattern, applied: AppliedModel, d:
   return width;
 }
 
-/** Cells of the scan for an end of a constant-wavelength list, for each factor 2 in d: 1.1 % in d. At the short-d end a gap it steps over adds reflections, it drops none; at the long-d end it can step over a stretch narrower than a cell that just reaches, where the peak has faded to nothing. */
+/** Cells of the scan for an end of a constant-wavelength list, for each factor 2 in d: 1.1 % in d. At the short-d end a gap it steps over adds reflections, it drops none; at the long-d end it can step over a stretch narrower than a cell that just reaches, where the peak has faded to nothing, or one near 180° where only the Kα₂ line reaches (docs/LIMITATIONS.md). */
 const EDGE_SCAN_CELLS = 64;
 
 /** The highest 2θ (degrees) at which a line outside the data is added (the owner's rule of 2026-12-26): near 180° the width formulas grow without limit. */
@@ -943,11 +943,9 @@ export function reflectionDRange(pattern: PowderPattern, applied: AppliedModel, 
   return { dMin: r.dMin, dMax: r.dMax, ...(r.without ? { without: r.without } : {}) };
 }
 
-/** The nuclear reflections of the applied model in a list's range, less those in its gap. */
+/** The nuclear reflections of the applied model in a list's range, less those in its gap; the limit on the list's size counts these alone. */
 export function reflectionsOf(applied: AppliedModel, range: ReflectionDRange): Reflection[] {
-  const all = generateReflections(applied.model.cell, applied.model.spaceGroup, range.dMin, range.dMax);
-  const { without } = range;
-  return without ? all.filter((r) => r.d <= without.from || r.d >= without.to) : all;
+  return generateReflections(applied.model.cell, applied.model.spaceGroup, range.dMin, range.dMax, range.without ? { without: range.without } : {});
 }
 
 /**
@@ -996,8 +994,7 @@ export function modelledFitRange(pattern: PowderPattern, applied: readonly Appli
 }
 
 export function buildPeaks(pattern: PowderPattern, applied: AppliedModel, applyLorentz = true, window?: FitRange): ProfilePeak[] {
-  const { dMin, dMax } = reflectionDRange(pattern, applied, window);
-  const reflections = generateReflections(applied.model.cell, applied.model.spaceGroup, dMin, dMax);
+  const reflections = reflectionsOf(applied, reflectionDRange(pattern, applied, window));
   const intensities = powderPeakIntensities(applied.model, pattern.radiation, reflections, applied.scale, applied.po, applyLorentz);
   return placePeaks(pattern, applied, intensities);
 }
