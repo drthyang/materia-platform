@@ -42,7 +42,7 @@ import {
   fileRefusal, filterWarning, liveStateOf, magneticCifNote, momentFit, momentFitNote, nothingToFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
   twinStepLabel, withAdpModel, withDataset, withExtinctionModel, withFit, withFixed, withHand, withLoadedStructure, withMagneticModel, withMerged, withOmitted,
   withOutlierFilter, withParameter, withParameterTies, withRadiation, withReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting,
-  measurementForShells, satelliteBatchScales, workspaceOf, type Probe,
+  inUse, magneticModelIdleText, measurementForShells, satelliteBatchScales, workspaceOf, type Probe,
 } from "@/app/singleCrystalPage";
 import type { FileSays } from "@/app/pageRadiation";
 import { KSearchPanel } from "@/components/KSearchPanel";
@@ -150,7 +150,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // cannot say what measured it.
   const [model, setModel] = useState(() => singleCrystalPage(loadedStructure, dataset, { fileSays, instrumentProbe, ...(restoring ? { restore: restoring } : {}) }));
   const view = useMemo(() => pageView(model), [model]);
-  const { probe, extinctionModel, weighting, twinLaws, restraints, params, result, magnetic, omitted, resolution } = model;
+  // On X-rays without the magnetic model the page keeps (inUse).
+  const { probe, extinctionModel, weighting, twinLaws, restraints, params, result, magnetic, omitted, resolution } = inUse(model);
   const { on: filterOn, cutoffSigma, minExtinction } = model.filter;
   const { structure, handText, baseWavelength, radiation: effectiveRadiation, probedDataset, measuredDataset, satellitesLeftOut, fitStructure, bindings, refinedStructure, activeDataset, omittedCount, outsideRange, excluded, merge, comparison, obsCalc } = view;
   const [busy, setBusy] = useState(false);
@@ -175,6 +176,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   const shellMeasurement = useMemo(() => measurementForShells(view.measurement), [view.measurement]);
   // Merged under a magnetic model, the satellites kept as measured: said, with both counts.
   const satellitesKept = satellitesKeptText(view.fittedSet.merged, view.fittedSet.reflections.length);
+  const modelIdle = magneticModelIdleText(model);
   // Under a magnetic model, a batch of satellites alone: its scale, held at the first nuclear batch's, and why (satelliteBatchScale.ts).
   const satelliteBatchWarnings = satelliteBatchScales(model).map((b) => ({ text: b.line, details: b.details }));
   const outliers = useMemo(
@@ -549,8 +551,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // Tell the shell whether the model includes moments (the header's Magnetic
   // chip lights up from the F² page); withdrawn when this engine unmounts.
   useEffect(() => {
-    onMagneticPresent?.(!!magnetic && magnetic.moments.length > 0);
-  }, [onMagneticPresent, magnetic]);
+    onMagneticPresent?.(!!model.magnetic && model.magnetic.moments.length > 0);
+  }, [onMagneticPresent, model.magnetic]);
   useEffect(() => () => onMagneticPresent?.(false), [onMagneticPresent]);
 
   // The magnetic page's current candidate, for the report (published by KSearchPanel).
@@ -816,6 +818,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
           </div>}
           {qualityView === "refinement" && batchesCounted && <div style={{ fontSize: fz.small, color: color.secondary }}>{batchesCounted}</div>}
 
+          {modelIdle && <div style={{ fontSize: fz.small, color: color.noteInk }}>{modelIdle}</div>}
           {satellitesLeftOut > 0 && <div style={{ fontSize: fz.small, color: color.noteInk }}>{satellitesLeftOutText(satellitesLeftOut)}</div>}
           {satellitesKept && <div style={{ fontSize: fz.small, color: color.noteInk }}>{satellitesKept}</div>}
 
@@ -834,7 +837,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
               parameters={params}
               nonPositiveDefinite={nonPositiveDefinite}
               xray={probe === "xray"}
-              magnetic={model.magnetic !== null}
+              magnetic={magnetic !== null}
               {...(model.merged ? { measurement: shellMeasurement } : {})}
               selected={selected}
               onSelect={setSelected}

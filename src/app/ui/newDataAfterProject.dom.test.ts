@@ -18,6 +18,8 @@ import * as Powder from "@/app/powderPage";
 import * as Crystal from "@/app/singleCrystalPage";
 import * as Pdf from "@/app/pdfPage";
 import { DEFAULT_INSTRUMENT } from "@/app/powderSession";
+import { buildMagneticModel } from "@/core/magnetic/momentModel";
+import { handoff } from "@/app/magneticStep";
 
 vi.setConfig({ testTimeout: 60_000 });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -480,4 +482,30 @@ it("a deuterated model on an X-ray CIF, by file and by hand: D scatters as H and
   const project = await a.save();
   expect(project.workspace.technique).toBe("singleCrystal");
   expect(JSON.stringify(project)).toContain('"element":"D"');
+});
+
+it("a magnetic model on X-rays: the page says that it is not used, keeps it, and has it again on neutrons, on Back and in a project", async () => {
+  const line = "The magnetic model is not used with X-rays: it is kept as it is, left out of the calculation, and used again when the page is on neutrons.";
+  const build = buildMagneticModel(structure, [0, 0, 0.5], ["Mn1"], structure.spaceGroup.operations, { moment: 2 });
+  const { magnetic, params, bindings } = handoff(build, Object.fromEntries(build.params.map((p) => [p.id, 1.5])), null);
+  const data = { id: "s-hkl", name: "old", radiation: { kind: "neutron" as const, wavelength: 1.1 }, reflections: reflections.flatMap((r) => [r, { ...r, l: r.l + 0.5, iObs: 3 }]) };
+  const page = Crystal.withFixed(Crystal.withMagneticModel(Crystal.singleCrystalPage(structure, data), magnetic, params, bindings), [{ id: "scale", fixed: true }]);
+  const a = await app();
+  await a.open(Crystal.workspaceOf(page, { modulated: { kText: ["0", "0", "1/2"], ionState: {}, moment: 1, seed: 1, restarts: 8 } }));
+  const model = async () => { const ws = (await a.save()).workspace as Extract<Workspace, { technique: "singleCrystal" }>; return JSON.stringify([ws.magnetic, ws.refinement.parameters.map(({ esd: _e, ...p }) => p)]); };
+  const before = await model();
+  const r1 = (): string => /([\d.]+ ?%)\s*R1/.exec(document.body.textContent!)![1]!;
+  const [saysLine, there] = [() => document.body.textContent!.includes(line), r1()];
+  expect(saysLine()).toBe(false);
+  await press("X-ray");
+  expect(saysLine()).toBe(true);
+  expect(document.body.textContent).not.toContain("Mn1 M 1");
+  expect(r1()).not.toBe(there);
+  expect(await model()).toBe(before);
+  await a.openFile(await a.save());
+  expect([saysLine(), await model()]).toEqual([true, before]);
+  await press("Neutron");
+  expect([saysLine(), r1(), await model()]).toEqual([false, there, before]);
+  await a.step("Back");
+  expect(saysLine()).toBe(true);
 });

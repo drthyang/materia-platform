@@ -80,6 +80,10 @@ export function wavelengthFor(own: PageRadiation, probe: Probe, dataset: SingleC
   return probe === "xray" && kind !== "xray" && !own.fileWavelength ? own.wavelength ?? null : null;
 }
 
+const length = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
+/** The typed wavelengths, in one order. */
+const inOrder = (typed: { readonly xray?: unknown; readonly neutron?: unknown }): PageRadiation["typed"] => ({ ...(length(typed.xray) ? { xray: typed.xray } : {}), ...(length(typed.neutron) ? { neutron: typed.neutron } : {}) });
+
 /** What a project keeps of it: nothing where probe, wavelength and reflections tell the same. */
 export function savedPageRadiation(own: PageRadiation, probe: Probe, wavelength: number | null, dataset: SingleCrystalDataset): PageRadiation | undefined {
   const { fileWavelength, ...rest } = own;
@@ -88,7 +92,7 @@ export function savedPageRadiation(own: PageRadiation, probe: Probe, wavelength:
   const matters = fileWavelength === "first" ? own.typed[beam(dataset.radiation.kind)] !== undefined || (neutrons && own.wavelength !== undefined) : fileWavelength === "given" && neutrons && own.wavelength !== undefined;
   const text = (r: PageRadiation): string => JSON.stringify([r.probe, r.from === "file", r.wavelength, r.typed.xray, r.typed.neutron]);
   if (!matters && text(own) === text(told(probe, wavelength, dataset))) return undefined;
-  return { ...rest, ...(matters ? { fileWavelength: fileWavelength! } : {}) };
+  return { ...rest, typed: inOrder(rest.typed), ...(matters ? { fileWavelength: fileWavelength! } : {}) };
 }
 
 /** The page's own radiation of a saved page; a missing or damaged field is told from the rest. */
@@ -96,13 +100,11 @@ export function readPageRadiation(ws: SingleCrystalWorkspace, probe: Probe): Pag
   const plain = told(probe, ws.wavelength ?? null, ws.dataset);
   const saved = record(ws.pageRadiation);
   if (!PROBES.includes(saved.probe)) return plain;
-  const length = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
-  const typed = record(saved.typed);
   return {
     probe: saved.probe as Probe,
     from: saved.from === "user" || saved.from === "instrument" || saved.from === "file" ? saved.from : plain.from,
     ...(length(saved.wavelength) ? { wavelength: saved.wavelength } : {}),
-    typed: { ...(length(typed.xray) ? { xray: typed.xray } : {}), ...(length(typed.neutron) ? { neutron: typed.neutron } : {}) },
+    typed: inOrder(record(saved.typed)),
     ...(saved.fileWavelength === "first" || saved.fileWavelength === "given" ? { fileWavelength: saved.fileWavelength } : {}),
   };
 }
