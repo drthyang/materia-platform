@@ -211,6 +211,13 @@ describe("snap on load", () => {
     expect(placed("P 63/m m c", [0.333, 0.667, 0.2496])).toEqual({ at: [1 / 3, 2 / 3, 0.25], times: 2 });
   });
 
+  it("where no coordinate has two or three decimals, main's rule decides", () => {
+    // 0, 1/3, 2/3 of R 3 2 written with four: the nearest point of x, x + 1/3, 2/3 is half of y's 1/30000 below 0. Beside three, 0 stays.
+    const x = placed("R 3 2:H", [0, 0.3333, 0.6666]);
+    expect(x.times).toBe(9);
+    expect(x.at[0]).toBeCloseTo(-1 / 60000, 10);
+  });
+
   it("the digits are those of the text, or of the number in full", () => {
     const at: Vec3 = [0.0030000000001, 0.0020000000001, 0.1234];
     expect(placed("P 6", at)).toEqual({ at, times: 6 });

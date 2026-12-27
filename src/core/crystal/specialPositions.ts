@@ -209,10 +209,12 @@ function constraintsAt(ops: readonly SymmetryOperation[], x: Vec3, limit: Limit,
  * nearest point of the position would move a whole number (x of 0, 1/3, 2/3 in
  * R 3 2), that number is held and the others follow it: by less than a unit,
  * since a rounded or cut number is off by less, and 0.1 beside 0.101 is no x, x.
- * Where neither gives a place, storedPositionOf decides.
+ * Where neither gives a place, or no coordinate has two or three decimals,
+ * storedPositionOf decides.
  */
 export function specialPositionOf(ops: readonly SymmetryOperation[], position: Vec3, text?: WrittenDecimals): Vec3 | null {
   const written = position.map((v, i) => text?.[i] ?? decimals(v));
+  if (!written.some((n) => n === 2 || n === 3)) return storedPositionOf(ops, position);
   const held = written.map((n) => n < 2);
   const furthest = (unit: number): number[] => written.map((n) => (n > 3 ? SNAP_TOLERANCE : n > 1 ? unit : EXACT));
   const wide = writtenLimit(written);
