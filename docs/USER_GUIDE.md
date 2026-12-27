@@ -1347,6 +1347,10 @@ nuclear part only.
 ### CIF or mCIF
 
 - **CIF**: the nuclear structure in its space group, with esds.
+- Every CIF and mCIF states the order of each atom's site symmetry
+  (`_atom_site_site_symmetry_order`): 1 for a general position. An atom that
+  the model keeps beside a special position stays there when the file is opened
+  again.
 - **mCIF** for k = 0: the parent cell in the magnetic subgroup.
 - **mCIF** for a commensurate k ≠ 0: the magnetic supercell in its own magnetic
   space group, not a P1 atom list. Its atoms carry no esds.
