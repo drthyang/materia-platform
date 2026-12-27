@@ -535,6 +535,8 @@ function rebuiltRows(m: SingleCrystalPageModel, specParams: readonly RefinementP
   ]));
 }
 
+const hasSatellites = (d: SingleCrystalDataset): boolean => d.reflections.some((r) => isSatelliteIndex(r.h, r.k, r.l));
+
 /** The batch a scale row is of. */
 const batchOfRow = (id: string): number | null => { const n = /^bscale_(\d+)$/.exec(id); return n ? Number(n[1]) : null; };
 
@@ -793,12 +795,12 @@ function withBatchesOf(m: SingleCrystalPageModel, rows: readonly RefinementParam
   if (was.join() === now.join() || was.length === 0 || now.length === 0) return { params: rows, aside: held };
   const id = (b: number): string => `bscale_${b}`;
   const old = new Map(m.params.map((p) => [p.id, p]));
-  // Each batch's scale against the first one before (1, whatever row rides along for it): those set aside in this session, else as the held rows of batches not fitted then say now, and the rows of those fitted.
+  // Each batch's scale against the first one before: the held rows of batches not fitted then (a saved project keeps them), those set aside in this session, the rows of those fitted.
   const heldRows = m.params.filter((p) => p.kind === "batchScale" && !was.includes(batchOfRow(p.id) ?? Number.NaN));
-  const against = new Map<number, number>([...(held?.against ?? []), ...heldRows.map((p) => [batchOfRow(p.id)!, p.value] as const), ...was.map((b, i) => [b, i === 0 ? 1 : old.get(id(b))?.value ?? 1] as const)]);
+  const against = new Map<number, number>([...heldRows.map((p) => [batchOfRow(p.id)!, p.value] as const), ...(held?.against ?? []), ...was.map((b) => [b, old.get(id(b))?.value ?? 1] as const)]);
   const lead = against.get(now[0]!) ?? 1;
-  // A row's own state (free or held) as it was while its batch was fitted: the row's now, else what this session set aside, before the held row.
-  const saved = new Map([...heldRows, ...(held?.rows ?? []), ...m.params.filter((p) => p.kind === "batchScale" && was.includes(batchOfRow(p.id) ?? Number.NaN))].map((p) => [p.id, p]));
+  // A row's own state (free or held) as it was while its batch was fitted: what this session set aside wins over the held row.
+  const saved = new Map([...m.params.filter((p) => p.kind === "batchScale"), ...(held?.rows ?? [])].map((p) => [p.id, p]));
   const inFile = new Set(m.dataset.reflections.flatMap((r) => (r.batch !== undefined ? [r.batch] : [])));
   const gone = [...against.keys()].filter((b) => !now.includes(b));
   const params = rows.flatMap((p) => {
@@ -878,9 +880,18 @@ export function withMagneticModel(m: SingleCrystalPageModel, magnetic: MagneticM
     params: withCurrentTies([...m.params.filter((p) => !isMagneticModelParameterKind(p.kind)), ...(magnetic ? momentParams : [])]),
   };
   // Without a model the satellites leave the fit, and with them their omissions (as another set's omissions go when the merge or the data change).
-  if (magnetic === null && m.omitted.some((o) => isSatelliteIndex(o.h, o.k, o.l))) Object.assign(next, { omitted: m.omitted.filter((o) => !isSatelliteIndex(o.h, o.k, o.l)) });
+  if (magnetic === null && m.magnetic && hasSatellites(m.dataset)) Object.assign(next, { omitted: m.omitted.filter((o) => !isSatelliteIndex(o.h, o.k, o.l)) });
   const moved = withSatellitesOf(m, next);
   return moved === next ? next : { ...moved, result: null };
+}
+
+/** Without what the page keeps of other reflections than these, which it fits: a row that rides along for the batch that leads, and a value or state set aside where a row says one now. */
+function withBatchRowsAsTheyStand(m: SingleCrystalPageModel, fitted: readonly SingleCrystalReflection[]): SingleCrystalPageModel {
+  const batches = new Set(fitted.flatMap((r) => (r.batch !== undefined ? [r.batch] : [])));
+  const lead = [...batches].reduce((a, b) => Math.min(a, b), Infinity);
+  const params = m.params.filter((p) => p.id !== `bscale_${lead}`);
+  const aside = m.batchesAside;
+  return { ...m, params, batchesAside: aside ? { against: new Map([...aside.against].filter(([b]) => !params.some((p) => p.id === `bscale_${b}`))), rows: aside.rows.filter((p) => !batches.has(batchOfRow(p.id) ?? Number.NaN)) } : null };
 }
 
 /**
@@ -891,9 +902,11 @@ export function withMagneticModel(m: SingleCrystalPageModel, magnetic: MagneticM
  * not fitted, and the next batch leads.
  */
 function withSatellitesOf(m: SingleCrystalPageModel, next: SingleCrystalPageModel): SingleCrystalPageModel {
-  if ((inUse(m).magnetic === null) === (inUse(next).magnetic === null) || !m.dataset.reflections.some((r) => isSatelliteIndex(r.h, r.k, r.l))) return next;
+  if ((inUse(m).magnetic === null) === (inUse(next).magnetic === null) || !hasSatellites(m.dataset)) return next;
   const [was, now] = [pageView(m), pageView(next)];
-  const { params, aside } = withBatchesOf(next, rebuiltRows(next, now.spec.params), batchesNamed(was.fittedSet, was.measurement), batchesNamed(now.fittedSet, now.measurement));
+  const [before, after] = [batchesNamed(was.fittedSet, was.measurement), batchesNamed(now.fittedSet, now.measurement)];
+  const from = next.probe === m.probe ? next : withBatchRowsAsTheyStand(next, before);
+  const { params, aside } = withBatchesOf(from, rebuiltRows(from, now.spec.params), before, after);
   // A batch of satellites alone that the page did not have a row for starts held (satelliteBatchScale.ts); a row it had, or set aside, stays as it was.
   const known = new Set([...m.params, ...(m.batchesAside?.rows ?? [])].map((p) => p.id));
   const moved = { ...next, params, batchesAside: aside };
