@@ -38,6 +38,7 @@ import type { Mat3, Vec3 } from "@/core/math/types";
 import type { StructureModel } from "@/core/crystal/types";
 import type { DistortionModeSet } from "@/core/crystal/distortionModes";
 import { allowedPositionShifts } from "@/core/crystal/siteConstraints";
+import { siteSymmetryOrder } from "@/core/crystal/specialPositions";
 import { siteMultiplicity } from "@/core/crystal/symmetry";
 import { cellVolume } from "@/core/crystal/unitCell";
 import { latticeCentring } from "@/core/crystal/standardSetting";
@@ -218,11 +219,12 @@ export function modeCif({ set, child, values, free = {}, version, xray = false }
   lines.push(`_${NEUTRAL_SYMBOLS_TAG}  yes`);
   lines.push("");
   lines.push(loop(
-    ["atom_site_label", "atom_site_type_symbol", "atom_site_symmetry_multiplicity", "atom_site_fract_x", "atom_site_fract_y", "atom_site_fract_z", "atom_site_occupancy", "atom_site_adp_type", "atom_site_B_iso_or_equiv"],
+    ["atom_site_label", "atom_site_type_symbol", "atom_site_symmetry_multiplicity", "atom_site_fract_x", "atom_site_fract_y", "atom_site_fract_z", "atom_site_occupancy", "atom_site_adp_type", "atom_site_B_iso_or_equiv", "atom_site_site_symmetry_order"],
     child.sites.map((s) => [
       s.label, cifTypeSymbol(s, rule), String(siteMultiplicity(ops, s.position)), ...s.position.map(full), full(s.occupancy),
       s.adp.kind === "isotropic" ? "Biso" : "Uani",
       s.adp.kind === "isotropic" ? full(s.adp.bIso) : "?",
+      String(siteSymmetryOrder(ops, s.position)),
     ]),
   ));
   // ISODISTORT's files name the element alone: the rest in MATERIA's own item, as in every CIF of the app (species.ts).
