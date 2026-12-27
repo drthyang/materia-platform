@@ -569,4 +569,19 @@ describe("what stays as it was", () => {
     expect(table.length).toBeGreaterThan(0);
     for (const r of table) expect(Math.abs(r.iObs / r.iCalc - 1), `${r.h}${r.k}${r.l}`).toBeLessThan(1e-6);
   });
+
+  it("lines of one d that rounding puts on both sides of the data's end share the observed intensity", () => {
+    // (900), (841), (744) and their like in a 9 Å cell: d = 1 Å, where the data begin, but 1/d² differs in the last digit.
+    const nine = iron(9);
+    const { params, bindings } = rows([["scale", 1], ["peakWidth", 0.003]]);
+    const p = pattern({ xUnit: "dSpacing", radiation: NEUTRONS.radiation, step: 0.001 }, 1, 1.1);
+    const atEnd = generateReflections(nine.cell, nine.spaceGroup, 0.99, 1.1).filter((r) => r.h ** 2 + r.k ** 2 + r.l ** 2 === 81);
+    expect(atEnd).toHaveLength(51);
+    const y = powderCurves(nine, p, params, bindings, GAUSS).yCalc;
+    const table = powderReflectionObsCalc(nine, { ...p, points: p.points.map((q, i) => ({ ...q, yObs: y[i]! })) }, params, bindings, GAUSS);
+    const rowsAtEnd = table.filter((r) => r.h ** 2 + r.k ** 2 + r.l ** 2 === 81).length;
+    expect(rowsAtEnd).toBeGreaterThan(0);
+    expect(rowsAtEnd).toBeLessThan(51);
+    for (const r of table) expect(Math.abs(r.iObs / r.iCalc - 1), `${r.h}${r.k}${r.l}`).toBeLessThan(1e-6);
+  });
 });

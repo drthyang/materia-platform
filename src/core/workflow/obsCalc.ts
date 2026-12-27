@@ -198,8 +198,8 @@ export function powderReflectionObsCalc(
     const reflections = generateReflections(applied.model.cell, applied.model.spaceGroup, dMin, dMax);
     // Constant wavelength: the reflections outside the data that the fit draws for the part of their peaks inside it.
     // They take their share of the observed intensity there and get no row.
-    const listed = new Set(reflections.map((r) => r.d));
-    const outside = method === "rietveld" ? reflectionsOf(applied, reflectionDRange(pattern, applied, fitRange ?? undefined)).filter((r) => !listed.has(r.d)) : [];
+    const listed = new Set(reflections.map((r) => `${r.h},${r.k},${r.l}`));
+    const outside = method === "rietveld" ? reflectionsOf(applied, reflectionDRange(pattern, applied, fitRange ?? undefined)).filter((r) => !listed.has(`${r.h},${r.k},${r.l}`)) : [];
     const all = [...reflections, ...outside];
     const intensities = powderPeakIntensities(applied.model, pattern.radiation, all, applied.scale, applied.po, applyLorentz);
     all.forEach((r, i) => {
