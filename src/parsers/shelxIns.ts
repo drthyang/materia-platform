@@ -327,7 +327,7 @@ export function parseShelxIns(text: string, id = "shelx"): ShelxModel {
     // The site's share is that of the position the atom ends on: its exact special position, by the rule every structure file is
     // read with (parseCif's). An atom a free variable ties, perhaps to another atom, stays as
     // read: moving one of a tied pair would pull the pair apart, so the person is told instead.
-    const special = specialPositionOf(spaceGroup.operations, read, coords.map((c, i) => (c.variable === undefined ? writtenDecimals(tokens[2 + i]) : undefined)));
+    const special = specialPositionOf(spaceGroup.operations, read, cell, coords.map((c, i) => (c.variable === undefined ? writtenDecimals(tokens[2 + i]) : undefined)));
     const tied = coords.some((c) => c.variable !== undefined);
     if (special && tied) {
       leftAsRead.push(label);

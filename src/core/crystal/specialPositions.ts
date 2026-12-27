@@ -11,43 +11,41 @@
  * away and the engine counts the atom several times. Snapping once, when the
  * file is read, gives every path one exact geometry.
  *
- * The site symmetry is the operations that fix the site within the limit its
- * coordinates were written to (writtenLimit; fractional, per coordinate, modulo
- * the lattice): SNAP_TOLERANCE, the engine's own 1e-3, for coordinates with four
- * decimals or more; what one unit of the last digit can move the image, for each
- * that has three; two decimals are read as three. The snapped position is their
- * average (each image taken at the lattice copy nearest the site), which is the
- * point of the special position nearest the printed one (the average of a finite
- * group of isometries is the orthogonal projection onto its fixed set). How far
- * apart two images may lie is not how far the site may move: that is one unit of
- * its own last digit for each coordinate (specialPositionOf). A site that would
- * move further, or whose images would not then fix it, is left as printed; the
- * page names it when a copy of it lies within NEAR_ANGSTROM
+ * A site with a coordinate of two or three decimals goes to a real special
+ * position: the points some site-symmetry group fixes, all of whose operations
+ * leave the site within the limit rounding can part two copies by (writtenLimit;
+ * fractional, per coordinate, modulo the lattice). Of those no coordinate has to
+ * move further to than one unit of its last digit it takes the one with the most
+ * operations, and of equals the nearest (specialPositionOf). A site with none in
+ * reach, and every site with other decimals, goes by the engine's own 1e-3
+ * (SNAP_TOLERANCE, storedPositionOf): the average of the images within it, which
+ * for a group is the point it fixes nearest the site. A site left as printed is
+ * named by the page when a copy of it lies within NEAR_ANGSTROM
  * (nearSpecialPositions).
  *
  * The coordinates the site symmetry fixes or ties are written from its exact
  * constraints (x = ¼, y = 2x, y = x + ½), so the snapped point is on the special
  * position in floating point, not only to round-off. A site the snap would
- * change by less than EXACT, and a free coordinate the average leaves within
- * EXACT, keep their printed bits, so a file already exact is read as before, bit
- * for bit.
+ * change by less than EXACT, and a free coordinate it leaves within EXACT, keep
+ * their printed bits, so a file already exact is read as before, bit for bit.
  *
  * A structure already in a project is another matter: its occupancies, rows and
- * fit belong to the positions as stored. There the limit is SNAP_TOLERANCE for
- * every site (storedPositionOf), and a site only the limit for three decimals
- * would move is left and named (keptPositions).
+ * fit belong to the positions as stored. There storedPositionOf places every
+ * site, and one that a file's load would count less often is left and named
+ * (keptPositions).
  */
 import { applyOperation, siteMultiplicity } from "@/core/crystal/symmetry";
-import type { Vec3 } from "@/core/math/types";
+import { metricTensor } from "@/core/crystal/unitCell";
+import type { Mat3, Vec3 } from "@/core/math/types";
 import type { AtomSite, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 
-/** The engine's special-position tolerance (fractional, per coordinate): equivalentPositions', siteIsFixed's. The least limit of the snap. */
+/** The engine's special-position tolerance (fractional, per coordinate): equivalentPositions', siteIsFixed's. The least limit for two copies of a site. */
 export const SNAP_TOLERANCE = 1e-3;
 /** A site left as read is named when a copy of it lies this near (Å). */
 const NEAR_ANGSTROM = 0.1;
 /** A coordinate the snap would change by less than this (fractional) is already exact and keeps its printed bits. */
 const EXACT = 1e-9;
-/** One unit of the third decimal: the most a coordinate written with two or three may move. */
+/** One unit of the third decimal: the most a coordinate written with two decimals or more may move. */
 const UNIT = 1e-3;
 
 /** A site moved onto its special position. */
@@ -99,8 +97,8 @@ export function writtenDecimals(text: string | undefined): number | undefined {
  */
 function writtenLimit(written: readonly number[]): Limit {
   const h = written.map((n) => (n === 2 || n === 3 ? UNIT : 0));
-  // 1e-9: 0.333 and 1 − 0.667 differ by a little more than 0.001 in floating point.
-  return (op) => [0, 1, 2].map((i) => Math.max(SNAP_TOLERANCE, h[i]! + [0, 1, 2].reduce((s, j) => s + Math.abs(op.rotation[i]![j]!) * h[j]!, 0) + 1e-9)) as unknown as Vec3;
+  // EXACT: 0.333 and 1 − 0.667 differ by a little more than 0.001 in floating point.
+  return (op) => [0, 1, 2].map((i) => Math.max(SNAP_TOLERANCE, h[i]! + [0, 1, 2].reduce((s, j) => s + Math.abs(op.rotation[i]![j]!) * h[j]!, 0) + EXACT)) as unknown as Vec3;
 }
 
 /** The operations' images of `x` that lie within the limit of it, each at the lattice copy nearest `x`. */
@@ -127,6 +125,17 @@ const mean = (pts: readonly Vec3[]): Vec3 => {
   return [s[0] / pts.length, s[1] / pts.length, s[2] / pts.length];
 };
 
+/** `x`, the middle of its images within the limit, the middle of that point's, and so on while they move: a point near a high-symmetry position can first show only part of its site symmetry. */
+function middles(ops: readonly SymmetryOperation[], x: Vec3, limit: Limit): Vec3[] {
+  const out = [x];
+  for (let round = 0; round < 6; round++) {
+    const last = out[out.length - 1]!, next = mean(nearImages(ops, last, limit));
+    if (next.every((v, i) => Math.abs(v - last[i]!) < EXACT)) break;
+    out.push(next);
+  }
+  return out;
+}
+
 /** The length in Å of a fractional step d. */
 function angstrom(cell: UnitCell, d: Vec3): number {
   const rad = Math.PI / 180;
@@ -148,32 +157,69 @@ const div = (a: Q, b: Q): Q => q(a[0] * b[1], a[1] * b[0]);
 /** The translations of the space groups the engine reads are multiples of 1/48 (halves, thirds, quarters, sixths, eighths, twelfths). */
 const DENOMINATOR = 48;
 
-/**
- * The site's special position as exact relations, x_i = c_i + Σ_j a_ij x_j over
- * the free coordinates j: the operations that fix `x` (within the limit, each with
- * the lattice shift that brings its image back) give (R − I)·x = −(t + n), solved
- * in rationals. A coordinate the stabilizer fixes is a constant (¼, ⅓ …); a tied
- * one (y = 2x, y = x + ½) is written through a free one. Null when a translation
- * is not a multiple of 1/48 or the constraints disagree (left to the average).
- * A `held` coordinate is tied to another only where no other can be.
- */
-function constraintsAt(ops: readonly SymmetryOperation[], x: Vec3, limit: Limit, held: readonly boolean[]): { readonly free: readonly boolean[]; readonly rows: ReadonlyArray<{ readonly pivot: number; readonly c: Q; readonly a: readonly Q[] }> } | null {
-  const rows: Q[][] = [];
+/** Rows a·x = c in rationals ([a1, a2, a3, c]); reduced, the special position they leave: no row, all of space. */
+type Relations = readonly (readonly Q[])[];
+
+/** An operation with the lattice shift that brings its image to a site: a whole-number rotation, and a translation in 1/48. */
+interface Lifted {
+  readonly r: readonly (readonly number[])[];
+  readonly t: readonly number[];
+}
+
+/** The operations whose image of `x` lies within the limit, lifted. Null when a translation is not a multiple of 1/48. */
+function liftedAt(ops: readonly SymmetryOperation[], x: Vec3, limit: Limit): Lifted[] | null {
+  const out: Lifted[] = [];
   for (const op of ops) {
     const y = applyOperation(op, x);
     const n = [0, 1, 2].map((i) => Math.round(x[i]! - y[i]!));
     const most = limit(op);
     if ([0, 1, 2].some((i) => Math.abs(y[i]! + n[i]! - x[i]!) > most[i]!)) continue;
-    for (let i = 0; i < 3; i++) {
-      const coef = [0, 1, 2].map((j) => op.rotation[i]![j]! - (i === j ? 1 : 0));
-      const t = (op.translation[i]! + n[i]!) * DENOMINATOR;
-      if (Math.abs(t - Math.round(t)) > 1e-9 || coef.some((v) => !Number.isInteger(v))) return null;
-      if (coef.every((v) => v === 0)) continue;
-      rows.push([...coef.map((v) => q(v)), q(-Math.round(t), DENOMINATOR)]);
-    }
+    const t = n.map((ni, i) => (op.translation[i]! + ni) * DENOMINATOR);
+    if (t.some((v) => Math.abs(v - Math.round(v)) > 1e-9) || op.rotation.some((row) => row.some((v) => !Number.isInteger(v)))) return null;
+    out.push({ r: op.rotation, t: t.map(Math.round) });
   }
-  // Reduced row echelon form, in rationals.
-  const pivots: number[] = [];
+  return out;
+}
+
+/** An operation as relations on the points it fixes: (R − I)·x = −t. The identity gives none. */
+const relationsOf = ({ r, t }: Lifted): Relations =>
+  r.map((row, i) => [...row.map((v, j) => q(v - (i === j ? 1 : 0))), q(-t[i]!, DENOMINATOR)]).filter((row) => row.slice(0, 3).some((v) => v[0] !== 0));
+
+/**
+ * Every group made of the operations given, whole, as their places in the list:
+ * the site symmetries they can be. A product that is not among them, or is with
+ * another translation, makes no group.
+ */
+function groupsAmong(ops: readonly Lifted[]): number[][] {
+  const key = (r: Lifted["r"]): number => r.reduce((k, row) => row.reduce((m, v) => 7 * m + v, k), 0);
+  const at = new Map(ops.map(({ r }, i) => [key(r), i]));
+  const product = ops.map((a) => ops.map((b) => {
+    const k = at.get(key(a.r.map((row) => [0, 1, 2].map((j) => row[0]! * b.r[0]![j]! + row[1]! * b.r[1]![j]! + row[2]! * b.r[2]![j]!))));
+    const t = a.r.map((row, i) => row[0]! * b.t[0]! + row[1]! * b.t[1]! + row[2]! * b.t[2]! + a.t[i]!);
+    return k !== undefined && ops[k]!.t.every((v, i) => v === t[i]) ? k : -1;
+  }));
+  const one = ops.findIndex((op) => relationsOf(op).length === 0 && op.t.every((v) => v === 0));
+  const groups = [[one]], known = new Set<string>();
+  // The list grows: each group with one operation more, until it is closed.
+  for (const group of groups) for (let g = 0; g < ops.length; g++) {
+    if (group.includes(g)) continue;
+    const all = new Set([...group, g]);
+    let whole = true;
+    for (const a of all) {
+      for (const b of [...group, g]) all.add(product[a]![b]!);
+      if (all.has(-1)) { whole = false; break; }
+    }
+    const next = [...all].sort((a, b) => a - b);
+    if (!whole || known.has(String(next))) continue;
+    known.add(String(next));
+    groups.push(next);
+  }
+  return groups.slice(1);
+}
+
+/** The relations in reduced row echelon form, a `held` coordinate tied to another only where no other can be; null when no point fulfils them. */
+function reduced(relations: Relations, held: readonly boolean[]): Relations | null {
+  const rows = [...relations];
   let r = 0;
   for (const col of [0, 1, 2].sort((a, b) => Number(held[a]) - Number(held[b]))) {
     const k = rows.findIndex((row, i) => i >= r && row[col]![0] !== 0);
@@ -186,62 +232,131 @@ function constraintsAt(ops: readonly SymmetryOperation[], x: Vec3, limit: Limit,
       const f = rows[i]![col]!;
       rows[i] = rows[i]!.map((v, j) => sub(v, mul(f, rows[r]![j]!)));
     }
-    pivots.push(col);
     r++;
   }
-  // A row 0 = c ≠ 0: the images that fix x within the limit fix no common point.
-  if (rows.slice(r).some((row) => row[3]![0] !== 0)) return null;
-  const free = [0, 1, 2].map((j) => !pivots.includes(j));
-  return {
-    free,
-    rows: pivots.map((pivot, i) => ({ pivot, c: rows[i]![3]!, a: [0, 1, 2].map((j) => (free[j] ? q(-rows[i]![j]![0], rows[i]![j]![1]) : q(0))) })),
-  };
+  // A row 0 = c ≠ 0: nothing is fixed by all of them.
+  return rows.slice(r).some((row) => row[3]![0] !== 0) ? null : rows.slice(0, r);
 }
+
+/** Reduced relations as x_i = c_i + Σ_j a_ij x_j over the free coordinates j: a coordinate they fix is a constant (¼, ⅓ …), a tied one (y = 2x, y = x + ½) is written through a free one. */
+function solved(place: Relations, held: readonly boolean[]): { readonly free: readonly boolean[]; readonly rows: ReadonlyArray<{ readonly pivot: number; readonly c: Q; readonly a: readonly Q[] }> } {
+  const order = [0, 1, 2].sort((a, b) => Number(held[a]) - Number(held[b]));
+  const pivots = place.map((row) => order.find((j) => row[j]![0] !== 0)!);
+  const free = [0, 1, 2].map((j) => !pivots.includes(j));
+  return { free, rows: place.map((row, i) => ({ pivot: pivots[i]!, c: row[3]!, a: [0, 1, 2].map((j) => (free[j] ? q(-row[j]![0], row[j]![1]) : q(0))) })) };
+}
+
+/** `x` with its tied and fixed coordinates written from its free ones. */
+function onPlace(x: readonly number[], rows: ReturnType<typeof solved>["rows"]): Vec3 {
+  const out = [...x];
+  for (const { pivot, c, a } of rows) {
+    let v = c[0] / c[1];
+    for (let j = 0; j < 3; j++) if (a[j]![0] !== 0) v += (a[j]![0] / a[j]![1]) * out[j]!;
+    out[pivot] = v;
+  }
+  return out as unknown as Vec3;
+}
+
+/** The point of a special position nearest `x` (Å); `kept` coordinates stay as they are where the position leaves them free. */
+function nearestOn(place: Relations, x: Vec3, metric: Mat3, held: readonly boolean[], kept: readonly boolean[]): Vec3 {
+  const { free, rows } = solved(place, held);
+  // The steps along the position: a free coordinate by 1, the tied ones with it.
+  const steps = [0, 1, 2].filter((j) => free[j] && !kept[j]).map((j) => [0, 1, 2].map((i) => {
+    const row = rows.find((r) => r.pivot === i);
+    return row ? row.a[j]![0] / row.a[j]![1] : Number(i === j);
+  }));
+  const dot = (u: readonly number[], v: readonly number[]): number => u.reduce((s, ui, i) => s + ui * metric[i]!.reduce((w, m, j) => w + m * v[j]!, 0), 0);
+  const off = onPlace(x, rows).map((v, i) => v - x[i]!);
+  // Least squares: one step or two, for a line or a plane.
+  const [u, v] = steps;
+  const by = [0, 0];
+  if (u && v) {
+    const [uu, uv, vv, ou, ov] = [dot(u, u), dot(u, v), dot(v, v), dot(off, u), dot(off, v)];
+    by[0] = (uv * ov - vv * ou) / (uu * vv - uv * uv);
+    by[1] = (uv * ou - uu * ov) / (uu * vv - uv * uv);
+  } else if (u) by[0] = -dot(off, u) / dot(u, u);
+  let at = 0;
+  // A free coordinate the nearest point leaves where it was (a free z) keeps its printed bits.
+  return onPlace(x.map((xi, j) => {
+    const step = free[j] && !kept[j] ? by[at++]! : 0;
+    return Math.abs(step) < EXACT ? xi : xi + step;
+  }), rows);
+}
+
+/** The operations that fix a point, to round-off. */
+const fixingExactly = (ops: readonly SymmetryOperation[], x: Vec3): SymmetryOperation[] => ops.filter((op) => nearImages([op], x, everywhere(1e-8)).length === 1);
 
 /**
  * One site's special position as its coordinates are written (`text`, or the
- * numbers); null when the site is left as read. A coordinate moves by what its
- * own decimals leave open and no further: one unit of the third decimal with
- * two or three, SNAP_TOLERANCE with four or more, not at all with fewer. The
- * copies are gathered twice: within the limit rounding can part them by, and
- * within SNAP_TOLERANCE, where the first takes in copies of a position too far
- * away (0.335, 0.668: a mirror by the axis at 1/3, 2/3). Where the
- * nearest point of the position would move a whole number (x of 0, 1/3, 2/3 in
- * R 3 2), that number is held and the others follow it: by less than a unit,
- * since a rounded or cut number is off by less, and 0.1 beside 0.101 is no x, x.
- * Where neither gives a place, or no coordinate has two or three decimals,
- * storedPositionOf decides.
+ * numbers); null when the site is left as read. A candidate is what a group
+ * fixes, a point, a line or a plane, when every operation of the group leaves
+ * the site within writtenLimit; its place is its point nearest the site (Å). In
+ * reach is a place no coordinate has to move further to than its own decimals
+ * leave open: 0.001 with two decimals or more (one unit of the third), not at
+ * all with fewer. The groups are looked for around the site, around the middle
+ * of its images within the limit (middles), and around each place in reach. The
+ * place with the most operations is taken, and of equals the nearest: a site
+ * already on one stays unless another in reach has more.
+ *
+ * Where the nearest point would move a whole number (x of 0, 1/3, 2/3 in R 3 2),
+ * the nearest that keeps that number is taken, and the others move by less than
+ * a unit: a rounded or cut number is off by less, and 0.1 beside 0.101 is no
+ * x, x. A point so near a higher position that the engine counts it as some
+ * other number of atoms than its operations give (5 for 6 at 0.001, 0.002 in
+ * P6mm) is no place, for the site itself either. Where no place is in reach,
+ * where storedPositionOf leaves fewer atoms, or where no coordinate has two or
+ * three decimals, storedPositionOf decides.
  */
-export function specialPositionOf(ops: readonly SymmetryOperation[], position: Vec3, text?: WrittenDecimals): Vec3 | null {
+export function specialPositionOf(ops: readonly SymmetryOperation[], position: Vec3, cell: UnitCell, text?: WrittenDecimals): Vec3 | null {
+  const stored = storedPositionOf(ops, position);
   const written = position.map((v, i) => text?.[i] ?? decimals(v));
-  if (!written.some((n) => n === 2 || n === 3)) return storedPositionOf(ops, position);
+  if (!written.some((n) => n === 2 || n === 3)) return stored;
   const held = written.map((n) => n < 2);
-  const furthest = (unit: number): number[] => written.map((n) => (n > 3 ? SNAP_TOLERANCE : n > 1 ? unit : EXACT));
-  const wide = writtenLimit(written);
-  for (const limit of [wide, (op: SymmetryOperation) => wide(op).map((v) => Math.min(v, SNAP_TOLERANCE + EXACT)) as unknown as Vec3]) {
-    const to = placedWithin(ops, position, limit, furthest(UNIT + EXACT))
-      ?? (held.includes(true) ? placedWithin(ops, position, limit, furthest(UNIT - EXACT), held) : null);
-    if (to) return to;
+  const limit = writtenLimit(written), metric = metricTensor(cell);
+  const step = (to: Vec3): Vec3 => [to[0] - position[0], to[1] - position[1], to[2] - position[2]];
+  const inReach = (to: Vec3, unit: number): boolean => step(to).every((d, i) => Math.abs(d) <= (held[i] ? EXACT : unit));
+  const gathered: Set<string>[] = [], tried = new Set<string>();
+  const from = middles(ops, position, limit);
+  let best: { readonly to: Vec3; readonly order: number; readonly distance: number } | null = null;
+  // The list grows by the places in reach.
+  for (const x of from) {
+    const near = liftedAt(ops, x, limit) ?? [], names = near.map(({ r, t }) => `${r}|${t}`);
+    if (gathered.some((before) => names.every((name) => before.has(name)))) continue;
+    gathered.push(new Set(names));
+    const relations = near.map(relationsOf);
+    for (const group of groupsAmong(near)) {
+      const place = reduced(group.flatMap((g) => relations[g]!), held);
+      if (!place || tried.has(String(place))) continue;
+      tried.add(String(place));
+      let to = nearestOn(place, position, metric, held, [false, false, false]);
+      if (!inReach(to, UNIT + EXACT)) {
+        to = nearestOn(place, position, metric, held, held);
+        if (!held.includes(true) || !inReach(to, UNIT - EXACT)) continue;
+      }
+      from.push(to);
+      const order = fixingExactly(ops, to).length;
+      if (step(to).every((d) => Math.abs(d) < EXACT)) to = position;
+      if (order * siteMultiplicity(ops, to) !== ops.length) continue;
+      const distance = angstrom(cell, step(to));
+      if (!best || order > best.order || (order === best.order && distance < best.distance - EXACT)) best = { to, order, distance };
+    }
   }
-  return storedPositionOf(ops, position);
-}
-
-/** The special position of a site of a stored structure, by SNAP_TOLERANCE whatever its decimals; null when it is left as stored. */
-export function storedPositionOf(ops: readonly SymmetryOperation[], position: Vec3): Vec3 | null {
-  return placedWithin(ops, position, everywhere(SNAP_TOLERANCE));
+  if (!best || siteMultiplicity(ops, best.to) > siteMultiplicity(ops, stored ?? position)) return stored;
+  return best.to === position ? null : best.to;
 }
 
 /**
- * The average of the images within `limit`, repeated while the site symmetry
- * grows (a point near a high-symmetry position can first show only part of its
- * site symmetry); null when it is no place for the site, or moves a coordinate
- * by more than `furthest`. The average gives the free coordinates; the ones the
- * site symmetry fixes or ties are then written from the exact constraints, so ¼
- * is 0.25, ⅓ is the double nearest ⅓, and y = x + ½ holds as computed in
- * floating point, not to the average's last-bit round-off. A coordinate that is
- * `held` stays the free one where the position ties it to another.
+ * The special position of a site of a stored structure, by SNAP_TOLERANCE
+ * whatever its decimals; null when it is left as stored. The average of the
+ * images within it, repeated while the site symmetry grows (a point near a
+ * high-symmetry position can first show only part of its site symmetry). The
+ * average gives the free coordinates; the ones the site symmetry fixes or ties
+ * are then written from the exact constraints, so ¼ is 0.25, ⅓ is the double
+ * nearest ⅓, and y = x + ½ holds as computed in floating point, not to the
+ * average's last-bit round-off.
  */
-function placedWithin(ops: readonly SymmetryOperation[], position: Vec3, limit: Limit, furthest?: readonly number[], held: readonly boolean[] = [false, false, false]): Vec3 | null {
+export function storedPositionOf(ops: readonly SymmetryOperation[], position: Vec3): Vec3 | null {
+  const limit = everywhere(SNAP_TOLERANCE);
   let x = position;
   let count = 0;
   for (let round = 0; round < 6; round++) {
@@ -252,25 +367,19 @@ function placedWithin(ops: readonly SymmetryOperation[], position: Vec3, limit: 
     x = next;
     if (settled) break;
   }
-  const exact = constraintsAt(ops, x, limit, held);
-  if (!exact) return null;
+  const held = [false, false, false];
+  const relations = liftedAt(ops, x, limit)?.flatMap(relationsOf);
+  const place = relations && reduced(relations, held);
+  // The images that fix x within the limit fix no common point: left to the average.
+  if (!place) return null;
+  const { free, rows } = solved(place, held);
   // A free coordinate the average leaves where it was (a free z) keeps its printed bits.
-  const out = x.map((v, i) => (exact.free[i] && (held[i] || Math.abs(v - position[i]!) < EXACT) ? position[i]! : v)) as [number, number, number];
-  for (const { pivot, c, a } of exact.rows) {
-    let v = c[0] / c[1];
-    for (let j = 0; j < 3; j++) if (a[j]![0] !== 0) v += (a[j]![0] / a[j]![1]) * out[j]!;
-    out[pivot] = v;
-  }
+  const out = onPlace(x.map((v, i) => (free[i] && Math.abs(v - position[i]!) < EXACT ? position[i]! : v)), rows);
   const shift = Math.max(...out.map((v, i) => Math.abs(v - position[i]!)));
-  // A site the snap would move by less than EXACT is already exact: its printed bits are kept.
-  if (shift < EXACT) return null;
+  // A site the snap would move by less than EXACT is already exact: its printed bits are kept. None moves further than the limit.
+  if (shift < EXACT || shift > SNAP_TOLERANCE) return null;
   // The images that fixed it within the limit fix the snapped point.
-  const fixing = ops.filter((op) => nearImages([op], out, everywhere(1e-8)).length === 1);
-  if (fixing.length !== nearImages(ops, out, limit).length) return null;
-  // No coordinate moved further than those operations' limits, or its own.
-  const most = fixing.map(limit);
-  if (out.some((v, i) => Math.abs(v - position[i]!) > Math.min(furthest?.[i] ?? Infinity, Math.max(...most.map((m) => m[i]!))))) return null;
-  return out;
+  return fixingExactly(ops, out).length === nearImages(ops, out, limit).length ? out : null;
 }
 
 /**
@@ -299,11 +408,11 @@ export interface KeptPosition {
   readonly special: number;
 }
 
-/** The sites of a stored structure that only the limit for three decimals would place. */
+/** The sites of a stored structure that a structure file's load would count less often. */
 export function keptPositions(structure: StructureModel): KeptPosition[] {
   const ops = structure.spaceGroup.operations;
   return structure.sites.flatMap((site, index) => {
-    const to = specialPositionOf(ops, site.position);
+    const to = specialPositionOf(ops, site.position, structure.cell);
     if (!to) return [];
     // As the project opens: of 0.333 0.667 0.2496 the stored rule places z alone.
     const times = siteMultiplicity(ops, storedPositionOf(ops, site.position) ?? site.position), special = siteMultiplicity(ops, to);
@@ -358,12 +467,12 @@ export function siteSnap(cell: UnitCell, label: string, index: number, from: Vec
 /**
  * How many of the operations leave a site in place, as siteMultiplicity counts
  * it: the site symmetry's order, centring counted. By an axis that count may
- * not divide the group's order; the next lower divisor is given then.
+ * not divide the group's order (17 of 36); then it is the number of operations
+ * that fix the position exactly.
  */
 export function siteSymmetryOrder(ops: readonly SymmetryOperation[], position: Vec3): number {
-  let order = Math.max(1, Math.floor(ops.length / siteMultiplicity(ops, position)) || 1);
-  while (ops.length % order !== 0) order--;
-  return order;
+  const order = ops.length / siteMultiplicity(ops, position);
+  return Number.isInteger(order) ? order : fixingExactly(ops, position).length;
 }
 
 /**
@@ -375,7 +484,7 @@ export function siteSymmetryOrder(ops: readonly SymmetryOperation[], position: V
  */
 export function snapToSpecialPositions(structure: StructureModel, written: readonly WrittenDecimals[] = [], orders: readonly number[] = []): ReturnType<typeof snapWith> {
   return snapWith(structure, (ops, position, i) => {
-    const to = specialPositionOf(ops, position, written[i]);
+    const to = specialPositionOf(ops, position, structure.cell, written[i]);
     const own = orders[i] ?? NaN;
     return to && ops.length % own === 0 && own < siteSymmetryOrder(ops, to) ? storedPositionOf(ops, position) : to;
   });

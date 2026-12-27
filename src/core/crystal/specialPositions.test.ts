@@ -8,7 +8,7 @@ import { cif } from "@/agent/validation/simulate";
 import { MN3GA_CIF } from "@/examples/mn3ga";
 import { GATA4SE8_CIF } from "@/examples/gata4se8PdfData";
 import { buildSpaceGroup, spaceGroupSettings } from "@/core/crystal/spaceGroups";
-import type { StructureModel } from "@/core/crystal/types";
+import type { StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
 
 /**
@@ -19,6 +19,12 @@ import type { Vec3 } from "@/core/math/types";
  */
 const repo = (f: string): string => readFileSync(resolve(__dirname, "../../..", f), "utf8");
 const third = 1 / 3;
+
+/** A cell the operations keep: hexagonal where a row of a rotation has two entries, else a cube. */
+const cellFor = (ops: readonly SymmetryOperation[]): UnitCell => {
+  const hexagonal = ops.some((o) => o.rotation.some((row) => row.filter((v) => v !== 0).length > 1));
+  return { a: 5, b: 5, c: hexagonal ? 6 : 5, alpha: 90, beta: 90, gamma: hexagonal ? 120 : 90 };
+};
 
 describe("snap on load", () => {
   it("the bundled Mn₃Ga CIF: Ga at (0.3333, 0.6667) on (⅓, ⅔), Mn's y = 2x − 1.1e-4 on y = 2x at the nearest point (x = y/2)", () => {
@@ -81,7 +87,7 @@ describe("snap on load", () => {
       sites: [{ label: "Mn1", element: "Mn", position: [0.16393, y, z], occupancy: 1, adp: { kind: "isotropic", bIso: 0.5 } }],
     });
     const ops = sg.operations;
-    expect(specialPositionOf(ops, [0.16393, 0.32775, 0.25])).not.toBeNull();
+    expect(specialPositionOf(ops, [0.16393, 0.32775, 0.25], cellFor(ops))).not.toBeNull();
     for (const [y, z] of [[0.32786 + 0.002, 0.25], [0.32786, 0.2508], [0.32786 - 0.0015, 0.25]] as const) {
       const pos: [number, number, number] = [0.16393, y, z];
       // The engine reads it as less special than the position it is near …
@@ -99,14 +105,14 @@ describe("snap on load", () => {
   it("tied coordinates hold exactly in floating point: F-43m 16e (x, x+½, x+½) printed 1e-6 off, and P6₃/mmc 6h y = 2x", () => {
     // The user's GaTa₄Se₈ Se17: (0.384737, 0.884736, 0.884736), one coordinate rounded 1e-6 off 16e.
     const f = buildSpaceGroup("F -4 3 m").operations;
-    const se = specialPositionOf(f, [0.384737, 0.884736, 0.884736])!;
+    const se = specialPositionOf(f, [0.384737, 0.884736, 0.884736], cellFor(f))!;
     expect(se[1] - se[0]).toBe(0.5);
     expect(se[2]).toBe(se[1]);
     // The nearest point of the line: t = the mean of x, y − ½, z − ½.
     expect(se[0]).toBeCloseTo((0.384737 + 2 * 0.384736) / 3, 15);
     expect(equivalentPositions(f, se, 1e-15)).toHaveLength(equivalentPositions(f, se).length);
     const h = buildSpaceGroup("P 63/m m c").operations;
-    const mn = specialPositionOf(h, [0.16393, 0.32775, 0.2501])!;
+    const mn = specialPositionOf(h, [0.16393, 0.32775, 0.2501], cellFor(h))!;
     expect(mn).toEqual([0.32775 / 2, 0.32775, 0.25]);
   });
 
@@ -138,7 +144,7 @@ describe("snap on load", () => {
       const ops = buildSpaceGroup(group).operations;
       for (const write of [(v: number) => Number(v.toFixed(3)), (v: number) => Math.trunc(v * 1000 + 1e-9) / 1000]) {
         const read = exact.map(write) as [number, number, number];
-        const placed = specialPositionOf(ops, read) ?? read;
+        const placed = specialPositionOf(ops, read, cellFor(ops)) ?? read;
         // Exactly on it: as special at 1e-12 as at the engine's 1e-3.
         expect([group, read, equivalentPositions(ops, placed, 1e-12).length]).toEqual([group, read, times]);
         expect([group, read, equivalentPositions(ops, placed).length]).toEqual([group, read, times]);
@@ -146,20 +152,20 @@ describe("snap on load", () => {
       }
     }
     // By a sixfold axis the wider limit takes in copies that share no one point: the mirror 1e-3 gives is kept.
-    const six = specialPositionOf(buildSpaceGroup("P 6/m m m").operations, [0.005, 0.004, 0.5])!;
+    const six = specialPositionOf(buildSpaceGroup("P 6/m m m").operations, [0.005, 0.004, 0.5], cellFor(buildSpaceGroup("P 6/m m m").operations))!;
     expect([six[0], six[1]]).toEqual([six[0], six[0]]);
     expect(six[0]).toBeCloseTo(0.0045, 12);
     // A free coordinate keeps its printed bits.
-    expect(specialPositionOf(buildSpaceGroup("P 63 m c").operations, [0.333, 0.667, 0.381])![2]).toBe(0.381);
+    expect(specialPositionOf(buildSpaceGroup("P 63 m c").operations, [0.333, 0.667, 0.381], cellFor(buildSpaceGroup("P 63 m c").operations))![2]).toBe(0.381);
     // Written with four decimals or more, the same gap of 0.0012 leaves the atom where it is.
     const h = buildSpaceGroup("P 63/m m c").operations;
-    expect(specialPositionOf(h, [0.3329, 0.6671, 0.25])).toBeNull();
+    expect(specialPositionOf(h, [0.3329, 0.6671, 0.25], cellFor(h))).toBeNull();
     // Each coordinate by its own decimals: beside three, one with four is moved as far as it was, and no further.
-    expect(specialPositionOf(h, [0.333, 0.667, 0.0621])).toEqual([1 / 3, 2 / 3, 0.0621]);
-    expect(specialPositionOf(h, [0.333, 0.667, 0.2496])).toEqual([1 / 3, 2 / 3, 0.25]);
-    expect(specialPositionOf(h, [0.333, 0.667, 0.2489])).toEqual([1 / 3, 2 / 3, 0.2489]);
+    expect(specialPositionOf(h, [0.333, 0.667, 0.0621], cellFor(h))).toEqual([1 / 3, 2 / 3, 0.0621]);
+    expect(specialPositionOf(h, [0.333, 0.667, 0.2496], cellFor(h))).toEqual([1 / 3, 2 / 3, 0.25]);
+    expect(specialPositionOf(h, [0.333, 0.667, 0.2489], cellFor(h))).toEqual([1 / 3, 2 / 3, 0.2489]);
     // x, 2x with x = 0.3114 / 2: 0.156 is a rounded x and may move, 0.3114 by 1e-3 at most.
-    const tied = specialPositionOf(h, [0.156, 0.3114, 0.25])!;
+    const tied = specialPositionOf(h, [0.156, 0.3114, 0.25], cellFor(h))!;
     expect(tied[1]).toBeCloseTo(2 * tied[0], 15);
     expect(Math.abs(tied[1] - 0.3114)).toBeLessThanOrEqual(1e-3);
   });
@@ -167,7 +173,7 @@ describe("snap on load", () => {
   /** The site as placed, and how often the cell counts it; the count by hand from the exact position. */
   const placed = (group: string, at: Vec3, text?: readonly string[]): { readonly at: Vec3; readonly times: number } => {
     const ops = buildSpaceGroup(group).operations;
-    const to = specialPositionOf(ops, at, text?.map(writtenDecimals)) ?? at;
+    const to = specialPositionOf(ops, at, cellFor(ops), text?.map(writtenDecimals)) ?? at;
     return { at: to, times: equivalentPositions(ops, to).length };
   };
 
@@ -190,6 +196,46 @@ describe("snap on load", () => {
     expect([mirror.times, mirror.at[1]]).toEqual([12, 0.6675]);
   });
 
+  it("goes only where operations fix it: by a threefold axis out of reach it stays, three atoms and not two", () => {
+    for (const [group, at, times] of [
+      ["P 3", [0.3321, 0.667, 0.123], 3],
+      ["P 3", [0.333, 0.6676, 0.1234], 3],
+      ["P -3", [0.3321, 0.667, 0.123], 6],
+      ["P -3", [0.333, 0.6676, 0.1234], 6],
+      ["P 63/m", [0.3321, 0.667, 0.123], 12],
+      ["R -3:H", [0.3321, 0.667, 0.123], 18],
+    ] as [string, Vec3, number][]) expect([group, placed(group, at)]).toEqual([group, { at, times }]);
+  });
+
+  it("goes to the nearest of the places with as many operations, and stays on one", () => {
+    // On the mirror x = 2y - 1; the mirror x, x is half a unit away.
+    expect(placed("P 6 m m", [0.998, 0.999, 0.123])).toEqual({ at: [0.998, 0.999, 0.123], times: 6 });
+    // The mirror x, -x at 0.0022 A, not the one at 0.0051 A.
+    const near = placed("P 63/m m c", [0.3321, 0.667, 0.1234]);
+    expect(near.at.map((v) => Number(v.toFixed(12)))).toEqual([0.33255, 0.66745, 0.1234]);
+    // One with more operations in reach is taken before a nearer one: the axis, from the mirror.
+    expect(placed("P 6 m m", [0.001, 0.999, 0.123])).toEqual({ at: [0, 1, 0.123], times: 1 });
+    // At x, 2x with x = 0.001 the engine counts 5 atoms for 6, the axis being so near: x, x at half a unit is taken, as before.
+    expect(placed("P 6 m m", [0.001, 0.002, 0.123]).times).toBe(6);
+  });
+
+  it("looks for more operations around the places in reach, not around the site alone", () => {
+    // The mirror and the twofold axis bring x to 1, and only there is the inversion near.
+    expect(placed("P -3 m 1", [0.9994, 0.5, 0.999])).toEqual({ at: [1, 0.5, 1], times: 3 });
+    expect(placed("P -4 3 m", [0.999, 0.9995, 0.0009])).toEqual({ at: [1, 1, 0], times: 1 });
+  });
+
+  it("the rule from before decides where no place is in reach, and where it leaves fewer atoms", () => {
+    // 0.8 is held, so x, x + 0.6 has no point in reach; before, both moved half a unit.
+    const none = placed("P 41 21 2", [0.199, 0.8, 0.25]);
+    expect(none.at.map((v) => Number(v.toFixed(12)))).toEqual([0.1995, 0.8005, 0.25]);
+    expect(none.times).toBe(4);
+    // On the mirror x, y, y + 1/2 as it stands, 96 atoms; before, on x, x, x + 1/2.
+    const fewer = placed("F d -3 m:1", [0.1, 0.101, 0.601]);
+    expect(fewer.times).toBe(32);
+    expect(fewer.at[0]).toBeCloseTo(0.1 + 0.002 / 3, 12);
+  });
+
   it("one decimal, or none, is exact; two are read as three", () => {
     // 0.1 is no rounded 0.1005, so 0.1, 0.101 is no x, x.
     expect(placed("P 4 m m", [0.1, 0.101, 0.1845])).toEqual({ at: [0.1, 0.101, 0.1845], times: 8 });
@@ -204,7 +250,7 @@ describe("snap on load", () => {
   });
 
   it("a coordinate with four decimals moves by 1e-3 at most, whatever stands beside it", () => {
-    // x is 0.0012 from 1/3 (it goes to the mirror it is 0.0005 from), then 0.0008; z is 0.0011 from the mirror 1/4, then 0.0004.
+    // x is 0.0012 from 1/3 (it goes to the nearer mirror, x, -x), then 0.0008; z is 0.0011 from the mirror 1/4, then 0.0004.
     expect(placed("P 63/m m c", [0.3321, 0.667, 0.1234]).times).toBe(12);
     expect(placed("P 63/m m c", [0.3325, 0.667, 0.1234])).toEqual({ at: [1 / 3, 2 / 3, 0.1234], times: 4 });
     expect(placed("P 63/m m c", [0.333, 0.667, 0.2489])).toEqual({ at: [1 / 3, 2 / 3, 0.2489], times: 4 });
@@ -230,7 +276,7 @@ describe("snap on load", () => {
     expect(["0.333", "0.3330", "0.3330(2)", ".333", "-0.333", "10.333", "333e-3", "3.33D-1", "0.0", "1", "100", "30e-2", "1/3", "?", ".", "", undefined].map(writtenDecimals))
       .toEqual([3, 3, 4, 3, 3, 3, 3, 3, 0, 0, 0, 1, undefined, undefined, undefined, undefined, undefined]);
     // 0.0010(1) has four decimals: main's limit, and its copy is 0.002 away.
-    expect(specialPositionOf(buildSpaceGroup("P -1").operations, [0.001, 0.001, 0.001], ["0.0010(1)", "0.0010(1)", "0.0010(1)"].map(writtenDecimals))).toBeNull();
+    expect(specialPositionOf(buildSpaceGroup("P -1").operations, [0.001, 0.001, 0.001], cellFor(buildSpaceGroup("P -1").operations), ["0.0010(1)", "0.0010(1)", "0.0010(1)"].map(writtenDecimals))).toBeNull();
   });
 
   it("every special point of every setting, rounded or cut to three decimals, is placed and moves by one unit at most", () => {
@@ -249,7 +295,7 @@ describe("snap on load", () => {
         tried++;
         for (const write of [(v: number) => Number(v.toFixed(3)), (v: number) => Math.trunc(v * 1000 + 1e-9) / 1000]) {
           const read = p.map((v) => write(v / N)) as unknown as Vec3;
-          const to = specialPositionOf(ops, read) ?? read;
+          const to = specialPositionOf(ops, read, cellFor(ops)) ?? read;
           if (p.some((v, i) => Math.abs(to[i]! - v / N) > 1e-12) && equivalentPositions(ops, to, 1e-12).length !== ops.length / fixing) wrong.push(`${setting.symbol} ${p.join(" ")}`);
           if (read.some((v, i) => Math.abs(to[i]! - v) > 1e-3 + 1e-9)) wrong.push(`${setting.symbol} ${p.join(" ")} moved too far`);
         }

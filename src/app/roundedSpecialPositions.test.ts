@@ -131,6 +131,23 @@ describe("a coordinate moves by a unit of its last digit at most, from each kind
     }
   });
 
+  it("0.3321 0.667 by a threefold axis stays three atoms: sof 11 is occupancy 1, not 1.5; and the text says how many decimals there are", () => {
+    const p3 = (x: string, y: string, z = "0.123"): string => polar("P 6", [x, y, z], "11").replace(/SYMM -X,-Y,Z\nSYMM Y,-X\+Y,Z\nSYMM X-Y,X,Z\n/, "");
+    const { structure, snapped } = parseShelxIns(p3("0.3321", "0.667"));
+    expect(structure.spaceGroup.operations).toHaveLength(3);
+    expect([structure.sites[0]!.position, snapped, times(structure), structure.sites[0]!.occupancy]).toEqual([[0.3321, 0.667, 0.123], [], 3, 1]);
+    // 0.333(1) was refined to three decimals; 0.3330(1) to four, and then it is no rounded third.
+    expect([["0.333(1)", "0.667(1)"], ["0.3330(1)", "0.6670(1)"]].map(([x, y]) => times(parseCifWithSnaps(cif("P 3", [x!, y!, "0.123"])).structure))).toEqual([1, 3]);
+  });
+
+  it("the decimals are those of the text in a SHELX file as in a CIF: all of them, and not the zeros a program pads with", () => {
+    // Read as a number, 0.33300000000000002 is 0.333; its text has seventeen decimals, and then it is no rounded third.
+    const count = (x: string, y: string): number[] => [times(parseShelxIns(polar("P 6", [x, y, "0.1845"], "11")).structure), times(parseCifWithSnaps(cif("P 6", [x, y, "0.1845"])).structure)];
+    expect(count("0.333", "0.667")).toEqual([2, 2]);
+    expect(count("0.333000", "10.667000")).toEqual([2, 2]);
+    expect(count("0.33300000000000002", "0.66700000000000004")).toEqual([6, 6]);
+  });
+
   it("0.0001 0.0006 with a quarter of a site by a fourfold axis is one whole atom on it", () => {
     const { structure } = parseShelxIns(polar("P 4", ["0.0001", "0.0006", "0.1845"], "10.25"));
     expect(structure.sites[0]!.position).toEqual([0, 0, 0.1845]);
