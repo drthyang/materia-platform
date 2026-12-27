@@ -358,6 +358,34 @@ describe("loadReflectionDataset — fixed-column .hkl and header-ordered .fcf", 
     }
   });
 
+  it.each(["electron synchrotron", "Cu K-M3", "Cu K-M2,3", "CuK-N3"])("uses the CIF wavelength or assumes Mo Kα for %s", (type) => {
+    for (const rows of [loop, embedded]) {
+      const text = `data_m\n_diffrn_radiation_type '${type}'\n${rows}`;
+      const given = load(`${text}\n${wave} 1.2`);
+      expect(given.dataset.radiation).toMatchObject({ kind: "xray", wavelength: 1.2 });
+      expect(given.radiationNamed).toContain(type);
+      const assumed = load(text);
+      expect(assumed.dataset.radiation).toMatchObject({ kind: "xray", wavelength: 0.71073 });
+      expect(assumed.remarks).toEqual(["The CIF names X-rays but gives no wavelength. MATERIA assumed X-rays at 0.71073 Å (Mo Kα). Change it if that is wrong"]);
+    }
+  });
+
+  it.each([["electron", "neutron"], ["neutron", "electron"]])("reports both probe %s and type %s", (probe, type) => {
+    for (const rows of [loop, embedded]) {
+      const text = `data_m\n_diffrn_radiation_probe ${probe}\n_diffrn_radiation_type ${type}\n${rows}`;
+      const given = load(`${text}\n${wave} 1.2`);
+      expect(given.dataset.radiation).toEqual({ kind: "neutron", wavelength: 1.2 });
+      expect(given.remarks).toEqual(["The CIF gives λ 1.2 Å but names neutrons and electrons. MATERIA assumed neutrons. Change the probe if that is wrong"]);
+      const assumed = load(text);
+      expect(assumed.dataset.radiation).toEqual({ kind: "neutron", wavelength: 1.54 });
+      expect(assumed.remarks).toEqual(["The CIF names neutrons and electrons but gives no wavelength. MATERIA used neutrons at 1.54 Å"]);
+    }
+  });
+
+  it("still refuses an electron type beside an X-ray probe", () => {
+    expect(() => load(`data_m\n_diffrn_radiation_probe x-ray\n_diffrn_radiation_type electron\n${loop}`)).toThrow(/electron radiation/);
+  });
+
   it("assumes no tube where the CIF names two, and leaves electrons out of a choice", () => {
     const types = (...v: string[]) => `data_m\nloop_\n_diffrn_radiation_type\n${v.join("\n")}\n`;
     const at = (text: string) => { const r = load(text); return { ...r.dataset.radiation, said: r.remarks?.join() }; };

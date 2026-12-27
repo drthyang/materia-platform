@@ -57,6 +57,28 @@ _diffrn_radiation_type
     }
   });
 
+  it("distinguishes electron rings from electron measurements", () => {
+    const read = (type: string) => cifRadiation(`_diffrn_radiation_type '${type}'`);
+    for (const type of ["electron-synchrotron", "electron-storage ring", "DESY electron synchrotron, Hamburg",
+      "Electron Synchrotron, beamline P24", "electron synchroton", "electron synchotron", "electron synchoton"]) {
+      expect(read(type)).toEqual({ kind: "xray", name: type });
+    }
+    for (const type of ["electron diffraction", "electron beam", "electrons, 200 kV", "electron diffraction, not a synchrotron"]) {
+      expect(() => read(type)).toThrow(/electron radiation/);
+    }
+    expect(read("proton synchrotron")).toBeNull();
+    expect(read("neutrons from an electron synchrotron")?.kind).toBe("neutron");
+  });
+
+  it("uses a tube for K-L and unspecified K lines but not K-M or K-N", () => {
+    for (const name of ["Cu K-M3", "Cu K-M2,3", "CuK-N3", "In K-M3"]) {
+      expect(cifRadiation(`_diffrn_radiation_type '${name}'`)).toEqual({ kind: "xray", name });
+    }
+    for (const type of ["Cu K-L3", "Cu K-L2,3", "Cu K", "Cu K radiation", "Cu K\\a"]) {
+      expect(cifRadiation(`_diffrn_radiation_type '${type}'`)?.tube).toBe("Cu");
+    }
+  });
+
   it("reads dotted radiation items and loop columns", () => {
     const text = "loop_\n_diffrn_radiation_wavelength.value _diffrn_radiation.probe\n1.25 neutron\n_diffrn_radiation.type 'beam A'";
     expect(cifRadiation(text)).toEqual({ kind: "neutron", wavelength: 1.25, name: "beam A" });
