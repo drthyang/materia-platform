@@ -73,21 +73,21 @@ async function app() {
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => root!.render(createElement(App)));
-  const put = async (accept: RegExp, file: File): Promise<void> => {
+  const put = async (accept: RegExp, file: File, says = /Loaded|Opened project/): Promise<void> => {
     const input = [...host.querySelectorAll<HTMLInputElement>("input[type=file]")].find((i) => accept.test(i.accept) && shown(i.parentElement))!;
     Object.defineProperty(input, "files", { value: [file], configurable: true });
     said.length = 0;
     await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
     const pause = (): Promise<void> => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-    for (let i = 0; i < 500 && !said.some((t) => /Loaded|Opened project/.test(t)); i++) await pause();
-    expect(said.join("\n")).toMatch(/Loaded|Opened project/);
+    for (let i = 0; i < 500 && !said.some((t) => says.test(t)); i++) await pause();
+    expect(said.join("\n")).toMatch(says);
     await pause();
   };
   return {
     open: (ws: Workspace) => put(/json/, new File([serializeProject(projectFileFor({ structures: [structure], workspace: ws, title: "old" }))], "old.materia.json")),
     cif: (file: File) => put(/cif/, file),
     instrument: (file: File) => put(/instprm/, file),
-    reflections: (file: File) => put(/[.]dat/, file),
+    reflections: (file: File, says?: RegExp) => put(/[.]dat/, file, says),
     load: (page: Page) => put(/[.]dat/, files[page]()),
     openFile: (p: unknown) => put(/json/, new File([JSON.stringify(p)], "again.materia.json")),
     step: async (dir: "Back" | "Forward"): Promise<void> => {
@@ -441,4 +441,43 @@ it.each([[`${WAVE} 0.56`, 0.56], ["", 0.71073]])("a page opened on an X-ray CIF 
   expect(await radiation(a)).toEqual(["new.int", "neutron", 1]);
   await a.load("crystal");
   expect(await radiation(a)).toEqual(["new.hkl", "xray", right]);
+});
+
+it("an element without a neutron scattering length: the neutron file and the switch are refused by name, and the page stays", async () => {
+  // Natural plutonium gets on the page with an X-ray powder project: a powder page on neutrons takes no such structure.
+  const plutonium: StructureModel = { ...structure, sites: structure.sites.map((x) => (x.element === "Mn" ? { ...x, element: "Pu" } : x)) };
+  const pattern = { id: "s-pattern", name: "old", xUnit: "twoTheta" as const, radiation: { kind: "xray" as const, wavelength: 0.71073, polarization: 0.5 }, points: Array.from({ length: 300 }, (_, i) => ({ x: 20 + 0.2 * i, yObs: 100, sigma: 10 })) };
+  const session = { ...Powder.withPattern(Powder.withStructure(Powder.emptyPage(), structure), pattern, { name: "old", text: "" }).session, structure: plutonium };
+  const workspace = powderWorkspaceFrom(session, null, DEFAULT_INSTRUMENT, false, { fitRange: null, displayUnit: null, manualPeakD: [] });
+  const line = "MATERIA has no neutron scattering length for Pu, so neutrons cannot be used for this structure. Nothing on the page was changed";
+  const neutrons = await named("n.cif", `${WAVE} 2.524`, `${PROBE} neutron`);
+  const a = await app();
+  await a.openFile(JSON.parse(serializeProject(projectFileFor({ structures: [plutonium], workspace, title: "pu" }))));
+  const stays = async (change: () => Promise<void>): Promise<void> => {
+    const before = JSON.stringify((await a.save()).workspace);
+    await change();
+    expect(document.body.textContent).toContain(line);
+    expect(JSON.stringify((await a.save()).workspace)).toBe(before);
+  };
+  // Before the crystal page is open, then on it.
+  await stays(() => a.reflections(neutrons, /failed/));
+  await a.reflections(await xrayCif());
+  expect(document.body.textContent).not.toContain(line);
+  await stays(() => a.reflections(neutrons, /failed/));
+  await a.reflections(await xrayCif());
+  await stays(() => press("Neutron"));
+  expect(await radiation(a)).toEqual(["xray.cif", "xray", 0.71073]);
+});
+
+it("a deuterated model on an X-ray CIF, by file and by hand: D scatters as H and stays D", async () => {
+  const a = await app();
+  await a.cif(new File([CIF.replace("O1 O", "D1 D")], "d.cif"));
+  await a.load("crystal");
+  await a.reflections(await xrayCif());
+  expect(await radiation(a)).toEqual(["xray.cif", "xray", 0.71073]);
+  await press("Neutron");
+  await press("X-ray");
+  const project = await a.save();
+  expect(project.workspace.technique).toBe("singleCrystal");
+  expect(JSON.stringify(project)).toContain('"element":"D"');
 });

@@ -329,6 +329,8 @@ export interface SingleCrystalLiveState {
   /** The model as loaded, while the page works on its inverse: the analysis (its stages, exceptions and notes) stays keyed by it. */
   readonly loadedAs?: { readonly name: string; readonly spaceGroup: { readonly hermannMauguin?: string; readonly number?: number } };
   readonly probe: "xray" | "neutron" | "neutron-tof";
+  /** The wavelength the page would use with another probe (Å). */
+  readonly wavelengthOn?: (probe: "xray" | "neutron" | "neutron-tof") => number;
   readonly parameters: readonly RefinementParameter[];
   readonly bindings: readonly ParameterBinding[];
   /** The last refinement's result; null before the first fit or after a model change. */

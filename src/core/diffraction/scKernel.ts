@@ -33,9 +33,9 @@
  * `debyeWaller` and `anisotropicDebyeWaller` in structureFactor.ts.
  */
 
-import type { StructureModel } from "@/core/crystal/types";
+import type { AtomSite, StructureModel } from "@/core/crystal/types";
 import type { Radiation } from "@/core/diffraction/types";
-import type { ScatteringTable } from "@/core/scattering/types";
+import type { Complex } from "@/core/math/types";
 import { distinctSiteOps } from "@/core/diffraction/structureFactor";
 import { isSatelliteIndex, wholeIndices } from "@/core/diffraction/satellites";
 import { dSpacing, reciprocalMetricTensor } from "@/core/crystal/unitCell";
@@ -67,9 +67,20 @@ export interface ScPlan {
 
 const ampKey = (element: string, isotope?: number): string => (isotope !== undefined ? `${element}#${isotope}` : element);
 
+/** A site's amplitude at sinθ/λ `s`, without f′ and f″: b for neutrons, f0 for X-rays, which see deuterium as hydrogen. */
+function siteAmplitude(radiation: Radiation, site: Pick<AtomSite, "element" | "isotope">, s: number): Complex {
+  return radiation.kind === "xray" ? xrayTable.amplitude(site.element === "D" ? "H" : site.element, s) : neutronTable.amplitude(site.element, s, site.isotope);
+}
+
+/** The elements and isotopes of a structure that have no amplitude for this radiation ("Pu", "3H"), each once. */
+export function withoutAmplitude(model: StructureModel, radiation: Radiation): string[] {
+  return [...new Set(model.sites.flatMap((site) => {
+    try { siteAmplitude(radiation, site, 0); return []; } catch { return [`${site.isotope ?? ""}${site.element}`]; }
+  }))];
+}
+
 /** The plan for a structure's sites and cell and a list of reflections. */
 export function scPlan(model: StructureModel, radiation: Radiation, reflections: readonly { readonly h: number; readonly k: number; readonly l: number }[]): ScPlan {
-  const table: ScatteringTable = radiation.kind === "xray" ? xrayTable : neutronTable;
   const n = reflections.length;
   const h = new Int32Array(n);
   const k = new Int32Array(n);
@@ -97,7 +108,7 @@ export function scPlan(model: StructureModel, radiation: Radiation, reflections:
     const im = new Float64Array(n);
     const extra = line ? anomalousScattering(site.element, line) : { fp: 0, fpp: 0 };
     for (let i = 0; i < n; i++) {
-      const a = table.amplitude(site.element, s[i]!, site.isotope);
+      const a = siteAmplitude(radiation, site, s[i]!);
       re[i] = a.re + extra.fp;
       im[i] = a.im + extra.fpp;
     }

@@ -39,7 +39,7 @@ import { ridingStepLabel, type RidingOptions } from "@/core/crystal/riding";
 import { tieStepLabel, type EqualTieUpdate, editedSinceFit, fittedEsds, shownEsds } from "@/core/refinement/constraints";
 import type { MagneticModel } from "@/core/magnetic/types";
 import {
-  filterWarning, liveStateOf, magneticCifNote, momentFit, momentFitNote, nothingToFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
+  fileRefusal, filterWarning, liveStateOf, magneticCifNote, momentFit, momentFitNote, nothingToFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
   twinStepLabel, withAdpModel, withDataset, withExtinctionModel, withFit, withFixed, withHand, withLoadedStructure, withMagneticModel, withMerged, withOmitted,
   withOutlierFilter, withParameter, withParameterTies, withRadiation, withReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting,
   measurementForShells, satelliteBatchScales, workspaceOf, type Probe,
@@ -385,7 +385,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     stepHistory?.requestStep("settings", anisotropic ? "Anisotropic ADPs" : "Isotropic ADPs");
   }
 
-  /** Another probe or wavelength (withRadiation): the scale restarts from its best value under the new physics. */
+  /** Another probe or wavelength (withRadiation, which throws when an element has no value for it). */
   function changeRadiation(update: { readonly probe?: Probe; readonly wavelength?: number }): void {
     const next = withRadiation(model, update);
     if (next === model) return;
@@ -613,6 +613,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
       report: exportReport,
       cif: exportCif,
       scInt: exportInt,
+      refusesData: (next, says) => fileRefusal(model, next, says, instrumentProbe),
       // Export ▾ → For a MOTIF figure…: this page writes the CIF only (no mCIF exporter here; forMotif.ts).
       forMotif: { write: exportCif, choice: () => motifChoice({ magnetic: false, modeChild: false, momentsNotExported: !!magnetic && magnetic.moments.length > 0 }) },
       projectWorkspace: () => workspaceOf(model, {
@@ -698,7 +699,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
       compactMeta: `${probeLabel}${wl} · ${EXTINCTION_MODEL_LABELS[extinctionModel]} · WGHT ${String(weighting?.a ?? 0)} ${String(weighting?.b ?? 0)}`,
       control: (
         <div style={{ display: "flex", alignItems: "center", gap: "6px 12px", flexWrap: "wrap" }}>
-          <ProbeToggle probe={probe} onChange={(p) => changeRadiation({ probe: p })} />
+          <ProbeToggle probe={probe} onChange={(p) => { try { changeRadiation({ probe: p }); } catch (e) { onNotice?.(e instanceof Error ? `${e.message}.` : String(e)); } }} />
           {probe !== "neutron-tof" && (
             <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }} title="Check the wavelength used here. A plain SHELX .hkl gives none: it takes the λ of a SHELX .ins loaded before it, else the page's, else 1.54 Å. An .fcf or CIF can give both probe and wavelength. Mo Kα 0.71073 Å, Cu Kα 1.54184 Å, Ag Kα 0.56087 Å. It enters the extinction correction and, for X-rays, the anomalous scattering f′, f″.">
               <span style={{ fontSize: fz.micro, color: color.faint }}>λ</span>

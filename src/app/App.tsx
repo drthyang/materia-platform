@@ -51,7 +51,8 @@ import { currentDataBank, dataBankRef, dataBanksOf, defaultDataBank } from "@/ap
 import { defaultInstrumentById, defaultStepLabel, defaultUncovered } from "@/app/defaultInstruments";
 import { bankCoverage, followNote, startingPointStepLabel, startingPointWarning, switchedRows, withStartingPoint } from "@/app/bankFollow";
 import { landData, type DataBankSwitch, type DataLanding } from "@/app/bankKeep";
-import type { FileSays } from "@/app/pageRadiation";
+import { openedOn, type FileSays } from "@/app/pageRadiation";
+import { radiationRefusal } from "@/app/singleCrystalPage";
 import { loadReflectionDataset, describeDrops, readNote, READ_NOTE } from "@/app/loadData";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
 import { loadLocalDemoModule, localDemoAvailable } from "@/app/localDemoGate";
@@ -1095,6 +1096,10 @@ export function App(): JSX.Element {
           }
           const loaded = loadReflectionDataset(text, structure, `${structure.id}-hkl`, file.name, structureFile ? { wavelength: structureFile.wavelength, ...(structureFile.hklf !== undefined ? { hklf: structureFile.hklf } : {}) } : {});
           if (loaded.kept < 1) throw new Error("no usable reflections in the file");
+          // Asked of the open page, which these reflections go on, or of the one they open.
+          const page = scDataset?.id === loaded.dataset.id ? scExports.current?.refusesData : undefined;
+          const refused = page ? page(loaded.dataset, loaded.ownRadiation) : radiationRefusal(structure, openedOn(loaded.dataset, loaded.ownRadiation, instrumentProbe).probe);
+          if (refused) throw new Error(refused);
           dataAccepted();
           sayLeftOut(file.name, loaded.leftOut ?? []);
           setPdfDataset(null);

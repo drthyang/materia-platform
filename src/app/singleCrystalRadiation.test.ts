@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import type { StructureModel } from "@/core/crystal/types";
 import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import type { RefinementParameter } from "@/core/refinement/types";
 import type { FileSays } from "@/app/pageRadiation";
 import { chiralPage, corundumPage, pyridylPage } from "@/testSupport/scPages";
-import { pageView, singleCrystalPage, withAdpModel, withDataset, withFixed, withHand, withMerged, withOmitted, withOutlierFilter, withRadiation, withResolution, withRiding, withTwinLaws, withWeighting, workspaceOf, type SingleCrystalPageModel as Page } from "@/app/singleCrystalPage";
+import { fileRefusal, liveStateOf, pageView, singleCrystalPage, withAdpModel, withDataset, withFixed, withHand, withMerged, withOmitted, withOutlierFilter, withRadiation, withResolution, withRiding, withTwinLaws, withWeighting, workspaceOf, type SingleCrystalPageModel as Page } from "@/app/singleCrystalPage";
 
 /**
  * Another radiation on the single-crystal page, by file or by hand: the probe
@@ -247,4 +248,42 @@ describe("the overall scale after a change of radiation (R3), the refined values
     const turned = withHand(singleCrystalPage(chiral.structure, at0("xray", "full", chiral.dataset).data)).model;
     expect(withRadiation(turned, { probe: "neutron" }).inverted).toBe(turned.inverted);
   });
+});
+
+describe("elements without a value for the new radiation (R7)", () => {
+  const { structure: pyridyl, dataset: measured } = pyridylPage({ dMin: 1.2 });
+  const withSite = (label: string, element: string, isotope?: number): StructureModel => ({ ...pyridyl, sites: pyridyl.sites.map((x) => (x.label === label ? { ...x, element, ...(isotope !== undefined ? { isotope } : {}) } : x)) });
+  const neutron = (x: StructureModel) => singleCrystalPage(x, file("neutron", 0.8, "full", measured).data);
+  const fc = (m: Page) => pageView(m).comparison.rows.map((r) => r.fcSq);
+
+  it.each([["D", undefined], ["H", 2]] as const)("%s %s is read as H for X-rays, by file and by hand, and stays in the model", (element, isotope) => {
+    const model = withSite("H3", element, isotope);
+    for (const change of [(m: Page) => withRadiation(m, { probe: "xray" }), (m: Page) => load(m, file("xray", 0.8, "full", measured))]) {
+      const there = change(neutron(model));
+      expect(fc(there)).toEqual(fc(change(neutron(pyridyl))));
+      expect(pageView(there).refinedStructure.sites.find((x) => x.label === "H3")).toMatchObject({ element, ...(isotope ? { isotope } : {}) });
+      expect(fc(neutron(model))).not.toEqual(fc(neutron(pyridyl)));
+      expect(pageView(withRadiation(there, { probe: "neutron" })).fitStructure).toEqual(pageView(neutron(model)).fitStructure);
+    }
+  });
+
+  it.each([["Pu", undefined, "neutron", "Pu"], ["Pu", 241, "neutron", "241Pu"], ["Es", undefined, "neutron", "Es"], ["T", undefined, "neutron", "T"], ["T", undefined, "xray", "T"], ["Es", undefined, "xray", "Es"]] as const)("%s %s has none for %s: refused by name", (element, isotope, to, name) => {
+    const model = withSite("H3", element, isotope);
+    // A page of such a structure: a project saved on the other radiation, whose numbers are not asked for here.
+    const page: Page = { ...neutron(pyridyl), loaded: model, probe: to === "xray" ? "neutron" : "xray" };
+    const text = new RegExp(`^MATERIA has no .* for ${name}, so .* cannot be used`);
+    expect(() => withRadiation(page, { probe: to })).toThrow(text);
+    expect(fileRefusal(page, file(to, 0.8, "full", measured).data, "full")).toMatch(text);
+  });
+
+  it("an isotope the tables have is not refused, and a file at the present radiation is asked too", () => {
+    expect(fileRefusal(neutron(withSite("H3", "Pu", 239)), file("neutron", 0.8, "full", measured).data, "full")).toBeNull();
+    expect(fileRefusal(neutron(pyridyl), file("xray", 0.8, "full", measured).data, "full")).toBeNull();
+  });
+});
+
+it("the Copilot is told the wavelength another probe would have", () => {
+  const m = withRadiation(load(withRadiation(open(bare()), { wavelength: 1.1 }), xrayNoWave()), { wavelength: 0.5 });
+  const on = liveStateOf(load(m, bare()), { busy: false }).wavelengthOn!;
+  expect([on("neutron"), on("xray")]).toEqual([1.1, 0.5]);
 });

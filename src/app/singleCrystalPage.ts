@@ -19,6 +19,7 @@ import { isSatelliteIndex, satellitesKeptText, satellitesLeftOutText, withoutSat
 import type { PageRadiation, SingleCrystalWorkspace } from "@/core/project/types";
 import { afterFile, afterHand, openedOn, readPageRadiation, savedHydrogensIsotropic, savedPageRadiation, wavelengthFor, type FileSays } from "@/app/pageRadiation";
 import { restoreMomentBindings, restoreSingleCrystalParameters, singleCrystalWorkspaceFrom, type ModulatedInputs } from "@/app/projectIo";
+import { withoutAmplitude } from "@/core/diffraction/scKernel";
 import type { AtomSite, DistanceRestraint, RidingRule, StructureModel } from "@/core/crystal/types";
 import { isInversion, keepsBatchesApart, type ExtinctionModel, type OmittedMeasurement, type Radiation, type ResolutionRange, type ShelxWeighting, type SingleCrystalDataset, type SingleCrystalReflection, type TwinLaw } from "@/core/diffraction/types";
 import type { ReflectionObsCalc } from "@/core/workflow/obsCalc";
@@ -289,8 +290,7 @@ class View implements SingleCrystalPageView {
   }
 
   get baseWavelength(): number {
-    const { wavelength, dataset } = this.m;
-    return wavelength ?? ("wavelength" in dataset.radiation ? dataset.radiation.wavelength : undefined) ?? 1.54;
+    return wavelengthIn(this.m.dataset, this.m.wavelength);
   }
 
   get radiation(): Radiation {
@@ -466,6 +466,9 @@ class View implements SingleCrystalPageView {
   }
 }
 
+/** The wavelength of these reflections with one in place of the file's, if any. */
+const wavelengthIn = (dataset: SingleCrystalDataset, instead: number | null): number => instead ?? ("wavelength" in dataset.radiation ? dataset.radiation.wavelength : undefined) ?? 1.54;
+
 function radiationOf(probe: Probe, wavelength: number): Radiation {
   if (probe === "neutron-tof") return { kind: "neutron-tof" };
   if (probe === "xray") return { kind: "xray", wavelength, polarization: 0.5 };
@@ -571,11 +574,27 @@ export function withAdpModel(m: SingleCrystalPageModel, anisotropic: boolean): S
 /**
  * Another probe or wavelength, set by hand. The scale restarts from its best
  * value under the new physics and the last fit is cleared (atRadiation).
+ * Throws the reason when an element has no value for the probe.
  */
 export function withRadiation(m: SingleCrystalPageModel, update: { readonly probe?: Probe; readonly wavelength?: number }): SingleCrystalPageModel {
   const probe = update.probe ?? m.probe;
   if (probe === m.probe && (update.wavelength ?? pageView(m).baseWavelength) === pageView(m).baseWavelength) return m;
+  const why = radiationRefusal(m.loaded, probe);
+  if (why) throw new Error(why);
   return atRadiation(m, afterHand(m.own, probe, m.dataset, update), probe);
+}
+
+/** Why these atoms cannot be calculated with a probe: an element or isotope the tables do not have; null: they can. */
+export function radiationRefusal(structure: StructureModel, probe: Probe): string | null {
+  const missing = withoutAmplitude(structure, radiationOf(probe, 1));
+  if (missing.length === 0) return null;
+  const [what, use] = probe === "xray" ? ["X-ray form factor", "X-rays"] : ["neutron scattering length", "neutrons"];
+  return `MATERIA has no ${what} for ${missing.join(", ")}, so ${use} cannot be used for this structure. Nothing on the page was changed`;
+}
+
+/** Why another reflection file cannot go on the page (radiationRefusal), asked before anything changes. */
+export function fileRefusal(m: SingleCrystalPageModel, dataset: SingleCrystalDataset, says?: FileSays, instrument?: "xray" | "neutron"): string | null {
+  return radiationRefusal(m.loaded, afterFile(m.own, dataset, says, instrument).probe);
 }
 
 /** The page at the radiation this comes to; `was`: what it had, when its reflections have changed since. */
@@ -1223,6 +1242,7 @@ export function liveStateOf(m: SingleCrystalPageModel, extra: { readonly busy: b
     ...(extra.structureFile ? { structureFile: extra.structureFile } : {}),
     ...(v.handText ? { inverted: v.handText, loadedAs: m.loaded } : {}),
     probe: m.probe,
+    wavelengthOn: (probe) => wavelengthIn(m.dataset, wavelengthFor(m.own, probe, m.dataset)),
     parameters: m.params,
     bindings: [...v.bindings, ...m.momentBindings],
     result: m.result,
