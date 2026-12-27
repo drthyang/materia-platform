@@ -117,6 +117,27 @@ describe("a coordinate with an uncertainty counts by its text", () => {
   });
 });
 
+describe("a coordinate moves by a unit of its last digit at most, from each kind of file", () => {
+  /** P6 and P4 as SHELX writes them, one atom. */
+  const polar = (group: "P 6" | "P 4", [x, y, z]: XYZ, sof: string): string =>
+    `TITL t\nCELL 0.71073 10 10 10 90 90 ${group === "P 6" ? 120 : 90}\nZERR 1 0 0 0 0 0 0\nLATT -1\n${(group === "P 6" ? ["-Y,X-Y,Z", "-X+Y,-X,Z", "-X,-Y,Z", "Y,-X+Y,Z", "X-Y,X,Z"] : ["-Y,X,Z", "-X,-Y,Z", "Y,-X,Z"]).map((o) => `SYMM ${o}\n`).join("")}SFAC MG\nUNIT 2\nFVAR 1\nMG1 1 ${x} ${y} ${z} ${sof} 0\nHKLF 4\nEND\n`;
+
+  it("0.003 0.002 by a sixfold axis stays six atoms, however many digits the file gives", () => {
+    for (const xyz of [["0.003", "0.002", "0.1234"], ["0.0030000000001", "0.0020000000001", "0.1234"]] as const) {
+      const at = xyz.map(Number);
+      const [c, x] = [parseCifWithSnaps(cif("P 6", xyz, 10, 10)), parseShelxIns(polar("P 6", xyz, "11"))];
+      expect([c.structure.sites[0]!.position, c.snapped, times(c.structure)]).toEqual([at, [], 6]);
+      expect([x.structure.sites[0]!.position, x.snapped, count(x.structure)]).toEqual([at, [], 6]);
+    }
+  });
+
+  it("0.0001 0.0006 with a quarter of a site by a fourfold axis is one whole atom on it", () => {
+    const { structure } = parseShelxIns(polar("P 4", ["0.0001", "0.0006", "0.1845"], "10.25"));
+    expect(structure.sites[0]!.position).toEqual([0, 0, 0.1845]);
+    expect([times(structure), structure.sites[0]!.occupancy]).toEqual([1, 1]);
+  });
+});
+
 describe("two SHELX atoms of one name, one of them tied by a free variable", () => {
   const both = (first: string, second: string) => parseShelxIns(ins("X", "X", "S", "1.0 0.333").replace("MG1 1 X X 0.25 S 0", `RESI 1\nMG1 1 ${first} 0\nRESI 2\nMG1 1 ${second} 0\nRESI 0`));
   const placed = "0.333 0.667 0.25 10.166667", tied = "21.0 0.667 0.75 10.166667", general = "21.0 0.1 0.4 11";
@@ -174,7 +195,7 @@ describe("the warning for an atom left near a special position", () => {
   });
 
   it("names at most six, and the red line keeps its words", () => {
-    const near = Array.from({ length: 8 }, (_, i) => ({ label: `O${i + 1}`, distance: 0.0123, times: 12, special: 6 }));
+    const near = Array.from({ length: 8 }, (_, i) => ({ label: `O${i + 1}`, index: i, distance: 0.0123, times: 12, special: 6 }));
     expect(nearNote(near)).toBe("8 atoms are almost on a special position: O1, 0.0123 Å from its own symmetry copy, is counted 12 times in the cell (on the special position: 6); O2 0.0123 Å, 12 (6); O3 0.0123 Å, 12 (6); O4 0.0123 Å, 12 (6); O5 0.0123 Å, 12 (6); O6 0.0123 Å, 12 (6); and 2 more. Write their coordinates with more decimals, or ignore this if the atoms are truly split.");
     expect(snapNote(parseCifWithSnaps(cif("P 63/m m c", ["0.333", "0.667", "0.25"])).snapped, "mg.cif")).toBe("Placed 1 site exactly on its special position (mg.cif rounds it): Mg1 moved 0.0019 Å.");
   });

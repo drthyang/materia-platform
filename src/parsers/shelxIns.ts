@@ -28,7 +28,7 @@ import { EIGHT_PI_SQUARED, uEquivalent } from "@/core/crystal/adp";
 import { elementFromLetters } from "@/core/crystal/elements";
 import { expandGenerators, settingForOperations, spaceGroupFromSetting } from "@/core/crystal/spaceGroups";
 import { parseSymmetryOperation, siteMultiplicity } from "@/core/crystal/symmetry";
-import { siteSnap, specialPositionOf, type SiteSnap } from "@/core/crystal/specialPositions";
+import { siteSnap, specialPositionOf, writtenDecimals, type SiteSnap } from "@/core/crystal/specialPositions";
 
 /** What the file asks of a refinement, beyond the structure. */
 export interface ShelxInstructions {
@@ -68,6 +68,8 @@ export interface ShelxModel {
   /** Sites the snap would have moved but left as read: a coordinate is tied by a free variable (FVAR m ≥ 2), which
    *  may tie it to another atom's, and moving one of the pair would pull them apart. */
   readonly leftAsRead: readonly string[];
+  /** Their places in the structure's sites. */
+  readonly leftAsReadAt: readonly number[];
 }
 
 /** The instructions SHELXL knows: a line starting with one is no atom. */
@@ -298,6 +300,7 @@ export function parseShelxIns(text: string, id = "shelx"): ShelxModel {
   const snapped: SiteSnap[] = [];
   // The sites whose coordinates a free variable gives (m ≥ 2), where the snap would move them.
   const leftAsRead: string[] = [];
+  const leftAsReadAt: number[] = [];
   const afixOf = new Map<string, number>();
   const ridingU = new Map<string, number>();
   const shared = new Map<number, { value: number; labels: string[] }>();
@@ -322,12 +325,15 @@ export function parseShelxIns(text: string, id = "shelx"): ShelxModel {
     const sof = sofValue.value;
     // The sof carries the site's symmetry: an atom on a twofold axis has 0.5 for a full site.
     // The site's share is that of the position the atom ends on: its exact special position, by the rule every structure file is
-    // read with (parseCif's; the coordinates are plain numbers here). An atom a free variable ties, perhaps to another atom, stays
-    // as read: moving one of a tied pair would pull the pair apart, so the person is told instead.
-    const special = specialPositionOf(spaceGroup.operations, read);
+    // read with (parseCif's). An atom a free variable ties, perhaps to another atom, stays as
+    // read: moving one of a tied pair would pull the pair apart, so the person is told instead.
+    const special = specialPositionOf(spaceGroup.operations, read, coords.map((c, i) => (c.variable === undefined ? writtenDecimals(tokens[2 + i]) : undefined)));
     const tied = coords.some((c) => c.variable !== undefined);
-    if (special && tied) leftAsRead.push(label);
-    if (special && !tied) snapped.push(siteSnap(cell, label, read, special));
+    if (special && tied) {
+      leftAsRead.push(label);
+      leftAsReadAt.push(sites.length);
+    }
+    if (special && !tied) snapped.push(siteSnap(cell, label, sites.length, read, special));
     const position = tied ? read : special ?? read;
     const share = siteMultiplicity(operations, position) / operations.length;
     const occupancy = sof / share;
@@ -375,6 +381,7 @@ export function parseShelxIns(text: string, id = "shelx"): ShelxModel {
     structure: { id, name, cell, ...(cellSu ? { cellSu } : {}), spaceGroup, sites },
     snapped,
     leftAsRead,
+    leftAsReadAt,
     instructions: {
       title,
       wavelength,
