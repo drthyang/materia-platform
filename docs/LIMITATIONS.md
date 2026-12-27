@@ -502,6 +502,13 @@ approximate, however plausible its output looks.
   whose tail reaches in is not drawn there. At k = 0, where a magnetic line
   falls on a nuclear one, a line just beyond the data is drawn with its
   nuclear part only.
+- On constant-wavelength data that begin past about 2θ = 170°, a Kα₂ line
+  inside them can be missing when its Kα₁ line lies before them (seen with Mo
+  and Ag wavelengths and peaks 0.02° to 0.3° wide).
+- F_obs of a pseudo-Voigt profile with a single peak width: the reflection
+  table shares the observed intensity with Gaussian peaks, though the curve is
+  drawn with the profile's Lorentzian fraction. Where lines overlap it can be
+  far off (1.7 times in intensity on exact data, seen).
 - A constant-wavelength fit's cell esd can be far too small when a line lies
   within about 0.02° of 2θ = 170°, or of an end of the data that lies past
   170°, on either side of it, inside the data too. The step the derivative is
