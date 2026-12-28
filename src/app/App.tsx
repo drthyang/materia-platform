@@ -31,7 +31,7 @@ import type { PdfPattern, PdfScatteringType, SingleCrystalDataset } from "@/core
 import type { InstrumentConstants } from "@/core/diffraction/instrument";
 import { parseMagneticCif, parseCifWithSnaps } from "@/parsers/cif";
 import type { SiteSnap } from "@/core/crystal/specialPositions";
-import { snapNote, tiedNote } from "@/app/snapNote";
+import { nearSpecialNote, snapNote, tiedNote } from "@/app/snapNote";
 import { looksLikeShelxIns, parseShelxIns, shelxNotes } from "@/parsers/shelxIns";
 import { SpaceGroupSettingError, type SpaceGroupSettingInfo } from "@/core/crystal/spaceGroups";
 import { readPowderData } from "@/parsers/powderData";
@@ -582,8 +582,8 @@ export function App(): JSX.Element {
     );
   }
   /** Show all the notes from a structure load in one notice. */
-  function showSnapNote(snapped: readonly SiteSnap[], file: string, leftAsRead: readonly string[] = [], ...cifNotes: (string | null)[]): void {
-    const note = [snapNote(snapped, file), tiedNote(leftAsRead), ...cifNotes].filter((n): n is string => n !== null).join(" ") || null;
+  function showSnapNote(snapped: readonly SiteSnap[], file: string, leftAsRead: readonly string[] = [], ...notes: (string | null)[]): void {
+    const note = [snapNote(snapped, file), tiedNote(leftAsRead), ...notes].filter((n): n is string => n !== null).join(" ") || null;
     if (note) {
       setNotice(note);
       setMessage(note);
@@ -618,7 +618,7 @@ export function App(): JSX.Element {
         if (/\.(ins|res)$/i.test(file.name) || looksLikeShelxIns(text)) {
           const { structure: parsed, instructions, snapped, leftAsRead } = parseShelxIns(text, "loaded");
           clearCifNotice();
-          showSnapNote(snapped, file.name, leftAsRead);
+          showSnapNote(snapped, file.name, leftAsRead, nearSpecialNote(parsed));
           if (replace) recordNow("edit"); // unrecorded changes become a step first
           setStructureFile({ name: file.name, wavelength: instructions.wavelength, ...(instructions.hklf !== undefined ? { hklf: instructions.hklf } : {}), notes: shelxNotes(instructions) });
           setPage(structurePage({ ...parsed, id: "loaded" }));
@@ -632,7 +632,7 @@ export function App(): JSX.Element {
         if (replace) recordNow("edit");
         setStructureFile(null);
         clearCifNotice();
-        showSnapNote(snapped, file.name, [], symbolNote, numberNote);
+        showSnapNote(snapped, file.name, [], nearSpecialNote(parsed), symbolNote, numberNote);
         if (magnetic) {
           // Drive the powder view from the magnetic structure so the plot shows
           // the nuclear + magnetic pattern and reflection ticks.
@@ -816,7 +816,7 @@ export function App(): JSX.Element {
       try {
         const { structure: raw, snapped, symbolNote, numberNote } = parseCifWithSnaps(text, `phase-${Date.now().toString(36)}`, spaceGroupSetting ? { spaceGroupSetting } : {});
         clearCifNotice();
-        showSnapNote(snapped, file.name, [], symbolNote, numberNote);
+        showSnapNote(snapped, file.name, [], nearSpecialNote(raw), symbolNote, numberNote);
         // Fall back to a composition name (e.g. "MnO") when the CIF omits _pd_phase_name.
         const name = raw.name && raw.name !== "structure"
           ? raw.name
