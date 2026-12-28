@@ -56,20 +56,21 @@ describe("atoms almost on a special position", () => {
     expect(placed.sites[0]!.occupancy).toBeCloseTo(1, 5);
   });
 
-  it("leaves out an atom whose file says it is split: its stated multiplicity is the count, or its disorder group is negative; any other statement changes nothing", () => {
+  it("leaves out an atom whose stated multiplicity is the count it has; any other statement changes nothing", () => {
     const read = (tag: string, value: string) => parseCif(`${cell(4, 6, 120)}_space_group_name_H-M_alt 'P -3 m 1'\n${atoms([`Fe1 Fe 0.333 0.667 0.25 0.3333 ${value}`]).replace("_atom_site_fract_z\n", `_atom_site_fract_z\n_atom_site_occupancy\n${tag}\n`)}`);
     const named = [{ label: "Fe1", count: 6, specialCount: 2 }];
     expect(nearSpecialSites(read("_atom_site_site_symmetry_multiplicity", "6"))).toEqual([]);
-    expect(nearSpecialSites(read("_atom_site_disorder_group", "-1"))).toEqual([]);
-    for (const [tag, value] of [["_atom_site_site_symmetry_multiplicity", "2"], ["_atom_site_site_symmetry_multiplicity", "?"], ["_atom_site_disorder_group", "1"], ["_atom_site_disorder_group", "."]] as const) {
+    // A negative disorder group is no reason to be silent. N1' of COD 4110686 has one, with occupancy 1 and symmetry
+    // order 2: the formula needs 4 N in the cell, and 8 are counted.
+    for (const [tag, value] of [["_atom_site_site_symmetry_multiplicity", "2"], ["_atom_site_site_symmetry_multiplicity", "?"], ["_atom_site_disorder_group", "-1"], ["_atom_site_disorder_group", "1"], ["_atom_site_disorder_group", "."]] as const) {
       expect(nearSpecialSites(read(tag, value)), `${tag} ${value}`).toEqual(named);
     }
   });
 
-  it("a SHELX file's negative PART is the same statement", () => {
+  it("an atom in a SHELX file's negative PART is named, as one in another PART", () => {
     const ins = (part: number): string => `TITL x\nCELL 0.71073 4 4 6 90 90 120\nZERR 1 0 0 0 0 0 0\nLATT 1\nSYMM -Y,X-Y,Z\nSYMM -X+Y,-X,Z\nSYMM Y,X,-Z\nSYMM X-Y,-Y,-Z\nSYMM -X,-X+Y,-Z\nSFAC FE\nUNIT 2\nFVAR 1\nPART ${part}\nFE1 1 0.333 0.667 0.25 10.166667 0.005\nPART 0\nHKLF 4\nEND\n`;
     expect(parseShelxIns(ins(-1)).structure.sites[0]!.disorder?.group).toBe(-1);
-    expect(nearSpecialSites(parseShelxIns(ins(-1)).structure)).toEqual([]);
+    expect(nearSpecialSites(parseShelxIns(ins(-1)).structure)).toHaveLength(1);
     expect(nearSpecialSites(parseShelxIns(ins(1)).structure)).toHaveLength(1);
   });
 
