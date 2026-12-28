@@ -11,9 +11,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { App } from "@/app/App";
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
 import type { StructureModel } from "@/core/crystal/types";
+import { INVERSION_TWIN } from "@/core/diffraction/types";
+import { buildMagneticModel } from "@/core/magnetic/momentModel";
 import { serializeProject } from "@/core/project/io";
 import type { ProjectFile, Workspace } from "@/core/project/types";
 import type { RefinementParameter, RefinementResult } from "@/core/refinement/types";
+import { handoff } from "@/app/magneticStep";
 import { powderWorkspaceFrom, projectFileFor } from "@/app/projectIo";
 import * as Powder from "@/app/powderPage";
 import * as Crystal from "@/app/singleCrystalPage";
@@ -85,7 +88,7 @@ async function app() {
     await pause();
   };
   return {
-    open: (ws: Workspace) => put(/json/, new File([serializeProject(projectFileFor({ structures: [structure], workspace: ws, title: "old" }))], "old.materia.json")),
+    open: (ws: Workspace, of = structure) => put(/json/, new File([serializeProject(projectFileFor({ structures: [of], workspace: ws, title: "old" }))], "old.materia.json")),
     cif: (file: File) => put(/cif/, file),
     instrument: (file: File) => put(/instprm/, file),
     reflections: (file: File) => put(/[.]dat/, file),
@@ -234,4 +237,48 @@ it.each(cases)("a project on $project, powder data (neutron instrument: $instrum
   const next = await newFiles[file]();
   await a.reflections(next);
   expect(own((await a.save()).workspace)).toEqual({ data: next.name, fit: undefined, omitted: [], weighting: undefined, probe, wavelength: expected });
+});
+
+/** The same crystal with a C–H group, for a riding hydrogen. */
+const withHydrogen: StructureModel = { ...structure, sites: [...structure.sites, site("C1", "C", [2.5 / 5.1, 0.5, 5.6 / 7.4], 1), site("C2", "C", [3.704 / 5.1, 2.405 / 6.2, 5.6 / 7.4], 1), site("C3", "C", [1.296 / 5.1, 2.405 / 6.2, 5.6 / 7.4], 1), site("H1", "H", [2.5 / 5.1, 4.05 / 6.2, 5.6 / 7.4], 1.2)] };
+/** Every setting of the crystal page that a project can carry, changed; 0.56 Å typed. */
+function everySetting(): Workspace {
+  const build = buildMagneticModel(withHydrogen, [0, 0, 0], ["Mn1"], withHydrogen.spaceGroup.operations, { moment: 2 });
+  const { magnetic, params, bindings } = handoff(build, Object.fromEntries(build.params.map((p) => [p.id, 1.5])), null);
+  let m = Crystal.singleCrystalPage(withHydrogen, { id: "s-hkl", name: "old", radiation: { kind: "neutron", wavelength: 1.1 }, reflections });
+  m = Crystal.withRadiation(m, { probe: "xray", wavelength: 0.56 });
+  m = Crystal.withMagneticModel(m, magnetic, params, bindings);
+  m = Crystal.withRiding(Crystal.withAdpModel(m, true), true).model;
+  m = Crystal.withRestraints(Crystal.withTwinLaws(m, [INVERSION_TWIN]), [{ kind: "dfix", target: 1.39, sigma: 0.02, pairs: [{ from: "C1", to: "C2", op: 0, cell: [0, 0, 0] }] }]);
+  m = Crystal.withResolution(Crystal.withOutlierFilter(Crystal.withMerged(m, true), { on: true, cutoffSigma: 5 }), { dMin: 1.2 });
+  m = Crystal.withOmitted(Crystal.withWeighting(Crystal.withExtinctionModel(m, "bc-1-gaussian"), { a: 0.123, b: 0.456 }), [{ h: 1, k: 0, l: 0 }]);
+  m = { ...m, params: m.params.map((p) => (p.kind === "positionShift" && !p.expression ? { ...p, value: 0.004 } : p)) };
+  return Crystal.workspaceOf({ ...m, result: fitted(m.params) }, { modulated: { kText: ["1/4", "0", "1/4"], ionState: {}, moment: 1, seed: 1, restarts: 8 } });
+}
+/** What a saved crystal page holds of these settings. */
+function settings(ws: Workspace): Record<string, unknown> {
+  if (ws.technique !== "singleCrystal") throw new Error(ws.technique);
+  const rows = ws.refinement.parameters;
+  return {
+    fit: ws.refinement.lastResult?.agreement?.rFactor, omitted: ws.omitted?.length ?? 0, weights: ws.weighting,
+    movedPositions: rows.filter((p) => p.kind === "positionShift" && p.value !== 0).length,
+    anisotropic: ws.adpModel === "anisotropic" || rows.some((p) => p.kind === "uAniso"),
+    twinLaws: ws.twinLaws?.length ?? 0, riding: ws.riding?.length ?? 0, restraints: ws.restraints?.length ?? 0,
+    filter: ws.outlierFilter, merged: ws.merged ?? false, range: ws.resolution, extinction: ws.extinctionModel,
+    magnetic: ws.magnetic?.moments.length ?? 0, momentRows: rows.filter((p) => /moment/i.test(p.kind)).length,
+  };
+}
+
+it("a crystal project with every setting changed, powder data, then new reflections: only its probe and typed wavelength go to them", async () => {
+  const none = settings(Crystal.workspaceOf(Crystal.singleCrystalPage(withHydrogen, { id: "x", name: "x", radiation: { kind: "xray", wavelength: 0.56, polarization: 0.5 }, reflections }), { modulated: { kText: ["0", "0", "0"], ionState: {}, moment: 1, seed: 1, restarts: 8 } }));
+  expect(none).toMatchObject({ fit: undefined, omitted: 0, weights: undefined, movedPositions: 0, anisotropic: false, twinLaws: 0, riding: 0, restraints: 0, merged: false, range: undefined, magnetic: 0, momentRows: 0 });
+  const a = await app();
+  await a.open(everySetting(), withHydrogen);
+  const old = settings((await a.save()).workspace);
+  for (const key of Object.keys(none)) expect(old[key], `the project has its own ${key}`).not.toEqual(none[key]);
+  await a.load("powder");
+  await a.load("crystal");
+  const ws = (await a.save()).workspace;
+  expect(settings(ws)).toEqual(none);
+  expect(own(ws)).toMatchObject({ data: "new.hkl", probe: "xray", wavelength: 0.56 });
 });

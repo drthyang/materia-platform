@@ -44,7 +44,8 @@ So a user who relied on the old behaviour to carry a refined model to a new file
 
 `src/app/ui/newDataAfterProject.dom.test.ts` works the app itself and reads the project it saves.
 
-- 40 tests pass. With the two conditions in `App.tsx` taken out, 30 of them fail; the other 10 hold what must not change.
+- 41 tests pass. With the two conditions in `App.tsx` taken out, 31 of them fail; the other 10 hold what must not change.
+- One of them holds the table above: a crystal project with every setting in it changed, a powder file, then new reflections. The project the app then saves has none of these settings, and still has the probe and the typed wavelength. It uses a smaller invented crystal than the run behind the table, so 15 position rows move there, not 24.
 - 24 of them are the probe and the wavelength: 4 kinds of project (X-rays or neutrons, wavelength from the file or typed), 3 new files (bare hkl, X-ray CIF, neutron CIF), with and without a neutron instrument. The expected values are the ones measured before the change.
 - The project's own data keep their page. The saved workspace is identical before and after the change on opening, Save, Back, Forward and loading another structure, for a crystal and a PDF project, and on adding a magnetic partner file to the crystal one.
 
