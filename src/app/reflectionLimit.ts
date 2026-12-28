@@ -11,9 +11,9 @@
  */
 
 import { tofAbscissaeOf, type TofAbscissae } from "@/parsers/tofBins";
-import { ReflectionLimitError, generateReflections, type ReflectionLimitOver } from "@/core/diffraction/reflections";
+import { ReflectionLimitError, type ReflectionLimitOver } from "@/core/diffraction/reflections";
 import type { PowderPattern } from "@/core/diffraction/types";
-import { reflectionRange, type PowderCurves } from "@/core/workflow/powder";
+import { reflectionRange, reflectionsOf, type PowderCurves } from "@/core/workflow/powder";
 import { appliedPhases, type ShortDPage, type Window } from "@/app/shortD";
 import { currentDataBank, dataBanksOf } from "@/app/bankChoice";
 
@@ -46,7 +46,7 @@ export function pageReflectionLimit(p: ShortDPage, window: Window | null): Refle
   if (p.pattern.points.length === 0) return null;
   for (const a of appliedPhases(p)) {
     const range = reflectionRange(p.pattern, a, window ?? undefined);
-    const r = readWithinLimit(() => generateReflections(a.model.cell, a.model.spaceGroup, range.dMin, range.dMax));
+    const r = readWithinLimit(() => reflectionsOf(a, range));
     if ("error" in r && r.error.over) return { ...r.error.over, dMin: Math.max(r.error.over.dMin, range.windowD) };
   }
   return null;

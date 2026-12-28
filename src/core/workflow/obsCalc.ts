@@ -28,14 +28,14 @@ import type { ParameterBinding, RefinementParameter } from "@/core/refinement/ty
 import { resolveTies } from "@/core/refinement/constraints";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
-import { magneticDRange, placePeaks, reflectionDRange, type PowderProfile } from "@/core/workflow/powder";
+import { listedDRange, magneticDRange, placePeaks, reflectionDRange, reflectionsOf, type PowderProfile } from "@/core/workflow/powder";
 import { phaseBindingsFor } from "@/core/workflow/multiPhase";
 import { magneticPhaseBindings } from "@/core/workflow/magneticPowder";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { powderPeakIntensities, lorentzPolarization } from "@/core/diffraction/intensity";
 import { satelliteIntensities } from "@/core/magnetic/powderAverage";
 import { evaluateBackground } from "@/core/diffraction/background";
-import { gaussian, pseudoVoigt, tofBackToBack, type ProfilePeak } from "@/core/diffraction/profile";
+import { gaussian, pseudoVoigt, supportTaper, tofBackToBack, PEAK_WINDOW_FWHM, type ProfilePeak } from "@/core/diffraction/profile";
 import { minMax } from "@/core/math/extent";
 
 export interface ReflectionObsCalc {
@@ -93,6 +93,8 @@ interface Component {
   readonly d: number;
   readonly iCalc: number;
   readonly sub: ProfilePeak[];
+  /** A reflection outside the listed range whose peak reaches the data: it shares the intensity and gets no row. */
+  readonly unlisted?: boolean;
   readonly phaseIndex: number;
   readonly phaseId: string;
   readonly phaseLabel: string;
@@ -179,8 +181,9 @@ export function powderReflectionObsCalc(
   // and is the model the magnetic satellites ride on.
   const appliedPrimary = applyParameters(structure, bindingsFor(structure.id), resolved);
   const bkg = x.map((xv) => evaluateBackground(xv, appliedPrimary.background, bgType, xMin, xMax));
-  // Each phase's nuclear list as the fit draws it (it follows the window), the satellites over their own range.
-  const nuclearRange = (applied: AppliedModel): { dMin: number; dMax: number } => reflectionDRange(pattern, applied, fitRange ?? undefined);
+  // Each phase's listed range (on time of flight it follows the window), the satellites over their own range.
+  const nuclearRange = (applied: AppliedModel): { dMin: number; dMax: number } => listedDRange(pattern, applied, fitRange ?? undefined);
+  const reachesData = (pk: ProfilePeak): boolean => pk.center + PEAK_WINDOW_FWHM * pk.fwhm >= xMin && pk.center - PEAK_WINDOW_FWHM * pk.fwhm <= xMax;
 
   // Nuclear peaks for every phase. Each phase gets its own cell, atoms, and any
   // per-phase anisotropic microstrain; the profile/background are shared. Pass
@@ -193,13 +196,22 @@ export function powderReflectionObsCalc(
     const applied = ph.index === 0 ? appliedPrimary : applyParameters(ph.structure, bindingsFor(ph.id), resolved);
     const { dMin, dMax } = nuclearRange(applied);
     const reflections = generateReflections(applied.model.cell, applied.model.spaceGroup, dMin, dMax);
-    const intensities = powderPeakIntensities(applied.model, pattern.radiation, reflections, applied.scale, applied.po, applyLorentz);
-    reflections.forEach((r, i) => {
+    // Constant wavelength: the reflections outside the data that the fit draws for the part of their peaks inside it.
+    // They take their share of the observed intensity there and get no row.
+    const listed = new Set(reflections.map((r) => `${r.h},${r.k},${r.l}`));
+    const outside = method === "rietveld" ? reflectionsOf(applied, reflectionDRange(pattern, applied, fitRange ?? undefined)).filter((r) => !listed.has(`${r.h},${r.k},${r.l}`)) : [];
+    const all = [...reflections, ...outside];
+    const intensities = powderPeakIntensities(applied.model, pattern.radiation, all, applied.scale, applied.po, applyLorentz);
+    all.forEach((r, i) => {
+      const unlisted = i >= reflections.length;
+      const sub = placePeaks(pattern, applied, [{ d: r.d, intensity: 1, h: r.h, k: r.k, l: r.l }]);
+      if (unlisted && !sub.some(reachesData)) return;
       components.push({
         kind: "nuclear",
         h: r.h, k: r.k, l: r.l, d: r.d,
         iCalc: intensities[i]!.intensity,
-        sub: placePeaks(pattern, applied, [{ d: r.d, intensity: 1, h: r.h, k: r.k, l: r.l }]),
+        sub,
+        ...(unlisted ? { unlisted } : {}),
         phaseIndex: ph.index, phaseId: ph.id, phaseLabel: ph.label,
       });
     });
@@ -257,7 +269,9 @@ export function powderReflectionObsCalc(
     let lo = x.length, hi = -1;
     for (let i = 0; i < x.length; i++) {
       let s = 0;
-      for (const pk of cmp.sub) s += pk.intensity * peakValue(pk, x[i]!);
+      // An unlisted line's peak ends and fades as the pattern draws it; a listed one's is taken whole.
+      if (cmp.unlisted) for (const pk of cmp.sub) s += pk.intensity * peakValue(pk, x[i]!) * supportTaper(Math.abs(x[i]! - pk.center), PEAK_WINDOW_FWHM * pk.fwhm);
+      else for (const pk of cmp.sub) s += pk.intensity * peakValue(pk, x[i]!);
       if (shp) {
         shp[i] = s;
         if (s > 0) { if (i < lo) lo = i; hi = i; }
@@ -331,12 +345,13 @@ export function powderReflectionObsCalc(
   // a dominant main phase sets a high global maximum.
   const maxByPhase = new Map<number, number>();
   for (const cmp of components) {
-    if (cmp.kind !== "nuclear") continue;
+    if (cmp.kind !== "nuclear" || cmp.unlisted) continue;
     maxByPhase.set(cmp.phaseIndex, Math.max(maxByPhase.get(cmp.phaseIndex) ?? 0, cmp.iCalc));
   }
 
   const out: ReflectionObsCalc[] = [];
   components.forEach((cmp, ri) => {
+    if (cmp.unlisted) return;
     if (cmp.kind === "nuclear" && cmp.iCalc <= (maxByPhase.get(cmp.phaseIndex) ?? 0) * 1e-6) return; // near-absent → F_obs not measurable
     const center = peakCenter(cmp.sub);
     // A Kα₂ line has its own lobes: each point is read against the nearer line.

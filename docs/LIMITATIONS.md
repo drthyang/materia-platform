@@ -337,7 +337,11 @@ approximate, however plausible its output looks.
   per-axis index bounds (|h| ≤ a/d_min). A list is never truncated; a cell and
   range needing more than 300 000 reflection families (or 6×10⁷ index triples,
   or an index above 2047) is an error naming the cell, as a typo'd or diverged
-  cell usually is.
+  cell usually is. The lines just past the data's end whose peaks reach in count
+  too, so a very large cell can be refused although the data's own range fits:
+  F m -3 m with a = 170 Å at 1.54 Å, data to 90° and peaks 3° wide (7.8×10⁷
+  triples), or P -1 with a = 56.7 Å at a width of 0.1° (295 607 families in the
+  data's own range).
 - Where d_min is: on time of flight, below the fit window's short-d edge the
   list holds every reflection whose own peak support still reaches the edge,
   in one unbroken run down from it (the lines just outside the window are
@@ -355,15 +359,17 @@ approximate, however plausible its output looks.
   as the window's edge moves). The list is stopped earlier only where the peak terms give no
   peak (σ², α or β not positive below some d: an instrument file's
   polynomials past the range its standard covered); at constant wavelength,
-  the data's own range; for X-rays never below 0.25 Å (sin θ/λ = 2.0 Å⁻¹, the
-  range the four-Gaussian form factors are valid over). The points a list does
-  not reach are left out of the fit and of wR, GoF and the point count, and the
-  page says where the list stops and why. Magnetic satellites keep d ≥ 0.5 Å on
+  the data's end and the lines past it whose peaks reach in, to 170° at most;
+  for X-rays never
+  below 0.25 Å (sin θ/λ = 2.0 Å⁻¹, the range the four-Gaussian form factors
+  are valid over). The points a list does not reach are left out of the fit and
+  of wR, GoF and the point count, and the page says where the list stops and
+  why. Magnetic satellites keep d ≥ 0.5 Å on
   time of flight. A fresh page fits the whole pattern; when the window reaches
   well below the last resolved lines (spacing under one line width, binning
   included), the page and `check_fit_range` suggest trimming it there, which
-  is faster and changes nothing above. The Prefit's Le Bail list and the tick
-  rows take the same range.
+  is faster and changes nothing above. On time of flight the Prefit's Le Bail
+  list and the tick rows take the same range.
 - Constant-wavelength peaks: Gaussian or pseudo-Voigt, with Caglioti U/V/W
   widths, a Thompson–Cox–Hastings Lorentzian size/strain term, and
   Finger–Cox–Jephcoat axial asymmetry.
@@ -482,8 +488,35 @@ approximate, however plausible its output looks.
 - The "last resolved lines" a trim is suggested at are read from the model
   (each phase's lines at their calculated intensities and the profile's
   widths), not from the data's noise.
-- A constant-wavelength list is the data's range: a line just beyond the
-  data's last point whose tail reaches into it is not drawn.
+- A constant-wavelength pattern draws the nuclear lines just beyond the data
+  whose peaks reach into them, but none past 2θ = 170° (the Bragg angle at the
+  main wavelength), because the width formulas grow without limit near 180°.
+  Data that end near or past 170° gain little or nothing: such a line's part
+  inside them is missing. Two more lines past the data's short-d end are not
+  drawn although their peaks reach in, as on time of flight: one below half the
+  d of the last point (broad peaks on data that end at low angle: a cell of
+  4.5 Å, data from 2° to 8°, pseudo-Voigt peaks 0.8° wide), and one whose peak
+  reaches over others that do not (a broad line near 170°). The tick marks and the reflection tables list
+  the data's own range only. Magnetic satellites, the Le Bail fit and the cell
+  check still take their lines from the data's own range: one just beyond it
+  whose tail reaches in is not drawn there. At k = 0, where a magnetic line
+  falls on a nuclear one, a line just beyond the data is drawn with its
+  nuclear part only.
+- On constant-wavelength data that begin past about 2θ = 170°, a Kα₂ line
+  inside them can be missing when its Kα₁ line lies before them (seen with Mo
+  and Ag wavelengths and peaks 0.02° to 0.3° wide).
+- F_obs of a pseudo-Voigt profile with a single peak width: the reflection
+  table shares the observed intensity with Gaussian peaks, though the curve is
+  drawn with the profile's Lorentzian fraction. Where lines overlap it can be
+  far off (1.7 times in intensity on exact data, seen).
+- A constant-wavelength fit's cell esd can be far too small when a line lies
+  within about 0.02° of 2θ = 170°, or of an end of the data that lies past
+  170°, on either side of it, inside the data too. The step the derivative is
+  taken with (10⁻⁵ of the cell length) then takes the line into or out of the
+  list, and the curve jumps. Seen: 3 to 130 times too small on data from 30°,
+  and more on data from 171° to 175°. At the data's end this is as it was
+  before the lines beyond it were drawn; an end below 170° no longer has it,
+  except for the magnetic satellites, whose list stops there.
 - NOMAD bank 4 at long time of flight: the bundled NOMAD 2023A instrument
   file's profile does not describe the bank past about 15000 µs. Its Si
   standard has no usable bank-4 line beyond 14785 µs, so the widths there are
