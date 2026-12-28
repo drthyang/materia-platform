@@ -44,7 +44,7 @@ validation). One minimal example per technique lives in
 | --- | --- |
 | `schemaVersion` | Integer. Gates migration (see below). |
 | `metadata` | Provenance: title, timestamps, the app version that wrote the file, free notes. |
-| `structures` | The phases. `structures[0]` is the **primary phase** — the one a magnetic model decorates (`MagneticModel.structureId`) and the one the single-crystal engine refines. Further entries are additional phases (powder / PDF multi-phase). |
+| `structures` | The phases. `structures[0]` is the **primary phase** — the one a magnetic model decorates (`MagneticModel.structureId`) and the one the single-crystal engine refines. Further entries are additional phases (powder / PDF multi-phase). A phase may carry `takenAsOneSite`, a list of `{ labels, kinds }`: atoms an older version tied as one site by mistake. It only keeps the warning on opening; a damaged entry is ignored. |
 | `workspace` | **Exactly one** technique block, selected by its `technique` tag (below). |
 | `view` | Ignorable UI hints. `step`: 0 = nuclear refinement page, 1 = magnetic page. |
 | `history` | Optional. The session's step history ([below](#step-history)). |

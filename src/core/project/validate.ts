@@ -125,6 +125,7 @@ function checkSymmetryOperation(v: unknown, path: string): void {
   }
 }
 
+/** `takenAsOneSite` is not checked here: a damaged entry of it is ignored on opening (app/reopenSharedSites.ts). */
 function checkStructure(v: unknown, path: string): void {
   const s = rec(v, path);
   str(s.id, `${path}.id`);
