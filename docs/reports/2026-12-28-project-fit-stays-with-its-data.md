@@ -57,7 +57,7 @@ So a user who relied on the old behaviour to carry a refined model to a new file
 
 ## Not done
 
-- **The page could say the wrong probe.** A neutron CIF on a page set to X-rays was announced as neutron data and calculated as X-rays. The next change made the page say so in a line of its own, and also say when new data start from the structure (`2026-12-28-say-the-page-probe.md`).
+- **The page could say the wrong probe.** A neutron CIF on a page set to X-rays was announced as neutron data and calculated as X-rays. The next change made the page say so in a line of its own (`2026-12-28-say-the-page-probe.md`).
 - **A file's own probe is not used** when a project was open before (piece 6). Until then, check the probe after loading new reflections.
 - Of a PDF project after another page, only the fit, the range, the cell and the positions were looked at. When its range stays on direct loading was run on the page's model, not in the app.
 - **A fit still running when another file is loaded lands on the new data**, on the crystal and the powder page. This was found in review and was so before the change; it gets its own fix.

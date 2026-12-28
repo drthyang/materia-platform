@@ -120,9 +120,8 @@ async function app() {
       await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     },
     alerts: (): string[] => [...host.querySelectorAll('[role="alert"] > span')].map((e) => e.textContent!),
-    click: (label: string, inAlert?: string) => act(async () => {
-      const within = inAlert ? [...host.querySelectorAll('[role="alert"]')].find((e) => e.textContent!.includes(inAlert))! : document;
-      [...within.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label || b.title.startsWith(label))!.click();
+    click: (label: string) => act(async () => {
+      [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label || b.title.startsWith(label))!.click();
       await new Promise((r) => setTimeout(r, 50));
     }),
     save: async (): Promise<ProjectFile> => {
@@ -327,53 +326,7 @@ it("a crystal project with every setting changed, powder data, then new reflecti
   expect(own(ws)).toMatchObject({ data: "new.hkl", probe: "xray", wavelength: 0.56 });
 });
 
-const FRESH = "The new data start from the structure. Earlier refined values and settings are only in a project file saved before.";
-/** The page says it where the new data come without the project's weights or range, and only there. */
-const saysFresh = (a: Awaited<ReturnType<typeof app>>): boolean => a.alerts().includes(FRESH);
-
-it.each(orders)("a $of project, $way in between, then new $of data: the page says that they start from the structure, where they do", async ({ of, between }) => {
-  const a = await app();
-  await a.open(projects[of]);
-  expect(saysFresh(a)).toBe(false);
-  for (const page of between) {
-    await a.load(page);
-    expect(saysFresh(a)).toBe(false); // the project held no block for it
-  }
-  await a.load(of);
-  // The powder page is never mounted anew; the others are, after another page.
-  const starts = of !== "powder" && between.length > 0;
-  expect(saysFresh(a)).toBe(starts);
-  if (of === "crystal") expect(own((await a.save()).workspace)["weighting"]).toEqual(starts ? undefined : { a: 0.123, b: 0.456 });
-  // Saving leaves it; a second file on that page does not start anew.
-  expect(saysFresh(a)).toBe(starts);
-  await a.load(of);
-  expect(saysFresh(a)).toBe(false);
-});
-
-it.each(["crystal", "pdf"] as const)("a %s project whose data were loaded before its structure: new data say it also directly; ✕, Close and the project opened again take it away", async (of) => {
-  const ws = projects[of];
-  const early: Workspace = ws.technique === "singleCrystal" ? { ...ws, dataset: { ...ws.dataset, id: "empty-hkl" } } : ws.technique === "pdf" ? { ...ws, pattern: { ...ws.pattern, id: "empty-pdf" } } : ws;
-  const a = await app();
-  await a.open(early);
-  await a.load(of);
-  expect(saysFresh(a)).toBe(true);
-  await a.open(early);
-  expect(saysFresh(a)).toBe(false);
-  await a.load(of);
-  await a.click("Dismiss", FRESH);
-  expect(saysFresh(a)).toBe(false);
-  await a.open(early);
-  await a.load(of);
-  expect(saysFresh(a)).toBe(true);
-  await a.click("Close project");
-  await a.click("Discard");
-  expect(saysFresh(a)).toBe(false);
-  await a.cif(new File([CIF], "s.cif"));
-  await a.load(of);
-  expect(saysFresh(a)).toBe(false);
-});
-
-it("it stands beside the other notices: a file without a wavelength and another probe; PDF data without a radiation, also read again as neutron data", async () => {
+it("the notices after a project and powder data: a file without a wavelength and another probe; PDF data without a radiation, read again as neutron data", async () => {
   const a = await app();
   await a.open(projects.crystal);
   await a.load("powder");
@@ -381,25 +334,17 @@ it("it stands beside the other notices: a file without a wavelength and another 
   expect(a.alerts()).toEqual([
     "Read “n.cif”: The CIF names neutrons but gives no wavelength. MATERIA assumed λ 1.54 Å. Change it if that is wrong.",
     "“n.cif” names neutrons, but the page is set to X-rays. If the file is right, switch the probe on the page.",
-    FRESH,
   ]);
   await a.open(projects.pdf);
   await a.load("powder");
   await a.load("pdf");
-  expect(a.alerts()).toEqual([expect.stringMatching(/^“new\.gr” names no radiation/), FRESH]);
+  expect(a.alerts()).toEqual([expect.stringMatching(/^“new\.gr” names no radiation/)]);
   await a.click("It is neutron data");
   expect((await a.save()).workspace).toMatchObject({ technique: "pdf", pattern: { scatteringType: "neutron" } });
-  expect(a.alerts()).toEqual([FRESH]);
-  // Dismissed before the file is read again, it stays away.
-  await a.open(projects.pdf);
-  await a.load("powder");
-  await a.load("pdf");
-  await a.click("Dismiss", FRESH);
-  await a.click("It is neutron data");
   expect(a.alerts()).toEqual([]);
 });
 
-it("without a project file: after Back, another page and new reflections, the page starts from the structure and says so", async () => {
+it("without a project file: after Back, another page and new reflections, the page starts from the structure", async () => {
   const a = await app();
   await a.cif(new File([CIF], "s.cif"));
   await a.load("crystal");
@@ -410,7 +355,6 @@ it("without a project file: after Back, another page and new reflections, the pa
   await a.load("powder");
   await a.load("crystal");
   expect(own((await a.save()).workspace)["weighting"]).toBeUndefined();
-  expect(saysFresh(a)).toBe(true);
 });
 
 /** A project with a setting that new data on its open page keep. */
@@ -419,52 +363,24 @@ const keeps = {
   pdf: { ws: Pdf.workspaceOf(Pdf.withAdpModel(Pdf.pdfPage(structure, { id: "s-pdf", name: "old", scatteringType: "xray", points: Array.from({ length: 200 }, (_, i) => ({ r: 1 + 0.05 * i, gObs: Math.sin(i / 7) })) }), true)), kept: (ws: Workspace) => ws.refinement.parameters.some((p) => p.kind === "uAniso") },
 };
 
-it("the line of new PDF data, then a project opened: read again as neutron data, the file keeps the project's settings and brings no line back", async () => {
+it("new PDF data, then a project opened: read again as neutron data, the file keeps the project's settings", async () => {
   const a = await app();
   await a.open(keeps.pdf.ws);
   await a.load("powder");
   await a.load("pdf");
-  expect(saysFresh(a)).toBe(true);
   await a.open(keeps.pdf.ws);
   await a.click("It is neutron data");
   const ws = (await a.save()).workspace;
   expect(ws).toMatchObject({ technique: "pdf", pattern: { name: "new", scatteringType: "neutron" } });
   expect(keeps.pdf.kept(ws)).toBe(true);
-  expect(saysFresh(a)).toBe(false);
 });
 
-it("the line of new PDF data, a setting changed, then Back: read again as neutron data, the file brings no line back", async () => {
-  const a = await app();
-  await a.open(keeps.pdf.ws);
-  await a.load("powder");
-  await a.load("pdf");
-  expect(saysFresh(a)).toBe(true);
-  const inputs = [...document.querySelectorAll<HTMLInputElement>("input")].filter(shown); // the cell a, fixed
-  await act(async () => { inputs[inputs.findIndex((i) => i.value === "5.1") - 1]!.click(); await new Promise((r) => setTimeout(r, 50)); });
-  await a.save(); // records the change as a step
-  await a.step("Back");
-  expect(saysFresh(a)).toBe(false);
-  await a.click("It is neutron data");
-  expect((await a.save()).workspace).toMatchObject({ technique: "pdf", pattern: { name: "new", scatteringType: "neutron" } });
-  expect(saysFresh(a)).toBe(false);
-});
-
-it.each(["crystal", "pdf"] as const)("two %s files read at once: the line follows the page as it stands when the second lands", async (of) => {
+it.each(["crystal", "pdf"] as const)("a %s file whose reading began on the open project, landing after powder data: it comes without the project's settings", async (of) => {
   const { ws, kept } = keeps[of];
   const a = await app();
-  await a.open(ws);
-  await a.load("powder");
-  const second = await a.slowly(new File([await files[of]().text()], of === "pdf" ? "slow.gr" : "slow.hkl"));
-  await a.load(of);
-  expect(saysFresh(a)).toBe(true);
-  await a.click("Dismiss", FRESH);
-  await second(); // on the page the first one opened
-  expect(saysFresh(a)).toBe(false);
-  // The other way round: its reading began on the open project, which powder data then replaced.
   await a.open(ws);
   const late = await a.slowly(new File([await files[of]().text()], of === "pdf" ? "late.gr" : "late.hkl"));
   await a.load("powder");
   await late();
   expect(kept((await a.save()).workspace)).toBe(false);
-  expect(saysFresh(a)).toBe(true);
 });

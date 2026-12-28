@@ -23,16 +23,6 @@ The page's probe is read from the page itself (what it would save) and held agai
 - Nothing is said of another probe until the page with the new data has been read. Before, with many reflections, a line or the notice could stand for some 30 to 60 ms against the probe of the page before.
 - The notice of a partner file goes when Back takes the partner away, and Forward brings it back. If the same file is also the nuclear one, the notice then reads as the nuclear file's.
 
-**New data that start from the structure.** Since the change before this one, reflections or PDF data loaded after another page no longer take the open project's model and settings (`2026-12-28-project-fit-stays-with-its-data.md`). The page now says it in a line of its own:
-
-> The new data start from the structure. Earlier refined values and settings are only in a project file saved before.
-
-- It comes only where the page opens anew although a project held a saved page of that kind: after another page in between, or directly where the project's data were loaded before its structure.
-- It does not come for a file loaded directly on the open project, a second file on the new page, the project itself, a project without a page of that kind, or powder data. ✕, Close and the next load take it away. It stands below the other notices and replaces none.
-- Where two files are read at once, the page is judged as it stands when each lands, not as it stood when its reading began. A PDF file read again as neutron data keeps the line only if the line is about the data on the page.
-- It says "a project file saved before", not "the project's file": the same happens after Back in a session where no project was ever saved.
-- For reflections one thing is not covered by "settings": the project's probe and typed wavelength still go to the new file.
-
 The console message of a nuclear file ends with the line's words where the two differ. That of a magnetic partner is as before.
 Where file and page agree, and in the Agent's tools, every text is as before, letter for letter. No number, probe, wavelength or saved file changes, and what a file names is not saved.
 
@@ -41,18 +31,17 @@ Where file and page agree, and in the Agent's tools, every text is as before, le
 - `src/app/ui/otherProbe.dom.test.ts` drives the app: five ways to a page with a probe of its own, each with an X-ray and a neutron CIF and .fcf, a bare .hkl, first files, a switch there and back, ✕, Back and Forward, a project opened over a file with a line, a file of the same name with another probe, no wavelength (assumed, or typed before or after the load), time of flight, a magnetic partner, one file as both, a bare .hkl after an .ins, and what the app remembers of a file. The text is held against the probe in the project that the app saves.
 - 48 cases on main (891a9722) and here: the saved projects and the page's whole text below the notices are byte-identical (times masked).
 - The alerts are also watched at every change of the page while files load, on Back, Forward and Close and when a project opens. Each is held against the probe button pressed at that moment.
-- `src/app/ui/newDataAfterProject.dom.test.ts` holds the line on new data that start from the structure: every order of a powder, crystal and PDF project with nothing or another page in between, and data loaded before the structure.
-- 49 tests of the first file and 62 of the second pass. With the program of main 29 and 12 of them fail. The parts of the change were taken out one at a time, and at least one test fails for each but one: that opening a project forgets the line of new data. The line is also held to the data on the page, which does the same.
-- With every drawing of the app made 0.1 s or 0.2 s slower, both files pass.
-- With the neighbouring tests: 534 pass, 5 are skipped.
+- `src/app/ui/newDataAfterProject.dom.test.ts` has 5 more tests: the notices after a project and powder data, and four on what new data keep of a project.
+- 49 tests of the first file and 50 of the second pass. With the program of main 29 and 1 of them fail. In the rounds before, the parts of the change were taken out one at a time, and at least one test failed for each.
+- In the round before, both files also passed with every drawing of the app made 0.1 s or 0.2 s slower.
+- With the neighbouring tests: 522 pass, 5 are skipped.
 - Before the last round, 100,000 invented reflections, three runs of the app in the test environment, main → here: load 2.7 s → 2.7 s, a switch of the probe 2.4 s → 2.6 s, Back 1.1 s → 1.3 s (middle values).
 
 ## Not done
 
+- After a project, new data that open a fresh page start from the structure without a word, as on main. A sentence that says so comes in the next pull request.
 - The page remembers the last nuclear file and the last partner file only. Back to an earlier partner file gives no line. (A nuclear file starts a new history, so Back does not reach an earlier one.)
 - After a project is opened, nothing is known of what its files named, so there is no line.
-- After Back and then Forward, the project's saved page is no longer held. A file loaded then starts from the structure without the line, though settings are lost. The version before says nothing either.
-- The line goes on Back and does not return on Forward.
 - Without a project, reflections loaded after a powder file lose the weights set before, and nothing says so, as before.
 - **Close can miss a change made right after a project was opened** (found here, the same on main, not changed). For a short time after opening, the app still takes the page as it is for the saved one. On a slow page, new data loaded then and closed within about 0.1 s went without a question. So did a weight typed within about 0.25 s of opening, also on a fast page.
 - A switch of the probe by hand: the line of before can stand until the page is drawn again.
