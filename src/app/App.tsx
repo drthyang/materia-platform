@@ -128,6 +128,8 @@ function withMagneticPresent(steps: readonly Step[], present: boolean, hint: str
  * What a just-opened project asks the engines to restore. `token` changes per
  * open and is part of the keyed engines' mount keys, so their initializers
  * run against the workspace; each engine reads its block once, at mount.
+ * A block is for the data it was saved with: a page that opens later on other
+ * data (a new file after another page, or data with another id) does not get it.
  */
 interface ProjectRestore {
   readonly token: number;
@@ -1626,7 +1628,7 @@ export function App(): JSX.Element {
         // id so a new file remounts with a fresh parameter set.
         <WorkbenchErrorBoundary resetKeys={[pdfDataset, structure, session.extraPhases, restore.token]} onClear={clearWorkbench}>
         <main className="wb-main" style={{ flex: 1 }}>
-          <PdfWorkbench onMagneticPresent={setPdfMagnetic} onNotice={setNotice} key={`${pdfDataset.id}#${restore.token}`} structure={structure} pattern={pdfDataset} extraPhases={session.extraPhases} ownStructure={ownStructure} client={client.current} step={step} onStep={setStep} exportsRef={pdfExports} onLoadData={onLoadData} onLoadCif={onLoadCif} onReplaceCif={onReplaceCif} onAddPhase={onAddPhase} onRemovePhase={onRemovePhase} {...(demo === "pdf" ? { presetValues: gata4se8PdfExample().refinedParams, presetFitRange: gata4se8PdfExample().fitRange } : {})} {...(restore.pdf ? { restore: restore.pdf } : {})} stepHistory={stepHistory} agentLink={agentLink} />
+          <PdfWorkbench onMagneticPresent={setPdfMagnetic} onNotice={setNotice} key={`${pdfDataset.id}#${restore.token}`} structure={structure} pattern={pdfDataset} extraPhases={session.extraPhases} ownStructure={ownStructure} client={client.current} step={step} onStep={setStep} exportsRef={pdfExports} onLoadData={onLoadData} onLoadCif={onLoadCif} onReplaceCif={onReplaceCif} onAddPhase={onAddPhase} onRemovePhase={onRemovePhase} {...(demo === "pdf" ? { presetValues: gata4se8PdfExample().refinedParams, presetFitRange: gata4se8PdfExample().fitRange } : {})} {...(restore.pdf?.pattern === pdfDataset ? { restore: restore.pdf } : {})} stepHistory={stepHistory} agentLink={agentLink} />
         </main>
         </WorkbenchErrorBoundary>
       )}
@@ -1635,7 +1637,7 @@ export function App(): JSX.Element {
         // the dataset id so a new file remounts with a fresh parameter set.
         <WorkbenchErrorBoundary resetKeys={[scDataset, scMagneticDataset, structure, restore.token]} onClear={clearWorkbench}>
         <main className="wb-main" style={{ flex: 1 }}>
-          <SingleCrystalWorkbench onMagneticPresent={setScMagnetic} onNotice={setNotice} key={`${scDataset.id}#${restore.token}`} structure={structure} dataset={scDataset} magneticDataset={scMagneticDataset} client={client.current} step={step} onStep={setStep} {...(instrumentLoaded && instrument.kind === "constantWavelength" && instrument.radiationKind ? { instrumentProbe: instrument.radiationKind } : {})} exportsRef={scExports} onLoadData={onLoadData} onLoadMagneticData={onLoadMagneticData} onLoadCif={onLoadCif} {...(restore.singleCrystal ? { restore: restore.singleCrystal } : {})} {...(structureFile ? { structureFileNotes: structureFile.notes, structureFileName: structureFile.name } : {})} stepHistory={stepHistory} agentLink={agentLink} />
+          <SingleCrystalWorkbench onMagneticPresent={setScMagnetic} onNotice={setNotice} key={`${scDataset.id}#${restore.token}`} structure={structure} dataset={scDataset} magneticDataset={scMagneticDataset} client={client.current} step={step} onStep={setStep} {...(instrumentLoaded && instrument.kind === "constantWavelength" && instrument.radiationKind ? { instrumentProbe: instrument.radiationKind } : {})} exportsRef={scExports} onLoadData={onLoadData} onLoadMagneticData={onLoadMagneticData} onLoadCif={onLoadCif} {...(restore.singleCrystal ? (restore.singleCrystal.dataset === scDataset ? { restore: restore.singleCrystal } : { carriedRadiation: restore.singleCrystal }) : {})} {...(structureFile ? { structureFileNotes: structureFile.notes, structureFileName: structureFile.name } : {})} stepHistory={stepHistory} agentLink={agentLink} />
         </main>
         </WorkbenchErrorBoundary>
       )}

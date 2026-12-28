@@ -42,7 +42,7 @@ import {
   filterWarning, liveStateOf, magneticCifNote, momentFit, momentFitNote, nothingToFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
   twinStepLabel, withAdpModel, withDataset, withExtinctionModel, withFit, withFixed, withHand, withLoadedStructure, withMagneticModel, withMerged, withOmitted,
   withOutlierFilter, withParameter, withParameterTies, withRadiation, withReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting,
-  measurementForShells, satelliteBatchScales, workspaceOf, type Probe,
+  measurementForShells, satelliteBatchScales, workspaceOf, type CarriedRadiation, type Probe,
 } from "@/app/singleCrystalPage";
 import { KSearchPanel } from "@/components/KSearchPanel";
 import type { MagneticFit } from "@/app/magneticStep";
@@ -92,7 +92,7 @@ function r1Ink(r1: number): string {
  *  QualityPlots' FobsFcalc so a click there highlights the matching list row). */
 type Selection = { hkl: string; kind: ReflectionObsCalc["kind"]; phaseId?: string };
 
-export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, magneticDataset, client, step, onStep, onMagneticPresent, onNotice, instrumentProbe, exportsRef, onLoadData, onLoadMagneticData, onLoadCif, restore, structureFileNotes, structureFileName, stepHistory, agentLink }: {
+export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, magneticDataset, client, step, onStep, onMagneticPresent, onNotice, instrumentProbe, exportsRef, onLoadData, onLoadMagneticData, onLoadCif, restore, carriedRadiation, structureFileNotes, structureFileName, stepHistory, agentLink }: {
   structure: StructureModel;
   /** A SHELX .ins/.res loaded as the structure: its refinement instructions in a few lines (TWIN, BASF, EXTI, WGHT, FVAR, the hydrogens' U), for the Agent to read. */
   structureFileNotes?: readonly string[];
@@ -131,6 +131,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
    *  mount — the shell remounts this page with a fresh key when it opens a
    *  project — and only seeds the initial state below. */
   restore?: SingleCrystalWorkspace;
+  /** For reflections other than an opened project's own: its probe and typed wavelength, all they take from it. Read once, on mount. */
+  carriedRadiation?: CarriedRadiation;
   /** The shell's step history: recorded at this page's refinements and model changes. */
   stepHistory?: HistoryBinding;
   /** Where this page publishes its Agent port (agent/port.ts). */
@@ -145,7 +147,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // whose operations the Agent's headless page runs too). The probe is seeded
   // from the loaded instrument when there is one: a bare reflection file
   // cannot say what measured it.
-  const [model, setModel] = useState(() => singleCrystalPage(loadedStructure, dataset, { ...(instrumentProbe ? { instrumentProbe } : {}), ...(restoring ? { restore: restoring } : {}) }));
+  const [model, setModel] = useState(() => singleCrystalPage(loadedStructure, dataset, { ...(instrumentProbe ? { instrumentProbe } : {}), ...(restoring ? { restore: restoring } : {}), ...(carriedRadiation ? { carriedRadiation } : {}) }));
   const view = useMemo(() => pageView(model), [model]);
   const { probe, extinctionModel, weighting, twinLaws, restraints, params, result, magnetic, omitted, resolution } = model;
   const { on: filterOn, cutoffSigma, minExtinction } = model.filter;
