@@ -239,6 +239,29 @@ it.each(cases)("a project on $project, powder data (neutron instrument: $instrum
   expect(own((await a.save()).workspace)).toEqual({ data: next.name, fit: undefined, omitted: [], weighting: undefined, probe, wavelength: expected });
 });
 
+it.each(["crystal", "pdf"] as const)("a %s project, powder data, then other data under the file name of the project's: they come without its fit and settings", async (of) => {
+  const right = await freshly(of);
+  const ws = projects[of], name = right["data"] as string;
+  const a = await app();
+  await a.open(ws.technique === "singleCrystal" ? { ...ws, dataset: { ...ws.dataset, name } } : ws.technique === "pdf" ? { ...ws, pattern: { ...ws.pattern, name } } : ws);
+  expect(own((await a.save()).workspace)).toMatchObject({ data: name, fit: { rFactor: 0.0777 } });
+  await a.load("powder");
+  await a.load(of);
+  expect(own((await a.save()).workspace)).toEqual({ ...right, ...(of === "crystal" ? { probe: "xray" } : {}) });
+});
+
+it.each([
+  { way: "PDF data in between", id: "s-hkl", between: ["pdf"] },
+  { way: "nothing in between, its data loaded before its structure", id: "empty-hkl", between: [] },
+] as const)("a project on X-rays, 0.56 Å typed, $way: new reflections take the probe and the typed wavelength, and nothing of its fit", async ({ id, between }) => {
+  const ws = crystalProject("xray", 0.56, true);
+  const a = await app();
+  await a.open(ws.technique === "singleCrystal" ? { ...ws, dataset: { ...ws.dataset, id } } : ws);
+  for (const page of between) await a.load(page);
+  await a.load("crystal");
+  expect(own((await a.save()).workspace)).toEqual({ data: "new.hkl", fit: undefined, omitted: [], weighting: undefined, probe: "xray", wavelength: 0.56 });
+});
+
 /** The same crystal with a C–H group, for a riding hydrogen. */
 const withHydrogen: StructureModel = { ...structure, sites: [...structure.sites, site("C1", "C", [2.5 / 5.1, 0.5, 5.6 / 7.4], 1), site("C2", "C", [3.704 / 5.1, 2.405 / 6.2, 5.6 / 7.4], 1), site("C3", "C", [1.296 / 5.1, 2.405 / 6.2, 5.6 / 7.4], 1), site("H1", "H", [2.5 / 5.1, 4.05 / 6.2, 5.6 / 7.4], 1.2)] };
 /** Every setting of the crystal page that a project can carry, changed; 0.56 Å typed. */
