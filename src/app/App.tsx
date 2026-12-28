@@ -279,7 +279,7 @@ export function App(): JSX.Element {
   // when it is neutron data, and the file loads again as such.
   const [radiationNotice, setRadiationNotice] = useState<{ readonly text: string; readonly neutron: () => void } | null>(null);
   // A SHELX .ins/.res loaded as the structure: its wavelength (for reflection files that name none) and its instructions, for the page and the Agent.
-  const [structureFile, setStructureFile] = useState<{ readonly name: string; readonly wavelength: number; readonly hklf?: number; readonly notes: readonly string[] } | null>(null);
+  const [insFile, setInsFile] = useState<{ readonly structure: StructureModel; readonly name: string; readonly wavelength: number; readonly hklf?: number; readonly notes: readonly string[] } | null>(null);
   // How the loaded powder file was classified — shown on the Data card, so the
   // unit is never a silent guess, and re-runnable with an explicit override.
   // Only the auto-detected path sets it; a reader that reads its own header
@@ -314,6 +314,8 @@ export function App(): JSX.Element {
   // The refinement values kept across a data-bank switch (app/bankKeep.ts): the Data card's line, for the session the switch made.
   const [bankKeptMark, setBankKeptMark] = useState<{ readonly session: Session; readonly note: string } | null>(null);
   const { structure } = session;
+  // It holds while the structure on the page is that file's: not after a project, a demo or a step with another one.
+  const structureFile = useMemo(() => (insFile && isStructureOf(insFile.structure, structure) ? insFile : null), [insFile, structure]);
 
   // ── Step history ────────────────────────────────────────────────────────
   // A step is recorded from the active engine's own project snapshot, so it is
@@ -620,7 +622,7 @@ export function App(): JSX.Element {
           clearCifNotice();
           showSnapNote(snapped, file.name, leftAsRead, nearSpecialNote(parsed));
           if (replace) recordNow("edit"); // unrecorded changes become a step first
-          setStructureFile({ name: file.name, wavelength: instructions.wavelength, ...(instructions.hklf !== undefined ? { hklf: instructions.hklf } : {}), notes: shelxNotes(instructions) });
+          setInsFile({ structure: parsed, name: file.name, wavelength: instructions.wavelength, ...(instructions.hklf !== undefined ? { hklf: instructions.hklf } : {}), notes: shelxNotes(instructions) });
           setPage(structurePage({ ...parsed, id: "loaded" }));
           setOwnStructure(true);
           setDemoActive(false);
@@ -630,7 +632,7 @@ export function App(): JSX.Element {
         }
         const { structure: parsed, magnetic, snapped, symbolNote, numberNote } = parseMagneticCif(text, "loaded", spaceGroupSetting ? { spaceGroupSetting } : {});
         if (replace) recordNow("edit");
-        setStructureFile(null);
+        setInsFile(null);
         clearCifNotice();
         showSnapNote(snapped, file.name, [], nearSpecialNote(parsed), symbolNote, numberNote);
         if (magnetic) {
@@ -666,7 +668,7 @@ export function App(): JSX.Element {
    *  loaded structures/data/instrument). */
   function clearWorkbench(): void {
     setRadiationNotice(null);
-    setStructureFile(null);
+    setInsFile(null);
     setPage(emptyPage());
     setOwnStructure(false);
     setScNuclearDataset(null);
@@ -1669,6 +1671,15 @@ const MAGNETIC_DATA_NOT_LOADED = "Magnetic data load failed";
 const ROWS_LEFT_OUT = "Not every row was read of “";
 /** How the notice of an instrument file that was refused starts; the next one that loads clears it. */
 const INSTRUMENT_NOT_LOADED = "Instrument file not loaded —";
+
+/**
+ * Whether the page's structure is still the one a file gave: its name, cell, symmetry and atoms. Positions, ADPs and
+ * atoms added on its sites are left out: work on the page, a step gone back to or the project opened again changes them.
+ */
+function isStructureOf(file: StructureModel, page: StructureModel): boolean {
+  const key = (s: StructureModel): string => JSON.stringify([s.name, s.cell, s.spaceGroup.operations, s.sites.slice(0, file.sites.length).map((a) => [a.label, a.element])]);
+  return key(file) === key(page);
+}
 
 /** The load message's note on a structure carried from the previous fit. */
 function carriedNote(carried: number): string {

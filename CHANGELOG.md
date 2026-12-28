@@ -485,6 +485,12 @@ release fixes bugs.
 
 ### Fixed
 
+- What a SHELX `.ins` says no longer outlives its structure. After an `.ins`, a saved project of another
+  crystal and then a bare `.hkl`, the reflections got the CELL wavelength of the `.ins` without a word.
+  The same happened after Back to another structure. Its HKLF code and its notes for the Copilot and the
+  report stayed too. They are now used only while the structure on the page is that file's; otherwise a
+  file is read as if no `.ins` had been loaded. Check the wavelength of reflections loaded this way before
+  (`docs/reports/2026-12-28-old-ins.md`).
 - New reflections or PDF data loaded after a project no longer show the project's fit. It happened when
   another kind of data was opened in between, or when the project's data had been loaded before its
   structure. The old omissions, weights and fit range came along too. In these two cases the new data
