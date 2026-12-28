@@ -35,6 +35,20 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      # A page that was open before a publish still fetches files of its own build. The
+      # commit published before is built again (same commit, same file names) and its
+      # files are kept beside the new ones. If that fails, the publish goes on without.
+      - name: Keep the files of the publish before
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          before=$(gh run list -R "$GITHUB_REPOSITORY" --workflow deploy.yml --status success --json headSha \
+            --jq "map(select(.headSha != \"$GITHUB_SHA\"))[0].headSha")
+          git fetch --depth 1 origin "$before"
+          git worktree add ../before "$before"
+          (cd ../before && npm ci && npm run build)
+          rsync -a --ignore-existing ../before/dist/assets/ dist/assets/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
