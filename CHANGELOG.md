@@ -490,6 +490,16 @@ release fixes bugs.
   it. The page now says that the fit was not kept. The same holds for the powder posterior and the
   supercell panel, and a running fit's curve is no longer drawn on new data. "Refine moments" in the
   symmetry panel still has the fault (`docs/reports/2026-12-28-fit-stays-with-its-run.md`).
+- New reflections or PDF data loaded after a project no longer show the project's fit. It happened when
+  another kind of data was opened in between, or when the project's data had been loaded before its
+  structure. The old omissions, weights and fit range came along too. In these two cases the new data
+  now start from the structure, so the project's other settings and its refined values stay behind as
+  well. New reflections still take the project's probe and typed wavelength: check the probe on the
+  page. New data loaded directly on the open project work as before. Reflections keep its model, refined
+  values, settings and weights, and lose only the fit and the omissions. PDF data keep settings such as
+  the anisotropic atoms and the magnetic model, but not the fit, the refined values or, as a rule, the
+  fit range
+  (`docs/reports/2026-12-28-project-fit-stays-with-its-data.md`).
 - On constant-wavelength data, a nuclear reflection just outside the measured range is now drawn when
   part of its peak lies inside the range. It was left out, so the first and last points of a pattern
   could be calculated too low. No line past 2θ = 170° is added, so data that end near or past 170° gain
