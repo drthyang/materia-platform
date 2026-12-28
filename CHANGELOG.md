@@ -482,7 +482,7 @@ release fixes bugs.
 - An atom written with three decimals in a structure file (0.333 0.667 for 1/3 2/3) is placed on its special position; it was counted several times.
   It goes to a point, line or plane that symmetry operations fix: the one with the most operations in reach, then the nearest.
   No coordinate moves by more than one unit of the third decimal, one with four or more by at most 0.001 as before.
-  One with an uncertainty counts by its written zeros: 0.0010(2) has four.
+  One with an uncertainty counts by its written zeros: 0.0010(2) has four. A fraction, or 1/3 written in full, stays as it is.
   An atom left almost on one is named, with its distance in Å and both counts. Each atom has one line, and Back and Forward show the lines of their step.
   In a saved project such an atom is not moved onto its special position, and the page names it.
   A SHELX site 0.0006 from an axis (P4, 0.0001 0.0006, sof 10.25) is counted once: occupancy 1, not 0.5.

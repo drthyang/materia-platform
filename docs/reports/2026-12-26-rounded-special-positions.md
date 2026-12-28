@@ -21,8 +21,10 @@ A site with a coordinate of two or three decimals goes to a real special positio
 | Two (0.25, 0.33) | The same 0.001, so 0.33 0.67 stays where it is |
 | Four or more | 0.001, the limit there was before |
 | One or none (0, 0.5) | Nothing by this rule: it is taken as exact. The others may follow it, by less than 0.001 |
+| A fraction (1/3, 1/4), or a multiple of 1/48 written with more than three decimals (0.3333333333, 0.0625) | The same: nothing |
 
 - So 0.333 0.667 0.0621 goes to 1/3 2/3 0.0621, and in P6 the atom 0.003 0.002 0.1234 stays six atoms: the axis is two or three units away.
+- 1/3 0.667 0.334 in P3₁12 goes to 1/3 2/3 1/3: x is exact. Two or three decimals are not taken as exact, since 0.25 and 0.125 may be rounded.
 - 0.3321 0.667 0.123 in P3 stays, three atoms: 1/3 is 0.0012 away. In P6₃/mmc the same x and y go to the mirror at 0.33255 0.66745, and not to the farther one at 0.33255 0.66627.
 - Where no special position is in reach, where the rule from before leaves fewer atoms, and where no coordinate has two or three decimals, the rule from before decides, as on `main`: the average of the copies within 0.001. It can move a whole number too, by 0.001.
 - By an axis the program can count a site a wrong number of times (5 instead of 6 at 0.001 0.002 in P6mm, as on `main`). Such a point is not taken as a special position: that atom goes to the mirror at 0.0015 0.0015 and is counted six times.
@@ -37,7 +39,7 @@ The code that counts atoms keeps its 0.001. A moved atom lands exactly on its sp
 A CIF can say how many operations leave a site in place: `_atom_site_site_symmetry_order`. The file is believed.
 
 - **Read:** where the file states a lower order than the special position has, the three-decimal rule does not move the atom. The rule from before still does. An order that does not divide the group's order says nothing. `+1` is 1. The multiplicity items are not used, since programs disagree on what they count.
-- **Written:** every CIF, magnetic CIF and mode CIF that MATERIA exports has the column: the group's operations over the site's copies. Where that is no whole number (17 copies for 36 operations by the axis of R-3m), it is the number of operations that fix the written position exactly. An atom at 0.333 0.667 that a saved project holds as six sites in P-3m1 says order 2 and opens as six again with its occupancy.
+- **Written:** every CIF, magnetic CIF and mode CIF that MATERIA exports has the column: the number of spatial operations that fix the position exactly. A grey magnetic group lists each operation with both time signs; it counts once. Beside a special position the number can differ from the group's operations over the site's copies: the atom 0.0002 0.0013 0.123 in P6mm is counted six times and has order 1. The mode CIF gives its multiplicity as the program counts it, so there the two need not multiply to the group's operations. An atom at 0.333 0.667 that a saved project holds as six sites in P-3m1 says order 2 and opens as six again with its occupancy.
 - **Older files from MATERIA** have no such column. They are known by the whole of their first line, not by how it begins, and are placed by the rule from before, as on `main`.
 
 ## The warning
@@ -66,7 +68,7 @@ The rule above is for structure files. A site in a saved project is placed by th
 
 "1 atom in this project is almost on a special position and is not moved onto it: Fe1 is counted 6 times in the cell (on the special position: 2). Replacing the structure with its file may place it, but the model then starts again from that file."
 
-A coordinate of it may still move by the rule from before: z of 0.333 0.667 0.2496 in P6₃/mmc opens at 1/4. The line names an atom only if a structure file's load would count it less often, and gives that count. It says nothing about right or wrong, because the project cannot tell. For Fe at 0.333 0.667 0.25 in P-3m1, neutron F² of 002:
+A coordinate of it may still move by the rule from before: z of 0.333 0.667 0.2496 in P6₃/mmc opens at 1/4. The line names an atom only if a structure file's load would count it less often. It gives that count and the one the atom has as opened. A PDF's local structure opens as saved, so 0 0.0009 0.501 in P4/mmm is counted four times there. It says nothing about right or wrong, because the project cannot tell. For Fe at 0.333 0.667 0.25 in P-3m1, neutron F² of 002:
 
 | Saved from | Occupancy | As saved, and opened now | If it were moved |
 |---|---|---|---|
@@ -127,6 +129,12 @@ A structure file that is loaded, saved and opened gives the same atoms.
 | x and y cut, z as written | 2,233 | 10 | 31 |
 
 - The 4 and the 10 have a coordinate that rounds to one decimal. Of the 29 and of the 31, 19 are the atoms placed as written.
+- After the last changes (exact coordinates, the order, the count in the line), against the version before them:
+  - The public CIFs as written, rounded and cut: no site at another place or with another count, none counted more often than on `main`. One order written differs: C1 of 1558583, 0.2153 0.882 0.0833 in R-3c, has 1, not 2, since 0.0833 is not 1/12.
+  - 168,900 random points of all settings with more than one operation: 260 of the 25,333 with an exact coordinate go elsewhere, none of the others. 18 of the 260 stay where they were moved before, because holding the exact number leaves no place in reach. None is counted more often than on `main`.
+  - The check above, with exact coordinates among the points: 45,921 points, no fault. The run of 910,800 points was not repeated.
+  - 200 sites in Fm-3m, 150 of them on or by special positions: 0.28 s, 0.26 s before the changes, 0.006 s on `main`. In general positions 0.014 s and 0.013 s.
+  - Grey Fm-3m, Fd-3m and P-43m, which did not finish, are read as the same group without the doubled operations.
 - A CIF of 200 sites in Fm-3m opens in 0.02 s with sites in general positions and 0.09 s with all of them on or by special ones; in the round before 0.04 s and 0.02 s, on `main` 0.01 s.
 
 ## Checks
