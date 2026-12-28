@@ -22,6 +22,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { downloadText, downloadBlob } from "@/app/download";
 import { guardExport, runExport } from "@/app/exportGuard";
 import type { HistoryBinding } from "@/app/historyBinding";
+import { sameKey, sayNotKept, useStillHere, type NoticeSetter } from "@/app/lateFit";
 import { refinementBundle, type RefinementBundleOptions } from "@/core/export/bundle";
 import { zipStore } from "@/core/export/zip";
 import type { StructureModel } from "@/core/crystal/types";
@@ -157,7 +158,7 @@ export interface PowderWorkbenchProps {
   onStep: (i: number) => void;
   setMessage: (text: string) => void;
   /** Show a line in the shell's notice bar: something the person must see (an export that stopped). The page's own text, not the Agent's. */
-  onNotice?: (text: string) => void;
+  onNotice?: NoticeSetter;
   /** Shell-owned ref this engine publishes its header exports into. */
   exportsRef: EngineExportsRef;
   onLoadData: (file: File) => void;
@@ -210,6 +211,9 @@ export interface PowderWorkbenchProps {
   /** Where this engine publishes its Agent port (agent/port.ts) while active. */
   agentLink?: AgentLink;
 }
+
+/** What a fit is given, by identity (lateFit.ts). */
+const fitKeyOf = (s: Session): readonly unknown[] => [s.structure, s.extraPhases, s.pattern, s.powderBindings, s.powderProfile, s.magnetic];
 
 /** Ensemble steps per posterior run or continue (each one proposal per walker). */
 const SAMPLE_STEPS = 400;
@@ -280,16 +284,19 @@ export function PowderWorkbench({
   // at most every ~60 ms so fast cycles don't thrash the plot — the curve
   // animates toward convergence without flicker. (A time throttle rather than
   // requestAnimationFrame, which doesn't fire in a backgrounded/headless tab.)
-  const livePreview = useRef<{ yCalc: number[]; rWeighted: number } | null>(null);
+  const stillHere = useStillHere([active, ...fitKeyOf(session)]);
+  /** The fit on the page, unless a file queued before it (and not rendered yet, so `stillHere` cannot see it) has changed what it is given. */
+  const land = (result: RefinementResult): void => setPage((p) => (sameKey(fitKeyOf(p.session), fitKeyOf(session)) ? withFit(p, result) : p));
+  const livePreview = useRef<{ yCalc: number[]; rWeighted: number; stillHere: () => boolean } | null>(null);
   const lastFlush = useRef(0);
   const [liveTick, setLiveTick] = useState(0);
-  const onPowderProgress = useCallback((yCalc: number[], rWeighted: number): void => {
-    livePreview.current = { yCalc, rWeighted };
+  const onPowderProgress = (yCalc: number[], rWeighted: number): void => {
+    livePreview.current = { yCalc, rWeighted, stillHere };
     const now = performance.now();
     if (now - lastFlush.current < 60) return;
     lastFlush.current = now;
     setLiveTick((t) => t + 1);
-  }, []);
+  };
 
   const { structure, pattern, powderParams, powderSource } = session;
   // A NEW structure (CIF load, demo switch) remounts the magnetic page so its
@@ -502,7 +509,7 @@ export function PowderWorkbench({
   // from the worker) onto the plot so it animates toward convergence.
   const plotCurves = useMemo(() => {
     const lp = livePreview.current;
-    if (!busy || !lp || lp.yCalc.length !== displayCurves.yObs.length) return displayCurves;
+    if (!busy || !lp?.stillHere() || lp.yCalc.length !== displayCurves.yObs.length) return displayCurves;
     return { ...displayCurves, yCalc: lp.yCalc, diff: displayCurves.yObs.map((o, i) => o - (lp.yCalc[i] ?? 0)) };
     // `liveTick` is deliberately not read in the body, so the rule calls it
     // unnecessary. It is not: the live curve lives in a ref the worker
@@ -846,7 +853,8 @@ export function PowderWorkbench({
         // uncertainty of the scale and the background (core/magnetic/momentsFit.ts, momentsOnlyEsdOptions).
         const momentsOnly = "esdWith" in momentsOnlyEsdOptions(session.powderParams);
         const result = await powderFit({ maxIterations: 20 });
-        setPage((p) => withFit(p, result));
+        if (!stillHere()) return sayNotKept(onNotice);
+        land(result);
         const wR = `wR = ${(100 * (result.agreement.rWeighted ?? 0)).toFixed(2)}%`;
         setMessage(
           momentsOnly
@@ -866,7 +874,8 @@ export function PowderWorkbench({
       // Parallel-Jacobian path for the flat single-phase case; the client
       // falls back to the single-worker path for multi-phase requests.
       const result = await powderFit({ maxIterations: 20 }, useGpu, onPowderProgress);
-      setPage((p) => withFit(p, result));
+      if (!stillHere()) return sayNotKept(onNotice);
+      land(result);
       setMessage(`Powder refinement ${result.status}: wR = ${(100 * (result.agreement.rWeighted ?? 0)).toFixed(2)}%${gpuActive ? " · GPU |F|²" : ""}.`);
       stepHistory?.requestStep("refine", "Refine");
       return null;
@@ -914,6 +923,7 @@ export function PowderWorkbench({
       // The page's problem as it stands: the window, every phase, the restraints, an applied magnetic model (powderPage.ts).
       const rerun = prior ? prior.rerun : posteriorRun(client, pageModel());
       const res = await rerun(options);
+      if (!stillHere()) return sayNotKept(onNotice);
       setSample({ result: res, rerun });
       if (res.stopped) {
         // The partial run stays on the Posterior tab, labelled; the Agent reads
@@ -969,7 +979,8 @@ export function PowderWorkbench({
         setMessage(stage);
         await new Promise((r) => setTimeout(r, 0)); // let the message paint
       });
-      setPage((p) => withFit(p, out.result));
+      if (!stillHere()) return sayNotKept(onNotice);
+      land(out.result);
       setMessage(out.message);
       stepHistory?.requestStep("refine", out.magnetic ? (mode === "prefit" ? "Magnetic prefit" : "Magnetic escape minimum") : mode === "prefit" ? "Prefit" : "Escape minimum");
       return null;
@@ -1013,7 +1024,7 @@ export function PowderWorkbench({
 
   // wR (live during a refinement) and GoF for the plot-header readouts. GoF is
   // the live wR over R_exp (Toby 2006); R_exp only exists after a refinement.
-  const liveWr = busy && livePreview.current ? (100 * livePreview.current.rWeighted).toFixed(2) : wRpct;
+  const liveWr = busy && livePreview.current?.stillHere() ? (100 * livePreview.current.rWeighted).toFixed(2) : wRpct;
   const rExp = powderResult?.agreement.rExpected;
   const liveGof = rExp && rExp > 0 && !reflectionOver ? Number(liveWr) / (100 * rExp) : null;
   const refinedGof = powderResult ? (powderResult.agreement.goodnessOfFit ?? null) : null;

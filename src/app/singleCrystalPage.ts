@@ -957,6 +957,11 @@ export function storedFitDistanceOn(m: SingleCrystalPageModel, result: Refinemen
   return v.activeDataset.reflections.length === 0 ? Infinity : storedFitDistance(problem, result, opts);
 }
 
+/** What a fit is given, by identity (lateFit.ts): a change of any clears the last result, so a running fit does not land after it. The rows' values and the set of reflections are not in it: a finished fit stays after those too. */
+export function fitKeyOf(m: SingleCrystalPageModel): readonly unknown[] {
+  return [m.loaded, m.dataset, m.inverted, m.wavelength, m.probe, m.extinctionModel, m.weighting, m.twinLaws, m.merged, m.adp, m.riding, m.restraints, m.magnetic];
+}
+
 /** A refinement's outcome on the page. */
 export function withFit(m: SingleCrystalPageModel, f: SingleCrystalFit): SingleCrystalPageModel {
   return { ...m, params: f.params, result: f.result, magnetic: f.magnetic ?? m.magnetic };
