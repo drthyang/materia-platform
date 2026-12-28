@@ -201,6 +201,25 @@ describe("the esd beside a tied row", () => {
   });
 });
 
+describe("Refine structure frees the positions and the ADPs and no other row", () => {
+  it("held occupancies, scale and extinction and a tied B stay as set: in the counts, the report, a saved project and the next Refine", async () => {
+    const held = { occ_O2: 0.9, occ_O3: 0.8, scale: 4, extinction: 0 };
+    const set = withFixed(Object.entries(held).reduce((m, [id, value]) => withParameter(m, id, { value }), tiedB()), Object.keys(held).map((id) => ({ id, fixed: true })));
+    const m = withFit(set, await singleCrystalFit(client, set, true));
+    // By hand: 4 atoms × 3 coordinates and 4 B less the tied one refine, 15 rows.
+    const { rows, agreement } = pageView(m).comparison;
+    const chi2 = rows.reduce((sum, r) => sum + ((r.foSq - r.fcSq) / r.sigma) ** 2, 0);
+    expect(Object.keys(m.result!.esd)).toHaveLength(15);
+    expect(agreement.goof).toBeCloseTo(Math.sqrt(chi2 / (rows.length - 15)), 8);
+    expect(m.params.filter((p) => !p.fixed)).toHaveLength(15);
+    expect(JSON.stringify(reportInputOf(m))).toContain("with 15 free parameters over");
+    for (const after of [m, reopened(m), await fitted(m)]) {
+      for (const [id, value] of Object.entries(held)) expect(row(after, id)).toMatchObject({ value, fixed: true });
+      expect(row(after, "B_O1")).toMatchObject({ value: row(after, "B_Mn1").value, fixed: true, expression: "= B_Mn1" });
+    }
+  }, T);
+});
+
 describe("the Agent on this page", () => {
   it("get_state and structure_table give the tie's value and esd at once, and after a release", async () => {
     const { port } = singleCrystalPort(structure, dataset);

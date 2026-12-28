@@ -165,10 +165,12 @@ describe("review round 1", () => {
     // Nuclear batch 2, freed, replaced by satellites: held.
     const freed = withFixed(withModel(singleCrystalPage(structure, set([...nuclear(1), ...nuclear(2)]))), [{ id: "bscale_2", fixed: false }]);
     expect(row(withDataset(freed, set([...nuclear(1), ...satellites(2)])), "bscale_2")).toMatchObject({ fixed: true });
-    // Refine structure (the guided fit) refines the structure, not a held batch scale.
-    const m = withModel(singleCrystalPage(structure, DATA));
+    // Refine structure (the guided fit) refines the structure, not a held batch scale or moment.
+    const moment = build.params[0]!.id;
+    const m = withFixed(withModel(singleCrystalPage(structure, DATA)), [{ id: moment, fixed: true }]);
     const fit = withFit(m, await singleCrystalFit(client, m, true));
-    expect(row(fit, "bscale_2")!.fixed).toBe(true);
+    expect(row(fit, "bscale_2")).toMatchObject({ value: 1, fixed: true });
+    expect(row(fit, moment)).toMatchObject({ value: 2, fixed: true });
   }, T);
 });
 
@@ -211,10 +213,10 @@ describe("review round 2", () => {
     expect((SC_PLANS.set_free!({ free: ["bscale_2"] } as never, liveStateOf(m, { busy: false }), port as never) as { alwaysAsk?: boolean }).alwaysAsk).toBe(true);
   });
 
-  it("3: Refine structure on a plain two-batch nuclear file marks bscale_2 free, as main does", async () => {
+  it("3: Refine structure on a plain two-batch nuclear file leaves bscale_2 held", async () => {
     const m = singleCrystalPage(structure, set([...nuclear(1), ...nuclear(2)]));
     const fit = withFit(m, await singleCrystalFit(client, m, true));
-    expect(row(fit, "bscale_2")!.fixed).toBe(false);
+    expect(row(fit, "bscale_2")!.fixed).toBe(true);
   }, T);
 
   it("4: plain words with reflections without a number", () => {
