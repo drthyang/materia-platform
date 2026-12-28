@@ -11,6 +11,7 @@
 import { DISPERSION_LINES } from "@/core/scattering/dispersionData";
 import { squaredFromText } from "@/core/diffraction/squaredF";
 import type { StructureModel } from "@/core/crystal/types";
+import type { SingleCrystalWorkspace } from "@/core/project/types";
 import type { PowderPattern, Radiation, SingleCrystalDataset, SingleCrystalReflection } from "@/core/diffraction/types";
 import { radiationOf, type InstrumentParameters } from "@/core/diffraction/instrument";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
@@ -115,6 +116,10 @@ export interface LoadedReflections {
   readonly format: "gsas" | "shelx" | "shelx-cif" | "fcf" | "fullprof" | "sns-tof" | "list";
   /** The radiation the file names (a CIF's), when it names one. */
   readonly radiationNamed?: string;
+  /** The probe the file itself names, with or without a wavelength. */
+  readonly probeNamed?: "xray" | "neutron";
+  /** The file names a probe but no wavelength: how the one of `remarks` that says so begins, before what was assumed (`dataset.radiation`). */
+  readonly noWavelength?: string;
   /** The rows of a plain list that gave no reflection, counted in `dropped` (the other formats give the number alone). */
   readonly leftOut?: readonly LeftOutRow[];
   /** What the reader did with the file that the user has to know: F squared, satellites placed. */
@@ -142,7 +147,7 @@ function extensionOf(name: string): string {
   return dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
 }
 
-function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifReflections>, remarks: string[] = []): { radiation: Radiation; radiationNamed?: string } {
+function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifReflections>, remarks: string[] = []): { radiation: Radiation } & Pick<LoadedReflections, "radiationNamed" | "probeNamed" | "noWavelength"> {
   const named = cif?.named;
   const embedded = cif?.format === "shelx-cif";
   const several = named?.kinds?.map((k) => ({ xray: "X-rays", neutron: "neutrons", electron: "electrons" })[k]).join(" and ");
@@ -157,22 +162,23 @@ function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifRefl
       remarks.push(`The CIF gives λ ${wavelength} Å but ${several ? `names ${several}` : "names no probe"}. MATERIA assumed ${xray ? "X-rays" : "neutrons"}. Change the probe if that is wrong`);
       return { radiation };
     }
-    return { radiation, radiationNamed: `${xray ? "X-ray" : "neutron"}${name ? ` ${name}` : ""}, λ ${wavelength} Å, as the CIF names it` };
+    return { radiation, radiationNamed: `${xray ? "X-ray" : "neutron"}${name ? ` ${name}` : ""}, λ ${wavelength} Å, as the CIF names it`, probeNamed: kind };
   }
   // Embedded HKL without a wavelength keeps its own default, even with CELL; so does a file that names neutrons.
   const useCell = !embedded && cell !== undefined && probe !== "neutron";
+  const says = `The CIF names ${several ?? (probe === "xray" ? "X-rays" : "neutrons")} but gives no wavelength.`;
+  const own = named?.kind ? { probeNamed: named.kind, noWavelength: says } : {};
   if (named) {
-    const says = `The CIF names ${several ?? (probe === "xray" ? "X-rays" : "neutrons")} but gives no wavelength.`;
     if (probe === "xray" && !useCell) {
       const line = DISPERSION_LINES.find((l) => l.name === `${named.tube} Kα`) ?? DISPERSION_LINES.find((l) => l.name === "Mo Kα")!;
       remarks.push(`${says} MATERIA assumed X-rays at ${line.wavelength} Å (${line.name}). Change it if that is wrong`);
-      return { radiation: { kind: "xray", wavelength: line.wavelength, polarization: 0.5 } };
+      return { radiation: { kind: "xray", wavelength: line.wavelength, polarization: 0.5 }, ...own };
     }
     remarks.push(`${says} MATERIA used ${useCell ? `X-rays at ${cell} Å` : "neutrons at 1.54 Å"}`);
   }
   return useCell
-    ? { radiation: { kind: "xray", wavelength: cell, polarization: 0.5 }, radiationNamed: `X-ray, λ ${cell} Å, as the structure file's CELL gives it` }
-    : { radiation: { kind: "neutron", wavelength: 1.54 } };
+    ? { radiation: { kind: "xray", wavelength: cell, polarization: 0.5 }, radiationNamed: `X-ray, λ ${cell} Å, as the structure file's CELL gives it`, ...own }
+    : { radiation: { kind: "neutron", wavelength: 1.54 }, ...own };
 }
 
 /** The page and the single-crystal tool use the same measurement, radiation and reading notes. */
@@ -182,7 +188,7 @@ export function loadShelxDataset(text: string, id: string, name: string, skipFor
   const cif = parseCifReflections(text, { skipForwardBeam }, remarks);
   if (!cif && extensionOf(name) !== "hkl") return null;
   const parsed = cif ?? parseShelxHkl(text, { skipForwardBeam, ...(opts.hklf !== undefined ? { hklf: opts.hklf } : {}) });
-  const { radiation, radiationNamed } = reflectionRadiation(opts.wavelength, cif, remarks);
+  const { radiation, ...named } = reflectionRadiation(opts.wavelength, cif, remarks);
   if (parsed.fromF) remarks.push(squaredFromText(parsed.fromF));
   const reflections: SingleCrystalReflection[] = parsed.reflections.map((r) => ({
     h: r.h, k: r.k, l: r.l, iObs: r.intensity, sigma: r.sigma, ...(parsed.hasBatches && r.batch !== undefined ? { batch: r.batch } : {}),
@@ -193,7 +199,7 @@ export function loadShelxDataset(text: string, id: string, name: string, skipFor
     dropped: parsed.skipped,
     forwardBeamSkipped: parsed.forwardBeamSkipped,
     format: cif?.format ?? "shelx",
-    ...(radiationNamed ? { radiationNamed } : {}),
+    ...named,
     ...(remarks.length ? { remarks } : {}),
   };
 }
@@ -273,7 +279,7 @@ export function loadReflectionDataset(
   }
   const shelx = loadShelxDataset(text, datasetId, name, skipForwardBeam, opts);
   if (shelx) return shelx;
-  const { radiation, radiationNamed } = reflectionRadiation(opts.wavelength);
+  const { radiation, ...named } = reflectionRadiation(opts.wavelength);
   const { reflections, forwardBeamSkipped, leftOut } = parseHklRows(text, { skipForwardBeam });
   return {
     dataset: { id: datasetId, name, radiation, reflections },
@@ -282,8 +288,26 @@ export function loadReflectionDataset(
     leftOut,
     forwardBeamSkipped,
     format: "list",
-    ...(radiationNamed ? { radiationNamed } : {}),
+    ...named,
   };
+}
+
+/** Whether these data are that file's: Back and Forward put a copy on the page. */
+export const isDataOf = ({ dataset: { name, radiation }, kept }: LoadedReflections, data: SingleCrystalDataset): boolean => name === data.name && kept === data.reflections.length && JSON.stringify(radiation) === JSON.stringify(data.radiation);
+
+/** Where the page calculates with another probe than the file names: one sentence, else null. */
+export function otherProbe({ probeNamed, radiationNamed, dataset }: LoadedReflections, page: SingleCrystalWorkspace["probe"] | null): string | null {
+  // Neutrons without a wavelength are no contradiction to time of flight.
+  if (!page || !probeNamed || probeNamed === page || (page === "neutron-tof" && probeNamed === "neutron" && !radiationNamed)) return null;
+  const set = { xray: "X-rays", neutron: "neutrons", "neutron-tof": "time-of-flight neutrons" }[page];
+  const says = probeNamed === "xray" ? "X-rays" : page === "neutron-tof" ? "neutrons of one wavelength" : "neutrons";
+  return `“${dataset.name}” names ${says}, but the page is set to ${set}. If the file is right, switch the probe on the page.`;
+}
+
+/** The reader's notice for such a page (null: the magnetic partner's, which the page calculates with its own λ): the wavelength assumed where the page uses it, never the file's probe. */
+export function otherProbeNote({ noWavelength, remarks, dataset: { name, radiation } }: LoadedReflections, page: { readonly probe: string | null; readonly wavelength: number | null } | null): string | null {
+  const said = page && page.probe !== "neutron-tof" && "wavelength" in radiation && (page.wavelength ?? radiation.wavelength) === radiation.wavelength ? `${noWavelength} MATERIA assumed λ ${radiation.wavelength} Å. Change it if that is wrong` : noWavelength?.slice(0, -1);
+  return readNote({ remarks: remarks?.map((r) => (noWavelength && r.startsWith(noWavelength) ? said! : r)) ?? [] }, name);
 }
 
 /**
