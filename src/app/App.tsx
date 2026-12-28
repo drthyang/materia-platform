@@ -14,7 +14,7 @@
  * (withStructure, withPattern, withInstrument).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { APP_VERSION } from "@/app/constants";
 import type { StructureModel } from "@/core/crystal/types";
 import { TECHNIQUE_LABEL, type PdfWorkspace, type ProjectFile, type SingleCrystalWorkspace, type Workspace } from "@/core/project/types";
@@ -284,6 +284,9 @@ export function App(): JSX.Element {
   const [scPage, setScPage] = useState<{ readonly data: SingleCrystalDataset | null; readonly probe: SingleCrystalWorkspace["probe"] | null; readonly wavelength: number | null; readonly hidden: readonly string[] }>({ data: null, probe: null, wavelength: null, hidden: [] });
   // New data that opened a page of their own although a project (or a step gone back to) held one for their kind.
   const [startedFresh, setStartedFresh] = useState<WeakRef<object> | null>(null);
+  // The page as it stands, for a file that lands after another change of the page.
+  const pageNow = useRef({ restore, scDataset, pdfDataset, startedFresh });
+  useLayoutEffect(() => { pageNow.current = { restore, scDataset, pdfDataset, startedFresh }; });
   const announce = useRef<LoadedReflections | null>(null);
   // A SHELX .ins/.res loaded as the structure: its wavelength (for reflection files that name none) and its instructions, for the page and the Agent.
   const [structureFile, setStructureFile] = useState<{ readonly name: string; readonly wavelength: number; readonly hklf?: number; readonly notes: readonly string[] } | null>(null);
@@ -942,6 +945,7 @@ export function App(): JSX.Element {
     const { snapped } = reopened;
     applyWorkspace(file.structures, file.workspace, reopened.keepPowderRows);
     setFilesRead({});
+    setStartedFresh(null);
     const structures = file.structures;
     const ws = file.workspace;
     setOwnStructure(true);
@@ -1085,8 +1089,9 @@ export function App(): JSX.Element {
           sayLeftOut(file.name, read.leftOut);
           setScNuclearDataset(null);
           setPdfDataset(parsed);
-          // The same file read again as neutron data stays on the page it opened.
-          setStartedFresh((f) => ((pdfRadiation ? f : restore.pdf && pdfDataset?.id !== parsed.id) ? new WeakRef(parsed) : null));
+          const now = pageNow.current;
+          // Read again as neutron data, the file stays on the page it opened, and the line with it if it still stands.
+          setStartedFresh((now.restore.pdf && now.pdfDataset?.id !== parsed.id) || (pdfRadiation && now.startedFresh?.deref() === now.pdfDataset) ? new WeakRef(parsed) : null);
           if (parsed.radiationAssumed) {
             setRadiationNotice({
               text: `“${file.name}” names no radiation, so it is read as X-ray data. Neutrons weight the pairs differently (Mn, Ti, V, Li and H scatter with negative lengths).`,
@@ -1123,7 +1128,7 @@ export function App(): JSX.Element {
           sayLeftOut(file.name, loaded.leftOut ?? []);
           setPdfDataset(null);
           setScNuclearDataset(loaded.dataset);
-          setStartedFresh(restore.singleCrystal && scDataset?.id !== loaded.dataset.id ? new WeakRef(loaded.dataset) : null);
+          setStartedFresh(pageNow.current.restore.singleCrystal && pageNow.current.scDataset?.id !== loaded.dataset.id ? new WeakRef(loaded.dataset) : null);
           const read = readNote(loaded, file.name);
           if (read) setNotice(read);
           setDetection(null);

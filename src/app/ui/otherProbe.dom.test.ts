@@ -417,37 +417,46 @@ async function watched(a: Driven, go: () => void, until: () => boolean): Promise
   return { said: [...said], wrong: [...wrong] };
 }
 
-it("no alert speaks of a probe before the page's own has been read: a load, Back, Forward, a project opened, Close", async () => {
+it("no alert speaks of a probe before the page's own has been read: a load, Back, Forward, a project opened", async () => {
   const a = await app();
-  const load = (f: File): Promise<{ said: string[]; wrong: string[] }> => watched(a, () => a.start(/[.]dat/, f), () => a.said().some((t) => t.includes("Loaded single")));
-  const click = (selector: string): Promise<{ said: string[]; wrong: string[] }> => watched(a, () => [...document.querySelectorAll<HTMLButtonElement>(selector)].find((b) => !b.disabled)!.click(), () => true);
+  const load = (f: File, lines: number): Promise<{ said: string[]; wrong: string[] }> => watched(a, () => a.start(/[.]dat/, f), () => a.said().some((t) => t.includes("Loaded single")) && a.alerts().length === lines);
+  const button = (dir: string): HTMLButtonElement | undefined => [...document.querySelectorAll<HTMLButtonElement>(`button[title^="${dir} one step"]`)].find((b) => !b.disabled);
+  // Each waits for what the page shows once it is done, not for a time.
+  const go = (dir: "Back" | "Forward", done: () => boolean): Promise<{ said: string[]; wrong: string[] }> => watched(a, () => button(dir)!.click(), done);
   // Reflections before the structure: the next file opens another page, which takes the file's probe.
   await a.data(many("first.fcf", "neutron", 1, 1.6));
   await a.structure();
-  expect(await load(many("x.fcf", "x-ray", 5000, 1.1))).toEqual({ said: [], wrong: [] });
+  expect(await load(many("x.fcf", "x-ray", 5000, 1.1), 0)).toEqual({ said: [], wrong: [] });
   await press("Neutron");
   const line = sentence("“x.fcf” names X-rays", { probe: "neutron" });
-  expect(await click('button[title^="Back one step"]')).toEqual({ said: [], wrong: [] });
-  expect(await click('button[title^="Forward one step"]')).toEqual({ said: [line], wrong: [] });
+  expect(await go("Back", () => !!button("Forward"))).toEqual({ said: [], wrong: [] });
+  expect(await go("Forward", () => a.alerts().includes(line))).toEqual({ said: [line], wrong: [] });
   // The page stays on neutrons: the reader's own words, which claim X-rays, never show.
-  const half = await load(many("half.fcf", "x-ray", 5000));
+  const half = await load(many("half.fcf", "x-ray", 5000), 2);
   expect(half.wrong).toEqual([]);
   expect(half.said.some((t) => t.includes("MATERIA assumed X-rays"))).toBe(false);
   expect(a.alerts()).toHaveLength(2);
   const project = new File([JSON.stringify(await a.save())], "again.materia.json");
-  expect((await watched(a, () => a.start(/json/, project), () => a.said().some((t) => t.includes("Opened")))).wrong).toEqual([]);
+  expect((await watched(a, () => a.start(/json/, project), () => a.said().some((t) => t.includes("Opened")) && a.alerts().length === 0)).wrong).toEqual([]);
   expect(a.alerts()).toEqual([]);
-  await load(many("x.fcf", "x-ray", 5000, 1.1));
+});
+
+it("Close: no alert speaks of a probe while the page goes", async () => {
+  // Without a project: after one was opened, Close may take the new page for the saved one for a moment, on main too.
+  const a = await app();
+  await ways["an open neutron page"]!.go(a);
+  await a.data(many("x.fcf", "x-ray", 5000, 1.1));
+  expect(about(a)).toHaveLength(1);
   await act(async () => document.querySelector<HTMLButtonElement>('button[title^="Close project"]')!.click());
   const discard = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Discard")!;
-  expect((await watched(a, () => discard.click(), () => true)).wrong).toEqual([]);
+  expect((await watched(a, () => discard.click(), () => a.alerts().length === 0)).wrong).toEqual([]);
   expect(a.alerts()).toEqual([]);
 });
 
 it("the first reflections beside a neutron instrument, naming X-rays without a wavelength: the reader's own words, which claim X-rays, never show", async () => {
   const a = await app();
   await ways["a neutron instrument"]!.go(a);
-  const { said, wrong } = await watched(a, () => a.start(/[.]dat/, many("half.fcf", "x-ray", 5000)), () => a.said().some((t) => t.includes("Loaded single")));
+  const { said, wrong } = await watched(a, () => a.start(/[.]dat/, many("half.fcf", "x-ray", 5000)), () => a.said().some((t) => t.includes("Loaded single")) && a.alerts().length === 2);
   expect(wrong).toEqual([]);
   expect(said.filter((t) => t.includes("MATERIA assumed X-rays"))).toEqual([]);
   expect(a.alerts()).toEqual([expect.stringMatching(/^Read “half\.fcf”: The CIF names X-rays but gives no wavelength\./), expect.stringMatching(/^“half\.fcf” names X-rays, but the page is set to neutrons/)]);

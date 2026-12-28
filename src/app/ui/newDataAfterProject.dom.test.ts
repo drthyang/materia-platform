@@ -91,6 +91,21 @@ async function app() {
     open: (ws: Workspace, of = structure) => put(/json/, new File([serializeProject(projectFileFor({ structures: [of], workspace: ws, title: "old" }))], "old.materia.json")),
     cif: (file: File) => put(/cif/, file),
     instrument: (file: File) => put(/instprm/, file),
+    /** A file whose reading ends only when the returned function is called: another can land before it. */
+    slowly: async (file: File): Promise<() => Promise<void>> => {
+      const text = await file.text();
+      let read!: (t: string) => void;
+      const slow = Object.assign(new File([], file.name), { text: () => new Promise<string>((r) => { read = r; }) });
+      const input = [...host.querySelectorAll<HTMLInputElement>("input[type=file]")].find((i) => /[.]dat/.test(i.accept) && shown(i.parentElement))!;
+      Object.defineProperty(input, "files", { value: [slow], configurable: true });
+      await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+      return async () => {
+        said.length = 0;
+        await act(async () => { read(text); await new Promise((r) => setTimeout(r, 20)); });
+        await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+        expect(said.join("\n")).toContain(file.name);
+      };
+    },
     reflections: (file: File) => put(/[.]dat/, file),
     partner: (file: File) => put(/[.]dat/, file, /Loaded magnetic/),
     load: (page: Page) => put(/[.]dat/, files[page]()),
@@ -395,5 +410,61 @@ it("without a project file: after Back, another page and new reflections, the pa
   await a.load("powder");
   await a.load("crystal");
   expect(own((await a.save()).workspace)["weighting"]).toBeUndefined();
+  expect(saysFresh(a)).toBe(true);
+});
+
+/** A project with a setting that new data on its open page keep. */
+const keeps = {
+  crystal: { ws: projects.crystal, kept: (ws: Workspace) => ws.technique === "singleCrystal" && ws.weighting?.a === 0.123 },
+  pdf: { ws: Pdf.workspaceOf(Pdf.withAdpModel(Pdf.pdfPage(structure, { id: "s-pdf", name: "old", scatteringType: "xray", points: Array.from({ length: 200 }, (_, i) => ({ r: 1 + 0.05 * i, gObs: Math.sin(i / 7) })) }), true)), kept: (ws: Workspace) => ws.refinement.parameters.some((p) => p.kind === "uAniso") },
+};
+
+it("the line of new PDF data, then a project opened: read again as neutron data, the file keeps the project's settings and brings no line back", async () => {
+  const a = await app();
+  await a.open(keeps.pdf.ws);
+  await a.load("powder");
+  await a.load("pdf");
+  expect(saysFresh(a)).toBe(true);
+  await a.open(keeps.pdf.ws);
+  await a.click("It is neutron data");
+  const ws = (await a.save()).workspace;
+  expect(ws).toMatchObject({ technique: "pdf", pattern: { name: "new", scatteringType: "neutron" } });
+  expect(keeps.pdf.kept(ws)).toBe(true);
+  expect(saysFresh(a)).toBe(false);
+});
+
+it("the line of new PDF data, a setting changed, then Back: read again as neutron data, the file brings no line back", async () => {
+  const a = await app();
+  await a.open(keeps.pdf.ws);
+  await a.load("powder");
+  await a.load("pdf");
+  expect(saysFresh(a)).toBe(true);
+  const inputs = [...document.querySelectorAll<HTMLInputElement>("input")].filter(shown); // the cell a, fixed
+  await act(async () => { inputs[inputs.findIndex((i) => i.value === "5.1") - 1]!.click(); await new Promise((r) => setTimeout(r, 50)); });
+  await a.save(); // records the change as a step
+  await a.step("Back");
+  expect(saysFresh(a)).toBe(false);
+  await a.click("It is neutron data");
+  expect((await a.save()).workspace).toMatchObject({ technique: "pdf", pattern: { name: "new", scatteringType: "neutron" } });
+  expect(saysFresh(a)).toBe(false);
+});
+
+it.each(["crystal", "pdf"] as const)("two %s files read at once: the line follows the page as it stands when the second lands", async (of) => {
+  const { ws, kept } = keeps[of];
+  const a = await app();
+  await a.open(ws);
+  await a.load("powder");
+  const second = await a.slowly(new File([await files[of]().text()], of === "pdf" ? "slow.gr" : "slow.hkl"));
+  await a.load(of);
+  expect(saysFresh(a)).toBe(true);
+  await a.click("Dismiss", FRESH);
+  await second(); // on the page the first one opened
+  expect(saysFresh(a)).toBe(false);
+  // The other way round: its reading began on the open project, which powder data then replaced.
+  await a.open(ws);
+  const late = await a.slowly(new File([await files[of]().text()], of === "pdf" ? "late.gr" : "late.hkl"));
+  await a.load("powder");
+  await late();
+  expect(kept((await a.save()).workspace)).toBe(false);
   expect(saysFresh(a)).toBe(true);
 });
