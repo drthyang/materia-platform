@@ -26,7 +26,7 @@
  * coordinate the average leaves within EXACT, keep their printed bits, so a
  * file already exact is read as before, bit for bit.
  */
-import { applyOperation } from "@/core/crystal/symmetry";
+import { applyOperation, siteMultiplicity } from "@/core/crystal/symmetry";
 import type { Vec3 } from "@/core/math/types";
 import type { AtomSite, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 
@@ -202,4 +202,57 @@ export function snapToSpecialPositions(structure: StructureModel, tol = SNAP_TOL
     return { ...site, position: to };
   });
   return snapped.length === 0 ? { structure, snapped } : { structure: { ...structure, sites }, snapped };
+}
+
+/** How close a separately counted copy of an atom must lie to be taken as a rounded coordinate (Å). */
+const NEAR_ANGSTROM = 0.1;
+const IDENTITY: SymmetryOperation = { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], translation: [0, 0, 0], xyz: "x,y,z" };
+
+/** A site almost on a special position: how many atoms the engine counts for it in the cell, and how many it would there. */
+export interface NearSpecialSite {
+  readonly label: string;
+  readonly count: number;
+  readonly specialCount: number;
+}
+
+/**
+ * The copies of `x` within NEAR_ANGSTROM of it, each at the lattice copy
+ * nearest `x`, and those the engine takes as the same atom. `apart`: one of
+ * them is an atom of its own to the engine.
+ */
+function copiesAround(structure: StructureModel, x: Vec3): { readonly images: readonly Vec3[]; readonly apart: boolean } {
+  const images: Vec3[] = [];
+  let apart = false;
+  for (const op of structure.spaceGroup.operations) {
+    const y = applyOperation(op, x);
+    const d = y.map((v, i) => v - x[i]! - Math.round(v - x[i]!)) as [number, number, number];
+    const separate = siteMultiplicity([IDENTITY, op], x) > 1;
+    if (separate && angstrom(structure.cell, d) > NEAR_ANGSTROM) continue;
+    images.push([x[0] + d[0], x[1] + d[1], x[2] + d[2]]);
+    apart ||= separate;
+  }
+  return { images, apart };
+}
+
+/**
+ * The sites that lie almost on a special position and are counted there more
+ * often than on it (0.333, 0.667 for ⅓, ⅔ is outside SNAP_TOLERANCE, so the
+ * snap leaves it). Only names them, for the notice of a structure file's load:
+ * whether the file rounds the coordinate or the atom is truly split cannot be
+ * told from the position. Both counts are the engine's own (siteMultiplicity);
+ * the special position is the repeated average of the copies around the site.
+ */
+export function nearSpecialSites(structure: StructureModel): NearSpecialSite[] {
+  const ops = structure.spaceGroup.operations;
+  return structure.sites.flatMap((site) => {
+    let around = copiesAround(structure, site.position);
+    if (!around.apart) return [];
+    let x = site.position;
+    for (let round = 0; round < 6; round++) {
+      x = mean(around.images);
+      around = copiesAround(structure, x);
+    }
+    const count = siteMultiplicity(ops, site.position), specialCount = siteMultiplicity(ops, x);
+    return count > specialCount ? [{ label: site.label, count, specialCount }] : [];
+  });
 }

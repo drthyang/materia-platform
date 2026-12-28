@@ -9,6 +9,11 @@ release fixes bugs.
 
 ### Added
 
+- **A notice for atoms almost on a special position.** An atom written as 0.333, 0.667 for ⅓, ⅔ is not placed on the
+  special position and is counted more often in the cell than there (6 atoms instead of 3 in P3₁12). Loading a CIF, a
+  magnetic CIF or a SHELX file now names such atoms with both counts, and says how to correct the file. For a parent
+  structure on the PDF page it names them without counts. No position, count or fit changes. A saved project gives no
+  such notice, and an atom that is truly split can be named too.
 - **Can lines** (neutron powder, constant wavelength and time of flight):
   is an extra peak the fit does not capture a vanadium or aluminium can line?
   - A toggle beside the phase ticks draws the V and Al can lines at their

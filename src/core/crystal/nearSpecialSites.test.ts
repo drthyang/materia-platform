@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest";
+import { nearSpecialNote } from "@/app/snapNote";
+import { formatOperationXyz, siteMultiplicity } from "@/core/crystal/symmetry";
+import { buildSpaceGroup } from "@/core/crystal/spaceGroups";
+import { nearSpecialSites } from "@/core/crystal/specialPositions";
+import { parseCif, parseMagneticCif } from "@/parsers/cif";
+import { parseShelxIns } from "@/parsers/shelxIns";
+
+/**
+ * Atoms almost on a special position that the engine counts too often there
+ * (nearSpecialSites): named on a structure file's load, never moved.
+ */
+const cell = (a: number, c: number, gamma: number): string => `data_x
+_cell_length_a ${a}
+_cell_length_b ${a}
+_cell_length_c ${c}
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma ${gamma}
+`;
+const atoms = (rows: readonly string[]): string => `loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+${rows.join("\n")}
+`;
+const trigonal = (...rows: string[]) => parseCif(`${cell(5, 12, 120)}_space_group_name_H-M_alt 'P 31 1 2'\n${atoms(rows)}`);
+
+describe("atoms almost on a special position", () => {
+  it("0.333 0.667 0.334 in P3₁12 is counted 6 times, on the position 3; it stays where the file has it", () => {
+    const s = trigonal("Fe1 Fe 0.333 0.667 0.334");
+    expect(nearSpecialSites(s)).toEqual([{ label: "Fe1", count: 6, specialCount: 3 }]);
+    expect(s.sites[0]!.position).toEqual([0.333, 0.667, 0.334]);
+    expect(nearSpecialNote(s)).toBe("Fe1 is almost on a special position: as written in the file it is counted 6 times in the cell, on the position it would be 3. If it belongs there, write that position to four decimals in the file (1/3 as 0.3333) and load it again. If the atom is truly split, ignore this.");
+  });
+
+  it("says nothing of an atom exactly on its position, a general one, four decimals, or a copy farther than 0.1 Å", () => {
+    expect(nearSpecialNote(trigonal("Fe1 Fe 1/3 2/3 1/3", "Fe2 Fe 0.3333 0.6667 0.3333", "O1 O 0.21 0.38 0.11", "O2 O 0.30 0.66 0.334"))).toBeNull();
+  });
+
+  it("the advice: the same position to four decimals loads on it", () => {
+    const s = trigonal("Fe1 Fe 0.3333 0.6667 0.3333");
+    expect(siteMultiplicity(s.spaceGroup.operations, s.sites[0]!.position)).toBe(3);
+  });
+
+  it("the advice in a SHELX file: 0.3333 0.6667 loads on the position, with the occupancy it stands for there", () => {
+    const ins = (x: string, y: string): string => `TITL x\nCELL 0.71073 4 4 6 90 90 120\nZERR 1 0 0 0 0 0 0\nLATT 1\nSYMM -Y,X-Y,Z\nSYMM -X+Y,-X,Z\nSYMM Y,X,-Z\nSYMM X-Y,-Y,-Z\nSYMM -X,-X+Y,-Z\nSFAC FE\nUNIT 2\nFVAR 1\nFE1 1 ${x} ${y} 0.25 10.166667 0.005\nHKLF 4\nEND\n`;
+    const read = (x: string, y: string) => parseShelxIns(ins(x, y)).structure;
+    const near = read("0.333", "0.667"), placed = read("0.3333", "0.6667");
+    expect(nearSpecialSites(near)).toEqual([{ label: "Fe1", count: 6, specialCount: 2 }]);
+    expect(near.sites[0]!.occupancy).toBeCloseTo(1 / 3, 5);
+    expect(nearSpecialSites(placed)).toEqual([]);
+    expect(siteMultiplicity(placed.spaceGroup.operations, placed.sites[0]!.position)).toBe(2);
+    expect(placed.sites[0]!.occupancy).toBeCloseTo(1, 5);
+  });
+
+  it("names up to six atoms with their counts, then how many more, the advice once", () => {
+    const rows = Array.from({ length: 8 }, (_, i) => `O${i + 1} O 0.333 0.667 0.334`);
+    const advice = "If they belong there, write those positions to four decimals in the file (1/3 as 0.3333) and load it again. If an atom is truly split, ignore this for it.";
+    expect(nearSpecialNote(trigonal(...rows.slice(0, 2)))).toBe(`2 atoms are almost on special positions. As written in the file, O1 is counted 6 times in the cell, on the position it would be 3; O2 6, on the position 3. ${advice}`);
+    expect(nearSpecialNote(trigonal(...rows))).toMatch(/O6 6, on the position 3; and 2 more\. If they belong/);
+    expect(nearSpecialNote(trigonal(...rows))).not.toContain("O7");
+  });
+
+  it("gives no counts for a structure the page does not hold (a parent)", () => {
+    expect(nearSpecialNote(trigonal("Fe1 Fe 0.333 0.667 0.334"), false)).toMatch(/^Fe1 is almost on a special position: as written in the file it is counted more times in the cell than on that position\. If it belongs there/);
+    expect(nearSpecialNote(trigonal("Fe1 Fe 0.333 0.667 0.334", "O1 O 0.333 0.667 0.334"), false)).toMatch(/^2 atoms are almost on special positions and are counted more times in the cell than on them: Fe1, O1\. If they belong there/);
+  });
+
+  it("a grey Fm-3m file, each operation listed twice, is read quickly", () => {
+    const xyz = buildSpaceGroup(225).operations.map((op) => formatOperationXyz(op.rotation, op.translation));
+    expect(xyz).toHaveLength(192);
+    const text = (x: string): string => `${cell(5, 5, 90)}loop_
+_space_group_symop_magn_operation.id
+_space_group_symop_magn_operation.xyz
+${["+1", "-1"].flatMap((t) => xyz.map((o) => `${o},${t}`)).map((o, i) => `${i + 1} ${o}`).join("\n")}
+${atoms([`Fe1 Fe ${x} ${x} ${x}`])}`;
+    const exact = parseMagneticCif(text("0.25")).structure, near = parseMagneticCif(text("0.248")).structure;
+    expect(exact.spaceGroup.operations).toHaveLength(384);
+    const start = performance.now();
+    expect(nearSpecialSites(exact)).toEqual([]);
+    expect(nearSpecialSites(near)).toEqual([{ label: "Fe1", count: 32, specialCount: 8 }]);
+    expect(performance.now() - start).toBeLessThan(2000);
+  }, 10_000);
+});

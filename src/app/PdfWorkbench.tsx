@@ -30,6 +30,7 @@ import { KSearchPanel } from "@/components/KSearchPanel";
 import type { MagneticFit } from "@/app/magneticStep";
 import { structuralSubgroupLattice } from "@/core/crystal/subgroupTree";
 import { parseCifWithSnaps } from "@/parsers/cif";
+import { nearSpecialNote } from "@/app/snapNote";
 import { parseModeCif } from "@/parsers/modeCif";
 import {
   SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, twoPhaseXiOf, xiTabIssue, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, phaseCifOf, reportInputOf, rwOf, specKeyOf,
@@ -468,15 +469,15 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     console.error(`[status] ${message}`);
   }
 
-  function showCifNotes(symbolNote: string | null, numberNote: string | null): void {
-    onNotice?.([symbolNote, numberNote].filter(Boolean).join(" ") || null);
+  function showCifNotes(...notes: (string | null)[]): void {
+    onNotice?.(notes.filter(Boolean).join(" ") || null);
   }
 
   /** A CIF loaded as the two-phase fit's local structure (withLocalStructure): one History step. */
   async function loadLocalStructure(file: File): Promise<void> {
     try {
       const { structure: parsed, symbolNote, numberNote } = parseCifWithSnaps(await file.text(), `local-${Date.now().toString(36)}`);
-      showCifNotes(symbolNote, numberNote);
+      showCifNotes(nearSpecialNote(parsed), symbolNote, numberNote);
       const name = parsed.name || file.name.replace(/\.[^.]+$/, "");
       setModel(withLocalStructure(modelRef.current, parsed, name));
       stepHistory?.requestStep("settings", `Local structure: ${name}`);
@@ -768,7 +769,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
         return;
       }
       setModel(decomposed.model);
-      showCifNotes(symbolNote, numberNote);
+      showCifNotes(nearSpecialNote(parent, false), symbolNote, numberNote);
       setLive(null);
       stepHistory?.requestStep("settings", `Distortion modes against ${parent.name || file.name}`);
       console.info(`[status] distortion modes: ${decomposed.message}`);
