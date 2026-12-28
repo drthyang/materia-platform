@@ -493,8 +493,8 @@ release fixes bugs.
   (`docs/reports/2026-12-26-peaks-at-the-edge.md`).
 - A reflection file that names another probe than the page calculates with is no longer announced as if the page
   used it. A neutron CIF on a page set to X-rays, or an X-ray CIF beside a neutron instrument, now gives one line:
-  what the file names, what the page is set to, and that you can switch it if the file is right. The
-  notice of a file without a wavelength says an assumed one only where the page uses it. No number changes
+  what the file names, what the page is set to, and that you can switch it if the file is right. There
+  the notice of a file without a wavelength says an assumed one only if the page uses it. No number changes
   (`docs/reports/2026-12-28-say-the-page-probe.md`).
 - Reflection CIFs now use the full wavelength and report probe assumptions. One that names X-rays
   but no wavelength opens as X-rays, at the named tube's Kα or 0.71073 Å, not as neutrons at 1.54 Å.
