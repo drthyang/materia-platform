@@ -566,16 +566,25 @@ const equalGroups = (update: EqualTieUpdate): (readonly string[])[] => [...(upda
  * Check a tie change against the rows: throws on one that cannot be made
  * (fewer than two rows, mixed kinds, a kind that is not tied this way, a
  * leader that is itself tied, a row the model already ties, a release of a
- * row no user tie holds). Returns whether it would change nothing.
+ * row no user tie holds), each tie after the ones before it. Returns whether
+ * it would change nothing.
  */
 export function checkEqualTies(params: readonly RefinementParameter[], update: EqualTieUpdate): { readonly unchanged: boolean } {
-  const byId = new Map(params.map((p) => [p.id, p]));
+  // The rows as the ties checked so far leave them.
+  let rowsNow = params;
   const row = (id: string): RefinementParameter => {
-    const p = byId.get(id);
+    const p = rowsNow.find((q) => q.id === id);
     if (!p) throw new Error(`no parameter ${id}`);
     return p;
   };
   let unchanged = true;
+  if (update.release) {
+    if (update.release.length === 0) throw new Error("name the tied parameters to release");
+    for (const id of update.release) {
+      if (!isUserTie(row(id))) throw new Error(`${id} is not held by a tie made with tie_parameters`);
+    }
+    unchanged = false;
+  }
   for (const ids of equalGroups(update)) {
     if (ids.length < 2) throw new Error("a tie needs at least two parameters: the leader first, then the ones that follow it");
     if (new Set(ids).size !== ids.length) throw new Error("a parameter is named twice");
@@ -589,6 +598,7 @@ export function checkEqualTies(params: readonly RefinementParameter[], update: E
       if (f.expression && !isUserTie(f)) throw new Error(`${f.id} is already tied by the model (${f.expression})`);
       if (!(isUserTie(f) && f.expression === `= ${leader.id}`)) unchanged = false;
     }
+    rowsNow = withEqualTies(rowsNow, { equal: ids });
   }
   if (update.complement) {
     const [a, b] = update.complement;
@@ -598,13 +608,6 @@ export function checkEqualTies(params: readonly RefinementParameter[], update: E
     if (leader.expression) throw new Error(`${leader.id} is itself tied (${leader.expression}): lead with an occupancy that refines`);
     if (follower.expression && !isUserTie(follower)) throw new Error(`${follower.id} is already tied by the model (${follower.expression})`);
     if (follower.expression !== complementOf(leader.id)) unchanged = false;
-  }
-  if (update.release) {
-    if (update.release.length === 0) throw new Error("name the tied parameters to release");
-    for (const id of update.release) {
-      if (!isUserTie(row(id))) throw new Error(`${id} is not held by a tie made with tie_parameters`);
-    }
-    unchanged = false;
   }
   if (equalGroups(update).length === 0 && !update.complement && !update.release) throw new Error("pass `equal`, `release`, or both");
   return { unchanged };

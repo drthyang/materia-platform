@@ -175,6 +175,11 @@ describe("equal-value ties the user makes", () => {
     expect(() => checkEqualTies(rows, { release: ["B_O1"] })).toThrow(/not held by a tie/);
     expect(() => checkEqualTies([row("scale", "scale", 1), row("s2", "scale", 1)], { equal: ["scale", "s2"] })).toThrow(/not tied this way/);
     expect(() => checkEqualTies(rows, {})).toThrow(/pass `equal`/);
+    // Each tie is checked against the rows as the ones before it in the same call leave them.
+    const sites = [row("occ_O2", "occupancy", 0.9), row("occ_Na1", "occupancy", 0.8), row("occ_K1", "occupancy", 0.1)];
+    expect(() => checkEqualTies(sites, { equal: ["occ_O2", "occ_Na1"], complement: ["occ_Na1", "occ_O2"] })).toThrow("occ_Na1 is itself tied (= occ_O2)");
+    expect(() => checkEqualTies(sites, { groups: [["occ_O2", "occ_Na1"], ["occ_Na1", "occ_K1"]] })).toThrow("occ_Na1 is itself tied (= occ_O2)");
+    expect(checkEqualTies(sites, { equal: ["occ_O2", "occ_Na1"], complement: ["occ_O2", "occ_K1"] })).toEqual({ unchanged: false });
   });
 
   it("makes a disorder's second occupancy one minus the first, and holds whole ADPs equal mode by mode (EADP)", () => {
