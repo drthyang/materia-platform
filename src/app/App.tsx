@@ -22,9 +22,8 @@ import { looksLikeProjectFile, parseProject, projectFileName, serializeProject }
 import { moveTo, recordStep, redoTarget, renameStep, undoTarget, type ProjectHistory, type Snapshot, type StepActor, type StepKind } from "@/core/project/history";
 import { clearAutosave, readAutosave, writeAutosave, type AutosaveEntry } from "@/app/autosave";
 import { recordOnLatest, type HistoryBinding } from "@/app/historyBinding";
-import { isCurrentStep, openStep } from "@/app/openedStep";
+import { isCurrentStep, openSnapshot, openStep } from "@/app/openedStep";
 import { defaultProjectTitle, projectFileFor, sessionFromPowderWorkspace, type PowderViewState } from "@/app/projectIo";
-import { reopenedWorkspace } from "@/app/pdfModeBasis";
 import { downloadText } from "@/app/download";
 import { guardExport, runExport } from "@/app/exportGuard";
 import type { MagneticModel } from "@/core/magnetic/types";
@@ -32,7 +31,6 @@ import type { PdfPattern, PdfScatteringType, SingleCrystalDataset } from "@/core
 import type { InstrumentConstants } from "@/core/diffraction/instrument";
 import { parseMagneticCif, parseCifWithSnaps } from "@/parsers/cif";
 import { joinedNotes, keptNote, nearNote, noticeAtStep, siteNotes, snapNote } from "@/app/snapNote";
-import { leftNearSpecial, snapProjectStructures } from "@/app/snapOnOpen";
 import { looksLikeShelxIns, parseShelxIns, shelxNotes } from "@/parsers/shelxIns";
 import { SpaceGroupSettingError, type SpaceGroupSettingInfo } from "@/core/crystal/spaceGroups";
 import { readPowderData } from "@/parsers/powderData";
@@ -267,6 +265,8 @@ export function App(): JSX.Element {
   const [notice, setNotice] = useState<string | null>(null);
   /** What the last load, open or step said of the atoms' places, which can stand in the notice. */
   const placesShown = useRef<string | null>(null);
+  /** The warning of an earlier save as the opened project or step has it, which can stand first in the notice. */
+  const reminder = useRef<string | undefined>(undefined);
   // When a CIF names a space group that fits several settings (e.g. "F d -3 m",
   // origin choice 1 or 2) and lists no operations, the user picks one here —
   // the setting is never guessed. A CIF with no symmetry at all is offered P 1.
@@ -428,8 +428,14 @@ export function App(): JSX.Element {
     setHistory(moveTo(withLive, id));
     applyWorkspace(opened.snapshot.structures, opened.snapshot.workspace, opened.keepPowderRows);
     const shown = placesShown.current, now = joinedNotes(keptNote(opened.left.kept), nearNote(opened.left.near));
+    const warned = reminder.current;
     placesShown.current = now;
-    setNotice((n) => (opened.note ? joinedNotes(opened.note, now) : noticeAtStep(n, shown, now)));
+    reminder.current = opened.reminder;
+    setNotice((n) => {
+      if (opened.note) return joinedNotes(opened.note, now);
+      // The project's reminder gives way to what still holds at this step, as the line about the places does; any other notice stays.
+      return noticeAtStep(warned && n?.startsWith(warned) ? joinedNotes(opened.reminder, n.slice(warned.length).trim()) : n, shown, now);
+    });
     setMessage(`Went to step ${id}.`);
   }
 
@@ -893,23 +899,18 @@ export function App(): JSX.Element {
    */
   function openProjectText(text: string, sourceName: string, fromFile = true): void {
     let file: ProjectFile;
-    let reopened: ReturnType<typeof reopenedWorkspace>;
-    let moved: boolean;
-    let left: ReturnType<typeof leftNearSpecial>;
+    let reopened: ReturnType<typeof openSnapshot>;
     try {
       file = parseProject(text);
-      // Sites on their exact special positions, or left as saved and named (snapOnOpen.ts).
-      const snap = snapProjectStructures(file.structures, file.workspace);
-      moved = snap.snapped.length > 0;
-      left = leftNearSpecial(file.structures, snap.structures, file.workspace);
-      reopened = reopenedWorkspace(snap.structures, file.workspace, file.structures);
-      file = { ...file, structures: snap.structures, workspace: reopened.workspace };
+      reopened = openSnapshot(file);
+      file = { ...file, ...reopened.snapshot };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setNotice(`Could not open “${sourceName}” — ${msg}`);
       setMessage(`Project open failed: ${msg}`);
       return;
     }
+    const { snapped, left } = reopened;
     applyWorkspace(file.structures, file.workspace, reopened.keepPowderRows);
     const structures = file.structures;
     const ws = file.workspace;
@@ -924,8 +925,10 @@ export function App(): JSX.Element {
     // The sites the open placed on their special positions: the same line a structure file's load shows.
     const placed = snapNote(left.placed, sourceName);
     if (placed) setMessage(placed);
-    placesShown.current = joinedNotes(placed, keptNote(left.kept), nearNote(left.near));
-    setNotice(joinedNotes(reopened.note, placesShown.current));
+    // That line is the opening's own and stays at another step; those of the atoms left near a special position are the step's.
+    placesShown.current = joinedNotes(keptNote(left.kept), nearNote(left.near));
+    reminder.current = reopened.reminder;
+    setNotice(joinedNotes(reopened.reminder ?? reopened.note, placed, placesShown.current));
     // A project stores the resolved pattern, not the detector's reasoning.
     setDetection(null);
     // The file's own history, or a new one that starts at this open.
@@ -939,7 +942,7 @@ export function App(): JSX.Element {
       // The snap is a change from the file's current step: it is recorded as a step of its own, so it shows in the
       // history and no later step carries it unnamed.
       const n = left.placed.length;
-      if (moved) requestStep("edit", n > 0 ? `Placed ${n === 1 ? "1 site" : `${n} sites`} on special positions` : `Opened ${sourceName}`);
+      if (snapped.length > 0) requestStep("edit", n > 0 ? `Placed ${n === 1 ? "1 site" : `${n} sites`} on special positions` : `Opened ${sourceName}`);
     } else requestStep("open", `Opened ${sourceName}`, true, fromFile);
     setMessage(`Opened project “${file.metadata.title}” — ${TECHNIQUE_LABEL[ws.technique]}, saved by v${file.metadata.appVersion}${file.history ? `, ${file.history.steps.length} steps` : ""}.`);
   }

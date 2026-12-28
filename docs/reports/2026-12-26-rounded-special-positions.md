@@ -83,7 +83,7 @@ Which rule each path follows:
 |---|---|
 | CIF, magnetic CIF, mode CIF and SHELX files, on every page and in the tools | Three decimals |
 | Project opened; session restored after a reload | The rule from before, with the line |
-| Back and forward in History | The rule from before. The lines about atoms' places are those of the step shown, beside the step's own note |
+| Back and forward in History | The rule from before. The lines about atoms left near a special position are those of the step shown, beside the step's own note; the opening's line about placed atoms stays |
 | A PDF project with distortion modes in force: its first phase | Not moved at all, as before; the line names its atoms |
 | A PDF project's local structure | Not moved at all, as before; the line and the warning name its atoms |
 | Supercell children of the structure on the page | The structure as it stands: six atoms of a third give the child as many |
