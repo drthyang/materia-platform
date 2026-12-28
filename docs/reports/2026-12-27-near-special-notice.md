@@ -33,9 +33,9 @@ No position, count, occupancy, fit value, saved file or Agent text changes.
 - The same files rounded to three decimals: 1,833 atoms are counted more often than as published, 1,831 of them named, and 4 more that are not miscounted. (Rounding a final 5 the other way gives 1,860 and 1,858.)
 - The advice: each of the 1,890 atoms named in the rounded files, and each of the 57, was written at its special position with four decimals and loaded again. All then have the special count. The position was worked out by a separate average, along free coordinates too.
 - The counts named equal the expanded cell for all of these, and the model the page holds right after a load, also where Fe1 had a fitted shift before (powder, single crystal, PDF): a load starts the rows again, so no shift survives.
-- Structures, saved projects, reopened projects, and CIF and FullProf exports of the 1,200 files are byte-identical to main. For four files with very large cells the saved project was compared with a small structure's rows, because main needs minutes to build theirs.
+- Structures, saved projects, reopened projects, and CIF and FullProf exports of the 1,200 files are byte-identical to main (dbc25319). For four files with very large cells the saved project was compared with a small structure's rows, because main needs minutes to build theirs.
 - The rule takes 45 ms for all 1,191 files, 1.3 ms at most for one. A grey Fm-3m file with 384 operations is held to a time limit in a test.
-- With the rule taken out, 24 of the tests fail.
+- With the rule taken out, 25 of the 30 new tests fail. The other five are the cases without a notice and the advice on the P3₁12 atom.
 
 ## Not done
 
