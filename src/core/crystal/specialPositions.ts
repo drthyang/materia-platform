@@ -250,8 +250,9 @@ function copiesAround(structure: StructureModel, x: Vec3, taken: Set<SymmetryOpe
  * (siteMultiplicity); the special position is the average of the copies
  * around the site, repeated until it settles where no copy near it is counted
  * apart. A copy once near stays in the average, so the position is one that
- * all of them share. A site for which it does not settle so is not named: no
- * count can be promised.
+ * all of them share. A site for which it does not settle so, or whose count
+ * there times the operations that keep it there is not the number of
+ * operations, is not named: no count can be promised.
  */
 export function nearSpecialSites(structure: StructureModel): NearSpecialSite[] {
   const ops = structure.spaceGroup.operations;
@@ -269,6 +270,8 @@ export function nearSpecialSites(structure: StructureModel): NearSpecialSite[] {
     }
     if (around.apart) return [];
     const count = siteMultiplicity(ops, site.position), specialCount = siteMultiplicity(ops, x);
-    return site.multiplicity !== count ? [{ label: site.label, count, specialCount }] : [];
+    // Not so where a file writes ⅓ as 0.333 in its operations: the engine then counts a number no position has.
+    const trueCount = specialCount * around.images.length === ops.length;
+    return trueCount && count > specialCount && site.multiplicity !== count ? [{ label: site.label, count, specialCount }] : [];
   });
 }

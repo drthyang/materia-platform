@@ -66,6 +66,25 @@ describe("atoms almost on a special position", () => {
     expect(nearSpecialSites(s)).toEqual([]);
   });
 
+  const listed = (a: number, c: number, ops: readonly string[], xyz: string) =>
+    parseCif(`${cell(a, c, 120)}loop_\n_space_group_symop_operation_xyz\n${ops.map((o) => `'${o}'`).join("\n")}\n${atoms([`Fe1 Fe ${xyz}`])}`);
+
+  it("no line where the file's shifts are too coarse for a true count on the position", () => {
+    const p3112 = (third: string, twoThirds: string): string[] =>
+      ["x,y,z", `-y,x-y,z+${third}`, `-x+y,-x,z+${twoThirds}`, `-y,-x,-z+${twoThirds}`, `-x+y,y,-z+${third}`, "x,x-y,-z"];
+    // P3₁12 has 3 there; with 0.333 and 0.667 the engine counts 4.
+    expect(nearSpecialSites(listed(5, 12, p3112("0.333", "0.667"), "0.14 0.86 0.335"))).toEqual([]);
+    expect(nearSpecialSites(listed(5, 8, p3112("0.333", "0.667"), "0.333 0.667 0.334"))).toEqual([]);
+    expect(nearSpecialSites(listed(5, 8, p3112("1/3", "2/3"), "0.333 0.667 0.334"))).toEqual([{ label: "Fe1", count: 6, specialCount: 3 }]);
+  });
+
+  it("no line for an atom that is not counted more often than on the position", () => {
+    // x,y,z is not the first operation: a copy lies apart from the atom, yet the engine counts one.
+    const s = listed(5, 7, ["-x+y+0.1,-x+0.2,z", "x,y,z", "-y+0.2,x-y+0.1,z", "y,x,-z", "x-y+0.1,-y+0.2,-z", "-x+0.2,-x+y+0.1,-z"], "0.100219 0.10057 0.000064");
+    expect(siteMultiplicity(s.spaceGroup.operations, s.sites[0]!.position)).toBe(1);
+    expect(nearSpecialSites(s)).toEqual([]);
+  });
+
   it("the advice: the same position to four decimals loads on it", () => {
     const s = trigonal("Fe1 Fe 0.3333 0.6667 0.3333");
     expect(siteMultiplicity(s.spaceGroup.operations, s.sites[0]!.position)).toBe(3);
