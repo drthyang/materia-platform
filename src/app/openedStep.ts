@@ -21,12 +21,14 @@ import { refinedPhasesOf } from "@/app/powderPage";
 import { modulatedInputsFrom, NEW_MODULATED, powderWorkspaceFrom, sessionFromPowderWorkspace } from "@/app/projectIo";
 import { kTextOnFile } from "@/app/intExport";
 import { pageView as singleCrystalView, singleCrystalPage, workspaceOf as singleCrystalWorkspaceOf } from "@/app/singleCrystalPage";
-import { snapProjectStructures } from "@/app/snapOnOpen";
+import { leftNearSpecial, snapProjectStructures } from "@/app/snapOnOpen";
 
 interface OpenedSnapshot {
   readonly snapshot: Snapshot;
   /** The sites placed on their special positions. */
   readonly snapped: readonly SiteSnap[];
+  /** The atoms left near a special position. */
+  readonly left: ReturnType<typeof leftNearSpecial>;
   readonly note: string | null;
   /** The note with the warning of an earlier save, which its own rows do not give: shown in place of the note when a project is opened. */
   readonly reminder?: string;
@@ -58,7 +60,7 @@ function asShown(structures: readonly StructureModel[], ws: Workspace): readonly
 export function openSnapshot(saved: Snapshot): OpenedSnapshot {
   const { structures: placed, snapped } = snapProjectStructures(saved.structures, saved.workspace);
   const { workspace, structures = placed, ...opening } = reopenedWorkspace(placed, saved.workspace, saved.structures, asShown);
-  return { snapshot: { structures, workspace }, snapped, ...opening };
+  return { snapshot: { structures, workspace }, snapped, left: leftNearSpecial(saved.structures, placed, saved.workspace), ...opening };
 }
 
 /** What a step puts on the page. */

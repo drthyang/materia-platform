@@ -30,8 +30,7 @@ import type { MagneticModel } from "@/core/magnetic/types";
 import type { PdfPattern, PdfScatteringType, SingleCrystalDataset } from "@/core/diffraction/types";
 import type { InstrumentConstants } from "@/core/diffraction/instrument";
 import { parseMagneticCif, parseCifWithSnaps } from "@/parsers/cif";
-import type { SiteSnap } from "@/core/crystal/specialPositions";
-import { snapNote, tiedNote } from "@/app/snapNote";
+import { joinedNotes, keptNote, nearNote, noticeAtStep, siteNotes, snapNote } from "@/app/snapNote";
 import { looksLikeShelxIns, parseShelxIns, shelxNotes } from "@/parsers/shelxIns";
 import { SpaceGroupSettingError, type SpaceGroupSettingInfo } from "@/core/crystal/spaceGroups";
 import { readPowderData } from "@/parsers/powderData";
@@ -264,6 +263,8 @@ export function App(): JSX.Element {
   // A user-facing problem from the last project open. The app has no status
   // bar (status goes to the console), but a refused file must be seen.
   const [notice, setNotice] = useState<string | null>(null);
+  /** What the last load, open or step said of the atoms' places, which can stand in the notice. */
+  const placesShown = useRef<string | null>(null);
   /** The warning of an earlier save as the opened project or step has it, which can stand first in the notice. */
   const reminder = useRef<string | undefined>(undefined);
   // When a CIF names a space group that fits several settings (e.g. "F d -3 m",
@@ -426,11 +427,15 @@ export function App(): JSX.Element {
     const withLive = recordNow("edit") ?? history; // unrecorded changes become a step first
     setHistory(moveTo(withLive, id));
     applyWorkspace(opened.snapshot.structures, opened.snapshot.workspace, opened.keepPowderRows);
-    const shown = reminder.current;
+    const shown = placesShown.current, now = joinedNotes(keptNote(opened.left.kept), nearNote(opened.left.near));
+    const warned = reminder.current;
+    placesShown.current = now;
     reminder.current = opened.reminder;
-    if (opened.note) setNotice(opened.note);
-    // The project's reminder gives way to what still holds at this step; any other notice stays.
-    else if (shown) setNotice((n) => (n?.startsWith(shown) ? `${opened.reminder ?? ""}${n.slice(shown.length)}`.trim() || null : n));
+    setNotice((n) => {
+      if (opened.note) return joinedNotes(opened.note, now);
+      // The project's reminder gives way to what still holds at this step, as the line about the places does; any other notice stays.
+      return noticeAtStep(warned && n?.startsWith(warned) ? joinedNotes(opened.reminder, n.slice(warned.length).trim()) : n, shown, now);
+    });
     setMessage(`Went to step ${id}.`);
   }
 
@@ -579,13 +584,12 @@ export function App(): JSX.Element {
         : null,
     );
   }
-  /** Show all the notes from a structure load in one notice. */
-  function showSnapNote(snapped: readonly SiteSnap[], file: string, leftAsRead: readonly string[] = [], ...cifNotes: (string | null)[]): void {
-    const note = [snapNote(snapped, file), tiedNote(leftAsRead), ...cifNotes].filter((n): n is string => n !== null).join(" ") || null;
-    if (note) {
-      setNotice(note);
-      setMessage(note);
-    }
+  /** Show all the notes from a structure load in one notice: of its atoms' places (siteNotes), then the file's others. */
+  function showLoadNotes(places: string | null, ...cifNotes: (string | null)[]): void {
+    placesShown.current = places;
+    const note = joinedNotes(places, ...cifNotes);
+    setNotice(note);
+    if (note) setMessage(note);
   }
   /** A CIF that loads clears the notice of one that did not. */
   function clearCifNotice(): void {
@@ -614,9 +618,9 @@ export function App(): JSX.Element {
       try {
         // A SHELX instruction file (.ins, or the .res SHELXL writes): the model, its λ and its refinement instructions.
         if (/\.(ins|res)$/i.test(file.name) || looksLikeShelxIns(text)) {
-          const { structure: parsed, instructions, snapped, leftAsRead } = parseShelxIns(text, "loaded");
+          const { structure: parsed, instructions, snapped, ...tied } = parseShelxIns(text, "loaded");
           clearCifNotice();
-          showSnapNote(snapped, file.name, leftAsRead);
+          showLoadNotes(siteNotes(parsed, snapped, file.name, tied));
           if (replace) recordNow("edit"); // unrecorded changes become a step first
           setStructureFile({ name: file.name, wavelength: instructions.wavelength, ...(instructions.hklf !== undefined ? { hklf: instructions.hklf } : {}), notes: shelxNotes(instructions) });
           setPage(structurePage({ ...parsed, id: "loaded" }));
@@ -630,7 +634,7 @@ export function App(): JSX.Element {
         if (replace) recordNow("edit");
         setStructureFile(null);
         clearCifNotice();
-        showSnapNote(snapped, file.name, [], symbolNote, numberNote);
+        showLoadNotes(siteNotes(parsed, snapped, file.name), symbolNote, numberNote);
         if (magnetic) {
           // Drive the powder view from the magnetic structure so the plot shows
           // the nuclear + magnetic pattern and reflection ticks.
@@ -674,6 +678,7 @@ export function App(): JSX.Element {
     setProjectMeta(null);
     setRestore((r) => ({ token: r.token }));
     setNotice(null);
+    placesShown.current = null;
     setDetection(null);
     setHistory(null);
     // The Agent's records belong to the project that is gone, as does the mark.
@@ -814,7 +819,7 @@ export function App(): JSX.Element {
       try {
         const { structure: raw, snapped, symbolNote, numberNote } = parseCifWithSnaps(text, `phase-${Date.now().toString(36)}`, spaceGroupSetting ? { spaceGroupSetting } : {});
         clearCifNotice();
-        showSnapNote(snapped, file.name, [], symbolNote, numberNote);
+        showLoadNotes(siteNotes(raw, snapped, file.name), symbolNote, numberNote);
         // Fall back to a composition name (e.g. "MnO") when the CIF omits _pd_phase_name.
         const name = raw.name && raw.name !== "structure"
           ? raw.name
@@ -905,7 +910,7 @@ export function App(): JSX.Element {
       setMessage(`Project open failed: ${msg}`);
       return;
     }
-    const { snapped } = reopened;
+    const { snapped, left } = reopened;
     applyWorkspace(file.structures, file.workspace, reopened.keepPowderRows);
     const structures = file.structures;
     const ws = file.workspace;
@@ -918,10 +923,12 @@ export function App(): JSX.Element {
     setStep(magneticPage ? wantStep : 0);
     setProjectMeta({ title: file.metadata.title, createdAt: file.metadata.createdAt, ...(file.metadata.notes !== undefined ? { notes: file.metadata.notes } : {}) });
     // The sites the open placed on their special positions: the same line a structure file's load shows.
-    const placed = snapNote(snapped, sourceName);
+    const placed = snapNote(left.placed, sourceName);
     if (placed) setMessage(placed);
+    // That line is the opening's own and stays at another step; those of the atoms left near a special position are the step's.
+    placesShown.current = joinedNotes(keptNote(left.kept), nearNote(left.near));
     reminder.current = reopened.reminder;
-    setNotice([reopened.reminder ?? reopened.note, placed].filter(Boolean).join(" ") || null);
+    setNotice(joinedNotes(reopened.reminder ?? reopened.note, placed, placesShown.current));
     // A project stores the resolved pattern, not the detector's reasoning.
     setDetection(null);
     // The file's own history, or a new one that starts at this open.
@@ -934,7 +941,8 @@ export function App(): JSX.Element {
       setMarkRequest((n) => n + 1);
       // The snap is a change from the file's current step: it is recorded as a step of its own, so it shows in the
       // history and no later step carries it unnamed.
-      if (snapped.length > 0) requestStep("edit", `Placed ${snapped.length === 1 ? "1 site" : `${snapped.length} sites`} on special positions`);
+      const n = left.placed.length;
+      if (snapped.length > 0) requestStep("edit", n > 0 ? `Placed ${n === 1 ? "1 site" : `${n} sites`} on special positions` : `Opened ${sourceName}`);
     } else requestStep("open", `Opened ${sourceName}`, true, fromFile);
     setMessage(`Opened project “${file.metadata.title}” — ${TECHNIQUE_LABEL[ws.technique]}, saved by v${file.metadata.appVersion}${file.history ? `, ${file.history.steps.length} steps` : ""}.`);
   }
@@ -1592,7 +1600,7 @@ export function App(): JSX.Element {
         // id so a new file remounts with a fresh parameter set.
         <WorkbenchErrorBoundary resetKeys={[pdfDataset, structure, session.extraPhases, restore.token]} onClear={clearWorkbench}>
         <main className="wb-main" style={{ flex: 1 }}>
-          <PdfWorkbench onMagneticPresent={setPdfMagnetic} onNotice={setNotice} key={`${pdfDataset.id}#${restore.token}`} structure={structure} pattern={pdfDataset} extraPhases={session.extraPhases} ownStructure={ownStructure} client={client.current} step={step} onStep={setStep} exportsRef={pdfExports} onLoadData={onLoadData} onLoadCif={onLoadCif} onReplaceCif={onReplaceCif} onAddPhase={onAddPhase} onRemovePhase={onRemovePhase} {...(demo === "pdf" ? { presetValues: gata4se8PdfExample().refinedParams, presetFitRange: gata4se8PdfExample().fitRange } : {})} {...(restore.pdf ? { restore: restore.pdf } : {})} stepHistory={stepHistory} agentLink={agentLink} />
+          <PdfWorkbench onMagneticPresent={setPdfMagnetic} onNotice={setNotice} onLoadNotes={showLoadNotes} key={`${pdfDataset.id}#${restore.token}`} structure={structure} pattern={pdfDataset} extraPhases={session.extraPhases} ownStructure={ownStructure} client={client.current} step={step} onStep={setStep} exportsRef={pdfExports} onLoadData={onLoadData} onLoadCif={onLoadCif} onReplaceCif={onReplaceCif} onAddPhase={onAddPhase} onRemovePhase={onRemovePhase} {...(demo === "pdf" ? { presetValues: gata4se8PdfExample().refinedParams, presetFitRange: gata4se8PdfExample().fitRange } : {})} {...(restore.pdf ? { restore: restore.pdf } : {})} stepHistory={stepHistory} agentLink={agentLink} />
         </main>
         </WorkbenchErrorBoundary>
       )}

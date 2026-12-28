@@ -199,6 +199,35 @@ describe("the warning about atoms taken as one site", () => {
     expect(notice()).toMatch(/special position/);
   });
 
+  it("shows beside the line for an atom that is not moved: at the opening, after a save, and at each step what holds there", async () => {
+    // Fe1 at 0.001 0.001 0.001 in P -1 has its copy 0.002 away: a project keeps it there, two atoms.
+    const near: StructureModel = { ...plain, spaceGroup: buildSpaceGroup(2), sites: [...plain.sites, site("Fe1", "Fe", [0.001, 0.001, 0.001], 0.5)] };
+    const away: StructureModel = { ...near, sites: [...plain.sites, site("Fe1", "Fe", [0.3, 0.4, 0.45], 0.5)] };
+    const mark = [{ labels: ["Mn1", "O1"], kinds: ["bIso"] }];
+    const session = (s: StructureModel) => Powder.withPattern(Powder.withStructure(Powder.emptyPage(), s), pattern, { name: "d", text: "" }).session;
+    const ws = (s: StructureModel): Workspace => powderWorkspaceFrom(session(s), null, DEFAULT_INSTRUMENT, false, { fitRange: null, displayUnit: null, manualPeakD: [] });
+    // Neither, the line alone, the warning alone, both.
+    const steps = [away, near, { ...away, takenAsOneSite: mark }, { ...near, takenAsOneSite: mark }];
+    let h: ProjectHistory | null = null;
+    for (const s of steps) h = recordStep(h, { structures: [s], workspace: ws(s), kind: "edit" });
+    const text = serializeProject(projectFileFor({ structures: [steps[3]!], workspace: ws(steps[3]!), title: "old", history: h! }));
+    const saved: Blob[] = [];
+    vi.spyOn(URL, "createObjectURL").mockImplementation((b) => { saved.push(b as Blob); return "blob:x"; });
+    const said = (host: HTMLElement): number[] => ["Mn1 and O1 were treated as one site by mistake", "is not moved onto it: Fe1 is counted 2 times"].map((t) => host.textContent!.split(t).length - 1);
+    const first = await open(text);
+    expect(said(first.host)).toEqual([1, 1]);
+    await act(async () => [...first.host.querySelectorAll<HTMLButtonElement>("button")].find((b) => /^Save/.test((b.getAttribute("aria-label") ?? b.textContent ?? "").trim()))!.click());
+    const again = await saved[0]!.text();
+    await act(async () => root!.unmount());
+    document.body.innerHTML = "";
+    const { host, press } = await open(again);
+    expect(said(host)).toEqual([1, 1]);
+    for (const [which, step, lines] of [["Back", "s3", [1, 0]], ["Back", "s2", [0, 1]], ["Back", "s1", [0, 0]], ["Forward", "s2", [0, 1]]] as const) {
+      expect(await press(which)).toEqual([step]);
+      expect([step, said(host)]).toEqual([step, lines]);
+    }
+  });
+
   it("names on going Forward only the atoms of the step", async () => {
     const three = { ...structure, sites: [...structure.sites, site("Ni1", "Ni", [0.6, 0.1, 0.8], 0.5), site("Co1", "Co", [0.8, 0.4, 0.1], 0.5)] };
     const [first, second] = [{ labels: ["Mn1", "O1"], kinds: ["bIso"] }, { labels: ["Ni1", "Co1"], kinds: ["bIso"] }];

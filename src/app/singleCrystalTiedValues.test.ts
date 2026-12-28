@@ -14,6 +14,7 @@ import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import type { RefinementParameter } from "@/core/refinement/types";
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
 import { mulberry32 } from "@/core/refinement/multiStart";
+import { cifLoops } from "@/parsers/cif";
 import { ComputeClient } from "@/workers/computeClient";
 import { singleCrystalCifText, withEsds } from "@/app/reportInputs";
 import { esdsWithTies } from "@/core/refinement/constraints";
@@ -139,7 +140,8 @@ describe("the esd beside a tied row", () => {
     expect([shown.B_O1, shown.occ_O3]).toEqual([esd.B_Mn1, esd.occ_O2]);
     expect(withEsds(m.params, m.result).find((p) => p.id === "B_O1")!.esd).toBe(esd.B_Mn1);
     const cif = singleCrystalCifText({ structure: pageView(m).refinedStructure, params: m.params, result: m.result, bindings: pageView(m).bindings, refinement: {} });
-    const u = (label: string): string => cif.split("\n").find((line) => line.trim().startsWith(`${label} `))!.trim().split(/\s+/).pop()!;
+    const atoms = cifLoops(cif).find((l) => l.headers.includes("_atom_site_u_iso_or_equiv"))!;
+    const u = (label: string): string => atoms.rows.find((r) => r[0] === label)![atoms.headers.indexOf("_atom_site_u_iso_or_equiv")]!;
     expect(u("Mn1")).toMatch(/^0\.\d+\(\d+\)$/);
     expect(u("O1")).toBe(u("Mn1"));
     expect(JSON.stringify(reportInputOf(m))).not.toContain("NaN");

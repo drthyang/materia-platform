@@ -12,7 +12,7 @@
  * The output round-trips through this project's own `parseCif` / `parseMagneticCif`
  * (see cif.test) and is written to the standard tags external tools read:
  *   - CIF core: `_cell_length_*`, `_cell_angle_*`, `_space_group_symop_operation_xyz`,
- *     `_atom_site_*` (fract, occupancy, adp_type, U_iso_or_equiv), `_atom_site_aniso_U_*`.
+ *     `_atom_site_*` (fract, occupancy, adp_type, U_iso_or_equiv, site_symmetry_order), `_atom_site_aniso_U_*`.
  *   - mCIF: `_space_group_symop_magn_operation.xyz`, `_atom_site_moment.crystalaxis_*`.
  *
  * Conventions matched to the parser: the model stores B_iso, CIF stores
@@ -34,6 +34,7 @@ import { identifyMagneticGroupAnySetting, type TransformedIdentification } from 
 import { magneticTypeOf } from "@/core/magnetic/magneticCell";
 import { classifyPropagation, describePropagation } from "@/core/magnetic/propagation";
 import { applyOperation, centringTranslations } from "@/core/crystal/symmetry";
+import { siteSymmetryOrder } from "@/core/crystal/specialPositions";
 import { cellVolumeEsd } from "@/core/crystal/cellEsd";
 import { esdParts, vectorEsd } from "@/core/refinement/constraints";
 
@@ -208,8 +209,14 @@ function loop(headers: readonly string[], rows: readonly (readonly string[])[]):
 const SPECIES_COMMENT = "# What the type symbols above do not say (isotopes, or the charges of X-ray data); read by MATERIA.";
 const tags = (names: readonly string[]): string[] => names.map((n) => `_${n}`);
 
-/** The atom-site loop, the species its type symbols leave out and, when any site is anisotropic, the aniso-U loop. */
-function atomSiteBlocks(structure: StructureModel, esd: EsdMap, xray = false): string {
+/**
+ * The atom-site loop, the species its type symbols leave out and, when any site
+ * is anisotropic, the aniso-U loop. Each atom's row states the order of its site
+ * symmetry under `ops`, the operations the file lists: an atom counted off a
+ * special position, or split about it, is then no rounded one when the file is
+ * read back (specialPositions.ts), and keeps the count its occupancy goes with.
+ */
+function atomSiteBlocks(structure: StructureModel, ops: readonly SymmetryOperation[], esd: EsdMap, xray = false): string {
   const rule = cifSymbols(xray);
   const disordered = structure.sites.some((s) => s.disorder);
   const siteRows = structure.sites.map((s) => {
@@ -226,6 +233,7 @@ function atomSiteBlocks(structure: StructureModel, esd: EsdMap, xray = false): s
       formatWithEsd(s.occupancy, esd.occ.get(s.label), 4),
       s.adp.kind === "isotropic" ? "Uiso" : "Uani",
       formatWithEsd(uIso, bEsd === undefined ? undefined : bEsd / EIGHT_PI2, 5),
+      String(siteSymmetryOrder(ops, s.position)),
       // SHELXL's PART, when any site is disordered: the assembly and the alternative ("." for an ordered site).
       ...(disordered ? [s.disorder?.assembly || ".", s.disorder ? String(s.disorder.group) : "."] : []),
     ];
@@ -240,6 +248,7 @@ function atomSiteBlocks(structure: StructureModel, esd: EsdMap, xray = false): s
       "_atom_site_occupancy",
       "_atom_site_adp_type",
       "_atom_site_U_iso_or_equiv",
+      "_atom_site_site_symmetry_order",
       ...(disordered ? ["_atom_site_disorder_assembly", "_atom_site_disorder_group"] : []),
     ],
     siteRows,
@@ -348,7 +357,7 @@ export function structureToCif(structure: StructureModel, opts: CifExportOptions
     symmetryBlock(structure),
     refinementBlock(opts.refinement),
     ...(opts.xray ? [`_${NEUTRAL_SYMBOLS_TAG}  yes`] : []),
-    atomSiteBlocks(structure, esd, opts.xray),
+    atomSiteBlocks(structure, structure.spaceGroup.operations, esd, opts.xray),
   ].filter((s) => s.length > 0);
   return parts.join("\n\n") + "\n";
 }
@@ -695,7 +704,7 @@ function mcifSupercell(
     cellBlock(supStructure.cell, cellEsds),
     magneticCellSymmetryBlock(group, sup.n),
     refinementBlock(opts.refinement),
-    atomSiteBlocks(supStructure, esd),
+    atomSiteBlocks(supStructure, group.operations, esd),
     momentLoop(supStructure, supMagnetic),
   ].filter((s) => s.length > 0);
   return parts.join("\n\n") + "\n";
@@ -751,7 +760,7 @@ export function magneticStructureToMcif(
     // The incommensurate provenance above already names the parent group.
     magneticSymopBlock(structure, magnetic, opts.magneticLabel, cls.kind === "zero", !incommensurate),
     refinementBlock(opts.refinement),
-    atomSiteBlocks(aug.structure, esd),
+    atomSiteBlocks(aug.structure, magnetic.operations ?? structure.spaceGroup.operations, esd),
     momentLoop(structure, aug.magnetic),
   ].filter((s) => s.length > 0);
   return parts.join("\n\n") + "\n";

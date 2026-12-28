@@ -479,6 +479,15 @@ release fixes bugs.
 
 ### Fixed
 
+- An atom written with three decimals in a structure file (0.333 0.667 for 1/3 2/3) is placed on its special position; it was counted several times.
+  It goes to a point, line or plane that symmetry operations fix: the one with the most operations in reach, then the nearest.
+  No coordinate moves by more than one unit of the third decimal, one with four or more by at most 0.001 as before.
+  One with an uncertainty counts by its written zeros: 0.0010(2) has four. A fraction, or 1/3 written in full, stays as it is.
+  An atom left almost on one is named, with its distance in Å and both counts. Each atom has one line, and Back and Forward show the lines of their step.
+  In a saved project such an atom is not moved onto its special position, and the page names it.
+  A SHELX site 0.0006 from an axis (P4, 0.0001 0.0006, sof 10.25) is counted once: occupancy 1, not 0.5.
+- CIF, magnetic CIF and mode CIF exports state the order of each atom's site symmetry (`_atom_site_site_symmetry_order`).
+  An atom whose file states a lower order than its special position has is not moved by the three-decimal rule. CIFs from earlier versions open as before.
 - Reflection CIFs now use the full wavelength and report probe assumptions. One that names X-rays
   but no wavelength opens as X-rays, at the named tube's Kα or 0.71073 Å, not as neutrons at 1.54 Å.
   The structure reader converts beta to U and reads missing cross terms (U12, U13, U23) as the
