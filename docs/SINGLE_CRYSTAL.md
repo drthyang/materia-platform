@@ -37,7 +37,8 @@ Both paths then apply parameters with
 
 - **Freeing.** Scale and extinction start free; positions and ADPs start fixed.
   `guidedSingleCrystalParams` frees positions, the torsions of riding CH₃ and OH groups
-  and ADPs together. Occupancy rows
+  and ADPs. With such a torsion `singleCrystalFit` fits twice: the torsions held
+  until the positions have settled, then free with them. Occupancy rows
   are optional and off by default.
 - **Fixed cell.** Intensities carry no peak positions, and the cell's weak
   effect on |F|² correlates with scale and ADPs, so the cell comes from indexing.

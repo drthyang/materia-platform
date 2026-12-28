@@ -2,12 +2,16 @@ import { describe, it, expect } from "vitest";
 import { ComputeClient } from "@/workers/computeClient";
 import { headlessHistory, singleCrystalPort } from "@/testSupport/agentHeadless";
 import { chiralPage, corundumPage, pyridylPage } from "@/testSupport/scPages";
+import { siteMultiplicity } from "@/core/crystal/symmetry";
 import type { DistanceRestraint } from "@/core/crystal/types";
+import { generateReflections } from "@/core/diffraction/reflections";
+import type { SingleCrystalDataset } from "@/core/diffraction/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
+import { parseCif } from "@/parsers/cif";
 import {
   pageView, singleCrystalFit, singleCrystalPage, withAdpModel, withDataset, withExtinctionModel, withFit, withFixed, withHand, withMagneticModel, withMerged,
-  withOmitted, withOutlierFilter, withRadiation, withResolution, withRestraints, withRiding, withTwinLaws, withWeighting, workspaceOf,
+  withOmitted, withOutlierFilter, withParameter, withRadiation, withResolution, withRestraints, withRiding, withTwinLaws, withWeighting, workspaceOf,
   type SingleCrystalPageModel,
 } from "@/app/singleCrystalPage";
 
@@ -89,6 +93,49 @@ describe("the single-crystal page's changes", () => {
     expect(pageView(back).comparison.agreement).toEqual(agreement);
     const next = withFit(m, await singleCrystalFit(client, m));
     for (const p of m.params) expect(Math.abs(next.params.find((q) => q.id === p.id)!.value - p.value), p.id).toBeLessThanOrEqual(m.result!.esd[p.id] ?? 0);
+  }, 60_000);
+
+  // Invented crystals, exact intensities, Mn off by 0.004 in the start. Fitted at once with the positions, the torsion took the mirror's hydrogen to 112.8°: 4 per cell, R1 1.07 %.
+  it.each([
+    { what: "an OH on a mirror", group: "P 1 2/m 1", y: 0, turn: 0, perCell: 2 },
+    { what: "an OH turned by 25° at a general position", group: "P 1 21/c 1", y: 0.13, turn: 25, perCell: 4 },
+  ])("Refine structure ends on $what where the positions first and the torsion after end", async ({ group, y, turn, perCell }) => {
+    const client = new ComputeClient();
+    const hydroxyl = (mnX: number) => parseCif(`data_oh
+_cell_length_a 9
+_cell_length_b 10
+_cell_length_c 11
+_cell_angle_alpha 90
+_cell_angle_beta 91
+_cell_angle_gamma 90
+_symmetry_space_group_name_H-M '${group}'
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+_atom_site_U_iso_or_equiv
+C1 C .23 ${y} .34 .024
+O1 O .389 ${y} .34 .026
+HO H .42 ${y} .414 .039
+Mn1 Mn ${mnX} ${y === 0 ? 0.177 : 0.377} .104 .014
+`, "oh");
+    const page = (mnX: number, reflections: SingleCrystalDataset["reflections"]) =>
+      withRiding(singleCrystalPage(hydroxyl(mnX), { id: "oh", name: "oh", radiation: { kind: "xray", wavelength: 0.71073 }, reflections }), true).model;
+    const exact = hydroxyl(0.113);
+    let truth = withParameter(page(0.113, generateReflections(exact.cell, exact.spaceGroup, 1.2, 20).map(({ h, k, l }) => ({ h, k, l, iObs: 1, sigma: 1 }))), "scale", { value: 2 });
+    truth = withParameter(truth, "rot_O1", { value: truth.params.find((p) => p.id === "rot_O1")!.value + turn });
+    const start = page(0.117, pageView(truth).obsCalc.map(({ h, k, l, iCalc }) => ({ h, k, l, iObs: iCalc, sigma: 1 })));
+    const click = async (m: SingleCrystalPageModel, kinds: readonly string[]) =>
+      withFit(m, await singleCrystalFit(client, { ...m, params: m.params.map((p) => (kinds.includes(p.kind) ? { ...p, fixed: false } : p)) }));
+
+    const once = withFit(start, await singleCrystalFit(client, start, true));
+    const twice = await click(await click(start, ["positionShift", "bIso"]), ["ridingTorsion"]);
+    expect(once.params).toEqual(twice.params);
+    const { comparison, refinedStructure } = pageView(once);
+    expect(comparison.agreement.r1).toBeLessThan(1e-6);
+    expect(siteMultiplicity(exact.spaceGroup.operations, refinedStructure.sites.find((s) => s.label === "HO")!.position)).toBe(perCell);
   }, 60_000);
 
   it("keeps a magnetic model's rows through a twin law, a merge, the ADP switch and another file; refuses to invert under it", () => {

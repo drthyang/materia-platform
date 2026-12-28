@@ -923,8 +923,16 @@ export interface SingleCrystalFit {
  */
 export async function singleCrystalFit(client: SingleCrystalCompute, m: SingleCrystalPageModel, guided = false): Promise<SingleCrystalFit> {
   refuseNothing(m);
+  if (guided) {
+    // The riding torsions turn once the positions have settled: fitted at once, a hydrogen can leave the symmetry it is on.
+    const free = guidedSingleCrystalParams(m.params);
+    const turning = (p: RefinementParameter): boolean => p.kind === "ridingTorsion" && !p.fixed;
+    const settled = await singleCrystalFit(client, { ...m, params: free.map((p) => (turning(p) ? { ...p, fixed: true } : p)) });
+    const last = free.some(turning) ? await singleCrystalFit(client, { ...m, params: settled.params.map((p, i) => ({ ...p, fixed: free[i]!.fixed })) }) : settled;
+    return { ...last, label: "Guided refine" };
+  }
   const v = pageView(m);
-  const start = guided ? guidedSingleCrystalParams(m.params) : [...m.params];
+  const start = [...m.params];
   const res = m.magnetic
     ? await client.refineMagneticParallel({ structure: v.fitStructure, magnetic: m.magnetic, dataset: v.activeDataset, parameters: start, bindings: [...v.bindings, ...m.momentBindings], options: SINGLE_CRYSTAL_REFINE_OPTIONS })
     : await client.refineSingleCrystalParallel({ structure: v.fitStructure, dataset: v.activeDataset, parameters: start, bindings: [...v.bindings], options: SINGLE_CRYSTAL_REFINE_OPTIONS });
@@ -932,7 +940,7 @@ export async function singleCrystalFit(client: SingleCrystalCompute, m: SingleCr
     params: start.map((p) => ({ ...p, value: res.parameters[p.id] ?? p.value })),
     result: withSetNote(m, res),
     magnetic: m.magnetic ? applyMagneticMoments(m.magnetic, m.momentBindings, res.parameters, v.fitStructure.cell) : null,
-    label: guided ? "Guided refine" : m.magnetic ? "Refine nuclear + magnetic" : "Refine",
+    label: m.magnetic ? "Refine nuclear + magnetic" : "Refine",
   };
 }
 

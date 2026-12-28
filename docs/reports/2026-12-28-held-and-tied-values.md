@@ -23,7 +23,7 @@ Occupancies and batch scales are held when a file is loaded. After Refine struct
 
 In an invented crystal of four atoms with two occupancies held at 0.90 and 0.80, and the scale and extinction free, the page's GooF was 7.760 with 20 rows counted. It is 7.735 with the 18 that refined. With the scale and extinction held too it was 8.145, and is 8.093 with 16. In both cases the next Refine moved the two occupancies to 0.60 and 0.40; now they stay.
 
-**Riding CH₃ and OH groups turn in the first click** (the owner's decision, D-MATERIA-0040). Their rotation is held on load. Before, Refine structure left it out of its fit but marked it free, so the next Refine turned the group. Now it is freed and fitted with the positions. An invented methylthiopyridine, its methyl turned to −140°, after the first click:
+**Riding CH₃ and OH groups turn in the first click** (the owner's decision, D-MATERIA-0040). Their rotation is held on load. Before, Refine structure left it out of its fit but marked it free, so the next Refine turned the group. Now one click does both, in the order of the two clicks before: first the positions and ADPs with the rotation held, then everything with the rotation free. It is one step in the History. An invented methylthiopyridine, its methyl turned to −140°, after the first click:
 
 | | Before | After |
 | --- | --- | --- |
@@ -33,6 +33,10 @@ In an invented crystal of four atoms with two occupancies held at 0.90 and 0.80,
 
 Before, the second click reached the same end.
 
+The order matters. Fitted at once with the positions, an OH on a mirror turned off it while a heavy atom was still in the wrong place. In an invented crystal (P 1 2/m 1, Mn off by 0.004 in x) it went from 90° to 112.8°, with four H per cell instead of two and R1 1.07 %. In the order above it stays at 90°, with two H and R1 0.
+
+**What remains.** The rotation of an OH on a mirror is fitted though symmetry fixes it. With noise in the data it can end up to about 0.4° off the mirror, and it counts as one refined parameter, as with the second click before. In 120 fits with noise (b axis 10, 6, 5 and 4 Å, noise 3 to 10 %) the H per cell stayed two in all of them, and the drift did not grow with the noise. Such a rotation is still a row, because a project saved by an earlier version can hold one at another angle: without the row, that angle would be lost without a word.
+
 Without such a group, the values, esds and agreement that Refine structure finds do not change. No sentence, default or project-file field changes. A project saved after Refine structure by an earlier version opens with the marks it was saved with.
 
 ## Evidence
@@ -40,6 +44,8 @@ Without such a group, the values, esds and agreement that Refine structure finds
 - Each error has a test that fails on main (6a7e02f2), with values worked out by hand: the GooF from χ² and 15 refined rows (4 atoms × 3 coordinates, 4 B less one tied), and the occupancies from their sums. A released row that kept its value on main has one that failed on this change's first version.
 - Refine structure against main's own page code, four cases (all rows free, as loaded, two occupancies held, B and occupancies tied): values, esds and result identical. With all rows free the marks are identical too.
 - The methyl example is a test: the rotation within 3 esd of the one before the turn, 35 rows by hand (8 atoms × 3 coordinates and a B, the rotation, the scale and the extinction), the page's GooF from χ², the project reopened, and a next Refine that moves no row by more than its esd.
+- The OH on the mirror, and a general OH turned by 25°, are a test: one click ends at exactly the values of the positions first and the rotation after, with R1 below 10⁻⁶ and two and four H per cell. Both fail when all is fitted at once.
+- In the whole app, the click on the general OH makes one step in the History. Back returns the rotation to 90°, held; Forward brings 115° again.
 - 70,729 accepted random tie changes on five occupancies: where no row followed the complement's second occupancy, the rows are identical to main's. No tie was dropped (3,887 of these changes dropped one on main).
 - One present test held the old behaviour: "Refine structure on a plain two-batch nuclear file marks bscale_2 free, as main does" (`satelliteBatchScale.test.ts`). It now says that the scale stays held.
 

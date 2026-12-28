@@ -558,8 +558,7 @@ export function withCurrentTies(params: readonly RefinementParameter[]): Refinem
     const esd = tie.kind === "linear" && leader !== undefined ? Math.abs(tie.factor) * leader : undefined;
     const moved = value !== row.value;
     if (!moved && (tie.kind !== "linear" || row.esd === undefined || row.esd === esd)) continue;
-    const { esd: _old, ...rest } = row;
-    now.set(row.id, { ...rest, value, ...(esd !== undefined ? { esd } : {}) });
+    now.set(row.id, { ...withoutEsd(row), value, ...(esd !== undefined ? { esd } : {}) });
   }
   return params.map((p) => now.get(p.id)!);
 }
