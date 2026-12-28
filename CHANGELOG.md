@@ -491,7 +491,8 @@ release fixes bugs.
   Earlier refined values and settings are only in a project file saved before." New reflections still
   take the project's probe and typed wavelength: check both on the page. PDF data after a crystal
   project, or reflections after a PDF project, give no line. It goes with ✕, Back, another project or
-  the next data file. No number, setting or saved project changes.
+  the next data file. No number, setting or saved project changes
+  (`docs/reports/2026-12-28-new-data-start-fresh.md`).
 - What a SHELX `.ins` says no longer outlives its structure. After an `.ins`, a saved project of another
   crystal and then a bare `.hkl`, the reflections got the CELL wavelength of the `.ins` without a word.
   The same happened after Back to another structure. Its HKLF code and its notes for the Copilot and the

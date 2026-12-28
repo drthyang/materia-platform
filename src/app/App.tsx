@@ -1548,7 +1548,7 @@ export function App(): JSX.Element {
       {(noticeShown || startedFresh) && (
         <div role="alert" style={noticeBar}>
           <span style={{ flex: 1 }}>{[startedFresh && STARTED_FRESH, noticeShown].filter(Boolean).join(" ")}</span>
-          {settingChoice?.candidates.map((c) => (
+          {noticeShown && settingChoice?.candidates.map((c) => (
             <button key={c.symbol} onClick={() => settingChoice.pick(c.symbol)} style={noticeAction} title={`Hall symbol ${c.hall}`}>
               Use {c.symbol} ({c.description})
             </button>

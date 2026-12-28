@@ -89,7 +89,7 @@ async function app(strict = false) {
   };
   return {
     open: (ws: Workspace, of = structure) => put(/json/, new File([serializeProject(projectFileFor({ structures: [of], workspace: ws, title: "old" }))], "old.materia.json")),
-    cif: (file: File) => put(/cif/, file),
+    cif: (file: File, says?: RegExp) => put(/cif/, file, says),
     instrument: (file: File) => put(/instprm/, file),
     /** A file whose reading ends only when the returned function is called: another can land before it. */
     slowly: async (file: File): Promise<() => Promise<void>> => {
@@ -396,6 +396,13 @@ it("the notices after a project and powder data: a file without a wavelength and
   await a.open(projects.pdf);
   await a.load("powder");
   await a.load("pdf");
+  // A structure file without operations is refused with the settings to pick from; its notice goes on Save, and the buttons with it.
+  const uses = (): number => [...document.querySelectorAll("button")].filter((b) => /^Use F d -3 m/.test(b.textContent!)).length;
+  await a.cif(new File([CIF.replace("P 1", "F d -3 m").replace(/loop_\n_symmetry_equiv_pos_as_xyz\nx,y,z\n/, "").replace(/(_length_[bc]) .*/g, "$1 5.1")], "fd3m.cif"), /CIF parse failed/);
+  expect(uses()).toBe(2);
+  await a.save();
+  expect(a.alerts()[0]).toBe(FRESH);
+  expect(uses()).toBe(0);
   await a.click("Dismiss", FRESH);
   await a.click("It is neutron data");
   expect(a.alerts()).toEqual([]);
