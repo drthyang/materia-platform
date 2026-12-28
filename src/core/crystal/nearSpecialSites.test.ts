@@ -40,6 +40,32 @@ describe("atoms almost on a special position", () => {
     expect(nearSpecialNote(trigonal("Fe1 Fe 1/3 2/3 1/3", "Fe2 Fe 0.3333 0.6667 0.3333", "O1 O 0.21 0.38 0.11", "O2 O 0.30 0.66 0.334"))).toBeNull();
   });
 
+  // Far enough from the position that one average, or six, stop short of it. The second count is the position's multiplicity in the
+  // International Tables: the 6-fold axis, m-3m, 6/mmm and -43m at the origin, 6mm on the axis.
+  it.each([
+    ["P 6 m m", 4.875, 7, 120, "0.029 0.008 0.234", 12, 1],
+    ["P 6 m m", 5, 7, 120, "0.04 0.011 0.234", 12, 1],
+    ["P m -3 m", 8, 8, 90, "0.48843 0.48819 0.50496", 24, 1],
+    ["P 6/m m m", 8, 10, 120, "0.018 0.012 0.25", 24, 2],
+    ["F m -3 m", 6, 6, 90, "0.018 0.012 0.007", 192, 4],
+    ["F d -3 m :1", 10, 10, 90, "0.12132 0.11679 0.13398", 192, 16],
+    // Here a copy near at first lies farther than 0.1 Å after the first averages; it still counts.
+    ["P m -3 m", 8, 8, 90, "0.01622 0.01205 -0.00394", 48, 1],
+    ["P 6/m m m", 3.06, 7.2, 120, "0.013643 -0.033967 0.783396", 24, 2],
+  ] as const)("%s, a = %s, c = %s: the second count at %s is the special position's own", (group, a, c, gamma, xyz, count, specialCount) => {
+    expect(nearSpecialSites(parseCif(`${cell(a, c, gamma)}_space_group_name_H-M_alt '${group}'\n${atoms([`Fe1 Fe ${xyz}`])}`))).toEqual([{ label: "Fe1", count, specialCount }]);
+  });
+
+  // Cells no crystal has, so that a pure translation is shorter than 0.1 Å: its copies share no position.
+  it.each([
+    ["moves on for ever", 0.15, ["x,y,z", "x+1/2,y,z"]],
+    ["settles at once, with the copies apart", 0.25, ["x,y,z", "x+1/3,y,z", "x+2/3,y,z"]],
+  ] as const)("no line where the average %s", (_what, a, ops) => {
+    const s = parseCif(`${cell(5, 5, 90).replace("length_a 5", `length_a ${a}`)}loop_\n_space_group_symop_operation_xyz\n${ops.map((o) => `'${o}'`).join("\n")}\n${atoms(["Fe1 Fe 0.1 0.2 0.3"])}`);
+    expect(siteMultiplicity(s.spaceGroup.operations, s.sites[0]!.position)).toBe(ops.length);
+    expect(nearSpecialSites(s)).toEqual([]);
+  });
+
   it("the advice: the same position to four decimals loads on it", () => {
     const s = trigonal("Fe1 Fe 0.3333 0.6667 0.3333");
     expect(siteMultiplicity(s.spaceGroup.operations, s.sites[0]!.position)).toBe(3);

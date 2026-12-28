@@ -206,6 +206,8 @@ export function snapToSpecialPositions(structure: StructureModel, tol = SNAP_TOL
 
 /** How close a separately counted copy of an atom must lie to be taken as a rounded coordinate (Å). */
 const NEAR_ANGSTROM = 0.1;
+/** Against an endless loop only: the average settles long before. */
+const MAX_ROUNDS = 1000;
 const IDENTITY: SymmetryOperation = { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], translation: [0, 0, 0], xyz: "x,y,z" };
 
 /** A site almost on a special position: how many atoms the engine counts for it in the cell, and how many it would there. */
@@ -218,16 +220,18 @@ export interface NearSpecialSite {
 /**
  * The copies of `x` within NEAR_ANGSTROM of it, each at the lattice copy
  * nearest `x`, and those the engine takes as the same atom. `apart`: one of
- * them is an atom of its own to the engine.
+ * them is an atom of its own to the engine. The operations are added to
+ * `taken`; one already there counts at any distance.
  */
-function copiesAround(structure: StructureModel, x: Vec3): { readonly images: readonly Vec3[]; readonly apart: boolean } {
+function copiesAround(structure: StructureModel, x: Vec3, taken: Set<SymmetryOperation>): { readonly images: readonly Vec3[]; readonly apart: boolean } {
   const images: Vec3[] = [];
   let apart = false;
   for (const op of structure.spaceGroup.operations) {
     const y = applyOperation(op, x);
     const d = y.map((v, i) => v - x[i]! - Math.round(v - x[i]!)) as [number, number, number];
     const separate = siteMultiplicity([IDENTITY, op], x) > 1;
-    if (separate && angstrom(structure.cell, d) > NEAR_ANGSTROM) continue;
+    if (separate && !taken.has(op) && angstrom(structure.cell, d) > NEAR_ANGSTROM) continue;
+    taken.add(op);
     images.push([x[0] + d[0], x[1] + d[1], x[2] + d[2]]);
     apart ||= separate;
   }
@@ -243,20 +247,28 @@ function copiesAround(structure: StructureModel, x: Vec3): { readonly images: re
  * out: its file says it is split. A negative disorder group (SHELXL's PART −n)
  * does not leave it out: such an atom can carry the occupancy of the special
  * position and is then counted too often. Both counts are the engine's own
- * (siteMultiplicity); the special position is the repeated average of the
- * copies around the site.
+ * (siteMultiplicity); the special position is the average of the copies
+ * around the site, repeated until it settles where no copy near it is counted
+ * apart. A copy once near stays in the average, so the position is one that
+ * all of them share. A site for which it does not settle so is not named: no
+ * count can be promised.
  */
 export function nearSpecialSites(structure: StructureModel): NearSpecialSite[] {
   const ops = structure.spaceGroup.operations;
   return structure.sites.flatMap((site) => {
-    let around = copiesAround(structure, site.position);
+    const taken = new Set<SymmetryOperation>();
+    let around = copiesAround(structure, site.position, taken);
     if (!around.apart) return [];
     let x = site.position;
-    for (let round = 0; round < 6; round++) {
-      x = mean(around.images);
-      around = copiesAround(structure, x);
+    for (let round = 0, moved = Infinity; moved > EXACT; round++) {
+      if (round === MAX_ROUNDS) return [];
+      const to = mean(around.images);
+      moved = Math.max(...to.map((v, i) => Math.abs(v - x[i]!)));
+      x = to;
+      around = copiesAround(structure, x, taken);
     }
+    if (around.apart) return [];
     const count = siteMultiplicity(ops, site.position), specialCount = siteMultiplicity(ops, x);
-    return count > specialCount && site.multiplicity !== count ? [{ label: site.label, count, specialCount }] : [];
+    return site.multiplicity !== count ? [{ label: site.label, count, specialCount }] : [];
   });
 }

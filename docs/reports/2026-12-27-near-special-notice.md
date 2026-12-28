@@ -15,7 +15,7 @@ Loading a structure file now names such atoms, beside the notices already there:
 
 Several atoms share one line: up to six names with their counts, "and N more", the advice once.
 
-An atom is named when a symmetry copy that the engine counts as a separate atom lies within 0.1 Å, and the special position (the repeated average of the near copies) is counted less often. Both counts are the engine's own (`siteMultiplicity`).
+An atom is named when a symmetry copy that the engine counts as a separate atom lies within 0.1 Å. The special position is the average of the near copies, repeated until it settles; a copy once near stays in the average, so the position is one that all of them share. If it does not settle, or a near copy is still counted apart there, no line is given. Both counts are the engine's own (`siteMultiplicity`).
 
 An atom is left out when its stated `_atom_site_site_symmetry_multiplicity` equals the count it has: the file then says that it is split. Any other statement changes nothing, a negative disorder group included.
 
@@ -37,7 +37,8 @@ No position, count, occupancy, fit value, saved file or Agent text changes.
 - The advice: each of the 1,890 atoms named in the rounded files, and each of the 57 named as published, was written at its special position with four decimals and loaded again. All then have the special count. The position was worked out by a separate average, along free coordinates too.
 - The counts named equal the expanded cell for all of these, and the model the page holds right after a load, also where Fe1 had a fitted shift before (powder, single crystal, PDF): a load starts the rows again, so no shift survives.
 - Structures, saved projects, reopened projects, and CIF and FullProf exports of the 1,200 files are byte-identical to main (dbc25319). For four files with very large cells the saved project was compared with a small structure's rows, because main needs minutes to build theirs.
-- The rule takes 45 ms for all 1,191 files, 1.3 ms at most for one. A grey Fm-3m file with 384 operations is held to a time limit in a test.
+- A sweep of 26,400 invented atoms, 0.002 to 0.23 Å from 44 points of high or lower symmetry in P6mm, P6/mmm, P-3m1, Pm-3m, Fm-3m and Fd-3m (both origins): 22,423 have a copy within 0.1 Å that is counted apart. All are named, none of the others is, and the second count is always the one at the position found by a separate orthogonal projection onto the points that all copies once near share.
+- The rule takes about 50 ms for all 1,191 files, 1.6 ms at most for one. A grey Fm-3m file with 384 operations is held to a time limit in a test.
 - With the whole rule taken out, the tests that expect a notice fail. The test on the stated multiplicity fails without that part of the rule.
 
 ## Not done
@@ -48,5 +49,8 @@ No position, count, occupancy, fit value, saved file or Agent text changes.
 - A SHELX atom tied by a free variable can get two lines together: with x = 0.3335 from the free variable and y = 0.666 in P-3m1, "Fe1 left as read: its coordinates are tied by a free variable." and then this line (6 times, 2 on the position). At 0.333, 0.667 this line stands alone; at 0.3331, 0.6669 only the first does, and the count is 2. In the first two cases the free variable is what must be corrected, and this line does not say so.
 - A parent CIF that the PDF page refuses shows no line.
 - The line does not name the position to write.
+- In a very long cell four decimals can put the atom on a second special position too: 0.003 0.00054 0.2 in Pmm2 with b = 96 Å is named with 2 on the position, but 0.0000 0.0005 0.2000 loads with 1.
+- In a cell of about 100 Å or more even ⅓, ⅔ written with three decimals lies more than 0.1 Å from its copy and is not named.
+- In a SHELX file whose site factor is already the one of the special position, the cell holds the same number of atoms before and after the correction, because the occupancy makes up for the count. The line does not say so.
 - With two decimals an atom can lie more than 0.1 Å from its copy and is then not named.
 - The atoms are still counted as before until the file is corrected.
