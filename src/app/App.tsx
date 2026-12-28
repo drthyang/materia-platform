@@ -50,7 +50,7 @@ import { currentDataBank, dataBankRef, dataBanksOf, defaultDataBank } from "@/ap
 import { defaultInstrumentById, defaultStepLabel, defaultUncovered } from "@/app/defaultInstruments";
 import { bankCoverage, followNote, startingPointStepLabel, startingPointWarning, switchedRows, withStartingPoint } from "@/app/bankFollow";
 import { landData, type DataBankSwitch, type DataLanding } from "@/app/bankKeep";
-import { loadReflectionDataset, describeDrops, readNote, READ_NOTE } from "@/app/loadData";
+import { loadReflectionDataset, describeDrops, readNote, otherProbe, otherProbeNote, isDataOf, READ_NOTE, type LoadedReflections } from "@/app/loadData";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
 import { loadLocalDemoModule, localDemoAvailable } from "@/app/localDemoGate";
 import { DEMOS, type DemoId } from "@/app/demos";
@@ -279,6 +279,11 @@ export function App(): JSX.Element {
   // A PDF file that names no radiation is read as X-ray data; the user says
   // when it is neutron data, and the file loads again as such.
   const [radiationNotice, setRadiationNotice] = useState<{ readonly text: string; readonly neutron: () => void } | null>(null);
+  // The reflection files loaded last, for what they name: without their rows, and never in the project.
+  const [filesRead, setFilesRead] = useState<{ readonly nuclear?: LoadedReflections; readonly partner?: LoadedReflections }>({});
+  // The probe the crystal page calculates with, the wavelength set on it (null: the file's), as read from the page with these data, and the lines dismissed since the last load or switch.
+  const [scPage, setScPage] = useState<{ readonly data: SingleCrystalDataset | null; readonly probe: SingleCrystalWorkspace["probe"] | null; readonly wavelength: number | null; readonly hidden: readonly string[] }>({ data: null, probe: null, wavelength: null, hidden: [] });
+  const announce = useRef<LoadedReflections | null>(null);
   // A SHELX .ins/.res loaded as the structure: its wavelength (for reflection files that name none) and its instructions, for the page and the Agent.
   const [insFile, setInsFile] = useState<{ readonly structure: StructureModel; readonly name: string; readonly wavelength: number; readonly hklf?: number; readonly notes: readonly string[] } | null>(null);
   // How the loaded powder file was classified — shown on the Data card, so the
@@ -389,6 +394,30 @@ export function App(): JSX.Element {
       }
     }, 0);
   }, [stepRequest, setHistory]);
+
+  // The page's own effects have run: its probe is read from what it would save, never foretold.
+  useEffect(() => {
+    const ws = scExports.current?.projectWorkspace?.();
+    const [probe, wavelength] = ws?.technique === "singleCrystal" ? [ws.probe, ws.wavelength ?? null] : [null, null];
+    setScPage((p) => (p.data === scDataset && p.probe === probe && p.wavelength === wavelength ? p : { data: scDataset, probe, wavelength, hidden: p.probe === probe ? p.hidden : [] }));
+    const loaded = announce.current;
+    announce.current = null;
+    if (!loaded) return;
+    const other = otherProbe(loaded, probe);
+    setMessage(
+      `Loaded single-crystal “${loaded.dataset.name}” · ${loaded.kept} reflections [${loaded.format}]` +
+      `${loaded.radiationNamed && !other ? ` · ${loaded.radiationNamed}` : ""}${describeDrops(loaded)}. Merge report + F² refinement ready.${other ? ` ${other}` : ""}`,
+    );
+  }, [stepRequest, scDataset, setMessage]);
+  // Until the page as it now stands has been read, nothing is said of its probe.
+  const pageRead = scPage.data === scDataset;
+  const [nuclearFile, partnerFile] = ([[scDataset, filesRead.nuclear], [scMagneticDataset, filesRead.partner]] as const).map(([data, file]) => (data && file && isDataOf(file, data) ? file : undefined));
+  const otherProbes = [nuclearFile, partnerFile].map((f) => (f && pageRead ? otherProbe(f, scPage.probe) : null));
+  // The reader's notice belongs to a file on the page; that of a partner that Back took away is not shown.
+  const saysNotice = (f: LoadedReflections | undefined): boolean => !!f && notice !== null && readNote(f, f.dataset.name) === notice;
+  const noticeOf = [partnerFile, nuclearFile].find(saysNotice);
+  const noticeShown = !noticeOf ? (saysNotice(filesRead.partner) ? null : notice)
+    : !pageRead ? null : otherProbe(noticeOf, scPage.probe) ? otherProbeNote(noticeOf, noticeOf === partnerFile ? null : scPage) : notice;
 
   // The mark Close compares with, taken once the project has settled. An engine
   // finishes putting a project on screen in effects of its own (a restored fit
@@ -681,6 +710,7 @@ export function App(): JSX.Element {
     setNotice(null);
     setDetection(null);
     setHistory(null);
+    setFilesRead({});
     // The Agent's records belong to the project that is gone, as does the mark.
     agentRecordsRef.current = {};
     setAgentRecords({});
@@ -912,6 +942,7 @@ export function App(): JSX.Element {
     }
     const { snapped } = reopened;
     applyWorkspace(file.structures, file.workspace, reopened.keepPowderRows);
+    setFilesRead({});
     const structures = file.structures;
     const ws = file.workspace;
     setOwnStructure(true);
@@ -1005,6 +1036,11 @@ export function App(): JSX.Element {
     setDemoActive(false);
   }
 
+  function fileRead(role: "nuclear" | "partner", loaded: LoadedReflections): void {
+    setFilesRead((files) => ({ ...(role === "partner" ? files : {}), [role]: { ...loaded, leftOut: [], dataset: { ...loaded.dataset, reflections: [] } } }));
+    setScPage((p) => ({ ...p, hidden: [] }));
+  }
+
   /** The rows of a data file that gave no point or reflection, said in the notice bar once the file is on the page. */
   function sayLeftOut(name: string, rows: readonly LeftOutRow[]): void {
     if (rows.length > 0) setNotice(`${ROWS_LEFT_OUT}${name}”: ${leftOutText(rows)}.`);
@@ -1090,11 +1126,8 @@ export function App(): JSX.Element {
           if (read) setNotice(read);
           setDetection(null);
           requestStep("load", `Loaded ${file.name}`, true);
-          setMessage(
-            `Loaded single-crystal “${file.name}” · ${loaded.kept} reflections [${loaded.format}]` +
-            `${loaded.radiationNamed ? ` · ${loaded.radiationNamed}` : ""}` +
-            `${describeDrops(loaded)}. Merge report + F² refinement ready.`,
-          );
+          announce.current = loaded;
+          fileRead("nuclear", loaded);
           return;
         }
         const leftOut = applyPowder(text, file.name, fmt, tag);
@@ -1119,6 +1152,7 @@ export function App(): JSX.Element {
         dataAccepted();
         sayLeftOut(file.name, loaded.leftOut ?? []);
         setScMagneticDataset(loaded.dataset);
+        fileRead("partner", loaded);
         const read = readNote(loaded, file.name);
         if (read) setNotice(read);
         requestStep("load", `Loaded magnetic ${file.name}`);
@@ -1520,9 +1554,9 @@ export function App(): JSX.Element {
         gpu={{ enabled: gpuEnabled, onChange: setGpu }}
         {...(hasContent ? { history: stepHistory } : {})}
       />
-      {notice && (
+      {noticeShown && (
         <div role="alert" style={noticeBar}>
-          <span style={{ flex: 1 }}>{notice}</span>
+          <span style={{ flex: 1 }}>{noticeShown}</span>
           {settingChoice?.candidates.map((c) => (
             <button key={c.symbol} onClick={() => settingChoice.pick(c.symbol)} style={noticeAction} title={`Hall symbol ${c.hall}`}>
               Use {c.symbol} ({c.description})
@@ -1540,6 +1574,12 @@ export function App(): JSX.Element {
           <button onClick={() => setRadiationNotice(null)} style={noticeClose} title="Keep X-ray">✕</button>
         </div>
       )}
+      {[...new Set(otherProbes)].map((text) => text && !scPage.hidden.includes(text) && (
+        <div key={text} role="alert" style={noticeBar}>
+          <span style={{ flex: 1 }}>{text}</span>
+          <button onClick={() => setScPage((p) => ({ ...p, hidden: [...p.hidden, text] }))} style={noticeClose} title="Dismiss">✕</button>
+        </div>
+      ))}
       {autosaveOffer && !hasContent && (
         <div role="status" style={offerBar}>
           <span style={{ flex: 1 }}>

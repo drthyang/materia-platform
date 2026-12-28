@@ -34,12 +34,13 @@ The same settings are gone when the project's data were loaded before its struct
 
 **New data loaded directly on the open project** work as before this change, except when the project's data were loaded before its structure (then the table holds):
 
-- New reflections keep the project's model, refined values and every setting in the table, its weights too. They lose only the fit and the omissions.
+- New reflections keep the project's model, refined values and every setting in the table, its weights too. They lose the fit and the omissions, the magnetic partner file, and the scale of a batch that the new file does not have. The scale of a batch that it does have stays.
 - New PDF data keep the anisotropic atoms, the magnetic model and the boxcar settings. They lose the fit, and the refined cell, positions and scale start again from the structure. The range goes back to the new file's own, except when that is the same as the range the page opened with: then a range set on the page since stays.
 
 **Can Back bring them back?** Not once the new reflections are loaded: they start a new history, before this change too. Changes made after the project was last saved are then gone from the page. What works:
 
-- On the powder page, before loading the reflections, Back returns to the project with everything. New reflections loaded there keep the model and settings, and lose only the fit and the omissions.
+- On the powder page, before loading the reflections, Back returns to the project. Save the project first: a value typed on the page but not saved may not come back (a typed scale did not, before this change too; saved first, it did).
+- New reflections loaded there count as loaded directly on the open project (above): they keep the model and settings if the project's data were loaded after its structure. If they were loaded before it, the table holds.
 - Otherwise, open the project file again.
 
 So a user who relied on the old behaviour to carry a refined model to a new file through another page now starts from the structure.
@@ -56,7 +57,7 @@ So a user who relied on the old behaviour to carry a refined model to a new file
 
 ## Not done
 
-- **The page can say the wrong probe.** A neutron CIF on a page set to X-rays is announced as neutron data and calculated as X-rays. A sentence for this is the next piece (piece 2).
+- **The page could say the wrong probe.** A neutron CIF on a page set to X-rays was announced as neutron data and calculated as X-rays. The next change made the page say so in a line of its own (`2026-12-28-say-the-page-probe.md`).
 - **A file's own probe is not used** when a project was open before (piece 6). Until then, check the probe after loading new reflections.
 - Of a PDF project after another page, only the fit, the range, the cell and the positions were looked at. When its range stays on direct loading was run on the page's model, not in the app.
 - **A fit still running when another file is loaded lands on the new data**, on the crystal and the powder page. This was found in review and was so before the change; it gets its own fix.

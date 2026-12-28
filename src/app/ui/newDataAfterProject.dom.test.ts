@@ -91,6 +91,21 @@ async function app() {
     open: (ws: Workspace, of = structure) => put(/json/, new File([serializeProject(projectFileFor({ structures: [of], workspace: ws, title: "old" }))], "old.materia.json")),
     cif: (file: File) => put(/cif/, file),
     instrument: (file: File) => put(/instprm/, file),
+    /** A file whose reading ends only when the returned function is called: another can land before it. */
+    slowly: async (file: File): Promise<() => Promise<void>> => {
+      const text = await file.text();
+      let read!: (t: string) => void;
+      const slow = Object.assign(new File([], file.name), { text: () => new Promise<string>((r) => { read = r; }) });
+      const input = [...host.querySelectorAll<HTMLInputElement>("input[type=file]")].find((i) => /[.]dat/.test(i.accept) && shown(i.parentElement))!;
+      Object.defineProperty(input, "files", { value: [slow], configurable: true });
+      await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+      return async () => {
+        said.length = 0;
+        await act(async () => { read(text); await new Promise((r) => setTimeout(r, 20)); });
+        await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+        expect(said.join("\n")).toContain(file.name);
+      };
+    },
     reflections: (file: File) => put(/[.]dat/, file),
     partner: (file: File) => put(/[.]dat/, file, /Loaded magnetic/),
     load: (page: Page) => put(/[.]dat/, files[page]()),
@@ -104,6 +119,11 @@ async function app() {
       await act(async () => { input.focus(); input.value = value; input.blur(); });
       await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     },
+    alerts: (): string[] => [...host.querySelectorAll('[role="alert"] > span')].map((e) => e.textContent!),
+    click: (label: string) => act(async () => {
+      [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label || b.title.startsWith(label))!.click();
+      await new Promise((r) => setTimeout(r, 50));
+    }),
     save: async (): Promise<ProjectFile> => {
       saved.length = 0;
       await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => /save project/i.test(`${b.title} ${b.getAttribute("aria-label") ?? ""}`))!.click());
@@ -304,4 +324,63 @@ it("a crystal project with every setting changed, powder data, then new reflecti
   const ws = (await a.save()).workspace;
   expect(settings(ws)).toEqual(none);
   expect(own(ws)).toMatchObject({ data: "new.hkl", probe: "xray", wavelength: 0.56 });
+});
+
+it("the notices after a project and powder data: a file without a wavelength and another probe; PDF data without a radiation, read again as neutron data", async () => {
+  const a = await app();
+  await a.open(projects.crystal);
+  await a.load("powder");
+  await a.reflections(await reflectionCif("n.cif", "_diffrn_radiation_probe neutron"));
+  expect(a.alerts()).toEqual([
+    "Read “n.cif”: The CIF names neutrons but gives no wavelength. MATERIA assumed λ 1.54 Å. Change it if that is wrong.",
+    "“n.cif” names neutrons, but the page is set to X-rays. If the file is right, switch the probe on the page.",
+  ]);
+  await a.open(projects.pdf);
+  await a.load("powder");
+  await a.load("pdf");
+  expect(a.alerts()).toEqual([expect.stringMatching(/^“new\.gr” names no radiation/)]);
+  await a.click("It is neutron data");
+  expect((await a.save()).workspace).toMatchObject({ technique: "pdf", pattern: { scatteringType: "neutron" } });
+  expect(a.alerts()).toEqual([]);
+});
+
+it("without a project file: after Back, another page and new reflections, the page starts from the structure", async () => {
+  const a = await app();
+  await a.cif(new File([CIF], "s.cif"));
+  await a.load("crystal");
+  await a.weight("0.05");
+  await a.weight("0.07");
+  await a.step("Back");
+  expect(own((await a.save()).workspace)).toMatchObject({ weighting: { a: 0.05 } });
+  await a.load("powder");
+  await a.load("crystal");
+  expect(own((await a.save()).workspace)["weighting"]).toBeUndefined();
+});
+
+/** A project with a setting that new data on its open page keep. */
+const keeps = {
+  crystal: { ws: projects.crystal, kept: (ws: Workspace) => ws.technique === "singleCrystal" && ws.weighting?.a === 0.123 },
+  pdf: { ws: Pdf.workspaceOf(Pdf.withAdpModel(Pdf.pdfPage(structure, { id: "s-pdf", name: "old", scatteringType: "xray", points: Array.from({ length: 200 }, (_, i) => ({ r: 1 + 0.05 * i, gObs: Math.sin(i / 7) })) }), true)), kept: (ws: Workspace) => ws.refinement.parameters.some((p) => p.kind === "uAniso") },
+};
+
+it("new PDF data, then a project opened: read again as neutron data, the file keeps the project's settings", async () => {
+  const a = await app();
+  await a.open(keeps.pdf.ws);
+  await a.load("powder");
+  await a.load("pdf");
+  await a.open(keeps.pdf.ws);
+  await a.click("It is neutron data");
+  const ws = (await a.save()).workspace;
+  expect(ws).toMatchObject({ technique: "pdf", pattern: { name: "new", scatteringType: "neutron" } });
+  expect(keeps.pdf.kept(ws)).toBe(true);
+});
+
+it.each(["crystal", "pdf"] as const)("a %s file whose reading began on the open project, landing after powder data: it comes without the project's settings", async (of) => {
+  const { ws, kept } = keeps[of];
+  const a = await app();
+  await a.open(ws);
+  const late = await a.slowly(new File([await files[of]().text()], of === "pdf" ? "late.gr" : "late.hkl"));
+  await a.load("powder");
+  await late();
+  expect(kept((await a.save()).workspace)).toBe(false);
 });
