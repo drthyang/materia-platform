@@ -22,6 +22,7 @@ import { looksLikeProjectFile, parseProject, projectFileName, serializeProject }
 import { moveTo, recordStep, redoTarget, renameStep, undoTarget, type ProjectHistory, type Snapshot, type StepActor, type StepKind } from "@/core/project/history";
 import { clearAutosave, readAutosave, writeAutosave, type AutosaveEntry } from "@/app/autosave";
 import { recordOnLatest, type HistoryBinding } from "@/app/historyBinding";
+import { NOT_KEPT } from "@/app/lateFit";
 import { isCurrentStep, openSnapshot, openStep } from "@/app/openedStep";
 import { defaultProjectTitle, projectFileFor, sessionFromPowderWorkspace, type PowderViewState } from "@/app/projectIo";
 import { downloadText } from "@/app/download";
@@ -998,7 +999,7 @@ export function App(): JSX.Element {
    * change to the page is, so that a refused file leaves the page as it was.
    */
   function dataAccepted(): void {
-    setNotice((n) => (n?.startsWith(DATA_NOT_LOADED) || n?.startsWith(MAGNETIC_DATA_NOT_LOADED) || n?.startsWith(ROWS_LEFT_OUT) || n?.startsWith(READ_NOTE) ? null : n));
+    setNotice((n) => (n?.startsWith(DATA_NOT_LOADED) || n?.startsWith(MAGNETIC_DATA_NOT_LOADED) || n?.startsWith(ROWS_LEFT_OUT) || n?.startsWith(READ_NOTE) ? null : n?.replace(NOT_KEPT, "").trim() || null));
     setRadiationNotice(null);
     // Any data load is the user's own content — no longer the pristine demo.
     setDemoActive(false);
