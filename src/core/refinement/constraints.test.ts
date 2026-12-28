@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { RefinementParameter } from "@/core/refinement/types";
+import { withValidUserTies } from "@/app/powderSession";
 import { USER_TIE_GROUP, type ParsedTie, checkEqualTies, complementOf, esdsWithTies, isUserTie, parseTie, remainderOf, renamedTie, resolveTies, tieReferences, tieStepLabel, withEqualTies } from "@/core/refinement/constraints";
 import { refine } from "@/core/refinement/engine";
 
@@ -148,6 +149,20 @@ describe("equal-value ties the user makes", () => {
     const values = resolveTies(joined, { ...Object.fromEntries(joined.map((p) => [p.id, p.value])), occ_A1: 0.7 });
     expect(values.occ_A2! + values.occ_B2!).toBeCloseTo(1, 12);
     expect(values.occ_B2).toBeCloseTo(0.3, 12);
+  });
+
+  it.each([
+    // K = 0.6 and Li = 1 − K; then K = 1 − Na at Na = 0.3: K 0.7, Li = 1 − (1 − Na) = Na, 0.3.
+    { was: "a complement", first: { complement: ["occ_K", "occ_Li"] as const }, expression: "= occ_Na", value: 0.3 },
+    // Li = K; then K = 1 − Na: both 1 − Na, 0.7.
+    { was: "an equal tie", first: { equal: ["occ_K", "occ_Li"] }, expression: "= -1*occ_Na+1", value: 0.7 },
+  ])("a complement takes along what followed its second occupancy by $was", ({ first, expression, value }) => {
+    const alkali = withEqualTies([row("occ_Na", "occupancy", 0.3), row("occ_K", "occupancy", 0.6), row("occ_Li", "occupancy", 0.1)], first);
+    const tied = withValidUserTies(withEqualTies(alkali, { complement: ["occ_Na", "occ_K"] }));
+    expect(tied.map((p) => p.expression)).toEqual([undefined, "= -1*occ_Na+1", expression]);
+    expect(tied[1]!.value).toBeCloseTo(0.7, 12);
+    expect(tied[2]!.value).toBeCloseTo(value, 12);
+    expect(tied[2]).toMatchObject({ fixed: true, group: USER_TIE_GROUP });
   });
 
   it("refuses what cannot be tied", () => {
