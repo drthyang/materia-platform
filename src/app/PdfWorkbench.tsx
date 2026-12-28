@@ -186,7 +186,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   const [busy, setBusy] = useState(false);
   // Live calculated curve streamed from the worker during a refinement.
   const [live, setLive] = useState<{ yCalc: number[]; stillHere: () => boolean } | null>(null);
-  const stillHere = useStillHere([structure, pattern, ...specKeyOf(model)]);
+  const [adoptions, setAdoptions] = useState(0); // a box adopted: a fit still running started from other values
+  const stillHere = useStillHere([structure, pattern, adoptions, ...specKeyOf(model)]);
   // Plot-card view: the fit, the refined 3D structure (per phase) with the
   // distortion modes being refined, the subgroup page where the symmetry is
   // lowered, the Bayesian posterior, or the boxcar (r-resolved) scan.
@@ -536,6 +537,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     const adopted = withBoxcarStep(model, seriesIndex, windowIndex);
     if (!adopted) return;
     setModel(adopted.model);
+    setAdoptions((n) => n + 1);
     setLive(null);
     stepHistory?.requestStep("edit", `Adopted the ${adopted.center.toFixed(2)} Å box's values`);
     console.info(`[status] ${adopted.note}`);

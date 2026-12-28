@@ -488,8 +488,10 @@ release fixes bugs.
 - A fit that is still running no longer lands on data or a model that the page took meanwhile. On the
   crystal and powder pages the old file's values, R and fit went onto the new file and were saved with
   it. The page now says that the fit was not kept. The same holds for the powder posterior and the
-  supercell panel, and a running fit's curve is no longer drawn on new data. "Refine moments" in the
-  symmetry panel still has the fault (`docs/reports/2026-12-28-fit-stays-with-its-run.md`).
+  supercell panel, and a running fit's curve is no longer drawn on new data. On the PDF page a box's
+  values adopted during a fit are no longer overwritten by it. Not cured yet: "Refine moments" in the
+  symmetry panel, and the Agent's own answer and record when another project is opened during its
+  refinement (`docs/reports/2026-12-28-fit-stays-with-its-run.md`).
 - New reflections or PDF data loaded after a project no longer show the project's fit. It happened when
   another kind of data was opened in between, or when the project's data had been loaded before its
   structure. The old omissions, weights and fit range came along too. In these two cases the new data

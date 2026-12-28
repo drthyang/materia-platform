@@ -28,6 +28,12 @@ vi.mock("@/agent/useAgent", async (original) => {
   const real = await original<typeof import("@/agent/useAgent")>();
   return { ...real, useAgent: (...args: Parameters<typeof real.useAgent>) => { agent.host = args[0]; return real.useAgent(...args); } };
 });
+/** The calculated curves handed to the plots. */
+const plot = vi.hoisted(() => ({ drawn: [] as (readonly number[])[] }));
+vi.mock("@/app/ui/WorkbenchPlot", async (original) => {
+  const real = await original<typeof import("@/app/ui/WorkbenchPlot")>();
+  return { ...real, WorkbenchPlot: (props: Parameters<typeof real.WorkbenchPlot>[0]) => { plot.drawn.push(props.curves.yCalc); return createElement(real.WorkbenchPlot, props); } };
+});
 vi.setConfig({ testTimeout: 60_000 });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.ResizeObserver ??= class { observe(): void {} unobserve(): void {} disconnect(): void {} } as unknown as typeof ResizeObserver;
@@ -146,7 +152,14 @@ async function app() {
     return JSON.parse(await saved[0]!.text()) as ProjectFile;
   };
   return {
-    save, said,
+    save, said, put,
+    /** Add CIF: a second phase. */
+    addCif: async () => {
+      const add = [...host.querySelectorAll<HTMLInputElement>("input[type=file]")].find((i) => /\.mcif/.test(i.accept) && shown(i.parentElement) && /Add CIF/.test(i.parentElement!.textContent ?? ""))!;
+      Object.defineProperty(add, "files", { value: [new File([CIF.replace("data_s", "data_t")], "second.cif")], configurable: true });
+      await act(async () => { add.dispatchEvent(new Event("change", { bubbles: true })); });
+      await pause(200);
+    },
     open: (page: Page, title = "old") => put(/json/, new File([serializeProject(projectFileFor({ structures: [structure], workspace: projects[page], title }))], `${title}.materia.json`)),
     load: (page: Page) => put(/[.]dat/, newFile[page]()),
     cif: () => put(/\.mcif/, new File([CIF], "other.cif")),
@@ -284,20 +297,26 @@ describe.each(PAGES)("a fit still running on the %s page", (page) => {
 });
 
 describe("the curve of a running fit", () => {
+  /** The running fit's curve jumps between two levels, as no page's own does. */
+  const drawn = (): boolean => plot.drawn.some((y) => y[0] === 1e4 && y[1] === 2e4);
   it.each(["powder", "pdf"] as const)("is not drawn on the %s page's new data", async (page) => {
     const held = hold(page, "refine");
     const a = await app();
     await a.open(page);
     const end = await start(a, "refine", held);
     const n = page === "powder" ? 300 : 200;
-    const cycle = async (): Promise<void> => { await act(async () => held.live()(Array.from({ length: n }, () => 1e4), R)); await pause(80); };
+    const cycle = async (): Promise<void> => { await act(async () => held.live()(Array.from({ length: n }, (_, i) => (i % 2 ? 2e4 : 1e4)), R)); await pause(80); };
     const plain = a.text();
+    plot.drawn = [];
     await cycle();
     expect(a.text()).not.toBe(plain); // drawn on its own data
+    expect(drawn()).toBe(true);
     await a.load(page);
     const fresh = a.text();
+    plot.drawn = [];
     await cycle();
     expect(a.text()).toBe(fresh);
+    expect(drawn()).toBe(false);
     held.release();
     await end();
     // The new file's own readout, not the old curve's, also while the old fit still ran.
@@ -447,5 +466,128 @@ describe("the same moment, and what is left on the page", () => {
     expect(a.notice()).toContain(SAID);
     await a.load(page);
     expect(a.notice()).not.toContain(SAID);
+  });
+});
+
+describe("each part of what a run is checked against", () => {
+  const withHydrogen: StructureModel = { ...structure, sites: [...structure.sites, site("C1", "C", [0.6, 0.3, 0.7]), site("H1", "H", [0.78, 0.3, 0.7])] };
+  const withH = Crystal.workspaceOf(Crystal.singleCrystalPage(withHydrogen, { id: "s-hkl", name: "old", radiation: { kind: "neutron", wavelength: 1.1 }, reflections: hkl }), { modulated: { kText: ["1/2", "0", "0"], ionState: {}, moment: 1, seed: 1, restarts: 1 } });
+  const magnetic = (a: Opened) => a.port().magnetic!() as Record<string, (...x: unknown[]) => unknown>;
+  /** The powder page's symmetry panel with a group chosen, nothing shown yet. */
+  const chooseGroup = async (a: Opened): Promise<void> => {
+    await act(async () => { magnetic(a).selectIons!(["Mn1"]); });
+    await act(async () => { magnetic(a).setK!([0, 0, 0.5]); });
+    await pause(300);
+    await act(async () => { magnetic(a).choose!((magnetic(a).state!() as { candidates: { id: string }[] }).candidates[0]!.id); });
+    await pause();
+  };
+  const changes: Record<string, { page: Page; open?: (a: Opened) => Promise<void>; ready?: (a: Opened) => Promise<void>; change: (a: Opened) => unknown }> = {
+    "crystal: riding hydrogens": { page: "crystal", open: (a) => a.put(/json/, new File([serializeProject(projectFileFor({ structures: [withHydrogen], workspace: withH, title: "h" }))], "h.materia.json")), change: (a) => { expect(a.port().setRiding!(true)).toBeNull(); } },
+    "crystal: restraints": { page: "crystal", change: (a) => a.port().setDistanceRestraints!([{ kind: "dfix", target: 2, sigma: 0.02, pairs: [{ a: "Mn1", b: "O1" }] }]) },
+    "crystal: wavelength": { page: "crystal", change: (a) => a.port().setRadiation!({ wavelength: 0.9 }) },
+    "crystal: magnetic model": { page: "crystal", ready: async (a) => { await a.click(/^Magnetic$/); await pause(300); await a.click(/^type I · P1/); }, change: (a) => a.click(/^Continue in refinement page/) },
+    "powder: magnetic model": { page: "powder", ready: chooseGroup, change: (a) => magnetic(a).apply!(true) },
+    "powder: the page left for a crystal one": { page: "powder", change: (a) => a.load("crystal") },
+    "pdf: ADP model": { page: "pdf", change: (a) => a.port().setAdpModel!(true) },
+    "pdf: a second phase": { page: "pdf", change: (a) => a.addCif() },
+  };
+  it.each(Object.keys(changes))("%s", async (name) => {
+    const { page, open, ready, change } = changes[name]!;
+    const held = hold(page, "refine");
+    const a = await app();
+    await (open ?? ((b: Opened) => b.open(page)))(a);
+    await ready?.(a);
+    const end = await start(a, "refine", held);
+    await act(async () => { await change(a); });
+    await pause(150);
+    const before = await a.save();
+    held.release();
+    const why = await end();
+    await expectNothingLanded(a, before);
+    expect(why).toBe(REASON);
+  });
+
+  it("the PDF page's key: every entry", () => {
+    const m = Pdf.pdfPage(structure, { id: "s-pdf", name: "old", scatteringType: "neutron", points: Array.from({ length: 200 }, (_, i) => ({ r: 1 + 0.05 * i, gObs: Math.sin(i / 7) })) });
+    const spin = { magnetic: { propagation: [[0, 0, 0]], moments: [] }, params: [], bindings: [] } as never;
+    const others: Partial<Pdf.PdfPageModel>[] = [{ loaded: { ...structure } }, { extraPhases: [structure] }, { pattern: { ...m.pattern } }, { positionMode: "irreps", modes: { set: { modes: [{}] } } as never }, { adp: { ...(m.adp as object) } as never }, { spinModel: spin }, { siteTotals: { x: 1 } }];
+    expect(Pdf.landsOn({ ...m }, Pdf.specKeyOf(m))).toBe(true);
+    for (const o of others) expect([Object.keys(o)[0], Pdf.landsOn({ ...m, ...o }, Pdf.specKeyOf(m))]).toEqual([Object.keys(o)[0], false]);
+  });
+
+  it("powder: a Refine with a magnetic model on the pattern", async () => {
+    const a = await app();
+    await a.open("powder");
+    await chooseGroup(a);
+    await act(async () => { magnetic(a).apply!(true); });
+    await pause();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const solver = vi.spyOn(ComputeClient.prototype, "refineMagneticPowderParallel").mockImplementation((async (request: { parameters: RefinementParameter[] }) => { await gate; return answer(request.parameters); }) as never);
+    const end = await start(a, "refine", { started: () => solver.mock.calls.length > 0 } as never);
+    await a.load("powder");
+    const before = await a.save();
+    release();
+    const why = await end();
+    await expectNothingLanded(a, before);
+    expect(why).toBe(REASON);
+  });
+
+  it.each(["structure", "reflection file"])("the supercell panel: another %s", async (what) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.spyOn(ComputeClient.prototype, "refineMagneticSingleCrystalMultiStart").mockImplementation((async (request: { parameters: RefinementParameter[] }) => {
+      await gate;
+      return { final: answer(request.parameters), degeneracies: [], parameters: [], restartsRun: 1, bestStartIndex: 0, improved: false, costByStart: [1, 1] };
+    }) as never);
+    const a = await app();
+    await a.open("crystal");
+    await a.partner(1);
+    await a.click(/^Refine magnetic supercell/);
+    await (what === "structure" ? a.cif() : a.load("crystal"));
+    release();
+    await pause();
+    expect(a.notice()).toContain(SAID);
+    expect(a.text()).not.toContain("wR = 43.2%");
+  });
+
+  it("the sentence joins a notice already shown, and goes with the next data file", async () => {
+    const held = hold("crystal", "refine");
+    const a = await app();
+    await a.open("crystal");
+    const end = await start(a, "refine", held);
+    await a.put(/\.mcif/, new File(["no structure here"], "bad.cif"), /./);
+    const refusal = a.notice();
+    expect(refusal).not.toBe("");
+    await act(async () => a.port().setWeighting!({ a: 0.1, b: 0 }));
+    held.release();
+    await end();
+    expect(a.notice()).toContain(SAID);
+    expect(a.notice().length).toBeGreaterThan(SAID.length + 10);
+    await a.load("crystal");
+    expect(a.notice()).not.toContain(SAID);
+  });
+
+  it("pdf: a box's values adopted during a Refine stay", async () => {
+    const a = await app();
+    await a.open("pdf");
+    vi.spyOn(ComputeClient.prototype, "refinePdfBoxcar").mockImplementation((async (request: { parameters: RefinementParameter[] }, windows: { min: number; max: number }[]) => {
+      const values = Object.fromEntries(request.parameters.map((p) => [p.id, p.fixed || p.expression ? p.value : p.value * 1.2]));
+      return {
+        steps: windows.map((w, i) => ({ id: String(i), label: String(i), variable: (w.min + w.max) / 2, result: { ...answer(request.parameters), agreement: { rFactor: 0.1, rWeighted: 0.1 }, parameters: values } })),
+        evolution: request.parameters.map((p) => ({ parameterId: p.id, values: windows.map(() => values[p.id]), esd: windows.map(() => undefined) })),
+      };
+    }) as never);
+    await act(async () => { await a.port().boxcar!({ width: 4, step: 2, direction: "up" }); });
+    await pause(200);
+    await a.click(/box table$/);
+    const held = hold("pdf", "refine");
+    const end = await start(a, "refine", held);
+    await a.click(/^Adopt/);
+    const before = await a.save();
+    held.release();
+    const why = await end();
+    await expectNothingLanded(a, before);
+    expect(why).toBe(REASON);
   });
 });

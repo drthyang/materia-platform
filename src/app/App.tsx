@@ -997,7 +997,7 @@ export function App(): JSX.Element {
    * change to the page is, so that a refused file leaves the page as it was.
    */
   function dataAccepted(): void {
-    setNotice((n) => (n?.startsWith(DATA_NOT_LOADED) || n?.startsWith(MAGNETIC_DATA_NOT_LOADED) || n?.startsWith(ROWS_LEFT_OUT) || n?.startsWith(READ_NOTE) || n?.startsWith(NOT_KEPT) ? null : n));
+    setNotice((n) => (n?.startsWith(DATA_NOT_LOADED) || n?.startsWith(MAGNETIC_DATA_NOT_LOADED) || n?.startsWith(ROWS_LEFT_OUT) || n?.startsWith(READ_NOTE) ? null : n?.replace(NOT_KEPT, "").trim() || null));
     setRadiationNotice(null);
     // Any data load is the user's own content — no longer the pristine demo.
     setDemoActive(false);
