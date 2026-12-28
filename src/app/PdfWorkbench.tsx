@@ -13,6 +13,7 @@
 import { cifSpeciesNote, pdfBundleSpeciesNotes } from "@/core/export/species";
 import { modeCifSymbols } from "@/core/export/modeCif";
 import type { HistoryBinding } from "@/app/historyBinding";
+import { sayNotKept, useStillHere, type NoticeSetter } from "@/app/lateFit";
 import type { AgentLink } from "@/agent/link";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { EngineExportsRef } from "@/app/workbenchEngine";
@@ -103,7 +104,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
    *  can light the Magnetic chip from the nuclear page. */
   onMagneticPresent?: (present: boolean) => void;
   /** Show a notice in the shell or clear it after a successful CIF load. */
-  onNotice?: (text: string | null) => void;
+  onNotice?: NoticeSetter;
   /** Additional crystallographic phases (multi-phase G(r) sum). */
   extraPhases?: readonly StructureModel[];
   /** True once the user replaced the bundled structure — the load button then
@@ -184,7 +185,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   const modeCifAvailable = modeSet !== null && modeSet.parent !== undefined && modeSet.modes.length > 0 && modeSet.modes.every((m) => m.irrep !== undefined);
   const [busy, setBusy] = useState(false);
   // Live calculated curve streamed from the worker during a refinement.
-  const [live, setLive] = useState<number[] | null>(null);
+  const [live, setLive] = useState<{ yCalc: number[]; stillHere: () => boolean } | null>(null);
+  const stillHere = useStillHere([structure, pattern, ...specKeyOf(model)]);
   // Plot-card view: the fit, the refined 3D structure (per phase) with the
   // distortion modes being refined, the subgroup page where the symmetry is
   // lowered, the Bayesian posterior, or the boxcar (r-resolved) scan.
@@ -257,8 +259,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   );
   const overlays = partials ?? magneticOverlay;
   const plotCurves = useMemo(() => {
-    if (!live) return curves;
-    const yCalc = live;
+    if (!live?.stillHere()) return curves;
+    const { yCalc } = live;
     return { ...curves, yCalc, diff: curves.yObs.map((o, i) => o - (yCalc[i] ?? 0)) };
   }, [curves, live]);
 
@@ -290,12 +292,12 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     stepHistory?.recordNow("edit");
     setBusy(true);
     try {
-      const outcome = await pdfFit(client, model, (yCalc) => setLive(yCalc));
-      if (!landsOn(modelRef.current, outcome.key)) {
+      const outcome = await pdfFit(client, model, (yCalc) => setLive({ yCalc, stillHere }));
+      if (!stillHere()) {
         // The parameterization (or the whole problem) changed mid-run; the
         // result's ids belong to the old spec — drop it rather than mixing.
         console.info("[status] refinement result discarded — the parameter spec changed while it ran");
-        return "the parameter set changed while it ran, so its result was dropped";
+        return sayNotKept(onNotice);
       }
       setModel((m) => withFit(m, outcome));
       stepHistory?.requestStep("refine", outcome.label);
@@ -321,10 +323,10 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     stepHistory?.recordNow("edit");
     setBusy(true);
     try {
-      const outcome = await pdfThorough(client, model, (yCalc) => setLive(yCalc));
-      if (!landsOn(modelRef.current, outcome.key)) {
+      const outcome = await pdfThorough(client, model, (yCalc) => setLive({ yCalc, stillHere }));
+      if (!stillHere()) {
         console.info("[status] multi-start result discarded — the parameter spec changed while it ran");
-        return "the parameter set changed while it ran, so its result was dropped";
+        return sayNotKept(onNotice);
       }
       setModel((m) => withFit(m, outcome));
       stepHistory?.requestStep("refine", outcome.label);

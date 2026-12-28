@@ -145,7 +145,7 @@ async function app() {
     return JSON.parse(await saved[0]!.text()) as ProjectFile;
   };
   return {
-    save,
+    save, said,
     open: (page: Page, title = "old") => put(/json/, new File([serializeProject(projectFileFor({ structures: [structure], workspace: projects[page], title }))], `${title}.materia.json`)),
     load: (page: Page) => put(/[.]dat/, newFile[page]()),
     cif: () => put(/\.mcif/, new File([CIF], "other.cif")),
@@ -177,13 +177,14 @@ const RUN_STEP = /^(Refine|Prefit|Escape minimum)/;
 
 /** Nothing of the old run on the page: what is saved is what was there before it ended. */
 async function expectNothingLanded(a: Opened, before: ProjectFile): Promise<void> {
+  const notice = a.notice(); // read first: saving clears the bar
   const after = await a.save();
   expect(after.workspace.refinement.lastResult).toBeUndefined();
+  expect(notice).toContain(SAID);
   expect(after.workspace).toEqual(before.workspace);
   expect(labels(after).filter((l) => RUN_STEP.test(l))).toEqual([]);
   expect(a.busy()).toBe(false);
   expect(a.text()).not.toContain("43.21");
-  expect(a.notice()).toContain(SAID);
 }
 
 describe.each(PAGES)("a fit still running on the %s page", (page) => {
@@ -220,12 +221,17 @@ describe.each(PAGES)("a fit still running on the %s page", (page) => {
     const end = await start(a, "refine", held);
     await a.open(page, "second");
     const before = await a.save();
-    // An edit of the second project that is no step yet: it must not be recorded as the old run's.
-    await act(async () => a.port().setFixed!([{ id: before.workspace.refinement.parameters.find((p) => !p.expression)!.id, fixed: true }]));
-    const edited = await a.save();
+    // An edit of the second project that no step holds yet (saving would record it): the old run must not record it as its own.
+    const rows = before.workspace.refinement.parameters;
+    await act(async () => a.port().setFixed!([{ id: rows.find((p) => !p.expression && !p.fixed)!.id, fixed: true }]));
     held.release();
     const why = await end();
-    await expectNothingLanded(a, edited);
+    const notice = a.notice();
+    const after = await a.save();
+    expect(labels(after).filter((l) => RUN_STEP.test(l))).toEqual([]);
+    expect(after.workspace.refinement.lastResult).toBeUndefined();
+    expect(after.workspace.refinement.parameters.map((p) => p.value)).toEqual(rows.map((p) => p.value));
+    expect(notice).toContain(SAID);
     expect(why).toBe(REASON);
   });
 
@@ -256,10 +262,10 @@ describe.each(PAGES)("a fit still running on the %s page", (page) => {
     } else await act(async () => a.port().setFitRange!(page === "pdf" ? { min: 2, max: 8 } : { min: 30, max: 60 }));
     held.release();
     expect(await end()).toBeNull();
+    expect(a.notice()).not.toContain(SAID);
     const after = await a.save();
     expect(after.workspace.refinement.lastResult?.agreement.rWeighted).toBe(R);
     expect(labels(after).filter((l) => RUN_STEP.test(l))).toEqual(["Refine"]);
-    expect(a.notice()).not.toContain(SAID);
   });
 
   it("a fit that fails after the new file leaves no word on its page", async () => {
@@ -327,5 +333,51 @@ describe("a change of the problem while the fit runs", () => {
     const why = await end();
     await expectNothingLanded(a, before);
     expect(why).toBe(REASON);
+  });
+});
+
+describe("the other runs whose answer comes back late", () => {
+  const nothingStored = { degeneracies: [], parameters: [], restartsRun: 1, bestStartIndex: 0, improved: false, costByStart: [1, 1] };
+
+  it.each([true, false])("the supercell panel's moments stay off another partner file (new file: %s)", async (another) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const solver = vi.spyOn(ComputeClient.prototype, "refineMagneticSingleCrystalMultiStart").mockImplementation((async (request: { parameters: RefinementParameter[] }) => {
+      await gate;
+      return { ...nothingStored, final: answer(request.parameters) };
+    }) as never);
+    const a = await app();
+    await a.open("crystal");
+    await a.partner(1);
+    await a.click(/^Refine magnetic supercell/);
+    expect(solver).toHaveBeenCalled();
+    if (another) await a.partner(2);
+    release();
+    await pause();
+    expect(a.text().includes("wR = 43.2%")).toBe(!another);
+    expect(a.notice().includes(SAID)).toBe(another);
+  });
+
+  it.each([true, false])("the powder posterior stays off a new file (new file: %s)", async (another) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const solver = vi.spyOn(ComputeClient.prototype, "samplePowderPosterior").mockImplementation((async () => {
+      await gate;
+      return { status: "converged", params: [], correlation: [], chains: [], diagnostics: { maxRHat: 1, minEss: 900, nSamples: 77, rHat: [], ess: [], acceptance: 0.3 }, resume: { stepIndex: 10 } };
+    }) as never);
+    const a = await app();
+    await a.open("powder");
+    let done!: Promise<unknown>;
+    await act(async () => { done = a.port().samplePosterior!({ continue: false, steps: 10 }) as Promise<unknown>; await new Promise((r) => setTimeout(r, 60)); });
+    expect(solver).toHaveBeenCalled();
+    if (another) await a.load("powder"); else await act(async () => a.port().showPeaks!([]));
+    // Only the run's end is of interest: the Posterior tab, which would draw it, is left.
+    await a.click(/^(Curves|Pattern|Refinement)$/);
+    release();
+    let out: unknown;
+    await act(async () => { out = await done; });
+    if (another) expect(out).toBe(REASON); else expect(out).toMatchObject({ diagnostics: { nSamples: 77 } });
+    expect(a.notice().includes(SAID)).toBe(another);
+    expect(a.said.some((t) => /Posterior sampled/.test(t))).toBe(!another);
   });
 });

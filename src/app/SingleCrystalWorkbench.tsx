@@ -39,11 +39,12 @@ import { ridingStepLabel, type RidingOptions } from "@/core/crystal/riding";
 import { tieStepLabel, type EqualTieUpdate, editedSinceFit, fittedEsds, shownEsds } from "@/core/refinement/constraints";
 import type { MagneticModel } from "@/core/magnetic/types";
 import {
-  filterWarning, liveStateOf, magneticCifNote, momentFit, momentFitNote, nothingToFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
+  filterWarning, fitKeyOf, liveStateOf, magneticCifNote, momentFit, momentFitNote, nothingToFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
   twinStepLabel, withAdpModel, withDataset, withExtinctionModel, withFit, withFixed, withHand, withLoadedStructure, withMagneticModel, withMerged, withOmitted,
   withOutlierFilter, withParameter, withParameterTies, withRadiation, withReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting,
   measurementForShells, satelliteBatchScales, workspaceOf, type Probe,
 } from "@/app/singleCrystalPage";
+import { sayNotKept, useStillHere, type NoticeSetter } from "@/app/lateFit";
 import { KSearchPanel } from "@/components/KSearchPanel";
 import type { MagneticFit } from "@/app/magneticStep";
 import { FobsFcalc } from "@/app/ui/QualityPlots";
@@ -113,7 +114,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
    *  header can light the Magnetic chip from the F² page. */
   onMagneticPresent?: (present: boolean) => void;
   /** Say a one-line notice in the shell's notice bar (an export the exporter refused). */
-  onNotice?: (text: string) => void;
+  onNotice?: NoticeSetter;
   /** Radiation of the loaded instrument, if any — seeds the probe default so a
    *  loaded X-ray instrument selects X-ray scattering without the user asking. */
   instrumentProbe?: "xray" | "neutron";
@@ -180,6 +181,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   );
 
   const nFree = params.filter((p) => !p.fixed && !p.expression).length;
+  const stillHere = useStillHere([loadedStructure, dataset, ...fitKeyOf(model)]);
 
   /** The Refine buttons. Resolves to why it did not finish, or null when it did (the Agent reads it). */
   async function runRefine(guided: boolean): Promise<string | null> {
@@ -191,6 +193,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
       // Solve off the main thread (shared worker) so the UI stays responsive,
       // matching the powder path; with a magnetic model, nuclear + moments together.
       const outcome = await singleCrystalFit(client, model, guided);
+      if (!stillHere()) return sayNotKept(onNotice);
       setModel((m) => withFit(m, outcome));
       stepHistory?.requestStep("refine", outcome.label);
       return null;
@@ -223,6 +226,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     try {
       await new Promise((r) => setTimeout(r, 30)); // let the busy state paint
       const outcome = await singleCrystalThorough(client, model);
+      if (!stillHere()) return sayNotKept(onNotice);
       setModel((m) => withThorough(m, outcome));
       setThoroughNote(outcome.note);
       stepHistory?.requestStep("refine", outcome.label);
@@ -230,10 +234,10 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (msg === CANCELLED) {
-        setThoroughNote(`${wide ? "Prefit" : "Escape min"} cancelled`);
+        if (stillHere()) setThoroughNote(`${wide ? "Prefit" : "Escape min"} cancelled`);
         return "cancelled";
       }
-      setThoroughNote(`${wide ? "Prefit" : "Escape min"} failed: ${msg}`);
+      if (stillHere()) setThoroughNote(`${wide ? "Prefit" : "Escape min"} failed: ${msg}`);
       console.error(`[status] Single-crystal ${wide ? "prefit" : "escape"} failed: ${msg}`);
       return `failed: ${msg}`;
     } finally {
@@ -296,6 +300,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   // (On change only — the mount render may carry a restored hypothesis.)
   useOnChange(loadedStructure, () => { setIonState({}); setModResult(null); setModError(null); });
 
+  const supercellStillHere = useStillHere([loadedStructure, dataset, magneticDataset]);
   async function runModulated(): Promise<void> {
     if (!magneticDataset) return;
     // The panel's k, or the file's where none is typed; refused where they differ (supercellK).
@@ -317,6 +322,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     setModBusy(true);
     try {
       const fit = await supercellMoments(client, model, magneticDataset, { k, ions, moment: modMoment, restarts: modRestarts, seed: modSeed });
+      if (!supercellStillHere()) { sayNotKept(onNotice); return; }
       setModResult({ ...fit, r1: fit.result.agreement.rWeighted ?? null });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
