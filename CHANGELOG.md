@@ -485,11 +485,13 @@ release fixes bugs.
 
 ### Fixed
 
-- The page now says when new data start from the structure. When a project is open and new reflections
-  or PDF data open a page that does not take the project's settings, nothing was said. The notice bar
-  now says: "The new data start from the structure. Earlier refined values and settings are only in a
-  project file saved before." The line goes with ✕, Back, another project or the next data file. No
-  number, setting or saved project changes.
+- The page now says when new data start from the structure. New reflections after a crystal project,
+  or new PDF data after a PDF project, can open a page that does not take the project's refined values
+  and settings; nothing was said. The notice bar now says: "The new data start from the structure.
+  Earlier refined values and settings are only in a project file saved before." New reflections still
+  take the project's probe and typed wavelength: check both on the page. PDF data after a crystal
+  project, or reflections after a PDF project, give no line. It goes with ✕, Back, another project or
+  the next data file. No number, setting or saved project changes.
 - What a SHELX `.ins` says no longer outlives its structure. After an `.ins`, a saved project of another
   crystal and then a bare `.hkl`, the reflections got the CELL wavelength of the `.ins` without a word.
   The same happened after Back to another structure. Its HKLF code and its notes for the Copilot and the

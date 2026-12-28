@@ -106,7 +106,7 @@ async function app(strict = false) {
         expect(said.join("\n")).toContain(file.name);
       };
     },
-    reflections: (file: File) => put(/[.]dat/, file),
+    reflections: (file: File, says?: RegExp) => put(/[.]dat/, file, says),
     partner: (file: File) => put(/[.]dat/, file, /Loaded magnetic/),
     load: (page: Page) => put(/[.]dat/, files[page]()),
     step: async (dir: "Back" | "Forward"): Promise<void> => {
@@ -242,11 +242,14 @@ it.each(["crystal", "pdf"] as const)("a %s project, powder data, then new data w
   const text = of === "pdf" ? `${await files.pdf().text()}20.00 xx\n` : `h,k,l,I,sigma\n${reflections.map((r) => `${r.h},${r.k},${r.l},${r.iObs},2`).join("\n")}\n1,1,x,10,2\n`;
   await a.reflections(new File([text], of === "pdf" ? "new.gr" : "new.csv"));
   expect(saysFresh(a)).toBe(1);
-  expect(a.alerts()[0]).toMatch(/^Not every row was read of “new\..*\. The new data start from the structure\./);
+  const both = [expect.stringMatching(/^The new data start from .* saved before\. Not every row was read of “new\./)];
+  expect(a.alerts().slice(0, 1)).toEqual(both);
   if (of === "pdf") {
     await a.click("It is neutron data");
-    expect(a.alerts()).toEqual([expect.stringMatching(/^Not every row was read of “new\..*\. The new data start from the structure\./)]);
+    expect(a.alerts()).toEqual(both);
   }
+  await a.reflections(new File(["h,k,l,I,sigma\n1,1,x,10,2\n"], "refused.hkl"), /Data load failed/);
+  expect(a.alerts()[0], "a refused file: its reason has no full stop, so it stands last").toMatch(/saved before\. Data load failed: .*[^.]$/);
   await a.load("powder");
   expect(saysFresh(a)).toBe(0);
 });
@@ -379,7 +382,7 @@ it("the notices after a project and powder data: a file without a wavelength and
   await a.load("powder");
   await a.reflections(await reflectionCif("n.cif", "_diffrn_radiation_probe neutron"));
   expect(a.alerts()).toEqual([
-    `Read “n.cif”: The CIF names neutrons but gives no wavelength. MATERIA assumed λ 1.54 Å. Change it if that is wrong. ${FRESH}`,
+    `${FRESH} Read “n.cif”: The CIF names neutrons but gives no wavelength. MATERIA assumed λ 1.54 Å. Change it if that is wrong.`,
     "“n.cif” names neutrons, but the page is set to X-rays. If the file is right, switch the probe on the page.",
   ]);
   await a.open(projects.pdf);

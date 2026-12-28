@@ -1021,9 +1021,9 @@ export function App(): JSX.Element {
   }
 
   /**
-   * A data file has been read and is going on the page: why an earlier one was
-   * not goes. Called once nothing can refuse the file any more, as every other
-   * change to the page is, so that a refused file leaves the page as it was.
+   * A data file is going on the page: why an earlier one was not goes. Called once
+   * nothing can refuse the file any more, so that a refused file changes nothing.
+   * `readAgain`: the file already on the page, now as neutron data, keeps its line.
    */
   function dataAccepted(readAgain = false): void {
     if (!readAgain) setStartedFresh(false);
@@ -1547,7 +1547,7 @@ export function App(): JSX.Element {
       />
       {(noticeShown || startedFresh) && (
         <div role="alert" style={noticeBar}>
-          <span style={{ flex: 1 }}>{[noticeShown, startedFresh && STARTED_FRESH].filter(Boolean).join(" ")}</span>
+          <span style={{ flex: 1 }}>{[startedFresh && STARTED_FRESH, noticeShown].filter(Boolean).join(" ")}</span>
           {settingChoice?.candidates.map((c) => (
             <button key={c.symbol} onClick={() => settingChoice.pick(c.symbol)} style={noticeAction} title={`Hall symbol ${c.hall}`}>
               Use {c.symbol} ({c.description})
