@@ -1,0 +1,57 @@
+# A project's fit stays with its own data
+
+2026-12-28
+
+## What was wrong
+
+Open a crystal project, load a powder or PDF file, then load new reflections. The new reflections showed the old project's fit, with its omissions and weights, and nothing was said. New PDF data after a powder or crystal file got the old PDF fit and range in the same way.
+
+It also happened without another file in between, when the project's data had been loaded before its structure. Such data carry another internal name, so the page opened anew on the next file and took the saved page again.
+
+## What changed
+
+A saved page now goes only to the data it was saved with (`App.tsx`). Any other data open a fresh page.
+
+New reflections still take two things from the project, exactly as before: its probe and a wavelength typed on its page. This is on purpose. Which probe a file should get is a separate change.
+
+## What no longer comes along
+
+A run of the app before and after the change, with invented data: a project with every setting below, a powder file, then new reflections.
+
+| | before | now | without a project, before and now |
+|---|---|---|---|
+| fit, omissions, weights | the old ones | none | none (no omission was set) |
+| refined positions (24 rows) | the old ones | as in the structure | as in the structure |
+| anisotropic atoms | kept | isotropic, as in the structure | the same |
+| twin law, distance restraint, riding hydrogens | kept | none | none |
+| outlier filter, merging, resolution range, extinction model | kept | the defaults | the defaults |
+| magnetic model | kept | none | not run |
+| probe, typed wavelength | the project's | the project's | the file's or the instrument's (not part of this run) |
+
+Riding rules and restraints that are written in the structure itself are read from it on every fresh page; that was not run here.
+
+The same settings are gone when the project's data were loaded before its structure and new reflections are loaded directly. New PDF data no longer get the old cell and positions either.
+
+**Can Back bring them back?** Not once the new reflections are loaded: they start a new history, before this change too. Changes made after the project was last saved are then gone from the page. What works:
+
+- On the powder page, before loading the reflections, Back returns to the project with everything. New reflections loaded there keep the model and settings, and lose only the fit and the omissions.
+- The same holds when new reflections are loaded directly on the open project, except when its data were loaded before its structure.
+- Otherwise, open the project file again.
+
+So a user who relied on the old behaviour to carry a refined model to a new file through another page now starts from the structure.
+
+## Evidence
+
+`src/app/ui/newDataAfterProject.dom.test.ts` works the app itself and reads the project it saves.
+
+- 40 tests pass. With the two conditions in `App.tsx` taken out, 30 of them fail; the other 10 hold what must not change.
+- 24 of them are the probe and the wavelength: 4 kinds of project (X-rays or neutrons, wavelength from the file or typed), 3 new files (bare hkl, X-ray CIF, neutron CIF), with and without a neutron instrument. The expected values are the ones measured before the change.
+- The project's own data keep their page. The saved workspace is identical before and after the change on opening, Save, Back, Forward and loading another structure, for a crystal and a PDF project, and on adding a magnetic partner file to the crystal one.
+
+## Not done
+
+- **The page can say the wrong probe.** A neutron CIF on a page set to X-rays is announced as neutron data and calculated as X-rays. A sentence for this is the next piece (piece 2).
+- **A file's own probe is not used** when a project was open before (piece 6). Until then, check the probe after loading new reflections.
+- Of a PDF project, only the fit, the range, the cell and the positions were looked at.
+
+The project file format does not change.

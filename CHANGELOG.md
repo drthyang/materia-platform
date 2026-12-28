@@ -479,6 +479,12 @@ release fixes bugs.
 
 ### Fixed
 
+- New reflections or PDF data loaded after a project no longer show the project's fit. It happened when
+  another kind of data was opened in between, or when the project's data had been loaded before its
+  structure. The old omissions, weights and fit range came along too. The project's other settings and
+  its refined values now stay behind as well, as they do without a project. New reflections still take
+  the project's probe and typed wavelength: check the probe on the page
+  (`docs/reports/2026-12-28-project-fit-stays-with-its-data.md`).
 - On constant-wavelength data, a nuclear reflection just outside the measured range is now drawn when
   part of its peak lies inside the range. It was left out, so the first and last points of a pattern
   could be calculated too low. No line past 2θ = 170° is added, so data that end near or past 170° gain
