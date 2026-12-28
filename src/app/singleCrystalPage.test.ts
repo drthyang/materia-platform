@@ -65,6 +65,32 @@ describe("the single-crystal page's changes", () => {
     expect(rows).toEqual(spec);
   });
 
+  it("Refine structure turns a riding methyl with the positions, held or not, and what follows agrees", async () => {
+    const client = new ComputeClient();
+    const { structure, dataset } = pyridylPage({ seed: 17, dMin: 1 });
+    const { model } = withRiding(singleCrystalPage(structure, dataset), true);
+    const rot = (m: SingleCrystalPageModel) => m.params.find((p) => p.kind === "ridingTorsion")!;
+    // The model comes with the methyl where a riding refinement left it.
+    const before = rot(model).value;
+    const turned = { ...model, params: model.params.map((p) => (p.kind === "ridingTorsion" ? { ...p, value: -140, fixed: true } : p)) };
+    const m = withFit(turned, await singleCrystalFit(client, turned, true));
+    const esd = m.result!.esd[rot(m).id]!;
+    expect(esd).toBeGreaterThan(0);
+    expect(esd).toBeLessThan(1);
+    expect(Math.abs(rot(m).value - before)).toBeLessThan(3 * esd);
+    // 8 atoms of 3 coordinates and a B, the torsion, the scale and the extinction.
+    expect(m.params.filter((p) => !p.fixed)).toHaveLength(35);
+    expect(Object.keys(m.result!.esd)).toHaveLength(35);
+    const { rows, agreement } = pageView(m).comparison;
+    expect(agreement.goof).toBeCloseTo(Math.sqrt(rows.reduce((sum, r) => sum + ((r.foSq - r.fcSq) / r.sigma) ** 2, 0) / (rows.length - 35)), 8);
+    const saved = JSON.parse(JSON.stringify(workspaceOf(m, { modulated: MODULATED })));
+    const back = singleCrystalPage(m.loaded, saved.dataset, { restore: saved });
+    expect(rot(back)).toEqual(rot(m));
+    expect(pageView(back).comparison.agreement).toEqual(agreement);
+    const next = withFit(m, await singleCrystalFit(client, m));
+    for (const p of m.params) expect(Math.abs(next.params.find((q) => q.id === p.id)!.value - p.value), p.id).toBeLessThanOrEqual(m.result!.esd[p.id] ?? 0);
+  }, 60_000);
+
   it("keeps a magnetic model's rows through a twin law, a merge, the ADP switch and another file; refuses to invert under it", () => {
     const c = corundumPage({ batches: [1, 0.9] });
     const magnetic: MagneticModel = { id: "mag", structureId: c.structure.id, propagation: [[0, 0, 0]], moments: [{ siteLabel: "Al1", frame: "crystallographic", components: [0, 0, 1] }] };

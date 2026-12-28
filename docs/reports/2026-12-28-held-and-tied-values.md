@@ -8,7 +8,7 @@ Four small errors on the rows a user holds or ties. The first is on the crystal 
 
 | | Before | After |
 | --- | --- | --- |
-| 1. Refine structure with held rows | The fit left held occupancies, scales, extinction and moments alone, but afterwards marked them free. The page counted them in its GooF, the report gave too many free parameters, and the next Refine moved them. | They stay held. Positions and ADPs are freed, also held ones, as the user guide says. |
+| 1. Refine structure with held rows | The fit left held occupancies, scales, extinction and moments alone, but afterwards marked them free. The page counted them in its GooF, the report gave too many free parameters, and the next Refine moved them. | They stay held. Positions, ADPs and the rotation of riding CH₃ and OH groups are freed, also held ones. |
 | 2. Li = 1 − K, then K = 1 − Na | Li was released at its old value without a word. With Na 0.3: K 0.7, Li 0.4. | Li follows Na: K 0.7, Li 0.3. |
 | 3. O3 = O2, then O2 = 1 − O1 | O3 was released at its old value. | O3 = 1 − O1, as O2. |
 | 4. Na1 = O2 and O2 = 1 − Na1 in one call | Both accepted, and one was dropped. | Refused with the sentence a separate call gets: "occ_Na1 is itself tied (= occ_O2)…". |
@@ -23,12 +23,23 @@ Occupancies and batch scales are held when a file is loaded. After Refine struct
 
 In an invented crystal of four atoms with two occupancies held at 0.90 and 0.80, and the scale and extinction free, the page's GooF was 7.760 with 20 rows counted. It is 7.735 with the 18 that refined. With the scale and extinction held too it was 8.145, and is 8.093 with 16. In both cases the next Refine moved the two occupancies to 0.60 and 0.40; now they stay.
 
-The values, esds and agreement that Refine structure finds do not change. No sentence, default or project-file field changes. A project saved after Refine structure by an earlier version opens with the marks it was saved with.
+**Riding CH₃ and OH groups turn in the first click** (the owner's decision, D-MATERIA-0040). Their rotation is held on load. Before, Refine structure left it out of its fit but marked it free, so the next Refine turned the group. Now it is freed and fitted with the positions. An invented methylthiopyridine, its methyl turned to −140°, after the first click:
+
+| | Before | After |
+| --- | --- | --- |
+| Rotation | −140° | −163.2(5)° (−162.5° in the model before the turn) |
+| R1 | 2.62 % | 1.71 % |
+| Rows refined | 34 | 35 |
+
+Before, the second click reached the same end.
+
+Without such a group, the values, esds and agreement that Refine structure finds do not change. No sentence, default or project-file field changes. A project saved after Refine structure by an earlier version opens with the marks it was saved with.
 
 ## Evidence
 
 - Each error has a test that fails on main (6a7e02f2), with values worked out by hand: the GooF from χ² and 15 refined rows (4 atoms × 3 coordinates, 4 B less one tied), and the occupancies from their sums. A released row that kept its value on main has one that failed on this change's first version.
 - Refine structure against main's own page code, four cases (all rows free, as loaded, two occupancies held, B and occupancies tied): values, esds and result identical. With all rows free the marks are identical too.
+- The methyl example is a test: the rotation within 3 esd of the one before the turn, 35 rows by hand (8 atoms × 3 coordinates and a B, the rotation, the scale and the extinction), the page's GooF from χ², the project reopened, and a next Refine that moves no row by more than its esd.
 - 70,729 accepted random tie changes on five occupancies: where no row followed the complement's second occupancy, the rows are identical to main's. No tie was dropped (3,887 of these changes dropped one on main).
 - One present test held the old behaviour: "Refine structure on a plain two-batch nuclear file marks bscale_2 free, as main does" (`satelliteBatchScale.test.ts`). It now says that the scale stays held.
 
@@ -37,6 +48,8 @@ The values, esds and agreement that Refine structure finds do not change. No sen
 - **One row tied twice in one call** (B = A and B = 1 − A, or B = A and B = C): the later tie wins without a word, as before. The present sentences do not fit this case.
 - **A row tied and released in one call**: it ends released, at the value of the row it was tied to, as before.
 - **The order of equal groups in one call** decides whether they are refused: B = A, then C = B is refused; C = B, then B = A is accepted, and all three are equal.
+- **A tie by wildcard with one of its rows released in the same call** puts that row at the leader's value, as before.
+- **The Copilot's advice after a tie** can name a leader to free that the same call tied, as before.
 - **The Copilot's card** names the rows given, not the rows that go along with them. For equal ties this was so before.
 - Tying U of two atoms ties all six terms, as before.
 - Projects already saved with held rows marked free are not corrected, but for a tied B or U (above): the file does not say which rows had been held. A tied occupancy saved as free does not refine, but the panel still counts it as free.

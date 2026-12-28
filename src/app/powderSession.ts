@@ -17,7 +17,7 @@ import { buildPowderSpec, loadedCorrections, type SiteTies, type PowderSpec, typ
 import { buildMultiPhaseSpec } from "@/app/multiPhaseSpec";
 import { buildSyntheticPowder } from "@/examples/synthetic";
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
-import { isUserTie, renamedTie, tieReferences, withTieValues } from "@/core/refinement/constraints";
+import { isUserTie, renamedTie, tieReferences, untied, withTieValues } from "@/core/refinement/constraints";
 import { sharedOccupancyTies, siteSumConstraints } from "@/core/workflow/structureRefinement";
 import type { ZeroAdpFix } from "@/core/diagnostics/zeroAdp";
 
@@ -177,9 +177,7 @@ export function withValidUserTies(params: readonly RefinementParameter[]): Refin
   return params.map((p) => {
     if (!isUserTie(p)) return p;
     const leader = byId.get(tieReferences(p.expression!)[0] ?? "");
-    if (leader && !leader.expression) return p;
-    const { expression: _e, group: _g, ...rest } = p;
-    return { ...rest, fixed: true };
+    return leader && !leader.expression ? p : untied(p);
   });
 }
 

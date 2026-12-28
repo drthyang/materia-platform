@@ -620,6 +620,9 @@ export function checkEqualTies(params: readonly RefinementParameter[], update: E
 /** A row without the esd stored on it: a released one carries its leader's, which is not its own any more. */
 export const withoutEsd = ({ esd: _esd, ...row }: RefinementParameter): RefinementParameter => row;
 
+/** A row with its tie taken off: it comes back fixed at its value. */
+export const untied = ({ expression: _e, group: _g, ...row }: RefinementParameter): RefinementParameter => ({ ...row, fixed: true });
+
 /**
  * The rows with the tie change applied. `equal`'s first id leads (and each
  * group's): the others take its value and follow it ("= leader", fixed,
@@ -647,9 +650,5 @@ export function withEqualTies(params: readonly RefinementParameter[], update: Eq
       return tie?.kind === "linear" && followers.has(tie.refId) ? follow(p, tie.factor * factor, tie.factor * constant + tie.constant) : p;
     });
   }
-  return out.map((p) => {
-    if (!released.has(p.id) || !isUserTie(p)) return p;
-    const { expression: _e, group: _g, ...rest } = withoutEsd(p);
-    return { ...rest, fixed: true };
-  });
+  return out.map((p) => (released.has(p.id) && isUserTie(p) ? untied(withoutEsd(p)) : p));
 }

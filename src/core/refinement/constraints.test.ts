@@ -181,6 +181,7 @@ describe("equal-value ties the user makes", () => {
     expect(() => checkEqualTies(rows, { equal: ["B_O1", "B_Cr_W1"] })).toThrow(/already tied by the model/);
     expect(() => checkEqualTies(rows, { equal: ["B_W1", "zz"] })).toThrow(/no parameter zz/);
     expect(() => checkEqualTies(rows, { release: ["B_O1"] })).toThrow(/not held by a tie/);
+    expect(() => checkEqualTies(rows, { equal: ["B_W1", "B_O1"], release: ["B_O1"] })).toThrow(/B_O1 is not held by a tie/);
     expect(() => checkEqualTies([row("scale", "scale", 1), row("s2", "scale", 1)], { equal: ["scale", "s2"] })).toThrow(/not tied this way/);
     expect(() => checkEqualTies(rows, {})).toThrow(/pass `equal`/);
     // Each tie is checked against the rows as the ones before it in the same call leave them.

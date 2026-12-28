@@ -485,8 +485,9 @@ release fixes bugs.
 
 ### Fixed
 
-- On the crystal page, "Refine structure" frees the positions and the ADPs, also held ones, and no
-  longer marks any other held row free. Held occupancies, scales, extinction and moments were counted
+- On the crystal page, "Refine structure" now also turns riding CH₃ and OH groups in its fit. It frees
+  their rotation with the positions and the ADPs, also where they were held, and no longer marks any
+  other held row free. Held occupancies, scales, extinction and moments were counted
   in the page's GooF, and the next Refine moved them. A complement
   (K = 1 − Na) now takes along the rows that followed its second occupancy, as an equal tie does; before,
   they were released at their old value without a word. An equal tie and a complement in one call that

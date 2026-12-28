@@ -36,7 +36,8 @@ Both paths then apply parameters with
 | Angles | Degrees in the UI and report; radians inside |
 
 - **Freeing.** Scale and extinction start free; positions and ADPs start fixed.
-  `guidedSingleCrystalParams` frees positions and ADPs together. Occupancy rows
+  `guidedSingleCrystalParams` frees positions, the torsions of riding CH₃ and OH groups
+  and ADPs together. Occupancy rows
   are optional and off by default.
 - **Fixed cell.** Intensities carry no peak positions, and the cell's weak
   effect on |F|² correlates with scale and ADPs, so the cell comes from indexing.

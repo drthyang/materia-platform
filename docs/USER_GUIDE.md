@@ -687,7 +687,7 @@ The method is in [SINGLE_CRYSTAL.md](./SINGLE_CRYSTAL.md).
 4. Click **Refine**. Only the scale and the extinction start free, and the cell
    is fixed input.
 5. Click **Refine structure**. It frees every symmetry-allowed position and ADP,
-   then refines. Occupancies stay fixed.
+   and the rotation of riding CH₃ and OH groups, then refines. Occupancies stay fixed.
 6. Use **Prefit ↻** and **Escape min ↻** as on the powder page, without a Le Bail
    stage.
 
