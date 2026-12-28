@@ -497,8 +497,12 @@ export function tieStepLabel(update: EqualTieUpdate): string {
 /** The kinds a user may tie to one value: an ADP's B or U modes, an occupancy. */
 const TIEABLE_KINDS: ReadonlySet<RefinementParameter["kind"]> = new Set<RefinementParameter["kind"]>(["bIso", "uAniso", "occupancy"]);
 
+/** A linear tie as written: `= leader`, `= factor*leader+constant`. */
+const linearTie = (leader: string, factor: number, constant: number): string =>
+  factor === 1 && constant === 0 ? `= ${leader}` : `= ${factor}*${leader}${constant === 0 ? "" : `${constant > 0 ? "+" : ""}${constant}`}`;
+
 /** The tie of the second of two occupancies to one minus the first. */
-export const complementOf = (leader: string): string => `= -1*${leader}+1`;
+export const complementOf = (leader: string): string => linearTie(leader, -1, 1);
 
 /** A sum tie as written: `= c - f*sum(a, b, …)`, the constant and the factor left out when 0 and 1. */
 function sumTie(constant: number, factor: number, refIds: readonly string[]): string {
@@ -514,7 +518,7 @@ function sumTie(constant: number, factor: number, refIds: readonly string[]): st
  * (`= -1*a+1`, or `+0.95`), for more `= 1 - sum(a, b, …)`.
  */
 export const remainderOf = (others: readonly string[], total = 1): string =>
-  others.length === 1 ? (total === 1 ? complementOf(others[0]!) : `= -1*${others[0]!}+${total}`) : sumTie(total, -1, others);
+  others.length === 1 ? linearTie(others[0]!, -1, total) : sumTie(total, -1, others);
 
 /**
  * The rows with each of `ids`, a tied row, at the value its tie gives now.
@@ -626,6 +630,7 @@ export const withoutEsd = ({ esd: _esd, ...row }: RefinementParameter): Refineme
  */
 export function withEqualTies(params: readonly RefinementParameter[], update: EqualTieUpdate): RefinementParameter[] {
   let out: RefinementParameter[] = [...params];
+  const released = new Set(update.release ?? []);
   // Each tie as follower = factor·leader + constant.
   const ties: { readonly ids: readonly string[]; readonly factor: number; readonly constant: number }[] = equalGroups(update).map((ids) => ({ ids, factor: 1, constant: 0 }));
   if (update.complement) ties.push({ ids: update.complement, factor: -1, constant: 1 });
@@ -633,23 +638,18 @@ export function withEqualTies(params: readonly RefinementParameter[], update: Eq
     const leader = out.find((p) => p.id === ids[0]);
     if (!leader) continue;
     const followers = new Set(ids.slice(1));
-    const follow = (p: RefinementParameter, f: number, c: number): RefinementParameter => {
-      const expression = f === 1 && c === 0 ? `= ${leader.id}` : `= ${f}*${leader.id}${c === 0 ? "" : `${c > 0 ? "+" : ""}${c}`}`;
-      return { ...p, value: f * leader.value + c, fixed: true, expression, group: USER_TIE_GROUP };
-    };
+    const follow = (p: RefinementParameter, f: number, c: number): RefinementParameter =>
+      ({ ...p, value: f * leader.value + c, fixed: true, expression: linearTie(leader.id, f, c), group: USER_TIE_GROUP });
     out = out.map((p) => {
       if (followers.has(p.id)) return follow(p, factor, constant);
-      const tie = isUserTie(p) ? parseTie(p.expression!) : null;
+      const tie = isUserTie(p) && !released.has(p.id) ? parseTie(p.expression!) : null;
       // K = 1 − Na and Li = 1 − K give Li = Na.
       return tie?.kind === "linear" && followers.has(tie.refId) ? follow(p, tie.factor * factor, tie.factor * constant + tie.constant) : p;
     });
   }
-  const released = new Set(update.release ?? []);
   return out.map((p) => {
-    if (released.has(p.id) && isUserTie(p)) {
-      const { expression: _e, group: _g, ...rest } = withoutEsd(p);
-      return { ...rest, fixed: true };
-    }
-    return p;
+    if (!released.has(p.id) || !isUserTie(p)) return p;
+    const { expression: _e, group: _g, ...rest } = withoutEsd(p);
+    return { ...rest, fixed: true };
   });
 }

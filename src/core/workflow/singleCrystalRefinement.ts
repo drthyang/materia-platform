@@ -411,10 +411,10 @@ export function optimalScale(structure: StructureModel, dataset: SingleCrystalDa
   return den > 0 && num > 0 ? num / den : null;
 }
 
-/** Which structural rows the staged sequence unlocks (occupancies and tied rows excluded). */
+/** Which structural rows the staged sequence unlocks (occupancies excluded; a tied row stays held). */
 export function guidedSingleCrystalParams(params: readonly RefinementParameter[]): RefinementParameter[] {
   const unlock: ReadonlySet<ParameterKind> = new Set<ParameterKind>([...STRUCTURAL_KINDS].filter((k) => k !== "occupancy"));
-  return params.map((p) => (unlock.has(p.kind) && !p.expression ? { ...p, fixed: false } : { ...p }));
+  return params.map((p) => (unlock.has(p.kind) ? { ...p, fixed: !!p.expression } : { ...p }));
 }
 
 /** The plans of a fit: the reflections as indexed, and for each twin law the indices of the reflection that overlaps them, h′ = R·h. */

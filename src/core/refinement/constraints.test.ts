@@ -165,6 +165,14 @@ describe("equal-value ties the user makes", () => {
     expect(tied[2]).toMatchObject({ fixed: true, group: USER_TIE_GROUP });
   });
 
+  it("a row released in the call that ties its leader keeps its value", () => {
+    // Li = 1 − 0.6 = 0.4 stays 0.4, whether K becomes 1 − Na (0.7) or Na (0.3).
+    const alkali = withEqualTies([row("occ_Na", "occupancy", 0.3), row("occ_K", "occupancy", 0.6), row("occ_Li", "occupancy", 0.1)], { complement: ["occ_K", "occ_Li"] });
+    for (const tie of [{ complement: ["occ_Na", "occ_K"] as const }, { equal: ["occ_Na", "occ_K"] }]) {
+      expect(withEqualTies(alkali, { ...tie, release: ["occ_Li"] })[2]).toEqual(row("occ_Li", "occupancy", 0.4, { initialValue: 0.1, fixed: true }));
+    }
+  });
+
   it("refuses what cannot be tied", () => {
     expect(() => checkEqualTies(rows, { equal: ["B_W1"] })).toThrow(/at least two/);
     expect(() => checkEqualTies(rows, { equal: ["B_W1", "B_W1"] })).toThrow(/twice/);

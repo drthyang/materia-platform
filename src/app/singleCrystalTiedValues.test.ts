@@ -204,7 +204,9 @@ describe("the esd beside a tied row", () => {
 describe("Refine structure frees the positions and the ADPs and no other row", () => {
   it("held occupancies, scale and extinction and a tied B stay as set: in the counts, the report, a saved project and the next Refine", async () => {
     const held = { occ_O2: 0.9, occ_O3: 0.8, scale: 4, extinction: 0 };
-    const set = withFixed(Object.entries(held).reduce((m, [id, value]) => withParameter(m, id, { value }), tiedB()), Object.keys(held).map((id) => ({ id, fixed: true })));
+    // The tied row marked free, as an earlier version saved it.
+    const freeTie: SingleCrystalPageModel = { ...tiedB(), params: tiedB().params.map((p) => (p.id === "B_O1" ? { ...p, fixed: false } : p)) };
+    const set = withFixed(Object.entries(held).reduce((m, [id, value]) => withParameter(m, id, { value }), freeTie), Object.keys(held).map((id) => ({ id, fixed: true })));
     const m = withFit(set, await singleCrystalFit(client, set, true));
     // By hand: 4 atoms × 3 coordinates and 4 B less the tied one refine, 15 rows.
     const { rows, agreement } = pageView(m).comparison;

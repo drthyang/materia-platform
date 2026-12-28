@@ -53,7 +53,8 @@ Both paths then apply parameters with
 - `mergeEquivalents` keeps one reflection per class: the 1/σ²-weighted mean, with
   σ the larger of the propagated error and the sample scatter
   ([merge.ts](../src/core/diffraction/merge.ts)).
-- A SHELX file in batches has a scale for each, which the fit finds: equivalents
+- A SHELX file in batches has a scale for each after the first, held at 1
+  on load and refined once freed: equivalents
   merge within a batch only, and R_int, the redundancy and the count by batch compare
   measurements of one batch. A time-of-flight file's runs come on one scale and are
   compared together.
