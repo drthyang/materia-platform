@@ -1,0 +1,38 @@
+# Held and tied values stay as set
+
+2026-12-28
+
+Four small errors on the rows a user holds or ties. The first is on the crystal page. The other three are in `src/core/refinement/constraints.ts`.
+
+## Before and after
+
+| | Before | After |
+| --- | --- | --- |
+| 1. Refine structure with held rows | The fit left held occupancies, scales, extinction and moments alone, but afterwards marked them free. The page counted them in its GooF, the report gave too many free parameters, and the next Refine moved them. | They stay held. Positions and ADPs are freed, as the user guide says. |
+| 2. Li = 1 − K, then K = 1 − Na | Li was released at its old value without a word. With Na 0.3: K 0.7, Li 0.4. | Li follows Na: K 0.7, Li 0.3. |
+| 3. O3 = O2, then O2 = 1 − O1 | O3 was released at its old value. | O3 = 1 − O1, as O2. |
+| 4. Na1 = O2 and O2 = 1 − Na1 in one call | Both accepted, and one was dropped. | Refused with the sentence a separate call gets: "occ_Na1 is itself tied (= occ_O2)…". |
+
+- **Error 1.** The function gave the rows to the fit with the right marks and then marked every row free. That line is gone, with the exception for a satellites batch's scale that it needed. A tied B or U is no longer marked free either: the panel counted it as a free row.
+- **Errors 2 and 3** have one cause and one cure. An equal tie took along the rows that followed its new follower; a complement did not. Both now go through the same lines.
+- **Error 4.** Each tie of a call is checked against the rows as the ties before it leave them. This also refuses two equal groups where the first ties the row that leads the second; before, the second group's rows were released without a word.
+
+## What users see
+
+After Refine structure, occupancies that were held (all are when a file is loaded) are still held, so the GooF on the page can be slightly lower than before, and Refine after it no longer moves them. In an invented crystal of four atoms with two occupancies held at 0.90 and 0.80, the page's GooF was 8.145 with 20 rows counted; it is 8.093 with the 16 that refined. The next Refine moved the two to 0.60 and 0.40; now they stay.
+
+The values, esds and agreement that Refine structure finds do not change. No sentence, default or project-file field changes. A project saved after Refine structure by an earlier version opens with the marks it was saved with.
+
+## Evidence
+
+- Each error has a test that fails on main (6a7e02f2), with values worked out by hand: the GooF from χ² and 15 refined rows (4 atoms × 3 coordinates, 4 B less one tied), and the occupancies from their sums.
+- Refine structure against main's own page code, four cases (all rows free, as loaded, two occupancies held, B and occupancies tied): values, esds and result identical. With all rows free the marks are identical too.
+- 70,729 accepted random tie changes on five occupancies: where no row followed the complement's second occupancy, the rows are identical to main's. No tie was dropped (3,887 of these changes dropped one on main).
+- One present test held the old behaviour: "Refine structure on a plain two-batch nuclear file marks bscale_2 free, as main does" (`satelliteBatchScale.test.ts`). It now says that the scale stays held.
+
+## Not done
+
+- **One row tied twice in one call** (B = A and B = 1 − A, or B = A and B = C): the later tie wins without a word, as before. The present sentences do not fit this case.
+- **A row tied and released in one call**: it ends released, at the new leader's value, as before.
+- Tying U of two atoms ties all six terms, as before.
+- Projects already saved with held rows marked free are not corrected: the file does not say which rows had been held.

@@ -485,6 +485,11 @@ release fixes bugs.
 
 ### Fixed
 
+- On the crystal page, "Refine structure" no longer marks held rows free. Held occupancies, scales,
+  extinction and moments were counted in the page's GooF, and the next Refine moved them. A complement
+  (K = 1 − Na) now takes along the rows that followed its second occupancy, as an equal tie does; before,
+  they were released at their old value without a word. An equal tie and a complement in one call that
+  contradict each other are refused (`docs/reports/2026-12-28-held-and-tied-values.md`).
 - A fit that is still running no longer lands on data or a model that the page took meanwhile. On the
   crystal and powder pages the old file's values, R and fit went onto the new file and were saved with
   it. The page now says that the fit was not kept. The same holds for the powder posterior and the
