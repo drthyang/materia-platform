@@ -113,20 +113,24 @@ export type SingleCrystalCompute = Pick<ComputeClient, "refineSingleCrystalParal
 
 // ── the page as loaded, or as saved ──────────────────────────────────────────
 
+/** The probe and the typed wavelength of a project opened before, for reflections that are not its own. */
+export type CarriedRadiation = Pick<SingleCrystalWorkspace, "probe" | "wavelength">;
+
 /**
  * The page on a structure and a measurement: the probe from the loaded
  * instrument when there is one, a saved workspace's settings when one is
- * reopened, else what the files carry.
+ * reopened, else what the files carry. `carriedRadiation` goes before the
+ * instrument and the file, as a reopened workspace's does.
  */
-export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystalDataset, opts: { readonly instrumentProbe?: "xray" | "neutron"; readonly restore?: SingleCrystalWorkspace } = {}): SingleCrystalPageModel {
+export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystalDataset, opts: { readonly instrumentProbe?: "xray" | "neutron"; readonly restore?: SingleCrystalWorkspace; readonly carriedRadiation?: CarriedRadiation } = {}): SingleCrystalPageModel {
   // Without a fit of other reflections: equivalents merged across batches, or satellites taken for nuclear reflections (the shell has taken it off already, with its note).
   const r = opts.restore ? withoutMergedSatellitesFit([loaded], withoutSatelliteFit([loaded], withoutCrossBatchFit([loaded], opts.restore).workspace).workspace).workspace : undefined;
   const seed: SingleCrystalPageModel = {
     loaded,
     dataset,
     inverted: r?.inverted ?? false,
-    wavelength: r?.wavelength ?? null,
-    probe: r?.probe ?? opts.instrumentProbe ?? dataset.radiation.kind,
+    wavelength: (r ?? opts.carriedRadiation)?.wavelength ?? null,
+    probe: (r ?? opts.carriedRadiation)?.probe ?? opts.instrumentProbe ?? dataset.radiation.kind,
     extinctionModel: r?.extinctionModel ?? dataset.extinctionModel ?? "shelx",
     weighting: r?.weighting ?? dataset.weighting ?? null,
     twinLaws: r?.twinLaws ?? dataset.twinLaws ?? [],
