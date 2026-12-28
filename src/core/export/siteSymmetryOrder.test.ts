@@ -127,7 +127,7 @@ describe("a grey magnetic group", () => {
     const saved = model("F m -3 m", 90, ["Fe1", "Fe", [0.25, 0.25, 0.25], 1], ["O1", "O", [0.1557, 0.1557, 0.1557], 1], ["C1", "C", [0.11, 0.23, 0.37], 1]);
     const s: StructureModel = { ...saved, cell: { ...saved.cell, c: 4 } };
     const plain = s.spaceGroup.operations.map((o) => ({ ...o, timeReversal: 1 as const }));
-    const written = (operations: MagneticModel["operations"]): string[] => orders(magneticStructureToMcif(s, { id: "g", structureId: "m", propagation: [[0, 0, 0]], operations, moments: [] }));
+    const written = (operations: NonNullable<MagneticModel["operations"]>): string[] => orders(magneticStructureToMcif(s, { id: "g", structureId: "m", propagation: [[0, 0, 0]], operations, moments: [] }));
     expect(written(plain)).toEqual(["24", "6", "1"]);
     expect(written([...plain, ...plain.map((o) => ({ ...o, timeReversal: -1 as const }))])).toEqual(["24", "6", "1"]);
   });
