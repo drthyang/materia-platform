@@ -238,13 +238,17 @@ function copiesAround(structure: StructureModel, x: Vec3): { readonly images: re
  * The sites that lie almost on a special position and are counted there more
  * often than on it (0.333, 0.667 for ⅓, ⅔ is outside SNAP_TOLERANCE, so the
  * snap leaves it). Only names them, for the notice of a structure file's load:
- * whether the file rounds the coordinate or the atom is truly split cannot be
- * told from the position. Both counts are the engine's own (siteMultiplicity);
- * the special position is the repeated average of the copies around the site.
+ * the position alone does not tell a rounded coordinate from an atom that is
+ * truly split. A site whose file says it is split is left out: its stated
+ * multiplicity is the count it has, or its disorder group is negative
+ * (SHELXL's PART −n, split about a special position). Both counts are the
+ * engine's own (siteMultiplicity); the special position is the repeated
+ * average of the copies around the site.
  */
 export function nearSpecialSites(structure: StructureModel): NearSpecialSite[] {
   const ops = structure.spaceGroup.operations;
   return structure.sites.flatMap((site) => {
+    if ((site.disorder?.group ?? 0) < 0) return [];
     let around = copiesAround(structure, site.position);
     if (!around.apart) return [];
     let x = site.position;
@@ -253,6 +257,6 @@ export function nearSpecialSites(structure: StructureModel): NearSpecialSite[] {
       around = copiesAround(structure, x);
     }
     const count = siteMultiplicity(ops, site.position), specialCount = siteMultiplicity(ops, x);
-    return count > specialCount ? [{ label: site.label, count, specialCount }] : [];
+    return count > specialCount && site.multiplicity !== count ? [{ label: site.label, count, specialCount }] : [];
   });
 }
