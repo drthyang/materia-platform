@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
  * A reflection file that names another probe than the page calculates with: the page says so in one sentence.
- * Every case holds the text against the probe and the wavelength in the project the app itself saves.
+ * Every case holds the text against the probe in the project the app itself saves.
  */
 import { afterEach, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
@@ -93,6 +93,12 @@ async function app() {
     save,
   };
 }
+const step = async (dir: "Back" | "Forward"): Promise<void> => {
+  const button = [...document.querySelectorAll<HTMLButtonElement>(`button[title^="${dir} one step"]`)].find((b) => !b.disabled);
+  expect(button, `${dir} one step`).toBeDefined();
+  await act(async () => { button!.click(); });
+  await settle();
+};
 type Driven = Awaited<ReturnType<typeof app>>;
 const press = async (label: string): Promise<void> => {
   await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label && shown(b))!.click(); });
@@ -106,9 +112,9 @@ const typeWavelength = async (value: string): Promise<void> => {
 
 const NAMES = { "x-ray": "X-rays", neutron: "neutrons" } as const;
 const PAGE = { xray: "X-rays", neutron: "neutrons" } as const;
-const sentence = (what: string, page: { probe: string; wavelength: number | null }): string =>
-  `${what}, but the page stays on ${PAGE[page.probe as "xray"]}, λ ${page.wavelength} Å. If the file is right, switch the probe on the page.`;
-const about = (a: Driven): string[] => a.alerts().filter((t) => t.includes("the page stays on"));
+const sentence = (what: string, page: { probe: string }): string =>
+  `${what}, but the page is set to ${PAGE[page.probe as "xray"]}. If the ${what.startsWith("The structure file") ? "structure file" : "file"} is right, switch the probe on the page.`;
+const about = (a: Driven): string[] => a.alerts().filter((t) => t.includes("the page is set to"));
 
 /** The ways to a page on X-rays, and to one on neutrons. */
 const ways: Record<string, { probe: "xray" | "neutron"; go: (a: Driven) => Promise<unknown> }> = {
@@ -157,55 +163,99 @@ it.each(Object.keys(ways))("%s, then a bare .hkl: no sentence", async (way) => {
   expect(about(a)).toEqual([]);
 });
 
-it("the wavelength said is the page's own, not the file's", async () => {
-  const a = await app();
-  await ways["the open page switched to X-rays"]!.go(a);
-  await typeWavelength("0.5");
-  await a.data(file("n.cif", "neutron", 2.5));
-  const alerts = about(a);
-  const page = await a.page();
-  expect(page).toEqual({ probe: "xray", wavelength: 0.5 });
-  expect(alerts).toEqual([sentence("“n.cif” names neutrons", page)]);
-});
-
-it("the sentence goes when the page is switched, stays away when it is switched back, and can be dismissed", async () => {
+it("the line follows the page's switch; dismissed, it is hidden until the next switch or load", async () => {
   const a = await app();
   await ways["an open neutron page"]!.go(a);
-  await a.data(file("x.cif", "x-ray", 0.71073));
-  expect(about(a)).toHaveLength(1);
+  const xray = file("x.cif", "x-ray", 0.71073);
+  const line = [sentence("“x.cif” names X-rays", { probe: "neutron" })];
+  await a.data(xray);
+  expect(about(a)).toEqual(line);
   await press("X-ray");
   expect(about(a)).toEqual([]);
   await press("Neutron");
-  expect(about(a)).toEqual([]);
-  await a.data(file("x.cif", "x-ray", 0.71073));
-  await a.dismiss("the page stays on");
+  expect(about(a)).toEqual(line);
+  await a.dismiss("the page is set to");
   await typeWavelength("0.6");
   expect(about(a)).toEqual([]);
+  await press("X-ray");
+  await press("Neutron");
+  expect(about(a)).toEqual(line);
+  await a.dismiss("the page is set to");
+  await a.data(xray);
+  expect(about(a)).toEqual(line);
 });
 
-it("the next file, and an opened project, take the sentence away", async () => {
+it("Back and Forward: the line is there wherever the file and the page differ, and nothing of it is saved", async () => {
   const a = await app();
   await ways["an open neutron page"]!.go(a);
-  const project = await a.save();
   await a.data(file("x.cif", "x-ray", 0.71073));
+  const line = about(a);
+  expect(line).toHaveLength(1);
+  await typeWavelength("0.6");
+  await step("Back");
+  expect(await a.page()).toEqual({ probe: "neutron", wavelength: 0.71073 });
+  expect(about(a)).toEqual(line);
+  await step("Forward");
+  expect(about(a)).toEqual(line);
+  await press("X-ray");
+  expect(about(a)).toEqual([]);
+  await step("Back");
+  expect(about(a)).toEqual(line);
+  expect(JSON.stringify(await a.save())).not.toMatch(/probeNamed|noWavelength|is set to/);
+});
+
+it("the next file, and a project opened over it, take the line away, also where the project holds the same data", async () => {
+  const a = await app();
+  await ways["an open neutron page"]!.go(a);
+  await a.data(file("x.cif", "x-ray", 0.71073));
+  const project = await a.save();
+  expect(about(a)).toHaveLength(1);
   await a.data(bare());
   expect(about(a)).toEqual([]);
   await a.data(file("x.cif", "x-ray", 0.71073));
   expect(about(a)).toHaveLength(1);
   await a.open(project);
+  expect((await a.page()).probe).toBe("neutron");
   expect(about(a)).toEqual([]);
 });
 
-it.each([["x-ray", "an open neutron page"], ["neutron", "the open page switched to X-rays"]] as const)("a file that names %s without a wavelength on %s: the notice does not claim the radiation the page does not use", async (probe, way) => {
+it("a file of the same name that names the other probe: the line follows the file loaded last", async () => {
+  const a = await app();
+  await ways["an open neutron page"]!.go(a);
+  await a.data(file("s.cif", "x-ray", 0.71073));
+  expect(about(a)).toHaveLength(1);
+  await a.data(file("s.cif", "neutron", 0.71073));
+  expect(about(a)).toEqual([]);
+  await press("X-ray");
+  expect(about(a)).toEqual([sentence("“s.cif” names neutrons", { probe: "xray" })]);
+  await step("Back");
+  expect(about(a)).toEqual([]);
+  // The same for the partner, where Back does reach the earlier file: it is not remembered, and nothing wrong is said of it.
+  await a.data(file("s_mag.cif", "x-ray", 0.71073));
+  expect(about(a)).toHaveLength(1);
+  await a.data(file("s_mag.cif", "neutron", 0.71073));
+  expect(about(a)).toEqual([]);
+  await step("Back");
+  expect(about(a)).toEqual([]);
+});
+
+it.each([["x-ray", "an open neutron page"], ["neutron", "the open page switched to X-rays"]] as const)("a file that names %s without a wavelength on %s: the notice says the wavelength assumed, not a probe the page does not use", async (probe, way) => {
   const a = await app();
   await ways[way]!.go(a);
   await a.data(file("half.cif", probe));
-  const alerts = a.alerts();
+  const wavelength = probe === "x-ray" ? 0.71073 : 1.54;
+  const note = `Read “half.cif”: The CIF names ${NAMES[probe]} but gives no wavelength. MATERIA assumed λ ${wavelength} Å. Change it if that is wrong.`;
+  const line = sentence(`“half.cif” names ${NAMES[probe]}`, { probe: ways[way]!.probe });
+  expect(a.alerts()).toEqual([note, line]);
+  await a.dismiss("the page is set to");
+  expect(a.alerts()).toEqual([note]);
   await press(probe === "x-ray" ? "X-ray" : "Neutron");
+  // The two agree: the reader's own words, as on main.
   expect(a.alerts()).toEqual([`Read “half.cif”: The CIF names ${NAMES[probe]} but gives no wavelength. MATERIA ${probe === "x-ray" ? "assumed X-rays at 0.71073 Å (Mo Kα). Change it if that is wrong" : "used neutrons at 1.54 Å"}.`]);
-  // Read last: saving takes the reader's notice away.
   await press(probe === "x-ray" ? "Neutron" : "X-ray");
-  expect(alerts).toEqual([`Read “half.cif”: The CIF names ${NAMES[probe]} but gives no wavelength.`, sentence(`“half.cif” names ${NAMES[probe]}`, await a.page())]);
+  expect(a.alerts()).toEqual([note, line]);
+  // Read last: saving takes the reader's notice away.
+  expect(await a.page()).toEqual({ probe: ways[way]!.probe, wavelength });
 });
 
 it("a time-of-flight page: neutrons of one wavelength are said, neutrons without one are no contradiction", async () => {
@@ -213,30 +263,43 @@ it("a time-of-flight page: neutrons of one wavelength are said, neutrons without
   await ways["an open neutron page"]!.go(a);
   await press("TOF");
   await a.data(file("n.cif", "neutron", 2.5));
-  expect(about(a)).toEqual(["“n.cif” names neutrons of one wavelength, but the page stays on time-of-flight neutrons. If the file is right, switch the probe on the page."]);
+  expect(about(a)).toEqual(["“n.cif” names neutrons of one wavelength, but the page is set to time-of-flight neutrons. If the file is right, switch the probe on the page."]);
   expect((await a.page()).probe).toBe("neutron-tof");
   await a.data(file("n.cif", "neutron"));
   expect(about(a)).toEqual([]);
 });
 
-it("a magnetic partner file that names another probe than the page", async () => {
+it("the nuclear and the magnetic partner file each have their line", async () => {
   const a = await app();
   await ways["an open neutron page"]!.go(a);
+  await a.data(file("x.cif", "x-ray", 0.71073));
+  const [nuclear, partner] = [sentence("“x.cif” names X-rays", { probe: "neutron" }), sentence("“x_mag.cif” names X-rays", { probe: "neutron" })];
   const status = await a.data(file("x_mag.cif", "x-ray", 0.71073));
   expect(status).toMatch(/^\[status\] Loaded magnetic “x_mag\.cif” .*co-refinement ready\.$/);
-  const alerts = about(a);
-  expect(alerts).toEqual([sentence("“x_mag.cif” names X-rays", await a.page())]);
+  expect((await a.page()).probe).toBe("neutron");
+  expect(about(a)).toEqual([nuclear, partner]);
+  await a.dismiss(nuclear);
+  expect(about(a)).toEqual([partner]);
+  // The page calculates the partner with its own wavelength, so none is said to be assumed.
+  await a.data(file("half_mag.cif", "x-ray"));
+  expect(a.alerts()).toEqual(["Read “half_mag.cif”: The CIF names X-rays but gives no wavelength.", nuclear, sentence("“half_mag.cif” names X-rays", { probe: "neutron" })]);
+  await step("Back");
+  expect(about(a)).toEqual([nuclear]);
+  await step("Forward");
+  expect(about(a)).toEqual([nuclear, sentence("“half_mag.cif” names X-rays", { probe: "neutron" })]);
   await a.data(file("n_mag.cif", "neutron", 1.54));
-  expect(about(a)).toEqual([]);
+  expect(about(a)).toEqual([nuclear]);
 });
 
-it("a bare .hkl after a SHELX .ins: the wavelength of its CELL is X-rays, and a neutron page says that it stays", async () => {
+it("a bare .hkl after a SHELX .ins: its CELL gives X-rays, a neutron page says so, until the .ins is replaced", async () => {
   const a = await app();
   await a.structure(new File([INS], "s.ins"));
   expect(await a.data(bare())).toContain("X-ray, λ 0.71073 Å, as the structure file's CELL gives it");
   expect(about(a)).toEqual([]);
   await press("Neutron");
   await a.data(bare());
-  const alerts = about(a);
-  expect(alerts).toEqual([sentence("The structure file's CELL gives X-rays", await a.page())]);
+  expect(about(a)).toEqual([sentence("The structure file's CELL gives X-rays", await a.page())]);
+  await a.structure();
+  expect((await a.page()).probe).toBe("neutron");
+  expect(about(a)).toEqual([]);
 });

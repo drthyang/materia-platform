@@ -49,7 +49,7 @@ import { currentDataBank, dataBankRef, dataBanksOf, defaultDataBank } from "@/ap
 import { defaultInstrumentById, defaultStepLabel, defaultUncovered } from "@/app/defaultInstruments";
 import { bankCoverage, followNote, startingPointStepLabel, startingPointWarning, switchedRows, withStartingPoint } from "@/app/bankFollow";
 import { landData, type DataBankSwitch, type DataLanding } from "@/app/bankKeep";
-import { loadReflectionDataset, describeDrops, readNote, otherProbe, withoutAssumed, READ_NOTE, type LoadedReflections } from "@/app/loadData";
+import { loadReflectionDataset, describeDrops, readNote, otherProbe, otherProbeNote, isDataOf, READ_NOTE, type LoadedReflections } from "@/app/loadData";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
 import { loadLocalDemoModule, localDemoAvailable } from "@/app/localDemoGate";
 import { DEMOS, type DemoId } from "@/app/demos";
@@ -276,8 +276,11 @@ export function App(): JSX.Element {
   // A PDF file that names no radiation is read as X-ray data; the user says
   // when it is neutron data, and the file loads again as such.
   const [radiationNotice, setRadiationNotice] = useState<{ readonly text: string; readonly neutron: () => void } | null>(null);
-  // The reflection file just read, and the sentence where it names another probe than the page calculates with; gone when the two agree.
-  const [fileRead, setFileRead] = useState<{ readonly loaded: LoadedReflections; readonly text: string | null } | null>(null);
+  // The reflection files loaded last, for what they name: without their rows, and never in the project.
+  const [filesRead, setFilesRead] = useState<{ readonly nuclear?: LoadedReflections; readonly partner?: LoadedReflections }>({});
+  // The probe the crystal page calculates with, and the lines dismissed since the last load or switch.
+  const [scPage, setScPage] = useState<{ readonly probe: SingleCrystalWorkspace["probe"] | null; readonly hidden: readonly string[] }>({ probe: null, hidden: [] });
+  const announce = useRef<LoadedReflections | null>(null);
   // A SHELX .ins/.res loaded as the structure: its wavelength (for reflection files that name none) and its instructions, for the page and the Agent.
   const [structureFile, setStructureFile] = useState<{ readonly name: string; readonly wavelength: number; readonly hklf?: number; readonly notes: readonly string[] } | null>(null);
   // How the loaded powder file was classified — shown on the Data card, so the
@@ -387,21 +390,24 @@ export function App(): JSX.Element {
     }, 0);
   }, [stepRequest, setHistory]);
 
-  // The page's own effects have run: its probe is read from what it would save, never foretold (its data can be a render behind).
+  // The page's own effects have run: its probe is read from what it would save, never foretold.
   useEffect(() => {
-    if (!fileRead) return;
-    const { loaded, text: before } = fileRead;
-    const page = loaded.dataset === scDataset || loaded.dataset === scMagneticDataset ? scExports.current?.projectWorkspace?.() : null;
-    const text = page?.technique === "singleCrystal" ? otherProbe(loaded, { ...page, dataset: scDataset ?? page.dataset }) : null;
-    if (before === null && loaded.dataset === scDataset) {
-      setMessage(
-        `Loaded single-crystal “${loaded.dataset.name}” · ${loaded.kept} reflections [${loaded.format}]` +
-        `${loaded.radiationNamed && !text ? ` · ${loaded.radiationNamed}` : ""}` +
-        `${describeDrops(loaded)}. Merge report + F² refinement ready.${text ? ` ${text}` : ""}`,
-      );
-    }
-    if (text === null || text !== before) setFileRead(text ? { loaded, text } : null);
-  }, [fileRead, stepRequest, scDataset, scMagneticDataset, setMessage]);
+    const page = scDataset ? scExports.current?.projectWorkspace?.() : null;
+    const probe = page?.technique === "singleCrystal" ? page.probe : null;
+    setScPage((p) => (p.probe === probe ? p : { probe, hidden: [] }));
+    const loaded = announce.current;
+    announce.current = null;
+    if (!loaded) return;
+    const other = otherProbe(loaded, probe);
+    setMessage(
+      `Loaded single-crystal “${loaded.dataset.name}” · ${loaded.kept} reflections [${loaded.format}]` +
+      `${loaded.radiationNamed && !other ? ` · ${loaded.radiationNamed}` : ""}${describeDrops(loaded)}. Merge report + F² refinement ready.${other ? ` ${other}` : ""}`,
+    );
+  }, [stepRequest, scDataset, scMagneticDataset, restore.token, setMessage]);
+  // The CELL's word holds while a SHELX file is the structure.
+  const otherProbes = ([[scDataset, filesRead.nuclear], [scMagneticDataset, filesRead.partner]] as const).map(([data, file]) =>
+    data && file && isDataOf(file, data) && (structureFile || !file.probeNamed?.cell) ? otherProbe(file, scPage.probe) : null);
+  const noticeOf = [filesRead.nuclear, filesRead.partner].find((f) => f && notice !== null && readNote(f, f.dataset.name) === notice && otherProbe(f, scPage.probe));
 
   // The mark Close compares with, taken once the project has settled. An engine
   // finishes putting a project on screen in effects of its own (a restored fit
@@ -694,6 +700,7 @@ export function App(): JSX.Element {
     setNotice(null);
     setDetection(null);
     setHistory(null);
+    setFilesRead({});
     // The Agent's records belong to the project that is gone, as does the mark.
     agentRecordsRef.current = {};
     setAgentRecords({});
@@ -707,6 +714,7 @@ export function App(): JSX.Element {
 
   /** The bundled demos — one per workflow, each a converged snapshot. */
   function onLoadDemo(kind: DemoId): void {
+    setFilesRead({});
     // A demo is the bundled snapshot, not the user's project.
     setProjectMeta(null);
     setDetection(null);
@@ -925,6 +933,7 @@ export function App(): JSX.Element {
     }
     const { snapped } = reopened;
     applyWorkspace(file.structures, file.workspace, reopened.keepPowderRows);
+    setFilesRead({});
     const structures = file.structures;
     const ws = file.workspace;
     setOwnStructure(true);
@@ -1018,6 +1027,11 @@ export function App(): JSX.Element {
     setDemoActive(false);
   }
 
+  function fileRead(role: "nuclear" | "partner", loaded: LoadedReflections): void {
+    setFilesRead((files) => ({ ...files, [role]: { ...loaded, leftOut: [], dataset: { ...loaded.dataset, reflections: [] } } }));
+    setScPage((p) => ({ ...p, hidden: [] }));
+  }
+
   /** The rows of a data file that gave no point or reflection, said in the notice bar once the file is on the page. */
   function sayLeftOut(name: string, rows: readonly LeftOutRow[]): void {
     if (rows.length > 0) setNotice(`${ROWS_LEFT_OUT}${name}”: ${leftOutText(rows)}.`);
@@ -1103,7 +1117,8 @@ export function App(): JSX.Element {
           if (read) setNotice(read);
           setDetection(null);
           requestStep("load", `Loaded ${file.name}`, true);
-          setFileRead({ loaded, text: null });
+          announce.current = loaded;
+          fileRead("nuclear", loaded);
           return;
         }
         const leftOut = applyPowder(text, file.name, fmt, tag);
@@ -1128,7 +1143,7 @@ export function App(): JSX.Element {
         dataAccepted();
         sayLeftOut(file.name, loaded.leftOut ?? []);
         setScMagneticDataset(loaded.dataset);
-        setFileRead({ loaded, text: null });
+        fileRead("partner", loaded);
         const read = readNote(loaded, file.name);
         if (read) setNotice(read);
         requestStep("load", `Loaded magnetic ${file.name}`);
@@ -1532,7 +1547,7 @@ export function App(): JSX.Element {
       />
       {notice && (
         <div role="alert" style={noticeBar}>
-          <span style={{ flex: 1 }}>{fileRead?.text ? withoutAssumed(notice) : notice}</span>
+          <span style={{ flex: 1 }}>{noticeOf ? otherProbeNote(noticeOf, noticeOf !== filesRead.partner && scPage.probe !== "neutron-tof") : notice}</span>
           {settingChoice?.candidates.map((c) => (
             <button key={c.symbol} onClick={() => settingChoice.pick(c.symbol)} style={noticeAction} title={`Hall symbol ${c.hall}`}>
               Use {c.symbol} ({c.description})
@@ -1550,12 +1565,12 @@ export function App(): JSX.Element {
           <button onClick={() => setRadiationNotice(null)} style={noticeClose} title="Keep X-ray">✕</button>
         </div>
       )}
-      {fileRead?.text && (
-        <div role="alert" style={noticeBar}>
-          <span style={{ flex: 1 }}>{fileRead.text}</span>
-          <button onClick={() => setFileRead(null)} style={noticeClose} title="Dismiss">✕</button>
+      {[...new Set(otherProbes)].map((text) => text && !scPage.hidden.includes(text) && (
+        <div key={text} role="alert" style={noticeBar}>
+          <span style={{ flex: 1 }}>{text}</span>
+          <button onClick={() => setScPage((p) => ({ ...p, hidden: [...p.hidden, text] }))} style={noticeClose} title="Dismiss">✕</button>
         </div>
-      )}
+      ))}
       {autosaveOffer && !hasContent && (
         <div role="status" style={offerBar}>
           <span style={{ flex: 1 }}>
