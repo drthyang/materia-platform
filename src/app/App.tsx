@@ -652,8 +652,8 @@ export function App(): JSX.Element {
           clearCifNotice();
           showSnapNote(snapped, file.name, leftAsRead, nearSpecialNote(parsed));
           if (replace) recordNow("edit"); // unrecorded changes become a step first
-          setInsFile({ structure: parsed, name: file.name, wavelength: instructions.wavelength, ...(instructions.hklf !== undefined ? { hklf: instructions.hklf } : {}), notes: shelxNotes(instructions) });
           setPage(structurePage({ ...parsed, id: "loaded" }));
+          setInsFile({ structure: parsed, name: file.name, wavelength: instructions.wavelength, ...(instructions.hklf !== undefined ? { hklf: instructions.hklf } : {}), notes: shelxNotes(instructions) });
           setOwnStructure(true);
           setDemoActive(false);
           setMessage(`Loaded SHELX ${file.name}: ${parsed.name} (${parsed.sites.length} sites, ${parsed.spaceGroup.hermannMauguin ?? "the file's symmetry"}) · λ ${instructions.wavelength} Å${instructions.twin ? " · TWIN" : ""}. A reflection file without a radiation of its own is read as X-ray at this λ.${replaced}`);
@@ -662,23 +662,18 @@ export function App(): JSX.Element {
         }
         const { structure: parsed, magnetic, snapped, symbolNote, numberNote } = parseMagneticCif(text, "loaded", spaceGroupSetting ? { spaceGroupSetting } : {});
         if (replace) recordNow("edit");
-        setInsFile(null);
         clearCifNotice();
         showSnapNote(snapped, file.name, [], nearSpecialNote(parsed), symbolNote, numberNote);
+        const model = magnetic ? { ...magnetic, structureId: "loaded" } as MagneticModel : undefined;
+        setPage(structurePage({ ...parsed, id: "loaded" }, model));
+        setInsFile(null);
+        setOwnStructure(true);
+        setDemoActive(false);
         if (magnetic) {
-          // Drive the powder view from the magnetic structure so the plot shows
-          // the nuclear + magnetic pattern and reflection ticks.
-          const magStructure = { ...parsed, id: "loaded" };
-          setPage(structurePage(magStructure, { ...magnetic, structureId: "loaded" } as MagneticModel));
-          setOwnStructure(true);
-          setDemoActive(false);
           setMessage(`Loaded magnetic CIF: ${parsed.name} · ${magnetic.moments.length} moments · ${parsed.spaceGroup.hermannMauguin ?? "BNS"}. Nuclear + magnetic pattern shown.${replaced}`);
           recordLoad(`${parsed.name} (magnetic CIF)`);
           return;
         }
-        setPage(structurePage({ ...parsed, id: "loaded" }));
-        setOwnStructure(true);
-        setDemoActive(false);
         setMessage(replace
           ? `Replaced the structure with ${parsed.name} (${parsed.sites.length} sites, ${parsed.spaceGroup.operations.length} symmetry ops).${replaced}`
           : `Loaded CIF: ${parsed.name} (${parsed.sites.length} sites, ${parsed.spaceGroup.operations.length} symmetry ops). Load button is now "Add CIF…" to add impurity/secondary phases.`);

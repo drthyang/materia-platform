@@ -489,7 +489,8 @@ release fixes bugs.
   crystal and then a bare `.hkl`, the reflections got the CELL wavelength of the `.ins` without a word.
   The same happened after Back to another structure. Its HKLF code and its notes for the Copilot and the
   report stayed too. They are now used only while the structure on the page is that file's; otherwise a
-  file is read as if no `.ins` had been loaded. Check the wavelength of reflections loaded this way before
+  file is read as if no `.ins` had been loaded. A structure file refused as too large no longer changes
+  which `.ins` is in force. Check the wavelength of reflections loaded this way before
   (`docs/reports/2026-12-28-old-ins.md`).
 - A fit that is still running no longer lands on data or a model that the page took meanwhile. On the
   crystal and powder pages the old file's values, R and fit went onto the new file and were saved with

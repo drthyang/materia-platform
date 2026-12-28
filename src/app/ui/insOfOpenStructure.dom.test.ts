@@ -111,7 +111,6 @@ async function app() {
       await act(async () => { ((agent.host as AgentHost).port() as unknown as { addAntisite: (a: string, b: string) => void }).addAntisite("Mn1", "O1"); });
       await settle(60);
     },
-    alerts: (): string[] => [...host.querySelectorAll('[role="alert"] > span')].map((e) => e.textContent!),
     /** The .ins's instructions as the Agent reads them. */
     notes: (): readonly string[] | undefined => {
       const state = (agent.host as AgentHost).port()?.state();
@@ -180,6 +179,7 @@ const OPENED: Record<string, Made> = {
   "a project that differs in its name alone opened": [twin.replace("data_Alpha", "data_Other"), "powder"],
   "a project that differs in its cell alone opened": [twin.replace("_length_a 5.1", "_length_a 5.2"), "powder"],
   "a project that differs in its symmetry alone opened": [twin.replace("'P 1'", "'P -1'").replace("x,y,z\n", "x,y,z\n-x,-y,-z\n"), "powder"],
+  "a project that differs in a label alone opened": [twin.replace("Mn1 Mn", "Mn2 Mn"), "powder"],
   "a project that differs in an element alone opened": [twin.replace("Mn1 Mn", "Mn1 Fe"), "powder"],
 };
 const GONE: Record<string, Way> = {
@@ -194,6 +194,8 @@ const HELD: Record<string, { readonly wavelength?: number; readonly way: Way }> 
   "a powder file and a PDF file": { way: async (a, h) => { await withPowder(a, h); await a.data("p.gr", PDF); } },
   "a refused project": { way: async (a, h) => { await start(a, h); expect(await a.open('{"schemaVersion": 1, "structures": []}')).toMatch(/failed/); } },
   "a refused .ins": { way: async (a, h) => { await withPowder(a, h); expect(await a.replace("bad.ins", "TITL x\nCELL 0.9 1 2\nEND\n")).toMatch(/failed/); } },
+  "a too large .ins": { way: async (a, h) => { await withPowder(a, h); expect(await a.replace("big.ins", insText("Big", 0.9, 2e5, h))).toMatch(/failed.*too large/); } },
+  "a too large CIF": { way: async (a, h) => { await withPowder(a, h); expect(await a.replace("big.cif", cifText("big", 2e5))).toMatch(/failed.*too large/); } },
   "a phase added": { way: async (a, h) => { await withPowder(a, h); await a.phase("o.cif", cifText("other", 8.3)); } },
   "a refinement": { way: async (a, h) => { await start(a, h); await a.data("r.int", INT); await a.press(/^Refine structure/); await vi.waitFor(async () => expect((await crystal(a)).refinement.lastResult).toBeDefined(), { timeout: 20_000, interval: 100 }); } },
   "a changed weight, Back and Forward": { way: async (a, h) => { await start(a, h); await a.data("r.int", INT); await a.weight("0.05"); await a.step("Back"); await a.step("Forward"); } },
@@ -204,26 +206,16 @@ const HELD: Record<string, { readonly wavelength?: number; readonly way: Way }> 
   "Back and Forward over the .ins": { way: async (a, h) => { await GONE["Back over the .ins to a CIF"]!(a, h); await a.step("Forward"); } },
 };
 
-it.each(Object.keys(GONE))("%s: new reflections get nothing of the .ins", async (name) => {
+it.each([...Object.keys(GONE), ...Object.keys(HELD)])("%s", async (name) => {
   if (OPENED[name]) await project(...OPENED[name]);
-  const a = await app();
-  await GONE[name]!(a, 4);
-  await expectInForce(a, null);
-  await closeApp();
-  const five = await app();
-  await GONE[name]!(five, 5);
-  await expectHklf5(five, false);
-});
-
-it.each(Object.keys(HELD))("%s: the .ins still gives its wavelength, its HKLF and its notes", async (name) => {
-  const { way, wavelength = 0.4 } = HELD[name]!;
+  const { way, wavelength = 0.4 } = HELD[name] ?? { way: GONE[name]!, wavelength: null };
   const a = await app();
   await way(a, 4);
   await expectInForce(a, wavelength);
   await closeApp();
   const five = await app();
   await way(five, 5);
-  await expectHklf5(five, true);
+  await expectHklf5(five, wavelength !== null);
 });
 
 it.each(["crystal", "powder", "pdf"] as const)("a %s project and a bare .hkl save the same project with an .ins loaded before as without", async (page) => {
