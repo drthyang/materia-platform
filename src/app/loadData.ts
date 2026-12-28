@@ -11,6 +11,7 @@
 import { DISPERSION_LINES } from "@/core/scattering/dispersionData";
 import { squaredFromText } from "@/core/diffraction/squaredF";
 import type { StructureModel } from "@/core/crystal/types";
+import type { SingleCrystalWorkspace } from "@/core/project/types";
 import type { PowderPattern, Radiation, SingleCrystalDataset, SingleCrystalReflection } from "@/core/diffraction/types";
 import { radiationOf, type InstrumentParameters } from "@/core/diffraction/instrument";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
@@ -115,6 +116,8 @@ export interface LoadedReflections {
   readonly format: "gsas" | "shelx" | "shelx-cif" | "fcf" | "fullprof" | "sns-tof" | "list";
   /** The radiation the file names (a CIF's), when it names one. */
   readonly radiationNamed?: string;
+  /** The probe the file names, with or without a wavelength; `by`: the structure file's CELL gives it, not the file itself. */
+  readonly probeNamed?: { readonly kind: "xray" | "neutron"; readonly by?: string };
   /** The rows of a plain list that gave no reflection, counted in `dropped` (the other formats give the number alone). */
   readonly leftOut?: readonly LeftOutRow[];
   /** What the reader did with the file that the user has to know: F squared, satellites placed. */
@@ -142,7 +145,7 @@ function extensionOf(name: string): string {
   return dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
 }
 
-function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifReflections>, remarks: string[] = []): { radiation: Radiation; radiationNamed?: string } {
+function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifReflections>, remarks: string[] = []): { radiation: Radiation } & Pick<LoadedReflections, "radiationNamed" | "probeNamed"> {
   const named = cif?.named;
   const embedded = cif?.format === "shelx-cif";
   const several = named?.kinds?.map((k) => ({ xray: "X-rays", neutron: "neutrons", electron: "electrons" })[k]).join(" and ");
@@ -157,8 +160,9 @@ function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifRefl
       remarks.push(`The CIF gives λ ${wavelength} Å but ${several ? `names ${several}` : "names no probe"}. MATERIA assumed ${xray ? "X-rays" : "neutrons"}. Change the probe if that is wrong`);
       return { radiation };
     }
-    return { radiation, radiationNamed: `${xray ? "X-ray" : "neutron"}${name ? ` ${name}` : ""}, λ ${wavelength} Å, as the CIF names it` };
+    return { radiation, radiationNamed: `${xray ? "X-ray" : "neutron"}${name ? ` ${name}` : ""}, λ ${wavelength} Å, as the CIF names it`, probeNamed: { kind } };
   }
+  const own = named?.kind ? { probeNamed: { kind: named.kind } } : {};
   // Embedded HKL without a wavelength keeps its own default, even with CELL; so does a file that names neutrons.
   const useCell = !embedded && cell !== undefined && probe !== "neutron";
   if (named) {
@@ -166,13 +170,13 @@ function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifRefl
     if (probe === "xray" && !useCell) {
       const line = DISPERSION_LINES.find((l) => l.name === `${named.tube} Kα`) ?? DISPERSION_LINES.find((l) => l.name === "Mo Kα")!;
       remarks.push(`${says} MATERIA assumed X-rays at ${line.wavelength} Å (${line.name}). Change it if that is wrong`);
-      return { radiation: { kind: "xray", wavelength: line.wavelength, polarization: 0.5 } };
+      return { radiation: { kind: "xray", wavelength: line.wavelength, polarization: 0.5 }, ...own };
     }
     remarks.push(`${says} MATERIA used ${useCell ? `X-rays at ${cell} Å` : "neutrons at 1.54 Å"}`);
   }
   return useCell
-    ? { radiation: { kind: "xray", wavelength: cell, polarization: 0.5 }, radiationNamed: `X-ray, λ ${cell} Å, as the structure file's CELL gives it` }
-    : { radiation: { kind: "neutron", wavelength: 1.54 } };
+    ? { radiation: { kind: "xray", wavelength: cell, polarization: 0.5 }, radiationNamed: `X-ray, λ ${cell} Å, as the structure file's CELL gives it`, probeNamed: { kind: "xray", by: "The structure file's CELL gives" }, ...own }
+    : { radiation: { kind: "neutron", wavelength: 1.54 }, ...own };
 }
 
 /** The page and the single-crystal tool use the same measurement, radiation and reading notes. */
@@ -182,7 +186,7 @@ export function loadShelxDataset(text: string, id: string, name: string, skipFor
   const cif = parseCifReflections(text, { skipForwardBeam }, remarks);
   if (!cif && extensionOf(name) !== "hkl") return null;
   const parsed = cif ?? parseShelxHkl(text, { skipForwardBeam, ...(opts.hklf !== undefined ? { hklf: opts.hklf } : {}) });
-  const { radiation, radiationNamed } = reflectionRadiation(opts.wavelength, cif, remarks);
+  const { radiation, ...named } = reflectionRadiation(opts.wavelength, cif, remarks);
   if (parsed.fromF) remarks.push(squaredFromText(parsed.fromF));
   const reflections: SingleCrystalReflection[] = parsed.reflections.map((r) => ({
     h: r.h, k: r.k, l: r.l, iObs: r.intensity, sigma: r.sigma, ...(parsed.hasBatches && r.batch !== undefined ? { batch: r.batch } : {}),
@@ -193,7 +197,7 @@ export function loadShelxDataset(text: string, id: string, name: string, skipFor
     dropped: parsed.skipped,
     forwardBeamSkipped: parsed.forwardBeamSkipped,
     format: cif?.format ?? "shelx",
-    ...(radiationNamed ? { radiationNamed } : {}),
+    ...named,
     ...(remarks.length ? { remarks } : {}),
   };
 }
@@ -273,7 +277,7 @@ export function loadReflectionDataset(
   }
   const shelx = loadShelxDataset(text, datasetId, name, skipForwardBeam, opts);
   if (shelx) return shelx;
-  const { radiation, radiationNamed } = reflectionRadiation(opts.wavelength);
+  const { radiation, ...named } = reflectionRadiation(opts.wavelength);
   const { reflections, forwardBeamSkipped, leftOut } = parseHklRows(text, { skipForwardBeam });
   return {
     dataset: { id: datasetId, name, radiation, reflections },
@@ -282,9 +286,23 @@ export function loadReflectionDataset(
     leftOut,
     forwardBeamSkipped,
     format: "list",
-    ...(radiationNamed ? { radiationNamed } : {}),
+    ...named,
   };
 }
+
+/** Where the page (as it would be saved, after the load) calculates with another probe than the file names: one sentence, else null. */
+export function otherProbe({ probeNamed, radiationNamed, dataset }: LoadedReflections, page: Pick<SingleCrystalWorkspace, "probe" | "wavelength" | "dataset">): string | null {
+  const tof = page.probe === "neutron-tof";
+  // Neutrons without a wavelength are no contradiction to time of flight.
+  if (!probeNamed || probeNamed.kind === page.probe || (tof && probeNamed.kind === "neutron" && !radiationNamed)) return null;
+  const says = probeNamed.kind === "xray" ? "X-rays" : tof ? "neutrons of one wavelength" : "neutrons";
+  const wavelength = page.wavelength ?? ("wavelength" in page.dataset.radiation ? page.dataset.radiation.wavelength : 1.54);
+  const stays = tof ? "time-of-flight neutrons" : `${page.probe === "xray" ? "X-rays" : "neutrons"}, λ ${wavelength} Å`;
+  return `${probeNamed.by ?? `“${dataset.name}” names`} ${says}, but the page stays on ${stays}. If the file is right, switch the probe on the page.`;
+}
+
+/** The reader's notice beside that sentence: without the radiation it assumed for the file's probe, which the page does not use. */
+export const withoutAssumed = (note: string): string => note.replace(/(gives no wavelength)\. MATERIA (?:used [^.]*[\d.]+ Å|assumed .*? is wrong)/, "$1");
 
 /**
  * Status-message suffix naming what a reflection load left out, e.g.

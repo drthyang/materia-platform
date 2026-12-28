@@ -49,7 +49,7 @@ import { currentDataBank, dataBankRef, dataBanksOf, defaultDataBank } from "@/ap
 import { defaultInstrumentById, defaultStepLabel, defaultUncovered } from "@/app/defaultInstruments";
 import { bankCoverage, followNote, startingPointStepLabel, startingPointWarning, switchedRows, withStartingPoint } from "@/app/bankFollow";
 import { landData, type DataBankSwitch, type DataLanding } from "@/app/bankKeep";
-import { loadReflectionDataset, describeDrops, readNote, READ_NOTE } from "@/app/loadData";
+import { loadReflectionDataset, describeDrops, readNote, otherProbe, withoutAssumed, READ_NOTE, type LoadedReflections } from "@/app/loadData";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
 import { loadLocalDemoModule, localDemoAvailable } from "@/app/localDemoGate";
 import { DEMOS, type DemoId } from "@/app/demos";
@@ -276,6 +276,8 @@ export function App(): JSX.Element {
   // A PDF file that names no radiation is read as X-ray data; the user says
   // when it is neutron data, and the file loads again as such.
   const [radiationNotice, setRadiationNotice] = useState<{ readonly text: string; readonly neutron: () => void } | null>(null);
+  // The reflection file just read, and the sentence where it names another probe than the page calculates with; gone when the two agree.
+  const [fileRead, setFileRead] = useState<{ readonly loaded: LoadedReflections; readonly text: string | null } | null>(null);
   // A SHELX .ins/.res loaded as the structure: its wavelength (for reflection files that name none) and its instructions, for the page and the Agent.
   const [structureFile, setStructureFile] = useState<{ readonly name: string; readonly wavelength: number; readonly hklf?: number; readonly notes: readonly string[] } | null>(null);
   // How the loaded powder file was classified — shown on the Data card, so the
@@ -384,6 +386,22 @@ export function App(): JSX.Element {
       }
     }, 0);
   }, [stepRequest, setHistory]);
+
+  // The page's own effects have run: its probe is read from what it would save, never foretold (its data can be a render behind).
+  useEffect(() => {
+    if (!fileRead) return;
+    const { loaded, text: before } = fileRead;
+    const page = loaded.dataset === scDataset || loaded.dataset === scMagneticDataset ? scExports.current?.projectWorkspace?.() : null;
+    const text = page?.technique === "singleCrystal" ? otherProbe(loaded, { ...page, dataset: scDataset ?? page.dataset }) : null;
+    if (before === null && loaded.dataset === scDataset) {
+      setMessage(
+        `Loaded single-crystal “${loaded.dataset.name}” · ${loaded.kept} reflections [${loaded.format}]` +
+        `${loaded.radiationNamed && !text ? ` · ${loaded.radiationNamed}` : ""}` +
+        `${describeDrops(loaded)}. Merge report + F² refinement ready.${text ? ` ${text}` : ""}`,
+      );
+    }
+    if (text === null || text !== before) setFileRead(text ? { loaded, text } : null);
+  }, [fileRead, stepRequest, scDataset, scMagneticDataset, setMessage]);
 
   // The mark Close compares with, taken once the project has settled. An engine
   // finishes putting a project on screen in effects of its own (a restored fit
@@ -1085,11 +1103,7 @@ export function App(): JSX.Element {
           if (read) setNotice(read);
           setDetection(null);
           requestStep("load", `Loaded ${file.name}`, true);
-          setMessage(
-            `Loaded single-crystal “${file.name}” · ${loaded.kept} reflections [${loaded.format}]` +
-            `${loaded.radiationNamed ? ` · ${loaded.radiationNamed}` : ""}` +
-            `${describeDrops(loaded)}. Merge report + F² refinement ready.`,
-          );
+          setFileRead({ loaded, text: null });
           return;
         }
         const leftOut = applyPowder(text, file.name, fmt, tag);
@@ -1114,6 +1128,7 @@ export function App(): JSX.Element {
         dataAccepted();
         sayLeftOut(file.name, loaded.leftOut ?? []);
         setScMagneticDataset(loaded.dataset);
+        setFileRead({ loaded, text: null });
         const read = readNote(loaded, file.name);
         if (read) setNotice(read);
         requestStep("load", `Loaded magnetic ${file.name}`);
@@ -1517,7 +1532,7 @@ export function App(): JSX.Element {
       />
       {notice && (
         <div role="alert" style={noticeBar}>
-          <span style={{ flex: 1 }}>{notice}</span>
+          <span style={{ flex: 1 }}>{fileRead?.text ? withoutAssumed(notice) : notice}</span>
           {settingChoice?.candidates.map((c) => (
             <button key={c.symbol} onClick={() => settingChoice.pick(c.symbol)} style={noticeAction} title={`Hall symbol ${c.hall}`}>
               Use {c.symbol} ({c.description})
@@ -1533,6 +1548,12 @@ export function App(): JSX.Element {
             It is neutron data
           </button>
           <button onClick={() => setRadiationNotice(null)} style={noticeClose} title="Keep X-ray">✕</button>
+        </div>
+      )}
+      {fileRead?.text && (
+        <div role="alert" style={noticeBar}>
+          <span style={{ flex: 1 }}>{fileRead.text}</span>
+          <button onClick={() => setFileRead(null)} style={noticeClose} title="Dismiss">✕</button>
         </div>
       )}
       {autosaveOffer && !hasContent && (
