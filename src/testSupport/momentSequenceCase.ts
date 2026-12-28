@@ -32,7 +32,7 @@ import { cleanPattern, noisy, type CleanPattern, type PatternSpec, type SpinMode
 
 /** The pattern of the 2026-11-09 audit: λ = 2.41 Å, 8–130°, FWHM 0.40°, flat background 200, K = 0.02 on the magnetic cell. */
 export const AUDIT_PATTERN = { wavelength: 2.41, scale: 0.02, background: 200, fwhm: 0.4, twoThetaMin: 8, twoThetaMax: 130, step: 0.05, reflectionsTo: 140 } as const;
-/** The fit window: the pattern's last degrees are left out (a line beyond the last point has no tail in the app's calculation). */
+/** The fit window: the pattern's last degrees are left out (a magnetic line beyond the last point has no tail in the app's calculation). */
 export const FIT_RANGE = { min: 10, max: 125 } as const;
 const PROFILE: PowderProfile = { shape: "gaussian", lorentz: true };
 

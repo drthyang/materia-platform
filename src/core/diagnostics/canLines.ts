@@ -40,7 +40,7 @@ import { synthesizePattern, type ProfileOptions, type ProfilePeak } from "@/core
 import type { PowderPattern, Radiation } from "@/core/diffraction/types";
 import { cellVolume } from "@/core/crystal/unitCell";
 import type { StructureModel } from "@/core/crystal/types";
-import { placePeaks, reflectionDRange, type FitRange, type PowderProfile } from "@/core/workflow/powder";
+import { placePeaks, listedDRange, type FitRange, type PowderProfile } from "@/core/workflow/powder";
 import { centringTranslations } from "@/core/crystal/symmetry";
 import { laueRotations } from "@/core/diffraction/merge";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
@@ -634,10 +634,10 @@ export class CanLinesTooManyError extends Error {
 /** The d-range the lines are read in: the data's, within the page's fit window when one is set. */
 export function canDRange(ctx: CanLineContext): { readonly dMin: number; readonly dMax: number } {
   const w = ctx.window;
-  if (!w || (w.min === undefined && w.max === undefined)) return reflectionDRange(ctx.pattern, ctx.applied);
+  if (!w || (w.min === undefined && w.max === undefined)) return listedDRange(ctx.pattern, ctx.applied);
   const points = ctx.pattern.points.filter((p) => (w.min === undefined || p.x >= w.min) && (w.max === undefined || p.x <= w.max));
   if (points.length === 0) return { dMin: 1, dMax: 0 };
-  return reflectionDRange({ ...ctx.pattern, points }, ctx.applied);
+  return listedDRange({ ...ctx.pattern, points }, ctx.applied);
 }
 
 /**

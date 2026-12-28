@@ -484,6 +484,12 @@ release fixes bugs.
 
 ### Fixed
 
+- On constant-wavelength data, a nuclear reflection just outside the measured range is now drawn when
+  part of its peak lies inside the range. It was left out, so the first and last points of a pattern
+  could be calculated too low. No line past 2θ = 170° is added, so data that end near or past 170° gain
+  little or nothing. For data that begin below 0° or end above 180°, nuclear reflections inside the data
+  are no longer missing from the curve, the tick marks and the tables; magnetic satellites still are
+  (`docs/reports/2026-12-26-peaks-at-the-edge.md`).
 - Reflection CIFs now use the full wavelength and report probe assumptions. One that names X-rays
   but no wavelength opens as X-rays, at the named tube's Kα or 0.71073 Å, not as neutrons at 1.54 Å.
   The structure reader converts beta to U and reads missing cross terms (U12, U13, U23) as the

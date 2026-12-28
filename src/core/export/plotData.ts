@@ -97,9 +97,10 @@ export interface PlotDataPhase {
     /**
      * The reflection's calculated intensity on the pattern: its peak's part of
      * yCalc, summed over the points. Over all reflections it adds up to the
-     * sum of yCalc − background, less what the null ones leave out. Null for
-     * a reflection the pattern does not show: outside the data or the fit
-     * range, or negligible.
+     * sum of yCalc − background, less what the null ones leave out and, on
+     * constant wavelength, what the unlisted reflections just outside the data
+     * put into it. Null for a reflection the pattern does not show: outside
+     * the data or the fit range, or negligible.
      */
     readonly iCalc: readonly Num[];
     /** The observed counterpart: yObs − background shared out by the calculated peaks (Rietveld's decomposition), summed the same way. */

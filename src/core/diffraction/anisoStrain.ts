@@ -224,6 +224,23 @@ export function stephensStrainFwhmDeg(
 }
 
 /**
+ * The most `stephensStrainFwhmDeg` can be at the Bragg angle θ, whatever the
+ * reflection's direction (degrees of 2θ). |h| ≤ a/d, |k| ≤ b/d and |l| ≤ c/d,
+ * so d⁴·σ²(M) ≤ Σᵢ |Sᵢ| Σ |c_HKL| aᴴ bᴷ cᴸ over the invariants' monomials.
+ */
+export function stephensStrainFwhmLimitDeg(
+  theta: number,
+  cell: UnitCell,
+  s: readonly number[],
+  invariants: readonly QuarticInvariant[],
+): number {
+  const lengths = evalMonomials(cell.a, cell.b, cell.c);
+  let w = 0;
+  for (let i = 0; i < invariants.length; i++) w += Math.abs(s[i] ?? 0) * dot(invariants[i]!.coeffs.map(Math.abs), lengths);
+  return (SQRT_8LN2 * Math.sqrt(w) * Math.tan(theta) * 180) / Math.PI;
+}
+
+/**
  * Anisotropic-strain Gaussian **σ** contribution (TOF µs) for one reflection.
  * The strain variance σ²(M) with M = 1/d² gives σ(d) = ½·d³·√W (same as the CW
  * case). It goes to time of flight with difC alone, as GSAS-II's sample terms

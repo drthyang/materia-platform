@@ -141,17 +141,38 @@ describe("a real stall speaks for the returned cell only when the kept stage sta
   const base = parse_structure({ cif: read("mn3ga_30k_nuclear.cif") }).structure;
   const check = (fc: number) => check_cell_symmetry({ structure: { ...base, cell: { ...base.cell, c: base.cell.c * fc } }, pattern, instrument });
 
-  it("c × 1.006: the cell stage stalls, the kept zero-and-asymmetry stage converges, so nothing is said", () => {
-    const c = check(1.006);
+  it("c × 1.0053: the cell stage stalls, the kept zero-and-asymmetry stage converges, so nothing is said", () => {
+    // Both statuses stay under rounding-size changes of the start and of the data; at c × 1.006 they do not.
+    const c = check(1.0053);
     expect(c.leBail.stages.map((s) => `${s.name}:${s.status}${s.kept ? "*" : ""}`)).toEqual(["cell:stalled", "zero shift and asymmetry:converged*"]);
     expect(c.leBail.unfinished).toBeUndefined();
     expect(c.reading).not.toMatch(/did not converge|stalled|the cap/);
   }, 60_000);
 
-  it("c × 1.004: the kept zero-and-asymmetry stage itself stalls, so the reading says so", () => {
-    const c = check(1.004);
-    expect(c.leBail.stages.map((s) => `${s.name}:${s.status}${s.kept ? "*" : ""}`)).toEqual(["cell:converged", "zero shift and asymmetry:stalled*"]);
-    expect(c.leBail.unfinished).toBe("stalled (zero shift and asymmetry)");
-    expect(c.reading).toContain("The Le Bail fit stalled (zero shift and asymmetry): its cell and Rwp are those of a fit that did not converge. Refine again from this cell.");
+  it("the kept zero-and-asymmetry stage itself stalls, so the reading says so", () => {
+    // P1 cell, truth a = 5 Å, started at 5.02 Å. The data end at 57.20°, 0.1° below the strong 310 line at 57.305°, whose
+    // flank they hold. The Le Bail list ends with the data, so 310 enters it only when a is too long: the best fit lies on
+    // that jump, and no step goes down. The kept stage stalls so in nearly every run with the start, the data's ends or
+    // their last digits changed a little, but not in all (rounding, which differs between platforms), so three neighbouring
+    // ends are fitted: the engine must stall in one at least, and in each the words must follow the kept stage's status.
+    // The cell stage before it, whose values are not returned, ends stalled or converged by rounding: not asserted.
+    const lines = generateReflections(TRUTH, spaceGroup, 1.0, 9).map((r) => ({ at: twoTheta(r.d), height: r.h === 3 && Math.abs(r.k) === 1 && r.l === 0 ? 2000 : 100 }));
+    const points = Array.from({ length: 4522 }, (_, i) => 12 + i * 0.01).map((x) => ({ x, yObs: 1 + lines.reduce((s, l) => s + l.height * gaussian(x, l.at, FWHM), 0) }));
+    let stalls = 0;
+    for (const n of [4520, 4521, 4522]) {
+      const c = checkCellSymmetry(structure(5.02), { ...pattern, points: points.slice(0, n) }, [cellA(5.02)], [binding], { shape: "gaussian", dMin: 1.0 });
+      const reading = cellCheckReading(c, { loaded: structure(5.02).cell, unit: "twoTheta", scale: null });
+      expect(c.leBail.stages.map((s) => `${s.name}${s.kept ? "*" : ""}`)).toEqual(["cell", "zero shift and asymmetry*"]);
+      if (c.leBail.stages[1]!.status === "stalled") {
+        stalls++;
+        expect(c.leBail.unfinished).toBe("stalled (zero shift and asymmetry)");
+        expect(reading).toContain("The Le Bail fit stalled (zero shift and asymmetry): its cell and Rwp are those of a fit that did not converge. Refine again from this cell.");
+      } else {
+        expect(c.leBail.stages[1]!.status).toBe("converged");
+        expect(c.leBail.unfinished).toBeUndefined();
+        expect(reading).not.toMatch(/did not converge|stalled|the cap/);
+      }
+    }
+    expect(stalls).toBeGreaterThanOrEqual(1);
   }, 60_000);
 });
