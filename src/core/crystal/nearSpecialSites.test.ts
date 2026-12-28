@@ -105,11 +105,30 @@ describe("atoms almost on a special position", () => {
 
   it("shifts written to four decimals give the line of the exact ones, where the average along a two-fold axis would creep away", () => {
     // R32 with ⅓ as 0.3333: the axis has 9. Without the exact shifts: no line for the first atom, 3 for the second.
-    const r32 = (xyz: string) => listed(5, 13, buildSpaceGroup("R 3 2:H").operations.map((op) =>
-      formatOperationXyz(op.rotation, op.translation).replace(/2\/3/g, "0.6667").replace(/1\/3/g, "0.3333")), xyz);
+    // Through the magnetic reader, which keeps the list as written (see the report for the plain CIF reader).
+    const r32 = (xyz: string) => magnetic(5, 13, buildSpaceGroup("R 3 2:H").operations.map((op) =>
+      formatOperationXyz(op.rotation, op.translation).replace(/2\/3/g, "0.6667").replace(/1\/3/g, "0.3333")), [], xyz);
     for (const xyz of ["0.081451 0.333067 0.336692", "0.30707 0.666468 0.665992"]) {
       expect(nearSpecialSites(r32(xyz)), xyz).toEqual([{ label: "Fe1", count: 18, specialCount: 9 }]);
     }
+  });
+
+  // The engine takes points within 0.001 of a cell edge as one, which is not consistent among several copies: in a large
+  // cell it counts 5, 10 or 11 on a position that has 6, 12 and 12, and 5 where it has 6.
+  it.each([
+    ["P 6 2 2", 73, 36, "0.5 0.0008 0.001"],
+    ["P 6/m m m", 65, 10, "0.25 0.0009 0.002"],
+    ["P 6/m m m", 65, 10, "0.2 0.001 0.002"],
+    ["P -6 2 m", 65, 10, "0.25 0.0009 0.002"],
+  ] as const)("no line in %s, a = %s, c = %s at %s, where the engine's count on the position is not a true one", (group, a, c, xyz) => {
+    expect(nearSpecialSites(parseCif(`${cell(a, c, 120)}_space_group_name_H-M_alt '${group}'\n${atoms([`Fe1 Fe ${xyz}`])}`))).toEqual([]);
+  });
+
+  it("the first average uses the exact shifts too", () => {
+    // Magnetic R32 with ⅓ as 0.3333 in its centrings: the two-fold axis has 9; with the shifts as read the line said 3.
+    const s = magnetic(4.82, 22, ["x,y,z", "-y,x-y,z", "-x+y,-x,z", "y,x,-z", "x-y,-y,-z", "-x,-x+y,-z"],
+      ["x,y,z,+1", "x+0.6667,y+0.3333,z+0.3333,+1", "x+0.3333,y+0.6667,z+0.6667,+1"], "0.321 0.666 0.666");
+    expect(nearSpecialSites(s)).toEqual([{ label: "Fe1", count: 18, specialCount: 9 }]);
   });
 
   it("no line for an atom that is not counted more often than on the position", () => {

@@ -252,9 +252,10 @@ function copiesAround(structure: StructureModel, x: Vec3, taken: Set<number>): {
  * (siteMultiplicity); the special position is the average of the copies
  * around the site, repeated until it settles where no copy near it is counted
  * apart. A copy once near stays in the average, so the position is one that
- * all of them share. A site for which it does not settle so is not named: no
- * count can be promised. Nor is any site of a structure whose operations have
- * roughly rounded shifts.
+ * all of them share. A site for which it does not settle so, or whose count
+ * there times the operations that keep it there is not the number of
+ * operations, is not named: no count can be promised. Nor is any site of a
+ * structure whose operations have roughly rounded shifts.
  */
 export function nearSpecialSites(structure: StructureModel): NearSpecialSite[] {
   const ops = structure.spaceGroup.operations;
@@ -264,8 +265,8 @@ export function nearSpecialSites(structure: StructureModel): NearSpecialSite[] {
   const averaged = { ...structure, spaceGroup: { ...structure.spaceGroup, operations: exact } };
   return structure.sites.flatMap((site) => {
     const taken = new Set<number>();
-    let around = copiesAround(structure, site.position, taken);
-    if (!around.apart) return [];
+    if (!copiesAround(structure, site.position, taken).apart) return [];
+    let around = copiesAround(averaged, site.position, taken);
     let x = site.position;
     for (let round = 0, moved = Infinity; moved > EXACT; round++) {
       if (round === MAX_ROUNDS) return [];
@@ -276,6 +277,8 @@ export function nearSpecialSites(structure: StructureModel): NearSpecialSite[] {
     }
     if (around.apart) return [];
     const count = siteMultiplicity(ops, site.position), specialCount = siteMultiplicity(ops, x);
-    return count > specialCount && site.multiplicity !== count ? [{ label: site.label, count, specialCount }] : [];
+    // Not so in some large cells, where the engine's tolerance joins copies unevenly, and in lists that lack an operation.
+    const trueCount = specialCount * around.images.length === ops.length;
+    return trueCount && count > specialCount && site.multiplicity !== count ? [{ label: site.label, count, specialCount }] : [];
   });
 }
