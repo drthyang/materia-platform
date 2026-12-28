@@ -48,7 +48,7 @@ export const inLocalStructure = <T extends { readonly label: string }>(atoms: re
  */
 export function leftNearSpecial(saved: readonly StructureModel[], opened: readonly StructureModel[], workspace: Workspace): { readonly kept: readonly KeptPosition[]; readonly near: readonly NearSpecial[]; readonly placed: readonly SiteSnap[] } {
   const left = (before: StructureModel, after: StructureModel): { kept: KeptPosition[]; near: NearSpecial[]; placed: SiteSnap[] } => {
-    const kept = keptPositions(before);
+    const kept = keptPositions(before, after);
     const near = nearSpecialPositions(after).filter((n) => !kept.some((k) => k.index === n.index));
     const moved = after.sites.flatMap((site, j) => {
       const from = before.sites[j]!.position;

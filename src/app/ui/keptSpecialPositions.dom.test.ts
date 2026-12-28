@@ -245,4 +245,11 @@ describe("the PDF page's own structure loads", () => {
     const { host } = await open(exact, ws);
     expect(host.textContent).toContain(near(" (local structure)"));
   });
+
+  it("and the line for an atom that is not moved gives the count it has", async () => {
+    const text = cif("0", "0.0009").replace("P -3 m 1", "P 4/m m m").replace("gamma 120", "gamma 90").replace(/O1 O.*\n/, "");
+    const read = parseCif(text, "l"), structure: StructureModel = { ...read, sites: [{ ...read.sites[0]!, position: [0, 0.0009, 0.501] }] };
+    const { host } = await open(exact, { ...workspaces.PDF!(exact), localStructure: { name: "l", structure, parameters: [], bindings: [] } } as Workspace);
+    expect(host.textContent).toContain("1 atom in this project is almost on a special position and is not moved onto it: Fe1 (local structure) is counted 4 times in the cell (on the special position: 1).");
+  });
 });

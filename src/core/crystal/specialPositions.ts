@@ -78,9 +78,10 @@ export type WrittenDecimals = readonly (number | undefined)[];
 /**
  * The decimals of a coordinate's text. One with an uncertainty was refined, so
  * its last zeros count: 0.0010(2) has four. Without one, programs pad with
- * zeros, and 0.3330 has three. Undefined for a fraction.
+ * zeros, and 0.3330 has three. A fraction is exact, as a whole number is: none.
  */
 export function writtenDecimals(text: string | undefined): number | undefined {
+  if (/^\s*[-+]?\d+\/\d+\s*$/.test(text ?? "")) return 0;
   const m = /^\s*[-+]?(\d*)\.?(\d*)(?:[eEdD]([-+]?\d+))?\s*(\(\d+\))?\s*$/.exec(text ?? "");
   if (!m || !(m[1] || m[2])) return undefined;
   const digits = m[1]! + m[2]!;
@@ -166,9 +167,9 @@ interface Lifted {
   readonly t: readonly number[];
 }
 
-/** The operations whose image of `x` lies within the limit, lifted. Null when a translation is not a multiple of 1/48. */
+/** The operations whose image of `x` lies within the limit, lifted, each once: a grey magnetic group lists them with both time signs. Null when a translation is not a multiple of 1/48. */
 function liftedAt(ops: readonly SymmetryOperation[], x: Vec3, limit: Limit): Lifted[] | null {
-  const out: Lifted[] = [];
+  const out = new Map<string, Lifted>();
   for (const op of ops) {
     const y = applyOperation(op, x);
     const n = [0, 1, 2].map((i) => Math.round(x[i]! - y[i]!));
@@ -176,9 +177,10 @@ function liftedAt(ops: readonly SymmetryOperation[], x: Vec3, limit: Limit): Lif
     if ([0, 1, 2].some((i) => Math.abs(y[i]! + n[i]! - x[i]!) > most[i]!)) continue;
     const t = n.map((ni, i) => (op.translation[i]! + ni) * DENOMINATOR);
     if (t.some((v) => Math.abs(v - Math.round(v)) > 1e-9) || op.rotation.some((row) => row.some((v) => !Number.isInteger(v)))) return null;
-    out.push({ r: op.rotation, t: t.map(Math.round) });
+    const lifted = { r: op.rotation, t: t.map(Math.round) };
+    out.set(`${lifted.r}|${lifted.t}`, lifted);
   }
-  return out;
+  return [...out.values()];
 }
 
 /** An operation as relations on the points it fixes: (R − I)·x = −t. The identity gives none. */
@@ -293,12 +295,14 @@ const fixingExactly = (ops: readonly SymmetryOperation[], x: Vec3): SymmetryOper
  * the site within writtenLimit; its place is its point nearest the site (Å). In
  * reach is a place no coordinate has to move further to than its own decimals
  * leave open: 0.001 with two decimals or more (one unit of the third), not at
- * all with fewer. The groups are looked for around the site, around the middle
- * of its images within the limit (middles), and around each place in reach. The
- * place with the most operations is taken, and of equals the nearest: a site
- * already on one stays unless another in reach has more.
+ * all when it is exact: with fewer, a fraction, or a multiple of 1/48 written
+ * with more than three (1/3 in full). The groups are looked for around the
+ * site, around the middle of its images within the limit (middles), and around
+ * each place in reach. The place with the most operations is taken, and of
+ * equals the nearest: a site already on one stays unless another in reach has
+ * more.
  *
- * Where the nearest point would move a whole number (x of 0, 1/3, 2/3 in R 3 2),
+ * Where the nearest point would move an exact number (x of 0, 1/3, 2/3 in R 3 2),
  * the nearest that keeps that number is taken, and the others move by less than
  * a unit: a rounded or cut number is off by less, and 0.1 beside 0.101 is no
  * x, x. A point so near a higher position that the engine counts it as some
@@ -311,7 +315,7 @@ export function specialPositionOf(ops: readonly SymmetryOperation[], position: V
   const stored = storedPositionOf(ops, position);
   const written = position.map((v, i) => text?.[i] ?? decimals(v));
   if (!written.some((n) => n === 2 || n === 3)) return stored;
-  const held = written.map((n) => n < 2);
+  const held = written.map((n, i) => n < 2 || (n > 3 && Math.abs(position[i]! - Math.round(position[i]! * DENOMINATOR) / DENOMINATOR) < EXACT));
   const limit = writtenLimit(written), metric = metricTensor(cell);
   const step = (to: Vec3): Vec3 => [to[0] - position[0], to[1] - position[1], to[2] - position[2]];
   const inReach = (to: Vec3, unit: number): boolean => step(to).every((d, i) => Math.abs(d) <= (held[i] ? EXACT : unit));
@@ -408,14 +412,13 @@ export interface KeptPosition {
   readonly special: number;
 }
 
-/** The sites of a stored structure that a structure file's load would count less often. */
-export function keptPositions(structure: StructureModel): KeptPosition[] {
+/** The sites of a stored structure that a structure file's load would count less often than the structure as `opened` does (a PDF's local structure opens as stored). */
+export function keptPositions(structure: StructureModel, opened: StructureModel = structure): KeptPosition[] {
   const ops = structure.spaceGroup.operations;
   return structure.sites.flatMap((site, index) => {
     const to = specialPositionOf(ops, site.position, structure.cell);
     if (!to) return [];
-    // As the project opens: of 0.333 0.667 0.2496 the stored rule places z alone.
-    const times = siteMultiplicity(ops, storedPositionOf(ops, site.position) ?? site.position), special = siteMultiplicity(ops, to);
+    const times = siteMultiplicity(ops, opened.sites[index]!.position), special = siteMultiplicity(ops, to);
     return times > special ? [{ label: site.label, index, times, special }] : [];
   });
 }
@@ -465,14 +468,13 @@ export function siteSnap(cell: UnitCell, label: string, index: number, from: Vec
 }
 
 /**
- * How many of the operations leave a site in place, as siteMultiplicity counts
- * it: the site symmetry's order, centring counted. By an axis that count may
- * not divide the group's order (17 of 36); then it is the number of operations
- * that fix the position exactly.
+ * How many spatial operations fix a position exactly: the site symmetry's
+ * order. No two of them have one rotation, but for those a grey magnetic group
+ * lists with both time signs, which count once. Beside a special position
+ * siteMultiplicity may count fewer atoms than this order gives.
  */
 export function siteSymmetryOrder(ops: readonly SymmetryOperation[], position: Vec3): number {
-  const order = ops.length / siteMultiplicity(ops, position);
-  return Number.isInteger(order) ? order : fixingExactly(ops, position).length;
+  return new Set(fixingExactly(ops, position).map((op) => String(op.rotation))).size;
 }
 
 /**

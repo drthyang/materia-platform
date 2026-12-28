@@ -98,6 +98,41 @@ describe("a CIF MATERIA writes keeps the atoms it was written with", () => {
   });
 });
 
+describe("an atom so near a special position that the engine counts it as on it", () => {
+  // The mirror x, 2x of P6mm is 0.0009 away: six atoms for the engine, and only the identity fixes the position.
+  const POSITION: Vec3 = [0.0002, 0.0013, 0.123];
+  const file = `data_x\n_cell_length_a 4\n_cell_length_b 4\n_cell_length_c 6\n_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 120\n_space_group_name_H-M_alt 'P 6 m m'\nloop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\n_atom_site_occupancy\n${ITEM}\nFe1 Fe .0002 .0013 .123 .625 1\n`;
+  const magnetic = (s: StructureModel): string => magneticStructureToMcif(s, { id: "g", structureId: "m", propagation: [[0, 0, 0]], operations: s.spaceGroup.operations, moments: [{ siteLabel: "Fe1", frame: "crystallographic", components: [0, 0, 1] }] });
+  const mode = (child: StructureModel): string => modeCif({ child, values: {}, version: "0.0.0", set: { modes: [], bindings: [], parentized: child, parent: { name: "m", cell: child.cell, sites: [], hermannMauguin: "P 6 m m", number: 183, basis: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], origin: [0, 0, 0] } } as unknown as DistortionModeSet });
+
+  it.each([
+    ["CIF", structureToCif, (t: string) => parseCifWithSnaps(t).structure],
+    ["magnetic CIF", magnetic, (t: string) => parseMagneticCif(t).structure],
+    ["mode CIF", mode, (t: string) => parseCifWithSnaps(t).structure],
+  ] as const)("stays through a %s: read, written, read and written again", (_what, write, read) => {
+    const first = parseCifWithSnaps(file, "m").structure;
+    expect(first.sites[0]!.position).toEqual(POSITION);
+    const out = write(first), again = { ...read(out), name: first.name };
+    expect(orders(out)).toEqual(["1"]);
+    expect(again.sites[0]!.position).toEqual(POSITION);
+    expect([again.sites[0]!.occupancy, siteMultiplicity(again.spaceGroup.operations, POSITION)]).toEqual([0.625, 6]);
+    // But for how a magnetic CIF spells the parent group's name (P 6 m m, then P6mm).
+    const text = (t: string): string => t.replace(/^_parent_space_group\.name_H-M_alt.*$/m, "");
+    expect(text(write(again))).toBe(text(out));
+  });
+});
+
+describe("a grey magnetic group", () => {
+  it("has the order of its spatial operations: 24 at 1/4 1/4 1/4 in Fm-3m, written and read", () => {
+    const saved = model("F m -3 m", 90, ["Fe1", "Fe", [0.25, 0.25, 0.25], 1], ["O1", "O", [0.1557, 0.1557, 0.1557], 1], ["C1", "C", [0.11, 0.23, 0.37], 1]);
+    const s: StructureModel = { ...saved, cell: { ...saved.cell, c: 4 } };
+    const plain = s.spaceGroup.operations.map((o) => ({ ...o, timeReversal: 1 as const }));
+    const written = (operations: MagneticModel["operations"]): string[] => orders(magneticStructureToMcif(s, { id: "g", structureId: "m", propagation: [[0, 0, 0]], operations, moments: [] }));
+    expect(written(plain)).toEqual(["24", "6", "1"]);
+    expect(written([...plain, ...plain.map((o) => ({ ...o, timeReversal: -1 as const }))])).toEqual(["24", "6", "1"]);
+  });
+});
+
 describe("a file's own entry", () => {
   const cif = (group: string, columns: readonly string[], ...rows: string[]): string =>
     `data_x\n_cell_length_a 8\n_cell_length_b 8\n_cell_length_c 9\n_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 120\n_space_group_name_H-M_alt '${group}'\nloop_\n_atom_site_label\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\n${columns.map((c) => `${c}\n`).join("")}${rows.join("\n")}\n`;

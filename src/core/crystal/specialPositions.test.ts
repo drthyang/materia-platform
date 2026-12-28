@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { runInNewContext } from "node:vm";
 import { parseCif, parseCifWithSnaps, parseMagneticCif } from "@/parsers/cif";
 import { snapToSpecialPositions, specialPositionOf, SNAP_TOLERANCE, writtenDecimals } from "@/core/crystal/specialPositions";
 import { equivalentPositions } from "@/core/crystal/symmetry";
@@ -264,6 +265,29 @@ describe("snap on load", () => {
     expect(x.at[0]).toBeCloseTo(-1 / 60000, 10);
   });
 
+  it("a coordinate already exact stays, and the others go to the place through it", () => {
+    /** The site as placed; the coordinates of `exact` keep every bit, the others are theirs to round-off. */
+    const goes = (group: string, at: Vec3, to: Vec3, times: number, exact: readonly number[], text?: readonly string[]): void => {
+      const got = placed(group, at, text);
+      expect([group, got.at.map((v) => Number(v.toFixed(14))), got.times]).toEqual([group, to.map((v) => Number(v.toFixed(14))), times]);
+      for (const i of exact) expect(got.at[i]).toBe(at[i]);
+    };
+    // P 31 1 2 has a twofold axis x, 2x, 1/3 there: x is 1/3, as a fraction and in full.
+    goes("P 31 1 2", [third, 0.667, 0.334], [third, 2 / 3, third], 3, [0], ["1/3", "0.667", "0.334"]);
+    goes("P 31 1 2", [third, 0.667, 0.334], [third, 2 / 3, third], 3, [0]);
+    // y exact; and in P6₃/mmc x beside a free z, y as a fraction, z in full.
+    goes("P 31 1 2", [0.333, 2 / 3, 0.334], [third, 2 / 3, third], 3, [1]);
+    goes("P 63/m m c", [third, 0.667, 0.1234], [third, 2 / 3, 0.1234], 4, [0]);
+    goes("P 63/m m c", [0.333, 2 / 3, 0.251], [third, 2 / 3, 0.25], 2, [1], ["0.333", "2/3", "0.251"]);
+    // A fraction is exact also where its decimals are two: 1/4 stays, .25 may be a rounded number.
+    goes("P 4 m m", [0.25, 0.2505, 0.123], [0.25, 0.25, 0.123], 4, [0, 2], ["1/4", "0.2505", "0.123"]);
+    goes("P 4 m m", [0.25, 0.2505, 0.123], [0.25025, 0.25025, 0.123], 4, [2]);
+    // Four decimals that are no such number move as before.
+    goes("P 63/m m c", [0.3333, 0.667, 0.251], [third, 2 / 3, 0.25], 2, []);
+    // Where holding it leaves no place in reach main's rule decides: here nothing within 1e-3.
+    goes("P 4 m m", [third, 0.335, 0.1234], [third, 0.335, 0.1234], 8, [0, 1, 2]);
+  });
+
   it("the digits are those of the text, or of the number in full", () => {
     const at: Vec3 = [0.0030000000001, 0.0020000000001, 0.1234];
     expect(placed("P 6", at)).toEqual({ at, times: 6 });
@@ -274,7 +298,7 @@ describe("snap on load", () => {
     // SHELX's 10.333 − 10, and what a text says of its own decimals.
     expect(placed("P -1", [10.001 - 10, 10.001 - 10, 10.001 - 10]).times).toBe(1);
     expect(["0.333", "0.3330", "0.3330(2)", ".333", "-0.333", "10.333", "333e-3", "3.33D-1", "0.0", "1", "100", "30e-2", "1/3", "?", ".", "", undefined].map(writtenDecimals))
-      .toEqual([3, 3, 4, 3, 3, 3, 3, 3, 0, 0, 0, 1, undefined, undefined, undefined, undefined, undefined]);
+      .toEqual([3, 3, 4, 3, 3, 3, 3, 3, 0, 0, 0, 1, 0, undefined, undefined, undefined, undefined]);
     // 0.0010(1) has four decimals: main's limit, and its copy is 0.002 away.
     expect(specialPositionOf(buildSpaceGroup("P -1").operations, [0.001, 0.001, 0.001], cellFor(buildSpaceGroup("P -1").operations), ["0.0010(1)", "0.0010(1)", "0.0010(1)"].map(writtenDecimals))).toBeNull();
   });
@@ -303,5 +327,27 @@ describe("snap on load", () => {
     }
     expect(wrong).toEqual([]);
     expect(tried).toBeGreaterThan(5000);
+  });
+});
+
+describe("a grey magnetic group, which has every operation with both time signs", () => {
+  /** Stops a search that does not end, which a test's own time limit cannot. */
+  const within = <T>(ms: number, f: () => T): T => runInNewContext("f()", { f }, { timeout: ms }) as T;
+  const text = (group: string, xyz: string, signs: readonly string[]): string => {
+    const ops = buildSpaceGroup(group).operations.flatMap((o) => signs.map((sign) => `${o.xyz},${sign}`));
+    return `data_x\n_cell_length_a 8\n_cell_length_b 8\n_cell_length_c 8\n_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\nloop_\n_space_group_symop_magn_operation.id\n_space_group_symop_magn_operation.xyz\n${ops.map((o, i) => `${i + 1} ${o}`).join("\n")}\nloop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\nFe1 Fe ${xyz}\n`;
+  };
+
+  it.each([
+    ["F m -3 m", ".25 .25 .25", [0.25, 0.25, 0.25], 8],
+    ["F d -3 m:2", ".375 .375 .375", [0.375, 0.375, 0.375], 8],
+    ["P -4 3 m", ".001 0 0", [0, 0, 0], 1],
+  ] as const)("%s, %s: read in seconds, as without them", (group, xyz, at, times) => {
+    const plain = parseMagneticCif(text(group, xyz, ["+1"])), grey = within(4000, () => parseMagneticCif(text(group, xyz, ["+1", "-1"])));
+    expect(grey.structure.spaceGroup.operations).toHaveLength(2 * plain.structure.spaceGroup.operations.length);
+    expect(grey.structure.sites).toEqual(plain.structure.sites);
+    expect(grey.snapped).toEqual(plain.snapped);
+    grey.structure.sites[0]!.position.forEach((v, i) => expect(v).toBeCloseTo(at[i]!, 14));
+    expect(equivalentPositions(grey.structure.spaceGroup.operations, at)).toHaveLength(times);
   });
 });

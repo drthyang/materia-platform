@@ -3,11 +3,13 @@
  * (snapOnOpen.ts): its occupancy, rows, modes and moments were made for that
  * position. A site within 1e-3 of its special position is still placed.
  */
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { buildMagneticModel } from "@/core/magnetic/momentModel";
 import { magneticStructureFactor } from "@/core/magnetic/structureFactor";
 import { keptPositions } from "@/core/crystal/specialPositions";
+import { siteMultiplicity } from "@/core/crystal/symmetry";
 import type { StructureModel } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
 import { nuclearStructureFactorSquared } from "@/core/diffraction/structureFactor";
@@ -191,6 +193,37 @@ describe("the line for the atoms that are not moved", () => {
     expect(keptNote(two.kept)).toBe("3 atoms in this project are almost on a special position and are not moved onto it: Fe1 is counted 6 times in the cell (on the special position: 2); Fe1 6 (2); Fe1 (local structure) 6 (2). Replacing the structure with its file may place them, but the model then starts again from that file.");
     expect(keptNote(Array.from({ length: 8 }, (_, i) => ({ label: `O${i + 1}`, index: i, times: 12, special: 6 })))).toContain("; O6 12 (6); and 2 more. Replacing");
     expect(keptNote([])).toBeNull();
+  });
+});
+
+describe("the count the line gives", () => {
+  // Beside the fourfold axis of P4/mmm: four atoms as saved; the rule from before would put z on 1/2 and leave two.
+  const tetragonal = parseCifWithSnaps(cif("0", "0", "0", "P 4/m m m").replace("_cell_angle_gamma 120", "_cell_angle_gamma 90"), "t").structure;
+  const s: StructureModel = { ...tetragonal, sites: [{ ...tetragonal.sites[0]!, position: [0, 0.0009, 0.501] }] };
+
+  it("is that of the position held: a PDF's local structure is not moved", () => {
+    const ws = { ...Pdf.workspaceOf(Pdf.pdfPage(exact, gr)), localStructure: { name: "l", structure: s, parameters: [], bindings: [] } };
+    const { kept } = leftNearSpecial([exact], [exact], ws);
+    expect(kept).toEqual([{ label: "Fe1 (local structure)", index: 0, times: 4, special: 1 }]);
+    expect(keptNote(kept)).toContain("Fe1 (local structure) is counted 4 times in the cell (on the special position: 1).");
+  });
+
+  it("and where the opening moves the atom, that of where it stands then", () => {
+    const open = reopen(s, powderWorkspace(powderSession(s)));
+    expect(open.structures[0]!.sites[0]!.position).not.toEqual(s.sites[0]!.position);
+    const times = siteMultiplicity(open.structures[0]!.spaceGroup.operations, open.structures[0]!.sites[0]!.position);
+    expect(leftNearSpecial([s], open.structures, open.workspace).kept.map((k) => [k.times, k.special])).toEqual(times > 1 ? [[times, 1]] : []);
+  });
+});
+
+describe("a project of a grey magnetic group", () => {
+  it("opens in seconds: Fd-3m, 3/8 3/8 3/8", () => {
+    const cubic = parseCifWithSnaps(cif("0.375", "0.375", "0.375", "F d -3 m:2").replace("_cell_length_c 6", "_cell_length_c 4").replace("_cell_angle_gamma 120", "_cell_angle_gamma 90"), "c").structure;
+    const grey: StructureModel = { ...cubic, spaceGroup: { ...cubic.spaceGroup, operations: cubic.spaceGroup.operations.flatMap((o) => [{ ...o, timeReversal: 1 as const }, { ...o, timeReversal: -1 as const }]) } };
+    const ws = powderWorkspace(powderSession(cubic));
+    const left = (s: StructureModel) => leftNearSpecial([s], [s], ws);
+    // vitest's own limit cannot stop a search that does not end.
+    expect(runInNewContext("f()", { f: () => left(grey) }, { timeout: 4000 })).toEqual(left(cubic));
   });
 });
 
