@@ -485,6 +485,11 @@ release fixes bugs.
 
 ### Fixed
 
+- A fit that is still running no longer lands on data or a model that the page took meanwhile. On the
+  crystal and powder pages the old file's values, R and fit went onto the new file and were saved with
+  it. The page now says that the fit was not kept. The same holds for the powder posterior and the
+  supercell panel, and a running fit's curve is no longer drawn on new data. "Refine moments" in the
+  symmetry panel still has the fault (`docs/reports/2026-12-28-fit-stays-with-its-run.md`).
 - On constant-wavelength data, a nuclear reflection just outside the measured range is now drawn when
   part of its peak lies inside the range. It was left out, so the first and last points of a pattern
   could be calculated too low. No line past 2θ = 170° is added, so data that end near or past 170° gain
