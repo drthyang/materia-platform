@@ -481,24 +481,26 @@ describe("each part of what a run is checked against", () => {
     await act(async () => { magnetic(a).choose!((magnetic(a).state!() as { candidates: { id: string }[] }).candidates[0]!.id); });
     await pause();
   };
-  const changes: Record<string, { page: Page; open?: (a: Opened) => Promise<void>; ready?: (a: Opened) => Promise<void>; change: (a: Opened) => unknown }> = {
+  const changes: Record<string, { page: Page; open?: (a: Opened) => Promise<void>; ready?: (a: Opened) => Promise<void>; load?: true; change: (a: Opened) => unknown }> = {
     "crystal: riding hydrogens": { page: "crystal", open: (a) => a.put(/json/, new File([serializeProject(projectFileFor({ structures: [withHydrogen], workspace: withH, title: "h" }))], "h.materia.json")), change: (a) => { expect(a.port().setRiding!(true)).toBeNull(); } },
     "crystal: restraints": { page: "crystal", change: (a) => a.port().setDistanceRestraints!([{ kind: "dfix", target: 2, sigma: 0.02, pairs: [{ a: "Mn1", b: "O1" }] }]) },
     "crystal: wavelength": { page: "crystal", change: (a) => a.port().setRadiation!({ wavelength: 0.9 }) },
     "crystal: magnetic model": { page: "crystal", ready: async (a) => { await a.click(/^Magnetic$/); await pause(300); await a.click(/^type I · P1/); }, change: (a) => a.click(/^Continue in refinement page/) },
     "powder: magnetic model": { page: "powder", ready: chooseGroup, change: (a) => magnetic(a).apply!(true) },
-    "powder: the page left for a crystal one": { page: "powder", change: (a) => a.load("crystal") },
+    "powder: the page left for a crystal one": { page: "powder", load: true, change: (a) => a.load("crystal") },
     "pdf: ADP model": { page: "pdf", change: (a) => a.port().setAdpModel!(true) },
     "pdf: a second phase": { page: "pdf", change: (a) => a.addCif() },
   };
   it.each(Object.keys(changes))("%s", async (name) => {
-    const { page, open, ready, change } = changes[name]!;
+    const { page, open, ready, load, change } = changes[name]!;
     const held = hold(page, "refine");
     const a = await app();
     await (open ?? ((b: Opened) => b.open(page)))(a);
     await ready?.(a);
     const end = await start(a, "refine", held);
-    await act(async () => { await change(a); });
+    // A load waits for its message, which the page says in an effect: an outer act would hold that back.
+    if (load) await change(a);
+    else await act(async () => { await change(a); });
     await pause(150);
     const before = await a.save();
     held.release();
