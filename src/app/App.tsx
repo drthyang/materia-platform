@@ -278,8 +278,8 @@ export function App(): JSX.Element {
   const [radiationNotice, setRadiationNotice] = useState<{ readonly text: string; readonly neutron: () => void } | null>(null);
   // The reflection files loaded last, for what they name: without their rows, and never in the project.
   const [filesRead, setFilesRead] = useState<{ readonly nuclear?: LoadedReflections; readonly partner?: LoadedReflections }>({});
-  // The probe the crystal page calculates with, and the lines dismissed since the last load or switch.
-  const [scPage, setScPage] = useState<{ readonly probe: SingleCrystalWorkspace["probe"] | null; readonly hidden: readonly string[] }>({ probe: null, hidden: [] });
+  // The probe the crystal page calculates with, the wavelength set on it (null: the file's), and the lines dismissed since the last load or switch.
+  const [scPage, setScPage] = useState<{ readonly probe: SingleCrystalWorkspace["probe"] | null; readonly wavelength: number | null; readonly hidden: readonly string[] }>({ probe: null, wavelength: null, hidden: [] });
   const announce = useRef<LoadedReflections | null>(null);
   // A SHELX .ins/.res loaded as the structure: its wavelength (for reflection files that name none) and its instructions, for the page and the Agent.
   const [structureFile, setStructureFile] = useState<{ readonly name: string; readonly wavelength: number; readonly hklf?: number; readonly notes: readonly string[] } | null>(null);
@@ -392,9 +392,9 @@ export function App(): JSX.Element {
 
   // The page's own effects have run: its probe is read from what it would save, never foretold.
   useEffect(() => {
-    const page = scDataset ? scExports.current?.projectWorkspace?.() : null;
-    const probe = page?.technique === "singleCrystal" ? page.probe : null;
-    setScPage((p) => (p.probe === probe ? p : { probe, hidden: [] }));
+    const ws = scExports.current?.projectWorkspace?.();
+    const [probe, wavelength] = ws?.technique === "singleCrystal" ? [ws.probe, ws.wavelength ?? null] : [null, null];
+    setScPage((p) => (p.probe === probe && p.wavelength === wavelength ? p : { probe, wavelength, hidden: p.probe === probe ? p.hidden : [] }));
     const loaded = announce.current;
     announce.current = null;
     if (!loaded) return;
@@ -403,11 +403,10 @@ export function App(): JSX.Element {
       `Loaded single-crystal “${loaded.dataset.name}” · ${loaded.kept} reflections [${loaded.format}]` +
       `${loaded.radiationNamed && !other ? ` · ${loaded.radiationNamed}` : ""}${describeDrops(loaded)}. Merge report + F² refinement ready.${other ? ` ${other}` : ""}`,
     );
-  }, [stepRequest, scDataset, scMagneticDataset, restore.token, setMessage]);
-  // The CELL's word holds while a SHELX file is the structure.
+  }, [stepRequest, restore.token, setMessage]);
   const otherProbes = ([[scDataset, filesRead.nuclear], [scMagneticDataset, filesRead.partner]] as const).map(([data, file]) =>
-    data && file && isDataOf(file, data) && (structureFile || !file.probeNamed?.cell) ? otherProbe(file, scPage.probe) : null);
-  const noticeOf = [filesRead.nuclear, filesRead.partner].find((f) => f && notice !== null && readNote(f, f.dataset.name) === notice && otherProbe(f, scPage.probe));
+    data && file && isDataOf(file, data) ? otherProbe(file, scPage.probe) : null);
+  const noticeOf = [filesRead.partner, filesRead.nuclear].find((f) => f && notice !== null && readNote(f, f.dataset.name) === notice && otherProbe(f, scPage.probe));
 
   // The mark Close compares with, taken once the project has settled. An engine
   // finishes putting a project on screen in effects of its own (a restored fit
@@ -714,7 +713,6 @@ export function App(): JSX.Element {
 
   /** The bundled demos — one per workflow, each a converged snapshot. */
   function onLoadDemo(kind: DemoId): void {
-    setFilesRead({});
     // A demo is the bundled snapshot, not the user's project.
     setProjectMeta(null);
     setDetection(null);
@@ -1028,7 +1026,7 @@ export function App(): JSX.Element {
   }
 
   function fileRead(role: "nuclear" | "partner", loaded: LoadedReflections): void {
-    setFilesRead((files) => ({ ...files, [role]: { ...loaded, leftOut: [], dataset: { ...loaded.dataset, reflections: [] } } }));
+    setFilesRead((files) => ({ ...(role === "partner" ? files : {}), [role]: { ...loaded, leftOut: [], dataset: { ...loaded.dataset, reflections: [] } } }));
     setScPage((p) => ({ ...p, hidden: [] }));
   }
 
@@ -1547,7 +1545,7 @@ export function App(): JSX.Element {
       />
       {notice && (
         <div role="alert" style={noticeBar}>
-          <span style={{ flex: 1 }}>{noticeOf ? otherProbeNote(noticeOf, noticeOf !== filesRead.partner && scPage.probe !== "neutron-tof") : notice}</span>
+          <span style={{ flex: 1 }}>{noticeOf ? otherProbeNote(noticeOf, noticeOf === filesRead.partner ? null : scPage) : notice}</span>
           {settingChoice?.candidates.map((c) => (
             <button key={c.symbol} onClick={() => settingChoice.pick(c.symbol)} style={noticeAction} title={`Hall symbol ${c.hall}`}>
               Use {c.symbol} ({c.description})

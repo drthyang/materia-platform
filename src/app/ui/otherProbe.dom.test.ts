@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "@/app/App";
+import type { LoadedReflections } from "@/app/loadData";
 import type { ProjectFile } from "@/core/project/types";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -42,8 +43,8 @@ const LOOP = `loop_\n_refln_index_h\n_refln_index_k\n_refln_index_l\n_refln_F_sq
 const powder = (): File => new File([`${Array.from({ length: 400 }, (_, i) => `${(10 + 0.2 * i).toFixed(2)} ${(200 + 20 * Math.sin(i / 9)).toFixed(2)} 14.00`).join("\n")}\n`], "p.xye");
 const bare = (name = "bare.hkl"): File => new File([HKL], name);
 /** Reflections with these radiation items: the embedded .hkl of a CIF, or the loop of an .fcf. */
-const file = (name: string, probe?: "x-ray" | "neutron", wavelength?: number): File => new File([
-  `data_m\n${wavelength ? `_diffrn_radiation_wavelength ${wavelength}\n` : ""}${probe ? `_diffrn_radiation_probe ${probe}\n` : ""}${name.endsWith(".fcf") ? LOOP : `_shelx_hkl_file\n;\n${HKL};\n`}`,
+const file = (name: string, probe?: "x-ray" | "neutron", wavelength?: number, hkl = HKL): File => new File([
+  `data_m\n${wavelength ? `_diffrn_radiation_wavelength ${wavelength}\n` : ""}${probe ? `_diffrn_radiation_probe ${probe}\n` : ""}${name.endsWith(".fcf") ? LOOP : `_shelx_hkl_file\n;\n${hkl};\n`}`,
 ], name);
 
 const shown = (e: HTMLElement | null): boolean => e === null || (e.style.display !== "none" && shown(e.parentElement));
@@ -63,8 +64,8 @@ async function app() {
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => root!.render(createElement(App)));
-  const put = async (accept: RegExp, f: File): Promise<string> => {
-    const input = [...host.querySelectorAll<HTMLInputElement>("input[type=file]")].find((i) => accept.test(i.accept) && shown(i.parentElement))!;
+  const put = async (accept: RegExp, f: File, label = /./): Promise<string> => {
+    const input = [...host.querySelectorAll<HTMLInputElement>("input[type=file]")].find((i) => accept.test(i.accept) && shown(i.parentElement) && label.test(i.parentElement!.textContent!))!;
     Object.defineProperty(input, "files", { value: [f], configurable: true });
     said.length = 0;
     await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
@@ -81,6 +82,11 @@ async function app() {
     structure: (f = new File([CIF], "s.cif")) => put(/cif/, f),
     instrument: () => put(/instprm/, new File([NEUTRON_IRF], "d1b.irf")),
     data: (f: File) => put(/[.]dat/, f),
+    partner: (f: File) => put(/./, f, /^(Load magnetic|Replace magnetic file)/),
+    close: async (): Promise<void> => {
+      await act(async () => { host.querySelector<HTMLButtonElement>('button[title^="Close project"]')!.click(); });
+      await press("Discard");
+    },
     open: (p: ProjectFile) => put(/json/, new File([JSON.stringify(p)], "again.materia.json")),
     alerts: (): string[] => [...host.querySelectorAll('[role="alert"] > span')].map((e) => e.textContent!),
     dismiss: (text: string) => act(async () => { [...host.querySelectorAll('[role="alert"]')].find((e) => e.textContent!.includes(text))!.querySelector<HTMLButtonElement>('button[title="Dismiss"]')!.click(); }),
@@ -99,6 +105,24 @@ const step = async (dir: "Back" | "Forward"): Promise<void> => {
   await act(async () => { button!.click(); });
   await settle();
 };
+/** The reflection files the app remembers, read from React's own state: what no text on the page shows. */
+const remembered = (): LoadedReflections[] => {
+  const found: LoadedReflections[] = [];
+  const host = document.body.lastElementChild as unknown as Record<string, { stateNode: { current: Fiber } }>;
+  const walk = (f: Fiber | null): void => {
+    if (!f) return;
+    if (typeof f.type === "function") for (let h = f.memoizedState as Hook | null; h && typeof h === "object" && "next" in h; h = h.next) {
+      const v = h.memoizedState as { nuclear?: LoadedReflections; partner?: LoadedReflections } | null;
+      if (v && typeof v === "object") found.push(...[v.nuclear, v.partner].filter((l): l is LoadedReflections => !!l?.dataset && "kept" in l));
+    }
+    walk(f.child);
+    walk(f.sibling);
+  };
+  walk(host[Object.keys(host).find((k) => k.startsWith("__reactContainer$"))!]!.stateNode.current);
+  return found;
+};
+interface Hook { memoizedState: unknown; next: Hook | null }
+interface Fiber { type: unknown; memoizedState: unknown; child: Fiber | null; sibling: Fiber | null }
 type Driven = Awaited<ReturnType<typeof app>>;
 const press = async (label: string): Promise<void> => {
   await act(async () => { [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label && shown(b))!.click(); });
@@ -113,7 +137,7 @@ const typeWavelength = async (value: string): Promise<void> => {
 const NAMES = { "x-ray": "X-rays", neutron: "neutrons" } as const;
 const PAGE = { xray: "X-rays", neutron: "neutrons" } as const;
 const sentence = (what: string, page: { probe: string }): string =>
-  `${what}, but the page is set to ${PAGE[page.probe as "xray"]}. If the ${what.startsWith("The structure file") ? "structure file" : "file"} is right, switch the probe on the page.`;
+  `${what}, but the page is set to ${PAGE[page.probe as "xray"]}. If the file is right, switch the probe on the page.`;
 const about = (a: Driven): string[] => a.alerts().filter((t) => t.includes("the page is set to"));
 
 /** The ways to a page on X-rays, and to one on neutrons. */
@@ -258,6 +282,45 @@ it.each([["x-ray", "an open neutron page"], ["neutron", "the open page switched 
   expect(await a.page()).toEqual({ probe: ways[way]!.probe, wavelength });
 });
 
+it.each([["x-ray", "an open neutron page", 0.71073], ["neutron", "the open page switched to X-rays", 1.54]] as const)("a file that names %s without a wavelength on %s with a wavelength typed: none is said to be assumed", async (probe, way, assumed) => {
+  const a = await app();
+  await ways[way]!.go(a);
+  await typeWavelength("0.9");
+  await a.data(file("half.cif", probe));
+  const none = `Read “half.cif”: The CIF names ${NAMES[probe]} but gives no wavelength.`;
+  const some = `${none} MATERIA assumed λ ${assumed} Å. Change it if that is wrong.`;
+  const line = sentence(`“half.cif” names ${NAMES[probe]}`, { probe: ways[way]!.probe });
+  expect(a.alerts()).toEqual([none, line]);
+  expect(await a.page()).toEqual({ probe: ways[way]!.probe, wavelength: 0.9 });
+  // The same typed after the load, and with Back and Forward.
+  await closeApp();
+  const b = await app();
+  await ways[way]!.go(b);
+  await b.data(file("half.cif", probe));
+  expect(b.alerts()).toEqual([some, line]);
+  await typeWavelength("0.9");
+  expect(b.alerts()).toEqual([none, line]);
+  await step("Back");
+  expect(b.alerts()).toEqual([some, line]);
+  await step("Forward");
+  expect(b.alerts()).toEqual([none, line]);
+  expect((await b.page()).wavelength).toBe(0.9);
+});
+
+it("one file as the nuclear and again as the partner: the notice is the partner's, without a wavelength; as the nuclear again, with it", async () => {
+  const a = await app();
+  await ways["an open neutron page"]!.go(a);
+  const line = sentence("“half.cif” names X-rays", { probe: "neutron" });
+  const none = "Read “half.cif”: The CIF names X-rays but gives no wavelength.";
+  const some = `${none} MATERIA assumed λ 0.71073 Å. Change it if that is wrong.`;
+  await a.data(file("half.cif", "x-ray"));
+  expect(a.alerts()).toEqual([some, line]);
+  await a.partner(file("half.cif", "x-ray"));
+  expect(a.alerts()).toEqual([none, line]);
+  await a.data(file("half.cif", "x-ray"));
+  expect(a.alerts()).toEqual([some, line]);
+});
+
 it("a time-of-flight page: neutrons of one wavelength are said, neutrons without one are no contradiction", async () => {
   const a = await app();
   await ways["an open neutron page"]!.go(a);
@@ -265,6 +328,9 @@ it("a time-of-flight page: neutrons of one wavelength are said, neutrons without
   await a.data(file("n.cif", "neutron", 2.5));
   expect(about(a)).toEqual(["“n.cif” names neutrons of one wavelength, but the page is set to time-of-flight neutrons. If the file is right, switch the probe on the page."]);
   expect((await a.page()).probe).toBe("neutron-tof");
+  // The page takes no wavelength from the file.
+  await a.data(file("half.cif", "x-ray"));
+  expect(a.alerts()).toEqual(["Read “half.cif”: The CIF names X-rays but gives no wavelength.", "“half.cif” names X-rays, but the page is set to time-of-flight neutrons. If the file is right, switch the probe on the page."]);
   await a.data(file("n.cif", "neutron"));
   expect(about(a)).toEqual([]);
 });
@@ -291,15 +357,37 @@ it("the nuclear and the magnetic partner file each have their line", async () =>
   expect(about(a)).toEqual([nuclear]);
 });
 
-it("a bare .hkl after a SHELX .ins: its CELL gives X-rays, a neutron page says so, until the .ins is replaced", async () => {
+it("a bare .hkl after a SHELX .ins: no line, and the console message as on main", async () => {
   const a = await app();
   await a.structure(new File([INS], "s.ins"));
-  expect(await a.data(bare())).toContain("X-ray, λ 0.71073 Å, as the structure file's CELL gives it");
-  expect(about(a)).toEqual([]);
+  const says = "[status] Loaded single-crystal “bare.hkl” · 124 reflections [shelx] · X-ray, λ 0.71073 Å, as the structure file's CELL gives it. Merge report + F² refinement ready.";
+  expect(await a.data(bare())).toBe(says);
   await press("Neutron");
-  await a.data(bare());
-  expect(about(a)).toEqual([sentence("The structure file's CELL gives X-rays", await a.page())]);
-  await a.structure();
+  expect(await a.data(bare())).toBe(says);
   expect((await a.page()).probe).toBe("neutron");
   expect(about(a)).toEqual([]);
+});
+
+it("Back to an earlier partner of the same name: nothing is said of it from the later one, whether the radiation or the number of rows tells them apart", async () => {
+  const a = await app();
+  await ways["an open neutron page"]!.go(a);
+  const few = `${HKL.split("\n").slice(0, 60).join("\n")}\n   0   0   0    0.00    0.00\n`;
+  for (const earlier of [file("s_mag.cif", "neutron", 0.71073), file("s_mag.cif", undefined, 0.71073, few)]) {
+    await a.data(earlier);
+    expect(about(a)).toEqual([]);
+    await a.data(file("s_mag.cif", "x-ray", 0.71073));
+    expect(about(a)).toHaveLength(1);
+    await step("Back");
+    expect(about(a)).toEqual([]);
+  }
+});
+
+it("the app keeps of a file what it names, not its rows, and nothing after Close", async () => {
+  const a = await app();
+  await ways["an open neutron page"]!.go(a);
+  await a.data(file("x.cif", "x-ray", 0.71073));
+  await a.data(file("x_mag.cif", "x-ray", 0.71073));
+  expect(remembered().map((l) => [l.dataset.name, l.kept, l.dataset.reflections, l.leftOut])).toEqual([["x.cif", 124, [], []], ["x_mag.cif", 124, [], []]]);
+  await a.close();
+  expect(remembered()).toEqual([]);
 });

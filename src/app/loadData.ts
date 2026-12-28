@@ -116,8 +116,8 @@ export interface LoadedReflections {
   readonly format: "gsas" | "shelx" | "shelx-cif" | "fcf" | "fullprof" | "sns-tof" | "list";
   /** The radiation the file names (a CIF's), when it names one. */
   readonly radiationNamed?: string;
-  /** The probe the file names, with or without a wavelength; `cell`: the structure file's CELL gives it, not the file itself. */
-  readonly probeNamed?: { readonly kind: "xray" | "neutron"; readonly cell?: true };
+  /** The probe the file itself names, with or without a wavelength. */
+  readonly probeNamed?: "xray" | "neutron";
   /** The file names a probe but no wavelength: how the one of `remarks` that says so begins, before what was assumed (`dataset.radiation`). */
   readonly noWavelength?: string;
   /** The rows of a plain list that gave no reflection, counted in `dropped` (the other formats give the number alone). */
@@ -162,12 +162,12 @@ function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifRefl
       remarks.push(`The CIF gives λ ${wavelength} Å but ${several ? `names ${several}` : "names no probe"}. MATERIA assumed ${xray ? "X-rays" : "neutrons"}. Change the probe if that is wrong`);
       return { radiation };
     }
-    return { radiation, radiationNamed: `${xray ? "X-ray" : "neutron"}${name ? ` ${name}` : ""}, λ ${wavelength} Å, as the CIF names it`, probeNamed: { kind } };
+    return { radiation, radiationNamed: `${xray ? "X-ray" : "neutron"}${name ? ` ${name}` : ""}, λ ${wavelength} Å, as the CIF names it`, probeNamed: kind };
   }
   // Embedded HKL without a wavelength keeps its own default, even with CELL; so does a file that names neutrons.
   const useCell = !embedded && cell !== undefined && probe !== "neutron";
   const says = `The CIF names ${several ?? (probe === "xray" ? "X-rays" : "neutrons")} but gives no wavelength.`;
-  const own = named?.kind ? { probeNamed: { kind: named.kind }, noWavelength: says } : {};
+  const own = named?.kind ? { probeNamed: named.kind, noWavelength: says } : {};
   if (named) {
     if (probe === "xray" && !useCell) {
       const line = DISPERSION_LINES.find((l) => l.name === `${named.tube} Kα`) ?? DISPERSION_LINES.find((l) => l.name === "Mo Kα")!;
@@ -177,7 +177,7 @@ function reflectionRadiation(cell?: number, cif?: ReturnType<typeof parseCifRefl
     remarks.push(`${says} MATERIA used ${useCell ? `X-rays at ${cell} Å` : "neutrons at 1.54 Å"}`);
   }
   return useCell
-    ? { radiation: { kind: "xray", wavelength: cell, polarization: 0.5 }, radiationNamed: `X-ray, λ ${cell} Å, as the structure file's CELL gives it`, probeNamed: { kind: "xray", cell: true }, ...own }
+    ? { radiation: { kind: "xray", wavelength: cell, polarization: 0.5 }, radiationNamed: `X-ray, λ ${cell} Å, as the structure file's CELL gives it`, ...own }
     : { radiation: { kind: "neutron", wavelength: 1.54 }, ...own };
 }
 
@@ -298,16 +298,16 @@ export const isDataOf = ({ dataset: { name, radiation }, kept }: LoadedReflectio
 /** Where the page calculates with another probe than the file names: one sentence, else null. */
 export function otherProbe({ probeNamed, radiationNamed, dataset }: LoadedReflections, page: SingleCrystalWorkspace["probe"] | null): string | null {
   // Neutrons without a wavelength are no contradiction to time of flight.
-  if (!page || !probeNamed || probeNamed.kind === page || (page === "neutron-tof" && probeNamed.kind === "neutron" && !radiationNamed)) return null;
+  if (!page || !probeNamed || probeNamed === page || (page === "neutron-tof" && probeNamed === "neutron" && !radiationNamed)) return null;
   const set = { xray: "X-rays", neutron: "neutrons", "neutron-tof": "time-of-flight neutrons" }[page];
-  const says = probeNamed.kind === "xray" ? "X-rays" : page === "neutron-tof" ? "neutrons of one wavelength" : "neutrons";
-  return `${probeNamed.cell ? "The structure file's CELL gives" : `“${dataset.name}” names`} ${says}, but the page is set to ${set}. If the ${probeNamed.cell ? "structure " : ""}file is right, switch the probe on the page.`;
+  const says = probeNamed === "xray" ? "X-rays" : page === "neutron-tof" ? "neutrons of one wavelength" : "neutrons";
+  return `“${dataset.name}” names ${says}, but the page is set to ${set}. If the file is right, switch the probe on the page.`;
 }
 
-/** The reader's notice for such a page: the wavelength assumed (where the page takes the file's), not the file's probe. */
-export function otherProbeNote({ noWavelength, remarks, dataset: { name, radiation } }: LoadedReflections, takesWavelength: boolean): string | null {
-  const assumed = takesWavelength && "wavelength" in radiation ? `${noWavelength} MATERIA assumed λ ${radiation.wavelength} Å. Change it if that is wrong` : noWavelength?.slice(0, -1);
-  return readNote({ remarks: remarks?.map((r) => (noWavelength && r.startsWith(noWavelength) ? assumed! : r)) ?? [] }, name);
+/** The reader's notice for such a page (null: the magnetic partner's, which the page calculates with its own λ): the wavelength assumed where the page uses it, never the file's probe. */
+export function otherProbeNote({ noWavelength, remarks, dataset: { name, radiation } }: LoadedReflections, page: { readonly probe: string | null; readonly wavelength: number | null } | null): string | null {
+  const said = page && page.probe !== "neutron-tof" && "wavelength" in radiation && (page.wavelength ?? radiation.wavelength) === radiation.wavelength ? `${noWavelength} MATERIA assumed λ ${radiation.wavelength} Å. Change it if that is wrong` : noWavelength?.slice(0, -1);
+  return readNote({ remarks: remarks?.map((r) => (noWavelength && r.startsWith(noWavelength) ? said! : r)) ?? [] }, name);
 }
 
 /**
