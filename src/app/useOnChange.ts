@@ -16,3 +16,11 @@ export function useOnChange<T>(value: T, onChange: () => void): void {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onChange is read at fire time by design
   }, [value]);
 }
+
+/** Tell the shell a fact of this page while it holds; withdrawn when the page unmounts. */
+export function useTellShell(holds: boolean, tell?: (holds: boolean) => void): void {
+  useEffect(() => {
+    tell?.(holds);
+    return () => tell?.(false);
+  }, [holds, tell]);
+}
