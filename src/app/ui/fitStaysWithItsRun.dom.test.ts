@@ -55,7 +55,7 @@ const projects: Record<Page, Workspace> = {
 const rows = (n: number, f: (i: number) => string): string => `${Array.from({ length: n }, (_, i) => f(i)).join("\n")}\n`;
 const reflectionsText = (scale: number): string => `${hkl.map((r) => [r.h, r.k, r.l].map((v) => String(v).padStart(4)).join("") + (scale * (300 - 11 * r.h + 5 * r.l)).toFixed(2).padStart(8) + "2.00".padStart(8)).join("\n")}\n   0   0   0    0.00    0.00\n`;
 // The new files have as many points as the old ones, so an old curve would fit on them.
-const newFile: Record<Page, () => File> = {
+const newFiles: Record<Page, () => File> = {
   powder: () => new File([rows(300, (i) => `${(20 + 0.2 * i).toFixed(2)} ${(200 + 20 * Math.sin(i / 9)).toFixed(2)} 14.00`)], "new.xye"),
   crystal: () => new File([reflectionsText(1)], "new.hkl"),
   pdf: () => new File([rows(200, (i) => `${(1 + 0.05 * i).toFixed(2)} ${Math.cos(i / 5).toFixed(4)}`)], "new.gr"),
@@ -113,8 +113,9 @@ function hold(page: Page, run: Run): { started: () => boolean; release: () => vo
   return { started: () => started, release, fail, live: () => live! };
 }
 
+const newFile = { ...newFiles };
 let root: Root | null = null;
-afterEach(async () => { await act(async () => root?.unmount()); root = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(async () => { Object.assign(newFile, newFiles); await act(async () => root?.unmount()); root = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 const shown = (e: HTMLElement | null): boolean => e === null || (e.style.display !== "none" && shown(e.parentElement));
 const pause = (ms = 60): Promise<void> => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 
@@ -379,5 +380,72 @@ describe("the other runs whose answer comes back late", () => {
     if (another) expect(out).toBe(REASON); else expect(out).toMatchObject({ diagnostics: { nSamples: 77 } });
     expect(a.notice().includes(SAID)).toBe(another);
     expect(a.said.some((t) => /Posterior sampled/.test(t))).toBe(!another);
+  });
+});
+
+describe("the same moment, and what is left on the page", () => {
+  // The solver's answer and the file arrive in one tick, no render between them; the file `after` microtasks later.
+  it.each([[0, 300], [0, 100_000], [8, 300]])("powder: an old fit is not on the new file (file %s microtasks later, %s points)", async (after, n) => {
+    const text = rows(n, (i) => `${(20 + (60 * i) / n).toFixed(4)} ${(200 + 20 * Math.sin(i / 9)).toFixed(2)} 14.00`);
+    const only = await app(); // the file alone, no fit
+    await only.open("powder");
+    newFile.powder = () => new File([text], "new.xye");
+    await only.load("powder");
+    const alone = (await only.save()).workspace.refinement.parameters;
+    await act(async () => root!.unmount());
+    document.body.innerHTML = "";
+    const held = hold("powder", "refine");
+    const a = await app();
+    await a.open("powder");
+    const end = await start(a, "refine", held);
+    let letFile!: () => void;
+    const gate = new Promise<void>((resolve) => { letFile = resolve; });
+    const file = newFile.powder();
+    file.text = async () => { await gate; for (let i = 0; i < after; i++) await Promise.resolve(); return text; };
+    newFile.powder = () => file;
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const input = [...document.querySelectorAll<HTMLInputElement>("input[type=file]")].find((i) => /[.]dat/.test(i.accept) && shown(i.parentElement))!;
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+    env.IS_REACT_ACT_ENVIRONMENT = false; // act would render between the two
+    try {
+      letFile();
+      held.release();
+      for (let i = 0; i < 300 && !a.said.some((t) => /Loaded .*new\.xye/.test(t)); i++) await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 300));
+    } finally { env.IS_REACT_ACT_ENVIRONMENT = true; }
+    await end();
+    const now = (await a.save()).workspace.refinement;
+    expect(now.lastResult).toBeUndefined();
+    // The file first: the old run's values are nowhere. The fit first: it ended before the load, which carries values over.
+    if (after === 0) expect(now.parameters.map((p) => p.value)).toEqual(alone.map((p) => p.value));
+  });
+
+  it("a supercell run that fails late leaves no error on another partner file", async () => {
+    let fail!: (e: Error) => void;
+    const gate = new Promise<never>((_, reject) => { fail = reject; });
+    vi.spyOn(ComputeClient.prototype, "refineMagneticSingleCrystalMultiStart").mockImplementation((() => gate) as never);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const a = await app();
+    await a.open("crystal");
+    await a.partner(1);
+    await a.click(/^Refine magnetic supercell/);
+    await a.partner(2);
+    fail(new Error("no such luck"));
+    await pause();
+    expect(a.text()).not.toContain("no such luck");
+  });
+
+  it.each(PAGES)("%s: the notice goes with the next file", async (page) => {
+    const held = hold(page, "refine");
+    const a = await app();
+    await a.open(page);
+    const end = await start(a, "refine", held);
+    await a.cif(); // a structure leaves no notice of its own
+    held.release();
+    await end();
+    expect(a.notice()).toContain(SAID);
+    await a.load(page);
+    expect(a.notice()).not.toContain(SAID);
   });
 });

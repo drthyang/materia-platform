@@ -4,7 +4,9 @@ import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 /** The shell's notice bar, as a state setter: a text can join the one shown. */
 export type NoticeSetter = Dispatch<SetStateAction<string | null>>;
 
-const NOT_KEPT = "A fit that was still running was not kept: the data or the model changed before it ended.";
+export const NOT_KEPT = "A fit that was still running was not kept: the data or the model changed before it ended.";
+
+export const sameKey = (a: readonly unknown[], b: readonly unknown[]): boolean => a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
 
 /**
  * `key`: what a run on this page is given, by identity. The function a render
@@ -18,7 +20,7 @@ export function useStillHere(key: readonly unknown[]): () => boolean {
     now.open = true;
     return () => { now.open = false; };
   }, [now]);
-  return () => now.open && key.length === now.key.length && key.every((x, i) => Object.is(x, now.key[i]));
+  return () => now.open && sameKey(key, now.key);
 }
 
 /** Say that the run was dropped, beside a notice already shown. Returns the Agent's reason. */

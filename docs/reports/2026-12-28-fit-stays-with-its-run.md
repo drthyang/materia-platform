@@ -20,7 +20,7 @@ No fitted number, project format or other Agent text changes.
 
 ## What counts as a change
 
-Nothing but the run buttons (and, on the pages that have them, the ADP notice and the site totals) is locked during a fit. Loading, the settings, the rows, Back and Forward all work.
+Locked during a fit: the run buttons, Reset, the site totals, the powder page's ADP notice and step to the magnetic analysis, and the PDF page's anisotropic box and step to the magnetic PDF. Loading, the settings, the rows, Back and Forward all work.
 
 | Page | A running fit is dropped after a change of | It is kept after |
 |---|---|---|
@@ -29,7 +29,15 @@ Nothing but the run buttons (and, on the pages that have them, the ADP notice an
 | PDF | as before: structure, phases, G(r), modes, ADP model, spin model, site totals | fit window, a row's value or free state |
 | Supercell panel | structure, reflection file, partner file | everything else |
 
-The rule: what clears a finished fit drops a running one, and what leaves a finished fit on the page leaves a running one too.
+The rule: what clears a finished fit drops a running one, and what leaves a finished fit on the page leaves a running one too. One exception: a full reset by the Agent during a fit (the button is locked) clears a finished fit, but the running one still lands (run, three pages).
+
+The notice goes when the next data file is loaded. A later successful Refine does not clear it; it stays until then or until it is dismissed.
+
+A file and the fit's answer can arrive in the same moment, before the page has drawn the file:
+
+- Powder: the old fit landed on the new pattern. It no longer does; the rows are those of the file loaded alone, also with 100,000 points.
+- Crystal and PDF: the load that follows clears the fit, so the page is as if the fit had ended just before the load: no result, the rows' values carried over as after any fit.
+- On all three pages that one History step is then labelled "Refine" in place of the load, no notice is shown, and the Agent is told that the fit finished. The project holds no old result.
 
 The page stays busy until the old run ends, because the solver is shared; the next fit can start then.
 
@@ -45,7 +53,7 @@ The page stays busy until the old run ends, because the solver is shared; the ne
 | Refine structure (guided) | the same function as Refine | cured | reading |
 | Curve and wR during a run, powder and PDF | drawn on new data of the same length (powder), of any length (PDF) | cured | run |
 | Powder posterior | yes | cured | run |
-| Supercell panel | yes, with another partner file | cured | run |
+| Supercell panel, a result or an error | yes, with another partner file | cured | run |
 | **Refine moments, powder symmetry panel** | **yes**: after another file of the same length, and after another project; it moves the scale and background rows and records a step | **not cured** | run |
 | **Refine moments, crystal symmetry panel** | **yes**: wR2 of the old file on the new one | **not cured** | run |
 | Ranking of the candidates, both panels | the same kind of key, so expected | not cured | reading |
@@ -59,10 +67,13 @@ The page stays busy until the old run ends, because the solver is shared; the ne
 
 ## Evidence
 
-`src/app/ui/fitStaysWithItsRun.dom.test.ts`, 38 cases on invented data. On main's code (68b439e4) 31 of them fail; the other seven are what main does right.
+`src/app/ui/fitStaysWithItsRun.dom.test.ts`, 45 cases on invented data. On main's code (68b439e4) 31 of the first 38 fail; the other seven are what main does right. The last seven came with the first check of the pull request: six failed before their cure, and each cure taken out alone makes its own cases fail (same moment 2, late error 1, notice 3).
 
 ## Not done
 
+- The Agent's reason says "parameter set" also where the data changed.
+- The supercell panel's own inputs (k, ions, directions) are not part of what its run is checked against.
+- A dropped run is not cancelled: it computes to its end.
 - The moment fits and the ranking (bold above). Their key names the data by the pattern's id and its number of points. The crystal page has no pattern, so there it holds no data at all.
 - A row fixed, freed or typed over during a crystal Refine goes back to its state at the start when the fit lands, as before.
 - A finished Prefit's note, and a finished supercell result, stay on the crystal page after a later file is loaded, as before.

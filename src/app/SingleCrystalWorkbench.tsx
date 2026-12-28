@@ -329,7 +329,7 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       console.error(`[status] Magnetic supercell refinement failed: ${msg}`);
-      setModError(msg);
+      if (supercellStillHere()) setModError(msg);
     } finally {
       setModBusy(false);
     }

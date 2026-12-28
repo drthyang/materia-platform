@@ -22,7 +22,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { downloadText, downloadBlob } from "@/app/download";
 import { guardExport, runExport } from "@/app/exportGuard";
 import type { HistoryBinding } from "@/app/historyBinding";
-import { sayNotKept, useStillHere, type NoticeSetter } from "@/app/lateFit";
+import { sameKey, sayNotKept, useStillHere, type NoticeSetter } from "@/app/lateFit";
 import { refinementBundle, type RefinementBundleOptions } from "@/core/export/bundle";
 import { zipStore } from "@/core/export/zip";
 import type { StructureModel } from "@/core/crystal/types";
@@ -212,6 +212,9 @@ export interface PowderWorkbenchProps {
   agentLink?: AgentLink;
 }
 
+/** What a fit is given, by identity (lateFit.ts). */
+const fitKeyOf = (s: Session): readonly unknown[] => [s.structure, s.extraPhases, s.pattern, s.powderBindings, s.powderProfile, s.magnetic];
+
 /** Ensemble steps per posterior run or continue (each one proposal per walker). */
 const SAMPLE_STEPS = 400;
 
@@ -281,7 +284,9 @@ export function PowderWorkbench({
   // at most every ~60 ms so fast cycles don't thrash the plot — the curve
   // animates toward convergence without flicker. (A time throttle rather than
   // requestAnimationFrame, which doesn't fire in a backgrounded/headless tab.)
-  const stillHere = useStillHere([active, session.structure, session.extraPhases, session.pattern, session.powderBindings, session.powderProfile, session.magnetic]);
+  const stillHere = useStillHere([active, ...fitKeyOf(session)]);
+  /** The fit on the page, unless a file queued before it (and not rendered yet, so `stillHere` cannot see it) has changed what it is given. */
+  const land = (result: RefinementResult): void => setPage((p) => (sameKey(fitKeyOf(p.session), fitKeyOf(session)) ? withFit(p, result) : p));
   const livePreview = useRef<{ yCalc: number[]; rWeighted: number; stillHere: () => boolean } | null>(null);
   const lastFlush = useRef(0);
   const [liveTick, setLiveTick] = useState(0);
@@ -849,7 +854,7 @@ export function PowderWorkbench({
         const momentsOnly = "esdWith" in momentsOnlyEsdOptions(session.powderParams);
         const result = await powderFit({ maxIterations: 20 });
         if (!stillHere()) return sayNotKept(onNotice);
-        setPage((p) => withFit(p, result));
+        land(result);
         const wR = `wR = ${(100 * (result.agreement.rWeighted ?? 0)).toFixed(2)}%`;
         setMessage(
           momentsOnly
@@ -870,7 +875,7 @@ export function PowderWorkbench({
       // falls back to the single-worker path for multi-phase requests.
       const result = await powderFit({ maxIterations: 20 }, useGpu, onPowderProgress);
       if (!stillHere()) return sayNotKept(onNotice);
-      setPage((p) => withFit(p, result));
+      land(result);
       setMessage(`Powder refinement ${result.status}: wR = ${(100 * (result.agreement.rWeighted ?? 0)).toFixed(2)}%${gpuActive ? " · GPU |F|²" : ""}.`);
       stepHistory?.requestStep("refine", "Refine");
       return null;
@@ -975,7 +980,7 @@ export function PowderWorkbench({
         await new Promise((r) => setTimeout(r, 0)); // let the message paint
       });
       if (!stillHere()) return sayNotKept(onNotice);
-      setPage((p) => withFit(p, out.result));
+      land(out.result);
       setMessage(out.message);
       stepHistory?.requestStep("refine", out.magnetic ? (mode === "prefit" ? "Magnetic prefit" : "Magnetic escape minimum") : mode === "prefit" ? "Prefit" : "Escape minimum");
       return null;
