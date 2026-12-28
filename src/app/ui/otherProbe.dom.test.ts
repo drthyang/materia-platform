@@ -64,11 +64,14 @@ async function app() {
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => root!.render(createElement(App)));
-  const put = async (accept: RegExp, f: File, label = /./): Promise<string> => {
+  const start = (accept: RegExp, f: File, label = /./): void => {
     const input = [...host.querySelectorAll<HTMLInputElement>("input[type=file]")].find((i) => accept.test(i.accept) && shown(i.parentElement) && label.test(i.parentElement!.textContent!))!;
     Object.defineProperty(input, "files", { value: [f], configurable: true });
     said.length = 0;
-    await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  const put = async (accept: RegExp, f: File, label = /./): Promise<string> => {
+    await act(async () => { start(accept, f, label); });
     for (let i = 0; i < 500 && !said.some((t) => /Loaded|Opened project/.test(t)); i++) await settle(20);
     await settle();
     return said.find((t) => /Loaded|Opened project/.test(t))!;
@@ -79,6 +82,8 @@ async function app() {
     return JSON.parse(await saved[0]!.text()) as ProjectFile;
   };
   return {
+    start,
+    said: () => said,
     structure: (f = new File([CIF], "s.cif")) => put(/cif/, f),
     instrument: () => put(/instprm/, new File([NEUTRON_IRF], "d1b.irf")),
     data: (f: File) => put(/[.]dat/, f),
@@ -380,6 +385,114 @@ it("Back to an earlier partner of the same name: nothing is said of it from the 
     await step("Back");
     expect(about(a)).toEqual([]);
   }
+});
+
+/** An .fcf of this many rows, without σ; from F where `f`. */
+const many = (name: string, probe: string, rows: number, wavelength?: number, f = false): File => new File([
+  `data_a\n_diffrn_radiation_probe ${probe}\n${wavelength ? `_diffrn_radiation_wavelength ${wavelength}\n` : ""}loop_\n_refln_index_h\n_refln_index_k\n_refln_index_l\n_refln_F_${f ? "" : "squared_"}meas\n${Array.from({ length: rows }, (_, i) => `${1 + Math.floor(i / 400)} ${Math.floor(i / 20) % 20} ${i % 20} ${100 + (i % 10)}`).join("\n")}\n`,
+], name);
+/** What the alerts say beside the probe the page shows, at every change of the page while `go` runs as in the browser, outside act. */
+async function watched(a: Driven, go: () => void, until: () => boolean): Promise<{ said: string[]; wrong: string[] }> {
+  const said = new Set<string>(), wrong = new Set<string>();
+  const look = (): void => {
+    const on = [...document.querySelectorAll<HTMLButtonElement>('button[aria-pressed="true"]')].map((b) => b.textContent).find((t) => t === "X-ray" || t === "Neutron");
+    for (const t of a.alerts()) {
+      said.add(t);
+      const probe = /is set to X-rays|assumed X-rays at/.test(t) ? "X-ray" : /is set to neutrons|used neutrons at/.test(t) ? "Neutron" : on;
+      if (probe !== on) wrong.add(`${t} [page: ${on}]`);
+    }
+  };
+  const observer = new MutationObserver(look);
+  observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    go();
+    for (let i = 0; i < 500 && !until(); i++) await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 200));
+    look();
+  } finally {
+    observer.disconnect();
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  }
+  return { said: [...said], wrong: [...wrong] };
+}
+
+it("no alert speaks of a probe before the page's own has been read: a load, Back, Forward, a project opened, Close", async () => {
+  const a = await app();
+  const load = (f: File): Promise<{ said: string[]; wrong: string[] }> => watched(a, () => a.start(/[.]dat/, f), () => a.said().some((t) => t.includes("Loaded single")));
+  const click = (selector: string): Promise<{ said: string[]; wrong: string[] }> => watched(a, () => [...document.querySelectorAll<HTMLButtonElement>(selector)].find((b) => !b.disabled)!.click(), () => true);
+  // Reflections before the structure: the next file opens another page, which takes the file's probe.
+  await a.data(many("first.fcf", "neutron", 1, 1.6));
+  await a.structure();
+  expect(await load(many("x.fcf", "x-ray", 5000, 1.1))).toEqual({ said: [], wrong: [] });
+  await press("Neutron");
+  const line = sentence("“x.fcf” names X-rays", { probe: "neutron" });
+  expect(await click('button[title^="Back one step"]')).toEqual({ said: [], wrong: [] });
+  expect(await click('button[title^="Forward one step"]')).toEqual({ said: [line], wrong: [] });
+  // The page stays on neutrons: the reader's own words, which claim X-rays, never show.
+  const half = await load(many("half.fcf", "x-ray", 5000));
+  expect(half.wrong).toEqual([]);
+  expect(half.said.some((t) => t.includes("MATERIA assumed X-rays"))).toBe(false);
+  expect(a.alerts()).toHaveLength(2);
+  const project = new File([JSON.stringify(await a.save())], "again.materia.json");
+  expect((await watched(a, () => a.start(/json/, project), () => a.said().some((t) => t.includes("Opened")))).wrong).toEqual([]);
+  expect(a.alerts()).toEqual([]);
+  await load(many("x.fcf", "x-ray", 5000, 1.1));
+  await act(async () => document.querySelector<HTMLButtonElement>('button[title^="Close project"]')!.click());
+  const discard = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Discard")!;
+  expect((await watched(a, () => discard.click(), () => true)).wrong).toEqual([]);
+  expect(a.alerts()).toEqual([]);
+});
+
+it("the first reflections beside a neutron instrument, naming X-rays without a wavelength: the reader's own words, which claim X-rays, never show", async () => {
+  const a = await app();
+  await ways["a neutron instrument"]!.go(a);
+  const { said, wrong } = await watched(a, () => a.start(/[.]dat/, many("half.fcf", "x-ray", 5000)), () => a.said().some((t) => t.includes("Loaded single")));
+  expect(wrong).toEqual([]);
+  expect(said.filter((t) => t.includes("MATERIA assumed X-rays"))).toEqual([]);
+  expect(a.alerts()).toEqual([expect.stringMatching(/^Read “half\.fcf”: The CIF names X-rays but gives no wavelength\./), expect.stringMatching(/^“half\.fcf” names X-rays, but the page is set to neutrons/)]);
+});
+
+it("a partner that Back takes away takes its notice along; Forward brings both", async () => {
+  const a = await app();
+  await a.structure();
+  await a.data(file("a.fcf", "neutron", 1.6));
+  await press("TOF");
+  const nuclear = "“a.fcf” names neutrons of one wavelength, but the page is set to time-of-flight neutrons. If the file is right, switch the probe on the page.";
+  const partner = "“a.fcf” names X-rays, but the page is set to time-of-flight neutrons. If the file is right, switch the probe on the page.";
+  const note = "Read “a.fcf”: The CIF names X-rays but gives no wavelength.";
+  await a.partner(file("a.fcf", "x-ray"));
+  expect(a.alerts()).toEqual([note, nuclear, partner]);
+  await step("Back");
+  expect(a.alerts()).toEqual([nuclear]);
+  await step("Forward");
+  expect(a.alerts()).toEqual([note, nuclear, partner]);
+});
+
+it("one file as the nuclear and the partner: after Back the notice reads as the nuclear file's again", async () => {
+  const a = await app();
+  await ways["an open neutron page"]!.go(a);
+  await a.data(file("a.fcf", "x-ray"));
+  const [some, line] = a.alerts();
+  expect(some).toBe("Read “a.fcf”: The CIF names X-rays but gives no wavelength. MATERIA assumed λ 0.71073 Å. Change it if that is wrong.");
+  await a.partner(file("a.fcf", "x-ray"));
+  expect(a.alerts()).toEqual(["Read “a.fcf”: The CIF names X-rays but gives no wavelength.", line]);
+  await step("Back");
+  expect(a.alerts()).toEqual([some, line]);
+  await step("Forward");
+  expect(a.alerts()).toEqual(["Read “a.fcf”: The CIF names X-rays but gives no wavelength.", line]);
+});
+
+it("an .fcf that names X-rays without a wavelength after an .ins, on a neutron page: its line, the CELL's wavelength, and what else the reader said", async () => {
+  const a = await app();
+  await a.structure(new File([INS.replace("0.71073", "0.56")], "s.ins"));
+  await a.data(bare());
+  await press("Neutron");
+  await a.data(many("f.fcf", "x-ray", 40, undefined, true));
+  const [note, ...rest] = a.alerts();
+  expect(rest).toEqual([sentence("“f.fcf” names X-rays", { probe: "neutron" })]);
+  expect(note).toMatch(/^Read “f\.fcf”: The CIF names X-rays but gives no wavelength\. MATERIA assumed λ 0\.56 Å\. Change it if that is wrong\. .*F/);
+  expect(await a.page()).toEqual({ probe: "neutron", wavelength: 0.56 });
 });
 
 it("the app keeps of a file what it names, not its rows, and nothing after Close", async () => {

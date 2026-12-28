@@ -104,6 +104,12 @@ async function app() {
       await act(async () => { input.focus(); input.value = value; input.blur(); });
       await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     },
+    alerts: (): string[] => [...host.querySelectorAll('[role="alert"] > span')].map((e) => e.textContent!),
+    click: (label: string, inAlert?: string) => act(async () => {
+      const within = inAlert ? [...host.querySelectorAll('[role="alert"]')].find((e) => e.textContent!.includes(inAlert))! : document;
+      [...within.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label || b.title.startsWith(label))!.click();
+      await new Promise((r) => setTimeout(r, 50));
+    }),
     save: async (): Promise<ProjectFile> => {
       saved.length = 0;
       await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => /save project/i.test(`${b.title} ${b.getAttribute("aria-label") ?? ""}`))!.click());
@@ -304,4 +310,90 @@ it("a crystal project with every setting changed, powder data, then new reflecti
   const ws = (await a.save()).workspace;
   expect(settings(ws)).toEqual(none);
   expect(own(ws)).toMatchObject({ data: "new.hkl", probe: "xray", wavelength: 0.56 });
+});
+
+const FRESH = "The new data start from the structure. Earlier refined values and settings are only in a project file saved before.";
+/** The page says it where the new data come without the project's weights or range, and only there. */
+const saysFresh = (a: Awaited<ReturnType<typeof app>>): boolean => a.alerts().includes(FRESH);
+
+it.each(orders)("a $of project, $way in between, then new $of data: the page says that they start from the structure, where they do", async ({ of, between }) => {
+  const a = await app();
+  await a.open(projects[of]);
+  expect(saysFresh(a)).toBe(false);
+  for (const page of between) {
+    await a.load(page);
+    expect(saysFresh(a)).toBe(false); // the project held no block for it
+  }
+  await a.load(of);
+  // The powder page is never mounted anew; the others are, after another page.
+  const starts = of !== "powder" && between.length > 0;
+  expect(saysFresh(a)).toBe(starts);
+  if (of === "crystal") expect(own((await a.save()).workspace)["weighting"]).toEqual(starts ? undefined : { a: 0.123, b: 0.456 });
+  // Saving leaves it; a second file on that page does not start anew.
+  expect(saysFresh(a)).toBe(starts);
+  await a.load(of);
+  expect(saysFresh(a)).toBe(false);
+});
+
+it.each(["crystal", "pdf"] as const)("a %s project whose data were loaded before its structure: new data say it also directly; ✕, Close and the project opened again take it away", async (of) => {
+  const ws = projects[of];
+  const early: Workspace = ws.technique === "singleCrystal" ? { ...ws, dataset: { ...ws.dataset, id: "empty-hkl" } } : ws.technique === "pdf" ? { ...ws, pattern: { ...ws.pattern, id: "empty-pdf" } } : ws;
+  const a = await app();
+  await a.open(early);
+  await a.load(of);
+  expect(saysFresh(a)).toBe(true);
+  await a.open(early);
+  expect(saysFresh(a)).toBe(false);
+  await a.load(of);
+  await a.click("Dismiss", FRESH);
+  expect(saysFresh(a)).toBe(false);
+  await a.open(early);
+  await a.load(of);
+  expect(saysFresh(a)).toBe(true);
+  await a.click("Close project");
+  await a.click("Discard");
+  expect(saysFresh(a)).toBe(false);
+  await a.cif(new File([CIF], "s.cif"));
+  await a.load(of);
+  expect(saysFresh(a)).toBe(false);
+});
+
+it("it stands beside the other notices: a file without a wavelength and another probe; PDF data without a radiation, also read again as neutron data", async () => {
+  const a = await app();
+  await a.open(projects.crystal);
+  await a.load("powder");
+  await a.reflections(await reflectionCif("n.cif", "_diffrn_radiation_probe neutron"));
+  expect(a.alerts()).toEqual([
+    "Read “n.cif”: The CIF names neutrons but gives no wavelength. MATERIA assumed λ 1.54 Å. Change it if that is wrong.",
+    "“n.cif” names neutrons, but the page is set to X-rays. If the file is right, switch the probe on the page.",
+    FRESH,
+  ]);
+  await a.open(projects.pdf);
+  await a.load("powder");
+  await a.load("pdf");
+  expect(a.alerts()).toEqual([expect.stringMatching(/^“new\.gr” names no radiation/), FRESH]);
+  await a.click("It is neutron data");
+  expect((await a.save()).workspace).toMatchObject({ technique: "pdf", pattern: { scatteringType: "neutron" } });
+  expect(a.alerts()).toEqual([FRESH]);
+  // Dismissed before the file is read again, it stays away.
+  await a.open(projects.pdf);
+  await a.load("powder");
+  await a.load("pdf");
+  await a.click("Dismiss", FRESH);
+  await a.click("It is neutron data");
+  expect(a.alerts()).toEqual([]);
+});
+
+it("without a project file: after Back, another page and new reflections, the page starts from the structure and says so", async () => {
+  const a = await app();
+  await a.cif(new File([CIF], "s.cif"));
+  await a.load("crystal");
+  await a.weight("0.05");
+  await a.weight("0.07");
+  await a.step("Back");
+  expect(own((await a.save()).workspace)).toMatchObject({ weighting: { a: 0.05 } });
+  await a.load("powder");
+  await a.load("crystal");
+  expect(own((await a.save()).workspace)["weighting"]).toBeUndefined();
+  expect(saysFresh(a)).toBe(true);
 });
