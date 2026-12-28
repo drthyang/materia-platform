@@ -26,7 +26,7 @@
  * coordinate the average leaves within EXACT, keep their printed bits, so a
  * file already exact is read as before, bit for bit.
  */
-import { applyOperation } from "@/core/crystal/symmetry";
+import { applyOperation, siteMultiplicity } from "@/core/crystal/symmetry";
 import type { Vec3 } from "@/core/math/types";
 import type { AtomSite, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 
@@ -202,4 +202,83 @@ export function snapToSpecialPositions(structure: StructureModel, tol = SNAP_TOL
     return { ...site, position: to };
   });
   return snapped.length === 0 ? { structure, snapped } : { structure: { ...structure, sites }, snapped };
+}
+
+/** How close a separately counted copy of an atom must lie to be taken as a rounded coordinate (Å). */
+const NEAR_ANGSTROM = 0.1;
+/** An operation's shift farther than this from a whole twenty-fourth is roughly rounded (0.333, not 0.3333): counts cannot be trusted. */
+const SHIFT_ROUNDING = 1e-4;
+/** Against an endless loop only: the average settles long before. */
+const MAX_ROUNDS = 1000;
+const IDENTITY: SymmetryOperation = { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], translation: [0, 0, 0], xyz: "x,y,z" };
+
+/** A site almost on a special position: how many atoms the engine counts for it in the cell, and how many it would there. */
+export interface NearSpecialSite {
+  readonly label: string;
+  readonly count: number;
+  readonly specialCount: number;
+}
+
+/**
+ * The copies of `x` within NEAR_ANGSTROM of it, each at the lattice copy
+ * nearest `x`, and those the engine takes as the same atom. `apart`: one of
+ * them is an atom of its own to the engine. The operations are added to
+ * `taken`; one already there counts at any distance.
+ */
+function copiesAround(structure: StructureModel, x: Vec3, taken: Set<number>): { readonly images: readonly Vec3[]; readonly apart: boolean } {
+  const images: Vec3[] = [];
+  let apart = false;
+  for (const [index, op] of structure.spaceGroup.operations.entries()) {
+    const y = applyOperation(op, x);
+    const d = y.map((v, i) => v - x[i]! - Math.round(v - x[i]!)) as [number, number, number];
+    const separate = siteMultiplicity([IDENTITY, op], x) > 1;
+    if (separate && !taken.has(index) && angstrom(structure.cell, d) > NEAR_ANGSTROM) continue;
+    taken.add(index);
+    images.push([x[0] + d[0], x[1] + d[1], x[2] + d[2]]);
+    apart ||= separate;
+  }
+  return { images, apart };
+}
+
+/**
+ * The sites that lie almost on a special position and are counted there more
+ * often than on it (0.333, 0.667 for ⅓, ⅔ is outside SNAP_TOLERANCE, so the
+ * snap leaves it). Only names them, for the notice of a structure file's load:
+ * the position alone does not tell a rounded coordinate from an atom that is
+ * truly split. A site whose stated multiplicity is the count it has is left
+ * out: its file says it is split. A negative disorder group (SHELXL's PART −n)
+ * does not leave it out: such an atom can carry the occupancy of the special
+ * position and is then counted too often. Both counts are the engine's own
+ * (siteMultiplicity); the special position is the average of the copies
+ * around the site, repeated until it settles where no copy near it is counted
+ * apart. A copy once near stays in the average, so the position is one that
+ * all of them share. A site for which it does not settle so, or whose count
+ * there times the operations that keep it there is not the number of
+ * operations, is not named: no count can be promised. Nor is any site of a
+ * structure whose operations have roughly rounded shifts.
+ */
+export function nearSpecialSites(structure: StructureModel): NearSpecialSite[] {
+  const ops = structure.spaceGroup.operations;
+  // The position is averaged with the exact shifts: with 0.3333 the copies share no position, and the average creeps away.
+  const exact = ops.map((op) => ({ ...op, translation: op.translation.map((t) => Math.round(t * 24) / 24) as [number, number, number] }));
+  if (ops.some((op, i) => op.translation.some((t, j) => Math.abs(t - exact[i]!.translation[j]!) > SHIFT_ROUNDING))) return [];
+  const averaged = { ...structure, spaceGroup: { ...structure.spaceGroup, operations: exact } };
+  return structure.sites.flatMap((site) => {
+    const taken = new Set<number>();
+    if (!copiesAround(structure, site.position, taken).apart) return [];
+    let around = copiesAround(averaged, site.position, taken);
+    let x = site.position;
+    for (let round = 0, moved = Infinity; moved > EXACT; round++) {
+      if (round === MAX_ROUNDS) return [];
+      const to = mean(around.images);
+      moved = Math.max(...to.map((v, i) => Math.abs(v - x[i]!)));
+      x = to;
+      around = copiesAround(averaged, x, taken);
+    }
+    if (around.apart) return [];
+    const count = siteMultiplicity(ops, site.position), specialCount = siteMultiplicity(ops, x);
+    // Not so in some large cells, where the engine's tolerance joins copies unevenly, and in lists that lack an operation.
+    const trueCount = specialCount * around.images.length === ops.length;
+    return trueCount && count > specialCount && site.multiplicity !== count ? [{ label: site.label, count, specialCount }] : [];
+  });
 }

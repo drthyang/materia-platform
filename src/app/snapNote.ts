@@ -3,7 +3,8 @@
  * their special positions (specialPositions.ts): which, and by how much. A
  * user-facing line only; nothing the Agent reads.
  */
-import type { SiteSnap } from "@/core/crystal/specialPositions";
+import type { StructureModel } from "@/core/crystal/types";
+import { nearSpecialSites, type SiteSnap } from "@/core/crystal/specialPositions";
 
 /** How many sites the line names before "and N more". */
 const LISTED = 6;
@@ -25,4 +26,28 @@ export function tiedNote(labels: readonly string[]): string | null {
   return labels.length === 1
     ? `${labels[0]} left as read: its coordinates are tied by a free variable.`
     : `${labels.join(", ")} left as read: their coordinates are tied by free variables.`;
+}
+
+/**
+ * The notice for atoms almost on a special position in a structure just read
+ * from its file, or null. For a file's load only: a saved project's fit can
+ * have moved its atoms off the stored positions this counts. `heldByPage`
+ * false, for a parent structure: the page's model is then the loaded child,
+ * so the line gives no counts.
+ */
+export function nearSpecialNote(structure: StructureModel, heldByPage = true): string | null {
+  const near = nearSpecialSites(structure);
+  if (near.length === 0) return null;
+  const one = near.length === 1;
+  const names = near.slice(0, LISTED).map((s, i) =>
+    !heldByPage ? s.label
+    : i === 0 ? `${one ? "it" : s.label} is counted ${s.count} times in the cell, on the position it would be ${s.specialCount}`
+    : `${s.label} ${s.count}, on the position ${s.specialCount}`);
+  const listed = names.join(heldByPage ? "; " : ", ") + (near.length > LISTED ? `${heldByPage ? ";" : ","} and ${near.length - LISTED} more` : "");
+  const what = one
+    ? `${near[0]!.label} is almost on a special position: as written in the file ${heldByPage ? listed : "it is counted more times in the cell than on that position"}.`
+    : `${near.length} atoms are almost on special positions${heldByPage ? `. As written in the file, ${listed}` : ` and are counted more times in the cell than on them: ${listed}`}.`;
+  return one
+    ? `${what} If it belongs there, write that position to four decimals in the file (1/3 as 0.3333) and load it again. If the atom is truly split, ignore this.`
+    : `${what} If they belong there, write those positions to four decimals in the file (1/3 as 0.3333) and load it again. If an atom is truly split, ignore this for it.`;
 }
