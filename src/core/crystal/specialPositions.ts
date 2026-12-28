@@ -206,6 +206,8 @@ export function snapToSpecialPositions(structure: StructureModel, tol = SNAP_TOL
 
 /** How close a separately counted copy of an atom must lie to be taken as a rounded coordinate (Å). */
 const NEAR_ANGSTROM = 0.1;
+/** An operation's shift farther than this from a whole twenty-fourth is roughly rounded (0.333, not 0.3333): counts cannot be trusted. */
+const SHIFT_ROUNDING = 1e-4;
 /** Against an endless loop only: the average settles long before. */
 const MAX_ROUNDS = 1000;
 const IDENTITY: SymmetryOperation = { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], translation: [0, 0, 0], xyz: "x,y,z" };
@@ -223,15 +225,15 @@ export interface NearSpecialSite {
  * them is an atom of its own to the engine. The operations are added to
  * `taken`; one already there counts at any distance.
  */
-function copiesAround(structure: StructureModel, x: Vec3, taken: Set<SymmetryOperation>): { readonly images: readonly Vec3[]; readonly apart: boolean } {
+function copiesAround(structure: StructureModel, x: Vec3, taken: Set<number>): { readonly images: readonly Vec3[]; readonly apart: boolean } {
   const images: Vec3[] = [];
   let apart = false;
-  for (const op of structure.spaceGroup.operations) {
+  for (const [index, op] of structure.spaceGroup.operations.entries()) {
     const y = applyOperation(op, x);
     const d = y.map((v, i) => v - x[i]! - Math.round(v - x[i]!)) as [number, number, number];
     const separate = siteMultiplicity([IDENTITY, op], x) > 1;
-    if (separate && !taken.has(op) && angstrom(structure.cell, d) > NEAR_ANGSTROM) continue;
-    taken.add(op);
+    if (separate && !taken.has(index) && angstrom(structure.cell, d) > NEAR_ANGSTROM) continue;
+    taken.add(index);
     images.push([x[0] + d[0], x[1] + d[1], x[2] + d[2]]);
     apart ||= separate;
   }
@@ -250,14 +252,18 @@ function copiesAround(structure: StructureModel, x: Vec3, taken: Set<SymmetryOpe
  * (siteMultiplicity); the special position is the average of the copies
  * around the site, repeated until it settles where no copy near it is counted
  * apart. A copy once near stays in the average, so the position is one that
- * all of them share. A site for which it does not settle so, or whose count
- * there times the operations that keep it there is not the number of
- * operations, is not named: no count can be promised.
+ * all of them share. A site for which it does not settle so is not named: no
+ * count can be promised. Nor is any site of a structure whose operations have
+ * roughly rounded shifts.
  */
 export function nearSpecialSites(structure: StructureModel): NearSpecialSite[] {
   const ops = structure.spaceGroup.operations;
+  // The position is averaged with the exact shifts: with 0.3333 the copies share no position, and the average creeps away.
+  const exact = ops.map((op) => ({ ...op, translation: op.translation.map((t) => Math.round(t * 24) / 24) as [number, number, number] }));
+  if (ops.some((op, i) => op.translation.some((t, j) => Math.abs(t - exact[i]!.translation[j]!) > SHIFT_ROUNDING))) return [];
+  const averaged = { ...structure, spaceGroup: { ...structure.spaceGroup, operations: exact } };
   return structure.sites.flatMap((site) => {
-    const taken = new Set<SymmetryOperation>();
+    const taken = new Set<number>();
     let around = copiesAround(structure, site.position, taken);
     if (!around.apart) return [];
     let x = site.position;
@@ -266,12 +272,10 @@ export function nearSpecialSites(structure: StructureModel): NearSpecialSite[] {
       const to = mean(around.images);
       moved = Math.max(...to.map((v, i) => Math.abs(v - x[i]!)));
       x = to;
-      around = copiesAround(structure, x, taken);
+      around = copiesAround(averaged, x, taken);
     }
     if (around.apart) return [];
     const count = siteMultiplicity(ops, site.position), specialCount = siteMultiplicity(ops, x);
-    // Not so where a file writes ⅓ as 0.333 in its operations: the engine then counts a number no position has.
-    const trueCount = specialCount * around.images.length === ops.length;
-    return trueCount && count > specialCount && site.multiplicity !== count ? [{ label: site.label, count, specialCount }] : [];
+    return count > specialCount && site.multiplicity !== count ? [{ label: site.label, count, specialCount }] : [];
   });
 }

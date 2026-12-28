@@ -69,20 +69,56 @@ describe("atoms almost on a special position", () => {
   const listed = (a: number, c: number, ops: readonly string[], xyz: string) =>
     parseCif(`${cell(a, c, 120)}loop_\n_space_group_symop_operation_xyz\n${ops.map((o) => `'${o}'`).join("\n")}\n${atoms([`Fe1 Fe ${xyz}`])}`);
 
-  it("no line where the file's shifts are too coarse for a true count on the position", () => {
-    const p3112 = (third: string, twoThirds: string): string[] =>
-      ["x,y,z", `-y,x-y,z+${third}`, `-x+y,-x,z+${twoThirds}`, `-y,-x,-z+${twoThirds}`, `-x+y,y,-z+${third}`, "x,x-y,-z"];
-    // P3₁12 has 3 there; with 0.333 and 0.667 the engine counts 4.
-    expect(nearSpecialSites(listed(5, 12, p3112("0.333", "0.667"), "0.14 0.86 0.335"))).toEqual([]);
-    expect(nearSpecialSites(listed(5, 8, p3112("0.333", "0.667"), "0.333 0.667 0.334"))).toEqual([]);
-    expect(nearSpecialSites(listed(5, 8, p3112("1/3", "2/3"), "0.333 0.667 0.334"))).toEqual([{ label: "Fe1", count: 6, specialCount: 3 }]);
+  // P3₁12 with the shifts ⅓ and ⅔ as a file writes them.
+  const p3112 = (third: string, twoThirds: string): string[] =>
+    ["x,y,z", `-y,x-y,z+${third}`, `-x+y,-x,z+${twoThirds}`, `-y,-x,-z+${twoThirds}`, `-x+y,y,-z+${third}`, "x,x-y,-z"];
+  // The same group, two of the shifts written negative.
+  const shifted = (third: string, twoThirds: string): string[] =>
+    ["x,y,z", `-y,x-y,z-${twoThirds}`, `-x+y,-x,z-${third}`, `-y,-x,-z+${twoThirds}`, `-x+y,y,-z+${third}`, "x,x-y,-z"];
+  const magnetic = (a: number, c: number, ops: readonly string[], centring: readonly string[], xyz: string) =>
+    parseMagneticCif(`${cell(a, c, 120)}loop_\n_space_group_symop_magn_operation.id\n_space_group_symop_magn_operation.xyz\n${ops.map((o, k) => `${k + 1} ${o},+1`).join("\n")}\n${centring.length ? `loop_\n_space_group_symop_magn_centering.id\n_space_group_symop_magn_centering.xyz\n${centring.map((o, k) => `${k + 1} ${o}`).join("\n")}\n` : ""}${atoms([`Fe1 Fe ${xyz}`])}`).structure;
+  const r3m = (third: string, twoThirds: string): string[] =>
+    buildSpaceGroup("R -3 m:H").operations.map((op) => formatOperationXyz(op.rotation, op.translation).replace(/2\/3/g, twoThirds).replace(/1\/3/g, third));
+
+  it.each([
+    ["0.333", (t: string, w: string) => listed(5, 12, p3112(t, w), "0.14 0.86 0.335"), "0.333", "0.667", 6, 3],
+    ["0.333, another atom", (t: string, w: string) => listed(5, 8, p3112(t, w), "0.333 0.667 0.334"), "0.333", "0.667", 6, 3],
+    // Here the wrong count on the position (4) still divides the number of operations read (8).
+    ["0.33 and 0.66", (t: string, w: string) => listed(5, 12, p3112(t, w), "0.28 0.14 0.002"), "0.33", "0.66", 6, 3],
+    ["-0.666 in a magnetic file", (t: string, w: string) => magnetic(5, 8, shifted(t, w), [], "0.1 0.2 0.165"), "0.333", "0.666", 6, 3],
+  ] as const)("no line where the file's operations write ⅓ as %s; with ⅓ or 0.3333 the true count", (_what, read, third, twoThirds, count, specialCount) => {
+    expect(nearSpecialSites(read(third, twoThirds))).toEqual([]);
+    expect(nearSpecialSites(read("1/3", "2/3"))).toEqual([{ label: "Fe1", count, specialCount }]);
+    expect(nearSpecialSites(read("0.3333", "0.6667"))).toEqual([{ label: "Fe1", count, specialCount }]);
+  });
+
+  it("no line for a magnetic R-3m file with a centring and 0.333 in its operations; with ⅓ the atom loads on the position", () => {
+    const read = (t: string, w: string) => magnetic(5.0792, 6.23, r3m(t, w), ["x,y,z,+1", "x,y,z+0.5,-1"], "0.333 0.855 0.167");
+    const count = (s: ReturnType<typeof read>): number => siteMultiplicity(s.spaceGroup.operations, s.sites[0]!.position);
+    expect(count(read("0.333", "0.667"))).toBe(72);
+    expect(nearSpecialSites(read("0.333", "0.667"))).toEqual([]);
+    for (const [t, w] of [["1/3", "2/3"], ["0.3333", "0.6667"]] as const) {
+      expect(count(read(t, w)), t).toBe(36);
+      expect(nearSpecialSites(read(t, w)), t).toEqual([]);
+    }
+  });
+
+  it("shifts written to four decimals give the line of the exact ones, where the average along a two-fold axis would creep away", () => {
+    // R32 with ⅓ as 0.3333: the axis has 9. Without the exact shifts: no line for the first atom, 3 for the second.
+    const r32 = (xyz: string) => listed(5, 13, buildSpaceGroup("R 3 2:H").operations.map((op) =>
+      formatOperationXyz(op.rotation, op.translation).replace(/2\/3/g, "0.6667").replace(/1\/3/g, "0.3333")), xyz);
+    for (const xyz of ["0.081451 0.333067 0.336692", "0.30707 0.666468 0.665992"]) {
+      expect(nearSpecialSites(r32(xyz)), xyz).toEqual([{ label: "Fe1", count: 18, specialCount: 9 }]);
+    }
   });
 
   it("no line for an atom that is not counted more often than on the position", () => {
-    // x,y,z is not the first operation: a copy lies apart from the atom, yet the engine counts one.
-    const s = listed(5, 7, ["-x+y+0.1,-x+0.2,z", "x,y,z", "-y+0.2,x-y+0.1,z", "y,x,-z", "x-y+0.1,-y+0.2,-z", "-x+0.2,-x+y+0.1,-z"], "0.100219 0.10057 0.000064");
-    expect(siteMultiplicity(s.spaceGroup.operations, s.sites[0]!.position)).toBe(1);
-    expect(nearSpecialSites(s)).toEqual([]);
+    // x,y,z is not the first operation: a copy lies apart from the atom, yet the engine counts one. Written into the
+    // structure directly, because a file's load places such an atom on the position.
+    const s = listed(5, 7, ["-x+y,-x,z", "x,y,z", "-y,x-y,z", "y,x,-z", "x-y,-y,-z", "-x,-x+y,-z"], "0 0 0");
+    const off = { ...s, sites: [{ ...s.sites[0]!, position: [0.000219, 0.00057, 0.000064] as const }] };
+    expect(siteMultiplicity(off.spaceGroup.operations, off.sites[0]!.position)).toBe(1);
+    expect(nearSpecialSites(off)).toEqual([]);
   });
 
   it("the advice: the same position to four decimals loads on it", () => {
