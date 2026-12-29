@@ -60,6 +60,7 @@ it.each([
   [4.805931102549555, "4.80593"],
   [0.000004, "4e-6"],
   [-1.61234567e-8, "-1.61e-8"],
+  [7.21991551e-12, "7.22e-12"],
   [1.6e-17, "0"],
 ] as const)("keeps %s when Enter or blur leaves the displayed text unchanged", (value, shown) => {
   const change = vi.fn();
