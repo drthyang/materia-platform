@@ -406,9 +406,9 @@ export function optimalScale(structure: StructureModel, dataset: SingleCrystalDa
   return den > 0 && num > 0 ? num / den : null;
 }
 
-/** The rows Refine structure frees: positions, with the torsions of riding CH₃ and OH groups, and ADPs. A tied row stays held. */
+/** The rows Refine structure frees: positions and ADPs. A tied row stays held. */
 export function guidedSingleCrystalParams(params: readonly RefinementParameter[]): RefinementParameter[] {
-  const unlock: ReadonlySet<ParameterKind> = new Set<ParameterKind>(["positionShift", "ridingTorsion", "bIso", "uAniso"]);
+  const unlock: ReadonlySet<ParameterKind> = new Set<ParameterKind>(["positionShift", "bIso", "uAniso"]);
   return params.map((p) => (unlock.has(p.kind) ? { ...p, fixed: !!p.expression } : { ...p }));
 }
 

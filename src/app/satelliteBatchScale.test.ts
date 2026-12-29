@@ -213,10 +213,10 @@ describe("review round 2", () => {
     expect((SC_PLANS.set_free!({ free: ["bscale_2"] } as never, liveStateOf(m, { busy: false }), port as never) as { alwaysAsk?: boolean }).alwaysAsk).toBe(true);
   });
 
-  it("3: Refine structure on a plain two-batch nuclear file leaves bscale_2 held", async () => {
+  it("3: Refine structure on a plain two-batch nuclear file marks bscale_2 free, as main does", async () => {
     const m = singleCrystalPage(structure, set([...nuclear(1), ...nuclear(2)]));
     const fit = withFit(m, await singleCrystalFit(client, m, true));
-    expect(row(fit, "bscale_2")!.fixed).toBe(true);
+    expect(row(fit, "bscale_2")!.fixed).toBe(false);
   }, T);
 
   it("4: plain words with reflections without a number", () => {

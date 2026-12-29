@@ -922,25 +922,20 @@ export interface SingleCrystalFit {
  * when a magnetic model is applied. Throws CANCELLED or the engine's error.
  */
 export async function singleCrystalFit(client: SingleCrystalCompute, m: SingleCrystalPageModel, guided = false): Promise<SingleCrystalFit> {
+  // Refine structure leaves these to the next Refine, but for the held scale that alone ties a satellites batch's moment (satelliteBatchScale.ts).
+  const own = new Set(satelliteBatchScales(m).flatMap((b) => b.rowIds));
+  const next = (p: RefinementParameter): boolean => guided && !p.expression && !own.has(p.id) && (p.kind === "ridingTorsion" || p.kind === "batchScale");
   refuseNothing(m);
-  if (guided) {
-    // The riding torsions turn once the positions have settled: fitted at once, a hydrogen can leave the symmetry it is on.
-    const free = guidedSingleCrystalParams(m.params);
-    const turning = (p: RefinementParameter): boolean => p.kind === "ridingTorsion" && !p.fixed;
-    const settled = await singleCrystalFit(client, { ...m, params: free.map((p) => (turning(p) ? { ...p, fixed: true } : p)) });
-    const last = free.some(turning) ? await singleCrystalFit(client, { ...m, params: settled.params.map((p, i) => ({ ...p, fixed: free[i]!.fixed })) }) : settled;
-    return { ...last, label: "Guided refine" };
-  }
   const v = pageView(m);
-  const start = [...m.params];
+  const start = guided ? guidedSingleCrystalParams(m.params) : [...m.params];
   const res = m.magnetic
     ? await client.refineMagneticParallel({ structure: v.fitStructure, magnetic: m.magnetic, dataset: v.activeDataset, parameters: start, bindings: [...v.bindings, ...m.momentBindings], options: SINGLE_CRYSTAL_REFINE_OPTIONS })
     : await client.refineSingleCrystalParallel({ structure: v.fitStructure, dataset: v.activeDataset, parameters: start, bindings: [...v.bindings], options: SINGLE_CRYSTAL_REFINE_OPTIONS });
   return {
-    params: start.map((p) => ({ ...p, value: res.parameters[p.id] ?? p.value })),
+    params: start.map((p) => ({ ...p, value: res.parameters[p.id] ?? p.value, ...(next(p) ? { fixed: false } : {}) })),
     result: withSetNote(m, res),
     magnetic: m.magnetic ? applyMagneticMoments(m.magnetic, m.momentBindings, res.parameters, v.fitStructure.cell) : null,
-    label: m.magnetic ? "Refine nuclear + magnetic" : "Refine",
+    label: guided ? "Guided refine" : m.magnetic ? "Refine nuclear + magnetic" : "Refine",
   };
 }
 
