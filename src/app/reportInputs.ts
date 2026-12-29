@@ -724,7 +724,7 @@ function hydrogenRow(structure: StructureModel, params: readonly RefinementParam
   const shared = [...sharedUGroups(structure.riding ?? [])].map(([key, labels]) => {
     const p = params.find((q) => q.id === `B_shared_${key}`);
     if (!p) return "";
-    const e = p.esd !== undefined && !p.fixed ? p.esd / EIGHT_PI_SQUARED : undefined;
+    const e = p.esd !== undefined && (!p.fixed || p.expression) ? p.esd / EIGHT_PI_SQUARED : undefined;
     return `B_shared_${key}: U_iso ${withEsd(p.value / EIGHT_PI_SQUARED, e, 4)} Å² for ${labels.length} hydrogens`;
   }).filter(Boolean);
   const parts = [

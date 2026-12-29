@@ -53,4 +53,5 @@ Refine structure still marks two kinds of rows free that it did not fit, also wh
 - **The Copilot's advice after a tie** can name a leader to free that the same call tied, as before.
 - **The Copilot's card** names the rows given, not the rows that go along with them. For equal ties this was so before.
 - Tying U of two atoms ties all six terms, as before.
+- **Ties written by hand in a project file** with a factor or a constant that the page cannot make (Li = 1 − 2 K) can be read wrongly, or released, when K then follows another row. The page, the Copilot and MCP only make "equal" and "one minus".
 - Projects already saved with held rows marked free are not corrected, but for a tied B or U (above): the file does not say which rows had been held. A tied occupancy saved as free does not refine, but the panel still counts it as free.

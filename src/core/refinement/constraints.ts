@@ -91,9 +91,7 @@ export function renamedTie(expression: string, rename: (id: string) => string): 
     return `= ${sign}hypot(${tie.refIds.map(rename).join(", ")})`;
   }
   if (tie.kind === "sum") return sumTie(tie.constant, tie.factor, tie.refIds.map(rename));
-  const factor = tie.factor === 1 ? "" : `${tie.factor}*`;
-  const constant = tie.constant === 0 ? "" : `${tie.constant > 0 ? "+" : ""}${tie.constant}`;
-  return `= ${factor}${rename(tie.refId)}${constant}`;
+  return linearTie(rename(tie.refId), tie.factor, tie.constant);
 }
 
 const referencesOf = (tie: ParsedTie): readonly string[] => (tie.kind === "linear" ? [tie.refId] : tie.refIds);
@@ -499,7 +497,7 @@ const TIEABLE_KINDS: ReadonlySet<RefinementParameter["kind"]> = new Set<Refineme
 
 /** A linear tie as written: `= leader`, `= factor*leader+constant`. */
 const linearTie = (leader: string, factor: number, constant: number): string =>
-  factor === 1 && constant === 0 ? `= ${leader}` : `= ${factor}*${leader}${constant === 0 ? "" : `${constant > 0 ? "+" : ""}${constant}`}`;
+  `= ${factor === 1 ? "" : `${factor}*`}${leader}${constant === 0 ? "" : `${constant > 0 ? "+" : ""}${constant}`}`;
 
 /** The tie of the second of two occupancies to one minus the first. */
 export const complementOf = (leader: string): string => linearTie(leader, -1, 1);
