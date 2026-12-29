@@ -61,9 +61,15 @@ describe("riding hydrogens", () => {
     expect(summary).toMatch(/3 methyl hydrogens rotating about the parent's bond \(AFIX 137\) in 1 group, X–H [\d.]+ Å, one shared U_iso \(B_shared_1\)/);
     expect(summary).toMatch(/2 CH₂ hydrogens, H–C–H from X–C–Y \(AFIX 23\) in 1 group, X–H [\d.]+ Å, one shared U_iso \(B_shared_2\)/);
     expect(ridingStepLabel(shared)).toContain("5 sharing 2 U_iso");
-    const own = ridingRules(model, { refine: ["H3A", "H3B"] }).rules;
-    expect(ridingStepLabel(own)).toContain("2 with positions of their own and U riding");
-    expect(ridingSummary({ ...model, riding: own })).toContain("2 with positions of their own, only U_iso riding");
+    for (const [group, step, detail] of [
+      ["methyl", " and U riding", ", only U_iso riding"],
+      ["free", "", ""],
+      ["H3A", "", ""],
+    ] as const) {
+      const riding = ridingRules(model, { refine: ["H3A", "H3B"], sharedU: [[group]] }).rules;
+      expect.soft(ridingStepLabel(riding)).toContain(`2 with positions of their own${step},`);
+      expect.soft(ridingSummary({ ...model, riding })).toContain(`2 with positions of their own${detail}, X–H`);
+    }
     // Every geometry by name, or "all".
     expect(ridingRules(model, { sharedU: [["all"]] }).rules.every((r) => r.uShared === "1")).toBe(true);
   });
