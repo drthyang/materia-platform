@@ -222,15 +222,26 @@ describe("Refine structure frees the positions and the ADPs and no other row", (
     }
   }, T);
 
-  it("a hydrogen group whose U follows another's has the esd of that one in the report", async () => {
+  it("riding groups share the tied U's esd in the report and rotate only when freed", async () => {
     const h = (label: string, position: [number, number, number]) => site(label, "H", position, 1, 1.5);
     const alcohol: StructureModel = { ...structure, cell: { ...structure.cell, a: 10, b: 10 }, sites: [site("C1", "C", [0.25, 0.4, 0.4], 1, 1), site("C2", "C", [0.4, 0.4, 0.4], 1, 1), site("O1", "O", [0.45, 0.534, 0.4], 1, 1), h("H1", [0.215, 0.494, 0.4]), h("H2", [0.215, 0.353, 0.481]), h("H3", [0.215, 0.353, 0.319]), h("H4", [0.51, 0.55, 0.47])] };
     const riding = withRiding(singleCrystalPage(alcohol, intensities(alcohol)), true, { sharedU: [["methyl"], ["hydroxyl"]] }).model;
     const m = withParameterTies(withParameter(riding, "scale", { value: 4 }), { equal: ["B_shared_1", "B_shared_2"] });
-    const text = JSON.stringify(reportInputOf(withFit(m, await singleCrystalFit(client, m, true))));
+    const held = withFit(m, await singleCrystalFit(client, m, true));
+    const text = JSON.stringify(reportInputOf(held));
     const uOf = (key: number): string => new RegExp(`B_shared_${key}: U_iso (\\S+)`).exec(text)![1]!;
     expect(uOf(1)).toMatch(/\(\d+\)$/);
     expect(uOf(2)).toBe(uOf(1));
+
+    for (const id of ["rot_C1", "rot_O1"]) {
+      expect(row(held, id)).toMatchObject({ fixed: true, value: row(m, id).value });
+      expect(held.result!.esd[id]).toBeUndefined();
+    }
+    const turning = withFixed(m, [{ id: "rot_C1", fixed: false }]);
+    const fit = withFit(turning, await singleCrystalFit(client, turning, true));
+    expect(row(fit, "rot_C1").fixed).toBe(false);
+    expect(row(fit, "rot_C1").value).not.toBeCloseTo(row(m, "rot_C1").value, 5);
+    expect(fit.result!.esd.rot_C1).toBeGreaterThan(0);
   }, T);
 
   it("a tied batch scale stays held", async () => {

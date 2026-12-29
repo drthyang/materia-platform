@@ -686,8 +686,9 @@ The method is in [SINGLE_CRYSTAL.md](./SINGLE_CRYSTAL.md).
    **Refinement quality — single crystal (F²)**.
 4. Click **Refine**. Only the scale and the extinction start free, and the cell
    is fixed input.
-5. Click **Refine structure**. It frees every symmetry-allowed position and ADP,
-   then refines. Occupancies stay fixed.
+5. With several batches, first free the batch scales you want to fit.
+   Click **Refine structure**. It frees symmetry-allowed positions and ADPs,
+   then refines. Every other row stays as you set it.
 6. Use **Prefit ↻** and **Escape min ↻** as on the powder page, without a Le Bail
    stage.
 

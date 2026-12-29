@@ -4,18 +4,16 @@
 
 Four small errors on the rows a user holds or ties. The first is on the crystal page. The other three are in `src/core/refinement/constraints.ts`.
 
-**Not cured yet: the rotations of riding CH₃ and OH groups, and batch scales.** After Refine structure these are still marked free without having been fitted, as before, so the page and the CIF count them (see “What stays”).
-
 ## Before and after
 
 | | Before | After |
 | --- | --- | --- |
-| 1. Refine structure with held rows | The fit left held occupancies, scales, extinction and moments alone, but afterwards marked them free. The page counted them in its GooF, the report gave too many free parameters, and the next Refine moved them. | Occupancies, scale, extinction and moments stay held. Rotations and batch scales: as before. |
+| 1. Refine structure with held rows | The page marked held rows free after the fit. The GooF, report and CIF counted them. The next Refine moved them. | Refine structure frees only positions and ADPs. Every other row stays as the user set it. |
 | 2. Li = 1 − K, then K = 1 − Na | Li was released at its old value without a word. With Na 0.3: K 0.7, Li 0.4. | Li follows Na: K 0.7, Li 0.3. |
 | 3. O3 = O2, then O2 = 1 − O1 | O3 was released at its old value. | O3 = 1 − O1, as O2. |
 | 4. Na1 = O2 and O2 = 1 − Na1 in one call | Both accepted, and one was dropped. | Refused with the sentence a separate call gets: "occ_Na1 is itself tied (= occ_O2)…". |
 
-- **Error 1.** The function gave the rows to the fit with the right marks and then marked every row free. Now it does so only for rotations and batch scales, and not for a tied one or a satellites batch's own scale. A tied B or U is no longer marked free either: the panel counted it as a free row. One that an earlier version saved as free is marked held again by the next Refine structure.
+- **Error 1.** The page now keeps the marks it gave the fit. Refine structure fits rotations of riding CH₃ and OH groups and batch scales on the same click if the user has freed them. It holds a tied B or U even if an earlier version saved it as free.
 - **Errors 2 and 3** have one cause and one cure. An equal tie took along the rows that followed its new follower; a complement did not. Both now go through the same lines. A row released in the same call is not taken along: it keeps its value. With an equal tie it took the new leader's value before.
 - **Error 4.** Each tie of a call is checked against the rows as the ties before it leave them. This also refuses two equal groups where the first ties the row that leads the second; before, the second group's rows were released without a word.
 
@@ -27,9 +25,9 @@ In an invented crystal of four atoms with two occupancies held at 0.90 and 0.80,
 
 The values, esds and agreement that Refine structure finds do not change. No sentence, default or project-file field changes. A project saved after Refine structure by an earlier version opens with the marks it was saved with.
 
-## What stays
+## Before the fix for rotations and batch scales
 
-Refine structure still marks two kinds of rows free that it did not fit, also where the user held them: the rotation of a riding CH₃ or OH group, and a batch's scale. The page's GooF and the number of parameters in the CIF count them, and the next Refine fits them. What Refine structure should do with these two is a change of its own.
+In each case the page counted one more row than it fitted. The next Refine moved that row.
 
 | Invented crystal, after one Refine structure | Rows fitted | Rows counted | GooF by the rows fitted | GooF on the page | The next Refine |
 | --- | --- | --- | --- | --- | --- |
@@ -40,12 +38,12 @@ Refine structure still marks two kinds of rows free that it did not fit, also wh
 
 - Each error has a test that fails on main (6a7e02f2), with values worked out by hand: the GooF from χ² and 15 refined rows (4 atoms × 3 coordinates, 4 B less one tied), and the occupancies from their sums. A released row that kept its value on main has one that failed on this change's first version.
 - Refine structure against main's own page code, four cases, at the first version of this change (all rows free, as loaded, two occupancies held, B and occupancies tied): values, esds and result identical. With all rows free the marks are identical too.
-- Two clicks (Refine structure, then Refine) against main (7176bfe8) in 16 cases with rotations, a mirror, neutrons, noise and two batches, none with a held occupancy or a tie: the whole output is identical, byte for byte.
+- Before the fix for rotations and batch scales, two clicks (Refine structure, then Refine) matched main (7176bfe8) byte for byte in 16 cases with no held occupancy or tie.
+- The new tests failed before the fix. Held rotations and batch scales now keep their values and have no esd. When freed, the methyl rotation changes and has an esd, and the second batch scale returns to the value used to make the data.
 - 70,729 accepted random tie changes on five occupancies, at the first version of the cure: where no row followed the complement's second occupancy, the rows are identical to main's. No tie was dropped (3,887 of these changes dropped one on main).
 
 ## Not done
 
-- **Rotations and batch scales**, as above.
 - **One row tied twice in one call** (B = A and B = 1 − A, or B = A and B = C): the later tie wins without a word, as before. The present sentences do not fit this case.
 - **A row tied and released in one call**: it ends released, at the value of the row it was tied to, as before.
 - **The order of equal groups in one call** decides whether they are refused: B = A, then C = B is refused; C = B, then B = A is accepted, and all three are equal.
