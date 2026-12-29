@@ -120,10 +120,9 @@ function peakCenter(sub: readonly ProfilePeak[], second = false): number | undef
 
 /**
  * Rietveld-decomposed observed vs calculated intensities per reflection for the
- * current parameters. Reflections whose peaks fall outside the measured abscissa
- * are dropped. When `fitRange` (in the pattern's x-unit) is given, reflections
- * whose peak centre lies outside that window are also dropped — the F_obs/F_calc
- * scatter then shows only the reflections actually being fitted.
+ * current parameters. Each peak shares in the fitted points it reaches. A row
+ * needs at least half its calculated intensity there, and reports both
+ * intensities on the scale of the whole measured pattern.
  *
  * Multi-phase aware: pass the impurity/secondary phases in `extraPhases` and the
  * apportionment denominator sums every phase's peaks, so an observed peak shared
@@ -180,7 +179,7 @@ export function powderReflectionObsCalc(
   const appliedPrimary = phaseList[0]!.applied;
   const window = modelledFitRange(pattern, phaseList.map((ph) => ph.applied), fitRange ?? undefined);
   const weights = powderCurveWeights(x, yObs, pattern.points, window);
-  const counted = x.map((_, i) => i).filter((i) => weights[i]! > 0 && (!misfit || misfit.include[i]));
+  const counted = x.map((_, i) => weights[i]! > 0 && (!misfit || misfit.include[i]));
   const bkg = x.map((xv) => evaluateBackground(xv, appliedPrimary.background, bgType, xMin, xMax));
   const reachesData = (pk: ProfilePeak): boolean => pk.center + PEAK_WINDOW_FWHM * pk.fwhm >= xMin && pk.center - PEAK_WINDOW_FWHM * pk.fwhm <= xMax;
 
@@ -190,7 +189,7 @@ export function powderReflectionObsCalc(
   // broadening the real pattern gives this reflection (Stephens / uniaxial
   // microstrain, uniaxial size) — omitting them placed an isotropic peak here
   // while `buildPeaks` placed an anisotropic one, drifting F_obs off F_calc.
-  const candidates: Component[] = [];
+  const components: Component[] = [];
   for (const ph of phaseList) {
     const { applied } = ph;
     const { dMin, dMax } = listedDRange(pattern, applied, fitRange ?? undefined);
@@ -205,7 +204,7 @@ export function powderReflectionObsCalc(
       const unlisted = i >= reflections.length;
       const sub = placePeaks(pattern, applied, [{ d: r.d, intensity: 1, h: r.h, k: r.k, l: r.l }]);
       if (unlisted && !sub.some(reachesData)) return;
-      candidates.push({
+      components.push({
         kind: "nuclear",
         h: r.h, k: r.k, l: r.l, d: r.d,
         iCalc: intensities[i]!.intensity,
@@ -250,43 +249,40 @@ export function powderReflectionObsCalc(
     const maxMag = mags.reduce((m, c) => (c.iCalc > m ? c.iCalc : m), 0);
     if (maxMag > 0) {
       const eps = maxMag * 1e-4;
-      for (const c of mags) if (c.iCalc > eps) candidates.push(c);
+      for (const c of mags) if (c.iCalc > eps) components.push(c);
     }
   }
 
-  // A wholly masked peak must not take a share through a distant tail.
-  const components = counted.length === x.length ? candidates : candidates.filter(({ sub }) =>
-    sub.some((pk) => counted.some((i) => Math.abs(x[i]! - pk.center) < PEAK_WINDOW_FWHM * pk.fwhm)),
-  );
-  // Calc profile Sₖ·I_calc per reflection, summed to the total calc intensity
-  // (background excluded) at each point. For the Le Bail decomposition also keep
-  // the unit-intensity SHAPE Sₖ(xᵢ) and its nonzero index span (the default
-  // Rietveld path never needs them, so they are only built when requested).
+  // Integrate the whole peak, but keep only fitted points for the partition
+  // and χ². Le Bail partitions by the unit shape, independent of the atoms.
   const total = new Float64Array(x.length);
-  const shapes: Float64Array[] = [];
-  const shapeSpan: [number, number][] = [];
+  const leBail = method === "leBail";
   const contrib = components.map((cmp) => {
-    const arr = new Float64Array(x.length);
-    const shp = method === "leBail" ? new Float64Array(x.length) : null;
+    const values = new Float64Array(x.length);
+    let iCalc = 0, countedCalc = 0;
+    let sum = 0, countedSum = 0;
     let lo = x.length, hi = -1;
-    for (const i of counted) {
+    for (let i = 0; i < x.length; i++) {
       let s = 0;
       // An unlisted line's peak ends and fades as the pattern draws it; a listed one's is taken whole.
       if (cmp.unlisted) for (const pk of cmp.sub) s += pk.intensity * peakValue(pk, x[i]!) * supportTaper(Math.abs(x[i]! - pk.center), PEAK_WINDOW_FWHM * pk.fwhm);
       else for (const pk of cmp.sub) s += pk.intensity * peakValue(pk, x[i]!);
-      if (shp) {
-        shp[i] = s;
-        if (s > 0) { if (i < lo) lo = i; hi = i; }
+      const intensity = s * cmp.iCalc;
+      if (intensity > 0) iCalc += intensity;
+      if (leBail) sum += s;
+      if (!counted[i]) continue;
+      values[i] = leBail ? s : intensity;
+      total[i]! += intensity;
+      if (intensity > 0) countedCalc += intensity;
+      if (leBail) {
+        countedSum += s;
+        if (s > 0) {
+          if (i < lo) lo = i;
+          hi = i;
+        }
       }
-      const c = s * cmp.iCalc;
-      arr[i] = c;
-      total[i]! += c;
     }
-    if (shp) {
-      shapes.push(shp);
-      shapeSpan.push([lo, hi]);
-    }
-    return arr;
+    return { values, lo, hi, sum, countedSum, iCalc, countedCalc, covered: countedCalc >= iCalc / 2 };
   });
 
   // Le Bail free-intensity decomposition (structure-independent F_obs): partition
@@ -294,39 +290,36 @@ export function powderReflectionObsCalc(
   // self-consistency, then put on the iCalc scale with one global least-squares
   // factor so the F_obs = F_calc diagonal stays meaningful.
   const leBailIObs = new Float64Array(components.length);
-  if (method === "leBail" && components.length > 0) {
+  if (leBail && components.length > 0) {
     const yNet = x.map((_, i) => Math.max(yObs[i]! - bkg[i]!, 0));
-    const shapeSum = shapes.map((shp, ri) => {
-      const [lo, hi] = shapeSpan[ri]!;
-      let s = 0;
-      for (let i = lo; i <= hi; i++) s += shp[i]!;
-      return s;
-    });
     let inten = new Float64Array(components.length).fill(1);
     for (let cycle = 0; cycle < LEBAIL_CYCLES; cycle++) {
       const yc = new Float64Array(x.length);
       for (let ri = 0; ri < components.length; ri++) {
-        const shp = shapes[ri]!; const [lo, hi] = shapeSpan[ri]!;
+        const { values: shp, lo, hi } = contrib[ri]!;
         for (let i = lo; i <= hi; i++) yc[i]! += inten[ri]! * shp[i]!;
       }
       const next = new Float64Array(components.length);
       for (let ri = 0; ri < components.length; ri++) {
-        const shp = shapes[ri]!; const [lo, hi] = shapeSpan[ri]!;
+        const { values: shp, lo, hi, sum, countedSum } = contrib[ri]!;
         let acc = 0;
         for (let i = lo; i <= hi; i++) {
           const denom = yc[i]!;
           if (denom > 1e-12) acc += (inten[ri]! * shp[i]! / denom) * yNet[i]!;
         }
+        // Restore the whole peak before it shares the next cycle's counts.
+        if (countedSum > 0 && countedSum !== sum) acc = (acc / countedSum) * sum;
         next[ri] = Math.max(acc, 0);
       }
       inten = next;
     }
     // Integrated observed intensity per peak (I_k·∫Sₖ), matching the accumulated
     // iCalc convention (Σᵢ Sₖ·I_calc = I_calc·∫Sₖ); one global scale to iCalc.
-    const raw = shapeSum.map((sum, ri) => inten[ri]! * sum);
+    const raw = contrib.map(({ sum }, ri) => inten[ri]! * sum);
     let num = 0, den = 0;
     for (let ri = 0; ri < components.length; ri++) {
-      const icInt = components[ri]!.iCalc * shapeSum[ri]!;
+      if (!contrib[ri]!.covered) continue;
+      const icInt = components[ri]!.iCalc * contrib[ri]!.sum;
       num += icInt * raw[ri]!;
       den += raw[ri]! * raw[ri]!;
     }
@@ -355,19 +348,21 @@ export function powderReflectionObsCalc(
   components.forEach((cmp, ri) => {
     if (cmp.unlisted) return;
     if (cmp.kind === "nuclear" && cmp.iCalc <= (maxByPhase.get(cmp.phaseIndex) ?? 0) * 1e-6) return; // near-absent → F_obs not measurable
-    const center = peakCenter(cmp.sub);
-    // A Kα₂ line has its own lobes: each point is read against the nearer line.
-    const center2 = peakCenter(cmp.sub, true);
-    if (fitRange) {
-      if (center === undefined || center < fitRange.min || center > fitRange.max) return; // outside the fit window
-    }
-    const c = contrib[ri]!;
+    const { values: c, iCalc, countedCalc, covered } = contrib[ri]!;
+    if (!covered || countedCalc <= 0) return;
+    if (!c.some((v, i) => v > 0 && total[i]! > 0)) return;
     // χ² attribution: this peak's share of the calculated intensity at each
     // fitted point (background in the denominator) times that point's δ².
     let chi2 = 0, shareSum = 0, meanSum = 0, lobeSum = 0;
-    if (misfit && method === "rietveld" && center !== undefined) {
+    let iObs = leBailIObs[ri]!;
+    if (!leBail) {
+      const center = peakCenter(cmp.sub);
+      // A Kα₂ line has its own lobes: each point is read against the nearer line.
+      const center2 = peakCenter(cmp.sub, true);
       for (let i = 0; i < x.length; i++) {
         if (c[i]! <= 0) continue;
+        if (total[i]! > 0) iObs += (c[i]! / total[i]!) * (yObs[i]! - bkg[i]!);
+        if (!misfit || center === undefined) continue;
         const s = misfit.sigma[i]!;
         if (!(s > 0)) continue;
         const f = c[i]! / (total[i]! + Math.max(bkg[i]!, 0));
@@ -379,32 +374,15 @@ export function powderReflectionObsCalc(
         const near = center2 !== undefined && Math.abs(x[i]! - center2) < Math.abs(x[i]! - center) ? center2 : center;
         lobeSum += f * Math.sign(x[i]! - near) * dl;
       }
+      iObs *= iCalc / countedCalc;
     }
-    const attribution = misfit && method === "rietveld"
+    const attribution = misfit && !leBail
       ? {
           chi2,
           misfitMean: shareSum > 0 ? meanSum / shareSum : 0,
           misfitLobe: shareSum > 0 ? lobeSum / shareSum : 0,
         }
       : {};
-    // I_calc and I_obs are both the peak's summed calc profile: I_calc = Σᵢ cₖ(i),
-    // and I_obs apportions the observed point intensity by the same weights, so
-    // they are on one scale (iObs = iCalc for a perfect fit) and the ratio is
-    // meaningful. This is proportional to the integrated intensity.
-    let iObs = 0;
-    let iCalc = 0;
-    let inRange = false;
-    for (let i = 0; i < x.length; i++) {
-      const t = total[i]!;
-      if (c[i]! <= 0) continue;
-      iCalc += c[i]!;
-      if (t > 0) {
-        inRange = true;
-        if (method === "rietveld") iObs += (c[i]! / t) * (yObs[i]! - bkg[i]!);
-      }
-    }
-    if (method === "leBail") iObs = leBailIObs[ri]!; // structure-independent (precomputed)
-    if (!inRange || iCalc <= 0) return; // peak outside the measured range
     out.push({
       kind: cmp.kind, h: cmp.h, k: cmp.k, l: cmp.l, d: cmp.d, iObs, iCalc,
       phaseId: cmp.phaseId, phaseLabel: cmp.phaseLabel, phaseIndex: cmp.phaseIndex,

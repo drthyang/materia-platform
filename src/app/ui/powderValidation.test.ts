@@ -143,7 +143,8 @@ describe("the powder Validation view", () => {
     const t = text(open);
     expect(open).toMatch(/<th[^>]*>R_Bragg/);
     expect(t).toMatch(/Mn3Ga \d+\.\d\d% \d+\.\d\d% 297/);
-    expect(t).toMatch(/MnO \d+\.\d\d% \d+\.\d\d% 53/);
+    // MnO (10 4 0) and (8 6 4) each have 68% of their peak above the lower fit limit.
+    expect(t).toMatch(/MnO \d+\.\d\d% \d+\.\d\d% 55/);
     expect(t).toContain("DW · Q_D 1.89");
     expect(t).toContain("Rwp′ bkg-sub");
     expect(t).toContain("(1 0 1)");

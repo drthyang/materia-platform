@@ -25,7 +25,7 @@ import { prmNotReadSentence, prmProfileNotReadSentence } from "@/app/bankChoice"
 import { shortDReading, shortDText } from "@/app/shortD";
 import { SIG1_OR_GAUSS, tofFilePassTerms, tofFileRows, tofFileShapeAdvice } from "@/core/diagnostics/tofFileProfile";
 import { availableDisplayUnits, convertAxisValue, convertInterval } from "@/visualization/axisUnits";
-import { k0MagneticHint, oneCurve, physicalFindings, residualPeaks } from "@/core/diagnostics/assessment";
+import { oneCurve, physicalFindings, residualPeaks } from "@/core/diagnostics/assessment";
 import { structureChecks } from "@/core/diagnostics/structureChecks";
 import { reviewSymmetry } from "@/core/diagnostics/symmetryReview";
 import { formatWt, fractionsOf } from "@/core/diagnostics/phaseFractions";
@@ -38,7 +38,7 @@ import type { BackgroundType } from "@/core/diffraction/background";
 import { identifyPeaks, identifyReading, knownPhaseNames, knownPhaseStructure } from "@/core/diagnostics/knownPhases";
 import { withAntisite } from "@/core/crystal/antisite";
 import { structureTable } from "@/agent/structureTable";
-import { pageFitDiagnosis, pageFittedPoints, pageResidual } from "@/app/powderJudgment";
+import { k0Signature, pageFitDiagnosis, pageFittedPoints, pageResidual } from "@/app/powderJudgment";
 import { checkEqualTies, esdsForDerived, type EqualTieUpdate, fittedEsds, shownEsds } from "@/core/refinement/constraints";
 import { zeroAdpFixText, zeroAdpOptionIndex } from "@/core/diagnostics/zeroAdp";
 import type { CardOptionGroup } from "@/agent/cardOptions";
@@ -953,15 +953,6 @@ function backgroundTermsCaution(s: PowderLiveState, type: BackgroundType, terms:
     ...(terms > reading.justified ? [`the ${reading.points} points between the lines justify ${reading.justified} (BIC${reading.excess.length > 0 ? ", the excess left out" : ""})`] : []),
   ];
   return parts.length > 0 ? `Caution: ${parts.join("; ")}` : null;
-}
-
-/**
- * The k = 0 magnetic signature on the fit on screen, as find_unexplained_peaks
- * reads it (k0Magnetic): a neutron pattern of magnetic ions with no magnetic
- * model, whose misfits on nuclear reflections sit at large d.
- */
-function k0Signature(residual: PowderResidual): boolean {
-  return k0MagneticHint(residual.magneticNeutron, residualPeaks(residual, { limit: 12 }).onReflection);
 }
 
 /**

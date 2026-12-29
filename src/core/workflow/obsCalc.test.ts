@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { buildSpaceGroup } from "@/core/crystal/spaceGroups";
 import type { StructureModel } from "@/core/crystal/types";
 import { phaseAgreement } from "@/core/diagnostics/powderValidation";
+import { pseudoVoigt, tchPseudoVoigt } from "@/core/diffraction/profile";
 import type { PowderPattern } from "@/core/diffraction/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { exampleStructure } from "@/examples/mn3ga";
@@ -37,21 +38,44 @@ describe("Bragg agreement over fitted points", () => {
     expect(phaseAgreement(rows)).toMatchObject([{ reflections: 1, rBragg: expect.closeTo(0, 10), rF: expect.closeTo(0, 10) }]);
   });
 
-  it("does not count a masked line on the strength of a tail beyond the calculated peak", () => {
-    // Even with Lorentzian broadening neither peak extends the 30° to the other.
-    const width: RefinementParameter = { id: "X", label: "X", kind: "profileX", initialValue: 5, value: 5, fixed: true };
-    const rows = powderReflectionObsCalc(carbon, pattern, [width], [{ parameterId: "X", kind: "profileX", targetId: "p" }], { shape: "pseudoVoigt", lorentz: false });
+  it.each(["rietveld", "leBail"] as const)("%s drops 110 with only its tail fitted", (method) => {
+    const points = [...pattern.points, { x: 90.15, yObs: height / 256 }];
+    const rows = powderReflectionObsCalc(carbon, { ...pattern, points }, [], [], profile, null, null, [], method);
     expect(rows.map((r) => r.d)).toEqual([1]);
-    expect(rows[0]!.iObs).toBeCloseTo(1.5 * height, 7);
+    expect(phaseAgreement(rows)).toMatchObject([{ reflections: 1, rBragg: expect.closeTo(0, 10), rF: expect.closeTo(0, 10) }]);
   });
 
-  it.each(["window", "include"])("omits a spoilt flank from both intensities by %s", (by) => {
-    const points = [{ x: 59.95, yObs: 2 * height }, { x: 60, yObs: height }, { x: 60.05, yObs: height / 2 }];
-    const window = by === "window" ? { min: 59.99, max: 61 } : null;
-    const misfit = by === "include" ? { include: [false, true, true], sigma: [1, 1, 1], yCalc: [height / 2, height, height / 2] } : null;
-    const rows = powderReflectionObsCalc(carbon, { ...pattern, points }, [], [], profile, null, window, [], "rietveld", misfit);
-    expect(phaseAgreement(rows)).toMatchObject([{ reflections: 1, rBragg: expect.closeTo(0, 10), rF: expect.closeTo(0, 10) }]);
-    expect(rows[0]!.iCalc).toBeCloseTo(1.5 * height, 7);
+  it("keeps exactly half a peak even with its centre outside the fit window", () => {
+    const points = [{ x: 0.875, yObs: 50 }, { x: 1.125, yObs: 7 }];
+    const data: PowderPattern = { ...pattern, xUnit: "dSpacing", points };
+    const rows = powderReflectionObsCalc(carbon, data, [], [], profile, null, { min: 1.1, max: 1.2 });
+    expect(rows).toMatchObject([{ d: 1, iObs: 14 }]);
+  });
+
+  it("lets the masked 110 share the fitted points through its Lorentzian tail without a row", () => {
+    const width: RefinementParameter = { id: "X", label: "X", kind: "profileX", initialValue: 5, value: 5, fixed: true };
+    const line = (x: number, center: number) => {
+      const { fwhm, eta } = tchPseudoVoigt(0.1, 0.05 / Math.cos(center * Math.PI / 360));
+      return 6 * 6.646 ** 2 * pseudoVoigt(x, center, fwhm, eta);
+    };
+    // The 110 family has twice the multiplicity of 100.
+    const points = pattern.points.map(({ x, yObs }) => ({ x, yObs: yObs < 0 ? yObs : line(x, 60) + 2 * line(x, 90) }));
+    const rows = powderReflectionObsCalc(carbon, { ...pattern, points }, [width], [{ parameterId: "X", kind: "profileX", targetId: "p" }], { shape: "pseudoVoigt", lorentz: false });
+    expect(rows.map((r) => r.d)).toEqual([1]);
+    expect(rows[0]!.iObs).toBeCloseTo(rows[0]!.iCalc, 7);
+  });
+
+  it.each(["window", "include", "leBail"])("recovers both full peaks with a spoilt flank excluded by %s", (by) => {
+    const yCalc = [height / 2, height, height / 2, height, 2 * height, height];
+    const points = [59.95, 60, 60.05, 89.95, 90, 90.05].map((x, i) => ({ x, yObs: i === 0 ? 2 * height : yCalc[i]! }));
+    const window = by === "include" ? null : { min: 59.99, max: 91 };
+    const misfit = { include: points.map((_, i) => by !== "include" || i > 0), sigma: points.map(() => 1), yCalc };
+    const method = by === "leBail" ? "leBail" : "rietveld";
+    const rows = powderReflectionObsCalc(carbon, { ...pattern, points }, [], [], profile, null, window, [], method, misfit);
+    expect(rows[0]!.iCalc).toBeCloseTo(2 * height, 7);
+    expect(rows[0]!.iObs).toBeCloseTo(2 * height, 7);
+    expect(phaseAgreement(rows)).toMatchObject([{ reflections: 2, rBragg: expect.closeTo(0, 10), rF: expect.closeTo(0, 10) }]);
+    if (method === "rietveld") expect(rows[0]!.chi2).toBe(0);
   });
 });
 

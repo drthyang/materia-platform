@@ -52,7 +52,7 @@ export function pageResidual(s: JudgedPage): PowderResidual | null {
 }
 
 /** The k = 0 magnetic signature of a residual, as find_unexplained_peaks reads it (k0Magnetic). */
-function k0Signature(residual: PowderResidual): boolean {
+export function k0Signature(residual: PowderResidual): boolean {
   return k0MagneticHint(residual.magneticNeutron, residualPeaks(residual, { limit: 12 }).onReflection);
 }
 

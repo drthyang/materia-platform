@@ -486,7 +486,7 @@ release fixes bugs.
 
 ### Fixed
 
-- Powder Bragg R and R_F use only fitted points and omit reflections with no fitted points under them.
+- Powder Bragg R and R_F use only fitted points and omit a reflection when more than half its calculated peak is left out of the fit.
 - The powder fit diagnosis, report and residual now stop where the reflection list stops, as the fit does.
 - The next-parameter ranking now reports current and predicted wR over data alone while retaining restraints in the least-squares step.
 - Changing a fitted value, tie, magnetic model, fit range or reflection selection now
