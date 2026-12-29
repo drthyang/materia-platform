@@ -136,8 +136,8 @@ function sessionBank(raw: BundleOptions["rawInstrument"], instrument: Instrument
   const banks = file?.banks.filter((b) => b.parameters.kind === instrument?.kind) ?? [];
   const place = (p: InstrumentParameters): number => (p.kind === "tof" ? p.difC : p.wavelength);
   const same = (b: InstrumentBank): boolean => Math.abs(place(b.parameters) - place(instrument!)) <= 1e-9 * Math.abs(place(instrument!));
-  const recorded = raw?.bank !== undefined ? banks.find((b) => b.bank === raw.bank) : undefined;
-  return { file, bank: recorded ?? (banks.length === 1 ? banks[0] : banks.find(same)) };
+  if (raw?.bank !== undefined) return { file, bank: banks.find((b) => b.bank === raw.bank) };
+  return { file, bank: banks.length === 1 ? banks[0] : banks.find(same) };
 }
 
 /** The bank's 2θ, flight path and azimuth as its reader took them, of a time-of-flight bank. */
@@ -667,12 +667,13 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
     if (raw && isInstprm(raw.name, raw.text) && readWhole(file, bank)) {
       const number = bank?.bank ?? undefined;
       const block = number !== undefined ? instprmBlock(raw.text, number) : undefined;
-      // The X-ray constants the user edited; one left alone keeps the file's own digits.
+      // The X-ray constants the fit used where they are not the file's; one left alone keeps the file's own digits.
       const values: Record<string, number> = { ...mapped.values };
-      if (cwInst && bank?.parameters.kind === "constantWavelength") {
+      const used = dataset.radiation;
+      if (used.kind === "xray" && bank?.parameters.kind === "constantWavelength") {
         const { polarization, kAlpha2 } = bank.parameters;
-        if (cwInst.polarization !== undefined && cwInst.polarization !== polarization) values["Polariz."] = cwInst.polarization;
-        if (cwInst.kAlpha2 && cwInst.kAlpha2.ratio !== kAlpha2?.ratio) values["I(L2)/I(L1)"] = cwInst.kAlpha2.ratio;
+        if (used.polarization !== undefined && used.polarization !== polarization) values["Polariz."] = used.polarization;
+        if (used.kAlpha2 && used.kAlpha2.ratio !== kAlpha2?.ratio) values["I(L2)/I(L1)"] = used.kAlpha2.ratio;
       }
       const patched = Object.keys(values).length > 0 ? patchInstprm(block ?? raw.text, values) : undefined;
       if (patched !== undefined) {

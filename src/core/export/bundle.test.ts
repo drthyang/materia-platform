@@ -86,8 +86,12 @@ describe("gsas2Bundle", () => {
       expect(readInstprmFile(out).banks[0]!.parameters).toMatchObject(constants);
       expect(entries.find((e) => e.name === "tube.instprm")!.data).toBe(text);
       expect(entries.find((e) => e.name === "README.txt")!.data).toContain("any edited X-ray constants written in where the file has them");
-      const mcp = export_bundle({ ...opts, target: "gsas2", structure, pattern: session.pattern, parameters: session.powderParams });
-      expect(mcp.files.find((e) => e.name === "MnO.instprm")!.text).toBe(out);
+      const { instrument: _, ...rest } = opts;
+      // An MCP client may leave the instrument out, or send the file's: the pattern's constants are the fit's.
+      for (const sent of [{ instrument }, {}, { instrument: loaded.page.instrument }]) {
+        const mcp = export_bundle({ ...rest, ...sent, target: "gsas2", structure, pattern: session.pattern, parameters: session.powderParams });
+        expect(mcp.files.find((e) => e.name === "MnO.instprm")!.text).toBe(out);
+      }
     }
   });
 
@@ -129,6 +133,10 @@ describe("gsas2Bundle", () => {
     }]);
     expect(entries.find((e) => e.name === "README.txt")!.data).toContain("bank 2 of your original");
     expect(entries.find((e) => e.name === "banks.instprm")!.data).toBe(text);
+    // The recorded bank cannot be read: the instrument in use is written, never another bank's lines.
+    const unread = gsas2Bundle(structure, tofPowder, { instrument: page.instrument, rawInstrument: { name: "banks.instprm", text, bank: 8 }, profile: { zero: 5 } });
+    expect(unread.find((e) => e.name === "MnO.instprm")!.data).toMatch(/difC:8000\n[^]*Zero:5\n/);
+    expect(unread.find((e) => e.name === "README.txt")!.data).not.toContain("of your original");
   });
 
   it.each([
