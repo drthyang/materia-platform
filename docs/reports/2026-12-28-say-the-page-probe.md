@@ -39,7 +39,7 @@ Where file and page agree, and in the Agent's tools, every text is as before, le
 
 ## Not done
 
-- After a project, new data that open a fresh page start from the structure without a word, as on main. A sentence that says so comes in the next pull request.
+- After a project, new data that open a fresh page start from the structure without a word. The change after this one made the page say so (`2026-12-28-new-data-start-fresh.md`).
 - The page remembers the last nuclear file and the last partner file only. Back to an earlier partner file gives no line. (A nuclear file starts a new history, so Back does not reach an earlier one.)
 - After a project is opened, nothing is known of what its files named, so there is no line.
 - Without a project, reflections loaded after a powder file lose the weights set before, and nothing says so, as before.

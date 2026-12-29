@@ -6,7 +6,7 @@
  * the project the app itself saves.
  */
 import { afterEach, expect, it, vi } from "vitest";
-import { act, createElement } from "react";
+import { act, createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "@/app/App";
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
@@ -67,7 +67,7 @@ const shown = (e: HTMLElement | null): boolean => e === null || (e.style.display
 let root: Root | null = null;
 afterEach(async () => { await act(async () => root?.unmount()); root = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-async function app() {
+async function app(strict = false) {
   vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("no network"))));
   const said: string[] = [];
   vi.spyOn(console, "info").mockImplementation((t: unknown) => { said.push(String(t)); });
@@ -76,7 +76,7 @@ async function app() {
   const host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () => root!.render(createElement(App)));
+  await act(async () => root!.render(strict ? createElement(StrictMode, null, createElement(App)) : createElement(App)));
   const put = async (accept: RegExp, file: File, says = /Loaded|Opened project/): Promise<void> => {
     const input = [...host.querySelectorAll<HTMLInputElement>("input[type=file]")].find((i) => accept.test(i.accept) && shown(i.parentElement))!;
     Object.defineProperty(input, "files", { value: [file], configurable: true });
@@ -89,7 +89,7 @@ async function app() {
   };
   return {
     open: (ws: Workspace, of = structure) => put(/json/, new File([serializeProject(projectFileFor({ structures: [of], workspace: ws, title: "old" }))], "old.materia.json")),
-    cif: (file: File) => put(/cif/, file),
+    cif: (file: File, says?: RegExp) => put(/cif/, file, says),
     instrument: (file: File) => put(/instprm/, file),
     /** A file whose reading ends only when the returned function is called: another can land before it. */
     slowly: async (file: File): Promise<() => Promise<void>> => {
@@ -106,7 +106,7 @@ async function app() {
         expect(said.join("\n")).toContain(file.name);
       };
     },
-    reflections: (file: File) => put(/[.]dat/, file),
+    reflections: (file: File, says?: RegExp) => put(/[.]dat/, file, says),
     partner: (file: File) => put(/[.]dat/, file, /Loaded magnetic/),
     load: (page: Page) => put(/[.]dat/, files[page]()),
     step: async (dir: "Back" | "Forward"): Promise<void> => {
@@ -120,8 +120,9 @@ async function app() {
       await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     },
     alerts: (): string[] => [...host.querySelectorAll('[role="alert"] > span')].map((e) => e.textContent!),
-    click: (label: string) => act(async () => {
-      [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label || b.title.startsWith(label))!.click();
+    click: (label: string, inAlert?: string) => act(async () => {
+      const within = inAlert ? [...host.querySelectorAll('[role="alert"]')].find((e) => e.textContent!.includes(inAlert))! : document;
+      [...within.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label || b.title.startsWith(label))!.click();
       await new Promise((r) => setTimeout(r, 50));
     }),
     save: async (): Promise<ProjectFile> => {
@@ -174,6 +175,10 @@ Mn1 Mn 0.12 0.2 0.31 0.5
 O1 O 0.31 0.62 0.4 0.9
 `;
 
+const FRESH = "The new data start from the structure. Earlier refined values and settings are only in a project file saved before.";
+/** How often the notices say it. */
+const saysFresh = (a: Awaited<ReturnType<typeof app>>): number => a.alerts().join("\n").split(FRESH).length - 1;
+
 const pages: Page[] = ["powder", "crystal", "pdf"];
 const orders = pages.flatMap((of) => [[], ...pages.filter((p) => p !== of).map((p) => [p])].map((between) => ({ of, between, way: between[0] ?? "nothing" })));
 
@@ -182,11 +187,21 @@ it.each(orders)("a $of project, $way in between, then new $of data: they come wi
   const a = await app();
   await a.open(projects[of]);
   expect(own((await a.save()).workspace)).toMatchObject({ data: "old", fit: { rFactor: 0.0777 } });
-  for (const page of between) await a.load(page);
+  expect(saysFresh(a)).toBe(0);
+  for (const page of between) {
+    await a.load(page);
+    expect(saysFresh(a), page).toBe(0); // the project held nothing for it
+  }
   await a.load(of);
+  // The powder page is never mounted anew; the others are, after another page.
+  const starts = of !== "powder" && between.length > 0 ? 1 : 0;
+  expect(saysFresh(a)).toBe(starts);
   // New reflections keep the project's probe; on the crystal page itself its weights too (withDataset), as without a project.
   const kept = of !== "crystal" ? {} : { probe: "xray", ...(between.length === 0 ? { weighting: { a: 0.123, b: 0.456 } } : {}) };
   expect(own((await a.save()).workspace)).toEqual({ ...right, ...kept });
+  expect(saysFresh(a), "saving leaves it").toBe(starts);
+  await a.load(of);
+  expect(saysFresh(a), "a second file keeps what the page has").toBe(0);
 });
 
 it.each(pages)("a %s project opens with its fit and settings", async (of) => {
@@ -198,10 +213,45 @@ it.each(pages)("a %s project opens with its fit and settings", async (of) => {
 it.each(["crystal", "pdf"] as const)("a %s project whose data were loaded before its structure (another id): new data on the open page come without its fit and settings", async (of) => {
   const right = await freshly(of);
   const ws = projects[of];
+  const early: Workspace = ws.technique === "singleCrystal" ? { ...ws, dataset: { ...ws.dataset, id: "empty-hkl" } } : ws.technique === "pdf" ? { ...ws, pattern: { ...ws.pattern, id: "empty-pdf" } } : ws;
   const a = await app();
-  await a.open(ws.technique === "singleCrystal" ? { ...ws, dataset: { ...ws.dataset, id: "empty-hkl" } } : ws.technique === "pdf" ? { ...ws, pattern: { ...ws.pattern, id: "empty-pdf" } } : ws);
+  await a.open(early);
   await a.load(of);
   expect(own((await a.save()).workspace)).toEqual({ ...right, ...(of === "crystal" ? { probe: "xray" } : {}) });
+  expect(saysFresh(a)).toBe(1);
+  await a.open(early);
+  expect(saysFresh(a), "the project opened again").toBe(0);
+  await a.load(of);
+  await a.click("Dismiss", FRESH);
+  expect(saysFresh(a), "✕").toBe(0);
+  await a.open(early);
+  await a.load(of);
+  expect(saysFresh(a)).toBe(1);
+  await a.click("Close project");
+  await a.click("Discard");
+  expect(saysFresh(a), "Close").toBe(0);
+  await a.cif(new File([CIF], "s.cif"));
+  await a.load(of);
+  expect(saysFresh(a), "no project before").toBe(0);
+});
+
+it.each(["crystal", "pdf"] as const)("a %s project, powder data, then new data with a row that cannot be read: one notice says both, once also under StrictMode; powder data take it away", async (of) => {
+  const a = await app(true);
+  await a.open(projects[of]);
+  await a.load("powder");
+  const text = of === "pdf" ? `${await files.pdf().text()}20.00 xx\n` : `h,k,l,I,sigma\n${reflections.map((r) => `${r.h},${r.k},${r.l},${r.iObs},2`).join("\n")}\n1,1,x,10,2\n`;
+  await a.reflections(new File([text], of === "pdf" ? "new.gr" : "new.csv"));
+  expect(saysFresh(a)).toBe(1);
+  const both = [expect.stringMatching(/^The new data start from .* saved before\. Not every row was read of “new\./)];
+  expect(a.alerts().slice(0, 1)).toEqual(both);
+  if (of === "pdf") {
+    await a.click("It is neutron data");
+    expect(a.alerts()).toEqual(both);
+  }
+  await a.reflections(new File(["h,k,l,I,sigma\n1,1,x,10,2\n"], "refused.hkl"), /Data load failed/);
+  expect(a.alerts()[0], "a refused file: its reason has no full stop, so it stands last").toMatch(/saved before\. Data load failed: .*[^.]$/);
+  await a.load("powder");
+  expect(saysFresh(a)).toBe(0);
 });
 
 it("the project's own reflections keep their fit and settings on Save, and on Back and Forward", async () => {
@@ -332,19 +382,33 @@ it("the notices after a project and powder data: a file without a wavelength and
   await a.load("powder");
   await a.reflections(await reflectionCif("n.cif", "_diffrn_radiation_probe neutron"));
   expect(a.alerts()).toEqual([
-    "Read “n.cif”: The CIF names neutrons but gives no wavelength. MATERIA assumed λ 1.54 Å. Change it if that is wrong.",
+    `${FRESH} Read “n.cif”: The CIF names neutrons but gives no wavelength. MATERIA assumed λ 1.54 Å. Change it if that is wrong.`,
     "“n.cif” names neutrons, but the page is set to X-rays. If the file is right, switch the probe on the page.",
   ]);
   await a.open(projects.pdf);
   await a.load("powder");
   await a.load("pdf");
-  expect(a.alerts()).toEqual([expect.stringMatching(/^“new\.gr” names no radiation/)]);
+  expect(a.alerts()).toEqual([FRESH, expect.stringMatching(/^“new\.gr” names no radiation/)]);
   await a.click("It is neutron data");
   expect((await a.save()).workspace).toMatchObject({ technique: "pdf", pattern: { scatteringType: "neutron" } });
+  expect(a.alerts()).toEqual([FRESH]);
+  // Dismissed before the file is read again, it stays away.
+  await a.open(projects.pdf);
+  await a.load("powder");
+  await a.load("pdf");
+  // A structure file without operations is refused with the settings to pick from; its notice goes on Save, and the buttons with it.
+  const uses = (): number => [...document.querySelectorAll("button")].filter((b) => /^Use F d -3 m/.test(b.textContent!)).length;
+  await a.cif(new File([CIF.replace("P 1", "F d -3 m").replace(/loop_\n_symmetry_equiv_pos_as_xyz\nx,y,z\n/, "").replace(/(_length_[bc]) .*/g, "$1 5.1")], "fd3m.cif"), /CIF parse failed/);
+  expect(uses()).toBe(2);
+  await a.save();
+  expect(a.alerts()[0]).toBe(FRESH);
+  expect(uses()).toBe(0);
+  await a.click("Dismiss", FRESH);
+  await a.click("It is neutron data");
   expect(a.alerts()).toEqual([]);
 });
 
-it("without a project file: after Back, another page and new reflections, the page starts from the structure", async () => {
+it("without a project file: after Back, another page and new reflections, the page starts from the structure and says so", async () => {
   const a = await app();
   await a.cif(new File([CIF], "s.cif"));
   await a.load("crystal");
@@ -355,6 +419,7 @@ it("without a project file: after Back, another page and new reflections, the pa
   await a.load("powder");
   await a.load("crystal");
   expect(own((await a.save()).workspace)["weighting"]).toBeUndefined();
+  expect(saysFresh(a)).toBe(1);
 });
 
 /** A project with a setting that new data on its open page keep. */
@@ -368,11 +433,40 @@ it("new PDF data, then a project opened: read again as neutron data, the file ke
   await a.open(keeps.pdf.ws);
   await a.load("powder");
   await a.load("pdf");
+  expect(saysFresh(a)).toBe(1);
   await a.open(keeps.pdf.ws);
   await a.click("It is neutron data");
   const ws = (await a.save()).workspace;
   expect(ws).toMatchObject({ technique: "pdf", pattern: { name: "new", scatteringType: "neutron" } });
   expect(keeps.pdf.kept(ws)).toBe(true);
+  expect(saysFresh(a)).toBe(0);
+});
+
+it("new PDF data, a setting changed, then Back: the line goes, and the file read again as neutron data does not bring it back", async () => {
+  const a = await app();
+  await a.open(keeps.pdf.ws);
+  await a.load("powder");
+  await a.load("pdf");
+  expect(saysFresh(a)).toBe(1);
+  const inputs = [...document.querySelectorAll<HTMLInputElement>("input")].filter(shown); // the cell a, fixed
+  await act(async () => { inputs[inputs.findIndex((i) => i.value === "5.1") - 1]!.click(); await new Promise((r) => setTimeout(r, 50)); });
+  await a.save(); // records the change as a step
+  await a.step("Back");
+  expect(saysFresh(a)).toBe(0);
+  await a.click("It is neutron data");
+  expect((await a.save()).workspace).toMatchObject({ technique: "pdf", pattern: { name: "new", scatteringType: "neutron" } });
+  expect(saysFresh(a)).toBe(0);
+});
+
+it.each(["crystal", "pdf"] as const)("two %s files read at once: the second lands on the page the first one opened, and keeps what it has", async (of) => {
+  const a = await app();
+  await a.open(keeps[of].ws);
+  await a.load("powder");
+  const second = await a.slowly(new File([await files[of]().text()], of === "pdf" ? "slow.gr" : "slow.hkl"));
+  await a.load(of);
+  expect(saysFresh(a)).toBe(1);
+  await second();
+  expect(saysFresh(a)).toBe(0);
 });
 
 it.each(["crystal", "pdf"] as const)("a %s file whose reading began on the open project, landing after powder data: it comes without the project's settings", async (of) => {
@@ -383,4 +477,5 @@ it.each(["crystal", "pdf"] as const)("a %s file whose reading began on the open 
   await a.load("powder");
   await late();
   expect(kept((await a.save()).workspace)).toBe(false);
+  expect(saysFresh(a)).toBe(1);
 });

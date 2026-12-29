@@ -20,7 +20,7 @@ import type { EngineExportsRef } from "@/app/workbenchEngine";
 import { motifChoice } from "@/app/forMotif";
 import type { SingleCrystalWorkspace } from "@/core/project/types";
 import { modulatedInputsFrom, NEW_MODULATED } from "@/app/projectIo";
-import { useOnChange } from "@/app/useOnChange";
+import { useOnChange, useTellShell } from "@/app/useOnChange";
 import type { DistanceRestraint, StructureModel } from "@/core/crystal/types";
 import { restraintCount } from "@/core/crystal/restraints";
 import { withEsd as withEsdText } from "@/agent/structureTable";
@@ -42,7 +42,7 @@ import {
   filterWarning, fitKeyOf, liveStateOf, magneticCifNote, momentFit, momentFitNote, nothingToFit, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, singleCrystalProbe, singleCrystalThorough, suggestedWeighting as suggestedWeightingOf, supercellMoments,
   twinStepLabel, withAdpModel, withDataset, withExtinctionModel, withFit, withFixed, withHand, withLoadedStructure, withMagneticModel, withMerged, withOmitted,
   withOutlierFilter, withParameter, withParameterTies, withRadiation, withReset, withResolution, withRestraints, withRiding, withThorough, withTwinLaws, withWeighting,
-  measurementForShells, satelliteBatchScales, workspaceOf, type CarriedRadiation, type Probe,
+  measurementForShells, satelliteBatchScales, workspaceOf, type Probe,
 } from "@/app/singleCrystalPage";
 import { sayNotKept, useStillHere, type NoticeSetter } from "@/app/lateFit";
 import { KSearchPanel } from "@/components/KSearchPanel";
@@ -93,7 +93,7 @@ function r1Ink(r1: number): string {
  *  QualityPlots' FobsFcalc so a click there highlights the matching list row). */
 type Selection = { hkl: string; kind: ReflectionObsCalc["kind"]; phaseId?: string };
 
-export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, magneticDataset, client, step, onStep, onMagneticPresent, onNotice, instrumentProbe, exportsRef, onLoadData, onLoadMagneticData, onLoadCif, restore, carriedRadiation, structureFileNotes, structureFileName, stepHistory, agentLink }: {
+export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, magneticDataset, client, step, onStep, onMagneticPresent, onStartedFresh, onNotice, instrumentProbe, exportsRef, onLoadData, onLoadMagneticData, onLoadCif, restore, structureFileNotes, structureFileName, stepHistory, agentLink }: {
   structure: StructureModel;
   /** A SHELX .ins/.res loaded as the structure: its refinement instructions in a few lines (TWIN, BASF, EXTI, WGHT, FVAR, the hydrogens' U), for the Agent to read. */
   structureFileNotes?: readonly string[];
@@ -113,6 +113,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   /** Report whether the model currently carries magnetic moments, so the shell's
    *  header can light the Magnetic chip from the F² page. */
   onMagneticPresent?: (present: boolean) => void;
+  /** Report that this page opened on other data than those of the project before it. */
+  onStartedFresh?: (fresh: boolean) => void;
   /** Say a one-line notice in the shell's notice bar (an export the exporter refused). */
   onNotice?: NoticeSetter;
   /** Radiation of the loaded instrument, if any — seeds the probe default so a
@@ -128,27 +130,24 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
   onLoadMagneticData?: (file: File) => void;
   /** Load a different structure (CIF). */
   onLoadCif?: (file: File) => void;
-  /** A saved single-crystal workspace to reopen (project open). Read once, on
-   *  mount — the shell remounts this page with a fresh key when it opens a
-   *  project — and only seeds the initial state below. */
+  /** A saved workspace to reopen, read once, on mount (opening a project remounts this
+   *  page). Reflections other than its own take only its probe and typed wavelength. */
   restore?: SingleCrystalWorkspace;
-  /** For reflections other than an opened project's own: its probe and typed wavelength, all they take from it. Read once, on mount. */
-  carriedRadiation?: CarriedRadiation;
   /** The shell's step history: recorded at this page's refinements and model changes. */
   stepHistory?: HistoryBinding;
   /** Where this page publishes its Agent port (agent/port.ts). */
   agentLink?: AgentLink;
 }): JSX.Element {
-  // Captured at mount: the shell may drop the prop later without this page
-  // losing what it restored.
-  const restoring = useRef(restore).current;
+  // Captured at mount: the page keeps it whatever data or props come later.
+  const [restoring] = useState(restore?.dataset === dataset ? restore : undefined);
+  useTellShell(!!restore && !restoring, onStartedFresh);
   const restoredModulated = restoring?.modulated ? modulatedInputsFrom(restoring.modulated) : null;
   // The page: the structure and the reflections as loaded, and every setting
   // that is saved with a project or changes the fit (singleCrystalPage.ts,
   // whose operations the Agent's headless page runs too). The probe is seeded
   // from the loaded instrument when there is one: a bare reflection file
   // cannot say what measured it.
-  const [model, setModel] = useState(() => singleCrystalPage(loadedStructure, dataset, { ...(instrumentProbe ? { instrumentProbe } : {}), ...(restoring ? { restore: restoring } : {}), ...(carriedRadiation ? { carriedRadiation } : {}) }));
+  const [model, setModel] = useState(() => singleCrystalPage(loadedStructure, dataset, { ...(instrumentProbe ? { instrumentProbe } : {}), ...(restoring ? { restore: restoring } : {}), ...(restore ? { carriedRadiation: restore } : {}) }));
   const view = useMemo(() => pageView(model), [model]);
   const { probe, extinctionModel, weighting, twinLaws, restraints, params, result, magnetic, omitted, resolution } = model;
   const { on: filterOn, cutoffSigma, minExtinction } = model.filter;
@@ -551,12 +550,8 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
     }
   }
 
-  // Tell the shell whether the model includes moments (the header's Magnetic
-  // chip lights up from the F² page); withdrawn when this engine unmounts.
-  useEffect(() => {
-    onMagneticPresent?.(!!magnetic && magnetic.moments.length > 0);
-  }, [onMagneticPresent, magnetic]);
-  useEffect(() => () => onMagneticPresent?.(false), [onMagneticPresent]);
+  // The header's Magnetic chip lights up from the F² page.
+  useTellShell(!!magnetic && magnetic.moments.length > 0, onMagneticPresent);
 
   // The magnetic page's current candidate, for the report (published by KSearchPanel).
   const exploredMagnetic = useRef<MagneticExploration | null>(null);
