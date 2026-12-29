@@ -5,11 +5,9 @@
  */
 
 import type { StructureModel } from "@/core/crystal/types";
-import type { PowderPattern, SingleCrystalDataset } from "@/core/diffraction/types";
+import type { PowderPattern } from "@/core/diffraction/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { powderCurves } from "@/core/workflow/powder";
-import { singleCrystalComparison } from "@/core/workflow/singleCrystal";
-import { generateReflections } from "@/core/diffraction/reflections";
 import { independentCellParameters } from "@/core/crystal/cellConstraints";
 
 const NEUTRON = { kind: "neutron" as const, wavelength: 1.54 };
@@ -65,31 +63,5 @@ export function buildSyntheticPowder(structure: StructureModel): PowderPattern {
       const y = curves.yCalc[i] ?? 0;
       return { x, yObs: y + 2, sigma: Math.sqrt(Math.max(y, 1)) + 1 };
     }),
-  };
-}
-
-export function singleCrystalBindings(datasetId: string): ParameterBinding[] {
-  return [{ parameterId: "scale", kind: "scale", targetId: datasetId }];
-}
-
-export function singleCrystalParameters(scale = 5): RefinementParameter[] {
-  return [{ id: "scale", label: "scale", kind: "scale", value: scale, initialValue: scale, min: 0, fixed: false }];
-}
-
-export function buildSyntheticSingleCrystal(structure: StructureModel): SingleCrystalDataset {
-  const datasetId = `${structure.id}-sx`;
-  const reflections = generateReflections(structure.cell, structure.spaceGroup, 1.0, 5.0).slice(0, 24);
-  const truth = singleCrystalParameters(5).map((p) => ({ ...p, value: 5 }));
-  const comparison = singleCrystalComparison(
-    structure,
-    { id: datasetId, name: "sx", radiation: NEUTRON, reflections: reflections.map((r) => ({ h: r.h, k: r.k, l: r.l, iObs: 0 })) },
-    truth,
-    singleCrystalBindings(datasetId),
-  );
-  return {
-    id: datasetId,
-    name: `${structure.name} synthetic single crystal`,
-    radiation: NEUTRON,
-    reflections: comparison.map((c) => ({ h: c.h, k: c.k, l: c.l, iObs: c.iCalc, sigma: Math.sqrt(Math.abs(c.iCalc)) + 1 })),
   };
 }

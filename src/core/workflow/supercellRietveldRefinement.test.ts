@@ -27,7 +27,8 @@ import { nuclearStructureFactorSquared } from "@/core/diffraction/structureFacto
 import { factorGroup } from "@/core/crystal/irreps/factorGroup";
 import { supercellSubgroups, type SubgroupClass } from "@/core/crystal/irreps/supercellLattice";
 import { DEFAULT_SUPERCELL } from "@/core/crystal/irreps/supercell";
-import { realiseChild, symmetryBreakingField, type RealisedChild } from "@/core/crystal/irreps/realisation";
+import { realiseChild, type RealisedChild } from "@/core/crystal/irreps/realisation";
+import { symmetryBreakingField } from "@/testSupport/symmetryBreakingField";
 import { buildSymmetryModes, withDistortionModes } from "@/core/crystal/distortionModes";
 import { allowedPositionShifts } from "@/core/crystal/siteConstraints";
 import { buildStructureRefinement } from "@/core/workflow/structureRefinement";

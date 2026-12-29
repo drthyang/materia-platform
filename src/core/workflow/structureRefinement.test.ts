@@ -4,7 +4,8 @@ import type { StructureModel } from "@/core/crystal/types";
 import { exampleStructure } from "@/examples/mn3ga";
 import { allowedAnisotropicAdpModes } from "@/core/crystal/adpConstraints";
 import { allowedPositionShifts } from "@/core/crystal/siteConstraints";
-import { buildStructureRefinement, refinePowderStructure, describePositionMode, DEFAULT_STAGE_KINDS } from "@/core/workflow/structureRefinement";
+import { buildStructureRefinement, describePositionMode, DEFAULT_STAGE_KINDS } from "@/core/workflow/structureRefinement";
+import { refinePowderStructure } from "@/testSupport/refinePowderStructure";
 import { powderCurves } from "@/core/workflow/powder";
 import { computeAgreementFactors } from "@/core/refinement/factors";
 
@@ -200,25 +201,5 @@ describe("powder structure refinement", () => {
     const profileStage = spec.stages.find((s) => s.name === "profile")!;
     expect(spec.params.filter((p) => profileStage.select(p)).map((p) => p.kind).sort())
       .toEqual(["profileU", "profileV", "profileW", "zeroShift"]);
-  });
-
-  it("adds soft occupancy restraints for weighted site totals", () => {
-    const structure = exampleStructure();
-    const spec = buildStructureRefinement(structure, syntheticPattern(structure), {
-      refineAdp: false,
-      refinePositions: false,
-      refineOccupancy: true,
-      occupancyRestraints: [{
-        id: "mn-ga-total",
-        sites: [{ label: "Mn1" }, { label: "Ga1" }],
-        sigma: 0.05,
-      }],
-    });
-    expect(spec.restraints).toHaveLength(1);
-    const restraint = spec.restraints[0]!;
-    expect(restraint.terms.map((t) => t.parameterId).sort()).toEqual(["occ_Ga1", "occ_Mn1"]);
-    // Target defaults to the starting multiplicity-weighted occupancy total.
-    const expected = structure.sites.reduce((acc, s) => acc + (s.multiplicity ?? 1) * s.occupancy, 0);
-    expect(restraint.target).toBeCloseTo(expected, 6);
   });
 });

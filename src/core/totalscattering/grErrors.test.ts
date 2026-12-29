@@ -21,7 +21,7 @@ import {
   sineTransformOperator,
   sineTransformSigma,
 } from "@/core/totalscattering/fourier";
-import { gaussLegendre } from "@/core/math/quadrature";
+import { gaussLegendre } from "@/testSupport/quadrature";
 import { parsePdfData } from "@/parsers/pdfData";
 
 describe("propagateGrSigma", () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { gaussLegendre } from "@/core/math/quadrature";
+import { gaussLegendre } from "@/testSupport/quadrature";
 
 /** ∫_{−1}^{1} f via an n-point rule. */
 function integrate(n: number, f: (x: number) => number): number {

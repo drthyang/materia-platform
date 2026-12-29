@@ -252,7 +252,7 @@ The real-space PDF model supplies a much larger set through a fused pass
   isotropic B, anisotropic U, and position-shift mode amplitudes. Unlike the
   powder columns, these work with restraints.
 - **Finite-difference kinds:** cell, sratio/rcut, tie-referenced parameters,
-  and every multi-phase, multi-dataset or mPDF problem.
+  and every multi-phase or mPDF problem.
 - **`gradChi2` contract.** `buildPdfProblem` also returns the complete scalar
   gradient ∇χ²(p): analytic columns where available, central differences
   elsewhere. The NUTS sampler consumes it.
@@ -426,20 +426,17 @@ Planned sampler work is ordered in [ROADMAP.md](./ROADMAP.md), F1 item 8.
 
 ## Sequential (series) refinement
 
-`refinement/sequential.ts` refines an ordered series of datasets, such as a
-temperature, pressure or composition series: the GSAS-II "sequential
-refinement" workflow. Each dataset gets its own copy of the parameters, seeded
-from the previous dataset's refined values. This is the third residual topology,
-next to single-dataset fitting and multi-dataset co-refinement.
+`refinement/sequential.ts` refines an ordered series of datasets, as the GSAS-II
+"sequential refinement" workflow does. MATERIA uses it for the PDF boxcar: one
+G(r) fitted over a moving r range. Each dataset gets its own copy of the
+parameters, seeded from the previous dataset's refined values.
 
 - The controller is engine-level and domain-blind: a dataset supplies only a
-  `RefinementProblem` factory. Rietveld and PDF share it through thin adapters
-  in `workflow/sequential.ts` (`powderSequentialDatasets`,
-  `pdfSequentialDatasets`).
+  `RefinementProblem` factory.
 - A diverged or failed step is not carried into the next seed. The series
   reseeds from the last good step instead.
-- The result includes a per-parameter value and esd evolution table: the a(T)
-  or moment(T) curves that are the point of a sequential study.
+- The result includes a per-parameter value and esd evolution table: each
+  parameter along the series.
 - `seedFromPrevious: false` turns the series into independent refinements. A
   test pins this mode bit-identical to running `refine` on each dataset.
 

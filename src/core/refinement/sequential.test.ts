@@ -1,7 +1,7 @@
 /**
  * Sequential refinement (temperature-series) — ONE engine-level controller
  * driving both techniques: a Rietveld (powder) series and a PDF series go
- * through the same `refineSequential`, each dataset seeded from the previous
+ * through the same `refineSequentialAsync`, each dataset seeded from the previous
  * refined values, and the evolution table tracks the drifting cell.
  */
 
@@ -11,9 +11,9 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { IDENTITY3 } from "@/core/math/mat3";
 import { refine } from "@/core/refinement/engine";
-import { refineSequential } from "@/core/refinement/sequential";
-import { powderSequentialDatasets, pdfSequentialDatasets } from "@/core/workflow/sequential";
-import { powderCurves } from "@/core/workflow/powder";
+import { refineSequentialAsync } from "@/core/refinement/sequential";
+import { buildPdfProblem } from "@/core/workflow/pdf";
+import { buildPowderProblem, powderCurves } from "@/core/workflow/powder";
 import { computeGofR, makeRGrid } from "@/core/pdf/forwardModel";
 import { expandStructureAtoms } from "@/core/diffraction/structureFactor";
 import { exampleStructure } from "@/examples/mn3ga";
@@ -49,9 +49,9 @@ describe("sequential Rietveld series", () => {
     return { ...empty, points: grid.map((x, k) => ({ x, yObs: truth.yCalc[k]! })) };
   });
 
-  it("tracks a(T) across the series from one seed", () => {
-    const datasets = powderSequentialDatasets(base, patterns, bindings);
-    const out = refineSequential(paramsAt(80, aTruth[0]! - 0.01, true), datasets);
+  it("tracks a(T) across the series from one seed", async () => {
+    const datasets = patterns.map((p) => ({ id: p.id, buildProblem: (ps: readonly RefinementParameter[]) => buildPowderProblem(base, p, ps, bindings) }));
+    const out = await refineSequentialAsync(paramsAt(80, aTruth[0]! - 0.01, true), datasets);
     expect(out.steps).toHaveLength(3);
     const aTrack = out.evolution.find((e) => e.parameterId === "cell_a")!;
     aTruth.forEach((a, i) => {
@@ -98,9 +98,10 @@ describe("sequential PDF series", () => {
     };
   });
 
-  it("tracks a(T) with the identical controller", () => {
-    const datasets = pdfSequentialDatasets(structure, patterns, bindings);
-    const out = refineSequential(paramsAt(3.585, true), datasets, { refineOptions: { maxIterations: 30 } });
+  const datasets = patterns.map((p) => ({ id: p.id, buildProblem: (ps: readonly RefinementParameter[]) => buildPdfProblem(structure, p, ps, bindings) }));
+
+  it("tracks a(T) with the identical controller", async () => {
+    const out = await refineSequentialAsync(paramsAt(3.585, true), datasets, { refineOptions: { maxIterations: 30 } });
     const aTrack = out.evolution.find((e) => e.parameterId === "cell_a")!;
     aTruth.forEach((a, i) => {
       expect(aTrack.values[i]!).toBeCloseTo(a, 3);
@@ -110,9 +111,8 @@ describe("sequential PDF series", () => {
     expect(out.steps[1]!.parameters.find((p) => p.id === "cell_a")!.initialValue).toBeCloseTo(aTrack.values[0]!, 10);
   });
 
-  it("batch mode (seedFromPrevious: false) equals independent refines", () => {
-    const datasets = pdfSequentialDatasets(structure, patterns, bindings);
-    const out = refineSequential(paramsAt(3.595, true), datasets, { seedFromPrevious: false });
+  it("batch mode (seedFromPrevious: false) equals independent refines", async () => {
+    const out = await refineSequentialAsync(paramsAt(3.595, true), datasets, { seedFromPrevious: false });
     datasets.forEach((d, i) => {
       const solo = refine(d.buildProblem(paramsAt(3.595, true)), {});
       expect(out.steps[i]!.result.parameters["cell_a"]).toBe(solo.parameters["cell_a"]);

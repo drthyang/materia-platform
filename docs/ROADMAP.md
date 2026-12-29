@@ -401,8 +401,6 @@ constraints and moment machinery as powder.
 - A single-crystal page: load, merge report, refine, F_obs against F_calc.
 - For a commensurate k, nuclear and magnetic files merge into the magnetic
   supercell and share one scale ([`magneticSupercell.ts`](../src/core/magnetic/magneticSupercell.ts)).
-- An absorption core: neutron μ, crystal shape, transmission and face indexing
-  ([`absorption/`](../src/core/absorption/)).
 
 **Next**
 1. Wire the SHELX HKLF 4 and `.fcf` readers into the page and the agent tool;
@@ -412,23 +410,18 @@ constraints and moment machinery as powder.
 3. Twinning (BASF), and anomalous dispersion for absolute structure.
 4. SHELX WGHT a and b in the reported agreement, then iterative reweighting
    inside the solve.
-5. An absorption UI and agent tool, then a multi-scan correction
-   ([SINGLE_CRYSTAL.md](./SINGLE_CRYSTAL.md) §3).
 
 **Validation gate**
 - ✅ Scale and displaced-atom recovery drive wR2 and R1 to about zero
   ([`singleCrystalRefinement.test.ts`](../src/core/workflow/singleCrystalRefinement.test.ts)).
 - ✅ The merged Eu₃In₂Te₄ supercell reflections equal FullProf's
   ([`magneticSupercell.test.ts`](../src/core/magnetic/magneticSupercell.test.ts)).
-- ✅ Transmission factors track WinGX's once μ is fitted
-  ([`eu324Absorption.test.ts`](../src/core/absorption/eu324Absorption.test.ts)).
 - ⬜ A published F² refinement is reproduced within tolerance.
 - ⬜ Results agree with SHELXL or GSAS-II on the same `.hkl` file.
 
 **Tools:** `parse_single_crystal_data`, `write_single_crystal_data`,
 `merge_magnetic_supercell`, `expand_structure_supercell` and
-`build_modulated_moment_model`; `refine_single_crystal` and `correct_absorption`
-are planned.
+`build_modulated_moment_model`; `refine_single_crystal` is planned.
 
 ## 5. Agent tools, skills and LLM-guided refinement
 

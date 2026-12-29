@@ -122,7 +122,7 @@ are missing (P6).
 | 5 | δ1/δ2 and sratio/rcut model the same motion; δ1 and δ2 correlate strongly | Free one family, usually one δ | ✅ warns |
 | 6 | Finite particle size | Sphere envelope; a Debye sum for clusters, where the periodic sum fails at large r | ✅ sphere · ⬜ Debye |
 | 7 | Element-pair partial PDFs | Decompose the pair sum | ✅ |
-| 8 | Multi-phase and multi-dataset co-refinement | One concatenated residual | ✅ phases · 🚧 datasets, core only |
+| 8 | Multi-phase and multi-dataset co-refinement | One concatenated residual | ✅ phases · ⬜ datasets |
 | 9 | Incommensurate mPDF | The Fourier-coefficient route (`fourierMoment.ts`) | ⬜ |
 | 10 | Uncertainty beyond esds | Posterior sampling (P6) | ✅ |
 
@@ -144,7 +144,7 @@ Paths are under `src/`. Nothing in `src/core` imports React.
 | `core/magnetic/mpdf.ts` | Frandsen spin-pair kernel and ⟨j0⟩ envelope |
 | `core/crystal/cellExpansion.ts` | `expandSpinField`, the magnetic box |
 | `core/math/fft.ts` | Deterministic FFT convolution |
-| `core/workflow/pdf.ts` | PDF specs and problems (single, multi-phase, multi-dataset), stage order, warnings |
+| `core/workflow/pdf.ts` | PDF specs and problems (single, multi-phase), stage order, warnings |
 | `core/workflow/mpdf.ts` | Nuclear G(r) plus d_mag(r) in one residual |
 | `core/workflow/pdfBoxcar.ts` | The boxcar window plan |
 | `core/diffraction/types.ts` | `PdfPattern`, outside the `DiffractionDataset` union |
@@ -183,7 +183,7 @@ validation gate.
 | P0 | ✅ | Data model, reduced-PDF import | Parse and save round trip (`parsers/pdfData.test.ts`, `app/projectIo.test.ts`) |
 | P1 | ✅ | Neutron forward model, refinement | PDFgui and PDFfit2 (`core/pdf/pdf.test.ts`, `core/pdf/pdffit2Golden.test.ts`) |
 | P2 | ✅ | X-ray PDF | PDFfit2 (`core/pdf/pdffit2Golden.test.ts`) |
-| P3 | 🚧 | Termination, nanoparticles, partials, multi-phase, multi-dataset | PDFfit2 (`core/pdf/pdffit2Golden.test.ts`); low-Qmax ripple ⬜ 🔬 |
+| P3 | 🚧 | Termination, nanoparticles, partials, multi-phase | PDFfit2 (`core/pdf/pdffit2Golden.test.ts`); low-Qmax ripple ⬜ 🔬 |
 | P4 | ✅ | mPDF co-refined with the nuclear PDF | diffpy.mpdf (`core/magnetic/mnoGolden.test.ts`, `core/workflow/mpdfTutorialData.test.ts`) |
 | P5 | 🚧 | Symmetry-constrained local spin model | Parameter count = irrep dimension ⬜ |
 | P6 | 🚧 | Agent tools, UI, uncertainty | Agent loops (`mcp/pdfAgentLoop.test.ts`, `mcp/mpdfAgentLoop.test.ts`) |
@@ -244,13 +244,11 @@ validation gate.
   with a conflict warning.
 - Multi-phase G(r): per-phase scale, cell, atoms, δ and particle size, shared
   Qdamp and Qbroad, and per-phase overlay curves.
-- Multi-dataset co-refinement in the core: one structure, with per-dataset
-  scale, Qdamp, Qbroad and fit window.
 - `calibrate_qdamp`, which frees only the scale, Qdamp and Qbroad on a standard.
 
 **Next**
 1. `stepcut`, PDFfit2's step-function cutoff for nanoparticles.
-2. A multi-dataset surface (P6).
+2. Multi-dataset co-refinement (P6).
 
 **Validation gate**
 - ✅ PDFfit2 nanoparticle and two-phase curves; partials sum exactly to the
@@ -330,8 +328,9 @@ symmetry-allowed modes.
    mPDF with the ensemble sampler only; the mPDF problem has no gradient for NUTS.
 2. PDF-aware `assess_refinement` bands and PDF next-step suggestions. The
    assessment knows only powder and single-crystal modes.
-3. A multi-dataset surface: evaluator spec, agent tool and UI. The core builder
-   has no caller outside tests.
+3. Multi-dataset co-refinement: one structure against several G(r), each with its
+   own scale, Qdamp and Qbroad. A core builder without a page was taken out;
+   commit `576c0661` still has it.
 4. Esds and GoF from independent points on the Nyquist grid (§8).
 5. r-range presets.
 
@@ -391,7 +390,7 @@ The pair sum costs O(N_cell · N_images) per phase and grows as rmax³.
 | 1. f64 CPU in a Web Worker | ✅ caching · ✅ mixed sites · ✅ compact pairs · ⬜ binning | The reference path. The pair list is cached on cell, positions and ADPs, so other steps skip enumeration. It holds a translation per run and a small atom-pair code per pair (about 1–2 bytes), with r, n̂ and the msd recomputed bit-identically; beyond a 64 MiB budget the pairs are generated chunk by chunk. The species of a mixed site (same position, same ADP) pair once, through one representative with their summed weight, in the single-phase problem: the same sum up to rounding, from about a third of the pairs for a six-species A site (`colocatedGroups`). A gradient that moves one species alone falls back to the per-atom pairs. Neighbour binning of the images is not built. |
 | 2. Evaluator pool for the Jacobian | ✅ · ✅ split | `pdf` and `mpdf` specs. Multi-start, staged and boxcar runs each reuse one pool. On a single-phase `pdf` spec the pool, in the browser and in MCP, splits every evaluation by model-grid block, each worker holding only the pairs its block sees, and shares the termination's rows among the workers, bit-identically ([REFINEMENT_ENGINE.md](./REFINEMENT_ENGINE.md#analytic-derivatives)). A split pool takes up to 16 workers, a pool of replicas 6. |
 | 3. Opt-in WebGPU pair-sum kernel | ⬜ | f32, gated like the structure-factor kernels: WGSL field count equals the JS stride, and an f64 twin matches CPU G(r) to 1e-6. Many small Gaussians may be more f32-sensitive than a reflection sum. |
-| 4. Analytic gradients | ✅ PDF · ⬜ mPDF | Cell, sratio/rcut, ties and multi-phase or multi-dataset problems fall back to finite differences ([REFINEMENT_ENGINE.md](./REFINEMENT_ENGINE.md)). Every mPDF column is a finite difference. |
+| 4. Analytic gradients | ✅ PDF · ⬜ mPDF | Cell, sratio/rcut, ties and multi-phase problems fall back to finite differences ([REFINEMENT_ENGINE.md](./REFINEMENT_ENGINE.md)). Every mPDF column is a finite difference. |
 
 Long fit windows (to 75–100 Å) have a plan of their own,
 [`plans/PDF_LARGE_R_PERFORMANCE.md`](./plans/PDF_LARGE_R_PERFORMANCE.md). Its

@@ -28,7 +28,7 @@ approximate, however plausible its output looks.
 | Area | Supported | Largest gaps |
 | --- | --- | --- |
 | [Powder](#powder-diffraction) | X-ray and neutron; constant wavelength and TOF; multi-phase; Le Bail | Spherical-harmonic texture; a joint fit of several banks; Ikeda–Carpenter TOF peak shape |
-| [Single crystal](#single-crystal) | F² refinement with merging and extinction; magnetic supercell merge | Reliable `.hkl`/`.fcf` loading; twinning; absorption-correction UI |
+| [Single crystal](#single-crystal) | F² refinement with merging and extinction; magnetic supercell merge | Reliable `.hkl`/`.fcf` loading; twinning; absorption correction |
 | [Magnetic](#magnetic-structures) | One propagation vector (k = 0, commensurate or incommensurate); subgroup candidates with BNS/OG labels | Multi-k and the star of k; harmonics and superspace; refining a self-conjugate k, or k on single-crystal data |
 | [PDF and mPDF](#real-space-pdf-and-magnetic-pdf) | Neutron and X-ray G(r); multi-phase; magnetic PDF; Γ symmetry modes | Zone-boundary modes; a correlated-error likelihood; data reduction |
 | [Uncertainty](#uncertainty-and-posterior-sampling) | Least-squares esds and correlations; posterior sampling (prototype) | Correlated residuals; comparing models |
@@ -109,8 +109,8 @@ approximate, however plausible its output looks.
   neighbouring points — so credible intervals are relative to the chosen noise
   model, not a rigorous likelihood.
 - NUTS runs in-process, one chain after another, not on the worker pool. Where
-  no analytic gradient exists (cell, sratio/rcut, tied parameters, multi-phase or
-  multi-dataset problems) it uses finite differences, at their cost.
+  no analytic gradient exists (cell, sratio/rcut, tied parameters, multi-phase
+  problems) it uses finite differences, at their cost.
 - Sampling parameters that move atoms (cell, positions) rebuilds the pair list
   at every step, so it is much slower than sampling scales or envelopes. The
   Posterior view therefore runs 400 steps at a time, with a Continue button.
@@ -240,9 +240,6 @@ approximate, however plausible its output looks.
 - Magnetic form factors for the 5d ions W–Ir (Kobayashi 2011).
 - Anomalous scattering at any other wavelength (a synchrotron): the form
   factor is then f0 alone.
-- Neutron cross-sections for an isotope other than ²H: the linear absorption
-  coefficient μ is computed from the natural elements and deuterium, and a
-  site that names another isotope (¹¹B, ¹⁶⁰Gd) is refused by name.
 
 ## Powder diffraction
 
@@ -565,7 +562,7 @@ approximate, however plausible its output looks.
   the others. The total is 1 unless the user sets a vacancy (Occupancy group;
   `set_site_ties` `totals` for the Agent on the powder page, not yet on the PDF
   page). A last occupancy driven outside [0, 1] is warned of, never clamped.
-  MCP's powder tools keep a soft Σ restraint. In a magnetic refinement their
+  In a magnetic refinement their
   moments can be tied too. One diffraction pattern or G(r) sees a shared
   site's species only through their summed scattering: with three or more
   species free, most combinations are not determined, and the fit reports
@@ -804,8 +801,8 @@ approximate, however plausible its output looks.
 - A non-merohedral twin (HKLF 5) and more than one merohedral law at a time
   ([SINGLE_CRYSTAL.md](./SINGLE_CRYSTAL.md)); iterative WGHT
   reweighting; completeness against the theoretical unique set.
-- An absorption-correction UI. The correction core (neutron μ, crystal shape,
-  transmission, face indexing) is validated against WinGX but has no UI.
+- An absorption correction: the intensities are taken as corrected in data
+  reduction ([SINGLE_CRYSTAL.md](./SINGLE_CRYSTAL.md) §3).
 - The supercell merge for an incommensurate or non-axis-diagonal k.
 
 ## Real-space PDF and magnetic PDF
@@ -813,8 +810,6 @@ approximate, however plausible its output looks.
 **Supported**
 - Neutron and X-ray G(r) fitting, single- or multi-phase, with element-pair
   partials, Qmax termination ripples and a spherical-particle envelope.
-- Multi-dataset co-refinement (a temperature series, or joint X-ray + neutron)
-  in the core only.
 - Magnetic PDF, co-refined with the nuclear PDF, for single-phase neutron data
   and a commensurate k.
 - Symmetry-mode (distortion) refinement with Γ modes, taken from the
@@ -929,7 +924,7 @@ Conventions are pinned in
   conventional child cell. ISODISTORT's A_s and A_p are shown beside it. The
   parameter's unit changes after the agent validation freeze
   ([ADR 0003](./adr/0003-isodistort-as-the-single-convention-system.md)).
-- Multi-dataset co-refinement from the UI or the agent tools.
+- Multi-dataset co-refinement (a temperature series, or joint X-ray + neutron).
 - Magnetic PDF in the `refine_pdf_boxcar` and `sample_posterior` agent tools.
   The PDF page's Boxcar and Posterior views handle it.
 - Data reduction from raw intensities: the workbench fits G(r) that another

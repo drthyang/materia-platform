@@ -23,7 +23,7 @@ workbench? Start with the [user guide](./USER_GUIDE.md), and read
 | [EQUATIONS.md](./EQUATIONS.md) | Every equation in the code, once: the function that implements it, its units, its reference, and where it is written again |
 | [REFINEMENT_ENGINE.md](./REFINEMENT_ENGINE.md) | The least-squares engine: Levenberg–Marquardt, esds, posterior sampling, sequential refinement |
 | [MAGNETIC_SYMMETRY.md](./MAGNETIC_SYMMETRY.md) | Magnetic space groups and representation analysis — the two routes to allowed moments |
-| [SINGLE_CRYSTAL.md](./SINGLE_CRYSTAL.md) | Single-crystal F² refinement, the magnetic-supercell merge, and absorption correction |
+| [SINGLE_CRYSTAL.md](./SINGLE_CRYSTAL.md) | Single-crystal F² refinement, and the magnetic-supercell merge |
 | [MICROSTRUCTURE.md](./MICROSTRUCTURE.md) | Crystallite size and microstrain from powder peak broadening |
 | [SCATTERING_TABLES.md](./SCATTERING_TABLES.md) | Neutron, X-ray and magnetic form-factor tables: coverage and sources |
 | [REFINEMENT_NOTES.md](./REFINEMENT_NOTES.md) | Methods notes on magnetic refinement stability, written as the basis for a methods section |
