@@ -12,8 +12,7 @@ export function finiteOrStop(x: number, what: string): number {
   return x;
 }
 
-/** Use the shortest round-trip decimal when fixed places would erase a nonzero value. */
-export function fixedOrExact(x: number, decimals: number): string {
-  const fixed = x.toFixed(decimals);
-  return x !== 0 && Number(fixed) === 0 ? String(x) : fixed;
+/** Keep fixed places unless they give fewer than four significant digits. */
+export function fixedOrFourSignificant(x: number, decimals: number): string {
+  return x !== 0 && Math.abs(x) < 10 ** (3 - decimals) ? String(Number(x.toPrecision(4))) : x.toFixed(decimals);
 }

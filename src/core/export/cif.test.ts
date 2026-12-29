@@ -36,22 +36,26 @@ describe("structureToCif — round-trips through parseCif", () => {
     ["James' sample", `"James' sample"`],
     ["Phase A'", `"Phase A'"`],
     [`James' "blue" sample`, `\n;James' "blue" sample\n;`],
-  ])("preserves the phase name %s", (name, quoted) => {
+    ["James'\r\nsample\nA\r1", `"James' sample A 1"`, "James' sample A 1"],
+  ])("writes the phase name %s", (name, quoted, expected = name) => {
     const text = structureToCif({ ...structure, name });
     expect(text).toContain(`_pd_phase_name  ${quoted}`);
-    expect(parseCif(text).name).toBe(name);
+    expect(parseCif(text).name).toBe(expected);
   });
 
   it.each([
     { x: 0, u: 0.01, occupancy: 0.00004, row: "0.00000 0.00000 0.00000 0.00004 Uiso 0.01000" },
+    { x: 0, u: 0.01, occupancy: 0.0833333, row: "0.00000 0.00000 0.00000 0.08333 Uiso 0.01000", expected: 0.08333 },
+    { x: 0, u: 0.01, occupancy: 0.000012344, row: "0.00000 0.00000 0.00000 0.00001234 Uiso 0.01000", expected: 0.00001234 },
+    { x: 0, u: 0.01, occupancy: 0, row: "0.00000 0.00000 0.00000 0.0000 Uiso 0.01000" },
     { x: 1.6e-17, u: 1.6e-17, occupancy: 0.8, row: "0.00000 0.00000 0.00000 0.8000 Uiso 0.00000" },
-  ])("writes x=$x, U=$u and occupancy=$occupancy", ({ x, u, occupancy, row }) => {
+  ])("writes x=$x, U=$u and occupancy=$occupancy", ({ x, u, occupancy, row, expected = occupancy }) => {
     const text = structureToCif({
       ...structure,
       sites: [{ ...structure.sites[0]!, position: [x, 0, 0], occupancy, adp: { kind: "isotropic", bIso: 8 * Math.PI ** 2 * u } }],
     });
     expect(text).toContain(`Fe1 Fe ${row}\n`);
-    expect(parseCif(text).sites[0]!.occupancy).toBe(occupancy);
+    expect(parseCif(text).sites[0]!.occupancy).toBe(expected);
   });
 
   it("preserves the cell", () => {
@@ -174,14 +178,13 @@ describe("magneticStructureToMcif — round-trips through parseMagneticCif", () 
   const mcif = magneticStructureToMcif(magStructure, magnetic, { magneticLabel: "P6_3/mm'c'" });
   const back = parseMagneticCif(mcif);
 
-  it("uses the same spaced label for the site, isotope, anisotropic U and moment", () => {
-    const label = "Fe 1";
+  it.each(["Fe 1", "#1", "_Fe", ""])("quotes '%s' for the site, isotope, anisotropic U and moment", (label) => {
     const site = { ...structure.sites[0]!, label, isotope: 57, adp: structure.sites[1]!.adp };
     const text = magneticStructureToMcif({ ...magStructure, sites: [site] }, {
       ...magnetic, moments: [{ ...magnetic.moments[0]!, siteLabel: label }],
     });
     const parsed = parseMagneticCif(text);
-    expect(text.match(/^\s+'Fe 1' /gm)).toHaveLength(4);
+    expect(text.split("\n").filter((line) => line.trimStart().startsWith(`'${label}' `))).toHaveLength(4);
     expect(parsed.structure.sites[0]).toMatchObject({ label, isotope: 57, adp: site.adp });
     expect(parsed.magnetic!.moments[0]!.siteLabel).toBe(label);
   });

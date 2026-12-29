@@ -22,7 +22,7 @@
  */
 
 import { cifSymbols, cifTypeSymbol, lengthRows, LENGTH_TAGS, NEUTRAL_SYMBOLS_TAG, speciesRows, SPECIES_TAGS } from "@/core/export/species";
-import { fixedOrExact } from "@/core/export/finite";
+import { fixedOrFourSignificant } from "@/core/export/finite";
 import type { AtomSite, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
@@ -200,7 +200,8 @@ export function cellVolume(cell: UnitCell): number {
 }
 
 /** CIF 1.1 has no backslash escape. A text field starts in column one. */
-function quote(text: string): string {
+function quote(name: string): string {
+  const text = name.replace(/\r\n?|\n/g, " ");
   if (!text.includes("'")) return `'${text}'`;
   if (!text.includes('"')) return `"${text}"`;
   return `\n;${text}\n;\n`;
@@ -211,7 +212,7 @@ function loop(headers: readonly string[], rows: readonly (readonly string[])[]):
   const labelled = headers[0]?.endsWith("label");
   for (const row of rows) {
     const first = row[0]!;
-    const fields = labelled && /[\s'"]/.test(first) ? [quote(first), ...row.slice(1)] : row;
+    const fields = labelled && !/^[a-zA-Z0-9][^\s'"]*$/.test(first) ? [quote(first), ...row.slice(1)] : row;
     lines.push("  " + fields.join(" "));
   }
   return lines.join("\n");
@@ -236,7 +237,7 @@ function atomSiteBlocks(structure: StructureModel, esd: EsdMap, xray = false): s
       formatWithEsd(s.position[0], pe?.[0], 5),
       formatWithEsd(s.position[1], pe?.[1], 5),
       formatWithEsd(s.position[2], pe?.[2], 5),
-      Number.isFinite(occEsd) ? formatWithEsd(s.occupancy, occEsd, 4) : fixedOrExact(s.occupancy, 4),
+      Number.isFinite(occEsd) ? formatWithEsd(s.occupancy, occEsd, 4) : fixedOrFourSignificant(s.occupancy, 4),
       s.adp.kind === "isotropic" ? "Uiso" : "Uani",
       formatWithEsd(uIso, bEsd === undefined ? undefined : bEsd / EIGHT_PI2, 5),
       // SHELXL's PART, when any site is disordered: the assembly and the alternative ("." for an ordered site).

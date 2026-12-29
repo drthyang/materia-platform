@@ -55,10 +55,19 @@ describe("structureToPcr", () => {
     ["constant wavelength", {}, "Shape1"],
     ["time of flight", { instrument: { kind: "tof", difC: 22585.8 } }, "Extinc"],
     ["single crystal", { singleCrystal: true }, "Sc1"],
-  ] as const)("%s retains a scale smaller than half the last decimal place", (_, options, header) => {
-    const rows = structureToPcr(structure, { ...options, scale: 4e-7 }).split("\n");
-    const profile = rows[rows.findIndex((l) => l.includes(header)) + 1]!;
-    expect(Number(profile.trim().split(/\s+/)[0])).toBe(4e-7);
+  ] as const)("%s retains small scales", (_, options, header) => {
+    for (const scale of [4e-7, 0.000006, 0.00001234]) {
+      const rows = structureToPcr(structure, { ...options, scale }).split("\n");
+      const profile = rows[rows.findIndex((l) => l.includes(header)) + 1]!;
+      expect(profile.trim().split(/\s+/)[0]).toBe(String(scale));
+    }
+  });
+
+  it("keeps a small Occ separate from Biso and the following flags", () => {
+    const site = { ...structure.sites[0]!, occupancy: 4.2e-6 };
+    const rows = structureToPcr({ ...structure, sites: [site] }).split("\n");
+    const atom = rows.find((l) => l.startsWith("Mn1 "))!;
+    expect(atom.split(/\s+/).slice(5, 8)).toEqual(["0.50000", "0.0000042", "0"]);
   });
 
   it("writes Nat, the space group, and one atom + code line per site", () => {

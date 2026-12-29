@@ -45,7 +45,7 @@ import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import { siteMultiplicity } from "@/core/crystal/symmetry";
 import { reciprocalMetricTensor } from "@/core/crystal/unitCell";
 import { spaceGroupSymbol } from "@/core/crystal/spaceGroups";
-import { finiteOrStop, fixedOrExact } from "@/core/export/finite";
+import { finiteOrStop, fixedOrFourSignificant } from "@/core/export/finite";
 
 /** One phase of the `.pcr`: its (refined) structure plus per-phase extras. */
 export interface PcrPhase {
@@ -120,18 +120,12 @@ const CENTIDEG2_PER_DEG2 = 1e4;
 /** MATERIA Lorentzian FWHM coefficient (centidegrees) → FullProf (degrees). */
 const CENTIDEG_PER_DEG = 100;
 
-/**
- * Right-aligned number at fixed decimal places. Check the number itself
- * before writing it, since a phase or title may be called "NaN".
- */
-function num(x: number, decimals: number, width: number): string {
-  return finiteOrStop(x, "FullProf control file (.pcr): a value").toFixed(decimals).padStart(width);
-}
+/** Check the number itself before writing it, since a phase or title may be called "NaN". */
+const pcrValue = (x: number): number => finiteOrStop(x, "FullProf control file (.pcr): a value");
 
-function phaseScale(phase: PcrPhase): string {
-  const scale = finiteOrStop(phase.scale ?? 1, "FullProf control file (.pcr): a value");
-  return fixedOrExact(scale, 5).padStart(9);
-}
+const num = (x: number, decimals: number, width: number): string => pcrValue(x).toFixed(decimals).padStart(width);
+const scaleOrOcc = (x: number): string => fixedOrFourSignificant(pcrValue(x), 5).padStart(9);
+const phaseScale = (phase: PcrPhase): string => scaleOrOcc(phase.scale ?? 1);
 
 /** Reserve a blank even when a number fills or exceeds its column. */
 function numRow(values: readonly number[], decimals: number, width: number): string {
@@ -140,7 +134,7 @@ function numRow(values: readonly number[], decimals: number, width: number): str
 
 /** A value that sets which points are fitted (Thmin, Thmax, an excluded region's edge): in full, the shortest text that reads back as the same double, so that no edge rounds onto or past a point. */
 function exact(x: number, width: number): string {
-  return String(finiteOrStop(x, "FullProf control file (.pcr): a value")).padStart(width);
+  return String(pcrValue(x)).padStart(width);
 }
 
 /** Left-justified token padded to a column width. */
@@ -240,7 +234,7 @@ function pushPhaseAtoms(lines: string[], phase: PcrPhase, index: number, npr: nu
     const bIso = site.adp.kind === "isotropic" ? site.adp.bIso : 0;
     const occ = fullprofOccupancy(structure, site);
     lines.push(
-      `${pad(token(site.label), 6)} ${pad(token(species.typeOf(site)), 6)} ${num(site.position[0], 5, 8)} ${num(site.position[1], 5, 8)} ${num(site.position[2], 5, 8)} ${num(bIso, 5, 8)} ${num(occ, 5, 9)}   0   0${aniso ? "   2" : "   0"}    0`,
+      `${pad(token(site.label), 6)} ${pad(token(species.typeOf(site)), 6)} ${num(site.position[0], 5, 8)} ${num(site.position[1], 5, 8)} ${num(site.position[2], 5, 8)} ${num(bIso, 5, 8)} ${scaleOrOcc(occ)}   0   0${aniso ? "   2" : "   0"}    0`,
     );
     lines.push(`                  0.00     0.00     0.00     0.00      0.00`);
     if (site.adp.kind === "anisotropic") {
