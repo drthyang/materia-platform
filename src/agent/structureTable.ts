@@ -8,13 +8,12 @@
  * orthogonal on a special position).
  */
 
-import type { StructureModel, UnitCell } from "@/core/crystal/types";
-import { AFIX } from "@/core/crystal/riding";
-import type { RidingRule } from "@/core/crystal/types";
+import type { RidingRule, StructureModel, UnitCell } from "@/core/crystal/types";
+import { AFIX, ownPositionText } from "@/core/crystal/riding";
 
 /** How a riding hydrogen is placed, in a few words. */
 const PLACED: Readonly<Record<RidingRule["geometry"], string>> = {
-  aromatic: "on the bisector", methyl: "a rotating methyl", hydroxyl: "a rotating hydroxyl", methylene: "a CH₂ pair", methine: "opposite three neighbours", fixed: "at its offset", free: "refined",
+  aromatic: "on the bisector", methyl: "a rotating methyl", hydroxyl: "a rotating hydroxyl", methylene: "a CH₂ pair", methine: "opposite three neighbours", fixed: "at its offset", free: ownPositionText(1),
 };
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { esdParts, esdsWithTies, vectorEsd } from "@/core/refinement/constraints";
@@ -155,10 +154,9 @@ export function structureTable(
       ? Object.fromEntries((["U11", "U22", "U33", "U12", "U13", "U23"] as const).map((name, i) => [name, withEsd((site.adp as { uAniso: readonly number[] }).uAniso[i]!, sd(uEsd[i]!), 5)])) as Record<"U11" | "U22" | "U33" | "U12" | "U13" | "U23", string>
       : undefined;
     const rule = ridingOf.get(site.label);
-    const uRides = !rule ? "" : rule.uShared !== undefined ? `U_iso shared and refined (B_shared_${rule.uShared})` : `U_iso = ${rule.uFactor}·U_eq(${rule.parent})`;
+    const uRides = !rule ? "" : rule.uShared !== undefined ? `U_iso shared (B_shared_${rule.uShared})` : `U_iso = ${rule.uFactor}·U_eq(${rule.parent})`;
     const riding = rule && rule.geometry !== "free" ? `rides on ${rule.parent} (AFIX ${AFIX[rule.geometry]}, ${PLACED[rule.geometry]}), ${uRides}` : undefined;
-    // A hydrogen whose position refines on its own: only its U rides.
-    const ridingU = rule?.geometry === "free" ? `${uRides}; the position refines` : undefined;
+    const ridingU = rule?.geometry === "free" ? `${uRides}, ${PLACED.free}` : undefined;
     return { label: site.label, type: site.element, x: pos[0]!, y: pos[1]!, z: pos[2]!, occupancy: withEsd(site.occupancy, occEsd, 4), adp, ...(u ? { u } : {}), ...(riding ? { riding } : {}), ...(ridingU ? { ridingU } : {}) };
   });
   const table: StructureTable = {
