@@ -615,15 +615,6 @@ D = 18000·K·λ/(π·X)   [Å]        ε = π·Y/72000   [pure number]
   174–181; Williamson & Hall, Acta Metall. 1 (1953) 22.
 - Test: `core/diffraction/microstructure.test.ts`.
 
-### Williamson–Hall
-
-```
-β·cosθ = K·λ/D + 4·ε·sinθ
-```
-
-- Code: `core/diffraction/microstructure.ts` `williamsonHall`.
-- Units: β in degrees of 2θ on input, radians inside; D in Å.
-
 ### Uniaxial size and strain (CW)
 
 ```

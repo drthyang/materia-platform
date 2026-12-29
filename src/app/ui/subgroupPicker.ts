@@ -733,22 +733,6 @@ export function supercellSubgroupRow(src: Omit<SupercellSources, "analysis">, cl
   };
 }
 
-/** The rows by index, each level's maximal subgroups first, then the same-cell ones, then the lattice's order. */
-export function subgroupLevels(rows: readonly SubgroupRow[]): { readonly index: number; readonly rows: readonly SubgroupRow[] }[] {
-  const byIndex = new Map<number, { row: SubgroupRow; at: number }[]>();
-  rows.forEach((row, at) => {
-    const list = byIndex.get(row.index) ?? [];
-    list.push({ row, at });
-    byIndex.set(row.index, list);
-  });
-  return [...byIndex.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([index, list]) => ({
-      index,
-      rows: list.sort((a, b) => Number(b.row.maximal) - Number(a.row.maximal) || Number(b.row.sameCell) - Number(a.row.sameCell) || a.at - b.at).map((x) => x.row),
-    }));
-}
-
 /** What the summary says of the bound's lattice: its classes with exactly the supercell's lattice (Bilbao's list), and how many of them also hold an enantiomorph. */
 export interface LatticeCounts {
   readonly exact: number;
