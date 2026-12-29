@@ -10,13 +10,10 @@ import {
   buildPdfSpec,
   buildMultiPhasePdfProblem,
   buildMultiPhasePdfSpec,
-  buildMultiDatasetPdfProblem,
-  buildMultiDatasetPdfSpec,
   pdfCurves,
   multiPhasePdfCurves,
   pdfPhaseCurves,
   optimalPdfScale,
-  guidedPdfParams,
   correlatedMotionConflict,
   zeroAdpWarning,
   PDF_STAGE_KINDS,
@@ -88,15 +85,6 @@ describe("buildPdfSpec", () => {
     expect(spec.params.some((p) => p.kind === "peakWidth")).toBe(false);
     const paramIds = new Set(spec.params.map((p) => p.id));
     expect(spec.bindings.every((b) => paramIds.has(b.parameterId))).toBe(true);
-  });
-
-  it("guided unlock frees the staged kinds but never occupancy or δ2", () => {
-    const guided = guidedPdfParams(spec.params);
-    const byId = new Map(guided.map((p) => [p.id, p]));
-    expect(byId.get("delta1")!.fixed).toBe(false);
-    expect(byId.get("delta2")!.fixed).toBe(true);
-    expect(guided.filter((p) => p.kind === "bIso").every((p) => !p.fixed)).toBe(true);
-    expect(guided.filter((p) => p.kind === "occupancy").every((p) => p.fixed)).toBe(true);
   });
 });
 
@@ -174,7 +162,7 @@ describe("PDF refinement round-trip (synthetic neutron G(r))", () => {
       requestId: 0,
       structure,
       pattern,
-      parameters: guidedPdfParams(spec.params).map((p) => (p.kind === "cellAngle" ? { ...p, fixed: true } : p)),
+      parameters: spec.params.map((p) => ({ ...p, fixed: !["pdfScale", "cellLength", "bIso", "delta1", "positionShift"].includes(p.kind) })),
       bindings: spec.bindings,
       staged: PDF_STAGE_KINDS,
     });
@@ -332,68 +320,6 @@ describe("multi-phase PDF (P3)", () => {
     });
     expect(result.status).toBe("converged");
     expect(result.agreement.rWeighted ?? 1).toBeLessThan(0.02);
-  });
-});
-
-describe("multi-dataset PDF co-refinement (P3)", () => {
-  /** Two datasets from ONE truth structure: a neutron and an "X-ray" pattern
-   *  with different Qdamp and scales — the joint-fit shape. */
-  function jointTruth(): { neutron: PdfPattern; xray: PdfPattern } {
-    const truth = p1Structure({ a: TRUE_A, b: TRUE_A, c: TRUE_A, alpha: 90, beta: 90, gamma: 90 }, [isoSite("Ni1", "Ni", [0, 0, 0], TRUE_B_ISO)]);
-    const make = (id: string, scatteringType: "neutron" | "xray", qdamp: number, scale: number): PdfPattern => {
-      const rGrid = makeRGrid(0.01, 10, 0.02);
-      const base: PdfPattern = { id, name: id, scatteringType, points: Array.from(rGrid, (r) => ({ r, gObs: 0 })), qmax: 20, qdamp };
-      const spec = buildPdfSpec(truth, base);
-      const params = spec.params.map((p) => (p.id === "pdfScale" ? { ...p, value: scale } : p));
-      const problem = buildPdfProblem(truth, base, params, spec.bindings);
-      const values: Record<string, number> = {};
-      for (const p of params) values[p.id] = p.value;
-      const g = problem.calculate(values);
-      return { ...base, points: Array.from(rGrid, (r, i) => ({ r, gObs: g[i]! })) };
-    };
-    return { neutron: make("ds-n", "neutron", 0.03, 1.2), xray: make("ds-x", "xray", 0.05, 0.7) };
-  }
-
-  it("spec shares the structure and sample terms, splits scale/Qdamp per dataset", () => {
-    const { neutron, xray } = jointTruth();
-    const structure = perturbedStructure();
-    const spec = buildMultiDatasetPdfSpec(structure, [neutron, xray]);
-    expect(spec.params.filter((p) => p.kind === "cellLength")).toHaveLength(1);
-    expect(spec.params.filter((p) => p.kind === "delta1")).toHaveLength(1);
-    expect(spec.params.filter((p) => p.kind === "pdfScale").map((p) => p.id).sort()).toEqual(["d0_pdfScale", "d1_pdfScale"]);
-    expect(spec.params.filter((p) => p.kind === "qdamp").map((p) => p.id).sort()).toEqual(["d0_qdamp", "d1_qdamp"]);
-    const paramIds = new Set(spec.params.map((p) => p.id));
-    expect(spec.bindings.every((b) => paramIds.has(b.parameterId))).toBe(true);
-  });
-
-  it("joint neutron + X-ray fit recovers the shared cell and both scales", () => {
-    const { neutron, xray } = jointTruth();
-    const structure = perturbedStructure(); // a = 4.05, B = 0.9 vs truth 4.0 / 0.5
-    const spec = buildMultiDatasetPdfSpec(structure, [neutron, xray]);
-    const params = spec.params.map((p) =>
-      p.kind === "bIso" ? { ...p, fixed: false } : p.kind === "cellAngle" ? { ...p, fixed: true } : { ...p },
-    );
-    const problem = buildMultiDatasetPdfProblem(structure, [neutron, xray], params, spec.bindings);
-    expect(problem.observations).toHaveLength(neutron.points.length + xray.points.length);
-    const result = refine(problem, { maxIterations: 50, convergenceTolerance: 1e-10 });
-    expect(result.status).toBe("converged");
-    const aId = params.find((p) => p.kind === "cellLength")!.id;
-    expect(result.parameters[aId]!).toBeCloseTo(TRUE_A, 3);
-    expect(result.parameters["d0_pdfScale"]!).toBeCloseTo(1.2, 2);
-    expect(result.parameters["d1_pdfScale"]!).toBeCloseTo(0.7, 2);
-    expect(result.agreement.rWeighted ?? 1).toBeLessThan(0.01);
-  });
-
-  it("per-dataset fit ranges mask the right slices of the concatenated residual", () => {
-    const { neutron, xray } = jointTruth();
-    const structure = perturbedStructure();
-    const spec = buildMultiDatasetPdfSpec(structure, [neutron, xray]);
-    const problem = buildMultiDatasetPdfProblem(structure, [neutron, xray], spec.params, spec.bindings, [], [{ min: 2 }, { max: 8 }]);
-    const n0 = neutron.points.length;
-    expect(problem.weights[0]).toBe(0); // neutron r=0.01 < 2 masked
-    expect(problem.weights[n0 - 1]).toBe(1); // neutron r=10 kept
-    expect(problem.weights[n0]).toBe(1); // xray r=0.01 kept (only max bound)
-    expect(problem.weights[n0 + xray.points.length - 1]).toBe(0); // xray r=10 > 8 masked
   });
 });
 

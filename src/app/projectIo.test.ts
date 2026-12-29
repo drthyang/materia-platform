@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { exampleStructure } from "@/examples/mn3ga";
-import { buildSyntheticSingleCrystal } from "@/examples/synthetic";
 import { newSession, DEFAULT_INSTRUMENT, carryRefinedStructure, type Session } from "@/app/powderSession";
 import {
   defaultProjectTitle,
@@ -20,7 +19,7 @@ import { makeExamplePowderProject } from "@/core/project/fixture";
 import { canLinesFromSaved } from "@/app/ui/CanLines";
 import { buildSingleCrystalSpec } from "@/core/workflow/singleCrystalRefinement";
 import { buildPdfSpec } from "@/core/workflow/pdf";
-import type { PdfPattern } from "@/core/diffraction/types";
+import type { PdfPattern, SingleCrystalDataset } from "@/core/diffraction/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import { parseGsasHistogramPattern } from "@/parsers/gsasHistogram";
 import { tofAbscissaeOf } from "@/parsers/tofBins";
@@ -251,7 +250,10 @@ describe("a tied moment amplitude survives the file", () => {
 });
 
 describe("single-crystal capture / restore", () => {
-  const dataset = buildSyntheticSingleCrystal(structure);
+  const dataset: SingleCrystalDataset = {
+    id: "sx", name: "sx", radiation: { kind: "neutron", wavelength: 1.54 },
+    reflections: [{ h: 1, k: 0, l: 0, iObs: 12.5, sigma: 1 }, { h: 1, k: 1, l: 0, iObs: 40, sigma: 2 }, { h: 0, k: 0, l: 2, iObs: 310.25, sigma: 6 }],
+  };
   const spec = buildSingleCrystalSpec(structure, dataset, { extinction: 0 });
   const magnetic: MagneticModel = {
     id: "mag", structureId: structure.id, propagation: [[0, 0, 0]],

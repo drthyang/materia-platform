@@ -269,8 +269,6 @@ export function buildPowderSpec(
   const tieOpts = {
     tieSharedPositions: ties.positions ?? true,
     tieSharedAdp: ties.adp ?? true,
-    // A shared site's occupancies sum to exactly its total by a tie (the last follows the others), as on the PDF page.
-    tieSharedOccupancy: true,
     ...(ties.totals ? { occupancyTotals: ties.totals } : {}),
     holdComposition: ties.composition ?? false,
   };

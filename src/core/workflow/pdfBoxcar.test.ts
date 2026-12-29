@@ -4,7 +4,7 @@ import type { PdfPattern } from "@/core/diffraction/types";
 import { IDENTITY3 } from "@/core/math/mat3";
 import { expandStructureAtoms } from "@/core/diffraction/structureFactor";
 import { computeGofR, makeRGrid } from "@/core/pdf/forwardModel";
-import { refineSequential, refineSequentialAsync, type SequentialDataset } from "@/core/refinement/sequential";
+import { refineSequentialAsync, type SequentialDataset } from "@/core/refinement/sequential";
 import { buildPdfProblem, buildPdfSpec } from "@/core/workflow/pdf";
 import {
   BOXCAR_MAX_WINDOWS,
@@ -141,8 +141,8 @@ describe("boxcar refinement through the sequential controller", () => {
   const spec = buildPdfSpec(structure, pattern);
   const windows = boxcarWindows({ range: { min: 1.5, max: 16.5 }, width: 5, step: 5 });
 
-  it("recovers the truth in every box and reports a value+esd track per parameter", () => {
-    const out = refineSequential(spec.params, boxcarDatasets(structure, pattern, spec.bindings, windows), {
+  it("recovers the truth in every box and reports a value+esd track per parameter", async () => {
+    const out = await refineSequentialAsync(spec.params, boxcarDatasets(structure, pattern, spec.bindings, windows), {
       refineOptions: { maxIterations: 30 },
     });
     expect(out.steps).toHaveLength(windows.length);
@@ -173,7 +173,7 @@ describe("boxcar refinement through the sequential controller", () => {
     expect(counts[0]!).toBeLessThan(pattern.points.length / 2);
   });
 
-  it("seeds each box from the previous one (value AND initialValue)", () => {
+  it("seeds each box from the previous one (value AND initialValue)", async () => {
     const seen: number[] = [];
     const cellId = spec.params.find((p) => p.kind === "cellLength")!.id;
     const datasets = windows.map((w, i) => ({
@@ -185,18 +185,10 @@ describe("boxcar refinement through the sequential controller", () => {
         return buildPdfProblem(structure, pattern, parameters, spec.bindings, [], { min: w.min, max: w.max });
       },
     }));
-    const out = refineSequential(spec.params, datasets, { refineOptions: { maxIterations: 30 } });
+    const out = await refineSequentialAsync(spec.params, datasets, { refineOptions: { maxIterations: 30 } });
     // Box 0 starts at the perturbed model; box 1 starts where box 0 converged.
     expect(seen[0]).toBeCloseTo(4.04, 6);
     expect(seen[1]).toBeCloseTo(out.steps[0]!.result.parameters[cellId]!, 12);
-  });
-
-  it("refineSequentialAsync reproduces the synchronous controller exactly", async () => {
-    const datasets = boxcarDatasets(structure, pattern, spec.bindings, windows);
-    const sync = refineSequential(spec.params, datasets, { refineOptions: { maxIterations: 30 } });
-    const async_ = await refineSequentialAsync(spec.params, datasets, { refineOptions: { maxIterations: 30 } });
-    expect(async_.steps.map((s) => s.result.parameters)).toEqual(sync.steps.map((s) => s.result.parameters));
-    expect(async_.evolution).toEqual(sync.evolution);
   });
 
   it("reports progress once per box, in scan order", async () => {

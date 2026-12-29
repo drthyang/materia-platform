@@ -39,7 +39,7 @@ import {
   type ExpandedAtom,
 } from "@/core/diffraction/structureFactor";
 import { cartesianAdpTensor, colocatedGroups, pairSourceFor, type ColocatedGroups } from "@/core/pdf/pairEnumerator";
-import { computeGofR, computeUnscaledGofR, largestAdpNorm, pairReach, pairReachToBuild, scaleGofR, PAIR_REACH_MARGIN, type GridBlock, type PdfModelParams } from "@/core/pdf/forwardModel";
+import { computeGofR, computeUnscaledGofR, largestAdpNorm, pairReach, pairReachToBuild, scaleGofR, type GridBlock, type PdfModelParams } from "@/core/pdf/forwardModel";
 import { computeGofRWithColumns, DUISO_DBISO, requestsUniformOver, type PdfColumnRequest } from "@/core/pdf/gradients";
 import { rotateUAniso, toIsotropic, uEquivalent } from "@/core/crystal/adp";
 import { ridingDependence } from "@/core/crystal/riding";
@@ -926,134 +926,6 @@ export function buildMultiPhasePdfSpec(
   return { params, bindings, restraints, phases: structures.map((s) => ({ structure: s, id: s.id })) };
 }
 
-// ---------------------------------------------------------------------------
-// Multi-dataset PDF co-refinement (roadmap P3): one structure fitted against
-// several G(r) datasets at once — a temperature series, or joint X-ray +
-// neutron. One concatenated residual; the structure (cell/positions/ADPs) and
-// the sample terms (δ1/δ2, particle Ø) are shared, while each dataset keeps its
-// own scale and its own instrument envelope (Qdamp/Qbroad) routed by pattern id.
-// ---------------------------------------------------------------------------
-
-/** Kinds owned by one dataset (routed by the binding's targetId = pattern id). */
-const PDF_PER_DATASET_KINDS: ReadonlySet<ParameterKind> = new Set<ParameterKind>(["pdfScale", "qdamp", "qbroad"]);
-
-/** The bindings acting on one dataset: everything except the other datasets'
- *  scale/envelope bindings. */
-function pdfDatasetBindingsFor(bindings: readonly ParameterBinding[], datasetId: string): ParameterBinding[] {
-  return bindings.filter((b) => !PDF_PER_DATASET_KINDS.has(b.kind) || b.targetId === datasetId);
-}
-
-export function buildMultiDatasetPdfProblem(
-  structure: StructureModel,
-  patterns: readonly PdfPattern[],
-  parameters: readonly RefinementParameter[],
-  bindings: readonly ParameterBinding[],
-  restraints: readonly LinearRestraint[] = [],
-  fitRanges: readonly (FitRange | undefined)[] = [],
-): RefinementProblem {
-  const plans = patterns.map((pattern, i) => {
-    const rValues = pattern.points.map((p) => p.r);
-    const { i0, i1 } = windowFor(rValues, fitRanges[i]);
-    const rWindow = rValues.slice(i0, i1);
-    return { pattern, rValues, i0, rWindow, plan: terminationPlanFor(pattern, rWindow) };
-  });
-  const nData = plans.reduce((s, d) => s + d.rValues.length, 0);
-
-  const observations = new Float64Array(nData + restraints.length);
-  const weights = new Float64Array(nData + restraints.length);
-  let offset = 0;
-  plans.forEach((d, i) => {
-    const uniform = new Float64Array(d.rValues.length).fill(1);
-    const masked = applyExclusionMask(uniform, fitRangeMask(d.rValues, fitRanges[i]));
-    for (let k = 0; k < d.rValues.length; k++) {
-      observations[offset + k] = d.pattern.points[k]!.gObs;
-      weights[offset + k] = masked[k]!;
-    }
-    offset += d.rValues.length;
-  });
-  for (let i = 0; i < restraints.length; i++) {
-    observations[nData + i] = restraints[i]!.target;
-    weights[nData + i] = 1 / Math.max(restraints[i]!.sigma, 1e-12) ** 2;
-  }
-
-  // One shared pair cache reaching the farthest dataset's model grid: pairs
-  // depend only on the (shared) geometry, and pairs beyond a shorter grid cost
-  // nothing in the accumulation (their window is empty).
-  const geomIds = [...new Set(bindings.filter((b) => PAIR_GEOMETRY_KINDS.has(b.kind)).map((b) => b.parameterId))];
-  const rMaxAll = Math.max(0, ...plans.map((d) => (d.plan.modelGrid.length ? d.plan.modelGrid[d.plan.modelGrid.length - 1]! : 0)));
-  let lastKey: string | null = null;
-  let cachedPairs: PairSource = { forEachChunk: () => {} };
-  // How far (Å, from r = 0) the kept list goes: every dataset's grid end plus
-  // the reach its own widths need (`pairReach`: each dataset has its own
-  // Qbroad), worked out for all of them before the list is built.
-  let cachedReach = 0;
-
-  const calculate = (values: Readonly<Record<string, number>>): Float64Array => {
-    const resolved = resolveTies(parameters, values);
-    const out = new Float64Array(nData + restraints.length);
-    let cursor = 0;
-    const evaluations = plans.map((d) => {
-      const applied = applyParameters(structure, pdfDatasetBindingsFor(bindings, d.pattern.id), resolved);
-      const atoms = expandStructureAtoms(applied.model);
-      const params: PdfModelParams = { scatteringType: d.pattern.scatteringType, ...(applied.pdf ?? PDF_DEFAULTS) };
-      const rMaxGrid = d.plan.modelGrid.length ? d.plan.modelGrid[d.plan.modelGrid.length - 1]! : 0;
-      return { d, applied, atoms, params, rMaxGrid, reach: pairReach(applied.model.cell, atoms, params, rMaxGrid) };
-    });
-    let key = "";
-    for (const id of geomIds) key += `|${resolved[id]}`;
-    const needed = Math.max(0, ...evaluations.map((e) => e.rMaxGrid + e.reach));
-    if (evaluations.length > 0 && (key !== lastKey || cachedReach < needed)) {
-      cachedReach = Math.max(rMaxAll + PAIR_REACH_MARGIN, ...evaluations.map((e) => e.rMaxGrid + pairReachToBuild(e.reach)));
-      cachedPairs = pairSourceFor(evaluations[0]!.applied.model.cell, evaluations[0]!.atoms, cachedReach);
-      lastKey = key;
-    }
-    for (const { d, applied, atoms, params } of evaluations) {
-      const g = computeGofR(applied.model.cell, atoms, d.plan.modelGrid, params, cachedPairs);
-      const gWindow = d.plan.terminate
-        ? bandLimit(g, d.plan.modelGrid[0]!, d.plan.step, d.plan.qmax).subarray(d.plan.sliceOffset, d.plan.sliceOffset + d.rWindow.length)
-        : g;
-      out.set(gWindow.subarray(0, d.rWindow.length), cursor + d.i0);
-      cursor += d.rValues.length;
-    }
-    for (let i = 0; i < restraints.length; i++) {
-      const restraint = restraints[i]!;
-      let value = 0;
-      for (const term of restraint.terms) value += term.coefficient * (resolved[term.parameterId] ?? 0);
-      out[nData + i] = value;
-    }
-    return out;
-  };
-
-  // The structure is shared by the datasets; a dataset's own rows (scale, envelope) place no atom.
-  return { parameters, observations, weights, dataLength: nData, calculate, ...withAtomMove([{ structure, bindings }], parameters) };
-}
-
-/**
- * Multi-dataset parameter set: the shared structural + sample spec (from the
- * first pattern) plus one scale/Qdamp/Qbroad trio per dataset, prefixed
- * `d{i}_` and routed by pattern id.
- */
-export function buildMultiDatasetPdfSpec(
-  structure: StructureModel,
-  patterns: readonly PdfPattern[],
-  ties: PdfSiteTies = {},
-): PdfSpec {
-  const first = buildPdfSpec(structure, patterns[0]!, ties);
-  const perDataset = new Set<string>(["pdfScale", "qdamp", "qbroad"]);
-  const params: RefinementParameter[] = first.params.filter((p) => !perDataset.has(p.id));
-  const bindings: ParameterBinding[] = first.bindings.filter((b) => !perDataset.has(b.parameterId));
-  patterns.forEach((pattern, i) => {
-    const spec = buildPdfSpec(structure, pattern, ties);
-    for (const id of perDataset) {
-      const p = spec.params.find((q) => q.id === id)!;
-      const label = patterns.length > 1 ? `${pattern.name || pattern.id}: ${p.label}` : p.label;
-      params.push({ ...p, id: `d${i}_${id}`, label });
-      bindings.push({ parameterId: `d${i}_${id}`, kind: p.kind, targetId: pattern.id });
-    }
-  });
-  return { params, bindings, restraints: first.restraints };
-}
-
 /** One element-pair partial G_AB(r) on the data grid (terminated like the total). */
 export interface PdfPartialCurve {
   readonly label: string;
@@ -1179,8 +1051,6 @@ export function buildPdfSpec(structure: StructureModel, pattern: PdfPattern, tie
     refineOccupancy: true,
     tieSharedPositions: ties.positions ?? true,
     tieSharedAdp: ties.adp ?? true,
-    // A shared site's Σ occupancy is a hard tie to its total, not the soft restraint.
-    tieSharedOccupancy: true,
     ...(ties.totals ? { occupancyTotals: ties.totals } : {}),
     holdComposition: ties.composition ?? false,
   });
@@ -1223,21 +1093,6 @@ export function buildPdfSpec(structure: StructureModel, pattern: PdfPattern, tie
     if (keptIds.has(b.parameterId)) bindings.push(b);
   }
   return { params, bindings, restraints: structural.restraints };
-}
-
-/**
- * Kinds the PDF guided (staged) sequence may unlock — the staged stages minus
- * occupancy (correlates with scale/ADP; freed only deliberately, mirroring the
- * powder guided flow) and minus δ2 (near-degenerate with δ1; δ1 carries the
- * correlated-motion stage).
- */
-const PDF_GUIDED_UNLOCK: ReadonlySet<ParameterKind> = new Set<ParameterKind>([
-  "pdfScale", "cellLength", "cellAngle", "bIso", "uAniso", "delta1", "positionShift",
-]);
-
-/** Free the guided-refinable rows (per-row fixed choices are overridden). */
-export function guidedPdfParams(params: readonly RefinementParameter[]): RefinementParameter[] {
-  return params.map((p) => (PDF_GUIDED_UNLOCK.has(p.kind) ? { ...p, fixed: false } : { ...p }));
 }
 
 /**

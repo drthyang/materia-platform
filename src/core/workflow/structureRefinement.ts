@@ -15,9 +15,7 @@ import type { Vec3 } from "@/core/math/types";
 import type { PowderPattern } from "@/core/diffraction/types";
 import { LORENTZIAN_X_RANGE, LORENTZIAN_Y_RANGE } from "@/core/diffraction/instrument";
 import type { LinearRestraint, ParameterBinding, ParameterKind, RefinementParameter } from "@/core/refinement/types";
-import type { RefinementOptions } from "@/core/refinement/types";
-import { refineStaged, type RefinementStage, type StagedRefinementResult } from "@/core/refinement/staged";
-import { buildPowderProblem, type PowderProfile } from "@/core/workflow/powder";
+import type { RefinementStage } from "@/core/refinement/staged";
 import { independentCellParameters } from "@/core/crystal/cellConstraints";
 import { allowedPositionShifts } from "@/core/crystal/siteConstraints";
 import { allowedAnisotropicAdpModes } from "@/core/crystal/adpConstraints";
@@ -103,33 +101,8 @@ export interface StructureRefinementOptions {
   readonly tieSharedPositions?: boolean;
   /** As `tieSharedPositions`, for the isotropic/anisotropic **ADP**. Default true. */
   readonly tieSharedAdp?: boolean;
-  /**
-   * Add an automatic Σ(occupancy) restraint per shared site, holding the total
-   * site occupancy at its starting value while the mixing ratio refines (so the
-   * disordered fractions can vary without the whole site emptying or over-filling).
-   * Only acts on sites with ≥2 members. Default true.
-   */
-  readonly restrainSharedOccupancy?: boolean;
-  /**
-   * Make the shared-site Σ(occupancy) restraint target **1** (a fully-occupied
-   * mixed site) instead of the starting-model sum. Default false (keep the sum).
-   */
-  readonly constrainOccupancyToUnity?: boolean;
-  /**
-   * Hold each shared site's Σ(occupancy) by a hard tie instead of the soft
-   * restraint: the last member's row follows the site's total minus the
-   * others' (`sharedOccupancyTies`), held fixed, and no Σ restraint is added.
-   * The PDF and powder pages' choice. Default false.
-   */
-  readonly tieSharedOccupancy?: boolean;
-  /** With `tieSharedOccupancy`: each shared site's total by its key (first member's label); 1 where absent. */
+  /** Each shared site's total occupancy by its key (first member's label), held by a tie (`sharedOccupancyTies`); 1 where absent. */
   readonly occupancyTotals?: Readonly<Record<string, number>>;
-  /**
-   * Soft linear restraints on occupancies. Use coefficients to express total
-   * occupancy, sublattice totals, or charge-balance terms. Targets default to
-   * the starting model's weighted sum.
-   */
-  readonly occupancyRestraints?: readonly OccupancyRestraint[];
   /**
    * Hold the composition: each element on two or more sites keeps its total in
    * the cell (see {@link compositionRestraints}). Default false.
@@ -264,20 +237,6 @@ export interface StructureRefinementSpec {
   readonly stages: RefinementStage[];
 }
 
-export interface OccupancyRestraint {
-  readonly id?: string;
-  readonly label?: string;
-  readonly sites: readonly {
-    readonly label: string;
-    /** Defaults to the site's crystallographic multiplicity. */
-    readonly coefficient?: number;
-  }[];
-  /** Defaults to the starting model's weighted occupancy sum. */
-  readonly target?: number;
-  /** Default 0.02 occupancy units after coefficients. */
-  readonly sigma?: number;
-}
-
 /**
  * Emit the requested peak corrections' parameters + bindings from the registry.
  * Each request names a descriptor ("displacement", "transparency", "absorption",
@@ -337,11 +296,7 @@ export function buildStructureRefinement(
     refineOccupancy = false,
     tieSharedPositions = true,
     tieSharedAdp = true,
-    restrainSharedOccupancy = true,
-    constrainOccupancyToUnity = false,
-    tieSharedOccupancy = false,
     occupancyTotals = {},
-    occupancyRestraints = [],
     holdComposition = false,
     positionBound = 0.2,
     preferredOrientation,
@@ -572,7 +527,7 @@ export function buildStructureRefinement(
   // Occupancies (optional; off by default — correlates strongly with scale/ADP).
   if (refineOccupancy) {
     // A shared site's last occupancy follows its total minus the others', held (it never refines itself).
-    const ties = new Map(tieSharedOccupancy ? sharedOccupancyTies(structure.sites, occupancyTotals).map((t) => [t.id, t] as const) : []);
+    const ties = new Map(sharedOccupancyTies(structure.sites, occupancyTotals).map((t) => [t.id, t] as const));
     for (const site of structure.sites) {
       const id = `occ_${site.label}`;
       const tie = ties.get(id);
@@ -581,8 +536,6 @@ export function buildStructureRefinement(
         : { id, label: `${site.label} occ`, kind: "occupancy", value: site.occupancy, initialValue: site.occupancy, min: 0, max: 1, fixed: false });
       bindings.push({ parameterId: id, kind: "occupancy", targetId: structure.id, targetKey: site.label });
     }
-    restraints.push(...buildOccupancyRestraints(structure, occupancyRestraints));
-    if (restrainSharedOccupancy && !tieSharedOccupancy) restraints.push(...sharedOccupancyRestraints(structure.sites, constrainOccupancyToUnity));
     if (holdComposition) restraints.push(...compositionRestraints(structure));
   }
 
@@ -636,49 +589,6 @@ export function buildStructureRefinement(
   return { params, bindings, restraints, stages: defaultStages() };
 }
 
-/**
- * Run a staged powder structure refinement end to end: build the powder problem
- * from the current parameters each stage, unlock in the expert order, and return
- * the converged parameters (with esds) plus per-stage results.
- */
-export function refinePowderStructure(
-  structure: StructureModel,
-  pattern: PowderPattern,
-  spec: StructureRefinementSpec,
-  profile: PowderProfile = { shape: "gaussian" },
-  options: Partial<RefinementOptions> = {},
-): StagedRefinementResult {
-  const buildProblem = (params: readonly RefinementParameter[]) =>
-    buildPowderProblem(structure, pattern, params, spec.bindings, profile, spec.restraints);
-  return refineStaged(spec.params, buildProblem, spec.stages, options);
-}
-
-function buildOccupancyRestraints(
-  structure: StructureModel,
-  specs: readonly OccupancyRestraint[],
-): LinearRestraint[] {
-  const byLabel = new Map(structure.sites.map((s) => [s.label, s]));
-  return specs.map((spec, idx) => {
-    const terms = spec.sites.map((siteSpec) => {
-      const site = byLabel.get(siteSpec.label);
-      if (!site) throw new Error(`Unknown occupancy restraint site: ${siteSpec.label}`);
-      const coefficient = siteSpec.coefficient ?? site.multiplicity ?? siteMultiplicity(structure.spaceGroup.operations, site.position);
-      return { parameterId: `occ_${site.label}`, coefficient };
-    });
-    const target = spec.target ?? terms.reduce((acc, term) => {
-      const label = term.parameterId.slice("occ_".length);
-      return acc + term.coefficient * (byLabel.get(label)?.occupancy ?? 0);
-    }, 0);
-    return {
-      id: spec.id ?? `occ_restraint_${idx}`,
-      label: spec.label ?? `occupancy restraint ${idx + 1}`,
-      target,
-      sigma: spec.sigma ?? 0.02,
-      terms,
-    };
-  });
-}
-
 /** A set of atom sites treated as one crystallographic site for tying. */
 interface SiteGroup {
   readonly key: string;
@@ -718,32 +628,7 @@ function groupLabel(g: SiteGroup): string {
 }
 
 /**
- * Automatic Σ(occupancy) restraint per shared site: holds the total site
- * occupancy so the disordered mixing ratio can refine without the site emptying
- * or over-filling. Coefficient 1 per member (fractional occupancies of one site
- * sum directly); only sites with ≥2 members get one.
- *
- * `toUnity` sets the target to exactly **1** (a fully-occupied mixed site — the
- * common physical case) instead of the starting-model sum.
- */
-export function sharedOccupancyRestraints(sites: readonly AtomSite[], toUnity = false): LinearRestraint[] {
-  const out: LinearRestraint[] = [];
-  for (const g of siteGroups(sites, true)) {
-    if (g.members.length < 2) continue;
-    const startSum = g.members.reduce((acc, m) => acc + m.occupancy, 0);
-    out.push({
-      id: `occ_sum_${g.key}`,
-      label: `Σ occ @ ${g.rep.label} site${toUnity ? " = 1" : ""}`,
-      target: toUnity ? 1 : startSum,
-      sigma: 0.01,
-      terms: g.members.map((m) => ({ parameterId: `occ_${m.label}`, coefficient: 1 })),
-    });
-  }
-  return out;
-}
-
-/**
- * The hard form of the shared-site Σ (the PDF and powder pages'): on each site
+ * A shared site's Σ(occupancy), held by a tie: on each site
  * with ≥ 2 members the last member's occupancy follows the site's total minus
  * the others' (`remainderOf`: the complement for two, SHELXL's 21/−21), so the
  * site's occupancies sum to exactly that total and the others refine. The
@@ -816,9 +701,9 @@ export function siteSumRangeWarnings(params: readonly RefinementParameter[]): st
  * Hold the composition: each element on two or more sites keeps its total in
  * the cell, Σ multiplicity × occupancy over its sites, at the starting model's
  * value. Atoms can then exchange between sites (anti-site disorder, spinel
- * inversion) while the formula stays; with the shared-site Σ restraints, a
+ * inversion) while the formula stays; with the shared-site ties, a
  * pair of mixed sites is left one exchange fraction. Each restraint's σ is 0.01
- * occupancy on its largest site, as stiff as the shared-site Σ.
+ * occupancy on its largest site.
  */
 export function compositionRestraints(structure: StructureModel): LinearRestraint[] {
   const bySpecies = new Map<string, { site: AtomSite; multiplicity: number }[]>();
@@ -845,7 +730,7 @@ export function compositionRestraints(structure: StructureModel): LinearRestrain
 /**
  * The occupancy restraints a structure's site ties ask for on the powder page:
  * with `composition`, the composition. A shared site's Σ is not one: its last
- * occupancy follows the site's total by a tie (`tieSharedOccupancy`).
+ * occupancy follows the site's total by a tie (`sharedOccupancyTies`).
  */
 export function siteTieRestraints(structure: StructureModel, ties: { readonly composition?: boolean }): LinearRestraint[] {
   return [

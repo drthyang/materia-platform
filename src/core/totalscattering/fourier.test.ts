@@ -33,7 +33,7 @@ import {
   trapezoidWeights,
   type SineTransformOptions,
 } from "@/core/totalscattering/fourier";
-import { gaussLegendre } from "@/core/math/quadrature";
+import { gaussLegendre } from "@/testSupport/quadrature";
 
 /** mulberry32 → uniform [0,1); Box–Muller → N(0,1). Deterministic per seed. */
 function normalRng(seed: number): () => number {

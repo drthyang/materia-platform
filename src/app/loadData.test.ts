@@ -2,9 +2,7 @@ import { describe, expect, it } from "vitest";
 import { exampleStructure } from "@/examples/mn3ga";
 import {
   buildSyntheticPowder,
-  buildSyntheticSingleCrystal,
   powderBindings,
-  singleCrystalBindings,
 } from "@/examples/synthetic";
 import { parsePowderData } from "@/parsers/powderData";
 import { parseHkl } from "@/parsers/hkl";
@@ -14,11 +12,9 @@ import {
   optimalScale,
   powderOptsFromInstrument,
   startingPowderParams,
-  startingSxParams,
   isGsasReflectionList,
   loadReflectionDataset,
   describeDrops,
-  structuralParameters,
 } from "@/app/loadData";
 
 describe("optimalScale", () => {
@@ -85,29 +81,6 @@ describe("startingPowderParams", () => {
   });
 });
 
-describe("startingSxParams", () => {
-  it("recovers the reflection dataset's scale and frees it", () => {
-    const structure = exampleStructure();
-    const dataset = buildSyntheticSingleCrystal(structure); // TRUE scale = 5
-    const bindings = singleCrystalBindings(dataset.id);
-    const params = startingSxParams(structure, dataset, bindings);
-    const scale = params.find((p) => p.id === "scale")!;
-    expect(scale.fixed).toBe(false);
-    expect(scale.value).toBeCloseTo(5, 1);
-  });
-
-  it("accepts a parsed HKL list", () => {
-    const structure = exampleStructure();
-    const dataset = buildSyntheticSingleCrystal(structure);
-    const text = dataset.reflections.map((r) => `${r.h} ${r.k} ${r.l} ${r.iObs} ${r.sigma ?? 1}`).join("\n");
-    const reflections = parseHkl(text);
-    expect(reflections.length).toBe(dataset.reflections.length);
-    const parsed = { ...dataset, reflections };
-    const params = startingSxParams(structure, parsed, singleCrystalBindings(dataset.id));
-    expect(params.find((p) => p.id === "scale")!.value).toBeCloseTo(5, 1);
-  });
-});
-
 describe("loadReflectionDataset", () => {
   it("detects GSAS-II reflection lists", () => {
     expect(isGsasReflectionList("  h k l m d-space TOF wid Fo**2 Fc**2")).toBe(true);
@@ -131,21 +104,6 @@ describe("loadReflectionDataset", () => {
     expect(loaded.kept).toBe(2);
     expect(loaded.dropped).toBe(1);
     expect(loaded.dataset.reflections[0]!.iObs).toBe(5.0); // Fo**2 used as iObs
-  });
-});
-
-describe("structuralParameters", () => {
-  it("builds a freed scale plus a freed isotropic B per site", () => {
-    const structure = exampleStructure();
-    const dataset = buildSyntheticSingleCrystal(structure);
-    const { parameters, bindings } = structuralParameters(structure, dataset);
-    const scale = parameters.find((p) => p.id === "scale")!;
-    expect(scale.fixed).toBe(false);
-    // One B parameter per site, all freed, bound to bIso.
-    const bParams = parameters.filter((p) => p.kind === "bIso");
-    expect(bParams.length).toBe(structure.sites.length);
-    expect(bParams.every((p) => !p.fixed)).toBe(true);
-    expect(bindings.filter((b) => b.kind === "bIso").length).toBe(structure.sites.length);
   });
 });
 

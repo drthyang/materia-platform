@@ -4,14 +4,10 @@
  * the previous dataset's refined values — the GSAS-II "sequential refinement"
  * workflow, engine-level and domain-blind.
  *
- * This is the third residual topology next to single-dataset fitting and
- * multi-dataset co-refinement (one concatenated residual, shared structure):
- * here every dataset gets its OWN copy of the parameters, and what links the
- * series is only the seeding, so parameters may drift freely along the series
- * (cell vs T, moment vs T…). The controller sees only `RefinementProblem`s, so
- * Rietveld (powder), PDF, or any other workflow shares it verbatim — the
- * datasets supply a problem factory, nothing else (the "one engine, many
- * workflows" seam, applied along the series axis).
+ * Every dataset gets its OWN copy of the parameters, and what links the series
+ * is only the seeding, so parameters may drift freely along it. The controller
+ * sees only `RefinementProblem`s: the datasets supply a problem factory,
+ * nothing else. The PDF boxcar uses it.
  */
 
 import type {
@@ -87,8 +83,7 @@ function seeded(
   });
 }
 
-/** Fold one dataset's result into the running series state (shared between the
- *  sync and async controllers so their carry/reject semantics cannot drift). */
+/** One dataset's result as a step of the series. */
 function recordStep(
   dataset: SequentialDataset,
   params: readonly RefinementParameter[],
@@ -116,29 +111,6 @@ function evolutionOf(
   }));
 }
 
-export function refineSequential(
-  initialParameters: readonly RefinementParameter[],
-  datasets: readonly SequentialDataset[],
-  options: SequentialOptions = {},
-): SequentialResult {
-  const seedFromPrevious = options.seedFromPrevious ?? true;
-  const rejectDiverged = options.rejectDiverged ?? true;
-  const steps: SequentialStep[] = [];
-  let seedValues: Readonly<Record<string, number>> | null = null;
-
-  datasets.forEach((dataset, index) => {
-    const params = seeded(initialParameters, seedFromPrevious ? seedValues : null);
-    const problem = dataset.buildProblem(params);
-    const result = refine(problem, options.refineOptions ?? {});
-    const step = recordStep(dataset, params, result, rejectDiverged);
-    if (step.carried) seedValues = result.parameters;
-    steps.push(step);
-    options.onStep?.(step, index, datasets.length);
-  });
-
-  return { steps, evolution: evolutionOf(initialParameters, steps) };
-}
-
 /**
  * The solver one async sequential step delegates to. The default is the serial
  * in-thread `refine`; a pooled driver passes `refineParallel` bound to its
@@ -153,8 +125,7 @@ export type SequentialRunner = (
 ) => Promise<RefinementResult>;
 
 /**
- * The async twin of {@link refineSequential}: identical seeding/carry
- * semantics (shared helpers), but each dataset's solve is awaited from a
+ * Refine the series in order. Each dataset's solve is awaited from a
  * runner — the seam that lets the browser client fan each step's Jacobian over
  * its evaluator-worker pool while node/tests stay on the serial engine. A
  * runner rejection (e.g. a cancelled pool) propagates after the completed
