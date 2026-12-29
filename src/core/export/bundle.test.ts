@@ -85,7 +85,7 @@ describe("gsas2Bundle", () => {
       expect(out).toBe("Type:PXC\nBank:7\nLam1:1.54\nLam2:1.55\nPolariz.:0.99\nI(L2)/I(L1):0.1\nAzimuth:35\nSource:Cu\n");
       expect(readInstprmFile(out).banks[0]!.parameters).toMatchObject(constants);
       expect(entries.find((e) => e.name === "tube.instprm")!.data).toBe(text);
-      expect(entries.find((e) => e.name === "README.txt")!.data).toContain("any edited X-ray constants written in");
+      expect(entries.find((e) => e.name === "README.txt")!.data).toContain("any edited X-ray constants written in where the file has them");
       const mcp = export_bundle({ ...opts, target: "gsas2", structure, pattern: session.pattern, parameters: session.powderParams });
       expect(mcp.files.find((e) => e.name === "MnO.instprm")!.text).toBe(out);
     }
@@ -95,6 +95,7 @@ describe("gsas2Bundle", () => {
     ["Type:PXC\nLam:1.54\nZ:3\n", "Type:PXC\nLam:1.54\nZ:3\n"],
     ["Type:PXC\nLam:1.54\nPolariz.:0.7\n", "Type:PXC\nLam:1.54\nPolariz.:0.99\n"],
     ["Type:PNC\nLam:1.54\nAzimuth:20\n", "Type:PNC\nLam:1.54\nAzimuth:20\n"],
+    ["#Bank 1: tube\nType:PXC\nLam:1.54\nPolariz.:0.7\nZero:0\n", "#GSAS-II instrument parameter file; do not add/delete items!\nType:PXC\nLam:1.54\nPolariz.:0.99\nZero:1\n"],
   ])("only updates constants present on the instrument and in the file (%s)", (text, expected) => {
     const { page } = withInstrumentFile(withPattern(withStructure(emptyPage(), structure), powder), "one.instprm", text);
     const { instrument, session } = withInstrumentConstants(page, { polarization: 0.99, kAlpha2Ratio: 0.1 });
@@ -109,7 +110,7 @@ describe("gsas2Bundle", () => {
     ["no recorded number", 6000, false],
   ] as const)("writes the session bank after an unread bank (%s)", (_, first, recorded) => {
     const text = [
-      "#Bank 1: first", "Type:PNT", "Bank:1", "difC:" + first, "2-theta:40",
+      "#Bank 1 of 2", "#Bank 2 of 2", "#Bank 1: first", "Type:PNT", "Bank:1", "difC:" + first, "2-theta:40",
       "#Bank 8: unread", "Type:PNT", "difC:8000", "Zero:bad",
       "#Bank 2: selected", "# keep; Zero:99", "Type:PNT;Bank:2", "difC:8000;Zero:3",
       "2-theta:75", "fltPath:32", "Azimuth:12", "Z:4", "",

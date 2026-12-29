@@ -488,7 +488,7 @@ release fixes bugs.
 - The GSAS-II bundle now writes edited X-ray polarization and Kα₂/Kα₁ intensity ratios
   back to their entries in the instrument file. It writes values that shared a line on
   separate lines and recognizes keys written with different capitals. For time of flight it uses the
-  selected bank even when two banks share a difC, and keeps the instrument's X, Y and Z
+  selected bank even when two banks share a difC, patches every file with bank headings, and keeps the instrument's X, Y and Z
   when generating a file without a fitted profile
   (`docs/reports/2026-12-28-gsas2-instrument.md`).
 - The page now says when new data start from the structure. New reflections after a crystal project,

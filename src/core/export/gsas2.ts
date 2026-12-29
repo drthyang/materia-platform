@@ -311,14 +311,15 @@ export function gsas2InstrumentValues(kind: "cw" | "tof", p: RefinedInstrumentPr
   return { values, notes };
 }
 
-/** One bank of a multi-bank file, its lines verbatim under the usual single-bank header. */
+/** The bank under a `#Bank N:` heading, its lines verbatim under the usual single-bank header. As the reader, the first with values: a heading can stand alone. */
 export function instprmBlock(text: string, bank: number): string | undefined {
   const lines = text.split(/\r?\n/);
-  const headers = lines.flatMap((line, i) => (bankHeaderNumber(line.trim()) !== null ? [i] : []));
-  const at = headers.findIndex((i) => bankHeaderNumber(lines[i]!.trim()) === bank);
-  if (headers.length < 2 || at < 0) return undefined;
-  const body = lines.slice(headers[at]! + 1, headers[at + 1]).filter((line) => line.trim() !== "");
-  return [INSTPRM_HEADER, ...body, ""].join("\n");
+  const headings = lines.flatMap((line, i) => (bankHeaderNumber(line.trim()) !== null ? [i] : []));
+  const body = headings
+    .filter((i) => bankHeaderNumber(lines[i]!.trim()) === bank)
+    .map((i) => lines.slice(i + 1, headings.find((next) => next > i)).filter((line) => line.trim() !== ""))
+    .find((block) => block.some((line) => !line.trim().startsWith("#")));
+  return body && [INSTPRM_HEADER, ...body, ""].join("\n");
 }
 
 /**

@@ -649,7 +649,7 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
   let instprmMode: InstprmMode | undefined;
   let instNotes: string[] = [];
   let rawInstrName: string | undefined;
-  let instprmBank: number | null | undefined;
+  let instprmBank: number | undefined;
   // GSAS-II adds each phase's Size and Mustrain to the instrument's widths. TOF: the sample's rows, where the
   // fit has them. CW: none, written explicitly for every bundle, because X and Y already hold the fit's whole
   // Lorentzian width and GSAS-II's defaults for a new phase (Size 1 µm, Mustrain 1000) would widen every peak.
@@ -665,7 +665,8 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
     const raw = opts.rawInstrument;
     const { file, bank } = sessionBank(raw, inst);
     if (raw && isInstprm(raw.name, raw.text) && readWhole(file, bank)) {
-      const block = bank?.parameters.kind === "tof" && bank.bank !== null ? instprmBlock(raw.text, bank.bank) : undefined;
+      const number = bank?.bank ?? undefined;
+      const block = number !== undefined ? instprmBlock(raw.text, number) : undefined;
       // The X-ray constants the user edited; one left alone keeps the file's own digits.
       const values: Record<string, number> = { ...mapped.values };
       if (cwInst && bank?.parameters.kind === "constantWavelength") {
@@ -678,7 +679,7 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
         instprmFile = `${name}.instprm`;
         entries.push({ name: instprmFile, data: patched });
         instprmMode = "patched";
-        if (block !== undefined) instprmBank = bank?.bank;
+        if (block !== undefined) instprmBank = number;
         rawInstrName = addVerbatim(entries, raw, reserved);
       } else {
         instprmFile = sanitizeFilename(raw.name) || `${name}.instprm`;
@@ -901,7 +902,7 @@ function gsas2Readme(r: {
   rawDataName: string | undefined;
   instNotes: readonly string[];
   /** The bank of a multi-bank `.instprm` the bundle's instrument is. */
-  instprmBank?: number | null | undefined;
+  instprmBank?: number | undefined;
   /** GSAS-II's sample terms written into build_gpx.py: the sample's TOF broadening, or none on constant wavelength. */
   sample?: { readonly mustrain: number; readonly mustrainMix: number; readonly size: number } | undefined;
   /** The wavelength (Å) of a constant-wavelength bundle, whose sample terms are written as none. */
@@ -941,7 +942,7 @@ function gsas2Readme(r: {
     `script rather than written directly.`,
   ];
   if (r.instprmMode === "patched") {
-    lines.push(``, `Instrument: ${r.instprmFile} is ${r.instprmBank !== undefined ? `bank ${r.instprmBank} of your original .instprm (the bank this fit used)` : "your original .instprm"} with the refined profile`, `(zero, peak shape, calibration) and any edited X-ray constants written in; every other value is unchanged.`, `The untouched original is ${r.rawInstrName}.`);
+    lines.push(``, `Instrument: ${r.instprmFile} is ${r.instprmBank !== undefined ? `bank ${r.instprmBank} of your original .instprm (the bank this fit used)` : "your original .instprm"} with the refined profile`, `(zero, peak shape, calibration) and any edited X-ray constants written in where the file has them; every other value is unchanged.`, `The untouched original is ${r.rawInstrName}.`);
   } else if (r.instprmMode === "verbatim") {
     lines.push(``, `Instrument: ${r.instprmFile} is your original .instprm, used verbatim (a multi-bank`, `file is not patched) — refine the profile in GSAS-II before comparing.`);
   } else if (r.instprmMode === "generated") {
