@@ -45,7 +45,7 @@ import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import { siteMultiplicity } from "@/core/crystal/symmetry";
 import { reciprocalMetricTensor } from "@/core/crystal/unitCell";
 import { spaceGroupSymbol } from "@/core/crystal/spaceGroups";
-import { finiteOrStop } from "@/core/export/finite";
+import { finiteOrStop, fixedOrFourSignificant } from "@/core/export/finite";
 
 /** One phase of the `.pcr`: its (refined) structure plus per-phase extras. */
 export interface PcrPhase {
@@ -120,19 +120,21 @@ const CENTIDEG2_PER_DEG2 = 1e4;
 /** MATERIA Lorentzian FWHM coefficient (centidegrees) → FullProf (degrees). */
 const CENTIDEG_PER_DEG = 100;
 
-/**
- * Fixed-decimal number, right-padded to a column width. Every number of a
- * `.pcr` goes through here or through flagRow, so a value that is not finite
- * stops the file here: it is the number that is checked, never the file's
- * text (a phase or a title may be called "NaN").
- */
-function num(x: number, decimals: number, width: number): string {
-  return finiteOrStop(x, "FullProf control file (.pcr): a value").toFixed(decimals).padStart(width);
+/** Check the number itself before writing it, since a phase or title may be called "NaN". */
+const pcrValue = (x: number): number => finiteOrStop(x, "FullProf control file (.pcr): a value");
+
+const num = (x: number, decimals: number, width: number): string => pcrValue(x).toFixed(decimals).padStart(width);
+const scaleOrOcc = (x: number): string => fixedOrFourSignificant(pcrValue(x), 5).padStart(9);
+const phaseScale = (phase: PcrPhase): string => scaleOrOcc(phase.scale ?? 1);
+
+/** Reserve a blank even when a number fills or exceeds its column. */
+function numRow(values: readonly number[], decimals: number, width: number): string {
+  return " " + values.map((v) => num(v, decimals, width - 1)).join(" ");
 }
 
 /** A value that sets which points are fitted (Thmin, Thmax, an excluded region's edge): in full, the shortest text that reads back as the same double, so that no edge rounds onto or past a point. */
 function exact(x: number, width: number): string {
-  return String(finiteOrStop(x, "FullProf control file (.pcr): a value")).padStart(width);
+  return String(pcrValue(x)).padStart(width);
 }
 
 /** Left-justified token padded to a column width. */
@@ -142,7 +144,7 @@ function pad(s: string, width: number): string {
 
 /** A FullProf-friendly integer flag row: values joined with aligned spacing. */
 function flagRow(values: readonly number[]): string {
-  return values.map((v) => String(finiteOrStop(v, "FullProf control file (.pcr): a flag")).padStart(4)).join("");
+  return " " + values.map((v) => String(finiteOrStop(v, "FullProf control file (.pcr): a flag")).padStart(3)).join(" ");
 }
 
 /** FullProf atom labels/types are blank-delimited tokens: no spaces allowed. */
@@ -210,7 +212,7 @@ function pcrSpaceGroupSymbol(structure: StructureModel): string {
 function pushPhaseAtoms(lines: string[], phase: PcrPhase, index: number, npr: number, species: PcrSpecies, irf = 0): void {
   const structure = phase.structure;
   const spaceGroup = pcrSpaceGroupSymbol(structure);
-  const [pr1, pr2, pr3] = phase.po?.axis ?? [0, 0, 1];
+  const axis = phase.po?.axis ?? [0, 0, 1];
   const anyAniso = structure.sites.some((s) => s.adp.kind === "anisotropic");
   lines.push(`!-------------------------------------------------------------------------------`);
   lines.push(`!  Data for PHASE number:  ${String(index + 1).padStart(2)}  ==> Current R_Bragg for Pattern#  1:    0.00`);
@@ -219,7 +221,7 @@ function pushPhaseAtoms(lines: string[], phase: PcrPhase, index: number, npr: nu
   lines.push(`!`);
   lines.push(`!Nat Dis Ang Pr1 Pr2 Pr3 Jbt Irf Isy Str Furth       ATZ    Nvk Npr More`);
   lines.push(
-    `${String(structure.sites.length).padStart(4)}   0   0${num(pr1, 1, 4)}${num(pr2, 1, 4)}${num(pr3, 1, 4)}   0${String(irf).padStart(4)}   0   0   0          0.000   0${String(npr).padStart(4)}   0`,
+    `${String(structure.sites.length).padStart(4)}   0   0${numRow(axis, 1, 4)}   0${String(irf).padStart(4)}   0   0   0          0.000   0${String(npr).padStart(4)}   0`,
   );
   lines.push(`!`);
   lines.push(`${pad(spaceGroup, 20)} <--Space group symbol`);
@@ -232,12 +234,12 @@ function pushPhaseAtoms(lines: string[], phase: PcrPhase, index: number, npr: nu
     const bIso = site.adp.kind === "isotropic" ? site.adp.bIso : 0;
     const occ = fullprofOccupancy(structure, site);
     lines.push(
-      `${pad(token(site.label), 6)} ${pad(token(species.typeOf(site)), 6)} ${num(site.position[0], 5, 8)} ${num(site.position[1], 5, 8)} ${num(site.position[2], 5, 8)} ${num(bIso, 5, 8)} ${num(occ, 5, 9)}   0   0${aniso ? "   2" : "   0"}    0`,
+      `${pad(token(site.label), 6)} ${pad(token(species.typeOf(site)), 6)} ${num(site.position[0], 5, 8)} ${num(site.position[1], 5, 8)} ${num(site.position[2], 5, 8)} ${num(bIso, 5, 8)} ${scaleOrOcc(occ)}   0   0${aniso ? "   2" : "   0"}    0`,
     );
     lines.push(`                  0.00     0.00     0.00     0.00      0.00`);
     if (site.adp.kind === "anisotropic") {
       const b = fullprofBetas(structure, site.adp.uAniso);
-      lines.push(`  ${b.map((v) => num(v, 6, 9)).join("")}`);
+      lines.push(`  ${numRow(b, 6, 9)}`);
       lines.push(`      0.00     0.00     0.00     0.00     0.00     0.00`);
     }
   }
@@ -335,7 +337,7 @@ function cwPcr(structure: StructureModel, opts: PcrExportOptions): string {
     pushPhaseAtoms(lines, phase, i, 7, species);
     lines.push(`!-------> Profile Parameters for Pattern #  1  ----> Phase #  ${i + 1}`);
     lines.push(`!  Scale        Shape1      Bov      Str1      Str2      Str3   Strain-Model`);
-    lines.push(`  ${num(phase.scale ?? 1, 5, 9)}   0.00000   0.00000   0.00000   0.00000   0.00000       0`);
+    lines.push(`  ${phaseScale(phase)}   0.00000   0.00000   0.00000   0.00000   0.00000       0`);
     lines.push(`     0.00000     0.000     0.000     0.000     0.000     0.000`);
     lines.push(`!       U         V          W           X          Y        GauSiz   LorSiz Size-Model`);
     lines.push(`  ${num(u, 6, 9)} ${num(v, 6, 10)} ${num(w, 6, 10)} ${num(fpX, 6, 10)} ${num(fpY, 6, 10)}   0.000000   0.000000    0`);
@@ -420,16 +422,16 @@ function tofPcr(structure: StructureModel, opts: PcrExportOptions, inst: Extract
     pushPhaseAtoms(lines, phase, i, 9, species);
     lines.push(`!-------> Profile Parameters for Pattern #   1  ----> Phase #   ${i + 1}`);
     lines.push(`!  Scale         Extinc      Bov     Str1     Str2     Str3    Strain-Model`);
-    lines.push(`  ${num(phase.scale ?? 1, 5, 9)}       0.0000   0.0000   0.0000   0.0000   0.0000       0`);
+    lines.push(`  ${phaseScale(phase)}       0.0000   0.0000   0.0000   0.0000   0.0000       0`);
     lines.push(`       0.00000     0.00     0.00     0.00     0.00     0.00`);
     lines.push(`!      Sig-2       Sig-1       Sig-0       Sig-Q     G-Strain     G-Size        Z0  Size-Model`);
     lines.push(`!  Gaussian variance sigma^2 = Sig-2*d^4 + Sig-1*d^2 + Sig-0 (us^2); Sig-Q left 0 (see README).`);
-    lines.push(`${num(sig2, 4, 12)}${num(sig1, 4, 12)}${num(sig0, 4, 12)}${num(0, 4, 12)}${num(0, 4, 12)}${num(0, 4, 12)}${num(0, 4, 12)}   0`);
+    lines.push(`${numRow([sig2, sig1, sig0, 0, 0, 0, 0], 4, 12)}   0`);
     lines.push(`        0.00        0.00        0.00        0.00        0.00        0.00        0.00`);
     lines.push(`!      Gam-2       Gam-1       Gam-0        LStr        LSiz`);
     if (shape?.gamX !== undefined || shape?.gamY !== undefined || shape?.gamZ !== undefined) {
       lines.push(`!  Lorentzian FWHM gamma = Gam-2*d^2 + Gam-1*d + Gam-0 (us), as the fit used it.`);
-      lines.push(`${num(shape.gamY ?? 0, 4, 12)}${num(shape.gamX ?? 0, 4, 12)}${num(shape.gamZ ?? 0, 4, 12)}${num(0, 4, 12)}${num(0, 4, 12)}`);
+      lines.push(numRow([shape.gamY ?? 0, shape.gamX ?? 0, shape.gamZ ?? 0, 0, 0], 4, 12));
     } else {
       lines.push(`!  Lorentzian (Gamma) coefficients: the exported profile is Gaussian-only; refine if needed.`);
       lines.push(`      0.0000      0.0000      0.0000      0.0000      0.0000`);
@@ -438,7 +440,7 @@ function tofPcr(structure: StructureModel, opts: PcrExportOptions, inst: Extract
     pushCell(lines, phase.structure);
     lines.push(`!      Pref1      Pref2        alph0       beta0       alph1       beta1      alphQ     betaQ`);
     lines.push(`!  Back-to-back exponentials: alpha = alph0 + alph1/d, beta = beta0 + beta1/d^4 + betaQ/d^2.`);
-    lines.push(`${num(phase.po?.ratio ?? 1, 6, 12)}${num(0, 6, 12)}${num(alpha0, 6, 12)}${num(beta0, 6, 12)}${num(alpha1, 6, 12)}${num(beta1, 6, 12)}${num(0, 6, 12)}${num(betaQ, 6, 12)}`);
+    lines.push(numRow([phase.po?.ratio ?? 1, 0, alpha0, beta0, alpha1, beta1, 0, betaQ], 6, 12));
     lines.push(`        0.00        0.00        0.00        0.00        0.00        0.00        0.00        0.00`);
     lines.push(`!Absorption correction parameters`);
     lines.push(`   0.00000    0.00   0.00000    0.00            ABS: ABSCOR1  ABSCOR2`);
@@ -479,7 +481,7 @@ function singleCrystalPcr(structure: StructureModel, opts: PcrExportOptions): st
     lines.push(`!-------> Scale, Extinction and  Cell Parameters for Pattern #  1`);
     lines.push(`!  Scale Factors `);
     lines.push(`!   Sc1        Sc2         Sc3         Sc4         Sc5         Sc6`);
-    lines.push(`  ${num(phase.scale ?? 1, 5, 9)}   0.000       0.000       0.000       0.000       0.000    `);
+    lines.push(`  ${phaseScale(phase)}   0.000       0.000       0.000       0.000       0.000    `);
     lines.push(`        0.00        0.00        0.00        0.00        0.00        0.00`);
     lines.push(`!  Extinction Parameters `);
     lines.push(`! Ext1       Ext2       Ext3       Ext4       Ext5       Ext6       Ext7   Ext-Model`);

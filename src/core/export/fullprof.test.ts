@@ -45,6 +45,31 @@ describe("structureToPcr", () => {
     expect(block.every((l) => /^\s+[\d.]+\s+[\d.]+/.test(l))).toBe(true);
   });
 
+  it("keeps a negative preferred orientation index separate from its neighbour", () => {
+    const rows = structureToPcr(structure, { phases: [{ structure, po: { axis: [1, -1, 0], ratio: 0.9 } }] }).split("\n");
+    const phase = rows[rows.findIndex((l) => l.startsWith("!Nat")) + 1]!;
+    expect(phase.trim().split(/\s+/).slice(3, 6).map(Number)).toEqual([1, -1, 0]);
+  });
+
+  it.each([
+    ["constant wavelength", {}, "Shape1"],
+    ["time of flight", { instrument: { kind: "tof", difC: 22585.8 } }, "Extinc"],
+    ["single crystal", { singleCrystal: true }, "Sc1"],
+  ] as const)("%s retains small scales", (_, options, header) => {
+    for (const scale of [4e-7, 0.000006, 0.00001234]) {
+      const rows = structureToPcr(structure, { ...options, scale }).split("\n");
+      const profile = rows[rows.findIndex((l) => l.includes(header)) + 1]!;
+      expect(profile.trim().split(/\s+/)[0]).toBe(String(scale));
+    }
+  });
+
+  it("keeps a small Occ separate from Biso and the following flags", () => {
+    const site = { ...structure.sites[0]!, occupancy: 4.2e-6 };
+    const rows = structureToPcr({ ...structure, sites: [site] }).split("\n");
+    const atom = rows.find((l) => l.startsWith("Mn1 "))!;
+    expect(atom.split(/\s+/).slice(5, 8)).toEqual(["0.50000", "0.0000042", "0"]);
+  });
+
   it("writes Nat, the space group, and one atom + code line per site", () => {
     const natIdx = lines.findIndex((l) => l.includes("!Nat Dis Ang"));
     expect(lines[natIdx + 1]!.trim().split(/\s+/).map(Number)[0]).toBe(2); // 2 sites
@@ -83,7 +108,7 @@ describe("structureToPcr", () => {
   it("writes an anisotropic ADP as FullProf betas (N_t = 2, Biso 0)", () => {
     const aniso = structureToPcr({
       ...structure,
-      sites: [{ label: "Fe1", element: "Fe", position: [0, 0, 0], occupancy: 1, adp: { kind: "anisotropic", uAniso: [0.01, 0.01, 0.01, 0, 0, 0] } }],
+      sites: [{ label: "Fe1", element: "Fe", position: [1.6e-17, 0, 0], occupancy: 1, adp: { kind: "anisotropic", uAniso: [0.01, 0.01, 0.01, 1.6e-17, 0, 0] } }],
     });
     expect(aniso).toMatch(/Fe1\s+Fe\s+0\.00000\s+0\.00000\s+0\.00000\s+0\.00000\s+1\.00000\s+0\s+0\s+2/);
     // β11 = 2π²·a*²·U11 = 2π²·0.01/4.445² ≈ 0.009990.
@@ -159,12 +184,12 @@ describe("structureToPcr — TOF", () => {
       title: "MnO_TOF",
       instrument: { kind: "tof", difC: 22585.8 },
       dataRange: [14300, 282000],
-      tofShape: { sig0: 12.5, sig1: 340.2, sig2: 1.1, alpha0: 0.3, alpha1: 2.1, beta0: 0.031, beta1: 5.5 },
+      tofShape: { sig0: 12.5, sig1: 1234567.8, sig2: 1.1, alpha0: 0.3, alpha1: 2.1, beta0: 0.031, beta1: 5.5 },
     }).split("\n");
     const sigIdx = withShape.findIndex((l) => l.includes("sigma^2 = Sig-2"));
     const sig = withShape[sigIdx + 1]!.trim().split(/\s+/).map(Number);
     expect(sig[0]).toBeCloseTo(1.1, 4); // Sig-2
-    expect(sig[1]).toBeCloseTo(340.2, 4); // Sig-1
+    expect(sig[1]).toBeCloseTo(1234567.8, 4); // Sig-1 fills its column
     expect(sig[2]).toBeCloseTo(12.5, 4); // Sig-0
     const bbIdx = withShape.findIndex((l) => l.includes("alpha = alph0 + alph1/d"));
     const bb = withShape[bbIdx + 1]!.trim().split(/\s+/).map(Number);
