@@ -704,7 +704,11 @@ export function SingleCrystalWorkbench({ structure: loadedStructure, dataset, ma
               <span style={{ fontSize: fz.micro, color: color.faint }}>λ</span>
               <input
                 type="number" min={0.1} max={5} step={0.0001} defaultValue={baseWavelength} key={baseWavelength}
-                onBlur={(e) => { const v = Number(e.target.value); if (v > 0.1 && v < 5) changeRadiation({ wavelength: v }); }}
+                onBlur={({ currentTarget: input }) => {
+                  const v = input.valueAsNumber;
+                  if (v > 0.1 && v < 5) changeRadiation({ wavelength: v });
+                  else input.value = String(baseWavelength);
+                }}
                 onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
                 style={{ ...numInput, width: 80 }}
               />

@@ -96,7 +96,7 @@ describe("the page without a magnetic model", () => {
       expect(methodNote).toBe(data === MIXED ? LEFT_OUT : undefined);
       const cut = pageView(withOutlierFilter(m, { on: true, cutoffSigma: 2 }));
       results.push(JSON.stringify([start.params, m.params, result, view.comparison, view.merge.statistics, view.activeDataset, cut.activeDataset, cut.comparison, withRadiation(m, { probe: "xray", wavelength: 0.71 }).params,
-        search.values, pageView(withThorough(start, search)).comparison.agreement, pageView(withMerged(m, true)).activeDataset, pageView(withMerged(m, true)).merge.statistics, pageView(withResolution(m, { dMin: 1.5 })).comparison]));
+        search.result.parameters, pageView(withThorough(start, search)).comparison.agreement, pageView(withMerged(m, true)).activeDataset, pageView(withMerged(m, true)).merge.statistics, pageView(withResolution(m, { dMin: 1.5 })).comparison]));
     }
     expect(results[1]).toBe(results[0]);
   }, T);

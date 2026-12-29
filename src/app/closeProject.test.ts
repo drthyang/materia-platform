@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { hasUnsavedChanges, markOf, type ProjectMark } from "@/app/closeProject";
-import { recordStep, snapshotKey, type ProjectHistory, type Snapshot } from "@/core/project/history";
+import { recordStep, renameStep, snapshotKey, type ProjectHistory, type Snapshot } from "@/core/project/history";
 import type { StructureModel } from "@/core/crystal/types";
 import type { Workspace } from "@/core/project/types";
 
@@ -63,6 +63,15 @@ describe("the Close guard: unsaved changes", () => {
   it("dirty: a parameter changed since the save", () => {
     const saved = mark(snapshot(1), history(1));
     expect(hasUnsavedChanges(saved, mark(snapshot(1.2), history(1)))).toBe(true);
+  });
+
+  it("counts renaming or clearing an earlier step, and is clean again when its name is restored", () => {
+    const h = history(1, 2)!;
+    const named = renameStep(h, "s1", "first");
+    const saved = mark(snapshot(2), named);
+    expect(hasUnsavedChanges(saved, mark(snapshot(2), renameStep(named, "s1", "other")))).toBe(true);
+    expect(hasUnsavedChanges(saved, mark(snapshot(2), renameStep(named, "s1", "")))).toBe(true);
+    expect(hasUnsavedChanges(saved, mark(snapshot(2), renameStep(h, "s1", "first")))).toBe(false);
   });
 
   it("dirty: a step was recorded since, even if the model came back to the saved state", () => {

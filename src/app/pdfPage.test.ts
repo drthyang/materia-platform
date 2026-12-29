@@ -15,7 +15,7 @@ import { IDENTITY3 } from "@/core/math/mat3";
 import { decomposeDisplacementRepresentation } from "@/core/crystal/displaciveModes";
 import { irrepIsotropySubgroups } from "@/core/crystal/isotropySubgroups";
 import {
-  ACTIVATION_KICK, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, withActivatedMode, withAdpModel, withBoxcarRun, withExtraPhases, withFit, withFitRange, withLoadedStructure, withParameter,
+  ACTIVATION_KICK, correlationLengthOf, twoPhaseXiOf, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, withActivatedMode, withAdpModel, withBoxcarRun, withExtraPhases, withFit, withFitRange, withLoadedStructure, withParameter,
   withPositionMode, withSpinModel, withSiteTotal, workspaceOf, type PdfCompute, type PdfPageModel,
 } from "@/app/pdfPage";
 
@@ -287,6 +287,12 @@ describe("the PDF page saved and reopened", () => {
     const scan = await pdfBoxcar(client, m, m.boxcarPlan);
     m = withBoxcarRun(m, scan.run, scan.key);
     expect(m.boxcarRun).not.toBeNull();
+    const edited = withParameter(m, "pdfScale", { value: m.result!.parameters.pdfScale! + 0.01 });
+    expect(edited.result).toBeNull();
+    for (const view of [correlationLengthOf(edited), twoPhaseXiOf(edited)]) {
+      expect(view.blocked).toMatch(/^Refine the average model/);
+      expect(view.notes).toEqual([]);
+    }
     expect(withFitRange(m, { ...m.fitRange })).toBe(m);
     // Another fit window clears the fit; the scan has a range of its own, and stays or lands.
     expect(withFitRange(m, null)).toMatchObject({ result: null, sample: null, boxcarRun: scan.run });
@@ -294,6 +300,12 @@ describe("the PDF page saved and reopened", () => {
     expect(withSiteTotal(m, "O1", 1)).toBe(m);
     expect(withSiteTotal(m, "O1", 0.9).result).toBeNull();
     const saved = JSON.parse(JSON.stringify(workspaceOf(m)));
+    const partial = structuredClone(saved);
+    delete partial.refinement.lastResult.parameters.pdfScale;
+    const incomplete = pdfPage(m.loaded, m.pattern, { restore: partial });
+    for (const view of [correlationLengthOf(incomplete), twoPhaseXiOf(incomplete)]) {
+      expect(view.notes.join(" ")).toContain("The rows have changed since the last refinement");
+    }
     const back = pdfPage(m.loaded, m.pattern, { preset: m.preset, restore: saved });
     const settings = (x: PdfPageModel) => ({ fitRange: x.fitRange, positionMode: x.positionMode, adp: x.adp?.model, boxcarPlan: x.boxcarPlan, modes: x.modes?.parentName ?? null });
     expect(settings(back)).toEqual(settings(m));

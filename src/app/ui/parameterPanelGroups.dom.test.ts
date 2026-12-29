@@ -58,6 +58,8 @@ const header = (group: string): HTMLElement => host!.querySelector<HTMLElement>(
 
 it.each([
   [4.805931102549555, "4.80593"],
+  [0.000004, "4e-6"],
+  [-1.61234567e-8, "-1.61e-8"],
   [1.6e-17, "0"],
 ] as const)("keeps %s when Enter or blur leaves the displayed text unchanged", (value, shown) => {
   const change = vi.fn();
@@ -75,6 +77,14 @@ it.each([
   type("2");
   type(shown);
   act(() => input.blur());
+  input.focus();
+  type("");
+  enter();
+  expect(input.value).toBe(shown);
+  input.focus();
+  type("   ");
+  act(() => input.blur());
+  expect(input.value).toBe(shown);
   expect(change).not.toHaveBeenCalled();
   input.focus();
   type("2");

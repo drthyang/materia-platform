@@ -13,9 +13,8 @@
  *    (`snapshotKey`, core/project/history.ts: parameter rows, settings, the
  *    last result, the data; display-only fields like the plot unit are not a
  *    change);
- *  - the step history, by its length (steps are only ever appended, and a new
- *    load starts a new history and a new mark), so a refinement undone again
- *    still counts: the step it left is not in the saved file;
+ *  - the step names in order, including unnamed steps, so both a rename
+ *    and a refinement undone again count as changes to the saved history;
  *  - the Agent's records (the method's stages done, the exceptions the user
  *    allowed, its notes), which a project file carries too.
  *
@@ -27,7 +26,7 @@ import { snapshotKey, type ProjectHistory, type Snapshot } from "@/core/project/
 /** The project at one moment, in the three parts above. */
 export interface ProjectMark {
   readonly state: string;
-  readonly steps: number;
+  readonly steps: string;
   readonly agent: string;
 }
 
@@ -43,7 +42,7 @@ export function markOf(
   if (!snapshot) return null;
   return {
     state: snapshotKey(snapshot),
-    steps: history?.steps.length ?? 0,
+    steps: JSON.stringify(history?.steps.map((step) => step.name) ?? []),
     agent: JSON.stringify(Object.entries(agentRecords).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
   };
 }

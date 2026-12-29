@@ -281,10 +281,13 @@ function ParamRow({ param, esd, onChange, disabled, resolvedValue, highlighted =
   const [buf, setBuf] = useState<string | null>(null);
   // A tied row shows what its tie evaluates to right now — the stored value is
   // only a seed until the next refinement writes the resolved value back.
-  const shown = String(+(resolvedValue ?? param.value).toFixed(5));
+  const value = resolvedValue ?? param.value;
+  const size = Math.abs(value);
+  // Below 1e-12 it is rounding noise (a coordinate of 1.6e-17) and reads 0.
+  const shown = size > 1e-12 && size < 1e-5 ? Number(value.toPrecision(3)).toExponential() : String(+value.toFixed(5));
   const commit = (text: string): void => {
     setBuf(null);
-    if (text === shown) return;
+    if (text === shown || !text.trim()) return;
     const v = Number(text);
     if (Number.isFinite(v)) onChange(param.id, { value: v });
   };

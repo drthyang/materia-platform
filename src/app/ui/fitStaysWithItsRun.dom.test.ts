@@ -214,6 +214,25 @@ function changeRange(a: Opened, page: Page): void {
   else a.port().setFitRange!(page === "pdf" ? { min: 2, max: 8 } : { min: 30, max: 60 });
 }
 
+it("shows the wavelength used on the crystal page after Enter or blur", async () => {
+  const a = await app();
+  await a.open("crystal");
+  const box = () => document.querySelector<HTMLInputElement>('label[title^="Check the wavelength"] input')!;
+  for (const [typed, used] of [["5", "1.1"], ["0.1", "1.1"], ["0.71073", "0.71073"], ["", "0.71073"]] as const) {
+    const input = box();
+    input.focus();
+    input.value = typed;
+    await act(async () => {
+      if (typed === "5") input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      else input.blur();
+    });
+    expect.soft(box().value, typed).toBe(used);
+    const ws = (await a.save()).workspace;
+    if (ws.technique !== "singleCrystal") throw new Error(ws.technique);
+    expect(ws.wavelength ?? 1.1).toBe(Number(used));
+  }
+});
+
 describe.each(PAGES)("after a real fit on the %s page", (page) => {
   it("saves and reopens the fit, clears it after edits, and brings it back with its rows and window", async () => {
     const a = await app();
@@ -227,6 +246,13 @@ describe.each(PAGES)("after a real fit on the %s page", (page) => {
     const free = parameters.find((p) => !p.fixed && !p.expression && p.value !== p.initialValue)!;
     const held = parameters.find((p) => p.fixed && !p.expression)!;
     const reopen = (file: ProjectFile) => a.put(/json/, new File([serializeProject(file)], "saved.materia.json"));
+    if (page === "powder") {
+      const partial = structuredClone(fitted);
+      Reflect.deleteProperty(partial.workspace.refinement.lastResult!.parameters, free.id);
+      await reopen(partial);
+      await a.click(/^Validation$/);
+      expect(a.text()).toContain("Edited since the last refinement: esds stale");
+    }
     await reopen(fitted);
     if (page === "powder") await act(async () => { a.port().setFitRange!({ min: 25, max: 75 }); });
     for (const patch of [{ value: held.value }, { fixed: false }, { fixed: true }, { min: held.value - 1, label: "renamed" }]) {
@@ -254,6 +280,10 @@ describe.each(PAGES)("after a real fit on the %s page", (page) => {
     for (const [name, edit] of Object.entries(changes)) {
       await reopen(fitted);
       await act(async () => { edit(); });
+      if (page === "powder" && name === "value") {
+        await a.click(/^Validation$/);
+        expect(a.text()).toContain("Model changed since its last refinement");
+      }
       const edited = await a.save();
       expect.soft(edited.workspace.refinement.lastResult === undefined, name).toBe(true);
       await a.click(/^Back one step/);
@@ -384,8 +414,10 @@ describe.each(PAGES)("a fit still running on the %s page", (page) => {
     await act(async () => changeRange(a, page));
     const end = await start(a, run, held);
     const row = projects[page].refinement.parameters.find((p) => p.fixed && !p.expression)!;
+    const free = projects[page].refinement.parameters.find((p) => !p.fixed && !p.expression)!;
     const patch = { fixed: false, label: "renamed", min: row.value - 1 };
     await act(async () => panel.edit(row.id, patch));
+    await act(async () => panel.edit(free.id, { fixed: true }));
     await act(async () => changeRange(a, page));
     if (page === "crystal") {
       await act(async () => { a.port().setOmitted!([{ h: 1, k: 0, l: 0, reason: "beam stop" }]); });
@@ -397,7 +429,10 @@ describe.each(PAGES)("a fit still running on the %s page", (page) => {
     const after = await a.save();
     expect(after.workspace.refinement.lastResult?.agreement.rWeighted).toBe(R);
     const landed = after.workspace.refinement.parameters.find((p) => p.id === row.id);
-    expect(landed).toMatchObject(page === "crystal" && run === "refine" ? row : patch);
+    expect(landed).toMatchObject(patch);
+    expect(after.workspace.refinement.parameters.find((p) => p.id === free.id)).toMatchObject({
+      fixed: true, value: after.workspace.refinement.lastResult!.parameters[free.id],
+    });
     if (page === "crystal") expect(after.workspace).toMatchObject({ omitted: [{ reason: "beam stop" }] });
     expect(labels(after).filter((l) => RUN_STEP.test(l))).toEqual([run === "refine" ? "Refine" : "Prefit"]);
   });

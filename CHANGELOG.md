@@ -486,6 +486,11 @@ release fixes bugs.
 
 ### Fixed
 
+- Clearing a parameter value or typing only spaces now leaves the value unchanged on Enter or blur.
+- A small parameter value such as 0.000004 is shown as 4e-6; before, its box showed 0.
+- Single-crystal Refine keeps rows freed or held while the fit runs.
+- The crystal wavelength box returns to the wavelength in use when an entry falls outside the accepted range or is blank.
+- Closing a project now prompts to save a renamed History step, including when its name was cleared.
 - Changing a fitted value, tie, magnetic model, fit range or reflection selection now
   clears the old fit and its error bars. Back restores the fit with its settings.
   Opening a project also clears a fit if its saved values disagree with the rows.

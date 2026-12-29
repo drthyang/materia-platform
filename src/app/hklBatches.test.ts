@@ -150,14 +150,14 @@ describe("the scale of a batch", () => {
     const pulls: number[] = [];
     for (let seed = 1; seed <= 30; seed++) {
       const m = scalesFree(atWavelength(load(hkl([{ n: 1, k: 1 }, { n: 2, k: 1.4 }], seed))));
-      const { result, params } = await singleCrystalFit(client, m);
-      const value = (id: string): number => params.find((p) => p.id === id)!.value;
+      const { result } = await singleCrystalFit(client, m);
+      const value = (id: string): number => result.parameters[id]!;
       pulls.push((value("bscale_2") - 1.4) / result.esd.bscale_2!, (value("scale") - SCALE) / result.esd.scale!);
       expect(value("bscale_2")).toBeCloseTo(1.4, 1);
       if (seed > 1) continue;
       // As it was: one scale, between the two, and nothing else to take the difference.
       const one = await singleCrystalFit(client, { ...m, params: m.params.map((p) => (p.id === "bscale_2" ? { ...p, fixed: true } : p)) });
-      expect(one.params.find((p) => p.id === "scale")!.value).toBeGreaterThan(1.1 * SCALE);
+      expect(withFit(m, one).params.find((p) => p.id === "scale")!.value).toBeGreaterThan(1.1 * SCALE);
       expect(one.result.agreement.goodnessOfFit!).toBeGreaterThan(5 * result.agreement.goodnessOfFit!);
       expect(withFit(m, one).result).toBe(one.result);
     }

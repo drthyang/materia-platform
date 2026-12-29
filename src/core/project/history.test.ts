@@ -132,7 +132,7 @@ describe("history in a project file", () => {
   function fileWithHistory(): ProjectFile {
     let h = recordStep(null, { ...start, kind: "load", label: "Loaded" });
     h = recordStep(h, { ...withParams((p) => (p.id === firstId ? { ...p, value: p.value * 1.01 } : p)), kind: "refine", label: "Refine" });
-    return { ...base, history: h };
+    return { ...base, history: renameStep(h, "s1", "before ADPs") };
   }
 
   it("round-trips, and the current data is written once (a pointer, not a copy)", () => {

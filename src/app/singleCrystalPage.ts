@@ -889,7 +889,7 @@ function refuseNothing(m: SingleCrystalPageModel): void {
 
 /** What a refinement found, to put on the page that ran it (`withFit`). */
 export interface SingleCrystalFit {
-  readonly params: readonly RefinementParameter[];
+  readonly guided?: boolean;
   readonly result: RefinementResult;
   readonly magnetic: MagneticModel | null;
   /** The History step's label. */
@@ -909,7 +909,7 @@ export async function singleCrystalFit(client: SingleCrystalCompute, m: SingleCr
     ? await client.refineMagneticParallel({ structure: v.fitStructure, magnetic: m.magnetic, dataset: v.activeDataset, parameters: start, bindings: [...v.bindings, ...m.momentBindings], options: SINGLE_CRYSTAL_REFINE_OPTIONS })
     : await client.refineSingleCrystalParallel({ structure: v.fitStructure, dataset: v.activeDataset, parameters: start, bindings: [...v.bindings], options: SINGLE_CRYSTAL_REFINE_OPTIONS });
   return {
-    params: start.map((p) => ({ ...p, value: res.parameters[p.id] ?? p.value })),
+    guided,
     result: withSetNote(m, res),
     magnetic: m.magnetic ? applyMagneticMoments(m.magnetic, m.momentBindings, res.parameters, v.fitStructure.cell) : null,
     label: guided ? "Guided refine" : m.magnetic ? "Refine nuclear + magnetic" : "Refine",
@@ -943,20 +943,16 @@ export function fitKeyOf(m: SingleCrystalPageModel): readonly unknown[] {
   ];
 }
 
-/** A refinement's outcome on the page. */
+/** Apply the fitted values to the rows as they stand when the fit finishes. */
 export function withFit(m: SingleCrystalPageModel, f: SingleCrystalFit): SingleCrystalPageModel {
-  return { ...m, params: f.params, result: f.result, magnetic: f.magnetic ?? m.magnetic };
+  const rows = f.guided ? guidedSingleCrystalParams(m.params) : m.params;
+  const params = rows.map((p) => ({ ...p, value: f.result.parameters[p.id] ?? p.value }));
+  return { ...m, params, result: f.result, magnetic: f.magnetic ?? m.magnetic };
 }
 
-export interface SingleCrystalThorough {
-  readonly mode: "prefit" | "escape";
-  /** The values found, for every row the page has when it lands (`withThorough`). */
-  readonly values: Readonly<Record<string, number>>;
-  readonly result: RefinementResult;
-  readonly magnetic: MagneticModel | null;
+export interface SingleCrystalThorough extends SingleCrystalFit {
   /** What the search found, in words, beside the refine buttons. */
   readonly note: string;
-  readonly label: string;
 }
 
 /**
@@ -972,8 +968,7 @@ export interface SingleCrystalThorough {
 export async function singleCrystalThorough(client: SingleCrystalCompute, m: SingleCrystalPageModel): Promise<SingleCrystalThorough> {
   refuseNothing(m);
   const v = pageView(m);
-  const mode: "prefit" | "escape" = m.result ? "escape" : "prefit";
-  const wide = mode === "prefit";
+  const wide = !m.result;
   let ms;
   if (m.magnetic) {
     ms = await client.refineMagneticSingleCrystalMultiStart(
@@ -1012,8 +1007,6 @@ export async function singleCrystalThorough(client: SingleCrystalCompute, m: Sin
         ? `Escaped a local minimum (restart ${ms.bestStartIndex} of ${ms.restartsRun}) — wR2 ${wr}%, best of ${starts} starts.`
         : `Already at the best minimum — the baseline beat all ${starts} starts, wR2 ${wr}%.`);
   return {
-    mode,
-    values: ms.final.parameters,
     result: withSetNote(m, ms.final),
     magnetic: m.magnetic ? applyMagneticMoments(m.magnetic, m.momentBindings, ms.final.parameters, pageView(m).fitStructure.cell) : null,
     note,
@@ -1023,8 +1016,9 @@ export async function singleCrystalThorough(client: SingleCrystalCompute, m: Sin
 
 /** A multi-start's outcome on the page as it is when the search lands. */
 export function withThorough(m: SingleCrystalPageModel, t: SingleCrystalThorough): SingleCrystalPageModel {
-  const params = withCurrentTies(m.params.map((p) => ({ ...p, value: t.values[p.id] ?? p.value })));
-  return { ...m, params, result: withoutTiedEsds(t.result, params), magnetic: t.magnetic ?? m.magnetic };
+  const fitted = withFit(m, t);
+  const params = withCurrentTies(fitted.params);
+  return { ...fitted, params, result: withoutTiedEsds(t.result, params) };
 }
 
 /**
