@@ -165,10 +165,12 @@ describe("review round 1", () => {
     // Nuclear batch 2, freed, replaced by satellites: held.
     const freed = withFixed(withModel(singleCrystalPage(structure, set([...nuclear(1), ...nuclear(2)]))), [{ id: "bscale_2", fixed: false }]);
     expect(row(withDataset(freed, set([...nuclear(1), ...satellites(2)])), "bscale_2")).toMatchObject({ fixed: true });
-    // Refine structure (the guided fit) refines the structure, not a held batch scale.
-    const m = withModel(singleCrystalPage(structure, DATA));
+    // Refine structure (the guided fit) refines the structure, not a held batch scale or moment.
+    const moment = build.params[0]!.id;
+    const m = withFixed(withModel(singleCrystalPage(structure, DATA)), [{ id: moment, fixed: true }]);
     const fit = withFit(m, await singleCrystalFit(client, m, true));
-    expect(row(fit, "bscale_2")!.fixed).toBe(true);
+    expect(row(fit, "bscale_2")).toMatchObject({ value: 1, fixed: true });
+    expect(row(fit, moment)).toMatchObject({ value: 2, fixed: true });
   }, T);
 });
 

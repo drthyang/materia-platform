@@ -17,7 +17,7 @@ import { buildPowderSpec, loadedCorrections, type SiteTies, type PowderSpec, typ
 import { buildMultiPhaseSpec } from "@/app/multiPhaseSpec";
 import { buildSyntheticPowder } from "@/examples/synthetic";
 import { parseSymmetryOperation } from "@/core/crystal/symmetry";
-import { isUserTie, renamedTie, tieReferences, withTieValues } from "@/core/refinement/constraints";
+import { isUserTie, renamedTie, tieReferences, untied, withTieValues } from "@/core/refinement/constraints";
 import { sharedOccupancyTies, siteSumConstraints } from "@/core/workflow/structureRefinement";
 import type { ZeroAdpFix } from "@/core/diagnostics/zeroAdp";
 
@@ -177,9 +177,7 @@ export function withValidUserTies(params: readonly RefinementParameter[]): Refin
   return params.map((p) => {
     if (!isUserTie(p)) return p;
     const leader = byId.get(tieReferences(p.expression!)[0] ?? "");
-    if (leader && !leader.expression) return p;
-    const { expression: _e, group: _g, ...rest } = p;
-    return { ...rest, fixed: true };
+    return leader && !leader.expression ? p : untied(p);
   });
 }
 
@@ -209,8 +207,8 @@ export function keptRows(specParams: readonly RefinementParameter[], previous: r
   const followers = siteSumConstraints(rows).map((c) => c.follower);
   if (followers.length === 0) return rows;
   // A row the previous set left untied (a project saved before the tie) is also held, from the others' starting values.
-  const untied = new Set(followers.filter((id) => old.has(id) && !old.get(id)!.expression));
-  return withTieValues(withTieValues(rows, untied, true), new Set(followers.filter((id) => !untied.has(id))));
+  const released = new Set(followers.filter((id) => old.has(id) && !old.get(id)!.expression));
+  return withTieValues(withTieValues(rows, released, true), new Set(followers.filter((id) => !released.has(id))));
 }
 
 /**
@@ -226,15 +224,15 @@ export function withSiteSumTies(params: readonly RefinementParameter[], phases: 
     const prefix = phases.length > 1 ? `p${i}_` : "";
     for (const t of sharedOccupancyTies(phase.sites, ties.totals)) want.set(`${prefix}${t.id}`, renamedTie(t.expression, (ref) => `${prefix}${ref}`));
   });
-  const untied = new Set<string>();
+  const released = new Set<string>();
   const rows = params.map((p) => {
     const expression = want.get(p.id);
     if (expression === undefined || p.expression === expression) return p;
-    untied.add(p.id);
+    released.add(p.id);
     const { group: _g, ...rest } = p;
     return { ...(isUserTie(p) ? rest : p), expression };
   });
-  return untied.size > 0 ? withValidUserTies(withTieValues(rows, untied, true)) : rows;
+  return released.size > 0 ? withValidUserTies(withTieValues(rows, released, true)) : rows;
 }
 
 /** The session with its corrections cleared: new data starts without them. */

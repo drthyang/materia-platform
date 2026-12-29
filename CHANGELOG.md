@@ -485,6 +485,14 @@ release fixes bugs.
 
 ### Fixed
 
+- On the crystal page, "Refine structure" no longer marks held occupancies, scale, extinction, twin fractions and
+  moments free. They were counted in the page's GooF, and the next Refine moved them. The rotations of
+  riding CH₃ and OH groups and batch scales keep this error for now: they are marked free without
+  having been fitted, so the page and the CIF count them. A complement
+  (K = 1 − Na) now takes along the rows that followed its second occupancy, as an equal tie does; before,
+  they were released at their old value without a word. An equal tie and a complement in one call that
+  contradict each other are refused. The report gives the esd of a hydrogen group whose U follows
+  another's (`docs/reports/2026-12-28-held-and-tied-values.md`).
 - The page now says when new data start from the structure. New reflections after a crystal project,
   or new PDF data after a PDF project, can open a page that does not take the project's refined values
   and settings; nothing was said. The notice bar now says: "The new data start from the structure.
