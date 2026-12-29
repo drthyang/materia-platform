@@ -479,8 +479,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   /** A CIF loaded as the two-phase fit's local structure (withLocalStructure): one History step. */
   async function loadLocalStructure(file: File): Promise<void> {
     try {
-      const { structure: parsed, symbolNote, numberNote } = parseCifWithSnaps(await file.text(), `local-${Date.now().toString(36)}`);
-      showCifNotes(nearSpecialNote(parsed), symbolNote, numberNote);
+      const { structure: parsed, symbolNote, numberNote, labelNote } = parseCifWithSnaps(await file.text(), `local-${Date.now().toString(36)}`);
+      showCifNotes(labelNote, nearSpecialNote(parsed), symbolNote, numberNote);
       const name = parsed.name || file.name.replace(/\.[^.]+$/, "");
       setModel(withLocalStructure(modelRef.current, parsed, name));
       stepHistory?.requestStep("settings", `Local structure: ${name}`);
@@ -766,14 +766,14 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   async function onLoadParentCif(file: File): Promise<void> {
     try {
       const text = await file.text();
-      const { structure: parent, symbolNote, numberNote } = parseCifWithSnaps(text, `parent-${Date.now().toString(36)}`);
+      const { structure: parent, symbolNote, numberNote, labelNote } = parseCifWithSnaps(text, `parent-${Date.now().toString(36)}`);
       const decomposed = withParentModes(modelRef.current, parent, parent.name || file.name.replace(/\.[^.]+$/, ""));
       if (decomposed.model === modelRef.current) {
         console.error(`[status] distortion modes: ${decomposed.message}.`);
         return;
       }
       setModel(decomposed.model);
-      showCifNotes(nearSpecialNote(parent, false), symbolNote, numberNote);
+      showCifNotes(labelNote, nearSpecialNote(parent, false), symbolNote, numberNote);
       setLive(null);
       stepHistory?.requestStep("settings", `Distortion modes against ${parent.name || file.name}`);
       console.info(`[status] distortion modes: ${decomposed.message}`);
@@ -794,7 +794,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
         return;
       }
       setModel(loadedModes.model);
-      showCifNotes(parsed.symbolNote, parsed.numberNote);
+      showCifNotes(parsed.labelNote, parsed.symbolNote, parsed.numberNote);
       setLive(null);
       stepHistory?.requestStep("settings", `Mode CIF: ${loadedModes.label}`);
       console.info(`[status] mode CIF: ${loadedModes.message}`);

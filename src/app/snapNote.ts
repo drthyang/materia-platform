@@ -3,11 +3,9 @@
  * their special positions (specialPositions.ts): which, and by how much. A
  * user-facing line only; nothing the Agent reads.
  */
+import { LISTED } from "@/core/crystal/siteLabels";
 import type { StructureModel } from "@/core/crystal/types";
 import { nearSpecialSites, type SiteSnap } from "@/core/crystal/specialPositions";
-
-/** How many sites the line names before "and N more". */
-const LISTED = 6;
 
 const angstrom = (d: number): string => (d >= 0.001 ? d.toFixed(4) : d.toPrecision(2));
 

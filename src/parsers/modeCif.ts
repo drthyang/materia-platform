@@ -1,6 +1,6 @@
 /**
  * Read an ISODISTORT mode CIF (subgroup engine phase 4, THY-35): the child
- * structure, and its displacive modes as a mode set refinable on it. Reads
+ * structure as given (distorted sites) and its refinable displacive modes. Reads
  * ISODISTORT's own output (6.x: the tags of `export/modeCif.ts`) and MATERIA's
  * export, whose `_materia_*` items give back MATERIA's labels, irreps, A and
  * free state exactly.
@@ -25,9 +25,7 @@ import type { DistortionMode, DistortionModeSet, ModeSetParent } from "@/core/cr
 import { parseCifWithSnaps, readCifBlock } from "@/parsers/cif";
 import { latticeCentring } from "@/core/crystal/standardSetting";
 
-export interface ModeCif {
-  /** The child as the file gives it (its atom sites: the distorted structure). */
-  readonly structure: StructureModel;
+export interface ModeCif extends Omit<ReturnType<typeof parseCifWithSnaps>, "snapped"> {
   /** The modes as a mode set on the child: the sites at their undistorted positions, the amplitudes seeded at the file's values. */
   readonly set: DistortionModeSet;
   /** The parent's space group as the file names it (the labels' prefix, "Pm-3m"), its number when given. */
@@ -37,9 +35,6 @@ export interface ModeCif {
   readonly ignored: readonly string[];
   /** Written by MATERIA (its `_materia_*` items present). */
   readonly materia: boolean;
-  /** The sites where MATERIA's own loop and the type symbol disagree (parseCifWithSnaps), for the user, or null. */
-  readonly symbolNote: string | null;
-  readonly numberNote: string | null;
 }
 
 /** MATERIA's \uXXXX escapes back to text. */
@@ -143,7 +138,7 @@ function parseIsoLabel(label: string): { parent?: string; k?: Vec3; irrep?: stri
  * holds no displacive modes or their tags do not fit together.
  */
 export function parseModeCif(text: string, id = "mode-cif"): ModeCif {
-  const { structure, symbolNote, numberNote } = parseCifWithSnaps(text, id);
+  const { structure, snapped: _snapped, ...notes } = parseCifWithSnaps(text, id);
   const { items, loops } = readCifBlock(text);
   const loopWith = (tag: string) => {
     const l = loops.find((x) => x.headers.includes(tag));
@@ -341,7 +336,6 @@ export function parseModeCif(text: string, id = "mode-cif"): ModeCif {
     ...(parentNumber !== undefined && Number.isFinite(parentNumber) ? { parentNumber } : {}),
     ignored,
     materia,
-    symbolNote,
-    numberNote,
+    ...notes,
   };
 }

@@ -34,6 +34,28 @@ Q1 1 0.5 0.5 0.5 11.0 0.05 1.0
 `;
 
 describe("SHELX instruction files", () => {
+  it("keeps free variables, AFIX and riding U on the right atoms with repeated names", () => {
+    const read = parseShelxIns(`CELL 0.71073 5 6 7 90 90 90
+LATT 1
+SFAC O H
+FVAR 1 .0002
+O1 1 21 0 0 10.5 .02
+O1 1 .0002 .5 0 10.5 .03
+O1 1 21 0 .5 10.5 .04
+AFIX 43
+H1 2 .1 .2 .3 11 -1.2
+AFIX 137
+H1 2 .2 .3 .4 11 -1.5
+`);
+    expect(read.leftAsRead).toEqual(["O1", "O1c"]);
+    expect(tiedNote(read.leftAsRead)).toContain("O1, O1c left as read");
+    expect(read.structure.sites.slice(0, 3).map(s => s.position[0])).toEqual([.0002, 0, .0002]);
+    expect(snapNote(read.snapped)).toContain("O1b moved");
+    expect([...read.instructions.ridingU]).toEqual([["H1", 1.2], ["H1b", 1.5]]);
+    expect(read.instructions.afix.get("H1")).toBe(43);
+    expect(read.instructions.afix.get("H1b")).toBe(137);
+  });
+
   it("places a site the engine reads as special exactly on it, as a CIF's is, and says which", () => {
     // Fe1 printed 2e-4 off the inversion centre at the origin: special within the engine's 1e-3.
     const off = parseShelxIns(INS.replace("FE1 4 0.0 0.0 0.0", "FE1 4 0.0002 0.0 0.0"), "t");

@@ -23,6 +23,7 @@
  */
 
 import type { AtomSite, StructureModel, SymmetryOperation } from "@/core/crystal/types";
+import { uniqueLabels } from "@/core/crystal/siteLabels";
 import type { Mat3, Vec3 } from "@/core/math/types";
 import { EIGHT_PI_SQUARED, uEquivalent } from "@/core/crystal/adp";
 import { elementFromLetters } from "@/core/crystal/elements";
@@ -68,6 +69,7 @@ export interface ShelxModel {
   /** Sites the snap would have moved but left as read: a coordinate is tied by a free variable (FVAR m ≥ 2), which
    *  may tie it to another atom's, and moving one of the pair would pull them apart. */
   readonly leftAsRead: readonly string[];
+  readonly labelNote: string | null;
 }
 
 /** The instructions SHELXL knows: a line starting with one is no atom. */
@@ -308,13 +310,17 @@ export function parseShelxIns(text: string, id = "shelx"): ShelxModel {
     if (!assemblyNames.has(key)) assemblyNames.set(key, String.fromCharCode(65 + (assemblyNames.size % 26)));
     return assemblyNames.get(key)!;
   };
-  for (const { tokens, afix: code, part: group, block: run } of atomLines) {
+  const atoms = atomLines.map(({ tokens, ...rest }) => {
     const index = Number(tokens[1]);
     const element = sfac[index - 1];
     if (!element) throw new Error(`atom ${tokens[0]} names SFAC ${index}, and there are ${sfac.length}`);
+    return { ...rest, tokens, element, name: labelOf(tokens[0]!, element) };
+  });
+  const { labels, labelNote } = uniqueLabels(atoms.map(a => a.name));
+  for (const [i, { tokens, element, afix: code, part: group, block: run }] of atoms.entries()) {
     const values = tokens.slice(2).map(Number);
     if (values.length < 3 || values.slice(0, 3).some((v) => !Number.isFinite(v))) throw new Error(`atom ${tokens[0]}: x y z expected`);
-    const label = labelOf(tokens[0]!, element);
+    const label = labels[i]!;
     const coords = [0, 1, 2].map((i) => shelxValue(values[i]!, fv));
     const position: Vec3 = [coords[0]!.value, coords[1]!.value, coords[2]!.value];
     const sofValue = shelxValue(values[3] ?? 11, fv);
@@ -376,6 +382,7 @@ export function parseShelxIns(text: string, id = "shelx"): ShelxModel {
     structure,
     snapped,
     leftAsRead,
+    labelNote,
     instructions: {
       title,
       wavelength,

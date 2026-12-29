@@ -88,6 +88,13 @@ function expectRoundTrip(set: DistortionModeSet, child: StructureModel, values: 
 }
 
 describe("mode CIF: export and import", () => {
+  it("binds a mode naming a repeated site only to its first occurrence", () => {
+    const read = parseModeCif(STO_SUBGROUP_ISODISTORT.replace("ti_1 Ti", "sr_1 Sr"));
+    expect(read.set.bindings.map(b => b.targetKey)).toEqual(["sr_1", "o_3"]);
+    expect(read.set.parentized.sites[1]).toMatchObject({ label: "sr_1b", position: [0, 0, 0] });
+    expect(read.labelNote).toBe("Another atom named sr_1 is now sr_1b.");
+  });
+
   it("passes on a child's missing diagonal and its beta conversion note", () => {
     const child = STO_SUBGROUP_ISODISTORT + `
 loop_
