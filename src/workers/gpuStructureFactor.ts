@@ -57,7 +57,7 @@ import type { Radiation } from "@/core/diffraction/types";
 import { expandStructureAtoms, type ExpandedAtom } from "@/core/diffraction/structureFactor";
 import { dSpacing, reciprocalMetricTensor } from "@/core/crystal/unitCell";
 import { neutronAmplitude } from "@/core/scattering/neutron";
-import { CROMER_MANN } from "@/core/scattering/xray";
+import { xrayCoefficients } from "@/core/scattering/xray";
 import { anomalousScattering, dispersionLine } from "@/core/scattering/dispersion";
 
 const WGSL = /* wgsl */ `
@@ -182,7 +182,7 @@ export function packElementTable(keys: readonly string[], radiation: Radiation):
       elemData[base] = amp.re;
       elemData[base + 10] = amp.im;
     } else {
-      const cm = CROMER_MANN[element!];
+      const cm = xrayCoefficients(element!);
       if (!cm) throw new Error(`No Cromer-Mann coefficients for element "${element}"`);
       for (let i = 0; i < 4; i++) {
         elemData[base + 1 + i] = cm.a[i]!;

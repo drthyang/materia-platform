@@ -61,7 +61,7 @@ describe("a CIF read back is the same site", () => {
     expect(speciesOf(back)).toEqual([species]);
     expect(f2(back, NEUTRON)).toBeCloseTo(b * b, 6);
     // X-rays see the element: the same before and after.
-    if (species.element !== "D") expect(f2(back, XRAY)).toBe(f2(model, XRAY)); // the X-ray table has no D, before and after
+    expect(f2(back, XRAY)).toBe(f2(model, XRAY));
     expect(siteIonId(back.sites[0]!)).toBe(siteIonId(model.sites[0]!));
   });
 

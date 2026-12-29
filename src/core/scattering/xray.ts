@@ -14,8 +14,9 @@ import type { ScatteringTable } from "@/core/scattering/types";
 import { CROMER_MANN, type CromerMann } from "@/core/scattering/cromerMannData";
 import { anomalousScattering, dispersionLine } from "@/core/scattering/dispersion";
 
-export { CROMER_MANN };
-export type { CromerMann };
+export { CROMER_MANN, type CromerMann };
+/** An element's coefficients; D has H's, one electron each. */
+export const xrayCoefficients = (element: string) => CROMER_MANN[element === "D" ? "H" : element];
 
 /**
  * X-ray form factor of a neutral atom (Cromer–Mann, four Gaussians):
@@ -31,7 +32,7 @@ export type { CromerMann };
  * Also in: workers/gpuStructureFactor.ts (WGSL `scatter`, hot loop).
  */
 export function xrayFormFactor(element: string, s: number): number {
-  const cm = CROMER_MANN[element];
+  const cm = xrayCoefficients(element);
   if (!cm) {
     throw new Error(`No Cromer-Mann coefficients for element "${element}"`);
   }
@@ -44,12 +45,8 @@ export function xrayFormFactor(element: string, s: number): number {
 }
 
 export const xrayTable: ScatteringTable = {
-  amplitude(element: string, s: number): Complex {
-    return { re: xrayFormFactor(element, s), im: 0 };
-  },
-  has(element: string): boolean {
-    return element in CROMER_MANN;
-  },
+  amplitude: (element, s) => ({ re: xrayFormFactor(element, s), im: 0 }),
+  has: element => !!xrayCoefficients(element),
 };
 
 /** One table per tabulated line (by its index), each with its elements' f′, f″ looked up once. */
