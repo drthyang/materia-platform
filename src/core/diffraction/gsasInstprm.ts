@@ -77,7 +77,7 @@ interface KeyValueBlock {
  * line that names no integer there is null (a comment here; GSAS-II stops with
  * an error on one that contains `Bank`).
  */
-function bankHeaderNumber(line: string): number | null {
+export function bankHeaderNumber(line: string): number | null {
   if (!line.startsWith("#") || !line.includes("Bank")) return null;
   const word = line.split(":")[0]!.trim().split(/\s+/)[1];
   return word !== undefined && /^[+-]?\d+$/.test(word) ? parseInt(word, 10) : null;

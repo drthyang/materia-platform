@@ -7,6 +7,10 @@ import { powderDataXye, singleCrystalHkl, singleCrystalInt } from "@/core/export
 import { fullprofBundle, gsas2Bundle, refinementBundle } from "@/core/export/bundle";
 import { zipStore } from "@/core/export/zip";
 import { GSAS2_NO_SIZE } from "@/core/export/gsas2";
+import { readInstprmFile } from "@/core/diffraction/gsasInstprm";
+import { emptyPage, withInstrumentConstants, withInstrumentFile, withPattern, withStructure } from "@/app/powderPage";
+import { powderWorkspaceFrom, sessionFromPowderWorkspace } from "@/app/projectIo";
+import { export_bundle } from "@/mcp/tools";
 
 const structure: StructureModel = {
   id: "t", name: "MnO",
@@ -17,6 +21,10 @@ const structure: StructureModel = {
 const powder: PowderPattern = {
   id: "p", name: "MnO", xUnit: "twoTheta", radiation: { kind: "neutron", wavelength: 1.5 },
   points: [{ x: 10, yObs: 100 }, { x: 10.05, yObs: 120, sigma: 11 }, { x: 10.1, yObs: 90 }],
+};
+const tofPowder: PowderPattern = {
+  id: "p", name: "MnO", xUnit: "tof", radiation: { kind: "neutron-tof" },
+  points: [{ x: 14300, yObs: 100 }, { x: 20000, yObs: 120, sigma: 11 }, { x: 30000, yObs: 90 }],
 };
 const single: SingleCrystalDataset = {
   id: "s", name: "MnO", radiation: { kind: "neutron", wavelength: 1.0 },
@@ -56,6 +64,96 @@ describe("fullprofBundle", () => {
 });
 
 describe("gsas2Bundle", () => {
+  it("writes the edited X-ray constants before and after reopening, on the page and through MCP", () => {
+    const text = "Type:PXC\nBank:7\nLam1:1.54\nLam2:1.55\nPolariz.:0.7\nI(L2)/I(L1):0.5\nAzimuth:35\nSource:Cu\n";
+    const loaded = withInstrumentFile(withPattern(withStructure(emptyPage(), structure), powder), "tube.instprm", text);
+    const unedited = gsas2Bundle(structure, loaded.page.session.pattern, { instrument: loaded.page.instrument, rawInstrument: { name: "tube.instprm", text } });
+    expect(names(unedited)).not.toContain("MnO.instprm"); // the file as it came
+    const page = withInstrumentConstants(loaded.page, { polarization: 0.99, kAlpha2Ratio: 0.1 });
+    const saved = powderWorkspaceFrom(page.session, page.result, page.instrument, page.instrumentLoaded, {
+      fitRange: null, displayUnit: null, manualPeakD: [],
+    });
+    const reopened = sessionFromPowderWorkspace(JSON.parse(JSON.stringify(saved)), [structure]);
+    for (const { session, instrument, instrumentLoaded } of [page, reopened]) {
+      const constants = { polarization: 0.99, kAlpha2: { wavelength: 1.55, ratio: 0.1 } };
+      expect(instrumentLoaded).toBe(true);
+      expect(instrument).toMatchObject(constants);
+      expect(session.pattern.radiation).toMatchObject(constants);
+      const opts = { instrument, rawInstrument: session.rawInstrument!, bindings: session.powderBindings };
+      const entries = refinementBundle("gsas2", structure, session.pattern, { ...opts, params: session.powderParams });
+      const out = entries.find((e) => e.name === "MnO.instprm")!.data as string;
+      expect(out).toBe("Type:PXC\nBank:7\nLam1:1.54\nLam2:1.55\nPolariz.:0.99\nI(L2)/I(L1):0.1\nAzimuth:35\nSource:Cu\n");
+      expect(readInstprmFile(out).banks[0]!.parameters).toMatchObject(constants);
+      expect(entries.find((e) => e.name === "tube.instprm")!.data).toBe(text);
+      expect(entries.find((e) => e.name === "README.txt")!.data).toContain("any edited X-ray constants written in where the file has them");
+      const { instrument: _, ...rest } = opts;
+      // An MCP client may leave the instrument out, or send the file's: the pattern's constants are the fit's.
+      for (const sent of [{ instrument }, {}, { instrument: loaded.page.instrument }]) {
+        const mcp = export_bundle({ ...rest, ...sent, target: "gsas2", structure, pattern: session.pattern, parameters: session.powderParams });
+        expect(mcp.files.find((e) => e.name === "MnO.instprm")!.text).toBe(out);
+      }
+    }
+  });
+
+  it.each([
+    ["Type:PXC\nLam:1.54\nZ:3\n", "Type:PXC\nLam:1.54\nZ:3\n"],
+    ["Type:PXC\nLam:1.54\nPolariz.:0.7\n", "Type:PXC\nLam:1.54\nPolariz.:0.99\n"],
+    ["Type:PNC\nLam:1.54\nAzimuth:20\n", "Type:PNC\nLam:1.54\nAzimuth:20\n"],
+    ["#Bank 1: tube\nType:PXC\nLam:1.54\nPolariz.:0.7\nZero:0\n", "#GSAS-II instrument parameter file; do not add/delete items!\nType:PXC\nLam:1.54\nPolariz.:0.99\nZero:1\n"],
+  ])("only updates constants present on the instrument and in the file (%s)", (text, expected) => {
+    const { page } = withInstrumentFile(withPattern(withStructure(emptyPage(), structure), powder), "one.instprm", text);
+    const { instrument, session } = withInstrumentConstants(page, { polarization: 0.99, kAlpha2Ratio: 0.1 });
+    const entries = gsas2Bundle(structure, session.pattern, {
+      instrument, rawInstrument: session.rawInstrument!, profile: { zero: 1 },
+    });
+    expect(entries.find((e) => e.name === "MnO.instprm")!.data).toBe(expected);
+  });
+
+  it.each([
+    ["equal difC", 8000, true],
+    ["no recorded number", 6000, false],
+  ] as const)("writes the session bank after an unread bank (%s)", (_, first, recorded) => {
+    const text = [
+      "#Bank 1 of 2", "#Bank 2 of 2", "#Bank 1: first", "Type:PNT", "Bank:1", "difC:" + first, "2-theta:40",
+      "#Bank 8: unread", "Type:PNT", "difC:8000", "Zero:bad",
+      "#Bank 2: selected", "# keep; Zero:99", "Type:PNT;Bank:2", "difC:8000;Zero:3",
+      "2-theta:75", "fltPath:32", "Azimuth:12", "Z:4", "",
+    ].join("\n");
+    const { page } = withInstrumentFile(emptyPage(), "banks.instprm", text, { bank: 2 });
+    expect(page.session.rawInstrument?.bank).toBe(2);
+    const rawInstrument = recorded ? page.session.rawInstrument! : { name: "banks.instprm", text };
+    const entries = gsas2Bundle(structure, tofPowder, { instrument: page.instrument, rawInstrument, profile: { zero: 5 } });
+    const out = entries.find((e) => e.name === "MnO.instprm")!.data as string;
+    expect(out.split("\n")).toEqual([
+      "#GSAS-II instrument parameter file; do not add/delete items!", "# keep; Zero:99",
+      "Type:PNT", "Bank:2", "difC:8000", "Zero:5", "2-theta:75", "fltPath:32", "Azimuth:12", "Z:4", "",
+    ]);
+    expect(readInstprmFile(out).banks).toMatchObject([{
+      bank: 2, parameters: { difC: 8000, zero: 5, gamZ: 4 }, extras: { twoTheta: 75, flightPath: 32, azimuth: 12 },
+    }]);
+    expect(entries.find((e) => e.name === "README.txt")!.data).toContain("bank 2 of your original");
+    expect(entries.find((e) => e.name === "banks.instprm")!.data).toBe(text);
+    // The recorded bank cannot be read: the instrument in use is written, never another bank's lines.
+    const unread = gsas2Bundle(structure, tofPowder, { instrument: page.instrument, rawInstrument: { name: "banks.instprm", text, bank: 8 }, profile: { zero: 5 } });
+    expect(unread.find((e) => e.name === "MnO.instprm")!.data).toMatch(/difC:8000\n[^]*Zero:5\n/);
+    expect(unread.find((e) => e.name === "README.txt")!.data).not.toContain("of your original");
+  });
+
+  it.each([
+    ["beam.irf", "made up\nNPROF 9\nD2TOF 8100 0 0\nGAMMA 10 9 11\nEND\n"],
+    ["beam.instprm", "Type:PNT\ndifC:8100\nX:9\nY:10\nZ:11\n"],
+  ])("keeps the widths read from %s without fit rows in MCP and without a profile", (name, text) => {
+    const { instrument } = withInstrumentFile(emptyPage(), name, text).page;
+    const widths = { gamX: 9, gamY: 10, gamZ: 11 };
+    expect(instrument).toMatchObject(widths);
+    const mcp = export_bundle({ target: "gsas2", structure, pattern: tofPowder, instrument, parameters: [], bindings: [] });
+    const out = mcp.files.find((e) => e.name === "MnO.instprm")!.text;
+    expect(out.split("\n").filter((line) => /^[XYZ]:/.test(line))).toEqual(["X:9", "Y:10", "Z:11"]);
+    expect(readInstprmFile(out).banks[0]!.parameters).toMatchObject(widths);
+    const entries = gsas2Bundle(structure, tofPowder, { instrument });
+    expect(entries.find((e) => e.name === "MnO.instprm")!.data).toBe(out);
+  });
+
   it("powder → cif + xye + instprm + build_gpx.py + README", () => {
     const e = gsas2Bundle(structure, powder);
     expect(names(e)).toEqual(["MnO.cif", "MnO.xye", "MnO.instprm", "build_gpx.py", "README.txt"]);
@@ -117,10 +215,6 @@ describe("verbatim original files", () => {
 });
 
 describe("FullProf TOF peak-shape carries the refined profile", () => {
-  const tofPowder: PowderPattern = {
-    id: "p", name: "MnO", xUnit: "tof", radiation: { kind: "neutron-tof" },
-    points: [{ x: 14300, yObs: 100 }, { x: 20000, yObs: 120, sigma: 11 }, { x: 30000, yObs: 90 }],
-  };
   const instrument = { kind: "tof", difC: 22585.8 } as const;
   const param = (id: string, value: number): RefinementParameter =>
     ({ id, label: id, kind: "tofProfile", value, initialValue: value, fixed: false });
@@ -365,10 +459,6 @@ describe("GSAS-II bundle: constant-wavelength sample terms are written off", () 
   });
 
   it("time of flight and single crystal are untouched: no constant-wavelength lines", () => {
-    const tofPowder: PowderPattern = {
-      id: "p", name: "MnO", xUnit: "tof", radiation: { kind: "neutron-tof" },
-      points: [{ x: 14300, yObs: 100 }, { x: 20000, yObs: 120, sigma: 11 }, { x: 30000, yObs: 90 }],
-    };
     for (const e of [
       gsas2Bundle(structure, tofPowder, { instrument: { kind: "tof", difC: 22585.8 } }),
       refinementBundle("gsas2", structure, tofPowder, { params: [], bindings: [], phases: [second], instrument: { kind: "tof", difC: 22585.8 } }),

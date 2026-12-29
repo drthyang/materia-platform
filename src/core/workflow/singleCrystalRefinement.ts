@@ -64,11 +64,6 @@ import { parsonsQuotients, type ParsonsEstimate } from "@/core/diagnostics/absol
 import { mulVec } from "@/core/math/mat3";
 import type { Mat3, Vec3 } from "@/core/math/types";
 
-/** Structural kinds held fixed on load; freed via the table or staged sequence. */
-const STRUCTURAL_KINDS: ReadonlySet<ParameterKind> = new Set<ParameterKind>([
-  "positionShift", "bIso", "uAniso", "occupancy",
-]);
-
 export interface SingleCrystalSpec {
   readonly params: RefinementParameter[];
   readonly bindings: ParameterBinding[];
@@ -411,10 +406,10 @@ export function optimalScale(structure: StructureModel, dataset: SingleCrystalDa
   return den > 0 && num > 0 ? num / den : null;
 }
 
-/** Which structural rows the staged sequence unlocks (occupancy excluded). */
+/** The rows Refine structure frees: positions and ADPs. A tied row stays held. */
 export function guidedSingleCrystalParams(params: readonly RefinementParameter[]): RefinementParameter[] {
-  const unlock: ReadonlySet<ParameterKind> = new Set<ParameterKind>([...STRUCTURAL_KINDS].filter((k) => k !== "occupancy"));
-  return params.map((p) => (unlock.has(p.kind) ? { ...p, fixed: false } : { ...p }));
+  const unlock: ReadonlySet<ParameterKind> = new Set<ParameterKind>(["positionShift", "bIso", "uAniso"]);
+  return params.map((p) => (unlock.has(p.kind) ? { ...p, fixed: !!p.expression } : { ...p }));
 }
 
 /** The plans of a fit: the reflections as indexed, and for each twin law the indices of the reflection that overlaps them, h′ = R·h. */

@@ -158,7 +158,7 @@ describe("coupled and secondary irreps, and the inverse query", { timeout: 600_0
     }
   });
 
-  it("irrepsFor(child): Pnma allows an R irrep and an M irrep, neither reaching it alone; secondary irreps exclude the primary", () => {
+  it("irrepsFor(child): Pnma allows an R irrep and an M irrep, neither reaching it alone; each irrep is listed once", () => {
     const R = analyse(221, [0.5, 0.5, 0.5]);
     const M = analyse(221, [0.5, 0.5, 0]);
     const imma = R.iso.flatMap((a) => a.subgroups).find((s) => s.identity.number === 74)!;
