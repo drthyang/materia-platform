@@ -645,7 +645,7 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
   };
 
   const names = atomLoop.rows.map(r => r[iLabel] ?? readSpecies(cifText(r[iType]) ?? "")?.element ?? "");
-  const { labels, repeated, labelNote } = uniqueLabels(names);
+  const { labels, repeated, labelNote } = uniqueLabels(names, loops.flatMap(l => l.rows.flat()));
   // Pair rows in file order only when the loop names every occurrence. Otherwise the original name stays on the first.
   const linked = ["_atom_site_aniso_label", "_materia_site_label", "_atom_site_moment_label"];
   for (const { headers, rows } of loops) {

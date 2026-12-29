@@ -18,10 +18,10 @@ export function freeLabel(base: string, taken: Set<string>, index: number, split
 
 export const LISTED = 6;
 
-/** Reserve every original name before assigning new ones, in file order. */
-export function uniqueLabels(names: string[]) {
-  const taken = new Set(names);
-  const first = new Set(taken);
+/** Reserve every original name, and the others the file uses, before assigning new ones in file order. */
+export function uniqueLabels(names: string[], others: string[] = []) {
+  const taken = new Set([...names, ...others]);
+  const first = new Set(names);
   const repeated = new Map<string, string[]>();
   const notes: string[] = [];
   const labels = names.map(name => {

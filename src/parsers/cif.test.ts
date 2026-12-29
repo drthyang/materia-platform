@@ -41,31 +41,50 @@ Fe1 0 0 0
 `;
 
 describe("repeated atom names", () => {
-  const oxygens = iron.replace("_atom_site_fract_x", "_atom_site_type_symbol _atom_site_fract_x")
-    .replace("Fe1 0 0 0", "O1 O 0 0 0\nO1 O .2 0 0");
-  const tensors = `loop_
+  const pair = iron.replace("_atom_site_fract_x", "_atom_site_type_symbol _atom_site_fract_x")
+    .replace("Fe1 0 0 0", "Fe1 Fe 0 0 0\nFe1 Fe .2 0 0");
+  const u = `loop_
 _atom_site_aniso.label
-_atom_site_aniso.U_11
-_atom_site_aniso.U_22
-_atom_site_aniso.U_33
-O1 .01 .02 .03
+_atom_site_aniso.U_11 _atom_site_aniso.U_22 _atom_site_aniso.U_33
+_atom_site_aniso.U_12 _atom_site_aniso.U_13 _atom_site_aniso.U_23
+`;
+  const first = u + "Fe1 .01 .02 .03 0 0 0\n";
+  const paired = first + "Fe1 .04 .05 .06 0 0 0\n";
+  const species = `loop_
+_materia_site_label _materia_site_species
+Fe1 56Fe
+Fe1 57Fe
+`;
+  const moments = `loop_
+_space_group_symop_magn_operation.xyz
+x,y,z,+1
+loop_
+_atom_site_moment.label _atom_site_moment.crystalaxis_z
+Fe1 1
+Fe1 2
 `;
 
-  it("pairs tensors and species in file order for each name", () => {
-    const { structure, labelNote } = parseCifWithSnaps(oxygens + tensors + `O1 .05 .06 .07
-loop_
-_materia_site_label
-_materia_site_species
-O1 16O
-O1 18O
-`);
-    expect(structure.sites.map(s => [s.label, s.isotope, s.adp.kind === "anisotropic" && s.adp.uAniso[0]]))
-      .toEqual([["O1", 16, .01], ["O1b", 18, .05]]);
-    expect(labelNote).toBe("Another atom named O1 is now O1b.");
+  it.each([
+    ["no extra row", paired + species, "Fe1b", [.01, .04], [56, 57], []],
+    ["an extra tensor", paired + "Fe1b .07 .08 .09 0 0 0", "Fe1c", [.01, .04], [], []],
+    ["an incomplete tensor", u + "Fe1b .07 ? ? 0 0 0", "Fe1c", [], [], []],
+    ["an extra species", species + "Fe1b 58Fe", "Fe1c", [], [56, 57], []],
+    ["an extra moment", moments + "Fe1b 3", "Fe1c", [], [], [["Fe1", 1], ["Fe1c", 2]]],
+    ["a bond", "loop_\n_geom_bond_atom_site_label_1 _geom_bond_atom_site_label_2\nFe1 Fe1b", "Fe1c", [], [], []],
+  ] as const)("pairs rows in file order with %s", (_, loops, second, u11, isotopes, expectedMoments) => {
+    const { structure, magnetic, labelNote } = parseMagneticCif(pair + loops);
+    const sites = structure.sites;
+    const labels = sites.map(s => s.label);
+    const matched = magnetic?.moments.filter(m => labels.includes(m.siteLabel)) ?? [];
+    expect(sites.flatMap(s => s.adp.kind === "anisotropic" ? [s.adp.uAniso[0]] : [])).toEqual(u11);
+    expect(sites.flatMap(s => s.isotope ?? [])).toEqual(isotopes);
+    expect(matched.map(m => [m.siteLabel, m.components[2]])).toEqual(expectedMoments);
+    expect(labels).toEqual(["Fe1", second]);
+    expect(labelNote).toBe(`Another atom named Fe1 is now ${second}.`);
   });
 
   it("keeps a lone tensor on the first atom", () => {
-    expect(parseCif(oxygens + tensors).sites.map(s => s.adp.kind)).toEqual(["anisotropic", "isotropic"]);
+    expect(parseCif(pair + first).sites.map(s => s.adp.kind)).toEqual(["anisotropic", "isotropic"]);
   });
 
   it("counts zero moments before skipping them and reserves names later in the file", () => {
