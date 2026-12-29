@@ -94,7 +94,7 @@ The authoritative schema is the `PowderPlotData` type in
 | `phases[].cell` | The refined cell (Å, degrees). |
 | `reflections.x` | The reflection's position on the data's axis, where the page draws its tick. |
 | `reflections.iCalc` | The reflection's calculated intensity on the pattern: its peak's part of `yCalc`, summed over the points. Over all reflections it adds up to the sum of `yCalc − background`, less what the `null` ones leave out and, on constant-wavelength data, the part of `yCalc` that comes from reflections just outside the data: their peaks reach in, and they are not listed. `null` if the reflection is outside the data, if more than half its peak is left out of the fit, or if it is negligible (under 10⁻⁶ of the phase's strongest line; under 10⁻⁴ for a magnetic one). |
-| `reflections.iObs` | The observed counterpart: `yObs − background` shared out among the calculated peaks (Rietveld's decomposition), summed the same way. It follows the model where peaks overlap. |
+| `reflections.iObs` | The observed counterpart: `yObs − background` shared out among the calculated peaks (Rietveld's decomposition), summed over the points of the fit and scaled to the whole peak. It follows the model where peaks overlap. |
 
 The reflections are one per powder line: a line's symmetry equivalents are
 listed once, under one representative index.
