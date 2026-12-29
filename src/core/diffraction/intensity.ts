@@ -1,9 +1,6 @@
 /**
  * Intensity models converting structure factors to observable intensities.
  *
- * Single crystal (this workbench refines on integrated Bragg intensities):
- *   I(hkl) = scale · |F|²                        (optionally × Lorentz)
- *
  * Powder (constant-wavelength):
  *   I(hkl) = scale · m · Lp(θ) · |F|²
  * where m is the reflection multiplicity and Lp is the Lorentz(-polarization)
@@ -18,7 +15,6 @@
  * Index of every equation: docs/EQUATIONS.md.
  */
 
-import { isSatelliteIndex } from "@/core/diffraction/satellites";
 import type { Radiation } from "@/core/diffraction/types";
 import type { SpaceGroup, StructureModel, UnitCell } from "@/core/crystal/types";
 import type { Vec3 } from "@/core/math/types";
@@ -276,16 +272,4 @@ export function powderPeakIntensities(
     peaks.push({ h: r.h, k: r.k, l: r.l, d: r.d, twoTheta, intensity });
   }
   return peaks;
-}
-
-/** Single-crystal calculated intensities aligned with an observed hkl list; none at a satellite. */
-export function singleCrystalIntensity(
-  model: StructureModel,
-  radiation: Radiation,
-  h: number,
-  k: number,
-  l: number,
-  scale: number,
-): number {
-  return isSatelliteIndex(h, k, l) ? 0 : scale * nuclearStructureFactorSquared(model, radiation, h, k, l);
 }

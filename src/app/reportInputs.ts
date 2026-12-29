@@ -17,7 +17,7 @@ import { crystalSystem } from "@/core/crystal/cellConstraints";
 import { structureToCif, type CifRefinementMeta } from "@/core/export/cif";
 import { formatWithEsd } from "@/core/export/cif";
 import { EIGHT_PI_SQUARED, isHydrogen } from "@/core/crystal/adp";
-import { ridingSummary, sharedUGroups } from "@/core/crystal/riding";
+import { ownPositionWithU, ridingSummary, sharedUGroups } from "@/core/crystal/riding";
 import { floatingOrigins } from "@/core/crystal/polarOrigin";
 import { improper, parsonsOfModel } from "@/core/workflow/singleCrystalRefinement";
 import { restraintCount, restraintReport } from "@/core/crystal/restraints";
@@ -716,8 +716,8 @@ function hydrogenRow(structure: StructureModel, params: readonly RefinementParam
   const hydrogens = structure.sites.filter((site) => isHydrogen(site));
   if (hydrogens.length === 0) return [];
   const riding = new Set((structure.riding ?? []).filter((r) => r.geometry !== "free").map((r) => r.site));
-  const placed = (structure.riding ?? []).filter((r) => r.geometry === "free").map((r) => r.site);
-  const own = hydrogens.filter((h) => !riding.has(h.label) && !placed.includes(h.label));
+  const placed = (structure.riding ?? []).filter((r) => r.geometry === "free");
+  const own = hydrogens.filter((h) => !riding.has(h.label) && !placed.some((r) => r.site === h.label));
   const free = new Set(params.filter((p) => !p.fixed && !p.expression).map((p) => p.id));
   const refined = own.filter((h) => bindings.some((b) => b.targetKey === h.label && free.has(b.parameterId)));
   // Each shared U_iso as refined, U = B/8π², with its esd.
@@ -728,7 +728,7 @@ function hydrogenRow(structure: StructureModel, params: readonly RefinementParam
     return `B_shared_${key}: U_iso ${withEsd(p.value / EIGHT_PI_SQUARED, e, 4)} Å² for ${labels.length} hydrogens`;
   }).filter(Boolean);
   const parts = [
-    ...(riding.size + placed.length > 0 ? [`${riding.size > 0 ? `${riding.size} riding on ${riding.size === 1 ? "its parent" : "their parents"}` : ""}${riding.size > 0 && placed.length > 0 ? ", " : ""}${placed.length > 0 ? `${placed.length} (${placed.join(", ")}) with ${placed.length === 1 ? "its position" : "their positions"} refined and U_iso riding` : ""} (${ridingSummary(structure)}${shared.length ? `; ${shared.join("; ")}` : ""})`] : []),
+    ...(riding.size + placed.length > 0 ? [`${riding.size > 0 ? `${riding.size} riding on ${riding.size === 1 ? "its parent" : "their parents"}` : ""}${riding.size > 0 && placed.length > 0 ? ", " : ""}${placed.length > 0 ? `${placed.length} (${placed.map((r) => r.site).join(", ")}) ${ownPositionWithU(placed, " and U_iso riding")}` : ""} (${ridingSummary(structure)}${shared.length ? `; ${shared.join("; ")}` : ""})`] : []),
     ...(refined.length > 0 ? [`${refined.length} refined on ${refined.length === 1 ? "its" : "their"} own (${refined.map((h) => h.label).join(", ")})`] : []),
     ...(own.length > refined.length ? [`${own.length - refined.length} held at the input positions and U_iso`] : []),
   ];

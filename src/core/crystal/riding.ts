@@ -11,7 +11,7 @@
  * B, C, N, O, Si, P or S; a metal's hydrogens ride at their offset):
  *  - AFIX 43: an sp² X–H on the external bisector of the parent's two neighbours;
  *  - AFIX 137: a methyl (or NH₃) whose three hydrogens rotate about the
- *    neighbour–parent axis, tetrahedral, the torsion refined;
+ *    neighbour–parent axis in a tetrahedral arrangement;
  *  - AFIX 147: a hydroxyl's (or thiol's) hydrogen rotating about its axis so;
  *  - AFIX 23: a methylene's two hydrogens in the plane bisecting X–C–Y, the
  *    H–C–H angle following X–C–Y as SHELXL's does;
@@ -44,7 +44,7 @@ const GROUP_PARENTS: ReadonlySet<string> = new Set(["B", "C", "N", "O", "Si", "P
 export type IdealGeometry = "aromatic" | "methyl" | "hydroxyl" | "methylene" | "methine";
 const IDEAL: ReadonlySet<RidingRule["geometry"]> = new Set<RidingRule["geometry"]>(["aromatic", "methyl", "hydroxyl", "methylene", "methine"]);
 export const isIdealized = (rule: RidingRule): boolean => IDEAL.has(rule.geometry);
-/** A group with a torsion that refines (AFIX 137 and 147). */
+/** A group with a torsion that can be refined (AFIX 137 and 147). */
 export const isRotating = (rule: RidingRule): boolean => rule.geometry === "methyl" || rule.geometry === "hydroxyl";
 
 /** SHELXL's AFIX number for each geometry (0: the position refines). */
@@ -579,33 +579,35 @@ const distanceRange = (ds: readonly number[]): string => {
 /** Each geometry in words, with SHELXL's AFIX. */
 export const RIDING_GEOMETRY_TEXT: Readonly<Record<RidingRule["geometry"], string>> = {
   aromatic: "sp² X–H on the bisector (AFIX 43)",
-  methyl: "methyl hydrogens rotating, the torsion refined (AFIX 137)",
-  hydroxyl: "hydroxyl hydrogens rotating, the torsion refined (AFIX 147)",
+  methyl: "methyl hydrogens rotating about the parent's bond (AFIX 137)",
+  hydroxyl: "hydroxyl hydrogens rotating about the parent's bond (AFIX 147)",
   methylene: "CH₂ hydrogens, H–C–H from X–C–Y (AFIX 23)",
   methine: "tertiary X–H opposite three neighbours (AFIX 13)",
   fixed: "at their present offset (AFIX 3)",
-  free: "with their positions refined, only U_iso riding",
+  free: "with positions of their own",
 };
 
-/** A History step's label for a riding model: the hydrogens that ride, and those that refine their positions with U riding. */
+export const ownPositionText = (n: number): string => n === 1 ? "with a position of its own" : RIDING_GEOMETRY_TEXT.free;
+export const ownPositionWithU = (rules: readonly RidingRule[], suffix = " and U riding"): string =>
+  ownPositionText(rules.length) + (rules.some((r) => r.uShared !== undefined) ? "" : suffix);
+
+/** History records the riding model independently of which rows are free. */
 export function ridingStepLabel(rules: readonly RidingRule[]): string {
-  const free = rules.filter((r) => r.geometry === "free").length;
-  const riders = rules.length - free;
+  const free = rules.filter((r) => r.geometry === "free");
+  const riders = rules.length - free.length;
   const groups = sharedUGroups(rules);
   const sharing = [...groups.values()].reduce((t, g) => t + g.length, 0);
-  return `${riders} hydrogen${riders === 1 ? "" : "s"} riding${free ? `, ${free} refined with U riding` : ""}${sharing ? `, ${sharing} sharing ${groups.size === 1 ? "one refined U" : `${groups.size} refined U`}` : ""}`;
+  return `${riders} hydrogen${riders === 1 ? "" : "s"} riding${free.length ? `, ${free.length} ${ownPositionWithU(free)}` : ""}${sharing ? `, ${sharing} sharing ${groups.size === 1 ? "one" : groups.size} U_iso` : ""}`;
 }
 
-/** A group's U_iso in words: the factors of those that ride, and the shared refined U_iso of the rest. */
+/** A group's U_iso in words: the factors of those that ride, and the shared U_iso of the rest. */
 function uText(these: readonly RidingRule[]): string {
   const riding = these.filter((r) => r.uShared === undefined);
-  const shared = these.filter((r) => r.uShared !== undefined);
   const factors = [...new Set(riding.map((r) => r.uFactor))].sort((a, b) => a - b).join(" or ");
-  const keys = [...new Set(shared.map((r) => r.uShared!))];
-  const refined = `${keys.length === 1 ? "one shared U_iso" : `${keys.length} shared U_iso`} refined (${keys.map((k) => `B_shared_${k}`).join(", ")})`;
-  if (shared.length === 0) return `U_iso ${factors}·U_eq`;
-  if (riding.length === 0) return refined;
-  return `U_iso ${factors}·U_eq, ${shared.length} with ${refined}`;
+  const keys = [...sharedUGroups(these).keys()];
+  if (keys.length === 0) return `U_iso ${factors}·U_eq`;
+  const shared = `${keys.length === 1 ? "one" : keys.length} shared U_iso (${keys.map((k) => `B_shared_${k}`).join(", ")})`;
+  return riding.length ? `U_iso ${factors}·U_eq, ${these.length - riding.length} with ${shared}` : shared;
 }
 
 /** The riding hydrogens in a line: how many of each geometry, their X–H distances and U factors. */
@@ -620,7 +622,7 @@ export function ridingSummary(model: StructureModel): string {
     const placed = ds.filter((x) => x.geometry === g);
     const n = new Set(these.map((r) => r.parent)).size;
     const groups = g === "methyl" || g === "methylene" ? ` in ${n} group${n === 1 ? "" : "s"}` : "";
-    const what = g === "free" ? `with ${these.length === 1 ? "its position" : "their positions"} refined${these.every((r) => r.uShared !== undefined) ? "" : ", only U_iso riding"}` : RIDING_GEOMETRY_TEXT[g];
+    const what = g === "free" ? ownPositionWithU(these, ", only U_iso riding") : RIDING_GEOMETRY_TEXT[g];
     // Each kind of parent at its own distance (SHELXL's C–H and N–H differ): one range per parent element.
     const kinds = [...new Set(placed.map((x) => element.get(parentOf.get(x.site) ?? "") ?? "X"))];
     const lengths = placed.length === 0 ? ""
