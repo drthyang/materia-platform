@@ -130,7 +130,7 @@ function withMagneticPresent(steps: readonly Step[], present: boolean, hint: str
  * open and is part of the keyed engines' mount keys, so their initializers
  * run against the workspace; each engine reads its block once, at mount.
  * A block is for the data it was saved with: a page that opens later on other
- * data (a new file after another page, or data with another id) does not get it.
+ * data (a new file after another page, or data with another id) starts fresh.
  */
 interface ProjectRestore {
   readonly token: number;
@@ -267,6 +267,8 @@ export function App(): JSX.Element {
   // A user-facing problem from the last project open. The app has no status
   // bar (status goes to the console), but a refused file must be seen.
   const [notice, setNotice] = useState<string | null>(null);
+  // The open page says so of itself (useTellShell): it took nothing of the project's values and settings. Until ✕ or the next data file.
+  const [startedFresh, setStartedFresh] = useState(false);
   /** The warning of an earlier save as the opened project or step has it, which can stand first in the notice. */
   const reminder = useRef<string | undefined>(undefined);
   // When a CIF names a space group that fits several settings (e.g. "F d -3 m",
@@ -652,7 +654,7 @@ export function App(): JSX.Element {
           clearCifNotice();
           showSnapNote(snapped, file.name, leftAsRead, nearSpecialNote(parsed));
           if (replace) recordNow("edit"); // unrecorded changes become a step first
-          setPage(structurePage({ ...parsed, id: "loaded" }));
+          setPage(structurePage(parsed));
           setInsFile({ structure: parsed, name: file.name, wavelength: instructions.wavelength, ...(instructions.hklf !== undefined ? { hklf: instructions.hklf } : {}), notes: shelxNotes(instructions) });
           setOwnStructure(true);
           setDemoActive(false);
@@ -664,8 +666,7 @@ export function App(): JSX.Element {
         if (replace) recordNow("edit");
         clearCifNotice();
         showSnapNote(snapped, file.name, [], nearSpecialNote(parsed), symbolNote, numberNote);
-        const model = magnetic ? { ...magnetic, structureId: "loaded" } as MagneticModel : undefined;
-        setPage(structurePage({ ...parsed, id: "loaded" }, model));
+        setPage(structurePage(parsed, magnetic ?? undefined));
         setInsFile(null);
         setOwnStructure(true);
         setDemoActive(false);
@@ -1020,11 +1021,12 @@ export function App(): JSX.Element {
   }
 
   /**
-   * A data file has been read and is going on the page: why an earlier one was
-   * not goes. Called once nothing can refuse the file any more, as every other
-   * change to the page is, so that a refused file leaves the page as it was.
+   * A data file is going on the page: why an earlier one was not goes. Called once
+   * nothing can refuse the file any more, so that a refused file changes nothing.
+   * `readAgain`: the file already on the page, now as neutron data, keeps its line.
    */
-  function dataAccepted(): void {
+  function dataAccepted(readAgain = false): void {
+    if (!readAgain) setStartedFresh(false);
     setNotice((n) => (n?.startsWith(DATA_NOT_LOADED) || n?.startsWith(MAGNETIC_DATA_NOT_LOADED) || n?.startsWith(ROWS_LEFT_OUT) || n?.startsWith(READ_NOTE) ? null : n?.replace(NOT_KEPT, "").trim() || null));
     setRadiationNotice(null);
     // Any data load is the user's own content — no longer the pristine demo.
@@ -1077,7 +1079,7 @@ export function App(): JSX.Element {
             : readPdfData(text, { id: `${structure.id}-pdf`, filename: file.name, ...(pdfRadiation ? { scatteringType: pdfRadiation } : {}) });
           const parsed = read.pattern;
           if (parsed.points.length < 3) throw new Error(`fewer than 3 usable G(r) rows${leftOutNote(read.leftOut)}`);
-          dataAccepted();
+          dataAccepted(pdfRadiation !== undefined);
           sayLeftOut(file.name, read.leftOut);
           setScNuclearDataset(null);
           setPdfDataset(parsed);
@@ -1503,16 +1505,10 @@ export function App(): JSX.Element {
     writeGpuPreference(on);
   }, []);
   // Does the CURRENT model include magnetic moments? The shell owns the powder
-  // session, so it reads that directly; the single-crystal and PDF engines own
-  // theirs and report it (one flag each — both can be mounted at once, and the
-  // active technique decides which counts).
-  const [scMagnetic, setScMagnetic] = useState(false);
-  const [pdfMagnetic, setPdfMagnetic] = useState(false);
-  const magneticInModel = pdfDataset
-    ? pdfMagnetic
-    : scDataset
-      ? scMagnetic
-      : !!session.magnetic && session.magnetic.moments.length > 0;
+  // session, so it reads that directly; the single-crystal and PDF engines, of
+  // which one at most is mounted, own theirs and report it.
+  const [pageMagnetic, setPageMagnetic] = useState(false);
+  const magneticInModel = pdfDataset || scDataset ? pageMagnetic : !!session.magnetic && session.magnetic.moments.length > 0;
   const headerSteps = hasContent
     ? withMagneticPresent(
         pdfDataset ? pdfSteps(pdfDataset, session.extraPhases.length) : scDataset ? SC_STEPS : STEPS,
@@ -1549,15 +1545,15 @@ export function App(): JSX.Element {
         gpu={{ enabled: gpuEnabled, onChange: setGpu }}
         {...(hasContent ? { history: stepHistory } : {})}
       />
-      {noticeShown && (
+      {(noticeShown || startedFresh) && (
         <div role="alert" style={noticeBar}>
-          <span style={{ flex: 1 }}>{noticeShown}</span>
-          {settingChoice?.candidates.map((c) => (
+          <span style={{ flex: 1 }}>{[startedFresh && STARTED_FRESH, noticeShown].filter(Boolean).join(" ")}</span>
+          {noticeShown && settingChoice?.candidates.map((c) => (
             <button key={c.symbol} onClick={() => settingChoice.pick(c.symbol)} style={noticeAction} title={`Hall symbol ${c.hall}`}>
               Use {c.symbol} ({c.description})
             </button>
           ))}
-          <button onClick={() => { setNotice(null); setSettingChoice(null); }} style={noticeClose} title="Dismiss">✕</button>
+          <button onClick={() => { setNotice(null); setStartedFresh(false); setSettingChoice(null); }} style={noticeClose} title="Dismiss">✕</button>
         </div>
       )}
       {radiationNotice && (
@@ -1632,7 +1628,7 @@ export function App(): JSX.Element {
         // id so a new file remounts with a fresh parameter set.
         <WorkbenchErrorBoundary resetKeys={[pdfDataset, structure, session.extraPhases, restore.token]} onClear={clearWorkbench}>
         <main className="wb-main" style={{ flex: 1 }}>
-          <PdfWorkbench onMagneticPresent={setPdfMagnetic} onNotice={setNotice} key={`${pdfDataset.id}#${restore.token}`} structure={structure} pattern={pdfDataset} extraPhases={session.extraPhases} ownStructure={ownStructure} client={client.current} step={step} onStep={setStep} exportsRef={pdfExports} onLoadData={onLoadData} onLoadCif={onLoadCif} onReplaceCif={onReplaceCif} onAddPhase={onAddPhase} onRemovePhase={onRemovePhase} {...(demo === "pdf" ? { presetValues: gata4se8PdfExample().refinedParams, presetFitRange: gata4se8PdfExample().fitRange } : {})} {...(restore.pdf?.pattern === pdfDataset ? { restore: restore.pdf } : {})} stepHistory={stepHistory} agentLink={agentLink} />
+          <PdfWorkbench onMagneticPresent={setPageMagnetic} onStartedFresh={setStartedFresh} onNotice={setNotice} key={`${pdfDataset.id}#${restore.token}`} structure={structure} pattern={pdfDataset} extraPhases={session.extraPhases} ownStructure={ownStructure} client={client.current} step={step} onStep={setStep} exportsRef={pdfExports} onLoadData={onLoadData} onLoadCif={onLoadCif} onReplaceCif={onReplaceCif} onAddPhase={onAddPhase} onRemovePhase={onRemovePhase} {...(demo === "pdf" ? { presetValues: gata4se8PdfExample().refinedParams, presetFitRange: gata4se8PdfExample().fitRange } : {})} {...(restore.pdf ? { restore: restore.pdf } : {})} stepHistory={stepHistory} agentLink={agentLink} />
         </main>
         </WorkbenchErrorBoundary>
       )}
@@ -1641,7 +1637,7 @@ export function App(): JSX.Element {
         // the dataset id so a new file remounts with a fresh parameter set.
         <WorkbenchErrorBoundary resetKeys={[scDataset, scMagneticDataset, structure, restore.token]} onClear={clearWorkbench}>
         <main className="wb-main" style={{ flex: 1 }}>
-          <SingleCrystalWorkbench onMagneticPresent={setScMagnetic} onNotice={setNotice} key={`${scDataset.id}#${restore.token}`} structure={structure} dataset={scDataset} magneticDataset={scMagneticDataset} client={client.current} step={step} onStep={setStep} {...(instrumentLoaded && instrument.kind === "constantWavelength" && instrument.radiationKind ? { instrumentProbe: instrument.radiationKind } : {})} exportsRef={scExports} onLoadData={onLoadData} onLoadMagneticData={onLoadMagneticData} onLoadCif={onLoadCif} {...(restore.singleCrystal ? (restore.singleCrystal.dataset === scDataset ? { restore: restore.singleCrystal } : { carriedRadiation: restore.singleCrystal }) : {})} {...(structureFile ? { structureFileNotes: structureFile.notes, structureFileName: structureFile.name } : {})} stepHistory={stepHistory} agentLink={agentLink} />
+          <SingleCrystalWorkbench onMagneticPresent={setPageMagnetic} onStartedFresh={setStartedFresh} onNotice={setNotice} key={`${scDataset.id}#${restore.token}`} structure={structure} dataset={scDataset} magneticDataset={scMagneticDataset} client={client.current} step={step} onStep={setStep} {...(instrumentLoaded && instrument.kind === "constantWavelength" && instrument.radiationKind ? { instrumentProbe: instrument.radiationKind } : {})} exportsRef={scExports} onLoadData={onLoadData} onLoadMagneticData={onLoadMagneticData} onLoadCif={onLoadCif} {...(restore.singleCrystal ? { restore: restore.singleCrystal } : {})} {...(structureFile ? { structureFileNotes: structureFile.notes, structureFileName: structureFile.name } : {})} stepHistory={stepHistory} agentLink={agentLink} />
         </main>
         </WorkbenchErrorBoundary>
       )}
@@ -1700,6 +1696,7 @@ const copyrightBar: React.CSSProperties = { display: "grid", gridTemplateColumns
 const footerCredits: React.CSSProperties = { display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "2px 8px" };
 const footerLink: React.CSSProperties = { color: theme.secondary, textDecoration: "none" };
 
+const STARTED_FRESH = "The new data start from the structure. Earlier refined values and settings are only in a project file saved before.";
 /** How the notice of a data file that was refused starts; the next data load clears it. */
 const DATA_NOT_LOADED = "Data load failed";
 const MAGNETIC_DATA_NOT_LOADED = "Magnetic data load failed";

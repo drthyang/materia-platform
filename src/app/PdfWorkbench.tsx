@@ -18,7 +18,7 @@ import type { AgentLink } from "@/agent/link";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { EngineExportsRef } from "@/app/workbenchEngine";
 import type { PdfWorkspace } from "@/core/project/types";
-import { useOnChange } from "@/app/useOnChange";
+import { useOnChange, useTellShell } from "@/app/useOnChange";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfPattern } from "@/core/diffraction/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
@@ -94,7 +94,7 @@ function rwInk(rw: number): string {
   return color.warnInk;
 }
 
-export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructure = false, client, step = 0, onStep, onMagneticPresent, onNotice, exportsRef, onLoadData, onLoadCif, onReplaceCif, onAddPhase, onRemovePhase, presetValues, presetFitRange, restore, stepHistory, agentLink }: {
+export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructure = false, client, step = 0, onStep, onMagneticPresent, onStartedFresh, onNotice, exportsRef, onLoadData, onLoadCif, onReplaceCif, onAddPhase, onRemovePhase, presetValues, presetFitRange, restore, stepHistory, agentLink }: {
   structure: StructureModel;
   pattern: PdfPattern;
   /** Active workflow step (0 = refinement, 1 = magnetic PDF analysis). */
@@ -103,6 +103,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   /** Report whether an mPDF spin model is part of the fit, so the shell's header
    *  can light the Magnetic chip from the nuclear page. */
   onMagneticPresent?: (present: boolean) => void;
+  /** Report that this page opened on other data than those of the project before it. */
+  onStartedFresh?: (fresh: boolean) => void;
   /** Show a notice in the shell or clear it after a successful CIF load. */
   onNotice?: NoticeSetter;
   /** Additional crystallographic phases (multi-phase G(r) sum). */
@@ -125,14 +127,16 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   /** Fit window to open with (demo snapshots refine a specific window). */
   presetFitRange?: { min: number; max: number };
   /** A saved PDF workspace to reopen (project open). The shell remounts this
-   *  page with a fresh key when it opens a project; the workspace seeds the
-   *  initial state and overlays the saved parameter rows onto the spec. */
+   *  page with a fresh key when it opens a project. The workspace seeds the
+   *  initial state and the parameter rows; data other than its own take none. */
   restore?: PdfWorkspace;
   /** The shell's step history: recorded at this page's refinements and model changes. */
   stepHistory?: HistoryBinding;
   /** Where this page publishes its Agent port (agent/port.ts). */
   agentLink?: AgentLink;
 }): JSX.Element {
+  const [restoring] = useState(restore?.pattern === pattern ? restore : undefined);
+  useTellShell(!!restore && !restoring, onStartedFresh);
   // The page: what was loaded and every setting that is saved with a project
   // or changes the fit (pdfPage.ts, whose operations the Agent's headless page
   // runs too). Each change returns the next page with its rows already
@@ -143,7 +147,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     pdfPage(structure, pattern, {
       extraPhases,
       preset: { ...(presetValues ? { values: presetValues } : {}), ...(presetFitRange ? { fitRange: presetFitRange } : {}) },
-      ...(restore ? { restore } : {}),
+      ...(restoring ? { restore: restoring } : {}),
     }),
   );
   // The page as it is now, for a fit or scan that lands after a change.
@@ -281,12 +285,8 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
     stepHistory?.requestStep("settings", anisotropic ? "Anisotropic ADPs" : "Isotropic ADPs");
   }
 
-  // Tell the shell whether a spin model is in the fit (the header's Magnetic
-  // chip lights up from the nuclear page); withdrawn when this engine unmounts.
-  useEffect(() => {
-    onMagneticPresent?.(!!spinFit && spinFit.magnetic.moments.length > 0);
-  }, [onMagneticPresent, spinFit]);
-  useEffect(() => () => onMagneticPresent?.(false), [onMagneticPresent]);
+  // The header's Magnetic chip lights up from the nuclear page.
+  useTellShell(!!spinFit && spinFit.magnetic.moments.length > 0, onMagneticPresent);
 
   /** The Refine button. Resolves to why it did not finish, or null when it did (the Agent reads it). */
   async function runRefine(): Promise<string | null> {
