@@ -14,6 +14,7 @@
     "test": "vitest run",
     "test:local-xrd": "LOCAL_XRD_REQUIRED=1 vitest run src/core/workflow/realPowderXRD.test.ts",
     "test:mag-diagnostic": "MAG_DIAGNOSTIC=1 vitest run src/core/workflow/mn3ga350KDiagnostic.test.ts",
+    "check:standard": "STANDARD_CHECK=1 vitest run src/app/standardCheck.test.ts",
     "test:watch": "vitest",
     "eval:agent": "MATERIA_AGENT_EVAL=1 vitest run src/agent/evals/live.test.ts",
     "typecheck": "tsc -b --noEmit",

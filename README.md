@@ -55,6 +55,7 @@ npm run dev        # then open http://localhost:5173/materia-platform/
 ```
 
 - `npm run test`: unit, regression and scripted agent-eval tests (Vitest)
+- `npm run check:standard`: three known refinements from file to report, against outside values ([data needed](docs/VALIDATION.md#the-standard-check))
 - `npm run typecheck`, `npm run lint`: TypeScript and ESLint
 - `npm run build`, `npm run preview`: the production build, and a local server for it
 - `npm run mcp`: build and serve the MCP server ([agent tools](docs/AGENT_TOOLS.md))

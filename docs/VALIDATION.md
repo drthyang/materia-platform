@@ -143,6 +143,32 @@ Golden inputs live in two places:
   and WinGX outputs), read through `src/testSupport`; these tests skip when
   the folder is absent.
 
+### The standard check
+
+`npm run check:standard` takes three cases from the files to the saved report, on the page's own functions (without a
+browser), and compares the numbers in the report with values MATERIA did not make. It prints a table and takes about
+12 seconds. The allowed differences were written down before the first run; a case that fails is a fault to find, not a
+difference to widen. `src/app/standardCheck.test.ts`.
+
+| Case | Outside value | Allowed difference |
+| --- | --- | --- |
+| 1. Lead sulfate, neutrons of 1.909 Å, D1A | GSAS-II on the same files with the same values free (`scripts/standard-check/gsas2_pbso4.py`, kept in `gsas2_pbso4.json`) | cell, free positions and B within 2 of GSAS-II's esds; wR within 0.3 percentage points |
+| 2. Silicon, time of flight, simulated by GSAS-II with counting noise | the values it was simulated with, a = 5.431 Å and B = 0.474 Å² | within 3 of MATERIA's esds, and the cell within 1 part in 10,000 |
+| 3. "1b", aluminium and gallium on one site, X-rays | the authors' SHELXL refinement: aluminium share 0.844(2), R1 2.04 %, wR2 5.04 %, Flack 0.435(15) | share ±0.004; R1 and wR2 ±0.1 percentage points; Flack ±0.015 |
+
+`npm test` runs case 2 only. The files of cases 1 and 3 are public but have no clear licence, so they are not in the
+repository; in the standard check a missing file is a failure. They are read from
+`~/.local/share/materia-standard-check` (MATERIA_CHECK_DIR names another folder):
+
+- `pbso4/PBSO4.CWN`, `pbso4/inst_d1a.prm`, `pbso4/PbSO4-Wyckoff.cif`: from `tests/testinp` of the GSAS-II repository;
+- `GSAS-II-tutorials/sc/1b.cif`: from `MerohedralTwins/data` of AdvancedPhotonSource/GSAS-II-tutorials.
+
+Shown to fail (2026-12-28, on a throwaway copy): every 2θ line 0.02 % too high (case 1, the cell); every time of flight
+0.02 % late (case 2, the cell); the scattering length of lead 2 % or oxygen 2 % too high (case 1, B alone); one electron too many
+in aluminium's form factor (case 3, the share). Not covered: magnetic structures, PDF, an atom position from
+time-of-flight data, and the page's buttons. Silicon alone cannot show a wrong scattering length: the scale takes it up. Its B
+lies just inside the allowed difference (0.4765(10) against 0.4737 Å² on 2026-12-28): if it ever fails, look for the cause first.
+
 ### The local magnetic data folder
 
 The owner's local magnetic TOF dataset (POWGEN) is unpublished, as are the
