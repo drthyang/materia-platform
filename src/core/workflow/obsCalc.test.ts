@@ -69,7 +69,7 @@ describe("powderReflectionObsCalc (Rietveld decomposition)", () => {
     });
     expect(powderPointWeights(pattern).every((w) => w > 0)).toBe(true);
     const rows = powderReflectionObsCalc(structure, pattern, params, bindings, { shape: "pseudoVoigt" });
-    // Row count and intensities from the base commit 559ae3f, to ten significant digits.
+    // Row count and intensities from main before this change (75cd1139), to ten significant digits.
     expect(rows).toHaveLength(44);
     expect(rows[0]!.iObs.toPrecision(10)).toBe("10703934.08");
     expect(rows[0]!.iCalc.toPrecision(10)).toBe("10687901.79");
