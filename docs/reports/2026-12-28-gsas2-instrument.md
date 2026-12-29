@@ -1,0 +1,23 @@
+# The instrument in the GSAS-II bundle
+
+**Net −19 program lines** (52 added, 71 removed, without tests and docs). Each test failed first and again with its fix removed. In the table, `\n` starts a new file line.
+
+| Error and cause | Before | After | Test that failed |
+| --- | --- | --- | --- |
+| D07 / E02. The patch omitted both edited constants and missed parentheses in keys. | `Polariz.:0.7\nI(L2)/I(L1):0.5` | `Polariz.:0.99\nI(L2)/I(L1):0.1` | writes the edited X-ray constants before and after reopening, on the page and through MCP |
+| D08. U consumed the rest of its line. | `U:4` | `U:4\nV:-2\nW:8\nX:6\nY:7` | patches every pair on a shared line, writing U, V, W as variances |
+| D09 / E15. A second difC search ignored the recorded bank. | `Bank:1\ndifC:8000\n2-theta:40` | `Bank:2\ndifC:8000\nZero:5\n2-theta:75\nfltPath:32\nAzimuth:12\nZ:4` | writes the session bank after an unread bank (equal difC) |
+| T-1b. The generator used fixed zeros without a fitted profile. | `X:0\nY:0\nZ:0` | `X:9\nY:10\nZ:11` | preserves each TOF profile coefficient from the instrument |
+
+A key written in other capitals (`difc:`), which the page reads, is now patched too. A copy keeps the file's own line endings.
+
+The README's sentence on a patched file now reads: "with the refined profile (zero, peak shape, calibration) and any edited X-ray constants written in; every other value is unchanged." It said "every other line", which is not so where values shared a line.
+
+**Against main.** 19 bundles with invented files. In the ordinary ones (X-ray with one and two wavelengths, neutron, one and five time-of-flight banks, no instrument file, with and without a fit) only that sentence differs. The instrument files are identical, byte for byte.
+
+## Not done
+
+- A file without a `Polariz.` or `I(L2)/I(L1)` line gets none, so an edit of that constant on the page is not in the bundle.
+- Bank headings GSAS-II does not write itself (`#bank 2`, `# Bank 2`) are not taken as headings, as the page does not either. The original file then goes out unpatched and the README says so. Main cut out one bank.
+- As on main, a file of one bank with a `#Bank 1` heading goes out unpatched, and the README says so.
+- The bundle was not opened in GSAS-II. The full suite ran only in CI.

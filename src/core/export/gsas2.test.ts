@@ -4,17 +4,22 @@ import type { InstrumentParameters } from "@/core/diffraction/instrument";
 import { instrumentToInstprm, buildGpxScript, gsas2SampleTerms, GSAS2_NO_SIZE, GSAS2_CW_NO_SAMPLE_TERMS, type Gsas2SampleTerms } from "@/core/export/gsas2";
 
 describe("instrumentToInstprm", () => {
-  it("preserves each TOF profile coefficient", () => {
+  it.each([
+    ["from the instrument", { gamX: 9, gamY: 10, gamZ: 11 }, undefined],
+    ["from the fit", { gamX: 1, gamY: 2, gamZ: 3 }, { X: 9, Y: 10, Z: 11 }],
+  ] as const)("preserves each TOF profile coefficient %s", (_, widths, fit) => {
     const out = instrumentToInstprm({
       kind: "tof", difC: 8100, difA: -12, difB: 13, zero: 14,
       alpha: 0.1, beta0: 0.2, beta1: 0.3, betaQ: 0.4, sig0: 5, sig1: 6, sig2: 7, sigQ: 8,
-    }, { X: 9, Y: 10, Z: 11 });
+      ...widths,
+    }, fit);
     // GSAS-II PNT uses the same units. σ² = 5 + 6d² + 7d⁴ + 8d, γ = 9d + 10d² + 11.
     const terms = out.split("\n").filter((line) => /^(dif[ABC]|Zero|alpha|beta-.|sig-.|[XYZ]):/.test(line));
     expect(terms).toEqual([
       "difC:8100", "difA:-12", "difB:13", "Zero:14", "alpha:0.1", "beta-0:0.2", "beta-1:0.3", "beta-q:0.4",
       "sig-0:5", "sig-1:6", "sig-2:7", "sig-q:8", "X:9", "Y:10", "Z:11",
     ]);
+    expect(parseInstrumentParameters(out)).toMatchObject({ gamX: 9, gamY: 10, gamZ: 11 });
   });
 
   it("writes a TOF (PNT) file with the expected key set", () => {

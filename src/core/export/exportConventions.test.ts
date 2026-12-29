@@ -12,7 +12,8 @@ import { buildSpaceGroup } from "@/core/crystal/spaceGroups";
 import { structureToPcr, fullprofOccupancy } from "@/core/export/fullprof";
 import { patchInstprm, buildGpxScript } from "@/core/export/gsas2";
 import { powderDataFullProf, hklf4ScaleFactor, singleCrystalHkl } from "@/core/export/data";
-import { refinementBundle, fullprofBundle } from "@/core/export/bundle";
+import { refinementBundle, fullprofBundle, gsas2Bundle } from "@/core/export/bundle";
+import { readInstprmFile } from "@/core/diffraction/gsasInstprm";
 
 // LaMnO3 (here in the standard P n m a setting) — the real FullProf template
 // (LaMn50K, Pbnm) writes La/Mn/O1 at Occ 0.5 (m = 4 of 8) and O2 at 1.0.
@@ -153,6 +154,26 @@ describe("GSAS-II pieces", () => {
       "sig-1:12",
       "fltPath:63.183",
     ]);
+  });
+
+  it("patches every pair on a shared line, writing U, V, W as variances", () => {
+    const text = "# keep; U:100\nType:PNC\nLam:2.597\nU:2.0; V:-1.0; W:3.0; X:1; Y:2\n";
+    const factor = 8 * Math.LN2;
+    const caglioti = { u: 4 * factor, v: -2 * factor, w: 8 * factor };
+    const entries = gsas2Bundle(lamno3, cwPattern, {
+      rawInstrument: { name: "beam.instprm", text },
+      profile: { caglioti, lorentzian: { x: 6, y: 7 } },
+    });
+    const out = entries.find((e) => e.name === "LaMnO3.instprm")!.data as string;
+    expect(out).toBe("# keep; U:100\nType:PNC\nLam:2.597\nU:4\nV:-2\nW:8\nX:6\nY:7\n");
+    expect(readInstprmFile(out).banks[0]!.parameters).toMatchObject({ ...caglioti, x: 6, y: 7 });
+    expect(entries.find((e) => e.name === "README.txt")!.data).toContain("every other value is unchanged");
+  });
+
+  it("matches the reader's key capitals and keeps the original spacing and line endings", () => {
+    const out = patchInstprm("Type:PNT\r\n  difc : 8000  \r\n\r\n", { difC: 8100 })!;
+    expect(out).toBe("Type:PNT\r\n  difc : 8100  \r\n\r\n");
+    expect(readInstprmFile(out).banks[0]!.parameters).toMatchObject({ difC: 8100 });
   });
 
   it("leaves a multi-bank .instprm alone", () => {
