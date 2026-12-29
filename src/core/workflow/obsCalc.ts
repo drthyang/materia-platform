@@ -47,6 +47,8 @@ export interface ReflectionObsCalc {
   readonly d: number;
   readonly iObs: number;
   readonly iCalc: number;
+  /** Less than half fitted. Use only the residual, never the intensities. */
+  readonly misfitOnly?: true;
   /** Single crystal: the batch it was measured in, where batches are kept apart. */
   readonly batch?: number;
   /**
@@ -120,9 +122,9 @@ function peakCenter(sub: readonly ProfilePeak[], second = false): number | undef
 
 /**
  * Rietveld-decomposed observed vs calculated intensities per reflection for the
- * current parameters. Each peak shares in the fitted points it reaches. A row
- * needs at least half its calculated intensity there, and reports both
- * intensities on the scale of the whole measured pattern.
+ * current parameters. Each peak shares in the fitted points it reaches. At
+ * least half its calculated intensity must be fitted to report intensities
+ * on the scale of the whole measured pattern.
  *
  * Multi-phase aware: pass the impurity/secondary phases in `extraPhases` and the
  * apportionment denominator sums every phase's peaks, so an observed peak shared
@@ -282,7 +284,8 @@ export function powderReflectionObsCalc(
         }
       }
     }
-    return { values, lo, hi, sum, countedSum, iCalc, countedCalc, covered: countedCalc >= iCalc / 2 };
+    const covered = countedCalc >= iCalc * (0.5 - 1e-12); // Allow roundoff in the two sums at exactly half.
+    return { values, lo, hi, sum, countedSum, iCalc, countedCalc, covered };
   });
 
   // Le Bail free-intensity decomposition (structure-independent F_obs): partition
@@ -344,12 +347,13 @@ export function powderReflectionObsCalc(
     maxByPhase.set(cmp.phaseIndex, Math.max(maxByPhase.get(cmp.phaseIndex) ?? 0, cmp.iCalc));
   }
 
+  const attribute = misfit && !leBail;
   const out: ReflectionObsCalc[] = [];
   components.forEach((cmp, ri) => {
     if (cmp.unlisted) return;
     if (cmp.kind === "nuclear" && cmp.iCalc <= (maxByPhase.get(cmp.phaseIndex) ?? 0) * 1e-6) return; // near-absent → F_obs not measurable
     const { values: c, iCalc, countedCalc, covered } = contrib[ri]!;
-    if (!covered || countedCalc <= 0) return;
+    if (countedCalc <= 0 || (!covered && !attribute)) return;
     if (!c.some((v, i) => v > 0 && total[i]! > 0)) return;
     // χ² attribution: this peak's share of the calculated intensity at each
     // fitted point (background in the denominator) times that point's δ².
@@ -361,7 +365,7 @@ export function powderReflectionObsCalc(
       const center2 = peakCenter(cmp.sub, true);
       for (let i = 0; i < x.length; i++) {
         if (c[i]! <= 0) continue;
-        if (total[i]! > 0) iObs += (c[i]! / total[i]!) * (yObs[i]! - bkg[i]!);
+        if (covered && total[i]! > 0) iObs += (c[i]! / total[i]!) * (yObs[i]! - bkg[i]!);
         if (!misfit || center === undefined) continue;
         const s = misfit.sigma[i]!;
         if (!(s > 0)) continue;
@@ -374,19 +378,17 @@ export function powderReflectionObsCalc(
         const near = center2 !== undefined && Math.abs(x[i]! - center2) < Math.abs(x[i]! - center) ? center2 : center;
         lobeSum += f * Math.sign(x[i]! - near) * dl;
       }
-      iObs *= iCalc / countedCalc;
+      if (covered) iObs *= iCalc / countedCalc;
     }
-    const attribution = misfit && !leBail
-      ? {
-          chi2,
-          misfitMean: shareSum > 0 ? meanSum / shareSum : 0,
-          misfitLobe: shareSum > 0 ? lobeSum / shareSum : 0,
-        }
-      : {};
     out.push({
       kind: cmp.kind, h: cmp.h, k: cmp.k, l: cmp.l, d: cmp.d, iObs, iCalc,
       phaseId: cmp.phaseId, phaseLabel: cmp.phaseLabel, phaseIndex: cmp.phaseIndex,
-      ...attribution,
+      ...(!covered && { misfitOnly: true as const }),
+      ...(attribute && {
+        chi2,
+        misfitMean: shareSum > 0 ? meanSum / shareSum : 0,
+        misfitLobe: shareSum > 0 ? lobeSum / shareSum : 0,
+      }),
     });
   });
   return out;

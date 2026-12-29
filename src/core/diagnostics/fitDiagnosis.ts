@@ -332,7 +332,7 @@ export function diagnoseFit(input: FitDiagnosisInput): FitDiagnosis {
   }
 
   // ── intensity: the fall-off with angle, then texture ─────────────────────
-  const strong = nuclear.filter((r) => r.iCalc > 0 && r.iObs > 0);
+  const strong = nuclear.filter((r) => !r.misfitOnly && r.iCalc > 0 && r.iObs > 0);
   const top = Math.max(0, ...strong.map((r) => r.iCalc));
   const usable = strong.filter((r) => r.iCalc > 0.01 * top);
   let wilson: FitDiagnosis["wilson"];
@@ -451,7 +451,7 @@ function lineWidths(input: FitDiagnosisInput): LineWidth[] {
     return Math.abs(input.x[lo]! - xi) <= Math.abs(input.x[hi]! - xi) ? lo : hi;
   };
   const all = input.reflections
-    .filter((r) => r.kind === "nuclear" && r.iCalc > 0)
+    .filter((r) => r.kind === "nuclear" && !r.misfitOnly && r.iCalc > 0)
     .map((r) => ({ r, x: input.xOf(r.d) }))
     .filter((e) => Number.isFinite(e.x));
   const top = Math.max(0, ...all.map((e) => e.r.iCalc));
@@ -508,7 +508,7 @@ function lineReach(input: FitDiagnosisInput, widthAt: (x: number) => number): { 
   const step = n > 1 ? Math.abs(input.x[n - 1]! - input.x[0]!) / (n - 1) : 1;
   for (const r of input.reflections) {
     const x0 = input.xOf(r.d);
-    if (!Number.isFinite(x0) || !(r.iCalc > 0)) continue;
+    if (r.misfitOnly || !Number.isFinite(x0) || !(r.iCalc > 0)) continue;
     const g = widthAt(x0);
     const area = r.iCalc * step;
     const peak = (2 * area) / (Math.PI * g);

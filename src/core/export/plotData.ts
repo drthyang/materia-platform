@@ -15,6 +15,7 @@
  */
 
 import type { PowderXUnit, Radiation } from "@/core/diffraction/types";
+import { minMax } from "@/core/math/extent";
 
 export const PLOT_DATA_FORMAT = "materia-plot-data";
 /** Raised when a reader of the previous version would misread the file. Added keys do not raise it. */
@@ -186,9 +187,12 @@ export function powderPlotData(o: PowderPlotInput): PowderPlotData {
   const byKey = new Map<string, PlotIntensity>();
   for (const it of o.intensities) if (it.phaseId !== undefined) byKey.set(intensityKey(it.phaseId, it.h, it.k, it.l), it);
 
+  const { min, max } = minMax(curves.x);
   const phases: PlotDataPhase[] = o.rows.map((row) => {
     const hkl = row.ticks.map((t) => hklOfLabel(t.hkl));
-    const found = hkl.map(([h, k, l]) => byKey.get(intensityKey(row.id, h, k, l)));
+    const x = row.ticks.map((t) => o.xOfD(t.d));
+    const found = hkl.map(([h, k, l], i) =>
+      o.xUnit === "tof" && (x[i]! < min || x[i]! > max) ? undefined : byKey.get(intensityKey(row.id, h, k, l)));
     return {
       id: row.id,
       name: row.label,
@@ -201,7 +205,7 @@ export function powderPlotData(o: PowderPlotInput): PowderPlotData {
         k: hkl.map((v) => v[1]),
         l: hkl.map((v) => v[2]),
         d: row.ticks.map((t) => sig(t.d, 8)),
-        x: row.ticks.map((t) => sig(o.xOfD(t.d), 9)),
+        x: x.map((v) => sig(v, 9)),
         iCalc: found.map((f) => sig(f?.iCalc, 6)),
         iObs: found.map((f) => sig(f?.iObs, 6)),
       },
