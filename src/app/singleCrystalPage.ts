@@ -917,14 +917,11 @@ export interface SingleCrystalFit {
 }
 
 /**
- * The Refine button (`guided`: the guided refine, which frees the rows it
- * stages): the fit on the reflections fitted, nuclear and moments together
- * when a magnetic model is applied. Throws CANCELLED or the engine's error.
+ * Refine structure (`guided`) frees only positions and ADPs. Both buttons fit
+ * nuclear and magnetic parameters together when a magnetic model is applied.
+ * Throws CANCELLED or the engine's error.
  */
 export async function singleCrystalFit(client: SingleCrystalCompute, m: SingleCrystalPageModel, guided = false): Promise<SingleCrystalFit> {
-  // Refine structure leaves these to the next Refine, but for the held scale that alone ties a satellites batch's moment (satelliteBatchScale.ts).
-  const own = new Set(satelliteBatchScales(m).flatMap((b) => b.rowIds));
-  const next = (p: RefinementParameter): boolean => guided && !p.expression && !own.has(p.id) && (p.kind === "ridingTorsion" || p.kind === "batchScale");
   refuseNothing(m);
   const v = pageView(m);
   const start = guided ? guidedSingleCrystalParams(m.params) : [...m.params];
@@ -932,7 +929,7 @@ export async function singleCrystalFit(client: SingleCrystalCompute, m: SingleCr
     ? await client.refineMagneticParallel({ structure: v.fitStructure, magnetic: m.magnetic, dataset: v.activeDataset, parameters: start, bindings: [...v.bindings, ...m.momentBindings], options: SINGLE_CRYSTAL_REFINE_OPTIONS })
     : await client.refineSingleCrystalParallel({ structure: v.fitStructure, dataset: v.activeDataset, parameters: start, bindings: [...v.bindings], options: SINGLE_CRYSTAL_REFINE_OPTIONS });
   return {
-    params: start.map((p) => ({ ...p, value: res.parameters[p.id] ?? p.value, ...(next(p) ? { fixed: false } : {}) })),
+    params: start.map((p) => ({ ...p, value: res.parameters[p.id] ?? p.value })),
     result: withSetNote(m, res),
     magnetic: m.magnetic ? applyMagneticMoments(m.magnetic, m.momentBindings, res.parameters, v.fitStructure.cell) : null,
     label: guided ? "Guided refine" : m.magnetic ? "Refine nuclear + magnetic" : "Refine",

@@ -53,7 +53,7 @@ Both paths then apply parameters with
 - `mergeEquivalents` keeps one reflection per class: the 1/σ²-weighted mean, with
   σ the larger of the propagated error and the sample scatter
   ([merge.ts](../src/core/diffraction/merge.ts)).
-- A SHELX file in batches has a scale for each, which the fit finds: equivalents
+- A SHELX file in batches has a scale for each, held at 1 until the user frees it: equivalents
   merge within a batch only, and R_int, the redundancy and the count by batch compare
   measurements of one batch. A time-of-flight file's runs come on one scale and are
   compared together.
@@ -188,7 +188,7 @@ Both paths then apply parameters with
 - Riding hydrogens (SHELXL's AFIX): an sp² X–H on the external bisector of its
   parent's two neighbours (AFIX 43); a methyl or NH₃ tetrahedral about its
   X–C axis and rotating, the torsion a refined parameter with an exact
-  derivative (AFIX 137), a hydroxyl likewise (147); a CH₂ pair in the plane
+  derivative (AFIX 137), a hydroxyl likewise (147), both held until the user frees them; a CH₂ pair in the plane
   bisecting X–C–Y, H–C–H = 122.643° − 0.131612·(X–C–Y) as SHELXL sets it (23);
   a methine opposite its three neighbours (13); any other at its present
   offset (3). X–H is SHELXL's for the measurement's temperature (C–H 0.93 sp²,
