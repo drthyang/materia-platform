@@ -485,6 +485,9 @@ release fixes bugs.
 
 ### Fixed
 
+- Powder Bragg R and R_F use only fitted points and omit reflections with no fitted points under them.
+- The powder fit diagnosis, report and residual now stop where the reflection list stops, as the fit does.
+- The next-parameter ranking now reports current and predicted wR over data alone while retaining restraints in the least-squares step.
 - The GSAS-II bundle now writes edited X-ray polarization and Kα₂/Kα₁ intensity ratios
   back to their entries in the instrument file. It writes values that shared a line on
   separate lines and recognizes keys written with different capitals. For time of flight it uses the

@@ -26,9 +26,9 @@ import type { PowderPattern } from "@/core/diffraction/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { resolveTies } from "@/core/refinement/constraints";
-import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
+import { applyParameters } from "@/core/workflow/apply";
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
-import { listedDRange, magneticDRange, placePeaks, reflectionDRange, reflectionsOf, type PowderProfile } from "@/core/workflow/powder";
+import { listedDRange, magneticDRange, modelledFitRange, placePeaks, powderCurveWeights, reflectionDRange, reflectionsOf, startValues, type PowderProfile } from "@/core/workflow/powder";
 import { phaseBindingsFor } from "@/core/workflow/multiPhase";
 import { magneticPhaseBindings } from "@/core/workflow/magneticPowder";
 import { generateReflections } from "@/core/diffraction/reflections";
@@ -80,7 +80,7 @@ export interface MisfitAttribution {
   readonly yCalc: readonly number[];
   /** σ of every observation. */
   readonly sigma: readonly number[];
-  /** Points that enter the fit; the others carry no χ². */
+  /** Only these points enter the partition and its χ². */
   readonly include: readonly boolean[];
 }
 
@@ -153,9 +153,7 @@ export function powderReflectionObsCalc(
   method: "rietveld" | "leBail" = "rietveld",
   misfit: MisfitAttribution | null = null,
 ): ReflectionObsCalc[] {
-  const values: Record<string, number> = {};
-  for (const p of parameters) values[p.id] = p.value;
-  const resolved = resolveTies(parameters, values);
+  const resolved = resolveTies(parameters, startValues(parameters));
   const multiPhase = extraPhases.length > 0;
   // Route each phase's bindings the way the real multi-phase pattern does (own
   // parameters + shared instrument). Single-phase: every binding acts on the one
@@ -165,7 +163,7 @@ export function powderReflectionObsCalc(
     multiPhase ? phaseBindingsFor(bindings, phaseId) : bindings;
 
   const phaseList = [structure, ...extraPhases].map((s, i) => ({
-    structure: s,
+    applied: applyParameters(s, bindingsFor(s.id), resolved),
     index: i,
     id: s.id,
     label: s.name || (i === 0 ? "nuclear" : `phase ${i + 1}`),
@@ -179,10 +177,11 @@ export function powderReflectionObsCalc(
 
   // Primary applied model — carries the shared background + the shared d-range,
   // and is the model the magnetic satellites ride on.
-  const appliedPrimary = applyParameters(structure, bindingsFor(structure.id), resolved);
+  const appliedPrimary = phaseList[0]!.applied;
+  const window = modelledFitRange(pattern, phaseList.map((ph) => ph.applied), fitRange ?? undefined);
+  const weights = powderCurveWeights(x, yObs, pattern.points, window);
+  const counted = x.map((_, i) => i).filter((i) => weights[i]! > 0 && (!misfit || misfit.include[i]));
   const bkg = x.map((xv) => evaluateBackground(xv, appliedPrimary.background, bgType, xMin, xMax));
-  // Each phase's listed range (on time of flight it follows the window), the satellites over their own range.
-  const nuclearRange = (applied: AppliedModel): { dMin: number; dMax: number } => listedDRange(pattern, applied, fitRange ?? undefined);
   const reachesData = (pk: ProfilePeak): boolean => pk.center + PEAK_WINDOW_FWHM * pk.fwhm >= xMin && pk.center - PEAK_WINDOW_FWHM * pk.fwhm <= xMax;
 
   // Nuclear peaks for every phase. Each phase gets its own cell, atoms, and any
@@ -191,10 +190,10 @@ export function powderReflectionObsCalc(
   // broadening the real pattern gives this reflection (Stephens / uniaxial
   // microstrain, uniaxial size) — omitting them placed an isotropic peak here
   // while `buildPeaks` placed an anisotropic one, drifting F_obs off F_calc.
-  const components: Component[] = [];
+  const candidates: Component[] = [];
   for (const ph of phaseList) {
-    const applied = ph.index === 0 ? appliedPrimary : applyParameters(ph.structure, bindingsFor(ph.id), resolved);
-    const { dMin, dMax } = nuclearRange(applied);
+    const { applied } = ph;
+    const { dMin, dMax } = listedDRange(pattern, applied, fitRange ?? undefined);
     const reflections = generateReflections(applied.model.cell, applied.model.spaceGroup, dMin, dMax);
     // Constant wavelength: the reflections outside the data that the fit draws for the part of their peaks inside it.
     // They take their share of the observed intensity there and get no row.
@@ -206,7 +205,7 @@ export function powderReflectionObsCalc(
       const unlisted = i >= reflections.length;
       const sub = placePeaks(pattern, applied, [{ d: r.d, intensity: 1, h: r.h, k: r.k, l: r.l }]);
       if (unlisted && !sub.some(reachesData)) return;
-      components.push({
+      candidates.push({
         kind: "nuclear",
         h: r.h, k: r.k, l: r.l, d: r.d,
         iCalc: intensities[i]!.intensity,
@@ -251,23 +250,26 @@ export function powderReflectionObsCalc(
     const maxMag = mags.reduce((m, c) => (c.iCalc > m ? c.iCalc : m), 0);
     if (maxMag > 0) {
       const eps = maxMag * 1e-4;
-      for (const c of mags) if (c.iCalc > eps) components.push(c);
+      for (const c of mags) if (c.iCalc > eps) candidates.push(c);
     }
   }
 
+  // A wholly masked peak must not take a share through a distant tail.
+  const components = counted.length === x.length ? candidates : candidates.filter(({ sub }) =>
+    sub.some((pk) => counted.some((i) => Math.abs(x[i]! - pk.center) < PEAK_WINDOW_FWHM * pk.fwhm)),
+  );
   // Calc profile Sₖ·I_calc per reflection, summed to the total calc intensity
   // (background excluded) at each point. For the Le Bail decomposition also keep
   // the unit-intensity SHAPE Sₖ(xᵢ) and its nonzero index span (the default
   // Rietveld path never needs them, so they are only built when requested).
-  const buildShapes = method === "leBail";
   const total = new Float64Array(x.length);
   const shapes: Float64Array[] = [];
   const shapeSpan: [number, number][] = [];
   const contrib = components.map((cmp) => {
     const arr = new Float64Array(x.length);
-    const shp = buildShapes ? new Float64Array(x.length) : null;
+    const shp = method === "leBail" ? new Float64Array(x.length) : null;
     let lo = x.length, hi = -1;
-    for (let i = 0; i < x.length; i++) {
+    for (const i of counted) {
       let s = 0;
       // An unlisted line's peak ends and fades as the pattern draws it; a listed one's is taken whole.
       if (cmp.unlisted) for (const pk of cmp.sub) s += pk.intensity * peakValue(pk, x[i]!) * supportTaper(Math.abs(x[i]! - pk.center), PEAK_WINDOW_FWHM * pk.fwhm);
@@ -365,7 +367,7 @@ export function powderReflectionObsCalc(
     let chi2 = 0, shareSum = 0, meanSum = 0, lobeSum = 0;
     if (misfit && method === "rietveld" && center !== undefined) {
       for (let i = 0; i < x.length; i++) {
-        if (c[i]! <= 0 || !misfit.include[i]) continue;
+        if (c[i]! <= 0) continue;
         const s = misfit.sigma[i]!;
         if (!(s > 0)) continue;
         const f = c[i]! / (total[i]! + Math.max(bkg[i]!, 0));

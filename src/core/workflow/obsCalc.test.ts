@@ -1,14 +1,59 @@
 import { describe, it, expect } from "vitest";
+import { buildSpaceGroup } from "@/core/crystal/spaceGroups";
+import type { StructureModel } from "@/core/crystal/types";
+import { phaseAgreement } from "@/core/diagnostics/powderValidation";
 import type { PowderPattern } from "@/core/diffraction/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { exampleStructure } from "@/examples/mn3ga";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
+import { buildSyntheticPowder } from "@/examples/synthetic";
 import { buildPowderSpec } from "@/app/powderSpec";
 import { exampleMagnetic, magneticParameters, magneticBindings } from "@/examples/mn3gaMagnetic";
 import { buildStructureRefinement } from "@/core/workflow/structureRefinement";
-import { powderCurves, type PowderProfile } from "@/core/workflow/powder";
+import { powderCurves, powderPointWeights, type PowderProfile } from "@/core/workflow/powder";
 import { magneticPowderComponents } from "@/core/workflow/magneticPowder";
 import { powderReflectionObsCalc, type ReflectionObsCalc } from "@/core/workflow/obsCalc";
+
+describe("Bragg agreement over fitted points", () => {
+  const carbon: StructureModel = {
+    id: "c", name: "C", spaceGroup: buildSpaceGroup(221),
+    cell: { a: 1, b: 1, c: 1, alpha: 90, beta: 90, gamma: 90 },
+    sites: [{ label: "C", element: "C", position: [0, 0, 0], occupancy: 1, adp: { kind: "isotropic", bIso: 0 } }],
+  };
+  // λ = a puts 100 at 60° and 110 at 90°. Six 100 equivalents, b = 6.646 fm,
+  // unit scale and a unit-area Gaussian of width 0.1° at half height.
+  const height = 6 * 6.646 ** 2 * 20 * Math.sqrt(Math.LN2 / Math.PI);
+  const profile: PowderProfile = { shape: "gaussian", lorentz: false };
+  const pattern: PowderPattern = {
+    id: "p", name: "p", xUnit: "twoTheta", radiation: { kind: "neutron", wavelength: 1 },
+    points: [
+      { x: 59.95, yObs: height / 2 }, { x: 60, yObs: height },
+      ...[89.9, 89.95, 90, 90.05, 90.1].map((x) => ({ x, yObs: -3 })),
+    ],
+  };
+
+  it("drops the wholly masked 110 and leaves perfect agreement at 100", () => {
+    const rows = powderReflectionObsCalc(carbon, pattern, [], [], profile);
+    expect(phaseAgreement(rows)).toMatchObject([{ reflections: 1, rBragg: expect.closeTo(0, 10), rF: expect.closeTo(0, 10) }]);
+  });
+
+  it("does not count a masked line on the strength of a tail beyond the calculated peak", () => {
+    // Even with Lorentzian broadening neither peak extends the 30° to the other.
+    const width: RefinementParameter = { id: "X", label: "X", kind: "profileX", initialValue: 5, value: 5, fixed: true };
+    const rows = powderReflectionObsCalc(carbon, pattern, [width], [{ parameterId: "X", kind: "profileX", targetId: "p" }], { shape: "pseudoVoigt", lorentz: false });
+    expect(rows.map((r) => r.d)).toEqual([1]);
+    expect(rows[0]!.iObs).toBeCloseTo(1.5 * height, 7);
+  });
+
+  it.each(["window", "include"])("omits a spoilt flank from both intensities by %s", (by) => {
+    const points = [{ x: 59.95, yObs: 2 * height }, { x: 60, yObs: height }, { x: 60.05, yObs: height / 2 }];
+    const window = by === "window" ? { min: 59.99, max: 61 } : null;
+    const misfit = by === "include" ? { include: [false, true, true], sigma: [1, 1, 1], yCalc: [height / 2, height, height / 2] } : null;
+    const rows = powderReflectionObsCalc(carbon, { ...pattern, points }, [], [], profile, null, window, [], "rietveld", misfit);
+    expect(phaseAgreement(rows)).toMatchObject([{ reflections: 1, rBragg: expect.closeTo(0, 10), rF: expect.closeTo(0, 10) }]);
+    expect(rows[0]!.iCalc).toBeCloseTo(1.5 * height, 7);
+  });
+});
 
 /**
  * The Rietveld obs/calc decomposition must return I_obs = I_calc when the
@@ -17,6 +62,20 @@ import { powderReflectionObsCalc, type ReflectionObsCalc } from "@/core/workflow
  */
 describe("powderReflectionObsCalc (Rietveld decomposition)", () => {
   const structure = exampleStructure();
+  it("keeps the full listed profiles when all Mn₃Ga points count and there is no fit window", () => {
+    const pattern = buildSyntheticPowder(structure);
+    const { params, bindings } = buildStructureRefinement(structure, pattern, {
+      scale: 80, width: 0.5, lorentzian: { x: 5, y: 2 },
+    });
+    expect(powderPointWeights(pattern).every((w) => w > 0)).toBe(true);
+    const rows = powderReflectionObsCalc(structure, pattern, params, bindings, { shape: "pseudoVoigt" });
+    // Row count and intensities from the base commit 559ae3f, to ten significant digits.
+    expect(rows).toHaveLength(44);
+    expect(rows[0]!.iObs.toPrecision(10)).toBe("10703934.08");
+    expect(rows[0]!.iCalc.toPrecision(10)).toBe("10687901.79");
+    expect(rows.at(-1)!.iObs.toPrecision(10)).toBe("3347324.503");
+  });
+
   const grid = Array.from({ length: 1400 }, (_, i) => 10 + (i * (120 - 10)) / 1399);
   const profile: PowderProfile = { shape: "gaussian" };
   const empty: PowderPattern = {

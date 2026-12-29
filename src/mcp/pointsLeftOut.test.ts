@@ -188,6 +188,7 @@ describe("points left out of a powder fit", () => {
     const fit = await refine_powder({ ...args, maxIterations: 1 });
     expect([fit.observationCount, fit.pointsLeftOut]).toMatchObject([96, { count: 8, why: eightX }]);
     expect(rank_next_parameters(args).pointsLeftOut).toMatchObject({ count: 8, why: eightX });
+    expect(fit.residual.d).toHaveLength(96);
     // evaluate_pattern: the counts, and the wR over those points, which is the fit's own of the same curve.
     const scored = evaluate_pattern({ ...args, parameters: fit.parameters });
     expect([scored.observationCount, scored.pointsLeftOut]).toMatchObject([96, { count: 8, why: eightX }]);

@@ -44,6 +44,19 @@ describe("rankNextParameterGroups", () => {
     return buildPowderProblem(structure, pattern, params, spec.bindings, spec.profile);
   }
 
+  it("uses a restraint to choose the step but measures both wR values on data alone", () => {
+    // Equal weights pull x from 4 to (10 + 2)/2 = 6. χ² falls from 40 to 32.
+    const { wrNow, groups, chiSquared } = rankNextParameterGroups({
+      parameters: [{ id: "x", label: "x", kind: "scale", value: 4, initialValue: 4, fixed: true }],
+      observations: Float64Array.of(10, 2), weights: Float64Array.of(1, 1), dataLength: 1,
+      calculate: ({ x }) => Float64Array.of(x!, x!),
+    });
+    expect(chiSquared).toBe(40);
+    expect(groups[0]!.expectedChiDrop).toBeCloseTo(8, 8);
+    expect.soft(wrNow).toBeCloseTo(0.6, 10);
+    expect(groups[0]!.predictedWr).toBeCloseTo(0.4, 10);
+  });
+
   it("a wrong cell ranks the cell group first", () => {
     const problem = fixture((kind, v) => (kind === "cellLength" ? v * 1.001 : v));
     const { groups, chiSquared } = rankNextParameterGroups(problem);

@@ -1,14 +1,14 @@
 /**
  * The Agent's two readings of the fit on screen, for the Validation view: the
  * residual read cause by cause (`diagnose_fit`) and the engine's assessment
- * (`assess_refinement`). Each is built from the page's state exactly as the
- * Agent's powder tools build it (agent/powderTools.ts: fitDiagnosisOf and
- * assessment) — the same σ, points, Rietveld partition, residual, restraints
- * and B-at-0 proposals — so the view and the Agent report the same causes,
- * shares and findings. powderJudgment.test.ts holds the two to each other on
+ * (`assess_refinement`). The Agent and the view share
+ * these readings, including the window reached by the reflection list.
+ * powderJudgment.test.ts holds the two to each other on
  * the bundled demo, before and after a refinement.
  */
 
+import { shortDPage } from "@/agent/liveCommon";
+import { scoredWindow } from "@/app/shortD";
 import type { PowderLiveState } from "@/agent/port";
 import { assess_refinement } from "@/mcp/tools";
 import { diagnoseFit, type FitDiagnosis } from "@/core/diagnostics/fitDiagnosis";
@@ -38,10 +38,17 @@ export interface PageDiagnosis {
 /** The Caglioti terms and the Lorentzian X: diagnose_fit reads the shape, not the width, once those present are all free. */
 const WIDTH_KINDS: readonly ParameterKind[] = ["profileU", "profileV", "profileW", "profileX"];
 
+/** The user's window narrowed only for scoring, as on the page. */
+const judgedWindow = (s: JudgedPage) => scoredWindow(shortDPage(s), s.fitRange);
+
+export function pageFittedPoints(s: JudgedPage): boolean[] {
+  return fittedPoints(s.curves.x, s.curves.yObs, s.pattern.points, judgedWindow(s));
+}
+
 /** The residual of the fit on screen, as the Agent's tools read it (core/diagnostics/powderResidual.ts). Null without d-spacings. */
 export function pageResidual(s: JudgedPage): PowderResidual | null {
   if (!s.d) return null;
-  return powderResidual({ curves: s.curves, d: s.d, pattern: s.pattern, phases: s.refinedPhases, fitRange: s.fitRange, magnetic: s.magnetic }).residual;
+  return powderResidual({ curves: s.curves, d: s.d, pattern: s.pattern, phases: s.refinedPhases, fitRange: judgedWindow(s), magnetic: s.magnetic }).residual;
 }
 
 /** The k = 0 magnetic signature of a residual, as find_unexplained_peaks reads it (k0Magnetic). */
@@ -54,9 +61,9 @@ export function pageFitDiagnosis(s: JudgedPage): PageDiagnosis | null {
   if (!s.d) return null;
   const curves = s.curves;
   const sigma = pointSigma(curves.yObs, s.pattern.points, curves.yCalc, s.profile.calculatedWeights);
-  const include = fittedPoints(curves.x, curves.yObs, s.pattern.points, s.fitRange);
-  const reflections = powderReflectionObsCalc(s.structure, s.pattern, [...s.parameters], [...s.bindings], s.profile, s.magnetic, s.fitRange, s.extraPhases, "rietveld", {
-    yCalc: [...curves.yCalc], sigma, include,
+  const include = pageFittedPoints(s);
+  const reflections = powderReflectionObsCalc(s.structure, s.pattern, s.parameters, s.bindings, s.profile, s.magnetic, s.fitRange, s.extraPhases, "rietveld", {
+    yCalc: curves.yCalc, sigma, include,
   });
   const freeKinds = new Set(s.parameters.filter((p) => !p.fixed && !p.expression).map((p) => p.kind));
   const present = WIDTH_KINDS.filter((k) => s.parameters.some((p) => p.kind === k));

@@ -17,7 +17,7 @@ import type { PowderPattern, PowderPoint } from "@/core/diffraction/types";
 import { ModelDomainError, type CalculateOptions, type LinearRestraint, type ParameterBinding, type ParameterKind, type RefinementParameter } from "@/core/refinement/types";
 import type { RefinementProblem } from "@/core/refinement/engine";
 import { weightsFromSigma, applyExclusionMask, fitRangeMask } from "@/core/refinement/factors";
-import { curveMisfit, curveSigma, selectPoints } from "@/core/refinement/pointSelection";
+import { curveMisfit, curveSigma, selectPoints, type GivenSigma } from "@/core/refinement/pointSelection";
 import { resolveTies, tieDependence } from "@/core/refinement/constraints";
 import { applyParameters, type AppliedModel } from "@/core/workflow/apply";
 import { withAtomMove } from "@/core/workflow/atomMove";
@@ -1399,11 +1399,14 @@ function nuclearDerivativeIntensities(
  * `observationsIn`) select the same points.
  */
 export function powderPointWeights(pattern: PowderPattern, fitRange?: FitRange): Float64Array {
-  const { sigma, excluded } = selectPoints(pattern.points.map((p) => p.yObs), pattern.points);
-  return applyExclusionMask(
-    applyExclusionMask(weightsFromSigma(sigma), excluded),
-    fitRangeMask(pattern.points.map((p) => p.x), fitRange),
-  );
+  return powderCurveWeights(pattern.points.map((p) => p.x), pattern.points.map((p) => p.yObs), pattern.points, fitRange);
+}
+
+/** The same weights for curves held as separate arrays, with the file's errors when aligned. */
+export function powderCurveWeights(x: readonly number[], yObs: readonly number[], points: readonly GivenSigma[] | null, fitRange?: FitRange): Float64Array {
+  const { sigma, excluded } = selectPoints(yObs, points);
+  const weights = applyExclusionMask(weightsFromSigma(sigma), excluded);
+  return applyExclusionMask(weights, fitRangeMask(x, fitRange));
 }
 
 /** Why the pattern is not raw counts at every point (pointSelection.ts `notRawCounts`), or undefined when it is: the only data `calculatedWeights` can weigh by the curve. */
