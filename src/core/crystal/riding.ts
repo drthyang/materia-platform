@@ -588,14 +588,16 @@ export const RIDING_GEOMETRY_TEXT: Readonly<Record<RidingRule["geometry"], strin
 };
 
 export const ownPositionText = (n: number): string => n === 1 ? "with a position of its own" : RIDING_GEOMETRY_TEXT.free;
+export const ownPositionWithU = (rules: readonly RidingRule[], suffix = " and U riding"): string =>
+  ownPositionText(rules.length) + (rules.some((r) => r.uShared !== undefined) ? "" : suffix);
 
 /** History records the riding model independently of which rows are free. */
 export function ridingStepLabel(rules: readonly RidingRule[]): string {
-  const free = rules.filter((r) => r.geometry === "free").length;
-  const riders = rules.length - free;
+  const free = rules.filter((r) => r.geometry === "free");
+  const riders = rules.length - free.length;
   const groups = sharedUGroups(rules);
   const sharing = [...groups.values()].reduce((t, g) => t + g.length, 0);
-  return `${riders} hydrogen${riders === 1 ? "" : "s"} riding${free ? `, ${free} ${ownPositionText(free)} and U riding` : ""}${sharing ? `, ${sharing} sharing ${groups.size === 1 ? "one" : groups.size} U_iso` : ""}`;
+  return `${riders} hydrogen${riders === 1 ? "" : "s"} riding${free.length ? `, ${free.length} ${ownPositionWithU(free)}` : ""}${sharing ? `, ${sharing} sharing ${groups.size === 1 ? "one" : groups.size} U_iso` : ""}`;
 }
 
 /** A group's U_iso in words: the factors of those that ride, and the shared U_iso of the rest. */
@@ -620,7 +622,7 @@ export function ridingSummary(model: StructureModel): string {
     const placed = ds.filter((x) => x.geometry === g);
     const n = new Set(these.map((r) => r.parent)).size;
     const groups = g === "methyl" || g === "methylene" ? ` in ${n} group${n === 1 ? "" : "s"}` : "";
-    const what = g === "free" ? `${ownPositionText(these.length)}${these.every((r) => r.uShared !== undefined) ? "" : ", only U_iso riding"}` : RIDING_GEOMETRY_TEXT[g];
+    const what = g === "free" ? ownPositionWithU(these, ", only U_iso riding") : RIDING_GEOMETRY_TEXT[g];
     // Each kind of parent at its own distance (SHELXL's C–H and N–H differ): one range per parent element.
     const kinds = [...new Set(placed.map((x) => element.get(parentOf.get(x.site) ?? "") ?? "X"))];
     const lengths = placed.length === 0 ? ""

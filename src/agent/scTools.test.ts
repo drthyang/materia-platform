@@ -463,11 +463,19 @@ describe("AgentExecutor on the single-crystal page", { timeout: 30_000 }, () => 
     expect(empty.isError).toBe(true);
     expect(empty.text).toMatch(/sharedU \[hydroxyl\] names no hydrogen that rides here \(or only hydrogens an earlier list took\)/);
     await ex.run("set_riding_hydrogens", { on: true, sharedU: [["methyl"]] });
-    const preview = seen.filter((e) => e.tool === "set_riding_hydrogens" && e.preview).at(-1)?.preview;
-    expect(preview).toContain("1 torsion and 1 shared U_iso are added, held until freed");
-    expect(preview).not.toContain("refined");
+    const preview = () => seen.filter((e) => e.tool === "set_riding_hydrogens" && e.preview).at(-1)?.preview;
+    expect(preview()).toContain("1 torsion and 1 shared U_iso are added, held until freed");
+    expect(preview()).not.toContain("refined");
     expect(port.state().parameters.find((p) => p.id === "B_shared_1")?.fixed).toBe(true);
     expect((await ex.run("structure_table", {})).text).toContain("U_iso shared (B_shared_1)");
+    await ex.run("set_free", { free: ["rot_*", "B_shared_1"] });
+    expect(parse((await ex.run("refine", {})).text).refined).toBe(true);
+    await ex.run("set_riding_hydrogens", { on: true, sharedU: [["methyl"]], temperature: 150 });
+    expect(preview()).toContain("150 K");
+    expect.soft(preview()).not.toContain("added, held until freed");
+    const sharedH = await ex.run("set_riding_hydrogens", { on: true, refine: ["H4"], sharedU: [["free"]] });
+    expect.soft(parse(sharedH.text).note).toContain("1 with a position of its own:");
+    expect.soft(port.reportInput!().data.find((r) => r.label === "Hydrogens")!.value).toContain("1 (H4) with a position of its own (");
     // Corundum has no hydrogen: refused before the user is asked.
     const { port: noH } = page();
     const refused = await executor(fakeHost(noH).host, "auto").ex.run("set_riding_hydrogens", { on: true });
