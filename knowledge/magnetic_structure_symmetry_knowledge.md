@@ -283,7 +283,7 @@ magnetic/allowedMoments.ts      symmetry-allowed moment directions and equal-mom
 magnetic/momentModel.ts, moment.ts, fourierMoment.ts   moment parameterization (amplitudes)
 magnetic/structureFactor.ts     magnetic structure factor (AFM cases in afmStructureFactor.test.ts)
 magnetic/extraPeaks.ts          magnetic reflection generation / tick marks
-workflow/magnetic.ts, magneticPowder.ts, magneticCompare.ts, magneticWorkflow(*.test)  drivers
+workflow/magnetic.ts, magneticPowder.ts, magneticWorkflow(*.test)  drivers
 ```
 
 Additions worth building on top:

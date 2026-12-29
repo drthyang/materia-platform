@@ -160,8 +160,6 @@ Web resources accessed **2026-07-08**; DOIs verified against Crossref **2026-07-
   Toby, B. H. (2006). "R factors in Rietveld analysis." *Powder Diffr.* **21**,
   67; Young, R. A. (ed.), *The Rietveld Method* (IUCr/OUP, 1993).
   → [`refinement/factors.ts`](../src/core/refinement/factors.ts).
-- **Normal probability plot** — Abrahams, S. C. & Keve, E. T. (1971).
-  *Acta Cryst.* **A27**, 157. → [`refinement/diagnostics.ts`](../src/core/refinement/diagnostics.ts).
 - **Durbin–Watson d in Rietveld analysis, critical value Q_D** — Hill, R. J. &
   Flack, H. D. (1987). *J. Appl. Cryst.* **20**, 356–361;
   Durbin, J. & Watson, G. S. (1950, 1951). *Biometrika* **37**, 409; **38**, 159.

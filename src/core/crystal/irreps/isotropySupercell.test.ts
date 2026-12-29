@@ -29,7 +29,8 @@ import { buildSpaceGroup } from "@/core/crystal/spaceGroups";
 import { factorGroup, type FactorGroup } from "@/core/crystal/irreps/factorGroup";
 import { irrepsOfStar, type StarIrreps } from "@/core/crystal/irreps/spaceGroupIrreps";
 import { isotropySubgroups, type IsotropyAnalysis } from "@/core/crystal/irreps/isotropy";
-import { coupledIsotropy, irrepsFor, secondaryIrreps } from "@/core/crystal/irreps/orderParameters";
+import { irrepsFor } from "@/core/crystal/irreps/orderParameters";
+import { coupledIsotropy } from "@/testSupport/coupledIsotropy";
 import { DEFAULT_SUPERCELL } from "@/core/crystal/irreps/supercell";
 
 const cache = new Map<string, FactorGroup>();
@@ -157,7 +158,7 @@ describe("coupled and secondary irreps, and the inverse query", { timeout: 600_0
     }
   });
 
-  it("irrepsFor(child): Pnma allows an R irrep and an M irrep, neither reaching it alone; secondary irreps exclude the primary", () => {
+  it("irrepsFor(child): Pnma allows an R irrep and an M irrep, neither reaching it alone; each irrep is listed once", () => {
     const R = analyse(221, [0.5, 0.5, 0.5]);
     const M = analyse(221, [0.5, 0.5, 0]);
     const imma = R.iso.flatMap((a) => a.subgroups).find((s) => s.identity.number === 74)!;
@@ -173,12 +174,10 @@ describe("coupled and secondary irreps, and the inverse query", { timeout: 600_0
       const iso = new Set(a.isotropyElements);
       expect(pnma.elements.every((x) => iso.has(x))).toBe(true);
     }
-    // For an isotropy subgroup, its primary irrep reaches it alone; the secondaries are listed without it.
+    // For an isotropy subgroup, its primary irrep reaches it alone, and is listed once.
     const primary = R.star.physical.find((p) => isotropySubgroups(R.group, p).subgroups.some((s) => s.elements.join() === imma.elements.join()))!;
     const forImma = irrepsFor(R.group, stars, imma.elements);
     expect(forImma.find((a) => a.irrep === primary)?.reachesChild).toBe(true);
-    const secondary = secondaryIrreps(R.group, stars, imma.elements, primary);
-    expect(secondary.some((a) => a.irrep === primary)).toBe(false);
-    expect(secondary.length).toBe(forImma.length - 1);
+    expect(forImma.filter((a) => a.irrep === primary)).toHaveLength(1);
   });
 });
