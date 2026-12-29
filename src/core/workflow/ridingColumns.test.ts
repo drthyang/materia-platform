@@ -390,10 +390,10 @@ describe("pull request 300, the owner's D-56: no kept row changes value on reope
     if (technique === "pdf") {
       const ws = workspaceOf(pdfPage(base, pdfPattern));
       const parameters = ws.refinement.parameters.map((p) => change(p.kind === "pdfScale" ? { ...p, value: 1 } : p));
-      return { ...ws, refinement: { ...ws.refinement, parameters, lastResult: { status: "converged" } } } as unknown as Workspace;
+      return { ...ws, refinement: { ...ws.refinement, parameters, lastResult: { status: "converged", parameters: {} } } } as unknown as Workspace;
     }
     const spec = buildPowderSpec(base, neutron.pattern, instrument);
-    const ws = { technique: "powder", pattern: neutron.pattern, instrument, instrumentLoaded: false, profile: spec.profile, backgroundTerms: 6, siteTies: {}, source: "p", refinement: { parameters: neutron.spec.params.map(change), bindings: spec.bindings, lastResult: { status: "converged" } } };
+    const ws = { technique: "powder", pattern: neutron.pattern, instrument, instrumentLoaded: false, profile: spec.profile, backgroundTerms: 6, siteTies: {}, source: "p", refinement: { parameters: neutron.spec.params.map(change), bindings: spec.bindings, lastResult: { status: "converged", parameters: {} } } };
     return ws as unknown as Workspace;
   };
   /** Reopened as the app does (reopenedWorkspace), then restored by the page: the PDF page's restore, or the powder session and its next rebuild. */

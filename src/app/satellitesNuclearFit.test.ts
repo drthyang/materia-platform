@@ -158,11 +158,11 @@ describe("with a magnetic model", () => {
     expect([m.params.some((p) => p.id === "bscale_2"), on.params.some((p) => p.id === "bscale_2")]).toEqual([false, true]);
   });
 
-  it("the last fit goes when the model comes or goes, being of other reflections", async () => {
+  it("a magnetic model clears the last fit even without satellites", async () => {
     const m = await fitted(free(singleCrystalPage(structure, set(MIXED))));
     expect(magnetic(m).result).toBeNull();
     const plain = await fitted(free(singleCrystalPage(structure, set(NUCLEAR))));
-    expect(magnetic(plain).result).toBe(plain.result);
+    expect(magnetic(plain).result).toBeNull();
   }, T);
 
   it("the magnetic step's moment fit has the satellites before a model is applied, and says so", () => {

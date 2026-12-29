@@ -486,6 +486,9 @@ release fixes bugs.
 
 ### Fixed
 
+- Changing a fitted value, tie, magnetic model, fit range or reflection selection now
+  clears the old fit and its error bars. Back restores the fit with its settings.
+  Opening a project also clears a fit if its saved values disagree with the rows.
 - FullProf `.pcr` exports separate adjacent numbers even when a column fills up. Scales and atom Occ use five decimal places, or four significant digits for nonzero magnitudes below 0.01.
 - CIF occupancies without an uncertainty use four decimal places, or four significant digits for nonzero magnitudes below 0.1.
 - CIF exports write the powder weighted-profile R as a fraction under `_pd_proc_ls_prof_wR_factor`.

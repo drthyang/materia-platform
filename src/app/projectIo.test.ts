@@ -71,13 +71,16 @@ describe("powder capture / restore", () => {
     session.powderParams[0]!.value = 3.5;
     session.powderParams[2]!.fixed = false;
     const view = { fitRange: { min: 20, max: 80 }, displayUnit: "q" as const, manualPeakD: [2.1, 1.7] };
-    const ws = powderWorkspaceFrom(session, someResult, DEFAULT_INSTRUMENT, false, view);
+    const result = { ...someResult, parameters: { scale: session.powderParams.find((p) => p.id === "scale")!.value } };
+    const ws = powderWorkspaceFrom(session, result, DEFAULT_INSTRUMENT, false, view);
     const file = roundTrip(projectFileFor({ structures: [session.structure], workspace: ws, title: "t", step: 1 }));
     expect(file.view).toEqual({ step: 1 });
     if (file.workspace.technique !== "powder") throw new Error("technique");
     const back = sessionFromPowderWorkspace(file.workspace, file.structures);
     expect(back.session).toEqual(session);
-    expect(back.result).toEqual(someResult);
+    expect(back.result).toEqual(result);
+    const stale = { ...ws, refinement: { ...ws.refinement, lastResult: someResult } };
+    expect(sessionFromPowderWorkspace(stale, file.structures).result).toBeNull();
     expect(back.instrument).toEqual(DEFAULT_INSTRUMENT);
     expect(back.view).toEqual(view);
   });

@@ -1206,11 +1206,10 @@ Never judge a fit by its R value alone. The definitions are in
   Each item is one short line that leads with what to do; the **?** beside
   it (or a hover) holds the longer account: why, the numbers behind it, and
   your method's reasons.
-  - One line on where the fit stands, and the state of the fit it judges:
-    converged; a demo's converged snapshot, which has no esds until you
-    refine; values edited since the last refinement; or not refined yet,
-    with what to do. **Refine** follows the line when refining is the next
-    step.
+  - One line tells you whether the fit has converged, the page shows a demo's
+    snapshot or there is no current fit. A snapshot has no esds until you refine.
+    Changing a value, tie or fit range clears the last fit and its error bars.
+    **Refine** follows the line when refining is the next step.
   - **Acceptance bar**, three checks, each green, amber or red. The
     **goodness of fit** in the assessment's bands (excellent up to 1.5, good
     up to 2.5; below 0.8 the esds are optimistic). **Physical sanity**:

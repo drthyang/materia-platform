@@ -26,7 +26,7 @@ import { ComputeClient } from "@/workers/computeClient";
 import {
   extentOf, hasTensorAdp, observationsIn, pageAgreement, pageAxis, posteriorRun, powderFit, powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR,
   withAnisotropicAdp, withAntisitePair, withBackgroundTerms, withBackgroundType, withCalculatedWeights, withCorrections, withFit as withPowderFit, withFixed, withInstrumentConstants,
-  withMustrain, withParameterTies, withPhase, withReset, withSiteTies, withZeroAdpApplied, zeroAdpOf, changed, specInstrumentOf, type FitWindow, type PowderCompute, type PowderPage, type PowderPageModel,
+  withMustrain, withPageParameterTies, withPhase, withReset, withSiteTies, withZeroAdpApplied, zeroAdpOf, changed, specInstrumentOf, type FitWindow, type PowderCompute, type PowderPage, type PowderPageModel,
 } from "@/app/powderPage";
 import { moveTo, recordStep, restoreStep, type ProjectHistory, type Snapshot, type StepActor, type StepKind } from "@/core/project/history";
 import type { Workspace } from "@/core/project/types";
@@ -177,7 +177,7 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
     },
     setParameterTies: (update) => {
       calls.push(`ties ${JSON.stringify(update)}`);
-      change((s) => withParameterTies(s, update));
+      held = withPageParameterTies(held, update);
     },
     applyZeroAdp: (choices) => {
       calls.push(`zeroAdp ${choices.map((c) => `${c.parameterId}:${c.option}${c.chosenBy ? `:${c.chosenBy}` : ""}`).join(",")}`);
@@ -201,7 +201,9 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
     },
     setFitRange: (r) => {
       calls.push(`range ${r ? `${r.min}-${r.max}` : "whole"}`);
-      fitRange = r ? { min: r.min, max: r.max } : null;
+      if (r?.min === fitRange?.min && r?.max === fitRange?.max) return;
+      fitRange = r;
+      held = changed(held, held.session);
     },
     showPeaks: (peaks) => calls.push(`showPeaks ${peaks.map((p) => p.d.toFixed(3)).join(",")}`),
     refine: async () => {
@@ -260,9 +262,8 @@ export function sessionPort(start: Session, instrument: InstrumentParameters = D
     cancel: () => calls.push("cancel"),
     reset: (ids) => {
       calls.push(ids ? `reset ${ids.join(",")}` : "reset");
-      // As the app: a reset of some rows is an edit of those, and the fit stays; a reset of every row clears it.
-      if (ids) held = { ...held, session: withReset(held.session, ids) };
-      else change((s) => withReset(s, ids));
+      const session = withReset(held.session, ids);
+      if (session !== held.session) held = changed(held, session);
     },
     magnetic: () => magnetic,
     openStep: (step) => calls.push(`step ${step}`),
