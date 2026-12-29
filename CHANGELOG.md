@@ -486,6 +486,8 @@ release fixes bugs.
 
 ### Fixed
 
+- X-rays use hydrogen's form factor for deuterium; before, a structure with D could not be calculated with X-rays.
+- Loading a structure gives a repeated atom name a free one (O1, O1b) and says so; before, the saved project did not open again.
 - The crystal report describes methyl and hydroxyl rotation about the parent's bond. The report and riding preview no longer call held parameters refined.
 - The GSAS-II bundle now writes edited X-ray polarization and Kα₂/Kα₁ intensity ratios
   back to their entries in the instrument file. It writes values that shared a line on

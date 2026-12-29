@@ -607,6 +607,8 @@ approximate, however plausible its output looks.
   model's fraction keeps its saved calculation and offers "Restore and hold".
   Not yet: a mixed k ((¼, 0, 0.2317)) refines per symmetry as before; holding
   its rational components is decided with the incommensurate stage.
+- When two atoms in a file have one name, the later one gets a new name on loading. A
+  moment given for that name goes to the first atom: the file does not say which is meant.
 - mCIF (BNS) import and export. Moment components are given along the
   normalized crystal axes. The older magCIF spellings Jana2006 writes
   (`_space_group_symop.magn_operation_xyz`, `_atom_site_moment_label`) read

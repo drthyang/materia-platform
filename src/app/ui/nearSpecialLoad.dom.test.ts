@@ -26,6 +26,7 @@ import { applyParameters } from "@/core/workflow/apply";
 import { resolveTies } from "@/core/refinement/constraints";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { parseCif } from "@/parsers/cif";
+import { syntheticMcif } from "@/testSupport/syntheticMcif";
 
 vi.setConfig({ testTimeout: 60_000 });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -124,6 +125,30 @@ function counts(said: string, structure: StructureModel, rows: readonly Refineme
   return [Number(/Fe1 is almost .* counted (\d+) times/.exec(said)?.[1]), siteMultiplicity(model.spaceGroup.operations, fe.position), expandStructureAtoms({ ...model, sites: [fe] }).length];
 }
 
+const secondO = "O1 O 0.2 0 0 0.005\n";
+const renamed = "Another atom named O1 is now O1b.";
+
+it("saves both O1 atoms and D, then opens the project without renaming again", async () => {
+  await open(exact, workspaces.powder(exact));
+  await put(button(/^Replace CIF/), cif("1/3", "2/3") + secondO + "D1 D 0.4 0 0 0.005\n", "split.cif");
+  const { said, ...file } = await saved();
+  expect(said).toContain(renamed);
+  expect(file.structures[0]!.sites.map(s => s.label)).toEqual(["Fe1", "O1", "O1b", "D1"]);
+  expect(file.structures[0]!.sites[3]!.element).toBe("D");
+  await put(inputs().find(i => /json/.test(i.accept)), serializeProject(file), "split.json");
+  expect(notice()).not.toContain(renamed);
+  expect((await saved()).structures).toEqual(file.structures);
+});
+
+it("leaves the moment on the first Mn1 and keeps a later Mn1b free for its own atom", async () => {
+  await open(exact, workspaces.powder(exact));
+  const text = syntheticMcif().replace("O1 O", "Mn1 Mn2+ 0.25 0 0 1 0.4\nMn1b O");
+  await put(button(/^Replace CIF/), text, "split.mcif");
+  const { structures, workspace } = await saved();
+  expect(structures[0]!.sites.map(s => s.label)).toEqual(["Mn1", "Mn1c", "Mn1b"]);
+  expect(workspace.technique === "powder" && workspace.magnetic?.moments).toMatchObject([{ siteLabel: "Mn1", components: [0, 0, 3] }]);
+});
+
 describe("the count named is the one of the model the page holds after the load", () => {
   it.each(PAGES.flatMap((page) => [0.0004, 0.02].map((shift) => [page, shift] as const)))("Replace CIF on the %s page, whose Fe1 had a fitted shift of %s", async (page, shift) => {
     const general: StructureModel = { ...exact, sites: exact.sites.map((s, i) => (i === 0 ? { ...s, position: [0.31, 0.64, 0.25] } : s)) };
@@ -140,18 +165,21 @@ describe("the count named is the one of the model the page holds after the load"
     expect(counts(after.said, after.structures[0]!, after.workspace.refinement.parameters, after.workspace.refinement.bindings)).toEqual([6, 6, 6]);
   });
 
-  it.each([["a magnetic CIF", "x.mcif", cif("0.333", "0.667", MAGNETIC)], ["a SHELX file", "x.ins", INS]])("%s", async (_what, name, text) => {
+  it.each([["a magnetic CIF", "x.mcif", cif("0.333", "0.667", MAGNETIC) + secondO], ["a SHELX file", "x.ins", INS.replace("HKLF", "O1 2 0.2 0 0 11 0.005\nHKLF")]])("%s", async (_what, name, text) => {
     await open(exact, workspaces.powder(exact));
     await put(button(/^Replace CIF/), text, name);
     const after = await saved();
+    expect(after.said).toContain(renamed);
     expect(counts(after.said, after.structures[0]!, after.workspace.refinement.parameters, after.workspace.refinement.bindings)).toEqual([6, 6, 6]);
   });
 
   it("a further phase", async () => {
     await open(exact, workspaces.powder(exact));
-    await put(button(/^Add CIF/), cif("0.333", "0.667"), "x.cif");
+    await put(button(/^Add CIF/), cif("0.333", "0.667") + secondO, "x.cif");
     const after = await saved();
     const phase = after.structures[1]!;
+    expect(after.said).toContain(renamed);
+    expect(phase.sites[2]!.label).toBe("O1b");
     expect(counts(after.said, phase, after.workspace.refinement.parameters, after.workspace.refinement.bindings.filter((b) => b.targetId === phase.id))).toEqual([6, 6, 6]);
   });
 
@@ -159,9 +187,11 @@ describe("the count named is the one of the model the page holds after the load"
     await open(exact, workspaces.PDF(exact));
     await click(/^Boxcar$/);
     await click(/^Correlation length/);
-    await put(inputs().find((i) => /local|load cif/i.test(`${i.getAttribute("aria-label")} ${i.closest("label")?.textContent}`)), cif("0.333", "0.667"), "x.cif");
+    await put(inputs().find((i) => /local|load cif/i.test(`${i.getAttribute("aria-label")} ${i.closest("label")?.textContent}`)), cif("0.333", "0.667") + secondO, "x.cif");
     const { workspace: ws, said } = await saved();
     const local = ws.technique === "pdf" ? ws.localStructure! : null;
+    expect(said).toContain(renamed);
+    expect(local!.structure.sites[2]!.label).toBe("O1b");
     expect(counts(said, local!.structure, [...ws.refinement.parameters, ...local!.parameters], local!.bindings)).toEqual([6, 6, 6]);
   });
 });

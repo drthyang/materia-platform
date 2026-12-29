@@ -9,7 +9,8 @@ import { NEUTRON_CROSS_SECTIONS } from "@/testSupport/neutronCrossSectionData";
 
 /** Real part b′ of the bound coherent length (fm). */
 const bRe = (element: string, isotope?: number): number => boundCoherentLength(element, isotope).re;
-import { xrayFormFactor, CROMER_MANN } from "@/core/scattering/xray";
+import { speciesAmplitude } from "@/core/totalscattering/weights";
+import { xrayFormFactor, xrayTableAt, CROMER_MANN } from "@/core/scattering/xray";
 import {
   magneticFormFactorJ0,
   magneticFormFactorJ2,
@@ -120,6 +121,13 @@ describe("neutron scattering lengths (Sears 1992, via NIST)", () => {
 });
 
 describe("X-ray form factors (Cromer-Mann)", () => {
+  it("uses H for D only with X-rays, including PDF weights", () => {
+    const table = xrayTableAt(1.5406);
+    expect(table.has("D")).toBe(true);
+    expect(table.amplitude("D", 0.5)).toEqual(table.amplitude("H", 0.5));
+    expect(speciesAmplitude("D", "xray")).toEqual(speciesAmplitude("H", "xray"));
+    expect(speciesAmplitude("D", "neutron").re).toBe(6.671);
+  });
   it("equals the electron count Z at s = 0", () => {
     // f(0) = Σ a_i + c. Mn → 25 e⁻, O → 8 e⁻, Ga → 31 e⁻.
     expect(xrayFormFactor("Mn", 0)).toBeCloseTo(25, 1);

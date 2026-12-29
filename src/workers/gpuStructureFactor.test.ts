@@ -104,6 +104,8 @@ describe("GPU structure-factor kernel — CI-checkable contract", () => {
   ];
 
   it("X-ray rows carry f′ in the constant and f″ in slot 10 at a laboratory line, and neither elsewhere", () => {
+    const xray = { kind: "xray", wavelength: 1.5406 } as const;
+    expect(packElementTable(["D"], xray)).toEqual(packElementTable(["H"], xray));
     const cuKa = packElementTable(["Co", "O"], { kind: "xray", wavelength: 1.5406 });
     const co = anomalousScattering("Co", dispersionLine(1.5406)!);
     expect(co.fp).toBeLessThan(-2); // Co just above its K edge at Cu Kα
