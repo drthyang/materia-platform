@@ -491,10 +491,9 @@ release fixes bugs.
   selected bank even when two banks share a difC, patches every file with bank headings, and keeps the instrument's X, Y and Z
   when generating a file without a fitted profile
   (`docs/reports/2026-12-28-gsas2-instrument.md`).
-- On the crystal page, "Refine structure" no longer marks held occupancies, scale, extinction, twin fractions and
-  moments free. They were counted in the page's GooF, and the next Refine moved them. The rotations of
-  riding CH₃ and OH groups and batch scales keep this error for now: they are marked free without
-  having been fitted, so the page and the CIF count them. A complement
+- On the crystal page, "Refine structure" frees only positions and ADPs. It fits rotations of
+  riding CH₃ and OH groups and batch scales only when the user frees them. Previously the page
+  and CIF counted held rows as free, and the next Refine moved them. A complement
   (K = 1 − Na) now takes along the rows that followed its second occupancy, as an equal tie does; before,
   they were released at their old value without a word. An equal tie and a complement in one call that
   contradict each other are refused. The report gives the esd of a hydrogen group whose U follows

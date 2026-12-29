@@ -213,10 +213,19 @@ describe("review round 2", () => {
     expect((SC_PLANS.set_free!({ free: ["bscale_2"] } as never, liveStateOf(m, { busy: false }), port as never) as { alwaysAsk?: boolean }).alwaysAsk).toBe(true);
   });
 
-  it("3: Refine structure on a plain two-batch nuclear file marks bscale_2 free, as main does", async () => {
-    const m = singleCrystalPage(structure, set([...nuclear(1), ...nuclear(2)]));
-    const fit = withFit(m, await singleCrystalFit(client, m, true));
+  it("3: Refine structure fits the second batch scale only when the user frees it", async () => {
+    const data = made([...nuclear(1), ...nuclear(2)], { scale: 7, bscale_2: 1.7 }, 0);
+    const m = setting(singleCrystalPage(structure, data), { bscale_2: 1.2 });
+    const held = withFit(m, await singleCrystalFit(client, m, true));
+    expect(row(held, "bscale_2")).toMatchObject({ fixed: true, value: 1.2 });
+    expect(held.result!.esd.bscale_2).toBeUndefined();
+    // The rows the page, the report and the CIF count as free are the rows fitted.
+    expect(held.params.filter((p) => !p.fixed).map((p) => p.id).sort()).toEqual(Object.keys(held.result!.esd).sort());
+
+    const free = withFixed(m, [{ id: "bscale_2", fixed: false }]);
+    const fit = withFit(free, await singleCrystalFit(client, free, true));
     expect(row(fit, "bscale_2")!.fixed).toBe(false);
+    expect(row(fit, "bscale_2")!.value).toBeCloseTo(1.7, 5);
   }, T);
 
   it("4: plain words with reflections without a number", () => {
