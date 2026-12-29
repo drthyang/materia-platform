@@ -485,6 +485,10 @@ release fixes bugs.
 
 ### Fixed
 
+- FullProf `.pcr` exports separate adjacent numbers even when a column fills up and preserve small nonzero scale factors.
+- CIF exports write a nonzero occupancy in full if it has no uncertainty and would round to zero at four decimal places.
+- CIF exports write the powder weighted-profile R as a fraction under `_pd_proc_ls_prof_wR_factor`.
+- Structure CIF and mCIF exports preserve apostrophes in phase names and spaces in site labels across atom, species, anisotropic U and moment rows.
 - The GSAS-II bundle now writes edited X-ray polarization and Kα₂/Kα₁ intensity ratios
   back to their entries in the instrument file. It writes values that shared a line on
   separate lines and recognizes keys written with different capitals. For time of flight it uses the

@@ -31,6 +31,29 @@ describe("structureToCif — round-trips through parseCif", () => {
   const cif = structureToCif(structure);
   const back = parseCif(cif);
 
+  it.each([
+    ["O'Brien", `"O'Brien"`],
+    ["James' sample", `"James' sample"`],
+    ["Phase A'", `"Phase A'"`],
+    [`James' "blue" sample`, `\n;James' "blue" sample\n;`],
+  ])("preserves the phase name %s", (name, quoted) => {
+    const text = structureToCif({ ...structure, name });
+    expect(text).toContain(`_pd_phase_name  ${quoted}`);
+    expect(parseCif(text).name).toBe(name);
+  });
+
+  it.each([
+    { x: 0, u: 0.01, occupancy: 0.00004, row: "0.00000 0.00000 0.00000 0.00004 Uiso 0.01000" },
+    { x: 1.6e-17, u: 1.6e-17, occupancy: 0.8, row: "0.00000 0.00000 0.00000 0.8000 Uiso 0.00000" },
+  ])("writes x=$x, U=$u and occupancy=$occupancy", ({ x, u, occupancy, row }) => {
+    const text = structureToCif({
+      ...structure,
+      sites: [{ ...structure.sites[0]!, position: [x, 0, 0], occupancy, adp: { kind: "isotropic", bIso: 8 * Math.PI ** 2 * u } }],
+    });
+    expect(text).toContain(`Fe1 Fe ${row}\n`);
+    expect(parseCif(text).sites[0]!.occupancy).toBe(occupancy);
+  });
+
   it("preserves the cell", () => {
     expect(back.cell.a).toBeCloseTo(structure.cell.a, 4);
     expect(back.cell.c).toBeCloseTo(structure.cell.c, 4);
@@ -113,9 +136,9 @@ describe("structureToCif — standard uncertainties", () => {
     const params: RefinementParameter[] = [
       { id: "U_O1_0", label: "O1 U11", kind: "uAniso", value: 0.01, initialValue: 0.01, fixed: false, esd: 0.0008 },
       { id: "U_O1_1", label: "O1 U22", kind: "uAniso", value: 0.012, initialValue: 0.012, fixed: false, esd: 0.0013 },
-      { id: "occ_Fe1", label: "Fe1 occ", kind: "occupancy", value: 0.844, initialValue: 0.7, fixed: false, esd: 0.0018 },
+      { id: "occ_Fe1", label: "Fe1 occ", kind: "occupancy", value: 0.844, initialValue: 0.7, fixed: false, esd: 0.00177 },
       // SHELXL's −21: the second alternative one minus the first, its esd the leader's.
-      { id: "occ_O1", label: "O1 occ", kind: "occupancy", value: 0.156, initialValue: 0.3, fixed: true, expression: "= -1*occ_Fe1+1", esd: 0.0018 },
+      { id: "occ_O1", label: "O1 occ", kind: "occupancy", value: 0.156, initialValue: 0.3, fixed: true, expression: "= -1*occ_Fe1+1", esd: 0.00177 },
     ];
     const bindings: ParameterBinding[] = [
       { parameterId: "U_O1_0", kind: "uAniso", targetId: "s", targetKey: "O1", uBasis: [1, 0, 0, 0, 0, 0] },
@@ -126,6 +149,8 @@ describe("structureToCif — standard uncertainties", () => {
     const cif = structureToCif(structure, { params, bindings });
     expect(cif).toMatch(/^\s*O1 0\.0100\(8\) 0\.0120\(13\) 0\.00800 0\.00500 0\.00000 0\.00000$/m);
     expect(cif).toMatch(/^\s*O1 O .* 0\.8000\(18\) Uani/m);
+    const trace = { ...structure, sites: [{ ...structure.sites[1]!, occupancy: 0.00004 }] };
+    expect(structureToCif(trace, { params, bindings })).toContain(" 0.0000(18) Uani");
     // A fixed row without a tie carries none.
     expect(structureToCif(structure, { params: params.map((p) => (p.id === "occ_O1" ? { ...p, expression: undefined } : p)) as RefinementParameter[], bindings })).toMatch(/^\s*O1 O .* 0\.8000 Uani/m);
   });
@@ -148,6 +173,18 @@ describe("magneticStructureToMcif — round-trips through parseMagneticCif", () 
   };
   const mcif = magneticStructureToMcif(magStructure, magnetic, { magneticLabel: "P6_3/mm'c'" });
   const back = parseMagneticCif(mcif);
+
+  it("uses the same spaced label for the site, isotope, anisotropic U and moment", () => {
+    const label = "Fe 1";
+    const site = { ...structure.sites[0]!, label, isotope: 57, adp: structure.sites[1]!.adp };
+    const text = magneticStructureToMcif({ ...magStructure, sites: [site] }, {
+      ...magnetic, moments: [{ ...magnetic.moments[0]!, siteLabel: label }],
+    });
+    const parsed = parseMagneticCif(text);
+    expect(text.match(/^\s+'Fe 1' /gm)).toHaveLength(4);
+    expect(parsed.structure.sites[0]).toMatchObject({ label, isotope: 57, adp: site.adp });
+    expect(parsed.magnetic!.moments[0]!.siteLabel).toBe(label);
+  });
 
   it("emits a magnetic model with the moment recovered", () => {
     expect(back.magnetic).not.toBeNull();

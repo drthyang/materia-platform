@@ -252,10 +252,7 @@ const BLOCK_NAME = " data_block";
  * a placeholder ("global", a number), else "structure".
  */
 function phaseName(items: ReadonlyMap<string, string>): string {
-  const value = (key: string): string | undefined => {
-    const v = items.get(key)?.replace(/^["']|["']$/g, "").trim();
-    return v && v !== "?" && v !== "." ? v : undefined;
-  };
+  const value = (key: string): string | undefined => cifText(items.get(key));
   const formula = value("_chemical_formula_sum")?.replace(/\s+/g, "");
   const block = items.get(BLOCK_NAME)?.trim();
   const usableBlock = block && !/^(global|data|structure|phase|\d+|[a-z])$/i.test(block) ? block.replace(/_/g, " ") : undefined;
@@ -473,10 +470,9 @@ function parseSpaceGroup(items: Map<string, string>, loops: Loop[], cell?: UnitC
   }
 }
 
-/** A CIF text value with surrounding quotes removed; undefined for absent,
- *  empty, `?` (unknown) and `.` (inapplicable). */
+/** The tokenizer already removed delimiters. Any remaining quotes belong to the value. */
 function cifText(raw: string | undefined): string | undefined {
-  const t = raw?.trim().replace(/^['"]|['"]$/g, "").trim();
+  const t = raw?.trim();
   return t === undefined || t === "" || t === "?" || t === "." ? undefined : t;
 }
 

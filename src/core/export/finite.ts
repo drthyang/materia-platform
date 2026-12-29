@@ -11,3 +11,9 @@ export function finiteOrStop(x: number, what: string): number {
   if (!Number.isFinite(x)) throw new Error(`${what} is ${x}, which is not a finite number; the file is not written.`);
   return x;
 }
+
+/** Use the shortest round-trip decimal when fixed places would erase a nonzero value. */
+export function fixedOrExact(x: number, decimals: number): string {
+  const fixed = x.toFixed(decimals);
+  return x !== 0 && Number(fixed) === 0 ? String(x) : fixed;
+}
