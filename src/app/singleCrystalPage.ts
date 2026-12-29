@@ -12,6 +12,7 @@
  * Nothing here touches React.
  */
 
+import { parameterKey } from "@/app/parameterEdits";
 import { withoutSatelliteFit } from "@/app/reopenSatelliteFit";
 import { withoutMergedSatellitesFit } from "@/app/reopenMergedSatellites";
 import { freeingUnties, satelliteBatches, withSatelliteBatchDefaults, type SatelliteBatch } from "@/app/satelliteBatchScale";
@@ -746,11 +747,14 @@ export function withResolution(m: SingleCrystalPageModel, update: { readonly dMi
   return { ...m, result: null, resolution: { ...(dMin !== undefined ? { dMin } : {}), ...(dMax !== undefined ? { dMax } : {}) } };
 }
 
-/** The measurements left out by hand, replaced as a whole. */
+/** The reflections left out, whatever their order; with their reasons on request. */
+const omittedKey = (rows: readonly OmittedMeasurement[], reasons = false) =>
+  rows.map((o) => JSON.stringify([o.h, o.k, o.l, o.batch, reasons && o.reason])).sort().join();
+
+/** The measurements left out by hand, replaced as a whole; a new reason alone keeps the fit. */
 export function withOmitted(m: SingleCrystalPageModel, next: readonly OmittedMeasurement[]): SingleCrystalPageModel {
-  const key = (o: OmittedMeasurement) => JSON.stringify([o.h, o.k, o.l, o.batch, o.reason]);
-  const keys = (rows: readonly OmittedMeasurement[]) => rows.map(key).sort().join();
-  return keys(next) === keys(m.omitted) ? m : { ...m, omitted: next, result: null };
+  if (omittedKey(next, true) === omittedKey(m.omitted, true)) return m;
+  return { ...m, omitted: next, result: omittedKey(next) === omittedKey(m.omitted) ? m.result : null };
 }
 
 /** The OMIT filter: on or off, its cutoff in σ, and its extinction cut (null removes it). */
@@ -935,7 +939,10 @@ export function storedFitDistanceOn(m: SingleCrystalPageModel, result: Refinemen
 
 /** A running fit belongs to these data, model and reflection choices (lateFit.ts). */
 export function fitKeyOf(m: SingleCrystalPageModel): readonly unknown[] {
-  return [m.loaded, m.dataset, m.inverted, m.wavelength, m.probe, m.extinctionModel, m.weighting, m.twinLaws, m.merged, m.adp, m.riding, m.restraints, m.magnetic, m.omitted, m.resolution, m.filter];
+  return [
+    m.loaded, m.dataset, m.inverted, m.wavelength, m.probe, m.extinctionModel, m.weighting, m.twinLaws, m.merged,
+    m.adp, m.riding, m.restraints, m.magnetic, omittedKey(m.omitted), m.resolution, m.filter, ...parameterKey(m.params),
+  ];
 }
 
 /** A refinement's outcome on the page. */
@@ -1018,7 +1025,6 @@ export async function singleCrystalThorough(client: SingleCrystalCompute, m: Sin
 
 /** A multi-start's outcome on the page as it is when the search lands. */
 export function withThorough(m: SingleCrystalPageModel, t: SingleCrystalThorough): SingleCrystalPageModel {
-  // A tie made while it searched holds, over what its row was found at.
   const params = withCurrentTies(m.params.map((p) => ({ ...p, value: t.values[p.id] ?? p.value })));
   return { ...m, params, result: withoutTiedEsds(t.result, params), magnetic: t.magnetic ?? m.magnetic };
 }

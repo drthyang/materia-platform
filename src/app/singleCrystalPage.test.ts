@@ -50,8 +50,15 @@ describe("the single-crystal page's changes", () => {
       expect.soft(next.result === null, name).toBe(true);
       const fitted = { ...next, result: m.result };
       expect.soft(edit(fitted) === fitted, name).toBe(true);
-      if (name !== "tie") expect.soft(fitKeyOf(next), name).not.toEqual(fitKeyOf(m));
+      expect.soft(fitKeyOf(next), name).not.toEqual(fitKeyOf(m));
     }
+    const omitted = [{ h: 1, k: 0, l: 0, batch: 1 }, { h: 0, k: 2, l: 1 }];
+    const fitted = { ...m, omitted };
+    const explained = withOmitted(fitted, [omitted[1]!, { ...omitted[0]!, reason: "beam stop" }]);
+    expect(explained.omitted[1]?.reason).toBe("beam stop");
+    expect(explained.result).toBe(m.result);
+    expect(fitKeyOf(explained)).toEqual(fitKeyOf(fitted));
+    expect(withOmitted(explained, [omitted[1]!, { ...omitted[0]!, batch: 2 }]).result).toBeNull();
     expect(withMagneticModel({ ...m, magnetic: mag }, { ...mag, id: "b" }).result).toBeNull();
     const tied = { ...changes.tie!(m), result: m.result };
     expect(withParameter(tied, bs[1]!, { value: 2.5 }).result).toBeNull();

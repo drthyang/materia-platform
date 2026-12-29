@@ -12,6 +12,7 @@
  * the compute client and return what they found. Nothing here touches React.
  */
 
+import { parameterKey } from "@/app/parameterEdits";
 import { riderOwnBinding } from "@/app/reopenRidingRows";
 import type { PdfJointXi, PdfLocalStructure, PdfWorkspace } from "@/core/project/types";
 import { overlaySavedParameters, pdfWorkspaceFrom, restoredRows } from "@/app/projectIo";
@@ -567,9 +568,9 @@ export function specKeyOf(m: PdfPageModel): SpecKey {
 }
 
 /** A fit and a posterior run also belong to the fit window; the box-car scan and the joint fit have a range of their own. */
-export function fitKeyOf(m: PdfPageModel): SpecKey {
-  return [...specKeyOf(m), m.fitRange.min, m.fitRange.max];
-}
+const windowKeyOf = (m: PdfPageModel): SpecKey => [...specKeyOf(m), m.fitRange.min, m.fitRange.max];
+
+export const fitKeyOf = (m: PdfPageModel): SpecKey => [...windowKeyOf(m), ...parameterKey(m.params)];
 
 /** Whether something computed on the page with this key may land on this page. */
 export function landsOn(m: PdfPageModel, key: SpecKey): boolean {
@@ -1859,7 +1860,7 @@ function fittedCurve(m: PdfPageModel): Float64Array | null {
   const ran = result ? fitRanOn.get(result) : undefined;
   const yCalc = result ? yCalcOfResult(result) : undefined;
   if (!result || !ran || !yCalc || yCalc.length !== m.pattern.points.length) return null;
-  if (!landsOn(m, ran)) return null;
+  if (!same(windowKeyOf(m), ran)) return null;
   return m.params.every((p) => Object.is(result.parameters[p.id], p.value)) ? yCalc : null;
 }
 
@@ -1879,7 +1880,7 @@ export async function pdfFit(client: PdfCompute, m: PdfPageModel, onLive?: OnLiv
   const res = v.spinFit
     ? await client.refineMpdfParallel({ ...req, magnetic: v.spinFit.magnetic }, onLive)
     : await client.refinePdfParallel({ ...req, ...(v.multiPhase ? { extraPhases: [...m.extraPhases] } : {}) }, onLive);
-  if (!v.spinFit && !v.multiPhase) fitRanOn.set(res, fitKeyOf(m));
+  if (!v.spinFit && !v.multiPhase) fitRanOn.set(res, windowKeyOf(m));
   return { values: res.parameters, result: res, label: v.spinFit ? "Refine nuclear + magnetic G(r)" : "Refine", key: fitKeyOf(m) };
 }
 

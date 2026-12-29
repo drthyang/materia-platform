@@ -264,6 +264,18 @@ describe.each(PAGES)("after a real fit on the %s page", (page) => {
   });
 });
 
+it("a powder range handle dragged back to its start restores the window", async () => {
+  const a = await app();
+  await a.open("powder");
+  const start = { min: 25, max: 75 };
+  await act(async () => { a.port().setFitRange!(start); });
+  const drag = a.port().setFitRange!;
+  await act(async () => { drag({ ...start, min: 30 }); });
+  expect(a.port().state!()).toMatchObject({ fitRange: { min: 30, max: 75 } });
+  await act(async () => { drag(start); });
+  expect(a.port().state!()).toMatchObject({ fitRange: start });
+});
+
 describe.each(PAGES)("a fit still running on the %s page", (page) => {
   it.each(["refine", "thorough"] as const)("%s: does not land on a new file", async (run) => {
     const held = hold(page, run);
@@ -328,32 +340,58 @@ describe.each(PAGES)("a fit still running on the %s page", (page) => {
     expect(why).toBe(REASON);
   });
 
-  it("drops the fit after the reflections or range change", async () => {
-    const held = hold(page, "refine");
+  it.each([
+    ["refine", "range"], ["refine", "value"], ["thorough", "value"],
+    ["refine", "tie"], ["thorough", "release"],
+  ] as const)("drops %s after a change of %s", async (run, edit) => {
+    const held = hold(page, run);
     const a = await app();
     await a.open(page);
-    const end = await start(a, "refine", held);
-    await act(async () => changeRange(a, page));
+    const rows = projects[page].refinement.parameters;
+    const free = rows.find((p) => !p.fixed && !p.expression)!;
+    const [leader, follower] = rows.filter((p) => p.kind === "bIso");
+    const tie = () => {
+      if (page === "pdf") panel.edit(follower!.id, { expression: `= ${leader!.id}` });
+      else a.port().setParameterTies!({ equal: [leader!.id, follower!.id] });
+    };
+    if (edit === "release") await act(async () => tie());
+    const end = await start(a, run, held);
+    await act(async () => {
+      if (edit === "range") changeRange(a, page);
+      else if (edit === "value") panel.edit(free.id, { value: free.value + 0.01 });
+      else if (edit === "tie") tie();
+      else if (page === "pdf") panel.edit(follower!.id, { expression: "" });
+      else a.port().setParameterTies!({ release: [follower!.id] });
+    });
     const before = await a.save();
     held.release();
     expect(await end()).toBe(REASON);
     await expectNothingLanded(a, before);
   });
 
-  it("lands after the same range or omissions, and after adding a partner file", async () => {
-    const held = hold(page, "refine");
+  it.each(["refine", "thorough"] as const)("%s lands after the same range or omissions, row settings and a partner file", async (run) => {
+    const held = hold(page, run);
     const a = await app();
     await a.open(page);
     await act(async () => changeRange(a, page));
-    const end = await start(a, "refine", held);
+    const end = await start(a, run, held);
+    const row = projects[page].refinement.parameters.find((p) => p.fixed && !p.expression)!;
+    const patch = { fixed: false, label: "renamed", min: row.value - 1 };
+    await act(async () => panel.edit(row.id, patch));
     await act(async () => changeRange(a, page));
-    if (page === "crystal") await a.partner(1);
+    if (page === "crystal") {
+      await act(async () => { a.port().setOmitted!([{ h: 1, k: 0, l: 0, reason: "beam stop" }]); });
+      await a.partner(1);
+    }
     held.release();
     expect(await end()).toBeNull();
     expect(a.notice()).not.toContain(SAID);
     const after = await a.save();
     expect(after.workspace.refinement.lastResult?.agreement.rWeighted).toBe(R);
-    expect(labels(after).filter((l) => RUN_STEP.test(l))).toEqual(["Refine"]);
+    const landed = after.workspace.refinement.parameters.find((p) => p.id === row.id);
+    expect(landed).toMatchObject(page === "crystal" && run === "refine" ? row : patch);
+    if (page === "crystal") expect(after.workspace).toMatchObject({ omitted: [{ reason: "beam stop" }] });
+    expect(labels(after).filter((l) => RUN_STEP.test(l))).toEqual([run === "refine" ? "Refine" : "Prefit"]);
   });
 
   it("a fit that fails after the new file leaves no word on its page", async () => {
@@ -454,27 +492,46 @@ describe("the other runs whose answer comes back late", () => {
     expect(a.notice().includes(SAID)).toBe(another);
   });
 
-  it.each([true, false])("the powder posterior stays off a new file (new file: %s)", async (another) => {
+  it.each([
+    ["powder", "file"], ["powder", "display"], ["powder", "value"], ["pdf", "range"], ["pdf", "value"],
+  ] as const)("the %s posterior after a change of %s", async (page, edit) => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const solver = vi.spyOn(ComputeClient.prototype, "samplePowderPosterior").mockImplementation((async () => {
+    const solver = vi.spyOn(ComputeClient.prototype, page === "pdf" ? "samplePdfPosterior" : "samplePowderPosterior").mockImplementation((async () => {
       await gate;
-      return { status: "converged", params: [], correlation: [], chains: [], diagnostics: { maxRHat: 1, minEss: 900, nSamples: 77, rHat: [], ess: [], acceptance: 0.3 }, resume: { stepIndex: 10 } };
+      return { status: "ok", freeIds: [], posterior: { parameters: [] }, chains: [], diagnostics: { maxRHat: 1, minEss: 900, nSamples: 77 }, resume: { stepIndex: 10, logP: [], q: [] } };
     }) as never);
     const a = await app();
-    await a.open("powder");
+    await a.open(page);
     let done!: Promise<unknown>;
     await act(async () => { done = a.port().samplePosterior!({ continue: false, steps: 10 }) as Promise<unknown>; await new Promise((r) => setTimeout(r, 60)); });
     expect(solver).toHaveBeenCalled();
-    if (another) await a.load("powder"); else await act(async () => a.port().showPeaks!([]));
-    // Only the run's end is of interest: the Posterior tab, which would draw it, is left.
-    await a.click(/^(Curves|Pattern|Refinement)$/);
+    const row = projects[page].refinement.parameters.find((p) => !p.fixed && !p.expression)!;
+    if (edit === "file") await a.load(page);
+    else await act(async () => {
+      if (edit === "value") panel.edit(row.id, { value: row.value + 0.01 });
+      else if (edit === "range") changeRange(a, page);
+      else a.port().showPeaks!([]);
+    });
     release();
     let out: unknown;
     await act(async () => { out = await done; });
-    if (another) expect(out).toBe(REASON); else expect(out).toMatchObject({ diagnostics: { nSamples: 77 } });
-    expect(a.notice().includes(SAID)).toBe(another);
-    expect(a.said.some((t) => /Posterior sampled/.test(t))).toBe(!another);
+    if (page === "pdf") {
+      expect(out).toBe("discarded: the parameters changed while it ran");
+      expect(a.said.some((t) => /posterior result discarded/.test(t))).toBe(true);
+      return;
+    }
+    const kept = edit === "display";
+    expect(a.notice().includes(SAID)).toBe(!kept);
+    expect(a.said.some((t) => /Posterior sampled/.test(t))).toBe(kept);
+    if (!kept) expect(out).toBe(REASON);
+    else {
+      expect(out).toMatchObject({ diagnostics: { nSamples: 77 } });
+      await act(async () => { a.port().setFitRange!(null); });
+      expect(a.text()).toContain("77 samples");
+      await act(async () => changeRange(a, page));
+      expect(a.text()).not.toContain("77 samples");
+    }
   });
 });
 

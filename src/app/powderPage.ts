@@ -22,7 +22,7 @@ import { buildMagneticPowderProblem, magneticComponentCurve } from "@/core/workf
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { multiPhaseCurves } from "@/core/workflow/multiPhase";
 import { applyParameters } from "@/core/workflow/apply";
-import { withParameter as editParameter, withReset as resetValues } from "@/app/parameterEdits";
+import { withFixed as editFixed, withParameter as editParameter, withReset as resetValues } from "@/app/parameterEdits";
 import { isUserTie, resolveTies, withCurrentTies, withEqualTies, type EqualTieUpdate, withoutMovedEsds } from "@/core/refinement/constraints";
 import { activeZeroAdpFixes, withFixRecorded, withZeroAdpProposal, zeroAdpFix, zeroAdpProposals, type ZeroAdpFix, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
 import type { PeakShape } from "@/core/diffraction/profile";
@@ -138,6 +138,7 @@ export function specInstrumentOf(p: PowderPage): InstrumentParameters {
 
 /** A change of the model, the data or a setting: the last fit's result (and a snapshot the page opened on) no longer describes the page, so it goes. */
 export function changed(p: PowderPage, session: Session): PowderPage {
+  if (session === p.session && !p.result && !p.snapshot) return p;
   const { snapshot: _snapshot, ...rest } = p;
   return { ...rest, session, result: null };
 }
@@ -449,7 +450,6 @@ export function withZeroAdpReleased(s: Session, parameterId: string): Session {
   };
 }
 
-/** Free or fix rows by id. */
 /** The two rows that are never free together (withFixed): an instrument file's σ₁² and the sample's Gaussian microstrain. */
 const TOF_FILE_SIG1 = "tof_sig1";
 const TOF_SAMPLE_GAUSS = "tofSampleGauss";
@@ -465,8 +465,8 @@ export function withFixed(s: Session, changes: readonly { readonly id: string; r
     if (frees(TOF_SAMPLE_GAUSS) && (frees(TOF_FILE_SIG1) || isFree(TOF_FILE_SIG1))) fixed.set(TOF_FILE_SIG1, true);
     else if (frees(TOF_FILE_SIG1) && isFree(TOF_SAMPLE_GAUSS)) fixed.set(TOF_SAMPLE_GAUSS, true);
   }
-  if (!s.powderParams.some((p) => fixed.has(p.id) && fixed.get(p.id) !== p.fixed)) return s;
-  return withZeroAdpPruned({ ...s, powderParams: s.powderParams.map((p) => (fixed.has(p.id) ? { ...p, fixed: fixed.get(p.id)! } : p)) });
+  const { params } = editFixed({ params: s.powderParams, result: null }, fixed);
+  return params === s.powderParams ? s : withZeroAdpPruned({ ...s, powderParams: params });
 }
 
 // ── files loaded onto the page ─────────────────────────────────────────────

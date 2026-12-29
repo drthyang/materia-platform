@@ -96,7 +96,7 @@ import { WeightsSwitch } from "@/app/ui/WeightsSwitch";
 import { WorkbenchPlot, type FitRangeSelection } from "@/app/ui/WorkbenchPlot";
 import { CanLinesSection, CanLinesToggle, CanScaleRow, useCanLines } from "@/app/ui/CanLines";
 import { observedOnlyCurves, pageReflectionLimit, reflectionLimitSentence } from "@/app/reflectionLimit";
-import { changesFit } from "@/app/parameterEdits";
+import { changesFit, parameterKey } from "@/app/parameterEdits";
 import { ParameterPanel } from "@/app/ui/ParameterPanel";
 import { fileProfileCardNote, tofNegativeGammaNote, tofWidthCardNote, prmWarningLine } from "@/app/tofWidthNote";
 import { calNumber } from "@/app/calibrationText";
@@ -280,7 +280,9 @@ export function PowderWorkbench({
   const [viewPhaseIdx, setViewPhaseIdx] = useState(0);
 
   // A running fit belongs to this session and fit window (lateFit.ts).
-  const fitKeyOf = (s: Session): readonly unknown[] => [s.structure, s.extraPhases, s.pattern, s.powderBindings, s.powderProfile, s.magnetic, fitRange?.min, fitRange?.max];
+  const fitKeyOf = (s: Session): readonly unknown[] => [
+    s.structure, s.extraPhases, s.pattern, s.powderBindings, s.powderProfile, s.magnetic, fitRange?.min, fitRange?.max, ...parameterKey(s.powderParams),
+  ];
   const stillHere = useStillHere([active, ...fitKeyOf(session)]);
   /** The fit on the page, unless a file queued before it (and not rendered yet, so `stillHere` cannot see it) has changed what it is given. */
   const land = (result: RefinementResult): void => setPage((p) => (sameKey(fitKeyOf(p.session), fitKeyOf(session)) ? withFit(p, result) : p));
@@ -363,17 +365,18 @@ export function PowderWorkbench({
   // commit where the pattern and a restored window land together (a bank
   // switch to a bank whose window the file stores) holds that window, not
   // the one the state still had.
-  // Manually added residual peaks (below).
+  // Residual peaks added on the magnetic page, in d-spacings.
   const [manualPeakD, setManualPeakD] = useState<number[]>([]);
   const stepView = useRef<{ fitRange: FitRangeSelection | null; displayUnit: DisplayUnit | null; manualPeakD: readonly number[] }>({ fitRange: null, displayUnit: null, manualPeakD: [] });
   useEffect(() => {
     stepView.current = { fitRange, displayUnit, manualPeakD };
   });
-  // A freshly-loaded pattern is a new object; drop the window and axis choice.
+  // A new pattern drops the window, axis choice and manual peaks together.
   useEffect(() => {
     restoreFitRange(null);
     setDisplayUnit(null);
-    stepView.current = { ...stepView.current, fitRange: null, displayUnit: null };
+    setManualPeakD([]);
+    stepView.current = { fitRange: null, displayUnit: null, manualPeakD: [] };
   }, [pattern]);
   // A new problem (structure/data/phases/magnetic model) invalidates a sampled
   // posterior: its free-parameter ids and resume token belong to the old one.
@@ -556,11 +559,14 @@ export function PowderWorkbench({
     [effectiveFitRange, pattern.xUnit, effectiveUnit, axisCtx],
   );
   const setFitRange = useCallback((range: FitRangeSelection | null) => {
+    const current = stepView.current.fitRange ?? patternExtent;
     const next = range ?? patternExtent;
-    if (next.min === effectiveFitRange.min && next.max === effectiveFitRange.max) return;
+    if (next.min === current.min && next.max === current.max) return;
+    stepView.current.fitRange = range;
     restoreFitRange(range);
+    setSample(null);
     setPage((p) => changed(p, p.session));
-  }, [effectiveFitRange, patternExtent, setPage]);
+  }, [patternExtent, setPage]);
   const setFitRangeFromDisplay = useCallback(
     (r: FitRangeSelection): void => setFitRange(convertInterval(r, effectiveUnit, pattern.xUnit, axisCtx)),
     [effectiveUnit, pattern.xUnit, axisCtx, setFitRange],
@@ -622,17 +628,7 @@ export function PowderWorkbench({
   });
   const restoreCanLines = can.restore;
 
-  // Manually added residual peaks (clicked on the magnetic page's pattern):
-  // stored as d-spacings; height/significance are sampled from the residual at
-  // the nearest data point so a hand-picked peak carries the same quantitative
-  // columns as a detected one (the state is declared above, with the step view). Dropped when the observed pattern changes.
-  useEffect(() => {
-    setManualPeakD([]);
-    stepView.current = { ...stepView.current, manualPeakD: [] };
-  }, [pattern]);
-  // Project open: declared AFTER the pattern-change resets (fit range, display
-  // unit, manual peaks) so that in the commit where the pattern and the restore
-  // token change together, the restored view state is what remains.
+  // Restore the project's view after the new pattern has reset it.
   useEffect(() => {
     if (!viewRestore) return;
     restoreFitRange(viewRestore.fitRange);
@@ -641,6 +637,7 @@ export function PowderWorkbench({
     stepView.current = { fitRange: viewRestore.fitRange, displayUnit: viewRestore.displayUnit, manualPeakD: [...viewRestore.manualPeakD] };
     restoreCanLines(viewRestore.canLines);
   }, [viewRestore, restoreCanLines]);
+  // A hand-picked peak takes its height and significance from the nearest residual point.
   const addManualPeak = useCallback((d: number): void => {
     if (!Number.isFinite(d) || d <= 0) return;
     setManualPeakD((list) => (list.some((v) => Math.abs(v - d) < 0.005) ? list : [...list, d]));

@@ -4,8 +4,11 @@ import type { RefinementParameter, RefinementResult } from "@/core/refinement/ty
 
 type Rows = { readonly params: readonly RefinementParameter[]; readonly result: RefinementResult | null };
 
-export function withFixed<T extends Rows>(m: T, changes: readonly { readonly id: string; readonly fixed: boolean }[]): T {
-  const fixed = new Map(changes.map((c) => [c.id, c.fixed]));
+/** What a running fit holds of the rows: a value or tie changed meanwhile drops it; free or held, bounds and names do not. */
+export const parameterKey = (params: readonly RefinementParameter[]) => params.flatMap((p) => [p.id, p.value, p.expression]);
+
+export function withFixed<T extends Rows>(m: T, changes: readonly { readonly id: string; readonly fixed: boolean }[] | Map<string, boolean>): T {
+  const fixed = changes instanceof Map ? changes : new Map(changes.map((c) => [c.id, c.fixed]));
   if (!m.params.some((p) => fixed.has(p.id) && fixed.get(p.id) !== p.fixed)) return m;
   return { ...m, params: m.params.map((p) => (fixed.has(p.id) ? { ...p, fixed: fixed.get(p.id)! } : p)) };
 }
