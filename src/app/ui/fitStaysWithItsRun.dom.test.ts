@@ -264,16 +264,24 @@ describe.each(PAGES)("after a real fit on the %s page", (page) => {
   });
 });
 
-it("a powder range handle dragged back to its start restores the window", async () => {
+it.each([
+  { min: 20, max: 20 + 0.2 * 299, whole: true },
+  { min: 25, max: 75, whole: false },
+])("a powder range handle dragged back to $min keeps the running fit", async ({ min, max, whole }) => {
+  const held = hold("powder", "refine");
   const a = await app();
   await a.open("powder");
-  const start = { min: 25, max: 75 };
-  await act(async () => { a.port().setFitRange!(start); });
+  const range = { min, max };
+  if (!whole) await act(async () => { a.port().setFitRange!(range); });
+  const end = await start(a, "refine", held);
   const drag = a.port().setFitRange!;
-  await act(async () => { drag({ ...start, min: 30 }); });
-  expect(a.port().state!()).toMatchObject({ fitRange: { min: 30, max: 75 } });
-  await act(async () => { drag(start); });
-  expect(a.port().state!()).toMatchObject({ fitRange: start });
+  await act(async () => { drag({ min: 30, max }); });
+  expect(a.port().state!()).toMatchObject({ fitRange: { min: 30, max } });
+  await act(async () => { drag(range); });
+  expect(a.port().state!()).toMatchObject({ fitRange: whole ? null : range });
+  held.release();
+  expect(await end()).toBeNull();
+  expect((await a.save()).workspace.refinement.lastResult?.agreement.rFactor).toBe(R);
 });
 
 describe.each(PAGES)("a fit still running on the %s page", (page) => {

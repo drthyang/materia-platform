@@ -42,7 +42,6 @@ describe("the single-crystal page's changes", () => {
       omit: (x) => withOmitted(x, [{ h: 1, k: 0, l: 0 }]),
       resolution: (x) => withResolution(x, { dMin: 1, dMax: 4 }),
       filter: (x) => withOutlierFilter(x, { on: true, cutoffSigma: 3, minExtinction: 0.2 }),
-      magnetic: (x) => withMagneticModel(x, { ...mag }),
       tie: (x) => withParameterTies(x, { equal: bs }),
     };
     for (const [name, edit] of Object.entries(changes)) {
@@ -59,7 +58,12 @@ describe("the single-crystal page's changes", () => {
     expect(explained.result).toBe(m.result);
     expect(fitKeyOf(explained)).toEqual(fitKeyOf(fitted));
     expect(withOmitted(explained, [omitted[1]!, { ...omitted[0]!, batch: 2 }]).result).toBeNull();
-    expect(withMagneticModel({ ...m, magnetic: mag }, { ...mag, id: "b" }).result).toBeNull();
+    const applied = withMagneticModel(m, mag);
+    expect(applied.result).toBeNull();
+    expect(fitKeyOf(applied)).not.toEqual(fitKeyOf(m));
+    const replacement = { ...mag };
+    expect(withMagneticModel(applied, replacement).magnetic).toBe(replacement);
+    expect(withMagneticModel({ ...applied, result: m.result }, { ...mag, id: "b" }).result).toBeNull();
     const tied = { ...changes.tie!(m), result: m.result };
     expect(withParameter(tied, bs[1]!, { value: 2.5 }).result).toBeNull();
     expect(withReset(tied, [bs[1]!])).toBe(tied);

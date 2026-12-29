@@ -7,7 +7,7 @@
  * a group the user closes stays closed, and a new set (another load, an
  * activated child) opens its newly free groups without reopening it.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { RefinementParameter } from "@/core/refinement/types";
@@ -41,10 +41,10 @@ const DEMO: RefinementParameter[] = [
   row("x_Mn", "atomX", true),
 ];
 
-function render(params: readonly RefinementParameter[]): void {
+function render(params: readonly RefinementParameter[], onChange = vi.fn()): void {
   host ??= document.body.appendChild(document.createElement("div"));
   root ??= createRoot(host);
-  act(() => root!.render(createElement(ParameterPanel, { params, onChange: () => {}, onRefine: () => {}, onReset: () => {}, busy: false, result: null })));
+  act(() => root!.render(createElement(ParameterPanel, { params, onChange, onRefine: () => {}, onReset: () => {}, busy: false, result: null })));
 }
 
 /** The groups showing their rows (an open group renders a row input per parameter). */
@@ -55,6 +55,33 @@ function openGroups(): string[] {
 }
 
 const header = (group: string): HTMLElement => host!.querySelector<HTMLElement>(`[data-group="${group}"] > div`)!;
+
+it.each([
+  [4.805931102549555, "4.80593"],
+  [1.6e-17, "0"],
+] as const)("keeps %s when Enter or blur leaves the displayed text unchanged", (value, shown) => {
+  const change = vi.fn();
+  render([row("scale", "scale", false, { value })], change);
+  const input = host!.querySelector<HTMLInputElement>("[data-group] input:not([type=checkbox])")!;
+  const type = (text: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const enter = () => act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  expect(input.value).toBe(shown);
+  input.focus();
+  enter();
+  input.focus();
+  type("2");
+  type(shown);
+  act(() => input.blur());
+  expect(change).not.toHaveBeenCalled();
+  input.focus();
+  type("2");
+  enter();
+  expect(change).toHaveBeenCalledTimes(1);
+  expect(change).toHaveBeenCalledWith("scale", { value: 2 });
+});
 
 describe("the parameter groups open on load", () => {
   it("opens the groups with a free row and leaves the rest collapsed", () => {

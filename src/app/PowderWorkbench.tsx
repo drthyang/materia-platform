@@ -279,13 +279,6 @@ export function PowderWorkbench({
   // Which phase the 3D model shows (0 = primary structure, 1.. = extra phases).
   const [viewPhaseIdx, setViewPhaseIdx] = useState(0);
 
-  // A running fit belongs to this session and fit window (lateFit.ts).
-  const fitKeyOf = (s: Session): readonly unknown[] => [
-    s.structure, s.extraPhases, s.pattern, s.powderBindings, s.powderProfile, s.magnetic, fitRange?.min, fitRange?.max, ...parameterKey(s.powderParams),
-  ];
-  const stillHere = useStillHere([active, ...fitKeyOf(session)]);
-  /** The fit on the page, unless a file queued before it (and not rendered yet, so `stillHere` cannot see it) has changed what it is given. */
-  const land = (result: RefinementResult): void => setPage((p) => (sameKey(fitKeyOf(p.session), fitKeyOf(session)) ? withFit(p, result) : p));
   // Live per-cycle refinement preview: the worker streams the calculated curve
   // each accepted cycle. We hold the latest in a ref and flush to a render tick
   // at most every ~60 ms so fast cycles don't thrash the plot — the curve
@@ -477,6 +470,15 @@ export function PowderWorkbench({
   const effectiveFitRange = fitRange ?? patternExtent;
   const fitRangeActive =
     fitRange !== null && (fitRange.min > patternExtent.min || fitRange.max < patternExtent.max);
+  const activeWindow = fitRangeActive ? fitRange : null;
+
+  // A running fit belongs to this session and fit window (lateFit.ts).
+  const fitKeyOf = (s: Session): readonly unknown[] => [
+    s.structure, s.extraPhases, s.pattern, s.powderBindings, s.powderProfile, s.magnetic, activeWindow?.min, activeWindow?.max, ...parameterKey(s.powderParams),
+  ];
+  const stillHere = useStillHere([active, ...fitKeyOf(session)]);
+  /** The fit on the page, unless a file queued before it (and not rendered yet, so `stillHere` cannot see it) has changed what it is given. */
+  const land = (result: RefinementResult): void => setPage((p) => (sameKey(fitKeyOf(p.session), fitKeyOf(session)) ? withFit(p, result) : p));
 
   // Display-axis unit conversion (view only — data/refinement stay native).
   // The refined zero (none when the model has no zero row: the instrument's own then stands): d read off the data is d with the zero taken out.
@@ -702,7 +704,7 @@ export function PowderWorkbench({
   const pageModel = (): PowderPageModel => ({
     session,
     instrument: specInstrument,
-    fitRange: fitRangeActive ? { min: fitRange!.min, max: fitRange!.max } : null,
+    fitRange: activeWindow,
     result: powderResult,
   });
   const specInstrument = specInstrumentOf(page);
@@ -1006,7 +1008,6 @@ export function PowderWorkbench({
   // The true weighted R_wp with the engine's definition and point selection
   // (powderPage.ts), so it matches the refinement result at convergence and
   // stays live as parameters are edited.
-  const activeWindow = fitRangeActive ? { min: fitRange!.min, max: fitRange!.max } : null;
   const weightedR = (c: { x: number[]; yObs: number[]; yCalc: number[] }): number => weightedROf(session, c, activeWindow);
   // Where the reflection list stops at short d and why, the points it leaves out of the fit, and a trim worth making (app/shortD.ts).
   const shortD = useMemo(

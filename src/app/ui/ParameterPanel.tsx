@@ -281,16 +281,12 @@ function ParamRow({ param, esd, onChange, disabled, resolvedValue, highlighted =
   const [buf, setBuf] = useState<string | null>(null);
   // A tied row shows what its tie evaluates to right now — the stored value is
   // only a seed until the next refinement writes the resolved value back.
-  const shown = buf ?? String(+(resolvedValue ?? param.value).toFixed(5));
-  // Commit the edited value. `raw` (passed on Enter) is read straight from the
-  // input, so a keypress applies even if React hasn't flushed the buffered state
-  // yet — otherwise Enter could no-op and the profile would look unresponsive.
-  const commit = (raw?: string): void => {
-    const source = raw !== undefined ? raw : buf;
-    if (source === null) return;
-    const v = Number(source);
-    if (Number.isFinite(v)) onChange(param.id, { value: v });
+  const shown = String(+(resolvedValue ?? param.value).toFixed(5));
+  const commit = (text: string): void => {
     setBuf(null);
+    if (text === shown) return;
+    const v = Number(text);
+    if (Number.isFinite(v)) onChange(param.id, { value: v });
   };
   const accent = !param.fixed && !locked ? color.primary : "transparent";
   return (
@@ -302,11 +298,11 @@ function ParamRow({ param, esd, onChange, disabled, resolvedValue, highlighted =
     >
       <span style={{ fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{param.label}</span>
       <input
-        value={shown}
+        value={buf ?? shown}
         onClick={(e) => e.stopPropagation()}
         onChange={(e) => setBuf(e.target.value)}
-        onBlur={() => commit()}
-        onKeyDown={(e) => { if (e.key === "Enter") { commit((e.target as HTMLInputElement).value); (e.target as HTMLInputElement).blur(); } }}
+        onBlur={(e) => commit(e.currentTarget.value)}
+        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
         readOnly={!!param.expression}
         style={{ ...valueInput, ...(param.expression ? { opacity: 0.75 } : {}) }}
       />

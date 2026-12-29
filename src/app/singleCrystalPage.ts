@@ -781,8 +781,6 @@ export function withMagneticModel(m: SingleCrystalPageModel, magnetic: MagneticM
     // The whole magnetic model is replaced — k rows included, never orphaned.
     params: withCurrentTies([...m.params.filter((p) => !isMagneticModelParameterKind(p.kind)), ...(magnetic ? momentParams : [])]),
   };
-  if (JSON.stringify(m.magnetic) === JSON.stringify(magnetic) && JSON.stringify(m.momentBindings) === JSON.stringify(next.momentBindings)
-    && JSON.stringify(m.params) === JSON.stringify(next.params)) return m;
   const otherSet = (m.magnetic === null) !== (magnetic === null) && m.dataset.reflections.some((r) => isSatelliteIndex(r.h, r.k, r.l));
   if (!otherSet) return next;
   // Without a model the satellites leave the fit, and with them their omissions (as another set's omissions go when the merge or the data change).
