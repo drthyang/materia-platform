@@ -1070,7 +1070,7 @@ const TOOLS = [
   {
     name: "reset_parameters",
     title: "Reset to starting values",
-    description: "Put parameters back to their starting values (as loaded): `parameters` (ids or globs) for only those — e.g. a profile term that refined to an unphysical value — or all when omitted (the Reset control). Some: the fit stays, and they and the rows tied to them have no esd until the next fit. All: the fit is cleared. Recorded as a step, so it can be undone. It sets no value of your choosing.",
+    description: "Put parameters back to their starting values (as loaded): `parameters` (ids or globs) for only those — e.g. a profile term that refined to an unphysical value — or all when omitted (the Reset control). The last fit is cleared when a value changes. Recorded as a step, so it can be undone. It sets no value of your choosing.",
     inputSchema: {
       parameters: ids.optional().describe("Only these parameters (ids or globs); omit for all"),
     },

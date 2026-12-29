@@ -1,13 +1,20 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, expectTypeOf } from "vitest";
 import type { RefinementParameter } from "@/core/refinement/types";
 import { withValidUserTies } from "@/app/powderSession";
-import { USER_TIE_GROUP, type ParsedTie, checkEqualTies, complementOf, esdsWithTies, isUserTie, parseTie, remainderOf, renamedTie, resolveTies, tieReferences, tieStepLabel, withEqualTies } from "@/core/refinement/constraints";
+import { USER_TIE_GROUP, type ParsedTie, checkEqualTies, complementOf, esdsWithTies, isUserTie, parseTie, remainderOf, renamedTie, resolveTies, tieReferences, tieStepLabel, withEqualTies, withoutTiedEsds } from "@/core/refinement/constraints";
 import { refine } from "@/core/refinement/engine";
 
 const p = (id: string, value: number, expression?: string): RefinementParameter =>
   ({ id, label: id, kind: "momentMode", value, initialValue: value, fixed: !!expression, ...(expression ? { expression } : {}) });
 
 describe("tie expressions", () => {
+  it("drops esds only for the ties in the current rows", () => {
+    expectTypeOf<Parameters<typeof withoutTiedEsds>["length"]>().toEqualTypeOf<2>();
+    const fit = { esd: { a: 1, b: 2 } };
+    expect(withoutTiedEsds(fit, [p("a", 1), p("b", 1, "= a")])?.esd).toEqual({ a: 1 });
+    expect(withoutTiedEsds(fit, [p("a", 1), p("b", 1)])).toBe(fit);
+  });
+
   it("parses the linear forms", () => {
     expect(parseTie("= a")).toEqual({ kind: "linear", factor: 1, refId: "a", constant: 0 });
     expect(parseTie("= -2*occ_Fe1 + 1")).toEqual({ kind: "linear", factor: -2, refId: "occ_Fe1", constant: 1 });

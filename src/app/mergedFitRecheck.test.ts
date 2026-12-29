@@ -61,14 +61,18 @@ const withoutFit = ({ lastResult: _r, ...rest }: SingleCrystalWorkspace["refinem
 const save = (m: SingleCrystalPageModel): SingleCrystalWorkspace => JSON.parse(JSON.stringify(workspaceOf(m, { modulated: { kText: ["0", "0", "0"], ionState: {}, moment: 1, seed: 1, restarts: 1 } }))) as SingleCrystalWorkspace;
 
 describe("a fit made now, merged, the first batch without a number", () => {
-  it("tied and released after the fit: its R and wR are the page's, and it stays; the number of esds alone does not drop it", async () => {
+  it("a legacy fit saved after tying and releasing a row still passes the R check with one fewer esd", async () => {
     const m = await fit(await fit(free(withMerged(singleCrystalPage(CENTRIC, measured()), true))));
     const released = withParameterTies(withParameterTies(m, { equal: ["B_O1", "B_O2"] }), { release: ["B_O2"] });
-    expect(Object.keys(released.result!.esd).length).toBe(Object.keys(m.result!.esd).length - 1);
-    const ws = save(released);
+    expect(released.result).toBeNull();
+    const { B_O2: _lost, ...esd } = m.result!.esd;
+    expect(Object.keys(esd).length).toBe(Object.keys(m.result!.esd).length - 1);
+    const ws = save({ ...released, result: { ...m.result!, esd } });
     const { workspace, note } = withoutCrossBatchFit([CENTRIC], ws);
     expect(note).toBeNull();
     expect(workspace.refinement.lastResult).toEqual(ws.refinement.lastResult);
+    // Its released value differs from the fitted one, so the page still clears the result.
+    expect(singleCrystalPage(CENTRIC, ws.dataset, { restore: workspace }).result).toBeNull();
   }, T);
 
   it("with the σ filter, when the last Refine moved its cut: not shown, and its R factors are indeed not those on the page's reflections (LIMITATIONS.md)", async () => {
@@ -88,14 +92,14 @@ describe("a fit made now, merged, the first batch without a number", () => {
 });
 
 describe("what is left (LIMITATIONS.md)", () => {
-  it("a row tied, or a reflection omitted, after the fit, which the page allows without clearing it: the fit is not shown", async () => {
+  it("a tie or omission clears the fit, and an old file that kept it is checked", async () => {
     const m = await fit(await fit(free(withMerged(singleCrystalPage(CENTRIC, measured()), true))));
     const tied = withParameterTies(m, { equal: ["B_O1", "B_O2"] });
     const r = pageView(tied).activeDataset.reflections[0]!;
     const omitted = withOmitted(m, [{ h: r.h, k: r.k, l: r.l }]);
     for (const after of [tied, omitted]) {
-      expect(after.result).not.toBeNull();
-      expect(withoutCrossBatchFit([CENTRIC], save(after)).workspace.refinement.lastResult).toBeUndefined();
+      expect(after.result).toBeNull();
+      expect(withoutCrossBatchFit([CENTRIC], save({ ...after, result: m.result })).workspace.refinement.lastResult).toBeUndefined();
     }
   }, T);
 });

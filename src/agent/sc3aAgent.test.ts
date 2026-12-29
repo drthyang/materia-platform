@@ -26,9 +26,9 @@ describe.skipIf(!dataExists(INS) || !dataExists(FCF))("3a refined by the Agent's
 
     expect(String(parse((await ex.run("set_twin", { law: LAW, withInversion: true })).text).note)).toMatch(/^Four domains, as SHELXL's TWIN R −4: the law \(twin_1\), the inversion \(twin_2\) and the two together \(twin_3\)/);
     const ride = parse((await ex.run("set_riding_hydrogens", { on: true, temperature: 293, sharedU: [["methyl"]] })).text);
-    expect(String(ride.note)).toMatch(/15 methyl hydrogens rotating, the torsion refined \(AFIX 137\) in 5 groups, X–H 0\.960 Å, one shared U_iso refined \(B_shared_1\)/);
+    expect(String(ride.note)).toMatch(/15 methyl hydrogens rotating about the parent's bond \(AFIX 137\) in 5 groups, X–H 0\.960 Å, one shared U_iso \(B_shared_1\)/);
     expect(String(ride.note)).toMatch(/the shared U_iso B_shared_1 \(fixed, at the hydrogens' present mean\) refines with the ADPs/);
-    expect(seen.find((e) => e.tool === "set_riding_hydrogens" && e.preview)?.preview).toMatch(/— 80 parameters leave the fit, 5 torsions and 1 shared U_iso join it$/);
+    expect(seen.find((e) => e.tool === "set_riding_hydrogens" && e.preview)?.preview).toMatch(/— 80 parameters leave the fit, 5 torsions and 1 shared U_iso are added, held until freed$/);
 
     // The listing as SHELXL counts it: each reflection once, the Friedel mates apart; its low ⟨|E²−1|⟩ is the twin the model holds.
     const stats = parse((await ex.run("reflection_statistics", {})).text) as { reflections: Record<string, unknown>; intensityStatistics: { reading: string } };
@@ -92,7 +92,7 @@ describe.skipIf(!dataExists(INS) || !dataExists(FCF))("3a refined by the Agent's
     const row = (label: string): string => report.data.find((r) => r.label === label)?.value ?? "";
     expect(row("Twinning")).toMatch(/^2 domains: the first domain \(the model as given\): fraction 0\.6[56]\d*\(\d+\); h′ = R·h, R = \[\[0,1,0\],\[1,0,0\],\[0,0,-1\]\]: fraction 0\.34\d*\(\d+\)$/);
     expect(row("Absolute structure")).toMatch(/^Flack x = -?0\.\d+\(\d+\) by Parsons' quotients from 432 Bijvoet pairs \(Parsons, Flack & Wagner, 2013\), 1\.\d+\(\d+\) for the inverse model; of the \d+ Bijvoet differences observed at more than 3σ, \d+ ha(s|ve) the model's sign; the model as loaded, inverted through the origin .* P 61 → P 65, its enantiomorph$/);
-    expect(row("Hydrogens")).toMatch(/one shared U_iso refined \(B_shared_1\); B_shared_1: U_iso 0\.08\d+\(\d+\) Å² for 15 hydrogens\)$/);
+    expect(row("Hydrogens")).toMatch(/one shared U_iso \(B_shared_1\); B_shared_1: U_iso 0\.08\d+\(\d+\) Å² for 15 hydrogens\)$/);
     // A listing holds each reflection once, its Friedel mate apart: no R_int, and no extinction refined against it.
     expect(report.stats.find((x) => x.label === "R int")?.value).toBe("—");
     expect(row("Merging")).toMatch(/^1465 reflections, each once with its Friedel mate apart \(a refinement's listing\): no R_int · R_σ /);

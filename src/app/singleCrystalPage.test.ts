@@ -6,6 +6,7 @@ import type { DistanceRestraint } from "@/core/crystal/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import {
+  fitKeyOf, storedFitDistanceOn, withParameter, withParameterTies, withReset,
   pageView, singleCrystalFit, singleCrystalPage, withAdpModel, withDataset, withExtinctionModel, withFit, withFixed, withHand, withMagneticModel, withMerged,
   withOmitted, withOutlierFilter, withRadiation, withResolution, withRestraints, withRiding, withTwinLaws, withWeighting, workspaceOf,
   type SingleCrystalPageModel,
@@ -31,6 +32,44 @@ function rowIds(m: SingleCrystalPageModel): { readonly rows: string[]; readonly 
 }
 
 describe("the single-crystal page's changes", () => {
+  it("keeps a fit on repeated changes and drops it on a new selection, magnetic model, value or tie", async () => {
+    const c = corundumPage();
+    const start = singleCrystalPage(c.structure, c.dataset);
+    const m = withFit(start, await singleCrystalFit(new ComputeClient(), start));
+    const mag: MagneticModel = { id: "a", structureId: c.structure.id, propagation: [[0, 0, 0]], moments: [] };
+    const bs = m.params.filter((p) => p.kind === "bIso").map((p) => p.id);
+    const changes: Record<string, (x: SingleCrystalPageModel) => SingleCrystalPageModel> = {
+      omit: (x) => withOmitted(x, [{ h: 1, k: 0, l: 0 }]),
+      resolution: (x) => withResolution(x, { dMin: 1, dMax: 4 }),
+      filter: (x) => withOutlierFilter(x, { on: true, cutoffSigma: 3, minExtinction: 0.2 }),
+      tie: (x) => withParameterTies(x, { equal: bs }),
+    };
+    for (const [name, edit] of Object.entries(changes)) {
+      const next = edit(m);
+      expect.soft(next.result === null, name).toBe(true);
+      const fitted = { ...next, result: m.result };
+      expect.soft(edit(fitted) === fitted, name).toBe(true);
+      expect.soft(fitKeyOf(next), name).not.toEqual(fitKeyOf(m));
+    }
+    const omitted = [{ h: 1, k: 0, l: 0, batch: 1 }, { h: 0, k: 2, l: 1 }];
+    const fitted = { ...m, omitted };
+    const explained = withOmitted(fitted, [omitted[1]!, { ...omitted[0]!, reason: "beam stop" }]);
+    expect(explained.omitted[1]?.reason).toBe("beam stop");
+    expect(explained.result).toBe(m.result);
+    expect(fitKeyOf(explained)).toEqual(fitKeyOf(fitted));
+    expect(withOmitted(explained, [omitted[1]!, { ...omitted[0]!, batch: 2 }]).result).toBeNull();
+    const applied = withMagneticModel(m, mag);
+    expect(applied.result).toBeNull();
+    expect(fitKeyOf(applied)).not.toEqual(fitKeyOf(m));
+    const replacement = { ...mag };
+    expect(withMagneticModel(applied, replacement).magnetic).toBe(replacement);
+    expect(withMagneticModel({ ...applied, result: m.result }, { ...mag, id: "b" }).result).toBeNull();
+    const tied = { ...changes.tie!(m), result: m.result };
+    expect(withParameter(tied, bs[1]!, { value: 2.5 }).result).toBeNull();
+    expect(withReset(tied, [bs[1]!])).toBe(tied);
+    expect(withParameter(m, "scale", { value: m.result!.parameters.scale! })).toBe(m);
+  });
+
   it("inverts the hand, then switches the ADPs: the hand and the restraints stay (the headless page lost both)", () => {
     const chiral = chiralPage();
     let m = withRestraints(singleCrystalPage(chiral.structure, chiral.dataset), [GA_N]);
@@ -120,7 +159,17 @@ describe("the single-crystal page saved and reopened", () => {
     const first = pageView(m).activeDataset.reflections[0]!;
     m = withOmitted(m, [{ h: first.h, k: first.k, l: first.l, reason: "test" }]);
     m = withFixed(m, m.params.filter((p) => p.kind === "positionShift").slice(0, 3).map((p) => ({ id: p.id, fixed: false })));
-    m = withFit(m, await singleCrystalFit(new ComputeClient(), m));
+    // The filter can exchange reflections even when the count stops changing.
+    const client = new ComputeClient();
+    for (let i = 0; i < 8; i++) m = withFit(m, await singleCrystalFit(client, m));
+    const before = pageView(m).activeDataset.reflections;
+    m = withFit(m, await singleCrystalFit(client, m));
+    const after = pageView(m).activeDataset.reflections;
+    expect(after).toHaveLength(before.length);
+    expect(after).not.toEqual(before);
+    expect(storedFitDistanceOn(m, m.result!, { fewerToo: true })).toBeGreaterThan(0.001);
+    const fitted = JSON.parse(JSON.stringify(workspaceOf(m, { modulated: MODULATED })));
+    expect(singleCrystalPage(m.loaded, fitted.dataset, { restore: fitted }).result).toEqual(fitted.refinement.lastResult);
     m = withAdpModel(m, true);
     const saved = JSON.parse(JSON.stringify(workspaceOf(m, { modulated: MODULATED })));
     const back = singleCrystalPage(m.loaded, saved.dataset, { restore: saved });

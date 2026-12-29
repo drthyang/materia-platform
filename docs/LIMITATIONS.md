@@ -778,10 +778,11 @@ approximate, however plausible its output looks.
   A fit that was right can then be dropped, with a notice that says only what was found:
   - with the σ filter on, when the last Refine moved the filter's cut: the cut was
     chosen against the model that Refine started from, which the project does not keep;
-  - when a row was tied, or a reflection omitted, after the fit, which the page allows
-    without clearing it.
+  - when an earlier version kept the fit after a tie or an omission changed.
   A version before 2026-12-21 with the σ filter on is one such case too. A flag in the
   project file saying which version merged it would settle all of them; there is none.
+- With the outlier filter on, refine until the number left out no longer changes.
+  Even then, one reflection can replace another without changing the count.
 - The FullProf `.int` k-vector header variant has not been checked in FullProf.
 - A FullProf `.int`'s `cod` column (the number of the scale factor, FullProf manual)
   is kept with each reflection but not used: it gives no batch scale.

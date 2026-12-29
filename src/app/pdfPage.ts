@@ -12,16 +12,17 @@
  * the compute client and return what they found. Nothing here touches React.
  */
 
+import { parameterKey } from "@/app/parameterEdits";
 import { riderOwnBinding } from "@/app/reopenRidingRows";
 import type { PdfJointXi, PdfLocalStructure, PdfWorkspace } from "@/core/project/types";
-import { overlaySavedParameters, pdfWorkspaceFrom } from "@/app/projectIo";
+import { overlaySavedParameters, pdfWorkspaceFrom, restoredRows } from "@/app/projectIo";
 import type { AtomSite, StructureModel, SymmetryOperation } from "@/core/crystal/types";
 import { withAdpModel as structureWithAdpModel } from "@/core/crystal/adp";
 import type { PdfPattern } from "@/core/diffraction/types";
 import { isMagneticModelParameterKind, type ParameterBinding, type RefinementOptions, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
 import { yCalcOfResult } from "@/core/refinement/engine";
 import { CANCELLED, type ComputeClient } from "@/workers/computeClient";
-import { resolveTies, withCurrentTies, withTieValues, esdsForDerived, fittedEsds, withoutMovedEsds, patchedRow } from "@/core/refinement/constraints";
+import { resolveTies, withCurrentTies, withTieValues, esdsForDerived, fittedEsds, withoutMovedEsds } from "@/core/refinement/constraints";
 import { siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
 import {
   buildMultiPhasePdfSpec, buildPdfSpec, correlatedMotionConflict, multiPhasePdfCurves, optimalPdfScale, pdfCurves, pdfPhaseBindingsFor, zeroAdpWarning,
@@ -189,7 +190,7 @@ export function pdfPage(
     adp: r?.adpModel ? { model: r.adpModel, seeds: {} } : null,
     spinModel: sm ? { magnetic: sm.magnetic, params: [...sm.parameters], bindings: [...sm.bindings] } : null,
     params: [],
-    result: r?.refinement.lastResult ?? null,
+    result: null,
     fitRange: defaultRange,
     defaultRange,
     boxcarPlan: planFromFile(r?.boxcar?.plan) ?? DEFAULT_BOXCAR_PLAN,
@@ -199,7 +200,7 @@ export function pdfPage(
     localStructure: r?.localStructure ?? null,
     jointXi: r?.boxcar?.joint ?? null,
   };
-  return { ...seed, params: freshRows(seed, r) };
+  return { ...seed, ...restoredRows(freshRows(seed, r), r?.refinement) };
 }
 
 /** A saved boxcar plan with its optional fields that a file may hold as null (accepted by the validator) dropped, so they read as absent. */
@@ -566,9 +567,14 @@ export function specKeyOf(m: PdfPageModel): SpecKey {
   return [m.loaded, m.extraPhases.length > 0 ? m.extraPhases : null, m.pattern, modeSetOf(m), m.adp, spinFitOf(m), m.siteTotals];
 }
 
+/** A fit and a posterior run also belong to the fit window; the box-car scan and the joint fit have a range of their own. */
+const windowKeyOf = (m: PdfPageModel): SpecKey => [...specKeyOf(m), m.fitRange.min, m.fitRange.max];
+
+export const fitKeyOf = (m: PdfPageModel): SpecKey => [...windowKeyOf(m), ...parameterKey(m.params)];
+
 /** Whether something computed on the page with this key may land on this page. */
 export function landsOn(m: PdfPageModel, key: SpecKey): boolean {
-  return same(specKeyOf(m), key);
+  return same(specKeyOf(m), key) || same(fitKeyOf(m), key);
 }
 
 // ── the rows across a change of the spec ─────────────────────────────────────
@@ -638,17 +644,7 @@ function ownCellFit(m: PdfPageModel): DistortionModeSet | null {
 
 // ── the changes ──────────────────────────────────────────────────────────────
 
-/** Free or fix rows by id. */
-export function withFixed(m: PdfPageModel, changes: readonly { readonly id: string; readonly fixed: boolean }[]): PdfPageModel {
-  const fixed = new Map(changes.map((c) => [c.id, c.fixed]));
-  return { ...m, params: m.params.map((p) => (fixed.has(p.id) ? { ...p, fixed: fixed.get(p.id)! } : p)) };
-}
-
-/** One row edited in the parameter panel; the rows tied to it follow. */
-export function withParameter(m: PdfPageModel, id: string, patch: Partial<RefinementParameter>): PdfPageModel {
-  // A value edited, and those that follow it, lose an esd they carried; the fit's, on the page, goes with it (editedSinceFit).
-  return { ...m, params: withCurrentTies(m.params.map((p) => (p.id === id ? patchedRow(p, patch) : p))) };
-}
+export { withFixed, withParameter, withReset } from "@/app/parameterEdits";
 
 /**
  * One shared site's total occupancy (by its key, the first member's label): 1
@@ -657,20 +653,16 @@ export function withParameter(m: PdfPageModel, id: string, patch: Partial<Refine
  * occupancy follows the new total.
  */
 export function withSiteTotal(m: PdfPageModel, key: string, total: number): PdfPageModel {
+  if ((m.siteTotals[key] ?? 1) === total) return m;
   const { [key]: _old, ...rest } = m.siteTotals;
   return withSpecChange(m, { siteTotals: total === 1 ? rest : { ...rest, [key]: total } });
 }
 
-/** Values back to their starting values (these ids, or every one), every row and free choice kept; the last fit cleared when every row is reset (a reset of some rows is an edit of those). */
-export function withReset(m: PdfPageModel, ids?: readonly string[]): PdfPageModel {
-  const only = ids ? new Set(ids) : null;
-  // A reset of some rows is an edit of those rows: the fit stays, and they and their followers have no esd of it (editedSinceFit).
-  return { ...m, params: withoutMovedEsds(m.params, withCurrentTies(m.params.map((p) => (only && !only.has(p.id) ? p : { ...p, value: p.initialValue })))), ...(only ? {} : { result: null }) };
-}
-
 /** The fit window; null restores the page's default. */
 export function withFitRange(m: PdfPageModel, range: FitWindow | null): PdfPageModel {
-  return { ...m, fitRange: range ? { min: range.min, max: range.max } : m.defaultRange };
+  const fitRange = range ?? m.defaultRange;
+  if (fitRange.min === m.fitRange.min && fitRange.max === m.fitRange.max) return m;
+  return { ...m, fitRange, result: null, sample: null };
 }
 
 /**
@@ -1851,7 +1843,7 @@ function refineRequest(m: PdfPageModel, start: readonly RefinementParameter[], o
 }
 
 /** The page a single-phase nuclear fit ran on: its spec and window, by the result it returned. */
-const fitRanOn = new WeakMap<RefinementResult, { readonly key: SpecKey; readonly min: number; readonly max: number }>();
+const fitRanOn = new WeakMap<RefinementResult, SpecKey>();
 
 /**
  * The calculated curve the page's fit ended on (engine `yCalcOfResult`), when
@@ -1868,7 +1860,7 @@ function fittedCurve(m: PdfPageModel): Float64Array | null {
   const ran = result ? fitRanOn.get(result) : undefined;
   const yCalc = result ? yCalcOfResult(result) : undefined;
   if (!result || !ran || !yCalc || yCalc.length !== m.pattern.points.length) return null;
-  if (!landsOn(m, ran.key) || ran.min !== m.fitRange.min || ran.max !== m.fitRange.max) return null;
+  if (!same(windowKeyOf(m), ran)) return null;
   return m.params.every((p) => Object.is(result.parameters[p.id], p.value)) ? yCalc : null;
 }
 
@@ -1888,8 +1880,8 @@ export async function pdfFit(client: PdfCompute, m: PdfPageModel, onLive?: OnLiv
   const res = v.spinFit
     ? await client.refineMpdfParallel({ ...req, magnetic: v.spinFit.magnetic }, onLive)
     : await client.refinePdfParallel({ ...req, ...(v.multiPhase ? { extraPhases: [...m.extraPhases] } : {}) }, onLive);
-  if (!v.spinFit && !v.multiPhase) fitRanOn.set(res, { key: specKeyOf(m), min: m.fitRange.min, max: m.fitRange.max });
-  return { values: res.parameters, result: res, label: v.spinFit ? "Refine nuclear + magnetic G(r)" : "Refine", key: specKeyOf(m) };
+  if (!v.spinFit && !v.multiPhase) fitRanOn.set(res, windowKeyOf(m));
+  return { values: res.parameters, result: res, label: v.spinFit ? "Refine nuclear + magnetic G(r)" : "Refine", key: fitKeyOf(m) };
 }
 
 /**
@@ -1911,7 +1903,7 @@ export async function pdfThorough(client: PdfCompute, m: PdfPageModel, onLive?: 
     values: ms.final.parameters,
     result: ms.final,
     label: escape ? "Escape minimum" : "Prefit",
-    key: specKeyOf(m),
+    key: fitKeyOf(m),
     summary: `${escape ? "escape" : "prefit"}: best of ${ms.restartsRun + 1} starts${ms.bestStartIndex > 0 ? ` (restart ${ms.bestStartIndex} won)` : " (baseline held)"} · Rw ${(100 * (ms.final.agreement.rWeighted ?? 0)).toFixed(2)}%`,
   };
 }
@@ -2110,7 +2102,7 @@ export const SAMPLE_STEPS = 400;
  */
 export async function pdfPosterior(client: PdfCompute, m: PdfPageModel, continueRun: boolean, steps = SAMPLE_STEPS, onStep?: (step: number, total: number) => void, signal?: AbortSignal): Promise<{ readonly sample: PosteriorRun; readonly key: SpecKey }> {
   const v = pageView(m);
-  const key = specKeyOf(m);
+  const key = fitKeyOf(m);
   const prior = continueRun ? m.sample : null;
   const req: SampleRequest = prior
     ? prior.req

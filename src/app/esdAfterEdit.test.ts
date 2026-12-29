@@ -1,11 +1,4 @@
-/**
- * A value changed after a fit has no error bar until the next fit (owner,
- * 2026-12-21): its esd goes, and so do those of the rows tied to it, through
- * chains and combinations, and of what is computed from it; rows that did not
- * change keep theirs. Set back to exactly its fitted value, it has it again.
- * On the powder, single-crystal and PDF pages, in the panel's esds, the Agent,
- * the report and the CIF. Invented crystals; the esds are given by hand.
- */
+/** The esd helpers on rows alone, and the page clearing the whole fit on an edit. */
 import { describe, expect, it } from "vitest";
 import type { StructureModel } from "@/core/crystal/types";
 import type { RefinementParameter, RefinementResult } from "@/core/refinement/types";
@@ -15,7 +8,8 @@ import { editedSinceFit, esdParts, esdsForDerived, shownEsds, vectorEsd } from "
 import { ComputeClient } from "@/workers/computeClient";
 import { executor, fakeHost, pdfPort, singleCrystalPort } from "@/testSupport/agentHeadless";
 import { withEsds } from "@/app/reportInputs";
-import { emptyPage, refinedPhasesOf, withParameter as powderEdit, withParameterTies as powderTies, withPattern, withStructure } from "@/app/powderPage";
+import { withParameter } from "@/app/parameterEdits";
+import { emptyPage, refinedPhasesOf, withParameterTies as powderTies, withPattern, withStructure } from "@/app/powderPage";
 import { liveStateOf, pageView, reportInputOf, singleCrystalFit, singleCrystalPage, withFit, withParameter as scEdit, withParameterTies as scTies, workspaceOf, type SingleCrystalPageModel } from "@/app/singleCrystalPage";
 import { pdfPage, withParameter as pdfEdit } from "@/app/pdfPage";
 import { gata4se8PdfExample } from "@/examples/gata4se8Pdf";
@@ -80,16 +74,19 @@ describe("the powder page", () => {
   const tied = { ...loaded, powderParams: loaded.powderParams.map((p) => (p.id === "B_Mn1" || p.id === "B_O2" ? { ...p, fixed: false } : p)) };
   const fit = fitOf(tied.powderParams, { B_Mn1: 0.03, B_O2: 0.05 });
 
-  it("Mn's B edited: no esd for it or O1's tied to it, in the panel and the CIF; O2's kept", () => {
-    const edited = powderEdit(tied, "B_Mn1", { value: 2.5 });
-    expect(shownEsds(edited.powderParams, fit)).toEqual({ B_O2: 0.05 });
-    const cif = structureToCif(refinedPhasesOf(edited)[0]!, { params: withEsds(edited.powderParams, fit), bindings: edited.powderBindings });
-    const uiso = (label: string): string => new RegExp(`^\\s*${label}\\s.*$`, "m").exec(cif)![0]!;
-    expect(uiso("Mn1")).not.toMatch(/\(/);
-    expect(uiso("O1")).not.toMatch(/\(/);
-    expect(uiso("O2")).toMatch(/\(\d+\)/);
-    // Set back: the esds are back.
-    expect(shownEsds(powderEdit(edited, "B_Mn1", { value: 0.5 }).powderParams, fit)).toEqual({ B_Mn1: 0.03, B_O1: 0.03, B_O2: 0.05 });
+  it("editing Mn's B clears all fitted esds in the panel and CIF", () => {
+    const before = { params: tied.powderParams, result: fit };
+    const edited = withParameter(before, "B_Mn1", { value: 2.5 });
+    expect(edited.result).toBeNull();
+    const cif = ({ params, result }: typeof before): string => structureToCif(refinedPhasesOf({ ...tied, powderParams: params })[0]!, { params: withEsds(params, result), bindings: tied.powderBindings });
+    for (const label of ["Mn1", "O1", "O2"]) {
+      const uiso = (text: string) => new RegExp(`^\\s*${label}\\s.*$`, "m").exec(text)![0]!;
+      expect(uiso(cif(before))).toMatch(/\(\d+\)/);
+      expect(uiso(cif(edited))).not.toMatch(/\(/);
+    }
+    expect(shownEsds(edited.params, edited.result)).toEqual({});
+    expect(withParameter(edited, "B_Mn1", { value: 0.5 }).result).toBeNull();
+    expect(shownEsds(before.params, before.result)).toEqual({ B_Mn1: 0.03, B_O1: 0.03, B_O2: 0.05 });
   });
 });
 
@@ -124,31 +121,30 @@ describe("the single-crystal page", () => {
   };
   const posId = (m: SingleCrystalPageModel): string => m.params.find((p) => p.kind === "positionShift" && p.id.includes("O1"))!.id;
 
-  it("O1's B edited: it and O2's tied to it lose their esds in the Agent's rows and the report; Mn's keeps", async () => {
+  it("O1's B edited: all esds go in the Agent's rows and the report", async () => {
     const m = await ready();
     expect(Object.keys(shownEsds(m.params, m.result))).toEqual(expect.arrayContaining(["B_Mn1", "B_O1", "B_O2"]));
     const edited = scEdit(m, "B_O1", { value: 2.8 });
     const esds = shownEsds(edited.params, edited.result);
-    expect([esds.B_Mn1 !== undefined, esds.B_O1, esds.B_O2]).toEqual([true, undefined, undefined]);
+    expect([esds.B_Mn1 !== undefined, esds.B_O1, esds.B_O2]).toEqual([false, undefined, undefined]);
     const rows = (await state(edited, "get_state") as { parameterRows?: { id: string; esd?: number }[] }).parameterRows ?? [];
-    expect(rows.find((r) => r.id === "B_Mn1")?.esd).toBeDefined();
+    expect(rows.find((r) => r.id === "B_Mn1")?.esd).toBeUndefined();
     expect(rows.find((r) => r.id === "B_O1")?.esd).toBeUndefined();
     const report = JSON.stringify(reportInputOf(edited));
     expect(report).not.toMatch(/2\.8\d*\(\d+\)/);
   }, T);
 
-  it("O1 moved by hand: its bonds lose their esds, the others keep theirs", async () => {
+  it("O1 moved by hand: all coordinates lose their esds", async () => {
     const m = await ready();
     const id = posId(m);
     const before = reportInputOf(m) as unknown as { phases?: unknown };
     const moved = scEdit(m, id, { value: m.params.find((p) => p.id === id)!.value + 0.01 });
     const text = (x: unknown) => JSON.stringify(x);
-    // In the report's bond table, a distance to O1 has no esd now; Mn1–O2 has the one it had.
     expect(text(reportInputOf(moved))).not.toEqual(text(before));
     const table = ((await state(moved, "structure_table")) as { phases?: { sites?: { label: string; x?: string; y?: string; z?: string }[] }[] }).phases?.[0]?.sites ?? [];
     const o1 = table.find((s) => s.label === "O1");
-    // The row moved x: x has no esd; y and z, which it does not reach, keep theirs (#281 round 1).
-    expect([o1?.x, o1?.y, o1?.z].map((c) => /\(/.test(c ?? ""))).toEqual([false, true, true]);
+    expect(o1).toBeDefined();
+    expect([o1?.x, o1?.y, o1?.z].map((c) => /\(/.test(c ?? ""))).toEqual([false, false, false]);
   }, T);
 
   it("Back: the step before the edit has its esds, the edited one none; a project saved edited is recognised", async () => {
@@ -169,16 +165,16 @@ describe("the PDF page", () => {
   const fit = fitOf(page.params, Object.fromEntries(freeIds.map((id, i) => [id, 0.01 * (i + 1)])));
   const m = { ...page, params: page.params.map((p) => (freeIds.includes(p.id) ? { ...p, fixed: false } : p)), result: fit };
 
-  it("one value edited: its esd goes in the Agent's rows; the others keep", async () => {
+  it("one value edited: all esds go in the Agent's rows", async () => {
     const edited = pdfEdit(m, freeIds[0]!, { value: row(m.params, freeIds[0]!).value * 1.5 });
     const esds = shownEsds(edited.params, edited.result);
     expect(esds[freeIds[0]!]).toBeUndefined();
-    for (const id of freeIds.slice(1)) expect(esds[id]).toBe(fit.esd[id]);
+    for (const id of freeIds.slice(1)) expect(esds[id]).toBeUndefined();
     const { port } = pdfPort({ page: edited });
     const { ex } = executor(fakeHost(port).host, "auto");
     const rows = (JSON.parse((await ex.run("get_state", {})).text) as { parameterRows?: { id: string; esd?: number }[] }).parameterRows ?? [];
     expect(rows.map((x) => x.id)).toEqual(expect.arrayContaining(freeIds));
     expect(rows.find((x) => x.id === freeIds[0])!.esd).toBeUndefined();
-    expect(rows.find((x) => x.id === freeIds[1])!.esd).toBeDefined();
+    expect(rows.find((x) => x.id === freeIds[1])!.esd).toBeUndefined();
   });
 });

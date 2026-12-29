@@ -46,7 +46,7 @@ import {
   type Workspace,
 } from "@/core/project/types";
 import { isMomentParameterKind, type ParameterBinding, type RefinementParameter, type RefinementResult } from "@/core/refinement/types";
-import { isUserTie, withCurrentTies } from "@/core/refinement/constraints";
+import { isUserTie, withCurrentTies, withoutEsd } from "@/core/refinement/constraints";
 import { activeZeroAdpFixes } from "@/core/diagnostics/zeroAdp";
 import type { ProjectHistory } from "@/core/project/history";
 import type { BoxcarPlan, BoxcarRun } from "@/core/workflow/pdfBoxcar";
@@ -54,6 +54,16 @@ import type { BoxcarPlan, BoxcarRun } from "@/core/workflow/pdfBoxcar";
 // ---------------------------------------------------------------------------
 // Shared
 // ---------------------------------------------------------------------------
+
+/** The rows as opened with the fit saved beside them, or without it when a value is no longer the fitted one (beyond round-off, which a tie can bring). */
+export function restoredRows(params: RefinementParameter[], saved?: Workspace["refinement"]) {
+  const { parameters = [], lastResult: result = null } = saved ?? {};
+  const differs = (p: RefinementParameter) => {
+    const value = result?.parameters[p.id];
+    return value !== undefined && Math.abs(value - p.value) > 1e-9 * Math.max(1, Math.abs(value));
+  };
+  return result && (parameters.some(differs) || params.some(differs)) ? { params: params.map(withoutEsd), result: null } : { params, result };
+}
 
 /** A deep-enough copy of a parameter row: the engines mutate value/fixed in place. */
 function cloneParameter(p: RefinementParameter): RefinementParameter {
@@ -227,12 +237,13 @@ export function sessionFromPowderWorkspace(ws: PowderWorkspace, structures: read
   const structure = structures[0];
   if (!structure) throw new Error("project has no primary phase");
   const rows = ws.refinement.parameters.map(cloneParameter);
+  // Bring ties up to date, adding missing site ties unless the old grouping must be kept.
+  const { params, result } = restoredRows(withCurrentTies(keepPowderRows ? rows : withSiteSumTies(rows, structures, ws.siteTies)), ws.refinement);
   const session: Session = {
     structure,
     extraPhases: structures.slice(1),
     pattern: ws.pattern,
-    // Tied values are brought up to date. Missing site ties are added, but not beside a mistaken group's rows, which stay with their saved fit.
-    powderParams: withCurrentTies(keepPowderRows ? rows : withSiteSumTies(rows, structures, ws.siteTies)),
+    powderParams: params,
     powderBindings: [...ws.refinement.bindings],
     powderProfile: ws.profile,
     backgroundTerms: ws.backgroundTerms,
@@ -253,7 +264,7 @@ export function sessionFromPowderWorkspace(ws: PowderWorkspace, structures: read
     session,
     instrument: ws.instrument,
     instrumentLoaded: ws.instrumentLoaded,
-    result: ws.refinement.lastResult ?? null,
+    result,
     view: {
       fitRange: ws.fitRange ?? null,
       displayUnit: ws.displayUnit ?? null,
