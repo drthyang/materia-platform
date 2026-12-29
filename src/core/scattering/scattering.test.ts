@@ -5,6 +5,7 @@ import {
   NEUTRON_B_ISOTOPES,
   tabulatedIsotopes,
 } from "@/core/scattering/neutron";
+import { NEUTRON_CROSS_SECTIONS } from "@/testSupport/neutronCrossSectionData";
 
 /** Real part b′ of the bound coherent length (fm). */
 const bRe = (element: string, isotope?: number): number => boundCoherentLength(element, isotope).re;
@@ -61,7 +62,7 @@ describe("neutron scattering lengths (Sears 1992, via NIST)", () => {
     // 4π·7.7²/100 = 7.45 b; 4π·7.77²/100 = 7.59 b. The ITC edition and Rauch
     // (2003) both give 7.77, so 7.7 is read as an entry error.
     expect(bRe("Hf")).toBe(7.77);
-    expect((4 * Math.PI * bRe("Hf") ** 2) / 100).toBeCloseTo(7.6, 1);
+    expect((4 * Math.PI * 7.77 ** 2) / 100).toBeCloseTo(NEUTRON_CROSS_SECTIONS.Hf.coherent, 1);
   });
   it("In is 4.065 − 0.0539i fm (2.08 is In's σ_coh in barn, not b)", () => {
     expect(boundCoherentLength("In")).toEqual({ re: 4.065, im: -0.0539 });
@@ -77,6 +78,20 @@ describe("neutron scattering lengths (Sears 1992, via NIST)", () => {
     for (const [key, b] of [...Object.entries(NEUTRON_B), ...Object.entries(NEUTRON_B_ISOTOPES)]) {
       expect(b.im, key).toBeLessThanOrEqual(0);
     }
+  });
+  it("agrees with the tabulated σ_coh = 4π|b|²/100 (catches a b/σ mix-up like In)", () => {
+    // Sears' own printed b and σ_coh disagree beyond rounding for Xe and Eu
+    // (Hf's 7.7 did too; it is corrected to 7.77, which fits).
+    const printedInconsistency = new Set(["Xe", "Eu"]);
+    let checked = 0;
+    for (const [el, xs] of Object.entries(NEUTRON_CROSS_SECTIONS)) {
+      const b = NEUTRON_B[el];
+      if (!b || printedInconsistency.has(el)) continue;
+      const sigma = (4 * Math.PI * (b.re * b.re + b.im * b.im)) / 100;
+      expect(Math.abs(sigma - xs.coherent) / xs.coherent, el).toBeLessThan(0.02);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(70);
   });
   it("Pu, Cm and Am need an explicit isotope", () => {
     // Sears gives no element value for Pu and Cm; its Am row carries ²⁴³Am's

@@ -17,7 +17,7 @@ import { crystalSystem } from "@/core/crystal/cellConstraints";
 import { structureToCif, type CifRefinementMeta } from "@/core/export/cif";
 import { formatWithEsd } from "@/core/export/cif";
 import { EIGHT_PI_SQUARED, isHydrogen } from "@/core/crystal/adp";
-import { ridingSummary, sharedUGroups } from "@/core/crystal/riding";
+import { ownPositionText, ridingSummary, sharedUGroups } from "@/core/crystal/riding";
 import { floatingOrigins } from "@/core/crystal/polarOrigin";
 import { improper, parsonsOfModel } from "@/core/workflow/singleCrystalRefinement";
 import { restraintCount, restraintReport } from "@/core/crystal/restraints";
@@ -728,7 +728,7 @@ function hydrogenRow(structure: StructureModel, params: readonly RefinementParam
     return `B_shared_${key}: U_iso ${withEsd(p.value / EIGHT_PI_SQUARED, e, 4)} Å² for ${labels.length} hydrogens`;
   }).filter(Boolean);
   const parts = [
-    ...(riding.size + placed.length > 0 ? [`${riding.size > 0 ? `${riding.size} riding on ${riding.size === 1 ? "its parent" : "their parents"}` : ""}${riding.size > 0 && placed.length > 0 ? ", " : ""}${placed.length > 0 ? `${placed.length} (${placed.join(", ")}) with ${placed.length === 1 ? "its position" : "their positions"} refined and U_iso riding` : ""} (${ridingSummary(structure)}${shared.length ? `; ${shared.join("; ")}` : ""})`] : []),
+    ...(riding.size + placed.length > 0 ? [`${riding.size > 0 ? `${riding.size} riding on ${riding.size === 1 ? "its parent" : "their parents"}` : ""}${riding.size > 0 && placed.length > 0 ? ", " : ""}${placed.length > 0 ? `${placed.length} (${placed.join(", ")}) ${ownPositionText(placed.length)} and U_iso riding` : ""} (${ridingSummary(structure)}${shared.length ? `; ${shared.join("; ")}` : ""})`] : []),
     ...(refined.length > 0 ? [`${refined.length} refined on ${refined.length === 1 ? "its" : "their"} own (${refined.map((h) => h.label).join(", ")})`] : []),
     ...(own.length > refined.length ? [`${own.length - refined.length} held at the input positions and U_iso`] : []),
   ];

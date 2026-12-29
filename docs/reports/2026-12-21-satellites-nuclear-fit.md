@@ -62,7 +62,7 @@ statistics where it should have none; that count is the sign to look for
 | SHELX HKLF 4 in the GSAS-II bundle | rounded. #276 refuses such a bundle |
 | Omitting a reflection by hand (`h k l`) | whole indices only: a satellite cannot be omitted alone |
 | Supercell panel | n·h, whole in the supercell: right |
-| `singleCrystalIntensity` (since removed) | returned 0 for satellites in `f69d6ea9` |
+| `singleCrystalIntensity` (an older helper, since removed) | evaluated between the lattice points; 0 now |
 
 ## Saved projects
 

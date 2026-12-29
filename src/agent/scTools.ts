@@ -30,7 +30,7 @@ import { invertedModel } from "@/core/crystal/inversion";
 import { isHydrogen, nonPositiveDefiniteSites } from "@/core/crystal/adp";
 import { allowedPositionShifts } from "@/core/crystal/siteConstraints";
 import { dSpacing, reciprocalMetricTensor } from "@/core/crystal/unitCell";
-import { AFIX, applyRiding, isRotating, ridingDistances, ridingRules, ridingSummary, sharedUGroups, type RidingOptions } from "@/core/crystal/riding";
+import { AFIX, applyRiding, isRotating, ownPositionText, ridingDistances, ridingRules, ridingSummary, sharedUGroups, type RidingOptions } from "@/core/crystal/riding";
 import type { DistanceRestraint, RestrainedPair, RidingRule, SymmetryOperation } from "@/core/crystal/types";
 import { DEFAULT_RESTRAINT_SIGMA, nearestPair, restraintCount, restraintReport, restraintRows, restraintValues } from "@/core/crystal/restraints";
 import { EXTINCTION_MODEL_LABELS, shelxWeights, suggestShelxWeighting, type WeightingSuggestion } from "@/core/diffraction/singleCrystalFactors";
@@ -276,7 +276,7 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
       const odd = oddHydrogenDistances(s.probe, placed);
       const torsions = [...new Set(rules.filter(isRotating).map((r) => r.parent))];
       const free = rules.filter((r) => r.geometry === "free").map((r) => r.site);
-      const sharedKeys = [...sharedUGroups(rules).keys()].map((key) => `B_shared_${key}`);
+      const sharedKeys = [...keys].map((key) => `B_shared_${key}`);
       const rows = [
         ...(torsions.length ? [`the torsion${torsions.length === 1 ? "" : "s"} ${torsions.map((p) => `rot_${p}`).join(", ")} (fixed) refine${torsions.length === 1 ? "s" : ""} with the positions`] : []),
         ...(free.length ? [`${free.join(", ")} keep${free.length === 1 ? "s" : ""} ${free.length === 1 ? "its" : "their"} position rows (fixed), to refine — restrained where the data are weak`] : []),
@@ -284,7 +284,7 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
       ];
       // A hydrogen whose position refines rides by its U only: counted apart, as SHELXL's −1.2 is not an AFIX.
       const riders = rules.length - free.length;
-      const head = `${riders} hydrogen${riders === 1 ? " rides" : "s ride"}${free.length ? `, ${free.length} refine${free.length === 1 ? "s its position" : " their positions"} with U riding` : ""}`;
+      const head = `${riders} hydrogen${riders === 1 ? " rides" : "s ride"}${free.length ? `, ${free.length} ${ownPositionText(free.length)} and U riding` : ""}`;
       return `${head}: ${ridingSummary(placed)}${note ? `; ${note}` : ""}.${odd ? ` ${odd}` : ""}${rows.length ? ` Free with set_free: ${rows.join("; ")}.` : ""} The last fit is cleared: refine again.`;
     });
   },
@@ -365,7 +365,7 @@ export const SC_PLANS: Plans<SingleCrystalAgentPort> = {
   go_to_step: goToPlan,
 };
 
-/** The card's line for riding hydrogens on: what rides and how, and the rows that leave the fit or join it. */
+/** The card's line for riding hydrogens on: what rides and how, and the rows that leave the fit or are added. */
 function ridingPreview(s: SingleCrystalLiveState, input: Input, rules: readonly RidingRule[], hydrogens: ReadonlySet<string>): string {
   // A hydrogen whose position refines keeps its position rows: only its U leaves.
   const placed = new Set(rules.filter((r) => r.geometry === "free").map((r) => r.site));
@@ -373,15 +373,15 @@ function ridingPreview(s: SingleCrystalLiveState, input: Input, rules: readonly 
   const rows = new Set(s.bindings.filter((b) => b.targetKey !== undefined && hydrogens.has(b.targetKey) && !(placed.has(b.targetKey) && positional.has(b.kind))).map((b) => b.parameterId)).size;
   const counts = (Object.keys(AFIX) as RidingRule["geometry"][]).flatMap((g) => {
     const n = rules.filter((r) => r.geometry === g).length;
-    return n ? [`${n} ${g === "free" ? "with their positions refined" : `AFIX ${AFIX[g]}`}`] : [];
+    return n ? [`${n} ${g === "free" ? ownPositionText(n) : `AFIX ${AFIX[g]}`}`] : [];
   });
   const groups = sharedUGroups(rules);
   const sharing = [...groups.values()].reduce((t, g) => t + g.length, 0);
-  const u = `${input.uFactor !== undefined ? `${input.uFactor}·U_eq of the parent` : "1.2·U_eq of the parent (1.5 for methyl and hydroxyl)"}${sharing ? `; ${sharing === rules.length ? "every one's" : `${sharing}'s`} refined instead, shared: ${[...groups].map(([key, labels]) => `B_shared_${key} for ${labels.length}`).join(", ")}` : ""}`;
+  const u = `${input.uFactor !== undefined ? `${input.uFactor}·U_eq of the parent` : "1.2·U_eq of the parent (1.5 for methyl and hydroxyl)"}${sharing ? `; U_iso shared instead for ${sharing}: ${[...groups].map(([key, labels]) => `B_shared_${key} for ${labels.length}`).join(", ")}` : ""}`;
   const d = input.distance !== undefined ? `, X–H ${input.distance} Å` : input.temperature !== undefined ? `, SHELXL's X–H at ${input.temperature} K` : "";
   const torsions = new Set(rules.filter(isRotating).map((r) => r.parent)).size;
   const joining = [torsions ? `${torsions} torsion${torsions === 1 ? "" : "s"}` : "", groups.size ? `${groups.size} shared U_iso` : ""].filter(Boolean).join(" and ");
-  return `Ride ${rules.length} hydrogen${rules.length === 1 ? "" : "s"} on ${rules.length === 1 ? "its parent" : "their parents"} (SHELXL AFIX: ${counts.join(", ")}${d}; U_iso = ${u})${rows ? ` — ${rows} parameter${rows === 1 ? "" : "s"} leave the fit` : ""}${joining ? `, ${joining} join${torsions + groups.size === 1 ? "s" : ""} it` : ""}`;
+  return `Ride ${rules.length} hydrogen${rules.length === 1 ? "" : "s"} on ${rules.length === 1 ? "its parent" : "their parents"} (SHELXL AFIX: ${counts.join(", ")}${d}; U_iso = ${u})${rows ? ` — ${rows} parameter${rows === 1 ? " leaves" : "s leave"} the fit` : ""}${joining ? `, ${joining} ${torsions + groups.size === 1 ? "is" : "are"} added, held until freed` : ""}`;
 }
 
 /**

@@ -1,4 +1,6 @@
 /**
+ * Intensity models converting structure factors to observable intensities.
+ *
  * Powder (constant-wavelength):
  *   I(hkl) = scale · m · Lp(θ) · |F|²
  * where m is the reflection multiplicity and Lp is the Lorentz(-polarization)

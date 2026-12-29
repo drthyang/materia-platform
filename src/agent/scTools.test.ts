@@ -395,18 +395,18 @@ describe("AgentExecutor on the single-crystal page", { timeout: 30_000 }, () => 
     await ex.run("reset_parameters", {});
     await ex.run("set_free", { fix: ["pos_*"] });
     const on = await ex.run("set_riding_hydrogens", { on: true });
-    expect(seen.find((e) => e.tool === "set_riding_hydrogens" && e.preview)?.preview).toBe("Ride 7 hydrogens on their parents (SHELXL AFIX: 4 AFIX 43, 3 AFIX 137; U_iso = 1.2·U_eq of the parent (1.5 for methyl and hydroxyl)) — 28 parameters leave the fit, 1 torsion joins it");
+    expect(seen.find((e) => e.tool === "set_riding_hydrogens" && e.preview)?.preview).toBe("Ride 7 hydrogens on their parents (SHELXL AFIX: 4 AFIX 43, 3 AFIX 137; U_iso = 1.2·U_eq of the parent (1.5 for methyl and hydroxyl)) — 28 parameters leave the fit, 1 torsion is added, held until freed");
     expect(hydrogenRows()).toBe(0);
     expect(port.state().riding).toHaveLength(7);
     expect(steps.at(-1)).toEqual({ kind: "settings", agent: true });
     // Where the difference map put them: the distances as they are, the odd ones named.
     const note = String(parse(on.text).note);
-    expect(note).toMatch(/^7 hydrogens ride: 4 sp² X–H on the bisector \(AFIX 43\), X–H 0\.800–1\.101 Å, U_iso 1\.2·U_eq; 3 methyl hydrogens rotating about the X–C axis \(AFIX 137\) in 1 group, X–H 0\.980 Å, U_iso 1\.5·U_eq\./);
+    expect(note).toMatch(/^7 hydrogens ride: 4 sp² X–H on the bisector \(AFIX 43\), X–H 0\.800–1\.101 Å, U_iso 1\.2·U_eq; 3 methyl hydrogens rotating about the parent's bond \(AFIX 137\) in 1 group, X–H 0\.980 Å, U_iso 1\.5·U_eq\./);
     expect(note).toMatch(/out of the usual range for H3 \(0\.80 Å\), H6 \(1\.10 Å\): `temperature` places each group at SHELXL's X–H/);
     expect(note).toMatch(/Free with set_free: the torsion rot_C7 \(fixed\) refines with the positions\./);
     // Idealized at SHELXL's X–H for 150 K: 0.95 Å sp², 0.98 Å methyl.
     const ideal = String(parse((await ex.run("set_riding_hydrogens", { on: true, temperature: 150 })).text).note);
-    expect(ideal).toMatch(/4 sp² X–H on the bisector \(AFIX 43\), X–H 0\.950 Å, U_iso 1\.2·U_eq; 3 methyl hydrogens rotating about the X–C axis \(AFIX 137\) in 1 group, X–H 0\.980 Å/);
+    expect(ideal).toMatch(/4 sp² X–H on the bisector \(AFIX 43\), X–H 0\.950 Å, U_iso 1\.2·U_eq; 3 methyl hydrogens rotating about the parent's bond \(AFIX 137\) in 1 group, X–H 0\.980 Å/);
     expect(ideal).not.toMatch(/out of the usual range/);
     expect(parse((await ex.run("set_riding_hydrogens", { on: true, temperature: 150 })).text).unchanged).toBe(true);
     // The heavy atoms refine; the hydrogens follow, on the bisector at 0.95 Å with U_iso 1.2·U_eq.
@@ -445,7 +445,7 @@ describe("AgentExecutor on the single-crystal page", { timeout: 30_000 }, () => 
     const report = port.reportInput!().data.find((r) => r.label === "Hydrogens")!.value;
     expect(port.state().parameters.find((p) => p.id === "rot_C7")?.fixed).toBe(true);
     expect(report).not.toContain("refined");
-    expect(report).toMatch(/^7 riding on their parents \(4 sp² X–H on the bisector \(AFIX 43\), X–H 0\.950 Å, U_iso 1\.2·U_eq; 3 methyl hydrogens rotating about the X–C axis \(AFIX 137\) in 1 group, X–H 0\.980 Å, U_iso 1\.5·U_eq\)$/);
+    expect(report).toMatch(/^7 riding on their parents \(4 sp² X–H on the bisector \(AFIX 43\), X–H 0\.950 Å, U_iso 1\.2·U_eq; 3 methyl hydrogens rotating about the parent's bond \(AFIX 137\) in 1 group, X–H 0\.980 Å, U_iso 1\.5·U_eq\)$/);
     // The truth's hydrogens are where the riding model puts them.
     const truthH4 = pyridyl.truth.sites.find((x) => x.label === "H4")!.position;
     const off = mulVec(m, [at("H4").position[0] - truthH4[0], at("H4").position[1] - truthH4[1], at("H4").position[2] - truthH4[2]]);
@@ -462,6 +462,12 @@ describe("AgentExecutor on the single-crystal page", { timeout: 30_000 }, () => 
     const empty = await ex.run("set_riding_hydrogens", { on: true, sharedU: [["methyl"], ["hydroxyl"]] });
     expect(empty.isError).toBe(true);
     expect(empty.text).toMatch(/sharedU \[hydroxyl\] names no hydrogen that rides here \(or only hydrogens an earlier list took\)/);
+    await ex.run("set_riding_hydrogens", { on: true, sharedU: [["methyl"]] });
+    const preview = seen.filter((e) => e.tool === "set_riding_hydrogens" && e.preview).at(-1)?.preview;
+    expect(preview).toContain("1 torsion and 1 shared U_iso are added, held until freed");
+    expect(preview).not.toContain("refined");
+    expect(port.state().parameters.find((p) => p.id === "B_shared_1")?.fixed).toBe(true);
+    expect((await ex.run("structure_table", {})).text).toContain("U_iso shared (B_shared_1)");
     // Corundum has no hydrogen: refused before the user is asked.
     const { port: noH } = page();
     const refused = await executor(fakeHost(noH).host, "auto").ex.run("set_riding_hydrogens", { on: true });
@@ -589,7 +595,11 @@ describe("AgentExecutor on the single-crystal page", { timeout: 30_000 }, () => 
     const { ex, seen } = executor(fakeHost(port).host, "auto");
     // The hydride's position refines on its own; the methyl and the methylene ride.
     const ride = String(parse((await ex.run("set_riding_hydrogens", { on: true, refine: ["H3'"] })).text).note);
-    expect(ride).toMatch(/; 1 with its position refined, only U_iso riding, X–H 1\.570 Å/);
+    const hydrogens = () => port.reportInput!().data.find((r) => r.label === "Hydrogens")!.value;
+    expect(hydrogens()).toContain("1 (H3') with a position of its own and U_iso riding");
+    expect(hydrogens()).not.toContain("refined");
+    expect((await ex.run("structure_table", {})).text).toContain("U_eq(Ga2), with a position of its own");
+    expect(ride).toMatch(/; 1 with a position of its own, only U_iso riding, X–H 1\.570 Å/);
     expect(ride).toMatch(/H3' keeps its position rows \(fixed\), to refine/);
     const add = parse((await ex.run("restrain_distances", { add: [{ kind: "dfix", pairs: [["Ga2", "H3'"]], distance: 1.43 }, { kind: "sadi", pairs: [["N1", "C1"], ["N1", "C3"]], sigma: 0.01 }] })).text);
     expect(seen.find((e) => e.tool === "restrain_distances" && e.preview)?.preview).toMatch(/^Restrain DFIX 1\.43 Å \(σ 0\.02\): Ga2–H3' 1\.\d{3} Å; SADI \(σ 0\.01\), mean 1\.47\d Å: N1–C1 1\.475, N1–C3 1\.479 Å — 2 restraints in all$/);
@@ -601,6 +611,8 @@ describe("AgentExecutor on the single-crystal page", { timeout: 30_000 }, () => 
     await ex.run("set_free", { free: ["pos_*", "B_*", "rot_*"] });
     const refined = parse((await ex.run("refine", {})).text);
     expect(refined.status).toBe("converged");
+    expect(hydrogens()).toContain("1 (H3') with a position of its own and U_iso riding");
+    expect(hydrogens()).not.toContain("refined");
     // A hydride refined as asked, and restrained, draws no "ride them" note.
     expect(refined.note).toBeUndefined();
     const st = port.state();

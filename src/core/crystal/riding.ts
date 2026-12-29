@@ -579,33 +579,33 @@ const distanceRange = (ds: readonly number[]): string => {
 /** Each geometry in words, with SHELXL's AFIX. */
 export const RIDING_GEOMETRY_TEXT: Readonly<Record<RidingRule["geometry"], string>> = {
   aromatic: "sp² X–H on the bisector (AFIX 43)",
-  methyl: "methyl hydrogens rotating about the X–C axis (AFIX 137)",
-  hydroxyl: "hydroxyl hydrogens rotating about the X–O axis (AFIX 147)",
+  methyl: "methyl hydrogens rotating about the parent's bond (AFIX 137)",
+  hydroxyl: "hydroxyl hydrogens rotating about the parent's bond (AFIX 147)",
   methylene: "CH₂ hydrogens, H–C–H from X–C–Y (AFIX 23)",
   methine: "tertiary X–H opposite three neighbours (AFIX 13)",
   fixed: "at their present offset (AFIX 3)",
-  free: "with their positions refined, only U_iso riding",
+  free: "with positions of their own",
 };
 
-/** A History step's label for a riding model: the hydrogens that ride, and those that refine their positions with U riding. */
+export const ownPositionText = (n: number): string => n === 1 ? "with a position of its own" : RIDING_GEOMETRY_TEXT.free;
+
+/** History records the riding model independently of which rows are free. */
 export function ridingStepLabel(rules: readonly RidingRule[]): string {
   const free = rules.filter((r) => r.geometry === "free").length;
   const riders = rules.length - free;
   const groups = sharedUGroups(rules);
   const sharing = [...groups.values()].reduce((t, g) => t + g.length, 0);
-  return `${riders} hydrogen${riders === 1 ? "" : "s"} riding${free ? `, ${free} refined with U riding` : ""}${sharing ? `, ${sharing} sharing ${groups.size === 1 ? "one refined U" : `${groups.size} refined U`}` : ""}`;
+  return `${riders} hydrogen${riders === 1 ? "" : "s"} riding${free ? `, ${free} ${ownPositionText(free)} and U riding` : ""}${sharing ? `, ${sharing} sharing ${groups.size === 1 ? "one" : groups.size} U_iso` : ""}`;
 }
 
-/** A group's U_iso in words: the factors of those that ride, and the shared refined U_iso of the rest. */
+/** A group's U_iso in words: the factors of those that ride, and the shared U_iso of the rest. */
 function uText(these: readonly RidingRule[]): string {
   const riding = these.filter((r) => r.uShared === undefined);
-  const shared = these.filter((r) => r.uShared !== undefined);
   const factors = [...new Set(riding.map((r) => r.uFactor))].sort((a, b) => a - b).join(" or ");
-  const keys = [...new Set(shared.map((r) => r.uShared!))];
-  const refined = `${keys.length === 1 ? "one shared U_iso" : `${keys.length} shared U_iso`} refined (${keys.map((k) => `B_shared_${k}`).join(", ")})`;
-  if (shared.length === 0) return `U_iso ${factors}·U_eq`;
-  if (riding.length === 0) return refined;
-  return `U_iso ${factors}·U_eq, ${shared.length} with ${refined}`;
+  const keys = [...sharedUGroups(these).keys()];
+  if (keys.length === 0) return `U_iso ${factors}·U_eq`;
+  const shared = `${keys.length === 1 ? "one" : keys.length} shared U_iso (${keys.map((k) => `B_shared_${k}`).join(", ")})`;
+  return riding.length ? `U_iso ${factors}·U_eq, ${these.length - riding.length} with ${shared}` : shared;
 }
 
 /** The riding hydrogens in a line: how many of each geometry, their X–H distances and U factors. */
@@ -620,7 +620,7 @@ export function ridingSummary(model: StructureModel): string {
     const placed = ds.filter((x) => x.geometry === g);
     const n = new Set(these.map((r) => r.parent)).size;
     const groups = g === "methyl" || g === "methylene" ? ` in ${n} group${n === 1 ? "" : "s"}` : "";
-    const what = g === "free" ? `with ${these.length === 1 ? "its position" : "their positions"} refined${these.every((r) => r.uShared !== undefined) ? "" : ", only U_iso riding"}` : RIDING_GEOMETRY_TEXT[g];
+    const what = g === "free" ? `${ownPositionText(these.length)}${these.every((r) => r.uShared !== undefined) ? "" : ", only U_iso riding"}` : RIDING_GEOMETRY_TEXT[g];
     // Each kind of parent at its own distance (SHELXL's C–H and N–H differ): one range per parent element.
     const kinds = [...new Set(placed.map((x) => element.get(parentOf.get(x.site) ?? "") ?? "X"))];
     const lengths = placed.length === 0 ? ""

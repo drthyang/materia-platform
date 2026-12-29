@@ -35,8 +35,8 @@ describe.skipIf(!dataExists(CIF))("1b refined by the Agent's tools, as round 3 r
     await ex.run("tie_parameters", { complement: ["Al1", "Ga1"], adp: ["Al1", "Ga1"] });
     const ride = parse((await ex.run("set_riding_hydrogens", { on: true, temperature: 173, refine: ["H1'", "H2'", "H3'", "H4'", "H5'"] })).text);
     // A hydride whose position refines keeps its position rows: 85 rows leave, not 100.
-    expect(seen.find((e) => e.tool === "set_riding_hydrogens" && e.preview)?.preview).toMatch(/— 85 parameters leave the fit, 4 torsions join it$/);
-    expect(String(ride.note)).toMatch(/^20 hydrogens ride, 5 refine their positions with U riding: /);
+    expect(seen.find((e) => e.tool === "set_riding_hydrogens" && e.preview)?.preview).toMatch(/— 85 parameters leave the fit, 4 torsions are added, held until freed$/);
+    expect(String(ride.note)).toMatch(/^20 hydrogens ride, 5 with positions of their own and U riding: /);
     await ex.run("restrain_distances", {
       add: [
         { kind: "sadi", sigma: 0.005, pairs: [["Ga2", "H3'"], ["Ga2", "H4'"], ["Ga2", "H5'"]] },
@@ -102,7 +102,7 @@ describe.skipIf(!dataExists(CIF))("1b refined by the Agent's tools, as round 3 r
     // The headline tiles in SHELXL's terms for this acentric group.
     expect(report.stats.find((x) => x.label === "Unique")?.value).toBe("2482");
     expect(report.stats.find((x) => x.label === "R int")?.value).toBe("2.93 %");
-    expect(row("Hydrogens")).toMatch(/^20 riding on their parents, 5 \(H1', H2', H3', H4', H5'\) with their positions refined and U_iso riding/);
+    expect(row("Hydrogens")).toMatch(/^20 riding on their parents, 5 \(H1', H2', H3', H4', H5'\) with positions of their own and U_iso riding/);
     expect(row("Disorder")).toMatch(/Ga1 takes the ADP of Al1 \(EADP\)/);
   }, 600_000);
 });

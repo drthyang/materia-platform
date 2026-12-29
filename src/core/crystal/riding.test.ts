@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dataExists, dataPath } from "@/testSupport/data";
 import { parseCif } from "@/parsers/cif";
 import type { AtomSite, RidingRule, StructureModel } from "@/core/crystal/types";
-import { applyRiding, ridingRules, ridingSummary, sharedUGroups, shelxDistance, withTorsions } from "@/core/crystal/riding";
+import { applyRiding, ridingRules, ridingStepLabel, ridingSummary, sharedUGroups, shelxDistance, withTorsions } from "@/core/crystal/riding";
 import { hydrogenFragment } from "@/testSupport/scPages";
 import { orthogonalizationMatrix } from "@/core/crystal/unitCell";
 import { EIGHT_PI_SQUARED, uEquivalent } from "@/core/crystal/adp";
@@ -58,8 +58,12 @@ describe("riding hydrogens", () => {
     applyRiding({ ...model, riding: shared }, sites);
     expect(sites.find((s) => s.label === "H1A")!.adp).toEqual({ kind: "isotropic", bIso: 7 });
     const summary = ridingSummary({ ...model, riding: shared });
-    expect(summary).toMatch(/3 methyl hydrogens rotating about the X–C axis \(AFIX 137\) in 1 group, X–H [\d.]+ Å, one shared U_iso refined \(B_shared_1\)/);
-    expect(summary).toMatch(/2 CH₂ hydrogens, H–C–H from X–C–Y \(AFIX 23\) in 1 group, X–H [\d.]+ Å, one shared U_iso refined \(B_shared_2\)/);
+    expect(summary).toMatch(/3 methyl hydrogens rotating about the parent's bond \(AFIX 137\) in 1 group, X–H [\d.]+ Å, one shared U_iso \(B_shared_1\)/);
+    expect(summary).toMatch(/2 CH₂ hydrogens, H–C–H from X–C–Y \(AFIX 23\) in 1 group, X–H [\d.]+ Å, one shared U_iso \(B_shared_2\)/);
+    expect(ridingStepLabel(shared)).toContain("5 sharing 2 U_iso");
+    const own = ridingRules(model, { refine: ["H3A", "H3B"] }).rules;
+    expect(ridingStepLabel(own)).toContain("2 with positions of their own and U riding");
+    expect(ridingSummary({ ...model, riding: own })).toContain("2 with positions of their own, only U_iso riding");
     // Every geometry by name, or "all".
     expect(ridingRules(model, { sharedU: [["all"]] }).rules.every((r) => r.uShared === "1")).toBe(true);
   });
