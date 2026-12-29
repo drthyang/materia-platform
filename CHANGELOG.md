@@ -486,6 +486,7 @@ release fixes bugs.
 
 ### Fixed
 
+- If adding a phase, opening a project or returning to a history step fails, the page now shows the reason and keeps unsaved edits.
 - Changing a fitted value, tie, magnetic model, fit range or reflection selection now
   clears the old fit and its error bars. Back restores the fit with its settings.
   Opening a project also clears a fit if its saved values disagree with the rows.
