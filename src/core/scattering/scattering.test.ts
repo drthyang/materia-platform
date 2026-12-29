@@ -5,7 +5,7 @@ import {
   NEUTRON_B_ISOTOPES,
   tabulatedIsotopes,
 } from "@/core/scattering/neutron";
-import { NEUTRON_CROSS_SECTIONS } from "@/core/scattering/neutronCrossSectionData";
+import { NEUTRON_CROSS_SECTIONS } from "@/testSupport/neutronCrossSectionData";
 
 /** Real part b′ of the bound coherent length (fm). */
 const bRe = (element: string, isotope?: number): number => boundCoherentLength(element, isotope).re;
@@ -62,7 +62,7 @@ describe("neutron scattering lengths (Sears 1992, via NIST)", () => {
     // 4π·7.7²/100 = 7.45 b; 4π·7.77²/100 = 7.59 b. The ITC edition and Rauch
     // (2003) both give 7.77, so 7.7 is read as an entry error.
     expect(bRe("Hf")).toBe(7.77);
-    expect((4 * Math.PI * 7.77 ** 2) / 100).toBeCloseTo(NEUTRON_CROSS_SECTIONS.Hf!.coherent, 1);
+    expect((4 * Math.PI * 7.77 ** 2) / 100).toBeCloseTo(NEUTRON_CROSS_SECTIONS.Hf.coherent, 1);
   });
   it("In is 4.065 − 0.0539i fm (2.08 is In's σ_coh in barn, not b)", () => {
     expect(boundCoherentLength("In")).toEqual({ re: 4.065, im: -0.0539 });

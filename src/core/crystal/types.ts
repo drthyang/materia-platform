@@ -157,7 +157,7 @@ export interface RidingRule {
   /**
    * SHELXL's AFIX for the hydrogen: "aromatic" (43) on the external bisector
    * of the parent's two neighbours; "methyl" (137) one of three tetrahedral
-   * hydrogens rotating about the neighbour–parent axis, the torsion refined;
+   * hydrogens rotating about the neighbour–parent axis;
    * "hydroxyl" (147) a lone hydrogen rotating so; "methylene" (23) one of two
    * in the plane bisecting the parent's two neighbours; "methine" (13)
    * opposite its three neighbours; "fixed" (3) at its present offset; "free"
@@ -170,7 +170,7 @@ export interface RidingRule {
   readonly distance?: number;
   /** For "fixed": hydrogen minus parent, fractional. */
   readonly offset?: readonly [number, number, number];
-  /** For "methyl" and "hydroxyl": the group's torsion about its axis (degrees) from `reference`, the parameter that refines. */
+  /** For "methyl" and "hydroxyl": the group's torsion about its axis (degrees) from `reference`, held until freed. */
   readonly torsion?: number;
   /** For "methyl": this hydrogen's place in the group, 0, 120 or 240° on from the torsion. */
   readonly phase?: number;

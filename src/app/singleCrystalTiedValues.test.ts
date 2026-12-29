@@ -226,9 +226,18 @@ describe("Refine structure frees the positions and the ADPs and no other row", (
     const h = (label: string, position: [number, number, number]) => site(label, "H", position, 1, 1.5);
     const alcohol: StructureModel = { ...structure, cell: { ...structure.cell, a: 10, b: 10 }, sites: [site("C1", "C", [0.25, 0.4, 0.4], 1, 1), site("C2", "C", [0.4, 0.4, 0.4], 1, 1), site("O1", "O", [0.45, 0.534, 0.4], 1, 1), h("H1", [0.215, 0.494, 0.4]), h("H2", [0.215, 0.353, 0.481]), h("H3", [0.215, 0.353, 0.319]), h("H4", [0.51, 0.55, 0.47])] };
     const riding = withRiding(singleCrystalPage(alcohol, intensities(alcohol)), true, { sharedU: [["methyl"], ["hydroxyl"]] }).model;
+    const hydrogenText = (model: SingleCrystalPageModel) => reportInputOf(model).data.find((r) => r.label === "Hydrogens")!.value;
+    expect(row(riding, "B_shared_1").fixed).toBe(true);
+    expect(hydrogenText(riding)).toContain("one shared U_iso (B_shared_1)");
+    expect(hydrogenText(riding)).not.toContain("refined");
     const m = withParameterTies(withParameter(riding, "scale", { value: 4 }), { equal: ["B_shared_1", "B_shared_2"] });
     const held = withFit(m, await singleCrystalFit(client, m, true));
-    const text = JSON.stringify(reportInputOf(held));
+    const text = hydrogenText(held);
+    expect(row(held, "B_shared_1").fixed).toBe(false);
+    expect(text).toContain("one shared U_iso (B_shared_1)");
+    expect(text).not.toContain("refined");
+    expect(text).toContain("methyl hydrogens rotating about the parent's bond (AFIX 137)");
+    expect(text).toContain("hydroxyl hydrogens rotating about the parent's bond (AFIX 147)");
     const uOf = (key: number): string => new RegExp(`B_shared_${key}: U_iso (\\S+)`).exec(text)![1]!;
     expect(uOf(1)).toMatch(/\(\d+\)$/);
     expect(uOf(2)).toBe(uOf(1));
@@ -239,6 +248,7 @@ describe("Refine structure frees the positions and the ADPs and no other row", (
     }
     const turning = withFixed(m, [{ id: "rot_C1", fixed: false }, { id: "rot_O1", fixed: false }]);
     const fit = withFit(turning, await singleCrystalFit(client, turning, true));
+    expect(hydrogenText(fit)).not.toContain("refined");
     for (const id of ["rot_C1", "rot_O1"]) {
       expect(row(fit, id).fixed).toBe(false);
       expect(row(fit, id).value).not.toBeCloseTo(row(m, id).value, 5);
