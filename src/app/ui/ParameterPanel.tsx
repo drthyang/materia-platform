@@ -283,8 +283,8 @@ function ParamRow({ param, esd, onChange, disabled, resolvedValue, highlighted =
   // only a seed until the next refinement writes the resolved value back.
   const value = resolvedValue ?? param.value;
   const size = Math.abs(value);
-  // Below 1e-12 it is rounding noise (a coordinate of 1.6e-17) and reads 0.
-  const shown = size > 1e-12 && size < 1e-5 ? Number(value.toPrecision(3)).toExponential() : String(+value.toFixed(5));
+  // Below 1e-15 it is rounding noise (a coordinate of 1.6e-17) and reads 0.
+  const shown = size > 1e-15 && size < 1e-5 ? Number(value.toPrecision(3)).toExponential() : String(+value.toFixed(5));
   const commit = (text: string): void => {
     setBuf(null);
     if (text === shown || !text.trim()) return;
