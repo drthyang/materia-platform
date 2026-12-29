@@ -26,7 +26,7 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { Workspace } from "@/core/project/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { uRiders } from "@/core/crystal/riding";
-import { tieFaults, tiedValues, tieReferences } from "@/core/refinement/constraints";
+import { savedTieReferences, tieFaults, tiedValues, untied } from "@/core/refinement/constraints";
 import { sharedBGroups } from "@/core/workflow/structureRefinement";
 
 const POSITION_KINDS = new Set<ParameterBinding["kind"]>(["positionShift", "atomX", "atomY", "atomZ"]);
@@ -46,15 +46,6 @@ const fig = (v: number): string => String(Number(v.toPrecision(6)));
 
 /** Equal to 1e-12 relative: a tie's value worked out again in another order may differ in its last bits. */
 const same = (a: number, b: number): boolean => a === b || Math.abs(a - b) <= 1e-12 * Math.max(Math.abs(a), Math.abs(b));
-
-/** The rows a tie reads; none where it does not parse (such a tie is left as it is). */
-const readsOf = (expression: string): string[] => {
-  try {
-    return tieReferences(expression);
-  } catch {
-    return [];
-  }
-};
 
 export function withoutRiderRows(structures: readonly StructureModel[], ws: Workspace): { readonly workspace: Workspace; readonly note: string | null } {
   if (ws.technique !== "powder" && ws.technique !== "pdf") return { workspace: ws, note: null };
@@ -129,12 +120,11 @@ export function withoutRiderRows(structures: readonly StructureModel[], ws: Work
   const held: string[] = [];
   parameters = parameters.map((p) => {
     if (!p.expression || faults.has(p.id) || values[p.id] === undefined) return p;
-    const names = readsOf(p.expression).filter((id) => gone.has(id));
-    if (names.length === 0) return p;
+    const names = savedTieReferences(p)?.filter((id) => gone.has(id));
+    if (!names?.length) return p;
     const v = values[p.id]!;
     held.push(`${p.label} was tied "${p.expression}" to ${names.map((id) => gone.get(id)).join(" and ")}; held at ${String(v)}, its saved value.`);
-    const { expression: _x, group: _g, ...rest } = p as RefinementParameter & { group?: unknown };
-    return { ...rest, value: v, fixed: true } as RefinementParameter;
+    return { ...untied(p), value: v };
   });
 
   // The end result (D-56): every kept row's value as the pages work out ties, from the rows left, against its saved
@@ -148,8 +138,7 @@ export function withoutRiderRows(structures: readonly StructureModel[], ws: Work
       if (!moved.has(p.id)) return p;
       const v = values[p.id]!;
       held.push(`${p.label} was tied "${p.expression}", which would give ${String(now[p.id])} without the rows that went; held at ${String(v)}, its saved value.`);
-      const { expression: _x, group: _g, ...rest } = p as RefinementParameter & { group?: unknown };
-      return { ...rest, value: v, fixed: true } as RefinementParameter;
+      return { ...untied(p), value: v };
     });
   }
 

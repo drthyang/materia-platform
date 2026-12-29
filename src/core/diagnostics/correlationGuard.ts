@@ -63,7 +63,7 @@ import type { TwinLaw } from "@/core/diffraction/types";
 import { improper } from "@/core/workflow/singleCrystalRefinement";
 import { BOTH_HANDS, carriedByThird, correlationInsight, intensityTerms, oneCurve, tofPeakShape } from "@/core/diagnostics/assessment";
 import { CORRELATION_LIMIT } from "@/core/diagnostics/thresholds";
-import { tieDependence, tieReferences } from "@/core/refinement/constraints";
+import { savedTieReferences, tieDependence } from "@/core/refinement/constraints";
 
 /** The line the engine and `assess_refinement` already draw for a high correlation. */
 export { CORRELATION_LIMIT };
@@ -143,17 +143,10 @@ export function readCorrelations(result: RefinementResult, parameters: readonly 
   for (const p of parameters) {
     if (!p.expression) continue;
     const terms = of.get(p.id)?.map((t) => t.id);
-    if (terms) {
-      reads.set(p.id, terms);
-      if (terms.length > 1) sums.push(terms);
-      continue;
-    }
-    // A magnitude tie: the rows it reads.
-    try {
-      reads.set(p.id, tieReferences(p.expression));
-    } catch {
-      // An unparsable tie reads nothing; resolveTies reports it.
-    }
+    // A magnitude tie has no linear terms. An unparsable tie reads nothing.
+    const refs = terms ?? savedTieReferences(p);
+    if (refs) reads.set(p.id, refs);
+    if (terms && terms.length > 1) sums.push(terms);
   }
   // A restraint holds a row by its terms' coefficients on it, a tied row's through its ties, added with their signs: ones that cancel leave it free.
   const holds = new Map(restraints.map((r) => {

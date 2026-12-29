@@ -486,6 +486,7 @@ release fixes bugs.
 
 ### Fixed
 
+- Ties on the powder, PDF and single-crystal pages now keep CIF atom labels such as Fe+2, O1* and Fe(1) intact.
 - Changing a fitted value, tie, magnetic model, fit range or reflection selection now
   clears the old fit and its error bars. Back restores the fit with its settings.
   Opening a project also clears a fit if its saved values disagree with the rows.

@@ -35,7 +35,7 @@ import { EXTINCTION_PARAMETER_LABELS, suggestShelxWeighting, type WeightingSugge
 import { isHydrogen, withAdpModel as structureWithAdpModel } from "@/core/crystal/adp";
 import { ridingRules, type RidingOptions } from "@/core/crystal/riding";
 import { inversionText, invertedModel, invertedRiding, invertedTwinFractions } from "@/core/crystal/inversion";
-import { resolveTies, withCurrentTies, withEqualTies, type EqualTieUpdate, withoutTiedEsds } from "@/core/refinement/constraints";
+import { linearTie, resolveTies, withCurrentTies, withEqualTies, type EqualTieUpdate, withoutTiedEsds } from "@/core/refinement/constraints";
 import { keptRow, withValidUserTies } from "@/app/powderSession";
 import { dSpacing } from "@/core/crystal/unitCell";
 import type { MagneticModel } from "@/core/magnetic/types";
@@ -1080,7 +1080,7 @@ export async function momentFit(client: SingleCrystalCompute, m: SingleCrystalPa
   // At k = 0 (options.freeScale) the scale refines with the moments; the magnetic scale follows it.
   const nuclearFixed = m.params.map((p) => ({ ...p, fixed: !(options.freeScale && p.kind === "scale" && !p.expression) }));
   const nuclearScale = m.params.find((p) => p.kind === "scale")?.value ?? 1;
-  const scaleTie: RefinementParameter = { id: "magScale", label: "magnetic scale (= nuclear)", kind: "magneticScale", value: nuclearScale, initialValue: nuclearScale, fixed: true, expression: "= scale" };
+  const scaleTie: RefinementParameter = { id: "magScale", label: "magnetic scale (= nuclear)", kind: "magneticScale", value: nuclearScale, initialValue: nuclearScale, fixed: true, expression: linearTie("scale") };
   const scaleTieBinding: ParameterBinding = { parameterId: "magScale", kind: "magneticScale", targetId: dataset.id };
   const ms = await client.refineMagneticSingleCrystalMultiStart(
     { structure: v.fitStructure, magnetic, dataset, parameters: [...nuclearFixed, scaleTie, ...momentParams], bindings: [...v.bindings, ...heldBatchBindings(m, dataset.id), scaleTieBinding, ...momentBindings] },

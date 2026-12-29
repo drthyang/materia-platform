@@ -16,7 +16,7 @@ import type { LinearRestraint, ParameterBinding, ParameterKind, RefinementParame
 import { estimateBackground, evaluateBackground, type BackgroundType } from "@/core/diffraction/background";
 import { estimateZeroShift } from "@/core/workflow/startingValues";
 import { buildStructureRefinement, siteTieRestraints, type TofFileProfile, type TofFileTerm } from "@/core/workflow/structureRefinement";
-import { movingRows } from "@/core/refinement/constraints";
+import { linearTie, movingRows } from "@/core/refinement/constraints";
 import { powderCurves, type PowderProfile } from "@/core/workflow/powder";
 import { CORRECTION_KINDS } from "@/core/diffraction/corrections";
 import { optimalScale } from "@/app/loadData";
@@ -366,7 +366,7 @@ export function buildPowderSpec(
   // profile), each is its own row at its file value (the owner's decision,
   // 2026-12-12): a tie would draw H/L at the file's S/L.
   const startSl = spec.params.find((p) => p.kind === "asymSL")?.value;
-  const params = applySeeds(spec.params, seeds).map((p) => (p.kind === "asymHL" && p.value === startSl ? { ...p, expression: "= asymSL" } : p))
+  const params = applySeeds(spec.params, seeds).map((p) => (p.kind === "asymHL" && p.value === startSl ? { ...p, expression: linearTie("asymSL") } : p))
     .map((p) => (FIXED_ON_LOAD_KINDS.has(p.kind) ? { ...p, fixed: true } : p));
   return { params, bindings: spec.bindings, profile };
 }

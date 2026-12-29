@@ -35,7 +35,7 @@
 import type { ParameterBinding, RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import type { AtomSite, StructureModel } from "@/core/crystal/types";
 import { ANION_ELEMENTS, coordinationShells } from "@/core/crystal/geometry";
-import { isUserTie, withEqualTies } from "@/core/refinement/constraints";
+import { isUserTie, linearTie, withEqualTies } from "@/core/refinement/constraints";
 import { formatWithEsd } from "@/core/export/cif";
 
 /** A: a tie; B: the starting structure's value; C: nothing to propose (no documented table). */
@@ -374,7 +374,7 @@ export function activeZeroAdpFixes(params: readonly RefinementParameter[], fixes
   return fixes.filter((f) => {
     const p = byId.get(f.parameterId);
     if (!p) return false;
-    if (f.rule === "A") return isUserTie(p) && p.expression === `= ${f.leader}`;
+    if (f.rule === "A") return isUserTie(p) && !!f.leader && p.expression === linearTie(f.leader);
     return p.fixed && !p.expression && f.value !== undefined && Math.abs(p.value - f.value) <= 1e-9 * Math.max(1, Math.abs(f.value));
   });
 }

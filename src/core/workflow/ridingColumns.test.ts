@@ -10,7 +10,7 @@
 import { describe, expect, it } from "vitest";
 import type { PdfPattern, PowderPattern } from "@/core/diffraction/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
-import { resolveTies, tiedValues, tieReferences } from "@/core/refinement/constraints";
+import { USER_TIE_GROUP, resolveTies, tiedValues, tieReferences } from "@/core/refinement/constraints";
 import { overlaySavedParameters, sessionFromPowderWorkspace } from "@/app/projectIo";
 import { keptRows } from "@/app/powderSession";
 import { pageView, pdfPage, withPositionMode, workspaceOf } from "@/app/pdfPage";
@@ -303,6 +303,7 @@ describe("pull request 300, the owner's D-42: a row tied to a row that goes is h
   const resolved = (ws: Workspace) => { const r = rowsOf(ws); return resolveTies(r.parameters, Object.fromEntries(r.parameters.map((p) => [p.id, p.value]))); };
   // [name, the rows' edits, the rows held]
   const cases: [string, Record<string, Partial<RefinementParameter>>, string[]][] = [
+    ["C2 follows H3'", { "B_H3'": { value: 2.4 }, B_C2: { expression: `= "B_H3'"` } }, ["B_C2"]],
     ["Codex P1: N1, N2, C2 = H3A; C3 = C2 − 0.4", { B_H3A: { value: 2.4 }, B_C3: { value: 2, expression: "= B_C2-0.4" }, B_N1: { expression: "= B_H3A" }, B_N2: { expression: "= B_H3A" }, B_C2: { expression: "= B_H3A" } }, ["B_N1", "B_N2", "B_C2"]],
     ["Codex P2: C2 = H3A at 2.4000000000001; N1 = 10¹³·C2 − 2.4·10¹³", { B_H3A: { value: 2.4000000000001 }, B_C3: { value: 2 }, B_C2: { expression: "= B_H3A" }, B_N1: { expression: "= 10000000000000*B_C2-24000000000000.0" } }, ["B_C2"]],
     ["Claude P3: the parent's row is itself tied (C3 = N1)", { B_H3A: { value: 2.4 }, B_N1: { value: 2 }, B_C3: { expression: "= B_N1" }, B_C2: { expression: "= B_H3A" } }, ["B_C2"]],
@@ -416,6 +417,21 @@ describe("pull request 300, the owner's D-56: no kept row changes value on reope
   };
 
   for (const technique of ["powder", "pdf"] as const) {
+    it(`${technique} leaves an old unquoted H3' tie alone when removing the rider's row`, () => {
+      const expression = "= B_H3'";
+      const ws = written(technique, { B_C2: { expression, value: 2.4 } });
+      const { opened, rows, session } = restored(technique, structure, ws);
+      const follower = (params: readonly RefinementParameter[]) => params.find((p) => p.id === "B_C2")!;
+      expect(follower(opened.workspace.refinement.parameters).expression).toBe(expression);
+      expect(opened.workspace.refinement.parameters.some((p) => p.id === "B_H3'")).toBe(false);
+      if (session) expect(follower(session.powderParams).expression).toBe(expression);
+      expect(follower(rows.parameters).expression).toBeUndefined();
+      expect(follower(rows.parameters).value).toBe(2.4);
+      // A user tie is carried onto the rebuilt row and must parse there.
+      const tagged = written(technique, { B_C2: { expression, value: 2.4, group: USER_TIE_GROUP } });
+      expect(() => restored(technique, structure, tagged)).toThrow(/Unsupported tie expression/);
+    });
+
     it(`${technique}, Codex P1: a free hydrogen alone in a shared-U group, the only riding one: its row becomes the group's at its saved value, the curve unchanged`, () => {
       const alone = { ...base, riding: ridingRules(base, { refine: ["H1A"], sharedU: [["H1A"]] }).rules.filter((r) => r.site === "H1A") };
       const ws = written(technique, { B_H1A: { value: 2.75 } });

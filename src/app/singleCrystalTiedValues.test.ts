@@ -16,6 +16,8 @@ import { parseSymmetryOperation } from "@/core/crystal/symmetry";
 import { mulberry32 } from "@/core/refinement/multiStart";
 import { ComputeClient } from "@/workers/computeClient";
 import { singleCrystalCifText, withEsds } from "@/app/reportInputs";
+import { parseProject, serializeProject } from "@/core/project/io";
+import { NEW_MODULATED, projectFileFor } from "@/app/projectIo";
 import { esdsWithTies } from "@/core/refinement/constraints";
 import { executor, fakeHost, singleCrystalPort } from "@/testSupport/agentHeadless";
 import {
@@ -55,6 +57,28 @@ const client = new ComputeClient();
 const fitted = async (m: SingleCrystalPageModel): Promise<SingleCrystalPageModel> => withFit(m, await singleCrystalFit(client, m));
 
 describe("a tied row follows at once", () => {
+  it("uses the full name for an equal ADP and a complementary occupancy", () => {
+    const model = { ...structure, sites: structure.sites.map((s, i) => ({ ...s, label: ["Fe", "Fe+2", "O1*", "O1'"][i]! })) };
+    const tied = withParameterTies(singleCrystalPage(model, dataset), { equal: ["B_Fe+2", "B_O1*"], complement: ["occ_O1*", "occ_O1'"] });
+    const edited = withParameter(withParameter(tied, "B_Fe+2", { value: 1.25 }), "occ_O1*", { value: 0.75 });
+    expect(bOf(edited, "O1*")).toBe(1.25);
+    expect(atom(edited, "O1'").occupancy).toBe(0.25);
+    const workspace = workspaceOf(edited, { modulated: NEW_MODULATED });
+    const file = parseProject(serializeProject(projectFileFor({ structures: [model], workspace, title: "ties" })));
+    if (file.workspace.technique !== "singleCrystal") throw new Error("technique");
+    expect(singleCrystalPage(file.structures[0]!, file.workspace.dataset, { restore: file.workspace }).params).toEqual(edited.params);
+  });
+
+  it.each(["Fe", "Mn"])("reads an older unquoted B_Fe+2 with %s present", (first) => {
+    const model = { ...structure, sites: structure.sites.map((s, i) => ({ ...s, label: [first, "Fe+2", "O1", "O2"][i]! })) };
+    const tied = withParameterTies(singleCrystalPage(model, dataset), { equal: ["B_Fe+2", "B_O1"] });
+    const saved = workspaceOf(tied, { modulated: NEW_MODULATED });
+    const parameters = saved.refinement.parameters.map((p) => p.id === "B_O1" ? { ...p, expression: "= B_Fe+2" } : p);
+    const restore = { ...saved, refinement: { ...saved.refinement, parameters } };
+    const follower = row(singleCrystalPage(model, dataset, { restore }), "B_O1");
+    expect([follower.expression, follower.fixed, follower.value]).toEqual(first === "Fe" ? ["= B_Fe+2", true, 2.5] : [undefined, true, 0.8]);
+  });
+
   it("an edit of the leader: the row, and the structure when the tie is released", () => {
     const edited = withParameter(tiedB(), "B_Mn1", { value: 2.5 });
     expect(row(edited, "B_O1")).toMatchObject({ value: 2.5, expression: "= B_Mn1", fixed: true });

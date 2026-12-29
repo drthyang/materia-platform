@@ -99,6 +99,9 @@ describe("buildMagneticModel — equal-|M| tie across sites", () => {
     const d1 = b.params.find((p) => p.id === "mom_Mn1_0")!;
     expect(d1.fixed).toBe(true);
     expect(d1.expression).toBe("= hypot(mom_Mn3_0,mom_Mn3_1,mom_Mn3_2)");
+    const named = { ...withGeneric, sites: withGeneric.sites.map((s) => s.label === "Mn3" ? { ...s, label: "Mn(3),a+" } : s) };
+    const modes = buildMagneticModel(named, [0, 0, 0], named.sites.map((s) => s.label), ops222, { moment: 2, tieEqualMagnitude: true });
+    expect(resolveTies(modes.params, { "mom_Mn(3),a+_0": 3, "mom_Mn(3),a+_1": 4, "mom_Mn(3),a+_2": 0 }).mom_Mn1_0).toBe(5);
     expect(d1.label).toContain("|M(Mn3)|");
     // Any reference amplitudes: every sublattice ends up with the reference's size.
     const values = resolveTies(b.params, { mom_Mn3_0: 1, mom_Mn3_1: 2, mom_Mn3_2: 2, mom_Mn1_0: 0, mom_Mn2_0: 0 });

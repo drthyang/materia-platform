@@ -33,6 +33,7 @@ import type { AtomSite, StructureModel, SymmetryOperation, UnitCell } from "@/co
 import type { Vec3 } from "@/core/math/types";
 import { momentBindingKey, type MagneticModel, type MagneticMoment } from "@/core/magnetic/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
+import { tieId } from "@/core/refinement/constraints";
 import { allowedMomentDirections, allowedFourierModes, quadratureOf, type FourierMode } from "@/core/magnetic/allowedMoments";
 import { magneticOrbitRepresentatives } from "@/core/crystal/cellExpansion";
 import { crystalComponentsToCartesian } from "@/core/magnetic/moment";
@@ -465,7 +466,7 @@ export function buildMagneticModel(
           // Derived |M| tie: this unit's single amplitude equals ±|M| of the
           // reference — hypot over the reference's (orthonormal) amplitudes.
           const refIds = basisOf(normRef).map((_, j) => paramId(normRef, j));
-          const expression = `= ${valueSign < 0 ? "-" : ""}hypot(${refIds.join(",")})`;
+          const expression = `= ${valueSign < 0 ? "-" : ""}hypot(${refIds.map(tieId).join(",")})`;
           emitMode(id, `${label("")} = ${valueSign < 0 ? "−" : ""}|M(${normRef.displayLabel})|`, amps[i]!, b, true, true, expression);
           return;
         }

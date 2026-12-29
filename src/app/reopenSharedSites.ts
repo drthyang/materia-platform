@@ -7,7 +7,7 @@ import { momentGroupLabel, momentRowId, momentRowLabel } from "@/core/magnetic/m
 import { momentBindingKey, type MagneticModel } from "@/core/magnetic/types";
 import type { RefinementState, Workspace } from "@/core/project/types";
 import { isRecord } from "@/core/project/validate";
-import { isUserTie, withCurrentTies } from "@/core/refinement/constraints";
+import { isUserTie, savedTie, withCurrentTies } from "@/core/refinement/constraints";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { applyParameters } from "@/core/workflow/apply";
 import { siteSumConstraints } from "@/core/workflow/structureRefinement";
@@ -259,8 +259,13 @@ export function withOwnMoments(ws: Workspace, splits: ReadonlyMap<string, readon
     }
   }
   // "Fe1+1" is now "Fe1", also where an equal |M| names it: in a row that follows it, or that it follows.
-  // Read as text: a tie to a row of an atom named "Fe1+1" is one the page cannot work out, and must not stop the opening.
-  const refs = (p: RefinementParameter): readonly string[] => /hypot\((.*)\)/.exec(p.expression ?? "")?.[1]!.split(",") ?? [];
+  // Older files can have literal signs in the list, even when the tie does not parse.
+  const refs = (p: RefinementParameter): readonly string[] => {
+    const text = p.expression ?? "";
+    if (!text.includes('"')) return /hypot\((.*)\)/.exec(text)?.[1]!.split(",") ?? [];
+    const tie = savedTie(p);
+    return tie?.kind === "norm" ? tie.refIds : [];
+  };
   const place = (site: string): number => magnetic.moments.findIndex((m) => m.siteLabel === site);
   const renamed = (p: RefinementParameter): RefinementParameter => {
     const followers = rows.filter((r) => splits.has(r.id) && refs(r).includes(p.id)).map((r) => r.id);

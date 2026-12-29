@@ -116,6 +116,7 @@ function cases(): Record<string, Case> {
     "cubic F-43m, anisotropic U modes": caseOf([ex.structure], { ...ex.pattern, points: ex.pattern.points.slice(1, 1501) }, ALL, ex.refinedParams),
     "hexagonal P63/mmc, isotropic B": caseOf([exampleStructure()], pattern("mn3ga", "neutron"), ALL),
     "monoclinic P21/c, a shared site, β refined": caseOf([mono()], pattern("mono", "xray"), ALL),
+    "a shared site with a charged label": caseOf([{ ...mono(), sites: mono().sites.map((s) => s.label === "Fe1" ? { ...s, label: "Fe+2" } : s) }], pattern("mono", "xray"), ALL),
     "triclinic P-1, every angle refined": caseOf([triclinic()], pattern("tri", "xray"), ALL),
     "two phases": caseOf([exampleStructure(), { ...mono(), id: "mono2", name: "Mono2" }], pattern("two", "neutron"), ALL),
   };

@@ -16,6 +16,8 @@ import { resolveTies } from "@/core/refinement/constraints";
 import { refine, type RefinementProblem } from "@/core/refinement/engine";
 import type { RefinementParameter } from "@/core/refinement/types";
 import type { StructureModel } from "@/core/crystal/types";
+import { parseCif } from "@/parsers/cif";
+import { parseProject, serializeProject } from "@/core/project/io";
 
 /**
  * The powder page's shared site: as on the PDF page, the last member's
@@ -35,6 +37,36 @@ const siteSum = (structure: StructureModel, ps: readonly RefinementParameter[], 
 describe("a shared site's occupancies on the powder page", () => {
   const st = sharedSiteWolframite();
   const pattern = buildSyntheticPowder(st);
+
+  it("loads a charged pair from CIF and keeps its edited occupancies through a project file", () => {
+    const model = parseCif(`data_pair
+_cell_length_a 5
+_cell_length_b 5
+_cell_length_c 5
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+_space_group_name_H-M_alt 'P 1'
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+_atom_site_occupancy
+Fe+2 Fe 0 0 0 0.4
+Ni+2 Ni 0 0 0 0.6`);
+    const edited = withParameter(newSession(model), "occ_Fe+2", { value: 0.75 });
+    const workspace = powderWorkspaceFrom(edited, null, DEFAULT_INSTRUMENT, false, { fitRange: null, displayUnit: null, manualPeakD: [] });
+    const file = parseProject(serializeProject(projectFileFor({ structures: [model], workspace, title: "pair" })));
+    const saved = file.workspace as PowderWorkspace;
+    expect(saved.refinement.parameters.find((p) => p.id === "occ_Ni+2")).toMatchObject({ expression: '= -1*"occ_Fe+2"+1', value: 0.25 });
+    const old = saved.refinement.parameters.map((p) => p.id === "occ_Ni+2" ? { ...p, expression: "= -1*occ_Fe+2+1" } : p);
+    for (const parameters of [saved.refinement.parameters, old]) {
+      const { session } = sessionFromPowderWorkspace({ ...saved, refinement: { ...saved.refinement, parameters } }, file.structures);
+      expect(session.powderParams).toEqual(edited.powderParams);
+    }
+  });
 
   it("are tied to the site's total, not restrained; a total below 1 is the tie's constant", () => {
     const spec = buildPowderSpec(st, pattern, DEFAULT_INSTRUMENT);

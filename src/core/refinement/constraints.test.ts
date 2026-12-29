@@ -1,7 +1,7 @@
 import { describe, it, expect, expectTypeOf } from "vitest";
 import type { RefinementParameter } from "@/core/refinement/types";
 import { withValidUserTies } from "@/app/powderSession";
-import { USER_TIE_GROUP, type ParsedTie, checkEqualTies, complementOf, esdsWithTies, isUserTie, parseTie, remainderOf, renamedTie, resolveTies, tieReferences, tieStepLabel, withEqualTies, withoutTiedEsds } from "@/core/refinement/constraints";
+import { USER_TIE_GROUP, type ParsedTie, applyEqualValueGroups, checkEqualTies, complementOf, esdsWithTies, isUserTie, parseTie, remainderOf, renamedTie, resolveTies, tieReferences, tieStepLabel, withEqualTies, withoutTiedEsds } from "@/core/refinement/constraints";
 import { refine } from "@/core/refinement/engine";
 
 const p = (id: string, value: number, expression?: string): RefinementParameter =>
@@ -15,15 +15,45 @@ describe("tie expressions", () => {
     expect(withoutTiedEsds(fit, [p("a", 1), p("b", 1)])).toBe(fit);
   });
 
-  it("parses the linear forms", () => {
-    expect(parseTie("= a")).toEqual({ kind: "linear", factor: 1, refId: "a", constant: 0 });
-    expect(parseTie("= -2*occ_Fe1 + 1")).toEqual({ kind: "linear", factor: -2, refId: "occ_Fe1", constant: 1 });
+  it.each([
+    ["= pos_O1_0+0.5", { kind: "linear", factor: 1, refId: "pos_O1_0", constant: 0.5 }],
+    ["= occ_Na1-0.25", { kind: "linear", factor: 1, refId: "occ_Na1", constant: -0.25 }],
+    ["= occ_Na1+0.5", { kind: "linear", factor: 1, refId: "occ_Na1", constant: 0.5 }],
+    ["= occ_A+1", { kind: "linear", factor: 1, refId: "occ_A", constant: 1 }],
+    ["= B_C1+1", { kind: "linear", factor: 1, refId: "B_C1", constant: 1 }],
+    ["= a", { kind: "linear", factor: 1, refId: "a", constant: 0 }],
+    ["= -2*occ_Fe1 + 1", { kind: "linear", factor: -2, refId: "occ_Fe1", constant: 1 }],
+    ["= 2*prop_k1+2", { kind: "linear", factor: 2, refId: "prop_k1", constant: 2 }],
+    ["= +.5 * U_O1_0 - .25", { kind: "linear", factor: 0.5, refId: "U_O1_0", constant: -0.25 }],
+    ["= B_C1-1", { kind: "linear", factor: 1, refId: "B_C1-1", constant: 0 }],
+    ["= B_C1-0.4", { kind: "linear", factor: 1, refId: "B_C1", constant: -0.4 }],
+    ["= 1 - sum(occ_A, occ_B, occ_C)", { kind: "sum", factor: -1, refIds: ["occ_A", "occ_B", "occ_C"], constant: 1 }],
+    ["= sum(a,b)", { kind: "sum", factor: 1, refIds: ["a", "b"], constant: 0 }],
+    ["= 2+0.5*sum(a,b)", { kind: "sum", factor: 0.5, refIds: ["a", "b"], constant: 2 }],
+    ["= -sum(a)", { kind: "sum", factor: -1, refIds: ["a"], constant: 0 }],
+    ["= hypot(a,b)", { kind: "norm", factor: 1, refIds: ["a", "b"] }],
+    ["= -hypot(mom_Mn1_0, mom_Mn1_1)", { kind: "norm", factor: -1, refIds: ["mom_Mn1_0", "mom_Mn1_1"] }],
+    ["= 0.5*hypot(x,y,z)", { kind: "norm", factor: 0.5, refIds: ["x", "y", "z"] }],
+  ] as const)("reads the original unquoted syntax %s", (expression, expected) => {
+    expect(parseTie(expression)).toEqual(expected);
   });
 
-  it("parses the magnitude form with an optional sign or factor", () => {
-    expect(parseTie("= hypot(a,b)")).toEqual({ kind: "norm", factor: 1, refIds: ["a", "b"] });
-    expect(parseTie("= -hypot(mom_Mn1_0, mom_Mn1_1)")).toEqual({ kind: "norm", factor: -1, refIds: ["mom_Mn1_0", "mom_Mn1_1"] });
-    expect(parseTie("= 0.5*hypot(x,y,z)")).toEqual({ kind: "norm", factor: 0.5, refIds: ["x", "y", "z"] });
+  it.each(["Fe+2", "Fe3+", "O2-", "Fe(1)", "K+1", "O1*", "O1'", "Ni[2]", "Fe-2", 'A, occ_B "C"\\%'])("keeps %s intact in a tie and a phase change", (name) => {
+    const id = `occ_${name}`;
+    const rows = [p(id, 0.4), p("other", 0)].map((q) => ({ ...q, kind: "occupancy" as const, group: "pair" }));
+    const update = { equal: [id, "other"] };
+    const equal = withEqualTies(rows, update);
+    expect(checkEqualTies(equal, update).unchanged).toBe(true);
+    expect(applyEqualValueGroups(rows)[1]!.expression).toBe(equal[1]!.expression);
+    expect(tieReferences(equal[1]!.expression!)).toEqual([id]);
+    for (const refs of [[id], [id, "occ_C"]]) {
+      const expression = renamedTie(remainderOf(refs, 0.75), (ref) => `p0_${ref}`);
+      expect(tieReferences(expression)).toEqual(refs.map((ref) => `p0_${ref}`));
+      expect(parseTie(expression)).toMatchObject({ constant: 0.75, factor: -1 });
+    }
+  });
+
+  it("lists the references of magnitude and linear ties", () => {
     expect(tieReferences("= hypot(a,b)")).toEqual(["a", "b"]);
     expect(tieReferences("= 3*a+1")).toEqual(["a"]);
   });
@@ -32,6 +62,10 @@ describe("tie expressions", () => {
     expect(() => parseTie("hypot(a)")).toThrow(/start with/);
     expect(() => parseTie("= sqrt(a)")).toThrow(/Unsupported/);
     expect(() => parseTie("= hypot()")).toThrow(/Unsupported/);
+    expect(() => parseTie("= 1+hypot(a,b)")).toThrow(/Unsupported/);
+    expect(() => parseTie("= -1*occ_Fe+2+1")).toThrow(/Unsupported/);
+    expect(() => parseTie("= hypot(mom_Fe+2_0,mom_Fe+2_1)")).toThrow(/Unsupported/);
+    expect(() => parseTie("= sum(a*b,c)")).toThrow(/Unsupported/);
     expect(() => parseTie("= a*b")).toThrow(/Unsupported/);
   });
 
@@ -57,10 +91,6 @@ describe("tie expressions", () => {
   it("parses, resolves and writes the sum tie: a shared site's last occupancy, one minus the others", () => {
     expect(remainderOf(["occ_A"])).toBe(complementOf("occ_A"));
     expect(remainderOf(["occ_A", "occ_B", "occ_C"])).toBe("= 1 - sum(occ_A, occ_B, occ_C)");
-    expect(parseTie("= 1 - sum(occ_A, occ_B, occ_C)")).toEqual({ kind: "sum", constant: 1, factor: -1, refIds: ["occ_A", "occ_B", "occ_C"] });
-    expect(parseTie("= sum(a,b)")).toEqual({ kind: "sum", constant: 0, factor: 1, refIds: ["a", "b"] });
-    expect(parseTie("= 2+0.5*sum(a,b)")).toEqual({ kind: "sum", constant: 2, factor: 0.5, refIds: ["a", "b"] });
-    expect(parseTie("= -sum(a)")).toEqual({ kind: "sum", constant: 0, factor: -1, refIds: ["a"] });
     expect(() => parseTie("= 1sum(a,b)")).toThrow(/Unsupported/);
     expect(() => parseTie("= 1 - sum()")).toThrow(/Unsupported/);
     expect(tieReferences("= 1 - sum(a, b)")).toEqual(["a", "b"]);

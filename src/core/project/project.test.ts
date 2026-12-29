@@ -36,6 +36,7 @@ describe("ProjectFile fixtures (one per technique)", () => {
   it.each(makeExampleProjects().map((p) => [p.workspace.technique, p] as const))("%s: validates and round-trips losslessly", (_t, p) => {
     const text = serializeProject(p);
     expect(parseProject(text)).toEqual(p);
+    expect(serializeProject(parseProject(text))).toBe(text);
     // The plain-JSON invariant: no methods, no typed arrays, nothing lost.
     expect(JSON.parse(JSON.stringify(p))).toEqual(p);
   });

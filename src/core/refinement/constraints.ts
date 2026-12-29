@@ -13,7 +13,7 @@
  *   "= c ± [factor*]sum(a,b,…)" → value equals c ± (factor ×) (a + b + …) — the
  *                               sum tie: a shared site's last occupancy, its
  *                               total minus the others' (`remainderOf`)
- * Anything else throws, so silent misparses cannot happen.
+ * Each id can also be a quoted JSON string. Other forms throw.
  */
 
 import type { RefinementParameter, RefinementResult } from "@/core/refinement/types";
@@ -23,35 +23,33 @@ export type ParsedTie =
   | { readonly kind: "norm"; readonly factor: number; readonly refIds: readonly string[] }
   | { readonly kind: "sum"; readonly constant: number; readonly factor: number; readonly refIds: readonly string[] };
 
-const ID = "[A-Za-z_][\\w:-]*";
+const bare = String.raw`[A-Za-z_][\w:-]*`;
+const quoted = String.raw`"(?:[^"\\]|\\.)*"`;
+const wholeId = new RegExp(`^${bare}$`);
+const argument = new RegExp(`${bare}|${quoted}`, "g");
+const spaces = new RegExp(String.raw`(${quoted})|\s+`, "g");
+const linear = new RegExp(String.raw`^(?:([+-]?\d*\.?\d+)\*)?(${argument.source})([+-]\d*\.?\d+)?$`);
+const list = /^(?:([+-]?\d*\.?\d+)(?=[+-]))?([+-])?(?:(\d*\.?\d+)\*)?(sum|hypot)\((.+)\)$/s;
+
+/** Keep ordinary ids as written. A quoted id is one JSON string, including any commas or spaces. */
+export const tieId = (id: string): string => wholeId.test(id) ? id : JSON.stringify(id);
+const readId = (id: string): string => id.startsWith('"') ? JSON.parse(id) : id;
 
 export function parseTie(expression: string): ParsedTie {
-  const s = expression.replace(/\s+/g, "");
-  if (!s.startsWith("=")) {
-    throw new Error(`Tie expression must start with "=": "${expression}"`);
-  }
+  const s = expression.replace(spaces, "$1");
+  if (!s.startsWith("=")) throw new Error(`Tie expression must start with "=": "${expression}"`);
   const body = s.slice(1);
-  // Magnitude tie: [±|factor*]hypot(id, id, …)
-  const h = body.match(new RegExp(`^(?:([+-]?\\d*\\.?\\d+)\\*|([+-]))?hypot\\((${ID}(?:,${ID})*)\\)$`));
-  if (h) {
-    const factor = h[1] !== undefined ? parseFloat(h[1]) : h[2] === "-" ? -1 : 1;
-    return { kind: "norm", factor, refIds: h[3]!.split(",") };
+  const m = linear.exec(body);
+  if (m) return { kind: "linear", factor: Number(m[1] ?? 1), refId: readId(m[2]!), constant: Number(m[3] ?? 0) };
+  const t = list.exec(body);
+  // Matching whole ids preserves commas inside quotes. Rejoining checks every separator. Only sum allows a constant.
+  const ids = t?.[5]!.match(argument);
+  if (t && ids && ids.join(",") === t[5] && (t[4] === "sum" || !t[1])) {
+    const factor = (t[2] === "-" ? -1 : 1) * Number(t[3] ?? 1);
+    const refIds = ids.map(readId);
+    return t[4] === "sum" ? { kind: "sum", constant: Number(t[1] ?? 0), factor, refIds } : { kind: "norm", factor, refIds };
   }
-  // Sum tie: [c±][factor*]sum(id, id, …) — a constant needs the sign that follows it.
-  const t = body.match(new RegExp(`^(?:([+-]?\\d*\\.?\\d+)(?=[+-]))?([+-])?(?:(\\d*\\.?\\d+)\\*)?sum\\((${ID}(?:,${ID})*)\\)$`));
-  if (t) {
-    const factor = (t[2] === "-" ? -1 : 1) * (t[3] !== undefined ? parseFloat(t[3]) : 1);
-    return { kind: "sum", constant: t[1] !== undefined ? parseFloat(t[1]) : 0, factor, refIds: t[4]!.split(",") };
-  }
-  // Linear tie: [factor*]id[+const] or [factor*]id[-const]
-  const m = body.match(/^(?:([+-]?\d*\.?\d+)\*)?([A-Za-z_][\w:-]*)(?:([+-]\d*\.?\d+))?$/);
-  if (!m) {
-    throw new Error(`Unsupported tie expression: "${expression}"`);
-  }
-  const factor = m[1] !== undefined ? parseFloat(m[1]) : 1;
-  const refId = m[2]!;
-  const constant = m[3] !== undefined ? parseFloat(m[3]) : 0;
-  return { kind: "linear", factor, refId, constant };
+  throw new Error(`Unsupported tie expression: "${expression}"`);
 }
 
 /**
@@ -82,13 +80,27 @@ export function tieReferences(expression: string): string[] {
   return [...referencesOf(parseTie(expression))];
 }
 
+/** Read a tie where a bad expression is left for resolveTies to report. */
+export function savedTie(p: RefinementParameter): ParsedTie | undefined {
+  try {
+    return p.expression ? parseTie(p.expression) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function savedTieReferences(p: RefinementParameter): readonly string[] | undefined {
+  const tie = savedTie(p);
+  return tie && referencesOf(tie);
+}
+
 /** A tie expression reading the same rows under new ids (its factor and constant kept); unchanged when none is renamed. */
 export function renamedTie(expression: string, rename: (id: string) => string): string {
   const tie = parseTie(expression);
-  if ((tie.kind === "linear" ? [tie.refId] : tie.refIds).every((id) => rename(id) === id)) return expression;
+  if (referencesOf(tie).every((id) => rename(id) === id)) return expression;
   if (tie.kind === "norm") {
     const sign = tie.factor === 1 ? "" : tie.factor === -1 ? "-" : `${tie.factor}*`;
-    return `= ${sign}hypot(${tie.refIds.map(rename).join(", ")})`;
+    return `= ${sign}hypot(${tie.refIds.map(rename).map(tieId).join(", ")})`;
   }
   if (tie.kind === "sum") return sumTie(tie.constant, tie.factor, tie.refIds.map(rename));
   return linearTie(rename(tie.refId), tie.factor, tie.constant);
@@ -324,13 +336,8 @@ export function esdsWithTies(params: readonly RefinementParameter[], result: (Pi
   const tied = new Set(params.filter((p) => p.expression).map((p) => p.id));
   for (const p of params) {
     if (!p.expression || out[p.id] !== undefined) continue;
-    let tie: ParsedTie;
-    try {
-      tie = parseTie(p.expression);
-    } catch {
-      // An unparsable tie has no esd; resolveTies reports it.
-      continue;
-    }
+    const tie = savedTie(p);
+    if (!tie) continue;
     // A leader that is not among these rows still has its esd in the result.
     const terms = of.has(p.id) ? of.get(p.id) : tie.kind === "linear" ? [{ id: tie.refId, factor: tie.factor }] : null;
     if (!terms) continue;
@@ -454,14 +461,12 @@ export function applyEqualValueGroups(
   params: readonly RefinementParameter[],
 ): RefinementParameter[] {
   const leaders = new Map<string, string>();
-  for (const p of params) {
-    if (p.group && !leaders.has(p.group)) leaders.set(p.group, p.id);
-  }
   return params.map((p) => {
     if (!p.group) return { ...p };
-    const leader = leaders.get(p.group)!;
-    if (p.id === leader) return { ...p };
-    return { ...p, fixed: true, expression: `= ${leader}` };
+    const leader = leaders.get(p.group);
+    if (leader !== undefined && leader !== p.id) return { ...p, fixed: true, expression: linearTie(leader) };
+    leaders.set(p.group, p.id);
+    return { ...p };
   });
 }
 
@@ -492,8 +497,8 @@ export function tieStepLabel(update: EqualTieUpdate): string {
 const TIEABLE_KINDS: ReadonlySet<RefinementParameter["kind"]> = new Set<RefinementParameter["kind"]>(["bIso", "uAniso", "occupancy"]);
 
 /** A linear tie as written: `= leader`, `= factor*leader+constant`. */
-const linearTie = (leader: string, factor: number, constant: number): string =>
-  `= ${factor === 1 ? "" : `${factor}*`}${leader}${constant === 0 ? "" : `${constant > 0 ? "+" : ""}${constant}`}`;
+export const linearTie = (leader: string, factor = 1, constant = 0): string =>
+  `= ${factor === 1 ? "" : `${factor}*`}${tieId(leader)}${constant === 0 ? "" : `${constant > 0 ? "+" : ""}${constant}`}`;
 
 /** The tie of the second of two occupancies to one minus the first. */
 export const complementOf = (leader: string): string => linearTie(leader, -1, 1);
@@ -502,7 +507,7 @@ export const complementOf = (leader: string): string => linearTie(leader, -1, 1)
 function sumTie(constant: number, factor: number, refIds: readonly string[]): string {
   const f = Math.abs(factor) === 1 ? "" : `${Math.abs(factor)}*`;
   const sign = factor < 0 ? "-" : constant !== 0 ? "+" : "";
-  return `= ${constant !== 0 ? `${constant} ` : ""}${sign}${constant !== 0 ? " " : ""}${f}sum(${refIds.join(", ")})`;
+  return `= ${constant !== 0 ? `${constant} ` : ""}${sign}${constant !== 0 ? " " : ""}${f}sum(${refIds.map(tieId).join(", ")})`;
 }
 
 /**
@@ -593,7 +598,7 @@ export function checkEqualTies(params: readonly RefinementParameter[], update: E
     if (leader.expression) throw new Error(`${leader.id} is itself tied (${leader.expression}): lead with a parameter that refines`);
     for (const f of rows.slice(1)) {
       if (f.expression && !isUserTie(f)) throw new Error(`${f.id} is already tied by the model (${f.expression})`);
-      if (!(isUserTie(f) && f.expression === `= ${leader.id}`)) unchanged = false;
+      if (!(isUserTie(f) && f.expression === linearTie(leader.id))) unchanged = false;
     }
     rowsNow = withEqualTies(rowsNow, { equal: ids });
   }

@@ -34,7 +34,7 @@ import { centringTranslations } from "@/core/crystal/symmetry";
 import { momentAnchorPosition } from "@/core/crystal/cellExpansion";
 import type { Vec3 } from "@/core/math/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
-import { resolveTies, tieReferences } from "@/core/refinement/constraints";
+import { resolveTies, savedTieReferences, tieId } from "@/core/refinement/constraints";
 import { littleGroup } from "@/core/magnetic/magneticGroups";
 import { allowedFourierModes, nullSpace, quadratureOf } from "@/core/magnetic/allowedMoments";
 import { classifyPropagation, kFraction, readK } from "@/core/magnetic/propagation";
@@ -205,7 +205,7 @@ export function propagationKParameters(structure: StructureModel, magnetic: Magn
     params.push({
       id: propagationParameterId(i), label: `k${i + 1} (r.l.u.) = ${factor.replace("*", "·")}k${col + 1}${constant}`,
       kind: "propagationK", value: v, initialValue: v, fixed: true,
-      expression: `= ${factor}${ref}${constant}`,
+      expression: `= ${factor}${tieId(ref)}${constant}`,
     });
     bind(i);
   }
@@ -359,9 +359,9 @@ export function savedKOffModel(magnetic: MagneticModel | null, parameters: reado
     // A row that misses its fraction only through another k row that misses it keeps its tie for now: the cause goes
     // first (k₁ "= lead" goes, k₂ "= prop_k1" then lands); where none is the cause alone (a loop), every one goes.
     const badIds = new Set(bad.map((r) => r.id));
-    const refsOf = (id: string): string[] => { try { return tieReferences(parameters.find((p) => p.id === id)!.expression ?? ""); } catch { return []; } };
+    const refsOf = (id: string) => savedTieReferences(parameters.find((p) => p.id === id)!);
     const tied = bad.filter((r) => parameters.find((p) => p.id === r.id)!.expression && !untie.has(r.id));
-    const causes = tied.filter((r) => !refsOf(r.id).some((ref) => badIds.has(ref) && !untie.has(ref)));
+    const causes = tied.filter((r) => !refsOf(r.id)?.some((ref) => badIds.has(ref) && !untie.has(ref)));
     for (const r of causes.length ? causes : tied) { untie.add(r.id); changed = true; }
     if (!changed) break;
     after = resolveWith(restoredRows());
@@ -376,9 +376,7 @@ export function savedKOffModel(magnetic: MagneticModel | null, parameters: reado
   const unchangedRefs = new Map<string, boolean>();
   for (const id of untie) {
     const row = parameters.find((p) => p.id === id)!;
-    try {
-      unchangedRefs.set(id, tieReferences(row.expression!).every((ref) => before && after && Math.abs((before[ref] ?? NaN) - (after[ref] ?? NaN)) <= 1e-12));
-    } catch { unchangedRefs.set(id, false); }
+    unchangedRefs.set(id, savedTieReferences(row)?.every((ref) => before && after && Math.abs((before[ref] ?? NaN) - (after[ref] ?? NaN)) <= 1e-12) ?? false);
   }
   off.sort((x, y) => x.i - y.i);
   const savedText = off.map((o) => `k${SUBSCRIPT[o.i]} = ${String(Number(o.saved.toPrecision(10))).replace(/^-/, "−")}`).join(", ");

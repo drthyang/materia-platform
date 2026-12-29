@@ -13,6 +13,8 @@ import { refine, type RefinementProblem } from "@/core/refinement/engine";
 import { refineStaged } from "@/core/refinement/staged";
 import { samplePosterior } from "@/core/refinement/bayes/sampler";
 import { pseudoInverseSymmetric } from "@/core/math/linalg";
+import { parseProject, serializeProject } from "@/core/project/io";
+import { projectFileFor } from "@/app/projectIo";
 import { pdfPage, pageView, withSiteTotal, workspaceOf } from "@/app/pdfPage";
 
 /**
@@ -87,6 +89,29 @@ describe("a shared site's last occupancy outside [0, 1]", () => {
 });
 
 describe("a shared site's occupancies on the PDF page", () => {
+  it("fits a sum with punctuation in the first phase's labels", () => {
+    const base = cscl({ Fe1: 0.25, Ni1: 0.25, Co1: 0.5 });
+    const pattern = simulate(base, "neutron", 0.01, 13);
+    const names = ["Fe(1)", "Ni,2", "Co3+"];
+    const first = { ...base, sites: base.sites.map((s, i) => ({ ...s, label: names[i] ?? s.label })) };
+    const page = pdfPage(first, pattern);
+    const workspace = workspaceOf(page);
+    const file = parseProject(serializeProject(projectFileFor({ structures: [first], workspace, title: "shared site" })));
+    if (file.workspace.technique !== "pdf") throw new Error("technique");
+    const saved = file.workspace;
+    const old = saved.refinement.parameters.map((p) => p.id === "occ_Co3+" ? { ...p, expression: "= 1 - sum(occ_Fe(1), occ_Ni,2)" } : p);
+    for (const parameters of [saved.refinement.parameters, old]) {
+      const restore = { ...saved, refinement: { ...saved.refinement, parameters } };
+      expect(pdfPage(file.structures[0]!, saved.pattern, { restore }).params).toEqual(page.params);
+    }
+    const multi = buildMultiPhasePdfSpec([first, exampleStructure()], pattern);
+    expect(siteSumConstraints(multi.params)[0]).toEqual({ follower: "p0_occ_Co3+", leaders: ["p0_occ_Fe(1)", "p0_occ_Ni,2"], total: 1 });
+    const spec = buildPdfSpec(first, pattern);
+    const rows = spec.params.map((p) => ({ ...p, fixed: p.id !== "occ_Fe(1)" }));
+    const fit = refine(buildPdfProblem(first, pattern, rows, spec.bindings, [], FIT), { maxIterations: 3 });
+    expect(sumOver(fit.parameters, names)).toBeCloseTo(1, 14);
+  });
+
   it("are tied, not restrained: the last follows one minus the others (the complement for two), lone sites untied", () => {
     const blank = simulate(cscl({ Fe1: 0.5, Mn1: 0.5 }), "neutron", 0, 1);
     const he = buildPdfSpec(exampleStructure(), blank);

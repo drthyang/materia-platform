@@ -23,7 +23,7 @@ import { fractionalDistance, siteMultiplicity } from "@/core/crystal/symmetry";
 import { sharedUGroups } from "@/core/crystal/riding";
 import { quarticStrainInvariants } from "@/core/diffraction/anisoStrain";
 import { correctionById, CORRECTION_KINDS, type CorrectionRequest } from "@/core/diffraction/corrections";
-import { parseTie, remainderOf } from "@/core/refinement/constraints";
+import { remainderOf, savedTie } from "@/core/refinement/constraints";
 import { isSiteTotal } from "@/core/workflow/powderModelOptions";
 
 export interface StructureRefinementOptions {
@@ -667,13 +667,8 @@ export function siteSumConstraints(params: readonly RefinementParameter[]): { re
   const out: { follower: string; leaders: string[]; total: number }[] = [];
   for (const p of params) {
     if (p.kind !== "occupancy" || !p.expression) continue;
-    let tie: ReturnType<typeof parseTie>;
-    try {
-      tie = parseTie(p.expression);
-    } catch {
-      continue;
-    }
-    if (tie.kind === "norm" || tie.factor !== -1 || !isSiteTotal(tie.constant)) continue;
+    const tie = savedTie(p);
+    if (!tie || tie.kind === "norm" || tie.factor !== -1 || !isSiteTotal(tie.constant)) continue;
     const leaders = tie.kind === "linear" ? [tie.refId] : [...tie.refIds];
     if (leaders.every((id) => kind.get(id) === "occupancy")) out.push({ follower: p.id, leaders, total: tie.constant });
   }
