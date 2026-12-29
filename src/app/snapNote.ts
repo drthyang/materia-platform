@@ -3,27 +3,9 @@
  * their special positions (specialPositions.ts): which, and by how much. A
  * user-facing line only; nothing the Agent reads.
  */
+import { LISTED } from "@/core/crystal/siteLabels";
 import type { StructureModel } from "@/core/crystal/types";
 import { nearSpecialSites, type SiteSnap } from "@/core/crystal/specialPositions";
-
-/** How many sites the line names before "and N more". */
-const LISTED = 6;
-
-/** Atoms after the first of one name get a free one (O1, O1b, O1c, ...): a saved project needs each name once. A moment given for that name stays on the first. */
-export function withUniqueLabels<T extends { structure: StructureModel }>(read: T): T & { labelNote: string | null } {
-  const taken = new Set(read.structure.sites.map((site) => site.label));
-  const first = new Set(taken);
-  const notes: string[] = [];
-  const sites = read.structure.sites.map((site) => {
-    if (first.delete(site.label)) return site;
-    let label = `${site.label}b`;
-    for (let n = 2; taken.has(label); n++) label = site.label + ("abcdefghijklmnopqrstuvwxyz"[n] ?? n + 1);
-    taken.add(label);
-    notes.push(`Another atom named ${site.label} is now ${label}.`);
-    return { ...site, label };
-  });
-  return { ...read, structure: { ...read.structure, sites }, labelNote: notes.join(" ") || null };
-}
 
 const angstrom = (d: number): string => (d >= 0.001 ? d.toFixed(4) : d.toPrecision(2));
 

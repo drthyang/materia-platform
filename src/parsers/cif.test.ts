@@ -40,6 +40,55 @@ _atom_site_fract_z
 Fe1 0 0 0
 `;
 
+describe("repeated atom names", () => {
+  const oxygens = iron.replace("_atom_site_fract_x", "_atom_site_type_symbol _atom_site_fract_x")
+    .replace("Fe1 0 0 0", "O1 O 0 0 0\nO1 O .2 0 0");
+  const tensors = `loop_
+_atom_site_aniso.label
+_atom_site_aniso.U_11
+_atom_site_aniso.U_22
+_atom_site_aniso.U_33
+O1 .01 .02 .03
+`;
+
+  it("pairs tensors and species in file order for each name", () => {
+    const { structure, labelNote } = parseCifWithSnaps(oxygens + tensors + `O1 .05 .06 .07
+loop_
+_materia_site_label
+_materia_site_species
+O1 16O
+O1 18O
+`);
+    expect(structure.sites.map(s => [s.label, s.isotope, s.adp.kind === "anisotropic" && s.adp.uAniso[0]]))
+      .toEqual([["O1", 16, .01], ["O1b", 18, .05]]);
+    expect(labelNote).toBe("Another atom named O1 is now O1b.");
+  });
+
+  it("keeps a lone tensor on the first atom", () => {
+    expect(parseCif(oxygens + tensors).sites.map(s => s.adp.kind)).toEqual(["anisotropic", "isotropic"]);
+  });
+
+  it("counts zero moments before skipping them and reserves names later in the file", () => {
+    const text = syntheticMcif(0).replace("O1 O", "Mn1 Mn2+ .25 0 0 1 .4\nMn1b O");
+    expect(parseMagneticCif(text + "Mn1 0 0 1\n").magnetic?.moments).toMatchObject([{ siteLabel: "Mn1c" }]);
+  });
+
+  it("numbers names ending in a letter and lists just six changes", () => {
+    const names = ["N", "N", "S", "S", "S", "N", "N2", "N", "N", "N", "N"];
+    const rows = names.map((name, i) => `${name} ${i / 20} 0 0`).join("\n");
+    const { structure, labelNote } = parseCifWithSnaps(iron.replace("Fe1 0 0 0", rows));
+    expect(structure.sites.map(s => s.label)).toEqual(["N", "N3", "S", "S2", "S3", "N4", "N2", "N5", "N6", "N7", "N8"]);
+    expect(structure.sites.map(s => s.element)).toEqual(names.map(n => n[0]));
+    expect(labelNote?.match(/Another atom/g)).toHaveLength(6);
+    expect(labelNote).toMatch(/N is now N6, and 2 more\.$/);
+  });
+
+  it("also separates sites named from their type when the label column is absent", () => {
+    const text = iron.replace("_atom_site_label", "_atom_site_type_symbol").replace("Fe1 0 0 0", "N 0 0 0\nN .1 0 0");
+    expect(parseCif(text).sites.map(s => s.label)).toEqual(["N", "N2"]);
+  });
+});
+
 describe("CIF number fields", () => {
   it.each([
     ["0.2398(12)", 0.2398], [".5", 0.5], ["5.", 5], ["+0.25", 0.25],

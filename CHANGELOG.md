@@ -487,7 +487,9 @@ release fixes bugs.
 ### Fixed
 
 - X-rays use hydrogen's form factor for deuterium; before, a structure with D could not be calculated with X-rays.
-- Loading a structure gives a repeated atom name a free one (O1, O1b) and says so; before, the saved project did not open again.
+- CIF, mCIF and SHELX imports now give later atoms with the same name an unused name
+  (O1b after O1, N2 after N) before matching site data and placing atoms on special
+  positions. The page reports the changes and the saved project can reopen.
 - Changing a fitted value, tie, magnetic model, fit range or reflection selection now
   clears the old fit and its error bars. Back restores the fit with its settings.
   Opening a project also clears a fit if its saved values disagree with the rows.

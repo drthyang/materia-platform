@@ -32,7 +32,7 @@ import type { PdfPattern, PdfScatteringType, SingleCrystalDataset } from "@/core
 import type { InstrumentConstants } from "@/core/diffraction/instrument";
 import { parseMagneticCif, parseCifWithSnaps } from "@/parsers/cif";
 import type { SiteSnap } from "@/core/crystal/specialPositions";
-import { nearSpecialNote, snapNote, tiedNote, withUniqueLabels } from "@/app/snapNote";
+import { nearSpecialNote, snapNote, tiedNote } from "@/app/snapNote";
 import { looksLikeShelxIns, parseShelxIns, shelxNotes } from "@/parsers/shelxIns";
 import { SpaceGroupSettingError, type SpaceGroupSettingInfo } from "@/core/crystal/spaceGroups";
 import { readPowderData } from "@/parsers/powderData";
@@ -650,7 +650,7 @@ export function App(): JSX.Element {
       try {
         // A SHELX instruction file (.ins, or the .res SHELXL writes): the model, its λ and its refinement instructions.
         if (/\.(ins|res)$/i.test(file.name) || looksLikeShelxIns(text)) {
-          const { structure: parsed, instructions, snapped, leftAsRead, labelNote } = withUniqueLabels(parseShelxIns(text, "loaded"));
+          const { structure: parsed, instructions, snapped, leftAsRead, labelNote } = parseShelxIns(text, "loaded");
           clearCifNotice();
           showSnapNote(snapped, file.name, leftAsRead, labelNote, nearSpecialNote(parsed));
           if (replace) recordNow("edit"); // unrecorded changes become a step first
@@ -662,7 +662,7 @@ export function App(): JSX.Element {
           recordLoad(parsed.name);
           return;
         }
-        const { structure: parsed, magnetic, snapped, symbolNote, numberNote, labelNote } = withUniqueLabels(parseMagneticCif(text, "loaded", spaceGroupSetting ? { spaceGroupSetting } : {}));
+        const { structure: parsed, magnetic, snapped, symbolNote, numberNote, labelNote } = parseMagneticCif(text, "loaded", spaceGroupSetting ? { spaceGroupSetting } : {});
         if (replace) recordNow("edit");
         clearCifNotice();
         showSnapNote(snapped, file.name, [], labelNote, nearSpecialNote(parsed), symbolNote, numberNote);
@@ -843,7 +843,7 @@ export function App(): JSX.Element {
   function onAddPhase(file: File, spaceGroupSetting?: string): void {
     file.text().then((text) => {
       try {
-        const { structure: raw, snapped, symbolNote, numberNote, labelNote } = withUniqueLabels(parseCifWithSnaps(text, `phase-${Date.now().toString(36)}`, spaceGroupSetting ? { spaceGroupSetting } : {}));
+        const { structure: raw, snapped, symbolNote, numberNote, labelNote } = parseCifWithSnaps(text, `phase-${Date.now().toString(36)}`, spaceGroupSetting ? { spaceGroupSetting } : {});
         clearCifNotice();
         showSnapNote(snapped, file.name, [], labelNote, nearSpecialNote(raw), symbolNote, numberNote);
         // Fall back to a composition name (e.g. "MnO") when the CIF omits _pd_phase_name.

@@ -40,6 +40,7 @@ export interface ModeCif {
   /** The sites where MATERIA's own loop and the type symbol disagree (parseCifWithSnaps), for the user, or null. */
   readonly symbolNote: string | null;
   readonly numberNote: string | null;
+  readonly labelNote: string | null;
 }
 
 /** MATERIA's \uXXXX escapes back to text. */
@@ -143,7 +144,7 @@ function parseIsoLabel(label: string): { parent?: string; k?: Vec3; irrep?: stri
  * holds no displacive modes or their tags do not fit together.
  */
 export function parseModeCif(text: string, id = "mode-cif"): ModeCif {
-  const { structure, symbolNote, numberNote } = parseCifWithSnaps(text, id);
+  const { structure, symbolNote, numberNote, labelNote } = parseCifWithSnaps(text, id);
   const { items, loops } = readCifBlock(text);
   const loopWith = (tag: string) => {
     const l = loops.find((x) => x.headers.includes(tag));
@@ -343,5 +344,6 @@ export function parseModeCif(text: string, id = "mode-cif"): ModeCif {
     materia,
     symbolNote,
     numberNote,
+    labelNote,
   };
 }

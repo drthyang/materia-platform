@@ -607,8 +607,12 @@ approximate, however plausible its output looks.
   model's fraction keeps its saved calculation and offers "Restore and hold".
   Not yet: a mixed k ((¼, 0, 0.2317)) refines per symmetry as before; holding
   its rational components is decided with the incommensurate stage.
-- When two atoms in a file have one name, the later one gets a new name on loading. A
-  moment given for that name goes to the first atom: the file does not say which is meant.
+- When atoms share a name, the first keeps it and the page lists up to six
+  changes. In each CIF anisotropic displacement, MATERIA species or magnetic
+  moment loop, rows for that name match the atoms in file order if the counts
+  agree. Otherwise those rows refer only to the first atom. Distortion mode
+  rows naming a repeated site always refer to the first atom. Give the atoms
+  distinct names in the file to specify a different match.
 - mCIF (BNS) import and export. Moment components are given along the
   normalized crystal axes. The older magCIF spellings Jana2006 writes
   (`_space_group_symop.magn_operation_xyz`, `_atom_site_moment_label`) read
