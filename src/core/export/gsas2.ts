@@ -26,6 +26,7 @@
  */
 
 import type { InstrumentParameters } from "@/core/diffraction/instrument";
+import { bankHeaderNumber } from "@/core/diffraction/gsasInstprm";
 import { finiteOrStop } from "@/core/export/finite";
 
 const INSTPRM_HEADER = "#GSAS-II instrument parameter file; do not add/delete items!";
@@ -58,10 +59,9 @@ function instprmValue(key: string, v: number | string): number | string {
  *  and azimuth from the file it was read from (a classic GSAS `.prm`); without
  *  it, a 90° bank. */
 export function instrumentToInstprm(inst: InstrumentParameters, values: InstprmValues = {}, geometry?: TofBankGeometry): string {
-  const rows: Array<[string, number | string]> =
-    inst.kind === "tof" ? tofRows(inst, geometry) : cwRows(inst);
-  const out = rows.map(([k, v]): [string, number | string] => [k, values[k] ?? v]);
-  return [INSTPRM_HEADER, ...out.map(([k, v]) => `${k}:${instprmValue(k, v)}`)].join("\n") + "\n";
+  const rows = inst.kind === "tof" ? tofRows(inst, geometry) : cwRows(inst);
+  const out = rows.map(([key, v]) => `${key}:${instprmValue(key, values[key] ?? v)}`);
+  return [INSTPRM_HEADER, ...out, ""].join("\n");
 }
 
 function cwRows(inst: Extract<InstrumentParameters, { kind: "constantWavelength" }>): Array<[string, number | string]> {
@@ -115,9 +115,9 @@ function tofRows(inst: Extract<InstrumentParameters, { kind: "tof" }>, geometry?
     ["sig-1", inst.sig1 ?? 0],
     ["sig-2", inst.sig2 ?? 0],
     ["sig-q", inst.sigQ ?? 0],
-    ["X", 0],
-    ["Y", 0],
-    ["Z", 0],
+    ["X", inst.gamX ?? 0],
+    ["Y", inst.gamY ?? 0],
+    ["Z", inst.gamZ ?? 0],
     ["2-theta", twoTheta],
     ["fltPath", fltPath],
     ["Azimuth", geometry?.azimuth ?? 0.0],
@@ -311,24 +311,32 @@ export function gsas2InstrumentValues(kind: "cw" | "tof", p: RefinedInstrumentPr
   return { values, notes };
 }
 
+/** The bank under a `#Bank N:` heading, its lines verbatim under the usual single-bank header. As the reader, the first with values: a heading can stand alone. */
+export function instprmBlock(text: string, bank: number): string | undefined {
+  const lines = text.split(/\r?\n/);
+  const headings = lines.flatMap((line, i) => (bankHeaderNumber(line.trim()) !== null ? [i] : []));
+  const body = headings
+    .filter((i) => bankHeaderNumber(lines[i]!.trim()) === bank)
+    .map((i) => lines.slice(i + 1, headings.find((next) => next > i)).filter((line) => line.trim() !== ""))
+    .find((block) => block.some((line) => !line.trim().startsWith("#")));
+  return body && [INSTPRM_HEADER, ...body, ""].join("\n");
+}
+
 /**
- * Patch values into an existing `.instprm`, keeping every other line (and the
- * key order) verbatim. Only single-bank files are patched — a multi-bank file
- * returns `undefined` so the caller ships it untouched.
+ * Patch values into an existing single-bank `.instprm`, keeping every other
+ * value and the key order. Pairs that share a line get a line each. A
+ * multi-bank file returns `undefined`, so the caller ships it untouched.
  */
 export function patchInstprm(text: string, values: InstprmValues): string | undefined {
-  const lines = text.split(/\r?\n/);
+  const lines = text.split("\n").flatMap((line) =>
+    !line.includes(";") || line.trimStart().startsWith("#") ? [line] : line.split(";").map((part) => part.trim()).filter((part) => part !== ""));
   const banks = lines.filter((l) => /^\s*Type\s*:/i.test(l)).length;
   if (banks !== 1 || lines.some((l) => /^\s*#\s*Bank\s*\d/i.test(l))) return undefined;
-  const out = lines.map((line) => {
-    const m = line.match(/^(\s*)([A-Za-z0-9_./-]+)(\s*:\s*)(.*)$/);
-    if (!m || line.trim().startsWith("#")) return line;
-    const key = m[2]!;
-    const v = values[key];
-    if (v === undefined) return line;
-    return `${m[1]}${key}${m[3]}${instprmValue(key, v)}`;
-  });
-  return out.join("\n");
+  const byKey = new Map(Object.entries(values).map(([key, v]) => [key.toLowerCase(), v]));
+  return lines.map((line) => line.replace(/^(\s*([A-Za-z0-9_./()-]+)\s*:\s*)\S*/, (pair, prefix, key) => {
+    const v = byKey.get(key.toLowerCase());
+    return v === undefined ? pair : prefix + instprmValue(key, v);
+  })).join("\n");
 }
 
 export interface GpxScriptOptions {

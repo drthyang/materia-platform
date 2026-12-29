@@ -19,7 +19,7 @@ import { singleCrystalCifText, withEsds } from "@/app/reportInputs";
 import { esdsWithTies } from "@/core/refinement/constraints";
 import { executor, fakeHost, singleCrystalPort } from "@/testSupport/agentHeadless";
 import {
-  pageView, reportInputOf, singleCrystalFit, singleCrystalPage, withAdpModel, withExtinctionModel, withFit, withFixed, withHand, withParameter, withParameterTies, withRadiation, withReset, workspaceOf,
+  pageView, reportInputOf, singleCrystalFit, singleCrystalPage, withAdpModel, withExtinctionModel, withFit, withFixed, withHand, withParameter, withParameterTies, withRadiation, withReset, withRiding, workspaceOf,
   type SingleCrystalPageModel,
 } from "@/app/singleCrystalPage";
 
@@ -35,13 +35,14 @@ const blank: SingleCrystalDataset = {
   reflections: Array.from({ length: 7 * 9 * 9 }, (_, i) => [Math.floor(i / 81) - 3, (Math.floor(i / 9) % 9) - 4, (i % 9) - 4] as const).filter(([h, k, l]) => (h || k || l) && Math.hypot(h / 5, k / 6.3, l / 7.1) < 0.7).map(([h, k, l]) => ({ h, k, l, iObs: 1, sigma: 1 })),
 };
 /** The model's own intensities at a scale of 4, with noise of σ. */
-const dataset: SingleCrystalDataset = (() => {
-  const m = singleCrystalPage(structure, blank);
+const intensities = (of: StructureModel): SingleCrystalDataset => {
+  const m = singleCrystalPage(of, blank);
   const rows = pageView({ ...m, params: m.params.map((p) => (p.kind === "scale" ? { ...p, value: 4 } : p)) }).obsCalc;
   const random = mulberry32(3);
   const noise = (): number => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
   return { ...blank, reflections: rows.map((r) => { const sigma = 0.02 * r.iCalc + 1; return { h: r.h, k: r.k, l: r.l, iObs: r.iCalc + sigma * noise(), sigma }; }) };
-})();
+};
+const dataset = intensities(structure);
 const loaded = (): SingleCrystalPageModel => withParameter(singleCrystalPage(structure, dataset), "scale", { value: 4 });
 const row = (m: SingleCrystalPageModel, id: string): RefinementParameter => m.params.find((p) => p.id === id)!;
 /** The atom in the structure the page shows, exports and gives the Agent. */
@@ -199,6 +200,44 @@ describe("the esd beside a tied row", () => {
     const reset = withReset(withRowEsds, ["B_Mn1"]);
     expect([row(reset, "B_Mn1").esd, row(reset, "B_O1").esd]).toEqual([undefined, undefined]);
   });
+});
+
+describe("Refine structure frees the positions and the ADPs and no other row", () => {
+  it("held occupancies, scale and extinction and a tied B stay as set: in the counts, the report, a saved project and the next Refine", async () => {
+    const held = { occ_O2: 0.9, occ_O3: 0.8, scale: 4, extinction: 0 };
+    // The tied row marked free, as an earlier version saved it.
+    const freeTie: SingleCrystalPageModel = { ...tiedB(), params: tiedB().params.map((p) => (p.id === "B_O1" ? { ...p, fixed: false } : p)) };
+    const set = withFixed(Object.entries(held).reduce((m, [id, value]) => withParameter(m, id, { value }), freeTie), Object.keys(held).map((id) => ({ id, fixed: true })));
+    const m = withFit(set, await singleCrystalFit(client, set, true));
+    // By hand: 4 atoms × 3 coordinates and 4 B less the tied one refine, 15 rows.
+    const { rows, agreement } = pageView(m).comparison;
+    const chi2 = rows.reduce((sum, r) => sum + ((r.foSq - r.fcSq) / r.sigma) ** 2, 0);
+    expect(Object.keys(m.result!.esd)).toHaveLength(15);
+    expect(agreement.goof).toBeCloseTo(Math.sqrt(chi2 / (rows.length - 15)), 8);
+    expect(m.params.filter((p) => !p.fixed)).toHaveLength(15);
+    expect(JSON.stringify(reportInputOf(m))).toContain("with 15 free parameters over");
+    for (const after of [m, reopened(m), await fitted(m)]) {
+      for (const [id, value] of Object.entries(held)) expect(row(after, id)).toMatchObject({ value, fixed: true });
+      expect(row(after, "B_O1")).toMatchObject({ value: row(after, "B_Mn1").value, fixed: true, expression: "= B_Mn1" });
+    }
+  }, T);
+
+  it("a hydrogen group whose U follows another's has the esd of that one in the report", async () => {
+    const h = (label: string, position: [number, number, number]) => site(label, "H", position, 1, 1.5);
+    const alcohol: StructureModel = { ...structure, cell: { ...structure.cell, a: 10, b: 10 }, sites: [site("C1", "C", [0.25, 0.4, 0.4], 1, 1), site("C2", "C", [0.4, 0.4, 0.4], 1, 1), site("O1", "O", [0.45, 0.534, 0.4], 1, 1), h("H1", [0.215, 0.494, 0.4]), h("H2", [0.215, 0.353, 0.481]), h("H3", [0.215, 0.353, 0.319]), h("H4", [0.51, 0.55, 0.47])] };
+    const riding = withRiding(singleCrystalPage(alcohol, intensities(alcohol)), true, { sharedU: [["methyl"], ["hydroxyl"]] }).model;
+    const m = withParameterTies(withParameter(riding, "scale", { value: 4 }), { equal: ["B_shared_1", "B_shared_2"] });
+    const text = JSON.stringify(reportInputOf(withFit(m, await singleCrystalFit(client, m, true))));
+    const uOf = (key: number): string => new RegExp(`B_shared_${key}: U_iso (\\S+)`).exec(text)![1]!;
+    expect(uOf(1)).toMatch(/\(\d+\)$/);
+    expect(uOf(2)).toBe(uOf(1));
+  }, T);
+
+  it("a tied batch scale stays held", async () => {
+    const batches = singleCrystalPage(structure, { ...dataset, reflections: dataset.reflections.map((r, i) => ({ ...r, batch: 1 + (i % 3) })) });
+    const m = { ...batches, params: batches.params.map((p) => (p.id === "bscale_3" ? { ...p, fixed: true, expression: "= bscale_2" } : p)) };
+    expect(row(withFit(m, await singleCrystalFit(client, m, true)), "bscale_3")).toMatchObject({ value: 1, fixed: true, expression: "= bscale_2" });
+  }, T);
 });
 
 describe("the Agent on this page", () => {
