@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import * as edits from "@/app/parameterEdits";
 import { bundledSession } from "@/app/powderSession";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
 import { changed, curvesGoodnessOfFit, powderPageCurves, snapshotHolds, snapshotOf, withFit, withFixed, withParameter, type PowderPage } from "@/app/powderPage";
@@ -20,13 +21,21 @@ const page: PowderPage = { session, instrument: demo.instrument, instrumentLoade
 describe("a demo's converged snapshot", () => {
   it("holds while the rows keep the values it opened with; freeing or fixing a row keeps it", () => {
     expect(snapshotHolds(page)).toBe(true);
-    expect(snapshotHolds({ ...page, session: withFixed(page.session, [{ id: "p0_B_Mn1", fixed: false }]) })).toBe(true);
+    const fixed = vi.spyOn(edits, "withFixed");
+    const freed = withFixed(session, [{ id: "p0_B_Mn1", fixed: false }]);
+    expect(freed.powderParams.find((p) => p.id === "p0_B_Mn1")?.fixed).toBe(false);
+    expect(snapshotHolds({ ...page, session: freed })).toBe(true);
+    expect(withFixed(freed, [{ id: "p0_B_Mn1", fixed: false }])).toBe(freed);
+    expect(fixed).toHaveBeenCalled();
+    fixed.mockRestore();
     expect(snapshotHolds({ session: page.session })).toBe(false);
   });
 
   it("goes with a typed value, a change of the model, or a fit", () => {
     expect(snapshotHolds({ ...page, session: withParameter(page.session, "p0_scale", { value: 1.2 }) })).toBe(false);
-    expect(changed(page, page.session).snapshot).toBeUndefined();
+    const cleared = changed(page, session);
+    expect(cleared.snapshot).toBeUndefined();
+    expect(changed(cleared, session)).toBe(cleared);
     const fit: RefinementResult = {
       status: "converged",
       parameters: Object.fromEntries(session.powderParams.map((p) => [p.id, p.value])),

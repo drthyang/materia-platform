@@ -34,7 +34,7 @@ import { parseCifWithSnaps } from "@/parsers/cif";
 import { nearSpecialNote, withUniqueLabels } from "@/app/snapNote";
 import { parseModeCif } from "@/parsers/modeCif";
 import {
-  SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, twoPhaseXiOf, xiTabIssue, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, phaseCifOf, reportInputOf, rwOf, specKeyOf,
+  SAMPLE_STEPS, agentBoxcarPlan, boxcarDataRange, correlationLengthOf, twoPhaseXiOf, xiTabIssue, boxcarRangeOf, boxcarStartIsCurrent, boxcarStartRows, boxcarSummary, boxcarTabIssue, boxcarTabScanPlan, landsOn, liveStateOf, momentFit, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, pdfPosterior, pdfProbe, pdfThorough, phaseCifOf, reportInputOf, rwOf, fitKeyOf, specKeyOf,
   withAdpModel, withBoxcarPlan, withBoxcarRange, withBoxcarRangeFromFit, withBoxcarRun, withBoxcarStart, withBoxcarStartReset, withBoxcarStep, withCorrelationLength, withExtraPhases, withFit, withFitRange, withFixed, withLoadedStructure, withoutModes,
   withParameter, withParentModes, withModeCif, modeCifOf, withPattern, withPositionMode, withPosterior, withReset, withSiteTotal, withSpinModel, workspaceOf, type AgentBoxcarPlan,
   csvCommentText, jointCsvComments, jointXiOf, pdfJointXi, pdfLocalStructureFit, withJointXi, withLocalStructure, withLocalStructureFit,
@@ -191,7 +191,7 @@ export function PdfWorkbench({ structure, pattern, extraPhases = [], ownStructur
   // Live calculated curve streamed from the worker during a refinement.
   const [live, setLive] = useState<{ yCalc: number[]; stillHere: () => boolean } | null>(null);
   const [adoptions, setAdoptions] = useState(0); // a box adopted: a fit still running started from other values
-  const stillHere = useStillHere([structure, pattern, adoptions, ...specKeyOf(model)]);
+  const stillHere = useStillHere([structure, pattern, adoptions, ...fitKeyOf(model)]);
   // Plot-card view: the fit, the refined 3D structure (per phase) with the
   // distortion modes being refined, the subgroup page where the symmetry is
   // lowered, the Bayesian posterior, or the boxcar (r-resolved) scan.

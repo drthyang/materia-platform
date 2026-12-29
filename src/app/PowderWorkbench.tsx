@@ -96,6 +96,7 @@ import { WeightsSwitch } from "@/app/ui/WeightsSwitch";
 import { WorkbenchPlot, type FitRangeSelection } from "@/app/ui/WorkbenchPlot";
 import { CanLinesSection, CanLinesToggle, CanScaleRow, useCanLines } from "@/app/ui/CanLines";
 import { observedOnlyCurves, pageReflectionLimit, reflectionLimitSentence } from "@/app/reflectionLimit";
+import { changesFit, parameterKey } from "@/app/parameterEdits";
 import { ParameterPanel } from "@/app/ui/ParameterPanel";
 import { fileProfileCardNote, tofNegativeGammaNote, tofWidthCardNote, prmWarningLine } from "@/app/tofWidthNote";
 import { calNumber } from "@/app/calibrationText";
@@ -117,7 +118,7 @@ import {
   BACKGROUND_TERMS, backgroundTermsEntry, withHeldModelK, curvesGoodnessOfFit, extentOf, pageAgreement, hasTensorAdp, magneticApplied as magneticAppliedOn, magneticProfileOf, momentRowsFree as momentRowsFreeOn, observationsIn, posteriorRun, powderFit as powderFitOn,
   liveMagneticOf, powderMomentEntries, powderPageCurves, refinedPhasesOf, restraintRequest, thoroughFit, weightedR as weightedROf, withAnisotropicAdp, withAntisitePair, withBackgroundTerms,
   withBackgroundType, withCalculatedWeights, withCorrections, withMagneticModelRows, withMagneticPreview, withMomentRoundRows, withMustrain, withPageParameterTies, withReset, withSiteTies, withSiteTotal, withParameter, pageAxis, powderMomentFit, residualPeaksOf, magneticModelSummary,
-  changed, snapshotHolds, specInstrumentOf, withFit, withFixed, withZeroAdpApplied, withZeroAdpPruned, withZeroAdpReleased, zeroAdpOf, type FittedMoments, type PowderPage, type PowderPageModel,
+  changed, snapshotHolds, specInstrumentOf, withFit, withFixed, withZeroAdpApplied, withZeroAdpReleased, zeroAdpOf, type FittedMoments, type PowderPage, type PowderPageModel,
 } from "@/app/powderPage";
 import { zeroAdpStepLabel, type ZeroAdpChoice, type ZeroAdpFix, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
 import { ZeroAdpNotice } from "@/app/ui/ZeroAdpNotice";
@@ -212,9 +213,6 @@ export interface PowderWorkbenchProps {
   agentLink?: AgentLink;
 }
 
-/** What a fit is given, by identity (lateFit.ts). */
-const fitKeyOf = (s: Session): readonly unknown[] => [s.structure, s.extraPhases, s.pattern, s.powderBindings, s.powderProfile, s.magnetic];
-
 /** Ensemble steps per posterior run or continue (each one proposal per walker). */
 const SAMPLE_STEPS = 400;
 
@@ -230,10 +228,12 @@ export function PowderWorkbench({
   stepHistory, agentLink,
 }: PowderWorkbenchProps): JSX.Element {
   const { session, result: powderResult, instrument, instrumentLoaded } = page;
-  /** An edit of rows (a value, a free state): the last fit's result stays on the page. */
-  const editRows = (f: (s: Session) => Session): void => setPage((p) => ({ ...p, session: f(p.session) }));
-  /** A change of the model or a setting, the rows built with the page's instrument: the last fit's result goes (powderPage.ts, changed). */
-  const change = (f: (s: Session, instrument: InstrumentParameters) => Session): void => setPage((p) => changed(p, f(p.session, specInstrumentOf(p))));
+  /** Model changes clear the fit. Free choices, labels and bounds keep it. */
+  const change = (f: (s: Session, instrument: InstrumentParameters) => Session, clear = true): void => setPage((p) => {
+    const session = f(p.session, specInstrumentOf(p));
+    if (session === p.session) return p;
+    return clear ? changed(p, session) : { ...p, session };
+  });
   const [busy, setBusy] = useState(false);
   // Incremented by the toolbar "⊡ Fit range" button; the plot zooms onto the
   // active fit window when it changes.
@@ -249,7 +249,7 @@ export function PowderWorkbench({
   const [validationOpen, setValidationOpen] = useState<ReadonlySet<EvidenceSection>>(new Set());
   // Optional refinement window; null = fit the full pattern. Reset when the
   // observed pattern changes (see effect below).
-  const [fitRange, setFitRange] = useState<FitRangeSelection | null>(null);
+  const [fitRange, restoreFitRange] = useState<FitRangeSelection | null>(null);
   // Display-only x-axis unit; null = the pattern's native unit. Reset on load.
   const [displayUnit, setDisplayUnit] = useState<DisplayUnit | null>(null);
   const [plotMode, setPlotMode] = useState<"curves" | "structure" | "validation" | "posterior">("curves");
@@ -284,9 +284,6 @@ export function PowderWorkbench({
   // at most every ~60 ms so fast cycles don't thrash the plot — the curve
   // animates toward convergence without flicker. (A time throttle rather than
   // requestAnimationFrame, which doesn't fire in a backgrounded/headless tab.)
-  const stillHere = useStillHere([active, ...fitKeyOf(session)]);
-  /** The fit on the page, unless a file queued before it (and not rendered yet, so `stillHere` cannot see it) has changed what it is given. */
-  const land = (result: RefinementResult): void => setPage((p) => (sameKey(fitKeyOf(p.session), fitKeyOf(session)) ? withFit(p, result) : p));
   const livePreview = useRef<{ yCalc: number[]; rWeighted: number; stillHere: () => boolean } | null>(null);
   const lastFlush = useRef(0);
   const [liveTick, setLiveTick] = useState(0);
@@ -361,17 +358,18 @@ export function PowderWorkbench({
   // commit where the pattern and a restored window land together (a bank
   // switch to a bank whose window the file stores) holds that window, not
   // the one the state still had.
-  // Manually added residual peaks (below).
+  // Residual peaks added on the magnetic page, in d-spacings.
   const [manualPeakD, setManualPeakD] = useState<number[]>([]);
   const stepView = useRef<{ fitRange: FitRangeSelection | null; displayUnit: DisplayUnit | null; manualPeakD: readonly number[] }>({ fitRange: null, displayUnit: null, manualPeakD: [] });
   useEffect(() => {
     stepView.current = { fitRange, displayUnit, manualPeakD };
   });
-  // A freshly-loaded pattern is a new object; drop the window and axis choice.
+  // A new pattern drops the window, axis choice and manual peaks together.
   useEffect(() => {
-    setFitRange(null);
+    restoreFitRange(null);
     setDisplayUnit(null);
-    stepView.current = { ...stepView.current, fitRange: null, displayUnit: null };
+    setManualPeakD([]);
+    stepView.current = { fitRange: null, displayUnit: null, manualPeakD: [] };
   }, [pattern]);
   // A new problem (structure/data/phases/magnetic model) invalidates a sampled
   // posterior: its free-parameter ids and resume token belong to the old one.
@@ -472,6 +470,15 @@ export function PowderWorkbench({
   const effectiveFitRange = fitRange ?? patternExtent;
   const fitRangeActive =
     fitRange !== null && (fitRange.min > patternExtent.min || fitRange.max < patternExtent.max);
+  const activeWindow = fitRangeActive ? fitRange : null;
+
+  // A running fit belongs to this session and fit window (lateFit.ts).
+  const fitKeyOf = (s: Session): readonly unknown[] => [
+    s.structure, s.extraPhases, s.pattern, s.powderBindings, s.powderProfile, s.magnetic, activeWindow?.min, activeWindow?.max, ...parameterKey(s.powderParams),
+  ];
+  const stillHere = useStillHere([active, ...fitKeyOf(session)]);
+  /** The fit on the page, unless a file queued before it (and not rendered yet, so `stillHere` cannot see it) has changed what it is given. */
+  const land = (result: RefinementResult): void => setPage((p) => (sameKey(fitKeyOf(p.session), fitKeyOf(session)) ? withFit(p, result) : p));
 
   // Display-axis unit conversion (view only — data/refinement stay native).
   // The refined zero (none when the model has no zero row: the instrument's own then stands): d read off the data is d with the zero taken out.
@@ -553,9 +560,18 @@ export function PowderWorkbench({
     () => convertInterval(effectiveFitRange, pattern.xUnit, effectiveUnit, axisCtx),
     [effectiveFitRange, pattern.xUnit, effectiveUnit, axisCtx],
   );
+  const setFitRange = useCallback((range: FitRangeSelection | null) => {
+    const current = stepView.current.fitRange ?? patternExtent;
+    const next = range ?? patternExtent;
+    if (next.min === current.min && next.max === current.max) return;
+    stepView.current.fitRange = range;
+    restoreFitRange(range);
+    setSample(null);
+    setPage((p) => changed(p, p.session));
+  }, [patternExtent, setPage]);
   const setFitRangeFromDisplay = useCallback(
     (r: FitRangeSelection): void => setFitRange(convertInterval(r, effectiveUnit, pattern.xUnit, axisCtx)),
-    [effectiveUnit, pattern.xUnit, axisCtx],
+    [effectiveUnit, pattern.xUnit, axisCtx, setFitRange],
   );
 
   // Bragg reflection ticks (in the current display unit). Nuclear phase always;
@@ -614,25 +630,16 @@ export function PowderWorkbench({
   });
   const restoreCanLines = can.restore;
 
-  // Manually added residual peaks (clicked on the magnetic page's pattern):
-  // stored as d-spacings; height/significance are sampled from the residual at
-  // the nearest data point so a hand-picked peak carries the same quantitative
-  // columns as a detected one (the state is declared above, with the step view). Dropped when the observed pattern changes.
-  useEffect(() => {
-    setManualPeakD([]);
-    stepView.current = { ...stepView.current, manualPeakD: [] };
-  }, [pattern]);
-  // Project open: declared AFTER the pattern-change resets (fit range, display
-  // unit, manual peaks) so that in the commit where the pattern and the restore
-  // token change together, the restored view state is what remains.
+  // Restore the project's view after the new pattern has reset it.
   useEffect(() => {
     if (!viewRestore) return;
-    setFitRange(viewRestore.fitRange);
+    restoreFitRange(viewRestore.fitRange);
     setDisplayUnit(viewRestore.displayUnit);
     setManualPeakD([...viewRestore.manualPeakD]);
     stepView.current = { fitRange: viewRestore.fitRange, displayUnit: viewRestore.displayUnit, manualPeakD: [...viewRestore.manualPeakD] };
     restoreCanLines(viewRestore.canLines);
   }, [viewRestore, restoreCanLines]);
+  // A hand-picked peak takes its height and significance from the nearest residual point.
   const addManualPeak = useCallback((d: number): void => {
     if (!Number.isFinite(d) || d <= 0) return;
     setManualPeakD((list) => (list.some((v) => Math.abs(v - d) < 0.005) ? list : [...list, d]));
@@ -666,12 +673,13 @@ export function PowderWorkbench({
   );
 
   function patchPowder(id: string, patch: Partial<RefinementParameter>): void {
-    editRows((s) => withZeroAdpPruned(withParameter(s, id, patch)));
+    const row = powderParams.find((p) => p.id === id);
+    if (row) change((s) => withParameter(s, id, patch), changesFit(row, patch));
   }
 
   /** A saved k row off its model's commensurate k (savedKOffModel): back to the model's fraction, held, in one edit. */
   function restoreModelK(off: NonNullable<ReturnType<typeof savedKOffModel>>): void {
-    editRows((s) => withHeldModelK(s, off));
+    change((s) => withHeldModelK(s, off));
     stepHistory?.requestStep("settings", off.label);
   }
 
@@ -696,7 +704,7 @@ export function PowderWorkbench({
   const pageModel = (): PowderPageModel => ({
     session,
     instrument: specInstrument,
-    fitRange: fitRangeActive ? { min: fitRange!.min, max: fitRange!.max } : null,
+    fitRange: activeWindow,
     result: powderResult,
   });
   const specInstrument = specInstrumentOf(page);
@@ -729,7 +737,6 @@ export function PowderWorkbench({
    * release such ties (the rows come back fixed at their value).
    */
   function setParameterTies(update: EqualTieUpdate): void {
-    // The fit stays: a follower takes its leader's value and esd (withPageParameterTies), as on the single-crystal page.
     setPage((p) => withPageParameterTies(p, update));
     const label = update.equal
       ? `Tie ${update.equal.slice(1).join(", ")} = ${update.equal[0]}`
@@ -813,9 +820,7 @@ export function PowderWorkbench({
   /** Reset every powder parameter to its initial value and clear the result. */
   function resetPowderParams(ids?: readonly string[]): void {
     const only = ids ? new Set(ids) : null;
-    // A reset of some rows is an edit of those rows: the fit stays, and they and their followers have no esd of it (editedSinceFit).
-    if (only) editRows((s) => withReset(s, ids));
-    else change((s) => withReset(s, ids));
+    change((s) => withReset(s, ids));
     setMessage(only ? `Reset ${[...only].join(", ")} to the starting value${only.size === 1 ? "" : "s"}.` : "Parameters reset to initial values.");
     stepHistory?.requestStep("edit", only ? `Reset ${[...only].join(", ")}` : "Reset to starting values");
   }
@@ -1003,7 +1008,6 @@ export function PowderWorkbench({
   // The true weighted R_wp with the engine's definition and point selection
   // (powderPage.ts), so it matches the refinement result at convergence and
   // stays live as parameters are edited.
-  const activeWindow = fitRangeActive ? { min: fitRange!.min, max: fitRange!.max } : null;
   const weightedR = (c: { x: number[]; yObs: number[]; yCalc: number[] }): number => weightedROf(session, c, activeWindow);
   // Where the reflection list stops at short d and why, the points it leaves out of the fit, and a trim worth making (app/shortD.ts).
   const shortD = useMemo(
@@ -1428,7 +1432,7 @@ export function PowderWorkbench({
     agentLink.publish({
       technique: "powder",
       state: liveState,
-      setFixed: (changes) => editRows((s) => withFixed(s, changes)),
+      setFixed: (changes) => change((s) => withFixed(s, changes), false),
       setBackgroundTerms,
       setBackgroundType,
       setMustrain,
@@ -1441,7 +1445,7 @@ export function PowderWorkbench({
       setParameterTies,
       applyZeroAdp,
       ...(onInstrumentConstants ? { setInstrumentConstants: onInstrumentConstants } : {}),
-      setFitRange: (range) => setFitRange(range ? { min: range.min, max: range.max } : null),
+      setFitRange,
       showPeaks: (peaks) => {
         setAgentPeaks(peaks.length > 0 ? peaks.map((p) => ({ d: p.d, height: p.height, ...(p.near ? { near: p.near } : {}) })) : null);
         if (peaks.length > 0) setPlotMode("curves");

@@ -181,7 +181,9 @@ describe("second review (Claude, 5f996ba2)", () => {
     // A Reset of some rows is an edit of those rows (#281): rows already at their start change nothing, and the fit stays.
     const some = withReset(m, m.params.filter((p) => Object.is(p.value, p.initialValue)).map((p) => p.id));
     expect([some.result, jointXiOf(some).current]).toEqual([m.result, true]);
-    const reset = withReset(m);
+    expect(withReset(m)).toBe(m);
+    const movedStart = m.params.map((p) => p.kind === "pdfScale" ? { ...p, initialValue: p.value + 1 } : p);
+    const reset = withReset({ ...m, params: movedStart });
     expect(reset.result).toBeNull();
     // One state: the two-step reading is blocked, so the joint row is not current and the report leaves it out.
     expect(twoPhaseXiOf(reset).blocked).toMatch(/Refine the average model/);
@@ -189,7 +191,7 @@ describe("second review (Claude, 5f996ba2)", () => {
     expect(reportInputOf(reset).twoPhaseXi!.joint).toBeUndefined();
     for (const text of [reportHtml(reportInputOf(reset)), reportMarkdown(reportInputOf(reset))]) expect(text).not.toMatch(/Joint: /);
     // The same fit back on the same rows: the result describes the page again.
-    expect(jointXiOf({ ...reset, result: m.result }).current).toBe(true);
+    expect(jointXiOf({ ...reset, params: m.params, result: m.result }).current).toBe(true);
   });
 
   it("3: the box width does not make a joint result earlier when the local structure is as loaded (the request reads no box)", async () => {

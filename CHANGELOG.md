@@ -488,6 +488,13 @@ release fixes bugs.
 
 - X-rays use hydrogen's form factor for deuterium; before, a structure with D could not be calculated with X-rays.
 - Loading a structure gives a repeated atom name a free one (O1, O1b) and says so; before, the saved project did not open again.
+- Changing a fitted value, tie, magnetic model, fit range or reflection selection now
+  clears the old fit and its error bars. Back restores the fit with its settings.
+  Opening a project also clears a fit if its saved values disagree with the rows.
+- FullProf `.pcr` exports separate adjacent numbers even when a column fills up. Scales and atom Occ use five decimal places, or four significant digits for nonzero magnitudes below 0.01.
+- CIF occupancies without an uncertainty use four decimal places, or four significant digits for nonzero magnitudes below 0.1.
+- CIF exports write the powder weighted-profile R as a fraction under `_pd_proc_ls_prof_wR_factor`.
+- CIF and mCIF exports preserve trailing apostrophes in phase names and replace each line break with a space. Site labels that start with a letter or digit and contain no whitespace or quotes stay bare across atom, species, anisotropic U and moment rows. Other labels are quoted. Reserved words such as `data_1` remain a limit.
 - The crystal report describes methyl and hydroxyl rotation about the parent's bond. The report and riding preview no longer call held parameters refined.
 - The GSAS-II bundle now writes edited X-ray polarization and Kα₂/Kα₁ intensity ratios
   back to their entries in the instrument file. It writes values that shared a line on

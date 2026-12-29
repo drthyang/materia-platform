@@ -130,12 +130,18 @@ describe("a project saved with a row left behind", () => {
 describe("the esd beside a tied row", () => {
   it("is its leader's times the tie's factor, in the panel, the report, the CIF and for the Agent; the row's own from before the tie is gone", async () => {
     const both = await fitted(free(loaded(), "scale", "B_Mn1", "B_O1", "occ_O2"));
-    const esd = both.result!.esd;
-    expect(esd.B_O1).toBeGreaterThan(0);
-    expect(esd.B_O1).not.toBeCloseTo(esd.B_Mn1!, 6);
-    const m = withParameterTies(both, { equal: ["B_Mn1", "B_O1"], complement: ["occ_O2", "occ_O3"] });
-    // The fit stays on the page, with every other esd.
-    expect(m.result!.esd).toEqual(Object.fromEntries(Object.entries(esd).filter(([id]) => id !== "B_O1")));
+    const before = both.result!.esd;
+    expect(before.B_O1).toBeGreaterThan(0);
+    expect(before.B_O1).not.toBeCloseTo(before.B_Mn1!, 6);
+    const tied = withParameterTies(both, { equal: ["B_Mn1", "B_O1"], complement: ["occ_O2", "occ_O3"] });
+    expect(tied.result).toBeNull();
+    const m = await fitted(tied);
+    const esd = m.result!.esd;
+    expect(esd.B_O1).toBeUndefined();
+    expect(esd.B_Mn1).toBeGreaterThan(0);
+    const at = (delta: number) => reopened({ ...m, params: m.params.map((p) => p.id === "B_O1" ? { ...p, value: p.value + delta } : p) });
+    expect(at(Number.EPSILON).result).not.toBeNull();
+    expect(at(0.01).result).toBeNull();
     const shown = esdsWithTies(m.params, m.result);
     expect([shown.B_O1, shown.occ_O3]).toEqual([esd.B_Mn1, esd.occ_O2]);
     expect(withEsds(m.params, m.result).find((p) => p.id === "B_O1")!.esd).toBe(esd.B_Mn1);
@@ -146,17 +152,19 @@ describe("the esd beside a tied row", () => {
     expect(JSON.stringify(reportInputOf(m))).not.toContain("NaN");
     // Released, it has the leader's value and no esd of its own: not the one from before the tie.
     const released = withParameterTies(m, { release: ["B_O1"] });
-    expect(row(released, "B_O1").value).toBe(row(both, "B_Mn1").value);
+    expect(released.result).toBeNull();
+    expect(row(released, "B_O1").value).toBe(row(m, "B_Mn1").value);
     expect(esdsWithTies(released.params, released.result).B_O1).toBeUndefined();
     expect(row(released, "B_O1").esd).toBeUndefined();
   }, T);
 
-  it("a project saved with both: opened, the tied row's own esd is gone", async () => {
+  it("a saved tie that moves a fitted row clears the fit on opening", async () => {
     const both = await fitted(free(loaded(), "scale", "B_Mn1", "B_O1"));
     const saved: SingleCrystalPageModel = { ...both, params: both.params.map((p) => (p.id === "B_O1" ? { ...p, fixed: true, expression: "= B_Mn1", group: row(tiedB(), "B_O1").group! } : p)) };
     const back = reopened(saved);
     expect(row(back, "B_O1").value).toBe(row(both, "B_Mn1").value);
-    expect(esdsWithTies(back.params, back.result).B_O1).toBe(both.result!.esd.B_Mn1);
+    expect(back.result).toBeNull();
+    expect(esdsWithTies(back.params, back.result).B_O1).toBeUndefined();
     expect(reopened(both).result).toEqual(both.result);
   }, T);
 
@@ -264,13 +272,15 @@ describe("Refine structure frees the positions and the ADPs and no other row", (
 });
 
 describe("the Agent on this page", () => {
-  it("get_state and structure_table give the tie's value and esd at once, and after a release", async () => {
+  it("get_state and structure_table give the tie's value, its esd after refining, and no esd after release", async () => {
     const { port } = singleCrystalPort(structure, dataset);
     const { ex } = executor(fakeHost(port).host, "auto");
     const read = async (tool: string, input: Record<string, unknown> = {}): Promise<Record<string, unknown>> => JSON.parse((await ex.run(tool, input)).text) as Record<string, unknown>;
     port.setFixed([...port.state().parameters.map((p) => ({ id: p.id, fixed: !["scale", "B_Mn1", "B_O1", "occ_O2"].includes(p.id) }))]);
     await port.refine();
     await read("tie_parameters", { equal: ["B_Mn1", "B_O1"] });
+    expect(port.state().result).toBeNull();
+    expect(await port.refine()).toBeNull();
     const rows = (await read("get_state", { parameters: ["B_*"] })).parameterRows as { id: string; value: number; esd?: number; state: string }[];
     const [lead, tied] = ["B_Mn1", "B_O1"].map((id) => rows.find((r) => r.id === id)!);
     expect(tied!.state).toBe("tied = B_Mn1");

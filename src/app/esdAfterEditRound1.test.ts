@@ -15,7 +15,7 @@ import { atomTable, atomTableNote } from "@/core/export/reportTables";
 import { shownEsds } from "@/core/refinement/constraints";
 import { singleCrystalCifText, withEsds } from "@/app/reportInputs";
 import { pageView, reportInputOf, singleCrystalPage, withAdpModel, withParameter, withReset, withTwinLaws, type SingleCrystalPageModel } from "@/app/singleCrystalPage";
-import { emptyPage, withPageParameterTies, withPattern, withStructure } from "@/app/powderPage";
+import { emptyPage, withFixed, withPageParameterTies, withPattern, withStructure } from "@/app/powderPage";
 import { sessionPort } from "@/testSupport/agentHeadless";
 import { pdfPage, withReset as pdfReset } from "@/app/pdfPage";
 import { gata4se8PdfExample } from "@/examples/gata4se8Pdf";
@@ -90,13 +90,13 @@ describe("4 and 9: the coordinates an edited row does not reach, and the note", 
   const cifLine = (x: SingleCrystalPageModel): string => /^\s*O1\s.*$/m.exec(singleCrystalCifText({ structure: pageView(x).refinedStructure, params: x.params, result: x.result, bindings: pageView(x).bindings, refinement: {} as never }))![0]!;
   const note = (x: SingleCrystalPageModel): string => atomTableNote(atomTable({ structure: pageView(x).refinedStructure, params: withEsds(x.params, x.result), bindings: pageView(x).bindings }, "singleCrystal"));
 
-  it("x edited: x has no su, y and z keep theirs", () => {
+  it("x edited: the CIF has no fitted uncertainties", () => {
     expect(rows).toHaveLength(3);
     const parts = cifLine(withParameter(fit, rows[0]!, { value: 0.01 })).trim().split(/\s+/);
     expect(parts[2]).not.toMatch(/\(/);
-    expect(parts[3]).toMatch(/\(\d+\)/);
-    expect(parts[4]).toMatch(/\(\d+\)/);
-    expect(note(withParameter(fit, rows[0]!, { value: 0.01 }))).toMatch(/changed since the last fit/);
+    expect(parts[3]).not.toMatch(/\(\d+\)/);
+    expect(parts[4]).not.toMatch(/\(\d+\)/);
+    expect(note(withParameter(fit, rows[0]!, { value: 0.01 }))).not.toMatch(/changed since the last fit/);
   });
 
   it("only the scale edited: the atom table says nothing of a change", () => {
@@ -105,11 +105,11 @@ describe("4 and 9: the coordinates an edited row does not reach, and the note", 
 });
 
 describe("6: a selective reset is an edit of those rows", () => {
-  it("single crystal: the fit stays, the reset row's esd goes, the others keep theirs", () => {
+  it("single crystal: the fit and its esds go", () => {
     const m = fitted(withParameter(singleCrystalPage(crystal(), data), "B_O1", { value: 1.2 }), { B_Mn1: 0.03, B_O1: 0.04 });
     const reset = withReset(m, ["B_O1"]);
-    expect(reset.result).toBe(m.result);
-    expect(shownEsds(reset.params, reset.result)).toMatchObject({ B_Mn1: 0.03 });
+    expect(reset.result).toBeNull();
+    expect(shownEsds(reset.params, reset.result)).toEqual({});
     expect(shownEsds(reset.params, reset.result).B_O1).toBeUndefined();
     // Every row reset: the fit goes, as before.
     expect(withReset(m).result).toBeNull();
@@ -121,8 +121,8 @@ describe("6: a selective reset is an edit of those rows", () => {
     const moved = { ...page, params: page.params.map((p) => (p.id === "delta2" ? { ...p, value: p.value + 1 } : p)) };
     const m = { ...moved, result: fitOf(moved.params, { pdfScale: 0.01, delta2: 0.05 }) };
     const reset = pdfReset(m, ["delta2"]);
-    expect(reset.result).toBe(m.result);
-    expect(shownEsds(reset.params, reset.result)).toEqual({ pdfScale: 0.01 });
+    expect(reset.result).toBeNull();
+    expect(shownEsds(reset.params, reset.result)).toEqual({});
   });
 });
 
@@ -146,17 +146,22 @@ describe("round 2", () => {
     const rows = page.session.powderParams.map((p) => (p.id === "B_Mn1" || p.id === "B_O1" || p.id === "scale" ? { ...p, fixed: false } : p));
     const fittedPage = { ...page, session: { ...page.session, powderParams: rows }, result: fitOf(rows, { B_Mn1: 0.03, B_O1: 0.05, scale: 0.2 }) };
 
-    it("keeps the fit: the follower takes the leader's value and esd, the others keep theirs", () => {
+    it("the follower takes the leader's value and the fit goes", () => {
       const tied = withPageParameterTies(fittedPage, { equal: ["B_Mn1", "B_O1"] });
-      expect(tied.result).not.toBeNull();
-      expect(shownEsds(tied.session.powderParams, tied.result)).toMatchObject({ B_Mn1: 0.03, B_O1: 0.03, scale: 0.2 });
+      expect(tied.session.powderParams.find((p) => p.id === "B_O1")!.value).toBe(rows.find((p) => p.id === "B_Mn1")!.value);
+      expect(withPageParameterTies(tied, { equal: ["B_Mn1", "B_O1"] })).toBe(tied);
+      expect(withFixed(fittedPage.session, [{ id: "B_Mn1", fixed: false }])).toBe(fittedPage.session);
+      expect(tied.result).toBeNull();
+      expect(shownEsds(tied.session.powderParams, tied.result)).toEqual({});
     });
 
-    it("5: the Copilot's test page keeps the fit on a reset of some rows, as the app; a reset of all clears it", async () => {
+    it("5: the Copilot's test page clears the fit on resetting some rows or all", async () => {
       const { port } = sessionPort(fittedPage.session);
       expect(await port.refine()).toBeNull();
       expect(port.state().result).not.toBeNull();
-      port.reset(["B_O1"]);
+      port.reset([port.state().parameters.find((p) => !p.expression && p.value !== p.initialValue)!.id]);
+      expect(port.state().result).toBeNull();
+      expect(await port.refine()).toBeNull();
       expect(port.state().result).not.toBeNull();
       port.reset();
       expect(port.state().result).toBeNull();

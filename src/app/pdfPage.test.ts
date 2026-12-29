@@ -16,7 +16,7 @@ import { decomposeDisplacementRepresentation } from "@/core/crystal/displaciveMo
 import { irrepIsotropySubgroups } from "@/core/crystal/isotropySubgroups";
 import {
   ACTIVATION_KICK, pageView, pdfBoxcar, pdfFit, pdfguiBundleOf, pdfPage, withActivatedMode, withAdpModel, withBoxcarRun, withExtraPhases, withFit, withFitRange, withLoadedStructure, withParameter,
-  withPositionMode, withSpinModel, workspaceOf, type PdfCompute, type PdfPageModel,
+  withPositionMode, withSpinModel, withSiteTotal, workspaceOf, type PdfCompute, type PdfPageModel,
 } from "@/app/pdfPage";
 
 /**
@@ -197,6 +197,8 @@ describe("the PDF page's changes", () => {
     const fit = await pdfFit(new ComputeClient(), m);
     const flipped = withPositionMode(m, "irreps");
     expect(withFit(flipped, fit)).toBe(flipped);
+    const changed = withFitRange(m, { min: 2, max: 5 });
+    expect(withFit(changed, fit)).toBe(changed);
     const landed = withFit(withFitRange(m, { min: 1.5, max: 6 }), fit);
     expect(landed.result).toBe(fit.result);
   }, 120_000);
@@ -285,6 +287,12 @@ describe("the PDF page saved and reopened", () => {
     const scan = await pdfBoxcar(client, m, m.boxcarPlan);
     m = withBoxcarRun(m, scan.run, scan.key);
     expect(m.boxcarRun).not.toBeNull();
+    expect(withFitRange(m, { ...m.fitRange })).toBe(m);
+    // Another fit window clears the fit; the scan has a range of its own, and stays or lands.
+    expect(withFitRange(m, null)).toMatchObject({ result: null, sample: null, boxcarRun: scan.run });
+    expect(withBoxcarRun(withFitRange({ ...m, boxcarRun: null }, null), scan.run, scan.key).boxcarRun).toBe(scan.run);
+    expect(withSiteTotal(m, "O1", 1)).toBe(m);
+    expect(withSiteTotal(m, "O1", 0.9).result).toBeNull();
     const saved = JSON.parse(JSON.stringify(workspaceOf(m)));
     const back = pdfPage(m.loaded, m.pattern, { preset: m.preset, restore: saved });
     const settings = (x: PdfPageModel) => ({ fitRange: x.fitRange, positionMode: x.positionMode, adp: x.adp?.model, boxcarPlan: x.boxcarPlan, modes: x.modes?.parentName ?? null });
