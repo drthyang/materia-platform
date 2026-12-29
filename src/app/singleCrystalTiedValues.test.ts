@@ -237,11 +237,13 @@ describe("Refine structure frees the positions and the ADPs and no other row", (
       expect(row(held, id)).toMatchObject({ fixed: true, value: row(m, id).value });
       expect(held.result!.esd[id]).toBeUndefined();
     }
-    const turning = withFixed(m, [{ id: "rot_C1", fixed: false }]);
+    const turning = withFixed(m, [{ id: "rot_C1", fixed: false }, { id: "rot_O1", fixed: false }]);
     const fit = withFit(turning, await singleCrystalFit(client, turning, true));
-    expect(row(fit, "rot_C1").fixed).toBe(false);
-    expect(row(fit, "rot_C1").value).not.toBeCloseTo(row(m, "rot_C1").value, 5);
-    expect(fit.result!.esd.rot_C1).toBeGreaterThan(0);
+    for (const id of ["rot_C1", "rot_O1"]) {
+      expect(row(fit, id).fixed).toBe(false);
+      expect(row(fit, id).value).not.toBeCloseTo(row(m, id).value, 5);
+      expect(fit.result!.esd[id]).toBeGreaterThan(0);
+    }
   }, T);
 
   it("a tied batch scale stays held", async () => {

@@ -219,6 +219,8 @@ describe("review round 2", () => {
     const held = withFit(m, await singleCrystalFit(client, m, true));
     expect(row(held, "bscale_2")).toMatchObject({ fixed: true, value: 1.2 });
     expect(held.result!.esd.bscale_2).toBeUndefined();
+    // The rows the page, the report and the CIF count as free are the rows fitted.
+    expect(held.params.filter((p) => !p.fixed).map((p) => p.id).sort()).toEqual(Object.keys(held.result!.esd).sort());
 
     const free = withFixed(m, [{ id: "bscale_2", fixed: false }]);
     const fit = withFit(free, await singleCrystalFit(client, free, true));

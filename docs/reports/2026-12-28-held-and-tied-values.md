@@ -23,6 +23,8 @@ Occupancies are held when a file is loaded. After Refine structure they are now 
 
 In an invented crystal of four atoms with two occupancies held at 0.90 and 0.80, and the scale and extinction free, the page's GooF was 7.760 with 20 rows counted. It is 7.735 with the 18 that refined. With the scale and extinction held too it was 8.145, and is 8.093 with 16. In both cases the next Refine moved the two occupancies to 0.60 and 0.40; now they stay.
 
+The rotations of riding CH₃ and OH groups and the batch scales are now fitted only when the user frees them; before, the second click fitted them unasked. In an invented corundum crystal with two batches, R1 stays at 2.64 % (GooF 2.55) until "batch 2 scale" is freed, and is then 0.90 % (GooF 1.01).
+
 The values, esds and agreement that Refine structure finds do not change. No sentence, default or project-file field changes. A project saved after Refine structure by an earlier version opens with the marks it was saved with.
 
 ## Before the fix for rotations and batch scales
