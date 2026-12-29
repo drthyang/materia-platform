@@ -40,8 +40,8 @@ import type { PowderProgress } from "@/workers/runPowder";
 import type { MultiStartResult } from "@/core/refinement/multiStart";
 import { buildPowderSpec, correctionsOnInstrument, loadedCorrections, powderRestraints, type CorrectionsUpdate, type MustrainModel, type SampleCorrections, type SiteTies } from "@/app/powderSpec";
 import {
-  buildSpecFor, carryRefinedStructure, DEFAULT_BACKGROUND_TERMS, DEFAULT_INSTRUMENT, EMPTY_SOURCE, emptySession, keptBindings, keptRow, keptRows, newSession, SYNTHETIC_SOURCE,
-  withMagneticRows, withValidUserTies, type Session,
+  buildSpecFor, carryRefinedStructure, DEFAULT_BACKGROUND_TERMS, DEFAULT_INSTRUMENT, EMPTY_SOURCE, emptySession, keptBindings, keptRows, newSession, SYNTHETIC_SOURCE,
+  withMagneticRows, type Session,
 } from "@/app/powderSession";
 import { rowsForPhases } from "@/app/multiPhaseSpec";
 import { currentDataBank, dataBankRef, dataBanksOf, hasBankChoice, openingInstrumentBank } from "@/app/bankChoice";
@@ -166,7 +166,7 @@ function profileKept(profile: PowderProfile, s: Session): PowderProfile {
 }
 
 /** The spec rebuilt for a changed structure, ties or settings: every row keeps its value and state, new rows come in as the spec seeds them. */
-function rebuilt(s: Session, instrument: InstrumentParameters, change: { structure?: StructureModel; backgroundTerms?: number; siteTies?: SiteTies; mustrain?: MustrainModel }): Session {
+function rebuilt(s: Session, instrument: InstrumentParameters, change: { structure?: StructureModel; backgroundTerms?: number; siteTies?: SiteTies; mustrain?: MustrainModel } = {}): Session {
   const structure = change.structure ?? s.structure;
   const backgroundTerms = change.backgroundTerms ?? s.backgroundTerms;
   const siteTies = change.siteTies ?? s.siteTies;
@@ -353,25 +353,15 @@ export function withCorrections(s: Session, update: CorrectionsUpdate, instrumen
   const asymmetry = update.asymmetry ?? was.asymmetry ?? false;
   const preferredOrientation = update.preferredOrientation === undefined ? was.preferredOrientation : update.preferredOrientation ?? undefined;
   const peak = update.peak ?? was.peak ?? [];
+  const axisChanged = preferredOrientation?.join() !== was.preferredOrientation?.join();
+  if (!axisChanged && asymmetry === !!was.asymmetry && peak.join() === (was.peak ?? []).join()) return s;
   const corrections: SampleCorrections = {
     ...(asymmetry ? { asymmetry: true } : {}),
     ...(preferredOrientation ? { preferredOrientation } : {}),
     ...(peak.length > 0 ? { peak } : {}),
   };
-  const spec = buildSpecFor(s.structure, s.extraPhases, s.pattern, instrument, s.powderProfile.lorentz ?? true, s.backgroundTerms, s.siteTies, s.mustrain ?? "isotropic", corrections);
-  const previous = new Map(s.powderParams.map((p) => [p.id, p]));
-  const axisChanged = update.preferredOrientation !== undefined;
-  return {
-    ...s,
-    corrections,
-    powderParams: withValidUserTies(withMagneticRows(spec.params.map((p) => {
-      const old = previous.get(p.id);
-      if (!old || (axisChanged && p.kind === "poRatio")) return { ...p, fixed: true };
-      return keptRow(p, old);
-    }), s.powderParams)),
-    powderBindings: keptBindings(spec.bindings, s.powderBindings),
-    powderProfile: profileKept(spec.profile, s),
-  };
+  const powderParams = axisChanged ? s.powderParams.filter((p) => p.kind !== "poRatio") : s.powderParams;
+  return rebuilt({ ...s, corrections, powderParams }, instrument);
 }
 
 /**
@@ -384,27 +374,11 @@ export function withAnisotropicAdp(s: Session, on: boolean, instrument: Instrume
   // Bake the current refined B_iso/U into the base structure's ADPs so the
   // conversion seeds from the converged values (positions/cell stay in the
   // preserved parameters, so they are not double-applied here).
-  const values: Record<string, number> = {};
-  for (const p of s.powderParams) values[p.id] = p.value;
-  const refined = applyParameters(s.structure, s.powderBindings, values).model;
+  const refined = refinedPhasesOf(s)[0]!;
   const refinedAdp = new Map(refined.sites.map((rs) => [rs.label, rs.adp]));
   const seeded = { ...s.structure, sites: s.structure.sites.map((site) => ({ ...site, adp: refinedAdp.get(site.label) ?? site.adp })) };
   const promoted = withAdpModel(seeded, on ? "anisotropic" : "isotropic");
-  const spec = buildSpecFor(promoted, s.extraPhases, s.pattern, instrument, s.powderProfile.lorentz ?? true, s.backgroundTerms, s.siteTies, s.mustrain ?? "isotropic", s.corrections);
-  const previous = new Map(s.powderParams.map((p) => [p.id, p]));
-  return {
-    ...s,
-    structure: promoted,
-    anisotropicAdp: on,
-    powderParams: withValidUserTies(withMagneticRows(spec.params.map((p) => {
-      // ADP rows are freshly seeded by the rebuild (their ties with them);
-      // everything else keeps its current (possibly refined) value and state.
-      if (p.kind === "bIso" || p.kind === "uAniso") return p;
-      return keptRow(p, previous.get(p.id));
-    }), s.powderParams)),
-    powderBindings: keptBindings(spec.bindings, s.powderBindings),
-    powderProfile: profileKept(spec.profile, s),
-  };
+  return rebuilt({ ...s, structure: promoted, anisotropicAdp: on }, instrument);
 }
 
 /** Every parameter, or those named, back to its starting value (its esd dropped); a tied row at what its tie gives then. */

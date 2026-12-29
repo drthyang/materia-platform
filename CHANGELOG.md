@@ -486,6 +486,11 @@ release fixes bugs.
 
 ### Fixed
 
+- Switching the first powder phase to anisotropic displacement used to reset other phases’ B values. Each phase now keeps its refined values.
+- Entering the same texture axis again used to reset the ratio to 1. Only a different axis resets it now.
+- Both uniaxial microstrain values used to start free. They now stay fixed until you free them.
+- Asking in chat for a PDF fit range that touched only the first or last data point could leave a project that would not reopen. That request is now refused.
+- Opening a project used to replace unsaved changes without asking. You can now save, discard or cancel before opening it.
 - Load CIF used to drop cell error bars. It now keeps them for the volume and bond lengths.
 - An atom's U could take its error bar from an unused B. U now keeps only its own error bar.
 - After powder data or a magnetic reflection file was loaded, Back could skip the last typed value. It now brings it back.

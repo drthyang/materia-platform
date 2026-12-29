@@ -92,7 +92,7 @@ export const PDF_PLANS: Plans<PdfAgentPort> = {
     const min = input.min ?? s.fitRange.min;
     const max = input.max ?? s.fitRange.max;
     if (!(max > min)) throw new Error(`the window needs max > min (got ${min}–${max} Å)`);
-    if (max < s.extent.min || min > s.extent.max) throw new Error(`${min}–${max} Å is outside the data (${sig(s.extent.min, 5)}–${sig(s.extent.max, 5)} Å)`);
+    if (max <= s.extent.min || min >= s.extent.max) throw new Error(`${min}–${max} Å is outside the data (${sig(s.extent.min, 5)}–${sig(s.extent.max, 5)} Å)`);
     return change(`Fit window r ${String(input.min ?? sig(s.fitRange.min, 4))} – ${String(input.max ?? sig(s.fitRange.max, 4))} Å`, () => {
       port.setFitRange({ min: Math.max(min, s.extent.min), max: Math.min(max, s.extent.max) });
       return undefined;

@@ -7,7 +7,7 @@ import { knownPhaseStructure } from "@/core/diagnostics/knownPhases";
 import { DEFAULT_INSTRUMENT, type Session } from "@/app/powderSession";
 import { USER_TIE_GROUP } from "@/core/refinement/constraints";
 import type { StructureModel } from "@/core/crystal/types";
-import { extentOf, posteriorRun, powderFit, powderPageCurves, profileRequest, thoroughFit, withBackgroundType, withParameterTies, withPhase, withoutPhase, type PowderCompute, type PowderPageModel } from "@/app/powderPage";
+import { extentOf, posteriorRun, powderFit, powderPageCurves, profileRequest, thoroughFit, withAnisotropicAdp, withBackgroundType, withCorrections, withParameter, withParameterTies, withPhase, withoutPhase, type PowderCompute, type PowderPageModel } from "@/app/powderPage";
 import { evaluateBackground, type BackgroundType } from "@/core/diffraction/background";
 import type { PowderCurves } from "@/core/workflow/powder";
 import { buildMultiPhasePowderProblem } from "@/core/workflow/multiPhase";
@@ -68,6 +68,34 @@ function phaseRows(s: Session, i: number): Record<string, { value: number; fixed
 
 describe("the powder page's phases", () => {
   const second = (s: Session, id: string): StructureModel => ({ ...s.structure, id, name: id });
+
+  it.each(["page", "tool"])("%s switches only the first phase's ADPs, even with identical site labels", async (via) => {
+    const first = withParameter(busySession(), "p0_B_Mn1", { value: 1.25 });
+    const two = withParameter(first, "p1_B_Mn1", { value: 2.5, fixed: false });
+    const { port, session } = sessionPort(two);
+    const { ex } = executor(fakeHost(port).host, true);
+    if (via === "tool") await ex.run("set_adp_model", { anisotropic: true });
+    const on = via === "tool" ? session() : withAnisotropicAdp(two, true, DEFAULT_INSTRUMENT);
+    expect(on.structure.sites.find((s) => s.label === "Mn1")!.adp.kind).toBe("anisotropic");
+    expect.soft(phaseRows(on, 1)).toEqual(phaseRows(two, 1));
+    const off = withAnisotropicAdp(on, false, DEFAULT_INSTRUMENT);
+    expect.soft(phaseRows(off, 0).B_Mn1!.value).toBeCloseTo(1.25, 10);
+    expect(phaseRows(off, 1)).toEqual(phaseRows(two, 1));
+  });
+
+  it("keeps a refined texture ratio unless the axis changes", () => {
+    const start = withCorrections(mn3gaSession(), { preferredOrientation: [0, 0, 1] }, DEFAULT_INSTRUMENT);
+    const id = start.powderParams.find((p) => p.kind === "poRatio")!.id;
+    const fit = withParameter(start, id, { value: 1.3, fixed: false });
+    const same = withCorrections(fit, { preferredOrientation: [0, 0, 1] }, DEFAULT_INSTRUMENT);
+    expect(phaseRows(same, 0)[id]).toMatchObject({ value: 1.3, fixed: false });
+    expect(same).toBe(fit);
+    const more = withCorrections(fit, { preferredOrientation: [0, 0, 1], peak: ["absorption"] }, DEFAULT_INSTRUMENT);
+    expect(phaseRows(more, 0)[id]).toMatchObject({ value: 1.3, fixed: false });
+    expect(more.corrections?.peak).toEqual(["absorption"]);
+    const other = withCorrections(fit, { preferredOrientation: [1, 0, 0] }, DEFAULT_INSTRUMENT);
+    expect(phaseRows(other, 0)[id]).toMatchObject({ value: 1, fixed: true });
+  });
 
   it("a fitted single-phase page keeps every row of its phase through an added phase, and back (the p0_ rows came in at the CIF's seeds)", () => {
     const fitted = fittedSession();

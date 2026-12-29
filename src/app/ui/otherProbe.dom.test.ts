@@ -243,7 +243,9 @@ it("the next file, and a project opened over it, take the line away, also where 
   expect(about(a)).toEqual([]);
   await a.data(file("x.cif", "x-ray", 0.71073));
   expect(about(a)).toHaveLength(1);
-  await a.open(project);
+  await act(async () => a.start(/json/, new File([JSON.stringify(project)], "again.materia.json")));
+  await settle();
+  await press("Discard");
   expect((await a.page()).probe).toBe("neutron");
   expect(about(a)).toEqual([]);
 });

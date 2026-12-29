@@ -47,7 +47,7 @@ const INSTRUMENT_KINDS: ReadonlySet<ParameterKind> = new Set<ParameterKind>([
  * isotropic profile + structure have converged.
  */
 const MICROSTRUCTURE_KINDS: ReadonlySet<ParameterKind> = new Set<ParameterKind>([
-  "stephensStrain", "anisoSizePerp", "anisoSizePar", "mustrainIso",
+  "stephensStrain", "anisoSizePerp", "anisoSizePar", "mustrainIso", "mustrainPerp", "mustrainPar",
   "tofSampleGauss", "tofSampleLorentz", "tofSampleSize",
 ]);
 

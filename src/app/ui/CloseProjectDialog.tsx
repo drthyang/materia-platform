@@ -1,25 +1,25 @@
 /**
- * "Close this project?" — the guard shown when Close is pressed with changes
- * the project file does not have (see closeProject.ts). Three answers: Save
- * (download the project file, then close), Discard (close without saving) and
+ * Open or Close with changes the project file does not have (see closeProject.ts).
+ * Three answers: Save (download the project file, then proceed), Discard (proceed without saving) and
  * Cancel (keep working). Save leads, and has the focus, because losing work is
  * the one mistake the dialog exists to prevent; Esc and a click outside are
  * Cancel, never Discard.
  *
  * A small modal: focus moves in on open, Tab stays among its three buttons,
- * and focus returns to where it was (the Close button) when it goes away.
+ * and focus returns to where it was when it goes away.
  */
 
 import { useEffect, useRef, type CSSProperties, type KeyboardEvent } from "react";
 import { color, fz, radius } from "@/app/theme";
 
 interface Props {
+  readonly action?: "Open" | "Close";
   readonly onSave: () => void;
   readonly onDiscard: () => void;
   readonly onCancel: () => void;
 }
 
-export function CloseProjectDialog({ onSave, onDiscard, onCancel }: Props): JSX.Element {
+export function CloseProjectDialog({ action = "Close", onSave, onDiscard, onCancel }: Props): JSX.Element {
   const panel = useRef<HTMLDivElement>(null);
   const save = useRef<HTMLButtonElement>(null);
 
@@ -61,9 +61,9 @@ export function CloseProjectDialog({ onSave, onDiscard, onCancel }: Props): JSX.
         style={card}
         onKeyDown={onKeyDown}
       >
-        <div id="wb-close-title" style={title}>Close this project?</div>
+        <div id="wb-close-title" style={title}>{action === "Open" ? "Open another project?" : "Close this project?"}</div>
         <p id="wb-close-text" style={text}>
-          It has changes that are not in a saved <code>.materia.json</code> file. Save to keep them, or discard them.
+          {action === "Open" ? "The project on the page" : "It"} has changes that are not in a saved <code>.materia.json</code> file. Save to keep them, or discard them.
         </p>
         <div style={row}>
           <button ref={save} type="button" className="wb-dialog-button" style={{ ...button, ...primaryButton }} onClick={onSave}>Save</button>

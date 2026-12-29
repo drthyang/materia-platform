@@ -85,6 +85,10 @@ describe("buildPowderSpec", () => {
     // Plain refinable rows (no expression), held fixed on load like the rest of the profile.
     expect(py!.expression).toBeUndefined();
     expect(py!.fixed).toBe(true);
+    const uniaxial = buildPowderSpec(structure, pattern, inst, true, 4, {}, "uniaxial");
+    for (const kind of ["mustrainPerp", "mustrainPar"]) {
+      expect.soft(uniaxial.params.find((p) => p.kind === kind), kind).toMatchObject({ fixed: true });
+    }
   });
 
   it("emits Stephens anisotropic-microstrain S-parameters only when microstrain is on, fixed on load", () => {

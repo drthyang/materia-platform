@@ -65,6 +65,7 @@ type Page = keyof typeof files;
 const shown = (e: HTMLElement | null): boolean => e === null || (e.style.display !== "none" && shown(e.parentElement));
 
 let root: Root | null = null;
+type Answer = "Save" | "Discard" | "Cancel";
 afterEach(async () => { await act(async () => root?.unmount()); root = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 async function app(strict = false) {
@@ -77,18 +78,29 @@ async function app(strict = false) {
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => root!.render(strict ? createElement(StrictMode, null, createElement(App)) : createElement(App)));
-  const put = async (accept: RegExp, file: File, says = /Loaded|Opened project/): Promise<void> => {
+  const put = async (accept: RegExp, file: File, says = /Loaded|Opened project/, answer?: Answer): Promise<void> => {
     const input = [...host.querySelectorAll<HTMLInputElement>("input[type=file]")].find((i) => accept.test(i.accept) && shown(i.parentElement))!;
     Object.defineProperty(input, "files", { value: [file], configurable: true });
     said.length = 0;
     await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
     const pause = (): Promise<void> => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-    for (let i = 0; i < 500 && !said.some((t) => says.test(t)); i++) await pause();
+    for (let i = 0; i < 500 && !said.some((t) => says.test(t)) && !host.querySelector(".wb-close-dialog"); i++) await pause();
+    const dialog = host.querySelector(".wb-close-dialog");
+    if (answer) {
+      expect(dialog?.querySelector("#wb-close-title")?.textContent).toBe("Open another project?");
+      expect(dialog?.querySelector("#wb-close-text")?.textContent).toMatch(/^The project on the page has changes/);
+      const buttons = [...dialog!.querySelectorAll("button")];
+      expect(buttons.map((b) => b.textContent)).toEqual(["Save", "Discard", "Cancel"]);
+      await act(async () => buttons.find((b) => b.textContent === answer)!.click());
+      expect(host.querySelector(".wb-close-dialog")).toBeNull();
+      if (answer === "Cancel") return;
+    } else expect(dialog).toBeNull();
     expect(said.join("\n")).toMatch(says);
     await pause();
   };
   return {
-    open: (ws: Workspace, of = structure) => put(/json/, new File([serializeProject(projectFileFor({ structures: [of], workspace: ws, title: "old" }))], "old.materia.json")),
+    open: (ws: Workspace, of = structure, answer?: Answer, accept = /json/) => put(accept, new File([serializeProject(projectFileFor({ structures: [of], workspace: ws, title: "old" }))], "old.materia.json"), /Opened project/, answer),
+    saved,
     cif: (file: File, says?: RegExp) => put(/cif/, file, says),
     instrument: (file: File) => put(/instprm/, file),
     /** A file whose reading ends only when the returned function is called: another can land before it. */
@@ -120,11 +132,11 @@ async function app(strict = false) {
       await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     },
     alerts: (): string[] => [...host.querySelectorAll('[role="alert"] > span')].map((e) => e.textContent!),
-    click: (label: string, inAlert?: string) => act(async () => {
+    click: async (label: string, inAlert?: string) => {
       const within = inAlert ? [...host.querySelectorAll('[role="alert"]')].find((e) => e.textContent!.includes(inAlert))! : document;
-      [...within.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label || b.title.startsWith(label))!.click();
-      await new Promise((r) => setTimeout(r, 50));
-    }),
+      await act(async () => [...within.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label || b.title.startsWith(label))!.click());
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    },
     save: async (): Promise<ProjectFile> => {
       saved.length = 0;
       await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => /save project/i.test(`${b.title} ${b.getAttribute("aria-label") ?? ""}`))!.click());
@@ -180,6 +192,18 @@ const FRESH = "The new data start from the structure. Earlier refined values and
 const saysFresh = (a: Awaited<ReturnType<typeof app>>): number => a.alerts().join("\n").split(FRESH).length - 1;
 
 const pages: Page[] = ["powder", "crystal", "pdf"];
+it.each([/json/, /[.]dat/])("opening a project through %s asks before replacing unsaved data", async (accept) => {
+  const a = await app();
+  await a.cif(new File([CIF], "s.cif"));
+  await a.load("powder");
+  await a.open(projects.pdf, structure, "Cancel", accept);
+  expect(a.saved).toHaveLength(0);
+  await a.open(projects.pdf, structure, "Save", accept);
+  expect(JSON.parse(await a.saved[0]!.text()).workspace.technique).toBe("powder");
+  expect((await a.save()).workspace.technique).toBe("pdf");
+  await a.open(projects.crystal);
+});
+
 const orders = pages.flatMap((of) => [[], ...pages.filter((p) => p !== of).map((p) => [p])].map((between) => ({ of, between, way: between[0] ?? "nothing" })));
 
 it.each(orders)("a $of project, $way in between, then new $of data: they come without the project's fit and settings", async ({ of, between }) => {
@@ -224,7 +248,7 @@ it.each(["crystal", "pdf"] as const)("a %s project whose data were loaded before
   await a.load(of);
   await a.click("Dismiss", FRESH);
   expect(saysFresh(a), "✕").toBe(0);
-  await a.open(early);
+  await a.open(early, structure, "Discard");
   await a.load(of);
   expect(saysFresh(a)).toBe(1);
   await a.click("Close project");
@@ -385,7 +409,7 @@ it("the notices after a project and powder data: a file without a wavelength and
     `${FRESH} Read “n.cif”: The CIF names neutrons but gives no wavelength. MATERIA assumed λ 1.54 Å. Change it if that is wrong.`,
     "“n.cif” names neutrons, but the page is set to X-rays. If the file is right, switch the probe on the page.",
   ]);
-  await a.open(projects.pdf);
+  await a.open(projects.pdf, structure, "Discard");
   await a.load("powder");
   await a.load("pdf");
   expect(a.alerts()).toEqual([FRESH, expect.stringMatching(/^“new\.gr” names no radiation/)]);
@@ -434,7 +458,7 @@ it("new PDF data, then a project opened: read again as neutron data, the file ke
   await a.load("powder");
   await a.load("pdf");
   expect(saysFresh(a)).toBe(1);
-  await a.open(keeps.pdf.ws);
+  await a.open(keeps.pdf.ws, structure, "Discard");
   await a.click("It is neutron data");
   const ws = (await a.save()).workspace;
   expect(ws).toMatchObject({ technique: "pdf", pattern: { name: "new", scatteringType: "neutron" } });

@@ -5,6 +5,9 @@ import { SC_PLANS } from "@/agent/scTools";
 import { POWDER_PLANS } from "@/agent/powderTools";
 import { executor, fakeHost, pdfPort, sessionPort } from "@/testSupport/agentHeadless";
 import { mn3gaSession, powderPage, scPage } from "@/agent/evals/pages";
+import { parseProject, serializeProject } from "@/core/project/io";
+import { projectFileFor } from "@/app/projectIo";
+import { pdfPage, workspaceOf } from "@/app/pdfPage";
 
 /**
  * A page's changes as plans (pages/plans.ts): one per change tool of the
@@ -14,6 +17,22 @@ import { mn3gaSession, powderPage, scPage } from "@/agent/evals/pages";
  */
 
 describe("the PDF page's changes, planned", () => {
+  it("clips a partial window and refuses a window touching only an endpoint before saving", async () => {
+    const { port } = pdfPort();
+    const { ex, asked } = executor(fakeHost(port).host, true);
+    const { extent, phases, pattern } = port.state();
+    await ex.run("set_fit_range", { min: 2, max: extent.max + 1 });
+    expect(port.state().fitRange).toEqual({ min: 2, max: extent.max });
+    for (const range of [{ min: extent.max, max: extent.max + 1 }, { min: extent.min - 1, max: extent.min }]) {
+      const reply = await ex.run("set_fit_range", range);
+      const workspace = workspaceOf({ ...pdfPage(phases[0]!, pattern), fitRange: port.state().fitRange });
+      const file = projectFileFor({ title: "PDF", structures: phases, workspace });
+      expect(parseProject(serializeProject(file)).workspace).toMatchObject({ fitRange: { min: 2, max: extent.max } });
+      expect(reply.text).toMatch(/is outside the data/);
+    }
+    expect(asked).toHaveLength(1);
+  });
+
   it("has a plan for every change tool of the page (allow_exception is the executor's)", () => {
     const tools = LIVE_TOOLS.filter((t) => t.effect === "change" && t.pages.includes("pdf") && t.name !== "allow_exception").map((t) => t.name).sort();
     expect(Object.keys(PDF_PLANS).sort()).toEqual(tools);

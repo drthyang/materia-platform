@@ -262,8 +262,7 @@ export function App(): JSX.Element {
   // Asks the effect below to settle the mark (markWanted) or to drop it.
   const [markRequest, setMarkRequest] = useState(0);
   const markWanted = useRef(false);
-  // The "Close this project?" guard is showing.
-  const [closeAsk, setCloseAsk] = useState(false);
+  const [pendingProject, setPendingProject] = useState<{ action: "Open" | "Close"; proceed: () => void } | null>(null);
   // The open page says so of itself (useTellShell): it took nothing of the project's values and settings. Until ✕ or the next data file.
   const [startedFresh, setStartedFresh] = useState(false);
   /** The warning of an earlier save as the opened project or step has it, which can stand first in the notice. */
@@ -799,15 +798,16 @@ export function App(): JSX.Element {
     requestStep("load", "GaTa₄Se₈ PDF demo", true, true);
   }
 
-  /**
-   * The header's Close button. A project with nothing that a file or a demo
-   * does not already have closes at once; one with changes asks first (Save,
-   * Discard or Cancel). What counts as a change is closeProject.ts.
-   */
-  function onCloseProject(): void {
-    const now = markOf(liveSnapshot(), historyRef.current, agentRecordsRef.current);
-    if (hasUnsavedChanges(savedMark.current, now)) setCloseAsk(true);
-    else closeProject();
+  /** Check the live page when the file finishes reading, or when Close is pressed. */
+  function guardProject(action: "Open" | "Close", proceed: () => void): void {
+    const now = markOf(liveSnapshotRef.current(), historyRef.current, agentRecordsRef.current);
+    if (hasUnsavedChanges(savedMark.current, now)) setPendingProject({ action, proceed });
+    else proceed();
+  }
+
+  function leaveProject(save: boolean): void {
+    setPendingProject(null);
+    if (!save || onSaveProject()) pendingProject?.proceed();
   }
 
   /**
@@ -823,7 +823,6 @@ export function App(): JSX.Element {
    *    offered back as a crashed session on the next visit.
    */
   function closeProject(): void {
-    setCloseAsk(false);
     client.current.cancel();
     agent.stop();
     clearWorkbench();
@@ -922,18 +921,19 @@ export function App(): JSX.Element {
     try {
       file = parseProject(text);
       reopened = openSnapshot(file);
-      file = { ...file, ...reopened.snapshot };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setNotice(`Could not open “${sourceName}” — ${msg}`);
       setMessage(`Project open failed: ${msg}`);
       return;
     }
-    const { snapped } = reopened;
-    applyWorkspace(file.structures, file.workspace, reopened.keepPowderRows);
+    guardProject("Open", () => openProject(file, reopened, sourceName, fromFile));
+  }
+
+  function openProject(file: ProjectFile, reopened: ReturnType<typeof openSnapshot>, sourceName: string, fromFile: boolean): void {
+    const { snapped, snapshot: { structures, workspace: ws } } = reopened;
+    applyWorkspace(structures, ws, reopened.keepPowderRows);
     setFilesRead({});
-    const structures = file.structures;
-    const ws = file.workspace;
     setOwnStructure(true);
     setDemo(null);
     // The magnetic page exists for every technique except a PDF that cannot
@@ -1540,7 +1540,7 @@ export function App(): JSX.Element {
         exports={hasContent ? headerExports : []}
         technique={hasContent ? (pdfDataset ? "pdf" : scDataset ? "sc" : "rietveld") : null}
         onOpenProject={onOpenProject}
-        {...(hasContent ? { onSaveProject, onCloseProject } : {})}
+        {...(hasContent ? { onSaveProject, onCloseProject: () => guardProject("Close", closeProject) } : {})}
         gpu={{ enabled: gpuEnabled, onChange: setGpu }}
         {...(hasContent ? { history: stepHistory } : {})}
       />
@@ -1659,11 +1659,12 @@ export function App(): JSX.Element {
         </span>
       </footer>
     </div>
-    {closeAsk && (
+    {pendingProject && (
       <CloseProjectDialog
-        onSave={() => { if (onSaveProject()) closeProject(); else setCloseAsk(false); }}
-        onDiscard={closeProject}
-        onCancel={() => setCloseAsk(false)}
+        action={pendingProject.action}
+        onSave={() => leaveProject(true)}
+        onDiscard={() => leaveProject(false)}
+        onCancel={() => setPendingProject(null)}
       />
     )}
     {agentOpen && <AgentDrawer agent={agent} method={agentMethod} onClose={() => setAgentOpen(false)} />}
