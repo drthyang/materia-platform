@@ -45,11 +45,8 @@ instrument deconvolution and esds
   (LaB₆, Si, CeO₂) refined the same way: X_s = X − X_instr, Y_s = Y − Y_instr.
 - **Limits and esds.** X_s ≤ 0 gives D = ∞ and Y_s < 0 gives ε = 0, each with a
   note. σ_D/D = σ_X/X and σ_ε/ε = σ_Y/Y, in quadrature with the standard's.
-- `williamsonHall`, the model-independent cross-check, fits
-  β·cosθ = K·λ/D + 4·ε·sinθ to separately measured peak breadths and returns
-  size, strain and R².
 - Checked: the constants (ε = π·Y/72000, a quarter of GSAS-II's Mustrain; the
-  size constant 18000/π) and a synthetic Williamson–Hall recovery
+  size constant 18000/π)
   ([microstructure.test.ts](../src/core/diffraction/microstructure.test.ts)).
 
 ## 3. Generalized microstrain: Stephens (1999) ✅

@@ -430,8 +430,7 @@ S, whose constraint is the single complex equation e^{2πik·L}θdet(R)R·S = S 
 `isotropy.ts` refusal, is why the incommensurate route currently looks like a dead end, and
 Phases A/B cannot use the real basis for a complex arm. Gate: dimension ≥ the real one for every k,
 reducing to the real basis when every k·L is integer. Call sites to route through it:
-`buildMagneticModel`, the KSearchPanel DOF ranking, the `allowed_moments` MCP tool, and
-`magneticCompare`.
+`buildMagneticModel`, the KSearchPanel DOF ranking, and the `allowed_moments` MCP tool.
 
 ## 11. Resolved decisions
 

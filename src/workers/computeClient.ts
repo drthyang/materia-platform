@@ -36,9 +36,7 @@ import { refineSingleCrystal, weighted, withFitWeights } from "@/core/workflow/s
 import { refineMagneticSingleCrystal, withMagneticFitWeights } from "@/core/workflow/magnetic";
 import { GPU_DIFFERENCE_STEPS, gpuServesPowderPattern } from "@/workers/gpuScope";
 import { runPowderRefinement, runPdfRefinement, runMpdfRefinement, buildProblemForSpec, type PowderProgress } from "@/workers/runPowder";
-import { refineStagedAsync } from "@/core/refinement/staged";
 import { profileFields } from "@/core/workflow/powder";
-import { stagesFromKindGroups } from "@/core/workflow/structureRefinement";
 import { refineMultiStart, type MultiStartOptions, type MultiStartResult } from "@/core/refinement/multiStart";
 import type { SequentialOptions, SequentialResult } from "@/core/refinement/sequential";
 import type { BoxcarWindow } from "@/core/workflow/pdfBoxcar";
@@ -454,12 +452,11 @@ export class ComputeClient {
   /**
    * PDF refinement with the Jacobian parallelized over the evaluator pool —
    * same replica-construction guarantee as the powder path (both sides build
-   * from `buildProblemForSpec`, so pooled and serial are bit-identical). The
-   * staged sequence runs each stage's Jacobian on the pool too; falls back to
+   * from `buildProblemForSpec`, so pooled and serial are bit-identical). Falls back to
    * the single-worker `refinePdf` when pooling is unavailable.
    */
   async refinePdfParallel(
-    req: Omit<RefinePdfRequest, "requestId" | "type">,
+    req: Omit<RefinePdfRequest, "requestId" | "type" | "staged">,
     onProgress?: PowderProgress,
   ): Promise<RefinementResult> {
     const size = this.poolSize();
@@ -467,9 +464,6 @@ export class ComputeClient {
       return this.refinePdf(req, onProgress);
     }
     const spec = this.pdfSpec(req);
-    if (req.staged && req.staged.length > 0) {
-      return this.runStagedParallel(spec, req.staged, req.options ?? {}, req.pattern.points.length, onProgress);
-    }
     return this.runParallel(spec, req.options ?? {}, req.pattern.points.length, onProgress, false);
   }
 
@@ -481,16 +475,13 @@ export class ComputeClient {
    * `refineMpdf` when pooling is unavailable.
    */
   async refineMpdfParallel(
-    req: Omit<RefineMpdfRequest, "requestId" | "type">,
+    req: Omit<RefineMpdfRequest, "requestId" | "type" | "staged">,
     onProgress?: PowderProgress,
   ): Promise<RefinementResult> {
     if (this.poolSize() < 2) {
       return this.refineMpdf(req, onProgress);
     }
     const spec = this.mpdfSpec(req);
-    if (req.staged && req.staged.length > 0) {
-      return this.runStagedParallel(spec, req.staged, req.options ?? {}, req.pattern.points.length, onProgress);
-    }
     return this.runParallel(spec, req.options ?? {}, req.pattern.points.length, onProgress, false);
   }
 
@@ -703,11 +694,10 @@ export class ComputeClient {
    * Flat powder refinement with the Jacobian parallelized over an evaluator
    * pool. Bit-identical to `refinePowder` (same generator core, replica
    * problems from the same builder); falls back to it when pooling is
-   * unavailable or the request needs paths the pool does not cover
-   * (staged sequences, multi-phase).
+   * unavailable.
    */
   async refinePowderParallel(
-    req: Omit<RefinePowderRequest, "requestId" | "type">,
+    req: Omit<RefinePowderRequest, "requestId" | "type" | "staged">,
     onProgress?: PowderProgress,
   ): Promise<RefinementResult> {
     const size = this.poolSize();
@@ -715,12 +705,6 @@ export class ComputeClient {
       return this.refinePowder(req, onProgress);
     }
     const spec = this.powderSpec(req);
-    if (req.staged && req.staged.length > 0) {
-      // Staged sequence with every stage's Jacobian on the pool. One init
-      // serves all stages: replicas evaluate from the full values record, so
-      // stage-local fixed flags and carried values never touch them.
-      return this.runStagedParallel(spec, req.staged, req.options ?? {}, req.pattern.points.length, onProgress);
-    }
     return this.runParallel(spec, req.options ?? {}, req.pattern.points.length, onProgress, req.useGpu ?? false);
   }
 
@@ -763,37 +747,6 @@ export class ComputeClient {
         return { parameters: applyResultToParams(start, result), final: result };
       };
       return await refineMultiStart(spec.parameters, runOnce, multiStart);
-    } finally {
-      pool.dispose();
-      if (this.activePool === pool) this.activePool = null;
-    }
-  }
-
-  private async runStagedParallel(
-    spec: EvaluatorSpec,
-    staged: RefinePowderRequest["staged"] & object,
-    options: Partial<RefinementOptions>,
-    patternLen: number,
-    onProgress?: PowderProgress,
-  ): Promise<RefinementResult> {
-    const pool = new EvaluatorPool(this.poolSize(spec));
-    this.activePool = pool;
-    try {
-      await pool.init(spec);
-      const onIteration = onProgress
-        ? (yCalc: Float64Array, agreement: AgreementFactors): void =>
-            onProgress(Array.from(yCalc.subarray(0, patternLen)), agreement.rWeighted ?? 0)
-        : undefined;
-      const policy = analyticDriverPolicy(spec, { ...options, ...(onIteration ? { onIteration } : {}) });
-      const out = await refineStagedAsync(
-        spec.parameters,
-        (params) => buildProblemForSpec({ ...spec, parameters: [...params] }),
-        stagesFromKindGroups(staged),
-        policy.opts,
-        (problem, o) => refineParallel(problem, o, pool, policy.driver),
-      );
-      if (!out.final) throw new Error("staged refinement unlocked no parameters");
-      return out.final;
     } finally {
       pool.dispose();
       if (this.activePool === pool) this.activePool = null;
