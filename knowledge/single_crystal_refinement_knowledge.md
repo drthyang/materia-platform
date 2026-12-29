@@ -342,7 +342,7 @@ Temperature:
 8. final weighting refinement to bring GooF ≈ 1 on a physically sound model
 ```
 
-Reuse the staged controller and correlation/DOF diagnostics from `src/core/refinement/` (`staged.ts`, `diagnostics.ts`, `dofExclusion.ts`) — the mechanics are shared with powder.
+Reuse the staged controller and correlation/DOF diagnostics from `src/core/refinement/` (`staged.ts`, `dofExclusion.ts`) — the mechanics are shared with powder.
 
 ## 16. Implementation modules (existing and to extend)
 

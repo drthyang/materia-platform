@@ -289,8 +289,7 @@ moment basis that M4 refines.
 each M3 candidate, then rank candidates by fit and physical plausibility.
 
 **Done**
-- k = 0 moment refinement on powder and single-crystal data, with candidate
-  comparison ([`magneticCompare.ts`](../src/core/workflow/magneticCompare.ts)).
+- k = 0 moment refinement on powder and single-crystal data.
 - A single-k Fourier structure factor that covers spin-density waves, helices
   and cycloids ([`fourierMoment.ts`](../src/core/magnetic/fourierMoment.ts)).
 - For a two-arm or incommensurate k, each mode refines a cosine and a sine
@@ -323,7 +322,7 @@ each M3 candidate, then rank candidates by fit and physical plausibility.
 - ✅ A helix is recovered through the powder workflow
   ([`fourierPowder.test.ts`](../src/core/workflow/fourierPowder.test.ts)).
 - ✅ On data simulated from the 30 K Mn₃Ga structure, the true group ranks first
-  ([`magneticCompare.test.ts`](../src/core/workflow/magneticCompare.test.ts)).
+  ([`rankRestarts.test.ts`](../src/agent/rankRestarts.test.ts)).
 - ⬜ The true structure ranks first on a measured golden dataset.
 
 **Tools:** `build_magnetic_model`, `refine_magnetic_powder` and `refine_moments`; a magnetic
@@ -363,8 +362,8 @@ structure determination skill (M2 → M3 → M4) is planned.
 texture.
 
 **Done**
-- Size and microstrain from the Lorentzian terms, with instrument deconvolution,
-  esds and a Williamson–Hall fit ([`microstructure.ts`](../src/core/diffraction/microstructure.ts)).
+- Size and microstrain from the Lorentzian terms, with instrument deconvolution
+  and esds ([`microstructure.ts`](../src/core/diffraction/microstructure.ts)).
 - Generalized Stephens microstrain, with terms computed from the Laue group
   ([`anisoStrain.ts`](../src/core/diffraction/anisoStrain.ts)).
 - Uniaxial microstrain on the powder page and uniaxial size in the core, a

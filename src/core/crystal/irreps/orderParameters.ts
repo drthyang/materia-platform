@@ -1,26 +1,15 @@
 /**
- * Order parameters beyond one irrep (docs/research/SUBGROUP_ENGINES.md §3.3,
- * §3.5; Campbell et al. 2006 §4.3–4.6; Stokes, van Orden & Campbell 2016):
- *
- *  - the irreps a child group allows, the inverse query (Bilbao's
- *    Get_irreps): for a subgroup S, every physically irreducible
- *    representation with n_j = (1/|S|) Σ_{x∈S} χ_j(x) > 0 — n_j is the
- *    dimension of the subspace S fixes — with that subspace (the
- *    order-parameter direction S allows) and its isotropy subgroup, a
- *    supergroup of S, equal to S exactly when the irrep reaches S alone;
- *  - the secondary irreps of an isotropy subgroup: the same list, minus the
- *    primary irrep;
- *  - coupled primary irreps: the isotropy subgroup of a superposition is the
- *    intersection of the isotropy subgroups, and which domain of the second
- *    order parameter is combined with the first changes the result, so every
- *    domain choice is made explicit: H₁ ∩ gH₂g⁻¹ over the distinct conjugates
- *    of H₂, grouped into conjugacy classes.
+ * The irreps a child group allows, the inverse query (Bilbao's Get_irreps;
+ * docs/research/SUBGROUP_ENGINES.md §3.3, §3.5; Campbell et al. 2006 §4.3–4.6;
+ * Stokes, van Orden & Campbell 2016): for a subgroup S, every physically
+ * irreducible representation with n_j = (1/|S|) Σ_{x∈S} χ_j(x) > 0 — n_j is the
+ * dimension of the subspace S fixes — with that subspace (the order-parameter
+ * direction S allows) and its isotropy subgroup, a supergroup of S, equal to S
+ * exactly when the irrep reaches S alone.
  */
 
 import type { FactorGroup } from "@/core/crystal/irreps/factorGroup";
-import type { SubgroupIdentity } from "@/core/crystal/isotropyTree";
-import { nameChild, keepsConventionalCell } from "@/core/crystal/irreps/childSetting";
-import { directionSymbol, indexSplit, type IndexSplit } from "@/core/crystal/irreps/isotropy";
+import { directionSymbol } from "@/core/crystal/irreps/isotropy";
 import type { PhysicalIrrep, StarIrreps } from "@/core/crystal/irreps/spaceGroupIrreps";
 import { symmetricEigenDecomposition } from "@/core/math/linalg";
 
@@ -110,67 +99,4 @@ export function irrepsFor(group: FactorGroup, stars: readonly StarIrreps[], elem
     }
   }
   return out;
-}
-
-/** The secondary irreps of an isotropy subgroup: the irreps it allows other than its primary one. */
-export function secondaryIrreps(group: FactorGroup, stars: readonly StarIrreps[], elements: readonly number[], primary: PhysicalIrrep): AllowedIrrep[] {
-  return irrepsFor(group, stars, elements).filter((a) => a.irrep !== primary);
-}
-
-/** One child of two coupled order parameters, for one choice of the second one's domain. */
-export interface CoupledChild {
-  readonly elements: readonly number[];
-  /** The element g that carries the second isotropy subgroup to the domain combined: H₁ ∩ gH₂g⁻¹ (its operation, translations modulo T″). */
-  readonly domain: { readonly element: number; readonly xyz: string };
-  /** How many of the second subgroup's distinct conjugates give this class. */
-  readonly domainChoices: number;
-  readonly index: IndexSplit;
-  readonly cellMultiplying: boolean;
-  readonly identity: SubgroupIdentity;
-}
-
-const conjugate = (group: FactorGroup, g: number, H: readonly number[]): number[] =>
-  H.map((h) => group.table[group.table[g]![h]!]![group.inverse[g]!]!).sort((a, b) => a - b);
-
-/**
- * The children of two coupled order parameters with isotropy subgroups H₁
- * and H₂ (factor-group elements): H₁ ∩ gH₂g⁻¹ for every distinct conjugate
- * of H₂, one entry per conjugacy class of the result, the domain choice that
- * first gave it recorded, smallest index first.
- */
-export function coupledIsotropy(group: FactorGroup, H1: readonly number[], H2: readonly number[]): CoupledChild[] {
-  const F = group.elements.length;
-  const in1 = new Uint8Array(F);
-  for (const h of H1) in1[h] = 1;
-  const seen = new Set<string>();
-  const classes = new Map<string, { elements: number[]; g: number; count: number }>();
-  const canonical = (K: readonly number[]): string => {
-    let best: string | null = null;
-    for (let g = 0; g < F; g++) {
-      const k = conjugate(group, g, K).join(",");
-      if (best === null || k < best) best = k;
-    }
-    return best!;
-  };
-  for (let g = 0; g < F; g++) {
-    const C = conjugate(group, g, H2);
-    const key = C.join(",");
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const K = C.filter((x) => in1[x]);
-    const c = canonical(K);
-    const cur = classes.get(c);
-    if (cur) cur.count++;
-    else classes.set(c, { elements: K, g, count: 1 });
-  }
-  return [...classes.values()]
-    .map(({ elements, g, count }) => ({
-      elements,
-      domain: { element: g, xyz: group.operations[g]!.xyz },
-      domainChoices: count,
-      index: indexSplit(group, elements),
-      cellMultiplying: !keepsConventionalCell(group, elements),
-      identity: nameChild(group, elements),
-    }))
-    .sort((a, b) => b.elements.length - a.elements.length);
 }

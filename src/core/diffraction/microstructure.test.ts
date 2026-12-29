@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { extractSizeStrain, williamsonHall, type PeakBreadth } from "@/core/diffraction/microstructure";
+import { extractSizeStrain } from "@/core/diffraction/microstructure";
 
 describe("extractSizeStrain", () => {
   it("matches the GSAS-II Scherrer constant D = 18000·K·λ/(π·X)", () => {
@@ -59,25 +59,5 @@ describe("extractSizeStrain", () => {
     const r = extractSizeStrain({ x: 10, y: 4, wavelength: 1.0, instrument: { y: 6 } });
     expect(r.strain.value).toBe(0);
     expect(r.notes.join(" ")).toMatch(/below the resolution/);
-  });
-});
-
-describe("williamsonHall", () => {
-  it("recovers a known size and strain from synthetic β·cosθ = Kλ/D + 4ε·sinθ", () => {
-    const wavelength = 1.5406;
-    const K = 0.9;
-    const D = 500; // Å (50 nm)
-    const eps = 0.002; // 0.2%
-    const DEG = Math.PI / 180;
-    const peaks: PeakBreadth[] = [10, 20, 35, 50, 65, 80].map((twoTheta) => {
-      const th = (twoTheta / 2) * DEG;
-      // β(2θ, rad) = Kλ/(D cosθ) + 4ε tanθ; convert to degrees for the input.
-      const betaRad = (K * wavelength) / (D * Math.cos(th)) + 4 * eps * Math.tan(th);
-      return { thetaDeg: twoTheta / 2, breadthDeg: betaRad / DEG };
-    });
-    const r = williamsonHall(peaks, wavelength, K);
-    expect(r.sizeNm).toBeCloseTo(D / 10, 4);
-    expect(r.strain).toBeCloseTo(eps, 6);
-    expect(r.rSquared).toBeGreaterThan(0.999);
   });
 });
