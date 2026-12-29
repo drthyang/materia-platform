@@ -26,7 +26,7 @@ import { gsas2Isotopes, refuseUnknownLength, speciesReadme } from "@/core/export
 import { structureToPcr, type PcrExportOptions, type PcrPhase } from "@/core/export/fullprof";
 import {
   instrumentToInstprm, buildGpxScript, gsas2InstrumentValues, gsas2SampleTerms, gsas2ShlFloorNote, patchInstprm, GSAS2_CW_NO_SAMPLE_TERMS,
-  type RefinedInstrumentProfile, type TofBankGeometry,
+  instprmBlock, type RefinedInstrumentProfile, type TofBankGeometry,
 } from "@/core/export/gsas2";
 import { isGsasPrm, readGsasPrmFile } from "@/core/diffraction/gsasPrm";
 import { readInstprmFile } from "@/core/diffraction/gsasInstprm";
@@ -69,7 +69,7 @@ export interface BundleOptions {
   readonly magneticLabel?: string;
   /** The user's original instrument file (verbatim). When it is a single-bank
    *  GSAS-II `.instprm`, the refined profile is patched into a copy of it
-   *  (every other line kept) instead of regenerating from the lossy instrument
+   *  (every other value kept) instead of regenerating from the lossy instrument
    *  model; the untouched original always ships alongside. */
   readonly rawInstrument?: { readonly name: string; readonly text: string; readonly bank?: number };
   /** A statement on the instrument file's origin for the README, when it is not the user's own (a default shipped with the app). */
@@ -117,30 +117,6 @@ function isInstprm(name: string, text: string): boolean {
     || /(^|\n)\s*Type\s*:\s*(PNT|PXC|PNC)\b/i.test(text);
 }
 
-/**
- * The one bank of a multi-bank GSAS-II `.instprm` ("#Bank N: …" blocks) that
- * the session used, as a single-bank file with the block's lines verbatim. The
- * bank is the one whose difC is the instrument's as loaded (bank numbers are
- * not kept with the instrument). Undefined for a single-bank file, off TOF, or
- * when no block matches.
- */
-function sessionBankOfInstprm(text: string, instrument: InstrumentParameters | undefined): { text: string; bank: number } | undefined {
-  if (instrument?.kind !== "tof") return undefined;
-  const lines = text.split(/\r?\n/);
-  const starts = lines.map((l, i) => (/^\s*#\s*Bank\s+\d+/i.test(l) ? i : -1)).filter((i) => i >= 0);
-  if (starts.length < 2) return undefined;
-  for (let b = 0; b < starts.length; b++) {
-    const block = lines.slice(starts[b]! + 1, b + 1 < starts.length ? starts[b + 1]! : lines.length);
-    const difC = block.map((l) => l.match(/(?:^|;)\s*difC\s*:\s*(-?\d[\d.eE+-]*)/i)).find((m) => m)?.[1];
-    if (difC === undefined || Math.abs(parseFloat(difC) - instrument.difC) > 1e-9 * Math.abs(instrument.difC)) continue;
-    const bank = parseInt(lines[starts[b]!]!.match(/#\s*Bank\s+(\d+)/i)![1]!, 10);
-    // One key:value per line, as patchInstprm reads it.
-    const body = block.flatMap((l) => (l.trim().startsWith("#") ? [l] : l.split(";"))).filter((l) => l.trim() !== "");
-    return { text: ["#GSAS-II instrument parameter file; do not add/delete items!", ...body].join("\n") + "\n", bank };
-  }
-  return undefined;
-}
-
 /** The kept instrument file as the page's reader gives it, or undefined for a file it refuses and for any other format. */
 function instrumentFileOf(raw: BundleOptions["rawInstrument"]): InstrumentFile | undefined {
   if (!raw || !(isGsasPrm(raw.text) || isInstprm(raw.name, raw.text))) return undefined;
@@ -155,22 +131,18 @@ function instrumentFileOf(raw: BundleOptions["rawInstrument"]): InstrumentFile |
  * The bank of that file the session uses: the one recorded with the file, else
  * its only bank, else the one with the instrument's difC or wavelength.
  */
-function sessionBank(raw: BundleOptions["rawInstrument"], instrument: InstrumentParameters | undefined): InstrumentBank | undefined {
-  const banks = instrumentFileOf(raw)?.banks.filter((b) => b.parameters.kind === instrument?.kind) ?? [];
+function sessionBank(raw: BundleOptions["rawInstrument"], instrument: InstrumentParameters | undefined) {
+  const file = instrumentFileOf(raw);
+  const banks = file?.banks.filter((b) => b.parameters.kind === instrument?.kind) ?? [];
   const place = (p: InstrumentParameters): number => (p.kind === "tof" ? p.difC : p.wavelength);
   const same = (b: InstrumentBank): boolean => Math.abs(place(b.parameters) - place(instrument!)) <= 1e-9 * Math.abs(place(instrument!));
-  return (raw?.bank !== undefined ? banks.find((b) => b.bank === raw.bank) : undefined) ?? (banks.length === 1 ? banks[0] : banks.find(same));
+  if (raw?.bank !== undefined) return { file, bank: banks.find((b) => b.bank === raw.bank) };
+  return { file, bank: banks.length === 1 ? banks[0] : banks.find(same) };
 }
 
 /** The bank's 2θ, flight path and azimuth as its reader took them, of a time-of-flight bank. */
 function bankGeometry(bank: InstrumentBank | undefined): TofBankGeometry | undefined {
-  if (bank?.parameters.kind !== "tof") return undefined;
-  const e = bank.extras;
-  return {
-    ...(e.twoTheta !== undefined ? { twoTheta: e.twoTheta } : {}),
-    ...(e.flightPath !== undefined ? { flightPath: e.flightPath } : {}),
-    ...(e.azimuth !== undefined ? { azimuth: e.azimuth } : {}),
-  };
+  return bank?.parameters.kind === "tof" ? bank.extras : undefined;
 }
 
 /**
@@ -551,7 +523,7 @@ export function fullprofBundle(structure: StructureModel, dataset: DiffractionDa
     const prof = opts.profile;
     let instrument = opts.instrument;
     if (instrument?.kind === "tof" && prof?.tof) instrument = { ...instrument, ...prof.tof };
-    const bank = bankGeometry(sessionBank(opts.rawInstrument, opts.instrument))?.twoTheta;
+    const bank = bankGeometry(sessionBank(opts.rawInstrument, opts.instrument).bank)?.twoTheta;
     const tofShape = pcrTofShape(prof, instrument) ?? tofShapeFromParams(opts.params, opts.instrument);
     const caglioti = prof?.caglioti
       ?? (prof?.peakWidth !== undefined ? { u: 0, v: 0, w: (prof.peakWidth * 100) ** 2 } : undefined);
@@ -672,10 +644,7 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
     extraCifs.push({ cifFile, phaseName });
   });
 
-  // The instrument, carrying the refined profile in GSAS-II units. A loaded
-  // single-bank `.instprm` is patched (every other line kept verbatim) and the
-  // untouched original ships alongside; a multi-bank file goes verbatim; with
-  // no `.instprm` a complete one is generated from the model + refined profile.
+  // Patch the session's bank where it was read whole, otherwise generate it from the model.
   let instprmFile: string | undefined;
   let instprmMode: InstprmMode | undefined;
   let instNotes: string[] = [];
@@ -694,17 +663,24 @@ export function gsas2Bundle(structure: StructureModel, dataset: DiffractionDatas
       : { values: {}, notes: [] as string[] };
     instNotes = mapped.notes;
     const raw = opts.rawInstrument;
-    // A multi-bank file: the session's bank alone, so that GSAS-II reads the instrument the fit used.
-    const oneBank = raw && isInstprm(raw.name, raw.text) ? sessionBankOfInstprm(raw.text, opts.instrument) : undefined;
-    const instprmText = raw && isInstprm(raw.name, raw.text) ? oneBank?.text ?? raw.text : undefined;
-    const bank = sessionBank(raw, inst);
-    if (raw && instprmText !== undefined && readWhole(instrumentFileOf(raw), bank)) {
-      instprmBank = oneBank?.bank;
-      const patched = Object.keys(mapped.values).length > 0 ? patchInstprm(instprmText, mapped.values) : undefined;
+    const { file, bank } = sessionBank(raw, inst);
+    if (raw && isInstprm(raw.name, raw.text) && readWhole(file, bank)) {
+      const number = bank?.bank ?? undefined;
+      const block = number !== undefined ? instprmBlock(raw.text, number) : undefined;
+      // The X-ray constants the fit used where they are not the file's; one left alone keeps the file's own digits.
+      const values: Record<string, number> = { ...mapped.values };
+      const used = dataset.radiation;
+      if (used.kind === "xray" && bank?.parameters.kind === "constantWavelength") {
+        const { polarization, kAlpha2 } = bank.parameters;
+        if (used.polarization !== undefined && used.polarization !== polarization) values["Polariz."] = used.polarization;
+        if (used.kAlpha2 && used.kAlpha2.ratio !== kAlpha2?.ratio) values["I(L2)/I(L1)"] = used.kAlpha2.ratio;
+      }
+      const patched = Object.keys(values).length > 0 ? patchInstprm(block ?? raw.text, values) : undefined;
       if (patched !== undefined) {
         instprmFile = `${name}.instprm`;
         entries.push({ name: instprmFile, data: patched });
         instprmMode = "patched";
+        if (block !== undefined) instprmBank = number;
         rawInstrName = addVerbatim(entries, raw, reserved);
       } else {
         instprmFile = sanitizeFilename(raw.name) || `${name}.instprm`;
@@ -967,7 +943,7 @@ function gsas2Readme(r: {
     `script rather than written directly.`,
   ];
   if (r.instprmMode === "patched") {
-    lines.push(``, `Instrument: ${r.instprmFile} is ${r.instprmBank !== undefined ? `bank ${r.instprmBank} of your original .instprm (the bank this fit used)` : "your original .instprm"} with the refined profile`, `(zero, peak shape${sc ? "" : ", calibration"}) written in; every other line is unchanged.`, `The untouched original is ${r.rawInstrName}.`);
+    lines.push(``, `Instrument: ${r.instprmFile} is ${r.instprmBank !== undefined ? `bank ${r.instprmBank} of your original .instprm (the bank this fit used)` : "your original .instprm"} with the refined profile`, `(zero, peak shape, calibration) and any edited X-ray constants written in where the file has them; every other value is unchanged.`, `The untouched original is ${r.rawInstrName}.`);
   } else if (r.instprmMode === "verbatim") {
     lines.push(``, `Instrument: ${r.instprmFile} is your original .instprm, used verbatim (a multi-bank`, `file is not patched) — refine the profile in GSAS-II before comparing.`);
   } else if (r.instprmMode === "generated") {
