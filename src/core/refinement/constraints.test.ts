@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { RefinementParameter } from "@/core/refinement/types";
+import { withValidUserTies } from "@/app/powderSession";
 import { USER_TIE_GROUP, type ParsedTie, checkEqualTies, complementOf, esdsWithTies, isUserTie, parseTie, remainderOf, renamedTie, resolveTies, tieReferences, tieStepLabel, withEqualTies } from "@/core/refinement/constraints";
 import { refine } from "@/core/refinement/engine";
 
@@ -150,6 +151,28 @@ describe("equal-value ties the user makes", () => {
     expect(values.occ_B2).toBeCloseTo(0.3, 12);
   });
 
+  it.each([
+    // K = 0.6 and Li = 1 − K; then K = 1 − Na at Na = 0.3: K 0.7, Li = 1 − (1 − Na) = Na, 0.3.
+    { was: "a complement", first: { complement: ["occ_K", "occ_Li"] as const }, expression: "= occ_Na", value: 0.3 },
+    // Li = K; then K = 1 − Na: both 1 − Na, 0.7.
+    { was: "an equal tie", first: { equal: ["occ_K", "occ_Li"] }, expression: "= -1*occ_Na+1", value: 0.7 },
+  ])("a complement takes along what followed its second occupancy by $was", ({ first, expression, value }) => {
+    const alkali = withEqualTies([row("occ_Na", "occupancy", 0.3), row("occ_K", "occupancy", 0.6), row("occ_Li", "occupancy", 0.1)], first);
+    const tied = withValidUserTies(withEqualTies(alkali, { complement: ["occ_Na", "occ_K"] }));
+    expect(tied.map((p) => p.expression)).toEqual([undefined, "= -1*occ_Na+1", expression]);
+    expect(tied[1]!.value).toBeCloseTo(0.7, 12);
+    expect(tied[2]!.value).toBeCloseTo(value, 12);
+    expect(tied[2]).toMatchObject({ fixed: true, group: USER_TIE_GROUP });
+  });
+
+  it("a row released in the call that ties its leader keeps its value", () => {
+    // Li = 1 − 0.6 = 0.4 stays 0.4, whether K becomes 1 − Na (0.7) or Na (0.3).
+    const alkali = withEqualTies([row("occ_Na", "occupancy", 0.3), row("occ_K", "occupancy", 0.6), row("occ_Li", "occupancy", 0.1)], { complement: ["occ_K", "occ_Li"] });
+    for (const tie of [{ complement: ["occ_Na", "occ_K"] as const }, { equal: ["occ_Na", "occ_K"] }]) {
+      expect(withEqualTies(alkali, { ...tie, release: ["occ_Li"] })[2]).toEqual(row("occ_Li", "occupancy", 0.4, { initialValue: 0.1, fixed: true }));
+    }
+  });
+
   it("refuses what cannot be tied", () => {
     expect(() => checkEqualTies(rows, { equal: ["B_W1"] })).toThrow(/at least two/);
     expect(() => checkEqualTies(rows, { equal: ["B_W1", "B_W1"] })).toThrow(/twice/);
@@ -158,8 +181,14 @@ describe("equal-value ties the user makes", () => {
     expect(() => checkEqualTies(rows, { equal: ["B_O1", "B_Cr_W1"] })).toThrow(/already tied by the model/);
     expect(() => checkEqualTies(rows, { equal: ["B_W1", "zz"] })).toThrow(/no parameter zz/);
     expect(() => checkEqualTies(rows, { release: ["B_O1"] })).toThrow(/not held by a tie/);
+    expect(() => checkEqualTies(rows, { equal: ["B_W1", "B_O1"], release: ["B_O1"] })).toThrow(/B_O1 is not held by a tie/);
     expect(() => checkEqualTies([row("scale", "scale", 1), row("s2", "scale", 1)], { equal: ["scale", "s2"] })).toThrow(/not tied this way/);
     expect(() => checkEqualTies(rows, {})).toThrow(/pass `equal`/);
+    // Each tie is checked against the rows as the ones before it in the same call leave them.
+    const sites = [row("occ_O2", "occupancy", 0.9), row("occ_Na1", "occupancy", 0.8), row("occ_K1", "occupancy", 0.1)];
+    expect(() => checkEqualTies(sites, { equal: ["occ_O2", "occ_Na1"], complement: ["occ_Na1", "occ_O2"] })).toThrow("occ_Na1 is itself tied (= occ_O2)");
+    expect(() => checkEqualTies(sites, { groups: [["occ_O2", "occ_Na1"], ["occ_Na1", "occ_K1"]] })).toThrow("occ_Na1 is itself tied (= occ_O2)");
+    expect(checkEqualTies(sites, { equal: ["occ_O2", "occ_Na1"], complement: ["occ_O2", "occ_K1"] })).toEqual({ unchanged: false });
   });
 
   it("makes a disorder's second occupancy one minus the first, and holds whole ADPs equal mode by mode (EADP)", () => {

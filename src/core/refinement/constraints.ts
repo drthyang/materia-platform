@@ -91,9 +91,7 @@ export function renamedTie(expression: string, rename: (id: string) => string): 
     return `= ${sign}hypot(${tie.refIds.map(rename).join(", ")})`;
   }
   if (tie.kind === "sum") return sumTie(tie.constant, tie.factor, tie.refIds.map(rename));
-  const factor = tie.factor === 1 ? "" : `${tie.factor}*`;
-  const constant = tie.constant === 0 ? "" : `${tie.constant > 0 ? "+" : ""}${tie.constant}`;
-  return `= ${factor}${rename(tie.refId)}${constant}`;
+  return linearTie(rename(tie.refId), tie.factor, tie.constant);
 }
 
 const referencesOf = (tie: ParsedTie): readonly string[] => (tie.kind === "linear" ? [tie.refId] : tie.refIds);
@@ -497,8 +495,12 @@ export function tieStepLabel(update: EqualTieUpdate): string {
 /** The kinds a user may tie to one value: an ADP's B or U modes, an occupancy. */
 const TIEABLE_KINDS: ReadonlySet<RefinementParameter["kind"]> = new Set<RefinementParameter["kind"]>(["bIso", "uAniso", "occupancy"]);
 
+/** A linear tie as written: `= leader`, `= factor*leader+constant`. */
+const linearTie = (leader: string, factor: number, constant: number): string =>
+  `= ${factor === 1 ? "" : `${factor}*`}${leader}${constant === 0 ? "" : `${constant > 0 ? "+" : ""}${constant}`}`;
+
 /** The tie of the second of two occupancies to one minus the first. */
-export const complementOf = (leader: string): string => `= -1*${leader}+1`;
+export const complementOf = (leader: string): string => linearTie(leader, -1, 1);
 
 /** A sum tie as written: `= c - f*sum(a, b, …)`, the constant and the factor left out when 0 and 1. */
 function sumTie(constant: number, factor: number, refIds: readonly string[]): string {
@@ -514,7 +516,7 @@ function sumTie(constant: number, factor: number, refIds: readonly string[]): st
  * (`= -1*a+1`, or `+0.95`), for more `= 1 - sum(a, b, …)`.
  */
 export const remainderOf = (others: readonly string[], total = 1): string =>
-  others.length === 1 ? (total === 1 ? complementOf(others[0]!) : `= -1*${others[0]!}+${total}`) : sumTie(total, -1, others);
+  others.length === 1 ? linearTie(others[0]!, -1, total) : sumTie(total, -1, others);
 
 /**
  * The rows with each of `ids`, a tied row, at the value its tie gives now.
@@ -554,8 +556,7 @@ export function withCurrentTies(params: readonly RefinementParameter[]): Refinem
     const esd = tie.kind === "linear" && leader !== undefined ? Math.abs(tie.factor) * leader : undefined;
     const moved = value !== row.value;
     if (!moved && (tie.kind !== "linear" || row.esd === undefined || row.esd === esd)) continue;
-    const { esd: _old, ...rest } = row;
-    now.set(row.id, { ...rest, value, ...(esd !== undefined ? { esd } : {}) });
+    now.set(row.id, { ...withoutEsd(row), value, ...(esd !== undefined ? { esd } : {}) });
   }
   return params.map((p) => now.get(p.id)!);
 }
@@ -566,16 +567,25 @@ const equalGroups = (update: EqualTieUpdate): (readonly string[])[] => [...(upda
  * Check a tie change against the rows: throws on one that cannot be made
  * (fewer than two rows, mixed kinds, a kind that is not tied this way, a
  * leader that is itself tied, a row the model already ties, a release of a
- * row no user tie holds). Returns whether it would change nothing.
+ * row no user tie holds), each tie after the ones before it. Returns whether
+ * it would change nothing.
  */
 export function checkEqualTies(params: readonly RefinementParameter[], update: EqualTieUpdate): { readonly unchanged: boolean } {
-  const byId = new Map(params.map((p) => [p.id, p]));
+  // The rows as the ties checked so far leave them.
+  let rowsNow = params;
   const row = (id: string): RefinementParameter => {
-    const p = byId.get(id);
+    const p = rowsNow.find((q) => q.id === id);
     if (!p) throw new Error(`no parameter ${id}`);
     return p;
   };
   let unchanged = true;
+  if (update.release) {
+    if (update.release.length === 0) throw new Error("name the tied parameters to release");
+    for (const id of update.release) {
+      if (!isUserTie(row(id))) throw new Error(`${id} is not held by a tie made with tie_parameters`);
+    }
+    unchanged = false;
+  }
   for (const ids of equalGroups(update)) {
     if (ids.length < 2) throw new Error("a tie needs at least two parameters: the leader first, then the ones that follow it");
     if (new Set(ids).size !== ids.length) throw new Error("a parameter is named twice");
@@ -589,6 +599,7 @@ export function checkEqualTies(params: readonly RefinementParameter[], update: E
       if (f.expression && !isUserTie(f)) throw new Error(`${f.id} is already tied by the model (${f.expression})`);
       if (!(isUserTie(f) && f.expression === `= ${leader.id}`)) unchanged = false;
     }
+    rowsNow = withEqualTies(rowsNow, { equal: ids });
   }
   if (update.complement) {
     const [a, b] = update.complement;
@@ -599,13 +610,6 @@ export function checkEqualTies(params: readonly RefinementParameter[], update: E
     if (follower.expression && !isUserTie(follower)) throw new Error(`${follower.id} is already tied by the model (${follower.expression})`);
     if (follower.expression !== complementOf(leader.id)) unchanged = false;
   }
-  if (update.release) {
-    if (update.release.length === 0) throw new Error("name the tied parameters to release");
-    for (const id of update.release) {
-      if (!isUserTie(row(id))) throw new Error(`${id} is not held by a tie made with tie_parameters`);
-    }
-    unchanged = false;
-  }
   if (equalGroups(update).length === 0 && !update.complement && !update.release) throw new Error("pass `equal`, `release`, or both");
   return { unchanged };
 }
@@ -613,48 +617,35 @@ export function checkEqualTies(params: readonly RefinementParameter[], update: E
 /** A row without the esd stored on it: a released one carries its leader's, which is not its own any more. */
 export const withoutEsd = ({ esd: _esd, ...row }: RefinementParameter): RefinementParameter => row;
 
+/** A row with its tie taken off: it comes back fixed at its value. */
+export const untied = ({ expression: _e, group: _g, ...row }: RefinementParameter): RefinementParameter => ({ ...row, fixed: true });
+
 /**
  * The rows with the tie change applied. `equal`'s first id leads (and each
  * group's): the others take its value and follow it ("= leader", fixed,
- * tagged USER_TIE_GROUP), and a row that followed one of them now follows the
- * leader with its own factor and constant (ties are not chained). A complement's second occupancy becomes one
- * minus the first. A released row keeps its value, fixed, without an esd. Check with
- * checkEqualTies first.
+ * tagged USER_TIE_GROUP). A complement's second occupancy becomes one minus the
+ * first. A row that followed a new follower now follows the leader, by what
+ * the two ties give together (ties are not chained). A released row keeps its
+ * value, fixed, without an esd. Check with checkEqualTies first.
  */
 export function withEqualTies(params: readonly RefinementParameter[], update: EqualTieUpdate): RefinementParameter[] {
   let out: RefinementParameter[] = [...params];
-  for (const ids of equalGroups(update)) {
+  const released = new Set(update.release ?? []);
+  // Each tie as follower = factor·leader + constant.
+  const ties: { readonly ids: readonly string[]; readonly factor: number; readonly constant: number }[] = equalGroups(update).map((ids) => ({ ids, factor: 1, constant: 0 }));
+  if (update.complement) ties.push({ ids: update.complement, factor: -1, constant: 1 });
+  for (const { ids, factor, constant } of ties) {
     const leader = out.find((p) => p.id === ids[0]);
     if (!leader) continue;
     const followers = new Set(ids.slice(1));
-    const follow = (p: RefinementParameter): RefinementParameter => ({ ...p, value: leader.value, fixed: true, expression: `= ${leader.id}`, group: USER_TIE_GROUP });
-    // A row that followed a new follower now reads the leader, keeping its own
-    // factor and constant: a complement 1 − A2 becomes 1 − A1, not = A1.
-    const repoint = (p: RefinementParameter): RefinementParameter => {
-      const tie = parseTie(p.expression!);
-      if (tie.kind !== "linear") return p;
-      const expression = tie.factor === 1 && tie.constant === 0 ? `= ${leader.id}`
-        : tie.factor === -1 && tie.constant === 1 ? complementOf(leader.id)
-        : `= ${tie.factor}*${leader.id}${tie.constant === 0 ? "" : `${tie.constant > 0 ? "+" : ""}${tie.constant}`}`;
-      return { ...p, value: tie.factor * leader.value + tie.constant, fixed: true, expression, group: USER_TIE_GROUP };
-    };
+    const follow = (p: RefinementParameter, f: number, c: number): RefinementParameter =>
+      ({ ...p, value: f * leader.value + c, fixed: true, expression: linearTie(leader.id, f, c), group: USER_TIE_GROUP });
     out = out.map((p) => {
-      if (followers.has(p.id)) return follow(p);
-      if (isUserTie(p) && followers.has(tieReferences(p.expression!)[0] ?? "")) return repoint(p);
-      return p;
+      if (followers.has(p.id)) return follow(p, factor, constant);
+      const tie = isUserTie(p) && !released.has(p.id) ? parseTie(p.expression!) : null;
+      // K = 1 − Na and Li = 1 − K give Li = Na.
+      return tie?.kind === "linear" && followers.has(tie.refId) ? follow(p, tie.factor * factor, tie.factor * constant + tie.constant) : p;
     });
   }
-  if (update.complement) {
-    const [a, b] = update.complement;
-    const leader = out.find((p) => p.id === a);
-    if (leader) out = out.map((p) => (p.id === b ? { ...p, value: 1 - leader.value, fixed: true, expression: complementOf(leader.id), group: USER_TIE_GROUP } : p));
-  }
-  const released = new Set(update.release ?? []);
-  return out.map((p) => {
-    if (released.has(p.id) && isUserTie(p)) {
-      const { expression: _e, group: _g, ...rest } = withoutEsd(p);
-      return { ...rest, fixed: true };
-    }
-    return p;
-  });
+  return out.map((p) => (released.has(p.id) && isUserTie(p) ? untied(withoutEsd(p)) : p));
 }
