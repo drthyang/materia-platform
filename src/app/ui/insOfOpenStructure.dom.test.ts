@@ -75,7 +75,12 @@ async function app() {
     said.length = 0;
     await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
     const done = (): string | undefined => said.find((t) => /Loaded|Replaced|Added phase|Opened project|failed|Could not/.test(t));
-    for (let i = 0; i < 300 && !done(); i++) await settle(20);
+    for (let i = 0; i < 300 && !done(); i++) {
+      // A project opened over unsaved work: the window asks first.
+      const discard = [...host.querySelectorAll<HTMLButtonElement>(".wb-close-dialog button")].find((b) => b.textContent === "Discard");
+      if (discard) await act(async () => discard.click());
+      await settle(20);
+    }
     await settle();
     return done() ?? "nothing said";
   };
