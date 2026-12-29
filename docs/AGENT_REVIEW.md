@@ -59,8 +59,8 @@ under `examples/mn3ga-350k`: its GSAS-II magnetic comparison runs in CI.
 
 ### Larger items, not fixed
 
-1. **CI runs none of the external comparisons.** The GSAS-II, SHELXL, FullProf
-   and WinGX tests read git-ignored data. Committing small public reference
+1. **CI runs none of the external comparisons.** The GSAS-II, SHELXL and
+   FullProf tests read git-ignored data. Committing small public reference
    fixtures, as `pdffit2Golden.ts` does, would put them in CI. Done for the
    Mn₃Ga 350 K magnetic structure (GSAS-II), whose data are published.
 2. **The 8 %-of-largest floor** in residual-peak detection. Drop it when every

@@ -562,7 +562,7 @@ approximate, however plausible its output looks.
   the others. The total is 1 unless the user sets a vacancy (Occupancy group;
   `set_site_ties` `totals` for the Agent on the powder page, not yet on the PDF
   page). A last occupancy driven outside [0, 1] is warned of, never clamped.
-  MCP's powder tools keep a soft Σ restraint. In a magnetic refinement their
+  In a magnetic refinement their
   moments can be tied too. One diffraction pattern or G(r) sees a shared
   site's species only through their summed scattering: with three or more
   species free, most combinations are not determined, and the fit reports

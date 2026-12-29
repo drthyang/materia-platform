@@ -175,14 +175,14 @@ this work, one builder at a time.
 - The core already has a powder fit of several phases against one pattern
   ([`buildMultiPhasePowderProblem`](../src/core/workflow/multiPhase.ts)). A joint
   fit of one structure against several PDF datasets
-  (`buildMultiDatasetPdfProblem`) reached no page and was taken out; the last
-  commit with it is `576c0661`. The joint powder builder follows both.
+  (`buildMultiDatasetPdfProblem`) reached no page and was taken out; commit
+  `576c0661` still has it. The joint powder builder follows both.
 - The propagation-vector search works from d-spacings alone, so it does not
   care which bank a peak came from.
 
-One caution on the precedent: the multi-dataset PDF fit exists in the core
-only. The PDF page loads one dataset, and no worker, tool or screen calls that
-builder. So there is a precedent for the mathematics and none for the screen.
+One caution on the precedent: the multi-dataset PDF fit never had a page, a
+worker or a tool. So there is a precedent for the mathematics and none for the
+screen.
 
 ## 2. The model: what is shared and what is per bank
 

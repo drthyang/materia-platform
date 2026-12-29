@@ -329,8 +329,8 @@ symmetry-allowed modes.
 2. PDF-aware `assess_refinement` bands and PDF next-step suggestions. The
    assessment knows only powder and single-crystal modes.
 3. Multi-dataset co-refinement: one structure against several G(r), each with its
-   own scale, Qdamp and Qbroad. A core builder without a page was taken out; the
-   last commit with it is `576c0661`.
+   own scale, Qdamp and Qbroad. A core builder without a page was taken out;
+   commit `576c0661` still has it.
 4. Esds and GoF from independent points on the Nyquist grid (§8).
 5. r-range presets.
 

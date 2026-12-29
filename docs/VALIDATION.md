@@ -11,7 +11,7 @@ test or a comparison recorded here. What is only approximate is listed in
 2. Key calculators have **golden-value** tests: a known input gives a recorded
    output, and the test fails if the number changes, so nothing drifts silently.
 3. Selected end-to-end examples are compared with established tools where
-   feasible: GSAS-II, FullProf, PDFfit2, diffpy.mpdf and WinGX. Agreement and
+   feasible: GSAS-II, FullProf, PDFfit2 and diffpy.mpdf. Agreement and
    tolerances are recorded below.
 4. The docs state plainly which features are *validated* and which are
    *approximate*.
@@ -138,8 +138,8 @@ Golden inputs live in two places:
 - **Committed fixtures** run everywhere, including CI — for example the PDFfit2
   curves in `core/pdf/pdffit2Golden.ts` and the diffpy.mpdf curves in
   `core/magnetic/mpdfGolden.ts` and `mnoGolden.ts`.
-- **Real measured data** in the git-ignored `data/` folder (GSAS-II, FullProf
-  and WinGX outputs), read through `src/testSupport`; these tests skip when
+- **Real measured data** in the git-ignored `data/` folder (GSAS-II and
+  FullProf outputs), read through `src/testSupport`; these tests skip when
   the folder is absent.
 
 ### The local magnetic data folder

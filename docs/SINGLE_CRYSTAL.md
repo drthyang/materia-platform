@@ -403,8 +403,8 @@ reduction (§2.3).
 
 A correction from the crystal's faces (neutron μ from the composition, crystal
 shape, transmission and face indexing) was written but reached no page. It was
-taken out on 2026-12-28; the last commit with it, and with its check against
-WinGX, is `576c0661`.
+taken out on 2026-12-28; commit `576c0661` still has it, with its check against
+WinGX.
 
 ## 4. References
 

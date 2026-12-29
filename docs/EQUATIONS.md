@@ -1007,8 +1007,8 @@ BIC = χ² + k·ln n
 ## 15. Absorption
 
 MATERIA does not correct single-crystal data for absorption. The transmission
-integral and the neutron μ from the composition had no page; the last commit with
-them is `576c0661`. The powder correction is under "Cylinder absorption".
+integral and the neutron μ from the composition had no page and were taken out;
+commit `576c0661` still has them. The powder correction is under "Cylinder absorption".
 
 ## 16. Equations written more than once
 

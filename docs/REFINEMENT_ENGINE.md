@@ -252,7 +252,7 @@ The real-space PDF model supplies a much larger set through a fused pass
   isotropic B, anisotropic U, and position-shift mode amplitudes. Unlike the
   powder columns, these work with restraints.
 - **Finite-difference kinds:** cell, sratio/rcut, tie-referenced parameters,
-  and every multi-phase, multi-dataset or mPDF problem.
+  and every multi-phase or mPDF problem.
 - **`gradChi2` contract.** `buildPdfProblem` also returns the complete scalar
   gradient ∇χ²(p): analytic columns where available, central differences
   elsewhere. The NUTS sampler consumes it.
