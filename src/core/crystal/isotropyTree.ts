@@ -31,6 +31,7 @@
  * realization and projective small representations — deliberately absent.
  */
 
+import { freeLabel } from "@/core/crystal/siteLabels";
 import type { Mat3, Vec3 } from "@/core/math/types";
 import type { StructureModel, SymmetryOperation, AtomSite } from "@/core/crystal/types";
 import { applyOperation, equivalentPositions, parseSymmetryOperation } from "@/core/crystal/symmetry";
@@ -368,6 +369,7 @@ export function realizeSubgroup(
   identity?: SubgroupIdentity,
 ): StructureModel {
   const sites: AtomSite[] = [];
+  const taken = new Set(parent.sites.map((s) => s.label));
   for (const site of parent.sites) {
     const orbit = equivalentPositions(parent.spaceGroup.operations, site.position);
     // Group the parent orbit into subgroup orbits.
@@ -377,32 +379,10 @@ export function realizeSubgroup(
       if (found) found.push(atom);
       else classes.push([atom]);
     }
-    // One child site per class; keep the original stored position as the
-    // representative of its own class. Split labels get base-26 letter
-    // suffixes (a…z, aa, ab, …), advanced past any collision with existing
-    // parent labels or already-emitted child labels — everything downstream
-    // (bindings, seeds, exports) is keyed by site label.
-    const taken = new Set<string>([...parent.sites.map((s) => s.label), ...sites.map((s) => s.label)]);
-    const suffix = (n: number): string => {
-      let s = "";
-      let x = n;
-      do {
-        s = String.fromCharCode(97 + (x % 26)) + s;
-        x = Math.floor(x / 26) - 1;
-      } while (x >= 0);
-      return s;
-    };
+    // Keep the original position as the representative of its own class.
     classes.forEach((cls, ci) => {
       const rep = cls.find((p) => samePos(p, site.position)) ?? cls[0]!;
-      let label = site.label;
-      if (classes.length > 1) {
-        let k = ci;
-        do {
-          label = `${site.label}${suffix(k)}`;
-          k += classes.length;
-        } while (taken.has(label));
-      }
-      taken.add(label);
+      const label = freeLabel(site.label, taken, ci, classes.length);
       sites.push({ ...site, label, position: [rep[0]!, rep[1]!, rep[2]!] as [number, number, number] });
     });
   }

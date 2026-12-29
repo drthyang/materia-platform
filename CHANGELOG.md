@@ -486,6 +486,7 @@ release fixes bugs.
 
 ### Fixed
 
+- CIF, mCIF and SHELX loads now rename repeated atoms and show the new names so each atom keeps its own values and saved projects reopen. CIFs with distortion modes are unchanged.
 - Changing a fitted value, tie, magnetic model, fit range or reflection selection now
   clears the old fit and its error bars. Back restores the fit with its settings.
   Opening a project also clears a fit if its saved values disagree with the rows.

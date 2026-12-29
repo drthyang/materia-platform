@@ -34,6 +34,41 @@ Q1 1 0.5 0.5 0.5 11.0 0.05 1.0
 `;
 
 describe("SHELX instruction files", () => {
+  it("reports the first bad atom before a later missing SFAC", () => {
+    const text = INS.replace("FE1 4 0.0", "FE1 4 bad").replace("O1 3", "O1 5");
+    expect(() => parseShelxIns(text)).toThrow("atom FE1: x y z expected");
+    expect(() => parseShelxIns(text.replace("bad", "31"))).toThrow("free variable 3 is referenced");
+    expect(() => parseShelxIns(text.replace("bad", "0"))).toThrow("atom O1 names SFAC 5");
+  });
+
+  it("reserves later names after putting the SFAC element in proper case", () => {
+    const read = parseShelxIns(INS.replace("HKLF", "Fe1 4 .1 .2 .3 11 .02\nFE1b 4 .2 .3 .4 11 .03\nHKLF"));
+    expect(read.structure.sites.map(s => s.label)).toEqual(["Fe1", "O1", "C1", "C1B", "H1", "Fe1c", "Fe1b"]);
+    expect(read.labelNote).toBe("Another atom named Fe1 is now Fe1c.");
+  });
+
+  it("keeps free variables, AFIX and riding U on the right atoms with repeated names", () => {
+    const read = parseShelxIns(`CELL 0.71073 5 6 7 90 90 90
+LATT 1
+SFAC O H
+FVAR 1 .0002
+O1 1 21 0 0 10.5 .02
+O1 1 .0002 .5 0 10.5 .03
+O1 1 21 0 .5 10.5 .04
+AFIX 43
+H1 2 .1 .2 .3 11 -1.2
+AFIX 137
+H1 2 .2 .3 .4 11 -1.5
+`);
+    expect(read.leftAsRead).toEqual(["O1", "O1c"]);
+    expect(tiedNote(read.leftAsRead)).toContain("O1, O1c left as read");
+    expect(read.structure.sites.slice(0, 3).map(s => s.position[0])).toEqual([.0002, 0, .0002]);
+    expect(snapNote(read.snapped)).toContain("O1b moved");
+    expect([...read.instructions.ridingU]).toEqual([["H1", 1.2], ["H1b", 1.5]]);
+    expect(read.instructions.afix.get("H1")).toBe(43);
+    expect(read.instructions.afix.get("H1b")).toBe(137);
+  });
+
   it("places a site the engine reads as special exactly on it, as a CIF's is, and says which", () => {
     // Fe1 printed 2e-4 off the inversion centre at the origin: special within the engine's 1e-3.
     const off = parseShelxIns(INS.replace("FE1 4 0.0 0.0 0.0", "FE1 4 0.0002 0.0 0.0"), "t");

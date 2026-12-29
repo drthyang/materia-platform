@@ -26,6 +26,7 @@ import { applyParameters } from "@/core/workflow/apply";
 import { resolveTies } from "@/core/refinement/constraints";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { parseCif } from "@/parsers/cif";
+import { syntheticMcif } from "@/testSupport/syntheticMcif";
 
 vi.setConfig({ testTimeout: 60_000 });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -124,6 +125,40 @@ function counts(said: string, structure: StructureModel, rows: readonly Refineme
   return [Number(/Fe1 is almost .* counted (\d+) times/.exec(said)?.[1]), siteMultiplicity(model.spaceGroup.operations, fe.position), expandStructureAtoms({ ...model, sites: [fe] }).length];
 }
 
+const secondO = "O1 O 0.2 0 0 0.005\n";
+const renamed = "Another atom named O1 is now O1b.";
+
+it("names the moved O1b and stops after six renamings", async () => {
+  await start();
+  const rows = Array.from({ length: 7 }, (_, i) => `O1 O .${i + 1} 0 .21 .005\n`).join("");
+  const text = cif("1/3", "2/3") + "O1 O .3333 .6667 .7 .005\n" + rows;
+  await put(inputs().find(i => /cif/.test(i.accept)), text, "split.cif");
+  expect.soft(notice()).toContain("O1b moved");
+  expect(notice()).toContain("Another atom named O1 is now O1g, and 2 more.");
+});
+
+it("saves both O1 atoms, then opens the project without renaming again", async () => {
+  await open(exact, workspaces.powder(exact));
+  await put(button(/^Replace CIF/), cif("1/3", "2/3") + secondO, "split.cif");
+  const { said, ...file } = await saved();
+  expect(said).toContain(renamed);
+  expect(file.structures[0]!.sites.map(s => s.label)).toEqual(["Fe1", "O1", "O1b"]);
+  await put(inputs().find(i => /json/.test(i.accept)), serializeProject(file), "split.json");
+  expect(notice()).not.toContain(renamed);
+  expect((await saved()).structures).toEqual(file.structures);
+});
+
+it.each(["", "Mn1 0 0 1\n"])("matches Mn1 moments and reserves the later Mn1b with extra row %j", async extra => {
+  await open(exact, workspaces.powder(exact));
+  const text = syntheticMcif().replace("O1 O", "Mn1 Mn2+ 0.25 0 0 1 0.4\nMn1b O");
+  await put(button(/^Replace CIF/), text + extra, "split.mcif");
+  const { structures, workspace } = await saved();
+  expect(structures[0]!.sites.map(s => s.label)).toEqual(["Mn1", "Mn1c", "Mn1b"]);
+  const moments = [{ siteLabel: "Mn1", components: [0, 0, 3] }];
+  if (extra) moments.push({ siteLabel: "Mn1c", components: [0, 0, 1] });
+  expect(workspace.technique === "powder" && workspace.magnetic?.moments).toMatchObject(moments);
+});
+
 describe("the count named is the one of the model the page holds after the load", () => {
   it.each(PAGES.flatMap((page) => [0.0004, 0.02].map((shift) => [page, shift] as const)))("Replace CIF on the %s page, whose Fe1 had a fitted shift of %s", async (page, shift) => {
     const general: StructureModel = { ...exact, sites: exact.sites.map((s, i) => (i === 0 ? { ...s, position: [0.31, 0.64, 0.25] } : s)) };
@@ -140,18 +175,21 @@ describe("the count named is the one of the model the page holds after the load"
     expect(counts(after.said, after.structures[0]!, after.workspace.refinement.parameters, after.workspace.refinement.bindings)).toEqual([6, 6, 6]);
   });
 
-  it.each([["a magnetic CIF", "x.mcif", cif("0.333", "0.667", MAGNETIC)], ["a SHELX file", "x.ins", INS]])("%s", async (_what, name, text) => {
+  it.each([["a magnetic CIF", "x.mcif", cif("0.333", "0.667", MAGNETIC) + secondO], ["a SHELX file", "x.ins", INS.replace("HKLF", "O1 2 0.2 0 0 11 0.005\nHKLF")]])("%s", async (_what, name, text) => {
     await open(exact, workspaces.powder(exact));
     await put(button(/^Replace CIF/), text, name);
     const after = await saved();
+    expect(after.said).toContain(renamed);
     expect(counts(after.said, after.structures[0]!, after.workspace.refinement.parameters, after.workspace.refinement.bindings)).toEqual([6, 6, 6]);
   });
 
   it("a further phase", async () => {
     await open(exact, workspaces.powder(exact));
-    await put(button(/^Add CIF/), cif("0.333", "0.667"), "x.cif");
+    await put(button(/^Add CIF/), cif("0.333", "0.667") + secondO, "x.cif");
     const after = await saved();
     const phase = after.structures[1]!;
+    expect(after.said).toContain(renamed);
+    expect(phase.sites[2]!.label).toBe("O1b");
     expect(counts(after.said, phase, after.workspace.refinement.parameters, after.workspace.refinement.bindings.filter((b) => b.targetId === phase.id))).toEqual([6, 6, 6]);
   });
 
@@ -159,9 +197,11 @@ describe("the count named is the one of the model the page holds after the load"
     await open(exact, workspaces.PDF(exact));
     await click(/^Boxcar$/);
     await click(/^Correlation length/);
-    await put(inputs().find((i) => /local|load cif/i.test(`${i.getAttribute("aria-label")} ${i.closest("label")?.textContent}`)), cif("0.333", "0.667"), "x.cif");
+    await put(inputs().find((i) => /local|load cif/i.test(`${i.getAttribute("aria-label")} ${i.closest("label")?.textContent}`)), cif("0.333", "0.667") + secondO, "x.cif");
     const { workspace: ws, said } = await saved();
     const local = ws.technique === "pdf" ? ws.localStructure! : null;
+    expect(said).toContain(renamed);
+    expect(local!.structure.sites[2]!.label).toBe("O1b");
     expect(counts(said, local!.structure, [...ws.refinement.parameters, ...local!.parameters], local!.bindings)).toEqual([6, 6, 6]);
   });
 });
@@ -211,13 +251,14 @@ describe("a structure file's load names an atom almost on a special position", (
 
   it("the PDF page's parent", async () => {
     // The page's structure is the parent with Fe1 moved along z.
-    const child = parseCif(cif("1/3", "2/3").replace("0.25", "0.26"), "child");
+    const child = parseCif(cif("1/3", "2/3").replace("0.25", "0.26") + secondO.replace("O1", "O1b"), "child");
     await open(child, workspaces.PDF(child));
     await click(/^(3D|Structure)/);
     await click(/^Import/);
     // The page goes on holding the child, whose O1 is on the origin: the line gives no counts.
     // O1 of the parent is written almost on the origin: 0.002 of c off its inversion centre.
-    await put(inputs().find((i) => i.getAttribute("aria-label") === "parent CIF file"), cif("1/3", "2/3").replace("O1 O 0 0 0", "O1 O 0 0 0.002"), "x.cif");
+    await put(inputs().find((i) => i.getAttribute("aria-label") === "parent CIF file"), cif("1/3", "2/3").replace("O1 O 0 0 0", "O1 O 0 0 0.002") + secondO, "x.cif");
+    expect(notice()).toContain(renamed);
     expect(notice()).toMatch(/O1 is almost on a special position: as written in the file it is counted more times in the cell than on that position\. If it belongs there/);
   });
 });

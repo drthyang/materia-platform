@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import type { StructureModel } from "@/core/crystal/types";
 import { cifSu, parseCif, parseCifNumber, parseCifWithSnaps, parseMagneticCif, parseTypeSymbol } from "@/parsers/cif";
+import { parseModeCif } from "@/parsers/modeCif";
+import { parseShelxIns } from "@/parsers/shelxIns";
 import { siteIonId } from "@/core/magnetic/magneticIons";
 import { nuclearStructureFactor, nuclearStructureFactorSquared } from "@/core/diffraction/structureFactor";
 import { EIGHT_PI_SQUARED } from "@/core/crystal/adp";
@@ -39,6 +41,164 @@ _atom_site_fract_y
 _atom_site_fract_z
 Fe1 0 0 0
 `;
+
+describe("repeated atom names", () => {
+  const pair = iron.replace("_atom_site_fract_x", "_atom_site_type_symbol _atom_site_fract_x")
+    .replace("Fe1 0 0 0", "Fe1 Fe 0 0 0\nFe1 Fe .2 0 0");
+  const u = `loop_
+_atom_site_aniso.label
+_atom_site_aniso.U_11 _atom_site_aniso.U_22 _atom_site_aniso.U_33
+_atom_site_aniso.U_12 _atom_site_aniso.U_13 _atom_site_aniso.U_23
+`;
+  const first = u + "Fe1 .01 .02 .03 0 0 0\n";
+  const paired = first + "Fe1 .04 .05 .06 0 0 0\n";
+  const species = `loop_
+_materia_site_label _materia_site_species
+Fe1 56Fe
+Fe1 57Fe
+`;
+  const moments = `loop_
+_space_group_symop_magn_operation.xyz
+x,y,z,+1
+loop_
+_atom_site_moment.label _atom_site_moment.crystalaxis_z
+Fe1 1
+Fe1 2
+`;
+
+  it("keeps every field for distinct names, including the reader-specific cell uncertainties", () => {
+    const site = { label: "Fe1", element: "Fe", position: [0, 0, 0], occupancy: 1, adp: { kind: "isotropic", bIso: 0 } };
+    const structure = {
+      id: "structure", name: "Fe", sites: [site],
+      cell: { a: 5, b: 5, c: 5, alpha: 90, beta: 90, gamma: 90 },
+      spaceGroup: buildSpaceGroup(1),
+    };
+    const text = iron.replace("_a 5", "_a 5(1)");
+    const plain = { structure: { ...structure, cellSu: { a: 1 } }, snapped: [], symbolNote: null, numberNote: null };
+    expect(parseCifWithSnaps(text)).toStrictEqual(plain);
+    expect(parseCif(text)).toStrictEqual(plain.structure);
+    expect(parseMagneticCif(text)).toStrictEqual({ ...plain, structure, magnetic: null });
+    expect(parseShelxIns("CELL 1 5 5 5 90 90 90\nSFAC FE\nLATT -1\nFE1 1 0 0 0 11 0")).toStrictEqual({
+      structure: { ...structure, id: "shelx", name: "shelx" }, snapped: [], leftAsRead: [],
+      instructions: {
+        title: "", wavelength: 1, basf: [], freeVariables: [], afix: new Map([["Fe1", 0]]),
+        sharedU: [], ridingU: new Map(), notCarried: [],
+      },
+    });
+  });
+
+  const modeHeader = pair + `loop_
+_iso_displacivemodenorm_id _iso_displacivemodenorm_value
+1 1
+loop_
+_iso_deltacoordinate_id _iso_deltacoordinate_label
+1 dx
+loop_
+_iso_coordinate_label _iso_coordinate_formula
+Fe1_x dx
+loop_
+_iso_displacivemodematrix_row _iso_displacivemodematrix_col _iso_displacivemodematrix_value
+1 1 1
+loop_
+_iso_displacivemode_ID _iso_displacivemode_label _iso_displacivemode_value
+`;
+  it("keeps both names and both mode bindings through every reader when the mode ID has rows", () => {
+    const text = modeHeader + "1 shift .2\n";
+    const base = parseCif(iron);
+    const structure = { ...base, sites: [...base.sites, { ...base.sites[0]!, position: [.2, 0, 0] }] };
+    const plain = { structure, snapped: [], symbolNote: null, numberNote: null };
+    expect(parseCifWithSnaps(text)).toStrictEqual(plain);
+    expect(parseCif(text)).toStrictEqual(structure);
+    expect(parseMagneticCif(text)).toStrictEqual({ ...plain, magnetic: null });
+    const axes = structure.sites.map(() => ({ siteLabel: "Fe1", axis: [1, 0, 0] }));
+    expect(parseModeCif(text, "structure")).toStrictEqual({
+      structure, symbolNote: null, numberNote: null, ignored: [], materia: false,
+      set: {
+        parentized: structure, originShift: [0, 0, 0], totalAmplitude: .2, unpaired: [],
+        amplitudeCells: { child: 1, parent: 1 },
+        parameters: [{ id: "mode_1", label: "shift", kind: "positionShift", value: .2, initialValue: .2, fixed: false }],
+        bindings: axes.map(({ axis }) => ({ parameterId: "mode_1", kind: "positionShift", targetId: "structure", targetKey: "Fe1", axis })),
+        modes: [{ id: "mode_1", label: "shift", observedAmplitude: .2, axes, active: true, irrep: { label: "shift", k: [0, 0, 0], parentSite: "?" } }],
+      },
+    });
+  });
+
+  it("renames without mode rows despite the tag in comments, quotes, text and a label loop", () => {
+    const text = modeHeader + `stop_
+# _iso_displacivemode_id
+_note '_iso_displacivemode_id'
+_text
+;
+_iso_displacivemode_id
+;
+loop_
+_iso_displacivemode_label
+shift
+`;
+    expect(() => parseModeCif(text)).toThrow("no displacive modes");
+    for (const read of [parseCifWithSnaps, parseMagneticCif]) {
+      const result = read(text);
+      expect(result.structure.sites.map(s => s.label)).toEqual(["Fe1", "Fe1b"]);
+      expect(result.labelNote).toBe("Another atom named Fe1 is now Fe1b.");
+    }
+  });
+
+  it.each([
+    ["no extra row", paired + species, "Fe1b", [.01, .04], [56, 57], []],
+    ["an extra tensor", paired + "'Fe1b' .07 .08 .09 0 0 0", "Fe1c", [.01, .04], [], []],
+    ["an incomplete tensor", u + "Fe1b .07 ? ? 0 0 0", "Fe1c", [], [], []],
+    ["an extra species", species + '"Fe1b" 58Fe3+', "Fe1c", [], [56, 57], []],
+    ["an extra moment", moments + "Fe1b 3", "Fe1c", [], [], [["Fe1", 1], ["Fe1c", 2]]],
+    ["a coordinate formula", "loop_\n_iso_coordinate_label _iso_coordinate_formula\nFe1b_x 1/2", "Fe1c", [], [], []],
+    ["literal case, charge and escapes", moments + "FE1B 3\nFe1+ 4\nFe1\\u0062 5", "Fe1b", [], [], [["Fe1", 1], ["Fe1b", 2]]],
+    ["three rows for two sites", paired + "Fe1 .07 .08 .09 0 0 0\n" + species + "Fe1 58Fe\n" + moments + "Fe1 3", "Fe1b", [.07], [58], [["Fe1", 1], ["Fe1", 2], ["Fe1", 3]]],
+    ["an unrecognised loop", "loop_\n_custom_atom\nFe1b", "Fe1c", [], [], []],
+    ["a bond", "loop_\n_geom_bond_atom_site_label_1 _geom_bond_atom_site_label_2\nFe1 Fe1b", "Fe1c", [], [], []],
+  ] as const)("pairs rows in file order with %s", (_, loops, second, u11, isotopes, expectedMoments) => {
+    const { structure, magnetic, labelNote } = parseMagneticCif(pair + loops);
+    const sites = structure.sites;
+    const labels = sites.map(s => s.label);
+    const matched = magnetic?.moments.filter(m => labels.includes(m.siteLabel)) ?? [];
+    expect(sites.flatMap(s => s.adp.kind === "anisotropic" ? [s.adp.uAniso[0]] : [])).toEqual(u11);
+    expect(sites.flatMap(s => s.isotope ?? [])).toEqual(isotopes);
+    expect(matched.map(m => [m.siteLabel, m.components[2]])).toEqual(expectedMoments);
+    expect(labels).toEqual(["Fe1", second]);
+    expect(labelNote).toBe(`Another atom named Fe1 is now ${second}.`);
+  });
+
+  it("keeps a lone tensor, isotope and moment on the first atom", () => {
+    const read = parseMagneticCif(pair + first + species.replace("Fe1 57Fe", "") + moments.replace("Fe1 2", ""));
+    expect(read.structure.sites.map(s => [s.adp.kind, s.isotope])).toEqual([["anisotropic", 56], ["isotropic", undefined]]);
+    expect(read.magnetic?.moments.map(m => m.siteLabel)).toEqual(["Fe1"]);
+  });
+
+  it("counts zero moments before skipping them and reserves names later in the file", () => {
+    const text = syntheticMcif(0).replace("O1 O", "Mn1 Mn2+ .25 0 0 1 .4\nMn1b O");
+    expect(parseMagneticCif(text + "Mn1 0 0 1\n").magnetic?.moments).toMatchObject([{ siteLabel: "Mn1c" }]);
+  });
+
+  it("gives 30 repeats distinct labels across z", () => {
+    const read = parseCifWithSnaps(iron + "Fe1 .2 0 0\n".repeat(30));
+    expect(new Set(read.structure.sites.map(s => s.label)).size).toBe(31);
+    expect(read.structure.sites.at(-1)?.label).toBe("Fe1ae");
+    expect(read.labelNote).toMatch(/and 24 more\.$/);
+  });
+
+  it("numbers names ending in a letter and lists just six changes", () => {
+    const names = ["N", "N", "S", "S", "S", "N", "N2", "N", "N", "N", "N"];
+    const rows = names.map((name, i) => `${name} ${i / 20} 0 0`).join("\n");
+    const { structure, labelNote } = parseCifWithSnaps(iron.replace("Fe1 0 0 0", rows));
+    expect(structure.sites.map(s => s.label)).toEqual(["N", "N3", "S", "S2", "S3", "N4", "N2", "N5", "N6", "N7", "N8"]);
+    expect(structure.sites.map(s => s.element)).toEqual(names.map(n => n[0]));
+    expect(labelNote?.match(/Another atom/g)).toHaveLength(6);
+    expect(labelNote).toMatch(/N is now N6, and 2 more\.$/);
+  });
+
+  it("also separates sites named from their type when the label column is absent", () => {
+    const text = iron.replace("_atom_site_label", "_atom_site_type_symbol").replace("Fe1 0 0 0", "N 0 0 0\nN .1 0 0");
+    expect(parseCif(text).sites.map(s => s.label)).toEqual(["N", "N2"]);
+  });
+});
 
 describe("CIF number fields", () => {
   it.each([
