@@ -105,7 +105,7 @@ describe("a project saved merged before", () => {
   it("a stored fit that matches neither goes too, and the notice says that it cannot be told", async () => {
     const data = measured([{ k: 1 }, { batch: 2, k: 1.4, keep: LOW }], 3);
     const m = await fit(free(withMerged(singleCrystalPage(CENTRIC, data), true), "scale", "B_Mn1", "B_O1"));
-    const { note, workspace } = withoutCrossBatchFit([CENTRIC], save(withResolution(m, { dMin: 2.5 })));
+    const { note, workspace } = withoutCrossBatchFit([CENTRIC], { ...save(m), resolution: { dMin: 2.5 } });
     expect(workspace.refinement.lastResult).toBeUndefined();
     expect(note).toMatch(/^The fit saved in this project is not shown\. Its R factors are not those of its parameters on the reflections of this page, merged within a batch or across batches/);
   }, T);

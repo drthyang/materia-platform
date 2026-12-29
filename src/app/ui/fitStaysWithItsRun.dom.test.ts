@@ -28,6 +28,14 @@ vi.mock("@/agent/useAgent", async (original) => {
   const real = await original<typeof import("@/agent/useAgent")>();
   return { ...real, useAgent: (...args: Parameters<typeof real.useAgent>) => { agent.host = args[0]; return real.useAgent(...args); } };
 });
+const panel = vi.hoisted(() => ({ edit: null as unknown as (id: string, patch: Partial<RefinementParameter>) => void }));
+vi.mock("@/app/ui/ParameterPanel", async (original) => {
+  const real = await original<typeof import("@/app/ui/ParameterPanel")>();
+  return { ...real, ParameterPanel: (props: Parameters<typeof real.ParameterPanel>[0]) => {
+    if (props.shown !== false) panel.edit = props.onChange;
+    return createElement(real.ParameterPanel, props);
+  } };
+});
 /** The calculated curves handed to the plots. */
 const plot = vi.hoisted(() => ({ drawn: [] as (readonly number[])[] }));
 vi.mock("@/app/ui/WorkbenchPlot", async (original) => {
@@ -201,6 +209,61 @@ async function expectNothingLanded(a: Opened, before: ProjectFile): Promise<void
   expect(a.text()).not.toContain("43.21");
 }
 
+function changeRange(a: Opened, page: Page): void {
+  if (page === "crystal") a.port().setOmitted!([{ h: 1, k: 0, l: 0 }]);
+  else a.port().setFitRange!(page === "pdf" ? { min: 2, max: 8 } : { min: 30, max: 60 });
+}
+
+describe.each(PAGES)("after a real fit on the %s page", (page) => {
+  it("saves and reopens the fit, clears it after edits, and brings it back with its rows and window", async () => {
+    const a = await app();
+    await a.open(page);
+    if (page === "powder") await act(async () => { a.port().setFitRange!({ min: 25, max: 75 }); });
+    await act(async () => { expect(await a.port().refine!()).toBeNull(); });
+    await pause();
+    const fitted = await a.save();
+    const { parameters, lastResult } = fitted.workspace.refinement;
+    expect(lastResult).toBeDefined();
+    const free = parameters.find((p) => !p.fixed && !p.expression && p.value !== p.initialValue)!;
+    const held = parameters.find((p) => p.fixed && !p.expression)!;
+    const reopen = (file: ProjectFile) => a.put(/json/, new File([serializeProject(file)], "saved.materia.json"));
+    await reopen(fitted);
+    if (page === "powder") await act(async () => { a.port().setFitRange!({ min: 25, max: 75 }); });
+    for (const patch of [{ value: held.value }, { fixed: false }, { fixed: true }, { min: held.value - 1, label: "renamed" }]) {
+      await act(async () => panel.edit(held.id, patch));
+      expect((await a.save()).workspace.refinement.lastResult).toEqual(lastResult);
+    }
+    // Older projects could retain the result beside an edited held value.
+    const stale = structuredClone(fitted);
+    Object.assign(stale.workspace.refinement.parameters.find((p) => p.id === held.id)!, { value: held.value + 0.01 });
+    await reopen(stale);
+    const restored = (await a.save()).workspace.refinement;
+    expect(restored.parameters.find((p) => p.id === held.id)!.value).toBe(held.value + 0.01);
+    expect(restored.lastResult).toBeUndefined();
+    const changes: Record<string, () => void> = {
+      range: () => changeRange(a, page),
+      value: () => panel.edit(free.id, { value: free.value + 0.01 }),
+      held: () => panel.edit(held.id, { value: held.value + 0.01 }),
+      reset: () => a.port().reset!([free.id]),
+      ...(page === "crystal" ? {
+        resolution: () => a.port().setResolution!({ dMin: 1.1 }),
+        filter: () => a.port().setOutlierFilter!({ on: true }),
+      } : {}),
+      ...(page === "pdf" ? {} : { tie: () => a.port().setParameterTies!({ equal: ["B_Mn1", "B_O1"] }) }),
+    };
+    for (const [name, edit] of Object.entries(changes)) {
+      await reopen(fitted);
+      await act(async () => { edit(); });
+      const edited = await a.save();
+      expect.soft(edited.workspace.refinement.lastResult === undefined, name).toBe(true);
+      await a.click(/^Back one step/);
+      expect((await a.save()).workspace).toEqual(fitted.workspace);
+      await reopen(edited);
+      expect.soft((await a.save()).workspace.refinement.lastResult === undefined, name).toBe(true);
+    }
+  });
+});
+
 describe.each(PAGES)("a fit still running on the %s page", (page) => {
   it.each(["refine", "thorough"] as const)("%s: does not land on a new file", async (run) => {
     const held = hold(page, run);
@@ -265,15 +328,26 @@ describe.each(PAGES)("a fit still running on the %s page", (page) => {
     expect(why).toBe(REASON);
   });
 
-  it("lands when nothing changed, and after an edit that leaves a finished fit on the page", async () => {
+  it("drops the fit after the reflections or range change", async () => {
     const held = hold(page, "refine");
     const a = await app();
     await a.open(page);
     const end = await start(a, "refine", held);
-    if (page === "crystal") {
-      await act(async () => a.port().setOmitted!([{ h: 1, k: 0, l: 0 }]));
-      await a.partner(1); // the refinement does not take the partner file
-    } else await act(async () => a.port().setFitRange!(page === "pdf" ? { min: 2, max: 8 } : { min: 30, max: 60 }));
+    await act(async () => changeRange(a, page));
+    const before = await a.save();
+    held.release();
+    expect(await end()).toBe(REASON);
+    await expectNothingLanded(a, before);
+  });
+
+  it("lands after the same range or omissions, and after adding a partner file", async () => {
+    const held = hold(page, "refine");
+    const a = await app();
+    await a.open(page);
+    await act(async () => changeRange(a, page));
+    const end = await start(a, "refine", held);
+    await act(async () => changeRange(a, page));
+    if (page === "crystal") await a.partner(1);
     held.release();
     expect(await end()).toBeNull();
     expect(a.notice()).not.toContain(SAID);
@@ -328,6 +402,8 @@ describe("the curve of a running fit", () => {
 
 describe("a change of the problem while the fit runs", () => {
   const changes: Record<string, { page: Page; change: (a: Opened) => unknown }> = {
+    "the crystal page's limits": { page: "crystal", change: (a) => a.port().setResolution!({ dMin: 1.1 }) },
+    "the crystal page's filter": { page: "crystal", change: (a) => a.port().setOutlierFilter!({ on: true }) },
     "the crystal page's weights": { page: "crystal", change: (a) => a.port().setWeighting!({ a: 0.1, b: 0 }) },
     "the crystal page's probe": { page: "crystal", change: (a) => a.port().setRadiation!({ probe: "xray" }) },
     "the crystal page's extinction model": { page: "crystal", change: (a) => a.port().setExtinctionModel!("bc-1-gaussian") },

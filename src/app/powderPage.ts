@@ -22,7 +22,8 @@ import { buildMagneticPowderProblem, magneticComponentCurve } from "@/core/workf
 import { applyMagneticMoments } from "@/core/workflow/magnetic";
 import { multiPhaseCurves } from "@/core/workflow/multiPhase";
 import { applyParameters } from "@/core/workflow/apply";
-import { isUserTie, resolveTies, withCurrentTies, withEqualTies, type EqualTieUpdate, withoutMovedEsds, patchedRow, withoutTiedEsds } from "@/core/refinement/constraints";
+import { withParameter as editParameter, withReset as resetValues } from "@/app/parameterEdits";
+import { isUserTie, resolveTies, withCurrentTies, withEqualTies, type EqualTieUpdate, withoutMovedEsds } from "@/core/refinement/constraints";
 import { activeZeroAdpFixes, withFixRecorded, withZeroAdpProposal, zeroAdpFix, zeroAdpProposals, type ZeroAdpFix, type ZeroAdpProposal } from "@/core/diagnostics/zeroAdp";
 import type { PeakShape } from "@/core/diffraction/profile";
 import { evaluateBackground, interpAnchors, type BackgroundType } from "@/core/diffraction/background";
@@ -306,21 +307,15 @@ export function withParameterTies(s: Session, update: EqualTieUpdate): Session {
   return withZeroAdpPruned({ ...s, powderParams: withCurrentTies(withEqualTies(withCurrentTies(s.powderParams), update)) });
 }
 
-/**
- * Ties made or released on the page after a fit, as on the single-crystal page:
- * the fit stays, a follower takes its leader's value and esd, a released row
- * has none until the next fit, and untouched rows keep theirs.
- */
 export function withPageParameterTies(p: PowderPage, update: EqualTieUpdate): PowderPage {
   const session = withParameterTies(p.session, update);
-  const { snapshot: _snapshot, ...rest } = p;
-  return { ...rest, session, result: withoutTiedEsds(p.result, session.powderParams, update.release) };
+  return session.powderParams.every((row, i) => row.expression === p.session.powderParams[i]!.expression) ? p : changed(p, session);
 }
 
 /** One row edited in the parameter panel; the rows tied to it follow. */
 export function withParameter(s: Session, id: string, patch: Partial<RefinementParameter>): Session {
-  // A value edited, and those that follow it, lose an esd they carried; the fit's, on the page, goes with it (editedSinceFit).
-  return { ...s, powderParams: withCurrentTies(s.powderParams.map((p) => (p.id === id ? patchedRow(p, patch) : p))) };
+  const { params } = editParameter({ params: s.powderParams, result: null }, id, patch);
+  return params === s.powderParams ? s : withZeroAdpPruned({ ...s, powderParams: params });
 }
 
 /** Toggle tying position/ADP across shared (disordered) sites, or set the sites' totals (an empty set: every site full). */
@@ -411,15 +406,8 @@ export function withAnisotropicAdp(s: Session, on: boolean, instrument: Instrume
 
 /** Every parameter, or those named, back to its starting value (its esd dropped); a tied row at what its tie gives then. */
 export function withReset(s: Session, ids?: readonly string[]): Session {
-  const only = ids ? new Set(ids) : null;
-  return {
-    ...s,
-    powderParams: withCurrentTies(s.powderParams.map((p) => {
-      if (only && !only.has(p.id)) return p;
-      const { esd: _esd, ...rest } = p;
-      return { ...rest, value: p.initialValue };
-    })),
-  };
+  const { params } = resetValues({ params: s.powderParams, result: null }, ids);
+  return params === s.powderParams ? s : { ...s, powderParams: params };
 }
 
 /**
@@ -477,6 +465,7 @@ export function withFixed(s: Session, changes: readonly { readonly id: string; r
     if (frees(TOF_SAMPLE_GAUSS) && (frees(TOF_FILE_SIG1) || isFree(TOF_FILE_SIG1))) fixed.set(TOF_FILE_SIG1, true);
     else if (frees(TOF_FILE_SIG1) && isFree(TOF_SAMPLE_GAUSS)) fixed.set(TOF_SAMPLE_GAUSS, true);
   }
+  if (!s.powderParams.some((p) => fixed.has(p.id) && fixed.get(p.id) !== p.fixed)) return s;
   return withZeroAdpPruned({ ...s, powderParams: s.powderParams.map((p) => (fixed.has(p.id) ? { ...p, fixed: fixed.get(p.id)! } : p)) });
 }
 

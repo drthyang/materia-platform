@@ -485,6 +485,9 @@ release fixes bugs.
 
 ### Fixed
 
+- Changing a fitted value, tie, magnetic model, fit range or reflection selection now
+  clears the old fit and its error bars. Back restores the fit with its settings.
+  Opening a project also clears a fit if its saved values disagree with the rows.
 - The GSAS-II bundle now writes edited X-ray polarization and Kα₂/Kα₁ intensity ratios
   back to their entries in the instrument file. It writes values that shared a line on
   separate lines and recognizes keys written with different capitals. For time of flight it uses the

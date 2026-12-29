@@ -17,7 +17,7 @@ import { withoutMergedSatellitesFit } from "@/app/reopenMergedSatellites";
 import { freeingUnties, satelliteBatches, withSatelliteBatchDefaults, type SatelliteBatch } from "@/app/satelliteBatchScale";
 import { isSatelliteIndex, satellitesKeptText, satellitesLeftOutText, withoutSatellites, withWholeIndices } from "@/core/diffraction/satellites";
 import type { SingleCrystalWorkspace } from "@/core/project/types";
-import { restoreMomentBindings, restoreSingleCrystalParameters, singleCrystalWorkspaceFrom, type ModulatedInputs } from "@/app/projectIo";
+import { restoredRows, restoreMomentBindings, restoreSingleCrystalParameters, singleCrystalWorkspaceFrom, type ModulatedInputs } from "@/app/projectIo";
 import type { AtomSite, DistanceRestraint, RidingRule, StructureModel } from "@/core/crystal/types";
 import { isInversion, keepsBatchesApart, type ExtinctionModel, type OmittedMeasurement, type Radiation, type ResolutionRange, type ShelxWeighting, type SingleCrystalDataset, type SingleCrystalReflection, type TwinLaw } from "@/core/diffraction/types";
 import type { ReflectionObsCalc } from "@/core/workflow/obsCalc";
@@ -34,7 +34,7 @@ import { EXTINCTION_PARAMETER_LABELS, suggestShelxWeighting, type WeightingSugge
 import { isHydrogen, withAdpModel as structureWithAdpModel } from "@/core/crystal/adp";
 import { ridingRules, type RidingOptions } from "@/core/crystal/riding";
 import { inversionText, invertedModel, invertedRiding, invertedTwinFractions } from "@/core/crystal/inversion";
-import { resolveTies, withCurrentTies, withEqualTies, withoutEsd, type EqualTieUpdate, patchedRow, withoutTiedEsds } from "@/core/refinement/constraints";
+import { resolveTies, withCurrentTies, withEqualTies, type EqualTieUpdate, withoutTiedEsds } from "@/core/refinement/constraints";
 import { keptRow, withValidUserTies } from "@/app/powderSession";
 import { dSpacing } from "@/core/crystal/unitCell";
 import type { MagneticModel } from "@/core/magnetic/types";
@@ -139,7 +139,7 @@ export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystal
     riding: r?.riding ?? (loaded.riding?.length ? loaded.riding : null),
     restraints: r?.restraints ?? loaded.restraints ?? [],
     params: [],
-    result: r?.refinement.lastResult ?? null,
+    result: null,
     magnetic: r?.magnetic ?? null,
     momentBindings: r ? restoreMomentBindings(r) : [],
     filter: { on: r?.outlierFilter?.on ?? false, cutoffSigma: r?.outlierFilter?.cutoffSigma ?? 6, minExtinction: r?.outlierFilter?.minExtinction ?? null },
@@ -150,8 +150,8 @@ export function singleCrystalPage(loaded: StructureModel, dataset: SingleCrystal
   const fresh = pageView(seed).spec.params;
   if (!r) return { ...seed, params: fresh };
   // A row an earlier version left behind its tie is brought to what the tie gives, which the plot always had (the owner's decision, 2026-12-21).
-  const params = withCurrentTies(restoreSingleCrystalParameters(fresh, r));
-  return { ...seed, params, result: withoutTiedEsds(seed.result, params) };
+  const { params, result } = restoredRows(withCurrentTies(restoreSingleCrystalParameters(fresh, r)), r.refinement);
+  return { ...seed, params, result: withoutTiedEsds(result, params) };
 }
 
 /** The page as a project saves it; the magnetic dataset and the modulated-moment form are the workbench's. */
@@ -524,29 +524,7 @@ function heldBatchBindings(m: SingleCrystalPageModel, targetId: string): Paramet
 
 // ── the changes ──────────────────────────────────────────────────────────────
 
-/** Free or fix rows by id. */
-export function withFixed(m: SingleCrystalPageModel, changes: readonly { readonly id: string; readonly fixed: boolean }[]): SingleCrystalPageModel {
-  const fixed = new Map(changes.map((c) => [c.id, c.fixed]));
-  return { ...m, params: m.params.map((p) => (fixed.has(p.id) ? { ...p, fixed: fixed.get(p.id)! } : p)) };
-}
-
-/** One row edited in the parameter panel; the rows tied to it follow. */
-export function withParameter(m: SingleCrystalPageModel, id: string, patch: Partial<RefinementParameter>): SingleCrystalPageModel {
-  // A value edited, and those that follow it, lose an esd they carried; the fit's, on the page, goes with it (editedSinceFit).
-  return { ...m, params: withCurrentTies(m.params.map((p) => (p.id === id ? patchedRow(p, patch) : p))) };
-}
-
-/** Values back to their starting values (these ids, or every one), without their esds, every row kept; a tied row goes where its tie does; the last fit cleared when every row is reset (a reset of some rows is an edit of those). Tied rows alone: nothing to reset, and the page is as it was. */
-export function withReset(m: SingleCrystalPageModel, ids?: readonly string[]): SingleCrystalPageModel {
-  const only = ids ? new Set(ids) : null;
-  if (only && !m.params.some((p) => only.has(p.id) && !p.expression)) return m;
-  return {
-    ...m,
-    params: withCurrentTies(m.params.map((p) => (only && !only.has(p.id) ? p : { ...withoutEsd(p), value: p.initialValue }))),
-    // A reset of some rows is an edit of those rows: the fit stays, and they and their followers have no esd of it (editedSinceFit).
-    ...(only ? {} : { result: null }),
-  };
-}
+export { withFixed, withParameter, withReset } from "@/app/parameterEdits";
 
 /**
  * Every site's ADP model: one B per site, or the symmetry-allowed U tensor,
@@ -629,12 +607,11 @@ export function withTwinLaws(m: SingleCrystalPageModel, next: readonly TwinLaw[]
 
 /**
  * Ties: rows held to a leader's value, a disorder's second occupancy to one
- * minus the first, or released at the value the tie gave. The last fit stays,
- * without the esds these rows had of their own.
+ * minus the first, or released at the value the tie gave. A changed tie clears the last fit.
  */
 export function withParameterTies(m: SingleCrystalPageModel, update: EqualTieUpdate): SingleCrystalPageModel {
   const params = withCurrentTies(withValidUserTies(withEqualTies(withCurrentTies(m.params), update)));
-  return { ...m, params, result: withoutTiedEsds(m.result, params, update.release) };
+  return params.every((p, i) => p.expression === m.params[i]!.expression) ? m : { ...m, params, result: null };
 }
 
 /**
@@ -765,24 +742,22 @@ export function withResolution(m: SingleCrystalPageModel, update: { readonly dMi
   const end = (next: number | null | undefined, was: number | undefined): number | undefined => (next === undefined ? was : next ?? undefined);
   const dMin = end(update.dMin, m.resolution.dMin);
   const dMax = end(update.dMax, m.resolution.dMax);
-  return { ...m, resolution: { ...(dMin !== undefined ? { dMin } : {}), ...(dMax !== undefined ? { dMax } : {}) } };
+  if (dMin === m.resolution.dMin && dMax === m.resolution.dMax) return m;
+  return { ...m, result: null, resolution: { ...(dMin !== undefined ? { dMin } : {}), ...(dMax !== undefined ? { dMax } : {}) } };
 }
 
 /** The measurements left out by hand, replaced as a whole. */
 export function withOmitted(m: SingleCrystalPageModel, next: readonly OmittedMeasurement[]): SingleCrystalPageModel {
-  return { ...m, omitted: next };
+  const key = (o: OmittedMeasurement) => JSON.stringify([o.h, o.k, o.l, o.batch, o.reason]);
+  const keys = (rows: readonly OmittedMeasurement[]) => rows.map(key).sort().join();
+  return keys(next) === keys(m.omitted) ? m : { ...m, omitted: next, result: null };
 }
 
 /** The OMIT filter: on or off, its cutoff in σ, and its extinction cut (null removes it). */
 export function withOutlierFilter(m: SingleCrystalPageModel, update: { readonly on?: boolean; readonly cutoffSigma?: number; readonly minExtinction?: number | null }): SingleCrystalPageModel {
-  return {
-    ...m,
-    filter: {
-      on: update.on ?? m.filter.on,
-      cutoffSigma: update.cutoffSigma ?? m.filter.cutoffSigma,
-      minExtinction: update.minExtinction === undefined ? m.filter.minExtinction : update.minExtinction,
-    },
-  };
+  const filter = { ...m.filter, ...update };
+  return filter.on === m.filter.on && filter.cutoffSigma === m.filter.cutoffSigma && filter.minExtinction === m.filter.minExtinction
+    ? m : { ...m, filter, result: null };
 }
 
 /**
@@ -797,10 +772,13 @@ export function withMagneticModel(m: SingleCrystalPageModel, magnetic: MagneticM
   const next: SingleCrystalPageModel = {
     ...m,
     magnetic,
+    result: null,
     momentBindings: magnetic ? momentBindings : [],
     // The whole magnetic model is replaced — k rows included, never orphaned.
     params: withCurrentTies([...m.params.filter((p) => !isMagneticModelParameterKind(p.kind)), ...(magnetic ? momentParams : [])]),
   };
+  if (JSON.stringify(m.magnetic) === JSON.stringify(magnetic) && JSON.stringify(m.momentBindings) === JSON.stringify(next.momentBindings)
+    && JSON.stringify(m.params) === JSON.stringify(next.params)) return m;
   const otherSet = (m.magnetic === null) !== (magnetic === null) && m.dataset.reflections.some((r) => isSatelliteIndex(r.h, r.k, r.l));
   if (!otherSet) return next;
   // Without a model the satellites leave the fit, and with them their omissions (as another set's omissions go when the merge or the data change).
@@ -809,7 +787,7 @@ export function withMagneticModel(m: SingleCrystalPageModel, magnetic: MagneticM
   const { params, aside } = withBatchesOf(next, rebuiltRows(next, pageView(next).spec.params), batchesNamed(pageView(m).fittedSet, pageView(m).measurement), batchesNamed(pageView(next).fittedSet, pageView(next).measurement));
   // A batch of satellites alone that the page did not have a row for starts held (satelliteBatchScale.ts); a row it had, or set aside, stays as it was.
   const known = new Set([...m.params, ...(m.batchesAside?.rows ?? [])].map((p) => p.id));
-  return withSatelliteDefaults({ ...next, params, result: null, batchesAside: aside }, known);
+  return withSatelliteDefaults({ ...next, params, batchesAside: aside }, known);
 }
 
 /**
@@ -955,9 +933,9 @@ export function storedFitDistanceOn(m: SingleCrystalPageModel, result: Refinemen
   return v.activeDataset.reflections.length === 0 ? Infinity : storedFitDistance(problem, result, opts);
 }
 
-/** What a fit is given, by identity (lateFit.ts): a change of any clears the last result, so a running fit does not land after it. The rows' values and the set of reflections are not in it: a finished fit stays after those too. */
+/** A running fit belongs to these data, model and reflection choices (lateFit.ts). */
 export function fitKeyOf(m: SingleCrystalPageModel): readonly unknown[] {
-  return [m.loaded, m.dataset, m.inverted, m.wavelength, m.probe, m.extinctionModel, m.weighting, m.twinLaws, m.merged, m.adp, m.riding, m.restraints, m.magnetic];
+  return [m.loaded, m.dataset, m.inverted, m.wavelength, m.probe, m.extinctionModel, m.weighting, m.twinLaws, m.merged, m.adp, m.riding, m.restraints, m.magnetic, m.omitted, m.resolution, m.filter];
 }
 
 /** A refinement's outcome on the page. */
