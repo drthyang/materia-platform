@@ -4,7 +4,7 @@ import type { PdfPattern } from "@/core/diffraction/types";
 import { IDENTITY3 } from "@/core/math/mat3";
 import { expandStructureAtoms } from "@/core/diffraction/structureFactor";
 import { computeGofR, makeRGrid } from "@/core/pdf/forwardModel";
-import { refineSequential } from "@/core/refinement/sequential";
+import { refineSequentialAsync } from "@/core/refinement/sequential";
 import { buildPdfProblem, buildPdfSpec } from "@/core/workflow/pdf";
 import { boxcarWindows } from "@/core/workflow/pdfBoxcar";
 import { ComputeClient } from "@/workers/computeClient";
@@ -99,7 +99,7 @@ describe("the boxcar scan, one driver for both runtimes", () => {
     const windows = boxcarWindows(PLAN);
     const evaluatorSpec = { kind: "pdf" as const, structure, pattern: data, parameters: spec.params, bindings: spec.bindings };
     const scan = () => boxcarScan(evaluatorSpec, windows, poolSolver(null), { refineOptions: { maxIterations: 20 }, restarts: 3 });
-    const seedOnly = refineSequential(spec.params, windows.map((w, i) => ({
+    const seedOnly = await refineSequentialAsync(spec.params, windows.map((w, i) => ({
       id: `box_${i}`,
       buildProblem: (parameters) => buildPdfProblem(structure, data, parameters, spec.bindings, [], { min: w.min, max: w.max }),
     })), { refineOptions: { maxIterations: 20, analyticDerivatives: true } });

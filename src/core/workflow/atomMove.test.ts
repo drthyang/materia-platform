@@ -7,8 +7,7 @@ import { refine, type RefinementProblem } from "@/core/refinement/engine";
 import { refineStaged } from "@/core/refinement/staged";
 import { ATOM_MOVE_WARNING } from "@/core/diagnostics/thresholds";
 import { atomMoveProbe, largestAtomMove } from "@/core/workflow/atomMove";
-import { buildSingleCrystalProblem } from "@/core/workflow/singleCrystal";
-import { singleCrystalIntensity } from "@/core/diffraction/intensity";
+import { buildSingleCrystalRefinementProblem } from "@/core/workflow/singleCrystalRefinement";
 
 /**
  * THY-128, option 4: a refinement cycle that moves an atom farther than
@@ -75,14 +74,16 @@ describe("the largest atom move between two placements of a structure", () => {
 function dataset(scaleOfData = 1): SingleCrystalDataset {
   const truth = structure(CUBIC, [["Fe1", 0, 0, 0], ["O1", 0.3, 0, 0]]);
   const radiation = { kind: "neutron", wavelength: 1 } as const;
-  const reflections = [];
+  const hkls: { h: number; k: number; l: number; iObs: number }[] = [];
   for (let h = -1; h <= 1; h++) {
     for (let k = -1; k <= 1; k++) {
       if (h === 0 && k === 0) continue;
-      reflections.push({ h, k, l: 0, iObs: scaleOfData * singleCrystalIntensity(truth, radiation, h, k, 0, 1) * (1 + 0.01 * Math.sin(7 * h + 3 * k)) });
+      hkls.push({ h, k, l: 0, iObs: 0 });
     }
   }
-  return { id: "d", name: "d", radiation, reflections };
+  const d: SingleCrystalDataset = { id: "d", name: "d", radiation, reflections: hkls };
+  const intensity = buildSingleCrystalRefinementProblem(truth, d, [], []).calculate({});
+  return { ...d, reflections: hkls.map((r, i) => ({ ...r, iObs: scaleOfData * intensity[i]! * (1 + 0.01 * Math.sin(7 * r.h + 3 * r.k)) })) };
 }
 
 function farStart(startX: number): { problem: RefinementProblem; bare: RefinementProblem; parameters: RefinementParameter[]; bindings: ParameterBinding[]; model: StructureModel } {
@@ -95,7 +96,7 @@ function farStart(startX: number): { problem: RefinementProblem; bare: Refinemen
     { parameterId: "scale", kind: "scale", targetId: "s" },
     { parameterId: "O1_x", kind: "atomX", targetId: "s", targetKey: "O1" },
   ];
-  const problem = buildSingleCrystalProblem(model, dataset(), parameters, bindings);
+  const problem = buildSingleCrystalRefinementProblem(model, dataset(), parameters, bindings);
   const { atomMove: _atomMove, ...bare } = problem;
   return { problem, bare, parameters, bindings, model };
 }
@@ -142,7 +143,7 @@ describe("a refinement cycle that moves an atom far", () => {
     const { parameters, bindings, model } = farStart(0.12);
     const data = dataset(1.02);
     const rows = parameters.map((p) => ({ ...p, fixed: false }));
-    const out = refineStaged(rows, (ps) => buildSingleCrystalProblem(model, data, ps, bindings), [
+    const out = refineStaged(rows, (ps) => buildSingleCrystalRefinementProblem(model, data, ps, bindings), [
       { name: "positions", select: (p) => p.kind === "atomX" },
       { name: "scale", select: (p) => p.kind === "scale" },
     ], { maxIterations: 30 });

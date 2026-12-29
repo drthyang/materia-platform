@@ -1,13 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { SHARED_A_SITE, sharedSiteWolframite } from "@/examples/mnwo4";
 import { buildSyntheticPowder } from "@/examples/synthetic";
-import { buildStructureRefinement, refinePowderStructure, siteGroups } from "@/core/workflow/structureRefinement";
+import { buildStructureRefinement, siteGroups } from "@/core/workflow/structureRefinement";
+import { refinePowderStructure } from "@/testSupport/refinePowderStructure";
 import { applyParameters } from "@/core/workflow/apply";
 
 /**
  * Occupancy-disorder refinement for a shared-site wolframite (a test
- * fixture): four cations share one 2f site, each at 0.2505 (Σ 1.002). The same-site position/ADP ties and the
- * automatic Σ(occupancy) restraint keep the disordered site physical.
+ * fixture): four cations share one 2f site, each at 0.2505 (Σ 1.002). The same-site position, ADP and
+ * occupancy ties keep the disordered site physical.
  */
 const CATIONS: string[] = [...SHARED_A_SITE];
 
@@ -49,24 +50,6 @@ describe("occupancy-disorder refinement (shared-site ties)", () => {
     expect(bIds).toEqual(["B_Co1", "B_Fe1", "B_Mn1", "B_O1", "B_O2", "B_W1", "B_Zn1"]);
   });
 
-  it("emits an automatic Σ(occupancy) restraint over the shared site", () => {
-    const spec = buildStructureRefinement(structure, pattern, { refineOccupancy: true });
-    const sum = spec.restraints.find((r) => r.id === "occ_sum_Mn1")!;
-    expect(sum).toBeDefined();
-    expect(sum.terms.map((t) => t.parameterId).sort()).toEqual(CATIONS.map((c) => `occ_${c}`).sort());
-    for (const t of sum.terms) expect(t.coefficient).toBe(1);
-    // Target = starting total occupancy of the site (4 × 0.2505 ≈ 1).
-    expect(sum.target).toBeCloseTo(1.0, 1);
-  });
-
-  it("constrains Σ occupancy to exactly 1 when requested", () => {
-    const spec = buildStructureRefinement(structure, pattern, { refineOccupancy: true, constrainOccupancyToUnity: true });
-    expect(spec.restraints.find((r) => r.id === "occ_sum_Mn1")!.target).toBe(1);
-    // Default keeps the starting-model sum (4 × 0.2505 = 1.002 > 1).
-    const dflt = buildStructureRefinement(structure, pattern, { refineOccupancy: true });
-    expect(dflt.restraints.find((r) => r.id === "occ_sum_Mn1")!.target).toBeGreaterThan(1);
-  });
-
   it("keeps the four atoms coincident when a tied position mode is moved", () => {
     const spec = buildStructureRefinement(structure, pattern, {});
     const pos = spec.params.find((p) => p.kind === "positionShift" && p.id.startsWith("pos_Mn1_"));
@@ -86,9 +69,9 @@ describe("occupancy-disorder refinement (shared-site ties)", () => {
     const result = refinePowderStructure(structure, pattern, spec, { shape: "gaussian" }, { maxIterations: 40 });
     // The synthetic pattern is self-consistent, so a good fit is reachable…
     expect(result.final?.agreement.rWeighted ?? 1).toBeLessThan(0.05);
-    // …and the Σ-occupancy restraint keeps the total near its starting value.
+    // …and the tie keeps the site's total at exactly 1.
     const valueOf = (id: string): number => result.parameters.find((p) => p.id === id)?.value ?? 0;
     const total = CATIONS.reduce((acc, c) => acc + valueOf(`occ_${c}`), 0);
-    expect(total).toBeCloseTo(1.0, 1);
+    expect(total).toBeCloseTo(1, 12);
   });
 });

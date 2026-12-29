@@ -139,7 +139,7 @@ Geometric and beam-polarization factors depend on collection geometry and radiat
 - μR > ~1    : shape-based (analytical/Gaussian) correction required; crystal faces indexed
 ```
 
-Absorption left uncorrected biases ADPs (often making them too small or non-positive-definite) and produces residual density near heavy atoms. This project has a dedicated transmission/shape engine (`src/core/absorption/`) validated against WinGX; prefer analytical correction when the crystal habit is known, multi-scan otherwise. Never apply both a reduction-stage and a model-stage absorption correction.
+Absorption left uncorrected biases ADPs (often making them too small or non-positive-definite) and produces residual density near heavy atoms. MATERIA has no single-crystal absorption correction: it takes the intensities as corrected in data reduction. There, prefer analytical correction when the crystal habit is known, multi-scan otherwise.
 
 ### 5.3 Extinction
 
@@ -348,10 +348,8 @@ Reuse the staged controller and correlation/DOF diagnostics from `src/core/refin
 
 ```text
 src/core/diffraction/singleCrystalFactors.ts  L, P, extinction, F²-weighting, agreement
-src/core/workflow/singleCrystal.ts            buildSingleCrystalProblem, singleCrystalComparison
 src/core/workflow/singleCrystalRefinement.ts  spec builder, guided params, comparison
 src/core/crystal/                             symmetry, space groups, site/cell/ADP constraints
-src/core/absorption/                          transmission engine, habit/faces (shape correction)
 src/core/refinement/                          shared solver, staging, DOF, diagnostics
 src/core/diagnostics/                         assessment/interpret (extend with SC-specific gates)
 ```

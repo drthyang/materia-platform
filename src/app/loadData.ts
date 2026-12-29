@@ -16,9 +16,8 @@ import type { PowderPattern, Radiation, SingleCrystalDataset, SingleCrystalRefle
 import { radiationOf, type InstrumentParameters } from "@/core/diffraction/instrument";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import type { PowderParseOptions } from "@/parsers/powderData";
-import { powderParameters, singleCrystalParameters } from "@/examples/synthetic";
+import { powderParameters } from "@/examples/synthetic";
 import { powderCurves } from "@/core/workflow/powder";
-import { singleCrystalComparison } from "@/core/workflow/singleCrystal";
 import { parseHklRows } from "@/parsers/hkl";
 import type { LeftOutRow } from "@/parsers/numberTable";
 import { parseCifReflections, parseShelxHkl } from "@/parsers/shelxHkl";
@@ -88,21 +87,6 @@ export function startingPowderParams(
     if (p.id === "width") return { ...p, fixed: false };
     return p;
   });
-}
-
-/**
- * Starting single-crystal parameters for a loaded HKL list: scale estimated from
- * the data (unit-scale calc vs observed) and freed.
- */
-export function startingSxParams(
-  structure: StructureModel,
-  dataset: SingleCrystalDataset,
-  bindings: readonly ParameterBinding[],
-): RefinementParameter[] {
-  const base = singleCrystalParameters(1);
-  const rows = singleCrystalComparison(structure, dataset, base, bindings);
-  const s = optimalScale(rows.map((r) => r.iObs), rows.map((r) => r.iCalc));
-  return base.map((p) => (p.id === "scale" ? { ...p, value: s, initialValue: s, fixed: false } : p));
 }
 
 export interface LoadedReflections {
@@ -329,38 +313,4 @@ export function describeDrops(loaded: LoadedReflections): string {
     parts.push(`${loaded.forwardBeamSkipped} forward-beam 0 0 0 row${loaded.forwardBeamSkipped === 1 ? "" : "s"} skipped`);
   }
   return parts.length > 0 ? ` (${parts.join(", ")})` : "";
-}
-
-/**
- * A structural refinement parameter set for a loaded structure + reflection
- * dataset: an auto-estimated overall scale (freed) and a per-site isotropic B
- * (freed — always safe, no symmetry-direction constraint). Positions/occupancies
- * are intentionally omitted: those can carry special-position constraints the
- * minimal engine does not enforce, so freeing them blindly could break symmetry.
- */
-export function structuralParameters(
-  structure: StructureModel,
-  dataset: SingleCrystalDataset,
-): { parameters: RefinementParameter[]; bindings: ParameterBinding[] } {
-  const bindings: ParameterBinding[] = [{ parameterId: "scale", kind: "scale", targetId: dataset.id }];
-  const scaleGuess = startingSxParams(structure, dataset, bindings)[0]!.value;
-
-  const parameters: RefinementParameter[] = [
-    { id: "scale", label: "scale", kind: "scale", value: scaleGuess, initialValue: scaleGuess, min: 0, fixed: false },
-  ];
-  for (const site of structure.sites) {
-    if (site.adp.kind !== "isotropic") continue;
-    const b = site.adp.bIso;
-    parameters.push({
-      id: `${site.label}_Biso`,
-      label: `${site.label} B (Å²)`,
-      kind: "bIso",
-      value: b,
-      initialValue: b,
-      min: 0,
-      fixed: false,
-    });
-    bindings.push({ parameterId: `${site.label}_Biso`, kind: "bIso", targetId: structure.id, targetKey: site.label });
-  }
-  return { parameters, bindings };
 }

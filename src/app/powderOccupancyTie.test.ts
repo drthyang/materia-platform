@@ -11,7 +11,7 @@ import { validateProjectFile } from "@/core/project/validate";
 import type { PowderWorkspace } from "@/core/project/types";
 import { applyParameters } from "@/core/workflow/apply";
 import { buildPowderProblem } from "@/core/workflow/powder";
-import { buildStructureRefinement, siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
+import { siteSumRangeWarnings } from "@/core/workflow/structureRefinement";
 import { resolveTies } from "@/core/refinement/constraints";
 import { refine, type RefinementProblem } from "@/core/refinement/engine";
 import type { RefinementParameter } from "@/core/refinement/types";
@@ -125,17 +125,9 @@ describe("a shared site's occupancies on the powder page", () => {
 });
 
 describe("a structure with no shared site on the powder page", () => {
-  it("gets the same rows and the same refinement with the tie as without it (main's path)", () => {
+  it("gets no tied occupancy", () => {
     const st = mn3ga();
     const pattern = buildSyntheticPowder(st);
-    const opts = { refineOccupancy: true, backgroundTerms: 3 };
-    const tied = buildStructureRefinement(st, pattern, { ...opts, tieSharedOccupancy: true });
-    const soft = buildStructureRefinement(st, pattern, opts);
-    expect([tied.params, tied.bindings, tied.restraints]).toEqual([soft.params, soft.bindings, soft.restraints]);
-    const free = (ps: readonly RefinementParameter[]): RefinementParameter[] => ps.map((p) => ({ ...p, fixed: !(p.kind === "scale" || p.kind === "background" || p.kind === "occupancy" || p.kind === "bIso") }));
-    const a = refine(buildPowderProblem(st, pattern, free(tied.params), tied.bindings, { shape: "gaussian" }, tied.restraints), { maxIterations: 5 });
-    const b = refine(buildPowderProblem(st, pattern, free(soft.params), soft.bindings, { shape: "gaussian" }, soft.restraints), { maxIterations: 5 });
-    expect(a).toEqual(b);
     expect(buildPowderSpec(st, pattern, DEFAULT_INSTRUMENT).params.filter((p) => p.kind === "occupancy" && p.expression)).toEqual([]);
   });
 });

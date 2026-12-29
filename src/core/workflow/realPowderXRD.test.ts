@@ -3,7 +3,8 @@ import type { PowderPattern } from "@/core/diffraction/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import { parseCif } from "@/parsers/cif";
 import { buildPowderProblem, powderCurves } from "@/core/workflow/powder";
-import { buildStructureRefinement, refinePowderStructure } from "@/core/workflow/structureRefinement";
+import { buildStructureRefinement } from "@/core/workflow/structureRefinement";
+import { refinePowderStructure } from "@/testSupport/refinePowderStructure";
 import { allowedAnisotropicAdpModes } from "@/core/crystal/adpConstraints";
 import { refine } from "@/core/refinement/engine";
 import { computeAgreementFactors, weightsFromSigma, applyExclusionMask } from "@/core/refinement/factors";
@@ -231,37 +232,5 @@ describe.skipIf(!has)("real powder XRD — the local X-ray dataset (NSLS-II 28ID
     expect(wRend).toBeLessThan(12);
     expect(elapsed).toBeLessThan(15000);
     console.log(`local X-ray staged: wR ${wRstart.toFixed(1)}%→${wRend.toFixed(1)}% · Rp=${(100 * af.rFactor).toFixed(1)}% Rexp=${(100 * (af.rExpected ?? 0)).toFixed(1)}% GoF=${af.goodnessOfFit?.toFixed(1)} · ${posModes.length} pos modes · ${us.length} Uani modes · W ${(inst.w ?? 0).toFixed(2)}→${get("profW").value.toFixed(2)} · ${elapsed}ms`);
-  });
-
-  it("restrained occupancy refinement stays chemically plausible on real data", () => {
-    const { structure, pattern } = loadPattern();
-    const inst = loadInstrument();
-    const CWPROFILE = { shape: "pseudoVoigt" as const, eta: 0.5, lorentz: false };
-    const spec = buildStructureRefinement(structure, pattern, {
-      scale: 1,
-      backgroundTerms: 10,
-      startB: 0.3,
-      refineAdp: true,
-      refinePositions: true,
-      refineOccupancy: true,
-      occupancyRestraints: structure.sites.map((s) => ({
-        id: `occ_${s.label}_prior`,
-        sites: [{ label: s.label, coefficient: 1 }],
-        target: 1,
-        sigma: 0.001,
-      })),
-      caglioti: { u: inst.u ?? 0, v: inst.v ?? 0, w: inst.w ?? 1 },
-      zero: inst.zero ?? 0,
-    });
-    const t0 = Date.now();
-    const out = refinePowderStructure(structure, pattern, spec, CWPROFILE, { maxIterations: 30 });
-    const elapsed = Date.now() - t0;
-    const occ = out.parameters.filter((p) => p.kind === "occupancy");
-
-    expect(occ.length).toBe(structure.sites.length);
-    expect(occ.every((p) => p.value > 0.85 && p.value <= 1)).toBe(true);
-    expect(out.parameters.every((p) => Number.isFinite(p.value))).toBe(true);
-    expect(elapsed).toBeLessThan(20000);
-    console.log(`local X-ray restrained occupancy: ${occ.map((p) => `${p.id}=${p.value.toFixed(3)}`).join(" ")} · ${elapsed}ms`);
   });
 });

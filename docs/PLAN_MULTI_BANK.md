@@ -172,11 +172,11 @@ this work, one builder at a time.
   calculate function. A joint fit is a longer vector. The engine's recent
   work (the per-parameter step cap, esds that include held parameters) works on
   parameter names and carries over unchanged.
-- The core already has a joint fit of one structure against several PDF
-  datasets ([`buildMultiDatasetPdfProblem`](../src/core/workflow/pdf.ts)), and
-  a powder fit of several phases against one pattern
-  ([`buildMultiPhasePowderProblem`](../src/core/workflow/multiPhase.ts)). The
-  joint powder builder follows both.
+- The core already has a powder fit of several phases against one pattern
+  ([`buildMultiPhasePowderProblem`](../src/core/workflow/multiPhase.ts)). A joint
+  fit of one structure against several PDF datasets
+  (`buildMultiDatasetPdfProblem`) reached no page and was taken out; the last
+  commit with it is `576c0661`. The joint powder builder follows both.
 - The propagation-vector search works from d-spacings alone, so it does not
   care which bank a peak came from.
 
@@ -449,8 +449,8 @@ bound to that bank's pattern.
   each it routes the shared rows and that bank's own rows to the existing
   per-pattern calculation (the same peak builder, profile and background
   code as today) and writes the result into that bank's stretch of one long
-  vector. Restraints follow at the end, as now. This is the shape of
-  `buildMultiDatasetPdfProblem`. Several phases and the magnetic model use the
+  vector. Restraints follow at the end, as now. This is the shape
+  `buildMultiDatasetPdfProblem` had. Several phases and the magnetic model use the
   same loop: the per-pattern calculation is what the single-pattern builders
   already do.
 - **One bank stays today's code path.** A session with one pattern calls

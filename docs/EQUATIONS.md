@@ -1006,25 +1006,9 @@ BIC = χ² + k·ln n
 
 ## 15. Absorption
 
-```
-A = (1/V) ∫_V exp(−μ·(L_in + L_out)) dV
-σ_a(λ) = σ_a(2200 m/s)·λ/1.7982 Å
-μ [cm⁻¹] = Σ_j N_j·[σ_a,j(λ) + σ_coh,j + σ_incoh,j] [barn] / V [Å³]
-```
-
-j runs over the natural elements and deuterium (²H, written D or H with
-isotope 2); a site naming any other isotope is refused, not given its
-element's natural cross-sections (`crossSectionSpecies`).
-
-- Code: `core/absorption/transmission.ts` `transmissionFactor`;
-  `core/scattering/neutronAbsorption.ts` `absorptionCrossSection`,
-  `absorptionBreakdown`, `linearAbsorptionCoefficient`.
-- Units: μ and the crystal's dimensions in reciprocal units (cm⁻¹ and cm);
-  1 barn/Å³ = 1 cm⁻¹.
-- Reference: International Tables Vol. C, ch. 6.3; Sears, Neutron News 3(3)
-  (1992) 26.
-- Test: `core/absorption/transmission.test.ts` (closed forms),
-  `core/scattering/neutronAbsorption.test.ts`.
+MATERIA does not correct single-crystal data for absorption. The transmission
+integral and the neutron μ from the composition had no page; the last commit with
+them is `576c0661`. The powder correction is under "Cylinder absorption".
 
 ## 16. Equations written more than once
 

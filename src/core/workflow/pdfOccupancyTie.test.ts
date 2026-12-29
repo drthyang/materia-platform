@@ -4,7 +4,7 @@ import { gata4se8PdfExample } from "@/examples/gata4se8Pdf";
 import type { RefinementParameter, RefinementResult } from "@/core/refinement/types";
 import { cscl, maxAbs, simulateSharedSite as simulate, valuesOf } from "@/testSupport/sharedSite";
 import {
-  buildMultiDatasetPdfProblem, buildMultiDatasetPdfSpec, buildMultiPhasePdfSpec, buildPdfProblem, buildPdfSpec, PDF_STAGE_KINDS,
+  buildMultiPhasePdfSpec, buildPdfProblem, buildPdfSpec, PDF_STAGE_KINDS,
 } from "@/core/workflow/pdf";
 import { applyParameters } from "@/core/workflow/apply";
 import { siteSumConstraints, siteSumRangeWarnings, stagesFromKindGroups } from "@/core/workflow/structureRefinement";
@@ -224,7 +224,7 @@ describe.each([1, 0.95])("the eliminated occupancy's esd (six species, joint neu
   // A short window (to 7 Å) keeps the posterior's thousands of evaluations cheap.
   const W = { min: 1.5, max: 7 };
   const truth = { Co1: 0.1, Fe1: 0.15, Ni1: 0.2, Mn1: 0.25, Cu1: 0.12, Zn1: total - 0.82 };
-  const FREE = ["d0_pdfScale", "d1_pdfScale", "occ_Mn1", "occ_Cu1"];
+  const FREE = ["pdfScale", "xray_pdfScale", "occ_Mn1", "occ_Cu1"];
   const totals = total === 1 ? undefined : { Co1: total };
   const loaded = cscl({ ...truth, Mn1: 0.2, Cu1: 0.2 });
   let problemFor: (ps: readonly RefinementParameter[]) => RefinementProblem;
@@ -233,9 +233,20 @@ describe.each([1, 0.95])("the eliminated occupancy's esd (six species, joint neu
   let zn: number | undefined;
   beforeAll(() => {
     const patterns = [simulate(cscl(truth), "neutron", 0.003, 3, W, totals), simulate(cscl(truth), "xray", 0.003, 5, W, totals)];
-    const spec = buildMultiDatasetPdfSpec(loaded, patterns, totals ? { totals } : {});
-    problemFor = (ps) => buildMultiDatasetPdfProblem(loaded, patterns, ps, spec.bindings, spec.restraints, [W, W]);
-    const start = spec.params.map((p) => ({ ...p, fixed: !FREE.includes(p.id) }));
+    const spec = buildPdfSpec(loaded, patterns[0]!, totals ? { totals } : {});
+    const rows = [...spec.params, { ...spec.params.find((p) => p.id === "pdfScale")!, id: "xray_pdfScale" }];
+    // One set of occupancies against both patterns, each with its own scale: the page's problem of each, end to end.
+    problemFor = (ps) => {
+      const [neutron, xray] = patterns.map((pattern) => buildPdfProblem(loaded, pattern, ps, spec.bindings, spec.restraints, W)) as [ReturnType<typeof buildPdfProblem>, ReturnType<typeof buildPdfProblem>];
+      const joined = (a: ArrayLike<number>, b: ArrayLike<number>): Float64Array => Float64Array.from([...Array.from(a), ...Array.from(b)]);
+      return {
+        parameters: ps,
+        observations: joined(neutron.observations, xray.observations),
+        weights: joined(neutron.weights, xray.weights),
+        calculate: (values) => joined(neutron.calculate(values), xray.calculate({ ...values, pdfScale: values.xray_pdfScale! })),
+      };
+    };
+    const start = rows.map((p) => ({ ...p, fixed: !FREE.includes(p.id) }));
     res = refine(problemFor(start), { maxIterations: 40 });
     at = start.map((p) => ({ ...p, value: res.parameters[p.id] ?? p.value }));
     zn = res.combinationEsd?.occ_Zn1;

@@ -12,7 +12,7 @@
  *  - `absorption` σ_a     — absorption cross-section at v = 2200 m/s
  *                           (λ = 1.798 Å, E = 25.3 meV), the thermal reference.
  *                           Scale to other wavelengths with the 1/v law
- *                           σ_a(λ) = σ_a · (λ / 1.798) — see neutronAbsorption.ts.
+ *                           σ_a(λ) = σ_a · (λ / 1.798).
  *
  * 1 barn = 10⁻²⁴ cm². The scattering cross-sections are treated as
  * wavelength-independent (bound-atom approximation), which is the convention
@@ -22,7 +22,8 @@
  * This is a hand-curated table (canonical NIST/Sears values) covering the
  * common elements and every element in the bundled validation structures. It
  * can be extended to the full periodic table following the generator pattern in
- * scripts/gen_neutron_b.py; the lookup logic lives in neutronAbsorption.ts.
+ * scripts/gen_neutron_b.py. The tests check the scattering lengths against
+ * σ_coh; no page uses the table.
  */
 
 export interface NeutronCrossSections {
@@ -121,7 +122,7 @@ export const NEUTRON_CROSS_SECTIONS: Readonly<Record<string, NeutronCrossSection
  * Elements whose absorption has a strong resonance near thermal energies, so
  * the 1/v extrapolation σ_a(λ) = σ_a(2200) · (λ/1.798) is unreliable away from
  * 1.798 Å. For accurate work at other wavelengths these need energy-resolved
- * cross-sections; neutronAbsorption.ts surfaces a warning when one is present.
+ * cross-sections.
  */
 export const RESONANCE_ABSORBERS: ReadonlySet<string> = new Set([
   "Cd",

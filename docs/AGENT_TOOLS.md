@@ -1075,7 +1075,6 @@ Tool slices, in priority order (names are provisional):
 |---|---|---|
 | Exports and project files | `export_cif` / `export_mcif`, `generate_report`, `save_project` / `load_project` | `core/export`, `core/project` |
 | Single-crystal refinement | `build_single_crystal_refinement`, `refine_single_crystal` | `workflow/singleCrystalRefinement` |
-| Absorption | `attenuation_coefficient`, `transmission_correction`, `index_crystal_faces` (or one `correct_absorption`) | `core/absorption` |
 | Microstructure | `extract_size_strain` | `diffraction/microstructure` |
 
 Other planned work:

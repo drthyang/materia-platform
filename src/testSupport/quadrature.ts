@@ -2,8 +2,8 @@
  * Gauss–Legendre quadrature: nodes and weights for numerical integration.
  *
  * An n-point rule integrates polynomials up to degree 2n−1 exactly on [−1, 1],
- * and converges spectrally for smooth integrands. Used by the absorption
- * transmission integral (volume average of exp(−μ·path) over a crystal shape).
+ * and converges spectrally for smooth integrands. The tests of the G(r)
+ * transform check its closed forms against it.
  */
 
 export interface GaussRule {

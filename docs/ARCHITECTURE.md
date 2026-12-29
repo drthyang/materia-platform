@@ -49,7 +49,6 @@ reverse. Scientific code never imports React.
 │   scattering    neutron b, X-ray f(Q), magnetic ⟨j0⟩/⟨j2⟩ tables │
 │   diagnostics   assess / suggest / interpret (judgment as code)  │
 │   export        CIF, mCIF, FullProf + GSAS-II bundles, reports   │
-│   absorption    μ, transmission, habit, face indexing            │
 │   math, project Vec3/Mat3/complex; project (de)serialization     │
 └──────────────────────────────────────────────────────────────────┘
                     ▲
@@ -95,7 +94,7 @@ src/
   app/               application shell, workbenches, ui/ panels, parameter specs
   components/        shared React panels (presentation only)
   core/
-    math/            Vec3/Mat3/Complex types, linear algebra, FFT, quadrature
+    math/            Vec3/Mat3/Complex types, linear algebra, FFT
     crystal/         unit cell, symmetry, structure model, constraints,
                      distortion modes, subgroup trees
     scattering/      neutron b, X-ray f(Q), magnetic ⟨j0⟩/⟨j2⟩ tables
@@ -108,7 +107,6 @@ src/
     workflow/        problem builders: powder, magnetic, multi-phase, SC, PDF
     diagnostics/     assessment / next-steps / interpretation (judgment)
     export/          CIF, mCIF, FullProf + GSAS-II bundles, reports
-    absorption/      μ, transmission, crystal habit, face indexing
     project/         project file: types, readable serializer, validation, migration
   parsers/           CIF/mCIF, hkl, powder formats, instrument files, PDF data
   agent/             the in-app Agent: tools.ts (the live tools), executor.ts

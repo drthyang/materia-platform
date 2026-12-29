@@ -392,101 +392,19 @@ test pages run too)
    the Friedel pairs apart for the absolute structure (the Flack x, refined
    and by Parsons' quotients; the model inverted to the other hand).
 3. ✅ Iterative WGHT reweighting on Fc² in the fit, and SHELXL's suggested scheme.
-4. 🚧 Absorption correction: core built (§3); UI, agent tool and multi-scan open.
+4. ⬜ Absorption correction: not built (§3).
 5. ✅ Validation gate: reproduce a published SHELXL or GSAS-II F² refinement on
    a real HKL file, within tolerance (1b, §2.3).
 
-## 3. Forward plan: absorption correction
+## 3. Absorption correction
 
-The goal is a WinGX-class tool (ABSPACK, SORTAV, face-indexed) that goes
-further: one model for every method, driven by shape or redundancy, with errors
-propagated into the merged σ.
+Not built. MATERIA takes the intensities as corrected for absorption in data
+reduction (§2.3).
 
-The correction is A* = 1/T, where T is the transmission over the crystal
-volume V:
-
-    T = (1/V) ∫ exp[−μ(r_in + r_out)] dV
-
-μ is the linear absorption coefficient; r_in and r_out are the incident and
-diffracted path lengths. `transmissionFactor` computes T, called A in the code.
-
-### 3.1 μ from composition
-
-Status: 🚧 neutron μ(λ) built; X-ray mass-attenuation table not built.
-
-- Neutron μ comes from the cell contents, with a per-element breakdown
-  ([neutronAbsorption.ts](../src/core/scattering/neutronAbsorption.ts)):
-
-      μ [cm⁻¹] = Σⱼ Nⱼ·[σ_abs,j·(λ / 1.798 Å) + σ_coh,j + σ_inc,j] [barn] / V [Å³]
-
-  Nⱼ sums multiplicity × occupancy for element j. Absorption follows 1/v;
-  divide by 10 for mm⁻¹.
-- A warning flags resonance absorbers such as Eu when λ is over 5 % from
-  1.798 Å.
-- Plan: X-ray μ from μ/ρ tables in `core/scattering/`; report μ, μ·r̄ and a
-  suggested method.
-
-### 3.2 Shape-based numerical integration
-
-Status: 🚧 core built; adaptive grid, diffractometer geometry and UI not built.
-
-- Built, in [core/absorption/](../src/core/absorption/):
-  - convex habits from faces {hkl, distance} or point-group forms;
-  - Gauss–Legendre quadrature over the bounding box, 24 points per axis by
-    default;
-  - orientation from matched face normals (Davenport's q-method), and automatic
-    face indexing.
-- WinGX check on the Eu₃In₂Te₄ rod at 1.0 Å: Pearson r ≈ 0.99 (gate 0.95)
-  with a fitted μ, because Eu's 1/v μ over-absorbs. Beam directions come from
-  the `.int` direction cosines
-  ([eu324Absorption.test.ts](../src/core/absorption/eu324Absorption.test.ts)).
-- Plans:
-  - triangulated integration (Busing–Levy / de Meulenaer–Tompa) for awkward,
-    strongly absorbing habits;
-  - an adaptive grid refined until A* converges, not the fixed 8 × 8 × 8;
-  - exact r_in and r_out from φ, χ, ω or an orientation matrix.
-
-### 3.3 Simple-shape closed forms
-
-Status: ⬜ not built.
-
-- Spherical A*(μR, θ) from the International Tables C values, and the powder
-  `cylinderAbsorption` (`diffraction/intensity.ts`) extended to single-crystal
-  geometry. They serve ground spheres and needles, and cross-check 3.2.
-
-### 3.4 Empirical multi-scan correction
-
-Status: ⬜ not built.
-
-- A transmission surface A*(θ_in, φ_in, θ_out, φ_out) in real symmetric
-  harmonics, fit with per-batch scales (the SADABS model) by minimizing R_int
-  through `mergeEquivalents`. It reports Tmax/Tmin and flags outliers by
-  standardized residual.
-- Added to the analytical correction, it would absorb beam inhomogeneity and
-  mount absorption; most tools force a choice.
-- It needs batch numbers on loaded reflections (§2.2).
-
-### 3.5 Integration and interface
-
-Status: ⬜ not built.
-
-- A correction multiplies iObs by a per-reflection A* before merging, with σ
-  propagated, so R_int measures its quality.
-- One panel picks the method by regime (small μr̄: none or sphere; good faces:
-  face-indexed; high redundancy: multi-scan). It shows Tmax/Tmin, R_int before
-  and after, and the surface.
-- Agent tool: `correct_absorption(reflections, {method, crystal|faces|μ})` →
-  corrected reflections, Tmax/Tmin and ΔR_int, composing with
-  `parse_single_crystal_data` and a planned `refine_single_crystal`.
-
-### Sequencing
-
-**Next**, in the planned order, each with a golden test:
-1. 🚧 μ from composition (3.1).
-2. ⬜ Closed forms (3.3), cheap and a check on μ; golden: International Tables C.
-3. 🚧 Face-indexed integration (3.2); golden: WinGX.
-4. ⬜ Multi-scan with batch scaling (3.4); golden: an R_int drop.
-5. ⬜ Combined analytical and empirical correction (3.5).
+A correction from the crystal's faces (neutron μ from the composition, crystal
+shape, transmission and face indexing) was written but reached no page. It was
+taken out on 2026-12-28; the last commit with it, and with its check against
+WinGX, is `576c0661`.
 
 ## 4. References
 
