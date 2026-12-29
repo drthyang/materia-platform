@@ -489,7 +489,7 @@ release fixes bugs.
 - X-rays use hydrogen's form factor for deuterium; before, a structure with D could not be calculated with X-rays.
 - CIF, mCIF and SHELX imports now give later atoms with the same name an unused name
   (O1b after O1, N2 after N, when free) before matching site data and placing atoms
-  on special positions. CIF and mCIF imports skip names that stand in another loop. The page
+  on special positions. CIF and mCIF imports skip names that stand anywhere in the file. The page
   reports the changes. Repeated atom names no longer prevent a saved project from reopening.
 - Changing a fitted value, tie, magnetic model, fit range or reflection selection now
   clears the old fit and its error bars. Back restores the fit with its settings.

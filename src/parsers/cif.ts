@@ -606,7 +606,7 @@ function symbolNoteOf(sites: readonly { readonly label: string; readonly own: st
   return `${list((s) => s.label)}${more}: MATERIA's own item says ${list((s) => s.own)}, the type symbol ${list((s) => s.symbol)}; read by the type symbol.`;
 }
 
-function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, readings: string[]) {
+function parseSites(text: string, items: Map<string, string>, loops: Loop[], cell: UnitCell, readings: string[]) {
   const atomLoop = findLoop(loops, (h) => h.some((k) => k.includes("atom_site_fract_x")));
   if (!atomLoop) return { sites: [], labelNote: null, symbolNote: null, converted: [], partial: [] };
   const converted: string[] = [];
@@ -645,7 +645,7 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
   };
 
   const names = atomLoop.rows.map(r => r[iLabel] ?? readSpecies(cifText(r[iType]) ?? "")?.element ?? "");
-  const { labels, repeated, labelNote } = uniqueLabels(names, loops.flatMap(l => l.rows.flat()));
+  const { labels, repeated, labelNote } = uniqueLabels(names, text);
   // Pair rows in file order only when the loop names every occurrence. Otherwise the original name stays on the first.
   const linked = ["_atom_site_aniso_label", "_materia_site_label", "_atom_site_moment_label"];
   for (const { headers, rows } of loops) {
@@ -916,7 +916,7 @@ function readCif(text: string, id: string, options: CifParseOptions, readMagneti
   const readings: string[] = [];
   const cell = parseCell(items, readings);
   const cellSu = readMagnetic ? undefined : parseCellSu(items);
-  const { sites, labelNote, symbolNote, converted, partial } = parseSites(items, loops, cell, readings);
+  const { sites, labelNote, symbolNote, converted, partial } = parseSites(text, items, loops, cell, readings);
   // The sites on their special positions under the group the structure carries (the BNS group's spatial parts for an mCIF).
   const { structure, snapped, adpNote } = placedSites({
     id,

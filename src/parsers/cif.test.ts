@@ -70,6 +70,7 @@ Fe1 2
     ["an incomplete tensor", u + "Fe1b .07 ? ? 0 0 0", "Fe1c", [], [], []],
     ["an extra species", species + "Fe1b 58Fe", "Fe1c", [], [56, 57], []],
     ["an extra moment", moments + "Fe1b 3", "Fe1c", [], [], [["Fe1", 1], ["Fe1c", 2]]],
+    ["a coordinate formula", "loop_\n_iso_coordinate_label _iso_coordinate_formula\nFe1b_x 1/2", "Fe1c", [], [], []],
     ["a bond", "loop_\n_geom_bond_atom_site_label_1 _geom_bond_atom_site_label_2\nFe1 Fe1b", "Fe1c", [], [], []],
   ] as const)("pairs rows in file order with %s", (_, loops, second, u11, isotopes, expectedMoments) => {
     const { structure, magnetic, labelNote } = parseMagneticCif(pair + loops);
