@@ -16,11 +16,15 @@ export function withFixed<T extends Rows>(m: T, changes: readonly { readonly id:
 export const changesFit = (row: RefinementParameter, patch: Partial<RefinementParameter>): boolean =>
   (patch.value !== undefined && patch.value !== row.value) || ("expression" in patch && patch.expression !== row.expression);
 
+function withEditedValues<T extends Rows>(m: T, params: readonly RefinementParameter[]): T {
+  return { ...m, params, result: null, ...("sample" in m ? { sample: null } : {}) };
+}
+
 export function withParameter<T extends Rows>(m: T, id: string, patch: Partial<RefinementParameter>): T {
   const row = m.params.find((p) => p.id === id);
   if (!row || Object.entries(patch).every(([key, value]) => row[key as keyof RefinementParameter] === value)) return m;
   const params = withCurrentTies(m.params.map((p) => (p === row ? patchedRow(p, patch) : p)));
-  return { ...m, params, result: changesFit(row, patch) ? null : m.result };
+  return changesFit(row, patch) ? withEditedValues(m, params) : { ...m, params };
 }
 
 /** A tied row follows its leader, including when the leader is reset. */
@@ -29,5 +33,5 @@ export function withReset<T extends Rows>(m: T, ids?: readonly string[]): T {
   const reset = (p: RefinementParameter) => !p.expression && (!only || only.has(p.id)) && p.value !== p.initialValue;
   if (!m.params.some(reset)) return m;
   const params = withCurrentTies(m.params.map((p) => reset(p) ? { ...withoutEsd(p), value: p.initialValue } : p));
-  return { ...m, params, result: null };
+  return withEditedValues(m, params);
 }

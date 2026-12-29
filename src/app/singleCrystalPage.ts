@@ -817,7 +817,7 @@ export function withDataset(m: SingleCrystalPageModel, dataset: SingleCrystalDat
   if (dataset === m.dataset) return m;
   const next = { ...m, dataset, omitted: [], result: null };
   // A batch that holds satellites alone in the new file, and did not before, starts held (satelliteBatchScale.ts).
-  const before = pageView(m).activeDataset.reflections;
+  const before = pageView(m).fittedSet.reflections;
   const known = new Set(m.params.filter((p) => p.kind === "batchScale" && before.some((r) => `bscale_${r.batch}` === p.id) && before.filter((r) => `bscale_${r.batch}` === p.id).every((r) => isSatelliteIndex(r.h, r.k, r.l))).map((p) => p.id));
   return withSatelliteDefaults({ ...next, params: rebuiltRows(next, pageView(next).spec.params) }, known);
 }

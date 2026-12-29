@@ -22,7 +22,7 @@ import { looksLikeProjectFile, parseProject, projectFileName, serializeProject }
 import { moveTo, recordStep, redoTarget, renameStep, undoTarget, type ProjectHistory, type Snapshot, type StepActor, type StepKind } from "@/core/project/history";
 import { clearAutosave, readAutosave, writeAutosave, type AutosaveEntry } from "@/app/autosave";
 import { recordOnLatest, type HistoryBinding } from "@/app/historyBinding";
-import { NOT_KEPT } from "@/app/lateFit";
+import { NOT_KEPT, type NoticeSetter } from "@/app/lateFit";
 import { isCurrentStep, openSnapshot, openStep } from "@/app/openedStep";
 import { defaultProjectTitle, projectFileFor, sessionFromPowderWorkspace, type PowderViewState } from "@/app/projectIo";
 import { downloadText } from "@/app/download";
@@ -264,9 +264,6 @@ export function App(): JSX.Element {
   const markWanted = useRef(false);
   // The "Close this project?" guard is showing.
   const [closeAsk, setCloseAsk] = useState(false);
-  // A user-facing problem from the last project open. The app has no status
-  // bar (status goes to the console), but a refused file must be seen.
-  const [notice, setNotice] = useState<string | null>(null);
   // The open page says so of itself (useTellShell): it took nothing of the project's values and settings. Until ✕ or the next data file.
   const [startedFresh, setStartedFresh] = useState(false);
   /** The warning of an earlier save as the opened project or step has it, which can stand first in the notice. */
@@ -274,10 +271,19 @@ export function App(): JSX.Element {
   // When a CIF names a space group that fits several settings (e.g. "F d -3 m",
   // origin choice 1 or 2) and lists no operations, the user picks one here —
   // the setting is never guessed. A CIF with no symmetry at all is offered P 1.
-  const [settingChoice, setSettingChoice] = useState<{
-    readonly candidates: readonly SpaceGroupSettingInfo[];
-    readonly pick: (symbol: string) => void;
-  } | null>(null);
+  const [{ text: notice, settingChoice }, setNoticeBar] = useState<{
+    readonly text: string | null;
+    readonly settingChoice?: {
+      readonly candidates: readonly SpaceGroupSettingInfo[];
+      readonly pick: (symbol: string) => void;
+    };
+  }>({ text: null });
+  const setNotice = useCallback<NoticeSetter>((update) => {
+    setNoticeBar((previous) => {
+      const text = typeof update === "function" ? update(previous.text) : update;
+      return text === previous.text ? previous : { text };
+    });
+  }, []);
   // A PDF file that names no radiation is read as X-ray data; the user says
   // when it is neutron data, and the file loads again as such.
   const [radiationNotice, setRadiationNotice] = useState<{ readonly text: string; readonly neutron: () => void } | null>(null);
@@ -347,7 +353,7 @@ export function App(): JSX.Element {
    * opening the step corrected is no change (openedStep.ts).
    */
   function recordNow(kind: StepKind, label?: string): ProjectHistory | null {
-    const snap = liveSnapshot();
+    const snap = liveSnapshotRef.current();
     if (!snap) return historyRef.current;
     if (historyRef.current && isCurrentStep(historyRef.current, snap)) return historyRef.current;
     return recordOnLatest(historyRef, setHistory, { ...snap, kind, ...(label ? { label } : {}), ...(stepActor.current ? { actor: stepActor.current } : {}) });
@@ -608,25 +614,15 @@ export function App(): JSX.Element {
   function reportCifError(prefix: string, e: unknown, retry: (setting: string) => void): void {
     const text = `${prefix}: ${e instanceof Error ? e.message : String(e)}`;
     setMessage(text);
-    setNotice(text);
-    setSettingChoice(
-      e instanceof SpaceGroupSettingError && e.candidates.length > 0
-        ? { candidates: e.candidates, pick: (symbol) => { setNotice(null); setSettingChoice(null); retry(symbol); } }
-        : null,
-    );
+    if (e instanceof SpaceGroupSettingError && e.candidates.length > 0) {
+      setNoticeBar({ text, settingChoice: { candidates: e.candidates, pick: retry } });
+    } else setNotice(text);
   }
   /** Show all the notes from a structure load in one notice. */
   function showSnapNote(snapped: readonly SiteSnap[], file: string, leftAsRead: readonly string[] = [], ...notes: (string | null)[]): void {
     const note = [snapNote(snapped, file), tiedNote(leftAsRead), ...notes].filter((n): n is string => n !== null).join(" ") || null;
-    if (note) {
-      setNotice(note);
-      setMessage(note);
-    }
-  }
-  /** A CIF that loads clears the notice of one that did not. */
-  function clearCifNotice(): void {
-    setNotice(null);
-    setSettingChoice(null);
+    setNotice(note);
+    if (note) setMessage(note);
   }
 
   /** A structure file as the page's model (withStructure: on the user's data, its rows are built on them). A demo's data are not the user's: a structure loaded on a demo starts the user's own page. */
@@ -651,7 +647,6 @@ export function App(): JSX.Element {
         // A SHELX instruction file (.ins, or the .res SHELXL writes): the model, its λ and its refinement instructions.
         if (/\.(ins|res)$/i.test(file.name) || looksLikeShelxIns(text)) {
           const { structure: parsed, instructions, snapped, leftAsRead } = parseShelxIns(text, "loaded");
-          clearCifNotice();
           showSnapNote(snapped, file.name, leftAsRead, nearSpecialNote(parsed));
           if (replace) recordNow("edit"); // unrecorded changes become a step first
           setPage(structurePage(parsed));
@@ -664,7 +659,6 @@ export function App(): JSX.Element {
         }
         const { structure: parsed, magnetic, snapped, symbolNote, numberNote } = parseMagneticCif(text, "loaded", spaceGroupSetting ? { spaceGroupSetting } : {});
         if (replace) recordNow("edit");
-        clearCifNotice();
         showSnapNote(snapped, file.name, [], nearSpecialNote(parsed), symbolNote, numberNote);
         setPage(structurePage(parsed, magnetic ?? undefined));
         setInsFile(null);
@@ -844,7 +838,6 @@ export function App(): JSX.Element {
     file.text().then((text) => {
       try {
         const { structure: raw, snapped, symbolNote, numberNote } = parseCifWithSnaps(text, `phase-${Date.now().toString(36)}`, spaceGroupSetting ? { spaceGroupSetting } : {});
-        clearCifNotice();
         showSnapNote(snapped, file.name, [], nearSpecialNote(raw), symbolNote, numberNote);
         // Fall back to a composition name (e.g. "MnO") when the CIF omits _pd_phase_name.
         const name = raw.name && raw.name !== "structure"
@@ -1038,6 +1031,12 @@ export function App(): JSX.Element {
     setScPage((p) => ({ ...p, hidden: [] }));
   }
 
+  /** Save the current rows before the accepted data render and get their own step. */
+  function recordDataLoad(label: string): void {
+    recordNow("edit");
+    requestStep("load", label);
+  }
+
   /** The rows of a data file that gave no point or reflection, said in the notice bar once the file is on the page. */
   function sayLeftOut(name: string, rows: readonly LeftOutRow[]): void {
     if (rows.length > 0) setNotice(`${ROWS_LEFT_OUT}${name}”: ${leftOutText(rows)}.`);
@@ -1152,7 +1151,7 @@ export function App(): JSX.Element {
         fileRead("partner", loaded);
         const read = readNote(loaded, file.name);
         if (read) setNotice(read);
-        requestStep("load", `Loaded magnetic ${file.name}`);
+        recordDataLoad(`Loaded magnetic ${file.name}`);
         setMessage(
           `Loaded magnetic “${file.name}” · ${loaded.kept} reflections [${loaded.format}]` +
           `${describeDrops(loaded)}. Joint nuclear + magnetic co-refinement ready.`,
@@ -1185,7 +1184,7 @@ export function App(): JSX.Element {
     setPage(next);
     const last = parsed.points[parsed.points.length - 1]!;
     setMessage(`Loaded FullProf INSTRM=6 powder “${filename}” · ${parsed.points.length} pts · 2θ ${parsed.points[0]!.x.toFixed(2)}–${last.x.toFixed(2)}° · neutron λ=${wavelength} Å${carriedNote(structureCarried(next.session))}.`);
-    requestStep("load", `Loaded data ${filename}`);
+    recordDataLoad(`Loaded data ${filename}`);
   }
 
   function applyIllPowder(text: string, filename: string): void {
@@ -1202,7 +1201,7 @@ export function App(): JSX.Element {
       `Loaded ILL powder “${filename}” · ${parsed.points.length} pts · 2θ ${parsed.points[0]!.x.toFixed(2)}–${last.x.toFixed(2)}° · neutron λ=${wavelength} Å` +
       `${cw ? " (Caglioti widths from instrument)" : " — load the .irf for Caglioti widths"}${carriedNote(structureCarried(next.session))}.`,
     );
-    requestStep("load", `Loaded data ${filename}`);
+    recordDataLoad(`Loaded data ${filename}`);
   }
 
   /**
@@ -1316,7 +1315,7 @@ export function App(): JSX.Element {
     // The instrument follows the data's bank, and another bank of the file on the page keeps the refinement values (one step, its label says so).
     const land = (next: PowderPage): { page: PowderPage; kept: DataBankSwitch | null; note: string | null } => {
       const out = follow ? followed(page, next, dataLabel, follow) : { page: next, label: dataLabel, kept: null, note: null };
-      requestStep("load", out.label);
+      recordDataLoad(out.label);
       setPage(out.page);
       return out;
     };
@@ -1549,11 +1548,11 @@ export function App(): JSX.Element {
         <div role="alert" style={noticeBar}>
           <span style={{ flex: 1 }}>{[startedFresh && STARTED_FRESH, noticeShown].filter(Boolean).join(" ")}</span>
           {noticeShown && settingChoice?.candidates.map((c) => (
-            <button key={c.symbol} onClick={() => settingChoice.pick(c.symbol)} style={noticeAction} title={`Hall symbol ${c.hall}`}>
+            <button key={c.symbol} onClick={() => { setNotice(null); settingChoice.pick(c.symbol); }} style={noticeAction} title={`Hall symbol ${c.hall}`}>
               Use {c.symbol} ({c.description})
             </button>
           ))}
-          <button onClick={() => { setNotice(null); setStartedFresh(false); setSettingChoice(null); }} style={noticeClose} title="Dismiss">✕</button>
+          <button onClick={() => { setNotice(null); setStartedFresh(false); }} style={noticeClose} title="Dismiss">✕</button>
         </div>
       )}
       {radiationNotice && (

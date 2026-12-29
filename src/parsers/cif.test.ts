@@ -413,11 +413,13 @@ _atom_site_fract_x
 _atom_site_fract_y
 _atom_site_fract_z
 _atom_site_U_iso_or_equiv
+_atom_site_B_iso_or_equiv
 _atom_site_adp_type
 _atom_site_occupancy
-Al1 Al 0.2398(12) 0.4290(9) 0.0350(5) 0.0260(8) Uani 0.844(2)
-H1' H 0.014(3) 0.440(2) 0.0373(16) 0.031 Uiso 1
-O9 O 0.5 0 0 0.02 Uiso 1
+Al1 Al 0.2398(12) 0.4290(9) 0.0350(5) 0.0260(8) . Uani 0.844(2)
+H1' H 0.014(3) 0.440(2) 0.0373(16) 0.031 2.4(1) Uiso 1
+O9 O 0.5 0 0 0.02 . Uiso 1
+O10 O 0.4 0 0 ? 1.6(2) Biso 1
 loop_
 _atom_site_aniso_label
 _atom_site_aniso_U_11
@@ -437,6 +439,7 @@ Al1 0.0313(10) 0.0283(11) 0.019(2) -0.0054(13) -0.0038(11) -0.0005(9)
     expect(h!.su).toMatchObject({ position: [0.003, 0.002, expect.closeTo(0.0016, 10)], occupancy: 0, uIso: 0 });
     // None given, none kept.
     expect(o!.su).toBeUndefined();
+    expect(m.sites[3]!.su!.uIso).toBeCloseTo(0.2 / EIGHT_PI_SQUARED, 12);
   });
 });
 
@@ -587,6 +590,13 @@ loop_
   ${atoms}
 `;
   };
+
+  it("keeps the same cell uncertainties through Load CIF", () => {
+    const text = cifWith("_symmetry_space_group_name_H-M 'P 1'", "5.43(2) 6 7 90 91.2(3) 90");
+    const { cellSu } = parseCif(text);
+    expect(cellSu).toEqual({ a: 0.02, beta: expect.closeTo(0.3, 12) });
+    expect(parseMagneticCif(text).structure.cellSu).toEqual(cellSu);
+  });
 
   it("rejects an unknown symbol instead of falling back to P1", () => {
     expect(() => parseCif(cifWith(`_symmetry_space_group_name_H-M  "Zz 99 9"`))).toThrow(/CIF space group: Unknown space group "Zz 99 9"/);

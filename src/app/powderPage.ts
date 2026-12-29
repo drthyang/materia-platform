@@ -99,6 +99,8 @@ export interface PowderPage {
   readonly instrumentLoaded: boolean;
   /** The last refinement's result; null before the first fit and after any change that makes it out of date. */
   readonly result: RefinementResult | null;
+  /** Continue must use the exact request the posterior sampled. */
+  readonly sample?: { readonly result: SampleResult; readonly rerun: ReturnType<typeof posteriorRun> };
   /**
    * A converged fit the page opened on without a result of its own (a bundled
    * demo's snapshot): every row's value as it opened. The Validation view reads
@@ -138,8 +140,8 @@ export function specInstrumentOf(p: PowderPage): InstrumentParameters {
 
 /** A change of the model, the data or a setting: the last fit's result (and a snapshot the page opened on) no longer describes the page, so it goes. */
 export function changed(p: PowderPage, session: Session): PowderPage {
-  if (session === p.session && !p.result && !p.snapshot) return p;
-  const { snapshot: _snapshot, ...rest } = p;
+  if (session === p.session && !p.result && !p.snapshot && !p.sample) return p;
+  const { snapshot: _snapshot, sample: _sample, ...rest } = p;
   return { ...rest, session, result: null };
 }
 

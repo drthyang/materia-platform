@@ -227,7 +227,7 @@ export function PowderWorkbench({
   onOpenProject, viewRestore, useGpu = true,
   stepHistory, agentLink,
 }: PowderWorkbenchProps): JSX.Element {
-  const { session, result: powderResult, instrument, instrumentLoaded } = page;
+  const { session, result: powderResult, sample, instrument, instrumentLoaded } = page;
   /** Model changes clear the fit. Free choices, labels and bounds keep it. */
   const change = (f: (s: Session, instrument: InstrumentParameters) => Session, clear = true): void => setPage((p) => {
     const session = f(p.session, specInstrumentOf(p));
@@ -253,14 +253,6 @@ export function PowderWorkbench({
   // Display-only x-axis unit; null = the pattern's native unit. Reset on load.
   const [displayUnit, setDisplayUnit] = useState<DisplayUnit | null>(null);
   const [plotMode, setPlotMode] = useState<"curves" | "structure" | "validation" | "posterior">("curves");
-  // Bayesian posterior sampling state: the last run's result plus a rerun
-  // closure capturing the EXACT request it sampled — Continue must re-pose the
-  // identical problem or the chain's resume token would silently target a
-  // different posterior.
-  const [sample, setSample] = useState<{
-    result: SampleResult;
-    rerun: (options: SampleOptions) => Promise<SampleResult>;
-  } | null>(null);
   const [sampleBusy, setSampleBusy] = useState(false);
   const [sampleProgress, setSampleProgress] = useState<{ step: number; total: number } | null>(null);
   // Refinement and sampling never run together (runLock.ts).
@@ -371,11 +363,6 @@ export function PowderWorkbench({
     setManualPeakD([]);
     stepView.current = { fitRange: null, displayUnit: null, manualPeakD: [] };
   }, [pattern]);
-  // A new problem (structure/data/phases/magnetic model) invalidates a sampled
-  // posterior: its free-parameter ids and resume token belong to the old one.
-  useEffect(() => {
-    setSample(null);
-  }, [structure, pattern, session.extraPhases, session.magnetic]);
   const powderIsTof = pattern.xUnit === "tof";
   // A TOF pattern refines only when a back-to-back-exponential profile was built
   // (i.e. a TOF calibration was available). A GSAS overlay or an uncalibrated TOF
@@ -478,7 +465,7 @@ export function PowderWorkbench({
   ];
   const stillHere = useStillHere([active, ...fitKeyOf(session)]);
   /** The fit on the page, unless a file queued before it (and not rendered yet, so `stillHere` cannot see it) has changed what it is given. */
-  const land = (result: RefinementResult): void => setPage((p) => (sameKey(fitKeyOf(p.session), fitKeyOf(session)) ? withFit(p, result) : p));
+  const land = (apply: (p: PowderPage) => PowderPage): void => setPage((p) => (sameKey(fitKeyOf(p.session), fitKeyOf(session)) ? apply(p) : p));
 
   // Display-axis unit conversion (view only — data/refinement stay native).
   // The refined zero (none when the model has no zero row: the instrument's own then stands): d read off the data is d with the zero taken out.
@@ -566,7 +553,6 @@ export function PowderWorkbench({
     if (next.min === current.min && next.max === current.max) return;
     stepView.current.fitRange = range;
     restoreFitRange(range);
-    setSample(null);
     setPage((p) => changed(p, p.session));
   }, [patternExtent, setPage]);
   const setFitRangeFromDisplay = useCallback(
@@ -859,7 +845,7 @@ export function PowderWorkbench({
         const momentsOnly = "esdWith" in momentsOnlyEsdOptions(session.powderParams);
         const result = await powderFit({ maxIterations: 20 });
         if (!stillHere()) return sayNotKept(onNotice);
-        land(result);
+        land((p) => withFit(p, result));
         const wR = `wR = ${(100 * (result.agreement.rWeighted ?? 0)).toFixed(2)}%`;
         setMessage(
           momentsOnly
@@ -880,7 +866,7 @@ export function PowderWorkbench({
       // falls back to the single-worker path for multi-phase requests.
       const result = await powderFit({ maxIterations: 20 }, useGpu, onPowderProgress);
       if (!stillHere()) return sayNotKept(onNotice);
-      land(result);
+      land((p) => withFit(p, result));
       setMessage(`Powder refinement ${result.status}: wR = ${(100 * (result.agreement.rWeighted ?? 0)).toFixed(2)}%${gpuActive ? " · GPU |F|²" : ""}.`);
       stepHistory?.requestStep("refine", "Refine");
       return null;
@@ -929,7 +915,7 @@ export function PowderWorkbench({
       const rerun = prior ? prior.rerun : posteriorRun(client, pageModel());
       const res = await rerun(options);
       if (!stillHere()) return sayNotKept(onNotice);
-      setSample({ result: res, rerun });
+      land((p) => ({ ...p, sample: { result: res, rerun } }));
       if (res.stopped) {
         // The partial run stays on the Posterior tab, labelled; the Agent reads
         // it as the cancelled run it is (its text is frozen), never as a posterior.
@@ -985,7 +971,7 @@ export function PowderWorkbench({
         await new Promise((r) => setTimeout(r, 0)); // let the message paint
       });
       if (!stillHere()) return sayNotKept(onNotice);
-      land(out.result);
+      land((p) => withFit(p, out.result));
       setMessage(out.message);
       stepHistory?.requestStep("refine", out.magnetic ? (mode === "prefit" ? "Magnetic prefit" : "Magnetic escape minimum") : mode === "prefit" ? "Prefit" : "Escape minimum");
       return null;

@@ -691,7 +691,7 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
     // The published su's, kept beside the values for comparing a re-refinement's esds (U from B: su/8π²).
     const suPosition: [number, number, number] = [cifSu(row[iX]), cifSu(row[iY]), cifSu(row[iZ])];
     const suOcc = iOcc >= 0 ? cifSu(row[iOcc]) : 0;
-    const suU = iU >= 0 && cifSu(row[iU]) > 0 ? cifSu(row[iU]) : iB >= 0 ? cifSu(row[iB]) / EIGHT_PI_SQUARED : 0;
+    const suU = Number.isNaN(uIso) ? cifSu(row[iB]) / EIGHT_PI_SQUARED : cifSu(row[iU]);
     const suAniso = aniso?.su;
     const hasSu = suPosition.some((x) => x > 0) || suOcc > 0 || suU > 0 || suAniso !== undefined;
     const site: AtomSite = {
@@ -783,13 +783,20 @@ export function parseCif(text: string, id = "structure", options: CifParseOption
  * `symbolNote`: the sites where MATERIA's own loop and the type symbol disagree, for the user; null for none.
  */
 export function parseCifWithSnaps(text: string, id = "structure", options: CifParseOptions = {}): { readonly structure: StructureModel; readonly snapped: readonly SiteSnap[]; readonly symbolNote: string | null; readonly numberNote: string | null } {
-  const { items, loops } = parseCifBlocks(text);
+  const block = parseCifBlocks(text);
+  const { structure, snapped, symbolNote, readings, adpNote } = readStructure(block, id, options, null);
+  const numberNote = joinNotes(numberNoteOf(readings, adpNote), shiftNoteOf([symmetryLoop(block.loops)], structure.spaceGroup.operations.length));
+  return { structure, snapped, symbolNote, numberNote };
+}
+
+/** Place the sites under the group the structure carries (the BNS group's spatial parts for an mCIF). */
+function readStructure({ items, loops }: ParsedCif, id: string, options: CifParseOptions, magSg: SpaceGroup | null) {
   const name = phaseName(items);
   const readings: string[] = [];
   const cell = parseCell(items, readings);
   const cellSu = parseCellSu(items);
   const { sites, symbolNote, converted, partial } = parseSites(items, loops, cell, readings);
-  const spaceGroup = parseSpaceGroup(items, loops, cell, options.spaceGroupSetting);
+  const spaceGroup = magSg ?? parseSpaceGroup(items, loops, cell, options.spaceGroupSetting);
   const { structure, snapped, adpNote } = placedSites({
     id,
     name,
@@ -798,8 +805,7 @@ export function parseCifWithSnaps(text: string, id = "structure", options: CifPa
     spaceGroup,
     sites,
   }, converted, partial);
-  const numberNote = joinNotes(numberNoteOf(readings, adpNote), shiftNoteOf([symmetryLoop(loops)], spaceGroup.operations.length));
-  return { structure, snapped, symbolNote, numberNote };
+  return { structure, snapped, symbolNote, readings, adpNote };
 }
 
 /**
@@ -913,20 +919,10 @@ export interface MagneticCifResult {
  * time-reversal flags are retained on each operation.
  */
 export function parseMagneticCif(text: string, id = "structure", options: CifParseOptions = {}): MagneticCifResult {
-  const { items, loops } = parseCifBlocks(text);
-  const name = phaseName(items);
-  const magSg = parseMagneticSpaceGroup(items, loops);
-  const readings: string[] = [];
-  const cell = parseCell(items, readings);
-  const { sites, symbolNote, converted, partial } = parseSites(items, loops, cell, readings);
-  // The sites on their special positions under the group the structure carries (the BNS group's spatial parts for an mCIF).
-  const { structure, snapped, adpNote } = placedSites({
-    id,
-    name,
-    cell,
-    spaceGroup: magSg ?? parseSpaceGroup(items, loops, cell, options.spaceGroupSetting),
-    sites,
-  }, converted, partial);
+  const block = parseCifBlocks(text);
+  const { loops } = block;
+  const magSg = parseMagneticSpaceGroup(block.items, loops);
+  const { structure, snapped, symbolNote, readings, adpNote } = readStructure(block, id, options, magSg);
   // Moments are only used with the BNS operations below, so a file without
   // them never has its moment loop read. diffpy's explicit-P1 mCIFs declare a
   // symmform column that no row fills; their structure reads, as before.

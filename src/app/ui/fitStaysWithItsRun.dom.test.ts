@@ -233,6 +233,30 @@ it("shows the wavelength used on the crystal page after Enter or blur", async ()
   }
 });
 
+it("Back after loading powder data returns to the last hand edit", async () => {
+  const a = await app();
+  await a.open("powder");
+  const scale = projects.powder.refinement.parameters.find((p) => p.kind === "scale")!;
+  const value = scale.value + 0.25;
+  await act(async () => panel.edit(scale.id, { value }));
+  await a.load("powder");
+  await a.click(/^Back one step/);
+  const { workspace } = await a.save();
+  expect(workspace.technique === "powder" && workspace.pattern.name).toBe("old");
+  expect(workspace.refinement.parameters.find((p) => p.id === scale.id)!.value).toBe(value);
+});
+
+it.each([false, true])("CIF origin buttons leave with their notice (open another project: %s)", async (open) => {
+  const a = await app();
+  const ambiguous = CIF.replace("'P 1'\nloop_\n_symmetry_equiv_pos_as_xyz\nx,y,z", "'F d -3 m'");
+  await a.put(/\.mcif/, new File([ambiguous], "origin.cif"), /CIF parse failed/);
+  expect(a.notice()).toContain("Use F d -3 m:1");
+  if (open) await a.open("powder");
+  await a.put(/[.]dat/, new File(["bad"], "bad.xye"), /Data load failed/);
+  expect(a.notice()).toContain("Data load failed");
+  expect(a.notice()).not.toContain("Use F d -3 m:");
+});
+
 describe.each(PAGES)("after a real fit on the %s page", (page) => {
   it("saves and reopens the fit, clears it after edits, and brings it back with its rows and window", async () => {
     const a = await app();
@@ -537,6 +561,7 @@ describe("the other runs whose answer comes back late", () => {
 
   it.each([
     ["powder", "file"], ["powder", "display"], ["powder", "value"], ["pdf", "range"], ["pdf", "value"],
+    ["powder", "value after sampling"], ["pdf", "value after sampling"],
   ] as const)("the %s posterior after a change of %s", async (page, edit) => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -550,6 +575,15 @@ describe("the other runs whose answer comes back late", () => {
     await act(async () => { done = a.port().samplePosterior!({ continue: false, steps: 10 }) as Promise<unknown>; await new Promise((r) => setTimeout(r, 60)); });
     expect(solver).toHaveBeenCalled();
     const row = projects[page].refinement.parameters.find((p) => !p.fixed && !p.expression)!;
+    if (edit === "value after sampling") {
+      release();
+      await act(async () => { await done; });
+      await act(async () => panel.edit(row.id, { fixed: true, min: row.value - 1, label: "renamed" }));
+      expect(a.text()).toContain("77 samples");
+      await act(async () => panel.edit(row.id, { value: row.value + 0.01 }));
+      expect(a.text()).not.toContain("77 samples");
+      return;
+    }
     if (edit === "file") await a.load(page);
     else await act(async () => {
       if (edit === "value") panel.edit(row.id, { value: row.value + 0.01 });

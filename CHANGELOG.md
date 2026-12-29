@@ -486,6 +486,13 @@ release fixes bugs.
 
 ### Fixed
 
+- Load CIF used to drop cell error bars. It now keeps them for the volume and bond lengths.
+- An atom's U could take its error bar from an unused B. U now keeps only its own error bar.
+- After powder data or a magnetic reflection file was loaded, Back could skip the last typed value. It now brings it back.
+- CIF origin buttons could reappear beside another message, even in another project. They now disappear with their own message.
+- Reloading reflections could hold a freed batch scale when all its satellites were omitted. The scale now stays free.
+- A CIF with `_SHELX_HKL_FILE` in capitals could open as powder data. It now opens as crystal reflections.
+- Powder and PDF kept showing the old posterior after a value changed. It now clears with the fit.
 - Clearing a parameter value or typing only spaces now leaves the value unchanged on Enter or blur.
 - A small parameter value such as 0.000004 is shown as 4e-6; before, its box showed 0.
 - Single-crystal Refine keeps rows freed or held while the fit runs.

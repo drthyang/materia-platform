@@ -15,8 +15,11 @@ describe("looksLikeReflectionList", () => {
 });
 
 describe("detectDataFormat — data type", () => {
-  it("classifies reflection lists as single-crystal", () => {
-    const d = detectDataFormat({ text: "1 0 0 5 0.2\n1 1 0 3 0.1\n2 0 0 1 0.1", filename: "x.hkl" });
+  it.each([
+    ["x.hkl", "1 0 0 5 0.2\n1 1 0 3 0.1\n2 0 0 1 0.1"],
+    ["x.cif", "data_x\n_SHELX_HKL_FILE\n;\n   1   0   0    5.00    0.20\n;"],
+  ])("classifies reflection lists in %s as single-crystal", (filename, text) => {
+    const d = detectDataFormat({ text, filename });
     expect(d.dataType).toBe("single-crystal");
   });
   it("keeps a powder profile with a reflection list as powder", () => {

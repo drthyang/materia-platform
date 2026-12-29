@@ -2,7 +2,7 @@
  * A batch of satellites alone under a magnetic model (owner, 2026-12-21: "hold
  * it with warning"): its scale is held at the first nuclear batch's, the page,
  * the report and the Copilot say why, the Copilot frees it only on the user's
- * card, and a project saved with it free opens with it held.
+ * card, and a project saved with it free opens with it free.
  *
  * The known answer: data made at moment 2 µB, overall scale 7, batch 2 (the
  * nuclear reflections) at 3 times batch 1 (the satellites alone). Invented.
@@ -147,6 +147,16 @@ describe("review round 1", () => {
     const { workspace, note } = reopenedWorkspace([structure], ws) as { workspace: SingleCrystalWorkspace; note: string | null };
     expect([workspace.refinement.parameters.find((p) => p.id === "bscale_2")!.fixed, note]).toEqual([false, null]);
     expect(satelliteBatchScales(singleCrystalPage(structure, workspace.dataset, { restore: workspace }))[0]!.free).toBe(true);
+  });
+
+  it("reloading the same reflections keeps a freed scale even when the satellite was omitted", () => {
+    const satellite = satellites(2)[0]!;
+    const data = set([...nuclear(1), satellite]);
+    const m = withFixed(withModel(singleCrystalPage(structure, data)), [{ id: "bscale_2", fixed: false }]);
+    expect(row(withDataset(m, { ...data }), "bscale_2")!.fixed).toBe(false);
+    const omitted = { ...m, omitted: [satellite] };
+    expect(pageView(omitted).activeDataset.reflections).toHaveLength(data.reflections.length - 1);
+    expect(row(withDataset(omitted, { ...data }), "bscale_2")!.fixed).toBe(false);
   });
 
   it("4: the words give the ratio; reflections without a number lead", () => {
