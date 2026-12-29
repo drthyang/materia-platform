@@ -401,12 +401,12 @@ describe("AgentExecutor on the single-crystal page", { timeout: 30_000 }, () => 
     expect(steps.at(-1)).toEqual({ kind: "settings", agent: true });
     // Where the difference map put them: the distances as they are, the odd ones named.
     const note = String(parse(on.text).note);
-    expect(note).toMatch(/^7 hydrogens ride: 4 sp² X–H on the bisector \(AFIX 43\), X–H 0\.800–1\.101 Å, U_iso 1\.2·U_eq; 3 methyl hydrogens rotating, the torsion refined \(AFIX 137\) in 1 group, X–H 0\.980 Å, U_iso 1\.5·U_eq\./);
+    expect(note).toMatch(/^7 hydrogens ride: 4 sp² X–H on the bisector \(AFIX 43\), X–H 0\.800–1\.101 Å, U_iso 1\.2·U_eq; 3 methyl hydrogens rotating about the X–C axis \(AFIX 137\) in 1 group, X–H 0\.980 Å, U_iso 1\.5·U_eq\./);
     expect(note).toMatch(/out of the usual range for H3 \(0\.80 Å\), H6 \(1\.10 Å\): `temperature` places each group at SHELXL's X–H/);
     expect(note).toMatch(/Free with set_free: the torsion rot_C7 \(fixed\) refines with the positions\./);
     // Idealized at SHELXL's X–H for 150 K: 0.95 Å sp², 0.98 Å methyl.
     const ideal = String(parse((await ex.run("set_riding_hydrogens", { on: true, temperature: 150 })).text).note);
-    expect(ideal).toMatch(/4 sp² X–H on the bisector \(AFIX 43\), X–H 0\.950 Å, U_iso 1\.2·U_eq; 3 methyl hydrogens rotating, the torsion refined \(AFIX 137\) in 1 group, X–H 0\.980 Å/);
+    expect(ideal).toMatch(/4 sp² X–H on the bisector \(AFIX 43\), X–H 0\.950 Å, U_iso 1\.2·U_eq; 3 methyl hydrogens rotating about the X–C axis \(AFIX 137\) in 1 group, X–H 0\.980 Å/);
     expect(ideal).not.toMatch(/out of the usual range/);
     expect(parse((await ex.run("set_riding_hydrogens", { on: true, temperature: 150 })).text).unchanged).toBe(true);
     // The heavy atoms refine; the hydrogens follow, on the bisector at 0.95 Å with U_iso 1.2·U_eq.
@@ -443,7 +443,9 @@ describe("AgentExecutor on the single-crystal page", { timeout: 30_000 }, () => 
     expect(bondRows.some((b) => b.from === "C2" && b.to === "C3")).toBe(true);
     // The report states the treatment.
     const report = port.reportInput!().data.find((r) => r.label === "Hydrogens")!.value;
-    expect(report).toMatch(/^7 riding on their parents \(4 sp² X–H on the bisector \(AFIX 43\), X–H 0\.950 Å, U_iso 1\.2·U_eq; 3 methyl hydrogens rotating, the torsion refined \(AFIX 137\) in 1 group, X–H 0\.980 Å, U_iso 1\.5·U_eq\)$/);
+    expect(port.state().parameters.find((p) => p.id === "rot_C7")?.fixed).toBe(true);
+    expect(report).not.toContain("refined");
+    expect(report).toMatch(/^7 riding on their parents \(4 sp² X–H on the bisector \(AFIX 43\), X–H 0\.950 Å, U_iso 1\.2·U_eq; 3 methyl hydrogens rotating about the X–C axis \(AFIX 137\) in 1 group, X–H 0\.980 Å, U_iso 1\.5·U_eq\)$/);
     // The truth's hydrogens are where the riding model puts them.
     const truthH4 = pyridyl.truth.sites.find((x) => x.label === "H4")!.position;
     const off = mulVec(m, [at("H4").position[0] - truthH4[0], at("H4").position[1] - truthH4[1], at("H4").position[2] - truthH4[2]]);

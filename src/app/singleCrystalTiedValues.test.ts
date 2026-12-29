@@ -228,7 +228,9 @@ describe("Refine structure frees the positions and the ADPs and no other row", (
     const riding = withRiding(singleCrystalPage(alcohol, intensities(alcohol)), true, { sharedU: [["methyl"], ["hydroxyl"]] }).model;
     const m = withParameterTies(withParameter(riding, "scale", { value: 4 }), { equal: ["B_shared_1", "B_shared_2"] });
     const held = withFit(m, await singleCrystalFit(client, m, true));
-    const text = JSON.stringify(reportInputOf(held));
+    const text = reportInputOf(held).data.find((r) => r.label === "Hydrogens")!.value;
+    expect(text).toContain("methyl hydrogens rotating about the X–C axis (AFIX 137)");
+    expect(text).toContain("hydroxyl hydrogens rotating about the X–O axis (AFIX 147)");
     const uOf = (key: number): string => new RegExp(`B_shared_${key}: U_iso (\\S+)`).exec(text)![1]!;
     expect(uOf(1)).toMatch(/\(\d+\)$/);
     expect(uOf(2)).toBe(uOf(1));

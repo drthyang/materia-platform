@@ -58,7 +58,7 @@ describe("riding hydrogens", () => {
     applyRiding({ ...model, riding: shared }, sites);
     expect(sites.find((s) => s.label === "H1A")!.adp).toEqual({ kind: "isotropic", bIso: 7 });
     const summary = ridingSummary({ ...model, riding: shared });
-    expect(summary).toMatch(/3 methyl hydrogens rotating, the torsion refined \(AFIX 137\) in 1 group, X–H [\d.]+ Å, one shared U_iso refined \(B_shared_1\)/);
+    expect(summary).toMatch(/3 methyl hydrogens rotating about the X–C axis \(AFIX 137\) in 1 group, X–H [\d.]+ Å, one shared U_iso refined \(B_shared_1\)/);
     expect(summary).toMatch(/2 CH₂ hydrogens, H–C–H from X–C–Y \(AFIX 23\) in 1 group, X–H [\d.]+ Å, one shared U_iso refined \(B_shared_2\)/);
     // Every geometry by name, or "all".
     expect(ridingRules(model, { sharedU: [["all"]] }).rules.every((r) => r.uShared === "1")).toBe(true);

@@ -239,6 +239,7 @@ release fixes bugs.
 
 ### Changed
 
+- Removed the unused single-crystal intensity helper and neutron cross-section table. Neutron scattering lengths are unchanged.
 - **The MCP tool `refine_powder` no longer offers `staged`.** The option was
   accepted and did nothing but turn the worker pool off: a call with
   `staged: true` ran the same single fit as one without it, and did not say
@@ -485,6 +486,7 @@ release fixes bugs.
 
 ### Fixed
 
+- The crystal report names the rotation axes of methyl and hydroxyl groups without calling a held torsion refined.
 - The GSAS-II bundle now writes edited X-ray polarization and Kα₂/Kα₁ intensity ratios
   back to their entries in the instrument file. It writes values that shared a line on
   separate lines and recognizes keys written with different capitals. For time of flight it uses the

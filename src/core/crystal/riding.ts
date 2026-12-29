@@ -11,7 +11,7 @@
  * B, C, N, O, Si, P or S; a metal's hydrogens ride at their offset):
  *  - AFIX 43: an sp² X–H on the external bisector of the parent's two neighbours;
  *  - AFIX 137: a methyl (or NH₃) whose three hydrogens rotate about the
- *    neighbour–parent axis, tetrahedral, the torsion refined;
+ *    neighbour–parent axis in a tetrahedral arrangement;
  *  - AFIX 147: a hydroxyl's (or thiol's) hydrogen rotating about its axis so;
  *  - AFIX 23: a methylene's two hydrogens in the plane bisecting X–C–Y, the
  *    H–C–H angle following X–C–Y as SHELXL's does;
@@ -44,7 +44,7 @@ const GROUP_PARENTS: ReadonlySet<string> = new Set(["B", "C", "N", "O", "Si", "P
 export type IdealGeometry = "aromatic" | "methyl" | "hydroxyl" | "methylene" | "methine";
 const IDEAL: ReadonlySet<RidingRule["geometry"]> = new Set<RidingRule["geometry"]>(["aromatic", "methyl", "hydroxyl", "methylene", "methine"]);
 export const isIdealized = (rule: RidingRule): boolean => IDEAL.has(rule.geometry);
-/** A group with a torsion that refines (AFIX 137 and 147). */
+/** A group with a torsion that can be refined (AFIX 137 and 147). */
 export const isRotating = (rule: RidingRule): boolean => rule.geometry === "methyl" || rule.geometry === "hydroxyl";
 
 /** SHELXL's AFIX number for each geometry (0: the position refines). */
@@ -579,8 +579,8 @@ const distanceRange = (ds: readonly number[]): string => {
 /** Each geometry in words, with SHELXL's AFIX. */
 export const RIDING_GEOMETRY_TEXT: Readonly<Record<RidingRule["geometry"], string>> = {
   aromatic: "sp² X–H on the bisector (AFIX 43)",
-  methyl: "methyl hydrogens rotating, the torsion refined (AFIX 137)",
-  hydroxyl: "hydroxyl hydrogens rotating, the torsion refined (AFIX 147)",
+  methyl: "methyl hydrogens rotating about the X–C axis (AFIX 137)",
+  hydroxyl: "hydroxyl hydrogens rotating about the X–O axis (AFIX 147)",
   methylene: "CH₂ hydrogens, H–C–H from X–C–Y (AFIX 23)",
   methine: "tertiary X–H opposite three neighbours (AFIX 13)",
   fixed: "at their present offset (AFIX 3)",

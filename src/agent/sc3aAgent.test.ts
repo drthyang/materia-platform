@@ -26,7 +26,7 @@ describe.skipIf(!dataExists(INS) || !dataExists(FCF))("3a refined by the Agent's
 
     expect(String(parse((await ex.run("set_twin", { law: LAW, withInversion: true })).text).note)).toMatch(/^Four domains, as SHELXL's TWIN R −4: the law \(twin_1\), the inversion \(twin_2\) and the two together \(twin_3\)/);
     const ride = parse((await ex.run("set_riding_hydrogens", { on: true, temperature: 293, sharedU: [["methyl"]] })).text);
-    expect(String(ride.note)).toMatch(/15 methyl hydrogens rotating, the torsion refined \(AFIX 137\) in 5 groups, X–H 0\.960 Å, one shared U_iso refined \(B_shared_1\)/);
+    expect(String(ride.note)).toMatch(/15 methyl hydrogens rotating about the X–C axis \(AFIX 137\) in 5 groups, X–H 0\.960 Å, one shared U_iso refined \(B_shared_1\)/);
     expect(String(ride.note)).toMatch(/the shared U_iso B_shared_1 \(fixed, at the hydrogens' present mean\) refines with the ADPs/);
     expect(seen.find((e) => e.tool === "set_riding_hydrogens" && e.preview)?.preview).toMatch(/— 80 parameters leave the fit, 5 torsions and 1 shared U_iso join it$/);
 
