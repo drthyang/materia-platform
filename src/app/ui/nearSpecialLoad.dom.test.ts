@@ -162,7 +162,15 @@ describe("a failed load keeps the powder page and its unrecorded edit", () => {
     ["PDF with Pu second", [exact, pu], Pdf.workspaceOf(Pdf.pdfPage(exact, xray, { extraPhases: [pu] }))],
   ] as const)("Open an X-ray %s project", async (_name, structures, workspace) => {
     const project = serializeProject(projectFileFor({ structures, workspace, title: "Pu", step: 1 }));
-    await refused(() => put(inputs().find((i) => /json/.test(i.accept)), project, "Pu.json"), `Could not open “Pu.json” — ${reason}`);
+    await refused(async () => {
+      await put(inputs().find((i) => /json/.test(i.accept)), project, "Pu.json");
+      const dialog = document.querySelector(".wb-close-dialog");
+      expect(dialog).not.toBeNull();
+      const discard = [...dialog!.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Discard");
+      expect(discard).toBeDefined();
+      await act(async () => discard!.click());
+      expect(document.querySelector(".wb-close-dialog")).toBeNull();
+    }, `Could not open “Pu.json” — ${reason}`);
   });
 });
 
