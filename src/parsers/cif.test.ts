@@ -354,23 +354,30 @@ Fe1 ${row}
     expect(parseCifWithSnaps(pair + tensor("U", "1/50 .05 .06 0 0 0")).numberNote).toBe(note);
   });
 
+  const twoU = u + "Fe1 .04 .05 .06 0 0 0\n";
+  const twoBeta = (beta + "Fe1 .01 .02 .03 0 0 0\n").replaceAll("_aniso_", "_aniso.");
   it.each([
-    ["Uiso", "Uani", tensor("U", ".04 .05 .06 0 0 0"), [null, .04]],
-    ["Uani", "Uani", u, [.05, .05]],
-    ["Biso", "Bani", b, [null, expect.closeTo(.05, 9)]],
-    ["beta", "BeTaAnI", beta.replaceAll("_aniso_", "_aniso."), [beta11, beta11]],
-    ["Uani", "?", u, [.05, null]],
-    ["Uani", "other", u, [.05, null]],
-    ["Uani", "Uiso", u, [.05, null]],
-  ] as const)("matches a lone tensor to repeated Fe1 sites typed %s and %s", (one, two, loop, u11) => {
-    const pair = typed(one) + `Fe1 .2 0 0 ${two}\n`;
-    const sites = parseCif(pair.replace("_atom_site_adp_type", "_atom_site_thermal_displace_type") + loop).sites;
+    [["Uiso", "Uani"], tensor("U", ".04 .05 .06 0 0 0"), [null, .04]],
+    [["Uani", "Uani"], u, [.05, .05]],
+    [["Biso", "Bani"], b, [null, expect.closeTo(.05, 9)]],
+    [["beta", "BeTaAnI"], beta.replaceAll("_aniso_", "_aniso."), [beta11, beta11]],
+    [["Uani", "?"], u, [.05, null]],
+    [["?", "Uani"], u, [.05, .05]],
+    [["Uani", "other"], u, [.05, null]],
+    [["Uani", "Uiso"], u, [.05, null]],
+    [["Uiso", "Uani", "Uani"], twoU, [null, .05, .04]],
+    [["Bani", "Biso", "Bani"], b + "Fe1 1 2 3 0 0 0\n", [expect.closeTo(.05, 9), null, 1 / EIGHT_PI_SQUARED]],
+    [["beta", "BeTaAnI", "Uiso"], twoBeta, [beta11, expect.closeTo(.01 * 25 / (2 * Math.PI ** 2), 12), null]],
+    [["Uani", "Uiso", "Uani"], twoU + "Fe1 .03 .02 .01 0 0 0\n", [.05, null, .03]],
+  ] as const)("pairs tensor rows for repeated Fe1 sites typed %j", ([first, ...rest], loop, u11) => {
+    const atoms = typed(first) + rest.map((type, i) => `Fe1 ${(i + 1) / 5} 0 0 ${type}\n`).join("");
+    const sites = parseCif(atoms.replace("_atom_site_adp_type", "_atom_site_thermal_displace_type") + loop).sites;
     expect(sites.map(s => s.adp.kind === "anisotropic" ? s.adp.uAniso[0] : null)).toEqual(u11);
   });
 
   it("pairs repeated Uani sites by row count, including empty and excess rows", () => {
     const pair = typed("Uani") + "Fe1 .2 0 0 Uani\n";
-    const full = parseCif(pair + u + "Fe1 .04 .05 .06 0 0 0\n");
+    const full = parseCif(pair + twoU);
     expect(full.sites.map(s => s.adp.kind === "anisotropic" && s.adp.uAniso[0])).toEqual([.05, .04]);
     for (const extra of ["Fe1 ? ? ? ? ? ?\n", "Fe1 1 2 3 0 0 0\nFe1 4 5 6 0 0 0\n"]) {
       expect(parseCif(pair + u + extra).sites[1]!.adp.kind).toBe("isotropic");
