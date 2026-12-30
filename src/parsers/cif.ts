@@ -476,6 +476,8 @@ function cifText(raw: string | undefined): string | undefined {
 
 type Tensor = [number, number, number, number, number, number];
 const anisoComponents = ["11", "22", "33", "12", "13", "23"];
+const anisoColumn = new RegExp(`^_atom_site_aniso[._](u|b|beta)_(${anisoComponents.join("|")})$`);
+const anisoUnit = (tag: string) => anisoColumn.exec(tag.toLowerCase())?.[1];
 interface AnisoAdp {
   readonly uAniso: Tensor;
   readonly su: Tensor | undefined;
@@ -495,17 +497,14 @@ function betaDivisors(cell: UnitCell): Tensor {
 /** Keep each tensor and its uncertainties together, both in U units. Decide about missing cells only on selection. */
 function parseAnisotropicAdps(loops: Loop[], unit: "U" | "B" | "beta", cell: UnitCell, shared: Map<string[], string[]>) {
   const prefix = `_atom_site_aniso_${unit}_`;
-  const tags = anisoComponents.map((ij) => prefix.toLowerCase() + ij);
-  const normalize = (h: string) => h.toLowerCase().replace("_aniso.", "_aniso_");
-  const [loop, second] = loops.filter((l) => l.headers.some((tag) => tags.includes(normalize(tag))));
+  const [loop, second] = loops.filter(l => l.headers.some(tag => anisoUnit(tag) === unit.toLowerCase()));
   if (second) throw new Error(`_atom_site_aniso_${unit} columns occur in multiple loops`);
   if (loop?.malformed) throw new Error(loop.malformed);
   const adps = new Map<string, AnisoAdp>();
-  if (!loop) return adps;
-  const headers = loop.headers.map(normalize);
+  const headers = loop?.headers.map(h => h.toLowerCase().replace("_aniso.", "_aniso_")) ?? [];
   const iLabel = headers.indexOf("_atom_site_aniso_label");
-  if (iLabel < 0) return adps;
-  const columns = tags.map((tag) => headers.indexOf(tag));
+  if (!loop || iLabel < 0) return adps;
+  const columns = anisoComponents.map(ij => headers.indexOf(prefix.toLowerCase() + ij));
   const divisors = unit === "beta" ? betaDivisors(cell) : columns.map(() => unit === "B" ? EIGHT_PI_SQUARED : 1);
   for (const row of loop.rows) {
     const label = row[iLabel]!;
@@ -645,16 +644,13 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
   const linked: { rows: string[][]; column: number; tensor: boolean }[] = [];
   const changes = hasModes ? undefined : uniqueLabels(names, taken => {
     for (const { headers, rows } of loops) {
-      for (const [column, tag] of headers.entries()) {
-        const key = magTag(tag);
+      for (const [column, key] of headers.map(magTag).entries()) {
         // Reserve even unused rows. The atom rows themselves already have their names reserved.
         if (rows === atomLoop.rows && (column === iLabel || !key.includes("label"))) continue;
-        for (const row of rows) {
-          const value = row[column]!;
-          taken.add(value);
-          if (key === "_iso_coordinate_label") taken.add(value.replace(/_[xyz]$/, ""));
-        }
-        const tensor = key === "_atom_site_aniso_label";
+        for (const row of rows) taken.add(row[column]!);
+        if (key === "_iso_coordinate_label")
+          for (const row of rows) taken.add(row[column]!.replace(/_[xyz]$/, ""));
+        const tensor = key === "_atom_site_aniso_label" && headers.some(anisoUnit);
         if (tensor || key === "_materia_site_label" || key.includes("atom_site_moment_label")) linked.push({ rows, column, tensor });
       }
     }
@@ -663,16 +659,20 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
   const isAniso = (i: number) => ["uani", "bani", "beta", "betaani"].includes(adpTypes[i] ?? "");
   // Pair before discarding empty tensors or zero moments. Full rows take precedence.
   const shared = new Map<string[], string[]>();
+  const ambiguous = new Set<string>();
   for (const { rows, column, tensor } of linked) {
     for (const [name, group] of changes!.repeated) {
       const matches = rows.filter(r => r[column] === name);
       const targets = tensor && matches.length !== group.length
         ? changes!.labels.filter((_, i) => names[i] === name && isAniso(i)) : group;
       if (tensor && matches.length === 1) shared.set(matches[0]!, [name, ...targets]);
+      if (tensor && matches.length > 1 && matches.length < targets.length) ambiguous.add(name);
       if (matches.length <= 1 || matches.length !== targets.length) continue;
       for (const [i, row] of matches.entries()) row[column] = targets[i]!;
     }
   }
+  if (ambiguous.size) throw new Error(`Too few tensor rows for the explicitly anisotropic sites named ${[...ambiguous].join(", ")}. ` +
+    "Give each atom site a unique label and use the same label on its corresponding tensor row.");
   const tensors = (["U", "B", "beta"] as const).map(unit => parseAnisotropicAdps(loops, unit, cell, shared));
   const hasAniso = tensors.some(t => t.size > 0);
   const species = speciesOfSites(loops);

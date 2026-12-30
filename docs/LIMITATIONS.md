@@ -954,9 +954,12 @@ Conventions are pinned in
   each tensor, species or moment loop, rows with that name match the atoms in
   file order when the counts agree. If there are fewer tensor rows, they
   match the explicitly anisotropic sites in file order when those counts
-  agree. These sites can also share a lone tensor. Other unmatched rows
-  keep the first atom's label. A CIF with distortion modes keeps its
-  repeated names without a notice, even when loaded as an ordinary CIF.
+  agree. These sites can also share a lone tensor. If a repeated label has
+  two or more tensor rows but fewer rows than explicitly anisotropic sites,
+  CIF and mCIF imports stop and list the affected labels. Give each atom
+  site a unique label and use it on the corresponding tensor row. Other
+  unmatched rows keep the first atom's label. A CIF with distortion modes
+  keeps its repeated names without a notice, even when loaded as an ordinary CIF.
 - Powder patterns: two- or three-column text (x y [σ]), the GSAS-II CSV export,
   ILL powder files, and GSAS standard histograms (`.gsa`, `.gss`, `.fxye`).
 - Columns of text (powder x y [σ], a reduced PDF, a plain h k l I [σ] list) may

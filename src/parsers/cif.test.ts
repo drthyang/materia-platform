@@ -356,7 +356,38 @@ Fe1 ${row}
 
   const twoU = u + "Fe1 .04 .05 .06 0 0 0\n";
   const twoBeta = (beta + "Fe1 .01 .02 .03 0 0 0\n").replaceAll("_aniso_", "_aniso.");
+  const threeAniso = "Fe1 .2 0 0 Uani\nFe1 .4 0 0 Uani\nFe1 .6 0 0 Uani\n";
+  it("rejects two tensors for three explicit owners and reads the corrected labels", () => {
+    expect(() => parseCif(typed("Uiso") + threeAniso + twoU)).toThrow(
+      "Too few tensor rows for the explicitly anisotropic sites named Fe1. " +
+      "Give each atom site a unique label and use the same label on its corresponding tensor row.",
+    );
+    const corrected = typed("Uiso") + "Fe2 .2 0 0 Uani\nFe3 .4 0 0 Uani\nFe4 .6 0 0 Uani\n";
+    const rows = u.replace("Fe1", "Fe4") + "Fe2 .04 .05 .06 0 0 0\n";
+    const sites = parseCif(corrected + rows).sites;
+    expect(sites.map(s => s.adp.kind === "anisotropic" ? s.adp.uAniso[0] : null)).toEqual([null, .04, null, .05]);
+  });
+
+  it("names all ambiguous labels in mCIF with the older type tag and dotted beta columns", () => {
+    const atoms = typed("Uiso").replace("_atom_site_adp_type", "_atom_site_thermal_displace_type")
+      + threeAniso.replaceAll("Uani", "Bani") + "Mn2 .1 0 0 beta\nMn2 .3 0 0 BeTaAnI\nMn2 .5 0 0 beta\n";
+    const rows = twoBeta + "O1 1 2 3 0 0 0\nMn2 1 2 3 0 0 0\nMn2 4 5 6 0 0 0\n";
+    expect(() => parseMagneticCif(atoms + rows)).toThrow("sites named Fe1, Mn2.");
+  });
+
+  it("leaves repeated names and tensors alone when mode IDs are present", () => {
+    const text = typed("Uiso") + threeAniso + twoU + "loop_\n_iso_displacivemode_id\n1\n";
+    const sites = parseCif(text).sites;
+    expect(sites.map(s => s.label)).toEqual(["Fe1", "Fe1", "Fe1", "Fe1"]);
+    expect(sites.map(s => s.adp.kind === "anisotropic" ? s.adp.uAniso[0] : null)).toEqual([null, .04, .04, .04]);
+  });
+
   it.each([
+    [["Uani", "Uani", "Uani"], "", [null, null, null]],
+    [["Uani", "Uani", "Uani"], "loop_\n_atom_site_aniso_label _atom_site_aniso_type_symbol\nFe1 Fe\nFe1 Fe\n", [null, null, null]],
+    [["Uani", "Uani", "Uani"], "loop_\n_atom_site_moment.label _atom_site_moment.crystalaxis_z\nFe1 1\nFe1 2\n", [null, null, null]],
+    [["Uani", "Uani", "Uani"], u, [.05, .05, .05]],
+    [["Uani", "Uiso", "Uiso"], twoU, [.04, null, null]],
     [["Uiso", "Uani"], tensor("U", ".04 .05 .06 0 0 0"), [null, .04]],
     [["Uani", "Uani"], u, [.05, .05]],
     [["Biso", "Bani"], b, [null, expect.closeTo(.05, 9)]],

@@ -486,6 +486,7 @@ release fixes bugs.
 
 ### Fixed
 
+- CIF and mCIF imports now stop and list the labels to correct when a repeated label has multiple tensor rows but too few for its explicitly anisotropic sites. Previously, tensors could be lost silently.
 - CIF, mCIF and SHELX loads now show the new names assigned to atoms with repeated labels. This prevents duplicate parameter names from blocking a saved project when it reopens. CIFs with distortion modes are unchanged.
 - If adding a phase, opening a project or returning to a history step fails, the page now shows the reason and keeps unsaved edits.
 - Changing a fitted value, tie, magnetic model, fit range or reflection selection now
