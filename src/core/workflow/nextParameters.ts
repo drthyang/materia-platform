@@ -75,9 +75,19 @@ export function rankNextParameterGroups(
     r[i] = sqrtW[i]! * (problem.observations[i]! - baseline[i]!);
   }
   const chi = chiSquared(problem.observations, baseline, problem.weights);
+  const nData = problem.dataLength ?? m;
   let sumWObs2 = 0;
-  for (let i = 0; i < m; i++) sumWObs2 += problem.weights[i]! * problem.observations[i]! * problem.observations[i]!;
-  const wrOf = (c: number): number => (sumWObs2 > 0 ? Math.sqrt(Math.max(c, 0) / sumWObs2) : 0);
+  for (let i = 0; i < nData; i++) sumWObs2 += problem.weights[i]! * problem.observations[i]! * problem.observations[i]!;
+  // Restraints steer the step and its χ² drop. Only the data residuals r + JΔ enter wR.
+  const wrOf = (cols: Float64Array[] = [], delta: number[] = []): number => {
+    let sum = 0;
+    for (let i = 0; i < nData; i++) {
+      let residual = r[i]!;
+      for (let a = 0; a < cols.length; a++) residual += cols[a]![i]! * delta[a]!;
+      sum += residual * residual;
+    }
+    return sumWObs2 > 0 ? Math.sqrt(sum / sumWObs2) : 0;
+  };
 
   const column = (p: RefinementParameter): Float64Array => {
     const h = Math.max(1e-6, Math.abs(p.value) * 1e-5);
@@ -121,11 +131,11 @@ export function rankNextParameterGroups(
       kinds: g.kinds,
       parameterIds: fixed.map((p) => p.id),
       expectedChiDrop: Math.max(drop, 0),
-      predictedWr: wrOf(chi - Math.max(drop, 0)),
+      predictedWr: wrOf(cols, delta),
       expectedRelativeImprovement: chi > 0 ? Math.max(drop, 0) / chi : 0,
       gradientNorm,
     });
   }
   out.sort((a, b) => b.expectedChiDrop - a.expectedChiDrop);
-  return { chiSquared: chi, wrNow: wrOf(chi), groups: out };
+  return { chiSquared: chi, wrNow: wrOf(), groups: out };
 }

@@ -8,11 +8,11 @@
  */
 
 import type { JudgedPage } from "@/app/powderJudgment";
-import { pageAssessment, pageFitDiagnosis } from "@/app/powderJudgment";
+import { pageAssessment, pageFitDiagnosis, pageFittedPoints } from "@/app/powderJudgment";
 import { causeRows, headlineCause } from "@/app/ui/fitCauses";
 import { powderAcceptance, type Acceptance } from "@/core/diagnostics/powderAcceptance";
 import { powderValidation } from "@/core/diagnostics/powderValidation";
-import { fittedPoints, pointSigma } from "@/core/diagnostics/powderResidual";
+import { pointSigma } from "@/core/diagnostics/powderResidual";
 import { parametersChangedSince } from "@/core/diagnostics/validationChecks";
 import type { ReportCause } from "@/core/export/reportResult";
 import type { LinearRestraint } from "@/core/refinement/types";
@@ -48,11 +48,11 @@ export function powderJudgment(page: JudgedPage, o: { readonly gof: number | nul
   const current = page.result !== null && !parametersChangedSince(page.result, page.parameters);
   const assessment = current ? pageAssessment(page) : null;
   const c = page.curves;
-  const validation = powderValidation({
+  const validation = judged?.diagnosis.validation ?? powderValidation({
     x: c.x, yObs: c.yObs, yCalc: c.yCalc,
     ...(c.yBackground && c.yBackground.length === c.x.length ? { yBackground: c.yBackground } : {}),
     sigma: pointSigma(c.yObs, page.pattern.points, c.yCalc, page.profile.calculatedWeights),
-    include: fittedPoints(c.x, c.yObs, page.pattern.points, page.fitRange),
+    include: pageFittedPoints(page),
     nParams: page.parameters.filter((p) => !p.fixed && !p.expression).length,
     ...(page.d ? { d: page.d } : {}),
   });

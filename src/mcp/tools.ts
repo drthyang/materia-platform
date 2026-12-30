@@ -510,18 +510,19 @@ export type PowderResidual = CorePowderResidual;
  * fitted, each point's σ, and every phase's reflections in its refined cell.
  */
 function powderResidual(
-  args: { structure: StructureModel; pattern: PowderPattern; bindings: ParameterBinding[]; profile: PowderProfile; instrument?: InstrumentParameters; extraPhases?: StructureModel[]; fitRange?: { min: number; max: number } },
+  args: PointsArgs & { instrument?: InstrumentParameters },
   refined: readonly RefinementParameter[],
 ): PowderResidual {
   const phases = [{ structure: args.structure, id: args.structure.id }, ...(args.extraPhases ?? []).map((s) => ({ structure: s, id: s.id }))];
   const curves = phases.length > 1
-    ? multiPhaseCurves(phases, args.pattern, refined, args.bindings, args.profile)
-    : powderCurves(args.structure, args.pattern, refined, args.bindings, args.profile);
+    ? multiPhaseCurves(phases, args.pattern, refined, args.bindings, args.profile, args.fitRange)
+    : powderCurves(args.structure, args.pattern, refined, args.bindings, args.profile, args.fitRange);
   const ctx = axisContext(args.pattern, args.instrument, refined.find((p) => p.kind === "zeroShift")?.value, tofCalibrationOf(refined));
   const d = args.pattern.xUnit === "dSpacing" ? [...curves.x] : convertAxisArray(curves.x, args.pattern.xUnit, "dSpacing", ctx);
   const values = resolveTies(refined, Object.fromEntries(refined.map((p) => [p.id, p.value])));
   const refinedPhases = phases.map((ph) => applyParameters(ph.structure, phaseBindingsFor(args.bindings, ph.id), values).model);
-  return corePowderResidual({ curves, d, pattern: args.pattern, phases: refinedPhases, fitRange: args.fitRange ?? null }).residual;
+  const fitRange = scoredWindow(pointsPage(args), windowOf(args));
+  return corePowderResidual({ curves, d, pattern: args.pattern, phases: refinedPhases, fitRange }).residual;
 }
 
 /** What a powder tool was given, as far as its points are concerned. */

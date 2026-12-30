@@ -351,7 +351,10 @@ export function listOf(items: readonly string[], max = 8): string {
 export { pct, sig };
 
 /** The page's model as app/shortD.ts reads it. */
-export const shortDPage = (s: PowderLiveState): ShortDPage => ({ structure: s.structure, extraPhases: s.extraPhases, pattern: s.pattern, powderParams: s.parameters, powderBindings: s.bindings, powderProfile: s.profile });
+export const shortDPage = (s: Pick<PowderLiveState, "structure" | "extraPhases" | "pattern" | "parameters" | "bindings" | "profile">): ShortDPage => ({
+  structure: s.structure, extraPhases: s.extraPhases, pattern: s.pattern,
+  powderParams: s.parameters, powderBindings: s.bindings, powderProfile: s.profile,
+});
 
 /** The points of the page's window its fits leave out, as the page's line counts them (app/shortD.ts pageLeftOut): their number, why, and what the reasons mean. */
 export function leftOutMeaningView(s: PowderLiveState): { pointsLeftOut?: PointsLeftOut } {
