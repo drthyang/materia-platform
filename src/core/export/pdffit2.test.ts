@@ -301,7 +301,8 @@ describe("PDFfit2 files", () => {
     const calc = input.pattern.points.map((p) => 7 * p.gObs / 8);
     const files = pdfguiBundle({ ...input, refinedPhases: [phase], rw: 1 / 8, calc, current: true });
     const cif = files.find((f) => f.name.endsWith(".cif"))!.data as string;
-    expect(Number(cif.match(/^_refine_ls_wR_factor_obs\s+(\S+)/m)![1])).toBe(0.125);
+    expect(cif).toMatch(/^_pd_proc_ls_prof_wR_factor\s+0\.1250$/m);
+    expect(cif).not.toContain("_refine_ls_wR_factor_obs");
     expect(files.find((f) => f.name === "README.txt")!.data).toMatch(/Rw\s*=\s*12\.50*\s*%/);
   });
 

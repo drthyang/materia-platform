@@ -11,3 +11,8 @@ export function finiteOrStop(x: number, what: string): number {
   if (!Number.isFinite(x)) throw new Error(`${what} is ${x}, which is not a finite number; the file is not written.`);
   return x;
 }
+
+/** Keep fixed places unless they give fewer than four significant digits. */
+export function fixedOrFourSignificant(x: number, decimals: number): string {
+  return x !== 0 && Math.abs(x) < 10 ** (3 - decimals) ? String(Number(x.toPrecision(4))) : x.toFixed(decimals);
+}
