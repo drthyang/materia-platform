@@ -189,6 +189,31 @@ describe("the count named is the one of the model the page holds after the load"
     expect(counts(after.said, after.structures[0]!, after.workspace.refinement.parameters, after.workspace.refinement.bindings)).toEqual([6, 6, 6]);
   });
 
+  it("keeps both phases when two Add CIF reads finish in one batch", async () => {
+    await open(exact, workspaces.powder(exact));
+    let first!: (text: string) => void;
+    let second!: (text: string) => void;
+    vi.spyOn(File.prototype, "text")
+      .mockImplementationOnce(() => new Promise<string>((resolve) => { first = resolve; }))
+      .mockImplementationOnce(() => new Promise<string>((resolve) => { second = resolve; }));
+    await put(button(/^Add CIF/), "", "first.cif");
+    await put(button(/^Add CIF/), "", "second.cif");
+    await act(async () => {
+      first(cif("0.31", "0.64"));
+      await Promise.resolve();
+      second(cif("0.27", "0.58"));
+    });
+    await wait(400);
+    const { structures } = await saved();
+    expect(structures.slice(1).map((s) => s.sites[0]!.position)).toEqual([[0.31, 0.64, 0.25], [0.27, 0.58, 0.25]]);
+
+    const removals = host.querySelectorAll<HTMLButtonElement>('button[title^="Remove the "][title$=" phase"]');
+    expect(removals).toHaveLength(2);
+    await act(async () => { removals.forEach((b) => b.click()); });
+    await wait(400);
+    expect((await saved()).structures).toEqual([structures[0]]);
+  });
+
   it("a further phase keeps a scale edited while the CIF was being read", async () => {
     await open(exact, workspaces.powder(exact));
     let finish!: (text: string) => void;

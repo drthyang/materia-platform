@@ -14,7 +14,7 @@
  * (withStructure, withPattern, withInstrument).
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { APP_VERSION } from "@/app/constants";
 import type { StructureModel } from "@/core/crystal/types";
 import { TECHNIQUE_LABEL, type PdfWorkspace, type ProjectFile, type SingleCrystalWorkspace } from "@/core/project/types";
@@ -196,7 +196,7 @@ export function App(): JSX.Element {
   // The powder page (powderPage.ts): its session, instrument and last fit's
   // result as one value, changed through the page's own functions. The shell
   // parses files and routes them there.
-  const [page, setPage] = useState<PowderPage>(() => emptyPage());
+  const [page, renderPage] = useState(emptyPage);
   const { session, instrument, instrumentLoaded } = page;
   // Single-crystal mode: set when hkl/fcf reflection data is loaded; the app
   // then renders the single-crystal workbench instead of the powder panels.
@@ -365,10 +365,14 @@ export function App(): JSX.Element {
     setStepRequest({ n, kind, ...(label ? { label } : {}), ...(fresh ? { fresh } : {}), ...(saved ? { saved } : {}), ...(actor ? { actor } : {}) });
   }, []);
 
-  // A file read or a timer may finish after an edit. Read the latest committed page then.
+  // Apply queued edits in order before dispatch so callers can catch a failed rebuild.
   const live = useRef({ page, snapshot: liveSnapshot });
-  useLayoutEffect(() => {
-    live.current = { page, snapshot: liveSnapshot };
+  const setPage = useCallback((update: SetStateAction<PowderPage>) => {
+    live.current.page = typeof update === "function" ? update(live.current.page) : update;
+    renderPage(live.current.page);
+  }, []);
+  useEffect(() => {
+    live.current.snapshot = liveSnapshot;
   });
 
   // Recorded a tick after the request renders: an engine may settle its state
@@ -859,8 +863,7 @@ export function App(): JSX.Element {
 
   /** Add a further phase (a parsed CIF, or a known phase the Agent adds) and rebuild the spec. */
   function addPhaseStructure(parsed: StructureModel): void {
-    const p = live.current.page;
-    setPage(changed(p, withPhase(p.session, parsed, specInstrumentOf(p))));
+    setPage((p) => changed(p, withPhase(p.session, parsed, specInstrumentOf(p))));
     setMessage(`Added phase "${parsed.name}" (${parsed.spaceGroup.hermannMauguin ?? "?"}). Refine to fit its scale/cell.`);
     requestStep("load", `Added phase ${parsed.name}`);
   }
@@ -868,8 +871,8 @@ export function App(): JSX.Element {
   /** Remove an added phase (by id) and rebuild the spec back down. */
   function onRemovePhase(id: string): void {
     try {
-      const removed = session.extraPhases.find((p) => p.id === id);
-      setPage(changed(page, withoutPhase(session, id, specInstrumentOf(page))));
+      const removed = live.current.page.session.extraPhases.find((p) => p.id === id);
+      setPage((p) => changed(p, withoutPhase(p.session, id, specInstrumentOf(p))));
       requestStep("load", `Removed phase ${removed?.name || id}`);
     } catch (e) {
       setNotice(e instanceof Error ? e.message : String(e));
