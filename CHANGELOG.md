@@ -491,6 +491,7 @@ release fixes bugs.
 - Single-crystal Refine keeps rows freed or held while the fit runs.
 - The crystal wavelength box returns to the wavelength in use when an entry falls outside the accepted range or is blank.
 - Closing a project now prompts to save a renamed History step, including when its name was cleared.
+- If adding a phase, opening a project or returning to a history step fails, the page now shows the reason and keeps unsaved edits.
 - Changing a fitted value, tie, magnetic model, fit range or reflection selection now
   clears the old fit and its error bars. Back restores the fit with its settings.
   Opening a project also clears a fit if its saved values disagree with the rows.
