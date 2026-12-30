@@ -856,7 +856,11 @@ Conventions are pinned in
   rotational and strain modes are listed as not read. Exported labels use
   MATERIA's generic irrep names in ISODISTORT's label shape, and a Wyckoff
   letter only where the built-in table has the group. A mode CIF loads only
-  on a page whose structure is the file's parent or its child.
+  on a page whose structure is the file's parent or its child. Distortion-mode
+  import stops and lists repeated atom labels because a coordinate formula
+  could refer to more than one atom. Give each atom a unique label and update
+  the matching coordinate formula labels (such as `Fe1_x`) and any mode
+  references to those atoms before importing again.
 - With a supercell bound that drops some arms of a star (2×1×1, say), an
   activation numbers the irreps from the chip's arm and a decomposition from
   the star's first arm, so one irrep can carry two numbers. With the default
@@ -958,8 +962,9 @@ Conventions are pinned in
   two or more tensor rows but fewer rows than explicitly anisotropic sites,
   CIF and mCIF imports stop and list the affected labels. Give each atom
   site a unique label and use it on the corresponding tensor row. Other
-  unmatched rows keep the first atom's label. A CIF with distortion modes
-  keeps its repeated names without a notice, even when loaded as an ordinary CIF.
+  unmatched rows keep the first atom's label. When a file contains distortion modes,
+  ordinary CIF and mCIF imports keep repeated names without a notice.
+  Importing the modes requires unique atom labels.
 - Powder patterns: two- or three-column text (x y [σ]), the GSAS-II CSV export,
   ILL powder files, and GSAS standard histograms (`.gsa`, `.gss`, `.fxye`).
 - Columns of text (powder x y [σ], a reduced PDF, a plain h k l I [σ] list) may

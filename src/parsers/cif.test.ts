@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { StructureModel } from "@/core/crystal/types";
 import { cifSu, parseCif, parseCifNumber, parseCifWithSnaps, parseMagneticCif, parseTypeSymbol } from "@/parsers/cif";
 import { parseModeCif } from "@/parsers/modeCif";
+import { applyParameters } from "@/core/workflow/apply";
 import { parseShelxIns } from "@/parsers/shelxIns";
 import { siteIonId } from "@/core/magnetic/magneticIons";
 import { nuclearStructureFactor, nuclearStructureFactorSquared } from "@/core/diffraction/structureFactor";
@@ -87,7 +88,7 @@ Fe1 2
     });
   });
 
-  const modeHeader = pair + `loop_
+  const correctedHeader = pair.replace("Fe1 Fe .2", "Fe2 Fe .2") + `loop_
 _iso_displacivemodenorm_id _iso_displacivemodenorm_value
 1 1
 loop_
@@ -95,37 +96,60 @@ _iso_deltacoordinate_id _iso_deltacoordinate_label
 1 dx
 loop_
 _iso_coordinate_label _iso_coordinate_formula
-Fe1_x dx
+Fe1_x -0.2+dx
+Fe1_y 0
+Fe1_z 0
+Fe2_x dx
+Fe2_y 0
+Fe2_z 0
 loop_
 _iso_displacivemodematrix_row _iso_displacivemodematrix_col _iso_displacivemodematrix_value
 1 1 1
 loop_
 _iso_displacivemode_ID _iso_displacivemode_label _iso_displacivemode_value
 `;
-  it("keeps both names and both mode bindings through every reader when the mode ID has rows", () => {
-    const text = modeHeader + "1 shift .2\n";
+  const modeHeader = correctedHeader.replaceAll("Fe2", "Fe1");
+  const modeText = modeHeader + "1 shift .2\n";
+  it("keeps repeated names for ordinary CIF and mCIF reads but refuses ambiguous modes", () => {
     const base = parseCif(iron);
     const structure = { ...base, sites: [...base.sites, { ...base.sites[0]!, position: [.2, 0, 0] }] };
     const plain = { structure, snapped: [], symbolNote: null, numberNote: null };
-    expect(parseCifWithSnaps(text)).toStrictEqual(plain);
-    expect(parseCif(text)).toStrictEqual(structure);
-    expect(parseMagneticCif(text)).toStrictEqual({ ...plain, magnetic: null });
-    const axes = structure.sites.map(() => ({ siteLabel: "Fe1", axis: [1, 0, 0] }));
-    expect(parseModeCif(text, "structure")).toStrictEqual({
+    expect(parseCifWithSnaps(modeText)).toStrictEqual(plain);
+    expect(parseCif(modeText)).toStrictEqual(structure);
+    expect(parseMagneticCif(modeText)).toStrictEqual({ ...plain, magnetic: null });
+    expect(() => parseModeCif(modeText)).toThrow(/repeated atom labels \(Fe1\).*unique.*coordinate formula.*Fe1_x.*mode references/i);
+  });
+
+  it("names each repeated atom label once, even without matching formulas", () => {
+    const text = modeText.replace(pair, pair + "O7 O 0 .1 0\nO7 O 0 .2 0\nO7 O 0 .3 0\nFe1b Fe 0 .4 0\n");
+    expect(() => parseModeCif(text)).toThrow("repeated atom labels (Fe1, O7)");
+  });
+
+  it("rebuilds both positions after correcting the atom label and its coordinate references", () => {
+    const text = correctedHeader + "1 shift .2\n";
+    const structure = parseCif(text);
+    const [first, second] = structure.sites;
+    const axes = ["Fe1", "Fe2"].map(siteLabel => ({ siteLabel, axis: [1, 0, 0] }));
+    const parsed = parseModeCif(text, "structure");
+    expect(parsed).toStrictEqual({
       structure, symbolNote: null, numberNote: null, ignored: [], materia: false,
       set: {
-        parentized: structure, originShift: [0, 0, 0], totalAmplitude: .2, unpaired: [],
+        parentized: { ...structure, sites: [{ ...first, position: [-.2, 0, 0] }, { ...second, position: [0, 0, 0] }] },
+        originShift: [0, 0, 0], totalAmplitude: .2, unpaired: [],
         amplitudeCells: { child: 1, parent: 1 },
         parameters: [{ id: "mode_1", label: "shift", kind: "positionShift", value: .2, initialValue: .2, fixed: false }],
-        bindings: axes.map(({ axis }) => ({ parameterId: "mode_1", kind: "positionShift", targetId: "structure", targetKey: "Fe1", axis })),
+        bindings: axes.map(({ siteLabel, axis }) => ({ parameterId: "mode_1", kind: "positionShift", targetId: "structure", targetKey: siteLabel, axis })),
         modes: [{ id: "mode_1", label: "shift", observedAmplitude: .2, axes, active: true, irrep: { label: "shift", k: [0, 0, 0], parentSite: "?" } }],
       },
     });
+    const { parentized, bindings } = parsed.set;
+    expect(applyParameters(parentized, bindings, { mode_1: .2 }).model.sites).toEqual(structure.sites);
   });
 
   it.each(["occupancy", "magnetic", "rotational", "strain"])("keeps names for populated %s mode IDs", kind => {
     const text = modeHeader + `stop_\nloop_\n_iso_${kind}mode_Id\n1\n`;
     expect(parseCif(text).sites.map(s => s.label)).toEqual(["Fe1", "Fe1"]);
+    expect(() => parseModeCif(text)).toThrow("no displacive modes");
   });
 
   it("renames without mode rows despite the tag in comments, quotes, text and a label loop", () => {

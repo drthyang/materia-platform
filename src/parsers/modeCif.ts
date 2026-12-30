@@ -23,6 +23,7 @@ import type { StructureModel } from "@/core/crystal/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
 import type { DistortionMode, DistortionModeSet, ModeSetParent } from "@/core/crystal/distortionModes";
 import { parseCifWithSnaps, readCifBlock } from "@/parsers/cif";
+import { uniqueLabels } from "@/core/crystal/siteLabels";
 import { latticeCentring } from "@/core/crystal/standardSetting";
 
 export interface ModeCif {
@@ -150,16 +151,20 @@ export function parseModeCif(text: string, id = "mode-cif"): ModeCif {
     if (l?.malformed) throw new Error(`mode CIF: ${l.malformed}`);
     return l;
   };
-  const column = (tag: string): string[] => {
-    const l = loopWith(tag);
-    if (!l) return [];
-    const c = l.headers.indexOf(tag);
-    return l.rows.map((r) => r[c] ?? "");
+  const column = (tag: string, loop = loopWith(tag)): string[] => {
+    if (!loop) return [];
+    const c = loop.headers.indexOf(tag);
+    return c < 0 ? [] : loop.rows.map((r) => r[c] ?? "");
   };
   const modeIds = column("_iso_displacivemode_id").map((x) => parseInt(x, 10));
   const modeLabels = column("_iso_displacivemode_label");
   const modeValues = column("_iso_displacivemode_value").map(num);
   if (modeIds.length === 0) throw new Error("mode CIF: no displacive modes (_iso_displacivemode_label)");
+  const repeated = uniqueLabels(structure.sites.map((s) => s.label))?.repeated;
+  if (repeated) throw new Error(
+    `mode CIF: repeated atom labels (${[...repeated.keys()].join(", ")}). ` +
+    "Make atom labels unique and update matching coordinate formula references (e.g. Fe1_x) and mode references.",
+  );
   const normIds = column("_iso_displacivemodenorm_id").map((x) => parseInt(x, 10));
   const norms = new Map(normIds.map((i, k) => [i, num(column("_iso_displacivemodenorm_value")[k]!)] as const));
   const deltaIds = column("_iso_deltacoordinate_id").map((x) => parseInt(x, 10));
@@ -173,10 +178,9 @@ export function parseModeCif(text: string, id = "mode-cif"): ModeCif {
   const deltaRow = new Map(deltaIds.map((i, k) => [deltaLabels[k]!, i] as const));
 
   // Each coordinate: its undistorted value and its shifts' coefficients.
-  const formulas = new Map<string, { constant: number; terms: ReadonlyMap<string, number> }>();
   const coordLabels = column("_iso_coordinate_label");
   const coordFormulas = column("_iso_coordinate_formula");
-  coordLabels.forEach((label, k) => formulas.set(label, parseFormula(coordFormulas[k]!)));
+  const formulas = new Map(coordLabels.map((label, k) => [label, parseFormula(coordFormulas[k]!)] as const));
 
   const fChild = latticeCentring(structure.spaceGroup.operations).length;
   const sqrtF = Math.sqrt(fChild);
@@ -191,11 +195,7 @@ export function parseModeCif(text: string, id = "mode-cif"): ModeCif {
 
   // MATERIA's own items, when present.
   const materiaRows = loopWith("_materia_mode_id");
-  const mcol = (tag: string): string[] => {
-    if (!materiaRows) return [];
-    const c = materiaRows.headers.indexOf(tag);
-    return c < 0 ? [] : materiaRows.rows.map((r) => r[c] ?? "");
-  };
+  const mcol = (tag: string) => materiaRows ? column(tag, materiaRows) : [];
   const materia = materiaRows !== undefined;
   const mLabels = mcol("_materia_mode_label").map(cifUnescape);
   const mIrreps = mcol("_materia_mode_irrep").map(cifUnescape);
