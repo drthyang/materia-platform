@@ -598,6 +598,12 @@ loop_
     expect(parseMagneticCif(text).structure.cellSu).toEqual(cellSu);
   });
 
+  it.each(["'P n m a", "P n m a'", `"'P n m a'"`])("resolves %s without a symmetry loop", (symbol) => {
+    const { spaceGroup } = parseCif(cifWith(`_symmetry_space_group_name_H-M  ${symbol}`));
+    expect(spaceGroup.hermannMauguin).toBe("P n m a");
+    expect(spaceGroup.operations).toHaveLength(8);
+  });
+
   it("rejects an unknown symbol instead of falling back to P1", () => {
     expect(() => parseCif(cifWith(`_symmetry_space_group_name_H-M  "Zz 99 9"`))).toThrow(/CIF space group: Unknown space group "Zz 99 9"/);
   });
@@ -1137,6 +1143,14 @@ _atom_site_fract_y
 _atom_site_fract_z
 Ni1 Ni 0 0 0
 `;
+  it.each([
+    ["'Mn3Ga", "Mn3Ga"],
+    [`"'Mn3Ga'"`, "Mn3Ga"],
+    [`"James'"`, "James'"],
+  ])("reads the phase name %s as %s", (raw, name) => {
+    expect(parseCif(body(`data_x\n_pd_phase_name ${raw}`)).name).toBe(name);
+  });
+
   it("falls back from the phase name to the common name, the formula, then the data block", () => {
     expect(parseCif(body("data_x\n_pd_phase_name 'Nickel'\n_chemical_formula_sum 'Ni'")).name).toBe("Nickel");
     expect(parseCif(body("data_x\n_chemical_name_common nickel")).name).toBe("nickel");

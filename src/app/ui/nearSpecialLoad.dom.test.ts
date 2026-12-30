@@ -14,7 +14,7 @@ import * as Crystal from "@/app/singleCrystalPage";
 import * as Pdf from "@/app/pdfPage";
 import * as Powder from "@/app/powderPage";
 import { DEFAULT_INSTRUMENT } from "@/app/powderSession";
-import { powderWorkspaceFrom, projectFileFor } from "@/app/projectIo";
+import { NEW_MODULATED, powderWorkspaceFrom, projectFileFor } from "@/app/projectIo";
 import type { StructureModel } from "@/core/crystal/types";
 import type { PdfPattern, PowderPattern } from "@/core/diffraction/types";
 import { expandStructureAtoms } from "@/core/diffraction/structureFactor";
@@ -61,7 +61,7 @@ const pattern: PowderPattern = { id: "d", name: "d", xUnit: "twoTheta", radiatio
 const gr: PdfPattern = { id: "g", name: "g", scatteringType: "neutron", points: Array.from({ length: 200 }, (_, i) => ({ r: 1 + 0.05 * i, gObs: Math.sin(i / 7) })) };
 const reflections = [[0, 0, 1], [0, 0, 2], [1, 0, 0], [1, 0, 1], [1, 1, 0], [2, 0, 1]].map(([h, k, l]) => ({ h: h!, k: k!, l: l!, iObs: 50, sigma: 2 }));
 const workspaces = {
-  powder: (s: StructureModel): Workspace => powderWorkspaceFrom(Powder.withPattern(Powder.withStructure(Powder.emptyPage(), s), pattern, { name: "d", text: "" }).session, null, DEFAULT_INSTRUMENT, false, { fitRange: null, displayUnit: null, manualPeakD: [] }),
+  powder: (s: StructureModel) => powderWorkspaceFrom(Powder.withPattern(Powder.withStructure(Powder.emptyPage(), s), pattern, { name: "d", text: "" }).session, null, DEFAULT_INSTRUMENT, false, { fitRange: null, displayUnit: null, manualPeakD: [] }),
   "single crystal": (s: StructureModel): Workspace => Crystal.workspaceOf(Crystal.singleCrystalPage(s, { id: "d", name: "d", radiation: { kind: "neutron", wavelength: 1.1 }, reflections }), { modulated: { kText: ["0", "0", "0"], ionState: {}, moment: 1, seed: 1, restarts: 8 } }),
   PDF: (s: StructureModel): Workspace => Pdf.workspaceOf(Pdf.pdfPage(s, gr)),
 };
@@ -124,6 +124,48 @@ function counts(said: string, structure: StructureModel, rows: readonly Refineme
   return [Number(/Fe1 is almost .* counted (\d+) times/.exec(said)?.[1]), siteMultiplicity(model.spaceGroup.operations, fe.position), expandStructureAtoms({ ...model, sites: [fe] }).length];
 }
 
+async function editScale(): Promise<void> {
+  const scale = host.querySelector<HTMLInputElement>('[data-group="Scale"] input:not([type=checkbox])')!;
+  await act(async () => { scale.focus(); scale.value = "1.234"; scale.blur(); });
+}
+
+describe("a failed load keeps the powder page and its unrecorded edit", () => {
+  const text = cif("1/3", "2/3").replace("Fe1 Fe", "Pu1 Pu");
+  const pu = parseCif(text, "pu");
+  const xray = { ...gr, scatteringType: "xray" } as const;
+  const crystal = Crystal.singleCrystalPage(pu, { id: "d", name: "d", radiation: { kind: "xray", wavelength: 0.71 }, reflections });
+  const reason = "Pu has no natural-abundance neutron scattering length";
+
+  async function refused(load: () => Promise<void>, message: string): Promise<void> {
+    const instrument = { kind: "constantWavelength", wavelength: 1.5 } as const;
+    await open(exact, { ...workspaces.powder(exact), instrument, instrumentLoaded: true });
+    const before = await saved();
+    await editScale();
+    await load();
+    expect(notice()).toContain(message);
+    const after = await saved();
+    expect(after.structures).toEqual(before.structures);
+    expect(after.view).toEqual(before.view);
+    expect(after.history?.steps).toEqual([...before.history!.steps, expect.objectContaining({ kind: "edit", parent: before.history!.current })]);
+    const { refinement } = before.workspace;
+    const parameters = refinement.parameters.map((p) => p.id === "scale" ? { ...p, value: 1.234 } : p);
+    expect(after.workspace).toEqual({ ...before.workspace, refinement: { ...refinement, parameters } });
+  }
+
+  it("Add CIF", async () => {
+    await refused(() => put(button(/^Add CIF/), text, "Pu.cif"), `Add phase failed: ${reason}`);
+  });
+
+  it.each([
+    ["crystal", [pu], Crystal.workspaceOf(crystal, { modulated: NEW_MODULATED })],
+    ["PDF", [pu], Pdf.workspaceOf(Pdf.pdfPage(pu, xray))],
+    ["PDF with Pu second", [exact, pu], Pdf.workspaceOf(Pdf.pdfPage(exact, xray, { extraPhases: [pu] }))],
+  ] as const)("Open an X-ray %s project", async (_name, structures, workspace) => {
+    const project = serializeProject(projectFileFor({ structures, workspace, title: "Pu", step: 1 }));
+    await refused(() => put(inputs().find((i) => /json/.test(i.accept)), project, "Pu.json"), `Could not open “Pu.json” — ${reason}`);
+  });
+});
+
 describe("the count named is the one of the model the page holds after the load", () => {
   it.each(PAGES.flatMap((page) => [0.0004, 0.02].map((shift) => [page, shift] as const)))("Replace CIF on the %s page, whose Fe1 had a fitted shift of %s", async (page, shift) => {
     const general: StructureModel = { ...exact, sites: exact.sites.map((s, i) => (i === 0 ? { ...s, position: [0.31, 0.64, 0.25] } : s)) };
@@ -147,10 +189,40 @@ describe("the count named is the one of the model the page holds after the load"
     expect(counts(after.said, after.structures[0]!, after.workspace.refinement.parameters, after.workspace.refinement.bindings)).toEqual([6, 6, 6]);
   });
 
-  it("a further phase", async () => {
+  it("keeps both phases when two Add CIF reads finish in one batch", async () => {
     await open(exact, workspaces.powder(exact));
-    await put(button(/^Add CIF/), cif("0.333", "0.667"), "x.cif");
+    let first!: (text: string) => void;
+    let second!: (text: string) => void;
+    vi.spyOn(File.prototype, "text")
+      .mockImplementationOnce(() => new Promise<string>((resolve) => { first = resolve; }))
+      .mockImplementationOnce(() => new Promise<string>((resolve) => { second = resolve; }));
+    await put(button(/^Add CIF/), "", "first.cif");
+    await put(button(/^Add CIF/), "", "second.cif");
+    await act(async () => {
+      first(cif("0.31", "0.64"));
+      await Promise.resolve();
+      second(cif("0.27", "0.58"));
+    });
+    await wait(400);
+    const { structures } = await saved();
+    expect(structures.slice(1).map((s) => s.sites[0]!.position)).toEqual([[0.31, 0.64, 0.25], [0.27, 0.58, 0.25]]);
+
+    const removals = host.querySelectorAll<HTMLButtonElement>('button[title^="Remove the "][title$=" phase"]');
+    expect(removals).toHaveLength(2);
+    await act(async () => { removals.forEach((b) => b.click()); });
+    await wait(400);
+    expect((await saved()).structures).toEqual([structures[0]]);
+  });
+
+  it("a further phase keeps a scale edited while the CIF was being read", async () => {
+    await open(exact, workspaces.powder(exact));
+    let finish!: (text: string) => void;
+    vi.spyOn(File.prototype, "text").mockReturnValueOnce(new Promise<string>((resolve) => { finish = resolve; }));
+    await put(button(/^Add CIF/), "", "x.cif");
+    await editScale();
+    await act(async () => finish(cif("0.333", "0.667")));
     const after = await saved();
+    expect(after.workspace.refinement.parameters.find((p) => p.id === "p0_scale")?.value).toBe(1.234);
     const phase = after.structures[1]!;
     expect(counts(after.said, phase, after.workspace.refinement.parameters, after.workspace.refinement.bindings.filter((b) => b.targetId === phase.id))).toEqual([6, 6, 6]);
   });
