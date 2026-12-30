@@ -956,15 +956,25 @@ Conventions are pinned in
 - When atoms in a CIF, mCIF or SHELX file share a name, the first keeps it and
   the page lists the new names for the others (up to six, then a count). For
   each tensor, species or moment loop, rows with that name match the atoms in
-  file order when the counts agree. If there are fewer tensor rows, they
-  match the explicitly anisotropic sites in file order when those counts
-  agree. These sites can also share a lone tensor. If a repeated label has
-  two or more tensor rows but fewer rows than explicitly anisotropic sites,
-  CIF and mCIF imports stop and list the affected labels. Give each atom
-  site a unique label and use it on the corresponding tensor row. Other
-  unmatched rows keep the first atom's label. When a file contains distortion modes,
-  ordinary CIF and mCIF imports keep repeated names without a notice.
-  Importing the modes requires unique atom labels and unique coordinate formula labels.
+  file order when the counts agree.
+  - With fewer tensor rows, MATERIA considers sites marked anisotropic and
+    sites whose displacement type is unknown. If the number of rows matches
+    the number of eligible sites, they pair in file order. One tensor goes
+    to the only eligible site regardless of atom order.
+  - Explicitly anisotropic sites can share one tensor if no site with that
+    label has an unknown displacement type. Otherwise, if there are too few
+    tensor rows for the eligible sites, import stops and names the affected
+    labels. Give each site a unique label and use it on its tensor row.
+  - If separate U and B tables supply different complete, nonzero tensors
+    for the same site, the U values take precedence in either table order.
+    If sites with the same label need different values, give them unique
+    labels and update their tensor rows.
+  - A single MATERIA species row follows the only site with a compatible
+    type symbol. Other unmatched rows keep the first atom's label.
+  - For files with distortion modes, ordinary CIF and mCIF imports keep
+    repeated names without a notice. Before importing modes, make both
+    the atom labels and coordinate formula labels unique and update the
+    matching mode references.
 - Powder patterns: two- or three-column text (x y [σ]), the GSAS-II CSV export,
   ILL powder files, and GSAS standard histograms (`.gsa`, `.gss`, `.fxye`).
 - Columns of text (powder x y [σ], a reduced PDF, a plain h k l I [σ] list) may
