@@ -628,11 +628,8 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
       for (const [column, key] of headers.map(magTag).entries()) {
         // Reserve even unused rows. The atom rows themselves already have their names reserved.
         if (rows === atomLoop.rows && (column === iLabel || !key.includes("label"))) continue;
-        for (const row of rows) {
-          const value = row[column]!;
-          taken.add(value);
-          if (key === "_iso_coordinate_label") taken.add(value.replace(/_[xyz]$/, ""));
-        }
+        for (const row of rows) taken.add(row[column]!);
+        if (key === "_iso_coordinate_label") for (const row of rows) taken.add(row[column]!.replace(/_[xyz]$/, ""));
         const tensor = key === "_atom_site_aniso_label" && headers.some(h => tensorColumns.has(anisoTag(h)));
         if (tensor || key === "_materia_site_label" || key.includes("atom_site_moment_label")) linked.push({ rows, column, tensor });
       }
@@ -642,6 +639,7 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
   const eligible = (i: number) => [undefined, "uani", "bani", "beta", "betaani"].includes(adpTypes[i]);
   const hasUnknown = (name: string) => names.some((n, i) => n === name && adpTypes[i] === undefined);
   const ambiguous = new Set<string>();
+  let tensorProblem = "Too few";
   const ownLoop = findLoop(loops, h => h.includes("_materia_site_species"));
   const tags = ownLoop?.headers.map(h => h.toLowerCase()) ?? [];
   const ownLabel = tags.indexOf("_materia_site_label");
@@ -657,9 +655,10 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
   for (const { rows, column, tensor } of linked) {
     for (const [name, group] of changes!.repeated) {
       const matches = rows.filter(r => r[column] === name);
-      let targets = tensor && matches.length < group.length
+      const partialTable = matches.length > 0 && matches.length < group.length;
+      let targets = tensor && partialTable
         ? changes!.labels.filter((_, i) => names[i] === name && eligible(i)) : group;
-      if (rows === ownLoop?.rows && column === ownLabel && matches.length && matches.length < group.length) {
+      if (rows === ownLoop?.rows && column === ownLabel && partialTable) {
         const indices = names.flatMap((n, i) => n === name ? [i] : []);
         targets = matches.flatMap(row => {
           const own = speciesByRow.get(row);
@@ -670,7 +669,8 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
         });
         if (new Set(targets).size !== matches.length) continue;
       }
-      if (tensor && matches.length > 0 && matches.length < targets.length) {
+      if (tensor && partialTable && targets.length > 0 && matches.length !== targets.length) {
+        if (targets.length < matches.length) tensorProblem = "Ambiguous";
         if (matches.length === 1 && !hasUnknown(name)) shared.set(matches[0]!, targets);
         else ambiguous.add(name);
       }
@@ -680,7 +680,7 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
   }
   if (ambiguous.size) {
     const sites = [...ambiguous].some(hasUnknown) ? "sites with anisotropic or unknown ADP types" : "explicitly anisotropic sites";
-    throw new Error(`Too few tensor rows for the ${sites} named ${[...ambiguous].join(", ")}. Give each atom site a unique label and use the same label on its corresponding tensor row.`);
+    throw new Error(`${tensorProblem} tensor rows for the ${sites} named ${[...ambiguous].join(", ")}. Give each atom site a unique label and use the same label on its corresponding tensor row.`);
   }
   const tensors = tensorUnits.map(unit => parseAnisotropicAdps(loops, unit, cell, shared));
   const species = new Map([...speciesByRow].map(([row, own]) => [row[ownLabel]!, own]));

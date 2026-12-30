@@ -380,8 +380,33 @@ Fe1 ${row}
     expect(parseCifWithSnaps(pair + tensor("U", "1/50 .05 .06 0 0 0")).numberNote).toBe(note);
   });
 
+  const correction = "Give each atom site a unique label and use the same label on its corresponding tensor row.";
   const twoU = u + "Fe1 .04 .05 .06 0 0 0\n";
+  const twoB = b + "Fe1 1 2 3 0 0 0\n";
   const twoBeta = (beta + "Fe1 .01 .02 .03 0 0 0\n").replaceAll("_aniso_", "_aniso.");
+  const repeated = ([first, ...rest]: readonly string[]) =>
+    typed(first!) + rest.map((type, i) => `Fe1 ${(i + 1) / 5} 0 0 ${type}\n`).join("");
+
+  it.each([
+    ["Uani", twoU], ["BaNi", twoB], ["beta", twoBeta], ["BeTaAnI", twoBeta], ["?", twoU], [".", twoB],
+  ])("refuses two tensors for one eligible %s site in any position", (type, loop) => {
+    for (const index of [1, 0, 2]) {
+      const types = ["Uiso", "Uiso", "Uiso"];
+      types[index] = type;
+      const text = repeated(types) + loop;
+      expect(() => parseCif(text)).toThrow(/tensor.*Fe1.*unique.*label/i);
+      expect(() => parseMagneticCif(text + "loop_\n_space_group_symop_magn_operation.xyz\nx,y,z,+1\n")).toThrow(/tensor.*Fe1.*unique.*label/i);
+    }
+  });
+
+  it("lists each affected label once across tensor tables", () => {
+    const atoms = repeated(["Uiso", "Uani", "Uiso"]) + "Fe2 .1 0 0 ?\nFe2 .3 0 0 Uiso\nFe2 .5 0 0 Biso\nFe2 .7 0 0 beta\n";
+    const tables = twoU + twoB + twoBeta.replaceAll("Fe1", "Fe2") + "Fe2 1 2 3 0 0 0\n";
+    expect(() => parseCif(atoms + tables)).toThrow(new Error(
+      `Ambiguous tensor rows for the sites with anisotropic or unknown ADP types named Fe1, Fe2. ${correction}`
+    ));
+  });
+
   const threeAniso = "Fe1 .2 0 0 Uani\nFe1 .4 0 0 Uani\nFe1 .6 0 0 Uani\n";
   it("rejects two tensors for three explicit owners and reads the corrected labels", () => {
     expect(() => parseCif(typed("Uiso") + threeAniso + twoU)).toThrow(
@@ -413,7 +438,6 @@ Fe1 ${row}
     [["Uani", "Uani", "Uani"], "loop_\n_atom_site_aniso_label _atom_site_aniso_type_symbol\nFe1 Fe\nFe1 Fe\n", [null, null, null]],
     [["Uani", "Uani", "Uani"], "loop_\n_atom_site_moment.label _atom_site_moment.crystalaxis_z\nFe1 1\nFe1 2\n", [null, null, null]],
     [["Uani", "Uani", "Uani"], u, [.05, .05, .05]],
-    [["Uani", "Uiso", "Uiso"], twoU, [.04, null, null]],
     [["Uiso", "Uani"], tensor("U", ".04 .05 .06 0 0 0"), [null, .04]],
     [["Uani", "Uani"], u, [.05, .05]],
     [["Biso", "Bani"], b, [null, expect.closeTo(.05, 9)]],
@@ -421,11 +445,16 @@ Fe1 ${row}
     [["Uani", "other"], u, [.05, null]],
     [["Uani", "Uiso"], u, [.05, null]],
     [["Uiso", "Uani", "Uani"], twoU, [null, .05, .04]],
-    [["Bani", "Biso", "Bani"], b + "Fe1 1 2 3 0 0 0\n", [expect.closeTo(.05, 9), null, 1 / EIGHT_PI_SQUARED]],
+    [["Bani", "Biso", "Bani"], twoB, [expect.closeTo(.05, 9), null, 1 / EIGHT_PI_SQUARED]],
     [["beta", "BeTaAnI", "Uiso"], twoBeta, [beta11, expect.closeTo(.01 * 25 / (2 * Math.PI ** 2), 12), null]],
     [["Uani", "Uiso", "Uani"], twoU + "Fe1 .03 .02 .01 0 0 0\n", [.05, null, .03]],
-  ] as const)("pairs tensor rows for repeated Fe1 sites typed %j", ([first, ...rest], loop, u11) => {
-    const atoms = typed(first) + rest.map((type, i) => `Fe1 ${(i + 1) / 5} 0 0 ${type}\n`).join("");
+    [["Uiso", "Uani", "Uiso"], twoU + "Fe1 .03 .02 .01 0 0 0\n", [null, .04, null]],
+    [["Uani", "Uiso", "Uiso"], twoU + "Fe1 .03 .02 .01 0 0 0\nFe1 .02 .02 .01 0 0 0\n", [.02, null, null]],
+    [["Uiso", "Biso", "other"], twoU, [null, null, null]],
+    [["Uiso", "Uani", "Uiso"], u + b, [null, .05, null]],
+    [["Uiso", "Uani", "Uiso"], "loop_\n_atom_site_aniso.label _atom_site_aniso.U_11_su\nFe1 1\nFe1 2\n", [null, null, null]],
+  ] as const)("pairs tensor rows for repeated Fe1 sites typed %j", (types, loop, u11) => {
+    const atoms = repeated(types);
     const sites = parseCif(atoms.replace("_atom_site_adp_type", "_atom_site_thermal_displace_type") + loop).sites;
     expect(sites.map(s => s.adp.kind === "anisotropic" ? s.adp.uAniso[0] : null)).toEqual(u11);
   });
@@ -450,7 +479,6 @@ Fe1 ${row}
     expect(sites.map(s => s.adp.kind === "anisotropic" ? s.adp.uAniso[0] : null)).toEqual([.05, null, .04]);
   });
 
-  const correction = "Give each atom site a unique label and use the same label on its corresponding tensor row.";
   it.each([["Uani", "?"], ["?", "Uani"], ["?", "."]])("rejects one tensor for %s and %s", (first, last) => {
     const atoms = typed(first) + `Fe1 .2 0 0 ${last}\n`;
     expect(() => parseCif(atoms.replace("_atom_site_adp_type", "_atom_site_thermal_displace_type") + u))

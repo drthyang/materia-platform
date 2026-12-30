@@ -961,6 +961,12 @@ Conventions are pinned in
     sites whose displacement type is unknown. If the number of rows matches
     the number of eligible sites, they pair in file order. One tensor goes
     to the only eligible site regardless of atom order.
+  - For a repeated label with at least one eligible site, import also
+    stops if a table has more tensor rows than eligible sites but fewer
+    rows than atoms with that label. For example, two tensors cannot be
+    assigned to the only anisotropic site among three atoms named Fe1.
+    Check the displacement types and tensor rows, then give each atom
+    a unique label and use that label on its matching tensor row.
   - Explicitly anisotropic sites can share one tensor if no site with that
     label has an unknown displacement type. Otherwise, if there are too few
     tensor rows for the eligible sites, import stops and names the affected
