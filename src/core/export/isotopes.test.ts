@@ -91,7 +91,7 @@ describe("a CIF read back is the same site", () => {
       ])(`⁶²Ni and ⁷Li, ${order} species rows, site order %#`, (a, b, c) => {
         const model = crystal(a, b, c);
         const cif = structureToCif(model);
-        const swapped = cif.replace(/^(  M1 (?:Ni 62Ni|Li 7Li))\n(  M1 (?:Ni 62Ni|Li 7Li))$/m, "$2\n$1");
+        const swapped = cif.replace(/^( {2}M1 (?:Ni 62Ni|Li 7Li))\n( {2}M1 (?:Ni 62Ni|Li 7Li))$/m, "$2\n$1");
         expect(swapped).not.toBe(cif);
         check(model, order === "exported" ? cif : swapped);
       });
