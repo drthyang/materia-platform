@@ -25,20 +25,20 @@ import { prmNotReadSentence, prmProfileNotReadSentence } from "@/app/bankChoice"
 import { shortDReading, shortDText } from "@/app/shortD";
 import { SIG1_OR_GAUSS, tofFilePassTerms, tofFileRows, tofFileShapeAdvice } from "@/core/diagnostics/tofFileProfile";
 import { availableDisplayUnits, convertAxisValue, convertInterval } from "@/visualization/axisUnits";
-import { k0MagneticHint, oneCurve, physicalFindings, residualPeaks } from "@/core/diagnostics/assessment";
+import { oneCurve, physicalFindings, residualPeaks } from "@/core/diagnostics/assessment";
 import { structureChecks } from "@/core/diagnostics/structureChecks";
 import { reviewSymmetry } from "@/core/diagnostics/symmetryReview";
 import { formatWt, fractionsOf } from "@/core/diagnostics/phaseFractions";
 import { requireRawCounts } from "@/core/workflow/powder";
-import { fittedPoints, pointSigma, powderResidual, significanceSigma, type PowderResidual } from "@/core/diagnostics/powderResidual";
+import { pointSigma, significanceSigma, type PowderResidual } from "@/core/diagnostics/powderResidual";
 import { unexplainedPeaks, type PeakReading } from "@/core/diagnostics/unexplainedPeaks";
-import { diagnoseFit, diagnosisText, durbinWatsonSentence, fitDiagnosisView } from "@/core/diagnostics/fitDiagnosis";
+import { diagnosisText, durbinWatsonSentence, fitDiagnosisView } from "@/core/diagnostics/fitDiagnosis";
 import { backgroundTermsReading } from "@/core/diagnostics/backgroundTerms";
 import type { BackgroundType } from "@/core/diffraction/background";
 import { identifyPeaks, identifyReading, knownPhaseNames, knownPhaseStructure } from "@/core/diagnostics/knownPhases";
 import { withAntisite } from "@/core/crystal/antisite";
 import { structureTable } from "@/agent/structureTable";
-import { powderReflectionObsCalc } from "@/core/workflow/obsCalc";
+import { k0Signature, pageFitDiagnosis, pageFittedPoints, pageResidual } from "@/app/powderJudgment";
 import { checkEqualTies, esdsForDerived, type EqualTieUpdate, fittedEsds, shownEsds } from "@/core/refinement/constraints";
 import { zeroAdpFixText, zeroAdpOptionIndex } from "@/core/diagnostics/zeroAdp";
 import type { CardOptionGroup } from "@/agent/cardOptions";
@@ -859,7 +859,7 @@ export function axisPlausibility(s: PowderLiveState): string | null {
 /** The residual of the fit on screen (core/diagnostics/powderResidual.ts, as the MCP tools build it). */
 function residualOf(s: PowderLiveState): PowderResidual {
   if (!s.d) throw new Error("this pattern's axis cannot be converted to d-spacing (no wavelength or TOF calibration)");
-  return powderResidual({ curves: s.curves, d: s.d, pattern: s.pattern, phases: s.refinedPhases, fitRange: s.fitRange, magnetic: s.magnetic }).residual;
+  return pageResidual(s)!;
 }
 
 /** The numbers the Agent quotes by reference on the powder page ({{Rwp}}, {{GoF}}, {{verdict}}; {{p:ID}} for any row). */
@@ -943,7 +943,7 @@ function backgroundTermsCaution(s: PowderLiveState, type: BackgroundType, terms:
   if (!s.d || terms <= s.settings.backgroundTerms || !c.yBackground || c.yBackground.length !== c.x.length) return null;
   const reading = backgroundTermsReading({
     x: c.x, yObs: c.yObs, yCalc: c.yCalc, yBackground: c.yBackground,
-    sigma: significanceSigma(c.yObs, s.pattern.points), include: fittedPoints(c.x, c.yObs, s.pattern.points, s.fitRange), d: s.d, type,
+    sigma: significanceSigma(c.yObs, s.pattern.points), include: pageFittedPoints(s), d: s.d, type,
   });
   if (!reading) return null;
   const parts = [
@@ -953,15 +953,6 @@ function backgroundTermsCaution(s: PowderLiveState, type: BackgroundType, terms:
     ...(terms > reading.justified ? [`the ${reading.points} points between the lines justify ${reading.justified} (BIC${reading.excess.length > 0 ? ", the excess left out" : ""})`] : []),
   ];
   return parts.length > 0 ? `Caution: ${parts.join("; ")}` : null;
-}
-
-/**
- * The k = 0 magnetic signature on the fit on screen, as find_unexplained_peaks
- * reads it (k0Magnetic): a neutron pattern of magnetic ions with no magnetic
- * model, whose misfits on nuclear reflections sit at large d.
- */
-function k0Signature(residual: PowderResidual): boolean {
-  return k0MagneticHint(residual.magneticNeutron, residualPeaks(residual, { limit: 12 }).onReflection);
 }
 
 /**
@@ -978,38 +969,10 @@ function k0RefineCaution(s: PowderLiveState): string | null {
   return "Caution: the residual carries the k = 0 magnetic signature (a neutron pattern of magnetic ions, its misfits on nuclear reflections at large d: find_unexplained_peaks' k0Magnetic) and no magnetic model is on the page. B's and positions refined now take up the magnetic intensity (on a simulated k = 0 pattern the B's came out 3–6× too large). Unless the sample is not ordered, check k = 0 in the magnetic step first (magnetic_state) and refine them with the moments.";
 }
 
-/** The Caglioti terms and the Lorentzian X: diagnose_fit reads the shape, not the width, once those present are all free. */
-const WIDTH_KINDS = ["profileU", "profileV", "profileW", "profileX"] as const;
-
 /** diagnose_fit: the residual read cause by cause (core/diagnostics/fitDiagnosis.ts), on the page's curves. */
 function fitDiagnosisOf(s: PowderLiveState): ReturnType<typeof fitDiagnosisView> {
   if (!s.d) throw new Error("this pattern's axis cannot be converted to d-spacing (no wavelength or TOF calibration)");
-  const curves = s.curves;
-  const sigma = pointSigma(curves.yObs, s.pattern.points, curves.yCalc, s.profile.calculatedWeights);
-  const include = fittedPoints(curves.x, curves.yObs, s.pattern.points, s.fitRange);
-  const reflections = powderReflectionObsCalc(s.structure, s.pattern, [...s.parameters], [...s.bindings], s.profile, s.magnetic, s.fitRange, s.extraPhases, "rietveld", {
-    yCalc: [...curves.yCalc], sigma, include,
-  });
-  const freeKinds = new Set(s.parameters.filter((p) => !p.fixed && !p.expression).map((p) => p.kind));
-  const present = WIDTH_KINDS.filter((k) => s.parameters.some((p) => p.kind === k));
-  const residual = residualOf(s);
-  const widthsFree = present.includes("profileU") && present.every((k) => freeKinds.has(k));
-  const dx = diagnoseFit({
-    x: curves.x, yObs: curves.yObs, yCalc: curves.yCalc,
-    ...(curves.yBackground && curves.yBackground.length === curves.x.length ? { yBackground: curves.yBackground } : {}),
-    sigma, testSigma: significanceSigma(curves.yObs, s.pattern.points), include,
-    nParams: s.parameters.filter((p) => !p.fixed && !p.expression).length,
-    d: s.d,
-    reflections,
-    phases: s.refinedPhases,
-    twoTheta: s.pattern.xUnit === "twoTheta",
-    ...(s.parameters.some((p) => p.kind === "asymSL") ? { asymmetryOn: true } : {}),
-    xOf: (d) => convertAxisValue(d, "dSpacing", s.pattern.xUnit, s.axis),
-    ...(widthsFree ? { widthsFree: { lorentzian: present.includes("profileX") } } : {}),
-    background: { type: s.settings.backgroundType, terms: s.settings.backgroundTerms },
-    ...(residual.magneticNeutron ? { magneticNeutron: { k0: k0Signature(residual) } } : {}),
-  });
-  const view = fitDiagnosisView(dx, s.pattern.xUnit);
+  const view = fitDiagnosisView(pageFitDiagnosis(s)!.diagnosis, s.pattern.xUnit);
   // Beside an instrument file's TOF profile the widths are not the fit's to free: the advice is the sample's rows and the zero.
   const file = tofFileShapeAdvice(s.parameters);
   if (!file) return view;
@@ -1047,7 +1010,7 @@ export function powderReportChecks(s: PowderLiveState, probe: RefinementResult |
   }
   // The serial correlation of the residual: a systematic misfit makes the esds optimistic.
   const sigma = pointSigma(s.curves.yObs, s.pattern.points, s.curves.yCalc, s.profile.calculatedWeights);
-  const include = fittedPoints(s.curves.x, s.curves.yObs, s.pattern.points, s.fitRange);
+  const include = pageFittedPoints(s);
   const v = powderValidation({ x: s.curves.x, yObs: s.curves.yObs, yCalc: s.curves.yCalc, sigma, include, nParams: s.parameters.filter((p) => !p.fixed && !p.expression).length });
   if (v.durbinWatson) {
     const dw = v.durbinWatson;

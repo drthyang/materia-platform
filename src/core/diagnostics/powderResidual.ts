@@ -14,7 +14,8 @@ import type { PowderPattern } from "@/core/diffraction/types";
 import { generateReflections } from "@/core/diffraction/reflections";
 import { magneticLines } from "@/core/magnetic/magneticLines";
 import { magneticIonCandidates } from "@/core/magnetic/magneticIons";
-import { curveSigma, excludedPointMask, selectPoints, type GivenSigma } from "@/core/refinement/pointSelection";
+import { powderCurveWeights } from "@/core/workflow/powder";
+import { curveSigma, selectPoints, type GivenSigma } from "@/core/refinement/pointSelection";
 import { relativeLineWidth } from "@/core/diagnostics/assessment";
 
 /** The residual as assess_refinement and residualPeaks take it. */
@@ -47,7 +48,7 @@ export interface PowderResidualInput {
   readonly pattern: PowderPattern;
   /** Every phase with its refined values applied, primary first. */
   readonly phases: readonly StructureModel[];
-  /** The fit window on the pattern's axis; null: the whole pattern. */
+  /** The window reached by the reflection list (scoredWindow), or null for the whole pattern. */
   readonly fitRange: { readonly min: number; readonly max: number } | null;
   /** The magnetic model applied to the calculated pattern, if any, at the moments the calculated pattern uses. */
   readonly magnetic?: MagneticModel | null;
@@ -101,8 +102,8 @@ export function significanceSigma(yObs: readonly number[], points: readonly Give
 
 /** The points a refinement fits: inside the window and not left out (pointSelection.ts). `points` give each one's error. */
 export function fittedPoints(x: readonly number[], yObs: readonly number[], points: readonly GivenSigma[] | null, window: { readonly min: number; readonly max: number } | null | undefined): boolean[] {
-  const excluded = excludedPointMask(yObs, aligned(yObs, points));
-  return x.map((v, i) => !excluded[i] && !(window && (v < window.min || v > window.max)));
+  const weights = powderCurveWeights(x, yObs, aligned(yObs, points), window ?? undefined);
+  return Array.from(weights, (w) => w > 0);
 }
 
 /** The residual of the points a refinement fits (inside the window, not left out), and how many there are. */

@@ -1,9 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { bundledSession, type Session } from "@/app/powderSession";
+import { exampleStructure } from "@/examples/mn3ga";
+import { powderJudgment } from "@/app/reportJudgment";
+import { bundledSession, newSession, type Session } from "@/app/powderSession";
 import { executor, fakeHost, sessionPort } from "@/testSupport/agentHeadless";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
 import { fitDiagnosisView } from "@/core/diagnostics/fitDiagnosis";
-import { pageAssessment, pageFitDiagnosis } from "@/app/powderJudgment";
+import { pageAssessment, pageFitDiagnosis, pageResidual } from "@/app/powderJudgment";
 import type { PowderAgentPort } from "@/agent/port";
 
 /**
@@ -43,6 +45,39 @@ async function agrees(port: PowderAgentPort): Promise<void> {
 }
 
 describe("the Validation view and the Agent read one fit alike", () => {
+  it("judges only the 95 points reached by the X-ray list", async () => {
+    // The last complete support ends at 2 asin(0.2 / (2 × 0.25)) − 20 × 0.1° = 45.156°.
+    // At 0.4° steps the first 95 points run from 7.5° through 45.1°.
+    const structure = exampleStructure();
+    const session = newSession({ ...structure, cell: { ...structure.cell, a: 1, b: 1, c: 1 } });
+    const points = Array.from({ length: 121 }, (_, i) => ({ x: 7.5 + 0.4 * i, yObs: i < 95 ? 10 : 900, sigma: 1 }));
+    const { port } = sessionPort({
+      ...session,
+      pattern: { id: "x", name: "x", xUnit: "twoTheta", radiation: { kind: "xray", wavelength: 0.2 }, points },
+      powderParams: [
+        { id: "s", kind: "scale", label: "s", initialValue: 0, value: 0, fixed: true },
+        { id: "b", kind: "background", label: "b", initialValue: 9, value: 9, fixed: false },
+      ],
+      powderBindings: [
+        { parameterId: "s", kind: "scale", targetId: "x" },
+        { parameterId: "b", kind: "background", targetId: "x" },
+      ],
+    });
+    const s = port.state();
+    // Each fitted point is one σ above the background of 9. Only the background is free.
+    const gof = expect.closeTo(Math.sqrt(95 / 94), 10);
+    const rexp = expect.closeTo(Math.sqrt(94 / 9500), 10);
+    const expected = { n: 95, rwp: 0.1, gof, rexp };
+    expect(s.agreement).toMatchObject(expected);
+    const v = pageFitDiagnosis(s)!.diagnosis.validation;
+    const report = powderJudgment(s, { gof: null, snapshot: true });
+    const agent = answer((await executor(fakeHost(port).host, true).ex.run("diagnose_fit", {})).text);
+    expect(pageResidual(s)!.yObs).toEqual(Array(95).fill(10));
+    expect(v.agreement).toMatchObject(expected);
+    expect(report.agreement).toMatchObject({ gof, rexp });
+    expect(agent.agreement).toMatchObject({ rwp: 10, rexp: 9.95, gof: 1.01 });
+  });
+
   it("on the demo as it opens (a converged snapshot, no result)", async () => {
     const port = demoPort();
     await agrees(port);

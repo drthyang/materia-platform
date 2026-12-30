@@ -332,9 +332,9 @@ export interface PhaseAgreement {
   readonly phaseIndex: number;
   readonly kind: "nuclear" | "magnetic";
   /** R_Bragg = Σ|I_o − I_c| / Σ I_o over the phase's reflections. */
-  readonly rBragg: number;
+  readonly rBragg: number | undefined;
   /** R_F = Σ|√I_o − √I_c| / Σ√I_o. */
-  readonly rF: number;
+  readonly rF: number | undefined;
   readonly reflections: number;
 }
 
@@ -344,25 +344,19 @@ export interface PhaseAgreement {
  * model: compare phases with these, never quote them as an independent test.
  */
 export function phaseAgreement(rows: readonly ReflectionObsCalc[]): PhaseAgreement[] {
-  const groups = new Map<string, { label: string; index: number; kind: "nuclear" | "magnetic"; rows: ReflectionObsCalc[] }>();
+  const groups = new Map<string, ReflectionObsCalc[]>();
   for (const r of rows) {
+    if (r.misfitOnly) continue;
     const key = r.kind === "magnetic" ? "magnetic" : r.phaseId ?? "phase-0";
-    let g = groups.get(key);
-    if (!g) {
-      g = {
-        label: r.kind === "magnetic" ? "magnetic" : r.phaseLabel ?? "nuclear",
-        index: r.phaseIndex ?? 0,
-        kind: r.kind,
-        rows: [],
-      };
-      groups.set(key, g);
-    }
-    g.rows.push(r);
+    const group = groups.get(key);
+    if (group) group.push(r);
+    else groups.set(key, [r]);
   }
   const out: PhaseAgreement[] = [];
-  for (const [phaseId, g] of groups) {
+  for (const [phaseId, group] of groups) {
+    const first = group[0]!;
     let bNum = 0, bDen = 0, fNum = 0, fDen = 0;
-    for (const r of g.rows) {
+    for (const r of group) {
       const io = Math.max(r.iObs, 0);
       bNum += Math.abs(r.iObs - r.iCalc);
       bDen += io;
@@ -372,12 +366,12 @@ export function phaseAgreement(rows: readonly ReflectionObsCalc[]): PhaseAgreeme
     }
     out.push({
       phaseId,
-      label: g.label,
-      phaseIndex: g.index,
-      kind: g.kind,
-      rBragg: bDen > 0 ? bNum / bDen : 0,
-      rF: fDen > 0 ? fNum / fDen : 0,
-      reflections: g.rows.length,
+      label: first.kind === "magnetic" ? "magnetic" : first.phaseLabel ?? "nuclear",
+      phaseIndex: first.phaseIndex ?? 0,
+      kind: first.kind,
+      rBragg: bDen > 0 ? bNum / bDen : undefined,
+      rF: fDen > 0 ? fNum / fDen : undefined,
+      reflections: group.length,
     });
   }
   // Crystallographic phases in load order, the magnetic satellites last.

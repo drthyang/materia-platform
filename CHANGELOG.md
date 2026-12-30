@@ -486,6 +486,9 @@ release fixes bugs.
 
 ### Fixed
 
+- Powder Bragg R and R_F use only fitted points and omit a reflection when more than half its calculated peak is left out of the fit.
+- The powder fit diagnosis, report and residual now stop where the reflection list stops, as the fit does.
+- The next-parameter ranking now reports current and predicted wR over data alone while retaining restraints in the least-squares step.
 - If adding a phase, opening a project or returning to a history step fails, the page now shows the reason and keeps unsaved edits.
 - Changing a fitted value, tie, magnetic model, fit range or reflection selection now
   clears the old fit and its error bars. Back restores the fit with its settings.

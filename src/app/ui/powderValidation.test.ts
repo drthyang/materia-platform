@@ -32,7 +32,7 @@ function props(port: PowderAgentPort, opts: { snapshot?: boolean; open?: Evidenc
   const sigma = s.pattern.points.map((p) => p.sigma ?? (p.yObs > 0 ? Math.sqrt(p.yObs) : 1));
   const excluded = excludedPointMask(yObs, s.pattern.points);
   const include = x.map((v, i) => !excluded[i] && !(s.pattern.xUnit === "tof" && yCalc[i]! <= 0) && !(s.fitRange && (v < s.fitRange.min || v > s.fitRange.max)));
-  const reflections = powderReflectionObsCalc(s.structure, s.pattern, [...s.parameters], [...s.bindings], s.profile, s.magnetic, s.fitRange, s.extraPhases, "rietveld", { yCalc: [...yCalc], sigma, include });
+  const reflections = powderReflectionObsCalc(s.structure, s.pattern, [...s.parameters], [...s.bindings], s.profile, s.magnetic, s.fitRange, s.extraPhases, "rietveld", { yCalc: [...yCalc], sigma, chi2Include: include });
   const free = s.parameters.filter((p) => !p.fixed && !p.expression);
   return {
     x, yObs, yCalc, ...(yBackground ? { yBackground } : {}), sigma, include, d: s.d!,
@@ -143,7 +143,8 @@ describe("the powder Validation view", () => {
     const t = text(open);
     expect(open).toMatch(/<th[^>]*>R_Bragg/);
     expect(t).toMatch(/Mn3Ga \d+\.\d\d% \d+\.\d\d% 297/);
-    expect(t).toMatch(/MnO \d+\.\d\d% \d+\.\d\d% 53/);
+    // MnO (10 4 0) and (8 6 4) each have 68% of their peak above the lower fit limit.
+    expect(t).toMatch(/MnO \d+\.\d\d% \d+\.\d\d% 55/);
     expect(t).toContain("DW · Q_D 1.89");
     expect(t).toContain("Rwp′ bkg-sub");
     expect(t).toContain("(1 0 1)");

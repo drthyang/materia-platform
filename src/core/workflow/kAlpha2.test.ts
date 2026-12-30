@@ -91,12 +91,15 @@ describe("a lab tube's Kα₂", () => {
     expect(copy, `no Kα₂ line at ${expected}`).toBeDefined();
     expect(copy!.intensity).toBeCloseTo(0.5 * high.intensity, 10);
     expect(expected - high.center).toBeGreaterThan(0.4); // the split near 120°
-    // The reflection list (F_obs, the fit-range filter) places each reflection
-    // at its Kα₁ line, not between the lines: a window just around Kα₁ keeps it.
+    // Around Kα₁ alone, ±0.02° covers 37% of the doublet, ±0.06° over half.
     const params = spec.params.map((p) => (p.id === "zero" ? { ...p, value: 0.03 } : p.id === "scale" ? { ...p, value: 1 } : p));
-    const window = { min: high.center - 0.02, max: high.center + 0.02 };
-    const refl = powderReflectionObsCalc(structure, pattern, params, spec.bindings, spec.profile, null, window);
-    expect(refl.some((r) => Math.abs(r.d - d) < 1e-6)).toBe(true);
+    const listed = (width: number) => {
+      const window = { min: high.center - width, max: high.center + width };
+      const refl = powderReflectionObsCalc(structure, pattern, params, spec.bindings, spec.profile, null, window);
+      return refl.some((r) => Math.abs(r.d - d) < 1e-6);
+    };
+    expect(listed(0.02)).toBe(false);
+    expect(listed(0.06)).toBe(true);
   });
 
   it("lets the cell check pass a doublet pattern, and shows the Kα₂ peaks when it is ignored", () => {

@@ -601,7 +601,7 @@ function WorstPeaks({ worst, phaseColor, onLocate }: {
   if (worst.length === 0) return <p style={caption}>No reflection list to attribute the misfit to.</p>;
   const rows = all ? worst : worst.slice(0, WORST_SHOWN);
   const phaseOf = (w: ReflectionMisfit): string => (w.row.kind === "magnetic" ? "magnetic" : w.row.phaseId ?? "");
-  const ratio = (w: ReflectionMisfit): string => (w.row.iCalc > 0 ? (w.row.iObs / w.row.iCalc).toFixed(2) : "—");
+  const ratio = ({ row }: ReflectionMisfit): string => (!row.misfitOnly && row.iCalc > 0 ? (row.iObs / row.iCalc).toFixed(2) : "—");
   const view = (w: ReflectionMisfit): ReactNode => (onLocate ? <button type="button" style={{ ...linkButton, padding: 0 }} onClick={() => onLocate(w.row)}>view →</button> : null);
   const more = worst.length > WORST_SHOWN ? (
     <button type="button" style={{ ...linkButton, padding: 0, fontSize: fz.micro, marginTop: 4 }} onClick={() => setAll((v) => !v)}>
