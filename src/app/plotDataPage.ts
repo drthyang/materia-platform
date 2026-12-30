@@ -8,7 +8,7 @@
 
 import type { StructureModel } from "@/core/crystal/types";
 import type { PowderCurves } from "@/core/workflow/powder";
-import { powderReflectionObsCalc } from "@/core/workflow/obsCalc";
+import { validationReflections } from "@/app/powderJudgment";
 import { plotDataFileName, plotDataJson, powderPlotData, type PlotTickRow, type PowderPlotData } from "@/core/export/plotData";
 import { availableDisplayUnits, axisLabel, convertAxisValue, convertInterval, type AxisContext } from "@/visualization/axisUnits";
 import type { PhaseTicks } from "@/visualization/reflectionTicks";
@@ -41,9 +41,7 @@ export function powderPlotDataOf(p: PlotDataPage): PowderPlotData {
   const toD = availableDisplayUnits(p.axis).includes("dSpacing");
   // A view-only pattern (GSAS-II's own curves over TOF data) has no model of ours to take intensities from.
   const viewOnly = unit === "tof" && !!s.powderOverlay;
-  const intensities = p.rows.length === 0 || viewOnly
-    ? []
-    : powderReflectionObsCalc(s.structure, pattern, s.powderParams, s.powderBindings, s.powderProfile, s.magnetic ?? null, p.window, s.extraPhases);
+  const intensities = p.rows.length === 0 || viewOnly ? [] : validationReflections(s, s.magnetic ?? null, p.window);
   const phaseIds = [s.structure.id, ...s.extraPhases.map((ph) => ph.id)];
   const rows: PlotTickRow[] = p.rows.map((row) => {
     const phase = row.kind === "nuclear" ? p.refinedPhases[phaseIds.indexOf(row.id)] : undefined;

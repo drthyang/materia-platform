@@ -8,14 +8,14 @@
  */
 
 import { shortDPage } from "@/agent/liveCommon";
-import { scoredWindow } from "@/app/shortD";
+import { scoredWindow, type ShortDPage, type Window } from "@/app/shortD";
 import type { PowderLiveState } from "@/agent/port";
 import { assess_refinement } from "@/mcp/tools";
 import { diagnoseFit, type FitDiagnosis } from "@/core/diagnostics/fitDiagnosis";
 import { k0MagneticHint, residualPeaks, type RefinementAssessment } from "@/core/diagnostics/assessment";
 import { fittedPoints, pointSigma, powderResidual, significanceSigma, type PowderResidual } from "@/core/diagnostics/powderResidual";
 import type { ParameterKind } from "@/core/refinement/types";
-import { powderReflectionObsCalc } from "@/core/workflow/obsCalc";
+import { powderReflectionObsCalc, type MisfitAttribution } from "@/core/workflow/obsCalc";
 import { convertAxisValue } from "@/visualization/axisUnits";
 
 /** What the readings take of the page: the Agent's live state, or the same fields. */
@@ -41,6 +41,12 @@ const WIDTH_KINDS: readonly ParameterKind[] = ["profileU", "profileV", "profileW
 /** The user's window narrowed only for scoring, as on the page. */
 const judgedWindow = (s: JudgedPage) => scoredWindow(shortDPage(s), s.fitRange);
 
+export function validationReflections(s: ShortDPage, magnetic: JudgedPage["magnetic"], window: Window | null, misfit?: MisfitAttribution) {
+  // TOF uses the requested window to generate the list itself. At constant wavelength it only filters centres.
+  const range = s.pattern.xUnit === "tof" ? window : scoredWindow(s, window);
+  return powderReflectionObsCalc(s.structure, s.pattern, s.powderParams, s.powderBindings, s.powderProfile, magnetic, range, s.extraPhases, "rietveld", misfit);
+}
+
 export function pageFittedPoints(s: JudgedPage): boolean[] {
   return fittedPoints(s.curves.x, s.curves.yObs, s.pattern.points, judgedWindow(s));
 }
@@ -62,9 +68,7 @@ export function pageFitDiagnosis(s: JudgedPage): PageDiagnosis | null {
   const curves = s.curves;
   const sigma = pointSigma(curves.yObs, s.pattern.points, curves.yCalc, s.profile.calculatedWeights);
   const include = pageFittedPoints(s);
-  const reflections = powderReflectionObsCalc(s.structure, s.pattern, s.parameters, s.bindings, s.profile, s.magnetic, s.fitRange, s.extraPhases, "rietveld", {
-    yCalc: curves.yCalc, sigma, include,
-  });
+  const reflections = validationReflections(shortDPage(s), s.magnetic, s.fitRange, { yCalc: curves.yCalc, sigma, include });
   const freeKinds = new Set(s.parameters.filter((p) => !p.fixed && !p.expression).map((p) => p.kind));
   const present = WIDTH_KINDS.filter((k) => s.parameters.some((p) => p.kind === k));
   const residual = pageResidual(s)!;

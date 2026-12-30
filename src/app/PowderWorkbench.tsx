@@ -63,11 +63,11 @@ import { MOMENT_ROUNDS_STEP } from "@/app/magneticStep";
 import { momentsOnlyEsdOptions, reRefinedRows } from "@/core/magnetic/momentsFit";
 import type { DemoEntry, DemoId } from "@/app/demos";
 import { useOnChange } from "@/app/useOnChange";
-import { powderReflectionObsCalc, type ReflectionObsCalc } from "@/core/workflow/obsCalc";
+import type { ReflectionObsCalc } from "@/core/workflow/obsCalc";
 import { PowderValidationView } from "@/app/ui/PowderValidation";
 import type { EvidenceSection, ValidationAction } from "@/app/ui/fitCauses";
 import { parametersChangedSince } from "@/core/diagnostics/validationChecks";
-import type { JudgedPage } from "@/app/powderJudgment";
+import { validationReflections, type JudgedPage } from "@/app/powderJudgment";
 import type { PowderLiveState } from "@/agent/port";
 import { stagesCovered, stagesOnPath } from "@/agent/method";
 import type { ProjectHistory } from "@/core/project/history";
@@ -2408,11 +2408,10 @@ function QualityPanel({
   const sigma = useMemo(() => curveSigma(selection, curves.yObs, curves.yCalc, profile.calculatedWeights), [selection, curves, profile.calculatedWeights]);
   // The Rietveld partition with the fit's χ² attributed to every reflection.
   // With impurity phases it splits each point among every phase's peaks.
-  const phasesKey = (extraPhases ?? []).map((p) => p.id).join(",");
+  const model = { structure, extraPhases: extraPhases ?? [], pattern, powderParams: params, powderBindings: bindings, powderProfile: profile };
+  const phasesKey = model.extraPhases.map((p) => p.id).join(",");
   const reflections = useMemo(
-    () => powderReflectionObsCalc(structure, pattern, params, bindings, profile, magnetic ?? null, fitRange ?? null, extraPhases ?? [], "rietveld", {
-      yCalc: curves.yCalc, sigma, include,
-    }),
+    () => validationReflections(model, magnetic ?? null, fitRange ?? null, { yCalc: curves.yCalc, sigma, include }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [structure, phasesKey, pattern, params, bindings, profile, magnetic, fitRange?.min, fitRange?.max, curves.yCalc, sigma, include],
   );
@@ -2434,7 +2433,7 @@ function QualityPanel({
     curves,
     d: d ?? null,
     axis,
-    observationCount: observationsIn(curves, fitRange ?? null, { structure, extraPhases: extraPhases ?? [], pattern, powderParams: params, powderBindings: bindings }),
+    observationCount: observationsIn(curves, fitRange ?? null, model),
     restraints,
     zeroAdp,
     settings: { backgroundTerms, backgroundType },

@@ -1,11 +1,15 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { exampleStructure } from "@/examples/mn3ga";
 import { powderJudgment } from "@/app/reportJudgment";
 import { bundledSession, newSession, type Session } from "@/app/powderSession";
 import { executor, fakeHost, sessionPort } from "@/testSupport/agentHeadless";
 import { mn3gaPowgenExample } from "@/examples/mn3gaPowgen";
-import { fitDiagnosisView } from "@/core/diagnostics/fitDiagnosis";
-import { pageAssessment, pageFitDiagnosis, pageResidual } from "@/app/powderJudgment";
+import * as fitDiagnosis from "@/core/diagnostics/fitDiagnosis";
+import { pageAssessment, pageFitDiagnosis, pageFittedPoints, pageResidual } from "@/app/powderJudgment";
+import { powderPlotDataOf } from "@/app/plotDataPage";
+import { powderPageCurves } from "@/app/powderPage";
+import { tickDRanges } from "@/app/shortD";
+import { nuclearPhaseTicks } from "@/visualization/reflectionTicks";
 import type { PowderAgentPort } from "@/agent/port";
 
 /**
@@ -35,7 +39,7 @@ async function agrees(port: PowderAgentPort): Promise<void> {
   const agent = answer((await ex.run("diagnose_fit", {})).text);
   const page = pageFitDiagnosis(port.state())!;
   // The view's diagnosis, rounded as the tool rounds it, is the tool's answer.
-  expect(JSON.parse(JSON.stringify(fitDiagnosisView(page.diagnosis, port.state().pattern.xUnit)))).toEqual(agent);
+  expect(JSON.parse(JSON.stringify(fitDiagnosis.fitDiagnosisView(page.diagnosis, port.state().pattern.xUnit)))).toEqual(agent);
   if (port.state().result) {
     const assessed = answer((await ex.run("assess_refinement", {})).text);
     expect(JSON.parse(JSON.stringify(pageAssessment(port.state())))).toEqual(assessed);
@@ -45,24 +49,30 @@ async function agrees(port: PowderAgentPort): Promise<void> {
 }
 
 describe("the Validation view and the Agent read one fit alike", () => {
-  it("judges only the 95 points reached by the X-ray list", async () => {
-    // The last complete support ends at 2 asin(0.2 / (2 × 0.25)) − 20 × 0.1° = 45.156°.
+  // The last complete support ends at 2 asin(0.2 / (2 × 0.25)) − 20 × 0.1° = 45.156°.
+  const xrayEnd = 2 * Math.asin(0.4) * 180 / Math.PI - 2;
+
+  function xraySession(edge: number, scale: number, tail: number): Session {
     // At 0.4° steps the first 95 points run from 7.5° through 45.1°.
     const structure = exampleStructure();
-    const session = newSession({ ...structure, cell: { ...structure.cell, a: 1, b: 1, c: 1 } });
-    const points = Array.from({ length: 121 }, (_, i) => ({ x: 7.5 + 0.4 * i, yObs: i < 95 ? 10 : 900, sigma: 1 }));
-    const { port } = sessionPort({
+    const session = newSession({ ...structure, cell: { ...structure.cell, a: edge, b: edge, c: edge } });
+    const points = Array.from({ length: 121 }, (_, i) => ({ x: 7.5 + 0.4 * i, yObs: i < 95 ? 10 : tail, sigma: 1 }));
+    return {
       ...session,
       pattern: { id: "x", name: "x", xUnit: "twoTheta", radiation: { kind: "xray", wavelength: 0.2 }, points },
       powderParams: [
-        { id: "s", kind: "scale", label: "s", initialValue: 0, value: 0, fixed: true },
+        { id: "s", kind: "scale", label: "s", initialValue: scale, value: scale, fixed: true },
         { id: "b", kind: "background", label: "b", initialValue: 9, value: 9, fixed: false },
       ],
       powderBindings: [
         { parameterId: "s", kind: "scale", targetId: "x" },
         { parameterId: "b", kind: "background", targetId: "x" },
       ],
-    });
+    };
+  }
+
+  it("judges only the 95 points reached by the X-ray list", async () => {
+    const { port } = sessionPort(xraySession(1, 0, 900));
     const s = port.state();
     // Each fitted point is one σ above the background of 9. Only the background is free.
     const gof = expect.closeTo(Math.sqrt(95 / 94), 10);
@@ -76,6 +86,46 @@ describe("the Validation view and the Agent read one fit alike", () => {
     expect(v.agreement).toMatchObject(expected);
     expect(report.agreement).toMatchObject({ gof, rexp });
     expect(agent.agreement).toMatchObject({ rwp: 10, rexp: 9.95, gof: 1.01 });
+  });
+
+  it("diagnoses only X-ray reflections inside the scored window", ({ onTestFinished }) => {
+    const diagnosis = vi.spyOn(fitDiagnosis, "diagnoseFit");
+    onTestFinished(() => diagnosis.mockRestore());
+    function read(tail: number) {
+      pageFitDiagnosis(sessionPort(xraySession(3, 1, tail)).port.state());
+      const { include, reflections, xOf } = diagnosis.mock.lastCall![0];
+      expect(include).toEqual(Array.from({ length: 121 }, (_, i) => i < 95));
+      const centers = reflections.map((r) => xOf(r.d));
+      expect.soft(centers.filter((x) => x < 7.5 || x > xrayEnd).length).toBe(0);
+      expect.soft(reflections.length).toBe(265);
+      return reflections;
+    }
+    const low = read(10);
+    const high = read(900);
+    expect(high.filter((r, i) => r.iObs !== low[i]!.iObs).length).toBe(0);
+  });
+
+  it("keeps the user's plot range and all X-ray ticks, with intensities only inside the scored window", () => {
+    const session = xraySession(3, 1, 900);
+    const window = { min: 15, max: 52 };
+    const { port } = sessionPort(session);
+    port.setFitRange(window);
+    const s = port.state();
+    const { dMin, dMax } = tickDRanges(session, window)!.nuclear[0]!;
+    const row = nuclearPhaseTicks(s.structure, dMin, dMax, (d) => d, { id: s.structure.id, label: "x", color: "black" });
+    const data = powderPlotDataOf({
+      session, window, rows: [row], curves: powderPageCurves(session, window).curves,
+      refinedPhases: s.refinedPhases, axis: s.axis, inFit: pageFittedPoints(s),
+      agreement: { wR: null, rExp: null, gof: null },
+    });
+    expect(data.fitRange).toMatchObject({ ...window, narrowed: true, points: 76 });
+    expect(data.pattern.yObs).toEqual(s.curves.yObs);
+    expect(data.pattern.inFit).toEqual(s.curves.x.map((x) => x >= window.min && x <= xrayEnd));
+    const r = data.phases[0]!.reflections;
+    expect(r.x).toHaveLength(row.ticks.length);
+    expect(r.iObs.some((v) => v !== null)).toBe(true);
+    const reported = r.x.filter((_, i) => r.iObs[i] !== null || r.iCalc[i] !== null);
+    expect(reported.every((x) => x !== null && x >= window.min && x <= xrayEnd)).toBe(true);
   });
 
   it("on the demo as it opens (a converged snapshot, no result)", async () => {
