@@ -969,8 +969,13 @@ Conventions are pinned in
     for the same site, the U values take precedence in either table order.
     If sites with the same label need different values, give them unique
     labels and update their tensor rows.
-  - A single MATERIA species row follows the only site with a compatible
-    type symbol. Other unmatched rows keep the first atom's label.
+  - With fewer MATERIA species rows than sites, each row must identify one
+    distinct compatible site. An exact type symbol includes the charge.
+    If the saved symbol is absent, unknown or has no exact match, the
+    species alone must identify one compatible site. MATERIA does not
+    infer a match by eliminating sites claimed by other rows. Unresolved
+    groups keep the first atom's label. Equal counts pair in file order.
+    Use unique labels to avoid losing or misplacing an isotope.
   - For files with distortion modes, ordinary CIF and mCIF imports keep
     repeated names without a notice. Before importing modes, make both
     the atom labels and coordinate formula labels unique and update the

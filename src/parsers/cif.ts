@@ -372,26 +372,19 @@ function findLoop(loops: Loop[], predicate: (headers: string[]) => boolean): Loo
   return loop;
 }
 
+const CELL_TAGS = { a: "_cell_length_a", b: "_cell_length_b", c: "_cell_length_c", alpha: "_cell_angle_alpha", beta: "_cell_angle_beta", gamma: "_cell_angle_gamma" } as const;
+
 function parseCell(items: Map<string, string>, readings: string[]): UnitCell {
-  const get = (key: string): number => {
+  return Object.fromEntries(Object.entries(CELL_TAGS).map(([field, key]) => {
     const v = items.get(key);
     if (v === undefined) throw new Error(`CIF missing ${key}`);
-    return parseCifNumber(v, key, readings);
-  };
-  return {
-    a: get("_cell_length_a"),
-    b: get("_cell_length_b"),
-    c: get("_cell_length_c"),
-    alpha: get("_cell_angle_alpha"),
-    beta: get("_cell_angle_beta"),
-    gamma: get("_cell_angle_gamma"),
-  };
+    return [field, parseCifNumber(v, key, readings)];
+  })) as Record<keyof typeof CELL_TAGS, number>;
 }
 
 /** The cell's su as the CIF gives them (12.7506(1)), or undefined when it gives none. */
 function parseCellSu(items: Map<string, string>): StructureModel["cellSu"] {
-  const keys = { a: "_cell_length_a", b: "_cell_length_b", c: "_cell_length_c", alpha: "_cell_angle_alpha", beta: "_cell_angle_beta", gamma: "_cell_angle_gamma" } as const;
-  const su = Object.fromEntries(Object.entries(keys).map(([k, tag]) => [k, cifSu(items.get(tag))]).filter(([, v]) => (v as number) > 0));
+  const su = Object.fromEntries(Object.entries(CELL_TAGS).map(([k, tag]) => [k, cifSu(items.get(tag))]).filter(([, v]) => (v as number) > 0));
   return Object.keys(su).length > 0 ? su : undefined;
 }
 
@@ -584,9 +577,8 @@ function numberNoteOf(readings: string[], adpNote: string): string | null {
 /** The line for the sites whose own loop was not followed, or null. */
 function symbolNoteOf(sites: readonly { readonly label: string; readonly own: string; readonly symbol: string }[]): string | null {
   if (sites.length === 0) return null;
-  const list = (of: (s: (typeof sites)[number]) => string): string => sites.slice(0, LISTED).map(of).join(", ");
-  const more = sites.length > LISTED ? ` and ${sites.length - LISTED} more` : "";
-  return `${list((s) => s.label)}${more}: MATERIA's own item says ${list((s) => s.own)}, the type symbol ${list((s) => s.symbol)}; read by the type symbol.`;
+  const list = (key: "own" | "symbol") => sites.slice(0, LISTED).map(s => s[key]).join(", ");
+  return `${notedList(sites.map(s => s.label))}: MATERIA's own item says ${list("own")}, the type symbol ${list("symbol")}; read by the type symbol.`;
 }
 
 function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, readings: string[]) {
@@ -633,8 +625,7 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
   const linked: { rows: string[][]; column: number; tensor: boolean }[] = [];
   const changes = hasModes ? undefined : uniqueLabels(names, taken => {
     for (const { headers, rows } of loops) {
-      for (const [column, tag] of headers.entries()) {
-        const key = magTag(tag);
+      for (const [column, key] of headers.map(magTag).entries()) {
         // Reserve even unused rows. The atom rows themselves already have their names reserved.
         if (rows === atomLoop.rows && (column === iLabel || !key.includes("label"))) continue;
         for (const row of rows) {
@@ -666,10 +657,19 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
   for (const { rows, column, tensor } of linked) {
     for (const [name, group] of changes!.repeated) {
       const matches = rows.filter(r => r[column] === name);
-      const own = column === ownLabel && matches.length === 1 ? speciesByRow.get(matches[0]!) : undefined;
-      const targets = (tensor || own) && matches.length < group.length
-        ? changes!.labels.filter((_, i) => names[i] === name && (own ? readSite(i, own)?.ignored === false : eligible(i)))
-        : group;
+      let targets = tensor && matches.length < group.length
+        ? changes!.labels.filter((_, i) => names[i] === name && eligible(i)) : group;
+      if (rows === ownLoop?.rows && column === ownLabel && matches.length && matches.length < group.length) {
+        const indices = names.flatMap((n, i) => n === name ? [i] : []);
+        targets = matches.flatMap(row => {
+          const own = speciesByRow.get(row);
+          const exact = indices.filter(i => own?.symbol && symbols[i] === own.symbol);
+          const candidates = (exact.length ? exact : indices).filter(i =>
+            own && readSite(i, own)?.ignored === false);
+          return candidates.length === 1 ? [changes!.labels[candidates[0]!]!] : [];
+        });
+        if (new Set(targets).size !== matches.length) continue;
+      }
       if (tensor && matches.length > 0 && matches.length < targets.length) {
         if (matches.length === 1 && !hasUnknown(name)) shared.set(matches[0]!, targets);
         else ambiguous.add(name);

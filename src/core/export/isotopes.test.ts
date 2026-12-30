@@ -52,15 +52,64 @@ const CASES: [string, Species, number, string][] = [
 ];
 
 describe("a CIF read back is the same site", () => {
-  const fe = atom("M1", { element: "Fe" });
-  const ni = atom("M1", { element: "Ni", isotope: 62 }, .5);
-  it.each([[fe, ni], [ni, fe]])("keeps a lone ⁶²Ni row on Ni when $element comes first under M1", (first, second) => {
-    const original = crystal(first, second);
-    const { structure, symbolNote } = parseCifWithSnaps(structureToCif(original));
-    expect(symbolNote).toBeNull();
-    expect(structure.sites.map(s => s.label)).toEqual(["M1", "M1b"]);
-    expect(speciesOf(structure)).toEqual(speciesOf(original));
-    expect(speciesOf(parseCif(structureToCif(structure)))).toEqual(speciesOf(original));
+  describe("partial species rows for the same label M1", () => {
+    const fe3 = atom("M1", { element: "Fe", oxidationState: 3 });
+    const fe57 = atom("M1", { element: "Fe", isotope: 57 }, 0.25);
+    const fe = atom("M1", { element: "Fe" });
+    const ni = atom("M1", { element: "Ni", isotope: 62 }, 0.25);
+    const li = atom("M1", { element: "Li", isotope: 7 }, 0.5);
+
+    function check(model: StructureModel, cif: string) {
+      const { structure, symbolNote } = parseCifWithSnaps(cif);
+      expect(structure.sites.map(s => s.position)).toEqual(model.sites.map(s => s.position));
+      expect(speciesOf(structure)).toEqual(speciesOf(model));
+      expect(symbolNote).toBeNull();
+      expect(structure.sites.map(s => s.label)).toEqual(["M1", "M1b", "M1c"].slice(0, model.sites.length));
+      expect(speciesOf(parseCif(structureToCif(structure)))).toEqual(speciesOf(model));
+      expect(f2(structure, NEUTRON)).toBeCloseTo(f2(model, NEUTRON), 6);
+    }
+
+    it.each([[fe3, fe57], [fe57, fe3]])("Fe selects the neutral site, order %#", (a, b) => {
+      const model = crystal(a, b);
+      const cif = structureToCif(model);
+      expect(cif).toContain("M1 Fe 57Fe");
+      check(model, cif);
+    });
+
+    it("editing the species charge keeps the conflict on Fe even with Fe3+ present", () => {
+      const model = crystal(fe57, fe3);
+      const cif = structureToCif(model).replace("M1 Fe 57Fe", "M1 Fe 57Fe3+");
+      const { structure, symbolNote } = parseCifWithSnaps(cif);
+      expect(speciesOf(structure)).toEqual(speciesOf(model));
+      expect(symbolNote).toBe("M1: MATERIA's own item says 57Fe3+, the type symbol Fe; read by the type symbol.");
+    });
+
+    for (const order of ["exported", "swapped"]) {
+      it.each([
+        [fe, ni, li], [fe, li, ni], [ni, fe, li],
+        [ni, li, fe], [li, fe, ni], [li, ni, fe],
+      ])(`⁶²Ni and ⁷Li, ${order} species rows, site order %#`, (a, b, c) => {
+        const model = crystal(a, b, c);
+        const cif = structureToCif(model);
+        const swapped = cif.replace(/^(  M1 (?:Ni 62Ni|Li 7Li))\n(  M1 (?:Ni 62Ni|Li 7Li))$/m, "$2\n$1");
+        expect(swapped).not.toBe(cif);
+        check(model, order === "exported" ? cif : swapped);
+      });
+    }
+
+    it.each([[fe, ni], [ni, fe]])("a lone ⁶²Ni row with or without the written symbol, order %#", (a, b) => {
+      const model = crystal(a, b);
+      const cif = structureToCif(model);
+      check(model, cif);
+      check(model, cif.replace("_materia_site_type_symbol\n", "").replace("M1 Ni 62Ni", "M1 62Ni"));
+    });
+
+    it("one row for two Ni sites stays with the original label", () => {
+      const model = crystal(atom("M1", { element: "Ni" }), ni);
+      const { structure, symbolNote } = parseCifWithSnaps(structureToCif(model));
+      expect(speciesOf(structure)).toEqual([{ element: "Ni", isotope: 62 }, { element: "Ni" }]);
+      expect(symbolNote).toBeNull();
+    });
   });
 
   it.each(CASES)("%s", (_, species, b, symbol) => {

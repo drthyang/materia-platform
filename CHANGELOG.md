@@ -487,7 +487,7 @@ release fixes bugs.
 ### Fixed
 
 - CIF and mCIF imports now keep a displacement tensor on the only site that can use it, even when another site with the same label comes first. If the assignment is ambiguous, import stops and lists the labels to correct.
-- When sites share a label and only one matches a single MATERIA species row, the isotope now stays with that site in either atom order.
+- When sites share a label and only some have MATERIA species rows, import keeps each isotope on its uniquely matching site, including when the type symbols differ only in charge.
 - CIF, mCIF and SHELX loads now show the new names assigned to atoms with repeated labels. This prevents duplicate parameter names from blocking a saved project when it reopens. Ordinary CIF and mCIF loads still keep the original names in files with distortion modes.
 - Distortion-mode import now stops and lists repeated atom labels or coordinate formula labels that could give the wrong positions. Make the labels unique and update matching coordinate formula labels (such as `Fe1_x`) and mode references before retrying.
 - If adding a phase, opening a project or returning to a history step fails, the page now shows the reason and keeps unsaved edits.
