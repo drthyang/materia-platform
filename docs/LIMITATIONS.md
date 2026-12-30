@@ -964,7 +964,7 @@ Conventions are pinned in
   site a unique label and use it on the corresponding tensor row. Other
   unmatched rows keep the first atom's label. When a file contains distortion modes,
   ordinary CIF and mCIF imports keep repeated names without a notice.
-  Importing the modes requires unique atom labels.
+  Importing the modes requires unique atom labels and unique coordinate formula labels.
 - Powder patterns: two- or three-column text (x y [σ]), the GSAS-II CSV export,
   ILL powder files, and GSAS standard histograms (`.gsa`, `.gss`, `.fxye`).
 - Columns of text (powder x y [σ], a reduced PDF, a plain h k l I [σ] list) may

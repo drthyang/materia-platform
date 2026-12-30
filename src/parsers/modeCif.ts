@@ -18,6 +18,7 @@
  * modes are listed in `ignored` (the cell stays as the file gives it).
  */
 
+import { determinant } from "@/core/math/mat3";
 import type { Mat3, Vec3 } from "@/core/math/types";
 import type { StructureModel } from "@/core/crystal/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
@@ -49,10 +50,13 @@ export function cifUnescape(s: string): string {
 }
 
 /** A number as a CIF or ISODISTORT writes it: "0.25", "1/4", "-0.00907(3)". */
+function numericValue(t: string): number {
+  const [n, d = "1"] = t.trim().replace(/\([0-9]+\)$/, "").split("/");
+  return Number(n) / Number(d);
+}
+
 function num(t: string): number {
-  const s = t.trim().replace(/\([0-9]+\)$/, "");
-  const [n, d] = s.split("/");
-  const v = Number(n) / (d === undefined ? 1 : Number(d));
+  const v = numericValue(t);
   if (!Number.isFinite(v)) throw new Error(`mode CIF: "${t}" is not a number`);
   return v;
 }
@@ -112,9 +116,6 @@ function parseTransform(text: string): { P: Mat3; p: Vec3 } | null {
   return { P, p: [p[0] ?? 0, p[1] ?? 0, p[2] ?? 0] };
 }
 
-const det3 = (m: Mat3): number =>
-  m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-
 /** Lattice points per conventional cell of a space-group symbol's lattice letter. */
 const centringOfSymbol = (symbol: string): number => ({ P: 1, A: 2, B: 2, C: 2, I: 2, F: 4, R: 3 } as Record<string, number>)[symbol.trim()[0]?.toUpperCase() ?? "P"] ?? 1;
 
@@ -122,13 +123,7 @@ const centringOfSymbol = (symbol: string): number => ({ P: 1, A: 2, B: 2, C: 2, 
 function parseIsoLabel(label: string): { parent?: string; k?: Vec3; irrep?: string; direction?: string; site?: string; wyckoff?: string } {
   const m = label.match(/^([^[]+)\[([^\]]*)\]([^([]+)(\([^)]*\))?\[([^:\]]+):?([^:\]]*):?[^\]]*\]/);
   if (!m) return {};
-  const k = m[2]!.split(",").map((x) => {
-    try {
-      return num(x);
-    } catch {
-      return NaN;
-    }
-  });
+  const k = m[2]!.split(",").map(numericValue);
   return {
     parent: m[1]!,
     ...(k.length === 3 && k.every(Number.isFinite) ? { k: [k[0]!, k[1]!, k[2]!] as Vec3 } : {}),
@@ -179,6 +174,11 @@ export function parseModeCif(text: string, id = "mode-cif"): ModeCif {
 
   // Each coordinate: its undistorted value and its shifts' coefficients.
   const coordLabels = column("_iso_coordinate_label");
+  const repeatedFormulas = uniqueLabels(coordLabels)?.repeated;
+  if (repeatedFormulas) {
+    const labels = [...new Set(coordLabels)].filter(label => repeatedFormulas.has(label));
+    throw new Error(`mode CIF: repeated coordinate formula labels ${labels.join(", ")}. Make coordinate formula labels unique and match them to the atom labels.`);
+  }
   const coordFormulas = column("_iso_coordinate_formula");
   const formulas = new Map(coordLabels.map((label, k) => [label, parseFormula(coordFormulas[k]!)] as const));
 
@@ -224,7 +224,7 @@ export function parseModeCif(text: string, id = "mode-cif"): ModeCif {
   const origin: Vec3 = o3 && o3.length === 3 ? [o3[0]!, o3[1]!, o3[2]!] : parsedTransform?.p ?? [0, 0, 0];
   const cellsParent = items.has("_materia_amplitude_cells_parent")
     ? Number(items.get("_materia_amplitude_cells_parent"))
-    : basis ? Math.round(Math.abs(det3(basis)) * parentCentring * 1e9) / 1e9 : fChild;
+    : basis ? Math.round(Math.abs(determinant(basis)) * parentCentring * 1e9) / 1e9 : fChild;
 
   // MATERIA's exact axes and undistorted positions, when it wrote the file.
   const axisRows = loopWith("_materia_mode_axis_mode_id");

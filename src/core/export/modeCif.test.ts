@@ -106,6 +106,16 @@ sr_1 .01 .02 .03
     expect(read.numberNote).toBe("Read sr_1 7.4093D-1 as 0.74093.");
   });
 
+  it("lists repeated coordinate formula labels once in first appearance order, even with distinct atoms", () => {
+    const clean = STO_SUBGROUP_ISODISTORT;
+    const conflict = clean.replace("ti_2_z", "ti_1_z").replace("o_2_z", "ti_1_z").replace("o_3_z", "sr_1_z");
+    expect(() => parseModeCif(conflict)).toThrow(
+      /^mode CIF: repeated coordinate formula labels sr_1_z, ti_1_z\. Make coordinate formula labels unique and match them to the atom labels\.$/,
+    );
+    const identical = clean.replace("ti_2_x", "ti_1_x");
+    expect(() => parseModeCif(identical)).toThrow("repeated coordinate formula labels ti_1_x.");
+  });
+
   it("round trip, exact: R-3c and Pnma children of SrTiO₃ (strained, amplitudes set)", () => {
     for (const [number, pick] of [[167, (n: number) => n === 1], [62, (n: number) => n === 7]] as const) {
       const { set, child, values } = activated(number, pick);
@@ -153,6 +163,7 @@ sr_1 .01 .02 .03
     const sr = parsed.set.parentized.sites.find((s) => s.label === "sr_1")!;
     expect(sr.position).toEqual([0.5, 0.5, 0.75]);
     const rebuilt = applyParameters(parsed.set.parentized, parsed.set.bindings, { mode_1: 0.1, mode_2: -0.3 }).model;
+    expect(rebuilt.sites.filter(s => s.element === "Ti").map(s => s.position[2])).toEqual([0, 0.5]);
     expect(rebuilt.sites.find((s) => s.label === "sr_1")!.position[2]).toBeCloseTo(0.74093, 5);
     expect(rebuilt.sites.find((s) => s.label === "o_3")!.position[2]).toBeCloseTo(0.7772, 5);
     // MATERIA's decomposition of the same structure agrees on the amplitudes, to the file's rounding.
