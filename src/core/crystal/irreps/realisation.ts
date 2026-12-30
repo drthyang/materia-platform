@@ -42,6 +42,7 @@
  * |F_parent(P⁻ᵀH)|² with every superlattice reflection zero (tests).
  */
 
+import { freeLabel } from "@/core/crystal/siteLabels";
 import type { Mat3, Vec3 } from "@/core/math/types";
 import type { AtomSite, DisplacementParameters, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 import { applyOperation, formatOperationXyz, parseSymmetryOperation, siteMultiplicity } from "@/core/crystal/symmetry";
@@ -330,17 +331,6 @@ function childAdp(adp: DisplacementParameters, W: Mat3, parentCell: UnitCell, Pi
 
 // ── the realisation ───────────────────────────────────────────────────────────
 
-/** Letter suffixes a, b, …, z, aa, ab, … (realizeSubgroup's). */
-function suffix(n: number): string {
-  let s = "";
-  let x = n;
-  do {
-    s = String.fromCharCode(97 + (x % 26)) + s;
-    x = Math.floor(x / 26) - 1;
-  } while (x >= 0);
-  return s;
-}
-
 /**
  * How standard a representative looks, lower first: its free coordinates on
  * the fewest and earliest axes (so (x,0,¼) before (0,x,¼) and (x,x,¼)), then
@@ -477,15 +467,7 @@ export function realiseChild(parent: StructureModel, group: FactorGroup, element
     });
     reps.sort((a, b) => (lexLess(a.key, b.key) ? -1 : lexLess(b.key, a.key) ? 1 : 0));
     reps.forEach((o, oi) => {
-      let label = site.label;
-      if (reps.length > 1) {
-        let k = oi;
-        do {
-          label = `${site.label}${suffix(k)}`;
-          k += reps.length;
-        } while (taken.has(label));
-      }
-      taken.add(label);
+      const label = freeLabel(site.label, taken, oi, reps.length);
       const r = found[o.rep]!;
       const multiplicity = siteMultiplicity(operations, r.x);
       if (multiplicity !== o.members.length) {

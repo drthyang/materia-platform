@@ -7,6 +7,7 @@
  */
 
 import type { AtomSite, SpaceGroup, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
+import { LISTED, uniqueLabels } from "@/core/crystal/siteLabels";
 import type { MagneticModel, MagneticMoment } from "@/core/magnetic/types";
 import type { Vec3 } from "@/core/math/types";
 import { composeOperations, operationKey, parseMagneticSymmetryOperation, parseSymmetryOperation } from "@/core/crystal/symmetry";
@@ -204,7 +205,7 @@ function loopRows(headers: string[], values: CifToken[]): Pick<Loop, "rows" | "m
   const perLine = byLine(values);
   const width = perLine[0]!.length;
   const uniform = perLine.every((r) => r.length === width);
-  if (n > 0 && uniform && width > n && width % n !== 0) return { rows: perLine };
+  if (n > 0 && uniform && (width === n || (width > n && width % n !== 0))) return { rows: perLine };
   // Every line short by the same count, and not a clean wrap of a row over
   // several lines: a column is missing, so cutting rows would misalign them.
   const missingColumn = uniform && width < n && n % width !== 0;
@@ -435,14 +436,8 @@ const joinNotes = (...notes: readonly (string | null)[]): string | null => notes
 
 function parseSpaceGroup(items: Map<string, string>, loops: Loop[], cell?: UnitCell, setting?: string): SpaceGroup {
   const symLoop = symmetryLoop(loops);
-  const explicitOps = symLoop
-    ? symLoop.rows.map((row) => {
-        const idx = symLoop.headers.findIndex((h) =>
-          h.toLowerCase().includes("xyz"),
-        );
-        return parseSymmetryOperation(row[idx >= 0 ? idx : row.length - 1]!);
-      })
-    : [];
+  const xyz = symLoop?.headers.findIndex(h => h.toLowerCase().includes("xyz")) ?? -1;
+  const explicitOps = symLoop?.rows.map(row => parseSymmetryOperation(row[xyz >= 0 ? xyz : row.length - 1]!)) ?? [];
 
   const hm = cifText(items.get("_symmetry_space_group_name_h-m") ?? items.get("_space_group_name_h-m_alt"));
   const hall = cifText(items.get("_symmetry_space_group_name_hall") ?? items.get("_space_group_name_hall"));
@@ -487,7 +482,7 @@ interface AnisoAdp {
   readonly missing: { item: string; component: number }[];
   /** U = the file's value / divisor. */
   readonly divisors: readonly number[];
-  readonly readings: string[];
+  readonly readingSuffixes: string[];
 }
 
 /** beta_ij = 2π² a*_i a*_j U_ij. The reciprocal lengths are in Å⁻¹, also for oblique cells. */
@@ -498,7 +493,7 @@ function betaDivisors(cell: UnitCell): Tensor {
 }
 
 /** Keep each tensor and its uncertainties together, both in U units. Decide about missing cells only on selection. */
-function parseAnisotropicAdps(loops: Loop[], unit: "U" | "B" | "beta", cell: UnitCell): Map<string, AnisoAdp> {
+function parseAnisotropicAdps(loops: Loop[], unit: "U" | "B" | "beta", cell: UnitCell, shared: Map<string[], string[]>) {
   const prefix = `_atom_site_aniso_${unit}_`;
   const tags = anisoComponents.map((ij) => prefix.toLowerCase() + ij);
   const normalize = (h: string) => h.toLowerCase().replace("_aniso.", "_aniso_");
@@ -522,11 +517,13 @@ function parseAnisotropicAdps(loops: Loop[], unit: "U" | "B" | "beta", cell: Uni
       ? [{ item: loop.headers[columns[j]!] ?? prefix + anisoComponents[j]!, component: j }]
       : []);
     const su = columns.map((i, j) => cifSu(row[i]) / divisors[j]!) as Tensor;
-    adps.set(label, {
-      readings, missing, divisors,
+    const adp: AnisoAdp = {
+      missing, divisors,
+      readingSuffixes: readings.map(r => r.slice(label.length)),
       uAniso: values.map((v) => Number.isNaN(v) ? 0 : v) as Tensor,
       su: su.some((x) => x > 0) ? su : undefined,
-    });
+    };
+    for (const site of shared.get(row) ?? [label]) adps.set(site, adp);
   }
   return adps;
 }
@@ -588,12 +585,9 @@ function withSpecies(symbol: string, own: OwnSpecies | undefined, neutral: boole
   };
 }
 
-/** How many entries to show before "and N more". */
-const NOTED_SITES = 6;
-
 function notedList(readings: string[], between = ", "): string {
-  const more = readings.length > NOTED_SITES ? ` and ${readings.length - NOTED_SITES} more` : "";
-  return readings.slice(0, NOTED_SITES).join(between) + more;
+  const more = readings.length > LISTED ? ` and ${readings.length - LISTED} more` : "";
+  return readings.slice(0, LISTED).join(between) + more;
 }
 
 function numberNoteOf(readings: string[], adpNote: string): string | null {
@@ -603,31 +597,26 @@ function numberNoteOf(readings: string[], adpNote: string): string | null {
 /** The line for the sites whose own loop was not followed, or null. */
 function symbolNoteOf(sites: readonly { readonly label: string; readonly own: string; readonly symbol: string }[]): string | null {
   if (sites.length === 0) return null;
-  const list = (of: (s: (typeof sites)[number]) => string): string => sites.slice(0, NOTED_SITES).map(of).join(", ");
-  const more = sites.length > NOTED_SITES ? ` and ${sites.length - NOTED_SITES} more` : "";
+  const list = (of: (s: (typeof sites)[number]) => string): string => sites.slice(0, LISTED).map(of).join(", ");
+  const more = sites.length > LISTED ? ` and ${sites.length - LISTED} more` : "";
   return `${list((s) => s.label)}${more}: MATERIA's own item says ${list((s) => s.own)}, the type symbol ${list((s) => s.symbol)}; read by the type symbol.`;
 }
 
 function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, readings: string[]) {
   const atomLoop = findLoop(loops, (h) => h.some((k) => k.includes("atom_site_fract_x")));
-  if (!atomLoop) return { sites: [], symbolNote: null, converted: [], partial: [] };
-  const anisoU = parseAnisotropicAdps(loops, "U", cell);
-  const anisoB = parseAnisotropicAdps(loops, "B", cell);
-  const anisoBeta = parseAnisotropicAdps(loops, "beta", cell);
+  if (!atomLoop) return { sites: [], labelNote: null, symbolNote: null, converted: [], partial: [] };
   const converted: string[] = [];
   const partial: PartialAdp[] = [];
 
-  const col = (name: string): number =>
-    atomLoop.headers.findIndex((h) => h.toLowerCase() === name);
+  const headers = atomLoop.headers.map(h => h.toLowerCase());
+  const col = (name: string): number => headers.indexOf(name);
   const iLabel = col("_atom_site_label");
   const iType = col("_atom_site_type_symbol");
   const iX = col("_atom_site_fract_x");
   const iY = col("_atom_site_fract_y");
   const iZ = col("_atom_site_fract_z");
   const iOcc = col("_atom_site_occupancy");
-  // `_atom_site_thermal_displace_type` is the older/alternate name for
-  // `_atom_site_adp_type` (both hold "Uani"/"Uiso"); accept either so
-  // anisotropic sites keep their U tensor instead of collapsing to isotropic.
+  // Accept the older Uani/Uiso tag too so anisotropic sites keep their U tensor.
   const iAdpType = col("_atom_site_adp_type") >= 0 ? col("_atom_site_adp_type") : col("_atom_site_thermal_displace_type");
   // U_iso and B_iso are the same quantity in different units (B = 8π²U). Which
   // one a file carries is a dialect choice — GSAS-II/VESTA write U, the
@@ -649,26 +638,61 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
     ...(formula !== undefined ? { formula: formulaElements(formula) } : {}),
   };
 
+  const names = atomLoop.rows.map(r => r[iLabel] ?? readSpecies(cifText(r[iType]) ?? "")?.element ?? "");
+  // Mode axes refer to the original labels. Match parseModeCif's first ID loop for each kind.
+  const hasModes = ["displacive", "occupancy", "magnetic", "rotational", "strain"].some(kind =>
+    loops.find(l => l.headers.some(h => h.toLowerCase() === `_iso_${kind}mode_id`))?.rows.length);
+  const linked: { rows: string[][]; column: number; tensor: boolean }[] = [];
+  const changes = hasModes ? undefined : uniqueLabels(names, taken => {
+    for (const { headers, rows } of loops) {
+      for (const [column, tag] of headers.entries()) {
+        const key = magTag(tag);
+        // Reserve even unused rows. The atom rows themselves already have their names reserved.
+        if (rows === atomLoop.rows && (column === iLabel || !key.includes("label"))) continue;
+        for (const row of rows) {
+          const value = row[column]!;
+          taken.add(value);
+          if (key === "_iso_coordinate_label") taken.add(value.replace(/_[xyz]$/, ""));
+        }
+        const tensor = key === "_atom_site_aniso_label";
+        if (tensor || key === "_materia_site_label" || key.includes("atom_site_moment_label")) linked.push({ rows, column, tensor });
+      }
+    }
+  });
+  const adpTypes = atomLoop.rows.map(row => cifText(row[iAdpType])?.toLowerCase());
+  const isAniso = (i: number) => ["uani", "bani", "beta", "betaani"].includes(adpTypes[i] ?? "");
+  // Pair before discarding empty tensors or zero moments. Full rows take precedence.
+  const shared = new Map<string[], string[]>();
+  for (const { rows, column, tensor } of linked) {
+    for (const [name, group] of changes!.repeated) {
+      const matches = rows.filter(r => r[column] === name);
+      const targets = tensor && matches.length !== group.length
+        ? changes!.labels.filter((_, i) => names[i] === name && isAniso(i)) : group;
+      if (tensor && matches.length === 1) shared.set(matches[0]!, [name, ...targets]);
+      if (matches.length <= 1 || matches.length !== targets.length) continue;
+      for (const [i, row] of matches.entries()) row[column] = targets[i]!;
+    }
+  }
+  const tensors = (["U", "B", "beta"] as const).map(unit => parseAnisotropicAdps(loops, unit, cell, shared));
+  const hasAniso = tensors.some(t => t.size > 0);
   const species = speciesOfSites(loops);
   const neutralSymbols = cifText(items.get("_materia_species_symbols_neutral"))?.toLowerCase() === "yes";
   const notFollowed: { label: string; own: string; symbol: string }[] = [];
-  const sites = nameUnnamedDisorders(atomLoop.rows.map((row, index) => {
+  const sites = nameUnnamedDisorders(atomLoop.rows.map((row, index): AtomSite => {
     // A `?`/`.` type symbol is as good as none: fall back to the label.
     const typeText = iType >= 0 ? cifText(row[iType]) : undefined;
-    const own = iLabel >= 0 ? species.get(row[iLabel]!) : undefined;
+    const label = changes?.labels[index] ?? names[index]!;
+    const own = iLabel >= 0 ? species.get(label) : undefined;
     const read = typeText !== undefined ? withSpecies(typeText, own, neutralSymbols) : undefined;
-    if (read?.ignored) notFollowed.push({ label: row[iLabel]!, own: own!.species, symbol: typeText! });
+    if (read?.ignored) notFollowed.push({ label, own: own!.species, symbol: typeText! });
     const typed: TypedSpecies = read?.species ?? { element: elementFromLabel(row[iLabel] ?? "", labelContext) };
-    const element = typed.element;
-    const label = iLabel >= 0 ? row[iLabel]! : element;
     const number = rowNumber(atomLoop, row, label, readings);
     const position: Vec3 = [number(iX), number(iY), number(iZ)];
-    const adpType = cifText(row[iAdpType])?.toLowerCase();
+    const adpType = adpTypes[index];
     let aniso: AnisoAdp | undefined;
-    if (adpType === undefined || ["uani", "bani", "beta", "betaani"].includes(adpType)) {
-      const u = anisoU.get(label);
-      const beta = anisoBeta.get(label);
-      const rows = [u, anisoB.get(label), beta];
+    if (hasAniso && (adpType === undefined || isAniso(index))) {
+      const rows = tensors.map(byLabel => byLabel.get(label));
+      const [u, , beta] = rows;
       // Complete rows win over partial ones. A row of zeros is no tensor, but Uani keeps its U row.
       const nonzero = rows.filter((r) => r?.uAniso.some((v) => v !== 0));
       aniso = nonzero.find((r) => r!.missing.length === 0)
@@ -679,7 +703,7 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
         if (diagonal) throw new Error(`${label} ${diagonal.item} is missing`);
         if (aniso.missing.length) partial.push({ index, adp: aniso });
         if (aniso === beta) converted.push(label);
-        readings.push(...aniso.readings);
+        for (const suffix of aniso.readingSuffixes) readings.push(label + suffix);
       }
     }
     // Check both columns, but only report the values used.
@@ -693,11 +717,9 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
     const suU = iU >= 0 && cifSu(row[iU]) > 0 ? cifSu(row[iU]) : iB >= 0 ? cifSu(row[iB]) / EIGHT_PI_SQUARED : 0;
     const suAniso = aniso?.su;
     const hasSu = suPosition.some((x) => x > 0) || suOcc > 0 || suU > 0 || suAniso !== undefined;
-    const site: AtomSite = {
+    return {
       label,
-      element,
-      ...(typed.isotope !== undefined ? { isotope: typed.isotope } : {}),
-      ...(typed.oxidationState !== undefined ? { oxidationState: typed.oxidationState } : {}),
+      ...typed,
       position,
       occupancy: number(iOcc, 1),
       adp,
@@ -705,9 +727,8 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
       ...disorderOf(iGroup >= 0 ? cifText(row[iGroup]) : undefined, iAssembly >= 0 ? cifText(row[iAssembly]) : undefined),
       ...(hasSu ? { su: { position: suPosition, occupancy: suOcc, uIso: suU, ...(suAniso ? { uAniso: suAniso } : {}) } } : {}),
     };
-    return site;
   }));
-  return { sites, symbolNote: symbolNoteOf(notFollowed), converted, partial };
+  return { sites, labelNote: changes?.labelNote, symbolNote: symbolNoteOf(notFollowed), converted, partial };
 }
 
 /** A site, by its place in the list, whose tensor lacks cross terms. */
@@ -750,16 +771,9 @@ function placedSites(structure: StructureModel, converted: string[], partial: re
 function nameUnnamedDisorders(sites: AtomSite[]): AtomSite[] {
   if (!sites.some((s) => s.disorder && s.disorder.assembly === "")) return sites;
   let run = -1;
-  let inRun = false;
-  return sites.map((site) => {
-    if (!site.disorder) {
-      inRun = false;
-      return site;
-    }
-    if (!inRun) {
-      run++;
-      inRun = true;
-    }
+  return sites.map((site, i) => {
+    if (!site.disorder) return site;
+    if (!sites[i - 1]?.disorder) run++;
     return site.disorder.assembly === "" ? { ...site, disorder: { ...site.disorder, assembly: String.fromCharCode(65 + (run % 26)) } } : site;
   });
 }
@@ -781,24 +795,9 @@ export function parseCif(text: string, id = "structure", options: CifParseOption
  * with rounded decimal shifts, in that order, or null.
  * `symbolNote`: the sites where MATERIA's own loop and the type symbol disagree, for the user; null for none.
  */
-export function parseCifWithSnaps(text: string, id = "structure", options: CifParseOptions = {}): { readonly structure: StructureModel; readonly snapped: readonly SiteSnap[]; readonly symbolNote: string | null; readonly numberNote: string | null } {
-  const { items, loops } = parseCifBlocks(text);
-  const name = phaseName(items);
-  const readings: string[] = [];
-  const cell = parseCell(items, readings);
-  const cellSu = parseCellSu(items);
-  const { sites, symbolNote, converted, partial } = parseSites(items, loops, cell, readings);
-  const spaceGroup = parseSpaceGroup(items, loops, cell, options.spaceGroupSetting);
-  const { structure, snapped, adpNote } = placedSites({
-    id,
-    name,
-    cell,
-    ...(cellSu ? { cellSu } : {}),
-    spaceGroup,
-    sites,
-  }, converted, partial);
-  const numberNote = joinNotes(numberNoteOf(readings, adpNote), shiftNoteOf([symmetryLoop(loops)], spaceGroup.operations.length));
-  return { structure, snapped, symbolNote, numberNote };
+export function parseCifWithSnaps(text: string, id = "structure", options: CifParseOptions = {}): Omit<MagneticCifResult, "magnetic"> {
+  const { magnetic: _magnetic, ...result } = readCif(text, id, options, false);
+  return result;
 }
 
 /**
@@ -831,18 +830,13 @@ const magTag = (tag: string): string => tag.toLowerCase().replace(/\./g, "_");
 function parseMagneticSpaceGroup(items: Map<string, string>, loops: Loop[]): SpaceGroup | null {
   const magLoop = magneticLoop(loops, "operation");
   if (!magLoop) return null;
-  const idx = magLoop.headers.findIndex((h) => magTag(h).includes("magn_operation_xyz"));
-  const representatives = magLoop.rows.map((row) =>
-    parseMagneticSymmetryOperation(row[idx >= 0 ? idx : row.length - 1]!),
-  );
-
+  const read = (loop: Loop, item: string) => {
+    const xyz = loop.headers.findIndex(h => magTag(h).includes(item));
+    return loop.rows.map(row => parseMagneticSymmetryOperation(row[xyz >= 0 ? xyz : row.length - 1]!));
+  };
+  const representatives = read(magLoop, "magn_operation_xyz");
   const centLoop = magneticLoop(loops, "centering");
-  const centerings = centLoop
-    ? centLoop.rows.map((row) => {
-        const ci = centLoop.headers.findIndex((h) => magTag(h).includes("magn_centering_xyz"));
-        return parseMagneticSymmetryOperation(row[ci >= 0 ? ci : row.length - 1]!);
-      })
-    : [];
+  const centerings = centLoop ? read(centLoop, "magn_centering_xyz") : [];
 
   // The full group, deduped mod lattice. θ must be part of the key: an
   // operation and its anti-operation share a rotation and translation and would
@@ -874,19 +868,13 @@ function parseMoments(loops: Loop[], readings: string[]): MagneticMoment[] {
   const col = (needle: string): number =>
     momLoop.headers.findIndex((h) => magTag(h).includes(needle));
   const iLabel = col("atom_site_moment_label");
-  const iX = col("crystalaxis_x");
-  const iY = col("crystalaxis_y");
-  const iZ = col("crystalaxis_z");
+  const axes = ["crystalaxis_x", "crystalaxis_y", "crystalaxis_z"].map(col);
 
   const moments: MagneticMoment[] = [];
   for (const row of momLoop.rows) {
     const momentReadings: string[] = [];
     const number = rowNumber(momLoop, row, row[iLabel]!, momentReadings);
-    const components: Vec3 = [
-      iX >= 0 ? number(iX) : 0,
-      iY >= 0 ? number(iY) : 0,
-      iZ >= 0 ? number(iZ) : 0,
-    ];
+    const components = axes.map(i => i >= 0 ? number(i) : 0) as [number, number, number];
     // Skip zero moments (e.g. non-magnetic atoms listed with 0,0,0).
     if (components[0] === 0 && components[1] === 0 && components[2] === 0) continue;
     readings.push(...momentReadings);
@@ -903,6 +891,7 @@ export interface MagneticCifResult {
   /** The sites where MATERIA's own loop and the type symbol disagree (parseCifWithSnaps), or null. */
   readonly symbolNote: string | null;
   readonly numberNote: string | null;
+  readonly labelNote?: string;
 }
 
 /**
@@ -912,17 +901,23 @@ export interface MagneticCifResult {
  * time-reversal flags are retained on each operation.
  */
 export function parseMagneticCif(text: string, id = "structure", options: CifParseOptions = {}): MagneticCifResult {
+  return readCif(text, id, options, true);
+}
+
+function readCif(text: string, id: string, options: CifParseOptions, readMagnetic: boolean): MagneticCifResult {
   const { items, loops } = parseCifBlocks(text);
   const name = phaseName(items);
-  const magSg = parseMagneticSpaceGroup(items, loops);
+  const magSg = readMagnetic ? parseMagneticSpaceGroup(items, loops) : null;
   const readings: string[] = [];
   const cell = parseCell(items, readings);
-  const { sites, symbolNote, converted, partial } = parseSites(items, loops, cell, readings);
+  const cellSu = readMagnetic ? undefined : parseCellSu(items);
+  const { sites, labelNote, symbolNote, converted, partial } = parseSites(items, loops, cell, readings);
   // The sites on their special positions under the group the structure carries (the BNS group's spatial parts for an mCIF).
   const { structure, snapped, adpNote } = placedSites({
     id,
     name,
     cell,
+    ...(cellSu ? { cellSu } : {}),
     spaceGroup: magSg ?? parseSpaceGroup(items, loops, cell, options.spaceGroupSetting),
     sites,
   }, converted, partial);
@@ -940,8 +935,9 @@ export function parseMagneticCif(text: string, id = "structure", options: CifPar
     magSg && moments.length > 0
       ? { id: `${id}-mag`, structureId: id, propagation: [[0, 0, 0]], moments, operations: magSg.operations }
       : null;
-  const numberNote = joinNotes(numberNoteOf(readings, adpNote), shiftNoteOf(magSg ? [magneticLoop(loops, "operation"), magneticLoop(loops, "centering")] : [symmetryLoop(loops)], structure.spaceGroup.operations.length));
-  return { structure, magnetic, snapped, symbolNote, numberNote };
+  const lists = magSg ? [magneticLoop(loops, "operation"), magneticLoop(loops, "centering")] : [symmetryLoop(loops)];
+  const numberNote = joinNotes(numberNoteOf(readings, adpNote), shiftNoteOf(lists, structure.spaceGroup.operations.length));
+  return { structure, magnetic, snapped, symbolNote, numberNote, ...(labelNote && { labelNote }) };
 }
 
 /**

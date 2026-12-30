@@ -180,6 +180,11 @@ describe("realiseChild: Pm-3m SrTiO₃ in the 2×2×2 bound", { timeout: 600_000
       console.log(number, JSON.stringify({ basis: r.basis, origin: r.origin, sg: r.structure.spaceGroup.hermannMauguin, cell: r.structure.cell, sites: r.structure.sites.map((s) => [s.label, s.position.map((x) => +x.toFixed(4))]) }));
       expect(r.structure.spaceGroup.number).toBe(number);
       expect(r.volumeRatio).toBe(z);
+      if (number === 62) {
+        const parent = { ...SRTIO3, sites: SRTIO3.sites.map(s => s.label === "Sr" ? { ...s, label: "Oa" } : s) };
+        const split = realiseChild(parent, groupOf(SRTIO3), cls.elements, cls.identity);
+        expect(split.structure.sites.map(s => s.label)).toEqual(["Oa", "Ti", "Od", "Ob", "Oc"]);
+      }
       expectCorrespondence(SRTIO3, r);
       expectParentIntensities(SRTIO3, r, XRAY, 3);
       expectParentPdf(SRTIO3, r);

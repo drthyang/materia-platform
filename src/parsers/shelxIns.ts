@@ -22,6 +22,7 @@
  * Reference: the SHELXL manual (Sheldrick, 2008 and later).
  */
 
+import { uniqueLabels } from "@/core/crystal/siteLabels";
 import type { AtomSite, StructureModel, SymmetryOperation } from "@/core/crystal/types";
 import type { Mat3, Vec3 } from "@/core/math/types";
 import { EIGHT_PI_SQUARED, uEquivalent } from "@/core/crystal/adp";
@@ -68,6 +69,7 @@ export interface ShelxModel {
   /** Sites the snap would have moved but left as read: a coordinate is tied by a free variable (FVAR m ≥ 2), which
    *  may tie it to another atom's, and moving one of the pair would pull them apart. */
   readonly leftAsRead: readonly string[];
+  readonly labelNote?: string;
 }
 
 /** The instructions SHELXL knows: a line starting with one is no atom. */
@@ -308,13 +310,16 @@ export function parseShelxIns(text: string, id = "shelx"): ShelxModel {
     if (!assemblyNames.has(key)) assemblyNames.set(key, String.fromCharCode(65 + (assemblyNames.size % 26)));
     return assemblyNames.get(key)!;
   };
+  // Reserve names in SFAC case, leaving validation in file order below.
+  const names = atomLines.map(({ tokens }) => labelOf(tokens[0]!, sfac[Number(tokens[1]) - 1] ?? ""));
+  const changes = uniqueLabels(names);
   for (const { tokens, afix: code, part: group, block: run } of atomLines) {
     const index = Number(tokens[1]);
     const element = sfac[index - 1];
     if (!element) throw new Error(`atom ${tokens[0]} names SFAC ${index}, and there are ${sfac.length}`);
     const values = tokens.slice(2).map(Number);
     if (values.length < 3 || values.slice(0, 3).some((v) => !Number.isFinite(v))) throw new Error(`atom ${tokens[0]}: x y z expected`);
-    const label = labelOf(tokens[0]!, element);
+    const label = changes?.labels[sites.length] ?? names[sites.length]!;
     const coords = [0, 1, 2].map((i) => shelxValue(values[i]!, fv));
     const position: Vec3 = [coords[0]!.value, coords[1]!.value, coords[2]!.value];
     const sofValue = shelxValue(values[3] ?? 11, fv);
@@ -376,6 +381,7 @@ export function parseShelxIns(text: string, id = "shelx"): ShelxModel {
     structure,
     snapped,
     leftAsRead,
+    ...(changes && { labelNote: changes.labelNote }),
     instructions: {
       title,
       wavelength,

@@ -949,6 +949,14 @@ Conventions are pinned in
 - Structures: CIF and mCIF, read as CIF 1.1 tokens: text fields, comments, and
   loop rows that wrap or share a line. A loop whose values do not fill its rows
   is an error.
+- When atoms in a CIF, mCIF or SHELX file share a name, the first keeps it and
+  the page lists the new names for the others (up to six, then a count). For
+  each tensor, species or moment loop, rows with that name match the atoms in
+  file order when the counts agree. If there are fewer tensor rows, they
+  match the explicitly anisotropic sites in file order when those counts
+  agree. These sites can also share a lone tensor. Other unmatched rows
+  keep the first atom's label. A CIF with distortion modes keeps its
+  repeated names without a notice, even when loaded as an ordinary CIF.
 - Powder patterns: two- or three-column text (x y [σ]), the GSAS-II CSV export,
   ILL powder files, and GSAS standard histograms (`.gsa`, `.gss`, `.fxye`).
 - Columns of text (powder x y [σ], a reduced PDF, a plain h k l I [σ] list) may

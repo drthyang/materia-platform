@@ -179,6 +179,10 @@ describe("realizeSubgroup — textbook Wyckoff splitting", () => {
     // Ba and Ti orbits (1 atom each) do not split; O 3c → two classes.
     const labels = child.sites.map((q) => q.label).sort();
     expect(labels).toEqual(["Ba1", "O1a", "O1b", "Ti1"]);
+    // A parent label reserves O1a. The first class advances by two, past z to aa.
+    const reserved = Array.from("acegikmoqsuwy", letter => site("O1" + letter, "O", [0, 0, 0]));
+    const split = realizeSubgroup({ ...s, sites: [...s.sites, ...reserved] }, subOps);
+    expect(split.sites.slice(0, 4).map(q => q.label).sort()).toEqual(["Ba1", "O1aa", "O1b", "Ti1"]);
     const mults = child.sites
       .filter((q) => q.label.startsWith("O1"))
       .map((q) => siteMultiplicity(child.spaceGroup.operations, q.position))
