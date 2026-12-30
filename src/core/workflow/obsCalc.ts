@@ -35,7 +35,7 @@ import { generateReflections } from "@/core/diffraction/reflections";
 import { powderPeakIntensities, lorentzPolarization } from "@/core/diffraction/intensity";
 import { satelliteIntensities } from "@/core/magnetic/powderAverage";
 import { evaluateBackground } from "@/core/diffraction/background";
-import { gaussian, pseudoVoigt, supportTaper, tofBackToBack, PEAK_WINDOW_FWHM, type ProfilePeak } from "@/core/diffraction/profile";
+import { shapeAt, synthesizePattern, PEAK_WINDOW_FWHM, type ProfilePeak } from "@/core/diffraction/profile";
 import { minMax } from "@/core/math/extent";
 
 export interface ReflectionObsCalc {
@@ -47,7 +47,7 @@ export interface ReflectionObsCalc {
   readonly d: number;
   readonly iObs: number;
   readonly iCalc: number;
-  /** Less than half fitted. Use only the residual, never the intensities. */
+  /** Insufficient coverage or TOF centre outside the scan. Use only the residual. */
   readonly misfitOnly?: true;
   /** Single crystal: the batch it was measured in, where batches are kept apart. */
   readonly batch?: number;
@@ -82,8 +82,10 @@ export interface MisfitAttribution {
   readonly yCalc: readonly number[];
   /** σ of every observation. */
   readonly sigma: readonly number[];
-  /** Only these points enter the partition and its χ². */
-  readonly include: readonly boolean[];
+  /** Restrict both the intensity partition and χ² to these fitted points. */
+  readonly include?: readonly boolean[];
+  /** Further restrict χ² attribution without changing the partition or half-peak test. */
+  readonly chi2Include?: readonly boolean[];
 }
 
 /** One peak (nuclear or magnetic) contributing to the decomposition. */
@@ -102,11 +104,17 @@ interface Component {
   readonly phaseLabel: string;
 }
 
-/** Normalized profile value of one placed peak at x (∫ ≈ 1). */
-function peakValue(pk: ProfilePeak, x: number): number {
-  if (pk.tof) return tofBackToBack(x - pk.center, pk.tof);
-  if (pk.eta !== undefined) return pseudoVoigt(x, pk.center, pk.fwhm, pk.eta);
-  return gaussian(x, pk.center, pk.fwhm);
+/** Sum each side of the half-peak test with compensation so mirrored halves tie. */
+function area(shape: Float64Array, fitted: readonly boolean[], included: boolean): number {
+  let sum = 0, correction = 0;
+  for (let i = 0; i < shape.length; i++) {
+    if (fitted[i] !== included || !(shape[i]! > 0)) continue;
+    const value = shape[i]!;
+    const next = sum + value;
+    correction += sum >= value ? (sum - next) + value : (value - next) + sum;
+    sum = next;
+  }
+  return sum + correction;
 }
 
 /** Intensity-weighted centre (pattern x-unit) of a placed peak's sub-peaks. */
@@ -181,7 +189,7 @@ export function powderReflectionObsCalc(
   const appliedPrimary = phaseList[0]!.applied;
   const window = modelledFitRange(pattern, phaseList.map((ph) => ph.applied), fitRange ?? undefined);
   const weights = powderCurveWeights(x, yObs, pattern.points, window);
-  const counted = x.map((_, i) => weights[i]! > 0 && (!misfit || misfit.include[i]));
+  const fitted = x.map((_, i) => weights[i]! > 0 && (!misfit?.include || misfit.include[i] === true));
   const bkg = x.map((xv) => evaluateBackground(xv, appliedPrimary.background, bgType, xMin, xMax));
   const reachesData = (pk: ProfilePeak): boolean => pk.center + PEAK_WINDOW_FWHM * pk.fwhm >= xMin && pk.center - PEAK_WINDOW_FWHM * pk.fwhm <= xMax;
 
@@ -259,20 +267,38 @@ export function powderReflectionObsCalc(
   // and χ². Le Bail partitions by the unit shape, independent of the atoms.
   const total = new Float64Array(x.length);
   const leBail = method === "leBail";
+  // Preserve the full listed profiles for constant-wavelength overlap without
+  // a window. Coverage and χ² always follow the finite curve drawn by the fit.
+  const fullProfiles = pattern.xUnit !== "tof" && (!window || fitted.every(Boolean));
+  const attribute = misfit && !leBail;
+  const drawnTotal = attribute && fullProfiles ? new Float64Array(x.length) : total;
   const contrib = components.map((cmp) => {
-    const values = new Float64Array(x.length);
+    const drawn = synthesizePattern(x, cmp.sub, profile);
+    const counted = area(drawn, fitted, true);
+    const inScan = pattern.xUnit !== "tof" || cmp.sub.some((pk) => pk.center >= xMin && pk.center <= xMax);
+    const covered = inScan && counted > 0 && counted >= area(drawn, fitted, false);
+    const full = fullProfiles && !cmp.unlisted;
+    const values = full ? new Float64Array(x.length) : drawn;
     let iCalc = 0, countedCalc = 0;
     let sum = 0, countedSum = 0;
     let lo = x.length, hi = -1;
     for (let i = 0; i < x.length; i++) {
-      let s = 0;
-      // An unlisted line's peak ends and fades as the pattern draws it; a listed one's is taken whole.
-      if (cmp.unlisted) for (const pk of cmp.sub) s += pk.intensity * peakValue(pk, x[i]!) * supportTaper(Math.abs(x[i]! - pk.center), PEAK_WINDOW_FWHM * pk.fwhm);
-      else for (const pk of cmp.sub) s += pk.intensity * peakValue(pk, x[i]!);
+      let s = drawn[i]!;
+      if (drawnTotal !== total) {
+        drawn[i] = s * cmp.iCalc;
+        drawnTotal[i]! += drawn[i]!;
+      }
+      if (full) {
+        s = 0;
+        for (const pk of cmp.sub) s += pk.intensity * shapeAt(x[i]!, pk, profile);
+      }
       const intensity = s * cmp.iCalc;
       if (intensity > 0) iCalc += intensity;
       if (leBail) sum += s;
-      if (!counted[i]) continue;
+      if (!fitted[i]) {
+        values[i] = 0;
+        continue;
+      }
       values[i] = leBail ? s : intensity;
       total[i]! += intensity;
       if (intensity > 0) countedCalc += intensity;
@@ -284,8 +310,7 @@ export function powderReflectionObsCalc(
         }
       }
     }
-    const covered = countedCalc >= iCalc * (0.5 - 1e-12); // Allow roundoff in the two sums at exactly half.
-    return { values, lo, hi, sum, countedSum, iCalc, countedCalc, covered };
+    return { values, drawn: attribute ? drawn : undefined, lo, hi, sum, countedSum, iCalc, countedCalc, covered, counted };
   });
 
   // Le Bail free-intensity decomposition (structure-independent F_obs): partition
@@ -347,13 +372,12 @@ export function powderReflectionObsCalc(
     maxByPhase.set(cmp.phaseIndex, Math.max(maxByPhase.get(cmp.phaseIndex) ?? 0, cmp.iCalc));
   }
 
-  const attribute = misfit && !leBail;
   const out: ReflectionObsCalc[] = [];
   components.forEach((cmp, ri) => {
     if (cmp.unlisted) return;
     if (cmp.kind === "nuclear" && cmp.iCalc <= (maxByPhase.get(cmp.phaseIndex) ?? 0) * 1e-6) return; // near-absent → F_obs not measurable
-    const { values: c, iCalc, countedCalc, covered } = contrib[ri]!;
-    if (countedCalc <= 0 || (!covered && !attribute)) return;
+    const { values: c, drawn, iCalc, countedCalc, covered, counted } = contrib[ri]!;
+    if (counted <= 0 || countedCalc <= 0 || (!covered && !attribute)) return;
     if (!c.some((v, i) => v > 0 && total[i]! > 0)) return;
     // χ² attribution: this peak's share of the calculated intensity at each
     // fitted point (background in the denominator) times that point's δ².
@@ -366,10 +390,10 @@ export function powderReflectionObsCalc(
       for (let i = 0; i < x.length; i++) {
         if (c[i]! <= 0) continue;
         if (covered && total[i]! > 0) iObs += (c[i]! / total[i]!) * (yObs[i]! - bkg[i]!);
-        if (!misfit || center === undefined) continue;
+        if (!misfit || !drawn || drawn[i]! <= 0 || center === undefined || (misfit.chi2Include && !misfit.chi2Include[i])) continue;
         const s = misfit.sigma[i]!;
         if (!(s > 0)) continue;
-        const f = c[i]! / (total[i]! + Math.max(bkg[i]!, 0));
+        const f = drawn[i]! / (drawnTotal[i]! + Math.max(bkg[i]!, 0));
         if (!(f > 0)) continue;
         const dl = (yObs[i]! - misfit.yCalc[i]!) / s;
         chi2 += f * dl * dl;

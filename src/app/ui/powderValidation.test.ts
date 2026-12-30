@@ -32,7 +32,7 @@ function props(port: PowderAgentPort, opts: { snapshot?: boolean; open?: Evidenc
   const sigma = s.pattern.points.map((p) => p.sigma ?? (p.yObs > 0 ? Math.sqrt(p.yObs) : 1));
   const excluded = excludedPointMask(yObs, s.pattern.points);
   const include = x.map((v, i) => !excluded[i] && !(s.pattern.xUnit === "tof" && yCalc[i]! <= 0) && !(s.fitRange && (v < s.fitRange.min || v > s.fitRange.max)));
-  const reflections = powderReflectionObsCalc(s.structure, s.pattern, [...s.parameters], [...s.bindings], s.profile, s.magnetic, s.fitRange, s.extraPhases, "rietveld", { yCalc: [...yCalc], sigma, include });
+  const reflections = powderReflectionObsCalc(s.structure, s.pattern, [...s.parameters], [...s.bindings], s.profile, s.magnetic, s.fitRange, s.extraPhases, "rietveld", { yCalc: [...yCalc], sigma, chi2Include: include });
   const free = s.parameters.filter((p) => !p.fixed && !p.expression);
   return {
     x, yObs, yCalc, ...(yBackground ? { yBackground } : {}), sigma, include, d: s.d!,

@@ -86,19 +86,92 @@ describe("Bragg agreement over fitted points", () => {
     expect(rows).toMatchObject([{ d: 1, iObs: expect.closeTo(1600, 9) }]);
   });
 
-  it("exports null intensities when only the tail of a TOF peak reaches the data", () => {
-    const data = scan(10001, 100);
-    const fitRange = { min: 10001, max: 10151 };
+  it.each([
+    { range: { min: 9900, max: 10100 }, fitted: 100, displayed: 38, fraction: 1 },
+    { range: null, fitted: 160, displayed: 38, fraction: 1 },
+    { range: { min: 10000, max: 10159 }, fitted: 80, displayed: 19, fraction: 0.5 },
+  ])("uses all $fitted fitted TOF points for agreement and only $displayed for χ²", ({ range, fitted, displayed, fraction }) => {
+    const data = scan(9841, 160);
     const { params, bindings } = buildStructureRefinement(carbon, data, { tof, backgroundTerms: 1 });
-    const intensities = powderReflectionObsCalc(carbon, data, params, bindings, profile, null, fitRange);
+    const background = (value: number) => params.map((p) => p.kind === "background" ? { ...p, value } : p);
+    const peak = powderCurves(carbon, data, background(0), bindings, profile).yCalc;
+    const bg = -0.02 * Math.max(...peak);
+    const yCalc = peak.map((y) => y + bg);
+    const chi2Include = data.points.map(({ x }, i) => (!range || (x >= range.min && x <= range.max)) && yCalc[i]! > 0);
+    const sigma = peak.map(() => 2);
+    const args = [carbon, data, background(bg), bindings, profile, null, range] as const;
+    const rows = powderReflectionObsCalc(...args, [], "rietveld", { yCalc, sigma, chi2Include });
+
+    const visible = yCalc.filter((_, i) => chi2Include[i]);
+    expect(visible).toHaveLength(displayed);
+    expect(rows[0]!.chi2).toBeCloseTo(visible.reduce((sum, y) => sum + ((10 - y) / 2) ** 2, 0), 8);
+    // Six equivalents, step 2, one peak taking all net counts. Neglect the tiny tails
+    // beyond ±100 for the hand estimate, then require exact agreement with the unmasked call.
+    const ratio = (6 * 6.646 ** 2 / 2) * fraction / (fitted * (10 - bg));
+    expect(phaseAgreement(rows)).toMatchObject([{
+      reflections: 1, rBragg: expect.closeTo(1 - ratio, 4), rF: expect.closeTo(1 - Math.sqrt(ratio), 4),
+    }]);
+    expect(phaseAgreement(rows)).toEqual(phaseAgreement(powderReflectionObsCalc(...args)));
+  });
+
+  it.each([
+    { start: 10001, profile },
+    { start: 10101, profile: { shape: "tof" } },
+  ] as const)("shares the TOF tail but reports no intensity for a scan starting at $start", ({ start, profile }) => {
+    const data = scan(start, 100);
+    const fitRange = { min: start, max: start + 150 };
+    const { params, bindings } = buildStructureRefinement(carbon, data, { tof, backgroundTerms: 1 });
+    const args = [carbon, data, params, bindings, profile, null, fitRange] as const;
+    const curves = powderCurves(carbon, data, params, bindings, profile, fitRange);
+    const intensities = powderReflectionObsCalc(...args);
+    expect(intensities).toEqual([]);
+    const rows = powderReflectionObsCalc(...args, [], "rietveld", { yCalc: curves.yCalc, sigma: curves.x.map(() => 1) });
+    expect(phaseAgreement(rows)).toEqual([]);
+    expect(rows).toMatchObject([{ misfitOnly: true }]);
+    expect(rows[0]!.chi2).toBeGreaterThan(0);
     const file = powderPlotData({
       generator: "", title: "", dataName: data.name, xUnit: data.xUnit, xLabel: "TOF", radiation: data.radiation,
-      curves: powderCurves(carbon, data, params, bindings, profile, fitRange), sigma: [], fitRange, narrowed: true,
+      curves, sigma: [], fitRange, narrowed: true,
       agreement: { wR: null, rExp: null, gof: null }, inFit: data.points.map((p) => p.x <= fitRange.max),
       rows: [{ id: carbon.id, label: "C", color: "", kind: "nuclear", ticks: [{ hkl: "1 0 0", d: 1 }] }],
       intensities, xOfD: (d) => tof.difC * d,
     });
     expect(file.phases[0]!.reflections).toMatchObject({ x: [10000], iCalc: [null], iObs: [null] });
+  });
+
+  it("leaves flat background outside the TOF peak support unattributed", () => {
+    const data = scan(9201, 450);
+    const range = { min: 9201, max: 9351 };
+    const spec = buildStructureRefinement(carbon, data, { tof, scale: 1, backgroundTerms: 1 });
+    const params = spec.params.map((p) => p.kind === "background" ? { ...p, value: -2 } : p);
+    const args = [carbon, data, params, spec.bindings, { shape: "tof" }] as const;
+    const { x, yCalc } = powderCurves(...args, range);
+    const include = x.map((v) => v <= range.max);
+    expect(yCalc.filter((_, i) => include[i])).toEqual(Array(76).fill(-2));
+    const rows = powderReflectionObsCalc(...args, null, range, [], "rietveld", { yCalc, include, sigma: x.map(() => 1) });
+    expect(worstReflections(rows, 76 * 12 ** 2)).toEqual([]);
+  });
+
+  it.each([
+    { shape: "pseudoVoigt", radius: 0.0701, expected: 1, tch: true },
+    { shape: "pseudoVoigt", radius: 0.0681, expected: 0, tch: true },
+    { shape: "gaussian", radius: 0.0601, expected: 1, tch: true },
+    { shape: "pseudoVoigt", radius: 0.0301, expected: 0, tch: false },
+  ] as const)("counts the finite $shape peak within ±$radius on the X-ray grid", ({ shape, radius, expected, tch }) => {
+    const width: RefinementParameter = { id: "X", label: "X", kind: "profileX", initialValue: 10, value: 10, fixed: true };
+    const points = Array.from({ length: 10001 }, (_, i) => ({ x: 50 + i * 0.002, yObs: 10 }));
+    const data: PowderPattern = { ...pattern, radiation: { kind: "xray", wavelength: 1 }, points };
+    const binding: ParameterBinding = { parameterId: "X", kind: "profileX", targetId: "p" };
+    const args = [tch ? [width] : [], tch ? [binding] : [], { shape, eta: 0.8, lorentz: false }] as const;
+    const range = { min: 60 - radius, max: 60 + radius };
+    const { yCalc } = powderCurves(carbon, data, ...args, range);
+    const sum = (a: readonly number[]) => a.reduce((s, v) => s + v, 0);
+    const fraction = sum(yCalc.filter((_, i) => Math.abs(points[i]!.x - 60) <= radius)) / sum(yCalc);
+    expect(fraction >= 0.5).toBe(Boolean(expected));
+    const observed = points.map(({ x }, i) => ({ x, yObs: yCalc[i]!, sigma: 1 }));
+    const rows = powderReflectionObsCalc(carbon, { ...data, points: observed }, ...args, null, range);
+    expect(rows).toHaveLength(expected);
+    if (expected) expect(rows[0]!.iObs).toBeCloseTo(rows[0]!.iCalc, 7);
   });
 
   it.each(["rietveld", "leBail"] as const)("%s drops 110 with only its tail fitted", (method) => {
@@ -113,6 +186,8 @@ describe("Bragg agreement over fitted points", () => {
     const data: PowderPattern = { ...pattern, xUnit: "dSpacing", points };
     const rows = powderReflectionObsCalc(carbon, data, [], [], profile, null, { min: 1.1, max: 1.2 });
     expect(rows).toMatchObject([{ d: 1, iObs: 14 }]);
+    const below = [points[0]!, { x: 1.12500000000001, yObs: 7 }];
+    expect(powderReflectionObsCalc(carbon, { ...data, points: below }, [], [], profile, null, { min: 1.1, max: 1.2 })).toEqual([]);
   });
 
   it("lets the masked 110 share the fitted points through its Lorentzian tail without a row", () => {
@@ -123,9 +198,14 @@ describe("Bragg agreement over fitted points", () => {
     };
     // The 110 family has twice the multiplicity of 100.
     const points = pattern.points.map(({ x, yObs }) => ({ x, yObs: yObs < 0 ? yObs : line(x, 60) + 2 * line(x, 90) }));
-    const rows = powderReflectionObsCalc(carbon, { ...pattern, points }, [width], [{ parameterId: "X", kind: "profileX", targetId: "p" }], { shape: "pseudoVoigt", lorentz: false });
+    const args = [carbon, { ...pattern, points }, [width], [{ parameterId: "X", kind: "profileX", targetId: "p" }], { shape: "pseudoVoigt", lorentz: false }] as const;
+    const rows = powderReflectionObsCalc(...args);
     expect(rows.map((r) => r.d)).toEqual([1]);
     expect(rows[0]!.iObs).toBeCloseTo(rows[0]!.iCalc, 7);
+    // Only 100 is drawn at the two fitted points, so it owns both unit residuals.
+    const misfit = { yCalc: points.map((p) => p.yObs - 1), sigma: points.map(() => 1) };
+    const attributed = powderReflectionObsCalc(...args, null, null, [], "rietveld", misfit);
+    expect(attributed).toMatchObject([{ ...rows[0]!, chi2: 2 }]);
   });
 
   it.each(["window", "include", "leBail"])("recovers both full peaks with a spoilt flank excluded by %s", (by) => {

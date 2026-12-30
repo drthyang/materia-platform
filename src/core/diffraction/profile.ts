@@ -761,7 +761,7 @@ function unitProfileKey(peak: ProfilePeak, tof: TofShape): string {
   return `${peak.center}|${peak.fwhm}|${tof.alpha}|${tof.beta}|${tof.sigma}|${tof.gamma}|${tof.lorentzForm ?? ""}`;
 }
 
-function shapeAt(x: number, peak: ProfilePeak, opts: ProfileOptions): number {
+export function shapeAt(x: number, peak: ProfilePeak, opts: ProfileOptions): number {
   if (opts.shape === "tof" && peak.tof) {
     return tofBackToBack(x - peak.center, peak.tof);
   }

@@ -2368,7 +2368,7 @@ function QualityPanel({
   magnetic?: MagneticModel | null;
   /** The page's curves (native x; total calc, background included). */
   curves: { readonly x: number[]; readonly yObs: number[]; readonly yCalc: number[]; readonly yBackground?: number[] };
-  /** Points the fit uses. */
+  /** Points shown in Validation, excluding nonpositive TOF calculations. */
   include: readonly boolean[];
   /** d-spacing of every point, when the axis converts. */
   d?: readonly number[];
@@ -2406,12 +2406,11 @@ function QualityPanel({
   // σ as the engine weights the points (data σ, else counting statistics; raw counts by the curve on screen with that switch on).
   const selection = useMemo(() => selectPoints(pattern.points.map((p) => p.yObs), pattern.points), [pattern]);
   const sigma = useMemo(() => curveSigma(selection, curves.yObs, curves.yCalc, profile.calculatedWeights), [selection, curves, profile.calculatedWeights]);
-  // The Rietveld partition with the fit's χ² attributed to every reflection.
-  // With impurity phases it splits each point among every phase's peaks.
+  // Partition across all phases on fitted points. Only χ² attribution uses the display mask.
   const phasesKey = (extraPhases ?? []).map((p) => p.id).join(",");
   const reflections = useMemo(
     () => powderReflectionObsCalc(structure, pattern, params, bindings, profile, magnetic ?? null, fitRange ?? null, extraPhases ?? [], "rietveld", {
-      yCalc: curves.yCalc, sigma, include,
+      yCalc: curves.yCalc, sigma, chi2Include: include,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [structure, phasesKey, pattern, params, bindings, profile, magnetic, fitRange?.min, fitRange?.max, curves.yCalc, sigma, include],
