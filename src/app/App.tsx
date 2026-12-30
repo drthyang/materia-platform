@@ -353,7 +353,7 @@ export function App(): JSX.Element {
    * opening the step corrected is no change (openedStep.ts).
    */
   function recordNow(kind: StepKind, label?: string): ProjectHistory | null {
-    const snap = liveSnapshotRef.current();
+    const snap = live.current.snapshot();
     if (!snap) return historyRef.current;
     if (historyRef.current && isCurrentStep(historyRef.current, snap)) return historyRef.current;
     return recordOnLatest(historyRef, setHistory, { ...snap, kind, ...(label ? { label } : {}), ...(stepActor.current ? { actor: stepActor.current } : {}) });
