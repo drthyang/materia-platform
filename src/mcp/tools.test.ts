@@ -67,7 +67,14 @@ Si1 Si 0.125 0.125 0.125
     const { structure } = parse_structure({ cif, spaceGroupSetting: "F d -3 m:2" });
     expect(structure.spaceGroup.hermannMauguin).toBe("F d -3 m:2");
     expect(structure.spaceGroup.operations).toHaveLength(192);
-    expect(parse_structure({ cif: cif.replace("0.125", "1/8"), spaceGroupSetting: "F d -3 m:2" }).notes).toEqual(["Read Si1 1/8 as 0.125."]);
+    const fraction = cif.replace("0.125", "1/8");
+    expect(parse_structure({ cif: fraction, spaceGroupSetting: "F d -3 m:2" }).notes).toEqual(["Read Si1 1/8 as 0.125."]);
+    const repeated = fraction + "Si1 Si .2 .3 .4\nloop_\n_materia_site_label _materia_site_species\nSi1 Fe\n";
+    expect(parse_structure({ cif: repeated, spaceGroupSetting: "F d -3 m:2" }).notes).toEqual([
+      expect.stringContaining("read by the type symbol"),
+      "Read Si1 1/8 as 0.125.",
+      "Another atom named Si1 is now Si1b.",
+    ]);
   });
 
   it("parse_powder_data rejects single-crystal reflection lists with a clear error", () => {

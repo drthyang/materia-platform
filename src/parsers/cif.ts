@@ -477,6 +477,7 @@ function cifText(raw: string | undefined): string | undefined {
 type Tensor = [number, number, number, number, number, number];
 const anisoComponents = ["11", "22", "33", "12", "13", "23"];
 interface AnisoAdp {
+  readonly row: string[];
   readonly uAniso: Tensor;
   readonly su: Tensor | undefined;
   readonly missing: { item: string; component: number }[];
@@ -518,7 +519,7 @@ function parseAnisotropicAdps(loops: Loop[], unit: "U" | "B" | "beta", cell: Uni
       : []);
     const su = columns.map((i, j) => cifSu(row[i]) / divisors[j]!) as Tensor;
     adps.set(label, {
-      readings, missing, divisors,
+      row, readings, missing, divisors,
       uAniso: values.map((v) => Number.isNaN(v) ? 0 : v) as Tensor,
       su: su.some((x) => x > 0) ? su : undefined,
     });
@@ -641,7 +642,7 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
   const names = atomLoop.rows.map(r => r[iLabel] ?? readSpecies(cifText(r[iType]) ?? "")?.element ?? "");
   // Mode axes refer to the original labels. Match parseModeCif's first ID loop.
   const modes = loops.find(l => l.headers.some(h => h.toLowerCase() === "_iso_displacivemode_id"));
-  const linked: { rows: string[][]; column: number }[] = [];
+  const linked: { rows: string[][]; column: number; key: string }[] = [];
   const changes = modes?.rows.length ? undefined : uniqueLabels(names, taken => {
     for (const { headers, rows } of loops) {
       for (const [column, tag] of headers.entries()) {
@@ -654,23 +655,23 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
           if (key === "_iso_coordinate_label") taken.add(value.replace(/_[xyz]$/, ""));
         }
         if (key === "_atom_site_aniso_label" || key === "_materia_site_label" || key.includes("atom_site_moment_label")) {
-          linked.push({ rows, column });
+          linked.push({ rows, column, key });
         }
       }
     }
   });
-  // Pair before discarding empty tensors or zero moments. Unpaired rows keep the first atom's name.
-  for (const { rows, column } of linked) {
+  // Pair before discarding empty tensors or zero moments. Only explicit anisotropic sites can share a lone row.
+  const loneTensors = new Set<string[]>();
+  for (const { rows, column, key } of linked) {
     for (const [name, group] of changes!.repeated) {
       const matches = rows.filter(r => r[column] === name);
+      if (key === "_atom_site_aniso_label" && matches.length === 1) loneTensors.add(matches[0]!);
       if (matches.length !== group.length) continue;
       for (const [i, row] of matches.entries()) row[column] = group[i]!;
     }
   }
-  const anisoU = parseAnisotropicAdps(loops, "U", cell);
-  const anisoB = parseAnisotropicAdps(loops, "B", cell);
-  const anisoBeta = parseAnisotropicAdps(loops, "beta", cell);
-  const hasAniso = anisoU.size + anisoB.size + anisoBeta.size > 0;
+  const tensors = (["U", "B", "beta"] as const).map(unit => parseAnisotropicAdps(loops, unit, cell));
+  const hasAniso = tensors.some(t => t.size > 0);
   const species = speciesOfSites(loops);
   const neutralSymbols = cifText(items.get("_materia_species_symbols_neutral"))?.toLowerCase() === "yes";
   const notFollowed: { label: string; own: string; symbol: string }[] = [];
@@ -687,9 +688,11 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
     const adpType = cifText(row[iAdpType])?.toLowerCase();
     let aniso: AnisoAdp | undefined;
     if (hasAniso && (adpType === undefined || ["uani", "bani", "beta", "betaani"].includes(adpType))) {
-      const u = anisoU.get(label);
-      const beta = anisoBeta.get(label);
-      const rows = [u, anisoB.get(label), beta];
+      const rows = tensors.map(byLabel => {
+        const original = adpType && label !== names[index] ? byLabel.get(names[index]!) : undefined;
+        return original && loneTensors.has(original.row) ? original : byLabel.get(label);
+      });
+      const [u, , beta] = rows;
       // Complete rows win over partial ones. A row of zeros is no tensor, but Uani keeps its U row.
       const nonzero = rows.filter((r) => r?.uAniso.some((v) => v !== 0));
       aniso = nonzero.find((r) => r!.missing.length === 0)

@@ -143,12 +143,9 @@ const DEFAULT_INSTRUMENT: InstrumentParameters = { kind: "constantWavelength", w
  *  an error naming them; `spaceGroupSetting` picks one. A CIF with no symmetry
  *  at all needs `spaceGroupSetting: "P 1"`. */
 export function parse_structure(args: { cif: string; id?: string; spaceGroupSetting?: string }): { structure: StructureModel; magnetic: MagneticModel | null; notes?: string[] } {
-  const { structure, magnetic, symbolNote, numberNote } = parseMagneticCif(
-    args.cif,
-    args.id ?? "loaded",
-    args.spaceGroupSetting !== undefined ? { spaceGroupSetting: args.spaceGroupSetting } : {},
-  );
-  const notes = [symbolNote, numberNote].filter((note) => note !== null);
+  const { cif, id, ...options } = args;
+  const { structure, magnetic, symbolNote, numberNote, labelNote } = parseMagneticCif(cif, id ?? "loaded", options);
+  const notes = [symbolNote, numberNote, labelNote].filter((note) => note != null);
   return { structure, magnetic, ...(notes.length ? { notes } : {}) };
 }
 

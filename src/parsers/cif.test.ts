@@ -340,6 +340,30 @@ Fe1 ${row}
   });
 
   const beta = tensor("BeTa", "0.030(1) 0.020(2) 0.010(3) -0.004(1) 0.002(2) 0.003(1)");
+  const beta11 = expect.closeTo(0.03 * 25 / (2 * Math.PI ** 2), 12);
+  it.each([
+    ["Uiso", "Uani", tensor("U", ".04 .05 .06 0 0 0"), [null, .04]],
+    ["Uani", "Uani", u, [.05, .05]],
+    ["Biso", "Bani", b, [null, expect.closeTo(.05, 9)]],
+    ["beta", "BeTaAnI", beta.replaceAll("_aniso_", "_aniso."), [beta11, beta11]],
+    ["Uani", "?", u, [.05, null]],
+    ["Uani", "other", u, [.05, null]],
+    ["Uani", "Uiso", u, [.05, null]],
+  ] as const)("matches a lone tensor to repeated Fe1 sites typed %s and %s", (one, two, loop, u11) => {
+    const pair = typed(one) + `Fe1 .2 0 0 ${two}\n`;
+    const sites = parseCif(pair.replace("_atom_site_adp_type", "_atom_site_thermal_displace_type") + loop).sites;
+    expect(sites.map(s => s.adp.kind === "anisotropic" ? s.adp.uAniso[0] : null)).toEqual(u11);
+  });
+
+  it("pairs repeated Uani sites by row count, including empty and excess rows", () => {
+    const pair = typed("Uani") + "Fe1 .2 0 0 Uani\n";
+    const full = parseCif(pair + u + "Fe1 .04 .05 .06 0 0 0\n");
+    expect(full.sites.map(s => s.adp.kind === "anisotropic" && s.adp.uAniso[0])).toEqual([.05, .04]);
+    for (const extra of ["Fe1 ? ? ? ? ? ?\n", "Fe1 1 2 3 0 0 0\nFe1 4 5 6 0 0 0\n"]) {
+      expect(parseCif(pair + u + extra).sites[1]!.adp.kind).toBe("isotropic");
+    }
+  });
+
   it("treats beta and betaani as untyped sites", () => {
     for (const type of ["beta", "BeTaAnI"]) {
       expect(parseCif(typed(type) + beta).sites[0]!.adp).toEqual(parseCif(iron + beta).sites[0]!.adp);
