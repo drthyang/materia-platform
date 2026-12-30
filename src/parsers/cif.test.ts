@@ -123,6 +123,11 @@ _iso_displacivemode_ID _iso_displacivemode_label _iso_displacivemode_value
     });
   });
 
+  it.each(["occupancy", "magnetic", "rotational", "strain"])("keeps names for populated %s mode IDs", kind => {
+    const text = modeHeader + `stop_\nloop_\n_iso_${kind}mode_Id\n1\n`;
+    expect(parseCif(text).sites.map(s => s.label)).toEqual(["Fe1", "Fe1"]);
+  });
+
   it("renames without mode rows despite the tag in comments, quotes, text and a label loop", () => {
     const text = modeHeader + `stop_
 # _iso_displacivemode_id
@@ -132,8 +137,8 @@ _text
 _iso_displacivemode_id
 ;
 loop_
-_iso_displacivemode_label
-shift
+_iso_displacivemode_label _iso_magneticmode_label _iso_strainmode_id_extra _iso_custommode_id
+shift spin 1 2
 `;
     expect(() => parseModeCif(text)).toThrow("no displacive modes");
     for (const read of [parseCifWithSnaps, parseMagneticCif]) {
@@ -341,6 +346,14 @@ Fe1 ${row}
 
   const beta = tensor("BeTa", "0.030(1) 0.020(2) 0.010(3) -0.004(1) 0.002(2) 0.003(1)");
   const beta11 = expect.closeTo(0.03 * 25 / (2 * Math.PI ** 2), 12);
+  it.each([
+    ["Uiso", "Read Fe1b 1/50 as 0.02."],
+    ["Uani", "Read Fe1 1/50 as 0.02, Fe1b 1/50 as 0.02."],
+  ])("names each site using a shared tensor after %s", (first, note) => {
+    const pair = typed(first) + "Fe1 .2 0 0 Uani\n";
+    expect(parseCifWithSnaps(pair + tensor("U", "1/50 .05 .06 0 0 0")).numberNote).toBe(note);
+  });
+
   it.each([
     ["Uiso", "Uani", tensor("U", ".04 .05 .06 0 0 0"), [null, .04]],
     ["Uani", "Uani", u, [.05, .05]],

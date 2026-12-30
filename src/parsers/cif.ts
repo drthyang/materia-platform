@@ -483,7 +483,7 @@ interface AnisoAdp {
   readonly missing: { item: string; component: number }[];
   /** U = the file's value / divisor. */
   readonly divisors: readonly number[];
-  readonly readings: string[];
+  readonly readingSuffixes: string[];
 }
 
 /** beta_ij = 2π² a*_i a*_j U_ij. The reciprocal lengths are in Å⁻¹, also for oblique cells. */
@@ -519,7 +519,8 @@ function parseAnisotropicAdps(loops: Loop[], unit: "U" | "B" | "beta", cell: Uni
       : []);
     const su = columns.map((i, j) => cifSu(row[i]) / divisors[j]!) as Tensor;
     adps.set(label, {
-      row, readings, missing, divisors,
+      row, missing, divisors,
+      readingSuffixes: readings.map(r => r.slice(label.length)),
       uAniso: values.map((v) => Number.isNaN(v) ? 0 : v) as Tensor,
       su: su.some((x) => x > 0) ? su : undefined,
     });
@@ -615,9 +616,7 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
   const iY = col("_atom_site_fract_y");
   const iZ = col("_atom_site_fract_z");
   const iOcc = col("_atom_site_occupancy");
-  // `_atom_site_thermal_displace_type` is the older/alternate name for
-  // `_atom_site_adp_type` (both hold "Uani"/"Uiso"); accept either so
-  // anisotropic sites keep their U tensor instead of collapsing to isotropic.
+  // Accept the older Uani/Uiso tag too so anisotropic sites keep their U tensor.
   const iAdpType = col("_atom_site_adp_type") >= 0 ? col("_atom_site_adp_type") : col("_atom_site_thermal_displace_type");
   // U_iso and B_iso are the same quantity in different units (B = 8π²U). Which
   // one a file carries is a dialect choice — GSAS-II/VESTA write U, the
@@ -640,10 +639,11 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
   };
 
   const names = atomLoop.rows.map(r => r[iLabel] ?? readSpecies(cifText(r[iType]) ?? "")?.element ?? "");
-  // Mode axes refer to the original labels. Match parseModeCif's first ID loop.
-  const modes = loops.find(l => l.headers.some(h => h.toLowerCase() === "_iso_displacivemode_id"));
+  // Mode axes refer to the original labels. Match parseModeCif's first ID loop for each kind.
+  const hasModes = ["displacive", "occupancy", "magnetic", "rotational", "strain"].some(kind =>
+    loops.find(l => l.headers.some(h => h.toLowerCase() === `_iso_${kind}mode_id`))?.rows.length);
   const linked: { rows: string[][]; column: number; key: string }[] = [];
-  const changes = modes?.rows.length ? undefined : uniqueLabels(names, taken => {
+  const changes = hasModes ? undefined : uniqueLabels(names, taken => {
     for (const { headers, rows } of loops) {
       for (const [column, tag] of headers.entries()) {
         const key = magTag(tag);
@@ -703,7 +703,7 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
         if (diagonal) throw new Error(`${label} ${diagonal.item} is missing`);
         if (aniso.missing.length) partial.push({ index, adp: aniso });
         if (aniso === beta) converted.push(label);
-        readings.push(...aniso.readings);
+        for (const suffix of aniso.readingSuffixes) readings.push(label + suffix);
       }
     }
     // Check both columns, but only report the values used.
