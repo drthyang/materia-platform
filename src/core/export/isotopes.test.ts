@@ -52,6 +52,17 @@ const CASES: [string, Species, number, string][] = [
 ];
 
 describe("a CIF read back is the same site", () => {
+  const fe = atom("M1", { element: "Fe" });
+  const ni = atom("M1", { element: "Ni", isotope: 62 }, .5);
+  it.each([[fe, ni], [ni, fe]])("keeps a lone ⁶²Ni row on Ni when $element comes first under M1", (first, second) => {
+    const original = crystal(first, second);
+    const { structure, symbolNote } = parseCifWithSnaps(structureToCif(original));
+    expect(symbolNote).toBeNull();
+    expect(structure.sites.map(s => s.label)).toEqual(["M1", "M1b"]);
+    expect(speciesOf(structure)).toEqual(speciesOf(original));
+    expect(speciesOf(parseCif(structureToCif(structure)))).toEqual(speciesOf(original));
+  });
+
   it.each(CASES)("%s", (_, species, b, symbol) => {
     const model = crystal(atom("X1", species));
     expect(f2(model, NEUTRON)).toBeCloseTo(b * b, 6);

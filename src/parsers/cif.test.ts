@@ -195,9 +195,11 @@ shift spin 1 2
     expect(labelNote).toBe(`Another atom named Fe1 is now ${second}.`);
   });
 
-  it("keeps a lone tensor, isotope and moment on the first atom", () => {
-    const read = parseMagneticCif(pair + first + species.replace("Fe1 57Fe", "") + moments.replace("Fe1 2", ""));
-    expect(read.structure.sites.map(s => [s.adp.kind, s.isotope])).toEqual([["anisotropic", 56], ["isotropic", undefined]]);
+  it("rejects a lone tensor without ADP types but keeps a lone isotope and moment on the first atom", () => {
+    const extra = species.replace("Fe1 57Fe", "") + moments.replace("Fe1 2", "");
+    expect(() => parseMagneticCif(pair + first + extra)).toThrow(/Fe1.*unique label/);
+    const read = parseMagneticCif(pair + extra);
+    expect(read.structure.sites.map(s => s.isotope)).toEqual([56, undefined]);
     expect(read.magnetic?.moments.map(m => m.siteLabel)).toEqual(["Fe1"]);
   });
 
@@ -416,8 +418,6 @@ Fe1 ${row}
     [["Uani", "Uani"], u, [.05, .05]],
     [["Biso", "Bani"], b, [null, expect.closeTo(.05, 9)]],
     [["beta", "BeTaAnI"], beta.replaceAll("_aniso_", "_aniso."), [beta11, beta11]],
-    [["Uani", "?"], u, [.05, null]],
-    [["?", "Uani"], u, [.05, .05]],
     [["Uani", "other"], u, [.05, null]],
     [["Uani", "Uiso"], u, [.05, null]],
     [["Uiso", "Uani", "Uani"], twoU, [null, .05, .04]],
@@ -428,6 +428,46 @@ Fe1 ${row}
     const atoms = typed(first) + rest.map((type, i) => `Fe1 ${(i + 1) / 5} 0 0 ${type}\n`).join("");
     const sites = parseCif(atoms.replace("_atom_site_adp_type", "_atom_site_thermal_displace_type") + loop).sites;
     expect(sites.map(s => s.adp.kind === "anisotropic" ? s.adp.uAniso[0] : null)).toEqual(u11);
+  });
+
+  it.each(["U", "B", "beta"])("pairs a lone dotted %s tensor and its uncertainties with the only eligible site", unit => {
+    const loop = tensor(unit, ".04(2) .05 .06 0 0 0").replaceAll("_aniso_", "_aniso.");
+    const divisor = unit === "U" ? 1 : unit === "B" ? EIGHT_PI_SQUARED : 2 * Math.PI ** 2 / 25;
+    for (const [first, second, owner] of [["Uiso", "?", 1], ["?", "Uiso", 0], ["other", ".", 1]] as const) {
+      const atoms = typed(first) + `Fe1 .2 0 0 ${second}\n`;
+      const sites = parseMagneticCif(atoms + loop).structure.sites;
+      const adp = sites[owner]!.adp;
+      expect(adp.kind === "anisotropic" && adp.uAniso[0]).toBeCloseTo(.04 / divisor, 12);
+      expect(sites[owner]!.su?.uAniso?.[0]).toBeCloseTo(.02 / divisor, 12);
+      expect(sites[1 - owner]!.adp.kind).toBe("isotropic");
+      expect(sites[1 - owner]!.su?.uAniso).toBeUndefined();
+    }
+  });
+
+  it.each([["?", "Uani"], ["Uani", "."]])("pairs eligible %s and %s in order around Uiso", (first, last) => {
+    const atoms = typed(first) + `Fe1 .2 0 0 Uiso\nFe1 .4 0 0 ${last}\n`;
+    const sites = parseCif(atoms + twoU).sites;
+    expect(sites.map(s => s.adp.kind === "anisotropic" ? s.adp.uAniso[0] : null)).toEqual([.05, null, .04]);
+  });
+
+  const correction = "Give each atom site a unique label and use the same label on its corresponding tensor row.";
+  it.each([["Uani", "?"], ["?", "Uani"], ["?", "."]])("rejects one tensor for %s and %s", (first, last) => {
+    const atoms = typed(first) + `Fe1 .2 0 0 ${last}\n`;
+    expect(() => parseCif(atoms.replace("_atom_site_adp_type", "_atom_site_thermal_displace_type") + u))
+      .toThrow(new Error(`Too few tensor rows for the sites with anisotropic or unknown ADP types named Fe1. ${correction}`));
+  });
+
+  it("names every ambiguous label once across tensor loops and skips auxiliary labels", () => {
+    const atoms = typed("?") + "Fe1 .2 0 0 .\nNi1 .4 0 0 Uani\nNi1 .6 0 0 ?\n";
+    expect(parseCif(atoms + "loop_\n_atom_site_aniso_label\nFe1\n").sites).toHaveLength(4);
+    expect(parseCif(atoms + "loop_\n_atom_site_aniso.label _atom_site_aniso.U_11_su\nFe1 .01\n").sites).toHaveLength(4);
+    const loops = (beta + "Ni1 .01 .02 .03 0 0 0\n").replaceAll("_aniso_", "_aniso.") + b;
+    expect(() => parseCif(atoms + loops)).toThrow(new Error(`Too few tensor rows for the sites with anisotropic or unknown ADP types named Fe1, Ni1. ${correction}`));
+  });
+
+  it("rejects two tensors for three explicitly anisotropic sites", () => {
+    const atoms = typed("Uani") + "Fe1 .2 0 0 Uani\nFe1 .4 0 0 Uani\n";
+    expect(() => parseCif(atoms + twoU)).toThrow(new Error(`Too few tensor rows for the explicitly anisotropic sites named Fe1. ${correction}`));
   });
 
   it("pairs repeated Uani sites by row count, including empty and excess rows", () => {

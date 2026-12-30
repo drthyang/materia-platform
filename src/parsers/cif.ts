@@ -475,9 +475,10 @@ function cifText(raw: string | undefined): string | undefined {
 }
 
 type Tensor = [number, number, number, number, number, number];
-const anisoComponents = ["11", "22", "33", "12", "13", "23"];
-const anisoColumn = new RegExp(`^_atom_site_aniso[._](u|b|beta)_(${anisoComponents.join("|")})$`);
-const anisoUnit = (tag: string) => anisoColumn.exec(tag.toLowerCase())?.[1];
+const tensorUnits = ["U", "B", "beta"] as const;
+const tensorTags = (unit: string) => ["11", "22", "33", "12", "13", "23"].map(ij => `_atom_site_aniso_${unit}_${ij}`);
+const anisoTag = (h: string) => h.toLowerCase().replace("_aniso.", "_aniso_");
+const tensorColumns = new Set(tensorUnits.flatMap(tensorTags).map(anisoTag));
 interface AnisoAdp {
   readonly uAniso: Tensor;
   readonly su: Tensor | undefined;
@@ -496,15 +497,16 @@ function betaDivisors(cell: UnitCell): Tensor {
 
 /** Keep each tensor and its uncertainties together, both in U units. Decide about missing cells only on selection. */
 function parseAnisotropicAdps(loops: Loop[], unit: "U" | "B" | "beta", cell: UnitCell, shared: Map<string[], string[]>) {
-  const prefix = `_atom_site_aniso_${unit}_`;
-  const [loop, second] = loops.filter(l => l.headers.some(tag => anisoUnit(tag) === unit.toLowerCase()));
+  const tags = tensorTags(unit.toLowerCase());
+  const [loop, second] = loops.filter((l) => l.headers.some((tag) => tags.includes(anisoTag(tag))));
   if (second) throw new Error(`_atom_site_aniso_${unit} columns occur in multiple loops`);
   if (loop?.malformed) throw new Error(loop.malformed);
   const adps = new Map<string, AnisoAdp>();
-  const headers = loop?.headers.map(h => h.toLowerCase().replace("_aniso.", "_aniso_")) ?? [];
+  if (!loop) return adps;
+  const headers = loop.headers.map(anisoTag);
   const iLabel = headers.indexOf("_atom_site_aniso_label");
-  if (!loop || iLabel < 0) return adps;
-  const columns = anisoComponents.map(ij => headers.indexOf(prefix.toLowerCase() + ij));
+  if (iLabel < 0) return adps;
+  const columns = tags.map((tag) => headers.indexOf(tag));
   const divisors = unit === "beta" ? betaDivisors(cell) : columns.map(() => unit === "B" ? EIGHT_PI_SQUARED : 1);
   for (const row of loop.rows) {
     const label = row[iLabel]!;
@@ -513,7 +515,7 @@ function parseAnisotropicAdps(loops: Loop[], unit: "U" | "B" | "beta", cell: Uni
     const values = columns.map((i, j) => read(i, NaN) / divisors[j]!);
     if (values.every(Number.isNaN)) continue;
     const missing = values.flatMap((v, j) => Number.isNaN(v)
-      ? [{ item: loop.headers[columns[j]!] ?? prefix + anisoComponents[j]!, component: j }]
+      ? [{ item: loop.headers[columns[j]!] ?? tensorTags(unit)[j]!, component: j }]
       : []);
     const su = columns.map((i, j) => cifSu(row[i]) / divisors[j]!) as Tensor;
     const adp: AnisoAdp = {
@@ -535,20 +537,6 @@ function disorderOf(group: string | undefined, assembly: string | undefined): { 
 
 /** MATERIA's own loop, by site label: what the site is, in parseTypeSymbol's form ("7Li1+"; core/export/species.ts), and the type symbol written beside it. */
 interface OwnSpecies { readonly species: string; readonly symbol: string | undefined }
-function speciesOfSites(loops: Loop[]): Map<string, OwnSpecies> {
-  const own = findLoop(loops, (h) => h.includes("_materia_site_species"));
-  const headers = own?.headers.map((h) => h.toLowerCase()) ?? [];
-  const iLabel = headers.indexOf("_materia_site_label");
-  const iSpecies = headers.indexOf("_materia_site_species");
-  const iSymbol = headers.indexOf("_materia_site_type_symbol");
-  if (!own || iLabel < 0) return new Map();
-  return new Map(own.rows.flatMap((r) => {
-    // "?" or "." says nothing: the type symbol alone.
-    const species = cifText(r[iSpecies]);
-    return species === undefined ? [] : [[r[iLabel]!, { species, symbol: iSymbol >= 0 ? cifText(r[iSymbol]) : undefined }] as const];
-  }));
-}
-
 type TypedSpecies = ReturnType<typeof parseTypeSymbol>;
 const readSpecies = (text: string): TypedSpecies | undefined => {
   try { return parseTypeSymbol(text); } catch { return undefined; }
@@ -637,74 +625,86 @@ function parseSites(items: Map<string, string>, loops: Loop[], cell: UnitCell, r
     ...(formula !== undefined ? { formula: formulaElements(formula) } : {}),
   };
 
-  const names = atomLoop.rows.map(r => r[iLabel] ?? readSpecies(cifText(r[iType]) ?? "")?.element ?? "");
+  const symbols = atomLoop.rows.map(row => cifText(row[iType]));
+  const names = atomLoop.rows.map((r, i) => r[iLabel] ?? readSpecies(symbols[i] ?? "")?.element ?? "");
   // Mode axes refer to the original labels. Match parseModeCif's first ID loop for each kind.
   const hasModes = ["displacive", "occupancy", "magnetic", "rotational", "strain"].some(kind =>
     loops.find(l => l.headers.some(h => h.toLowerCase() === `_iso_${kind}mode_id`))?.rows.length);
   const linked: { rows: string[][]; column: number; tensor: boolean }[] = [];
   const changes = hasModes ? undefined : uniqueLabels(names, taken => {
     for (const { headers, rows } of loops) {
-      for (const [column, key] of headers.map(magTag).entries()) {
+      for (const [column, tag] of headers.entries()) {
+        const key = magTag(tag);
         // Reserve even unused rows. The atom rows themselves already have their names reserved.
         if (rows === atomLoop.rows && (column === iLabel || !key.includes("label"))) continue;
-        for (const row of rows) taken.add(row[column]!);
-        if (key === "_iso_coordinate_label")
-          for (const row of rows) taken.add(row[column]!.replace(/_[xyz]$/, ""));
-        const tensor = key === "_atom_site_aniso_label" && headers.some(anisoUnit);
+        for (const row of rows) {
+          const value = row[column]!;
+          taken.add(value);
+          if (key === "_iso_coordinate_label") taken.add(value.replace(/_[xyz]$/, ""));
+        }
+        const tensor = key === "_atom_site_aniso_label" && headers.some(h => tensorColumns.has(anisoTag(h)));
         if (tensor || key === "_materia_site_label" || key.includes("atom_site_moment_label")) linked.push({ rows, column, tensor });
       }
     }
   });
   const adpTypes = atomLoop.rows.map(row => cifText(row[iAdpType])?.toLowerCase());
-  const isAniso = (i: number) => ["uani", "bani", "beta", "betaani"].includes(adpTypes[i] ?? "");
+  const eligible = (i: number) => [undefined, "uani", "bani", "beta", "betaani"].includes(adpTypes[i]);
+  const hasUnknown = (name: string) => names.some((n, i) => n === name && adpTypes[i] === undefined);
+  const ambiguous = new Set<string>();
+  const ownLoop = findLoop(loops, h => h.includes("_materia_site_species"));
+  const tags = ownLoop?.headers.map(h => h.toLowerCase()) ?? [];
+  const ownLabel = tags.indexOf("_materia_site_label");
+  const speciesByRow = new Map<string[], OwnSpecies>();
+  for (const row of ownLoop?.rows ?? []) {
+    const species = cifText(row[tags.indexOf("_materia_site_species")]);
+    if (species && ownLabel >= 0) speciesByRow.set(row, { species, symbol: cifText(row[tags.indexOf("_materia_site_type_symbol")]) });
+  }
+  const neutralSymbols = cifText(items.get("_materia_species_symbols_neutral"))?.toLowerCase() === "yes";
+  const readSite = (i: number, own?: OwnSpecies) => symbols[i] ? withSpecies(symbols[i], own, neutralSymbols) : undefined;
   // Pair before discarding empty tensors or zero moments. Full rows take precedence.
   const shared = new Map<string[], string[]>();
-  const ambiguous = new Set<string>();
   for (const { rows, column, tensor } of linked) {
     for (const [name, group] of changes!.repeated) {
       const matches = rows.filter(r => r[column] === name);
-      const targets = tensor && matches.length !== group.length
-        ? changes!.labels.filter((_, i) => names[i] === name && isAniso(i)) : group;
-      if (tensor && matches.length === 1) shared.set(matches[0]!, [name, ...targets]);
-      if (tensor && matches.length > 1 && matches.length < targets.length) ambiguous.add(name);
-      if (matches.length <= 1 || matches.length !== targets.length) continue;
+      const own = column === ownLabel && matches.length === 1 ? speciesByRow.get(matches[0]!) : undefined;
+      const targets = (tensor || own) && matches.length < group.length
+        ? changes!.labels.filter((_, i) => names[i] === name && (own ? readSite(i, own)?.ignored === false : eligible(i)))
+        : group;
+      if (tensor && matches.length > 0 && matches.length < targets.length) {
+        if (matches.length === 1 && !hasUnknown(name)) shared.set(matches[0]!, targets);
+        else ambiguous.add(name);
+      }
+      if (matches.length !== targets.length) continue;
       for (const [i, row] of matches.entries()) row[column] = targets[i]!;
     }
   }
-  if (ambiguous.size) throw new Error(`Too few tensor rows for the explicitly anisotropic sites named ${[...ambiguous].join(", ")}. ` +
-    "Give each atom site a unique label and use the same label on its corresponding tensor row.");
-  const tensors = (["U", "B", "beta"] as const).map(unit => parseAnisotropicAdps(loops, unit, cell, shared));
-  const hasAniso = tensors.some(t => t.size > 0);
-  const species = speciesOfSites(loops);
-  const neutralSymbols = cifText(items.get("_materia_species_symbols_neutral"))?.toLowerCase() === "yes";
+  if (ambiguous.size) {
+    const sites = [...ambiguous].some(hasUnknown) ? "sites with anisotropic or unknown ADP types" : "explicitly anisotropic sites";
+    throw new Error(`Too few tensor rows for the ${sites} named ${[...ambiguous].join(", ")}. Give each atom site a unique label and use the same label on its corresponding tensor row.`);
+  }
+  const tensors = tensorUnits.map(unit => parseAnisotropicAdps(loops, unit, cell, shared));
+  const species = new Map([...speciesByRow].map(([row, own]) => [row[ownLabel]!, own]));
   const notFollowed: { label: string; own: string; symbol: string }[] = [];
   const sites = nameUnnamedDisorders(atomLoop.rows.map((row, index): AtomSite => {
-    // A `?`/`.` type symbol is as good as none: fall back to the label.
-    const typeText = iType >= 0 ? cifText(row[iType]) : undefined;
     const label = changes?.labels[index] ?? names[index]!;
     const own = iLabel >= 0 ? species.get(label) : undefined;
-    const read = typeText !== undefined ? withSpecies(typeText, own, neutralSymbols) : undefined;
-    if (read?.ignored) notFollowed.push({ label, own: own!.species, symbol: typeText! });
+    const read = readSite(index, own);
+    if (read?.ignored) notFollowed.push({ label, own: own!.species, symbol: symbols[index]! });
     const typed: TypedSpecies = read?.species ?? { element: elementFromLabel(row[iLabel] ?? "", labelContext) };
     const number = rowNumber(atomLoop, row, label, readings);
     const position: Vec3 = [number(iX), number(iY), number(iZ)];
-    const adpType = adpTypes[index];
-    let aniso: AnisoAdp | undefined;
-    if (hasAniso && (adpType === undefined || isAniso(index))) {
-      const rows = tensors.map(byLabel => byLabel.get(label));
-      const [u, , beta] = rows;
-      // Complete rows win over partial ones. A row of zeros is no tensor, but Uani keeps its U row.
-      const nonzero = rows.filter((r) => r?.uAniso.some((v) => v !== 0));
-      aniso = nonzero.find((r) => r!.missing.length === 0)
-        ?? nonzero[0]
-        ?? (adpType === "uani" ? u : undefined);
-      if (aniso) {
-        const diagonal = aniso.missing.find((m) => m.component < 3);
-        if (diagonal) throw new Error(`${label} ${diagonal.item} is missing`);
-        if (aniso.missing.length) partial.push({ index, adp: aniso });
-        if (aniso === beta) converted.push(label);
-        for (const suffix of aniso.readingSuffixes) readings.push(label + suffix);
-      }
+    const rows = eligible(index) ? tensors.map(byLabel => byLabel.get(label)) : [];
+    const [u, , beta] = rows;
+    // Complete rows win over partial ones. A row of zeros is no tensor, but Uani keeps its U row.
+    const nonzero = rows.filter((r) => r?.uAniso.some((v) => v !== 0));
+    const aniso = nonzero.find(r => r!.missing.length === 0) ?? nonzero[0]
+      ?? (adpTypes[index] === "uani" ? u : undefined);
+    if (aniso) {
+      const diagonal = aniso.missing.find((m) => m.component < 3);
+      if (diagonal) throw new Error(`${label} ${diagonal.item} is missing`);
+      if (aniso.missing.length) partial.push({ index, adp: aniso });
+      if (aniso === beta) converted.push(label);
+      for (const suffix of aniso.readingSuffixes) readings.push(label + suffix);
     }
     // Check both columns, but only report the values used.
     const uIso = number(iU, NaN, !aniso);
