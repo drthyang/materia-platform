@@ -14,10 +14,10 @@
  * (withStructure, withPattern, withInstrument).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { APP_VERSION } from "@/app/constants";
 import type { StructureModel } from "@/core/crystal/types";
-import { TECHNIQUE_LABEL, type PdfWorkspace, type ProjectFile, type SingleCrystalWorkspace, type Workspace } from "@/core/project/types";
+import { TECHNIQUE_LABEL, type PdfWorkspace, type ProjectFile, type SingleCrystalWorkspace } from "@/core/project/types";
 import { looksLikeProjectFile, parseProject, projectFileName, serializeProject } from "@/core/project/io";
 import { moveTo, recordStep, redoTarget, renameStep, undoTarget, type ProjectHistory, type Snapshot, type StepActor, type StepKind } from "@/core/project/history";
 import { clearAutosave, readAutosave, writeAutosave, type AutosaveEntry } from "@/app/autosave";
@@ -196,7 +196,7 @@ export function App(): JSX.Element {
   // The powder page (powderPage.ts): its session, instrument and last fit's
   // result as one value, changed through the page's own functions. The shell
   // parses files and routes them there.
-  const [page, setPage] = useState<PowderPage>(() => emptyPage());
+  const [page, renderPage] = useState(emptyPage);
   const { session, instrument, instrumentLoaded } = page;
   // Single-crystal mode: set when hkl/fcf reflection data is loaded; the app
   // then renders the single-crystal workbench instead of the powder panels.
@@ -371,19 +371,25 @@ export function App(): JSX.Element {
     setStepRequest({ n, kind, ...(label ? { label } : {}), ...(fresh ? { fresh } : {}), ...(saved ? { saved } : {}), ...(actor ? { actor } : {}) });
   }, []);
 
+  // Apply queued edits in order before dispatch so callers can catch a failed rebuild.
+  const live = useRef({ page, snapshot: liveSnapshot });
+  const setPage = useCallback((update: SetStateAction<PowderPage>) => {
+    live.current.page = typeof update === "function" ? update(live.current.page) : update;
+    renderPage(live.current.page);
+  }, []);
+  useEffect(() => {
+    live.current.snapshot = liveSnapshot;
+  });
+
   // Recorded a tick after the request renders: an engine may settle its state
   // in its own effects first (the PDF page carries parameters over when its
   // spec changes), and the step should be that settled state.
-  const liveSnapshotRef = useRef(liveSnapshot);
-  useEffect(() => {
-    liveSnapshotRef.current = liveSnapshot;
-  });
   useEffect(() => {
     if (!stepRequest) return;
     const { n, kind, label, fresh, saved, actor } = stepRequest;
     setTimeout(() => {
       stepsRecorded.current = Math.max(stepsRecorded.current, n);
-      const snap = liveSnapshotRef.current();
+      const snap = live.current.snapshot();
       if (!snap) {
         if (fresh) {
           setHistory(null);
@@ -443,7 +449,7 @@ export function App(): JSX.Element {
     let stable = 0;
     let tries = 0;
     const sample = (): void => {
-      const mark = markOf(liveSnapshotRef.current(), historyRef.current, agentRecordsRef.current);
+      const mark = markOf(live.current.snapshot(), historyRef.current, agentRecordsRef.current);
       savedMark.current = mark;
       const key = mark ? `${mark.steps}|${mark.agent}|${mark.state}` : "";
       stable = key === last ? stable + 1 : 0;
@@ -461,13 +467,13 @@ export function App(): JSX.Element {
     let opened: ReturnType<typeof openStep>;
     try {
       opened = openStep(history, id);
+      applyWorkspace(opened);
     } catch (e) {
       setNotice(`Could not go back to that step — ${e instanceof Error ? e.message : String(e)}`);
       return;
     }
     const withLive = recordNow("edit") ?? history; // unrecorded changes become a step first
     setHistory(moveTo(withLive, id));
-    applyWorkspace(opened.snapshot.structures, opened.snapshot.workspace, opened.keepPowderRows);
     const shown = reminder.current;
     reminder.current = opened.reminder;
     if (opened.note) setNotice(opened.note);
@@ -859,9 +865,13 @@ export function App(): JSX.Element {
 
   /** Remove an added phase (by id) and rebuild the spec back down. */
   function onRemovePhase(id: string): void {
-    const removed = session.extraPhases.find((p) => p.id === id);
-    requestStep("load", `Removed phase ${removed?.name || id}`);
-    setPage((p) => changed(p, withoutPhase(p.session, id, specInstrumentOf(p))));
+    try {
+      const removed = live.current.page.session.extraPhases.find((p) => p.id === id);
+      setPage((p) => changed(p, withoutPhase(p.session, id, specInstrumentOf(p))));
+      requestStep("load", `Removed phase ${removed?.name || id}`);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : String(e));
+    }
   }
 
   // ── Project save / open ─────────────────────────────────────────────────
@@ -922,18 +932,15 @@ export function App(): JSX.Element {
     try {
       file = parseProject(text);
       reopened = openSnapshot(file);
-      file = { ...file, ...reopened.snapshot };
+      applyWorkspace(reopened);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       setNotice(`Could not open “${sourceName}” — ${msg}`);
       setMessage(`Project open failed: ${msg}`);
       return;
     }
-    const { snapped } = reopened;
-    applyWorkspace(file.structures, file.workspace, reopened.keepPowderRows);
+    const { snapped, snapshot: { structures, workspace: ws } } = reopened;
     setFilesRead({});
-    const structures = file.structures;
-    const ws = file.workspace;
     setOwnStructure(true);
     setDemo(null);
     // The magnetic page exists for every technique except a PDF that cannot
@@ -969,38 +976,33 @@ export function App(): JSX.Element {
    * a history step. The technique tag decides which mode the app enters; the
    * engine gets its block as a `restore` prop (powder: the session itself).
    */
-  function applyWorkspace(structures: readonly StructureModel[], ws: Workspace, keepPowderRows?: boolean): void {
-    const primary = structures[0]!;
-    switch (ws.technique) {
-      case "powder": {
-        const r = sessionFromPowderWorkspace(ws, structures, keepPowderRows);
-        setPage({ session: r.session, instrument: r.instrument, instrumentLoaded: r.instrumentLoaded, result: r.result });
-        setScNuclearDataset(null);
-        setPdfDataset(null);
-        setRestore((prev) => {
-          const token = prev.token + 1;
-          return { token, powderView: { ...r.view, token } };
-        });
-        break;
-      }
-      case "singleCrystal": {
-        // The dormant powder session just carries the structure (as onLoadCif does).
-        setPage((p) => changed(p, newSession(primary, p.instrument)));
-        setPdfDataset(null);
-        setScDataset(ws.dataset);
-        setScMagneticDataset(ws.magneticDataset ?? null);
-        setRestore((prev) => ({ token: prev.token + 1, singleCrystal: ws }));
-        break;
-      }
-      case "pdf": {
-        // Same dormant powder session, but with the file's extra phases so the
-        // PDF page (which reads them from the session) sums every phase.
-        setPage((p) => changed(p, withPhases(newSession(primary, p.instrument), structures.slice(1), p.instrument)));
-        setScNuclearDataset(null);
-        setPdfDataset(ws.pattern);
-        setRestore((prev) => ({ token: prev.token + 1, pdf: ws }));
-        break;
-      }
+  function applyWorkspace({ snapshot, keepPowderRows }: ReturnType<typeof openSnapshot>): void {
+    const { structures, workspace: ws } = snapshot;
+    if (ws.technique === "powder") {
+      const { view, ...next } = sessionFromPowderWorkspace(ws, structures, keepPowderRows);
+      setPage(next);
+      setScNuclearDataset(null);
+      setPdfDataset(null);
+      setRestore((prev) => {
+        const token = prev.token + 1;
+        return { token, powderView: { ...view, token } };
+      });
+      return;
+    }
+    // Build the dormant powder session before changing any state. PDF reads all its phases.
+    const p = live.current.page;
+    const base = newSession(structures[0]!, p.instrument);
+    if (ws.technique === "singleCrystal") {
+      setPage(changed(p, base));
+      setPdfDataset(null);
+      setScDataset(ws.dataset);
+      setScMagneticDataset(ws.magneticDataset ?? null);
+      setRestore((prev) => ({ token: prev.token + 1, singleCrystal: ws }));
+    } else {
+      setPage(changed(p, withPhases(base, structures.slice(1), p.instrument)));
+      setScNuclearDataset(null);
+      setPdfDataset(ws.pattern);
+      setRestore((prev) => ({ token: prev.token + 1, pdf: ws }));
     }
   }
 

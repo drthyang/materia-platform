@@ -22,6 +22,7 @@
  */
 
 import { cifSymbols, cifTypeSymbol, lengthRows, LENGTH_TAGS, NEUTRAL_SYMBOLS_TAG, speciesRows, SPECIES_TAGS } from "@/core/export/species";
+import { fixedOrFourSignificant } from "@/core/export/finite";
 import type { AtomSite, StructureModel, SymmetryOperation, UnitCell } from "@/core/crystal/types";
 import type { MagneticModel } from "@/core/magnetic/types";
 import type { ParameterBinding, RefinementParameter } from "@/core/refinement/types";
@@ -39,9 +40,9 @@ import { esdParts, vectorEsd } from "@/core/refinement/constraints";
 
 const EIGHT_PI2 = 8 * Math.PI * Math.PI;
 
-/** Agreement metadata written as standard `_refine_ls_*` tags. */
+/** Agreement metadata written as standard CIF tags. */
 export interface CifRefinementMeta {
-  /** Powder weighted-profile R (%), → `_refine_ls_wR_factor_obs`. */
+  /** Powder weighted-profile R (%), → `_pd_proc_ls_prof_wR_factor`. */
   readonly rwp?: number;
   /** Goodness of fit, → `_refine_ls_goodness_of_fit_all`. */
   readonly gof?: number;
@@ -70,7 +71,7 @@ export interface CifExportOptions {
   readonly params?: readonly RefinementParameter[];
   /** The bindings that map those parameters onto the model fields. */
   readonly bindings?: readonly ParameterBinding[];
-  /** Refinement agreement metadata written as `_refine_ls_*` tags. */
+  /** Refinement agreement metadata written as standard CIF tags. */
   readonly refinement?: CifRefinementMeta;
   /** The file goes with X-ray data: its type symbols name neutral atoms (species.ts). An mCIF's never do. */
   readonly xray?: boolean;
@@ -198,10 +199,22 @@ export function cellVolume(cell: UnitCell): number {
   return cell.a * cell.b * cell.c * Math.sqrt(Math.max(0, 1 - ca * ca - cb * cb - cg * cg + 2 * ca * cb * cg));
 }
 
+/** CIF 1.1 has no backslash escape. A text field starts in column one. */
+function quote(name: string): string {
+  const text = name.replace(/\r\n?|\n/g, " ");
+  if (!text.includes("'")) return `'${text}'`;
+  if (!text.includes('"')) return `"${text}"`;
+  return `\n;${text}\n;\n`;
+}
 
 function loop(headers: readonly string[], rows: readonly (readonly string[])[]): string {
   const lines = ["loop_", ...headers.map((h) => `  ${h}`)];
-  for (const r of rows) lines.push("  " + r.join(" "));
+  const labelled = headers[0]?.endsWith("label");
+  for (const row of rows) {
+    const first = row[0]!;
+    const fields = labelled && !/^[a-zA-Z0-9][^\s'"]*$/.test(first) ? [quote(first), ...row.slice(1)] : row;
+    lines.push("  " + fields.join(" "));
+  }
   return lines.join("\n");
 }
 
@@ -214,6 +227,7 @@ function atomSiteBlocks(structure: StructureModel, esd: EsdMap, xray = false): s
   const disordered = structure.sites.some((s) => s.disorder);
   const siteRows = structure.sites.map((s) => {
     const pe = esd.pos.get(s.label);
+    const occEsd = esd.occ.get(s.label);
     const uIso = s.adp.kind === "isotropic" ? s.adp.bIso / EIGHT_PI2 : uEquivalent(s.adp.uAniso, structure.cell);
     // esd(U_iso) = esd(B_iso) / 8π²; only isotropic sites carry a B esd.
     const bEsd = s.adp.kind === "isotropic" ? esd.bIso.get(s.label) : undefined;
@@ -223,7 +237,7 @@ function atomSiteBlocks(structure: StructureModel, esd: EsdMap, xray = false): s
       formatWithEsd(s.position[0], pe?.[0], 5),
       formatWithEsd(s.position[1], pe?.[1], 5),
       formatWithEsd(s.position[2], pe?.[2], 5),
-      formatWithEsd(s.occupancy, esd.occ.get(s.label), 4),
+      Number.isFinite(occEsd) ? formatWithEsd(s.occupancy, occEsd, 4) : fixedOrFourSignificant(s.occupancy, 4),
       s.adp.kind === "isotropic" ? "Uiso" : "Uani",
       formatWithEsd(uIso, bEsd === undefined ? undefined : bEsd / EIGHT_PI2, 5),
       // SHELXL's PART, when any site is disordered: the assembly and the alternative ("." for an ordered site).
@@ -321,7 +335,7 @@ function refinementBlock(meta: CifRefinementMeta | undefined): string {
   if (meta.nRestraints !== undefined) lines.push(`_refine_ls_number_restraints  ${meta.nRestraints}`);
   if (meta.flack !== undefined) lines.push(`_refine_ls_abs_structure_Flack ${meta.flack}`);
   if (meta.absStructureDetails !== undefined) lines.push(`_refine_ls_abs_structure_details\n;\n${meta.absStructureDetails}\n;`);
-  if (meta.rwp !== undefined) lines.push(`_refine_ls_wR_factor_obs      ${(meta.rwp / 100).toFixed(4)}`);
+  if (meta.rwp !== undefined) lines.push(`_pd_proc_ls_prof_wR_factor      ${(meta.rwp / 100).toFixed(4)}`);
   if (meta.r1 !== undefined) lines.push(`_refine_ls_R_factor_gt        ${meta.r1.toFixed(4)}`);
   if (meta.wr2 !== undefined) lines.push(`_refine_ls_wR_factor_ref      ${meta.wr2.toFixed(4)}`);
   if (meta.gof !== undefined) lines.push(`_refine_ls_goodness_of_fit_all ${meta.gof.toFixed(3)}`);
@@ -343,7 +357,7 @@ export function structureToCif(structure: StructureModel, opts: CifExportOptions
   const parts = [
     HEADER,
     `data_${block}`,
-    `_pd_phase_name  '${structure.name}'`,
+    `_pd_phase_name  ${quote(structure.name)}`,
     cellBlock(structure.cell, cellEsdsOf(structure, esd)),
     symmetryBlock(structure),
     refinementBlock(opts.refinement),
@@ -523,28 +537,6 @@ function childTransform(n: readonly [number, number, number]): string {
 }
 
 /**
- * BCS-style provenance for a magnetic supercell: the parent (nuclear) space
- * group, the propagation vector k as a `_parent_propagation_vector` loop, and
- * the parent→child (supercell) basis transform. This records what the enlarged
- * cell derives from, so the mCIF is not just an anonymous P1 supercell.
- */
-function supercellProvenance(structure: StructureModel, k: Vec3, n: readonly [number, number, number]): string {
-  const lines: string[] = [];
-  if (structure.spaceGroup.hermannMauguin) {
-    lines.push(`_parent_space_group.name_H-M_alt  "${structure.spaceGroup.hermannMauguin}"`);
-  }
-  if (structure.spaceGroup.number !== undefined) {
-    lines.push(`_parent_space_group.IT_number     ${structure.spaceGroup.number}`);
-  }
-  lines.push(`_parent_space_group.child_transform_Pp_abc  '${childTransform(n)};0,0,0'`);
-  const kLoop = loop(
-    ["_parent_propagation_vector.id", "_parent_propagation_vector.kxkykz"],
-    [["k1", `[${fraction(k[0])} ${fraction(k[1])} ${fraction(k[2])}]`]],
-  );
-  return [...lines, kLoop].join("\n");
-}
-
-/**
  * One component of an irrational k, written so that reading it back gives the
  * same double: JavaScript's shortest round-trip decimal (at most 17 significant
  * digits), in fixed notation (no exponent) for a CIF reader.
@@ -557,14 +549,9 @@ function kComponent(v: number): string {
   return v.toFixed(Math.min(100, 16 - Math.floor(Math.log10(Math.abs(v)))));
 }
 
-/**
- * Provenance for an incommensurate structure written in its parent cell: the
- * parent space group and k in the same `_parent_propagation_vector` loop the
- * supercell files use (decimal components that round-trip the double). No
- * child transform: the cell written is the parent cell. This is not a (3+1)D
- * magnetic-superspace description.
- */
-function incommensurateProvenance(structure: StructureModel, k: Vec3): string {
+/** Parent group and propagation vector. Only a supercell has a child transform
+ * and rational k. An incommensurate k stays in the parent cell at full precision. */
+function parentProvenance(structure: StructureModel, k: Vec3, supercell?: Vec3): string {
   const lines: string[] = [];
   if (structure.spaceGroup.hermannMauguin) {
     lines.push(`_parent_space_group.name_H-M_alt  "${structure.spaceGroup.hermannMauguin}"`);
@@ -572,9 +559,11 @@ function incommensurateProvenance(structure: StructureModel, k: Vec3): string {
   if (structure.spaceGroup.number !== undefined) {
     lines.push(`_parent_space_group.IT_number     ${structure.spaceGroup.number}`);
   }
+  if (supercell) lines.push(`_parent_space_group.child_transform_Pp_abc  '${childTransform(supercell)};0,0,0'`);
+  const formatComponent = supercell ? fraction : kComponent;
   const kLoop = loop(
     ["_parent_propagation_vector.id", "_parent_propagation_vector.kxkykz"],
-    [["k1", `[${kComponent(k[0])} ${kComponent(k[1])} ${kComponent(k[2])}]`]],
+    [["k1", `[${k.map(formatComponent).join(" ")}]`]],
   );
   return [...lines, kLoop].join("\n");
 }
@@ -690,8 +679,8 @@ function mcifSupercell(
   const parts = [
     HEADER,
     `data_${block}`,
-    `_pd_phase_name  '${structure.name}'`,
-    supercellProvenance(structure, k, sup.n),
+    `_pd_phase_name  ${quote(structure.name)}`,
+    parentProvenance(structure, k, sup.n),
     cellBlock(supStructure.cell, cellEsds),
     magneticCellSymmetryBlock(group, sup.n),
     refinementBlock(opts.refinement),
@@ -745,8 +734,8 @@ export function magneticStructureToMcif(
          "# the Fourier modulation amplitudes; a (3+1)D magnetic-superspace description is not emitted."]
       : []),
     `data_${block}`,
-    `_pd_phase_name  '${structure.name}'`,
-    incommensurate ? incommensurateProvenance(structure, k) : "",
+    `_pd_phase_name  ${quote(structure.name)}`,
+    incommensurate ? parentProvenance(structure, k) : "",
     cellBlock(structure.cell, cellEsdsOf(structure, esd)),
     // The incommensurate provenance above already names the parent group.
     magneticSymopBlock(structure, magnetic, opts.magneticLabel, cls.kind === "zero", !incommensurate),
